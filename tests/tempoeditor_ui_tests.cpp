@@ -38,8 +38,12 @@ namespace
 	// The tempo track editor on a 20 s project in tempo track mode with snap off.
 	struct Fixture
 	{
-		explicit Fixture(const std::vector<std::pair<int64_t, double>>& events = {})
+		// With withTrack, the project has a tempo track, `track`, before the editor opens: a change that reaches the
+		// window during a drag takes the drag's preview away until the next move.
+		explicit Fixture(const std::vector<std::pair<int64_t, double>>& events = {}, bool withTrack = false)
 		{
+			if (withTrack)
+				track = app.call("track.add", {{"type", "tempo"}}).at("track").at("id").get<uint64_t>();
 			app.appUi().showProject();
 			app.call("project.set", {{"tempoTrackActive", true}, {"length", 20.0}});
 			app.call("snap.set", {{"on", false}});
@@ -134,6 +138,7 @@ namespace
 
 		test::UiApp app{{1000, 600}};
 		ui::WindowId window = 0;
+		uint64_t track = 0;
 	};
 
 	// The tempos and the positions in quarters of the second to the last event.
@@ -351,7 +356,7 @@ TEST_CASE("the tempo event editor and the curve follow the size that the tempo t
 
 TEST_CASE("a drag on the tempo curve shows where the events go, and a refused one puts them back", "[ui]")
 {
-	Fixture f({{8, 100.0}});
+	Fixture f({{8, 100.0}}, true);
 	const auto left = [&f] { return f.element(".tempo-point:nth-child(2)").GetAbsoluteLeft(); };
 	const float before = left();
 	Rml::Element& point = f.element(".tempo-point:nth-child(2)");
@@ -359,13 +364,12 @@ TEST_CASE("a drag on the tempo curve shows where the events go, and a refused on
 	const double y = point.GetAbsoluteTop() + (point.GetOffsetHeight() / 2.0);
 	const ui::Target from = Fixture::at(x, y);
 	const ui::Target to = Fixture::at(x + 80.0, y);
-	const auto track = f.app.call("track.add", {{"type", "tempo"}}).at("track").at("id").get<uint64_t>();
 	f.app.ui().press(f.window, from, ui::MouseButton::Left);
 	f.app.ui().move(f.window, to);
 	f.app.shell().step(milliseconds(0));
 	CHECK(left() == Approx(before + 80.0F).margin(1.5));
 	CHECK(f.tempoTrack()[1].at("position") == 8 * g_quarter);
-	f.app.call("track.set", {{"track", track}, {"lock", true}});
+	f.app.call("track.set", {{"track", f.track}, {"lock", true}});
 	f.app.ui().release(f.window, to, ui::MouseButton::Left);
 	f.wait([&] { return std::abs(left() - before) < 1.5F; });
 	CHECK(f.element("#edit-refused").IsClassSet("shown"));
