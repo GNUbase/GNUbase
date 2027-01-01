@@ -101,7 +101,7 @@ namespace gnubase::ui
 			for (const Json& track : project.value("tracks", Json::array()))
 				if (track.value("channel", uint64_t{0}) == channel)
 					return track.value("name", std::string());
-			return std::string();
+			return {};
 		}
 
 		// The names of the channels that are soloed or muted in a section, as channel.set takes them.
