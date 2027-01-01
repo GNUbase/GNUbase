@@ -7811,7 +7811,7 @@ TEST_CASE("the mixer window's Channel Overview shows the channels as boxes and n
 		tracks.push_back(addTrack(app, "audio", "Track " + std::to_string(i)));
 	const Window window = openMixer(app, 1);
 	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 18; }));
-	ui::Docking& docking = app.appUi().docking();
+	const ui::Docking& docking = app.appUi().docking();
 	CHECK(!docking.visible("mixer1", "channelOverview"));
 	CHECK(!docking.visible("mixer1", "meterBridge"));
 	CHECK(has(element(app, window, ".mixer-overview"), "hidden"));
@@ -7963,10 +7963,9 @@ TEST_CASE("the mixer window's Meter Bridge shows the channels' meters as PPM and
 	REQUIRE(app.waitUntil(
 		[&]
 		{
-			for (const Json& waveBar : elements(app, window, cell(tone.channel) + " .mixer-bridge-wave .meter-fill"))
-				if (waveBar.at("box").at("height").get<double>() > 1.0)
-					return true;
-			return false;
+			const Json waveBars = elements(app, window, cell(tone.channel) + " .mixer-bridge-wave .meter-fill");
+			return std::any_of(waveBars.begin(), waveBars.end(),
+				[](const Json& waveBar) { return waveBar.at("box").at("height").get<double>() > 1.0; });
 		}));
 	// Another client switches it back, and the menu follows.
 	app.call("settings.set", {{"key", "mixer.meterBridgeType"}, {"value", "ppm"}});

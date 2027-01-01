@@ -3495,7 +3495,7 @@ namespace gnubase::ui
 	void Mixer::showOverviewSelection()
 	{
 		Rml::Element* panel = m_overview.get();
-		Rml::Element* list = panel != nullptr ? panel->QuerySelector(".mixer-overview-channels") : nullptr;
+		const Rml::Element* list = panel != nullptr ? panel->QuerySelector(".mixer-overview-channels") : nullptr;
 		if (list == nullptr)
 			return;
 		for (int i = 0; i < list->GetNumChildren(); ++i)
@@ -3555,7 +3555,7 @@ namespace gnubase::ui
 	void Mixer::showBridgeMeters(const std::vector<std::vector<std::string>>& shown)
 	{
 		Rml::Element* panel = m_bridge.get();
-		Rml::Element* cells = panel != nullptr ? panel->QuerySelector(".mixer-bridge-channels") : nullptr;
+		const Rml::Element* cells = panel != nullptr ? panel->QuerySelector(".mixer-bridge-channels") : nullptr;
 		if (cells == nullptr || panel->IsClassSet("hidden"))
 			return;
 		const bool wave = m_bridgeType == "wave";
@@ -3582,8 +3582,8 @@ namespace gnubase::ui
 					{
 						rml += R"(<div class="mixer-bridge-wave">)";
 						for (int bar = 0; bar < g_bridgeWaveBars; ++bar)
-							rml += "<div class=\"meter-fill\" style=\"left: " +
-								widgets::format(static_cast<float>(bar) * 100.0F / g_bridgeWaveBars) + "%\"/>";
+							rml += R"(<div class="meter-fill" style="left: )" +
+								widgets::format(static_cast<float>(bar) * 100.0F / g_bridgeWaveBars) + R"(%"/>)";
 						rml += "</div>";
 					}
 					box->SetInnerRML(rml);
@@ -3627,7 +3627,7 @@ namespace gnubase::ui
 				const std::vector<float> before = history;
 				std::move(history.begin() + 1, history.end(), history.begin());
 				history.back() = fraction;
-				Rml::Element* waveElement = box->GetChild(c);
+				const Rml::Element* waveElement = box->GetChild(c);
 				for (int bar = 0; bar < g_bridgeWaveBars && waveElement != nullptr; ++bar)
 				{
 					Rml::Element* fill = waveElement->GetChild(bar);
@@ -3689,7 +3689,7 @@ namespace gnubase::ui
 			const std::string type = value.is_string() ? value.get<std::string>() : std::string();
 			if (type != "ppm" && type != "wave")
 				return;
-			if (Rml::Element* bridgeMenu = this->menu("mixer-meter-bridge-menu"))
+			if (const Rml::Element* bridgeMenu = this->menu("mixer-meter-bridge-menu"))
 				for (int i = 0; i < bridgeMenu->GetNumChildren(); ++i)
 					if (Rml::Element* item = bridgeMenu->GetChild(i); item->HasAttribute("bridge-type"))
 						setChecked(*item, attribute(*item, "bridge-type") == type);
