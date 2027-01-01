@@ -1,0 +1,325 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The Musical Scale Setup dialog (docs/features/chord-track.md, reference manual pp. 1331-1332), which app::AppUi opens
+     for Project > Chord Track > Set up Musical Scales (window.musicalScales) with the attribute tracks, the selected
+     tracks' ids separated by commas. Its Lua lists the scales with midi.scales and saves every change in the user setting
+     midi.scales at once: Use, and the name and notes of the user's own scales. Preview plays a scale up to its octave
+     with midi.inject on the first of the tracks that is a record-enabled MIDI or instrument track. -->
+<rml>
+<head>
+	<title>Musical Scale Setup</title>
+	<style>
+		dialog
+		{
+			width: 680dp;
+		}
+
+		#musical-scales
+		{
+			height: 300dp;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		#musical-scales table
+		{
+			width: 100%;
+		}
+
+		#musical-scales td
+		{
+			padding: 2dp 4dp;
+			vertical-align: middle;
+		}
+
+		#musical-scales td.use
+		{
+			width: 32dp;
+		}
+
+		#musical-scales td.keys
+		{
+			width: 140dp;
+		}
+
+		#musical-scales td.name input
+		{
+			width: 130dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.row button
+		{
+			margin-right: 6dp;
+		}
+
+		#musical-scales-message
+		{
+			flex: 1;
+		}
+	</style>
+	<script>
+		MusicalScales = {}
+		local dialog = MusicalScales
+
+		local scales = {} -- midi.scales'
+		local filling = true -- the controls announce changes that aren't the user's
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		-- Texts of the rows, which are made while the dialog is open: their title and help attributes.
+		local function described(help, title)
+			return (title and ' title="' .. escape(gnubase.ui.translate{id=title}) .. '"' or "") ..
+				' help="' .. escape(gnubase.ui.translate{id="help.dialog.musicalScales." .. help}) .. '"'
+		end
+
+		local function message(document, text)
+			document:GetElementById("musical-scales-message").inner_rml = escape(text or "")
+		end
+
+		local function shownName(scale)
+			if scale.factory then
+				return gnubase.ui.translate{id="midiFunctions.scale" .. scale.name:gsub("^%l", string.upper)}
+			end
+			return scale.name
+		end
+
+		-- Whether the scale has the notes or the name of another one.
+		local function information(index)
+			local scale = scales[index]
+			local notes = table.concat(scale.pitches, " ")
+			local found = {}
+			for other, each in ipairs(scales) do
+				if other ~= index and each.name == scale.name then
+					found[1] = gnubase.ui.translate{id="musicalScales.sameName"}
+				end
+			end
+			for other, each in ipairs(scales) do
+				if other ~= index and table.concat(each.pitches, " ") == notes then
+					found[#found + 1] = gnubase.ui.translate{id="musicalScales.sameNotes",
+						arguments={scale = shownName(each)}}
+					break
+				end
+			end
+			return table.concat(found, ". ")
+		end
+
+		local function has(scale, pitch)
+			for _, each in ipairs(scale.pitches) do
+				if each == pitch then
+					return true
+				end
+			end
+			return false
+		end
+
+		local black = {[1] = true, [3] = true, [6] = true, [8] = true, [10] = true}
+
+		-- A scale's row. Factory scales keep their names and notes: projects and automatic scales rely on them.
+		local function row(index, scale)
+			local keys = {}
+			for pitch = 0, 11 do
+				keys[#keys + 1] = '<div class="chord-pads-key ' .. (black[pitch] and "black" or "white") ..
+					(has(scale, pitch) and " played" or "") .. '" scale="' .. index .. '" pitch="' .. pitch .. '"' ..
+					(scale.factory and "" or ' onclick="MusicalScales.key(document, event)"') ..
+					described("key") .. "/>"
+			end
+			local name = '<span>' .. escape(shownName(scale)) .. "</span>"
+			if not scale.factory then
+				name = '<input type="text" class="scale-name" scale="' .. index .. '" value="' .. escape(scale.name) ..
+					'" onchange="MusicalScales.rename(document, event)" onblur="MusicalScales.rename(document, event)"' ..
+					described("name", "musicalScales.name") .. "/>"
+			end
+			local function button(action)
+				return '<button class="scale-' .. action .. '" scale="' .. index .. '" onclick="MusicalScales.' .. action ..
+					'(document, event)"' .. described(action) .. ">" ..
+					escape(gnubase.ui.translate{id="musicalScales." .. action}) .. "</button>"
+			end
+			return '<tr scale="' .. escape(scale.name) .. '"><td class="use"><input type="checkbox" class="scale-use" scale="' ..
+				index .. '"' .. (scale.use and " checked" or "") ..
+				' onchange="MusicalScales.use(document, event)"' .. described("use", "musicalScales.use") ..
+				'/></td><td class="name"' ..
+				(scale.factory and "" or ' data-i18n-user=""') .. ">" .. name ..
+				'</td><td class="keys"><div class="chord-pads-keyboard">' .. table.concat(keys) .. "</div></td><td>" ..
+				button("preview") .. '</td><td class="information">' .. escape(information(index)) ..
+				"</td><td>" .. (scale.factory and "" or button("remove")) .. "</td></tr>"
+		end
+
+		local function show(document)
+			filling = true
+			local rows = {}
+			for index, scale in ipairs(scales) do
+				rows[#rows + 1] = row(index, scale)
+			end
+			document:GetElementById("musical-scales-rows").inner_rml = table.concat(rows)
+			filling = false
+		end
+
+		-- Saves the scales as they are in `scales`, or the factory defaults, and shows what the engine has then.
+		local function save(document, reset)
+			local unused, own = {}, {}
+			for _, scale in ipairs(scales) do
+				if scale.factory and not scale.use then
+					unused[#unused + 1] = scale.name
+				elseif not scale.factory then
+					own[#own + 1] = {name = scale.name, pitches = scale.pitches, use = scale.use}
+				end
+			end
+			-- Without the empty lists, which Lua can't tell from empty objects.
+			local value = {unused = #unused > 0 and unused or nil, own = #own > 0 and own or nil}
+			local ok, failure
+			if reset then
+				ok, failure = pcall(gnubase.settings.reset, {key = "midi.scales"})
+			else
+				ok, failure = pcall(gnubase.settings.set, {key = "midi.scales", value = value})
+			end
+			message(document, not ok and tostring(failure) or "")
+			scales = gnubase.midi.scales({}).scales
+			show(document)
+		end
+
+		local function scaleOf(event)
+			return scales[tonumber(event.target_element:GetAttribute("scale"))]
+		end
+
+		function dialog.load(document)
+			scales = gnubase.midi.scales({}).scales
+			show(document)
+		end
+
+		function dialog.add(document)
+			local number = 0
+			local name, taken
+			repeat
+				number = number + 1
+				name = gnubase.ui.translate{id="musicalScales.newName", arguments={number = tostring(number)}}
+				taken = false
+				for _, scale in ipairs(scales) do
+					taken = taken or scale.name == name
+				end
+			until not taken
+			scales[#scales + 1] = {name = name, pitches = {0}, use = true, factory = false}
+			save(document)
+			local list = document:GetElementById("musical-scales")
+			list.scroll_top = list.scroll_height
+		end
+
+		function dialog.factoryDefaults(document)
+			save(document, true)
+		end
+
+		function dialog.use(document, event)
+			if filling then
+				return
+			end
+			scaleOf(event).use = event.target_element:HasAttribute("checked")
+			save(document)
+		end
+
+		-- On Enter and when the field is left; an empty name keeps the old one.
+		function dialog.rename(document, event)
+			local scale = scaleOf(event)
+			if filling or scale == nil or (event.type == "change" and not event.parameters.linebreak) then
+				return
+			end
+			local name = event.target_element:GetAttribute("value")
+			if name == scale.name then
+				return
+			end
+			if name ~= nil and name:match("%S") then
+				scale.name = name
+			end
+			save(document)
+		end
+
+		function dialog.key(document, event)
+			local scale = scaleOf(event)
+			local pitch = math.tointeger(tonumber(event.target_element:GetAttribute("pitch")))
+			if pitch == 0 then
+				return -- every scale has its root
+			end
+			local pitches = {}
+			for each = 0, 11 do
+				if has(scale, each) ~= (each == pitch) then
+					pitches[#pitches + 1] = each
+				end
+			end
+			scale.pitches = pitches
+			save(document)
+		end
+
+		function dialog.remove(document, event)
+			table.remove(scales, tonumber(event.target_element:GetAttribute("scale")))
+			save(document)
+		end
+
+		function dialog.preview(document, event)
+			local scale = scaleOf(event)
+			local selected = "," .. tostring(document:GetAttribute("tracks") or "") .. ","
+			local project = gnubase.project.get({})
+			local channel
+			for _, track in ipairs(project.tracks) do
+				if channel == nil and (track.type == "midi" or track.type == "instrument") and
+					selected:find("," .. track.id .. ",", 1, true) then
+					for _, each in ipairs(project.channels) do
+						if each.id == track.channel and each.recordEnable then
+							channel = each.id
+						end
+					end
+				end
+			end
+			if channel == nil then
+				message(document, gnubase.ui.translate{id="musicalScales.noTrack"})
+				return
+			end
+			-- From C3 up to the next C, four notes a second.
+			local audio = gnubase.audio.get({})
+			local length = math.floor(audio.device.sampleRate / 4)
+			local messages = {}
+			local function play(note, pitch)
+				local at = audio.position + note * length
+				messages[#messages + 1] = {position = at, bytes = {0x90, 60 + pitch, 100}}
+				messages[#messages + 1] = {position = at + length, bytes = {0x80, 60 + pitch, 0}}
+			end
+			for index, pitch in ipairs(scale.pitches) do
+				play(index - 1, pitch)
+			end
+			play(#scale.pitches, 12)
+			local ok, failure = pcall(gnubase.midi.inject, {channel = channel, messages = messages})
+			message(document, not ok and tostring(failure) or "")
+		end
+	</script>
+</head>
+<body data-i18n-help="help.dialog.musicalScales" onshow="MusicalScales.load(document)" data-i18n-document-title="musicalScales.title">
+	<dialog id="musical-scales-dialog">
+		<div class="dialog-titlebar" data-i18n="musicalScales.title"/>
+		<listview id="musical-scales">
+			<table>
+				<thead>
+					<tr>
+						<td data-i18n="musicalScales.use"/>
+						<td data-i18n="musicalScales.name"/>
+						<td data-i18n="musicalScales.scales"/>
+						<td/>
+						<td data-i18n="musicalScales.information"/>
+						<td/>
+					</tr>
+				</thead>
+				<tbody id="musical-scales-rows"/>
+			</table>
+		</listview>
+		<div class="row">
+			<button id="musical-scales-add" onclick="MusicalScales.add(document)" data-i18n="musicalScales.add" data-i18n-help="help.dialog.musicalScales.add"/>
+			<button id="musical-scales-defaults" onclick="MusicalScales.factoryDefaults(document)" data-i18n="musicalScales.factoryDefaults" data-i18n-help="help.dialog.musicalScales.factoryDefaults"/>
+			<div id="musical-scales-message"/>
+			<button id="musical-scales-close" class="primary" result="cancel" data-i18n="common.close" data-i18n-help="help.dialog.musicalScales.close"/>
+		</div>
+	</dialog>
+</body>
+</rml>

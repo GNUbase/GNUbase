@@ -1975,6 +1975,8 @@ namespace gnubase::engine
 		ObjectId master = 0;
 		// Live Input (p. 1338): "off", "chords" or "scales", what the notes played into the track move to.
 		std::string liveInput = "off";
+		// Start Voicing (p. 1335), with the mode voicings: the inversion of the first chord's voicing, -12 to 12.
+		int startVoicing = 0;
 	};
 
 	// The chord track's voicing library (reference manual pp. 1333-1335), as midi::VoicingStyle has it.

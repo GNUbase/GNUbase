@@ -44,12 +44,6 @@ namespace gnubase::ui
 		constexpr std::array<const char*, 6> g_modifierKeyNames = {
 			"previousVoicing", "nextVoicing", "fewerTensions", "moreTensions", "transposeDown", "transposeUp"};
 
-		bool isBlack(int pitch)
-		{
-			const int degree = pitch % 12;
-			return degree == 1 || degree == 3 || degree == 6 || degree == 8 || degree == 10;
-		}
-
 		std::string noteName(const StringTable& strings, int note)
 		{
 			return strings.text(chordassistant::noteNameId(note % 12)) + std::to_string((note / 12) - 2);
@@ -1681,7 +1675,8 @@ namespace gnubase::ui
 			else
 				pad->RemoveProperty("width");
 			// In the keyboard layout from Start Note on, the pads on black keys look like them.
-			setClass(pad, "black-key", layout == "keyboard" && startNote + i <= 127 && isBlack(startNote + i));
+			setClass(pad, "black-key",
+				layout == "keyboard" && startNote + i <= 127 && chordassistant::isBlackKey(startNote + i));
 		}
 		if (m_pads.contains("pads"))
 		{
@@ -1819,11 +1814,7 @@ namespace gnubase::ui
 		Rml::Element* keys = find("chord-pads-keyboard");
 		if (keys == nullptr)
 			return;
-		std::string rml;
-		for (int pitch = m_keyLow; pitch < m_keyLow + m_keyCount; ++pitch)
-			rml += std::string(R"(<div class="chord-pads-key )") + (isBlack(pitch) ? "black" : "white") +
-				R"(" pitch=")" + std::to_string(pitch) + R"("/>)";
-		keys->SetInnerRML(rml);
+		keys->SetInnerRML(chordassistant::keysRml(m_keyLow, m_keyCount));
 		showKeyboard();
 	}
 

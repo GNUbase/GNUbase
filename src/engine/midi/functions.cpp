@@ -18,11 +18,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <tuple>
@@ -59,7 +61,7 @@ namespace gnubase::engine::midi
 			ScaleType type;
 			const char* name;
 			int size;
-			std::array<int, 8> steps; // semitones above the root
+			std::array<int, 12> steps; // semitones above the root
 		};
 
 		constexpr ScaleEntry g_scales[] = {
@@ -84,8 +86,45 @@ namespace gnubase::engine::midi
 			{ScaleType::WholeHalfDiminished, "wholeHalfDiminished", 8, {0, 2, 3, 5, 6, 8, 9, 11}},
 		};
 
-		const ScaleEntry& scaleEntry(ScaleType type)
+		// The user's own scales: the notes of each, bit n for n semitones above the root, which audio threads read too;
+		// and what only the other threads read, under its mutex.
+		// ponytail: a scale keeps its place for good, so that a type never changes its scale; once all are taken, the
+		// places of scales that went are used again.
+		constexpr size_t g_maxUserScales = 128;
+		std::array<std::atomic<uint16_t>, g_maxUserScales> g_userScaleNotes{};
+
+		struct UserScaleNames
 		{
+			struct Place
+			{
+				std::string name;
+				bool there = false;
+				bool use = false;
+			};
+			std::mutex mutex;
+			std::array<Place, g_maxUserScales> places;
+			std::vector<size_t> order;       // the places of those there, in the setting's order
+			std::vector<std::string> unused; // factory scales
+		};
+
+		UserScaleNames& userScaleNames()
+		{
+			static UserScaleNames names;
+			return names;
+		}
+
+		ScaleEntry scaleEntry(ScaleType type)
+		{
+			if (const auto value = static_cast<uint8_t>(type); value >= g_firstUserScale)
+			{
+				const uint32_t notes =
+					g_userScaleNotes.at(value - g_firstUserScale).load(std::memory_order_relaxed) | 1U;
+				ScaleEntry own{type, "", 0, {}};
+				for (int step = 0; step < 12; ++step)
+					if ((notes >> static_cast<uint32_t>(step) & 1U) != 0)
+						own.steps.at(static_cast<size_t>(own.size++)) = step;
+				return own;
+			}
 			for (const ScaleEntry& entry : g_scales)
 				if (entry.type == type)
 					return entry;
@@ -95,7 +134,7 @@ namespace gnubase::engine::midi
 		// The degree of a pitch in a scale, or -1 if the scale doesn't have it.
 		int degreeOf(int pitch, const Scale& scale)
 		{
-			const ScaleEntry& entry = scaleEntry(scale.type);
+			const ScaleEntry entry = scaleEntry(scale.type);
 			const int step = floorMod(pitch - scale.root, 12);
 			for (int i = 0; i < entry.size; ++i)
 				if (entry.steps[static_cast<size_t>(i)] == step)
@@ -120,8 +159,8 @@ namespace gnubase::engine::midi
 		{
 			// The new root as close as possible to the old one: C to B goes down a semitone, not up eleven.
 			const int shift = floorMod(to.root - from.root + 6, 12) - 6;
-			const ScaleEntry& source = scaleEntry(from.type);
-			const ScaleEntry& target = scaleEntry(to.type);
+			const ScaleEntry source = scaleEntry(from.type);
+			const ScaleEntry target = scaleEntry(to.type);
 			const int degree = degreeOf(pitch, from);
 			if (degree >= 0 && source.size == target.size)
 			{
@@ -403,8 +442,14 @@ namespace gnubase::engine::midi
 		return partEnd(project, part) - partStart(project, part);
 	}
 
-	const char* scaleTypeName(ScaleType type)
+	std::string scaleTypeName(ScaleType type)
 	{
+		if (const auto value = static_cast<uint8_t>(type); value >= g_firstUserScale)
+		{
+			UserScaleNames& own = userScaleNames();
+			const std::scoped_lock lock(own.mutex);
+			return own.places.at(value - g_firstUserScale).name;
+		}
 		return scaleEntry(type).name;
 	}
 
@@ -413,7 +458,61 @@ namespace gnubase::engine::midi
 		for (const ScaleEntry& entry : g_scales)
 			if (name == entry.name)
 				return entry.type;
+		UserScaleNames& own = userScaleNames();
+		const std::scoped_lock lock(own.mutex);
+		for (const size_t place : own.order)
+			if (own.places.at(place).name == name)
+				return static_cast<ScaleType>(g_firstUserScale + place);
 		return std::nullopt;
+	}
+
+	void setUserScales(const std::vector<UserScale>& scales, const std::vector<std::string>& unused)
+	{
+		UserScaleNames& own = userScaleNames();
+		const std::scoped_lock lock(own.mutex);
+		for (UserScaleNames::Place& place : own.places)
+			place.there = false;
+		own.order.clear();
+		own.unused = unused;
+		for (const UserScale& scale : scales)
+		{
+			const auto find = [&own](const auto& matches)
+			{
+				return static_cast<size_t>(
+					std::find_if(own.places.begin(), own.places.end(), matches) - own.places.begin());
+			};
+			size_t at = find([&scale](const auto& place) { return place.name == scale.name; });
+			if (scale.name.empty() || (at < g_maxUserScales && own.places.at(at).there) ||
+				std::any_of(std::begin(g_scales), std::end(g_scales),
+					[&scale](const ScaleEntry& entry) { return scale.name == entry.name; }))
+				continue;
+			if (at == g_maxUserScales)
+				at = find([](const auto& place) { return place.name.empty(); });
+			if (at == g_maxUserScales)
+				at = find([](const auto& place) { return !place.there; });
+			if (at == g_maxUserScales)
+				break;
+			uint32_t notes = 1;
+			for (const int step : scale.steps)
+				notes |= 1U << static_cast<uint32_t>(floorMod(step, 12));
+			g_userScaleNotes.at(at).store(static_cast<uint16_t>(notes), std::memory_order_relaxed);
+			own.places.at(at) = {scale.name, true, scale.use};
+			own.order.push_back(at);
+		}
+	}
+
+	std::vector<std::string> usedScaleNames()
+	{
+		UserScaleNames& own = userScaleNames();
+		const std::scoped_lock lock(own.mutex);
+		std::vector<std::string> names;
+		for (const ScaleEntry& entry : g_scales)
+			if (std::find(own.unused.begin(), own.unused.end(), entry.name) == own.unused.end())
+				names.emplace_back(entry.name);
+		for (const size_t place : own.order)
+			if (own.places.at(place).use)
+				names.push_back(own.places.at(place).name);
+		return names;
 	}
 
 	std::vector<std::string> scaleTypeNames()
@@ -426,7 +525,7 @@ namespace gnubase::engine::midi
 
 	std::vector<int> scaleSteps(ScaleType type)
 	{
-		const ScaleEntry& entry = scaleEntry(type);
+		const ScaleEntry entry = scaleEntry(type);
 		return {entry.steps.begin(), entry.steps.begin() + entry.size};
 	}
 

@@ -41,6 +41,7 @@ namespace gnubase::engine::midi
 
 	// Transpose.
 
+	// From g_firstUserScale on, the user's own scales (setUserScales).
 	enum class ScaleType : uint8_t
 	{
 		Major,
@@ -66,11 +67,26 @@ namespace gnubase::engine::midi
 		WholeHalfDiminished, // whole step first
 	};
 
-	const char* scaleTypeName(ScaleType type);
+	std::string scaleTypeName(ScaleType type);
 	std::optional<ScaleType> scaleTypeFromName(const std::string& name);
-	std::vector<std::string> scaleTypeNames();
+	std::vector<std::string> scaleTypeNames(); // the factory scales', without the user's own
 	// A scale type's notes as intervals from its root, from the lowest up.
 	std::vector<int> scaleSteps(ScaleType type);
+
+	// The user's own scales and the scales in use (Musical Scale Setup, reference manual pp. 1331-1332), which the
+	// user setting midi.scales has for the whole application, from any thread but the audio threads. A scale that goes
+	// keeps its type and notes for what still holds it, such as an input transformer, but no name finds it anymore. Of
+	// scales with the same name the first counts, and a factory scale's name stays the factory scale's.
+	inline constexpr uint8_t g_firstUserScale = 128;
+	struct UserScale
+	{
+		std::string name;
+		std::vector<int> steps; // 0 to 11; the root always belongs to it
+		bool use = true;
+	};
+	void setUserScales(const std::vector<UserScale>& scales, const std::vector<std::string>& unused);
+	// The names of the scales that the lists offer: the factory scales but the unused ones, then the user's in use.
+	std::vector<std::string> usedScaleNames();
 
 	struct Scale
 	{

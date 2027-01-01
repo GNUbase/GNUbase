@@ -1843,6 +1843,16 @@ namespace gnubase::app
 					m_docking.open("chordPads");
 			}});
 		m_keys.bind({"Mod+Shift+C", "window.chordPads"});
+		m_keys.add({"window.musicalScales",
+			"Opens the Musical Scale Setup, which adds, changes and removes the user's own musical scales and chooses "
+			"the scales that the lists offer. It plays scales on the selected MIDI or instrument track.",
+			[this](ui::Window& window, Rml::Element* /*zone*/)
+			{
+				std::string tracks;
+				for (const uint64_t track : m_trackList ? m_trackList->selection() : std::vector<uint64_t>())
+					tracks += (tracks.empty() ? "" : ",") + std::to_string(track);
+				openDialog(window, "musical-scales.rml", {{"tracks", tracks}});
+			}});
 		m_keys.add({"window.chordEditor",
 			"Shows or hides the chord editor with the Chord Assistant, for the selected chord event, in the lower "
 			"zone.",
