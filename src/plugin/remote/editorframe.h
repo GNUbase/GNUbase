@@ -28,6 +28,12 @@ namespace gnubase::plugin::remote
 		virtual void frameScaled(double scale) = 0;
 		// A key press or release that the editor doesn't use.
 		virtual void frameKey(const KeyEvent& key) = 0;
+		// The frame window's outer rectangle on the desktop, in its pixels, changed: it moved, the user or the editor
+		// resized it, or its borders or scale changed.
+		virtual void frameMoved(int32_t x, int32_t y, uint32_t width, uint32_t height) = 0;
+		// A mouse button went down in a window of the frame or of its view, as a click into the editor is: GNUbase
+		// closes the menus its editor header has open, which a click outside them closes (#69).
+		virtual void framePressed() = 0;
 
 	protected:
 		~EditorFrameListener() = default;
@@ -46,12 +52,16 @@ namespace gnubase::plugin::remote
 
 		// The parent for the editor's view.
 		virtual WindowHandle window() const = 0;
+		// The frame window's outer rectangle on the desktop, in its pixels; false where the host has no frames.
+		virtual bool bounds(EditorArea& /*bounds*/) const { return false; }
 		// Tells the listener nothing: only the user's changes are reported.
 		virtual void setSize(uint32_t width, uint32_t height) = 0;
 		// Whether the user can drag its border.
 		virtual void setResizable(bool resizable) = 0;
 		virtual void show() = 0;
 		virtual void hide() = 0;
+		// The window of GNUbase's that it is to stay in front of, where the host can't find it itself: on Wayland.
+		virtual void setOwner(const WindowHandle& /*owner*/) {}
 		// What its content shows, also where no monitor shows it: the editor paints it now. False while it is hidden
 		// or if the system can't.
 		virtual bool capture(EditorImage& image) = 0;

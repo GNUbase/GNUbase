@@ -1,0 +1,67 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Names a plugin preset that the plugin editor header's Preset Management menu saves, or marks as the plugin's default
+     (#69, docs/features/plugin-editor-windows.md). Its attributes are slot and default ("true" to make it the plugin's
+     default preset too). OK saves with plugin.savePreset when the name isn't empty. -->
+<rml>
+<head>
+	<title>Save Preset</title>
+	<script>
+		PluginPresetSave = {}
+		local function escape(value)
+			return tostring(value):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"})
+		end
+
+		local function check(document)
+			local field = document:GetElementById("plugin-preset-save-name")
+			local name = tostring(field and field:GetAttribute("value") or "")
+			local ok = document:GetElementById("plugin-preset-save-ok")
+			if name:match("%S") then ok:RemoveAttribute("disabled") else ok:SetAttribute("disabled", "") end
+		end
+
+		function PluginPresetSave.open(document)
+			local default = document:GetAttribute("default") == "true"
+			local field = document:GetElementById("plugin-preset-save-name")
+			if default then
+				field:SetAttribute("value", "Default")
+				document:GetElementById("plugin-preset-save-title").inner_rml =
+					escape(gnubase.ui.translate{id = "pluginHeader.presetDefaultTitle"})
+			end
+			check(document)
+			field:Focus()
+		end
+
+		function PluginPresetSave.changed(document) check(document) end
+
+		function PluginPresetSave.save(document)
+			local slot = tonumber(document:GetAttribute("slot") or "0")
+			local name = tostring(document:GetElementById("plugin-preset-save-name"):GetAttribute("value") or "")
+			if not slot or slot == 0 or not name:match("%S") then return end
+			local parameters = {slot = slot, name = name}
+			if document:GetAttribute("default") == "true" then parameters.default = true end
+			local ok, failure = pcall(gnubase.plugin.savePreset, parameters)
+			if not ok then
+				document:GetElementById("plugin-preset-save-message").inner_rml = escape(tostring(failure))
+				return
+			end
+			document:Close()
+		end
+	</script>
+</head>
+<body data-i18n-help="help.dialog.pluginPresetSave" data-i18n-document-title="pluginHeader.savePresetTitle"
+	onshow="PluginPresetSave.open(document)">
+	<dialog id="plugin-preset-save-dialog">
+		<div class="dialog-titlebar" id="plugin-preset-save-title" data-i18n="pluginHeader.savePresetTitle"/>
+		<div class="row">
+			<label for="plugin-preset-save-name" data-i18n="common.name"/>
+			<input type="text" id="plugin-preset-save-name" data-i18n-title="pluginHeader.presetName"
+				autofocus="autofocus" onchange="PluginPresetSave.changed(document)"/>
+		</div>
+		<p id="plugin-preset-save-message" data-i18n-user=""/>
+		<div class="row buttons">
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button class="primary" id="plugin-preset-save-ok" disabled="" data-i18n="common.ok"
+				onclick="PluginPresetSave.save(document)"/>
+		</div>
+	</dialog>
+</body>
+</rml>

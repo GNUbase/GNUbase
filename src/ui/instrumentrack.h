@@ -2,6 +2,7 @@
 #pragma once
 
 #include "ui/enginebinding.h"
+#include "ui/instrumentchoices.h"
 #include "ui/meterpanel.h"
 #include "ui/pluginproblems.h"
 #include "ui/stringtable.h"
@@ -46,9 +47,11 @@ namespace gnubase::ui
 		void ProcessEvent(Rml::Event& event) override;
 		void processors();
 		// The instrument selector (reference manual p. 984): the active collection's offered built-in and third-party
-		// instruments, its search field and the Plug-in Collections and Options submenu, for the slot it opened for.
+		// instruments, the external instruments that are set up, its search field and the Plug-in Collections and
+		// Options submenu, for the slot it opened for.
 		void fillSelector();
-		// The display name of an instrument id: a built-in's from processor.list, a plugin's from plugins.get.
+		// The display name of an instrument id: a built-in's from processor.list, a plugin's from plugins.get, and an
+		// external instrument's without the prefix of its id.
 		std::string displayName(const std::string& id) const;
 		void request();
 		void read(const engine::Json& project);
@@ -126,6 +129,7 @@ namespace gnubase::ui
 		bool m_showing = false;
 		ChannelSteps m_channelSteps; // channel-only steps update controls without full reads unless the slot changes
 		PluginProblems m_problems;
+		InstrumentChoices m_choices; // the external instruments that are set up, which the selector lists
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 		std::vector<Subscription> m_changed;
 		std::optional<MidiActivityLights> m_lights;

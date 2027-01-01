@@ -308,6 +308,9 @@ namespace
 		bool failProcess = false;
 		bool created = false;
 		bool floatingOnly = false;
+		std::optional<gnubase::plugin::WindowApi> showsNothingOn;
+		std::vector<gnubase::plugin::WindowApi> createdOn;
+		std::string owner;
 		uint32_t width = 640;
 		uint32_t height = 480;
 
@@ -332,11 +335,12 @@ namespace
 			++guiCalls;
 			return floating || !floatingOnly;
 		}
-		bool guiCreate(gnubase::plugin::WindowApi /*api*/, bool /*floating*/) override
+		bool guiCreate(gnubase::plugin::WindowApi api, bool /*floating*/) override
 		{
 			++guiCalls;
 			if (created)
 				return false;
+			createdOn.push_back(api);
 			created = true;
 			return true;
 		}
@@ -388,15 +392,16 @@ namespace
 			++guiCalls;
 			return created;
 		}
-		bool guiSetTransient(const gnubase::plugin::WindowHandle& /*owner*/) override
+		bool guiSetTransient(const gnubase::plugin::WindowHandle& window) override
 		{
 			++guiCalls;
+			owner = window.exported;
 			return created;
 		}
 		bool guiShow() override
 		{
 			++guiCalls;
-			return created;
+			return created && (!showsNothingOn || createdOn.back() != *showsNothingOn);
 		}
 		bool guiHide() override
 		{
@@ -1656,6 +1661,49 @@ TEST_CASE("the slots' plugins get offline blocks while the engine renders offlin
 	processBlock(*processor, left, right);
 	CHECK(made->mode == gnubase::plugin::ProcessMode::Realtime);
 }
+
+#ifdef __linux__
+TEST_CASE("a slot's editor opens on Wayland while GNUbase names its window there, else on X11", "[unit]")
+{
+	using gnubase::plugin::WindowApi;
+	plugins::HostManager jobs;
+	EditorPlugin* made = nullptr;
+	plugins::SlotInstances slots(
+		jobs, [] {}, [](uint64_t /*generation*/) { return true; },
+		[&made](const std::string& /*plugin*/, uint32_t /*channels*/,
+			gnubase::plugin::Host& /*host*/) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{
+			auto plugin = std::make_unique<EditorPlugin>();
+			made = plugin.get();
+			return plugin;
+		});
+	RenderSlot slot;
+	slot.id = 1;
+	slot.plugin = "test:editor";
+	slots.update({{&slot, 2}}, 48000.0, 128);
+	jobs.run([] {}).get();
+	slots.update({{&slot, 2}}, 48000.0, 128); // in the graph now
+	REQUIRE(made != nullptr);
+	const auto opens = [&]
+	{
+		made->createdOn.clear();
+		plugins::SlotInstances::PendingEditor opening = slots.openEditor(1, false, 1.0);
+		plugins::SlotInstances::PendingEditor closing = slots.closeEditor(1);
+		CHECK(opening.result.get().ok);
+		CHECK(closing.result.get().changed);
+		return made->createdOn;
+	};
+
+	CHECK(opens() == std::vector{WindowApi::X11});
+	CHECK(made->owner.empty());
+	jobs.setEditorOwner("exported-7");
+	CHECK(opens() == std::vector{WindowApi::Wayland});
+	CHECK(made->owner == "exported-7");
+	// Such as one that says it can, but finds something missing.
+	made->showsNothingOn = WindowApi::Wayland;
+	CHECK(opens() == std::vector{WindowApi::Wayland, WindowApi::X11});
+}
+#endif
 
 TEST_CASE("resizing a slot's editor updates its tracked size and requires an open editor", "[unit]")
 {
