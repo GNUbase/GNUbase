@@ -1317,6 +1317,11 @@ namespace gnubase::engine::settings
 				{"meter.truePeakTolerance",
 					"True Peak threshold's tolerance (reference manual p. 539), 0 to 10, in dB.",
 					Json{{"type", "number"}, {"minimum", 0}, {"maximum", 10}}, 0.0},
+				{"mixer.meterBridgeType",
+					"The Meter Bridge's meter type in the mixer windows (reference manual p. 439): ppm (a Peak Program "
+					"Meter bar per side on the +3 dB digital scale, as the channel strips' meters) or wave (a waveform "
+					"of each channel's recent levels). The Meter Bridge's context menu picks it.",
+					Json{{"type", "string"}, {"enum", {"ppm", "wave"}}}, "ppm"},
 				{"mixer.showTrimAutomation",
 					"Whether the mixer's channel strips show the Trim Automation button beside Read and Write "
 					"Automation "

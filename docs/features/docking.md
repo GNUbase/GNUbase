@@ -20,7 +20,8 @@ strips above and below a row of zones, where the main zone takes what the others
 | `resizable="trackList"` | An element inside a zone that a splitter sizes, such as the track list; `size` is its default size in dp, its width, or its height in a flex column. |
 | `strip="infoLine"` | A strip; `default="hidden"` hides it by default, `default="title-bar"` only where the title bar's context menu has Show Menu Bar to show it again, on Windows (#2092). A strip registered with `Docking::addStrip` is movable: it can dock at the window's top or bottom, by its grip or its context menu, and float in a window of its own if it has a `create` (#1322) |
 | `strip-place="top|bottom|floating"` | A menu item, in a strip's context menu, that docks the strip at the window's top or bottom, or floats it in a window of its own; checked follows where the strip is. A movable strip's context menu that has none gets them from the docking system (#1322) |
-| `toggle="left"` | A toggle button or menu item that shows or hides that zone or strip. |
+| `zone-panel="channelOverview"` | A panel inside a zone, such as the mixer window's Channel Overview: hidden as its default, it stays where it is, and a toggle shows and hides it as a strip's does. `ui.layout` keeps its shown state with the window's strips. |
+| `toggle="left"` | A toggle button or menu item that shows or hides that zone, strip or panel. |
 | `hide="lower"` | A button that hides that zone or strip, such as Close Lower Zone. |
 | `sections="channel"` | A container of the set of sections `channel`, such as each of the mixer's channels. Its children with `section="eq"` are the sections, with a `label` for the setup pane and `default="hidden"` to hide one by default. |
 | `setup="channel"` | A setup pane's list of that set's sections, which the docking system fills. |
@@ -451,5 +452,7 @@ frontmost window that isn't minimized. In the app's UI, `tests/historypanel_test
 `window.pool` and the results of `pool.removeUnused`, `media.removeMissing` and `media.conform` bring a floating
 panel's window to the front, through `Shell::onRaise`.
 
-`tests/localizeddialogs_ui_tests.cpp` audits the docking strip items, grip tooltip and setup preset dialog in pseudo
-mode.
+`tests/docking_tests.cpp` checks a window's zone panel: hidden by default, shown and hidden by its setup pane toggle,
+kept in `ui.layout` with the window's strips and left in the main zone, not moved like a strip, and following a
+`ui.layout` change from another client. `tests/localizeddialogs_ui_tests.cpp` audits the docking strip items, grip
+tooltip and setup preset dialog in pseudo mode.

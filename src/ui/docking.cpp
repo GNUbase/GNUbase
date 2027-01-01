@@ -1039,10 +1039,12 @@ namespace gnubase::ui
 		if (value != nullptr && value->is_object())
 			if (const Json* shown = find(*value, {"visible"}); shown != nullptr && shown->is_boolean())
 				return shown->get<bool>();
-		const Rml::Element* strip = element(window, "[strip=" + name + "]");
-		if (strip == nullptr)
+		const Rml::Element* shownBy = element(window, "[strip=" + name + "]");
+		if (shownBy == nullptr)
+			shownBy = element(window, "[zone-panel=" + name + "]");
+		if (shownBy == nullptr)
 			return true;
-		const std::string shown = attribute(*strip, "default");
+		const std::string shown = attribute(*shownBy, "default");
 		return shown != "hidden" && (shown != "title-bar" || !g_menuBarInTitleBar);
 	}
 
@@ -1707,6 +1709,9 @@ namespace gnubase::ui
 			stripElement->SetClass("hidden", floating || !visible(window, name));
 			(place == "top" ? tops : bottoms).push_back(stripElement);
 		}
+		// Panels stay where they are in the window, inside a zone, and show and hide as strips do.
+		for (Rml::Element* panel : elements(*document, "[zone-panel]"))
+			panel->SetClass("hidden", !visible(window, attribute(*panel, "zone-panel")));
 		if (Rml::Element* zones = document->QuerySelector(".zones"))
 			if (Rml::Element* parent = zones->GetParentNode())
 			{

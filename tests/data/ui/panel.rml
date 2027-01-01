@@ -1,0 +1,20 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- A docking window with a panel inside its main zone (docs/features/docking.md) for tests/docking_tests.cpp: the
+     panel shows and hides from its toggle and ui.layout as a strip does, without leaving the main zone. -->
+<rml>
+<head>
+	<title>Panel</title>
+	<style>
+		body { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+	</style>
+</head>
+<body class="docking">
+	<div class="zones">
+		<div id="main-zone" zone="main">
+			<button id="overview-toggle" type="toggle" toggle="channelOverview">Channel Overview</button>
+			<div id="main-panel" zone-panel="channelOverview" default="hidden">Overview</div>
+			<div id="main-other">Other</div>
+		</div>
+	</div>
+</body>
+</rml>

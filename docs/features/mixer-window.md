@@ -100,6 +100,14 @@ values.
     #mixer-right-zone        Show/Hide Right Zone (windows only), where the control room shows (p. 520,
                              control-room.md)
     #mixer-layout            Set up Window Layout, the setup pane #mixer-layout-pane
+  .mixer-overview[zone-panel=channelOverview]    Channel Overview (mixer windows only), hidden by default:
+    .mixer-overview-channels                        the boxes .mixer-overview-box[overview-channel=<id>], .selected
+                                                    while their channel is selected
+  .mixer-meter-bridge[zone-panel=meterBridge]    Meter Bridge (mixer windows only), hidden by default, contextmenu
+                                                 #mixer-meter-bridge-menu
+    .mixer-bridge-channel[bridge-channel=<id>]      a cell per metered channel: .mixer-bridge-name and
+                                                    .mixer-bridge-meter, with <meter> bars (PPM) or .mixer-bridge-wave
+                                                    bars (.meter-fill, Wave)
   .mixer-fader-section
     .mixer-locked-zone[side=left]    the strips the Zones tab locked to the left of the fader section
     .mixer-channels[channel-width][section-height]   the fader section, scrolled sideways, with the zoom steps
@@ -266,6 +274,17 @@ matches nothing before that.
   Link Mixer Windows (p. 462) sends `mixer.set` `linked` and is checked while the window is linked, and is not in the
   lower zone's menu. Global Meter Settings has the items of a meter's context menu (Hold Peaks, Hold Forever, the meter
   position and Reset Meters, p. 467), which follow the meter settings in both menus.
+- **Channel Overview and Meter Bridge** (p. 439): the mixer windows have both above the fader section, hidden by
+  default; Set up Window Layout shows and hides them, and `ui.layout` keeps them with the window's strips
+  (`windows.<window>.strips.channelOverview` and `strips.meterBridge`). The lower zone's mixer and the channel
+  settings window have neither. The Channel Overview shows a box for every channel the fader section shows, in its
+  order and with the channel's name; a click selects the channel, Ctrl/Cmd-click toggles it and Shift-click selects
+  the range from the anchor, and the fader section scrolls to the channel's strip, so the overview navigates to
+  channels that are out of view. The boxes sit in a row that scrolls sideways when there are more than fit. The
+  Meter Bridge shows the levels of the channels that have meters, a cell per channel with its name: as PPM, a
+  `<meter>` bar per side on the +3 dB digital scale with the strip meters' level and peak mark, or as Wave, a
+  row of bars of the channel's recent levels. Its context menu picks PPM or Wave, the user setting
+  `mixer.meterBridgeType` (PPM by default), and follows it when another client changes it.
 - **Set up Window Layout** (p. 439): the setup pane ([docking.md](docking.md)) shows and hides the left and right
   zones (in a window) and the strips' sections Pictures, Routing, Pre, Equalizer, Strip, Sends, Cue Sends (in a
   window), Direct Routing, Device Panel, Quick Controls, Notepad and Fader, and reorders them, with Show All, Reset
@@ -383,10 +402,10 @@ below their -60 dB end to silence: the UI keeps each bar's level and lowers it b
 
 ## Not yet
 
-The channel overview and the meter bridge; channel visibility configurations, the transport buttons of
-the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and the
-Functions menu's other items (pp. 461-462): Link Sections to Configurations and After Fader Listen Mode. The windows' places are kept in `ui.layout` and
-workspaces ([workspaces.md](workspaces.md)).
+Channel visibility configurations, the transport buttons of the toolbar (the state buttons: solo-mute-listen.md); the
+track pictures browser and pictures in the track list; and the Functions menu's other items (pp. 461-462): Link
+Sections to Configurations and After Fader Listen Mode. The windows' places are kept in `ui.layout` and workspaces
+([workspaces.md](workspaces.md)).
 
 ## Checks
 
@@ -513,6 +532,12 @@ workspaces ([workspaces.md](workspaces.md)).
   slot 1's destination changes the output, and another client's change shows (see [routing.md](routing.md)).
 - `tests/mixerwindow_tests.cpp`: `window.lowerZoneMixer` brings the lower zone mixer's window to the front while the
   panel is in a window of its own, and its description says so.
+- `tests/mixerwindow_tests.cpp`: the mixer window's Channel Overview shows a box per shown channel, follows its
+  channels' order, names and the visibility changes, selects a channel on a click, Ctrl-click and Shift-click, and
+  scrolls the fader section to a strip out of view; the Meter Bridge shows a cell per metered channel, its PPM bars
+  with the strip meters' levels and peaks, switches to Wave from its context menu or from `mixer.meterBridgeType`
+  set by another client, follows the menu's checks, and comes back shown after the window closes and opens again;
+  both panels are in the mixer windows only and have no untranslated text in pseudo mode.
 - `tests/mixerwindow_tests.cpp`: the window's toolbar, its audio, MIDI, VCA and bus strips with every section shown, its
   menus and pop-up menus, and its Visibility, Zones, History and Snapshots tabs are audited in pseudo mode, with
   channel, track, bus, group, snapshot and parameter names as user data and fixed options still checked.

@@ -70,6 +70,7 @@ namespace gnubase::ui
 		// What a channel's meter strings (readMeters) end with: the peak level, the clipping and the reductions.
 		constexpr size_t g_meterTail = 2 + engine::StripModuleCount;
 		constexpr float g_meterEnd = 0.001f;       // -60 dB, where a channel meter's bar ends
+		constexpr int g_bridgeWaveBars = 16;       // the Meter Bridge's Wave bars per side
 		constexpr int g_sends = 16;                // engine::g_maxSends
 		constexpr int g_cueSends = 8;              // engine::g_maxCueMixes
 		constexpr int g_directRoutes = 8;          // engine::g_maxDirectRoutes
@@ -1379,14 +1380,35 @@ namespace gnubase::ui
 				R"(<button id="mixer-right-zone" type="toggle" toggle="right" class="icon-only" title=")" +
 				t("toolbar.showRight") + R"("><svg class="icon" src="../icons/layout-right-zone.svg"/></button>)";
 		rml += R"(<button id="mixer-layout" menu="mixer-layout-pane" class="icon-only" title=")" +
-			t("toolbar.windowLayout") +
-			R"("><svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
-			// The fader section (reference manual pp. 436-437, 443): the strips locked to its left or right by the
-			// Zones tab stay at that edge, the others scroll between them.
+			t("toolbar.windowLayout") + R"("><svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)";
+		// The Channel Overview and the Meter Bridge (reference manual p. 439), above the fader section in the mixer
+		// windows only; Set up Window Layout shows and hides them.
+		if (m_kind == MixerKind::Window)
+			rml += R"(<div class="mixer-overview" zone-panel="channelOverview" default="hidden" )"
+				   R"(data-i18n-help="help.mixer.channelOverview"><div class="mixer-overview-channels list"/></div>)"
+				   R"(<div class="mixer-meter-bridge" zone-panel="meterBridge" default="hidden" )"
+				   R"(contextmenu="mixer-meter-bridge-menu" data-i18n-help="help.mixer.meterBridge">)"
+				   R"(<div class="mixer-bridge-channels"/></div>)";
+		// The fader section (reference manual pp. 436-437, 443): the strips locked to its left or right by the Zones
+		// tab stay at that edge, the others scroll between them.
+		rml +=
 			R"(<div class="mixer-fader-section"><div class="mixer-locked-zone" side="left"/><div class="mixer-channels")" +
 			std::string(settings ? "" : R"( contextmenu="mixer-channels-menu")") +
 			R"("><div class="mixer-drop-line"/></div><div class="mixer-locked-zone" side="right"/></div></div>)";
 		root.SetInnerRML(rml);
+		if (m_kind == MixerKind::Window)
+		{
+			if (Rml::Element* overview = root.QuerySelector(".mixer-overview"))
+			{
+				m_overview = overview->GetObserverPtr();
+				localize(*overview, m_strings);
+			}
+			if (Rml::Element* bridge = root.QuerySelector(".mixer-meter-bridge"))
+			{
+				m_bridge = bridge->GetObserverPtr();
+				localize(*bridge, m_strings);
+			}
+		}
 		if (!settings)
 			m_snapshots = std::make_unique<MixerSnapshots>(
 				m_binding, m_strings, *root.QuerySelector(".mixer-toolbar"),
@@ -1408,7 +1430,9 @@ namespace gnubase::ui
 		// the pane, for platforms whose title bar has no Show Menu Bar item.
 		std::string layout;
 		if (m_kind == MixerKind::Window)
-			layout += R"(<button type="toggle" toggle="menuBar">)" + t("windowLayout.menuBar") +
+			layout += R"(<button type="toggle" toggle="channelOverview">)" + t("windowLayout.channelOverview") +
+				R"(</button><button type="toggle" toggle="meterBridge">)" + t("windowLayout.meterBridge") +
+				R"(</button><button type="toggle" toggle="menuBar">)" + t("windowLayout.menuBar") +
 				R"(</button><button type="toggle" toggle="left">)" + t("windowLayout.leftZone") +
 				R"(</button><button type="toggle" toggle="right">)" + t("windowLayout.rightZone") + "</button>";
 		layout += R"(<button type="toggle" trim-toggle="">)" + t("automation.showTrim") + "</button>" +
@@ -1488,6 +1512,11 @@ namespace gnubase::ui
 		// Of the other controls that modulators move: only their item (reference manual p. 1072).
 		menus.emplace_back(R"(<menu id="mixer-parameter-menu">)", "");
 		menus.emplace_back(R"(<menu id="mixer-meter-menu">)", meterItemsRml(m_strings));
+		// The Meter Bridge's context menu chooses PPM or Wave (reference manual p. 439).
+		if (m_kind == MixerKind::Window)
+			menus.emplace_back(R"(<menu id="mixer-meter-bridge-menu">)",
+				item(R"(bridge-type="ppm" checked="")", "mixer.bridgeTypePpm") +
+					item(R"(bridge-type="wave")", "mixer.bridgeTypeWave"));
 		// The Quick Controls section header's menu (reference manual pp. 495-496, 1012-1013).
 		menus.emplace_back(R"(<menu id="mixer-quickcontrols-menu">)",
 			R"(<menuitem submenu="quickControlsView">)" + encode(strings.text("quickControls.showAs")) + R"(<menu>)" +
@@ -1713,11 +1742,11 @@ namespace gnubase::ui
 						requestLatencies();
 				}
 			}));
-		for (const char* key :
-			{"audio.constrainLatency", "audio.defaultSendLevel", "audio.eqTransition", "meter.colorHandles",
-				"meter.holdPeaks", "meter.holdForever", "meter.peakHoldTime", "meter.position", "meter.fallback",
-				"ui.colorizeMixerChannels", "ui.colorStrength", "ui.showSelectedChannelColor", "ui.selectionBrightness",
-				"ui.selectOnSolo", "mixer.scrollToSelectedChannel", "mixer.showTrimAutomation"})
+		for (const char* key : {"audio.constrainLatency", "audio.defaultSendLevel", "audio.eqTransition",
+				 "meter.colorHandles", "meter.holdPeaks", "meter.holdForever", "meter.peakHoldTime", "meter.position",
+				 "meter.fallback", "ui.colorizeMixerChannels", "ui.colorStrength", "ui.showSelectedChannelColor",
+				 "ui.selectionBrightness", "ui.selectOnSolo", "mixer.scrollToSelectedChannel",
+				 "mixer.showTrimAutomation", "mixer.meterBridgeType"})
 			m_binding.send("settings.get", {{"key", key}},
 				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 				{
@@ -1794,6 +1823,22 @@ namespace gnubase::ui
 				if (visible)
 					requestQuickControls();
 			}));
+
+		// The Channel Overview and Meter Bridge (reference manual p. 439): what they show is made while they are
+		// shown, and taken away while Set up Window Layout hides them.
+		if (m_kind == MixerKind::Window)
+			m_subscriptions.push_back(m_binding.watch<int>(
+				m_root.get(),
+				[this]
+				{
+					int shown = 0;
+					if (m_overview && !m_overview->IsClassSet("hidden"))
+						shown |= 1;
+					if (m_bridge && !m_bridge->IsClassSet("hidden"))
+						shown |= 2;
+					return shown;
+				},
+				[this](int) { showPanels(); }));
 
 		requestHardwarePorts();
 		for (const char* name : {"audio.changed", "audio.portsChanged", "bus.added", "bus.removed", "project.reset"})
@@ -2561,6 +2606,8 @@ namespace gnubase::ui
 		showSelection();
 		if (!m_awaited.empty())
 			selectTracks(std::vector<uint64_t>(m_awaited));
+		showOverview();
+		showBridge();
 		if (settings)
 			showSettingsToolbar();
 
@@ -2618,6 +2665,8 @@ namespace gnubase::ui
 			m_channels.begin(), m_channels.end(), [id](const MixerChannel& each) { return each.id == id; });
 		if (strip != m_stripOf.end() && channel != m_channels.end())
 			updateStrip(*strip->second, *channel);
+		showOverview();
+		showBridge();
 		showStates();
 		if (m_kind == MixerKind::ChannelSettings)
 			showSettingsToolbar();
@@ -3401,6 +3450,196 @@ namespace gnubase::ui
 						std::string(".mixer-reduction[module=") + g_modules.at(module) + "] .mixer-reduction-bar"))
 					bar->SetProperty("left", values[tail + 2 + module]);
 		}
+		showBridgeMeters(shown);
+	}
+
+	void Mixer::showPanels()
+	{
+		showOverview();
+		showBridge();
+	}
+
+	void Mixer::showOverview()
+	{
+		Rml::Element* panel = m_overview.get();
+		Rml::Element* list = panel != nullptr ? panel->QuerySelector(".mixer-overview-channels") : nullptr;
+		if (list == nullptr)
+			return;
+		if (panel->IsClassSet("hidden"))
+		{
+			if (list->GetNumChildren() > 0)
+				list->SetInnerRML("");
+			m_overviewRml.clear();
+			return;
+		}
+		std::string rml;
+		for (const uint64_t id : m_shown)
+		{
+			const auto found = std::find_if(
+				m_channels.begin(), m_channels.end(), [id](const MixerChannel& channel) { return channel.id == id; });
+			if (found == m_channels.end())
+				continue;
+			rml += R"(<div class="list-item mixer-overview-box" overview-channel=")" + std::to_string(id) +
+				R"(" data-i18n-user="" data-i18n-help="help.mixer.channelOverview" title=")" + encode(found->name) +
+				R"(">)" + encode(found->name) + "</div>";
+		}
+		if (rml != m_overviewRml)
+		{
+			m_overviewRml = rml;
+			list->SetInnerRML(rml);
+			localize(*list, m_strings);
+		}
+		showOverviewSelection();
+	}
+
+	void Mixer::showOverviewSelection()
+	{
+		Rml::Element* panel = m_overview.get();
+		Rml::Element* list = panel != nullptr ? panel->QuerySelector(".mixer-overview-channels") : nullptr;
+		if (list == nullptr)
+			return;
+		for (int i = 0; i < list->GetNumChildren(); ++i)
+		{
+			Rml::Element* box = list->GetChild(i);
+			box->SetClass("selected", m_selected.count(idAttribute(*box, "overview-channel")) != 0);
+		}
+	}
+
+	void Mixer::showBridge()
+	{
+		Rml::Element* panel = m_bridge.get();
+		Rml::Element* cells = panel != nullptr ? panel->QuerySelector(".mixer-bridge-channels") : nullptr;
+		if (cells == nullptr)
+			return;
+		if (panel->IsClassSet("hidden"))
+		{
+			if (cells->GetNumChildren() > 0 || !m_bridgeKey.empty())
+			{
+				cells->SetInnerRML("");
+				m_bridgeKey.clear();
+				m_bridgeWaves.clear();
+			}
+			return;
+		}
+		// The cells follow the metered channels and their names, in the meter type the setting picks.
+		std::string key = m_bridgeType;
+		for (const uint64_t id : *m_metered)
+		{
+			const auto found = std::find_if(
+				m_channels.begin(), m_channels.end(), [id](const MixerChannel& channel) { return channel.id == id; });
+			key += '|';
+			key += std::to_string(id);
+			key += ':';
+			if (found != m_channels.end())
+				key += found->name;
+		}
+		if (key == m_bridgeKey)
+			return;
+		m_bridgeKey = key;
+		m_bridgeWaves.clear();
+		std::string rml;
+		for (const uint64_t id : *m_metered)
+		{
+			const auto found = std::find_if(
+				m_channels.begin(), m_channels.end(), [id](const MixerChannel& channel) { return channel.id == id; });
+			const std::string name = found != m_channels.end() ? found->name : std::string();
+			rml += R"(<div class="mixer-bridge-channel" bridge-channel=")" + std::to_string(id) +
+				R"(" data-i18n-help="help.mixer.meterBridge"><span class="mixer-bridge-name" data-i18n-user="">)" +
+				encode(name) + R"(</span><div class="mixer-bridge-meter"/></div>)";
+		}
+		cells->SetInnerRML(rml);
+		localize(*cells, m_strings);
+		showMeters(readMeters());
+	}
+
+	void Mixer::showBridgeMeters(const std::vector<std::vector<std::string>>& shown)
+	{
+		Rml::Element* panel = m_bridge.get();
+		Rml::Element* cells = panel != nullptr ? panel->QuerySelector(".mixer-bridge-channels") : nullptr;
+		if (cells == nullptr || panel->IsClassSet("hidden"))
+			return;
+		const bool wave = m_bridgeType == "wave";
+		const float minimum = channelScale().min;
+		const float maximum = channelScale().max;
+		for (size_t i = 0; i < shown.size() && i < m_metered->size(); ++i)
+		{
+			Rml::Element* cell = cells->GetChild(static_cast<int>(i));
+			if (cell == nullptr || !cell->IsClassSet("mixer-bridge-channel"))
+				continue;
+			Rml::Element* box = cell->QuerySelector(".mixer-bridge-meter");
+			if (box == nullptr)
+				continue;
+			const uint64_t id = (*m_metered)[i];
+			const std::vector<std::string>& values = shown[i];
+			const size_t tail = values.size() - g_meterTail;
+			const auto channels = static_cast<int>(tail / 2);
+			if (box->GetNumChildren() != channels)
+			{
+				if (wave)
+				{
+					std::string rml;
+					for (int c = 0; c < channels; ++c)
+					{
+						rml += R"(<div class="mixer-bridge-wave">)";
+						for (int bar = 0; bar < g_bridgeWaveBars; ++bar)
+							rml += "<div class=\"meter-fill\" style=\"left: " +
+								widgets::format(static_cast<float>(bar) * 100.0F / g_bridgeWaveBars) + "%\"/>";
+						rml += "</div>";
+					}
+					box->SetInnerRML(rml);
+				}
+				else
+				{
+					std::string rml;
+					for (int c = 0; c < channels; ++c)
+						rml += "<meter min=\"" + widgets::format(minimum) + "\" max=\"" + widgets::format(maximum) +
+							"\"" + (m_handles.empty() ? std::string() : " handles=\"" + m_handles + "\"") + "/>";
+					box->SetInnerRML(rml);
+				}
+				m_bridgeWaves.erase(id);
+			}
+			if (!wave)
+			{
+				for (int c = 0; c < channels; ++c)
+				{
+					Rml::Element* meter = box->GetChild(c);
+					if (const std::string& value = values[2 * static_cast<size_t>(c)];
+						attribute(*meter, "value") != value)
+						meter->SetAttribute("value", value);
+					if (const std::string& mark = values[(2 * static_cast<size_t>(c)) + 1]; mark.empty())
+						meter->RemoveAttribute("peak");
+					else if (attribute(*meter, "peak") != mark)
+						meter->SetAttribute("peak", mark);
+				}
+				continue;
+			}
+			// Wave: each side's last frames, the newest at the right; only the bars that changed move.
+			std::vector<std::vector<float>>& sides = m_bridgeWaves[id];
+			sides.resize(static_cast<size_t>(channels), std::vector<float>(g_bridgeWaveBars, 0.0F));
+			for (int c = 0; c < channels; ++c)
+			{
+				std::vector<float>& history = sides[static_cast<size_t>(c)];
+				if (static_cast<int>(history.size()) != g_bridgeWaveBars)
+					history.assign(g_bridgeWaveBars, 0.0F);
+				const float db = std::stof(values[2 * static_cast<size_t>(c)]);
+				const float fraction =
+					maximum > minimum ? std::clamp((db - minimum) / (maximum - minimum), 0.0F, 1.0F) : 0.0F;
+				const std::vector<float> before = history;
+				std::move(history.begin() + 1, history.end(), history.begin());
+				history.back() = fraction;
+				Rml::Element* waveElement = box->GetChild(c);
+				for (int bar = 0; bar < g_bridgeWaveBars && waveElement != nullptr; ++bar)
+				{
+					Rml::Element* fill = waveElement->GetChild(bar);
+					if (fill == nullptr ||
+						std::abs(before[static_cast<size_t>(bar)] - history[static_cast<size_t>(bar)]) < 0.004F)
+						continue;
+					const float value = history[static_cast<size_t>(bar)];
+					fill->SetProperty("top", widgets::format((1.0F - value) * 50.0F) + "%");
+					fill->SetProperty("height", widgets::format(value * 100.0F) + "%");
+				}
+			}
+		}
 	}
 
 	void Mixer::setting(const std::string& key, const Json& value)
@@ -3444,6 +3683,24 @@ namespace gnubase::ui
 						trim->SetClass("hidden", !m_showTrimAutomation);
 			return;
 		}
+		if (key == "mixer.meterBridgeType")
+		{
+			// The Meter Bridge's meter type (reference manual p. 439): PPM or Wave.
+			const std::string type = value.is_string() ? value.get<std::string>() : std::string();
+			if (type != "ppm" && type != "wave")
+				return;
+			if (Rml::Element* bridgeMenu = this->menu("mixer-meter-bridge-menu"))
+				for (int i = 0; i < bridgeMenu->GetNumChildren(); ++i)
+					if (Rml::Element* item = bridgeMenu->GetChild(i); item->HasAttribute("bridge-type"))
+						setChecked(*item, attribute(*item, "bridge-type") == type);
+			if (type != m_bridgeType)
+			{
+				m_bridgeType = type;
+				m_bridgeKey.clear();
+				showBridge();
+			}
+			return;
+		}
 		if (key == "meter.position")
 		{
 			// The engine measures there (meter.get): the menus only show where.
@@ -3474,6 +3731,12 @@ namespace gnubase::ui
 			Rml::ElementList meters;
 			if (m_faderSection) // the locked strips are outside the scrolled part
 				m_faderSection->QuerySelectorAll(meters, ".mixer-meter meter");
+			if (m_bridge)
+			{
+				Rml::ElementList bridgeMeters;
+				m_bridge->QuerySelectorAll(bridgeMeters, ".mixer-bridge-meter meter");
+				meters.insert(meters.end(), bridgeMeters.begin(), bridgeMeters.end());
+			}
 			for (Rml::Element* meter : meters)
 			{
 				if (m_handles.empty())
@@ -4362,6 +4625,7 @@ namespace gnubase::ui
 			strip->SetClass("selected", m_selected.count(id) != 0);
 			tintStrip(*strip);
 		}
+		showOverviewSelection();
 		// The toolbar's link group options: Link while channels are selected, Edit Link Group Settings while one of
 		// them is in a group or controls one, Sus, Abs and Q-Link lit while on.
 		if (Rml::Element* root = m_root.get())
@@ -5816,6 +6080,30 @@ namespace gnubase::ui
 			else if (target->HasAttribute("deactivate"))
 			{
 				m_binding.send("channel.deactivateAll", {{"state", attribute(*target, "deactivate")}});
+			}
+			else if (const Rml::Element* box = closest(target, "mixer-overview-box", m_root.get());
+				box != nullptr && target->HasAttribute("overview-channel"))
+			{
+				// The Channel Overview (reference manual p. 439): a click selects the channel and scrolls the fader
+				// section to its strip; Ctrl/Cmd-click toggles it, Shift-click selects the range from the anchor.
+				const uint64_t id = idAttribute(*target, "overview-channel");
+				if (held(event, "ctrl_key") || held(event, "meta_key"))
+					select(id, true, false);
+				else if (held(event, "shift_key"))
+					select(id, false, true);
+				else
+					select(id, false, false);
+				m_revealing = id;
+				scrollToRevealed();
+				target->ScrollIntoView({Rml::ScrollAlignment::Nearest, Rml::ScrollAlignment::Nearest,
+					Rml::ScrollBehavior::Instant, Rml::ScrollParentage::Closest});
+			}
+			else if (target->HasAttribute("bridge-type"))
+			{
+				// The Meter Bridge's context menu (reference manual p. 439): PPM or Wave.
+				const std::string type = attribute(*target, "bridge-type");
+				if (type != m_bridgeType)
+					m_binding.send("settings.set", {{"key", "mixer.meterBridgeType"}, {"value", type}});
 			}
 			else if (Rml::Element* controlElement = controlOf(target, m_root.get()))
 			{

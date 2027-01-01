@@ -469,6 +469,15 @@ namespace gnubase::ui
 		// A user setting the mixer shows: audio.defaultSendLevel, or a Global Meter Setting.
 		void setting(const std::string& key, const engine::Json& value);
 		void showMeters(const std::vector<std::vector<std::string>>& shown);
+		// The Channel Overview and the Meter Bridge (reference manual p. 439), in the mixer windows: showOverview
+		// fills the overview's boxes from the shown channels and showOverviewSelection marks the selected ones;
+		// showBridge fills the bridge's cells from the metered channels in the meter type mixer.meterBridgeType
+		// picks, and showBridgeMeters gives them the frame's levels; showPanels refreshes both when shown or hidden.
+		void showOverview();
+		void showOverviewSelection();
+		void showBridge();
+		void showBridgeMeters(const std::vector<std::vector<std::string>>& shown);
+		void showPanels();
 		// The display line's pop-up menu (reference manual p. 459), or with vca the VCA fader's (p. 516), filled for
 		// the channel as it opens; link does what its item says.
 		void showLinkMenu(uint64_t channel, bool vca = false);
@@ -661,6 +670,14 @@ namespace gnubase::ui
 		std::map<uint64_t, std::array<float, engine::StripModuleCount>> m_reductions;
 		std::chrono::steady_clock::time_point m_metersRead; // when readMeters read them last
 		Rml::ObserverPtr<Rml::Element> m_meterMenu;
+		// The mixer window's Channel Overview and Meter Bridge (reference manual p. 439), and what fills them.
+		Rml::ObserverPtr<Rml::Element> m_overview;
+		Rml::ObserverPtr<Rml::Element> m_bridge;
+		std::string m_overviewRml;        // the overview boxes' markup as it stands
+		std::string m_bridgeKey;          // what the bridge's cells are for: meter type, channels and their names
+		std::string m_bridgeType = "ppm"; // mixer.meterBridgeType
+		// Each metered channel's wave bars of the last frames, per side: fractions of the meter's scale.
+		std::map<uint64_t, std::vector<std::vector<float>>> m_bridgeWaves;
 
 		std::vector<Subscription> m_subscriptions;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it went

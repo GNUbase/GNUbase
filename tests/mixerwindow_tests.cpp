@@ -7799,3 +7799,222 @@ TEST_CASE("a mixer window's right zone shows the control room", "[ui]")
 	click(app, window, "#mixer-right-zone");
 	REQUIRE(app.waitUntil([&] { return !app.appUi().docking().visible("mixer1", "right"); }));
 }
+
+// The Channel Overview (reference manual p. 439): in a mixer window's Set up Window Layout pane, it shows a box for
+// every channel the mixer shows, and a click selects a channel and scrolls the fader section to its strip.
+TEST_CASE("the mixer window's Channel Overview shows the channels as boxes and navigates to them", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.appUi().showProject();
+	std::vector<Added> tracks;
+	for (int i = 1; i <= 16; ++i)
+		tracks.push_back(addTrack(app, "audio", "Track " + std::to_string(i)));
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 18; }));
+	ui::Docking& docking = app.appUi().docking();
+	CHECK(!docking.visible("mixer1", "channelOverview"));
+	CHECK(!docking.visible("mixer1", "meterBridge"));
+	CHECK(has(element(app, window, ".mixer-overview"), "hidden"));
+
+	// Set up Window Layout shows the Channel Overview and the Meter Bridge (p. 439), in a mixer window.
+	click(app, window, "#mixer-layout");
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, window, "#mixer-layout-pane [toggle=channelOverview]").size() == 1; }));
+	CHECK(elements(app, window, "#mixer-layout-pane [toggle=meterBridge]").size() == 1);
+	click(app, window, "#mixer-layout-pane [toggle=channelOverview]");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, ".mixer-overview"), "hidden"); }));
+	app.ui().key(window, "Escape");
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, window, ".mixer-overview-box").size() == strips(app, window).size(); }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			Json layout = app.call("settings.get", {{"key", "ui.layout"}}).at("value");
+			return layout["windows"]["mixer1"]["strips"].value("channelOverview", false) == true;
+		}));
+
+	// A box per channel the mixer shows, in the same order, with the channel's name.
+	const auto boxes = [&]
+	{
+		std::vector<uint64_t> ids;
+		for (const Json& box : elements(app, window, ".mixer-overview-box"))
+			ids.push_back(std::stoull(box.at("attributes").at("overview-channel").get<std::string>()));
+		return ids;
+	};
+	CHECK(boxes() == strips(app, window));
+	CHECK(element(app, window, ".mixer-overview-box[overview-channel=" + std::to_string(tracks.back().channel) + "]")
+			  .value("text", std::string()) == "Track 16");
+
+	// A click selects the channel and scrolls the fader section to its strip, which was out of view.
+	Rml::Element* channels = findElement(app, window, ".mixer-channels");
+	REQUIRE(channels != nullptr);
+	const float width = findElement(app, window, ".mixer-channel")->GetOffsetWidth();
+	REQUIRE(width > 0.0F);
+	REQUIRE(static_cast<int>(channels->GetClientWidth() / width) < 18);
+	REQUIRE(channels->GetScrollLeft() == 0.0F);
+	const std::string track13 = ".mixer-overview-box[overview-channel=" + std::to_string(tracks[12].channel) + "]";
+	click(app, window, track13);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json selectedStrips = elements(app, window, ".mixer-channel.selected");
+			return selectedStrips.size() == 1 &&
+				selectedStrips.at(0).at("attributes").at("channel") == std::to_string(tracks[12].channel) &&
+				channels->GetScrollLeft() > 0.0F;
+		}));
+	CHECK(elements(app, window, track13 + ".selected").size() == 1);
+	const Json stripBox = element(app, window, strip(tracks[12].channel)).at("box");
+	const Json channelsBox = element(app, window, ".mixer-channels").at("box");
+	CHECK(stripBox.at("x").get<int>() >= channelsBox.at("x").get<int>() - 1);
+	CHECK(stripBox.at("x").get<int>() + stripBox.at("width").get<int>() <=
+		channelsBox.at("x").get<int>() + channelsBox.at("width").get<int>() + 1);
+
+	// Ctrl-click adds a channel to the selection, Shift-click selects the range from the anchor.
+	const std::string track3 = ".mixer-overview-box[overview-channel=" + std::to_string(tracks[2].channel) + "]";
+	app.ui().click(window, {track3, 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(elements(app, window, ".mixer-channel.selected").size() == 2);
+	app.ui().click(window,
+		{".mixer-overview-box[overview-channel=" + std::to_string(tracks[0].channel) + "]", 0, std::nullopt},
+		ui::MouseButton::Left, 1, {"shift"});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(elements(app, window, ".mixer-channel.selected").size() == 3);
+
+	// Renaming the track renames its box; hiding a channel takes its box away.
+	app.call("track.set", {{"track", tracks[0].track}, {"name", "Renamed"}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return element(
+					   app, window, ".mixer-overview-box[overview-channel=" + std::to_string(tracks[0].channel) + "]")
+					   .value("text", std::string()) == "Renamed";
+		}));
+	app.call("mixer.set", {{"mixer", "window1"}, {"hidden", {tracks[3].channel}}});
+	REQUIRE(app.waitUntil([&] { return boxes() == strips(app, window) && boxes().size() == 17; }));
+
+	// The lower zone's mixer has neither panel (p. 439).
+	app.keys().run("window.lowerZoneMixer", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return !elements(app, std::nullopt, ".mixer-channel").empty(); }));
+	CHECK(elements(app, std::nullopt, ".mixer-overview").empty());
+	CHECK(elements(app, std::nullopt, ".mixer-meter-bridge").empty());
+	CHECK(elements(app, std::nullopt, "#mixer-layout-pane [toggle=channelOverview]").empty());
+	CHECK(elements(app, std::nullopt, "#mixer-layout-pane [toggle=meterBridge]").empty());
+}
+
+// The Meter Bridge (reference manual p. 439): in a mixer window, it shows the channels' levels and its context menu
+// picks PPM or Wave.
+TEST_CASE("the mixer window's Meter Bridge shows the channels' meters as PPM and Wave", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	app.call("audio.setDevice",
+		{{"blockSize", 64},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 1000.0}, {"Level", 0.5}}}}}});
+	const Added tone = addTrack(app, "audio", "Tone");
+	app.call("channel.set", {{"channel", tone.channel}, {"monitor", true}});
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 3; }));
+	CHECK(app.call("settings.get", {{"key", "mixer.meterBridgeType"}}).at("value") == "ppm");
+	CHECK(has(element(app, window, ".mixer-meter-bridge"), "hidden"));
+
+	// Set up Window Layout shows the Meter Bridge (p. 439).
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [toggle=meterBridge]");
+	app.ui().key(window, "Escape");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, ".mixer-meter-bridge"), "hidden"); }));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, ".mixer-bridge-channel").size() == 3; }));
+	const auto cell = [](uint64_t channel)
+	{ return ".mixer-bridge-channel[bridge-channel=" + std::to_string(channel) + "] "; };
+	CHECK(element(app, window, cell(tone.channel) + ".mixer-bridge-name").value("text", std::string()) == "Tone");
+
+	// PPM: a bar per side on the +3 dB digital scale, with the strip meter's level and peak.
+	app.call("audio.render", {{"frames", 4800}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json bars = elements(app, window, cell(tone.channel) + ".mixer-bridge-meter meter");
+			return bars.size() == 2 && bars.at(0).at("attributes").value("value", std::string()) == "-6.0";
+		}));
+	const Json bar = elements(app, window, cell(tone.channel) + ".mixer-bridge-meter meter").at(0);
+	CHECK(bar.at("attributes").at("min") == "-60");
+	CHECK(bar.at("attributes").at("max") == "3");
+	CHECK(bar.at("attributes").at("value") ==
+		elements(app, window, strip(tone.channel) + " .mixer-meter meter").at(0).at("attributes").at("value"));
+	CHECK(bar.at("attributes").at("peak") ==
+		elements(app, window, strip(tone.channel) + " .mixer-meter meter").at(0).at("attributes").at("peak"));
+
+	// Its context menu picks the meter type: PPM or Wave (p. 439).
+	app.ui().click(window, {".mixer-meter-bridge", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, "#mixer-meter-bridge-menu"), "open"); }));
+	CHECK(element(app, window, "#mixer-meter-bridge-menu [bridge-type=ppm]").at("attributes").contains("checked"));
+	CHECK(!element(app, window, "#mixer-meter-bridge-menu [bridge-type=wave]").at("attributes").contains("checked"));
+	click(app, window, "#mixer-meter-bridge-menu [bridge-type=wave]");
+	REQUIRE(app.waitUntil(
+		[&] { return app.call("settings.get", {{"key", "mixer.meterBridgeType"}}).at("value") == "wave"; }));
+	app.ui().key(window, "Escape");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return elements(app, window, cell(tone.channel) + " .mixer-bridge-meter meter").empty() &&
+				elements(app, window, cell(tone.channel) + " .mixer-bridge-wave").size() == 2;
+		}));
+	// Wave: the recent levels as bars, which the tone fills.
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			for (const Json& waveBar : elements(app, window, cell(tone.channel) + " .mixer-bridge-wave .meter-fill"))
+				if (waveBar.at("box").at("height").get<double>() > 1.0)
+					return true;
+			return false;
+		}));
+	// Another client switches it back, and the menu follows.
+	app.call("settings.set", {{"key", "mixer.meterBridgeType"}, {"value", "ppm"}});
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, window, cell(tone.channel) + " .mixer-bridge-meter meter").size() == 2; }));
+	app.ui().click(window, {".mixer-meter-bridge", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, "#mixer-meter-bridge-menu"), "open"); }));
+	CHECK(element(app, window, "#mixer-meter-bridge-menu [bridge-type=ppm]").at("attributes").contains("checked"));
+	CHECK(!element(app, window, "#mixer-meter-bridge-menu [bridge-type=wave]").at("attributes").contains("checked"));
+	app.ui().key(window, "Escape");
+
+	// Closing the window and opening it again keeps the bridge shown, as ui.layout says.
+	app.keys().run("window.mixer", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.appUi().mixer(1) == nullptr; }));
+	const Window reopened = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, reopened).size() == 3; }));
+	REQUIRE(app.waitUntil([&] { return !has(element(app, reopened, ".mixer-meter-bridge"), "hidden"); }));
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, reopened, cell(tone.channel) + ".mixer-bridge-meter meter").size() == 2; }));
+}
+
+TEST_CASE("the Channel Overview and Meter Bridge have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1200, 900}, true);
+	app.appUi().showProject();
+	addTrack(app, "audio", "Guitar");
+	const Window window = openMixer(app, 1);
+	app.shell().setBounds(*window, {0, 0, 1200, 900});
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 3; }));
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [toggle=channelOverview]");
+	click(app, window, "#mixer-layout-pane [toggle=meterBridge]");
+	app.ui().key(window, "Escape");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, ".mixer-overview-box").size() == 3; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, ".mixer-bridge-channel").size() == 3; }));
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = app.ui().dom(window, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector << ": " << found[0].dump());
+		CHECK(test::translatedTree(found[0]));
+	};
+	audit(".mixer-overview");
+	audit(".mixer-meter-bridge");
+	audit("#mixer-layout-pane");
+	app.ui().click(window, {".mixer-meter-bridge", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, "#mixer-meter-bridge-menu"), "open"); }));
+	audit("#mixer-meter-bridge-menu");
+}

@@ -2820,3 +2820,34 @@ TEST_CASE("a workspace keeps a floating info line's window, with its bounds", "[
 			return name.size() == 1 && name[0].value("text", std::string()) == "Chorus";
 		}));
 }
+
+// A panel inside a window's main zone (docs/features/docking.md): the mixer window's channel overview and meter
+// bridge are such panels. They show and hide from a setup pane toggle and ui.layout as a strip does, and stay where
+// they are in the window instead of moving above or below the zones.
+TEST_CASE("a panel of a window shows and hides from its toggle and ui.layout as a strip does", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	ui::Docking& docking = app.appUi().docking();
+	docking.attach("test", app.show("panel.rml"));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(elements(app, "#main-zone > #main-panel").size() == 1);
+	CHECK(!shown(app, "#main-panel"));
+	CHECK(!element(app, "#overview-toggle").at("attributes").contains("checked"));
+
+	// The toggle shows the panel and saves that in ui.layout with the window's strips.
+	app.ui().click(std::nullopt, at("#overview-toggle"), ui::MouseButton::Left, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#main-panel"); }));
+	CHECK(element(app, "#overview-toggle").at("attributes").contains("checked"));
+	CHECK(elements(app, "#main-zone > #main-panel").size() == 1);
+	waitUntilSaved(app);
+	CHECK(savedLayout(app).at("windows").at("test").at("strips").at("channelOverview") == true);
+
+	// Any client hides it again through ui.layout, and the toggle follows.
+	Json layout = savedLayout(app);
+	layout["windows"]["test"]["strips"]["channelOverview"] = false;
+	app.call("settings.set", {{"key", "ui.layout"}, {"value", layout}});
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#main-panel"); }));
+	CHECK(!element(app, "#overview-toggle").at("attributes").contains("checked"));
+	CHECK(elements(app, "#main-zone > #main-panel").size() == 1);
+}

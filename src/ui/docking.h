@@ -90,7 +90,11 @@ namespace gnubase::ui
 	//   strip-place="top|bottom|floating"  a menu item, in a strip's context menu, that docks the strip there or floats
 	//                                 it; checked follows where the strip is. A registered strip's context menu gets
 	//                                 them from the docking system if it has none
-	//   toggle="left|infoLine"        a button or menu item that shows or hides the zone or strip; checked follows it
+	//   zone-panel="channelOverview"  a panel inside a zone, such as the mixer window's Channel Overview, with hidden
+	//                                 as its default. It stays where it is, a toggle shows and hides it as a strip's
+	//                                 does, and ui.layout keeps it with the window's strips
+	//   toggle="left|infoLine"        a button or menu item that shows or hides the zone, strip or panel; checked
+	//                                 follows it
 	//   hide="lower"                  a button that hides the zone or strip, such as Close Lower Zone
 	//   sections="channel"            a container of sections of that set, such as each of the mixer's channels; its
 	//                                 children with section="eq" (label="EQ", default="hidden") are the sections, in

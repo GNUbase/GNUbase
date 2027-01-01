@@ -26,6 +26,66 @@
 			right: 0;
 			bottom: 0;
 		}
+
+		/* The Channel Overview and the Meter Bridge (reference manual p. 439): their layout in the window's main zone,
+		   above the fader section; the boxes and meters take the shared classes' look. */
+		.mixer-overview, .mixer-meter-bridge
+		{
+			flex-shrink: 0;
+		}
+
+		.mixer-overview .mixer-overview-channels, .mixer-meter-bridge .mixer-bridge-channels
+		{
+			display: flex;
+			overflow-x: auto;
+			overflow-y: hidden;
+		}
+
+		.mixer-overview-box
+		{
+			flex: 1 1 40dp;
+			min-width: 40dp;
+			overflow: hidden;
+			white-space: nowrap;
+			text-overflow: ellipsis;
+		}
+
+		.mixer-bridge-channel
+		{
+			display: flex;
+			flex: 0 0 auto;
+			flex-direction: column;
+			align-items: center;
+			width: 80dp;
+		}
+
+		.mixer-bridge-meter
+		{
+			display: flex;
+			align-items: flex-end;
+			height: 64dp;
+		}
+
+		.mixer-bridge-meter meter
+		{
+			width: 6dp;
+			height: 64dp;
+			margin: 0 1dp;
+		}
+
+		.mixer-bridge-wave
+		{
+			position: relative;
+			width: 32dp;
+			height: 64dp;
+			margin: 0 1dp;
+		}
+
+		.mixer-bridge-wave .meter-fill
+		{
+			position: absolute;
+			width: 2dp;
+		}
 	</style>
 </head>
 <body data-i18n-help="help.dialog.mixer" class="docking" data-i18n-document-title="mixer.title">
