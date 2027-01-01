@@ -595,6 +595,7 @@
 	"controlRoom.decibels": "dB",
 	"controlRoom.dim": "Dim",
 	"controlRoom.dimCues": "Dim Cues",
+	"controlRoom.dimCuesTip": "Turn the cue channels down by the talk dim while the talkback is on",
 	"controlRoom.dimLevel": "Dim Volume",
 	"controlRoom.dimTip": "Dim Signal",
 	"controlRoom.disabled": "The control room is disabled",

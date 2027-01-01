@@ -127,6 +127,7 @@
 	"common.save": "Speichern",
 	"common.start": "Starten",
 	"common.stop": "Stoppen",
+	"controlRoom.dimCuesTip": "Die Cue-Kanäle während des Talkbacks um die Talk-Absenkung leiser stellen",
 	"docking.dockBottom": "Unten andocken",
 	"docking.dockTop": "Oben andocken",
 	"docking.float": "In eigenem Fenster",
