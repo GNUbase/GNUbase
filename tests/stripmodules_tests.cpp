@@ -406,6 +406,17 @@ TEST_CASE("the strip's tube and vintage compressors are driven by their input ga
 	modules.set(compressor(type, {{"input", 40.0}, {"release", 1000.0}}));
 	modules.play(tone);
 	CHECK_THAT(modules.reduction(CompressorModule), WithinAbs(type == "tube" ? 13.3 : 10.0, 0.6));
+
+	// The threshold stays at -20 dB behind an input gain that lowers: a full level at -24 dB loses what -24 dB does.
+	const auto lowered = [&type](double tone, double input)
+	{
+		Json settings = {
+			{"input", input}, {"ratio", type == "tube" ? "high" : "20:1"}, {"release", 1000.0}, {"mix", 100.0}};
+		if (type == "tube")
+			settings["drive"] = 0.0;
+		return levelAt(play(compressor(type, settings), sine(1000.0, tone)), 1000.0);
+	};
+	CHECK_THAT(lowered(0.0, -24.0), WithinAbs(lowered(-24.0, 0.0), 0.01));
 }
 
 TEST_CASE("the strip's tube compressor makes a tube's overtones, which Character moves to the highs", "[unit]")

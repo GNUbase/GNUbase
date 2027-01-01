@@ -197,7 +197,7 @@ namespace gnubase::engine::dsp
 		switch (id)
 		{
 		case Threshold:
-			m_thresholdDb = clampParameter(value, -80.0, 0.0);
+			m_thresholdDb = clampParameter(value, -80.0, 4.0);
 			break;
 		case Ratio:
 			m_ratio = clampParameter(value, 1.0, 20.0);

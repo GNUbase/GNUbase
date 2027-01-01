@@ -89,7 +89,7 @@ namespace gnubase::engine::dsp
 	public:
 		enum Parameter : uint8_t
 		{
-			Threshold,     // dB, -80 to 0
+			Threshold,     // dB, -80 to 4: over 0 for a detector before an input gain that lowers
 			Ratio,         // 1 to 20
 			Knee,          // dB, 0 to 24: the width of the soft knee
 			Attack,        // ms, 0.1 to 100

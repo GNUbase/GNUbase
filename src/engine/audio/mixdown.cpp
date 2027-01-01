@@ -1449,9 +1449,12 @@ namespace gnubase::engine
 					// How late a channel's audio is before its inserts, where the sections' latency hasn't come yet.
 					const auto latencyBeforeInserts = [&](const RenderChannel& channel) -> uint32_t
 					{
-						if (!channel.slots.empty())
-							return graph.pathLatency(sourceNode(channel.id));
-						const uint32_t path = graph.pathLatency(graph.find(channel.id));
+						const int node = graph.find(channel.id);
+						// A source node of its own isn't late, but the channel's node can wait for more than the
+						// inserts: for the strip's side-chain sources.
+						if (const int source = sourceNode(channel.id); source != node)
+							return graph.pathLatency(source);
+						const uint32_t path = graph.pathLatency(node);
 						return path - std::min(path, sectionLatency(channel));
 					};
 					const auto lead = static_cast<uint64_t>(start - begin);

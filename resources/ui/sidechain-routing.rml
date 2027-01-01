@@ -433,6 +433,12 @@
 				local label = document:GetElementById("sidechain-input-label")
 				label:SetAttribute("data-i18n", "channelStrip.sideChainInput")
 				label.inner_rml = escape(translate("channelStrip.sideChainInput"))
+				local input = document:GetElementById("sidechain-input")
+				input:SetAttribute("data-i18n-title", "channelStrip.sideChainInputTip")
+				input:SetAttribute("title", translate("channelStrip.sideChainInputTip"))
+				local enabled = document:GetElementById("sidechain-enabled")
+				enabled:SetAttribute("data-i18n-help", "help.stripSideChainEnabled")
+				enabled:SetAttribute("help", translate("help.stripSideChainEnabled"))
 			end
 			panel.states[key] = st
 			st.follow = function(event)

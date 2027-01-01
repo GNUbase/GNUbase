@@ -646,6 +646,11 @@ TEST_CASE("the Strip section's compressor and its side-chain are set up in the c
 	REQUIRE(f.app.waitUntil(
 		[&] { return f.found(input) == 1 && test::selectOptions(f.app, input, f.window).size() == 3; }));
 	CHECK(test::selectOptions(f.app, input, f.window)[1].at("text") == "Compressor");
+	const auto attribute = [&f](const std::string& selector, const char* name)
+	{ return f.element(selector).at("attributes").value(name, ""); };
+	CHECK(attribute(input, "title") == "Select the Strip Module");
+	CHECK(attribute(dialog + " #sidechain-enabled", "help") ==
+		"Turns the selected module's side-chain on or off while keeping its connections.");
 	f.app.ui().click(f.window, {input, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 	f.app.ui().key(f.window, "Down");
 	f.app.ui().click(f.window, {input, 0, std::nullopt}, ui::MouseButton::Left, 1, {});

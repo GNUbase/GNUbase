@@ -1252,7 +1252,6 @@ namespace gnubase::engine
 				channel.sample = 0; // only the sampler plays one (#180), as with channel.set
 				channel.pads.clear();
 				channel.clearInstrumentSideChain();
-				channel.stripSideChain.clear();
 				disconnectSideChain(project, context, channel.id);
 			}
 			channel.instrument = sound.instrument;
