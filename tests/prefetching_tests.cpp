@@ -263,7 +263,7 @@ TEST_CASE("instrument tracks that run ahead leave the output bit-identical, for 
 
 namespace
 {
-	std::vector<float> renderGroups(const char* level, int threads, bool cycle)
+	std::vector<float> renderGroups(const char* level, int threads, int64_t right)
 	{
 		Song song;
 		// A track into a group with inserts, a track sending into an effect channel with inserts, and another track
@@ -295,8 +295,8 @@ namespace
 		song.engine.waitForPrefetch(true);
 		CHECK(song.prefetch().at("channels") == (std::string(level) == "off" ? 0 : 7));
 		run(song.client, "audio.setProcessing", {{"threads", threads}});
-		if (cycle)
-			run(song.client, "transport.set", {{"left", 7000}, {"right", 33333}, {"cycle", true}});
+		if (right > 0)
+			run(song.client, "transport.set", {{"left", 7000}, {"right", right}, {"cycle", true}});
 		run(song.client, "transport.play");
 		run(song.client, "audio.render", {{"frames", 100000}});
 		const Json status = run(song.client, "audio.get");
@@ -309,12 +309,13 @@ namespace
 TEST_CASE("groups, effect channels and busses that run ahead leave the output bit-identical, for any level and threads",
 	"[integration]")
 {
-	const bool cycle = GENERATE(false, true);
-	const std::vector<float> reference = renderGroups("off", 1, cycle);
+	// The cycle's right locator: none, a long cycle, and one shorter than Extra's lead of 8192 frames (#3209).
+	const auto right = GENERATE(int64_t{0}, int64_t{33333}, int64_t{12000});
+	const std::vector<float> reference = renderGroups("off", 1, right);
 	REQUIRE(std::any_of(reference.begin(), reference.end(), [](float sample) { return sample != 0.0f; }));
 	const auto [level, threads] = GENERATE(std::pair("low", 1), std::pair("extra", 1), std::pair("extra", 4));
-	CAPTURE(cycle, level, threads);
-	CHECK(renderGroups(level, threads, cycle) == reference);
+	CAPTURE(right, level, threads);
+	CHECK(renderGroups(level, threads, right) == reference);
 }
 
 namespace
@@ -564,6 +565,52 @@ TEST_CASE("a track's inserts stay in the device's block while one of their edito
 	CHECK(becomes(1));
 }
 #endif
+
+TEST_CASE("audio.performance and its history have the load of what runs ahead", "[integration]")
+{
+	Song song;
+	addInstrument(song, {{0, 100000}}, 60, true);
+	song.insert(song.addTrack({0}, 0, 200000).second, "builtin:delay");
+	run(song.client, "audio.setProcessing", {{"threads", 1}});
+	song.engine.waitForPrefetch(true);
+	const auto performance = [&song] { return run(song.client, "audio.performance"); };
+	const auto waitUntil = [](const auto& done)
+	{
+		const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+		while (!done() && std::chrono::steady_clock::now() < end)
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+		REQUIRE(done());
+	};
+	const auto sliceWithLoad = [&song]
+	{
+		const Json history = run(song.client, "audio.performanceHistory");
+		return std::any_of(history.at("slices").begin(), history.at("slices").end(),
+			[](const Json& slice) { return slice.at("prefetchLoad").get<double>() > 0.0; });
+	};
+	run(song.client, "transport.set", {{"left", 0}, {"right", 100000}, {"cycle", true}});
+	run(song.client, "transport.play");
+	run(song.client, "audio.start");
+	waitUntil([&] { return performance().at("cycles") > 0; });
+	const Json off = performance();
+	CHECK(off.at("prefetchLoad") == 0.0);
+	CHECK(off.at("prefetchThreads").empty());
+	CHECK(off.at("prefetchDropouts") == 0);
+	CHECK(!sliceWithLoad());
+
+	song.setLevel("high");
+	waitUntil([&] { return performance().at("prefetchLoad") > 0.0; });
+	const Json on = performance();
+	REQUIRE(on.at("prefetchThreads").size() == 1);
+	CHECK(on.at("prefetchThreads").at(0) == on.at("prefetchLoad"));
+	CHECK(on.at("prefetchDropouts") == 0);
+	waitUntil(sliceWithLoad);
+
+	// Without the setting the threads are gone, and their load with them.
+	song.setLevel("off");
+	waitUntil([&] { return performance().at("prefetchThreads").empty(); });
+	CHECK(performance().at("prefetchLoad") == 0.0);
+	run(song.client, "audio.stop");
+}
 
 TEST_CASE("edits, new levels and tracks that go live leave no gap while inserts run ahead", "[integration][realtime]")
 {

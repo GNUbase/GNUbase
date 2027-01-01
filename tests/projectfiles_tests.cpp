@@ -4465,6 +4465,26 @@ TEST_CASE("the Project menu's Project Preview items create, start, remove and to
 	open();
 	CHECK(!disabled(app, create));
 	CHECK(!checked(toggle));
+	close();
+
+	// Through external hardware it is made in real time: its progress shows, with Cancel. Nothing drives the device
+	// here.
+	app.call("externalEffect.add", {{"name", "Tank"}});
+	const Json channel = app.call("project.get").at("channels").at(0).at("id");
+	app.call("plugin.insert", {{"channel", channel}, {"plugin", "external:Tank"}});
+	open();
+	click(app, create);
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#render-progress-dialog"); }));
+	click(app, "#render-progress-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json jobs = app.call("job.list").at("jobs");
+			return !jobs.empty() && jobs.back().at("kind") == "project.createPreview" &&
+				jobs.back().at("state") == "cancelled";
+		}));
+	CHECK(app.waitUntil([&app] { return !shown(app, "#render-progress-dialog"); }));
+	CHECK(app.call("project.preview").at("available") == false);
 }
 
 TEST_CASE(

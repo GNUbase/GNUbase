@@ -309,6 +309,29 @@ TEST_CASE("the chord assistant suggests chords after the selected pad's and assi
 	window.click("#chord-pads-cadenceType");
 	CHECK(window.app.waitUntil([&] { return window.elements(".chord-suggestion[chord=\"F\"]").empty(); }));
 	CHECK(window.app.waitUntil([&] { return window.elements(".chord-suggestion[chord=\"G\"]").size() == 1; }));
+
+	// Common Notes asks how many: Am shares two notes with C, F one (#3372).
+	CHECK(!window.visible("#chord-pads-commonNotes"));
+	window.click("#chord-pads-algorithm");
+	window.app.ui().key(std::nullopt, "Down");
+	window.click("#chord-pads-algorithm");
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return window.visible("#chord-pads-commonNotes") &&
+				window.elements(".chord-suggestion[chord=Am]").size() == 1;
+		}));
+	CHECK(window.elements(".chord-suggestion[chord=F]").empty());
+	window.click("#chord-pads-commonNotes", 2);
+	window.app.ui().key(std::nullopt, "Mod+A");
+	window.app.ui().text(std::nullopt, "1");
+	window.app.ui().key(std::nullopt, "Enter");
+	CHECK(window.app.waitUntil(
+		[&]
+		{
+			return window.elements(".chord-suggestion[chord=F]").size() == 1 &&
+				window.elements(".chord-suggestion[chord=Am]").empty();
+		}));
 }
 
 TEST_CASE("the chord assistant drops an answer for a page that was left before it arrived", "[ui]")
