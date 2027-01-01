@@ -4706,10 +4706,36 @@ TEST_CASE("the inspector's MIDI Modifiers section shows and changes the track's 
 		window.click(".inspector [section=" + std::string(section) + "] .section-header");
 	const auto modifiers = [&] { return window.channel(keys).at("modifiers"); };
 
+	// Hermode Tuning comes last, after the ranges (pp. 1100-1101).
+	std::vector<std::string> controls;
+	const std::function<void(const Json&)> collect = [&](const Json& node)
+	{
+		if (node.contains("attributes") && node.at("attributes").contains("control"))
+			controls.push_back(node.at("attributes").at("control").get<std::string>());
+		if (node.contains("children"))
+			for (const Json& child : node.at("children"))
+				collect(child);
+	};
+	collect(window.app.ui().dom(std::nullopt, ".inspector [section=modifiers]", -1).at("elements").at(0));
+	const auto placeOf = [&](const char* control) { return std::find(controls.begin(), controls.end(), control); };
+	REQUIRE(placeOf("modifiers-applyTuning") != controls.end());
+	REQUIRE(placeOf("modifiers-useForAnalysis") != controls.end());
+	REQUIRE(placeOf("modifiers-range-1-maximum") != controls.end());
+	CHECK(placeOf("modifiers-applyTuning") > placeOf("modifiers-range-1-maximum"));
+	CHECK(placeOf("modifiers-useForAnalysis") > placeOf("modifiers-range-1-maximum"));
+
 	window.click(".inspector button[control=modifiers-bypass]");
 	REQUIRE(window.app.waitUntil([&] { return modifiers().at("bypass") == true; }));
 	REQUIRE(window.app.waitUntil(
 		[&] { return hasClass(window.app, ".inspector button[control=modifiers-bypass]", "checked"); }));
+	window.click(".inspector button[control=modifiers-applyTuning]");
+	REQUIRE(window.app.waitUntil([&] { return modifiers().at("applyTuning") == true; }));
+	window.click(".inspector button[control=modifiers-useForAnalysis]");
+	REQUIRE(window.app.waitUntil([&] { return modifiers().at("useForAnalysis") == true; }));
+	REQUIRE(window.app.waitUntil(
+		[&] { return hasClass(window.app, ".inspector button[control=modifiers-useForAnalysis]", "checked"); }));
+	window.click(".inspector button[control=modifiers-useForAnalysis]");
+	REQUIRE(window.app.waitUntil([&] { return modifiers().at("useForAnalysis") == false; }));
 	window.type(".inspector valuefield[control=modifiers-transpose]", "5");
 	REQUIRE(window.app.waitUntil([&] { return modifiers().at("transpose") == 5; }));
 	window.type(".inspector valuefield[control=modifiers-velocityShift]", "-12");
@@ -4753,6 +4779,50 @@ TEST_CASE("the inspector's MIDI Modifiers section shows and changes the track's 
 	window.list.select({vox});
 	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Vox"));
 	CHECK(hasClass(window.app, ".inspector [section=modifiers]", "unavailable"));
+}
+
+TEST_CASE("the inspector's range fields show note names for pitch ranges and numbers for velocity ranges", "[ui]")
+{
+	Window window;
+	const uint64_t keys = window.addTrack({{"type", "instrument"}, {"name", "Keys"}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 1; }));
+	window.list.select({keys});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
+	for (const char* section : {"basics", "routing"})
+		window.click(".inspector [section=" + std::string(section) + "] .section-header");
+	const auto range = [&] { return window.channel(keys).at("modifiers").at("range")[0]; };
+	const std::string target = ".inspector select[control=modifiers-range-0-target]";
+	const std::string minimum = ".inspector valuefield[control=modifiers-range-0-minimum]";
+	const std::string maximum = ".inspector valuefield[control=modifiers-range-0-maximum]";
+	const auto shown = [&](const std::string& selector)
+	{ return element(window.app, selector + " .valuefield-text").at("text").get<std::string>(); };
+	const auto choose = [&](const char* key, int steps)
+	{
+		window.click(target);
+		for (int i = 0; i < steps; ++i)
+			window.app.ui().key(std::nullopt, key);
+		window.click(target);
+	};
+	// Note Limit and Note Filter show pitches as names from C-2 to G8.
+	choose("Down", 3);
+	REQUIRE(window.app.waitUntil([&] { return range().at("target") == "noteLimit"; }));
+	REQUIRE(window.app.waitUntil([&] { return shown(minimum) == "C-2"; }));
+	CHECK(shown(maximum) == "G8");
+	window.type(minimum, "C3");
+	REQUIRE(window.app.waitUntil([&] { return range().at("minimum") == 60; }));
+	CHECK(shown(minimum) == "C3");
+	window.type(maximum, "d#3");
+	REQUIRE(window.app.waitUntil([&] { return range().at("maximum") == 63; }));
+	CHECK(shown(maximum) == "D#3");
+	// A velocity range shows numbers instead, keeping the values.
+	choose("Up", 2);
+	REQUIRE(window.app.waitUntil([&] { return range().at("target") == "velocityLimit"; }));
+	CHECK(shown(minimum) == "60");
+	CHECK(shown(maximum) == "63");
+	choose("Down", 3); // note filter
+	REQUIRE(window.app.waitUntil([&] { return range().at("target") == "noteFilter"; }));
+	CHECK(shown(minimum) == "C3");
+	CHECK(shown(maximum) == "D#3");
 }
 
 TEST_CASE("Ctrl+Enter on the first part's untouched Transpose or Velocity takes its value for all", "[ui]")

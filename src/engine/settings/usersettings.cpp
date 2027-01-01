@@ -2062,12 +2062,16 @@ namespace gnubase::engine::settings
 				{"ui.mediaSettings",
 					"How the media browser shows and scans its files (reference manual p. 807): showExtensions, "
 					"whether the results show the files' name extensions; allowEditing, whether the user can change "
-					"the attributes of a file there. What it leaves out has its default, which shows them and doesn't "
-					"let the results list edit.",
+					"the attributes of a file there; hideUnscannedFolders, whether the File Browser leaves out the "
+					"folders that aren't scanned; scanUnknownTypes, whether a scan tries the files whose extension "
+					"names no media type. What it leaves out has its default, which shows them, doesn't let the "
+					"results list edit, shows every folder and scans by extension only.",
 					Json{{"type", "object"},
 						{"properties",
 							Json{{"allowEditing", Json{{"type", "boolean"}}},
-								{"showExtensions", Json{{"type", "boolean"}}}}},
+								{"showExtensions", Json{{"type", "boolean"}}},
+								{"hideUnscannedFolders", Json{{"type", "boolean"}}},
+								{"scanUnknownTypes", Json{{"type", "boolean"}}}}},
 						{"additionalProperties", false}},
 					Json::object()},
 				{"ui.mediaPreview",

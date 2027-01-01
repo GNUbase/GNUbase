@@ -2,6 +2,7 @@
 #pragma once
 
 #include "ui/enginebinding.h"
+#include "ui/stringtable.h"
 
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
@@ -42,10 +43,10 @@ namespace gnubase::ui
 		// display and tracks give the project window's event display and track list, or null while there are none: a
 		// panel window's menu can outlive them when the project window loads again.
 		ColorMenu(std::function<EventDisplay*()> display, std::function<TrackList*()> tracks, EngineBinding& binding,
-			Rml::Element& document);
+			const StringTable& strings, Rml::Element& document);
 		// An editor's palette: its own button and menu, its current project and editable event selection. The
 		// callbacks and elements must outlive the menu. An empty selection changes nothing, without a track fallback.
-		ColorMenu(EngineBinding& binding, Rml::Element& button, Rml::Element& menu,
+		ColorMenu(EngineBinding& binding, const StringTable& strings, Rml::Element& button, Rml::Element& menu,
 			std::function<const engine::Json&()> project, std::function<std::vector<uint64_t>()> events);
 		~ColorMenu() override;
 		ColorMenu(const ColorMenu&) = delete;
@@ -77,6 +78,7 @@ namespace gnubase::ui
 		std::function<EventDisplay*()> m_display = []() -> EventDisplay* { return nullptr; };
 		std::function<TrackList*()> m_tracks = []() -> TrackList* { return nullptr; };
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		Rml::ObserverPtr<Rml::Element> m_document;
 		Rml::ObserverPtr<Rml::Element> m_button;
 		Rml::ObserverPtr<Rml::Element> m_menu;

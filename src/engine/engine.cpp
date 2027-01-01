@@ -737,6 +737,11 @@ namespace gnubase::engine
 		return m_audio->position();
 	}
 
+	bool Engine::transportRunning() const
+	{
+		return m_audio->transportRunning();
+	}
+
 	void Engine::setSampleReader(std::function<std::shared_ptr<const processors::Sample>(const std::string& path)> read)
 	{
 		m_audio->setSampleReader(std::move(read));

@@ -58,6 +58,7 @@
 #include "engine/midi/drummaps.h"
 #include "engine/midi/dynamics.h"
 #include "engine/midi/functioncommands.h"
+#include "engine/midi/hermode.h"
 #include "engine/midi/logicalcommands.h"
 #include "engine/midi/patterns.h"
 #include "engine/midi/quantizecommands.h"
@@ -9227,7 +9228,10 @@ namespace gnubase::engine
 				"up to 24 hours, default 600) how long the project is, barOffset (-9999 to 9999) is added to the bar "
 				"numbers shown, and timeFormat is the primary time format of rulers and position displays. A new "
 				"timeFormat, also by undo or redo, is the snap settings' format too (see snap.set; emits "
-				"snap.changed). rootKey is the Project Root Key (\"\" for none, C, C# and so on to B): MIDI parts "
+				"snap.changed). hmtType is Hermode tuning's type for MIDI notes: none (the default), reference (pure "
+				"3/5), classic (pure 3/5 equalized), popJazz (3/5/7) or baroque (3/5 adaptive); hmtDepth is its "
+				"overall degree of retuning, 0 to 100 percent (default 100). rootKey is the Project Root Key (\"\" for "
+				"none, C, C# and so on to B): MIDI parts "
 				"with a root key of their own that follow global transpose play transposed to it, the nearer way "
 				"(midiPart.set rootKey and globalTranspose; transpose.assignRootKey).",
 				objectSchema({{"name", stringSchema},
@@ -9244,6 +9248,8 @@ namespace gnubase::engine
 						enumSchema(std::vector<std::string>(g_recordBitDepths.begin(), g_recordBitDepths.end()))},
 					{"frameRate", enumSchema(time::frameRateNames())}, {"startTime", numberSchema},
 					{"length", numberSchema}, {"barOffset", integerSchema}, {"timeFormat", timeFormats},
+					{"hmtType", enumSchema(std::vector<std::string>(midi::g_hmtTypes.begin(), midi::g_hmtTypes.end()))},
+					{"hmtDepth", {{"type", "integer"}, {"minimum", 0}, {"maximum", midi::g_hmtMaxDepth}}},
 					{"rootKey", enumSchema(rootKeyNames())}}),
 				noResult, false},
 			setProject);
@@ -9958,7 +9964,9 @@ namespace gnubase::engine
 				"127; live notes get pitch and velocity only) and range (two, [{target (off, velocityLimit, "
 				"velocityFilter, noteLimit or noteFilter), minimum, maximum (0 to 127)}], in order after the others: "
 				"the limits move velocities to the nearest end and pitches by octaves into the range, the filters "
-				"leave out the notes outside it). midiInserts and midiSends (MIDI and instrument tracks; each changes "
+				"leave out the notes outside it). applyTuning applies Hermode tuning to the notes the track plays, "
+				"and useForAnalysis makes its notes the harmony the retuning follows, as project.set's hmtType and "
+				"hmtDepth choose. midiInserts and midiSends (MIDI and instrument tracks; each changes "
 				"only what it has, as project.get shows them) are the track's four MIDI insert and four MIDI send "
 				"slots, which run GNUbase's built-in MIDI effects (midiEffect.list) on the track's own events after "
 				"the modifiers: {bypass (all slots of the section), pre (sends only: they get the events before the "

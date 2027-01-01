@@ -5,6 +5,7 @@
 
 #include "engine/audiofile/audiofile.h"
 #include "engine/engine.h"
+#include "testutils/pseudoaudit.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 
@@ -264,4 +265,43 @@ TEST_CASE("the ADM authoring window exports the saved object structure to an ADM
 				message.at(0).value("text", std::string()).find("has no source track") != std::string::npos;
 		}));
 	CHECK(!std::filesystem::exists(bad));
+}
+
+TEST_CASE("the ADM authoring window has no untranslated text in pseudo mode", "[ui]")
+{
+	// The window's toolbar, its object list, its message line and its menu take their text from the table (#52): in
+	// pseudo mode no plain English word shows and no id is unknown. The window is 1024 pixels wide, as CI's monitor
+	// has room for, where pseudo-localized text is longer than English.
+	test::UiApp app({1024, 700}, true);
+	app.appUi().showProject();
+	app.keys().run("window.admAuthoring", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			return app.appUi().admAuthoringWindow() != 0 &&
+				app.shell().find(app.appUi().admAuthoringWindow()) != nullptr;
+		}));
+	const ui::WindowId window = app.appUi().admAuthoringWindow();
+	REQUIRE(app.waitUntil([&app, window] { return elements(app, window, "#adm-rows").size() == 1; }));
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = app.ui().dom(window, selector, 64).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector);
+		INFO(found[0].dump());
+		CHECK(test::translatedTree(found[0]));
+	};
+
+	// The empty window, with its toolbar and the object list's headings.
+	audit("#adm-authoring");
+
+	// Objects and a bed, with their kinds, names and source tracks, which the list shows.
+	click(app, window, "#adm-add-objects");
+	REQUIRE(app.waitUntil([&app] { return app.call("adm.get").at("objects").size() == 1; }));
+	click(app, window, "#adm-add-bed");
+	REQUIRE(app.waitUntil([&app] { return app.call("adm.get").at("objects").size() == 2; }));
+	REQUIRE(app.waitUntil(
+		[&app, window] { return !app.ui().dom(window, "#adm-rows .adm-track", 8).at("elements").empty(); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	audit("#adm-authoring");
 }

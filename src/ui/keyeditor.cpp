@@ -334,13 +334,13 @@ namespace gnubase::ui
 			return {{"id", id}};
 		}
 
-		// A pitch typed: a number 0-127 or a name such as C1.
+		// A pitch typed: a number 0-127 or a name such as C1 or d#3.
 		std::optional<int> parsePitch(const std::string& text)
 		{
 			for (int pitch = 0; pitch < g_pitches; ++pitch)
-				if (text == std::to_string(pitch) || text == engine::midi::pitchName(pitch))
+				if (text == std::to_string(pitch))
 					return pitch;
-			return std::nullopt;
+			return engine::midi::pitchFromName(text);
 		}
 
 		// Whether the expression lines built for a pixel of `built` ticks are off by more than about a pixel at

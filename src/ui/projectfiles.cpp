@@ -559,7 +559,8 @@ namespace gnubase::ui
 		}
 	}
 
-	std::string missingMedia(const Json& result)
+	// The media and freeze files the project refers to that are missing, which a save or an export left out.
+	std::string missingMedia(const StringTable& strings, const Json& result)
 	{
 		const auto found = result.find("missing");
 		if (found == result.end() || !found->is_array() || found->empty())
@@ -567,9 +568,7 @@ namespace gnubase::ui
 		std::string files;
 		for (const Json& path : *found)
 			files += (files.empty() ? "" : ", ") + path.get<std::string>();
-		return "The file was saved without the media and freeze files that are missing; it refers to them where they "
-			   "were: " +
-			files + ".";
+		return localizedRml(strings, "notices.missingMediaFiles", {{"files", files}});
 	}
 
 	ProjectFiles::ProjectFiles(KeyCommands& keys, EngineBinding& binding, MeterReader& meters, Shell& shell,
@@ -2261,8 +2260,8 @@ namespace gnubase::ui
 		{
 			if (!result.ok())
 				showError(id, result.error);
-			else if (const std::string missing = missingMedia(result.value); !missing.empty())
-				showNotice(id, "notices.missingMedia", missing);
+			else if (const std::string missing = missingMedia(m_strings, result.value); !missing.empty())
+				showNotice(id, "notices.missingMedia", missing, true);
 		};
 	}
 
@@ -2272,16 +2271,17 @@ namespace gnubase::ui
 		openError(window, error, false, 0, std::move(then));
 	}
 
-	void ProjectFiles::showNotice(WindowId window, const std::string& titleId, const std::string& message)
+	void ProjectFiles::showNotice(WindowId window, const std::string& titleId, const std::string& message, bool markup)
 	{
 		// The dialog that asked may still be closing.
 		m_shell.post(
 			// NOLINTNEXTLINE(bugprone-exception-escape): only MSVC's std::string; out of memory only
-			[this, window, title = m_strings.text(titleId), message]
+			[this, window, title = m_strings.text(titleId), message, markup]
 			{
 				openDialog(
 					window, g_errorDialog,
-					[title, message](Rml::ElementDocument* dialog)
+					// NOLINTNEXTLINE(bugprone-exception-escape): only MSVC's std::string; out of memory only
+					[title, message, markup](Rml::ElementDocument* dialog)
 					{
 						if (dialog == nullptr)
 							return;
@@ -2290,7 +2290,7 @@ namespace gnubase::ui
 							heading->SetInnerRML(Rml::StringUtilities::EncodeRml(title));
 						}
 						if (Rml::Element* text = dialog->GetElementById("project-error-message"))
-							text->SetInnerRML(Rml::StringUtilities::EncodeRml(message));
+							text->SetInnerRML(markup ? message : Rml::StringUtilities::EncodeRml(message));
 					},
 					[](Rml::ElementDocument&, const std::string&) {});
 			});
