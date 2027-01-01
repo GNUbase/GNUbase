@@ -29,8 +29,11 @@ mixers whose channel visibility follows the tracks'.
   undo step and which the mixers that follow the tracks don't take: only the track list and the event display hide
   those tracks. An unknown name is refused, and a file's unknown names, and one twice, are dropped.
 - `trackVisibility.showTracksWithData` (`range`: `all`, `cursor` or `locators`, p. 67) is the agent that hides the
-  tracks without audio events, audio parts or MIDI parts in the range, and the folders around the tracks that have
-  them; the tracks of other kinds, which hold none of these, hide too. It is a visibility change as `set` makes one.
+  tracks without audio events, audio parts, MIDI parts, video events or markers in the range, and the folders around
+  the tracks that have them. The tracks that hold the project's own events — the chord, tempo, signature, transpose
+  and arranger ones — count as without data and hide with the other empty ones: every track follows their events, so
+  counting them would hide the project's chords, tempo or arrangement whenever the range holds none of them. It is a
+  visibility change as `set` makes one.
 - `trackVisibility.undoVisibility` and `trackVisibility.redoVisibility` (Undo and Redo Visibility Change, pp. 456-457):
   the visibility goes back to the one before the last change, or forward to the one it last undid, up to 10 changes
   back. A visibility change is a `set` that changes `hidden` or `hiddenTypes` and a `showTracksWithData`; the
@@ -88,10 +91,11 @@ and hidden again (#1622).
 and sends `trackVisibility.set`.
 
 ```
-#track-type-filter                        the track list's global controls: .checked while a type is hidden; menu
-                                          #track-type-filter-menu, menuitem[type=toggle][track-type=<type>] per type
-                                          the project has, checked while that type shows
-#track-visibility-agents                  the same: menu #track-visibility-agents-menu,
+#track-type-filter                        the track list's global controls, an icon-only button: .checked while a type
+                                          is hidden; menu #track-type-filter-menu,
+                                          menuitem[type=toggle][track-type=<type>] per type the project has, checked
+                                          while that type shows
+#track-visibility-agents                  the same, an icon-only button: menu #track-visibility-agents-menu,
                                           menuitem[agent=showAll|showSelected|hideSelected|data-all|
                                           data-cursor|data-locators|undo|redo]
 #visible-track-count                      how many tracks the list shows of all of them, "4 of 6"
@@ -116,18 +120,23 @@ and sends `trackVisibility.set`.
 - **Track list**: `ui::TrackList` follows `trackVisibility.changed` too. Rows of hidden tracks get the state class
   `.filtered`, which the style sheet hides, and so do the rows of a type the track type filter hides, and the event
   display leaves their lanes out (`EventDisplay::setHiddenTracks`), like folded folders' tracks; Up and Down skip them.
-- **The global track controls** (pp. 58, 67-68) are `ui::TrackVisibility`'s as well: #track-type-filter opens the track
-  type filter, a check per track type the project has, in the track list's order; unchecking one hides its tracks at
-  once and leaves the check, and the button's `.checked`, until it is checked again. A Ctrl-click on the button sends an
-  empty `hiddenTypes`, which clears the whole filter. #track-visibility-agents has Show All Tracks, Show Only Selected
-  Tracks and Hide Selected Tracks, which work on `ui::TrackList::selection` and do nothing without one, the three Show
-  Tracks with Data agents, which send `trackVisibility.showTracksWithData`, and Undo and Redo Visibility Change, which
-  send `trackVisibility.undoVisibility` and `trackVisibility.redoVisibility` (pp. 456-457). #visible-track-count shows
-  the tracks the list shows of all of them, the ones the Visibility tab and the filter hide left out, and follows both.
+- **The global track controls** (pp. 58, 67-68) are `ui::TrackVisibility`'s as well: #track-type-filter, an icon-only
+  button with its tooltip as the two beside it, opens the track type filter, a check per track type the project has, in
+  the track list's order, each named as in the Add Track dialog's list (p. 24: "MIDI", "Rack Instrument") rather than
+  with the `trackType.*` words the import dialog uses in a sentence; unchecking one hides its tracks at once and leaves
+  the check, and the button's `.checked`, until it is checked again. A Ctrl-click on the button sends an empty
+  `hiddenTypes`, which clears the whole filter, and Cmd-click does on macOS, as the editors' keys do.
+  #track-visibility-agents, icon-only too, has Show All Tracks, Show Only Selected Tracks and Hide Selected Tracks,
+  which work on `ui::TrackList::selection` and do nothing without one, the three Show Tracks with Data agents, which
+  send `trackVisibility.showTracksWithData`, and Undo and Redo Visibility Change, which send
+  `trackVisibility.undoVisibility` and `trackVisibility.redoVisibility` (pp. 456-457). #visible-track-count shows the
+  tracks the list shows of all of them, the ones the Visibility tab and the filter hide left out, and follows both; the
+  two buttons take a button's room only, so that the count has room in a narrow track list too.
 - **Move Configuration to Position** (p. 455) is in the configurations menu while an active configuration is among two
-  or more: its positions are the list's, and a click moves the active one there and sends the list. The key commands
-  `Mod+Alt+1` to `Mod+Alt+8` apply the configuration at their position (`trackVisibility.set` with
-  `configurationPosition`); the key commands dialog changes them like any other.
+  or more: its positions are the list's, and a click moves the active one there and sends the list. The configurations
+  at the first eight positions come as commands of the Key Commands dialog with no keys of their own
+  (`trackVisibility.set` with `configurationPosition` 1 to 8), for the user to give some (p. 455): Mod+Alt with a digit
+  types a character on German and other keyboards, whose AltGr is there.
 - **Mixer windows** (p. 442): the left zone's Visibility tab has Sync Visibility of Project and Mixer
   (`#mixer-visibility-sync`), checked while the track visibility syncs with that window; a click switches it on for
   that window or off. The lower zone's mixer simply follows.
@@ -174,8 +183,8 @@ visibility configurations, and dividing the track list, whose upper part the syn
   filter, saved with the project and checked as it loads; Undo and Redo Visibility Change taking the hidden tracks and
   the types back and forward through up to 10 changes, leaving the configurations and the sync, dropping what was
   undone, with nothing to do changing nothing, and the mixers that follow going along; the tracks with data agent
-  showing the tracks with events or parts, at the cursor and between the locators with their folders, undoing each; and
-  a configuration applied by its position, refused beyond the list, and moved.
+  showing the tracks with events, parts, video events or markers, at the cursor and between the locators with their
+  folders, undoing each; and a configuration applied by its position, refused beyond the list, and moved.
 - `tests/projectrules_tests.cpp`: the project rules' `isHidden` set for a track inside a hidden folder, and no longer
   once it left the folder (#1533, #1622).
 - `tests/trackvisibility_ui_tests.cpp` drives the app with `ui::Automation`: the Track page's checks hiding tracks in
@@ -186,6 +195,7 @@ visibility configurations, and dividing the track list, whose upper part the syn
   asterisk, updating, applying, renaming and deleting; the page keeping working after a hidden track is removed, also
   with a visibility from before the removal still in hand (#907), which an event stands in for, for the checks and for
   Update, Add, Rename and Delete Configuration (#1475); the track type filter above the track list unchecking a type,
-  hiding its rows and counting them, its button checked, and Ctrl-click clearing it; the agents hiding the tracks
-  without data, undoing and redoing it, and hiding, showing and keeping only the selected tracks; and Move Configuration
-  to Position moving a configuration, whose position the key command `Mod+Alt+1` then applies.
+  hiding its rows and counting them, its items named "Audio", "Instrument" and "MIDI" rather than "audio" and "midi",
+  its button checked, and Ctrl-click clearing it; the agents hiding the tracks without data, undoing and redoing it,
+  and hiding, showing and keeping only the selected tracks; and Move Configuration to Position, its submenu clicked on
+  a position, moving a configuration, whose position a key command assigned to it then applies.

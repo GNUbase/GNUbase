@@ -14,6 +14,7 @@
 #include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <map>
 #include <string_view>
@@ -60,11 +61,15 @@ namespace gnubase::ui
 		// indents (viewwidgets.cpp): folders nest without a limit, which no rule per level covers (#906).
 		constexpr int g_indent = 12;
 
-		// The name of a track type in the table, e.g. "audio", or the type's own name where the table has none: the
-		// track types are the project's, so the filter's items build their ids at runtime.
+		// The name of a track type in the filter, e.g. "MIDI" or "Rack Instrument", the table's (Add Track's words are
+		// for the middle of a sentence); a type the table has no name for keeps its own, the track types being the
+		// project's, so the filter's items build their ids at runtime.
 		std::string typeLabel(const StringTable& strings, const std::string& type)
 		{
-			const std::string id = std::string("trackType.") + type;
+			std::string capitalized = type;
+			if (!capitalized.empty())
+				capitalized.front() = static_cast<char>(std::toupper(static_cast<unsigned char>(capitalized.front())));
+			const std::string id = std::string("trackVisibility.type") + capitalized;
 			return strings.contains(id) ? strings.text(id) : type;
 		}
 	}
@@ -211,6 +216,9 @@ namespace gnubase::ui
 			return;
 		m_hidden = m_visibility.at("hidden").get<std::set<uint64_t>>();
 		m_hiddenTypes = m_visibility.at("hiddenTypes").get<std::set<std::string>>();
+		// What the filter sent is the visibility now, or it isn't answered yet.
+		if (m_sentTypes && *m_sentTypes == m_hiddenTypes)
+			m_sentTypes.reset();
 		showHeader();
 		showFilterMenu();
 		const auto active = m_visibility.at("configuration").get<std::string>();
@@ -447,14 +455,16 @@ namespace gnubase::ui
 	}
 
 	// A check in the track type filter (reference manual p. 68): an unchecked type hides its tracks in the track
-	// list, which trackVisibility.changed shows.
+	// list, which trackVisibility.changed shows. Two checks one after the other start from what the first sent, which
+	// the engine may not have answered yet, so that the second keeps the first's type (#166).
 	void TrackVisibility::setTypeHidden(const std::string& type, bool hidden)
 	{
-		std::set<std::string> types = m_hiddenTypes;
+		std::set<std::string> types = m_sentTypes.value_or(m_hiddenTypes);
 		if (hidden)
 			types.insert(type);
 		else
 			types.erase(type);
+		m_sentTypes = types;
 		m_binding.send("trackVisibility.set", {{"hiddenTypes", std::vector<std::string>(types.begin(), types.end())}});
 	}
 
@@ -664,8 +674,8 @@ namespace gnubase::ui
 		}
 		else if (current == m_filter.get())
 		{
-			// Ctrl-click clears the track type filter (reference manual p. 68).
-			if (event.GetParameter("ctrl_key", 0) != 0)
+			// Ctrl-click clears the track type filter (reference manual p. 68), Cmd-click on macOS as the editors' keys.
+			if (event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0)
 				m_binding.send("trackVisibility.set", {{"hiddenTypes", Json::array()}});
 		}
 		else if (current == m_syncMenu.get())

@@ -215,8 +215,8 @@
 					<div class="track-list-header">
 						<button id="add-track" command="project.addTrack" class="icon-only" data-i18n-title="toolbar.addTrack" onclick="gnubase.ui.command{command = 'project.addTrack'}"><svg class="icon" src="../icons/general-add.svg"/></button>
 						<button id="track-controls-settings" command="track.controlsSettings" class="icon-only" data-i18n-title="toolbar.trackControlsSettings" onclick="gnubase.ui.command{command = 'track.controlsSettings'}"><svg class="icon" src="../icons/general-settings.svg"/></button>
-						<button id="track-type-filter" menu="track-type-filter-menu" data-i18n-help="help.trackList.typeFilter" data-i18n-title="trackVisibility.filterTip" data-i18n="trackVisibility.filter">Track Types</button>
-						<button id="track-visibility-agents" menu="track-visibility-agents-menu" data-i18n-help="help.trackList.agents" data-i18n-title="trackVisibility.agentsTip" data-i18n="trackVisibility.agents">Agents</button>
+						<button id="track-type-filter" menu="track-type-filter-menu" class="icon-only" data-i18n-help="help.trackList.typeFilter" data-i18n-title="trackVisibility.filterTip"><svg class="icon" src="../icons/general-filter.svg"/></button>
+						<button id="track-visibility-agents" menu="track-visibility-agents-menu" class="icon-only" data-i18n-help="help.trackList.agents" data-i18n-title="trackVisibility.agentsTip"><svg class="icon" src="../icons/track-visibility.svg"/></button>
 						<span id="visible-track-count" data-i18n-help="help.trackList.visibleTracks" data-i18n-title="trackVisibility.countTip"/>
 					</div>
 					<!-- The track controls preset in use, and Switch Presets (reference manual p. 191) -->

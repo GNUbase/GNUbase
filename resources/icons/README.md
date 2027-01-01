@@ -40,6 +40,7 @@ Documents show an icon with `<svg src="…/icons/transport-play.svg"/>`. It is r
 - `track-write-automation.svg` — Write track automation (`W`).
 - `track-trim-automation.svg` — Trim a track's automation (`T`).
 - `track-lanes.svg` — Show stacked take lanes.
+- `track-visibility.svg` — Show and hide tracks by a rule (an eye): Set Track Visibility Agents.
 - `track-audio.svg` — Audio track.
 - `track-instrument.svg` — Instrument track.
 - `track-midi.svg` — MIDI track (5-pin DIN connector).
@@ -68,6 +69,7 @@ Documents show an icon with `<svg src="…/icons/transport-play.svg"/>`. It is r
 - `general-close.svg` — Close the current item or window.
 - `general-settings.svg` — Open settings.
 - `general-search.svg` — Search.
+- `general-filter.svg` — Filter what a list or the track list shows (a funnel).
 - `general-shuffle.svg` — Shuffle the results into a random order.
 - `general-menu.svg` — Open the menu.
 - `general-more.svg` — Show more actions, and the project template category More.

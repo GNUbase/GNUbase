@@ -283,8 +283,8 @@ TEST_CASE("the Track page keeps working after a hidden track is removed", "[ui]"
 		[gone = bass.track](engine::CommandContext& context)
 		{
 			context.emit("trackVisibility.changed",
-				{{"hidden", {gone}}, {"sync", ""}, {"configurations", Json::array()}, {"configuration", ""},
-					{"modified", false}});
+				{{"hidden", {gone}}, {"hiddenTypes", Json::array()}, {"sync", ""},
+					{"configurations", Json::array()}, {"configuration", ""}, {"modified", false}});
 			return Json::object();
 		});
 	app.call("trackVisibility.set", {{"hidden", Json::array()}});
@@ -495,31 +495,45 @@ TEST_CASE("the Track page indents tracks by their folder level, however deep", "
 }
 
 // Set Track Type Filter above the track list (reference manual pp. 58, 67-68): a check per track type of the project,
-// the button shows that a type is hidden, Ctrl-click clears it, and the Number of Visible Tracks follows.
+// named as the Add Track dialog names the type, the button shows that a type is hidden, Ctrl-click clears it, and the
+// Number of Visible Tracks follows.
 TEST_CASE("the track type filter above the track list hides the types it unchecks", "[ui]")
 {
-	test::UiApp app({1200, 700});
+	// A main window of CI's size: the two buttons take a button's room of the track list's header, so that the count
+	// shows there too.
+	test::UiApp app({1024, 700});
 	app.appUi().showProject();
 	const Added guitar = addTrack(app, "audio", "Guitar");
 	const Added keys = addTrack(app, "instrument", "Keys");
+	const Added pad = addTrack(app, "midi", "Pad");
 	const auto count = [&app] { return elements(app, std::nullopt, "#visible-track-count").at(0).value("text", ""); };
 	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, row(guitar.track)).size() == 1; }));
-	REQUIRE(app.waitUntil([&] { return count() == "2 of 2"; }));
+	REQUIRE(app.waitUntil([&] { return count() == "3 of 3"; }));
 	CHECK(!has(app, std::nullopt, "#track-type-filter", "checked"));
 
-	// A check per track type the project has, checked while that type shows.
+	// A check per track type the project has, checked while that type shows, each named for the filter rather than with
+	// the trackType.* words, which read "audio", "midi" and "rackInstrument" in the middle of a sentence.
 	click(app, std::nullopt, "#track-type-filter");
-	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#track-type-filter-menu menuitem").size() == 2; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#track-type-filter-menu menuitem").size() == 3; }));
 	CHECK(has(app, std::nullopt, "#track-type-filter-menu menuitem[track-type=audio]", "checked"));
 	CHECK(has(app, std::nullopt, "#track-type-filter-menu menuitem[track-type=instrument]", "checked"));
+	CHECK(has(app, std::nullopt, "#track-type-filter-menu menuitem[track-type=midi]", "checked"));
+	const auto itemText = [&app](const std::string& type)
+	{ return elements(app, std::nullopt, "#track-type-filter-menu menuitem[track-type=" + type + "]")
+			  .at(0)
+			  .value("text", ""); };
+	CHECK(itemText("audio") == "Audio");
+	CHECK(itemText("instrument") == "Instrument");
+	CHECK(itemText("midi") == "MIDI");
 
 	// Unchecking a type hides its tracks, the button shows it, and the number follows.
 	click(app, std::nullopt, "#track-type-filter-menu menuitem[track-type=audio]");
 	REQUIRE(app.waitUntil([&] { return has(app, std::nullopt, row(guitar.track), "filtered"); }));
 	CHECK(!has(app, std::nullopt, row(keys.track), "filtered"));
+	CHECK(!has(app, std::nullopt, row(pad.track), "filtered"));
 	REQUIRE(app.waitUntil([&] { return has(app, std::nullopt, "#track-type-filter", "checked"); }));
 	CHECK(!has(app, std::nullopt, "#track-type-filter-menu menuitem[track-type=audio]", "checked"));
-	REQUIRE(app.waitUntil([&] { return count() == "1 of 2"; }));
+	REQUIRE(app.waitUntil([&] { return count() == "2 of 3"; }));
 	// The engine has it, and it isn't a visibility change of the tracks.
 	CHECK(app.call("trackVisibility.get").at("hiddenTypes") == Json{"audio"});
 	CHECK(hidden(app).empty());
@@ -528,7 +542,14 @@ TEST_CASE("the track type filter above the track list hides the types it uncheck
 	click(app, std::nullopt, "#track-type-filter", {"ctrl"});
 	REQUIRE(app.waitUntil([&] { return !has(app, std::nullopt, row(guitar.track), "filtered"); }));
 	CHECK(!has(app, std::nullopt, "#track-type-filter", "checked"));
-	REQUIRE(app.waitUntil([&] { return count() == "2 of 2"; }));
+	REQUIRE(app.waitUntil([&] { return count() == "3 of 3"; }));
+	CHECK(app.call("trackVisibility.get").at("hiddenTypes").empty());
+
+	// Cmd-click clears it as well, as the editors' keys do on macOS.
+	app.call("trackVisibility.set", {{"hiddenTypes", {"audio"}}});
+	REQUIRE(app.waitUntil([&] { return has(app, std::nullopt, row(guitar.track), "filtered"); }));
+	click(app, std::nullopt, "#track-type-filter", {"meta"});
+	REQUIRE(app.waitUntil([&] { return !has(app, std::nullopt, row(guitar.track), "filtered"); }));
 	CHECK(app.call("trackVisibility.get").at("hiddenTypes").empty());
 }
 
@@ -536,7 +557,7 @@ TEST_CASE("the track type filter above the track list hides the types it uncheck
 // by a rule, and Undo and Redo Visibility Change.
 TEST_CASE("the track visibility agents hide the tracks they pick and undo their change", "[ui]")
 {
-	test::UiApp app({1200, 700});
+	test::UiApp app({1024, 700});
 	app.appUi().showProject();
 	const Added guitar = addTrack(app, "audio", "Guitar");
 	const Added keys = addTrack(app, "instrument", "Keys");
@@ -582,7 +603,7 @@ TEST_CASE("the track visibility agents hide the tracks they pick and undo their 
 // configurations.
 TEST_CASE("a moved configuration is applied by the key command of its position", "[ui]")
 {
-	test::UiApp app({1200, 700});
+	test::UiApp app({1024, 700});
 	app.setDpRatio(0.8F); // the toolbar has room at CI's 1024 pixel wide window too
 	app.appUi().showProject();
 	const Added guitar = addTrack(app, "audio", "Guitar");
@@ -607,13 +628,38 @@ TEST_CASE("a moved configuration is applied by the key command of its position",
 	const std::string move = elements(app, std::nullopt, "#track-visibility-move").at(0).value("text", "");
 	CHECK(move.rfind("Move Configuration to Position", 0) == 0);
 
-	// The move puts the active configuration at another position, which the key commands then follow.
-	app.call("trackVisibility.set", {{"configurations", {configurations().at(1), configurations().at(0)}}});
+	// A click on a position in the submenu moves the active configuration there, which the key commands then follow.
+	app.ui().move(std::nullopt, {"#track-visibility-move", 0, std::nullopt});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(
+				app, std::nullopt, "#track-visibility-configurations-menu menuitem[configuration-position=\"2\"]");
+			return !found.empty() && found.at(0).value("visible", false);
+		}));
+	click(app, std::nullopt, "#track-visibility-configurations-menu menuitem[configuration-position=\"2\"]");
 	REQUIRE(app.waitUntil([&] { return configurations().at(0).at("name") == "Two"; }));
 	CHECK(configurations().at(1).at("name") == "One");
 	CHECK(app.call("trackVisibility.get").at("configuration") == "One");
+	CHECK(hidden(app) == Json{bass.track}); // moving a configuration changes no track
 
-	// The key command of a position applies the configuration there (p. 457).
+	// The key command of a position applies the configuration there (p. 457). The commands for the first eight
+	// positions come with no keys of their own, since Mod+Alt with a digit types a character on many keyboards: the
+	// user gives them some.
+	app.call("settings.set",
+		{{"key", "ui.keyCommands"},
+			{"value",
+				{{{"command", "trackVisibility.set"},
+					 {"parameters", {{"configurationPosition", 1}}},
+					 {"keys", {"Mod+Alt+1"}}},
+					{{"command", "trackVisibility.set"},
+						{"parameters", {{"configurationPosition", 2}}},
+						{"keys", {"Mod+Alt+2"}}},
+					{{"command", "trackVisibility.set"},
+						{"parameters", {{"configurationPosition", 3}}},
+						{"keys", {"Mod+Alt+3"}}}}}});
+	app.shell().step(std::chrono::milliseconds(0));
 	app.ui().key(std::nullopt, "Mod+Alt+1");
 	REQUIRE(app.waitUntil([&] { return hidden(app) == Json{guitar.track}; }));
 	CHECK(app.call("trackVisibility.get").at("configuration") == "Two");

@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -96,6 +97,7 @@ namespace gnubase::ui
 		engine::Json m_visibility;                     // trackVisibility.get's
 		std::set<uint64_t> m_hidden;
 		std::set<std::string> m_hiddenTypes;    // the track types the track list hides
+		std::optional<std::set<std::string>> m_sentTypes; // what the filter sent, until the visibility holds it
 		std::vector<std::string> m_filterTypes; // the types #track-type-filter-menu has items for
 		std::vector<Subscription> m_subscriptions;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it went
