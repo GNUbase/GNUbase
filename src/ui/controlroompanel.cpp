@@ -66,10 +66,30 @@ namespace gnubase::ui
 			return list;
 		}
 
+		// The user settings the panel sets: the listen bus's level and dim, which the control room plays the listening
+		// channels at (pp. 527-528).
+		constexpr std::array<const char*, 2> g_settingKeys{"audio.listenLevel", "audio.listenDim"};
+
 		// The text of a control room string id, which the Control Room window shows too.
 		std::string text(const StringTable& strings, const std::string& id)
 		{
 			return encode(strings.text(id));
+		}
+
+		// The state list that a channel type names, or nullptr for none.
+		const char* channelList(const std::string& type)
+		{
+			if (type == "phones")
+				return "phones";
+			if (type == "monitor")
+				return "monitors";
+			if (type == "external")
+				return "externals";
+			if (type == "talkback")
+				return "talkbacks";
+			if (type == "cue")
+				return "cues";
+			return nullptr;
 		}
 
 		// The state of the channel that a control names, as the panel shows it, or nullptr while it has none of it.
@@ -77,19 +97,22 @@ namespace gnubase::ui
 		{
 			if (type == "room")
 				return &room;
-			const auto list = room.find(type == "phones" ? "phones" : "cues");
-			if (list == room.end())
+			const char* list = channelList(type);
+			if (list == nullptr)
 				return nullptr;
-			if (type == "phones")
+			const auto found = room.find(list);
+			if (found == room.end())
+				return nullptr;
+			if (type == "cue")
 			{
-				if (!list->is_array() || number < 1 || static_cast<size_t>(number) > list->size())
+				if (!found->is_object())
 					return nullptr;
-				return &(*list)[number - 1];
+				const auto cue = found->find(std::to_string(number));
+				return cue == found->end() ? nullptr : &*cue;
 			}
-			if (!list->is_object())
+			if (!found->is_array() || number < 1 || static_cast<size_t>(number) > found->size())
 				return nullptr;
-			const auto found = list->find(std::to_string(number));
-			return found == list->end() ? nullptr : &*found;
+			return &(*found)[number - 1];
 		}
 
 		// What a control names: the channel's type and number and the field, as the Control Room window's controls do.
@@ -99,12 +122,15 @@ namespace gnubase::ui
 				R"(" room-field=")" + field + "\"";
 		}
 
-		std::string toggle(
-			const StringTable& strings, const Revealed& channel, const std::string& field, bool disabled = false)
+		// A switch, whose tooltip is the field's with Tip, unless it names one of its own.
+		std::string toggle(const StringTable& strings, const Revealed& channel, const std::string& field,
+			bool disabled = false, const char* tip = nullptr)
 		{
-			const std::string tip = field == "on" ? "on" : field + "Tip";
+			std::string title = field == "on" ? "on" : field + "Tip";
+			if (tip != nullptr)
+				title = tip;
 			return R"(<button type="toggle" class="toggle text")" + target(channel, field) +
-				(disabled ? R"( disabled="")" : std::string()) + R"( title=")" + text(strings, "controlRoom." + tip) +
+				(disabled ? R"( disabled="")" : std::string()) + R"( title=")" + text(strings, "controlRoom." + title) +
 				R"(">)" + text(strings, "controlRoom." + field) + "</button>";
 		}
 
@@ -114,14 +140,30 @@ namespace gnubase::ui
 				"</option>";
 		}
 
+		// A field that a level is typed into: its range, and what Ctrl-click sets. unit is the string id of its unit,
+		// empty for none, as a pan has: a pan steps by a twentieth, a level by half a dB, which the field shows in its
+		// one decimal (p. 527). The control room channel's and the phones' level Ctrl-click sets to the reference
+		// level, which showMarkup sets, as a new default here would replace the controls during a drag.
 		std::string level(const StringTable& strings, const Revealed& channel, const std::string& field,
-			const std::string& label, float reference)
+			const std::string& label, float reference, float minimum = -144.0F, float maximum = 6.0F,
+			const char* unit = "decibels", int decimals = 1)
 		{
 			return R"(<div class="room-panel-row"><span class="room-panel-label">)" +
-				text(strings, "controlRoom." + label) + R"(</span><valuefield)" + target(channel, field) +
-				R"( min="-144" max="6" step="0.5" decimals="1" default=")" + widgets::format(reference) +
-				R"(" unit=")" + text(strings, "controlRoom.decibels") + R"(" title=")" +
+				text(strings, "controlRoom." + label) + R"(</span><valuefield)" + target(channel, field) + R"( min=")" +
+				widgets::format(minimum) + R"(" max=")" + widgets::format(maximum) + R"(" step=")" +
+				widgets::format(unit == nullptr ? 0.05F : 0.5F) + R"(" decimals=")" + std::to_string(decimals) +
+				R"(" default=")" + widgets::format(reference) + R"(" unit=")" +
+				(unit == nullptr ? std::string() : text(strings, std::string("controlRoom.") + unit)) + R"(" title=")" +
 				text(strings, "controlRoom." + label) + R"("/></div>)";
+		}
+
+		// A list of choices for a field that names one of several, in a row of its own.
+		std::string chooser(const StringTable& strings, const Revealed& channel, const std::string& field,
+			const std::string& label, const std::string& options)
+		{
+			return R"(<div class="room-panel-row"><span class="room-panel-label">)" +
+				text(strings, "controlRoom." + label) + R"(</span><select)" + target(channel, field) + R"( title=")" +
+				text(strings, "controlRoom." + label) + R"(">)" + options + "</select></div>";
 		}
 
 		// The project's cue mixes, in slot order.
@@ -196,7 +238,8 @@ namespace gnubase::ui
 			R"(<meter class="room-panel-meter" room-meter="" min="-60" max="6" value="-60" peak="-60" rms="-60"/>)";
 
 		std::string channelSection(const StringTable& strings, const Revealed& channel, const std::string& title,
-			bool user, const Json& state, const std::vector<std::pair<std::string, std::string>>& list, float reference)
+			bool user, const Json& state, const std::vector<std::pair<std::string, std::string>>& list,
+			const std::string& more)
 		{
 			std::string rml = R"(<div class="room-panel-section" room=")" + channel.room +
 				R"("><div class="room-panel-title")" + (user ? R"( data-i18n-user="")" : "") + ">" + title + "</div>";
@@ -211,8 +254,8 @@ namespace gnubase::ui
 				rml += toggle(strings, channel, "listen") + toggle(strings, channel, "click");
 			rml += "</div>";
 			rml += source(strings, channel, state.value("source", std::string()), list);
-			rml += level(strings, channel, "level", "level", reference);
-			return rml + "</div>";
+			rml += level(strings, channel, "level", "level", 0.0F);
+			return rml + more + "</div>";
 		}
 	}
 
@@ -245,8 +288,27 @@ namespace gnubase::ui
 		// controlRoom.meters announces the readings themselves: the control room channel's meter and the sources'.
 		m_subscriptions.push_back(
 			m_binding.on("controlRoom.meters", [this](const engine::Event& event) { showMeters(event.data); }));
+		// The listen bus's level and dim are the user's settings, not the control room's: another client's change of
+		// them shows too.
+		m_subscriptions.push_back(m_binding.on("settings.changed",
+			[this](const engine::Event& event)
+			{
+				const auto values = event.data.find("values");
+				if (values == event.data.end() || !values->is_object())
+					return;
+				bool changed = false;
+				for (const char* key : g_settingKeys)
+					if (const auto value = values->find(key); value != values->end())
+					{
+						m_settings[key] = *value;
+						changed = true;
+					}
+				if (changed)
+					show();
+			}));
 		readProject();
 		askRoom();
+		readSettings();
 	}
 
 	ControlRoomPanel::~ControlRoomPanel()
@@ -287,6 +349,21 @@ namespace gnubase::ui
 			});
 	}
 
+	void ControlRoomPanel::readSettings()
+	{
+		if (!m_root)
+			return;
+		for (const char* key : g_settingKeys)
+			m_binding.send("settings.get", {{"key", key}},
+				[this, alive = std::weak_ptr<bool>(m_alive), key = std::string(key)](const engine::Result& setting)
+				{
+					if (alive.expired() || !setting.ok())
+						return;
+					m_settings[key] = setting.value.at("value");
+					show();
+				});
+	}
+
 	void ControlRoomPanel::show()
 	{
 		if (!m_root)
@@ -299,22 +376,45 @@ namespace gnubase::ui
 			off->SetClass("hidden", enabled);
 		const std::vector<Cue> cues = cueMixes(project);
 		const auto list = sources(room, cues);
-		const float reference = static_cast<float>(room.value("referenceLevel", 0.0));
-		// The control room channel (pp. 526-527): its switches, its source, its level, the monitor it plays on and its
-		// signal meter.
+		// The control room channel (pp. 526-527): its switches, its source, its level, the monitor it plays on, its
+		// signal meter, and below its level the click's level and pan, its dim volume and reference level, the Ref
+		// button that sets its level to that, and the AFL/PFL listen mode with the listen bus's level and dim
+		// (pp. 527-528).
 		const Revealed channel{"room", 0, "room"};
+		std::string listenMode;
+		for (const char* mode : {"afl", "pfl"})
+			listenMode += option(mode, text(m_strings, std::string("controlRoom.listenMode.") + mode), false);
+		const std::string more = level(m_strings, channel, "clickLevel", "clickLevel", 0.0F) +
+			level(m_strings, channel, "clickPan", "clickPan", 0.0F, -1.0F, 1.0F, nullptr, 2) +
+			level(m_strings, channel, "dimLevel", "dimLevel", -30.0F, -144.0F, 0.0F) +
+			level(m_strings, channel, "referenceLevel", "referenceLevel", 0.0F) +
+			R"(<div class="room-panel-row"><button id="room-panel-reference" title=")" +
+			text(m_strings, "controlRoom.referenceTip") + R"(">)" + text(m_strings, "controlRoom.reference") +
+			"</button></div>" + chooser(m_strings, channel, "listenMode", "listenMode", listenMode) +
+			level(m_strings, {"setting", 0, "room"}, "audio.listenLevel", "listenLevel", 0.0F, -144.0F, 12.0F) +
+			level(m_strings, {"setting", 0, "room"}, "audio.listenDim", "listenDim", -144.0F, -144.0F, 0.0F);
 		std::string markup =
-			channelSection(m_strings, channel, text(m_strings, "controlRoom.channel"), false, room, list, reference);
+			channelSection(m_strings, channel, text(m_strings, "controlRoom.channel"), false, room, list, more);
 		if (const auto monitors = room.find("monitors");
 			monitors != room.end() && monitors->is_array() && !monitors->empty())
 		{
 			std::string options;
 			for (size_t i = 1; i <= monitors->size(); ++i)
 				options += option(std::to_string(i), encode((*monitors)[i - 1].value("name", std::string())), true);
-			markup +=
-				R"(<div class="room-panel-section" room="monitors"><div class="room-panel-row"><span class="room-panel-label">)" +
-				text(m_strings, "controlRoom.monitor") + R"(</span><select)" + target(channel, "monitor") +
-				R"( title=")" + text(m_strings, "controlRoom.monitor") + R"(">)" + options + "</select></div></div>";
+			// The downmix presets of the monitor selected, by number, which the monitor plays (pp. 527-528).
+			const size_t selected = std::clamp<size_t>(room.value("monitor", size_t{1}), 1, monitors->size());
+			std::string presets;
+			if (const auto chosen = (*monitors)[selected - 1].find("downmixPresets");
+				chosen != (*monitors)[selected - 1].end() && chosen->is_array())
+				for (size_t preset = 1; preset <= chosen->size(); ++preset)
+					presets += option(std::to_string(preset),
+						encode(m_strings.text("controlRoom.downmixPresetName", {{"number", std::to_string(preset)}})),
+						false);
+			markup += R"(<div class="room-panel-section" room="monitors">)" +
+				chooser(m_strings, channel, "monitor", "monitor", options) +
+				chooser(m_strings, {"monitor", static_cast<int>(selected), "monitor"}, "downmixPreset", "downmixPreset",
+					presets) +
+				"</div>";
 		}
 		markup += g_meter;
 		// The Channels section: the main mix's speakers, and the solos that listen to them (pp. 524-525), off for the
@@ -329,12 +429,15 @@ namespace gnubase::ui
 		for (const Solo& solo : solos())
 			markup += toggle(m_strings, channel, solo.field, !has(speakers, solo.speakers));
 		markup += "</div></div>";
-		// The phones and the project's cue channels (pp. 526-528).
+		// The phones and the project's cue channels (pp. 526-528), with their click's level and pan and, a cue
+		// channel, the talkback's level (p. 524).
 		if (const auto phones = room.find("phones"); phones != room.end() && phones->is_array() && !phones->empty())
 		{
 			const Revealed shown{"phones", 1, "phones1"};
 			markup += channelSection(m_strings, shown, encode((*phones)[0].value("name", std::string())), true,
-				(*phones)[0], list, reference);
+				(*phones)[0], list,
+				level(m_strings, shown, "clickLevel", "clickLevel", 0.0F) +
+					level(m_strings, shown, "clickPan", "clickPan", 0.0F, -1.0F, 1.0F, nullptr, 2));
 		}
 		const auto states = room.find("cues");
 		for (const Cue& cue : cues)
@@ -345,7 +448,41 @@ namespace gnubase::ui
 			if (found == states->end())
 				continue;
 			const Revealed shown{"cue", cue.slot, "cue" + std::to_string(cue.slot)};
-			markup += channelSection(m_strings, shown, encode(cue.name), true, *found, list, 0.0F);
+			markup += channelSection(m_strings, shown, encode(cue.name), true, *found, list,
+				level(m_strings, shown, "talkbackLevel", "talkbackLevel", 0.0F) +
+					level(m_strings, shown, "clickLevel", "clickLevel", 0.0F) +
+					level(m_strings, shown, "clickPan", "clickPan", 0.0F, -1.0F, 1.0F, nullptr, 2));
+		}
+		// A section per external input, with its Input Gain and Phase (pp. 522, 529-530).
+		if (const auto externals = room.find("externals");
+			externals != room.end() && externals->is_array() && !externals->empty())
+		{
+			int number = 0;
+			for (const Json& external : *externals)
+			{
+				const Revealed shown{"external", ++number, "gain-external" + std::to_string(number)};
+				markup += R"(<div class="room-panel-section" room=")" + shown.room +
+					R"("><div class="room-panel-title" data-i18n-user="">)" +
+					encode(external.value("name", std::string())) + "</div>" +
+					level(m_strings, shown, "gain", "inputGain", 0.0F, -24.0F, 24.0F) +
+					R"(<div class="room-panel-row">)" + toggle(m_strings, shown, "phase") + "</div></div>";
+			}
+		}
+		// The talkback channel: its Talk switch, its Dim Cues, the level the other channels are turned down to and its
+		// Input Gain and Phase (pp. 522, 528-530).
+		if (const auto talkbacks = room.find("talkbacks");
+			talkbacks != room.end() && talkbacks->is_array() && !talkbacks->empty())
+		{
+			const Revealed shown{"talkback", 1, "talkback"};
+			markup +=
+				R"(<div class="room-panel-section" room="talkback"><div class="room-panel-title" data-i18n-user="">)" +
+				encode((*talkbacks)[0].value("name", std::string())) + "</div>" + R"(<div class="room-panel-row">)" +
+				// The panel's Talk is a switch, where the Control Room window's latches on a click and is momentary
+				// while held (p. 528), so it names a tooltip of its own.
+				toggle(m_strings, channel, "talk", false, "talkSwitchTip") + toggle(m_strings, channel, "dimCues") +
+				"</div>" + level(m_strings, channel, "talkDim", "talkDim", -20.0F, -144.0F, 0.0F) +
+				level(m_strings, shown, "gain", "inputGain", 0.0F, -24.0F, 24.0F) + R"(<div class="room-panel-row">)" +
+				toggle(m_strings, shown, "phase") + "</div></div>";
 		}
 		showMarkup(markup);
 	}
@@ -362,6 +499,7 @@ namespace gnubase::ui
 		}
 		// The controls show what the control room has: the switches lit and the lists and levels on their values.
 		m_showing = true;
+		const float reference = static_cast<float>(m_room.value("referenceLevel", 0.0));
 		Rml::ElementList controls;
 		m_root->QuerySelectorAll(controls, "[room-field]");
 		for (Rml::Element* control : controls)
@@ -369,6 +507,13 @@ namespace gnubase::ui
 			const auto type = control->GetAttribute<Rml::String>("room-type", "");
 			const auto field = control->GetAttribute<Rml::String>("room-field", "");
 			const int number = control->GetAttribute<int>("room-number", 0);
+			// The listen bus's level and dim are the user's settings, which controlRoom.changed doesn't carry.
+			if (type == "setting")
+			{
+				if (const auto value = m_settings.find(field); value != m_settings.end() && value->is_number())
+					control->SetAttribute("value", widgets::format(static_cast<float>(value->get<double>())));
+				continue;
+			}
 			const Json* state = channelState(m_room, type, number);
 			if (state == nullptr)
 				continue;
@@ -389,6 +534,11 @@ namespace gnubase::ui
 			}
 			else if (value.is_number())
 			{
+				// The control room channel's and the phones' level Ctrl-click sets to the reference level (pp.
+				// 526-527), which is set here rather than written into the markup: the reference level's own drag
+				// changes it at every step, and new markup would build all sections anew, the dragged field among them.
+				if (field == "level" && (type == "room" || type == "phones"))
+					control->SetAttribute("default", widgets::format(reference));
 				control->SetAttribute("value", widgets::format(static_cast<float>(value.get<double>())));
 			}
 		}
@@ -447,12 +597,27 @@ namespace gnubase::ui
 		const Rml::Element* target = event.GetTargetElement();
 		if (target == nullptr)
 			return;
-		// The Enable button of the disabled panel's message.
+		// The Enable button of the disabled panel's message, and the Ref button, which sets the control room channel's
+		// level to the reference level (p. 527).
 		for (const Rml::Element* element = target; element != nullptr; element = element->GetParentNode())
 			if (element->GetId() == "room-panel-enable")
 			{
 				if (event.GetType() == "click")
 					send("controlRoom.set", {{"enabled", true}});
+				return;
+			}
+			else if (element->GetId() == "room-panel-reference")
+			{
+				// The reference level may be newer than what the panel shows: the engine is asked for it, as the
+				// Control Room window's Ref button does.
+				if (event.GetType() == "click")
+					m_binding.send("controlRoom.get", Json::object(),
+						[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& room)
+						{
+							if (alive.expired() || !room.ok())
+								return;
+							send("controlRoom.set", {{"level", room.value.at("referenceLevel")}});
+						});
 				return;
 			}
 		// The control belongs to a channel, as the Control Room window's controls name theirs; a value field's text
@@ -463,7 +628,7 @@ namespace gnubase::ui
 		if (event == "gestureend")
 		{
 			// A level field's drag ends: its last step saves the change (p. 527).
-			if (control->GetAttribute<Rml::String>("room-field", "") == "level")
+			if (control->GetTagName() == "valuefield")
 				send("controlRoom.set", {{"save", true}});
 			return;
 		}
@@ -481,11 +646,20 @@ namespace gnubase::ui
 		else if (levelField)
 		{
 			parameters[field] = event.GetParameter<float>("value", 0.0F);
+			// The listen bus's level and dim are the user's settings, which the control room plays the listening
+			// channels at (pp. 527-528).
+			if (type == "setting")
+			{
+				send("settings.set", {{"key", field}, {"value", parameters[field]}});
+				return;
+			}
 		}
 		else if (const auto* list = rmlui_dynamic_cast<const Rml::ElementFormControlSelect*>(control))
 		{
 			const std::string chosen = Rml::String(list->GetValue());
-			parameters[field] = field == "monitor" ? Json(std::strtol(chosen.c_str(), nullptr, 10)) : Json(chosen);
+			parameters[field] = field == "monitor" || field == "downmixPreset"
+				? Json(std::strtol(chosen.c_str(), nullptr, 10))
+				: Json(chosen);
 			// The lists showMarkup wrote sent their Change as it wrote them, while m_showing was set (SetInnerRML for
 			// an option marked selected, else SetValue), so none follows the markup: a value the control room has
 			// isn't a change either way.

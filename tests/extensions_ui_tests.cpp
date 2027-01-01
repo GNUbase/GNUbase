@@ -251,6 +251,9 @@ TEST_CASE("Audio > Extensions gives the selected events an extension of their ow
 	REQUIRE(app.waitUntil([&] { return marked(events[0]) && marked(events[1]); }));
 	choose("[command='audio.makeExtensionPermanent']");
 	REQUIRE(app.waitUntil([&] { return !marked(events[0]) && !marked(events[1]); }));
+	// The step the UI names for it comes from the string table, so that a translation reaches the History panel.
+	CHECK(app.call("history.get").at("steps").back().at("action").get<std::string>() ==
+		app.appUi().strings().text("undo.makeExtensionPermanent"));
 }
 
 TEST_CASE("the Extension panel opens the editor of the clip of the event it shows", "[ui]")
