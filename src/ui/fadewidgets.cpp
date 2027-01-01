@@ -438,7 +438,7 @@ namespace gnubase::ui
 				}
 				else if ((event == Rml::EventId::Mouseup || event == Rml::EventId::Dragend) && m_grabbed)
 				{
-					release();
+					endDrag();
 				}
 			}
 
@@ -494,7 +494,7 @@ namespace gnubase::ui
 
 			// Takes the points the mouse made, and tells the document the drag is over when they differ from those at
 			// the press.
-			void release()
+			void endDrag()
 			{
 				if (!m_grabbed)
 					return;
@@ -679,7 +679,7 @@ namespace gnubase::ui
 				}
 				else if ((event == Rml::EventId::Mouseup || event == Rml::EventId::Dragend) && m_grabbed)
 				{
-					release();
+					endDrag();
 				}
 			}
 
@@ -727,7 +727,7 @@ namespace gnubase::ui
 
 			// Takes the points the mouse made, and tells the document the drag is over when they differ from those at
 			// the press.
-			void release()
+			void endDrag()
 			{
 				if (!m_grabbed)
 					return;
