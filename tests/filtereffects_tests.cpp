@@ -241,16 +241,6 @@ namespace
 		return runner.run(std::move(input));
 	}
 
-	uint32_t parameterId(const std::string& id, const std::string& name)
-	{
-		const BuiltinInfo* info = findBuiltin(id);
-		REQUIRE(info != nullptr);
-		for (const ParameterInfo& each : info->parameters)
-			if (each.name == name)
-				return each.id;
-		throw std::runtime_error("no parameter " + name + " in " + id);
-	}
-
 	Values defaultsOf(const std::string& id)
 	{
 		Values values;

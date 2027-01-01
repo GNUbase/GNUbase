@@ -698,7 +698,7 @@ namespace gnubase::engine::processors::filters
 			double cycles = m_lfo.next(i);
 			if (!m_sync)
 				cycles = 0.0;
-			const int64_t whole = static_cast<int64_t>(std::floor(cycles));
+			const auto whole = static_cast<int64_t>(std::floor(cycles));
 			const int step = static_cast<int>(((whole % 16) + 16) % 16);
 			const int64_t patternCycle = whole >= 0 ? whole / 16 : -(((-whole) + 15) / 16);
 			if (patternCycle != m_randomCycle || m_pattern != m_randomPattern)
@@ -899,7 +899,7 @@ namespace gnubase::engine::processors::filters
 						{St::Rate, 4.0}, {St::Sync, 1.0}, {St::HardClip, hardClip}, {St::Glide, glide},
 						{St::Output, 0.0}, {St::Pattern, 0.0}}};
 				int step = 0;
-				for (double cutoff : cutoffs)
+				for (const double cutoff : cutoffs)
 					if (step < 16)
 						program.values.emplace_back(St::cutoffStep(0, step++), cutoff);
 				return program;
