@@ -456,6 +456,12 @@ namespace gnubase::ui
 		SDL_SetCursor(SDL_GetDefaultCursor());
 		m_cursors.clear();
 		m_icon.reset();
+#ifdef __linux__
+		// SDL's X11 driver would close its second connection (see wake), which ends the process when it is broken,
+		// before the engine has ended. The process ends soon anyway.
+		if (m_displayLost && std::string(driver()) == "x11")
+			return;
+#endif
 		SDL_QuitSubSystem(SDL_INIT_VIDEO);
 	}
 

@@ -1,23 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What becomes of Kuhbeat when its display server goes away (#3408, docs/features/project-files.md): the watch of the
-// connection, SDL's Wayland and X11 drivers on servers of the tests' own, and the whole app under KDE's compositor and
-// an X server. The event itself is tested on every platform in shell_tests.cpp and projectfiles_tests.cpp.
+// connection, and the whole app under KDE's compositor and an X server. wayland_tests.cpp has SDL's Wayland driver on a
+// compositor of the tests' own, and shell_tests.cpp and projectfiles_tests.cpp the event itself on every platform.
 #include "engine/engine.h"
 #include "platform/process.h"
 #include "testutils/environment.h"
-#include "testutils/fakeui.h"
 #include "testutils/testutils.h"
 #include "testutils/xvfb.h"
 #include "ui/displaywatch.h"
 #include "ui/gpurenderer.h"
-#include "ui/rmlui.h"
-#include "ui/sdlwindowsystem.h"
-#include "ui/shell.h"
 #include "uiapp.h"
-#include "wayland/compositor.h"
 #include "wayland/kwin.h"
 
-#include <SDL3/SDL.h>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -28,10 +22,8 @@
 #include <filesystem>
 #include <functional>
 #include <future>
-#include <optional>
 #include <string>
 #include <thread>
-#include <vector>
 
 #include <sys/socket.h>
 #include <unistd.h>
@@ -97,77 +89,6 @@ TEST_CASE("the display watch runs no rescue when it ends in time", "[unit]")
 		}
 	}
 	CHECK(!rescued);
-}
-
-namespace
-{
-	// SDL's video driver for as long as a test runs, whatever the machine has a display for.
-	struct VideoDriver
-	{
-		explicit VideoDriver(const char* name)
-		{
-			SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, name, SDL_HINT_OVERRIDE);
-			SDL_SetHint(SDL_HINT_VIDEO_WAYLAND_ALLOW_LIBDECOR, "0"); // no window frames, which load GTK
-		}
-		~VideoDriver()
-		{
-			SDL_ResetHint(SDL_HINT_VIDEO_DRIVER);
-			SDL_ResetHint(SDL_HINT_VIDEO_WAYLAND_ALLOW_LIBDECOR);
-		}
-		VideoDriver(const VideoDriver&) = delete;
-		VideoDriver& operator=(const VideoDriver&) = delete;
-		VideoDriver(VideoDriver&&) = delete;
-		VideoDriver& operator=(VideoDriver&&) = delete;
-	};
-
-	// Opens two windows, ends their display server and checks that the shell quits as on a signal, and then draws no
-	// more.
-	void checkThatTheShellQuits(const char* name, const std::function<void()>& endServer)
-	{
-		const VideoDriver driver(name);
-		ui::SdlWindowSystem windows;
-		REQUIRE(ui::SdlWindowSystem::driver() == std::string(name));
-		test::NullRenderer renderer{windows};
-		const ui::RmlUi rmlui{windows};
-		ui::Shell shell{windows, renderer};
-		ui::WindowSpec spec;
-		spec.size = {400, 300};
-		const ui::WindowId main = shell.open(spec).id();
-		shell.open(spec);
-		bool asked = false;
-		bool saved = false;
-		shell.onQuitRequest([&asked](ui::Window&) { asked = true; });
-		shell.onSignalQuit([&saved](ui::Window&) { saved = true; });
-		shell.step(0ms);
-		endServer();
-		const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
-		while (!saved && std::chrono::steady_clock::now() < deadline)
-			shell.step(10ms);
-		CHECK(saved);
-		// The windows live on until the changes are saved.
-		const int drawn = renderer.presents(main);
-		shell.requestRender();
-		shell.step(0ms);
-		CHECK(renderer.presents(main) == drawn);
-		CHECK(!asked);
-		shell.quit();
-	}
-}
-
-TEST_CASE("a Wayland compositor that goes away makes the shell quit as on a signal", "[integration]")
-{
-	const test::TempDir dir;
-	const test::Environment runtimeDirectory{"XDG_RUNTIME_DIR", dir.path().string()};
-	const test::Environment display{"WAYLAND_DISPLAY", test::Compositor::g_socket};
-	std::optional<test::Compositor> compositor(std::in_place);
-	checkThatTheShellQuits("wayland", [&compositor] { compositor.reset(); });
-}
-
-TEST_CASE("an X server that goes away makes the shell quit as on a signal", "[integration]")
-{
-	test::Xvfb server;
-	const test::Environment display{"DISPLAY", server.name()};
-	checkThatTheShellQuits("x11", [&server] { server.end(); });
 }
 
 #ifdef GNUBASE_APP

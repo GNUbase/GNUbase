@@ -534,8 +534,8 @@ each through file dialogs, Open and Revert with the unsaved changes dialog, Save
 save and proposing the project file it was made of, quitting through the main window's close button and the OS's quit
 request with and without unsaved changes, a signal (SIGINT and SIGTERM) quitting without the question after auto saving
 unsaved changes and without touching the project file, a lost display server doing the same
-(`tests/displaylost_tests.cpp`, Linux: the watch, SDL's Wayland and X11 drivers on servers of the tests' own, and the
-whole app in a process of its own under KWin, where it is installed, and Xvfb), all of these and Close Project during a
+(`tests/displaylost_tests.cpp`, Linux: the watch of the connection, and the whole app in a process of its own under KWin,
+where it is installed, and Xvfb; `tests/wayland_tests.cpp`: SDL's Wayland driver), all of these and Close Project during a
 recording, also a locked, a failed and a lossy one, SDL's close and quit requests for the last window and more
 requests while the question is open asking one question (the same document stays open) that Cancel and Discard answer, a
 question asked in a panel's own window that closes with it leaving the next quit request to ask again, the start

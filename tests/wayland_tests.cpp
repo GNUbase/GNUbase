@@ -261,6 +261,42 @@ TEST_CASE("on Wayland each window has a handle by which the plugins' editors sta
 	CHECK(f.windows.exportedHandle(0).empty());
 }
 
+TEST_CASE("a Wayland compositor that goes away makes the shell quit as on a signal", "[integration]")
+{
+	const test::TempDir dir;
+	const test::Environment runtimeDirectory{"XDG_RUNTIME_DIR", dir.path().string()};
+	const test::Environment display{"WAYLAND_DISPLAY", test::Compositor::g_socket};
+	std::optional<test::Compositor> compositor(std::in_place);
+	const Hints hints;
+	ui::SdlWindowSystem windows;
+	test::NullRenderer renderer{windows};
+	const ui::RmlUi rmlui{windows};
+	ui::Shell shell{windows, renderer};
+	ui::WindowSpec spec;
+	spec.size = {400, 300};
+	const ui::WindowId main = shell.open(spec).id();
+	shell.open(spec);
+	bool asked = false; // about unsaved changes, for SDL's own quit request
+	bool saved = false;
+	shell.onQuitRequest([&asked](ui::Window&) { asked = true; });
+	shell.onSignalQuit([&saved](ui::Window&) { saved = true; });
+	shell.step(milliseconds(0));
+	compositor.reset();
+	const auto end = std::chrono::steady_clock::now() + test::g_waitTimeout;
+	while (!saved && std::chrono::steady_clock::now() < end)
+		shell.step(milliseconds(10));
+	CHECK(saved);
+	CHECK(!asked);
+	// The windows live on until the changes are saved, and what other threads post still runs.
+	const int drawn = renderer.presents(main);
+	bool posted = false;
+	shell.post([&posted] { posted = true; });
+	shell.step(std::nullopt);
+	CHECK(posted);
+	CHECK(renderer.presents(main) == drawn);
+	shell.quit();
+}
+
 TEST_CASE(
 	"on KDE's compositor a pool clip dragged out of its window drops on the project window and nowhere else", "[ui]")
 {
