@@ -288,9 +288,9 @@ namespace gnubase::engine
 			{ m_audio->restoreSlotState(slot, std::move(before)); },
 			[this](const std::optional<std::vector<ObjectId>>& slots) { return m_audio->saveSlotStates(slots); }});
 		m_audio->setPluginStateChanged([this] { m_project->pluginStateChanged(); });
-		m_project->setSlotEditors({[this](ObjectId slot, bool floating, std::optional<double> scale,
-									   bool allowWindowResize)
+		m_project->setSlotEditors({[this](ObjectId slot, bool floating, double scale, bool allowWindowResize)
 			{ return m_audio->openSlotEditor(slot, floating, scale, allowWindowResize); },
+			[this](const std::string& plugin, double scale) { m_audio->setSlotEditorScale(plugin, scale); },
 			[this](ObjectId slot) { return m_audio->closeSlotEditor(slot); }, [this](ObjectId slot, bool shown)
 			{ return m_audio->setSlotEditorShown(slot, shown); }, [this](ObjectId slot, uint32_t width, uint32_t height)
 			{ return m_audio->resizeSlotEditor(slot, width, height); },

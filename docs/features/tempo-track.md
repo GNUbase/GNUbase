@@ -37,6 +37,10 @@ The tempo track, its tempo events and ramps, the project tempo modes and tap tem
   `history.transaction`. A command that leaves the events as they are, such as an import of the project's own, still
   runs, and the fixed tempo still changes. Undo and redo aren't edits, and the mode still switches. GNUbase's entry
   keeps the lock with the track.
+- **Visible tempo limits** (pp. 162-163): `tempo.setLimits` `lower` and `upper`, 0 to 1000 BPM and at least 1 apart, are
+  the tempos that the tempo curve shows, null (a new project's) for one that follows the tempo events. They change how
+  the curve looks, not the tempo: no undo step, saved with the project (`project.get` `tempoLimits`), and a change emits
+  `tempo.limitsChanged`.
 - **The tempo track** is a track type (`tempo`): a project has one at most, without a channel, at the top level. It
   only shows the tempo, which is the project's: removing it keeps the tempo, and its events wait in the project.
 - **Files**: GNUbase's entry keeps the mode and both tempos (`tempoTrackActive`, `tempoTrack`, `fixedTempo`), and the
@@ -72,8 +76,20 @@ The tempo track, its tempo events and ramps, the project tempo modes and tap tem
   with the tempo where the mouse is (`tempo.add`) (p. 1450). The draw tool adds one event where it clicks and several
   along a drag, each with the time under the mouse and the tempo its height gives, in one undo step ("Draw Tempo Curve",
   `history.transaction` of `tempo.add`s), keeping one event per time position and changing an event there; the erase
-  tool removes events but the first. The curve shows the tempos from 20 BPM below the slowest event to 20 above the
-  fastest, in tens.
+  tool removes events but the first. The curve shows the tempos between the visible tempo limits, or without one from
+  20 BPM below the slowest event or to 20 above the fastest, in tens; events beyond it are at its edge. While events are
+  dragged the curve shows where they go, and it keeps showing that until the engine has changed or refused it.
+- **Tempo event editor** (p. 1450): a box around two or more selected events, on the lane and in the tempo track editor,
+  whose borders and corners are smart controls as the controller event editor's. A drag of one changes the selected
+  events with one `tempo.set`; their math is the automation event editor's (`EventDisplay::reshaped`):
+  - the upper border moves the events vertically, its middle scales them vertically from the slowest one;
+  - the upper corners tilt the left or the right part, and with Alt compress or expand the left or the right half;
+  - the right border scales around the middle of the visible tempos (absolute center), with Alt around the middle
+    between the slowest and the fastest event (relative center);
+  - the lower border stretches the events horizontally from the first one.
+
+  In time they work in ticks, so that the events keep their proportions in beats, and the edge dragged snaps. The first
+  event of the project stays at its start, and events compressed onto each other stay a tick apart.
 - **Snapping** (pp. 1449, 1452): with Snap On/Off on (`snap.get`), new tempo events added by a click or the draw tool
   (each event of a draw stroke) and moved tempo events snap horizontally to the project's snap type and grid, as the
   event display snaps (`engine::snap`); the vertical tempo is unchanged. Other tempo events attract with the event-based
@@ -92,7 +108,8 @@ The tempo track, its tempo events and ramps, the project tempo modes and tap tem
 - **The tempo track's controls** (p. 162), in the track list (the user setting `ui.trackControls`, all four by
   default): Activate Tempo Track (`tempoTrack`), Lock (`tempoLock`, `.checked` while on), Current Tempo
   (`currentTempo`, a text field that takes a tempo with Enter) and Type of New Tempo Points (`tempoType`, a drop-down
-  list for `editing.tempoType`).
+  list for `editing.tempoType`). Visible Tempo Lower and Upper Limit (`tempoLowerLimit`, `tempoUpperLimit`, text fields
+  for `tempo.setLimits`, empty for automatic) are off until the track controls settings show them.
 - **Delete and Backspace** (`edit.delete`) remove the tempo events selected on the lane but the first, in one undo
   step. The project window selects events, markers, a range, tempo events, time signature events or arranger
   events, one of them at a time, so they remove what was selected last; a lane that isn't shown has none selected. An
@@ -106,15 +123,15 @@ The tempo track, its tempo events and ramps, the project tempo modes and tap tem
 - **Activate Tempo Track** (p. 162): the tempo track's control `tempoTrack` in the track list (the user setting
   `ui.trackControls`) and the transport bar's `#tempo-track` button switch the mode, checked in tempo track mode; also
   the UI command `tempo.toggleTrack` in Project > Tempo Track.
-- **Tap Tempo** (pp. 1455-1458): the transport bar's `#tap-tempo` button. Clicks on it within two seconds of each other
-  are a run; meanwhile the tempo field shows the tempo they beat (`ui::tappedTempo`: the average time between them),
-  and two seconds after the last one it goes to `tempo.tap`, by the user setting `transport.tapTempoMode`, with the
-  start of the project window's selection range or selected events and parts as `selection`
-  (`EventDisplay::selectionStart`). The times are RmlUi's clock, which tests stop and move on. While tapping the button
-  is `.tapping` and each tap shows where the tempo goes (`ui::tapTempoMessage`, p. 1455) in `#tap-tempo-message`, a
-  notification over the event display (over the transport panel's right end in the panel). A right click on it opens
-  the Tap Tempo Mode pop-up menu (p. 1458), `menuitem[tap-mode]`, which sets `transport.tapTempoMode` and is checked by
-  it.
+- **Tap Tempo** (pp. 1455-1458): the transport bar's `#tap-tempo` button, or the UI command `transport.tapTempo`, Shift
+  and Space. Clicks on it within two seconds of each other are a run; meanwhile the tempo field shows the tempo they
+  beat (`ui::tappedTempo`: the average time between them), and two seconds after the last one it goes to `tempo.tap`, by
+  the user setting `transport.tapTempoMode`, with the start of the project window's selection range or selected events
+  and parts as `selection` (`EventDisplay::selectionStart`). The times are RmlUi's clock, which tests stop and move on.
+  While tapping the button is `.tapping` and each tap shows where the tempo goes (`ui::tapTempoMessage`, p. 1455) in
+  `#tap-tempo-message`, a notification over the event display (over the transport panel's right end in the panel). A
+  right click on it opens the Tap Tempo Mode pop-up menu (p. 1458), `menuitem[tap-mode]`, which sets
+  `transport.tapTempoMode` and is checked by it.
 - **File > Export > Tempo Track...** (`file.exportTempo`) and **File > Import > Tempo Track...** (`file.importTempo`)
   choose the file in the OS's file dialog; an exported file without an extension gets `.xml`. A file that can't be read
   or written, or an import that the project refuses (`tempo.import` with the signature track locked and other time
@@ -130,7 +147,23 @@ The tempo track, its tempo events and ramps, the project tempo modes and tap tem
   cursor, where a tempo typed changes the event at or before the cursor; Enter ends the typing, so that the field goes
   on following the cursor, and what isn't a tempo goes. Below them the info line shows the first selected event's
   position, tempo and type, which change it (`tempo.set`); then a bars and beats ruler, the tempo scale and the tempo
-  curve of the whole project. Backspace and Delete remove the selected events.
+  curve with the project cursor. Backspace and Delete remove the selected events. The toolbar also has:
+  - **Zoom** (p. 1448): the zoom tool's click shows half as much around the mouse, with Alt twice as much. Ctrl (Cmd)
+    and the wheel zoom around the mouse too, the wheel alone scrolls, and the zoom keys (H, G, Shift+F) zoom around the
+    project cursor while it shows, else around the middle. It shows half a second at least, the whole project at most.
+  - **Auto-Scroll** (pp. 316-317, 1448), `#tempo-auto-scroll`, also F, and its settings menu: Page Scroll or Stationary
+    Cursor, and Suspend Auto-Scroll when Editing, for a press on the curve or the time signature display. The user
+    setting `ui.editorAutoScroll`, which the editors share.
+  - **The visible tempo limits**, `#tempo-lower-limit` and `#tempo-upper-limit`.
+  - **Tempo Recording** (p. 1453), `#tempo-recording-open`, which opens the panel `#tempo-recording` under the toolbar.
+    Start Recording (`#tempo-record`) needs tempo track mode. While the project plays, the slider then raises the tempo
+    to the right and lowers it to the left, up to half of the tempo that it had at the start. Each change goes on the
+    tempo track as a jump at the cursor, 50 ms apart at least, so that what has played keeps its tempo; the tempo events
+    there stay. While the cursor is in a ramp, an event with the ramp's tempo a tick before the jump keeps the ramp up
+    to there. A recording is one undo step, "Record Tempo" (`history.transaction` with a `merge` key). It ends with
+    the button, the playback or the panel.
+  - **Process Tempo** and **Process Bars**, which open their dialogs ([time-warp.md](time-warp.md)) in the editor's
+    window.
 - Project > Add Track has a Tempo page.
 - The tempo track editor's time signature display, under its ruler, has the time signature events
   ([signature-track.md](signature-track.md)). An edit of tempo or time signature events that the engine refuses, such
@@ -139,11 +172,9 @@ The tempo track, its tempo events and ramps, the project tempo modes and tap tem
 
 ## Not yet
 
-The tempo event editor's smart controls for tilting, compressing and scaling a selection of events (p. 1450), the
-editor's zoom and auto-scroll, visible tempo limits of the user's own, tempo recording (p. 1453) and reading the
+A zoom history in the tempo track editor, the time warp tool's tempo flags ([time-warp.md](time-warp.md)) and reading the
 reference's own tempo track files. Process Tempo, Process Bars and time warp are [time-warp.md](time-warp.md)'s. Tempo
-detection and tempo from MIDI are [tempo-detection.md](tempo-detection.md)'s. The key
-command for Tap Tempo (Shift and Space) is not bound.
+detection and tempo from MIDI are [tempo-detection.md](tempo-detection.md)'s.
 
 ## Tests
 
@@ -172,6 +203,13 @@ of a playback reading the time context the display keeps without building one, t
 tracks are added and removed during playback, Insert Tempo Event at Cursor with the dialog's message for a tempo it
 can't take, and Select All Events. `tests/transportbar_tests.cpp`: a drag and a wheel gesture on the tempo field, in
 fixed tempo mode and in tempo track mode, each one undo step.
+
+`tests/tempoeditor_ui_tests.cpp` (#3374): the visible tempos with limits, every smart control of the tempo event editor, also on the lane with the first event selected,
+a drag's preview and a refused one, the tempo track editor's zoom tool, wheel and zoom keys, auto-scroll by page during
+playback with its settings and suspended by an edit, and with Stationary Cursor, events left of the view taking no presses, the
+tempo event editor and the curve after the recording panel or the window changed their size, the limits' fields in the editor and in the track list, the Process
+Tempo and Process Bars buttons, a tempo recording as one undo step, also inside a ramp, and Shift and Space tapping the tempo.
+`tests/tempo_tests.cpp` has `tempo.setLimits`, saved and without an undo step.
 
 `tests/mcp_tests.cpp` checks that file exports are not read-only tools and that a file-writing query without required
 parameters cannot be read as a resource. `tests/engine_tests.cpp` checks their query and file-writing flags, and

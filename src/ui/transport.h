@@ -118,6 +118,9 @@ namespace gnubase::ui
 		// Ends what a button held runs, as the mouse button going up does, e.g. when the window loses the focus.
 		void releaseHeld() { release(); }
 
+		// A tap on Tap Tempo, as a click on field="tap" is one.
+		void tap();
+
 		// Starts editing a display as a double click does: left, right, position, length (by their time attribute,
 		// the primary one) or tempo or signature. False if the element has none that shows.
 		bool edit(const std::string& field);
@@ -178,7 +181,6 @@ namespace gnubase::ui
 		void wheel(Rml::Element& element, float delta);
 		void wheelTempo();
 		void endTempoGesture(bool read = true);
-		void tap();
 		void endTap();
 		void followTapMode(const engine::Json& mode);
 		void followUserFrames(const engine::Json& rate); // transport.userFramesPerSecond
