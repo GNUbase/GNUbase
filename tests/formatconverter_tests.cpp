@@ -915,6 +915,13 @@ TEST_CASE("a channel plays its panner or its converter, as the Channel Panner su
 	CHECK(channelOf(client, channel).at("channelPanner") == "panner");
 	CHECK_THAT(reject(client, "channel.set", {{"channel", channel}, {"channelPanner", "surround"}}),
 		ContainsSubstring("channelPanner"));
+	// A VCA has no pan to choose a panner for, and a MIDI channel none either: each is told its kind.
+	const ObjectId vca = run(client, "track.add", {{"type", "vca"}}).at("channel").at("id").get<ObjectId>();
+	CHECK_THAT(reject(client, "channel.set", {{"channel", vca}, {"channelPanner", "panner"}}),
+		ContainsSubstring("a VCA channel has no pan"));
+	const ObjectId midi = run(client, "track.add", {{"type", "midi"}}).at("channel").at("id").get<ObjectId>();
+	CHECK_THAT(reject(client, "channel.set", {{"channel", midi}, {"channelPanner", "panner"}}),
+		ContainsSubstring("a MIDI channel has no volume or pan"));
 
 	// The choice is saved with the channel and loaded again.
 	run(client, "channel.set", {{"channel", channel}, {"channelPanner", "converter"}});
