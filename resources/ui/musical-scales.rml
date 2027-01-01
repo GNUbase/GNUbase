@@ -81,7 +81,7 @@
 		-- Texts of the rows, which are made while the dialog is open: their title and help attributes.
 		local function described(help, title)
 			return (title and ' title="' .. escape(gnubase.ui.translate{id=title}) .. '"' or "") ..
-				' help="' .. escape(gnubase.ui.translate{id="help.dialog.musicalScales." .. help}) .. '"'
+				' help="' .. escape(gnubase.ui.translate{id=help}) .. '"'
 		end
 
 		local function message(document, text)
@@ -90,12 +90,13 @@
 
 		local function shownName(scale)
 			if scale.factory then
-				return gnubase.ui.translate{id="midiFunctions.scale" .. scale.name:gsub("^%l", string.upper)}
+				local id = "midiFunctions.scale" .. scale.name:gsub("^%l", string.upper)
+				return gnubase.ui.translate{id=id}
 			end
 			return scale.name
 		end
 
-		-- Whether the scale has the notes or the name of another one.
+		-- Whether the scale has the notes or the name of another one, as RML.
 		local function information(index)
 			local scale = scales[index]
 			local notes = table.concat(scale.pitches, " ")
@@ -107,8 +108,12 @@
 			end
 			for other, each in ipairs(scales) do
 				if other ~= index and table.concat(each.pitches, " ") == notes then
-					found[#found + 1] = gnubase.ui.translate{id="musicalScales.sameNotes",
-						arguments={scale = shownName(each)}}
+					-- The user's own name is no text to translate.
+					local name = escape(shownName(each))
+					local text = escape(gnubase.ui.translate{id="musicalScales.sameNotes", arguments={scale = "\1"}})
+					found[#found + 1] = text:gsub("\1", function()
+						return each.factory and name or '<span data-i18n-user="">' .. name .. "</span>"
+					end)
 					break
 				end
 			end
@@ -133,27 +138,29 @@
 				keys[#keys + 1] = '<div class="chord-pads-key ' .. (black[pitch] and "black" or "white") ..
 					(has(scale, pitch) and " played" or "") .. '" scale="' .. index .. '" pitch="' .. pitch .. '"' ..
 					(scale.factory and "" or ' onclick="MusicalScales.key(document, event)"') ..
-					described("key") .. "/>"
+					described("help.dialog.musicalScales.key") .. "/>"
 			end
 			local name = '<span>' .. escape(shownName(scale)) .. "</span>"
 			if not scale.factory then
 				name = '<input type="text" class="scale-name" scale="' .. index .. '" value="' .. escape(scale.name) ..
 					'" onchange="MusicalScales.rename(document, event)" onblur="MusicalScales.rename(document, event)"' ..
-					described("name", "musicalScales.name") .. "/>"
+					described("help.dialog.musicalScales.name", "musicalScales.name") .. "/>"
 			end
-			local function button(action)
+			local function button(action, text, help)
 				return '<button class="scale-' .. action .. '" scale="' .. index .. '" onclick="MusicalScales.' .. action ..
-					'(document, event)"' .. described(action) .. ">" ..
-					escape(gnubase.ui.translate{id="musicalScales." .. action}) .. "</button>"
+					'(document, event)"' .. described(help) .. ">" .. escape(text) .. "</button>"
 			end
-			return '<tr class="' .. (scale.factory and "factory" or "own") .. '" scale="' .. escape(scale.name) .. '"><td class="use"><input type="checkbox" class="scale-use" scale="' ..
-				index .. '"' .. (scale.use and " checked" or "") ..
-				' onchange="MusicalScales.use(document, event)"' .. described("use", "musicalScales.use") ..
-				'/></td><td class="name"' ..
+			local preview = button("preview", gnubase.ui.translate{id="musicalScales.preview"},
+				"help.dialog.musicalScales.preview")
+			local remove = scale.factory and "" or button("remove", gnubase.ui.translate{id="musicalScales.remove"},
+				"help.dialog.musicalScales.remove")
+			return '<tr class="' .. (scale.factory and "factory" or "own") .. '" scale="' .. escape(scale.name) ..
+				'"><td class="use"><input type="checkbox" class="scale-use" scale="' .. index .. '"' ..
+				(scale.use and " checked" or "") .. ' onchange="MusicalScales.use(document, event)"' ..
+				described("help.dialog.musicalScales.use", "musicalScales.use") .. '/></td><td class="name"' ..
 				(scale.factory and "" or ' data-i18n-user=""') .. ">" .. name ..
 				'</td><td class="keys"><div class="chord-pads-keyboard">' .. table.concat(keys) .. "</div></td><td>" ..
-				button("preview") .. '</td><td class="information">' .. escape(information(index)) ..
-				"</td><td>" .. (scale.factory and "" or button("remove")) .. "</td></tr>"
+				preview .. '</td><td class="information">' .. information(index) .. "</td><td>" .. remove .. "</td></tr>"
 		end
 
 		local function show(document)

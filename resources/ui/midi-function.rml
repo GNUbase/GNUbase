@@ -83,8 +83,8 @@
 		local scales = {}
 		for _, scale in ipairs(gnubase.midi.scales({}).scales) do
 			if scale.use then
-				scales[#scales + 1] = {scale.name, scale.factory and
-					gnubase.ui.translate{id="midiFunctions.scale" .. scale.name:gsub("^%l", string.upper)} or scale.name}
+				local id = "midiFunctions.scale" .. scale.name:gsub("^%l", string.upper)
+				scales[#scales + 1] = {scale.name, scale.factory and gnubase.ui.translate{id=id} or scale.name}
 			end
 		end
 		local titles = {

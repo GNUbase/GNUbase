@@ -823,7 +823,7 @@ TEST_CASE("several chord events are selected with Ctrl and move, change and go t
 	// #3372, reference manual p. 1336.
 	Window window;
 	window.app.appUi().docking().setVisible("project", "infoLine", true);
-	for (const auto& [bar, name] : {std::pair{0, "C"}, std::pair{1, "F"}, std::pair{2, "G"}})
+	for (const auto& [bar, name] : {std::pair{int64_t{0}, "C"}, std::pair{int64_t{1}, "F"}, std::pair{int64_t{2}, "G"}})
 		window.call("chord.add", {{"position", bar * 4 * g_quarter}, {"chord", name}});
 	const auto midi = window.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
 	const auto on = [&window](size_t index)
