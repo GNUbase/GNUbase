@@ -3091,7 +3091,8 @@ namespace gnubase::ui
 			case ExpressionSmart::Stretch:
 				// From the curve's left edge, as the volume curve editor stretches from its box's left.
 				if (any && last > first)
-					newPosition = first + ((position - first) * std::max(0.0, (last - first) + dt) / (last - first));
+					newPosition = first +
+						((static_cast<double>(position) - first) * std::max(0.0, (last - first) + dt) / (last - first));
 				break;
 			case ExpressionSmart::None:
 				break;
