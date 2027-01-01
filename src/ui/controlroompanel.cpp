@@ -126,7 +126,9 @@ namespace gnubase::ui
 		std::string toggle(const StringTable& strings, const Revealed& channel, const std::string& field,
 			bool disabled = false, const char* tip = nullptr)
 		{
-			const std::string title = tip != nullptr ? std::string(tip) : (field == "on" ? "on" : field + "Tip");
+			std::string title = field == "on" ? "on" : field + "Tip";
+			if (tip != nullptr)
+				title = tip;
 			return R"(<button type="toggle" class="toggle text")" + target(channel, field) +
 				(disabled ? R"( disabled="")" : std::string()) + R"( title=")" + text(strings, "controlRoom." + title) +
 				R"(">)" + text(strings, "controlRoom." + field) + "</button>";
