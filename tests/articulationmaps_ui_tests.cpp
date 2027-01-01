@@ -1474,7 +1474,7 @@ TEST_CASE("the articulation map setup changes the remote trigger mode and latch 
 TEST_CASE("the articulation map setup keeps the maps its list selects when the list changes", "[ui]")
 {
 	// #3381, pp. 1267-1268: the list's selection is kept by the maps' ids, as the map shown is, so that a map that
-	// goes or comes elsewhere leaves the same maps selected; a Shift-click shows the map clicked.
+	// goes elsewhere leaves the same maps selected; a Shift-click shows the map clicked.
 	Fixture f;
 	for (const char* name : {"A", "B", "C", "D"})
 		f.app.call("articulationMap.add", {{"name", name}, {"slots", {{{"name", name}, {"trigger", 36}}}}});
@@ -1509,6 +1509,10 @@ TEST_CASE("the articulation map setup keeps the maps its list selects when the l
 	f.shiftClick("#articulation-maps listitem[value=\"4\"] .map-name");
 	REQUIRE(f.app.waitUntil([&f] { return f.elements("#articulation-maps listitem.selected").size() == 4; }));
 	REQUIRE(f.app.waitUntil([&shownMap] { return shownMap() == "D"; }));
+	// A second Shift-click that makes the range smaller shows the map it is on, B, not the one shown before.
+	f.shiftClick("#articulation-maps listitem[value=\"2\"] .map-name");
+	REQUIRE(f.app.waitUntil([&selected] { return selected() == std::vector<std::string>{"A", "B"}; }));
+	REQUIRE(f.app.waitUntil([&shownMap] { return shownMap() == "B"; }));
 
 	// A and C selected and A shown, of the four (p. 1268).
 	f.click("#articulation-maps listitem[value=\"3\"] .map-name");

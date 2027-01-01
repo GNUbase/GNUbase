@@ -25,8 +25,8 @@
      Copy, Paste and Delete, the ones that were rows of the setup only in the menu. The maps list has a search
      field and Show only Maps used in this Project, and marks those with P, following the tracks' events; where they
      leave the selected map out, the first one listed is selected. Its selection is kept by the maps' ids, as the map
-     shown is, so that a map that goes or comes elsewhere leaves the same maps selected; a Ctrl- or Shift-click shows
-     the map farthest from the one shown before, which is the map clicked (pp. 1267-1268). The articulation
+     shown is, so that a map that goes elsewhere leaves the same maps selected; a click, Ctrl- or Shift-click shows
+     the map it is on (pp. 1267-1268). The articulation
      combinations below the slots check
      the picked slot's articulations; Add Sound Slot and Add Sound Slot (Add-on) add a slot with the checked
      ones, Apply to Slot gives them to the picked slot, and the search shows only the articulations with one of its
@@ -452,7 +452,8 @@
 			hidden = true
 			for index, map in ipairs(maps) do
 				if (not usedOnly or used[map.id]) and string.find(string.lower(map.name), search, 1, true) then
-					list[#list + 1] = '<listitem value="' .. index .. '">' ..
+					list[#list + 1] = '<listitem value="' .. index ..
+						'" onclick="ArticulationMaps.clicked(document, ' .. index .. ')">' ..
 						(used[map.id] and ('<span class="used-mark">' ..
 							escape(gnubase.ui.translate{id="articulationMaps.usedBadge"}) .. " </span>") or "") ..
 						'<span class="map-name" data-i18n-user="">' .. escape(map.name) ..
@@ -742,9 +743,19 @@
 			dialog.subscribed = false
 		end
 
+		-- The map a click in the maps list is on (#3381): the list tells only which maps it selects then, which of a
+		-- Shift-click's range says nothing of the map clicked.
+		local clicked = nil
+
+		function dialog.clicked(document, index)
+			clicked = tonumber(index)
+		end
+
 		-- The maps the list selects: the map clicked is the one whose settings, groups, articulations and slots the
 		-- setup shows, and the Remote Trigger Mode and the Latch Mode change all of them (#3381, p. 1268).
 		function dialog.select(document)
+			local on = clicked -- the map clicked, if the change came from a click in the list
+			clicked = nil
 			local values = {}
 			local text = tostring(document:GetElementById("articulation-maps"):GetAttribute("value") or "")
 			for value in text:gmatch("[^,]+") do
@@ -764,10 +775,21 @@
 			local previous = chosen
 			local shownBefore = selected -- the map shown before: a Shift-click selects the maps between them
 			chosen = values
-			-- The map that came to the selection: the one farthest from the map shown before, which a Ctrl-click's is
-			-- and which of a Shift-click's range is the map clicked (#3381).
+			-- The map that came to the selection: the one clicked, which a Ctrl-click's is and which of a Shift-click's
+			-- range is the map clicked, also when a second Shift-click makes the range smaller (#3381). A change from
+			-- the keyboard names none, and then the one farthest from the map shown before comes.
 			local added, farthest = nil, -1
+			if on ~= nil then
+				for _, index in ipairs(values) do
+					if index == on then
+						added = on
+					end
+				end
+			end
 			for _, index in ipairs(values) do
+				if added ~= nil then
+					break
+				end
 				local known = false
 				for _, each in ipairs(previous) do
 					known = known or each == index

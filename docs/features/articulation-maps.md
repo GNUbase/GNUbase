@@ -187,69 +187,68 @@ removed).
   Map, Duplicate Map, Remove Map, Import Map and Export Map (the OS's file dialogs through
   `gnubase.ui.importArticulationMap` and `gnubase.ui.exportArticulationMap`; Export Map offers the map's name as the
   file name, with the characters file names can't have replaced, `engine::safeFileName`, and saves a file for each map
-  the list selects, one file dialog after the other), and Assign to Track for the selected MIDI or instrument track.
-  Add Map asks for the new map's name in its dialog (p. 1267,
-  `resources/ui/articulation-add-map.rml`), which adds it on OK and says what is missing when the name is empty; with a
-  track, Import Key Switches beside Add Map, checked, makes it import the track's key switches too (p. 1285). On the
-  right the selected map: its name, Remote Trigger (Key Switch or Program Change) and latch; its groups; its
-  articulations with their type and group; its sound slots with their articulations (names separated by commas) and
-  remote trigger; the output mapping (status note, controller, program or attribute; data 1 and data 2; on or off
-  events, which an attribute output doesn't show, its Data 1 being its type 16-31 and its Data 2 its 16-bit data, and
-  switching status keeps both in range) and MIDI modifiers (channel 1-16 or empty for the notes' own, length and
-  velocity in percent, transpose) of the slot picked with its radio button, which an add-on slot doesn't have
-  (`.add-on-modifiers` says so instead). Each change goes to `articulationMap.set` at once, text fields with Enter or
-  when they lose the focus; a change the engine refuses shows its message and the field as it was, and so does an import
-  or export that fails. While it is open it follows `articulationMap.added`, `changed` and `removed` and
-  `project.reset`, so it shows the maps after an import, an undo or a change through MCP or Lua, and selects a map that
-  comes; it unsubscribes its handlers when it closes (`gnubase.off`), as the profile manager and the workspaces
-  organizer do. Like them it opens once (`AppUi::openOnce`): opening it again, from another window's inspector or the UI
-  command through MCP, brings the open one to the front, so that one set of handlers follows the engine. Opened again
-  for another track, it is that track's setup: it selects the track's map, if it has one, and Assign to Track assigns to
-  it (the setup's `track` attribute and its `trackchange` event). Opened again without a MIDI or instrument track
-  selected, it has no track, as when it opens without one, and hides Assign to Track. Opened again for the same track,
-  it keeps the map it shows. A new or loaded project (`project.reset`) drops its track too, since object ids are per
-  project: Assign to Track would otherwise assign to whatever track has that id in the new project. The maps list has a
-  search field (by name) and Show only Maps used in this Project, and marks the maps the project's tracks use with P
-  (p. 1267), which follow `track.added`, `track.changed` and `track.removed` and Assign to Track (#1667). Where they
-  leave the selected map out, the first map listed is selected, or none with none listed. A Ctrl-click (Cmd) adds a map
-  to the list's selection and a Shift-click selects the maps between them: the Remote Trigger Mode and the Latch Mode
-  then change all the selected maps at once (`articulationMap.setTriggerMode`, one undo step), while the rest of the
-  setup shows the map clicked, which of a Shift-click's maps is the one farthest from the map shown before (p. 1268).
-  Remove Map removes the maps the list selects, in one undo step (one `articulationMap.remove`, or a
+  the list selects, one file dialog after the other), and Assign to Track for the selected MIDI or instrument track. Add
+  Map asks for the new map's name in its dialog (p. 1267, `resources/ui/articulation-add-map.rml`), which adds it on OK
+  and says what is missing when the name is empty; with a track, Import Key Switches beside Add Map, checked, makes it
+  import the track's key switches too (p. 1285). On the right the selected map: its name, Remote Trigger (Key Switch or
+  Program Change) and latch; its groups; its articulations with their type and group; its sound slots with their
+  articulations (names separated by commas) and remote trigger; the output mapping (status note, controller, program or
+  attribute; data 1 and data 2; on or off events, which an attribute output doesn't show, its Data 1 being its type
+  16-31 and its Data 2 its 16-bit data, and switching status keeps both in range) and MIDI modifiers (channel 1-16 or
+  empty for the notes' own, length and velocity in percent, transpose) of the slot picked with its radio button, which
+  an add-on slot doesn't have (`.add-on-modifiers` says so instead). Each change goes to `articulationMap.set` at once,
+  text fields with Enter or when they lose the focus; a change the engine refuses shows its message and the field as it
+  was, and so does an import or export that fails. While it is open it follows `articulationMap.added`, `changed` and
+  `removed` and `project.reset`, so it shows the maps after an import, an undo or a change through MCP or Lua, and
+  selects a map that comes; it unsubscribes its handlers when it closes (`gnubase.off`), as the profile manager and the
+  workspaces organizer do. Like them it opens once (`AppUi::openOnce`): opening it again, from another window's
+  inspector or the UI command through MCP, brings the open one to the front, so that one set of handlers follows the
+  engine. Opened again for another track, it is that track's setup: it selects the track's map, if it has one, and
+  Assign to Track assigns to it (the setup's `track` attribute and its `trackchange` event). Opened again without a MIDI
+  or instrument track selected, it has no track, as when it opens without one, and hides Assign to Track. Opened again
+  for the same track, it keeps the map it shows. A new or loaded project (`project.reset`) drops its track too, since
+  object ids are per project: Assign to Track would otherwise assign to whatever track has that id in the new project.
+  The maps list has a search field (by name) and Show only Maps used in this Project, and marks the maps the project's
+  tracks use with P (p. 1267), which follow `track.added`, `track.changed` and `track.removed` and Assign to Track
+  (#1667). Where they leave the selected map out, the first map listed is selected, or none with none listed. A
+  Ctrl-click (Cmd) adds a map to the list's selection and a Shift-click selects the maps between them: the Remote
+  Trigger Mode and the Latch Mode then change all the selected maps at once (`articulationMap.setTriggerMode`, one undo
+  step), while the rest of the setup shows the map clicked, also when a second Shift-click makes the range smaller (p.
+  1268). Remove Map removes the maps the list selects, in one undo step (one `articulationMap.remove`, or a
   `history.transaction` of them for several). The list's selection is kept by the maps' ids, as the map shown is, so
-  that a map another client or an undo removes or adds leaves the same maps selected, where a place in the list means
-  another map. The sound slots have Add Sound Slot, Add Sound Slot (Add-on), Duplicate,
-  Move Up, Move Down and Remove Sound Slot beside their list, where the manual lists them (pp. 1269-1270, #3381), and
-  the Sound Slot Actions button of the menu beside those. The menu (p. 1272, #1113) has all of them and the actions that
-  the manual leaves to it, and acts on the slot picked with its radio button: Add and Add (Add-on) (marked Add-on in its
-  row) add a slot with the articulations checked in the articulation combinations, named after them; Duplicate (without
-  the trigger), Move Up, Move Down, As Default, Cut, Copy, Paste (after the picked slot) and Delete send the slots to
-  `articulationMap.set`, and pick the slot they move or add once the engine took the change (an add-on slot isn't the
-  default: it stays picked); Copy and Cut keep a copy of the slot, down to its output mapping, which later changes of
-  the slot leave as it was (#1667). Rename asks for the picked slot's name in its own dialog (p. 1273,
-  `resources/ui/articulation-slot-name.rml`), and Reset Color takes its color away, which is the default one. Below
-  Rename the Remote Trigger submenu (p. 1273) has Transpose Up and Down, which change the picked slot's trigger by a
-  semitone, and Transpose All and Reassign All, which open dialogs of their own (p. 1274):
-  `resources/ui/articulation-transpose-all.rml` takes how far the triggers move, in semitones or octaves, up or down,
-  and whether all maps of the project move, and `resources/ui/articulation-reassign-all.rml` the Start Key and the Key
-  Mapping (all, white or black keys) or, for a map that triggers by program changes, the Start Program Change, with Skip
-  First Slot. OK runs `articulationMap.remoteTriggers`, and Rename `articulationMap.set`, through the setup for the id
-  of the map the dialog was opened for, not for the map the setup shows then, since it selects a map that another client
-  adds meanwhile; the setup shows the slots as they are then, and a refusal shows in the dialog, which stays open, as
-  does a map or a slot that is gone (pp. 1273-1274). Remove All runs `articulationMap.remoteTriggers` without a dialog.
-  Show Keyboard Preview (Key Switches only), a toggle, shows the keyboard preview (pp. 1270, 1273): the keys the shown
-  map's sound slots trigger, white and black in a row from the octave of its lowest trigger to that of its highest, the
-  keys a slot triggers marked in the highlight color of a key and naming it in their tooltip (`.chord-pads-key.remote`,
-  the shared keyboard classes of the chord pads, which the themes color), and none for a map whose slots program changes
-  trigger. While the setup waits for a key from the MIDI keyboard, the keys are highlighted (`.chord-pads-key.hover`). A
-  click into a slot's Remote Trigger field assigns its trigger from the MIDI keyboard (pp. 1269, 1271): the setup
-  listens to the MIDI inputs (`midi.activityListen`) until the next key switch, or program change for a map that
-  triggers by those, comes, says which key it waits for in its message, and gives it to that slot
-  (`articulationMap.set`). The articulation combinations (pp. 1275-1276) list a check box for each articulation of the
-  map by group, the picked slot's checked, written again when a group or an articulation changes or the picked slot's
-  articulations are typed (#1667); Apply to Slot gives the picked slot the checked ones, and the search shows only the
-  articulations whose names have one of its terms, separated by `OR` or `|`. The MIDI modifiers have Attack
-  Compensation, Separation and the pitch and velocity ranges too.
+  that a map another client or an undo removes leaves the same maps selected, where a place in the list means another
+  map. The sound slots have Add Sound Slot, Add Sound Slot (Add-on), Duplicate, Move Up, Move Down and Remove Sound Slot
+  beside their list, where the manual lists them (pp. 1269-1270, #3381), and the Sound Slot Actions button of the menu
+  beside those. The menu (p. 1272, #1113) has all of them and the actions that the manual leaves to it, and acts on the
+  slot picked with its radio button: Add and Add (Add-on) (marked Add-on in its row) add a slot with the articulations
+  checked in the articulation combinations, named after them; Duplicate (without the trigger), Move Up, Move Down, As
+  Default, Cut, Copy, Paste (after the picked slot) and Delete send the slots to `articulationMap.set`, and pick the
+  slot they move or add once the engine took the change (an add-on slot isn't the default: it stays picked); Copy and
+  Cut keep a copy of the slot, down to its output mapping, which later changes of the slot leave as it was (#1667).
+  Rename asks for the picked slot's name in its own dialog (p. 1273, `resources/ui/articulation-slot-name.rml`), and
+  Reset Color takes its color away, which is the default one. Below Rename the Remote Trigger submenu (p. 1273) has
+  Transpose Up and Down, which change the picked slot's trigger by a semitone, and Transpose All and Reassign All, which
+  open dialogs of their own (p. 1274): `resources/ui/articulation-transpose-all.rml` takes how far the triggers move, in
+  semitones or octaves, up or down, and whether all maps of the project move, and
+  `resources/ui/articulation-reassign-all.rml` the Start Key and the Key Mapping (all, white or black keys) or, for a
+  map that triggers by program changes, the Start Program Change, with Skip First Slot. OK runs
+  `articulationMap.remoteTriggers`, and Rename `articulationMap.set`, through the setup for the id of the map the dialog
+  was opened for, not for the map the setup shows then, since it selects a map that another client adds meanwhile; the
+  setup shows the slots as they are then, and a refusal shows in the dialog, which stays open, as does a map or a slot
+  that is gone (pp. 1273-1274). Remove All runs `articulationMap.remoteTriggers` without a dialog. Show Keyboard Preview
+  (Key Switches only), a toggle, shows the keyboard preview (pp. 1270, 1273): the keys the shown map's sound slots
+  trigger, white and black in a row from the octave of its lowest trigger to that of its highest, the keys a slot
+  triggers marked in the highlight color of a key and naming it in their tooltip (`.chord-pads-key.remote`, the shared
+  keyboard classes of the chord pads, which the themes color), and none for a map whose slots program changes trigger.
+  While the setup waits for a key from the MIDI keyboard, the keys are highlighted (`.chord-pads-key.hover`). A click
+  into a slot's Remote Trigger field assigns its trigger from the MIDI keyboard (pp. 1269, 1271): the setup listens to
+  the MIDI inputs (`midi.activityListen`) until the next key switch, or program change for a map that triggers by those,
+  comes, says which key it waits for in its message, and gives it to that slot (`articulationMap.set`). The articulation
+  combinations (pp. 1275-1276) list a check box for each articulation of the map by group, the picked slot's checked,
+  written again when a group or an articulation changes or the picked slot's articulations are typed (#1667); Apply to
+  Slot gives the picked slot the checked ones, and the search shows only the articulations whose names have one of its
+  terms, separated by `OR` or `|`. The MIDI modifiers have Attack Compensation, Separation and the pitch and velocity
+  ranges too.
 - **Inspector** ([inspector.md](inspector.md), p. 1263): MIDI and instrument tracks' Articulation Map section chooses
   the track's map, or No Map (`track.set articulationMap`), and opens the setup.
 - **Articulations lane** (`ui::ControllerLanes`, pp. 1287-1289): the lane type `articulations` of the key, drum and
