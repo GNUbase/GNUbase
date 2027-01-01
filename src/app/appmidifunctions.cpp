@@ -7,6 +7,7 @@
 #include "app/appui.h"
 #include "engine/media/backup.h"
 
+#include "engine/midi/articulationmaps.h"
 #include "engine/midi/quantize.h"
 #include "engine/midi/quantizesettings.h"
 #include "engine/time/signaturemap.h"
@@ -356,6 +357,16 @@ namespace gnubase::app
 			"Opens the articulation map setup, for the selected MIDI or instrument track if there is one, or in the "
 			"editor window the track it edits.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openArticulationMaps(window, 0); }});
+		// The symbols an articulation may show in place of its name (#3381, p. 1277), which the setup offers for an
+		// articulation whose display is Symbol: the engine's ids, each with the readable name of its string id.
+		m_lua.addFunction("ui.articulationSymbols",
+			[this](const Json& /*parameters*/)
+			{
+				Json symbols = Json::array();
+				for (const std::string& id : engine::midi::articulationSymbols())
+					symbols.push_back({{"id", id}, {"name", m_strings.text("articulationMaps.symbol." + id)}});
+				return Json{{"symbols", std::move(symbols)}};
+			});
 		m_lua.addFunction("ui.importArticulationMap",
 			[this](const Json& /*parameters*/)
 			{

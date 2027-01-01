@@ -1476,15 +1476,16 @@ TEST_CASE("an articulation's symbol and category show in the setup, and the comb
 	// #3381, pp. 1269, 1275-1276: Articulations can be displayed as text or as symbols, and are sorted into
 	// categories, which the combinations list shows them by; the setup's list has a field for each.
 	Fixture f;
-	const Json map = f.app
-						 .call("articulationMap.add",
-							 {{"name", "Strings"}, {"groups", {"Technique", "Length"}},
-								 {"articulations", {{{"name", "Arco"}, {"type", "direction"}, {"group", 0}},
-												{{"name", "Pizzicato"}, {"type", "direction"}, {"group", 0},
-													{"symbol", "."}, {"category", "B"}},
-												{{"name", "Staccato"}, {"type", "attribute"}, {"group", 1},
-													{"category", "A"}}}}})
-						 .at("map");
+	const Json map =
+		f.app
+			.call("articulationMap.add",
+				{{"name", "Strings"}, {"groups", {"Technique", "Length"}},
+					{"articulations",
+						{{{"name", "Arco"}, {"type", "direction"}, {"group", 0}},
+							{{"name", "Pizzicato"}, {"type", "direction"}, {"group", 0}, {"symbol", "."},
+								{"category", "B"}},
+							{{"name", "Staccato"}, {"type", "attribute"}, {"group", 1}, {"category", "A"}}}}})
+			.at("map");
 	f.app.call("track.set", {{"track", f.track}, {"articulationMap", map.at("id")}});
 	f.app.keys().run("midi.articulationMapSetup", Json::object(), f.app.main(), nullptr);
 	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-maps-dialog"); }));
@@ -1493,8 +1494,8 @@ TEST_CASE("an articulation's symbol and category show in the setup, and the comb
 	// The list's fields show what each articulation has, the symbol of the one that has one.
 	const auto fieldOf = [&f](int index, const char* key)
 	{
-		const Json found = f.elements("#articulation-list input[kind=articulation][index=\"" +
-			std::to_string(index) + "\"][key=" + key + "]");
+		const Json found = f.elements(
+			"#articulation-list input[kind=articulation][index=\"" + std::to_string(index) + "\"][key=" + key + "]");
 		return found.empty() ? std::string() : found.at(0).at("attributes").value("value", std::string());
 	};
 	REQUIRE(f.app.waitUntil([&fieldOf] { return fieldOf(2, "symbol") == "." && fieldOf(3, "category") == "A"; }));
@@ -2838,4 +2839,178 @@ TEST_CASE("the articulation map setup has no untranslated text in pseudo mode", 
 
 	click("#articulation-maps-close");
 	REQUIRE(app.waitUntil([&] { return shownDocument("articulation-maps.rml").first == 0; }));
+}
+
+TEST_CASE("the articulation map setup shows an articulation as text or as a symbol, sorted into categories", "[ui]")
+{
+	// #3381, pp. 1269, 1276-1277: an articulation shows a text of its own or one of the symbols the artwork draws,
+	// which its Display says, in the articulations list, in the sound slots' articulations and in the combinations;
+	// the combinations are sorted by category under a heading for each, which collapses, with Expand All and
+	// Collapse All, and the search leaves out the categories without articulations of its terms.
+	Fixture f;
+	const Json map =
+		f.app
+			.call("articulationMap.add",
+				{{"name", "Strings"}, {"groups", {"Technique", "Length"}},
+					{"articulations",
+						{{{"name", "Arco"}, {"type", "direction"}, {"group", 0}, {"category", "Bowing"}},
+							{{"name", "Pizzicato"}, {"type", "direction"}, {"group", 0}, {"category", "Articulation"}},
+							{{"name", "Staccato"}, {"type", "attribute"}, {"group", 1}, {"display", "symbol"},
+								{"symbol", "staccato"}, {"category", "Articulation"}},
+							{{"name", "Tenuto"}, {"type", "attribute"}, {"group", 1}, {"category", "Length"}}}},
+					{"slots", {{{"name", "Staccato"}, {"articulations", {"Staccato"}}}}}})
+			.at("map");
+	f.app.call("track.set", {{"track", f.track}, {"articulationMap", map.at("id")}});
+	f.click("#menu-bar button[menu=midi-menu]");
+	f.click("menuitem[command=\"midi.articulationMapSetup\"]");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-maps-dialog"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+
+	// The Display of each articulation says whether it shows text or a symbol (p. 1277): the text to type is beside
+	// the one that shows text, the list of symbols beside the one that shows a symbol, and the symbol is drawn beside
+	// its name.
+	REQUIRE(f.app.waitUntil(
+		[&f] { return f.elements("#articulation-list select[kind=articulation][key=display]").size() == 4; }));
+	CHECK(f.shown("#articulation-1-symbol-text"));
+	CHECK(!f.shown("#articulation-1-symbol-choice"));
+	CHECK(!f.shown("#articulation-3-symbol-text"));
+	CHECK(f.shown("#articulation-3-symbol-choice"));
+	const auto source = [&f](const std::string& selector)
+	{
+		const Json found = f.elements(selector);
+		return found.empty() ? std::string() : found[0].at("attributes").value("src", std::string());
+	};
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#articulation-list .articulation-symbol svg").size() == 1; }));
+	CHECK(source("#articulation-list .articulation-symbol svg").find("articulation-staccato.svg") != std::string::npos);
+	// The sound slots show what their articulations show (p. 1269).
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#articulation-slots .articulation-symbol svg").size() == 1; }));
+	CHECK(
+		source("#articulation-slots .articulation-symbol svg").find("articulation-staccato.svg") != std::string::npos);
+
+	// Display Symbol makes the text field a list of the symbols, and the one chosen comes to the map and is drawn in
+	// the list.
+	const std::string display = "#articulation-list select[kind=articulation][key=display]";
+	const auto first = [&f] { return f.maps().at(0).at("articulations").at(0); };
+	f.click(display);
+	f.app.ui().key(std::nullopt, "Down");
+	f.click(display);
+	REQUIRE(f.app.waitUntil([&first] { return first().value("display", std::string()) == "symbol"; }));
+	REQUIRE(f.app.waitUntil(
+		[&f] { return f.shown("#articulation-1-symbol-choice") && !f.shown("#articulation-1-symbol-text"); }));
+	f.click("#articulation-1-symbol-choice");
+	f.app.ui().key(std::nullopt, "Down");
+	f.click("#articulation-1-symbol-choice");
+	REQUIRE(f.app.waitUntil([&first] { return first().value("symbol", std::string()) == "staccato"; }));
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#articulation-list .articulation-symbol svg").size() == 2; }));
+
+	// The combinations are sorted by category, a heading for each (p. 1276): Articulation and Bowing in the first
+	// group, Articulation and Length in the second.
+	const auto headings = [&f]
+	{
+		std::vector<std::string> names;
+		for (const Json& heading : f.elements("#articulation-combinations .combination-category"))
+			names.push_back(heading.value("text", std::string()));
+		return names;
+	};
+	REQUIRE(f.app.waitUntil([&headings] { return headings().size() == 4; }));
+	CHECK(headings() == std::vector<std::string>{"Articulation", "Bowing", "Articulation", "Length"});
+	// The articulations of text show it, and those of a symbol draw it, which a search still finds by their names.
+	const auto listed = [&f]
+	{
+		std::vector<std::string> names;
+		for (const Json& item : f.elements("#articulation-combinations .combination"))
+			names.push_back(item.value("text", std::string()));
+		return names;
+	};
+	CHECK(listed().size() == 4);
+	CHECK(listed().at(0) == "Pizzicato");
+	CHECK(listed().at(3) == "Tenuto");
+	CHECK(f.elements("#articulation-combinations .combination svg").size() == 2);
+
+	// Collapse All hides the articulations under every heading, Expand All shows them again.
+	f.click("#articulation-combination-collapse");
+	REQUIRE(f.app.waitUntil([&f] { return !f.shown("#articulation-combinations .combination"); }));
+	f.click("#articulation-combination-expand");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-combinations .combination"); }));
+
+	// A click on a heading collapses its own category alone.
+	f.click("#articulation-combinations .combination-category");
+	const auto visible = [&f]
+	{
+		std::vector<std::string> names;
+		for (const Json& item : f.elements("#articulation-combinations .combination"))
+			if (item.at("visible").get<bool>())
+				names.push_back(item.value("text", std::string()));
+		return names;
+	};
+	REQUIRE(f.app.waitUntil([&visible] { return visible().size() == 3; }));
+	CHECK(visible().at(2) == "Tenuto");
+
+	// The search leaves out the categories without articulations of its terms: the heading of Tenuto's alone stays.
+	f.write("#articulation-combination-search", "tenuto");
+	const auto shownHeadings = [&f]
+	{
+		std::vector<std::string> names;
+		for (const Json& heading : f.elements("#articulation-combinations .combination-category"))
+			if (heading.at("visible").get<bool>())
+				names.push_back(heading.value("text", std::string()));
+		return names;
+	};
+	REQUIRE(f.app.waitUntil([&shownHeadings] { return shownHeadings().size() == 1; }));
+	CHECK(shownHeadings() == std::vector<std::string>{"Length"});
+}
+
+TEST_CASE("the articulation map setup adds custom articulations with their display, type and category", "[ui]")
+{
+	// #3381, pp. 1276-1278: Add Custom Articulation opens a pane for an articulation of the user's own, with its name,
+	// its display and what it shows, its type and its category, which adds it to the map and to the combinations.
+	Fixture f;
+	const Json map = f.app.call("articulationMap.add", {{"name", "Strings"}, {"groups", {"Technique"}}}).at("map");
+	f.app.call("track.set", {{"track", f.track}, {"articulationMap", map.at("id")}});
+	f.click("#menu-bar button[menu=midi-menu]");
+	f.click("menuitem[command=\"midi.articulationMapSetup\"]");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-maps-dialog"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#articulation-combinations .combination").empty(); }));
+
+	// The pane is hidden until its button shows it.
+	CHECK(!f.shown("#custom-articulation"));
+	f.click("#articulation-custom-toggle");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#custom-articulation"); }));
+
+	// An articulation needs a name, which the pane says.
+	f.click("#custom-articulation-add");
+	REQUIRE(f.app.waitUntil([&f] { return f.message() == "An articulation needs a name."; }));
+	CHECK(f.maps().at(0).at("articulations").empty());
+
+	// A name, the type Attribute, the category and the symbol it shows.
+	f.type("#custom-articulation-name", "Sul tasto");
+	f.click("#custom-articulation-type");
+	f.app.ui().key(std::nullopt, "Down");
+	f.click("#custom-articulation-type");
+	f.type("#custom-articulation-category", "Technique");
+	f.click("#custom-articulation-display");
+	f.app.ui().key(std::nullopt, "Down");
+	f.click("#custom-articulation-display");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#custom-articulation-shown select"); }));
+	f.click("#custom-articulation-shown select");
+	f.app.ui().key(std::nullopt, "Down");
+	f.click("#custom-articulation-shown select");
+	f.click("#custom-articulation-add");
+	const auto articulation = [&f] { return f.maps().at(0).at("articulations").at(0); };
+	REQUIRE(f.app.waitUntil([&f] { return f.maps().at(0).at("articulations").size() == 1; }));
+	CHECK(articulation().at("name") == "Sul tasto");
+	CHECK(articulation().at("type") == "attribute");
+	CHECK(articulation().at("group") == 0);
+	CHECK(articulation().at("display") == "symbol");
+	CHECK(articulation().at("symbol") == "staccato");
+	CHECK(articulation().at("category") == "Technique");
+
+	// The pane is hidden again, and the new articulation is in the combinations under its category and in the
+	// articulations list.
+	REQUIRE(f.app.waitUntil([&f] { return !f.shown("#custom-articulation"); }));
+	REQUIRE(f.app.waitUntil([&f] { return !f.elements("#articulation-combinations .combinations").empty(); }));
+	CHECK(f.elements("#articulation-combinations .combination-category").at(0).value("text", std::string()) ==
+		"Technique");
+	REQUIRE(f.app.waitUntil([&f] { return !f.elements("#articulation-list .articulation-symbol svg").empty(); }));
 }

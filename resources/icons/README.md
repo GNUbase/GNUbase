@@ -78,6 +78,12 @@ Documents show an icon with `<svg src="…/icons/transport-play.svg"/>`. It is r
 - `general-arrow-down.svg` — Open a pop-up menu of settings, or a direction's event pop-up menu.
 - `general-undo.svg` — Undo the last action.
 - `general-warning.svg` — Something needs attention, such as an articulation that the track's map doesn't have.
+- `articulation-staccato.svg` — The articulation symbol Staccato, as one of the symbols an articulation shows in place of
+  its name; `articulation-staccatissimo.svg`, `articulation-accent.svg`, `articulation-marcato.svg`,
+  `articulation-tenuto.svg`, `articulation-fermata.svg`, `articulation-trill.svg`, `articulation-mordent.svg`,
+  `articulation-turn.svg`, `articulation-glissando.svg`, `articulation-down-bow.svg`, `articulation-up-bow.svg`,
+  `articulation-harmonic.svg` and `articulation-stopped.svg` are the others (`midi::articulationSymbols()`,
+  docs/features/articulation-maps.md).
 - `general-redo.svg` — Redo the last undone action.
 - `general-save.svg` — Save the project.
 - `general-open.svg` — Open a project or file.

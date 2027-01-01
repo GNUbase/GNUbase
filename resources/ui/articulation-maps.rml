@@ -26,11 +26,16 @@
      field and Show only Maps used in this Project, and marks those with P, following the tracks' events; where they
      leave the selected map out, the first one listed is selected. Its selection is kept by the maps' ids, as the map
      shown is, so that a map that goes elsewhere leaves the same maps selected; a click, Ctrl- or Shift-click shows
-     the map it is on (pp. 1267-1268). The articulation
+     the map it is on (pp. 1267-1268). An articulation shows its name, a text of its own or one of the symbols
+     resources/icons draws, which its Display says (p. 1277): the articulations list has both, and the list, the sound
+     slots and the combinations show what each articulation shows. The articulation
      combinations below the slots check
      the picked slot's articulations; Add Sound Slot and Add Sound Slot (Add-on) add a slot with the checked
      ones, Apply to Slot gives them to the picked slot, and the search shows only the articulations with one of its
-     terms (separated by OR or |). -->
+     terms (separated by OR or |). They are sorted by category under a heading for each, which a click collapses and
+     the buttons Expand All and Collapse All beside the search collapse and expand at once (p. 1276). Add Custom
+     Articulation opens the pane that adds an articulation of its own: its name, its display and what it shows, its
+     type and its category (pp. 1276-1278). -->
 <rml>
 <head>
 	<title>Articulation Map Setup</title>
@@ -134,6 +139,46 @@
 			display: none;
 		}
 
+		/* What an articulation shows in place of its name, text or a symbol (p. 1277), beside its name. */
+		.articulation-symbol
+		{
+			display: inline-block;
+			margin-right: 4dp;
+		}
+
+		/* The display decides which of the two controls shows what an articulation shows: the text to type or the
+		   symbols to choose among (p. 1277). */
+		.map-row .symbol.hidden, .map-row .symbol-choice.hidden
+		{
+			display: none;
+		}
+
+		/* The combinations' categories (p. 1276): a heading for each, which a click collapses: the articulations of a
+		   collapsed one are hidden, and its heading shows the expand icon instead of the collapse icon. A category that
+		   the search leaves without articulations hides with them. */
+		.combination-category
+		{
+			display: block;
+			margin: 2dp 0;
+		}
+
+		.combination-category .icon.hidden, .combination-category.searched-out, .combinations.hidden,
+			.combinations.searched-out
+		{
+			display: none;
+		}
+
+		/* Add Custom Articulation (pp. 1276-1278): the pane's own rows, shown while its button says so. */
+		#custom-articulation
+		{
+			margin-top: 4dp;
+		}
+
+		#custom-articulation.hidden
+		{
+			display: none;
+		}
+
 		/* The keyboard preview (pp. 1270, 1273), which Show Keyboard Preview in the Sound Slot Actions menu shows and
 		   hides: the keys the shown map's sound slots trigger, in a row, as wide as the dialog. */
 		#articulation-keyboard
@@ -188,7 +233,7 @@
 				' onfocus="ArticulationMaps.learn(document, ' .. index .. ')"/>'
 		end
 
-		local function dropDown(kind, index, key, choices, value, class)
+		local function dropDown(kind, index, key, choices, value, class, id)
 			local options = {}
 			for _, choice in ipairs(choices) do
 				options[#options + 1] = '<option value="' .. escape(choice[1]) .. '"' ..
@@ -196,7 +241,8 @@
 					(choice[3] and ' data-i18n-user=""' or "") .. ">" .. escape(choice[2]) ..
 					"</option>"
 			end
-			return '<select' .. (class and (' class="' .. escape(class) .. '"') or "") .. ' kind="' .. kind ..
+			return '<select' .. (class and (' class="' .. escape(class) .. '"') or "") ..
+				(id and (' id="' .. escape(id) .. '"') or "") .. ' kind="' .. kind ..
 				'" index="' .. index .. '" key="' .. key ..
 				'" onchange="ArticulationMaps.change(document, event)">' .. table.concat(options) .. "</select>"
 		end
@@ -205,6 +251,63 @@
 			return '<input type="radio" name="articulation-pick-' .. kind .. '" kind="' .. kind .. '" index="' ..
 				index .. '"' .. (picked[kind] == index and " checked" or "") ..
 				' onchange="ArticulationMaps.pick(document, event)"/>'
+		end
+
+		-- The symbols an articulation may show in place of its name (p. 1277), as the engine takes them, with a None
+		-- for an articulation that shows none of them yet; the artwork is resources/icons/articulation-<id>.svg.
+		local symbols = nil
+		local function symbolChoices()
+			if symbols == nil then
+				symbols = {{"", gnubase.ui.translate{id="articulationMaps.noSymbol"}}}
+				for _, symbol in ipairs(gnubase.ui.articulationSymbols().symbols) do
+					symbols[#symbols + 1] = {symbol.id, symbol.name}
+				end
+			end
+			return symbols
+		end
+
+		local function isSymbol(id)
+			for _, symbol in ipairs(symbolChoices()) do
+				if symbol[1] == id then
+					return true
+				end
+			end
+			return false
+		end
+
+		local function symbolIcon(id)
+			return '<svg class="icon" src="../icons/articulation-' .. escape(id) .. '.svg"/>'
+		end
+
+		-- What an articulation shows in place of its name (p. 1277): a run of text, one of the symbols, or its name
+		-- where it has none of both.
+		local function shownText(articulation)
+			local shows = articulation.symbol or ""
+			if shows == "" then
+				return escape(articulation.name)
+			end
+			if (articulation.display or "text") == "symbol" then
+				return symbolIcon(shows)
+			end
+			return escape(shows)
+		end
+
+		-- The same beside an articulation's own name, which stays its tooltip; nothing where it shows its name anyway.
+		local function shownForm(articulation)
+			if (articulation.symbol or "") == "" then
+				return ""
+			end
+			return '<span class="articulation-symbol" title="' .. escape(articulation.name) ..
+				'" data-i18n-user="">' .. shownText(articulation) .. "</span>"
+		end
+
+		local function articulationOf(map, name)
+			for _, articulation in ipairs(map.articulations) do
+				if articulation.name == name then
+					return articulation
+				end
+			end
+			return nil
 		end
 
 		local function message(document, text)
@@ -319,8 +422,24 @@
 			for index, name in ipairs(map.groups) do
 				groups[index] = {index - 1, name, true}
 			end
+			local displays = {{"text", gnubase.ui.translate{id="articulationMaps.text"}},
+				{"symbol", gnubase.ui.translate{id="articulationMaps.symbol"}}}
 			local rml = {}
 			for index, articulation in ipairs(map.articulations) do
+				-- What it shows in place of its name: a text of its own, or the symbol its display says (#3381,
+				-- p. 1277). The symbols are those the artwork draws, which a drop-down lists; text is typed.
+				local display = articulation.display or "text"
+				local asSymbol = display == "symbol"
+				-- Both controls of what it shows stay in the row, and the display decides which one shows: text is
+				-- typed, a symbol chosen among those the artwork draws.
+				local shows = '<input type="text" class="text name symbol' .. (asSymbol and " hidden" or "") ..
+					'" id="articulation-' .. index .. '-symbol-text" kind="articulation" index="' .. index ..
+					'" key="symbol" value="' .. escape(articulation.symbol or "") ..
+					'" onchange="ArticulationMaps.change(document, event)"' ..
+					' onblur="ArticulationMaps.change(document, event)"/>' ..
+					dropDown("articulation", index, "symbol", symbolChoices(), articulation.symbol or "",
+						"symbol-choice" .. (asSymbol and "" or " hidden"),
+						"articulation-" .. index .. "-symbol-choice")
 				rml[#rml + 1] = '<div class="map-row">' .. pick("articulation", index) ..
 					field("articulation", index, "name", articulation.name) ..
 					dropDown("articulation", index, "type",
@@ -328,9 +447,9 @@
 							{"attribute", gnubase.ui.translate{id="articulationMaps.attribute"}}},
 						articulation.type) ..
 					dropDown("articulation", index, "group", groups, articulation.group) ..
-					-- What it shows in place of its name, empty for its name, and the category it is sorted into
-					-- (#3381, pp. 1269, 1276).
-					field("articulation", index, "symbol", articulation.symbol or "", "symbol") ..
+					dropDown("articulation", index, "display", displays, display) .. shows ..
+					'<span class="articulation-symbol" id="articulation-' .. index .. '-shown" title="' ..
+					escape(articulation.name) .. '" data-i18n-user="">' .. shownText(articulation) .. "</span>" ..
 					field("articulation", index, "category", articulation.category or "", "category") .. "</div>"
 			end
 			fill(document, "articulation-list", rml)
@@ -339,10 +458,18 @@
 		local function showSlots(document, map)
 			local rml = {}
 			for index, each in ipairs(map.slots) do
+				-- What the slot's articulations show in place of their names, text or symbols (p. 1269).
+				local shown = {}
+				for _, name in ipairs(each.articulations) do
+					local articulation = articulationOf(map, name)
+					if articulation ~= nil then
+						shown[#shown + 1] = shownForm(articulation)
+					end
+				end
 				rml[#rml + 1] = '<div class="map-row">' .. pick("slot", index) ..
 					field("slot", index, "name", each.name) ..
 					field("slot", index, "articulations", table.concat(each.articulations, ", "), "wide") ..
-					triggerField(index, each.trigger or "") ..
+					table.concat(shown) .. triggerField(index, each.trigger or "") ..
 					(each.addOn and ('<span class="add-on">' ..
 						escape(gnubase.ui.translate{id="articulationMaps.addOn"}) .. "</span>") or "") .. "</div>"
 			end
@@ -888,6 +1015,14 @@
 						end
 					end
 					item.name = value
+				elseif key == "display" then
+					item.display = value
+					-- What it showed as the one of the two goes, since the other shows something else (#3381, p. 1277).
+					local shows = item.symbol or ""
+					if (value == "symbol" and shows ~= "" and not isSymbol(shows)) or
+						(value ~= "symbol" and isSymbol(shows)) then
+						item.symbol = ""
+					end
 				else
 					item[key] = value
 				end
@@ -995,6 +1130,27 @@
 					showArticulations(document, current())
 				elseif kind == "articulation" then
 					showSlots(document, current())
+					-- The display decides which of the two controls shows what the articulation shows; the row stays,
+					-- since an element must not go while its own event runs.
+					if key == "display" then
+						local articulation = current().articulations[index] or {}
+						local text = document:GetElementById("articulation-" .. index .. "-symbol-text")
+						local choice = document:GetElementById("articulation-" .. index .. "-symbol-choice")
+						if text ~= nil then
+							text:SetClass("hidden", value == "symbol")
+							text:SetAttribute("value", articulation.symbol or "")
+						end
+						if choice ~= nil then
+							choice:SetClass("hidden", value ~= "symbol")
+						end
+					end
+					if key == "display" or key == "symbol" then
+						local shownElement = document:GetElementById("articulation-" .. index .. "-shown")
+						local articulation = current().articulations[index]
+						if shownElement ~= nil and articulation ~= nil then
+							shownElement.inner_rml = shownForm(articulation) ~= "" and shownText(articulation) or ""
+						end
+					end
 				elseif kind == "output" and key == "status" then
 					showOutputRow(document, index, current().slots[picked.slot].outputs[index])
 				end
@@ -1167,8 +1323,26 @@
 			end)
 		end
 
+		-- The categories of the combinations' headings that are collapsed (#3381, p. 1276), by group and category.
+		local collapsedCategories = {}
+
+		-- What a heading's icons and the articulations under it show while their category is collapsed or expanded.
+		local function applyCollapsed(document)
+			local list = document:GetElementById("articulation-combinations")
+			for _, items in ipairs(list:QuerySelectorAll(".combinations")) do
+				items:SetClass("hidden", collapsedCategories[items:GetAttribute("category") or ""] or false)
+			end
+			for _, heading in ipairs(list:QuerySelectorAll(".combination-category")) do
+				local collapsed = collapsedCategories[heading:GetAttribute("category") or ""] or false
+				for _, icon in ipairs(heading:QuerySelectorAll(".icon")) do
+					icon:SetClass("hidden", (icon:GetAttribute("collapsed") == "true") ~= collapsed)
+				end
+			end
+		end
+
 		-- The articulation combinations: a check box for each of the map's articulations, by group, the picked
-		-- slot's checked; the search shows those with one of its terms.
+		-- slot's checked, sorted by category under a heading for each, which a click collapses (pp. 1269, 1276); the
+		-- search shows those with one of its terms.
 		function dialog.showCombinations(document)
 			local map = current()
 			local rml = {}
@@ -1180,41 +1354,89 @@
 				end
 				for group, groupName in ipairs(map.groups) do
 					rml[#rml + 1] = '<div class="map-row"><span class="label" data-i18n-user="">' ..
-						escape(groupName) .. "</span>"
-					-- By category, then by name, each showing the symbol it has in place of its name, which stays
-					-- the tooltip and what a search finds (#3381, pp. 1269, 1275-1276).
-					local listed = {}
+						escape(groupName) .. "</span></div>"
+					-- By category, then by name, each showing what it has in place of its name, which stays the
+					-- tooltip and what a search finds (#3381, pp. 1269, 1275-1277). The articulations of no category
+					-- come first.
+					local categories, order = {}, {}
 					for _, articulation in ipairs(map.articulations) do
 						if articulation.group == group - 1 then
-							listed[#listed + 1] = articulation
+							local category = articulation.category or ""
+							if categories[category] == nil then
+								categories[category] = {}
+								order[#order + 1] = category
+							end
+							table.insert(categories[category], articulation)
 						end
 					end
-					table.sort(listed, function(a, b)
-						if (a.category or "") ~= (b.category or "") then
-							return (a.category or "") < (b.category or "")
+					table.sort(order, function(a, b)
+						if (a == "") ~= (b == "") then
+							return a == ""
 						end
-						return a.name < b.name
+						return a < b
 					end)
-					for _, articulation in ipairs(listed) do
-						local symbol = articulation.symbol or ""
-						local shown = symbol ~= "" and symbol or articulation.name
-						rml[#rml + 1] = '<span class="combination" name="' .. escape(articulation.name) ..
-							'" title="' .. escape(articulation.name) .. '" data-i18n-user="">' ..
-							'<input type="checkbox" articulation="' .. escape(articulation.name) .. '"' ..
-							(has[articulation.name] and " checked" or "") .. "/>" .. escape(shown) .. "</span>"
+					for _, category in ipairs(order) do
+						local listed = categories[category]
+						table.sort(listed, function(a, b) return a.name < b.name end)
+						local key = group .. "/" .. category
+						-- Both icons stay in the heading, and the collapsed one says whether it shows the expand or
+						-- the collapse icon, which the styles hide and show.
+						rml[#rml + 1] = '<button class="combination-category" category="' .. escape(key) ..
+							'" onclick="ArticulationMaps.collapseCategory(document, event)">' ..
+							'<svg class="icon" collapsed="true" src="../icons/lane-expand-groups.svg"/>' ..
+							'<svg class="icon" collapsed="false" src="../icons/lane-collapse-groups.svg"/>' ..
+							'<span data-i18n-user="">' ..
+							escape(category ~= "" and category or
+								gnubase.ui.translate{id="articulationMaps.noCategory"}) .. "</span></button>"
+						local items = {'<div class="combinations" category="' .. escape(key) .. '">'}
+						for _, articulation in ipairs(listed) do
+							items[#items + 1] = '<span class="combination" name="' .. escape(articulation.name) ..
+								'" title="' .. escape(articulation.name) .. '" data-i18n-user="">' ..
+								'<input type="checkbox" articulation="' .. escape(articulation.name) .. '"' ..
+								(has[articulation.name] and " checked" or "") .. "/>" ..
+								shownText(articulation) .. "</span>"
+						end
+						items[#items + 1] = "</div>"
+						rml[#rml + 1] = table.concat(items)
 					end
-					rml[#rml + 1] = "</div>"
 				end
 			end
 			fill(document, "articulation-combinations", rml)
+			applyCollapsed(document)
 			dialog.searchCombinations(document)
+		end
+
+		-- A click on a category's heading collapses the articulations under it, or expands them again (p. 1276).
+		function dialog.collapseCategory(document, event)
+			local element = event.target_element
+			while element ~= nil and element:GetAttribute("category") == nil do
+				element = element.parent_node
+			end
+			if element == nil then
+				return
+			end
+			local key = element:GetAttribute("category")
+			collapsedCategories[key] = not collapsedCategories[key]
+			applyCollapsed(document)
+		end
+
+		-- Expand All and Collapse All beside the search (p. 1276): every category of every group.
+		function dialog.expandCategories(document, expand)
+			collapsedCategories = {}
+			if not expand then
+				local list = document:GetElementById("articulation-combinations")
+				for _, items in ipairs(list:QuerySelectorAll(".combinations")) do
+					collapsedCategories[items:GetAttribute("category") or ""] = true
+				end
+			end
+			applyCollapsed(document)
 		end
 
 		function dialog.searchCombinations(document)
 			local text = string.lower(tostring(
 				document:GetElementById("articulation-combination-search"):GetAttribute("value") or ""))
 			local terms = {}
-			for term in (text:gsub("%s+or%s+", "|") .. "|"):gmatch("([^|]*)|") do
+			for term in (text:gsub("%s+or%s+", "|") .. "|"):gmatch("([^|]*)") do
 				term = term:match("^%s*(.-)%s*$")
 				if term ~= "" then
 					terms[#terms + 1] = term
@@ -1229,6 +1451,21 @@
 				end
 				item:SetClass("hidden", not found)
 			end
+			-- A category that the search leaves without articulations hides with its heading, so that the list
+			-- shows the articulations of the terms alone.
+			for _, items in ipairs(list:QuerySelectorAll(".combinations")) do
+				local visible = false
+				for _, item in ipairs(items:QuerySelectorAll(".combination")) do
+					visible = visible or not item:IsClassSet("hidden")
+				end
+				local key = items:GetAttribute("category") or ""
+				items:SetClass("searched-out", not visible)
+				for _, heading in ipairs(list:QuerySelectorAll(".combination-category")) do
+					if (heading:GetAttribute("category") or "") == key then
+						heading:SetClass("searched-out", not visible)
+					end
+				end
+			end
 		end
 
 		-- Apply to Slot: the picked slot gets the checked articulations.
@@ -1241,6 +1478,71 @@
 					set(document, {slots = slots})
 				end
 			end)
+		end
+
+		-- Add Custom Articulation (pp. 1276-1278): its button shows and hides the pane below the combinations.
+		function dialog.showCustom(document)
+			local pane = document:GetElementById("custom-articulation")
+			local showing = pane:IsClassSet("hidden")
+			pane:SetClass("hidden", not showing)
+			if showing then
+				dialog.showCustomShown(document)
+				document:GetElementById("custom-articulation-name"):Focus()
+			end
+		end
+
+		-- What the new articulation shows in place of its name (p. 1277): text to type, or a symbol to choose among
+		-- those the artwork draws.
+		function dialog.showCustomShown(document)
+			local display = tostring(document:GetElementById("custom-articulation-display"):GetAttribute("value") or "text")
+			local rml
+			if display == "symbol" then
+				local options = {}
+				for _, symbol in ipairs(symbolChoices()) do
+					options[#options + 1] = '<option value="' .. escape(symbol[1]) .. '">' .. escape(symbol[2]) ..
+						"</option>"
+				end
+				rml = '<select id="custom-articulation-symbol">' .. table.concat(options) .. "</select>"
+			else
+				rml = '<input type="text" class="text symbol" id="custom-articulation-symbol"/>'
+			end
+			document:GetElementById("custom-articulation-shown").inner_rml = rml
+		end
+
+		-- Add Articulation of the pane: the new articulation goes to the end of the map's articulations, in the first
+		-- group, which the pane of the manual says nothing of (pp. 1276-1278), and its fields are empty again.
+		function dialog.addCustomArticulation(document)
+			local map = current()
+			if map == nil then
+				return
+			end
+			local name = tostring(document:GetElementById("custom-articulation-name"):GetAttribute("value") or "")
+			if name == "" then
+				message(document, gnubase.ui.translate{id="articulationMaps.articulationNameRequired"})
+				return
+			end
+			local articulation = {
+				name = name,
+				type = tostring(document:GetElementById("custom-articulation-type"):GetAttribute("value") or
+					"direction"),
+				group = 0,
+				display = tostring(
+					document:GetElementById("custom-articulation-display"):GetAttribute("value") or "text"),
+				category = tostring(document:GetElementById("custom-articulation-category"):GetAttribute("value") or "")}
+			local shows = tostring(document:GetElementById("custom-articulation-symbol"):GetAttribute("value") or "")
+			if shows ~= "" then
+				articulation.symbol = shows
+			end
+			local articulations = map.articulations
+			articulations[#articulations + 1] = articulation
+			if set(document, {articulations = articulations}) then
+				picked.articulation = #articulations
+				document:GetElementById("custom-articulation-name"):SetAttribute("value", "")
+				document:GetElementById("custom-articulation-category"):SetAttribute("value", "")
+				document:GetElementById("custom-articulation"):SetClass("hidden", true)
+				-- The list, the combinations and the slots of the map show the new articulation.
+				dialog.show(document)
+			end
 		end
 
 		-- The sound slot actions (p. 1273) on the picked slot. The picked row moves once the engine took the change:
@@ -1518,10 +1820,52 @@
 				<div class="map-heading" data-i18n="articulationMaps.combinations">Articulation Combinations</div>
 				<input type="text" class="text wide" id="articulation-combination-search"
 					onchange="ArticulationMaps.searchCombinations(document)"/>
+				<div class="map-row">
+					<button id="articulation-combination-expand"
+						onclick="ArticulationMaps.expandCategories(document, true)"
+						data-i18n="articulationMaps.expandAll">Expand All</button>
+					<button id="articulation-combination-collapse"
+						onclick="ArticulationMaps.expandCategories(document, false)"
+						data-i18n="articulationMaps.collapseAll">Collapse All</button>
+				</div>
 				<div id="articulation-combinations"/>
 				<div class="map-row">
 					<button id="articulation-combination-apply" onclick="ArticulationMaps.applyCombination(document)"
 						data-i18n="articulationMaps.applyToSlot">Apply to Slot</button>
+					<button id="articulation-custom-toggle" onclick="ArticulationMaps.showCustom(document)"
+						data-i18n="articulationMaps.addCustomArticulation">Add Custom Articulation</button>
+				</div>
+				<div class="hidden" id="custom-articulation">
+					<div class="map-row">
+						<span class="label" data-i18n="common.name">Name</span>
+						<input type="text" class="text name" id="custom-articulation-name"/>
+					</div>
+					<div class="map-row">
+						<span class="label" data-i18n="articulationMaps.display">Display</span>
+						<select id="custom-articulation-display"
+							onchange="ArticulationMaps.showCustomShown(document)">
+							<option value="text" selected data-i18n="articulationMaps.text">Text</option>
+							<option value="symbol" data-i18n="articulationMaps.symbol">Symbol</option>
+						</select>
+						<span id="custom-articulation-shown"/>
+					</div>
+					<div class="map-row">
+						<span class="label" data-i18n="articulationMaps.type">Type</span>
+						<select id="custom-articulation-type">
+							<option value="direction" selected data-i18n="articulationMaps.direction">Direction</option>
+							<option value="attribute" data-i18n="articulationMaps.attribute">Attribute</option>
+						</select>
+					</div>
+					<div class="map-heading" data-i18n="articulationMaps.advanced">Advanced</div>
+					<div class="map-row">
+						<span class="label" data-i18n="articulationMaps.category">Category</span>
+						<input type="text" class="text name" id="custom-articulation-category"/>
+					</div>
+					<div class="map-row">
+						<button id="custom-articulation-add"
+							onclick="ArticulationMaps.addCustomArticulation(document)"
+							data-i18n="articulationMaps.addArticulation">Add Articulation</button>
+					</div>
 				</div>
 				<div class="map-heading" data-i18n="articulationMaps.outputMappingHeading">Output Mapping: Status, Data 1,
 					Data 2, Event Mode</div>
