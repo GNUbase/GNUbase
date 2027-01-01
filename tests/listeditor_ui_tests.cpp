@@ -870,18 +870,15 @@ TEST_CASE("the Focus menu's User Presets apply a rule preset's filter and its Se
 	f.click(of("#list-focus"));
 	f.click(of("#list-focus-menu menuitem[focus-setup]"));
 	REQUIRE(f.app.waitUntil([&] { return !f.elements("#rule-editor").empty(); }));
-	// Its preset list offers the user preset, and Apply with it (select) finds the editor's part's two high notes,
-	// so the dialog got the editor's parts.
-	const Json options = test::selectOptions(f.app, "#rule-editor-preset", f.window);
-	int high = 0;
-	for (size_t i = 0; i < options.size(); ++i)
-		if (options[i].at("value") == "High notes")
-			high = static_cast<int>(i);
-	REQUIRE(high > 0);
+	// Its presets browser offers the user preset, and Apply with it (select) finds the editor's part's two high
+	// notes, so the dialog got the editor's parts.
 	f.click(of("#rule-editor-preset"));
-	for (int i = 0; i < high; ++i)
-		f.app.ui().key(f.window, "Down");
-	f.click(of("#rule-editor-preset"));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#preset-browser").empty(); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.click(of("#preset-browser-expand"));
+	f.click(of("listitem[value=\"preset:High notes\"]"));
+	f.click(of("#preset-browser-ok"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#preset-browser").empty(); }));
 	f.click(of("#rule-editor-apply"));
 	REQUIRE(f.app.waitUntil(
 		[&] { return f.elements("#rule-editor-message").at(0).value("text", std::string()) == "2 events found"; }));

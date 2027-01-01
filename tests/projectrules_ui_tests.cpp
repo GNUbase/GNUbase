@@ -88,6 +88,21 @@ namespace
 			CHECK(app.waitUntil([this] { return elements("#rule-editor").empty(); }));
 		}
 
+		// Chooses a preset in the presets browser, which the Preset field opens (#3375): the search narrows its tree
+		// to the preset, whose row the browser then shows.
+		void preset(const std::string& name)
+		{
+			click("#rule-editor-preset");
+			REQUIRE(app.waitUntil([this] { return shown("#preset-browser"); }));
+			app.shell().step(std::chrono::milliseconds(0)); // its Lua fills it when it shows
+			write("#preset-browser-search", name);
+			app.ui().key(std::nullopt, "Return");
+			app.shell().step(std::chrono::milliseconds(0));
+			click("listitem[value=\"preset:" + name + "\"]");
+			click("#preset-browser-ok");
+			REQUIRE(app.waitUntil([this] { return elements("#preset-browser").empty(); }));
+		}
+
 		// The index of a preset in the dialog's list, after the empty choice.
 		int presetIndex(const std::string& name)
 		{
@@ -119,7 +134,7 @@ TEST_CASE("Project > Project Rule Editor selects, changes and deletes parts", "[
 
 	// Select selects what the rules find in the project window.
 	f.open();
-	f.choose("#rule-editor-preset", f.presetIndex("Select/Muted parts and events"));
+	f.preset("Select/Muted parts and events");
 	f.apply();
 	CHECK(f.app.waitUntil([&] { return f.display.selection() == std::vector<uint64_t>{f.parts[1]}; }));
 
@@ -152,12 +167,12 @@ TEST_CASE("Project > Project Rule Editor selects, changes and deletes parts", "[
 
 	// Delete, and deselect.
 	f.open();
-	f.choose("#rule-editor-preset", f.presetIndex("Delete/Muted parts and events"));
+	f.preset("Delete/Muted parts and events");
 	f.apply();
 	CHECK(f.app.waitUntil([&] { return f.part(f.parts[1]).is_null(); }));
 	f.display.select({f.parts[0]});
 	f.open();
-	f.choose("#rule-editor-preset", f.presetIndex("Deselect/All"));
+	f.preset("Deselect/All");
 	f.apply();
 	CHECK(f.app.waitUntil([&] { return f.display.selection().empty(); }));
 }
@@ -192,7 +207,7 @@ TEST_CASE("Project > Project Rule Editor selects the markers it finds", "[ui]")
 	const auto use = [&](const char* preset)
 	{
 		f.open();
-		f.choose("#rule-editor-preset", f.presetIndex(preset));
+		f.preset(preset);
 		f.apply();
 	};
 	save("The verse marker",

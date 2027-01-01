@@ -2784,6 +2784,13 @@ namespace gnubase::app
 			"Opens the project rule editor, which finds tracks, parts and events and changes, deletes or selects them.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{ openOnce(window, "rule-editor.rml", m_ruleEditor, {{"target", "projectRules"}}); }});
+		// Project > Project Rule Editor > Apply Preset (#3375, p. 1425): the presets browser, which applies the preset
+		// picked to what the project window selects, without opening the rule editor (docs/features/project-rules.md).
+		m_keys.add({"project.applyRulePreset",
+			"Opens the presets browser and applies the project rule preset chosen there to what the project window "
+			"selects.",
+			[this](ui::Window& window, Rml::Element* /*zone*/)
+			{ openDialog(window, "presets-browser.rml", {{"library", "projectRules"}, {"mode", "apply"}}); }});
 		addConvertTracks();
 		m_lua.addFunction("ui.projectSelection",
 			[this](const engine::Json& /*parameters*/)

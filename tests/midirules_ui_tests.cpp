@@ -115,6 +115,21 @@ namespace
 			CHECK(app.waitUntil([this] { return elements("#rule-editor").empty(); }));
 		}
 
+		// Chooses a preset in the presets browser, which the Preset field opens (#3375): the search narrows its tree
+		// to the preset, whose row the browser then shows.
+		void preset(const std::string& name)
+		{
+			click("#rule-editor-preset");
+			REQUIRE(app.waitUntil([this] { return shown("#preset-browser"); }));
+			app.shell().step(std::chrono::milliseconds(0)); // its Lua fills it when it shows
+			write("#preset-browser-search", name);
+			app.ui().key(std::nullopt, "Return");
+			app.shell().step(std::chrono::milliseconds(0));
+			click("listitem[value=\"preset:" + name + "\"]");
+			click("#preset-browser-ok");
+			REQUIRE(app.waitUntil([this] { return elements("#preset-browser").empty(); }));
+		}
+
 		std::vector<int> pitches()
 		{
 			std::vector<int> found;
@@ -129,6 +144,26 @@ namespace
 		bool are(const std::vector<int>& expected)
 		{
 			return app.waitUntil([&] { return pitches() == expected; });
+		}
+
+		// The presets that the browser the dialog's Preset field opens lists, after Expand All: the names of its preset
+		// rows.
+		std::vector<std::string> listed()
+		{
+			click("#rule-editor-preset");
+			REQUIRE(app.waitUntil([this] { return shown("#preset-browser"); }));
+			app.shell().step(std::chrono::milliseconds(0)); // its Lua fills it when it shows
+			click("#preset-browser-expand");
+			std::vector<std::string> names;
+			for (const Json& row : elements("listitem"))
+			{
+				const std::string value = row.value("value", std::string());
+				if (value.rfind("preset:", 0) == 0)
+					names.push_back(value.substr(7));
+			}
+			click("#preset-browser-cancel");
+			REQUIRE(app.waitUntil([this] { return elements("#preset-browser").empty(); }));
+			return names;
 		}
 
 		// The index of a preset in the dialog's list, after the empty choice.
@@ -170,7 +205,7 @@ TEST_CASE("MIDI > Rule Editor applies presets and lines to the selected parts", 
 
 	// A factory preset.
 	f.open("midi-menu", "midi.ruleEditor", "Rule Editor");
-	f.choose("#rule-editor-preset", f.presetIndex("Transform/Octave up"));
+	f.preset("Transform/Octave up");
 	CHECK(f.shown("#rule-editor-filter-1-target"));
 	f.apply();
 	CHECK(f.are({72, 76, 79}));
@@ -193,7 +228,7 @@ TEST_CASE("MIDI > Rule Editor applies presets and lines to the selected parts", 
 
 	// Select finds without changing; a value that isn't a number keeps the dialog open with a message.
 	f.open("midi-menu", "midi.ruleEditor", "Rule Editor");
-	f.choose("#rule-editor-preset", f.presetIndex("Select/Notes above C3"));
+	f.preset("Select/Notes above C3");
 	f.click("#rule-editor-apply");
 	CHECK(f.app.waitUntil([&] { return f.text("#rule-editor-message") == "3 events found"; }));
 	f.click("#rule-editor-insert-action");
@@ -204,7 +239,7 @@ TEST_CASE("MIDI > Rule Editor applies presets and lines to the selected parts", 
 
 	// Save Preset keeps what the dialog shows as one of the user's presets. An asterisk after the preset says that the
 	// lines differ from it (#966).
-	f.choose("#rule-editor-preset", f.presetIndex("Delete/Soft notes"));
+	f.preset("Delete/Soft notes");
 	CHECK(f.text("#rule-editor-modified").empty());
 	const std::string value = f.elements("#rule-editor-filter-2-p1").at(0).at("value").get<std::string>();
 	f.write("#rule-editor-filter-2-p1", "30");
@@ -227,11 +262,14 @@ TEST_CASE("Project > Project Input Transformer sets the project's modules", "[ui
 	Fixture f;
 	f.open("project-menu", "project.inputTransformer", "Project Input Transformer");
 	// Only the presets that input transformers take (#969).
-	CHECK(f.offers("#rule-editor-preset", "Transform/Octave up"));
-	CHECK(f.offers("#rule-editor-preset", "Input/Sustain pedal to bass drum"));
-	CHECK(!f.offers("#rule-editor-preset", "Select/Notes above C3"));
-	CHECK(!f.offers("#rule-editor-preset", "Delete/Short notes"));
-	CHECK(!f.offers("#rule-editor-preset", "Transform/Quantize starts to 1/16"));
+	const std::vector<std::string> listed = f.listed();
+	const auto lists = [&listed](const char* name)
+	{ return std::find(listed.begin(), listed.end(), name) != listed.end(); };
+	CHECK(lists("Transform/Octave up"));
+	CHECK(lists("Input/Sustain pedal to bass drum"));
+	CHECK(!lists("Select/Notes above C3"));
+	CHECK(!lists("Delete/Short notes"));
+	CHECK(!lists("Transform/Quantize starts to 1/16"));
 	// Module 1 keeps its edits while module 2 shows (#966).
 	f.click("#rule-editor-insert-filter");
 	f.choose("#rule-editor-module", 1); // module 2
@@ -269,7 +307,7 @@ TEST_CASE("the input transformer's OK sets every module edited and shows the mod
 	Fixture f;
 	f.open("project-menu", "project.inputTransformer", "Project Input Transformer");
 	// Module 1: a preset, whose name the name field takes, and on.
-	f.choose("#rule-editor-preset", f.optionIndex("#rule-editor-preset", "Transform/Octave up"));
+	f.preset("Transform/Octave up");
 	f.click("#rule-editor-on");
 	CHECK(f.value("#rule-editor-name") == "Transform/Octave up");
 	// Module 2: a bracket that isn't closed, which only the engine refuses. The name field follows the module's

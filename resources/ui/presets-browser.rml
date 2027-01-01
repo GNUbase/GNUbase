@@ -1,0 +1,359 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The presets browser of the rule editors (#3375, docs/features/midi-rules.md, project-rules.md, reference manual pp.
+     1394-1395, 1406-1408 and 1425): the MIDI or project rule presets as a tree, the user's and the factory ones, their
+     categories as folders, a search field that narrows the tree to the presets whose name or category holds the text,
+     and Expand All and Collapse All. Its library attribute names what it shows (midiRules or projectRules), live="true"
+     leaves out the presets that an input transformer can't apply (#969), and mode="apply" runs the preset picked
+     instead of handing it to a dialog: on the MIDI parts and notes of its parts and notes attributes, or on the project
+     window's selection. In the mode that hands it on, the caller sets the global PresetBrowserRequest to {onChoose}
+     before gnubase.ui.openDialog, as confirm.rml's callers set ConfirmDialog. Show User Presets Location opens the
+     settings folder that holds the user's presets with gnubase.ui.openFolder. -->
+<rml>
+<head>
+	<title>Presets</title>
+	<style>
+		dialog
+		{
+			width: 460dp;
+		}
+
+		.browser-row
+		{
+			display: flex;
+			align-items: center;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.browser-row input.text
+		{
+			flex: 1;
+		}
+
+		.browser-row button
+		{
+			margin-left: 6dp;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		#preset-browser-message
+		{
+			flex: 1;
+		}
+
+		#preset-browser-tree
+		{
+			height: 300dp;
+			margin: 8dp 12dp 0 12dp;
+		}
+	</style>
+	<script>
+		PresetBrowser = {}
+		local browser = PresetBrowser
+
+		local function escape(text)
+			return (tostring(text or ""):gsub('[&<>\"]',
+				{["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function translate(id)
+			return gnubase.ui.translate{id = id}
+		end
+
+		local function element(document, id)
+			return document:GetElementById("preset-browser-" .. id)
+		end
+
+		local function message(document, text, userData)
+			local rml = escape(text)
+			if userData and rml ~= "" then
+				rml = '<span data-i18n-user="">' .. rml .. "</span>"
+			end
+			element(document, "message").inner_rml = rml
+		end
+
+		local function ids(text)
+			local list = {}
+			for id in tostring(text or ""):gmatch("%d+") do
+				list[#list + 1] = math.tointeger(tonumber(id))
+			end
+			return list
+		end
+
+		-- Whether input transformers take rules: they don't select, and live events have no position or length.
+		local function live(rules)
+			if rules["function"] == "select" then
+				return false
+			end
+			for _, list in ipairs({rules.filters or {}, rules.actions or {}}) do
+				for _, line in ipairs(list) do
+					if line.target == "position" or line.target == "length" then
+						return false
+					end
+				end
+			end
+			return true
+		end
+
+		local function library()
+			return browser.project and gnubase.projectRules or gnubase.midiRules
+		end
+
+		-- A preset's folder, its name before the last slash, and its own name: "Delete/Short notes" is the preset Short
+		-- notes in the folder Delete, as the factory presets are named, and a user saves "Mine/Slow" alike.
+		local function split(name)
+			local folder, leaf = name:match("^(.*)/([^/]*)$")
+			if folder == nil or folder == "" then
+				return nil, name
+			end
+			return folder, leaf
+		end
+
+		local function found(preset)
+			return browser.query == "" or preset.name:lower():find(browser.query:lower(), 1, true) ~= nil
+		end
+
+		-- The presets of one root as a tree of folders, each with its subfolders and its own presets in the order they
+		-- come in.
+		local function node(name, path)
+			return {name = name, path = path, folders = {}, children = {}, presets = {}}
+		end
+
+		local function insert(root, preset)
+			local folder, leaf = split(preset.name)
+			local current = root
+			for part in (folder or ""):gmatch("[^/]+") do
+				local child = current.children[part]
+				if child == nil then
+					child = node(part, (current.path ~= "" and current.path .. "/" or "") .. part)
+					current.children[part] = child
+					current.folders[#current.folders + 1] = child
+				end
+				current = child
+			end
+			current.presets[#current.presets + 1] = {preset = preset, leaf = leaf}
+		end
+
+		-- The roots as trees, of what the search finds, and the keys of every folder in them, which tell whether a
+		-- folder shows what it holds: a folder's key is its root and its path, so that two folders of the two roots with
+		-- one name expand apart.
+		local function build()
+			browser.trees, browser.keys = {}, {}
+			local function keys(tree, key, path)
+				for _, folder in ipairs(tree.folders) do
+					local child = key .. ":" .. (path ~= "" and path .. "/" or "") .. folder.name
+					browser.keys[#browser.keys + 1] = child
+					keys(folder, key, (path ~= "" and path .. "/" or "") .. folder.name)
+				end
+			end
+			for _, root in ipairs({{"user", "userPresets"}, {"factory", "factoryPresets"}}) do
+				local tree = node(translate("presetBrowser." .. root[2]), "")
+				tree.root, tree.title = root[1], tree.name
+				for _, preset in ipairs(browser.presets) do
+					if (preset.factory == true) == (root[1] == "factory") and found(preset) then
+						insert(tree, preset)
+					end
+				end
+				browser.trees[#browser.trees + 1] = tree
+				keys(tree, root[1], "")
+			end
+		end
+
+		-- The tree's rows: the roots, their folders and the presets in them. A row's value names what it is, so that a
+		-- click tells a folder from a preset, and a preset's value is its name, which is unique in both libraries.
+		local function render(document)
+			local rows = {}
+			browser.rows = {}
+			local function row(level, value, shown, expanded)
+				rows[#rows + 1] = '<listitem level="' .. level .. '" value="' .. escape(value) .. '"' ..
+					(expanded and ' expanded=""' or "") .. '><span data-i18n-user="">' .. escape(shown) ..
+					"</span></listitem>"
+			end
+			local function add(tree, key, path, level)
+				for _, folder in ipairs(tree.folders) do
+					local child = path ~= "" and path .. "/" .. folder.name or folder.name
+					local expanded = browser.expanded[key .. ":" .. child]
+					browser.rows["folder:" .. key .. ":" .. child] = {kind = "folder", key = key .. ":" .. child}
+					row(level, "folder:" .. key .. ":" .. child, folder.name, expanded)
+					if expanded then
+						add(folder, key, child, level + 1)
+					end
+				end
+				for _, entry in ipairs(tree.presets) do
+					browser.rows["preset:" .. entry.preset.name] = {kind = "preset", preset = entry.preset}
+					row(level, "preset:" .. entry.preset.name, entry.leaf, false)
+				end
+			end
+			for _, tree in ipairs(browser.trees) do
+				if #tree.folders > 0 or #tree.presets > 0 then
+					browser.rows["root:" .. tree.root] = {kind = "root", key = tree.root .. ":"}
+					row(0, "root:" .. tree.root, tree.title, browser.expanded[tree.root .. ":"])
+					if browser.expanded[tree.root .. ":"] then
+						add(tree, tree.root, "", 1)
+					end
+				end
+			end
+			local list = element(document, "tree")
+			list.inner_rml = table.concat(rows)
+			list:SetAttribute("value", browser.chosen ~= nil and ("preset:" .. browser.chosen.name) or "")
+		end
+
+		function browser.toggle(document, event)
+			local row = browser.rows[tostring(event.parameters.value or "")]
+			if row == nil or row.kind == "preset" then
+				return
+			end
+			browser.expanded[row.key] = event.parameters.expanded and true or nil
+			render(document)
+		end
+
+		function browser.expandAll(document)
+			for _, key in ipairs(browser.keys) do
+				browser.expanded[key] = true
+			end
+			browser.expanded["user:"], browser.expanded["factory:"] = true, true
+			render(document)
+		end
+
+		function browser.collapseAll(document)
+			browser.expanded = {}
+			render(document)
+		end
+
+		-- The search narrows the tree to the presets whose name or category holds the text, and the folders that hold
+		-- the presets it finds show.
+		function browser.filter(document)
+			browser.query = tostring(element(document, "search"):GetAttribute("value") or "")
+			build()
+			browser.expanded = {}
+			if browser.query ~= "" then
+				for _, key in ipairs(browser.keys) do
+					browser.expanded[key] = true
+				end
+				browser.expanded["user:"], browser.expanded["factory:"] = true, true
+			end
+			render(document)
+		end
+
+		function browser.select(document)
+			local row = browser.rows[tostring(element(document, "tree"):GetAttribute("value") or "")]
+			browser.chosen = row ~= nil and row.kind == "preset" and row.preset or nil
+			if browser.chosen ~= nil then
+				element(document, "ok"):RemoveAttribute("disabled")
+			else
+				element(document, "ok"):SetAttribute("disabled", "")
+			end
+		end
+
+		-- Show User Presets Location (reference manual p. 1394): the folder of the file that holds the user's presets.
+		function browser.showLocation(document)
+			if browser.file == nil then
+				message(document, translate("presetBrowser.noLocation"), false)
+				return
+			end
+			local folder = browser.file:match("^(.*)[/\\][^/\\]*$") or browser.file
+			local ok, failure = pcall(gnubase.ui.openFolder, {path = folder})
+			if not ok then
+				message(document, tostring(failure), true)
+			end
+		end
+
+		-- The preset picked runs, or goes to the dialog that asked for it, which loads it.
+		function browser.accept(document)
+			if browser.chosen == nil then
+				return
+			end
+			message(document, "", false)
+			local ok, failure = pcall(function()
+				if browser.request ~= nil and browser.request.onChoose ~= nil then
+					browser.request.onChoose(browser.chosen)
+				elseif browser.project then
+					RuleApply.project({preset = browser.chosen.name}, browser.chosen.rules)
+				else
+					RuleApply.midi({preset = browser.chosen.name, parts = browser.parts, notes = browser.notes},
+						browser.chosen.rules)
+				end
+			end)
+			if not ok then
+				message(document, tostring(failure), true)
+				return
+			end
+			document:Close()
+		end
+
+		-- Return in the search field filters at once, without leaving it.
+		function browser.searchKey(document, event)
+			local pressed = tonumber(event.parameters.key_identifier)
+			if pressed == rmlui.key_identifier.RETURN or pressed == rmlui.key_identifier.NUMPADENTER then
+				browser.filter(document)
+			end
+		end
+
+		function browser.key(document, event)
+			local pressed = tonumber(event.parameters.key_identifier)
+			if pressed == rmlui.key_identifier.RETURN or pressed == rmlui.key_identifier.NUMPADENTER then
+				browser.accept(document)
+			elseif pressed == rmlui.key_identifier.SPACE and browser.chosen ~= nil then
+				browser.accept(document)
+			end
+		end
+
+		function browser.open(document)
+			browser.project = tostring(document:GetAttribute("library") or "") == "projectRules"
+			browser.mode = tostring(document:GetAttribute("mode") or "choose")
+			browser.live = tostring(document:GetAttribute("live") or "false") == "true"
+			browser.parts = ids(document:GetAttribute("parts"))
+			browser.notes = ids(document:GetAttribute("notes"))
+			browser.query = ""
+			browser.expanded = {}
+			browser.chosen = nil
+			-- The dialog that asked for the preset shows it, or none does: a browser the Apply Preset menus open does
+			-- the work itself.
+			browser.request = browser.mode == "choose" and PresetBrowserRequest or nil
+			PresetBrowserRequest = nil
+			local listed = library().presets()
+			browser.file = listed.file
+			browser.presets = {}
+			for _, preset in ipairs(listed.presets or {}) do
+				if not browser.live or live(preset.rules) then
+					browser.presets[#browser.presets + 1] = preset
+				end
+			end
+			element(document, "ok").inner_rml =
+				escape(translate(browser.mode == "apply" and "presetBrowser.apply" or "common.ok"))
+			element(document, "ok"):SetAttribute("disabled", "")
+			build()
+			render(document)
+		end
+	</script>
+</head>
+<body data-i18n-help="help.dialog.presetsBrowser" onshow="PresetBrowser.open(document)"
+	data-i18n-document-title="presetBrowser.title">
+	<dialog id="preset-browser" onkeydown="PresetBrowser.key(document, event)">
+		<div class="dialog-titlebar" data-i18n="presetBrowser.title"/>
+		<div class="browser-row">
+			<input type="text" class="text" id="preset-browser-search" autofocus="autofocus"
+				data-i18n-title="presetBrowser.search" data-i18n-help="help.dialog.presetsBrowser.search"
+				onchange="PresetBrowser.filter(document)"
+				onkeydown="PresetBrowser.searchKey(document, event)"/>
+			<button id="preset-browser-expand" onclick="PresetBrowser.expandAll(document)"
+				data-i18n="presetBrowser.expandAll"/>
+			<button id="preset-browser-collapse" onclick="PresetBrowser.collapseAll(document)"
+				data-i18n="presetBrowser.collapseAll"/>
+		</div>
+		<listview id="preset-browser-tree" onchange="PresetBrowser.select(document)"
+			ontoggle="PresetBrowser.toggle(document, event)"/>
+		<div class="browser-row buttons">
+			<span id="preset-browser-message"/>
+			<button id="preset-browser-location" onclick="PresetBrowser.showLocation(document)"
+				data-i18n="presetBrowser.showLocation" data-i18n-help="help.dialog.presetsBrowser.location"/>
+			<button id="preset-browser-cancel" result="cancel" data-i18n="common.cancel"/>
+			<button id="preset-browser-ok" class="primary" onclick="PresetBrowser.accept(document)"
+				data-i18n="common.ok"/>
+		</div>
+	</dialog>
+</body>
+</rml>

@@ -100,29 +100,38 @@ Project > Project Input Transformer... (`project.inputTransformer`) opens the sa
 modules, with a Module list (1 to 4) and its On switch; the inspector's Input Transformer, Open Panel..., opens it for
 the project's modules or, in track mode, as Track Input Transformer for the track's own ([inspector.md](inspector.md)).
 A module keeps its edits while another one shows, and OK sets every module edited (`midi.setInputTransformer`, or
-`channel.set` `inputTransformer` for the track's). The input transformers' preset list leaves out the presets they
-can't apply: those that select or have position or length in a line (#969). The document shows the presets (choosing
-one shows its rules and puts its name into the name field, and an asterisk after it shows while the lines differ from
-it, p. 1395), the filter lines (brackets, target, condition, parameters, base, and/or), the
-function (Filter instead of Delete for the input transformer, which has no Select) and the action lines. A position's
-condition list also offers the conditions that need the transport, and a position or a length line has a base
-(`ticks`, `seconds`, `samples` or `frames`); the conditions that test a zone or the transport show no parameters but a
-bar range's two. Insert adds a
+`channel.set` `inputTransformer` for the track's). The document shows the preset's field, which opens the presets
+browser (#3375, `resources/ui/presets-browser.rml`, p. 1406): the presets as a tree, the user's and the factory ones,
+each preset under the folder of its category (the part of its name before the last `/`, so a user saving `Mine/Slow`
+makes the folder `Mine`), with a search that narrows the tree to the presets whose name or category holds the text,
+Expand All and Collapse All, and Show User Presets Location, which opens the settings folder that the file
+`midiRules.presets` names. The preset chosen shows in the field, its rules in the lines below and its name in the name
+field, and an asterisk after the field shows while the lines differ from it (p. 1395). The input transformers' browser
+leaves out the presets they can't apply: those that select or have position or length in a line (#969). The document
+also shows the filter lines (brackets, target, condition, parameters, base, and/or), the function (Filter instead of
+Delete for the input transformer, which has no Select) and the action lines. A position's condition list also offers
+the conditions that need the transport, and a position or a length line has a base (`ticks`, `seconds`, `samples` or
+`frames`); the conditions that test a zone or the transport show no parameters but a bar range's two. Insert adds a
 line, Remove removes the lines whose check box is on, or the last one; a type or scale parameter is a drop-down list.
-Save Preset saves what it shows under the name. Apply runs `midi.applyRules`, or for select shows how many events
-`midi.findByRules` found; the input transformer's OK sets its modules. A value that isn't a number, or rules the engine
-refuses, keep the dialog open with the message; for a value that isn't a number the module shown stays too, and for
-rules the engine refuses the module it names shows (its messages say `modules[i]`, from 0). Choosing another module
-puts that module's preset into the name field (#1143).
+Save Preset saves what it shows under the name in the name field. Apply runs `midi.applyRules`, or for select shows
+how many events `midi.findByRules` found; the input transformer's OK sets its modules. A value that isn't a number, or
+rules the engine refuses, keep the dialog open with the message; for a value that isn't a number the module shown stays
+too, and for rules the engine refuses the module it names shows (its messages say `modules[i]`, from 0). Choosing
+another module puts that module's preset into its field (#1143).
+
+MIDI > Rule Editor > Apply Preset... (`midi.applyRulePreset`) opens the same browser without the rule editor and runs
+the preset chosen on what the MIDI functions work on, in one undo step (p. 1408); a preset whose function is select
+shows how many events it found instead, as the rule editor's Apply does. The rule editor and the browser run rules
+through `resources/ui/rule-apply.lua`, so the two cannot drift apart.
 
 ## Not yet
 
 Filter targets beyond the event's values (Property, Last Event, Context Variable, the score editor's voices and staves);
 the operations for note expression, VST 3 values, the score editor, loop range ramps and Move to Cursor;
 the functions Copy, Extract to Track, Extract to Lanes and Deselect, and select changing an editor's selection; type
-changes between notes and other events in parts; dragging events into the filter list; a presets browser with folders,
-search and Show User Presets Location; MIDI > Rule Editor > Apply Preset; the input transformer's Edit button and
-resizable sections.
+changes between notes and other events in parts; dragging events into the filter list; Save Changes as Preset in the
+presets browser, which the rule editor's Save Preset does instead; the input transformer's Edit button and resizable
+sections.
 
 ## Checks
 
@@ -148,3 +157,7 @@ Project > Project Input Transformer (its preset list, modules keeping their edit
 another one shows, the module the engine refuses showing with its message, the name field following the module) and the
 inspector's Input Transformer (modes, Open Panel..., the track's modules, a value that isn't a number and the module
 `channel.set` refuses showing with its message) in the app with `ui::Automation`.
+`tests/presetsbrowser_ui_tests.cpp` drives the presets browser: the two roots and a preset's folder, Expand All and
+Collapse All, the search by name and by category, the preset chosen coming into the rule editor with its rules, a user
+preset in the folder its name makes, Show User Presets Location, MIDI > Rule Editor > Apply Preset running a preset,
+the input transformer's browser leaving out what it can't apply, and no untranslated text in pseudo mode.

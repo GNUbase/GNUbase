@@ -69,10 +69,18 @@ holds named rules, as the MIDI rules have one ([midi-rules.md](midi-rules.md)).
 ## In the UI
 
 Project > Project Rule Editor... (`project.ruleEditor`) opens the rule editor document (`resources/ui/rule-editor.rml`)
-for the project: presets, filter lines, function, action lines and the pre and post commands, one command name per
-field. Apply runs the pre commands with `gnubase.ui.command`, then `project.applyRules` (select and deselect:
-`project.findByRules`, and the track list and the event display select what was found), then the post commands, and
-closes. The project window selects events or markers, so found markers are selected when the rules find no parts or
+for the project: the preset's field, filter lines, function, action lines and the pre and post commands, one command
+name per field. Its field opens the presets browser (#3375, `resources/ui/presets-browser.rml`, pp. 1425-1426), with
+the project rule presets as a tree, the user's and the factory ones, each preset under the folder of its category (the
+part of its name before the last `/`), a search that narrows the tree to the presets whose name or category holds the
+text, Expand All, Collapse All and Show User Presets Location, which opens the settings folder that the file
+`projectRules.presets` names. Apply runs the pre commands with `gnubase.ui.command`, then `project.applyRules` (select
+and deselect: `project.findByRules`, and the track list and the event display select what was found), then the post
+commands, and closes; the browser runs a preset the same way, through `resources/ui/rule-apply.lua`, which the rule
+editor uses too.
+
+Project > Project Rule Editor > Apply Preset... (`project.applyRulePreset`) opens the browser without the rule editor
+and runs the preset chosen on what the project window selects (p. 1426). The project window selects events or markers, so found markers are selected when the rules find no parts or
 audio events, and Deselect deselects markers too. The track list's, the event display's and the markers' selection go
 to the rules as `selected`.
 
@@ -82,9 +90,8 @@ Selecting parts or audio events together with markers, as long as the project wi
 automation tracks and points, arranger, transpose, tempo, signature and chord events and video; the properties Inside
 NoteExp and Is valid VST 3; the actions Trim, Move to Cursor, Folder, Read, Write,
 EQ, inserts and sends bypass, insert and send slots, Lanes Active, Hide Track, Connect Input and Output and the volume
-operations; Output Name; Project > Project Rule Editor > Apply Preset and key commands for presets; a presets browser
-with folders, search and Show User Presets Location; dragging commands between the pre and post lists and a command
-browser.
+operations; Output Name; key commands for presets and Save Changes as Preset in the presets browser, which the rule
+editor's Save Preset does instead; dragging commands between the pre and post lists and a command browser.
 
 ## Checks
 
@@ -102,4 +109,4 @@ markers moved before the start keeping their length, markers moved while their t
 and repeatable random values, in one undo step, undone and redone; `event.set` renaming parts; the preset library
 (listing, saving, removing, the file in the settings folder, a preset that can't be read).
 `tests/projectrules_ui_tests.cpp` drives Project > Project Rule Editor in the app with `ui::Automation`, selecting
-parts and markers.
+parts and markers; `tests/presetsbrowser_ui_tests.cpp` drives Project > Project Rule Editor > Apply Preset.

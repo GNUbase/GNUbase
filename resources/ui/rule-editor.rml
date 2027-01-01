@@ -5,12 +5,14 @@
      for the project input transformer, target="track" with track="id" for a track's input transformer (#966), or
      target="projectRules" for the project rule editor, which runs
      project.applyRules or project.findByRules on the project window's selection (gnubase.ui.projectSelection and
-     gnubase.ui.selectInProject) between its pre and post commands (gnubase.ui.command). Its Lua shows the presets, the filter lines,
-     the function and the action lines, and runs the engine's commands: Apply runs midi.applyRules (select:
+     gnubase.ui.selectInProject) between its pre and post commands (gnubase.ui.command, through rule-apply.lua's
+     RuleApply, which the presets browser runs too). Its Lua shows the preset's field, the filter lines, the function and
+     the action lines, and runs the engine's commands: the field opens the presets browser (#3375,
+     resources/ui/presets-browser.rml), which hands this dialog the preset picked; Apply runs midi.applyRules (select:
      midi.findByRules, which shows how many events it found) or, for the input transformers, sets the modules edited
-     with midi.setInputTransformer or the track's channel.set; Save Preset runs midiRules.savePreset. An asterisk after
-     the preset says that the lines differ from it. A command the engine refuses keeps the dialog open
-     with its message; Cancel closes it. -->
+     with midi.setInputTransformer or the track's channel.set; Save Preset runs midiRules.savePreset under the name in
+     the name field. An asterisk after the preset says that the lines differ from it. A command the engine refuses keeps
+     the dialog open with its message; Cancel closes it. -->
 <rml>
 <head>
 	<title>Rule Editor</title>
@@ -68,6 +70,7 @@
 			margin-left: 6dp;
 		}
 	</style>
+	<script src="rule-apply.lua"/>
 	<script>
 		-- The dialog's state, in the UI's Lua.
 		RuleEditor = {}
@@ -681,37 +684,20 @@
 			return result
 		end
 
-		-- Whether input transformers take rules: they don't select, and live events have no position or length.
-		local function live(rules)
-			if rules["function"] == "select" then
-				return false
-			end
-			for _, list in ipairs({rules.filters or {}, rules.actions or {}}) do
-				for _, line in ipairs(list) do
-					if line.target == "position" or line.target == "length" then
-						return false
-					end
-				end
-			end
-			return true
+		-- The preset chosen, which the field shows, or No Preset: choosing one opens the presets browser (#3375), which
+		-- hands the preset picked to this dialog. The field names the preset as its user's data, so it stays as it is.
+		local function showPreset(document)
+			local name = editor.preset or ""
+			element(document, "preset").inner_rml = name ~= "" and
+				('<span data-i18n-user="">' .. escape(name) .. "</span>") or
+				escape(gnubase.ui.translate{id = "ruleEditor.noPreset"})
 		end
 
-		-- The presets, for an input transformer those it can apply (#969).
-		local function showPresets(document, chosen)
-			editor.presets = {}
-			for _, preset in ipairs((editor.project and gnubase.projectRules or gnubase.midiRules).presets().presets) do
-				if not editor.input or live(preset.rules) then
-					editor.presets[#editor.presets + 1] = preset
-				end
-			end
-			local choices = {{"", "", true}}
-			for _, preset in ipairs(editor.presets) do
-				choices[#choices + 1] = {preset.name, preset.name, true}
-			end
-			editor.building = true
-			element(document, "preset-field").inner_rml =
-				dropDown("preset", choices, chosen, nil, "RuleEditor.choose(document)")
-			editor.building = false
+		function editor.browse(document)
+			fixedFailure = false
+			PresetBrowserRequest = {onChoose = function(preset) editor.choosePreset(document, preset) end}
+			gnubase.ui.openDialog{name = "presets-browser.rml", library = editor.project and "projectRules" or
+				"midiRules", live = editor.input and "true" or "false"}
 		end
 
 		-- Whether two values are alike: numbers by value, tables by their keys.
@@ -743,8 +729,19 @@
 
 		-- What the dialog shows now is the preset chosen, to compare the lines with.
 		local function remember(document)
-			editor.baseline = valueOf(document, "preset") ~= "" and read(document, false) or nil
+			editor.baseline = (editor.preset or "") ~= "" and read(document, false) or nil
 			editor.changed(document)
+		end
+
+		-- A preset the presets browser picked: its rules show, and its name goes into the preset's field and the name
+		-- field, which Save Preset saves under.
+		function editor.choosePreset(document, preset)
+			editor.preset = preset.name
+			editor.rules = copy(preset.rules)
+			element(document, "name"):SetAttribute("value", preset.name)
+			showPreset(document)
+			render(document)
+			remember(document)
 		end
 
 		-- The input transformer's modules, as the engine has them: the project's or the track's channel's.
@@ -780,7 +777,8 @@
 			element(document, "on-field").inner_rml = '<input type="checkbox" id="rule-editor-on"' ..
 				(edit.on and " checked" or "") .. '/><span class="label">' ..
 				escape(gnubase.ui.translate{id="ruleEditor.on"}) .. '</span>'
-			showPresets(document, edit.preset)
+			editor.preset = edit.preset
+			showPreset(document)
 			element(document, "name"):SetAttribute("value", edit.preset or "")
 			render(document)
 			editor.baseline = edit.baseline
@@ -810,7 +808,8 @@
 			element(document, "title").inner_rml = escape(title)
 			element(document, "apply").inner_rml = escape(editor.input and
 				gnubase.ui.translate{id="common.ok"} or gnubase.ui.translate{id="ruleEditor.apply"})
-			showPresets(document, nil)
+			editor.preset = nil
+			showPreset(document)
 			if editor.input then
 				editor.module = 1
 				editor.building = true
@@ -889,22 +888,6 @@
 			editor.changed(document)
 		end
 
-		function editor.choose(document)
-			if editor.building then
-				return
-			end
-			local name = valueOf(document, "preset")
-			for _, preset in ipairs(editor.presets) do
-				if preset.name == name then
-					editor.rules = copy(preset.rules)
-					element(document, "name"):SetAttribute("value", name)
-					render(document)
-					remember(document)
-					return
-				end
-			end
-		end
-
 		local function message(document, text, userData)
 			local rml = escape(text or "")
 			if userData and rml ~= "" then
@@ -923,7 +906,7 @@
 				return false
 			end
 			editor.edits[editor.module] = {on = element(document, "on"):HasAttribute("checked"), rules = rules,
-				preset = valueOf(document, "preset"), baseline = editor.baseline}
+				preset = editor.preset, baseline = editor.baseline}
 			return true
 		end
 
@@ -948,7 +931,8 @@
 				local name = valueOf(document, "name")
 				local presets = editor.project and gnubase.projectRules or gnubase.midiRules
 				presets.savePreset({name = name, rules = engineRules(read(document, true))})
-				showPresets(document, name)
+				editor.preset = name
+				showPreset(document)
 				remember(document)
 			end)
 			if ok then
@@ -956,56 +940,6 @@
 			else
 				message(document, tostring(failure), not fixedFailure)
 			end
-		end
-
-		-- Key commands in order: an engine command through its Lua function, which returns once it ran, a UI command
-		-- as its keys would run it.
-		local function runCommands(commands)
-			for _, command in ipairs(commands or {}) do
-				local area, action = command.command:match("^([^.]+)%.(.+)$")
-				local engine = area and area ~= "ui" and type(gnubase[area]) == "table" and gnubase[area][action]
-				if type(engine) == "function" then
-					engine(command.parameters or {})
-				else
-					gnubase.ui.command({command = command.command, parameters = command.parameters})
-				end
-			end
-		end
-
-		-- The project window's selected cycle marker, whose zone insideSelectedMarker tests: the engine finds nothing
-		-- for a marker that is no cycle marker, or for none. The project rule editor and the MIDI rule editor both pass
-		-- it (midi-rules.md, project-rules.md).
-		local function marked(parameters, markers)
-			if #(markers or {}) > 0 then
-				parameters.marker = markers[1]
-			end
-		end
-
-		-- The pre commands, the rules on the project window's selection as it is then, and the post commands.
-		local function applyProject(rules)
-			runCommands(rules.pre)
-			local parameters = {rules = rules}
-			local selection = gnubase.ui.projectSelection()
-			local selected = {}
-			for _, list in ipairs({selection.tracks or {}, selection.events or {}, selection.markers or {}}) do
-				for _, id in ipairs(list) do
-					selected[#selected + 1] = id
-				end
-			end
-			if #selected > 0 then
-				parameters.selected = selected
-			end
-			marked(parameters, selection.markers)
-			if rules["function"] == "deselect" then
-				gnubase.ui.selectInProject({})
-			elseif rules["function"] == "select" then
-				local found = gnubase.project.findByRules(parameters)
-				gnubase.ui.selectInProject({tracks = found.tracks, events = found.events, markers = found.markers})
-			else
-				gnubase.project.applyRules(parameters)
-			end
-			runCommands(rules.post)
-			return true
 		end
 
 		local function apply(document)
@@ -1050,7 +984,8 @@
 			end
 			local rules = engineRules(read(document, true))
 			if editor.project then
-				return applyProject(rules)
+				RuleApply.project({rules = rules}, rules)
+				return true
 			end
 			local parameters = {parts = editor.parts, rules = rules}
 			if #editor.notes > 0 then
@@ -1058,14 +993,13 @@
 			end
 			-- A rule that tests where an event lies by a cycle marker finds the notes in the zone of the one the
 			-- project window selects, as in the project rule editor.
-			marked(parameters, gnubase.ui.projectSelection().markers)
+			RuleApply.marked(parameters)
 			if rules["function"] == "select" then
-				local found = gnubase.midi.findByRules(parameters)
 				message(document, gnubase.ui.translate{id="ruleEditor.eventsFound",
-					count=#found.notes + #found.controllers})
+					count = RuleApply.midi(parameters, rules)})
 				return false
 			end
-			gnubase.midi.applyRules(parameters)
+			RuleApply.midi(parameters, rules)
 			return true
 		end
 
@@ -1087,7 +1021,8 @@
 		<div class="rule-row" id="rule-editor-module-field"/>
 		<div class="rule-row">
 			<span class="label" data-i18n="ruleEditor.preset">Preset</span>
-			<span id="rule-editor-preset-field"/>
+			<button id="rule-editor-preset" onclick="RuleEditor.browse(document)"
+				data-i18n-help="help.dialog.ruleEditor.preset"/>
 			<span id="rule-editor-modified"/>
 			<input type="text" class="text" id="rule-editor-name" value=""/>
 			<button id="rule-editor-save" onclick="RuleEditor.save(document)"

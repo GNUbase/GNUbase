@@ -121,6 +121,21 @@ namespace
 			REQUIRE(app.waitUntil([this] { return elements("#rule-editor").empty(); }));
 		}
 
+		// Chooses a preset in the presets browser, which the Preset field opens (#3375): the search narrows its tree
+		// to the preset, whose row the browser then shows.
+		void preset(const std::string& name)
+		{
+			click("#rule-editor-preset");
+			REQUIRE(app.waitUntil([this] { return shown("#preset-browser"); }));
+			app.shell().step(std::chrono::milliseconds(0)); // its Lua fills it when it shows
+			write("#preset-browser-search", name);
+			app.ui().key(std::nullopt, "Return");
+			app.shell().step(std::chrono::milliseconds(0));
+			click("listitem[value=\"preset:" + name + "\"]");
+			click("#preset-browser-ok");
+			REQUIRE(app.waitUntil([this] { return elements("#preset-browser").empty(); }));
+		}
+
 		std::string documentTitle()
 		{
 			const Json windows = app.ui().windows();
@@ -137,15 +152,6 @@ namespace
 			REQUIRE(found.size() == 1);
 			INFO(found.dump());
 			CHECK(test::translatedTree(found[0]));
-		}
-
-		int presetIndex(const std::string& name, const char* command)
-		{
-			const Json presets = app.call(command).at("presets");
-			for (size_t i = 0; i < presets.size(); ++i)
-				if (presets[i].at("name") == name)
-					return static_cast<int>(i) + 1;
-			return 0;
 		}
 
 		test::UiApp app;
@@ -171,7 +177,7 @@ TEST_CASE("the rule editor and the input transformers have no untranslated text 
 	f.audit("#rule-editor");
 	f.choose("#rule-editor-action-1-operation", 11); // transpose to scale, which shows the scales
 	f.audit("#rule-editor");
-	f.choose("#rule-editor-preset", f.presetIndex("Select/Notes above C3", "midiRules.presets"));
+	f.preset("Select/Notes above C3");
 	f.click("#rule-editor-apply");
 	const std::string eventsFound = pseudo("{count} events found", {{"count", "2"}});
 	CHECK(f.app.waitUntil([&] { return f.text("#rule-editor-message") == eventsFound; }));
@@ -242,7 +248,7 @@ TEST_CASE("the project rule editor has no untranslated text in pseudo mode", "[u
 	f.choose("#rule-editor-action-1-operation", 21); // time domain
 	f.audit("#rule-editor");
 
-	f.choose("#rule-editor-preset", f.presetIndex("Deselect/All", "projectRules.presets"));
+	f.preset("Deselect/All");
 	f.write("#rule-editor-name", "Pseudo rules");
 	f.click("#rule-editor-save");
 	CHECK(f.app.waitUntil([&] { return f.text("#rule-editor-message") == ui::pseudoLocalize("Preset saved"); }));
