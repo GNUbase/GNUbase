@@ -637,6 +637,35 @@ namespace gnubase::engine::plugins
 			m_shared->changed();
 		}
 
+		void guiFrameMoved(int32_t x, int32_t y, uint32_t width, uint32_t height) override
+		{
+			if (rt::isRealtimeContext() || m_shared->closing || width == 0 || height == 0)
+				return;
+			const std::shared_ptr<Instance> instance = m_instance.lock();
+			if (!instance)
+				return;
+			bool changed = false;
+			{
+				const std::scoped_lock lock(instance->mutex);
+				if (!instance->editor || !instance->guiOpen || instance->editor->floating || instance->editor->docked)
+					return;
+				const plugin::EditorArea bounds{x, y, width, height};
+				if (!instance->editor->frame || !(*instance->editor->frame == bounds))
+				{
+					instance->editor->frame = bounds;
+					EditorEvent event{EditorEvent::Kind::Frame, instance->slot};
+					event.x = x;
+					event.y = y;
+					event.width = width;
+					event.height = height;
+					m_shared->recordEditorEvent(event);
+					changed = true;
+				}
+			}
+			if (changed)
+				m_shared->changed();
+		}
+
 		// A key the editor didn't handle: announced as an editor event, so the UI runs the key command bound to it.
 		void guiKeyUnhandled(const plugin::KeyEvent& key) override
 		{
@@ -657,6 +686,24 @@ namespace gnubase::engine::plugins
 			event.down = key.down;
 			event.repeat = key.repeat;
 			m_shared->recordEditorEvent(event);
+			m_shared->changed();
+		}
+
+		// A press in the editor's frame or its view: announced as an editor event, so that the UI closes the menus its
+		// editor header has open, where a click into the editor reaches none of its elements (#69).
+		void guiFramePressed() override
+		{
+			if (rt::isRealtimeContext() || m_shared->closing)
+				return;
+			const std::shared_ptr<Instance> instance = m_instance.lock();
+			if (!instance)
+				return;
+			{
+				const std::scoped_lock lock(instance->mutex);
+				if (!instance->editor || !instance->guiOpen)
+					return;
+			}
+			m_shared->recordEditorEvent(EditorEvent{EditorEvent::Kind::Pressed, instance->slot});
 			m_shared->changed();
 		}
 
@@ -929,6 +976,13 @@ namespace gnubase::engine::plugins
 			return nullptr;
 		const std::scoped_lock lock(found->second->mutex);
 		return found->second->processor;
+	}
+
+	void SlotInstances::resetPeakLoads()
+	{
+		for (const auto& [slot, instance] : m_instances)
+			if (const std::shared_ptr<PluginSlot> processor = instance->currentProcessor())
+				processor->resetPeakLoad();
 	}
 
 	std::vector<PluginParameter> SlotInstances::pluginParameters(uint64_t slot) const
@@ -1252,8 +1306,8 @@ namespace gnubase::engine::plugins
 		return dirty;
 	}
 
-	SlotInstances::PendingEditor SlotInstances::openEditor(
-		uint64_t slot, bool floating, double scale, const std::optional<plugin::EditorArea>& area)
+	SlotInstances::PendingEditor SlotInstances::openEditor(uint64_t slot, bool floating, double scale,
+		const std::optional<plugin::EditorArea>& area, bool allowWindowResize)
 	{
 		auto promise = std::make_shared<std::promise<EditorResult>>();
 		std::future<EditorResult> future = promise->get_future();
@@ -1271,7 +1325,7 @@ namespace gnubase::engine::plugins
 		try
 		{
 			static_cast<void>(shared->jobs.run(
-				[shared, instance, promise, floating = floating, scale, area]() mutable
+				[shared, instance, promise, floating = floating, scale, area, allowWindowResize]() mutable
 				{
 					try
 					{
@@ -1287,6 +1341,7 @@ namespace gnubase::engine::plugins
 								result.canResize = instance->editor->canResize;
 								result.shown = instance->editor->shown;
 								result.docked = instance->editor->docked;
+								result.frame = instance->editor->frame;
 								result.changed = false;
 								promise->set_value(std::move(result));
 								return;
@@ -1316,37 +1371,49 @@ namespace gnubase::engine::plugins
 							{
 								result.error = "the plugin's editor doesn't support this window";
 							}
-							else if (!gui->guiCreate(api, floating))
-							{
-								result.error = "the plugin cannot open its editor";
-							}
 							else
 							{
-								static_cast<void>(gui->guiSetScale(scale));
-								auto* dock = plugin::extension<plugin::GuiDock>(processor->plugin());
-								result.docked = area && dock != nullptr && dock->guiDock(&*area);
-								if (!gui->guiShow())
+								auto* frame = plugin::extension<plugin::GuiFrame>(processor->plugin());
+								if (frame != nullptr)
+									static_cast<void>(frame->guiSetAllowWindowResize(allowWindowResize));
+								if (!gui->guiCreate(api, floating))
 								{
-									gui->guiDestroy();
-									result.error = "the plugin cannot show its editor";
-								}
-								else if (!gui->guiSize(result.width, result.height))
-								{
-									gui->guiDestroy();
-									result.error = "the plugin's editor has no size";
+									result.error = "the plugin cannot open its editor";
 								}
 								else
 								{
-									const uint64_t epoch = processor->epoch();
-									result.ok = true;
-									result.floating = floating;
-									result.canResize = gui->guiCanResize();
-									result.shown = true;
-									result.changed = true;
-									const std::scoped_lock lock(instance->mutex);
-									instance->editor = result;
-									instance->editorEpoch = epoch;
-									instance->guiOpen = true;
+									static_cast<void>(gui->guiSetScale(scale));
+									auto* dock = plugin::extension<plugin::GuiDock>(processor->plugin());
+									result.docked = area && dock != nullptr && dock->guiDock(&*area);
+									if (!gui->guiShow())
+									{
+										gui->guiDestroy();
+										result.error = "the plugin cannot show its editor";
+									}
+									else if (!gui->guiSize(result.width, result.height))
+									{
+										gui->guiDestroy();
+										result.error = "the plugin's editor has no size";
+									}
+									else
+									{
+										const uint64_t epoch = processor->epoch();
+										result.ok = true;
+										result.floating = floating;
+										result.canResize = gui->guiCanResize();
+										result.shown = true;
+										result.changed = true;
+										if (frame != nullptr && !floating && !result.docked)
+										{
+											plugin::EditorArea bounds;
+											if (frame->guiFrameBounds(bounds))
+												result.frame = bounds;
+										}
+										const std::scoped_lock lock(instance->mutex);
+										instance->editor = result;
+										instance->editorEpoch = epoch;
+										instance->guiOpen = true;
+									}
 								}
 							}
 						}
@@ -1523,6 +1590,7 @@ namespace gnubase::engine::plugins
 									result.height = instance->editor->height;
 									result.canResize = instance->editor->canResize;
 									result.shown = instance->editor->shown;
+									result.frame = instance->editor->frame;
 								}
 							}
 							else if (!(shown ? gui->guiShow() : gui->guiHide()))
@@ -1547,6 +1615,7 @@ namespace gnubase::engine::plugins
 									result.height = instance->editor->height;
 									result.canResize = instance->editor->canResize;
 									result.shown = shown;
+									result.frame = instance->editor->frame;
 								}
 							}
 						}
