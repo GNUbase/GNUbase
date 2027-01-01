@@ -27,11 +27,42 @@
 #include <string>
 #include <utility>
 
+#if __has_include(<sanitizer/lsan_interface.h>)
+#include <sanitizer/lsan_interface.h>
+// Null where the build has no LeakSanitizer.
+#pragma weak __lsan_disable
+#pragma weak __lsan_enable
+#define GNUBASE_LSAN_INTERFACE
+#endif
+
 using namespace gnubase;
 using std::chrono::milliseconds;
 
 namespace
 {
+	// LeakSanitizer doesn't report what this thread allocates as long as one of these lives.
+	struct LeaksAllowed
+	{
+		LeaksAllowed()
+		{
+#ifdef GNUBASE_LSAN_INTERFACE
+			if (__lsan_disable != nullptr)
+				__lsan_disable();
+#endif
+		}
+		~LeaksAllowed()
+		{
+#ifdef GNUBASE_LSAN_INTERFACE
+			if (__lsan_enable != nullptr)
+				__lsan_enable();
+#endif
+		}
+		LeaksAllowed(const LeaksAllowed&) = delete;
+		LeaksAllowed& operator=(const LeaksAllowed&) = delete;
+		LeaksAllowed(LeaksAllowed&&) = delete;
+		LeaksAllowed& operator=(LeaksAllowed&&) = delete;
+	};
+
 	// SDL's Wayland driver, whatever the machine has a display for.
 	struct Hints
 	{
@@ -271,30 +302,36 @@ TEST_CASE("a Wayland compositor that goes away makes the shell quit as on a sign
 	ui::SdlWindowSystem windows;
 	test::NullRenderer renderer{windows};
 	const ui::RmlUi rmlui{windows};
-	ui::Shell shell{windows, renderer};
+	std::optional<ui::Shell> shell(std::in_place, windows, renderer);
 	ui::WindowSpec spec;
 	spec.size = {400, 300};
-	const ui::WindowId main = shell.open(spec).id();
-	shell.open(spec);
+	const ui::WindowId main = shell->open(spec).id();
+	const ui::WindowId second = shell->open(spec).id();
 	bool asked = false; // about unsaved changes, for SDL's own quit request
 	bool saved = false;
-	shell.onQuitRequest([&asked](ui::Window&) { asked = true; });
-	shell.onSignalQuit([&saved](ui::Window&) { saved = true; });
-	shell.step(milliseconds(0));
+	shell->onQuitRequest([&asked](ui::Window&) { asked = true; });
+	shell->onSignalQuit([&saved](ui::Window&) { saved = true; });
+	shell->step(milliseconds(0));
+	// SDL frees what it asked the compositor only with the answer: the last window's has to be there before the end.
+	REQUIRE(SDL_SyncWindow(SDL_GetWindowFromID(second)));
 	compositor.reset();
 	const auto end = std::chrono::steady_clock::now() + test::g_waitTimeout;
 	while (!saved && std::chrono::steady_clock::now() < end)
-		shell.step(milliseconds(10));
+		shell->step(milliseconds(10));
 	CHECK(saved);
 	CHECK(!asked);
 	// The windows live on until the changes are saved, and what other threads post still runs.
 	const int drawn = renderer.presents(main);
 	bool posted = false;
-	shell.post([&posted] { posted = true; });
-	shell.step(std::nullopt);
+	shell->post([&posted] { posted = true; });
+	shell->step(std::nullopt);
 	CHECK(posted);
 	CHECK(renderer.presents(main) == drawn);
-	shell.quit();
+	shell->quit();
+	// SDL asks the compositor once more for each window it closes, and never frees that without an answer. Kuhbeat
+	// itself ends without closing them.
+	const LeaksAllowed allowed;
+	shell.reset();
 }
 
 TEST_CASE(
