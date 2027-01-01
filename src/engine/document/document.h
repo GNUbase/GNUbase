@@ -3080,6 +3080,10 @@ namespace gnubase::engine
 		SnapSettings snap;
 		// The nudge grid (#2206): the snap grid the nudge commands use, a setting of its own, not part of undo.
 		NudgeSettings nudge;
+		// Visible Tempo Lower and Upper Limit (reference manual pp. 162-163): the tempos in BPM that the tempo curve
+		// shows, each none for one that follows the tempo events. A display choice, not part of undo.
+		std::optional<double> tempoLowerLimit;
+		std::optional<double> tempoUpperLimit;
 		// The color last given to events or parts, for editing.autoTrackColor's lastApplied: not part of undo or the
 		// file, and kept when another project is opened or a new one made (reference manual p. 1621).
 		std::string lastAppliedColor;

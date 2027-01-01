@@ -284,6 +284,20 @@ namespace gnubase::ui
 			return rml;
 		}
 
+		// The visible tempo limit that a control of the tempo track sets (tempo.setLimits), or null.
+		const char* tempoLimit(const std::string& control)
+		{
+			if (control == "tempoLowerLimit")
+				return "lower";
+			return control == "tempoUpperLimit" ? "upper" : nullptr;
+		}
+
+		// The tempo track's fields, which TrackList::showTempo fills.
+		bool tempoField(const std::string& control)
+		{
+			return control == "currentTempo" || control == "tempoType" || tempoLimit(control) != nullptr;
+		}
+
 		// The controls a track type can have.
 		bool applies(const std::string& control, const std::string& type, bool hasChannel)
 		{
@@ -294,10 +308,9 @@ namespace gnubase::ui
 				return type == "ruler" && rulerControl(control);
 			if (type == "marker" || markerControl(control))
 				return type == "marker" && markerControl(control);
-			// The tempo track's controls are Activate Tempo Track, Lock, Current Tempo and Type of New Tempo Points
-			// (reference manual p. 162).
-			const bool tempoControl = control == "tempoTrack" || control == "tempoLock" || control == "currentTempo" ||
-				control == "tempoType";
+			// The tempo track's controls are Activate Tempo Track, Lock, Current Tempo, Type of New Tempo Points and
+			// Visible Tempo Lower and Upper Limit (reference manual pp. 162-163).
+			const bool tempoControl = control == "tempoTrack" || control == "tempoLock" || tempoField(control);
 			if (type == "tempo" || tempoControl)
 				return type == "tempo" && tempoControl;
 			if (type == "transpose" || transposeControl(control))
@@ -474,6 +487,12 @@ namespace gnubase::ui
 			if (control == "currentTempo")
 				return R"(<input type="text" class="current-tempo" control="currentTempo" data-i18n-help="help.trackControl.currentTempo" title=")" +
 					encode(strings.text("trackControls.control.currentTempo")) + R"("/>)";
+			if (control == "tempoLowerLimit")
+				return R"(<input type="text" class="current-tempo" control="tempoLowerLimit" data-i18n-help="help.trackControl.tempoLowerLimit" title=")" +
+					encode(strings.text("trackControls.control.tempoLowerLimit")) + R"("/>)";
+			if (control == "tempoUpperLimit")
+				return R"(<input type="text" class="current-tempo" control="tempoUpperLimit" data-i18n-help="help.trackControl.tempoUpperLimit" title=")" +
+					encode(strings.text("trackControls.control.tempoUpperLimit")) + R"("/>)";
 			if (control == "tempoType")
 				return R"(<select class="tempo-type" control="tempoType" data-i18n-help="help.trackControl.tempoType" title=")" +
 					encode(strings.text("trackControls.control.tempoType")) + R"("><option value="ramp">)" +
@@ -1115,6 +1134,9 @@ namespace gnubase::ui
 						colorSettings(Json{{result.value.at("key").get<std::string>(), result.value.at("value")}}))
 						showState();
 				});
+		// After the display, which keeps the project that showTempo reads.
+		m_subscriptions.push_back(
+			m_binding.on("tempo.limitsChanged", [this](const engine::Event& /*event*/) { showTempo(); }));
 		m_subscriptions.push_back(m_binding.on("settings.changed",
 			[this, colorSettings](const engine::Event& event)
 			{
@@ -2084,7 +2106,7 @@ namespace gnubase::ui
 					showLevel(*button, row, channel, project);
 					continue;
 				}
-				if (name == "currentTempo" || name == "tempoType")
+				if (tempoField(name))
 				{
 					m_tempoFields.emplace_back(button->GetObserverPtr()); // fields, which showTempo fills
 					continue;
@@ -2533,8 +2555,11 @@ namespace gnubase::ui
 			if (control == nullptr) // gone with its row
 				continue;
 			const bool typed = control->IsPseudoClassSet("focus"); // what is being typed stays
-			const std::string value =
-				control->GetAttribute<Rml::String>("control", "") == "tempoType" ? m_tempoType : tempo;
+			const auto name = control->GetAttribute<Rml::String>("control", "");
+			const char* limit = tempoLimit(name);
+			std::string value = name == "tempoType" ? m_tempoType : tempo;
+			if (limit != nullptr)
+				value = tempoLimitText(project, limit);
 			if (!typed && control->GetValue() != value)
 			{
 				m_showingTempo = true;
@@ -3282,6 +3307,15 @@ namespace gnubase::ui
 			m_binding.send("settings.set", {{"key", "editing.tempoType"}, {"value", value}});
 			return;
 		}
+		// A visible tempo limit typed, on Enter: the field shows the project's again, which the change updates.
+		if (const char* limit = tempoLimit(name); limit != nullptr && event.GetParameter<bool>("linebreak", false))
+		{
+			if (const auto limits = tempoLimitParameters(limit, value))
+				m_binding.send("tempo.setLimits", *limits);
+			field.Blur();
+			showTempo();
+			return;
+		}
 		// Current Tempo: a tempo typed, on Enter.
 		const Json& project = m_display.project();
 		if (name != "currentTempo" || !event.GetParameter<bool>("linebreak", false) || !project.is_object())
@@ -3305,8 +3339,8 @@ namespace gnubase::ui
 	void TrackList::control(
 		Rml::Element& button, const Row& row, const std::string& name, bool exclusive, bool defeat, bool shift)
 	{
-		if (name == "currentTempo" || name == "tempoType" || name == "midiChannel" || name == "program" ||
-			name == "instrument" || name == "output" || name == "signatureOptions" || markerMenu(name))
+		if (tempoField(name) || name == "midiChannel" || name == "program" || name == "instrument" ||
+			name == "output" || name == "signatureOptions" || markerMenu(name))
 		{
 			// Signature Track Options chooses the option it closes on, with this click or Enter, which clicks it.
 			if (auto* list = dynamic_cast<Rml::ElementFormControlSelect*>(&button);

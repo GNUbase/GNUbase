@@ -19,7 +19,7 @@ namespace gnubase::ui
 		Stationary, // the cursor stays in the middle and the timeline moves
 	};
 
-	// The user settings of auto-scroll (#2880): the project window's and the key and drum editors'.
+	// The user settings of auto-scroll (#2880): the project window's and the editors'.
 	inline constexpr const char* g_autoScrollKey = "ui.autoScroll";
 	inline constexpr const char* g_editorAutoScrollKey = "ui.editorAutoScroll";
 

@@ -961,6 +961,20 @@ TEST_CASE("a canvas with an end fits the stretch from its start to its end into 
 	CHECK(built == std::pair<double, double>(-3000.0, 9000.0));
 }
 
+TEST_CASE("a canvas that starts before 0 keeps its scale", "[unit]")
+{
+	OneWindow fixture;
+	fixture.show("ruler { width: 400dp; height: 20dp; }", R"(<ruler id="ruler" start="-80" scale="10"/>)");
+	std::pair<double, double> built;
+	ui::RulerScale scale;
+	scale.marks = [&built](double from, double to, double /*minimum*/, std::vector<ui::RulerMark>& /*marks*/)
+	{ built = {from, to}; };
+	fixture.element<ui::Ruler>("ruler").setScale(scale);
+	fixture.draw();
+	// 4000 units show, from -80 on, with one view either side.
+	CHECK(built == std::pair<double, double>(-4080.0, 7920.0));
+}
+
 TEST_CASE("event lanes draw their bodies at body-opacity, their outlines as they are", "[unit]")
 {
 	// The event display's Event Opacity (reference manual p. 1604, #1313).

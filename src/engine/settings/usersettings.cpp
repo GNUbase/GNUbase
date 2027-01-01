@@ -2129,7 +2129,7 @@ namespace gnubase::engine::settings
 					"suspendWhenEditing, Suspend Auto-Scroll when Editing. What it leaves out is off.",
 					autoScrollSchema(), Json::object()},
 				{"ui.editorAutoScroll",
-					"The key, drum and audio part editors' auto-scroll (pp. 316, 1192, 1224), as "
+					"The key, drum, audio part and tempo track editors' auto-scroll (pp. 316, 1192, 1224, 1448), as "
 					"ui.autoScroll.",
 					autoScrollSchema(), Json::object()},
 				{"ui.automationPanel",
@@ -2231,7 +2231,8 @@ namespace gnubase::engine::settings
 					"channelConfiguration (audio, group and effect tracks: Channel "
 					"Configuration, which switches the channel between mono and stereo, "
 					"channel.switchMonoStereo), on the tempo track tempoTrack (Activate Tempo "
-					"Track), tempoLock (Lock), currentTempo (Current Tempo) and tempoType (Type of New Tempo Points), "
+					"Track), tempoLock (Lock), currentTempo (Current Tempo), tempoType (Type of New Tempo Points), "
+					"tempoLowerLimit and tempoUpperLimit (Visible Tempo Lower and Upper Limit, p. 162), "
 					"for marker tracks "
 					"addPositionMarker (Add Position Marker), addCycleMarker (Add Cycle Marker), activateMarkerTrack "
 					"(Activate Track) and the menus markerLocate (Locate), markerCycle (Cycle) and markerZoom (Zoom), "
@@ -2259,16 +2260,17 @@ namespace gnubase::engine::settings
 										{"enum",
 											{"mute", "solo", "record", "monitor", "read", "write", "trim", "volume",
 												"pan", "timeBase", "lock", "midiChannel", "output", "tempoTrack",
-												"tempoLock", "currentTempo", "tempoType", "timeFormat", "timeOffsetOn",
-												"timeOffset", "setTimeOffset", "transposeMute", "keepInOctave",
-												"transposeLock", "chordRecord", "chordMute", "chordAudition",
-												"resolveDisplayConflicts", "showScales", "addPositionMarker",
-												"addCycleMarker", "activateMarkerTrack", "markerLocate", "markerCycle",
-												"markerZoom", "groupEditing", "signatureLock", "signatureOptions",
-												"arrangerChain", "arrangerItem", "arrangerRepeat", "arrangerMode",
-												"arrangerEditor", "editInPlace", "latencyCompensation", "program",
-												"channelConfiguration", "editInstrument", "instrument",
-												"showThumbnails", "showFrameNumbers"}}}}}}},
+												"tempoLock", "currentTempo", "tempoType", "tempoLowerLimit",
+												"tempoUpperLimit", "timeFormat", "timeOffsetOn", "timeOffset",
+												"setTimeOffset", "transposeMute", "keepInOctave", "transposeLock",
+												"chordRecord", "chordMute", "chordAudition", "resolveDisplayConflicts",
+												"showScales", "addPositionMarker", "addCycleMarker",
+												"activateMarkerTrack", "markerLocate", "markerCycle", "markerZoom",
+												"groupEditing", "signatureLock", "signatureOptions", "arrangerChain",
+												"arrangerItem", "arrangerRepeat", "arrangerMode", "arrangerEditor",
+												"editInPlace", "latencyCompensation", "program", "channelConfiguration",
+												"editInstrument", "instrument", "showThumbnails",
+												"showFrameNumbers"}}}}}}},
 					Json{{"audio", {"mute", "solo", "record", "monitor", "read", "write", "channelConfiguration"}},
 						{"instrument",
 							{"mute", "solo", "record", "monitor", "read", "write", "editInstrument",

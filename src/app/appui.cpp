@@ -1817,6 +1817,15 @@ namespace gnubase::app
 							m_videoPlayerSettings.at(item.key()) == item.value();
 					});
 			});
+		// Tap Tempo's key (pp. 1455-1458): a tap on the transport bar's button.
+		m_keys.add({"transport.tapTempo",
+			"A tap of Tap Tempo: taps in time set the tempo as the Tap Tempo Mode says once they stop.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{
+				if (m_transportBar)
+					m_transportBar->tap();
+			}});
+		m_keys.bind({"Shift+Space", "transport.tapTempo"});
 		m_keys.add({"tempo.toggleTrack", "Switches between fixed tempo and tempo track mode (Activate Tempo Track).",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
 			{
@@ -3005,7 +3014,7 @@ namespace gnubase::app
 							{command.keys, command.id, engine::Json::object(), list ? "listEditor" : "keyEditor"});
 				// F switches the focused key, drum or audio part editor's own auto-scroll (pp. 316, 1192, 693-694).
 				if (std::string(command.id) == "view.autoScroll")
-					for (const char* zone : {"keyEditor", "controllerLanes", "audioPartEditor"})
+					for (const char* zone : {"keyEditor", "controllerLanes", "audioPartEditor", "tempoEditor"})
 						m_keys.bind({command.keys, command.id, engine::Json::object(), zone});
 				// The nudge keys and Snap On/Off work in the audio part editor too (pp. 62, 105, 1567): the nudge
 				// commands act on its selected events (runProjectCommand), Snap On/Off on the project.
@@ -3015,9 +3024,10 @@ namespace gnubase::app
 				// The tools' keys choose them in the audio part editor too (pp. 65, 694-695).
 				if (std::string_view(command.id).rfind("tool.", 0) == 0)
 					m_keys.bind({command.keys, command.id, engine::Json::object(), "audioPartEditor"});
-				// The zoom keys work in the sample editor too (pp. 101, 623).
+				// The zoom keys work in the sample editor (pp. 101, 623) and the tempo track editor too.
 				if (ui::AudioPartEditor::zoomAction(command.id))
-					m_keys.bind({command.keys, command.id, engine::Json::object(), "sampleEditor"});
+					for (const char* zone : {"sampleEditor", "tempoEditor"})
+						m_keys.bind({command.keys, command.id, engine::Json::object(), zone});
 				if (ui::SampleEditor::isProcessCommand(command.id))
 				{
 					const std::string sampleCommand = "sampleEditor." + std::string(command.id).substr(5);
@@ -4866,6 +4876,12 @@ namespace gnubase::app
 		}
 		document->Show();
 		m_tempoEditor = std::make_unique<ui::TempoEditor>(m_engine, m_binding, m_strings, *document);
+		m_tempoEditor->onDialog(
+			[this](const std::string& file)
+			{
+				if (ui::Window* found = m_shell.find(m_tempoWindow))
+					openDialog(*found, file.c_str());
+			});
 		m_docking.saveWindows();
 		return m_tempoEditor.get();
 	}
@@ -7063,6 +7079,11 @@ namespace gnubase::app
 			}
 		if (id == "view.autoScroll")
 		{
+			if (ui::TempoEditor* tempo = tempoEditorIn(window))
+			{
+				tempo->toggleAutoScroll();
+				return;
+			}
 			if (ui::KeyEditor* keys = keyEditorOf(zone); keys != nullptr && keys->hasRuler())
 			{
 				keys->toggleAutoScroll();
@@ -7096,6 +7117,11 @@ namespace gnubase::app
 				m_sampleEditor.editor->zoomAction(*action);
 				return;
 			}
+			if (ui::TempoEditor* tempo = tempoEditorIn(window))
+			{
+				tempo->zoom(*action);
+				return;
+			}
 			if (ui::AudioPartEditor* audio = audioPartEditorOf(zone))
 			{
 				audio->zoom(*action);
@@ -7104,6 +7130,11 @@ namespace gnubase::app
 		}
 		if (m_eventDisplay)
 			m_eventDisplay->actions().at(id)();
+	}
+
+	ui::TempoEditor* AppUi::tempoEditorIn(const ui::Window& window)
+	{
+		return window.id() == m_tempoWindow ? tempoEditor() : nullptr;
 	}
 
 	bool AppUi::projectCommandEnabled(const std::string& id, ui::Window& window, Rml::Element* zone)
@@ -7159,6 +7190,8 @@ namespace gnubase::app
 		{
 			if (window.id() == m_sampleEditor.window && m_sampleEditor.editor)
 				return m_sampleEditor.editor->canZoom(*action);
+			if (tempoEditorIn(window) != nullptr)
+				return ui::TempoEditor::canZoom(*action);
 			if (const ui::AudioPartEditor* audio = audioPartEditorOf(zone))
 				return audio->canZoom(*action);
 		}
