@@ -1662,7 +1662,7 @@ namespace gnubase::ui
 		m_renaming = pitch;
 		m_lane = pitch;
 		Rml::Element* element = root->QuerySelector(".pattern-lane[pitch=\"" + std::to_string(pitch) + "\"]");
-		const Rml::Element* field = element != nullptr ? element->QuerySelector(".pattern-lane-name-field") : nullptr;
+		Rml::Element* field = element != nullptr ? element->QuerySelector(".pattern-lane-name-field") : nullptr;
 		if (element == nullptr || field == nullptr)
 		{
 			m_renaming = -1;
