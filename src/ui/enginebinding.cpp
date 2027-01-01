@@ -257,7 +257,8 @@ namespace gnubase::ui
 			const bool written = command == "parameter.set" ||
 				(command == "bus.set" && names({"pre", "eq", "strip"})) ||
 				(command == "channel.set" &&
-					names({"volume", "pan", "panLeft", "panRight", "mute", "sends", "pre", "eq", "strip", "surround"}));
+					names({"volume", "pan", "panLeft", "panRight", "mute", "sends", "cueSends", "pre", "eq", "strip",
+						"surround"}));
 			return written ? &parameters : nullptr;
 		}
 
@@ -271,8 +272,8 @@ namespace gnubase::ui
 				(*written)["released"] = true;
 		}
 
-		// The values of a channel's key that a change of it names, as the change has them: bands and sends go by
-		// their numbers.
+		// The values of a channel's key that a change of it names, as the change has them: bands, sends and cue sends
+		// go by their numbers.
 		Json named(const Json& values, const Json& change)
 		{
 			if (change.is_object())
@@ -288,7 +289,11 @@ namespace gnubase::ui
 			Json picked = Json::array();
 			for (const Json& item : change)
 			{
-				const char* const number = item.contains("band") ? "band" : "send";
+				const char* number = "send";
+				if (item.contains("band"))
+					number = "band";
+				else if (item.contains("cue"))
+					number = "cue";
 				picked.push_back(named(values.at(item.at(number).get<size_t>() - 1), item));
 				picked.back()[number] = item.at(number);
 			}
@@ -508,7 +513,7 @@ namespace gnubase::ui
 		const Json& shown = found->second.at("shown");
 		Json from = Json::object();
 		for (const char* key :
-			{"volume", "pan", "panLeft", "panRight", "midiPan", "sends", "pre", "eq", "strip", "surround"})
+			{"volume", "pan", "panLeft", "panRight", "midiPan", "sends", "cueSends", "pre", "eq", "strip", "surround"})
 			if (parameters.contains(key) && shown.contains(key))
 				from[key] = named(shown.at(key), parameters.at(key));
 		if (from.empty())

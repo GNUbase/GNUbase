@@ -159,7 +159,9 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   level, so a curve glides without a new graph. `channel.set`'s `cueSends` `level` and `parameter.set` touch the lane
   and write a point while a pass runs, as the fader does (p. 871), and Trim works on the lane as on a volume lane
   (p. 888): a pass in trim mode changes its trim curve, not its points. `automation.values` reports the played level,
-  in the channel's `shown` as the `cueSends` entry, which the mixer's Cue Sends level knob follows.
+  in the channel's `shown` as the `cueSends` entry, which the mixer's and the channel settings window's Cue Sends level
+  knob follows; a drag of that knob writes the pass and lets go of it when the mouse is released, as a fader's does, and
+  Q-Link moves another channel's cue send by as much as the played level moved, not the static one.
 - **Persistence.** Cue mixes and channel cue sends are saved in GNUbase's extra entry in the project file (not in
   `project.xml`). Projects saved before this feature have none and load unchanged.
 
@@ -354,6 +356,10 @@ window.
   across undo and the project round-trip and refused out of range.
 - `tests/linkgroups_tests.cpp`: `quickLink` passes cue sends on relatively, or as given with `absolute`, their surround
   settings and speaker states as given, skips MIDI channels, and a link group with `sends` doesn't.
+- `tests/automationvalues_tests.cpp`: a cue send's level is in the channel's `shown` as the `cueSends` entry while its
+  lane reads, in the channel's own shape beside the static level, and gone again once the lane doesn't read; a change
+  of the level moves Q-Link's followers by as much as the played level moved, like a send's; and the channel settings
+  window's cue send knob shows the played level, writes its lane on a drag and punches out when it is let go.
 - `tests/audioconnections_ui_tests.cpp`: the device port menu names cue mixes and follows their changes; the Control
   Room page adds, renames, formats, connects, collapses and removes cue mixes, up to eight, and leaves a new one without
   ports, and stores the channels as presets, applies one so that the page shows the ports it brings back, and removes

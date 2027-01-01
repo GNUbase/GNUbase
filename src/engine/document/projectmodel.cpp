@@ -3784,6 +3784,13 @@ namespace gnubase::engine
 				double& level = before.sends[static_cast<size_t>(number - 1)].level;
 				level = send.value("level", level);
 			}
+			for (const Json& send : from.value("cueSends", Json::array()))
+			{
+				const auto slot = send.at("cue").get<int64_t>();
+				requireRange(slot, 1, static_cast<int64_t>(g_maxCueMixes), "cue");
+				double& level = before.cueSends[static_cast<size_t>(slot - 1)].level;
+				level = send.value("level", level);
+			}
 			try
 			{
 				before.sections = sectionsFromJson(from, before.sections);
@@ -9301,6 +9308,10 @@ namespace gnubase::engine
 							 {"linkPan", booleanSchema}, {"panner", enumSchema({"balance", "combined"})},
 							 {"surround", pannerSurroundSchema}, {"speakerStates", speakersSchema}},
 				{"send"}));
+		const Json cueSendsSchema = arraySchema(objectSchema(
+			{{"cue", integerSchema}, {"on", booleanSchema}, {"level", numberSchema}, {"pan", numberSchema},
+				{"preFader", booleanSchema}, {"surround", pannerSurroundSchema}, {"speakerStates", speakersSchema}},
+			{"cue"}));
 		const Json hardwareRouting = objectSchema({{"summing", booleanSchema},
 			{"routes",
 				arraySchema(objectSchema({{"slot", {{"type", "integer"}, {"minimum", 1}, {"maximum", 8}}},
@@ -10008,8 +10019,9 @@ namespace gnubase::engine
 				"links go on to its other channels, the fader and the pan by as much as they moved (a volume or a send "
 				"level below -60 dB counts as -60 dB, so that offsets last through silence), unless linked is "
 				"false; a VCA fader's buttons go on to the channels of the group it controls, all in the same undo "
-				"step. from, an object with volume, pan, panLeft, panRight, midiPan, sends (send and level), pre, eq "
-				"and strip as in the command, gives the values that they move from there in place of the static ones: "
+				"step. from, an object with volume, pan, panLeft, panRight, midiPan, sends (send and level), "
+				"cueSends (cue and level), pre, eq and strip as in the command, gives the values that they move from "
+				"there in place of the static ones: "
 				"what the control showed when the user took it, such as what its automation played "
 				"(automation.values). Give only what the command changes. "
 				"With absolute (default false; the mixer's Abs, reference manual p. 460) the linked channels' "
@@ -10062,15 +10074,9 @@ namespace gnubase::engine
 						{"from",
 							objectSchema({{"volume", numberSchema}, {"pan", numberSchema}, {"panLeft", numberSchema},
 								{"panRight", numberSchema}, {"midiPan", integerSchema}, {"sends", sendsSchema},
-								{"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]},
-								{"surround", sections[3]}, {"speakerStates", speakersSchema}})},
-						{"cueSends",
-							arraySchema(
-								objectSchema({{"cue", integerSchema}, {"on", booleanSchema}, {"level", numberSchema},
-												 {"pan", numberSchema}, {"preFader", booleanSchema},
-												 {"surround", pannerSurroundSchema}, {"speakerStates", speakersSchema}},
-									{"cue"}))},
-						{"cueSendsBypass", booleanSchema},
+								{"cueSends", cueSendsSchema}, {"pre", sections[0]}, {"eq", sections[1]},
+								{"strip", sections[2]}, {"surround", sections[3]}, {"speakerStates", speakersSchema}})},
+						{"cueSends", cueSendsSchema}, {"cueSendsBypass", booleanSchema},
 						{"directRouting",
 							{{"type", "object"},
 								{"properties",

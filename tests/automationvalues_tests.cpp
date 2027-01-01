@@ -295,6 +295,49 @@ TEST_CASE("automation.values shows the direct routing switches as their lanes pl
 	CHECK(!shown().contains("directRouting"));
 }
 
+TEST_CASE("automation.values shows a cue send's level as its lane plays it", "[unit]")
+{
+	engine::Engine engine;
+	engine::Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const Json track = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track");
+	const Json& channel = track.at("channel");
+	const Json cue = run(client, "cue.add", {{"format", "stereo"}, {"ports", {"Cue L", "Cue R"}}}).at("cue");
+	run(client, "channel.set", {{"channel", channel}, {"cueSends", {{{"cue", 1}, {"on", true}, {"level", -3.0}}}}});
+	const auto shown = [&]
+	{
+		const Json channels = run(client, "automation.values").at("channels");
+		return channels.empty() ? Json::object() : channels.at(0).at("shown");
+	};
+	const auto level = [&]
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& each : project.at("channels"))
+			if (each.at("id") == channel)
+				return each.at("cueSends").at(0).at("level").get<double>();
+		return 0.0;
+	};
+	// Nothing plays before a lane of a cue send's level reads: the channel's own is what the controls show.
+	CHECK(!shown().contains("cueSends"));
+	REQUIRE(cue.at("slot") == 1);
+	const auto call = [&](const std::string& command, const Json& parameters)
+	{ return run(client, command, parameters); };
+	const Json lane = addLane(call, "track", track.at("id"), {{"type", "cueSendLevel"}, {"number", 1}},
+		{point(0, -6.0, "step"), point(9600, -20.0, "step")});
+
+	// The cue sends as channel.set's cueSends has them, with the level that the lane plays.
+	CHECK(shown().at("cueSends").at(0).at("cue").get<int>() == 1);
+	CHECK(shown().at("cueSends").at(0).at("level").get<double>() == Approx(-6.0));
+	CHECK(shown().at("cueSends").at(0).at("on") == true);
+	run(client, "transport.locate", {{"position", 9600}});
+	CHECK(shown().at("cueSends").at(0).at("level").get<double>() == Approx(-20.0));
+	CHECK(level() == Approx(-3.0)); // the static level stays
+
+	// It goes away with the lane's read switch, and the controls show the static level again.
+	run(client, "automationLane.set", {{"lane", lane}, {"read", false}});
+	CHECK(!shown().contains("cueSends"));
+}
+
 TEST_CASE("automation.release lets go of controls without a value", "[unit]")
 {
 	engine::Engine engine;
@@ -444,6 +487,13 @@ TEST_CASE("linked channels move from the value that from gives, as the control t
 
 	set({{"sends", {{{"send", 3}, {"level", -9.0}}}}}, {{"sends", {{{"send", 3}, {"level", -6.0}}}}});
 	CHECK(of(b).at("sends").at(2).at("level").get<double>() == Approx(-3.0));
+
+	// A cue send's level by as much as it moved, from the level that its lane plays rather than the static one.
+	run(client, "cue.add", {{"format", "stereo"}, {"ports", {"Cue L", "Cue R"}}});
+	set({{"cueSends", {{{"cue", 1}, {"level", -9.0}}}}}, {{"cueSends", {{{"cue", 1}, {"level", -12.0}}}}});
+	CHECK(of(quick).at("cueSends").at(0).at("level").get<double>() == Approx(3.0));
+	CHECK(of(a).at("cueSends").at(0).at("level").get<double>() == Approx(-9.0));
+	CHECK(of(b).at("cueSends").at(0).at("level").get<double>() == Approx(0.0)); // no group links cue sends
 
 	run(client, "parameter.set",
 		{{"channel", a}, {"target", volumeTarget()}, {"value", -30.0}, {"from", -29.0},
@@ -732,6 +782,39 @@ TEST_CASE("a send's level and a bus's strip follow their lanes", "[ui]")
 	CHECK(shows(-6.0, 3.0));
 	f.app.call("transport.locate", {{"position", 9600}});
 	CHECK(shows(-20.0, 9.0));
+}
+
+TEST_CASE("a cue send's level knob shows what its lane plays, and a drag of it writes the lane", "[ui]")
+{
+	App f;
+	const Json cue = f.app.call("cue.add", {{"format", "stereo"}, {"ports", {"Cue L", "Cue R"}}}).at("cue");
+	REQUIRE(cue.at("slot") == 1);
+	f.app.call("channel.set", {{"channel", f.channel}, {"cueSends", {{{"cue", 1}, {"on", true}, {"level", 0.0}}}}});
+	// The channel settings window has the Cue Sends section, which the mixer in the project window hasn't.
+	REQUIRE(f.app.appUi().openChannelSettings(f.track.get<uint64_t>()) != nullptr);
+	const auto window = f.app.appUi().channelSettingsWindow();
+	const std::string strip = ".mixer-channel[channel=" + f.channel.dump() + "]";
+	REQUIRE(f.app.waitUntil([&] { return !f.app.ui().dom(window, strip, 0).at("elements").empty(); }));
+	f.app.appUi().docking().setSectionHidden("channelSettings", "channel", "cueSends", false);
+	const std::string knob = strip + " [param=\"cueSends.1.level\"]";
+	REQUIRE(f.app.waitUntil([&] { return !f.app.ui().dom(window, knob, 0).at("elements").empty(); }));
+	f.lane({{"type", "cueSendLevel"}, {"number", 1}}, {point(0, -6.0, "step"), point(9600, -20.0, "step")}, true);
+	const auto shows = [&](double level)
+	{ return f.app.waitUntil([&] { return test::controlValue(f.app, window, knob) == Approx(level).margin(1e-3); }); };
+	CHECK(shows(-6.0));
+	f.app.call("transport.locate", {{"position", 9600}});
+	CHECK(shows(-20.0));
+
+	// A drag of it writes the lane, and the pass punches out when it is let go in Touch mode.
+	f.app.call("automation.set", {{"writeMode", "touch"}});
+	f.app.call("transport.play");
+	f.render(4800);
+	test::LateDrag drag(f.app, window, knob);
+	drag.move(5, -1);
+	REQUIRE(f.app.waitUntil([&] { return f.writing(); }));
+	drag.release(false);
+	REQUIRE(f.app.waitUntil([&] { return !f.writing(); }));
+	f.app.call("transport.stop");
 }
 
 TEST_CASE("direct routing switches follow their lanes in the mixer and the channel settings", "[ui]")
