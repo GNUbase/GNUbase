@@ -398,6 +398,11 @@ namespace gnubase::engine
 		{
 			m_changeFollower = std::move(follower);
 		}
+		// Where each modulator stands in its type's presets, by modulator: the name of the preset that its last
+		// modulator.loadPreset or modulator.stepPreset loaded (reference manual p. 1069). Not part of the project or
+		// its history; a project made or loaded starts over, since its modulators have the same ids. Only on the
+		// command thread.
+		std::map<ObjectId, std::string>& modulatorPresetSteps() { return m_modulatorPresetSteps; }
 		// Whether the transport records: recording.followSelection waits for the recording's end.
 		void setRecords(std::function<bool()> records) { m_records = std::move(records); }
 		// Sets Project::soloNotes, Project::soloParts and Project::trackLoops from their sources, for the editor views
@@ -1273,6 +1278,8 @@ namespace gnubase::engine
 		std::optional<AutomationClipboard> m_automationClipboard;
 		// What automationPoint.copy or cut copied, for automationPoint.paste. Shared like m_clipboard.
 		std::shared_ptr<const AutomationPointClipboard> m_pointClipboard;
+		// modulatorPresetSteps: cleared when a project is made or loaded.
+		std::map<ObjectId, std::string> m_modulatorPresetSteps;
 		std::function<std::vector<std::pair<ObjectId, ObjectId>>()> m_soloNotesSource;
 		std::function<std::optional<std::vector<ObjectId>>()> m_soloPartsSource;
 		std::function<std::vector<TrackLoop>()> m_trackLoopsSource;

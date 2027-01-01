@@ -770,6 +770,17 @@ TEST_CASE("an instrument's MIDI activity lights for 100 ms after a note-on or co
 	// ...nor an audio track.
 	const auto audio = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
 	CHECK(run(client, "meter.get", {{"channels", {audio}}}).at("channels").at(0).at("midiActivity") == false);
+	// A MIDI track has no instrument to ask, so its own activity lights for the notes it plays (pp. 468, 1069): the
+	// control panel of a modulator that it triggers follows them.
+	const auto track = run(client, "track.add", {{"type", "midi"}}).at("channel").at("id").get<ObjectId>();
+	const auto trackLit = [&client, track]
+	{ return run(client, "meter.get", {{"channels", {track}}}).at("channels").at(0).at("midiActivity"); };
+	CHECK(trackLit() == false);
+	run(client, "midi.inject", {{"channel", track}, {"messages", {{{"position", 0}, {"bytes", {0x90, 60, 100}}}}}});
+	run(client, "audio.render", {{"frames", 64}});
+	CHECK(trackLit() == true);
+	run(client, "audio.render", {{"frames", 4800}});
+	CHECK(trackLit() == false);
 }
 
 TEST_CASE("a level meter channel that comes back starts without what it measured before", "[unit]")

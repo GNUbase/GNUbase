@@ -1605,6 +1605,16 @@ TEST_CASE("Load next and Load previous Program step through a modulator's type's
 	CHECK(run(client, "history.get").at("position") == position + 1);
 	CHECK_THAT(reject(client, "modulator.stepPreset", {{"modulator", modulator}, {"direction", 2}}),
 		ContainsSubstring("direction"));
+
+	// A project that is made or loaded starts at the first preset again: another project's modulator has the same id,
+	// and the place this one stood in is no longer its own.
+	step(1);
+	step(1); // the first preset again, whose next is the second one
+	run(client, "project.new");
+	const Json again = run(client, "track.add", {{"type", "audio"}}).at("track");
+	const Json same = run(client, "modulator.add", {{"track", again.at("id")}, {"type", "lfo"}}).at("modulator");
+	CHECK(same.at("id") == modulator);
+	CHECK(run(client, "modulator.stepPreset", {{"modulator", same.at("id")}, {"direction", 1}}).at("name") == "Fast");
 }
 
 TEST_CASE("modulator commands refuse what doesn't fit", "[unit]")

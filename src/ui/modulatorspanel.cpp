@@ -128,16 +128,6 @@ namespace gnubase::ui
 			return json.contains(key) && json.at(key).is_number() ? json.at(key).get<double>() : fallback;
 		}
 
-		// How long the event received indicator of a control panel stays lit after the last note-on or controller
-		// (p. 1069).
-		constexpr double g_receivedSeconds = 0.25;
-
-		double now()
-		{
-			Rml::SystemInterface* system = Rml::GetSystemInterface();
-			return system != nullptr ? system->GetElapsedTime() : 0.0;
-		}
-
 		// What the panel listens for: the clicks and changes of its toolbar and slots, and the drags that move a
 		// modulator to another slot or out of the panel (pp. 1072, 1077).
 		constexpr Rml::EventId g_events[] = {Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Dragstart,
@@ -153,6 +143,8 @@ namespace gnubase::ui
 			  [this](const engine::Event&)
 			  {
 				  m_presets.clear(); // a save, load, remove or default change: read the types' lists again
+				  if (m_presetBrowser && m_presetBrowser->IsClassSet("open"))
+					  fillPresetBrowser(); // with none, until the type's list comes back
 				  requestPresets();
 			  })),
 		  m_projectChanged(binding.on("history.changed", [this](const engine::Event&) { requestValues(); })),
@@ -167,19 +159,18 @@ namespace gnubase::ui
 				  m_destinationsKey.clear(); // its plugin has other parameters now
 				  if (m_project != nullptr)
 					  fillDestinations(*m_project);
-			  })),
-		  m_midiActivity(binding.on("midi.activity", [this](const engine::Event& event) { received(event.data); })),
-		  m_midiChanged(binding.on("midi.changed", [this](const engine::Event& event) { readPorts(event.data); }))
+			  }))
 	{
 		// A control panel, which shows one modulator, has only the tools for a track that it needs, and its own A/B
 		// settings buttons (p. 1069).
 		// A control panel also has the event received indicator, Load previous Program and Load next Program and the
-		// preset browser (p. 1069).
+		// preset browser (p. 1069). Its window is 440 dp wide, so the two arrows are icon-only buttons as in the
+		// effects' panels, and the A/B buttons carry the settings' short names, their long texts in their tooltips.
 		const std::string programs = only != 0 ? R"(<span id="modulator-received" class="event-indicator" title=")" +
 				encode(strings.text("modulators.receivedTip")) +
-				R"("/><button id="modulator-previous-program" action="previousProgram" title=")" +
+				R"("/><button id="modulator-previous-program" class="icon-only" action="previousProgram" title=")" +
 				encode(strings.text("modulators.previousProgramTip")) +
-				R"(">&lt;</button><button id="modulator-next-program" action="nextProgram" title=")" +
+				R"(">&lt;</button><button id="modulator-next-program" class="icon-only" action="nextProgram" title=")" +
 				encode(strings.text("modulators.nextProgramTip")) +
 				R"(">&gt;</button><button id="modulator-preset-browser-button" action="presetBrowser" title=")" +
 				encode(strings.text("modulators.presetBrowserTip")) + R"(">)" +
@@ -188,10 +179,10 @@ namespace gnubase::ui
 		const std::string ab = only != 0
 			? std::string(R"(<button id="modulator-switch-setting" class="modulator-ab" action="compare" title=")") +
 				encode(strings.text("modulators.switchSettingTip")) + R"(">)" +
-				encode(strings.text("modulators.switchToB")) + R"(</button>)" +
+				encode(strings.text("modulators.settingsA")) + R"(</button>)" +
 				R"(<button id="modulator-apply-compare" class="modulator-ab" action="applyCompare" title=")" +
 				encode(strings.text("modulators.applyCompareTip")) + R"(">)" +
-				encode(strings.text("modulators.applyCompare")) + R"(</button>)"
+				encode(strings.text("modulators.applyToB")) + R"(</button>)"
 			: std::string();
 		element.SetInnerRML(std::string(R"(<div class="modulators)") + (only != 0 ? " single" : "") +
 			R"("><div class="toolbar modulators-toolbar">)"
@@ -237,21 +228,22 @@ namespace gnubase::ui
 		m_steps = m_binding.stepOwner("modulators");
 		for (const Rml::EventId id : g_events)
 			element.AddEventListener(id, this);
+		// A control panel's event received indicator lights at the MIDI activity of its channel (MidiActivityLights,
+		// meter.get's midiActivity), as the instruments' rack slots' do (p. 1069).
+		if (only != 0)
+			m_lights.emplace(m_meters, binding,
+				[this]
+				{
+					Rml::ElementList lights;
+					if (m_root)
+						m_root->QuerySelectorAll(lights, ".event-indicator");
+					return lights;
+				});
 		requestTypes();
 	}
 
 	ModulatorsPanel::~ModulatorsPanel()
 	{
-		if (m_listening)
-			try
-			{
-				m_binding.send("midi.activityListen", {{"on", false}, {"listener", m_steps}});
-			}
-			catch (const std::exception& error)
-			{
-				// The engine is going: the listener goes with it.
-				logging::warning("a control panel stops listening: {}", error.what());
-			}
 		if (!m_root)
 			return;
 		for (const Rml::EventId id : g_events)
@@ -323,8 +315,13 @@ namespace gnubase::ui
 			m_binding.send("modulator.presets", {{"type", type}},
 				[this, type, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 				{
-					if (!alive.expired() && result.ok())
-						m_presets[type] = result.value.at("presets");
+					if (alive.expired() || !result.ok())
+						return;
+					m_presets[type] = result.value.at("presets");
+					// The browser that is open lists them: a preset that a program loaded empties the lists until
+					// this answer comes, and it stays open meanwhile.
+					if (m_presetBrowser && m_presetBrowser->IsClassSet("open"))
+						fillPresetBrowser();
 				});
 		}
 	}
@@ -364,14 +361,6 @@ namespace gnubase::ui
 
 	void ModulatorsPanel::update(uint64_t track, const engine::Json& project, uint64_t loads, uint64_t /*read*/)
 	{
-		// The event received indicator goes out on its own, and only a control panel has one (p. 1069).
-		if (m_received && now() - m_receivedAt >= g_receivedSeconds)
-		{
-			m_received = false;
-			setClass(m_root ? m_root->QuerySelector("#modulator-received") : nullptr, "lit", false);
-		}
-		if (m_only != 0)
-			listen(m_track != 0);
 		// As the sampler panel does: while the track and the project read are the same, nothing changed, also while
 		// the panel is hidden.
 		if (track == m_followed && loads == m_loads)
@@ -397,6 +386,7 @@ namespace gnubase::ui
 		// of slots and plugins: parameter.list asks a plugin for the text of every parameter.
 		fillDestinations(project);
 		showAutomation();
+		showReceived(); // the indicator's channel, from the track that triggers the modulator
 	}
 
 	void ModulatorsPanel::showAutomation()
@@ -843,13 +833,17 @@ namespace gnubase::ui
 		{
 			const std::string type = modulator.at("type").get<std::string>();
 			const Json* info = typeOf(type);
+			// The modulator's type, which drags it to another slot or out of the panel. A control panel has one slot
+			// and a small window, where a drag out of it would remove the modulator at a slip, so its label doesn't
+			// drag and doesn't carry the tooltip that says it does (pp. 1072, 1077).
+			const std::string name = encode(info != nullptr ? info->at("name").get<std::string>() : type);
+			const std::string grip = m_only != 0
+				? R"(<span>)" + name + R"(</span>)"
+				: R"(<span class="modulator-grip" title=")" + encode(m_strings.text("modulators.dragTip")) + R"(">)" +
+						name + R"(</span>)";
 			rml += R"(<div class="modulator" data-id=")" + std::to_string(modulator.at("id").get<uint64_t>()) +
 				R"(" data-slot=")" + std::to_string(slot) +
-				R"("><div class="modulator-header">)"
-				R"(<span class="modulator-grip" title=")" +
-				encode(m_strings.text("modulators.dragTip")) + R"(">)" +
-				encode(info != nullptr ? info->at("name").get<std::string>() : type) +
-				R"(</span>)"
+				R"("><div class="modulator-header">)" + grip +
 				R"(<button class="toggle modulator-bypass" type="toggle" action="bypass" title=")" +
 				encode(m_strings.text("modulators.bypassTip")) + R"(")" +
 				(modulator.at("bypass").get<bool>() ? R"( checked="")" : "") + ">" +
@@ -930,6 +924,7 @@ namespace gnubase::ui
 		m_modulatorParameters = modulatorDestinations(m_strings, m_types, modulators);
 		m_gone = m_only != 0 && !m_types.empty() && modulatorById(m_only) == nullptr;
 		requestPresets();
+		showReceived(); // the indicator's channel, from the track that triggers the modulator
 		// What side-chaining is off remembers, so that switching it on again doesn't lose the sources and their levels.
 		for (const Json& modulator : modulators)
 			if (!modulator.at("sideChain").empty())
@@ -1137,11 +1132,17 @@ namespace gnubase::ui
 				all = all && modulator.at("bypass").get<bool>();
 			setChecked(*bypassAll, all);
 		}
-		// A control panel's switch button names the bank it switches to (p. 1069).
+		// A control panel's switch button names the bank that is active, and the apply button the other one, which a
+		// click copies the settings to (pp. 1066, 1069).
 		if (m_only != 0 && m_root)
 			if (const Json* shown = modulatorById(m_only); shown != nullptr)
+			{
+				const bool settingsB = shown->value("settingsB", false);
 				setText(m_root->QuerySelector("#modulator-switch-setting"),
-					m_strings.text(shown->value("settingsB", false) ? "modulators.switchToA" : "modulators.switchToB"));
+					m_strings.text(settingsB ? "modulators.settingsB" : "modulators.settingsA"));
+				setText(m_root->QuerySelector("#modulator-apply-compare"),
+					m_strings.text(settingsB ? "modulators.applyToA" : "modulators.applyToB"));
+			}
 	}
 
 	int ModulatorsPanel::slotOf(uint64_t modulator) const
@@ -1224,8 +1225,11 @@ namespace gnubase::ui
 		showDrop(-1);
 		if (Rml::Element* moved = m_slots ? m_slots->QuerySelector(".modulator.dragging") : nullptr)
 			moved->SetClass("dragging", false);
-		if (over >= 0 && slotOf(modulator) != over)
-			send("modulator.set", {{"modulator", modulator}, {"index", over}});
+		// A slot behind the last modulator moves it to the end, where it already is: a step that changes nothing
+		// would come of a drop there, so the slot counts to the last modulator's.
+		const int to = std::min(over, static_cast<int>(m_modulators.size()) - 1);
+		if (over >= 0 && slotOf(modulator) != to)
+			send("modulator.set", {{"modulator", modulator}, {"index", to}});
 		else if (over < 0 && outside)
 			send("modulator.remove", {{"modulator", modulator}});
 	}
@@ -1238,86 +1242,66 @@ namespace gnubase::ui
 		return nullptr;
 	}
 
-	void ModulatorsPanel::listen(bool on)
+	uint64_t ModulatorsPanel::receivedChannel() const
 	{
-		if (on == m_listening)
-			return;
-		m_listening = on;
-		m_binding.send("midi.activityListen", {{"on", on}, {"listener", m_steps}});
-		if (!on)
-			return;
-		m_binding.send("midi.ports", Json::object(),
-			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
-			{
-				if (!alive.expired() && result.ok())
-					readPorts(result.value);
-			});
+		// The channel whose MIDI activity lights the indicator (p. 1069): the trigger track's, which may be a MIDI
+		// track, or the modulator's own as an instrument track. An audio track's own MIDI input says nothing of what
+		// reaches the modulator, so it lights nothing.
+		const Json* modulator = m_only == 0 ? nullptr : modulatorById(m_only);
+		if (modulator == nullptr || m_project == nullptr)
+			return 0;
+		const uint64_t trigger = modulator->value("trigger", uint64_t{0});
+		const Json* track = findIn(*m_project, "tracks", Json(trigger != 0 ? trigger : m_track));
+		if (track == nullptr)
+			return 0;
+		const std::string type = track->value("type", std::string());
+		if (trigger == 0 && type != "instrument" && type != "rackInstrument")
+			return 0;
+		return track->value("channel", uint64_t{0});
 	}
 
-	void ModulatorsPanel::readPorts(const Json& ports)
+	void ModulatorsPanel::showReceived()
 	{
-		m_notInAllInputs.clear();
-		for (const Json& port : ports.value("ports", Json::array()))
-			if (port.value("input", false) && !port.value("inAllInputs", true))
-				m_notInAllInputs.insert(port.value("backend", std::string()) + " " + port.value("id", std::string()));
-	}
-
-	void ModulatorsPanel::received(const Json& activity)
-	{
-		// The indicator lights up at a note-on or a controller that the shown track's MIDI input receives, all MIDI
-		// inputs or one port (p. 1069).
-		if (m_only == 0 || m_track == 0 || m_project == nullptr || m_root == nullptr)
+		if (m_only == 0 || !m_root)
 			return;
-		const Json* track = findIn(*m_project, "tracks", Json(m_track));
-		const Json* channel =
-			track == nullptr ? nullptr : findIn(*m_project, "channels", track->value("channel", Json()));
-		const std::string from =
-			channel != nullptr ? channel->value("midiInput", std::string("all")) : std::string("all");
-		for (const Json& message : activity.value("received", Json::array()))
-		{
-			const auto bytes = message.value("bytes", std::vector<int>());
-			const int status = bytes.empty() ? 0 : bytes[0] & 0xF0;
-			const bool lights = status == 0xB0 || (status == 0x90 && bytes.size() > 2 && bytes[2] > 0);
-			const std::string backend = message.value("backend", std::string());
-			const std::string id = message.value("id", std::string());
-			const bool fromInput =
-				from == "all" ? m_notInAllInputs.count(backend + " " += id) == 0 : from == (backend + "/in/" += id);
-			if (!lights || !fromInput)
-				continue;
-			m_received = true;
-			m_receivedAt = now();
-			Rml::Element* indicator = m_root->QuerySelector("#modulator-received");
-			setClass(indicator, "lit", true);
-			// The UI updates again then, and update puts it out.
-			if (Rml::Context* context = indicator != nullptr ? indicator->GetContext() : nullptr)
-				context->RequestNextUpdate(g_receivedSeconds);
-			return;
-		}
+		if (Rml::Element* indicator = m_root->QuerySelector("#modulator-received"))
+			indicator->SetAttribute("channel", std::to_string(receivedChannel()));
 	}
 
 	void ModulatorsPanel::openPresetBrowser()
 	{
+		if (!m_presetBrowser || (m_only == 0 || modulatorById(m_only) == nullptr))
+			return;
+		fillPresetBrowser();
+	}
+
+	// What the browser lists: the presets of the modulator's type, which a click loads (p. 1069). The lists are
+	// read again after every preset that a program or a click loaded, so the browser that is open shows none for a
+	// moment, until the type's list arrives, and only then says that the type has no presets.
+	void ModulatorsPanel::fillPresetBrowser()
+	{
 		const Json* modulator = m_only == 0 ? nullptr : modulatorById(m_only);
 		if (!m_presetBrowser || modulator == nullptr)
 			return;
-		// The presets of the modulator's type, which a click loads (p. 1069).
 		const std::string type = modulator->at("type").get<std::string>();
+		const auto found = m_presets.find(type);
 		std::string rml = R"(<div class="modulator-presets-title">)" +
 			encode(m_strings.text("modulators.presetBrowser")) + R"(</div><div class="modulator-presets">)";
 		size_t count = 0;
-		if (const auto found = m_presets.find(type); found != m_presets.end())
+		if (found != m_presets.end())
 			for (const Json& preset : found->second)
 			{
 				const std::string name = preset.at("name").get<std::string>();
 				rml += R"(<button class="modulator-preset" action="browsePreset" data-name=")" + encode(name) +
-					R"(" title=")" + encode(m_strings.text("modulators.loadPresetTip")) + R"(">)" + encode(name);
+					R"(" data-i18n-user="" title=")" + encode(m_strings.text("modulators.loadPresetTip")) +
+					R"(">)" + encode(name);
 				if (preset.value("default", false))
 					rml += R"( <span class="modulator-preset-default">)" +
 						encode(m_strings.text("modulators.defaultPresetMark")) + "</span>";
 				rml += R"(</button>)";
 				++count;
 			}
-		if (count == 0)
+		if (found != m_presets.end() && count == 0)
 			rml +=
 				R"(<div class="modulator-presets-none">)" + encode(m_strings.text("modulators.noPresets")) + "</div>";
 		rml += R"(</div><div class="modulator-presets-buttons"><button action="closePresetBrowser">)" +

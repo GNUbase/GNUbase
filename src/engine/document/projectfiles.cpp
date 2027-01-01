@@ -614,6 +614,7 @@ namespace gnubase::engine
 		m_laneClipboard.reset();       // so does this one
 		m_automationClipboard.reset(); // so does this one
 		m_pointClipboard.reset();      // and this one
+		m_modulatorPresetSteps.clear(); // and where its modulators stand in their types' presets
 		m_touchedParameters.clear();   // and the last touched parameters' ids
 		m_automationPasses.clear();    // and its write passes
 		m_pendingFaderWrites.clear();

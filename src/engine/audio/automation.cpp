@@ -2570,7 +2570,11 @@ namespace gnubase::engine
 			m_state->midiActivity.store(false, std::memory_order_relaxed);
 		if (context.channels == 0)
 		{
+			// A MIDI track has no instrument to ask, so its activity is the notes and controllers it plays: those that
+			// reach it through its MIDI input or from its parts and that its mute keeps (meter.get's midiActivity, pp.
+			// 468, 1069).
 			muteMidi(context.eventsOut, context.transport);
+			noteMidiActivity(context.eventsOut, context.frames, context.meters);
 			if (m_send != 0)
 				context.eventsOut.comesFrom(m_send, m_state->automation.heardNow() != HeardAgain::No);
 			if (m_chaser)

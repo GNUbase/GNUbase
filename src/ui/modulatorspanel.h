@@ -3,6 +3,7 @@
 
 #include "engine/engine.h"
 #include "ui/enginebinding.h"
+#include "ui/meterpanel.h"
 #include "ui/modulation.h"
 #include "ui/modulationconnections.h"
 #include "ui/stringtable.h"
@@ -125,13 +126,16 @@ namespace gnubase::ui
 		void showValues();
 		const engine::Json* ownValue(uint64_t connection, const engine::Json& target) const;
 		void changeValue(const Rml::Element& control, const Rml::Event& event);
-		// The event received indicator of a control panel lights up at the notes and controllers that the shown
-		// track's MIDI input receives (p. 1069).
-		void listen(bool on);
-		void received(const engine::Json& activity);
-		void readPorts(const engine::Json& ports);
+		// The event received indicator of a control panel lights up at the notes and controllers that the track
+		// that triggers its modulator receives, or the modulator's own as an instrument track (p. 1069): the channel
+		// whose MIDI activity it shows (meter.get's midiActivity, MidiActivityLights), 0 for none.
+		uint64_t receivedChannel() const;
+		void showReceived();
 		// The presets of the modulator's type, which a control panel's browser lists and loads from (p. 1069).
 		void openPresetBrowser();
+		// What the browser lists, which is filled again whenever the type's list arrives: a preset that a program
+		// loaded empties the lists, and the browser that is open lists them again then.
+		void fillPresetBrowser();
 		void closePresetBrowser();
 		// The side-chain sources' types and meters.
 		void showSources();
@@ -181,10 +185,7 @@ namespace gnubase::ui
 		size_t m_valuesOut = 0;
 		bool m_valuesAgain = false;
 		bool m_gone = false;
-		bool m_listening = false;               // whether midi.activity runs for the event received indicator
-		bool m_received = false;                // whether the indicator is lit
-		double m_receivedAt = 0.0;              // when it last received a note or a controller
-		std::set<std::string> m_notInAllInputs; // "backend id" of the MIDI inputs that aren't among all MIDI inputs
+		std::optional<MidiActivityLights> m_lights; // a control panel's event received indicator (p. 1069)
 		ModulationLearn m_learn;
 		uint64_t m_learnFor = 0;        // the modulator the destinations menu and learn mode are for
 		uint64_t m_learnConnection = 0; // its connection that gets another destination, 0 for a new one
@@ -198,7 +199,5 @@ namespace gnubase::ui
 		Subscription m_projectChanged; // history.changed, for the destinations' own values
 		Subscription m_projectReset;
 		Subscription m_instrumentChanged; // instrument.parametersChanged, for the destinations
-		Subscription m_midiActivity;      // midi.activity, for the event received indicator
-		Subscription m_midiChanged;       // midi.changed, for the MIDI inputs the indicator takes
 	};
 }

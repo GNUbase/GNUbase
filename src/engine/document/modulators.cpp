@@ -885,8 +885,8 @@ namespace gnubase::engine
 
 		// Where each modulator stands in its type's presets (Load previous/next Program, p. 1069): the name of the
 		// preset that modulator.loadPreset or modulator.stepPreset loaded last for it. Not part of the project or its
-		// history.
-		const auto presetSteps = std::make_shared<std::map<ObjectId, std::string>>();
+		// history, and the model drops it when a project is made or loaded, whose modulators have the same ids.
+		std::map<ObjectId, std::string>& presetSteps = model.modulatorPresetSteps();
 
 		model.addEdit(engine,
 			{"modulator.loadPreset", 1,
@@ -895,7 +895,7 @@ namespace gnubase::engine
 				"and modulator.presetsChanged. Returns the modulator.",
 				schema({{"modulator", integer}, {"name", text}}, {"modulator", "name"}), modulatorResult, false},
 			"Load modulator preset",
-			[&engine, presetSteps](Project& project, CommandContext& context)
+			[&engine, &presetSteps](Project& project, CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				Modulator& modulator = modulatorOf(project, parameters.at("modulator").get<ObjectId>());
@@ -914,7 +914,7 @@ namespace gnubase::engine
 					require(false, "there is no " + modulator.type + " preset " + name);
 				}
 				applyPreset(modulator, Json::parse(*text, nullptr, false));
-				(*presetSteps)[modulator.id] = name;
+				presetSteps[modulator.id] = name;
 				context.emit("modulator.presetsChanged", {{"type", modulator.type}, {"name", name}});
 				return resultOf(project, context, modulator);
 			});
@@ -930,7 +930,7 @@ namespace gnubase::engine
 				schema({{"modulator", integer}, {"direction", integer}}, {"modulator", "direction"}),
 				schema({{"modulator", object}, {"name", text}}, {"modulator", "name"}), false},
 			"Load the next or previous modulator preset",
-			[&engine, presetSteps](Project& project, CommandContext& context)
+			[&engine, &presetSteps](Project& project, CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				Modulator& modulator = modulatorOf(project, parameters.at("modulator").get<ObjectId>());
@@ -940,7 +940,7 @@ namespace gnubase::engine
 				const Json presets = presetsOf(engine, modulator.type);
 				require(!presets.empty(), "there is no " + modulator.type + " preset to load");
 				int64_t current = -1;
-				if (const auto last = presetSteps->find(modulator.id); last != presetSteps->end())
+				if (const auto last = presetSteps.find(modulator.id); last != presetSteps.end())
 					for (size_t index = 0; index < presets.size(); ++index)
 						if (presets.at(index).at("name") == last->second)
 							current = static_cast<int64_t>(index);
@@ -954,7 +954,7 @@ namespace gnubase::engine
 				const auto text = files::readFile(presetFile(engine, modulator.type, name));
 				require(text.has_value(), "there is no " + modulator.type + " preset " + name);
 				applyPreset(modulator, Json::parse(*text, nullptr, false));
-				(*presetSteps)[modulator.id] = name;
+				presetSteps[modulator.id] = name;
 				context.emit("modulator.presetsChanged", {{"type", modulator.type}, {"name", name}});
 				Json result = resultOf(project, context, modulator);
 				result["name"] = name;
