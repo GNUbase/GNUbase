@@ -75,7 +75,7 @@ TEST_CASE("the display watch tells once that the server closed the connection, t
 	watch.setRescue(1ms, [&rescued] { rescued.set_value(); });
 	Connection::closeEnd(connection.ends[0]);        // as SDL may: the watch has its own
 	REQUIRE(write(connection.ends[1], "x", 1) == 1); // what the server sends is none of the watch's business
-	CHECK_FALSE(watch.lost());
+	CHECK(!watch.lost());
 	Connection::closeEnd(connection.ends[1]);
 	CHECK(watch.lost());
 	CHECK(lost.get_future().wait_for(test::g_waitTimeout) == std::future_status::ready);
@@ -96,7 +96,7 @@ TEST_CASE("the display watch runs no rescue when it ends in time", "[unit]")
 			REQUIRE(lost.get_future().wait_for(test::g_waitTimeout) == std::future_status::ready);
 		}
 	}
-	CHECK_FALSE(rescued);
+	CHECK(!rescued);
 }
 
 namespace
@@ -149,7 +149,7 @@ namespace
 		shell.requestRender();
 		shell.step(0ms);
 		CHECK(renderer.presents(main) == drawn);
-		CHECK_FALSE(asked);
+		CHECK(!asked);
 		shell.quit();
 	}
 }
@@ -183,7 +183,7 @@ namespace
 			const test::Environment logs("XDG_STATE_HOME", m_dir.path().string());
 			// Its standard output goes into a file, for the access token.
 			m_process = platform::ChildProcess::start("/bin/sh",
-				{"-c", "out=$1; shift; exec \"$@\" > \"$out\"", "sh", m_out.string(), GNUBASE_APP, "--audio", "dummy",
+				{"-c", R"(out=$1; shift; exec "$@" > "$out")", "sh", m_out.string(), GNUBASE_APP, "--audio", "dummy",
 					"--settings", settings().string(), "--no-third-party-plugins", "--mcp-http"},
 				m_errors);
 			const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
@@ -211,7 +211,7 @@ namespace
 				client.Post("/mcp", {{"Authorization", "Bearer " + tokenLine()}}, request.dump(), "application/json");
 			REQUIRE(answer);
 			INFO(answer->body);
-			REQUIRE_FALSE(engine::Json::parse(answer->body).at("result").value("isError", false));
+			REQUIRE(!engine::Json::parse(answer->body).at("result").value("isError", false));
 		}
 
 		// Waits until it ends; whether it did.
