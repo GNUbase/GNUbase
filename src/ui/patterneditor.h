@@ -51,6 +51,10 @@ namespace gnubase::ui
 		// Deletes the selected steps (Delete, Backspace and the Edit menu's Delete), when canRemove.
 		void removeSelected();
 		bool canRemove() const { return !m_selection.empty() && m_pattern.is_object(); }
+		// Edit > Cut, Copy, Paste, Duplicate, Select All and Select None while the pattern editor has the focus:
+		// they act on the selected steps (p. 926).
+		bool canEdit(const std::string& command) const;
+		void edit(const std::string& command);
 
 	private:
 		enum class Gesture : uint8_t
@@ -65,7 +69,7 @@ namespace gnubase::ui
 
 		struct CopiedStep
 		{
-			int pitchOffset = 0;
+			int pitch = 0;
 			int indexOffset = 0;
 			engine::Json step = engine::Json::object();
 		};
@@ -90,6 +94,12 @@ namespace gnubase::ui
 		void dragMove(Rml::Event& event);
 		void dragTie(Rml::Event& event);
 		void moveSelected(bool copy, int pitchDelta, int indexDelta);
+		// The row of a pitch in the step display, -1 for none.
+		int rowOf(int pitch) const;
+		// Places one step on the lane of the pitch at the index and returns the index it went to, or nothing when it
+		// couldn't be placed: the index wraps with the lane's length or is dropped, the length is capped at the lane's
+		// and the steps the cell covers go. In mono mode a step covers its cells on every lane (p. 913).
+		std::optional<int> placeStep(int pitch, int index, engine::Json step, bool wrap);
 		void copySelection(bool cut);
 		std::pair<int, int> pasteAnchor() const;
 		void pasteSteps(int pitch, int index);
@@ -192,12 +202,18 @@ namespace gnubase::ui
 		std::vector<CopiedStep> m_clipboard;
 		int m_pressPitch = -1; // the cell a gesture started on
 		int m_pressIndex = -1;
+		bool m_pressShift = false; // the drag began with Shift or Ctrl
+		bool m_dragged = false;    // the gesture's mouse moved
+		int m_dragPitchDelta = 0;  // the drag's last delta: rows in drum mode, else semitones
+		int m_dragIndexDelta = 0;
+		int m_clipboardPitch = 0;                            // the pitch of the clipboard's first step
 		std::set<std::pair<int, int>> m_pressSelection;      // the selected steps when a move or copy drag began
 		engine::Json m_gestureLanes = engine::Json::array(); // the lanes when the gesture began
 		bool m_gestureCopy = false;                          // the drag is copying the steps
 		int m_contextPitch = -1;                             // the lane a right click opened the context menu on
 		int m_contextIndex = -1;                             // and the step it clicked, or -1
 		int m_renaming = -1;                                 // the pitch of the lane whose name field is open
+		std::string m_renameInitial;                         // the name the field opened with
 		std::tuple<uint64_t, uint64_t, std::string> m_shown; // the part, pattern and Step Resolution load() showed last
 		Gesture m_gesture = Gesture::None;
 		bool m_changed = false;  // by the gesture going on

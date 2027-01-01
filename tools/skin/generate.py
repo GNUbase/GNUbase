@@ -1536,6 +1536,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".pattern-step.on", {"background-color": c["accent"]}),
         (".pattern-step.tied", {"background-color": mix(c["surface"], c["accent"], .55)}),
         (".pattern-step.selected", {"background-color": c["accent2"]}),
+        # The step input cursor (p. 920): a frame in the text color over any step state
+        (".pattern-step.step-input", {"border-width": f"{widths['focus']}dp", "border-color": c["text"]}),
         (".pattern-lane.selected .pattern-lane-name", {"color": c["accent"]}),
         (".pattern-bar", {"background-color": c["accent"]}),
         # The list editor (docs/features/list-editor.md): lines between the rows, the selected rows lit, those

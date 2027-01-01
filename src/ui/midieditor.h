@@ -97,6 +97,7 @@ namespace gnubase::ui
 		AudioPartEditor* audioPartEditor() { return m_audio.get(); }
 		// The pattern editor, of an EditorPart::Editor while it shows a pattern event.
 		PatternEditor* patternEditor() { return m_pattern.get(); }
+		const PatternEditor* patternEditor() const { return m_pattern.get(); }
 		// Edit > Delete with this editor focused (#3004): removes what is selected in its zone, a focus zone in it or
 		// null for the note display, the selected notes, controller events, list editor events or pattern steps. The
 		// audio part editor has nothing that it deletes.

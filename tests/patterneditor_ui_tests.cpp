@@ -720,9 +720,12 @@ TEST_CASE("the step selection tool selects and deletes steps, and the edit funct
 	CHECK(!f.app.keys().canRun("edit.delete", *window, nullptr));
 	f.app.call("history.undo");
 	REQUIRE(f.app.waitUntil([&] { return f.has(cell(42, 0), "on"); }));
-	// A double click adds a step (p. 924).
+	// A double click adds a step and another one removes it (p. 924).
 	f.click(of(cell(42, 5)), 2);
 	REQUIRE(f.app.waitUntil([&] { return f.steps(42) == std::vector<int>{0, 5}; }));
+	f.settle();
+	f.click(of(cell(42, 5)), 2);
+	REQUIRE(f.app.waitUntil([&] { return f.steps(42) == std::vector<int>{0}; }));
 }
 
 TEST_CASE("the lane controls, the parameter lane and the toolbar change the pattern", "[ui]")
@@ -1285,14 +1288,19 @@ TEST_CASE("ties are drawn by dragging a step's end and cut with the scissors poi
 	f.app.call("history.undo");
 	REQUIRE(f.app.waitUntil([&] { return f.lane(36).at("steps").at(0).at("length") == 3; }));
 	f.settle();
-	// A tie past the end of the pattern wraps to its start (p. 927).
-	const ui::Target end15 = f.edge(cell(38, 15), 4.0, false);
-	f.app.ui().press(f.window, end15, ui::MouseButton::Left);
-	f.app.ui().move(f.window, f.center(cell(38, 1)));
-	f.app.ui().release(f.window, f.center(cell(38, 1)), ui::MouseButton::Left);
+	// Dragging one cell left of the step's start leaves it one cell; its other steps stay (p. 927).
+	f.app.call("pattern.set",
+		{{"pattern", f.pattern}, {"lanes", {{{"pitch", 42}, {"steps", {{{"index", 4}}, {{"index", 8}}}}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(42, 8), "on"); }));
+	f.settle();
+	const ui::Target end4 = f.edge(cell(42, 4), 4.0, false);
+	f.app.ui().press(f.window, end4, ui::MouseButton::Left);
+	f.app.ui().move(f.window, f.center(cell(42, 3)));
+	f.app.ui().release(f.window, f.center(cell(42, 3)), ui::MouseButton::Left);
 	f.app.shell().step(std::chrono::milliseconds(0));
-	REQUIRE(f.app.waitUntil([&] { return f.lane(38).at("steps").at(0).at("length") == 3; }));
-	REQUIRE(f.app.waitUntil([&] { return f.has(cell(38, 0), "tied") && f.has(cell(38, 1), "tied"); }));
+	CHECK(f.steps(42) == std::vector<int>{4, 8});
+	CHECK(f.lane(42).at("steps").at(0).at("length") == 1);
+	CHECK_FALSE(f.has(cell(42, 4), "tied"));
 }
 
 TEST_CASE("Apply Legato extends steps to the next step and Remove Legato sets them back", "[ui]")
@@ -1324,6 +1332,28 @@ TEST_CASE("Apply Legato extends steps to the next step and Remove Legato sets th
 	f.app.call("history.undo");
 	REQUIRE(f.app.waitUntil([&] { return f.lane(60).at("steps").at(0).at("length") == 1; }));
 	CHECK(f.lane(64).at("steps").at(0).at("length") == 1);
+	// In mono mode the steps are on different lanes: each extends to the next start in the pattern (p. 903).
+	Json mono = Json::array();
+	mono.push_back({{"pitch", 60}, {"steps", {{{"index", 0}}, {{"index", 8}}}}});
+	mono.push_back({{"pitch", 64}, {"steps", {{{"index", 4}}}}});
+	mono.push_back({{"pitch", 67}, {"steps", {{{"index", 12}}}}});
+
+	f.app.call("pattern.set", {{"pattern", f.pattern}, {"mode", "mono"}, {"lanes", mono}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(67, 12), "on"); }));
+	f.settle();
+	f.click(of(".pattern-inspector [pattern-edit=legato]"));
+	REQUIRE(f.app.waitUntil([&] { return f.lane(60).at("steps").at(0).at("length") == 4; }));
+	CHECK(f.lane(64).at("steps").at(0).at("length") == 4);
+	CHECK(f.lane(60).at("steps").at(1).at("length") == 4);
+	CHECK(f.lane(67).at("steps").at(0).at("length") == 4);
+	// With the step selection tool only the selected step changes.
+	f.settle();
+	f.click(of(".pattern-tool[pattern-tool=select]"));
+	f.click(of(cell(64, 4)));
+	f.click(of(".pattern-inspector [pattern-edit=removeLegato]"));
+	REQUIRE(f.app.waitUntil([&] { return f.lane(64).at("steps").at(0).at("length") == 1; }));
+	CHECK(f.lane(60).at("steps").at(0).at("length") == 4);
+	CHECK(f.lane(67).at("steps").at(0).at("length") == 4);
 }
 
 TEST_CASE("step input in the pattern editor inserts steps, moves the cursor and clears positions", "[ui]")
@@ -1380,6 +1410,13 @@ TEST_CASE("step input in the pattern editor inserts steps, moves the cursor and 
 	REQUIRE(f.app.waitUntil([&] { return f.steps(60) == std::vector<int>{0}; }));
 	REQUIRE(f.app.waitUntil([&] { return f.steps(64) == std::vector<int>{0}; }));
 	CHECK(f.app.call("editor.get", {{"editor", "window"}}).at("stepPosition") == 4);
+	// A shorter Number of Steps wraps the cursor into the pattern.
+	f.app.call("editor.set", {{"editor", "window"}, {"stepPosition", 10}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(60, 10), "step-input"); }));
+	f.click(of("#pattern-length"));
+	f.click(of("#pattern-length-menu menuitem[length=\"8\"]"));
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(60, 2), "step-input"); }));
+	CHECK(f.app.call("editor.get", {{"editor", "window"}}).at("content") == "pattern");
 	// In drum mode the toolbar has no Step Input button.
 	f.click(of(".pattern-mode[pattern-mode=drum]"));
 	REQUIRE(f.app.waitUntil([&] { return f.has(".pattern-mode[pattern-mode=drum]", "checked"); }));
@@ -1405,17 +1442,31 @@ TEST_CASE("the context menus edit lanes, steps and patterns", "[ui]")
 		f.app.waitUntil([&] { return f.visible("#pattern-lane-menu [pattern-context=copyToLane][pitch=\"38\"]"); }));
 	f.click(of("#pattern-lane-menu [pattern-context=copyToLane][pitch=\"38\"]"));
 	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == std::vector<int>{0, 4}; }));
-	// Rename Step Lane opens a field in place; Enter keeps the typed name.
+	// Rename Step Lane opens a field in place; every keystroke changes it, Enter keeps the typed name.
 	f.rightClick(of(".pattern-lane[pitch=\"36\"] .pattern-lane-controls"));
 	REQUIRE(f.app.waitUntil([&] { return f.visible("#pattern-lane-menu [pattern-context=renameLane]"); }));
 	f.click(of("#pattern-lane-menu [pattern-context=renameLane]"));
 	REQUIRE(f.app.waitUntil([&] { return f.has(".pattern-lane[pitch=\"36\"]", "renaming"); }));
 	f.app.ui().key(f.window, "Mod+A");
-	f.app.ui().text(f.window, "Kick");
+	f.app.ui().text(f.window, "Ki");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.has(".pattern-lane[pitch=\"36\"]", "renaming"));
+	f.app.ui().text(f.window, "ck");
 	f.app.ui().key(f.window, "Enter");
 	f.app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(f.app.waitUntil([&] { return f.text(".pattern-lane[pitch=\"36\"] .pattern-lane-name") == "Kick"; }));
 	CHECK(f.lane(36).at("name") == "Kick");
+	// A lane without a name keeps it empty when the field goes away without another name typed.
+	f.rightClick(of(".pattern-lane[pitch=\"38\"] .pattern-lane-controls"));
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#pattern-lane-menu [pattern-context=renameLane]"); }));
+	f.click(of("#pattern-lane-menu [pattern-context=renameLane]"));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".pattern-lane[pitch=\"38\"]", "renaming"); }));
+	f.app.ui().key(f.window, "Enter");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".pattern-lane[pitch=\"38\"]", "renaming"); }));
+	CHECK(f.lane(38).value("name", std::string()).empty());
+	// Only drum mode renames lanes: no name field is built for melodic mode's rows.
+	CHECK(f.elements(".pattern-lane-name-field").size() == 4);
 	// Double Step Resolution of Step Lane doubles the lane's resolution, length and steps.
 	f.rightClick(of(".pattern-lane[pitch=\"36\"] .pattern-lane-controls"));
 	REQUIRE(f.app.waitUntil([&] { return f.visible("#pattern-lane-menu [pattern-context=doubleLaneResolution]"); }));
@@ -1522,4 +1573,340 @@ TEST_CASE("Randomize Parameter randomizes the chosen parameter between its minim
 	f.settle();
 	f.app.call("history.undo");
 	REQUIRE(f.app.waitUntil([&] { return f.lane(36).at("steps").at(1).at("velocity") == 60; }));
+}
+
+TEST_CASE("in drum mode moving, copying and pasting steps follows the lanes' rows", "[ui]")
+{
+	Fixture f;
+	Json lanes = Json::array();
+	lanes.push_back({{"pitch", 36}, {"steps", {{{"index", 0}}}}});
+	lanes.push_back({{"pitch", 38}, {"steps", Json::array()}});
+	lanes.push_back({{"pitch", 42}, {"steps", {{{"index", 0}}}}});
+	lanes.push_back({{"pitch", 46}, {"steps", Json::array()}});
+	f.app.call("pattern.set", {{"pattern", f.pattern}, {"lanes", lanes}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(42, 0), "on"); }));
+	f.settle();
+	f.click(of(".pattern-tool[pattern-tool=select]"));
+	advanceUi();
+	f.click(of(cell(36, 0)));
+	f.click(of(cell(42, 0)), 1, {"shift"});
+	REQUIRE(f.has(cell(42, 0), "selected"));
+	// Dragging the selected steps one lane down moves 36 to 38 and 42 to 46; no lane 44 is made.
+	advanceUi();
+	f.app.ui().drag(f.window, f.center(cell(36, 0)), f.center(cell(38, 0)));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == std::vector<int>{0}; }));
+	CHECK(f.steps(46) == std::vector<int>{0});
+	CHECK(f.steps(36).empty());
+	CHECK(f.steps(42).empty());
+	CHECK(f.lane(44).is_null());
+	CHECK(f.elements(".pattern-lane").size() == 4);
+	f.settle();
+	// A step that would end beyond the last row is left out: 38 goes to 42, 46 stays.
+	advanceUi();
+	f.click(of(cell(38, 0)));
+	f.click(of(cell(46, 0)), 1, {"shift"});
+	REQUIRE(f.has(cell(46, 0), "selected"));
+	advanceUi();
+	f.app.ui().drag(f.window, f.center(cell(38, 0)), f.center(cell(42, 0)));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(42) == std::vector<int>{0}; }));
+	CHECK(f.steps(46) == std::vector<int>{0});
+	CHECK(f.steps(38).empty());
+	CHECK(f.elements(".pattern-lane").size() == 4);
+	CHECK(f.lane(44).is_null());
+	f.settle();
+	// Paste by rows too: copying steps of 36 and 42 and pasting at 38 puts them on 38 and 46.
+	Json paste = Json::array();
+	paste.push_back({{"pitch", 36}, {"steps", {{{"index", 0}}}}});
+	paste.push_back({{"pitch", 38}, {"steps", Json::array()}});
+	paste.push_back({{"pitch", 42}, {"steps", {{{"index", 0}}}}});
+	paste.push_back({{"pitch", 46}, {"steps", Json::array()}});
+	f.app.call("pattern.set", {{"pattern", f.pattern}, {"lanes", paste}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(42, 0), "on"); }));
+	f.settle();
+	advanceUi();
+	f.click(of(cell(36, 0)));
+	f.click(of(cell(42, 0)), 1, {"shift"});
+	f.app.ui().key(f.window, "Mod+C");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	advanceUi();
+	f.click(of(cell(38, 0)));
+	f.app.ui().key(f.window, "Mod+V");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(38, 0), "on"); }));
+	CHECK(f.steps(46) == std::vector<int>{0});
+	CHECK(f.lane(44).is_null());
+	CHECK(f.elements(".pattern-lane").size() == 4);
+}
+
+TEST_CASE("pasting, duplicating and copying steps keeps ties, lane lengths and the clicked cell", "[ui]")
+{
+	Fixture f;
+	Json lanes = Json::array();
+	lanes.push_back({{"pitch", 36}, {"length", 32},
+		{"steps", {{{"index", 0}, {"length", 4}}, {{"index", 8}}, {{"index", 20}}, {{"index", 30}}}}});
+	lanes.push_back({{"pitch", 38}, {"steps", Json::array()}});
+	lanes.push_back({{"pitch", 42}, {"steps", Json::array()}});
+	lanes.push_back({{"pitch", 46}, {"steps", Json::array()}});
+	f.app.call("pattern.set", {{"pattern", f.pattern}, {"lanes", lanes}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(36, 30), "on"); }));
+	f.settle();
+	f.click(of(".pattern-tool[pattern-tool=select]"));
+	// Duplicating a 4-cell step puts its copy after its span, not inside it.
+	advanceUi();
+	f.click(of(cell(36, 1)));
+	REQUIRE(f.has(cell(36, 0), "selected"));
+	f.app.ui().key(f.window, "Mod+D");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(36) == std::vector<int>{0, 4, 8, 20, 30}; }));
+	CHECK(f.lane(36).at("steps").at(0).at("length") == 4);
+	CHECK(f.lane(36).at("steps").at(1).at("length") == 4);
+	CHECK(f.lane(36).at("steps").at(1).at("index") == 4);
+	f.settle();
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.steps(36) == std::vector<int>{0, 8, 20, 30}; }));
+	f.settle();
+	// Copying the lane to a 16-step lane keeps the steps and ties that fit and leaves the others out.
+	f.rightClick(of(".pattern-lane[pitch=\"36\"] .pattern-lane-controls"));
+	REQUIRE(
+		f.app.waitUntil([&] { return f.visible("#pattern-lane-menu [pattern-context=copyToLane][pitch=\"38\"]"); }));
+	f.click(of("#pattern-lane-menu [pattern-context=copyToLane][pitch=\"38\"]"));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == std::vector<int>{0, 8}; }));
+	CHECK(f.lane(38).at("steps").at(0).at("length") == 4);
+	CHECK(f.lane(36).at("steps").size() == 4);
+	// In mono mode a pasted tie removes what it covers, and the context menu's Paste uses the cell
+	// clicked.
+	f.app.call("pattern.set",
+		{{"pattern", f.pattern}, {"mode", "mono"},
+			{"lanes", {{{"pitch", 60}, {"steps", {{{"index", 0}, {"length", 4}}, {{"index", 8}}}}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(60, 0), "on"); }));
+	f.settle();
+	advanceUi();
+	f.click(of(cell(60, 0)));
+	REQUIRE(f.has(cell(60, 0), "selected"));
+	f.app.ui().key(f.window, "Mod+C");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	advanceUi();
+	f.rightClick(of(cell(62, 6)));
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#pattern-step-menu [pattern-context=paste]"); }));
+	f.click(of("#pattern-step-menu [pattern-context=paste]"));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(62) == std::vector<int>{6}; }));
+	CHECK(f.lane(62).at("steps").at(0).at("length") == 4);
+	CHECK(f.steps(60) == std::vector<int>{0});
+	CHECK(f.lane(60).at("steps").at(0).at("length") == 4);
+}
+
+TEST_CASE("a click on a step's end removes it when narrow cells make the whole cell a tie handle", "[ui]")
+{
+	Fixture f;
+	f.app.call("pattern.set",
+		{{"pattern", f.pattern}, {"length", 128}, {"lanes", {{{"pitch", 36}, {"steps", {{{"index", 0}}}}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(36, 0), "on"); }));
+	f.settle();
+	// The cells are narrower than 12dp, so the whole cell is the tie handle: a click without a drag
+	// still removes the step, as elsewhere on it (p. 923).
+	f.click(of(cell(36, 0)));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(36).empty(); }));
+}
+
+TEST_CASE("cutting ties with the step selection tool cuts the clicked tie or the selected ones", "[ui]")
+{
+	Fixture f;
+	const auto ties = []
+	{
+		Json lanes = Json::array();
+		for (const int pitch : {60, 64, 67})
+			lanes.push_back({{"pitch", pitch}, {"steps", {{{"index", 0}, {"length", 4}}}}});
+		return lanes;
+	};
+	f.app.call("pattern.set", {{"pattern", f.pattern}, {"mode", "poly"}, {"lanes", ties()}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(67, 3), "tied"); }));
+	f.settle();
+	f.click(of(".pattern-tool[pattern-tool=select]"));
+	// The clicked tie isn't selected: only it is cut, not the selected step's tie on the other lane.
+	advanceUi();
+	f.click(of(cell(64, 0)));
+	REQUIRE(f.has(cell(64, 0), "selected"));
+	advanceUi();
+	f.click(f.edge(cell(60, 1), 3.0, true), 1, {"alt"});
+	REQUIRE(f.app.waitUntil([&] { return f.steps(60) == std::vector<int>{0, 1}; }));
+	CHECK(f.lane(60).at("steps").at(0).at("length") == 1);
+	CHECK(f.steps(64) == std::vector<int>{0});
+	CHECK(f.lane(64).at("steps").at(0).at("length") == 4);
+	CHECK(f.steps(67) == std::vector<int>{0});
+	f.settle();
+	// With the clicked tie selected, the selected steps' ties at the line are cut; unselected ones
+	// stay.
+	f.app.call("pattern.set", {{"pattern", f.pattern}, {"mode", "poly"}, {"lanes", ties()}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(67, 3), "tied"); }));
+	f.settle();
+	advanceUi();
+	f.click(of(cell(60, 0)));
+	f.click(of(cell(64, 0)), 1, {"shift"});
+	REQUIRE(f.has(cell(60, 0), "selected"));
+	REQUIRE(f.has(cell(64, 0), "selected"));
+	advanceUi();
+	f.click(f.edge(cell(60, 1), 3.0, true), 1, {"alt"});
+	REQUIRE(f.app.waitUntil([&] { return f.steps(60) == std::vector<int>{0, 1}; }));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(64) == std::vector<int>{0, 1}; }));
+	CHECK(f.lane(60).at("steps").at(0).at("length") == 1);
+	CHECK(f.lane(64).at("steps").at(0).at("length") == 1);
+	CHECK(f.steps(67) == std::vector<int>{0});
+	CHECK(f.lane(67).at("steps").at(0).at("length") == 4);
+}
+
+TEST_CASE("a plain click selects only one of several selected steps, and Alt changes a drag as it is pressed", "[ui]")
+{
+	Fixture f;
+	Json lanes = Json::array();
+	lanes.push_back({{"pitch", 36}, {"steps", {{{"index", 0}}, {{"index", 8}}}}});
+	f.app.call("pattern.set", {{"pattern", f.pattern}, {"lanes", lanes}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(36, 8), "on"); }));
+	f.settle();
+	f.click(of(".pattern-tool[pattern-tool=select]"));
+	advanceUi();
+	f.click(of(cell(36, 0)));
+	f.click(of(cell(36, 8)), 1, {"shift"});
+	REQUIRE(f.has(cell(36, 0), "selected"));
+	REQUIRE(f.has(cell(36, 8), "selected"));
+	// A plain click on one of them selects only that one.
+	advanceUi();
+	f.click(of(cell(36, 0)));
+	CHECK(f.has(cell(36, 0), "selected"));
+	CHECK_FALSE(f.has(cell(36, 8), "selected"));
+	// Drag with the mouse, then press Alt: the steps are copied instead of moved (p. 926).
+	advanceUi();
+	f.app.ui().press(f.window, f.center(cell(36, 0)), ui::MouseButton::Left);
+	f.app.ui().move(f.window, f.center(cell(36, 2)));
+	REQUIRE(f.steps(36) == std::vector<int>{2, 8});
+	f.app.ui().key(f.window, "Alt", ui::KeyAction::Down);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.steps(36) == std::vector<int>{0, 2, 8});
+	f.app.ui().release(f.window, f.center(cell(36, 2)), ui::MouseButton::Left);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(36) == std::vector<int>{0, 2, 8}; }));
+	f.settle();
+	// Drag with Alt, then release it: the steps move instead of being copied.
+	advanceUi();
+	f.click(of(cell(36, 8)));
+	REQUIRE(f.has(cell(36, 8), "selected"));
+	advanceUi();
+	f.app.ui().press(f.window, f.center(cell(36, 8)), ui::MouseButton::Left);
+	f.app.ui().move(f.window, f.center(cell(36, 10)), {"alt"});
+	REQUIRE(f.steps(36) == std::vector<int>{0, 2, 8, 10});
+	f.app.ui().key(f.window, "Alt", ui::KeyAction::Up);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.steps(36) == std::vector<int>{0, 2, 10});
+	f.app.ui().release(f.window, f.center(cell(36, 10)), ui::MouseButton::Left);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(36) == std::vector<int>{0, 2, 10}; }));
+}
+
+TEST_CASE("the pattern editor's keys act only while it has the focus, and the Edit commands reach it", "[ui]")
+{
+	test::UiApp app{{1200, 800}};
+	ui::EventDisplay& display = app.appUi().showProject();
+	const uint64_t track = app.call("track.add", {{"type", "instrument"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t pattern = app.call("pattern.add", {{"track", track}}).at("pattern").at("id").get<uint64_t>();
+	const uint64_t part =
+		app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", g_bar}, {"pattern", pattern}})
+			.at("part")
+			.at("id")
+			.get<uint64_t>();
+	const uint64_t plain = app.call("midiPart.add", {{"track", track}, {"position", g_bar}, {"length", g_bar}})
+							   .at("part")
+							   .at("id")
+							   .get<uint64_t>();
+	app.call("pattern.set",
+		{{"pattern", pattern}, {"mode", "poly"},
+			{"lanes",
+				{{{"pitch", 60}, {"steps", {{{"index", 0}, {"velocity", 90}}, {{"index", 4}, {"velocity", 60}}}}}}}});
+	app.call("editor.open", {{"editor", "lower"}, {"parts", {part}}});
+	const auto elements = [&](const std::string& selector)
+	{ return app.ui().dom(std::nullopt, selector, 0).at("elements"); };
+	const auto has = [&](int pitch, int index, const std::string& name)
+	{
+		const Json found = elements("#lower-zone " + cell(pitch, index));
+		if (found.empty())
+			return false;
+		const Json names = found.at(0).value("classes", Json::array());
+		return std::find(names.begin(), names.end(), name) != names.end();
+	};
+	REQUIRE(app.waitUntil([&] { return !elements("#lower-zone .pattern-editor .pattern-step").empty(); }));
+	app.call("editor.set", {{"editor", "lower"}, {"stepInput", true}});
+	REQUIRE(app.waitUntil([&] { return has(60, 0, "step-input"); }));
+	REQUIRE(app.waitUntil([&] { return app.appUi().trackList() != nullptr; }));
+	// With the focus in the project window, Delete deletes the selected part and the pattern editor
+	// takes no keys.
+	advanceUi();
+	app.ui().click(std::nullopt, of("#track-list listitem[value=\"" + std::to_string(track) + "\"] .track-name"),
+		ui::MouseButton::Left, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	display.select({plain});
+	app.shell().step(std::chrono::milliseconds(0));
+	advanceUi();
+	app.ui().key(std::nullopt, "Delete");
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return app.call("project.get").at("midiParts").size() == 1; }));
+	CHECK(app.call("editor.get", {{"editor", "lower"}}).at("stepPosition") == 0);
+	CHECK(has(60, 0, "on"));
+	app.ui().key(std::nullopt, "Mod+A");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK_FALSE(has(60, 0, "selected"));
+	// With the focus in the pattern editor, the arrow keys move the step input cursor and Delete clears
+	// the steps at it, not the selected part.
+	display.select({part});
+	advanceUi();
+	app.ui().click(std::nullopt, of("#lower-zone " + cell(60, 0)), ui::MouseButton::Left, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	app.ui().key(std::nullopt, "Right");
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return app.call("editor.get", {{"editor", "lower"}}).at("stepPosition") == 1; }));
+	app.ui().key(std::nullopt, "Left");
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return app.call("editor.get", {{"editor", "lower"}}).at("stepPosition") == 0; }));
+	app.ui().key(std::nullopt, "Delete");
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return !has(60, 0, "on"); }));
+	CHECK(app.call("project.get").at("midiParts").size() == 1);
+	CHECK(has(60, 4, "on"));
+	// The Edit menu's commands and their keys act on the pattern editor's steps.
+	app.call("editor.set", {{"editor", "lower"}, {"stepInput", false}});
+	REQUIRE(app.waitUntil([&] { return !has(60, 0, "step-input"); }));
+	app.ui().click(std::nullopt, of("#lower-zone .pattern-tool[pattern-tool=select]"), ui::MouseButton::Left, 1, {});
+	advanceUi();
+	app.ui().click(std::nullopt, of("#lower-zone " + cell(60, 4)), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&] { return has(60, 4, "selected"); }));
+	app.ui().key(std::nullopt, "Mod+C");
+	app.shell().step(std::chrono::milliseconds(0));
+	// Paste the copied step over the step at 0 at the empty cell 8 by the context menu? The keyboard
+	// pastes at the selected step; duplicate the step at 4 to 5, then cut it again.
+	app.ui().key(std::nullopt, "Mod+D");
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return has(60, 5, "on"); }));
+	CHECK(has(60, 5, "selected"));
+	app.ui().key(std::nullopt, "Mod+X");
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return !has(60, 5, "on"); }));
+	// Select All and Select None reach the pattern editor too, also from the menu (no zone).
+	app.keys().run("edit.selectAll", Json::object(), app.main(), nullptr);
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return has(60, 4, "selected"); }));
+	CHECK(app.keys().canRun("edit.cut", app.main(), nullptr));
+	app.keys().run("edit.selectNone", Json::object(), app.main(), nullptr);
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return !has(60, 4, "selected"); }));
+	CHECK_FALSE(app.keys().canRun("edit.cut", app.main(), nullptr));
+	// Cut the step at 4 and paste it at the selected step 4 again: the copied step is inserted.
+	advanceUi();
+	app.ui().click(std::nullopt, of("#lower-zone " + cell(60, 4)), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&] { return has(60, 4, "selected"); }));
+	app.ui().key(std::nullopt, "Mod+X");
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return !has(60, 4, "on"); }));
+	app.ui().key(std::nullopt, "Mod+V");
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return has(60, 0, "on"); }));
+	CHECK(app.call("project.get").at("midiParts").size() == 1);
 }

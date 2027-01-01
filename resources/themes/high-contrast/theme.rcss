@@ -2366,6 +2366,11 @@
 	{
 		background-color: #00ffff;
 	}
+	.pattern-step.step-input
+	{
+		border-width: 2dp;
+		border-color: #ffffff;
+	}
 	.pattern-lane.selected .pattern-lane-name
 	{
 		color: #ffff00;

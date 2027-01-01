@@ -1244,6 +1244,7 @@ namespace gnubase::engine
 				require(contains(view.parts, view.activePart),
 					"the active part " + std::to_string(view.activePart) + " isn't one of the parts");
 				const bool opens = !view.open;
+				const bool wasPattern = view.content == "pattern";
 				view.open = true;
 				if (parameters.contains("content"))
 					view.content = parameters.at("content").get<std::string>();
@@ -1257,6 +1258,8 @@ namespace gnubase::engine
 					view.content = "drum"; // Use Drum Editor when Drum Map is assigned (pp. 1221, 1603)
 				else if (opens || showsAudio(view))
 					view.content = "key"; // also over a content that editor.set gave the closed editor
+				if (!wasPattern && view.content == "pattern")
+					view.stepPosition = 0; // the pattern editor's cursor is a step index, not the key editor's ticks
 				requireContent(project, view);
 				return store(editor, view, context);
 			});
@@ -1329,9 +1332,14 @@ namespace gnubase::engine
 					view.parts = checkedParts(project, ids(parameters, "parts"));
 				if (parameters.value("exclusive", false))
 					view.parts.clear();
-				// The tracks show the parts of the content given with them.
+				// The tracks show the parts of the content given with them. The pattern editor's step input cursor is a
+				// step index, so a content that becomes the pattern starts at its first step, not the key editor's
+				// ticks.
+				const bool wasPattern = view.content == "pattern";
 				if (parameters.contains("content"))
 					view.content = parameters.at("content").get<std::string>();
+				if (!wasPattern && view.content == "pattern")
+					view.stepPosition = 0;
 				const bool audio = showsAudio(view);
 				const std::vector<ObjectId> hidden = hiddenTracks(project);
 				for (const ObjectId track : ids(parameters, "showTracks"))
@@ -1685,9 +1693,9 @@ namespace gnubase::engine
 						foundPattern != project.patterns.end(), "no pattern " + std::to_string(part->second.pattern));
 					Pattern& pattern = foundPattern->second;
 					require(pattern.mode != PatternMode::Drum, "step input needs a melodic pattern");
-					require(view.stepPosition >= 0 && view.stepPosition < pattern.length,
-						"the step input cursor isn't within the pattern");
-					const int index = static_cast<int>(view.stepPosition);
+					// A shorter Number of Steps may have left the cursor beyond the pattern: it wraps around it.
+					const int index =
+						static_cast<int>(((view.stepPosition % pattern.length) + pattern.length) % pattern.length);
 					const int length = std::clamp(1 + std::max(parameters.value("steps", 0), 0), 1, pattern.length);
 					std::vector<std::pair<int, int>> notes;
 					std::set<int> seen;

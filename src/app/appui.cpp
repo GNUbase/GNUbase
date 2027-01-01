@@ -3003,6 +3003,14 @@ namespace gnubase::app
 					if (bindInEditor(command.id, list))
 						m_keys.bind(
 							{command.keys, command.id, engine::Json::object(), list ? "listEditor" : "keyEditor"});
+				// The pattern editor's zone: its Cut, Copy, Paste, Duplicate, Select All and Select None act on its
+				// steps
+				// (#3380).
+				if (std::string_view(command.id) == "edit.cut" || std::string_view(command.id) == "edit.copy" ||
+					std::string_view(command.id) == "edit.paste" || std::string_view(command.id) == "edit.duplicate" ||
+					std::string_view(command.id) == "edit.selectAll" ||
+					std::string_view(command.id) == "edit.selectNone")
+					m_keys.bind({command.keys, command.id, engine::Json::object(), "patternEditor"});
 				// F switches the focused key, drum or audio part editor's own auto-scroll (pp. 316, 1192, 693-694).
 				if (std::string(command.id) == "view.autoScroll")
 					for (const char* zone : {"keyEditor", "controllerLanes", "audioPartEditor"})
@@ -7030,6 +7038,18 @@ namespace gnubase::app
 				return;
 			}
 		}
+		// Cut, Copy, Paste, Duplicate, Select All and Select None act on the focused pattern editor's steps (#3380).
+		if (id == "edit.cut" || id == "edit.copy" || id == "edit.paste" || id == "edit.duplicate" ||
+			id == "edit.selectAll" || id == "edit.selectNone")
+		{
+			if (ui::MidiEditor* editor = midiEditorOf(window, zone))
+				if (ui::PatternEditor* pattern = editor->patternEditor())
+				{
+					if (pattern->canEdit(id))
+						pattern->edit(id);
+					return;
+				}
+		}
 		// Delete removes the selected markers, tempo, time signature, arranger, chord or scale events, which the
 		// project window selects instead of events.
 		if (id == "edit.delete" && m_markerLines && m_markerLines->removeSelected())
@@ -7136,6 +7156,14 @@ namespace gnubase::app
 				return editor->canRemove(zone);
 			if (const ui::KeyEditor* keys = keyEditorOf(zone))
 				return keys->canRemove(zone);
+		}
+		// The focused pattern editor's steps (#3380).
+		if (id == "edit.cut" || id == "edit.copy" || id == "edit.paste" || id == "edit.duplicate" ||
+			id == "edit.selectAll" || id == "edit.selectNone")
+		{
+			if (const ui::MidiEditor* editor = midiEditorOf(window, zone))
+				if (const ui::PatternEditor* pattern = editor->patternEditor())
+					return pattern->canEdit(id);
 		}
 		// A focused key editor with a selection enables Cut, Copy, Mute and Unmute for its notes (#2342), and Paste
 		// with notes on the clipboard and an editable part at the project cursor; a focused controller lane Cut, Copy

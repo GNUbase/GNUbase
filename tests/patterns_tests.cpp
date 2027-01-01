@@ -1391,7 +1391,18 @@ TEST_CASE("step input into the pattern editor inserts, ties and moves its cursor
 		f.call("editor.input", {{"editor", "window"}, {"notes", Json::array({{{"pitch", 60}}, {{"pitch", 64}}})}});
 	CHECK(indexesOf(laneOf(mono.at("pattern"), 60)) == std::vector<int>{8});
 	CHECK(laneOf(mono.at("pattern"), 64).is_null());
-	f.call("pattern.set", {{"pattern", patternId}, {"mode", "drum"}});
+	// A shorter Number of Steps can leave the cursor beyond the pattern: editor.input wraps it around the pattern.
+	f.call("pattern.set", {{"pattern", patternId}, {"length", 8}});
+	f.call("editor.set", {{"editor", "window"}, {"stepPosition", 10}});
+	const Json wrapped = f.call("editor.input", {{"editor", "window"}, {"notes", Json::array({{{"pitch", 60}}})}});
+	CHECK(stepAt(laneOf(wrapped.at("pattern"), 60), 2).is_object());
+	CHECK(f.call("editor.get", {{"editor", "window"}}).at("stepPosition") == 3);
+	// The key editor's step cursor is in ticks; a content that becomes the pattern starts at its first step.
+	f.call("editor.set", {{"editor", "window"}, {"content", "key"}, {"stepInput", true}});
+	f.call("editor.set", {{"editor", "window"}, {"stepPosition", 480}});
+	f.call("editor.set", {{"editor", "window"}, {"content", "pattern"}});
+	CHECK(f.call("editor.get", {{"editor", "window"}}).at("stepPosition") == 0);
+	f.call("pattern.set", {{"pattern", patternId}, {"mode", "drum"}, {"length", 16}});
 	f.call("editor.set", {{"editor", "window"}, {"stepPosition", 0}});
 	CHECK_THAT(f.fails("editor.input", {{"editor", "window"}, {"notes", Json::array({{{"pitch", 36}}})}}),
 		ContainsSubstring("melodic"));

@@ -73,9 +73,10 @@ MCP tools and the Lua API reference include these descriptions.
 - **Step input** (p. 920): in the pattern editor's view (`editor.set` `stepInput`) `stepPosition` is the step input
   cursor's step index on the pattern; `editor.input` adds the notes at it as steps (a lane per pitch in poly mode, only
   the lowest note in mono mode), `steps` ties a step that many cells longer, and the cursor moves on by the step's
-  length, wrapping around the pattern; `editor.step` moves the cursor a cell left or right, wrapping. Its Delete and
-  Shift+Left/Right keys, which clear the position or the next or previous one from all lanes, are the editor's
-  (`pattern.set`).
+  length, wrapping around the pattern; `editor.step` moves the cursor a cell left or right, wrapping. A cursor left
+  beyond the pattern by a shorter Number of Steps wraps in `editor.input`, and a content that becomes the pattern starts
+  it at the first step, not at the key editor's ticks. Its Delete and Shift+Left/Right keys, which clear the position or
+  the next or previous one from all lanes, are the editor's (`pattern.set`).
 - **Pattern events** are MIDI parts with a `pattern`: they play it from their start over and over instead of their own
   notes, each lane looping on its own length and resolution. Every change of the pattern is in its events at once. They
   move, copy, split, resize and undo as parts do (#1040): their `patternOffset` (`project.get`) is how many ticks of the
@@ -162,34 +163,48 @@ and MIDI pages set the Event Type ([add-track.md](add-track.md)).
   from C2 to C4 and the lanes' pitches, and adding a step to a pitch without a lane adds its lane. A lane of its own
   length has that many cells.
 - **Draw tool** (p. 923): a click adds a step, or removes the one clicked; a drag to the right adds (or removes) more.
-  In mono mode a step replaces the one at its position on another lane (p. 913); on a tie, the tied steps move to the
-  new pitch from the position clicked, all of them at the tie's start.
+  A click on a step's end without a drag removes the step too, also where narrow cells make the whole cell the tie
+  handle. In mono mode a step replaces the one at its position on another lane (p. 913); on a tie, the tied steps move
+  to the new pitch from the position clicked, all of them at the tie's start.
 - **Step selection tool** (pp. 924-926): a click selects a step, with Shift more, with Ctrl (Cmd) one on or off; a
-  click on an empty cell deselects; a double click adds or removes a step; Ctrl (Cmd)-A selects all steps and
-  Ctrl (Cmd)-Shift-A drops the selection; Delete, Backspace and Edit > Delete delete the selected steps; Alt draws as
-  the draw tool does. A drag of a selected step moves the selected steps by the cells dragged, with Alt held during the
-  drag it copies them instead (in mono mode horizontally only) (p. 926); Ctrl (Cmd)-C, -X, -V and -D copy, cut, paste
-  at the selected step and duplicate the selected steps right after their span (p. 926). The selection loses the steps
+  click on an empty cell deselects; a plain click on one of several selected steps selects only that one when the mouse
+  moves nowhere; a double click adds or removes a step; Ctrl (Cmd)-A selects all steps and Ctrl (Cmd)-Shift-A drops the
+  selection; Delete, Backspace and Edit > Delete delete the selected steps; Alt draws as the draw tool does. A drag of
+  a selected step moves the selected steps by the cells dragged, with Alt held during the drag it copies them instead
+  (in mono mode horizontally only), also when Alt goes down or up after the last mouse move (p. 926). In drum mode the
+  drag moves the steps by the lanes' rows and leaves out the steps that would end beyond the last row. Ctrl (Cmd)-C,
+  -X, -V and -D, the Edit menu's Cut, Copy, Paste, Duplicate, Select All and Select None and their keys act on the
+  pattern editor while it has the focus: cut and copy the selected steps, paste at the selected step and duplicate the
+  selected steps right after their span, the last step's ties included (p. 926). One helper places the steps of moves,
+  pastes, duplicates and Copy Steps to Lane: the index wraps with the lane's length or is left out, the length is
+  capped at the lane's, and the steps the cells cover go, on every lane in mono mode. The selection loses the steps
   the pattern shown no longer has, after a mode switch, a shorter Number of Steps, an undo or a script (#1615), and
-  another part or pattern shown starts without one (#1693).
+  another pattern or part shown starts without one (#1693).
 - **Ties** (pp. 927-928): at a step's end with the draw tool, or with the step selection tool and Alt, the pointer is a
-  double arrow and a drag ties the cells it covers into the step, wrapping past the pattern's end and tying steps there
-  into it; over a tie's grid line the pointer is the scissors and a click cuts the tie into two steps, with the
-  selection tool and Alt of the selected steps at that line. Tie and Split remain on the toolbar and in the Inspector's
-  Edit section.
-- **Legato** (pp. 903, 909): Apply Legato makes every selected step, or every step, extend to the next step of its lane,
-  wrapping around the lane, and Remove Legato sets their lengths back to one.
+  double arrow and a drag ties the cells the mouse covers into the step: dragging left of the step's start leaves it
+  one cell, and past the pattern's end the tie wraps around it and ties the steps there into it. Over a tie's grid line
+  the pointer is the scissors and a click cuts the tie into two steps; with the selection tool and Alt the selected
+  steps' ties are cut at that line when the clicked tie's step is among them, otherwise only the clicked one is. Tie
+  and Split remain on the toolbar and in the Inspector's Edit section.
+- **Legato** (pp. 903, 909): Apply Legato makes every selected step, or every step, extend to the next step, wrapping
+  around the pattern: in mono mode and on lanes that follow the pattern's length and resolution the next step is on
+  any lane that follows it, on a lane of its own length or resolution the next step of that lane. Remove Legato sets
+  their lengths back to one.
 - **Step input** (p. 920): in melodic mode `#pattern-step-input` toggles the engine view's `stepInput`; the cursor's
-  cells have `.step-input`. `editor.input` and `editor.step` insert the steps at the cursor and move it; a click in the
-  steps moves the cursor there, Right and Left Arrow move it a cell (wrapping), Delete clears all steps at it and
-  Shift+Right/Left clears the next or previous column and moves there.
+  cells have `.step-input`, framed by the themes. `editor.input` and `editor.step` insert the steps at the cursor and
+  move it; a click in the steps moves the cursor there, Right and Left Arrow move it a cell (wrapping), Delete clears
+  all steps at it and Shift+Right/Left clears the next or previous column and moves there. These keys are the pattern
+  editor's only while it has the keyboard focus, as the key editor's step keys are. A shorter Number of Steps wraps a
+  cursor beyond the pattern into it.
 - **Context menu** (pp. 901-904): right click on a step lane opens `#pattern-lane-menu`, on a step (or empty cell)
-  `#pattern-step-menu`, which has the same options except the lane control ones; a right click on a step selects it and
-  its lane. Tool options switch the tool; Step Lane Options copy the selected steps or else the lane's to another lane
-  (drum and poly mode), double the lane's resolution, length and steps (drum and poly mode), remove the lane (drum mode)
-  and remove its steps; Pattern Options double the pattern's resolution or length and remove all steps; Step Selection
-  Options cut, copy, paste, delete and duplicate; Edit Options tie, split, apply and remove legato; Lane Control Options
-  rename the lane in place (drum mode, Enter keeps, Escape cancels) and sort the lanes by pitch.
+  `#pattern-step-menu`, which has the same options except the lane control ones; the menus are filled on the right
+  click only. A right click on a step selects it and its lane. Tool options switch the tool; Step Lane Options copy the
+  selected steps or else the lane's to another lane (drum and poly mode, the steps that fit its length), double the
+  lane's resolution, length and steps (drum and poly mode), remove the lane (drum mode) and remove its steps; Pattern
+  Options double the pattern's resolution or length and remove all steps; Step Selection Options cut, copy, paste at
+  the cell clicked, delete and duplicate; Edit Options tie, split, apply and remove legato; Lane Control Options rename
+  the lane in place (drum mode only, whose lanes have a name field; Enter keeps, Escape cancels, and a lane without a
+  name keeps it empty without a name typed) and sort the lanes by pitch.
 - **Edit functions** (pp. 903, 910): Tie joins adjacent steps, Split cuts tied steps into single ones, of the selected
   steps or else of all; Double Length repeats the steps of the lanes that follow the pattern's length, Double
   Resolution doubles the steps' indexes and lengths of the lanes that follow its resolution, and the lengths of those
@@ -233,7 +248,9 @@ and MIDI pages set the Event Type ([add-track.md](add-track.md)).
   (`EngineBinding::handed`).
 - **Commands** (Edit menu, `app::AppUi`): `editor.openPattern` (Open Pattern Editor) opens the selected MIDI parts in
   the editor window's pattern editor; `pattern.loadPreset` and `pattern.savePreset` (Load and Save Pattern Preset...)
-  load a preset into, and save the patterns of, the editor's active track through the OS's file dialogs.
+  load a preset into, and save the patterns of, the editor's active track through the OS's file dialogs. Edit > Cut,
+  Copy, Paste, Duplicate, Select All, Select None and Delete act on the focused pattern editor's steps, like the
+  pattern editor's own keys, and on the project window's events otherwise.
 
 `resources/styles/patterneditor.rcss` lays the lanes and the parameter lane out; the themes color the steps and bars
 (`tools/skin/generate.py`).
@@ -244,9 +261,11 @@ Play with Project and patterns without pattern events; overlapping pattern event
 mode-switching rules and the drum lanes matched from top to bottom for pattern events copied to a track whose pattern
 events are in another mode (p. 937); the pattern events' menu in the event display and Drag Pattern to Project; the
 Inspector's Event Type (pp. 173-178); the Inspector's other sections (Select Pitch, Preview, the lane's own Number of
-Steps, Step Resolution, Play Direction, Swing and Offset); the scale, pitch range and chord lane sections of melodic
-mode and the chord lane's notes mode for the generators; Acoustic Feedback; Randomize Parameter's parameters beyond the
-six (automation, MIDI controllers) and Add Parameter; Auto-Scroll and the playback cursor; the colors menu;
+Steps, Step Resolution, Play Direction, Swing and Offset); the selection rectangle, Shift+double click for the
+following steps, tied steps with the draw tool and Alt, editing several ties at once and from a step's start, editing
+a parameter of all selected steps and Setup Lane Controls (pp. 924-928); the scale, pitch range and chord lane sections
+of melodic mode and the chord lane's notes mode for the generators; Acoustic Feedback; Randomize Parameter's parameters
+beyond the six (automation, MIDI controllers) and Add Parameter; Auto-Scroll and the playback cursor; the colors menu;
 confirmation dialogs for mode switches that lose steps; the reference's own pattern bank files; the notes of pattern
 events in MIDI file export and in the DAWproject content that other applications read, which have the parts' own
 notes.
@@ -289,9 +308,14 @@ notes.
   with Nudge twice, Randomize and Density, drum Randomization, melodic Shapes, Randomization, Voices adding and
   removing, Variation with undo, Density, a step drawn right after a generator and a field change while one is out,
   each through `pattern.generate`; moving and copying steps by dragging, the clipboard's cut, copy, paste and
-  duplicate, ties drawn at a step's end and cut with the scissors, wrapping ties, Apply and Remove Legato on a
-  selection, step input's toolbar button, click, arrows, Delete and Shift+Right, the step lane's and step's context
-  menus with Copy Steps to Lane, Rename, Sort Lanes by Pitch, Double Step Resolution of Step Lane, Remove Step Lane,
-  clearing lanes and patterns and Duplicate, and Randomize Parameter with its range per parameter and selected steps.
-  It also audits the editor, its inspector, its parameter lane, its context menus and all four other menus in pseudo
-  mode.
+  duplicate, ties drawn at a step's end and cut with the scissors, dragging a tie left of its step's start, a click on
+  a step's end without a drag where narrow cells make the whole cell the handle, cutting the clicked or the selected
+  ties, a plain click on one of several selected steps, Alt pressed or released during a drag, moving, copying and
+  pasting across drum rows, duplicating a tie past its span, copying a lane to a shorter one, pasting a tie in mono
+  mode at the cell clicked in the context menu, Apply and Remove Legato on a selection and in mono mode, step input's
+  toolbar button, click, arrows, Delete, Shift+Right and a shorter Number of Steps wrapping the cursor, the keys and
+  Edit menu commands acting only with the pattern editor's focus and reaching it in the lower zone, the step lane's
+  and step's context menus with Copy Steps to Lane, Rename (also an unnamed lane keeping its name empty), Sort Lanes by
+  Pitch, Double Step Resolution of Step Lane, Remove Step Lane, clearing lanes and patterns and Duplicate, and
+  Randomize Parameter with its range per parameter and selected steps. It also audits the editor, its inspector, its
+  parameter lane, its context menus and all four other menus in pseudo mode.
