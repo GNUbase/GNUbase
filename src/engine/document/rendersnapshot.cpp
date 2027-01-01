@@ -780,9 +780,10 @@ namespace gnubase::engine
 				warpEvent(project, event, played, std::move(map), std::move(pitch), snapshot, render);
 		}
 
-		// What still plays on a frozen track: the fader, pan and mute, the strip's sections after the plugin slots, the
-		// post-fader slots, and with a file without them the pre section and the pre-fader slots too; its freeze file
-		// has the rest.
+		// What still plays on a frozen track: the fader, pan and mute, the sends and the cue sends, which read their
+		// curves from the track's source node rather than from its strip, the strip's sections after the plugin slots,
+		// the post-fader slots, and with a file without them the pre section and the pre-fader slots too; its freeze
+		// file has the rest.
 		bool afterFreeze(const AutomationTarget& target, const Freeze& frozen, const Channel& channel)
 		{
 			switch (target.type)
@@ -806,6 +807,7 @@ namespace gnubase::engine
 			case AutomationTargetType::SendOn:
 			case AutomationTargetType::SendPreFader:
 			case AutomationTargetType::SendLevel:
+			case AutomationTargetType::CueSendLevel:
 			case AutomationTargetType::DirectRoute:
 				return true;
 			default:

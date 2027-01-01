@@ -547,6 +547,41 @@ TEST_CASE("a frozen track keeps its post-fader insert slots playing", "[integrat
 	CHECK(turnedDownBy(project.mainMix(), staticMix, 9.0) < 1e-5f);
 }
 
+TEST_CASE("a frozen track's cue send keeps its level lane playing", "[integration]")
+{
+	Session project;
+	const Session::Track audio = project.addTrack("Ramp");
+	run(project.client, "cue.add", {{"format", "stereo"}});
+	run(project.client, "channel.set",
+		{{"channel", audio.channel}, {"cueSends", {{{"cue", 1}, {"on", true}, {"level", 0.0}}}}});
+	const ObjectId lane = run(project.client, "automationLane.add",
+		{{"track", audio.track}, {"target", {{"type", "cueSendLevel"}, {"number", 1}}}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	run(project.client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", -6.0}, {"shape", "step"}}}}});
+	const auto playedCueLevel = [](const Json& values) -> std::optional<double>
+	{
+		for (const Json& channel : values.at("channels"))
+			for (const Json& value : channel.at("values"))
+				if (value.at("target").at("type") == "cueSendLevel")
+					return value.at("value").get<double>();
+		return std::nullopt;
+	};
+	// -6 dB, which a curve keeps to within the last bit.
+	const auto playsSixDecibels = [&playedCueLevel](const Json& values)
+	{
+		const std::optional<double> level = playedCueLevel(values);
+		return level.has_value() && std::abs(*level + 6.0) < 1e-9;
+	};
+	run(project.client, "transport.locate", {{"position", 0}});
+	REQUIRE(playsSixDecibels(run(project.client, "automation.values")));
+	// The lane reads its curve from the track's source node, which the freeze file keeps, so it plays on.
+	run(project.client, "track.freeze", {{"tracks", {audio.track}}, {"tail", 0}});
+	CHECK(playsSixDecibels(run(project.client, "automation.values")));
+}
+
 TEST_CASE("a standalone rack return freezes its routed MIDI and restores its saved freeze", "[integration]")
 {
 	Session session;

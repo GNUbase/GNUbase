@@ -148,7 +148,8 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   own balance panner for its cue mix's format, or the project's pan law on a mono channel, the surround panner with its
   `surround` settings when a mono or stereo channel sends into a cue mix wider than stereo, and its gain glides over one
   audio block, so switching it on or changing its level doesn't click. While a lane of its level reads, the gain comes
-  from the lane frame by frame instead (see below). Post-fader sends follow the fader, mute and mute automation;
+  from the lane frame by frame instead (see below), and the block the send starts to play in glides from the gain it had
+  to the lane's values, as its static gain would. Post-fader sends follow the fader, mute and mute automation;
   pre-fader sends don't follow the mute button, unless the user setting `audio.mutePreSends` is on, and are silent
   while another channel's solo silences their channel or its track is disabled.
 - **Cue send automation** (pp. 522, 888; [automation.md](automation.md)). A track's cue send level is an automation
@@ -156,12 +157,15 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   "Cue Send 1 level" in dB, up to the project's maximum volume). The lane is the track's, as the channel's other lanes
   are, and needs no cue mix: the send plays once the project has that cue mix. While the lane reads, the channel strip
   writes its value into the channel's controls for every frame and the cue send node plays that instead of its static
-  level, so a curve glides without a new graph. `channel.set`'s `cueSends` `level` and `parameter.set` touch the lane
+  level, so a curve glides without a new graph; the bottom of the static level, -144 dB, doesn't keep the lane out
+  although its gain is 0, while a send that is off or bypassed, or a channel that is quiet before the fader, does.
+  `channel.set`'s `cueSends` `level` and `parameter.set` touch the lane
   and write a point while a pass runs, as the fader does (p. 871), and Trim works on the lane as on a volume lane
   (p. 888): a pass in trim mode changes its trim curve, not its points. `automation.values` reports the played level,
   in the channel's `shown` as the `cueSends` entry, which the mixer's and the channel settings window's Cue Sends level
   knob follows; a drag of that knob writes the pass and lets go of it when the mouse is released, as a fader's does, and
-  Q-Link moves another channel's cue send by as much as the played level moved, not the static one.
+  Q-Link moves another channel's cue send by as much as the played level moved, not the static one, whether the level
+  comes from `channel.set` or from `parameter.set` on the `cueSendLevel` target.
 - **Persistence.** Cue mixes and channel cue sends are saved in GNUbase's extra entry in the project file (not in
   `project.xml`). Projects saved before this feature have none and load unchanged.
 
@@ -288,6 +292,8 @@ is on. The panel leaves to the Control Room window the downmix presets' Add and 
 configuration and levels, the cue mix context menu, Auto Disable Talkback (pp. 522, 528), the Input Gain and Phase of
 the monitors and the phones (pp. 521, 529–530), and the Talk button's momentary mode, which a held click gives in the
 window. A cue send's On, pre/post switch and pan have no lanes: the reference automates the cue send's level (p. 888).
+A modulator cannot move a cue send's level: `modulator.set` takes the fader's, pan's, sends', channel strip's,
+instrument's and plugins' parameters, and a cue send's level lane is none of them.
 
 ## Checks
 
