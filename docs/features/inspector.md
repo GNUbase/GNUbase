@@ -153,9 +153,11 @@ no editor is displayed in the lower zone.
                                    row per band: button[param="eq.bands.1.on"], select[param="eq.bands.1.type"] on
                                    bands 1 and 4, valuefield[param="eq.bands.1.frequency"], [param="eq.bands.1.gain"]
                                    and [param="eq.bands.1.q"]
-    [section=strip]                audio channels, hidden by default: a .strip-row for the gate, compressor and
-                                   limiter: their on buttons and their fields (strip.gate.threshold,
-                                   strip.compressor.ratio, strip.limiter.threshold etc.)
+    [section=strip]                audio channels, hidden by default: a .strip-row each for the gate, compressor,
+                                   tools, saturation and limiter: their on buttons, their fields
+                                   (strip.gate.threshold, strip.deEsser.reduction, strip.saturation.drive etc.) and the
+                                   last three's type lists (select[param="strip.tools.type"], strip.saturation.type,
+                                   strip.limiter.type); [strip-module] controls show with their type only
     [section=surround]             audio channels with the surround panner, hidden by default: panner.inspector-panner,
                                    the panner's miniature view with its speaker buttons; a double click opens the
                                    panner's window ([surround.md](surround.md), p. 820)
@@ -297,7 +299,7 @@ no editor is displayed in the lower zone.
   undo and no level-only project reads. Send level drags run at 1024x600 and 1024x684 with Basics and Routing collapsed,
   and must move the level. Constructing the project window's inspector and mixer and selecting a track must produce no
   RML parse errors.
-- **Channel strip** (pp. 473–488, [channel-strip.md](channel-strip.md)): the Pre, Equalizer and Strip sections of an
+- **Channel strip** (pp. 473–489, [channel-strip.md](channel-strip.md)): the Pre, Equalizer and Strip sections of an
   audio channel (audio, instrument, group and effect tracks and folders with a group channel), with the same settings,
   ranges and choices as the mixer's sections. The controls have the mixer's `param` paths (`pre.lowCut.slope`,
   `eq.bands.1.gain`, `strip.compressor.ratio` etc.) and send `channel.set` with `pre`, `eq` or `strip` objects, each

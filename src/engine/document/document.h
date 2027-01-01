@@ -159,6 +159,40 @@ namespace gnubase::engine
 		double release = 50.0;  // ms, 1 to 1000
 	};
 
+	// The settings of the strip's modules beside the gate, the compressor and the brickwall limiter (#3370, reference
+	// manual pp. 485-488), all numbers, switches 0 or 1 and types the choice's index, with their ranges
+	// (stripParameters) and keys (g_stripFields) in stripparameters.h.
+	struct StripModules
+	{
+		double toolsOn = 0.0;
+		double toolsType = 0.0;          // the de-esser or the envelope shaper
+		double deEsserThreshold = -30.0; // dB
+		double deEsserReduction = 50.0;  // %: how much of what is above the threshold goes
+		double deEsserAuto = 0.0;        // the threshold follows the signal's level
+		double deEsserRelease = 50.0;    // ms
+		double deEsserLow = 5000.0;      // Hz: the band's edges
+		double deEsserHigh = 12000.0;    // Hz
+		double deEsserSolo = 0.0;        // plays the band only
+		double deEsserDiff = 0.0;        // plays what the de-esser takes away
+		double shaperAttack = 0.0;       // dB
+		double shaperLength = 20.0;      // ms, of the attack
+		double shaperRelease = 0.0;      // dB
+		double shaperOutput = 0.0;       // dB
+		double saturationOn = 0.0;
+		double saturationType = 0.0;     // tape or tube
+		double saturationDrive = 6.0;    // dB
+		double saturationLow = 0.0;      // dB, of a low shelf
+		double saturationHigh = 20000.0; // Hz, of a high cut, off at the highest
+		double saturationDual = 0.0;     // tape: two machines, one after the other
+		double saturationAutoGain = 1.0; // tape: takes half of the drive back
+		double saturationOutput = 0.0;   // dB
+		double limiterType = 0.0;        // the brickwall limiter or the maximizer
+		double maximizerOptimize = 0.0;  // dB: the gain into the limiting
+		double maximizerMix = 100.0;     // %
+		double maximizerOutput = 0.0;    // dB: the highest level
+		double maximizerSoftClip = 0.0;
+	};
+
 	struct ChannelSections
 	{
 		double gain = 0.0;  // the pre gain, dB, -24 to 24
@@ -172,6 +206,7 @@ namespace gnubase::engine
 		StripGate gate;
 		StripCompressor compressor;
 		StripLimiter limiter;
+		StripModules modules;
 		SurroundPan surround;   // an audio channel's; busses have no panner
 		SpeakerStates speakers; // its destination speakers' solo, mute and disable (p. 829); no panner, none
 	};
@@ -253,11 +288,25 @@ namespace gnubase::engine
 		return std::tie(a.on, a.threshold, a.release) == std::tie(b.on, b.threshold, b.release);
 	}
 
+	inline bool operator==(const StripModules& a, const StripModules& b)
+	{
+		return std::tie(a.toolsOn, a.toolsType, a.deEsserThreshold, a.deEsserReduction, a.deEsserAuto, a.deEsserRelease,
+				   a.deEsserLow, a.deEsserHigh, a.deEsserSolo, a.deEsserDiff, a.shaperAttack, a.shaperLength,
+				   a.shaperRelease, a.shaperOutput, a.saturationOn, a.saturationType, a.saturationDrive,
+				   a.saturationLow, a.saturationHigh, a.saturationDual, a.saturationAutoGain, a.saturationOutput,
+				   a.limiterType, a.maximizerOptimize, a.maximizerMix, a.maximizerOutput, a.maximizerSoftClip) ==
+			std::tie(b.toolsOn, b.toolsType, b.deEsserThreshold, b.deEsserReduction, b.deEsserAuto, b.deEsserRelease,
+				b.deEsserLow, b.deEsserHigh, b.deEsserSolo, b.deEsserDiff, b.shaperAttack, b.shaperLength,
+				b.shaperRelease, b.shaperOutput, b.saturationOn, b.saturationType, b.saturationDrive, b.saturationLow,
+				b.saturationHigh, b.saturationDual, b.saturationAutoGain, b.saturationOutput, b.limiterType,
+				b.maximizerOptimize, b.maximizerMix, b.maximizerOutput, b.maximizerSoftClip);
+	}
+
 	inline bool operator==(const ChannelSections& a, const ChannelSections& b)
 	{
 		return std::tie(a.gain, a.phase, a.lowCut, a.highCut, a.eqBypass, a.eq, a.gate, a.compressor, a.limiter,
-				   a.surround, a.speakers) ==
-			std::tie(b.gain, b.phase, b.lowCut, b.highCut, b.eqBypass, b.eq, b.gate, b.compressor, b.limiter,
+				   a.modules, a.surround, a.speakers) ==
+			std::tie(b.gain, b.phase, b.lowCut, b.highCut, b.eqBypass, b.eq, b.gate, b.compressor, b.limiter, b.modules,
 				b.surround, b.speakers);
 	}
 
@@ -994,7 +1043,9 @@ namespace gnubase::engine
 	// how far the audio's pitch is from that in cents, evenly spaced from start to end. It plays shift semitones
 	// higher, with straighten, 0 to 1, of that part of the curve in straightenFrom to straightenTo (fractions of the
 	// segment) taken out. Tilt and rotate add tiltStart and tiltEnd semitones to the curve at the segment's start and
-	// end, zero at anchor, its place along the segment from 0 to 1 (pp. 679-682).
+	// end, zero at anchor, its place along the segment from 0 to 1 (pp. 679-682). formant shifts its formants by
+	// percent, 100 an octave up (pp. 684-685), volume changes its level in dB (-24 to 24), and muted silences it
+	// (p. 685).
 	struct ClipPitchSegment
 	{
 		time::Samples start = 0;
@@ -1008,6 +1059,9 @@ namespace gnubase::engine
 		double anchor = 0.5;
 		double straightenFrom = 0.0;
 		double straightenTo = 1.0;
+		double formant = 0.0;
+		double volume = 0.0;
+		bool muted = false;
 	};
 
 	// What audio events play: for now, a whole media file. Its fades apply to every event that plays it, at the
@@ -1036,6 +1090,8 @@ namespace gnubase::engine
 		bool fadedIn = false;
 		bool fadedOut = false;
 		std::vector<ClipPitchSegment> pitchSegments; // by start; they don't overlap
+		// Bypasses the clip's pitch, formant and volume changes, playing its audio as it is (reference manual p. 660).
+		bool pitchBypass = false;
 	};
 
 	struct Project;
@@ -1495,6 +1551,8 @@ namespace gnubase::engine
 		time::Ticks patternOffset = 0;
 		// Made by Convert Hitpoints to MIDI Notes, which replaces it when it converts to its track again (#753).
 		bool fromHitpoints = false;
+		// Made by Extract MIDI (clip.extractMidi), which replaces it when it extracts to its track again (#183).
+		bool fromPitchSegments = false;
 		ObjectId group = 0; // as an audio event's
 	};
 
@@ -3023,6 +3081,10 @@ namespace gnubase::engine
 		// the project cycle's start and end while it is on, which starts the loops anew. Set from the editor views and
 		// the transport; not part of undo or the file.
 		std::vector<TrackLoop> trackLoops;
+		// Record in Editor (reference manual pp. 349-350, 1191): the active MIDI parts of the editors that have it on,
+		// the editor window's first; the first one on a track takes what that track records. Set from the editor views;
+		// not part of undo or the file.
+		std::vector<ObjectId> recordParts;
 		std::optional<std::pair<time::Samples, time::Samples>> cycle;
 		// What each mixer hides (#106), by mixer: lower, window1 to window4. Settings, not part of undo.
 		std::map<std::string, MixerView> mixers;
@@ -3496,18 +3558,19 @@ namespace gnubase::engine
 	inline bool operator==(const ClipPitchSegment& a, const ClipPitchSegment& b)
 	{
 		return std::tie(a.start, a.end, a.pitch, a.curve, a.shift, a.straighten, a.tiltStart, a.tiltEnd, a.anchor,
-				   a.straightenFrom, a.straightenTo) ==
+				   a.straightenFrom, a.straightenTo, a.formant, a.volume, a.muted) ==
 			std::tie(b.start, b.end, b.pitch, b.curve, b.shift, b.straighten, b.tiltStart, b.tiltEnd, b.anchor,
-				b.straightenFrom, b.straightenTo);
+				b.straightenFrom, b.straightenTo, b.formant, b.volume, b.muted);
 	}
 
 	inline bool operator==(const Clip& a, const Clip& b)
 	{
 		return std::tie(a.id, a.name, a.media, a.fadeIn, a.fadeOut, a.folder, a.snapPoint, a.regions, a.hitpoints,
 				   a.hitpointFilter, a.warp, a.sourceMedia, a.processes, a.trash, a.fadedIn, a.fadedOut,
-				   a.pitchSegments) ==
+				   a.pitchSegments, a.pitchBypass) ==
 			std::tie(b.id, b.name, b.media, b.fadeIn, b.fadeOut, b.folder, b.snapPoint, b.regions, b.hitpoints,
-				b.hitpointFilter, b.warp, b.sourceMedia, b.processes, b.trash, b.fadedIn, b.fadedOut, b.pitchSegments);
+				b.hitpointFilter, b.warp, b.sourceMedia, b.processes, b.trash, b.fadedIn, b.fadedOut, b.pitchSegments,
+				b.pitchBypass);
 	}
 
 	inline bool operator==(const PoolFolder& a, const PoolFolder& b)
@@ -3594,10 +3657,10 @@ namespace gnubase::engine
 	{
 		return std::tie(a.id, a.track, a.name, a.position, a.length, a.mute, a.lock, a.shared, a.color, a.lane,
 				   a.transpose, a.velocity, a.rootKey, a.independent, a.pattern, a.patternOffset, a.fromHitpoints,
-				   a.group) ==
+				   a.fromPitchSegments, a.group) ==
 			std::tie(b.id, b.track, b.name, b.position, b.length, b.mute, b.lock, b.shared, b.color, b.lane,
 				b.transpose, b.velocity, b.rootKey, b.independent, b.pattern, b.patternOffset, b.fromHitpoints,
-				b.group);
+				b.fromPitchSegments, b.group);
 	}
 
 	// Whether two MIDI parts hold the same notes and controllers, hidden ones too, as shared copies do.

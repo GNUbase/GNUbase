@@ -123,9 +123,11 @@ namespace gnubase::engine::dsp
 		const StretchSettings& settings() const { return m_settings; }
 
 		// In real-time mode these may change between process calls, clamped to the real-time limits. In offline mode
-		// only before the first study or process call.
+		// only before the first study or process call. setFormantShift shifts the formant envelope on its own, in
+		// semitones (the quality, efficient, spectral and smear presets only); zero leaves it to preserveFormants.
 		void setRatio(double ratio) noexcept;
 		void setPitch(double semitones, double cents) noexcept;
+		void setFormantShift(double semitones) noexcept;
 		void setPreserveFormants(bool preserve) noexcept;
 
 		// Real-time latency. Feed startPad() frames before the first real input frame (silence, or the audio before

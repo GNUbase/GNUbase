@@ -183,6 +183,7 @@ add_executable(gnubase-tests
 	lyrics_tests.cpp
 	mainmenu_tests.cpp
 	machinecontrol_tests.cpp
+	mappingassistant_ui_tests.cpp
 	marker_tests.cpp
 	markers_ui_tests.cpp
 	markertrack_ui_tests.cpp
@@ -316,6 +317,7 @@ add_executable(gnubase-tests
 	statusline_tests.cpp
 	stringtable_tests.cpp
 	streaming_tests.cpp
+	stripmodules_tests.cpp
 	studiosetup_tests.cpp
 	stylerules_tests.cpp
 	surround_tests.cpp

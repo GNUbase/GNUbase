@@ -55,6 +55,9 @@ namespace gnubase::ui
 		constexpr int g_pitches = 128;
 		constexpr double g_maxVelocity = 127.0;
 		constexpr float g_edge = 6.0F; // dp at a note's ends where the object selection tool resizes it
+		// dp on the expression editor's borders that grab a smart control, and at its corners and middle (p. 1310).
+		constexpr float g_expressionEdge = 6.0F;
+		constexpr float g_expressionCorner = 12.0F;
 		constexpr std::array<Rml::EventId, 10> g_rootEvents = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
 			Rml::EventId::Mouseover, Rml::EventId::Mouseup, Rml::EventId::Mousescroll, Rml::EventId::Drag,
 			Rml::EventId::Dragend, Rml::EventId::Click, Rml::EventId::Dblclick, Rml::EventId::Change};
@@ -560,7 +563,7 @@ namespace gnubase::ui
 			R"(Toolbar" contextmenu="key-toolbar-setup)" + m_menuSuffix + R"(">)" +
 			section("tools", "toolbar.section.tools", tools) + section("transpose", "keyEditor.transpose", transpose) +
 			inputs +
-			// Neither is in the in-place editor's toolbar (pp. 1259-1260).
+			// None of them is in the in-place editor's toolbar (pp. 1259-1260).
 			(inPlace ? std::string()
 					 : section("snap", "toolbar.section.snap",
 						   R"(<button class="key-input icon-only" setting="snap" command="edit.snap" )"
@@ -574,6 +577,10 @@ namespace gnubase::ui
 								m_menuSuffix +
 								R"(" title="Solo Editor Mode" data-i18n-title="keyEditor.soloEditorMode">)"
 								R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)") +
+						section("recordInEditor", "keyEditor.recordInEditor",
+							R"(<button class="key-input icon-only" setting="recordInEditor" title="Record in Editor" )"
+							R"(data-i18n-title="keyEditor.recordInEditor">)"
+							R"(<svg class="icon" src="../icons/track-record-arm.svg"/></button>)") +
 						// Hidden at first (p. 1142): the toolbar's context menu shows it.
 						section("trackLoop", "trackLoop.independent", trackLoopControls(), true)) +
 			section("lengthQuantize", "keyEditor.lengthQuantize",
@@ -660,10 +667,16 @@ namespace gnubase::ui
 			(inPlace ? "" : R"(<div class="project-cursor off"/>)") +
 			R"(<div class="key-editor-velocity off"/><div class="tool-rectangle"/><div class="key-editor-range"/><div class="key-editor-trim-line"/>)" +
 			(drum ? std::string()
-				  : R"(<div class="key-expression-editor off"><button class="key-expression-type" menu="key-expression-menu)" +
+				  : R"(<div class="key-expression-editor off"><div class="key-expression-controls">)"
+					R"(<button class="key-expression-type" menu="key-expression-menu)" +
 						m_menuSuffix +
 						R"(" title="Parameter Selection" )"
-						R"(data-i18n-title="keyEditor.parameterSelection"/><div class="key-expression-area"/></div>)") +
+						R"(data-i18n-title="keyEditor.parameterSelection"/>)" +
+						R"(<button class="key-input toggle text" setting="expressionOneShot" title="One-Shot Mode" )"
+						R"(data-i18n-title="keyEditor.oneShotMode" data-i18n="keyEditor.oneShot">One-Shot</button>)"
+						R"(<button class="key-input toggle text" setting="expressionHorizontalSnap" )"
+						R"(title="Horizontal Snap" data-i18n-title="keyEditor.horizontalSnap" )"
+						R"(data-i18n="keyEditor.snap">Snap</button></div><div class="key-expression-area"/></div>)") +
 			R"(</div></div>)" +
 			R"(<div class="key-editor-hscroll off"><scrollbarhorizontal class="key-editor-hscroll-control">)"
 			R"(<slidertrack class="key-editor-hscroll-track"/><sliderbar class="key-editor-hscroll-thumb"/>)"
@@ -1006,14 +1019,25 @@ namespace gnubase::ui
 		m_subscriptions.push_back(m_binding.on("laneClipboard.changed",
 			[this](const engine::Event& event)
 			{
+				// Copying notes or lane events replaces what the expression editor's Paste takes.
+				m_expressionClipboard.clear();
 				m_clipboardNotes = event.data.value("notes", int64_t{0});
 				m_clipboardControllers = event.data.value("controllers", int64_t{0});
 				updateNoteMenu();
 			}));
-		m_subscriptions.push_back(
-			m_binding.on("rangeClipboard.changed", [this](const engine::Event&) { askClipboard(); }));
+		m_subscriptions.push_back(m_binding.on("rangeClipboard.changed",
+			[this](const engine::Event&)
+			{
+				m_expressionClipboard.clear();
+				askClipboard();
+			}));
 		// A new project empties the lane clipboard without laneClipboard.changed, and an editor outlives it.
-		m_subscriptions.push_back(m_binding.on("project.reset", [this](const engine::Event&) { askClipboard(); }));
+		m_subscriptions.push_back(m_binding.on("project.reset",
+			[this](const engine::Event&)
+			{
+				m_expressionClipboard.clear();
+				askClipboard();
+			}));
 		askClipboard();
 	}
 
@@ -1153,6 +1177,8 @@ namespace gnubase::ui
 		// A project read sent before metronome.changed has the patterns from before it: keep those of the event.
 		const Json metronome = project.value("metronome", Json::object());
 		const bool clickPatternsChanged = metronome != m_project.value("metronome", Json::object());
+		const std::string previousType = m_view.value("expressionType", std::string("tuning"));
+		const std::vector<std::pair<uint64_t, uint64_t>> previousSelection = m_selection;
 		m_project = project;
 		m_view = view;
 		m_parts.clear();
@@ -1170,6 +1196,7 @@ namespace gnubase::ui
 			expression.shortName = each.value("shortName", std::string());
 			expression.minimum = each.value("minimum", 0.0);
 			expression.maximum = each.value("maximum", 1.0);
+			expression.oneShot = each.value("oneShot", false);
 			m_pluginExpressions.push_back(std::move(expression));
 		}
 		if (!m_project.contains("tracks") || !m_view.contains("parts"))
@@ -1232,11 +1259,35 @@ namespace gnubase::ui
 		// While a selection that select() sent is unanswered, the view can be older than it, such as the editor.changed
 		// of the selection before: the notes stay as the mouse selected them, so that a move right after a click moves
 		// those (#1817). The view after the answer has the selection sent, or a newer one.
-		const std::vector<std::pair<uint64_t, uint64_t>> previousSelection = m_selection;
 		if (m_selectionsOut == 0)
 			m_selection = viewSelection();
 		if (!m_expressionTarget.empty() && previousSelection != m_selection)
 			m_expressionTarget.clear();
+		if (previousSelection != m_selection || previousType != m_view.value("expressionType", std::string("tuning")))
+			m_expressionSelected.clear();
+		// The selected points go when the project no longer has them, such as after an undo or another client's
+		// edit: the next Delete needs the notes' selection, not an empty point selection.
+		{
+			const std::string type = m_view.value("expressionType", std::string("tuning"));
+			for (auto each = m_expressionSelected.begin(); each != m_expressionSelected.end();)
+			{
+				const bool found = std::any_of(m_notes.begin(), m_notes.end(),
+					[&](const Note& note)
+					{
+						return note.part == std::get<0>(*each) && note.id == std::get<1>(*each) &&
+							std::any_of(note.expressions.begin(), note.expressions.end(),
+								[&](const Json& point)
+								{
+									return point.at("type") == type &&
+										point.at("position").get<int64_t>() == std::get<2>(*each);
+								});
+					});
+				if (found)
+					++each;
+				else
+					each = m_expressionSelected.erase(each);
+			}
+		}
 		if (m_rangesOut == 0)
 			m_selectionRange = viewRange();
 		m_baseFrom = 0;
@@ -1989,7 +2040,10 @@ namespace gnubase::ui
 		{
 			const std::string setting = attribute(*button, "setting");
 			const bool enabled = setting != "soloInstrument" || soloable;
-			setClass(button, "checked", enabled && m_view.value(setting, false));
+			bool checked = m_view.value(setting, false);
+			if (setting == "expressionOneShot")
+				checked = checked || oneShotOnly();
+			setClass(button, "checked", enabled && checked);
 			if (enabled == button->HasAttribute("disabled"))
 			{
 				if (enabled)
@@ -2436,7 +2490,7 @@ namespace gnubase::ui
 	}
 
 	std::string KeyEditor::stepsRml(const Json& points, const std::string& type, int64_t offset, int64_t span,
-		int64_t length, int64_t minimum, const std::string& color) const
+		int64_t length, int64_t minimum, const std::string& color, const std::set<int64_t>* selected) const
 	{
 		const auto [low, high] = expressionRange(type);
 		const auto percentOf = [span](int64_t ticks)
@@ -2462,8 +2516,10 @@ namespace gnubase::ui
 			i = next;
 			if (start >= end)
 				continue;
-			rml += R"(<div class="key-expression-step" style="left: )" + percentOf(offset + start) +
-				"%; width: " + percentOf(end - start) + "%; top: " + std::to_string((1.0 - value) * 100.0) + "%;" +
+			rml += std::string(R"(<div class="key-expression-step)") +
+				(selected != nullptr && selected->count(start) != 0 ? " selected" : "") + R"(" style="left: )" +
+				percentOf(offset + start) + "%; width: " + percentOf(end - start) +
+				"%; top: " + std::to_string((1.0 - value) * 100.0) + "%;" +
 				// The expression's Parameter Color (#2120), user data; without one the theme's.
 				(color.empty() ? "" : " background-color: " + color + ";") + R"("/>)";
 		}
@@ -2505,7 +2561,10 @@ namespace gnubase::ui
 		const std::vector<const Note*> notes = expressionNotes();
 		m_expressionOpen = m_expressionOpen && !notes.empty(); // it edits the selected notes
 		if (!m_expressionOpen)
+		{
 			m_expressionTarget.clear();
+			m_expressionSelected.clear();
+		}
 		setClass(editor, "off", !m_expressionOpen);
 		const std::string type = m_view.value("expressionType", std::string("tuning"));
 		// A plugin's name is user data; a common expression's is translated.
@@ -2604,9 +2663,31 @@ namespace gnubase::ui
 		std::string rml;
 		// Joined by the note display's pixels, which are coarser than the editor's over notes narrower than its button.
 		const int64_t pixel = ticksPerPixel();
+		const bool previewing = m_gesture == Gesture::Expression || m_gesture == Gesture::ExpressionMove ||
+			m_gesture == Gesture::ExpressionSmart;
 		for (const Note* note : notes)
-			rml += stepsRml(m_gesture == Gesture::Expression ? edited(*note) : note->expressions, type,
-				note->start - from, to - from, note->length, pixel, expressionColor(note->part, type));
+		{
+			Json preview;
+			const Json* points = &note->expressions;
+			if (m_gesture == Gesture::Expression)
+			{
+				preview = edited(*note);
+				points = &preview;
+			}
+			else if (m_gesture == Gesture::ExpressionMove || m_gesture == Gesture::ExpressionSmart)
+			{
+				preview = transformed(*note);
+				points = &preview;
+			}
+			std::set<int64_t> selectedPositions;
+			if (!previewing || m_gesture == Gesture::Expression)
+				for (const ExpressionPointKey& key : m_expressionSelected)
+					if (std::get<0>(key) == note->part && std::get<1>(key) == note->id)
+						selectedPositions.insert(std::get<2>(key));
+			rml += stepsRml(*points, type, note->start - from, to - from, note->length, pixel,
+				expressionColor(note->part, type), selectedPositions.empty() ? nullptr : &selectedPositions);
+		}
+		rml += R"(<div class="tool-rectangle"/>)";
 		// Compared with what was set last, as the notes are: the element's own RML never equals it, and rebuilding the
 		// lines would free one that a mouse event still goes through.
 		if (Rml::Element* area = editor->QuerySelector(".key-expression-area");
@@ -2629,7 +2710,10 @@ namespace gnubase::ui
 		const double x =
 			std::clamp((event.GetParameter("mouse_x", 0.0F) - origin.x) / std::max(size.x, 1.0F), 0.0F, 1.0F);
 		// At the right edge the last tick of the last note, where a point still plays.
-		const int64_t ticks = std::min<int64_t>(from + std::llround(x * static_cast<double>(to - from)), to - 1);
+		int64_t ticks = std::min<int64_t>(from + std::llround(x * static_cast<double>(to - from)), to - 1);
+		// Horizontal Snap (p. 1309): horizontal edits stick to the editor's grid.
+		if (horizontalSnap())
+			ticks = std::clamp<int64_t>(snap(static_cast<double>(ticks), false), from, std::max<int64_t>(to - 1, from));
 		// The erase tool takes the points within a few dp of the mouse too, so that a click deletes one.
 		const Rml::Context* context = m_root.get()->GetContext();
 		const float ratio = context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0F;
@@ -2649,6 +2733,7 @@ namespace gnubase::ui
 			if (type == "tuning" && event.GetParameter("shift_key", 0) != 0)
 				value = std::round(value);
 			m_painted[ticks] = value;
+			m_paintedValue = value;
 		}
 		renderExpression();
 	}
@@ -2657,13 +2742,17 @@ namespace gnubase::ui
 	{
 		const std::string type = m_view.value("expressionType", std::string("tuning"));
 		Json points = Json::array();
+		const bool oneShot = oneShotActive() && m_tool == KeyTool::Draw;
+		const Json oneShotPoints = oneShot ? drawn(note) : Json();
+		if (oneShot && oneShotPoints.empty())
+			return note.expressions;
 		for (const Json& point : note.expressions)
 		{
 			const int64_t at = note.start + point.at("position").get<int64_t>();
-			if (point.at("type") != type || at < m_paintFrom || at > m_paintTo)
+			if (point.at("type") != type || (!oneShot && (at < m_paintFrom || at > m_paintTo)))
 				points.push_back(point);
 		}
-		for (Json point : drawn(note))
+		for (Json point : oneShot ? oneShotPoints : drawn(note))
 		{
 			point["type"] = type;
 			points.push_back(std::move(point));
@@ -2676,11 +2765,550 @@ namespace gnubase::ui
 	Json KeyEditor::drawn(const Note& note) const
 	{
 		Json points = Json::array();
+		// One-Shot Mode (p. 1309): a click with the draw tool sets one fixed value at the note's start.
+		if (oneShotActive() && m_tool == KeyTool::Draw)
+		{
+			const bool reached = std::any_of(m_painted.begin(), m_painted.end(),
+				[&](const auto& each) { return each.first >= note.start && each.first < note.start + note.length; });
+			if (reached)
+				points.push_back({{"position", 0}, {"value", m_paintedValue}});
+			return points;
+		}
 		std::optional<double> previous;
 		for (const auto& [ticks, value] : m_painted)
 			if (ticks >= note.start && ticks < note.start + note.length && std::exchange(previous, value) != value)
 				points.push_back({{"position", ticks - note.start}, {"value", value}});
 		return points;
+	}
+
+	KeyEditor::ExpressionBox KeyEditor::expressionBox() const
+	{
+		ExpressionBox box;
+		Rml::Element* root = m_root.get();
+		Rml::Element* area = root != nullptr ? root->QuerySelector(".key-expression-area") : nullptr;
+		if (area == nullptr)
+			return box;
+		const Rml::Vector2f origin = area->GetAbsoluteOffset(Rml::BoxArea::Border);
+		const Rml::Vector2f size = area->GetBox().GetSize(Rml::BoxArea::Border);
+		box.x = origin.x;
+		box.y = origin.y;
+		box.width = size.x;
+		box.height = size.y;
+		const Rml::Context* context = root->GetContext();
+		box.ratio = context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0F;
+		const auto [from, to] = expressionSpan();
+		box.from = from;
+		box.to = to;
+		return box;
+	}
+
+	bool KeyEditor::expressionPointSelected(uint64_t part, uint64_t id, int64_t position) const
+	{
+		return m_expressionSelected.count({part, id, position}) != 0;
+	}
+
+	std::optional<KeyEditor::ExpressionPointKey> KeyEditor::expressionPointAt(float mouseX, float mouseY) const
+	{
+		const ExpressionBox box = expressionBox();
+		if (box.width <= 0.0F || box.height <= 0.0F || box.to <= box.from)
+			return std::nullopt;
+		const std::string type = m_view.value("expressionType", std::string("tuning"));
+		const auto [low, high] = expressionRange(type);
+		const float radius = g_edge * box.ratio;
+		std::optional<ExpressionPointKey> best;
+		float bestDistance = radius * radius;
+		for (const Note* note : expressionNotes())
+			for (const Json& point : note->expressions)
+			{
+				if (point.at("type") != type)
+					continue;
+				const int64_t position = point.at("position").get<int64_t>();
+				if (position < 0 || position >= note->length)
+					continue;
+				const float x = box.x +
+					(static_cast<float>(static_cast<double>(note->start + position - box.from) /
+						 static_cast<double>(box.to - box.from)) *
+						box.width);
+				const float value =
+					std::clamp(static_cast<float>((point.at("value").get<double>() - low) / (high - low)), 0.0F, 1.0F);
+				const float y = box.y + ((1.0F - value) * box.height);
+				const float distance = ((mouseX - x) * (mouseX - x)) + ((mouseY - y) * (mouseY - y));
+				if (distance <= bestDistance)
+				{
+					bestDistance = distance;
+					best = ExpressionPointKey{note->part, note->id, position};
+				}
+			}
+		return best;
+	}
+
+	KeyEditor::ExpressionSmart KeyEditor::expressionSmartAt(
+		float mouseX, float mouseY, const ExpressionBox& box, bool alt)
+	{
+		if (box.width <= 0.0F || box.height <= 0.0F || box.ratio <= 0.0F)
+			return ExpressionSmart::None;
+		const float edge = g_expressionEdge * box.ratio;
+		const float corner = g_expressionCorner * box.ratio;
+		const float right = box.x + box.width;
+		const float bottom = box.y + box.height;
+		if (mouseX < box.x || mouseX > right || mouseY < box.y || mouseY > bottom)
+			return ExpressionSmart::None;
+		if (mouseY - box.y <= edge)
+		{
+			if (std::abs(mouseX - ((box.x + right) / 2.0F)) <= corner)
+				return ExpressionSmart::ScaleVertically;
+			if (mouseX - box.x <= corner)
+				return alt ? ExpressionSmart::CompressLeft : ExpressionSmart::TiltLeft;
+			if (right - mouseX <= corner)
+				return alt ? ExpressionSmart::CompressRight : ExpressionSmart::TiltRight;
+			return ExpressionSmart::MoveVertically;
+		}
+		if (bottom - mouseY <= edge)
+			return ExpressionSmart::Stretch;
+		if (right - mouseX <= edge && std::abs(mouseY - ((box.y + bottom) / 2.0F)) <= corner)
+			return alt ? ExpressionSmart::ScaleAroundRelative : ExpressionSmart::ScaleAroundAbsolute;
+		return ExpressionSmart::None;
+	}
+
+	bool KeyEditor::oneShotOnly() const
+	{
+		const std::string type = m_view.value("expressionType", std::string("tuning"));
+		return std::any_of(m_pluginExpressions.begin(), m_pluginExpressions.end(),
+			[&type](const PluginExpression& each) { return each.type == type && each.oneShot; });
+	}
+
+	bool KeyEditor::oneShotActive() const
+	{
+		return m_view.value("expressionOneShot", false) || oneShotOnly();
+	}
+
+	bool KeyEditor::hasExpressionClipboard() const
+	{
+		return m_expressionOpen && !m_expressionClipboard.empty() && !expressionNotes().empty();
+	}
+
+	std::vector<KeyEditor::ExpressionClipPoint> KeyEditor::selectedExpressionPoints(const Note& note) const
+	{
+		const std::string type = m_view.value("expressionType", std::string("tuning"));
+		std::vector<ExpressionClipPoint> points;
+		for (const Json& point : note.expressions)
+			if (point.at("type") == type &&
+				expressionPointSelected(note.part, note.id, point.at("position").get<int64_t>()))
+				points.push_back({point.at("position").get<int64_t>(), point.at("value").get<double>()});
+		return points;
+	}
+
+	void KeyEditor::copyExpressionSelection()
+	{
+		m_expressionClipboard.clear();
+		for (const Note* note : expressionNotes())
+			if (std::vector<ExpressionClipPoint> points = selectedExpressionPoints(*note); !points.empty())
+				m_expressionClipboard.push_back(std::move(points));
+	}
+
+	void KeyEditor::deleteExpressionSelection()
+	{
+		if (!hasExpressionSelection())
+			return;
+		const std::string type = m_view.value("expressionType", std::string("tuning"));
+		std::map<uint64_t, Json> changes;
+		for (const Note* note : expressionNotes())
+		{
+			std::set<int64_t> positions;
+			for (const ExpressionPointKey& key : m_expressionSelected)
+				if (std::get<0>(key) == note->part && std::get<1>(key) == note->id)
+					positions.insert(std::get<2>(key));
+			for (const int64_t position : positions)
+			{
+				const bool exists =
+					std::any_of(note->expressions.begin(), note->expressions.end(), [&](const Json& point)
+						{ return point.at("type") == type && point.at("position").get<int64_t>() == position; });
+				if (exists)
+					changes[note->part].push_back(
+						{{"id", note->id}, {"from", position}, {"to", position}, {"points", Json::array()}});
+			}
+		}
+		m_expressionSelected.clear();
+		renderExpression();
+		Json commands = Json::array();
+		for (auto& [part, items] : changes)
+			commands.push_back({{"command", "note.replaceExpression"},
+				{"parameters", {{"part", part}, {"type", type}, {"notes", items}}}});
+		sendExpressionEdit(m_strings.text("undo.changeNoteExpression"), std::move(commands));
+	}
+
+	void KeyEditor::pasteExpressionSelection()
+	{
+		if (!hasExpressionClipboard())
+			return;
+		const std::vector<const Note*> notes = expressionNotes();
+		const std::string type = m_view.value("expressionType", std::string("tuning"));
+		const auto [low, high] = expressionRange(type);
+		std::map<uint64_t, Json> changes;
+		std::set<ExpressionPointKey> selection;
+		for (size_t i = 0; i < notes.size(); ++i)
+		{
+			const Note* note = notes.at(i);
+			const std::vector<ExpressionClipPoint>& source = m_expressionClipboard.at(i % m_expressionClipboard.size());
+			Json points = Json::array();
+			int64_t from = std::numeric_limits<int64_t>::max();
+			int64_t to = std::numeric_limits<int64_t>::min();
+			for (const ExpressionClipPoint& point : source)
+			{
+				const int64_t position = std::max<int64_t>(point.position, 0);
+				points.push_back({{"position", position}, {"value", std::clamp(point.value, low, high)}});
+				from = std::min(from, position);
+				to = std::max(to, position);
+				selection.emplace(note->part, note->id, position);
+			}
+			if (points.empty())
+				continue;
+			changes[note->part].push_back({{"id", note->id}, {"from", from}, {"to", to}, {"points", points}});
+		}
+		m_expressionSelected = std::move(selection);
+		renderExpression();
+		Json commands = Json::array();
+		for (auto& [part, items] : changes)
+			commands.push_back({{"command", "note.replaceExpression"},
+				{"parameters", {{"part", part}, {"type", type}, {"notes", items}}}});
+		sendExpressionEdit(m_strings.text("undo.changeNoteExpression"), std::move(commands));
+	}
+
+	std::pair<int64_t, double> KeyEditor::expressionMoveDelta() const
+	{
+		const ExpressionBox box = expressionBox();
+		if (box.width <= 0.0F || box.height <= 0.0F)
+			return {};
+		const double dx = m_draggedTo ? m_draggedTo->first - m_pressedX : 0.0;
+		const double dy = m_draggedTo ? m_draggedTo->second - m_pressedY : 0.0;
+		const std::string type = m_view.value("expressionType", std::string("tuning"));
+		const auto [low, high] = expressionRange(type);
+		double dtTicks = (dx / std::max(static_cast<double>(box.width), 1.0)) * static_cast<double>(box.to - box.from);
+		double valueDelta = -(dy / std::max(static_cast<double>(box.height), 1.0)) * (high - low);
+		if (m_expressionConstrain)
+		{
+			if (std::abs(dx) >= std::abs(dy))
+				valueDelta = 0.0;
+			else
+				dtTicks = 0.0;
+		}
+		int64_t dt = std::llround(dtTicks);
+		if (horizontalSnap())
+		{
+			const int64_t target = snap(static_cast<double>(m_expressionAnchor) + dtTicks, false);
+			dt = target - m_expressionAnchor;
+		}
+		return {dt, valueDelta};
+	}
+
+	Json KeyEditor::transformed(const Note& note) const
+	{
+		if (m_gesture != Gesture::ExpressionMove && m_gesture != Gesture::ExpressionSmart)
+			return note.expressions;
+		const ExpressionBox box = expressionBox();
+		const double dx = m_draggedTo ? m_draggedTo->first - m_pressedX : 0.0;
+		const double dy = m_draggedTo ? m_draggedTo->second - m_pressedY : 0.0;
+		if (box.width <= 0.0F || box.height <= 0.0F || (dx == 0.0 && dy == 0.0))
+			return note.expressions;
+		const std::string type = m_view.value("expressionType", std::string("tuning"));
+		const auto [low, high] = expressionRange(type);
+		const double dxNorm = dx / std::max(static_cast<double>(box.width), 1.0);
+		const double dyNorm = dy / std::max(static_cast<double>(box.height), 1.0);
+		if (m_gesture == Gesture::ExpressionMove)
+		{
+			const auto [dt, valueDelta] = expressionMoveDelta();
+			Json result = Json::array();
+			for (const Json& point : note.expressions)
+				if (!(point.at("type") == type &&
+						expressionPointSelected(note.part, note.id, point.at("position").get<int64_t>())))
+					result.push_back(point);
+			const int64_t maximum = std::max<int64_t>(note.length - 1, 0);
+			for (const ExpressionClipPoint& point : selectedExpressionPoints(note))
+				result.push_back({{"type", type}, {"position", std::clamp<int64_t>(point.position + dt, 0, maximum)},
+					{"value", std::clamp(point.value + valueDelta, std::min(low, high), std::max(low, high))}});
+			std::stable_sort(result.begin(), result.end(), [](const Json& a, const Json& b)
+				{ return a.at("position").get<int64_t>() < b.at("position").get<int64_t>(); });
+			return result;
+		}
+		const int64_t length = std::max<int64_t>(note.length, 1);
+		double first = 0.0;
+		double last = 0.0;
+		double minimum = high;
+		double maximumValue = low;
+		bool any = false;
+		for (const Json& point : note.expressions)
+		{
+			if (point.at("type") != type)
+				continue;
+			const int64_t position = point.at("position").get<int64_t>();
+			if (position < 0 || position >= length)
+				continue;
+			first = any ? std::min(first, static_cast<double>(position)) : static_cast<double>(position);
+			last = any ? std::max(last, static_cast<double>(position)) : static_cast<double>(position);
+			minimum = std::min(minimum, point.at("value").get<double>());
+			maximumValue = std::max(maximumValue, point.at("value").get<double>());
+			any = true;
+		}
+		const double delta = -dyNorm * (high - low);
+		const double wide = std::clamp(1.0 + dxNorm, 0.05, 10.0);
+		const double narrow = std::clamp(1.0 - dxNorm, 0.05, 10.0);
+		const double dt = dxNorm * static_cast<double>(box.to - box.from);
+		// Vertical scaling around a value, as the volume curve editor's: the highest point moves by delta, so the
+		// curve's height changes by that much (p. 1310).
+		const auto scaled = [&](double around, double value)
+		{
+			if (maximumValue > minimum)
+				return around + ((value - around) * (maximumValue + delta - minimum) / (maximumValue - minimum));
+			return value + delta;
+		};
+		Json result = Json::array();
+		for (const Json& point : note.expressions)
+		{
+			const int64_t position = point.at("position").get<int64_t>();
+			if (point.at("type") != type || position < 0 || position >= length)
+			{
+				result.push_back(point);
+				continue;
+			}
+			const double originalValue = point.at("value").get<double>();
+			double value = originalValue;
+			auto newPosition = static_cast<double>(position);
+			const double u = static_cast<double>(position) / static_cast<double>(length);
+			switch (m_expressionSmart)
+			{
+			case ExpressionSmart::MoveVertically:
+				value += delta;
+				break;
+			case ExpressionSmart::ScaleVertically:
+				value = scaled(minimum, value); // from the curve's lowest point
+				break;
+			case ExpressionSmart::TiltLeft:
+				if (u <= 0.5)
+					value += delta * (1.0 - (u / 0.5));
+				break;
+			case ExpressionSmart::TiltRight:
+				if (u >= 0.5)
+					value += delta * ((u - 0.5) / 0.5);
+				break;
+			case ExpressionSmart::CompressLeft:
+				if (u <= 0.5)
+					newPosition = (0.5 + ((u - 0.5) * narrow)) * static_cast<double>(length);
+				break;
+			case ExpressionSmart::CompressRight:
+				if (u >= 0.5)
+					newPosition = (0.5 + ((u - 0.5) * wide)) * static_cast<double>(length);
+				break;
+			case ExpressionSmart::ScaleAroundRelative:
+				value = scaled(any ? (minimum + maximumValue) / 2.0 : (low + high) / 2.0, value);
+				break;
+			case ExpressionSmart::ScaleAroundAbsolute:
+				value = scaled((low + high) / 2.0, value);
+				break;
+			case ExpressionSmart::Stretch:
+				// From the curve's left edge, as the volume curve editor stretches from its box's left.
+				if (any && last > first)
+					newPosition = first +
+						((static_cast<double>(position) - first) * std::max(0.0, (last - first) + dt) / (last - first));
+				break;
+			case ExpressionSmart::None:
+				break;
+			}
+			int64_t moved = std::clamp<int64_t>(std::llround(newPosition), 0, std::max<int64_t>(length - 1, 0));
+			if (horizontalSnap() && moved != position)
+			{
+				const int64_t snapped = snap(static_cast<double>(note.start + moved), false);
+				moved = std::clamp<int64_t>(snapped - note.start, 0, std::max<int64_t>(length - 1, 0));
+			}
+			const double clamped = std::clamp(value, std::min(low, high), std::max(low, high));
+			if (moved == position && clamped == originalValue)
+			{
+				result.push_back(point);
+				continue;
+			}
+			Json changed = point;
+			changed["position"] = moved;
+			changed["value"] = clamped;
+			result.push_back(std::move(changed));
+		}
+		return result;
+	}
+
+	void KeyEditor::expressionDragRect(const Rml::Event& event)
+	{
+		Rml::Element* rectangle =
+			m_root.get() != nullptr ? m_root.get()->QuerySelector(".key-expression-area .tool-rectangle") : nullptr;
+		if (rectangle == nullptr)
+			return;
+		const ExpressionBox box = expressionBox();
+		if (box.width <= 0.0F || box.height <= 0.0F || box.ratio <= 0.0F)
+			return;
+		const float x0 = std::clamp(m_pressedX, box.x, box.x + box.width);
+		const float y0 = std::clamp(m_pressedY, box.y, box.y + box.height);
+		const float x1 = std::clamp(event.GetParameter("mouse_x", 0.0F), box.x, box.x + box.width);
+		const float y1 = std::clamp(event.GetParameter("mouse_y", 0.0F), box.y, box.y + box.height);
+		rectangle->SetClass("shown", true);
+		rectangle->SetProperty(
+			Rml::PropertyId::Left, Rml::Property((std::min(x0, x1) - box.x) / box.ratio, Rml::Unit::DP));
+		rectangle->SetProperty(
+			Rml::PropertyId::Top, Rml::Property((std::min(y0, y1) - box.y) / box.ratio, Rml::Unit::DP));
+		rectangle->SetProperty(Rml::PropertyId::Width, Rml::Property(std::abs(x1 - x0) / box.ratio, Rml::Unit::DP));
+		rectangle->SetProperty(Rml::PropertyId::Height, Rml::Property(std::abs(y1 - y0) / box.ratio, Rml::Unit::DP));
+	}
+
+	void KeyEditor::expressionSelectRect(const Rml::Event& event)
+	{
+		if (Rml::Element* rectangle =
+				m_root.get() != nullptr ? m_root.get()->QuerySelector(".key-expression-area .tool-rectangle") : nullptr)
+			rectangle->SetClass("shown", false);
+		if (!dragged(event))
+			return;
+		const ExpressionBox box = expressionBox();
+		if (box.width <= 0.0F || box.height <= 0.0F || box.to <= box.from)
+			return;
+		const float x0 =
+			std::clamp(std::min(m_pressedX, event.GetParameter("mouse_x", 0.0F)), box.x, box.x + box.width);
+		const float x1 =
+			std::clamp(std::max(m_pressedX, event.GetParameter("mouse_x", 0.0F)), box.x, box.x + box.width);
+		const float y0 =
+			std::clamp(std::min(m_pressedY, event.GetParameter("mouse_y", 0.0F)), box.y, box.y + box.height);
+		const float y1 =
+			std::clamp(std::max(m_pressedY, event.GetParameter("mouse_y", 0.0F)), box.y, box.y + box.height);
+		const std::string type = m_view.value("expressionType", std::string("tuning"));
+		const auto [low, high] = expressionRange(type);
+		const bool keep = m_pressShift || m_pressCtrl;
+		std::set<ExpressionPointKey> selection = keep ? m_expressionSelected : std::set<ExpressionPointKey>{};
+		for (const Note* note : expressionNotes())
+			for (const Json& point : note->expressions)
+			{
+				if (point.at("type") != type)
+					continue;
+				const int64_t position = point.at("position").get<int64_t>();
+				if (position < 0 || position >= note->length)
+					continue;
+				const double value = std::clamp((point.at("value").get<double>() - low) / (high - low), 0.0, 1.0);
+				const float x = box.x +
+					(static_cast<float>(static_cast<double>(note->start + position - box.from) /
+						 static_cast<double>(box.to - box.from)) *
+						box.width);
+				const float y = box.y + (static_cast<float>(1.0 - value) * box.height);
+				if (x < x0 || x > x1 || y < y0 || y > y1)
+					continue;
+				const ExpressionPointKey key{note->part, note->id, position};
+				const auto found = selection.find(key);
+				if (found == selection.end())
+					selection.insert(key);
+				else if (m_pressCtrl)
+					selection.erase(found);
+			}
+		m_expressionSelected = std::move(selection);
+		renderExpression();
+	}
+
+	void KeyEditor::expressionMoveDrag(const Rml::Event& event)
+	{
+		m_expressionConstrain = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+		m_draggedTo = std::make_pair(event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F));
+		renderExpression();
+	}
+
+	void KeyEditor::expressionSmartDrag(const Rml::Event& event)
+	{
+		m_expressionConstrain = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+		m_draggedTo = std::make_pair(event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F));
+		renderExpression();
+	}
+
+	void KeyEditor::endExpressionSelection(const Rml::Event& event)
+	{
+		const Gesture gesture = std::exchange(m_gesture, Gesture::None);
+		const std::string type = m_view.value("expressionType", std::string("tuning"));
+		if (gesture == Gesture::ExpressionMove)
+		{
+			m_expressionConstrain = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+			m_draggedTo = std::make_pair(event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F));
+			const auto [dt, valueDelta] = expressionMoveDelta();
+			if (dt == 0 && valueDelta == 0.0)
+			{
+				renderExpression();
+				return;
+			}
+			const auto [low, high] = expressionRange(type);
+			std::map<uint64_t, Json> changes;
+			std::set<ExpressionPointKey> selection;
+			for (const Note* note : expressionNotes())
+			{
+				const std::vector<ExpressionClipPoint> selected = selectedExpressionPoints(*note);
+				if (selected.empty())
+					continue;
+				std::set<int64_t> original;
+				std::map<int64_t, Json> added;
+				const int64_t maximum = std::max<int64_t>(note->length - 1, 0);
+				for (const ExpressionClipPoint& point : selected)
+				{
+					original.insert(point.position);
+					const int64_t position = std::clamp<int64_t>(point.position + dt, 0, maximum);
+					const double value = std::clamp(point.value + valueDelta, std::min(low, high), std::max(low, high));
+					added[position].push_back({{"position", position}, {"value", value}});
+					selection.emplace(note->part, note->id, position);
+				}
+				for (const int64_t position : original)
+					changes[note->part].push_back(
+						{{"id", note->id}, {"from", position}, {"to", position}, {"points", Json::array()}});
+				for (auto& [position, points] : added)
+				{
+					for (const Json& point : note->expressions)
+						if (point.at("type") == type && point.at("position").get<int64_t>() == position &&
+							!expressionPointSelected(note->part, note->id, position))
+							points.push_back({{"position", position}, {"value", point.at("value")}});
+					changes[note->part].push_back(
+						{{"id", note->id}, {"from", position}, {"to", position}, {"points", points}});
+				}
+			}
+			m_expressionSelected = std::move(selection);
+			m_draggedTo.reset();
+			renderExpression();
+			Json commands = Json::array();
+			for (auto& [part, items] : changes)
+				commands.push_back({{"command", "note.replaceExpression"},
+					{"parameters", {{"part", part}, {"type", type}, {"notes", items}}}});
+			sendExpressionEdit(m_strings.text("undo.changeNoteExpression"), std::move(commands));
+			return;
+		}
+		if (gesture == Gesture::ExpressionSmart)
+		{
+			m_gesture = Gesture::ExpressionSmart;
+			m_expressionConstrain = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+			m_draggedTo = std::make_pair(event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F));
+			std::map<uint64_t, Json> changes;
+			for (const Note* note : expressionNotes())
+			{
+				Json next = transformed(*note);
+				if (next == note->expressions)
+					continue;
+				int64_t to = 0;
+				for (const Json& point : note->expressions)
+					if (point.at("type") == type)
+						to = std::max(to, point.at("position").get<int64_t>());
+				Json points = Json::array();
+				for (const Json& point : next)
+					if (point.at("type") == type)
+					{
+						points.push_back({{"position", point.at("position")}, {"value", point.at("value")}});
+						to = std::max(to, point.at("position").get<int64_t>());
+					}
+				changes[note->part].push_back({{"id", note->id}, {"from", 0}, {"to", to}, {"points", points}});
+			}
+			m_expressionSelected.clear();
+			m_expressionSmart = ExpressionSmart::None;
+			m_draggedTo.reset();
+			m_gesture = Gesture::None;
+			renderExpression();
+			Json commands = Json::array();
+			for (auto& [part, items] : changes)
+				commands.push_back({{"command", "note.replaceExpression"},
+					{"parameters", {{"part", part}, {"type", type}, {"notes", items}}}});
+			sendExpressionEdit(m_strings.text("undo.changeNoteExpression"), std::move(commands));
+		}
 	}
 
 	// The info line (p. 1199): the first selected note's start, end and length in the ruler's time format, pitch,
@@ -3169,13 +3797,15 @@ namespace gnubase::ui
 
 	bool KeyEditor::canRemove(const Rml::Element* zone) const
 	{
-		return onLane(zone) ? m_lanes->canRemove() : hasSelection();
+		return onLane(zone) ? m_lanes->canRemove() : (hasExpressionSelection() || hasSelection());
 	}
 
 	void KeyEditor::removeSelected(const Rml::Element* zone)
 	{
 		if (onLane(zone))
 			m_lanes->removeSelected();
+		else if (hasExpressionSelection())
+			deleteExpressionSelection();
 		else
 			removeNotes(selectedNotes());
 	}
@@ -3208,13 +3838,14 @@ namespace gnubase::ui
 
 	bool KeyEditor::canCopy(const Rml::Element* zone) const
 	{
-		return onControllerLane(zone) ? m_lanes->hasSelection() : hasSelection();
+		return onControllerLane(zone) ? m_lanes->hasSelection() : (hasExpressionSelection() || hasSelection());
 	}
 
 	bool KeyEditor::canPaste(const Rml::Element* zone) const
 	{
-		return onControllerLane(zone) ? m_clipboardNotes + m_clipboardControllers > 0 && m_lanes->canPaste()
-									  : canPasteNotes();
+		if (onControllerLane(zone))
+			return m_clipboardNotes + m_clipboardControllers > 0 && m_lanes->canPaste();
+		return hasExpressionClipboard() || canPasteNotes();
 	}
 
 	// Copy (Mod+C, pp. 1180, 1189): the selected notes of every part go on the lane clipboard in one note.copy, so that
@@ -3223,12 +3854,19 @@ namespace gnubase::ui
 	{
 		if (onControllerLane(zone))
 		{
+			m_expressionClipboard.clear();
 			m_lanes->copySelected();
+			return;
+		}
+		if (hasExpressionSelection())
+		{
+			copyExpressionSelection();
 			return;
 		}
 		const std::vector<const Note*> notes = selectedNotes();
 		if (notes.empty())
 			return;
+		m_expressionClipboard.clear();
 		m_binding.send("note.copy", {{"copies", copyList(notes)}});
 	}
 
@@ -3237,15 +3875,26 @@ namespace gnubase::ui
 	void KeyEditor::cutSelected(const Rml::Element* zone)
 	{
 		if (onControllerLane(zone))
+		{
+			m_expressionClipboard.clear();
 			m_lanes->cutSelected();
+		}
+		else if (hasExpressionSelection())
+		{
+			copyExpressionSelection();
+			deleteExpressionSelection();
+		}
 		else
+		{
 			cutNotes(selectedNotes());
+		}
 	}
 
 	void KeyEditor::cutNotes(const std::vector<const Note*>& notes)
 	{
 		if (notes.empty())
 			return;
+		m_expressionClipboard.clear();
 		edit(m_strings.text("undo.cut"),
 			Json::array({{{"command", "note.cut"}, {"parameters", {{"copies", copyList(notes)}}}}}));
 	}
@@ -3256,6 +3905,8 @@ namespace gnubase::ui
 			return;
 		if (onControllerLane(zone))
 			m_lanes->paste();
+		else if (hasExpressionClipboard())
+			pasteExpressionSelection();
 		else
 			pasteNotes();
 	}
@@ -3544,6 +4195,7 @@ namespace gnubase::ui
 		}
 		else if (action == "copy")
 		{
+			m_expressionClipboard.clear();
 			m_binding.send("note.copy", {{"copies", copyList(notes)}});
 		}
 		else if (action == "delete")
@@ -3948,8 +4600,10 @@ namespace gnubase::ui
 			// while the button is held but nothing is hovered; in the editor the root's mousemove computes the same
 			// absolute state, so both are harmless.
 			if (m_gesture == Gesture::ZoomScroll || m_gesture == Gesture::HorizontalScroll ||
-				m_gesture == Gesture::Draw || m_gesture == Gesture::Expression || m_gesture == Gesture::Select ||
-				m_gesture == Gesture::Trim || m_gesture == Gesture::Line || m_gesture == Gesture::Range)
+				m_gesture == Gesture::Draw || m_gesture == Gesture::Expression ||
+				m_gesture == Gesture::ExpressionSelect || m_gesture == Gesture::ExpressionMove ||
+				m_gesture == Gesture::ExpressionSmart || m_gesture == Gesture::Select || m_gesture == Gesture::Trim ||
+				m_gesture == Gesture::Line || m_gesture == Gesture::Range)
 				drag(event);
 			break;
 		case Rml::EventId::Mouseup:
@@ -4135,19 +4789,73 @@ namespace gnubase::ui
 				inEditor = inEditor || each == editor;
 				inArea = inArea || each == paintArea;
 			}
+			const float mouseX = event.GetParameter("mouse_x", 0.0F);
+			const float mouseY = event.GetParameter("mouse_y", 0.0F);
 			if (!inEditor)
 			{
 				m_expressionOpen = false;
 				m_expressionTarget.clear();
+				m_expressionSelected.clear();
 				renderExpression();
 			}
-			else if (inArea && (m_tool == KeyTool::Draw || m_tool == KeyTool::Erase))
+			else if (inArea)
 			{
-				m_gesture = Gesture::Expression;
-				m_painted.clear();
-				m_paintFrom = std::numeric_limits<int64_t>::max();
-				m_paintTo = std::numeric_limits<int64_t>::min();
-				paint(event);
+				m_pressedX = mouseX;
+				m_pressedY = mouseY;
+				m_pressShift = event.GetParameter("shift_key", 0) != 0;
+				m_pressCtrl = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+				m_snapOff = false;
+				m_draggedTo.reset();
+				m_gesture = Gesture::None;
+				if (m_tool == KeyTool::Draw || m_tool == KeyTool::Erase)
+				{
+					m_gesture = Gesture::Expression;
+					m_painted.clear();
+					m_paintFrom = std::numeric_limits<int64_t>::max();
+					m_paintTo = std::numeric_limits<int64_t>::min();
+					paint(event);
+				}
+				else if (m_tool == KeyTool::ObjectSelection)
+				{
+					// A point at the border of the range comes before the smart controls there (p. 1310).
+					if (const std::optional<ExpressionPointKey> point = expressionPointAt(mouseX, mouseY))
+					{
+						if (m_pressShift)
+						{
+							m_expressionSelected.insert(*point);
+							renderExpression();
+							return;
+						}
+						if (m_expressionSelected.count(*point) == 0)
+						{
+							m_expressionSelected.clear();
+							m_expressionSelected.insert(*point);
+						}
+						for (const Note* note : expressionNotes())
+							if (note->part == std::get<0>(*point) && note->id == std::get<1>(*point))
+							{
+								m_expressionAnchor = note->start + std::get<2>(*point);
+								break;
+							}
+						m_expressionConstrain = false;
+						m_gesture = Gesture::ExpressionMove;
+						renderExpression();
+						return;
+					}
+					const ExpressionBox box = expressionBox();
+					const ExpressionSmart smart =
+						expressionSmartAt(mouseX, mouseY, box, event.GetParameter("alt_key", 0) != 0);
+					if (smart != ExpressionSmart::None)
+					{
+						m_expressionSmart = smart;
+						m_gesture = Gesture::ExpressionSmart;
+						return;
+					}
+					if (!m_pressShift && !m_pressCtrl)
+						m_expressionSelected.clear();
+					m_gesture = Gesture::ExpressionSelect;
+					renderExpression();
+				}
 			}
 			return;
 		}
@@ -4627,6 +5335,21 @@ namespace gnubase::ui
 			paint(event);
 			return;
 		}
+		if (m_gesture == Gesture::ExpressionSelect)
+		{
+			expressionDragRect(event);
+			return;
+		}
+		if (m_gesture == Gesture::ExpressionMove)
+		{
+			expressionMoveDrag(event);
+			return;
+		}
+		if (m_gesture == Gesture::ExpressionSmart)
+		{
+			expressionSmartDrag(event);
+			return;
+		}
 		if (m_gesture == Gesture::Draw)
 		{
 			if (Rml::Element* drawn = m_drawn.get())
@@ -5051,8 +5774,26 @@ namespace gnubase::ui
 		m_gesture = Gesture::None;
 		const std::string type = m_view.value("expressionType", std::string("tuning"));
 		const bool behind = expressionBehind();
+		const bool oneShot = oneShotActive() && m_tool == KeyTool::Draw;
 		std::map<uint64_t, Json> changes;
 		for (const Note* note : expressionNotes())
+		{
+			if (oneShot)
+			{
+				const Json oneShotPoints = drawn(*note);
+				if (oneShotPoints.empty())
+					continue;
+				Json change = noteChange(note->id);
+				int64_t last = 0;
+				for (const Json& point : note->expressions)
+					if (point.at("type") == type)
+						last = std::max(last, point.at("position").get<int64_t>());
+				change["from"] = 0;
+				change["to"] = last;
+				change["points"] = oneShotPoints;
+				changes[note->part].push_back(change);
+				continue;
+			}
 			if ((behind && m_paintFrom < note->start + note->length && m_paintTo >= note->start) ||
 				edited(*note) != note->expressions)
 			{
@@ -5062,18 +5803,24 @@ namespace gnubase::ui
 				change["points"] = drawn(*note);
 				changes[note->part].push_back(change);
 			}
+		}
 		m_painted.clear();
 		renderExpression(); // the notes as they are, until the engine's change shows the edit
 		Json commands = Json::array();
 		for (auto& [part, items] : changes)
 			commands.push_back({{"command", "note.replaceExpression"},
 				{"parameters", {{"part", part}, {"type", type}, {"notes", items}}}});
+		// The engine's name for the step, so that the same gesture gets the same name whether it changes one part (a
+		// lone note.replaceExpression) or several (a history.transaction).
+		sendExpressionEdit(m_strings.text("undo.changeNoteExpression"), std::move(commands));
+	}
+
+	void KeyEditor::sendExpressionEdit(const std::string& description, Json commands)
+	{
 		if (commands.empty())
 			return;
 		++m_expressionEdits;
-		// The engine's name for the step, so that the same gesture gets the same name whether it changes one part (a
-		// lone note.replaceExpression) or several (a history.transaction).
-		edit(m_strings.text("undo.changeNoteExpression"), std::move(commands),
+		edit(description, std::move(commands),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired())
@@ -5103,6 +5850,17 @@ namespace gnubase::ui
 			m_gesture = Gesture::Expression;
 			paint(event);
 			endExpression();
+			return;
+		}
+		if (gesture == Gesture::ExpressionSelect)
+		{
+			expressionSelectRect(event);
+			return;
+		}
+		if (gesture == Gesture::ExpressionMove || gesture == Gesture::ExpressionSmart)
+		{
+			m_gesture = gesture;
+			endExpressionSelection(event);
 			return;
 		}
 		if (gesture == Gesture::SoundOrder)
@@ -5337,6 +6095,10 @@ namespace gnubase::ui
 			{".key-editor-grid .tool-rectangle", ".key-editor-grid .key-editor-range", ".key-editor-trim-line"})
 			if (Rml::Element* element = m_root.get()->QuerySelector(shown))
 				element->SetClass("shown", false);
+		if (Rml::Element* rectangle = m_root.get()->QuerySelector(".key-expression-area .tool-rectangle"))
+			rectangle->SetClass("shown", false);
+		m_expressionSmart = ExpressionSmart::None;
+		m_draggedTo.reset();
 		m_pressed.reset();
 		placeItems();
 		dragDuringGesture();
