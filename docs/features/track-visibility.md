@@ -24,6 +24,20 @@ mixers whose channel visibility follows the tracks'.
   track, announces it twice. Hidden tracks play as usual. `Project::trackVisibility` itself, and `trackVisibility` in
   `project.get`, hold the stored form, the folder without the tracks it hides: readers go through `hiddenTracks` or
   `trackVisibility.get`, which add them.
+- `hiddenTypes`: the track types the track list hides (Set Track Type Filter, pp. 58, 67-68), sorted, as `track.add`
+  names them: `audio`, `midi`, `marker` and so on. A filter of its own, which no configuration holds, which isn't an
+  undo step and which the mixers that follow the tracks don't take: only the track list and the event display hide
+  those tracks. An unknown name is refused, and a file's unknown names, and one twice, are dropped.
+- `trackVisibility.showTracksWithData` (`range`: `all`, `cursor` or `locators`, p. 67) is the agent that hides the
+  tracks without audio events, audio parts or MIDI parts in the range, and the folders around the tracks that have
+  them; the tracks of other kinds, which hold none of these, hide too. It is a visibility change as `set` makes one.
+- `trackVisibility.undoVisibility` and `trackVisibility.redoVisibility` (Undo and Redo Visibility Change, pp. 456-457):
+  the visibility goes back to the one before the last change, or forward to the one it last undid, up to 10 changes
+  back. A visibility change is a `set` that changes `hidden` or `hiddenTypes` and a `showTracksWithData`; the
+  configurations and the sync are settings that stay, as the mixers' zoom does, and a new change drops what was undone.
+  Each step emits `trackVisibility.changed`, and `mixer.changed` for the mixers that follow, which is a visibility
+  change of those mixers' own; the history isn't kept in the file. With nothing to undo or redo, the project doesn't
+  count as modified and no event goes out.
 - `sync`: the mixer window (`window1` to `window4`) whose channel visibility follows the tracks', or empty (Sync
   Visibility of Project and Mixer, p. 82): one window at a time. The lower zone's mixer (`lower`) always follows
   (p. 81).
@@ -31,7 +45,9 @@ mixers whose channel visibility follows the tracks'.
   active one's name; `modified` (read only) says whether the hidden tracks differ from it, which the toolbar shows with
   an asterisk. `configurations` replaces the list (Add, Update, Rename, Delete and reorder are all that);
   `configuration` makes one active and, without `hidden`, hides its tracks, with those inside its folders now, also in
-  a transaction after a `track.add` or `track.move` (#1539). Folders are kept as in `hidden`: a track hidden on its own
+  a transaction after a `track.add` or `track.move` (#1539); `configurationPosition` does the same for the position of
+  the configuration in the list, counted from 1, which the key commands for the first eight configurations send and
+  Move Configuration to Position changes (p. 455). Folders are kept as in `hidden`: a track hidden on its own
   inside a hidden folder stays in the configuration when it leaves the folder. Which tracks are hidden on their own
   comes from the configuration of the same name. The one new name in a list without the active one is its rename, as
   Rename Configuration sends it, and takes them from the active one; of several new names, none does (#1694). Any
@@ -72,8 +88,18 @@ and hidden again (#1622).
 and sends `trackVisibility.set`.
 
 ```
-#track-visibility-configurations          toolbar: the active configuration, " *" while modified; "Configurations" for none
-#track-visibility-configurations-menu     menuitem[visibility-configuration=add|update|rename|delete], then menuitem[configuration=<name>]
+#track-type-filter                        the track list's global controls: .checked while a type is hidden; menu
+                                          #track-type-filter-menu, menuitem[type=toggle][track-type=<type>] per type
+                                          the project has, checked while that type shows
+#track-visibility-agents                  the same: menu #track-visibility-agents-menu,
+                                          menuitem[agent=showAll|showSelected|hideSelected|data-all|
+                                          data-cursor|data-locators|undo|redo]
+#visible-track-count                      how many tracks the list shows of all of them, "4 of 6"
+#track-visibility-configurations          toolbar: the active configuration, " *" while modified;
+                                          "Configurations" for none
+#track-visibility-configurations-menu     menuitem[visibility-configuration=add|update|rename|delete],
+                                          Move Configuration to Position with
+                                          menuitem[configuration-position=<n>], then menuitem[configuration=<name>]
 .visibility-page[page=track]              the Visibility tab's Track page; .hidden while the other one shows
   #track-visibility-sync                  Sync Visibility of Project and Mixer: On/Off, .checked while on; menu #track-visibility-sync-menu
   .track-visibility-list
@@ -88,8 +114,20 @@ and sends `trackVisibility.set`.
   however deep: the code sizes each `.track-visibility-indent` from the level, as the tree views do (#906). The =
   button's menu has Sync Project and Mixer 1 to 4; the checked one again switches the sync off.
 - **Track list**: `ui::TrackList` follows `trackVisibility.changed` too. Rows of hidden tracks get the state class
-  `.filtered`, which the style sheet hides, and the event display leaves their lanes out
-  (`EventDisplay::setHiddenTracks`), like folded folders' tracks; Up and Down skip them.
+  `.filtered`, which the style sheet hides, and so do the rows of a type the track type filter hides, and the event
+  display leaves their lanes out (`EventDisplay::setHiddenTracks`), like folded folders' tracks; Up and Down skip them.
+- **The global track controls** (pp. 58, 67-68) are `ui::TrackVisibility`'s as well: #track-type-filter opens the track
+  type filter, a check per track type the project has, in the track list's order; unchecking one hides its tracks at
+  once and leaves the check, and the button's `.checked`, until it is checked again. A Ctrl-click on the button sends an
+  empty `hiddenTypes`, which clears the whole filter. #track-visibility-agents has Show All Tracks, Show Only Selected
+  Tracks and Hide Selected Tracks, which work on `ui::TrackList::selection` and do nothing without one, the three Show
+  Tracks with Data agents, which send `trackVisibility.showTracksWithData`, and Undo and Redo Visibility Change, which
+  send `trackVisibility.undoVisibility` and `trackVisibility.redoVisibility` (pp. 456-457). #visible-track-count shows
+  the tracks the list shows of all of them, the ones the Visibility tab and the filter hide left out, and follows both.
+- **Move Configuration to Position** (p. 455) is in the configurations menu while an active configuration is among two
+  or more: its positions are the list's, and a click moves the active one there and sends the list. The key commands
+  `Mod+Alt+1` to `Mod+Alt+8` apply the configuration at their position (`trackVisibility.set` with
+  `configurationPosition`); the key commands dialog changes them like any other.
 - **Mixer windows** (p. 442): the left zone's Visibility tab has Sync Visibility of Project and Mixer
   (`#mixer-visibility-sync`), checked while the track visibility syncs with that window; a click switches it on for
   that window or off. The lower zone's mixer simply follows.
@@ -107,11 +145,9 @@ and sends `trackVisibility.set`.
 
 ## Not yet
 
-The Zones tab (locking channels to the left and right of the fader section), the track visibility agents and the
-track type filter, the Number of Visible Tracks, selecting tracks in the Visibility tab and Return, folding folders
-there, reordering tracks by dragging them there, Move Configuration to Position and the key commands for the first
-eight configurations, the mixer windows' own channel visibility configurations, Undo and Redo Visibility Change, and
-dividing the track list, whose upper part the sync leaves alone.
+The Zones tab (locking channels to the left and right of the fader section), selecting tracks in the Visibility tab
+and Return, folding folders there, reordering tracks by dragging them there, the mixer windows' own channel
+visibility configurations, and dividing the track list, whose upper part the sync leaves alone.
 
 ## Checks
 
@@ -133,7 +169,13 @@ dividing the track list, whose upper part the sync leaves alone.
   change what it hides (#1759); the values from a file checked as the command checks them, the lower zone's mixer hiding
   the channels of the tracks that joined from their folders; the lower zone's mixer and the synced window following both
   ways, busses and tracks without a channel keeping their state, one window at a time; configurations added, applied,
-  modified, updated, renamed and deleted, names checked, gone tracks left out.
+  modified, updated, renamed and deleted, names checked, gone tracks left out; the track type filter hiding the types it
+  names, sorted and once each, refused for a name that is no track type, not a project undo step and not the mixers'
+  filter, saved with the project and checked as it loads; Undo and Redo Visibility Change taking the hidden tracks and
+  the types back and forward through up to 10 changes, leaving the configurations and the sync, dropping what was
+  undone, with nothing to do changing nothing, and the mixers that follow going along; the tracks with data agent
+  showing the tracks with events or parts, at the cursor and between the locators with their folders, undoing each; and
+  a configuration applied by its position, refused beyond the list, and moved.
 - `tests/projectrules_tests.cpp`: the project rules' `isHidden` set for a track inside a hidden folder, and no longer
   once it left the folder (#1533, #1622).
 - `tests/trackvisibility_ui_tests.cpp` drives the app with `ui::Automation`: the Track page's checks hiding tracks in
@@ -143,4 +185,7 @@ dividing the track list, whose upper part the sync leaves alone.
   that is empty or taken and changes nothing for the name left as it is in Rename Configuration (#1759), showing the
   asterisk, updating, applying, renaming and deleting; the page keeping working after a hidden track is removed, also
   with a visibility from before the removal still in hand (#907), which an event stands in for, for the checks and for
-  Update, Add, Rename and Delete Configuration (#1475).
+  Update, Add, Rename and Delete Configuration (#1475); the track type filter above the track list unchecking a type,
+  hiding its rows and counting them, its button checked, and Ctrl-click clearing it; the agents hiding the tracks
+  without data, undoing and redoing it, and hiding, showing and keeping only the selected tracks; and Move Configuration
+  to Position moving a configuration, whose position the key command `Mod+Alt+1` then applies.

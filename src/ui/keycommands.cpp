@@ -235,6 +235,11 @@ namespace gnubase::ui
 			keys.emplace_back("Mod+Num" + std::to_string(number), "marker.put", Json{{"number", number}});
 		for (int number = 1; number <= 9; ++number)
 			keys.emplace_back("Shift+Num" + std::to_string(number), "marker.setLocators", Json{{"number", number}});
+		// The key commands for the first eight track visibility configurations (reference manual pp. 455-457):
+		// Move Configuration to Position moves a configuration into their reach.
+		for (int position = 1; position <= 8; ++position)
+			keys.emplace_back("Mod+Alt+" + std::to_string(position), "trackVisibility.set",
+				Json{{"configurationPosition", position}});
 		return keys;
 	}
 

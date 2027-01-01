@@ -407,6 +407,7 @@ namespace gnubase::ui
 		std::set<uint64_t> m_folded;
 		int m_foldsSent = 0; // the list's own changes of the folded folders that the engine hasn't answered yet
 		std::set<uint64_t> m_filtered;                    // what the track visibility hides (#166)
+		std::set<std::string> m_filteredTypes;            // the track types the track type filter hides (#166)
 		engine::Json m_controls = engine::Json::object(); // ui.trackControls
 		engine::Json m_widths = engine::Json::object();   // ui.trackWidths
 		engine::Json m_groups = engine::Json::object();   // ui.trackControlGroups

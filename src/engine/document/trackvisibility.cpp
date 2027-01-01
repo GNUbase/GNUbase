@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -42,6 +44,17 @@ namespace gnubase::engine
 			std::sort(ids.begin(), ids.end());
 			ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
 			return ids;
+		}
+
+		// Track type names from the parameters, sorted and once each; throws for a name that is no track type.
+		std::vector<std::string> typesFrom(const Json& json)
+		{
+			auto types = json.get<std::vector<std::string>>();
+			for (const std::string& type : types)
+				require(trackTypeFromName(type).has_value(), "no track type " + type);
+			std::sort(types.begin(), types.end());
+			types.erase(std::unique(types.begin(), types.end()), types.end());
+			return types;
 		}
 
 		// The ids with the tracks inside the folders among them, nested too, sorted and once each: a hidden folder
@@ -116,6 +129,17 @@ namespace gnubase::engine
 		return existing(project, withInside(project, project.trackVisibility.hidden));
 	}
 
+	// Undo Visibility Change keeps the last 10 changes of the tracks (reference manual pp. 456-457).
+	void recordTrackVisibility(Project& project, const TrackVisibility& before)
+	{
+		constexpr size_t g_visibilitySteps = 10;
+		auto& [undone, redone] = project.trackVisibilityHistory;
+		undone.push_back(before);
+		if (undone.size() > g_visibilitySteps)
+			undone.erase(undone.begin());
+		redone.clear();
+	}
+
 	namespace
 	{
 		// Gives the mixers that follow the track visibility their state: a track's channel is hidden there while
@@ -168,6 +192,85 @@ namespace gnubase::engine
 					changed = true;
 				}
 			return changed;
+		}
+
+		// The tracks with audio events, audio parts or MIDI parts that play in [from, to), in project samples, and the
+		// folders around them: what Show Tracks with Data shows (reference manual pp. 67-68). A folder shows with the
+		// tracks inside it that have data, since a hidden folder hides them.
+		std::set<ObjectId> tracksWithData(const Project& project, time::Samples from, time::Samples to)
+		{
+			std::set<ObjectId> found;
+			const auto add = [&](ObjectId track, time::Samples start, time::Samples end)
+			{
+				if (start < to && end > from)
+					found.insert(track);
+			};
+			const auto samples = [&project](const time::Position& position)
+			{ return time::toSamples(position, project.tempo, project.sampleRate); };
+			for (const auto& [id, event] : project.audioEvents)
+			{
+				const EventSpan span = eventSpan(project, event);
+				add(event.track, span.start, span.end);
+			}
+			for (const auto& [id, part] : project.audioParts)
+				add(part.track, samples(part.position),
+					samples({part.position.base, part.position.value + part.length}));
+			for (const auto& [id, part] : project.midiParts)
+				add(part.track, samples(part.position),
+					samples({part.position.base, part.position.value + part.length}));
+			std::set<ObjectId> all = found;
+			for (const ObjectId track : found)
+				for (auto up = project.trackById.find(track); up != project.trackById.end();
+					up = project.trackById.find(up->second.parent))
+					all.insert(up->second.parent); // 0 is no track, which the readers leave out
+			return all;
+		}
+
+		// trackVisibility.set's tail: the mixers that follow take the visibility, and the change is announced once.
+		// A visibility the project has already changes nothing, which would count the project as modified (#1258).
+		Json announce(Project& project, const Json& before, CommandContext& context)
+		{
+			const bool mixersChanged = syncMixers(project, context);
+			Json result = trackVisibilityJson(project);
+			if (toJson(project.trackVisibility) == before && !mixersChanged)
+			{
+				context.markUnchanged();
+				return result;
+			}
+			context.emit("trackVisibility.changed", result);
+			return result;
+		}
+
+		// Whether a visibility change that is kept for Undo Visibility Change changes what the track list shows:
+		// the hidden tracks and the track type filter. The configurations and the sync are settings of their own.
+		bool changesWhatShows(const TrackVisibility& before, const TrackVisibility& after)
+		{
+			return before.hidden != after.hidden || before.hiddenTypes != after.hiddenTypes;
+		}
+
+		// Undo or Redo Visibility Change of the tracks: the visibility goes back to the one before the last change,
+		// or forward to the one it last undid. Nothing changes when there is none.
+		ProjectModel::Handler visibilityStep(bool redo)
+		{
+			return [redo](Project& project, CommandContext& context)
+			{
+				auto& [undone, redone] = project.trackVisibilityHistory;
+				std::vector<TrackVisibility>& from = redo ? redone : undone;
+				if (from.empty())
+				{
+					context.markUnchanged(); // nothing to undo or redo (#1258)
+					return trackVisibilityJson(project);
+				}
+				TrackVisibility& visibility = project.trackVisibility;
+				const TrackVisibility before = visibility;
+				const Json previous = toJson(before);
+				(redo ? undone : redone).push_back(before);
+				// Only what it shows goes back: the configurations and the sync stay, as the mixers' zoom does.
+				visibility.hidden = from.back().hidden;
+				visibility.hiddenTypes = from.back().hiddenTypes;
+				from.pop_back();
+				return announce(project, previous, context);
+			};
 		}
 	}
 
@@ -260,15 +363,25 @@ namespace gnubase::engine
 		if (active(visibility) == nullptr)
 			visibility.configuration.clear();
 		visibility.hidden = existing(project, std::move(visibility.hidden));
+		// A track type the build doesn't know, or the same one twice, would hide nothing or all of it: dropped
+		// here, as trackVisibility.set refuses it.
+		std::vector<std::string> types;
+		for (const std::string& type : visibility.hiddenTypes)
+			if (trackTypeFromName(type).has_value() && std::find(types.begin(), types.end(), type) == types.end())
+				types.push_back(type);
+		std::sort(types.begin(), types.end());
+		visibility.hiddenTypes = std::move(types);
 		// The mixers that follow hide the channels of the tracks inside the hidden folders, as after
 		// trackVisibility.set (#1366). The project's load announces the whole project, its mixer views too.
 		syncMixerViews(project);
-		project.mixerHistory.clear(); // a loaded project has no visibility changes to undo
+		project.mixerHistory.clear();        // a loaded project has no visibility changes to undo
+		project.trackVisibilityHistory = {}; // nor have the tracks any
 	}
 
 	void registerTrackVisibilityCommands(ProjectModel& model, Engine& engine)
 	{
 		const Json idsSchema = {{"type", "array"}, {"items", {{"type", "integer"}}}};
+		const Json typesSchema = {{"type", "array"}, {"items", {{"type", "string"}}}};
 		const Json syncSchema = {
 			{"type", "string"}, {"enum", std::vector<std::string>(g_syncs.begin(), g_syncs.end())}};
 		const Json configurationsSchema = {{"type", "array"},
@@ -278,8 +391,9 @@ namespace gnubase::engine
 		const Json resultSchema = {{"type", "object"},
 			{"properties",
 				{{"hidden", idsSchema}, {"sync", syncSchema}, {"configurations", configurationsSchema},
-					{"configuration", {{"type", "string"}}}, {"modified", {{"type", "boolean"}}}}},
-			{"required", {"hidden", "sync", "configurations", "configuration", "modified"}}};
+					{"configuration", {{"type", "string"}}}, {"modified", {{"type", "boolean"}}},
+					{"hiddenTypes", typesSchema}}},
+			{"required", {"hidden", "sync", "configurations", "configuration", "modified", "hiddenTypes"}}};
 		const std::string text =
 			"hidden: the tracks (by id) the project window's track list and event display don't show; the tracks "
 			"inside a folder in it hide with it, nested ones too, also those that join it later, and are in the list "
@@ -293,7 +407,10 @@ namespace gnubase::engine
 			"way; "
 			"configuration: "
 			"the active one's name, or empty; modified: whether the hidden tracks differ from the active "
-			"configuration's. Tracks that are gone are left out.";
+			"configuration's. Tracks that are gone are left out. "
+			"hiddenTypes: the track types the track list hides (Set Track Type Filter), sorted, as track.add names "
+			"them, e.g. audio, midi or marker; a filter of its own, which no configuration holds and which the "
+			"mixers that follow the tracks don't take.";
 
 		engine.registerCommand(
 			{"trackVisibility.get", 1, "What the project window hides (reference manual pp. 58, 80-82). " + text,
@@ -306,13 +423,18 @@ namespace gnubase::engine
 					" configurations replaces the list; names are unique and not empty. Without the active one in it, "
 					"none is active; the one new name in such a list is its rename and takes the tracks the active one "
 					"hides on their own inside its folders. configuration makes one active and, without hidden, hides "
-					"its tracks. A setting, not an undo step, saved with the project. Emits trackVisibility.changed, "
+					"its tracks. hiddenTypes replaces the track types the track list hides, refused for a name that "
+					"is no track type. configurationPosition makes the configuration at that position, counted from "
+					"1, active as configuration with its name does, and is refused when there is none. Undo "
+					"Visibility Change keeps the changes of the hidden tracks and of the track types. A setting, "
+					"not an undo step, saved with the project. Emits trackVisibility.changed, "
 					"and mixer.changed for the mixers that follow. The visibility the project has already changes "
 					"nothing: no event, and the project doesn't count as modified.",
 				{{"type", "object"},
 					{"properties",
 						{{"hidden", idsSchema}, {"sync", syncSchema}, {"configurations", configurationsSchema},
-							{"configuration", {{"type", "string"}}}}},
+							{"configuration", {{"type", "string"}}}, {"hiddenTypes", typesSchema},
+							{"configurationPosition", {{"type", "integer"}, {"minimum", 1}}}}},
 					{"additionalProperties", false}},
 				resultSchema, false},
 			"Change track visibility",
@@ -320,7 +442,8 @@ namespace gnubase::engine
 			{
 				const Json& parameters = context.parameters();
 				TrackVisibility& visibility = project.trackVisibility;
-				const Json before = toJson(visibility);
+				const TrackVisibility visibilityBefore = visibility;
+				const Json before = toJson(visibilityBefore);
 				if (parameters.contains("configurations"))
 				{
 					std::vector<VisibilityConfiguration> configurations;
@@ -369,9 +492,25 @@ namespace gnubase::engine
 					if (active(visibility) == nullptr)
 						visibility.configuration.clear();
 				}
+				// The configuration to make active: by name, or by its position in the list, which the key commands
+				// for the first eight configurations send (reference manual pp. 455-457).
+				std::optional<std::string> chosen;
 				if (parameters.contains("configuration"))
+					chosen = parameters.at("configuration").get<std::string>();
+				if (parameters.contains("configurationPosition"))
 				{
-					visibility.configuration = parameters.at("configuration").get<std::string>();
+					const auto position = parameters.at("configurationPosition").get<int>();
+					require(position >= 1 && position <= static_cast<int>(visibility.configurations.size()),
+						"there is no visibility configuration at position " + std::to_string(position));
+					const std::string& name = visibility.configurations[static_cast<size_t>(position) - 1].name;
+					if (chosen.has_value() && *chosen != name)
+						throw CommandError("the configuration at position " + std::to_string(position) + " is " + name +
+							", not " + *chosen);
+					chosen = name;
+				}
+				if (chosen.has_value())
+				{
+					visibility.configuration = *chosen;
 					const auto configuration = std::find_if(visibility.configurations.begin(),
 						visibility.configurations.end(), [&visibility](const VisibilityConfiguration& item)
 						{ return item.name == visibility.configuration; });
@@ -384,18 +523,84 @@ namespace gnubase::engine
 				if (parameters.contains("hidden"))
 					visibility.hidden =
 						withoutInside(project, tracksFrom(project, parameters.at("hidden")), visibility.hidden);
+				if (parameters.contains("hiddenTypes"))
+					visibility.hiddenTypes = typesFrom(parameters.at("hiddenTypes"));
 				if (parameters.contains("sync"))
 					visibility.sync = parameters.at("sync").get<std::string>();
-				const bool mixersChanged = syncMixers(project, context);
-				Json result = trackVisibilityJson(project);
-				// The visibility the project has changes nothing, which would count the project as modified (#1258).
-				if (toJson(project.trackVisibility) == before && !mixersChanged)
+				// Undo Visibility Change keeps the tracks' last changes, not the configurations' settings.
+				if (changesWhatShows(visibilityBefore, visibility))
+					recordTrackVisibility(project, visibilityBefore);
+				return announce(project, before, context);
+			});
+
+		for (const bool redo : {false, true})
+			model.addEdit(engine,
+				{redo ? "trackVisibility.redoVisibility" : "trackVisibility.undoVisibility", 1,
+					redo ? "Redo Visibility Change (reference manual p. 457): the track list goes forward to the "
+						   "visibility that trackVisibility.undoVisibility last went back from, until a new one "
+						   "comes. Only what it shows goes back, the hidden tracks and the track type filter; the "
+						   "configurations and the sync stay. Returns the visibility, unchanged when there is none, "
+						   "and emits trackVisibility.changed, and mixer.changed for the mixers that follow. With "
+						   "nothing to undo or redo, the project doesn't count as modified and no event goes out."
+						 : "Undo Visibility Change (reference manual p. 457): the track list goes back to the "
+						   "visibility before its last visibility change (trackVisibility.set changing the hidden "
+						   "tracks or the track types, trackVisibility.showTracksWithData, or a configuration "
+						   "applied), up to 10 changes back; the mixers that follow have their own. Not kept in the "
+						   "file. Returns the visibility, unchanged when there is none, and emits "
+						   "trackVisibility.changed.",
+					{{"type", "object"}, {"additionalProperties", false}}, resultSchema, false},
+				redo ? "Redo visibility change" : "Undo visibility change", visibilityStep(redo));
+
+		// Show Tracks with Data (reference manual pp. 67-68): the track visibility agent that hides the tracks
+		// without events or parts.
+		model.addEdit(engine,
+			{"trackVisibility.showTracksWithData", 1,
+				"Show Tracks with Data (reference manual pp. 67-68): a track visibility agent that makes the track "
+				"list show only the tracks with audio events, audio parts or MIDI parts, and the folders around "
+				"them, and hides the other tracks. range: all (default), cursor (the events or parts at the project "
+				"cursor) or locators (those between the left and right locators). Tracks of other kinds, such as "
+				"marker or tempo tracks, hold none of these and hide too. A visibility change as trackVisibility.set "
+				"makes one, for Undo Visibility Change; emits trackVisibility.changed, and mixer.changed for the "
+				"mixers that follow. A visibility the project has already changes nothing: no event, and the project "
+				"doesn't count as modified.",
+				{{"type", "object"},
+					{"properties", {{"range", {{"type", "string"}, {"enum", {"all", "cursor", "locators"}}}}}},
+					{"additionalProperties", false}},
+				resultSchema, false},
+			"Change track visibility",
+			[](Project& project, CommandContext& context)
+			{
+				const std::string range = context.parameters().value("range", "all");
+				time::Samples from = std::numeric_limits<time::Samples>::min();
+				time::Samples to = std::numeric_limits<time::Samples>::max();
+				if (range != "all")
 				{
-					context.markUnchanged();
-					return result;
+					const Json transport = context.call("transport.get");
+					if (range == "cursor")
+					{
+						from = transport.at("position").get<time::Samples>();
+						to = from + 1;
+					}
+					else
+					{
+						from = std::min(
+							transport.at("left").get<time::Samples>(), transport.at("right").get<time::Samples>());
+						to = std::max(
+							transport.at("left").get<time::Samples>(), transport.at("right").get<time::Samples>());
+					}
 				}
-				context.emit("trackVisibility.changed", result);
-				return result;
+				const TrackVisibility& visibility = project.trackVisibility;
+				const TrackVisibility before = visibility;
+				const Json previous = toJson(before);
+				const std::set<ObjectId> withData = tracksWithData(project, from, to);
+				std::vector<ObjectId> hidden;
+				for (const auto& [id, track] : project.trackById)
+					if (withData.count(id) == 0)
+						hidden.push_back(id);
+				project.trackVisibility.hidden = withoutInside(project, hidden);
+				if (changesWhatShows(before, project.trackVisibility))
+					recordTrackVisibility(project, before);
+				return announce(project, previous, context);
 			});
 	}
 

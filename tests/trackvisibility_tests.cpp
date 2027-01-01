@@ -69,6 +69,13 @@ namespace
 		std::sort(ids.begin(), ids.end());
 		return ids;
 	}
+
+	// The same for track type names, which a type filter's list holds.
+	Json sortedTypes(std::vector<std::string> names)
+	{
+		std::sort(names.begin(), names.end());
+		return names;
+	}
 }
 
 TEST_CASE("track visibility hides tracks, saved with the project but not an undo step", "[unit]")
@@ -85,7 +92,7 @@ TEST_CASE("track visibility hides tracks, saved with the project but not an undo
 		});
 	CHECK(f.visibility() ==
 		Json{{"hidden", Json::array()}, {"sync", ""}, {"configurations", Json::array()}, {"configuration", ""},
-			{"modified", false}});
+			{"hiddenTypes", Json::array()}, {"modified", false}});
 	const uint64_t a = f.track("audio").first;
 	const uint64_t marker = f.track("marker").first;
 	const uint64_t b = f.track("audio").first;
@@ -898,4 +905,222 @@ TEST_CASE("trackVisibility.set with the visibility the project has changes nothi
 		const std::scoped_lock lock(mutex);
 		CHECK(visibilityChanges == visibilityCount + 1);
 	}
+}
+
+// The track type filter (Set Track Type Filter, reference manual pp. 58, 67-68): the track types the track list
+// hides. A filter of its own, which no configuration holds, which the mixers that follow the tracks don't take and
+// which isn't a project undo step; a track type it doesn't know is refused.
+TEST_CASE("the track type filter hides the track types it names, saved with the project", "[unit]")
+{
+	Fixture f;
+	f.track("audio");
+	f.track("midi");
+	f.track("marker");
+	CHECK(f.visibility().at("hiddenTypes").empty());
+
+	f.call("trackVisibility.set", {{"hiddenTypes", {"midi", "marker", "midi"}}});
+	CHECK(f.visibility().at("hiddenTypes") == sortedTypes({"marker", "midi"}));
+	// Only the track list hides them: the tracks aren't hidden, and the mixers that follow keep their channels.
+	CHECK(f.hidden().empty());
+	CHECK(f.mixerHidden("lower").empty());
+	CHECK(!f.visibility().at("modified").get<bool>());
+	CHECK_THAT(f.fails("trackVisibility.set", {{"hiddenTypes", {"bogus"}}}), ContainsSubstring("track type"));
+	CHECK(f.visibility().at("hiddenTypes") == sortedTypes({"marker", "midi"}));
+
+	// Not an undo step: undo takes back the last track, and the filter stays.
+	f.call("history.undo");
+	CHECK(f.call("project.get").at("tracks").size() == 2);
+	CHECK(f.visibility().at("hiddenTypes") == sortedTypes({"marker", "midi"}));
+
+	// Saved with the project, and loaded again.
+	const test::TempDir dir;
+	const std::string file = (dir.path() / "type-filter.dawproject").u8string();
+	f.call("project.save", {{"path", file}});
+	f.call("project.new");
+	CHECK(f.visibility().at("hiddenTypes").empty());
+	f.call("project.load", {{"path", file}});
+	// The filter names types, not tracks: the marker track went with the undo, and its type stays in it.
+	CHECK(f.visibility().at("hiddenTypes") == sortedTypes({"marker", "midi"}));
+
+	// A type the build doesn't know, and one twice, don't come in from a file.
+	std::map<std::string, std::string> entries = test::readZip(file);
+	Json extension = Json::parse(entries.at("gnubase.json"));
+	extension.at("project").at("trackVisibility")["hiddenTypes"] = {"bogus", "midi", "audio", "audio"};
+	entries["gnubase.json"] = extension.dump();
+	test::writeZip(file, entries);
+	f.call("project.load", {{"path", file}});
+	CHECK(f.visibility().at("hiddenTypes") == sortedTypes({"audio", "midi"}));
+	CHECK(f.hidden().empty());
+	CHECK(f.mixerHidden("lower").empty());
+
+	// The whole filter gone again shows every type.
+	f.call("trackVisibility.set", {{"hiddenTypes", Json::array()}});
+	CHECK(f.visibility().at("hiddenTypes").empty());
+	CHECK(f.call("project.get").at("tracks").size() == 2);
+}
+
+// Undo and Redo Visibility Change of the tracks (reference manual pp. 456-457): up to 10 visibility changes go back
+// and forward again, only what the track list shows, and a new change drops what was undone.
+TEST_CASE("Undo and Redo Visibility Change take the track list back and forward", "[unit]")
+{
+	Fixture f;
+	const auto [a, aChannel] = f.track("audio");
+	const auto [b, bChannel] = f.track("instrument");
+	f.track("marker"); // the project undo step below takes it back
+	const auto revision = [&f] { return f.call("project.revision").at("revision").get<uint64_t>(); };
+
+	// Nothing to undo or redo: no event, and the project doesn't count as modified.
+	const uint64_t start = revision();
+	CHECK(f.call("trackVisibility.undoVisibility").at("hidden").empty());
+	CHECK(f.call("trackVisibility.redoVisibility").at("hidden").empty());
+	CHECK(revision() == start);
+
+	// Two changes: hiding a track, then b with the track type filter.
+	f.call("trackVisibility.set", {{"hidden", {a}}});
+	f.call("trackVisibility.set", {{"hidden", {a, b}}, {"hiddenTypes", {"midi"}}});
+	CHECK(f.mixerHidden("lower") == Json{aChannel, bChannel});
+
+	// Undo takes back both, and the mixers that follow show the channels again.
+	Json visibility = f.call("trackVisibility.undoVisibility");
+	CHECK(visibility.at("hidden") == Json{a});
+	CHECK(visibility.at("hiddenTypes").empty());
+	CHECK(f.mixerHidden("lower") == Json{aChannel});
+	// Redo does them again.
+	visibility = f.call("trackVisibility.redoVisibility");
+	CHECK(visibility.at("hidden") == Json{a, b});
+	CHECK(visibility.at("hiddenTypes") == Json{"midi"});
+	CHECK(f.mixerHidden("lower") == Json{aChannel, bChannel});
+	// Not a project undo step: undo takes back the last track instead, and the visibility stays.
+	f.call("history.undo");
+	CHECK(f.call("project.get").at("tracks").size() == 2);
+	CHECK(f.hidden() == Json{a, b});
+
+	// A new change drops what was undone.
+	f.call("trackVisibility.undoVisibility");
+	f.call("trackVisibility.set", {{"hidden", {b}}});
+	CHECK(f.call("trackVisibility.redoVisibility").at("hidden") == Json{b});
+
+	// Only what the track list shows goes back: the configurations and the sync stay.
+	f.call("trackVisibility.set", {{"configurations", {{{"name", "Mix"}, {"hidden", {a}}}}}, {"sync", "window1"}});
+	const std::string settings = f.visibility().at("configurations").dump();
+	f.call("trackVisibility.undoVisibility");
+	CHECK(f.visibility().at("configurations").dump() == settings);
+	CHECK(f.visibility().at("sync") == "window1");
+	// The change before the configurations set hid b, so a goes back.
+	CHECK(f.visibility().at("hidden") == Json{a});
+
+	// Up to 10 changes go back; an 11th changes nothing.
+	f.call("project.new");
+	const uint64_t c = f.track("audio").first;
+	const uint64_t d = f.track("audio").first;
+	for (int step = 0; step < 12; ++step)
+		f.call("trackVisibility.set", {{"hidden", {step % 2 == 0 ? c : d}}});
+	int undone = 0;
+	for (int step = 0; step < 11; ++step)
+	{
+		const uint64_t was = revision();
+		f.call("trackVisibility.undoVisibility");
+		if (revision() != was)
+			++undone;
+	}
+	CHECK(undone == 10);
+}
+
+// Show Tracks with Data (reference manual pp. 67-68): the track visibility agent that shows the tracks with events or
+// parts in a range, the folders around them, and hides the other tracks. Each is a visibility change.
+TEST_CASE("the tracks with data agent shows the tracks with events or parts and hides the others", "[unit]")
+{
+	Fixture f;
+	constexpr int64_t bar = 4 * int64_t{1720320}; // ticks
+	const uint64_t early = f.track("midi").first;
+	const uint64_t late = f.track("midi").first;
+	const uint64_t empty = f.track("audio").first;
+	const uint64_t earlyAudio = f.track("audio").first;
+	const uint64_t lateAudio = f.track("audio").first;
+	const uint64_t marker = f.track("marker").first;
+	const Json band = f.call("track.add", {{"type", "folder"}, {"name", "Band"}});
+	const uint64_t folder = band.at("track").at("id").get<uint64_t>();
+	const uint64_t inside = f.track("audio").first;
+	f.call("track.move", {{"track", inside}, {"parent", folder}, {"index", 0}});
+	f.call("midiPart.add", {{"track", early}, {"position", 0}, {"length", bar}});
+	f.call("midiPart.add", {{"track", late}, {"position", 100 * bar}, {"length", bar}});
+	// Audio counts as an event (a second of a clip) and as a part, empty or not.
+	const Json media =
+		f.call("media.add", {{"path", "take.wav"}, {"sampleRate", 48000}, {"channels", 1}, {"length", 48000}});
+	const Json clip = f.call("clip.add", {{"media", media.at("media").at("id")}}).at("clip").at("id");
+	f.call("audioEvent.add", {{"track", earlyAudio}, {"clip", clip}, {"position", 0}, {"length", 48000}});
+	f.call("audioPart.add", {{"track", lateAudio}, {"position", 100 * bar}, {"length", bar}});
+	f.call("audioPart.add", {{"track", inside}, {"position", 0}, {"length", bar}});
+	const auto hides = [](const Json& hidden, uint64_t track)
+	{ return std::find(hidden.begin(), hidden.end(), Json(track)) != hidden.end(); };
+
+	// With data anywhere: the tracks with events or parts and the folder around one of them; the empty track, the
+	// marker track and the folder without data hide.
+	Json hidden = f.call("trackVisibility.showTracksWithData").at("hidden");
+	CHECK(!hides(hidden, early));
+	CHECK(!hides(hidden, late));
+	CHECK(!hides(hidden, earlyAudio));
+	CHECK(!hides(hidden, lateAudio));
+	CHECK(!hides(hidden, inside));
+	CHECK(!hides(hidden, folder));
+	CHECK(hides(hidden, empty));
+	CHECK(hides(hidden, marker));
+	// The track list and the event display leave them out, and the mixers that follow hide their channels.
+	CHECK(f.hidden() == hidden);
+
+	// At the cursor, at the project's start: the early part and event only.
+	f.call("transport.locate", {{"position", 0}});
+	hidden = f.call("trackVisibility.showTracksWithData", {{"range", "cursor"}}).at("hidden");
+	CHECK(!hides(hidden, early));
+	CHECK(hides(hidden, late));
+	CHECK(!hides(hidden, earlyAudio));
+	CHECK(hides(hidden, lateAudio));
+
+	// Between the locators, well after the first bar and around bar 101 at any common tempo: the late part only.
+	const auto rate = f.call("project.get").at("sampleRate").get<double>();
+	f.call("transport.set", {{"left", static_cast<int64_t>(rate * 50)}, {"right", static_cast<int64_t>(rate * 1000)}});
+	hidden = f.call("trackVisibility.showTracksWithData", {{"range", "locators"}}).at("hidden");
+	CHECK(hides(hidden, early));
+	CHECK(!hides(hidden, late));
+	CHECK(hides(hidden, earlyAudio));
+	CHECK(!hides(hidden, lateAudio));
+
+	// Each is a visibility change: Undo Visibility Change goes back to the cursor's range, then to every track.
+	hidden = f.call("trackVisibility.undoVisibility").at("hidden");
+	CHECK(!hides(hidden, early));
+	CHECK(hides(hidden, late));
+	hidden = f.call("trackVisibility.undoVisibility").at("hidden");
+	CHECK(!hides(hidden, early));
+	CHECK(!hides(hidden, late));
+	CHECK(hides(hidden, empty));
+	CHECK(f.call("trackVisibility.undoVisibility").at("hidden").empty());
+}
+
+// The position of a configuration in the list (reference manual pp. 455-457): Move Configuration to Position changes
+// it, and the key commands for the first eight configurations apply the configuration at their position.
+TEST_CASE("a configuration is applied by its position in the list", "[unit]")
+{
+	Fixture f;
+	const uint64_t a = f.track("audio").first;
+	const uint64_t b = f.track("midi").first;
+	f.call("trackVisibility.set",
+		{{"configurations", {{{"name", "One"}, {"hidden", {a}}}, {{"name", "Two"}, {"hidden", {b}}}}}});
+	CHECK(f.visibility().at("configuration") == "");
+
+	// The configuration at a position becomes active and hides its tracks.
+	Json visibility = f.call("trackVisibility.set", {{"configurationPosition", 2}});
+	CHECK(visibility.at("configuration") == "Two");
+	CHECK(visibility.at("hidden") == Json{b});
+	// One beyond the list is refused, and the visibility stays.
+	CHECK_THAT(f.fails("trackVisibility.set", {{"configurationPosition", 3}}), ContainsSubstring("position"));
+	CHECK(f.visibility().at("configuration") == "Two");
+
+	// Move Configuration to Position puts another one at position 1, which the key commands apply.
+	f.call("trackVisibility.set",
+		{{"configurations", {{{"name", "Two"}, {"hidden", {b}}}, {{"name", "One"}, {"hidden", {a}}}}}});
+	CHECK(f.visibility().at("configuration") == "Two");
+	CHECK(f.call("trackVisibility.set", {{"configurationPosition", 1}}).at("hidden") == Json{b});
+	visibility = f.call("trackVisibility.set", {{"configurationPosition", 2}});
+	CHECK(visibility.at("configuration") == "One");
+	CHECK(visibility.at("hidden") == Json{a});
 }
