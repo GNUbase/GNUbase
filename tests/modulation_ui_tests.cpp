@@ -4,6 +4,7 @@
 // parameters, the modulators' control panels, and the modulation connections on control panels.
 #include "uiapp.h"
 
+#include "engine/document/stripparameters.h"
 #include "engine/engine.h"
 #include "testutils/commandholds.h"
 #include "testutils/testutils.h"
@@ -185,6 +186,32 @@ TEST_CASE("a strip control's setting is the modulation destination of its parame
 	CHECK(!ui::modulationDestination(strip(1)));
 	CHECK(!ui::modulationDestination(Json{{"type", "midiEffect"}}));
 	CHECK(ui::modulationDestination(Json{{"type", "plugin"}, {"slot", 5}, {"parameter", 1}}));
+}
+
+TEST_CASE("every surround field's control names its parameter by the field's id", "[unit]")
+{
+	// The decoder's fields don't follow the panner's one id each: the Head-Lock gain sits past the Object Mode's and
+	// past the ids the strip's side-chain switches take, so its control names its own id and not the place it has in
+	// g_surroundFields (#190).
+	for (const engine::SurroundField& field : engine::g_surroundFields)
+	{
+		CAPTURE(field.key);
+		const Json target = ui::modulationTarget(std::string("surround.") + field.key);
+		if (field.flag)
+		{
+			CHECK(target.is_null()); // a switch is no destination
+			continue;
+		}
+		CHECK(target == strip(static_cast<uint32_t>(field.id)));
+	}
+	const Json headLock = ui::modulationTarget("surround.decoderHeadLock");
+	REQUIRE(headLock == strip(engine::StripParameter::DecoderHeadLock));
+	// Which is the Head-Lock gain, not Object Zones, the parameter whose id is the field's place in the table.
+	const engine::processors::ParameterInfo* named =
+		engine::findStripParameter(engine::StripParameter::DecoderHeadLock);
+	REQUIRE(named != nullptr);
+	CHECK(named->id == 113);
+	CHECK(named->name == "Head-Lock");
 }
 
 TEST_CASE("Assign to Modulator in a mixer strip's and the inspector's context menus connects the parameter", "[ui]")

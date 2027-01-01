@@ -94,9 +94,9 @@ namespace gnubase::ui
 		for (const engine::StripField& field : engine::g_stripFields)
 			if (param == std::string("strip.") + field.module + "." + field.key)
 				return stripTarget(field.id);
-		for (size_t i = 0; i < engine::g_surroundFields.size(); ++i)
-			if (param == std::string("surround.") + engine::g_surroundFields.at(i).key)
-				return stripTarget(Strip::SurroundFront + static_cast<uint32_t>(i));
+		for (const engine::SurroundField& field : engine::g_surroundFields)
+			if (param == std::string("surround.") + field.key)
+				return stripTarget(field.id);
 		return {};
 	}
 
