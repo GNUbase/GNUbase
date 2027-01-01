@@ -25,8 +25,8 @@ namespace gnubase::engine::midi
 			return ((pitch % g_pitchClasses) + g_pitchClasses) % g_pitchClasses;
 		}
 
-		// The roots whose natural seventh, 7/4, sounds in the harmony: a dominant seventh, or a seventh without a
-		// third above its root (a seventh that sounds alone).
+		// The roots whose natural seventh, 7/4, sounds in the harmony: a dominant seventh, or a natural seventh
+		// that is the only other pitch class sounding.
 		uint16_t activeSevenths(HmtType type, uint16_t present) noexcept
 		{
 			if (type != HmtType::PopJazz)
@@ -36,11 +36,12 @@ namespace gnubase::engine::midi
 			{
 				if ((present & (1u << root)) == 0)
 					continue;
-				if ((present & (1u << ((root + 10) % g_pitchClasses))) == 0)
+				const int seventh = (root + 10) % g_pitchClasses;
+				if ((present & (1u << seventh)) == 0)
 					continue;
+				const uint16_t pair = static_cast<uint16_t>((1u << root) | (1u << seventh));
 				const bool major = (present & (1u << ((root + 4) % g_pitchClasses))) != 0;
-				const bool minor = (present & (1u << ((root + 3) % g_pitchClasses))) != 0;
-				if (major || !minor)
+				if (major || present == pair)
 					roots = static_cast<uint16_t>(roots | (1u << root));
 			}
 			return roots;
@@ -52,17 +53,16 @@ namespace gnubase::engine::midi
 			const int distance = (((to - from) % g_pitchClasses) + g_pitchClasses) % g_pitchClasses;
 			if (distance == 0)
 				return {0.0, 1.0, true};
-			// In a dominant seventh, the fifth and the natural seventh don't also make a minor third: no pure seventh
-			// allows it.
-			if (type == HmtType::PopJazz && (distance == 3 || distance == 9))
+			// A natural seventh counts only against its root: no other interval from or to it.
+			if (type == HmtType::PopJazz)
 				for (int root = 0; root < g_pitchClasses; ++root)
-					if ((roots & (1u << root)) != 0)
-					{
-						const int fifth = (root + 7) % g_pitchClasses;
-						const int seventh = (root + 10) % g_pitchClasses;
-						if ((from == fifth && to == seventh) || (from == seventh && to == fifth))
-							return {};
-					}
+				{
+					if ((roots & (1u << root)) == 0)
+						continue;
+					const int seventh = (root + 10) % g_pitchClasses;
+					if ((from == seventh && to != root) || (to == seventh && from != root))
+						return {};
+				}
 			if (distance == 10 || distance == 2)
 			{
 				if (type != HmtType::PopJazz)

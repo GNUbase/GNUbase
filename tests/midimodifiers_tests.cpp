@@ -1460,6 +1460,39 @@ TEST_CASE("Hermode tuning's Pop Jazz mode tunes natural sevenths only in dominan
 	midi::hermodeOffsets(sixth, 4, HmtType::PopJazz, 100, nullptr, offsets.data());
 	CHECK(offsets[2] - offsets[0] == Catch::Approx(1.955).margin(0.05));
 	CHECK(offsets[3] - offsets[0] == Catch::Approx(-15.641).margin(0.05));
+
+	// A suspended fourth or second, an added ninth or a ninth over a major or minor triad has no natural seventh.
+	auto sameAsClassic = [](const HmtNote* notes, size_t count)
+	{
+		std::array<double, 5> pop{};
+		std::array<double, 5> classic{};
+		midi::hermodeOffsets(notes, count, HmtType::PopJazz, 100, nullptr, pop.data());
+		midi::hermodeOffsets(notes, count, HmtType::Classic, 100, nullptr, classic.data());
+		for (size_t i = 0; i < count; ++i)
+			CHECK(pop[i] == Catch::Approx(classic[i]).margin(0.001));
+	};
+	const HmtNote sus4[3] = {{60, true, true}, {65, true, true}, {67, true, true}};
+	sameAsClassic(sus4, 3);
+	const HmtNote sus2[3] = {{60, true, true}, {62, true, true}, {67, true, true}};
+	sameAsClassic(sus2, 3);
+	const HmtNote add9[4] = {{60, true, true}, {64, true, true}, {67, true, true}, {74, true, true}};
+	sameAsClassic(add9, 4);
+	const HmtNote majorNinth[5] = {
+		{60, true, true}, {64, true, true}, {67, true, true}, {71, true, true}, {74, true, true}};
+	sameAsClassic(majorNinth, 5);
+	const HmtNote minorNinth[5] = {
+		{60, true, true}, {63, true, true}, {67, true, true}, {70, true, true}, {74, true, true}};
+	sameAsClassic(minorNinth, 5);
+
+	// A dominant ninth: the seventh counts only against its root, not against the ninth.
+	const HmtNote dominantNinth[5] = {
+		{60, true, true}, {64, true, true}, {67, true, true}, {70, true, true}, {74, true, true}};
+	std::array<double, 5> ninth{};
+	midi::hermodeOffsets(dominantNinth, 5, HmtType::PopJazz, 100, nullptr, ninth.data());
+	CHECK(ninth[1] - ninth[0] == Catch::Approx(-13.686).margin(0.05));
+	CHECK(ninth[2] - ninth[0] == Catch::Approx(1.955).margin(0.05));
+	CHECK(ninth[3] - ninth[0] == Catch::Approx(-31.174).margin(0.05));
+	CHECK(ninth[4] - ninth[0] == Catch::Approx(3.91).margin(0.1));
 }
 
 TEST_CASE("Hermode tuning's Reference mode is centered and independent of note order", "[unit]")

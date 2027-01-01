@@ -13,20 +13,20 @@ Settings of a MIDI or instrument track that change how its notes play, not the n
   bypass turns both off. `project.get`'s `hmtType` and `hmtDepth` ([project-setup.md](project-setup.md)) choose the mode
   and the overall degree of retuning (0 to 100 percent, default 100). Octaves are pure, so the offsets are solved
   directly for the pitch classes that sound, for any number of notes. When a note starts, the notes of tracks with Use
-  for Analysis that sound then are tuned towards pure fifths and major and minor thirds, and those that still sound
-  keep their offsets when a note ends: `reference` keeps them pure with the chord centered on equal temperament (their
+  for Analysis that sound then are tuned towards pure fifths and major and minor thirds, and those that still sound keep
+  their offsets when a note ends: `reference` keeps them pure with the chord centered on equal temperament (their
   offsets sum to 0) when no analysis note stays at 0, `classic` equalizes them a little towards 12-tone equal
-  temperament, `popJazz` also tunes the natural seventh of a dominant seventh (or of a seventh without a third) and
-  leaves out the minor third between that chord's fifth and seventh, and `baroque` adapts from the offsets of the
-  harmony heard before, before the depth scales them. Each note stays within 50 cents of equal temperament, and
-  `hmtDepth` scales the offsets. Analysis notes whose track has no Apply Tuning stay at 0 cents and give the others
-  their reference; a note that applies tuning without being analyzed follows the analyzed notes. Tracks that another
-  track's solo silences still contribute their notes to the analysis, unless they are muted or disabled. The retuning
-  reaches instruments as each note's Tuning note expression, added to the tuning the note has of its own (drawn or
-  played), at its start and whenever a note that starts changes the harmony, so notes stay where they are in the
-  project, the editors and `project.get`. Notes played into a track live are retuned on a track that has both switches,
-  once per offset after all its note-ons, from its held notes and added to their own tuning; cross-track live analysis
-  isn't in yet.
+  temperament, `popJazz` also tunes the natural seventh of a dominant seventh (a major third above the root sounds too)
+  or of a seventh that sounds alone (the root and seventh are the only pitch classes sounding), counting it only against
+  its root and leaving out its other intervals, and `baroque` adapts from the offsets of the harmony heard before,
+  before the depth scales them. Each note stays within 50 cents of equal temperament, and `hmtDepth` scales the offsets.
+  Analysis notes whose track has no Apply Tuning stay at 0 cents and give the others their reference; a note that
+  applies tuning without being analyzed follows the analyzed notes. Tracks that another track's solo silences still
+  contribute their notes to the analysis, unless they are muted or disabled. The retuning reaches instruments as each
+  note's Tuning note expression, added to the tuning the note has of its own (drawn or played), at its start and
+  whenever a note that starts changes the harmony, so notes stay where they are in the project, the editors and
+  `project.get`. Notes played into a track live are retuned on a track that has both switches, once per offset after all
+  its note-ons, from its held notes and added to their own tuning; cross-track live analysis isn't in yet.
 - **Freeze MIDI Modifiers** (pp. 1103–1104, #737): `midi.freezeModifiers` (`midi::freezeModifiers`) writes what the
   parts of MIDI and instrument tracks play into the parts, as Merge MIDI in Loop writes it with Include Inserts
   ([midi-functions.md](midi-functions.md)), and sets back what played it, one undo step: the track's delay
@@ -88,13 +88,13 @@ controllers, ramps, poly pressure and expressions in the render snapshot and the
 of two parts and at the project's start; through modifiers and an arpeggiator; notes of one pitch held at the project's
 start, and what an arpeggiator plays from a note held there, a release phase cut at the part's end and notes between two
 samples; a muted note's length across a tempo change; a layer's delay; and Reset Quantize after it.
-`tests/midimodifiers_tests.cpp` also checks Hermode tuning: the offsets of pure fifths, thirds and natural sevenths,
-the modes, depth, limits, analysis-only and apply-only notes, Baroque's previous harmony, Pop Jazz's dominant, minor
-seventh and sixth chords, Reference's centered, order-independent offsets and more than 32 notes; a project where a
-track analyzes and another applies tuning, in the render snapshot as Tuning expression points, also when both apply
-tuning, with depth, bypass, undo, saving, a note's own tuning added, held notes unchanged when one ends, and
-solo-silenced analyzed tracks; and notes played into a track live, retuned with their pitch bends, their own tuning
-added, and held notes unchanged when one is released.
+`tests/midimodifiers_tests.cpp` also checks Hermode tuning: the offsets of pure fifths, thirds and natural sevenths, the
+modes, depth, limits, analysis-only and apply-only notes, Baroque's previous harmony, Pop Jazz's dominant, minor
+seventh, sixth, suspended, added and ninth chords, Reference's centered, order-independent offsets and more than 32
+notes; a project where a track analyzes and another applies tuning, in the render snapshot as Tuning expression points,
+also when both apply tuning, with depth, bypass, undo, saving, a note's own tuning added, held notes unchanged when one
+ends, and solo-silenced analyzed tracks; and notes played into a track live, retuned with their pitch bends, their own
+tuning added, and held notes unchanged when one is released.
 `tests/midifunctions_ui_tests.cpp`: MIDI > Freeze MIDI Modifiers on the selected track.
 `tests/articulationmaps_tests.cpp`: the sends before the modifiers get the sound slots' key switches and controllers.
 `tests/midi_tests.cpp`: a held live note that a second note-on ends in a full block, at the start of the next one.
