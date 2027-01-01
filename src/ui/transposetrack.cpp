@@ -519,21 +519,25 @@ namespace gnubase::ui
 			// A second press on an event soon after the first is a double click, which opens it. The lane tells it
 			// itself: most presses stop propagating, which leaves RmlUi without one, and ProcessEvent stops RmlUi's
 			// for the presses that propagate, those that move an arranger event.
+			// With Ctrl (Cmd) or Shift a press only selects, however soon it follows another.
 			const double now = Rml::GetSystemInterface()->GetElapsedTime();
 			const std::optional<std::pair<uint64_t, double>> last = std::exchange(m_lastPress, std::nullopt);
-			if (last && last->first == *on && now - last->second < g_doubleClickTime)
+			const bool adds = m_kind != LaneKind::Transpose &&
+				(event.GetParameter<int>("ctrl_key", 0) != 0 || event.GetParameter<int>("meta_key", 0) != 0 ||
+					event.GetParameter<int>("shift_key", 0) != 0);
+			if (!adds && last && last->first == *on && now - last->second < g_doubleClickTime)
 			{
 				edit(*on);
 				return;
 			}
-			m_lastPress = std::make_pair(*on, now);
+			if (!adds)
+				m_lastPress = std::make_pair(*on, now);
 			if (m_kind != LaneKind::Transpose)
 			{
 				// A click selects the event, with Ctrl (Cmd) or Shift adds or removes it; an arranger event's edge
 				// resizes it.
 				const auto selected = std::find(m_selection.begin(), m_selection.end(), *on);
-				if (event.GetParameter<int>("ctrl_key", 0) != 0 || event.GetParameter<int>("meta_key", 0) != 0 ||
-					event.GetParameter<int>("shift_key", 0) != 0)
+				if (adds)
 				{
 					if (selected == m_selection.end())
 						m_selection.push_back(*on);
