@@ -149,6 +149,15 @@ namespace
 		return text;
 	}
 
+	// Brings an element of a scrolled list into the list's view, as a user scrolls it there: the UI tools scroll a
+	// target their point would miss into view first, so moving the mouse to it scrolls the list to show it. A row
+	// below the visible part of its list has no box the press could land in until then.
+	void intoView(test::UiApp& app, const std::string& selector)
+	{
+		app.ui().move(std::nullopt, {selector, 0, std::nullopt});
+		app.shell().step(std::chrono::milliseconds(0));
+	}
+
 	// Where in an element: 0 at its top, 1 at its bottom.
 	ui::Point inside(test::UiApp& app, const std::string& selector, double height)
 	{
@@ -159,10 +168,12 @@ namespace
 			static_cast<int>(box.at("y").get<double>() + (box.at("height").get<double>() * height))};
 	}
 
-	// Drags a row onto a height of another element.
+	// Drags a row onto a height of another element, both scrolled into view first.
 	void dragTo(test::UiApp& app, const std::string& from, const std::string& to, double height)
 	{
 		INFO(from << " to " << to << " at " << height);
+		intoView(app, from);
+		intoView(app, to);
 		app.ui().drag(std::nullopt, {"", 0, inside(app, from, 0.5)}, {"", 0, inside(app, to, height)});
 		app.shell().step(std::chrono::milliseconds(0));
 	}
@@ -346,7 +357,9 @@ TEST_CASE("the Plug-in Manager's collections pane makes, fills and removes a col
 
 TEST_CASE("the Plug-in Manager's collections take plugins, folders and separators by drag and drop", "[ui]")
 {
-	test::UiApp app{{1280, 1000}};
+	// CI's Linux runner opens the window at 1024 x 768: the lists are shorter than the rows of all the effects, so
+	// the test scrolls each row into view before it presses it.
+	test::UiApp app{{1024, 768}};
 	app.call("plugins.collectionAdd", {{"kind", "effect"}, {"name", "Mine"}});
 	app.call("plugins.collectionSetEntries",
 		{{"kind", "effect"}, {"name", "Mine"},
@@ -377,6 +390,7 @@ TEST_CASE("the Plug-in Manager's collections take plugins, folders and separator
 
 	// A plugin of the list, into the folder, and selected ones together before the first entry; the row under the
 	// mouse shows meanwhile where the drop goes.
+	intoView(app, listRow("builtin:limiter"));
 	const ui::Point from = inside(app, listRow("builtin:limiter"), 0.5);
 	app.ui().press(std::nullopt, {"", 0, from}, ui::MouseButton::Left);
 	app.ui().move(std::nullopt, {"", 0, ui::Point{from.x + 20, from.y}});
