@@ -2306,7 +2306,7 @@ namespace gnubase::engine
 	}
 
 	plugins::SlotInstances::PendingEditor AudioEngine::openSlotEditor(
-		ObjectId slot, bool floating, std::optional<double> scale)
+		ObjectId slot, bool floating, std::optional<double> scale, bool allowWindowResize)
 	{
 		if (!m_slots)
 		{
@@ -2317,7 +2317,8 @@ namespace gnubase::engine
 			promise.set_value(std::move(failed));
 			return {0, std::move(result)};
 		}
-		return m_slots->openEditor(slot, floating, scale ? *scale : m_settings.get(settings::g_uiScale));
+		return m_slots->openEditor(
+			slot, floating, scale ? *scale : m_settings.get(settings::g_uiScale), std::nullopt, allowWindowResize);
 	}
 
 	plugins::SlotInstances::PendingEditor AudioEngine::closeSlotEditor(ObjectId slot)

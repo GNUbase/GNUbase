@@ -25,6 +25,7 @@ namespace gnubase::pluginhost
 {
 	namespace
 	{
+		using plugin::EditorArea;
 		using plugin::WindowApi;
 		using plugin::WindowHandle;
 		using plugin::remote::EditorFrame;
@@ -281,6 +282,13 @@ namespace gnubase::pluginhost
 			return message == WM_KEYDOWN || message == WM_KEYUP || message == WM_SYSKEYDOWN || message == WM_SYSKEYUP;
 		}
 
+		// A mouse button that went down, which GNUbase's editor header closes its menus with (#69).
+		bool isPress(UINT message)
+		{
+			return message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN || message == WM_MBUTTONDOWN ||
+				message == WM_XBUTTONDOWN;
+		}
+
 		struct KeyState
 		{
 			std::map<uint32_t, uint32_t> held; // the keys GNUbase got, which are down: characters by scancode
@@ -383,6 +391,21 @@ namespace gnubase::pluginhost
 				return {WindowApi::Win32, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(m_window)), {}};
 			}
 
+			bool bounds(EditorArea& result) const override
+			{
+				if (m_docked)
+					return false;
+				const ThreadDpi dpi(true);
+				RECT outer = {};
+				if (GetWindowRect(m_window, &outer) == FALSE || outer.right <= outer.left || outer.bottom <= outer.top)
+					return false;
+				result.x = outer.left;
+				result.y = outer.top;
+				result.width = static_cast<uint32_t>(outer.right - outer.left);
+				result.height = static_cast<uint32_t>(outer.bottom - outer.top);
+				return true;
+			}
+
 			double scale() const override
 			{
 				const ThreadDpi aware(true);
@@ -403,6 +426,7 @@ namespace gnubase::pluginhost
 					return false;
 				destroy(std::exchange(m_window, window));
 				m_scales = scales;
+				m_haveBounds = false;
 				return true;
 			}
 
@@ -447,6 +471,8 @@ namespace gnubase::pluginhost
 					return;
 				}
 				SetWindowPos(m_window, nullptr, 0, 0, 0, 0, g_keep | SWP_NOZORDER | SWP_SHOWWINDOW);
+				m_haveBounds = false;
+				notifyBounds();
 			}
 
 			void hide() override
@@ -545,16 +571,26 @@ namespace gnubase::pluginhost
 				return true;
 			}
 
-			// Before a key's message goes to a view of the editor: passes it to GNUbase if that view has no use for
-			// it. Returns whether the view must not get it then.
+			// Before a key's or a mouse button's message goes to a view of the editor: passes a key to GNUbase if
+			// that view has no use for it, and tells of the press, which closes the menu GNUbase's editor header has
+			// open (#69). Returns whether the view must not get the message then.
 			static bool pass(const MSG& message)
 			{
-				HWND root = isKey(message.message) ? GetAncestor(message.hwnd, GA_ROOT) : nullptr;
-				if (root == nullptr || root == message.hwnd || GetClassLongPtrW(root, GCW_ATOM) != g_frameAtom)
+				const bool key = isKey(message.message);
+				const bool press = isPress(message.message);
+				// A key that the frame itself gets is its own, which keySentOn passes on; a press on the frame is the
+				// user's too, and a click into the editor's view reaches it as one on the view below.
+				HWND root = key || press ? GetAncestor(message.hwnd, GA_ROOT) : nullptr;
+				if (root == nullptr || (key && root == message.hwnd) || GetClassLongPtrW(root, GCW_ATOM) != g_frameAtom)
 					return false;
 				auto* frame = reinterpret_cast<Win32Frame*>(GetWindowLongPtrW(root, GWLP_USERDATA));
 				if (frame == nullptr)
 					return false;
+				if (!key)
+				{
+					frame->m_listener.framePressed();
+					return false; // the editor gets its press
+				}
 				return passKey(frame->m_listener, frame->m_keyState, message, false);
 			}
 
@@ -630,6 +666,31 @@ namespace gnubase::pluginhost
 					m_setting = before;
 				}
 				m_listener.frameScaled(scale);
+				notifyBounds();
+			}
+
+			// Tells the plug-in's stub where the frame is, so that GNUbase's editor header follows it.
+			void notifyBounds()
+			{
+				if (m_docked || IsWindowVisible(m_window) == FALSE)
+					return;
+				const ThreadDpi dpi(true);
+				RECT outer = {};
+				if (GetWindowRect(m_window, &outer) == FALSE || outer.right <= outer.left || outer.bottom <= outer.top)
+					return;
+				const int32_t x = outer.left;
+				const int32_t y = outer.top;
+				const uint32_t width = static_cast<uint32_t>(outer.right - outer.left);
+				const uint32_t height = static_cast<uint32_t>(outer.bottom - outer.top);
+				if (m_haveBounds && x == m_reportedX && y == m_reportedY && width == m_reportedWidth &&
+					height == m_reportedHeight)
+					return;
+				m_haveBounds = true;
+				m_reportedX = x;
+				m_reportedY = y;
+				m_reportedWidth = width;
+				m_reportedHeight = height;
+				m_listener.frameMoved(x, y, width, height);
 			}
 
 			// Whether the message needs nothing more. The frame may be gone after WM_TIMER.
@@ -658,12 +719,19 @@ namespace gnubase::pluginhost
 					if (HWND view = GetWindow(m_window, GW_CHILD); view != nullptr)
 						SetFocus(view);
 					return true;
+				case WM_MOVE:
+					notifyBounds();
+					return false;
 				case WM_SIZING:
 					adjust(wParam, *reinterpret_cast<RECT*>(lParam));
 					return true;
 				case WM_SIZE:
-					if (!m_setting && wParam != SIZE_MINIMIZED)
-						m_listener.frameResized(LOWORD(lParam), HIWORD(lParam));
+					if (wParam != SIZE_MINIMIZED)
+					{
+						if (!m_setting)
+							m_listener.frameResized(LOWORD(lParam), HIWORD(lParam));
+						notifyBounds();
+					}
 					return true;
 				// Windows runs a loop of its own while the user moves or resizes the window or has its menu open.
 				case WM_ENTERSIZEMOVE:
@@ -715,6 +783,11 @@ namespace gnubase::pluginhost
 			bool m_setting = false; // the size changes by a call, not by the user
 			bool m_docked = false;  // over an area of the desktop
 			bool m_scales = false;  // the editor draws at the monitor's scale; otherwise Windows scales the window
+			bool m_haveBounds = false;
+			int32_t m_reportedX = 0;
+			int32_t m_reportedY = 0;
+			uint32_t m_reportedWidth = 0;
+			uint32_t m_reportedHeight = 0;
 			KeyState m_keyState;
 		};
 

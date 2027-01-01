@@ -642,7 +642,13 @@ namespace gnubase::ui
 							R"(<button id="drum-grid-type" menu="drum-grid-menu)" + m_menuSuffix +
 								R"(" title="Grid Type" data-i18n-title="toolbar.gridType"/>)")
 				  : "") +
-			R"(</div>)"
+			R"(</div>)" +
+			// The status line (pp. 1221, 1230), below the toolbar and above the info line, which the in-place editor
+			// has no room for (pp. 1259-1260).
+			(inPlace ? std::string()
+					 : R"(<div class="status-line key-editor-status">)"
+					   R"(<span class="status-field" status="loopStart" title="Track Loop Start"/>)"
+					   R"(<span class="status-field" status="loopEnd" title="Track Loop End"/></div>)") +
 			R"(<div class="info-line key-editor-info empty" data-i18n-help="help.keyEditor.infoLine" sections=")" +
 			kind + R"(InfoLine" contextmenu="key-info-setup)" + m_menuSuffix +
 			R"("><span class="info-empty" data-i18n="keyEditor.noObjectSelected">No Object Selected</span>)" + info +
@@ -664,6 +670,8 @@ namespace gnubase::ui
 			R"(</scrollbarhorizontal></div>)"
 			R"(<div class="controller-lanes"/>)");
 		localize(root, m_strings); // the toolbar's and the info line's help texts (#1869)
+		if (Rml::Element* statusLine = root.QuerySelector(".key-editor-status"))
+			m_statusLine = statusLine->GetObserverPtr();
 		Rml::ElementList toolbarSections;
 		root.QuerySelectorAll(toolbarSections, ".toolbar-section");
 		for (Rml::Element* toolbarSection : toolbarSections)
@@ -1255,6 +1263,7 @@ namespace gnubase::ui
 		if (m_borders)
 			m_borders->show(m_project, m_view, bordersShown());
 		showRuler();
+		showStatusLine();
 		showAutoScroll();
 		showLinkCursors();
 		updateOrder();
@@ -2293,6 +2302,9 @@ namespace gnubase::ui
 			if (placed)
 				placeExpression();
 		}
+		// The status line gives way in an editor that is as low, so that the note display keeps its row of notes; it
+		// judges before the ruler, which takes the line's 20 dp into account where it shows (fitStatusLine, fitRuler).
+		const bool status = fitStatusLine();
 		const bool ruler = fitRuler();
 		// The lane list that the divider sized, to what an editor made lower leaves the note display's minimum (#2749).
 		const bool lanes = m_lanes && m_lanes->fit();
@@ -2303,7 +2315,7 @@ namespace gnubase::ui
 			placeGrid();
 			m_lanes->setRange(m_from, m_to, m_tempo);
 		}
-		return refit || placed || ruler || lanes || grid || (unscrolled && m_scrolled);
+		return refit || placed || ruler || status || lanes || grid || (unscrolled && m_scrolled);
 	}
 
 	bool KeyEditor::linesShown() const
