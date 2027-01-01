@@ -535,3 +535,264 @@ TEST_CASE("Repeat Loop leaves pattern events as they are, and says so", "[unit]"
 		if (command.name == "midi.repeatLoop")
 			CHECK_THAT(command.description, ContainsSubstring("stay as they are"));
 }
+
+namespace
+{
+	constexpr int64_t g_audioSecond = 48000;
+
+	// An audio part on a linear audio track, with its events and a project lasting four seconds.
+	struct AudioFixture
+	{
+		AudioFixture()
+		{
+			call("project.set", {{"length", 4.0}});
+			track = call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>();
+			const Json media = call("media.add",
+				{{"path", "take.wav"}, {"sampleRate", 48000}, {"channels", 1}, {"length", 10 * g_audioSecond}})
+								   .at("media");
+			clip = call("clip.add", {{"media", media.at("id")}}).at("clip").at("id").get<uint64_t>();
+			part = call("audioPart.add", {{"track", track}, {"position", 0}, {"length", 2 * g_audioSecond}})
+					   .at("part")
+					   .at("id")
+					   .get<uint64_t>();
+		}
+
+		uint64_t addEvent(int64_t position, int64_t offset, int64_t length, bool inPart = true)
+		{
+			Json parameters = {
+				{"track", track}, {"clip", clip}, {"position", position}, {"offset", offset}, {"length", length}};
+			if (inPart)
+				parameters["part"] = part;
+			return call("audioEvent.add", parameters).at("event").at("id").get<uint64_t>();
+		}
+
+		Json call(const std::string& command, Json parameters = Json::object())
+		{
+			const engine::Result result = client.call(command, std::move(parameters));
+			INFO(command << " failed: " << result.error);
+			REQUIRE(result.ok());
+			return result.value;
+		}
+
+		Json set(Json parameters)
+		{
+			parameters["editor"] = "window";
+			return call("editor.set", std::move(parameters));
+		}
+
+		// The audio events that play, by start: where they start and in which clip frame.
+		std::vector<std::pair<int64_t, int64_t>> played()
+		{
+			std::vector<std::pair<int64_t, int64_t>> events;
+			for (const engine::RenderAudioEvent& event : engine.renderSnapshots().acquire().channels.at(0).audioEvents)
+				events.emplace_back(event.start, event.offset);
+			std::sort(events.begin(), events.end());
+			return events;
+		}
+
+		engine::Engine engine;
+		engine::Client client{engine};
+		uint64_t track = 0;
+		uint64_t clip = 0;
+		uint64_t part = 0;
+	};
+}
+
+TEST_CASE("the audio part editor's track loop takes the active audio part's range", "[unit]")
+{
+	// Reference manual p. 697: the audio part editor has the loop in its toolbar too, and turning it on without a
+	// range takes the active part's, as the MIDI editors do (p. 1142).
+	AudioFixture f;
+	const uint64_t part = f.call("audioPart.add", {{"track", f.track}, {"position", 48000}, {"length", 96000}})
+							  .at("part")
+							  .at("id")
+							  .get<uint64_t>();
+	f.call("editor.open", {{"editor", "window"}, {"parts", {part}}});
+	const Json view = f.set({{"trackLoop", true}});
+	CHECK(view.at("content") == "audioPart");
+	CHECK(view.at("trackLoop") == true);
+	CHECK(view.at("trackLoopStart") == 2 * g_quarter); // 48000 samples: one second, two quarters at 120 BPM
+	CHECK(view.at("trackLoopEnd") == 6 * g_quarter);   // 144000 samples: three seconds
+}
+
+TEST_CASE("a track loop repeats an audio part's events up to the project's length while its editor is open", "[unit]")
+{
+	// Reference manual pp. 697, 1142: the events of the looped part repeat from the loop's start to its end, up to
+	// the project's length, while the part hides what lies after the loop and other parts play as before.
+	AudioFixture f;
+	const uint64_t inLoop = f.addEvent(0, 0, 24000);
+	const uint64_t after = f.addEvent(48000, 96000, 12000);
+	const uint64_t inside = f.addEvent(3 * g_audioSecond, 48000, 12000, false);
+	f.call("editor.open", {{"editor", "window"}, {"parts", {f.part}}});
+	CHECK(f.played() == std::vector<std::pair<int64_t, int64_t>>{{0, 0}, {48000, 96000}, {3 * g_audioSecond, 48000}});
+	const auto projectEnd = [&f]
+	{ return f.call("transport.locate", {{"target", "projectEnd"}}).at("position").get<int64_t>(); };
+	const int64_t plainEnd = projectEnd();
+	CHECK(plainEnd == (3 * g_audioSecond) + 12000); // the last event ends at 3.25 s
+	f.set({{"trackLoop", true}, {"trackLoopStart", 0}, {"trackLoopEnd", g_quarter}});
+	std::vector<std::pair<int64_t, int64_t>> expected;
+	for (int64_t start = 0; start < 4 * g_audioSecond; start += 24000)
+		expected.emplace_back(start, 0);
+	expected.emplace_back(3 * g_audioSecond, 48000);
+	std::sort(expected.begin(), expected.end());
+	CHECK(f.played() == expected);
+	// The project keeps the events as they are, and the repeats don't make it longer.
+	const Json project = f.call("project.get");
+	CHECK(project.at("audioEvents").size() == 3);
+	CHECK(projectEnd() == plainEnd);
+	// The repeats are the event's audio, each the event's own length.
+	for (const engine::RenderAudioEvent& event : f.engine.renderSnapshots().acquire().channels.at(0).audioEvents)
+		if (event.offset == 0)
+			CHECK(event.length == 24000);
+	// Turning the loop off and closing the editor put back what plays.
+	f.set({{"trackLoop", false}});
+	CHECK(f.played() == std::vector<std::pair<int64_t, int64_t>>{{0, 0}, {48000, 96000}, {3 * g_audioSecond, 48000}});
+	f.set({{"trackLoop", true}});
+	CHECK(f.played() == expected);
+	f.call("editor.close", {{"editor", "window"}});
+	CHECK(f.played() == std::vector<std::pair<int64_t, int64_t>>{{0, 0}, {48000, 96000}, {3 * g_audioSecond, 48000}});
+	CHECK(inLoop != 0);
+	CHECK(after != 0);
+	CHECK(inside != 0);
+}
+
+TEST_CASE("a track loop of an audio part starts anew with the project's cycle", "[unit]")
+{
+	// Reference manual p. 1142: every time the cycle restarts, the independent track loop starts anew too.
+	AudioFixture f;
+	f.addEvent(0, 0, 24000);
+	f.call("editor.open", {{"editor", "window"}, {"parts", {f.part}}});
+	f.set({{"trackLoop", true}, {"trackLoopStart", 0}, {"trackLoopEnd", g_quarter}});
+	// The cycle starts half way through a repeat, and the loop repeats whole from there on.
+	f.call("transport.set", {{"left", 36000}, {"right", 60000}, {"cycle", true}});
+	std::vector<std::pair<int64_t, int64_t>> expected = {
+		{0, 0}, {24000, 0}, {36000, 0}, {60000, 0}, {84000, 0}, {108000, 0}, {132000, 0}, {156000, 0}, {180000, 0}};
+	CHECK(f.played() == expected);
+	// The repeat the cycle cut short ends at its start.
+	std::vector<std::pair<int64_t, int64_t>> lengths;
+	for (const engine::RenderAudioEvent& event : f.engine.renderSnapshots().acquire().channels.at(0).audioEvents)
+		lengths.emplace_back(event.start, event.length);
+	std::sort(lengths.begin(), lengths.end());
+	REQUIRE(lengths.size() == 9);
+	CHECK(lengths.at(1).first == 24000);
+	CHECK(lengths.at(1).second == 12000);
+	f.call("transport.set", {{"cycle", false}});
+	CHECK(f.played().size() == 8);
+}
+
+TEST_CASE("an audio track loop cuts its pieces as an audio part does", "[unit]")
+{
+	AudioFixture f;
+	// The part ends at 0.5 s and cuts the event, which lasts 1 s, there.
+	f.call("event.resize", {{"events", {f.part}}, {"edge", "end"}, {"delta", -3 * g_audioSecond / 2}});
+	f.addEvent(0, 0, g_audioSecond);
+	f.call("editor.open", {{"editor", "window"}, {"parts", {f.part}}});
+	f.set({{"trackLoop", true}, {"trackLoopStart", 0}, {"trackLoopEnd", g_quarter}});
+	const engine::RenderChannel channel = f.engine.renderSnapshots().acquire().channels.at(0);
+	REQUIRE(channel.audioEvents.size() == 8); // 4 s in pieces of 0.5 s
+	for (const engine::RenderAudioEvent& event : channel.audioEvents)
+	{
+		CHECK(event.length == 24000);
+		CHECK(event.cutStart == 0);
+		CHECK(event.cutEnd == 24000);
+		CHECK(event.partEnd == event.start + 24000);
+	}
+}
+
+TEST_CASE("an audio track loop keeps an event's long fade in and cuts where the loop starts", "[unit]")
+{
+	AudioFixture f;
+	const uint64_t event = f.addEvent(0, 0, g_audioSecond);
+	f.call("audioEvent.setFades", {{"event", event}, {"fadeIn", {{"length", g_audioSecond}}}});
+	f.call("project.set", {{"length", 2.25}});
+	f.call("editor.open", {{"editor", "window"}, {"parts", {f.part}}});
+	// The loop lies inside the fade in, from 0.25 s to 0.75 s.
+	f.set({{"trackLoop", true}, {"trackLoopStart", g_quarter / 2}, {"trackLoopEnd", 3 * g_quarter / 2}});
+	const engine::RenderChannel channel = f.engine.renderSnapshots().acquire().channels.at(0);
+	REQUIRE(channel.audioEvents.size() == 5);
+	int looped = 0;
+	for (const engine::RenderAudioEvent& piece : channel.audioEvents)
+	{
+		if (piece.start == 0)
+		{
+			CHECK(piece.length == 12000);
+			CHECK(piece.cutEnd == 36000);
+			CHECK(piece.fadeIn.length == g_audioSecond);
+			continue;
+		}
+		++looped;
+		CHECK(piece.offset == 12000);
+		CHECK(piece.length == 24000);
+		CHECK(piece.cutStart == 12000);
+		CHECK(piece.cutEnd == 12000);
+		CHECK(piece.fadeIn.length == g_audioSecond);
+		CHECK(!piece.fadedIn);
+		CHECK(!piece.fadedOut);
+		CHECK(piece.partEnd == piece.start + 24000);
+	}
+	CHECK(looped == 4);
+}
+
+TEST_CASE("an audio track loop keeps the crossfades of its repeats", "[unit]")
+{
+	AudioFixture f;
+	const uint64_t first = f.addEvent(0, 0, 36000);
+	const uint64_t second = f.addEvent(24000, 0, 24000);
+	f.call("crossfade.set", {{"from", first}, {"to", second}});
+	f.call("editor.open", {{"editor", "window"}, {"parts", {f.part}}});
+	f.set({{"trackLoop", true}, {"trackLoopStart", 0}, {"trackLoopEnd", 2 * g_quarter}});
+	const engine::RenderChannel channel = f.engine.renderSnapshots().acquire().channels.at(0);
+	REQUIRE(channel.audioEvents.size() == 8);
+	for (const int64_t at : {int64_t{0}, int64_t{48000}, int64_t{96000}, int64_t{144000}})
+	{
+		const engine::RenderAudioEvent* out = nullptr;
+		const engine::RenderAudioEvent* in = nullptr;
+		for (const engine::RenderAudioEvent& event : channel.audioEvents)
+		{
+			if (event.start == at)
+				out = &event;
+			if (event.start == at + 24000)
+				in = &event;
+		}
+		REQUIRE(out != nullptr);
+		REQUIRE(in != nullptr);
+		CHECK(in->crossfade.from == out->id);
+		CHECK(out->crossfade.from == 0);
+	}
+}
+
+TEST_CASE("an audio track loop repeats in ticks when the tempo changes after the loop", "[unit]")
+{
+	AudioFixture f;
+	f.addEvent(0, 0, 24000);
+	f.call("editor.open", {{"editor", "window"}, {"parts", {f.part}}});
+	f.set({{"trackLoop", true}, {"trackLoopStart", 0}, {"trackLoopEnd", g_quarter}});
+	f.call("project.set", {{"tempoTrackActive", true}});
+	f.call("tempo.add", {{"position", 2 * g_quarter}, {"bpm", 60.0}, {"ramp", false}});
+	// The first two quarters stay at 120 BPM, the rest of the 4 s project at 60 BPM.
+	const std::vector<std::pair<int64_t, int64_t>> expected = {{0, 0}, {24000, 0}, {48000, 0}, {96000, 0}, {144000, 0}};
+	CHECK(f.played() == expected);
+}
+
+TEST_CASE("lane cleanup leaves a track's events as they are while an editor's track loop is on", "[unit]")
+{
+	AudioFixture f;
+	const uint64_t event = f.addEvent(0, 0, 48000);
+	f.call("editor.open", {{"editor", "window"}, {"parts", {f.part}}});
+	f.set({{"trackLoop", true}, {"trackLoopStart", 0}, {"trackLoopEnd", g_quarter}});
+	const size_t steps = f.call("history.get").at("steps").size();
+	const Json cleaned = f.call("track.cleanUpLanes", {{"tracks", {f.track}}});
+	CHECK(cleaned.at("removed").empty());
+	CHECK(cleaned.at("trimmed").empty());
+	CHECK(f.call("history.get").at("steps").size() == steps);
+	bool found = false;
+	const Json project = f.call("project.get");
+	for (const Json& each : project.at("audioEvents"))
+		if (each.at("id") == event)
+		{
+			found = true;
+			CHECK(each.at("position") == 0);
+			CHECK(each.at("length") == 48000);
+		}
+	CHECK(found);
+}

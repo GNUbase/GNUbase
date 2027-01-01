@@ -3339,6 +3339,9 @@ namespace gnubase::engine
 						readPannerSurround(item.at("surround"), send.surround, "cue send surround");
 					if (item.contains("speakerStates"))
 						readSpeakerStates(item.at("speakerStates"), send.speakers, "cue send speakerStates");
+					if (item.contains("converter"))
+						send.converter =
+							formatConverterFromJson(item.at("converter"), send.converter, "cue send converter");
 				}
 				catch (const std::invalid_argument& error)
 				{
@@ -3643,6 +3646,9 @@ namespace gnubase::engine
 					}
 					if (item.contains("speakerStates"))
 						readSpeakerStates(item.at("speakerStates"), send.speakers, "cue send speakerStates");
+					// The converter stands in for the panner, so it goes with the pan, as the panner's settings do.
+					if (item.contains("converter"))
+						send.converter = now.converter;
 				}
 			// The routing (p. 458): the input and output go on as they are given, to each channel that can take them.
 			for (const char* key : {"input", "output"})
@@ -3938,10 +3944,12 @@ namespace gnubase::engine
 			}
 			changed.notes = parameters.value("notes", changed.notes);
 			if (parameters.contains("pre") || parameters.contains("eq") || parameters.contains("strip") ||
-				parameters.contains("surround") || parameters.contains("speakerStates"))
+				parameters.contains("surround") || parameters.contains("speakerStates") ||
+				parameters.contains("converter"))
 			{
 				require(changed.format != ChannelFormat::None,
-					"a MIDI channel has no pre, eq or strip section, surround panner or speaker states");
+					"a MIDI channel has no pre, eq or strip section, surround panner, speaker states or format "
+					"converter");
 				try
 				{
 					changed.sections = sectionsFromJson(parameters, changed.sections);
@@ -6584,6 +6592,7 @@ namespace gnubase::engine
 		if (parameters.contains("volume"))
 		{
 			AutomationWrite write;
+			write.held = parameters.value("held", true);
 			write.before = before.volume;
 			writeAutomationPoint(project, context, id, {AutomationTargetType::Volume, 0, 0, 0, 0},
 				findBus(project, id).volume, transport, write);
@@ -9280,6 +9289,19 @@ namespace gnubase::engine
 					Json{{"type", "number"}, {"minimum", info.minimum}, {"maximum", info.maximum}};
 			}
 		const Json pannerSurroundSchema = objectSchema(std::move(pannerSurroundFields));
+		// The format converter's settings (#188, reference manual pp. 834-835): the levels of the channels a downmix
+		// folds, the solo and mute states of its input and output channels, and its solo buttons, listens, low-pass
+		// and Lt/Rt encoding.
+		const Json converterStatesSchema =
+			objectSchema({{"solo", arraySchema(stringSchema)}, {"mute", arraySchema(stringSchema)}});
+		const Json converterLevel = {{"type", "number"}, {"minimum", -144.0}, {"maximum", 12.0}};
+		const Json converterSchema = objectSchema(
+			{{"centerLevel", converterLevel}, {"lfeLevel", converterLevel}, {"surroundLevel", converterLevel},
+				{"sideLevel", converterLevel}, {"topLevel", converterLevel}, {"gain", converterLevel},
+				{"inputs", converterStatesSchema}, {"outputs", converterStatesSchema}, {"soloFront", booleanSchema},
+				{"soloSurround", booleanSchema}, {"soloSide", booleanSchema}, {"soloTop", booleanSchema},
+				{"soloLfe", booleanSchema}, {"listenToCenter", booleanSchema}, {"listenSurroundFront", booleanSchema},
+				{"lfeLowPass", booleanSchema}, {"ltRt", booleanSchema}, {"ltRtPhaseShift", booleanSchema}});
 		const Json sendsSchema = arraySchema(
 			objectSchema({{"send", integerSchema}, {"destination", idSchema}, {"on", booleanSchema},
 							 {"sideChainInput", integerSchema}, {"level", numberSchema}, {"preFader", booleanSchema},
@@ -9304,7 +9326,8 @@ namespace gnubase::engine
 				"while playback runs as the lane's write does, one without a "
 				"lane gets one, reading, at its first write, and turning it on turns reading on for the bus's lanes; "
 				"the lanes are automationLane.add's bus lanes. released says the control was released, as in "
-				"channel.set. "
+				"channel.set, and with held false (default true) a change comes from a control that can't tell when "
+				"it is let go, as parameter.set's held has it. "
 				"A top-level output bus also accepts directRouting: summing and partial routes (slot 1-8, format, "
 				"ports, active). Slot 1 mirrors its existing ports and format; other slots map hardware outputs "
 				"after the bus fader, with format conversion. [] clears an extra mapping. Activating a slot switches "
@@ -9318,7 +9341,7 @@ namespace gnubase::engine
 					{{"bus", idSchema}, {"name", stringSchema}, {"ports", portNames}, {"mainMix", booleanSchema},
 						{"volume", numberSchema}, {"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]},
 						{"directRouting", hardwareRouting}, {"writeAutomation", booleanSchema},
-						{"released", booleanSchema}, {"preFaderSlots", integerSchema}},
+						{"released", booleanSchema}, {"held", booleanSchema}, {"preFaderSlots", integerSchema}},
 					{"bus"}),
 				resultSchema({"bus"}), false},
 			[this](Project& project, CommandContext& context)
@@ -9820,7 +9843,22 @@ namespace gnubase::engine
 				"decoded sound, decoderHeadTracking turns the field by the head tracking orientation and decoderYaw, "
 				"decoderPitch and decoderRoll turn it by those degrees instead, and decoderHeadphones decodes "
 				"binaurally with the built-in HRTF set on a stereo destination instead of the two speakers (see "
-				"docs/features/surround.md). Wider channels are converted. Automation of "
+				"docs/features/surround.md). A channel wider than its destination has the format converter in place "
+				"of its panner (reference manual pp. 831, 834-835), and converter changes its settings, each only "
+				"where it is given: centerLevel, lfeLevel, surroundLevel, sideLevel and topLevel (dB, -144 to 12, "
+				"default 0), the levels of the channels a downmix folds into others; gain (dB, -144 to 12, default "
+				"0), the global gain on every output channel; inputs and outputs ({solo: [...], mute: [...]}, speaker "
+				"names, empty by default), the converter's own input and output channels' solo and mute, where a "
+				"muted channel doesn't play and only the soloed ones play while any is; soloFront, soloSurround, "
+				"soloSide, soloTop and soloLfe (default false), which solo the channels of their kind at the input "
+				"and the output, the front ones being L, R and C; listenToCenter and listenSurroundFront (default "
+				"false), which play only the soloed channels through the C, or in equal parts through L and R where "
+				"the destination has none, and the surround and side ones through the front speaker of their side at "
+				"-6.02 dB; and lfeLowPass, ltRt and ltRtPhaseShift (default false), the low-pass on the LFE channel, "
+				"the Lt/Rt matrix encoding of a 5.1 mix into stereo and its 90-degree phase shift, switching which on "
+				"sets surroundLevel to -1.2 dB unless the change gives one. The settings play only where the channel "
+				"is wider than its destination, and stay for the next destination that needs them; a cue send of a "
+				"channel wider than its cue mix has a converter of its own in cueSends. Automation of "
 				"volume, pan, panLeft and panRight "
 				"overrides them while it plays; changes glide over 5 ms. MIDI channels have no audio: midiVolume "
 				"and midiPan (0 to 127, 64 is the center pan, null for none, the default) are sent to the "
@@ -10029,8 +10067,8 @@ namespace gnubase::engine
 						{"listen", booleanSchema}, {"notes", stringSchema}, {"linked", booleanSchema},
 						{"absolute", booleanSchema}, {"quickLink", arraySchema(idSchema)}, {"released", booleanSchema},
 						{"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]}, {"surround", sections[3]},
-						{"speakerStates", speakersSchema}, {"modifiers", {{"type", "object"}}},
-						{"midiInserts", {{"type", "object"}}},
+						{"speakerStates", speakersSchema}, {"converter", converterSchema},
+						{"modifiers", {{"type", "object"}}}, {"midiInserts", {{"type", "object"}}},
 						{"midiSends",
 							{{"type", "object"},
 								{"properties",
@@ -10048,12 +10086,14 @@ namespace gnubase::engine
 							objectSchema({{"volume", numberSchema}, {"pan", numberSchema}, {"panLeft", numberSchema},
 								{"panRight", numberSchema}, {"midiPan", integerSchema}, {"sends", sendsSchema},
 								{"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]},
-								{"surround", sections[3]}, {"speakerStates", speakersSchema}})},
+								{"surround", sections[3]}, {"speakerStates", speakersSchema},
+								{"converter", converterSchema}})},
 						{"cueSends",
 							arraySchema(
 								objectSchema({{"cue", integerSchema}, {"on", booleanSchema}, {"level", numberSchema},
 												 {"pan", numberSchema}, {"preFader", booleanSchema},
-												 {"surround", pannerSurroundSchema}, {"speakerStates", speakersSchema}},
+												 {"surround", pannerSurroundSchema}, {"speakerStates", speakersSchema},
+												 {"converter", converterSchema}},
 									{"cue"}))},
 						{"cueSendsBypass", booleanSchema},
 						{"directRouting",

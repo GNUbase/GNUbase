@@ -687,7 +687,7 @@ namespace gnubase::engine
 		{
 			std::vector<TrackLoop> loops;
 			const auto looping = [](const EditorView& view)
-			{ return view.open && view.trackLoop && view.content != "pattern" && !showsAudio(view); };
+			{ return view.open && view.trackLoop && view.content != "pattern"; };
 			for (const auto& [name, stored] : views)
 				if (looping(stored))
 					if (const EditorView view = current(views, model, name); looping(view))
@@ -732,14 +732,26 @@ namespace gnubase::engine
 						0, view.trackLoopEnd - std::max(length, time::Ticks{time::g_ticksPerQuarter}));
 			}
 			if (view.trackLoop && view.trackLoopEnd == view.trackLoopStart)
+			{
+				std::optional<time::Position> position;
+				int64_t partLength = 0;
 				if (const auto part = project.midiParts.find(view.activePart); part != project.midiParts.end())
 				{
-					const time::Position& position = part->second.position;
-					view.trackLoopStart = time::toTicks(position, project.tempo, project.sampleRate);
-					view.trackLoopEnd =
-						time::toTicks(time::Position{position.base, position.value + part->second.length},
-							project.tempo, project.sampleRate);
+					position = part->second.position;
+					partLength = part->second.length;
 				}
+				else if (const auto audio = project.audioParts.find(view.activePart); audio != project.audioParts.end())
+				{
+					position = audio->second.position;
+					partLength = audio->second.length;
+				}
+				if (position)
+				{
+					view.trackLoopStart = time::toTicks(*position, project.tempo, project.sampleRate);
+					view.trackLoopEnd = time::toTicks(time::Position{position->base, position->value + partLength},
+						project.tempo, project.sampleRate);
+				}
+			}
 			require(
 				!(start || end || view.trackLoop) || view.trackLoopEnd - view.trackLoopStart >= midi::g_minTrackLoop,
 				"the track loop must be at least " + std::to_string(midi::g_minTrackLoop) + " ticks long");
@@ -1105,11 +1117,13 @@ namespace gnubase::engine
 			"recording of the active part's track with the MIDI record mode merge or replace (transport.set) goes into "
 			"the active part, which grows to hold it (recording.add's part); of several editors with parts of one "
 			"track the editor window's counts, then the lower zone's. trackLoop "
-			"(Independent Track Loop, pp. 700-701, 1142), of the key, drum and list editor: while the editor is open, "
-			"the events that its parts have from trackLoopStart to trackLoopEnd, project ticks, play again and again "
-			"from there on, up to the project's length, whatever playback does on other tracks, and start anew with "
-			"each cycle of the project; its parts' events after the loop don't play. Turned on without a range it "
-			"takes the active part's, and a start or end given alone that passes the other moves it along. The "
+			"(Independent Track Loop, pp. 697, 700-701, 1142), of the key, drum, list and audio part editor: while the "
+			"editor is open, the events that its parts have (MIDI notes and controller events, or audio events) from "
+			"trackLoopStart to trackLoopEnd, project ticks, play again and again from there on, up to the project's "
+			"length, whatever playback does on other tracks, and start anew with each cycle of the project; its parts' "
+			"events after the loop don't play. Turned on without a range it takes the active part's, and a start or "
+			"end "
+			"given alone that passes the other moves it along. The "
 			"controller lanes' (pp. "
 			"1157-1188): lanes, from the top, each {type, number}: velocity, offVelocity, probability or "
 			"velocityVariance (the notes' play probability and velocity variance), or the controller events of a "

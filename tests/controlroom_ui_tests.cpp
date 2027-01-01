@@ -985,3 +985,178 @@ TEST_CASE("opening the Control Room panel sends nothing to the control room", "[
 	CHECK(sent == 0);
 	CHECK(app.call("settings.get", {{"key", "audio.controlRoom"}}).at("value") == saved);
 }
+
+TEST_CASE("the Control Room panel sets the click, the reference level and the listen settings", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	app.call("audio.setDevice", {{"outputChannels", 8}});
+	app.appUi().showProject();
+	app.call("controlRoom.addChannel", {{"type", "monitor"}, {"format", "stereo"}});
+	app.call("controlRoom.addChannel", {{"type", "phones"}});
+	app.call("cue.add", {{"name", "Singer"}});
+	app.call("controlRoom.set", {{"enabled", true}});
+	const auto main = std::nullopt;
+	const auto shows = [&](const std::string& selector, double value)
+	{
+		const Json found = elements(app, main, selector);
+		return found.size() == 1 && std::stod(found[0].at("attributes").value("value", std::string("0"))) == value;
+	};
+	const auto setting = [&](const std::string& key) { return app.call("settings.get", {{"key", key}}).at("value"); };
+	app.keys().run("window.controlRoomPanel", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return elements(app, main, "[room=cue1]").size() == 1; }));
+
+	// The control room channel's click has its level and pan, and the section the dim volume and the reference level
+	// (p. 527).
+	enter(app, app.main().id(), field("room", 0, "clickLevel"), "-6");
+	REQUIRE(app.waitUntil([&] { return room(app).at("clickLevel") == -6.0; }));
+	enter(app, app.main().id(), field("room", 0, "clickPan"), "0.5");
+	REQUIRE(app.waitUntil([&] { return room(app).at("clickPan") == 0.5; }));
+	enter(app, app.main().id(), field("room", 0, "dimLevel"), "-40");
+	REQUIRE(app.waitUntil([&] { return room(app).at("dimLevel") == -40.0; }));
+	// A level steps by half a dB and a pan finely, so that a turn of the wheel or an arrow key shows in the field,
+	// which shows one decimal (p. 527).
+	const auto step = [&](const std::string& selector)
+	{ return std::stod(elements(app, main, selector).at(0).at("attributes").value("step", std::string("0"))); };
+	CHECK(step(field("room", 0, "dimLevel")) == 0.5);
+	CHECK(step(field("room", 0, "clickPan")) == 0.05);
+	app.ui().wheel(main, {field("room", 0, "dimLevel"), 0, std::nullopt}, 0, -1);
+	REQUIRE(app.waitUntil([&] { return room(app).at("dimLevel") == -39.5; }));
+	app.ui().wheel(main, {field("room", 0, "clickPan"), 0, std::nullopt}, 0, -1);
+	REQUIRE(app.waitUntil([&] { return std::abs(room(app).at("clickPan").get<double>() - 0.55) < 0.001; }));
+	enter(app, app.main().id(), field("room", 0, "referenceLevel"), "-18");
+	REQUIRE(app.waitUntil([&] { return room(app).at("referenceLevel") == -18.0; }));
+	// Ref sets the level to the reference level (p. 527).
+	click(app, main, "#room-panel-reference");
+	REQUIRE(app.waitUntil([&] { return room(app).at("level") == -18.0; }));
+	CHECK(app.waitUntil([&] { return shows(field("room", 0, "level"), -18.0); }));
+
+	// The control room channel's and the phones' level Ctrl-click sets to the reference level, which showMarkup sets
+	// rather than the markup, as it changes during a drag (pp. 526-527).
+	const auto defaultValue = [&](const std::string& selector)
+	{ return std::stod(elements(app, main, selector).at(0).at("attributes").value("default", std::string("0"))); };
+	app.call("controlRoom.set", {{"referenceLevel", -12}});
+	REQUIRE(app.waitUntil([&] { return defaultValue(field("room", 0, "level")) == -12.0; }));
+	CHECK(defaultValue(field("phones", 1, "level")) == -12.0);
+	CHECK(defaultValue(field("room", 0, "dimLevel")) == -30.0); // a dim keeps its own default
+
+	// A drag of the reference level goes on over its steps and saves the last value when it ends: the level fields'
+	// defaults follow the reference level, and building the markup again for each step would replace the dragged
+	// field, whose gestureend never came then (p. 527).
+	const std::string reference = field("room", 0, "referenceLevel");
+	const auto centre = [&](const std::string& selector)
+	{
+		const Json box = elements(app, main, selector).at(0).at("box");
+		return ui::Point{box.at("x").get<int>() + (box.at("width").get<int>() / 2),
+			box.at("y").get<int>() + (box.at("height").get<int>() / 2)};
+	};
+	const auto near = [&](const std::string& selector, double value)
+	{
+		const Json found = elements(app, main, selector);
+		return found.size() == 1 &&
+			std::abs(std::stod(found[0].at("attributes").value("value", std::string("0"))) - value) < 0.01;
+	};
+	const double start = room(app).at("referenceLevel").get<double>();
+	app.ui().press(main, {reference, 0, std::nullopt}, ui::MouseButton::Left);
+	const ui::Point at = centre(reference);
+	app.ui().move(main, {"", 0, ui::Point{at.x, at.y - 12}});
+	REQUIRE(app.waitUntil([&] { return room(app).at("referenceLevel") != start; }));
+	const double first = room(app).at("referenceLevel").get<double>();
+	// The panel has taken the step, and with it the new default of the two levels, before the drag goes on.
+	REQUIRE(app.waitUntil([&] { return std::abs(defaultValue(field("room", 0, "level")) - first) < 0.01; }));
+	CHECK(elements(app, main, reference).size() == 1); // the field stayed, so the drag goes on
+	app.ui().move(main, {"", 0, ui::Point{at.x, at.y - 24}});
+	REQUIRE(app.waitUntil([&] { return room(app).at("referenceLevel") != first; }));
+	const double last = room(app).at("referenceLevel").get<double>();
+	CHECK(elements(app, main, reference).size() == 1);
+	app.ui().release(main, {"", 0, ui::Point{at.x, at.y - 24}}, ui::MouseButton::Left);
+	CHECK(app.waitUntil([&] { return near(reference, last); }));
+	CHECK(app.waitUntil([&] { return room(app).at("referenceLevel") == last; }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json saved = app.call("settings.get", {{"key", "audio.controlRoom"}}).at("value");
+			return saved.at("referenceLevel") == last;
+		}));
+
+	// The AFL/PFL listen mode and the listen bus's level and dim, which are the user's settings (pp. 527-528).
+	choose(app, main, field("room", 0, "listenMode"), 1);
+	REQUIRE(app.waitUntil([&] { return room(app).at("listenMode") == "pfl"; }));
+	enter(app, app.main().id(), field("setting", 0, "audio.listenLevel"), "-12");
+	REQUIRE(app.waitUntil([&] { return setting("audio.listenLevel") == -12.0; }));
+	enter(app, app.main().id(), field("setting", 0, "audio.listenDim"), "-40");
+	REQUIRE(app.waitUntil([&] { return setting("audio.listenDim") == -40.0; }));
+
+	// A pan and the click of the phones and of the cue channel, and the cue channel's talkback level (p. 524).
+	enter(app, app.main().id(), field("phones", 1, "clickLevel"), "-9");
+	REQUIRE(app.waitUntil([&] { return room(app).at("phones")[0].at("clickLevel") == -9.0; }));
+	enter(app, app.main().id(), field("cue", 1, "clickPan"), "-0.5");
+	REQUIRE(app.waitUntil([&] { return room(app).at("cues").at("1").at("clickPan") == -0.5; }));
+	enter(app, app.main().id(), field("cue", 1, "talkbackLevel"), "-15");
+	REQUIRE(app.waitUntil([&] { return room(app).at("cues").at("1").at("talkbackLevel") == -15.0; }));
+
+	// Another client's changes show, of the control room and of the settings it doesn't keep.
+	app.call("controlRoom.set", {{"clickLevel", -3}, {"listenMode", "afl"}});
+	REQUIRE(app.waitUntil([&] { return shows(field("room", 0, "clickLevel"), -3.0); }));
+	CHECK(app.waitUntil(
+		[&] { return test::selectedOption(app, field("room", 0, "listenMode")) == "AFL (after fader and pan)"; }));
+	app.call("settings.set", {{"key", "audio.listenLevel"}, {"value", -6}});
+	REQUIRE(app.waitUntil([&] { return shows(field("setting", 0, "audio.listenLevel"), -6.0); }));
+}
+
+TEST_CASE("the Control Room panel shows the talkback, the external inputs and the monitor's downmix presets", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	app.call("audio.setDevice", {{"outputChannels", 8}});
+	app.appUi().showProject();
+	app.call("controlRoom.addChannel", {{"type", "monitor"}, {"format", "stereo"}});
+	app.call("controlRoom.addChannel", {{"type", "talkback"}, {"name", "Booth"}});
+	app.call("controlRoom.addChannel", {{"type", "external"}, {"name", "Tape"}});
+	app.call("cue.add", {{"name", "Singer"}});
+	app.call("controlRoom.set", {{"enabled", true}});
+	const auto main = std::nullopt;
+	app.keys().run("window.controlRoomPanel", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return elements(app, main, "[room=talkback]").size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, main, "[room=gain-external1]").size() == 1; }));
+
+	// The talkback: its Talk switch, its dimming of the cue channels and the level it turns the others down to
+	// (pp. 522, 528). The panel's Talk is a plain switch, so it names a tooltip of its own, not the window's, which
+	// says that holding the button is momentary.
+	const Json talk = elements(app, main, field("room", 0, "talk"));
+	REQUIRE(talk.size() == 1);
+	CHECK(talk[0].at("attributes").value("title", std::string()) == "Activate Talkback");
+	click(app, main, field("room", 0, "talk"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("talk") == true; }));
+	CHECK(app.waitUntil([&] { return checked(app, app.main().id(), field("room", 0, "talk")); }));
+	click(app, main, field("room", 0, "dimCues"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("dimCues") == true; }));
+	enter(app, app.main().id(), field("room", 0, "talkDim"), "-30");
+	REQUIRE(app.waitUntil([&] { return room(app).at("talkDim") == -30.0; }));
+
+	// The talkback channel's and the external input's input gain and phase (pp. 529-530).
+	enter(app, app.main().id(), field("talkback", 1, "gain"), "6");
+	REQUIRE(app.waitUntil([&] { return room(app).at("talkbacks")[0].at("gain") == 6.0; }));
+	click(app, main, field("talkback", 1, "phase"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("talkbacks")[0].at("phase") == true; }));
+	enter(app, app.main().id(), field("external", 1, "gain"), "-6");
+	REQUIRE(app.waitUntil([&] { return room(app).at("externals")[0].at("gain") == -6.0; }));
+	click(app, main, field("external", 1, "phase"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("externals")[0].at("phase") == true; }));
+	CHECK(app.waitUntil([&] { return checked(app, app.main().id(), field("external", 1, "phase")); }));
+
+	// The selected monitor's downmix presets: the panel lists them, selects one, and follows the monitor's presets
+	// (pp. 527-528).
+	const std::string presets = field("monitor", 1, "downmixPreset");
+	REQUIRE(app.waitUntil([&] { return test::selectOptions(app, presets).size() == 1; }));
+	app.call("controlRoom.addDownmixPreset", {{"number", 1}});
+	REQUIRE(app.waitUntil([&] { return test::selectOptions(app, presets).size() == 2; }));
+	CHECK(app.waitUntil([&] { return test::selectedOption(app, presets) == "Downmix 2"; }));
+	click(app, main, presets);
+	app.ui().key(main, "Up");
+	click(app, main, presets);
+	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[0].at("downmixPreset") == 1; }));
+	CHECK(app.waitUntil([&] { return test::selectedOption(app, presets) == "Downmix 1"; }));
+	// A preset removed, as another client removes one, leaves the one that stays.
+	app.call("controlRoom.removeDownmixPreset", {{"number", 1}, {"preset", 1}});
+	REQUIRE(app.waitUntil([&] { return test::selectOptions(app, presets).size() == 1; }));
+	CHECK(app.waitUntil([&] { return test::selectedOption(app, presets) == "Downmix 1"; }));
+}

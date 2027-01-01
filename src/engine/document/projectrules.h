@@ -33,6 +33,10 @@ namespace gnubase::engine
 		Property,
 	};
 
+	// The conditions of a line. Those from equal to insideSelectedMarker are the MIDI rules' (midi/logical.h), which
+	// test them with midi::matchesTime and midi::matchesLength, so both rule editors read positions and lengths alike;
+	// the rest are the project rules' own, and the conditions the two share come in the same order, which the static
+	// assertion below keeps true.
 	enum class ProjectCondition : uint8_t
 	{
 		Equal,
@@ -43,15 +47,33 @@ namespace gnubase::engine
 		LessOrEqual,
 		InsideRange,  // from parameter 1 to parameter 2, both included
 		OutsideRange, // below parameter 1 or above parameter 2
-		AllTypes,     // media or container type: any
+		InsideBarRange,
+		OutsideBarRange,
+		BeforeCursor,
+		BeyondCursor,
+		InsideCycle,
+		OutsideCycle,
+		InsideTrackLoop,
+		ExactlyMatchingCycle,
+		InsideSelectedMarker,
+		AllTypes, // media or container type: any
 		PropertyIsSet,
 		PropertyIsNotSet,
 		Contains, // name or color name
 		ContainsNot,
 	};
 
+	static_assert(static_cast<uint8_t>(ProjectCondition::InsideSelectedMarker) ==
+		static_cast<uint8_t>(midi::LogicalCondition::InsideSelectedMarker));
+
+	// The same condition, for the MIDI rules' test of positions and lengths.
+	constexpr midi::LogicalCondition logicalCondition(ProjectCondition condition)
+	{
+		return static_cast<midi::LogicalCondition>(static_cast<uint8_t>(condition));
+	}
+
 	// A filter line. For media and container types and properties, text is the name of the type or property, for
-	// names and color names the text compared; positions and lengths compare with parameter 1 and 2.
+	// names and color names the text compared; positions and lengths compare with parameter 1 and 2, in timeBase.
 	struct ProjectFilterLine
 	{
 		int open = 0; // 0 to 3
@@ -62,6 +84,7 @@ namespace gnubase::engine
 		double parameter2 = 0.0;
 		int close = 0; // 0 to 3
 		midi::LogicalBool join = midi::LogicalBool::And;
+		midi::LogicalTimeBase timeBase = midi::LogicalTimeBase::Ticks;
 	};
 
 	enum class ProjectFunction : uint8_t

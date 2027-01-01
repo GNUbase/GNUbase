@@ -13,7 +13,7 @@
 	<style>
 		dialog
 		{
-			width: 400dp;
+			width: 520dp;
 		}
 
 		#audio-process-clip, #audio-process-fields, #audio-process-question, .row
@@ -67,6 +67,67 @@
 		.row button
 		{
 			margin-left: 6dp;
+		}
+
+		.curve-field
+		{
+			display: block;
+			height: auto;
+			margin: 4dp 0;
+		}
+
+		.curve-field .label
+		{
+			display: block;
+			width: auto;
+		}
+
+		.curve-editor
+		{
+			display: flex;
+			flex-direction: column;
+			gap: 4dp;
+			margin-top: 2dp;
+		}
+
+		.curve-controls, .curve-presets
+		{
+			display: flex;
+			align-items: center;
+			gap: 4dp;
+		}
+
+		.curve-controls select
+		{
+			width: 130dp;
+		}
+
+		.curve-presets > span
+		{
+			flex: 1;
+			display: flex;
+			min-width: 0;
+		}
+
+		.curve-presets select
+		{
+			flex: 1;
+			min-width: 0;
+		}
+
+		.curve-presets input.text
+		{
+			width: 100dp;
+		}
+
+		fadedisplay, envelopedisplay
+		{
+			height: 96dp;
+		}
+
+		.curve-error
+		{
+			min-height: 14dp;
 		}
 	</style>
 	<script src="analysis-job.lua"/>
@@ -170,7 +231,11 @@
 			local command, parameters = gnubase.clip.removeProcess, {all = true}
 			if dialog.process ~= "remove" then
 				command = gnubase.clip.addProcess
-				parameters = {type = dialog.process, settings = dialog.settings, start = section.offset,
+				local settings = dialog.settings
+				if dialog.process == "envelope" then
+					settings = forms.placedSettings(settings, section.offset, section.finish)
+				end
+				parameters = {type = dialog.process, settings = settings, start = section.offset,
 					["end"] = section.finish}
 			end
 			if section.event then
@@ -261,7 +326,10 @@
 			end
 			local form = forms.new(document, "audio-process-", dialog.process, stereo)
 			show(document, dialog.index)
-			form:show(element(document, "fields"), forms.last[dialog.process] or {}, dialog.sources[1])
+			local source = dialog.sources[1]
+			local from = source.offset or 0
+			form:show(element(document, "fields"), forms.last[dialog.process] or {}, source,
+				{from = from, to = from + (source.length or 1)})
 			dialog.form = form
 			if #form.list == 0 then
 				dialog.ok(document)

@@ -189,6 +189,7 @@ namespace gnubase::engine
 			only.midiParts.clear();
 			only.automation.clear();
 			only.soloParts.reset();
+			only.trackLoops.clear();
 			only.trackById.at(track).enabled = true;
 			only.trackById.at(track).frozen.reset();
 			only.channels.at(only.trackById.at(track).channel).delay = 0.0; // the trims go by where the events are
