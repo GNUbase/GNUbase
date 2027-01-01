@@ -962,7 +962,7 @@ namespace gnubase::ui
 		const std::vector<double> levels = levelValues(modulator, count);
 		if (levels.empty())
 			return;
-		std::vector<double> turned(levels.rbegin(), levels.rend());
+		const std::vector<double> turned(levels.rbegin(), levels.rend());
 		sendLevels(modulator, turned);
 	}
 
