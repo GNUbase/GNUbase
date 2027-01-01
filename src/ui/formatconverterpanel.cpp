@@ -342,6 +342,8 @@ namespace gnubase::ui
 				setFlag(*buttons[i], "checked", soloed || muted);
 			}
 		};
+		if (!m_input.has_value() || !m_output.has_value())
+			return;
 		show(m_inputSpeakers, current.inputs, *m_input);
 		show(m_outputSpeakers, current.outputs, *m_output);
 	}
