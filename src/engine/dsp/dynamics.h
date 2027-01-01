@@ -10,6 +10,26 @@
 // the same gain, so the stereo image stays where it is.
 namespace gnubase::engine::dsp
 {
+	// Finds the release that fits the material, for the processors' automatic releases: short after hits, so that the
+	// gain is back for the next sound, and long while a sound holds, so that it doesn't pump. It follows the crest
+	// factor, as in Giannoulis, Massberg and Reiss, "Parameter Automation in a Dynamic Range Compressor" (2013).
+	class AutoRelease
+	{
+	public:
+		void prepare(double sampleRate) noexcept;
+		void reset() noexcept;
+		// The smoothing coefficient of the release for a sample, from the square of its level.
+		double next(double square) noexcept;
+
+	private:
+		double m_sampleRate = 48000.0;
+		double m_average = 0.0; // a smoothing coefficient
+		double m_peak = 0.0;    // the squares of the levels
+		double m_mean = 0.0;
+		double m_release = 0.0;
+		uint32_t m_frame = 0;
+	};
+
 	// Lets signals above the threshold through and attenuates the rest by the range. Hold keeps the gate open for a
 	// while after the level fell below the threshold, which also bridges the zero crossings of low notes.
 	class Gate
@@ -17,11 +37,12 @@ namespace gnubase::engine::dsp
 	public:
 		enum Parameter : uint8_t
 		{
-			Threshold, // dB, -80 to 0
-			Range,     // dB, -80 to 0: the gain while closed
-			Attack,    // ms, 0.01 to 100: opening
-			Hold,      // ms, 0 to 2000
-			Release,   // ms, 1 to 4000: closing
+			Threshold,     // dB, -80 to 0
+			Range,         // dB, -80 to 0: the gain while closed
+			Attack,        // ms, 0.01 to 100: opening
+			Hold,          // ms, 0 to 2000
+			Release,       // ms, 1 to 4000: closing
+			AutoReleaseOn, // 0 or 1: the release follows the material instead
 		};
 
 		void prepare(double sampleRate, uint32_t maxFrames);
@@ -51,6 +72,8 @@ namespace gnubase::engine::dsp
 		double m_range = 1e-4;     // linear
 		double m_attack = 0.0;     // smoothing coefficients
 		double m_release = 0.0;
+		AutoRelease m_autoRelease;
+		bool m_auto = false;
 		uint64_t m_holdFrames = 0;
 
 		double m_gain = 0.0; // starts closed
@@ -66,13 +89,16 @@ namespace gnubase::engine::dsp
 	public:
 		enum Parameter : uint8_t
 		{
-			Threshold, // dB, -60 to 0
-			Ratio,     // 1 to 20
-			Knee,      // dB, 0 to 24: the width of the soft knee
-			Attack,    // ms, 0.1 to 100
-			Release,   // ms, 10 to 2000
-			Makeup,    // dB, 0 to 24
-			Detection, // 0 peak, 1 RMS (averaged over 10 ms)
+			Threshold,     // dB, -80 to 0
+			Ratio,         // 1 to 20
+			Knee,          // dB, 0 to 24: the width of the soft knee
+			Attack,        // ms, 0.1 to 100
+			Release,       // ms, 10 to 2000
+			Makeup,        // dB, 0 to 24
+			Detection,     // 0 peak, 1 RMS (averaged over 10 ms)
+			AutoReleaseOn, // 0 or 1: the release follows the material instead
+			AutoMakeup,    // 0 or 1: half of what a signal at 0 dB loses instead of the makeup gain
+			Punch, // 0 or 1: the reduction sets in late, so that the start of a sound passes even with a short attack
 		};
 
 		enum class DetectionMode : uint8_t
@@ -112,8 +138,14 @@ namespace gnubase::engine::dsp
 		double m_attack = 0.0;
 		double m_release = 0.0;
 		double m_rmsCoefficient = 0.0;
+		AutoRelease m_autoRelease;
+		bool m_auto = false;
+		bool m_autoMakeup = false;
+		bool m_punch = false;
+		double m_punchCoefficient = 0.0;
 
 		double m_meanSquare = 0.0;
+		double m_computed = 0.0;  // dB: the reduction before the punch holds it back
 		double m_reduction = 0.0; // dB
 		double m_strongestReduction = 0.0;
 		Smoothed m_makeup;   // dB
@@ -135,13 +167,15 @@ namespace gnubase::engine::dsp
 	public:
 		enum Parameter : uint8_t
 		{
-			Input,   // dB, 0 to 24: gain before limiting
+			Input,   // dB, -24 to 24: gain before limiting
 			Ceiling, // dB, -30 to 0: the highest output level
-			Release, // ms, 1 to 1000
+			Release, // ms, 0.1 to 1000
 			Mix,     // %, 0 to 100: the share of the limited signal; the rest is the input, without the input gain
 			// 0 or 1: peaks bend before they are limited. The gain lets them pass up to 3.5 dB over the ceiling, and
 			// the cubic x - 4/27 x^3, which is flat at that height, brings them down to it.
 			SoftClip,
+			AutoReleaseOn, // 0 or 1: the release follows the material instead
+			Recover,       // %, 0 to 100: the share of the reduction that goes at once when the release begins
 		};
 
 		static constexpr double g_lookaheadSeconds = 0.001;
@@ -174,8 +208,12 @@ namespace gnubase::engine::dsp
 		Smoothed m_input{1.0}; // linear
 		Smoothed m_mix{1.0};
 		Smoothed m_softClip{0.0};
+		Smoothed m_recover{0.0};
 		double m_ceiling = 1.0;
 		double m_release = 0.0;
+		double m_fastRelease = 0.0;
+		AutoRelease m_autoRelease;
+		bool m_auto = false;
 
 		uint32_t m_lookahead = 0; // L samples
 		uint32_t m_window = 1;    // L + 1
@@ -194,6 +232,7 @@ namespace gnubase::engine::dsp
 		uint32_t m_minSize = 0;
 		uint64_t m_frame = 0;
 		double m_released = 1.0;
+		double m_recovered = 1.0; // as m_released, with the fast release
 		double m_gain = 1.0;
 		double m_lowestGain = 1.0;
 		bool m_fresh = true; // nothing processed since the last reset: parameters apply at once

@@ -1138,19 +1138,16 @@ namespace gnubase::engine
 		json["pads"] = std::move(pads);
 		if (channel.instrumentSideChainEnabled.has_value())
 			json["instrumentSideChainEnabled"] = *channel.instrumentSideChainEnabled;
-		if (!channel.instrumentSideChain.empty())
-		{
-			Json sideChain = Json::array();
-			for (const SideChainSource& source : channel.instrumentSideChain)
+		for (const auto& [key, sources] : {std::pair{"instrumentSideChain", &channel.instrumentSideChain},
+				 {"stripSideChain", &channel.stripSideChain}})
+			for (const SideChainSource& source : *sources)
 			{
 				Json item = {{"input", source.input}, {"channel", source.channel}, {"level", source.level},
 					{"preFader", source.preFader}};
 				if (!source.enabled)
 					item["enabled"] = false;
-				sideChain.push_back(std::move(item));
+				json[key].push_back(std::move(item));
 			}
-			json["instrumentSideChain"] = std::move(sideChain);
-		}
 		if (channel.instrumentOutput.channel != 0)
 			json["instrumentOutput"] = {
 				{"channel", channel.instrumentOutput.channel}, {"output", channel.instrumentOutput.output}};
@@ -2906,13 +2903,18 @@ namespace gnubase::engine
 			if (field.choices.front() != nullptr)
 			{
 				const Json& given = json.at(field.key);
-				if (given == field.choices[0])
-					value = 0.0;
-				else if (given == field.choices[1])
-					value = 1.0;
-				else
-					throw std::invalid_argument(
-						module + "." + field.key + " must be " + field.choices[0] + " or " + field.choices[1]);
+				const size_t count = choiceCount(field);
+				std::string names;
+				for (size_t i = 0; i < count; ++i)
+				{
+					if (given == field.choices.at(i))
+					{
+						value = static_cast<double>(i);
+						return;
+					}
+					names += (i == 0 ? "" : i + 1 == count ? " or " : ", ") + std::string(field.choices.at(i));
+				}
+				throw std::invalid_argument(module + "." + field.key + " must be " + names);
 			}
 			else if (info->stepped)
 			{
@@ -3147,7 +3149,7 @@ namespace gnubase::engine
 			const processors::ParameterInfo* info = findStripParameter(field.id);
 			Json& given = json["strip"][field.module][field.key];
 			if (field.choices.front() != nullptr)
-				given = field.choices.at(value >= 0.5 ? 1 : 0);
+				given = field.choices.at(static_cast<size_t>(std::lround(value)));
 			else if (info != nullptr && info->stepped)
 				given = value >= 0.5;
 			else
@@ -4375,6 +4377,8 @@ namespace gnubase::engine
 			if (item.contains("instrumentSideChain"))
 				channel.instrumentSideChain =
 					sideChainFromJson(item.at("instrumentSideChain"), name, "instrumentSideChain");
+			if (item.contains("stripSideChain"))
+				channel.stripSideChain = sideChainFromJson(item.at("stripSideChain"), name, "stripSideChain");
 			if (const Json output = item.value("instrumentOutput", Json()); output.is_object())
 				channel.instrumentOutput = {output.value("channel", ObjectId{0}), output.value("output", 0U)};
 			channel.instrumentState = instrumentStateFromJson(item, channel.instrument, name, "instrumentState");
@@ -4633,29 +4637,33 @@ namespace gnubase::engine
 				!routingLoops(project, output.channel, id))
 				channel.instrumentOutput = output;
 		}
-		// The same for a hosted instrument's side-chain sources; a built-in instrument or an empty slot has none.
+		// The same for a hosted instrument's side-chain sources, which a built-in instrument or an empty slot has none
+		// of, and for the strip's, which a channel without audio has none of.
 		for (auto& [id, channel] : project.channels)
 		{
 			if (channel.instrument.empty() || processors::findBuiltin(channel.instrument) != nullptr ||
 				!isPluginId(channel.instrument))
-			{
 				channel.clearInstrumentSideChain();
-				continue;
-			}
+			if (channel.format == ChannelFormat::None)
+				channel.stripSideChain.clear();
 			const ObjectId channelId = id;
-			std::vector<SideChainSource>& sources = channel.instrumentSideChain;
-			sources.erase(std::remove_if(sources.begin(), sources.end(),
-							  [&project, channelId](const SideChainSource& source)
-							  {
-								  const auto found = project.channels.find(source.channel);
-								  return found == project.channels.end() ||
-									  found->second.format == ChannelFormat::None ||
-									  routingLoops(project, source.channel, channelId);
-							  }),
-				sources.end());
-			for (SideChainSource& source : sources)
-				source.level = levelFromJson(
-					source.level, project.maxVolume, "channel " + std::to_string(id) + " side-chain level", warnings);
+			const auto clean = [&](std::vector<SideChainSource>& sources, uint32_t inputs)
+			{
+				sources.erase(std::remove_if(sources.begin(), sources.end(),
+								  [&project, channelId, inputs](const SideChainSource& source)
+								  {
+									  const auto found = project.channels.find(source.channel);
+									  return source.input >= inputs || found == project.channels.end() ||
+										  found->second.format == ChannelFormat::None ||
+										  routingLoops(project, source.channel, channelId);
+								  }),
+					sources.end());
+				for (SideChainSource& source : sources)
+					source.level = levelFromJson(source.level, project.maxVolume,
+						"channel " + std::to_string(channelId) + " side-chain level", warnings);
+			};
+			clean(channel.instrumentSideChain, g_maxSideChainInputs);
+			clean(channel.stripSideChain, static_cast<uint32_t>(g_stripSideChains.size()));
 		}
 		for (const Json& item : json.at("media"))
 		{

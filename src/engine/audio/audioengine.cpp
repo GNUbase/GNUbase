@@ -3615,13 +3615,14 @@ namespace gnubase::engine
 			// channel, whichever channel the slot is on. Its gain glides from the last graph's when it is the same
 			// source, and in from silence otherwise. The slot's channel keeps the gain, by the slot's index there and
 			// the source's index in it.
-			const auto addSideChain = [&](ObjectId owner, const RenderSlot& slot, size_t slotIndex)
+			const auto addSideChain =
+				[&](ObjectId owner, const std::vector<RenderSideChainSource>& sources, size_t slotIndex)
 			{
 				const std::shared_ptr<ChannelState>& destinationState = states.at(owner);
-				for (size_t sourceIndex = 0; sourceIndex < slot.sideChain.size() && sourceIndex < g_maxSideChainSources;
+				for (size_t sourceIndex = 0; sourceIndex < sources.size() && sourceIndex < g_maxSideChainSources;
 					++sourceIndex)
 				{
-					const RenderSideChainSource& sideChain = slot.sideChain[sourceIndex];
+					const RenderSideChainSource& sideChain = sources[sourceIndex];
 					if (sideChain.channel != static_cast<int>(i))
 						continue;
 					if (sideChain.preFader && !tap)
@@ -3643,44 +3644,19 @@ namespace gnubase::engine
 			for (const RenderChannel& destination : snapshot.channels)
 			{
 				for (size_t slotIndex = 0; slotIndex < destination.slots.size(); ++slotIndex)
-					addSideChain(destination.id, destination.slots[slotIndex], slotIndex);
+					addSideChain(destination.id, destination.slots[slotIndex].sideChain, slotIndex);
 				if (destination.instrumentSlot)
-					addSideChain(destination.id, *destination.instrumentSlot, g_maxSlots);
+					addSideChain(destination.id, destination.instrumentSlot->sideChain, g_maxSlots);
 				// A modulator's side-chain sources (#187, pp. 1075-1076): the channel's own node gets them, at the port
 				// of the modulator's place among the channel's; their gain state is past the slots' and the hosted
 				// instrument's.
 				for (size_t m = 0; m < destination.modulators.size() && m < g_maxModulators; ++m)
-				{
-					const std::shared_ptr<ChannelState>& destinationState = states.at(destination.id);
-					const std::vector<RenderSideChainSource>& sources = destination.modulators[m].sideChain;
-					for (size_t sourceIndex = 0; sourceIndex < sources.size() && sourceIndex < g_maxSideChainSources;
-						++sourceIndex)
-					{
-						const RenderSideChainSource& sideChain = sources[sourceIndex];
-						if (sideChain.channel != static_cast<int>(i))
-							continue;
-						if (sideChain.preFader && !tap)
-						{
-							tap = std::make_shared<PreFaderTap>(channelCount(channel.format));
-							fader->tapPreFader(tap, m_mutePreSends);
-						}
-						while (sendNode < desc.nodes.size() && desc.nodes[sendNode].kind != graph::NodeKind::Send)
-							++sendNode;
-						if (sendNode >= desc.nodes.size())
-							break; // no send node for it: the graph didn't make one
-						const size_t index = (((g_maxSlots + 1) + m) * g_maxSideChainSources) + sourceIndex;
-						ChannelState::SendGain& gainState = destinationState->sideChainSends[index];
-						const bool fromSilence =
-							gainState.destination != channel.id && state->played.load(std::memory_order_relaxed);
-						gainState.destination = channel.id;
-						desc.nodes[sendNode++].processor = std::make_shared<SideChainStrip>(
-							destinationState, index, sideChain.gain, sideChain.preFader ? tap : nullptr, fromSilence);
-					}
-				}
+					addSideChain(destination.id, destination.modulators[m].sideChain, g_maxSlots + 1 + m);
+				addSideChain(destination.id, destination.stripSideChain, ChannelState::g_stripSideChain);
 			}
 			for (const RenderBus& destination : snapshot.busses)
 				for (size_t slotIndex = 0; slotIndex < destination.slots.size(); ++slotIndex)
-					addSideChain(destination.id, destination.slots[slotIndex], slotIndex);
+					addSideChain(destination.id, destination.slots[slotIndex].sideChain, slotIndex);
 			// PFL: the channel's listen node reads its pre-fader tap, like its pre-fader sends do.
 			if (listenPreFader && listenChannels.count(channel.id) != 0)
 			{

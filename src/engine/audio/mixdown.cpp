@@ -352,6 +352,7 @@ namespace gnubase::engine
 				std::optional<RenderSlot>& instrumentSlot = channel.instrumentSlot;
 				if (instrumentSlot.has_value())
 					remapSideChain(instrumentSlot->sideChain);
+				remapSideChain(channel.stripSideChain);
 				if (channel.outputOf >= 0)
 					channel.outputOf = channels.at(static_cast<size_t>(channel.outputOf));
 			}

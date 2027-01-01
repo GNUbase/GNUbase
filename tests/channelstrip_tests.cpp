@@ -222,7 +222,7 @@ TEST_CASE("channel.set changes the strip's sections, checks them, undoes them an
 	CHECK(changed.at("eq").at("bands")[3].at("type") == "highCut");
 	CHECK(changed.at("eq").at("bands")[3].at("frequency") == 8000.0);
 	CHECK(changed.at("strip").at("limiter") ==
-		Json({{"on", true}, {"type", "brickwall"}, {"threshold", -3.0}, {"release", 50.0}}));
+		Json({{"on", true}, {"type", "brickwall"}, {"threshold", -3.0}, {"release", 50.0}, {"autoRelease", false}}));
 	const Json before = run(strip.client, "project.get");
 
 	const auto refused = [&strip](Json parameters, const std::string& reason)

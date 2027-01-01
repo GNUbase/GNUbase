@@ -398,6 +398,7 @@ namespace gnubase::engine
 				channel.listen = false;
 				// The instrument's side-chain connections to the source project's channels stay there (#74).
 				channel.clearInstrumentSideChain();
+				channel.stripSideChain.clear();
 				channel.instrumentOutput = {};
 				if (m_options.settings)
 					for (const ObjectId id : original.slots)
@@ -1251,6 +1252,7 @@ namespace gnubase::engine
 				channel.sample = 0; // only the sampler plays one (#180), as with channel.set
 				channel.pads.clear();
 				channel.clearInstrumentSideChain();
+				channel.stripSideChain.clear();
 				disconnectSideChain(project, context, channel.id);
 			}
 			channel.instrument = sound.instrument;

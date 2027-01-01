@@ -405,6 +405,7 @@ namespace gnubase::engine
 		// Instrument tracks whose instrument is a plugin (#73): the slot the engine hosts it in, keyed by the channel's
 		// id; none for a built-in instrument.
 		std::optional<RenderSlot> instrumentSlot;
+		std::vector<RenderSideChainSource> stripSideChain; // of the strip's dynamics, input StripSideChain's
 		// A rack return that plays a further output of another channel's plugin instrument: that channel's index in
 		// RenderSnapshot::channels, or -1, and the plugin's output port.
 		int outputOf = -1;

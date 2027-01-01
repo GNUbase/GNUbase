@@ -31,6 +31,220 @@ namespace gnubase::engine::dsp
 		}
 	}
 
+	// ---- StripDetector ----
+
+	void StripDetector::prepare(double sampleRate, uint32_t maxFrames)
+	{
+		m_sampleRate = sampleRate;
+		m_samples.assign(static_cast<size_t>(g_maxChannels) * maxFrames, 0.0F);
+		for (size_t c = 0; c < m_channels.size(); ++c)
+			m_channels[c] = m_samples.data() + (c * maxFrames);
+		m_listen.setTime(g_smoothingSeconds, sampleRate);
+		update();
+		reset();
+	}
+
+	void StripDetector::reset() noexcept
+	{
+		m_states.fill(BiquadState{});
+		m_listen.finish();
+		m_fresh = true;
+	}
+
+	void StripDetector::setParameter(uint32_t id, double value) noexcept
+	{
+		switch (id)
+		{
+		case On:
+			if (!m_on && m_listen.value() == 0.0) // it stood still
+				m_states.fill(BiquadState{});
+			m_on = isOn(value);
+			break;
+		case Type:
+			m_type = static_cast<int>(clampParameter(value, 0.0, 2.0, true));
+			break;
+		case Frequency:
+			m_frequency = clampParameter(value, 25.0, 20000.0);
+			break;
+		case Q:
+			m_q = clampParameter(value, 0.1, 12.0);
+			break;
+		case Listen:
+			m_listens = isOn(value);
+			break;
+		default:
+			return;
+		}
+		update();
+	}
+
+	void StripDetector::update() noexcept
+	{
+		if (m_type == 0)
+			m_filter = Biquad::lowPass(m_sampleRate, m_frequency, m_q);
+		else if (m_type == 1)
+			m_filter = Biquad::bandPass(m_sampleRate, m_frequency, m_q);
+		else
+			m_filter = Biquad::highPass(m_sampleRate, m_frequency, m_q);
+		m_listen.set(m_on && m_listens ? 1.0 : 0.0, !m_fresh);
+	}
+
+	const float* const* StripDetector::filter(
+		const float* const* signal, int channels, uint32_t begin, uint32_t end) noexcept
+	{
+		m_fresh = m_fresh && begin == end;
+		if (!m_on && m_listen.value() == 0.0)
+			return signal;
+		for (int c = 0; c < std::min(channels, g_maxChannels); ++c)
+		{
+			BiquadState& state = m_states[static_cast<size_t>(c)];
+			for (uint32_t i = begin; i < end; ++i)
+			{
+				m_channels[static_cast<size_t>(c)][i] = static_cast<float>(state.process(m_filter, signal[c][i]));
+				state.flush();
+			}
+		}
+		return m_on ? m_channels.data() : signal;
+	}
+
+	void StripDetector::listen(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept
+	{
+		if (m_listen.settled() && m_listen.value() == 0.0)
+			return;
+		for (uint32_t i = begin; i < end; ++i)
+		{
+			const auto amount = static_cast<float>(m_listen.next());
+			for (int c = 0; c < std::min(channels, g_maxChannels); ++c)
+				audio[c][i] += amount * (m_channels[static_cast<size_t>(c)][i] - audio[c][i]);
+		}
+	}
+
+	// ---- DrivenCompressor ----
+
+	DrivenCompressor::DrivenCompressor(double knee)
+	{
+		m_compressor.setParameter(Compressor::Knee, knee);
+		m_compressor.setParameter(Compressor::Threshold, g_threshold);
+	}
+
+	void DrivenCompressor::prepare(double sampleRate, uint32_t maxFrames)
+	{
+		m_maxFrames = maxFrames;
+		m_dry.assign(static_cast<size_t>(g_maxChannels) * maxFrames, 0.0F);
+		m_compressor.prepare(sampleRate, maxFrames);
+		for (Smoothed* value : {&m_input, &m_output, &m_drive, &m_character, &m_mix})
+			value->setTime(g_smoothingSeconds, sampleRate);
+		const auto pole = [sampleRate](double frequency)
+		{ return smoothingCoefficient(1.0 / (2.0 * g_pi * frequency), sampleRate); };
+		m_lowCoefficient = pole(200.0);
+		m_highCoefficient = pole(3000.0);
+		m_blockCoefficient = pole(5.0);
+		reset();
+	}
+
+	void DrivenCompressor::reset() noexcept
+	{
+		m_compressor.reset();
+		for (Smoothed* value : {&m_input, &m_output, &m_drive, &m_character, &m_mix})
+			value->finish();
+		m_tubes.fill(Tube{});
+		m_fresh = true;
+	}
+
+	void DrivenCompressor::setParameter(uint32_t id, double value) noexcept
+	{
+		switch (id)
+		{
+		case Input:
+			m_input.set(clampParameter(value, -24.0, 48.0), !m_fresh);
+			// The detector takes the signal without the input gain, so the threshold moves the other way.
+			m_compressor.setParameter(Compressor::Threshold, g_threshold - m_input.target());
+			break;
+		case Output:
+			m_output.set(clampParameter(value, -48.0, 24.0), !m_fresh);
+			break;
+		case Ratio:
+			m_compressor.setParameter(Compressor::Ratio, value);
+			break;
+		case Attack:
+			m_compressor.setParameter(Compressor::Attack, value);
+			break;
+		case Release:
+			m_compressor.setParameter(Compressor::Release, value);
+			break;
+		case AutoReleaseOn:
+			m_compressor.setParameter(Compressor::AutoReleaseOn, value);
+			break;
+		case Punch:
+			m_compressor.setParameter(Compressor::Punch, value);
+			break;
+		case Drive:
+			m_drive.set(clampParameter(value, 0.0, 24.0), !m_fresh);
+			break;
+		case Character:
+			m_character.set(clampParameter(value, 0.0, 100.0) / 100.0, !m_fresh);
+			break;
+		case Mix:
+			m_mix.set(clampParameter(value, 0.0, 100.0) / 100.0, !m_fresh);
+			break;
+		default:
+			break;
+		}
+	}
+
+	double DrivenCompressor::bend(size_t channel, double x, double g, double gain, double character) noexcept
+	{
+		Tube& state = m_tubes[channel];
+		state.low = flushDenormal(follow(state.low, x, m_lowCoefficient));
+		state.belowHigh = flushDenormal(follow(state.belowHigh, x, m_highCoefficient));
+		// What the curve adds to a value.
+		const auto added = [g](double value) { return (tube(value * g) / g) - value; };
+		const double overtones = added(x - (character * state.low)) + (character * added(x - state.belowHigh));
+		state.blockOut = flushDenormal(overtones - state.blockIn + (m_blockCoefficient * state.blockOut));
+		state.blockIn = overtones;
+		return gain * (x + state.blockOut);
+	}
+
+	void DrivenCompressor::process(float* const* audio, int channels, uint32_t begin, uint32_t end,
+		uint32_t measureFrom, const float* const* sideChain, int sideChainChannels) noexcept
+	{
+		const int count = std::min(channels, g_maxChannels);
+		m_fresh = m_fresh && begin == end;
+		const auto dry = [this](int c, uint32_t i) -> float&
+		{ return m_dry[(static_cast<size_t>(c) * m_maxFrames) + i]; };
+		for (int c = 0; c < count; ++c)
+			std::copy(audio[c] + begin, audio[c] + end, &dry(c, begin));
+		m_compressor.process(audio, channels, begin, end, measureFrom, sideChain, sideChainChannels);
+		double input = dbToGain(m_input.value());
+		double output = dbToGain(m_output.value());
+		double drive = dbToGain(m_drive.value());
+		double half = std::sqrt(drive);
+		for (uint32_t i = begin; i < end; ++i)
+		{
+			if (!m_input.settled())
+				input = dbToGain(m_input.next());
+			if (!m_output.settled())
+				output = dbToGain(m_output.next());
+			if (!m_drive.settled())
+			{
+				drive = dbToGain(m_drive.next());
+				half = std::sqrt(drive);
+			}
+			const double character = m_character.next();
+			const double mix = m_mix.next();
+			for (int c = 0; c < count; ++c)
+			{
+				double x = audio[c][i] * input;
+				if (drive > 1.0)
+					x = bend(static_cast<size_t>(c), x, drive - 1.0, half, character);
+				else
+					m_tubes[static_cast<size_t>(c)] = Tube{};
+				const double before = dry(c, i);
+				audio[c][i] = flushDenormal(static_cast<float>(before + (mix * ((x * output) - before))));
+			}
+		}
+	}
+
 	// ---- StripDeEsser ----
 
 	void StripDeEsser::prepare(double sampleRate, uint32_t /*maxFrames*/)
@@ -46,6 +260,8 @@ namespace gnubase::engine::dsp
 	{
 		m_highPassStates.fill(BiquadState{});
 		m_lowPassStates.fill(BiquadState{});
+		m_sideHighPassStates.fill(BiquadState{});
+		m_sideLowPassStates.fill(BiquadState{});
 		m_bellStates.fill(BiquadState{});
 		m_bell = Biquad{};
 		m_level = 0.0;
@@ -105,10 +321,11 @@ namespace gnubase::engine::dsp
 		m_lowPass = Biquad::lowPass(m_sampleRate, high, std::sqrt(0.5));
 	}
 
-	void StripDeEsser::process(
-		float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom) noexcept
+	void StripDeEsser::process(float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom,
+		const float* const* sideChain, int sideChainChannels) noexcept
 	{
 		const int count = std::min(channels, g_maxChannels);
+		const int detected = sideChain != nullptr ? std::min(sideChainChannels, g_maxChannels) : 0;
 		m_fresh = m_fresh && begin == end;
 		m_strongestReduction = 0.0;
 		std::array<double, g_maxChannels> band{};
@@ -116,18 +333,22 @@ namespace gnubase::engine::dsp
 		{
 			double peak = 0.0;
 			double bandPeak = 0.0;
-			for (int c = 0; c < count; ++c)
+			const auto detect = [&](double x, BiquadState& highPass, BiquadState& lowPass, bool heard)
 			{
-				const auto channel = static_cast<size_t>(c);
-				const double x = audio[c][i];
-				BiquadState& highPass = m_highPassStates[channel];
-				BiquadState& lowPass = m_lowPassStates[channel];
-				band[channel] = lowPass.process(m_lowPass, highPass.process(m_highPass, x));
+				const double inBand = lowPass.process(m_lowPass, highPass.process(m_highPass, x));
 				highPass.flush();
 				lowPass.flush();
-				peak = std::max(peak, std::abs(x));
-				bandPeak = std::max(bandPeak, std::abs(band[channel]));
-			}
+				if (heard)
+				{
+					peak = std::max(peak, std::abs(x));
+					bandPeak = std::max(bandPeak, std::abs(inBand));
+				}
+				return inBand;
+			};
+			for (size_t c = 0; c < static_cast<size_t>(count); ++c)
+				band[c] = detect(audio[c][i], m_highPassStates[c], m_lowPassStates[c], detected == 0);
+			for (size_t c = 0; c < static_cast<size_t>(detected); ++c)
+				detect(sideChain[c][i], m_sideHighPassStates[c], m_sideLowPassStates[c], true);
 			m_level = std::max(peak, flushDenormal(m_level * m_levelFall));
 			const double level = gainToDb(m_level);
 			const double threshold = m_auto ? level - g_autoDistance : m_thresholdDb;
