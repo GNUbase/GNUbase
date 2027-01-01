@@ -11,8 +11,12 @@ the pattern editor, the history panel, the pool panel, the meter display and the
 Project, Audio and MIDI menus, menu bar, toolbar and layout menus are migrated, as are the MIDI editors' toolbar, their
 part editing menus, their chord editing section and Visibility tab, the in-place editor's multiple part controls, the
 panels' and strips' titles, the windows' native titles, the undo step names the UI gives its transactions, the Track
-Versions pop-up menu, the Tap Tempo message and the titles and filter names of the file and folder dialogs that the OS
-shows. The rest of the UI follows in later slices of #52.
+Versions pop-up menu, the Tap Tempo message, the titles and filter names of the file and folder dialogs that the OS
+shows, the time signature lane's click pattern questions, the color menu's reset item, the notices after a save that
+left media files out and after an export that left tracks or files out, the safe start mode's questions, the exported
+key command assignments document and the ADM authoring window. The Modulators tab, whose modulator types, parameters
+and choices are the engine's text and still need the audit's user-data marks, the messages that the project files show
+around a failure, and how engine errors are presented, follow in later slices of #52.
 
 - **Catalog.** `resources/strings/en.json` is the English string table, containing common actions, script-console
   messages, a counted track selection message and the text of the migrated dialogs. It is a nonempty JSON object with
@@ -233,7 +237,11 @@ shows. The rest of the UI follows in later slices of #52.
   spans. The color picker's H, S, V, R, G and B labels come from the table too (`colorPicker.*`), so the picker in
   preferences and other dialogs follows the language. `tests/localizeddialogs_ui_tests.cpp` audits every preferences
   page, its tool modifiers question and messages, the key commands dialog with selected commands, assigned keys, Press
-  Key, Remove and Defaults questions and macros in pseudo mode, and checks the channel settings window's title.
+  Key, Remove and Defaults questions and macros in pseudo mode, and checks the channel settings window's title. The key
+  command assignments document that File > Export > Key Command Assignments writes takes its title, its heading and its
+  column heads from the table (`keyCommands.assignments*`), while the categories, command names and keys it lists are
+  the engine's and the platform's; when the file can't be written, the notice's title names the export and its message
+  is the error that the write gave (`tests/keycommandsdialog_tests.cpp`).
 - **Mixer strips, snapshots and channel settings window.** The mixer's toolbar, channel type filter, visibility agents
   and their menus, zoom palette, level and link controls, the strips' sections (Routing, Pre, Inserts, Equalizer, Strip,
   Surround Pan, Ambisonics Decoder, Sends, Cue Sends, Direct Routing and Channel Latency), their controls, tooltips,
@@ -320,6 +328,30 @@ shows. The rest of the UI follows in later slices of #52.
 - **Plugins that weren't loaded.** The notice after a project opened and the tooltips of the slots and instruments it is
   about ([plugin-slots.md](plugin-slots.md)) come from `plugin.notLoaded.*` and `notices.pluginsNotLoaded`; the plugins'
   and tracks' names and an engine error are arguments. `tests/pluginproblems_ui_tests.cpp` checks them in pseudo mode.
+- **The text the UI builds in C++.** The surfaces whose text C++ wrote as English literals take it from the table too.
+  This slice searched the UI's undo step names (`undo.*` lookups and `history.transaction` descriptions) and the texts
+  below; where text stays a literal, the entry says which surface it is.
+  - The time signature lane ([signature-track.md](signature-track.md)) asks its click pattern questions with
+    `clickPattern.selectSignature`, `clickPattern.copyFirst` and `clickPattern.copiedFor`, the last with the signature
+    as an argument, and the plus sign that Show Click Patterns adds carries `clickPattern.title` as its tooltip: the
+    row's markup has the id and `ui::localize` translates it once it is in place, since the row rebuilds it as the
+    project changes.
+  - The color menu's reset item ([colors.md](colors.md)) is `colorMenu.setEventToTrack` or
+    `colorMenu.setTrackToDefault`, depending on whether it takes the color from the selected events or resets the
+    tracks', so both constructors of `ui::ColorMenu` take the table.
+  - The notices after a save or an export ([project-files.md](project-files.md), [track-presets.md](track-presets.md)).
+    `ui::missingMedia` builds the message for the media and freeze files that the file refers to where they were,
+    `notices.missingMediaFiles`, with the files in a `data-i18n-user` span; a save shows it as the message of
+    `notices.missingMedia`. An export shows `notices.exportTracksLeftOut` for the tracks it left out, and then that
+    files message, in the notice titled `notices.exportTracks`: a plural entry with a form for a single track and one
+    for several, whose names are a `data-i18n-user` span. `ProjectFiles::showNotice` shows RML when its caller passes
+    it, and encoded plain text otherwise. `tests/projectfiles_tests.cpp` audits both in pseudo mode, the export's with
+    a missing media file and one, then two, tracks left out.
+  - The safe start mode's questions (#163, reference manual pp. 1584-1586) are `safeMode.*`: its title, both questions
+    and their buttons. The mode comes before the engine and the UI, so `windowed.cpp` reads the table where it found
+    the resources and passes `app::safeModeTexts`' texts to the OS's message boxes; without resources, or with a
+    catalog that can't be read, they stay English, which `SafeModeTexts` holds. The language preference isn't read
+    yet then, so the questions are English in every language.
 - **Windows dialog.** Window > Windows takes its title, buttons and drop-down options from the table
   (`windowsDialog.*`); the windows' names come from their documents' titles and are listed as user data. The project
   window, the transport panel and the time display give their documents a translated title
@@ -463,10 +495,14 @@ shows. The rest of the UI follows in later slices of #52.
   edit happens, such as `m_strings.text("undo.changeNotes")`. Ones built from parts take named arguments, such as
   `undo.changeMarker` ("Change Marker {field}"); the list editor's step names are whole messages per action and target
   (`undo.addEvents`, `undo.addNotes`, `undo.addControllers` and the remove and change ones), and the dialogs' Lua looks
-  its step up in the table (`undo.dialog.*`) through `gnubase.ui.translate`. Left English are the chord pads',
-  sampler's, drum machine's and pattern editor's panels' step names, the steps the engine names itself from a lone
-  command's name, and command descriptions. The History panel shows what `history.get` returns, so it shows the UI's
-  steps translated.
+  its step up in the table (`undo.dialog.*`) through `gnubase.ui.translate`. The chord pads', the sampler's and the
+  drum machine's panels name their steps too (`undo.changeChordPads`, `undo.changeDrumMachine`,
+  `undo.readAutomation`), as do the sampler's envelope edits (`undo.addEnvelopeNode`, `undo.deleteEnvelopeNode`,
+  `undo.deleteEnvelopeNodes`, `undo.duplicateEnvelopeNodes`, `undo.pasteEnvelopeNodes`, `undo.replaceEnvelopeNodes`,
+  `undo.invertEnvelopeLevels`, `undo.reverseEnvelopeTimes`, and a dragged node's `undo.moveEnvelopeNode` with the Time
+  and Level fields' `undo.changeEnvelopeNodeTime` and `undo.changeEnvelopeNodeLevel`). Left English are the pattern
+  editor's panel step names, the steps the engine names itself from a lone command's name, and command descriptions.
+  The History panel shows what `history.get` returns, so it shows the UI's steps translated.
 - **Profile Manager.** Edit > Profile Manager takes its title, labels, buttons and messages from the table (`profiles.*`
   and `common.*`), and its Import and Export native file dialog titles and filter names too. Profile names stay user
   data: in the list, in the active row's translated suffix and in the next-active and unfinished-switch messages, with
@@ -635,3 +671,12 @@ shows. The rest of the UI follows in later slices of #52.
   Import and Export MIDI File, Quick Audio Export, Import Tracks, Export Selected Tracks, the AAF and OMF imports, the
   key commands files and assignments, the MIDI devices' setup file, Load Drum Map, the mixdown's and the video export's
   folders.
+  The text this slice moved to the table is audited where it shows: `tests/signaturetrack_ui_tests.cpp` asks the click
+  pattern questions without a selected event, without a copied pattern and into another signature, and audits the plus
+  signs' tooltips, in pseudo mode; `tests/color_tests.cpp` audits the color menu's reset item with tracks and with an
+  event selected; `tests/projectfiles_tests.cpp` audits the notice after a save that left a missing media file out,
+  with the file's name in the span that the audit leaves as it is; `tests/mixerwindow_tests.cpp` drags a panner knob and
+  `tests/extensions_ui_tests.cpp` makes an extension permanent, both checking that the step the UI names is the
+  table's. `tests/app_tests.cpp` checks the safe start mode's questions against the table and in pseudo mode, which is
+  all a test can see of the message boxes that come before the UI. `tests/adm_ui_tests.cpp` audits the ADM authoring
+  window in pseudo mode, with its toolbar, the object list's headings and the objects and bed it shows.

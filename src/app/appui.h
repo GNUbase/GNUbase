@@ -583,6 +583,8 @@ namespace gnubase::app
 		// The question before the rack deletes media files from the disk (resources/ui/media-delete.rml, reference
 		// manual p. 779), for those it selected.
 		void deleteMediaFiles(const std::vector<ui::MediaItem>& items);
+		// The name that Add Favorite gives a folder (resources/ui/media-favorite.rml, reference manual p. 771).
+		void nameMediaFavorite(const std::string& folder, bool unknownTypes);
 		// Shows why a command of the media rack's failed.
 		std::function<void(const engine::Result&)> mediaDone();
 		// The commands that quantize what a command run in the window and zone takes: the notes of an editor, by part,
@@ -1058,6 +1060,7 @@ namespace gnubase::app
 		uint64_t m_mediaEffectTracks = 0;                     // for the undo steps' merge keys
 		Rml::ObserverPtr<Rml::Element> m_mediaAttributes;     // the media files' attributes dialog
 		Rml::ObserverPtr<Rml::Element> m_mediaDelete;         // the question before deleting them
+		Rml::ObserverPtr<Rml::Element> m_mediaFavorite;       // the name that Add Favorite gives a folder
 		Rml::ObserverPtr<Rml::Element> m_instrumentPresets;   // the user sound preset browser
 		Rml::ObserverPtr<Rml::Element> m_midiFunction;        // the open dialog of the MIDI menu's
 		Rml::ObserverPtr<Rml::Element> m_ruleEditor;          // the open rule editor or input transformer

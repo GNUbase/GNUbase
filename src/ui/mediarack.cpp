@@ -115,9 +115,11 @@ namespace gnubase::ui
 			bool on;
 		};
 
-		constexpr std::array<ViewSetting, 2> g_viewSettings = {{
+		constexpr std::array<ViewSetting, 4> g_viewSettings = {{
 			{"allowEditing", "mediaRack.allowEditing", "mediaRack.allowEditingHelp", false},
 			{"showExtensions", "mediaRack.showExtensions", "mediaRack.showExtensionsHelp", true},
+			{"hideUnscannedFolders", "mediaRack.hideUnscannedFolders", "mediaRack.hideUnscannedFoldersHelp", false},
+			{"scanUnknownTypes", "mediaRack.scanUnknownTypes", "mediaRack.scanUnknownTypesHelp", false},
 		}};
 
 		// Whether a setting of the media browser is on: what the user saved, or else its default.
@@ -131,6 +133,10 @@ namespace gnubase::ui
 
 		// The setting that lets the user type a value in the results list (p. 807).
 		constexpr const char* g_editSetting = "allowEditing";
+
+		// The settings that the File Browser's folders and a scan go by (p. 807).
+		constexpr const char* g_hideUnscannedSetting = "hideUnscannedFolders";
+		constexpr const char* g_unknownTypesSetting = "scanUnknownTypes";
 
 		// Show in File Explorer, Reveal in Finder or Show in File Manager: the name the platform's file manager has.
 #ifdef __APPLE__
@@ -412,8 +418,8 @@ namespace gnubase::ui
 		std::string rml =
 			R"(<div id="media-rack" class="media-rack" focuszone="media" help-link="media-rack.md" help=")" +
 			text("mediaRack.help") + R"("><div class="media-controls"><div class="toolbar">)" +
-			button("media-back", "mediaRack.back") + button("media-up", "mediaRack.up") +
-			button("media-home", "mediaRack.home") +
+			button("media-back", "mediaRack.back") + button("media-forward", "mediaRack.forward") +
+			button("media-up", "mediaRack.up") + button("media-home", "mediaRack.home") +
 			R"(<span id="media-place" class="media-place" data-i18n-user=""/></div>)"
 			R"(<div class="toolbar"><input type="text" id="media-search" placeholder=")" +
 			text("mediaRack.search") + R"(" title=")" + text("mediaRack.searchTip") + R"("/>)" +
@@ -481,7 +487,10 @@ namespace gnubase::ui
 				R"(</menuitem><menuitem id="media-edit-attributes">)" + text("mediaRack.editAttributes") +
 				R"(</menuitem><menuitem id="media-show-in-folder" help=")" + text("mediaRack.revealHelp") + R"(">)" +
 				text(g_revealText) + R"(</menuitem><menuitem id="media-delete" help=")" + text("mediaRack.deleteHelp") +
-				R"(">)" + text("mediaRack.delete") + "</menuitem></menu>");
+				R"(">)" + text("mediaRack.delete") + R"(</menuitem><menuitem id="media-favorite-folder" help=")" +
+				text("mediaRack.addFavoriteHelp") + R"(">)" + text("mediaRack.addFavorite") +
+				R"(</menuitem><menuitem id="media-rescan-folder" help=")" + text("mediaRack.rescanFolderHelp") +
+				R"(">)" + text("mediaRack.rescanFolder") + "</menuitem></menu>");
 			m_tileMenu = menu(R"(<menu id="media-favorite-menu"><menuitem id="media-remove-favorite">)" +
 				text("mediaRack.removeFavorite") + "</menuitem></menu>");
 			// Set up Result Columns fills its items in once the library's attributes are known (p. 778).
@@ -557,6 +566,7 @@ namespace gnubase::ui
 				}
 				if (job.at("kind") != "mediaLibrary.scan")
 					return;
+				m_scanWaiting = false;
 				if (job.at("state") == "failed")
 					showMessage(job.at("error").get<std::string>(), true);
 				else if (m_place.page != Page::Library)
@@ -568,7 +578,23 @@ namespace gnubase::ui
 			[this](const engine::Event& event)
 			{
 				if (event.data.at("job").at("kind") == "mediaLibrary.scan")
+				{
+					m_scanWaiting = false;
 					showMessage(m_strings.text("mediaRack.scanning"), false);
+				}
+			}));
+		// A scan waits while the transport plays or records (p. 807), and the message line says so until it goes
+		// on.
+		m_subscriptions.push_back(binding.on("job.progress",
+			[this](const engine::Event& event)
+			{
+				if (event.data.value("kind", std::string()) != "mediaLibrary.scan")
+					return;
+				const bool waiting = event.data.value("waiting", false);
+				if (waiting == m_scanWaiting)
+					return;
+				m_scanWaiting = waiting;
+				showMessage(m_strings.text(waiting ? "mediaRack.scanWaiting" : "mediaRack.scanning"), false);
 			}));
 		const auto takePreview = [this](const Json& value)
 		{
@@ -905,6 +931,10 @@ namespace gnubase::ui
 		{
 			back();
 		}
+		else if (id == "media-forward")
+		{
+			forward();
+		}
 		else if (id == "media-home")
 		{
 			go(Place());
@@ -968,20 +998,35 @@ namespace gnubase::ui
 		}
 		else if (id == "media-add-favorite")
 		{
+			// Add Favorite names the folder that is selected, or else asks for one, and the name that the favorite
+			// takes comes from the dialog of p. 771.
 			const std::string folder = browsedFolder().id;
+			const bool unknownTypes = viewSettingOn(m_viewSettings, g_unknownTypesSetting);
 			if (!folder.empty())
-				send("mediaLibrary.addFavorite", {{"folder", folder}});
+			{
+				if (m_actions.nameFavorite)
+					m_actions.nameFavorite(folder, unknownTypes);
+				else
+					send("mediaLibrary.addFavorite", {{"folder", folder}, {"unknownTypes", unknownTypes}});
+			}
 			else
+			{
 				m_actions.chooseFolder(
 					[this, alive = std::weak_ptr<bool>(m_alive)](const std::string& chosen)
 					{
-						if (!alive.expired())
-							send("mediaLibrary.addFavorite", {{"folder", chosen}});
+						if (alive.expired())
+							return;
+						const bool unknown = viewSettingOn(m_viewSettings, g_unknownTypesSetting);
+						if (m_actions.nameFavorite)
+							m_actions.nameFavorite(chosen, unknown);
+						else
+							send("mediaLibrary.addFavorite", {{"folder", chosen}, {"unknownTypes", unknown}});
 					});
+			}
 		}
 		else if (id == "media-rescan")
 		{
-			send("mediaLibrary.scan", Json::object());
+			send("mediaLibrary.scan", {{"unknownTypes", viewSettingOn(m_viewSettings, g_unknownTypesSetting)}});
 		}
 		else if (id == "media-play")
 		{
@@ -1008,6 +1053,25 @@ namespace gnubase::ui
 		else if (id == "media-remove-favorite")
 		{
 			send("mediaLibrary.removeFavorite", {{"folder", m_menuFolder}});
+		}
+		else if (id == "media-favorite-folder" || id == "media-rescan-folder")
+		{
+			// A folder's row adds the folder to the favorites under the name the dialog gives it, or reads it again as
+			// Refresh Views does (pp. 771, 777).
+			const std::vector<MediaItem> items = selected();
+			if (items.size() != 1 || items.front().kind != MediaItem::Kind::Folder)
+				return;
+			const std::string folder = items.front().id;
+			const bool unknownTypes = viewSettingOn(m_viewSettings, g_unknownTypesSetting);
+			if (id == "media-rescan-folder")
+			{
+				send("mediaLibrary.scan", {{"folder", folder}, {"unknownTypes", unknownTypes}});
+				return;
+			}
+			if (m_actions.nameFavorite)
+				m_actions.nameFavorite(folder, unknownTypes);
+			else
+				send("mediaLibrary.addFavorite", {{"folder", folder}, {"unknownTypes", unknownTypes}});
 		}
 		else if (id == "media-show-in-folder" || id == "media-delete")
 		{
@@ -1153,8 +1217,13 @@ namespace gnubase::ui
 		else if (id == "media-scan")
 		{
 			if (const std::string folder = browsedFolder().id; !folder.empty())
-				send(event.GetParameter("value", false) ? "mediaLibrary.scan" : "mediaLibrary.removeFolder",
-					{{"folder", folder}});
+			{
+				if (!event.GetParameter("value", false))
+					send("mediaLibrary.removeFolder", {{"folder", folder}});
+				else
+					send("mediaLibrary.scan",
+						{{"folder", folder}, {"unknownTypes", viewSettingOn(m_viewSettings, g_unknownTypesSetting)}});
+			}
 		}
 		else if (id == "media-loop")
 		{
@@ -1253,8 +1322,6 @@ namespace gnubase::ui
 
 	void MediaRack::go(Place place, bool remember)
 	{
-		if (remember)
-			m_back.push_back(m_place);
 		// A search and filters stay for the results; they'd hide most of another page.
 		if (place.page != Page::Library)
 		{
@@ -1270,6 +1337,14 @@ namespace gnubase::ui
 				field->SetAttribute("value", "");
 		}
 		m_place = std::move(place);
+		// The new place comes after the one the rack was at, and what Forward could have shown goes: the way on from
+		// here is the new place (p. 765).
+		if (remember)
+		{
+			m_history.resize(m_historyAt + 1);
+			m_history.push_back(m_place);
+			m_historyAt = m_history.size() - 1;
+		}
 		showPlace();
 		refresh();
 	}
@@ -1291,11 +1366,18 @@ namespace gnubase::ui
 
 	void MediaRack::back()
 	{
-		if (m_back.empty())
+		if (m_historyAt == 0)
 			return;
-		Place place = std::move(m_back.back());
-		m_back.pop_back();
-		go(std::move(place), false);
+		--m_historyAt;
+		go(m_history[m_historyAt], false);
+	}
+
+	void MediaRack::forward()
+	{
+		if (m_historyAt + 1 >= m_history.size())
+			return;
+		++m_historyAt;
+		go(m_history[m_historyAt], false);
 	}
 
 	void MediaRack::ask(const std::string& command, const Json& parameters, std::function<void(const Json& value)> show)
@@ -1650,6 +1732,10 @@ namespace gnubase::ui
 			return;
 		m_root->SetAttribute("parent", folder.at("parent").is_null() ? "" : folder.at("parent").get<std::string>());
 		std::vector<MediaItem> items;
+		// Hide Folders That Are Not Scanned (p. 807): the folders that no scan covers stay out of the list, while those
+		// that a scanned folder is in stay, since they are the way to it.
+		const bool hideUnscanned = viewSettingOn(m_viewSettings, g_hideUnscannedSetting);
+		size_t folderCount = 0;
 		for (const Json& each : folder.at("folders"))
 		{
 			MediaItem item;
@@ -1658,13 +1744,17 @@ namespace gnubase::ui
 			item.name = each.at("name").get<std::string>();
 			item.scanned = each.at("scanned").get<bool>();
 			item.within = each.at("within").get<bool>();
+			item.containsScanned = each.at("containsScanned").get<bool>();
+			if (hideUnscanned && !item.scanned && !item.within && !item.containsScanned)
+				continue;
+			++folderCount;
 			items.push_back(std::move(item));
 		}
 		for (const Json& file : folder.at("files"))
 			items.push_back(fileItem(file));
 		m_shownFolder.scanned = folder.at("scanned").get<bool>();
 		m_shownFolder.within = folder.at("within").get<bool>();
-		const size_t total = folder.at("folders").size() + folder.at("total").get<size_t>();
+		const size_t total = folderCount + folder.at("total").get<size_t>();
 		showItems(std::move(items), total);
 	}
 
@@ -1782,7 +1872,8 @@ namespace gnubase::ui
 			m_root->SetClass("page-" + pageName(page), page == static_cast<size_t>(m_place.page));
 		if (Rml::Element* place = m_root->GetElementById("media-place"))
 			place->SetInnerRML(encode(m_place.name));
-		setAttribute(m_root->GetElementById("media-back"), "disabled", m_back.empty());
+		setAttribute(m_root->GetElementById("media-back"), "disabled", m_historyAt == 0);
+		setAttribute(m_root->GetElementById("media-forward"), "disabled", m_historyAt + 1 >= m_history.size());
 		setAttribute(m_root->GetElementById("media-home"), "disabled", m_place.page == Page::Home);
 		setAttribute(m_root->GetElementById("media-up"), "disabled", m_place.folder.empty());
 		setAttribute(m_root->GetElementById("media-logical-toggle"), "checked", m_logicalOn);
@@ -2380,6 +2471,9 @@ namespace gnubase::ui
 		m_viewSettings[name] = on;
 		checkColumns();
 		renderItems();
+		// The File Browser's folders show or stay out at once.
+		if (name == g_hideUnscannedSetting && m_place.page == Page::Browser)
+			refresh();
 		m_binding.send("settings.set", {{"key", g_viewSetting}, {"value", m_viewSettings}});
 	}
 
@@ -2423,6 +2517,12 @@ namespace gnubase::ui
 		if (Rml::Element* show = m_menu ? m_menu->GetElementById("media-show-in-folder") : nullptr)
 			setAttribute(show, "disabled", items.size() != 1 || !files);
 		setAttribute(m_menu ? m_menu->GetElementById("media-delete") : nullptr, "disabled", !files);
+		// Add Favorite works on one folder row (p. 771), and so does Rescan Folder, which reads a folder again that
+		// the library scanned before, as Refresh Views is for those folders (p. 777).
+		const bool oneFolder = items.size() == 1 && items.front().kind == MediaItem::Kind::Folder;
+		setAttribute(m_menu ? m_menu->GetElementById("media-favorite-folder") : nullptr, "disabled", !oneFolder);
+		const bool scannedFolder = oneFolder && (items.front().scanned || items.front().within);
+		setAttribute(m_menu ? m_menu->GetElementById("media-rescan-folder") : nullptr, "disabled", !scannedFolder);
 	}
 
 	void MediaRack::showMessage(const std::string& text, bool error)

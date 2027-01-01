@@ -230,6 +230,7 @@ add_executable(gnubase-tests
 	mixerviews_tests.cpp
 	mixerwindow_tests.cpp
 	modulation_ui_tests.cpp
+	modulationeffects_tests.cpp
 	modulators_tests.cpp
 	modulatorspanel_ui_tests.cpp
 	monitoring_tests.cpp
@@ -396,8 +397,9 @@ if(APPLE)
 	target_sources(gnubase-tests PRIVATE
 		coreaudiosettings_tests.cpp
 		macmenubar_tests.mm
+		macwindows_tests.mm
 		windowloops_macos_tests.mm)
-	set_source_files_properties(macmenubar_tests.mm windowloops_macos_tests.mm
+	set_source_files_properties(macmenubar_tests.mm macwindows_tests.mm windowloops_macos_tests.mm
 		PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 	target_link_libraries(gnubase-tests PRIVATE
 		"-framework Cocoa" "-framework CoreAudio" "-framework CoreFoundation")
