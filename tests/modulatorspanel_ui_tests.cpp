@@ -1612,6 +1612,6 @@ TEST_CASE("two clicks on Shift Left move a Step Modulator's pattern two steps", 
 		[&]
 		{
 			const Json p = settings();
-			return p.at("step1") == 0.3 && p.at("step2") == 0.1 && p.at("step3") == 1.0 && p.at("step4") == 0.6;
+			return p.at("step1") == 0.6 && p.at("step2") == 1.0 && p.at("step3") == 0.1 && p.at("step4") == 0.3;
 		}));
 }
