@@ -199,6 +199,8 @@ namespace gnubase::plugin::remote
 		bool guiSetTransient(const WindowHandle& owner) override;
 		bool guiShow() override;
 		bool guiHide() override;
+		// [any] Whether an editor on Wayland is open, which guiSetTransient keeps in front of one of GNUbase's windows.
+		bool waylandEditorOpen() const { return m_waylandEditor; }
 
 		// GuiCapture: the frame window of the host process that the editor is in.
 		bool guiCapture(EditorImage& image, std::string& error) const override;
@@ -590,6 +592,8 @@ namespace gnubase::plugin::remote
 		std::atomic<uint64_t> m_blocksReceived{0};
 		std::atomic<uint64_t> m_bytesSent{0};
 		std::atomic<uint64_t> m_bytesReceived{0};
+
+		std::atomic<bool> m_waylandEditor{false}; // whether the editor was created for Wayland
 
 		// Port switches the engine asked for while the plugin processes. Only the audio thread touches them: it
 		// queues them and sends them with its next block, so they never cross on their own.

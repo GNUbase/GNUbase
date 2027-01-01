@@ -136,7 +136,8 @@ namespace gnubase::ui
 			project = &m_projectProvider();
 		if (!m_menu || project == nullptr)
 			return;
-		const bool events = m_eventSelection || (m_track == 0 && display != nullptr && !display->selection().empty());
+		const bool events = m_eventSelection ||
+			(m_track == 0 && display != nullptr && !display->withoutVideo(display->selection()).empty());
 		std::string rml = std::string(R"(<menuitem color="">)") +
 			(events ? "Set Event Color to Track" : "Set Track Color to Default") + "</menuitem><menuseparator/>";
 		std::vector<std::string> colors;
@@ -176,7 +177,8 @@ namespace gnubase::ui
 		if (display == nullptr || tracks == nullptr)
 			return;
 		const Json value = color.empty() ? Json(nullptr) : Json(color);
-		if (const std::vector<uint64_t>& events = display->selection(); m_track == 0 && !events.empty())
+		const std::vector<uint64_t> events = display->withoutVideo(display->selection());
+		if (m_track == 0 && !events.empty())
 		{
 			m_binding.send("event.set", {{"events", events}, {"color", value}});
 			return;

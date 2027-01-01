@@ -921,6 +921,15 @@ namespace gnubase::ui
 		return window != nullptr ? SDL_GetWindowID(window) : 0;
 	}
 
+	std::string SdlWindowSystem::exportedHandle(WindowId window) const
+	{
+		SDL_Window* const known = SDL_GetWindowFromID(window);
+		if (known == nullptr)
+			return {};
+		return SDL_GetStringProperty(
+			SDL_GetWindowProperties(known), SDL_PROP_WINDOW_WAYLAND_XDG_TOPLEVEL_EXPORT_HANDLE_STRING, "");
+	}
+
 	void SdlWindowSystem::destroyWindow(WindowId window)
 	{
 		m_inputTargets.erase(window);

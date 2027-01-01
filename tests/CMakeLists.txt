@@ -183,6 +183,7 @@ add_executable(gnubase-tests
 	lyrics_tests.cpp
 	mainmenu_tests.cpp
 	machinecontrol_tests.cpp
+	mappingassistant_ui_tests.cpp
 	marker_tests.cpp
 	markers_ui_tests.cpp
 	markertrack_ui_tests.cpp
@@ -390,8 +391,12 @@ target_link_libraries(gnubase-tests PRIVATE
 	pugixml::pugixml)
 
 if(APPLE)
-	target_sources(gnubase-tests PRIVATE coreaudiosettings_tests.cpp macmenubar_tests.mm)
-	set_source_files_properties(macmenubar_tests.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+	target_sources(gnubase-tests PRIVATE
+		coreaudiosettings_tests.cpp
+		macmenubar_tests.mm
+		windowloops_macos_tests.mm)
+	set_source_files_properties(macmenubar_tests.mm windowloops_macos_tests.mm
+		PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 	target_link_libraries(gnubase-tests PRIVATE
 		"-framework Cocoa" "-framework CoreAudio" "-framework CoreFoundation")
 endif()
@@ -596,21 +601,22 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	# that wayland-scanner gives both stay hidden in each.
 	pkg_check_modules(WAYLAND_SERVER REQUIRED IMPORTED_TARGET wayland-server)
 	find_program(GNUBASE_WAYLAND_SCANNER wayland-scanner REQUIRED)
-	set(xdgShell "${PROJECT_SOURCE_DIR}/ext/SDL/wayland-protocols/xdg-shell.xml")
 	set(waylandDir "${CMAKE_CURRENT_BINARY_DIR}/wayland")
 	file(MAKE_DIRECTORY "${waylandDir}")
+	set(waylandSources "")
 	# While configuring, since clang-tidy also runs on configured builds that build nothing (tools/tidy-changed.sh).
-	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${xdgShell}")
-	execute_process(
-		COMMAND "${GNUBASE_WAYLAND_SCANNER}" server-header "${xdgShell}" "${waylandDir}/xdg-shell-server-protocol.h"
-		COMMAND_ERROR_IS_FATAL ANY)
-	execute_process(
-		COMMAND "${GNUBASE_WAYLAND_SCANNER}" private-code "${xdgShell}" "${waylandDir}/xdg-shell-protocol.c"
-		COMMAND_ERROR_IS_FATAL ANY)
-	add_library(gnubase-testcompositor SHARED
-		wayland/compositor.cpp
-		"${waylandDir}/xdg-shell-protocol.c"
-		"${waylandDir}/xdg-shell-server-protocol.h")
+	foreach(protocol IN ITEMS xdg-decoration-unstable-v1 xdg-foreign-unstable-v2 xdg-shell)
+		set(xml "${PROJECT_SOURCE_DIR}/ext/SDL/wayland-protocols/${protocol}.xml")
+		set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${xml}")
+		execute_process(
+			COMMAND "${GNUBASE_WAYLAND_SCANNER}" server-header "${xml}" "${waylandDir}/${protocol}-server-protocol.h"
+			COMMAND_ERROR_IS_FATAL ANY)
+		execute_process(COMMAND "${GNUBASE_WAYLAND_SCANNER}" private-code "${xml}" "${waylandDir}/${protocol}-protocol.c"
+			COMMAND_ERROR_IS_FATAL ANY)
+		list(APPEND waylandSources "${waylandDir}/${protocol}-protocol.c"
+			"${waylandDir}/${protocol}-server-protocol.h")
+	endforeach()
+	add_library(gnubase-testcompositor SHARED wayland/compositor.cpp wayland/compositor.h ${waylandSources})
 	target_include_directories(gnubase-testcompositor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 	target_include_directories(gnubase-testcompositor SYSTEM PRIVATE "${waylandDir}")
 	target_link_libraries(gnubase-testcompositor PRIVATE PkgConfig::WAYLAND_SERVER)
@@ -619,6 +625,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	target_sources(gnubase-tests PRIVATE
 		wayland/kwin.cpp
 		wayland_tests.cpp)
+	if(GNUBASE_TEST_PLUGINS)
+		target_sources(gnubase-tests PRIVATE editorframeswayland_tests.cpp)
+	endif()
 	target_link_libraries(gnubase-tests PRIVATE gnubase-testcompositor PkgConfig::WAYLAND_CLIENT)
 endif()
 # For jobs that run only some of the tests on a slow machine, such as macos-plugins.yml: the other files' tests are

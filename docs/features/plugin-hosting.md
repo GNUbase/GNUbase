@@ -262,8 +262,9 @@ view to a window of the host process. That window is the plug-in's frame
 ([plugin-editor-windows.md](plugin-editor-windows.md)), and the frame follows the view's size, resizing, hiding,
 showing and closing.
 
-- **Window kinds:** `HWND`, `NSView` and `X11EmbedWindowID`, as far as the view supports them. Wayland is refused: its
-  editors need a connection to the host's own compositor (`IWaylandHost`).
+- **Window kinds:** `HWND`, `NSView`, `X11EmbedWindowID` and, on Linux, `WaylandSurfaceID`, as far as the view supports
+  them. For Wayland the host application makes an `IWaylandHost`, and the view's frame is an `IWaylandFrame`
+  (`src/pluginhost/vst3/wayland.h`, [plugin-editor-windows.md](plugin-editor-windows.md#wayland)).
 - **One view:** the first question about the window kinds creates the view, and `guiCreate` uses the same one. Loading a
   plugin creates none, so every plugin with a controller offers `Gui`; one without a view supports no window kind.
 - **Size:** `guiCanResize`, `guiAdjustSize` and `guiSetSize` are the view's `canResize`, `checkSizeConstraint` and

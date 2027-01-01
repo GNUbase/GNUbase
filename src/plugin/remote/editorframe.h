@@ -60,6 +60,8 @@ namespace gnubase::plugin::remote
 		virtual void setResizable(bool resizable) = 0;
 		virtual void show() = 0;
 		virtual void hide() = 0;
+		// The window of GNUbase's that it is to stay in front of, where the host can't find it itself: on Wayland.
+		virtual void setOwner(const WindowHandle& /*owner*/) {}
 		// What its content shows, also where no monitor shows it: the editor paints it now. False while it is hidden
 		// or if the system can't.
 		virtual bool capture(EditorImage& image) = 0;
