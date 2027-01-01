@@ -8,6 +8,9 @@
 #include "pluginterfaces/base/funknownimpl.h"
 #include "pluginterfaces/gui/iplugview.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
+#ifdef __linux__
+#include "pluginhost/vst3/wayland.h"
+#endif
 
 #include <cstdint>
 #include <thread>
@@ -16,6 +19,7 @@
 namespace gnubase::pluginhost::vst3
 {
 	class ComponentHandler;
+	class HostApplication;
 
 	// The run loop a VST3 editor needs on Linux, where the OS has none that every toolkit shares: its timers and file
 	// descriptor watches become the host's (HostTimers, HostFileDescriptors), which call back here. Everything is on
@@ -69,8 +73,16 @@ namespace gnubase::pluginhost::vst3
 	class Editor final : public vst::U::ImplementsNonDestroyable<vst::U::Directly<vst::IPlugFrame>>, public plugin::Gui
 	{
 	public:
-		// The controller's handler, which holds the targets of the host's menu that the view opened.
-		explicit Editor(ComponentHandler& handler) : m_handler(handler) {}
+		// The controller's handler, which holds the targets of the host's menu that the view opened, and the plugin's
+		// host application.
+		Editor(ComponentHandler& handler, [[maybe_unused]] const HostApplication& application)
+			: m_handler(handler)
+#ifdef __linux__
+			  ,
+			  m_application(application)
+#endif
+		{
+		}
 
 		// [main] The plugin's controller and host, from Vst3Plugin::init.
 		void connect(vst::Vst::IEditController* controller, plugin::Host& host);
@@ -78,7 +90,7 @@ namespace gnubase::pluginhost::vst3
 		void disconnect();
 		RunLoop& runLoop() { return m_runLoop; }
 
-		// IPlugFrame, with the run loop on Linux
+		// IPlugFrame, with the run loop and Wayland's frame and host on Linux
 		vst::tresult PLUGIN_API queryInterface(const vst::TUID interfaceId, void** obj) override;
 		vst::tresult PLUGIN_API resizeView(vst::IPlugView* view, vst::ViewRect* newSize) override;
 
@@ -117,6 +129,13 @@ namespace gnubase::pluginhost::vst3
 		mutable uint32_t m_hostWidth = 0;
 		mutable uint32_t m_hostHeight = 0;
 		RunLoop m_runLoop;
+#ifdef __linux__
+		bool attachOnWayland(void* window);
+
+		const HostApplication& m_application;
+		WaylandFrame m_waylandFrame;
+		bool m_takesNoWindow = false; // the plugin's views on Wayland want none (attachOnWayland)
+#endif
 		const std::thread::id m_mainThread = std::this_thread::get_id();
 	};
 }

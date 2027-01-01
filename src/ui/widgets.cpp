@@ -4,6 +4,7 @@
 #include "ui/elementinfo.h"
 #include "ui/eqdisplay.h"
 #include "ui/midiremotepanel.h"
+#include "ui/modulatorgraph.h"
 #include "ui/pannerview.h"
 #include "ui/rmlui.h"
 #include "ui/widgetutils.h"
@@ -293,6 +294,7 @@ namespace gnubase::ui
 		registerColorWidgets(rmlui, strings);
 		registerFadeWidgets(rmlui);
 		registerEqDisplay(rmlui, strings);
+		registerModulatorGraph(rmlui);
 		registerPannerView(rmlui);
 		registerMidiRemotePanel(rmlui);
 	}

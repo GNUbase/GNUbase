@@ -2007,7 +2007,10 @@ namespace gnubase::plugin::remote
 		writer.u8(floating ? 1 : 0);
 		const HostConnection::Reply reply = call(*binding(), Message::GuiCreate, writer.data(), m_deadlines.job);
 		Reader reader(reply.body);
-		return reply.ok && reader.u8() != 0 && reader.ok();
+		const bool created = reply.ok && reader.u8() != 0 && reader.ok();
+		if (created)
+			m_waylandEditor = api == WindowApi::Wayland;
+		return created;
 	}
 
 	void RemotePlugin::guiDestroy()
@@ -2015,6 +2018,7 @@ namespace gnubase::plugin::remote
 		rt::assertNotRealtime("RemotePlugin::guiDestroy");
 		if (!has(Gui::extensionId()))
 			return;
+		m_waylandEditor = false;
 		static_cast<void>(call(*binding(), Message::GuiDestroy, {}, m_deadlines.job));
 	}
 
