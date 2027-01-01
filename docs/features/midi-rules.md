@@ -23,9 +23,10 @@ input plays (the input transformers). A preset library holds named rules for bot
     (#3375, reference manual pp. 1414-1415): inside or outside a bar range (parameters 1 and 2 as offsets into the
     event's own bar), before or beyond the cursor, inside or outside the locators, inside the track loop of the part's
     track, exactly where the cycle starts and ends, and inside the cycle marker the command names (`marker`, a cycle
-    marker; the project window's selected one, or none, which finds nothing). Time bases other than ticks convert a position or a
-    length into seconds, samples or frames with the project's tempo, sample rate and frame rate, so a line's parameters
-    are in the base it names (`timeBase`, `ticks` unless a line says otherwise); lengths read them the same way. The
+    marker; the project window's selected one, or none, which finds nothing). Time bases other than ticks convert a
+    position or a length into seconds, samples or frames with the project's tempo, sample rate and frame rate, so a
+    line's parameters are in the base it names (`timeBase`, `ticks` unless a line says otherwise); lengths read them the
+    same way. The
     position conditions that need the transport are the project rules' too, read by the same `midi::matchesTime`, and a
     context without the project's maps reads every base in ticks. Lines join with and or or, and binding more tightly
     than or, and up to three brackets open before and close after each line; brackets must match and nest at most three
