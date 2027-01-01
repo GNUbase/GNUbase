@@ -44,6 +44,8 @@ namespace gnubase::engine
 		// MIDI chunks: one per block while MIDI tracks record or MIDI input comes, each with up to this many events.
 		constexpr uint32_t g_midiChunks = 256;
 		constexpr size_t g_eventsPerChunk = 256;
+		// The SysEx that a retrospective buffer keeps, in bytes: some dumps of a synthesizer's whole memory.
+		constexpr size_t g_retrospectiveBytes = size_t{4} << 20U;
 
 		using EventType = graph::ProcessEvent::Type;
 
@@ -114,6 +116,34 @@ namespace gnubase::engine
 			return {date.data(), time.data()};
 		}
 
+		// Whether the event is a whole SysEx, as a part takes it (controller.add): one the recorder had no room for has
+		// no bytes, and a MIDI insert may play anything.
+		bool isSysex(const graph::ProcessEvent& event)
+		{
+			return event.data != nullptr && event.size >= 2 && event.data[0] == 0xF0 &&
+				event.data[event.size - 1] == 0xF7 &&
+				std::all_of(event.data + 1, event.data + event.size - 1, [](uint8_t byte) { return byte < 0x80; });
+		}
+
+		// The controller events for recording.changed: a SysEx without its data, which can be long.
+		Json shownControllers(const Json& controllers)
+		{
+			Json shown = Json::array();
+			for (const Json& controller : controllers)
+			{
+				if (!controller.contains("data"))
+				{
+					shown.push_back(controller);
+					continue;
+				}
+				Json& item = shown.emplace_back(Json::object());
+				for (const auto& [name, value] : controller.items())
+					if (name != "data")
+						item[name] = value;
+			}
+			return shown;
+		}
+
 		// What a sequencer gives the recorder in a block: its input, and what it overdubs (#1515).
 		std::array<const graph::EventBuffer*, 2> inputsOf(MidiSequencer& sequencer) noexcept
 		{
@@ -169,6 +199,8 @@ namespace gnubase::engine
 
 	void MidiTakeBuilder::add(time::Samples position, const graph::ProcessEvent& event)
 	{
+		if (event.type == EventType::SysEx && !isSysex(event))
+			return;
 		m_last = std::max(m_last, position);
 		const uint8_t channel = event.channel % 16U;
 		if (event.type == EventType::NoteOn || event.type == EventType::NoteOff)
@@ -216,7 +248,11 @@ namespace gnubase::engine
 			controller.type = ControllerType::Program;
 			controller.number = event.key % 128U;
 			break;
-		default: // SysEx and parameter changes don't come from MIDI input
+		case EventType::SysEx:
+			controller.type = ControllerType::SysEx;
+			controller.data.assign(event.data, event.data + event.size);
+			break;
+		default: // parameter changes don't come from MIDI input
 			return;
 		}
 		Json json = toJson(controller);
@@ -333,6 +369,7 @@ namespace gnubase::engine
 		m_free.reset();
 		m_midiFree.reset();
 		m_filled.reset();
+		m_sysex.release(m_sysex.written());
 		m_graph = {};
 		m_graphStride = 0;
 		m_sendDelay = 0;
@@ -691,8 +728,8 @@ namespace gnubase::engine
 		// recorded nor kept for retrospective recording.
 		const auto input = [offset, frames](const graph::ProcessEvent& event)
 		{
-			return event.offset >= offset && event.offset - offset < frames && event.type != EventType::SysEx &&
-				event.type != EventType::Parameter && !event.drumSound;
+			return event.offset >= offset && event.offset - offset < frames && event.type != EventType::Parameter &&
+				!event.drumSound;
 		};
 		const auto untracked = static_cast<size_t>(std::count_if(allInputs.begin(), allInputs.end(), input));
 		size_t count = untracked;
@@ -701,6 +738,9 @@ namespace gnubase::engine
 				count += static_cast<size_t>(std::count_if(events->begin(), events->end(), input));
 		// What one chunk can't hold goes on in the next ones, with the same frames: the disk thread takes them as one.
 		size_t sent = 0;
+		// The bytes of the last SysEx, here and in m_sysex: the tracks' inputs share those of all MIDI inputs.
+		const uint8_t* sysex = nullptr;
+		const uint8_t* kept = nullptr;
 		do
 		{
 			Chunk* chunk = nullptr;
@@ -724,10 +764,22 @@ namespace gnubase::engine
 			const auto add = [&](ObjectId channel, const graph::EventBuffer& events, bool overdubbed = false)
 			{
 				for (const graph::ProcessEvent& event : events)
-					if (input(event) && index++ >= sent && chunk->eventCount < chunk->events.size())
-						chunk->events[chunk->eventCount++] = {channel, event.offset - offset,
-							played.at(static_cast<int64_t>(block.position + event.offset)), event,
-							played.lapAt(static_cast<int64_t>(block.position + event.offset)), overdubbed};
+				{
+					if (!input(event) || index++ < sent || chunk->eventCount == chunk->events.size())
+						continue;
+					MidiInput& item = chunk->events[chunk->eventCount++];
+					item = {channel, event.offset - offset,
+						played.at(static_cast<int64_t>(block.position + event.offset)), event,
+						played.lapAt(static_cast<int64_t>(block.position + event.offset)), overdubbed};
+					if (event.type != EventType::SysEx)
+						continue;
+					if (event.data != sysex)
+						kept = m_sysex.write(event.data, event.size);
+					sysex = event.data;
+					item.event.data = kept;
+					if (kept == nullptr && position >= 0 && channel != 0)
+						m_droppedMidi.fetch_add(1, std::memory_order_relaxed);
+				}
 			};
 			add(0, allInputs);
 			for (const auto& [channel, sequencer] : sequencers)
@@ -736,6 +788,7 @@ namespace gnubase::engine
 				add(channel, sequencer->overdubbed(), true);
 			}
 			sent += chunk->eventCount;
+			chunk->sysexEnd = m_sysex.written();
 			m_inFlight.fetch_add(1, std::memory_order_relaxed);
 			m_filled->tryPush(chunk); // there is room for every chunk
 			++m_sent;
@@ -784,6 +837,7 @@ namespace gnubase::engine
 			if (chunk->midi)
 			{
 				handleMidi(*chunk);
+				m_sysex.release(chunk->sysexEnd);
 				m_midiFree->tryPush(chunk);
 			}
 			else
@@ -884,58 +938,77 @@ namespace gnubase::engine
 			// prepare and the destructor wait, and nothing else uses m_current, m_files or the pre-record history.
 			const Unlocked unlocked(*this);
 			// Without a folder it records no files, rather than into the working folder: the recording fails once.
-			bool hasFolder = !m_current.tracks.empty();
-			if (hasFolder && m_current.folder.empty())
-			{
-				fail("there is no folder to record into: save the project first");
-				hasFolder = false;
-			}
-			else if (hasFolder)
-			{
-				std::error_code error;
-				fs::create_directories(m_current.folder, error);
-				hasFolder = !error && fs::is_directory(m_current.folder, error);
-				if (!hasFolder)
-					fail("can't create the record folder " + m_current.folder.u8string() + ": " +
-						(error ? error.message() : std::string("a file of that name is there")));
-			}
-			// One listing for all tracks.
-			m_taken = hasFolder ? takenNames(m_current.folder) : std::set<std::string>{};
-			const std::vector<RecordTrack> none;
-			for (const RecordTrack& track : hasFolder ? m_current.tracks : none)
-			{
-				try
-				{
-					const std::string path = createFreeFile(m_current.folder,
-						fs::u8path(fileName(track.name) + extensionOf(m_current.format.format)), m_taken)
-												 .u8string();
-					WriteOptions options = m_current.format;
-					options.channels = static_cast<int>(track.ports.size());
-					if (const std::optional<BroadcastInfo> broadcast = options.broadcast)
-						options.broadcast =
-							broadcastNow(broadcast->description.empty() ? track.name : broadcast->description,
-								broadcast->originator, broadcast->originatorReference, broadcast->timeReference);
-					if (options.text && options.text->description.empty())
-						options.text->description = track.name;
-					File file;
-					file.track = track;
-					file.path = path;
-					file.writer = m_createWriter(path, options);
-					file.options = options;
-					file.media = m_nextMedia++;
-					if (m_peaks != nullptr)
-						file.peaks = m_peaks->record(file.media, path, options.channels, options.sampleRate);
-					m_files.push_back(std::move(file));
-				}
-				catch (const std::exception& error)
-				{
-					fail("can't record track " + track.name + ": " + error.what());
-				}
-			}
+			// A track whose own record folder can't take its file, such as on a drive that is gone, records into the
+			// project's: what is played now can't be played again.
+			constexpr const char* instead = "; the track records into the project's record folder";
+			m_taken.clear();
+			for (const RecordTrack& track : m_current.tracks)
+				if (track.folder.empty() || !openFolder(track.folder, instead) ||
+					!openFile(track, track.folder, instead))
+					if (openFolder(m_current.folder, ""))
+						openFile(track, m_current.folder, "");
 		}
 
 		writeHistory(before);
 		m_takes.push_back({chunk.position, m_written, 0});
+	}
+
+	bool Recorder::openFolder(const fs::path& folder, const char* otherwise)
+	{
+		const auto [found, first] = m_taken.try_emplace(folder);
+		if (!first)
+			return found->second.has_value();
+		if (folder.empty())
+		{
+			fail("there is no folder to record into: save the project first");
+			return false;
+		}
+		std::error_code error;
+		fs::create_directories(folder, error);
+		if (error || !fs::is_directory(folder, error))
+		{
+			fail("can't create the record folder " + folder.u8string() + ": " +
+				(error ? error.message() : std::string("a file of that name is there")) + otherwise);
+			return false;
+		}
+		found->second = takenNames(folder);
+		return true;
+	}
+
+	bool Recorder::openFile(const RecordTrack& track, const fs::path& folder, const char* otherwise)
+	{
+		File file;
+		try
+		{
+			file.path = createFreeFile(folder, fs::u8path(fileName(track.name) + extensionOf(m_current.format.format)),
+				m_taken.at(folder).value())
+							.u8string();
+			WriteOptions options = m_current.format;
+			options.channels = static_cast<int>(track.ports.size());
+			if (const std::optional<BroadcastInfo> broadcast = options.broadcast)
+				options.broadcast = broadcastNow(broadcast->description.empty() ? track.name : broadcast->description,
+					broadcast->originator, broadcast->originatorReference, broadcast->timeReference);
+			if (options.text && options.text->description.empty())
+				options.text->description = track.name;
+			file.track = track;
+			file.folder = folder;
+			file.writer = m_createWriter(file.path, options);
+			file.options = options;
+			file.media = m_nextMedia++;
+			if (m_peaks != nullptr)
+				file.peaks = m_peaks->record(file.media, file.path, options.channels, options.sampleRate);
+			m_files.push_back(std::move(file));
+			return true;
+		}
+		catch (const std::exception& error)
+		{
+			fail("can't record track " + track.name + ": " + error.what() + otherwise);
+			file.writer.reset(); // closed first, as Windows removes no open file
+			std::error_code ignored;
+			if (!file.path.empty())
+				fs::remove(fs::u8path(file.path), ignored);
+			return false;
+		}
 	}
 
 	size_t Recorder::historyBefore(const Chunk& chunk) const
@@ -1008,6 +1081,7 @@ namespace gnubase::engine
 		File& full = m_files[index];
 		File next;
 		next.track = full.track;
+		next.folder = full.folder;
 		next.options = full.options;
 		next.start = m_written;
 		next.media = m_nextMedia++;
@@ -1021,8 +1095,9 @@ namespace gnubase::engine
 				full.peaks->finish();
 				full.peaks.reset();
 			}
-			next.path = createFreeFile(
-				m_current.folder, fs::u8path(fileName(full.track.name) + extensionOf(m_current.format.format)), m_taken)
+			next.path = createFreeFile(full.folder,
+				fs::u8path(fileName(full.track.name) + extensionOf(m_current.format.format)),
+				m_taken.at(full.folder).value())
 							.u8string();
 			next.writer = m_createWriter(next.path, next.options);
 			next.writer->write(m_trackSamples.data(), frames);
@@ -1286,7 +1361,7 @@ namespace gnubase::engine
 						// Controllers that go to an automation track are caught too: the audio thread only queues
 						// them while the transport records, so the part keeps the input from before the start.
 						m_midiBuilders[track.channel].add(
-							chunk.position + latencyShift(track.channel, chunk.midiLatency), kept->event);
+							chunk.position + latencyShift(track.channel, chunk.midiLatency), kept->input());
 			buffer.recorded = buffer.events.size();
 		}
 	}
@@ -1372,7 +1447,8 @@ namespace gnubase::engine
 	{
 		const uint64_t deviceFrame = chunk.deviceFrame;
 		// With midi.retrospectiveEvents 0 it keeps only the catch range's input, which retrospective() doesn't return.
-		if (m_next.retrospective == 0 && m_next.catchFrames == 0)
+		const bool sysex = input.event.type == EventType::SysEx;
+		if ((m_next.retrospective == 0 && m_next.catchFrames == 0) || (sysex && input.event.data == nullptr))
 			return;
 		Retrospective& buffer = m_retrospective[input.channel];
 		const uint64_t frame = m_frameBase + deviceFrame + input.offset;
@@ -1444,9 +1520,18 @@ namespace gnubase::engine
 			lap.stoppedLap = known ? stop.lap : before->lap.lap;
 			lap.stoppedRight = known ? stop.right + (stop.right >= 0 ? shift : 0) : -1;
 		}
-		buffer.events.push_back({frame, played, input.event, lap});
+		buffer.events.push_back({frame, played, input.event, lap, {}});
+		size_t bytes = 0; // of all its SysEx
+		if (sysex)
+		{
+			buffer.events.back().sysex.assign(input.event.data, input.event.data + input.event.size);
+			for (const RetrospectiveEvent& kept : buffer.events)
+				bytes += kept.sysex.size();
+		}
 		const auto full = [&]
 		{
+			if (bytes > g_retrospectiveBytes)
+				return true;
 			return m_next.retrospective > 0
 				? buffer.events.size() > m_next.retrospective
 				: buffer.events.front().deviceFrame + static_cast<uint64_t>(m_next.catchFrames) < frame;
@@ -1456,6 +1541,7 @@ namespace gnubase::engine
 			if (buffer.events.front().position < 0 && buffer.events.front().deviceFrame < m_frameBase &&
 				buffer.stoppedBefore > 0)
 				--buffer.stoppedBefore;
+			bytes -= std::min(bytes, buffer.events.front().sysex.size());
 			buffer.events.pop_front();
 			if (buffer.recorded > 0)
 				--buffer.recorded;
@@ -1512,13 +1598,14 @@ namespace gnubase::engine
 				for (Json& note : builder->second.held(end))
 					notes.push_back(std::move(note));
 				tracks.push_back({{"track", track.track}, {"recording", !m_midiPunchedOut}, {"takes", std::move(takes)},
-					{"notes", std::move(notes)}, {"controllers", builder->second.controllers()}});
+					{"notes", std::move(notes)}, {"controllers", shownControllers(builder->second.controllers())}});
 			}
 		else
 			for (const Json& track : m_pendingMidi)
 				if (!track.value("chordsOnly", false) && !track.contains("overdub"))
 				{
 					tracks.push_back(track);
+					tracks.back()["controllers"] = shownControllers(track.at("controllers"));
 					tracks.back()["recording"] = false;
 				}
 		for (const RecordTrack& track : m_current.tracks)

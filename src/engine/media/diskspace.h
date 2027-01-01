@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <vector>
 
 namespace gnubase::engine
 {
@@ -18,16 +19,23 @@ namespace gnubase::engine
 	class DiskSpace
 	{
 	public:
-		// The available bytes of the folder's disk, 0 if it can't be read. By default the nearest folder above it that
-		// is there: a record folder may not be there yet.
-		using Measure = std::function<uintmax_t(const std::filesystem::path& folder)>;
-		explicit DiskSpace(Measure measure = available);
+		struct Disk
+		{
+			uintmax_t available = 0; // bytes, 0 if it can't be read
+			uint64_t id = 0;         // the same for all folders on the disk (files::FileIdentity::device), or 0
+
+			bool operator==(const Disk& other) const { return available == other.available && id == other.id; }
+		};
+		// The folder's disk. By default that of the nearest folder above it that is there: a record folder may not be
+		// there yet.
+		using Measure = std::function<Disk(const std::filesystem::path& folder)>;
+		explicit DiskSpace(Measure measure = diskOf);
 
 		// Starts a measurement of the folder unless one runs. While the folder has no measurement yet, waits for it up
 		// to wait. Then the folder's latest measurement, or nullopt if it has none yet.
-		std::optional<uintmax_t> measure(const std::filesystem::path& folder, std::chrono::milliseconds wait);
+		std::optional<Disk> measure(const std::filesystem::path& folder, std::chrono::milliseconds wait);
 
-		static uintmax_t available(const std::filesystem::path& folder);
+		static Disk diskOf(const std::filesystem::path& folder);
 
 	private:
 		struct State
@@ -37,9 +45,21 @@ namespace gnubase::engine
 			bool running = false;
 			uint64_t count = 0; // measurements ended
 			std::filesystem::path folder;
-			uintmax_t available = 0; // of folder
+			Disk disk; // of folder
 		};
 		Measure m_measure;
 		std::shared_ptr<State> m_state = std::make_shared<State>();
 	};
+
+	// What recordings fill a disk with: the channels that record into a folder on it.
+	struct DiskUse
+	{
+		std::filesystem::path folder;
+		DiskSpace::Disk disk;
+		int channels = 0;
+	};
+
+	// The disk that is full first (reference manual p. 356), with the first of its folders and the channels of all of
+	// them, as they fill it together. There must be a use.
+	DiskUse firstFull(const std::vector<DiskUse>& uses);
 }

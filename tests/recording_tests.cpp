@@ -1399,6 +1399,79 @@ TEST_CASE("only record-enabled audio tracks record, and nothing records without 
 	CHECK(std::filesystem::directory_iterator(setup.dir.path() / "Audio") != std::filesystem::directory_iterator());
 }
 
+TEST_CASE("audio tracks record into their record folders", "[integration]")
+{
+	// Set Record Folder (reference manual p. 343, #3373).
+	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});
+	Client& client = setup.client;
+	const gnubase::test::TempDir drive;
+	const Json second = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}});
+	const Json third = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}});
+	for (const Json& added : {second, third})
+		run(client, "channel.set", {{"channel", idOf(added, "channel")}, {"recordEnable", true}});
+	const std::vector<ObjectId> tracks{setup.track, idOf(second, "track"), idOf(third, "track")};
+	for (const ObjectId track : tracks)
+		run(client, "track.set", {{"track", track}, {"name", "Vocals"}});
+	const auto folder = [&](ObjectId track, const std::filesystem::path& path)
+	{
+		return run(client, "track.set", {{"track", track}, {"recordFolder", path.u8string()}})
+			.at("track")
+			.at("recordFolder")
+			.get<std::string>();
+	};
+	// Inside the project's folder it is relative to that, outside it stays as it is.
+	CHECK(folder(tracks[1], setup.dir.path() / "Audio" / "Speech") == "Audio/Speech");
+	CHECK(folder(tracks[1], "Audio/Speech/../Speech") == "Audio/Speech");
+	CHECK(std::filesystem::u8path(folder(tracks[2], drive.path() / "Takes")) == drive.path() / "Takes");
+	const Json midi = run(client, "track.add", {{"type", "midi"}});
+	CHECK(!client.call("track.set", {{"track", idOf(midi, "track")}, {"recordFolder", "Audio"}}).ok());
+	const auto record = [&](std::vector<std::string>* failures = nullptr)
+	{
+		run(client, "transport.locate", {{"position", 0}});
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 640}});
+		run(client, "transport.stop");
+		run(client, "audio.render", {{"frames", 640}});
+		const Json added = waitFor(client, "recording.added", failures);
+		REQUIRE(added.is_object());
+		std::vector<std::filesystem::path> files;
+		for (const ObjectId track : tracks)
+			for (const Json& event : eventsOn(client, track))
+				if (const Json& ids = added.at("events");
+					std::find(ids.begin(), ids.end(), event.at("id")) != ids.end())
+					files.push_back(std::filesystem::u8path(pathOf(client, event)));
+		return files;
+	};
+	using Files = std::vector<std::filesystem::path>;
+	const std::filesystem::path project = setup.dir.path() / "Audio";
+	CHECK(record() ==
+		Files{project / "Vocals.wav", project / "Speech" / "Vocals.wav", drive.path() / "Takes" / "Vocals.wav"});
+
+	SECTION("saved with the project, the folder inside goes with it")
+	{
+		const gnubase::test::TempDir moved;
+		run(client, "project.save", {{"path", (moved.path() / "take.dawproject").u8string()}});
+		run(client, "project.load", {{"path", (moved.path() / "take.dawproject").u8string()}});
+		const Files files = record();
+		CHECK(files[1].parent_path() == moved.path() / "Audio" / "Speech");
+		CHECK(files[2].parent_path() == drive.path() / "Takes");
+		folder(tracks[1], "");
+		CHECK(record()[1].parent_path() == moved.path() / "Audio");
+	}
+	SECTION("a folder that can't be made doesn't cost the take")
+	{
+		std::ofstream(drive.path() / "file") << "not a folder";
+		folder(tracks[1], drive.path() / "file");
+		std::vector<std::string> failures;
+		CHECK(record(&failures) ==
+			Files{project / "Vocals-2.wav", project / "Vocals-3.wav", drive.path() / "Takes" / "Vocals-2.wav"});
+		REQUIRE(failures.size() == 1);
+		CHECK_THAT(failures[0],
+			Catch::Matchers::ContainsSubstring("can't create the record folder") &&
+				Catch::Matchers::ContainsSubstring("into the project's"));
+	}
+}
+
 TEST_CASE("tracks of the same name record into files of their own, next to the ones in the folder", "[integration]")
 {
 	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});

@@ -373,19 +373,27 @@ TEST_CASE("the SysEx7 data packets (UMP type 3) an input receives assemble into 
 		std::vector<uint8_t>{0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7});
 	// A message split over three packets — start, continue, end — on group 0: type 3, status 1, 2 and 3, six data bytes
 	// in the first two packets and two in the last.
-	read({0x30161122, 0x33445566, 0x30267788, 0x99AABBCC, 0x3032DDEE, 0x00000000});
+	read({0x30161122, 0x33445566, 0x30267708, 0x192A3B4C, 0x30325D6E, 0x00000000});
 	REQUIRE(received.size() == 1);
 	CHECK(received[0].first == 0);
 	CHECK(received[0].second.size == 16);
 	CHECK(std::vector<uint8_t>(received[0].second.bytes.begin(), received[0].second.bytes.begin() + 16) ==
 		std::vector<uint8_t>{
-			0xF0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xF7});
+			0xF0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x08, 0x19, 0x2A, 0x3B, 0x4C, 0x5D, 0x6E, 0xF7});
 	// A continue without a start is dropped.
 	read({0x30200000, 0x11223344});
 	CHECK(received.empty());
-	// One that doesn't fit is dropped: 30 data bytes fill the message, and the next packet's byte finds no room.
+	// One that doesn't fit a message comes in pieces: after the F0 and 30 data bytes one more, then the rest.
 	for (int i = 0; i < 5; ++i) // a start, then four continues, six data bytes each
+	{
 		read({(i == 0 ? 0x30160000U : 0x30260000U) | 0x1122, 0x44556677});
-	read({0x30260000, 0x8899AABB}); // the sixth packet: dropped
-	CHECK(received.empty());
+		CHECK(received.empty());
+	}
+	read({0x30360102, 0x03040506}); // the end
+	REQUIRE(received.size() == 2);
+	CHECK(received[0].second.size == audio::MidiMessage::g_maxBytes);
+	CHECK(received[0].second.piece == 0);
+	CHECK(received[1].second.piece == 1);
+	CHECK(std::vector<uint8_t>(received[1].second.bytes.begin(), received[1].second.bytes.begin() + 6) ==
+		std::vector<uint8_t>{0x02, 0x03, 0x04, 0x05, 0x06, 0xF7});
 }

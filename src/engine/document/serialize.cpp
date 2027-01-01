@@ -998,6 +998,8 @@ namespace gnubase::engine
 				track.extension.plugin.empty()
 					? Json(nullptr)
 					: Json{{"plugin", track.extension.plugin}, {"name", track.extension.name}}}};
+		if (track.type == TrackType::Audio)
+			json["recordFolder"] = track.recordFolder;
 		Json quickControls = Json::array();
 		for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
 		{
@@ -3907,6 +3909,8 @@ namespace gnubase::engine
 			if (const Json extension = item.value("extension", Json(nullptr));
 				track.type == TrackType::Audio && extension.is_object())
 				track.extension = {extension.value("plugin", std::string()), extension.value("name", std::string())};
+			if (track.type == TrackType::Audio) // files from before #3373 have none
+				track.recordFolder = item.value("recordFolder", std::string());
 			// Files from before #195 have no quick controls.
 			if (const Json quickControls = item.value("quickControls", Json::array()); quickControls.is_array())
 				for (size_t slot = 0; slot < track.quickControls.size() && slot < quickControls.size(); ++slot)

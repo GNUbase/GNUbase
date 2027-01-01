@@ -332,7 +332,7 @@ namespace gnubase::files
 		// Opened for its attributes only (no access), sharing everything, so a file being read elsewhere is no obstacle
 		// and stays readable.
 		const HANDLE handle = CreateFileW(file.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-			nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+			nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr); // that flag opens a folder too
 		if (handle == INVALID_HANDLE_VALUE)
 			return std::nullopt;
 		BY_HANDLE_FILE_INFORMATION info{};

@@ -414,13 +414,16 @@ TEST_CASE(
 	run(song.client, "editor.open",
 		{{"editor", "window"}, {"parts", {song.part(1), song.part(other)}}, {"activePart", song.part(1)}});
 	const Json solo = GENERATE(Json{{"soloEditorMode", "allParts"}},
-		Json{{"soloEditorMode", "editingMode"}, {"editingMode", "activePart"}}, Json{{"soloEditor", false}});
+		Json{{"soloEditorMode", "editingMode"}, {"editingMode", "activePart"}}, Json{{"soloEditor", false}}, Json());
 	Json view = {{"editor", "window"}, {"content", content}, {"soloEditor", true}};
-	view.update(solo);
+	if (!solo.is_null())
+		view.update(solo);
 	run(song.client, "editor.set", view);
+	if (solo.is_null()) // 'Edit Solo'/'Record in MIDI Editors' Follow Focus (p. 1595)
+		run(song.client, "editor.suspend", {{"suspended", true}});
 	if (solo.contains("editingMode"))
 		song.notes = {{200, 500, 64}};
-	else if (!solo.contains("soloEditor"))
+	else if (!solo.is_null() && !solo.contains("soloEditor"))
 		song.notes = {{200, 500, 64}, {300, 600, 67}};
 	run(song.client, "transport.play");
 	run(song.client, "audio.render", {{"frames", 700}});
