@@ -942,6 +942,7 @@ namespace gnubase::engine
 			// project's: what is played now can't be played again.
 			constexpr const char* instead = "; the track records into the project's record folder";
 			m_taken.clear();
+			m_refused.clear();
 			for (const RecordTrack& track : m_current.tracks)
 				if (track.folder.empty() || !openFolder(track.folder, instead) ||
 					!openFile(track, track.folder, instead))
@@ -955,9 +956,10 @@ namespace gnubase::engine
 
 	bool Recorder::openFolder(const fs::path& folder, const char* otherwise)
 	{
-		const auto [found, first] = m_taken.try_emplace(folder);
-		if (!first)
-			return found->second.has_value();
+		if (m_taken.count(folder) != 0)
+			return true;
+		if (!m_refused.insert(folder).second)
+			return false;
 		if (folder.empty())
 		{
 			fail("there is no folder to record into: save the project first");
@@ -971,7 +973,8 @@ namespace gnubase::engine
 				(error ? error.message() : std::string("a file of that name is there")) + otherwise);
 			return false;
 		}
-		found->second = takenNames(folder);
+		m_refused.erase(folder);
+		m_taken[folder] = takenNames(folder);
 		return true;
 	}
 
@@ -980,8 +983,8 @@ namespace gnubase::engine
 		File file;
 		try
 		{
-			file.path = createFreeFile(folder, fs::u8path(fileName(track.name) + extensionOf(m_current.format.format)),
-				m_taken.at(folder).value())
+			file.path = createFreeFile(
+				folder, fs::u8path(fileName(track.name) + extensionOf(m_current.format.format)), m_taken.at(folder))
 							.u8string();
 			WriteOptions options = m_current.format;
 			options.channels = static_cast<int>(track.ports.size());
@@ -1096,8 +1099,7 @@ namespace gnubase::engine
 				full.peaks.reset();
 			}
 			next.path = createFreeFile(full.folder,
-				fs::u8path(fileName(full.track.name) + extensionOf(m_current.format.format)),
-				m_taken.at(full.folder).value())
+				fs::u8path(fileName(full.track.name) + extensionOf(m_current.format.format)), m_taken.at(full.folder))
 							.u8string();
 			next.writer = m_createWriter(next.path, next.options);
 			next.writer->write(m_trackSamples.data(), frames);

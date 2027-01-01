@@ -97,24 +97,23 @@ namespace gnubase::midi
 			if (message.size == 0 || (message.piece == 0 && message.bytes[0] != 0xF0))
 				return {};
 			const bool ends = message.bytes.at(message.size - 1U) == 0xF7;
-			auto open =
-				std::find_if(m_open.begin(), m_open.end(), [port](const Open& each) { return each.port == port; });
+			Open* open = find(port);
 			if (message.piece == 0)
 			{
-				if (open != m_open.end())
+				if (open != nullptr)
 					open->port = g_none; // the one before never ended
 				if (ends)
 					return {message.bytes.data(), message.size};
-				open = std::find_if(m_open.begin(), m_open.end(), [](const Open& each) { return each.port == g_none; });
-				if (open == m_open.end())
-					open = std::min_element(
+				open = find(g_none);
+				if (open == nullptr)
+					open = &*std::min_element(
 						m_open.begin(), m_open.end(), [](const Open& a, const Open& b) { return a.since < b.since; });
 				open->port = port;
 				open->since = ++m_count;
 				open->size = 0;
 				open->next = 0;
 			}
-			if (open == m_open.end())
+			if (open == nullptr)
 				return {};
 			if (message.piece != open->next || open->size + message.size > g_maxBytes)
 			{
@@ -141,6 +140,15 @@ namespace gnubase::midi
 			uint16_t next = 0; // the piece that comes next
 			std::vector<uint8_t> bytes;
 		};
+		// The SysEx open at the port, or a free buffer for g_none; null if there is none.
+		Open* find(int port) noexcept
+		{
+			for (Open& open : m_open)
+				if (open.port == port)
+					return &open;
+			return nullptr;
+		}
+
 		std::array<Open, g_open> m_open;
 		uint64_t m_count = 0;
 	};

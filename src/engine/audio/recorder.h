@@ -530,8 +530,8 @@ namespace gnubase::engine
 		RecordSetup m_current;     // the recording's
 		bool m_recording = false;
 		std::vector<File> m_files;
-		// The names taken in the recording's folders (createFreeFile), or none for a folder that can't be created.
-		std::map<std::filesystem::path, std::optional<std::set<std::string>>> m_taken;
+		std::map<std::filesystem::path, std::set<std::string>> m_taken; // the names taken per folder (createFreeFile)
+		std::set<std::filesystem::path> m_refused;                      // the recording's folders that can't be made
 		std::vector<Take> m_takes;
 		bool m_cycled = false;             // a take began a cycle lap
 		bool m_punchedOut = false;         // since the last take's frames, by a punch out that keeps the recording open

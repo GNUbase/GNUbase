@@ -290,8 +290,7 @@ TEST_CASE(
 		available = space.measure("a", 100ms);
 		std::this_thread::sleep_for(10ms);
 	}
-	REQUIRE(available);
-	CHECK(available->available == 1000);
+	CHECK(available == engine::DiskSpace::Disk{1000, 1});
 	// Once the folder has a measurement, a slow next one doesn't make the question wait: it answers with the last one.
 	{
 		const std::scoped_lock lock(disk->mutex);
@@ -313,8 +312,7 @@ TEST_CASE(
 		available = space.measure("b", 5s);
 		std::this_thread::sleep_for(10ms);
 	}
-	REQUIRE(available);
-	CHECK(available->available == 2000);
+	CHECK(available == engine::DiskSpace::Disk{2000, 1});
 }
 
 TEST_CASE("the status line shows the remaining record time of the record-enabled tracks", "[ui]")

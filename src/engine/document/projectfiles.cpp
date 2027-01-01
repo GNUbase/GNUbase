@@ -380,7 +380,7 @@ namespace gnubase::engine
 
 	fs::path ProjectModel::recordFolder(const Track& track) const
 	{
-		const fs::path folder = fs::u8path(track.recordFolder).lexically_normal();
+		fs::path folder = fs::u8path(track.recordFolder).lexically_normal();
 		if (folder.empty() || folder.is_absolute())
 			return folder;
 		const fs::path project = projectFolder();
