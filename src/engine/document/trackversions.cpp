@@ -322,15 +322,21 @@ namespace gnubase::engine
 				lanes.id = id;
 				lanes.name = "Lanes from Version";
 				std::vector<std::pair<const TrackVersion*, int>> versions; // with the first of its lanes
+				std::vector<int> solo; // the active version's soloed lanes, where they go
 				int next = 0;
 				for (const TrackVersion& version : track.versions)
 				{
 					int last = -1;
 					onLanesOf(version, [&last](const auto& item) { last = std::max(last, item.lane); });
 					versions.emplace_back(&version, next);
+					if (version.id == playing)
+						for (const int lane : track.soloLanes)
+							if (lane <= last) // one past its last lane doesn't count, and would on the next version's
+								solo.push_back(next + lane);
 					next += last + 1;
 				}
 				require(next <= g_lastLane + 1, track.name + "'s versions have too many lanes for one version");
+				track.soloLanes = std::move(solo);
 				// Copied last, its takes come in front.
 				std::stable_partition(versions.begin(), versions.end(),
 					[playing](const auto& version) { return version.first->id != playing; });
@@ -639,9 +645,10 @@ namespace gnubase::engine
 				"Create Lanes from Versions (p. 237): gives each of the tracks that have more than one version a new "
 				"one named Lanes from Version, with a copy of what every version has, each version on lanes of its own "
 				"in the versions' order, and activates it; the other versions stay. On an audio track the takes of the "
-				"version that was active are in front (event.toFront); MIDI parts are muted until one is brought to "
-				"the "
-				"front. An empty version gets no lane. Fails if every track has only one version. " +
+				"version that was active are in front (event.toFront), and its soloed lanes stay soloed; MIDI parts "
+				"are muted until one is brought to the front. An empty version gets no lane. Fails if every track has "
+				"only "
+				"one version. " +
 					tracks + returns,
 				schema({{"tracks", tracksSchema}}, {"tracks"}), result, false},
 			"Create Lanes from Versions", lanesFromVersions);

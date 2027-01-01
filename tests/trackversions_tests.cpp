@@ -805,6 +805,36 @@ TEST_CASE("Create Lanes from Versions puts a copy of every version on lanes of a
 	CHECK(f.on("audioEvents", audio) == std::vector<int64_t>{first});
 }
 
+TEST_CASE("Create Lanes from Versions moves the soloed lanes along with the active version's (#3371)", "[integration]")
+{
+	Fixture f;
+	f.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	const int64_t clip = f.clip();
+	const int64_t audio = f.track("audio");
+	f.event(audio, clip, 0, 0, 1000);
+	f.call("trackVersion.add", {{"tracks", {audio}}});
+	const int second = f.active(audio);
+	for (const int lane : {0, 2})
+	{
+		const int64_t event = f.event(audio, clip, 0, 2000 + (lane * 500), 1000);
+		f.call("event.set", {{"events", {event}}, {"lane", lane}});
+	}
+	f.call("trackVersion.add", {{"tracks", {audio}}});
+	f.event(audio, clip, 0, 4000, 1000);
+	f.call("trackVersion.activate", {{"tracks", {audio}}, {"version", second}});
+	// The second version's last lane is 2, so a Solo on lane 3 doesn't count, nor does it on the third version's lane.
+	f.call("track.set", {{"track", audio}, {"soloLanes", {0, 3}}});
+	const std::vector<float> before = f.render(1000);
+	CHECK(before.at(10) == ramp(2010));
+
+	f.call("trackVersion.toLanes", {{"tracks", {audio}}});
+	CHECK(f.trackJson(audio).at("soloLanes") == Json{1});
+	CHECK(f.render(1000) == before);
+	f.call("history.undo");
+	CHECK(f.trackJson(audio).at("soloLanes") == Json{0, 3});
+	CHECK(f.render(1000) == before);
+}
+
 TEST_CASE("Create Versions from Lanes adds a version for each lane and keeps the lanes (#3371)", "[unit]")
 {
 	Fixture f;

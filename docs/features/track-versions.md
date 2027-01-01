@@ -37,13 +37,14 @@ and activating versions across tracks.
 - **Versions and lanes** (p. 237, #3371, [comping.md](comping.md)). `trackVersion.toLanes` (Create Lanes from Versions)
   gives each of the tracks with more than one version a new one named Lanes from Version, active, with a copy of what
   every version has: each version on lanes of its own, as many as it used, in the versions' order. The active version's
-  audio takes are in front, so the track plays what it did; MIDI parts are muted, as the manual says, until one is
-  brought to the front. The copies are in no event groups, as takes of two versions would share one.
-  `trackVersion.fromLanes` (Create Versions from Lanes) gives each track a new version per lane with something on it, or
-  per lane named in `lanes`, with a copy of it on the first lane, without its crossfades to other lanes. The active
-  version stays active and keeps its lanes. A MIDI part that is muted because a part on another lane plays over it, as in
-  a stacked recording, isn't in its version. The tracks' first new versions share an ID, and so do their second ones and
-  so on. Both are one undo step; tracks with one version, or with one lane and none named, are left alone.
+  audio takes are in front and its soloed lanes stay soloed, so the track plays what it did; MIDI parts are muted, as
+  the manual says, until one is brought to the front. The copies are in no event groups, as takes of two versions would
+  share one. `trackVersion.fromLanes` (Create Versions from Lanes) gives each track a new version per lane with
+  something on it, or per lane named in `lanes`, with a copy of it on the first lane, without its crossfades to other
+  lanes. The active version stays active and keeps its lanes. A MIDI part that is muted because a part on another lane
+  plays over it, as in a stacked recording, is unmuted in its version. The tracks' first new versions share an ID, and
+  so do their second ones and so on. Both are one undo step; tracks with one version, or with one lane and none named,
+  are left alone.
 - **`project.get` and the project file.** Each such track has `versions` (`[{id, name}]`) and `activeVersion`;
   `versionContents` lists what the inactive versions hold (`[{track, version, audioEvents, audioParts, midiParts}]`),
   which GNUbase's entry of the DAWproject file keeps. Other applications see the active versions only. Ids loaded go
