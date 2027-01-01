@@ -484,7 +484,7 @@ TEST_CASE("the sound slot actions rename a slot and reset its color", "[ui]")
 	f.click("input[name=articulation-pick-slot][index=\"1\"]");
 	f.action("menuitem#articulation-slot-reset-color");
 	// No color of its own is the empty one, which the engine gives a slot that has none.
-	REQUIRE(f.app.waitUntil([&slot] { return slot(0).at("color") == ""; }));
+	REQUIRE(f.app.waitUntil([&slot] { return slot(0).value("color", std::string()).empty(); }));
 	CHECK(slot(1).at("color") == "#c04020");
 
 	// Rename shows the picked slot's name; OK renames it, and its row shows the new name.
