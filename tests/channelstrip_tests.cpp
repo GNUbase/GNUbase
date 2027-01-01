@@ -15,6 +15,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -743,4 +744,59 @@ TEST_CASE("meter.get tells by how much the strip's gate, compressor and limiter 
 	CHECK_THAT(now.at("limiter").get<double>(), WithinAbs(14.0, 0.05));
 	CHECK(now.at("gate").is_null());
 	CHECK(now.at("compressor").is_null());
+}
+
+TEST_CASE("the decoder adds the head-locked signal of its side-chain input to its output, unturned", "[unit]")
+{
+	// The fader decodes an Ambisonics channel into its destination and adds the decoder's side-chain input to what the
+	// decode gives (reference manual pp. 861, 865, #190): the head-locked signal comes in at the decoder's own port
+	// (g_decoderSideChainInput), so the strip hands its fader the block's side-chain buses.
+	constexpr uint32_t frames = 64;
+	const auto render = [](double headLock)
+	{
+		RenderChannel channel;
+		channel.format = ChannelFormat::Ambisonics1;
+		channel.panner = Panner::Decoder;
+		channel.panned = ChannelFormat::Surround51;
+		channel.sections.surround.decoderHeadLock = headLock;
+		const auto state = std::make_shared<ChannelState>();
+		state->automation.setAutomation(channelAutomation(channel, 6.0));
+		const auto decodeGains = std::make_shared<const std::vector<float>>(
+			conversionGains(ChannelFormat::Ambisonics1, ChannelFormat::Surround51, 1.0));
+		const Panning panning{Panner::Decoder, StereoPanner::Balance, false, PanLaw::Minus3, ChannelFormat::Surround51,
+			decodeGains, {}, {}, nullptr, SpeakerStates{}, false, static_cast<int>(g_decoderSideChainInput)};
+		ChannelStrip strip(state, nullptr, panning, std::nullopt, false, StripPart::Whole, false);
+		strip.prepareFor(48000.0, frames);
+		std::array<std::array<float, frames>, 6> audio{};
+		float* const channels[] = {audio[0].data(), audio[1].data(), audio[2].data(), audio[3].data(),
+			audio[4].data(), audio[5].data()};
+		// The head-locked signal alone: a mono source in the middle of the decoder's 5.1 destination is on C.
+		std::array<std::array<float, frames>, 6> locked{};
+		std::fill(locked[2].begin(), locked[2].end(), 0.5F);
+		float* const headLocked[] = {locked[0].data(), locked[1].data(), locked[2].data(), locked[3].data(),
+			locked[4].data(), locked[5].data()};
+		std::vector<graph::AudioBus> sideChains(static_cast<size_t>(g_decoderSideChainInput) + 1);
+		sideChains[g_decoderSideChainInput] = {headLocked, 6};
+		graph::EventBuffer events(graph::g_maxEventsPerBlock);
+		graph::EventBuffer played(graph::g_maxEventsPerBlock);
+		const graph::TransportBlock transport;
+		// Eight blocks let the fader's ramps arrive at the settings, as the first ones of a graph glide from nothing.
+		for (int block = 0; block < 8; ++block)
+			strip.process({channels, 4, frames, events, played, transport, sideChains.data(),
+				static_cast<int>(sideChains.size())});
+		return audio;
+	};
+	// At the Head-Lock gain of 100% the signal is there as it came, and on C alone: the decode adds nothing, since the
+	// input is silent, and no turn moves the head-locked signal.
+	const auto full = render(100.0);
+	CHECK_THAT(full[2][0], WithinAbs(0.5, 1e-6));
+	CHECK_THAT(full[2][frames - 1], WithinAbs(0.5, 1e-6));
+	for (const size_t c : {0, 1, 3, 4, 5})
+	{
+		INFO("channel " << c);
+		CHECK(full[c][0] == 0.0F);
+	}
+	// The gain scales it, and at 0% it is gone.
+	CHECK_THAT(render(50.0)[2][0], WithinAbs(0.25, 1e-6));
+	CHECK(render(0.0)[2][0] == 0.0F);
 }

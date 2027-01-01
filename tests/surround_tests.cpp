@@ -2086,8 +2086,9 @@ ObjectId headLockedTrack(Room& room)
 	return channel;
 }
 
-// The bus's levels with the room's track muted and the head-locked signal alone, or the other way round.
-std::vector<double> onlyHeadLocked(Room& room, ObjectId locked, bool headLocked)
+// The bus's levels with the room's track muted and the head-locked signal alone, or the other way round. at is where
+// the next render lands in the dummy device's capture, which the levels are read from.
+std::vector<double> onlyHeadLocked(Room& room, ObjectId locked, bool headLocked, int64_t& at)
 {
 	run(room.client, "channel.set", {{"channel", room.channel}, {"mute", headLocked}});
 	run(room.client, "channel.set", {{"channel", locked}, {"mute", !headLocked}});
@@ -2095,19 +2096,24 @@ std::vector<double> onlyHeadLocked(Room& room, ObjectId locked, bool headLocked)
 	run(room.client, "transport.play");
 	run(room.client, "audio.render", {{"frames", 3000}});
 	run(room.client, "transport.stop");
-	return room.levels(6, 500, g_frames);
+	const std::vector<double> levels = room.levels(6, at + 500, g_frames);
+	at += 3000;
+	return levels;
 }
 
 TEST_CASE("a head-locked signal through the decoder's side-chain stays unturned", "[integration]")
 {
+	// Third order, so that a source the yaw turns to the side leaves C nearly silent as it does with the decoder's
+	// own yaw: a first-order decode keeps the field's omni component on every speaker.
 	Room room("5.1");
-	const ObjectId group = decodedGroup(room);
+	const ObjectId group = decodedGroup(room, "3OA");
 	const ObjectId locked = headLockedTrack(room);
 	room.set({{"pan", 0.0}, {"surround", {{"front", 1.0}, {"height", 0.0}}}});
 	run(room.client, "channel.set", {{"channel", group}, {"decoderSideChain", locked}});
+	int64_t at = 0; // where the next render lands in the dummy device's capture
 
 	// The head-locked signal alone: a mono source in the middle, on C, wherever the head turns.
-	const std::vector<double> still = onlyHeadLocked(room, locked, true);
+	const std::vector<double> still = onlyHeadLocked(room, locked, true, at);
 	REQUIRE(still[2] > 0.6);
 	for (const size_t c : {0, 1, 3, 4, 5})
 	{
@@ -2115,7 +2121,7 @@ TEST_CASE("a head-locked signal through the decoder's side-chain stays unturned"
 		CHECK(still[c] < 0.02);
 	}
 	setDecoder(room, group, {{"decoderYaw", 90.0}});
-	const std::vector<double> stillTurned = onlyHeadLocked(room, locked, true);
+	const std::vector<double> stillTurned = onlyHeadLocked(room, locked, true, at);
 	for (size_t c = 0; c < 6; ++c)
 	{
 		INFO("channel " << c);
@@ -2124,10 +2130,10 @@ TEST_CASE("a head-locked signal through the decoder's side-chain stays unturned"
 
 	// The decoded sound alone turns with the yaw, as without a side-chain.
 	setDecoder(room, group, {{"decoderYaw", 0.0}});
-	const std::vector<double> decoded = onlyHeadLocked(room, locked, false);
+	const std::vector<double> decoded = onlyHeadLocked(room, locked, false, at);
 	REQUIRE(decoded[2] > 0.5);
 	setDecoder(room, group, {{"decoderYaw", 90.0}});
-	const std::vector<double> turned = onlyHeadLocked(room, locked, false);
+	const std::vector<double> turned = onlyHeadLocked(room, locked, false, at);
 	CHECK(turned[2] < 0.1 * decoded[2]);
 
 	// With both, the turned output keeps the head-locked signal where it was.
@@ -2137,7 +2143,7 @@ TEST_CASE("a head-locked signal through the decoder's side-chain stays unturned"
 	run(room.client, "transport.play");
 	run(room.client, "audio.render", {{"frames", 3000}});
 	run(room.client, "transport.stop");
-	const std::vector<double> both = room.levels(6, 500, g_frames);
+	const std::vector<double> both = room.levels(6, at + 500, g_frames);
 	CHECK(both[2] > 0.6);
 	CHECK(both[2] > turned[2]);
 }
@@ -2149,13 +2155,14 @@ TEST_CASE("the Head-Lock gain scales the decoder's head-locked signal", "[integr
 	const ObjectId locked = headLockedTrack(room);
 	room.set({{"pan", 0.0}, {"surround", {{"front", 1.0}, {"height", 0.0}}}});
 	run(room.client, "channel.set", {{"channel", group}, {"decoderSideChain", locked}});
-	const std::vector<double> full = onlyHeadLocked(room, locked, true);
+	int64_t at = 0; // where the next render lands in the dummy device's capture
+	const std::vector<double> full = onlyHeadLocked(room, locked, true, at);
 	REQUIRE(full[2] > 0.6);
 	setDecoder(room, group, {{"decoderHeadLock", 50.0}});
-	const std::vector<double> half = onlyHeadLocked(room, locked, true);
+	const std::vector<double> half = onlyHeadLocked(room, locked, true, at);
 	CHECK(half[2] == Approx(0.5 * full[2]).margin(2e-3));
 	setDecoder(room, group, {{"decoderHeadLock", 0.0}});
-	const std::vector<double> silent = onlyHeadLocked(room, locked, true);
+	const std::vector<double> silent = onlyHeadLocked(room, locked, true, at);
 	for (size_t c = 0; c < 6; ++c)
 	{
 		INFO("channel " << c);
@@ -2164,7 +2171,7 @@ TEST_CASE("the Head-Lock gain scales the decoder's head-locked signal", "[integr
 	// Without a source, no gain adds anything.
 	run(room.client, "channel.set", {{"channel", group}, {"decoderSideChain", 0}});
 	setDecoder(room, group, {{"decoderHeadLock", 100.0}});
-	const std::vector<double> none = onlyHeadLocked(room, locked, true);
+	const std::vector<double> none = onlyHeadLocked(room, locked, true, at);
 	for (size_t c = 0; c < 6; ++c)
 	{
 		INFO("channel " << c);
@@ -2250,7 +2257,8 @@ TEST_CASE("a Head-Lock change while the decoder plays glides", "[integration]")
 	setDecoder(room, group, {{"decoderHeadLock", 0.0}});
 	run(room.client, "audio.render", {{"frames", 600}});
 	run(room.client, "transport.stop");
-	const std::vector<float> samples = room.output(2, 0, 4692);
+	// The head-locked signal of a mono source in the middle is on C, the bus's third channel.
+	const std::vector<float> samples = room.output(4, 0, 4692);
 	double peak = 0.0;
 	double most = 0.0;
 	for (size_t i = 0; i < samples.size(); ++i)
@@ -2264,7 +2272,7 @@ TEST_CASE("a Head-Lock change while the decoder plays glides", "[integration]")
 	CHECK(peak > 0.05);
 	CHECK(most < (peak * (2.0 * g_pi * 1000.0 / 48000.0)) + (peak * 0.02) + 0.01);
 	// And it ends silent.
-	const std::vector<float> end = room.output(2, 4692 - 200, 200);
+	const std::vector<float> end = room.output(4, 4692 - 200, 200);
 	double last = 0.0;
 	for (const float sample : end)
 		last = std::max(last, static_cast<double>(std::abs(sample)));
