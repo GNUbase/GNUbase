@@ -221,7 +221,8 @@ TEST_CASE("channel.set changes the strip's sections, checks them, undoes them an
 	CHECK(changed.at("pre").at("lowCut") == Json({{"on", true}, {"frequency", 20.0}, {"slope", 24}}));
 	CHECK(changed.at("eq").at("bands")[3].at("type") == "highCut");
 	CHECK(changed.at("eq").at("bands")[3].at("frequency") == 8000.0);
-	CHECK(changed.at("strip").at("limiter") == Json({{"on", true}, {"threshold", -3.0}, {"release", 50.0}}));
+	CHECK(changed.at("strip").at("limiter") ==
+		Json({{"on", true}, {"type", "brickwall"}, {"threshold", -3.0}, {"release", 50.0}}));
 	const Json before = run(strip.client, "project.get");
 
 	const auto refused = [&strip](Json parameters, const std::string& reason)
@@ -716,7 +717,9 @@ TEST_CASE("meter.get tells by how much the strip's gate, compressor and limiter 
 		REQUIRE(channels.size() == 1);
 		return channels[0].at("gainReduction");
 	};
-	CHECK(reductions() == Json{{"gate", nullptr}, {"compressor", nullptr}, {"limiter", nullptr}});
+	CHECK(reductions() ==
+		Json{{"gate", nullptr}, {"compressor", nullptr}, {"limiter", nullptr}, {"tools", nullptr},
+			{"saturation", nullptr}});
 
 	// Below the compressor's threshold and the limiter's, and above the gate's, they pass the signal on.
 	strip.set({{"strip",

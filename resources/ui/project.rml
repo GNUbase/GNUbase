@@ -121,6 +121,13 @@
 		{
 			display: block;
 		}
+
+		/* A chord or scale event is as high as its name, so that Resolve Display Conflicts has room for a second row
+		   (docs/features/chord-track.md). */
+		.chord-row .chord-event, .scale-row .scale-event
+		{
+			height: auto;
+		}
 	</style>
 </head>
 <body class="docking" focuszone="project" data-i18n-document-title="project.window">
@@ -539,6 +546,7 @@
 				<menuitem command="track.createChordEventsSelected" data-i18n="menu.project.createChordEvents">Create Chord Events...</menuitem>
 				<menuitem command="track.mapToChordTrackSelected" data-i18n="menu.project.mapToChordTrack">Map to Chord Track...</menuitem>
 				<menuitem command="track.assignVoicesSelected" data-i18n="menu.project.assignVoicesToNotes">Assign Voices to Notes</menuitem>
+				<menuitem command="window.chordEditor" data-i18n="menu.project.showHideChordEditor">Show/Hide Chord Editor</menuitem>
 			</menu>
 		</menuitem>
 		<!-- The chord pads (reference manual p. 1346, docs/features/chord-pads.md) -->
@@ -736,6 +744,8 @@
 		<menuitem data-i18n-help="help.noteExpression" help-link="note-expression.md" id="midi-note-expression-submenu"><span data-i18n="menu.midi.noteExpression">Note Expression</span>
 			<menu>
 				<menuitem command="midi.convertToNoteExpression" data-i18n="menu.midi.convertToNoteExpression">Convert to Note Expression</menuitem>
+				<menuitem command="midi.trimNoteExpression" data-i18n="menu.midi.trimNoteExpression">Trim Note Expression to Note Length</menuitem>
+				<menuitem command="midi.removeNoteExpression" data-i18n="menu.midi.removeNoteExpression">Remove Note Expression</menuitem>
 			</menu>
 		</menuitem>
 		<!-- docs/features/automation.md -->

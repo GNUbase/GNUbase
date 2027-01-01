@@ -741,6 +741,10 @@ namespace gnubase::ui
 			Scale,  // scales a segment vertically with the handle above it (reference manual p. 877)
 			None,
 		};
+
+	public:
+		// The smart controls of the event editors around selected points (reference manual pp. 400, 876, 1450): the
+		// automation event editor's, the volume curve editor's and the tempo event editor's.
 		enum class EditorControl : uint8_t
 		{
 			MoveVertically,
@@ -751,7 +755,8 @@ namespace gnubase::ui
 			CompressLeft,        // with Alt on the upper left corner (reference manual pp. 400, 876)
 			CompressRight,       // with Alt on the upper right corner
 			ScaleRelativeCenter, // with Alt on the center of the right border: around the selection's own center
-			ScaleAbsoluteCenter, // on the center of the right border: around 0 dB for a volume curve
+			ScaleAbsoluteCenter, // on the center of the right border: around 0 dB for a volume curve, the middle of
+								 // the visible tempos for the tempo curve
 		};
 		// What a drag of a smart control does with points from first to last in time and low to high in value: the drag
 		// goes dt in time and dv in value, and center is the absolute center.
@@ -768,6 +773,8 @@ namespace gnubase::ui
 		};
 		// The time and value it gives one of the points.
 		static std::pair<double, double> reshaped(const Reshape& reshape, double time, double value);
+
+	private:
 		// The part of an automation lane's curve in m_automationRange, with a point at each edge that has a curve
 		// (reference manual p. 877), and what goes around it so that the curve outside keeps its values.
 		struct RangePoints

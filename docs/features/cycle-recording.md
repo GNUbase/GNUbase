@@ -58,4 +58,4 @@ make each lap a take of its own: a run of consecutive project positions.
 ## Not yet
 
 Lanes in the DAWproject file's own description (GNUbase's entry keeps them); the MIDI record modes for stacked
-recordings; inserting a retrospective recording as a cycle recording (p. 355).
+recordings.

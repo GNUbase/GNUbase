@@ -195,8 +195,10 @@ namespace gnubase::app
 			addUiFunctions(lua, shell);
 		}
 
-		// The tracks that track.import or track.export left out (skipped) for the message that tells, or empty.
-		std::string leftOut(const engine::Json& result)
+		// The tracks that track.import or track.export left out (skipped) as the notice says them: the table's
+		// notices.exportTracksLeftOut, one form for a single track and another for several, with their names as user
+		// data in a span of their own. Empty if none stayed behind.
+		std::string leftOut(const ui::StringTable& strings, const engine::Json& result)
 		{
 			const engine::Json& skipped = result.at("skipped");
 			if (skipped.empty())
@@ -204,13 +206,13 @@ namespace gnubase::app
 			std::string names;
 			for (const engine::Json& track : skipped)
 				names += (names.empty() ? "" : ", ") + track.at("name").get<std::string>();
-			return std::string(skipped.size() == 1 ? "the track " : "the tracks ") + names +
-				", which can't be imported or exported yet";
+			return ui::localizedRml(strings, "notices.exportTracksLeftOut", skipped.size(), {{"tracks", names}});
 		}
 
 		// The key command assignments as an HTML table (reference manual p. 1560): every command with the keys that run
-		// it, by category. File > Export > Key Command Assignments writes it.
-		std::string keyAssignmentsHtml(const engine::Json& assignments)
+		// it, by category. File > Export > Key Command Assignments writes it, in the language the UI speaks: its title,
+		// heading and column heads are the table's, while command names and keys are the engine's and the platform's.
+		std::string keyAssignmentsHtml(const ui::StringTable& strings, const engine::Json& assignments)
 		{
 			const auto escape = [](const std::string& text)
 			{
@@ -250,15 +252,23 @@ namespace gnubase::app
 				}
 				return text + ")";
 			};
+			const std::string title = escape(strings.text("keyCommands.assignmentsTitle"));
 			std::ostringstream html;
 			html << "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
-					"<title>Key Command Assignments</title>\n<style>\n"
+					"<title>"
+				 << title
+				 << "</title>\n<style>\n"
 					"body { font-family: sans-serif; margin: 2em; }\n"
 					"table { border-collapse: collapse; }\n"
 					"th, td { border: 1px solid #808080; padding: 0.3em 0.8em; text-align: left; vertical-align: top; "
 					"}\n"
-					"th { background: #eeeeee; }\n</style>\n</head>\n<body>\n<h1>Key Command Assignments</h1>\n"
-					"<table>\n<thead><tr><th>Category</th><th>Command</th><th>Key</th></tr></thead>\n<tbody>\n";
+					"th { background: #eeeeee; }\n</style>\n</head>\n<body>\n<h1>"
+				 << title
+				 << "</h1>\n"
+					"<table>\n<thead><tr><th>"
+				 << escape(strings.text("keyCommands.assignmentsCategory")) << "</th><th>"
+				 << escape(strings.text("keyCommands.assignmentsCommand")) << "</th><th>"
+				 << escape(strings.text("keyCommands.assignmentsKey")) << "</th></tr></thead>\n<tbody>\n";
 			for (const engine::Json& entry : assignments)
 			{
 				const std::string command = entry.at("command").get<std::string>();
@@ -1601,8 +1611,7 @@ namespace gnubase::app
 					{
 						m_markerLines->deselect();
 						deselectTempoEvents();
-						if (m_arrangerLane)
-							m_arrangerLane->deselect();
+						deselectLanes();
 						if (m_signatureLane)
 							m_signatureLane->row().setSelection({});
 					}
@@ -1623,8 +1632,7 @@ namespace gnubase::app
 				{
 					m_markerLines->deselect();
 					deselectTempoEvents();
-					if (m_arrangerLane)
-						m_arrangerLane->deselect();
+					deselectLanes();
 					if (m_signatureLane && !m_signatureLane->row().selection().empty())
 						m_signatureLane->row().setSelection({});
 				}
@@ -1644,14 +1652,15 @@ namespace gnubase::app
 						{
 							m_markerLines->deselect();
 							deselectTempoEvents();
-							if (m_arrangerLane)
-								m_arrangerLane->deselect();
+							deselectLanes();
 							if (m_signatureLane)
 								m_signatureLane->row().setSelection({});
 						}
 					}
 				}
 				updateInfoLines();
+				if (const std::shared_ptr<ui::ChordEditorPanel> editor = m_chordEditor.lock())
+					editor->update();
 				if (m_inPlace)
 					m_inPlace->update();
 				followSelection();
@@ -1811,6 +1820,15 @@ namespace gnubase::app
 							m_videoPlayerSettings.at(item.key()) == item.value();
 					});
 			});
+		// Tap Tempo's key (pp. 1455-1458): a tap on the transport bar's button.
+		m_keys.add({"transport.tapTempo",
+			"A tap of Tap Tempo: taps in time set the tempo as the Tap Tempo Mode says once they stop.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{
+				if (m_transportBar)
+					m_transportBar->tap();
+			}});
+		m_keys.bind({"Shift+Space", "transport.tapTempo"});
 		m_keys.add({"tempo.toggleTrack", "Switches between fixed tempo and tempo track mode (Activate Tempo Track).",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
 			{
@@ -1997,6 +2015,17 @@ namespace gnubase::app
 							});
 					});
 			}});
+		// The chord track's chord editor and assistant (reference manual pp. 1321-1329, docs/features/chord-track.md).
+		// Its tab starts hidden: Project > Chord Track > Show/Hide Chord Editor shows it.
+		m_docking.add({"chordEditor", "panel.chordEditor", "project", "lower",
+			[this](Rml::Element& element)
+			{
+				auto editor = std::make_shared<ui::ChordEditorPanel>(
+					m_binding, m_strings, element, [this] { return m_chordLane.get(); });
+				m_chordEditor = editor;
+				return editor;
+			},
+			true});
 		// The editor of the selected event's extension (reference manual pp. 707-708, docs/features/extensions.md).
 		m_docking.add({"extension", "panel.extension", "project", "lower",
 			[this](Rml::Element& element) { return createExtensionPanel(element); }, true});
@@ -2116,6 +2145,16 @@ namespace gnubase::app
 					m_docking.open("chordPads");
 			}});
 		m_keys.bind({"Mod+Shift+C", "window.chordPads"});
+		m_keys.add({"window.chordEditor",
+			"Shows or hides the chord editor with the Chord Assistant, for the selected chord event, in the lower "
+			"zone.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{
+				if (m_docking.showing("chordEditor") && m_docking.windowOf("chordEditor") == nullptr)
+					m_docking.setVisible("project", "lower", false);
+				else
+					m_docking.open("chordEditor");
+			}});
 		addSamplerKeys();
 		m_keys.add({"window.drumMachine", "Shows the drum machine, which edits the selected drum track.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("drumMachine"); }});
@@ -2978,7 +3017,7 @@ namespace gnubase::app
 							{command.keys, command.id, engine::Json::object(), list ? "listEditor" : "keyEditor"});
 				// F switches the focused key, drum or audio part editor's own auto-scroll (pp. 316, 1192, 693-694).
 				if (std::string(command.id) == "view.autoScroll")
-					for (const char* zone : {"keyEditor", "controllerLanes", "audioPartEditor"})
+					for (const char* zone : {"keyEditor", "controllerLanes", "audioPartEditor", "tempoEditor"})
 						m_keys.bind({command.keys, command.id, engine::Json::object(), zone});
 				// The nudge keys and Snap On/Off work in the audio part editor too (pp. 62, 105, 1567): the nudge
 				// commands act on its selected events (runProjectCommand), Snap On/Off on the project.
@@ -2988,9 +3027,10 @@ namespace gnubase::app
 				// The tools' keys choose them in the audio part editor too (pp. 65, 694-695).
 				if (std::string_view(command.id).rfind("tool.", 0) == 0)
 					m_keys.bind({command.keys, command.id, engine::Json::object(), "audioPartEditor"});
-				// The zoom keys work in the sample editor too (pp. 101, 623).
+				// The zoom keys work in the sample editor (pp. 101, 623) and the tempo track editor too.
 				if (ui::AudioPartEditor::zoomAction(command.id))
-					m_keys.bind({command.keys, command.id, engine::Json::object(), "sampleEditor"});
+					for (const char* zone : {"sampleEditor", "tempoEditor"})
+						m_keys.bind({command.keys, command.id, engine::Json::object(), zone});
 				if (ui::SampleEditor::isProcessCommand(command.id))
 				{
 					const std::string sampleCommand = "sampleEditor." + std::string(command.id).substr(5);
@@ -3552,8 +3592,8 @@ namespace gnubase::app
 					ui::QuantizePanel::Layout::Toolbar, [this](const std::string& command)
 					{ m_keys.run(command, engine::Json::object(), m_main, nullptr); });
 		if (!floating->colorMenu)
-			floating->colorMenu = std::make_unique<ui::ColorMenu>(
-				[this] { return m_eventDisplay.get(); }, [this] { return m_trackList.get(); }, m_binding, *document);
+			floating->colorMenu = std::make_unique<ui::ColorMenu>([this] { return m_eventDisplay.get(); },
+				[this] { return m_trackList.get(); }, m_binding, m_strings, *document);
 		if (!floating->trackVisibility)
 			floating->trackVisibility = std::make_unique<ui::TrackVisibility>(m_binding, *document, m_strings);
 		m_eventDisplay->addToolbar(toolbar);
@@ -3570,6 +3610,7 @@ namespace gnubase::app
 			[this] { return m_markerLines != nullptr ? m_markerLines->selection() : std::vector<uint64_t>(); });
 		floating->line->followArranger(
 			[this] { return m_arrangerLane != nullptr ? m_arrangerLane->selection() : std::vector<uint64_t>(); });
+		floating->line->followChords([this] { return selectedChordEvents(); });
 		floating->line->followSignatures([this]
 			{ return m_signatureLane != nullptr ? m_signatureLane->row().selection() : std::vector<int64_t>(); });
 		floating->line->setExtension([this](const std::string& choice) { chooseEventExtension(choice); });
@@ -3643,12 +3684,12 @@ namespace gnubase::app
 							file += ".html";
 						try
 						{
-							files::writeAtomically(file, keyAssignmentsHtml(m_keys.assignments()));
+							files::writeAtomically(file, keyAssignmentsHtml(m_strings, m_keys.assignments()));
 						}
 						catch (const std::exception& error)
 						{
-							showKeyCommandsError(id, title, "notices.exportKeyAssignments",
-								std::string("Can't write the key command assignments: ") + error.what());
+							// The notice's title names the export; the message is the write's own error.
+							showKeyCommandsError(id, title, "notices.exportKeyAssignments", error.what());
 						}
 					});
 			}});
@@ -4247,6 +4288,21 @@ namespace gnubase::app
 			m_transportPanel.controls->edit(field);
 	}
 
+	void AppUi::deselectLanes(const ui::GlobalEventLane* except)
+	{
+		for (ui::GlobalEventLane* lane : {m_arrangerLane.get(), m_chordLane.get(), m_scaleLane.get()})
+			if (lane != nullptr && lane != except)
+				lane->deselect();
+	}
+
+	std::vector<uint64_t> AppUi::selectedChordEvents() const
+	{
+		for (const ui::GlobalEventLane* lane : {m_chordLane.get(), m_scaleLane.get()})
+			if (lane != nullptr && !lane->selection().empty())
+				return lane->selection();
+		return {};
+	}
+
 	void AppUi::deselectTempoEvents()
 	{
 		if (m_tempoLane && !m_tempoLane->curve().selection().empty())
@@ -4376,8 +4432,8 @@ namespace gnubase::app
 		if (Rml::Element* tracks = document.GetElementById("track-list"))
 			m_trackList = std::make_unique<ui::TrackList>(*m_eventDisplay, m_binding, m_meters, m_strings, *tracks);
 		if (m_trackList)
-			m_colorMenu = std::make_unique<ui::ColorMenu>(
-				[this] { return m_eventDisplay.get(); }, [this] { return m_trackList.get(); }, m_binding, document);
+			m_colorMenu = std::make_unique<ui::ColorMenu>([this] { return m_eventDisplay.get(); },
+				[this] { return m_trackList.get(); }, m_binding, m_strings, document);
 		// The color tool's color on its button and its Choose Event Color pane (reference manual pp. 114-115).
 		m_eventDisplay->onToolColor(
 			[this]
@@ -4428,6 +4484,7 @@ namespace gnubase::app
 				[this] { return m_markerLines != nullptr ? m_markerLines->selection() : std::vector<uint64_t>(); });
 			m_infoLine->followArranger(
 				[this] { return m_arrangerLane != nullptr ? m_arrangerLane->selection() : std::vector<uint64_t>(); });
+			m_infoLine->followChords([this] { return selectedChordEvents(); });
 			m_infoLine->followSignatures([this]
 				{ return m_signatureLane != nullptr ? m_signatureLane->row().selection() : std::vector<int64_t>(); });
 		}
@@ -4448,8 +4505,7 @@ namespace gnubase::app
 				deselectTempoEvents();
 				if (m_signatureLane)
 					m_signatureLane->row().setSelection({});
-				if (m_arrangerLane)
-					m_arrangerLane->deselect();
+				deselectLanes();
 				deselectPoints();
 			});
 		// So do time signature events selected: the markers, the arranger events, the automation points and the
@@ -4460,8 +4516,7 @@ namespace gnubase::app
 				deselectTempoEvents();
 				if (m_markerLines)
 					m_markerLines->deselect();
-				if (m_arrangerLane)
-					m_arrangerLane->deselect();
+				deselectLanes();
 				deselectPoints();
 				if (m_eventDisplay && m_eventDisplay->range())
 					m_eventDisplay->setRange(std::nullopt);
@@ -4480,8 +4535,7 @@ namespace gnubase::app
 					return;
 				if (m_markerLines)
 					m_markerLines->deselect();
-				if (m_arrangerLane)
-					m_arrangerLane->deselect();
+				deselectLanes();
 				if (m_signatureLane)
 					m_signatureLane->row().setSelection({});
 				deselectPoints();
@@ -4492,23 +4546,26 @@ namespace gnubase::app
 						m_eventDisplay->setRange(std::nullopt);
 				}
 			});
-		// And arranger events selected on their lane: the events and the time signature events too (#2076).
-		m_arrangerLane->onSelect(
-			[this, deselectPoints]
-			{
-				deselectTempoEvents();
-				if (m_markerLines)
-					m_markerLines->deselect();
-				if (m_signatureLane)
-					m_signatureLane->row().setSelection({});
-				if (m_eventDisplay)
+		// And arranger, chord and scale events selected on their lanes: the events and the time signature events too
+		// (#2076, #3372).
+		for (ui::GlobalEventLane* lane : {m_arrangerLane.get(), m_chordLane.get(), m_scaleLane.get()})
+			lane->onSelect(
+				[this, lane, deselectPoints]
 				{
-					m_eventDisplay->select({});
-					if (m_eventDisplay->range())
-						m_eventDisplay->setRange(std::nullopt);
-				}
-				deselectPoints();
-			});
+					deselectLanes(lane);
+					deselectTempoEvents();
+					if (m_markerLines)
+						m_markerLines->deselect();
+					if (m_signatureLane)
+						m_signatureLane->row().setSelection({});
+					if (m_eventDisplay)
+					{
+						m_eventDisplay->select({});
+						if (m_eventDisplay->range())
+							m_eventDisplay->setRange(std::nullopt);
+					}
+					deselectPoints();
+				});
 		if (m_trackList)
 		{
 			m_trackList->onSelected(
@@ -4602,8 +4659,7 @@ namespace gnubase::app
 				if (!m_eventDisplay->selection().empty())
 					m_eventDisplay->select({});
 				deselectTempoEvents();
-				if (m_arrangerLane)
-					m_arrangerLane->deselect();
+				deselectLanes();
 				if (m_signatureLane)
 					m_signatureLane->row().setSelection({});
 				if (m_eventDisplay->automationSelected())
@@ -4823,6 +4879,12 @@ namespace gnubase::app
 		}
 		document->Show();
 		m_tempoEditor = std::make_unique<ui::TempoEditor>(m_engine, m_binding, m_strings, *document);
+		m_tempoEditor->onDialog(
+			[this](const std::string& file)
+			{
+				if (ui::Window* found = m_shell.find(m_tempoWindow))
+					openDialog(*found, file.c_str());
+			});
 		m_docking.saveWindows();
 		return m_tempoEditor.get();
 	}
@@ -6303,12 +6365,13 @@ namespace gnubase::app
 								}
 								// The tracks left out and the media files missing, both if both (#1736).
 								std::string notice;
-								if (const std::string left = leftOut(result.value); !left.empty())
-									notice = "The tracks were exported without " + left + ".";
-								if (const std::string missing = ui::missingMedia(result.value); !missing.empty())
+								if (const std::string left = leftOut(m_strings, result.value); !left.empty())
+									notice = left;
+								if (const std::string missing = ui::missingMedia(m_strings, result.value);
+									!missing.empty())
 									notice += (notice.empty() ? "" : " ") + missing;
 								if (!notice.empty())
-									m_files.showNotice(id, "notices.exportTracks", notice);
+									m_files.showNotice(id, "notices.exportTracks", notice, true);
 							});
 					});
 			}});
@@ -6495,8 +6558,8 @@ namespace gnubase::app
 		Rml::ElementDocument* document = element.GetOwnerDocument();
 		if (document == nullptr || !document->HasAttribute("panel"))
 			return {inspector};
-		auto colors = std::make_shared<ui::ColorMenu>(
-			[this] { return m_eventDisplay.get(); }, [this] { return m_trackList.get(); }, m_binding, *document);
+		auto colors = std::make_shared<ui::ColorMenu>([this] { return m_eventDisplay.get(); },
+			[this] { return m_trackList.get(); }, m_binding, m_strings, *document);
 		return {std::make_shared<std::pair<std::shared_ptr<ui::Inspector>, std::shared_ptr<ui::ColorMenu>>>(
 			std::move(inspector), std::move(colors))};
 	}
@@ -6986,16 +7049,17 @@ namespace gnubase::app
 				return;
 			}
 		}
-		// Delete removes the selected markers, tempo, time signature or arranger events, which the project
-		// window selects instead of events.
+		// Delete removes the selected markers, tempo, time signature, arranger, chord or scale events, which the
+		// project window selects instead of events.
 		if (id == "edit.delete" && m_markerLines && m_markerLines->removeSelected())
 			return;
 		if (id == "edit.delete" && m_tempoLane && m_tempoLane->curve().removeSelected())
 			return;
 		if (id == "edit.delete" && m_signatureLane && m_signatureLane->row().removeSelected())
 			return;
-		if (id == "edit.delete" && m_arrangerLane && m_arrangerLane->removeSelected())
-			return;
+		for (ui::GlobalEventLane* lane : {m_arrangerLane.get(), m_chordLane.get(), m_scaleLane.get()})
+			if (id == "edit.delete" && lane != nullptr && lane->removeSelected())
+				return;
 		// Cut, Copy, Paste, Mute and Unmute act on the selected notes of the focused key editor, drum editor or
 		// in-place editor (reference manual pp. 1133, 1139, 1156, 1189, 1243), and Cut, Copy and Paste on its focused
 		// controller lane (p. 1160, #2866), before the project window's selected events.
@@ -7018,6 +7082,11 @@ namespace gnubase::app
 			}
 		if (id == "view.autoScroll")
 		{
+			if (ui::TempoEditor* tempo = tempoEditorIn(window))
+			{
+				tempo->toggleAutoScroll();
+				return;
+			}
 			if (ui::KeyEditor* keys = keyEditorOf(zone); keys != nullptr && keys->hasRuler())
 			{
 				keys->toggleAutoScroll();
@@ -7051,6 +7120,11 @@ namespace gnubase::app
 				m_sampleEditor.editor->zoomAction(*action);
 				return;
 			}
+			if (ui::TempoEditor* tempo = tempoEditorIn(window))
+			{
+				tempo->zoom(*action);
+				return;
+			}
 			if (ui::AudioPartEditor* audio = audioPartEditorOf(zone))
 			{
 				audio->zoom(*action);
@@ -7059,6 +7133,11 @@ namespace gnubase::app
 		}
 		if (m_eventDisplay)
 			m_eventDisplay->actions().at(id)();
+	}
+
+	ui::TempoEditor* AppUi::tempoEditorIn(const ui::Window& window)
+	{
+		return window.id() == m_tempoWindow ? tempoEditor() : nullptr;
 	}
 
 	bool AppUi::projectCommandEnabled(const std::string& id, ui::Window& window, Rml::Element* zone)
@@ -7104,9 +7183,9 @@ namespace gnubase::app
 		if (id == "edit.paste")
 			if (const ui::KeyEditor* keys = keyEditorOf(zone))
 				return keys->canPaste(zone);
-		if (ui::AudioPartEditor::nudgeAction(id))
+		if (const std::optional<std::string> action = ui::AudioPartEditor::nudgeAction(id))
 			if (const ui::AudioPartEditor* audio = audioPartEditorOf(zone))
-				return audio->canNudge();
+				return audio->canNudge(*action);
 		if (const std::optional<std::string> action = ui::AudioPartEditor::zoomVerticalAction(id))
 			if (const ui::AudioPartEditor* audio = audioPartEditorOf(zone))
 				return audio->canZoom(*action);
@@ -7114,6 +7193,8 @@ namespace gnubase::app
 		{
 			if (window.id() == m_sampleEditor.window && m_sampleEditor.editor)
 				return m_sampleEditor.editor->canZoom(*action);
+			if (tempoEditorIn(window) != nullptr)
+				return ui::TempoEditor::canZoom(*action);
 			if (const ui::AudioPartEditor* audio = audioPartEditorOf(zone))
 				return audio->canZoom(*action);
 		}

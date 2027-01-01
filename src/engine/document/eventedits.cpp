@@ -1407,6 +1407,7 @@ namespace gnubase::engine
 			right.patternOffset = part.pattern != 0 ? part.patternOffset + offset : 0; // it continues the pattern
 			right.independent = part.independent;
 			right.fromHitpoints = part.fromHitpoints;
+			right.fromPitchSegments = part.fromPitchSegments;
 			right.group = part.group;
 			std::map<ObjectId, ObjectId> newIds; // of the notes that go into the part after the split
 			for (auto it = part.notes.begin(); it != part.notes.end();)

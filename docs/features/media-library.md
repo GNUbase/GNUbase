@@ -15,7 +15,19 @@ commands are all of it, so MCP and Lua can scan, search and tag files as the rac
   and the length and first tempo of MIDI files and MIDI loops, and leaves out hidden files and folders (names that
   begin with a dot, among them the `._` files that macOS writes on foreign drives) and files that can't be read or
   whose names aren't valid text (Linux allows any bytes, Windows invalid UTF-16), which its result counts as
-  `unreadable`. Files whose size and modification time are the library's aren't opened again.
+  `unreadable`. Files whose size and modification time are the library's aren't opened again. With `unknownTypes`
+  (Scan Unknown File Types, p. 807) a file whose extension names no media type is tried as audio and then as MIDI,
+  and only what can be read joins the library, as `audio` or `midi`; a file that can't be recognized is left out
+  without counting as `unreadable`. `mediaLibrary.addFavorite` takes the option too.
+- A scan never reads a folder while the transport plays, counts in or records, as the reference doesn't (p. 807): it asks
+  before each file, while it walks the folders and while it reads them, and waits for the transport to stop. Its
+  `waiting` in `job.get` and `job.list`, whose `detail` names what it waits for, says so each time until it goes on. A
+  scan that runs while nothing plays goes on at once. `Engine::transportRunning` is where it looks, without a command and
+  without waiting.
+- `midifile::load` reads a whole file, so a scan looks at the first twelve bytes of a file whose extension names no media
+  type before it: `MThd`, or `RIFF` with the form type `RMID`, as `midifile::read` takes a MIDI file in a RIFF container.
+  A disk image, a video or a SoundFont of a gigabyte or more that lies in a scanned folder is left alone instead of
+  filling the memory.
 - The library changes once the scan is done, in one step, through the engine-internal command `mediaLibrary.finishScan`,
   which emits `mediaLibrary.changed`. A cancelled scan changes nothing, and a folder taken out meanwhile brings no files.
 - On Windows, where the case of letters doesn't tell files apart, a file keeps the path it was first found under, however
@@ -34,7 +46,9 @@ commands are all of it, so MCP and Lua can scan, search and tag files as the rac
 - `mediaLibrary.browse` shows what a folder on the disk holds, scanned or not, and without `folder` where to start: the
   favorites, the user's own folder and the drives (Windows) or the root folder and where drives are mounted. Its `text`
   searches the folders' names and the files as `mediaLibrary.search` does, before `limit` cuts them. `within` tells the
-  folders that are scanned with one around them, which `mediaLibrary.removeFolder` doesn't take, from the library's own.
+  folders that are scanned with one around them, which `mediaLibrary.removeFolder` doesn't take, from the library's own,
+  and `containsScanned` whether a folder of the library's is the folder or in it, which is how the File Browser leads to
+  a scanned folder that isn't a favorite.
 
 ## Attributes
 
@@ -95,7 +109,7 @@ files, which is quick enough for some ten thousand; a much larger library needs 
 ## Not yet
 
 In #196: attributes written into the files and read from them, with write protection and pending tags (p. 799); volume
-databases on external drives (pp. 804-806); a scan that waits while the project plays or records (p. 807).
+databases on external drives (pp. 804-806); the media browser's other settings (pp. 806-807).
 
 ## Checks
 
@@ -109,4 +123,8 @@ one that can't be removed; the media types of p. 781 beside audio and MIDI files
 logical filter's operators, Any Attribute and the numbers it leaves to the lines that name them, words of other scripts
 and a value without one, several attributes in a line, its seven lines and the mistakes it refuses; the attributes the
 user defines, a name with a colon and a comma, one of sixty letters, the values by type, the searches that find them,
-and taking one away with its values.
+and taking one away with its values; a scan that waits while the transport plays, reads the folders once it stops and
+waits for a recording too, and one that is held at a file and waits when the transport starts while it reads; the files
+whose extension names no media type, which only a scan asked to try them reads, as audio and as MIDI, and which a text
+file isn't, and a disk image of 64 GiB with a header of its own that a scan leaves alone instead of reading it through;
+a folder that a scanned one is in, which `mediaLibrary.browse` says in `containsScanned`.

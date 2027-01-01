@@ -347,6 +347,13 @@ namespace gnubase::ui
 					showNudge();
 				}
 			}));
+		// The visible tempo limits, no undo step either, which the track list's fields show.
+		m_subscriptions.push_back(m_binding.on("tempo.limitsChanged",
+			[this](const engine::Event& event)
+			{
+				if (m_project.is_object())
+					m_project["tempoLimits"] = event.data;
+			}));
 		// The Visibility tab's hidden tracks (no undo step, so no project read follows): the in-place editors show
 		// m_project again on every view change, and their marker lines leave out the hidden marker tracks (#2752).
 		m_subscriptions.push_back(m_binding.on("trackVisibility.changed",

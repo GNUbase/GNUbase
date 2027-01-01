@@ -658,6 +658,7 @@ TEST_CASE("the preferences dialog's preferences take effect", "[ui]")
 	openDialog(app);
 	page(app, "midi-filter");
 	click(app, "#pref-filter-type-programs");
+	click(app, "#pref-filter-thru-pitchBend");
 	click(app, "#pref-filter-channel-10");
 	choose(app, "#preferences-filter-controller", 7); // CC 7
 	click(app, "#preferences-filter-add");
@@ -666,15 +667,18 @@ TEST_CASE("the preferences dialog's preferences take effect", "[ui]")
 	CHECK(closed(app));
 	CHECK(app.call("settings.get", {{"key", "midi.recordFilter"}}).at("value") ==
 		Json({{"types", {"programs"}}, {"channels", {10}}, {"controllers", {7}}}));
+	CHECK(app.call("settings.get", {{"key", "midi.thruFilter"}}).at("value") == Json({{"types", {"pitchBend"}}}));
 	openDialog(app);
 	page(app, "midi-filter");
 	click(app, "#preferences-filter-controllers listitem");
 	click(app, "#preferences-filter-remove");
 	click(app, "#pref-filter-type-programs");
+	click(app, "#pref-filter-thru-pitchBend");
 	click(app, "#pref-filter-channel-10");
 	click(app, "#preferences-ok");
 	CHECK(closed(app));
 	CHECK(app.call("settings.get", {{"key", "midi.recordFilter"}}).at("value") == Json::object());
+	CHECK(app.call("settings.get", {{"key", "midi.thruFilter"}}).at("value") == Json::object());
 
 	// The theme (User Interface): the UI switches to it.
 	openDialog(app);
@@ -1016,7 +1020,7 @@ TEST_CASE("the theme list carries the names the UI shows for the themes", "[ui]"
 		"for _, theme in ipairs(gnubase.ui.themes().themes) do\n"
 		"\tnames[theme.id] = theme.name\n"
 		"end\n"
-		"for id, name in pairs({gnubase = 'GNUbase', dark = 'Dark', light = 'Light', ['high-contrast'] = 'High "
+		"for id, name in pairs({gnubase = 'Kuhbeat', dark = 'Dark', light = 'Light', ['high-contrast'] = 'High "
 		"Contrast'}) do\n"
 		"\tif names[id] ~= name then\n"
 		"\t\terror(id .. ' is shown as ' .. tostring(names[id]))\n"

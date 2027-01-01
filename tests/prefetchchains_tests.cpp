@@ -948,6 +948,42 @@ TEST_CASE("a chain whose thread takes too long plays silence and is counted, the
 	CHECK((*song.played[0])[0].parameterValue == 200.0);
 }
 
+TEST_CASE("the stream measures how long each prefetch thread processes", "[unit]")
+{
+	Song song(2);
+	song.stream->setLead(1024);
+	Player ahead(song, song.compile(true));
+	ahead.block();
+	CHECK(song.stream->threads() == 0);
+	// The blocks of this song are short, so a clock with long ticks may measure none of them: count until it does.
+	uint64_t busy = 0;
+	while (busy == 0)
+	{
+		while (song.stream->work(1))
+		{
+		}
+		busy = song.stream->takeBusyNanoseconds(1);
+		ahead.block();
+	}
+	CHECK(song.stream->takeBusyNanoseconds(1) == 0); // taken
+	CHECK(song.stream->takeBusyNanoseconds(0) == 0); // another thread's
+	CHECK(song.stream->takeBusyNanoseconds(PrefetchStream::g_maxMeasuredThreads) == 0);
+
+	// Looking for work that isn't there is no load.
+	while (song.stream->work(1))
+	{
+	}
+	static_cast<void>(song.stream->takeBusyNanoseconds(1));
+	CHECK(!song.stream->work(1));
+	CHECK(song.stream->takeBusyNanoseconds(1) == 0);
+	{
+		const PrefetchThreads threads(*song.stream, 3, g_frames / g_rate);
+		CHECK(song.stream->threads() == 3);
+	}
+	CHECK(song.stream->threads() == 0);
+	CHECK(song.stream->takeBusyNanoseconds(0) == 0); // ended threads leave nothing for later ones
+}
+
 TEST_CASE("a graph refuses a chain that something else plays into", "[unit]")
 {
 	Song song(1);
