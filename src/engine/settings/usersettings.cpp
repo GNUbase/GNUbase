@@ -2260,465 +2260,460 @@ namespace gnubase::engine::settings
 										{"enum",
 											{"mute", "solo", "record", "monitor", "read", "write", "trim", "volume",
 												"pan", "timeBase", "lock", "midiChannel", "output", "tempoTrack",
-<<<<<<< HEAD
 												"tempoLock", "currentTempo", "tempoType", "tempoLowerLimit",
 												"tempoUpperLimit", "timeFormat", "timeOffsetOn", "timeOffset",
 												"setTimeOffset", "transposeMute", "keepInOctave", "transposeLock",
-												"chordRecord", "chordMute", "chordAudition", "showScales",
-												"addPositionMarker", "addCycleMarker", "activateMarkerTrack",
-												"markerLocate", "markerCycle", "markerZoom", "groupEditing",
-												"signatureLock", "signatureOptions", "arrangerChain", "arrangerItem",
-												"arrangerRepeat", "arrangerMode", "arrangerEditor", "editInPlace",
-												"latencyCompensation", "program", "channelConfiguration",
+												"chordRecord", "chordMute", "chordAudition", "resolveDisplayConflicts",
+												"showScales", "addPositionMarker", "addCycleMarker",
+												"activateMarkerTrack", "markerLocate", "markerCycle", "markerZoom",
+												"groupEditing", "signatureLock", "signatureOptions", "arrangerChain",
+												"arrangerItem", "arrangerRepeat", "arrangerMode", "arrangerEditor",
+												"editInPlace", "latencyCompensation", "program", "channelConfiguration",
 												"editInstrument", "instrument", "showThumbnails",
 												"showFrameNumbers"}}}}}}},
-					== == == = "tempoLock", "currentTempo", "tempoType", "timeFormat", "timeOffsetOn", "timeOffset",
-					"setTimeOffset", "transposeMute", "keepInOctave", "transposeLock", "chordRecord", "chordMute",
-					"chordAudition", "resolveDisplayConflicts", "showScales", "addPositionMarker", "addCycleMarker",
-					"activateMarkerTrack", "markerLocate", "markerCycle", "markerZoom", "groupEditing", "signatureLock",
-					"signatureOptions", "arrangerChain", "arrangerItem", "arrangerRepeat", "arrangerMode",
-					"arrangerEditor", "editInPlace", "latencyCompensation", "program", "channelConfiguration",
-					"editInstrument", "instrument", "showThumbnails", "showFrameNumbers"}
+					Json{{"audio", {"mute", "solo", "record", "monitor", "read", "write", "channelConfiguration"}},
+						{"instrument",
+							{"mute", "solo", "record", "monitor", "read", "write", "editInstrument",
+								"latencyCompensation"}},
+						{"midi", {"mute", "solo", "record", "monitor", "read", "write", "latencyCompensation"}},
+						{"group", {"mute", "solo", "read", "write", "channelConfiguration"}},
+						{"effect", {"mute", "solo", "read", "write", "channelConfiguration"}},
+						{"folder", {"mute", "solo", "read", "groupEditing"}},
+						{"marker",
+							{"addPositionMarker", "addCycleMarker", "activateMarkerTrack", "markerLocate",
+								"markerCycle", "markerZoom"}},
+						{"ruler", {"timeFormat", "timeOffsetOn", "timeOffset", "setTimeOffset"}},
+						{"tempo", {"tempoTrack", "tempoLock", "currentTempo", "tempoType"}},
+						{"signature", {"signatureLock", "signatureOptions"}},
+						{"transpose", {"transposeMute", "keepInOctave", "timeBase", "transposeLock"}},
+						{"chord",
+							{"chordRecord", "chordMute", "resolveDisplayConflicts", "showScales", "timeBase",
+								"chordAudition"}},
+						{"arranger",
+							{"arrangerMode", "timeBase", "arrangerChain", "arrangerItem", "arrangerRepeat",
+								"arrangerEditor"}},
+						{"video", {"mute", "lock", "showThumbnails", "showFrameNumbers"}}}},
+				{"ui.trackWidths",
+					"The widths in the track list's rows, in dp: name, the track name's for every track type (20 to "
+					"400), and controls, by track type, the width of its controls area (0 to 800), whose controls go "
+					"onto more lines when they don't fit. A width left out uses the type's default: 120, except marker "
+					"and ruler tracks' 140, the tempo track's 168 and the chord, arranger and video tracks' 160. "
+					"output is the width of the MIDI tracks' Output Group and Channel (60 to 400, default 142): the "
+					"output control's, and with the channel control beside it the two together (reference manual p. "
+					"191). A width outside those limits, such as one a later GNUbase widened them for, is held at the "
+					"limit when the file is read.",
+					Json{{"type", "object"},
+						{"properties",
+							{{"name", {{"type", "number"}, {"minimum", 20}, {"maximum", 400}}},
+								{"output", {{"type", "number"}, {"minimum", 60}, {"maximum", 400}}},
+								{"controls",
+									{{"type", "object"},
+										{"additionalProperties",
+											{{"type", "number"}, {"minimum", 0}, {"maximum", 800}}}}}}}},
+					Json{{"name", 120}, {"output", 142},
+						{"controls",
+							{{"audio", 120}, {"instrument", 120}, {"rackInstrument", 120}, {"midi", 120},
+								{"group", 120}, {"effect", 120}, {"vca", 120}, {"folder", 120}, {"marker", 140},
+								{"ruler", 140}, {"tempo", 168}, {"signature", 120}, {"transpose", 120}, {"chord", 160},
+								{"arranger", 160}, {"video", 160}}}}},
+				{"ui.trackControlGroups",
+					"The track list's controls that stay side by side, by track type: each a list of two or more "
+					"controls that are next to each other in ui.trackControls (the track controls settings dialog's "
+					"Group and Ungroup, reference manual p. 190). The dialog keeps each group's controls adjacent. "
+					"The track list keeps a group's controls side by side when its controls area wraps them onto "
+					"more lines.",
+					Json{{"type", "object"},
+						{"additionalProperties",
+							{{"type", "array"},
+								{"items", {{"type", "array"}, {"minItems", 2}, {"items", {{"type", "string"}}}}}}}},
+					Json::object()},
+				{"ui.trackControlPresets",
+					"The track controls settings dialog's presets (reference manual p. 191), by name: each the "
+					"controls (ui.trackControls), groups (ui.trackControlGroups) and widths (ui.trackWidths) it "
+					"sets. Switch Presets in the track list recalls one of them.",
+					Json{{"type", "object"}, {"additionalProperties", {{"type", "object"}}}}, Json::object()},
+				{"editing.recordSelectedMidi",
+					"Enable Record on Selected MIDI Track (reference manual p. 1600): whether a MIDI or instrument "
+					"track is record-enabled while it is selected, so that it plays its MIDI input at once "
+					"(recording.followSelection). On by default.",
+					Json{{"type", "boolean"}}, true, true},
+				{"editing.recordSelectedAudio",
+					"Enable Record on Selected Audio Track (reference manual p. 1600): whether an audio track is "
+					"record-enabled while it is selected (recording.followSelection). Off by default.",
+					Json{{"type", "boolean"}}, false, true},
+				{"ui.upDownSelectsTracksOnly",
+					"Whether Up and Down (track.selectPrevious, track.selectNext) only select tracks; when off, while "
+					"an event or part is selected they also select the first one on the newly selected track "
+					"(reference manual p. 218).",
+					Json{{"type", "boolean"}}, false, true},
+				{"ui.controllerLanePresets",
+					"The controller lane presets of the MIDI editors (#128, reference manual p. 1166): each a name and "
+					"the lanes it shows, as editor.set takes them.",
+					Json{{"type", "array"},
+						{"items",
+							{{"type", "object"},
+								{"properties",
+									{{"name", {{"type", "string"}}},
+										{"lanes",
+											{{"type", "array"},
+												{"items",
+													{{"type", "object"}, {"additionalProperties", false},
+														{"required", Json::array({"type"})},
+														{"properties",
+															{{"type",
+																 {{"type", "string"},
+																	 {"enum",
+																		 std::vector<std::string>(
+																			 midi::g_laneTypes.begin(),
+																			 midi::g_laneTypes.end())}}},
+																{"number",
+																	{{"type", "integer"}, {"minimum", 0},
+																		{"maximum", g_maxParameterNumber}}}}}}}}}}},
+								{"required", Json::array({"name", "lanes"})}}}},
+					Json::array()},
+				{"ui.effectFavorites",
+					"The effect plugins the insert slots' effect selector lists under Favorites (#113, reference "
+					"manual "
+					"pp. 544, 563): each a plugin id, \"builtin:<id>\" for a built-in effect or one of another format, "
+					"that a star in the selector marked. The selector lists them above all the others.",
+					Json{{"type", "array"}, {"items", {{"type", "string"}}}}, Json::array()},
+				{"ui.hiddenControllers",
+					"The MIDI controllers, 0 to 127, that the MIDI Controller Setup dialog hides (#737, reference "
+					"manual pp. 1165, 1302): the controller lane menus and the Note Expression section's Input don't "
+					"list them.",
+					Json{{"type", "array"}, {"items", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}}},
+					Json::array()},
+				{"ui.parameterControllers",
+					"The registered (RPN) and assignable (NRPN) controllers, 0 to 16383 (bank * 128 + index), that the "
+					"MIDI Controller Setup dialog shows (#177, reference manual p. 1165): the controller lane menus "
+					"list them. None by default.",
+					Json{{"type", "object"}, {"additionalProperties", false},
+						{"properties", {{"registered", parameterNumbers}, {"assignable", parameterNumbers}}}},
+					Json{{"registered", Json::array()}, {"assignable", Json::array()}}},
+				{"ui.samplerPanel",
+					"The sampler panel's toolbar (#1122, reference manual pp. 712, 735): lockParameters, Lock "
+					"Parameter Settings, whether a sample loaded into the sampler keeps its settings, and "
+					"normalizeLevel, the Normalization Level in dBFS that Normalize Sample brings the peak to, and "
+					"snapToZero, Snap to Zero Crossing (p. 713), whether a drag of a marker of the sample's start, end "
+					"or loop ends where the sample crosses zero. Other properties, from later versions, are kept.",
+					Json{{"type", "object"},
+						{"properties",
+							{{"lockParameters", {{"type", "boolean"}}},
+								{"normalizeLevel", {{"type", "number"}, {"minimum", -96}, {"maximum", 0}}},
+								{"snapToZero", {{"type", "boolean"}}}}}},
+					Json{{"lockParameters", false}, {"normalizeLevel", 0}, {"snapToZero", false}}},
+				{"ui.setupPresets",
+					"The setup panes' presets (reference manual p. 1575, docs/features/docking.md), by set of "
+					"sections (transport, inspector, channel): each a name, the order of the set's sections and those "
+					"hidden.",
+					Json{{"type", "object"},
+						{"additionalProperties",
+							{{"type", "array"},
+								{"items",
+									{{"type", "object"}, {"additionalProperties", false},
+										{"required", Json::array({"name", "order", "hidden"})},
+										{"properties",
+											{{"name", {{"type", "string"}, {"minLength", 1}}},
+												{"order", {{"type", "array"}, {"items", {{"type", "string"}}}}},
+												{"hidden", {{"type", "array"}, {"items", {{"type", "string"}}}}}}}}}}}},
+					Json::object()},
+				{"ui.onScreenKeyboard",
+					"The on-screen keyboard's octave, 0 to 6 (the lowest key is C0 to C6), the velocity of its notes, "
+					"1 "
+					"to 127, and its display mode, the piano or the computer keyboard "
+					"(docs/features/onscreen-keyboard.md). Other properties, from later versions, are kept.",
+					Json{{"type", "object"},
+						{"properties",
+							{{"octave", {{"type", "integer"}, {"minimum", 0}, {"maximum", 6}}},
+								{"velocity", {{"type", "integer"}, {"minimum", 1}, {"maximum", 127}}},
+								{"display", {{"type", "string"}, {"enum", Json::array({"piano", "computer"})}}}}}},
+					Json{{"octave", 3}, {"velocity", 100}, {"display", "piano"}}},
+				{"ui.devicePanels",
+					"The panel that the Device Panel sections of the inspector and the mixer show for a MIDI device "
+					"(reference manual p. 1116, docs/features/midi-devices.md), by the device's name.",
+					Json{{"type", "object"}, {"additionalProperties", {{"type", "string"}}}}, Json::object()},
+				{"ui.talkHold",
+					"How long the Talk button of the Control Room window must be held down for momentary talkback, in "
+					"seconds; a shorter click latches the talkback on or off (reference manual p. 528, "
+					"docs/features/control-room.md).",
+					Json{{"type", "number"}, {"minimum", 0}}, 1.0},
+				{"ui.workspaces",
+					"The global workspaces, for every project (workspace.* commands, docs/features/workspaces.md): "
+					"each a name and its layout, a copy of ui.layout.",
+					Json{{"type", "array"},
+						{"items",
+							{{"type", "object"},
+								{"properties",
+									{{"name", {{"type", "string"}, {"minLength", 1}}}, {"layout", layoutSchema()}}},
+								{"required", Json::array({"name", "layout"})}}}},
+					Json::array()},
+				{"ui.zoomPresets",
+					"The horizontal zoom presets of the event display and the audio part editor, for every project: "
+					"each "
+					"a name and the seconds the view shows (zoom.savePreset, zoom.renamePreset, zoom.removePreset, "
+					"zoom.applyPresets).",
+					Json{{"type", "array"},
+						{"items",
+							{{"type", "object"},
+								{"properties",
+									{{"name", {{"type", "string"}}},
+										{"seconds", {{"type", "number"}, {"minimum", 0}}}}},
+								{"required", Json::array({"name", "seconds"})}}}},
+					Json::array()},
+				{"ui.zoomToolHorizontalOnly",
+					"Zoom Tool Standard Mode: Horizontal Zooming Only: whether the zoom tool's rectangle zooms the "
+					"event display or the audio part editor across only; when off, it zooms the track heights or the "
+					"lanes' heights too (docs/features/tools.md).",
+					Json{{"type", "boolean"}}, true, true},
+			};
+			// A measurement preset holds only the meter display's thresholds, each as its setting takes it.
+			Json thresholds = Json::object();
+			for (const Definition& definition : result.definitions)
+				if (std::find(g_meterThresholds.begin(), g_meterThresholds.end(), definition.key) !=
+					g_meterThresholds.end())
+					thresholds[definition.key] = definition.schema;
+			// A track controls preset holds the three settings' values, each as its setting takes it.
+			Json presetMembers = Json::object();
+			for (const Definition& definition : result.definitions)
+			{
+				if (definition.key == "ui.trackControls")
+					presetMembers["controls"] = definition.schema;
+				else if (definition.key == "ui.trackControlGroups")
+					presetMembers["groups"] = definition.schema;
+				else if (definition.key == "ui.trackWidths")
+					presetMembers["widths"] = definition.schema;
 			}
-		}
+			for (Definition& definition : result.definitions)
+				if (definition.key == "ui.trackControlPresets")
+					definition.schema["additionalProperties"] = {{"type", "object"}, {"properties", presetMembers}};
+				else if (definition.key == "meter.presets")
+					definition.schema["additionalProperties"] = {
+						{"type", "object"}, {"properties", thresholds}, {"additionalProperties", false}};
+				else if (definition.key == "ui.trackWidths")
+					definition.normalize = [](const Json& value)
+					{
+						Json accepted = value;
+						if (!accepted.is_object())
+							return accepted;
+						if (const auto name = accepted.find("name"); name != accepted.end() && name->is_number())
+						{
+							const double width = name->get<double>();
+							if (width < 20.0)
+								*name = 20.0;
+							else if (width > 400.0)
+								*name = 400.0;
+						}
+						if (const auto output = accepted.find("output");
+							output != accepted.end() && output->is_number())
+							*output = std::clamp(output->get<double>(), 60.0, 400.0);
+						if (const auto controls = accepted.find("controls");
+							controls != accepted.end() && controls->is_object())
+							for (auto width = controls->begin(); width != controls->end(); ++width)
+								if (width.value().is_number())
+								{
+									const double dp = width.value().get<double>();
+									if (dp < 0.0)
+										width.value() = 0.0;
+									else if (dp > 800.0)
+										width.value() = 800.0;
+								}
+						return accepted;
+					};
+			// From version 1 on, ui.eventColors has the gridMatch palette; an older file's value gets the default
+			// one, keeping the colors the user chose for the other schemes (#553). From version 2 on, it also has
+			// the voice and scaleChords palettes, added the same way. Version 4 drops hub.templateOrder, which the
+			// Hub Settings' Move Up and Move Down replaced with the order of the Projects page's lists
+			// (hub.projectsPageOrder, #200).
+			result.migrations = {
+				{1,
+					[gridMatchColors](Json& values)
+					{
+						if (const auto colors = values.find("ui.eventColors");
+							colors != values.end() && colors->is_object() && !colors->contains("gridMatch"))
+							(*colors)["gridMatch"] = gridMatchColors;
+					}},
+				{2,
+					[voiceColors, scaleChordsColors](Json& values)
+					{
+						if (const auto colors = values.find("ui.eventColors");
+							colors != values.end() && colors->is_object())
+						{
+							if (!colors->contains("voice"))
+								(*colors)["voice"] = voiceColors;
+							if (!colors->contains("scaleChords"))
+								(*colors)["scaleChords"] = scaleChordsColors;
+						}
+					}},
+				{3, [](Json& values) { values.erase("hub.templateOrder"); }}};
+			return result;
+		}();
+		return format;
 	}
-}
-}
-}
-,
->>>>>>> origin/main
-	Json
-{
-	{"audio", {"mute", "solo", "record", "monitor", "read", "write", "channelConfiguration"}},
-		{"instrument", {"mute", "solo", "record", "monitor", "read", "write", "editInstrument", "latencyCompensation"}},
-		{"midi", {"mute", "solo", "record", "monitor", "read", "write", "latencyCompensation"}},
-		{"group", {"mute", "solo", "read", "write", "channelConfiguration"}},
-		{"effect", {"mute", "solo", "read", "write", "channelConfiguration"}},
-		{"folder", {"mute", "solo", "read", "groupEditing"}},
-		{"marker",
-			{"addPositionMarker", "addCycleMarker", "activateMarkerTrack", "markerLocate", "markerCycle",
-				"markerZoom"}},
-		{"ruler", {"timeFormat", "timeOffsetOn", "timeOffset", "setTimeOffset"}},
-		{"tempo", {"tempoTrack", "tempoLock", "currentTempo", "tempoType"}},
-		{"signature", {"signatureLock", "signatureOptions"}},
-		{"transpose", {"transposeMute", "keepInOctave", "timeBase", "transposeLock"}},
-		{"chord", {"chordRecord", "chordMute", "resolveDisplayConflicts", "showScales", "timeBase", "chordAudition"}},
-		{"arranger", {"arrangerMode", "timeBase", "arrangerChain", "arrangerItem", "arrangerRepeat", "arrangerEditor"}},
+
+	Json changeEntry(Json map, const std::string& key, const Json& changes, const Json& defaults)
 	{
-		"video", {"mute", "lock", "showThumbnails", "showFrameNumbers"}
+		Json& entry = map[key];
+		if (entry.is_null())
+			entry = Json::object();
+		for (const auto& [name, value] : changes.items())
+		{
+			if (value == defaults.at(name))
+				entry.erase(name);
+			else
+				entry[name] = value;
+		}
+		if (entry.empty())
+			map.erase(key);
+		return map;
 	}
-}
-}
-,
-	{"ui.trackWidths",
-		"The widths in the track list's rows, in dp: name, the track name's for every track type (20 to "
-		"400), and controls, by track type, the width of its controls area (0 to 800), whose controls go "
-		"onto more lines when they don't fit. A width left out uses the type's default: 120, except marker "
-		"and ruler tracks' 140, the tempo track's 168 and the chord, arranger and video tracks' 160. "
-		"output is the width of the MIDI tracks' Output Group and Channel (60 to 400, default 142): the "
-		"output control's, and with the channel control beside it the two together (reference manual p. "
-		"191). A width outside those limits, such as one a later GNUbase widened them for, is held at the "
-		"limit when the file is read.",
-		Json{{"type", "object"},
-			{"properties",
-				{{"name", {{"type", "number"}, {"minimum", 20}, {"maximum", 400}}},
-					{"output", {{"type", "number"}, {"minimum", 60}, {"maximum", 400}}},
-					{"controls",
-						{{"type", "object"},
-							{"additionalProperties", {{"type", "number"}, {"minimum", 0}, {"maximum", 800}}}}}}}},
-		Json{{"name", 120}, {"output", 142},
-			{"controls",
-				{{"audio", 120}, {"instrument", 120}, {"rackInstrument", 120}, {"midi", 120}, {"group", 120},
-					{"effect", 120}, {"vca", 120}, {"folder", 120}, {"marker", 140}, {"ruler", 140}, {"tempo", 168},
-					{"signature", 120}, {"transpose", 120}, {"chord", 160}, {"arranger", 160}, {"video", 160}}}}},
-	{"ui.trackControlGroups",
-		"The track list's controls that stay side by side, by track type: each a list of two or more "
-		"controls that are next to each other in ui.trackControls (the track controls settings dialog's "
-		"Group and Ungroup, reference manual p. 190). The dialog keeps each group's controls adjacent. "
-		"The track list keeps a group's controls side by side when its controls area wraps them onto "
-		"more lines.",
-		Json{{"type", "object"},
-			{"additionalProperties",
-				{{"type", "array"}, {"items", {{"type", "array"}, {"minItems", 2}, {"items", {{"type", "string"}}}}}}}},
-		Json::object()},
-	{"ui.trackControlPresets",
-		"The track controls settings dialog's presets (reference manual p. 191), by name: each the "
-		"controls (ui.trackControls), groups (ui.trackControlGroups) and widths (ui.trackWidths) it "
-		"sets. Switch Presets in the track list recalls one of them.",
-		Json{{"type", "object"}, {"additionalProperties", {{"type", "object"}}}}, Json::object()},
-	{"editing.recordSelectedMidi",
-		"Enable Record on Selected MIDI Track (reference manual p. 1600): whether a MIDI or instrument "
-		"track is record-enabled while it is selected, so that it plays its MIDI input at once "
-		"(recording.followSelection). On by default.",
-		Json{{"type", "boolean"}}, true, true},
-	{"editing.recordSelectedAudio",
-		"Enable Record on Selected Audio Track (reference manual p. 1600): whether an audio track is "
-		"record-enabled while it is selected (recording.followSelection). Off by default.",
-		Json{{"type", "boolean"}}, false, true},
-	{"ui.upDownSelectsTracksOnly",
-		"Whether Up and Down (track.selectPrevious, track.selectNext) only select tracks; when off, while "
-		"an event or part is selected they also select the first one on the newly selected track "
-		"(reference manual p. 218).",
-		Json{{"type", "boolean"}}, false, true},
-	{"ui.controllerLanePresets",
-		"The controller lane presets of the MIDI editors (#128, reference manual p. 1166): each a name and "
-		"the lanes it shows, as editor.set takes them.",
-		Json{{"type", "array"},
-			{"items",
+
+	void registerCommands(Engine& engine, Store& store, Changed changed)
+	{
+		Json keys = Json::array();
+		std::string list;
+		for (const Definition& definition : store.format().definitions)
+		{
+			keys.push_back(definition.key);
+			list += (list.empty() ? "" : "; ") + summary(definition);
+		}
+		const Json key = {{"type", "string"}, {"enum", keys}, {"description", "The setting."}};
+		// The engine emits these events (Engine::settingsChanged).
+		const std::string portEvents =
+			"A change of audio.portSettings also sends audio.ports as the event audio.portsChanged, one of "
+			"midi.portSettings or midi.windowsMidiServices midi.ports as midi.changed, once the MIDI ports are "
+			"listed.";
+		const Json keyAndValue = {{"type", "object"},
+			{"properties", {{"key", {{"type", "string"}}}, {"value", {{"description", "The setting's value."}}}}},
+			{"required", Json::array({"key", "value"})}};
+
+		engine.registerCommand({"settings.get", 1, "The value of a user setting; settings.list describes them all.",
+								   {{"type", "object"}, {"properties", {{"key", key}}},
+									   {"required", Json::array({"key"})}, {"additionalProperties", false}},
+								   keyAndValue, true},
+			[&store](CommandContext& context)
+			{
+				const std::string name = context.parameters().at("key").get<std::string>();
+				return Json{{"key", name}, {"value", store.value(name)}};
+			});
+
+		engine.registerCommand(
+			{"settings.set", 1,
+				"Changes a user setting, key to value, or several at once, values by key: all of them or, if one "
+				"doesn't fit, none. Saves the settings file, unless settings.list reports it read-only. User "
+				"settings belong to the user, not to a project. Emits settings.changed with the changed values, "
+				"unless they had them already. " +
+					portEvents + " The settings: " + list + ".",
 				{{"type", "object"},
 					{"properties",
-						{{"name", {{"type", "string"}}},
-							{"lanes",
-								{{"type", "array"},
-									{"items",
-										{{"type", "object"}, {"additionalProperties", false},
-											{"required", Json::array({"type"})},
-											{"properties",
-												{{"type",
-													 {{"type", "string"},
-														 {"enum",
-															 std::vector<std::string>(
-																 midi::g_laneTypes.begin(), midi::g_laneTypes.end())}}},
-													{"number",
-														{{"type", "integer"}, {"minimum", 0},
-															{"maximum", g_maxParameterNumber}}}}}}}}}}},
-					{"required", Json::array({"name", "lanes"})}}}},
-		Json::array()},
-	{"ui.effectFavorites",
-		"The effect plugins the insert slots' effect selector lists under Favorites (#113, reference "
-		"manual "
-		"pp. 544, 563): each a plugin id, \"builtin:<id>\" for a built-in effect or one of another format, "
-		"that a star in the selector marked. The selector lists them above all the others.",
-		Json{{"type", "array"}, {"items", {{"type", "string"}}}}, Json::array()},
-	{"ui.hiddenControllers",
-		"The MIDI controllers, 0 to 127, that the MIDI Controller Setup dialog hides (#737, reference "
-		"manual pp. 1165, 1302): the controller lane menus and the Note Expression section's Input don't "
-		"list them.",
-		Json{{"type", "array"}, {"items", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}}}, Json::array()},
-	{"ui.parameterControllers",
-		"The registered (RPN) and assignable (NRPN) controllers, 0 to 16383 (bank * 128 + index), that the "
-		"MIDI Controller Setup dialog shows (#177, reference manual p. 1165): the controller lane menus "
-		"list them. None by default.",
-		Json{{"type", "object"}, {"additionalProperties", false},
-			{"properties", {{"registered", parameterNumbers}, {"assignable", parameterNumbers}}}},
-		Json{{"registered", Json::array()}, {"assignable", Json::array()}}},
-	{"ui.samplerPanel",
-		"The sampler panel's toolbar (#1122, reference manual pp. 712, 735): lockParameters, Lock "
-		"Parameter Settings, whether a sample loaded into the sampler keeps its settings, and "
-		"normalizeLevel, the Normalization Level in dBFS that Normalize Sample brings the peak to, and "
-		"snapToZero, Snap to Zero Crossing (p. 713), whether a drag of a marker of the sample's start, end "
-		"or loop ends where the sample crosses zero. Other properties, from later versions, are kept.",
-		Json{{"type", "object"},
-			{"properties",
-				{{"lockParameters", {{"type", "boolean"}}},
-					{"normalizeLevel", {{"type", "number"}, {"minimum", -96}, {"maximum", 0}}},
-					{"snapToZero", {{"type", "boolean"}}}}}},
-		Json{{"lockParameters", false}, {"normalizeLevel", 0}, {"snapToZero", false}}},
-	{"ui.setupPresets",
-		"The setup panes' presets (reference manual p. 1575, docs/features/docking.md), by set of "
-		"sections (transport, inspector, channel): each a name, the order of the set's sections and those "
-		"hidden.",
-		Json{{"type", "object"},
-			{"additionalProperties",
-				{{"type", "array"},
-					{"items",
-						{{"type", "object"}, {"additionalProperties", false},
-							{"required", Json::array({"name", "order", "hidden"})},
-							{"properties",
-								{{"name", {{"type", "string"}, {"minLength", 1}}},
-									{"order", {{"type", "array"}, {"items", {{"type", "string"}}}}},
-									{"hidden", {{"type", "array"}, {"items", {{"type", "string"}}}}}}}}}}}},
-		Json::object()},
-	{"ui.onScreenKeyboard",
-		"The on-screen keyboard's octave, 0 to 6 (the lowest key is C0 to C6), the velocity of its notes, "
-		"1 "
-		"to 127, and its display mode, the piano or the computer keyboard "
-		"(docs/features/onscreen-keyboard.md). Other properties, from later versions, are kept.",
-		Json{{"type", "object"},
-			{"properties",
-				{{"octave", {{"type", "integer"}, {"minimum", 0}, {"maximum", 6}}},
-					{"velocity", {{"type", "integer"}, {"minimum", 1}, {"maximum", 127}}},
-					{"display", {{"type", "string"}, {"enum", Json::array({"piano", "computer"})}}}}}},
-		Json{{"octave", 3}, {"velocity", 100}, {"display", "piano"}}},
-	{"ui.devicePanels",
-		"The panel that the Device Panel sections of the inspector and the mixer show for a MIDI device "
-		"(reference manual p. 1116, docs/features/midi-devices.md), by the device's name.",
-		Json{{"type", "object"}, {"additionalProperties", {{"type", "string"}}}}, Json::object()},
-	{"ui.talkHold",
-		"How long the Talk button of the Control Room window must be held down for momentary talkback, in "
-		"seconds; a shorter click latches the talkback on or off (reference manual p. 528, "
-		"docs/features/control-room.md).",
-		Json{{"type", "number"}, {"minimum", 0}}, 1.0},
-	{"ui.workspaces",
-		"The global workspaces, for every project (workspace.* commands, docs/features/workspaces.md): "
-		"each a name and its layout, a copy of ui.layout.",
-		Json{{"type", "array"},
-			{"items",
+						{{"key", key}, {"value", {{"description", "The new value; it must fit the setting's schema."}}},
+							{"values",
+								{{"type", "object"},
+									{"description", "Instead of key and value: the new values, by setting."}}}}},
+					{"additionalProperties", false}},
 				{{"type", "object"},
-					{"properties", {{"name", {{"type", "string"}, {"minLength", 1}}}, {"layout", layoutSchema()}}},
-					{"required", Json::array({"name", "layout"})}}}},
-		Json::array()},
-	{"ui.zoomPresets",
-		"The horizontal zoom presets of the event display and the audio part editor, for every project: "
-		"each "
-		"a name and the seconds the view shows (zoom.savePreset, zoom.renamePreset, zoom.removePreset, "
-		"zoom.applyPresets).",
-		Json{{"type", "array"},
-			{"items",
+					{"properties",
+						{{"key", {{"type", "string"}}}, {"value", {{"description", "The setting's value."}}},
+							{"values", {{"type", "object"}, {"description", "With values: the settings' values."}}}}}},
+				false},
+			[&store, changed](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				if (const auto values = parameters.find("values"); values != parameters.end())
+				{
+					require(!parameters.contains("key") && !parameters.contains("value"),
+						"give either key and value or values");
+					emitChanged(context, store, store.set(*values), changed);
+					Json result = Json::object();
+					for (const auto& entry : values->items())
+						result[entry.key()] = store.value(entry.key());
+					return Json{{"values", std::move(result)}};
+				}
+				require(
+					parameters.contains("key") && parameters.contains("value"), "give either key and value or values");
+				const std::string name = parameters.at("key").get<std::string>();
+				const Json& value = parameters.at("value");
+				if (store.set(name, value))
+				{
+					context.emit("settings.changed", {{"values", {{name, value}}}});
+					changed(context, {name});
+				}
+				return Json{{"key", name}, {"value", store.value(name)}};
+			});
+
+		registerPresetCommands(engine, store, changed);
+		registerKeyCommandCommands(engine, store, changed);
+		registerMeterPresetCommands(engine, store, changed);
+		registerZoomPresetCommands(engine, store);
+
+		engine.registerCommand(
+			{"settings.reset", 1,
+				"Puts a user setting back to its default, or every one without key, and saves the settings file. "
+				"Returns the settings that were reset with their values; emits settings.changed with those that "
+				"changed. " +
+					portEvents,
+				{{"type", "object"}, {"properties", {{"key", key}}}, {"additionalProperties", false}},
+				{{"type", "object"}, {"properties", {{"values", {{"type", "object"}}}}},
+					{"required", Json::array({"values"})}},
+				false},
+			[&store, changed = std::move(changed)](CommandContext& context)
+			{
+				Json reset = Json::object();
+				Json values = Json::object();
+				if (const auto name = context.parameters().find("key"); name != context.parameters().end())
+				{
+					const std::string setting = name->get<std::string>();
+					if (store.reset(setting))
+						reset[setting] = store.value(setting);
+					values[setting] = store.value(setting);
+				}
+				else
+				{
+					for (const std::string& setting : store.reset())
+						reset[setting] = store.value(setting);
+					values = store.values();
+				}
+				if (!reset.empty())
+				{
+					std::vector<std::string> keys;
+					keys.reserve(reset.size());
+					for (const auto& entry : reset.items())
+						keys.push_back(entry.key());
+					context.emit("settings.changed", {{"values", std::move(reset)}});
+					changed(context, keys);
+				}
+				return Json{{"values", std::move(values)}};
+			});
+
+		engine.registerCommand(
+			{"settings.list", 1,
+				"Every user setting with its key, description, JSON schema, default, value, and whether it is a "
+				"preference: one of the settings the preferences dialog shows and preference presets can set. Also "
+				"the settings file, null when settings are kept in memory only; its version; and what happened when "
+				"it was loaded: the status (inMemory, missing, loaded, migrated, reset or newer), the version the "
+				"file had, the problems found, where the original file was kept, and whether the file is read-only "
+				"for this session, so that changes apply but aren't saved (a newer GNUbase's file, or one that "
+				"couldn't be backed up or locked).",
+				CommandInfo{}.parameters,
 				{{"type", "object"},
-					{"properties", {{"name", {{"type", "string"}}}, {"seconds", {{"type", "number"}, {"minimum", 0}}}}},
-					{"required", Json::array({"name", "seconds"})}}}},
-		Json::array()},
-	{"ui.zoomToolHorizontalOnly",
-		"Zoom Tool Standard Mode: Horizontal Zooming Only: whether the zoom tool's rectangle zooms the "
-		"event display or the audio part editor across only; when off, it zooms the track heights or the "
-		"lanes' heights too (docs/features/tools.md).",
-		Json{{"type", "boolean"}}, true, true},
-}
-;
-// A measurement preset holds only the meter display's thresholds, each as its setting takes it.
-Json thresholds = Json::object();
-for (const Definition& definition : result.definitions)
-	if (std::find(g_meterThresholds.begin(), g_meterThresholds.end(), definition.key) != g_meterThresholds.end())
-		thresholds[definition.key] = definition.schema;
-// A track controls preset holds the three settings' values, each as its setting takes it.
-Json presetMembers = Json::object();
-for (const Definition& definition : result.definitions)
-{
-	if (definition.key == "ui.trackControls")
-		presetMembers["controls"] = definition.schema;
-	else if (definition.key == "ui.trackControlGroups")
-		presetMembers["groups"] = definition.schema;
-	else if (definition.key == "ui.trackWidths")
-		presetMembers["widths"] = definition.schema;
-}
-for (Definition& definition : result.definitions)
-	if (definition.key == "ui.trackControlPresets")
-		definition.schema["additionalProperties"] = {{"type", "object"}, {"properties", presetMembers}};
-	else if (definition.key == "meter.presets")
-		definition.schema["additionalProperties"] = {
-			{"type", "object"}, {"properties", thresholds}, {"additionalProperties", false}};
-	else if (definition.key == "ui.trackWidths")
-		definition.normalize = [](const Json& value)
-		{
-			Json accepted = value;
-			if (!accepted.is_object())
-				return accepted;
-			if (const auto name = accepted.find("name"); name != accepted.end() && name->is_number())
+					{"properties",
+						{{"file", {{"type", Json::array({"string", "null"})}}}, {"version", {{"type", "integer"}}},
+							{"load", {{"type", "object"}}}, {"settings", {{"type", "array"}}}}},
+					{"required", Json::array({"file", "version", "load", "settings"})}},
+				true},
+			[&store](CommandContext&)
 			{
-				const double width = name->get<double>();
-				if (width < 20.0)
-					*name = 20.0;
-				else if (width > 400.0)
-					*name = 400.0;
-			}
-			if (const auto output = accepted.find("output"); output != accepted.end() && output->is_number())
-				*output = std::clamp(output->get<double>(), 60.0, 400.0);
-			if (const auto controls = accepted.find("controls"); controls != accepted.end() && controls->is_object())
-				for (auto width = controls->begin(); width != controls->end(); ++width)
-					if (width.value().is_number())
-					{
-						const double dp = width.value().get<double>();
-						if (dp < 0.0)
-							width.value() = 0.0;
-						else if (dp > 800.0)
-							width.value() = 800.0;
-					}
-			return accepted;
-		};
-// From version 1 on, ui.eventColors has the gridMatch palette; an older file's value gets the default
-// one, keeping the colors the user chose for the other schemes (#553). From version 2 on, it also has
-// the voice and scaleChords palettes, added the same way. Version 4 drops hub.templateOrder, which the
-// Hub Settings' Move Up and Move Down replaced with the order of the Projects page's lists
-// (hub.projectsPageOrder, #200).
-result.migrations = {{1,
-						 [gridMatchColors](Json& values)
-						 {
-							 if (const auto colors = values.find("ui.eventColors");
-								 colors != values.end() && colors->is_object() && !colors->contains("gridMatch"))
-								 (*colors)["gridMatch"] = gridMatchColors;
-						 }},
-	{2,
-		[voiceColors, scaleChordsColors](Json& values)
-		{
-			if (const auto colors = values.find("ui.eventColors"); colors != values.end() && colors->is_object())
-			{
-				if (!colors->contains("voice"))
-					(*colors)["voice"] = voiceColors;
-				if (!colors->contains("scaleChords"))
-					(*colors)["scaleChords"] = scaleChordsColors;
-			}
-		}},
-	{3, [](Json& values) { values.erase("hub.templateOrder"); }}};
-return result;
-}
-();
-return format;
-}
-
-Json changeEntry(Json map, const std::string& key, const Json& changes, const Json& defaults)
-{
-	Json& entry = map[key];
-	if (entry.is_null())
-		entry = Json::object();
-	for (const auto& [name, value] : changes.items())
-	{
-		if (value == defaults.at(name))
-			entry.erase(name);
-		else
-			entry[name] = value;
+				Json settings = Json::array();
+				for (const Definition& definition : store.format().definitions)
+					settings.push_back({{"key", definition.key}, {"description", definition.description},
+						{"schema", definition.schema}, {"default", definition.defaultValue},
+						{"value", store.value(definition.key)}, {"preference", definition.preference}});
+				const LoadReport& report = store.loadReport();
+				return Json{{"file", pathOrNull(store.file())}, {"version", store.format().version},
+					{"load",
+						{{"status", toString(report.status)}, {"fileVersion", report.fileVersion},
+							{"problems", report.problems}, {"backup", pathOrNull(report.backup)},
+							{"readOnly", report.readOnly}}},
+					{"settings", std::move(settings)}};
+			});
 	}
-	if (entry.empty())
-		map.erase(key);
-	return map;
-}
-
-void registerCommands(Engine& engine, Store& store, Changed changed)
-{
-	Json keys = Json::array();
-	std::string list;
-	for (const Definition& definition : store.format().definitions)
-	{
-		keys.push_back(definition.key);
-		list += (list.empty() ? "" : "; ") + summary(definition);
-	}
-	const Json key = {{"type", "string"}, {"enum", keys}, {"description", "The setting."}};
-	// The engine emits these events (Engine::settingsChanged).
-	const std::string portEvents =
-		"A change of audio.portSettings also sends audio.ports as the event audio.portsChanged, one of "
-		"midi.portSettings or midi.windowsMidiServices midi.ports as midi.changed, once the MIDI ports are "
-		"listed.";
-	const Json keyAndValue = {{"type", "object"},
-		{"properties", {{"key", {{"type", "string"}}}, {"value", {{"description", "The setting's value."}}}}},
-		{"required", Json::array({"key", "value"})}};
-
-	engine.registerCommand({"settings.get", 1, "The value of a user setting; settings.list describes them all.",
-							   {{"type", "object"}, {"properties", {{"key", key}}}, {"required", Json::array({"key"})},
-								   {"additionalProperties", false}},
-							   keyAndValue, true},
-		[&store](CommandContext& context)
-		{
-			const std::string name = context.parameters().at("key").get<std::string>();
-			return Json{{"key", name}, {"value", store.value(name)}};
-		});
-
-	engine.registerCommand(
-		{"settings.set", 1,
-			"Changes a user setting, key to value, or several at once, values by key: all of them or, if one "
-			"doesn't fit, none. Saves the settings file, unless settings.list reports it read-only. User "
-			"settings belong to the user, not to a project. Emits settings.changed with the changed values, "
-			"unless they had them already. " +
-				portEvents + " The settings: " + list + ".",
-			{{"type", "object"},
-				{"properties",
-					{{"key", key}, {"value", {{"description", "The new value; it must fit the setting's schema."}}},
-						{"values",
-							{{"type", "object"},
-								{"description", "Instead of key and value: the new values, by setting."}}}}},
-				{"additionalProperties", false}},
-			{{"type", "object"},
-				{"properties",
-					{{"key", {{"type", "string"}}}, {"value", {{"description", "The setting's value."}}},
-						{"values", {{"type", "object"}, {"description", "With values: the settings' values."}}}}}},
-			false},
-		[&store, changed](CommandContext& context)
-		{
-			const Json& parameters = context.parameters();
-			if (const auto values = parameters.find("values"); values != parameters.end())
-			{
-				require(!parameters.contains("key") && !parameters.contains("value"),
-					"give either key and value or values");
-				emitChanged(context, store, store.set(*values), changed);
-				Json result = Json::object();
-				for (const auto& entry : values->items())
-					result[entry.key()] = store.value(entry.key());
-				return Json{{"values", std::move(result)}};
-			}
-			require(parameters.contains("key") && parameters.contains("value"), "give either key and value or values");
-			const std::string name = parameters.at("key").get<std::string>();
-			const Json& value = parameters.at("value");
-			if (store.set(name, value))
-			{
-				context.emit("settings.changed", {{"values", {{name, value}}}});
-				changed(context, {name});
-			}
-			return Json{{"key", name}, {"value", store.value(name)}};
-		});
-
-	registerPresetCommands(engine, store, changed);
-	registerKeyCommandCommands(engine, store, changed);
-	registerMeterPresetCommands(engine, store, changed);
-	registerZoomPresetCommands(engine, store);
-
-	engine.registerCommand(
-		{"settings.reset", 1,
-			"Puts a user setting back to its default, or every one without key, and saves the settings file. "
-			"Returns the settings that were reset with their values; emits settings.changed with those that "
-			"changed. " +
-				portEvents,
-			{{"type", "object"}, {"properties", {{"key", key}}}, {"additionalProperties", false}},
-			{{"type", "object"}, {"properties", {{"values", {{"type", "object"}}}}},
-				{"required", Json::array({"values"})}},
-			false},
-		[&store, changed = std::move(changed)](CommandContext& context)
-		{
-			Json reset = Json::object();
-			Json values = Json::object();
-			if (const auto name = context.parameters().find("key"); name != context.parameters().end())
-			{
-				const std::string setting = name->get<std::string>();
-				if (store.reset(setting))
-					reset[setting] = store.value(setting);
-				values[setting] = store.value(setting);
-			}
-			else
-			{
-				for (const std::string& setting : store.reset())
-					reset[setting] = store.value(setting);
-				values = store.values();
-			}
-			if (!reset.empty())
-			{
-				std::vector<std::string> keys;
-				keys.reserve(reset.size());
-				for (const auto& entry : reset.items())
-					keys.push_back(entry.key());
-				context.emit("settings.changed", {{"values", std::move(reset)}});
-				changed(context, keys);
-			}
-			return Json{{"values", std::move(values)}};
-		});
-
-	engine.registerCommand(
-		{"settings.list", 1,
-			"Every user setting with its key, description, JSON schema, default, value, and whether it is a "
-			"preference: one of the settings the preferences dialog shows and preference presets can set. Also "
-			"the settings file, null when settings are kept in memory only; its version; and what happened when "
-			"it was loaded: the status (inMemory, missing, loaded, migrated, reset or newer), the version the "
-			"file had, the problems found, where the original file was kept, and whether the file is read-only "
-			"for this session, so that changes apply but aren't saved (a newer GNUbase's file, or one that "
-			"couldn't be backed up or locked).",
-			CommandInfo{}.parameters,
-			{{"type", "object"},
-				{"properties",
-					{{"file", {{"type", Json::array({"string", "null"})}}}, {"version", {{"type", "integer"}}},
-						{"load", {{"type", "object"}}}, {"settings", {{"type", "array"}}}}},
-				{"required", Json::array({"file", "version", "load", "settings"})}},
-			true},
-		[&store](CommandContext&)
-		{
-			Json settings = Json::array();
-			for (const Definition& definition : store.format().definitions)
-				settings.push_back({{"key", definition.key}, {"description", definition.description},
-					{"schema", definition.schema}, {"default", definition.defaultValue},
-					{"value", store.value(definition.key)}, {"preference", definition.preference}});
-			const LoadReport& report = store.loadReport();
-			return Json{{"file", pathOrNull(store.file())}, {"version", store.format().version},
-				{"load",
-					{{"status", toString(report.status)}, {"fileVersion", report.fileVersion},
-						{"problems", report.problems}, {"backup", pathOrNull(report.backup)},
-						{"readOnly", report.readOnly}}},
-				{"settings", std::move(settings)}};
-		});
-}
 }
