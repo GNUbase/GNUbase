@@ -126,6 +126,18 @@ namespace
 			return !found.empty() && found[0].dump().find("\"focus\"") != std::string::npos;
 		}
 
+		// The keys' focus on a control that a click would also press, as Cancel: Tab or Shift+Tab reach it.
+		void focusByTab(const std::string& selector)
+		{
+			for (const char* key : {"Tab", "Shift+Tab"})
+				for (int press = 0; press < 16 && !focused(selector); ++press)
+				{
+					app.ui().key(std::nullopt, key);
+					app.shell().step(std::chrono::milliseconds(0));
+				}
+			REQUIRE(focused(selector));
+		}
+
 		// The keys' focus on a control, as the user reaches it: a click, which a text field takes, and otherwise Tab
 		// or Shift+Tab from the control that has it.
 		void focusOn(const std::string& selector)
@@ -330,7 +342,7 @@ TEST_CASE("the presets browser runs a preset only for OK, and only while the tre
 	f.app.ui().text(std::nullopt, "Short");
 	REQUIRE(f.app.waitUntil([&] { return f.offers("preset:Delete/Short notes"); }));
 	f.click(f.rowOf("preset:Delete/Short notes"));
-	f.focusOn("#preset-browser-cancel");
+	f.focusByTab("#preset-browser-cancel");
 	f.app.ui().key(std::nullopt, "Return");
 	CHECK(f.app.waitUntil([&] { return f.elements("#preset-browser").empty(); }));
 	CHECK(f.pitches() == std::vector<int>{60, 64, 67});
