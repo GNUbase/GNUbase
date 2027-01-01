@@ -18,6 +18,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -264,10 +265,8 @@ namespace
 	// A drop-down list's choices, as the DOM tools have them, and whether they hold a value; the value it shows.
 	bool offers(const Json& choices, const std::string& value)
 	{
-		for (const Json& choice : choices)
-			if (choice.at("value") == value)
-				return true;
-		return false;
+		return std::any_of(
+			choices.begin(), choices.end(), [&value](const Json& choice) { return choice.at("value") == value; });
 	}
 
 	std::string chosen(const Json& choices)
