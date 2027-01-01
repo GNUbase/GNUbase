@@ -1955,6 +1955,20 @@ namespace gnubase::engine
 		}
 	}
 
+	// The head-locked signal (pp. 861, 865): what the channel whose post-fader audio the decoder adds to its output
+	// plays is heard with the channel, so solo keeps the two heard together.
+	void addHeadLockedFeed(const Channel& channel, RenderChannel& render, const std::map<ObjectId, int>& channelIndex,
+		std::vector<std::vector<size_t>>& feeds, size_t self)
+	{
+		if (channel.decoderSideChain == 0 || channel.decoderSideChain == channel.id)
+			return;
+		const auto source = channelIndex.find(channel.decoderSideChain);
+		if (source == channelIndex.end())
+			return;
+		render.decoderSideChain = source->second;
+		feeds[static_cast<size_t>(source->second)].push_back(self);
+	}
+
 	std::unique_ptr<const RenderSnapshot> compile(const Project& project, uint64_t revision,
 		const RenderSnapshot* previous, uint64_t opened, const std::set<ObjectId>& unsilenced,
 		const std::map<ObjectId, double>& liveFaders)
@@ -2323,14 +2337,7 @@ namespace gnubase::engine
 				if (render.panner == Panner::Converter)
 					render.converter = project.channels.at(render.id).sections.converter;
 			}
-			// The head-locked signal (pp. 861, 865): what the channel whose post-fader audio the decoder adds to its
-			// output plays is heard with the channel, so solo keeps the two heard together.
-			if (channel.decoderSideChain != 0 && channel.decoderSideChain != channel.id)
-				if (const auto source = channelIndex.find(channel.decoderSideChain); source != channelIndex.end())
-				{
-					render.decoderSideChain = source->second;
-					feeds[static_cast<size_t>(source->second)].push_back(self);
-				}
+			addHeadLockedFeed(channel, render, channelIndex, feeds, self);
 			// A MIDI send to the instrument the track plays anyway plays to its own output.
 			int own = render.output.kind == RenderTarget::Kind::Channel ? render.output.index : -1;
 			if (render.type == TrackType::Instrument)
