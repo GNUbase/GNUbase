@@ -44,6 +44,7 @@ undo step. A new project has none.
 | `articulationMap.soundSlots` | The sound slot each note of a part plays (`midi::soundSlots`), the sound slots lane's, for MCP and Lua clients | p. 1287 |
 | `articulationMap.remoteTriggers` | The remote triggers at once (#1113): Transpose All (`transpose` by `semitones`, with `allMaps` of every map, one undo step), Reassign All (`reassign` from `start` on the `keys` `all`, `white` or `black`, `skipFirst`: the first slot keeps its trigger, which no other slot gets) and Remove All (`remove`); `semitones` is -127 to 127 | pp. 1273-1275 |
 | `track.set articulationMap` | The map of a MIDI or instrument track, 0 for none | p. 1286 |
+| `articulationMap.setTriggerMode` | The Remote Trigger Mode and the Latch Mode of several maps at once (`maps` of their ids, `remoteTrigger` and `latch`), as the setup's list selects them; one undo step, and a map that is gone refuses the whole change | p. 1268 |
 
 They emit `articulationMap.added`, `articulationMap.changed` and `articulationMap.removed` with the map (its id for
 removed).
@@ -189,28 +190,30 @@ removed).
   selected MIDI or instrument track. Add Map asks for the new map's name in its dialog (p. 1267,
   `resources/ui/articulation-add-map.rml`), which adds it on OK and says what is missing when the name is empty; with a
   track, Import Key Switches beside Add Map, checked, makes it import the track's key switches too (p. 1285). On the
-  right the selected map: its name,
-  Remote Trigger (Key Switch or Program Change) and latch; its groups; its articulations with their type and group; its
-  sound slots with their articulations (names separated by commas) and remote trigger; the output mapping (status note,
-  controller, program or attribute; data 1 and data 2; on or off events, which an attribute output doesn't show, its
-  Data 1 being its type 16-31 and its Data 2 its 16-bit data, and switching status keeps both in range) and MIDI
-  modifiers (channel 1-16 or empty for the notes' own, length and velocity in percent, transpose) of the slot picked
-  with its radio button, which an add-on slot doesn't have (`.add-on-modifiers` says so instead). Each change goes to
-  `articulationMap.set` at once, text fields with Enter or when they lose the focus; a change the engine refuses shows
-  its message and the field as it was, and so does an import or export that fails. While it is open it follows
-  `articulationMap.added`, `changed` and `removed` and `project.reset`, so it shows the maps after an import, an undo or
-  a change through MCP or Lua, and selects a map that comes; it unsubscribes its handlers when it closes
-  (`gnubase.off`), as the profile manager and the workspaces organizer do. Like them it opens once (`AppUi::openOnce`):
-  opening it again, from another window's inspector or the UI command through MCP, brings the open one to the front, so
-  that one set of handlers follows the engine. Opened again for another track, it is that track's setup: it selects the
-  track's map, if it has one, and Assign to Track assigns to it (the setup's `track` attribute and its `trackchange`
-  event). Opened again without a MIDI or instrument track selected, it has no track, as when it opens without one, and
-  hides Assign to Track. Opened again for the same track, it keeps the map it shows. A new or loaded project
-  (`project.reset`) drops its track too, since object ids are per project: Assign to Track would otherwise assign to
-  whatever track has that id in the new project. The maps list has a search field (by name) and Show only Maps used in
-  this Project, and marks the maps the project's tracks use with P (p. 1267), which follow `track.added`,
-  `track.changed` and `track.removed` and Assign to Track (#1667). Where they leave the selected map out, the first map
-  listed is selected, or none with none listed. The sound slots have Add Sound Slot, Add Sound Slot (Add-on), Duplicate,
+  right the selected map: its name, Remote Trigger (Key Switch or Program Change) and latch; its groups; its
+  articulations with their type and group; its sound slots with their articulations (names separated by commas) and
+  remote trigger; the output mapping (status note, controller, program or attribute; data 1 and data 2; on or off
+  events, which an attribute output doesn't show, its Data 1 being its type 16-31 and its Data 2 its 16-bit data, and
+  switching status keeps both in range) and MIDI modifiers (channel 1-16 or empty for the notes' own, length and
+  velocity in percent, transpose) of the slot picked with its radio button, which an add-on slot doesn't have
+  (`.add-on-modifiers` says so instead). Each change goes to `articulationMap.set` at once, text fields with Enter or
+  when they lose the focus; a change the engine refuses shows its message and the field as it was, and so does an import
+  or export that fails. While it is open it follows `articulationMap.added`, `changed` and `removed` and
+  `project.reset`, so it shows the maps after an import, an undo or a change through MCP or Lua, and selects a map that
+  comes; it unsubscribes its handlers when it closes (`gnubase.off`), as the profile manager and the workspaces
+  organizer do. Like them it opens once (`AppUi::openOnce`): opening it again, from another window's inspector or the UI
+  command through MCP, brings the open one to the front, so that one set of handlers follows the engine. Opened again
+  for another track, it is that track's setup: it selects the track's map, if it has one, and Assign to Track assigns to
+  it (the setup's `track` attribute and its `trackchange` event). Opened again without a MIDI or instrument track
+  selected, it has no track, as when it opens without one, and hides Assign to Track. Opened again for the same track,
+  it keeps the map it shows. A new or loaded project (`project.reset`) drops its track too, since object ids are per
+  project: Assign to Track would otherwise assign to whatever track has that id in the new project. The maps list has a
+  search field (by name) and Show only Maps used in this Project, and marks the maps the project's tracks use with P
+  (p. 1267), which follow `track.added`, `track.changed` and `track.removed` and Assign to Track (#1667). Where they
+  leave the selected map out, the first map listed is selected, or none with none listed. A Ctrl-click (Cmd) adds a map
+  to the list's selection and a Shift-click selects the maps between them: the Remote Trigger Mode and the Latch Mode
+  then change all the selected maps at once (`articulationMap.setTriggerMode`, one undo step), while the rest of the
+  setup shows the map clicked last (p. 1268). The sound slots have Add Sound Slot, Add Sound Slot (Add-on), Duplicate,
   Move Up, Move Down and Remove Sound Slot beside their list, where the manual lists them (pp. 1269-1270, #3381), and
   the Sound Slot Actions button of the menu beside those. The menu (p. 1272, #1113) has all of them and the actions that
   the manual leaves to it, and acts on the slot picked with its radio button: Add and Add (Add-on) (marked Add-on in its
@@ -229,14 +232,19 @@ removed).
   of the map the dialog was opened for, not for the map the setup shows then, since it selects a map that another client
   adds meanwhile; the setup shows the slots as they are then, and a refusal shows in the dialog, which stays open, as
   does a map or a slot that is gone (pp. 1273-1274). Remove All runs `articulationMap.remoteTriggers` without a dialog.
-  A click into a slot's Remote Trigger field assigns its trigger from the MIDI keyboard (pp. 1269, 1271): the setup
+  Show Keyboard Preview (Key Switches only), a toggle, shows the keyboard preview (pp. 1270, 1273): the keys the shown
+  map's sound slots trigger, white and black in a row from the octave of its lowest trigger to that of its highest, the
+  keys a slot triggers marked in the highlight color of a key and naming it in their tooltip (`.chord-pads-key.remote`,
+  the shared keyboard classes of the chord pads, which the themes color), and none for a map whose slots program changes
+  trigger. While the setup waits for a key from the MIDI keyboard, the keys are highlighted (`.chord-pads-key.hover`). A
+  click into a slot's Remote Trigger field assigns its trigger from the MIDI keyboard (pp. 1269, 1271): the setup
   listens to the MIDI inputs (`midi.activityListen`) until the next key switch, or program change for a map that
   triggers by those, comes, says which key it waits for in its message, and gives it to that slot
-  (`articulationMap.set`). The articulation combinations (pp. 1275-1276) list a check
-  box for each articulation of the map by group, the picked slot's checked, written again when a group or an
-  articulation changes or the picked slot's articulations are typed (#1667); Apply to Slot gives the picked slot the
-  checked ones, and the search shows only the articulations whose names have one of its terms, separated by `OR` or `|`.
-  The MIDI modifiers have Attack Compensation, Separation and the pitch and velocity ranges too.
+  (`articulationMap.set`). The articulation combinations (pp. 1275-1276) list a check box for each articulation of the
+  map by group, the picked slot's checked, written again when a group or an articulation changes or the picked slot's
+  articulations are typed (#1667); Apply to Slot gives the picked slot the checked ones, and the search shows only the
+  articulations whose names have one of its terms, separated by `OR` or `|`. The MIDI modifiers have Attack
+  Compensation, Separation and the pitch and velocity ranges too.
 - **Inspector** ([inspector.md](inspector.md), p. 1263): MIDI and instrument tracks' Articulation Map section chooses
   the track's map, or No Map (`track.set articulationMap`), and opens the setup.
 - **Articulations lane** (`ui::ControllerLanes`, pp. 1287-1289): the lane type `articulations` of the key, drum and
@@ -318,31 +326,29 @@ removed).
 
 The project window's info line for the in-place editor's notes; playback techniques, aliases and fallbacks, symbols,
 categories and Add Custom Articulation, articulation combinations beyond one per group; a slot's length for the notes
-played into a track, which aren't known to end yet; the keyboard preview of the sound slots' remote triggers, which a
-slot action shows and hides (p. 1270); a slot's color chosen in the setup, which is set through
-`articulationMap.set`; changing several maps' remote trigger mode and latch at once; importing the reference's own
-files and other applications' maps. MIDI 2.0 input attributes on Windows need the Windows MIDI Services backend
-switched on ([windows-midi-services.md](windows-midi-services.md)).
+played into a track, which aren't known to end yet; a slot's color chosen in the setup, which is set through
+`articulationMap.set`; importing the reference's own files and other applications' maps. MIDI 2.0 input attributes on
+Windows need the Windows MIDI Services backend switched on ([windows-midi-services.md](windows-midi-services.md)).
 
 ## Checks
 
 - `tests/articulationmaps_ui_tests.cpp` drives the app with `ui::Automation`: the inspector's section opens the setup,
   which adds a map in the Add Map dialog, renames it, adds an articulation and a slot with it, a remote trigger, an
-  output mapping and a transpose, shows a refused change's message, assigns the map to the track; the inspector takes it off again, and the
-  MIDI menu's setup removes it. Its attribute output test switches a mapping to Attribute, types its type and data, sees
-  a refused type, finds Event Mode hidden and switches back to Note. Its second test case shows changes from elsewhere
-  (an add, a rename, an undo), exports and imports a map, which the setup selects, shows why an import and an export
-  failed, and offers a map's name with a slash as a file name without it. Its third test case opens the setup, the
-  profile manager and the workspaces organizer twice each and counts their Lua handlers (`gnubase.on`): one set while
-  open, none after. Its fourth test case opens the setup for one track, another and the first again, and assigns the map
-  it selected to the last. Its fifth opens it again for the same track, which keeps the map browsed to, then without a
-  track, which hides Assign to Track, then for the track again. Its sixth opens it fresh without a track, which hides
-  Assign to Track, then for the track and starts a new project, which drops the track, then for a track of the new
-  project. Its seventh to tenth test cases check the Articulations lane: the sound slots each note plays in their color,
-  a direction and an attribute drawn and removed with the draw and erase tools; a reset's own width, and the lane in the
-  drum editor; the key editor's Articulations field setting and clearing the selected notes' attributes; the list
-  editor's Articulation events without a channel, a direction renamed and notes' attributes typed and cleared. Its
-  eleventh to fourteenth (#1498): a slot color's light or dark class, a cleared color and a width a kept element no
+  output mapping and a transpose, shows a refused change's message, assigns the map to the track; the inspector takes it
+  off again, and the MIDI menu's setup removes it. Its attribute output test switches a mapping to Attribute, types its
+  type and data, sees a refused type, finds Event Mode hidden and switches back to Note. Its second test case shows
+  changes from elsewhere (an add, a rename, an undo), exports and imports a map, which the setup selects, shows why an
+  import and an export failed, and offers a map's name with a slash as a file name without it. Its third test case opens
+  the setup, the profile manager and the workspaces organizer twice each and counts their Lua handlers (`gnubase.on`):
+  one set while open, none after. Its fourth test case opens the setup for one track, another and the first again, and
+  assigns the map it selected to the last. Its fifth opens it again for the same track, which keeps the map browsed to,
+  then without a track, which hides Assign to Track, then for the track again. Its sixth opens it fresh without a track,
+  which hides Assign to Track, then for the track and starts a new project, which drops the track, then for a track of
+  the new project. Its seventh to tenth test cases check the Articulations lane: the sound slots each note plays in
+  their color, a direction and an attribute drawn and removed with the draw and erase tools; a reset's own width, and
+  the lane in the drum editor; the key editor's Articulations field setting and clearing the selected notes' attributes;
+  the list editor's Articulation events without a channel, a direction renamed and notes' attributes typed and cleared.
+  Its eleventh to fourteenth (#1498): a slot color's light or dark class, a cleared color and a width a kept element no
   longer has, and the articulations' names beside their rows; no second direction where the row's starts, and Select All
   Events on Lane selecting the directions; only the parts whose track has the lane's map shown and edited; the lane in
   the in-place editor. Its test case for #1113 checks the maps list's P mark, Show only Maps used in this Project and
@@ -356,26 +362,30 @@ switched on ([windows-midi-services.md](windows-midi-services.md)).
   A test of its own (#3381, pp. 1267, 1269, 1271, 1273-1274) adds a map in the Add Map dialog and checks its name,
   resets a slot's color and renames the slot in their dialogs, which keeps a name that is only spaces and says what is
   missing, and assigns a trigger from the MIDI keyboard: a note-on of a dummy loopback input becomes the picked slot's
-  trigger of a map that triggers by key switches, a program change that of a map that triggers by those, and a
-  note-off, or a key for such a map, sets nothing. The ones after it (#1580):
-  groups collapsed and expanded with the lane's buttons, which the other lanes don't have, and their names, an attribute
-  erased in a collapsed row, the sound slots lane hidden and shown; directions and attributes' notes selected with the
-  object selection tool and Shift, Delete and Backspace removing the selected directions and attributes but not the
-  notes, and Reset from a direction's pop-up menu, from its arrow and a right click, checked on a reset, and no arrows
-  for the other tools; the warning sign in the info line and the list editor; the info line's and the list editor's
-  pop-up menus, the list editor's opening on a click and keeping its checks while it renders. Two more (#1658): an
-  attribute deleted while the note's other one stays, Shift adding and removing an attribute of a selected note, all
-  attributes of a note selected elsewhere, and the lane's `.focused` while it has the keyboard focus; the info line's
-  pop-up menu changing only the selected notes of tracks with the first one's map, also of a track with another map. The
-  last ones (#1684, #1688): the mute tool muting and unmuting a direction and an attribute, `.muted`, and the slots the
-  notes play then; the attribute selection in `editor.get` and `editor.set`, a new selection of the note selecting all
-  its attributes, Shift removing one of all, Delete with the lane's frame; a press on a reset selecting it and its arrow
-  beside it; the list editor's menu opening for another row's cell and not while a cell is edited, and closing on a
-  second click on its cell after the rows rendered anew (#1799); a direction lasting on the lane through a muted one,
-  which keeps its own span, and the note display's selection changes keeping the lane's attributes selected of the notes
-  that stay (#1762). One more (#1114): Add Map with Import Key Switches checked imports the test synth's key switches,
-  unchecked it adds an empty map; without a track the option is hidden. `tests/scripting_tests.cpp` checks empty Lua
-  tables as lists and `gnubase.off`.
+  trigger of a map that triggers by key switches, a program change that of a map that triggers by those, and a note-off,
+  or a key for such a map, sets nothing. Two more (#3381, pp. 1268, 1270, 1273): a Ctrl-click adding a map to the list's
+  selection and the Remote Trigger Mode and the Latch Mode changing both maps in one undo step each, which an undo takes
+  back, and a plain click then changing one; Show Keyboard Preview showing the keys the slots trigger from the octave of
+  the lowest to that of the highest, the used ones marked and naming their slots, following a typed trigger, the keys
+  highlighted while a trigger field takes one and not after a click elsewhere, hidden again with the action off and for
+  a map whose slots program changes trigger. The ones after it (#1580): groups collapsed and expanded with the lane's
+  buttons, which the other lanes don't have, and their names, an attribute erased in a collapsed row, the sound slots
+  lane hidden and shown; directions and attributes' notes selected with the object selection tool and Shift, Delete and
+  Backspace removing the selected directions and attributes but not the notes, and Reset from a direction's pop-up menu,
+  from its arrow and a right click, checked on a reset, and no arrows for the other tools; the warning sign in the info
+  line and the list editor; the info line's and the list editor's pop-up menus, the list editor's opening on a click and
+  keeping its checks while it renders. Two more (#1658): an attribute deleted while the note's other one stays, Shift
+  adding and removing an attribute of a selected note, all attributes of a note selected elsewhere, and the lane's
+  `.focused` while it has the keyboard focus; the info line's pop-up menu changing only the selected notes of tracks
+  with the first one's map, also of a track with another map. The last ones (#1684, #1688): the mute tool muting and
+  unmuting a direction and an attribute, `.muted`, and the slots the notes play then; the attribute selection in
+  `editor.get` and `editor.set`, a new selection of the note selecting all its attributes, Shift removing one of all,
+  Delete with the lane's frame; a press on a reset selecting it and its arrow beside it; the list editor's menu opening
+  for another row's cell and not while a cell is edited, and closing on a second click on its cell after the rows
+  rendered anew (#1799); a direction lasting on the lane through a muted one, which keeps its own span, and the note
+  display's selection changes keeping the lane's attributes selected of the notes that stay (#1762). One more (#1114):
+  Add Map with Import Key Switches checked imports the test synth's key switches, unchecked it adds an empty map;
+  without a track the option is hidden. `tests/scripting_tests.cpp` checks empty Lua tables as lists and `gnubase.off`.
 - `tests/articulationmaps_tests.cpp`: maps added, copied, changed and removed with their errors and undo, a track's map;
   directions and attributes; playback through the slots' output events and MIDI modifiers, the closest slot and resets;
   export and import round trip with errors; maps, the tracks' maps and articulations saved and loaded; remote triggers
@@ -405,27 +415,29 @@ switched on ([windows-midi-services.md](windows-midi-services.md)).
   changing in the order the notes play with Attack Compensation; `articulationMap.remoteTriggers` transposing one map
   and all with one undo step, refusing triggers out of range and `semitones` past -127 to 127, reassigning on white and
   black keys with Skip First Slot, which doesn't give the first slot's trigger again, and past 127, program changes, and
-  removing them; Separation for the controller and program changes and after the start of the note before; add-on slots
-  on the notes' channel and following them to another; an add-on slot's trigger played into a track (`midi.inject`);
-  remote triggers in a recording also check one recorded with latch before another slot's trigger and without latch
-  while another slot's key is held, with its attribute on the notes, a slot with an articulation of their groups taking
-  their place, a second add-on slot of their group replacing them, add-on slots triggered by program changes, and the
-  default slot coming back without latch leaving the groups of an add-on slot whose key is still held alone; add-on
-  slots played into a track with latch, ended by another of their group and by a slot with an articulation of it, on the
-  selected slot's channel, pressed again on another channel, following the notes to the default slot's channel where it
-  comes back, and pressed again after a setup edit put another one on into its group (#1744); a slot following the notes
-  to their own channels in playback, as its add-ons do (#1718), and a chord across two channels keeping both channels'
-  slots, and notes of two own channels whose slots share a channel of their own, alternating slots, sending their slot
-  and add-on there again each time (#1744). Import Key Switches (#1114): those of a test instrument in the test
-  process and through a plugin host process, before and after it loads another preset, also for a MIDI track playing it
-  (#1988); the directions and slots of the built-in test synth's key switches, one undo step, a MIDI track's
-  instrument, the settings given changing the imported map, and the refusals (an instrument without key switches, no
-  track, a MIDI track that plays none). `tests/vst3_adapter_tests.cpp` checks the key switches that the `KeySwitches`
-  extension gives for the adapter test plugin's `IKeyswitchController`, which follow the program it loaded and leave
-  out a key outside 0-127, in the test process and through a plugin host process after a program change, and no
-  extension for a plugin without one (#1988). `tests/midi_tests.cpp` and `tests/sequencing_tests.cpp` check the chased
-  key switches, and `tests/sequencing_tests.cpp` a jump with the chase limited to parts into a part that continues the
-  slot of the part before it (#1521), and a MIDI track heard again there after it was disabled (#1600);
+  removing them; `articulationMap.setTriggerMode` changing the remote trigger mode and the latch of several maps in one
+  undo step each, refusing a map that is gone without changing the others, and what it needs (maps and one of the two
+  settings) (#3381); Separation for the controller and program changes and after the start of the note before; add-on
+  slots on the notes' channel and following them to another; an add-on slot's trigger played into a track
+  (`midi.inject`); remote triggers in a recording also check one recorded with latch before another slot's trigger and
+  without latch while another slot's key is held, with its attribute on the notes, a slot with an articulation of their
+  groups taking their place, a second add-on slot of their group replacing them, add-on slots triggered by program
+  changes, and the default slot coming back without latch leaving the groups of an add-on slot whose key is still held
+  alone; add-on slots played into a track with latch, ended by another of their group and by a slot with an articulation
+  of it, on the selected slot's channel, pressed again on another channel, following the notes to the default slot's
+  channel where it comes back, and pressed again after a setup edit put another one on into its group (#1744); a slot
+  following the notes to their own channels in playback, as its add-ons do (#1718), and a chord across two channels
+  keeping both channels' slots, and notes of two own channels whose slots share a channel of their own, alternating
+  slots, sending their slot and add-on there again each time (#1744). Import Key Switches (#1114): those of a test
+  instrument in the test process and through a plugin host process, before and after it loads another preset, also for a
+  MIDI track playing it (#1988); the directions and slots of the built-in test synth's key switches, one undo step, a
+  MIDI track's instrument, the settings given changing the imported map, and the refusals (an instrument without key
+  switches, no track, a MIDI track that plays none). `tests/vst3_adapter_tests.cpp` checks the key switches that the
+  `KeySwitches` extension gives for the adapter test plugin's `IKeyswitchController`, which follow the program it loaded
+  and leave out a key outside 0-127, in the test process and through a plugin host process after a program change, and
+  no extension for a plugin without one (#1988). `tests/midi_tests.cpp` and `tests/sequencing_tests.cpp` check the
+  chased key switches, and `tests/sequencing_tests.cpp` a jump with the chase limited to parts into a part that
+  continues the slot of the part before it (#1521), and a MIDI track heard again there after it was disabled (#1600);
   `tests/midi_tests.cpp` the sound slots' chase index with the chase limited to parts: between parts and after them, a
   part's later event of the slot's kind and the slot's at one position, and a slot's event at the position, playing and
   stopped (#1600); `tests/rtcheck_tests.cpp` plays remote triggers through the RT checker.

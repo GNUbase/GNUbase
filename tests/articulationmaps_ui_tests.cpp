@@ -65,6 +65,15 @@ namespace
 			app.shell().step(std::chrono::milliseconds(0));
 		}
 
+		// Clicks an element with Ctrl held, which the maps list takes as adding it to the selection (#3381).
+		void ctrlClick(const std::string& selector)
+		{
+			INFO(selector);
+			REQUIRE(app.waitUntil([&] { return shown(selector); }));
+			app.ui().click(std::nullopt, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+
 		// Types into a text field and presses Enter.
 		void write(const std::string& selector, const std::string& value)
 		{
@@ -1395,6 +1404,124 @@ TEST_CASE("a key switch or program change from the MIDI keyboard becomes the pic
 	for (int i = 0; i < 3; ++i)
 		f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(triggers() == std::vector<int>{5, 60});
+}
+
+TEST_CASE("the articulation map setup changes the remote trigger mode and latch of several maps at once", "[ui]")
+{
+	// #3381, reference manual p. 1268: selecting several maps in the setup's list and changing the Remote Trigger
+	// Mode or the Latch Mode changes all of them, in one undo step.
+	Fixture f;
+	f.app.call("articulationMap.add", {{"name", "Strings"}, {"slots", {{{"name", "Arco"}, {"trigger", 36}}}}});
+	f.app.call("articulationMap.add", {{"name", "Brass"}, {"slots", {{{"name", "Open"}, {"trigger", 40}}}}});
+	f.app.keys().run("midi.articulationMapSetup", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-maps-dialog"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const auto mode = [&f](size_t index) { return f.maps().at(index).at("remoteTrigger").get<std::string>(); };
+	const auto latch = [&f](size_t index) { return f.maps().at(index).at("latch").get<bool>(); };
+	REQUIRE(f.listed() == std::vector<std::string>{"Strings", "Brass"});
+	REQUIRE(f.elements("#articulation-maps listitem.selected").size() == 1);
+
+	// Ctrl-click adds the second map to the selection, and the map it shows is the one clicked.
+	f.ctrlClick("#articulation-maps listitem[value=\"2\"] .map-name");
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#articulation-maps listitem.selected").size() == 2; }));
+	REQUIRE(f.app.waitUntil(
+		[&f]
+		{
+			const Json selected = f.elements("#articulation-maps listitem.selected .map-name");
+			return selected.size() == 2 && selected.at(1).value("text", std::string()) == "Brass";
+		}));
+
+	// The Remote Trigger Mode of the Sound Slots section changes both, in one undo step.
+	const std::string triggerMode = "#articulation-map-settings select[key=remoteTrigger]";
+	f.click(triggerMode);
+	f.app.ui().key(std::nullopt, "Down");
+	f.click(triggerMode);
+	REQUIRE(f.app.waitUntil([&mode] { return mode(0) == "programChange" && mode(1) == "programChange"; }));
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&mode] { return mode(0) == "keySwitch" && mode(1) == "keySwitch"; }));
+
+	// So does the Latch Mode, a click beside the drop-down first closing the one that was open.
+	const std::string latchMode = "#articulation-map-settings select[key=latch]";
+	f.click("#articulation-maps-search");
+	f.click(latchMode);
+	f.app.ui().key(std::nullopt, "Down");
+	f.click(latchMode);
+	REQUIRE(f.app.waitUntil([&latch] { return !latch(0) && !latch(1); }));
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&latch] { return latch(0) && latch(1); }));
+	CHECK(mode(0) == "keySwitch");
+	CHECK(mode(1) == "keySwitch");
+
+	// A plain click selects one map only, which the setting then changes alone.
+	f.click("#articulation-maps listitem[value=\"2\"] .map-name");
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#articulation-maps listitem.selected").size() == 1; }));
+	f.click(triggerMode);
+	f.app.ui().key(std::nullopt, "Down");
+	f.click(triggerMode);
+	REQUIRE(f.app.waitUntil([&mode] { return mode(1) == "programChange"; }));
+	CHECK(mode(0) == "keySwitch");
+}
+
+TEST_CASE("the articulation map setup's keyboard preview shows the slots' remote triggers", "[ui]")
+{
+	// #3381, reference manual pp. 1270, 1273: Show Keyboard Preview in the Sound Slot Actions menu shows a keyboard
+	// of the keys the sound slots' remote triggers are, which is highlighted while it takes a key from the MIDI
+	// keyboard.
+	Fixture f;
+	f.app.call("articulationMap.add",
+		{{"name", "Strings"},
+			{"slots",
+				{{{"name", "Arco"}, {"trigger", 36}}, {{"name", "Pizzicato"}, {"trigger", 38}},
+					{{"name", "Staccato"}, {"trigger", 50}}}}});
+	f.app.keys().run("midi.articulationMapSetup", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-maps-dialog"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	// The keys a slot triggers, as the pitch they are.
+	const auto triggers = [&f]
+	{
+		std::vector<int> found;
+		for (const Json& key : f.elements("#articulation-keyboard .chord-pads-key.remote"))
+			found.push_back(std::stoi(key.at("attributes").at("key").get<std::string>()));
+		return found;
+	};
+
+	// No preview before Show Keyboard Preview is on (p. 1273).
+	REQUIRE(f.elements("#articulation-keyboard .chord-pads-key").empty());
+	REQUIRE(!f.shown("#articulation-keyboard"));
+	f.action("menuitem#articulation-slot-keyboard");
+	// From the octave of the lowest trigger to that of the highest: C1 to B2, two octaves, the used keys marked and
+	// naming their slots.
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#articulation-keyboard .chord-pads-key").size() == 24; }));
+	REQUIRE(f.app.waitUntil([&triggers] { return triggers() == std::vector<int>{36, 38, 50}; }));
+	CHECK(f.elements("#articulation-keyboard .chord-pads-key.black").size() == 10);
+	const Json used = f.elements("#articulation-keyboard .chord-pads-key.remote");
+	CHECK(used.at(0).at("attributes").at("title") == "Arco");
+	CHECK(used.at(2).at("attributes").at("title") == "Staccato");
+
+	// A slot's trigger typed changes the keys.
+	f.write("#articulation-slots input[kind=slot][index=\"3\"][key=trigger]", "55");
+	REQUIRE(f.app.waitUntil([&triggers] { return triggers() == std::vector<int>{36, 38, 55}; }));
+
+	// While the setup waits for a key from the MIDI keyboard, the preview is highlighted; a click elsewhere ends it.
+	f.click("#articulation-slots input[kind=slot][index=\"1\"][key=trigger]");
+	REQUIRE(f.app.waitUntil(
+		[&f]
+		{
+			return f.elements("#articulation-keyboard .chord-pads-key.hover").size() ==
+				f.elements("#articulation-keyboard .chord-pads-key").size();
+		}));
+	f.click("#articulation-maps-search");
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#articulation-keyboard .chord-pads-key.hover").empty(); }));
+
+	// Show Keyboard Preview off hides it again, and a map whose slots program changes trigger has none (p. 1270).
+	f.action("menuitem#articulation-slot-keyboard");
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#articulation-keyboard .chord-pads-key").empty(); }));
+	f.action("menuitem#articulation-slot-keyboard");
+	REQUIRE(f.app.waitUntil([&f] { return !f.elements("#articulation-keyboard .chord-pads-key").empty(); }));
+	f.app.call("articulationMap.set", {{"map", f.maps().at(0).at("id")}, {"remoteTrigger", "programChange"}});
+	REQUIRE(f.app.waitUntil([&f] { return !f.shown("#articulation-keyboard-row"); }));
+	f.app.call("articulationMap.set", {{"map", f.maps().at(0).at("id")}, {"remoteTrigger", "keySwitch"}});
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-keyboard-row"); }));
 }
 
 TEST_CASE("the articulation map setup edits attribute outputs with their type and data", "[ui]")

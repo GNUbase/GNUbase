@@ -195,6 +195,7 @@
 	"articulationMaps.renameSlotTitle": "Rename Sound Slot",
 	"articulationMaps.resetColor": "Reset Color",
 	"articulationMaps.semitones": "Semitones",
+	"articulationMaps.showKeyboardPreview": "Show Keyboard Preview (Key Switches only)",
 	"articulationMaps.showUsedOnly": "Show only Maps used in this Project",
 	"articulationMaps.skipFirstSlot": "Skip First Slot",
 	"articulationMaps.slotActions": "Sound Slot Actions",

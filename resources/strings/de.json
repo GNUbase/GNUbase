@@ -64,6 +64,7 @@
 	"articulationMaps.removeSlot": "Sound-Slot entfernen",
 	"articulationMaps.renameSlotTitle": "Sound-Slot umbenennen",
 	"articulationMaps.resetColor": "Farbe zurücksetzen",
+	"articulationMaps.showKeyboardPreview": "Keyboard-Vorschau anzeigen (nur Tastenschalter)",
 	"articulationMaps.slotActions": "Sound-Slot-Aktionen",
 	"articulationMaps.slotMissing": "Den Sound-Slot gibt es nicht mehr.",
 	"articulationMaps.startKey": "Erste Taste",

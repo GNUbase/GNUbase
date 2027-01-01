@@ -129,6 +129,18 @@
 			display: none;
 		}
 
+		/* The keyboard preview (pp. 1270, 1273), which Show Keyboard Preview in the Sound Slot Actions menu shows and
+		   hides: the keys the shown map's sound slots trigger, in a row, as wide as the dialog. */
+		#articulation-keyboard
+		{
+			flex: 1;
+		}
+
+		#articulation-keyboard-row.hidden
+		{
+			display: none;
+		}
+
 		/* Without a map, or a track to assign it to or import key switches from. */
 		#articulation-map.unavailable, #articulation-map-assign.unavailable, #articulation-key-switches.unavailable
 		{
@@ -140,7 +152,10 @@
 		local dialog = ArticulationMaps
 
 		local maps = {}
-		local selected = 1 -- the map
+		local selected = 1 -- the map whose settings, groups, articulations and slots the setup shows
+		-- The maps the list selects: the Remote Trigger Mode and the Latch Mode change all of them (#3381, p. 1268).
+		local chosen = {1}
+		local keyboard = false -- Show Keyboard Preview in the Sound Slot Actions menu (pp. 1270, 1273)
 		local picked = {articulation = 1, slot = 1, output = 1} -- the rows picked with the radio buttons
 		local track = nil
 		local used = {} -- the ids of the maps the project's tracks use
@@ -368,8 +383,63 @@
 			fill(document, "articulation-modifiers", modifiers)
 		end
 
+		-- The black keys of an octave, counted from C.
+		local blackKeys = {[1] = true, [3] = true, [6] = true, [8] = true, [10] = true}
+
+		-- The keyboard preview (pp. 1270, 1273): the keys the shown map's sound slots trigger, white and black in a
+		-- row from the octave of its lowest trigger to that of its highest, the keys a slot triggers marked and
+		-- naming it. Only a map whose key switches trigger the slots has it, and only while Show Keyboard Preview in
+		-- the Sound Slot Actions menu is on. While the setup waits for a key from the MIDI keyboard, its keys are
+		-- highlighted, which says that it takes the next one.
+		function dialog.showKeyboard(document)
+			if document == nil then
+				return
+			end
+			local row = document:GetElementById("articulation-keyboard-row")
+			local keys = document:GetElementById("articulation-keyboard")
+			local map = current()
+			if row == nil or keys == nil then
+				return -- the document is closing
+			end
+			local names, low, high = {}, nil, nil
+			if map ~= nil and map.remoteTrigger == "keySwitch" then
+				for _, slot in ipairs(map.slots) do
+					if slot.trigger ~= nil then
+						names[slot.trigger] = names[slot.trigger] or {}
+						table.insert(names[slot.trigger], slot.name)
+						low = math.min(low or slot.trigger, slot.trigger)
+						high = math.max(high or slot.trigger, slot.trigger)
+					end
+				end
+			end
+			local visible = keyboard and low ~= nil
+			row:SetClass("hidden", not visible)
+			if not visible then
+				keys.inner_rml = ""
+				return
+			end
+			local rml = {}
+			for pitch = low - low % 12, high - high % 12 + 11 do
+				local slotNames = names[pitch]
+				rml[#rml + 1] = '<span class="chord-pads-key ' .. (blackKeys[pitch % 12] and "black" or "white") ..
+					(slotNames ~= nil and " remote" or "") .. (learning ~= nil and " hover" or "") ..
+					'" key="' .. pitch .. '"' ..
+					(slotNames ~= nil and (' title="' .. escape(table.concat(slotNames, ", ")) .. '"') or "") ..
+					' data-i18n-user=""/>'
+			end
+			keys.inner_rml = table.concat(rml)
+		end
+
+		-- Show Keyboard Preview in the Sound Slot Actions menu (p. 1273): a toggle, whose change says whether it is
+		-- on now.
+		function dialog.toggleKeyboard(document, event)
+			keyboard = event.parameters.value == true
+			dialog.showKeyboard(document)
+		end
+
 		function dialog.show(document)
 			local list = {}
+			local listed = {}
 			local search = string.lower(tostring(
 				document:GetElementById("articulation-maps-search"):GetAttribute("value") or ""))
 			local usedOnly = document:GetElementById("articulation-maps-used"):HasAttribute("checked")
@@ -382,6 +452,7 @@
 							escape(gnubase.ui.translate{id="articulationMaps.usedBadge"}) .. " </span>") or "") ..
 						'<span class="map-name" data-i18n-user="">' .. escape(map.name) ..
 						"</span></listitem>"
+					listed[index] = true
 					first = first or index
 					hidden = hidden and index ~= selected
 				end
@@ -392,9 +463,22 @@
 				hidden = false
 				picked = {articulation = 1, slot = 1, output = 1}
 			end
+			-- The maps the list selects (#3381): those it lists, and at least the one shown while it lists it.
+			local selectedMaps, hasSelected = {}, false
+			for _, index in ipairs(chosen) do
+				if listed[index] then
+					selectedMaps[#selectedMaps + 1] = index
+					hasSelected = hasSelected or index == selected
+				end
+			end
+			if listed[selected] and not hasSelected then
+				selectedMaps = {selected}
+			end
+			table.sort(selectedMaps)
+			chosen = selectedMaps
 			local view = document:GetElementById("articulation-maps")
 			view.inner_rml = table.concat(list)
-			view:SetAttribute("value", tostring(selected))
+			view:SetAttribute("value", table.concat(chosen, ","))
 			local map = current()
 			document:GetElementById("articulation-map"):SetClass("unavailable", map == nil)
 			if map == nil then
@@ -410,6 +494,7 @@
 			showSlots(document, map)
 			showSlot(document, map)
 			dialog.showCombinations(document)
+			dialog.showKeyboard(document)
 		end
 
 		-- While it runs a command, the events of its changes come in: it shows them itself after the command.
@@ -493,6 +578,24 @@
 			return run(document, function() gnubase.articulationMap.set(changes) end)
 		end
 
+		-- The Remote Trigger Mode and the Latch Mode of the maps the list selects (#3381, p. 1268): one command, so
+		-- that all of them change in one undo step.
+		local function setTriggerMode(document, key, value)
+			local ids = {}
+			for _, index in ipairs(chosen) do
+				if maps[index] ~= nil then
+					ids[#ids + 1] = maps[index].id
+				end
+			end
+			local parameters = {maps = ids}
+			if key == "latch" then
+				parameters.latch = value == "true"
+			else
+				parameters.remoteTrigger = value
+			end
+			return run(document, function() gnubase.articulationMap.setTriggerMode(parameters) end)
+		end
+
 		-- Assigning a trigger from the MIDI keyboard (pp. 1269, 1271): a click into a slot's Remote Trigger field has
 		-- the next key switch, or program change, that the MIDI inputs send become that slot's trigger.
 		local function stopLearning()
@@ -501,6 +604,7 @@
 			end
 			learning = nil
 			gnubase.midi.activityListen{on = false, listener = "articulationMapSetup"}
+			dialog.showKeyboard(dialog.document)
 		end
 
 		function dialog.learn(document, index)
@@ -511,6 +615,8 @@
 			end
 			learning = index
 			gnubase.midi.activityListen{on = true, listener = "articulationMapSetup"}
+			-- The keyboard preview is highlighted while it takes the key (p. 1269).
+			dialog.showKeyboard(document)
 			message(document, gnubase.ui.translate{
 				id = map.remoteTrigger == "programChange" and "articulationMaps.learnProgramChange" or
 					"articulationMaps.learnKeySwitch", arguments = {name = map.slots[index].name}})
@@ -572,6 +678,7 @@
 			end
 			message(dialog.document, "")
 			showTrigger(dialog.document, index)
+			dialog.showKeyboard(dialog.document)
 		end
 
 		-- The tracks' events change the maps that are used (#1667).
@@ -599,6 +706,7 @@
 					end
 				end
 			end
+			chosen = {selected}
 			document:GetElementById("articulation-map-assign"):SetClass("unavailable", track == nil)
 			document:GetElementById("articulation-key-switches"):SetClass("unavailable", track == nil)
 			dialog.show(document)
@@ -615,13 +723,51 @@
 			dialog.subscribed = false
 		end
 
+		-- The maps the list selects: the map clicked is the one whose settings, groups, articulations and slots the
+		-- setup shows, and the Remote Trigger Mode and the Latch Mode change all of them (#3381, p. 1268).
 		function dialog.select(document)
-			local value = tonumber(tostring(document:GetElementById("articulation-maps"):GetAttribute("value") or ""))
-			if value ~= nil and value ~= selected and maps[value] ~= nil then
-				selected = value
-				picked = {articulation = 1, slot = 1, output = 1}
-				dialog.show(document)
+			local values = {}
+			local text = tostring(document:GetElementById("articulation-maps"):GetAttribute("value") or "")
+			for value in text:gmatch("[^,]+") do
+				local index = tonumber(value)
+				if index ~= nil and maps[index] ~= nil then
+					values[#values + 1] = index
+				end
 			end
+			table.sort(values)
+			local same = #values == #chosen
+			for index, value in ipairs(values) do
+				same = same and chosen[index] == value
+			end
+			if same then
+				return -- the list telling what it shows
+			end
+			local previous = chosen
+			chosen = values
+			local added = nil -- the map that came to the selection: the one clicked
+			for _, index in ipairs(values) do
+				local known = false
+				for _, each in ipairs(previous) do
+					known = known or each == index
+				end
+				if not known then
+					added = added or index
+				end
+			end
+			if added ~= nil and added ~= selected then
+				selected = added
+				picked = {articulation = 1, slot = 1, output = 1}
+			elseif #values > 0 and selected ~= values[1] then
+				local shown = false
+				for _, index in ipairs(values) do
+					shown = shown or index == selected
+				end
+				if not shown then
+					selected = values[1]
+					picked = {articulation = 1, slot = 1, output = 1}
+				end
+			end
+			dialog.show(document)
 		end
 
 		-- A radio button picked a row; a slot shows its output mapping and MIDI modifiers.
@@ -780,6 +926,14 @@
 			if value == shown(map, kind, index, key) then
 				return
 			end
+			-- The Remote Trigger Mode and the Latch Mode of several maps (#3381, p. 1268): all the maps the list
+			-- selects take the setting, the one shown included.
+			if kind == "map" and (key == "remoteTrigger" or key == "latch") and #chosen > 1 then
+				if not setTriggerMode(document, key, value) then
+					element:SetAttribute("value", shown(current(), kind, index, key))
+				end
+				return
+			end
 			if not set(document, changed(map, kind, index, key, value)) then
 				element:SetAttribute("value", shown(current(), kind, index, key))
 			else
@@ -795,6 +949,8 @@
 				if kind == "group" or kind == "articulation" or (kind == "slot" and key == "articulations") then
 					dialog.showCombinations(document)
 				end
+				-- A trigger the keyboard preview shows (p. 1270).
+				dialog.showKeyboard(document)
 			end
 		end
 
@@ -1214,7 +1370,7 @@
 					<label for="articulation-maps-used" data-i18n="articulationMaps.showUsedOnly">Show only Maps used in this
 						Project</label>
 				</div>
-				<listview id="articulation-maps" onchange="ArticulationMaps.select(document)"/>
+				<listview id="articulation-maps" multiple onchange="ArticulationMaps.select(document)"/>
 			</div>
 			<div class="map" id="articulation-map">
 				<div id="articulation-map-settings"/>
@@ -1259,6 +1415,9 @@
 						data-i18n="articulationMaps.removeSlot">Remove Sound Slot</button>
 					<button id="articulation-slot-actions" menu="articulation-slot-actions-menu"
 						data-i18n="articulationMaps.slotActions">Sound Slot Actions</button>
+				</div>
+				<div class="map-row hidden" id="articulation-keyboard-row">
+					<div class="chord-pads-keyboard" id="articulation-keyboard"/>
 				</div>
 				<div class="map-heading" data-i18n="articulationMaps.combinations">Articulation Combinations</div>
 				<input type="text" class="text wide" id="articulation-combination-search"
@@ -1345,6 +1504,9 @@
 				data-i18n="articulationMaps.paste">Paste</menuitem>
 			<menuitem id="articulation-slot-remove-menu" onclick="ArticulationMaps.removeSlot(document)"
 				data-i18n="common.delete">Delete</menuitem>
+			<menuitem id="articulation-slot-keyboard" type="toggle"
+				onchange="ArticulationMaps.toggleKeyboard(document, event)"
+				data-i18n="articulationMaps.showKeyboardPreview">Show Keyboard Preview (Key Switches only)</menuitem>
 		</menu>
 	</dialog>
 </body>
