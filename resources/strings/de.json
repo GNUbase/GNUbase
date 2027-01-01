@@ -1818,6 +1818,7 @@
 	"pluginHeader.copySettings": "Plug-in-Einstellungen kopieren",
 	"pluginHeader.pasteSettings": "Plug-in-Einstellungen einfügen",
 	"pluginHeader.sideChainToggle": "Sidechain aktivieren/deaktivieren",
+	"pluginHeader.scaling": "Skalierung der Benutzeroberfläche",
 	"pluginHeader.allowResize": "Größenänderung des Fensters erlauben",
 	"pluginHeader.genericEditor": "Zum generischen Editor wechseln",
 	"pluginHeader.functions": "Funktionen",

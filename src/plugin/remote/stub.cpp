@@ -268,6 +268,13 @@ namespace gnubase::plugin::remote
 	bool PluginStub::scaleEditor(Gui& gui, double scale)
 	{
 		m_scale = scale;
+		if (m_frame && m_framed)
+		{
+			// It shows already: the frame stays as aware of the scales as it is, and takes the editor's new size.
+			if (m_scales)
+				frameScaled(m_frame->scale());
+			return m_scales;
+		}
 		const double whole = m_frame ? scale * m_frame->scale() : scale;
 		// Allow Window to be Resized runs the editor without per-monitor DPI awareness, so that the OS scales its frame
 		// as a whole, also when the editor would take a scale (reference manual p. 565). On Windows the editor

@@ -327,7 +327,10 @@ namespace gnubase::engine
 		// Command thread: starts opening, closing, showing, hiding or resizing the slot's plugin editor on the plugin
 		// job thread.
 		plugins::SlotInstances::PendingEditor openSlotEditor(
-			ObjectId slot, bool floating, std::optional<double> scale, bool allowWindowResize);
+			ObjectId slot, bool floating, double scale, bool allowWindowResize);
+		// Command thread: starts giving the open editors of the slots with this plugin another scale on the plugin job
+		// thread.
+		void setSlotEditorScale(const std::string& plugin, double scale);
 		plugins::SlotInstances::PendingEditor closeSlotEditor(ObjectId slot);
 		plugins::SlotInstances::PendingEditor setSlotEditorShown(ObjectId slot, bool shown);
 		plugins::SlotInstances::PendingEditor resizeSlotEditor(ObjectId slot, uint32_t width, uint32_t height);

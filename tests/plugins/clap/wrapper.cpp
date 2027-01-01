@@ -5,6 +5,7 @@
 // .clap test plugin.
 #include "../common/testplugin.h"
 #include "plugin/clap/lowlatency.h"
+#include "testutils/cocoaview.h"
 
 #include <ARA_API/ARACLAP.h>
 #include <clap/clap.h>
@@ -664,6 +665,9 @@ namespace gnubase::testplugins
 			static void guiDestroy(const clap_plugin_t* plugin)
 			{
 				ClapPlugin* self = ClapPlugin::self(plugin);
+#ifdef __APPLE__
+				test::removeCocoaView(self->m_guiView);
+#endif
 				self->m_guiCreated = false;
 				self->m_guiApi.clear();
 				self->m_guiTitle.clear();
@@ -717,8 +721,17 @@ namespace gnubase::testplugins
 
 			static bool guiSetParent(const clap_plugin_t* plugin, const clap_window_t* window)
 			{
-				const ClapPlugin* self = ClapPlugin::self(plugin);
-				return self->m_guiCreated && !self->m_guiFloating && self->validWindow(window);
+				ClapPlugin* self = ClapPlugin::self(plugin);
+				if (!self->m_guiCreated || self->m_guiFloating || !self->validWindow(window))
+					return false;
+#ifdef __APPLE__
+				if (self->m_guiApi == CLAP_WINDOW_API_COCOA)
+				{
+					test::removeCocoaView(self->m_guiView);
+					self->m_guiView = test::addCocoaView(window->cocoa, self->m_guiWidth, self->m_guiHeight);
+				}
+#endif
+				return true;
 			}
 
 			static bool guiSetTransient(const clap_plugin_t* plugin, const clap_window_t* window)
@@ -793,6 +806,9 @@ namespace gnubase::testplugins
 			bool m_guiCreated = false;
 			bool m_guiFloating = false;
 			std::string m_guiApi;
+#ifdef __APPLE__
+			id m_guiView = nil; // in its parent
+#endif
 			std::string m_guiTitle;
 			uint32_t m_guiWidth = 640;
 			uint32_t m_guiHeight = 480;

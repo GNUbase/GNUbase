@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Audio Unit adapter (#148, docs/features/au-adapter.md) with the test plugins as Audio Units, in process and
-// through a plugin host process, the frame windows of the host process on macOS (#69), and the system's own units.
-// Nothing is installed: the units are loaded from their bundles.
+// through a plugin host process, the frame windows of the host process on macOS (#69), also with CLAP and VST3 editors,
+// and the system's own units. Nothing is installed: the units are loaded from their bundles.
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginscanner.h"
+#include "platform/minimizednotice.h"
 #include "platform/rt/realtime.h"
 #include "plugin/extensions.h"
 #include "plugin/remote/proxy.h"
 #include "pluginhost/au/auformat.h"
 #include "pluginhost/au/aulayout.h"
+#include "pluginhost/clap/clapformat.h"
 #include "pluginhost/editorframes.h"
+#include "pluginhost/vst3/vst3format.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -62,6 +66,9 @@
 // CMake passes these; the fallbacks only serve tools that compile this file on its own.
 #ifndef GNUBASE_TEST_PLUGINS_DIR
 #define GNUBASE_TEST_PLUGINS_DIR "plugins"
+#endif
+#ifndef GNUBASE_VST3_ADAPTERTEST
+#define GNUBASE_VST3_ADAPTERTEST "gnubase-vst3-adaptertest.vst3"
 #endif
 #ifndef GNUBASE_SHIPPED_PLUGINHOST
 #define GNUBASE_SHIPPED_PLUGINHOST "gnubase-pluginhost"
@@ -311,6 +318,50 @@ namespace
 			sizes.push_back(bounds.size);
 		}
 		return sizes;
+	}
+
+	// Hears the keys of a frame.
+	struct Listener final : plugin::remote::EditorFrameListener
+	{
+		void frameAdjustSize(uint32_t& /*width*/, uint32_t& /*height*/) override {}
+		void frameResized(uint32_t /*width*/, uint32_t /*height*/) override {}
+		void frameClosed() override {}
+		void frameScaled(double /*scale*/) override {}
+		void frameKey(const plugin::KeyEvent& key) override { keys.push_back(key); }
+		void frameMoved(int32_t /*x*/, int32_t /*y*/, uint32_t /*width*/, uint32_t /*height*/) override {}
+		void framePressed() override {}
+		// Scancode, modifiers, down and repeat of the keys since the last call.
+		std::vector<std::array<uint32_t, 4>> heard()
+		{
+			std::vector<std::array<uint32_t, 4>> list;
+			for (const plugin::KeyEvent& key : std::exchange(keys, {}))
+				list.push_back({key.scancode, key.modifiers, key.down ? 1U : 0U, key.repeat ? 1U : 0U});
+			return list;
+		}
+		std::vector<plugin::KeyEvent> keys;
+	};
+	using Keys = std::vector<std::array<uint32_t, 4>>;
+
+	constexpr unsigned short g_space = 49;
+
+	NSEvent* keyEvent(
+		NSWindow* window, NSEventType type, unsigned short code, NSEventModifierFlags flags = 0, bool repeat = false)
+	{
+		return [NSEvent keyEventWithType:type
+								location:NSZeroPoint
+						   modifierFlags:flags
+							   timestamp:0
+							windowNumber:window.windowNumber
+								 context:nil
+							  characters:@" "
+			 charactersIgnoringModifiers:@" "
+							   isARepeat:repeat
+								 keyCode:code];
+	}
+
+	NSView* contentOf(const plugin::remote::EditorFrame& frame)
+	{
+		return (__bridge NSView*)reinterpret_cast<void*>(static_cast<uintptr_t>(frame.window().handle));
 	}
 }
 
@@ -968,26 +1019,6 @@ TEST_CASE("an Audio Unit runs in a plugin host process, with its editor in a fra
 
 TEST_CASE("the keys an editor doesn't use reach the engine on macOS", "[integration][au]")
 {
-	struct Listener final : plugin::remote::EditorFrameListener
-	{
-		void frameAdjustSize(uint32_t& /*width*/, uint32_t& /*height*/) override {}
-		void frameResized(uint32_t /*width*/, uint32_t /*height*/) override {}
-		void frameClosed() override {}
-		void frameScaled(double /*scale*/) override {}
-		void frameKey(const plugin::KeyEvent& key) override { keys.push_back(key); }
-		void frameMoved(int32_t /*x*/, int32_t /*y*/, uint32_t /*width*/, uint32_t /*height*/) override {}
-		void framePressed() override {}
-		// Scancode, modifiers, down and repeat of the keys since the last call.
-		std::vector<std::array<uint32_t, 4>> heard()
-		{
-			std::vector<std::array<uint32_t, 4>> list;
-			for (const plugin::KeyEvent& key : std::exchange(keys, {}))
-				list.push_back({key.scancode, key.modifiers, key.down ? 1U : 0U, key.repeat ? 1U : 0U});
-			return list;
-		}
-		std::vector<plugin::KeyEvent> keys;
-	};
-	using Keys = std::vector<std::array<uint32_t, 4>>;
 	@autoreleasepool
 	{
 		pluginhost::EditorFrames frames(false, static_cast<uint32_t>(getpid()), [] {});
@@ -995,32 +1026,20 @@ TEST_CASE("the keys an editor doesn't use reach the engine on macOS", "[integrat
 		const std::unique_ptr<plugin::remote::EditorFrame> frame =
 			frames.factory()(plugin::WindowApi::Cocoa, "Keys", listener);
 		REQUIRE(frame);
-		NSView* const content = (__bridge NSView*)reinterpret_cast<void*>(static_cast<uintptr_t>(frame->window().handle));
+		NSView* const content = contentOf(*frame);
 		NSWindow* const window = content.window;
 		GnubaseTestKeyView* const view = [[GnubaseTestKeyView alloc] initWithFrame:content.bounds];
 		[content addSubview:view];
 		REQUIRE([window makeFirstResponder:view]);
 		const auto key = [window](NSEventType type, unsigned short code, NSEventModifierFlags flags = 0, bool repeat = false)
-		{
-			return [NSEvent keyEventWithType:type
-									location:NSZeroPoint
-							   modifierFlags:flags
-								   timestamp:0
-								windowNumber:window.windowNumber
-									 context:nil
-								  characters:@" "
-				 charactersIgnoringModifiers:@" "
-								   isARepeat:repeat
-									 keyCode:code];
-		};
-		constexpr unsigned short space = 49;
-		[window sendEvent:key(NSEventTypeKeyDown, space)];
-		[window sendEvent:key(NSEventTypeKeyDown, space, 0, true)];
+		{ return keyEvent(window, type, code, flags, repeat); };
+		[window sendEvent:key(NSEventTypeKeyDown, g_space)];
+		[window sendEvent:key(NSEventTypeKeyDown, g_space, 0, true)];
 		REQUIRE(listener.keys.size() == 2);
 		CHECK(listener.keys[0].character == ' ');
 		CHECK(listener.heard() == Keys{{44, 0, 1, 0}, {44, 0, 1, 1}});
-		[window sendEvent:key(NSEventTypeKeyUp, space)];
-		[window sendEvent:key(NSEventTypeKeyUp, space)]; // whose press went elsewhere
+		[window sendEvent:key(NSEventTypeKeyUp, g_space)];
+		[window sendEvent:key(NSEventTypeKeyUp, g_space)]; // whose press went elsewhere
 		CHECK(listener.heard() == Keys{{44, 0, 0, 0}});
 
 		// The view's own key, and one with modifiers, which has no character of AppKit's own.
@@ -1067,10 +1086,97 @@ TEST_CASE("the keys an editor doesn't use reach the engine on macOS", "[integrat
 		};
 		REQUIRE(releaseWithCommand(1));
 		CHECK(listener.heard() == Keys{{22, plugin::KeyEvent::Command, 0, 0}});
-		[window sendEvent:key(NSEventTypeKeyDown, space)];
+		[window sendEvent:key(NSEventTypeKeyDown, g_space)];
 		CHECK(listener.heard() == Keys{{44, 0, 1, 0}});
-		REQUIRE(releaseWithCommand(space));
+		REQUIRE(releaseWithCommand(g_space));
 		CHECK(listener.heard() == Keys{{44, plugin::KeyEvent::Command, 0, 0}});
+	}
+}
+
+TEST_CASE("the keys a CLAP or VST3 editor doesn't use reach the engine on macOS", "[integration]")
+{
+	@autoreleasepool
+	{
+		const bool clap = GENERATE(true, false);
+		CAPTURE(clap);
+		const std::unique_ptr<pluginhost::Format> format =
+			clap ? pluginhost::makeClapFormat() : pluginhost::makeVst3Format();
+		const std::unique_ptr<plugin::Factory> factory = format->load(
+			clap ? (std::filesystem::path(GNUBASE_TEST_PLUGINS_DIR) / "clap" / "gnubase-test-gain.clap").string()
+				 : GNUBASE_VST3_ADAPTERTEST);
+		LocalHost host;
+		const std::unique_ptr<plugin::Plugin> plugin = factory->create(factory->descriptor(0).id, host);
+		REQUIRE(plugin);
+		REQUIRE(plugin->init());
+
+		pluginhost::EditorFrames frames(false, static_cast<uint32_t>(getpid()), [] {});
+		Listener listener;
+		const std::unique_ptr<plugin::remote::EditorFrame> frame =
+			frames.factory()(plugin::WindowApi::Cocoa, "Keys", listener);
+		REQUIRE(frame);
+		auto& gui = ext<plugin::Gui>(*plugin);
+		REQUIRE(gui.guiCreate(plugin::WindowApi::Cocoa, false));
+		REQUIRE(gui.guiSetParent(frame->window()));
+		// The plugin's own view has the keys.
+		NSView* const view = contentOf(*frame).subviews.lastObject;
+		REQUIRE(view != nil);
+		NSWindow* const window = view.window;
+		REQUIRE([window makeFirstResponder:view]);
+		[window sendEvent:keyEvent(window, NSEventTypeKeyDown, g_space)];
+		[window sendEvent:keyEvent(window, NSEventTypeKeyUp, g_space)];
+		CHECK(listener.heard() == Keys{{44, 0, 1, 0}, {44, 0, 0, 0}});
+		gui.guiDestroy();
+		CHECK(contentOf(*frame).subviews.count == 0);
+	}
+}
+
+TEST_CASE("an editor hides while GNUbase is minimized on macOS", "[integration]")
+{
+	@autoreleasepool
+	{
+		const auto process = static_cast<uint32_t>(getpid()); // this test is GNUbase and the host process
+		platform::MinimizedNotice notice(process);
+		Listener listener;
+		const auto shows = [](pluginhost::EditorFrames& frames, const plugin::remote::EditorFrame& frame, bool visible)
+		{
+			return eventually(
+				[&]
+				{
+					frames.pump([] {});
+					return contentOf(frame).window.visible == visible;
+				});
+		};
+		{
+			pluginhost::EditorFrames frames(false, process, [] {});
+			const auto make = [&] { return frames.factory()(plugin::WindowApi::Cocoa, "Frame", listener); };
+			const std::unique_ptr<plugin::remote::EditorFrame> shown = make();
+			const std::unique_ptr<plugin::remote::EditorFrame> hidden = make();
+			const std::unique_ptr<plugin::remote::EditorFrame> late = make();
+			shown->show();
+			hidden->show();
+			CHECK(contentOf(*shown).window.visible);
+			notice.set(true);
+			CHECK(shows(frames, *shown, false));
+			CHECK(shows(frames, *hidden, false));
+			// What is shown and hidden meanwhile comes back that way.
+			late->show();
+			CHECK(!contentOf(*late).window.visible);
+			hidden->hide();
+			notice.set(false);
+			CHECK(shows(frames, *shown, true));
+			CHECK(shows(frames, *late, true));
+			CHECK(!contentOf(*hidden).window.visible);
+			notice.set(true);
+			CHECK(shows(frames, *shown, false));
+		}
+		// A host process that starts while GNUbase is minimized.
+		pluginhost::EditorFrames frames(false, process, [] {});
+		const std::unique_ptr<plugin::remote::EditorFrame> frame =
+			frames.factory()(plugin::WindowApi::Cocoa, "Frame", listener);
+		frame->show();
+		CHECK(!contentOf(*frame).window.visible);
+		notice.set(false);
+		CHECK(shows(frames, *frame, true));
 	}
 }
 
