@@ -294,7 +294,10 @@ Mode's settings (the manual does not exclude it).
   gain, the source and Head-Lock saved and undone, playing through an insert before the fader, heard when the channel
   that decodes or the signal's own track is soloed either way, carried by an export that leaves a channel before it
   out, taken away with its source or when the channel stops decoding, a source refused that would make a loop or has no
-  audio, and a Head-Lock change gliding while it plays; the Headphones switch gliding without a click or a gap, the channel's order switched
+  audio, and a Head-Lock change gliding while it plays; `tests/trackpresets_tests.cpp` and
+  `tests/dawproject_tests.cpp` leave the source behind in the project it was made in, where a track comes from another
+  project, and where a file names a source that is gone, has no audio or makes a loop; the Headphones switch gliding
+  without a click or a gap, the channel's order switched
   while it plays on a device, delay lines for 1OA at 192 kHz not used for 3OA at 48 kHz, and the built-in HRTF filters
   for every order and sample rate with the same response at 44.1, 48 and 96 kHz up to 16 kHz; a `[benchmark]` test
   reporting the convolution's real-time cost; and 25-component fourth-order Ambisonics through the strip's low cut,

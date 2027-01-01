@@ -105,6 +105,16 @@ namespace
 		return value.at(key).at("id").get<ObjectId>();
 	}
 
+	// The channel whose post-fader audio goes into that channel's decoder side-chain input (#190), or 0 for none.
+	ObjectId decoderSideChainOf(const Json& project, ObjectId channel)
+	{
+		for (const Json& each : project.at("channels"))
+			if (each.at("id") == channel)
+				return each.at("decoderSideChain").get<ObjectId>();
+		FAIL("no channel " << channel);
+		return 0;
+	}
+
 	std::string utf8(const std::filesystem::path& path)
 	{
 		return path.u8string();
@@ -2910,4 +2920,46 @@ TEST_CASE("a project with automation lanes their tracks lack loads without them 
 	CHECK_THAT(warnings.at(0).get<std::string>(), ContainsSubstring("automation lane 9001 was dropped"));
 	CHECK_THAT(warnings.at(1).get<std::string>(), ContainsSubstring("automation lane 9002 was dropped"));
 	CHECK(run(client, "project.get") == expected);
+}
+
+TEST_CASE("a project file keeps no head-locked source that is gone, has no audio or makes a loop", "[integration]")
+{
+	// A load takes the decoder's side-chain source only where it can play it (#190, pp. 861, 865): a file from
+	// another project or one written by hand may name a channel that isn't there, a MIDI channel, or one whose
+	// audio comes back from the channel that decodes.
+	const test::TempDir dir;
+	const std::string file = utf8(dir.path() / "headlocked.dawproject");
+	Engine engine;
+	Client client(engine);
+	const ObjectId room =
+		idOf(run(client, "bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}}), "bus");
+	const ObjectId group =
+		idOf(run(client, "track.add", {{"type", "group"}, {"name", "Ambi"}, {"format", "1OA"}}), "channel");
+	const ObjectId inner =
+		idOf(run(client, "track.add", {{"type", "group"}, {"name", "Inner"}, {"format", "1OA"}}), "channel");
+	const ObjectId music = idOf(run(client, "track.add", {{"type", "audio"}, {"name", "Music"}}), "channel");
+	const ObjectId midi = idOf(run(client, "track.add", {{"type", "midi"}}), "channel");
+	run(client, "channel.set", {{"channel", group}, {"output", inner}});
+	run(client, "channel.set", {{"channel", group}, {"decoderSideChain", music}});
+	run(client, "project.save", {{"path", file}});
+	auto entries = readZip(file);
+
+	// The source the file names plays, so it stays: the project it went into can make nothing of it, but this one
+	// still has the channel.
+	run(client, "project.load", {{"path", file}});
+	CHECK(decoderSideChainOf(run(client, "project.get"), group) == music);
+
+	for (const ObjectId source : {ObjectId{999999}, midi, inner})
+	{
+		INFO("source " << source);
+		Json extension = Json::parse(entries.at("gnubase.json"));
+		for (Json& channel : extension.at("project").at("channels"))
+			if (channel.at("id") == group)
+				channel["decoderSideChain"] = source;
+		entries["gnubase.json"] = extension.dump();
+		writeZip(file, entries);
+		run(client, "project.load", {{"path", file}});
+		const Json loaded = run(client, "project.get");
+		CHECK(decoderSideChainOf(loaded, group) == 0);
+	}
 }

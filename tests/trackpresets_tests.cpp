@@ -2768,3 +2768,29 @@ TEST_CASE("track import refuses a recording loop introduced by parent replacemen
 		ContainsSubstring("routing loop"));
 	CHECK(run(client, "project.get") == before);
 }
+
+TEST_CASE("a track imported from another project keeps no head-locked source", "[integration]")
+{
+	// The decoder's side-chain source belongs to the project it was made in (#190, pp. 861, 865): the channel the
+	// file names is another project's channel or none at all, so the import brings the track without it.
+	const test::TempDir dir;
+	const std::string archive = (dir.path() / "Ambi.dawproject").u8string();
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const ObjectId room = run(client, "bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("bus")
+							  .at("id")
+							  .get<ObjectId>();
+	const Added ambi = add(client, {{"type", "audio"}, {"name", "Ambi"}, {"format", "1OA"}});
+	const Added music = add(client, {{"type", "audio"}, {"name", "Music"}});
+	run(client, "channel.set", {{"channel", ambi.channel}, {"output", room}});
+	run(client, "channel.set", {{"channel", ambi.channel}, {"decoderSideChain", music.channel}});
+	CHECK(channelJson(client, ambi.channel).at("decoderSideChain") == music.channel);
+	run(client, "track.export", {{"tracks", {ambi.track}}, {"path", archive}});
+
+	run(client, "project.new");
+	run(client, "track.import", {{"path", archive}});
+	const Json imported = channelOf(run(client, "project.get"), "Ambi");
+	CHECK(imported.at("format") == "1OA");
+	CHECK(imported.at("decoderSideChain") == 0);
+}
