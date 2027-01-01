@@ -4284,18 +4284,18 @@ TEST_CASE("the lower zone's key editor at its default size gives the note displa
 	"[ui]")
 {
 	// The lower zone at its default 240 dp, with the Velocity lane and the footer below the note display: the lanes
-	// give way first, down to their footer, and their list scrolls (#1775). The window is 1024 x 768 pixels, as large
-	// as CI's Linux screen lets it be: at a dp ratio of 1 the toolbar is two rows, the note display, under the ruler's
+	// give way first, down to their footer, and their list scrolls (#1775). The window is 1024 x 720 pixels, as high
+	// as CI's Windows screen lets it be: at a dp ratio of 1 the toolbar is two rows, the note display, under the ruler's
 	// 20 dp (#2883), is higher than the lanes, and in a lower zone of 400 dp the lanes keep their whole height; at 1.5,
-	// 683 x 512 dp, the toolbar wraps to three rows and leaves less than the note display's 40% and the lanes, so the
-	// lanes are down to their footer. At 2, 512 x 384 dp, it would wrap to five rows, but stays at three, hiding the
+	// 683 x 480 dp, the toolbar wraps to three rows and leaves less than the note display's 40% and the lanes, so the
+	// lanes are down to their footer. At 2, 512 x 360 dp, it would wrap to five rows, but stays at three, hiding the
 	// items that don't fit
 	// (#2169), so the editor keeps the lanes' footer and part of the note display.
 	for (const float ratio : {1.0F, 1.5F, 2.0F})
 	{
 		INFO("dp ratio " << ratio);
 		const auto px = [ratio](double dp) { return dp * ratio; };
-		Fixture f({1024, 768});
+		Fixture f({1024, 720});
 		f.app.call("editor.close", {{"editor", "window"}});
 		REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() == nullptr; }));
 		f.app.setDpRatio(ratio);

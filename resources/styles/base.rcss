@@ -3267,15 +3267,24 @@ splitter.column .splitter-grip-horizontal
 
 .docking [tabbar=bottom] > tabset > tabs
 {
-	padding: 2dp 6dp 2dp 36dp;
+	height: 24dp;
+	min-height: 24dp;
+	padding: 1dp 6dp 1dp 36dp;
+}
+
+/* A little lower than tabs elsewhere: the editors above them need the height in a low window. */
+.docking [tabbar=bottom] > tabset > tabs tab
+{
+	height: 22dp;
+	padding-top: 3dp;
 }
 
 .docking [tabbar=bottom] > .zone-close
 {
 	position: absolute;
 	left: 6dp;
-	bottom: 2dp;
-	height: 24dp;
+	bottom: 1dp;
+	height: 22dp;
 	z-index: 1;
 }
 
