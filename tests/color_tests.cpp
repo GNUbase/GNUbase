@@ -7,6 +7,7 @@
 #include "engine/document/document.h"
 #include "engine/engine.h"
 #include "engine/time/tempomap.h"
+#include "testutils/moviefiles.h"
 #include "testutils/pseudoaudit.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
@@ -685,6 +686,56 @@ TEST_CASE("the color menu colors the selected events, or else the selected track
 	window.click("#color-menu menuitem[color=\"\"]");
 	REQUIRE(window.app.waitUntil([&] { return window.project().at("tracks")[1].at("color").is_null(); }));
 	CHECK(window.project().at("tracks")[0].at("color") == "#2040e0");
+}
+
+TEST_CASE("the color menu colors the audio event of a mixed selection and leaves the video event alone", "[ui]")
+{
+	ProjectWindow window;
+	window.app.appUi().docking().setSectionHidden("project", "toolbar", "quantize", true); // room for #select-color
+	window.app.call("project.set", {{"colors", {{{"name", "Warm"}, {"color", "#e04020"}}}}});
+	const auto audio = window.app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");
+	const Json media =
+		window.app.call("media.add", {{"path", "take.wav"}, {"sampleRate", 48000}, {"channels", 1}, {"length", 480000}})
+			.at("media");
+	const Json clip = window.app.call("clip.add", {{"media", media.at("id")}}).at("clip");
+	const auto event =
+		window.app
+			.call("audioEvent.add", {{"track", audio}, {"clip", clip.at("id")}, {"position", 0}, {"length", 24000}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	const test::TempDir dir;
+	const auto avi = dir.path() / "clip.avi";
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100));
+	const Json videoMedia = window.app.call("media.add", {{"path", avi.u8string()}}).at("media");
+	const auto videoTrack =
+		window.app.call("track.add", {{"type", "video"}, {"timeBase", "linear"}}).at("track").at("id");
+	const auto video =
+		window.app
+			.call("videoEvent.add",
+				{{"media", videoMedia.at("id")}, {"track", videoTrack}, {"position", 48000}, {"end", 144000}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			const Json project = window.display.project();
+			return !project.value("audioEvents", Json::array()).empty() &&
+				!project.value("videoEvents", Json::array()).empty();
+		}));
+
+	window.display.select({event, video});
+	window.click("#select-color");
+	CHECK(window.elements("#color-menu menuitem").at(0).value("text", "") == "Set Event Color to Track");
+	window.click("#color-menu menuitem[color=\"#e04020\"]");
+	REQUIRE(window.app.waitUntil([&] { return window.project().at("audioEvents")[0].at("color") == "#e04020"; }));
+	const Json videos = window.project().at("videoEvents");
+	REQUIRE(videos.size() == 1);
+	CHECK(videos[0].at("id") == video);
+	CHECK(videos[0].at("position") == 48000);
+	CHECK(videos[0].at("end") == 144000);
+	CHECK(videos[0].at("offset") == 0);
 }
 
 TEST_CASE("Select Colors by Name lists the color panes' colors by name, else they show swatches", "[ui]")
