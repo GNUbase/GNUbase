@@ -701,7 +701,7 @@
 	pointer-events: none; /* the note or the expression editor's area takes the mouse */
 }
 
-/* A selected point (p. 1311): a thicker line, visible without a theme color of its own yet. */
+/* A selected point (p. 1311): a thicker line, so that it also stands out with a Parameter Color. */
 .key-expression-step.selected
 {
 	height: 3dp;

@@ -1642,6 +1642,10 @@
 	{
 		background-color: #a07be0;
 	}
+	.key-expression-editor .key-expression-step.selected
+	{
+		background-color: #eceef0;
+	}
 	.in-place-editor
 	{
 		background-color: #101113;

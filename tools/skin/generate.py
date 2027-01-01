@@ -1303,6 +1303,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".key-expression-editor", {"background-color": c["surfaceRaised"],
                                     "border-width": f"{widths['hairline']}px", "border-color": c["accent"]}),
         (".key-expression-editor .key-expression-step", {"background-color": c["accent2"]}),
+        (".key-expression-editor .key-expression-step.selected", {"background-color": c["text"]}),
         # The in-place editor (docs/features/in-place-editor.md): opaque over its track's events, a line below it
         (".in-place-editor", {"background-color": c["background"], "border-bottom-width": f"{widths['hairline']}px",
                               "border-bottom-color": c["border"]}),
