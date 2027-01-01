@@ -334,19 +334,21 @@ TEST_CASE("an articulation shows a symbol in place of its name and is sorted int
 	const auto id = f.strings();
 	const Json articulations = {{{"name", "Arco"}, {"type", "direction"}, {"group", 0}, {"symbol", "!"}},
 		{{"name", "Pizzicato"}, {"type", "direction"}, {"group", 0}, {"category", "Technique"}},
-		{{"name", "Staccato"}, {"type", "attribute"}, {"group", 1}, {"symbol", "."}, {"category", "Length"}}};
+		{{"name", "Staccato"}, {"type", "attribute"}, {"group", 1}, {"symbol", "stacc."}, {"category", "Length"}},
+		{{"name", "Spiccato"}, {"type", "direction"}, {"group", 0}, {"display", "symbol"}, {"symbol", "staccatissimo"},
+			{"category", "Length"}}};
 	const Json shown = f.call("articulationMap.set", {{"map", id}, {"articulations", articulations}}).at("map");
 	CHECK(shown.at("articulations").at(0) == articulations.at(0));
 	CHECK(shown.at("articulations").at(1) == articulations.at(1));
 	CHECK(shown.at("articulations").at(2) == articulations.at(2));
+	CHECK(shown.at("articulations").at(3) == articulations.at(3));
 	// A map that gives neither, as one saved before #3381 does, has neither to show.
-	const Json plain = f
-						   .call("articulationMap.set",
-							   {{"map", id},
-								   {"articulations",
-									   {{{"name", "Arco"}, {"type", "direction"}, {"group", 0}},
-										   {{"name", "Pizzicato"}, {"type", "direction"}, {"group", 0}},
-										   {{"name", "Staccato"}, {"type", "attribute"}, {"group", 1}}}}})
+	const Json plain = f.call("articulationMap.set",
+							{{"map", id},
+								{"articulations",
+									{{{"name", "Arco"}, {"type", "direction"}, {"group", 0}},
+										{{"name", "Pizzicato"}, {"type", "direction"}, {"group", 0}},
+										{{"name", "Staccato"}, {"type", "attribute"}, {"group", 1}}}}})
 						   .at("map");
 	CHECK(plain.at("articulations").at(0) == Json{{"name", "Arco"}, {"type", "direction"}, {"group", 0}});
 	f.call("history.undo");
@@ -358,6 +360,47 @@ TEST_CASE("an articulation shows a symbol in place of its name and is sorted int
 	f.call("articulationMap.export", {{"map", id}, {"path", file}});
 	const Json imported = f.call("articulationMap.import", {{"path", file}}).at("map");
 	CHECK(imported.at("articulations") == articulations);
+
+	// A symbol that isn't one of those the artwork draws is refused, as is a display that is neither of the two
+	// (#3381, p. 1277). The map has one articulation at a time, so the sound slots that play them go.
+	f.call("articulationMap.set", {{"map", id}, {"slots", Json::array()}});
+	CHECK_THAT(
+		f.fails("articulationMap.set",
+			{{"map", id},
+				{"articulations", Json::array({{{"name", "Arco"}, {"display", "graphic"}, {"symbol", "staccato"}}})}}),
+		ContainsSubstring("display must be one of"));
+	CHECK_THAT(
+		f.fails("articulationMap.set",
+			{{"map", id},
+				{"articulations", Json::array({{{"name", "Arco"}, {"display", "symbol"}, {"symbol", "sparkle"}}})}}),
+		ContainsSubstring("isn't one of the symbols"));
+	// The text it shows may be anything, and a symbol it shows needn't be set yet.
+	CHECK(f.call("articulationMap.set",
+			   {{"map", id},
+				   {"articulations", Json::array({{{"name", "Arco"}, {"display", "text"}, {"symbol", "any text"}}})}})
+			  .at("map")
+			  .at("articulations")
+			  .at(0) == Json{{"name", "Arco"}, {"type", "direction"}, {"group", 0}, {"symbol", "any text"}});
+	CHECK(f.call("articulationMap.set",
+			   {{"map", id}, {"articulations", Json::array({{{"name", "Arco"}, {"display", "symbol"}}})}})
+			  .at("map")
+			  .at("articulations")
+			  .at(0) == Json{{"name", "Arco"}, {"type", "direction"}, {"group", 0}, {"display", "symbol"}});
+
+	// Saved and loaded, the display comes along too.
+	f.call("articulationMap.set", {{"map", id}, {"articulations", articulations}});
+	const std::string project = (dir.path() / "symbols.dawproject").u8string();
+	f.call("project.save", {{"path", project}});
+	f.call("project.new");
+	f.call("project.load", {{"path", project}});
+	CHECK(f.maps().at(0).at("articulations") == articulations);
+	// Every symbol the engine takes has the artwork that the setup draws for it.
+	for (const std::string& symbol : engine::midi::articulationSymbols())
+	{
+		INFO(symbol);
+		CHECK(std::filesystem::exists(
+			std::filesystem::path(GNUBASE_RESOURCES_DIR) / "icons" / ("articulation-" + symbol + ".svg")));
+	}
 }
 
 TEST_CASE("articulation maps have MIDI 2.0 attribute outputs and old maps load unchanged", "[integration]")
@@ -859,18 +902,18 @@ TEST_CASE("note.setArticulation sets an attribute in place of its group's, or ta
 	// view whose copy of the project is behind changes nothing but which way the choice goes.
 	Fixture f;
 	const Json map = f.call("articulationMap.add",
-						   {{"name", "Strings"},
-							   {"groups", {"Length", "Technique"}},
-							   {"articulations",
-								   {{{"name", "Staccato"}, {"type", "attribute"}, {"group", 0}},
-									   {{"name", "Legato"}, {"type", "attribute"}, {"group", 0}},
-									   {{"name", "SulTasto"}, {"type", "attribute"}, {"group", 1}}}}})
-						   .at("map");
+						  {{"name", "Strings"}, {"groups", {"Length", "Technique"}},
+							  {"articulations",
+								  {{{"name", "Staccato"}, {"type", "attribute"}, {"group", 0}},
+									  {{"name", "Legato"}, {"type", "attribute"}, {"group", 0}},
+									  {{"name", "SulTasto"}, {"type", "attribute"}, {"group", 1}}}}})
+						 .at("map");
 	f.call("track.set", {{"track", f.track}, {"articulationMap", map.at("id")}});
 	const Json added = f.call("note.add",
 		{{"part", f.part},
-			{"notes", {{{"position", 0}, {"length", g_quarter}, {"pitch", 60}},
-						  {{"position", g_quarter}, {"length", g_quarter}, {"pitch", 64}}}}});
+			{"notes",
+				{{{"position", 0}, {"length", g_quarter}, {"pitch", 60}},
+					{{"position", g_quarter}, {"length", g_quarter}, {"pitch", 64}}}}});
 	const auto first = added.at("notes").at(0).at("id").get<uint64_t>();
 	const auto second = added.at("notes").at(1).at("id").get<uint64_t>();
 	f.call("note.set", {{"part", f.part}, {"notes", {{{"id", first}, {"articulations", {"Staccato", "SulTasto"}}}}}});
@@ -885,21 +928,22 @@ TEST_CASE("note.setArticulation sets an attribute in place of its group's, or ta
 	REQUIRE(attributesOf(first) == Json{"Staccato", "SulTasto"});
 
 	// Legato takes Staccato's place in the group Length on each note, and leaves SulTasto of the other group.
-	const Json changed = f.call("note.setArticulation", {{"part", f.part}, {"articulation", "Legato"},
-															 {"notes", {first, second}}});
+	const Json changed =
+		f.call("note.setArticulation", {{"part", f.part}, {"articulation", "Legato"}, {"notes", {first, second}}});
 	CHECK(changed.at("notes").size() == 2);
 	CHECK(attributesOf(first) == Json{"SulTasto", "Legato"});
 	CHECK(attributesOf(second) == Json{"Legato"});
 	// Twice: nothing changes the second time.
 	CHECK(f.call("note.setArticulation", {{"part", f.part}, {"articulation", "Legato"}, {"notes", {first, second}}})
-			  .at("notes")
-			  .empty());
+			.at("notes")
+			.empty());
 	// A name the map doesn't have as an attribute comes alone and goes alone.
 	f.call("note.setArticulation", {{"part", f.part}, {"articulation", "Marcato"}, {"notes", {first}}});
 	CHECK(attributesOf(first) == Json{"SulTasto", "Legato", "Marcato"});
 	// With on false the attribute goes from every note named, as one undo step that history.undo takes back.
 	const auto position = f.call("history.get").at("position").get<int64_t>();
-	f.call("note.setArticulation", {{"part", f.part}, {"articulation", "Legato"}, {"on", false}, {"notes", {first, second}}});
+	f.call("note.setArticulation",
+		{{"part", f.part}, {"articulation", "Legato"}, {"on", false}, {"notes", {first, second}}});
 	CHECK(attributesOf(first) == Json{"SulTasto", "Marcato"});
 	CHECK(attributesOf(second).empty());
 	CHECK(f.call("history.get").at("position").get<int64_t>() == position + 1);

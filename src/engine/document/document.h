@@ -2350,19 +2350,27 @@ namespace gnubase::engine
 		Direction, // valid from its position to the next direction of its group: articulation controller events
 	};
 
+	// Whether an articulation shows text or a symbol in place of its name (#3381, p. 1277).
+	enum class ArticulationDisplay : uint8_t
+	{
+		Text,   // the text in `symbol`, which may be any run of characters
+		Symbol, // the symbol `symbol` names, one of midi::articulationSymbols()
+	};
+
 	struct Articulation
 	{
 		std::string name; // unique in its map
 		ArticulationType type = ArticulationType::Direction;
-		int group = 0;        // its mutual exclusion group: an index into the map's groups
-		std::string symbol;   // what it shows in place of its name, empty for its name (#3381, pp. 1269, 1276)
+		int group = 0; // its mutual exclusion group: an index into the map's groups
+		ArticulationDisplay display = ArticulationDisplay::Text;
+		std::string symbol;   // what it shows in place of its name, empty for its name (#3381, pp. 1269, 1277)
 		std::string category; // what it is sorted into, as the combinations list shows it, empty for none
 	};
 
 	inline bool operator==(const Articulation& a, const Articulation& b)
 	{
-		return std::tie(a.name, a.type, a.group, a.symbol, a.category) ==
-			std::tie(b.name, b.type, b.group, b.symbol, b.category);
+		return std::tie(a.name, a.type, a.group, a.display, a.symbol, a.category) ==
+			std::tie(b.name, b.type, b.group, b.display, b.symbol, b.category);
 	}
 
 	// What an output mapping sends: a note (a key switch), a control change, a program change or a MIDI 2.0 note-on

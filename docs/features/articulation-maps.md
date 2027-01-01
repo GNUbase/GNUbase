@@ -75,9 +75,14 @@ removed).
   away with `on` false; a name the map doesn't have as an attribute comes and goes alone. The command reads the
   notes itself, so a view whose copy of the project is behind changes nothing but which way the choice goes, and it
   is one undo step. `ui::toggleAttribute` does the same for a copy a view already has.
-- **Symbols and categories** (#3381, pp. 1269, 1276). An articulation may say what it shows in place of its name,
-  `symbol`, and the category it is sorted into, `category` (both `articulationMap.set`, saved with the map, exported
-  and imported back, and left out of the map's JSON where empty). Neither changes what plays.
+- **Text, symbols and categories** (#3381, pp. 1269, 1276-1277). An articulation shows its name, a text of its own or
+  one of the symbols the artwork draws, which `display` says: `text`, the default, where `symbol` is the text, or
+  `symbol`, where `symbol` is the id of one of `midi::articulationSymbols()`, which names
+  `resources/icons/articulation-<id>.svg`: staccato, staccatissimo, accent, marcato, tenuto, fermata, trill, mordent,
+  turn, glissando, down-bow, up-bow, harmonic and stopped. A symbol that isn't one of them is refused, and an empty
+  `symbol` shows the name in both. It is sorted into the category `category`, a text of the user's. All of them are
+  `articulationMap.set`, saved with the map, exported and imported back, left out of the map's JSON where text, empty
+  and none, so that older maps load as they were, and none changes what plays.
 - **Muted articulations** (#1684, p. 1289). A direction with `muted` (`controller.add`, `controller.set`; other
   controller events have it too, #719) and the attributes in a note's `mutedArticulations` (`note.add`, `note.set`: only
   attributes the note has, each once, and an attribute that goes is no longer muted; a loaded project's too, #1762)
@@ -199,8 +204,10 @@ removed).
   Map asks for the new map's name in its dialog (p. 1267, `resources/ui/articulation-add-map.rml`), which adds it on OK
   and says what is missing when the name is empty; with a track, Import Key Switches beside Add Map, checked, makes it
   import the track's key switches too (p. 1285). On the right the selected map: its name, Remote Trigger (Key Switch or
-  Program Change) and latch; its groups; its articulations with their type and group; its sound slots with their
-  articulations (names separated by commas) and remote trigger; the output mapping (status note, controller, program or
+  Program Change) and latch; its groups; its articulations with their type, group, display, the text they show or a
+  drop-down of the symbols, and category (pp. 1269, 1277); its sound slots with their articulations (names separated by
+  commas, and what an articulation shows drawn beside them where it shows a symbol) and remote trigger; the output
+  mapping (status note, controller, program or
   attribute; data 1 and data 2; on or off events, which an attribute output doesn't show, its Data 1 being its type
   16-31 and its Data 2 its 16-bit data, and switching status keeps both in range) and MIDI modifiers (channel 1-16 or
   empty for the notes' own, length and velocity in percent, transpose) of the slot picked with its radio button, which
@@ -253,10 +260,19 @@ removed).
   the MIDI inputs (`midi.activityListen`) until the next key switch, or program change for a map that triggers by those,
   comes, says which key it waits for in its message, and gives it to that slot (`articulationMap.set`). The articulation
   combinations (pp. 1275-1276) list a check box for each articulation of the map by group, the picked slot's checked,
-  written again when a group or an articulation changes or the picked slot's articulations are typed (#1667); Apply to
-  Slot gives the picked slot the checked ones, and the search shows only the articulations whose names have one of its
-  terms, separated by `OR` or `|`. The MIDI modifiers have Attack Compensation, Separation and the pitch and velocity
-  ranges too.
+  written again when a group or an articulation changes or the picked slot's articulations are typed (#1667), sorted by
+  category under a heading for each (`.combination-category`, the articulations of no category first under No Category),
+  each showing what its articulation shows instead of its name; a click on a heading collapses its articulations
+  (`.combinations`, which then has the state class `hidden`) and shows the expand icon in place of the collapse icon,
+  and the buttons Expand All and Collapse All do so for every category of every group (p. 1276). Apply to Slot gives the
+  picked slot the checked ones, and the search shows only the articulations whose names have one of its terms, separated
+  by `OR` or `|`, with the headings of the categories it leaves without articulations hidden (the state class
+  `searched-out`). Add Custom Articulation shows the pane below them (pp. 1276-1278, `#custom-articulation`): the name
+  of the new articulation (none: the setup says `articulationMaps.articulationNameRequired`), its display and the text
+  or symbol it shows, its type, and under Advanced its category, which Add Articulation sends with
+  `articulationMap.set`; the articulation goes to the end of the map's articulations, in the first group, since the pane
+  has no group, the pane hides and its fields are empty again. The MIDI modifiers have Attack Compensation, Separation
+  and the pitch and velocity ranges too.
 - **Inspector** ([inspector.md](inspector.md), p. 1263): MIDI and instrument tracks' Articulation Map section chooses
   the track's map, or No Map (`track.set articulationMap`), and opens the setup.
 - **Articulations lane** (`ui::ControllerLanes`, pp. 1287-1289): the lane type `articulations` of the key, drum and
@@ -337,12 +353,12 @@ removed).
 
 ## Not yet
 
-Playback techniques, aliases and fallbacks and Add Custom Articulation (pp. 1276-1278); articulations shown by their
-symbols in the editors' lanes and menus, which the setup's combinations and fields show; a slot's
-length for the notes played into a track, which aren't known to end yet; a slot's color chosen in the setup, which is
-set through `articulationMap.set`; importing the reference's own files and other applications' maps. MIDI 2.0 input
-attributes on Windows need the Windows MIDI Services backend switched on
-([windows-midi-services.md](windows-midi-services.md)).
+The playback technique, alias and fallback of a custom articulation, which its pane's Advanced section lacks (pp.
+1277-1278); articulations shown by their symbols in the editors' lanes and menus, which the setup, its combinations and
+its fields show, since the lane's names and its items are text; a slot's length for the notes played into a track, which
+aren't known to end yet; a slot's color chosen in the setup, which is set through `articulationMap.set`; importing the
+reference's own files and other applications' maps. MIDI 2.0 input attributes on Windows need the Windows MIDI Services
+backend switched on ([windows-midi-services.md](windows-midi-services.md)).
 
 ## Checks
 
@@ -386,7 +402,15 @@ attributes on Windows need the Windows MIDI Services backend switched on
   maps showing that map; B removed through the engine API while A and C are selected and A shown, which keeps A and C
   selected and A shown, the Latch Mode then changing A and C and not D; the Remote Trigger Mode of the selected maps
   hiding the keyboard preview of the map shown, an undo showing it again; Remove Map of two maps selecting the one left
-  after one undo step, and Export Map asking for a file for each of them, named after the map. The ones after it (#1580):
+  after one undo step, and Export Map asking for a file for each of them, named after the map. Two more (#3381, pp.
+  1269, 1276-1277): an articulation that shows text or a symbol, the text field and the drop-down of the symbols the
+  display switches between, the symbol drawn beside the name in the articulations list and in the sound slots, and one
+  chosen for another articulation coming to the map and to the list; the combinations sorted by category under a heading
+  for each, Collapse All hiding every category's articulations and Expand All showing them again, a click on a heading
+  collapsing its own, and the search hiding the headings of the categories it leaves without articulations. Its last one
+  (#3381, pp. 1276-1278) checks Add Custom Articulation: the pane its button shows and hides, what it says when the name
+  is empty, and the articulation it adds with the name, the type Attribute, the category and the symbol typed, which the
+  combinations then list under its category. The ones after it (#1580):
   groups collapsed and expanded with the lane's
   buttons, which the other lanes don't have, and their names, an attribute erased in a collapsed row, the sound slots
   lane hidden and shown; directions and attributes' notes selected with the object selection tool and Shift, Delete and

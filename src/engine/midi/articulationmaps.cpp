@@ -999,8 +999,16 @@ namespace gnubase::engine::midi
 				check(type == "direction" || type == "attribute", name + "type must be direction or attribute");
 				articulation.type = type == "attribute" ? ArticulationType::Attribute : ArticulationType::Direction;
 				articulation.group = items[i].value("group", 0);
-				// What it shows in place of its name, and the category it is sorted into (#3381, pp. 1269, 1276).
+				// Whether it shows text or a symbol, what it shows in place of its name, and the category it is
+				// sorted into (#3381, pp. 1269, 1276-1277).
+				const auto display = items[i].value("display", std::string("text"));
+				check(display == "text" || display == "symbol", name + "display must be text or symbol");
+				articulation.display = display == "symbol" ? ArticulationDisplay::Symbol : ArticulationDisplay::Text;
 				articulation.symbol = items[i].value("symbol", std::string());
+				if (articulation.display == ArticulationDisplay::Symbol && !articulation.symbol.empty())
+					check(std::find(articulationSymbols().begin(), articulationSymbols().end(), articulation.symbol) !=
+							articulationSymbols().end(),
+						name + "symbol isn't one of the symbols an articulation can show");
 				articulation.category = items[i].value("category", std::string());
 				map.articulations.push_back(std::move(articulation));
 			}
@@ -1032,6 +1040,13 @@ namespace gnubase::engine::midi
 		return map;
 	}
 
+	const std::vector<std::string>& articulationSymbols()
+	{
+		static const std::vector<std::string> symbols = {"staccato", "staccatissimo", "accent", "marcato", "tenuto",
+			"fermata", "trill", "mordent", "turn", "glissando", "down-bow", "up-bow", "harmonic", "stopped"};
+		return symbols;
+	}
+
 	void registerArticulationMapCommands(ProjectModel& model, Engine& engine)
 	{
 		const Json idSchema = {{"type", "integer"}};
@@ -1045,7 +1060,8 @@ namespace gnubase::engine::midi
 		};
 		const Json articulationSchema =
 			object({{"name", stringSchema}, {"type", {{"type", "string"}, {"enum", {"direction", "attribute"}}}},
-					   {"group", idSchema}, {"symbol", stringSchema}, {"category", stringSchema}},
+					   {"group", idSchema}, {"display", {{"type", "string"}, {"enum", {"text", "symbol"}}}},
+					   {"symbol", stringSchema}, {"category", stringSchema}},
 				{"name"});
 		const Json outputSchema =
 			object({{"status", {{"type", "string"}, {"enum", {"note", "controller", "program", "attribute"}}}},
@@ -1072,7 +1088,9 @@ namespace gnubase::engine::midi
 			"groups, the first the most important (at least one); articulations, each {name, type, group, symbol, "
 			"category}: a direction (the default), valid from its articulation controller event (controller.add type "
 			"articulation) to the next one of its group, or an attribute, valid for the notes that have it (note.add "
-			"articulations), its group's index, what it shows in place of its name, empty for its name (p. 1269), and "
+			"articulations), its group's index, display (text, the default, or symbol, which says that symbol names "
+			"one of the symbols resources/icons draws, staccato and the like, p. 1277), symbol (what it shows in "
+			"place of its name, empty for its name, text or a symbol's id by display, pp. 1269, 1277), and "
 			"the category it is sorted into, empty for none (p. 1276); slots, the sound slots, the first the default: "
 			"{name, color (#rrggbb or empty), "
 			"articulations (by name, at most one of each group), trigger (the remote trigger, a key or a program "
@@ -1209,8 +1227,10 @@ namespace gnubase::engine
 			Json json = {{"name", articulation.name},
 				{"type", articulation.type == ArticulationType::Attribute ? "attribute" : "direction"},
 				{"group", articulation.group}};
-			// What it shows in place of its name and the category it is sorted into, when it has them
-			// (#3381, pp. 1269, 1276).
+			// How it shows what it shows, what that is and the category it is sorted into, when it has them
+			// (#3381, pp. 1269, 1276-1277). A symbol has the display that says so; text is the default.
+			if (articulation.display == ArticulationDisplay::Symbol)
+				json["display"] = "symbol";
 			if (!articulation.symbol.empty())
 				json["symbol"] = articulation.symbol;
 			if (!articulation.category.empty())

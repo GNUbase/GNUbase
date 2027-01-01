@@ -64,6 +64,10 @@ namespace gnubase::engine::midi
 	// A new map (Add Map, p. 1280): one group and neither articulations nor sound slots.
 	ArticulationMap newArticulationMap();
 
+	// The symbols an articulation may show in place of its name (#3381, p. 1277), by id: the UI draws the one a
+	// map names, resources/icons/articulation-<id>.svg.
+	const std::vector<std::string>& articulationSymbols();
+
 	// Registers articulationMap.add, articulationMap.set, articulationMap.remove, articulationMap.export,
 	// articulationMap.import, articulationMap.soundSlots, articulationMap.remoteTriggers and
 	// articulationMap.setTriggerMode.
