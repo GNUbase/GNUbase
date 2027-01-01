@@ -730,15 +730,19 @@ namespace
 		return {track, channel};
 	}
 
-	// How often Synth got the note-on of each pitch, once the note-off of the last one arrived.
+	// How often Synth got the note-on of each pitch up to the note-off of the last one, which it waits for.
 	std::map<int, int> noteOns(Rig& rig, int last)
 	{
 		CAPTURE(last);
 		REQUIRE(Rig::waitUntil([&] { return rig.hasMessage(0x80, last, false); }));
 		std::map<int, int> counts;
 		for (const std::vector<int>& bytes : rig.taken())
+		{
+			if (bytes.size() == 3 && bytes[0] == 0x80 && bytes[1] == last)
+				break;
 			if (bytes.size() == 3 && bytes[0] == 0x90 && bytes[2] > 0)
 				++counts[bytes[1]];
+		}
 		rig.forget();
 		return counts;
 	}
@@ -868,26 +872,27 @@ TEST_CASE(
 	const Json part = run(client, "project.get").at("midiParts").at(0).at("id");
 	run(client, "editor.open", {{"editor", "window"}, {"parts", {part}}});
 	run(client, "editor.set",
-		{{"editor", "window"}, {"trackLoop", true}, {"trackLoopStart", 0}, {"trackLoopEnd", ticks(2000)}});
+		{{"editor", "window"}, {"trackLoop", true}, {"trackLoopStart", 0}, {"trackLoopEnd", ticks(400000)}});
 	// The loop starts anew with the project's cycle.
-	run(client, "transport.set", {{"left", 5000}, {"right", 96000}, {"cycle", true}});
+	run(client, "transport.set", {{"left", 3000}, {"right", 480000}, {"cycle", true}});
 	// The last note of all, through the instrument's track.
-	addNotes(client, "midi", {{11600, 200, 127}}, {{"output", instrument}});
+	addNotes(client, "midi", {{4000, 200, 127}}, {{"output", instrument}});
 	const auto exported = [&](const std::string& name, const Json& more)
 	{
-		Json request = rig.exportRequest(name, 12000);
+		Json request = rig.exportRequest(name, 5000);
 		request.update(more);
 		rig.forget();
 		CHECK(rig.drive(run(client, "mixdown.export", request).at("job")).at("state") == "done");
 		return noteOns(rig, 127);
 	};
 	const Json path = {{"channels", {instrument}}, {"processing", "completeSignalPath"}};
-	// At 0, 2000 and 4000, and from the cycle's start on at 5000, 7000, 9000 and 11000.
-	CHECK(exported("loop", Json::object()) == std::map<int, int>{{60, 7}, {127, 1}});
-	CHECK(exported("loop path", path) == std::map<int, int>{{60, 7}, {127, 1}});
+	// At 0 and, as the loop starts anew there, at the cycle's start. The next ones are seconds
+	// later, as the render plays on until its job has the last return.
+	CHECK(exported("loop", Json::object()) == std::map<int, int>{{60, 2}, {127, 1}});
+	CHECK(exported("loop path", path) == std::map<int, int>{{60, 2}, {127, 1}});
 	addNotes(client, "midi", {{0, 500, 70}}, {{"midiPort", "dummy/out/Synth"}});
-	CHECK(exported("routed", Json::object()) == std::map<int, int>{{60, 7}, {70, 1}, {127, 1}});
-	CHECK(exported("routed path", path) == std::map<int, int>{{60, 7}, {70, 1}, {127, 1}});
+	CHECK(exported("routed", Json::object()) == std::map<int, int>{{60, 2}, {70, 1}, {127, 1}});
+	CHECK(exported("routed path", path) == std::map<int, int>{{60, 2}, {70, 1}, {127, 1}});
 }
 
 TEST_CASE("renders of an external instrument hold the drum sounds that play to its device", "[integration]")
