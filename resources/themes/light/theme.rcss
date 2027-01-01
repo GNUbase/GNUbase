@@ -322,6 +322,10 @@
 	{
 		image-color: #ffffff;
 	}
+	button.toggle.suspended
+	{
+		color: #946000;
+	}
 	button.toggle.solo.defeated
 	{
 		decorator: svg-ninepatch(toggle-hover.svg, 6 6 6 6);

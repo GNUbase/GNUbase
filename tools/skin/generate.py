@@ -811,6 +811,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
     for kind in ("record", "monitor"):
         rules.append((f"button.toggle.{kind}.checked:not(:disabled) svg.icon",
                       {"image-color": on_fill(theme, toggle_color(theme, kind))}))
+    # Suspended, such as the tempo track editor's auto-scroll; after button.toggle, as it has button.suspended's
+    # specificity
+    rules.append(("button.toggle.suspended", {"color": c["warning"]}))
     rules.append(("button.toggle.solo.defeated", {"decorator": skin("toggle-hover"), "color": c["accent"]}))
     # Write Automation (W, reference manual p. 871): enabled in the record color, writing in the mute's
     for state, kind in (("checked", "record"), ("writing", "mute")):
