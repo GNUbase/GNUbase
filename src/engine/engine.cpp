@@ -296,10 +296,12 @@ namespace gnubase::engine
 			{ return m_audio->resizeSlotEditor(slot, width, height); },
 			[this](ObjectId slot) { return m_audio->slotGeneration(slot); },
 			[this](ObjectId slot) { return m_audio->captureSlotEditor(slot); }});
-		// The project's previews (reference manual pp. 132-133): rendered offline through the audio engine, and played
-		// from the hub without opening the project.
+		// The project's previews (reference manual pp. 132-133): rendered through the audio engine, offline or in real
+		// time through external hardware, and played from the hub without opening the project.
 		m_project->setPreviewRenderer([this](double seconds, std::optional<time::Samples> start)
-			{ return m_audio->renderPreview(seconds, start, toJson(m_project->project())); });
+			{ return m_audio->renderPreview(seconds, start); },
+			[this](double seconds, std::optional<time::Samples> start, bool waiting)
+			{ return m_audio->previewWork(seconds, start, toJson(m_project->project()), waiting); });
 		m_project->setPreviewPlayback(
 			{[this](std::vector<float> samples, int channels, double sampleRate, std::string file)
 				{ m_audio->playPreview(std::move(samples), channels, sampleRate, std::move(file)); },

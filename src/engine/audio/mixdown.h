@@ -5,6 +5,7 @@
 #include "engine/schema.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <set>
 #include <string>
 #include <vector>
@@ -23,6 +24,22 @@ namespace gnubase::engine
 	// heard (another one's solo, a disabled track) plays silence into it: it is left out, and its plugins aren't made,
 	// unless it sends notes into it (a MIDI send, which plays while it is quiet).
 	std::set<ObjectId> upstreamObjects(const RenderSnapshot& snapshot, const std::vector<ObjectId>& targets);
+	// A new folder for a render's files in the system's folder for temporary ones, gone with it. kind names it.
+	class RenderFolder
+	{
+	public:
+		explicit RenderFolder(const std::string& kind);
+		~RenderFolder();
+		RenderFolder(const RenderFolder&) = delete;
+		RenderFolder& operator=(const RenderFolder&) = delete;
+		RenderFolder(RenderFolder&&) = delete;
+		RenderFolder& operator=(RenderFolder&&) = delete;
+
+		std::string path() const { return m_path.u8string(); }
+
+	private:
+		std::filesystem::path m_path;
+	};
 	// The name of a bus or of a channel's track in project.get's project, empty if there is none.
 	std::string objectName(const Json& project, ObjectId object);
 	// The plugin in a slot of project.get's project, or a channel's instrument, with its channel's name.

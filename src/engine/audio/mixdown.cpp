@@ -37,6 +37,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -936,6 +937,15 @@ namespace gnubase::engine
 			return settings.value("processing", std::string()).rfind("completeSignalPath", 0) == 0;
 		}
 
+		// project.get's project, parsed for a render, with the editors' solos as live has them (#3073).
+		Project parsedProject(const Json& project, const RenderSnapshot& live)
+		{
+			Project parsed = projectFromJson(project);
+			parsed.soloNotes = live.soloNotes;
+			parsed.soloParts = live.soloParts;
+			return parsed;
+		}
+
 		// Parses project, project.get's, for an export with these settings if its renders play something else than the
 		// live project: an arranger chain or a channel's complete signal path. The editors' solos aren't in
 		// project.get; they come from the live snapshot, which the other exports play, so that all follow them (#3073).
@@ -944,10 +954,7 @@ namespace gnubase::engine
 		{
 			if (document || (!completePath(settings) && !settings.contains("arrangerChains")))
 				return;
-			Project parsed = projectFromJson(project);
-			parsed.soloNotes = live.soloNotes;
-			parsed.soloParts = live.soloParts;
-			document = std::make_shared<const Project>(std::move(parsed));
+			document = std::make_shared<const Project>(parsedProject(project, live));
 		}
 
 		// What a render with request's parameters plays of a compiled project.
@@ -1823,9 +1830,9 @@ namespace gnubase::engine
 	}
 
 	void AudioEngine::requireHardware(const RenderSnapshot& snapshot, const Json& project,
-		const std::vector<ObjectId>& objects, const std::string& point, bool preview) const
+		const std::vector<ObjectId>& objects, const std::string& point) const
 	{
-		if (!preview && playsHardware())
+		if (playsHardware())
 			return;
 		const RenderSlot* slot = hardwareSlot(snapshot, externalHardware(snapshot), objects, point);
 		if (slot == nullptr)
@@ -1833,9 +1840,39 @@ namespace gnubase::engine
 		const bool instrument = externalInstrumentName(slot->plugin).has_value();
 		throw CommandError(slotName(project, slot->id) +
 			(instrument ? " is an external instrument, which " : " is an external effect, which ") +
-			(preview ? std::string("a preview can't play: ") + (instrument ? "deactivate" : "bypass") +
-						" it, or render its track in place"
-					 : "renders in real time through the audio device: start the device"));
+			"renders in real time through the audio device: start the device");
+	}
+
+	std::shared_ptr<const Project> AudioEngine::throughInstruments(const Json& project,
+		const std::vector<ObjectId>& channels, const std::shared_ptr<const Project>& document) const
+	{
+		const RenderSnapshot& live = m_snapshots.latest();
+		if (std::none_of(live.channels.begin(), live.channels.end(),
+				[](const RenderChannel& channel)
+				{ return channel.instrumentSlot && externalInstrumentName(channel.instrumentSlot->plugin); }))
+			return nullptr;
+		Project routed = document ? *document : parsedProject(project, live);
+		if (!playThroughInstruments(routed, channels,
+				hardwarePorts(m_settings.value("audio.externalInstruments"), m_settings.value("midi.devices")), &live))
+			return nullptr;
+		return std::make_shared<const Project>(std::move(routed));
+	}
+
+	Jobs::Work AudioEngine::previewWork(
+		double seconds, std::optional<time::Samples> start, const Json& project, bool waiting)
+	{
+		const PreviewRange range = previewRange(seconds, start);
+		const RenderSnapshot& snapshot = m_snapshots.latest();
+		if (hardwareSlot(snapshot, externalHardware(snapshot), {range.bus}, "output") == nullptr)
+			return {};
+		require(!waiting || m_device->running(),
+			"the preview plays through external hardware in real time: start the device");
+		const auto folder = std::make_shared<RenderFolder>("preview");
+		return [folder,
+				   work = mixdownWork({{"folder", folder->path()}, {"name", "preview"}, {"channels", {range.bus}},
+										  {"start", range.from}, {"end", range.from + range.length},
+										  {"sampleFormat", "float32"}},
+					   project)](JobContext& job) { return Json{{"path", work(job).at("files").at(0).at("path")}}; };
 	}
 
 	// What an export's renders take from the live engine, once, when it starts: they play the project as it is then,
@@ -2064,13 +2101,20 @@ namespace gnubase::engine
 	{
 		const Json request = mixdownRequest(parameters, project);
 		const RenderSnapshot& live = m_snapshots.latest();
-		auto snapshot = std::make_shared<const RenderSnapshot>(compileProject || request.contains("renderEvents")
-				? requestedSnapshot(projectFromJson(project), request, live.revision)
-				: requestedSnapshot(live, request));
+		const auto played = [&]
+		{
+			if (compileProject || request.contains("renderEvents"))
+				return requestedSnapshot(projectFromJson(project), request, live.revision);
+			const auto channels = request.at("channels").get<std::vector<ObjectId>>();
+			if (const auto routed = throughInstruments(project, channels, nullptr))
+				return requestedSnapshot(*routed, request, live.revision);
+			return requestedSnapshot(live, request);
+		};
+		const auto snapshot = std::make_shared<const RenderSnapshot>(played());
 		requireHardware(*snapshot, project, request.at("channels").get<std::vector<ObjectId>>(),
 			request.value("point", std::string("output")));
 		const auto start = mixdownStart(*snapshot, request, project);
-		return [start, request, snapshot = std::move(snapshot), batch = std::move(batch)](JobContext& job)
+		return [start, request, snapshot, batch = std::move(batch)](JobContext& job)
 		{ return renderMixdown(*start, request, *snapshot, batch.get(), job); };
 	}
 
@@ -2209,12 +2253,20 @@ namespace gnubase::engine
 		const RenderSnapshot& live = m_snapshots.latest();
 		for (MixdownRender& render : renders)
 			render.request = mixdownRequest(render.request, project);
+		// What plays into the MIDI devices of the external instruments on the way is in the files too: in the renders of
+		// whole channels here, and in those of a complete signal path in the job.
+		const HardwarePorts ports =
+			hardwarePorts(m_settings.value("audio.externalInstruments"), m_settings.value("midi.devices"));
+		std::shared_ptr<const Project> routed;
 		std::shared_ptr<const RenderSnapshot> played; // by the renders without a complete signal path, of any range
 		if (renders.front().alone == 0)
 		{
 			const Json& request = renders.front().request;
 			const auto channels = request.at("channels").get<std::vector<ObjectId>>();
-			played = std::make_shared<const RenderSnapshot>(renderSnapshot(live, channels));
+			routed = throughInstruments(project, channels, document);
+			played = std::make_shared<const RenderSnapshot>(routed
+					? requestedSnapshot(*routed, {{"channels", channels}}, live.revision)
+					: renderSnapshot(live, channels));
 			requireHardware(*played, project, channels, request.value("point", std::string("output")));
 		}
 		else if (!playsHardware() && !externalHardware(live).empty())
@@ -2230,8 +2282,8 @@ namespace gnubase::engine
 						project, render.request.at("channels").get<std::vector<ObjectId>>(), "output");
 		}
 		const auto start = mixdownStart(played ? *played : live, renders.front().request, project);
-		return [renders = std::move(renders), document, played, start, revision = live.revision, files,
-				   own = files != batch](JobContext& job)
+		return [renders = std::move(renders), document = routed ? routed : document, played, ports, start,
+				   revision = live.revision, files, own = files != batch](JobContext& job)
 		{
 			try
 			{
@@ -2258,6 +2310,7 @@ namespace gnubase::engine
 						}
 						if (render.alone != 0)
 						{
+							playThroughInstruments(project, {render.alone}, ports);
 							request.update(leftOutTracks(project, render.alone));
 							project = completeSignalPath(std::move(project), render.alone, render.masterFx);
 						}
@@ -2418,6 +2471,17 @@ namespace gnubase::engine
 				pending.emplace_back(static_cast<size_t>(input), through);
 		}
 		return objects;
+	}
+
+	RenderFolder::RenderFolder(const std::string& kind)
+		: m_path(fs::temp_directory_path() / "gnubase" / (kind + "-" + std::to_string(std::random_device{}())))
+	{
+	}
+
+	RenderFolder::~RenderFolder()
+	{
+		std::error_code ignored;
+		fs::remove_all(m_path, ignored);
 	}
 
 	std::string objectName(const Json& project, ObjectId object)

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // External instruments (#1867, docs/features/external-hardware.md): an instrument track plays hardware through the
 // audio device's return ports and a MIDI device's output port, with delay compensation, delay and return gain.
+#include "engine/dawproject/dawproject.h"
 #include "engine/document/document.h"
 #include "engine/engine.h"
 #include "platform/audio/device.h"
@@ -463,7 +464,7 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"exports and freezes play an external instrument and have its return, and previews refuse it", "[integration]")
+	"exports, freezes and previews play an external instrument and have its return", "[integration]")
 {
 	Rig rig;
 	Client& client = rig.client;
@@ -485,7 +486,6 @@ TEST_CASE(
 		{{"part", part.at("part").at("id")},
 			{"notes", {{{"position", 0}, {"length", ticks(80000)}, {"pitch", 72}, {"velocity", 0.5}}}}});
 	waitForInstrument(client, instrument);
-	CHECK_THAT(reject(client, "project.createPreview", Json::object()), ContainsSubstring("external"));
 
 	// The job at its end, while audio.render drives the device, which the render through the hardware goes along with.
 	const auto drive = [&client](const Json& job)
@@ -522,6 +522,41 @@ TEST_CASE(
 	}
 	REQUIRE(played());
 
+	// So does the project's preview, which the project file then has.
+	rig.forget();
+	const Json previewed = drive(run(client, "project.createPreview").at("job"));
+	CHECK(previewed.at("result").at("seconds") == 5.0);
+	REQUIRE(played());
+	const std::string saved = (rig.dir.path() / "song.dawproject").u8string();
+	run(client, "project.save", {{"path", saved}});
+	const auto preview = readDawProjectPreview(saved);
+	REQUIRE((preview.has_value() && preview->samples.size() == size_t{2} * 5 * 48000));
+	for (int64_t f = 0; preview && f < g_ramp; ++f)
+	{
+		CAPTURE(f);
+		REQUIRE(preview->samples.at(static_cast<size_t>(f) * 2) == 2.0f * ramp(f));
+	}
+	// One whose project was closed meanwhile goes nowhere. Close Project's own can't wait for a device that only
+	// audio.render moves on: the project closes without it.
+	const Json late = run(client, "project.createPreview").at("job");
+	run(client, "settings.set", {{"key", "project.createPreviewWhenClosing"}, {"value", true}});
+	CHECK(run(client, "project.close").at("previewSaved") == false);
+	for (;;)
+	{
+		const Json now = run(client, "job.get", {{"job", late.at("id")}}).at("job");
+		if (now.at("state") != "running")
+		{
+			CHECK(now.at("state") == "failed");
+			CHECK_THAT(now.at("error").get<std::string>(), ContainsSubstring("another project was opened"));
+			break;
+		}
+		run(client, "audio.render", {{"frames", 4096}});
+	}
+	CHECK(run(client, "project.preview").at("available") == false);
+	run(client, "project.load", {{"path", saved}});
+	waitForPlugin(client, feedSlot);
+	waitForInstrument(client, instrument);
+
 	// Freezing the track plays its notes to the hardware too.
 	{
 		const std::scoped_lock lock(rig.mutex);
@@ -554,6 +589,117 @@ TEST_CASE(
 	run(client, "plugin.set", {{"slot", feedSlot}, {"bypass", true}});
 	const Json dry = run(client, "mixdown.export", exportRequest).at("job");
 	CHECK(gnubase::test::waitForJob(client, dry.at("id").get<uint64_t>()).at("state") == "done");
+}
+
+TEST_CASE("closing a project waits for its preview through external hardware", "[integration][realtime]")
+{
+	Rig rig;
+	Client& client = rig.client;
+	rig.addInstrument("Synth", {rig.inputs[2], rig.inputs[3]});
+	rig.addFeed();
+	waitForInstrument(client, rig.addInstrumentTrack("Synth"));
+	const std::string file = (rig.dir.path() / "song.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "settings.set", {{"key", "project.createPreviewWhenClosing"}, {"value", true}});
+	run(client, "audio.start");
+	rig.forget();
+	CHECK(run(client, "project.close").at("previewSaved") == true);
+	CHECK(Rig::waitUntil([&] { return rig.hasMessage(0x90, 60, true) && rig.hasMessage(0x80, 60, false); }));
+	const auto preview = readDawProjectPreview(file);
+	REQUIRE(preview.has_value());
+	CHECK((preview && preview->samples.at(size_t{2} * 500) == ramp(500)));
+}
+
+TEST_CASE("renders of an external instrument hold what MIDI tracks play into its MIDI device", "[integration]")
+{
+	Rig rig;
+	Client& client = rig.client;
+	rig.addInstrument("Synth", {rig.inputs[2], rig.inputs[3]});
+	rig.addFeed();
+	const ObjectId instrument = rig.addInstrumentTrack("Synth"); // plays note 60
+	const ObjectId track = rig.lastTrack;
+	waitForInstrument(client, instrument);
+	// A MIDI track with a note, which ends after the instrument's own; returns its channel.
+	const auto addMidiTrack = [&client](int pitch, const Json& plays)
+	{
+		const Json added = run(client, "track.add", {{"type", "midi"}});
+		const Json channel = added.at("channel").at("id");
+		Json routing = plays;
+		routing["channel"] = channel;
+		run(client, "channel.set", routing);
+		const Json part = run(client, "midiPart.add",
+			{{"track", added.at("track").at("id")}, {"position", ticks(1000)}, {"length", ticks(9000)}})
+							  .at("part")
+							  .at("id");
+		run(client, "note.add",
+			{{"part", part},
+				{"notes", {{{"position", 0}, {"length", ticks(9000)}, {"pitch", pitch}, {"velocity", 0.5}}}}});
+		return channel.get<ObjectId>();
+	};
+	const ObjectId toPort = addMidiTrack(64, {{"midiPort", "dummy/out/Synth"}});
+	addMidiTrack(65, {{"device", "Rack"}});
+	addMidiTrack(66, {{"midiPort", "dummy/out/Second"}}); // another device's
+	addMidiTrack(67, {{"output", instrument}});           // through the instrument's track
+	addMidiTrack(68,
+		{{"midiPort", "dummy/out/Second"},
+			{"midiSends", {{"slots", {{{"effect", "transformer"}, {"port", "dummy/out/Synth"}}}}}}});
+
+	// How often Synth got the note-on of each pitch from 60 to 68, once the last note ended there.
+	const auto notes = [&rig]
+	{
+		REQUIRE(Rig::waitUntil([&] { return rig.hasMessage(0x80, 65, false); }));
+		std::vector<int> counts(9);
+		for (const std::vector<int>& bytes : rig.taken())
+			if (bytes.size() == 3 && bytes[0] == 0x90 && bytes[2] > 0 && bytes[1] >= 60 && bytes[1] <= 68)
+				++counts.at(static_cast<size_t>(bytes[1] - 60));
+		rig.forget();
+		return counts;
+	};
+	const std::vector<int> all{1, 0, 0, 0, 1, 1, 0, 1, 1};
+
+	Json request = rig.exportRequest("mix", 12000);
+	CHECK(rig.drive(run(client, "mixdown.export", request).at("job")).at("state") == "done");
+	CHECK(notes() == all);
+	request["name"] = "stem";
+	request["channels"] = {instrument};
+	CHECK(rig.drive(run(client, "mixdown.export", request).at("job")).at("state") == "done");
+	CHECK(notes() == all);
+	request["name"] = "alone";
+	request["processing"] = "completeSignalPath";
+	CHECK(rig.drive(run(client, "mixdown.export", request).at("job")).at("state") == "done");
+	CHECK(notes() == all);
+
+	// An export follows solo as playback does, which silences these tracks.
+	run(client, "channel.set", {{"channel", instrument}, {"solo", true}});
+	request = rig.exportRequest("solo", 12000);
+	CHECK(rig.drive(run(client, "mixdown.export", request).at("job")).at("state") == "done");
+	REQUIRE(Rig::waitUntil([&] { return rig.hasMessage(0x80, 67, false); }));
+	CHECK(!rig.hasMessage(0x90, 64, true));
+	CHECK(!rig.hasMessage(0x90, 65, true));
+	rig.forget();
+
+	// Render in place and freeze don't, and play to the end of the tracks' notes, which are locked meanwhile.
+	for (const char* processing : {"channelSettings", "completeSignalPath"})
+	{
+		CAPTURE(processing);
+		const Json job =
+			run(client, "track.renderInPlace", {{"tracks", {track}}, {"processing", processing}}).at("job");
+		CHECK_THAT(reject(client, "channel.set", {{"channel", toPort}, {"midiPort", ""}}),
+			ContainsSubstring("being rendered"));
+		const Json rendered = rig.drive(job);
+		CHECK(rendered.at("state") == "done");
+		CHECK(notes() == all);
+		run(client, "history.undo");
+		waitForInstrument(client, instrument);
+	}
+	const Json frozen = rig.drive(run(client, "track.freeze", {{"tracks", {track}}, {"tail", 0}}).at("job"));
+	CHECK(frozen.at("result").at("tracks").at(0).at("frozen").at("length") == 10000);
+	CHECK(notes() == all);
+
+	// The project itself still plays to the devices it names.
+	for (const Json& channel : run(client, "project.get").at("channels"))
+		if (channel.at("id") == toPort)
+			CHECK(channel.at("midiPort") == "dummy/out/Synth");
 }
 
 TEST_CASE("an export plays the notes of two external instruments in time order", "[integration]")
