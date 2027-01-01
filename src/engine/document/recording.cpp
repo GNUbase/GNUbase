@@ -36,8 +36,6 @@ namespace gnubase::engine
 	{
 		using Run = std::function<Json(const char* command, const Json& parameters)>;
 
-		constexpr int g_lastLane = 1000; // event.set's: the takes beyond it share it
-
 		void require(bool condition, const std::string& message)
 		{
 			if (!condition)

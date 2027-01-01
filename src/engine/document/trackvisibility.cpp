@@ -177,8 +177,9 @@ namespace gnubase::engine
 		for (const auto& [track, height] : project.trackLayout.heights)
 			if (project.trackById.count(track) != 0 || isBus(project, track))
 				layout.heights[track] = height;
+		layout.laneHeights = project.trackLayout.laneHeights;
 		layout.folded = existing(project, project.trackLayout.folded);
-		return toJson(layout);
+		return toJson(layout, project);
 	}
 
 	void followMixer(Project& project, const std::string& mixer, CommandContext& context)
@@ -409,34 +410,41 @@ namespace gnubase::engine
 							{"height",
 								{{"type", "number"}, {"minimum", g_minTrackHeight}, {"maximum", g_maxTrackHeight}}}}},
 					{"required", {"track", "height"}}, {"additionalProperties", false}}}};
+		Json laneHeightsSchema = heightsSchema;
+		laneHeightsSchema["items"]["properties"]["lane"] = {
+			{"type", "integer"}, {"minimum", 0}, {"maximum", g_lastLane}};
+		laneHeightsSchema["items"]["required"] = {"track", "lane", "height"};
 		const Json foldedSchema = {{"type", "array"}, {"items", {{"type", "integer"}}}};
-		const Json resultSchema = {{"type", "object"},
-			{"properties", {{"heights", heightsSchema}, {"folded", foldedSchema}}},
-			{"required", {"heights", "folded"}}};
+		const Json properties = {
+			{"heights", heightsSchema}, {"laneHeights", laneHeightsSchema}, {"folded", foldedSchema}};
+		const Json resultSchema = {{"type", "object"}, {"properties", properties}, {"required", {"heights", "folded"}}};
 		const std::string text =
 			"heights: the tracks' heights in the track list and event display, in dp before vertical zoom (20 to 400), "
 			"by track id, sorted, and by bus id those of the rows of input and output busses; tracks without one are "
-			"40 dp high. folded: the folded folder tracks, sorted, whose "
+			"40 dp high. laneHeights: the heights that lanes of audio, instrument and MIDI tracks have of their own "
+			"(reference manual p. 227), by track and lane, left out without any; the other lanes are as high as their "
+			"track, and a height goes with its lane when the lanes are reordered (track.moveLanes). folded: the folded "
+			"folder tracks, sorted, whose "
 			"tracks the track list and event display don't show. Tracks that are gone are left out.";
 
 		engine.registerCommand(
 			{"trackLayout.get", 1,
-				"The track list's track heights and folded folders (reference manual pp. 217, 225). " + text,
+				"The track list's track and lane heights and folded folders (reference manual pp. 217, 225, 227). " +
+					text,
 				{{"type", "object"}, {"additionalProperties", false}}, resultSchema, true},
 			[&model](CommandContext&) { return trackLayoutJson(model.project()); });
 
 		model.addEdit(engine,
 			{"trackLayout.set", 1,
-				"Changes the track list's track heights and folded folders; what isn't given stays. " + text +
-					" heights sets the given tracks' heights, the others keep theirs; folded replaces the folded "
+				"Changes the track list's track and lane heights and folded folders; what isn't given stays. " + text +
+					" heights and laneHeights set the given tracks' and lanes' heights, the others keep theirs; folded "
+					"replaces the folded "
 					"folders among the tracks that are there, keeping the fold states of removed tracks for undo. "
 					"Settings, not an undo step, saved with the project. Emits trackLayout.changed when the layout "
 					"changes, also when a track with a height or fold state is removed, as undo and redo do when one "
 					"comes back or goes. Values the project has already change nothing: no event, and the project "
 					"doesn't count as modified.",
-				{{"type", "object"}, {"properties", {{"heights", heightsSchema}, {"folded", foldedSchema}}},
-					{"additionalProperties", false}},
-				resultSchema, false},
+				{{"type", "object"}, {"properties", properties}, {"additionalProperties", false}}, resultSchema, false},
 			"Change track layout",
 			[](Project& project, CommandContext& context)
 			{
@@ -450,6 +458,16 @@ namespace gnubase::engine
 						require(project.trackById.count(track) != 0 || isBus(project, track),
 							"no track " + std::to_string(track) + " in the project");
 						layout.heights[track] = item.at("height").get<double>();
+					}
+				if (parameters.contains("laneHeights"))
+					for (const Json& item : parameters.at("laneHeights"))
+					{
+						const auto id = item.at("track").get<ObjectId>();
+						const auto track = project.trackById.find(id);
+						require(track != project.trackById.end(), "no track " + std::to_string(id) + " in the project");
+						require(hasLanes(track->second.type), "track " + std::to_string(id) + " has no lanes");
+						layout.laneHeights[id][laneKey(track->second, item.at("lane").get<int>())] =
+							item.at("height").get<double>();
 					}
 				if (parameters.contains("folded"))
 				{

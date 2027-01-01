@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Tidying up lanes after comping (#2894, reference manual pp. 227-228): track.cleanUpLanes removes what other takes
-// hide and closes empty lanes, track.fromLanes makes a track of each lane. Each is one undo step made of the commands
-// a client would send. docs/features/comping.md describes them.
+// hide and closes empty lanes, track.fromLanes makes a track of each lane, and track.moveLanes reorders them. Each is
+// one undo step. docs/features/comping.md describes them.
 #include "engine/document/lanes.h"
 
 #include "engine/audio/playback.h"
@@ -196,13 +196,12 @@ namespace gnubase::engine
 			return only;
 		}
 
-		// The trims of an audio track's events that others in front hide, wholly or in part. The track plays exactly
-		// what it did, which the playlist of each trim says: one that would change it stays out, such as one that cuts
-		// into a fade, or takes an event a stretcher plays apart, which starts anew at a cut.
-		std::vector<Trim> audioTrims(ProjectModel& model, const Project& whole, ObjectId track, bool mutedLikeDeleted)
+		// The trims of an audio track's events that others in front hide, wholly or in part, by what the track plays
+		// (before). Cutting an event that a stretcher plays changes what it plays, as the stretcher starts anew at a
+		// cut: cutStretched says whether those are cut too.
+		std::vector<Trim> hiddenTrims(
+			const Project& project, const Playlist& before, bool mutedLikeDeleted, bool cutStretched)
 		{
-			Project project = onlyAudioOf(whole, track);
-			const Playlist before = playlistOf(project, track, mutedLikeDeleted);
 			std::map<ObjectId, Stretches> played; // by event
 			std::set<ObjectId> stretched; // the events that play through a stretcher, as a media file of their own
 			for (const PlaylistLayer& layer : before.layers)
@@ -274,14 +273,24 @@ namespace gnubase::engine
 				Trim trim{event->id, spanOf(project, *event), shows(*event)};
 				const bool all = trim.kept.size() == 1 && trim.kept.front().start <= trim.span.start &&
 					trim.kept.front().end >= trim.span.end;
-				if (!isLocked(project, *event) && !all && (trim.kept.empty() || stretched.count(event->id) == 0))
+				if (!isLocked(project, *event) && !all &&
+					(cutStretched || trim.kept.empty() || stretched.count(event->id) == 0))
 					wanted.push_back(std::move(trim));
 			}
 			for (const auto& [id, hidden] : hiddenParts)
 				if (const auto part = project.audioParts.find(id);
 					hidden && part != project.audioParts.end() && !isLocked(project, part->second))
 					wanted.push_back({id, {}, {}});
+			return wanted;
+		}
 
+		// Those of them after which the track plays exactly what it did, which the playlist of each trim says: one
+		// that would change it stays out, such as one that cuts into a fade.
+		std::vector<Trim> audioTrims(ProjectModel& model, const Project& whole, ObjectId track, bool mutedLikeDeleted)
+		{
+			Project project = onlyAudioOf(whole, track);
+			const Playlist before = playlistOf(project, track, mutedLikeDeleted);
+			const std::vector<Trim> wanted = hiddenTrims(project, before, mutedLikeDeleted, false);
 			// All at once, as for takes comped with the comp tool; only if something changes one by one.
 			const Json none = Json::object();
 			CommandContext quiet(none); // what the trials announce goes nowhere
@@ -303,6 +312,37 @@ namespace gnubase::engine
 				kept.push_back(trim);
 			}
 			return kept;
+		}
+
+		// Cuts an audio event, also one in an audio part, down to what a trim keeps. Returns what is left of it.
+		std::vector<ObjectId> cutTo(ProjectModel& model, Project& project, const Trim& trim, CommandContext& context)
+		{
+			std::vector<ObjectId> pieces = {trim.event};
+			std::vector<time::Samples> positions;
+			for (const Stretch& kept : trim.kept)
+				for (const time::Samples at : {kept.start, kept.end})
+					if (at > trim.span.start && at < trim.span.end)
+						positions.push_back(at);
+			if (!positions.empty())
+			{
+				const Json split = model.runEdit(
+					"event.split", project, {{"events", {trim.event}}, {"positions", positions}}, context);
+				for (const Json& piece : split.at("events"))
+					pieces.push_back(piece.get<ObjectId>());
+			}
+			std::vector<ObjectId> left;
+			std::vector<ObjectId> hidden;
+			for (const ObjectId id : pieces)
+			{
+				const Stretch span = spanOf(project, project.audioEvents.at(id));
+				const time::Samples middle = span.start + ((span.end - span.start) / 2);
+				const bool kept = std::any_of(trim.kept.begin(), trim.kept.end(),
+					[middle](const Stretch& stretch) { return middle >= stretch.start && middle < stretch.end; });
+				(kept ? left : hidden).push_back(id);
+			}
+			if (!hidden.empty())
+				model.runEdit("event.remove", project, {{"events", hidden}}, context);
+			return left;
 		}
 
 		// The trims of a track's muted MIDI parts that unmuted ones on other lanes hide: parts that aren't muted play
@@ -379,6 +419,66 @@ namespace gnubase::engine
 			return tracks;
 		}
 
+		// Orders a track's lanes: order has, from the first lane on, the lane that goes there, each once; lanes past
+		// its end stay. What lies on a lane goes with it, and so do its Solo and its height. Returns whether anything
+		// moved.
+		bool orderLanes(Project& project, ObjectId id, std::vector<int> order, CommandContext& context)
+		{
+			Track& track = project.trackById.at(id);
+			for (size_t lane = order.size(); lane < track.laneOrder.size(); ++lane)
+				order.push_back(static_cast<int>(lane));
+			std::vector<int> places(order.size()); // each lane's new one
+			std::vector<int> keys;
+			for (size_t place = 0; place < order.size(); ++place)
+			{
+				places.at(static_cast<size_t>(order[place])) = static_cast<int>(place);
+				keys.push_back(laneKey(track, order[place]));
+			}
+			const auto placeOf = [&places](int lane)
+			{ return static_cast<size_t>(lane) < places.size() ? places[static_cast<size_t>(lane)] : lane; };
+			if (std::is_sorted(order.begin(), order.end()))
+				return false;
+			onLanes(project, id,
+				[&placeOf, &context](auto& item)
+				{
+					const int lane = placeOf(item.lane);
+					if (lane == item.lane)
+						return;
+					item.lane = lane;
+					announce(item, context);
+				});
+			std::transform(track.soloLanes.begin(), track.soloLanes.end(), track.soloLanes.begin(), placeOf);
+			std::sort(track.soloLanes.begin(), track.soloLanes.end());
+			track.laneOrder = std::is_sorted(keys.begin(), keys.end()) ? std::vector<int>() : std::move(keys);
+			context.emit("track.changed", {{"track", toJson(track)}});
+			return true;
+		}
+
+		// Reorders a track's lanes (reference manual p. 227): the named ones go, in their order, before another.
+		Json moveLanes(Project& project, CommandContext& context)
+		{
+			const Json& parameters = context.parameters();
+			const ObjectId id = laneTracks(project, {{"tracks", {parameters.at("track")}}}).front();
+			require(!trackLocked(project, id), project.trackById.at(id).name + " is locked");
+			const auto lanes = parameters.at("lanes").get<std::set<int>>();
+			const auto before = parameters.at("before").get<int>();
+			const std::vector<int> used = usedLanes(project, id);
+			const int last = used.empty() ? 0 : used.back();
+			require(!lanes.empty() && *lanes.rbegin() <= last && before <= last + 1,
+				"the track's lanes are 0 to " + std::to_string(last));
+			std::vector<int> order;
+			for (int lane = 0; lane <= last + 1; ++lane)
+			{
+				if (lane == before)
+					order.insert(order.end(), lanes.begin(), lanes.end());
+				if (lane <= last && lanes.count(lane) == 0)
+					order.push_back(lane);
+			}
+			if (!orderLanes(project, id, std::move(order), context))
+				context.markUnchanged();
+			return Json::object();
+		}
+
 		Json cleanUpLanes(ProjectModel& model, Project& project, CommandContext& context)
 		{
 			const bool mutedLikeDeleted =
@@ -403,30 +503,24 @@ namespace gnubase::engine
 					apply(model, project, trim, context);
 				}
 				const std::vector<int> lanes = usedLanes(project, track);
-				onLanes(project, track,
-					[&lanes, &closed, &context](auto& item)
-					{
-						const auto lane =
-							static_cast<int>(std::lower_bound(lanes.begin(), lanes.end(), item.lane) - lanes.begin());
-						if (lane == item.lane)
-							return;
-						item.lane = lane;
-						closed = true;
-						announce(item, context);
-					});
-				// Solo stays with its lanes.
+				// The lanes that go lose their Solo.
 				Track& changed = project.trackById.at(track);
 				std::vector<int> solo;
-				for (const int lane : changed.soloLanes)
-					if (const auto at = std::lower_bound(lanes.begin(), lanes.end(), lane);
-						at != lanes.end() && *at == lane)
-						solo.push_back(static_cast<int>(at - lanes.begin()));
+				std::set_intersection(changed.soloLanes.begin(), changed.soloLanes.end(), lanes.begin(), lanes.end(),
+					std::back_inserter(solo));
 				if (solo != changed.soloLanes)
 				{
 					changed.soloLanes = std::move(solo);
 					closed = true;
 					context.emit("track.changed", {{"track", toJson(changed)}});
 				}
+				// The empty lanes go below the others.
+				std::vector<int> order = lanes;
+				for (int lane = 0; lane < (lanes.empty() ? 0 : lanes.back()); ++lane)
+					if (!std::binary_search(lanes.begin(), lanes.end(), lane))
+						order.push_back(lane);
+				if (orderLanes(project, track, std::move(order), context))
+					closed = true;
 			}
 			if (removed.empty() && trimmed.empty() && !closed)
 				context.markUnchanged();
@@ -557,6 +651,51 @@ namespace gnubase::engine
 		}
 	}
 
+	Json mergeLanes(ProjectModel& model, Project& project, const std::vector<ObjectId>& events, CommandContext& context)
+	{
+		const bool mutedLikeDeleted =
+			context.call("settings.get", {{"key", "editing.treatMutedAudioLikeDeleted"}}).at("value").get<bool>();
+		const ObjectId track = project.audioEvents.at(events.front()).track;
+		// The events alone, out of their audio part, whose edges hide nothing for good.
+		Project only = onlyAudioOf(project, track);
+		only.audioParts.clear();
+		const std::set<ObjectId> named(events.begin(), events.end());
+		int lane = g_lastLane;
+		for (auto event = only.audioEvents.begin(); event != only.audioEvents.end();)
+			if (named.count(event->first) == 0)
+			{
+				event = only.audioEvents.erase(event);
+			}
+			else
+			{
+				event->second.part = 0;
+				lane = std::min(lane, event->second.lane);
+				++event;
+			}
+		const std::vector<Trim> trims =
+			hiddenTrims(only, playlistOf(only, track, mutedLikeDeleted), mutedLikeDeleted, true);
+		std::set<ObjectId> left = named;
+		std::set<ObjectId> changed;
+		Json removed = Json::array();
+		for (const Trim& trim : trims)
+		{
+			left.erase(trim.event);
+			const std::vector<ObjectId> pieces = cutTo(model, project, trim, context);
+			if (std::find(pieces.begin(), pieces.end(), trim.event) == pieces.end())
+				removed.push_back(trim.event);
+			left.insert(pieces.begin(), pieces.end());
+			changed.insert(pieces.begin(), pieces.end());
+		}
+		std::vector<ObjectId> moved;
+		for (const ObjectId id : left)
+			if (project.audioEvents.at(id).lane != lane)
+				moved.push_back(id);
+		if (!moved.empty())
+			model.runEdit("event.set", project, {{"events", moved}, {"lane", lane}}, context);
+		changed.insert(moved.begin(), moved.end());
+		return {{"events", changed}, {"removed", removed}};
+	}
+
 	void registerLaneCommands(ProjectModel& model, Engine& engine)
 	{
 		const Json ids = {{"type", "array"}, {"items", {{"type", "integer"}}}};
@@ -586,6 +725,23 @@ namespace gnubase::engine
 				tracks, result({"removed", "trimmed"}), false},
 			"Clean Up Lanes",
 			[&model](Project& project, CommandContext& context) { return cleanUpLanes(model, project, context); });
+		Json moved = {{"type", "object"}, {"properties", {{"track", {{"type", "integer"}}}}},
+			{"required", {"track", "lanes", "before"}}, {"additionalProperties", false}};
+		const Json lane = {{"type", "integer"}, {"minimum", 0}, {"maximum", g_lastLane}};
+		moved["properties"]["lanes"] = {{"type", "array"}, {"items", lane}, {"minItems", 1}};
+		moved["properties"]["before"] = {{"type", "integer"}, {"minimum", 0}, {"maximum", g_lastLane + 1}};
+		model.addEdit(engine,
+			{"track.moveLanes", 1,
+				"Reorders the lanes of an audio, instrument or MIDI track (reference manual p. 227), one undo step: "
+				"lanes (from 0) go, in their order, before the lane before, counted as the lanes are now; one more "
+				"than "
+				"the last lane with events or parts puts them below it. Everything on a lane goes with it, locked "
+				"events "
+				"and parts too, and so do its Solo (track.set soloLanes) and its height (trackLayout.set laneHeights). "
+				"What plays stays as it is, as the order of the lanes doesn't matter for that. Refused for a locked "
+				"track.",
+				moved, {{"type", "object"}, {"additionalProperties", false}}, false},
+			"Move Lanes", moveLanes);
 		model.addEdit(engine,
 			{"track.fromLanes", 1,
 				"Create Tracks from Lanes (reference manual p. 227): makes a new track of each lane with events or "

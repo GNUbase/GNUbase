@@ -1762,7 +1762,22 @@ namespace gnubase::engine
 		// only what lies on them plays (laneSilent). Initialized like picture.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see picture
 		std::vector<int> soloLanes = {};
+		// Tracks with lanes: the numbers their lanes' heights are kept under (TrackLayout::laneHeights), from the first
+		// lane, so that a height goes with its lane when the lanes are reordered, and back when that is undone. Lanes
+		// past its end have their own number (laneKey). Not saved: a file has the heights by lane.
+		// Initialized like picture.
+		// NOLINTNEXTLINE(readability-redundant-member-init): see picture
+		std::vector<int> laneOrder = {};
 	};
+
+	// The highest lane there is (event.set's lane); the takes of a cycle recording beyond it share it.
+	inline constexpr int g_lastLane = 1000;
+
+	inline int laneKey(const Track& track, int lane)
+	{
+		const auto index = static_cast<size_t>(lane);
+		return index < track.laneOrder.size() ? track.laneOrder[index] : lane;
+	}
 
 	// Whether tracks of a type have versions: audio, instrument and MIDI tracks.
 	inline bool hasVersions(TrackType type)
@@ -2649,9 +2664,14 @@ namespace gnubase::engine
 	struct TrackLayout
 	{
 		std::map<ObjectId, double> heights; // in dp, before vertical zoom; tracks without one have the default
-		std::vector<ObjectId> folded;       // folder tracks, sorted
+		// The heights that lanes have of their own, by track and laneKey; the others are as high as their track.
+		std::map<ObjectId, std::map<int, double>> laneHeights;
+		std::vector<ObjectId> folded; // folder tracks, sorted
 
-		bool operator==(const TrackLayout& other) const { return heights == other.heights && folded == other.folded; }
+		bool operator==(const TrackLayout& other) const
+		{
+			return heights == other.heights && laneHeights == other.laneHeights && folded == other.folded;
+		}
 	};
 
 	// A workspace (#163, docs/features/workspaces.md, reference manual pp. 1576-1578): a name for a window layout, the
@@ -3757,12 +3777,12 @@ namespace gnubase::engine
 				   a.autoFades, a.timeFormat, a.enabled, a.picture, a.timeOffset, a.timeOffsetOn, a.frozen, a.drumMap,
 				   a.articulationMap, a.nameList, a.pitchbendGrid, a.versions, a.activeVersion, a.lock,
 				   a.showClickPatterns, a.quickControls, a.quickControlTracks, a.patternEvents, a.writeAutomation,
-				   a.trimAutomation, a.mute, a.solo, a.dynamicsMapping, a.extension, a.soloLanes) ==
+				   a.trimAutomation, a.mute, a.solo, a.dynamicsMapping, a.extension, a.soloLanes, a.laneOrder) ==
 			std::tie(b.id, b.type, b.name, b.color, b.timeBase, b.parent, b.channel, b.children, b.groupEditing,
 				b.autoFades, b.timeFormat, b.enabled, b.picture, b.timeOffset, b.timeOffsetOn, b.frozen, b.drumMap,
 				b.articulationMap, b.nameList, b.pitchbendGrid, b.versions, b.activeVersion, b.lock,
 				b.showClickPatterns, b.quickControls, b.quickControlTracks, b.patternEvents, b.writeAutomation,
-				b.trimAutomation, b.mute, b.solo, b.dynamicsMapping, b.extension, b.soloLanes);
+				b.trimAutomation, b.mute, b.solo, b.dynamicsMapping, b.extension, b.soloLanes, b.laneOrder);
 	}
 	// Where an audio event plays, in the project's samples (fadeedits.cpp).
 	struct EventSpan

@@ -211,9 +211,10 @@ namespace gnubase::engine
 	// A track's height in the track list, in dp before vertical zoom: trackLayout.set's range.
 	inline constexpr double g_minTrackHeight = 20.0;
 	inline constexpr double g_maxTrackHeight = 400.0;
-	// {heights: [{track, height}], folded}; trackLayoutFromJson takes what is valid and leaves out the rest, and
-	// brings heights into the range.
-	Json toJson(const TrackLayout& layout);
+	// {heights: [{track, height}], laneHeights: [{track, lane, height}], folded}, without laneHeights while no lane of
+	// the project's tracks has one; trackLayoutFromJson takes what is valid and leaves out the rest, and brings heights
+	// into the range.
+	Json toJson(const TrackLayout& layout, const Project& project);
 	TrackLayout trackLayoutFromJson(const Json& json);
 	// {workspaces: [{name, layout}], active: {type, name}}; workspacesFromJson takes what is valid.
 	Json toJson(const ProjectWorkspaces& workspaces);

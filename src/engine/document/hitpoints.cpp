@@ -13,6 +13,7 @@
 #include "engine/document/audioquantize.h"
 #include "engine/document/chordtrack.h"
 #include "engine/document/document.h"
+#include "engine/document/lanes.h"
 #include "engine/document/pitchsegments.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
@@ -25,6 +26,7 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
@@ -686,7 +688,10 @@ namespace gnubase::engine
 					"and using event.resize's fade and warp handling. Equal starts keep the highest id and remove "
 					"the others. Unselected events and the last event stay as they are. Fails for locked events or "
 					"parts. One undo step; returns trimmed events and removed ids. Does not generate crossfades; "
-					"the track's automatic fades still apply.",
+					"the track's automatic fades still apply. Of selected events on several lanes of a track or an "
+					"audio part, such as comped takes (p. 227), what others of them in front hide is removed instead, "
+					"and the rest goes onto the first of their lanes, which then plays what they played together; "
+					"crossfades between them stay. Returns those events too, with the new pieces of cut ones.",
 					objectSchema({{"events", ids}}, {"events"}),
 					objectSchema({{"events", ids}, {"removed", ids}}, {"events", "removed"}), false},
 				"Delete overlaps",
@@ -716,6 +721,24 @@ namespace gnubase::engine
 						[&](const AudioEvent& a, const AudioEvent& b) { return key(a) < key(b); });
 					Json trimmed = Json::array();
 					Json removed = Json::array();
+					// Takes on several lanes come onto one.
+					for (auto first = events.begin(); first != events.end();)
+					{
+						const auto last = std::find_if(first, events.end(), [&first](const AudioEvent& event)
+							{ return event.track != first->track || event.part != first->part; });
+						if (std::prev(last)->lane == first->lane)
+						{
+							first = last;
+							continue;
+						}
+						std::vector<ObjectId> takes;
+						std::transform(
+							first, last, std::back_inserter(takes), [](const AudioEvent& event) { return event.id; });
+						const Json merged = mergeLanes(model, project, takes, context);
+						trimmed.insert(trimmed.end(), merged.at("events").begin(), merged.at("events").end());
+						removed.insert(removed.end(), merged.at("removed").begin(), merged.at("removed").end());
+						first = events.erase(first, last);
+					}
 					for (size_t i = 1; i < events.size(); ++i)
 					{
 						const AudioEvent& previous = events[i - 1];
