@@ -206,8 +206,8 @@ namespace gnubase::midi
 				}
 			}
 
-			// Assembles one header's chunk into whole SysEx messages with m_sysex and sends each once its F7 came:
-			// WinMM delivers a whole SysEx in one header when it fits, but a longer one may come in pieces.
+			// Sends the SysEx messages of one header's chunk, which m_sysex cuts the stream into: WinMM delivers a
+			// whole SysEx in one header when it fits, but a longer one comes in several.
 			void takeSysex(const MIDIHDR& header, HostTime time)
 			{
 				const std::array<uint8_t, g_sysexBuffer>& buffer = m_sysexBuffers[static_cast<size_t>(header.dwUser)];

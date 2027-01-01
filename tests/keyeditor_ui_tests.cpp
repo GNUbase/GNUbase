@@ -4996,13 +4996,13 @@ TEST_CASE("the key editor's and the drum editor's toolbars have sections of thei
 	REQUIRE(f.app.waitUntil([&] { return !docking.sections("editorWindow", "keyEditorToolbar").empty(); }));
 	CHECK(docking.sections("editorWindow", "keyEditorToolbar") ==
 		std::vector<std::string>{"tools", "transpose", "stepInput", "autoSelect", "acousticFeedback", "snap",
-			"soloEditor", "recordInEditor", "trackLoop", "lengthQuantize", "insertVelocity", "autoScroll",
-			"eventColors", "expression", "transpositions"});
+			"soloEditor", "recordInEditor", "insertRetrospective", "trackLoop", "lengthQuantize", "insertVelocity",
+			"autoScroll", "eventColors", "expression", "transpositions"});
 	CHECK(docking.sections("editorWindow", "keyEditorInfoLine") ==
 		std::vector<std::string>{"start", "end", "length", "pitch", "articulations", "lyric", "velocity",
 			"releaseVelocity", "channel", "controllerType", "controllerStart", "controllerValue", "controllerChannel",
 			"curveType"});
-	CHECK(f.elements("#key-toolbar-setup [setup-section]").size() == 15);
+	CHECK(f.elements("#key-toolbar-setup [setup-section]").size() == 16);
 	// Each setup row has the name of its section, in English: Step Input and Auto Select Controllers each once.
 	f.app.ui().click(f.window, of(".key-editor-toolbar .key-tool[key-tool=draw]"), ui::MouseButton::Right, 1, {});
 	REQUIRE(f.app.waitUntil([&] { return f.has("#key-toolbar-setup", "open"); }));
@@ -5017,8 +5017,8 @@ TEST_CASE("the key editor's and the drum editor's toolbars have sections of thei
 	REQUIRE(f.app.waitUntil([&] { return !docking.sections("editorWindow", "drumEditorToolbar").empty(); }));
 	CHECK(docking.sections("editorWindow", "drumEditorToolbar") ==
 		std::vector<std::string>{"tools", "transpose", "stepInput", "autoSelect", "acousticFeedback", "snap",
-			"soloEditor", "recordInEditor", "trackLoop", "lengthQuantize", "insertVelocity", "autoScroll",
-			"eventColors", "drumMap", "pitchVisibility", "solo", "names", "noteLength", "gridType"});
+			"soloEditor", "recordInEditor", "insertRetrospective", "trackLoop", "lengthQuantize", "insertVelocity",
+			"autoScroll", "eventColors", "drumMap", "pitchVisibility", "solo", "names", "noteLength", "gridType"});
 }
 
 TEST_CASE("lyrics typed on the info line go over the notes from the selected one on", "[ui]")

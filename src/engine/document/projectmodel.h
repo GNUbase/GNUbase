@@ -441,6 +441,9 @@ namespace gnubase::engine
 		std::filesystem::path projectFolder() const;
 		std::filesystem::path mediaFolder() const;
 		std::filesystem::path writeFolder() const;
+		// The folder of its own that recordings of the audio track go into (Track::recordFolder), or empty for
+		// writeFolder: also if it isn't one on this system, as in a project from another one.
+		std::filesystem::path recordFolder(const Track& track) const;
 		// Announces project.titleChanged with the project's name, as project.location gives it, and whether it has
 		// unsaved changes, if either changed since the last announcement: Engine calls it after every command (#2932).
 		void announceTitle(CommandContext& context);

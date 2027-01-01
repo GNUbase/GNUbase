@@ -491,6 +491,10 @@ namespace gnubase::app
 		// On native Wayland, tells the engine which window the plugins' editors stay in front of: the one the user was
 		// in last (plugin.setEditorOwner).
 		void updateEditorOwner();
+		// 'Edit Solo'/'Record in MIDI Editors' Follow Focus (reference manual p. 1595): suspends the MIDI editors' Solo
+		// Editor and Record in Editor (editor.suspend) while the project window has the keyboard focus outside its
+		// lower zone and the in-place editors.
+		void updateEditorSuspension();
 		ui::Rect pluginEditorHeaderBounds(const ui::Rect& frame) const;
 		// The bounds the header's window needs for a menu that reaches bottom dp, from its bounds without one.
 		ui::Rect pluginEditorHeaderMenuBounds(const ui::Rect& normal, float bottom, int pixels) const;
@@ -1129,7 +1133,10 @@ namespace gnubase::app
 		std::weak_ptr<ui::Mixer> m_lowerMixer;                    // the docking system owns it while it is there
 		bool m_syncSelection = true;                              // the user setting ui.syncSelection
 		bool m_trackSelectionFollowsEvents = false;               // ui.trackSelectionFollowsEvents
-		std::vector<ui::Subscription> m_selectionSettingsChanged; // settings.changed of the two
+		bool m_soloRecordFollowFocus = false;                     // editing.soloRecordFollowFocus
+		bool m_editorsSuspended = false;                          // what editor.suspend was told last
+		ui::WindowId m_focusedWindow = 0;                         // the app's window that has or had the focus last
+		std::vector<ui::Subscription> m_selectionSettingsChanged; // settings.changed of the three
 		// The track selection the mixers took last; nothing before the first, after the setting changed and after
 		// tracks were selected, also the same ones again: a mixer may show a bus instead.
 		std::optional<std::vector<uint64_t>> m_syncedTracks;
