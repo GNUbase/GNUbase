@@ -1758,7 +1758,7 @@
 	"help.headTracking.yaw": "Stellt den Gierwinkel ein: positiv dreht den Kopf nach rechts.",
 	"menu.studio.headTracking": "Kopftracking",
 	"help.dialog.performanceMonitor": "Zeigt, wie viel ihrer Zeit die Audio-Engine für das Berechnen des Audios braucht, mit den Einstellungen des Audiogeräts und den Plug-ins, die am meisten beanspruchen. Über 100 % setzt das Audio aus.",
-	"help.performanceMonitor.ahead": "Die Auslastung der Threads, die Audio vor dem Audiogerät berechnen (Vorausberechnung im Studio-Setup). Bei 100 % haben sie keine Zeit mehr übrig. Leuchtet, wenn ein Kanal zu spät kam und Stille gespielt hat. Klicken setzt die Anzeige zurück.",
+	"help.performanceMonitor.ahead": "Die Auslastung der Threads, die Audio vor dem Audiogerät berechnen (Vorausberechnung unter „Studio einrichten“). Bei 100 % haben sie keine Zeit mehr übrig. Leuchtet, wenn ein Kanal zu spät kam und Stille gespielt hat. Klicken setzt die Anzeige zurück.",
 	"help.performanceMonitor.disk": "Wie weit der Festplatten-Cache der langsamsten Audiospur leer gelaufen ist. Leuchtet, wenn eine Spur zu spät kam und Stille gespielt hat. Klicken setzt die Anzeige zurück.",
 	"help.performanceMonitor.graph": "Die Auslastung der letzten 30 Sekunden, in denen berechnet wurde. 100 % ist die Zeit, die ein Audioblock spielt. Senkrechte Linien sind Aussetzer.",
 	"help.performanceMonitor.overloads": "Die Aussetzer seit dem letzten Zurücksetzen: Blöcke, deren Berechnung länger dauerte als sie spielen, und Aussetzer, die der Audiotreiber gemeldet hat. Klicken setzt sie, die Spitzen und den Durchschnitt zurück.",

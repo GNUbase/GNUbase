@@ -19,6 +19,7 @@
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -263,6 +264,14 @@ TEST_CASE("the audio performance monitor shows the load of what is processed ahe
 	app.call("audio.start");
 	REQUIRE(app.waitUntil([&] { return overloaded(app, "ahead"); }));
 	CHECK(text(app, "ahead").back() == '%');
+	// The numbers have a dropout at once, the history once its slice is full.
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json history = app.call("audio.performanceHistory");
+			return std::any_of(history.at("slices").begin(), history.at("slices").end(),
+				[](const Json& slice) { return slice.at("prefetchDropouts") > 0; });
+		}));
 	app.call("audio.stop");
 
 	// The graph has the load and a line for each stretch with a dropout.
