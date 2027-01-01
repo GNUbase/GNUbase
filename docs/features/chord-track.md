@@ -30,9 +30,10 @@ auditioning chord events, and the chord editor with the Chord Assistant (#3372).
   chords detected there (`detected`).
 - **A chord event's own voicing** (`chord.set` `voicing`, p. 1333, #3372): the inversion of its voicing in the chord
   track's library, -12 to 12, 0 as the library has it, each step moving the lowest upper note an octave up or the
-  highest an octave down, as the chord pads' voicings do, as far as the notes stay MIDI notes. With Adaptive Voicings
-  only the first chord's can change: it plays inverted and the others take the inversions nearest to it, whatever
-  voicings they had. The chords a following track's notes were played over (`follow` `source`) keep the voicing too, so
+  highest an octave down, as the chord pads' voicings do, as far as the notes stay MIDI notes. A note goes on by octaves
+  while another upper note has its pitch, and the bass note goes down by octaves to stay the lowest, so that the voices
+  keep their number and order. With Adaptive Voicings only the first chord's can change: it plays inverted and the
+  others take the inversions nearest to it, whatever voicings they had. The chords a following track's notes were played over (`follow` `source`) keep the voicing too, so
   that a part from Chords to MIDI plays as it is. A track whose own voicings are another library's plays without them.
 - **Settings** (`chord.setTrack`, pp. 165, 1333): Automatic Scales (`automaticScales`, on by default: a chord event's
   scale is its chord's; off, the scale event playing there, or the chord's before the first), Adaptive Voicings
@@ -143,7 +144,7 @@ drum-mapped track or while the chord track is muted. The notes and segments them
   tool removes it. With Acoustic Feedback and a track for auditioning, a press on an event auditions it while the
   button is down. A press selects the event (`.selected`, one at a time; Delete removes it), which deselects what else
   the project window has selected. With Resolve Display Conflicts, a name that would lie over the one before it goes
-  into a row below, as many rows as the lane is high enough for.
+  into a row below, as many rows as the lane is high enough for; the text field opens in its event's row.
 - **The scale lane** (`LaneKind::Scale`, `.scale-row`, `.scale-event`) shows the scale events in the lower half of the
   chord track's lane while Show Scales is on, the chord events in the upper half; the draw tool adds a C major scale
   event to type over (such as `D dorian`), and it edits, drags, erases and auditions as the chord lane does.
@@ -162,8 +163,9 @@ drum-mapped track or while the chord track is muted. The notes and segments them
   `chordPads.assistant`, [chord-pads.md](chord-pads.md)):
   - **Editor**: the chord definition buttons for the root note, type, tensions and bass note.
   - **List** and **Proximity**: suggestions after the defined chord before the event, the reference; the List
-    assistant's Algorithm and Cadence Type. For an undefined event between two chords, Reference can be Previous & Next
-    Chord (`next`): suggestions that lead to the next chord too.
+    assistant's Algorithm and Cadence Type, or with Common Notes how many notes the chords share. For an undefined event
+    between two chords, Reference can be Previous & Next Chord (`next`): suggestions that lead to the next chord too.
+    Both rate the chords in the chord pads' root key and scale; only the Circle of Fifths uses the panel's own key.
   - **Circle of Fifths**: a context click on a chord makes it the key (Use as Origin); the key is the panel's own, C
     major at first, not the chord pads' root key.
   - **Detected** (p. 1328), only for events made from audio: the audio event's name and the chords detected in it, the
@@ -221,6 +223,8 @@ titles, labels and drop-down options.
 
 ## Not yet
 
+- A double click on a chord event opens the lane's text field, not the chord editor, and Tab there doesn't add the next
+  chord (p. 1321).
 - The chord editor's keyboard display and Activate MIDI Input, its text input (the lane's field has it) and the tooltip
   with progressions on a suggestion (p. 1325); the Musical Scale Setup dialog and the keyboard that edits a scale event
   (p. 1331).

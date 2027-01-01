@@ -449,8 +449,9 @@ namespace gnubase::ui
 			R"(</button><button id="chord-pads-page-editor" page="editor" type="toggle" title=")" +
 			title("chordPads.pageEditorTip") + R"(">)" + encode(m_strings.text("chordPads.pageEditor")) +
 			R"(</button><select id="chord-pads-algorithm" title=")" + title("chordPads.algorithm") +
-			R"("/><select id="chord-pads-cadenceType" title=")" + title("chordPads.cadenceType") +
-			R"("/><select id="chord-pads-mode" title=")" + title("chordPads.mode") +
+			R"("/><select id="chord-pads-cadenceType" title=")" + title("chordPads.cadenceType") + R"("/>)" +
+			chordassistant::commonNotesRml(m_strings, "chord-pads-commonNotes") +
+			R"(<select id="chord-pads-mode" title=")" + title("chordPads.mode") +
 			R"("/></div>)"
 			R"(<div id="chord-pads-suggestions" class="chord-pads-suggestions"/></div></div>)" +
 			keyboard() + "</div>";
@@ -880,6 +881,7 @@ namespace gnubase::ui
 		{
 			setClass(find("chord-pads-algorithm"), "hidden", true);
 			setClass(find("chord-pads-cadenceType"), "hidden", true);
+			setClass(find("chord-pads-commonNotes"), "hidden", true);
 			setClass(find("chord-pads-mode"), "hidden", true);
 			showEditor();
 			return;
@@ -887,6 +889,7 @@ namespace gnubase::ui
 		setClass(find("chord-pads-algorithm"), "hidden", m_page != "list");
 		const auto algorithm = find("chord-pads-algorithm")->GetAttribute<Rml::String>("value", "cadence");
 		setClass(find("chord-pads-cadenceType"), "hidden", m_page != "list" || algorithm != "cadence");
+		setClass(find("chord-pads-commonNotes"), "hidden", m_page != "list" || algorithm != "commonNotes");
 		setClass(find("chord-pads-mode"), "hidden", m_page != "circle");
 		Json parameters = {{"kind", m_page}};
 		if (m_page == "list" || m_page == "proximity")
@@ -911,6 +914,8 @@ namespace gnubase::ui
 				if (algorithm == "cadence")
 					parameters["cadenceType"] =
 						find("chord-pads-cadenceType")->GetAttribute<Rml::String>("value", "all");
+				else
+					parameters["commonNotes"] = find("chord-pads-commonNotes")->GetAttribute<int>("value", 2);
 			}
 		}
 		else
@@ -1422,6 +1427,11 @@ namespace gnubase::ui
 			{
 				send("chordPads.setPlayer", {{"name", name}});
 			}
+			return;
+		}
+		if (id == "chord-pads-commonNotes")
+		{
+			showAssistant();
 			return;
 		}
 		if (target.GetTagName() == "valuefield" && target.HasAttribute("five"))

@@ -89,6 +89,13 @@
 			flex: 1 1 0;
 			min-width: 72dp;
 		}
+
+		/* A chord or scale event is as high as its name, so that Resolve Display Conflicts has room for a second row
+		   (docs/features/chord-track.md). */
+		.chord-row .chord-event, .scale-row .scale-event
+		{
+			height: auto;
+		}
 	</style>
 </head>
 <body class="docking" focuszone="project" data-i18n-document-title="project.window">

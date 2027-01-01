@@ -108,6 +108,13 @@ namespace gnubase::ui
 			return {{"major", strings.text("chordPads.major")}, {"minor", strings.text("chordPads.minor")}};
 		}
 
+		std::string commonNotesRml(const StringTable& strings, const std::string& id)
+		{
+			// Up to four: no suggestion has more notes.
+			return R"(<valuefield id=")" + id + R"(" value="2" min="1" max="4" step="1" decimals="0" title=")" +
+				encode(strings.text("chordPads.commonNotes")) + R"("/>)";
+		}
+
 		std::string editorRml(const StringTable& strings, const ChordSymbol& chord)
 		{
 			const bool defined = chord.root >= 0;
@@ -249,7 +256,8 @@ namespace gnubase::ui
 			R"(<span id="chord-editor-audio-event" data-i18n-user=""/>)" +
 			button("setting", "highlight", "chordEditor.highlightTip", "chordEditor.highlight") +
 			select("reference", "chordEditor.reference") + select("algorithm", "chordPads.algorithm") +
-			select("cadenceType", "chordPads.cadenceType") + select("mode", "chordPads.mode") +
+			select("cadenceType", "chordPads.cadenceType") +
+			chordassistant::commonNotesRml(m_strings, "chord-editor-commonNotes") + select("mode", "chordPads.mode") +
 			R"(</div><div id="chord-editor-content" class="chord-pads-suggestions"/></div>)";
 		element.SetInnerRML(rml);
 		widgets::fill(*find("chord-editor-reference"),
@@ -387,6 +395,7 @@ namespace gnubase::ui
 		setClass(find("chord-editor-reference"), "hidden", !between);
 		setClass(find("chord-editor-algorithm"), "hidden", !lists);
 		setClass(find("chord-editor-cadenceType"), "hidden", !lists || algorithm != "cadence");
+		setClass(find("chord-editor-commonNotes"), "hidden", !lists || algorithm != "commonNotes");
 		setClass(find("chord-editor-mode"), "hidden", page != "circle");
 		setClass(find("chord-editor-highlight"), "hidden", page != "detected");
 		setFlag(find("chord-editor-highlight"), "checked", m_highlight);
@@ -423,6 +432,8 @@ namespace gnubase::ui
 			parameters["algorithm"] = algorithm;
 		if (lists && algorithm == "cadence")
 			parameters["cadenceType"] = value("chord-editor-cadenceType");
+		if (lists && algorithm == "commonNotes")
+			parameters["commonNotes"] = find("chord-editor-commonNotes")->GetAttribute<int>("value", 2);
 		if (between && value("chord-editor-reference") == "both")
 			parameters["next"] = after;
 		ask(std::move(parameters), page);
@@ -495,14 +506,14 @@ namespace gnubase::ui
 
 	void ChordEditorPanel::assign(const std::string& chord)
 	{
-		// As the lane auditions a pressed event (p. 1329).
+		m_binding.send("chord.set", {{"events", {{{"event", m_event}, {"chord", chord}}}}});
+		// As the lane auditions a pressed event (p. 1329), which has the chord by then: with its own voicing.
 		if (m_chords.value("acousticFeedback", false) && m_chords.value("audition", uint64_t{0}) != 0 &&
 			!m_chords.value("mute", false))
 		{
-			m_binding.send("chord.audition", {{"chord", chord}});
+			m_binding.send("chord.audition", {{"event", m_event}});
 			m_auditioning = true;
 		}
-		m_binding.send("chord.set", {{"events", {{{"event", m_event}, {"chord", chord}}}}});
 	}
 
 	void ChordEditorPanel::press(const Rml::Element& target, int button)

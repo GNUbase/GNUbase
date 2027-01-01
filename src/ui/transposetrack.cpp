@@ -298,8 +298,11 @@ namespace gnubase::ui
 		if (shownOnLane())
 			for (const Event& event : m_list)
 			{
-				rml += R"(<div class=")" + named("-event") + (event.detected ? " detected" : "") + R"(" event=")" +
-					std::to_string(event.id) + R"(">)" + Rml::StringUtilities::EncodeRml(event.text);
+				// Chord and scale events are list items, whose look the themes give the selected ones.
+				const bool listed = m_kind == LaneKind::Chord || m_kind == LaneKind::Scale;
+				rml += R"(<div class=")" + named("-event") + (listed ? " list-item" : "") +
+					(event.detected ? " detected" : "") + R"(" event=")" + std::to_string(event.id) + R"(">)" +
+					Rml::StringUtilities::EncodeRml(event.text);
 				// An arranger event's edges, which a drag resizes it by.
 				if (m_kind == LaneKind::Arranger)
 					rml +=
@@ -321,9 +324,6 @@ namespace gnubase::ui
 			const bool selected = std::find(m_selection.begin(), m_selection.end(), id) != m_selection.end();
 			if (element->IsClassSet("selected") != selected)
 				element->SetClass("selected", selected);
-			// The themes have no look for selected chord and scale events of their own: they take the list items'.
-			if (m_kind == LaneKind::Chord || m_kind == LaneKind::Scale)
-				element->SetClass("list-item", selected);
 		}
 		m_field->SetClass("shown", m_editing.has_value());
 		place();
@@ -401,6 +401,7 @@ namespace gnubase::ui
 		if (m_stacks && document != nullptr)
 			document->UpdateDocument(); // names just made have no size yet
 		const double ratio = context == nullptr ? 1.0 : context->GetDensityIndependentPixelRatio();
+		m_field->RemoveProperty(Rml::PropertyId::Top);
 		std::vector<double> ends; // of the last name in each row, dp
 		for (int i = 0; i < m_events->GetNumChildren(); ++i)
 		{
@@ -419,7 +420,10 @@ namespace gnubase::ui
 			else if (row == ends.end())
 				row = std::min_element(ends.begin(), ends.end());
 			*row = left + (name->GetOffsetWidth() / ratio);
-			name->SetProperty(Rml::PropertyId::Top, dp(static_cast<double>(row - ends.begin()) * rowHeight));
+			const Rml::Property top = dp(static_cast<double>(row - ends.begin()) * rowHeight);
+			name->SetProperty(Rml::PropertyId::Top, top);
+			if (m_editing && name->GetAttribute<uint64_t>("event", 0) == *m_editing)
+				m_field->SetProperty(Rml::PropertyId::Top, top);
 		}
 	}
 

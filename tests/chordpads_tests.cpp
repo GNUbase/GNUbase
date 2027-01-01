@@ -179,6 +179,12 @@ TEST_CASE("scale-based presets, degrees, tensions, inversions and the assistant'
 	CHECK(inverted({48, 60, 64, 67}, 1) == std::vector<int>{48, 64, 67, 72});
 	CHECK(inverted({48, 60, 64, 67}, 2) == std::vector<int>{48, 67, 72, 76});
 	CHECK(inverted({48, 60, 64, 67}, -1) == std::vector<int>{48, 55, 60, 64});
+	// From the lowest up, each pitch once, also where the upper notes span an octave or reach the bass note (#3372).
+	CHECK(inverted({43, 47, 50, 55, 59, 67}, 1) == std::vector<int>{43, 50, 55, 59, 67, 71});
+	CHECK(inverted({48, 52, 55, 60, 64}, 2) == std::vector<int>{48, 60, 64, 67, 76});
+	CHECK(inverted({48, 52, 55, 60, 64}, -1) == std::vector<int>{36, 40, 52, 55, 60});
+	CHECK(inverted({48, 60, 64, 67}, -4) == std::vector<int>{36, 43, 48, 52});
+	CHECK(inverted({40, 47, 47, 52}, 1) == std::vector<int>{40, 52, 59});
 
 	// After C in C major, the chord a fifth down comes first; all of the key's chords before those outside it.
 	const std::vector<Suggestion> cadence = suggestions(chord("C"), 0, "major", "cadence", 2);

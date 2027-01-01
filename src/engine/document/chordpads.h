@@ -62,7 +62,9 @@ namespace gnubase::engine
 		midi::ChordSymbol transposed(const midi::ChordSymbol& chord, int semitones);
 
 		// A voicing (bass note, then the upper notes from the lowest up) with its upper notes inverted: each step up
-		// moves the lowest upper note an octave up, each step down the highest an octave down.
+		// moves the lowest upper note an octave up, each step down the highest an octave down, and further by octaves
+		// while another upper note has that pitch. The bass note goes down by octaves to stay the lowest. The result
+		// is from the lowest up, each pitch once.
 		std::vector<int> inverted(std::vector<int> voicing, int steps);
 
 		// The List assistant's suggestions for the chord after a reference chord (reference manual p. 1373): chords on

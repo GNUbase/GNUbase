@@ -38,6 +38,8 @@ namespace gnubase::ui
 		widgets::Options algorithms(const StringTable& strings);
 		widgets::Options cadenceTypes(const StringTable& strings);
 		widgets::Options modes(const StringTable& strings);
+		// The field for how many notes the chords share with the algorithm Common Notes (pp. 1324, 1328, 1373).
+		std::string commonNotesRml(const StringTable& strings, const std::string& id);
 
 		// The chord definition buttons, a row each of roots, types, tensions and bass notes, with the chord's lit; and
 		// the chord that a press on one of them (an element with the attributes part and value) makes of a chord.

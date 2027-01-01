@@ -275,7 +275,7 @@ a remote start above the end, goes back to the one the pads have.
   (`.level-0` to `.level-2`), with an Algorithm menu, or the Circle of Fifths (outer and inner rings, the key's chords
   `.in-key`) with a Major/Minor menu, or the Proximity assistant: rows by distance (`.chord-proximity-row`), the
   farthest at the top, above the reference (`.chord-proximity-reference`). On the List page a Cadence Type menu goes
-  with Cadence. A press auditions a chord; a double click assigns it to the first unassigned pad,
+  with Cadence and a number field, how many notes the chords share, with Common Notes. A press auditions a chord; a double click assigns it to the first unassigned pad,
   and dropped on a pad it goes onto that one (pp. 1357-1359), whose frame is green while the chord is over it (the
   drop location, `.drop-target`, p. 1354); a context click assigns it to the first unassigned pad (p. 1375), and the
   last three auditioned show in bold (`.recent`). Only the answer to the latest question is drawn: one that arrives

@@ -616,18 +616,27 @@ namespace gnubase::engine
 
 		std::vector<int> inverted(std::vector<int> voicing, int steps)
 		{
+			if (steps != 0) // two guitar strings may play the same note
+				voicing.erase(std::unique(voicing.begin(), voicing.end()), voicing.end());
 			if (voicing.size() < 2)
 				return voicing;
 			const auto upper = voicing.begin() + 1;
-			for (; steps > 0; --steps)
+			// Moves an upper note by octaves to the next one that no other upper note has.
+			const auto move = [&voicing, upper](int& note, int octave)
 			{
-				std::rotate(upper, upper + 1, voicing.end());
-				voicing.back() += 12;
-			}
+				int pitch = note + octave;
+				while (std::find(upper, voicing.end(), pitch) != voicing.end())
+					pitch += octave;
+				note = pitch;
+				std::sort(upper, voicing.end());
+			};
+			for (; steps > 0; --steps)
+				move(*upper, 12);
 			for (; steps < 0; ++steps)
 			{
-				std::rotate(upper, voicing.end() - 1, voicing.end());
-				*upper -= 12;
+				move(voicing.back(), -12);
+				while (voicing.front() >= *upper)
+					voicing.front() -= 12;
 			}
 			return voicing;
 		}

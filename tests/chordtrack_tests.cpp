@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -652,6 +653,31 @@ TEST_CASE("a chord event's own voicing inverts its voicing in the chord track's 
 	run(client, "chord.setTrack", {{"octaveOffset", 3}});
 	run(client, "chord.set", set(1, 12));
 	CHECK(event(1).at("pitches").back().get<int>() <= 127);
+	run(client, "chord.setTrack", {{"octaveOffset", 0}});
+
+	// From the lowest up, each once: below the bass note it goes down too, and in the guitar's voicings, which span
+	// more than an octave, no two voices meet; the soprano is the highest.
+	run(client, "chord.set", set(1, -4));
+	CHECK(event(1).at("pitches") == Json{36, 43, 48, 52});
+	run(client, "chord.setTrack", {{"voicing", {{"library", "guitar"}}}});
+	run(client, "chord.set", set(1, 1));
+	run(client, "chord.set", set(2, 1));
+	CHECK(event(1).at("pitches") == Json{48, 55, 60, 64, 76});
+	CHECK(event(2).at("pitches") == Json{43, 50, 55, 59, 67, 71});
+	run(client, "chord.follow", {{"track", song.track}, {"voicings", "chordTrack"}});
+	CHECK(song.pitches()[2] == std::vector<int>(4, 71));
+	for (const char* library : {"basic", "piano", "guitar"})
+	{
+		run(client, "chord.setTrack",
+			{{"voicing", {{"library", library}, {"duplicateRoot", true}, {"fattenUp", true}}}});
+		for (int voicing = -12; voicing <= 12; ++voicing)
+		{
+			INFO(library << " " << voicing);
+			run(client, "chord.set", set(2, voicing));
+			const auto pitches = event(2).at("pitches").get<std::vector<int>>();
+			CHECK(std::adjacent_find(pitches.begin(), pitches.end(), std::greater_equal<>()) == pitches.end());
+		}
+	}
 
 	const gnubase::test::TempDir dir;
 	const std::string path = (dir.path() / "Song.dawproject").u8string();

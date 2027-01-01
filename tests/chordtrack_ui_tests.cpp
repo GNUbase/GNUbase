@@ -594,6 +594,22 @@ TEST_CASE("Resolve Display Conflicts shows chord names that would overlap below 
 			const std::vector<double> y = tops();
 			return y[1] >= y[0] + first.at("height").get<double>() - 1.0 && std::abs(y[3] - y[0]) < 0.5;
 		}));
+
+	// Selecting the second name moves none, and its text field opens in its row.
+	window.display.setTool(ui::Tool::ObjectSelection);
+	const std::vector<double> stacked = tops();
+	const auto second = window.events()[1].at("id").get<uint64_t>();
+	const std::string name = ".chord-event[event=\"" + std::to_string(second) + "\"]";
+	window.click(name);
+	REQUIRE(window.app.waitUntil([&] { return window.hasClass(name, "selected"); }));
+	CHECK(tops() == stacked);
+	window.click(name, 2);
+	REQUIRE(window.app.waitUntil([&] { return window.hasClass(".chord-field", "shown"); }));
+	CHECK(tops() == stacked);
+	CHECK(window.app.waitUntil(
+		[&] { return std::abs(window.element(".chord-field").at("box").at("y").get<double>() - stacked[1]) < 1.0; }));
+	window.type("F");
+	REQUIRE(window.app.waitUntil([&] { return window.events()[1].at("chord") == "F"; }));
 	window.click(button);
 	CHECK(window.app.waitUntil(level));
 }
@@ -647,6 +663,19 @@ TEST_CASE("the chord editor defines chords with its buttons and the Chord Assist
 	window.click(f);
 	CHECK(window.app.waitUntil([&] { return window.events()[1].at("chord") == "F"; }));
 	CHECK(window.app.waitUntil([&] { return window.hasClass(f, "recent"); }));
+
+	// Common Notes asks how many: Am shares two notes with C, F one.
+	const std::string am = "#chord-editor-content .chord-suggestion[chord=Am]";
+	const std::string common = "#chord-editor-commonNotes";
+	CHECK(window.hasClass(common, "hidden"));
+	window.choose("#chord-editor-algorithm", "Down");
+	REQUIRE(window.app.waitUntil([&] { return !window.hasClass(common, "hidden") && window.elements(f).empty(); }));
+	CHECK(window.elements(am).size() == 1);
+	window.click(common, 2);
+	window.type("1");
+	CHECK(window.app.waitUntil([&] { return window.elements(f).size() == 1 && window.elements(am).empty(); }));
+	window.choose("#chord-editor-algorithm", "Up");
+	REQUIRE(window.app.waitUntil([&] { return window.hasClass(common, "hidden") && window.elements(am).size() == 1; }));
 
 	// Between two chords, the List assistant can suggest what leads to the next one too.
 	window.call("chord.set", {{"events", {{{"event", first}, {"chord", "C"}}}}});
@@ -761,7 +790,15 @@ TEST_CASE("the chord editor's Detected tab lists the chords detected in the audi
 	REQUIRE(window.app.waitUntil([&] { return window.elements(second).size() == 1; }));
 	window.app.ui().release(std::nullopt, {second, 0, std::nullopt}, ui::MouseButton::Left);
 	REQUIRE(window.app.waitUntil([&] { return window.ran("chord.audition").size() == 4; }));
-	CHECK(window.ran("chord.audition")[2] == Json{{"chord", other}}); // after the click on the lane
+	// After the click on the lane: the event, which has the chord by then, so that its own voicing counts.
+	CHECK(window.ran("chord.audition")[2] == Json{{"event", events[1].at("id")}});
+	std::vector<std::string> order;
+	const Json log = window.call("engine.commandLog");
+	for (const Json& each : log.at("commands"))
+		if (each.at("command") == "chord.audition" || each.at("command") == "chord.set")
+			order.push_back(each.at("command").get<std::string>());
+	CHECK(order ==
+		std::vector<std::string>{"chord.audition", "chord.audition", "chord.set", "chord.audition", "chord.audition"});
 	CHECK(window.ran("chord.audition")[3] == Json{{"on", false}});
 	CHECK(window.elements(suggestion).size() == 5);
 }
