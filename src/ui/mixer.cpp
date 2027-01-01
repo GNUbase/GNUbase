@@ -1261,7 +1261,7 @@ namespace gnubase::ui
 			// the head-locked signal (#190).
 			for (const Json& recording : *channels)
 				if (recording.at("input") == next || takesFrom(recording, "instrumentSideChain", next) ||
-					recording.value("decoderSideChain", 0) == next ||
+					recording.value("decoderSideChain", uint64_t{0}) == next ||
 					(recording.contains("instrumentOutput") && recording.at("instrumentOutput").at("channel") == next))
 					pending.push_back(recording.at("id").get<uint64_t>());
 			// So do the channels of the plugins with a side-chain source on it, or that it is routed to (#74).
