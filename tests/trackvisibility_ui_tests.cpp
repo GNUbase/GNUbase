@@ -603,8 +603,9 @@ TEST_CASE("a moved configuration is applied by the key command of its position",
 			return elements(app, std::nullopt, "#track-visibility-configurations-menu menuitem[configuration-position]")
 					   .size() == 2;
 		}));
-	CHECK(elements(app, std::nullopt, "#track-visibility-move").at(0).value("text", "") ==
-		"Move Configuration to Position");
+	// The item's text comes with the positions of its submenu.
+	const std::string move = elements(app, std::nullopt, "#track-visibility-move").at(0).value("text", "");
+	CHECK(move.rfind("Move Configuration to Position", 0) == 0);
 
 	// The move puts the active configuration at another position, which the key commands then follow.
 	app.call("trackVisibility.set", {{"configurations", {configurations().at(1), configurations().at(0)}}});
