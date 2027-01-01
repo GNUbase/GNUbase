@@ -787,6 +787,7 @@ namespace gnubase::app
 		void runProjectCommand(const std::string& id, ui::Window& window, Rml::Element* zone);
 		// Whether a project command can run where it was pressed: the focused key editor's selection enables Mute and
 		// Unmute for its notes (#2342), the event display's otherwise (EventDisplay::canRun).
+		ui::TempoEditor* tempoEditorIn(const ui::Window& window); // the tempo track editor if the window is its
 		bool projectCommandEnabled(const std::string& id, ui::Window& window, Rml::Element* zone);
 		void addSamplerKeys();
 		// Whether what the mouse drags in the window can be dropped on another window, by one of the drops below.

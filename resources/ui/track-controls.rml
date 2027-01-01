@@ -160,7 +160,7 @@
 			effect = {"mute", "solo", "read", "write", "volume", "pan", "timeBase", "lock",
 				"channelConfiguration"},
 			folder = {"mute", "solo", "read", "write", "volume", "pan", "groupEditing"}, -- reference manual p. 196
-			tempo = {"tempoTrack", "tempoLock", "currentTempo", "tempoType"},
+			tempo = {"tempoTrack", "tempoLock", "currentTempo", "tempoType", "tempoLowerLimit", "tempoUpperLimit"},
 			-- reference manual pp. 422-423
 			marker = {"addPositionMarker", "addCycleMarker", "activateMarkerTrack", "markerLocate", "markerCycle",
 				"markerZoom"},
@@ -181,6 +181,8 @@
 			currentTempo = gnubase.ui.translate{id="trackControls.control.currentTempo"},
 			tempoType = gnubase.ui.translate{id="trackControls.control.tempoType"},
 			tempoLock = gnubase.ui.translate{id="trackControls.control.tempoLock"},
+			tempoLowerLimit = gnubase.ui.translate{id="trackControls.control.tempoLowerLimit"},
+			tempoUpperLimit = gnubase.ui.translate{id="trackControls.control.tempoUpperLimit"},
 			timeFormat = gnubase.ui.translate{id="trackControls.control.timeFormat"},
 			timeOffsetOn = gnubase.ui.translate{id="trackControls.control.timeOffsetOn"},
 			timeOffset = gnubase.ui.translate{id="trackControls.control.timeOffset"},

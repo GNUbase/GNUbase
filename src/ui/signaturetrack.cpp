@@ -299,6 +299,8 @@ namespace gnubase::ui
 		}
 		const TempoTool tool = m_tool ? m_tool() : TempoTool::Select;
 		const std::optional<int64_t> on = eventBar(event.GetTargetElement());
+		if (tool == TempoTool::Zoom)
+			return; // only the tempo curve zooms
 		if (tool == TempoTool::Erase)
 		{
 			if (on && *on != 0)

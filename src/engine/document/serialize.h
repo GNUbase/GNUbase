@@ -232,6 +232,12 @@ namespace gnubase::engine
 	Json toJson(const time::TempoMap& tempo);
 	time::TempoMap tempoFromJson(const Json& points);
 
+	// The visible tempo limits as project.get and tempo.limitsChanged report them and the project file keeps them
+	// (tempo.cpp): lower and upper in BPM, null for one that follows the tempo events. setTempoLimits changes those
+	// that limits has, and throws std::invalid_argument for limits that tempo.setLimits refuses.
+	Json tempoLimitsJson(const Project& project);
+	void setTempoLimits(Project& project, const Json& limits);
+
 	// The arranger (#167) as arranger.get describes it, arranger.changed announces it and the project file keeps it:
 	// the arranger track (0 for none); its events in timeline order, positions in the track's time base and start
 	// and end in samples; the chains with their steps, the active chain (chain), mode and jumpMode.

@@ -1,9 +1,11 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The tempo track editor (docs/features/tempo-track.md, reference manual pp. 1447-1449, 1455), in a window of its
      own. ui::TempoEditor drives the toolbar, the info line and the tempo curve in #tempo-curve-area, over the whole
-     project, with a bars and beats ruler above it, the time signature display between them and the tempo scale left of
-     it; its .tool-rectangle shows while a drag selects tempo events. #edit-refused says why the engine refused an edit of
-     tempo events, or a move or a signature typed in the time signature display. -->
+     project or the stretch zoomed to, with a bars and beats ruler above it, the time signature display between them and
+     the tempo scale left of it; its .tool-rectangle shows while a drag selects tempo events, and #tempo-cursor is the
+     project cursor. #tempo-recording is the tempo recording panel (p. 1453), .hidden until its button opens it. The
+     buttons with the attribute dialog open that document. #edit-refused says why the engine refused an edit of tempo
+     events, a limit or a recording, or a move or a signature typed in the time signature display. -->
 <rml>
 <head>
 	<title>Tempo Track</title>
@@ -15,23 +17,56 @@
 			top: 0;
 			right: 0;
 			bottom: 0;
+			display: flex;
+			flex-direction: column;
 		}
 
+		/* Onto more lines in a narrow window or with longer texts. */
 		#toolbar
 		{
-			position: absolute;
-			left: 0;
-			top: 0;
-			right: 0;
-			height: 32dp;
+			min-height: 32dp;
 			box-sizing: border-box;
 			padding: 4dp;
 			display: flex;
+			flex-wrap: wrap;
+			row-gap: 4dp;
 		}
 
 		#toolbar button, #toolbar select, #toolbar input
 		{
 			margin-right: 4dp;
+		}
+
+		#tempo-recording
+		{
+			height: 28dp;
+			box-sizing: border-box;
+			padding: 2dp 4dp;
+			display: flex;
+			align-items: center;
+		}
+
+		#tempo-recording.hidden
+		{
+			display: none;
+		}
+
+		#tempo-record-slider
+		{
+			width: 240dp;
+			margin: 0 8dp;
+		}
+
+		#tempo-lower-limit, #tempo-upper-limit
+		{
+			width: 48dp;
+		}
+
+		#tempo-panel
+		{
+			position: relative;
+			flex: 1;
+			min-height: 0;
 		}
 
 		#tempo-type
@@ -48,7 +83,7 @@
 		{
 			position: absolute;
 			left: 0;
-			top: 32dp;
+			top: 0;
 			right: 0;
 			height: 28dp;
 			box-sizing: border-box;
@@ -75,7 +110,7 @@
 		{
 			position: absolute;
 			left: 0;
-			top: 104dp;
+			top: 72dp;
 			width: 40dp;
 			bottom: 0;
 		}
@@ -90,7 +125,7 @@
 		{
 			position: absolute;
 			left: 40dp;
-			top: 60dp;
+			top: 28dp;
 			right: 0;
 			height: 24dp;
 		}
@@ -99,18 +134,20 @@
 		{
 			position: absolute;
 			left: 40dp;
-			top: 84dp;
+			top: 52dp;
 			right: 0;
 			height: 20dp;
+			overflow: hidden;
 		}
 
 		#tempo-curve-area
 		{
 			position: absolute;
 			left: 40dp;
-			top: 104dp;
+			top: 72dp;
 			right: 0;
 			bottom: 0;
+			overflow: hidden;
 		}
 
 		.tool-rectangle
@@ -130,7 +167,7 @@
 		{
 			position: absolute;
 			z-index: 10;
-			top: 112dp;
+			top: 80dp;
 			left: 50%;
 			width: 480dp;
 			margin-left: -240dp;
@@ -138,19 +175,33 @@
 		}
 	</style>
 </head>
-<body data-i18n-help="help.dialog.tempoEditor" class="panel-window tempo-editor" data-i18n-document-title="tempoEditor.title">
+<body data-i18n-help="help.dialog.tempoEditor" focuszone="tempoEditor" class="panel-window tempo-editor" data-i18n-document-title="tempoEditor.title">
 	<div id="toolbar" class="toolbar">
 		<button id="tempo-track-active" class="toggle" title="Activate Tempo Track" data-i18n-title="transport.tempoTrack" data-i18n="tempoEditor.tempoTrack">Tempo Track</button>
+		<button id="tempo-auto-scroll" class="toggle" title="Auto-Scroll" data-i18n-title="toolbar.autoScroll" data-i18n="toolbar.autoScroll">Auto-Scroll</button>
+		<button id="tempo-auto-scroll-settings" class="icon-only" menu="tempo-auto-scroll-menu" title="Select Auto-Scroll Settings" data-i18n-title="toolbar.autoScrollSettings"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>
 		<button id="tempo-tool-select" class="icon-only" tempo-tool="select" title="Object Selection" data-i18n-title="tempoEditor.toolSelect"><svg class="icon" src="../icons/tool-pointer.svg"/></button>
 		<button id="tempo-tool-draw" class="icon-only" tempo-tool="draw" title="Draw" data-i18n-title="tempoEditor.toolDraw"><svg class="icon" src="../icons/tool-draw.svg"/></button>
 		<button id="tempo-tool-erase" class="icon-only" tempo-tool="erase" title="Erase" data-i18n-title="tempoEditor.toolErase"><svg class="icon" src="../icons/tool-erase.svg"/></button>
+		<button id="tempo-tool-zoom" class="icon-only" tempo-tool="zoom" title="Zoom" data-i18n-title="tempoEditor.toolZoom"><svg class="icon" src="../icons/tool-zoom.svg"/></button>
 		<select id="tempo-type" title="Type of New Tempo Points" data-i18n-title="tempoEditor.typeOfNewTempoPoints">
 			<option value="ramp" data-i18n="tempoEditor.ramp">Ramp</option>
 			<option value="step" data-i18n="tempoEditor.step">Step</option>
 			<option value="auto" data-i18n="tempoEditor.typeAutomatic">Automatic</option>
 		</select>
 		<input type="text" id="current-tempo" title="Current Tempo" data-i18n-title="tempoEditor.currentTempo"/>
+		<input type="text" id="tempo-lower-limit" title="Visible Tempo Lower Limit" data-i18n-title="tempoEditor.lowerLimit"/>
+		<input type="text" id="tempo-upper-limit" title="Visible Tempo Upper Limit" data-i18n-title="tempoEditor.upperLimit"/>
+		<button id="tempo-recording-open" class="toggle" title="Open Tempo Recording Panel" data-i18n-title="tempoEditor.openRecording" data-i18n="tempoEditor.recording">Tempo Recording</button>
+		<button id="tempo-process-tempo" dialog="process-tempo.rml" title="Open Process Tempo Dialog" data-i18n-title="tempoEditor.openProcessTempo" data-i18n="tempo.processTitle">Process Tempo</button>
+		<button id="tempo-process-bars" dialog="process-bars.rml" title="Open Process Bars Dialog" data-i18n-title="tempoEditor.openProcessBars" data-i18n="bars.processTitle">Process Bars</button>
 	</div>
+	<div id="tempo-recording" class="toolbar hidden">
+		<button id="tempo-record" class="toggle" title="Start Recording" data-i18n-title="tempoEditor.recordTip" data-i18n="tempoEditor.record">Start Recording</button>
+		<slider id="tempo-record-slider" min="-50" max="50" default="0" step="0.5" value="0" disabled="" title="Tempo" data-i18n-title="tempoEditor.recordSlider"/>
+		<span id="tempo-record-value"/>
+	</div>
+	<div id="tempo-panel">
 	<div id="tempo-info" class="info-line hidden">
 		<span data-i18n="tempoEditor.position">Position</span><span id="tempo-position"/>
 		<span data-i18n="tempoEditor.value">Value</span><input type="text" id="tempo-value" title="Tempo" data-i18n-title="tempoEditor.tempo"/>
@@ -167,7 +218,14 @@
 	<ruler id="tempo-ruler" class="timeline-ruler"/>
 	<div id="signature-area"/>
 	<div id="tempo-scale"/>
-	<div id="tempo-curve-area"/>
+	<div id="tempo-curve-area"><div id="tempo-cursor" class="se-cursor"/></div>
 	<notification id="edit-refused" class="tooltip" duration="4"/>
+	</div>
+	<menu id="tempo-auto-scroll-menu">
+		<menuitem tempo-auto-scroll="page" data-i18n="autoScroll.page">Page Scroll</menuitem>
+		<menuitem tempo-auto-scroll="stationary" data-i18n="autoScroll.stationaryCursor">Stationary Cursor</menuitem>
+		<menuseparator/>
+		<menuitem tempo-auto-scroll="suspend" data-i18n="autoScroll.suspendWhenEditing">Suspend Auto-Scroll when Editing</menuitem>
+	</menu>
 </body>
 </rml>
