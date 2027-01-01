@@ -3276,6 +3276,10 @@ TEST_CASE("the plugin editor's header names the preset another client loads", "[
 	REQUIRE(
 		app.waitUntil([&] { return named(app.appUi().strings().text("inserts.noPreset")); }, std::chrono::seconds(30)));
 
+	// A name alone picks a preset from the plugin's list, which is there once its host has read it.
+	REQUIRE(app.waitUntil([&] { return !app.call("plugin.presets", {{"slot", slotId}}).at("pending").get<bool>(); },
+		std::chrono::seconds(30)));
+
 	// The header's own jobs refresh the field, and so does a load that another client starts, as the preset browser
 	// that the field opens does: plugin.changed says that a preset loaded (#69).
 	app.call("plugin.loadPreset", {{"slot", slotId}, {"source", "plugin"}, {"name", "Loud"}});
