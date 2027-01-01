@@ -195,8 +195,10 @@ namespace gnubase::app
 			addUiFunctions(lua, shell);
 		}
 
-		// The tracks that track.import or track.export left out (skipped) for the message that tells, or empty.
-		std::string leftOut(const engine::Json& result)
+		// The tracks that track.import or track.export left out (skipped) as the notice says them: the table's
+		// notices.exportTracksLeftOut, one form for a single track and another for several, with their names as user
+		// data in a span of their own. Empty if none stayed behind.
+		std::string leftOut(const ui::StringTable& strings, const engine::Json& result)
 		{
 			const engine::Json& skipped = result.at("skipped");
 			if (skipped.empty())
@@ -204,13 +206,13 @@ namespace gnubase::app
 			std::string names;
 			for (const engine::Json& track : skipped)
 				names += (names.empty() ? "" : ", ") + track.at("name").get<std::string>();
-			return std::string(skipped.size() == 1 ? "the track " : "the tracks ") + names +
-				", which can't be imported or exported yet";
+			return ui::localizedRml(strings, "notices.exportTracksLeftOut", skipped.size(), {{"tracks", names}});
 		}
 
 		// The key command assignments as an HTML table (reference manual p. 1560): every command with the keys that run
-		// it, by category. File > Export > Key Command Assignments writes it.
-		std::string keyAssignmentsHtml(const engine::Json& assignments)
+		// it, by category. File > Export > Key Command Assignments writes it, in the language the UI speaks: its title,
+		// heading and column heads are the table's, while command names and keys are the engine's and the platform's.
+		std::string keyAssignmentsHtml(const ui::StringTable& strings, const engine::Json& assignments)
 		{
 			const auto escape = [](const std::string& text)
 			{
@@ -250,15 +252,23 @@ namespace gnubase::app
 				}
 				return text + ")";
 			};
+			const std::string title = escape(strings.text("keyCommands.assignmentsTitle"));
 			std::ostringstream html;
 			html << "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
-					"<title>Key Command Assignments</title>\n<style>\n"
+					"<title>"
+				 << title
+				 << "</title>\n<style>\n"
 					"body { font-family: sans-serif; margin: 2em; }\n"
 					"table { border-collapse: collapse; }\n"
 					"th, td { border: 1px solid #808080; padding: 0.3em 0.8em; text-align: left; vertical-align: top; "
 					"}\n"
-					"th { background: #eeeeee; }\n</style>\n</head>\n<body>\n<h1>Key Command Assignments</h1>\n"
-					"<table>\n<thead><tr><th>Category</th><th>Command</th><th>Key</th></tr></thead>\n<tbody>\n";
+					"th { background: #eeeeee; }\n</style>\n</head>\n<body>\n<h1>"
+				 << title
+				 << "</h1>\n"
+					"<table>\n<thead><tr><th>"
+				 << escape(strings.text("keyCommands.assignmentsCategory")) << "</th><th>"
+				 << escape(strings.text("keyCommands.assignmentsCommand")) << "</th><th>"
+				 << escape(strings.text("keyCommands.assignmentsKey")) << "</th></tr></thead>\n<tbody>\n";
 			for (const engine::Json& entry : assignments)
 			{
 				const std::string command = entry.at("command").get<std::string>();
@@ -3549,8 +3559,8 @@ namespace gnubase::app
 					ui::QuantizePanel::Layout::Toolbar, [this](const std::string& command)
 					{ m_keys.run(command, engine::Json::object(), m_main, nullptr); });
 		if (!floating->colorMenu)
-			floating->colorMenu = std::make_unique<ui::ColorMenu>(
-				[this] { return m_eventDisplay.get(); }, [this] { return m_trackList.get(); }, m_binding, *document);
+			floating->colorMenu = std::make_unique<ui::ColorMenu>([this] { return m_eventDisplay.get(); },
+				[this] { return m_trackList.get(); }, m_binding, m_strings, *document);
 		if (!floating->trackVisibility)
 			floating->trackVisibility = std::make_unique<ui::TrackVisibility>(m_binding, *document, m_strings);
 		m_eventDisplay->addToolbar(toolbar);
@@ -3640,12 +3650,12 @@ namespace gnubase::app
 							file += ".html";
 						try
 						{
-							files::writeAtomically(file, keyAssignmentsHtml(m_keys.assignments()));
+							files::writeAtomically(file, keyAssignmentsHtml(m_strings, m_keys.assignments()));
 						}
 						catch (const std::exception& error)
 						{
-							showKeyCommandsError(id, title, "notices.exportKeyAssignments",
-								std::string("Can't write the key command assignments: ") + error.what());
+							// The notice's title names the export; the message is the write's own error.
+							showKeyCommandsError(id, title, "notices.exportKeyAssignments", error.what());
 						}
 					});
 			}});
@@ -4373,8 +4383,8 @@ namespace gnubase::app
 		if (Rml::Element* tracks = document.GetElementById("track-list"))
 			m_trackList = std::make_unique<ui::TrackList>(*m_eventDisplay, m_binding, m_meters, m_strings, *tracks);
 		if (m_trackList)
-			m_colorMenu = std::make_unique<ui::ColorMenu>(
-				[this] { return m_eventDisplay.get(); }, [this] { return m_trackList.get(); }, m_binding, document);
+			m_colorMenu = std::make_unique<ui::ColorMenu>([this] { return m_eventDisplay.get(); },
+				[this] { return m_trackList.get(); }, m_binding, m_strings, document);
 		// The color tool's color on its button and its Choose Event Color pane (reference manual pp. 114-115).
 		m_eventDisplay->onToolColor(
 			[this]
@@ -6300,12 +6310,13 @@ namespace gnubase::app
 								}
 								// The tracks left out and the media files missing, both if both (#1736).
 								std::string notice;
-								if (const std::string left = leftOut(result.value); !left.empty())
-									notice = "The tracks were exported without " + left + ".";
-								if (const std::string missing = ui::missingMedia(result.value); !missing.empty())
+								if (const std::string left = leftOut(m_strings, result.value); !left.empty())
+									notice = left;
+								if (const std::string missing = ui::missingMedia(m_strings, result.value);
+									!missing.empty())
 									notice += (notice.empty() ? "" : " ") + missing;
 								if (!notice.empty())
-									m_files.showNotice(id, "notices.exportTracks", notice);
+									m_files.showNotice(id, "notices.exportTracks", notice, true);
 							});
 					});
 			}});
@@ -6492,8 +6503,8 @@ namespace gnubase::app
 		Rml::ElementDocument* document = element.GetOwnerDocument();
 		if (document == nullptr || !document->HasAttribute("panel"))
 			return {inspector};
-		auto colors = std::make_shared<ui::ColorMenu>(
-			[this] { return m_eventDisplay.get(); }, [this] { return m_trackList.get(); }, m_binding, *document);
+		auto colors = std::make_shared<ui::ColorMenu>([this] { return m_eventDisplay.get(); },
+			[this] { return m_trackList.get(); }, m_binding, m_strings, *document);
 		return {std::make_shared<std::pair<std::shared_ptr<ui::Inspector>, std::shared_ptr<ui::ColorMenu>>>(
 			std::move(inspector), std::move(colors))};
 	}

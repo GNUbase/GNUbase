@@ -214,7 +214,7 @@ namespace gnubase::app
 			if (const Json* found = find(project, "clips", clip); found != nullptr && extended(*found))
 				add({{"clip", clip}});
 		m_binding.send("history.transaction",
-			{{"description", "Make extension permanent"}, {"commands", std::move(commands)}},
+			{{"description", m_strings.text("undo.makeExtensionPermanent")}, {"commands", std::move(commands)}},
 			[this, window](const engine::Result& result)
 			{
 				if (!result.ok())
