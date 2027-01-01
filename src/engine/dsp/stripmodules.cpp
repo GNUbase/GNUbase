@@ -454,8 +454,8 @@ namespace gnubase::engine::dsp
 		m_dualShare.set(m_dual ? 1.0 : 0.0, !m_fresh);
 	}
 
-	void StripSaturation::process(
-		float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom) noexcept
+	void StripSaturation::process(float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom,
+		const float* const* /*sideChain*/, int /*sideChainChannels*/) noexcept
 	{
 		const int count = std::min(channels, g_maxChannels);
 		m_fresh = m_fresh && begin == end;

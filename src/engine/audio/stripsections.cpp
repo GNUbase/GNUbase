@@ -8,7 +8,6 @@
 #include <cmath>
 #include <cstddef>
 #include <tuple>
-#include <type_traits>
 
 namespace gnubase::engine
 {
@@ -423,28 +422,17 @@ namespace gnubase::engine
 		const auto process = [&]
 		{
 			const float* const* detected = sideChain != nullptr ? sideChain->audio : nullptr;
-			int detectedChannels = sideChain != nullptr ? sideChain->channels : 0;
-			if constexpr (std::is_invocable_v<decltype(&Core::process), Core&, float* const*, int, uint32_t, uint32_t,
-							  uint32_t, const float* const*, int>)
+			const int detectedChannels = sideChain != nullptr ? sideChain->channels : channels;
+			if (detector != nullptr)
 			{
-				if (detector != nullptr)
-				{
-					const float* const* own = audio;
-					if (detected == nullptr)
-						detectedChannels = channels;
-					const float* const* filtered =
-						detector->filter(detected != nullptr ? detected : own, detectedChannels, begin, end);
-					if (filtered != own)
-						detected = filtered;
-				}
-				core.process(audio, channels, begin, end, measureFrom, detected, detectedChannels);
-				if (detector != nullptr)
-					detector->listen(audio, std::min(channels, detectedChannels), begin, end);
+				const float* const* const signal = detected != nullptr ? detected : audio;
+				if (const float* const* filtered = detector->filter(signal, detectedChannels, begin, end);
+					filtered != signal)
+					detected = filtered;
 			}
-			else
-			{
-				core.process(audio, channels, begin, end, measureFrom);
-			}
+			core.process(audio, channels, begin, end, measureFrom, detected, detectedChannels);
+			if (detector != nullptr)
+				detector->listen(audio, std::min(channels, detectedChannels), begin, end);
 		};
 		if (wet.length == 0)
 		{

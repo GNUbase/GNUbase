@@ -583,7 +583,7 @@ TEST_CASE("the strip's maximizer recovers faster in its modern mode", "[unit]")
 TEST_CASE("the strip's dynamics play the same in blocks of any size, and as in their golden file", "[unit]")
 {
 	const Samples source = phrase();
-	Samples sideChain(source.rbegin(), source.rend());
+	const Samples sideChain(source.rbegin(), source.rend());
 	Samples all;
 	Json gated = gate({{"threshold", -18.0}, {"autoRelease", true}, {"filter", true}, {"filterFrequency", 300.0}});
 	gated["gate"]["sideChain"] = true;

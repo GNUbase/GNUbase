@@ -205,8 +205,9 @@ namespace gnubase::engine::dsp
 		void prepare(double sampleRate, uint32_t maxFrames);
 		void reset() noexcept;
 		void setParameter(uint32_t id, double value) noexcept;
-		void process(
-			float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom = 0) noexcept;
+		// As the strip's other modules', but it has no use for a side-chain input.
+		void process(float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom = 0,
+			const float* const* sideChain = nullptr, int sideChainChannels = 0) noexcept;
 
 		// By how many dB the curve lowered the peak of what went into it in the last process call from its frame
 		// measureFrom on (0 or less): for the meter.
