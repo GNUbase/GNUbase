@@ -77,7 +77,10 @@ removed).
   is one undo step. `ui::toggleAttribute` does the same for a copy a view already has.
 - **Symbols and categories** (#3381, pp. 1269, 1276). An articulation may say what it shows in place of its name,
   `symbol`, and the category it is sorted into, `category` (both `articulationMap.set`, saved with the map, exported
-  and imported back, and left out of the map's JSON where empty). Neither changes what plays.
+  and imported back, and left out of the map's JSON where empty). Neither changes what plays. The Articulations
+  lane's labels and the editors' Articulations menus (`ui::shownArticulation`) show the symbol where an
+  articulation has one, and keep its name as the tooltip; the setup's combinations list shows it too, sorted by
+  category.
 - **Muted articulations** (#1684, p. 1289). A direction with `muted` (`controller.add`, `controller.set`; other
   controller events have it too, #719) and the attributes in a note's `mutedArticulations` (`note.add`, `note.set`: only
   attributes the note has, each once, and an attribute that goes is no longer muted; a loaded project's too, #1762)
@@ -337,8 +340,7 @@ removed).
 
 ## Not yet
 
-Playback techniques, aliases and fallbacks and Add Custom Articulation (pp. 1276-1278); articulations shown by their
-symbols in the editors' lanes and menus, which the setup's combinations and fields show; a slot's
+Playback techniques, aliases and fallbacks and Add Custom Articulation (pp. 1276-1278); a slot's
 length for the notes played into a track, which aren't known to end yet; a slot's color chosen in the setup, which is
 set through `articulationMap.set`; importing the reference's own files and other applications' maps. MIDI 2.0 input
 attributes on Windows need the Windows MIDI Services backend switched on
@@ -386,7 +388,10 @@ attributes on Windows need the Windows MIDI Services backend switched on
   maps showing that map; B removed through the engine API while A and C are selected and A shown, which keeps A and C
   selected and A shown, the Latch Mode then changing A and C and not D; the Remote Trigger Mode of the selected maps
   hiding the keyboard preview of the map shown, an undo showing it again; Remove Map of two maps selecting the one left
-  after one undo step, and Export Map asking for a file for each of them, named after the map. The ones after it (#1580):
+  after one undo step, and Export Map asking for a file for each of them, named after the map. A test of its own
+  (#3381, pp. 1269, 1276) gives two of three articulations a symbol and checks the Articulations lane's labels,
+  which show the symbol where there is one and keep the name as the tooltip, and the key editor's Articulations
+  menu of the notes, which shows the attribute's symbol with its name as the tooltip. The ones after it (#1580):
   groups collapsed and expanded with the lane's
   buttons, which the other lanes don't have, and their names, an attribute erased in a collapsed row, the sound slots
   lane hidden and shown; directions and attributes' notes selected with the object selection tool and Shift, Delete and

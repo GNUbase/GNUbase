@@ -1536,6 +1536,55 @@ TEST_CASE("an articulation's symbol and category show in the setup, and the comb
 	CHECK(pizzicato.at(0).at("attributes").value("title", std::string()) == "Pizzicato");
 }
 
+TEST_CASE("the Articulations lane and the editors' menus show an articulation's symbol in place of its name", "[ui]")
+{
+	// #3381, pp. 1269, 1276: where an articulation says what it shows in place of its name, symbol, the editors' lanes
+	// and menus show that, and keep the name as the tooltip.
+	Editor f;
+	const uint64_t map = f.app.call("project.get").at("articulationMaps").at(0).at("id").get<uint64_t>();
+	f.app.call("articulationMap.set",
+		{{"map", map},
+			{"articulations",
+				{{{"name", "Arco"}, {"type", "direction"}, {"group", 0}},
+					{{"name", "Pizzicato"}, {"type", "direction"}, {"group", 0}, {"symbol", "."}},
+					{{"name", "Staccato"}, {"type", "attribute"}, {"group", 1}, {"symbol", "+"}}}}});
+	// The lane's labels: the symbol where the articulation has one, its name as the tooltip, else the name.
+	const auto labels = [&f]
+	{
+		std::vector<std::string> texts;
+		std::vector<std::string> titles;
+		for (const Json& each : f.elements(inLane(" .articulation-name")))
+		{
+			texts.push_back(each.value("text", std::string()));
+			titles.push_back(each.at("attributes").value("title", std::string()));
+		}
+		return std::make_pair(texts, titles);
+	};
+	REQUIRE(f.app.waitUntil(
+		[&labels]
+		{
+			const auto& [texts, titles] = labels();
+			return texts == std::vector<std::string>{"Arco", ".", "+"} &&
+				titles == std::vector<std::string>{"", "Pizzicato", "Staccato"};
+		}));
+	// The key editor's Articulations field offers Staccato as its symbol, with its name as the tooltip.
+	f.app.call("editor.set", {{"editor", "window"}, {"selection", {{{"part", f.part}, {"note", f.notes[0]}}}}});
+	REQUIRE(
+		f.app.waitUntil([&f] { return f.app.call("editor.get", {{"editor", "window"}}).at("selection").size() == 1; }));
+	REQUIRE(f.app.waitUntil([&f] { return f.elements(".key-editor-info.empty").empty(); }));
+	f.click(of(".key-editor-info button.articulation-menu"));
+	const std::string staccato = "#key-articulations-menu menuitem[articulation=Staccato]";
+	REQUIRE(f.app.waitUntil(
+		[&f, &staccato]
+		{
+			const Json found = f.elements(staccato);
+			return !found.empty() && found.at(0).at("visible") == true;
+		}));
+	const Json item = f.elements(staccato).at(0);
+	CHECK(item.value("text", std::string()) == "+");
+	CHECK(item.at("attributes").value("title", std::string()) == "Staccato");
+}
+
 TEST_CASE("the articulation map setup keeps the maps its list selects when the list changes", "[ui]")
 {
 	// #3381, pp. 1267-1268: the list's selection is kept by the maps' ids, as the map shown is, so that a map that

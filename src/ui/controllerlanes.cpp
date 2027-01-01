@@ -9,6 +9,7 @@
 #include "engine/midi/midivalues.h"
 #include "engine/midi/quantizesettings.h"
 #include "platform/log.h"
+#include "ui/articulationnames.h"
 #include "ui/keyeditor.h"
 #include "ui/localization.h"
 #include "ui/presetdialog.h"
@@ -1035,8 +1036,9 @@ namespace gnubase::ui
 			rml += R"(<div class="controller-lane-row">)";
 			if (lane.type == "articulations")
 			{
-				// The articulations' names beside their rows, under the lane's name beside the sound slots lane; a
-				// collapsed group's name beside its row (#1580). A click on a name collapses or expands its group.
+				// The articulations' labels beside their rows, under the lane's name beside the sound slots lane: the
+				// symbol an articulation has, its name as the tooltip, else its name; a collapsed group's name beside
+				// its row (#1580, #3381). A click on a label collapses or expands its group.
 				if (const Json* map = laneMap())
 				{
 					const std::set<int> collapsed = collapsedGroups();
@@ -1044,14 +1046,22 @@ namespace gnubase::ui
 					for (const Json& articulation : map->at("articulations"))
 					{
 						const int group = articulation.at("group").get<int>();
-						const std::string attributes =
+						const std::string groupAttributes =
 							R"(" articulation-group=")" + std::to_string(group) + R"(" data-i18n-user="">)";
 						if (collapsed.count(group) == 0)
+						{
+							const std::string name = articulation.at("name").get<std::string>();
+							const std::string label = ui::shownArticulation(articulation);
+							const std::string title = label == name
+								? std::string()
+								: R"( title=")" + Rml::StringUtilities::EncodeRml(name) + R"(")";
 							header += R"(<div class="articulation-name" articulation-type=")" +
-								articulation.at("type").get<std::string>() + attributes +
-								Rml::StringUtilities::EncodeRml(articulation.at("name").get<std::string>()) + "</div>";
+								articulation.at("type").get<std::string>() + R"(" articulation-group=")" +
+								std::to_string(group) + R"(" data-i18n-user="")" + title + ">" +
+								Rml::StringUtilities::EncodeRml(label) + "</div>";
+						}
 						else if (done.insert(group).second)
-							header += R"(<div class="articulation-name collapsed)" + attributes +
+							header += R"(<div class="articulation-name collapsed)" + groupAttributes +
 								Rml::StringUtilities::EncodeRml(
 									map->at("groups").at(static_cast<size_t>(group)).get<std::string>()) +
 								"</div>";
@@ -3206,7 +3216,10 @@ namespace gnubase::ui
 			const Json& articulation = articulations.at(row);
 			const std::string name = articulation.at("name").get<std::string>();
 			const bool direction = articulation.at("type") == "direction";
-			const std::string end = (named ? Rml::StringUtilities::EncodeRml(name) : std::string()) + "</div>";
+			// The row's label shows the articulation's symbol where it has one, else its name (#3381, p. 1276).
+			const std::string end =
+				(named ? Rml::StringUtilities::EncodeRml(ui::shownArticulation(articulation)) : std::string()) +
+				"</div>";
 			for (const Part& part : m_parts)
 			{
 				if (part.map != map->at("id"))
