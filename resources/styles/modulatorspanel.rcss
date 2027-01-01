@@ -12,8 +12,32 @@
 {
 	display: flex;
 	flex-direction: column;
+	position: relative;
 	height: 100%;
 	overflow: hidden;
+}
+
+/* A control panel's preset browser (p. 1069): the presets of the modulator's type over the panel, which a click
+   loads, and Close. */
+.modulator-preset-browser
+{
+	top: 0;
+	left: 0;
+	right: 0;
+	max-height: 100%;
+	overflow: auto;
+}
+
+.modulator-presets-title
+{
+	padding: 2dp 8dp;
+}
+
+.modulator-preset
+{
+	display: block;
+	width: 100%;
+	text-align: left;
 }
 
 .modulators-toolbar
@@ -102,6 +126,20 @@
 	display: flex;
 	align-items: center;
 	gap: 4dp;
+}
+
+/* The modulator's type, which drags the modulator to another slot or out of the panel, which removes it (pp. 1072,
+   1077). The modulator that a drag takes fades, and the slot it would drop on shows .drop-target. The name field
+   keeps the mouse for its text, and its selection. */
+.modulator-grip
+{
+	flex-shrink: 0;
+	drag: drag;
+}
+
+.modulator.dragging
+{
+	opacity: 0.4;
 }
 
 .modulator-name

@@ -16,6 +16,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -85,6 +86,14 @@ namespace gnubase::ui
 		void fillGraphs();
 		void updateValues(const engine::Json& modulators);
 		void updateToolbar(const engine::Json& modulators);
+		// Dragging a modulator's header to another slot moves it there, its connections staying, and out of the panel
+		// removes it (pp. 1072, 1077).
+		void drag(Rml::Element& target, const Rml::Event& event);
+		// The slot that the mouse of a drag is over, and whether it is outside the panel at all.
+		int slotUnderMouse(const Rml::Event& event) const;
+		bool outsidePanel(const Rml::Event& event) const;
+		void showDrop(int slot);
+		int slotOf(uint64_t modulator) const;
 		void action(Rml::Element& target, const Rml::Event& event);
 		void change(Rml::Element& target, const Rml::Event& event);
 		void send(const std::string& command, engine::Json parameters);
@@ -116,6 +125,14 @@ namespace gnubase::ui
 		void showValues();
 		const engine::Json* ownValue(uint64_t connection, const engine::Json& target) const;
 		void changeValue(const Rml::Element& control, const Rml::Event& event);
+		// The event received indicator of a control panel lights up at the notes and controllers that the shown
+		// track's MIDI input receives (p. 1069).
+		void listen(bool on);
+		void received(const engine::Json& activity);
+		void readPorts(const engine::Json& ports);
+		// The presets of the modulator's type, which a control panel's browser lists and loads from (p. 1069).
+		void openPresetBrowser();
+		void closePresetBrowser();
 		// The side-chain sources' types and meters.
 		void showSources();
 		std::vector<std::string> readMeters() const;
@@ -136,10 +153,11 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_trackSelect;
 		Rml::ObserverPtr<Rml::Element> m_functions; // the Functions menu
 		Rml::ObserverPtr<Rml::Element> m_destinationsMenu;
-		uint64_t m_track = 0;                    // the shown track, pinned or followed
-		uint64_t m_followed = 0;                 // the last selected track from update
-		uint64_t m_loads = 0;                    // the project read update last filled the tracks from
-		const engine::Json* m_project = nullptr; // the project of the last update
+		Rml::ObserverPtr<Rml::Element> m_presetBrowser; // a control panel's list of the type's presets (p. 1069)
+		uint64_t m_track = 0;                           // the shown track, pinned or followed
+		uint64_t m_followed = 0;                        // the last selected track from update
+		uint64_t m_loads = 0;                           // the project read update last filled the tracks from
+		const engine::Json* m_project = nullptr;        // the project of the last update
 		bool m_keep = false;
 		double m_maxVolume = 12.0;                           // the project's, for the side-chain level's maximum
 		std::string m_steps;                                 // the prefix of this panel's sendStep whats
@@ -153,7 +171,9 @@ namespace gnubase::ui
 		std::vector<std::pair<uint64_t, std::string>> m_trackOptions; // the tracks with an audio channel
 		std::map<uint64_t, uint64_t> m_trackChannels;                 // their channels, by track
 		uint64_t m_menuFor = 0;                                       // the modulator whose Functions menu is open
-		bool m_presetDefault = false;                                 // the menu's Save as Default Preset was chosen
+		uint64_t m_dragModulator = 0; // the modulator that a drag takes to another slot or out of the panel, 0 for none
+		int m_dropSlot = -1;          // the slot that the drag would drop it on
+		bool m_presetDefault = false; // the menu's Save as Default Preset was chosen
 		std::map<uint64_t, std::pair<uint64_t, std::string>> m_channelTypes; // their tracks and types, by channel
 		engine::Json m_modulatorParameters = engine::Json::array();          // modulatorDestinations of m_modulators
 		engine::Json m_offered = engine::Json::array();                      // what the destinations menu lists
@@ -161,6 +181,12 @@ namespace gnubase::ui
 		size_t m_valuesOut = 0;
 		bool m_valuesAgain = false;
 		bool m_gone = false;
+		bool m_listening = false;               // whether midi.activity runs for the event received indicator
+		bool m_received = false;                // whether the indicator is lit
+		double m_receivedAt = 0.0;              // when it last received a note or a controller
+		std::set<std::string> m_notInAllInputs; // "backend id" of the MIDI inputs that aren't among all MIDI inputs
+		Subscription m_midiActivity;
+		Subscription m_midiChanged;
 		ModulationLearn m_learn;
 		uint64_t m_learnFor = 0;        // the modulator the destinations menu and learn mode are for
 		uint64_t m_learnConnection = 0; // its connection that gets another destination, 0 for a new one

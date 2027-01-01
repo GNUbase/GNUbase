@@ -6,6 +6,8 @@
 #include "uiapp.h"
 
 #include "engine/engine.h"
+#include "platform/hosttime.h"
+#include "platform/midi/dummyport.h"
 #include "testutils/commandholds.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
@@ -13,9 +15,11 @@
 #include "ui/docking.h"
 #include "ui/enginebinding.h"
 #include "ui/mixer.h"
+#include "ui/rmlui.h"
 #include "ui/tracklist.h"
 
 #include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/ElementDocument.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -36,7 +40,10 @@ namespace
 {
 	struct Window
 	{
-		explicit Window() : app{{1200, 700}}
+		// The MIDI backends the app takes, by default the system's: a test that needs an input of its own gives a dummy
+		// backend with a loopback port.
+		explicit Window(std::vector<std::unique_ptr<midi::Backend>> midiBackends = midi::makeBackends())
+			: app{{1200, 700}, std::move(midiBackends)}
 		{
 			app.appUi().showProject();
 			app.setDpRatio(0.5F);
@@ -82,6 +89,14 @@ namespace
 		bool has(const std::string& selector)
 		{
 			return !app.ui().dom(std::nullopt, selector, 0).at("elements").empty();
+		}
+
+		// Drags from one element to another with the left button held, as a user moves a modulator.
+		void drag(const std::string& from, const std::string& to)
+		{
+			REQUIRE(has(from));
+			app.ui().drag(std::nullopt, {from, 0, std::nullopt}, {to, 0, std::nullopt});
+			app.shell().step(std::chrono::milliseconds(0));
 		}
 
 		void key(const std::string& keys) { app.ui().key(std::nullopt, keys); }
@@ -599,6 +614,55 @@ TEST_CASE("the Functions menu replaces and moves a modulator and copies its sett
 			.contains("disabled"));
 }
 
+TEST_CASE("a modulator drags to another slot with its connections and out of the panel, which removes it", "[ui]")
+{
+	// Reference manual pp. 1072 and 1077: the modulators are dragged to change their order in the signal chain, their
+	// connections staying, and dragging one out of the tab or the window removes it.
+	Window window;
+	const uint64_t track = window.addTrack("audio");
+	for (const char* name : {"One", "Two", "Three"})
+		window.call("modulator.add", {{"track", track}, {"type", "lfo"}, {"name", name}});
+	const auto names = [&]
+	{
+		std::vector<std::string> list;
+		for (const Json& each : window.modulators(track))
+			list.push_back(each.at("name").get<std::string>());
+		return list;
+	};
+	const auto connections = [&](size_t which) { return window.modulators(track).at(which).at("connections").size(); };
+	window.call("modulator.connect",
+		{{"modulator", window.modulators(track).at(0).at("id")}, {"target", {{"type", "pan"}}}, {"depth", 0.5}});
+	window.select(track);
+	window.openModulators();
+	REQUIRE(window.wait([&] { return window.elements("#modulators-slots .modulator").size() == 3; }));
+
+	// Dragging the first modulator's header onto the third slot moves it there.
+	window.drag("#modulators-slots .modulator[data-slot=\"0\"] .modulator-grip",
+		"#modulators-slots .modulator-slot[data-slot=\"2\"]");
+	REQUIRE(window.wait([&] { return names() == std::vector<std::string>{"Two", "Three", "One"}; }));
+	// Its connection came along, and it is one undo step.
+	CHECK(connections(2) == 1);
+	window.call("history.undo");
+	REQUIRE(window.wait([&] { return names() == std::vector<std::string>{"One", "Two", "Three"}; }));
+	window.call("history.redo");
+	REQUIRE(window.wait([&] { return names() == std::vector<std::string>{"Two", "Three", "One"}; }));
+
+	// The header's own name field keeps the mouse: a drag that starts in it changes nothing.
+	window.drag("#modulators-slots .modulator[data-slot=\"0\"] .modulator-name",
+		"#modulators-slots .modulator-slot[data-slot=\"1\"]");
+	CHECK(names() == std::vector<std::string>{"Two", "Three", "One"});
+
+	// Dragging a modulator out of the panel removes it with its connections (p. 1077).
+	window.drag("#modulators-slots .modulator[data-slot=\"2\"] .modulator-grip", "#track-list");
+	REQUIRE(window.wait([&] { return names() == std::vector<std::string>{"Two", "Three"}; }));
+	// A drop onto the panel itself, which is no slot, leaves everything as it is.
+	window.drag("#modulators-slots .modulator[data-slot=\"0\"] .modulator-grip", "#modulators-keep");
+	window.step();
+	CHECK(names() == std::vector<std::string>{"Two", "Three"});
+	window.call("history.undo");
+	REQUIRE(window.wait([&] { return names() == std::vector<std::string>{"Two", "Three", "One"}; }));
+}
+
 TEST_CASE("the Modulators toolbar reads and writes automation, and a side-chain source shows its channel", "[ui]")
 {
 	Window window;
@@ -833,6 +897,161 @@ TEST_CASE("a modulator's Functions menu and control panel switch and apply its A
 	clickPanel("#modulator-switch-setting");
 	CHECK(window.wait([&] { return modulator().at("settingsB") == true; }));
 	CHECK(window.wait([&] { return modulator().at("parameters").at("frequency") == 6.5; }));
+}
+
+TEST_CASE("a modulator's control panel steps through its type's presets and lists them in its browser", "[ui]")
+{
+	// Reference manual p. 1069: Load previous Program, Load next Program and the preset browser of a control panel.
+	Window window;
+	const uint64_t track = window.addTrack("audio");
+	const uint64_t lfo =
+		window.call("modulator.add", {{"track", track}, {"type", "lfo"}}).at("modulator").at("id").get<uint64_t>();
+	// Two presets of the type, which the programs step through.
+	for (const auto& [name, frequency] : {std::pair<const char*, double>{"Bright", 6.0}, {"Dark", 2.0}})
+	{
+		window.call("modulator.set", {{"modulator", lfo}, {"parameters", {{"frequency", frequency}}}});
+		window.call("modulator.savePreset", {{"modulator", lfo}, {"name", name}});
+	}
+	window.call("modulator.set", {{"modulator", lfo}, {"parameters", {{"frequency", 4.0}}}});
+	window.select(track);
+	window.openModulators();
+	// Open in Separate Window opens the modulator's control panel (p. 1068).
+	window.openFunctions();
+	window.click("#modulator-functions-menu menuitem[action=openPanel]");
+	std::optional<ui::WindowId> panel;
+	REQUIRE(window.wait(
+		[&]
+		{
+			for (const ui::Window* each : window.app.shell().windows())
+				if (!window.app.ui().dom(each->id(), "#modulator-panel", 0).at("elements").empty())
+					panel = each->id();
+			return panel.has_value();
+		}));
+	const auto clickPanel = [&](const std::string& selector)
+	{
+		window.app.ui().click(panel, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+		window.step();
+	};
+	const auto frequency = [&] { return window.modulators(track).at(0).at("parameters").at("frequency"); };
+
+	// Load next Program starts with the first preset, and Load previous Program goes back around to the last one.
+	REQUIRE(window.wait(
+		[&] { return window.app.ui().dom(panel, "#modulator-next-program", 0).at("elements").size() == 1; }));
+	window.app.ui().click(panel, {"#modulator-next-program", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	CHECK(window.wait([&] { return frequency() == 6.0; }));
+	window.app.ui().click(panel, {"#modulator-next-program", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	CHECK(window.wait([&] { return frequency() == 2.0; }));
+	window.app.ui().click(panel, {"#modulator-next-program", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	CHECK(window.wait([&] { return frequency() == 6.0; }));
+	window.app.ui().click(panel, {"#modulator-previous-program", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	CHECK(window.wait([&] { return frequency() == 2.0; }));
+
+	// The preset browser lists the type's presets, and a click loads one.
+	clickPanel("#modulator-preset-browser-button");
+	REQUIRE(window.wait(
+		[&] { return window.app.ui().dom(panel, "#modulator-preset-browser.open", 0).at("elements").size() == 1; }));
+	const Json listed = window.app.ui().dom(panel, "#modulator-preset-browser .modulator-preset", 0).at("elements");
+	REQUIRE(listed.size() == 2);
+	CHECK(listed.at(0).value("text", std::string()) == "Bright");
+	CHECK(listed.at(1).value("text", std::string()) == "Dark");
+	window.app.ui().click(
+		panel, {"#modulator-preset-browser .modulator-preset", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	CHECK(window.wait([&] { return frequency() == 6.0; }));
+	// Loading closes the browser, and Close closes it without a change.
+	CHECK(window.wait(
+		[&] { return window.app.ui().dom(panel, "#modulator-preset-browser.open", 0).at("elements").empty(); }));
+	clickPanel("#modulator-preset-browser-button");
+	REQUIRE(window.wait(
+		[&] { return window.app.ui().dom(panel, "#modulator-preset-browser.open", 0).at("elements").size() == 1; }));
+	clickPanel("#modulator-preset-browser button[action=closePresetBrowser]");
+	CHECK(window.wait(
+		[&] { return window.app.ui().dom(panel, "#modulator-preset-browser.open", 0).at("elements").empty(); }));
+	CHECK(frequency() == 6.0);
+}
+
+TEST_CASE(
+	"a control panel's event received indicator lights up at notes and controllers of the track's MIDI input", "[ui]")
+{
+	// Reference manual p. 1069: the indicator of a modulator's control panel lights up on receiving note-on and
+	// controller messages.
+	auto backend = std::make_unique<midi::DummyBackend>();
+	backend->addLoopback("Keys");
+	midi::DummyBackend& dummy = *backend;
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(backend));
+	Window window(std::move(backends));
+	const uint64_t track = window.addTrack("audio");
+	window.call("modulator.add", {{"track", track}, {"type", "lfo"}});
+	window.select(track);
+	window.openModulators();
+	// RmlUi's clock stands still, so that the indicator stays lit until the test moves it on.
+	auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface());
+	REQUIRE(clock != nullptr);
+	clock->freeze(true);
+	const std::shared_ptr<void> thaw(nullptr, [clock](void*) { clock->freeze(false); });
+	// Open in Separate Window opens the modulator's control panel (p. 1068).
+	window.openFunctions();
+	window.click("#modulator-functions-menu menuitem[action=openPanel]");
+	std::optional<ui::WindowId> panel;
+	REQUIRE(window.wait(
+		[&]
+		{
+			for (const ui::Window* each : window.app.shell().windows())
+				if (!window.app.ui().dom(each->id(), "#modulator-panel", 0).at("elements").empty())
+					panel = each->id();
+			return panel.has_value();
+		}));
+	REQUIRE(window.wait(
+		[&]
+		{
+			return !window.app.ui().dom(panel, ".modulator-slot .modulator", 0).at("elements").empty() &&
+				window.app.ui().dom(panel, "#modulator-received", 0).at("elements").size() == 1;
+		}));
+	const std::unique_ptr<midi::Output> device = dummy.openOutput("Keys");
+	const auto lit = [&] { return !window.app.ui().dom(panel, "#modulator-received.lit", 0).at("elements").empty(); };
+	// The device plays a message, and the panel hears of it (midi.activity, which offline the test runs).
+	const auto play = [&](const std::vector<uint8_t>& bytes)
+	{
+		audio::MidiMessage message;
+		message.size = static_cast<uint8_t>(bytes.size());
+		std::copy(bytes.begin(), bytes.end(), message.bytes.begin());
+		device->send(message, hostTime() - 1000000000);
+		if (!window.call("audio.get").at("running").get<bool>())
+		{
+			window.call("audio.render", {{"frames", 128}});
+			window.call("midi.activity");
+		}
+		for (int i = 0; i < 3; ++i)
+			window.step();
+	};
+	const auto putOut = [&]
+	{
+		clock->advance(1.0);
+		return window.wait([&] { return !lit(); });
+	};
+	CHECK(!lit());
+	// A note-off doesn't light it, a note-on and a controller do, until it goes out on its own.
+	play({0x80, 60, 0});
+	CHECK(!lit());
+	play({0x90, 60, 100});
+	CHECK(lit());
+	CHECK(putOut());
+	play({0xB3, 1, 64});
+	CHECK(lit());
+	CHECK(putOut());
+
+	// An input that isn't among all MIDI inputs, which the track takes, doesn't light it.
+	std::string id;
+	const Json ports = window.call("midi.ports");
+	for (const Json& port : ports.at("ports"))
+		if (port.at("input") == true && port.at("name") == "Keys")
+			id = port.at("id").get<std::string>();
+	REQUIRE(!id.empty());
+	window.call("midi.setPort", {{"id", id}, {"input", true}, {"inAllInputs", false}});
+	for (int i = 0; i < 3; ++i)
+		window.step();
+	play({0x90, 62, 100});
+	CHECK(!lit());
 }
 
 TEST_CASE("the Modulators window opens in a window of its own", "[ui]")

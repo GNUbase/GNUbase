@@ -13,6 +13,7 @@ another modulator of the track. A track with an audio channel has up to 8 (p. 10
 | `modulator.add` | A new modulator of a type on a `track`, with `connections` if given, or a `copy` of one without its connections (Duplicate) |
 | `modulator.set` | Its name, bypass, place, parameters, a shaper's nodes and the track whose notes trigger it |
 | `modulator.compare`, `modulator.applyCompare` | Switch its A and B settings, or apply the current settings to both |
+| `modulator.stepPreset` | Loads the preset after the one it loaded last of its type, or before it (Load previous/next Program) |
 | `modulator.remove` | Removes one, or all of a track |
 | `modulator.connect` | Connects it to a parameter (`target`), with `depth`, `bipolar` and `bypass` |
 | `modulator.setConnection`, `modulator.disconnect` | Change and remove a connection |
@@ -135,8 +136,11 @@ folder, with the type and the settings (parameters by their keys, a shaper's nod
 lists a type's, `modulator.loadPreset` applies one to a modulator of the same type in one undo step,
 `modulator.removePreset` deletes one, and `modulator.setDefaultPreset`, `modulator.clearDefaultPreset` and
 `modulator.defaultPresets` keep the default preset of each type in the user setting `modulators.defaultPresets`,
-which `modulator.add` applies to every new modulator of the type (p. 1075). They change no project or history and
-emit `modulator.presetsChanged`.
+which `modulator.add` applies to every new modulator of the type (p. 1075). `modulator.stepPreset` loads the preset
+that follows the one a modulator loaded last of its type, or the one before it with `direction` -1 (Load previous
+Program and Load next Program, p. 1069): the first, or the last with -1, while it loaded none yet, and around from an end
+of the list to the other. `modulator.loadPreset` and it remember that preset per modulator, in the engine and not in the
+project. They change no project or history but the one that loads, and emit `modulator.presetsChanged`.
 
 ## User interface
 
@@ -148,7 +152,11 @@ inspector has them, Bypass All Modulators of Track and Remove All Modulators of 
 `history.transaction`). The track's modulators fill the slots from the first on, without gaps, and the first empty slot
 shows the types as tiles.
 
-A slot shows its modulator's bypass, name, waveform display, parameters and connections. The waveform display (pp.
+A slot shows its modulator's type, whose label drags it to another slot, which changes its place in the signal chain
+and keeps its connections, or out of the panel, which removes it (pp. 1072, 1077): the slot under the mouse shows, the
+modulator fades while the drag takes it, and a release over any other part of the panel changes nothing. Its name field
+keeps the mouse for its text selections. A drag to another slot and a removal are one undo step each. Beside the type,
+a slot shows its modulator's bypass, name, waveform display, parameters and connections. The waveform display (pp.
 1053-1056) draws what the modulator plays over one cycle of its speed, four cycles for Random, the `waveform` that
 `modulator.list` gives, with a node for each step of a Step Modulator and for each of a Shaper's envelope nodes, and it is
 the graphical editor of those two. Their curve is drawn from the editor's own steps and nodes, without the phase the
@@ -203,7 +211,11 @@ keeps them.
 
 **Control panels** (p. 1068): Open in Separate Window and Open Destination open one modulator in a window of its own
 (`resources/ui/modulator-panel.rml`), the same view with one slot and without the track's tools, whose toolbar also
-switches and applies its A/B settings (p. 1069). It closes with its modulator or project.
+switches and applies its A/B settings, loads the preset before and the one after the last one loaded, opens the preset
+browser, and shows the event received indicator (p. 1069). The indicator lights for a quarter of a second at a note-on
+or a controller message that the track's MIDI input receives, all MIDI inputs or the port the track takes. The preset
+browser is the presets of the modulator's type over the panel: a click loads one, which closes it, and Close leaves
+them as they are. The panel closes with its modulator or project.
 
 **Assign to Modulator** (p. 1072, `ui::ModulatorMenu`) is in the context menus of the parameters: the fader, pan, send
 levels and the channel strip's knobs in the mixer, the channel settings and the inspector, and the parameters on the
@@ -233,10 +245,7 @@ chosen or learned.
   the beginning and the end, which a Shift-Alt-drag would draw, and a Shaper's curve type buttons and its snap to grid
   (p. 1055).
 
-- Dragging a modulator to another slot or out of the panel (pp. 1072, 1077), and the modulator slots of the inspector and
-  the mixer (p. 1068).
-
-- A control panel's event received indicator, previous and next program and preset browser (p. 1069).
+- The modulator slots of the inspector and the mixer (p. 1068).
 
 - Notes played live don't retrigger a modulator; the notes of the parts do.
 
@@ -258,7 +267,10 @@ moves it, and loads presets, turns its knob, switches its A/B settings and crash
 of every type, with side-chain sources, while they play. A bypassed modulator's side-chain source still counts in the
 routing loop check, in `tests/modulators_tests.cpp` too. The side-chain and preset commands, the project sync of both,
 and a render of an envelope follower side-chained from another track are in `tests/modulators_tests.cpp` too;
-`tests/modulatorspanel_ui_tests.cpp` drives the Modulators tab and its A/B controls, the waveform display that sets a
+`tests/modulatorspanel_ui_tests.cpp` drives the Modulators tab and its A/B controls, drags a modulator to another slot
+with its connections and out of the panel, which removes it, and steps a control panel through its type's presets and
+loads one from its browser, whose event received indicator it lights from a loopback MIDI input and lets go out, the
+waveform display that sets a
 Step Modulator's levels, one undo step a press and its drag, and resets them, draws a ramp and moves all of them, the
 ramps that Slope and Slope Amount give the steps, and adds and deletes a Shaper's nodes, bends a falling segment upwards,
 straightens a segment and drags a node onto its neighbour,
