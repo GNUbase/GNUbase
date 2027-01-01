@@ -860,11 +860,10 @@ namespace gnubase::app
 		// is open, brings it and the window it is in to the front instead, as it is, and the attributes go unused.
 		Rml::ElementDocument& openOnce(ui::Window& window, const char* name, Rml::ObserverPtr<Rml::Element>& open,
 			const std::vector<std::pair<std::string, std::string>>& attributes = {});
-		// The presets browser of the rule editors (#3375, presets-browser.rml), whichever command or dialog asks for it:
-		// one at a time, since its Lua keeps its state in one table, and opened anew with these attributes when one is
-		// open already, so that it shows what this caller needs.
-		void openPresetsBrowser(ui::Window& window,
-			const std::vector<std::pair<std::string, std::string>>& attributes);
+		// The presets browser of the rule editors (#3375, presets-browser.rml), whichever command or dialog asks for
+		// it: one at a time, since its Lua keeps its state in one table, and opened anew with these attributes when one
+		// is open already, so that it shows what this caller needs.
+		void openPresetsBrowser(ui::Window& window, const std::vector<std::pair<std::string, std::string>>& attributes);
 		// Shows a controller surface in the MIDI Remote tab's surface editor, opening the tab in the project window.
 		void showMidiRemoteEditor(const std::string& surface);
 		// Imports a controller script through the OS's file dialog.
@@ -1071,7 +1070,7 @@ namespace gnubase::app
 		Rml::ObserverPtr<Rml::Element> m_instrumentPresets;   // the user sound preset browser
 		Rml::ObserverPtr<Rml::Element> m_midiFunction;        // the open dialog of the MIDI menu's
 		Rml::ObserverPtr<Rml::Element> m_ruleEditor;          // the open rule editor or input transformer
-		Rml::ObserverPtr<Rml::Element> m_presetsBrowser;       // the open presets browser (openPresetsBrowser)
+		Rml::ObserverPtr<Rml::Element> m_presetsBrowser;      // the open presets browser (openPresetsBrowser)
 		Rml::ObserverPtr<Rml::Element> m_articulationMaps;    // the articulation map setup (openOnce)
 		Rml::ObserverPtr<Rml::Element> m_drumMaps;            // the open drum map setup's document
 

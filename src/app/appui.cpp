@@ -6834,12 +6834,12 @@ namespace gnubase::app
 		return opened;
 	}
 
-	void AppUi::openPresetsBrowser(ui::Window& window,
-		const std::vector<std::pair<std::string, std::string>>& attributes)
+	void AppUi::openPresetsBrowser(
+		ui::Window& window, const std::vector<std::pair<std::string, std::string>>& attributes)
 	{
-		// One browser at a time: a second document would share the first one's table in the UI's Lua and run its presets
-		// on the other's parts. The attributes say what it shows, a library besides another, so one that is open gives
-		// way to this caller's rather than coming to the front with what it was made with.
+		// One browser at a time: a second document would share the first one's table in the UI's Lua and run its
+		// presets on the other's parts. The attributes say what it shows, a library besides another, so one that is
+		// open gives way to this caller's rather than coming to the front with what it was made with.
 		if (auto* document = dynamic_cast<Rml::ElementDocument*>(m_presetsBrowser.get());
 			document != nullptr && document->GetParentNode() != nullptr)
 			document->Close();

@@ -130,10 +130,7 @@ namespace
 		// or Shift+Tab from the control that has it.
 		void focusOn(const std::string& selector)
 		{
-			const auto step = [this]
-			{
-				app.shell().step(std::chrono::milliseconds(0));
-			};
+			const auto step = [this] { app.shell().step(std::chrono::milliseconds(0)); };
 			for (int click = 0; click < 2 && !focused(selector); ++click)
 			{
 				app.ui().click(std::nullopt, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
@@ -283,7 +280,8 @@ TEST_CASE("a click on a folder's arrow opens and closes it, the tree holding eve
 	REQUIRE(f.app.waitUntil([&] { return f.offers("preset:Delete/Short notes"); }));
 	// The root closes again, the presets under it going with it, and its arrow stays for opening it anew.
 	f.click(f.toggleOf("root:factory"));
-	REQUIRE(f.app.waitUntil([&] { return !f.offers("preset:Delete/Short notes") && !f.offers("folder:factory:Delete"); }));
+	REQUIRE(
+		f.app.waitUntil([&] { return !f.offers("preset:Delete/Short notes") && !f.offers("folder:factory:Delete"); }));
 	CHECK(f.shown(f.toggleOf("root:factory")));
 	f.click("#preset-browser-cancel");
 	REQUIRE(f.app.waitUntil([&] { return f.elements("#preset-browser").empty(); }));
@@ -338,8 +336,7 @@ TEST_CASE("the presets browser runs a preset only for OK, and only while the tre
 	CHECK(f.pitches() == std::vector<int>{60, 64, 67});
 }
 
-TEST_CASE(
-	"MIDI > Apply Rule Preset and Project > Apply Project Rule Preset run the preset picked", "[ui]")
+TEST_CASE("MIDI > Apply Rule Preset and Project > Apply Project Rule Preset run the preset picked", "[ui]")
 {
 	Fixture f;
 	f.display.select({f.part});
@@ -398,8 +395,7 @@ TEST_CASE("the presets browser finds the events in the cycle marker the project 
 	f.app.call("midiRules.savePreset",
 		{{"name", "Zone/In the marker"},
 			{"rules",
-				{{"filters",
-					 Json::array({{{"target", "position"}, {"condition", "insideSelectedMarker"}}})},
+				{{"filters", Json::array({{{"target", "position"}, {"condition", "insideSelectedMarker"}}})},
 					{"function", "select"}}}});
 
 	// The browser passes the marker as the rule editor does, so the preset finds its zone's events there too.
@@ -413,7 +409,6 @@ TEST_CASE("the presets browser finds the events in the cycle marker the project 
 	f.click("#preset-browser-cancel");
 	REQUIRE(f.app.waitUntil([&] { return f.elements("#preset-browser").empty(); }));
 }
-
 
 TEST_CASE(
 	"the presets browser has no untranslated text in pseudo mode, and the input transformer keeps its presets", "[ui]")

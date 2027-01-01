@@ -378,8 +378,8 @@ namespace gnubase::app
 					throw std::invalid_argument("ui.presetBrowser needs a table with a library, its name");
 				const auto live = parameters.find("live");
 				const bool onlyLive = live != parameters.end() && live->is_boolean() && live->get<bool>();
-				openPresetsBrowser(callingWindow(),
-					{{"library", library->get<std::string>()}, {"live", onlyLive ? "true" : "false"}});
+				openPresetsBrowser(
+					callingWindow(), {{"library", library->get<std::string>()}, {"live", onlyLive ? "true" : "false"}});
 				return Json::object();
 			});
 		// The articulation map setup (#175, pp. 1264-1283, docs/features/articulation-maps.md), and the file dialogs of
