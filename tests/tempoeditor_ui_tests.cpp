@@ -350,8 +350,10 @@ TEST_CASE("the tempo track editor's auto-scroll keeps the project cursor in view
 	f.click("[tempo-auto-scroll=suspend]");
 	f.wait([&setting] { return setting().value("suspendWhenEditing", false); });
 
-	// Zoomed in as far as it goes, playback turns the page.
-	for (int i = 0; i < 8; ++i)
+	// Zoomed in as far as it goes, playback turns the page. An hour, so that it doesn't get to the project's end.
+	f.app.call("project.set", {{"length", 3600.0}});
+	f.wait([&f] { return f.editor().curve()->tempo().length == 3600.0; });
+	for (int i = 0; i < 16; ++i)
 		f.app.ui().key(f.window, "H");
 	CHECK(f.editor().shown() == std::pair{0.0, 0.5});
 	f.app.call("audio.setDevice", {{"blockSize", 256}}); // the dummy device
@@ -453,6 +455,8 @@ TEST_CASE("the tempo track editor's buttons open Process Tempo and Process Bars"
 TEST_CASE("the tempo recording panel records the slider's tempo changes while the project plays", "[ui]")
 {
 	Fixture f;
+	f.app.call("project.set", {{"length", 3600.0}}); // playback doesn't get to its end
+	f.wait([&f] { return f.editor().curve()->tempo().length == 3600.0; });
 	CHECK(f.element("#tempo-recording").IsClassSet("hidden"));
 	f.click("#tempo-recording-open");
 	CHECK(!f.element("#tempo-recording").IsClassSet("hidden"));
