@@ -1240,7 +1240,7 @@ namespace gnubase::app
 		if (const auto found = m_pluginEditorHeaders.find(slot); found != m_pluginEditorHeaders.end() &&
 			found->second.frame && found->second.width > 0 && found->second.height > 0)
 		{
-			const ui::Rect& frame = *found->second.frame;
+			const ui::Rect frame = found->second.frame.value();
 			const int border = std::max(0, (frame.width - found->second.width) / 2);
 			pointX = frame.x + border + localX;
 			pointY = frame.y + frame.height - found->second.height - border + localY;
@@ -1250,7 +1250,7 @@ namespace gnubase::app
 		{
 			float mouseX = 0.0F;
 			float mouseY = 0.0F;
-			if (SDL_GetGlobalMouseState(&mouseX, &mouseY))
+			if (SDL_GetGlobalMouseState(&mouseX, &mouseY) != 0)
 			{
 				pointX = static_cast<int>(std::lround(mouseX));
 				pointY = static_cast<int>(std::lround(mouseY));
@@ -1258,8 +1258,8 @@ namespace gnubase::app
 			else
 			{
 				const ui::Rect main = m_shell.bounds(m_main.id());
-				pointX = main.x + main.width / 2;
-				pointY = main.y + main.height / 2;
+				pointX = main.x + (main.width / 2);
+				pointY = main.y + (main.height / 2);
 			}
 		}
 		const std::vector<ui::Display> displays = m_shell.displays();
@@ -1275,7 +1275,7 @@ namespace gnubase::app
 		spec.focusable = false;
 		spec.frameLayer = true;
 		spec.hidden = m_hidden;
-		ui::Window& window = m_shell.open(spec);
+		const ui::Window& window = m_shell.open(spec);
 		const ui::WindowId windowId = window.id();
 		Rml::ElementDocument* document =
 			window.context().LoadDocument((m_resources / "ui" / "plugin-host-menu.rml").generic_u8string());
