@@ -801,6 +801,7 @@
 	"menu.project.setPreviewStartToCursor": "Vorschauanfang auf Cursor setzen",
 	"menu.project.showDrumMachine": "Drum Machine anzeigen",
 	"menu.project.showHideChordPads": "Akkord-Pads ein-/ausblenden",
+	"menu.project.showHideChordEditor": "Akkord-Editor ein-/ausblenden",
 	"menu.project.showSampler": "Sampler anzeigen",
 	"menu.project.tempoDetection": "Tempoerkennung...",
 	"menu.project.tempoTrack": "Tempospur",
