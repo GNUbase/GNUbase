@@ -2398,6 +2398,7 @@ namespace gnubase::ui
 				if (!target.empty())
 				{
 					parameters.update(target);
+					parameters["next"] = true;
 					byEvent = useChordTrack() && !useEditorScale();
 				}
 			}
@@ -2707,7 +2708,10 @@ namespace gnubase::ui
 
 	std::vector<int> SampleEditor::scaleNotesAt(int64_t frame) const
 	{
-		for (const Json& span : m_view.value("scaleGuides", Json::array()))
+		const auto guides = m_view.find("scaleGuides");
+		if (guides == m_view.end() || !guides->is_array())
+			return {};
+		for (const Json& span : *guides)
 		{
 			const auto start = span.at("start").get<int64_t>();
 			const auto end = span.at("end").get<int64_t>();
@@ -2723,7 +2727,7 @@ namespace gnubase::ui
 
 	double SampleEditor::snapToScale(double pitch, int64_t frame, const std::string& snapMode) const
 	{
-		if (snapMode == "off" || !scaleAssistantActive())
+		if (snapMode == "off" || !snapPitchEditing() || !scaleAssistantActive())
 			return pitch;
 		const std::vector<int> notes = scaleNotesAt(frame);
 		if (notes.empty())
@@ -2874,26 +2878,28 @@ namespace gnubase::ui
 		const double width = displayWidth() > 0.0 ? displayWidth() * m_scale : static_cast<double>(m_length);
 		const double visibleFrom = std::max(m_start, static_cast<double>(m_offset));
 		const double visibleTo = std::min(m_start + width, static_cast<double>(m_offset + m_eventLength));
-		for (const Json& span : m_view.value("scaleGuides", Json::array()))
-		{
-			const double from = std::max(span.at("start").get<double>(), visibleFrom);
-			const double to = std::min(span.at("end").get<double>(), visibleTo);
-			if (!(to > from))
-				continue;
-			std::vector<int> notes;
-			for (const Json& note : span.at("notes"))
-				notes.push_back(note.get<int>());
-			for (int note = static_cast<int>(std::floor(m_pitchLow)); note <= static_cast<int>(std::ceil(m_pitchHigh));
-				++note)
+		const auto listed = m_view.find("scaleGuides");
+		if (listed != m_view.end() && listed->is_array())
+			for (const Json& span : *listed)
 			{
-				if (note - 0.5 < m_pitchLow || note + 0.5 > m_pitchHigh)
+				const double from = std::max(span.at("start").get<double>(), visibleFrom);
+				const double to = std::min(span.at("end").get<double>(), visibleTo);
+				if (!(to > from))
 					continue;
-				const int pitchClass = ((note % 12) + 12) % 12;
-				if (std::find(notes.begin(), notes.end(), pitchClass) != notes.end())
-					continue;
-				bands.push_back({from, to, note});
+				std::vector<int> notes;
+				for (const Json& note : span.at("notes"))
+					notes.push_back(note.get<int>());
+				for (int note = static_cast<int>(std::floor(m_pitchLow));
+					note <= static_cast<int>(std::ceil(m_pitchHigh)); ++note)
+				{
+					if (note + 0.5 <= m_pitchLow || note - 0.5 >= m_pitchHigh)
+						continue;
+					const int pitchClass = ((note % 12) + 12) % 12;
+					if (std::find(notes.begin(), notes.end(), pitchClass) != notes.end())
+						continue;
+					bands.push_back({from, to, note});
+				}
 			}
-		}
 		if (static_cast<size_t>(guides.GetNumChildren()) != bands.size())
 		{
 			std::string rml;
@@ -2906,10 +2912,12 @@ namespace gnubase::ui
 			Rml::Element* band = guides.GetChild(static_cast<int>(i));
 			if (band == nullptr)
 				continue;
+			const double top = std::min(m_pitchHigh, bands[i].note + 0.5);
+			const double bottom = std::max(m_pitchLow, bands[i].note - 0.5);
 			band->SetProperty(Rml::PropertyId::Left, dp((bands[i].from - m_start) / m_scale));
 			band->SetProperty(Rml::PropertyId::Width, dp((bands[i].to - bands[i].from) / m_scale));
-			band->SetProperty(Rml::PropertyId::Top, percent((m_pitchHigh - bands[i].note - 0.5) / range * 100.0));
-			band->SetProperty(Rml::PropertyId::Height, percent(100.0 / range));
+			band->SetProperty(Rml::PropertyId::Top, percent((m_pitchHigh - top) / range * 100.0));
+			band->SetProperty(Rml::PropertyId::Height, percent((top - bottom) / range * 100.0));
 		}
 	}
 

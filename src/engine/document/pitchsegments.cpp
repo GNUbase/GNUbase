@@ -178,18 +178,6 @@ namespace gnubase::engine
 			return mono;
 		}
 
-		// Where a clip frame of an event plays, in project samples.
-		time::Samples sampleOfEvent(const Project& project, const AudioEvent& event, time::Samples frame)
-		{
-			const EventSpan span = eventSpan(project, event);
-			return span.start + std::llround(eventSamples(project, event, static_cast<double>(frame - event.offset)));
-		}
-
-		time::Ticks ticksOfSample(const Project& project, time::Samples sample)
-		{
-			return project.tempo.toTicks(sample, project.sampleRate);
-		}
-
 		// A project sample in a track's time base.
 		int64_t inTrackBase(const Project& project, ObjectId track, time::Samples sample)
 		{
@@ -398,20 +386,6 @@ namespace gnubase::engine
 			segment.shift = std::clamp(std::clamp(pitch, 0.0, 127.0) - segment.pitch, -g_mostShift, g_mostShift);
 		}
 
-		// The pitch closest to a pitch: a semitone, or one of the scale.
-		double nearestPitch(double pitch, const std::optional<midi::Scale>& scale)
-		{
-			const int around = static_cast<int>(std::lround(pitch));
-			if (!scale)
-				return around;
-			int nearest = midi::nearestInScale(around, *scale);
-			for (int candidate = around - 6; candidate <= around + 6; ++candidate)
-				if (midi::nearestInScale(candidate, *scale) == candidate &&
-					std::abs(candidate - pitch) < std::abs(nearest - pitch))
-					nearest = candidate;
-			return nearest;
-		}
-
 		// What a move or quantize snaps to besides a semitone: a scale, or the chord track's notes at each segment's
 		// place, mapped through the event the command names (reference manual pp. 677-679).
 		struct PitchSnapTarget
@@ -423,20 +397,13 @@ namespace gnubase::engine
 			bool requested() const { return scale.has_value() || !chordTrackMode.empty(); }
 		};
 
-		midi::Scale scaleFromJson(const Json& given)
-		{
-			const std::optional<midi::ScaleType> type = midi::scaleTypeFromName(given.at("type").get<std::string>());
-			require(type.has_value(), "scale.type is not a scale type");
-			return midi::Scale{given.at("root").get<int>(), type.value_or(midi::ScaleType::Major)};
-		}
-
 		PitchSnapTarget snapTargetOf(const Project& project, const Json& parameters)
 		{
 			PitchSnapTarget target;
 			require(!(parameters.contains("scale") && parameters.contains("chordTrackMode")),
 				"give scale or chordTrackMode, not both");
 			if (parameters.contains("scale"))
-				target.scale = scaleFromJson(parameters.at("scale"));
+				target.scale = readScale(parameters.at("scale"));
 			if (parameters.contains("chordTrackMode"))
 			{
 				target.chordTrackMode = parameters.at("chordTrackMode").get<std::string>();
@@ -463,6 +430,25 @@ namespace gnubase::engine
 			const time::Samples frame = std::max(segment.start, target.event->offset);
 			const time::Samples sample = sampleOfEvent(project, *target.event, frame);
 			return chordTrackPitchClasses(project, ticksOfSample(project, sample), target.chordTrackMode);
+		}
+
+		// Where a key press of semitones takes a segment that snaps to classes: the next pitch of the scale or chord
+		// track in the key's direction, keeping the cents in relative mode. A drag keeps the nearest pitch.
+		double nextScalePitch(
+			double start, double moved, double semitones, bool relative, const std::vector<int>& classes)
+		{
+			const double snapped = snappedPitch(moved, classes, relative);
+			if (semitones == 0.0 || (semitones > 0.0 ? snapped > start : snapped < start))
+				return snapped;
+			const double base = relative ? std::round(moved) : moved;
+			const double cents = relative ? moved - base : 0.0;
+			const int step = semitones > 0.0 ? 1 : -1;
+			int candidate = step > 0 ? static_cast<int>(std::floor(base)) + 1 : static_cast<int>(std::ceil(base)) - 1;
+			const auto holds = [&classes](int pitch)
+			{ return std::find(classes.begin(), classes.end(), ((pitch % 12) + 12) % 12) != classes.end(); };
+			while (!holds(candidate))
+				candidate += step;
+			return candidate + cents;
 		}
 
 		Json segmentsResult(const Clip& clip)
@@ -584,6 +570,15 @@ namespace gnubase::engine
 			found.push_back(DetectedNote{note, std::move(segment)});
 		}
 		return found;
+	}
+
+	midi::Scale readScale(const Json& given)
+	{
+		const std::optional<midi::ScaleType> type = midi::scaleTypeFromName(given.at("type").get<std::string>());
+		require(type.has_value(), "scale.type is not a scale type");
+		const int root = given.at("root").get<int>();
+		require(root >= 0 && root <= 11, "scale.root must be 0 to 11");
+		return midi::Scale{root, type.value_or(midi::ScaleType::Major)};
 	}
 
 	bool edited(const ClipPitchSegment& segment)
@@ -1353,25 +1348,29 @@ namespace gnubase::engine
 			"by whole semitones and keeps its deviation in cents, off moves freely. With scale, or chordTrackMode at "
 			"each segment's place on the chord track (which needs event, the audio event that places the clip in the "
 			"project), Snap Pitch Editing ends each on the nearest pitch of the scale or chord track instead, unless "
-			"snap is off (pp. 677-679). A segment plays at most 24 "
+			"snap is off (pp. 677-679); with next true, for the arrow keys, each goes to the next pitch of the scale "
+			"or chord track in the direction of semitones. A segment plays at most 24 "
 			"semitones from its audio's pitch, with its formants kept. " +
 				chosenText + clipText + "Emits clip.changed. " + resultText,
 			{{"segments", starts}, {"semitones", number}, {"snap", snap}, {"scale", scale},
-				{"chordTrackMode", chordTrackMode}},
+				{"chordTrackMode", chordTrackMode}, {"next", boolean}},
 			{"semitones"}, resultSchema, "Move pitch",
 			[](Project& project, Clip& clip, const Json& parameters)
 			{
 				const auto semitones = parameters.at("semitones").get<double>();
 				const std::string mode = parameters.value("snap", std::string("absolute"));
+				const bool next = parameters.value("next", false);
 				const PitchSnapTarget target = snapTargetOf(project, parameters);
 				for (ClipPitchSegment* segment : chosen(clip, parameters))
 				{
-					double pitch = movedPitch(segment->pitch + segment->shift, semitones, mode);
+					const double start = segment->pitch + segment->shift;
+					double pitch = movedPitch(start, semitones, mode);
 					if (target.requested() && mode != "off")
 					{
 						const std::vector<int> classes = targetClasses(project, *segment, target);
 						if (!classes.empty())
-							pitch = snappedPitch(pitch, classes, mode == "relative");
+							pitch = next ? nextScalePitch(start, pitch, semitones, mode == "relative", classes)
+										 : snappedPitch(pitch, classes, mode == "relative");
 					}
 					moveTo(*segment, pitch);
 				}
@@ -1396,7 +1395,7 @@ namespace gnubase::engine
 				for (ClipPitchSegment* segment : chosen(clip, parameters))
 				{
 					const double pitch = segment->pitch + segment->shift;
-					double nearest;
+					double nearest = pitch;
 					if (target.requested())
 					{
 						const std::vector<int> classes = targetClasses(project, *segment, target);
@@ -1404,10 +1403,9 @@ namespace gnubase::engine
 							continue;
 						nearest = snappedPitch(pitch, classes, relative);
 					}
-					else
+					else if (!relative)
 					{
-						nearest = relative ? nearestPitch(std::round(pitch), target.scale) + pitch - std::round(pitch)
-										   : nearestPitch(pitch, target.scale);
+						nearest = static_cast<double>(std::lround(pitch));
 					}
 					moveTo(*segment, pitch + (part * (nearest - pitch)));
 				}

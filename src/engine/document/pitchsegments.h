@@ -13,10 +13,21 @@
 // monophonic audio, moving, quantizing and straightening them, and how events play them.
 namespace gnubase::engine
 {
+	namespace midi
+	{
+		struct Scale;
+	}
 	class Engine;
 	class JobContext;
 	class Jobs;
 	class ProjectModel;
+
+	// Reads a scale from {root, type} as the commands take it; throws CommandError for values that don't fit.
+	midi::Scale readScale(const Json& given);
+
+	// Where a clip frame of an audio event plays, in project samples, and a project sample in ticks.
+	time::Samples sampleOfEvent(const Project& project, const AudioEvent& event, time::Samples frame);
+	time::Ticks ticksOfSample(const Project& project, time::Samples sample);
 
 	// A note found in a section of an audio file, with the pitch segment that makes it.
 	struct DetectedNote

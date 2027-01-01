@@ -4,6 +4,7 @@
 #include "engine/document/scaleassistant.h"
 
 #include "engine/document/chordtrack.h"
+#include "engine/document/pitchsegments.h"
 #include "engine/document/projectmodel.h"
 #include "engine/engine.h"
 #include "engine/midi/functions.h"
@@ -47,15 +48,6 @@ namespace gnubase::engine
 				{"root", "type"});
 		}
 
-		midi::Scale readScale(const Json& given)
-		{
-			const std::optional<midi::ScaleType> type = midi::scaleTypeFromName(given.at("type").get<std::string>());
-			require(type.has_value(), "scale.type is not a scale type");
-			const int root = given.at("root").get<int>();
-			require(root >= 0 && root <= 11, "scale.root must be 0 to 11");
-			return midi::Scale{root, type.value_or(midi::ScaleType::Major)};
-		}
-
 		int pitchClassOf(int pitch)
 		{
 			return ((pitch % 12) + 12) % 12;
@@ -66,23 +58,11 @@ namespace gnubase::engine
 			return std::find(classes.begin(), classes.end(), pitchClassOf(pitch)) != classes.end();
 		}
 
-		// Where a clip frame of an event plays, in project samples.
-		time::Samples sampleOfEvent(const Project& project, const AudioEvent& event, time::Samples frame)
-		{
-			const EventSpan span = eventSpan(project, event);
-			return span.start + std::llround(eventSamples(project, event, static_cast<double>(frame - event.offset)));
-		}
-
 		// The clip frame of an event that plays at a project sample.
 		time::Samples frameOfEvent(const Project& project, const AudioEvent& event, time::Samples sample)
 		{
 			const EventSpan span = eventSpan(project, event);
 			return event.offset + std::llround(eventFrames(project, event, static_cast<double>(sample - span.start)));
-		}
-
-		time::Ticks ticksOfSample(const Project& project, time::Samples sample)
-		{
-			return project.tempo.toTicks(sample, project.sampleRate);
 		}
 
 		const AudioEvent* eventOf(const Project& project, const Json& parameters)
@@ -99,6 +79,17 @@ namespace gnubase::engine
 		if (stored.project != project)
 			return ScaleAssistantState{};
 		return stored;
+	}
+
+	time::Samples sampleOfEvent(const Project& project, const AudioEvent& event, time::Samples frame)
+	{
+		const EventSpan span = eventSpan(project, event);
+		return span.start + std::llround(eventSamples(project, event, static_cast<double>(frame - event.offset)));
+	}
+
+	time::Ticks ticksOfSample(const Project& project, time::Samples sample)
+	{
+		return project.tempo.toTicks(sample, project.sampleRate);
 	}
 
 	Json scaleAssistantJson(const ScaleAssistantState& state)

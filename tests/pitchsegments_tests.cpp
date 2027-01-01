@@ -1527,3 +1527,60 @@ TEST_CASE("the chord track and scales quantize and snap pitch segments", "[integ
 	REQUIRE(view.at("scaleGuides").size() == 1);
 	CHECK(view.at("scaleGuides").at(0).at("notes") == Json::array({0, 1, 2, 4, 6, 7, 9, 11}));
 }
+
+TEST_CASE("moving pitch segments to the next pitch of a scale or chord track", "[integration]")
+{
+	Fixture line;
+	line.call("clip.setPitchSegments",
+		{{"clip", line.clip},
+			{"segments",
+				{Json{{"start", 4800}, {"end", 28800}, {"pitch", 60.0}},
+					Json{{"start", 33600}, {"end", 62400}, {"pitch", 64.0}}}}});
+	line.call("chord.add", {{"position", 0}, {"chord", "C"}});
+	line.call("chord.add", {{"position", 0}, {"scale", "D major"}});
+	line.call("chord.setTrack", {{"automaticScales", false}});
+	const auto plays = [&](size_t index)
+	{
+		const Json segment = line.segments().at(index);
+		return segment.at("pitch").get<double>() + segment.at("shift").get<double>();
+	};
+	const Json cMajor = {{"root", 0}, {"type", "major"}};
+	const Json chords = {{"event", line.event}, {"chordTrackMode", "chords"}};
+	const auto step = [&](int64_t at, double semitones, const Json& target, const char* snap = "absolute")
+	{
+		Json parameters = {{"segments", {at}}, {"semitones", semitones}, {"snap", snap}, {"next", true}};
+		if (target.contains("event"))
+			parameters["event"] = line.event;
+		else
+			parameters["clip"] = line.clip;
+		parameters.update(target);
+		line.call("clip.movePitchSegments", parameters);
+	};
+
+	// Up from C in C major goes to D and back down to C; the nearest pitch would stay on C.
+	step(4800, 1.0, {{"scale", cMajor}});
+	CHECK(plays(0) == Approx(62.0));
+	step(4800, 1.0, {{"scale", cMajor}});
+	CHECK(plays(0) == Approx(64.0));
+	step(4800, -1.0, {{"scale", cMajor}});
+	CHECK(plays(0) == Approx(62.0));
+	step(4800, -1.0, {{"scale", cMajor}});
+	CHECK(plays(0) == Approx(60.0));
+
+	// In Chords mode (C, E, G), Up from C goes to E and Down comes back to C.
+	step(4800, 1.0, chords);
+	CHECK(plays(0) == Approx(64.0));
+	step(4800, -1.0, chords);
+	CHECK(plays(0) == Approx(60.0));
+
+	// A pentatonic scale jumps from E to G, where E's nearest pitch stays on E.
+	step(33600, 1.0, {{"scale", {{"root", 0}, {"type", "majorPentatonic"}}}});
+	CHECK(plays(1) == Approx(67.0));
+
+	// Relative keeps the deviation in cents.
+	line.call(
+		"clip.movePitchSegments", {{"clip", line.clip}, {"segments", {4800}}, {"semitones", 0.3}, {"snap", "off"}});
+	REQUIRE(plays(0) == Approx(60.3).margin(1e-6));
+	step(4800, 1.0, {{"scale", cMajor}}, "relative");
+	CHECK(plays(0) == Approx(62.3).margin(1e-6));
+}

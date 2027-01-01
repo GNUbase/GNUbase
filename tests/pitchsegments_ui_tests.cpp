@@ -1068,45 +1068,48 @@ TEST_CASE(
 	CHECK(view.at("scale") == Json({{"root", 0}, {"type", "major"}}));
 	CHECK(view.at("chordTrackMode") == "chordsAndScales");
 
-	// The key editor's view sets the editor scale shared with the sample editor.
+	// The key editor's view sets the shared editor scale to D Dorian; the sample editor shows it in its fields.
 	f.app.call(
-		"editor.set", {{"editor", "window"}, {"useEditorScale", true}, {"scale", {{"root", 0}, {"type", "major"}}}});
+		"editor.set", {{"editor", "window"}, {"useEditorScale", true}, {"scale", {{"root", 2}, {"type", "dorian"}}}});
 	REQUIRE(f.app.waitUntil(
 		[&]
 		{
 			return f.app.call("sampleEditor.get").at("useEditorScale") == true &&
 				f.has("#se-scale-use-editor", "checked");
 		}));
-	CHECK(f.text("#se-scale-root") == "C");
-	CHECK(f.text("#se-scale-type") == "Major");
+	REQUIRE(f.app.waitUntil([&] { return f.text("#se-scale-root") == "D" && f.text("#se-scale-type") == "Dorian"; }));
 
-	// Scale Suggestions fit a sharp C and a G; choosing one sets the editor scale.
+	// Scale Suggestions fit the sharp C and the G; the first is C major, and choosing it sets the editor scale.
 	REQUIRE(f.app.waitUntil([&] { return f.text("#se-scale-suggestions") != "Scale Suggestions (0)"; }));
 	f.click(of("#se-scale-suggestions"));
 	REQUIRE(f.app.waitUntil([&] { return !f.elements("#se-scale-suggestions-menu menuitem").empty(); }));
 	const Json suggestion = f.elements("#se-scale-suggestions-menu menuitem").at(0);
-	const int root = std::stoi(suggestion.at("attributes").at("scale-suggestion-root").get<std::string>());
-	const std::string type = suggestion.at("attributes").at("scale-suggestion-type").get<std::string>();
-	f.click(of("#se-scale-suggestions-menu menuitem[scale-suggestion-root=\"" + std::to_string(root) +
-		"\"][scale-suggestion-type=\"" + type + "\"]"));
+	CHECK(suggestion.at("attributes").at("scale-suggestion-root") == "0");
+	CHECK(suggestion.at("attributes").at("scale-suggestion-type") == "major");
+	f.click(of("#se-scale-suggestions-menu menuitem[scale-suggestion-root=\"0\"][scale-suggestion-type=major]"));
 	REQUIRE(f.app.waitUntil(
 		[&]
 		{
 			const Json scale = f.app.call("sampleEditor.get").at("scale");
-			return scale.at("root") == root && scale.at("type") == type;
+			return scale.at("root") == 0 && scale.at("type") == "major";
 		}));
+	REQUIRE(f.app.waitUntil([&] { return f.text("#se-scale-root") == "C" && f.text("#se-scale-type") == "Major"; }));
 
-	// The Editor Scale menus set its root and type.
+	// The Editor Scale menus set another root and type.
 	f.click(of("#se-scale-root"));
-	f.click(of("#se-scale-root-menu menuitem[scale-root=\"0\"]"));
-	REQUIRE(f.app.waitUntil([&] { return f.app.call("sampleEditor.get").at("scale").at("root") == 0; }));
+	f.click(of("#se-scale-root-menu menuitem[scale-root=\"2\"]"));
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("sampleEditor.get").at("scale").at("root") == 2; }));
+	REQUIRE(f.app.waitUntil([&] { return f.text("#se-scale-root") == "D"; }));
+	f.click(of("#se-scale-type"));
+	f.click(of("#se-scale-type-menu menuitem[scale-type=dorian]"));
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("sampleEditor.get").at("scale").at("type") == "dorian"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.text("#se-scale-type") == "Dorian"; }));
 	f.click(of("#se-scale-type"));
 	f.click(of("#se-scale-type-menu menuitem[scale-type=major]"));
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("sampleEditor.get").at("scale").at("type") == "major"; }));
-	CHECK(f.text("#se-scale-root") == "C");
-	CHECK(f.text("#se-scale-type") == "Major");
+	REQUIRE(f.app.waitUntil([&] { return f.text("#se-scale-type") == "Major"; }));
 
-	// Show Scale Note Guides shades the pitches C major does not allow, and hides them again.
+	// Show Scale Note Guides shades the pitches D major does not allow, and hides them again.
 	f.click(of("#se-scale-guides"));
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("sampleEditor.get").at("showScaleNoteGuides") == true; }));
 	REQUIRE(f.app.waitUntil([&] { return !f.elements(".se-pitch-guide").empty(); }));
@@ -1114,21 +1117,51 @@ TEST_CASE(
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("sampleEditor.get").at("showScaleNoteGuides") == false; }));
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-pitch-guide").empty(); }));
 
-	// Quantize Pitches moves the sharp C to C major's nearest pitch, C; the G stays.
+	// Quantize Pitches moves the sharp C to C sharp in D major, which has no C; the G stays.
 	f.click(of("#se-scale-quantize"));
-	REQUIRE(f.app.waitUntil([&] { return f.plays().at(0) == Approx(60.0); }));
+	REQUIRE(f.app.waitUntil([&] { return f.plays().at(0) == Approx(61.0); }));
 	CHECK(f.plays().at(1) == Approx(67.0));
 	f.app.call("clip.resetPitchSegments", {{"clip", f.clip}, {"what", "pitch"}});
 	REQUIRE(f.app.waitUntil([&] { return f.plays().at(0) == Approx(60.3).margin(0.05); }));
 
-	// Snap Pitch Editing snaps a drag to the scale: the G down one semitone goes to F, not F sharp.
+	// With the editor scale on and Snap Pitch Editing off, a drag moves freely: C up a semitone goes to C sharp.
+	f.click(of("#se-scale-root"));
+	f.click(of("#se-scale-root-menu menuitem[scale-root=\"0\"]"));
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("sampleEditor.get").at("scale").at("root") == 0; }));
+	REQUIRE(f.app.waitUntil([&] { return f.text("#se-scale-root") == "C"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("sampleEditor.get").at("snapPitchEditing") == false; }));
+	f.click(of("#se-scale-quantize"));
+	REQUIRE(f.app.waitUntil([&] { return f.plays().at(0) == Approx(60.0); }));
+	f.app.ui().drag(f.window, f.segment(0), f.segment(0, 1.0));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.plays().at(0) == Approx(61.0); }));
+
+	// With Snap Pitch Editing on, the arrow keys go to the next pitch of the scale in their direction: Up from C
+	// in C major goes to D, and Down comes back to C.
 	f.click(of("#se-scale-snap"));
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("sampleEditor.get").at("snapPitchEditing") == true; }));
+	f.click(f.segment(0));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.has(".se-pitch-segment", "selected") && !f.has(".se-pitch-segment", "selected", 1); }));
+	f.app.call("clip.resetPitchSegments", {{"clip", f.clip}, {"what", "pitch"}});
+	REQUIRE(f.app.waitUntil([&] { return f.plays().at(0) == Approx(60.3).margin(0.05); }));
+	f.click(of("#se-scale-quantize"));
+	REQUIRE(f.app.waitUntil([&] { return f.plays().at(0) == Approx(60.0); }));
+	f.click(f.segment(0));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.has(".se-pitch-segment", "selected") && !f.has(".se-pitch-segment", "selected", 1); }));
+	f.key("Up");
+	REQUIRE(f.app.waitUntil([&] { return f.plays().at(0) == Approx(62.0); }));
+	f.key("Down");
+	REQUIRE(f.app.waitUntil([&] { return f.plays().at(0) == Approx(60.0); }));
+
+	// Snap Pitch Editing snaps a drag to the scale: the G down one semitone goes to F, not F sharp.
 	f.app.ui().drag(f.window, f.segment(1), f.segment(1, -1.0));
 	f.app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(f.app.waitUntil([&] { return f.plays().at(1) == Approx(65.0); }));
 
-	// The chord track is a scale too: its Chords mode holds a C chord's notes, and Quantize Pitches follows it.
+	// The chord track is a scale too: its Chords mode holds a C chord's notes, and its arrow keys step from C to E
+	// and back to C; Quantize Pitches follows it.
 	f.app.call("chord.add", {{"position", 0}, {"chord", "C"}});
 	f.app.call("chord.add", {{"position", 0}, {"scale", "D major"}});
 	f.app.call("chord.setTrack", {{"automaticScales", false}});
@@ -1145,7 +1178,7 @@ TEST_CASE(
 	f.click(of("#se-scale-chord-mode"));
 	f.click(of("#se-scale-chord-mode-menu menuitem[chord-track-mode=chords]"));
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("sampleEditor.get").at("chordTrackMode") == "chords"; }));
-	CHECK(f.text("#se-scale-chord-mode") == "Chords");
+	REQUIRE(f.app.waitUntil([&] { return f.text("#se-scale-chord-mode") == "Chords"; }));
 	REQUIRE(f.app.waitUntil(
 		[&]
 		{
@@ -1156,6 +1189,13 @@ TEST_CASE(
 	REQUIRE(f.app.waitUntil(
 		[&] { return f.has(".se-pitch-segment", "selected") && !f.has(".se-pitch-segment", "selected", 1); }));
 	f.click(of("#se-scale-quantize"));
+	REQUIRE(f.app.waitUntil([&] { return f.plays().at(0) == Approx(60.0); }));
+	f.click(f.segment(0));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.has(".se-pitch-segment", "selected") && !f.has(".se-pitch-segment", "selected", 1); }));
+	f.key("Up");
+	REQUIRE(f.app.waitUntil([&] { return f.plays().at(0) == Approx(64.0); }));
+	f.key("Down");
 	REQUIRE(f.app.waitUntil([&] { return f.plays().at(0) == Approx(60.0); }));
 	CHECK(f.app.call("editor.get", {{"editor", "window"}}).at("useChordTrack") == true);
 }
