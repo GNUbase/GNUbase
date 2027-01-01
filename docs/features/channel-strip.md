@@ -165,8 +165,10 @@ devices.
   a low cut, and the attack and release times of the dynamics; the pre section drives a plugin slot and the EQ lifts
   what comes out of it; the limiter's latency, and that the limiter delays its channel only while that latency counts
   its look-ahead; that a change takes effect at once, not glides, while the user setting `audio.eqTransition` is
-  quick; that `engine::eqResponse` is what the bands and cuts do to sines from 50 Hz to 14 kHz; and the gain reductions
-  that `meter.get` returns for a channel and an output bus.
+  quick; that `engine::eqResponse` is what the bands and cuts do to sines from 50 Hz to 14 kHz; the gain reductions
+  that `meter.get` returns for a channel and an output bus; and the fader adding the head-locked signal of its
+  Ambisonics decoder's side-chain input on C, unturned and at the Head-Lock gain
+  ([surround.md](surround.md)).
 - `tests/mixercontrols_ui_tests.cpp`: the knobs' values in their tooltips and typed; the curve display's clicks, drags
   with and without modifiers and double clicks, that it follows other clients also during a drag, and its golden image
   `equalizer-curve.png`; and the gain reduction bars.

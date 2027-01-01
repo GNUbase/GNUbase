@@ -3242,9 +3242,8 @@ namespace gnubase::engine
 			m_state->preSendsMuted = m_tap ? follows : -1.0f;
 		// The fader decodes an Ambisonics channel into its destination and adds the head-locked signal of the decoder's
 		// side-chain input (#190, pp. 861, 865), so it gets the block's side-chain buses too.
-		m_state->fader->process(
-			{context.audio, context.channels, context.frames, events, m_faderOut, context.transport, context.sideChain,
-				context.sideChainCount},
+		m_state->fader->process({context.audio, context.channels, context.frames, events, m_faderOut, context.transport,
+									context.sideChain, context.sideChainCount},
 			m_panning, muted, m_unpanned.get(), m_renderPoint == RenderPoint::Panner ? m_render.get() : nullptr,
 			m_positions.get());
 		// A panner can make the output wider, as graph::describe gives its node.

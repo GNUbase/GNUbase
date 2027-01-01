@@ -122,13 +122,15 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   channel whose post-fader audio goes into the decoder's side-chain input, or 0 for none: typically a group channel
   the background music plays into, whose own output plays nowhere. The decoder adds that audio to its output after
   the decode and the turn, at the `decoderHeadLock` gain, the sum going on through its output gain and the channel's
-  fader and mute, so it stays where it is however the listener's head turns, and exports carry it. The source's audio
-  is in its own format, converted into the decoding channel's output format as an output is, so a stereo group
-  plays on L and R of a 5.1 destination and on both ears with Headphones on. `channel.set` takes it on an Ambisonics
-  channel only, refuses a source whose audio comes back from the channel (a loop) and itself, and a source that
-  plays nowhere of its own still plays there. Both are saved with the project, undone and automated as the decoder's
-  other settings, and `decoderHeadLock` is one of the channel strip's parameters (id 110), so quick controls and write
-  automation have it too. A change of either glides along its ramp.
+  fader and mute, so it stays where it is however the listener's head turns, and exports carry it. The source's
+  audio leaves its fader as an output does, in the format its own routing gives it, and is converted into the
+  decoding channel's output format: a stereo group plays on L and R of a 5.1 destination and on both ears with
+  Headphones on, and a mono source in the middle plays on C, since a source that plays nowhere of its own goes
+  there in its own format. `channel.set` takes it on an Ambisonics channel only, refuses a source whose audio comes
+  back from the channel (a loop) and itself, and a source that plays nowhere of its own still plays there. Both are
+  saved with the project, undone and automated as the decoder's other settings, and `decoderHeadLock` is one of the
+  channel strip's parameters (id 110), so quick controls and write automation have it too. A change of either glides
+  along its ramp.
 - **Ambisonics Converter** (`builtin:ambisonicsConverter`). An insert effect that converts an Ambisonics channel between
   FuMa and AmbiX (p. 869): its Direction chooses FuMa to AmbiX or AmbiX to FuMa, the FuMa channel order and maxN
   weighting (with W at -3 dB) apply to the first to third orders, and the fourth order passes unchanged. It goes by the

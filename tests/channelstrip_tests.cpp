@@ -768,13 +768,13 @@ TEST_CASE("the decoder adds the head-locked signal of its side-chain input to it
 		ChannelStrip strip(state, nullptr, panning, std::nullopt, false, StripPart::Whole, false);
 		strip.prepareFor(48000.0, frames);
 		std::array<std::array<float, frames>, 6> audio{};
-		float* const channels[] = {audio[0].data(), audio[1].data(), audio[2].data(), audio[3].data(),
-			audio[4].data(), audio[5].data()};
+		float* const channels[] = {
+			audio[0].data(), audio[1].data(), audio[2].data(), audio[3].data(), audio[4].data(), audio[5].data()};
 		// The head-locked signal alone: a mono source in the middle of the decoder's 5.1 destination is on C.
 		std::array<std::array<float, frames>, 6> locked{};
 		std::fill(locked[2].begin(), locked[2].end(), 0.5F);
-		float* const headLocked[] = {locked[0].data(), locked[1].data(), locked[2].data(), locked[3].data(),
-			locked[4].data(), locked[5].data()};
+		float* const headLocked[] = {
+			locked[0].data(), locked[1].data(), locked[2].data(), locked[3].data(), locked[4].data(), locked[5].data()};
 		std::vector<graph::AudioBus> sideChains(static_cast<size_t>(g_decoderSideChainInput) + 1);
 		sideChains[g_decoderSideChainInput] = {headLocked, 6};
 		graph::EventBuffer events(graph::g_maxEventsPerBlock);
