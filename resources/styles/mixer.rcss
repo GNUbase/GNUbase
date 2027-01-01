@@ -395,6 +395,12 @@ menu input.mixer-find-search
 	height: 18dp;
 }
 
+/* The strip's modules have several controls a row: a list takes a new one rather than hiding its choice. */
+.mixer-strip select
+{
+	min-width: 60dp;
+}
+
 /* The Quick Controls section's header, which opens its view menu (reference manual pp. 495-496), and its slots: the
    parameter a slot is assigned and, in the separate view, its value below it, since the strip is narrow. The
    combined view puts destination and value side by side on one row. The Inserts section's header opens the FX chain

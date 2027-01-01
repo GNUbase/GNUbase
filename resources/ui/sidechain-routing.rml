@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The Side-Chain Routing panel (#74, reference manual pp. 560-562, 996-997, docs/features/plugin-slots.md): the
      routes into the selected side-chain input of an insert effect (`instrument` false, `slot` the slot's id) or of a
-     hosted instrument (`instrument` true, `slot` the instrument's channel's id). Output, direct route and send rows are
+     hosted instrument (`instrument` true, `slot` the instrument's channel's id), or of a channel strip's dynamics (`strip`
+     true, `slot` the channel's id, pp. 482-486), where the switch is the selected module's own. Output, direct route and send rows are
      read-only; a side-chain source row's enable switch, level, pre-/post-fader switch and remove work here. -->
 <rml>
 <head>
@@ -78,6 +79,9 @@
 			for _, send in ipairs(channel.sends or {}) do parts[#parts + 1] = "s" .. tostring(send.destination or 0) end
 			for _, source in ipairs(channel.instrumentSideChain or {}) do
 				parts[#parts + 1] = "i" .. tostring(source.channel or 0)
+			end
+			for _, source in ipairs(channel.stripSideChain or {}) do
+				parts[#parts + 1] = "c" .. tostring(source.channel or 0)
 			end
 			if type(channel.instrumentOutput) == "table" then
 				parts[#parts + 1] = "o" .. tostring(channel.instrumentOutput.channel or 0)
@@ -158,7 +162,9 @@
 
 		local function sendSources(st, sources)
 			local list = sourceList(sources)
-			if st.instrument then
+			if st.strip then
+				sendCommand(st, gnubase.channel.setSideChain, {channel = st.slot, sideChain = list})
+			elseif st.instrument then
 				sendCommand(st, gnubase.instrument.setSideChain, {channel = st.slot, sideChain = list})
 			else
 				sendCommand(st, gnubase.plugin.set, {slot = st.slot, sideChain = list})
@@ -168,13 +174,15 @@
 		-- A gesture of the level field is one undo step (history.transaction's merge key from its gesture).
 		local function sendLevel(st, sources, merge)
 			local list = sourceList(sources)
-			local name = st.instrument and "instrument.setSideChain" or "plugin.set"
-			local parameters = st.instrument and {channel = st.slot, sideChain = list} or
+			local name = st.strip and "channel.setSideChain" or st.instrument and "instrument.setSideChain" or "plugin.set"
+			local parameters = (st.strip or st.instrument) and {channel = st.slot, sideChain = list} or
 				{slot = st.slot, sideChain = list}
 			local ok, err
 			if merge then
 				ok, err = pcall(gnubase.history.transaction, {description = translate("undo.changeSideChain"),
 					commands = {{command = name, parameters = parameters}}, merge = merge})
+			elseif st.strip then
+				ok, err = pcall(gnubase.channel.setSideChain, parameters)
 			elseif st.instrument then
 				ok, err = pcall(gnubase.instrument.setSideChain, parameters)
 			else
@@ -342,6 +350,9 @@
 				inputElement:SetAttribute("value", tostring(st.input))
 			end
 			setDisabled(inputElement, #st.inputs < 2)
+			for _, input in ipairs(st.inputs) do
+				if st.strip and input.input == st.input then st.enabled = input.enabled end
+			end
 			local toggle = document:GetElementById("sidechain-enabled")
 			setChecked(toggle, st.enabled)
 			setDisabled(toggle, #st.inputs == 0)
@@ -380,11 +391,24 @@
 			st.updating = false
 		end
 
+		local stripModules = {gate = "mixer.noiseGate", compressor = "mixer.compressor", tools = "channelStrip.tools"}
+
 		refresh = function(st)
-			local ok, routing = pcall(gnubase.plugin.sideChainRouting, {slot = st.slot})
+			local ok, routing
+			if st.strip then
+				ok, routing = pcall(gnubase.channel.sideChainRouting, {channel = st.slot})
+			else
+				ok, routing = pcall(gnubase.plugin.sideChainRouting, {slot = st.slot})
+			end
 			if not ok then st.document:Close(); return end
 			st.routes = routing.routes or {}
 			st.inputs = routing.inputs or {}
+			if st.strip then
+				for _, input in ipairs(st.inputs) do
+					input.module = input.name
+					input.name = translate(stripModules[input.name])
+				end
+			end
 			st.enabled = routing.enabled == true
 			local found = false
 			for _, input in ipairs(st.inputs) do
@@ -403,7 +427,13 @@
 			panel.nextId = panel.nextId + 1
 			document:SetAttribute("view", key)
 			local st = {document = document, key = key, slot = slot,
-				instrument = document:GetAttribute("instrument") == "true", input = 0}
+				instrument = document:GetAttribute("instrument") == "true",
+				strip = document:GetAttribute("strip") == "true", input = 0}
+			if st.strip then
+				local label = document:GetElementById("sidechain-input-label")
+				label:SetAttribute("data-i18n", "channelStrip.sideChainInput")
+				label.inner_rml = escape(translate("channelStrip.sideChainInput"))
+			end
 			panel.states[key] = st
 			st.follow = function(event)
 				if event.name == "project.reset" then document:Close(); return end
@@ -449,7 +479,14 @@
 			if not st then return end
 			local enabled = event and event.parameters and event.parameters.value
 			if enabled == nil then enabled = not st.enabled end
-			if st.instrument then
+			if st.strip then
+				for _, input in ipairs(st.inputs) do
+					if input.input == st.input then
+						sendCommand(st, gnubase.channel.set,
+							{channel = st.slot, strip = {[input.module] = {sideChain = enabled}}})
+					end
+				end
+			elseif st.instrument then
 				sendCommand(st, gnubase.instrument.setSideChain, {channel = st.slot, sideChainEnabled = enabled})
 			else
 				sendCommand(st, gnubase.plugin.set, {slot = st.slot, sideChainEnabled = enabled})
@@ -536,7 +573,7 @@
 	<dialog id="sidechain-routing-dialog">
 		<div class="dialog-titlebar" data-i18n="sideChain.title">Side-Chain Routing</div>
 		<div class="sidechain-controls">
-			<label for="sidechain-input" data-i18n="sideChain.input">Plug-in Side-Chain Input</label>
+			<label id="sidechain-input-label" for="sidechain-input" data-i18n="sideChain.input">Plug-in Side-Chain Input</label>
 			<select id="sidechain-input" data-i18n-title="sideChain.inputTip" data-i18n-help="help.sideChainInput"
 				onchange="SideChainRouting.selectInput(document, element)"/>
 			<button type="toggle" id="sidechain-enabled" class="toggle text" data-i18n-title="sideChain.toggleTip"
