@@ -82,6 +82,9 @@ Layout and Mod+I show and hide ([docking.md](docking.md)). It follows the event 
 - **Arranger events** (p. 405). The arranger events selected on the arranger track's lane show the same way, with the
   class `arranger`: name (labelled Name), start, end and length, edited with `arranger.set`
   ([arranger.md](arranger.md)).
+- **Chord and scale events** (pp. 1331, 1333, #3372). The chord or scale event selected on the chord track's lanes shows
+  the same way, with the class `chords`: its position, a chord event's `chord` and `voicing` and a scale event's
+  `scaleRoot` and `scaleType`, edited with `chord.set` ([chord-track.md](chord-track.md)).
 - **Automation points** (p. 881, [virgin-territory.md](virgin-territory.md)). When the event display's selected
   automation points changed last (`EventDisplay::selectedPoints`), the info line has the class `points` and shows the
   first one in time: its position (`field=start`, labelled Position), its value in the parameter's unit and Terminator,
@@ -153,14 +156,18 @@ no editor is displayed in the lower zone.
                                    row per band: button[param="eq.bands.1.on"], select[param="eq.bands.1.type"] on
                                    bands 1 and 4, valuefield[param="eq.bands.1.frequency"], [param="eq.bands.1.gain"]
                                    and [param="eq.bands.1.q"]
-    [section=strip]                audio channels, hidden by default: a .strip-row for the gate, compressor and
-                                   limiter: their on buttons and their fields (strip.gate.threshold,
-                                   strip.compressor.ratio, strip.limiter.threshold etc.)
+    [section=strip]                audio channels, hidden by default: a .strip-row each for the gate, compressor,
+                                   tools, saturation and limiter: their on buttons, their fields
+                                   (strip.gate.threshold, strip.deEsser.reduction, strip.saturation.drive etc.) and the
+                                   last three's type lists (select[param="strip.tools.type"], strip.saturation.type,
+                                   strip.limiter.type); [strip-module] controls show with their type only
     [section=surround]             audio channels with the surround panner, hidden by default: panner.inspector-panner,
                                    the panner's miniature view with its speaker buttons; a double click opens the
                                    panner's window ([surround.md](surround.md), p. 820)
-    [section=modifiers]            MIDI and instrument tracks: button[control=modifiers-bypass], valuefields and the
-                                   random generators' and ranges' select[control=modifiers-random-0-target] etc.
+    [section=modifiers]            MIDI and instrument tracks: button[control=modifiers-bypass], button[control=
+                                   modifiers-applyTuning] and button[control=modifiers-useForAnalysis], valuefields
+                                   and the random generators' and ranges' select[control=modifiers-random-0-target]
+                                   etc.
     [section=midiInserts]          MIDI and instrument tracks: button[control=midiInserts-bypass],
                                    select[control=midiInserts-divider], .midi-divider[gap=0..4] (.at where the
                                    divider is) with .midi-divider-line, .midi-effect-slot[slot=0..3] (.empty, .off,
@@ -297,7 +304,7 @@ no editor is displayed in the lower zone.
   undo and no level-only project reads. Send level drags run at 1024x600 and 1024x684 with Basics and Routing collapsed,
   and must move the level. Constructing the project window's inspector and mixer and selecting a track must produce no
   RML parse errors.
-- **Channel strip** (pp. 473–488, [channel-strip.md](channel-strip.md)): the Pre, Equalizer and Strip sections of an
+- **Channel strip** (pp. 473–489, [channel-strip.md](channel-strip.md)): the Pre, Equalizer and Strip sections of an
   audio channel (audio, instrument, group and effect tracks and folders with a group channel), with the same settings,
   ranges and choices as the mixer's sections. The controls have the mixer's `param` paths (`pre.lowCut.slope`,
   `eq.bands.1.gain`, `strip.compressor.ratio` etc.) and send `channel.set` with `pre`, `eq` or `strip` objects, each
@@ -306,12 +313,13 @@ no editor is displayed in the lower zone.
   mixer's. MIDI and VCA channels and tracks without a channel have no channel strip sections.
 - **MIDI Modifiers** (pp. 1099–1102, [midi-modifiers.md](midi-modifiers.md)): Bypass, Transpose, Velocity Shift,
   Velocity and Length Compression as numerator and denominator, Random 1 and 2 with their target and minimum and
-  maximum, and Range 1 and 2 with their mode and minimum and maximum, sent with `channel.set` `modifiers`. Each control
-  is named after what it changes: `modifiers-` and the key, then the index of a pair and the field of a generator or
-  range (`modifiers-velocityCompression-1`, `modifiers-range-0-minimum`). Random positions and lengths show in ticks of
-  480 to a quarter note, up to 480 either way; the other values as `channel.set` takes them. A drag, wheel turns or a
-  held arrow key on a value are one undo step, and a value the engine refuses, such as a minimum above the maximum,
-  shows as it is again.
+  maximum, Range 1 and 2 with their mode and minimum and maximum, and last Hermode Tuning's Apply Tuning and Use for
+  Analysis switches, sent with `channel.set` `modifiers`. Each control is named after what it changes: `modifiers-` and
+  the key, then the index of a pair and the field of a generator or range (`modifiers-velocityCompression-1`,
+  `modifiers-range-0-minimum`). Random positions and lengths show in ticks of 480 to a quarter note, up to 480 either
+  way; a range's fields show note names from C-2 to G8 for the pitch modes and numbers from 0 to 127 for the velocity
+  modes, and take either; the other values as `channel.set` takes them. A drag, wheel turns or a held arrow key on a
+  value are one undo step, and a value the engine refuses, such as a minimum above the maximum, shows as it is again.
 - **MIDI Inserts and MIDI Sends** (pp. 1104-1106, [midi-effects.md](midi-effects.md)): Bypass, the inserts' divider (the
   slots above it are recorded, marked at their side; a line between the slots that is dragged to another place, p. 1105,
   or chosen from a drop-down list; a drag ends without moving it when the inspector shows another track before it ends,
@@ -342,7 +350,7 @@ no editor is displayed in the lower zone.
 - **Chords** (pp. 1338-1340, [chord-track.md](chord-track.md)): MIDI and instrument tracks' Follow Chord Track
   (`chord.follow` `mode`), with Single Voice its voice and master, This Track's Voicings and Live Input, and audio
   tracks' Follow Chord Track, which is Off or Single Voice with its voice, This Track's Voicings and master, while the
-  project has a chord track.
+  project has a chord track. The first mode chosen for a track opens the Follow Chord Track dialog.
 - **Chord Track** (pp. 1329, 1333-1335): the chord track's Adaptive Voicings, Automatic Scales, Acoustic Feedback,
   voicing library and subset, Octave Offset, the piano's Custom Voicing options and range, and Shift Chords
   (`chord.setTrack`).
@@ -469,8 +477,9 @@ window's document, doesn't open, waits for #517.
   a name being typed when another track is selected and when another client loads a project, arrow keys in the notepad
   and the name, closing a section, hiding one in Set up Sections and opening it only from an empty area, and what a
   group and a marker track don't have; the info line's and the toolbar's setup panes, a hidden field staying hidden when
-  the selection shows again and Show All leaving an unavailable one out; the MIDI Modifiers section's bypass, values, a
-  fraction's denominator, a generator's target with positions in ticks, a range the engine refuses, changes from another
+  the selection shows again and Show All leaving an unavailable one out; the MIDI Modifiers section's bypass, Apply
+  Tuning and Use for Analysis, values, a fraction's denominator, a generator's target with positions in ticks, the
+  range fields' note names and numbers for pitch and velocity ranges, a range the engine refuses, changes from another
   client with undo, and an audio track without it; the MIDI Inserts and MIDI Sends sections' effect, a parameter from a
   drop-down list and from a value field, on, bypass, the divider from the list and dragged in one step, a drag dropped
   when the inspector shows another instrument track or a marker track, the control panel opened and closed, a send's

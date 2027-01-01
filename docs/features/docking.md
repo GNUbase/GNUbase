@@ -62,7 +62,8 @@ fill them (the Meter panel is the meter display, [metering.md](metering.md); the
 editor's, [midi-editors.md](midi-editors.md), the Visibility panel has the track visibility and the lower zone editor's,
 [track-visibility.md](track-visibility.md)), the Pool in the lower zone
 ([pool.md](pool.md), `window.pool`, Mod+P), the chord pads in the lower zone
-([chord-pads.md](chord-pads.md), `window.chordPads`), the sampler panel in the lower zone
+([chord-pads.md](chord-pads.md), `window.chordPads`), the chord editor there
+([chord-track.md](chord-track.md), `window.chordEditor`, its tab hidden at first), the sampler panel in the lower zone
 ([sampler-track.md](sampler-track.md), `window.sampler`), the drum machine in the lower zone
 ([drum-track.md](drum-track.md), `window.drumMachine`), the edit history on the right
 ([edit-history.md](edit-history.md)), the automation panel on the right
@@ -190,8 +191,8 @@ every Reset All, also of a set that had its defaults, so the app can fit the win
 The transport bar and the transport panel (a docking window `transportPanel` of its own) have the sections of the set
 `transport`, with a setup pane as their context menu ([transport-bar.md](transport-bar.md)). The project window's
 toolbar has the sections of the set `toolbar` (`.toolbar-section`: Constrain Delay Compensation, Tool Buttons,
-Automation Mode, Auto-Scroll, Zoom Presets, Snap, Grid Type, Quantize, Color Menu, Nudge, Track Visibility Configurations, State Buttons, Project Root Key
-and Window Zone Controls, pp. 57–65) with the setup pane `#toolbar-setup` as its context menu (p. 57), and the info line has its fields as the
+Automation Mode, Auto-Scroll, Zoom Presets, Snap, Grid Type, Quantize, Color Menu, Nudge, Track Visibility Configurations, State Buttons, Project Root Key,
+MIDI Remote Mapping Assistant (hidden by default) and Window Zone Controls, pp. 57–65) with the setup pane `#toolbar-setup` as its context menu (p. 57), and the info line has its fields as the
 sections of the set `infoLine`, with `#info-line-setup` ([inspector.md](inspector.md)), whose buttons name the fields as
 the info line does: Description and Position for its name and start with markers selected (p. 430), Name and Start
 otherwise. The mixer's channels are such containers ([mixer-window.md](mixer-window.md)), and so are the MIDI editors'

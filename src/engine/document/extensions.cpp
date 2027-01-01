@@ -855,9 +855,10 @@ namespace gnubase::engine
 				"open "
 				"stays, without the event. The editor closes when its window is closed (extension.editorClosed), the "
 				"extension or its clip is gone or another project opens. With area, a part of the desktop in its "
-				"pixels, a new editor has no window of its own but covers it, as in the project window's lower zone, "
+				"pixels (on macOS in points from the primary monitor's upper left corner), a new editor has no window "
+				"of its own but covers it, as in the project window's lower zone, "
 				"and "
-				"docked says whether it does: only on Windows so far (extension.placeEditor).",
+				"docked says whether it does: only on Windows and macOS so far (extension.placeEditor).",
 				objectSchema({{"clip", integer}, {"event", integer},
 					{"scale", {{"type", "number"}, {"exclusiveMinimum", 0}}}, {"area", areaSchema}}),
 				jobResult, false},
@@ -922,8 +923,8 @@ namespace gnubase::engine
 
 		engine.registerCommand(
 			{"extension.placeEditor", 1,
-				"Puts the open editor of a clip's extension over an area of the desktop, in its pixels, without a "
-				"title "
+				"Puts the open editor of a clip's extension over an area of the desktop, in its pixels (on "
+				"macOS in points from the primary monitor's upper left corner), without a title "
 				"bar or borders, as the project window's lower zone does (reference manual pp. 707-708), or without "
 				"area makes it a window of its own again. An editor that can be resized gets the area's size. Does "
 				"nothing if the editor isn't open or can't be docked "

@@ -19,7 +19,6 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <random>
 #include <set>
 #include <string>
 #include <system_error>
@@ -132,30 +131,6 @@ namespace gnubase::engine
 			adm::simplify(blocks);
 			return blocks;
 		}
-
-		// A folder for a render's files, gone with it.
-		class RenderFolder
-		{
-		public:
-			RenderFolder()
-				: m_path(fs::temp_directory_path() / "gnubase" / ("adm-" + std::to_string(std::random_device{}())))
-			{
-			}
-			~RenderFolder()
-			{
-				std::error_code ignored;
-				fs::remove_all(m_path, ignored);
-			}
-			RenderFolder(const RenderFolder&) = delete;
-			RenderFolder& operator=(const RenderFolder&) = delete;
-			RenderFolder(RenderFolder&&) = delete;
-			RenderFolder& operator=(RenderFolder&&) = delete;
-
-			std::string path() const { return m_path.u8string(); }
-
-		private:
-			fs::path m_path;
-		};
 
 		// Writes the renders, whose files all have scene's frames, side by side into the file at path, replacing it.
 		void writeFile(
@@ -309,6 +284,7 @@ namespace gnubase::engine
 			}
 		};
 		int nextInput = 1;
+		bool bedConverted = false; // the bed's channel is wider than its destination and has the converter
 		if (bedRequest.has_value())
 		{
 			const auto id = bedRequest->channel;
@@ -317,8 +293,13 @@ namespace gnubase::engine
 					scene.bed.format = bus.format;
 			for (const RenderChannel& channel : snapshot.channels)
 				if (channel.id == id)
-					scene.bed.format =
-						channel.panner == Panner::Decoder ? channel.format : channelOutputFormat(channel);
+				{
+					// A decoder or a converter stands in for the panner: the bed keeps the channel's own speakers,
+					// which the file's metadata names, and not the destination's (p. 843).
+					const bool ownFormat = channel.panner == Panner::Decoder || channel.panner == Panner::Converter;
+					scene.bed.format = ownFormat ? channel.format : channelOutputFormat(channel);
+					bedConverted = channel.panner == Panner::Converter;
+				}
 			require(scene.bed.format != ChannelFormat::None,
 				"there is no output bus or audio channel " + std::to_string(id));
 			require(isBedFormat(scene.bed.format),
@@ -370,8 +351,9 @@ namespace gnubase::engine
 			}
 		}
 		// The bed as it plays, and the objects after their faders but before their panners, whose settings are
-		// metadata.
-		const auto folder = std::make_shared<RenderFolder>();
+		// metadata. A bed whose channel converts plays from before its converter, which would leave the file as
+		// narrow as the channel's destination.
+		const auto folder = std::make_shared<RenderFolder>("adm");
 		std::shared_ptr<const Project> document;
 		const auto render = [&](const char* name, const std::vector<ObjectId>& channels, const char* point)
 		{
@@ -381,7 +363,7 @@ namespace gnubase::engine
 		};
 		std::vector<Jobs::Work> renders;
 		if (bedRequest.has_value())
-			renders.push_back(render("bed", {bedRequest->channel}, "output"));
+			renders.push_back(render("bed", {bedRequest->channel}, bedConverted ? "fader" : "output"));
 		if (!sources.empty())
 			renders.push_back(render("objects", sources, "fader"));
 		const fs::path path = fs::absolute(fs::u8path(parameters.at("path").get<std::string>()));

@@ -39,6 +39,7 @@ message as `data` into one (p. 1258).
   .toolbar.list-editor-toolbar
     #list-solo                      Solo Editor, .checked while on; #list-solo-mode, its menu #list-solo-menu
                                     (menuitem[solo-mode=allParts|editingMode])
+    #list-record                    Record in Editor (midi-recording.md), .checked while on
     button.list-tool[list-tool]     the tools; .checked for the current one
     #list-insert-type               Insert Event Type, menu #list-insert-type-menu (menuitem[insert-type])
     #list-length-quantize           Length Quantize, menu #list-length-menu, the view's lengthQuantize

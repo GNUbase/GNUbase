@@ -671,7 +671,7 @@ TEST_CASE("an event's own other extension stays when its track's is removed", "[
 
 TEST_CASE("an extension's editor opens over an area, moves, and becomes a window and back", "[integration]")
 {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
 	constexpr bool docks = true;
 #else
 	constexpr bool docks = false; // it is a window of its own

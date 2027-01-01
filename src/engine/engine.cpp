@@ -296,10 +296,12 @@ namespace gnubase::engine
 			{ return m_audio->resizeSlotEditor(slot, width, height); },
 			[this](ObjectId slot) { return m_audio->slotGeneration(slot); },
 			[this](ObjectId slot) { return m_audio->captureSlotEditor(slot); }});
-		// The project's previews (reference manual pp. 132-133): rendered offline through the audio engine, and played
-		// from the hub without opening the project.
+		// The project's previews (reference manual pp. 132-133): rendered through the audio engine, offline or in real
+		// time through external hardware, and played from the hub without opening the project.
 		m_project->setPreviewRenderer([this](double seconds, std::optional<time::Samples> start)
-			{ return m_audio->renderPreview(seconds, start, toJson(m_project->project())); });
+			{ return m_audio->renderPreview(seconds, start); },
+			[this](double seconds, std::optional<time::Samples> start, bool waiting)
+			{ return m_audio->previewWork(seconds, start, toJson(m_project->project()), waiting); });
 		m_project->setPreviewPlayback(
 			{[this](std::vector<float> samples, int channels, double sampleRate, std::string file)
 				{ m_audio->playPreview(std::move(samples), channels, sampleRate, std::move(file)); },
@@ -323,6 +325,7 @@ namespace gnubase::engine
 				m_project->transportCommandRan(context, command, before, status);
 				m_project->announceAutomationValues(context); // what plays at the cursor now (#2874)
 			});
+		m_audio->setProject([this]() -> const Project& { return m_project->project(); });
 		m_audio->setPlaysAutomation([this] { return m_project->playsAutomation(); });
 		m_audio->setWaitsForFaderWrites([this] { return m_project->waitsForFaderWrites(); });
 		m_project->setFaderWritePosition([this](ObjectId channel, const Json& transport)
@@ -391,6 +394,13 @@ namespace gnubase::engine
 							if (project.ccAutomation.recordDestination(static_cast<uint8_t>(controller)) ==
 								CcRecordDestination::AutomationTrack)
 								midi.controllersToAutomation.set(controller);
+					const auto edited = std::find_if(project.recordParts.begin(), project.recordParts.end(),
+						[&project, id](ObjectId part)
+						{
+							const auto found = project.midiParts.find(part);
+							return found != project.midiParts.end() && found->second.track == id;
+						});
+					midi.part = edited != project.recordParts.end() ? *edited : 0;
 					setup.midiTracks.push_back(midi);
 				}
 			}
@@ -515,11 +525,9 @@ namespace gnubase::engine
 		m_clock.start(g_autoSaveCheck, [this] { post("project.autoSave", {{"due", true}}); });
 	}
 
-	Jobs::Work Engine::prepareMixdown(const Json& parameters, const std::optional<Json>& project)
+	Jobs::Work Engine::prepareMixdown(const Json& parameters, const Project* project)
 	{
-		if (project)
-			return m_audio->mixdownWork(parameters, *project, true);
-		return m_audio->mixdownWork(parameters, toJson(m_project->project()));
+		return m_audio->mixdownWork(parameters, toJson(project != nullptr ? *project : m_project->project()), project);
 	}
 
 	Json Engine::startJob(std::string kind, Jobs::Work work)
@@ -706,6 +714,11 @@ namespace gnubase::engine
 	int64_t Engine::playbackPosition() const
 	{
 		return m_audio->position();
+	}
+
+	bool Engine::transportRunning() const
+	{
+		return m_audio->transportRunning();
 	}
 
 	void Engine::setSampleReader(std::function<std::shared_ptr<const processors::Sample>(const std::string& path)> read)

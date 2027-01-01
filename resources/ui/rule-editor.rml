@@ -69,6 +69,11 @@
 		{
 			margin-left: 6dp;
 		}
+
+		.hidden
+		{
+			display: none;
+		}
 	</style>
 	<script src="rule-apply.lua"/>
 	<script>
@@ -785,6 +790,25 @@
 			editor.changed(document)
 		end
 
+		-- The input transformer's Edit button shows the Event Target Filters and the Event Transform Actions
+		-- (reference manual p. 1098, p. 1395); the rule editors always show them.
+		function editor.showEdit(document, on)
+			for _, id in ipairs({"filters-heading", "filters", "filter-buttons", "actions-heading", "actions",
+				"action-buttons"}) do
+				local found = element(document, id)
+				if found ~= nil then
+					found:SetClass("hidden", not on)
+				end
+			end
+		end
+
+		function editor.edit(document)
+			if editor.building then
+				return
+			end
+			editor.showEdit(document, element(document, "edit"):HasAttribute("checked"))
+		end
+
 		function editor.load(document)
 			editor.parts = ids(document:GetAttribute("parts"))
 			editor.notes = ids(document:GetAttribute("notes"))
@@ -816,10 +840,16 @@
 				element(document, "module-field").inner_rml = '<span class="label">' ..
 					escape(gnubase.ui.translate{id="ruleEditor.module"}) .. '</span>' ..
 					dropDown("module", {{"1", "1"}, {"2", "2"}, {"3", "3"}, {"4", "4"}}, "1", nil,
-						"RuleEditor.chooseModule(document)") .. '<span id="rule-editor-on-field"/>'
+						"RuleEditor.chooseModule(document)") .. '<span id="rule-editor-on-field"/>' ..
+					'<button type="toggle" class="toggle text" id="rule-editor-edit" ' ..
+					'onchange="RuleEditor.edit(document)">' .. escape(gnubase.ui.translate{id="ruleEditor.edit"}) ..
+					'</button>'
+				element(document, "edit"):RemoveAttribute("checked")
 				editor.building = false
+				editor.showEdit(document, false)
 				showModule(document)
 			else
+				editor.showEdit(document, true)
 				render(document)
 			end
 		end
@@ -1028,21 +1058,21 @@
 			<button id="rule-editor-save" onclick="RuleEditor.save(document)"
 				data-i18n="ruleEditor.savePreset">Save Preset</button>
 		</div>
-		<div class="rule-heading" data-i18n="ruleEditor.eventTargetFilters">Event Target Filters</div>
+		<div class="rule-heading" id="rule-editor-filters-heading" data-i18n="ruleEditor.eventTargetFilters">Event Target Filters</div>
 		<div id="rule-editor-filters"/>
-		<div class="rule-row">
+		<div class="rule-row" id="rule-editor-filter-buttons">
 			<button id="rule-editor-insert-filter" onclick="RuleEditor.insert(document, 'filters')"
 				data-i18n="ruleEditor.insert">Insert</button>
 			<button id="rule-editor-remove-filter" onclick="RuleEditor.remove(document, 'filters')"
 				data-i18n="common.remove">Remove</button>
 		</div>
-		<div class="rule-row">
+		<div class="rule-row" id="rule-editor-function-row">
 			<span class="label" data-i18n="ruleEditor.function">Function</span>
 			<span id="rule-editor-function-field"/>
 		</div>
-		<div class="rule-heading" data-i18n="ruleEditor.eventTransformActions">Event Transform Actions</div>
+		<div class="rule-heading" id="rule-editor-actions-heading" data-i18n="ruleEditor.eventTransformActions">Event Transform Actions</div>
 		<div id="rule-editor-actions"/>
-		<div class="rule-row">
+		<div class="rule-row" id="rule-editor-action-buttons">
 			<button id="rule-editor-insert-action" onclick="RuleEditor.insert(document, 'actions')"
 				data-i18n="ruleEditor.insert">Insert</button>
 			<button id="rule-editor-remove-action" onclick="RuleEditor.remove(document, 'actions')"

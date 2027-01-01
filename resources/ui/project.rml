@@ -89,6 +89,13 @@
 			flex: 1 1 0;
 			min-width: 72dp;
 		}
+
+		/* A chord or scale event is as high as its name, so that Resolve Display Conflicts has room for a second row
+		   (docs/features/chord-track.md). */
+		.chord-row .chord-event, .scale-row .scale-event
+		{
+			height: auto;
+		}
 	</style>
 </head>
 <body class="docking" focuszone="project" data-i18n-document-title="project.window">
@@ -192,6 +199,10 @@
 		<div data-i18n-help="help.toolbarRootKey" help-link="transpose.md" class="toolbar-section" section="rootKey" data-i18n-label="toolbar.section.rootKey">
 			<!-- The Project Root Key (reference manual p. 414, docs/features/transpose.md), which the display shows -->
 			<button id="root-key" menu="root-key-menu" data-i18n-title="toolbar.rootKey">-</button>
+		</div>
+		<!-- Open MIDI Remote Mapping Assistant (reference manual p. 64, docs/features/controller-surfaces.md) -->
+		<div data-i18n-help="help.mappingAssistant.open" help-link="controller-surfaces.md" class="toolbar-section" section="midiRemote" data-i18n-label="toolbar.section.midiRemote" default="hidden">
+			<button id="open-mapping-assistant" command="window.mappingAssistant" class="icon-only" data-i18n-title="mappingAssistant.open" onclick="gnubase.ui.command{command = 'window.mappingAssistant'}"><svg class="icon" src="../icons/general-link.svg"/></button>
 		</div>
 		<div class="spacer"/>
 		<div data-i18n-help="help.toolbarZones" help-link="docking.md" class="toolbar-section" section="zones" data-i18n-label="toolbar.section.zones">
@@ -504,6 +515,7 @@
 				<menuitem command="track.createChordEventsSelected" data-i18n="menu.project.createChordEvents">Create Chord Events...</menuitem>
 				<menuitem command="track.mapToChordTrackSelected" data-i18n="menu.project.mapToChordTrack">Map to Chord Track...</menuitem>
 				<menuitem command="track.assignVoicesSelected" data-i18n="menu.project.assignVoicesToNotes">Assign Voices to Notes</menuitem>
+				<menuitem command="window.chordEditor" data-i18n="menu.project.showHideChordEditor">Show/Hide Chord Editor</menuitem>
 			</menu>
 		</menuitem>
 		<!-- The chord pads (reference manual p. 1346, docs/features/chord-pads.md) -->
@@ -698,6 +710,8 @@
 		<menuitem data-i18n-help="help.noteExpression" help-link="note-expression.md" id="midi-note-expression-submenu"><span data-i18n="menu.midi.noteExpression">Note Expression</span>
 			<menu>
 				<menuitem command="midi.convertToNoteExpression" data-i18n="menu.midi.convertToNoteExpression">Convert to Note Expression</menuitem>
+				<menuitem command="midi.trimNoteExpression" data-i18n="menu.midi.trimNoteExpression">Trim Note Expression to Note Length</menuitem>
+				<menuitem command="midi.removeNoteExpression" data-i18n="menu.midi.removeNoteExpression">Remove Note Expression</menuitem>
 			</menu>
 		</menuitem>
 		<!-- docs/features/automation.md -->

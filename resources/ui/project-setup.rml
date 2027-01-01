@@ -125,6 +125,13 @@
 			{"6", gnubase.ui.translate{id="projectSetup.maxVolume6"}},
 			{"12", gnubase.ui.translate{id="projectSetup.maxVolume12"}}
 		}
+		local hmtTypes = {
+			{"none", gnubase.ui.translate{id="projectSetup.hmtNone"}},
+			{"reference", gnubase.ui.translate{id="projectSetup.hmtReference"}},
+			{"classic", gnubase.ui.translate{id="projectSetup.hmtClassic"}},
+			{"popJazz", gnubase.ui.translate{id="projectSetup.hmtPopJazz"}},
+			{"baroque", gnubase.ui.translate{id="projectSetup.hmtBaroque"}}
+		}
 
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
@@ -286,7 +293,12 @@
 				field(gnubase.ui.translate{id="projectSetup.panLaw"},
 					dropDown("setup-pan-law", panLaws, project.panLaw)) ..
 				field(gnubase.ui.translate{id="projectSetup.volumeMax"},
-					dropDown("setup-max-volume", maxVolumes, numberText(project.maxVolume)))
+					dropDown("setup-max-volume", maxVolumes, numberText(project.maxVolume))) ..
+				section(gnubase.ui.translate{id="projectSetup.hermodeTuning"}) ..
+				field(gnubase.ui.translate{id="projectSetup.hmtType"},
+					dropDown("setup-hmt-type", hmtTypes, project.hmtType)) ..
+				field(gnubase.ui.translate{id="projectSetup.hmtDepth"},
+					text("setup-hmt-depth", numberText(project.hmtDepth)))
 			setup.rateChanged(document)
 		end
 
@@ -302,7 +314,9 @@
 				["setup-bit-depth"] = project.recordBitDepth,
 				["setup-file-type"] = project.recordFileType,
 				["setup-pan-law"] = project.panLaw,
-				["setup-max-volume"] = numberText(project.maxVolume)
+				["setup-max-volume"] = numberText(project.maxVolume),
+				["setup-hmt-type"] = project.hmtType,
+				["setup-hmt-depth"] = numberText(project.hmtDepth)
 			}
 		end
 
@@ -350,7 +364,7 @@
 			local errors = {}
 			for _, entry in ipairs{{"setup-frame-rate", "frameRate"}, {"setup-time-format", "timeFormat"},
 				{"setup-bit-depth", "recordBitDepth"}, {"setup-file-type", "recordFileType"},
-				{"setup-pan-law", "panLaw"}} do
+				{"setup-pan-law", "panLaw"}, {"setup-hmt-type", "hmtType"}} do
 				local value = valueOf(document, entry[1])
 				if value ~= project[entry[2]] then
 					changed[entry[2]] = value
@@ -361,6 +375,12 @@
 				if value ~= nil and value ~= project[entry[2]] then
 					changed[entry[2]] = value
 				end
+			end
+			local hmtDepth = tonumber(valueOf(document, "setup-hmt-depth"))
+			if hmtDepth == nil or hmtDepth < 0 or hmtDepth > 100 or hmtDepth ~= math.floor(hmtDepth) then
+				errors[#errors + 1] = gnubase.ui.translate{id="projectSetup.hmtDepthInvalid"}
+			elseif hmtDepth ~= project.hmtDepth then
+				changed.hmtDepth = math.tointeger(hmtDepth) or hmtDepth
 			end
 			-- Timecodes at the frame rate chosen; unchanged text keeps the time it showed.
 			local frameRate = valueOf(document, "setup-frame-rate")

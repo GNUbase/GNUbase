@@ -1,0 +1,46 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Names a mapping page of a controller surface (docs/features/controller-surfaces.md): ui::MappingAssistant opens it
+     for a new page, a copy of the active one or another name for it, sets its title, and adds or renames the page with
+     the name in #mapping-page-name when it closes with OK. -->
+<rml>
+<head>
+	<title>Add Mapping Page</title>
+	<style>
+		dialog
+		{
+			width: 300dp;
+		}
+
+		.row
+		{
+			display: flex;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		#mapping-page-name
+		{
+			flex: 1;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+</head>
+<body data-i18n-help="help.mappingAssistant.pageName" data-i18n-document-title="mappingAssistant.addPage">
+	<dialog id="mapping-page-dialog">
+		<div class="dialog-titlebar" data-i18n="mappingAssistant.addPage"/>
+		<div class="row"><input type="text" id="mapping-page-name" maxlength="100" autofocus="autofocus" data-i18n-title="common.name" data-i18n-help="help.mappingAssistant.pageName"/></div>
+		<div class="row buttons">
+			<button id="mapping-page-cancel" result="cancel" data-i18n="common.cancel"/>
+			<button id="mapping-page-ok" class="primary" result="ok" data-i18n="common.ok"/>
+		</div>
+	</dialog>
+</body>
+</rml>

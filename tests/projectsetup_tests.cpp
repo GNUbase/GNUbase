@@ -51,8 +51,8 @@ namespace
 	Json setup(const Json& project)
 	{
 		Json settings = Json::object();
-		for (const char* key :
-			{"recordFileType", "recordBitDepth", "frameRate", "startTime", "length", "barOffset", "timeFormat"})
+		for (const char* key : {"recordFileType", "recordBitDepth", "frameRate", "startTime", "length", "barOffset",
+				 "timeFormat", "hmtType", "hmtDepth"})
 			settings[key] = project.at(key);
 		return settings;
 	}
@@ -61,7 +61,8 @@ namespace
 	Json changedSetup()
 	{
 		return {{"recordFileType", "broadcastWav"}, {"recordBitDepth", "float32"}, {"frameRate", "29.97dfps"},
-			{"startTime", 3600.0}, {"length", 300.0}, {"barOffset", -1}, {"timeFormat", "timecode"}};
+			{"startTime", 3600.0}, {"length", 300.0}, {"barOffset", -1}, {"timeFormat", "timecode"},
+			{"hmtType", "popJazz"}, {"hmtDepth", 60}};
 	}
 
 	Json elements(test::UiApp& app, const std::string& selector)
@@ -146,7 +147,7 @@ TEST_CASE("the project setup's settings are set, announced, undone and saved", "
 	engine::Client listener(engine);
 	CHECK(setup(run(client, "project.get")) ==
 		Json({{"recordFileType", "wav"}, {"recordBitDepth", "int24"}, {"frameRate", "25"}, {"startTime", 0.0},
-			{"length", 600.0}, {"barOffset", 0}, {"timeFormat", "barsBeats"}}));
+			{"length", 600.0}, {"barOffset", 0}, {"timeFormat", "barsBeats"}, {"hmtType", "none"}, {"hmtDepth", 100}}));
 
 	run(client, "project.set", changedSetup());
 	const Json changed = run(client, "project.get");
@@ -239,6 +240,9 @@ TEST_CASE("project.set refuses project setup settings that don't go together", "
 	CHECK_THAT(reject(client, "project.set", {{"barOffset", 100000}}), ContainsSubstring("barOffset"));
 	reject(client, "project.set", {{"frameRate", "26"}});
 	reject(client, "project.set", {{"recordBitDepth", "8"}});
+	reject(client, "project.set", {{"hmtType", "pure"}});
+	CHECK_THAT(reject(client, "project.set", {{"hmtDepth", 101}}), ContainsSubstring("hmtDepth"));
+	CHECK_THAT(reject(client, "project.set", {{"hmtDepth", -1}}), ContainsSubstring("hmtDepth"));
 	CHECK(run(client, "project.get") == before);
 
 	// Both at once is fine.
@@ -283,6 +287,8 @@ TEST_CASE("the project setup dialog shows the project's settings and changes the
 	CHECK(element(app, "#setup-time-format").at("value") == "barsBeats");
 	CHECK(element(app, "#setup-pan-law").at("value") == "-3dB");
 	CHECK(element(app, "#setup-max-volume").at("value") == "6");
+	CHECK(element(app, "#setup-hmt-type").at("value") == "none");
+	CHECK(element(app, "#setup-hmt-depth").at("value") == "100");
 
 	choose(app, "#setup-bit-depth", 2);  // 32 bit float
 	choose(app, "#setup-frame-rate", 3); // 30, after 29.97 and 29.97 dfps
@@ -291,6 +297,8 @@ TEST_CASE("the project setup dialog shows the project's settings and changes the
 	type(app, "#setup-bar-offset", "-1");
 	choose(app, "#setup-pan-law", 1); // -4.5 dB
 	choose(app, "#setup-max-volume", 1);
+	choose(app, "#setup-hmt-type", 3); // popJazz, after none, reference and classic
+	type(app, "#setup-hmt-depth", "60");
 	click(app, "#setup-ok");
 	CHECK(closed(app));
 	const Json project = app.call("project.get");
@@ -301,6 +309,8 @@ TEST_CASE("the project setup dialog shows the project's settings and changes the
 	CHECK(project.at("barOffset") == -1);
 	CHECK(project.at("panLaw") == "-4.5dB");
 	CHECK(project.at("maxVolume") == 12.0);
+	CHECK(project.at("hmtType") == "popJazz");
+	CHECK(project.at("hmtDepth") == 60);
 	// One undo step.
 	CHECK(app.call("history.get").at("steps").back().at("action") == "Project Setup");
 
@@ -316,6 +326,14 @@ TEST_CASE("the project setup dialog shows the project's settings and changes the
 	click(app, "#setup-ok");
 	CHECK(open(app));
 	CHECK_THAT(text(app, "#project-setup-message"), ContainsSubstring("Length"));
+	// HMT Depth outside 0 to 100 keeps the dialog open too.
+	type(app, "#setup-length", "00:05:00:00");
+	type(app, "#setup-hmt-depth", "120");
+	click(app, "#setup-ok");
+	CHECK(open(app));
+	CHECK_THAT(text(app, "#project-setup-message"), ContainsSubstring("HMT Depth"));
+	click(app, "#setup-cancel");
+	CHECK(closed(app));
 }
 
 TEST_CASE("Escape closes the project setup dialog as Cancel does", "[ui]")

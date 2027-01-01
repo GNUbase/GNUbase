@@ -135,6 +135,7 @@ add_executable(gnubase-tests
 	files_tests.cpp
 	foldermutesolo_ui_tests.cpp
 	fonts_tests.cpp
+	formatconverter_tests.cpp
 	genericremote_tests.cpp
 	graph_tests.cpp
 	mackiecontrol_tests.cpp
@@ -183,6 +184,7 @@ add_executable(gnubase-tests
 	lyrics_tests.cpp
 	mainmenu_tests.cpp
 	machinecontrol_tests.cpp
+	mappingassistant_ui_tests.cpp
 	marker_tests.cpp
 	markers_ui_tests.cpp
 	markertrack_ui_tests.cpp
@@ -228,6 +230,7 @@ add_executable(gnubase-tests
 	mixerviews_tests.cpp
 	mixerwindow_tests.cpp
 	modulation_ui_tests.cpp
+	modulationeffects_tests.cpp
 	modulators_tests.cpp
 	modulatorspanel_ui_tests.cpp
 	monitoring_tests.cpp
@@ -317,6 +320,7 @@ add_executable(gnubase-tests
 	statusline_tests.cpp
 	stringtable_tests.cpp
 	streaming_tests.cpp
+	stripmodules_tests.cpp
 	studiosetup_tests.cpp
 	stylerules_tests.cpp
 	surround_tests.cpp
@@ -394,8 +398,9 @@ if(APPLE)
 	target_sources(gnubase-tests PRIVATE
 		coreaudiosettings_tests.cpp
 		macmenubar_tests.mm
+		macwindows_tests.mm
 		windowloops_macos_tests.mm)
-	set_source_files_properties(macmenubar_tests.mm windowloops_macos_tests.mm
+	set_source_files_properties(macmenubar_tests.mm macwindows_tests.mm windowloops_macos_tests.mm
 		PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 	target_link_libraries(gnubase-tests PRIVATE
 		"-framework Cocoa" "-framework CoreAudio" "-framework CoreFoundation")
