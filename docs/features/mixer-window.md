@@ -93,7 +93,7 @@ values.
                              position changed mixer parameters
     #mixer-save-snapshot     Save Mixer Snapshot, and #mixer-snapshot-functions with its menu #mixer-snapshot-menu
                              (mixer-snapshots.md)
-    .toolbar-section.mixer-transport   the transport buttons (p. 417): #mixer-previous-marker, #mixer-next-marker,
+    .toolbar-section.mixer-transport   the transport buttons (p. 446): #mixer-previous-marker, #mixer-next-marker,
                              #mixer-rewind, #mixer-forward, #mixer-cycle, #mixer-stop, #mixer-start, #mixer-record
     button[zoom]             the zoom palette: width-, width+, height-, height+, disabled at the ends
     #mixer-channel-count     Set Number of Channels, a value field between width- and width+
@@ -269,8 +269,8 @@ matches nothing before that.
   mix (`#mixer-cue-channels-menu`) that switches its cue channel on and off and asks for its level or click pan in the
   cue value dialog ([control-room.md](control-room.md)). Direct Routing: Summing Mode (pp. 492, 494), a toggle that sets
   Summing Mode for every selected audio channel and output bus with direct routing in one undo step, enabled while one
-  is selected and checked while all of them sum ([routing.md](routing.md)). After Fader Listen Mode (p. 432) sets the
-  control room's `listenMode` with `controlRoom.set`, checked while it is `afl` and off for `pfl`, and follows
+  is selected and checked while all of them sum ([routing.md](routing.md)). After Fader Listen Mode (pp. 461-462) sets
+  the control room's `listenMode` with `controlRoom.set`, checked while it is `afl` and off for `pfl`, and follows
   `controlRoom.changed` ([control-room.md](control-room.md)). Save Selected Channels and Load Selected Channels open the
   file dialog in the mixer's window and then send `mixer.saveChannels` or `mixer.loadChannels` with the selected
   channels in the mixer's order, disabled while no such channel is selected; Reset Mixer Channels sends
@@ -278,7 +278,7 @@ matches nothing before that.
   sends `mixer.set` `linked` and is checked while the window is linked, and is not in the lower zone's menu. Global
   Meter Settings has the items of a meter's context menu (Hold Peaks, Hold Forever, the meter position and Reset Meters,
   p. 467), which follow the meter settings in both menus.
-- **Transport buttons** (p. 417): the toolbar's Go to Previous Marker/Zero, Go to Next Marker/Project End, Rewind,
+- **Transport buttons** (p. 446): the toolbar's Go to Previous Marker/Zero, Go to Next Marker/Project End, Rewind,
   Forward, Activate Cycle, Stop, Start and Transport Record run the transport commands through `ui::TransportControls`
   and show the cycle, playing and recording states, in the mixer windows and the lower zone
   ([transport-bar.md](transport-bar.md)).

@@ -1358,7 +1358,7 @@ namespace gnubase::ui
 				t("mixer.quickLinkTip") + R"(">)" + t("mixer.quickLink") + "</button>";
 			// The snapshots (reference manual pp. 444, 451-454).
 			rml += MixerSnapshots::toolbarRml(m_strings);
-			// The transport buttons (reference manual p. 417): TransportControls drives them as it does the project
+			// The transport buttons (reference manual p. 446): TransportControls drives them as it does the project
 			// window's transport bar.
 			rml += R"(<div class="toolbar-section mixer-transport">)";
 			rml += R"(<button id="mixer-previous-marker" class="icon-only" command="locate.previousMarker" title=")" +
@@ -2586,7 +2586,7 @@ namespace gnubase::ui
 			}
 		if (rml != m_cueMenuRml)
 			cues->SetInnerRML(m_cueMenuRml = std::move(rml));
-		// After Fader Listen Mode (p. 432): checked while the control room listens after the fader and panner.
+		// After Fader Listen Mode (pp. 461-462): checked while the control room listens after the fader and panner.
 		if (Rml::Element* listen = functions->QuerySelector("menuitem[function=listenAfterFader]"))
 			setChecked(*listen, m_room.value("listenMode", std::string("afl")) == "afl");
 	}
@@ -5742,7 +5742,7 @@ namespace gnubase::ui
 					m_binding.send("history.transaction",
 						{{"description", m_strings.text("undo.changeSummingMode")}, {"commands", std::move(commands)}});
 			}
-			else if (attribute(*target, "function") == "listenAfterFader") // After Fader Listen Mode (p. 432)
+			else if (attribute(*target, "function") == "listenAfterFader") // After Fader Listen Mode (pp. 461-462)
 			{
 				m_binding.send("controlRoom.set", {{"listenMode", event.GetParameter("value", true) ? "afl" : "pfl"}});
 			}

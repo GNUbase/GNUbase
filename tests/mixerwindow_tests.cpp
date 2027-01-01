@@ -8018,7 +8018,7 @@ TEST_CASE("the Channel Overview and Meter Bridge have no untranslated text in ps
 	audit("#mixer-meter-bridge-menu");
 }
 
-// The toolbar's transport buttons (reference manual p. 417): they run the transport as the project window's transport
+// The toolbar's transport buttons (reference manual p. 446): they run the transport as the project window's transport
 // bar does, and show the transport's state.
 TEST_CASE("the mixer toolbar's transport buttons drive the transport and show its states", "[ui]")
 {
@@ -8070,8 +8070,8 @@ TEST_CASE("the mixer toolbar's transport buttons drive the transport and show it
 		[&] { return !element(app, window, buttons + "#mixer-start").at("attributes").contains("checked"); }));
 }
 
-// The Functions menu's After Fader Listen Mode (reference manual p. 432): checked while listening channels are heard
-// after their faders and panners, the control room's listenMode afl, and off for pfl.
+// The Functions menu's After Fader Listen Mode (reference manual pp. 461-462): checked while listening channels are
+// heard after their faders and panners, the control room's listenMode afl, and off for pfl.
 TEST_CASE("the mixer's Functions menu switches After Fader Listen Mode and follows the control room", "[ui]")
 {
 	test::UiApp app({1200, 700});
