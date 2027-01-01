@@ -987,7 +987,7 @@ TEST_CASE("Euclidean Rotation rotates a drawn lane, and one wheel gesture is one
 	const int delta = after - before;
 	std::vector<int> expected;
 	for (const int index : {1, 5, 9})
-		expected.push_back(((index + delta) % 16 + 16) % 16);
+		expected.push_back((((index + delta) % 16) + 16) % 16);
 	std::sort(expected.begin(), expected.end());
 	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == expected; }));
 	f.settle();

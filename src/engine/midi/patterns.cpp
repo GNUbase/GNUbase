@@ -1496,8 +1496,9 @@ namespace gnubase::engine::midi
 					after.clear();
 					for (const auto& [pitch, index] : selected)
 					{
+						const int wanted = pitch;
 						const auto lane = std::find_if(pattern.lanes.begin(), pattern.lanes.end(),
-							[pitch](const PatternLane& each) { return each.pitch == pitch; });
+							[wanted](const PatternLane& each) { return each.pitch == wanted; });
 						if (lane != pattern.lanes.end() && laneHasStep(&*lane, index))
 							after.emplace_back(pitch, index);
 					}
