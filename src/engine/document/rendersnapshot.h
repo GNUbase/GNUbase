@@ -654,12 +654,6 @@ namespace gnubase::engine
 		// What arranger mode plays (#167); shared with the cue thread.
 		std::shared_ptr<const ArrangerPlan> arranger = std::make_shared<const ArrangerPlan>();
 		ChordPadKeys chordPadKeys;
-		// The project's, which the channels here follow already: for exports that compile a project of their own
-		// (#3073). Not read on the audio thread.
-		std::vector<std::pair<ObjectId, ObjectId>> soloNotes;
-		std::optional<std::vector<ObjectId>> soloParts;
-		std::vector<TrackLoop> trackLoops;
-		std::optional<std::pair<time::Samples, time::Samples>> cycle;
 	};
 
 	// Moves audio events later by so many samples, or earlier if it is negative.

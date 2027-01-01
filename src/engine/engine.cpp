@@ -325,6 +325,7 @@ namespace gnubase::engine
 				m_project->transportCommandRan(context, command, before, status);
 				m_project->announceAutomationValues(context); // what plays at the cursor now (#2874)
 			});
+		m_audio->setProject([this]() -> const Project& { return m_project->project(); });
 		m_audio->setPlaysAutomation([this] { return m_project->playsAutomation(); });
 		m_audio->setWaitsForFaderWrites([this] { return m_project->waitsForFaderWrites(); });
 		m_project->setFaderWritePosition([this](ObjectId channel, const Json& transport)
@@ -517,11 +518,9 @@ namespace gnubase::engine
 		m_clock.start(g_autoSaveCheck, [this] { post("project.autoSave", {{"due", true}}); });
 	}
 
-	Jobs::Work Engine::prepareMixdown(const Json& parameters, const std::optional<Json>& project)
+	Jobs::Work Engine::prepareMixdown(const Json& parameters, const Project* project)
 	{
-		if (project)
-			return m_audio->mixdownWork(parameters, *project, true);
-		return m_audio->mixdownWork(parameters, toJson(m_project->project()));
+		return m_audio->mixdownWork(parameters, toJson(project != nullptr ? *project : m_project->project()), project);
 	}
 
 	Json Engine::startJob(std::string kind, Jobs::Work work)

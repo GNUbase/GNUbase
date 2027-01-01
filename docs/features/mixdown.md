@@ -110,14 +110,17 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
 - **The editors' solos** (#3073). Every export follows Solo Editor ([midi-editors.md](midi-editors.md),
   [audio-part-editor.md](audio-part-editor.md)) and Solo Instrument ([drum-editor.md](drum-editor.md)) as playback
   does, whatever its range and `processing`: of the tracks they affect, the files have only the soloed parts and
-  sounds. The solos are those of the live render snapshot when `mixdown.export`, `mixdown.quickExport` or
+  sounds. The solos are those of the live project when `mixdown.export`, `mixdown.quickExport` or
   `mixdown.queueExport` starts, the moment of the rest of the export's state, not when an entry was added to the queue;
-  closing the editor later doesn't change them. The renders that compile a project of their own (arranger chains and
-  the complete signal path, and those with MIDI tracks that play into an external instrument's device,
-  [external-hardware.md](external-hardware.md)) get them from `RenderSnapshot::soloNotes` and `soloParts`, as
-  `project.get` doesn't have them. So do the editors' independent track loops, with the project's cycle that starts them
-  anew, from `trackLoops` and `cycle`. Render in place and freeze ignore them all
+  closing the editor later doesn't change them. Exports follow the editors' independent track loops too, with the
+  project's cycle that starts them anew. Render in place and freeze ignore them all
   ([render-in-place.md](render-in-place.md)).
+- **Renders that compile a project of their own** (arranger chains, the complete signal path, render in place, freeze
+  and bounce where they change what plays, and those with MIDI tracks that play into an external instrument's device,
+  [external-hardware.md](external-hardware.md)) compile an edited copy of the live `Project` (`AudioEngine::setProject`,
+  `Engine::prepareMixdown`), never `project.get`'s JSON parsed: that lacks what isn't in the project file, such as the
+  solos, the track loops and the parameters that hosted plugins reported, without which their automation and modulators
+  don't play.
 - **Formats** (pp. 1495–1500): `format` `wav`, `aiff` or `flac`, written by `AudioFileWriter`; `sampleFormat`
   `int16`, `int24` (the default), `int32`, `float32` or `float64`, the names `project.set` uses for the record bit
   depth. AIFF takes the integer ones, FLAC 16 and 24 bits. `sampleRate` converts from the project's rate with the

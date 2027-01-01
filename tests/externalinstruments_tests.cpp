@@ -7,8 +7,11 @@
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "engine/plugins/pluginmanager.h"
+#include "engine/processors/builtinplugin.h"
 #include "platform/audio/device.h"
 #include "platform/midi/dummyport.h"
+#include "pluginhost/testformat.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 #include "testutils/ticks.h"
@@ -826,16 +829,36 @@ TEST_CASE("renders of an external instrument play MIDI sends to its device as pl
 	CHECK(noteOns(rig, 67) == own);
 }
 
-TEST_CASE("a render leaves out a MIDI send to an external instrument whose audio reaches the sender", "[integration]")
+TEST_CASE("a render leaves out MIDI sends and drum sounds to an external instrument whose audio reaches their track",
+	"[integration]")
 {
 	Rig rig;
 	Client& client = rig.client;
 	rig.addInstrument("Synth", {rig.inputs[2], rig.inputs[3]});
 	const ObjectId instrument = rig.addInstrumentTrack("Synth");
+	const ObjectId ownTrack = rig.lastTrack;
 	run(client, "channel.set", {{"channel", instrument}, {"midiSends", chordSend()}});
 	const Json settings = {{"instrument", "testSynth"}, {"midiSends", chordSend()}};
-	const ObjectId keyed = addNotes(client, "instrument", {{0, 500, 80}}, settings).second;
-	const ObjectId other = addNotes(client, "instrument", {{0, 500, 90}}, settings).second;
+	const auto [keyedTrack, keyed] = addNotes(client, "instrument", {{0, 500, 80}}, settings);
+	const auto [otherTrack, other] = addNotes(client, "instrument", {{0, 500, 90}}, settings);
+	// The three share a drum map, whose sound of pitch 38 plays to the port, and that of 36 to another one.
+	const Json map = run(client, "drumMap.add",
+		{{"sounds",
+			Json::array(
+				{{{"pitch", 38}, {"output", "dummy/out/Synth"}}, {{"pitch", 36}, {"output", "dummy/out/Second"}}})}})
+						 .at("map")
+						 .at("id");
+	for (const ObjectId track : {ownTrack, keyedTrack, otherTrack})
+	{
+		run(client, "track.set", {{"track", track}, {"drumMap", map}});
+		const Json part =
+			run(client, "midiPart.add", {{"track", track}, {"position", ticks(24000)}, {"length", ticks(1000)}});
+		run(client, "note.add",
+			{{"part", part.at("part").at("id")},
+				{"notes",
+					{{{"position", 0}, {"length", ticks(500)}, {"pitch", 38}, {"velocity", 0.5}},
+						{{"position", 0}, {"length", ticks(500)}, {"pitch", 36}, {"velocity", 0.5}}}}});
+	}
 	Project project = projectFromJson(run(client, "project.get"));
 	SideChainSource source;
 	source.channel = instrument;
@@ -844,11 +867,10 @@ TEST_CASE("a render leaves out a MIDI send to an external instrument whose audio
 	ports.instruments["Synth"] = "dummy/out/Synth";
 	REQUIRE(playThroughInstruments(project, {instrument}, ports));
 	// It would play on the sender's own instrument. The others' sends stay, and the instrument's own merges with it.
-	CHECK_FALSE(project.channels.at(keyed).midiSends.slots[0].on);
+	CHECK(!project.channels.at(keyed).midiSends.slots[0].on);
 	CHECK(project.channels.at(other).midiSends.slots[0].on);
 	CHECK(project.channels.at(instrument).midiSends.slots[0].on);
-	// As the render's job gets it.
-	const auto snapshot = compile(projectFromJson(toJson(project)), 0);
+	const auto snapshot = compile(project, 0);
 	for (const RenderChannel& channel : snapshot->channels)
 	{
 		CAPTURE(channel.id, keyed, other, instrument);
@@ -857,6 +879,17 @@ TEST_CASE("a render leaves out a MIDI send to an external instrument whose audio
 		if (output >= 0)
 			CHECK(snapshot->channels.at(static_cast<size_t>(output)).id == instrument);
 		CHECK(channel.midiSends.slots[0].followsMute == (channel.id == other));
+		// The drum sound goes with the send: to the instrument from the other track, on the instrument's own track
+		// with its output, and not at all where it would play on the track's own instrument. The sound that plays to
+		// another port stays on all three.
+		std::map<int, std::vector<std::string>> played;
+		for (const RenderNote& note : channel.notes)
+			if (note.start >= 24000)
+				played[note.pitch].push_back(note.output > 0 ? channel.soundOutputs.at(note.output - 1) : "");
+		std::map<int, std::vector<std::string>> expected{{36, {"dummy/out/Second"}}};
+		if (channel.id != keyed)
+			expected[38] = {channel.id == other ? std::to_string(instrument) : ""};
+		CHECK(played == expected);
 	}
 }
 
@@ -928,6 +961,127 @@ TEST_CASE("renders of an external instrument hold the drum sounds that play to i
 		if (each.at("id") == track)
 			CHECK(each.at("frozen").at("length") == 7000);
 }
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("renders that play a project of their own have the automation of hosted plugins", "[integration]")
+{
+	Rig rig;
+	Client& client = rig.client;
+	rig.engine.setRenderPluginFactory(
+		[](const std::string& plugin, uint32_t channels,
+			gnubase::plugin::Host& host) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{
+			if (plugin.rfind("test:", 0) == 0)
+				return gnubase::testformat::createTestPlugin(plugin, host);
+			return processors::BuiltinFactory(channels).create(plugin, host);
+		});
+	for (const std::string name : {"gain", "sidechain"})
+	{
+		gnubase::plugin::Descriptor descriptor;
+		descriptor.id = "test:" + name;
+		descriptor.format = "test";
+		descriptor.formatId = "org.gnubase.test." + name;
+		descriptor.name = "GNUbase Test " + name;
+		descriptor.vendor = "GNUbase";
+		descriptor.version = "1";
+		descriptor.features = {"audio-effect"};
+		rig.engine.pluginManager().noteLoaded({descriptor.id, "", "GNUbase"}, descriptor);
+	}
+
+	rig.addInstrument("Synth", {rig.inputs[2], rig.inputs[3]});
+	const ObjectId source = rig.addTrack();
+	run(client, "channel.set", {{"channel", source}, {"output", 0}});
+	const ObjectId instrument = rig.addInstrumentTrack("Synth");
+	const ObjectId track = rig.lastTrack;
+	waitForInstrument(client, instrument);
+	// The instrument's track has the source's ramp from a plugin that adds its side-chain input, as the hardware
+	// returns nothing in a render of the track alone, and after it the plugin with the automation.
+	const Json adder =
+		run(client, "plugin.insert", {{"channel", instrument}, {"plugin", "test:sidechain"}}).at("slot").at("id");
+	waitForPlugin(client, adder);
+	run(client, "plugin.set",
+		{{"slot", adder},
+			{"sideChain", Json::array({{{"input", 0}, {"channel", source}, {"level", 0.0}, {"preFader", true}}})}});
+	const Json slot =
+		run(client, "plugin.insert", {{"channel", instrument}, {"plugin", "test:gain"}}).at("slot").at("id");
+	waitForPlugin(client, slot);
+	// The engine tells the document the plugin's parameters once it is made.
+	const auto listed = [&]
+	{
+		run(client, "audio.updatePlugins");
+		const Json list = run(client, "parameter.list", {{"channel", instrument}}).at("parameters");
+		return std::any_of(
+			list.begin(), list.end(), [](const Json& parameter) { return parameter.value("name", "") == "Gain"; });
+	};
+	REQUIRE(Rig::waitUntil(listed));
+	// Its gain is 0 dB without the lane, and up to frame 250, so the settings it has live don't pass for the lane.
+	const Json lane = run(client, "automationLane.add",
+		{{"track", track}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 1}}}})
+						  .at("lane")
+						  .at("id");
+	run(client, "automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", 0.0}, {"shape", "step"}},
+					{{"position", ticks(250)}, {"value", -12.0}, {"shape", "step"}}}}});
+	run(client, "automationLane.set", {{"lane", lane}, {"read", true}});
+	const double gain = std::pow(10.0, -12.0 / 20.0);
+
+	// How loud the file has the ramp.
+	const auto level = [](const Json& path)
+	{
+		const gnubase::test::Audio file = gnubase::test::readWav(std::filesystem::u8path(path.get<std::string>()));
+		return static_cast<double>(file.samples.at(static_cast<size_t>(file.channels) * 400)) / ramp(400);
+	};
+	const auto exported = [&](const std::string& name, const Json& more)
+	{
+		Json request = rig.exportRequest(name, 12000);
+		request.update(more);
+		const Json job = rig.drive(run(client, "mixdown.export", request).at("job"));
+		return level(job.at("result").at("files").at(0).at("path"));
+	};
+	run(client, "track.add", {{"type", "arranger"}, {"timeBase", "linear"}});
+	const Json event = run(client, "arranger.add", {{"position", 0}, {"end", 12000}}).at("event").at("id");
+	run(client, "arranger.setChain", {{"addEvents", {event}}});
+	const Json chain = run(client, "arranger.get").at("chain");
+	// Without and with a note that goes to the instrument's device past its track.
+	for (const bool routed : {false, true})
+	{
+		CAPTURE(routed);
+		if (routed)
+			addNotes(client, "midi", {{0, 500, 70}}, {{"midiPort", "dummy/out/Synth"}});
+		const std::string name = routed ? "routed " : "plain ";
+		CHECK_THAT(exported(name + "mix", Json::object()), WithinAbs(gain, 1e-4));
+		CHECK_THAT(exported(name + "chain", {{"arrangerChains", {chain}}}), WithinAbs(gain, 1e-4));
+		CHECK_THAT(exported(name + "path", {{"channels", {instrument}}, {"processing", "completeSignalPath"}}),
+			WithinAbs(gain, 1e-4));
+		for (const char* processing : {"channelSettings", "completeSignalPath"})
+		{
+			CAPTURE(processing);
+			const Json job = rig.drive(
+				run(client, "track.renderInPlace", {{"tracks", {track}}, {"processing", processing}}).at("job"));
+			const Json id = job.at("result").at("media").at(0);
+			const Json project = run(client, "project.get");
+			for (const Json& media : project.at("media"))
+				if (media.at("id") == id)
+					CHECK_THAT(level(media.at("path")), WithinAbs(gain, 1e-4));
+			run(client, "history.undo");
+			waitForInstrument(client, instrument);
+			waitForPlugin(client, adder);
+			waitForPlugin(client, slot);
+		}
+		rig.drive(run(client, "track.freeze", {{"tracks", {track}}, {"tail", 0}}).at("job"));
+		const Json project = run(client, "project.get");
+		for (const Json& each : project.at("tracks"))
+			if (each.at("id") == track)
+				CHECK_THAT(level(each.at("frozen").at("path")), WithinAbs(gain, 1e-4));
+		run(client, "track.unfreeze", {{"tracks", {track}}});
+		waitForInstrument(client, instrument);
+		waitForPlugin(client, adder);
+		waitForPlugin(client, slot);
+	}
+}
+#endif
 
 TEST_CASE("nothing new plays into an external instrument's device while its track renders", "[integration]")
 {

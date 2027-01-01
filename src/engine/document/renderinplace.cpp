@@ -221,7 +221,7 @@ namespace gnubase::engine
 		// snapshot as well, so renders don't follow them either, nor the editors' track loops.
 		struct WithoutSolo
 		{
-			std::optional<Json> project; // without solo; none if nothing is soloed
+			std::optional<Project> project; // without solo; none if nothing is soloed
 			std::unique_ptr<const RenderSnapshot> compiled;
 			const RenderSnapshot* snapshot = nullptr; // compiled, or the live one if nothing is soloed
 		};
@@ -247,7 +247,7 @@ namespace gnubase::engine
 			unsoloed.trackLoops.clear();
 			result.compiled = compile(unsoloed, live.revision);
 			result.snapshot = result.compiled.get();
-			result.project = toJson(unsoloed);
+			result.project = std::move(unsoloed);
 			return result;
 		}
 
@@ -779,13 +779,50 @@ namespace gnubase::engine
 				send.followsMute = !midiTrack && !merges;
 			}
 		}
+		std::map<ObjectId, std::vector<size_t>> sounds; // that play to an instrument now, by map
 		for (auto& [id, map] : project.drumMaps)
-			for (DrumSound& sound : map.sounds)
-				if (const ObjectId instrument = instrumentAt(sound.output); instrument != 0)
+			for (size_t i = 0; i < map.sounds.size(); ++i)
+				if (const ObjectId instrument = instrumentAt(map.sounds.at(i).output); instrument != 0)
 				{
-					sound.output = std::to_string(instrument);
+					map.sounds.at(i).output = std::to_string(instrument);
+					sounds[id].push_back(i);
 					changed = true;
 				}
+		if (sounds.empty())
+			return changed;
+		// As with the sends, those of a track that the instrument's audio reaches are left out. Tracks share maps, so
+		// such a track gets a copy in which they are muted. Its id is the track's, which no map has: a new one would
+		// differ each time the render locks compare their input.
+		for (const ObjectId id : project.trackOrder())
+		{
+			Track& track = project.trackById.at(id);
+			const auto found = sounds.find(track.drumMap);
+			if (found == sounds.end())
+				continue;
+			const auto played = own.find(track.channel);
+			const ObjectId device = played != own.end() ? instrumentAt(played->second) : 0;
+			DrumMap map = project.drumMaps.at(track.drumMap);
+			std::map<ObjectId, bool> loops;
+			bool muted = false;
+			for (const size_t i : found->second)
+			{
+				DrumSound& sound = map.sounds.at(i);
+				const ObjectId instrument = instrumentSoundOutput(sound.output);
+				// To the device that the track's own instrument plays: the compile plays it there.
+				if (sound.mute || instrument == device)
+					continue;
+				const auto [loop, added] = loops.try_emplace(instrument, false);
+				if (added)
+					loop->second = midiEventLoops(project, track.channel, instrument);
+				sound.mute = loop->second;
+				muted = muted || sound.mute;
+			}
+			if (!muted)
+				continue;
+			map.id = id;
+			track.drumMap = id;
+			project.drumMaps[id] = std::move(map);
+		}
 		return changed;
 	}
 
@@ -1391,7 +1428,7 @@ namespace gnubase::engine
 							{"start", 0}, {"end", span.end},
 							{"point", inserts || !hostsInstrument(source.type) ? "inserts" : "source"},
 							{"tail", seconds}, {"sampleFormat", "float32"}},
-						unsoloed.project));
+						unsoloed.project ? &*unsoloed.project : nullptr));
 				}
 				return startTrackRender(engine, render, context);
 			});
@@ -1736,11 +1773,12 @@ namespace gnubase::engine
 					const Track& track = project.trackById.at(tracks[i]);
 					const Project& routed = played[i].routed ? *played[i].routed : project;
 					const WithoutSolo& unsoloed = played[i].own ? *played[i].own : plain;
-					std::optional<Json> alone;
+					std::optional<Project> alone;
 					Json left;
 					if (complete)
 					{
-						alone = toJson(completeSignalPath(routed, track.channel, mode == "completeSignalPathMasterFx"));
+						alone = completeSignalPath(unsoloed.project ? *unsoloed.project : routed, track.channel,
+							mode == "completeSignalPathMasterFx");
 						left = leftOutTracks(routed, track.channel);
 					}
 					else if (split) // the notes that restart its modulators, whatever parts are selected
@@ -1767,7 +1805,8 @@ namespace gnubase::engine
 						}
 						if (!left.is_null())
 							request.update(left);
-						render->work.push_back(engine.prepareMixdown(request, complete ? alone : unsoloed.project));
+						const std::optional<Project>& rendered = complete ? alone : unsoloed.project;
+						render->work.push_back(engine.prepareMixdown(request, rendered ? &*rendered : nullptr));
 					}
 				}
 				// The new tracks' plugins are as they are now, not when the render is done.

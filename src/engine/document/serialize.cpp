@@ -3521,8 +3521,6 @@ namespace gnubase::engine
 			slots.push_back({{"effect", slot.effect}, {"on", slot.on}, {"parameters", std::move(parameters)}});
 			if (sends)
 				slots.back()["output"] = slot.port.empty() ? Json(slot.output) : Json(slot.port);
-			if (slot.followsMute) // a render's project, which goes to its job as JSON
-				slots.back()["followsMute"] = true;
 		}
 		Json json = {{"bypass", rack.bypass}, {"slots", std::move(slots)}};
 		if (sends)
@@ -4429,10 +4427,6 @@ namespace gnubase::engine
 						slot.output = 0;
 						slot.port.clear();
 					}
-				// Not in effectRackFromJson, as channel.set doesn't take it.
-				const Json& slots = item.at("midiSends").value("slots", Json::array());
-				for (size_t s = 0; s < slots.size() && s < channel.midiSends.slots.size(); ++s)
-					channel.midiSends.slots[s].followsMute = slots[s].value("followsMute", false);
 			}
 			// Files from before #178 have no input transformers.
 			if (midi && item.contains("inputTransformer"))

@@ -1955,10 +1955,6 @@ namespace gnubase::engine
 		snapshot->signatures = project.signatures;
 		snapshot->frameRate = project.setup.frameRate;
 		snapshot->startTime = project.setup.startTime;
-		snapshot->soloNotes = project.soloNotes;
-		snapshot->soloParts = project.soloParts;
-		snapshot->trackLoops = project.trackLoops;
-		snapshot->cycle = project.cycle;
 		ArrangerPlan plan = arrangerPlan(project);
 		if (previous != nullptr && *previous->arranger == plan)
 		{

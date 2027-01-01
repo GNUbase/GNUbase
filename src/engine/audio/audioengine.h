@@ -119,13 +119,13 @@ namespace gnubase::engine
 		// Command thread: audition a draft in place of the normal click; nullopt restores the project settings.
 		void auditionClick(std::optional<metronome::MetronomeSettings> settings);
 		bool clickAuditioning() const { return m_clickAudition; }
-		// compileProject renders project, which the live snapshot needn't be (track.renderInPlace's complete signal
-		// path).
-		Jobs::Work mixdownWork(const Json& parameters, const Json& project, bool compileProject = false,
+		// project is project.get's, for names. compiled renders that project, whose JSON project then is, instead of
+		// the live snapshot (track.renderInPlace's complete signal path).
+		Jobs::Work mixdownWork(const Json& parameters, const Json& project, const Project* compiled = nullptr,
 			std::shared_ptr<MixdownFiles> batch = {});
 		// The work of mixdown.export and of an export queue's entry: a render per cycle marker or arranger chain, and
-		// with the complete signal path per channel, one after the other. project is project.get's, and document the
-		// same parsed, which the first export that needs it makes for those after it.
+		// with the complete signal path per channel, one after the other. project is project.get's, and document a
+		// copy of the live one, which the first export that needs it makes for those after it.
 		Jobs::Work exportWork(const Json& settings, const Json& project, std::shared_ptr<const Project>& document,
 			const std::shared_ptr<MixdownFiles>& batch = {});
 
@@ -234,6 +234,9 @@ namespace gnubase::engine
 			return m_transport.recording() || m_transport.countingIn() || m_transport.recordingNow() ||
 				(m_transport.playing() && settings.cycle && settings.punchIn);
 		}
+		// Command thread: the live project, which renders that play something else of it copy. Not the JSON of
+		// project.get, which lacks what isn't in the file.
+		void setProject(std::function<const Project&()> project) { m_project = std::move(project); }
 		// Before a device starts: whether any automation plays, for the cue thread to post automation.syncValues.
 		void setPlaysAutomation(std::function<bool()> plays) { m_playsAutomation = std::move(plays); }
 		void setWaitsForFaderWrites(std::function<bool()> waits) { m_waitsForFaderWrites = std::move(waits); }
@@ -600,7 +603,7 @@ namespace gnubase::engine
 			ObjectId alone = 0;
 			bool masterFx = false;
 		};
-		// document is project parsed (parseFor in mixdown.cpp), or null for settings that don't need it.
+		// document is the live project's copy (copyFor in mixdown.cpp), or null for settings that don't need it.
 		std::vector<MixdownRender> mixdownRenders(
 			const Json& settings, const Json& project, const Project* document) const;
 		struct MixdownStart;
@@ -913,10 +916,8 @@ namespace gnubase::engine
 		void requireHardware(const RenderSnapshot& snapshot, const Json& project, const std::vector<ObjectId>& objects,
 			const std::string& point) const;
 		// Command thread: the project, with what plays into the MIDI devices of the external instruments that a render
-		// of channels holds as the render plays it (playThroughInstruments), or null if nothing does. document: project
-		// parsed already, or null (mixdown.cpp).
-		std::shared_ptr<const Project> throughInstruments(const Json& project, const std::vector<ObjectId>& channels,
-			const std::shared_ptr<const Project>& document) const;
+		// of channels holds as the render plays it (playThroughInstruments), or null if nothing does (mixdown.cpp).
+		std::shared_ptr<const Project> throughInstruments(const std::vector<ObjectId>& channels) const;
 		// Command thread: what a preview renders; fails where renderPreview does.
 		struct PreviewRange
 		{
@@ -1439,8 +1440,9 @@ namespace gnubase::engine
 		std::function<void()> m_cueStartHook;
 		std::mutex m_locateCuedHookMutex; // guards m_locateCuedHook
 		std::function<void()> m_locateCuedHook;
-		TransportHook m_transportHook;           // setTransportHook
-		std::function<bool()> m_playsAutomation; // setPlaysAutomation
+		TransportHook m_transportHook;             // setTransportHook
+		std::function<const Project&()> m_project; // setProject
+		std::function<bool()> m_playsAutomation;   // setPlaysAutomation
 		std::function<bool()> m_waitsForFaderWrites;
 		struct FaderClock
 		{
