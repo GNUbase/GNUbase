@@ -99,7 +99,8 @@ in larger blocks, which nothing in the engine uses yet ([Prefetch links](#prefet
   ahead and that a channel whose decoder follows the head and a track playing an external instrument stay in the
   device's block (`Engine::waitForPrefetch` makes blocks wait as long as it takes, so that the tests don't depend on
   the machine's load), and that the meters of a track and its group show the same levels, gain reduction and maxima as
-  without prefetching at the same played position; `tests/midioutput_tests.cpp` checks that the MIDI click to a port
+  without prefetching at the same played position, and that `audio.performance` has the load of the threads while they
+  work and none without them; `tests/midioutput_tests.cpp` checks that the MIDI click to a port
   and an instrument track's drum sound on a port stay in the device's block; `tests/midi_tests.cpp` queues input of
   two device blocks into one processed block. The `[benchmark]` test plays an insert that stalls for longer than
   High's lead: Extra has fewer dropouts.
