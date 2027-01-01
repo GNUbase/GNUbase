@@ -157,8 +157,6 @@ namespace gnubase::ui
 			  })),
 		  m_projectChanged(binding.on("history.changed", [this](const engine::Event&) { requestValues(); })),
 		  m_projectReset(binding.on("project.reset", [this](const engine::Event&) { forgetProject(); })),
-		  m_midiActivity(binding.on("midi.activity", [this](const engine::Event& event) { received(event.data); })),
-		  m_midiChanged(binding.on("midi.changed", [this](const engine::Event& event) { readPorts(event.data); })),
 		  m_instrumentChanged(binding.on("instrument.parametersChanged",
 			  [this](const engine::Event& event)
 			  {
@@ -169,7 +167,9 @@ namespace gnubase::ui
 				  m_destinationsKey.clear(); // its plugin has other parameters now
 				  if (m_project != nullptr)
 					  fillDestinations(*m_project);
-			  }))
+			  })),
+		  m_midiActivity(binding.on("midi.activity", [this](const engine::Event& event) { received(event.data); })),
+		  m_midiChanged(binding.on("midi.changed", [this](const engine::Event& event) { readPorts(event.data); }))
 	{
 		// A control panel, which shows one modulator, has only the tools for a track that it needs, and its own A/B
 		// settings buttons (p. 1069).
