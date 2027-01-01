@@ -6,6 +6,8 @@
 
 #include <map>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace gnubase::engine
 {
@@ -46,6 +48,13 @@ namespace gnubase::engine::midi
 	// mode clears the lanes, from poly to mono mode keeps the lowest step at each position, as the reference manual
 	// p. 913 says. Throws std::invalid_argument naming the field, for a value a pattern can't have.
 	Pattern patternFromJson(const Json& json, Pattern pattern);
+
+	// Step input into a pattern (#3380): adds a step for each {pitch, velocity} note at index with length (1 to the
+	// pattern's length), tying the cells it covers and replacing what they hold; in mono mode only the first note is
+	// used and overlapping steps go. Returns the new steps' {pitch, index}. Throws std::invalid_argument for a value
+	// the pattern can't have.
+	std::vector<std::pair<int, int>> patternStepInput(
+		Pattern& pattern, const std::vector<std::pair<int, int>>& notes, int index, int length);
 
 	// Registers pattern.add, pattern.set, pattern.remove, pattern.convert, pattern.export and pattern.import.
 	void registerPatternCommands(ProjectModel& model, Engine& engine);

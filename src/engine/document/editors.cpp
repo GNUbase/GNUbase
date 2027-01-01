@@ -16,6 +16,7 @@
 #include "engine/engine.h"
 #include "engine/midi/controllerlanes.h"
 #include "engine/midi/drummaps.h"
+#include "engine/midi/patterns.h"
 #include "engine/midi/quantizesettings.h"
 #include "engine/midi/trackloop.h"
 
@@ -1082,7 +1083,9 @@ namespace gnubase::engine
 			"snap of the note's sound in its track's drum map (drumMap.add), without one the quantize grid's; notes "
 			"played into a track with a drum map take the pitch of the sound whose iNote they are. content: what "
 			"shows the parts, key (the key editor), list (the list editor, pp. 1243-1258), drum (the drum editor, "
-			"pp. 1221-1242) or pattern (the pattern editor, pp. 895-937: the active part's pattern). The drum "
+			"pp. 1221-1242) or pattern (the pattern editor, pp. 895-937: the active part's pattern). In the pattern "
+			"editor stepInput turns step input on, stepPosition is its cursor's step index on the pattern, and "
+			"editor.input and editor.step insert steps and move the cursor (p. 920). The drum "
 			"editor's: pitchVisibility (Pitch Visibility On/Off) applies its options reverseSounds, the drum sound "
 			"list from the bottom, and visibleSounds, all, withEvents for only the sounds that the parts have notes "
 			"of, or inUse for only soundsInUse (pp. 1223-1224, 1234): the pitches of the active track's drum sounds "
@@ -1462,7 +1465,9 @@ namespace gnubase::engine
 						 {"recordReleaseVelocity", &view.recordReleaseVelocity}, {"keepNotes", &view.keepNotes}})
 					if (parameters.contains(name))
 						*flag = parameters.at(name).get<bool>();
-				if (stepTurnsOn && project.midiParts.count(view.activePart) != 0)
+				if (stepTurnsOn && view.content == "pattern")
+					view.stepPosition = 0;
+				else if (stepTurnsOn && project.midiParts.count(view.activePart) != 0)
 					view.stepPosition = partStart(project, project.midiParts.at(view.activePart));
 				if (parameters.contains("stepPosition"))
 				{
@@ -1636,10 +1641,25 @@ namespace gnubase::engine
 				"with its position and length; "
 				"with keepNotes, all of them are added and the selected note stays. Then the next note of its part "
 				"is selected. Velocities that aren't recorded are insertVelocity's and the default release velocity. "
-				"One undo step. Returns the part and its notes added or changed.",
+				"One undo step. Returns the part and its notes added or changed."
+				" For the pattern editor (content pattern), with stepInput the notes go into the active part's pattern "
+				"as "
+				"steps at the step input cursor (its step index, stepPosition): a lane per pitch in poly mode, only "
+				"the "
+				"lowest in mono mode, replacing what the step's cells hold; steps makes the steps that many cells "
+				"longer "
+				"(p. 920), the cursor moves on by the step's length, wrapping around the pattern, and the answer has "
+				"the "
+				"pattern and steps, the new steps' {pitch, index}.",
 				inputSchema,
 				{{"type", "object"}, {"required", {"part", "notes"}},
-					{"properties", {{"part", idSchema}, {"notes", {{"type", "array"}}}}}},
+					{"properties",
+						{{"part", idSchema}, {"notes", {{"type", "array"}}}, {"pattern", {{"type", "object"}}},
+							{"steps",
+								{{"type", "array"},
+									{"items",
+										{{"type", "object"}, {"required", {"pitch", "index"}},
+											{"properties", {{"pitch", idSchema}, {"index", idSchema}}}}}}}}}},
 				false},
 			"Note input",
 			[views, &model, store](Project& project, CommandContext& context)
@@ -1652,6 +1672,51 @@ namespace gnubase::engine
 				require(!showsAudio(view), "the audio part editor takes no notes");
 				require(view.stepInput || view.midiInput, "step input and MIDI input are off");
 				const std::vector<Played> played = playedNotes(parameters.at("notes"), view);
+				if (view.content == "pattern")
+				{
+					require(view.stepInput, "step input is off");
+					const ObjectId partId = view.activePart;
+					require(partId != 0, "the editor has no active part");
+					const auto part = project.midiParts.find(partId);
+					require(part != project.midiParts.end(), "no MIDI part " + std::to_string(partId));
+					require(part->second.pattern != 0, "the part plays no pattern");
+					const auto foundPattern = project.patterns.find(part->second.pattern);
+					require(
+						foundPattern != project.patterns.end(), "no pattern " + std::to_string(part->second.pattern));
+					Pattern& pattern = foundPattern->second;
+					require(pattern.mode != PatternMode::Drum, "step input needs a melodic pattern");
+					require(view.stepPosition >= 0 && view.stepPosition < pattern.length,
+						"the step input cursor isn't within the pattern");
+					const int index = static_cast<int>(view.stepPosition);
+					const int length = std::clamp(1 + std::max(parameters.value("steps", 0), 0), 1, pattern.length);
+					std::vector<std::pair<int, int>> notes;
+					std::set<int> seen;
+					for (const Played& each : played)
+					{
+						if (!seen.insert(each.pitch).second)
+							continue;
+						const double source = view.recordVelocity ? each.velocity : view.insertVelocity;
+						notes.emplace_back(each.pitch, std::clamp<int>(std::lround(source * 127.0), 1, 127));
+					}
+					std::vector<std::pair<int, int>> inserted;
+					try
+					{
+						inserted = midi::patternStepInput(pattern, notes, index, length);
+					}
+					catch (const std::invalid_argument& error)
+					{
+						throw CommandError(error.what());
+					}
+					view.stepPosition = (index + length) % pattern.length;
+					Json result = {{"part", partId}, {"notes", Json::array()}, {"pattern", toJson(pattern)}};
+					Json steps = Json::array();
+					for (const auto& [pitch, stepIndex] : inserted)
+						steps.push_back({{"pitch", pitch}, {"index", stepIndex}});
+					result["steps"] = std::move(steps);
+					context.emit("pattern.changed", {{"pattern", toJson(pattern)}});
+					store(editor, view, context);
+					return result;
+				}
 				Json added = Json::array();
 				Json changed = Json::array();
 				ObjectId partId = 0;
@@ -1860,8 +1925,11 @@ namespace gnubase::engine
 				"or -1, moves the step input cursor by that many steps of the quantize grid, not before the project's "
 				"start, so that Right Arrow inserts a rest; while keys played on the MIDI inputs are held for this "
 				"editor (editor.played), it makes their chord that many quantize steps longer or shorter instead, "
-				"which editor.input then inserts. Returns whether keys were held and the steps their chord has, or "
-				"the cursor's new position.",
+				"which editor.input then inserts. In the pattern editor (content pattern) the step input cursor moves "
+				"by "
+				"steps of the pattern's steps, wrapping around the pattern. Returns whether keys were held and the "
+				"steps "
+				"their chord has, or the cursor's new position.",
 				editorOnly({{"steps", {{"type", "integer"}}}}),
 				{{"type", "object"}, {"required", {"held"}},
 					{"properties",
@@ -1878,6 +1946,20 @@ namespace gnubase::engine
 				{
 					live->steps += steps;
 					return Json{{"held", true}, {"steps", live->steps}};
+				}
+				if (view.content == "pattern")
+				{
+					const Project& project = model.project();
+					const auto part = project.midiParts.find(view.activePart);
+					require(part != project.midiParts.end() && part->second.pattern != 0,
+						"the active part plays no pattern");
+					const auto found = project.patterns.find(part->second.pattern);
+					require(found != project.patterns.end(), "no pattern " + std::to_string(part->second.pattern));
+					const time::Ticks length = found->second.length;
+					require(length > 0, "the pattern has no steps");
+					const time::Ticks position = ((view.stepPosition + steps) % length + length) % length;
+					context.call("editor.set", {{"editor", editor}, {"stepPosition", position}});
+					return Json{{"held", false}, {"stepPosition", position}};
 				}
 				const time::Ticks grid = model.project().quantize.grid.ticks();
 				const time::Ticks position = std::max<time::Ticks>(view.stepPosition + (steps * grid), 0);

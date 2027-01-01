@@ -687,6 +687,68 @@ namespace gnubase::engine::midi
 		return pattern;
 	}
 
+	std::vector<std::pair<int, int>> patternStepInput(
+		Pattern& pattern, const std::vector<std::pair<int, int>>& notes, int index, int length)
+	{
+		check(!notes.empty(), "step input needs a note");
+		check(index >= 0 && index < pattern.length, "the step input cursor isn't within the pattern");
+		check(length >= 1 && length <= pattern.length, "step length must be 1 to the pattern's length");
+		std::vector<std::pair<int, int>> inserted;
+		std::vector<std::pair<int, int>> chosen = notes;
+		if (pattern.mode == PatternMode::Mono)
+			chosen.resize(1);
+		for (const auto& [pitch, velocity] : chosen)
+		{
+			check(pitch >= 0 && pitch <= 127, "pitch must be 0 to 127");
+			check(velocity >= 1 && velocity <= 127, "velocity must be 1 to 127");
+			PatternLane* target = nullptr;
+			for (PatternLane& each : pattern.lanes)
+				if (each.pitch == pitch)
+				{
+					target = &each;
+					break;
+				}
+			if (target == nullptr)
+			{
+				pattern.lanes.push_back(PatternLane{});
+				target = &pattern.lanes.back();
+				target->pitch = pitch;
+			}
+			const int laneLen = laneLength(pattern, *target);
+			check(index < laneLen, "the step doesn't fit the lane's length");
+			const int span = std::min(length, laneLen);
+			const auto overlaps = [laneLen](int start, int span, int otherStart, int otherSpan)
+			{
+				for (int offset = 0; offset < span; ++offset)
+				{
+					const int cell = ((start + offset) % laneLen + laneLen) % laneLen;
+					const int at = ((cell - otherStart) % laneLen + laneLen) % laneLen;
+					if (at < otherSpan)
+						return true;
+				}
+				return false;
+			};
+			const auto covered = [&](const PatternStep& step)
+			{ return overlaps(index, span, step.index, std::min(step.length, laneLen)); };
+			if (pattern.mode == PatternMode::Mono)
+				for (PatternLane& each : pattern.lanes)
+					each.steps.erase(std::remove_if(each.steps.begin(), each.steps.end(), covered), each.steps.end());
+			else
+				target->steps.erase(
+					std::remove_if(target->steps.begin(), target->steps.end(), covered), target->steps.end());
+			PatternStep step;
+			step.index = index;
+			step.length = span;
+			step.velocity = velocity;
+			target->steps.push_back(step);
+			std::sort(target->steps.begin(), target->steps.end(),
+				[](const PatternStep& a, const PatternStep& b) { return a.index < b.index; });
+			inserted.emplace_back(pitch, index);
+		}
+		checkPattern(pattern);
+		return inserted;
+	}
+
 	namespace
 	{
 		// The generators in the inspector (reference manual pp. 905-912, docs/features/pattern-editor.md):
@@ -1422,6 +1484,82 @@ namespace gnubase::engine::midi
 			sortLanes(pattern);
 		}
 
+		// Randomize Parameter (p. 929): a random value between minimum and maximum for the chosen parameter of the
+		// selected steps, or else all steps of the lane given (default the first).
+		constexpr std::array<const char*, 6> g_parameterNames = {
+			"velocity", "repeats", "offset", "probability", "velocityVariance", "gate"};
+
+		struct ParameterRange
+		{
+			double low;
+			double high;
+			bool whole;
+		};
+
+		constexpr std::array<ParameterRange, 6> g_parameterRanges = {{
+			{1.0, 127.0, true},
+			{1.0, 10.0, true},
+			{-0.5, 0.5, false},
+			{0.0, 1.0, false},
+			{0.0, 1.0, false},
+			{0.01, 1.0, false},
+		}};
+
+		void randomizeParameterStep(
+			Pattern& pattern, const Json& parameters, dsp::Random& random, std::vector<StepPlace>* after)
+		{
+			const std::string name = parameters.value("parameter", std::string());
+			size_t found = g_parameterNames.size();
+			for (size_t i = 0; i < g_parameterNames.size(); ++i)
+				if (name == g_parameterNames[i])
+				{
+					found = i;
+					break;
+				}
+			check(found < g_parameterNames.size(),
+				"parameter must be one of velocity, repeats, offset, probability, velocityVariance, gate");
+			const ParameterRange& range = g_parameterRanges.at(found);
+			const double minimum = number(parameters, "minimum", range.low, range.low, range.high, name + ".");
+			const double maximum = number(parameters, "maximum", range.high, range.low, range.high, name + ".");
+			check(minimum <= maximum, "minimum must not be greater than maximum");
+			const auto selected = selectedSteps(parameters);
+			const bool chosen = !selected.empty();
+			const std::set<std::pair<int, int>> selection(selected.begin(), selected.end());
+			const auto apply = [&](PatternStep& step, int pitch)
+			{
+				double set = minimum + (chance(random) * (maximum - minimum));
+				if (range.whole)
+					set = std::clamp<double>(std::lround(set), range.low, range.high);
+				else
+					set = std::clamp(std::round(set * 100.0) / 100.0, range.low, range.high);
+				if (name == "velocity")
+					step.velocity = static_cast<int>(set);
+				else if (name == "repeats")
+					step.repeats = static_cast<int>(set);
+				else if (name == "offset")
+					step.offset = set;
+				else if (name == "probability")
+					step.probability = set;
+				else if (name == "velocityVariance")
+					step.velocityVariance = set;
+				else
+					step.gate = set;
+				if (after != nullptr && chosen)
+					after->emplace_back(pitch, step.index);
+			};
+			if (chosen)
+			{
+				for (PatternLane& lane : pattern.lanes)
+					for (PatternStep& step : lane.steps)
+						if (selection.count({lane.pitch, step.index}) != 0)
+							apply(step, lane.pitch);
+				return;
+			}
+			PatternLane& lane = selectedLane(pattern, parameters);
+			for (PatternStep& step : lane.steps)
+				apply(step, lane.pitch);
+		}
+
 		Json generatePattern(Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
@@ -1655,6 +1793,53 @@ namespace gnubase::engine::midi
 				"generators repeatable; without it a random seed is used.",
 				object(generateProperties, {"pattern", "generator"}), generateResult, false},
 			"Generate pattern steps", generatePattern);
+		Json randomizeParameterProperties = {{"pattern", idSchema},
+			{"parameter",
+				{{"type", "string"},
+					{"enum", {"velocity", "repeats", "offset", "probability", "velocityVariance", "gate"}}}},
+			{"minimum", numberSchema}, {"maximum", numberSchema},
+			{"lane", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}}, {"selection", selectionSchema},
+			{"seed", {{"type", "integer"}, {"minimum", 0}, {"maximum", 4294967295LL}}}};
+		Json randomizeParameterResult = patternResult;
+		randomizeParameterResult["properties"]["selection"] = selectionSchema;
+		model.addEdit(engine,
+			{"pattern.randomizeParameter", 1,
+				"Randomizes a step parameter (Randomize Parameter, reference manual p. 929): parameter is velocity "
+				"(1-127), repeats (1-10), offset (-0.5 to 0.5 steps), probability (0-1), velocityVariance (0-1) or "
+				"gate "
+				"(0.01-1); each affected step gets a random value between minimum and maximum, in the parameter's "
+				"units "
+				"(velocity and repeats whole, the others rounded to two decimals). lane is the step lane's pitch "
+				"(default "
+				"the first); selection is {pitch, index} steps that change instead of all steps of the lane. seed "
+				"makes it "
+				"repeatable; without it a random seed is used. One undo step; emits pattern.changed and returns the "
+				"pattern, with selection: the places of the selected steps when selection was given.",
+				object(randomizeParameterProperties, {"pattern", "parameter", "minimum", "maximum"}),
+				randomizeParameterResult, false},
+			"Randomize step parameter",
+			[](Project& project, CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				Pattern& pattern = findPattern(project, parameters.at("pattern").get<ObjectId>());
+				dsp::Random random = randomFor(parameters);
+				const auto selected = selectedSteps(parameters);
+				std::vector<StepPlace> after;
+				commandChecked(
+					[&] { randomizeParameterStep(pattern, parameters, random, selected.empty() ? nullptr : &after); });
+				Json result = {{"pattern", toJson(pattern)}};
+				if (!selected.empty())
+				{
+					std::sort(after.begin(), after.end());
+					after.erase(std::unique(after.begin(), after.end()), after.end());
+					Json list = Json::array();
+					for (const auto& [pitch, index] : after)
+						list.push_back({{"pitch", pitch}, {"index", index}});
+					result["selection"] = std::move(list);
+				}
+				context.emit("pattern.changed", result);
+				return result;
+			});
 		model.addEdit(engine,
 			{"pattern.remove", 1,
 				"Removes a pattern and the pattern events that play it (Pattern Management, p. 899). Emits "

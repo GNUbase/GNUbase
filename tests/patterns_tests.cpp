@@ -10,6 +10,7 @@
 #include "engine/time/tempomap.h"
 #include "testutils/testutils.h"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
@@ -21,6 +22,7 @@
 #include <utility>
 #include <vector>
 
+using Catch::Approx;
 using Catch::Matchers::ContainsSubstring;
 using namespace gnubase;
 using engine::Json;
@@ -938,6 +940,16 @@ namespace
 		return indexes;
 	}
 
+	// The step at that index on a lane, null for none.
+	Json stepAt(const Json& lane, int index)
+	{
+		if (lane.is_object())
+			for (const Json& step : lane.at("steps"))
+				if (step.at("index") == index)
+					return step;
+		return nullptr;
+	}
+
 	size_t stepCount(const Json& pattern)
 	{
 		size_t count = 0;
@@ -1289,4 +1301,98 @@ TEST_CASE(
 	CHECK(indexesOf(laneOf(result.at("pattern"), 72)) == std::vector<int>{8});
 	CHECK(result.at("selection").size() == 2);
 	CHECK(result.at("selection").at(0) == Json({{"pitch", 55}, {"index", 0}}));
+}
+
+TEST_CASE("pattern.randomizeParameter randomizes a parameter of a lane or its selected steps", "[unit]")
+{
+	// Reference manual p. 929, docs/features/pattern-editor.md.
+	Fixture f;
+	const uint64_t patternId = f.pattern.at("id").get<uint64_t>();
+	const auto randomize = [&](Json parameters)
+	{
+		parameters["pattern"] = patternId;
+		return f.call("pattern.randomizeParameter", std::move(parameters));
+	};
+	f.pattern = f.call("pattern.set",
+					 {{"pattern", patternId}, {"mode", "poly"},
+						 {"lanes",
+							 {{{"pitch", 60},
+								  {"steps", {{{"index", 0}, {"velocity", 90}}, {{"index", 4}, {"probability", 0.5}}}}},
+								 {{"pitch", 64}, {"steps", {{{"index", 0}, {"velocity", 70}}}}}}}})
+					.at("pattern");
+	// Minimum and maximum of 50 set every step of lane 60 to 50; lane 64 stays.
+	Json result = randomize({{"parameter", "velocity"}, {"minimum", 50.0}, {"maximum", 50.0}, {"lane", 60}});
+	CHECK(stepAt(laneOf(result.at("pattern"), 60), 0).at("velocity") == 50);
+	CHECK(stepAt(laneOf(result.at("pattern"), 60), 4).at("velocity") == 50);
+	CHECK(stepAt(laneOf(result.at("pattern"), 64), 0).at("velocity") == 70);
+	// A fractional parameter is rounded to two decimals, and a selection randomizes only its steps.
+	result = randomize({{"parameter", "probability"}, {"minimum", 0.25}, {"maximum", 0.25},
+		{"selection", {{{"pitch", 60}, {"index", 4}}}}});
+	CHECK(stepAt(laneOf(result.at("pattern"), 60), 4).at("probability").get<double>() == Approx(0.25));
+	CHECK(result.at("selection") == Json(Json::array({{{"pitch", 60}, {"index", 4}}})));
+	// A seed makes the values repeatable.
+	const Json first =
+		randomize({{"parameter", "gate"}, {"minimum", 0.05}, {"maximum", 0.95}, {"lane", 60}, {"seed", 7}});
+	const Json second =
+		randomize({{"parameter", "gate"}, {"minimum", 0.05}, {"maximum", 0.95}, {"lane", 60}, {"seed", 7}});
+	CHECK(first.at("pattern") == second.at("pattern"));
+	CHECK(stepAt(laneOf(first.at("pattern"), 60), 0).at("gate").get<double>() >= 0.05);
+	// One undo step each, and the checks.
+	f.call("history.undo");
+	f.call("history.undo");
+	CHECK(stepAt(laneOf(f.patternJson(patternId), 60), 4).at("probability").get<double>() == Approx(0.5));
+	CHECK_THAT(f.fails("pattern.randomizeParameter",
+				   {{"pattern", patternId}, {"parameter", "velocity"}, {"minimum", 100.0}, {"maximum", 50.0}}),
+		ContainsSubstring("minimum"));
+	CHECK_THAT(f.fails("pattern.randomizeParameter",
+				   {{"pattern", patternId}, {"parameter", "velocity"}, {"minimum", 0.0}, {"maximum", 50.0}}),
+		ContainsSubstring("velocity"));
+	CHECK_THAT(f.fails("pattern.randomizeParameter",
+				   {{"pattern", patternId}, {"parameter", "bogus"}, {"minimum", 1.0}, {"maximum", 50.0}}),
+		ContainsSubstring("parameter"));
+}
+
+TEST_CASE("step input into the pattern editor inserts, ties and moves its cursor on", "[unit]")
+{
+	// Reference manual p. 920, docs/features/pattern-editor.md.
+	Fixture f;
+	const uint64_t patternId = f.pattern.at("id").get<uint64_t>();
+	f.pattern = f.call("pattern.set", {{"pattern", patternId}, {"mode", "poly"}}).at("pattern");
+	f.call("editor.open", {{"editor", "window"}, {"parts", Json::array({f.part})}});
+	REQUIRE(f.call("editor.get", {{"editor", "window"}}).at("content") == "pattern");
+	f.call("editor.set", {{"editor", "window"}, {"stepInput", true}});
+	CHECK(f.call("editor.get", {{"editor", "window"}}).at("stepPosition") == 0);
+	// A note adds a step at the cursor and moves it on; a chord adds a step per pitch.
+	const Json added =
+		f.call("editor.input", {{"editor", "window"}, {"notes", Json::array({{{"pitch", 60}, {"velocity", 0.5}}})}});
+	CHECK(added.at("steps") == Json(Json::array({{{"pitch", 60}, {"index", 0}}})));
+	CHECK(stepAt(laneOf(added.at("pattern"), 60), 0).at("velocity") == 64);
+	CHECK(f.call("editor.get", {{"editor", "window"}}).at("stepPosition") == 1);
+	const Json chord =
+		f.call("editor.input", {{"editor", "window"}, {"notes", Json::array({{{"pitch", 60}}, {{"pitch", 64}}})}});
+	CHECK(chord.at("steps").size() == 2);
+	CHECK(indexesOf(laneOf(chord.at("pattern"), 60)) == std::vector<int>{0, 1});
+	CHECK(indexesOf(laneOf(chord.at("pattern"), 64)) == std::vector<int>{1});
+	CHECK(f.call("editor.get", {{"editor", "window"}}).at("stepPosition") == 2);
+	// With steps, the step ties the cells it covers and the cursor moves on by its length.
+	f.call("editor.set", {{"editor", "window"}, {"stepPosition", 4}});
+	const Json tied =
+		f.call("editor.input", {{"editor", "window"}, {"notes", Json::array({{{"pitch", 67}}})}, {"steps", 2}});
+	CHECK(stepAt(laneOf(tied.at("pattern"), 67), 4).at("length") == 3);
+	CHECK(f.call("editor.get", {{"editor", "window"}}).at("stepPosition") == 7);
+	// The arrow keys move the cursor, wrapping around the pattern.
+	f.call("editor.set", {{"editor", "window"}, {"stepPosition", 0}});
+	CHECK(f.call("editor.step", {{"editor", "window"}, {"steps", -1}}).at("stepPosition") == 15);
+	CHECK(f.call("editor.step", {{"editor", "window"}, {"steps", 2}}).at("stepPosition") == 1);
+	// In mono mode only the lowest note goes in; drum patterns refuse step input.
+	f.call("pattern.set", {{"pattern", patternId}, {"mode", "mono"}, {"lanes", Json::array()}});
+	f.call("editor.set", {{"editor", "window"}, {"stepPosition", 8}});
+	const Json mono =
+		f.call("editor.input", {{"editor", "window"}, {"notes", Json::array({{{"pitch", 60}}, {{"pitch", 64}}})}});
+	CHECK(indexesOf(laneOf(mono.at("pattern"), 60)) == std::vector<int>{8});
+	CHECK(laneOf(mono.at("pattern"), 64).is_null());
+	f.call("pattern.set", {{"pattern", patternId}, {"mode", "drum"}});
+	f.call("editor.set", {{"editor", "window"}, {"stepPosition", 0}});
+	CHECK_THAT(f.fails("editor.input", {{"editor", "window"}, {"notes", Json::array({{{"pitch", 36}}})}}),
+		ContainsSubstring("melodic"));
 }
