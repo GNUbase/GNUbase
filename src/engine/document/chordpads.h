@@ -74,8 +74,8 @@ namespace gnubase::engine
 		// with it. cadenceType (reference manual p. 1373) keeps the chords of one harmonic function in the key, by the
 		// scale degree of their root: tonic (I, iii, vi), subdominant (ii, IV) or dominant (V, vii); all keeps all.
 		// With next, the chord after them (p. 1324, Previous & Next Chord), they also lead to it: cadence orders by how
-		// strongly both steps follow, commonNotes keeps those that share commonNotes notes with both, and next itself is
-		// none of them.
+		// strongly both steps follow, commonNotes keeps those that share commonNotes notes with both, and next itself
+		// is none of them.
 		struct Suggestion
 		{
 			midi::ChordSymbol chord;

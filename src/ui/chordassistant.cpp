@@ -67,9 +67,8 @@ namespace gnubase::ui
 
 		std::string editorButton(const char* part, const std::string& value, const std::string& label, bool on)
 		{
-			return std::string(R"(<button class="chord-editor-button chord-editor-)") + part +
-				R"(" part=")" + part + R"(" value=")" + encode(value) + '"' +
-				(on ? R"( checked="")" : "") + ">" + encode(label) + "</button>";
+			return std::string(R"(<button class="chord-editor-button chord-editor-)") + part + R"(" part=")" + part +
+				R"(" value=")" + encode(value) + '"' + (on ? R"( checked="")" : "") + ">" + encode(label) + "</button>";
 		}
 
 		std::string hint(const std::string& text)
@@ -91,8 +90,8 @@ namespace gnubase::ui
 
 		widgets::Options algorithms(const StringTable& strings)
 		{
-			return {{"cadence", strings.text("chordPads.cadence")},
-				{"commonNotes", strings.text("chordPads.commonNotes")}};
+			return {
+				{"cadence", strings.text("chordPads.cadence")}, {"commonNotes", strings.text("chordPads.commonNotes")}};
 		}
 
 		widgets::Options cadenceTypes(const StringTable& strings)
@@ -227,7 +226,8 @@ namespace gnubase::ui
 		const auto button = [this](const char* attribute, const char* name, const char* titleId, const char* textId)
 		{
 			return std::string("<button ") + attribute + "=\"" + name + R"(" id="chord-editor-)" + name +
-				R"(" title=")" + encode(m_strings.text(titleId)) + R"(">)" + encode(m_strings.text(textId)) + "</button>";
+				R"(" title=")" + encode(m_strings.text(titleId)) + R"(">)" + encode(m_strings.text(textId)) +
+				"</button>";
 		};
 		const auto select = [this](const char* name, const char* titleId)
 		{
@@ -383,8 +383,7 @@ namespace gnubase::ui
 		}
 		if (page == "editor")
 		{
-			setContent(
-				chordassistant::editorRml(m_strings, engine::midi::parseChord(chord).value_or(ChordSymbol())));
+			setContent(chordassistant::editorRml(m_strings, engine::midi::parseChord(chord).value_or(ChordSymbol())));
 			return;
 		}
 		if (page == "detected")

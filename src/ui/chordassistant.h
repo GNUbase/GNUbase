@@ -103,16 +103,16 @@ namespace gnubase::ui
 		const StringTable& m_strings;
 		std::function<GlobalEventLane*()> m_lane;
 		Rml::ObserverPtr<Rml::Element> m_root;
-		Rml::ObserverPtr<Rml::Element> m_document;        // for the mouse button going up outside the panel
-		engine::Json m_chords = engine::Json::object();   // chord.get's
-		uint64_t m_event = 0;                             // the selected chord event, 0 for none
-		std::string m_page = "editor";                    // or an assistant's: list, proximity, circle, detected
-		bool m_highlight = false;                         // Highlight Suggestions from List Tab
-		int m_origin = 0;                                 // the Circle of Fifths' key, 0 C to 11 B
-		std::vector<std::string> m_recent;                // the last three chords clicked in the assistant
-		std::pair<uint64_t, std::string> m_audioEvent;    // the audio event named, and its name
-		std::string m_content;                            // what the page shows
-		int m_asked = 0;                                  // only the latest question's answer is shown
+		Rml::ObserverPtr<Rml::Element> m_document;      // for the mouse button going up outside the panel
+		engine::Json m_chords = engine::Json::object(); // chord.get's
+		uint64_t m_event = 0;                           // the selected chord event, 0 for none
+		std::string m_page = "editor";                  // or an assistant's: list, proximity, circle, detected
+		bool m_highlight = false;                       // Highlight Suggestions from List Tab
+		int m_origin = 0;                               // the Circle of Fifths' key, 0 C to 11 B
+		std::vector<std::string> m_recent;              // the last three chords clicked in the assistant
+		std::pair<uint64_t, std::string> m_audioEvent;  // the audio event named, and its name
+		std::string m_content;                          // what the page shows
+		int m_asked = 0;                                // only the latest question's answer is shown
 		bool m_auditioning = false;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it went
 		std::vector<Subscription> m_subscriptions;

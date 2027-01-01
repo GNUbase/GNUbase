@@ -3,6 +3,7 @@
 
 #include "engine/engine.h"
 #include "scripting/runtime.h"
+#include "ui/chordassistant.h"
 #include "ui/colormenu.h"
 #include "ui/docking.h"
 #include "ui/drummachinepanel.h"

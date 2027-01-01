@@ -656,7 +656,8 @@ namespace gnubase::engine
 			events.push_back({{"id", event.id}, {"position", event.position.value},
 				{"start", time::toSamples(event.position, project.tempo, project.sampleRate)}, {"chord", event.text},
 				{"scale", harmony.chord.root < 0 ? std::string() : midi::scaleName(harmony.scale)},
-				{"voicing", event.voicing}, {"pitches", harmony.voicing}, {"audioEvent", fromAudio ? event.audioEvent : ObjectId{0}},
+				{"voicing", event.voicing}, {"pitches", harmony.voicing},
+				{"audioEvent", fromAudio ? event.audioEvent : ObjectId{0}},
 				{"detected", fromAudio ? event.detected : std::vector<std::string>()}});
 		}
 		Json scales = Json::array();
@@ -671,8 +672,7 @@ namespace gnubase::engine
 			{"automaticScales", chords.automaticScales}, {"follow", follow}, {"voicing", voicingJson(chords.voicing)},
 			{"shiftChords", chords.shiftChords}, {"mute", chords.mute}, {"showScales", chords.showScales},
 			{"recordEnable", chords.recordEnable}, {"audition", chords.audition},
-			{"acousticFeedback", chords.acousticFeedback},
-			{"resolveDisplayConflicts", chords.resolveDisplayConflicts}};
+			{"acousticFeedback", chords.acousticFeedback}, {"resolveDisplayConflicts", chords.resolveDisplayConflicts}};
 	}
 
 	void chordFromJson(Project& project, const Json& json)
@@ -803,10 +803,10 @@ namespace gnubase::engine
 				{"track", "events", "scales", "octaveOffset", "adaptiveVoicings", "automaticScales", "follow",
 					"voicing", "shiftChords", "mute", "showScales", "recordEnable", "audition", "acousticFeedback",
 					"resolveDisplayConflicts"}}};
-		const Json eventSchema = objectSchema(
-			{{"event", idSchema}, {"position", integerSchema}, {"chord", stringSchema}, {"scale", stringSchema},
-				{"voicing", integerSchema}},
-			{"event"});
+		const Json eventSchema =
+			objectSchema({{"event", idSchema}, {"position", integerSchema}, {"chord", stringSchema},
+							 {"scale", stringSchema}, {"voicing", integerSchema}},
+				{"event"});
 		const Json partResult = {
 			{"type", "object"}, {"properties", {{"part", {{"type", "object"}}}}}, {"required", {"part"}}};
 
@@ -887,15 +887,16 @@ namespace gnubase::engine
 						voiced.push_back(event->id);
 					}
 				}
-				settle(project, context);
 				// With Adaptive Voicings only the first chord's voicing can change (p. 1333).
-				const std::vector<ChordEvent>& events = project.chords.events;
-				const auto first = std::find_if(
-					events.begin(), events.end(), [](const ChordEvent& event) { return event.text != "X"; });
-				if (project.chords.adaptiveVoicings)
-					for (const ObjectId id : voiced)
-						require(first != events.end() && first->id == id,
-							"with Adaptive Voicings only the first chord's voicing can change");
+				const ChordEvent* first = nullptr;
+				for (const ChordEvent& event : project.chords.events)
+					if (event.text != "X" && (first == nullptr || event.position.value < first->position.value))
+						first = &event;
+				require(!project.chords.adaptiveVoicings ||
+						std::all_of(voiced.begin(), voiced.end(),
+							[first](ObjectId id) { return first != nullptr && first->id == id; }),
+					"with Adaptive Voicings only the first chord's voicing can change");
+				settle(project, context);
 				return Json::object();
 			});
 		add(engine,
@@ -1462,7 +1463,8 @@ namespace gnubase::engine
 			{"chord.get", 1,
 				"The chord track: its id (0 for none); its chord events in timeline order (id, position in the "
 				"track's time base, start in samples, chord, scale, voicing, its own inversion (chord.set), and "
-				"pitches, the chord's voicing from the lowest up; for events made from audio, audioEvent and detected, the chords that fit best, else 0 and "
+				"pitches, the chord's voicing from the lowest up; for events made from audio, audioEvent and detected, "
+				"the chords that fit best, else 0 and "
 				"none); its scale events (id, position, start, scale); its settings as chord.setTrack takes them; "
 				"and follow, the tracks that follow it with their mode, voice, voicings, master, liveInput and "
 				"source, the chords their notes were played over (position in ticks, chord, voicing).",

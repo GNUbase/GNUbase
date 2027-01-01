@@ -184,7 +184,8 @@ chord track's music theory ([chord-track.md](chord-track.md)).
   that moving it a bar on can't overflow.
 - **Pads onto tracks** (p. 1370): `chordPads.toTrack` puts a pad's chord on the chord track, or its voicing in a MIDI
   part a bar long on a MIDI or instrument track.
-- **The chord assistant** (pp. 1372-1375): `chordPads.assistant` with `kind` `list` suggests at most 24 chords after a
+- **The chord assistant** (pp. 1372-1375; the chord track's chord editor has it too, [chord-track.md](chord-track.md),
+  with a key, `rootKey`, and the chord after the suggested one, `next`): `chordPads.assistant` with `kind` `list` suggests at most 24 chords after a
   reference chord (major, minor, diminished, 7, maj7 and m7 on every root). Each has a level by how many of its notes
   are outside the scale of the loaded preset on the root key: 0 common (green), 1 adventurous (orange), 2 far (red).
   They come by level, the common ones first; of one level, `cadence` orders them by how strongly they follow (a fifth

@@ -301,8 +301,7 @@ namespace gnubase::ui
 
 		engine::midi::ChordSymbol chordOf(const Json& pad)
 		{
-			return engine::midi::parseChord(pad.at("chord").get<std::string>())
-				.value_or(engine::midi::ChordSymbol());
+			return engine::midi::parseChord(pad.at("chord").get<std::string>()).value_or(engine::midi::ChordSymbol());
 		}
 
 		std::string signedNumber(int value)
@@ -1868,8 +1867,7 @@ namespace gnubase::ui
 				R"(<span class="chord-pads-hint">)" + encode(m_strings.text("chordPads.selectPad")) + "</span>");
 			return;
 		}
-		suggestions->SetInnerRML(
-			chordassistant::editorRml(m_strings, chordOf(pads[static_cast<size_t>(first)])));
+		suggestions->SetInnerRML(chordassistant::editorRml(m_strings, chordOf(pads[static_cast<size_t>(first)])));
 		if (Rml::Context* context = suggestions->GetContext())
 			context->RequestNextUpdate(0);
 	}
@@ -1887,8 +1885,7 @@ namespace gnubase::ui
 			chordassistant::pressed(chordOf(pads[static_cast<size_t>(first)]), button);
 		if (chord.root < 0)
 			return; // a root first
-		send("chordPads.assign",
-			{{"assignments", {{{"pad", first}, {"chord", engine::midi::chordName(chord)}}}}});
+		send("chordPads.assign", {{"assignments", {{{"pad", first}, {"chord", engine::midi::chordName(chord)}}}}});
 		m_auditionPad = first;
 		send("chordPads.trigger", {{"pad", first}});
 	}

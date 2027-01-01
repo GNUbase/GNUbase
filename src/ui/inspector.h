@@ -368,8 +368,8 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_followDialog;      // follow-chord-track.rml while it is open
 		uint64_t m_followTrack = 0;                         // the track it is for
 		std::string m_followMode;                           // and the mode chosen
-		bool m_followSynced = false; // the track shown has chords its notes were played over
-		bool m_noteTrack = false;    // and is a MIDI or instrument track, no audio track
+		bool m_followSynced = false;                        // the track shown has chords its notes were played over
+		bool m_noteTrack = false;                           // and is a MIDI or instrument track, no audio track
 		std::string m_quickRenaming;                        // the preset it renames, empty when it saves one
 		bool m_quickLearning = false;                       // QC Learn Mode is on
 		int m_quickLearnSlot = -1;                          // the slot it assigns, -1 before one is selected

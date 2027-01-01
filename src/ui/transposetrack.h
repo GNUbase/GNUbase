@@ -63,12 +63,13 @@ namespace gnubase::ui
 	// before it to the next bar line), a drag moves one, both snapped as the display's drags snap with the other
 	// arranger events' edges as magnets too, and the field, as wide as the event, renames one (an empty name keeps the
 	// old one). A click selects a chord, scale or arranger event (.selected), with Ctrl (Cmd) adds or removes an
-	// arranger event, and a press beside the events clears the selection; a drag of an edge (.arranger-lane-edge) resizes the event, snapped as a move
-	// is, and a drag of a selected one moves all selected (#2076). With the chord track's Resolve Display Conflicts, a
-	// chord event whose name would lie over another's goes below it, as far as the lane is high enough. An edit the engine refuses says why, as the
-	// display's own edits do (EventDisplay::showRefusal). The row follows the project as the display reads it, and the
-	// track's own events (transpose.changed, chord.changed, arranger.changed), and the display's view. Use it on the UI
-	// thread; the display and the binding must outlive it.
+	// arranger event, and a press beside the events clears the selection; a drag of an edge (.arranger-lane-edge)
+	// resizes the event, snapped as a move is, and a drag of a selected one moves all selected (#2076). With the chord
+	// track's Resolve Display Conflicts, a chord event whose name would lie over another's goes below it, as far as the
+	// lane is high enough. An edit the engine refuses says why, as the display's own edits do
+	// (EventDisplay::showRefusal). The row follows the project as the display reads it, and the track's own events
+	// (transpose.changed, chord.changed, arranger.changed), and the display's view. Use it on the UI thread; the
+	// display and the binding must outlive it.
 	class GlobalEventLane final : private Rml::EventListener
 	{
 	public:

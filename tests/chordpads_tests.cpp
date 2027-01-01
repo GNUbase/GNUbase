@@ -504,7 +504,8 @@ TEST_CASE("the List assistant suggests chords between two chords, in a key of it
 	{
 		parameters["kind"] = "list";
 		std::vector<std::string> names;
-		for (const Json& each : run(client, "chordPads.assistant", std::move(parameters)).at("suggestions"))
+		const Json answer = run(client, "chordPads.assistant", std::move(parameters));
+		for (const Json& each : answer.at("suggestions"))
 			names.push_back(each.at("chord").get<std::string>());
 		return names;
 	};

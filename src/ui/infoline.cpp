@@ -245,8 +245,8 @@ namespace gnubase::ui
 			return items;
 		}
 
-		// The selected chord or scale events, as position markers on the chord track, which the info line shows and edits
-		// the position of as it does markers'.
+		// The selected chord or scale events, as position markers on the chord track, which the info line shows and
+		// edits the position of as it does markers'.
 		std::vector<MarkerItem> chordEvents(const Json& project, const std::vector<uint64_t>& selection)
 		{
 			std::vector<MarkerItem> items;
@@ -427,8 +427,8 @@ namespace gnubase::ui
 				(range->start != m_range->start || range->end != m_range->end || range->tracks != m_range->tracks));
 		const int userFrames = m_display.time().userFramesPerSecond;
 		if ((selection == m_selection && m_display.answers() == m_loads && format == m_format &&
-				userFrames == m_userFramesPerSecond && !markersChanged && !arrangerChanged && !chordsChanged && !pointsChanged &&
-				!rangeChanged && !signaturesChanged && !m_notesDirty) ||
+				userFrames == m_userFramesPerSecond && !markersChanged && !arrangerChanged && !chordsChanged &&
+				!pointsChanged && !rangeChanged && !signaturesChanged && !m_notesDirty) ||
 			!m_root->IsVisible(true)) // hidden: it asks once it shows
 			return;
 		// Whichever selection changed last shows; a marker clicked on the marker track wins.
@@ -447,8 +447,9 @@ namespace gnubase::ui
 			const std::vector<uint64_t>& now;
 			const std::vector<uint64_t>& before;
 		};
-		for (const auto& [kind, items, before] : {Follow{Items::Markers, markers, m_markerSelection},
-				 Follow{Items::Arranger, arranger, m_arrangerSelection}, Follow{Items::Chords, chords, m_chordSelection}})
+		for (const auto& [kind, items, before] :
+			{Follow{Items::Markers, markers, m_markerSelection}, Follow{Items::Arranger, arranger, m_arrangerSelection},
+				Follow{Items::Chords, chords, m_chordSelection}})
 		{
 			if (items == before || (items.empty() && m_items != kind))
 				continue;
@@ -1037,8 +1038,8 @@ namespace gnubase::ui
 			// With Adaptive Voicings only the first chord's voicing can change (p. 1333).
 			const Json& chords = m_display.project().at("chords");
 			const Json& events = chords.at("events");
-			const auto first = std::find_if(
-				events.begin(), events.end(), [](const Json& each) { return each.at("chord") != "X"; });
+			const auto first =
+				std::find_if(events.begin(), events.end(), [](const Json& each) { return each.at("chord") != "X"; });
 			setFlag(*voicing, "disabled",
 				chords.at("adaptiveVoicings").get<bool>() &&
 					(first == events.end() || first->at("id") != m_markers.front().id));
@@ -1089,7 +1090,8 @@ namespace gnubase::ui
 				return;
 		}
 		const std::map<std::string, const char*> labels = {{"start", "undo.field.position"},
-			{"chord", "infoLine.chord"}, {"voicing", "infoLine.voicing"}, {"scaleRoot", "infoLine.scaleRoot"}, {"scaleType", "infoLine.scaleType"}};
+			{"chord", "infoLine.chord"}, {"voicing", "infoLine.voicing"}, {"scaleRoot", "infoLine.scaleRoot"},
+			{"scaleType", "infoLine.scaleType"}};
 		const std::string key = stepKey(m_stepOwner, "chords", field);
 		m_binding.sendStep(
 			gesture, key,
@@ -1198,8 +1200,8 @@ namespace gnubase::ui
 			{"name", m_strings.text(arranger ? "common.name" : "undo.field.description")},
 			{"start", m_strings.text(arranger ? "common.start" : "undo.field.position")},
 			{"end", m_strings.text("undo.field.end")}, {"length", m_strings.text("undo.field.length")}};
-		const std::string description = m_strings.text(
-			arranger ? "undo.changeArrangerEvent" : "undo.changeMarker", {{"field", labels.at(field)}});
+		const std::string description =
+			m_strings.text(arranger ? "undo.changeArrangerEvent" : "undo.changeMarker", {{"field", labels.at(field)}});
 		m_binding.send("history.transaction", {{"description", description}, {"commands", std::move(commands)}});
 	}
 

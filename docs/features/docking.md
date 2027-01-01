@@ -62,7 +62,8 @@ fill them (the Meter panel is the meter display, [metering.md](metering.md); the
 editor's, [midi-editors.md](midi-editors.md), the Visibility panel has the track visibility and the lower zone editor's,
 [track-visibility.md](track-visibility.md)), the Pool in the lower zone
 ([pool.md](pool.md), `window.pool`, Mod+P), the chord pads in the lower zone
-([chord-pads.md](chord-pads.md), `window.chordPads`), the sampler panel in the lower zone
+([chord-pads.md](chord-pads.md), `window.chordPads`), the chord editor there
+([chord-track.md](chord-track.md), `window.chordEditor`, its tab hidden at first), the sampler panel in the lower zone
 ([sampler-track.md](sampler-track.md), `window.sampler`), the drum machine in the lower zone
 ([drum-track.md](drum-track.md), `window.drumMachine`), the edit history on the right
 ([edit-history.md](edit-history.md)), the automation panel on the right

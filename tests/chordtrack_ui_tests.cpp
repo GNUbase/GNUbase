@@ -488,8 +488,8 @@ TEST_CASE("the info line edits the chord or scale event selected on its lane", "
 	window.call("chord.setTrack", {{"showScales", true}});
 	const auto on = [](const std::string& kind, const Json& id)
 	{ return "." + kind + "-event[event=\"" + std::to_string(id.get<uint64_t>()) + "\"]"; };
-	REQUIRE(window.app.waitUntil([&]
-		{ return window.elements(".chord-event").size() == 2 && !window.hasClass(".scale-row", "hidden"); }));
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.elements(".chord-event").size() == 2 && !window.hasClass(".scale-row", "hidden"); }));
 	window.display.setTool(ui::Tool::ObjectSelection);
 	const auto available = [&window](const std::string& field)
 	{ return !window.hasClass("#info-line [info-field=" + field + "]", "unavailable"); };
@@ -554,8 +554,8 @@ TEST_CASE("the info line edits the chord or scale event selected on its lane", "
 	window.click(on("chord", chord));
 	REQUIRE(window.app.waitUntil([&] { return window.hasClass("#info-line", "chords"); }));
 	window.display.select({part});
-	CHECK(window.app.waitUntil([&]
-		{ return !window.hasClass("#info-line", "chords") && !window.hasClass(on("chord", chord), "selected"); }));
+	CHECK(window.app.waitUntil(
+		[&] { return !window.hasClass("#info-line", "chords") && !window.hasClass(on("chord", chord), "selected"); }));
 }
 
 TEST_CASE("Resolve Display Conflicts shows chord names that would overlap below each other", "[ui]")
@@ -606,7 +606,8 @@ TEST_CASE("the chord editor defines chords with its buttons and the Chord Assist
 	REQUIRE(window.app.waitUntil([&] { return window.elements(".chord-event").size() == 1; }));
 	window.display.setTool(ui::Tool::ObjectSelection);
 	window.app.keys().run("window.chordEditor", Json::object(), window.app.main(), nullptr);
-	REQUIRE(window.app.waitUntil([&] { return window.elements("#chord-editor-content .chord-pads-hint").size() == 1; }));
+	REQUIRE(
+		window.app.waitUntil([&] { return window.elements("#chord-editor-content .chord-pads-hint").size() == 1; }));
 	const auto disabled = [&window](const std::string& name)
 	{ return window.element("#chord-editor-" + name).at("attributes").contains("disabled"); };
 	CHECK(disabled("add"));
@@ -632,8 +633,8 @@ TEST_CASE("the chord editor defines chords with its buttons and the Chord Assist
 	// after the chord before define.
 	const auto text = [&window](const std::string& expected)
 	{
-		return window.app.waitUntil([&]
-			{ return window.element("#chord-editor-chord").value("text", std::string()) == expected; });
+		return window.app.waitUntil(
+			[&] { return window.element("#chord-editor-chord").value("text", std::string()) == expected; });
 	};
 	window.click("#chord-editor-add");
 	REQUIRE(window.app.waitUntil([&] { return window.events().size() == 2; }));
@@ -722,12 +723,12 @@ TEST_CASE("the chord editor's Detected tab lists the chords detected in the audi
 	const auto midi = window.call("track.add", {{"type", "midi"}}).at("track").at("id");
 	const Json media = window.call("media.add", {{"path", file.u8string()}}).at("media");
 	const Json clip = window.call("clip.add", {{"media", media.at("id")}}).at("clip");
-	const auto event = window
-						   .call("audioEvent.add",
-							   {{"track", track}, {"clip", clip.at("id")}, {"position", 0},
-								   {"length", audio.samples.size()}})
-						   .at("event")
-						   .at("id");
+	const auto event =
+		window
+			.call("audioEvent.add",
+				{{"track", track}, {"clip", clip.at("id")}, {"position", 0}, {"length", audio.samples.size()}})
+			.at("event")
+			.at("id");
 	window.call("chord.fromAudio", {{"events", {event}}});
 	window.call("chord.setTrack", {{"audition", midi}, {"acousticFeedback", true}});
 	const Json events = window.events();
@@ -744,8 +745,8 @@ TEST_CASE("the chord editor's Detected tab lists the chords detected in the audi
 	REQUIRE(window.app.waitUntil([&] { return window.elements(suggestion).size() == 5; }));
 	for (size_t i = 0; i < 5; ++i)
 		CHECK(window.elements(suggestion)[i].at("attributes").at("chord") == events[1].at("detected")[i]);
-	CHECK(window.app.waitUntil([&]
-		{ return !window.element("#chord-editor-audio-event").value("text", std::string()).empty(); }));
+	CHECK(window.app.waitUntil(
+		[&] { return !window.element("#chord-editor-audio-event").value("text", std::string()).empty(); }));
 
 	// Highlight Suggestions from List Tab: Am after C is one of the common ones.
 	CHECK_FALSE(window.hasClass(suggestion + "[chord=Am]", "level-0"));
@@ -759,9 +760,9 @@ TEST_CASE("the chord editor's Detected tab lists the chords detected in the audi
 	REQUIRE(window.app.waitUntil([&] { return window.events()[1].at("chord") == other; }));
 	REQUIRE(window.app.waitUntil([&] { return window.elements(second).size() == 1; }));
 	window.app.ui().release(std::nullopt, {second, 0, std::nullopt}, ui::MouseButton::Left);
-	REQUIRE(window.app.waitUntil([&] { return window.ran("chord.audition").size() == 3; }));
-	CHECK(window.ran("chord.audition")[1] == Json{{"chord", other}});
-	CHECK(window.ran("chord.audition")[2] == Json{{"on", false}});
+	REQUIRE(window.app.waitUntil([&] { return window.ran("chord.audition").size() == 4; }));
+	CHECK(window.ran("chord.audition")[2] == Json{{"chord", other}}); // after the click on the lane
+	CHECK(window.ran("chord.audition")[3] == Json{{"on", false}});
 	CHECK(window.elements(suggestion).size() == 5);
 }
 

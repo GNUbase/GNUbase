@@ -643,8 +643,10 @@ TEST_CASE("a chord event's own voicing inverts its voicing in the chord track's 
 	CHECK(song.pitches()[1] == std::vector<int>{48, 60, 64, 67});
 	run(client, "chord.follow", {{"track", song.track}, {"mode", "singleVoice"}, {"voice", "soprano"}});
 	CHECK(song.pitches()[2] == std::vector<int>(4, 71));
+	run(client, "chord.set", set(2, -2));
+	CHECK(song.pitches()[2] == std::vector<int>(4, 67));
 	run(client, "chord.follow", {{"track", song.track}, {"voicings", "piano"}});
-	CHECK(song.pitches()[2] == std::vector<int>(4, 74));
+	CHECK(song.pitches()[2] == std::vector<int>(4, 71));
 
 	// Pitches stay MIDI notes.
 	run(client, "chord.setTrack", {{"octaveOffset", 3}});

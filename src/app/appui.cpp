@@ -6,7 +6,6 @@
 #include "platform/log.h"
 #include "platform/text.h"
 #include "ui/automationpanel.h"
-#include "ui/chordassistant.h"
 #include "ui/chordpads.h"
 #include "ui/controlroompanel.h"
 #include "ui/displays.h"
@@ -1845,7 +1844,8 @@ namespace gnubase::app
 			}});
 		m_keys.bind({"Mod+Shift+C", "window.chordPads"});
 		m_keys.add({"window.chordEditor",
-			"Shows or hides the chord editor with the Chord Assistant, for the selected chord event, in the lower zone.",
+			"Shows or hides the chord editor with the Chord Assistant, for the selected chord event, in the lower "
+			"zone.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
 			{
 				if (m_docking.showing("chordEditor") && m_docking.windowOf("chordEditor") == nullptr)
@@ -6637,8 +6637,8 @@ namespace gnubase::app
 				return;
 			}
 		}
-		// Delete removes the selected markers, tempo, time signature, arranger, chord or scale events, which the project
-		// window selects instead of events.
+		// Delete removes the selected markers, tempo, time signature, arranger, chord or scale events, which the
+		// project window selects instead of events.
 		if (id == "edit.delete" && m_markerLines && m_markerLines->removeSelected())
 			return;
 		if (id == "edit.delete" && m_tempoLane && m_tempoLane->curve().removeSelected())
