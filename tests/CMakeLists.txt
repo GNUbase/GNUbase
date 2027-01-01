@@ -317,6 +317,7 @@ add_executable(gnubase-tests
 	statusline_tests.cpp
 	stringtable_tests.cpp
 	streaming_tests.cpp
+	stripmodules_tests.cpp
 	studiosetup_tests.cpp
 	stylerules_tests.cpp
 	surround_tests.cpp
