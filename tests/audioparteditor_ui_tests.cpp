@@ -5058,6 +5058,9 @@ TEST_CASE("the audio part editor's toolbar and info line have setup panes of the
 	CHECK(docking.sections("editorWindow", "audioPartEditorToolbar") ==
 		std::vector<std::string>{"solo", "autoScroll", "zoomPresets", "tools", "color", "nudge", "snap", "partBorders",
 			"quantize", "trackLoop", "audition"});
+	// The Independent Track Loop comes from the setup pane, hidden at first (p. 1142), so the toolbar keeps its rows in
+	// a small window.
+	CHECK(f.elements(".audio-part-editor-toolbar [section=trackLoop].hidden").size() == 1);
 	CHECK(docking.sections("editorWindow", "audioPartEditorInfoLine") ==
 		std::vector<std::string>{"start", "end", "length", "volume"});
 	const auto rightClick = [&](const std::string& selector)
@@ -5724,6 +5727,10 @@ TEST_CASE("the audio part editor's independent track loop works from the toolbar
 	CHECK(f.elements(".ruler-track-loop").size() == 1);
 	CHECK(!f.has(".ruler-track-loop", "shown"));
 	CHECK(!f.has(".audio-part-editor-toolbar [setting=trackLoop]", "checked"));
+	// The loop's controls are a section of the toolbar which its setup pane adds (p. 1142), hidden at first.
+	REQUIRE(f.has(".audio-part-editor-toolbar [section=trackLoop]", "hidden"));
+	f.app.appUi().docking().setSectionHidden("editorWindow", "audioPartEditorToolbar", "trackLoop", false);
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".audio-part-editor-toolbar [section=trackLoop]", "hidden"); }));
 
 	// The toolbar's Loop button turns the loop on, which takes the active part's range: the part spans two seconds.
 	f.click(of(".audio-part-editor-toolbar [setting=trackLoop]"));

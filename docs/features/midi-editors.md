@@ -190,11 +190,11 @@ sends `editor.*` commands.
   `editor.openList` (Open List Editor, p. 1243) open the selected MIDI parts in the editor window's key, drum or
   list editor (#719). From the editor window's own MIDI menu they show its parts in that editor, with the active part and
   the selection as they are (`editor.set` `content`, #2899). They are disabled without such parts.
-- **Independent Track Loop** in the toolbar of the key, drum, list and audio part editor (not the in-place editor's; the key and
-  drum editors' section is hidden until the toolbar's context menu adds it, p. 1142): the button, and Loop Start Time
-  and Loop End Time, which show and take times in the editor's ruler format (`src/ui/trackloop.h`). In the ruler of the
-  key, drum and list editor and in the audio part editor's a bar (`.ruler-track-loop`) shows the loop, Ctrl (Cmd) and a
-  click there set its start and Alt (Opt) and a click its end, snapped, and the key and drum editors hide the project's
+- **Independent Track Loop** in the toolbar of the key, drum, list and audio part editor (not the in-place editor's):
+  its `trackLoop` section is hidden until the toolbar's setup pane adds it (p. 1142). The button, and Loop Start Time
+  and Loop End Time, show and take times in the editor's ruler format (`src/ui/trackloop.h`). In the ruler of the key,
+  drum and list editor and in the audio part editor's a bar (`.ruler-track-loop`) shows the loop, Ctrl (Cmd) and a click
+  there set its start and Alt (Opt) and a click its end, snapped, and the key and drum editors hide the project's
   locators while the loop is on (p. 1142); the key and drum editors' status line has its Track Loop Start and Track Loop
   End while it is on (pp. 1142, 1230, [key-editor.md](key-editor.md)), and the list editor's (p. 1250); the audio part
   editor's is in [audio-part-editor.md](audio-part-editor.md). MIDI > Repeat Loop (`editor.repeatLoop`) fills the active

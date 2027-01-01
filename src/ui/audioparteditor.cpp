@@ -267,10 +267,11 @@ namespace gnubase::ui
 		// The toolbar's and the info line's sections, which their setup panes show, hide and order (p. 1575): sets of
 		// this editor's own (docs/features/docking.md). The info line's switch stays on the right. A hidden section
 		// starts hidden in its setup pane (default="hidden").
-		const auto section = [&text](const char* id, const char* labelId, const std::string& content)
+		const auto section = [&text](
+								 const char* id, const char* labelId, const std::string& content, bool hidden = false)
 		{
 			return std::string(R"(<div class="toolbar-section" section=")") + id + R"(" label=")" + text(labelId) +
-				R"(">)" + content + "</div>";
+				(hidden ? R"(" default="hidden">)" : R"(">)") + content + "</div>";
 		};
 		root.SetInnerRML(
 			R"(<div class="toolbar audio-part-editor-toolbar" data-i18n-help="help.audioPartEditor.toolbar" sections="audioPartEditorToolbar" )"
@@ -314,7 +315,8 @@ namespace gnubase::ui
 			section("partBorders", "audioPartEditor.partBordersTip",
 				R"(<button class="ape-part-borders-toggle" title="Show Part Borders" data-i18n-title="audioPartEditor.partBordersTip" data-i18n="audioPartEditor.partBorders">Part Borders</button>)") +
 			section("quantize", "toolbar.section.quantize", R"(<div class="ape-quantize toolbar-quantize"/>)") +
-			section("trackLoop", "trackLoop.independent", trackLoopControls()) +
+			// Hidden at first (p. 1142): the toolbar's context menu shows it, leaving small windows two rows.
+			section("trackLoop", "trackLoop.independent", trackLoopControls(), true) +
 			section("audition", "editor.audition",
 				R"(<button class="ape-audition icon-only" ape-audition="" title="Audition" data-i18n-title="editor.audition"><svg class="icon" src="../icons/tool-audition.svg"/></button>)"
 				R"(<button class="ape-audition-loop icon-only" ape-audition-loop="" title="Audition Loop" data-i18n-title="editor.auditionLoop"><svg class="icon" src="../icons/transport-loop.svg"/></button>)"

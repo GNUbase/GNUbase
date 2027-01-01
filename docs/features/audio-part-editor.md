@@ -54,7 +54,8 @@ the audio parts. It shows the project and the view as `MidiEditor` hands them on
     button.ape-grid-type            the Grid Type menu; shows the chosen grid type
     button.ape-part-borders-toggle  Show Part Borders; .checked while on
     .ape-quantize                   the Quantize section (ui::QuantizePanel, ids #ape-quantize-*)
-    button[setting=trackLoop]       Independent Track Loop; .checked while the loop is on
+    button[setting=trackLoop]       Independent Track Loop; .checked while the loop is on; its toolbar section
+                                    (`section=trackLoop`) starts .hidden until the setup pane adds it (p. 1142)
     textdisplay[loop-field=trackLoopStart|trackLoopEnd]  Loop Start Time and Loop End Time
     button.ape-audition             Audition; .checked while its audition goes on
     button.ape-audition-loop        Audition Loop; .checked while on
@@ -226,8 +227,9 @@ engine has answered it, which may be older than it, leaves that selection as it 
 - **Setup panes** (p. 1575, [docking.md](docking.md)): a right click on the toolbar or the info line opens its setup
   pane (`#ape-toolbar-setup-window` and `#ape-info-setup-window`, or `-lower` in the lower zone), which shows, hides and
   orders the sections, with presets, Show All and Reset All. The toolbar's (the set `audioPartEditorToolbar`) are Solo
-  Editor, Auto-Scroll, Zoom Presets, Tool Buttons, Color, Nudge, Snap, Show Part Borders, Quantize and Audition;
-  Show/Hide Info stays at its right end. The info line's (`audioPartEditorInfoLine`) are its fields.
+  Editor, Auto-Scroll, Zoom Presets, Tool Buttons, Color, Nudge, Snap, Show Part Borders, Quantize, Track Loop and
+  Audition; Track Loop starts hidden (p. 1142) so that the toolbar keeps two rows in small windows, and Show/Hide Info
+  stays at its right end. The info line's (`audioPartEditorInfoLine`) are its fields.
 - **Ruler** (p. 698): the display's time range, including events outside their parts, in the project's primary time
   format. The arrow at its right or a right click opens a menu for an independent format: Bars+Beats, Seconds, Timecode,
   Samples or fps (User). The info line shows and reads that format too (p. 69), and fps (User) in both uses the user
@@ -236,18 +238,18 @@ engine has answered it, which may be older than it, leaves that selection as it 
   editors, also by Ctrl/Cmd and a choice in this menu (`project.setTimeFormat`). The shared ruler element supplies the
   labels from the project's tempo, signatures, start time, bar offset, sample rate and frame rates. Its time axis stays
   aligned with the lanes beside their scrollbar and after a window resize. These display choices add no undo steps.
-- **Independent Track Loop** (pp. 697, 1142): the toolbar's `trackLoop` section's Loop button, Loop Start Time and Loop
-  End Time show and take times in the editor's ruler format and are the view's `trackLoop`, `trackLoopStart` and
-  `trackLoopEnd` (`editor.set`, `editor.get`, `editor.changed`, [midi-editors.md](midi-editors.md)): while the loop
-  is on and the editor is open, the events of the parts it shows that lie from its start to its end play again and
-  again up to the project's length, and start anew with each cycle of the project; events after the loop don't play.
-  The repeats follow the tempo map in ticks, keep the part's cuts and the events' fades and crossfades (each crossfade
-  pointing at the piece of its own repeat), and don't make the project longer. Turned on without a range it takes the
-  active part's range. The ruler draws the loop as a bar along its upper edge (`.ruler-track-loop`, `.shown` while it
-  is on and in sight) in a color of its own; Ctrl (Cmd) and a click in the ruler set its start and Alt (Opt) and a
-  click its end, snapped as the display's positions are. It adds no undo step. Link Project and Lower Zone Editor
-  Cursors turns off when the loop goes on and cannot be turned on while it is on (pp. 694, 697); MIDI > Repeat Loop
-  stays disabled for this editor.
+- **Independent Track Loop** (pp. 697, 1142): the toolbar's `trackLoop` section's Loop button, Loop Start Time and
+  Loop End Time, in the section its setup pane adds (hidden at first, p. 1142), show and take times in the editor's
+  ruler format and are the view's `trackLoop`, `trackLoopStart` and `trackLoopEnd` (`editor.set`, `editor.get`,
+  `editor.changed`, [midi-editors.md](midi-editors.md)): while the loop is on and the editor is open, the events of the
+  parts it shows that lie from its start to its end play again and again up to the project's length, and start anew with
+  each cycle of the project; events after the loop don't play. The repeats follow the tempo map in ticks, keep the
+  part's cuts and the events' fades and crossfades (each crossfade pointing at the piece of its own repeat), and don't
+  make the project longer. Turned on without a range it takes the active part's range. The ruler draws the loop as a bar
+  along its upper edge (`.ruler-track-loop`, `.shown` while it is on and in sight) in a color of its own; Ctrl (Cmd) and
+  a click in the ruler set its start and Alt (Opt) and a click its end, snapped as the display's positions are. It adds
+  no undo step. Link Project and Lower Zone Editor Cursors turns off when the loop goes on and cannot be turned on while
+  it is on (pp. 694, 697); MIDI > Repeat Loop stays disabled for this editor.
 - **Zoom and scrolling** (pp. 101, 699), through `ui::TimelineZoom` as in the list editor: the display shows the parts'
   whole range at first and zooms and scrolls as the project window does. The Zoom tool zooms in by 2 around a click,
   with Alt (Opt) out; Ctrl (Cmd) and the wheel over the display or the ruler zoom around the mouse, 1.25 per line, Ctrl
@@ -555,14 +557,14 @@ focus in the editor; the Snap Type and Grid Type menus setting `snap.set`, a mov
 - `tests/audioparteditor_ui_tests.cpp` audits the toolbar with its tools and nudge buttons, the info line, both setup
   panes and the nudge settings, sizing, solo, warp, snap type, grid type, ruler format and toolbox menus in pseudo mode
   (docs/features/localization.md).
-- `tests/audioparteditor_ui_tests.cpp`: Independent Track Loop from the toolbar button, taking the active part's range,
-  its bar in the ruler spanning the stretch shown, its start and end in the ruler's format and typed there, Ctrl (Cmd)
-  and Alt (Opt) clicks in the ruler setting them, turned off again, Repeat Loop disabled, and Link Project and Lower
-  Zone Editor Cursors turning off when the loop goes on in the lower zone; the selection range's Range Start, Range
-  End and Range Length on the info line and typed there, a start past the end refused, and the nudge keys and a
-  toolbar nudge button moving the range and its edges and lanes without undo steps; the Draw tool selecting a point
-  and two with Shift, Delete removing the selected points in one undo step, Move Left and Right nudging them, and the
-  bend handle bending the line between two points, with a level line having none.
+- `tests/audioparteditor_ui_tests.cpp`: Independent Track Loop from the toolbar button its setup pane adds (hidden at
+  first), taking the active part's range, its bar in the ruler spanning the stretch shown, its start and end in the
+  ruler's format and typed there, Ctrl (Cmd) and Alt (Opt) clicks in the ruler setting them, turned off again, Repeat
+  Loop disabled, and Link Project and Lower Zone Editor Cursors turning off when the loop goes on in the lower zone; the
+  selection range's Range Start, Range End and Range Length on the info line and typed there, a start past the end
+  refused, and the nudge keys and a toolbar nudge button moving the range and its edges and lanes without undo steps;
+  the Draw tool selecting a point and two with Shift, Delete removing the selected points in one undo step, Move Left
+  and Right nudging them, and the bend handle bending the line between two points, with a level line having none.
 - `tests/trackloop_tests.cpp`: the audio part editor's loop taking the active audio part's range, repeating its part's
   audio events up to the project's length while its editor is open, cutting them at the loop's edges and at their
   part's, keeping a long fade in, the crossfades of its repeats, repeating in ticks after a tempo change, hiding those
