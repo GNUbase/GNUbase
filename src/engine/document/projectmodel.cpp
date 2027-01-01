@@ -3851,7 +3851,7 @@ namespace gnubase::engine
 				const std::optional<ChannelPanner> choice = parameters.at("channelPanner").is_string()
 					? channelPannerFromName(parameters.at("channelPanner").get<std::string>())
 					: std::nullopt;
-				require(choice.has_value(), "channelPanner must be \"panner\" or \"converter\"");
+				require(choice.has_value(), R"(channelPanner must be "panner" or "converter")");
 				changed.channelPanner = *choice;
 			}
 			for (const auto& [key, value] :
