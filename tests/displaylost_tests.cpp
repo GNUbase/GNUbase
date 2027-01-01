@@ -22,9 +22,11 @@
 #include <filesystem>
 #include <functional>
 #include <future>
+#include <optional>
 #include <string>
 #include <thread>
 
+#include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -36,7 +38,13 @@ namespace
 	// The two ends of a connection: what the watch gets, and the server's.
 	struct Connection
 	{
-		Connection() { REQUIRE(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends.data()) == 0); }
+		explicit Connection(bool tcp = false)
+		{
+			if (tcp)
+				connectTcp();
+			else
+				REQUIRE(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends.data()) == 0);
+		}
 		~Connection()
 		{
 			for (int& end : ends)
@@ -46,6 +54,25 @@ namespace
 		Connection& operator=(const Connection&) = delete;
 		Connection(Connection&&) = delete;
 		Connection& operator=(Connection&&) = delete;
+
+		// As to an X server on another machine, here over the loopback interface.
+		void connectTcp()
+		{
+			int listener = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+			sockaddr_in address{};
+			address.sin_family = AF_INET;
+			address.sin_addr.s_addr = htonl(INADDR_LOOPBACK); // the system chooses the port
+			socklen_t size = sizeof(address);
+			auto* const generic = reinterpret_cast<sockaddr*>(&address);
+			CHECK(bind(listener, generic, size) == 0);
+			CHECK(listen(listener, 1) == 0);
+			CHECK(getsockname(listener, generic, &size) == 0);
+			ends[0] = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+			CHECK(connect(ends[0], generic, size) == 0);
+			ends[1] = accept4(listener, nullptr, nullptr, SOCK_CLOEXEC);
+			closeEnd(listener);
+			REQUIRE(ends[1] >= 0);
+		}
 
 		static void closeEnd(int& end)
 		{
@@ -60,7 +87,9 @@ namespace
 
 TEST_CASE("the display watch tells once that the server closed the connection, then runs the rescue", "[unit]")
 {
-	Connection connection;
+	const bool tcp = GENERATE(false, true);
+	CAPTURE(tcp);
+	Connection connection(tcp);
 	std::promise<void> lost;
 	std::promise<void> rescued;
 	ui::DisplayWatch watch(connection.ends[0], [&lost] { lost.set_value(); }); // a second call would throw
@@ -69,8 +98,21 @@ TEST_CASE("the display watch tells once that the server closed the connection, t
 	REQUIRE(write(connection.ends[1], "x", 1) == 1); // what the server sends is none of the watch's business
 	CHECK(!watch.lost());
 	Connection::closeEnd(connection.ends[1]);
-	CHECK(watch.lost());
 	CHECK(lost.get_future().wait_for(test::g_waitTimeout) == std::future_status::ready);
+	CHECK(watch.lost());
+	CHECK(rescued.get_future().wait_for(test::g_waitTimeout) == std::future_status::ready);
+}
+
+TEST_CASE("the display watch runs a rescue that it gets after the connection was lost", "[unit]")
+{
+	Connection connection;
+	std::promise<void> lost;
+	std::promise<void> rescued;
+	ui::DisplayWatch watch(connection.ends[0], [&lost] { lost.set_value(); });
+	Connection::closeEnd(connection.ends[1]);
+	REQUIRE(lost.get_future().wait_for(test::g_waitTimeout) == std::future_status::ready);
+	std::this_thread::sleep_for(20ms); // no wait for a result: a watch that ends without a rescue has the time to
+	watch.setRescue(1ms, [&rescued] { rescued.set_value(); });
 	CHECK(rescued.get_future().wait_for(test::g_waitTimeout) == std::future_status::ready);
 }
 
@@ -119,8 +161,8 @@ namespace
 
 		std::filesystem::path settings() const { return m_dir.path() / "settings"; }
 
-		// Calls one of its MCP tools, which must succeed.
-		void call(const std::string& tool, const engine::Json& arguments)
+		// Calls one of its MCP tools, which must succeed, and returns its result.
+		engine::Json call(const std::string& tool, const engine::Json& arguments)
 		{
 			const std::string out = test::readText(m_out);
 			const std::string address = "http://127.0.0.1:";
@@ -132,11 +174,13 @@ namespace
 				client.Post("/mcp", {{"Authorization", "Bearer " + tokenLine()}}, request.dump(), "application/json");
 			REQUIRE(answer);
 			INFO(answer->body);
-			REQUIRE(!engine::Json::parse(answer->body).at("result").value("isError", false));
+			const engine::Json result = engine::Json::parse(answer->body).at("result");
+			REQUIRE(!result.value("isError", false));
+			return result.value("structuredContent", engine::Json::object());
 		}
 
-		// Waits until it ends; whether it did.
-		bool ends() { return m_process.wait(test::g_waitTimeout).has_value(); }
+		// Waits until it ends, and returns its exit code, or nothing if it still runs.
+		std::optional<int> exitCode() { return m_process.wait(test::g_waitTimeout); }
 
 	private:
 		// The access token, once the whole line is there.
@@ -155,17 +199,28 @@ namespace
 		platform::ChildProcess m_process;
 	};
 
-	// Ends the app's display server, with an unchanged and with a changed project.
+	// Ends the app's display server, with an unchanged project and with a changed one that records.
 	void checkThatTheAppQuits(const std::function<void()>& endServer)
 	{
 		const bool changed = GENERATE(false, true);
 		CAPTURE(changed);
 		App app;
 		if (changed)
-			app.call("track_add", {{"type", "audio"}, {"name", "Unsaved"}});
+		{
+			app.call("settings_set", {{"key", "audio.autoMonitoring"}, {"value", "manual"}});
+			const engine::Json added = app.call("track_add", {{"type", "audio"}, {"name", "Unsaved"}});
+			app.call("channel_set", {{"channel", added.at("channel").at("id")}, {"recordEnable", true}});
+			app.call("transport_record", engine::Json::object());
+			const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
+			while (app.call("recording_get", engine::Json::object()).at("tracks").empty())
+			{
+				REQUIRE(std::chrono::steady_clock::now() < deadline);
+				std::this_thread::sleep_for(10ms);
+			}
+		}
 		app.call("ui_windows", engine::Json::object()); // the UI runs
 		endServer();
-		REQUIRE(app.ends());
+		REQUIRE(app.exitCode() == 0);
 
 		const std::filesystem::path autoSave = app.settings() / "Auto Saves" / "Untitled1-01.bak";
 		REQUIRE(std::filesystem::exists(autoSave) == changed);
@@ -175,9 +230,10 @@ namespace
 		engine::Engine engine(audio::makeBackends(), recovered.path());
 		engine::Client client(engine);
 		REQUIRE(client.call("project.load", {{"path", autoSave.u8string()}}).ok());
-		const engine::Json tracks = client.call("project.get").value.at("tracks");
-		REQUIRE(tracks.size() == 1);
-		CHECK(tracks.at(0).at("name") == "Unsaved");
+		const engine::Json project = client.call("project.get").value;
+		REQUIRE(project.at("tracks").size() == 1);
+		CHECK(project.at("tracks").at(0).at("name") == "Unsaved");
+		CHECK(project.at("audioEvents").size() == 1); // the take
 	}
 }
 

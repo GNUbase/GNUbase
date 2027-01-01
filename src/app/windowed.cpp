@@ -121,6 +121,7 @@ namespace gnubase::app
 			main.size = {}; // 80 % of the primary monitor
 			appUi = std::make_unique<AppUi>(
 				engine, *resources, main, out, ui::g_defaultMsaaSamples, options.pseudoLocalized);
+			appUi->windows().rescueFromLostDisplay(g_quitWithoutDisplay, [&engine] { quitWithoutUi(engine); });
 			appUi->showProject();
 			if (appUi->shell().windowSystem().hasSystemMenuBar())
 				appUi->useSystemMenuBar();
@@ -142,7 +143,6 @@ namespace gnubase::app
 		{
 			return cannotShow(err, error);
 		}
-		appUi->windows().rescueFromLostDisplay(g_quitWithoutDisplay, [&engine] { quitWithoutUi(engine); });
 		const scripting::ControllerScripts controllers(engine);
 		ui::Shell& shell = appUi->shell();
 		if (g_liveReload)

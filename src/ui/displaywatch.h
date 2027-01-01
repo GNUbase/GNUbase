@@ -28,8 +28,8 @@ namespace gnubase::ui
 		// Whether the server closed the connection, as of now.
 		bool lost() const;
 
-		// Runs rescue on the watch's thread if the watch still exists this long after the connection was lost. An
-		// empty one does nothing.
+		// Runs rescue on the watch's thread if the watch still exists this long after the connection was lost, or after
+		// this call if it was lost before. An empty one does nothing.
 		void setRescue(std::chrono::milliseconds grace, std::function<void()> rescue);
 
 	private:

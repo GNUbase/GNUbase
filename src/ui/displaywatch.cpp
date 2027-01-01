@@ -15,7 +15,9 @@ namespace gnubase::ui
 {
 	namespace
 	{
-		constexpr short g_closed = POLLHUP | POLLERR; // which poll tells of without being asked
+		// The server closed its end. A TCP socket, as to an X server on another machine, tells it with POLLRDHUP only,
+		// which poll must be asked for, unlike the others.
+		constexpr short g_closed = POLLRDHUP | POLLHUP | POLLERR;
 	}
 
 	DisplayWatch::DisplayWatch(int connection, std::function<void()> lost)
@@ -48,20 +50,23 @@ namespace gnubase::ui
 
 	bool DisplayWatch::lost() const
 	{
-		pollfd connection{m_connection, 0, 0};
+		pollfd connection{m_connection, POLLRDHUP, 0};
 		return poll(&connection, 1, 0) > 0 && (connection.revents & g_closed) != 0;
 	}
 
 	void DisplayWatch::setRescue(std::chrono::milliseconds grace, std::function<void()> rescue)
 	{
-		const std::scoped_lock lock(m_mutex);
-		m_grace = grace;
-		m_rescue = std::move(rescue);
+		{
+			const std::scoped_lock lock(m_mutex);
+			m_grace = grace;
+			m_rescue = std::move(rescue);
+		}
+		m_changed.notify_all();
 	}
 
 	void DisplayWatch::run(const std::function<void()>& lost)
 	{
-		std::array<pollfd, 2> waits{{{m_connection, 0, 0}, {m_stop, POLLIN, 0}}};
+		std::array<pollfd, 2> waits{{{m_connection, POLLRDHUP, 0}, {m_stop, POLLIN, 0}}};
 		while (poll(waits.data(), waits.size(), -1) < 0)
 			if (errno != EINTR)
 				return;
@@ -69,6 +74,7 @@ namespace gnubase::ui
 			return;
 		lost();
 		std::unique_lock lock(m_mutex);
+		m_changed.wait(lock, [this] { return m_stopping || m_rescue; }); // the server may go while the app starts
 		if (m_changed.wait_for(lock, m_grace, [this] { return m_stopping; }) || !m_rescue)
 			return;
 		const std::function<void()> rescue = m_rescue;
