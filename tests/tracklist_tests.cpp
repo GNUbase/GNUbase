@@ -4720,7 +4720,9 @@ TEST_CASE("the track list has no untranslated text in pseudo mode", "[ui]")
 			Json::array({"addPositionMarker", "addCycleMarker", "activateMarkerTrack", "markerLocate", "markerCycle",
 				"markerZoom"})},
 		{"ruler", Json::array({"timeFormat", "timeOffsetOn", "timeOffset", "setTimeOffset"})},
-		{"chord", Json::array({"chordRecord", "chordMute", "chordAudition", "showScales", "timeBase"})},
+		{"chord",
+			Json::array(
+				{"chordRecord", "chordMute", "chordAudition", "resolveDisplayConflicts", "showScales", "timeBase"})},
 		{"transpose", Json::array({"transposeMute", "keepInOctave", "transposeLock", "timeBase"})},
 		{"arranger",
 			Json::array(

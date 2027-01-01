@@ -109,10 +109,10 @@ needs no choice.
 | `normalize` | `mode` `peak` or `loudness`; `level` in dBFS, -50 to 0 (0), or in LUFS, -34 to 0 (-23). Loudness leaves audio shorter than 0.4 s as it is, as the manual says | p. 591 |
 | `reverse` | none | p. 595 |
 | `silence` | none | p. 595 |
-| `fadeIn`, `fadeOut` | `shape`, a fade shape name (`linear`); the fade spans the section | p. 590 |
+| `fadeIn`, `fadeOut` | `shape`, a fade shape name (`linear`), or `points` (`{position, gain}`, at most 64) and `interpolation` (`spline`, `dampedSpline` or `linear`), as an event's fade curve; the fade spans the section | p. 590 |
 | `invertPhase` | `channels` `all`, `left` or `right` (`all`) | p. 591 |
 | `dcOffset` | none: subtracts the section's mean from every channel | p. 594 |
-| `envelope` | `points`: `position` (frame), `volume` (dB, -144 to 20) and `curve` (-1 to 1) for each, as an event's volume curve | p. 589 |
+| `envelope` | `points`: `position` (frame), `volume` (dB, -144 to 20) and `curve` (-1 to 1) for each, as an event's volume curve; `interpolation`: `linear` (the default, with each point's curve bend), `spline` or `dampedSpline`, through the points' gains | p. 589 |
 | `stereoFlip` | `mode`: `flipLeftRight`, `leftToStereo`, `rightToStereo`, `merge` (the mean of both) or `subtract` (half of right minus left, on both) | p. 595 |
 | `pitchShift` | `semitones`, `cents`, `timeCorrection` (`true` keeps the length, `false` changes it with the pitch, as another playback speed does), `preset` (a stretch preset, `quality`), `formants`, `window`, `smear` and `formantShift` ([time-stretch.md](../time-stretch.md#the-spectral-presets)), which count with time correction | pp. 592-594 |
 | `resample` | `difference`: how much higher the new sample rate is, in percent of the file's, -90 to 900 (0). A higher one plays longer and lower | p. 595 |
@@ -130,6 +130,12 @@ milliseconds of output after the section: it is mixed with the audio behind the 
 goes past its end; events that end at the clip's end grow with it. Only plug-in effects take one. With `clip.addProcess`
 and an `event`, the section defaults to the part of the clip the event plays, and `extend` (milliseconds) widens it on
 both sides as far as the clip goes (pp. 585-586); `extend` and a `tail` can't be used together.
+
+A fade process's curve is drawn like an event's (`audioEvent.setFades`, [fades.md](fades.md)): its `points` go from
+silence at 0 through the points to full volume at 1, gains from 0 to 1, and `interpolation` is `spline` (the default
+with points), `dampedSpline` or `linear`; a shape without points drops them. A fade out plays the curve backwards. The
+Envelope process takes the same curve types for its volume envelope (`interpolation`), or `linear` without it, which
+keeps the points' `curve` bends as before. Both processes span the section they work on.
 
 `sampleEditor.process` adds the sample editor's edits as these processes, after those the clip has, with the warp, grid,
 event and fade rules of [sample-editor.md](sample-editor.md). Paste keeps its audio in a media file of the project, in
@@ -150,6 +156,17 @@ plug-in process may be saved even when its plug-in isn't installed on this compu
 leaves it out. The sample editor's edits (`cut`, `delete`, `insertSilence`, `paste` and `draw`) can't be saved as
 favorites: theirs name media files of the project, so `clip.saveFavorite` refuses them and the window says why.
 
+## Process curve presets
+
+The Presets menus of the Fade In, Fade Out and Envelope panels (reference manual pp. 589-590) keep the user's curves in
+the settings folder, like the fade dialog's presets ([fades.md](fades.md#presets)): file `offline-process-presets.json`,
+so they come back when Kuhbeat starts again. `clip.processPresets` lists them, each with `name`, `factory` (false: they
+are all the user's), `type` (`fade` for Fade In and Fade Out, `envelope` for Envelope) and `settings`;
+`clip.saveProcessPreset` adds or replaces one with `name`, `type` and `settings`, replacing only a preset of that type
+and name; `clip.removeProcessPreset` removes the one with `name` and `type`, so a fade and an envelope preset may share
+a name. They emit `clip.processPresetsChanged` with their names. A fade preset's settings are a fade curve (`shape`, and
+`points` and `interpolation` when drawn with points); an envelope preset's are `points` with positions from 0 to 1
+across the section, volumes in dB and curve bends, and `interpolation`. Applying a preset fits it to the section shown.
 ## In the UI
 
 Audio > Processes (#2867) applies the processes above except `envelope`, Audio > Remove Processing takes every process
@@ -207,7 +224,8 @@ Make Processing Permanent asks nothing first: the reference warns there because 
 #audio-process                  audio-process.rml, attributes process, events or clips, and start and end or sections
   #audio-process-title          the process
   #audio-process-clip           the clip processed, and "(1 of 2)" with several sections
-  #audio-process-fields         a .field per setting: #audio-process-shape, -gain, -channels, -mode, -peak, -loudness,
+  #audio-process-fields         a .field per setting: #audio-process-curve (a fade's display, -shape, -interpolation
+                                and presets), -gain, -channels, -mode, -peak, -loudness,
                                 -semitones, -cents, -preset, -formants,
                                 -formantShift, -window, -smear
   #audio-process-question       New Version or Continue, shown while the dialog has the class asking
@@ -229,8 +247,24 @@ the one that changed to the document.
 - **The process panel** shows the settings of the process selected in the list. With **Auto Apply** (on at first, kept
   while GNUbase runs) a process added and every changed setting is rendered at once; a value that changes again while it
   renders starts over with the new one. Without it, Apply or Discard end what was changed. Processes without settings
-  are always applied at once. Reset takes the default values, Delete removes the selected processes. Time Stretch shows
-  the length and tempo of the audio it gets from the processes before it.
+  are always applied at once. Reset takes the default values, Delete removes the selected processes. The panel keeps
+  the form while a change of it waits or renders, so an open list and the field being edited stay until the settings
+  they show arrive. Time Stretch shows the length and tempo of the audio it gets from the processes before it.
+- **Curve editors** (reference manual pp. 589-590): Fade In and Fade Out show a fade display, a Curve Shape list and a
+Curve Type list (Spline, Damped Spline, Linear), and Envelope an envelope display with a curve point per point of its
+volume envelope and the same Curve Types, its volumes on the event volume line's scale (0 dB in the middle). A click on
+a display adds a point, a drag moves it and a drag outside removes it; the window applies the curve when the drag ends,
+if it changed, so a click on a point without moving changes nothing; changing the fade's shape drops its points. An
+envelope's points lie between its section's start and end, kept from 0 to 1 in the panel and placed in each section's
+frames when several clips or events are selected. Without `interpolation` an envelope plays and shows as Linear; only a
+new one starts as Spline. The Presets menu (Preset, a name typed into the field, Save Preset and Remove Preset) saves
+the curve shown and applies a saved one; changing a curve clears the chosen preset.
+- **Audition** (`#offline-audition`, `#offline-audition-loop`, `#offline-audition-volume`, reference manual pp. 578-579)
+  plays the selected audio as it plays now, from the start of the selected section to its end, with `audition.start`,
+  and stops it with `audition.stop`, or when the selection changes or the window closes. Audition Loop repeats the
+  section until Audition is clicked again, and Audition Volume sets the level, also while it plays
+  (`audition.setLevel`). The button is on only while `audition.changed` says that an audition of the window's clip
+  plays.
 - **The context menu** cuts, copies and pastes processes with their settings, also to other audio, saves them as a
   favorite, deletes them, one or all, and makes the processing permanent. An envelope's points keep their distance from
   the start of the section; those behind the clip's end go to it.
@@ -249,8 +283,10 @@ the one that changed to the document.
   the changes waiting behind it are dropped. Audio selected while they run shows once they are done.
 
 ```
-#offline-add, #offline-auto-apply (.checked), #offline-audio   the toolbar; the names of the selected clips
-#offline-add-menu               a menu item per process: #offline-add-gain, -reverse, -stereoFlip, -timeStretch, ...
+#offline-add, #offline-auto-apply (.checked), #offline-audition, #offline-audition-loop (.checked),
+#offline-audition-volume, #offline-audio   the toolbar; the names of the selected clips
+#offline-add-menu               a menu item per process: #offline-add-envelope, -fadeIn, -fadeOut, -gain, -reverse,
+                                -stereoFlip, -timeStretch, ...
 #offline-list                   a listitem per process: .bypass (.checked), .name, .range, .count
 #offline-panel                  #offline-title, #offline-fields with #offline-setting-<id> as in the dialog, and
                                 #offline-apply, -discard, -reset, -delete
@@ -284,13 +320,14 @@ the one that changed to the document.
 ## Not yet
 
 - Pitch Shift's multi-shift and envelope modes (reference manual pp. 592-594).
-- The envelope and fade curve types and presets (reference manual pp. 589-590).
 - FX chain presets and insert effects as offline processes (reference manual pp. 582-585).
 - The UI for adding a plug-in effect and choosing or editing it, and the Tail and Extend Process Range toolbar controls:
   the engine takes them as the `plugin` process's `tail` setting and `clip.addProcess`'s `extend`.
-- Audition.
+- Auditioning only the processes from the top of the process list up to the selected one: Audition plays the clip as it
+  plays now, with all its processes (reference manual p. 579).
+- Alt/Opt-clicking Audition to leave the selected process out (reference manual p. 579).
+- The waveform behind the fade and envelope displays (reference manual pp. 589-590).
 - Time Stretch's Define Bars and Range sections with Use Locators (reference manual pp. 596-597).
-- The envelope process in the UI: the window lists it, without its curve.
 
 ## Tests
 
@@ -308,8 +345,12 @@ bypassing, resetting and removing processes with and without Auto Apply, draggin
 among them, its keys, several clips at once and one undo step for them, the question about shared copies and the
 preference, a setting changed while it renders, the linked fields of Time Stretch and Resample, also on several sections
 of a clip and with two stretches, and favorites and batches with banks, unavailable plug-ins, renaming and deleting
-them, and the refusal of a sample editor edit. `tests/localizeddialogs_ui_tests.cpp` audits the text of the dialog and
-the window.
+them, and the refusal of a sample editor edit. It also drives the fade curve editor with points, Curve Type and presets,
+the Envelope process's curve display and its points, Curve Type, Reset and presets, an envelope added and changed on
+several events of different lengths and places, one without an interpolation staying linear, a point inside inserted
+silence keeping its place, a Curve Type list staying open while the point's change is applied, one undo step for a drag
+in a display whose click on a point changes nothing, and Audition with loop, volume, stop, another clip's audition and
+closing the window. `tests/localizeddialogs_ui_tests.cpp` audits the text of the dialog and the window.
 
 `tests/offlineprocessing_tests.cpp` checks the engine: every built-in process; the ones that change the length with
 events, fades, volume curves, regions, hitpoints, warp and the definition grid following and going back, sections that
@@ -333,5 +374,8 @@ whose plug-in isn't installed, the event's part of the clip by default and `exte
 or instrument plug-ins, bad settings, a tail on a built-in process, `extend` without an event or with a start, and a
 tail with `extend`. It also checks the favorites commands: saving single processes and batches on banks, listing,
 renaming and removing them, refusing a 37th, an empty name, a bad bank or process type, the sample editor's edits,
-saving a plug-in that isn't installed, and the On Processing Shared Clips preference.
+saving a plug-in that isn't installed, and the On Processing Shared Clips preference. It checks the fade process's
+curves drawn with points and their interpolation, the Envelope process's `spline` and `dampedSpline` curve types, and
+the offline process curve presets of both kinds, told apart by type and name, kept in the settings folder and coming
+back when Kuhbeat starts again.
 

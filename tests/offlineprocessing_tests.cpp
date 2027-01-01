@@ -346,6 +346,34 @@ TEST_CASE("the built-in processes", "[integration]")
 		CHECK(out.samples.at(999) == 0.0F);
 		CHECK(out.samples.at(1000) == audio.samples.at(1000));
 	}
+	SECTION("fade curves drawn with points and interpolation")
+	{
+		const test::Audio audio = ramp();
+		const Json points = {{{"position", 0.5}, {"gain", 0.25}}};
+		{
+			Fixture f(audio);
+			f.add("fadeIn", {{"shape", "linear"}, {"points", points}, {"interpolation", "linear"}});
+			const test::Audio out = f.played();
+			CHECK(out.samples.at(2400) == Catch::Approx(audio.samples.at(2400) * 0.125).margin(1e-6));
+			CHECK(out.samples.at(7200) == Catch::Approx(audio.samples.at(7200) * 0.625).margin(1e-6));
+		}
+		{
+			// A fade out plays its points backwards.
+			Fixture f(audio);
+			f.add("fadeOut", {{"shape", "linear"}, {"points", points}, {"interpolation", "linear"}});
+			const test::Audio out = f.played();
+			CHECK(out.samples.at(0) == Catch::Approx(audio.samples.at(0)).margin(0.01));
+			CHECK(out.samples.at(4800) == Catch::Approx(audio.samples.at(4800) * 0.25).margin(0.01));
+			CHECK(out.samples.at(9599) == 0.0F);
+		}
+		{
+			// The default interpolation is a spline through the points, which bends between them.
+			Fixture f(audio);
+			f.add("fadeIn", {{"points", {{{"position", 0.25}, {"gain", 0.5}}, {{"position", 0.75}, {"gain", 0.5}}}}});
+			const test::Audio out = f.played();
+			CHECK(out.samples.at(3600) == Catch::Approx(audio.samples.at(3600) * 0.53125).margin(1e-5));
+		}
+	}
 	SECTION("invert phase of the left channel")
 	{
 		const test::Audio audio = ramp(2);
@@ -377,6 +405,28 @@ TEST_CASE("the built-in processes", "[integration]")
 			{{"points", {{{"position", 0}, {"volume", 0.0}}, {{"position", g_frames}, {"volume", -144.0}}}}});
 		const test::Audio out = f.played();
 		CHECK(out.samples.at(4800) == Catch::Approx(audio.samples.at(4800) * 0.5).margin(1e-5));
+	}
+	SECTION("envelope curve types")
+	{
+		const test::Audio audio = ramp();
+		// 0 dB at the ends and 0.25 gain half way: linear goes straight to it, a spline bends its slope.
+		const Json points = {{{"position", 0}, {"volume", 0.0}},
+			{{"position", g_frames / 2}, {"volume", -12.041199826559248}}, {{"position", g_frames}, {"volume", 0.0}}};
+		{
+			Fixture f(audio);
+			f.add("envelope", {{"points", points}, {"interpolation", "linear"}});
+			const test::Audio out = f.played();
+			CHECK(out.samples.at(2400) == Catch::Approx(audio.samples.at(2400) * 0.625).margin(1e-5));
+		}
+		for (const char* interpolation : {"spline", "dampedSpline"})
+		{
+			CAPTURE(interpolation);
+			Fixture f(audio);
+			f.add("envelope", {{"points", points}, {"interpolation", interpolation}});
+			const test::Audio out = f.played();
+			CHECK(out.samples.at(2400) == Catch::Approx(audio.samples.at(2400) * 0.53125).margin(1e-5));
+			CHECK(out.samples.at(4800) == Catch::Approx(audio.samples.at(4800) * 0.25).margin(1e-5));
+		}
 	}
 	SECTION("stereo flip")
 	{
@@ -466,6 +516,18 @@ TEST_CASE("offline processing refuses what doesn't fit", "[integration]")
 	CHECK_THAT(
 		f.fails("clip.addProcess", {{"clip", f.clip}, {"type", "envelope"}, {"settings", {{"points", Json::array()}}}}),
 		ContainsSubstring("needs points"));
+	CHECK_THAT(
+		f.fails("clip.addProcess",
+			{{"clip", f.clip}, {"type", "fadeIn"}, {"settings", {{"points", {{{"position", 0.5}, {"gain", 2.0}}}}}}}),
+		ContainsSubstring("gain"));
+	CHECK_THAT(
+		f.fails("clip.addProcess",
+			{{"clip", f.clip}, {"type", "fadeOut"}, {"settings", {{"shape", "linear"}, {"interpolation", "cubic"}}}}),
+		ContainsSubstring("interpolation"));
+	CHECK_THAT(f.fails("clip.addProcess",
+				   {{"clip", f.clip}, {"type", "envelope"},
+					   {"settings", {{"points", {{{"position", 0}, {"volume", 0.0}}}}, {"interpolation", "cubic"}}}}),
+		ContainsSubstring("interpolation"));
 	CHECK_THAT(f.fails("clip.removeProcess", {{"clip", f.clip}}), ContainsSubstring("process to remove"));
 	CHECK_THAT(
 		f.fails("clip.removeProcess", {{"clip", f.clip}, {"process", 5}}), ContainsSubstring("has no process 5"));
@@ -2536,6 +2598,79 @@ TEST_CASE("offline processing favorites are saved globally on banks, renamed and
 	CHECK_THAT(f.fails("clip.saveFavorite", {{"name", "Too many"}, {"processes", {reverse}}}),
 		ContainsSubstring("36 favorites"));
 	CHECK(f.call("clip.favorites").at("favorites").size() == 36);
+}
+
+TEST_CASE("offline process curve presets are the user's, kept in the settings folder", "[integration]")
+{
+	const test::TempDir dir;
+	const Json fade = {{"name", "Soft"}, {"type", "fade"},
+		{"settings",
+			{{"shape", "sCurve"}, {"points", {{{"position", 0.5}, {"gain", 0.25}}}}, {"interpolation", "linear"}}}};
+	const Json envelope = {{"name", "Soft"}, {"type", "envelope"},
+		{"settings",
+			{{"points",
+				 {{{"position", 0.25}, {"volume", -6.0}, {"curve", 0.0}},
+					 {{"position", 0.75}, {"volume", -144.0}, {"curve", 0.0}}}},
+				{"interpolation", "dampedSpline"}}}};
+	const Json changed = {{"name", "Soft"}, {"type", "envelope"},
+		{"settings",
+			{{"points", {{{"position", 0.5}, {"volume", -12.0}, {"curve", 0.5}}}}, {"interpolation", "linear"}}}};
+	{
+		gnubase::engine::Engine engine(gnubase::audio::makeBackends(), dir.path());
+		gnubase::engine::Client client{engine};
+		const auto call = [&client](const std::string& command, const Json& parameters = Json::object())
+		{ return client.call(command, parameters); };
+		const auto reject = [&client](const std::string& command, const Json& parameters) -> std::string
+		{
+			const gnubase::engine::Result result = client.call(command, parameters);
+			REQUIRE(!result.ok());
+			return result.error;
+		};
+		CHECK(call("clip.processPresets").value.at("presets").empty());
+		const gnubase::engine::Result saved = call("clip.saveProcessPreset", fade);
+		INFO(saved.error);
+		REQUIRE(saved.ok());
+		CHECK(saved.value.at("preset") ==
+			Json{{"name", "Soft"}, {"factory", false}, {"type", "fade"}, {"settings", fade.at("settings")}});
+		const gnubase::engine::Result savedEnvelope = call("clip.saveProcessPreset", envelope);
+		INFO(savedEnvelope.error);
+		REQUIRE(savedEnvelope.ok());
+		// A fade and an envelope of the same name stay apart, in the order they were saved.
+		CHECK(savedEnvelope.value.at("preset") ==
+			Json{{"name", "Soft"}, {"factory", false}, {"type", "envelope"}, {"settings", envelope.at("settings")}});
+		CHECK(call("clip.processPresets").value.at("presets") ==
+			Json::array({saved.value.at("preset"), savedEnvelope.value.at("preset")}));
+		// Saving an envelope of that name replaces only the envelope.
+		REQUIRE(call("clip.saveProcessPreset", changed).ok());
+		CHECK(call("clip.processPresets").value.at("presets") ==
+			Json::array({saved.value.at("preset"),
+				{{"name", "Soft"}, {"factory", false}, {"type", "envelope"}, {"settings", changed.at("settings")}}}));
+		// Removing the envelope leaves the fade.
+		CHECK(call("clip.removeProcessPreset", {{"name", "Soft"}, {"type", "envelope"}}).ok());
+		CHECK(call("clip.processPresets").value.at("presets") == Json::array({saved.value.at("preset")}));
+		CHECK_THAT(reject("clip.removeProcessPreset", {{"name", "Soft"}, {"type", "envelope"}}),
+			ContainsSubstring("no offline process preset"));
+		CHECK_THAT(reject("clip.removeProcessPreset", {{"name", "Soft"}}), ContainsSubstring("type"));
+		CHECK(call(
+			"clip.saveProcessPreset", {{"name", "Dip"}, {"type", "envelope"}, {"settings", envelope.at("settings")}})
+				.ok());
+		CHECK_THAT(reject("clip.saveProcessPreset", {{"name", ""}, {"type", "fade"}, {"settings", Json::object()}}),
+			ContainsSubstring("name"));
+		CHECK_THAT(reject("clip.saveProcessPreset", {{"name", "X"}, {"type", "gain"}, {"settings", Json::object()}}),
+			ContainsSubstring("type"));
+		CHECK_THAT(reject("clip.saveProcessPreset",
+					   {{"name", "X"}, {"type", "envelope"},
+						   {"settings", {{"points", {{{"position", 2.0}, {"volume", 0.0}}}}}}}),
+			ContainsSubstring("position"));
+	}
+	// They come back when Kuhbeat starts again.
+	gnubase::engine::Engine engine(gnubase::audio::makeBackends(), dir.path());
+	gnubase::engine::Client client{engine};
+	const gnubase::engine::Result listed = client.call("clip.processPresets");
+	REQUIRE(listed.ok());
+	CHECK(listed.value.at("presets") ==
+		Json::array({Json{{"name", "Soft"}, {"factory", false}, {"type", "fade"}, {"settings", fade.at("settings")}},
+			{{"name", "Dip"}, {"factory", false}, {"type", "envelope"}, {"settings", envelope.at("settings")}}}));
 }
 
 TEST_CASE("On Processing Shared Clips is an editing preference with three choices", "[integration]")

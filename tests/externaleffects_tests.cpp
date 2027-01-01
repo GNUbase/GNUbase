@@ -721,24 +721,27 @@ TEST_CASE("measuring a delay and an export through external hardware don't overl
 	CHECK(gnubase::test::waitForJob(rig.client, job.at("id").get<uint64_t>()).at("state") == "cancelled");
 }
 
-TEST_CASE("a project preview through an external effect is refused instead of leaving it out", "[integration]")
+TEST_CASE("a project preview through an external effect needs its hardware only where it holds it", "[integration]")
 {
 	Rig rig;
 	rig.addEffect("Reverb");
 	const ObjectId channel = rig.addTrack();
 	const ObjectId slot = rig.insert(channel, "Reverb");
-	CHECK_THAT(reject(rig.client, "project.createPreview", Json::object()), ContainsSubstring("external effect"));
+	const Json job = run(rig.client, "project.createPreview").at("job");
+	CHECK(job.at("kind") == "project.createPreview");
+	run(rig.client, "job.cancel", {{"job", job.at("id")}});
+	CHECK(gnubase::test::waitForJob(rig.client, job.at("id").get<uint64_t>()).at("state") == "cancelled");
 	CHECK(run(rig.client, "project.preview").at("available") == false);
 
 	// On a track that another one's solo silences, it isn't missing from the preview.
 	const ObjectId other = rig.addTrack();
 	run(rig.client, "channel.set", {{"channel", other}, {"solo", true}});
-	run(rig.client, "project.createPreview");
+	CHECK(run(rig.client, "project.createPreview").at("seconds") == 5.0);
 	run(rig.client, "channel.set", {{"channel", other}, {"solo", false}});
-	reject(rig.client, "project.createPreview", Json::object());
+	run(rig.client, "project.removePreview");
 
 	run(rig.client, "plugin.set", {{"slot", slot}, {"bypass", true}});
-	run(rig.client, "project.createPreview");
+	CHECK(run(rig.client, "project.createPreview").at("seconds") == 5.0);
 	CHECK(run(rig.client, "project.preview").at("available") == true);
 }
 
