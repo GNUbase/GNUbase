@@ -150,15 +150,17 @@ namespace gnubase::engine
 				run("note.set", {{"part", part}, {"notes", changes}});
 		}
 
-		// Insert Reset Events after Record (reference manual p. 1610): a Reset All Controllers (CC 121) on the part's
-		// last tick, on each MIDI channel that was recorded and has none there yet.
+		// Insert Reset Events after Record (reference manual p. 1610): a Reset All Controllers (CC 121) on the last
+		// sample before the part's end, on each MIDI channel that was recorded and has none there yet. The part's last
+		// tick would play at its end, where the next part's first controllers are.
 		void insertReset(
 			const Project& project, const Run& run, ObjectId id, const Json& notes, const Json& controllers)
 		{
 			const MidiPart& part = project.midiParts.at(id);
-			const time::Position end{part.position.base, part.position.value + part.length};
-			const time::Ticks last = time::toTicks(end, project.tempo, project.sampleRate) -
-				time::toTicks(part.position, project.tempo, project.sampleRate) - 1;
+			const time::Ticks last =
+				std::max<time::Ticks>(project.tempo.toTicks(partSpan(project, part).second - 1, project.sampleRate) -
+						time::toTicks(part.position, project.tempo, project.sampleRate),
+					0);
 			std::set<int> channels;
 			for (const Json& note : notes)
 				channels.insert(note.value("channel", 0));

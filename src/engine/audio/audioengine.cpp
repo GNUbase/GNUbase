@@ -2678,8 +2678,10 @@ namespace gnubase::engine
 			sequence->articulations = channel.articulations;
 			sequence->drumInput = channel.drumInput;
 			sequence->inputChannel = channel.inputChannel;
-			sequence->thruFilter = m_thruFilter;
-			sequence->thruOff = !m_recordEnableThru && !channel.monitor;
+			// Only a track with MIDI thru has something to leave out.
+			if (channel.monitor || channel.recordEnable)
+				sequence->thruFilter = m_thruFilter;
+			sequence->thruOff = !m_recordEnableThru && channel.recordEnable && !channel.monitor;
 			sequence->expressionBypass = channel.expressionBypass;
 			sequence->expressionInputs = channel.expressionInputs;
 			sequence->expressesMidi = channel.expressesMidi;

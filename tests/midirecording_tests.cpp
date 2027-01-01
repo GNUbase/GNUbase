@@ -966,6 +966,52 @@ TEST_CASE("MIDI thru leaves out what its filter and Record-Enable allows MIDI Th
 		const std::vector<std::vector<int>> monitored = record();
 		CHECK(std::count(monitored.begin(), monitored.end(), on) == 1);
 	}
+	SECTION("injected MIDI plays with its per-note expression while Record-Enable allows MIDI Thru is off")
+	{
+		set("midi.recordEnableThru", false);
+		run(client, "midi.inject",
+			{{"channel", setup.channel}, {"mpe", {{"mode", "lower"}}},
+				{"messages", {message(0, {0x91, 60, 100}), message(0, {0xD1, 50})}}});
+		run(client, "audio.render", {{"frames", 64}});
+		const std::vector<std::vector<int>> messages = played();
+		CHECK(std::count(messages.begin(), messages.end(), std::vector<int>{0x91, 60, 100}) == 1);
+		CHECK(std::count(messages.begin(), messages.end(), std::vector<int>{0xD1, 50}) == 1);
+	}
+	SECTION("a track without MIDI thru plays injected MIDI through the inserts above the divider")
+	{
+		run(client, "channel.set",
+			{{"channel", setup.channel}, {"recordEnable", false},
+				{"midiInserts",
+					{{"divider", 1},
+						{"slots", {{{"effect", "chordGenerator"}, {"parameters", {{"chord", "Octave"}}}}}}}}});
+		const bool filtered = GENERATE(false, true);
+		if (filtered)
+			set("midi.thruFilter", {{"types", {"notes"}}});
+		else
+			set("midi.recordEnableThru", false);
+		run(client, "midi.inject", {{"channel", setup.channel}, {"messages", {message(0, {0x90, 60, 100})}}});
+		run(client, "audio.render", {{"frames", 64}});
+		CHECK(played() == std::vector<std::vector<int>>{on, {0x90, 72, 100}});
+	}
+	SECTION("the chord pads play only while the track monitors")
+	{
+		run(client, "channel.set", {{"channel", setup.channel}, {"midiInput", "chordPads"}});
+		const auto pad = [&]
+		{
+			for (const std::vector<int>& bytes : {on, off})
+			{
+				run(client, "midi.keyboard", {{"chordPads", true}, {"messages", {{{"bytes", bytes}}}}});
+				run(client, "audio.render", {{"frames", 64}});
+			}
+			return played();
+		};
+		CHECK(pad() == std::vector<std::vector<int>>{on, off});
+		set("midi.recordEnableThru", false);
+		CHECK(pad().empty());
+		run(client, "channel.set", {{"channel", setup.channel}, {"monitor", true}});
+		run(client, "audio.render", {{"frames", 64}});
+		CHECK(pad() == std::vector<std::vector<int>>{on, off});
+	}
 	SECTION("a key and a pedal held as the filter comes on end with their release")
 	{
 		send(0x90, 60, 100);
@@ -1035,6 +1081,16 @@ TEST_CASE("Record in Editor records into the editor's active part, which grows t
 		run(client, "editor.set", {{"editor", "window"}, {"recordInEditor", true}});
 		run(client, "editor.close", {{"editor", "window"}});
 		CHECK(record() == Json::array({first}));
+	}
+	SECTION("the editor window's part counts before the lower zone's")
+	{
+		run(client, "transport.set", {{"midiRecordMode", "merge"}});
+		const ObjectId lower = add(8);
+		run(client, "editor.open", {{"editor", "lower"}, {"parts", {lower}}});
+		run(client, "editor.set", {{"editor", "lower"}, {"recordInEditor", true}});
+		CHECK(record() == Json::array({edited}));
+		run(client, "editor.set", {{"editor", "window"}, {"recordInEditor", false}});
+		CHECK(record() == Json::array({lower}));
 	}
 }
 
@@ -1129,13 +1185,49 @@ TEST_CASE("recorded notes keep the gap of Length Adjustment, and recorded parts 
 	for (const Json& controller : part.at("controllers"))
 		if (controller.at("number") == 121)
 		{
-			CHECK(controller.at("position") == part.at("length").get<int64_t>() - 1);
+			// The last sample before the part's end.
+			CHECK(controller.at("position") == part.at("length").get<int64_t>() - std::llround(g_beatTicks / 24000.0));
 			CHECK(controller.at("value") == 0.0);
 			channels.push_back(controller.at("channel").get<int>());
 		}
 	CHECK(channels == std::vector<int>{0, 3});
 	run(client, "history.undo"); // one step
 	CHECK(setup.parts().empty());
+}
+
+TEST_CASE(
+	"a recorded part's reset plays before the controllers that an older part after it starts with", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	run(client, "settings.set", {{"key", "midi.insertResetEvents"}, {"value", true}});
+	const Json next =
+		run(client, "midiPart.add", {{"track", setup.track}, {"position", 4 * g_beatTicks}, {"length", g_beatTicks}});
+	run(client, "controller.add",
+		{{"part", next.at("part").at("id")},
+			{"controllers", {{{"type", "controller"}, {"number", 64}, {"value", 1.0}, {"position", 0}}}}});
+	run(client, "recording.add",
+		{{"snapToBars", true},
+			{"tracks",
+				{{{"track", setup.track}, {"takes", {{{"position", 0}, {"length", g_beat}}}},
+					{"notes", {{{"position", 0}, {"length", g_beat}, {"pitch", 60}, {"velocity", 0.5}}}}}}}});
+	REQUIRE(setup.parts().size() == 2);
+
+	run(client, "transport.locate", {{"position", (4 * g_beat) - 640}});
+	run(client, "audio.render", {{"frames", 64}});
+	run(client, "midi.capture", {{"start", true}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 1280}});
+	std::vector<std::pair<std::vector<int>, int64_t>> played;
+	const Json capture = run(client, "midi.capture");
+	for (const Json& captured : capture.at("captured"))
+		if (const auto bytes = captured.at("bytes").get<std::vector<int>>();
+			bytes == std::vector<int>{0xB0, 121, 0} || bytes == std::vector<int>{0xB0, 64, 127})
+			played.emplace_back(bytes, captured.at("position").get<int64_t>());
+	REQUIRE(played.size() == 2);
+	CHECK(played[0].first.at(1) == 121);
+	CHECK(played[1].first.at(1) == 64);
+	CHECK(played[1].second - played[0].second == 1);
 }
 
 TEST_CASE("record enable follows the track selection without an undo step (#2887)", "[integration]")
