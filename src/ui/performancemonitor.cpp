@@ -140,8 +140,9 @@ namespace gnubase::ui
 		double highest = 0.0;
 		for (const Slice& slice : m_slices)
 			highest = std::max({highest, slice.peak, slice.ahead});
-		const auto* const fits = std::lower_bound(g_scales.begin(), g_scales.end(), highest);
-		m_scale = fits != g_scales.end() ? *fits : g_scales.back();
+		const auto tooSmall = static_cast<size_t>(
+			std::count_if(g_scales.begin(), g_scales.end(), [highest](double scale) { return scale < highest; }));
+		m_scale = g_scales.at(std::min(tooSmall, g_scales.size() - 1));
 		show(m_scaleText, percent(m_scale, 0));
 
 		std::vector<CurvePoint> load;
