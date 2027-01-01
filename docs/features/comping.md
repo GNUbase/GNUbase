@@ -139,13 +139,14 @@ part, which play the same then, and sets an event to another region.
 - **Show Lanes.** `EventDisplay::showLanes` (the track control `showLanes`, Show Lanes, on by default on these tracks;
   the track list's context menu: Show Lanes, the UI command `track.toggleLanesSelected`) shows an audio, instrument or
   MIDI track's lanes: a display lane per lane from 0 to the highest one its events and parts are on, below the track's
-  own lane and above its automation tracks, as high as the track unless it has a height of its own. The audio events in an audio part don't count: their
-  lanes are the part's, which the audio part editor shows ([audio-part-editor.md](audio-part-editor.md)); cycle
-  recordings don't count them either. Each shows the events and parts on that lane; `laneTakes()` names the lane each
-  display lane shows (-1 for a track's own and automation lanes), and the lanes have the track's id in `laneTracks()`. A
-  part drawn with the draw tool or a file dropped on a lane goes on that lane (`lane` of `midiPart.add`,
-  `audioPart.add`, `audioEvent.add` and `audioFile.import`). Which tracks show their lanes is view state, like folding.
-  The track list's row reaches over its lanes, with its automation rows below them.
+  own lane and above its automation tracks, as high as the track unless it has a height of its own. The audio events in
+  an audio part don't count: their lanes are the part's, which the audio part editor shows
+  ([audio-part-editor.md](audio-part-editor.md)); cycle recordings don't count them either. Each shows the events and
+  parts on that lane; `laneTakes()` names the lane each display lane shows (-1 for a track's own and automation lanes),
+  and the lanes have the track's id in `laneTracks()`. A part drawn with the draw tool or a file dropped on a lane goes
+  on that lane (`lane` of `midiPart.add`, `audioPart.add`, `audioEvent.add` and `audioFile.import`). Which tracks show
+  their lanes is view state, like folding. The track list's row reaches over its lanes, with its automation rows below
+  them.
 - **The lanes' headers** (p. 227, #3371): a `.lane-row[take]` per lane in the track's row, beside the lane, with its name,
   Lane 1 from the top, and Solo (`.lane-solo`, `.checked` while on), which sends `track.set` `soloLanes`. The track's own
   lane shows the takes on the lanes that a solo silences as muted, and they cover none that play. Hiding the lanes leaves

@@ -235,7 +235,8 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   group and effect tracks; mute, solo, read and group editing on folder tracks (one with a group channel can add write
   and trim); all but the visible tempo limits on the tempo track; all four on ruler tracks; all six on marker
   tracks; mute, lock, showThumbnails and showFrameNumbers on video tracks. A track a freeze locks has Record Enable and
-  Monitor disabled, also a MIDI track that plays into a frozen instrument track (p. 220, [render-in-place.md](render-in-place.md)).
+  Monitor disabled, also a MIDI track that plays into a frozen instrument track (p. 220,
+  [render-in-place.md](render-in-place.md)).
 - **Lock** (pp. 171-180, 192). `lock` protects the events of audio, instrument and MIDI tracks from editing, and shows on
   group and effect tracks too: a click sends `track.set` `lock`, `.checked` while on. The track controls settings dialog
   offers it; it isn't a default ([track-lock.md](track-lock.md)).
