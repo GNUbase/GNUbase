@@ -1449,7 +1449,7 @@ TEST_CASE("the automationPoint commands edit the trim curve while Trim is on (p.
 		CHECK(laneNow().at("points").size() == 2);
 	}
 
-	SECTION("trim true edits the trim curve with Trim off, on volume lanes only")
+	SECTION("trim true edits the trim curve with Trim off, on volume and cue send level lanes only")
 	{
 		run(client, "automationPoint.add", {{"lane", lane}, {"points", {step}}, {"trim", true}});
 		CHECK(laneNow().at("trim").size() == 1);
@@ -1459,7 +1459,7 @@ TEST_CASE("the automationPoint commands edit the trim curve while Trim is on (p.
 								 .at("id")
 								 .get<ObjectId>();
 		CHECK_THAT(reject(client, "automationPoint.add", {{"lane", pan}, {"points", {step}}, {"trim", true}}),
-			ContainsSubstring("only volume lanes have a trim curve"));
+			ContainsSubstring("only volume and cue send level lanes have a trim curve"));
 		// Trim mode leaves the other lanes' editing alone.
 		run(client, "automation.set", {{"trim", true}});
 		run(client, "automationPoint.add", {{"lane", pan}, {"points", {{{"position", 0}, {"value", 0.5}}}}});
