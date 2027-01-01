@@ -44,28 +44,38 @@ GNUbase's own processors, which run inside the engine (#114).
   saving with the project and loading a preset through the engine, and the same render with one and four processing
   threads; `tests/effects_tests.cpp` runs them in its reset, determinism and block-size checks, and
   `tests/rtcheck_tests.cpp` checks their real-time behavior.
-- The **filter effects** (#3361, `src/engine/processors/filters.h`, reference manual pp. 129-136): an auto filter, a
+- The **filter effects** (#3361, `src/engine/processors/filters.h`, plug-in reference pp. 129-136): an auto filter, a
   dual filter, a morph filter, a wah and a step filter. The auto filter is a low-pass, band-pass or high-pass biquad
-  with Resonance and Mix; in Auto mode its cutoff follows the peak envelope of its input or its side-chain signal from
-  100 Hz upward by Range octaves, with Attack and Release, while Manual mode uses Frequency; its Gate mutes the output
-  below -50 dB. The dual filter is a low pass below Position zero and a high pass above it, the cutoff rising towards 20
-  kHz as Position nears zero, with a short crossfade around zero and Resonance for ringing. The morph filter mixes
-  Filter A (low pass of 6, 12, 18 or 24 dB/oct, or band pass of 12 or 24) and Filter B (high pass of 6, 12, 18 or 24, or
-  band reject of 12 or 24) at one Frequency and Resonance factor, with Morph factor between them. The wah interpolates
-  the low and high pedal positions' frequency, width and gain across Pedal, as a 6 or 12 dB/oct band pass; its
-  side-chain input's envelope moves its pedal, the louder the higher. The step filter multiplies the base cutoff in ±3
-  octaves and offsets the base resonance by ±50% from 16-step cutoff and resonance patterns in eight pattern slots
-  (their 256 step parameters have ids 16 and up), with random deviation each pattern cycle, a rate as a straight, dotted
-  or triplet note value synced to the project position through the tempo map, glide between steps, Hard clip in Modern
-  mode, Mix and Output; Sync off holds the first step, since built-in audio effects take no MIDI notes. Each has factory
-  presets (`builtinPrograms`). `tests/filtereffects_tests.cpp` checks each effect's behavior, the envelope, side-chain,
-  threshold and removal, the step timing and pattern slots, random deviation, glide, hard clip, presets, golden files of
-  every effect (plain, tempo-synced for the step filter, and side-chained for the auto filter and the wah), the changes
-  without clicks, insertion, automation, saving with the project and loading a preset through the engine, and the same
-  render with one and four processing threads; `tests/effects_tests.cpp` runs them in its reset, determinism and
-  block-size checks, `tests/rtcheck_tests.cpp` checks their real-time behavior, `tests/plugin_api_tests.cpp` checks the
-  side-chain ports of the auto filter and the wah and none on the others, and `tests/plugincommands_tests.cpp` checks
-  their side-chain routings through the engine.
+  with Resonance and Mix; in Auto mode its cutoff follows the peak envelope of its input or its side-chain signal mapped
+  in decibels, from -48 dB to 0 dB across Range octaves starting at 100 Hz, with Attack and Release, while Manual mode
+  uses Frequency; its Gate mutes the output below -50 dB and keeps tracking while it is off. The dual filter is a low
+  pass below Position zero and a high pass above it, the cutoff rising towards 20 kHz as Position nears zero, with
+  Resonance for ringing; at zero it passes the signal dry and blends to the filter over the first five units either
+  side. The morph filter mixes Filter A (low pass of 6, 12, 18 or 24 dB/oct, or band pass of 6 or 12) and Filter B (high
+  pass of 6, 12, 18 or 24, or band reject of 6 or 12) at one Frequency and Resonance factor, with Morph factor between
+  them; band slopes count the dB per octave on each side of the band, so a one-biquad band pass or band reject is 6
+  dB/oct. The wah interpolates the low and high pedal positions' frequency, width (resonance, Q from 0.5 to 8) and gain
+  across Pedal, as one band pass for 6 dB/oct and two in series for 12 dB/oct, both at 0 dB at the peak; its side-chain
+  input's envelope, mapped in decibels like the auto filter's, moves its pedal. The step filter multiplies the base
+  cutoff in ±3 octaves and offsets the base resonance by ±50% from 16-step cutoff and resonance patterns in eight
+  pattern slots (their 256 step parameters have ids 16 and up), with random deviation each pattern cycle, a rate as a
+  straight, dotted or triplet note value synced to the project position through the tempo map or a free rate in Hz when
+  Sync is off, glide between steps, Hard clip in Modern mode, Mix and Output. The auto filter's and the wah's channels
+  are linked, one detector following the loudest channel, so every channel gets the same cutoff. Their filters are
+  designed only while the smoothed values move, every 16 frames counted from the last reset, and slide from one design
+  to the next with `Biquad::between`; discrete switches (filter types, Filter A and B, Slope, Modulation Auto and
+  Manual, the step filter's Filter mode and Hard clip) glide the same way, so the block size changes nothing and nothing
+  clicks. Each has factory presets (`builtinPrograms`). MIDI triggering of the step filter's steps with Sync off
+  (plug-in reference p. 134) and the wah's MIDI pedal control (p. 136) are not there yet.
+  `tests/filtereffects_tests.cpp` checks each effect's behavior, the dual filter's neutral zero, the wah's slopes and
+  peak, the linked channels, the envelope and its decibel mapping, the side-chain, threshold and removal, the step
+  timing and pattern slots, the free rate at a project position, random deviation, glide, hard clip, presets, golden
+  files of every effect (plain, tempo-synced for the step filter, and side-chained for the auto filter and the wah), the
+  changes and switches without clicks, the gate, insertion, automation through a lane on a cutoff, saving with the
+  project and loading a preset through the engine, and the same render with one and four processing threads;
+  `tests/effects_tests.cpp` runs them in its reset, determinism and block-size checks, `tests/rtcheck_tests.cpp` checks
+  their real-time behavior, `tests/plugin_api_tests.cpp` checks the side-chain ports of the auto filter and the wah and
+  none on the others, and `tests/plugincommands_tests.cpp` checks their side-chain routings through the engine.
 - The **drum chain** and the **voice chain** (#1873, `dsp::DrumChain` and `dsp::VoiceChain` in `src/engine/dsp/chains.h`)
   have the usual processing for drums and for vocals in one effect each, for quick results without an insert chain. The
   drum chain has a transient shaper (attack and sustain, whatever the level), a compressor, saturation, an equalizer

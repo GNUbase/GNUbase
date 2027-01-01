@@ -433,8 +433,8 @@ namespace gnubase::engine::processors
 					make<DrumMachine>()},
 				{{"dualFilter", "Dual filter",
 					 "A two-way filter: a low-pass below Position zero and a high-pass above it, with the cutoff set "
-					 "by "
-					 "how far Position is from zero and Resonance for ringing.",
+					 "by how far Position is from zero and Resonance for ringing. At zero it passes the signal "
+					 "unchanged.",
 					 false, filters::dualFilterParameters()},
 					make<filters::DualFilterEffect>()},
 				{{"eq", "Parametric EQ",
@@ -475,8 +475,8 @@ namespace gnubase::engine::processors
 					make<Limiter>()},
 				{{"morphFilter", "Morph filter",
 					 "Mixes a low pass or band pass (Filter A) with a high pass or band reject filter (Filter B) at "
-					 "one "
-					 "Frequency and Resonance factor, blending them with Morph factor.",
+					 "one Frequency and Resonance factor, blending them with Morph factor. Band slopes count "
+					 "the dB per octave on each side of the band.",
 					 false, filters::morphFilterParameters()},
 					make<filters::MorphFilterEffect>()},
 				{{"noise", "Noise generator", "White noise, the same samples every time.", false,
@@ -518,8 +518,8 @@ namespace gnubase::engine::processors
 					make<Sine>()},
 				{{"stepFilter", "Step filter",
 					 "A low-pass, band-pass or high-pass filter whose cutoff and resonance follow a 16-step pattern "
-					 "synced to the tempo, with eight pattern slots, random deviation each cycle, glide and Modern "
-					 "mode's hard clip.",
+					 "synced to the tempo or, with Sync off, at a free rate in Hz, with eight pattern slots, random "
+					 "deviation each cycle, glide and Modern mode's hard clip.",
 					 false, filters::stepFilterParameters()},
 					make<filters::StepFilterEffect>()},
 				{{"testSynth", "Test synth",
@@ -554,8 +554,8 @@ namespace gnubase::engine::processors
 					make<VoiceChain>()},
 				{{"wah", "Wah",
 					 "A variable-slope band-pass wah with independent low and high pedal positions for frequency, "
-					 "width and gain. Its side-chain input moves the pedal: the louder its signal, the higher the "
-					 "frequency.",
+					 "width (resonance) and gain. Its side-chain input moves the pedal: the louder its signal, the "
+					 "higher the frequency.",
 					 false, filters::wahParameters(), 1},
 					make<filters::WahEffect>()},
 			};

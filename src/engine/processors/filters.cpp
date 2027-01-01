@@ -17,6 +17,8 @@ namespace gnubase::engine::processors::filters
 	{
 		constexpr double g_baseAutoCutoff = 100.0;        // Hz, the lowest cutoff of the auto filter in Auto mode
 		constexpr double g_gateThreshold = 0.00316227766; // -50 dB: below it the auto filter's gate mutes
+		constexpr double g_envelopeFloorDb = -48.0;       // the envelope level that maps to 0; 0 dBFS maps to 1
+		constexpr double g_envelopeSnap = 1e-9;           // an envelope this close to its target has settled
 		constexpr double g_dualSplit = 5.0; // position units on each side of zero where the dual filter crossfades
 		constexpr double g_log2Octaves = 9.965784284662087; // log2(20 kHz / 20 Hz)
 		constexpr double g_butterworth2 = 0.7071067811865476;
@@ -44,8 +46,8 @@ namespace gnubase::engine::processors::filters
 		};
 
 		// A morph filter's side: the first filter's choices 0 to 3 are low passes of 6, 12, 18 and 24 dB/oct and 4
-		// and 5 band passes of 12 and 24; the second's are high passes and band rejections. Unused sections stay
-		// pass-throughs.
+		// and 5 band passes of 6 and 12 dB/oct on each side of the band; the second's are high passes and band
+		// rejections. Unused sections stay pass-throughs.
 		MorphDesign morphDesign(int choice, bool second, double sampleRate, double frequency, double qScale) noexcept
 		{
 			MorphDesign design;
@@ -105,21 +107,9 @@ namespace gnubase::engine::processors::filters
 			return design;
 		}
 
-		std::array<dsp::Biquad, 2> wahDesign(int slope, double sampleRate, double frequency, double q) noexcept
+		double envelopeLevel(double envelope) noexcept
 		{
-			std::array<dsp::Biquad, 2> sections{};
-			if (slope == 1)
-			{
-				sections[0] = dsp::Biquad::bandPass(sampleRate, frequency, q);
-				return sections;
-			}
-			const double k = (1.0 + std::sqrt(1.0 + (4.0 * q * q))) / (2.0 * q);
-			const double nyquist = 0.45 * sampleRate;
-			const double low = std::clamp(frequency / k, 10.0, nyquist);
-			const double high = std::clamp(frequency * k, 10.0, nyquist);
-			sections[0] = dsp::Biquad::highPass1(sampleRate, low);
-			sections[1] = dsp::Biquad::lowPass1(sampleRate, high);
-			return sections;
+			return std::clamp((dsp::gainToDb(envelope) - g_envelopeFloorDb) / -g_envelopeFloorDb, 0.0, 1.0);
 		}
 
 		double randomBipolar(uint64_t seed, int64_t index) noexcept
@@ -140,6 +130,7 @@ namespace gnubase::engine::processors::filters
 	void AutoFilter::prepare(double sampleRate, uint32_t /*maxFrames*/)
 	{
 		m_sampleRate = sampleRate;
+		m_morphFrames = static_cast<uint32_t>(std::max(1L, std::lround(dsp::g_smoothingSeconds * sampleRate)));
 		m_outputSm.setTime(dsp::g_smoothingSeconds, sampleRate);
 		m_resonanceSm.setTime(dsp::g_smoothingSeconds, sampleRate);
 		m_rangeSm.setTime(dsp::g_smoothingSeconds, sampleRate);
@@ -150,10 +141,12 @@ namespace gnubase::engine::processors::filters
 
 	void AutoFilter::reset() noexcept
 	{
-		m_envelope.fill(0.0);
-		m_gateGain.fill(m_gate ? 0.0 : 1.0);
+		m_envelope = 0.0;
+		m_gateGain = m_gate ? 0.0 : 1.0;
 		for (dsp::BiquadState& state : m_state)
 			state = {};
+		m_frame = 0;
+		m_discrete = false;
 		m_fresh = true;
 		update();
 		m_outputSm.finish();
@@ -161,6 +154,14 @@ namespace gnubase::engine::processors::filters
 		m_rangeSm.finish();
 		m_frequencyLogSm.finish();
 		m_mixSm.finish();
+		const double nyquist = 0.45 * m_sampleRate;
+		const double cutoff =
+			std::clamp(m_mode == 1 ? std::exp2(m_frequencyLogSm.value()) : g_baseAutoCutoff, 20.0, nyquist);
+		const double q = g_butterworth2 + (7.292893218813452 * (m_resonanceSm.value() / 100.0));
+		m_design.snap(designFilter(cutoff, q));
+		m_designCutoff = cutoff;
+		m_designQ = q;
+		m_designType = m_type;
 	}
 
 	void AutoFilter::setParameter(uint32_t id, double value) noexcept
@@ -168,8 +169,16 @@ namespace gnubase::engine::processors::filters
 		switch (id)
 		{
 		case FilterType:
-			m_type = static_cast<int>(dsp::clampParameter(value, 0.0, 2.0, true));
+		{
+			const int type = static_cast<int>(dsp::clampParameter(value, 0.0, 2.0, true));
+			if (type != m_type)
+			{
+				m_type = type;
+				if (!m_fresh)
+					m_discrete = true;
+			}
 			break;
+		}
 		case Output:
 			m_outputDb = dsp::clampParameter(value, -24.0, 24.0);
 			break;
@@ -177,8 +186,16 @@ namespace gnubase::engine::processors::filters
 			m_resonance = dsp::clampParameter(value, 0.0, 100.0);
 			break;
 		case Mode:
-			m_mode = static_cast<int>(dsp::clampParameter(value, 0.0, 1.0, true));
+		{
+			const int mode = static_cast<int>(dsp::clampParameter(value, 0.0, 1.0, true));
+			if (mode != m_mode)
+			{
+				m_mode = mode;
+				if (!m_fresh)
+					m_discrete = true;
+			}
 			break;
+		}
 		case Range:
 			m_range = dsp::clampParameter(value, 0.0, 8.0);
 			break;
@@ -216,6 +233,11 @@ namespace gnubase::engine::processors::filters
 		m_gateOpenCoef = dsp::smoothingCoefficient(0.002, m_sampleRate);
 	}
 
+	std::array<dsp::Biquad, 1> AutoFilter::designFilter(double cutoff, double q) const noexcept
+	{
+		return {singleFilter(m_type, m_sampleRate, cutoff, q)};
+	}
+
 	void AutoFilter::process(float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t /*measureFrom*/,
 		const float* const* sideChain, int sideChainChannels) noexcept
 	{
@@ -223,44 +245,68 @@ namespace gnubase::engine::processors::filters
 			return;
 		const int count = std::min(channels, dsp::g_maxChannels);
 		const bool routed = sideChain != nullptr && sideChainChannels > 0;
+		const int detected = routed ? std::min(sideChainChannels, dsp::g_maxChannels) : count;
+		const float* const* const detector = routed ? sideChain : audio;
 		const double nyquist = 0.45 * m_sampleRate;
+		const bool fresh = m_fresh;
 		m_fresh = m_fresh && begin == end;
 		for (uint32_t i = begin; i < end; ++i)
 		{
+			const uint64_t frame = m_frame + (i - begin);
+			const bool snap = fresh && frame == 0;
 			const double output = m_outputSm.next();
 			const double resonance = m_resonanceSm.next();
 			const double range = m_rangeSm.next();
 			const double logFrequency = m_frequencyLogSm.next();
 			const double mix = m_mixSm.next();
+			double peak = 0.0;
+			for (int c = 0; c < detected; ++c)
+				peak = std::max(peak, std::abs(static_cast<double>(detector[c][i])));
+			const double coefficient = peak > m_envelope ? m_attackCoef : m_releaseCoef;
+			m_envelope = peak + ((m_envelope - peak) * coefficient);
+			if (m_envelope < 1e-12)
+				m_envelope = 0.0;
+			else if (std::abs(m_envelope - peak) < g_envelopeSnap)
+				m_envelope = peak;
+			const double level = envelopeLevel(m_envelope);
+			const double cutoffHz = std::clamp(
+				m_mode == 1 ? std::exp2(logFrequency) : g_baseAutoCutoff * std::exp2(level * range), 20.0, nyquist);
 			const double q = g_butterworth2 + (7.292893218813452 * (resonance / 100.0));
+			const double gateTarget = (m_gate && m_envelope <= g_gateThreshold) ? 0.0 : 1.0;
+			m_gateGain += (gateTarget - m_gateGain) * (gateTarget > m_gateGain ? m_gateOpenCoef : m_releaseCoef);
+			if (m_gateGain < 1e-6 && gateTarget == 0.0)
+				m_gateGain = 0.0;
+			else if (std::abs(m_gateGain - gateTarget) < g_envelopeSnap)
+				m_gateGain = gateTarget;
+			const bool changed = cutoffHz != m_designCutoff || q != m_designQ || m_type != m_designType;
+			if (m_discrete)
+			{
+				m_design.start(designFilter(cutoffHz, q), snap ? 0.0 : static_cast<double>(m_morphFrames));
+				m_designCutoff = cutoffHz;
+				m_designQ = q;
+				m_designType = m_type;
+				m_discrete = false;
+			}
+			else if (changed && !m_design.switching() && (snap || frame % detail::g_designInterval == 0))
+			{
+				m_design.start(designFilter(cutoffHz, q), snap ? 0.0 : static_cast<double>(detail::g_designInterval));
+				m_designCutoff = cutoffHz;
+				m_designQ = q;
+				m_designType = m_type;
+			}
+			const std::array<dsp::Biquad, 1> coefficientSet = m_design.coefficients();
+			const dsp::Biquad& filter = coefficientSet[0];
+			const double gain = m_gateGain * output;
 			for (int c = 0; c < count; ++c)
 			{
 				const double x = audio[c][i];
-				const int source = std::min(c, sideChainChannels - 1);
-				const double signal = routed ? std::abs(sideChain[source][i]) : std::abs(x);
-				double& envelope = m_envelope[static_cast<size_t>(c)];
-				const double coefficient = signal > envelope ? m_attackCoef : m_releaseCoef;
-				envelope = signal + ((envelope - signal) * coefficient);
-				if (envelope < 1e-12)
-					envelope = 0.0;
-				const double cutoffHz =
-					std::clamp(m_mode == 1 ? std::exp2(logFrequency) : g_baseAutoCutoff * std::exp2(envelope * range),
-						20.0, nyquist);
-				const dsp::Biquad filter = singleFilter(m_type, m_sampleRate, cutoffHz, q);
 				const double wet = m_state[static_cast<size_t>(c)].process(filter, x);
-				double value = (mix * wet) + ((1.0 - mix) * x);
-				if (m_gate)
-				{
-					const double target = envelope > g_gateThreshold ? 1.0 : 0.0;
-					double& gate = m_gateGain[static_cast<size_t>(c)];
-					gate += (target - gate) * (target > gate ? m_gateOpenCoef : m_releaseCoef);
-					if (gate < 1e-6 && target == 0.0)
-						gate = 0.0;
-					value *= gate;
-				}
-				audio[c][i] = static_cast<float>(value * output);
+				const double value = ((mix * wet) + ((1.0 - mix) * x)) * gain;
+				audio[c][i] = static_cast<float>(value);
 			}
+			m_design.advance();
 		}
+		m_frame += end - begin;
 	}
 
 	DualFilter::DualFilter()
@@ -282,10 +328,12 @@ namespace gnubase::engine::processors::filters
 			state = {};
 		for (dsp::BiquadState& state : m_highState)
 			state = {};
+		m_frame = 0;
 		m_fresh = true;
 		update();
 		m_positionSm.finish();
 		m_resonanceSm.finish();
+		designAt(m_positionSm.value(), m_resonanceSm.value());
 	}
 
 	void DualFilter::setParameter(uint32_t id, double value) noexcept
@@ -311,15 +359,33 @@ namespace gnubase::engine::processors::filters
 		m_resonanceSm.set(m_resonance, glide);
 	}
 
+	void DualFilter::designAt(double position, double resonance) noexcept
+	{
+		const double nyquist = 0.45 * m_sampleRate;
+		const double q = g_butterworth2 + (7.292893218813452 * (resonance / 100.0));
+		const double p = position / 100.0;
+		const double lowAmount = std::clamp(-p, 0.0, 1.0);
+		const double highAmount = std::clamp(p, 0.0, 1.0);
+		const double lowHz = std::clamp(20.0 * std::exp2((1.0 - lowAmount) * g_log2Octaves), 20.0, nyquist);
+		const double highHz = std::clamp(20.0 * std::exp2(highAmount * g_log2Octaves), 20.0, nyquist);
+		m_design.snap({dsp::Biquad::lowPass(m_sampleRate, lowHz, q), dsp::Biquad::highPass(m_sampleRate, highHz, q)});
+		m_designLow = lowHz;
+		m_designHigh = highHz;
+		m_designQ = q;
+	}
+
 	void DualFilter::process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept
 	{
 		if (audio == nullptr || channels <= 0)
 			return;
 		const int count = std::min(channels, dsp::g_maxChannels);
 		const double nyquist = 0.45 * m_sampleRate;
+		const bool fresh = m_fresh;
 		m_fresh = m_fresh && begin == end;
 		for (uint32_t i = begin; i < end; ++i)
 		{
+			const uint64_t frame = m_frame + (i - begin);
+			const bool snap = fresh && frame == 0;
 			const double position = m_positionSm.next();
 			const double resonance = m_resonanceSm.next();
 			const double q = g_butterworth2 + (7.292893218813452 * (resonance / 100.0));
@@ -328,18 +394,31 @@ namespace gnubase::engine::processors::filters
 			const double highAmount = std::clamp(p, 0.0, 1.0);
 			const double lowHz = std::clamp(20.0 * std::exp2((1.0 - lowAmount) * g_log2Octaves), 20.0, nyquist);
 			const double highHz = std::clamp(20.0 * std::exp2(highAmount * g_log2Octaves), 20.0, nyquist);
-			const dsp::Biquad low = dsp::Biquad::lowPass(m_sampleRate, lowHz, q);
-			const dsp::Biquad high = dsp::Biquad::highPass(m_sampleRate, highHz, q);
-			const double cross = std::clamp((position + g_dualSplit) / (2.0 * g_dualSplit), 0.0, 1.0);
-			const double blend = cross * cross * (3.0 - (2.0 * cross));
+			const bool changed = lowHz != m_designLow || highHz != m_designHigh || q != m_designQ;
+			if (changed && !m_design.switching() && (snap || frame % detail::g_designInterval == 0))
+			{
+				const std::array<dsp::Biquad, 2> design = {
+					dsp::Biquad::lowPass(m_sampleRate, lowHz, q), dsp::Biquad::highPass(m_sampleRate, highHz, q)};
+				m_design.start(design, snap ? 0.0 : static_cast<double>(detail::g_designInterval));
+				m_designLow = lowHz;
+				m_designHigh = highHz;
+				m_designQ = q;
+			}
+			const std::array<dsp::Biquad, 2> filters = m_design.coefficients();
+			const double amount = std::clamp(std::abs(position) / g_dualSplit, 0.0, 1.0);
+			const double weight = amount * amount * (3.0 - (2.0 * amount));
 			for (int c = 0; c < count; ++c)
 			{
+				const size_t channel = static_cast<size_t>(c);
 				const double x = audio[c][i];
-				const double lowOut = m_lowState[static_cast<size_t>(c)].process(low, x);
-				const double highOut = m_highState[static_cast<size_t>(c)].process(high, x);
-				audio[c][i] = static_cast<float>(((1.0 - blend) * lowOut) + (blend * highOut));
+				const double lowOut = m_lowState[channel].process(filters[0], x);
+				const double highOut = m_highState[channel].process(filters[1], x);
+				const double filtered = position < 0.0 ? lowOut : highOut;
+				audio[c][i] = static_cast<float>(((1.0 - weight) * x) + (weight * filtered));
 			}
+			m_design.advance();
 		}
+		m_frame += end - begin;
 	}
 
 	MorphFilter::MorphFilter()
@@ -350,6 +429,7 @@ namespace gnubase::engine::processors::filters
 	void MorphFilter::prepare(double sampleRate, uint32_t /*maxFrames*/)
 	{
 		m_sampleRate = sampleRate;
+		m_morphFrames = static_cast<uint32_t>(std::max(1L, std::lround(dsp::g_smoothingSeconds * sampleRate)));
 		m_resonanceSm.setTime(dsp::g_smoothingSeconds, sampleRate);
 		m_frequencyLogSm.setTime(dsp::g_smoothingSeconds, sampleRate);
 		m_morphSm.setTime(dsp::g_smoothingSeconds, sampleRate);
@@ -364,11 +444,20 @@ namespace gnubase::engine::processors::filters
 		for (auto& states : m_stateB)
 			for (dsp::BiquadState& state : states)
 				state = {};
+		m_frame = 0;
+		m_discrete = false;
 		m_fresh = true;
 		update();
 		m_resonanceSm.finish();
 		m_frequencyLogSm.finish();
 		m_morphSm.finish();
+		const double frequency = std::clamp(std::exp2(m_frequencyLogSm.value()), 20.0, 0.45 * m_sampleRate);
+		const double qScale = 1.0 + (4.0 * (m_resonanceSm.value() / 100.0));
+		m_design.snap(designFilters(frequency, qScale));
+		m_designFrequency = frequency;
+		m_designQScale = qScale;
+		m_designA = m_filterA;
+		m_designB = m_filterB;
 	}
 
 	void MorphFilter::setParameter(uint32_t id, double value) noexcept
@@ -376,11 +465,27 @@ namespace gnubase::engine::processors::filters
 		switch (id)
 		{
 		case FilterA:
-			m_filterA = static_cast<int>(dsp::clampParameter(value, 0.0, 5.0, true));
+		{
+			const int choice = static_cast<int>(dsp::clampParameter(value, 0.0, 5.0, true));
+			if (choice != m_filterA)
+			{
+				m_filterA = choice;
+				if (!m_fresh)
+					m_discrete = true;
+			}
 			break;
+		}
 		case FilterB:
-			m_filterB = static_cast<int>(dsp::clampParameter(value, 0.0, 5.0, true));
+		{
+			const int choice = static_cast<int>(dsp::clampParameter(value, 0.0, 5.0, true));
+			if (choice != m_filterB)
+			{
+				m_filterB = choice;
+				if (!m_fresh)
+					m_discrete = true;
+			}
 			break;
+		}
 		case Resonance:
 			m_resonance = dsp::clampParameter(value, 0.0, 100.0);
 			break;
@@ -404,35 +509,65 @@ namespace gnubase::engine::processors::filters
 		m_morphSm.set(m_morph, glide);
 	}
 
+	std::array<dsp::Biquad, 4> MorphFilter::designFilters(double frequency, double qScale) const noexcept
+	{
+		const MorphDesign first = morphDesign(m_filterA, false, m_sampleRate, frequency, qScale);
+		const MorphDesign second = morphDesign(m_filterB, true, m_sampleRate, frequency, qScale);
+		return {first.sections[0], first.sections[1], second.sections[0], second.sections[1]};
+	}
+
 	void MorphFilter::process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept
 	{
 		if (audio == nullptr || channels <= 0)
 			return;
 		const int count = std::min(channels, dsp::g_maxChannels);
 		const double nyquist = 0.45 * m_sampleRate;
+		const bool fresh = m_fresh;
 		m_fresh = m_fresh && begin == end;
 		for (uint32_t i = begin; i < end; ++i)
 		{
+			const uint64_t frame = m_frame + (i - begin);
+			const bool snap = fresh && frame == 0;
 			const double resonance = m_resonanceSm.next();
 			const double frequency = std::clamp(std::exp2(m_frequencyLogSm.next()), 20.0, nyquist);
-			const double morph = m_morphSm.next();
+			const double mix = m_morphSm.next() / 100.0;
 			const double qScale = 1.0 + (4.0 * (resonance / 100.0));
-			const MorphDesign first = morphDesign(m_filterA, false, m_sampleRate, frequency, qScale);
-			const MorphDesign second = morphDesign(m_filterB, true, m_sampleRate, frequency, qScale);
-			const double mix = morph / 100.0;
+			const bool changed = frequency != m_designFrequency || qScale != m_designQScale || m_filterA != m_designA ||
+				m_filterB != m_designB;
+			if (m_discrete)
+			{
+				m_design.start(designFilters(frequency, qScale), snap ? 0.0 : static_cast<double>(m_morphFrames));
+				m_designFrequency = frequency;
+				m_designQScale = qScale;
+				m_designA = m_filterA;
+				m_designB = m_filterB;
+				m_discrete = false;
+			}
+			else if (changed && !m_design.switching() && (snap || frame % detail::g_designInterval == 0))
+			{
+				m_design.start(
+					designFilters(frequency, qScale), snap ? 0.0 : static_cast<double>(detail::g_designInterval));
+				m_designFrequency = frequency;
+				m_designQScale = qScale;
+				m_designA = m_filterA;
+				m_designB = m_filterB;
+			}
+			const std::array<dsp::Biquad, 4> filters = m_design.coefficients();
 			for (int c = 0; c < count; ++c)
 			{
+				const size_t channel = static_cast<size_t>(c);
 				const double x = audio[c][i];
 				double a = x;
 				double b = x;
-				for (size_t k = 0; k < 2; ++k)
-				{
-					a = m_stateA[static_cast<size_t>(c)][k].process(first.sections[k], a);
-					b = m_stateB[static_cast<size_t>(c)][k].process(second.sections[k], b);
-				}
+				a = m_stateA[channel][0].process(filters[0], a);
+				a = m_stateA[channel][1].process(filters[1], a);
+				b = m_stateB[channel][0].process(filters[2], b);
+				b = m_stateB[channel][1].process(filters[3], b);
 				audio[c][i] = static_cast<float>(((1.0 - mix) * a) + (mix * b));
 			}
+			m_design.advance();
 		}
+		m_frame += end - begin;
 	}
 
 	Wah::Wah()
@@ -443,14 +578,14 @@ namespace gnubase::engine::processors::filters
 	void Wah::prepare(double sampleRate, uint32_t /*maxFrames*/)
 	{
 		m_sampleRate = sampleRate;
+		m_morphFrames = static_cast<uint32_t>(std::max(1L, std::lround(dsp::g_smoothingSeconds * sampleRate)));
 		m_freqLowLog.setTime(dsp::g_smoothingSeconds, sampleRate);
 		m_freqHighLog.setTime(dsp::g_smoothingSeconds, sampleRate);
 		m_widthLowSm.setTime(dsp::g_smoothingSeconds, sampleRate);
 		m_widthHighSm.setTime(dsp::g_smoothingSeconds, sampleRate);
 		m_gainLowSm.setTime(dsp::g_smoothingSeconds, sampleRate);
 		m_gainHighSm.setTime(dsp::g_smoothingSeconds, sampleRate);
-		for (dsp::Smoothed& pedal : m_pedalSm)
-			pedal.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_pedalSm.setTime(dsp::g_smoothingSeconds, sampleRate);
 		m_sideAttackCoef = dsp::smoothingCoefficient(0.002, sampleRate);
 		m_sideReleaseCoef = dsp::smoothingCoefficient(0.1, sampleRate);
 		reset();
@@ -461,7 +596,9 @@ namespace gnubase::engine::processors::filters
 		for (auto& states : m_state)
 			for (dsp::BiquadState& state : states)
 				state = {};
-		m_sideEnvelope.fill(0.0);
+		m_sideEnvelope = 0.0;
+		m_frame = 0;
+		m_discrete = false;
 		m_fresh = true;
 		update();
 		m_freqLowLog.finish();
@@ -470,8 +607,17 @@ namespace gnubase::engine::processors::filters
 		m_widthHighSm.finish();
 		m_gainLowSm.finish();
 		m_gainHighSm.finish();
-		for (dsp::Smoothed& pedal : m_pedalSm)
-			pedal.finish();
+		m_pedalSm.finish();
+		const double t = std::clamp(m_pedalSm.value(), 0.0, 100.0) / 100.0;
+		const double frequency =
+			std::clamp(std::exp2(m_freqLowLog.value() + ((m_freqHighLog.value() - m_freqLowLog.value()) * t)), 20.0,
+				0.45 * m_sampleRate);
+		const double width = m_widthLowSm.value() + ((m_widthHighSm.value() - m_widthLowSm.value()) * t);
+		const double q = 0.5 + (7.5 * (width / 100.0));
+		m_design.snap(designFilter(frequency, q));
+		m_designFrequency = frequency;
+		m_designQ = q;
+		m_designSlope = m_slope;
 	}
 
 	void Wah::setParameter(uint32_t id, double value) noexcept
@@ -500,8 +646,16 @@ namespace gnubase::engine::processors::filters
 			m_gainHigh = dsp::clampParameter(value, -24.0, 24.0);
 			break;
 		case Slope:
-			m_slope = static_cast<int>(dsp::clampParameter(value, 0.0, 1.0, true));
+		{
+			const int slope = static_cast<int>(dsp::clampParameter(value, 0.0, 1.0, true));
+			if (slope != m_slope)
+			{
+				m_slope = slope;
+				if (!m_fresh)
+					m_discrete = true;
+			}
 			break;
+		}
 		default:
 			return;
 		}
@@ -517,8 +671,13 @@ namespace gnubase::engine::processors::filters
 		m_widthHighSm.set(m_widthHigh, glide);
 		m_gainLowSm.set(m_gainLow, glide);
 		m_gainHighSm.set(m_gainHigh, glide);
-		for (dsp::Smoothed& pedal : m_pedalSm)
-			pedal.set(m_pedal, glide);
+		m_pedalSm.set(m_pedal, glide);
+	}
+
+	std::array<dsp::Biquad, 2> Wah::designFilter(double frequency, double q) const noexcept
+	{
+		const dsp::Biquad band = dsp::Biquad::bandPass(m_sampleRate, frequency, q);
+		return {band, m_slope == 1 ? band : dsp::Biquad{}};
 	}
 
 	void Wah::process(float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t /*measureFrom*/,
@@ -528,46 +687,71 @@ namespace gnubase::engine::processors::filters
 			return;
 		const int count = std::min(channels, dsp::g_maxChannels);
 		const bool routed = sideChain != nullptr && sideChainChannels > 0;
+		const int detected = routed ? std::min(sideChainChannels, dsp::g_maxChannels) : 0;
 		const double nyquist = 0.45 * m_sampleRate;
+		const bool fresh = m_fresh;
 		m_fresh = m_fresh && begin == end;
 		for (uint32_t i = begin; i < end; ++i)
 		{
+			const uint64_t frame = m_frame + (i - begin);
+			const bool snap = fresh && frame == 0;
 			const double logLow = m_freqLowLog.next();
 			const double logHigh = m_freqHighLog.next();
 			const double widthLow = m_widthLowSm.next();
 			const double widthHigh = m_widthHighSm.next();
 			const double gainLow = m_gainLowSm.next();
 			const double gainHigh = m_gainHighSm.next();
+			if (routed)
+			{
+				double peak = 0.0;
+				for (int c = 0; c < detected; ++c)
+					peak = std::max(peak, std::abs(static_cast<double>(sideChain[c][i])));
+				const double coefficient = peak > m_sideEnvelope ? m_sideAttackCoef : m_sideReleaseCoef;
+				m_sideEnvelope = peak + ((m_sideEnvelope - peak) * coefficient);
+				if (m_sideEnvelope < 1e-12)
+					m_sideEnvelope = 0.0;
+				else if (std::abs(m_sideEnvelope - peak) < g_envelopeSnap)
+					m_sideEnvelope = peak;
+				m_pedalSm.setTarget(envelopeLevel(m_sideEnvelope) * 100.0);
+			}
+			else
+			{
+				m_pedalSm.setTarget(m_pedal);
+			}
+			const double pedal = std::clamp(m_pedalSm.next(), 0.0, 100.0);
+			const double t = pedal / 100.0;
+			const double frequency = std::clamp(std::exp2(logLow + ((logHigh - logLow) * t)), 20.0, nyquist);
+			const double width = widthLow + ((widthHigh - widthLow) * t);
+			const double q = 0.5 + (7.5 * (width / 100.0));
+			const double gain = dsp::dbToGain(gainLow + ((gainHigh - gainLow) * t));
+			const bool changed = frequency != m_designFrequency || q != m_designQ || m_slope != m_designSlope;
+			if (m_discrete)
+			{
+				m_design.start(designFilter(frequency, q), snap ? 0.0 : static_cast<double>(m_morphFrames));
+				m_designFrequency = frequency;
+				m_designQ = q;
+				m_designSlope = m_slope;
+				m_discrete = false;
+			}
+			else if (changed && !m_design.switching() && (snap || frame % detail::g_designInterval == 0))
+			{
+				m_design.start(designFilter(frequency, q), snap ? 0.0 : static_cast<double>(detail::g_designInterval));
+				m_designFrequency = frequency;
+				m_designQ = q;
+				m_designSlope = m_slope;
+			}
+			const std::array<dsp::Biquad, 2> filters = m_design.coefficients();
 			for (int c = 0; c < count; ++c)
 			{
-				if (routed)
-				{
-					const int source = std::min(c, sideChainChannels - 1);
-					const double signal = std::abs(sideChain[source][i]);
-					double& envelope = m_sideEnvelope[static_cast<size_t>(c)];
-					const double coefficient = signal > envelope ? m_sideAttackCoef : m_sideReleaseCoef;
-					envelope = signal + ((envelope - signal) * coefficient);
-					if (envelope < 1e-12)
-						envelope = 0.0;
-					m_pedalSm[static_cast<size_t>(c)].setTarget(std::clamp(envelope, 0.0, 1.0) * 100.0);
-				}
-				else
-				{
-					m_pedalSm[static_cast<size_t>(c)].setTarget(m_pedal);
-				}
-				const double pedal = std::clamp(m_pedalSm[static_cast<size_t>(c)].next(), 0.0, 100.0);
-				const double t = pedal / 100.0;
-				const double frequency = std::clamp(std::exp2(logLow + ((logHigh - logLow) * t)), 20.0, nyquist);
-				const double width = widthLow + ((widthHigh - widthLow) * t);
-				const double q = 0.5 + (7.5 * (width / 100.0));
-				const double gain = dsp::dbToGain(gainLow + ((gainHigh - gainLow) * t));
-				const std::array<dsp::Biquad, 2> filter = wahDesign(m_slope, m_sampleRate, frequency, q);
+				const size_t channel = static_cast<size_t>(c);
 				double value = audio[c][i];
-				value = m_state[static_cast<size_t>(c)][0].process(filter[0], value);
-				value = m_state[static_cast<size_t>(c)][1].process(filter[1], value);
+				value = m_state[channel][0].process(filters[0], value);
+				value = m_state[channel][1].process(filters[1], value);
 				audio[c][i] = static_cast<float>(value * gain);
 			}
+			m_design.advance();
 		}
+		m_frame += end - begin;
 	}
 
 	StepFilter::StepFilter()
@@ -582,9 +766,14 @@ namespace gnubase::engine::processors::filters
 	void StepFilter::prepare(double sampleRate, uint32_t /*maxFrames*/)
 	{
 		m_sampleRate = sampleRate;
+		m_morphFrames = static_cast<uint32_t>(std::max(1L, std::lround(dsp::g_smoothingSeconds * sampleRate)));
 		m_lfo.prepare(sampleRate);
 		m_mixSm.setTime(dsp::g_smoothingSeconds, sampleRate);
 		m_outputSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_hardClipSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_modernSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_cutoffLogSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_resonanceSm.setTime(dsp::g_smoothingSeconds, sampleRate);
 		reset();
 	}
 
@@ -597,6 +786,8 @@ namespace gnubase::engine::processors::filters
 		m_randomPattern = -1;
 		m_randomCutoff = 0.0;
 		m_randomResonance = 0.0;
+		m_frame = 0;
+		m_discrete = false;
 		m_started = false;
 		m_fresh = true;
 		update();
@@ -604,6 +795,14 @@ namespace gnubase::engine::processors::filters
 		m_outputSm.finish();
 		m_cutoffLogSm.finish();
 		m_resonanceSm.finish();
+		m_hardClipSm.finish();
+		m_modernSm.finish();
+		const double cutoff = std::clamp(std::exp2(m_cutoffLogSm.value()), 20.0, 0.45 * m_sampleRate);
+		const double q = g_butterworth2 + (7.292893218813452 * (m_resonanceSm.value() / 100.0));
+		m_design.snap(designFilter(cutoff, q));
+		m_designCutoff = cutoff;
+		m_designQ = q;
+		m_designType = m_type;
 	}
 
 	void StepFilter::setParameter(uint32_t id, double value) noexcept
@@ -623,8 +822,16 @@ namespace gnubase::engine::processors::filters
 		switch (id)
 		{
 		case FilterType:
-			m_type = static_cast<int>(dsp::clampParameter(value, 0.0, 2.0, true));
+		{
+			const int type = static_cast<int>(dsp::clampParameter(value, 0.0, 2.0, true));
+			if (type != m_type)
+			{
+				m_type = type;
+				if (!m_fresh)
+					m_discrete = true;
+			}
 			break;
+		}
 		case FilterMode:
 			m_mode = static_cast<int>(dsp::clampParameter(value, 0.0, 1.0, true));
 			break;
@@ -661,6 +868,9 @@ namespace gnubase::engine::processors::filters
 		case Pattern:
 			m_pattern = static_cast<int>(dsp::clampParameter(value, 0.0, 7.0, true));
 			break;
+		case RateHz:
+			m_rateHz = dsp::clampParameter(value, 0.01, 20.0);
+			break;
 		default:
 			return;
 		}
@@ -674,14 +884,21 @@ namespace gnubase::engine::processors::filters
 
 	void StepFilter::update() noexcept
 	{
-		m_lfo.setRate(1.0, m_sync, m_rate);
+		m_lfo.setRate(m_rateHz, m_sync, m_rate);
 		m_lfo.setFactor(1);
 		const bool glide = !m_fresh;
 		m_mixSm.set(m_mix, glide);
 		m_outputSm.set(dsp::dbToGain(m_outputDb), glide);
+		m_hardClipSm.set(m_hardClip, glide);
+		m_modernSm.set(m_mode == 1 ? 1.0 : 0.0, glide);
 		const double glideSeconds = dsp::g_smoothingSeconds + ((m_glide / 100.0) * 0.18);
 		m_cutoffLogSm.setTime(glideSeconds, m_sampleRate);
 		m_resonanceSm.setTime(glideSeconds, m_sampleRate);
+	}
+
+	std::array<dsp::Biquad, 1> StepFilter::designFilter(double cutoff, double q) const noexcept
+	{
+		return {singleFilter(m_type, m_sampleRate, cutoff, q)};
 	}
 
 	void StepFilter::process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept
@@ -690,14 +907,17 @@ namespace gnubase::engine::processors::filters
 			return;
 		const int count = std::min(channels, dsp::g_maxChannels);
 		const double nyquist = 0.45 * m_sampleRate;
+		const bool fresh = m_fresh;
 		m_fresh = m_fresh && begin == end;
 		for (uint32_t i = begin; i < end; ++i)
 		{
+			const uint64_t frame = m_frame + (i - begin);
+			const bool snap = fresh && frame == 0;
 			const double output = m_outputSm.next();
 			const double mix = m_mixSm.next();
-			double cycles = m_lfo.next(i);
-			if (!m_sync)
-				cycles = 0.0;
+			const double modern = m_modernSm.next();
+			const double hardClip = m_hardClipSm.next();
+			const double cycles = m_lfo.next(i);
 			const auto whole = static_cast<int64_t>(std::floor(cycles));
 			const int step = static_cast<int>(((whole % 16) + 16) % 16);
 			const int64_t patternCycle = whole >= 0 ? whole / 16 : -(((-whole) + 15) / 16);
@@ -726,19 +946,37 @@ namespace gnubase::engine::processors::filters
 			const double cutoff = std::clamp(std::exp2(m_cutoffLogSm.next()), 20.0, nyquist);
 			const double res = std::clamp(m_resonanceSm.next(), 0.0, 100.0);
 			const double q = g_butterworth2 + (7.292893218813452 * (res / 100.0));
-			const dsp::Biquad filter = singleFilter(m_type, m_sampleRate, cutoff, q);
-			const bool clip = m_mode == 1 && m_hardClip > 0.0;
-			const double drive = 1.0 + ((m_hardClip / 100.0) * 9.0);
+			const double drive = 1.0 + ((hardClip / 100.0) * 9.0);
+			const bool changed = cutoff != m_designCutoff || q != m_designQ || m_type != m_designType;
+			if (m_discrete)
+			{
+				m_design.start(designFilter(cutoff, q), snap ? 0.0 : static_cast<double>(m_morphFrames));
+				m_designCutoff = cutoff;
+				m_designQ = q;
+				m_designType = m_type;
+				m_discrete = false;
+			}
+			else if (changed && !m_design.switching() && (snap || frame % detail::g_designInterval == 0))
+			{
+				m_design.start(designFilter(cutoff, q), snap ? 0.0 : static_cast<double>(detail::g_designInterval));
+				m_designCutoff = cutoff;
+				m_designQ = q;
+				m_designType = m_type;
+			}
+			const std::array<dsp::Biquad, 1> coefficientSet = m_design.coefficients();
+			const dsp::Biquad& filter = coefficientSet[0];
 			for (int c = 0; c < count; ++c)
 			{
 				const double x = audio[c][i];
 				double wet = m_state[static_cast<size_t>(c)].process(filter, x);
-				if (clip)
-					wet = std::clamp(wet * drive, -1.0, 1.0);
+				const double clipped = std::clamp(wet * drive, -1.0, 1.0);
+				wet += (clipped - wet) * modern;
 				const double value = (mix * wet) + ((1.0 - mix) * x);
 				audio[c][i] = static_cast<float>(value * output);
 			}
+			m_design.advance();
 		}
+		m_frame += end - begin;
 	}
 
 	namespace
@@ -794,11 +1032,11 @@ namespace gnubase::engine::processors::filters
 		using E = MorphFilter;
 		return {choice(E::FilterA, "Filter A",
 					{"Low pass 6 dB/oct", "Low pass 12 dB/oct", "Low pass 18 dB/oct", "Low pass 24 dB/oct",
-						"Band pass 12 dB/oct", "Band pass 24 dB/oct"},
+						"Band pass 6 dB/oct", "Band pass 12 dB/oct"},
 					3.0),
 			choice(E::FilterB, "Filter B",
 				{"High pass 6 dB/oct", "High pass 12 dB/oct", "High pass 18 dB/oct", "High pass 24 dB/oct",
-					"Band reject 12 dB/oct", "Band reject 24 dB/oct"},
+					"Band reject 6 dB/oct", "Band reject 12 dB/oct"},
 				3.0),
 			number(E::Resonance, "Resonance factor", 0.0, 100.0, 50.0, "%"),
 			number(E::Frequency, "Frequency", 20.0, 20000.0, 1000.0, "Hz"),
@@ -811,8 +1049,8 @@ namespace gnubase::engine::processors::filters
 		return {number(E::Pedal, "Pedal", 0.0, 100.0, 0.0, "%"),
 			number(E::FreqLow, "Freq low", 20.0, 20000.0, 400.0, "Hz"),
 			number(E::FreqHigh, "Freq high", 20.0, 20000.0, 2000.0, "Hz"),
-			number(E::WidthLow, "Width low", 0.0, 100.0, 50.0, "%"),
-			number(E::WidthHigh, "Width high", 0.0, 100.0, 50.0, "%"),
+			number(E::WidthLow, "Width low (resonance)", 0.0, 100.0, 50.0, "%"),
+			number(E::WidthHigh, "Width high (resonance)", 0.0, 100.0, 50.0, "%"),
 			number(E::GainLow, "Gain low", -24.0, 24.0, 0.0, "dB"),
 			number(E::GainHigh, "Gain high", -24.0, 24.0, 0.0, "dB"),
 			choice(E::Slope, "Filter slope", {"6 dB/oct", "12 dB/oct"}, 1.0)};
@@ -829,11 +1067,11 @@ namespace gnubase::engine::processors::filters
 			number(E::CutoffRandom, "Cutoff random", 0.0, 100.0, 0.0, "%"),
 			number(E::BaseResonance, "Base resonance", 0.0, 100.0, 50.0, "%"),
 			number(E::ResonanceRandom, "Resonance random", 0.0, 100.0, 0.0, "%"),
-			choice(E::Rate, "Rate", noteNames(), 4.0), onOff(E::Sync, "Sync", true),
-			number(E::HardClip, "Hard clip", 0.0, 100.0, 50.0, "%"), number(E::Glide, "Glide", 0.0, 100.0, 0.0, "%"),
-			number(E::Output, "Output", -24.0, 24.0, 0.0, "dB"),
+			number(E::RateHz, "Rate", 0.01, 20.0, 1.0, "Hz"), onOff(E::Sync, "Sync", true),
+			choice(E::Rate, "Note", noteNames(), 4.0), number(E::HardClip, "Hard clip", 0.0, 100.0, 50.0, "%"),
+			number(E::Glide, "Glide", 0.0, 100.0, 0.0, "%"), number(E::Output, "Output", -24.0, 24.0, 0.0, "dB"),
 			choice(E::Pattern, "Pattern", {"1", "2", "3", "4", "5", "6", "7", "8"}, 0.0)};
-		parameters.reserve(13 + (2 * 8 * 16));
+		parameters.reserve(14 + (2 * 8 * 16));
 		for (int pattern = 0; pattern < 8; ++pattern)
 			for (int step = 0; step < 16; ++step)
 				parameters.push_back(number(E::cutoffStep(pattern, step),
@@ -896,8 +1134,8 @@ namespace gnubase::engine::processors::filters
 				ProgramInfo program{name,
 					{{St::FilterType, 0.0}, {St::FilterMode, mode}, {St::Mix, 100.0}, {St::BaseCutoff, baseCutoff},
 						{St::CutoffRandom, 0.0}, {St::BaseResonance, baseResonance}, {St::ResonanceRandom, 0.0},
-						{St::Rate, 4.0}, {St::Sync, 1.0}, {St::HardClip, hardClip}, {St::Glide, glide},
-						{St::Output, 0.0}, {St::Pattern, 0.0}}};
+						{St::RateHz, 1.0}, {St::Rate, 4.0}, {St::Sync, 1.0}, {St::HardClip, hardClip},
+						{St::Glide, glide}, {St::Output, 0.0}, {St::Pattern, 0.0}}};
 				int step = 0;
 				for (const double cutoff : cutoffs)
 					if (step < 16)

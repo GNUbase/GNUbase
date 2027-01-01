@@ -12,6 +12,7 @@
 #include "plugin/plugin.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
+#include "testutils/ticks.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -460,7 +461,7 @@ TEST_CASE("the auto filter's envelope opens the filter and its side-chain drives
 		0.0);
 
 	const Signal slow = runEffect("autoFilter", withValues(values, {{AutoFilter::Attack, 200.0}}), main, &loud);
-	CHECK(rms(bright[0], 2400, 9600) > 2.0 * rms(slow[0], 2400, 9600));
+	CHECK(rms(bright[0], 500, 2400) > 1.5 * rms(slow[0], 500, 2400));
 
 	const auto release = [&](double milliseconds)
 	{
@@ -672,7 +673,7 @@ TEST_CASE("the step filter steps through its pattern and its eight slots", "[uni
 	CHECK(flatDefault == 50.0);
 }
 
-TEST_CASE("the step filter follows the tempo when synced and holds its step when not", "[unit]")
+TEST_CASE("the step filter follows the tempo when synced and its free rate when not", "[unit]")
 {
 	Values values = defaultsOf("stepFilter");
 	values = withValues(values,
@@ -688,9 +689,46 @@ TEST_CASE("the step filter follows the tempo when synced and holds its step when
 	const Signal fromSecond = runEffect("stepFilter", values, input, nullptr, 6000);
 	CHECK(rms(fromStart[0], 1500, 5500) > 5.0 * rms(fromSecond[0], 1500, 5500));
 
-	const Values held = withValues(values, {{StepFilter::Sync, 0.0}});
-	CHECK(runEffect("stepFilter", held, input) ==
-		runEffect("stepFilter", withValues(held, {{StepFilter::Rate, 10.0}}), input));
+	// Sync off: a free rate in Hz and the step comes from the project position.
+	const Values freeRunning = withValues(values, {{StepFilter::Sync, 0.0}, {StepFilter::RateHz, 10.0}});
+	const Signal moving = runEffect("stepFilter", freeRunning, sine(1, 48000, 4000.0, 0.5), nullptr, 0);
+	double high = 0.0;
+	double low = 0.0;
+	// At 10 Hz each step lasts 4800 frames.
+	for (int step = 0; step < 8; ++step)
+	{
+		const size_t begin = static_cast<size_t>(step * 4800) + 1400;
+		const size_t end = static_cast<size_t>(step * 4800) + 4400;
+		if (step % 2 == 0)
+			high += rms(moving[0], begin, end);
+		else
+			low += rms(moving[0], begin, end);
+	}
+	CHECK(high > 5.0 * low);
+
+	// The same project position gives the same step, wherever playback started.
+	const Values slow = withValues(values,
+		{{StepFilter::Sync, 0.0}, {StepFilter::RateHz, 1.0}, {StepFilter::cutoffStep(0, 0), 100.0},
+			{StepFilter::cutoffStep(0, 1), 0.0}});
+	const size_t start = 30000;
+	const size_t frames = 1000;
+	const Signal tone = sine(1, frames, 4000.0, 0.5);
+	const auto renderAt = [&slow](int64_t position, const std::vector<float>& samples)
+	{
+		const std::shared_ptr<Processor> processor = createBuiltin("stepFilter");
+		Runner runner(*processor);
+		runner.set(slow);
+		runner.play(position);
+		return runner.run({samples});
+	};
+	Signal padded = constant(1, start + frames, 0.0f);
+	std::copy(tone[0].begin(), tone[0].end(), padded[0].begin() + static_cast<ptrdiff_t>(start));
+	const Signal fromZero = renderAt(0, padded[0]);
+	const Signal fromPosition = renderAt(static_cast<int64_t>(start), tone[0]);
+	double difference = 0.0;
+	for (size_t i = 0; i < frames; ++i)
+		difference = std::max(difference, static_cast<double>(std::abs(fromPosition[0][i] - fromZero[0][start + i])));
+	CHECK(difference < 1e-5);
 
 	const gnubase::time::TempoMap map(120.0);
 	const auto render = [&](bool withMap)
@@ -776,6 +814,199 @@ TEST_CASE("the filter effects' parameter changes do not click", "[unit]")
 	for (int step = 0; step < 16; ++step)
 		stepping = withValues(stepping, {{StepFilter::cutoffStep(3, step), 90.0}});
 	checkChange("stepFilter", stepping, {12000, StepFilter::Pattern, 3.0});
+}
+
+TEST_CASE("the dual filter at position zero leaves the input unchanged at any resonance", "[unit]")
+{
+	const Signal input = noise(2, 4096, 0.5);
+	for (const double resonance : {0.0, 50.0, 100.0})
+	{
+		INFO(resonance);
+		const Signal output =
+			runEffect("dualFilter", {{DualFilter::Position, 0.0}, {DualFilter::Resonance, resonance}}, input);
+		CHECK(maxDifference(output, input) == 0.0);
+	}
+}
+
+TEST_CASE("the wah's slopes fall by their steepness and its peak stays at unity", "[unit]")
+{
+	const auto render = [](double slope, double width, double frequency, double peak)
+	{
+		const Values values = {{Wah::Pedal, 0.0}, {Wah::FreqLow, peak}, {Wah::FreqHigh, peak}, {Wah::WidthLow, width},
+			{Wah::WidthHigh, width}, {Wah::GainLow, 0.0}, {Wah::GainHigh, 0.0}, {Wah::Slope, slope}};
+		return runEffect("wah", values, sine(1, 24000, frequency, 0.5));
+	};
+	const auto level = [&render](double slope, double width, double frequency, double peak)
+	{
+		const Signal output = render(slope, width, frequency, peak);
+		return rms(output[0], 12000, 24000);
+	};
+	const double inputLevel = 0.5 / std::sqrt(2.0);
+	for (const double slope : {0.0, 1.0})
+		for (const double width : {0.0, 25.0, 50.0, 75.0, 100.0})
+		{
+			INFO("slope " << slope << ", width " << width);
+			CHECK(std::abs(level(slope, width, 500.0, 500.0) - inputLevel) < 0.02 * inputLevel);
+		}
+	const auto fall = [&level](double slope, double peak, double low, double high)
+	{ return std::abs(dsp::gainToDb(level(slope, 50.0, low, peak) / level(slope, 50.0, high, peak))); };
+	for (const double slope : {0.0, 1.0})
+	{
+		const double expected = slope == 0.0 ? 6.0 : 12.0;
+		INFO("slope " << slope);
+		CHECK(std::abs(fall(slope, 250.0, 2000.0, 4000.0) - expected) < 1.0);
+		CHECK(std::abs(fall(slope, 8000.0, 500.0, 1000.0) - expected) < 1.0);
+	}
+}
+
+TEST_CASE("the auto filter and the wah link their channels", "[unit]")
+{
+	const Values autoValues = {{AutoFilter::FilterType, 0.0}, {AutoFilter::Mode, 0.0}, {AutoFilter::Range, 7.0},
+		{AutoFilter::Resonance, 0.0}, {AutoFilter::Mix, 100.0}, {AutoFilter::Output, 0.0}, {AutoFilter::Attack, 1.0},
+		{AutoFilter::Release, 50.0}, {AutoFilter::Gate, 0.0}};
+	Signal input = sine(2, 48000, 4000.0, 0.5);
+	for (float& sample : input[1])
+		sample *= 0.1f;
+	const Signal output = runEffect("autoFilter", autoValues, input);
+	const double left = rms(output[0], 24000, 48000);
+	const double right = rms(output[1], 24000, 48000);
+	CHECK(right > 0.05 * left);
+	CHECK(right < 0.2 * left);
+
+	const Values wahValues = {{Wah::Pedal, 0.0}, {Wah::FreqLow, 300.0}, {Wah::FreqHigh, 3000.0}, {Wah::WidthLow, 50.0},
+		{Wah::WidthHigh, 50.0}, {Wah::GainLow, 0.0}, {Wah::GainHigh, 0.0}, {Wah::Slope, 1.0}};
+	Signal sideChain = constant(2, 48000, 0.0f);
+	std::fill(sideChain[0].begin(), sideChain[0].end(), 0.9f);
+	const Signal wahOutput = runEffect("wah", wahValues, sine(2, 48000, 300.0, 0.5), &sideChain);
+	CHECK(wahOutput[0] == wahOutput[1]);
+}
+
+TEST_CASE("the auto filter and the wah map their envelopes in decibels", "[unit]")
+{
+	const Values autoValues = {{AutoFilter::FilterType, 0.0}, {AutoFilter::Mode, 0.0}, {AutoFilter::Range, 7.0},
+		{AutoFilter::Resonance, 0.0}, {AutoFilter::Mix, 100.0}, {AutoFilter::Output, 0.0}, {AutoFilter::Attack, 1.0},
+		{AutoFilter::Release, 50.0}, {AutoFilter::Gate, 0.0}};
+	const Signal main = sine(1, 48000, 4000.0, 0.05);
+	const Signal quietSide = constant(1, 48000, static_cast<float>(dsp::dbToGain(-36.0)));
+	const Signal middleSide = constant(1, 48000, static_cast<float>(dsp::dbToGain(-12.0)));
+	const Signal loudSide = constant(1, 48000, 0.9f);
+	const Signal dark = runEffect("autoFilter", autoValues, main, &quietSide);
+	const Signal middle = runEffect("autoFilter", autoValues, main, &middleSide);
+	const Signal bright = runEffect("autoFilter", autoValues, main, &loudSide);
+	CHECK(rms(middle[0], 24000, 48000) > 10.0 * rms(dark[0], 24000, 48000));
+	CHECK(rms(middle[0], 24000, 48000) < rms(bright[0], 24000, 48000));
+
+	const Values wahValues = {{Wah::Pedal, 0.0}, {Wah::FreqLow, 300.0}, {Wah::FreqHigh, 3000.0}, {Wah::WidthLow, 50.0},
+		{Wah::WidthHigh, 50.0}, {Wah::GainLow, 0.0}, {Wah::GainHigh, 0.0}, {Wah::Slope, 0.0}};
+	const Signal tone = sine(1, 48000, 300.0, 0.5);
+	const Signal plain = runEffect("wah", wahValues, tone);
+	const Signal driven = runEffect("wah", wahValues, tone, &middleSide);
+	CHECK(rms(driven[0], 24000, 48000) < 0.1 * rms(plain[0], 24000, 48000));
+}
+
+TEST_CASE("the auto filter's gate keeps running while it is off", "[unit]")
+{
+	const Values values = {{AutoFilter::FilterType, 0.0}, {AutoFilter::Mode, 1.0}, {AutoFilter::Frequency, 8000.0},
+		{AutoFilter::Resonance, 0.0}, {AutoFilter::Mix, 100.0}, {AutoFilter::Output, 0.0}, {AutoFilter::Attack, 5.0},
+		{AutoFilter::Release, 10.0}, {AutoFilter::Gate, 1.0}, {AutoFilter::Range, 7.0}};
+	Signal input = sine(1, 20000, 2000.0, 0.5);
+	for (size_t i = 0; i < 4000; ++i)
+		input[0][i] *= 0.001f;
+	const std::shared_ptr<Processor> processor = createBuiltin("autoFilter");
+	Runner runner(*processor);
+	runner.set(values);
+	runner.play(0);
+	const Signal output = runner.run(input, {{4000, AutoFilter::Gate, 0.0}, {14000, AutoFilter::Gate, 1.0}});
+	// Gate off let the gate open while loud audio played, so turning it back on doesn't drop out.
+	CHECK(rms(output[0], 14000, 14060) > 0.2);
+}
+
+TEST_CASE("the filter effects' switches do not click", "[unit]")
+{
+	const Signal input = sine(1, 24000, 220.0, 0.5);
+	const auto checkSwitch = [](const char* id, const Values& values, const Change& change, const Signal& signal)
+	{
+		INFO(id << " parameter " << change.parameter);
+		const std::shared_ptr<Processor> processor = createBuiltin(id);
+		Runner runner(*processor);
+		runner.set(values);
+		runner.play(0);
+		CHECK(maxStep(runner.run(signal, {change})) < 0.06);
+	};
+	const Values autoBase = {{AutoFilter::FilterType, 0.0}, {AutoFilter::Mode, 1.0}, {AutoFilter::Frequency, 500.0},
+		{AutoFilter::Resonance, 20.0}, {AutoFilter::Mix, 100.0}, {AutoFilter::Output, 0.0}, {AutoFilter::Attack, 5.0},
+		{AutoFilter::Release, 200.0}, {AutoFilter::Gate, 0.0}, {AutoFilter::Range, 7.0}};
+	checkSwitch("autoFilter", autoBase, {12000, AutoFilter::FilterType, 2.0}, input);
+	checkSwitch(
+		"autoFilter", withValues(autoBase, {{AutoFilter::Frequency, 60.0}}), {12000, AutoFilter::Mode, 0.0}, input);
+
+	const Values morphA = {{MorphFilter::FilterA, 4.0}, {MorphFilter::FilterB, 3.0}, {MorphFilter::Resonance, 20.0},
+		{MorphFilter::Frequency, 500.0}, {MorphFilter::Morph, 0.0}};
+	checkSwitch("morphFilter", morphA, {12000, MorphFilter::FilterA, 3.0}, input);
+	const Values morphB = {{MorphFilter::FilterA, 3.0}, {MorphFilter::FilterB, 4.0}, {MorphFilter::Resonance, 20.0},
+		{MorphFilter::Frequency, 500.0}, {MorphFilter::Morph, 100.0}};
+	checkSwitch("morphFilter", morphB, {12000, MorphFilter::FilterB, 3.0}, input);
+
+	const Values wahBase = {{Wah::Pedal, 0.0}, {Wah::FreqLow, 1000.0}, {Wah::FreqHigh, 1000.0}, {Wah::WidthLow, 50.0},
+		{Wah::WidthHigh, 50.0}, {Wah::GainLow, 0.0}, {Wah::GainHigh, 0.0}, {Wah::Slope, 0.0}};
+	checkSwitch("wah", wahBase, {12000, Wah::Slope, 1.0}, sine(1, 24000, 500.0, 0.5));
+
+	Values stepBase = withValues(defaultsOf("stepFilter"),
+		{{StepFilter::FilterType, 0.0}, {StepFilter::FilterMode, 0.0}, {StepFilter::Mix, 100.0},
+			{StepFilter::BaseCutoff, 500.0}, {StepFilter::CutoffRandom, 0.0}, {StepFilter::BaseResonance, 20.0},
+			{StepFilter::ResonanceRandom, 0.0}, {StepFilter::Rate, 4.0}, {StepFilter::Sync, 1.0},
+			{StepFilter::RateHz, 1.0}, {StepFilter::HardClip, 0.0}, {StepFilter::Glide, 0.0}, {StepFilter::Output, 0.0},
+			{StepFilter::Pattern, 0.0}});
+	for (int step = 0; step < 16; ++step)
+		stepBase = withValues(stepBase, {{StepFilter::cutoffStep(0, step), 50.0}});
+	checkSwitch("stepFilter", stepBase, {12000, StepFilter::FilterType, 2.0}, input);
+	const Signal clipTone = sine(1, 24000, 111.0, 0.2);
+	checkSwitch("stepFilter", withValues(stepBase, {{StepFilter::FilterMode, 0.0}, {StepFilter::HardClip, 60.0}}),
+		{12000, StepFilter::FilterMode, 1.0}, clipTone);
+	checkSwitch("stepFilter", withValues(stepBase, {{StepFilter::FilterMode, 1.0}, {StepFilter::HardClip, 0.0}}),
+		{12000, StepFilter::HardClip, 100.0}, sine(1, 24000, 111.0, 0.1));
+}
+
+TEST_CASE("an automation lane moves a filter effect's cutoff", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"blockSize", 64}, {"captureSeconds", 1},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 4000.0}, {"Level", 0.5}}}}}});
+	const Json addedTrack = run(client, "track.add", {{"type", "audio"}});
+	const ObjectId track = addedTrack.at("track").at("id").get<ObjectId>();
+	const ObjectId channel = addedTrack.at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", channel}, {"monitor", true}});
+	const ObjectId slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:autoFilter"}})
+							  .at("slot")
+							  .at("id")
+							  .get<ObjectId>();
+	gnubase::test::waitForPlugin(client, slot);
+	const auto target = [slot](uint32_t parameter)
+	{ return Json{{"type", "plugin"}, {"slot", slot}, {"parameter", parameter}}; };
+	run(client, "parameter.set", {{"channel", channel}, {"target", target(AutoFilter::FilterType)}, {"value", 0.0}});
+	run(client, "parameter.set", {{"channel", channel}, {"target", target(AutoFilter::Mode)}, {"value", 1.0}});
+	run(client, "parameter.set", {{"channel", channel}, {"target", target(AutoFilter::Frequency)}, {"value", 100.0}});
+	run(client, "parameter.set", {{"channel", channel}, {"target", target(AutoFilter::Resonance)}, {"value", 0.0}});
+	run(client, "parameter.set", {{"channel", channel}, {"target", target(AutoFilter::Mix)}, {"value", 100.0}});
+	run(client, "parameter.set", {{"channel", channel}, {"target", target(AutoFilter::Gate)}, {"value", 0.0}});
+	const ObjectId lane =
+		run(client, "automationLane.add", {{"track", track}, {"target", target(AutoFilter::Frequency)}})
+			.at("lane")
+			.at("id")
+			.get<ObjectId>();
+	run(client, "automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", 100.0}},
+					{{"position", gnubase::test::ticks(36000)}, {"value", 8000.0}}}}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 48000}});
+	const std::vector<float> output = run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 48000}})
+										  .at("samples")
+										  .get<std::vector<float>>();
+	CHECK(rms(output, 42000, 46000) > 5.0 * rms(output, 2000, 6000));
 }
 
 TEST_CASE("the filter effects sound as their golden files", "[unit][golden]")

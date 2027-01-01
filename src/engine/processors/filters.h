@@ -18,6 +18,68 @@
 // transport's segments and tempo map.
 namespace gnubase::engine::processors::filters
 {
+	namespace detail
+	{
+		inline constexpr uint64_t g_designInterval = 16; // frames, counted from the last reset
+
+		// The coefficients of a core's filter sections. A new design starts from the coefficients in use and glides to
+		// it linearly over a number of frames, so parameter moves and discrete switches don't click. Sections not in
+		// use hold the pass-through coefficients.
+		template <size_t N> struct DesignMorph
+		{
+			std::array<dsp::Biquad, N> from{};
+			std::array<dsp::Biquad, N> to{};
+			double position = 0.0;
+			double length = 0.0;
+
+			bool active() const noexcept { return length > 0.0 && position < length; }
+			bool switching() const noexcept { return length > static_cast<double>(g_designInterval); }
+			std::array<dsp::Biquad, N> coefficients() const noexcept
+			{
+				std::array<dsp::Biquad, N> result = to;
+				if (active())
+				{
+					const double t = position / length;
+					for (size_t k = 0; k < N; ++k)
+						result[k] = dsp::Biquad::between(from[k], to[k], t);
+				}
+				return result;
+			}
+			void snap(const std::array<dsp::Biquad, N>& design) noexcept
+			{
+				from = design;
+				to = design;
+				position = 0.0;
+				length = 0.0;
+			}
+			void start(const std::array<dsp::Biquad, N>& design, double frames) noexcept
+			{
+				const std::array<dsp::Biquad, N> current = coefficients();
+				if (current == design || frames <= 0.0)
+				{
+					snap(design);
+					return;
+				}
+				from = current;
+				to = design;
+				position = 0.0;
+				length = frames;
+			}
+			void advance() noexcept
+			{
+				if (!active())
+					return;
+				position += 1.0;
+				if (position >= length)
+				{
+					from = to;
+					position = 0.0;
+					length = 0.0;
+				}
+			}
+		};
+	}
+
 	class AutoFilter
 	{
 	public:
@@ -44,6 +106,7 @@ namespace gnubase::engine::processors::filters
 
 	private:
 		void update() noexcept;
+		std::array<dsp::Biquad, 1> designFilter(double cutoff, double q) const noexcept;
 
 		double m_sampleRate = 48000.0;
 		int m_type = 0;
@@ -64,9 +127,16 @@ namespace gnubase::engine::processors::filters
 		double m_attackCoef = 0.0;
 		double m_releaseCoef = 0.0;
 		double m_gateOpenCoef = 0.0;
-		std::array<double, dsp::g_maxChannels> m_envelope{};
-		std::array<double, dsp::g_maxChannels> m_gateGain{};
+		double m_envelope = 0.0;
+		double m_gateGain = 1.0;
 		std::array<dsp::BiquadState, dsp::g_maxChannels> m_state{};
+		detail::DesignMorph<1> m_design;
+		double m_designCutoff = 0.0;
+		double m_designQ = 0.0;
+		int m_designType = -1;
+		uint64_t m_frame = 0;
+		uint32_t m_morphFrames = 0;
+		bool m_discrete = false;
 		bool m_fresh = true;
 	};
 
@@ -87,6 +157,7 @@ namespace gnubase::engine::processors::filters
 
 	private:
 		void update() noexcept;
+		void designAt(double position, double resonance) noexcept;
 
 		double m_sampleRate = 48000.0;
 		double m_position = 0.0;
@@ -95,6 +166,11 @@ namespace gnubase::engine::processors::filters
 		dsp::Smoothed m_resonanceSm{50.0};
 		std::array<dsp::BiquadState, dsp::g_maxChannels> m_lowState{};
 		std::array<dsp::BiquadState, dsp::g_maxChannels> m_highState{};
+		detail::DesignMorph<2> m_design; // low pass, high pass
+		double m_designLow = 0.0;
+		double m_designHigh = 0.0;
+		double m_designQ = 0.0;
+		uint64_t m_frame = 0;
 		bool m_fresh = true;
 	};
 
@@ -118,6 +194,7 @@ namespace gnubase::engine::processors::filters
 
 	private:
 		void update() noexcept;
+		std::array<dsp::Biquad, 4> designFilters(double frequency, double qScale) const noexcept;
 
 		double m_sampleRate = 48000.0;
 		int m_filterA = 3;
@@ -130,6 +207,14 @@ namespace gnubase::engine::processors::filters
 		dsp::Smoothed m_morphSm{50.0};
 		std::array<std::array<dsp::BiquadState, 2>, dsp::g_maxChannels> m_stateA{};
 		std::array<std::array<dsp::BiquadState, 2>, dsp::g_maxChannels> m_stateB{};
+		detail::DesignMorph<4> m_design; // A's two sections, B's two sections
+		double m_designFrequency = 0.0;
+		double m_designQScale = 0.0;
+		int m_designA = -1;
+		int m_designB = -1;
+		uint64_t m_frame = 0;
+		uint32_t m_morphFrames = 0;
+		bool m_discrete = false;
 		bool m_fresh = true;
 	};
 
@@ -157,6 +242,7 @@ namespace gnubase::engine::processors::filters
 
 	private:
 		void update() noexcept;
+		std::array<dsp::Biquad, 2> designFilter(double frequency, double q) const noexcept;
 
 		double m_sampleRate = 48000.0;
 		double m_pedal = 0.0;
@@ -173,11 +259,18 @@ namespace gnubase::engine::processors::filters
 		dsp::Smoothed m_widthHighSm{50.0};
 		dsp::Smoothed m_gainLowSm{0.0};
 		dsp::Smoothed m_gainHighSm{0.0};
-		std::array<dsp::Smoothed, dsp::g_maxChannels> m_pedalSm;
-		std::array<double, dsp::g_maxChannels> m_sideEnvelope{};
+		dsp::Smoothed m_pedalSm{0.0};
+		double m_sideEnvelope = 0.0;
 		std::array<std::array<dsp::BiquadState, 2>, dsp::g_maxChannels> m_state{};
 		double m_sideAttackCoef = 0.0;
 		double m_sideReleaseCoef = 0.0;
+		detail::DesignMorph<2> m_design;
+		double m_designFrequency = 0.0;
+		double m_designQ = 0.0;
+		int m_designSlope = -1;
+		uint64_t m_frame = 0;
+		uint32_t m_morphFrames = 0;
+		bool m_discrete = false;
 		bool m_fresh = true;
 	};
 
@@ -199,6 +292,7 @@ namespace gnubase::engine::processors::filters
 			Glide,
 			Output,
 			Pattern,
+			RateHz,
 		};
 
 		static constexpr uint32_t g_cutoffStepBase = 16;
@@ -222,6 +316,7 @@ namespace gnubase::engine::processors::filters
 
 	private:
 		void update() noexcept;
+		std::array<dsp::Biquad, 1> designFilter(double cutoff, double q) const noexcept;
 
 		double m_sampleRate = 48000.0;
 		int m_type = 0;
@@ -231,7 +326,8 @@ namespace gnubase::engine::processors::filters
 		double m_cutoffRandom = 0.0;
 		double m_baseResonance = 50.0;
 		double m_resonanceRandom = 0.0;
-		int m_rate = 4; // 1/16
+		int m_rate = 4; // note value when synced
+		double m_rateHz = 1.0;
 		bool m_sync = true;
 		double m_hardClip = 50.0;
 		double m_glide = 0.0;
@@ -244,11 +340,20 @@ namespace gnubase::engine::processors::filters
 		dsp::Smoothed m_cutoffLogSm{10.0};
 		dsp::Smoothed m_resonanceSm{50.0};
 		dsp::Smoothed m_outputSm{1.0};
+		dsp::Smoothed m_hardClipSm{50.0};
+		dsp::Smoothed m_modernSm{0.0};
 		std::array<dsp::BiquadState, dsp::g_maxChannels> m_state{};
+		detail::DesignMorph<1> m_design;
+		double m_designCutoff = 0.0;
+		double m_designQ = 0.0;
+		int m_designType = -1;
 		int64_t m_randomCycle = 0;
 		int m_randomPattern = -1;
 		double m_randomCutoff = 0.0;
 		double m_randomResonance = 0.0;
+		uint64_t m_frame = 0;
+		uint32_t m_morphFrames = 0;
+		bool m_discrete = false;
 		bool m_started = false;
 		bool m_fresh = true;
 	};

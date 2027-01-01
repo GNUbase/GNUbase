@@ -1556,7 +1556,7 @@ TEST_CASE("a built-in effect's side-chain input takes its signal from another ch
 		const TestTrack source = addConstant("filter-source", 0.9f, 14400);
 		run(client, "channel.set", {{"channel", source.channel}, {"output", 0}});
 
-		const TestTrack filtered = addTone("auto-filter-destination", 4000.0, 0.25f, 14400);
+		const TestTrack filtered = addTone("auto-filter-destination", 4000.0, 0.05f, 14400);
 		const ObjectId filterSlot = insert(client, filtered.channel, "builtin:autoFilter");
 		gnubase::test::waitForPlugin(client, filterSlot);
 		setParameter(filtered.channel, filterSlot, AutoFilter::FilterType, 0.0);
@@ -1568,14 +1568,15 @@ TEST_CASE("a built-in effect's side-chain input takes its signal from another ch
 		setParameter(filtered.channel, filterSlot, AutoFilter::Release, 50.0);
 		setParameter(filtered.channel, filterSlot, AutoFilter::Gate, 0.0);
 		const float dark = exportedPeak("auto-filter-dark", 14400);
-		CHECK(dark < 0.05);
+		CHECK(dark < 0.01);
 		run(client, "plugin.set",
 			{{"slot", filterSlot},
 				{"sideChain", Json::array({{{"input", 0}, {"channel", source.channel}, {"level", 0.0}}})}});
 		const float open = exportedPeak("auto-filter-open", 14400);
-		CHECK(open > 0.15);
+		CHECK(open > 0.03);
+		CHECK(open > 5.0f * dark);
 		run(client, "plugin.set", {{"slot", filterSlot}, {"sideChainEnabled", false}});
-		CHECK(exportedPeak("auto-filter-dark-again", 14400) < 0.05);
+		CHECK(exportedPeak("auto-filter-dark-again", 14400) < 0.01);
 
 		const TestTrack wahTrack = addTone("wah-destination", 300.0, 0.25f, 14400);
 		const ObjectId wahSlot = insert(client, wahTrack.channel, "builtin:wah");
