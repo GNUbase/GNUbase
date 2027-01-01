@@ -24,7 +24,7 @@ now also keeps the app's top-level windows under `windows`, by name, next to the
 ```
 
 - **Windows** (`ui::Docking::addWindow`): `project` (the main window), `mixer1` to `mixer4`, `markers`,
-  `onScreenKeyboard`, `tempoTrack`, `arranger`, `offlineProcessing` ([offline-processing.md](offline-processing.md)),
+  `mappingAssistant` ([controller-surfaces.md](controller-surfaces.md)), `onScreenKeyboard`, `tempoTrack`, `arranger`, `offlineProcessing` ([offline-processing.md](offline-processing.md)),
   `controlRoom`, `videoPlayer` ([video.md](video.md)), `transportPanel`, `timeDisplay`, `maxRecordTime`, `mmcMaster`
   ([sync.md](sync.md)), `scriptConsole` (the script console, [scripts.md](scripts.md)) and `settings`
   ([settings-window.md](settings-window.md), which also keeps its category and page as `page`) have `open`, `bounds` and

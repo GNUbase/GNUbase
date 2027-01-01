@@ -7,9 +7,10 @@ gestures and edit commands in `src/ui/eventediting.cpp` ([event-display.md](even
 
 ## Engine commands
 
-The `event.*` commands take audio events, audio parts and MIDI parts alike, by id (`events`), as the reference treats
-them all as events; [audio-parts.md](audio-parts.md) has what they do to audio parts. Each is one undo step and changes
-nothing if it fails.
+The `event.*` commands take audio events, audio parts, MIDI parts and video events alike, by id (`events`), as the
+reference treats them all as events; [audio-parts.md](audio-parts.md) has what they do to audio parts and
+[video.md](video.md) what they do to video events (which don't mute, glue or group, and whose trimming advances their
+`offset` in frames). Each is one undo step and changes nothing if it fails.
 
 | Command | What it does | Reference |
 |---|---|---|
@@ -187,7 +188,7 @@ modifiers, which change the keys below):
 
 | Gesture | Does | Reference |
 |---|---|---|
-| Click | Selects the event, or nothing on an empty spot | p. 253 |
+| Click | Selects the event, or nothing on an empty spot; video events too (#198) | p. 253 |
 | Ctrl (Cmd) or Shift and a click | Adds the event to the selection or takes it out, also where the keys are a drag's tool modifier (Copy, Shared Copy, Disable Snapping at a lower corner): a press with them released without a drag. Such a press leaves the selection as it is until the drag starts, and the release works out the click from the selection then, without events that went meanwhile | |
 | Drag | Moves the selection, also onto other tracks; snapped ([snap.md](snap.md)); Escape cancels the drag | p. 256 |
 | Alt and a drag; with Shift too | Copies the selection; shared copies of parts | pp. 270–271 |

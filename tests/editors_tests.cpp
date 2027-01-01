@@ -83,8 +83,8 @@ TEST_CASE("a MIDI editor opens with several parts on several tracks, in the trac
 			 "recordVelocity", "recordReleaseVelocity", "keepNotes", "insertVelocity", "lengthQuantize", "content",
 			 "lanes", "showLanes", "soundSlotsLane", "collapsedGroups", "autoSelectControllers", "controllerSelection",
 			 "eventSelection", "pitchVisibility", "reverseSounds", "visibleSounds", "soundsInUse", "soundNames",
-			 "soloInstrument", "soloEditor", "soloEditorMode", "trackLoop", "trackLoopStart", "trackLoopEnd",
-			 "showNoteLength", "gridType", "showExpression", "expressionDoubleClick", "expressionType",
+			 "soloInstrument", "soloEditor", "soloEditorMode", "recordInEditor", "trackLoop", "trackLoopStart",
+			 "trackLoopEnd", "showNoteLength", "gridType", "showExpression", "expressionDoubleClick", "expressionType",
 			 "noteExpressions", "acousticFeedback", "snap", "eventColors", "indicateTranspositions", "transpositions",
 			 "showFilters", "showValueDisplay", "showStatusLine", "timeFormat", "lanesHeight", "showPartBorders"})
 		shown.erase(key);

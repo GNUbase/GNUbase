@@ -8428,11 +8428,14 @@ namespace gnubase::engine
 		auto soloNotes = m_soloNotesSource();
 		auto soloParts = m_soloPartsSource ? m_soloPartsSource() : std::nullopt;
 		auto trackLoops = m_trackLoopsSource ? m_trackLoopsSource() : std::vector<TrackLoop>();
-		if (soloNotes == m_project.soloNotes && soloParts == m_project.soloParts && trackLoops == m_project.trackLoops)
+		auto recordParts = m_recordPartsSource ? m_recordPartsSource() : std::vector<ObjectId>();
+		if (soloNotes == m_project.soloNotes && soloParts == m_project.soloParts &&
+			trackLoops == m_project.trackLoops && recordParts == m_project.recordParts)
 			return;
 		m_project.soloNotes = std::move(soloNotes);
 		m_project.soloParts = std::move(soloParts);
 		m_project.trackLoops = std::move(trackLoops);
+		m_project.recordParts = std::move(recordParts);
 		publishAsSaved();
 	}
 
@@ -8465,6 +8468,8 @@ namespace gnubase::engine
 			m_project.soloParts = m_soloPartsSource();
 		if (m_trackLoopsSource)
 			m_project.trackLoops = m_trackLoopsSource();
+		if (m_recordPartsSource)
+			m_project.recordParts = m_recordPartsSource();
 		compileAndPublish();
 	}
 
@@ -11043,7 +11048,8 @@ namespace gnubase::engine
 				"Last Touched Parameter setting (automation.set) says how the last one shows; the parameter selector "
 				"lists them at the top (reference manual p. 880). A new or loaded project starts with none. "
 				"parameter.set and channel.set announce the list in the event automation.touched, once per call that "
-				"touched a parameter.",
+				"touched a parameter; it also has held false when parameter.set got that, as from a MIDI remote "
+				"control.",
 				objectSchema({}), objectSchema({{"touched", arraySchema(touchedItem)}}, {"touched"}), true},
 			[this](CommandContext&) { return touchedParametersJson(); });
 		add(engine,
@@ -11536,8 +11542,12 @@ namespace gnubase::engine
 
 	void ProjectModel::touchParameter(const Project& project, CommandContext& context)
 	{
-		touchParameter(
-			project, context.parameters().at("channel").get<ObjectId>(), context.parameters().at("target"), context);
+		const Json& parameters = context.parameters();
+		recordTouchedParameter(project, parameters.at("channel").get<ObjectId>(), parameters.at("target"));
+		Json touched = touchedParametersJson();
+		if (!parameters.value("held", true))
+			touched["held"] = false; // a MIDI remote control's, which the mapping assistant's function learn leaves
+		context.emit("automation.touched", std::move(touched));
 	}
 
 	void ProjectModel::touchParameter(

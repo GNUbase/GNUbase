@@ -122,6 +122,8 @@ add_library(gnubase-ui STATIC
 	localization.h
 	mainmenu.cpp
 	mainmenu.h
+	mappingassistant.cpp
+	mappingassistant.h
 	markers.cpp
 	markers.h
 	markerswindow.cpp
@@ -196,6 +198,8 @@ add_library(gnubase-ui STATIC
 	statusline.h
 	stringtable.cpp
 	stringtable.h
+	surfaceview.cpp
+	surfaceview.h
 	tempotrack.cpp
 	tempotrack.h
 	textcase.cpp

@@ -43,6 +43,13 @@ nothing in the project at all.
   lies after it. Later range features, such as dragging a range's contents or ranges in the editors, use the same rule.
 - **Time.** Closing a gap and making room move what follows by the range's length: in ticks on musical tracks, so that
   it moves exactly by beats, in samples on linear ones.
+- **Video events** (#198) on a range's video tracks are cut, moved, deleted, copied and pasted with the events, in
+  samples: `range.split`, `range.crop`, `range.delete`, Delete Time, `range.insertSilence`, `range.copy`, `range.cut`,
+  Cut Time, `range.paste`, Paste Time, `range.move`, `range.fill`, `range.cutHead` and `range.cutTail` take them along,
+  and the clipboard keeps their media, `offset` and lock; a pasted copy is unlocked with a new id. A split starts the
+  piece after it at the frame nearest the cut, so a cut in a frame's second half starts that piece with the next
+  frame. `range.set` (Mute and Invert Phase on a range) leaves video events as they are and doesn't split them, since
+  they can't be muted or phase-inverted.
 - **Automation.** The automation lanes of the range's tracks are edited with their events, and the curve outside the
   range stays as it was: points are added at the edges with the curve's values there (p. 288 does this for controller
   curves). Deleting the range removes its points and holds the value the curve arrives at the start with up to the end;

@@ -58,5 +58,4 @@ make each lap a take of its own: a run of consecutive project positions.
 ## Not yet
 
 Set to Region in the event context menu, which picks one of the regions to play (p. 226); lanes in the DAWproject
-file's own description (GNUbase's entry keeps them); the MIDI record modes for stacked recordings;
-inserting a retrospective recording as a cycle recording (p. 355).
+file's own description (GNUbase's entry keeps them); the MIDI record modes for stacked recordings.
