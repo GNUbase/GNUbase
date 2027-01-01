@@ -273,7 +273,12 @@ namespace gnubase::ui
 				show();
 			}));
 		// Undo and redo, and what else changes the events without a chord.changed of their own.
-		m_subscriptions.push_back(m_binding.on("history.changed", [this](const engine::Event&) { request(); }));
+		m_subscriptions.push_back(m_binding.on("history.changed",
+			[this](const engine::Event& changed)
+			{
+				if (!changedOnly(changed, {"channel.changed", "bus.volume.changed"})) // such as a fader's drag
+					request();
+			}));
 		m_subscriptions.push_back(m_binding.on("project.reset", [this](const engine::Event&) { request(); }));
 		show();
 		request();

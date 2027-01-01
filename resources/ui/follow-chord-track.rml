@@ -44,6 +44,9 @@
 
 		-- The root note and chord type belong to Apply a Known Chord.
 		function FollowChordTrack.choose(document)
+			if document == nil then
+				return -- the first choice is made while the document loads
+			end
 			local known = document:GetElementById("follow-chord-known"):HasAttribute("checked")
 			for _, id in ipairs({"follow-chord-root", "follow-chord-type"}) do
 				local list = document:GetElementById(id)
