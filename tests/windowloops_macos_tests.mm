@@ -4,6 +4,7 @@
 // title bar the mouse button holds, with events that only this process gets. The project plays meanwhile, and its
 // cursor and a track's meter go on moving on the screen.
 #include "engine/time/tempomap.h"
+#include "platform/minimizednotice.h"
 #include "ui/sdlwindowsystem.h"
 #include "ui/widgetutils.h"
 #include "uiapp.h"
@@ -19,6 +20,7 @@
 #include <functional>
 #include <set>
 #include <string>
+#include <unistd.h>
 
 using namespace gnubase;
 using engine::Json;
@@ -260,4 +262,51 @@ TEST_CASE("the cursor and the meters move while the user resizes or holds a wind
 		CHECK(watch.posted);
 	}
 	playing.app.shell().step(std::chrono::milliseconds(0));
+}
+
+TEST_CASE("the plugin hosts hear when every window of GNUbase's is minimized on macOS (#69)", "[ui]")
+{
+	ui::SdlWindowSystem windows;
+	if (!windows.hasSystemMenuBar())
+		SKIP("SDL doesn't use its Cocoa driver");
+	int token = NOTIFY_TOKEN_INVALID;
+	REQUIRE(notify_register_check(platform::minimizedNotification(static_cast<uint32_t>(getpid())).c_str(), &token) ==
+		NOTIFY_STATUS_OK);
+	const auto hears = [&](bool minimized)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
+		uint64_t state = 0;
+		do
+		{
+			static_cast<void>(windows.nextEvent(std::chrono::milliseconds(10)));
+			notify_get_state(token, &state);
+		} while ((state != 0) != minimized && std::chrono::steady_clock::now() < deadline);
+		return (state != 0) == minimized;
+	};
+	const auto minimized = [](ui::WindowId window)
+	{ return (SDL_GetWindowFlags(ui::SdlWindowSystem::sdlWindow(window)) & SDL_WINDOW_MINIMIZED) != 0; };
+	const auto minimize = [&](ui::WindowId window)
+	{
+		windows.minimize(window);
+		const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
+		while (!minimized(window) && std::chrono::steady_clock::now() < deadline)
+			static_cast<void>(windows.nextEvent(std::chrono::milliseconds(10)));
+		return minimized(window);
+	};
+	ui::WindowSpec spec;
+	spec.size = {300, 200};
+	const ui::WindowId first = windows.createWindow(spec);
+	const ui::WindowId second = windows.createWindow(spec);
+	REQUIRE(minimize(first));
+	CHECK(hears(false)); // the other one is still there
+	REQUIRE(minimize(second));
+	CHECK(hears(true));
+	windows.restore(first);
+	CHECK(hears(false));
+	// The last one that isn't minimized closes.
+	windows.destroyWindow(first);
+	CHECK(hears(true));
+	windows.destroyWindow(second);
+	CHECK(hears(false));
+	notify_cancel(token);
 }

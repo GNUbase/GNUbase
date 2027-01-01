@@ -4777,7 +4777,9 @@ TEST_CASE("the track list has no untranslated text in pseudo mode", "[ui]")
 			Json::array({"mute", "solo", "record", "monitor", "read", "write", "timeBase", "lock", "volume", "pan",
 				"midiChannel", "output", "program", "editInPlace", "latencyCompensation", "showLanes"})},
 		{"folder", Json::array({"mute", "solo", "read", "write", "timeBase", "lock", "volume", "pan", "groupEditing"})},
-		{"tempo", Json::array({"tempoTrack", "tempoLock", "currentTempo", "tempoType"})},
+		{"tempo",
+			Json::array(
+				{"tempoTrack", "tempoLock", "currentTempo", "tempoType", "tempoLowerLimit", "tempoUpperLimit"})},
 		{"marker",
 			Json::array({"addPositionMarker", "addCycleMarker", "activateMarkerTrack", "markerLocate", "markerCycle",
 				"markerZoom"})},

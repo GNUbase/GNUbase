@@ -223,17 +223,18 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   track controls settings dialog doesn't list and keeps as `ui.trackControls` has it. The tempo track's controls are
   `tempoTrack`, Activate Tempo Track (`project.set` `tempoTrackActive`), `tempoLock`, Lock (`track.set` `lock`),
   `currentTempo`, Current Tempo, a text field with the tempo at the project cursor, following it during playback, that
-  takes a tempo typed with Enter, and `tempoType`, Type of New Tempo Points, a drop-down list for `editing.tempoType`
-  ([tempo-track.md](tempo-track.md)); ruler tracks have `timeFormat`, `timeOffsetOn`, `timeOffset` and `setTimeOffset`
+  takes a tempo typed with Enter, `tempoType`, Type of New Tempo Points, a drop-down list for `editing.tempoType`, and
+  `tempoLowerLimit` and `tempoUpperLimit`, Visible Tempo Lower and Upper Limit (`tempo.setLimits`,
+  [tempo-track.md](tempo-track.md)); ruler tracks have `timeFormat`, `timeOffsetOn`, `timeOffset` and `setTimeOffset`
   ([ruler-tracks.md](ruler-tracks.md)), video tracks `mute`, `lock`, `showThumbnails` (Show Thumbnails) and
   `showFrameNumbers` (Show Frame Numbers, p. 166, [video.md](video.md)), and marker tracks `addPositionMarker`,
   `addCycleMarker`, `activateMarkerTrack`, `markerLocate`, `markerCycle` and `markerZoom` ([markers.md](markers.md)).
   The defaults: mute, solo, record, monitor, read, write and Show Lanes on audio tracks; the same and latency
   compensation on instrument and MIDI tracks, with Edit Instrument on instrument tracks; mute, solo, read and write on
   group and effect tracks; mute, solo, read and group editing on folder tracks (one with a group channel can add write
-  and trim); all four on the tempo track; all four on ruler tracks; all six on marker tracks; mute, lock, showThumbnails and
-  showFrameNumbers on video tracks. A track a freeze locks has Record Enable and Monitor disabled, also a MIDI track
-  that plays into a frozen instrument track (p. 220, [render-in-place.md](render-in-place.md)).
+  and trim); all but the visible tempo limits on the tempo track; all four on ruler tracks; all six on marker
+  tracks; mute, lock, showThumbnails and showFrameNumbers on video tracks. A track a freeze locks has Record Enable and
+  Monitor disabled, also a MIDI track that plays into a frozen instrument track (p. 220, [render-in-place.md](render-in-place.md)).
 - **Lock** (pp. 171-180, 192). `lock` protects the events of audio, instrument and MIDI tracks from editing, and shows on
   group and effect tracks too: a click sends `track.set` `lock`, `.checked` while on. The track controls settings dialog
   offers it; it isn't a default ([track-lock.md](track-lock.md)).

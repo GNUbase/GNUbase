@@ -2230,11 +2230,11 @@ namespace gnubase::engine
 		}
 		Json json = {{"name", project.name}, {"sampleRate", project.sampleRate}, {"tempo", toJson(project.tempo)},
 			{"tempoTrackActive", project.tempoTrackActive}, {"tempoTrack", toJson(project.tempoTrack())},
-			{"fixedTempo", project.fixedTempo()}, {"signatures", signatures}, {"autoFades", toJson(project.autoFades)},
-			{"panLaw", panLawName(project.panLaw)}, {"maxVolume", project.maxVolume},
-			{"colors", toJson(project.colors)}, {"busses", busses}, {"cueMixes", cueMixes}, {"tracks", tracks},
-			{"channels", toJsonArray(project.channels)}, {"slots", toJsonArray(project.slots)},
-			{"media", toJsonArray(project.media)}, {"clips", clipsJson(project)},
+			{"fixedTempo", project.fixedTempo()}, {"tempoLimits", tempoLimitsJson(project)}, {"signatures", signatures},
+			{"autoFades", toJson(project.autoFades)}, {"panLaw", panLawName(project.panLaw)},
+			{"maxVolume", project.maxVolume}, {"colors", toJson(project.colors)}, {"busses", busses},
+			{"cueMixes", cueMixes}, {"tracks", tracks}, {"channels", toJsonArray(project.channels)},
+			{"slots", toJsonArray(project.slots)}, {"media", toJsonArray(project.media)}, {"clips", clipsJson(project)},
 			{"poolFolders", toJsonArray(project.poolFolders)}, {"audioEvents", toJsonArray(project.audioEvents)},
 			{"audioParts", toJsonArray(project.audioParts)}, {"midiParts", toJsonArray(project.midiParts)},
 			{"markers", toJsonArray(project.markers)}, {"videoEvents", toJsonArray(project.videoEvents)},
@@ -4335,6 +4335,8 @@ namespace gnubase::engine
 			project.otherTempo = time::TempoMap(json.value("fixedTempo", project.tempo.points().front().bpm));
 		else
 			project.otherTempo = json.contains("tempoTrack") ? tempoFromJson(json.at("tempoTrack")) : project.tempo;
+		// Files from before #3374 have no visible tempo limits.
+		setTempoLimits(project, json.value("tempoLimits", Json::object()));
 		std::vector<time::SignatureChange> signatures;
 		for (const Json& change : json.at("signatures"))
 			signatures.push_back({change.at("bar").get<int64_t>(),
