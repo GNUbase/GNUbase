@@ -910,7 +910,7 @@ TEST_CASE("a channel plays its panner or its converter, as the Channel Panner su
 	CHECK(panParameters() == 1);
 
 	// The choice is one undo step and refused under another name.
-	CHECK(channelOf(client, channel).at("channelPanner") == "converter");
+	run(client, "channel.set", {{"channel", channel}, {"channelPanner", "converter"}});
 	run(client, "history.undo");
 	CHECK(channelOf(client, channel).at("channelPanner") == "panner");
 	CHECK_THAT(reject(client, "channel.set", {{"channel", channel}, {"channelPanner", "surround"}}),

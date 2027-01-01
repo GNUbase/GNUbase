@@ -563,21 +563,17 @@ menu input.mixer-find-search
 }
 
 /* The chosen format converter's name in the panner's place (reference manual pp. 831-833), there while the routing
-   offers the choice, so that the Channel Panner submenu stays reachable: it is as high as the pan controls it stands
-   in for, so the faders line up. */
+   offers the choice, so that the Channel Panner submenu stays reachable where the miniature is gone. */
 .mixer-fader .mixer-panner-converter
 {
 	display: none;
-	align-items: center;
-	justify-content: center;
-	height: 24dp;
 	margin-bottom: 4dp;
 	text-align: center;
 }
 
 .mixer-channel.converter .mixer-fader .mixer-panner-converter
 {
-	display: flex;
+	display: block;
 }
 
 /* The converter has no pan of its own, so its controls give their place to the name above. */

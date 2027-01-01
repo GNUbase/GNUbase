@@ -7829,6 +7829,12 @@ TEST_CASE("a strip's miniature chooses the Channel Panner, which its converter k
 		app.shell().step(std::chrono::milliseconds(0));
 		app.shell().step(std::chrono::milliseconds(0));
 	};
+	// The element's menu, which only elements that have one carry an attribute for.
+	const auto hasMenu = [&](const std::string& selector)
+	{
+		const Json found = element(app, window, selector);
+		return found.contains("attributes") && found.at("attributes").contains("contextmenu");
+	};
 	const auto checked = [&](const char* choice)
 	{
 		return has(
@@ -7845,9 +7851,10 @@ TEST_CASE("a strip's miniature chooses the Channel Panner, which its converter k
 	click(app, window, "#mixer-panner-menu menuitem[channel-panner=converter]");
 	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("channelPanner") == "converter"; }));
 	CHECK(app.call("history.get").at("position").get<int64_t>() == before + 1);
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, strip(guitar.channel)), "converter"); }));
 	REQUIRE(app.waitUntil([&] { return element(app, window, converter).at("visible").get<bool>(); }));
 	CHECK(!element(app, window, view).at("visible").get<bool>());
-	CHECK(element(app, window, converter).at("attributes").contains("contextmenu"));
+	CHECK(hasMenu(converter));
 	REQUIRE(app.waitUntil([&] { return !has(element(app, window, strip(guitar.channel)), "no-panner"); }));
 
 	// The check mark follows the choice, and the surround panner is a click away again.
@@ -7862,9 +7869,9 @@ TEST_CASE("a strip's miniature chooses the Channel Panner, which its converter k
 	// A mono channel into the stereo mix has the standard panner alone; routed into the 5.1 group later, its
 	// miniature offers the choice without the strip being built again.
 	REQUIRE(app.waitUntil([&] { return elements(app, window, monoView).size() == 1; }));
-	CHECK(!element(app, window, monoView).at("attributes").contains("contextmenu"));
+	CHECK(!hasMenu(monoView));
 	app.call("channel.set", {{"channel", mono}, {"output", room}});
-	REQUIRE(app.waitUntil([&] { return element(app, window, monoView).at("attributes").contains("contextmenu"); }));
+	REQUIRE(app.waitUntil([&] { return hasMenu(monoView); }));
 	REQUIRE(app.waitUntil([&] { return element(app, window, monoView).at("visible").get<bool>(); }));
 	openSubmenu(monoView);
 	CHECK(checked("panner"));
