@@ -75,16 +75,10 @@
 
 		.mixer-bridge-wave
 		{
-			position: relative;
+			flex-shrink: 0;
 			width: 32dp;
 			height: 64dp;
 			margin: 0 1dp;
-		}
-
-		.mixer-bridge-wave .meter-fill
-		{
-			position: absolute;
-			width: 2dp;
 		}
 	</style>
 </head>

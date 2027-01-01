@@ -1216,6 +1216,12 @@
 		background-color: #d3e6ec;
 		border-right-color: #077a92;
 	}
+	.mixer-overview-box
+	{
+		background-color: #f6f8fb;
+		border: 1dp #d1d7e0;
+		border-radius: 4dp;
+	}
 	.mixer-drop-line
 	{
 		background-color: #137a56;

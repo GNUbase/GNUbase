@@ -17,9 +17,6 @@
 .mixer-toolbar
 {
 	flex-shrink: 0;
-	flex-wrap: wrap;
-	min-height: 32dp;
-	height: auto;
 }
 
 .mixer-toolbar button

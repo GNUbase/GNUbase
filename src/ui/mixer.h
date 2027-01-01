@@ -17,6 +17,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -477,10 +478,14 @@ namespace gnubase::ui
 		// fills the overview's boxes from the shown channels and showOverviewSelection marks the selected ones;
 		// showBridge fills the bridge's cells from the metered channels in the meter type mixer.meterBridgeType
 		// picks, and showBridgeMeters gives them the frame's levels; showPanels refreshes both when shown or hidden.
+		// As Wave, collectBridgeWavePeaks takes every frame's highest levels, showBridgeWave pushes them on the 50 ms
+		// clock into each side's history over the last few seconds and draws them as one <curve> per side.
 		void showOverview();
 		void showOverviewSelection();
 		void showBridge();
 		void showBridgeMeters(const std::vector<std::vector<std::string>>& shown);
+		void collectBridgeWavePeaks();
+		void showBridgeWave(int64_t tick);
 		void showPanels();
 		// The display line's pop-up menu (reference manual p. 459), or with vca the VCA fader's (p. 516), filled for
 		// the channel as it opens; link does what its item says.
@@ -680,8 +685,16 @@ namespace gnubase::ui
 		std::string m_overviewRml;        // the overview boxes' markup as it stands
 		std::string m_bridgeKey;          // what the bridge's cells are for: meter type, channels and their names
 		std::string m_bridgeType = "ppm"; // mixer.meterBridgeType
-		// Each metered channel's wave bars of the last frames, per side: fractions of the meter's scale.
-		std::map<uint64_t, std::vector<std::vector<float>>> m_bridgeWaves;
+		// The Meter Bridge's Wave history: each metered channel's sides, the highest level of every 50 ms over the
+		// last few seconds, in fractions of the meter's scale against the clock in seconds.
+		struct BridgeSample
+		{
+			double time = 0.0;
+			float value = 0.0F;
+		};
+		std::map<uint64_t, std::vector<std::deque<BridgeSample>>> m_bridgeHistory;
+		// Each side's highest level since the last 50 ms tick.
+		std::map<uint64_t, std::vector<float>> m_bridgePeaks;
 
 		std::unique_ptr<TransportControls> m_transport;
 		std::vector<Subscription> m_subscriptions;

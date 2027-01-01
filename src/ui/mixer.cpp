@@ -7,6 +7,7 @@
 #include "engine/document/stripparameters.h"
 #include "platform/log.h"
 #include "platform/text.h"
+#include "ui/canvas.h"
 #include "ui/channelstrip.h"
 #include "ui/docking.h"
 #include "ui/eqdisplay.h"
@@ -71,7 +72,8 @@ namespace gnubase::ui
 		// What a channel's meter strings (readMeters) end with: the peak level, the clipping and the reductions.
 		constexpr size_t g_meterTail = 2 + engine::StripModuleCount;
 		constexpr float g_meterEnd = 0.001f;       // -60 dB, where a channel meter's bar ends
-		constexpr int g_bridgeWaveBars = 16;       // the Meter Bridge's Wave bars per side
+		constexpr int64_t g_bridgeWaveMilliseconds = 50;              // the Meter Bridge's Wave sample step
+		constexpr double g_bridgeWaveSeconds = 2.0;                  // how much of the past its Wave shows, in seconds
 		constexpr int g_sends = 16;                // engine::g_maxSends
 		constexpr int g_cueSends = 8;              // engine::g_maxCueMixes
 		constexpr int g_directRoutes = 8;          // engine::g_maxDirectRoutes
@@ -82,6 +84,17 @@ namespace gnubase::ui
 		{
 			static const MeterScale scale = meterScale("digital3");
 			return scale;
+		}
+
+		// A linear level as the fraction of the channel meters' scale, 0 for silence.
+		float meterFraction(float level)
+		{
+			const std::optional<double> db = engine::analysis::decibels(level);
+			const float minimum = channelScale().min;
+			const float maximum = channelScale().max;
+			if (!db || maximum <= minimum)
+				return 0.0F;
+			return std::clamp((static_cast<float>(*db) - minimum) / (maximum - minimum), 0.0F, 1.0F);
 		}
 
 		std::string channelMeterScale()
@@ -1315,6 +1328,8 @@ namespace gnubase::ui
 		const auto t = [this](const char* id) { return encode(m_strings.text(id)); };
 		// The toolbar (reference manual pp. 444-449): what the mixer shows; in the channel settings window, which
 		// channel it shows (pp. 501-503). The menus go into the body, so that no zone clips them.
+		const std::string toolbarAttributes =
+			m_kind == MixerKind::Window ? R"( sections="toolbar" fit="room" contextmenu="mixer-toolbar-setup")" : "";
 		std::string rml = settings
 			? std::string(R"(<div class="mixer channel-settings"><div class="toolbar mixer-toolbar">)") +
 				R"(<button id="settings-previous" title=")" + t("channelSettings.previousTip") +
@@ -1322,8 +1337,8 @@ namespace gnubase::ui
 				R"(">&gt;</button><textdisplay class="settings-name" data-i18n-user="" title=")" +
 				t("channelSettings.nameTip") + R"("/><button id="settings-output" title=")" +
 				t("channelSettings.outputTip") + R"("/>)"
-			: std::string(R"(<div class="mixer"><div class="toolbar mixer-toolbar">)") +
-				R"(<button id="mixer-filter" menu="mixer-filter-menu" title=")" + t("mixer.filterTip") + R"(">)" +
+			: std::string(R"(<div class="mixer"><div class="toolbar mixer-toolbar)") + toolbarAttributes +
+				R"("><button id="mixer-filter" menu="mixer-filter-menu" title=")" + t("mixer.filterTip") + R"(">)" +
 				t("mixer.filter") + R"(</button><button id="mixer-agents" menu="mixer-agents-menu" title=")" +
 				t("mixer.agentsTip") + R"(">)" + t("mixer.agents") +
 				R"(</button><button id="mixer-find" menu="mixer-find-menu" class="icon-only" title=")" +
@@ -1362,7 +1377,9 @@ namespace gnubase::ui
 			// them as it does the project window's transport bar.
 			if (m_kind == MixerKind::Window)
 			{
-				rml += R"(<div class="toolbar-section mixer-transport">)";
+				rml += R"(<div class="toolbar-section mixer-transport" section="transport" )"
+					   R"(data-i18n-label="transport.section.transportControls" data-i18n-help="help.transportControls" )"
+					   R"(help-link="transport-bar.md">)";
 				rml += R"(<button id="mixer-previous-marker" class="icon-only" command="locate.previousMarker" title=")" +
 					t("transport.previousMarker") +
 					R"("><svg class="icon" src="../icons/transport-to-start.svg"/></button>)" +
@@ -1425,6 +1442,8 @@ namespace gnubase::ui
 			std::string(settings ? "" : R"( contextmenu="mixer-channels-menu")") +
 			R"("><div class="mixer-drop-line"/></div><div class="mixer-locked-zone" side="right"/></div></div>)";
 		root.SetInnerRML(rml);
+		if (Rml::Element* toolbar = root.QuerySelector(".mixer-toolbar"))
+			localize(*toolbar, m_strings);
 		if (m_kind == MixerKind::Window)
 		{
 			if (Rml::Element* overview = root.QuerySelector(".mixer-overview"))
@@ -1557,6 +1576,15 @@ namespace gnubase::ui
 				R"(<menuitem quick-controls-show-automated>)" + encode(strings.text("quickControls.showAutomated")) +
 				"</menuitem>");
 		menus.emplace_back(R"(<menu id="mixer-layout-pane" class="setup-pane">)", layout);
+		// The toolbar's setup pane (reference manual p. 1575): its sections hide when they have no room, and the user
+		// shows and hides them here, as on the project window's toolbar.
+		if (m_kind == MixerKind::Window)
+			menus.emplace_back(R"(<menu id="mixer-toolbar-setup" class="setup-pane">)",
+				R"(<div setup-presets="toolbar"/><button setup-preset-save="toolbar">)" + t("setup.savePreset") +
+					R"(</button><button setup-all="toolbar">)" + t("setup.showAll") +
+					R"(</button><button setup-reset="toolbar">)" + t("setup.resetAll") +
+					R"(</button><div setup="toolbar"/>)");
+
 		for (const auto& [open, items] : menus)
 		{
 			const Rml::ElementPtr holder = document->CreateElement("div");
@@ -1869,6 +1897,26 @@ namespace gnubase::ui
 					return shown;
 				},
 				[this](int) { showPanels(); }));
+		// The Meter Bridge's Wave (reference manual p. 439) follows the clock, not the meters' changes: every frame
+		// keeps each side's highest level, and each 50 ms tick pushes it into the history and redraws the curves.
+		if (m_kind == MixerKind::Window)
+			m_subscriptions.push_back(m_binding.watch<int64_t>(
+				nullptr,
+				[this]
+				{
+					if (m_bridgeType != "wave" || !m_bridge || m_bridge->IsClassSet("hidden"))
+						return int64_t{0};
+					collectBridgeWavePeaks();
+					return std::chrono::duration_cast<std::chrono::milliseconds>(
+						std::chrono::steady_clock::now().time_since_epoch())
+							   .count() /
+						g_bridgeWaveMilliseconds;
+				},
+				[this](int64_t tick)
+				{
+					if (tick > 0)
+						showBridgeWave(tick);
+				}));
 
 		requestHardwarePorts();
 		for (const char* name : {"audio.changed", "audio.portsChanged", "bus.added", "bus.removed", "project.reset"})
@@ -3555,8 +3603,9 @@ namespace gnubase::ui
 			{
 				cells->SetInnerRML("");
 				m_bridgeKey.clear();
-				m_bridgeWaves.clear();
 			}
+			m_bridgeHistory.clear();
+			m_bridgePeaks.clear();
 			return;
 		}
 		// The cells follow the metered channels and their names, in the meter type the setting picks.
@@ -3574,7 +3623,8 @@ namespace gnubase::ui
 		if (key == m_bridgeKey)
 			return;
 		m_bridgeKey = key;
-		m_bridgeWaves.clear();
+		m_bridgeHistory.clear();
+		m_bridgePeaks.clear();
 		std::string rml;
 		for (const uint64_t id : *m_metered)
 		{
@@ -3613,69 +3663,102 @@ namespace gnubase::ui
 			const auto channels = static_cast<int>(tail / 2);
 			if (box->GetNumChildren() != channels)
 			{
+				std::string rml;
 				if (wave)
 				{
-					std::string rml;
 					for (int c = 0; c < channels; ++c)
-					{
-						rml += R"(<div class="mixer-bridge-wave">)";
-						for (int bar = 0; bar < g_bridgeWaveBars; ++bar)
-							rml += R"(<div class="meter-fill" style="left: )" +
-								widgets::format(static_cast<float>(bar) * 100.0F / g_bridgeWaveBars) + R"(%"/>)";
-						rml += "</div>";
-					}
+						rml += R"(<curve class="mixer-bridge-wave"/>)";
 					box->SetInnerRML(rml);
+					for (int c = 0; c < channels; ++c)
+						if (auto* curve = dynamic_cast<Curve*>(box->GetChild(c)))
+						{
+							curve->setVirginTerritory(true);
+							curve->SetAttribute("start", 0.0);
+							curve->SetAttribute("end", g_bridgeWaveSeconds);
+						}
 				}
 				else
 				{
-					std::string rml;
 					for (int c = 0; c < channels; ++c)
 						rml += "<meter min=\"" + widgets::format(minimum) + "\" max=\"" + widgets::format(maximum) +
 							"\"" + (m_handles.empty() ? std::string() : " handles=\"" + m_handles + "\"") + "/>";
 					box->SetInnerRML(rml);
 				}
-				m_bridgeWaves.erase(id);
+				m_bridgeHistory.erase(id);
+				m_bridgePeaks.erase(id);
 			}
-			if (!wave)
-			{
-				for (int c = 0; c < channels; ++c)
-				{
-					Rml::Element* meter = box->GetChild(c);
-					if (const std::string& value = values[2 * static_cast<size_t>(c)];
-						attribute(*meter, "value") != value)
-						meter->SetAttribute("value", value);
-					if (const std::string& mark = values[(2 * static_cast<size_t>(c)) + 1]; mark.empty())
-						meter->RemoveAttribute("peak");
-					else if (attribute(*meter, "peak") != mark)
-						meter->SetAttribute("peak", mark);
-				}
-				continue;
-			}
-			// Wave: each side's last frames, the newest at the right; only the bars that changed move.
-			std::vector<std::vector<float>>& sides = m_bridgeWaves[id];
-			sides.resize(static_cast<size_t>(channels), std::vector<float>(g_bridgeWaveBars, 0.0F));
+			if (wave)
+				continue; // the clock watch draws the curves from the history
 			for (int c = 0; c < channels; ++c)
 			{
-				std::vector<float>& history = sides[static_cast<size_t>(c)];
-				if (static_cast<int>(history.size()) != g_bridgeWaveBars)
-					history.assign(g_bridgeWaveBars, 0.0F);
-				const float db = std::stof(values[2 * static_cast<size_t>(c)]);
-				const float fraction =
-					maximum > minimum ? std::clamp((db - minimum) / (maximum - minimum), 0.0F, 1.0F) : 0.0F;
-				const std::vector<float> before = history;
-				std::move(history.begin() + 1, history.end(), history.begin());
-				history.back() = fraction;
-				const Rml::Element* waveElement = box->GetChild(c);
-				for (int bar = 0; bar < g_bridgeWaveBars && waveElement != nullptr; ++bar)
-				{
-					Rml::Element* fill = waveElement->GetChild(bar);
-					if (fill == nullptr ||
-						std::abs(before[static_cast<size_t>(bar)] - history[static_cast<size_t>(bar)]) < 0.004F)
-						continue;
-					const float value = history[static_cast<size_t>(bar)];
-					fill->SetProperty("top", widgets::format((1.0F - value) * 50.0F) + "%");
-					fill->SetProperty("height", widgets::format(value * 100.0F) + "%");
-				}
+				Rml::Element* meter = box->GetChild(c);
+				if (const std::string& value = values[2 * static_cast<size_t>(c)]; attribute(*meter, "value") != value)
+					meter->SetAttribute("value", value);
+				if (const std::string& mark = values[(2 * static_cast<size_t>(c)) + 1]; mark.empty())
+					meter->RemoveAttribute("peak");
+				else if (attribute(*meter, "peak") != mark)
+					meter->SetAttribute("peak", mark);
+			}
+		}
+	}
+
+	// The Meter Bridge's Wave (reference manual p. 439) follows the clock: every frame keeps each side's highest level,
+	// and showBridgeWave pushes that into the history on the 50 ms tick and draws the sides' curves, so a steady tone
+	// goes on and the tail falls away after it stops.
+	void Mixer::collectBridgeWavePeaks()
+	{
+		for (const uint64_t id : *m_metered)
+		{
+			const engine::LevelReading* level = m_meterReader.level(id);
+			if (level == nullptr)
+				continue;
+			std::vector<float>& peaks = m_bridgePeaks[id];
+			const auto sides = static_cast<size_t>(std::max(level->channels, 0));
+			peaks.resize(sides, 0.0F);
+			for (size_t c = 0; c < sides; ++c)
+				peaks[c] = std::max(peaks[c], meterFraction(level->peak[c]));
+		}
+	}
+
+	void Mixer::showBridgeWave(int64_t tick)
+	{
+		Rml::Element* panel = m_bridge.get();
+		Rml::Element* cells = panel != nullptr ? panel->QuerySelector(".mixer-bridge-channels") : nullptr;
+		if (cells == nullptr || panel->IsClassSet("hidden") || m_bridgeType != "wave")
+			return;
+		const double now = static_cast<double>(tick) * (static_cast<double>(g_bridgeWaveMilliseconds) / 1000.0);
+		const double oldest = now - g_bridgeWaveSeconds;
+		for (size_t i = 0; i < m_metered->size(); ++i)
+		{
+			Rml::Element* cell = cells->GetChild(static_cast<int>(i));
+			if (cell == nullptr || !cell->IsClassSet("mixer-bridge-channel"))
+				continue;
+			Rml::Element* box = cell->QuerySelector(".mixer-bridge-meter");
+			if (box == nullptr)
+				continue;
+			const uint64_t id = (*m_metered)[i];
+			const auto sides = static_cast<size_t>(box->GetNumChildren());
+			std::vector<std::deque<BridgeSample>>& history = m_bridgeHistory[id];
+			std::vector<float>& peaks = m_bridgePeaks[id];
+			history.resize(sides);
+			peaks.resize(sides, 0.0F);
+			for (size_t c = 0; c < sides; ++c)
+			{
+				std::deque<BridgeSample>& samples = history[c];
+				samples.push_back({now, peaks[c]});
+				peaks[c] = 0.0F;
+				while (!samples.empty() && samples.front().time < oldest)
+					samples.pop_front();
+				auto* curve = dynamic_cast<Curve*>(box->GetChild(static_cast<int>(c)));
+				if (curve == nullptr)
+					continue;
+				std::vector<CurvePoint> points;
+				points.reserve(samples.size());
+				for (const BridgeSample& sample : samples)
+					points.push_back({sample.time, sample.value});
+				curve->SetAttribute("start", oldest);
+				curve->SetAttribute("end", now);
+				curve->setPoints(std::move(points));
 			}
 		}
 	}

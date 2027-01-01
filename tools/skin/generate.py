@@ -1128,6 +1128,11 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # A selected channel's strip lit (reference manual p. 496), and the green line where a drag of channels drops
         (".mixer-channel.selected", {"background-color": mix(c["surfaceRaised"], c["accent"], .16),
                                      "border-right-color": c["accent"]}),
+        # The Channel Overview's boxes (reference manual p. 439): a box for every channel the mixer shows, whose
+        # .list-item:hover and .selected decorators draw over it
+        (".mixer-overview-box", {"background-color": mix(c["surface"], c["surfaceRaised"], .75),
+                                 "border": f"{widths['hairline']}dp {mix(c['surfaceRaised'], c['border'], .6)}",
+                                 "border-radius": f"{RADII['small']}dp"}),
         (".mixer-drop-line", {"background-color": c["success"]}),
         (".mixer-channel-name.colored", {"color": "#ffffff", "border-radius": f"{RADII['small']}dp"}),
         (".mixer-channel-name.colored.bright", {"color": "#000000"}),

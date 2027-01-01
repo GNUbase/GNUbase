@@ -8002,13 +8002,12 @@ TEST_CASE("the mixer window's Meter Bridge shows the channels' meters as PPM and
 			return elements(app, window, cell(tone.channel) + " .mixer-bridge-meter meter").empty() &&
 				elements(app, window, cell(tone.channel) + " .mixer-bridge-wave").size() == 2;
 		}));
-	// Wave: the recent levels as bars, which the tone fills.
+	// Wave: one <curve> per side, which the clock watch draws from the sampled levels.
 	REQUIRE(app.waitUntil(
 		[&]
 		{
-			const Json waveBars = elements(app, window, cell(tone.channel) + " .mixer-bridge-wave .meter-fill");
-			return std::any_of(waveBars.begin(), waveBars.end(),
-				[](const Json& waveBar) { return waveBar.at("box").at("height").get<double>() > 1.0; });
+			return elements(app, window, cell(tone.channel) + " .mixer-bridge-meter meter").empty() &&
+				elements(app, window, cell(tone.channel) + " .mixer-bridge-meter curve.mixer-bridge-wave").size() == 2;
 		}));
 	// Another client switches it back, and the menu follows.
 	app.call("settings.set", {{"key", "mixer.meterBridgeType"}, {"value", "ppm"}});
@@ -8029,6 +8028,75 @@ TEST_CASE("the mixer window's Meter Bridge shows the channels' meters as PPM and
 	REQUIRE(app.waitUntil([&] { return !has(element(app, reopened, ".mixer-meter-bridge"), "hidden"); }));
 	REQUIRE(app.waitUntil(
 		[&] { return elements(app, reopened, cell(tone.channel) + ".mixer-bridge-meter meter").size() == 2; }));
+}
+
+// The Meter Bridge's Wave (reference manual p. 439): a history in time, the highest level of every 50 ms over the last
+// few seconds, which goes on while the level stays the same and empties after silence.
+TEST_CASE("the Meter Bridge's Wave shows a steady tone across the whole width and empties on silence", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	app.call("audio.setDevice",
+		{{"blockSize", 64},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 1000.0}, {"Level", 0.5}}}}}});
+	const Added tone = addTrack(app, "audio", "Tone");
+	app.call("channel.set", {{"channel", tone.channel}, {"monitor", true}});
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 3; }));
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [toggle=meterBridge]");
+	app.ui().key(window, "Escape");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, ".mixer-meter-bridge"), "hidden"); }));
+	app.call("settings.set", {{"key", "mixer.meterBridgeType"}, {"value", "wave"}});
+	const std::string cell = ".mixer-bridge-channel[bridge-channel=" + std::to_string(tone.channel) + "] ";
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, window, cell + ".mixer-bridge-meter curve.mixer-bridge-wave").size() == 2; }));
+	app.call("audio.render", {{"frames", 4800}});
+	const auto side = [&](int index) -> ui::Curve*
+	{
+		Rml::Element* box = findElement(app, window, cell + ".mixer-bridge-meter");
+		if (box == nullptr || box->GetNumChildren() <= index)
+			return nullptr;
+		return dynamic_cast<ui::Curve*>(box->GetChild(index));
+	};
+	const auto full = [&](int index)
+	{
+		const ui::Curve* curve = side(index);
+		if (curve == nullptr || curve->points().size() < 40)
+			return false;
+		const double start = curve->GetAttribute("start", 0.0);
+		const double end = curve->GetAttribute("end", 0.0);
+		const std::vector<ui::CurvePoint>& points = curve->points();
+		return end - start >= 2.0 - 0.001 && points.front().position <= start + 0.06 &&
+			points.back().position >= end - 0.06 &&
+			std::all_of(points.begin(), points.end(), [](const ui::CurvePoint& point) { return point.value > 0.5; });
+	};
+	// The steady tone fills the whole width after the two seconds the Wave shows, and keeps going while the level
+	// stays the same.
+	REQUIRE(app.waitUntil([&] { return full(0) && full(1); }));
+	const double before = side(0)->GetAttribute("end", 0.0);
+	REQUIRE(app.waitUntil([&] { return side(0) != nullptr && side(0)->GetAttribute("end", 0.0) >= before + 0.2; }));
+	CHECK(full(0));
+
+	// Silence empties it again.
+	app.call("audio.setDevice",
+		{{"blockSize", 64},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 1000.0}, {"Level", 0.0}}}}}});
+	app.call("audio.render", {{"frames", 4800}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const ui::Curve* curve = side(0);
+			if (curve == nullptr || curve->points().size() < 40)
+				return false;
+			const double start = curve->GetAttribute("start", 0.0);
+			const double end = curve->GetAttribute("end", 0.0);
+			const std::vector<ui::CurvePoint>& points = curve->points();
+			return end - start >= 2.0 - 0.001 && points.front().position <= start + 0.06 &&
+				points.back().position >= end - 0.06 &&
+				std::all_of(points.begin(), points.end(),
+					[](const ui::CurvePoint& point) { return point.value < 0.05F; });
+		}));
 }
 
 TEST_CASE("the Channel Overview and Meter Bridge have no untranslated text in pseudo mode", "[ui]")
@@ -8117,6 +8185,63 @@ TEST_CASE("the mixer toolbar's transport buttons drive the transport and show it
 	REQUIRE(app.waitUntil([&] { return !elements(app, std::nullopt, ".mixer-channel").empty(); }));
 	CHECK(elements(app, std::nullopt, ".mixer-toolbar .mixer-transport").empty());
 	CHECK(elements(app, std::nullopt, "#mixer-start").empty());
+}
+
+// The mixer window's toolbar (reference manual p. 444): at its default size it is one row and its controls are inside
+// the window. Its transport section hides when it has no room, and the toolbar's setup pane shows and hides it.
+TEST_CASE("the mixer window's toolbar is one row and its transport section hides without room", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	addTrack(app, "audio", "A");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 3; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, ".mixer-toolbar .mixer-transport").size() == 1; }));
+	const auto inside = [&]
+	{
+		const Json toolbar = app.ui().dom(window, ".mixer-toolbar", 1).at("elements").at(0);
+		const Json& toolbarBox = toolbar.at("box");
+		const int right = app.shell().bounds(*window).width;
+		INFO(toolbarBox.dump());
+		if (toolbarBox.at("height").get<int>() > 32)
+			return false;
+		for (const Json& child : toolbar.value("children", Json::array()))
+		{
+			if (!child.contains("box") || !child.at("visible").get<bool>() || has(child, "no-room") ||
+				has(child, "hidden") || has(child, "spacer"))
+				continue;
+			const Json& box = child.at("box");
+			INFO(child.value("tag", std::string()) << " " << child.value("id", std::string()) << " " << box.dump());
+			if (box.at("y").get<int>() < toolbarBox.at("y").get<int>() ||
+				box.at("y").get<int>() + box.at("height").get<int>() >
+					toolbarBox.at("y").get<int>() + toolbarBox.at("height").get<int>() ||
+				box.at("x").get<int>() < 0 || box.at("x").get<int>() + box.at("width").get<int>() > right)
+				return false;
+		}
+		return true;
+	};
+	REQUIRE(inside());
+	// The toolbar is one row at the default window's size (1040 dp), also with the transport section shown.
+	app.shell().setBounds(*window, {0, 0, 1600, 700});
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, ".mixer-transport"), "no-room"); }));
+	REQUIRE(app.waitUntil([&] { return inside(); }));
+	// The toolbar's setup pane shows and hides the transport section.
+	app.ui().click(window, {".mixer-toolbar .spacer", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, "#mixer-toolbar-setup"), "open"); }));
+	REQUIRE(elements(app, window, "#mixer-toolbar-setup [setup-section=transport]").size() == 1);
+	CHECK(element(app, window, "#mixer-toolbar-setup [setup-section=transport]").value("text", std::string()) ==
+		"Transport Controls");
+	click(app, window, "#mixer-toolbar-setup [setup-section=transport]");
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, ".mixer-transport"), "hidden"); }));
+	click(app, window, "#mixer-toolbar-setup [setup-section=transport]");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, ".mixer-transport"), "hidden"); }));
+	app.ui().key(window, "Escape");
+
+	// In a narrow window the transport section has no room and hides, while the toolbar stays one row.
+	app.shell().setBounds(*window, {0, 0, 700, 700});
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, ".mixer-transport"), "no-room"); }));
+	REQUIRE(app.waitUntil([&] { return inside(); }));
 }
 
 // The Functions menu's After Fader Listen Mode (reference manual pp. 461-462): checked while listening channels are

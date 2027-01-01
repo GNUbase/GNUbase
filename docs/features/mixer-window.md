@@ -85,7 +85,7 @@ values.
 
 ```
 .mixer
-  .toolbar.mixer-toolbar
+  .toolbar.mixer-toolbar    sections="toolbar" fit="room" contextmenu="mixer-toolbar-setup" (mixer windows only)
     #mixer-filter            Set Channel Type Filter, menu #mixer-filter-menu; .checked while a type is hidden
     #mixer-agents            Set Channel Visibility Agents, menu #mixer-agents-menu
     #mixer-find              Find Track/Channel, the selector #mixer-find-menu
@@ -93,8 +93,9 @@ values.
                              position changed mixer parameters
     #mixer-save-snapshot     Save Mixer Snapshot, and #mixer-snapshot-functions with its menu #mixer-snapshot-menu
                              (mixer-snapshots.md)
-    .toolbar-section.mixer-transport   the transport buttons (p. 446): #mixer-previous-marker, #mixer-next-marker,
-                             #mixer-rewind, #mixer-forward, #mixer-cycle, #mixer-stop, #mixer-start, #mixer-record
+    .toolbar-section.mixer-transport   the transport buttons (p. 446), in the mixer windows only:
+                             [section=transport], #mixer-previous-marker, #mixer-next-marker, #mixer-rewind,
+                             #mixer-forward, #mixer-cycle, #mixer-stop, #mixer-start, #mixer-record
     button[zoom]             the zoom palette: width-, width+, height-, height+, disabled at the ends
     #mixer-channel-count     Set Number of Channels, a value field between width- and width+
     #mixer-functions         Functions Menu, menu #mixer-functions-menu
@@ -108,8 +109,8 @@ values.
   .mixer-meter-bridge[zone-panel=meterBridge]    Meter Bridge (mixer windows only), hidden by default, contextmenu
                                                  #mixer-meter-bridge-menu
     .mixer-bridge-channel[bridge-channel=<id>]      a cell per metered channel: .mixer-bridge-name and
-                                                    .mixer-bridge-meter, with <meter> bars (PPM) or .mixer-bridge-wave
-                                                    bars (.meter-fill, Wave)
+                                                    .mixer-bridge-meter, with <meter> bars (PPM) or <curve> elements
+                                                    .mixer-bridge-wave, one per side (Wave)
   .mixer-fader-section
     .mixer-locked-zone[side=left]    the strips the Zones tab locked to the left of the fader section
     .mixer-channels[channel-width][section-height]   the fader section, scrolled sideways, with the zoom steps
@@ -280,8 +281,10 @@ matches nothing before that.
   p. 467), which follow the meter settings in both menus.
 - **Transport buttons** (p. 446): the toolbar's Go to Previous Marker/Zero, Go to Next Marker/Project End, Rewind,
   Forward, Activate Cycle, Stop, Start and Transport Record run the transport commands through `ui::TransportControls`
-  and show the cycle, playing and recording states, in the mixer windows only
-  ([transport-bar.md](transport-bar.md)).
+  and show the cycle, playing and recording states, in the mixer windows only; the lower zone's mixer and the channel
+  settings window have none ([transport-bar.md](transport-bar.md)). The section hides when the toolbar has no room, as
+  the project window's toolbar sections do, and the toolbar's context-menu setup pane `#mixer-toolbar-setup` shows and
+  hides it; `ui.layout` keeps its order and shown state with the window's sections.
 - **Channel Overview and Meter Bridge** (p. 439): the mixer windows have both above the fader section, hidden by
   default; Set up Window Layout shows and hides them, and `ui.layout` keeps them with the window's strips
   (`windows.<window>.strips.channelOverview` and `strips.meterBridge`). The lower zone's mixer and the channel
@@ -290,8 +293,10 @@ matches nothing before that.
   the range from the anchor, and the fader section scrolls to the channel's strip, so the overview navigates to
   channels that are out of view. The boxes sit in a row that scrolls sideways when there are more than fit. The
   Meter Bridge shows the levels of the channels that have meters, a cell per channel with its name: as PPM, a
-  `<meter>` bar per side on the +3 dB digital scale with the strip meters' level and peak mark, or as Wave, a
-  row of bars of the channel's recent levels. Its context menu picks PPM or Wave, the user setting
+  `<meter>` bar per side on the +3 dB digital scale with the strip meters' level and peak mark, or as Wave, one
+  `<curve>` per side that draws the highest level of every 50 ms over the last two seconds, the newest at the right.
+  The Wave follows the clock, so a steady level keeps scrolling and the tail falls away after playback stops; it does
+  not wait for the meter's values to change. Its context menu picks PPM or Wave, the user setting
   `mixer.meterBridgeType` (PPM by default), and follows it when another client changes it.
 - **Set up Window Layout** (p. 439): the setup pane ([docking.md](docking.md)) shows and hides the left and right
   zones (in a window) and the strips' sections Pictures, Routing, Pre, Equalizer, Strip, Sends, Cue Sends (in a
@@ -544,10 +549,14 @@ track pictures browser and pictures in the track list. The windows' places are k
   scrolls the fader section to a strip out of view; the Meter Bridge shows a cell per metered channel, its PPM bars
   with the strip meters' levels and peaks, switches to Wave from its context menu or from `mixer.meterBridgeType`
   set by another client, follows the menu's checks, and comes back shown after the window closes and opens again;
-  both panels are in the mixer windows only and have no untranslated text in pseudo mode.
+  as Wave, a steady tone fills the whole width after two seconds and keeps scrolling while the level stays the same,
+  and silence empties the curves again; both panels are in the mixer windows only and have no untranslated text in
+  pseudo mode.
+- `tests/mixerwindow_tests.cpp`: the mixer window's toolbar is one row at its default size with every control inside
+  the window, its transport section hides when it has no room, and the toolbar's setup pane shows and hides it.
 - `tests/mixerwindow_tests.cpp`: the mixer window's toolbar transport buttons go to the markers, rewind and forward,
-  cycle, start, record and stop, and show the transport's state also when another client changes it; the Functions
-  menu's After Fader Listen Mode sets the control room's `listenMode` and follows it.
+  cycle, start, record and stop, and show the transport's state also when another client changes it; the lower zone's
+  mixer has none; the Functions menu's After Fader Listen Mode sets the control room's `listenMode` and follows it.
 - `tests/mixerwindow_tests.cpp`: the window's toolbar, its audio, MIDI, VCA and bus strips with every section shown, its
   menus and pop-up menus, and its Visibility, Zones, History and Snapshots tabs are audited in pseudo mode, with
   channel, track, bus, group, snapshot and parameter names as user data and fixed options still checked.
