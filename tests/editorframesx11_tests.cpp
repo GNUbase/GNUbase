@@ -584,6 +584,10 @@ TEST_CASE("an X11 frame has the scale of the desktop's fonts", "[integration]")
 	const Window frame = f.frame();
 	REQUIRE(frame != None);
 	CHECK(eventually([&] { return f.x.size(frame) == Size(960, 720); }));
+	// Another UI scale while it shows, as of plugin.setEditorScale: the frame takes the editor's new size.
+	CHECK(f.gui->guiSetScale(0.5));
+	CHECK(f.editorSize() == Size(480, 360));
+	CHECK(eventually([&] { return f.x.size(frame) == Size(480, 360); }));
 }
 
 TEST_CASE("the keys an editor doesn't use reach the engine on X11", "[integration]")
