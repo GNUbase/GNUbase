@@ -20,6 +20,7 @@
 #include "ui/keycommands.h"
 #include "ui/livereload.h"
 #include "ui/mainmenu.h"
+#include "ui/mappingassistant.h"
 #include "ui/markers.h"
 #include "ui/mediarack.h"
 #include "ui/meterpanel.h"
@@ -147,6 +148,14 @@ namespace gnubase::app
 		// The markers window while it is open, or null.
 		ui::MarkersWindow* markers() { return m_shell.find(m_markersWindow) != nullptr ? m_markers.get() : nullptr; }
 		ui::WindowId markersWindow() const { return m_markersWindow; }
+		// Opens the MIDI Remote Mapping Assistant (#193, reference manual pp. 1033-1038) in a window of its own
+		// (resources/ui/mapping-assistant.rml), or brings it to the front while it is open: the UI command
+		// window.mappingAssistant, which the project window's toolbar runs, and the MIDI Remote tab's button and double
+		// click. It shows the surface, or if its id is empty the one that the tab shows, with the control chosen unless
+		// its name is empty. Throws std::runtime_error if the document can't be loaded.
+		ui::MappingAssistant& openMappingAssistant(const std::string& surface = {}, const std::string& control = {});
+		// The mapping assistant's window, 0 or one that is gone while it isn't open.
+		ui::WindowId mappingAssistantWindow() const { return m_mappingAssistantWindow; }
 		// Opens the Remote Control Editor's window (#194, reference manual pp. 1083-1087) for the plug-in in a slot
 		// (resources/ui/remote-control-editor.rml), or shows that plug-in in it while it is open: the Remote Control
 		// Editor entry of a plug-in panel's context menu. The window of the slot it already shows only comes to the
@@ -884,6 +893,8 @@ namespace gnubase::app
 		bool m_hidden = false; // the main window, and so the others
 		std::unique_ptr<ui::MarkersWindow> m_markers;
 		ui::WindowId m_markersWindow = 0;
+		std::unique_ptr<ui::MappingAssistant> m_mappingAssistant;
+		ui::WindowId m_mappingAssistantWindow = 0;
 		std::unique_ptr<ui::RemoteControlEditorWindow> m_remoteEditor;
 		ui::WindowId m_remoteControlEditorWindow = 0;
 		std::unique_ptr<ui::VideoPlayer> m_videoPlayer;

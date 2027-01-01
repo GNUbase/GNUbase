@@ -553,6 +553,39 @@ TEST_CASE("controls of a controller surface run commands and turn its mapping pa
 	CHECK(valueOf(client, first) == Approx(-1.0));
 }
 
+TEST_CASE("controllerSurface.pick names the mapping target of a track's parameter", "[unit]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	addChannel(client);
+	run(client, "track.add", {{"type", "marker"}}); // has no channel, so it takes no position
+	const ObjectId second = addChannel(client);
+	const Json tracks = run(client, "project.get").at("tracks");
+	ObjectId track = 0;
+	for (const Json& each : tracks)
+		if (each.value("channel", ObjectId{0}) == second)
+			track = each.at("id").get<ObjectId>();
+	while (client.poll())
+	{
+	}
+	const Json picked = run(client, "controllerSurface.pick", {{"track", track}, {"target", {{"type", "pan"}}}});
+	CHECK(picked.at("target") == parameter(1).at("target"));
+	CHECK(picked.at("name") == "Pan");
+	const std::optional<Json> event = gnubase::test::waitForEvent(client, "controllerSurface.picked");
+	CHECK(event.value_or(Json()) == picked);
+
+	// It is what controllerSurface.map takes.
+	run(client, "controllerSurface.define", surface({control("Knob", "knob", "cc", 7)}));
+	run(client, "controllerSurface.map", map({{"target", picked.at("target")}}, "Knob"));
+	input(client, {cc(7, 127)});
+	CHECK(valueOf(client, second) == Approx(1.0));
+
+	CHECK_THAT(reject(client, "controllerSurface.pick", {{"track", 9999}, {"target", {{"type", "pan"}}}}),
+		ContainsSubstring("no track 9999"));
+	reject(client, "controllerSurface.pick",
+		{{"track", track}, {"target", {{"type", "plugin"}, {"slot", 9999}, {"parameter", 0}}}});
+}
+
 TEST_CASE("a controller surface finds its MIDI ports, takes their messages and shows its values", "[integration]")
 {
 	Device device;
