@@ -2912,11 +2912,13 @@ namespace gnubase::engine
 						value = static_cast<double>(i);
 						return;
 					}
-					names += (i == 0 ? "" : i + 1 == count ? " or " : ", ") + std::string(field.choices.at(i));
+					if (i > 0)
+						names += i + 1 == count ? " or " : ", ";
+					names += field.choices.at(i);
 				}
 				throw std::invalid_argument(module + "." + field.key + " must be " + names);
 			}
-			else if (info->stepped)
+			if (info->stepped)
 			{
 				bool on = value >= 0.5;
 				read(json, field.key, on, module);
@@ -3735,6 +3737,39 @@ namespace gnubase::engine
 			project.mixerSnapshots = mixerSnapshotsFromJson(json.value("mixerSnapshots", Json::array()));
 			layeredFromJson(project, json.value("layered", Json::array())); // before #1854: none, after the tracks
 			modulatorsFromJson(project, json.value("modulators", Json::array())); // before #187: none, after them too
+		}
+
+		// Drops the side-chain sources of hosted instruments and channel strips that are gone, have no audio or would
+		// make a loop. A built-in instrument or an empty slot has none, and neither has the strip of a channel without
+		// audio.
+		void cleanSideChainSources(Project& project, std::vector<std::string>* warnings)
+		{
+			for (auto& [id, channel] : project.channels)
+			{
+				if (channel.instrument.empty() || processors::findBuiltin(channel.instrument) != nullptr ||
+					!isPluginId(channel.instrument))
+					channel.clearInstrumentSideChain();
+				if (channel.format == ChannelFormat::None)
+					channel.stripSideChain.clear();
+				const ObjectId channelId = id;
+				const auto clean = [&](std::vector<SideChainSource>& sources, uint32_t inputs)
+				{
+					sources.erase(std::remove_if(sources.begin(), sources.end(),
+									  [&project, channelId, inputs](const SideChainSource& source)
+									  {
+										  const auto found = project.channels.find(source.channel);
+										  return source.input >= inputs || found == project.channels.end() ||
+											  found->second.format == ChannelFormat::None ||
+											  routingLoops(project, source.channel, channelId);
+									  }),
+						sources.end());
+					for (SideChainSource& source : sources)
+						source.level = levelFromJson(source.level, project.maxVolume,
+							"channel " + std::to_string(channelId) + " side-chain level", warnings);
+				};
+				clean(channel.instrumentSideChain, g_maxSideChainInputs);
+				clean(channel.stripSideChain, static_cast<uint32_t>(g_stripSideChains.size()));
+			}
 		}
 
 		// Only a route to a plugin's side-chain input has one (#74); a hand-edited one of another route is left out.
@@ -4637,34 +4672,7 @@ namespace gnubase::engine
 				!routingLoops(project, output.channel, id))
 				channel.instrumentOutput = output;
 		}
-		// The same for a hosted instrument's side-chain sources, which a built-in instrument or an empty slot has none
-		// of, and for the strip's, which a channel without audio has none of.
-		for (auto& [id, channel] : project.channels)
-		{
-			if (channel.instrument.empty() || processors::findBuiltin(channel.instrument) != nullptr ||
-				!isPluginId(channel.instrument))
-				channel.clearInstrumentSideChain();
-			if (channel.format == ChannelFormat::None)
-				channel.stripSideChain.clear();
-			const ObjectId channelId = id;
-			const auto clean = [&](std::vector<SideChainSource>& sources, uint32_t inputs)
-			{
-				sources.erase(std::remove_if(sources.begin(), sources.end(),
-								  [&project, channelId, inputs](const SideChainSource& source)
-								  {
-									  const auto found = project.channels.find(source.channel);
-									  return source.input >= inputs || found == project.channels.end() ||
-										  found->second.format == ChannelFormat::None ||
-										  routingLoops(project, source.channel, channelId);
-								  }),
-					sources.end());
-				for (SideChainSource& source : sources)
-					source.level = levelFromJson(source.level, project.maxVolume,
-						"channel " + std::to_string(channelId) + " side-chain level", warnings);
-			};
-			clean(channel.instrumentSideChain, g_maxSideChainInputs);
-			clean(channel.stripSideChain, static_cast<uint32_t>(g_stripSideChains.size()));
-		}
+		cleanSideChainSources(project, warnings);
 		for (const Json& item : json.at("media"))
 		{
 			const auto id = item.at("id").get<ObjectId>();
