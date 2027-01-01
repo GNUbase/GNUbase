@@ -197,8 +197,9 @@ namespace
 			return list;
 		}
 
-		// A modulator's control panel, which its Functions menu opens (p. 1068), and what it shows and its clicks.
-		ui::WindowId openPanel()
+		// The control panel that a modulator's Functions menu opens (p. 1068), and what it shows and its clicks. open
+		// keeps the panel that is open already out, since a test may have two.
+		ui::WindowId openPanel(ui::WindowId open = 0)
 		{
 			openFunctions();
 			click("#modulator-functions-menu menuitem[action=openPanel]");
@@ -207,7 +208,8 @@ namespace
 				[&]
 				{
 					for (const ui::Window* each : app.shell().windows())
-						if (!app.ui().dom(each->id(), "#modulator-panel", 0).at("elements").empty())
+						if (each->id() != open &&
+							!app.ui().dom(each->id(), "#modulator-panel", 0).at("elements").empty())
 						{
 							panel = each->id();
 							return true;
@@ -1116,7 +1118,7 @@ TEST_CASE("a control panel's event received indicator lights at the notes that r
 	window.call("modulator.add", {{"track", audio}, {"type", "lfo"}});
 	window.select(audio);
 	REQUIRE(window.wait([&] { return window.slotNames().size() == 1; }));
-	const ui::WindowId other = window.openPanel();
+	const ui::WindowId other = window.openPanel(panel);
 	REQUIRE(window.wait([&] { return window.panelHas(other, "#modulator-received"); }));
 	CHECK(window.panelElements(other, "#modulator-received").at(0).at("attributes").value("channel", std::string()) ==
 		"0");
