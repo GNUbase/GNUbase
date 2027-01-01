@@ -275,12 +275,14 @@ TEST_CASE("the low-pass on the LFE channel and the phase shift of the surround c
 			const double phase = 2.0 * 3.14159265358979323846 * frequency * static_cast<double>(i) / 48000.0;
 			const float out = states.filter(shape, channel, static_cast<float>(std::sin(phase)));
 			if (i < frames / 2)
-				continue;
+				continue; // the states' transient, before the sine comes out as it is
 			real += static_cast<double>(out) * std::cos(phase);
 			imaginary -= static_cast<double>(out) * std::sin(phase);
 		}
+		// The second half's samples add up to half of their count times the sine's amplitude for each of the two
+		// sums, so their magnitude over the half is twice what the sums say.
 		return std::pair{
-			std::hypot(real, imaginary) / (frames / 2), std::atan2(imaginary, real) * 180.0 / 3.14159265358979323846};
+			std::hypot(real, imaginary) / (frames / 4), std::atan2(imaginary, real) * 180.0 / 3.14159265358979323846};
 	};
 	{
 		downmix::Filters lowPass;
@@ -510,12 +512,15 @@ TEST_CASE("a channel's output is as wide as its destination, so it exports that 
 	const ObjectId channel = project.addTrack("5.1", {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f});
 	const ReadFile stereo = readFile(project.exported({{"channels", {channel}}, {"start", 0}, {"end", 1000}}));
 	CHECK(stereo.info.channels == 2);
+	REQUIRE(stereo.samples.size() == static_cast<size_t>(stereo.info.frames) * 2);
 	// The table's fold: L, C and LFE into the left side, R, C and LFE into the right one, and Ls and Rs at -6.02 dB.
 	const double center = std::sqrt(0.5);
 	const float left = static_cast<float>(0.1 + (center * 0.3) + (center * 0.4) + (0.5 * 0.5));
 	const float right = static_cast<float>(0.2 + (center * 0.3) + (center * 0.4) + (0.5 * 0.6));
-	CHECK(stereo.samples[1000 * 2] == Approx(left).margin(1e-5));
-	CHECK(stereo.samples[(1000 * 2) + 1] == Approx(right).margin(1e-5));
+	// The last frame of the thousand, which the clip plays all the way through.
+	const size_t last = (static_cast<size_t>(stereo.info.frames) - 1) * 2;
+	CHECK(stereo.samples[last] == Approx(left).margin(1e-5));
+	CHECK(stereo.samples[last + 1] == Approx(right).margin(1e-5));
 	// From before the converter the channel keeps its own six channels.
 	const ReadFile own =
 		readFile(project.exported({{"channels", {channel}}, {"start", 0}, {"end", 1000}, {"point", "fader"}}));
@@ -578,7 +583,9 @@ TEST_CASE("a cue send of a wide channel converts its own audio into its cue mix"
 	const double center = std::sqrt(0.5);
 	const float left = static_cast<float>(0.1 + (center * 0.4) + (0.5 * 0.5));
 	const float right = static_cast<float>(0.2 + (center * 0.4) + (0.5 * 0.6));
-	for (size_t frame = 64; frame < 1000; ++frame)
+	// The graph before the cue send had its converter still folded without the mute, so the first frames glide to the
+	// muted gains over g_faderSmoothing, as a change while playing does (#188).
+	for (size_t frame = 256; frame < 1000; ++frame)
 	{
 		CHECK(captured[2][frame] == Approx(left).margin(1e-5));
 		CHECK(captured[3][frame] == Approx(right).margin(1e-5));
