@@ -7,10 +7,12 @@
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "engine/time/tempomap.h"
 
 #include <algorithm>
 #include <iterator>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -160,6 +162,33 @@ namespace gnubase::engine
 			version.midiParts.clear();
 		}
 
+		// Whether an event or part lies in an audio part, whose lanes its lane is one of.
+		bool inPart(const AudioEvent& event)
+		{
+			return event.part != 0;
+		}
+		template <typename Part> bool inPart(const Part& /*part*/)
+		{
+			return false;
+		}
+
+		// Calls use with each event and part of a version that lies on one of the track's lanes.
+		template <typename Version, typename Use> void onLanesOf(Version& version, const Use& use)
+		{
+			for (auto& event : version.audioEvents)
+				if (!inPart(event))
+					use(event);
+			for (auto& part : version.audioParts)
+				use(part);
+			for (auto& part : version.midiParts)
+				use(part);
+		}
+
+		template <typename T> void append(std::vector<T>& to, std::vector<T> from)
+		{
+			to.insert(to.end(), std::make_move_iterator(from.begin()), std::make_move_iterator(from.end()));
+		}
+
 		void changed(const Project& project, ObjectId track, CommandContext& context)
 		{
 			context.emit("track.changed", {{"track", toJson(project.trackById.at(track))}});
@@ -273,6 +302,141 @@ namespace gnubase::engine
 				changed(project, trackId, context);
 			}
 			return versionsResult(project, tracks);
+		}
+
+		// Create Lanes from Versions (p. 237): a new version, active, with a copy of what every version of a track has,
+		// each on lanes of its own from the first version down. The active version's takes are in front, so that an
+		// audio track plays what it did; MIDI parts are muted.
+		Json lanesFromVersions(Project& project, CommandContext& context)
+		{
+			const int id = newVersionId(project);
+			std::vector<ObjectId> made;
+			for (const ObjectId trackId : tracksOf(project, context.parameters()))
+			{
+				Track& track = project.trackById.at(trackId);
+				if (track.versions.size() < 2)
+					continue;
+				const int playing = track.activeVersion;
+				stash(project, track, context);
+				TrackVersion lanes;
+				lanes.id = id;
+				lanes.name = "Lanes from Version";
+				std::vector<std::pair<const TrackVersion*, int>> versions; // with the first of its lanes
+				int next = 0;
+				for (const TrackVersion& version : track.versions)
+				{
+					int last = -1;
+					onLanesOf(version, [&last](const auto& item) { last = std::max(last, item.lane); });
+					versions.emplace_back(&version, next);
+					next += last + 1;
+				}
+				require(next <= g_lastLane + 1, track.name + "'s versions have too many lanes for one version");
+				// Copied last, its takes come in front.
+				std::stable_partition(versions.begin(), versions.end(),
+					[playing](const auto& version) { return version.first->id != playing; });
+				for (const auto& [version, first] : versions)
+				{
+					TrackVersion copy = copyVersion(project, *version, trackId);
+					onLanesOf(copy,
+						[lane = first](auto& item)
+						{
+							item.lane += lane;
+							item.group = 0; // or takes that were in one group in two versions would be edited together
+						});
+					for (MidiPart& part : copy.midiParts)
+						part.mute = true;
+					append(lanes.audioEvents, std::move(copy.audioEvents));
+					append(lanes.audioParts, std::move(copy.audioParts));
+					append(lanes.midiParts, std::move(copy.midiParts));
+				}
+				track.versions.push_back(std::move(lanes));
+				unstash(project, track, id, context);
+				changed(project, trackId, context);
+				made.push_back(trackId);
+			}
+			require(!made.empty(), "each of the tracks has only one version");
+			return versionsResult(project, made);
+		}
+
+		// A copy of what lies on one of a track's lanes, alone on the first lane. MIDI parts that are muted because a
+		// take on another lane plays over them (event.toFront) play in it.
+		TrackVersion versionOfLane(Project& project, ObjectId track, int lane)
+		{
+			TrackVersion version;
+			for (const auto& [id, event] : project.audioEvents)
+				if (event.track == track)
+				{
+					const auto part = project.audioParts.find(event.part);
+					if ((part == project.audioParts.end() ? event.lane : part->second.lane) == lane)
+						version.audioEvents.push_back(event);
+				}
+			for (const auto& [id, part] : project.audioParts)
+				if (part.track == track && part.lane == lane)
+					version.audioParts.push_back(part);
+			const auto at = [&project](const time::Position& position)
+			{ return time::toSamples(position, project.tempo, project.sampleRate); };
+			const auto end = [&at](const MidiPart& part)
+			{ return at({part.position.base, part.position.value + part.length}); };
+			for (const auto& [id, part] : project.midiParts)
+				if (part.track == track && part.lane == lane)
+				{
+					version.midiParts.push_back(part);
+					for (const auto& [otherId, other] : project.midiParts)
+						if (other.track == track && other.lane != lane && !other.mute &&
+							at(other.position) < end(part) && at(part.position) < end(other))
+							version.midiParts.back().mute = false;
+				}
+			TrackVersion copy = copyVersion(project, version, track);
+			onLanesOf(copy, [](auto& item) { item.lane = 0; });
+			return copy;
+		}
+
+		// Create Versions from Lanes (p. 237): a new version for each lane, beside the active one, which keeps them.
+		Json versionsFromLanes(Project& project, CommandContext& context)
+		{
+			std::map<ObjectId, std::set<int>> chosen;
+			for (const Json& each : context.parameters().value("lanes", Json::array()))
+				chosen[each.at("track").get<ObjectId>()].insert(each.at("lane").get<int>());
+			const int firstId = newVersionId(project);
+			std::vector<ObjectId> made;
+			for (const ObjectId trackId : tracksOf(project, context.parameters()))
+			{
+				std::set<int> lanes;
+				const auto use = [trackId, &lanes](const auto& items)
+				{
+					for (const auto& [id, item] : items)
+						if (item.track == trackId && !inPart(item))
+							lanes.insert(item.lane);
+				};
+				use(project.audioEvents);
+				use(project.audioParts);
+				use(project.midiParts);
+				if (const auto named = chosen.find(trackId); named != chosen.end())
+				{
+					for (const int lane : named->second)
+						require(lanes.count(lane) != 0,
+							"lane " + std::to_string(lane) + " of track " + idText(trackId) + " is empty");
+					lanes = named->second;
+				}
+				else if (lanes.size() < 2)
+				{
+					continue;
+				}
+				Track& track = project.trackById.at(trackId);
+				firstVersion(track);
+				int id = firstId;
+				for (const int lane : lanes)
+				{
+					TrackVersion version = versionOfLane(project, trackId, lane);
+					version.id = id++;
+					version.name = newVersionName(track);
+					track.versions.push_back(std::move(version));
+				}
+				changed(project, trackId, context);
+				made.push_back(trackId);
+			}
+			require(!made.empty(), "the tracks have events and parts on one lane at most");
+			return versionsResult(project, made);
 		}
 
 		// The part's notes and controllers with new ids, the same new id for the same old one, so that the shared
@@ -470,5 +634,33 @@ namespace gnubase::engine
 					tracks + returns,
 				schema({{"tracks", tracksSchema}}, {"tracks"}), result, false},
 			"Assign Common Version ID", assignCommonId);
+		model.addEdit(engine,
+			{"trackVersion.toLanes", 1,
+				"Create Lanes from Versions (p. 237): gives each of the tracks that have more than one version a new "
+				"one named Lanes from Version, with a copy of what every version has, each version on lanes of its own "
+				"in the versions' order, and activates it; the other versions stay. On an audio track the takes of the "
+				"version that was active are in front (event.toFront); MIDI parts are muted until one is brought to "
+				"the "
+				"front. An empty version gets no lane. Fails if every track has only one version. " +
+					tracks + returns,
+				schema({{"tracks", tracksSchema}}, {"tracks"}), result, false},
+			"Create Lanes from Versions", lanesFromVersions);
+		const Json laneSchema =
+			schema({{"track", idSchema}, {"lane", {{"type", "integer"}, {"minimum", 0}, {"maximum", g_lastLane}}}},
+				{"track", "lane"});
+		model.addEdit(engine,
+			{"trackVersion.fromLanes", 1,
+				"Create Versions from Lanes (p. 237): gives each of the tracks a new version for each of its lanes "
+				"with "
+				"events or parts, with a copy of them on its first lane, named as trackVersion.add names them. lanes "
+				"converts only those lanes of the tracks it names; of the others, every lane, unless only one is used. "
+				"The active version stays active and keeps its lanes. Crossfades between lanes are discarded, and MIDI "
+				"parts that are muted because another lane's play over them are unmuted in their version. The tracks' "
+				"first new versions share an ID, and so do the second ones and so on. Fails if no track gets a "
+				"version. " +
+					tracks + returns,
+				schema({{"tracks", tracksSchema}, {"lanes", {{"type", "array"}, {"items", laneSchema}}}}, {"tracks"}),
+				result, false},
+			"Create Versions from Lanes", versionsFromLanes);
 	}
 }
