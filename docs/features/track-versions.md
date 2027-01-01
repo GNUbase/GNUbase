@@ -34,6 +34,16 @@ and activating versions across tracks.
   their own, MIDI parts with note and controller ids of their own that they share with each other and with nothing
   else, audio parts with events of their own: two versions never play together, so a group across them is none, and
   the first switch would take it apart.
+- **Versions and lanes** (p. 237, #3371, [comping.md](comping.md)). `trackVersion.toLanes` (Create Lanes from Versions)
+  gives each of the tracks with more than one version a new one named Lanes from Version, active, with a copy of what
+  every version has: each version on lanes of its own, as many as it used, in the versions' order. The active version's
+  audio takes are in front, so the track plays what it did; MIDI parts are muted, as the manual says, until one is
+  brought to the front. The copies are in no event groups, as takes of two versions would share one.
+  `trackVersion.fromLanes` (Create Versions from Lanes) gives each track a new version per lane with something on it, or
+  per lane named in `lanes`, with a copy of it on the first lane, without its crossfades to other lanes. The active
+  version stays active and keeps its lanes. A MIDI part that is muted because a part on another lane plays over it, as in
+  a stacked recording, isn't in its version. The tracks' first new versions share an ID, and so do their second ones and
+  so on. Both are one undo step; tracks with one version, or with one lane and none named, are left alone.
 - **`project.get` and the project file.** Each such track has `versions` (`[{id, name}]`) and `activeVersion`;
   `versionContents` lists what the inactive versions hold (`[{track, version, audioEvents, audioParts, midiParts}]`),
   which GNUbase's entry of the DAWproject file keeps. Other applications see the active versions only. Ids loaded go
@@ -76,7 +86,8 @@ that a tempo change retimes apart, an inactive version's group that a tempo chan
 playing group and an inactive one at once, with `midiPart.changed` for the playing copies only, the shared copies a
 version keeps, the group of its own that a duplicated version's shared copies get, the tracks a command skips, and an
 inactive version's shared audio copies alike as those that play after a new sample rate or a new time base across a
-tempo change.
+tempo change. It also puts versions on lanes and makes versions of lanes, all and named ones (#3371);
+`tests/tracklist_tests.cpp` does so from the selected lanes.
 
 ## UI
 
@@ -84,7 +95,9 @@ tempo change.
   Version, Rename Version..., Delete Version, Select Tracks with Same Version ID (the tracks that have a version with
   the ID of the first selected track's active one), Assign Common Version ID, and Activate Version, which
   `ui::TrackList` fills with the first selected track's versions, the active one checked; a click activates that
-  version's ID on them all. Rename Version opens `resources/ui/rename-version.rml` (p. 236), which shows the first
+  version's ID on them all. Create Lanes from Versions and Create Versions from Lanes (`trackVersions.toLanes`,
+  `trackVersions.fromLanes`, p. 237) run the engine's commands, the second one for the lanes selected in the track list
+  on those of the tracks that have any. Rename Version opens `resources/ui/rename-version.rml` (p. 236), which shows the first
   selected track's active version's name ready to be typed over, and OK sends `trackVersion.set` for every selected
   track that has versions. The UI commands are `trackVersions.new`, `trackVersions.duplicate`, `trackVersions.rename`,
   `trackVersions.remove`, `trackVersions.selectSameId` and `trackVersions.assignCommonId`: their own category in the
@@ -116,5 +129,5 @@ which the section leaves out of its commands; and finds the commands as a key co
 ## Not yet
 
 Versions of the tempo and signature tracks (p. 230), and of chord, sampler and video tracks, which GNUbase doesn't
-have yet; Create Lanes from Versions and Create Versions from Lanes (p. 237); track archives. Pasting between versions
+have yet; track archives. Pasting between versions
 works as copy and paste do, since only the active version's events are there.

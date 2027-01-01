@@ -107,7 +107,8 @@ copies. The outer command keeps the combined events and undo step and rolls back
 same track, part and lane. It preserves clip offsets and delegates trimming to `event.resize`, including its fade and
 warp handling. Equal starts keep the highest id and remove the others. The last event and unselected events stay as they
 are; locked events or parts fail the whole edit. It returns trimmed `events` and `removed` ids in one undo step.
-Automatic track fades still apply; this command creates no crossfades. It is available through the engine, MCP and Lua.
+Automatic track fades still apply; this command creates no crossfades. Selected events on several lanes are takes: it
+puts them onto one lane without what the others of them in front hide (p. 227, [comping.md](comping.md)). It is available through the engine, MCP and Lua.
 
 `event.closeGaps` implements Close Gaps (Crossfade), reference manual p. 643. Within each track, part and lane it
 extends each selected slice's end through the gap into the next selected slice, then runs `crossfade.set`. Starts and

@@ -75,6 +75,26 @@ own, and works the same on takes and overlapping events put on lanes by hand (`e
   order, named "Bass Lane 1" for the track Bass. The lane's events and parts move onto it with their ids, pattern
   events onto the copy's patterns. The track itself stays, empty. Crossfades between events on two lanes end. Tracks
   with one lane or none stay as they are.
+- **Reordering lanes** (p. 227, #3371). `track.moveLanes` puts `lanes` of a track before another of its lanes, one undo
+  step "Move Lanes". All that lies on a lane goes with it, locked takes too, and so do its solo and its height; the
+  order of the lanes changes nothing that plays. Locked tracks refuse it.
+- **Lane heights** (p. 227, #3371) are the track layout's ([track-list.md](track-list.md)): `trackLayout.set`
+  `laneHeights`, by track and lane, settings saved with the project and no undo steps; a lane without one is as high as
+  its track. As a move of lanes is an undo step but a height isn't, the project keeps the heights by a number of each
+  lane's own, and the track keeps the order of those numbers (`Track::laneOrder`, `laneKey` in `document.h`). So a
+  height stays with its lane through `track.moveLanes`, Clean Up Lanes, undo and redo. The project file has them by the
+  lanes' places.
+- **Delete Overlaps on lanes** (p. 227, #3371). `event.deleteOverlaps` ([hitpoints.md](hitpoints.md)) takes selected
+  audio events of a track, or of an audio part, that lie on more than one lane as takes (`mergeLanes` in `lanes.cpp`):
+  it cuts out what the others of them in front hide, as Clean Up Lanes finds it, and puts the rest onto the first of
+  their lanes. Crossfades between them stay. It also cuts where Clean Up Lanes wouldn't, as the command is there to
+  remove the takes in the background: into a fade, and in events that play through the time stretcher, which starts anew
+  at a cut. Events that aren't selected count for nothing.
+- **Set to Region** (p. 226, #3371). `event.setToRegion` makes an audio event play a region of its clip: it keeps its
+  position, lane and place in the stack and gets the region's start and length. A cycle recording's clip has a region
+  per take ([cycle-recording.md](cycle-recording.md)). What quantizing or slicing remembered of the event's audio goes.
+- **Lanes and track versions** (p. 237, #3371) are made of each other by `trackVersion.toLanes` and
+  `trackVersion.fromLanes` ([track-versions.md](track-versions.md)).
 - **Muted takes.** Whether a muted audio event hides what lies behind it is the user setting
   `editing.treatMutedAudioLikeDeleted` (reference manual p. 1597; p. 228 advises turning it off when assembling
   stacked takes). On, the default, a muted event is treated as deleted: it plays nothing and covers nothing, so the
@@ -110,14 +130,16 @@ It makes tracks of lanes with audio parts, crossfades and pattern events, and re
 `tests/tracklist_tests.cpp` runs both from the track list's context menu. `tests/comping_tests.cpp` also comps inside an
 audio part, splitting only its takes and leaving the part and other events alone; `tests/audioparteditor_ui_tests.cpp`
 covers the editor's comp tool. It also merges takes in comps, sizes takes and moves splits, up to other takes and
-locked ones, and solos lanes, with undo, the project file and Clean Up Lanes (#3371).
+locked ones, and solos lanes, with undo, the project file and Clean Up Lanes (#3371). It reorders lanes with their solo
+and heights, through undo, the file and Clean Up Lanes, deletes the overlaps of comped takes on a track and in an audio
+part, which play the same then, and sets an event to another region.
 
 ## Event display and track list
 
 - **Show Lanes.** `EventDisplay::showLanes` (the track control `showLanes`, Show Lanes, on by default on these tracks;
   the track list's context menu: Show Lanes, the UI command `track.toggleLanesSelected`) shows an audio, instrument or
   MIDI track's lanes: a display lane per lane from 0 to the highest one its events and parts are on, below the track's
-  own lane and above its automation tracks, as high as the track. The audio events in an audio part don't count: their
+  own lane and above its automation tracks, as high as the track unless it has a height of its own. The audio events in an audio part don't count: their
   lanes are the part's, which the audio part editor shows ([audio-part-editor.md](audio-part-editor.md)); cycle
   recordings don't count them either. Each shows the events and parts on that lane; `laneTakes()` names the lane each
   display lane shows (-1 for a track's own and automation lanes), and the lanes have the track's id in `laneTracks()`. A
@@ -128,6 +150,12 @@ locked ones, and solos lanes, with undo, the project file and Clean Up Lanes (#3
   Lane 1 from the top, and Solo (`.lane-solo`, `.checked` while on), which sends `track.set` `soloLanes`. The track's own
   lane shows the takes on the lanes that a solo silences as muted, and they cover none that play. Hiding the lanes leaves
   their solo on.
+- **Selecting, reordering and sizing lanes** (pp. 227, 237, #3371) in the headers, as tracks: a press selects a lane
+  (`.selected`) and its track, with Ctrl (Cmd) or Shift beside the lanes selected already. A drag moves the selected
+  lanes of its track, or the one dragged if it isn't selected, to where the line shows, within the track
+  (`track.moveLanes`). A drag of a header's lower edge sizes its lane, with Ctrl (Cmd) all the track's lanes, and the
+  release sends the heights it changed (`trackLayout.set`). Vertical zoom scales lanes as it does tracks. Create
+  Versions from Lanes takes the selected lanes.
 - **Clean Up Lanes and Create Tracks from Lanes**, below Show Lanes in the track list's context menu
   (`track.cleanUpLanesSelected`, `track.createFromLanesSelected`), run the engine's commands for the selected tracks;
   what the engine refuses shows in the notification of refused edits.
@@ -151,8 +179,11 @@ locked ones, and solos lanes, with undo, the project file and Clean Up Lanes (#3
   sizes them (`event.resize` with `takes`), and where another take is right beside it, moves the split between them. The
   takes dragged become the selection. Video events are moved, sized and split the same way, but don't stack: a click
   doesn't bring them to the front, and they have no handle.
+- **Set to Region** in an audio event's context menu (`#to-region-submenu`, p. 226, #3371) lists the regions of its clip
+  by name, the one it plays checked, and is hidden for clips without regions.
 - **A take's handle** (pp. 226, 228, #3371), in the middle of a take's lower border with the object selection tool (16 by
-  6 dp, on takes at least 48 dp wide), where the pointer is a hand: on a lane a click there does what the comp tool's
+  12 dp, on takes at least 48 dp wide), where the pointer is a hand and the take under the mouse shows the comp tool's
+  symbol (`.take-handle`, a `.part-mark` as the other marks on events): on a lane a click there does what the comp tool's
   does, and on the track's own lane, where events are stacked, it opens the To Front list as a menu (`#to-front-menu`).
 - **The audio part editor's comp tool** (audio-part-editor.md; the drag is Kuhbeat's own addition, as the reference's
   audio part editor tool only brings a take to the front, p. 228): a click brings the pressed take to the front and a
@@ -167,12 +198,6 @@ the track's lane shows the pieces of a split whose ranks disagree with their ids
 events at one place without ranks, loaded from a file, it shows the one with the higher id in front; a click in the
 overlap finds the one in front in both. It sizes, moves, splits, slips and auditions takes with the comp tool on the
 track's own lane, and toggles takes with it and with their handles. `tests/fileimport_tests.cpp` drops a file on a lane,
-`tests/tracklist_tests.cpp` shows lanes and solos them in the track's row, and `tests/uiapp_tests.cpp` opens the handle's
-menu.
-
-## Not yet
-
-Reordering and sizing the lanes; a mark of its own for a take's handle; Set to Region in the event context menu (p. 226),
-which needs regions in the pool; Delete Overlaps as there, which puts all takes on one lane and removes those in the
-background (`event.deleteOverlaps` trims the events that overlap on one lane); Create Lanes from Versions and Create
-Versions from Lanes (p. 237).
+`tests/tracklist_tests.cpp` shows, solos, selects, reorders and sizes lanes in the track's row, and
+`tests/uiapp_tests.cpp` opens the handle's menu, sees the handle on the take under the mouse and sets an event to a
+region from the context menu.

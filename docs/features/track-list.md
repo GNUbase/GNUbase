@@ -86,9 +86,10 @@ the project (#491).
 - **Track heights and folded folders** (pp. 217, 225, #491): `trackLayout.get` and `trackLayout.set`
   (`src/engine/document/trackvisibility.cpp`) keep `Project::trackLayout`: `heights`, each track's height in dp before
   vertical zoom (20 to 400), by track, and by bus for the rows of busses ([automation-tracks.md](automation-tracks.md)),
-  and `folded`, the folded folder tracks. `heights` sets the given tracks' and leaves the others; `folded` replaces the
-  folded folders among the tracks that are there and keeps the fold states of removed tracks, and refuses tracks that
-  aren't folders. Like the track visibility they are settings, not undo steps, and saved with the project in GNUbase's
+  `laneHeights`, those that lanes have of their own, by track and lane (p. 227, #3371, [comping.md](comping.md)), left
+  out while there are none, and `folded`, the folded folder tracks. `heights` and `laneHeights` set the given tracks'
+  and lanes' and leave the others; `folded` replaces the folded folders among the tracks that are there and keeps the
+  fold states of removed tracks, and refuses tracks that aren't folders. Like the track visibility they are settings, not undo steps, and saved with the project in GNUbase's
   extra entry (`trackLayout` in `project.get`), empty for files from before; tracks that are gone are left out of what
   `trackLayout.get` returns, though the project keeps their heights and fold states for undo, which a set of heights and
   a set of folded folders both keep, so undo and redo emit `trackLayout.changed` too when a track with a height or a
@@ -309,7 +310,8 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   engine's heights, also those that came during the drag. A drag whose release never reached the list's document ends
   when the list learns that the button is up (RmlUi clears `:active`): on the next move, also over the event display, it
   sends the heights it changed, and a press on the list still ends one whose button up wasn't heard. `project.reset`
-  ends it without sending anything. Heights are the project's, saved with it, but not in its undo history.
+  ends it without sending anything. Heights are the project's, saved with it, but not in its undo history. Lanes are
+  sized the same way by their headers ([comping.md](comping.md)).
 - **Folding** (p. 225): a folder's toggle, or Right and Left on the selected folder, folds and unfolds it; the tracks
   inside a folded folder leave the list and the event display (`EventDisplay::setHiddenTracks`) and still play.
   Project > Track Folding: Toggle Selected Track, Fold Tracks, Unfold Tracks and Flip Fold States
