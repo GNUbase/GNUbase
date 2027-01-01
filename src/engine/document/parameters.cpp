@@ -283,6 +283,10 @@ namespace gnubase::engine
 						{0, "Send " + std::to_string(number) + " pre/post", 0.0, 1.0, 0.0, "", true, 1,
 							{"Post", "Pre"}}});
 				}
+				for (uint8_t number = 1; number <= g_maxCueMixes; ++number)
+					parameters.push_back({{AutomationTargetType::CueSendLevel, 0, number, 0, 0},
+						{0, "Cue Send " + std::to_string(number) + " level", g_minChannelVolume, project.maxVolume, 0.0,
+							"dB", false, 0, {}}});
 				for (uint8_t number = 1; number <= g_maxDirectRoutes; ++number)
 					parameters.push_back(
 						{{AutomationTargetType::DirectRoute, 0, number, 0, 0}, directRouteInfo(number)});
@@ -395,18 +399,20 @@ namespace gnubase::engine
 					*type != AutomationTargetType::Mute && *type != AutomationTargetType::Instrument &&
 					*type != AutomationTargetType::Plugin && *type != AutomationTargetType::Strip &&
 					*type != AutomationTargetType::MidiEffect && *type != AutomationTargetType::DirectRoute &&
-					!isSendAutomation(*type)))
+					!isSendAutomation(*type) && *type != AutomationTargetType::CueSendLevel))
 				throw CommandError("target.type must be volume, pan, panLeft, panRight, mute, instrument, plugin, "
-								   "strip, midiEffect, sendLevel, sendOn, sendPreFader or directRoute");
+								   "strip, midiEffect, sendLevel, sendOn, sendPreFader, directRoute or cueSendLevel");
 			const bool plugin = *type == AutomationTargetType::Plugin;
 			const bool effect = *type == AutomationTargetType::MidiEffect;
 			const bool send = isSendAutomation(*type);
+			const bool cue = *type == AutomationTargetType::CueSendLevel;
 			const bool route = *type == AutomationTargetType::DirectRoute;
 			const bool parameter =
 				*type == AutomationTargetType::Instrument || *type == AutomationTargetType::Strip || plugin || effect;
 			for (const auto& item : json.items())
 				require(item.key() == "type" || (item.key() == "parameter" && parameter) ||
-						(item.key() == "slot" && plugin) || (item.key() == "number" && (effect || send || route)),
+						(item.key() == "slot" && plugin) ||
+						(item.key() == "number" && (effect || send || cue || route)),
 					"target." + item.key() + " doesn't belong to a " + json.at("type").get<std::string>() + " target");
 			AutomationTarget result;
 			result.type = *type;
@@ -435,6 +441,14 @@ namespace gnubase::engine
 						json.at("number").get<int64_t>() >= 1 &&
 						json.at("number").get<int64_t>() <= static_cast<int64_t>(g_maxSends),
 					"target.number must be an audio send, 1 to 16");
+				result.number = json.at("number").get<uint8_t>();
+			}
+			if (cue)
+			{
+				require(json.contains("number") && json.at("number").is_number_integer() &&
+						json.at("number").get<int64_t>() >= 1 &&
+						json.at("number").get<int64_t>() <= static_cast<int64_t>(g_maxCueMixes),
+					"target.number must be a cue mix's slot, 1 to 8");
 				result.number = json.at("number").get<uint8_t>();
 			}
 			if (route)
@@ -573,6 +587,8 @@ namespace gnubase::engine
 				return channel.sends[parameter.target.number - 1].preFader ? 1.0 : 0.0;
 			case AutomationTargetType::SendLevel:
 				return channel.sends[parameter.target.number - 1].level;
+			case AutomationTargetType::CueSendLevel:
+				return channel.cueSends[parameter.target.number - 1].level;
 			case AutomationTargetType::DirectRoute:
 				return (channel.directRouting.actives >> (parameter.target.number - 1)) & 1;
 			case AutomationTargetType::Volume:
@@ -655,6 +671,9 @@ namespace gnubase::engine
 				break;
 			case AutomationTargetType::SendLevel:
 				channel.sends[parameter.target.number - 1].level = value;
+				break;
+			case AutomationTargetType::CueSendLevel:
+				channel.cueSends[parameter.target.number - 1].level = value;
 				break;
 			case AutomationTargetType::DirectRoute:
 				require(switchDirectRoute(channel, parameter.target.number - 1, value != 0.0),
@@ -771,8 +790,7 @@ namespace gnubase::engine
 					quick.push_back(other);
 			// By as much as it moved, stopping at the parameter's ends (p. 460), or as it is now with Abs or when
 			// stepped, as the sections' switches go on.
-			const bool level = parameter.target.type == AutomationTargetType::Volume ||
-				parameter.target.type == AutomationTargetType::SendLevel;
+			const bool level = isLevelAutomation(parameter.target.type);
 			const double moved = level ? linkedLevelMove(before, newValue) : newValue - before;
 			const auto follow = [&](double old, const processors::ParameterInfo& info)
 			{ return absolute || info.stepped ? newValue : std::clamp(old + moved, info.minimum, info.maximum); };
@@ -1673,7 +1691,7 @@ namespace gnubase::engine
 				 {{"type", "string"},
 					 {"enum",
 						 {"volume", "pan", "panLeft", "panRight", "mute", "instrument", "plugin", "strip", "midiEffect",
-							 "sendLevel", "sendOn", "sendPreFader", "directRoute"}}}},
+							 "sendLevel", "sendOn", "sendPreFader", "directRoute", "cueSendLevel"}}}},
 				{"parameter", {{"type", "integer"}, {"minimum", 0}, {"maximum", UINT32_MAX}}},
 				{"slot", {{"type", "integer"}, {"minimum", 0}}}, {"number", {{"type", "integer"}, {"minimum", 0}}}},
 			{"type"});
@@ -1685,7 +1703,8 @@ namespace gnubase::engine
 				"The automatable parameters of a channel: on channels with audio the fader's volume (in dB, up to the "
 				"project's maxVolume), pan, panLeft and panRight (-1 to 1, see channel.set) and mute (0 off, 1 on, the "
 				"channel's mute button), audio send controls (sendLevel in dB, sendOn and sendPreFader as stepped "
-				"0/1 values, number 1-16), direct routing destination switches (directRoute, stepped 0/1, number the "
+				"0/1 values, number 1-16), cue send levels (cueSendLevel in dB, number the cue mix's slot 1-8), "
+				"direct routing destination switches (directRoute, stepped 0/1, number the "
 				"slot 1-8; "
 				"setting one switches as channel.set's directRouting does), and on instrument tracks "
 				"the parameters of their instrument (processor.list for built-in instruments), then on channels "
@@ -2442,7 +2461,7 @@ namespace gnubase::engine
 				 {{"type", "string"},
 					 {"enum",
 						 {"volume", "pan", "panLeft", "panRight", "mute", "instrument", "plugin", "strip", "midiEffect",
-							 "sendLevel", "sendOn", "sendPreFader", "directRoute"}}}},
+							 "sendLevel", "sendOn", "sendPreFader", "directRoute", "cueSendLevel"}}}},
 				{"parameter", {{"type", "integer"}, {"minimum", 0}, {"maximum", UINT32_MAX}}},
 				{"slot", {{"type", "integer"}, {"minimum", 0}}}, {"number", {{"type", "integer"}, {"minimum", 0}}}},
 			{"type"});

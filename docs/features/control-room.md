@@ -147,9 +147,19 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   post-fader tap immediately after the fader and mute, before the channel panner and post-fader inserts. It applies its
   own balance panner for its cue mix's format, or the project's pan law on a mono channel, the surround panner with its
   `surround` settings when a mono or stereo channel sends into a cue mix wider than stereo, and its gain glides over one
-  audio block, so switching it on or changing its level doesn't click. Post-fader sends follow the fader, mute and mute
-  automation; pre-fader sends don't follow the mute button, unless the user setting `audio.mutePreSends` is on, and are
-  silent while another channel's solo silences their channel or its track is disabled.
+  audio block, so switching it on or changing its level doesn't click. While a lane of its level reads, the gain comes
+  from the lane frame by frame instead (see below). Post-fader sends follow the fader, mute and mute automation;
+  pre-fader sends don't follow the mute button, unless the user setting `audio.mutePreSends` is on, and are silent
+  while another channel's solo silences their channel or its track is disabled.
+- **Cue send automation** (pp. 522, 888; [automation.md](automation.md)). A track's cue send level is an automation
+  target, `cueSendLevel`, whose `number` is the cue mix's slot from 1 to 8 (`automationLane.add`, `parameter.list` as
+  "Cue Send 1 level" in dB, up to the project's maximum volume). The lane is the track's, as the channel's other lanes
+  are, and needs no cue mix: the send plays once the project has that cue mix. While the lane reads, the channel strip
+  writes its value into the channel's controls for every frame and the cue send node plays that instead of its static
+  level, so a curve glides without a new graph. `channel.set`'s `cueSends` `level` and `parameter.set` touch the lane
+  and write a point while a pass runs, as the fader does (p. 871), and Trim works on the lane as on a volume lane
+  (p. 888): a pass in trim mode changes its trim curve, not its points. `automation.values` reports the played level,
+  in the channel's `shown` as the `cueSends` entry, which the mixer's Cue Sends level knob follows.
 - **Persistence.** Cue mixes and channel cue sends are saved in GNUbase's extra entry in the project file (not in
   `project.xml`). Projects saved before this feature have none and load unchanged.
 
@@ -269,13 +279,13 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
 
 ## Not yet
 
-Of the control room (#191): inserts of its channels and the presets that save them (pp. 528–530), recording an
-external input or the talkback as a track's input (p. 522), and cue send automation. Use Reference Level (p. 527) is a
-button, Ref, in the window and the panel, which sets the level to the reference level once, not the reference's switch
-that keeps it there while it is on. The panel leaves to the Control Room window the downmix presets' Add and Remove
-with the preset's output configuration and levels, the cue mix context menu, Auto Disable Talkback (pp. 522, 528), the
-Input Gain and Phase of the monitors and the phones (pp. 521, 529–530), and the Talk button's momentary mode, which a
-held click gives in the window.
+Of the control room (#191): inserts of its channels and the presets that save them (pp. 528–530), and recording an
+external input or the talkback as a track's input (p. 522). Use Reference Level (p. 527) is a button, Ref, in the window
+and the panel, which sets the level to the reference level once, not the reference's switch that keeps it there while it
+is on. The panel leaves to the Control Room window the downmix presets' Add and Remove with the preset's output
+configuration and levels, the cue mix context menu, Auto Disable Talkback (pp. 522, 528), the Input Gain and Phase of
+the monitors and the phones (pp. 521, 529–530), and the Talk button's momentary mode, which a held click gives in the
+window.
 
 ## Checks
 
@@ -330,12 +340,18 @@ held click gives in the window.
   Zone, and its switches setting the control room.
   `tests/localizeddialogs_ui_tests.cpp` audits the window and the panel in pseudo mode.
 - `tests/cuemixes_tests.cpp`: eight cue mixes render on their own hardware outputs while the main mix stays the track
-  alone; cue sends follow the fader or play before it, pan (including a mono channel with the pan law), switch off and
-  keep playing while muted before the fader; `cue.add`, `cue.set`, `cue.remove` and `channel.set` `cueSends` validate,
-  clamp, undo and round-trip in GNUbase's entry, and projects without cue mix data load unchanged;
-  `audio.ports` lists cue mixes with their ports, users and missing ports, and `bus.remapPorts` re-routes a cue mix
-  opened on a smaller device, which then plays, in one undo step; a mono cue send into a 5.1 cue mix places its audio
-  with the cue send's surround panner settings, kept across undo and the project round-trip and refused out of range.
+  alone; a cue send's level lane plays through its send while the main mix stays the track alone, and its static level
+  plays again while the lane doesn't read; a cue send level set during a write pass lands in its lane, at the position
+  playback was; a cue send level lane keeps a trim curve of at most the whole range, which plays added to its points,
+  and a pass in trim mode changes it and not the points; its target validates (the slot 1 to 8, no MIDI channel, no
+  bus), is one of the channel's parameters as "Cue Send 1 level" in dB, changes through `parameter.set` as through
+  `channel.set`, and the lane, its points and its trim curve are saved with the project; cue sends follow the fader or
+  play before it, pan (including a mono channel with the pan law), switch off and keep playing while muted before the
+  fader; `cue.add`, `cue.set`, `cue.remove` and `channel.set` `cueSends` validate, clamp, undo and round-trip in
+  GNUbase's entry, and projects without cue mix data load unchanged; `audio.ports` lists cue mixes with their ports,
+  users and missing ports, and `bus.remapPorts` re-routes a cue mix opened on a smaller device, which then plays, in one
+  undo step; a mono cue send into a 5.1 cue mix places its audio with the cue send's surround panner settings, kept
+  across undo and the project round-trip and refused out of range.
 - `tests/linkgroups_tests.cpp`: `quickLink` passes cue sends on relatively, or as given with `absolute`, their surround
   settings and speaker states as given, skips MIDI channels, and a link group with `sends` doesn't.
 - `tests/audioconnections_ui_tests.cpp`: the device port menu names cue mixes and follows their changes; the Control

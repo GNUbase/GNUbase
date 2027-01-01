@@ -337,6 +337,8 @@ namespace gnubase::engine
 		int slot = 0;        // its index in Channel::cueSends, 0 to g_maxCueMixes - 1
 		int destination = 0; // the index of its cue mix in RenderSnapshot::busses
 		float gain = 0.0f;   // linear; 0 while it is off or silent
+		double level = 1.0;  // the static level as a linear gain, also while off or bypassed
+		bool on = false;     // switched on, and not bypassed
 		bool preFader = false;
 		double pan = 0.0;
 		Panner panner = Panner::None;

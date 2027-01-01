@@ -5,14 +5,17 @@
 #include "engine/engine.h"
 #include "testutils/testutils.h"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -71,6 +74,7 @@ namespace
 				parameters["format"] = format;
 			const Json added = run(client, "track.add", std::move(parameters));
 			track = added.at("channel").at("id").get<ObjectId>();
+			trackId = added.at("track").at("id").get<ObjectId>();
 			if (format == "mono")
 			{
 				const Json input =
@@ -100,7 +104,8 @@ namespace
 
 		Engine engine;
 		Client client{engine};
-		ObjectId track = 0;
+		ObjectId track = 0;   // the channel
+		ObjectId trackId = 0; // its track, which owns the automation lanes
 	};
 
 	// The sine as the track alone passes it on.
@@ -130,6 +135,53 @@ namespace
 	void checkGain(const std::vector<float>& output, double constant, int64_t offset = 0)
 	{
 		checkGain(output, [constant](size_t) { return constant; }, offset);
+	}
+
+	// A cue send's level lane target: the cue mix's slot.
+	Json cueLevel(int slot)
+	{
+		return {{"type", "cueSendLevel"}, {"number", slot}};
+	}
+
+	ObjectId addLane(Client& client, ObjectId track, const Json& target)
+	{
+		return run(client, "automationLane.add", {{"track", track}, {"target", target}})
+			.at("lane")
+			.at("id")
+			.get<ObjectId>();
+	}
+
+	Json laneOf(Client& client, ObjectId track, ObjectId lane)
+	{
+		const Json listed = run(client, "automationLane.list", {{"track", track}});
+		for (const Json& each : listed.at("lanes"))
+			if (each.at("id") == lane)
+				return each;
+		FAIL("no lane " << lane);
+	}
+
+	// What a reading lane plays at the project cursor (automation.values), in its target's unit.
+	double playedAt(Client& client, const Json& target)
+	{
+		const Json values = run(client, "automation.values");
+		for (const Json& channel : values.at("channels"))
+			for (const Json& each : channel.at("values"))
+				if (each.at("target") == target)
+					return each.at("value").get<double>();
+		FAIL("nothing plays for " << target.dump());
+	}
+
+	// Waits until the transport has played past a position; false after test::g_waitTimeout.
+	bool waitPast(Client& client, int64_t past)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
+		while (run(client, "transport.get").at("position").get<int64_t>() <= past)
+		{
+			if (std::chrono::steady_clock::now() > deadline)
+				return false;
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+		}
+		return true;
 	}
 }
 
@@ -627,4 +679,145 @@ TEST_CASE("Cue Sends Bypass silences the channel's cue sends and round-trips", "
 	run(cues.client, "history.undo");
 	CHECK(channelOf(cues.client, cues.track).at("cueSendsBypass") == false);
 	CHECK(channelOf(cues.client, other).at("cueSendsBypass") == false);
+}
+
+TEST_CASE("a cue send's level lane plays through its send", "[integration]")
+{
+	Cues cues(4);
+	cues.addCue({"Output 3", "Output 4"});
+	cues.set(cueSends({{{"cue", 1}, {"on", true}, {"level", 0.0}}}));
+	const ObjectId lane = addLane(cues.client, cues.trackId, cueLevel(1));
+	run(cues.client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", -20.0}, {"shape", "step"}}}}});
+	run(cues.client, "transport.play");
+	run(cues.client, "audio.render", {{"frames", 1000}});
+	checkGain(cues.output(2, 1000), gain(-20.0));
+	checkGain(cues.output(3, 1000), gain(-20.0));
+	// The main mix keeps the channel alone.
+	checkGain(cues.output(0, 1000), 1.0);
+	checkGain(cues.output(1, 1000), 1.0);
+	// While the lane doesn't read, the cue send's static level plays again.
+	run(cues.client, "automationLane.set", {{"lane", lane}, {"read", false}});
+	run(cues.client, "audio.render", {{"frames", 1000}});
+	checkGain(cues.output(2, 500, 1500), 1.0, 1500);
+	checkGain(cues.output(3, 500, 1500), 1.0, 1500);
+}
+
+TEST_CASE("a cue send's level set during a write pass lands in its lane", "[integration]")
+{
+	Engine engine;
+	Client client{engine};
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const Json added = run(client, "track.add", {{"type", "audio"}});
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	run(client, "cue.add", {{"format", "stereo"}, {"ports", {"Cue L", "Cue R"}}});
+	run(client, "channel.set", {{"channel", channel}, {"cueSends", {{{"cue", 1}, {"on", true}}}}});
+	const ObjectId lane = addLane(client, track, cueLevel(1));
+	run(client, "track.set", {{"track", track}, {"writeAutomation", true}});
+	run(client, "audio.start");
+	run(client, "transport.play");
+	REQUIRE(waitPast(client, 4800));
+	run(client, "channel.set", {{"channel", channel}, {"cueSends", {{{"cue", 1}, {"level", -12.0}}}}});
+	const Json laneJson = laneOf(client, track, lane);
+	const Json& points = laneJson.at("points");
+	REQUIRE(!points.empty());
+	CHECK(points.back().at("position").get<int64_t>() >= 4800);
+	CHECK(points.back().at("value") == -12.0);
+	run(client, "transport.stop");
+	CHECK(channelOf(client, channel).at("cueSends")[0].at("level") == -12.0);
+}
+
+TEST_CASE("a cue send's level lane keeps a trim curve, which plays with its points", "[unit]")
+{
+	Engine engine;
+	Client client{engine};
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	run(client, "cue.add", {{"format", "stereo"}, {"ports", {"Cue L", "Cue R"}}});
+	const ObjectId lane = addLane(client, track, cueLevel(1));
+	run(client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", -6.0}, {"shape", "step"}}}}});
+	// A trim curve holds changes of at most the whole range, as a volume lane's does.
+	CHECK_THAT(reject(client, "automationLane.set", {{"lane", lane}, {"trim", {{{"position", 0}, {"value", 1000.0}}}}}),
+		ContainsSubstring("trim"));
+	run(client, "automationLane.set", {{"lane", lane}, {"trim", {{{"position", 0}, {"value", 3.0}}}}});
+	CHECK(laneOf(client, track, lane).at("trim").size() == 1);
+	// It stays apart from the points, and the lane plays the two together.
+	CHECK(laneOf(client, track, lane).at("points")[0].at("value") == -6.0);
+	run(client, "transport.locate", {{"position", 0}});
+	CHECK(playedAt(client, cueLevel(1)) == Catch::Approx(-3.0).margin(1e-9));
+	// A write pass in trim mode changes the trim curve, not the points (reference manual p. 888).
+	run(client, "automation.set", {{"trim", true}});
+	run(client, "track.set", {{"track", track}, {"writeAutomation", true}});
+	run(client, "audio.start");
+	run(client, "transport.play");
+	REQUIRE(waitPast(client, 4800));
+	run(client, "channel.set", {{"channel", channel}, {"cueSends", {{{"cue", 1}, {"level", -3.0}}}}});
+	run(client, "transport.stop");
+	const Json written = laneOf(client, track, lane);
+	CHECK(written.at("points")[0].at("value") == -6.0);
+	CHECK(written.at("trim").size() > 1);
+}
+
+TEST_CASE("cue send level automation validates its target and is saved with the project", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json added = run(client, "track.add", {{"type", "audio"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	run(client, "cue.add", {{"format", "stereo"}, {"ports", {"Cue L", "Cue R"}}});
+	// The cue send's level is one of the channel's parameters, in dB, up to the project's maximum volume.
+	const Json listed = run(client, "parameter.list", {{"channel", channel}}).at("parameters");
+	const auto parameter =
+		std::find_if(listed.begin(), listed.end(), [](const Json& each) { return each.at("target") == cueLevel(1); });
+	REQUIRE(parameter != listed.end());
+	CHECK(parameter->at("name") == "Cue Send 1 level");
+	CHECK(parameter->at("unit") == "dB");
+	CHECK(parameter->at("minimum") == g_minChannelVolume);
+	CHECK(parameter->at("maximum") == 6.0);
+	CHECK(parameter->at("value") == 0.0);
+	// parameter.set changes the level where channel.set's cueSends does.
+	run(client, "parameter.set", {{"channel", channel}, {"target", cueLevel(2)}, {"value", -4.5}});
+	CHECK(channelOf(client, channel).at("cueSends")[1].at("level") == -4.5);
+
+	// A cue send is the cue mix's slot, 1 to 8, of a channel with audio; a MIDI channel and a bus have none.
+	CHECK_THAT(
+		reject(client, "automationLane.add", {{"track", track}, {"target", cueLevel(9)}}), ContainsSubstring("number"));
+	const ObjectId midi = run(client, "track.add", {{"type", "midi"}}).at("track").at("id").get<ObjectId>();
+	CHECK_THAT(reject(client, "automationLane.add", {{"track", midi}, {"target", cueLevel(1)}}),
+		ContainsSubstring("cue sends"));
+	const ObjectId bus = run(client, "bus.add", {{"direction", "output"}}).at("bus").at("id").get<ObjectId>();
+	CHECK_THAT(reject(client, "automationLane.add", {{"bus", bus}, {"target", cueLevel(1)}}),
+		ContainsSubstring("a bus has lanes of"));
+
+	// The lane, its points and its trim curve are saved with the project.
+	const ObjectId lane = addLane(client, track, cueLevel(1));
+	run(client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", -6.0}, {"shape", "step"}}}}});
+	run(client, "automationLane.set", {{"lane", lane}, {"trim", {{{"position", 0}, {"value", 3.0}}}}});
+	const Project roundTrip = projectFromJson(toJson(projectFromJson(run(client, "project.get"))));
+	const AutomationLane& saved = roundTrip.automation.at(lane);
+	CHECK(saved.target.type == AutomationTargetType::CueSendLevel);
+	CHECK(saved.target.number == 1);
+	REQUIRE(saved.points.size() == 1);
+	CHECK(saved.points.begin()->second.value == -6.0);
+	REQUIRE(saved.trim.size() == 1);
+	CHECK(saved.trim.begin()->second.value == 3.0);
+
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "cue-send-automation.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	const Project reloaded = projectFromJson(run(client, "project.get"));
+	const auto loaded = std::find_if(reloaded.automation.begin(), reloaded.automation.end(),
+		[](const auto& each) { return each.second.target.type == AutomationTargetType::CueSendLevel; });
+	REQUIRE(loaded != reloaded.automation.end());
+	CHECK(loaded->second.target.number == 1);
+	CHECK(loaded->second.points.size() == 1);
+	CHECK(loaded->second.trim.size() == 1);
 }

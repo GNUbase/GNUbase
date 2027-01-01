@@ -983,6 +983,19 @@ namespace gnubase::engine
 					automation->readingSends[index + send.number] = true;
 			}
 		}
+		// The cue send levels, in the controls below the switches: a cue send whose level lane reads takes its level
+		// from the lane instead of the static one (CueSendStrip).
+		for (const RenderCueSend& cue : channel.cueSends)
+		{
+			const auto control = static_cast<uint32_t>(g_cueSendControls) + static_cast<uint32_t>(cue.slot);
+			const auto number = static_cast<uint8_t>(cue.slot + 1);
+			lanes.push_back({{AutomationTargetType::CueSendLevel, 0, number, 0, 0}, Kind::Fader, g_sendEvents + control,
+				cue.level, 0.0, volumeGain(maxVolume), {}});
+			if (std::any_of(channel.automation.begin(), channel.automation.end(),
+					[number](const RenderAutomationLane& lane)
+					{ return lane.target.type == AutomationTargetType::CueSendLevel && lane.target.number == number; }))
+				automation->readingSends[control] = true;
+		}
 		// The switches' static values, with and without switch lanes: the gates that a first lane adds start at what
 		// the channel plays. A slot without a destination is off.
 		if (channel.format != ChannelFormat::None)
@@ -2403,10 +2416,10 @@ namespace gnubase::engine
 
 	CueSendStrip::CueSendStrip(std::shared_ptr<ChannelState> state, size_t slot, float gain,
 		std::shared_ptr<PreFaderTap> tap, Panner panner, PanLaw law, double pan, SurroundPan surround,
-		ChannelFormat output, SpeakerStates speakers)
+		ChannelFormat output, SpeakerStates speakers, bool on)
 		: m_state(std::move(state)), m_slot(slot), m_gain(gain), m_tap(std::move(tap)),
 		  m_panning{panner, StereoPanner::Balance, false, law, output, {}, {}, {}, {}, speakers}, m_pan(pan),
-		  m_surround(surround)
+		  m_surround(surround), m_on(on)
 	{
 	}
 
@@ -2429,8 +2442,24 @@ namespace gnubase::engine
 		setPannerRamps(ramps, m_pan, -1.0, 1.0, m_surround, m_smoothing, fresh);
 		const int outputChannels =
 			m_panning.panner == Panner::Surround ? channelCount(m_panning.output) : context.channels;
-		ChannelStrip::glide(context, outputChannels, gain, m_gain);
-		stored.store(gain, std::memory_order_relaxed);
+		// A lane of the send's level plays only while the send does: off, bypassed or silenced before the fader, its
+		// static gain is 0, and the lane doesn't turn it on (reference manual p. 871).
+		const bool automated =
+			m_on && m_gain > 0.0f && m_levels != nullptr && m_state->automation.readsSend(g_cueSendControls + m_slot);
+		if (automated)
+		{
+			// The lane's level, as the channel's controls wrote it for every frame.
+			const float* levels = m_levels->channel(static_cast<int>(g_cueSendControls + m_slot));
+			for (int c = 0; c < outputChannels; ++c)
+				for (uint32_t frame = 0; frame < context.frames; ++frame)
+					context.audio[c][frame] *= levels[frame];
+			stored.store(levels[context.frames - 1], std::memory_order_relaxed);
+		}
+		else
+		{
+			ChannelStrip::glide(context, outputChannels, gain, m_gain);
+			stored.store(gain, std::memory_order_relaxed);
+		}
 		if (m_panning.panner == Panner::None)
 			return;
 		for (uint32_t frame = 0; frame < context.frames;)

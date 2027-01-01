@@ -38,11 +38,12 @@ namespace gnubase::engine
 	// along curves in straight pieces of this length (and along straight ramps exactly), instrument parameters get
 	// their value at each of these frames, and MIDI controllers get theirs where their MIDI 1.0 value changes.
 	inline constexpr uint32_t g_automationInterval = 64;
-	// Send level, On and pre/post events and the direct routing switches travel with the fader's events, below the
-	// strip's parameter ids.
+	// Send level, On and pre/post events, the direct routing switches and the cue sends' levels travel with the
+	// fader's events, below the strip's parameter ids.
 	inline constexpr uint32_t g_sendEvents = 128;
 	inline constexpr size_t g_directRouteControls = 3 * g_maxSends; // the first of the switches' controls, per slot
-	inline constexpr size_t g_sendControls = g_directRouteControls + g_maxDirectRoutes;
+	inline constexpr size_t g_cueSendControls = g_directRouteControls + g_maxDirectRoutes; // the cue sends' levels
+	inline constexpr size_t g_sendControls = g_cueSendControls + g_maxCueMixes;
 
 	// From 0 to 1 as x goes from 0 to 1, bent by curve (-1 to 1): how a curve segment of automation ramps (see
 	// AutomationShape::Curve). (1 - e^(-kx)) / (1 - e^(-k)) with k = 6 * curve.
@@ -1003,13 +1004,18 @@ namespace gnubase::engine
 
 	// The processor of a cue send node (#1865, graph::NodeKind::CueSend): its tap is immediately before or after the
 	// fader, before the channel panner and post-fader inserts. It scales it by the cue send's gain, gliding from the
-	// gain of the last block, which the channel's state keeps across graphs by cue slot, and pans it for its cue mix's
+	// gain of the last block, which the channel's state keeps across graphs by cue slot, or, while a lane of its level
+	// reads, by the level the controls hold frame by frame (reference manual p. 888), and pans it for its cue mix's
 	// format.
 	class CueSendStrip : public graph::Processor
 	{
 	public:
 		CueSendStrip(std::shared_ptr<ChannelState> state, size_t slot, float gain, std::shared_ptr<PreFaderTap> tap,
-			Panner panner, PanLaw law, double pan, SurroundPan surround, ChannelFormat output, SpeakerStates speakers);
+			Panner panner, PanLaw law, double pan, SurroundPan surround, ChannelFormat output, SpeakerStates speakers,
+			bool on = false);
+
+		// The channel's controls, which hold the cue sends' levels below the strip's parameter ids.
+		void controls(std::shared_ptr<PreFaderTap> levels) { m_levels = std::move(levels); }
 
 		void process(const graph::ProcessContext& context) noexcept override;
 
@@ -1021,6 +1027,8 @@ namespace gnubase::engine
 		size_t m_slot = 0;
 		float m_gain = 0.0f;
 		std::shared_ptr<PreFaderTap> m_tap;
+		std::shared_ptr<PreFaderTap> m_levels;
+		bool m_on = false; // switched on, and not bypassed
 		Panning m_panning;
 		double m_pan = 0.0;
 		SurroundPan m_surround;

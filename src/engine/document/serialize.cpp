@@ -149,6 +149,7 @@ namespace gnubase::engine
 			{AutomationTargetType::SendOn, "sendOn"},
 			{AutomationTargetType::SendPreFader, "sendPreFader"},
 			{AutomationTargetType::DirectRoute, "directRoute"},
+			{AutomationTargetType::CueSendLevel, "cueSendLevel"},
 		};
 
 		constexpr struct
@@ -1049,6 +1050,17 @@ namespace gnubase::engine
 		return input < g_maxSideChainInputs ? input : 0;
 	}
 
+	Json toJson(const CueSend& send, int slot)
+	{
+		Json json = {
+			{"cue", slot}, {"on", send.on}, {"level", send.level}, {"pan", send.pan}, {"preFader", send.preFader}};
+		if (!(send.surround == SurroundPan{}))
+			json["surround"] = pannerSurroundToJson(send.surround);
+		if (!(send.speakers == SpeakerStates{}))
+			json["speakerStates"] = speakerStatesToJson(send.speakers);
+		return json;
+	}
+
 	Json toJson(const CueMix& cue)
 	{
 		return {{"id", cue.id}, {"slot", cue.slot}, {"name", cue.name}, {"format", formatName(cue.format)},
@@ -1116,16 +1128,7 @@ namespace gnubase::engine
 		{
 			json["cueSendsBypass"] = channel.cueSendsBypass;
 			for (size_t slot = 0; slot < g_maxCueMixes; ++slot)
-			{
-				const CueSend& send = channel.cueSends[slot];
-				Json item = {{"cue", slot + 1}, {"on", send.on}, {"level", send.level}, {"pan", send.pan},
-					{"preFader", send.preFader}};
-				if (!(send.surround == SurroundPan{}))
-					item["surround"] = pannerSurroundToJson(send.surround);
-				if (!(send.speakers == SpeakerStates{}))
-					item["speakerStates"] = speakerStatesToJson(send.speakers);
-				cueSends.push_back(std::move(item));
-			}
+				cueSends.push_back(toJson(channel.cueSends[slot], static_cast<int>(slot + 1)));
 		}
 		json["cueSends"] = std::move(cueSends);
 		json["directRouting"] = directRoutingJson(channel, channel.directRouting.actives);
@@ -1910,6 +1913,7 @@ namespace gnubase::engine
 		case AutomationTargetType::SendOn:
 		case AutomationTargetType::SendPreFader:
 		case AutomationTargetType::SendLevel:
+		case AutomationTargetType::CueSendLevel:
 		case AutomationTargetType::DirectRoute:
 			json["number"] = target.number;
 			break;
@@ -2654,6 +2658,14 @@ namespace gnubase::engine
 				minimum = g_minChannelVolume;
 				maximum = project.maxVolume;
 				break;
+			case AutomationTargetType::CueSendLevel:
+				// A cue send is the channel's, by its cue mix's slot, and needs no cue mix: the send plays once
+				// the project has that cue mix.
+				fits = !onBus && project.channels.at(track.channel).format != ChannelFormat::None &&
+					lane.target.number >= 1 && lane.target.number <= g_maxCueMixes;
+				minimum = g_minChannelVolume;
+				maximum = project.maxVolume;
+				break;
 			case AutomationTargetType::Volume:
 			case AutomationTargetType::Pan:
 			case AutomationTargetType::PanLeft:
@@ -2717,8 +2729,7 @@ namespace gnubase::engine
 				return std::nullopt;
 			}
 
-			const bool levels =
-				lane.target.type == AutomationTargetType::Volume || lane.target.type == AutomationTargetType::SendLevel;
+			const bool levels = isLevelAutomation(lane.target.type);
 			bool limited = false;
 			const auto read =
 				[&](const Json& list, std::map<ObjectId, AutomationPoint>& points, double low, double high)
@@ -2748,12 +2759,13 @@ namespace gnubase::engine
 				}
 			};
 			read(item.at("points"), lane.points, minimum, maximum);
-			// The trim curve (#122) of a volume lane: changes of at most the whole range. Files from before it have
+			// The trim curve (#122) of a level lane: changes of at most the whole range. Files from before it have
 			// none.
 			const Json noTrim = Json::array();
 			const Json& trim = item.contains("trim") ? item.at("trim") : noTrim;
-			if (!trim.empty() && lane.target.type != AutomationTargetType::Volume)
-				throw std::invalid_argument(name + " has a trim curve, which only volume lanes have");
+			if (!trim.empty() && !trimsAutomation(lane.target.type))
+				throw std::invalid_argument(
+					name + " has a trim curve, which only volume and cue send level lanes have");
 			if (!trim.empty() && onBus)
 				throw std::invalid_argument(name + " is on a bus, which has no trim curve");
 			read(trim, lane.trim, minimum - maximum, maximum - minimum);

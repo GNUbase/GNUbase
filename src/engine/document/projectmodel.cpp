@@ -952,8 +952,8 @@ namespace gnubase::engine
 			if (!parsed.has_value())
 				throw CommandError(
 					"target.type must be volume, pan, panLeft, panRight, mute, instrument, plugin, strip, midiEffect, "
-					"controller, pitchBend, channelPressure, polyPressure, sendLevel, sendOn, sendPreFader or "
-					"directRoute");
+					"controller, pitchBend, channelPressure, polyPressure, sendLevel, sendOn, sendPreFader, "
+					"directRoute or cueSendLevel");
 			const AutomationTargetType type = *parsed;
 			AutomationTarget target;
 			target.type = type;
@@ -990,6 +990,13 @@ namespace gnubase::engine
 				require(channel.format != ChannelFormat::None, "only audio channels have direct routing");
 				require(json.contains("number"), "target.number is required");
 				requireRange(json.at("number").get<int64_t>(), 1, g_maxDirectRoutes, "target.number");
+				target.number = json.at("number").get<uint8_t>();
+				break;
+			case AutomationTargetType::CueSendLevel:
+				only({"number"});
+				require(channel.format != ChannelFormat::None, "only audio channels have cue sends");
+				require(json.contains("number"), "target.number is required");
+				requireRange(json.at("number").get<int64_t>(), 1, g_maxCueMixes, "target.number");
 				target.number = json.at("number").get<uint8_t>();
 				break;
 			case AutomationTargetType::Volume:
@@ -1290,6 +1297,7 @@ namespace gnubase::engine
 			{
 			case AutomationTargetType::Volume:
 			case AutomationTargetType::SendLevel:
+			case AutomationTargetType::CueSendLevel:
 				return {g_minChannelVolume, project.maxVolume};
 			case AutomationTargetType::Pan:
 			case AutomationTargetType::PanLeft:
@@ -1541,7 +1549,7 @@ namespace gnubase::engine
 			if (parameters.contains("trim"))
 			{
 				// The trim curve, edited in stop mode (reference manual p. 888): changes of at most the whole range.
-				require(lane.target.type == AutomationTargetType::Volume, "only volume lanes have a trim curve");
+				require(trimsAutomation(lane.target.type), "only volume and cue send level lanes have a trim curve");
 				require(lane.bus == 0, "only a track's lane has a trim curve");
 				const std::pair<double, double> range = automationRange(project, lane);
 				const double span = range.second - range.first;
@@ -1848,8 +1856,7 @@ namespace gnubase::engine
 		double pastedValue(const AutomationPointClipboard::Lane& copied, const AutomationTarget& target,
 			const std::pair<double, double>& range, double value)
 		{
-			const auto decibels = [](AutomationTargetType type)
-			{ return type == AutomationTargetType::Volume || type == AutomationTargetType::SendLevel; };
+			const auto decibels = [](AutomationTargetType type) { return isLevelAutomation(type); };
 			const double span = copied.maximum - copied.minimum;
 			if (!(decibels(copied.target.type) && decibels(target.type)) && span > 0.0 &&
 				range != std::make_pair(copied.minimum, copied.maximum))
@@ -1891,8 +1898,8 @@ namespace gnubase::engine
 				AutomationLane& lane = onto
 					? find(project.automation, parameters.at("lane").get<ObjectId>(), "automation lane")
 					: laneOrAdded(project, owner, owned, context);
-				require(!copied.trim || lane.target.type == AutomationTargetType::Volume,
-					"the points are a trim curve's, and only volume lanes have a trim curve");
+				require(!copied.trim || trimsAutomation(lane.target.type),
+					"the points are a trim curve's, and only volume and cue send level lanes have a trim curve");
 				require(!copied.trim || lane.bus == 0, "the points are a trim curve's, and a bus's lane has none");
 				const bool stepped = !copied.trim && stepCurve(project, lane);
 				require(stepped == copied.stepped,
@@ -5791,8 +5798,7 @@ namespace gnubase::engine
 			const double span = maxVolume - g_minChannelVolume;
 			for (auto& [id, lane] : project.automation)
 			{
-				if (lane.target.type != AutomationTargetType::Volume &&
-					lane.target.type != AutomationTargetType::SendLevel)
+				if (!isLevelAutomation(lane.target.type))
 					continue;
 				bool lowered = false;
 				for (auto& [pointId, point] : lane.points)
@@ -5830,7 +5836,7 @@ namespace gnubase::engine
 			{{"type",
 				 enumSchema({"volume", "pan", "panLeft", "panRight", "mute", "instrument", "plugin", "strip",
 					 "controller", "pitchBend", "channelPressure", "midiEffect", "polyPressure", "sendLevel", "sendOn",
-					 "sendPreFader", "directRoute"})},
+					 "sendPreFader", "directRoute", "cueSendLevel"})},
 				{"parameter", idSchema}, {"slot", idSchema}, {"number", idSchema}, {"channel", idSchema}},
 			{"type"});
 	}
@@ -6241,6 +6247,14 @@ namespace gnubase::engine
 						write({type, 0, number, 0, 0}, valueOf(before.sends[number - 1]),
 							valueOf(after.sends[number - 1]));
 					}
+		if (parameters.contains("cueSends"))
+			for (const Json& send : parameters.at("cueSends"))
+				if (send.contains("level"))
+				{
+					const auto number = send.at("cue").get<uint8_t>();
+					write({AutomationTargetType::CueSendLevel, 0, number, 0, 0}, before.cueSends[number - 1].level,
+						after.cueSends[number - 1].level);
+				}
 		writeChangedSections(project, context, track->first, before.sections, after.sections, transport);
 	}
 
@@ -6753,7 +6767,7 @@ namespace gnubase::engine
 		// A write-enabled track writes every parameter of its channel, and one without a lane gets one, which reads
 		// (reference manual pp. 870-871); trim mode changes only existing curves, so it adds no volume lane. What
 		// can't be automated, such as a VCA fader's mute, gets none.
-		if (lane == nullptr && writesAll && playing && (!trimMode || target.type != AutomationTargetType::Volume) &&
+		if (lane == nullptr && writesAll && playing && (!trimMode || !trimsAutomation(target.type)) &&
 			canAutomate(project, trackId, target))
 		{
 			AutomationLane added;
@@ -6821,7 +6835,7 @@ namespace gnubase::engine
 		pass.held = write.held; // a parameter write is a touch: the control is held; controller input isn't
 		// Trim mode (p. 888) writes the change to the curve of a previous pass, on volume lanes. It changes only
 		// existing automation: where the lane has no curve, or a gap, nothing is written.
-		const bool trims = pass.active ? pass.trim : trimMode && lane->target.type == AutomationTargetType::Volume;
+		const bool trims = pass.active ? pass.trim : trimMode && trimsAutomation(lane->target.type);
 		const std::pair<double, double> range = automationRange(project, *lane);
 		// The first write on a lane without points: the lane plays its first point's value before it, so the value
 		// before the write gets a point at the project's start, the initial value (reference manual pp. 872, 881).
@@ -9924,7 +9938,8 @@ namespace gnubase::engine
 				"A send pan edit never changes the dry signal. A send starts off and without a destination. "
 				"cueSends (audio channels only) changes the channel's sends to the cue mixes, each by its cue slot (1 "
 				"to 8) "
-				"and only in what it has: on, level (dB, clamped like the fader), pan (-1 to 1), preFader (before "
+				"and only in what it has: on, level (dB, clamped like the fader, which a cueSendLevel lane of the "
+				"track writes and plays as the channel's other levels do), pan (-1 to 1), preFader (before "
 				"the "
 				"fader and the mute button, after the strip's sections, default after the fader) and, for a surround "
 				"cue mix, its own surround panner settings in surround and speaker states in speakerStates (as a "
@@ -10113,6 +10128,14 @@ namespace gnubase::engine
 								recordTouchedParameter(project, channel, {{"type", type}, {"number", send.at("send")}});
 								touched = true;
 							}
+				if (parameters.contains("cueSends"))
+					for (const Json& send : parameters.at("cueSends"))
+						if (send.contains("level"))
+						{
+							recordTouchedParameter(
+								project, channel, {{"type", "cueSendLevel"}, {"number", send.at("cue")}});
+							touched = true;
+						}
 				if (parameters.contains("directRouting") && parameters.at("directRouting").contains("routes"))
 					for (const Json& route : parameters.at("directRouting").at("routes"))
 						if (route.contains("active"))
@@ -10669,11 +10692,11 @@ namespace gnubase::engine
 		{
 			const AutomationLane& lane =
 				find(project.automation, parameters.at("lane").get<ObjectId>(), "automation lane");
-			const bool volume = lane.target.type == AutomationTargetType::Volume;
+			const bool trims = trimsAutomation(lane.target.type);
 			const bool trim = parameters.contains("trim")
 				? parameters.at("trim").get<bool>()
-				: volume && lane.bus == 0 && inTrimMode(project.trackById.at(lane.track));
-			require(!trim || volume, "only volume lanes have a trim curve");
+				: trims && lane.bus == 0 && inTrimMode(project.trackById.at(lane.track));
+			require(!trim || trims, "only volume and cue send level lanes have a trim curve");
 			require(!trim || lane.bus == 0, "only a track's lane has a trim curve");
 			return trim;
 		};
@@ -10692,7 +10715,8 @@ namespace gnubase::engine
 				"gain in a straight line. terminator (default false) ends the curve at the point: up to the next point "
 				"the parameter has its static value, a gap. With virgin territory (automation.set) there are gaps "
 				"before the first and after the last point too. With trim on (default while Trim is on for the lane's "
-				"track, automation.set and track.set; only volume lanes have a trim curve), the points are the trim "
+				"track, automation.set and track.set; only volume and cue send level lanes have a trim curve), the "
+				"points are the trim "
 				"curve's instead, whose values are changes in dB as automationLane.set's trim takes them, and the "
 				"lane's own points stay as they are (reference manual p. 888). The commands below work on the trim "
 				"curve the same way.",
@@ -10808,7 +10832,8 @@ namespace gnubase::engine
 				"replace the points from the first "
 				"pasted one's position to the last one's, both included; the curve then runs from the points before "
 				"them to the first and from the last, by its shape, to those after them. Points of a trim curve go "
-				"into a volume lane's trim curve, others into the lane's own points, with Trim on or off. A paste "
+				"into the trim curve of a volume or cue send level lane, others into the lane's own points, with Trim "
+				"on or off. A paste "
 				"past the longest project's end (see audioEvent.add) is refused. Emits automationLane.changed. "
 				"Returns the lanes, each with the pasted points' ids.",
 				objectSchema({{"position", idSchema}, {"lane", idSchema},
@@ -10879,7 +10904,7 @@ namespace gnubase::engine
 				"global automation write mode, touch, latch or crossover, how a write pass ends when the control is "
 				"released or writing is punched out (see automation.punchOut). trim (default false; p. 888): trim "
 				"mode for every track (track.set's trimAutomation is a track's own), in which a write pass on a "
-				"volume lane changes the curve of a previous pass instead of "
+				"volume lane or on a cue send's level lane changes the curve of a previous pass instead of "
 				"replacing it: the change from that curve where the control is moved raises or lowers the curve from "
 				"there on, keeping its shape, up to the punch out (in touch mode returning to it there, otherwise "
 				"ending there), and the fill options spread the last change over their sections; where the lane has no "

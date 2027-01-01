@@ -2721,7 +2721,7 @@ namespace gnubase::ui
 				if (shown)
 				{
 					const std::string type = json->at("target").value("type", std::string());
-					const bool decibels = type == "volume" || type == "sendLevel";
+					const bool decibels = type == "volume" || type == "sendLevel" || type == "cueSendLevel";
 					char number[32];
 					std::snprintf(number, sizeof(number), decibels ? "%+.1f" : "%+.2f", found->second);
 					const std::string text = decibels

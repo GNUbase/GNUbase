@@ -102,6 +102,9 @@ namespace gnubase::engine
 	// A channel's directRouting object, with these switches on (bit 0 for slot 1).
 	Json directRoutingJson(const Channel& channel, uint8_t actives);
 	Json toJson(const Send& send);
+	// A channel's cue send, as channel.set takes it: its slot (1 to 8), on, level, pan and preFader, with its surround
+	// panner settings and speaker states where they aren't the defaults.
+	Json toJson(const CueSend& send, int slot);
 	void readSendPanning(Send& send, const Json& json);
 	// The surround panner's settings of a send or cue send: its eleven panner fields (front to sourceSize), as
 	// channel.set's surround objects have them, and back; readPannerSurround changes the fields the JSON has and throws

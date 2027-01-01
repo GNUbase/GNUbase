@@ -1554,6 +1554,7 @@ namespace gnubase::engine
 		SendOn,          // number: audio send 1-16; 0 off, 1 on
 		SendPreFader,    // number: audio send 1-16; 0 post-fader, 1 pre-fader
 		DirectRoute,     // number: direct routing slot 1-8; 0 off, 1 on
+		CueSendLevel,    // number: cue send 1-8, its cue slot; level in dB
 	};
 
 	inline bool isSendAutomation(AutomationTargetType type)
@@ -1562,11 +1563,25 @@ namespace gnubase::engine
 			type == AutomationTargetType::SendPreFader;
 	}
 
+	// Whether a lane's values are levels in dB, which play as linear gains: the fader's, a send's and a cue send's.
+	inline bool isLevelAutomation(AutomationTargetType type)
+	{
+		return type == AutomationTargetType::Volume || type == AutomationTargetType::SendLevel ||
+			type == AutomationTargetType::CueSendLevel;
+	}
+
 	// The channel's on/off switches, whose lanes have step curves.
 	inline bool isSwitchAutomation(AutomationTargetType type)
 	{
 		return type == AutomationTargetType::Mute || type == AutomationTargetType::SendOn ||
 			type == AutomationTargetType::SendPreFader || type == AutomationTargetType::DirectRoute;
+	}
+
+	// The lanes that keep a trim curve (reference manual p. 888): the fader's and a cue send's level, which Trim
+	// raises or lowers by the change a pass writes.
+	inline bool trimsAutomation(AutomationTargetType type)
+	{
+		return type == AutomationTargetType::Volume || type == AutomationTargetType::CueSendLevel;
 	}
 
 	struct AutomationTarget

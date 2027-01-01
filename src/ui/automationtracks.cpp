@@ -146,12 +146,12 @@ namespace gnubase::ui
 		}
 
 		// Whether the lane's ramps move the linear gain in a straight line, as the engine plays them: a volume, a send
-		// level or the pre gain.
+		// level, a cue send level or the pre gain.
 		bool playsAsGain(const Json& info)
 		{
 			const Json& target = info.at("target");
 			const Json& type = target.at("type");
-			return type == "volume" || type == "sendLevel" ||
+			return type == "volume" || type == "sendLevel" || type == "cueSendLevel" ||
 				(type == "strip" && target.at("parameter") == engine::StripParameter::PreGain);
 		}
 

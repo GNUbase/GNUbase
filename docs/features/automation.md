@@ -8,7 +8,9 @@ its own.
 - **Automation** (#120) lives in lanes (`AutomationLane`): one per track and target, with a read flag and points. A
   target is the channel's `volume`, `pan` or the combined panner's `panLeft` and `panRight` ([mixer.md](mixer.md)), its
   `mute` button on tracks with audio channels and on MIDI tracks, an audio send level (`sendLevel`, in dB), On switch
-  (`sendOn`, 0/1) or pre/post switch (`sendPreFader`, 0/1), each with `number` 1-16, a direct routing destination switch
+  (`sendOn`, 0/1) or pre/post switch (`sendPreFader`, 0/1), each with `number` 1-16, a cue send's level
+  (`cueSendLevel`, in dB, `number` the cue mix's slot 1-8, [control-room.md](control-room.md)), a direct routing
+  destination switch
   (`directRoute`, 0/1, `number` the slot 1-8; [routing.md](routing.md)), a parameter of the track's built-in
   `instrument` (on a MIDI track, of the instrument it plays, below), a parameter of the built-in `plugin` in one of the
   channel's slots (`slot` and `parameter`, as `parameter.list` names them), a parameter of the channel `strip`'s
@@ -258,7 +260,8 @@ fader write waits cancels it and restores playback of the lane.
   menu has Freeze Trim for its lane ([automation-tracks.md](automation-tracks.md)). The track list's `trim` control (not
   in the default controls) and the mixer's Trim Automation button (shown with the user setting
   `mixer.showTrimAutomation`, off by default) switch a track's trim mode ([track-list.md](track-list.md),
-  [mixer-window.md](mixer-window.md)); trimming the cue send levels comes later.
+  [mixer-window.md](mixer-window.md)). Trim works on a cue send's level lane as it does on the fader's, which a pass in
+  trim mode changes instead of the lane's points ([control-room.md](control-room.md)).
 
 - **Fill options** (`automation.set`'s fillToPunch, fillToStart, fillToEnd, fillLoop and fillGaps, settings, default
   false; pp. 890-891) write the last value the pass found across their sections at the punch out, overwriting what is

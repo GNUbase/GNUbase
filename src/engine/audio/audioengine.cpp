@@ -3592,9 +3592,11 @@ namespace gnubase::engine
 				if (sendNode >= desc.nodes.size())
 					break;
 				const ChannelFormat target = snapshot.busses[static_cast<size_t>(cue.destination)].format;
-				desc.nodes[sendNode++].processor = std::make_shared<CueSendStrip>(state, static_cast<size_t>(cue.slot),
-					cue.gain, cue.preFader ? tap : post, cue.panner, snapshot.panLaw, cue.pan, cue.surround,
-					cue.panner == Panner::Surround ? target : ChannelFormat::None, cue.speakers);
+				auto cueStrip = std::make_shared<CueSendStrip>(state, static_cast<size_t>(cue.slot), cue.gain,
+					cue.preFader ? tap : post, cue.panner, snapshot.panLaw, cue.pan, cue.surround,
+					cue.panner == Panner::Surround ? target : ChannelFormat::None, cue.speakers, cue.on);
+				cueStrip->controls(controls()); // its level lane plays there, the channel strip's
+				desc.nodes[sendNode++].processor = std::move(cueStrip);
 			}
 			// A side-chain source's node (#74), after the channel's sends, as graph::describe puts it: from the source
 			// channel, whichever channel the slot is on. Its gain glides from the last graph's when it is the same

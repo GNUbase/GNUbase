@@ -350,6 +350,8 @@ namespace gnubase::ui
 			const auto ends = [&param](const char* end) { return gnubase::text::endsWith(param, end); };
 			if (param.rfind("sends.", 0) == 0)
 				return ends(".level") || ends(".on") || ends(".preFader");
+			if (param.rfind("cueSends.", 0) == 0)
+				return ends(".level");
 			return param.rfind("directRouting.", 0) != 0 || ends(".active");
 		}
 

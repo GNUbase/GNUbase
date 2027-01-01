@@ -34,8 +34,7 @@ namespace gnubase::engine
 				return std::nullopt;
 			const double value = automationValue(lane.points, at);
 			const AutomationTarget& target = lane.target;
-			const bool gain = target.type == AutomationTargetType::Volume ||
-				target.type == AutomationTargetType::SendLevel ||
+			const bool gain = isLevelAutomation(target.type) ||
 				(target.type == AutomationTargetType::Strip && target.parameter == StripParameter::PreGain);
 			return gain ? std::max(dsp::gainToDb(value), g_minChannelVolume) : value;
 		}
@@ -56,6 +55,7 @@ namespace gnubase::engine
 		{
 			Json shown = Json::object();
 			std::vector<Send> sends;
+			std::vector<CueSend> cueSends;
 			std::map<uint32_t, double> instrument;
 			std::pair<midi::EffectRack, midi::EffectRack> effects; // the MIDI inserts and sends
 			uint8_t routes = 0;                                    // the direct routing switches that are on, as bits
@@ -64,6 +64,7 @@ namespace gnubase::engine
 				routes = channel->directRouting.actives;
 				effects = {channel->midiInserts, channel->midiSends};
 				sends.assign(channel->sends.begin(), channel->sends.end());
+				cueSends.assign(channel->cueSends.begin(), channel->cueSends.end());
 				instrument = channel->instrumentParameters;
 			}
 			for (const auto& [target, value] : played)
@@ -99,6 +100,12 @@ namespace gnubase::engine
 				case AutomationTargetType::SendPreFader:
 					if (send != nullptr)
 						send->preFader = value >= 0.5;
+					break;
+				case AutomationTargetType::CueSendLevel:
+					// The cue send of the slot the lane names, as channel.set's cueSends shows it.
+					if (target.number >= 1 && target.number <= cueSends.size())
+						cueSends[target.number - 1U].level = value;
+					shown["cueSends"] = nullptr;
 					break;
 				case AutomationTargetType::DirectRoute:
 					// Each lane plays its own switch, with Summing Mode off too; a slot without a destination is off.
@@ -157,6 +164,12 @@ namespace gnubase::engine
 				shown["sends"] = Json::array();
 				for (const Send& send : sends)
 					shown["sends"].push_back(toJson(send));
+			}
+			if (shown.contains("cueSends"))
+			{
+				shown["cueSends"] = Json::array();
+				for (size_t slot = 0; slot < cueSends.size(); ++slot)
+					shown["cueSends"].push_back(toJson(cueSends[slot], static_cast<int>(slot + 1)));
 			}
 			if (channel != nullptr && shown.contains("directRouting"))
 				shown["directRouting"] = directRoutingJson(*channel, routes);

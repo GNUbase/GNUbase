@@ -1064,10 +1064,10 @@ namespace gnubase::engine
 				const time::Samples position = toSamples(project, point->position);
 				if (project.virginTerritory && played.empty())
 					played.push_back(gapAt(position));
-				// The fader's volume and the pre gain glide in a straight line of their linear gain.
+				// The fader's volume, a send's and a cue send's level and the pre gain glide in a straight line of
+				// their linear gain.
 				double value = point->value;
-				if (lane.target.type == AutomationTargetType::Volume ||
-					lane.target.type == AutomationTargetType::SendLevel)
+				if (isLevelAutomation(lane.target.type))
 					value = volumeGain(point->value);
 				else if (lane.target == AutomationTarget{AutomationTargetType::Strip, StripParameter::PreGain, 0, 0, 0})
 					value = dsp::dbToGain(point->value);
@@ -2367,7 +2367,7 @@ namespace gnubase::engine
 				const CueSend& send = sourceChannel.cueSends[slot];
 				render.cueSends.push_back({static_cast<int>(slot), bus,
 					send.on && !sourceChannel.cueSendsBypass ? static_cast<float>(volumeGain(send.level)) : 0.0f,
-					send.preFader, send.pan,
+					volumeGain(send.level), send.on && !sourceChannel.cueSendsBypass, send.preFader, send.pan,
 					sendPannerFor(render.format, snapshot->busses[static_cast<size_t>(bus)].format), send.surround,
 					send.speakers});
 			}

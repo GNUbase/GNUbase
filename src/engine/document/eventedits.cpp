@@ -2604,18 +2604,19 @@ namespace gnubase::engine
 			return owners;
 		}
 
-		// Whether a lane's values are decibels that play as a linear gain: the fader's volume, a send's level and the
-		// strip's pre gain (playedPoints plays all three as gains, and so does automationvalues.cpp).
+		// Whether a lane's values are decibels that play as a linear gain: the fader's volume, a send's and a cue
+		// send's level and the strip's pre gain (playedPoints plays them all as gains, and so does
+		// automationvalues.cpp).
 		bool playsAsGain(const AutomationTarget& target)
 		{
-			return target.type == AutomationTargetType::Volume || target.type == AutomationTargetType::SendLevel ||
+			return isLevelAutomation(target.type) ||
 				(target.type == AutomationTargetType::Strip && target.parameter == StripParameter::PreGain);
 		}
 
 		// A lane point's value as it plays: a gain lane's decibels as the linear gain.
 		double playedValue(const AutomationTarget& target, double value)
 		{
-			if (target.type == AutomationTargetType::Volume || target.type == AutomationTargetType::SendLevel)
+			if (isLevelAutomation(target.type))
 				return volumeGain(value);
 			if (target.type == AutomationTargetType::Strip && target.parameter == StripParameter::PreGain)
 				return dsp::dbToGain(value);
@@ -2917,8 +2918,7 @@ namespace gnubase::engine
 			CommandContext& context)
 		{
 			const time::TimeBase base = automationTimeBase(project, lane);
-			const bool levels =
-				lane.target.type == AutomationTargetType::Volume || lane.target.type == AutomationTargetType::SendLevel;
+			const bool levels = isLevelAutomation(lane.target.type);
 			std::vector<AutomationPoint> points;
 			for (const auto& [id, each] : copied.points)
 			{
@@ -4671,6 +4671,7 @@ namespace gnubase::engine
 			case AutomationTargetType::SendOn:
 			case AutomationTargetType::SendPreFader:
 			case AutomationTargetType::SendLevel:
+			case AutomationTargetType::CueSendLevel:
 			case AutomationTargetType::DirectRoute:
 				has = channel.format != ChannelFormat::None;
 				break;
