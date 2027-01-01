@@ -141,6 +141,7 @@
 	help-link="performance.md">
 	<div id="performance-graph" class="performance-graph" data-i18n-help="help.performanceMonitor.graph">
 		<event-lanes id="performance-graph-dropouts" class="dropouts"/>
+		<curve id="performance-graph-ahead" class="ahead"/>
 		<curve id="performance-graph-peak" class="peak"/>
 		<curve id="performance-graph-load" class="load"/>
 		<div id="performance-scale" class="performance-scale"/>
@@ -157,6 +158,11 @@
 		<div class="performance-value">
 			<span class="performance-label" data-i18n="performanceMonitor.average"/>
 			<span id="performance-average" class="performance-number"/>
+		</div>
+		<div class="performance-value">
+			<span class="performance-label" data-i18n="performanceMonitor.ahead"/><button id="performance-ahead"
+				class="performance-number ahead" data-i18n-title="performanceMonitor.resetTip"
+				data-i18n-help="help.performanceMonitor.ahead" onclick="gnubase.audio.resetPerformance()"/>
 		</div>
 		<div class="performance-value">
 			<span class="performance-label" data-i18n="performanceMonitor.overloads"/><button id="performance-overloads"

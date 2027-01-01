@@ -241,6 +241,49 @@ TEST_CASE("the audio performance monitor lists the plugins by their load", "[ui]
 	CHECK(element(app, "#performance-no-plugins").at("visible") == false);
 }
 
+TEST_CASE("the audio performance monitor shows the load of what is processed ahead and its dropouts", "[ui]")
+{
+	test::UiApp app({1000, 640});
+	app.appUi().showProject();
+	app.engine().setRenderPluginFactory(
+		[](const std::string& plugin, uint32_t /*channels*/, plugin::Host& /*host*/) -> std::unique_ptr<plugin::Plugin>
+		{ return std::make_unique<BusyPlugin>(plugin); });
+	// The plugin takes a millisecond for a block of two thirds of one, so the thread that processes it ahead is late.
+	app.call("audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 32}, {"captureSeconds", 1}});
+	app.call("settings.set", {{"key", "audio.prefetch"}, {"value", "off"}});
+	open(app);
+	REQUIRE(app.waitUntil([&] { return text(app, "ahead") == "\u2013"; })); // nothing to measure
+	CHECK(!overloaded(app, "ahead"));
+
+	engine::Client client(app.engine());
+	test::waitForPlugin(client, insertBusy(app, "Strings", 1));
+	app.call("settings.set", {{"key", "audio.prefetch"}, {"value", "low"}});
+	REQUIRE(app.waitUntil([&] { return app.call("audio.get").at("prefetch").at("channels") == 1; }));
+	app.call("transport.play");
+	app.call("audio.start");
+	REQUIRE(app.waitUntil([&] { return overloaded(app, "ahead"); }));
+	CHECK(text(app, "ahead").back() == '%');
+	app.call("audio.stop");
+
+	// The graph has the load and a line for each stretch with a dropout.
+	const Json slices = app.call("audio.performanceHistory").at("slices");
+	const auto& ahead = graph<ui::Curve>(app, "ahead");
+	REQUIRE(app.waitUntil([&] { return ahead.points().size() == slices.size(); }));
+	const double scale = app.appUi().performanceMonitor()->scale();
+	size_t late = 0;
+	for (size_t i = 0; i < slices.size(); ++i)
+	{
+		CHECK(ahead.points()[i].value == Approx(slices[i].at("prefetchLoad").get<double>() / scale));
+		late += slices[i].at("prefetchDropouts") > 0 || slices[i].at("overloads") > 0 ? 1 : 0;
+	}
+	CHECK(late > 0);
+	CHECK(graph<ui::EventLanes>(app, "dropouts").lanes().at(0).events.size() == late);
+
+	app.ui().click(
+		app.appUi().performanceMonitorWindow(), {"#performance-ahead", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	CHECK(app.waitUntil([&] { return !overloaded(app, "ahead"); }));
+}
+
 TEST_CASE("the audio performance monitor shows the disk's dropouts since the last reset", "[ui]")
 {
 	const test::TempDir dir;

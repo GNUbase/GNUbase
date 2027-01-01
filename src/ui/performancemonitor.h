@@ -61,6 +61,7 @@ namespace gnubase::ui
 			double seconds = 0.0;
 			double load = 0.0;
 			double peak = 0.0;
+			double ahead = 0.0; // the load of what is processed ahead of the device
 			bool dropout = false;
 		};
 
@@ -96,6 +97,7 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_document; // answers may come after its window closed
 		Curve* m_load = nullptr;
 		Curve* m_peak = nullptr;
+		Curve* m_ahead = nullptr;
 		EventLanes* m_dropouts = nullptr;
 		Rml::Element* m_pluginList = nullptr;
 		std::vector<PluginRow> m_plugins;
@@ -104,6 +106,7 @@ namespace gnubase::ui
 		Text m_averageText;
 		Text m_peakText;
 		Text m_overloadsText;
+		Text m_aheadText;
 		Text m_diskText;
 		Text m_blockSizeText;
 		Text m_sampleRateText;

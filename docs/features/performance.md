@@ -31,15 +31,15 @@ Measuring the engine's load while it plays, the audio performance monitor, and b
 - **Audio performance monitor** (#3335, reference manual pp. 1589–1592): Studio > Audio Performance Monitor
   (`window.performanceMonitor`) opens or closes it, in a window of its own that workspaces keep
   (`resources/ui/performance-monitor.rml`, `ui::PerformanceMonitor`). The graph scrolls through the last 30 seconds of
-  processing with the load, the peaks and a vertical line for each dropout. Its top is 25%, 50%, 100%, 200% or 400%,
-  the lowest that has room for the highest peak in view. Below are the numbers of `audio.performance`, the device's block
-  size, sample rate and latencies and its timing source (the clock source, or the device's name if it has none to
-  choose), and the plugins with their tracks, the highest load first. Dropouts and Disk Cache light when something
-  dropped out; a click on either runs `audio.resetPerformance`, which can also have a key command of its own. The window
-  asks for the graph ten times and for the numbers twice a second, only while it is open and never before the last
-  answer is in.
-- **Not yet:** the monitor's dropout list with positions, related tracks and suggestions, values under the mouse in the
-  graph, and the preprocessed load, which `audio.performance` has already (#3209).
+  processing with the load, the peaks, the load of what is processed ahead and a vertical line for each dropout. Its top
+  is 25%, 50%, 100%, 200% or 400%, the lowest that has room for the highest peak in view. Below are the numbers of
+  `audio.performance`, the device's block size, sample rate and latencies and its timing source (the clock source, or
+  the device's name if it has none to choose), and the plugins with their tracks, the highest load first. Dropouts,
+  Processed Ahead (`prefetchLoad`) and Disk Cache light when something dropped out there; a click on one runs
+  `audio.resetPerformance`, which can also have a key command of its own. The window asks for the graph ten times and
+  for the numbers twice a second, only while it is open and never before the last answer is in.
+- **Not yet:** the monitor's dropout list with positions, related tracks and suggestions, and values under the mouse in
+  the graph.
 - **Tests.** `tests/performance_tests.cpp` has the meter, the history with a reader on another thread, the plugin loads
   and the commands; `tests/performancemonitor_ui_tests.cpp` drives the window.
 - **Driver dropouts and restarts** (#354, reference manual p. 1589): every backend reports its driver's dropouts to `reportOverload()`. ASIO: the driver's `kAsioOverload` message. WASAPI: a capture packet flagged as a data discontinuity, except the first after starting, which drivers may flag for the start. CoreAudio: the device's processor overload notification. JACK: the server's xrun callback. PipeWire: every increase of the xrun duration the graph's driver adds up in its clock (`spa_io_clock::xrun`, which ALSA's drivers keep; `XrunCounter`), ignoring the first cycle after starting and a switch to another driver's clock. The engine's own late blocks already count as blocks over their time. An `audio.reset`, which drivers ask for when their settings change or they lose sync, keeps the measurement (peak, overloads, cycles and the device dropouts so far); a reset that loses the device ends it. The manual counts a restart "due to the internal detection of excessive processing delay" as a dropout, not one after a settings change (#418), so the restart itself doesn't count: a backend whose driver asks for a reset because of a dropout reports that dropout with `reportOverload()` first. ASIO: a resync request; WASAPI: an endpoint that stops responding (the hang timeout), but not a WASAPI call that fails, as Windows also invalidates the stream when the endpoint is reconfigured, e.g. when its format changes in the sound settings (#431; `wasapiDropout`). Resets for a new buffer size, latency or sample rate (ASIO's other reset messages, CoreAudio's rate change, the device following the project's sample rate) count nothing. `audio.resetPerformance` reads the device's count once, so a dropout reported meanwhile is in either the measurement that ends or the new one.

@@ -34,6 +34,7 @@ namespace gnubase::ui
 	{
 		m_load = dynamic_cast<Curve*>(document.GetElementById("performance-graph-load"));
 		m_peak = dynamic_cast<Curve*>(document.GetElementById("performance-graph-peak"));
+		m_ahead = dynamic_cast<Curve*>(document.GetElementById("performance-graph-ahead"));
 		m_dropouts = dynamic_cast<EventLanes*>(document.GetElementById("performance-graph-dropouts"));
 		m_pluginList = document.GetElementById("performance-plugins");
 		m_scaleText = text("performance-scale");
@@ -41,6 +42,7 @@ namespace gnubase::ui
 		m_averageText = text("performance-average");
 		m_peakText = text("performance-peak");
 		m_overloadsText = text("performance-overloads");
+		m_aheadText = text("performance-ahead");
 		m_diskText = text("performance-disk");
 		m_blockSizeText = text("performance-block-size");
 		m_sampleRateText = text("performance-sample-rate");
@@ -51,7 +53,7 @@ namespace gnubase::ui
 		m_outputLatencyText = text("performance-output-latency");
 		m_timingSourceText = text("performance-timing-source");
 		// No line where there is no measurement: before the first slice and after the last one.
-		for (Curve* curve : {m_load, m_peak})
+		for (Curve* curve : {m_load, m_peak, m_ahead})
 			if (curve != nullptr)
 				curve->setVirginTerritory(true);
 
@@ -123,7 +125,8 @@ namespace gnubase::ui
 		{
 			const auto seconds = slice.at("seconds").get<double>();
 			m_slices.push_back({m_end, seconds, slice.at("load").get<double>(), slice.at("peak").get<double>(),
-				slice.at("overloads").get<uint64_t>() > 0});
+				slice.at("prefetchLoad").get<double>(),
+				slice.at("overloads").get<uint64_t>() + slice.at("prefetchDropouts").get<uint64_t>() > 0});
 			m_end += seconds;
 		}
 		while (m_slices.front().start + m_slices.front().seconds < m_end - g_graphSeconds)
@@ -136,26 +139,29 @@ namespace gnubase::ui
 	{
 		double highest = 0.0;
 		for (const Slice& slice : m_slices)
-			highest = std::max(highest, slice.peak);
+			highest = std::max({highest, slice.peak, slice.ahead});
 		const auto* const fits = std::lower_bound(g_scales.begin(), g_scales.end(), highest);
 		m_scale = fits != g_scales.end() ? *fits : g_scales.back();
 		show(m_scaleText, percent(m_scale, 0));
 
 		std::vector<CurvePoint> load;
 		std::vector<CurvePoint> peak;
+		std::vector<CurvePoint> ahead;
 		std::vector<TimeSpan> dropouts;
 		load.reserve(m_slices.size());
 		peak.reserve(m_slices.size());
+		ahead.reserve(m_slices.size());
 		for (const Slice& slice : m_slices)
 		{
 			const double position = slice.start + slice.seconds;
 			load.push_back({position, slice.load / m_scale});
 			peak.push_back({position, slice.peak / m_scale});
+			ahead.push_back({position, slice.ahead / m_scale});
 			if (slice.dropout)
 				dropouts.push_back({slice.start, slice.seconds});
 		}
 		for (Rml::Element* element : {static_cast<Rml::Element*>(m_load), static_cast<Rml::Element*>(m_peak),
-				 static_cast<Rml::Element*>(m_dropouts)})
+				 static_cast<Rml::Element*>(m_ahead), static_cast<Rml::Element*>(m_dropouts)})
 			if (element != nullptr)
 			{
 				element->SetAttribute("start", m_end - g_graphSeconds);
@@ -165,6 +171,8 @@ namespace gnubase::ui
 			m_load->setPoints(std::move(load));
 		if (m_peak != nullptr)
 			m_peak->setPoints(std::move(peak));
+		if (m_ahead != nullptr)
+			m_ahead->setPoints(std::move(ahead));
 		if (m_dropouts != nullptr)
 			m_dropouts->setLanes({{g_dropoutHeight, std::move(dropouts)}});
 	}
@@ -176,6 +184,10 @@ namespace gnubase::ui
 		changed |= show(m_peakText, percent(performance.at("peak").get<double>()));
 		changed |= show(m_jitterText, milliseconds(performance.at("jitter").get<double>()));
 		changed |= show(m_maxJitterText, milliseconds(performance.at("maxJitter").get<double>()));
+		// Without anticipative processing there are no threads that a load could be of.
+		changed |= show(m_aheadText,
+			performance.at("prefetchThreads").empty() ? m_strings.text("performanceMonitor.none")
+													  : percent(performance.at("prefetchLoad").get<double>()));
 		changed |= show(m_diskText, percent(performance.at("diskLoad").get<double>()));
 		const auto overloads = performance.at("overloads").get<uint64_t>();
 		changed |= show(m_overloadsText, std::to_string(overloads));
@@ -188,6 +200,7 @@ namespace gnubase::ui
 			changed = true;
 		};
 		light(m_overloadsText, overloads > 0);
+		light(m_aheadText, performance.at("prefetchDropouts").get<uint64_t>() > 0);
 		light(m_diskText, performance.at("diskDropouts").get<uint64_t>() > 0);
 		return changed;
 	}

@@ -2525,7 +2525,8 @@
 	.performance-graph
 	{
 		background-color: #000000;
-		border: 1dp #ffffff;
+		border-radius: 5dp;
+		border: 1dp #999999;
 	}
 	.performance-graph curve.load
 	{
@@ -2535,6 +2536,11 @@
 	.performance-graph curve.peak
 	{
 		stroke-color: #ffff00;
+		stroke-width: 1dp;
+	}
+	.performance-graph curve.ahead
+	{
+		stroke-color: #40ff80;
 		stroke-width: 1dp;
 	}
 	.performance-graph event-lanes.dropouts
@@ -2550,14 +2556,18 @@
 	{
 		color: #ffff00;
 	}
+	.performance-number.ahead
+	{
+		color: #40ff80;
+	}
 	.performance-label, .performance-plugin .track, .performance-scale
 	{
 		color: #c8c8c8;
 	}
 	.performance-monitor button.overload
 	{
-		color: #ff8c8c;
-		border-color: #ff8c8c;
+		decorator: svg-ninepatch(toggle-record.svg, 6 6 6 6);
+		color: #000000;
 	}
 	.media-list span.detail, .media-list span.col, .media-columns
 	{
@@ -2802,6 +2812,10 @@
 	input.radio:checked:focus-visible
 	{
 		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg(radio-on.svg);
+	}
+	.performance-monitor button.overload:focus-visible
+	{
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(toggle-record.svg, 6 6 6 6);
 	}
 	menubar button:focus-visible
 	{
