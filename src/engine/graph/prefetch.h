@@ -17,6 +17,11 @@
 // Anticipative processing in real time (#1866, docs/features/prefetch.md): threads of their own process the insert
 // chains that no live input reaches ahead of the device, in the device's own blocks, and the graph plays them back from
 // rings. Whatever isn't there in time is processed in the device's block, as without prefetching.
+namespace gnubase::engine
+{
+	struct MeterPublication;
+}
+
 namespace gnubase::engine::graph
 {
 	class CompiledGraph;
@@ -32,6 +37,24 @@ namespace gnubase::engine::graph
 		const int channels;
 		const uint32_t capacity;    // frames per channel
 		std::vector<float> samples; // channels rings, one after the other
+	};
+
+	// The meters of a channel or bus whose chain runs ahead (#3209): what a block measured ahead is published when
+	// the block plays, so meters show what is heard rather than what is rendered. The sink owns those measurements,
+	// as the audio engine does; the graph only knows their slots.
+	class MeterSink
+	{
+	public:
+		virtual ~MeterSink() = default;
+		// Prefetch thread: the publication that a block starting at frame measures into, in slot.
+		virtual MeterPublication* beginMeters(uint64_t frame, uint64_t& slot) noexcept = 0;
+		// Prefetch thread: the slot's publication is complete.
+		virtual void endMeters(uint64_t slot) noexcept = 0;
+		// Audio thread: publishes, in order, what measured ahead whose frames start before end.
+		virtual void publishMeters(uint64_t end) noexcept = 0;
+		// Audio thread, while nothing measures: the chain restarts, so what ran ahead is dropped and the meters'
+		// windows start over.
+		virtual void restartMeters() noexcept = 0;
 	};
 
 	// What one chain has processed ahead: its main output, its events and its state, by stream frame. The engine keeps
@@ -91,6 +114,8 @@ namespace gnubase::engine::graph
 		// Where the chain's nodes write their output for the live side or another chain. Empty: the chain's last node
 		// writes to the chain's main ring.
 		std::vector<PrefetchOutput> outputs;
+		// The channel's or bus's meters, which publish the measurements of blocks that ran ahead when they play.
+		std::shared_ptr<MeterSink> meters;
 	};
 
 	// The device's stream as the prefetch threads see it: which frame plays next, where the transport will be from

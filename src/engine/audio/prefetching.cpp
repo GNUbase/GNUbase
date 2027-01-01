@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -74,6 +75,71 @@ namespace gnubase::engine
 							lane.target.type == AutomationTargetType::DirectRoute;
 					});
 		}
+
+		// Publishes a chain's meters when its blocks play (#3209).
+		class ChannelMeterSink : public graph::MeterSink
+		{
+		public:
+			ChannelMeterSink(std::shared_ptr<ChannelState> state, size_t blocks)
+				: m_state(std::move(state)), m_entries(blocks)
+			{
+			}
+
+			MeterPublication* beginMeters(uint64_t frame, uint64_t& slot) noexcept override
+			{
+				slot = m_head.load(std::memory_order_relaxed);
+				Entry& entry = m_entries[static_cast<size_t>(slot % m_entries.size())];
+				entry.frame = frame;
+				entry.publication = MeterPublication{};
+				return &entry.publication;
+			}
+
+			void endMeters(uint64_t slot) noexcept override { m_head.store(slot + 1, std::memory_order_release); }
+
+			void publishMeters(uint64_t end) noexcept override
+			{
+				const uint64_t written = m_head.load(std::memory_order_acquire);
+				while (m_tail < written)
+				{
+					const Entry& entry = m_entries[static_cast<size_t>(m_tail % m_entries.size())];
+					if (entry.frame >= end)
+						break;
+					publish(entry.publication);
+					++m_tail;
+				}
+			}
+
+			void restartMeters() noexcept override
+			{
+				m_tail = m_head.load(std::memory_order_acquire);
+				m_state->meter.restart();
+				m_state->sections.reductions().restart();
+				m_state->midiQuiet = uint64_t{1} << 40U;
+				m_state->midiActivity.store(false, std::memory_order_relaxed);
+			}
+
+		private:
+			struct Entry
+			{
+				uint64_t frame = 0;
+				MeterPublication publication;
+			};
+
+			void publish(const MeterPublication& publication) noexcept
+			{
+				if (publication.levelMeasured)
+					m_state->meter.publish(publication.level);
+				if (publication.reductionsMeasured)
+					m_state->sections.reductions().publish(publication.reductions);
+				if (publication.midiActivityMeasured)
+					m_state->midiActivity.store(publication.midiActivity, std::memory_order_relaxed);
+			}
+
+			std::shared_ptr<ChannelState> m_state;
+			std::vector<Entry> m_entries;
+			std::atomic<uint64_t> m_head{0}; // prefetch thread writes, audio thread reads
+			uint64_t m_tail = 0;             // audio thread
+		};
 
 		// One channel, bus or the click that may run ahead, with its nodes and what keeps it in the device's block.
 		struct Unit
@@ -428,6 +494,7 @@ namespace gnubase::engine
 			units[u].ahead = can[u] && needed[u];
 
 		const uint32_t capacity = prefetchFrames(graph::PrefetchLevel::Extra) + (2 * m_device->format().blockSize);
+		const uint32_t meterBlocks = (capacity / m_device->format().blockSize) + 2;
 		for (size_t u = 0; u < units.size(); ++u)
 		{
 			const Unit& unit = units[u];
@@ -441,11 +508,22 @@ namespace gnubase::engine
 				old->second.chain->main.channels == mainChannels;
 			const std::shared_ptr<graph::PrefetchChain> state =
 				reuse ? old->second.chain : std::make_shared<graph::PrefetchChain>(mainChannels, capacity);
+			std::shared_ptr<ChannelState> meterState;
+			if (unit.key != 0)
+				if (const auto channelState = m_channelStates.find(unit.key); channelState != m_channelStates.end())
+					meterState = channelState->second;
 			graph::PrefetchChainDesc chain;
 			chain.nodes = unit.nodes;
 			chain.chain = state;
 			chain.ahead = unit.ahead;
 			chain.channel = unit.key;
+			if (meterState != nullptr)
+			{
+				if (reuse && old->second.meterState == meterState && old->second.meters != nullptr)
+					chain.meters = old->second.meters;
+				else
+					chain.meters = std::make_shared<ChannelMeterSink>(meterState, meterBlocks);
+			}
 			chain.outputs.push_back({unit.mainNode, std::shared_ptr<graph::PrefetchRing>(state, &state->main)});
 			// Every node that other nodes read outside this chain has a ring of its own.
 			std::map<RingKey, std::shared_ptr<graph::PrefetchRing>> keptRings;
@@ -511,11 +589,13 @@ namespace gnubase::engine
 				readers[unit.key] = {[stream = m_prefetch, read = state] { return stream->readTo(*read); }, capacity,
 					m_device->format().blockSize};
 			}
-			desc.chains.push_back(std::move(chain));
 			KeptChain kept;
 			kept.chain = state;
 			kept.rings = std::move(keptRings);
+			kept.meters = chain.meters;
+			kept.meterState = meterState;
 			kept.ahead = unit.ahead;
+			desc.chains.push_back(std::move(chain));
 			chains[unit.key] = std::move(kept);
 			if (unit.ahead && unit.key != 0)
 				++m_prefetchedChannels;
