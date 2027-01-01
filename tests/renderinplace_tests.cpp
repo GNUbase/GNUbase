@@ -3479,3 +3479,33 @@ TEST_CASE("render in place of a range leaves the tails of earlier events on the 
 	REQUIRE(file != state.at("media").end());
 	CHECK(peak(samplesOf(file->at("path").get<std::string>())) == 0.0F);
 }
+
+TEST_CASE("render in place keeps the channel panner's choice and the converter's settings where the file lacks them",
+	"[integration]")
+{
+	// The choice is part of the pan, and the converter's settings are the panner's stand-in's (#188, pp. 831-835): a
+	// render that doesn't take the pan leaves both on the new track, as the surround settings stay.
+	Session project;
+	const Session::Track mono = project.addTrack("Mono", 1);
+	const Json bus = run(project.client, "bus.add", {{"direction", "output"}, {"format", "5.1"}}).at("bus").at("id");
+	run(project.client, "channel.set",
+		{{"channel", mono.channel}, {"output", bus}, {"channelPanner", "converter"},
+			{"converter", {{"centerLevel", -6.0}}}});
+	const Session::Track other = project.addTrack("Other", 1); // a mixdown needs several
+	run(project.client, "channel.set", {{"channel", other.channel}, {"output", bus}});
+	const auto [processing, mixdown] = GENERATE(table<std::string, bool>(
+		{{"channelSettings", false}, {"dry", false}, {"channelSettings", true}, {"completeSignalPath", false}}));
+	CAPTURE(processing, mixdown);
+	const bool rendered = mixdown || processing == "completeSignalPath";
+	const Json tracks = mixdown ? Json::array({mono.track, other.track}) : Json::array({mono.track});
+	const Json result = run(project.client, "track.renderInPlace",
+		{{"tracks", tracks}, {"processing", processing}, {"mixdown", mixdown}, {"tail", 0}});
+	REQUIRE(result.at("tracks").size() == 1);
+	const Json state = run(project.client, "project.get");
+	for (const Json& channel : state.at("channels"))
+		if (channel.at("track") == result.at("tracks").at(0))
+		{
+			CHECK(channel.at("channelPanner") == (rendered ? "panner" : "converter"));
+			CHECK(channel.at("converter").at("centerLevel") == (rendered ? 0.0 : -6.0));
+		}
+}

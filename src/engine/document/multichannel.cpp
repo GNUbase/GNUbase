@@ -168,7 +168,12 @@ namespace gnubase::engine
 			Json parameters = {
 				{"channel", project.trackById.at(copy).channel}, {"format", formatName(format)}, {"pan", pan}};
 			if (format != ChannelFormat::Stereo)
+			{
 				parameters["panner"] = "balance"; // the combined panner is a stereo channel's
+				// The copies are panned to their sides (p. 210), which the converter would put in the middle: they
+				// keep the panner the routing gives them (pp. 831-833).
+				parameters["channelPanner"] = "panner";
+			}
 			if (output != 0)
 				parameters["output"] = output;
 			model.runEdit("channel.set", project, parameters, context);

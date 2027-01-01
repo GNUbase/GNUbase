@@ -1223,6 +1223,7 @@ namespace gnubase::engine
 			channel.volume = std::min(sound.volume, project.maxVolume);
 			channel.pan = sound.pan;
 			channel.panner = sound.panner;
+			channel.channelPanner = sound.channelPanner; // part of the pan, as the converter's settings are
 			channel.panLeft = sound.panLeft;
 			channel.panRight = sound.panRight;
 			channel.panBypass = sound.panBypass;

@@ -3820,7 +3820,7 @@ namespace gnubase::engine
 						!parameters.contains("instrument")),
 				"a VCA channel has no input, output or instrument");
 			route(project, channel, changed, parameters);
-			for (const char* key : {"volume", "pan", "panner", "panLeft", "panRight", "panBypass"})
+			for (const char* key : {"volume", "pan", "panner", "channelPanner", "panLeft", "panRight", "panBypass"})
 				if (parameters.contains(key))
 				{
 					require(type != TrackType::Vca || std::string(key) == "volume", "a VCA channel has no pan");

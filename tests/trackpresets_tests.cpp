@@ -2768,3 +2768,28 @@ TEST_CASE("track import refuses a recording loop introduced by parent replacemen
 		ContainsSubstring("routing loop"));
 	CHECK(run(client, "project.get") == before);
 }
+
+TEST_CASE("a preset keeps the channel panner's choice with the pan", "[unit]")
+{
+	// The Channel Panner submenu's choice is part of the pan (reference manual pp. 831-833, 835): a stereo channel on
+	// a 5.1 group has the panner and the format converter as its alternatives, and the preset carries the one it
+	// plays.
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Added room = add(client, {{"type", "group"}, {"name", "Room"}, {"format", "5.1"}});
+	const Added source = add(client, {{"type", "audio"}, {"name", "Source"}});
+	run(client, "channel.set",
+		{{"channel", source.channel}, {"output", room.channel}, {"channelPanner", "converter"},
+			{"converter", {{"gain", -6.0}}}});
+	run(client, "track.savePreset", {{"tracks", {source.track}}, {"name", "Wide"}});
+
+	const Added other = add(client, {{"type", "audio"}, {"name", "Other"}});
+	run(client, "channel.set", {{"channel", other.channel}, {"output", room.channel}});
+	CHECK(channelJson(client, other.channel).at("channelPanner") == "panner");
+	run(client, "track.loadPreset", {{"tracks", {other.track}}, {"name", "Wide"}});
+	CHECK(channelJson(client, other.channel).at("channelPanner") == "converter");
+	CHECK(channelJson(client, other.channel).at("converter").at("gain") == -6.0);
+	run(client, "history.undo");
+	CHECK(channelJson(client, other.channel).at("channelPanner") == "panner");
+}

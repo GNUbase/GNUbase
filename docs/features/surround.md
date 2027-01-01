@@ -259,9 +259,10 @@ at the walls); lighting the restriction button while its modifier key is held (p
 channels of a stereo source independently in the pan area (p. 823, which needs per-side positions in the engine's
 panner, not just width and rotation); signal depth and height, tilting, elevation on/off and the elevation patterns (pp.
 819-820, 828-829); panning surround and 3D channels, and so the Channel Panner submenu's entries for a surround or 3D
-channel on a wider destination, and the standard and surround panners as the alternatives on stereo and mono channels
-whose destination is stereo (pp. 832-833); the format converter's panel, its automation, its presets and its use as an
-insert effect with a format of its own per slot (pp. 831-836), and its settings in link groups. In Ambisonics:
+channel on a wider destination (pp. 832-833); the Channel Panner submenu in the inspector's Surround Pan section,
+which the manual names as well (p. 831) and which has it in the mixer alone yet; the format converter's panel, its
+automation, its presets and its use as an insert effect with a format of its own per slot (pp. 831-836), and its
+settings in link groups. In Ambisonics:
 field size and distance in the panner (p. 857), binaural decoding from SOFA files and the decoder's other HRTF modes
 (pp. 860-861), the fourth order at 192 kHz, which needs more than one core with MSVC and Clang and which partitioned
 convolution would solve, tracking devices other than the OSC server and the Head Tracking window's Rescan Connected
@@ -302,9 +303,9 @@ the Object Mode's settings (the manual does not exclude it).
   settings saved with the channel and a cue send, undone, refused out of range, and kept where the channel has no
   converter; the Channel Panner submenu's names, the pairs that offer the choice and those that don't, and what each
   choice gives, including one that doesn't apply to the destination; a stereo track on a 5.1 main mix that plays its
-  surround panner, whose C speaker the converter chosen fills instead, its global gain scaling what it plays, the
-  choice as one undo step, refused under another name, taking the surround panner's parameters with it, and its
-  saving with the channel.
+  surround panner, whose L and R speakers the converter chosen plays the two sides on instead, 6 dB down by its global
+  gain where the panner plays them at unity, its parameters gone from `parameter.list`, the choice as one undo step,
+  refused under another name, taking the surround panner's parameters with it, and its saving with the channel.
 - `tests/channelformat_tests.cpp`: every speaker format converts to every other without losing a channel.
 - `tests/mixerfunctions_tests.cpp`, `tests/mixersnapshots_tests.cpp`, `tests/channelsettings_tests.cpp` and
   `tests/renderinplace_tests.cpp`: speaker states reset with the mixer channels, recalled with the pan in mixer

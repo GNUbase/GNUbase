@@ -81,6 +81,7 @@ namespace gnubase::engine
 			saved.volume = channel.volume;
 			saved.pan = channel.pan;
 			saved.panner = channel.panner;
+			saved.channelPanner = channel.channelPanner;
 			saved.panLeft = channel.panLeft;
 			saved.panRight = channel.panRight;
 			saved.panBypass = channel.panBypass;
@@ -130,7 +131,9 @@ namespace gnubase::engine
 				slots.push_back(toJson(slot));
 			Json json = {{"name", project.trackById.at(project.channels.at(saved.id).track).name},
 				{"volume", saved.volume}, {"pan", saved.pan},
-				{"panner", saved.panner == StereoPanner::Combined ? "combined" : "balance"}, {"panLeft", saved.panLeft},
+				{"panner", saved.panner == StereoPanner::Combined ? "combined" : "balance"},
+				// The Channel Panner submenu's choice is part of the pan (reference manual pp. 831-833, 835).
+				{"channelPanner", channelPannerName(saved.channelPanner)}, {"panLeft", saved.panLeft},
 				{"panRight", saved.panRight}, {"panBypass", saved.panBypass}, {"sends", std::move(sends)},
 				{"slots", std::move(slots)}, {"preFaderSlots", saved.preFaderSlots}};
 			json.update(toJson(saved.sections));
@@ -152,6 +155,18 @@ namespace gnubase::engine
 			return value;
 		}
 
+		// One channel's Channel Panner choice, which the pan carries (reference manual pp. 831-833, 835); throws
+		// std::invalid_argument under another name, as the snapshot file warns of it.
+		ChannelPanner readChannelPanner(const Json& entry, const std::string& name)
+		{
+			const Json stored = entry.value("channelPanner", Json("panner"));
+			const std::optional<ChannelPanner> choice =
+				stored.is_string() ? channelPannerFromName(stored.get<std::string>()) : std::nullopt;
+			if (!choice)
+				throw std::invalid_argument(name + R"( channelPanner must be "panner" or "converter")");
+			return *choice;
+		}
+
 		// One channel's settings as savedJson wrote them, checked as the snapshot file checks them; throws
 		// std::invalid_argument naming the channel for values out of range.
 		SavedChannel savedFromJson(const Json& entry, const std::string& name)
@@ -164,6 +179,7 @@ namespace gnubase::engine
 			settings.pan = checkedNumber(entry.value("pan", Json(0.0)), 0.0, -1.0, 1.0, name + " pan");
 			settings.panner =
 				entry.value("panner", "balance") == "combined" ? StereoPanner::Combined : StereoPanner::Balance;
+			settings.channelPanner = readChannelPanner(entry, name);
 			settings.panLeft = checkedNumber(entry.value("panLeft", Json(-1.0)), -1.0, -1.0, 1.0, name + " panLeft");
 			settings.panRight = checkedNumber(entry.value("panRight", Json(1.0)), 1.0, -1.0, 1.0, name + " panRight");
 			settings.panBypass = entry.value("panBypass", false);
@@ -231,6 +247,7 @@ namespace gnubase::engine
 			channel.volume = std::clamp(saved.volume, g_minChannelVolume, project.maxVolume);
 			channel.pan = saved.pan;
 			channel.panner = saved.panner;
+			channel.channelPanner = saved.channelPanner;
 			channel.panLeft = saved.panLeft;
 			channel.panRight = saved.panRight;
 			channel.panBypass = saved.panBypass;

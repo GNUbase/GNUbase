@@ -7481,19 +7481,15 @@ TEST_CASE("a channel wider than its destination has no panner controls until its
 	CHECK(noPanner());
 	CHECK(disabled("sends.1.pan"));
 	CHECK(disabled("cueSends.1.pan"));
-	// Into a 5.1 mix it keeps none either: our engine has no panner for a channel wider than stereo yet
-	// (docs/features/surround.md), so its converter stands in wherever the destination differs (p. 835).
-	app.call("channel.set", {{"channel", channel}, {"output", room}});
-	CHECK(noPanner());
-	CHECK(disabled("sends.1.pan"));
-	CHECK(disabled("cueSends.1.pan"));
 
-	// A channel that is no longer wider than its destination has its panner controls back: on the 5.1 group it
-	// gets the surround panner, and its send into a 5.1 mix its pan.
+	// A channel that is no longer wider than its destination has its panner controls back: on the 5.1 group it gets
+	// the surround panner, and its send into a 5.1 mix its pan. Only the converter stands in for a panner without
+	// controls, which is why a 5.1 channel into a 5.1 mix has none either: it plays through unchanged, unpanned.
 	const uint64_t hall = app.call("track.add", {{"type", "effect"}, {"name", "Hall"}, {"format", "5.1"}})
 							  .at("channel")
 							  .at("id")
 							  .get<uint64_t>();
+	app.call("channel.set", {{"channel", channel}, {"output", room}});
 	app.call("channel.set", {{"channel", channel}, {"sends", {{{"send", 1}, {"destination", hall}}}}});
 	app.call("channel.set", {{"channel", channel}, {"format", "stereo"}});
 	REQUIRE(app.waitUntil([&] { return !noPanner() && !disabled("sends.1.pan") && !disabled("cueSends.1.pan"); }));
@@ -7799,4 +7795,93 @@ TEST_CASE("a mixer window's right zone shows the control room", "[ui]")
 	// Hiding the zone takes the panel away with it.
 	click(app, window, "#mixer-right-zone");
 	REQUIRE(app.waitUntil([&] { return !app.appUi().docking().visible("mixer1", "right"); }));
+}
+
+TEST_CASE("a strip's miniature chooses the Channel Panner, which its converter keeps reachable", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const uint64_t room = app.call("track.add", {{"type", "group"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("channel")
+							  .at("id")
+							  .get<uint64_t>();
+	const uint64_t mono = app.call("track.add", {{"type", "audio"}, {"name", "Mono"}, {"format", "mono"}})
+							  .at("channel")
+							  .at("id")
+							  .get<uint64_t>();
+	app.call("channel.set", {{"channel", guitar.channel}, {"output", room}});
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, strip(guitar.channel)).size() == 1; }));
+	const std::string view = strip(guitar.channel) + " panner.mixer-panner-view";
+	const std::string converter = strip(guitar.channel) + " .mixer-panner-converter";
+	const std::string monoView = strip(mono) + " panner.mixer-panner-view";
+	REQUIRE(app.waitUntil([&] { return element(app, window, view).at("visible").get<bool>(); }));
+	// The submenu opens from the miniature, whose menu is there where the routing gives the channel a panner of its
+	// own (reference manual pp. 820, 831-833).
+	const auto menuOpen = [&] { return has(element(app, window, "#mixer-panner-menu"), "open"); };
+	const auto openSubmenu = [&](const std::string& selector)
+	{
+		app.ui().click(window, {selector, 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(app.waitUntil(menuOpen));
+		app.ui().move(window, {"#mixer-panner-menu menuitem[submenu=channelPanner]", 0, std::nullopt});
+		app.shell().step(std::chrono::milliseconds(0));
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto checked = [&](const char* choice)
+	{
+		return has(
+			element(app, window, std::string("#mixer-panner-menu menuitem[channel-panner=") + choice + "]"), "checked");
+	};
+
+	// The panner the routing gives is checked: the surround panner on this 5.1 destination.
+	openSubmenu(view);
+	CHECK(checked("panner"));
+	CHECK(!checked("converter"));
+
+	// The converter is one undo step, and the strip keeps its name in the panner's place, which opens the menu.
+	const int64_t before = app.call("history.get").at("position").get<int64_t>();
+	click(app, window, "#mixer-panner-menu menuitem[channel-panner=converter]");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("channelPanner") == "converter"; }));
+	CHECK(app.call("history.get").at("position").get<int64_t>() == before + 1);
+	REQUIRE(app.waitUntil([&] { return element(app, window, converter).at("visible").get<bool>(); }));
+	CHECK(!element(app, window, view).at("visible").get<bool>());
+	CHECK(element(app, window, converter).at("attributes").contains("contextmenu"));
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, strip(guitar.channel)), "no-panner"); }));
+
+	// The check mark follows the choice, and the surround panner is a click away again.
+	openSubmenu(converter);
+	CHECK(checked("converter"));
+	CHECK(!checked("panner"));
+	click(app, window, "#mixer-panner-menu menuitem[channel-panner=panner]");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("channelPanner") == "panner"; }));
+	REQUIRE(app.waitUntil([&] { return element(app, window, view).at("visible").get<bool>(); }));
+	CHECK(!element(app, window, converter).at("visible").get<bool>());
+
+	// A mono channel into the stereo mix has the standard panner alone; routed into the 5.1 group later, its
+	// miniature offers the choice without the strip being built again.
+	REQUIRE(app.waitUntil([&] { return elements(app, window, monoView).size() == 1; }));
+	CHECK(!element(app, window, monoView).at("attributes").contains("contextmenu"));
+	app.call("channel.set", {{"channel", mono}, {"output", room}});
+	REQUIRE(app.waitUntil([&] { return element(app, window, monoView).at("attributes").contains("contextmenu"); }));
+	REQUIRE(app.waitUntil([&] { return element(app, window, monoView).at("visible").get<bool>(); }));
+	openSubmenu(monoView);
+	CHECK(checked("panner"));
+	app.ui().key(window, "Escape");
+
+	// A menu opened on the guitar's strip and closed without a choice leaves nothing behind: the choice on the mono
+	// strip's miniature changes that channel alone.
+	openSubmenu(view);
+	app.ui().key(window, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return !menuOpen(); }));
+	app.ui().click(window, {monoView, 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil(menuOpen));
+	app.ui().move(window, {"#mixer-panner-menu menuitem[submenu=channelPanner]", 0, std::nullopt});
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, window, "#mixer-panner-menu menuitem[channel-panner=converter]");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, mono).at("channelPanner") == "converter"; }));
+	CHECK(channelJson(app, guitar.channel).at("channelPanner") == "panner");
 }

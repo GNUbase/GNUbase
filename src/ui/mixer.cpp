@@ -3143,31 +3143,28 @@ namespace gnubase::ui
 			{
 				// The panner's miniature view at the top of the fader section (reference manual p. 820), while the
 				// strip is .surround: the room from the top, with the speaker buttons around it. A double click opens
-				// the panner's window (p. 815).
-				// Right-clicking the miniature or a pan control offers the panners (reference manual pp. 820,
-				// 831-833): the panner modes of a stereo channel, and the Channel Panner submenu where the converter
-				// is the alternative to the panner its routing gives.
-				const std::string pannerMenu =
-					channel->channel->at("format") == "stereo" || channelPannerChoosable(m_project, *channel->channel)
-					? R"( contextmenu="mixer-panner-menu")"
-					: "";
-				rml += R"(<panner class="mixer-panner-view")" + pannerMenu + R"(/>)";
+				// the panner's window (p. 815). Right-clicking the miniature or a pan control offers the panners
+				// (pp. 820, 831-833); updateStrip puts that where the channel has them, as its format and its
+				// routing change.
+				rml += R"(<panner class="mixer-panner-view"/>)";
+				// The chosen Format Converter's name in the panner's place (pp. 831-833), which the strip shows while
+				// the routing offers the choice: the converter's submenu stays reachable where the miniature is
+				// gone.
+				rml += R"(<div class="mixer-panner-converter">)" + t("mixer.pannerConverter") + "</div>";
 				rml += R"(<div class="mixer-panner"><button type="toggle" class="toggle" param="panBypass" title=")" +
 					t("mixer.panBypass") + R"(">)" + t("mixer.panBypassShort") +
 					R"(</button><knob class="mixer-pan" param="pan" data-i18n-help="help.trackControl.pan" title=")" +
-					t("mixer.pan") + R"(" unit="pan" min="-1" max="1" default="0" step="0.01")";
-				rml += pannerMenu;
-				rml += R"(/>)"
-					   R"(<knob class="mixer-pan mixer-pan-side" param="panLeft" title=")" +
-					t("mixer.panLeft") + R"(" unit="pan" min="-1" max="1" default="-1" step="0.01")";
-				rml += pannerMenu;
-				rml += R"(/>)"
-					   R"(<knob class="mixer-pan mixer-pan-side" param="panRight" title=")" +
-					t("mixer.panRight") + R"(" unit="pan" min="-1" max="1" default="1" step="0.01")";
-				rml += pannerMenu;
-				// The surround panner's position from the rear to the front, beside the pan, while the strip is
-				// .surround.
-				rml += R"(/><knob class="mixer-pan mixer-pan-front" param="surround.front" title=")" +
+					t("mixer.pan") +
+					R"(" unit="pan" min="-1" max="1" default="0" step="0.01"/>)"
+					R"(<knob class="mixer-pan mixer-pan-side" param="panLeft" title=")" +
+					t("mixer.panLeft") +
+					R"(" unit="pan" min="-1" max="1" default="-1" step="0.01"/>)"
+					R"(<knob class="mixer-pan mixer-pan-side" param="panRight" title=")" +
+					t("mixer.panRight") +
+					R"(" unit="pan" min="-1" max="1" default="1" step="0.01"/>)"
+					// The surround panner's position from the rear to the front, beside the pan, while the strip is
+					// .surround.
+					R"(<knob class="mixer-pan mixer-pan-front" param="surround.front" title=")" +
 					t("mixer.rearFrontPan") + R"(" min="-1" max="1" default="1" step="0.01"/></div>)";
 			}
 			if (vca) // instead of the panner, the link group it controls, and its pop-up menu (p. 516)
@@ -3809,11 +3806,28 @@ namespace gnubase::ui
 		if (Rml::Element* button = strip.QuerySelector("button[control=freeze]"))
 			button->SetClass("checked", channel.frozen);
 		const engine::Panner panner = channel.channel != nullptr ? pannerOf(m_project, json) : engine::Panner::None;
+		const std::string format = json.value("format", std::string());
+		// The Channel Panner submenu is there where the converter is the alternative to the panner the channel's
+		// routing gives it (pp. 831-833), and the panner modes are a stereo channel's (p. 820): both follow the
+		// channel's format and its routing, which buildStrips doesn't see.
+		const bool choice = channel.channel != nullptr && channelPannerChoosable(m_project, json);
+		const bool pannerMenu = format == "stereo" || choice;
+		Rml::ElementList panners;
+		strip.QuerySelectorAll(panners, ".mixer-pan, .mixer-panner-view, .mixer-panner-converter");
+		for (Rml::Element* each : panners)
+			if (pannerMenu)
+				each->SetAttribute("contextmenu", "mixer-panner-menu");
+			else
+				each->RemoveAttribute("contextmenu");
 		strip.SetClass("combined", json.value("panner", std::string()) == "combined");
+		// A channel that plays through its format converter keeps the submenu's place, with the converter's name in
+		// it, while the routing offers the choice; the routing's own converter, a channel it converts or decodes
+		// without a choice, leaves the panner's place empty.
+		strip.SetClass("converter", choice && panner == engine::Panner::Converter);
 		strip.SetClass("no-panner",
-			channel.channel != nullptr && json.at("format") != "none" &&
+			channel.channel != nullptr && format != "none" &&
 				(panner == engine::Panner::None || panner == engine::Panner::Decoder ||
-					panner == engine::Panner::Converter));
+					(panner == engine::Panner::Converter && !choice)));
 		strip.SetClass("surround", panner == engine::Panner::Surround);
 		strip.SetClass("decoder", panner == engine::Panner::Decoder);
 		showPanner(strip, channel, json, panner);
@@ -4184,7 +4198,7 @@ namespace gnubase::ui
 	void Mixer::showPannerMenu(Rml::Element& control)
 	{
 		m_pannerSource.reset();
-		const Rml::Element* pannerMenu = menu("mixer-panner-menu");
+		Rml::Element* pannerMenu = menu("mixer-panner-menu");
 		const MixerChannel* channel = channelOf(&control);
 		if (pannerMenu == nullptr || channel == nullptr || channel->channel == nullptr)
 			return;
@@ -4197,23 +4211,20 @@ namespace gnubase::ui
 			return;
 		const std::string current = json.value("panner", std::string("balance"));
 		const std::string chosen = json.value("channelPanner", std::string("panner"));
-		for (int i = 0; i < pannerMenu->GetNumChildren(); ++i)
+		Rml::ElementList modes;
+		pannerMenu->QuerySelectorAll(modes, "[panner-mode]");
+		for (Rml::Element* item : modes)
 		{
-			Rml::Element* item = pannerMenu->GetChild(i);
-			if (item->HasAttribute("panner-mode"))
-			{
-				item->SetClass("hidden", !stereo);
-				setChecked(*item, attribute(*item, "panner-mode") == current);
-			}
-			else if (item->IsClassSet("channel-panner-menu"))
-			{
-				item->SetClass("hidden", !choice);
-				if (const Rml::Element* submenu = item->GetFirstChild())
-					for (int c = 0; c < submenu->GetNumChildren(); ++c)
-						if (Rml::Element* entry = submenu->GetChild(c); entry->HasAttribute("channel-panner"))
-							setChecked(*entry, attribute(*entry, "channel-panner") == chosen);
-			}
+			item->SetClass("hidden", !stereo);
+			setChecked(*item, attribute(*item, "panner-mode") == current);
 		}
+		// The submenu's entries: the item's own children are its text, and the menu is a part inside it.
+		Rml::ElementList choices;
+		pannerMenu->QuerySelectorAll(choices, "[channel-panner]");
+		for (Rml::Element* entry : choices)
+			setChecked(*entry, attribute(*entry, "channel-panner") == chosen);
+		if (Rml::Element* submenu = pannerMenu->QuerySelector(".channel-panner-menu"))
+			submenu->SetClass("hidden", !choice);
 		m_pannerSource = control.GetObserverPtr();
 	}
 
@@ -5981,14 +5992,21 @@ namespace gnubase::ui
 					m_quickSource = header->GetObserverPtr();
 				if (Rml::Element* section = closest(target, "mixer-direct-routing", m_root.get()))
 					showDirectRoutingMenu(*section);
+				// The panner's menu belongs to the control a right click starts on: a source from a menu that
+				// closed without a choice is never used for another strip's.
+				m_pannerSource.reset();
 			}
 			if (button == 1)
 				if (Rml::Element* row = closest(target, "mixer-row", m_root.get());
 					row != nullptr && row->HasAttribute("send"))
 					showSendMenu(*row);
 			if (button == 1)
-				if (Rml::Element* pan = closest(target, "mixer-pan", m_root.get()))
-					showPannerMenu(*pan);
+				for (const char* name : {"mixer-pan", "mixer-panner-view", "mixer-panner-converter"})
+					if (Rml::Element* pan = closest(target, name, m_root.get()))
+					{
+						showPannerMenu(*pan);
+						break;
+					}
 			if (button == 1)
 				showModulatorMenu(*target);
 			if (Rml::Element* control = target->GetTagName() == "select" ? target : target->Closest("select");

@@ -1117,3 +1117,29 @@ TEST_CASE("track.mergeToMultiChannel keeps a volume curve and phase the events s
 	CHECK(bakedSamples[1] ==
 		Approx(MultiChannel::sample(0, 300) * curveGain(gainPoints(rightClipPoints), 300.0)).margin(1e-6));
 }
+
+TEST_CASE("a split stereo track's copies play their sides, not the source's chosen converter (#188)", "[integration]")
+{
+	// The source may choose the format converter into its 5.1 destination (pp. 831-833). Its mono copies are panned to
+	// their sides (p. 210), so they keep the panner the routing gives them: the converter would put both on C.
+	MultiChannel song;
+	const Json guitar = song.track("Guitar", "stereo", song.clip("guitar", 2));
+	const ObjectId source = guitar.at("channel").at("id").get<ObjectId>();
+	const ObjectId room = run(song.client, "track.add", {{"type", "group"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("channel")
+							  .at("id")
+							  .get<ObjectId>();
+	run(song.client, "channel.set", {{"channel", source}, {"output", room}, {"channelPanner", "converter"}});
+	const Json result = run(song.client, "track.splitToMono", {{"tracks", {guitar.at("track").at("id")}}});
+	REQUIRE(result.at("tracks").size() == 2);
+	std::vector<ObjectId> channels;
+	for (const Json& id : result.at("tracks"))
+		channels.push_back(song.get("tracks", id).at("channel").get<ObjectId>());
+	for (size_t c = 0; c < 2; ++c)
+	{
+		INFO(c);
+		const Json copy = song.get("channels", channels[c]);
+		CHECK(copy.at("channelPanner") == "panner");
+		CHECK(copy.at("pan") == (c == 0 ? -1.0 : 1.0));
+	}
+}

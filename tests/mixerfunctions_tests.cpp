@@ -331,3 +331,47 @@ TEST_CASE("a loaded send's destination by name skips channels of that name the s
 	f.call("mixer.loadChannels", {{"channels", {keys}}, {"path", file}});
 	CHECK(f.find("channels", keys).at("sends").at(0).at("destination") == reverbAgain);
 }
+
+TEST_CASE("Save and Load Selected Channels carry the channel panner's choice, as the pan does", "[unit]")
+{
+	// The Channel Panner submenu's choice is part of the pan (reference manual pp. 831-833, 835): a stereo channel on
+	// a 5.1 group has the panner and the format converter as its alternatives.
+	Fixture f;
+	const ObjectId room = f.call("track.add", {{"type", "group"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("channel")
+							  .at("id")
+							  .get<ObjectId>();
+	const ObjectId guitar =
+		f.call("track.add", {{"type", "audio"}, {"name", "Guitar"}}).at("channel").at("id").get<ObjectId>();
+	f.call("channel.set", {{"channel", guitar}, {"output", room}, {"channelPanner", "converter"}});
+	CHECK(f.find("channels", guitar).at("channelPanner") == "converter");
+
+	const test::TempDir dir;
+	const std::string file = (dir.path() / "channels.mcs").u8string();
+	f.call("mixer.saveChannels", {{"channels", {guitar}}, {"path", file}});
+	{
+		std::ifstream in(dir.path() / "channels.mcs", std::ios::binary);
+		const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+		CHECK(Json::parse(text).at("channels").at(0).at("channelPanner") == "converter");
+	}
+
+	// The load gives the choice back with the pan, on the channel and on another one it loads onto.
+	f.call("channel.set", {{"channel", guitar}, {"channelPanner", "panner"}});
+	f.call("mixer.loadChannels", {{"channels", {guitar}}, {"path", file}});
+	CHECK(f.find("channels", guitar).at("channelPanner") == "converter");
+	const ObjectId keys =
+		f.call("track.add", {{"type", "audio"}, {"name", "Keys"}}).at("channel").at("id").get<ObjectId>();
+	f.call("channel.set", {{"channel", keys}, {"output", room}});
+	f.call("mixer.loadChannels", {{"channels", {keys}}, {"path", file}});
+	CHECK(f.find("channels", keys).at("channelPanner") == "converter");
+
+	// A file with another name for the panner is refused, as its other values out of range are.
+	{
+		std::ofstream out(dir.path() / "unknown.mcs", std::ios::binary | std::ios::trunc);
+		out << R"({"format": "gnubase-mixer-channels", "version": 1, "channels": [{"name": "Guitar",
+			"channelPanner": "surround"}]})";
+	}
+	CHECK_THAT(
+		f.fails("mixer.loadChannels", {{"channels", {guitar}}, {"path", (dir.path() / "unknown.mcs").u8string()}}),
+		ContainsSubstring("channelPanner must be \"panner\" or \"converter\""));
+}

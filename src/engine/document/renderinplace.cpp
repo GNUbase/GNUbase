@@ -753,8 +753,8 @@ namespace gnubase::engine
 				for (const char* key : {"volume", "sends", "mute"})
 					channel.erase(key);
 				if (!panned)
-					for (const char* key :
-						{"pan", "panner", "panLeft", "panRight", "panBypass", "surround", "speakerStates", "converter"})
+					for (const char* key : {"pan", "panner", "channelPanner", "panLeft", "panRight", "panBypass",
+							 "surround", "speakerStates", "converter"})
 						channel.erase(key);
 			}
 			if (render.freeze)
@@ -1753,11 +1753,13 @@ namespace gnubase::engine
 						channel.volume = from.volume;
 						channel.pan = from.pan;
 						channel.panner = from.panner;
+						channel.channelPanner = from.channelPanner; // part of the pan, as the converter's settings are
 						channel.panLeft = from.panLeft;
 						channel.panRight = from.panRight;
 						channel.panBypass = from.panBypass;
 						channel.sections.surround = from.sections.surround;
 						channel.sections.speakers = from.sections.speakers;
+						channel.sections.converter = from.sections.converter;
 					}
 					std::vector<ObjectId> slots;
 					const bool dry = mode == "dry";
@@ -1765,9 +1767,11 @@ namespace gnubase::engine
 					{
 						const SurroundPan surround = channel.sections.surround;
 						const SpeakerStates speakers = channel.sections.speakers;
+						const FormatConverter converter = channel.sections.converter;
 						channel.sections = from.sections;
 						channel.sections.surround = surround; // as the pan above
 						channel.sections.speakers = speakers;
+						channel.sections.converter = converter;
 					}
 					const size_t firstSlot = firstCopiedSlot(from, mode);
 					if (!complete && render->mixdown.empty() && (dry || firstSlot < from.slots.size()))

@@ -866,21 +866,63 @@ TEST_CASE("a channel plays its panner or its converter, as the Channel Panner su
 		return peak;
 	};
 	// The default choice is the surround panner, which places the stereo source on L and R, the group's own
-	// speakers, at unity.
+	// speakers, at unity. The converter's global gain is 6 dB down, which the panner's settings leave alone: what
+	// tells the two apart is that the converter plays its level and no more.
+	run(client, "channel.set", {{"channel", channel}, {"converter", {{"gain", -6.0}}}});
 	const float panned = leftPeak();
 	INFO("panned " << panned);
 	REQUIRE(panned > 0.05f);
-	// Chosen, the converter plays instead, and its global gain scales what it puts out, which the panner's settings
-	// don't.
+	// Chosen, the converter plays instead, at half the level. Its gains glide over 5 ms, so a moment passes before
+	// the level settles.
 	run(client, "channel.set", {{"channel", channel}, {"channelPanner", "converter"}});
 	CHECK(channelOf(client, channel).at("channelPanner") == "converter");
+	leftPeak();
 	const float converted = leftPeak();
 	INFO("converted " << converted);
-	CHECK_THAT(converted, Catch::Matchers::WithinRel(panned, 0.001f));
+	const auto sixDown = static_cast<float>(std::pow(10.0, -6.0 / 20.0));
+	CHECK_THAT(converted, Catch::Matchers::WithinRel(panned * sixDown, 0.002f));
+
+	// The choice takes the surround panner's parameters with it: listed while it plays, gone with the converter,
+	// which offers the pan alone (pp. 831-835).
+	const auto surroundParameters = [&]
+	{
+		int count = 0;
+		const Json list = run(client, "parameter.list", {{"channel", channel}});
+		for (const Json& parameter : list.at("parameters"))
+			if (parameter.at("target").at("type") == "strip" &&
+				isSurroundPan(parameter.at("target").at("parameter").get<uint32_t>()))
+				++count;
+		return count;
+	};
+	const auto panParameters = [&]
+	{
+		int count = 0;
+		const Json list = run(client, "parameter.list", {{"channel", channel}});
+		for (const Json& parameter : list.at("parameters"))
+			if (parameter.at("target").at("type") == "pan")
+				++count;
+		return count;
+	};
+	CHECK(surroundParameters() == 0);
+	CHECK(panParameters() == 1);
+	run(client, "channel.set", {{"channel", channel}, {"channelPanner", "panner"}});
+	CHECK(surroundParameters() == 11);
+	CHECK(panParameters() == 1);
 
 	// The choice is one undo step and refused under another name.
+	CHECK(channelOf(client, channel).at("channelPanner") == "converter");
 	run(client, "history.undo");
 	CHECK(channelOf(client, channel).at("channelPanner") == "panner");
 	CHECK_THAT(reject(client, "channel.set", {{"channel", channel}, {"channelPanner", "surround"}}),
 		ContainsSubstring("channelPanner"));
+
+	// The choice is saved with the channel and loaded again.
+	run(client, "channel.set", {{"channel", channel}, {"channelPanner", "converter"}});
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "converter.dawproject").u8string();
+	run(client, "project.save", {{"path", file}, {"embedMedia", false}});
+	run(client, "channel.set", {{"channel", channel}, {"channelPanner", "panner"}});
+	run(client, "project.load", {{"path", file}});
+	CHECK(channelOf(client, channel).at("channelPanner") == "converter");
+	CHECK(channelOf(client, channel).at("converter").at("gain").get<double>() == Approx(-6.0));
 }
