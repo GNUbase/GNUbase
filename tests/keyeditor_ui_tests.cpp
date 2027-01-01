@@ -5576,6 +5576,10 @@ TEST_CASE("the expression editor moves selected points, with Horizontal Snap and
 		return Json();
 	};
 	REQUIRE(f.app.waitUntil([&] { return !moved().is_null(); }));
+	// The editor draws from its own copy of the project, which comes after the engine has the moved point: it is lit
+	// again once that copy is there, and only then does the next press find it.
+	const auto shown = [&] { return f.elements(steps + ".selected").size() == 1; };
+	REQUIRE(f.app.waitUntil(shown));
 	CHECK(findPoint(g_quarter).is_null());
 	CHECK(std::abs(moved().at("value").get<double>()) <= 1.0);
 
@@ -5592,6 +5596,7 @@ TEST_CASE("the expression editor moves selected points, with Horizontal Snap and
 			return std::any_of(points.begin(), points.end(), [](const Json& point)
 				{ return point.at("type") == "tuning" && point.at("position") == 3 * g_quarter / 2; });
 		}));
+	REQUIRE(f.app.waitUntil(shown));
 	CHECK(moved().is_null());
 
 	// With Horizontal Snap off, Ctrl restricts the drag to the horizontal: the value stays.

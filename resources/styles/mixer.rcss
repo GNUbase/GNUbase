@@ -634,6 +634,14 @@ menu input.mixer-find-search
 	margin: 0;
 }
 
+/* As wide as its format, such as 7.1.4. */
+.mixer-buttons button.channel-configuration
+{
+	width: auto;
+	padding-left: 2dp;
+	padding-right: 2dp;
+}
+
 /* Read and Write Automation (reference manual pp. 870-871): R and W in a row of their own on a track's strip. */
 .mixer-automation
 {
