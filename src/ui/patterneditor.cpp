@@ -19,6 +19,7 @@
 #include <cmath>
 #include <iterator>
 #include <optional>
+#include <utility>
 
 namespace gnubase::ui
 {
@@ -184,7 +185,8 @@ namespace gnubase::ui
 
 	PatternEditor::PatternEditor(
 		EngineBinding& binding, const StringTable& strings, Rml::Element& root, std::string view)
-		: m_binding(binding), m_strings(strings), m_root(root.GetObserverPtr()), m_name(std::move(view))
+		: m_binding(binding), m_strings(strings), m_stepOwner(binding.stepOwner("pattern editor")),
+		  m_root(root.GetObserverPtr()), m_name(std::move(view))
 	{
 		// The menus go into the body, so that no zone clips them.
 		Rml::ElementDocument* document = root.GetOwnerDocument();
@@ -505,6 +507,7 @@ namespace gnubase::ui
 				m_sent = nullptr;
 				if (m_gesture == Gesture::None)
 					load();
+				flushEuclidean();
 			});
 	}
 
@@ -544,6 +547,7 @@ namespace gnubase::ui
 				}
 				if (m_gesture == Gesture::None)
 					load();
+				flushEuclidean();
 			});
 	}
 
@@ -964,6 +968,7 @@ namespace gnubase::ui
 		const std::string setting = attribute(*target, "pattern-setting");
 		if (setting.empty())
 			return;
+		const int gesture = event.GetParameter<int>("gesture", 0);
 		if (setting == "instrument")
 		{
 			if (const auto* list = rmlui_dynamic_cast<const Rml::ElementFormControlSelect*>(target))
@@ -981,59 +986,82 @@ namespace gnubase::ui
 			return;
 		}
 		const int value = static_cast<int>(std::lround(event.GetParameter<float>("value", 0.0F)));
+		const auto show = [target](int set)
+		{
+			if (attribute(*target, "value") != std::to_string(set))
+				target->SetAttribute("value", std::to_string(set));
+		};
 		if (setting == "pulses")
 		{
 			const int set = std::clamp(value, 1, 128);
 			if (set != m_euclideanPulses)
 			{
 				m_euclideanPulses = set;
-				sendEuclidean();
+				m_pendingPulses = set;
+				m_pendingRotation = 0;
+				m_pendingGesture = gesture;
+				flushEuclidean();
 			}
+			show(set);
 		}
 		else if (setting == "rotation")
 		{
 			const int set = std::clamp(value, 0, 127);
 			if (set != m_euclideanRotation)
 			{
+				const int delta = set - m_euclideanRotation;
 				m_euclideanRotation = set;
-				sendEuclidean();
+				if (!m_pendingPulses.has_value())
+					m_pendingRotation += delta;
+				m_pendingGesture = gesture;
+				flushEuclidean();
 			}
+			show(set);
 		}
 		else if (setting == "drumDensity")
 		{
 			m_drumDensity = std::clamp(value, 0, 100);
+			show(m_drumDensity);
 		}
 		else if (setting == "shapeAmount")
 		{
 			m_shapeAmount = std::clamp(value, 1, 128);
+			show(m_shapeAmount);
 		}
 		else if (setting == "shapeSpread")
 		{
 			m_shapeSpread = std::clamp(value, 0, 24);
+			show(m_shapeSpread);
 		}
 		else if (setting == "ties")
 		{
 			m_ties = std::clamp(value, 0, 100);
+			show(m_ties);
 		}
 		else if (setting == "tieMin")
 		{
 			m_tieMin = std::clamp(value, 1, 128);
+			show(m_tieMin);
 		}
 		else if (setting == "tieMax")
 		{
 			m_tieMax = std::clamp(value, 1, 128);
+			show(m_tieMax);
 		}
 		else if (setting == "repeats")
 		{
 			m_repeats = std::clamp(value, 0, 100);
+			show(m_repeats);
 		}
 		else if (setting == "jumps")
 		{
 			m_jumps = std::clamp(value, 0, 24);
+			show(m_jumps);
 		}
 		else if (setting == "densityAmount")
 		{
 			m_densityAmount = std::clamp(value, -100, 100);
+			show(m_densityAmount);
 		}
 	}
 
@@ -1080,7 +1108,7 @@ namespace gnubase::ui
 			{
 				if (!hasLane && !selection)
 					return;
-				if (hasLane)
+				if (!selection && hasLane)
 					parameters["lane"] = m_lane;
 			}
 			parameters["direction"] = attribute(target, "direction");
@@ -1091,9 +1119,10 @@ namespace gnubase::ui
 		{
 			if (mode == "drum")
 			{
-				if (!hasLane)
+				if (!hasLane && !selection)
 					return;
-				parameters["lane"] = m_lane;
+				if (!selection && hasLane)
+					parameters["lane"] = m_lane;
 				parameters["density"] = m_drumDensity / 100.0;
 				parameters["instrument"] = m_instrument;
 			}
@@ -1106,6 +1135,7 @@ namespace gnubase::ui
 				parameters["jumps"] = m_jumps;
 				parameters["pitch"] = basePitch();
 			}
+			addSelection();
 		}
 		else if (kind == "shape")
 		{
@@ -1128,6 +1158,7 @@ namespace gnubase::ui
 		else if (kind == "density")
 		{
 			parameters["density"] = m_densityAmount / 100.0;
+			addSelection();
 		}
 		else
 		{
@@ -1136,22 +1167,106 @@ namespace gnubase::ui
 		sendGenerator(std::move(parameters));
 	}
 
-	void PatternEditor::sendEuclidean()
+	void PatternEditor::flushEuclidean()
 	{
-		if (!m_pattern.is_object() || waiting() || lane(m_lane) == nullptr)
+		if (waiting() || !m_pattern.is_object())
 			return;
-		sendGenerator({{"generator", "euclidean"}, {"lane", m_lane}, {"pulses", m_euclideanPulses},
-			{"rotation", m_euclideanRotation}});
+		if (lane(m_lane) == nullptr)
+		{
+			m_pendingPulses.reset();
+			m_pendingRotation = 0;
+			return;
+		}
+		const int gesture = std::exchange(m_pendingGesture, 0);
+		if (m_pendingPulses.has_value())
+		{
+			const int pulses = *m_pendingPulses;
+			m_pendingPulses.reset();
+			m_pendingRotation = 0;
+			sendGenerator(
+				{{"generator", "euclidean"}, {"lane", m_lane}, {"pulses", pulses}, {"rotation", m_euclideanRotation}},
+				gesture);
+			return;
+		}
+		if (m_pendingRotation != 0)
+		{
+			const int rotation = std::exchange(m_pendingRotation, 0);
+			sendGenerator({{"generator", "euclidean"}, {"lane", m_lane}, {"rotation", rotation}}, gesture);
+		}
 	}
 
-	void PatternEditor::sendGenerator(Json parameters)
+	void PatternEditor::sendGenerator(Json parameters, int gesture)
 	{
 		if (!m_pattern.is_object())
 			return;
 		parameters["pattern"] = m_pattern.at("id");
-		m_selection.clear();
-		m_binding.send("pattern.generate", std::move(parameters));
+		const Json sent = {{"pattern", m_pattern.at("id")}};
+		m_sent = sent;
+		m_answered = 0;
+		const bool transaction = gesture != 0;
+		const auto done = [this, alive = std::weak_ptr<bool>(m_alive), sent, transaction](const engine::Result& result)
+		{
+			if (alive.expired() || m_sent != sent)
+				return;
+			m_answered = m_binding.handed();
+			m_sent = nullptr;
+			if (result.ok())
+			{
+				const Json& payload = transaction ? result.value.at("results").at(0) : result.value;
+				m_sent = payload.at("pattern");
+				m_sent["pattern"] = m_sent.at("id");
+				m_sent.erase("id");
+				if (payload.contains("selection"))
+				{
+					m_selection.clear();
+					for (const Json& each : payload.at("selection"))
+						m_selection.emplace(each.at("pitch").get<int>(), each.at("index").get<int>());
+				}
+			}
+			if (m_gesture == Gesture::None)
+				load();
+			flushEuclidean();
+		};
+		if (transaction)
+		{
+			const Json step = {{"command", "pattern.generate"}, {"parameters", std::move(parameters)}};
+			m_binding.sendStep(
+				gesture, m_stepOwner + "euclidean", m_strings.text("pattern.generateSteps"), Json::array({step}), done);
+		}
+		else
+		{
+			m_binding.send("pattern.generate", std::move(parameters), done);
+		}
 		refresh();
+	}
+
+	void PatternEditor::updateInspector(Rml::Element& inspector) const
+	{
+		const auto field = [&inspector](const char* name, const std::string& value)
+		{
+			Rml::Element* element = inspector.QuerySelector(std::string("[pattern-setting=") + name + "]");
+			if (element != nullptr && attribute(*element, "value") != value)
+				element->SetAttribute("value", value);
+		};
+		field("pulses", std::to_string(m_euclideanPulses));
+		field("rotation", std::to_string(m_euclideanRotation));
+		field("drumDensity", std::to_string(m_drumDensity));
+		field("shapeAmount", std::to_string(m_shapeAmount));
+		field("shapeSpread", std::to_string(m_shapeSpread));
+		field("ties", std::to_string(m_ties));
+		field("tieMin", std::to_string(m_tieMin));
+		field("tieMax", std::to_string(m_tieMax));
+		field("repeats", std::to_string(m_repeats));
+		field("jumps", std::to_string(m_jumps));
+		field("densityAmount", std::to_string(m_densityAmount));
+		Rml::Element* instrument = inspector.QuerySelector("select[pattern-setting=instrument]");
+		if (instrument != nullptr)
+		{
+			widgets::Options options;
+			for (const auto& [name, labelId] : g_instruments)
+				options.emplace_back(name, m_strings.text(labelId));
+			widgets::fill(*instrument, options, m_instrument);
+		}
 	}
 
 	std::string PatternEditor::laneGeneratorRml() const
@@ -1411,7 +1526,7 @@ namespace gnubase::ui
 				R"(</menuitem><menuitem pattern-action="convert">)" + encode(m_strings.text("pattern.convertPattern")) +
 				"</menuitem>";
 		const std::string managementTitle = m_strings.text("pattern.patternManagement");
-		std::string toolbar = R"(<div class="toolbar pattern-editor-toolbar">)";
+		std::string toolbar;
 		if (m_pattern.is_object())
 			toolbar += userButton("", R"(id="pattern-select" menu="pattern-menu")", managementTitle,
 				m_pattern.at("name").get<std::string>());
@@ -1420,10 +1535,12 @@ namespace gnubase::ui
 				"", R"(id="pattern-select" menu="pattern-menu")", managementTitle, m_strings.text("pattern.noPattern"));
 		if (!m_pattern.is_object())
 		{
-			root->SetInnerRML(toolbar + R"(</div><div class="pattern-editor-empty">)" +
-				encode(m_strings.text("pattern.empty")) + R"(<button id="pattern-new-drum">)" +
-				encode(m_strings.text("pattern.newDrum")) + R"(</button><button id="pattern-new-melodic">)" +
-				encode(m_strings.text("pattern.newMelodic")) + "</button></div>)");
+			m_inspectorMode.clear();
+			root->SetInnerRML(R"(<div class="toolbar pattern-editor-toolbar">)" + toolbar +
+				R"(</div><div class="pattern-editor-empty">)" + encode(m_strings.text("pattern.empty")) +
+				R"(<button id="pattern-new-drum">)" + encode(m_strings.text("pattern.newDrum")) +
+				R"(</button><button id="pattern-new-melodic">)" + encode(m_strings.text("pattern.newMelodic")) +
+				"</button></div>)");
 		}
 		else
 		{
@@ -1467,7 +1584,6 @@ namespace gnubase::ui
 							   m_strings.text("pattern.addLane")) +
 					button("", R"(id="pattern-remove-lane")", m_strings.text("pattern.removeLaneTip"),
 						m_strings.text("pattern.removeLane"));
-			toolbar += "</div>";
 
 			std::string body = R"(<div class="pattern-editor-body">)";
 			for (const int pitch : rows())
@@ -1515,14 +1631,28 @@ namespace gnubase::ui
 					R"(<div class="pattern-lane-steps">)";
 			lane += barsRml();
 			lane += "</div></div></div>";
-			root->SetInnerRML(toolbar + R"(<div class="pattern-editor-main">)" + inspectorRml() +
-				R"(<div class="pattern-editor-content">)" + body + lane + "</div></div>");
-			if (Rml::Element* instrument = root->QuerySelector("select[pattern-setting=instrument]"))
+			Rml::Element* inspector = root->QuerySelector(".pattern-inspector");
+			if (inspector == nullptr || m_inspectorMode != mode)
 			{
-				widgets::Options options;
-				for (const auto& [name, labelId] : g_instruments)
-					options.emplace_back(name, m_strings.text(labelId));
-				widgets::fill(*instrument, options, m_instrument);
+				root->SetInnerRML(R"(<div class="toolbar pattern-editor-toolbar">)" + toolbar +
+					R"(</div><div class="pattern-editor-main">)" + inspectorRml() +
+					R"(<div class="pattern-editor-content">)" + body + lane + "</div></div>");
+				m_inspectorMode = mode;
+				inspector = root->QuerySelector(".pattern-inspector");
+			}
+			else
+			{
+				Rml::Element* bar = root->QuerySelector(".pattern-editor-toolbar");
+				if (bar != nullptr)
+					bar->SetInnerRML(toolbar);
+				Rml::Element* shown = root->QuerySelector(".pattern-editor-content");
+				if (shown != nullptr)
+					shown->SetInnerRML(body + lane);
+			}
+			if (inspector != nullptr)
+			{
+				inspector->SetClass("hidden", !m_inspector);
+				updateInspector(*inspector);
 			}
 		}
 		for (const Rml::ObserverPtr<Rml::Element>& observed : m_menus)

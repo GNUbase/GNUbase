@@ -50,20 +50,25 @@ MCP tools and the Lua API reference include these descriptions.
   step at each position stays and the lanes' own settings go; mono to poly changes nothing. In mono mode a step can't
   overlap another, ties included.
 - **Generators** (`pattern.generate`, pp. 905-912): `every` (Add Every Nth Step) overwrites the lane with steps every
-  `every` positions; `euclidean` distributes `pulses` evenly over the lane from `rotation` (when no `pulses` is given
-  it rotates the lane's existing steps); `nudge` moves steps left or right by `by`, wrapping around, and replaces
-  steps at the destinations (in mono mode all steps move together); drum `randomize` adds random steps on the lane
-  with `density` 0-1 and an `instrument`, whose density scale varies by sound; melodic `randomize` generates a line
-  over the pattern of length `length` with `density`, `ties` 0-1 choosing `tieMin` or `tieMax` step lengths, `repeats`
-  0-1 for repeating the previous pitch and `jumps` semitones around `pitch`; `shape` writes a predefined contour (`up`,
-  `down`, `upDown`, `downUp`, `zigzag`, `steps`, `peak`, `valley`) of `stepAmount` steps from `pitch` with
-  `pitchSpread` semitones between contour steps; `variation` moves steps' pitches by up to `amount` * 12 semitones,
-  keeping their timing and parameters; `density` -1 to 1 removes steps (negative) or adds them at free cells
-  (positive), keeping the kept steps' parameters; `voices` adds up to four harmonic voices in poly mode, diatonic
-  thirds above the highest step at each position, inheriting its parameters, or with `action` `remove` removes the
-  highest voice. A `selection` of `{pitch, index}` steps limits `shape`, `variation`, `voices` and `nudge` to those
-  steps; `shape` applies to the range from the first to the last selected step. `seed` makes the random generators
-  repeatable. `pattern.set` and the generators keep the pattern valid and refuse what it can't have.
+  `every` positions; `euclidean` distributes `pulses` (capped at the lane's length) evenly over the lane from
+  `rotation`, or with no `pulses` rotates the lane's existing steps by `rotation` (-127 to 127, negative backward);
+  `nudge` moves steps left or right by `by`, wrapping around, and replaces steps at the destinations (in mono mode all
+  steps move together); drum `randomize` adds random steps on the lane with `density` 0-1 and an `instrument`, whose
+  density scale varies by sound; melodic `randomize` generates a line over the pattern of length `length` with
+  `density`, `ties` 0-1 choosing `tieMin` or `tieMax` step lengths (capped at the pattern's length, `tieMin` at
+  `tieMax`), `repeats` 0-1 for repeating the previous pitch and `jumps` semitones around `pitch`; `shape` writes a
+  predefined contour (`up`, `down`, `upDown`, `downUp`, `zigzag`, `steps`, `peak`, `valley`) of `stepAmount` steps from
+  `pitch` with `pitchSpread` semitones between contour steps; `variation` moves steps' pitches by up to `amount` * 12
+  semitones, keeping their timing and parameters; `density` -1 to 1 removes steps (negative) or adds them at free cells
+  (positive), keeping the kept steps' parameters; `voices` adds up to four harmonic voices in poly mode, diatonic thirds
+  above the highest step at each position, inheriting its parameters, or with `action` `remove` removes the highest
+  voice. A `selection` of `{pitch, index}` steps limits `shape`, `variation`, `voices`, `nudge`, `randomize` and
+  `density` to those steps: `shape` applies to the range from the first to the last selected step, drum `randomize`
+  re-rolls only the selected steps, melodic `randomize` regenerates them in place, and `density` removes only selected
+  steps and adds only on the selected lanes between their selected steps. The result's `selection` gives the new places
+  of the selected steps. In melodic mode lanes without steps go. `seed` makes the random generators repeatable, and
+  `dsp::Random` gives the same steps with a seed on every platform. `pattern.set` and the generators keep the pattern
+  valid and refuse what it can't have.
 - **Pattern events** are MIDI parts with a `pattern`: they play it from their start over and over instead of their own
   notes, each lane looping on its own length and resolution. Every change of the pattern is in its events at once. They
   move, copy, split, resize and undo as parts do (#1040): their `patternOffset` (`project.get`) is how many ticks of the
@@ -161,13 +166,18 @@ and MIDI pages set the Event Type ([add-track.md](add-track.md)).
 - **Parameter lane** (pp. 928-929): a click or drag in it sets the chosen parameter of the selected lane's steps, as
   high as the mouse is.
 - **Inspector** (pp. 905-912): the selected lane's generator controls in Generate Steps (drum and poly melodic mode)
-  or Lane Controls (poly melodic mode): Add Every 2nd, 3rd and 4th Step, Nudge Left and Right, and Euclidean pulses
-  and rotation. Drum mode adds Randomization with Density, Select Instrument and Randomize. Melodic mode adds Shapes
-  with Step Amount, Pitch Spread and the eight shape buttons; Randomization with Ties, Tie Range, Repeats, Jumps and
+  or Lane Controls (poly melodic mode): Add Every 2nd, 3rd and 4th Step, Nudge Left and Right, and Euclidean pulses and
+  rotation. Drum mode adds Randomization with Density, Select Instrument and Randomize. Melodic mode adds Shapes with
+  Step Amount, Pitch Spread and the eight shape buttons; Randomization with Ties, Tie Range, Repeats, Jumps and
   Randomize; Voices in poly mode (Add Voice and Remove Highest Voice); Variation with its Amount slider and Vary; and
-  Density with its amount and Apply. The controls send `pattern.generate` with the selected lane, or the selected
-  steps for the functions that apply to them (p. 923), and the engine's pattern shows when it answers; a gesture is
-  not needed. The section headers close and open their sections.
+  Density with its amount and Apply. The controls send `pattern.generate` with the selected lane, or the selected steps
+  for the functions that apply to them (p. 923), and the engine's pattern shows when it answers; a gesture is not
+  needed. Rotation sends `rotation` without `pulses`, by the change of its value, so it rotates a lane's steps when it
+  has them and only sets the start of pulsing while it is empty; a value field's change is a `history.transaction` of
+  the field's gesture, so wheel turns and held arrow keys are one undo step. The generators wait for their answer as a
+  mode switch does, taking the pattern it returns, and a field change while one is out goes after it. The inspector is
+  built anew only when the mode changes and otherwise keeps its scroll position, focus and closed sections, its fields
+  updated in place. The section headers close and open their sections.
 - A gesture edits a copy of the pattern and changes only the steps' classes while it goes on, so that its mouseup
   reaches the elements it started on; it ends with one `pattern.set` in a `history.transaction`, one undo step. A
   project change that comes while it goes on (a script's, an MCP client's, an undo) shows when it ends, without dropping
@@ -217,10 +227,11 @@ in the DAWproject content that other applications read, which have the parts' ow
   controller functions on pattern events; probability per repeat; Convert Pattern Event to MIDI Part; presets saved and
   loaded, with errors; the project file; the pattern editor content; the Event Type: `midiPart.add byEventType` with a
   new and with the track's first pattern and its undo, the refusals on other track types, `sampler.create` and
-  `drum.create` with it, and the project file; `pattern.generate`: Add Every, Euclidean with and without pulses,
-  Nudge with its wrap, drum Randomization with its instrument and density, Shapes in synthetic and selected ranges,
-  melodic Randomization with ties and a seed, Variation, Voices adding and removing with its poly check, Density
-  adding and removing with parameters kept, and one undo step each.
+  `drum.create` with it, and the project file; `pattern.generate`: Add Every, Euclidean with and without pulses, its
+  rotation's direction and the pulse cap, Nudge with its wrap, drum Randomization with its instrument and density,
+  Shapes in synthetic and selected ranges, melodic Randomization with ties and a seed, Variation, Voices adding and
+  removing with its poly check, Density adding and removing with parameters kept, selections across lanes with
+  randomize, density, nudge, variation and their returned places, tie lengths capped, and one undo step each.
 - `tests/eventediting_tests.cpp` double-clicks a pattern event onto a track whose Event Type is Pattern Event.
   - `tests/patterneditor_ui_tests.cpp` drives the app with `ui::Automation`: the lanes of a drum pattern, the draw
   tool's click and drag with undo, a drag that the project changes under, on its lane and another, and one that is
@@ -234,6 +245,9 @@ in the DAWproject content that other applications read, which have the parts' ow
   and probability, the toolbar's menus and Double Length, 12 Steps dropping a step at 14 from a 16-step lane and undo
   restoring it, Add Lane and melodic mode; New Melodic Pattern for a plain part, the pattern menu choosing, duplicating
   and converting; Open Pattern Editor and the Edit menu's entries; the inspector's show/hide toggle and collapsing
-  sections, Add Every and Nudge on the selected lane, Euclidean and its rotation, drum Randomization, melodic Shapes,
-  Randomization, Voices adding and removing, Variation with undo, and Density, each through `pattern.generate`. It also
-  audits the editor, its inspector, its parameter lane and all four menus in pseudo mode.
+  sections, Add Every and Nudge on the selected lane, Euclidean and its rotation, rotation on a drawn lane with its
+  velocities and a wheel gesture as one undo step, the inspector's scroll across answers, selected steps on two lanes
+  with Nudge twice, Randomize and Density, drum Randomization, melodic Shapes, Randomization, Voices adding and
+  removing, Variation with undo, Density, a step drawn right after a generator and a field change while one is out,
+  each through `pattern.generate`. It also audits the editor, its inspector, its parameter lane and all four menus in
+  pseudo mode.

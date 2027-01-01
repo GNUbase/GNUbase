@@ -7,6 +7,7 @@
 #include "engine/document/drumtrack.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
+#include "engine/dsp/dsp.h"
 #include "engine/engine.h"
 #include "engine/midi/drummaps.h"
 #include "engine/midi/midivalues.h"
@@ -775,24 +776,50 @@ namespace gnubase::engine::midi
 			return selected;
 		}
 
-		std::mt19937 randomFor(const Json& parameters)
+		dsp::Random randomFor(const Json& parameters)
 		{
 			if (parameters.contains("seed"))
 			{
 				const int64_t seed = parameters.at("seed").get<int64_t>();
 				check(seed >= 0 && seed <= 0xFFFFFFFFLL, "seed must be 0 to 4294967295");
-				return std::mt19937(static_cast<uint32_t>(seed));
+				return dsp::Random(static_cast<uint32_t>(seed));
 			}
 			std::random_device device;
 			const uint32_t seed = (static_cast<uint32_t>(device()) << 16) ^ static_cast<uint32_t>(device());
-			return std::mt19937(seed);
+			return dsp::Random(seed);
 		}
 
-		double chance(std::mt19937& random)
+		double chance(dsp::Random& random)
 		{
-			std::uniform_real_distribution<double> distribution(0.0, 1.0);
-			return distribution(random);
+			return random.uniform();
 		}
+
+		int between(dsp::Random& random, int low, int high)
+		{
+			const int span = high - low + 1;
+			return low + (span > 0 ? static_cast<int>(random.next() % static_cast<uint32_t>(span)) : 0);
+		}
+
+		using StepPlace = std::pair<int, int>; // pitch and index
+
+		bool laneHasStep(const PatternLane* lane, int index)
+		{
+			return lane != nullptr &&
+				std::any_of(lane->steps.begin(), lane->steps.end(),
+					[index](const PatternStep& step) { return step.index == index; });
+		}
+
+		void dropEmptyLanes(Pattern& pattern)
+		{
+			if (pattern.mode == PatternMode::Drum)
+				return;
+			pattern.lanes.erase(std::remove_if(pattern.lanes.begin(), pattern.lanes.end(),
+									[](const PatternLane& lane) { return lane.steps.empty(); }),
+				pattern.lanes.end());
+		}
+
+		PatternLane* findLane(std::vector<PatternLane>& lanes, int pitch);
+		bool monoFreeAt(const std::vector<PatternLane>& lanes, int index, int length);
 
 		void everySteps(Pattern& pattern, const Json& parameters)
 		{
@@ -810,27 +837,28 @@ namespace gnubase::engine::midi
 		{
 			PatternLane& lane = selectedLane(pattern, parameters);
 			const int length = laneLength(pattern, lane);
-			const int rotation = whole(parameters, "rotation", 0, 0, g_maxPatternSteps - 1, "") % length;
+			const int rotation = whole(parameters, "rotation", 0, -(g_maxPatternSteps - 1), g_maxPatternSteps - 1, "");
+			const int turn = ((rotation % length) + length) % length;
 			if (!parameters.contains("pulses"))
 			{
 				for (PatternStep& step : lane.steps)
-					step.index = (step.index + rotation) % length;
+					step.index = (step.index + turn) % length;
 				sortSteps(lane);
 				return;
 			}
-			const int pulses = whole(parameters, "pulses", 4, 1, length, "");
+			const int pulses = std::min(whole(parameters, "pulses", 4, 1, g_maxPatternSteps, ""), length);
 			lane.steps.clear();
 			std::set<int> indexes;
 			for (int i = 0; i < pulses; ++i)
 			{
 				const int position = static_cast<int>(std::floor(i * static_cast<double>(length) / pulses));
-				indexes.insert((position + rotation) % length);
+				indexes.insert((position + turn) % length);
 			}
 			for (const int index : indexes)
 				lane.steps.push_back(newStep(index));
 		}
 
-		void nudgeSteps(Pattern& pattern, const Json& parameters)
+		void nudgeSteps(Pattern& pattern, const Json& parameters, std::vector<StepPlace>* after)
 		{
 			const std::string direction = parameters.value("direction", std::string("left"));
 			check(direction == "left" || direction == "right", "direction must be left or right");
@@ -845,7 +873,12 @@ namespace gnubase::engine::midi
 				for (PatternLane& lane : pattern.lanes)
 				{
 					for (PatternStep& step : lane.steps)
+					{
+						const int before = step.index;
 						step.index = (((step.index + delta) % pattern.length) + pattern.length) % pattern.length;
+						if (after != nullptr && chosen && selection.count({lane.pitch, before}) != 0)
+							after->emplace_back(lane.pitch, step.index);
+					}
 					sortSteps(lane);
 				}
 				return;
@@ -869,7 +902,10 @@ namespace gnubase::engine::midi
 						continue;
 					}
 					PatternStep copy = step;
+					const int before = copy.index;
 					copy.index = (((step.index + delta) % length) + length) % length;
+					if (after != nullptr && chosen && selection.count({lane.pitch, before}) != 0)
+						after->emplace_back(lane.pitch, copy.index);
 					moved.emplace_back(copy.index, copy);
 				}
 				if (moved.empty())
@@ -905,10 +941,28 @@ namespace gnubase::engine::midi
 			return scales.at(found);
 		}
 
-		void randomizeDrum(Pattern& pattern, const Json& parameters, std::mt19937& random)
+		void randomizeDrum(Pattern& pattern, const Json& parameters, dsp::Random& random)
 		{
-			PatternLane& lane = selectedLane(pattern, parameters);
 			const double density = number(parameters, "density", 0.5, 0.0, 1.0, "") * instrumentScale(parameters);
+			const auto selected = selectedSteps(parameters);
+			if (!selected.empty())
+			{
+				const std::set<std::pair<int, int>> selection(selected.begin(), selected.end());
+				for (PatternLane& lane : pattern.lanes)
+				{
+					std::vector<PatternStep> kept;
+					for (const PatternStep& step : lane.steps)
+					{
+						if (selection.count({lane.pitch, step.index}) == 0)
+							kept.push_back(step);
+						else if (chance(random) < density)
+							kept.push_back(newStep(step.index));
+					}
+					lane.steps = std::move(kept);
+				}
+				return;
+			}
+			PatternLane& lane = selectedLane(pattern, parameters);
 			const int length = laneLength(pattern, lane);
 			lane.steps.clear();
 			for (int index = 0; index < length; ++index)
@@ -918,22 +972,116 @@ namespace gnubase::engine::midi
 
 		// Randomization in melodic mode (pp. 909, 918): steps from the start, each with a pitch from the Jumps range
 		// around pitch (or the previous pitch with the Repeats chance) and a length of tieMin or tieMax (the Ties
-		// chance).
-		void randomizeMelodic(Pattern& pattern, const Json& parameters, std::mt19937& random)
+		// chance); the selected steps only when given.
+		void randomizeMelodic(
+			Pattern& pattern, const Json& parameters, dsp::Random& random, std::vector<StepPlace>* after)
 		{
 			require(pattern.mode != PatternMode::Drum, "randomize in melodic mode needs a mono or poly pattern");
 			const int length = pattern.length;
 			const double density = number(parameters, "density", 1.0, 0.0, 1.0, "");
 			const double ties = number(parameters, "ties", 0.0, 0.0, 1.0, "");
-			const int tieMin = whole(parameters, "tieMin", 1, 1, length, "");
-			const int tieMax = whole(parameters, "tieMax", 1, 1, length, "");
-			check(tieMin <= tieMax, "tieMin must not be larger than tieMax");
+			const int tieMax = std::min(whole(parameters, "tieMax", 1, 1, g_maxPatternSteps, ""), length);
+			const int tieMin = std::min(whole(parameters, "tieMin", 1, 1, g_maxPatternSteps, ""), tieMax);
 			const double repeats = number(parameters, "repeats", 0.0, 0.0, 1.0, "");
 			const int jumps = whole(parameters, "jumps", 4, 0, 24, "");
 			const int base = whole(parameters, "pitch", 60, 0, 127, "");
+			const auto selected = selectedSteps(parameters);
+			const auto nextPitch = [&](bool& hasPrevious, int& previous)
+			{
+				if (hasPrevious && chance(random) < repeats)
+					return previous;
+				return std::clamp(base + between(random, -jumps, jumps), 0, 127);
+			};
+			if (!selected.empty())
+			{
+				const std::set<std::pair<int, int>> selection(selected.begin(), selected.end());
+				struct Earlier
+				{
+					int pitch;
+					int index;
+				};
+				std::vector<Earlier> chosen;
+				std::vector<PatternLane> lanes = pattern.lanes;
+				for (PatternLane& lane : lanes)
+				{
+					std::vector<PatternStep> kept;
+					for (const PatternStep& step : lane.steps)
+					{
+						if (selection.count({lane.pitch, step.index}) != 0)
+							chosen.push_back({lane.pitch, step.index});
+						else
+							kept.push_back(step);
+					}
+					lane.steps = std::move(kept);
+				}
+				std::sort(chosen.begin(), chosen.end(), [](const Earlier& a, const Earlier& b)
+					{ return std::tie(a.index, a.pitch) < std::tie(b.index, b.pitch); });
+				int previous = base;
+				bool hasPrevious = false;
+				for (const Earlier& each : chosen)
+				{
+					if (chance(random) >= density)
+						continue;
+					const int pitch = nextPitch(hasPrevious, previous);
+					int span = std::min(chance(random) < ties ? tieMax : tieMin, length - each.index);
+					const auto open = [&lanes, &each](int at)
+					{
+						if (at < 0 || at > 127)
+							return false;
+						for (const PatternLane& lane : lanes)
+							if (lane.pitch == at)
+								return !laneHasStep(&lane, each.index);
+						return true;
+					};
+					int landing = pitch;
+					if (!open(landing))
+						landing = each.pitch;
+					if (!open(landing))
+					{
+						for (int distance = 1; distance <= 127; ++distance)
+							if (open(pitch - distance))
+							{
+								landing = pitch - distance;
+								break;
+							}
+							else if (open(pitch + distance))
+							{
+								landing = pitch + distance;
+								break;
+							}
+					}
+					if (!open(landing))
+						continue;
+					if (pattern.mode == PatternMode::Mono)
+					{
+						while (span > 1 && !monoFreeAt(lanes, each.index, span))
+							--span;
+						if (!monoFreeAt(lanes, each.index, span))
+							continue;
+					}
+					PatternLane* lane = findLane(lanes, landing);
+					if (lane == nullptr)
+					{
+						lanes.push_back(PatternLane{});
+						lane = &lanes.back();
+						lane->pitch = landing;
+					}
+					PatternStep step = newStep(each.index);
+					step.length = span;
+					lane->steps.push_back(step);
+					if (after != nullptr)
+						after->emplace_back(landing, each.index);
+					previous = landing;
+					hasPrevious = true;
+				}
+				for (PatternLane& lane : lanes)
+					sortSteps(lane);
+				pattern.lanes = std::move(lanes);
+				sortLanes(pattern);
+				return;
+			}
 			pattern.lanes.clear();
 			std::map<int, PatternLane> lanes;
-			std::uniform_int_distribution<int> jump(-jumps, jumps);
 			int index = 0;
 			int previous = base;
 			bool hasPrevious = false;
@@ -944,8 +1092,7 @@ namespace gnubase::engine::midi
 					++index;
 					continue;
 				}
-				const bool repeat = hasPrevious && chance(random) < repeats;
-				const int pitch = repeat ? previous : std::clamp(base + jump(random), 0, 127);
+				const int pitch = nextPitch(hasPrevious, previous);
 				const int span = std::min(chance(random) < ties ? tieMax : tieMin, length - index);
 				PatternLane& lane = lanes[pitch];
 				lane.pitch = pitch;
@@ -1019,12 +1166,6 @@ namespace gnubase::engine::midi
 			return nullptr;
 		}
 
-		bool laneHasStepAt(const PatternLane& lane, int index)
-		{
-			return std::any_of(
-				lane.steps.begin(), lane.steps.end(), [index](const PatternStep& step) { return step.index == index; });
-		}
-
 		bool monoFreeAt(const std::vector<PatternLane>& lanes, int index, int length)
 		{
 			for (const PatternLane& lane : lanes)
@@ -1036,16 +1177,24 @@ namespace gnubase::engine::midi
 
 		// Variation (pp. 912, 923): moves steps' pitches by up to amount * 12 semitones, keeping their timing and
 		// parameters; the selected steps, or all.
-		void variationSteps(Pattern& pattern, const Json& parameters, std::mt19937& random)
+		void variationSteps(
+			Pattern& pattern, const Json& parameters, dsp::Random& random, std::vector<StepPlace>* after)
 		{
 			require(pattern.mode != PatternMode::Drum, "variation needs a melodic pattern");
 			const double amount = number(parameters, "amount", 0.5, 0.0, 1.0, "");
 			const int range = static_cast<int>(std::lround(amount * 12.0));
-			if (range == 0)
-				return;
 			const auto selected = selectedSteps(parameters);
 			const bool chosen = !selected.empty();
 			const std::set<std::pair<int, int>> selection(selected.begin(), selected.end());
+			if (range == 0)
+			{
+				if (after != nullptr && chosen)
+					for (const PatternLane& lane : pattern.lanes)
+						for (const PatternStep& step : lane.steps)
+							if (selection.count({lane.pitch, step.index}) != 0)
+								after->emplace_back(lane.pitch, step.index);
+				return;
+			}
 			struct Affected
 			{
 				int pitch;
@@ -1057,7 +1206,6 @@ namespace gnubase::engine::midi
 					if (!chosen || selection.count({lane.pitch, step.index}) != 0)
 						affected.push_back({lane.pitch, step.index});
 			std::vector<PatternLane> lanes = pattern.lanes;
-			std::uniform_int_distribution<int> shift(-range, range);
 			for (const Affected& each : affected)
 			{
 				PatternLane* source = findLane(lanes, each.pitch);
@@ -1069,38 +1217,47 @@ namespace gnubase::engine::midi
 					continue;
 				const PatternStep step = *found;
 				source->steps.erase(found);
-				const int pitch = std::clamp(each.pitch + shift(random), 0, 127);
+				const int pitch = std::clamp(each.pitch + between(random, -range, range), 0, 127);
 				const PatternLane* dest = findLane(lanes, pitch);
-				const bool fits = pattern.mode == PatternMode::Mono
-					? monoFreeAt(lanes, step.index, step.length)
-					: (dest == nullptr || !laneHasStepAt(*dest, step.index));
+				const bool fits = pattern.mode == PatternMode::Mono ? monoFreeAt(lanes, step.index, step.length)
+																	: !laneHasStep(dest, step.index);
 				if (fits)
 				{
 					PatternLane& landed = laneFor(lanes, pitch);
 					landed.steps.push_back(step);
 					sortSteps(landed);
+					if (after != nullptr && chosen)
+						after->emplace_back(pitch, step.index);
 				}
 				else
 				{
 					source->steps.push_back(step);
 					sortSteps(*source);
+					if (after != nullptr && chosen)
+						after->emplace_back(each.pitch, each.index);
 				}
 			}
 			pattern.lanes = std::move(lanes);
 			sortLanes(pattern);
 		}
 
-		void densitySteps(Pattern& pattern, const Json& parameters, std::mt19937& random)
+		void densitySteps(Pattern& pattern, const Json& parameters, dsp::Random& random)
 		{
 			const double density = number(parameters, "density", 0.0, -1.0, 1.0, "");
+			const auto selected = selectedSteps(parameters);
+			const bool chosen = !selected.empty();
+			const std::set<std::pair<int, int>> selection(selected.begin(), selected.end());
 			if (density < 0.0)
 			{
 				for (PatternLane& lane : pattern.lanes)
 				{
 					std::vector<PatternStep> kept;
 					for (const PatternStep& step : lane.steps)
-						if (chance(random) >= -density)
+					{
+						const bool affected = !chosen || selection.count({lane.pitch, step.index}) != 0;
+						if (!affected || chance(random) >= -density)
 							kept.push_back(step);
+					}
 					lane.steps = std::move(kept);
 				}
 				return;
@@ -1110,17 +1267,34 @@ namespace gnubase::engine::midi
 			if (pattern.mode == PatternMode::Mono)
 			{
 				std::vector<int> pitches;
-				pitches.reserve(pattern.lanes.size());
-				for (const PatternLane& lane : pattern.lanes)
-					pitches.push_back(lane.pitch);
+				int low = 0;
+				int high = pattern.length - 1;
+				if (chosen)
+				{
+					std::set<int> chosenPitches;
+					low = pattern.length;
+					high = -1;
+					for (const auto& [pitch, index] : selection)
+					{
+						chosenPitches.insert(pitch);
+						low = std::min(low, index);
+						high = std::max(high, index);
+					}
+					pitches.assign(chosenPitches.begin(), chosenPitches.end());
+				}
+				if (pitches.empty())
+					for (const PatternLane& lane : pattern.lanes)
+						pitches.push_back(lane.pitch);
 				if (pitches.empty())
 					pitches.push_back(60);
-				std::uniform_int_distribution<size_t> pick(0, pitches.size() - 1);
-				for (int index = 0; index < pattern.length; ++index)
+				low = std::max(low, 0);
+				high = std::min(high, pattern.length - 1);
+				for (int index = low; index <= high; ++index)
 				{
 					if (!monoFreeAt(pattern.lanes, index, 1) || chance(random) >= density)
 						continue;
-					PatternLane& lane = laneFor(pattern.lanes, pitches[pick(random)]);
+					const int pick = pitches.at(static_cast<size_t>(random.next() % pitches.size()));
+					PatternLane& lane = laneFor(pattern.lanes, pick);
 					lane.steps.push_back(newStep(index));
 				}
 				for (PatternLane& lane : pattern.lanes)
@@ -1130,12 +1304,29 @@ namespace gnubase::engine::midi
 			}
 			for (PatternLane& lane : pattern.lanes)
 			{
+				int low = 0;
+				int high = laneLength(pattern, lane) - 1;
+				if (chosen)
+				{
+					low = g_maxPatternSteps;
+					high = -1;
+					for (const auto& [pitch, index] : selection)
+						if (pitch == lane.pitch)
+						{
+							low = std::min(low, index);
+							high = std::max(high, index);
+						}
+					if (high < 0)
+						continue;
+				}
 				const int length = laneLength(pattern, lane);
+				low = std::max(low, 0);
+				high = std::min(high, length - 1);
 				std::vector<bool> covered(static_cast<size_t>(length), false);
 				for (const PatternStep& step : lane.steps)
 					for (int cell = step.index; cell < std::min(length, step.index + step.length); ++cell)
 						covered.at(static_cast<size_t>(cell)) = true;
-				for (int index = 0; index < length; ++index)
+				for (int index = low; index <= high; ++index)
 					if (!covered.at(static_cast<size_t>(index)) && chance(random) < density)
 						lane.steps.push_back(newStep(index));
 				sortSteps(lane);
@@ -1236,7 +1427,11 @@ namespace gnubase::engine::midi
 			const Json& parameters = context.parameters();
 			Pattern& pattern = findPattern(project, parameters.at("pattern").get<ObjectId>());
 			const std::string generator = parameters.at("generator").get<std::string>();
-			std::mt19937 random = randomFor(parameters);
+			dsp::Random random = randomFor(parameters);
+			const auto selected = selectedSteps(parameters);
+			const bool tracking = !selected.empty();
+			std::vector<StepPlace> after;
+			bool moved = false;
 			if (generator == "every")
 			{
 				everySteps(pattern, parameters);
@@ -1247,14 +1442,20 @@ namespace gnubase::engine::midi
 			}
 			else if (generator == "nudge")
 			{
-				nudgeSteps(pattern, parameters);
+				nudgeSteps(pattern, parameters, tracking ? &after : nullptr);
+				moved = tracking;
 			}
 			else if (generator == "randomize")
 			{
 				if (pattern.mode == PatternMode::Drum)
+				{
 					randomizeDrum(pattern, parameters, random);
+				}
 				else
-					randomizeMelodic(pattern, parameters, random);
+				{
+					randomizeMelodic(pattern, parameters, random, tracking ? &after : nullptr);
+					moved = tracking;
+				}
 			}
 			else if (generator == "shape")
 			{
@@ -1262,7 +1463,8 @@ namespace gnubase::engine::midi
 			}
 			else if (generator == "variation")
 			{
-				variationSteps(pattern, parameters, random);
+				variationSteps(pattern, parameters, random, tracking ? &after : nullptr);
+				moved = tracking;
 			}
 			else if (generator == "density")
 			{
@@ -1277,6 +1479,7 @@ namespace gnubase::engine::midi
 				throw CommandError(
 					"generator must be one of every, euclidean, nudge, randomize, shape, variation, density, voices");
 			}
+			dropEmptyLanes(pattern);
 			try
 			{
 				checkPattern(pattern);
@@ -1285,7 +1488,29 @@ namespace gnubase::engine::midi
 			{
 				throw CommandError(error.what());
 			}
-			return announce(pattern, "pattern.changed", context);
+			Json result = {{"pattern", toJson(pattern)}};
+			if (tracking)
+			{
+				if (!moved)
+				{
+					after.clear();
+					for (const auto& [pitch, index] : selected)
+					{
+						const auto lane = std::find_if(pattern.lanes.begin(), pattern.lanes.end(),
+							[pitch](const PatternLane& each) { return each.pitch == pitch; });
+						if (lane != pattern.lanes.end() && laneHasStep(&*lane, index))
+							after.emplace_back(pitch, index);
+					}
+				}
+				std::sort(after.begin(), after.end());
+				after.erase(std::unique(after.begin(), after.end()), after.end());
+				Json list = Json::array();
+				for (const auto& [pitch, index] : after)
+					list.push_back({{"pitch", pitch}, {"index", index}});
+				result["selection"] = std::move(list);
+			}
+			context.emit("pattern.changed", result);
+			return result;
 		}
 	}
 
@@ -1382,7 +1607,8 @@ namespace gnubase::engine::midi
 			{"seed", {{"type", "integer"}, {"minimum", 0}, {"maximum", 4294967295LL}}},
 			{"every", {{"type", "integer"}, {"minimum", 2}, {"maximum", g_maxPatternSteps}}},
 			{"pulses", {{"type", "integer"}, {"minimum", 1}, {"maximum", g_maxPatternSteps}}},
-			{"rotation", {{"type", "integer"}, {"minimum", 0}, {"maximum", g_maxPatternSteps - 1}}},
+			{"rotation",
+				{{"type", "integer"}, {"minimum", -(g_maxPatternSteps - 1)}, {"maximum", g_maxPatternSteps - 1}}},
 			{"density", unit(-1.0, 1.0)},
 			{"instrument",
 				{{"type", "string"}, {"enum", std::vector<std::string>(g_instruments.begin(), g_instruments.end())}}},
@@ -1400,27 +1626,33 @@ namespace gnubase::engine::midi
 			{"direction", {{"type", "string"}, {"enum", {"left", "right"}}}},
 			{"action", {{"type", "string"}, {"enum", {"add", "remove"}}}},
 			{"count", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4}}}};
+		Json generateResult = patternResult;
+		generateResult["properties"]["selection"] = selectionSchema;
 		model.addEdit(engine,
 			{"pattern.generate", 1,
 				"Generates or changes a pattern's steps (reference manual pp. 905-912): one undo step, emits "
-				"pattern.changed and returns the pattern. generator: every adds a step every N steps on the lane "
-				"(every 2-128, overwriting its steps); euclidean distributes pulses (1-128) evenly over the lane "
-				"starting at rotation (0-127), or with no pulses rotates the lane's steps by rotation; nudge moves the "
-				"lane's steps left or right by by (1-127, wrapping around, replacing steps at their destinations); "
-				"randomize in drum mode adds random steps on the lane with density 0-1 and instrument (kick, snare, "
-				"lowTom, midTom, highTom, cymbal, openHiHat, closedHiHat, which scales the density), in melodic mode "
-				"generates a line over the pattern: density 0-1 (default 1), ties 0-1 choosing tieMin or tieMax step "
-				"lengths, repeats 0-1 chance to repeat the previous pitch, jumps 0-24 semitone range around pitch "
-				"(default 60); shape in melodic mode writes a predefined shape (up, down, upDown, downUp, zigzag, "
-				"steps, peak, valley) of stepAmount steps from pitch with pitchSpread semitones between contour "
-				"steps; variation in melodic mode moves steps' pitches by up to amount * 12 semitones, keeping their "
-				"timing and parameters; density -1..1 removes steps (negative, by chance) or adds steps at free cells "
-				"(positive), keeping the kept steps' parameters; voices in poly mode adds count 1-4 harmonic voices "
-				"(diatonic thirds above the highest step, inheriting its parameters) or with action remove removes "
-				"the highest voice. lane is the step lane's pitch (default: the first lane); selection is {pitch, "
-				"index} steps that shape, variation, voices and nudge change instead of all steps. seed makes random "
+				"pattern.changed and returns the pattern, with selection: the new places of the selected steps when "
+				"selection was given. generator: every adds a step every N steps on the lane (every 2-128, "
+				"overwriting its steps); euclidean distributes pulses (1-128, capped at the lane's length) evenly "
+				"over the lane starting at rotation (-127 to 127, negative rotates backward), or with no pulses "
+				"rotates the lane's steps by rotation; nudge moves the lane's steps left or right by by (1-127, "
+				"wrapping around, replacing steps at their destinations); randomize in drum mode adds random steps "
+				"on the lane with density 0-1 and instrument (kick, snare, lowTom, midTom, highTom, cymbal, "
+				"openHiHat, closedHiHat, which scales the density), in melodic mode generates a line over the "
+				"pattern: density 0-1 (default 1), ties 0-1 choosing tieMin or tieMax step lengths (capped at the "
+				"pattern's length; tieMin at tieMax), repeats 0-1 chance to repeat the previous pitch, jumps 0-24 "
+				"semitone range around pitch (default 60); shape in melodic mode writes a predefined shape (up, "
+				"down, upDown, downUp, zigzag, steps, peak, valley) of stepAmount steps from pitch with pitchSpread "
+				"semitones between contour steps; variation in melodic mode moves steps' pitches by up to amount * "
+				"12 semitones, keeping their timing and parameters; density -1..1 removes steps (negative, by "
+				"chance) or adds steps at free cells (positive), keeping the kept steps' parameters; voices in poly "
+				"mode adds count 1-4 harmonic voices (diatonic thirds above the highest step, inheriting its "
+				"parameters) or with action remove removes the highest voice. lane is the step lane's pitch "
+				"(default: the first lane); selection is {pitch, index} steps that shape, variation, voices, nudge, "
+				"randomize and density change instead of all steps (density adds only on the selected lanes "
+				"between their selected steps). In melodic mode lanes without steps go. seed makes random "
 				"generators repeatable; without it a random seed is used.",
-				object(generateProperties, {"pattern", "generator"}), patternResult, false},
+				object(generateProperties, {"pattern", "generator"}), generateResult, false},
 			"Generate pattern steps", generatePattern);
 		model.addEdit(engine,
 			{"pattern.remove", 1,
