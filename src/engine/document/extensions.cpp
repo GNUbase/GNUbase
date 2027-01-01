@@ -857,7 +857,7 @@ namespace gnubase::engine
 				"extension or its clip is gone or another project opens. With area, a part of the desktop in its "
 				"pixels, a new editor has no window of its own but covers it, as in the project window's lower zone, "
 				"and "
-				"docked says whether it does: only on Windows so far (extension.placeEditor).",
+				"docked says whether it does: only on Windows and macOS so far (extension.placeEditor).",
 				objectSchema({{"clip", integer}, {"event", integer},
 					{"scale", {{"type", "number"}, {"exclusiveMinimum", 0}}}, {"area", areaSchema}}),
 				jobResult, false},

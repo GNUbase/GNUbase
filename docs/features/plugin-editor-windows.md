@@ -88,11 +88,17 @@ zone. The frame can't be a child of that window, since that would tie the two pr
 hanging plug-in would then hang Kuhbeat. Instead it loses its title bar and borders, and whoever docked it moves it
 along with the area. The area is in the desktop's own pixels, also for a host process whose windows Windows scales. An
 editor that can be resized gets the area's size, another one is cut off at the area's edges. The editor's own resize
-requests leave the frame as it is, until it is undocked. Only the frames on Windows can do this so far.
+requests leave the frame as it is, until it is undocked. Only the frames on Windows and macOS can do this so far.
 
 The frame stays in front of all of Kuhbeat's windows, as every frame does (below). So whoever docked it puts it off the
 desktop while the window under it is minimized or another of Kuhbeat's windows covers the area (`ui::Shell::covered`,
-which asks Windows for the order of the windows).
+which asks Windows or macOS for the order of the windows).
+
+On macOS the area is in points, from the upper left corner of the primary monitor, as SDL has Kuhbeat's windows. The
+frame is one level above Kuhbeat's windows and below the other editors' frames. While another application is active,
+where those are hidden, a docked editor stays, as it looks like a part of Kuhbeat's window: the host process finds that
+window in the system's list of windows and puts the frame right above it, so that the other application's windows cover
+both. If no window of Kuhbeat's shows there, as when the user hides Kuhbeat, the frame is hidden too.
 
 ## Windows
 
@@ -184,7 +190,9 @@ AppKit's events to its windows. Each turn has an autorelease pool of its own.
 - The frames (`editorframes.mm`) are panels that take the keyboard focus on a click without making the host process the
   active application, so GNUbase keeps its menu bar.
 - They float in front of GNUbase's windows while GNUbase or one of its plug-in hosts is the active application, and are
-  hidden while another one is, as the palettes of macOS applications are.
+  hidden while another one is, as the palettes of macOS applications are. [Docked ones](#docked-editors) stay.
+- The parent of an editor's view has its origin at the top, so that a docked editor that is higher than its area is cut
+  off at the bottom.
 - While the user drags a control or a frame's border, or has a menu or a dialog of the plug-in open, AppKit runs a loop
   of its own, often for seconds. A timer in it serves the engine's requests.
 - Sizes are in points; macOS scales the views itself.
@@ -274,8 +282,11 @@ FST have none. The host process loads libwayland-client and connects to the comp
 - `tests/mcptools_tests.cpp` takes the picture through MCP, as image content and as a file, right after asking for the
   editor, and checks why there is none of a closed or floating one.
 - `tests/au_adapter_tests.mm` (macOS) opens the frame of an Audio Unit's view in a host process and checks its size, a
-  resize by the engine, its picture and that it goes with the editor. How the frames follow the active application and
-  the user's dragging has no test.
+  resize by the engine, its picture and that it goes with the editor. Also a frame docked over an area and back: its
+  size, style, level and keyboard focus, the place of an editor that is too high, and, with windows left of every
+  monitor, that it is right above the window of the engine's process there, also after a move, and hidden without it. How
+  the frames follow a change of the active application and the user's dragging has no test.
+- `tests/macwindows_tests.mm` (macOS) checks which window covers an area of another one.
 - `tests/editorframesx11_tests.cpp` (Linux) runs an X server of its own for each test (Xvfb, without which they skip,
   unless `GNUBASE_REQUIRE_XVFB` is 1, as in CI) and plays the window manager: a frame's size, title, view and hints,
   the sizes the window manager may give it, its scale, the window it is transient for and how it follows the active one,
@@ -317,11 +328,12 @@ FST have none. The host process loads libwayland-client and connects to the comp
 
 - A click on the slot name of a hosted plug-in opens its own editor (reference manual p. 563); today it opens the rack's
   control panel with the parameters.
-- Docked frames on macOS, X11 and Wayland.
+- Docked frames on X11 and Wayland.
 - On Wayland: the keys an editor didn't use, since the frame can't know them; pictures; a title bar of the frame's own
   for compositors without one; and staying in front of Kuhbeat for floating CLAP editors, which their format can't pass
   a handle to. FST editors in the X11 frames take the same way as the others but have no test there.
 - The editor header on macOS, X11 and Wayland, and for docked editors: the header shows over a frame on Windows only,
   where the host process tells GNUbase where the frame is; no header shows elsewhere.
 - User Interface Scaling per editor (reference manual p. 565).
-- On macOS, hiding the editors while GNUbase is minimized.
+- On macOS, hiding the editors while GNUbase is minimized, and showing them while its window is in full screen, which is
+  a space of its own there: that is untested.

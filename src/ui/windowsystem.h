@@ -234,7 +234,8 @@ namespace gnubase::ui
 
 		// Whether an area of the desktop that lies over the window can't be seen: the window is minimized, or another
 		// of GNUbase's windows is in front of it there. For what other processes show over a window, such as a docked
-		// plugin editor. Only Windows tells which window is in front; elsewhere only a minimized one counts.
+		// plugin editor. Only Windows and macOS tell which window is in front; elsewhere only a minimized one
+		// counts.
 		virtual bool covered(WindowId window, const Rect& area) const = 0;
 
 		// What the layer of the plugin editors' frames did with the window (WindowSpec::frameLayer): Windows tells when
