@@ -271,11 +271,11 @@ add_executable(gnubase-tests
 	prefetch_tests.cpp
 	prefetchchains_tests.cpp
 	prefetching_tests.cpp
+	presetsbrowser_ui_tests.cpp
 	profiles_tests.cpp
 	profiles_ui_tests.cpp
 	processor_tests.cpp
 	programstart_tests.cpp
-	presetsbrowser_ui_tests.cpp
 	projectdialogs_ui_tests.cpp
 	projectfiles_tests.cpp
 	projectfolder_tests.cpp

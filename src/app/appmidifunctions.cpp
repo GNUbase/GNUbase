@@ -349,8 +349,8 @@ namespace gnubase::app
 				openOnce(window, "rule-editor.rml", m_ruleEditor, attributes);
 			}});
 		m_keys.enableWhen("midi.ruleEditor", hasTarget);
-		// MIDI > Rule Editor > Apply Preset (#3375, pp. 1408, 1424, docs/features/midi-rules.md): the presets browser,
-		// which applies the preset picked to what the MIDI functions take, without opening the rule editor.
+		// MIDI > Apply Rule Preset (#3375, pp. 1408, 1424, docs/features/midi-rules.md): the presets browser, which
+		// applies the preset picked to what the MIDI functions take, without opening the rule editor.
 		m_keys.add({"midi.applyRulePreset",
 			"Opens the presets browser and applies the rule preset chosen there to the selected MIDI notes or parts.",
 			[this, targetOf](ui::Window& window, Rml::Element* zone)
@@ -363,9 +363,25 @@ namespace gnubase::app
 				for (const char* key : {"parts", "notes"})
 					if (parameters.contains(key))
 						attributes.emplace_back(key, listOf(parameters.at(key).get<std::vector<uint64_t>>()));
-				openDialog(window, "presets-browser.rml", attributes);
+				openPresetsBrowser(window, attributes);
 			}});
 		m_keys.enableWhen("midi.applyRulePreset", hasTarget);
+		// The rule editors' Preset field opens the same browser to choose a preset (#3375), which it hands to the
+		// dialog that sets the global PresetBrowserRequest before this call.
+		m_lua.addFunction("ui.presetBrowser",
+			[this](const Json& parameters)
+			{
+				if (!parameters.is_object())
+					throw std::invalid_argument("ui.presetBrowser needs a table with a library, its name");
+				const auto library = parameters.find("library");
+				if (library == parameters.end() || !library->is_string())
+					throw std::invalid_argument("ui.presetBrowser needs a table with a library, its name");
+				const auto live = parameters.find("live");
+				const bool onlyLive = live != parameters.end() && live->is_boolean() && live->get<bool>();
+				openPresetsBrowser(callingWindow(),
+					{{"library", library->get<std::string>()}, {"live", onlyLive ? "true" : "false"}});
+				return Json::object();
+			});
 		// The articulation map setup (#175, pp. 1264-1283, docs/features/articulation-maps.md), and the file dialogs of
 		// its Import Map and Export Map.
 		m_keys.add({"midi.articulationMapSetup",

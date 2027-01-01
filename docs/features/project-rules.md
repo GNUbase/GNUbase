@@ -79,7 +79,7 @@ and deselect: `project.findByRules`, and the track list and the event display se
 commands, and closes; the browser runs a preset the same way, through `resources/ui/rule-apply.lua`, which the rule
 editor uses too.
 
-Project > Project Rule Editor > Apply Preset... (`project.applyRulePreset`) opens the browser without the rule editor
+Project > Apply Project Rule Preset... (`project.applyRulePreset`) opens the browser without the rule editor
 and runs the preset chosen on what the project window selects (p. 1426). The project window selects events or markers,
 so found markers are selected when the rules find no parts or audio events, and Deselect deselects markers too. The
 track list's, the event display's and the markers' selection go to the rules as `selected`.
@@ -91,7 +91,9 @@ automation tracks and points, arranger, transpose, tempo, signature and chord ev
 NoteExp and Is valid VST 3; the actions Trim, Move to Cursor, Folder, Read, Write,
 EQ, inserts and sends bypass, insert and send slots, Lanes Active, Hide Track, Connect Input and Output and the volume
 operations; Output Name; key commands for presets and Save Changes as Preset in the presets browser, which the rule
-editor's Save Preset does instead; dragging commands between the pre and post lists and a command browser.
+editor's Save Preset does instead; renaming, deleting and moving user presets, which the manual leaves to the folder the
+browser opens (pp. 1395, 1408), while ours are all in one file, so the folder doesn't help; dragging commands between
+the pre and post lists and a command browser.
 
 ## Checks
 
@@ -109,4 +111,4 @@ markers moved before the start keeping their length, markers moved while their t
 and repeatable random values, in one undo step, undone and redone; `event.set` renaming parts; the preset library
 (listing, saving, removing, the file in the settings folder, a preset that can't be read).
 `tests/projectrules_ui_tests.cpp` drives Project > Project Rule Editor in the app with `ui::Automation`, selecting
-parts and markers; `tests/presetsbrowser_ui_tests.cpp` drives Project > Project Rule Editor > Apply Preset.
+parts and markers; `tests/presetsbrowser_ui_tests.cpp` drives Project > Apply Project Rule Preset.

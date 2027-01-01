@@ -2822,13 +2822,13 @@ namespace gnubase::app
 			"Opens the project rule editor, which finds tracks, parts and events and changes, deletes or selects them.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{ openOnce(window, "rule-editor.rml", m_ruleEditor, {{"target", "projectRules"}}); }});
-		// Project > Project Rule Editor > Apply Preset (#3375, p. 1425): the presets browser, which applies the preset
-		// picked to what the project window selects, without opening the rule editor (docs/features/project-rules.md).
+		// Project > Apply Project Rule Preset (#3375, p. 1425): the presets browser, which applies the preset picked
+		// to what the project window selects, without opening the rule editor (docs/features/project-rules.md).
 		m_keys.add({"project.applyRulePreset",
 			"Opens the presets browser and applies the project rule preset chosen there to what the project window "
 			"selects.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
-			{ openDialog(window, "presets-browser.rml", {{"library", "projectRules"}, {"mode", "apply"}}); }});
+			{ openPresetsBrowser(window, {{"library", "projectRules"}, {"mode", "apply"}}); }});
 		addConvertTracks();
 		m_lua.addFunction("ui.projectSelection",
 			[this](const engine::Json& /*parameters*/)
@@ -6832,6 +6832,18 @@ namespace gnubase::app
 		Rml::ElementDocument& opened = openDialog(window, name, attributes);
 		open = opened.GetObserverPtr();
 		return opened;
+	}
+
+	void AppUi::openPresetsBrowser(ui::Window& window,
+		const std::vector<std::pair<std::string, std::string>>& attributes)
+	{
+		// One browser at a time: a second document would share the first one's table in the UI's Lua and run its presets
+		// on the other's parts. The attributes say what it shows, a library besides another, so one that is open gives
+		// way to this caller's rather than coming to the front with what it was made with.
+		if (auto* document = dynamic_cast<Rml::ElementDocument*>(m_presetsBrowser.get());
+			document != nullptr && document->GetParentNode() != nullptr)
+			document->Close();
+		openOnce(window, "presets-browser.rml", m_presetsBrowser, attributes);
 	}
 
 	void AppUi::showMidiRemoteEditor(const std::string& surface)

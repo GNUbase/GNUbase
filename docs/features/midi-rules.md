@@ -121,7 +121,7 @@ rules the engine refuses, keep the dialog open with the message; for a value tha
 too, and for rules the engine refuses the module it names shows (its messages say `modules[i]`, from 0). Choosing
 another module puts that module's preset into its field (#1143).
 
-MIDI > Rule Editor > Apply Preset... (`midi.applyRulePreset`) opens the same browser without the rule editor and runs
+MIDI > Apply Rule Preset... (`midi.applyRulePreset`) opens the same browser without the rule editor and runs
 the preset chosen on what the MIDI functions work on, in one undo step (p. 1408); a preset whose function is select
 shows how many events it found instead, as the rule editor's Apply does. The rule editor and the browser run rules
 through `resources/ui/rule-apply.lua`, so the two cannot drift apart.
@@ -163,5 +163,5 @@ inspector's Input Transformer (modes, Open Panel..., the track's modules, a valu
 button showing and hiding the filters and actions.
 `tests/presetsbrowser_ui_tests.cpp` drives the presets browser: the two roots and a preset's folder, Expand All and
 Collapse All, the search by name and by category, the preset chosen coming into the rule editor with its rules, a user
-preset in the folder its name makes, Show User Presets Location, MIDI > Rule Editor > Apply Preset running a preset,
+preset in the folder its name makes, Show User Presets Location, MIDI > Apply Rule Preset running a preset,
 the input transformer's browser leaving out what it can't apply, and no untranslated text in pseudo mode.

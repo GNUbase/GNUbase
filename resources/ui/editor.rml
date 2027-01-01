@@ -90,7 +90,7 @@
 		<menuseparator/>
 		<!-- docs/features/midi-rules.md -->
 		<menuitem command="midi.ruleEditor" data-i18n="menu.midi.ruleEditor">Rule Editor...</menuitem>
-		<menuitem command="midi.applyRulePreset" data-i18n="menu.midi.applyRulePreset">Apply Preset...</menuitem>
+		<menuitem command="midi.applyRulePreset" data-i18n="menu.midi.applyRulePreset">Apply Rule Preset...</menuitem>
 		<!-- docs/features/articulation-maps.md -->
 		<menuitem command="midi.articulationMapSetup" data-i18n="menu.midi.articulationMapSetup">Articulation Map Setup...</menuitem>
 		<!-- docs/features/drum-editor.md -->

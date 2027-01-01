@@ -44,7 +44,9 @@ Lua reaches the engine only through the engine API, like every other client.
   (`resources/ui/<name>.rml`) over the calling document, as `AppUi::openDialog` shows its dialogs, with the table's
   other members as the document's attributes for its Lua, each a string, a number or a boolean:
   `gnubase.ui.openDialog{name = "cue-value.rml", mode = "sends", slot = "1", all = "false"}` opens the cue value
-  dialog ([control-room.md](control-room.md)). The name is a file in resources/ui, not a path. The app also adds `gnubase.ui.formatTimecode` and
+  dialog ([control-room.md](control-room.md)). The name is a file in resources/ui, not a path, and it opens a document
+  of its own each time; `gnubase.ui.presetBrowser{library = "midiRules", live = false}` opens the one presets browser
+  instead ([midi-rules.md](midi-rules.md)), which the rule editors' Preset field calls. The app also adds `gnubase.ui.formatTimecode` and
   `gnubase.ui.parseTimecode`, which the project setup dialog converts timecodes with
   ([project-setup.md](project-setup.md)), and `gnubase.ui.parseTime`, which the add track dialog reads a ruler track's
   time offset with ([ruler-tracks.md](ruler-tracks.md)), and `gnubase.ui.formatPosition` and

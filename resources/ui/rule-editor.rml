@@ -701,8 +701,8 @@
 		function editor.browse(document)
 			fixedFailure = false
 			PresetBrowserRequest = {onChoose = function(preset) editor.choosePreset(document, preset) end}
-			gnubase.ui.openDialog{name = "presets-browser.rml", library = editor.project and "projectRules" or
-				"midiRules", live = editor.input and "true" or "false"}
+			gnubase.ui.presetBrowser{library = editor.project and "projectRules" or "midiRules",
+				live = editor.input or false}
 		end
 
 		-- Whether two values are alike: numbers by value, tables by their keys.
@@ -1021,9 +1021,6 @@
 			if #editor.notes > 0 then
 				parameters.notes = editor.notes
 			end
-			-- A rule that tests where an event lies by a cycle marker finds the notes in the zone of the one the
-			-- project window selects, as in the project rule editor.
-			RuleApply.marked(parameters)
 			if rules["function"] == "select" then
 				message(document, gnubase.ui.translate{id="ruleEditor.eventsFound",
 					count = RuleApply.midi(parameters, rules)})

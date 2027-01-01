@@ -7,6 +7,7 @@
 #include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
+#include "ui/markers.h"
 #include "uiapp.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -85,12 +86,14 @@ namespace
 		}
 
 		// The presets browser's rows, in the order they show, as their values: a list item's value is its value
-		// attribute, not a form control's value.
+		// attribute, not a form control's value. The tree holds every row and the list hides those under a collapsed
+		// folder itself, so only the visible ones count.
 		std::vector<std::string> rows()
 		{
 			std::vector<std::string> values;
 			for (const Json& row : elements("#preset-browser-tree listitem"))
-				values.push_back(row.value("attributes", Json::object()).value("value", std::string()));
+				if (row.at("visible").get<bool>())
+					values.push_back(row.value("attributes", Json::object()).value("value", std::string()));
 			return values;
 		}
 
@@ -98,6 +101,51 @@ namespace
 		{
 			const std::vector<std::string> all = rows();
 			return std::find(all.begin(), all.end(), value) != all.end();
+		}
+
+		// The row of a folder or a root, by its value, and the arrow that opens and closes it.
+		static std::string rowOf(const std::string& value) { return "listitem[value=\"" + value + "\"]"; }
+		static std::string toggleOf(const std::string& value) { return rowOf(value) + " .tree-toggle"; }
+
+		std::string attribute(const std::string& selector, const std::string& name)
+		{
+			const Json found = elements(selector);
+			return found.empty() ? std::string()
+								 : found[0].value("attributes", Json::object()).value(name, std::string());
+		}
+
+		bool hasAttribute(const std::string& selector, const std::string& name)
+		{
+			const Json found = elements(selector);
+			return !found.empty() && found[0].value("attributes", Json::object()).contains(name);
+		}
+
+		bool focused(const std::string& selector)
+		{
+			const Json found = elements(selector);
+			return !found.empty() && found[0].dump().find("\"focus\"") != std::string::npos;
+		}
+
+		// The keys' focus on a control, as the user reaches it: a click, which a text field takes, and otherwise Tab
+		// or Shift+Tab from the control that has it.
+		void focusOn(const std::string& selector)
+		{
+			const auto step = [this]
+			{
+				app.shell().step(std::chrono::milliseconds(0));
+			};
+			for (int click = 0; click < 2 && !focused(selector); ++click)
+			{
+				app.ui().click(std::nullopt, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+				step();
+			}
+			for (const char* key : {"Tab", "Shift+Tab"})
+				for (int press = 0; press < 16 && !focused(selector); ++press)
+				{
+					app.ui().key(std::nullopt, key);
+					step();
+				}
+			REQUIRE(focused(selector));
 		}
 
 		// Expand All, once the tree shows its roots: the browser's Lua fills the tree when it shows, so a click
@@ -213,15 +261,105 @@ TEST_CASE("the presets browser shows the user's presets in their folders and ope
 	f.click("#rule-editor-cancel");
 }
 
-TEST_CASE(
-	"MIDI > Rule Editor > Apply Preset and Project > Project Rule Editor > Apply Preset run the preset picked", "[ui]")
+TEST_CASE("a click on a folder's arrow opens and closes it, the tree holding every row", "[ui]")
 {
 	Fixture f;
 	f.display.select({f.part});
 
-	// MIDI: the preset applies to the selected part, as the rule editor's Apply would.
+	f.open("midi-menu", "midi.ruleEditor", "#rule-editor");
+	f.click("#rule-editor-preset");
+	REQUIRE(f.app.waitUntil([&] { return f.shown("#preset-browser"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+
+	// Both roots start closed, with an arrow that opens them, although their folders and presets are in the tree.
+	CHECK(f.offers("root:factory"));
+	CHECK(f.shown(f.toggleOf("root:factory")));
+	CHECK(!f.offers("folder:factory:Transform"));
+	f.click(f.toggleOf("root:factory"));
+	REQUIRE(f.app.waitUntil([&] { return f.offers("folder:factory:Delete"); }));
+	CHECK(!f.offers("preset:Delete/Short notes"));
+	// A folder opens by its arrow too, and the presets in it show.
+	f.click(f.toggleOf("folder:factory:Delete"));
+	REQUIRE(f.app.waitUntil([&] { return f.offers("preset:Delete/Short notes"); }));
+	// The root closes again, the presets under it going with it, and its arrow stays for opening it anew.
+	f.click(f.toggleOf("root:factory"));
+	REQUIRE(f.app.waitUntil([&] { return !f.offers("preset:Delete/Short notes") && !f.offers("folder:factory:Delete"); }));
+	CHECK(f.shown(f.toggleOf("root:factory")));
+	f.click("#preset-browser-cancel");
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#preset-browser").empty(); }));
+	f.click("#rule-editor-cancel");
+}
+
+TEST_CASE("the presets browser runs a preset only for OK, and only while the tree shows it", "[ui]")
+{
+	Fixture f;
+	f.display.select({f.part});
+
+	f.open("midi-menu", "midi.applyRulePreset", "#preset-browser");
+	f.expand();
+	REQUIRE(f.app.waitUntil([&] { return f.offers("preset:Delete/Short notes"); }));
+	f.click(f.rowOf("preset:Delete/Short notes"));
+
+	// A space goes where the focus is, not to a handler of the dialog's: it stays in the tree and the notes stay as
+	// they are, where a space used to run the preset and close the browser.
+	f.app.ui().key(std::nullopt, "Space");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.shown("#preset-browser"));
+	CHECK(f.pitches() == std::vector<int>{60, 64, 67});
+
+	// Typed into the search field, a space searches: the field's own text, and nothing runs.
+	f.focusOn("#preset-browser-search");
+	f.app.ui().text(std::nullopt, " ");
+	REQUIRE(f.app.waitUntil([&] { return f.attribute("#preset-browser-search", "value") == " "; }));
+	CHECK(f.shown("#preset-browser"));
+	CHECK(f.pitches() == std::vector<int>{60, 64, 67});
+
+	// The search that hides the preset chosen drops it: no row is selected, OK can't run what the tree doesn't offer,
+	// and nothing runs.
+	f.app.ui().key(std::nullopt, "Ctrl+A");
+	f.app.ui().text(std::nullopt, "octave");
+	REQUIRE(f.app.waitUntil([&] { return !f.offers("preset:Delete/Short notes"); }));
+	CHECK(f.attribute("#preset-browser-tree", "value").empty());
+	CHECK(f.hasAttribute("#preset-browser-ok", "disabled"));
+	f.click("#preset-browser-ok");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.shown("#preset-browser"));
+	CHECK(f.pitches() == std::vector<int>{60, 64, 67});
+
+	// Return on the focused Cancel cancels, the preset chosen staying unrun.
+	f.focusOn("#preset-browser-search");
+	f.app.ui().key(std::nullopt, "Ctrl+A");
+	f.app.ui().text(std::nullopt, "Short");
+	REQUIRE(f.app.waitUntil([&] { return f.offers("preset:Delete/Short notes"); }));
+	f.click(f.rowOf("preset:Delete/Short notes"));
+	f.focusOn("#preset-browser-cancel");
+	f.app.ui().key(std::nullopt, "Return");
+	CHECK(f.app.waitUntil([&] { return f.elements("#preset-browser").empty(); }));
+	CHECK(f.pitches() == std::vector<int>{60, 64, 67});
+}
+
+TEST_CASE(
+	"MIDI > Apply Rule Preset and Project > Apply Project Rule Preset run the preset picked", "[ui]")
+{
+	Fixture f;
+	f.display.select({f.part});
+
+	// A preset whose function selects finds and changes nothing: the browser shows how many events it found and stays
+	// open, as the rule editor's Apply does (p. 1408). The notes C3, E3 and G3 are above C3, all but the first.
 	f.open("midi-menu", "midi.applyRulePreset", "#preset-browser");
 	CHECK(f.text("#preset-browser-ok") == "Apply");
+	f.expand();
+	REQUIRE(f.app.waitUntil([&] { return f.offers("preset:Select/Notes above C3"); }));
+	f.click(f.rowOf("preset:Select/Notes above C3"));
+	f.click("#preset-browser-ok");
+	CHECK(f.app.waitUntil([&] { return f.text("#preset-browser-message") == "2 events found"; }));
+	CHECK(f.shown("#preset-browser"));
+	CHECK(f.pitches() == std::vector<int>{60, 64, 67});
+	f.click("#preset-browser-cancel");
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#preset-browser").empty(); }));
+
+	// MIDI: the preset applies to the selected part, as the rule editor's Apply would.
+	f.open("midi-menu", "midi.applyRulePreset", "#preset-browser");
 	f.expand();
 	REQUIRE(f.app.waitUntil([&] { return f.offers("preset:Transform/Octave up"); }));
 	f.click("listitem[value=\"preset:Transform/Octave up\"]");
@@ -238,6 +376,44 @@ TEST_CASE(
 	CHECK(f.app.waitUntil([&] { return f.elements("#preset-browser").empty(); }));
 	CHECK(f.app.waitUntil([&] { return f.display.selection().empty(); })); // no part is muted
 }
+
+TEST_CASE("the presets browser finds the events in the cycle marker the project window selects", "[ui]")
+{
+	Fixture f;
+	f.display.select({f.part});
+	// A cycle marker from the start of the bar to 640 ticks, which holds the notes at 0 and 480, not the one at 840.
+	const uint64_t markers = f.app.call("track.add", {{"type", "marker"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t marker = f.app
+								.call("marker.add",
+									{{"type", "cycle"}, {"track", markers}, {"position", 0},
+										{"end", 640 * (g_quarter / 480)}, {"name", "Verse"}})
+								.at("marker")
+								.at("id")
+								.get<uint64_t>();
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().markerLines()->markers().markers.size() == 1; }));
+	// The project window selects events or markers, and the MIDI Apply Preset command needs the part: the marker comes
+	// beside it (pick would clear the events), since what the browser has to pass on is the marker.
+	f.app.appUi().markerLines()->setSelection({marker});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().markerLines()->selection() == std::vector<uint64_t>{marker}; }));
+	f.app.call("midiRules.savePreset",
+		{{"name", "Zone/In the marker"},
+			{"rules",
+				{{"filters",
+					 Json::array({{{"target", "position"}, {"condition", "insideSelectedMarker"}}})},
+					{"function", "select"}}}});
+
+	// The browser passes the marker as the rule editor does, so the preset finds its zone's events there too.
+	f.open("midi-menu", "midi.applyRulePreset", "#preset-browser");
+	f.expand();
+	REQUIRE(f.app.waitUntil([&] { return f.offers("preset:Zone/In the marker"); }));
+	f.click(f.rowOf("preset:Zone/In the marker"));
+	f.click("#preset-browser-ok");
+	CHECK(f.app.waitUntil([&] { return f.text("#preset-browser-message") == "2 events found"; }));
+	CHECK(f.shown("#preset-browser"));
+	f.click("#preset-browser-cancel");
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#preset-browser").empty(); }));
+}
+
 
 TEST_CASE(
 	"the presets browser has no untranslated text in pseudo mode, and the input transformer keeps its presets", "[ui]")

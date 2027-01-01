@@ -60,18 +60,17 @@ function RuleApply.project(parameters, rules)
 end
 
 -- The rules on MIDI parts and notes, which parameters names: how many events midi.findByRules found for select, and
--- nothing for the functions that apply.
+-- nothing for the functions that apply. A rule that tests where an event lies by a cycle marker finds the events in the
+-- zone of the one the project window selects, so the rule editor and the presets browser both have it.
 function RuleApply.midi(parameters, rules)
 	rules = rules or parameters.rules or {}
+	if parameters.marker == nil then
+		marked(parameters, gnubase.ui.projectSelection().markers)
+	end
 	if rules["function"] == "select" then
 		local found = gnubase.midi.findByRules(parameters)
 		return #found.notes + #found.controllers
 	end
 	gnubase.midi.applyRules(parameters)
 	return nil
-end
-
--- The cycle marker the project window selects, for the rule editor's own midi.applyRules parameters.
-function RuleApply.marked(parameters)
-	marked(parameters, gnubase.ui.projectSelection().markers)
 end
