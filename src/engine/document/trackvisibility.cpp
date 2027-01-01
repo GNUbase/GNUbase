@@ -132,10 +132,10 @@ namespace gnubase::engine
 	// Undo Visibility Change keeps the last 10 changes of the tracks (reference manual pp. 456-457).
 	void recordTrackVisibility(Project& project, const TrackVisibility& before)
 	{
-		constexpr size_t g_visibilitySteps = 10;
+		constexpr size_t visibilitySteps = 10;
 		auto& [undone, redone] = project.trackVisibilityHistory;
 		undone.push_back(before);
-		if (undone.size() > g_visibilitySteps)
+		if (undone.size() > visibilitySteps)
 			undone.erase(undone.begin());
 		redone.clear();
 	}
