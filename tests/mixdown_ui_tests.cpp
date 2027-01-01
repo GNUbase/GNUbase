@@ -1202,7 +1202,7 @@ TEST_CASE("mixdown naming schemes are saved, loaded and deleted in the dialog", 
 	click(app, "#mixdown-scheme-delete");
 	REQUIRE(app.waitUntil([&] { return app.call("mixdown.namingSchemes").at("presets").size() == 1; }));
 	CHECK(app.call("mixdown.namingSchemes").at("presets")[0].at("name") == "External");
-	CHECK(element(app, "#mixdown-scheme-preset").at("options").size() == 2);
+	REQUIRE(app.waitUntil([&] { return element(app, "#mixdown-scheme-preset").at("options").size() == 2; }));
 	click(app, "#mixdown-cancel");
 }
 
