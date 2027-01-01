@@ -80,9 +80,9 @@ commands, and closes; the browser runs a preset the same way, through `resources
 editor uses too.
 
 Project > Project Rule Editor > Apply Preset... (`project.applyRulePreset`) opens the browser without the rule editor
-and runs the preset chosen on what the project window selects (p. 1426). The project window selects events or markers, so found markers are selected when the rules find no parts or
-audio events, and Deselect deselects markers too. The track list's, the event display's and the markers' selection go
-to the rules as `selected`.
+and runs the preset chosen on what the project window selects (p. 1426). The project window selects events or markers,
+so found markers are selected when the rules find no parts or audio events, and Deselect deselects markers too. The
+track list's, the event display's and the markers' selection go to the rules as `selected`.
 
 ## Not yet
 

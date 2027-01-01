@@ -17,19 +17,19 @@
 			width: 460dp;
 		}
 
-		.browser-row
+		.row
 		{
 			display: flex;
 			align-items: center;
 			margin: 8dp 12dp 0 12dp;
 		}
 
-		.browser-row input.text
+		.row input.text
 		{
 			flex: 1;
 		}
 
-		.browser-row button
+		.row button
 		{
 			margin-left: 6dp;
 		}
@@ -50,8 +50,12 @@
 			margin: 8dp 12dp 0 12dp;
 		}
 	</style>
+	<script src="rule-apply.lua"/>
 	<script>
-		PresetBrowser = {}
+		-- The browser's state: the library's presets, the trees of the two roots, the rows shown and the folders that
+		-- are expanded, which open fills. They start empty, so that a click before the browser's first show does
+		-- nothing instead of failing.
+		PresetBrowser = {presets = {}, trees = {}, rows = {}, keys = {}, expanded = {}}
 		local browser = PresetBrowser
 
 		local function escape(text)
@@ -267,14 +271,18 @@
 				return
 			end
 			message(document, "", false)
+			local rules = browser.chosen.rules
 			local ok, failure = pcall(function()
 				if browser.request ~= nil and browser.request.onChoose ~= nil then
 					browser.request.onChoose(browser.chosen)
 				elseif browser.project then
-					RuleApply.project({preset = browser.chosen.name}, browser.chosen.rules)
+					RuleApply.project({rules = rules}, rules)
 				else
-					RuleApply.midi({preset = browser.chosen.name, parts = browser.parts, notes = browser.notes},
-						browser.chosen.rules)
+					local parameters = {parts = browser.parts, rules = rules}
+					if #browser.notes > 0 then
+						parameters.notes = browser.notes
+					end
+					RuleApply.midi(parameters, rules)
 				end
 			end)
 			if not ok then
@@ -334,7 +342,7 @@
 	data-i18n-document-title="presetBrowser.title">
 	<dialog id="preset-browser" onkeydown="PresetBrowser.key(document, event)">
 		<div class="dialog-titlebar" data-i18n="presetBrowser.title"/>
-		<div class="browser-row">
+		<div class="row">
 			<input type="text" class="text" id="preset-browser-search" autofocus="autofocus"
 				data-i18n-title="presetBrowser.search" data-i18n-help="help.dialog.presetsBrowser.search"
 				onchange="PresetBrowser.filter(document)"
@@ -346,7 +354,7 @@
 		</div>
 		<listview id="preset-browser-tree" onchange="PresetBrowser.select(document)"
 			ontoggle="PresetBrowser.toggle(document, event)"/>
-		<div class="browser-row buttons">
+		<div class="row buttons">
 			<span id="preset-browser-message"/>
 			<button id="preset-browser-location" onclick="PresetBrowser.showLocation(document)"
 				data-i18n="presetBrowser.showLocation" data-i18n-help="help.dialog.presetsBrowser.location"/>

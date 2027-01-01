@@ -29,7 +29,7 @@ namespace
 	struct Fixture
 	{
 		explicit Fixture(bool pseudoLocalized = false)
-			: app{{1024, 720}, pseudoLocalized}, display(app.appUi().showProject())
+			: app{{1024, 700}, pseudoLocalized}, display(app.appUi().showProject())
 		{
 			track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
 			part = app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * g_quarter}})
@@ -84,12 +84,13 @@ namespace
 			app.shell().step(std::chrono::milliseconds(0)); // its Lua fills it when it shows
 		}
 
-		// The presets browser's rows, in the order they show, as their values.
+		// The presets browser's rows, in the order they show, as their values: a list item's value is its value
+		// attribute, not a form control's value.
 		std::vector<std::string> rows()
 		{
 			std::vector<std::string> values;
 			for (const Json& row : elements("#preset-browser-tree listitem"))
-				values.push_back(row.value("value", std::string()));
+				values.push_back(row.value("attributes", Json::object()).value("value", std::string()));
 			return values;
 		}
 
@@ -97,6 +98,14 @@ namespace
 		{
 			const std::vector<std::string> all = rows();
 			return std::find(all.begin(), all.end(), value) != all.end();
+		}
+
+		// Expand All, once the tree shows its roots: the browser's Lua fills the tree when it shows, so a click
+		// before that finds no rows to expand.
+		void expand()
+		{
+			REQUIRE(app.waitUntil([this] { return !rows().empty(); }));
+			click("#preset-browser-expand");
 		}
 
 		std::vector<int> pitches()
@@ -132,7 +141,7 @@ TEST_CASE("the presets browser shows the presets in folders, narrows them by a s
 	CHECK(!f.offers("preset:Transform/Octave up"));
 
 	// Expand All shows every folder and preset: a preset's category is its folder, and the row shows its own name.
-	f.click("#preset-browser-expand");
+	f.expand();
 	CHECK(f.app.waitUntil([&] { return f.offers("preset:Transform/Octave up"); }));
 	CHECK(f.offers("folder:factory:Transform"));
 	CHECK(f.offers("preset:Delete/Short notes"));
@@ -156,7 +165,7 @@ TEST_CASE("the presets browser shows the presets in folders, narrows them by a s
 
 	// The preset chosen comes into the rule editor's field with its rules, and Apply changes the notes.
 	REQUIRE(f.app.waitUntil([&] { return f.offers("root:factory"); }));
-	f.click("#preset-browser-expand");
+	f.expand();
 	REQUIRE(f.app.waitUntil([&] { return f.offers("preset:Transform/Octave up"); }));
 	f.click("listitem[value=\"preset:Transform/Octave up\"]");
 	f.click("#preset-browser-ok");
@@ -183,12 +192,13 @@ TEST_CASE("the presets browser shows the user's presets in their folders and ope
 	f.click("#rule-editor-preset");
 	REQUIRE(f.app.waitUntil([&] { return f.shown("#preset-browser"); }));
 	f.app.shell().step(std::chrono::milliseconds(0));
-	f.click("#preset-browser-expand");
+	f.expand();
 	// The name's folder comes before the preset, under the user's presets.
 	REQUIRE(f.app.waitUntil([&] { return f.offers("preset:Mine/Slow"); }));
 	CHECK(f.offers("root:user"));
 	CHECK(f.offers("folder:user:Mine"));
-	CHECK(std::find(f.rows().begin(), f.rows().end(), "preset:Mine/Slow") != f.rows().end());
+	const std::vector<std::string> rows = f.rows();
+	CHECK(std::find(rows.begin(), rows.end(), "preset:Mine/Slow") != rows.end());
 
 	// Show User Presets Location opens the settings folder that holds the user's presets.
 	std::vector<std::filesystem::path> opened;
@@ -212,7 +222,7 @@ TEST_CASE(
 	// MIDI: the preset applies to the selected part, as the rule editor's Apply would.
 	f.open("midi-menu", "midi.applyRulePreset", "#preset-browser");
 	CHECK(f.text("#preset-browser-ok") == "Apply");
-	f.click("#preset-browser-expand");
+	f.expand();
 	REQUIRE(f.app.waitUntil([&] { return f.offers("preset:Transform/Octave up"); }));
 	f.click("listitem[value=\"preset:Transform/Octave up\"]");
 	f.click("#preset-browser-ok");
@@ -221,7 +231,7 @@ TEST_CASE(
 
 	// Project: a preset whose function selects selects what it finds in the project window.
 	f.open("project-menu", "project.applyRulePreset", "#preset-browser");
-	f.click("#preset-browser-expand");
+	f.expand();
 	REQUIRE(f.app.waitUntil([&] { return f.offers("preset:Select/Muted parts and events"); }));
 	f.click("listitem[value=\"preset:Select/Muted parts and events\"]");
 	f.click("#preset-browser-ok");
@@ -239,7 +249,7 @@ TEST_CASE(
 	f.click("#rule-editor-preset");
 	REQUIRE(f.app.waitUntil([&] { return f.shown("#preset-browser"); }));
 	f.app.shell().step(std::chrono::milliseconds(0));
-	f.click("#preset-browser-expand");
+	f.expand();
 	REQUIRE(f.app.waitUntil([&] { return f.offers("preset:Transform/Octave up"); }));
 	const Json found = f.app.ui().dom(std::nullopt, "#preset-browser", 32).at("elements");
 	REQUIRE(found.size() == 1);
@@ -254,7 +264,7 @@ TEST_CASE(
 	f.click("#rule-editor-preset");
 	REQUIRE(f.app.waitUntil([&] { return f.shown("#preset-browser"); }));
 	f.app.shell().step(std::chrono::milliseconds(0));
-	f.click("#preset-browser-expand");
+	f.expand();
 	REQUIRE(f.app.waitUntil([&] { return f.offers("preset:Transform/Octave up"); }));
 	CHECK(f.offers("preset:Input/Sustain pedal to bass drum"));
 	CHECK(!f.offers("preset:Select/Notes above C3"));

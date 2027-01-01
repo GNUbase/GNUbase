@@ -103,7 +103,7 @@ namespace
 			REQUIRE(app.waitUntil([this] { return elements("#preset-browser").empty(); }));
 		}
 
-		// The index of a preset in the dialog's list, after the empty choice.
+		// The preset's place in the engine's library, numbered from one, so that zero means it isn't there.
 		int presetIndex(const std::string& name)
 		{
 			const Json presets = app.call("projectRules.presets").at("presets");

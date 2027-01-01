@@ -152,12 +152,14 @@ namespace
 		{
 			click("#rule-editor-preset");
 			REQUIRE(app.waitUntil([this] { return shown("#preset-browser"); }));
-			app.shell().step(std::chrono::milliseconds(0)); // its Lua fills it when it shows
+			// Its Lua fills the tree when the browser shows, so Expand All waits for the roots.
+			REQUIRE(app.waitUntil([this] { return !elements("#preset-browser-tree listitem").empty(); }));
 			click("#preset-browser-expand");
 			std::vector<std::string> names;
-			for (const Json& row : elements("listitem"))
+			for (const Json& row : elements("#preset-browser-tree listitem"))
 			{
-				const std::string value = row.value("value", std::string());
+				// A list item's value is its value attribute, not a form control's value.
+				const std::string value = row.value("attributes", Json::object()).value("value", std::string());
 				if (value.rfind("preset:", 0) == 0)
 					names.push_back(value.substr(7));
 			}
@@ -166,7 +168,7 @@ namespace
 			return names;
 		}
 
-		// The index of a preset in the dialog's list, after the empty choice.
+		// The preset's place in the engine's library, numbered from one, so that zero means it isn't there.
 		int presetIndex(const std::string& name)
 		{
 			const Json presets = app.call("midiRules.presets").at("presets");

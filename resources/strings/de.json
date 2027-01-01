@@ -225,6 +225,10 @@
 	"gridType.subframe": "Subframe",
 	"gridType.twoFrames": "2 Frames",
 	"help.dialog.exportVideo": "Ersetzt das Audio in den Dateien der ausgewählten Video-Events durch den Mixdown eines Stereo-Ausgangsbusses: die Events, den Ordner und den Dateinamenszusatz, den Bus und ob der Export in Echtzeit läuft.",
+	"help.dialog.presetsBrowser": "Die Regel-Presets als Baum: die eigenen und die Werks-Presets nach Kategorie, mit einer Suche und dem Ordner, in dem sie liegen.",
+	"help.dialog.presetsBrowser.location": "Öffnet den Ordner, in dem Kuhbeat die eigenen Presets ablegt.",
+	"help.dialog.presetsBrowser.search": "Zeigt nur die Presets, deren Name oder Kategorie den Text enthält.",
+	"help.dialog.ruleEditor.preset": "Öffnet den Preset-Browser, der die Regel-Presets als Baum zeigt; das gewählte steht hier und seine Regeln in den Listen darunter.",
 	"help.dialog.syncSetup": "Richtet ein, was das Projekt folgt, etwa dem Timecode eines anderen Geräts, an welche MIDI-Ports es MIDI-Clock und MIDI-Timecode sendet, und die MIDI-Machine-Control in beide Richtungen. Änderungen gelten sofort.",
 	"help.midiRemote.controller": "Der MIDI-Controller, dessen Oberfläche die MIDI-Remote-Registerkarte zeigt. Vorheriger und Nächster wählen einen anderen; die Anzeige leuchtet, während ein anderer Controller MIDI-Daten sendet.",
 	"help.midiRemote.infoLine": "Die MIDI-Remote-Infoleiste zeigt den Controller, seine Mapping-Seite, den Zoom, die zuletzt berührten und überfahrenen Regler und die Skriptwerkzeuge.",
@@ -570,7 +574,6 @@
 	"menu.media.selectInProject": "Im Projekt auswählen",
 	"menu.midi": "MIDI",
 	"menu.midi.articulationMapSetup": "Artikulations-Maps einrichten...",
-	"menu.midi.applyRulePreset": "Preset anwenden...",
 	"menu.midi.applyRulePreset": "Preset anwenden...",
 	"menu.midi.bounceMidi": "MIDI zusammenfassen",
 	"menu.midi.calculateTempoFromMidiEvents": "Tempo aus MIDI-Events berechnen...",
@@ -1712,9 +1715,5 @@
 	"pluginHeader.functions": "Funktionen",
 	"undo.dialog.pluginAutomation": "Plug-in-Automation",
 	"help.dialog.pluginEditorHeader": "Die Kopfzeile des Plug-in-Editors: Schalter, Automation, A/B-Einstellungen, Sidechain, Presets und Funktionen des Plug-ins.",
-	"help.dialog.pluginPresetSave": "Speichert ein Plug-in-Preset unter dem eingegebenen Namen, wahlweise als Standard-Preset des Plug-ins.",
-	"help.dialog.presetsBrowser": "Die Regel-Presets als Baum: die eigenen und die Werks-Presets nach Kategorie, mit einer Suche und dem Ordner, in dem sie liegen.",
-	"help.dialog.presetsBrowser.location": "Öffnet den Ordner, in dem Kuhbeat die eigenen Presets ablegt.",
-	"help.dialog.presetsBrowser.search": "Zeigt nur die Presets, deren Name oder Kategorie den Text enthält.",
-	"help.dialog.ruleEditor.preset": "Öffnet den Preset-Browser, der die Regel-Presets als Baum zeigt; das gewählte steht hier und seine Regeln in den Listen darunter."
+	"help.dialog.pluginPresetSave": "Speichert ein Plug-in-Preset unter dem eingegebenen Namen, wahlweise als Standard-Preset des Plug-ins."
 }
