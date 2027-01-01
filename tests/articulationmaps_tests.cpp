@@ -869,8 +869,8 @@ TEST_CASE("note.setArticulation sets an attribute in place of its group's, or ta
 	f.call("track.set", {{"track", f.track}, {"articulationMap", map.at("id")}});
 	const Json added = f.call("note.add",
 		{{"part", f.part},
-			{"notes", {{{"position", 0}, {"length", g_quarter}, {"pitch", 60}},
-						  {{"position", g_quarter}, {"length", g_quarter}, {"pitch", 64}}}}});
+			{"notes", {{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}},
+						  {{"position", g_quarter}, {"length", g_quarter}, {"pitch", 64}, {"velocity", 0.5}}}}});
 	const auto first = added.at("notes").at(0).at("id").get<uint64_t>();
 	const auto second = added.at("notes").at(1).at("id").get<uint64_t>();
 	f.call("note.set", {{"part", f.part}, {"notes", {{{"id", first}, {"articulations", {"Staccato", "SulTasto"}}}}}});

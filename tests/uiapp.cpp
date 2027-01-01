@@ -141,6 +141,7 @@ namespace gnubase::test
 
 	engine::Json UiApp::call(const std::string& command, const engine::Json& parameters)
 	{
+		std::cerr << "DEBUG call " << command << std::endl;
 		const engine::Result result = engine::Client(*m_engine).call(command, parameters, g_waitTimeout);
 		INFO(command << ": " << result.error);
 		REQUIRE(result.ok());

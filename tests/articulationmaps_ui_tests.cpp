@@ -1367,7 +1367,8 @@ TEST_CASE("a key switch or program change from the MIDI keyboard becomes the pic
 	const auto triggers = [&f]
 	{
 		std::vector<int> found;
-		for (const Json& slot : f.maps().at(0).at("slots"))
+		const Json maps = f.maps(); // the temporary must outlive the loop over its slots
+		for (const Json& slot : maps.at(0).at("slots"))
 			found.push_back(slot.at("trigger").is_null() ? -1 : slot.at("trigger").get<int>());
 		return found;
 	};
