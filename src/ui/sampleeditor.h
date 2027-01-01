@@ -142,7 +142,7 @@ namespace gnubase::ui
 		bool clickPitch(Rml::Element& target, const std::string& id);
 		// Sends a command for the segments selected, or without one for all that the event reaches.
 		void sendPitch(const char* command, engine::Json parameters = engine::Json::object());
-		std::optional<engine::Json> withPitchSelection(engine::Json parameters) const;
+		std::optional<engine::Json> withPitchSelection(engine::Json parameters, bool byEvent = false) const;
 		bool pressPitch(const Rml::Event& event, Rml::Element& target); // false beside the segments
 		void movePitch(const Rml::Event& event);
 		void movePitchHandle(const Rml::Event& event);
@@ -154,6 +154,20 @@ namespace gnubase::ui
 		void deletePitch();
 		bool pressPitchKey(const Rml::Event& event);
 		void renderPitch();
+		void renderPitchGuides(Rml::Element& guides, double range);
+		void renderScaleAssistant();
+		void askScaleSuggestions();
+		std::vector<int> scaleNotesAt(int64_t frame) const;
+		double snapToScale(double pitch, int64_t frame, const std::string& snapMode) const;
+		engine::Json scaleTargetParameters() const;
+		bool useEditorScale() const;
+		bool useChordTrack() const;
+		bool showScaleNoteGuides() const;
+		bool snapPitchEditing() const;
+		bool scaleAssistantActive() const;
+		int scaleRoot() const;
+		std::string scaleType() const;
+		std::string chordTrackMode() const;
 		// The pointer for what a press with the modifiers held does there (docs/features/pointers.md).
 		void showPointer(HeldModifiers keys, Rml::Element& target);
 		void changed(Rml::Event& event, Rml::Element& target);
@@ -259,6 +273,9 @@ namespace gnubase::ui
 		bool m_pitchControl = false;                   // the press was on a segment's split or glue control
 		std::optional<std::pair<int64_t, int64_t>> m_pitchPendingStart; // a resized segment's old and new start
 																		// until the project shows it
+		engine::Json m_scaleSuggestions = engine::Json::array();        // the Scale Assistant's suggestions
+		std::string m_scaleSuggestionKey;                               // what they were asked for
+		std::string m_scaleSuggestionRows;                              // the suggestions menu, as last built
 		std::array<bool, 2> m_asking = {false, false}; // media.peaks in flight: the display's, the overview's
 		std::array<bool, 2> m_again = {false, false};  // asked again meanwhile
 

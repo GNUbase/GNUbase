@@ -442,7 +442,8 @@ come before the project window's keys, so Delete deletes the notes, not the proj
 
 ## Not yet
 
-The nudge buttons and the nudges of a note's start and end, pitch visibility, the Scale Assistant, the status line's
+The nudge buttons and the nudges of a note's start and end, pitch visibility, the Scale Assistant's controls and guides
+(the editor scale and settings are shared in the editor views, [pitch-editing.md](pitch-editing.md)), the status line's
 Mouse Time Position and Mouse Value and the Set up Window Layout that shows and hides it; the zoom sliders; drum map
 names in the key editor and articulation names; Add to Chord Track, Match with Chord Track, Create Chord Events and the
 chord insert tools; quantizing from the toolbar (#132) and the Length section's functions (#133); editing selection

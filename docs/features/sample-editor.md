@@ -238,8 +238,9 @@ themes.
 - **Warp section** (pp. 648-656): Musical Mode, the audio tempo, Auto Adjust, Free Warp and Reset, and Flatten
   in the Process section, in [warp.md](warp.md).
 - **Pitch section** (pp. 659-689): Bypass Changes, Edit Pitch, the notes of monophonic audio as segments to move,
-  straighten, tilt, rotate, warp, and give formant shifts and volumes or mute, their resets, and Extract MIDI with its
-  dialog, in [pitch-editing.md](pitch-editing.md).
+  straighten, tilt, rotate, warp, and give formant shifts and volumes or mute, their resets, Extract MIDI with its
+  dialog, and the Scale Assistant with the editor scale shared with the key editor, its suggestions, the chord track as
+  a scale, scale note guides, Quantize Pitches and Snap Pitch Editing, in [pitch-editing.md](pitch-editing.md).
 - **Regions list** (pp. 624-626): Add Region makes one of the selection range or else of the event, Remove Region
   removes the one selected in the list, Select Region selects its section and zooms to it, Play Region auditions it
   (`audition.start` up to its end). A click on a region selects it in the list and shows it in the display, scrolled to

@@ -3,10 +3,12 @@
 
 #include "engine/audio/fades.h"
 #include "engine/document/pitchsegments.h"
+#include "engine/document/scaleassistant.h"
 #include "engine/document/serialize.h"
 #include "engine/document/snap.h"
 #include "engine/dsp/warp.h"
 #include "engine/midi/chords.h"
+#include "engine/midi/functions.h"
 #include "engine/midi/quantizesettings.h"
 #include "engine/settings/usersettings.h"
 #include "engine/time/tempomap.h"
@@ -31,6 +33,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <charconv>
 #include <cmath>
 #include <filesystem>
@@ -147,6 +150,36 @@ namespace gnubase::ui
 		}};
 		constexpr double g_leastPitchRange = 24.0;     // semitones that the display covers at least
 		constexpr double g_leastPitchNameWidth = 40.0; // dp of a segment whose name always shows
+
+		// The Scale Assistant's note and chord track mode names (reference manual pp. 661, 672).
+		constexpr std::array<const char*, 12> g_noteIds = {"midiFunctions.noteC", "midiFunctions.noteCSharp",
+			"midiFunctions.noteD", "midiFunctions.noteDSharp", "midiFunctions.noteE", "midiFunctions.noteF",
+			"midiFunctions.noteFSharp", "midiFunctions.noteG", "midiFunctions.noteGSharp", "midiFunctions.noteA",
+			"midiFunctions.noteASharp", "midiFunctions.noteB"};
+		constexpr std::array<std::pair<const char*, const char*>, 3> g_chordTrackModes = {{
+			{"chords", "chordTrack.chords"},
+			{"scales", "chordTrack.scales"},
+			{"chordsAndScales", "chordTrack.chordsAndScales"},
+		}};
+
+		std::string scaleTypeLabelId(const std::string& type)
+		{
+			std::string id = "midiFunctions.scale";
+			if (!type.empty())
+			{
+				id += static_cast<char>(std::toupper(static_cast<unsigned char>(type.front())));
+				id += type.substr(1);
+			}
+			return id;
+		}
+
+		const char* chordTrackModeLabelId(const std::string& mode)
+		{
+			for (const auto& [value, id] : g_chordTrackModes)
+				if (mode == value)
+					return id;
+			return "chordTrack.chordsAndScales";
+		}
 
 		// The clip's free warp markers as the map clip.warpPitchSegments reads, from its start to its end.
 		std::vector<engine::dsp::WarpPoint> pitchWarpMap(const Json& warp, int64_t length)
@@ -436,7 +469,48 @@ namespace gnubase::ui
 			R"(</div><button id="se-pitch-mute" data-i18n="sampleEditor.pitchMute">Mute</button>)"
 			R"(<button id="se-pitch-reset" menu="se-pitch-reset-menu" data-i18n="sampleEditor.reset">Reset</button>)"
 			R"(<button id="se-pitch-analyze" data-i18n="sampleEditor.reanalyze">Reanalyze Audio</button>)"
-			R"(<button id="se-pitch-extract" data-i18n="sampleEditor.extractMidi">Extract MIDI</button>)";
+			R"(<button id="se-pitch-extract" data-i18n="sampleEditor.extractMidi">Extract MIDI</button>)"
+			R"(<div class="section-header" data-i18n="sampleEditor.sectionScaleAssistant" )"
+			R"(data-i18n-help="help.sampleEditor.scaleAssistant">Scale Assistant</div>)"
+			R"(<button id="se-scale-use-editor" data-i18n="sampleEditor.useEditorScale" )"
+			R"(data-i18n-help="help.sampleEditor.useEditorScale">Use Editor Scale</button>)"
+			R"(<div class="se-filter"><span class="se-filter-label" data-i18n="sampleEditor.editorScale">)"
+			R"(Editor Scale</span>)"
+			R"(<button id="se-scale-root" menu="se-scale-root-menu" data-i18n-help="help.sampleEditor.editorScale">)" +
+			text("midiFunctions.noteC") +
+			R"(</button><button id="se-scale-type" menu="se-scale-type-menu" )"
+			R"(data-i18n-help="help.sampleEditor.editorScale">)" +
+			text("midiFunctions.scaleMajor") +
+			R"(</button></div>)"
+			R"(<button id="se-scale-suggestions" menu="se-scale-suggestions-menu" )"
+			R"(data-i18n-help="help.sampleEditor.scaleSuggestions">)" +
+			Rml::StringUtilities::EncodeRml(m_strings.text("sampleEditor.scaleSuggestions", {{"count", "0"}})) +
+			R"(</button>)"
+			R"(<button id="se-scale-use-chord" data-i18n="sampleEditor.useChordTrack" )"
+			R"(data-i18n-help="help.sampleEditor.useChordTrack">Use Chord Track</button>)"
+			R"(<div class="se-filter"><span class="se-filter-label" data-i18n="sampleEditor.chordTrackMode">)"
+			R"(Chord Track Mode</span>)"
+			R"(<button id="se-scale-chord-mode" menu="se-scale-chord-mode-menu" )"
+			R"(data-i18n-help="help.sampleEditor.chordTrackMode">)" +
+			text("chordTrack.chordsAndScales") +
+			R"(</button></div>)"
+			R"(<button id="se-scale-guides" data-i18n="sampleEditor.showScaleNoteGuides" )"
+			R"(data-i18n-help="help.sampleEditor.showScaleNoteGuides">Show Scale Note Guides</button>)"
+			R"(<button id="se-scale-snap" data-i18n="sampleEditor.snapPitchEditing" )"
+			R"(data-i18n-help="help.sampleEditor.snapPitchEditing">Snap Pitch Editing</button>)"
+			R"(<button id="se-scale-quantize" data-i18n="sampleEditor.quantizePitches" )"
+			R"(data-i18n-help="help.sampleEditor.quantizePitches">Quantize Pitches</button>)";
+		std::string scaleRoots;
+		for (size_t i = 0; i < g_noteIds.size(); ++i)
+			scaleRoots +=
+				R"(<menuitem scale-root=")" + std::to_string(i) + R"(">)" + text(g_noteIds[i]) + "</menuitem>";
+		std::string scaleTypes;
+		for (const std::string& type : engine::midi::scaleTypeNames())
+			scaleTypes +=
+				R"(<menuitem scale-type=")" + type + R"(">)" + text(scaleTypeLabelId(type).c_str()) + "</menuitem>";
+		std::string chordModes;
+		for (const auto& [value, id] : g_chordTrackModes)
+			chordModes += std::string(R"(<menuitem chord-track-mode=")") + value + R"(">)" + text(id) + "</menuitem>";
 		std::string pitchSnaps;
 		for (const auto& [value, id] : g_pitchSnaps)
 			pitchSnaps += std::string(R"(<menuitem type="toggle" pitch-snap=")") + value + '"' +
@@ -617,7 +691,10 @@ namespace gnubase::ui
 			R"(<menuitem zoom="undo" data-i18n="menu.edit.undoZoom">Undo Zoom</menuitem>)"
 			R"(<menuitem zoom="redo" data-i18n="menu.edit.redoZoom">Redo Zoom</menuitem></menu>)" +
 			R"(<menu id="se-beats-menu">)" + beatsMenu + R"(</menu><menu id="se-pitch-snap-menu">)" + pitchSnaps +
-			R"(</menu><menu id="se-pitch-reset-menu">)" + pitchResets + R"(</menu></div>)");
+			R"(</menu><menu id="se-pitch-reset-menu">)" + pitchResets + R"(</menu>)" +
+			R"(<menu id="se-scale-root-menu">)" + scaleRoots + R"(</menu><menu id="se-scale-type-menu">)" + scaleTypes +
+			R"(</menu><menu id="se-scale-chord-mode-menu">)" + chordModes +
+			R"(</menu><menu id="se-scale-suggestions-menu"></menu></div>)");
 		// The markup's own text is in data-i18n and data-i18n-title attributes, which translate now that it is in
 		// place.
 		localize(root, m_strings);
@@ -659,6 +736,16 @@ namespace gnubase::ui
 				cancelQuestion();
 				m_view = event.data;
 				show();
+			}));
+		m_subscriptions.push_back(m_binding.on("scaleAssistant.changed",
+			[this](const engine::Event& event)
+			{
+				const auto same = [&](const char* key)
+				{ return m_view.value(key, Json()) == event.data.value(key, Json()); };
+				if (m_view.contains("scale") && same("useEditorScale") && same("scale") && same("useChordTrack") &&
+					same("chordTrackMode") && same("showScaleNoteGuides") && same("snapPitchEditing"))
+					return;
+				requestView();
 			}));
 		m_subscriptions.push_back(m_binding.on("job.finished",
 			[this](const engine::Event& event)
@@ -947,6 +1034,9 @@ namespace gnubase::ui
 			m_pitchGlue.clear();
 			m_pitchControl = false;
 			m_pitchPendingStart.reset();
+			m_scaleSuggestions = Json::array();
+			m_scaleSuggestionKey.clear();
+			m_scaleSuggestionRows.clear();
 			if (m_drag == Drag::Pitch)
 				m_drag = Drag::None;
 		}
@@ -1777,7 +1867,7 @@ namespace gnubase::ui
 			});
 	}
 
-	std::optional<Json> SampleEditor::withPitchSelection(Json parameters) const
+	std::optional<Json> SampleEditor::withPitchSelection(Json parameters, bool byEvent) const
 	{
 		Json starts = Json::array();
 		for (const engine::ClipPitchSegment& segment : pitchSegments())
@@ -1790,7 +1880,10 @@ namespace gnubase::ui
 		}
 		if (starts.empty())
 			return std::nullopt;
-		parameters["clip"] = m_view.at("clip");
+		if (byEvent)
+			parameters["event"] = m_event;
+		else
+			parameters["clip"] = m_view.at("clip");
 		parameters["segments"] = std::move(starts);
 		return parameters;
 	}
@@ -1882,6 +1975,35 @@ namespace gnubase::ui
 				});
 			return true;
 		}
+		if (const Rml::Element* item = withAttribute(&target, "scale-root", m_root.get()))
+		{
+			if (hasEvent())
+				m_binding.send("sampleEditor.set",
+					{{"scale", {{"root", std::stoi(attribute(*item, "scale-root"))}, {"type", scaleType()}}}});
+			return true;
+		}
+		if (const Rml::Element* item = withAttribute(&target, "scale-type", m_root.get()))
+		{
+			if (hasEvent())
+				m_binding.send(
+					"sampleEditor.set", {{"scale", {{"root", scaleRoot()}, {"type", attribute(*item, "scale-type")}}}});
+			return true;
+		}
+		if (const Rml::Element* item = withAttribute(&target, "scale-suggestion-root", m_root.get()))
+		{
+			if (hasEvent())
+				m_binding.send("sampleEditor.set",
+					{{"scale",
+						{{"root", std::stoi(attribute(*item, "scale-suggestion-root"))},
+							{"type", attribute(*item, "scale-suggestion-type")}}}});
+			return true;
+		}
+		if (const Rml::Element* item = withAttribute(&target, "chord-track-mode", m_root.get()))
+		{
+			if (hasEvent())
+				m_binding.send("sampleEditor.set", {{"chordTrackMode", attribute(*item, "chord-track-mode")}});
+			return true;
+		}
 		if (const Rml::Element* item = withAttribute(&target, "pitch-snap", m_root.get()))
 		{
 			m_pitchSnap = attribute(*item, "pitch-snap");
@@ -1889,6 +2011,37 @@ namespace gnubase::ui
 		else if (const Rml::Element* resetItem = withAttribute(&target, "pitch-reset", m_root.get()))
 		{
 			sendPitch("clip.resetPitchSegments", {{"what", attribute(*resetItem, "pitch-reset")}});
+		}
+		else if (hasEvent() && id == "se-scale-use-editor")
+		{
+			m_binding.send("sampleEditor.set", {{"useEditorScale", !useEditorScale()}, {"useChordTrack", false}});
+			return true;
+		}
+		else if (hasEvent() && id == "se-scale-use-chord")
+		{
+			m_binding.send("sampleEditor.set", {{"useChordTrack", !useChordTrack()}, {"useEditorScale", false}});
+			return true;
+		}
+		else if (hasEvent() && id == "se-scale-guides")
+		{
+			m_binding.send("sampleEditor.set", {{"showScaleNoteGuides", !showScaleNoteGuides()}});
+			return true;
+		}
+		else if (hasEvent() && id == "se-scale-snap")
+		{
+			m_binding.send("sampleEditor.set", {{"snapPitchEditing", !snapPitchEditing()}});
+			return true;
+		}
+		else if (hasEvent() && id == "se-scale-quantize")
+		{
+			if (!scaleAssistantActive())
+				return true;
+			Json parameters = {{"snap", m_pitchSnap == "relative" ? std::string("relative") : std::string("absolute")}};
+			parameters.update(scaleTargetParameters());
+			const bool byEvent = useChordTrack() && !useEditorScale();
+			if (std::optional<Json> all = withPitchSelection(std::move(parameters), byEvent))
+				m_binding.send("clip.quantizePitchSegments", std::move(*all));
+			return true;
 		}
 		else if (hasEvent() && id == "se-edit-pitch")
 		{
@@ -2236,8 +2389,20 @@ namespace gnubase::ui
 		{
 			const double way = key == Rml::Input::KI_UP ? 1.0 : -1.0;
 			const bool cent = modifier(event, "shift_key");
-			sendPitch("clip.movePitchSegments",
-				{{"semitones", cent ? way / 100.0 : way}, {"snap", cent ? std::string("off") : m_pitchSnap}});
+			const std::string snap = cent ? std::string("off") : m_pitchSnap;
+			Json parameters = {{"semitones", cent ? way / 100.0 : way}, {"snap", snap}};
+			bool byEvent = false;
+			if (!cent && snapPitchEditing() && snap != "off")
+			{
+				const Json target = scaleTargetParameters();
+				if (!target.empty())
+				{
+					parameters.update(target);
+					byEvent = useChordTrack() && !useEditorScale();
+				}
+			}
+			if (std::optional<Json> all = withPitchSelection(std::move(parameters), byEvent))
+				m_binding.send("clip.movePitchSegments", std::move(*all));
 			return true;
 		}
 		if (key != Rml::Input::KI_LEFT && key != Rml::Input::KI_RIGHT)
@@ -2258,6 +2423,7 @@ namespace gnubase::ui
 	void SampleEditor::renderPitch()
 	{
 		Rml::Element* root = m_root.get();
+		renderScaleAssistant();
 		Rml::Element* shown = root != nullptr ? root->QuerySelector(".se-pitch") : nullptr;
 		if (shown == nullptr)
 			return;
@@ -2328,6 +2494,7 @@ namespace gnubase::ui
 		setValue(root->QuerySelector("#se-pitch-formant"), formant.value_or(0.0));
 		setValue(root->QuerySelector("#se-pitch-volume"), volume.value_or(0.0));
 		setClass(root->QuerySelector("#se-pitch-mute"), "checked", any && allMuted);
+		askScaleSuggestions();
 		if (!m_editPitch || segments.empty() || !(m_scale > 0.0))
 		{
 			setInner(shown, "");
@@ -2345,7 +2512,7 @@ namespace gnubase::ui
 				m_pitchHigh += std::ceil(more / 2.0);
 			}
 		}
-		std::string rml = R"(<curve class="se-pitch-curve"/>)";
+		std::string rml = R"(<curve class="se-pitch-curve"/><div class="se-pitch-guides"/>)";
 		for (const engine::ClipPitchSegment& segment : segments)
 			rml += R"(<div class="se-pitch-segment" segment=")" + std::to_string(segment.start) +
 				R"("><span class="se-pitch-name text-small"/>)"
@@ -2361,11 +2528,13 @@ namespace gnubase::ui
 			m_pitchRows = rml;
 		}
 		const double range = m_pitchHigh - m_pitchLow;
+		if (Rml::Element* guides = shown->GetChild(1); guides != nullptr)
+			renderPitchGuides(*guides, range);
 		std::vector<CurvePoint> points;
 		for (size_t i = 0; i < segments.size(); ++i)
 		{
 			const engine::ClipPitchSegment& segment = segments[i];
-			Rml::Element* element = shown->GetChild(static_cast<int>(i) + 1);
+			Rml::Element* element = shown->GetChild(static_cast<int>(i) + 2);
 			const bool chosen = selectedNow(segment);
 			engine::ClipPitchSegment preview = segment;
 			auto start = static_cast<double>(segment.start);
@@ -2432,7 +2601,12 @@ namespace gnubase::ui
 				handleDrag && m_pitchHandle != "resize" && m_pitchHandle != "warp" && m_pitchHandleValue != 0.0;
 			double pitch = segment.pitch + segment.shift;
 			if (dragged)
+			{
 				pitch = engine::movedPitch(pitch, m_pitchMoved, m_pitchDragSnap);
+				const int64_t frame =
+					std::clamp<int64_t>(segment.start, m_offset, std::max(m_offset, m_offset + m_eventLength - 1));
+				pitch = snapToScale(pitch, frame, m_pitchDragSnap);
+			}
 			const double pitchDelta = pitch - (segment.pitch + segment.shift);
 			setClass(element, "selected", chosen);
 			setClass(element, "dragged",
@@ -2475,6 +2649,267 @@ namespace gnubase::ui
 			curve->SetAttribute("scale", m_scale);
 			curve->setVirginTerritory(true);
 			curve->setPoints(std::move(points));
+		}
+	}
+
+	bool SampleEditor::useEditorScale() const
+	{
+		return m_view.value("useEditorScale", false);
+	}
+
+	bool SampleEditor::useChordTrack() const
+	{
+		return m_view.value("useChordTrack", false);
+	}
+
+	bool SampleEditor::showScaleNoteGuides() const
+	{
+		return m_view.value("showScaleNoteGuides", false);
+	}
+
+	bool SampleEditor::snapPitchEditing() const
+	{
+		return m_view.value("snapPitchEditing", false);
+	}
+
+	bool SampleEditor::scaleAssistantActive() const
+	{
+		return useEditorScale() || useChordTrack();
+	}
+
+	int SampleEditor::scaleRoot() const
+	{
+		if (m_view.contains("scale") && m_view.at("scale").is_object())
+			return m_view.at("scale").value("root", 0);
+		return 0;
+	}
+
+	std::string SampleEditor::scaleType() const
+	{
+		if (m_view.contains("scale") && m_view.at("scale").is_object())
+			return m_view.at("scale").value("type", std::string("major"));
+		return "major";
+	}
+
+	std::string SampleEditor::chordTrackMode() const
+	{
+		return m_view.value("chordTrackMode", std::string("chordsAndScales"));
+	}
+
+	Json SampleEditor::scaleTargetParameters() const
+	{
+		if (useEditorScale())
+			return {{"scale", {{"root", scaleRoot()}, {"type", scaleType()}}}};
+		if (useChordTrack())
+			return {{"chordTrackMode", chordTrackMode()}};
+		return Json::object();
+	}
+
+	std::vector<int> SampleEditor::scaleNotesAt(int64_t frame) const
+	{
+		for (const Json& span : m_view.value("scaleGuides", Json::array()))
+		{
+			const auto start = span.at("start").get<int64_t>();
+			const auto end = span.at("end").get<int64_t>();
+			if (frame < start || frame >= end)
+				continue;
+			std::vector<int> notes;
+			for (const Json& note : span.at("notes"))
+				notes.push_back(note.get<int>());
+			return notes;
+		}
+		return {};
+	}
+
+	double SampleEditor::snapToScale(double pitch, int64_t frame, const std::string& snapMode) const
+	{
+		if (snapMode == "off" || !scaleAssistantActive())
+			return pitch;
+		const std::vector<int> notes = scaleNotesAt(frame);
+		if (notes.empty())
+			return pitch;
+		return engine::snappedPitch(pitch, notes, snapMode == "relative");
+	}
+
+	// The Scale Assistant (reference manual pp. 661, 671-673, 677-679): its section in the inspector, the scale
+	// suggestions its pop-up menu offers, the guides over the display and the pitches Snap Pitch Editing allows.
+	void SampleEditor::renderScaleAssistant()
+	{
+		Rml::Element* root = m_root.get();
+		if (root == nullptr)
+			return;
+		setClass(root->QuerySelector("#se-scale-use-editor"), "checked", useEditorScale());
+		setClass(root->QuerySelector("#se-scale-use-chord"), "checked", useChordTrack());
+		setClass(root->QuerySelector("#se-scale-guides"), "checked", showScaleNoteGuides());
+		setClass(root->QuerySelector("#se-scale-snap"), "checked", snapPitchEditing());
+		const int rootNote = std::clamp(scaleRoot(), 0, 11);
+		const std::string type = scaleType();
+		setInner(root->QuerySelector("#se-scale-root"),
+			Rml::StringUtilities::EncodeRml(m_strings.text(g_noteIds[static_cast<size_t>(rootNote)])));
+		setInner(root->QuerySelector("#se-scale-type"),
+			Rml::StringUtilities::EncodeRml(m_strings.text(scaleTypeLabelId(type).c_str())));
+		setInner(root->QuerySelector("#se-scale-chord-mode"),
+			Rml::StringUtilities::EncodeRml(m_strings.text(chordTrackModeLabelId(chordTrackMode()))));
+		const auto checkItems = [root](const char* selector, const char* name, const std::string& value)
+		{
+			Rml::ElementList items;
+			root->QuerySelectorAll(items, selector);
+			for (Rml::Element* item : items)
+			{
+				const bool checked = attribute(*item, name) == value;
+				if (checked && !item->HasAttribute("checked"))
+					item->SetAttribute("checked", "");
+				else if (!checked && item->HasAttribute("checked"))
+					item->RemoveAttribute("checked");
+			}
+		};
+		checkItems("#se-scale-root-menu menuitem", "scale-root", std::to_string(rootNote));
+		checkItems("#se-scale-type-menu menuitem", "scale-type", type);
+		checkItems("#se-scale-chord-mode-menu menuitem", "chord-track-mode", chordTrackMode());
+		Rml::Element* suggestions = root->QuerySelector("#se-scale-suggestions");
+		const uint64_t count = static_cast<uint64_t>(m_scaleSuggestions.size());
+		if (suggestions != nullptr)
+		{
+			setInner(suggestions,
+				Rml::StringUtilities::EncodeRml(
+					m_strings.text("sampleEditor.scaleSuggestions", {{"count", std::to_string(count)}})));
+			if (count > 0)
+				suggestions->RemoveAttribute("disabled");
+			else
+				suggestions->SetAttribute("disabled", "");
+		}
+		std::string rows;
+		for (const Json& each : m_scaleSuggestions)
+		{
+			const int suggestionRoot = std::clamp(each.value("root", 0), 0, 11);
+			const std::string suggestionType = each.value("type", std::string("major"));
+			const std::string label = m_strings.text(g_noteIds[static_cast<size_t>(suggestionRoot)]) + " " +
+				m_strings.text(scaleTypeLabelId(suggestionType).c_str());
+			rows += std::string(R"(<menuitem scale-suggestion-root=")") + std::to_string(suggestionRoot) +
+				R"(" scale-suggestion-type=")" + suggestionType + R"(">)" + Rml::StringUtilities::EncodeRml(label) +
+				"</menuitem>";
+		}
+		Rml::Element* menu = root->QuerySelector("#se-scale-suggestions-menu");
+		if (menu != nullptr && rows != m_scaleSuggestionRows)
+		{
+			menu->SetInnerRML(rows);
+			m_scaleSuggestionRows = rows;
+		}
+		if (Rml::Element* quantize = root->QuerySelector("#se-scale-quantize"); quantize != nullptr)
+		{
+			if (scaleAssistantActive() && !pitchSegments().empty())
+				quantize->RemoveAttribute("disabled");
+			else
+				quantize->SetAttribute("disabled", "");
+		}
+	}
+
+	// Asks the engine for the scales that fit the selected segments, or all that the event shows, when they change.
+	void SampleEditor::askScaleSuggestions()
+	{
+		if (!hasEvent())
+		{
+			if (!m_scaleSuggestions.empty() || !m_scaleSuggestionKey.empty())
+			{
+				m_scaleSuggestions = Json::array();
+				m_scaleSuggestionKey.clear();
+				m_scaleSuggestionRows.clear();
+				renderScaleAssistant();
+			}
+			return;
+		}
+		const std::vector<engine::ClipPitchSegment> segments = pitchSegments();
+		std::vector<int64_t> starts;
+		if (m_editPitch && !m_pitchSelection.empty())
+			for (const engine::ClipPitchSegment& segment : segments)
+				if (m_pitchSelection.count(segment.start) != 0)
+					starts.push_back(segment.start);
+		std::string key = std::to_string(m_event) + "|";
+		for (const int64_t start : starts)
+			key += std::to_string(start) + ",";
+		key += "|";
+		for (const engine::ClipPitchSegment& segment : segments)
+			key += std::to_string(segment.start) + ":" + std::to_string(segment.end) + ":" +
+				Rml::CreateString("%.4f", segment.pitch + segment.shift) + ",";
+		if (key == m_scaleSuggestionKey)
+			return;
+		m_scaleSuggestionKey = key;
+		if (segments.empty())
+		{
+			m_scaleSuggestions = Json::array();
+			m_scaleSuggestionRows.clear();
+			renderScaleAssistant();
+			return;
+		}
+		Json parameters = {{"event", m_event}};
+		if (!starts.empty())
+			parameters["segments"] = starts;
+		m_binding.send("scaleAssistant.suggestions", parameters,
+			[this, alive = std::weak_ptr<bool>(m_alive), event = m_event, key](const engine::Result& result)
+			{
+				if (alive.expired() || m_event != event || m_scaleSuggestionKey != key)
+					return;
+				m_scaleSuggestions = result.ok() ? result.value.value("suggestions", Json::array()) : Json::array();
+				renderScaleAssistant();
+			});
+	}
+
+	// The Scale Assistant's guides over the display: darker bands on the pitches the active scale or chord track
+	// does not allow (reference manual pp. 661, 671-673).
+	void SampleEditor::renderPitchGuides(Rml::Element& guides, double range)
+	{
+		if (!showScaleNoteGuides() || !scaleAssistantActive() || !hasEvent() || !(m_scale > 0.0) || !(range > 0.0))
+		{
+			if (guides.GetNumChildren() > 0)
+				guides.SetInnerRML("");
+			return;
+		}
+		struct Band
+		{
+			double from = 0.0;
+			double to = 0.0;
+			int note = 0;
+		};
+		std::vector<Band> bands;
+		const double width = displayWidth() > 0.0 ? displayWidth() * m_scale : static_cast<double>(m_length);
+		const double visibleFrom = std::max(m_start, static_cast<double>(m_offset));
+		const double visibleTo = std::min(m_start + width, static_cast<double>(m_offset + m_eventLength));
+		for (const Json& span : m_view.value("scaleGuides", Json::array()))
+		{
+			const double from = std::max(span.at("start").get<double>(), visibleFrom);
+			const double to = std::min(span.at("end").get<double>(), visibleTo);
+			if (!(to > from))
+				continue;
+			std::vector<int> notes;
+			for (const Json& note : span.at("notes"))
+				notes.push_back(note.get<int>());
+			for (int note = static_cast<int>(std::floor(m_pitchLow)); note <= static_cast<int>(std::ceil(m_pitchHigh));
+				++note)
+			{
+				if (note - 0.5 < m_pitchLow || note + 0.5 > m_pitchHigh)
+					continue;
+				const int pitchClass = ((note % 12) + 12) % 12;
+				if (std::find(notes.begin(), notes.end(), pitchClass) != notes.end())
+					continue;
+				bands.push_back({from, to, note});
+			}
+		}
+		if (static_cast<size_t>(guides.GetNumChildren()) != bands.size())
+		{
+			std::string rml;
+			for (size_t i = 0; i < bands.size(); ++i)
+				rml += R"(<div class="se-outside se-pitch-guide"/>)";
+			guides.SetInnerRML(rml);
+		}
+		for (size_t i = 0; i < bands.size(); ++i)
+		{
+			Rml::Element* band = guides.GetChild(static_cast<int>(i));
+			if (band == nullptr)
+				continue;
+			band->SetProperty(Rml::PropertyId::Left, dp((bands[i].from - m_start) / m_scale));
+			band->SetProperty(Rml::PropertyId::Width, dp((bands[i].to - bands[i].from) / m_scale));
+			band->SetProperty(Rml::PropertyId::Top, percent((m_pitchHigh - bands[i].note - 0.5) / range * 100.0));
+			band->SetProperty(Rml::PropertyId::Height, percent(100.0 / range));
 		}
 	}
 
@@ -3713,15 +4148,31 @@ namespace gnubase::ui
 			}
 			const double moved = std::exchange(m_pitchMoved, 0.0);
 			const std::vector<engine::ClipPitchSegment> segments = pitchSegments();
-			if (std::any_of(segments.begin(), segments.end(),
-					[&](const engine::ClipPitchSegment& segment)
-					{
-						const double pitch = segment.pitch + segment.shift;
-						return m_pitchSelection.count(segment.start) != 0 &&
-							engine::movedPitch(pitch, moved, m_pitchDragSnap) != pitch;
-					}) &&
-				moved != 0.0)
-				sendPitch("clip.movePitchSegments", {{"semitones", moved}, {"snap", m_pitchDragSnap}});
+			Json parameters = {{"semitones", moved}, {"snap", m_pitchDragSnap}};
+			bool byEvent = false;
+			if (snapPitchEditing() && m_pitchDragSnap != "off")
+			{
+				const Json target = scaleTargetParameters();
+				if (!target.empty())
+				{
+					parameters.update(target);
+					byEvent = useChordTrack() && !useEditorScale();
+				}
+			}
+			const auto moves = [&](const engine::ClipPitchSegment& segment)
+			{
+				const double pitch = segment.pitch + segment.shift;
+				if (m_pitchSelection.count(segment.start) == 0)
+					return false;
+				double targetPitch = engine::movedPitch(pitch, moved, m_pitchDragSnap);
+				const int64_t frame =
+					std::clamp<int64_t>(segment.start, m_offset, std::max(m_offset, m_offset + m_eventLength - 1));
+				targetPitch = snapToScale(targetPitch, frame, m_pitchDragSnap);
+				return targetPitch != pitch;
+			};
+			if (moved != 0.0 && std::any_of(segments.begin(), segments.end(), moves))
+				if (std::optional<Json> all = withPitchSelection(std::move(parameters), byEvent))
+					m_binding.send("clip.movePitchSegments", std::move(*all));
 			renderPitch();
 			return;
 		}

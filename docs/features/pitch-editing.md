@@ -59,8 +59,8 @@ starts of the segments to change, by default all; each returns the clip's segmen
 | `clip.detectPitch` | Finds the notes of the event's section, or of `start` to `end` (a job) | pp. 662-663, 686 |
 | `clip.setPitchSegments` | Sets the segments: the job's result, or some from elsewhere | |
 | `clip.getPitchSegments` | Lists them | |
-| `clip.movePitchSegments` | Moves them by `semitones`; `snap` is the Pitch Snap Mode: `absolute` ends on a semitone, `relative` moves by whole semitones and keeps the deviation in cents, `off` moves freely | pp. 674-675 |
-| `clip.quantizePitchSegments` | Moves them `amount` percent of the way to the nearest semitone, or pitch of a `scale` | pp. 676-677 |
+| `clip.movePitchSegments` | Moves them by `semitones`; `snap` is the Pitch Snap Mode: `absolute` ends on a semitone, `relative` moves by whole semitones and keeps the deviation in cents, `off` moves freely; with `scale`, or `chordTrackMode` at each segment's place on the chord track (which needs `event`), each ends on the nearest pitch of the scale or chord track | pp. 674-675, 677-679 |
+| `clip.quantizePitchSegments` | Moves them `amount` percent of the way to the nearest semitone, pitch of a `scale`, or pitch of the chord track (`chordTrackMode`, with `event`): Quantize Pitches | pp. 676-677 |
 | `clip.straightenPitchSegments` | Sets how much of the curve is taken out, `amount` percent; `from` and `to`, fractions of the segment, limit it to that range | pp. 681-682 |
 | `clip.tiltPitchSegments` | Tilts the curve's start or end (`edge`) by `semitones`, pivoting at its anchor | p. 680 |
 | `clip.rotatePitchSegments` | Rotates the curve around its anchor: the `edge` dragged moves by `semitones`, the other end the opposite way in proportion | p. 681 |
@@ -105,6 +105,34 @@ default 7), and `noteExpressionController` and `noteExpressionVolume` put that l
 is `track`, a MIDI or instrument track where earlier extractions are replaced, none, a new MIDI track named after the
 clip, or `clipboard`, the range clipboard with no undo step.
 
+## The Scale Assistant
+
+The Scale Assistant (pp. 661, 671-673, 677-679) is view state shared by the sample editor and the MIDI editors, so the
+editor scale is the same in both: `editor.get` and `editor.set` of every MIDI editor view, and `sampleEditor.get` and
+`sampleEditor.set`, take and return `useEditorScale`, `scale` (`root`, 0 for C, and `type`, as `midi.transpose` has it),
+`useChordTrack`, `chordTrackMode` (`chords`, `scales` or `chordsAndScales`, both), `showScaleNoteGuides` and
+`snapPitchEditing`. `useEditorScale` and `useChordTrack` exclude each other, and turning one on turns the other off.
+`scaleAssistant.changed` announces the settings whenever either editor changes them; like the rest of a view they are
+no undo steps, not saved, and back at their defaults once another project opens.
+
+`scaleAssistant.suggestions` (a query) suggests scales for the analyzed pitches: the pitch classes of an audio `event`'s
+pitch segments, of the `segments` named or of all those the event plays, or of `notes`, MIDI pitches with fractions. It
+returns the scales whose notes hold as many of them as any scale does, up to twelve, in the order of the scale types
+and roots: `suggestions`, each with its `root`, `type` and `name`, and `count`. `editor.get` also lists
+`scaleSuggestions` in its view, for the selected notes or for all notes of the editable parts while none is selected.
+`sampleEditor.get` lists `scaleGuides`, the pitch classes the active scale or the chord track allows over clip frames:
+each a span `{start, end, notes}`, the editor scale throughout, or the chord track's events at their places. Where the
+chord track has no event of the kind, it allows nothing there. A chord event's contribution is its chord's notes, its
+scale's the scale event's while Automatic Scales is off, else its chord's automatic scale, an undefined chord and no
+scale event giving none; `chordsAndScales` takes both.
+
+`clip.quantizePitchSegments` with `scale` or `chordTrackMode` moves the chosen segments to the nearest pitch of the
+scale or of the chord track at each segment's place, which takes `event`, the audio event that places the clip in the
+project: the Pitch Snap Mode's `relative` keeps their deviation in cents from the semitone they are nearest to and
+`absolute` puts them on the pitch. `clip.movePitchSegments` with either and a `snap` other than `off` ends each moved
+segment on the nearest pitch of the scale or chord track, as Snap Pitch Editing does. A segment where the chord track
+has no event of the kind stays as it moved.
+
 ## Playback
 
 Pitch edits play in real time through the warp reader, as musical mode and global transposition do
@@ -140,7 +168,8 @@ without edited segments in its section plays the file as it is.
 
 ## In the UI
 
-The sample editor's inspector ([sample-editor.md](sample-editor.md)) has a Pitch section:
+The sample editor's inspector ([sample-editor.md](sample-editor.md)) has a Pitch section, with the Scale Assistant's
+controls under its own heading:
 
 ```
 #se-pitch-bypass       Bypass Changes, .checked while the clip's pitch, formant and volume changes are bypassed
@@ -157,7 +186,20 @@ The sample editor's inspector ([sample-editor.md](sample-editor.md)) has a Pitch
 #se-pitch-extract      Extract MIDI, which opens .se-extract-options: buttons[extract-pitch-mode] and
                        buttons[extract-volume-mode] (each .checked), #se-extract-bend-range, #se-extract-velocity,
                        #se-extract-controller, buttons[extract-destination], #se-extract-ok and #se-extract-cancel
+#se-scale-use-editor   Use Editor Scale; .checked while on
+#se-scale-root         the Editor Scale's root, menu #se-scale-root-menu with a menuitem[scale-root] per pitch class
+#se-scale-type         its type, menu #se-scale-type-menu with a menuitem[scale-type] per scale type
+#se-scale-suggestions  Scale Suggestions, showing the count; menu #se-scale-suggestions-menu with a
+                       menuitem[scale-suggestion-root][scale-suggestion-type] per suggestion, disabled without any
+#se-scale-use-chord    Use Chord Track; .checked while on
+#se-scale-chord-mode   Chord Track Mode, menu #se-scale-chord-mode-menu with a menuitem[chord-track-mode] for
+                       chords, scales and chordsAndScales
+#se-scale-guides       Show Scale Note Guides; .checked while on
+#se-scale-snap         Snap Pitch Editing; .checked while on
+#se-scale-quantize     Quantize Pitches, disabled while Use Editor Scale and Use Chord Track are off
 .se-pitch              over the waveform while Edit Pitch is on
+  .se-pitch-guides     the Scale Assistant's guides: an .se-outside.se-pitch-guide on each pitch the active scale
+                       or chord track does not allow, behind the segments
   .se-pitch-segment[segment]   at the pitch it plays; .selected, .edited, .dragged; .se-pitch-name its note and cents
     .se-pitch-tilt[edge]       its upper start or end, which a drag tilts, and Alt and a drag rotates
     .se-pitch-range[edge]      where straightening starts or ends, which a drag sets along its upper edge
@@ -169,6 +211,19 @@ The sample editor's inspector ([sample-editor.md](sample-editor.md)) has a Pitch
 ```
 
 The waveform is dimmed meanwhile.
+
+The Scale Assistant's section shows the shared settings: Use Editor Scale and the Editor Scale's root and type menus,
+Scale Suggestions with the count of suggestions for the selected segments, or all of the event's while none is
+selected, the same count and list the engine suggests, Use Chord Track, Chord Track Mode, Show Scale Note Guides and
+Snap Pitch Editing. Choosing a suggestion sets the editor scale, and the fields show it. With Show Scale Note Guides on
+while Edit Pitch is on, the display shades the pitches of the active scale or chord track that do not belong to it
+(pp. 661, 671-673); Show Scale Note Guides and Snap Pitch Editing stay as set while the Scale Assistant is off. With
+Snap Pitch Editing on, a drag and the Up and Down arrow keys snap each moved segment to the nearest pitch of the active
+scale or of the chord track at its place, taking the Pitch Snap Mode into account (pp. 678-679); the preview and the
+committed move agree. Quantize Pitches moves the selected segments, or all, to the nearest pitches of the active scale
+or chord track, keeping cents with the Pitch Snap Mode's Relative (p. 677). The editor follows the other editors: a
+change made through `editor.set` of a MIDI editor reaches the sample editor's display and fields, and one made here
+reaches the MIDI editors' views.
 
 The display's height covers the pitches the event's segments have and play, at least two octaves. A click selects a
 segment, with Shift one more or one less, and a click beside them none; turning Edit Pitch off or opening another event
@@ -205,8 +260,9 @@ tilts. Beside the segments the tools work as before. Edit Pitch, Free Warp and E
 - Reading the audio for the part a segment grows over, where no segment covered it: its edge value goes on instead.
   `clip.detectPitch` with `start` and `end` finds the pitch of such a stretch anew.
 - The Straighten Pitch Curve smart control on a segment (p. 681); the inspector's Straighten Curve field sets it.
-- The Scale Assistant: the editor scale and its suggestions, the chord track as a scale, guides and Snap Pitch Editing
-  (pp. 671-673, 677-679). `clip.quantizePitchSegments` takes a scale already.
+- The Key Editor's Scale Assistant controls and guides (pp. 1201-1210): the editor scale and the other settings are
+  shared through `editor.get` and `editor.set`, and the key editor's view suggests scales for its notes through
+  `scaleSuggestions`.
 - Correct Pitch as an amount (p. 676) in the UI; the command takes it.
 - Key commands for the Pitch Snap Mode and for Correct Pitch (pp. 674, 677).
 - MIDI input and step input, Acoustic Feedback, the MIDI reference track, segment colors, the piano keyboard beside the
@@ -228,7 +284,10 @@ tilts. Beside the segments the tools work as before. Edit Pitch, Free Warp and E
 `tests/pitchsegments_tests.cpp`: a pitch map that glides, whatever the blocks it is read in and after a seek; the map
 made of segments, alone and with transposition, and with tilt, rotation and a straighten range; the notes found with
 their curves, in a section, with undo; the job returned while it runs, cancelled, and refused by a removed clip and
-another project; moving with each snap mode, quantizing to semitones and scales; splitting, gluing, deleting and
+another project; moving with each snap mode, quantizing to semitones, scales and the chord track, and snapping moves to
+scales and the chord track; the Scale Assistant's shared settings in the editor and sample editor views, suggestions
+for notes, segments and selections, refused settings, and the guides of the editor scale and each chord track mode;
+splitting, gluing, deleting and
 resizing segments with their pitches recalculated from the stored curves across notes, their edits kept and bounded by
 their neighbours and the clip; splitting a tilted and partially straightened note without changing how it plays; tilting
 and rotating around the anchor, straightening a range and resetting the curve; formant shifts, volumes and mutes with
@@ -246,6 +305,8 @@ segment and the anchor above it, a warp stopping at the neighbour's outer end an
 selection kept after resizing a start, deleting with Backspace, tilting, rotating, moving the anchor and setting the
 straighten range, Bypass Changes, the Shift Formant and Volume sliders, Mute and their resets, the Extract MIDI dialog
 and its choice of modes, the curve drawn with tilt and range, the controls' height, clicks and drags in a low display,
-the controls shown on hover, and the pointers over the controls and with Alt. Segments of a conformed file are tested in
+the controls shown on hover, the Scale Assistant's shared editor scale with the MIDI editors, the editor scale's
+suggestions, the chord track as a scale, the guides, Quantize Pitches and Snap Pitch Editing, and the pointers over the
+controls and with Alt. Segments of a conformed file are tested in
 `pool_tests.cpp`, Close Gaps (Time Stretch) of a slice with pitch edits in `hitpoints_tests.cpp`, merging refusing them
 in `channelformat_tests.cpp`, and harmony voices without them in `harmonyvoices_tests.cpp`.

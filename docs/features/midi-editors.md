@@ -15,9 +15,9 @@ modified and aren't saved, and a new or loaded project closes the editors.
 
 | Command | What it does | Reference |
 |---|---|---|
-| `editor.get` | The view: `open`, `parts`, `activePart`, `activeTrack`, `editingMode`, `editable`, `keepContents`, `globalTracks`, `content` (`key`, `list` ([list-editor.md](list-editor.md)), `drum` ([drum-editor.md](drum-editor.md)), `pattern` ([pattern-editor.md](pattern-editor.md)) or `audioPart`), the key editor's selection and step and MIDI input ([key-editor.md](key-editor.md)), `controllerSelection`, the selected controller events of the list editor and the controller lanes ([controller-lanes.md](controller-lanes.md)), the audio part editor's `eventSelection` ([audio-part-editor.md](audio-part-editor.md)), `soloEditor` and `soloEditorMode` (below), `recordInEditor` (Record in Editor, [midi-recording.md](midi-recording.md)), and `timeFormat`, the editor's ruler time format (below) | |
+| `editor.get` | The view: `open`, `parts`, `activePart`, `activeTrack`, `editingMode`, `editable`, `keepContents`, `globalTracks`, `content` (`key`, `list` ([list-editor.md](list-editor.md)), `drum` ([drum-editor.md](drum-editor.md)), `pattern` ([pattern-editor.md](pattern-editor.md)) or `audioPart`), the key editor's selection and step and MIDI input ([key-editor.md](key-editor.md)), `controllerSelection`, the selected controller events of the list editor and the controller lanes ([controller-lanes.md](controller-lanes.md)), the audio part editor's `eventSelection` ([audio-part-editor.md](audio-part-editor.md)), `soloEditor` and `soloEditorMode` (below), `recordInEditor` (Record in Editor, [midi-recording.md](midi-recording.md)), `timeFormat`, the editor's ruler time format (below), and the Scale Assistant's settings, shared with the sample editor (`useEditorScale`, `scale`, `useChordTrack`, `chordTrackMode`, `showScaleNoteGuides`, `snapPitchEditing`) with `scaleSuggestions` ([pitch-editing.md](pitch-editing.md)) | |
 | `editor.open` | Opens the editor with MIDI parts or audio parts, such as those selected in the project window; `activePart`, by default the first | pp. 692, 1189 |
-| `editor.set` | Changes an open editor's parts and active part or track, and any editor's editing mode, Keep Editor Contents, global tracks and ruler time format | pp. 1142-1156 |
+| `editor.set` | Changes an open editor's parts and active part or track, and any editor's editing mode, Keep Editor Contents, global tracks, ruler time format and Scale Assistant settings | pp. 1142-1156 |
 | `editor.close` | Closes it: no parts, Keep Editor Contents off | p. 1153 |
 
 Each emits `editor.changed` with the view, and so does a change of the project that changes an open editor's parts,
@@ -46,6 +46,12 @@ selected audio event, or a new or loaded project (#625), for clients that follow
   and info lines follow as it changes.
 - **Show Part Borders** (p. 1143, #2900): `showPartBorders` shows the active part's ends in the key, drum and list editors
   (below). On at first in the key and drum editors, which share it, and off in the list editor.
+- **Scale Assistant** (#183, pp. 661, 672, 1201-1210, [pitch-editing.md](pitch-editing.md)): the editor views carry the
+  Scale Assistant's settings, shared with the sample editor and with every MIDI editor: the editor scale, whether it or
+  the chord track is the scale and the chord track mode, the note guides and snap pitch editing. `editor.get` adds
+  `scaleSuggestions`, the scales that fit the selected notes or all notes of the editable parts. Changing any setting
+  emits `scaleAssistant.changed` with them, and the sample editor's view follows; the settings are view state like the
+  rest of a view.
 
 - **Solo Editor** (pp. 693, 1191, #2901): while an editor is open with the view's `soloEditor` on, only its parts
   play, through their tracks and whatever they play into: all it shows (`soloEditorMode` `allParts`, Solo All Parts)

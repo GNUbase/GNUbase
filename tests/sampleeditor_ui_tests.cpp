@@ -1928,8 +1928,10 @@ TEST_CASE("the sample editor's toolbar, info line, sections and menus take their
 	CHECK(f.text(".se-region-name") == "Excerpt");
 
 	// The menus: what the editor opens them for.
-	for (const char* menu : {"#se-process-menu", "#se-processes-menu", "#se-level-units", "#se-zoom-actions",
-			 "#se-beats-menu", "#se-pitch-snap-menu", "#se-pitch-reset-menu", "#se-grid-type-menu", "#se-toolbox"})
+	for (const char* menu :
+		{"#se-process-menu", "#se-processes-menu", "#se-level-units", "#se-zoom-actions", "#se-beats-menu",
+			"#se-pitch-snap-menu", "#se-pitch-reset-menu", "#se-scale-root-menu", "#se-scale-type-menu",
+			"#se-scale-chord-mode-menu", "#se-scale-suggestions-menu", "#se-grid-type-menu", "#se-toolbox"})
 		f.audit(menu);
 	CHECK(f.text("#se-process-menu [process=cut]") == pseudo("Cut"));
 	CHECK(f.text("#se-processes-menu [command='audio.processNormalize']") == pseudo("Normalize"));

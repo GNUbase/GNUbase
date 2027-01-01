@@ -567,6 +567,26 @@
 	z-index: 1;
 }
 
+/* The Scale Assistant's guides (docs/features/pitch-editing.md): darker bands on the pitches the active scale or
+   chord track does not allow, over the segments' rows and behind them. Code places each band; the themes color the
+   se-outside class they take. */
+.se-pitch-guides
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
+.se-pitch-guide
+{
+	position: absolute;
+	top: auto;
+	bottom: auto;
+}
+
 /* Free Warp: a press inserts a warp marker or moves one, under a clock with arrows (reference manual p. 655). */
 .sample-editor.free-warp .se-display
 {

@@ -137,9 +137,10 @@ its track's.
 
 ## Not yet
 
-The key editor's Scale Assistant (the editor scale, pp. 1205-1207): Scale/Chords takes the current chord and scale
-from the chord track (Use Chord Track) until it exists. Note voices on the key editor's info line after Assign Voices
-to Notes (p. 1342): the voices are assigned and stored on the notes, shown only in the Voice event colors.
+The key editor's Scale Assistant's controls and guides (the editor scale, pp. 1205-1207): Scale/Chords takes the current
+chord and scale from the chord track (Use Chord Track) rather than the shared editor scale until they exist. Note voices
+on the key editor's info line after Assign Voices to Notes (p. 1342): the voices are assigned and stored on the notes,
+shown only in the Voice event colors.
 
 ## Checks
 
