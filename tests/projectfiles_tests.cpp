@@ -2530,9 +2530,11 @@ TEST_CASE("closing the main window or quitting through the OS asks before unsave
 	}
 }
 
-TEST_CASE("a signal quits without the unsaved changes question, after auto saving the unsaved changes", "[ui]")
+TEST_CASE("a signal or a lost display server quits without the unsaved changes question, after auto saving the "
+		  "unsaved changes",
+	"[ui]")
 {
-	const int signal = GENERATE(SIGINT, SIGTERM);
+	const int signal = GENERATE(SIGINT, SIGTERM, 0); // 0: the display server is gone (#3408)
 	test::UiApp app({900, 640});
 	app.appUi().showProject();
 	const test::TempDir dir;
@@ -2543,7 +2545,18 @@ TEST_CASE("a signal quits without the unsaved changes question, after auto savin
 	app.call("track.add", {{"type", "audio"}, {"name", "Unsaved"}});
 	REQUIRE(app.call("project.revision").at("modified").get<bool>());
 
-	REQUIRE(std::raise(signal) == 0);
+	if (signal != 0)
+	{
+		REQUIRE(std::raise(signal) == 0);
+	}
+	else
+	{
+		// SDL's own quit request, as from its Wayland driver then, asks no question either.
+		app.appUi().windows().displayLost();
+		SDL_Event request{};
+		request.type = SDL_EVENT_QUIT;
+		REQUIRE(SDL_PushEvent(&request));
+	}
 	bool asked = false;
 	REQUIRE(app.waitUntil(
 		[&app, &asked]
