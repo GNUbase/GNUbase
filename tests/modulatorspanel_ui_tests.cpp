@@ -1400,6 +1400,8 @@ TEST_CASE("a Step Modulator's tools and a Shaper's grid and curve types change w
 	CHECK(window.has(tools + "button[action=shiftLeft]"));
 	CHECK(window.has(tools + "button[action=shiftRight]"));
 	CHECK(window.has(tools + "button[action=graphSnap]"));
+	// A Step Modulator has no grid lines: Grid Resolution is a Shaper's (p. 1055).
+	CHECK(window.elements(graph + " .modulator-grid-line").empty());
 
 	// Reverse turns the order of the steps around, one undo step.
 	const int reversed = position();
@@ -1448,14 +1450,14 @@ TEST_CASE("a Step Modulator's tools and a Shaper's grid and curve types change w
 	window.click(snap);
 	REQUIRE(window.wait([&] { return window.hasClass(snap, "checked"); }));
 	press(at(0.125, 0.55), 1);
+	// The range as well as the twelfths: the level before the press is 1.0, which is a twelfth too, so the twelfths
+	// alone would let the old value pass.
 	REQUIRE(window.wait(
 		[&]
 		{
 			const double value = level() * 12.0;
-			return std::abs(value - std::round(value)) < 1e-9;
+			return std::abs(value - std::round(value)) < 1e-9 && level() > 0.45 && level() < 0.65;
 		}));
-	CHECK(level() > 0.45);
-	CHECK(level() < 0.65);
 
 	// Without Snap to Grid the level is the one the mouse is at, and a drag moves it by as much.
 	window.click(snap);
@@ -1496,7 +1498,8 @@ TEST_CASE("a Step Modulator's tools and a Shaper's grid and curve types change w
 			return window.elements(graph + " .modulator-node").size() == 2 &&
 				window.has(tools + "button[data-curve=adsr]");
 		}));
-	CHECK(window.elements(graph + " .modulator-grid-line").empty());
+	// A new Shaper's Grid Resolution starts at 3, so that Snap to Grid puts a node on a line at once.
+	REQUIRE(window.wait([&] { return window.elements(graph + " .modulator-grid-line").size() == 3; }));
 	const std::string resolution = tools + "valuefield[action=gridResolution]";
 	REQUIRE(window.wait([&] { return window.has(resolution); }));
 	window.app.ui().click(std::nullopt, {resolution, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
@@ -1522,4 +1525,93 @@ TEST_CASE("a Step Modulator's tools and a Shaper's grid and curve types change w
 	REQUIRE(window.wait([&] { return nodes().size() == 2; }));
 	CHECK(nodes().at(0).at("value") == 0.5);
 	CHECK(nodes().at(1).at("value") == 0.5);
+}
+
+TEST_CASE("a slot shows a graphical editor's tools only for a Step Modulator and a Shaper", "[ui]")
+{
+	Window window;
+	const uint64_t track = window.addTrack("audio");
+	window.select(track);
+	window.openModulators();
+	// An LFO, a Random, an Envelope Follower and a Sample & Hold have nothing for the tools to change (pp. 1053,
+	// 1055): their slots show their graph alone.
+	for (const char* type : {"lfo", "random", "envelopeFollower", "sampleHold"})
+		window.call("modulator.add", {{"track", track}, {"type", type}});
+	REQUIRE(window.wait([&] { return window.elements("#modulators-slots .modulator-graph").size() == 4; }));
+	CHECK(window.elements("#modulators-slots .modulator-graph-tools").empty());
+
+	// The two editors' slots show them, Snap to Grid for both.
+	for (const char* type : {"step", "shaper"})
+		window.call("modulator.add", {{"track", track}, {"type", type}});
+	REQUIRE(window.wait([&] { return window.elements("#modulators-slots .modulator-graph-tools").size() == 2; }));
+	CHECK(window.elements("#modulators-slots .modulator-graph-tools button[action=graphSnap]").size() == 2);
+}
+
+TEST_CASE("Snap to Grid and Grid Resolution show on every graphical editor of the panel", "[ui]")
+{
+	Window window;
+	const uint64_t track = window.addTrack("audio");
+	window.select(track);
+	window.openModulators();
+	for (const char* type : {"step", "shaper", "shaper"})
+		window.call("modulator.add", {{"track", track}, {"type", type}});
+	REQUIRE(window.wait([&] { return window.modulators(track).size() == 3; }));
+	const auto slot = [](size_t index)
+	{ return "#modulators-slots .modulator[data-slot=" + std::to_string(index) + "] "; };
+	const std::string stepSnap = slot(0) + "button[action=graphSnap]";
+	const std::string firstSnap = slot(1) + "button[action=graphSnap]";
+	const std::string secondSnap = slot(2) + "button[action=graphSnap]";
+	REQUIRE(window.wait([&] { return window.has(stepSnap) && window.has(firstSnap) && window.has(secondSnap); }));
+	// A click on the Step Modulator's button shows on the Shapers' too (pp. 1053, 1055).
+	window.click(stepSnap);
+	REQUIRE(window.wait([&] { return window.hasClass(stepSnap, "checked"); }));
+	CHECK(window.hasClass(firstSnap, "checked"));
+	CHECK(window.hasClass(secondSnap, "checked"));
+	// A click on a button that shows snapping on turns it off for all of them, rather than switching it on again.
+	window.click(secondSnap);
+	REQUIRE(window.wait([&] { return !window.hasClass(secondSnap, "checked"); }));
+	CHECK(!window.hasClass(stepSnap, "checked"));
+	CHECK(!window.hasClass(firstSnap, "checked"));
+
+	// Grid Resolution is the panel's as well: a number typed into one Shaper's field shows in the other's, and in
+	// both graphs.
+	const std::string firstResolution = slot(1) + "valuefield[action=gridResolution]";
+	const std::string secondResolution = slot(2) + "valuefield[action=gridResolution]";
+	REQUIRE(window.wait([&] { return window.has(firstResolution) && window.has(secondResolution); }));
+	CHECK(window.text(secondResolution + " .valuefield-text") == "3");
+	window.app.ui().click(std::nullopt, {firstResolution, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	window.key("Mod+A");
+	window.type("5");
+	window.key("Enter");
+	REQUIRE(window.wait([&] { return window.text(secondResolution + " .valuefield-text") == "5"; }));
+	CHECK(window.elements(slot(2) + ".modulator-grid-line").size() == 5);
+}
+
+TEST_CASE("two clicks on Shift Left move a Step Modulator's pattern two steps", "[ui]")
+{
+	Window window;
+	const uint64_t track = window.addTrack("audio");
+	window.select(track);
+	window.openModulators();
+	window.call("modulator.add", {{"track", track}, {"type", "step"}});
+	REQUIRE(window.wait([&] { return window.modulators(track).size() == 1; }));
+	const uint64_t step = window.modulators(track).at(0).at("id").get<uint64_t>();
+	window.call("modulator.set",
+		{{"modulator", step},
+			{"parameters", {{"numberOfSteps", 4}, {"step1", 0.1}, {"step2", 0.3}, {"step3", 0.6}, {"step4", 1.0}}}});
+	const std::string shiftLeft = "#modulators-slots .modulator-graph-tools button[action=shiftLeft]";
+	REQUIRE(window.wait([&] { return window.has(shiftLeft); }));
+	const auto settings = [&] { return window.modulators(track).at(0).at("parameters"); };
+	REQUIRE(window.wait([&] { return settings().at("step4") == 1.0; }));
+	// The second click comes before the modulator.list of the first one: it calculates from the levels that the
+	// first one put into the panel's own copy, or the pattern would move one step instead of two (p. 1053).
+	window.app.ui().click(std::nullopt, {shiftLeft, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	window.app.ui().click(std::nullopt, {shiftLeft, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	window.step();
+	REQUIRE(window.wait(
+		[&]
+		{
+			const Json p = settings();
+			return p.at("step1") == 0.3 && p.at("step2") == 0.1 && p.at("step3") == 1.0 && p.at("step4") == 0.6;
+		}));
 }
