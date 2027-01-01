@@ -1603,6 +1603,9 @@ TEST_CASE("two clicks on Shift Left move a Step Modulator's pattern two steps", 
 	REQUIRE(window.wait([&] { return window.has(shiftLeft); }));
 	const auto settings = [&] { return window.modulators(track).at(0).at("parameters"); };
 	REQUIRE(window.wait([&] { return settings().at("step4") == 1.0; }));
+	// The engine has answered the panel's own modulator.list by now, and one step of the shell hands that answer on:
+	// without it the first click could shift the levels that the panel held before, one step instead of two.
+	window.step();
 	// The second click comes before the modulator.list of the first one: it calculates from the levels that the
 	// first one put into the panel's own copy, or the pattern would move one step instead of two (p. 1053).
 	window.app.ui().click(std::nullopt, {shiftLeft, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
