@@ -76,17 +76,28 @@ namespace gnubase::ui
 			return encode(strings.text(id));
 		}
 
+		// The state list that a channel type names, or nullptr for none.
+		const char* channelList(const std::string& type)
+		{
+			if (type == "phones")
+				return "phones";
+			if (type == "monitor")
+				return "monitors";
+			if (type == "external")
+				return "externals";
+			if (type == "talkback")
+				return "talkbacks";
+			if (type == "cue")
+				return "cues";
+			return nullptr;
+		}
+
 		// The state of the channel that a control names, as the panel shows it, or nullptr while it has none of it.
 		const Json* channelState(const Json& room, const std::string& type, int number)
 		{
 			if (type == "room")
 				return &room;
-			const char* list = type == "phones" ? "phones"
-				: type == "monitor"             ? "monitors"
-				: type == "external"            ? "externals"
-				: type == "talkback"            ? "talkbacks"
-				: type == "cue"                 ? "cues"
-												: nullptr;
+			const char* list = channelList(type);
 			if (list == nullptr)
 				return nullptr;
 			const auto found = room.find(list);
