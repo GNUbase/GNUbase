@@ -663,18 +663,18 @@ TEST_CASE("every theme gives the windows' areas the same look: bars, tabs, zones
 		CHECK(value(last(".transport button#record.checked"), "background-color") == token("danger"));
 		// The transport's controls and the tools are raised keys in every state, the cursor's display, the tempo and
 		// the signature sunken (#3365).
-		for (const auto& [state, skin] : {std::pair{"", "button-normal"}, std::pair{":hover", "button-hover"},
+		for (const auto& look : {std::pair{"", "button-normal"}, std::pair{":hover", "button-hover"},
 				 std::pair{":active", "button-pressed"}, std::pair{":disabled", "button-disabled"}})
 			for (const char* button : {".toolbar:not(.transport) [section=tools] button",
 					 ".transport .transport-section[section=transportControls] button",
 					 ".toolbar:not(.transport) button.key-tool"})
 			{
-				INFO(button << state);
+				INFO(button << look.first);
 				CHECK(std::any_of(found.begin(), found.end(),
-					[&, name = std::string(button) + ":not(.toggle):not(.primary)" + state](const auto& rule)
+					[&, name = std::string(button) + ":not(.toggle):not(.primary)" + look.first](const auto& rule)
 					{
 						return (", " + rule.first + ",").find(", " + name + ",") != std::string::npos &&
-							rule.second.find(skin) != std::string::npos;
+							rule.second.find(look.second) != std::string::npos;
 					}));
 			}
 		CHECK(value(last(".transport .transport-section .primary-time, .transport .transport-section "
