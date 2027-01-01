@@ -2378,6 +2378,58 @@ TEST_CASE("articulationMap.remoteTriggers transposes, reassigns and removes the 
 		f.fails("articulationMap.remoteTriggers", {{"map", 999}, {"action", "remove"}}), ContainsSubstring("999"));
 }
 
+TEST_CASE("articulationMap.setTriggerMode changes the remote trigger mode and latch of several maps", "[unit]")
+{
+	// #3381, reference manual p. 1268: several maps selected in the setup's list take the Remote Trigger Mode and the
+	// Latch Mode that the Sound Slots section's settings say, in one undo step.
+	Fixture f;
+	const auto strings = f.strings();
+	const auto brass =
+		f.call("articulationMap.add", {{"name", "Brass"}, {"slots", {{{"name", "Open"}}}}}).at("map").at("id");
+	const auto mode = [&f](size_t index) { return f.maps().at(index).at("remoteTrigger").get<std::string>(); };
+	const auto latch = [&f](size_t index) { return f.maps().at(index).at("latch").get<bool>(); };
+	REQUIRE(mode(0) == "keySwitch");
+	REQUIRE(latch(0));
+
+	// The mode of both maps, and no undo step for each: the map keeps its slots and its name.
+	f.call("articulationMap.setTriggerMode", {{"maps", {strings, brass}}, {"remoteTrigger", "programChange"}});
+	CHECK(mode(0) == "programChange");
+	CHECK(mode(1) == "programChange");
+	CHECK(f.maps().at(0).at("name") == "Strings");
+	CHECK(f.maps().at(0).at("slots").size() == 4);
+	f.call("history.undo");
+	CHECK(mode(0) == "keySwitch");
+	CHECK(mode(1) == "keySwitch");
+
+	// The latch of both, and one undo step takes both back.
+	f.call("articulationMap.setTriggerMode", {{"maps", {strings, brass}}, {"latch", false}});
+	CHECK(!latch(0));
+	CHECK(!latch(1));
+	f.call("history.undo");
+	CHECK(latch(0));
+	CHECK(latch(1));
+
+	// One map of the two: the other keeps its settings.
+	f.call("articulationMap.setTriggerMode", {{"maps", {brass}}, {"remoteTrigger", "programChange"}, {"latch", false}});
+	CHECK(mode(0) == "keySwitch");
+	CHECK(mode(1) == "programChange");
+	CHECK(latch(0));
+	CHECK(!latch(1));
+
+	// A map that is gone refuses the whole change, and neither setting changes.
+	const Json before = f.maps();
+	CHECK_THAT(f.fails("articulationMap.setTriggerMode", {{"maps", {strings, 999}}, {"latch", false}}),
+		ContainsSubstring("999"));
+	CHECK(f.maps() == before);
+
+	// What the command needs: a map, and one of the two settings.
+	CHECK_THAT(f.fails("articulationMap.setTriggerMode", {{"maps", {strings}}}), ContainsSubstring("remoteTrigger"));
+	CHECK_THAT(f.fails("articulationMap.setTriggerMode", {{"maps", Json::array()}, {"latch", false}}),
+		ContainsSubstring("maps"));
+	CHECK_THAT(f.fails("articulationMap.setTriggerMode", {{"maps", {strings}}, {"remoteTrigger", "keys"}}),
+		ContainsSubstring("remoteTrigger"));
+}
+
 TEST_CASE("muted directions and attributes select no sound slot", "[unit]")
 {
 	// #1684, reference manual p. 1289: the mute tool's muted articulations.

@@ -65,6 +65,7 @@ namespace gnubase::engine::midi
 	ArticulationMap newArticulationMap();
 
 	// Registers articulationMap.add, articulationMap.set, articulationMap.remove, articulationMap.export,
-	// articulationMap.import, articulationMap.soundSlots and articulationMap.remoteTriggers.
+	// articulationMap.import, articulationMap.soundSlots, articulationMap.remoteTriggers and
+	// articulationMap.setTriggerMode.
 	void registerArticulationMapCommands(ProjectModel& model, Engine& engine);
 }

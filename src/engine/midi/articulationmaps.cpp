@@ -540,6 +540,34 @@ namespace gnubase::engine::midi
 			return Json::object();
 		}
 
+		// The remote trigger mode and the latch of several maps at once (p. 1268): the setup's list selects them and
+		// its Sound Slots section's settings change them all, in one undo step. A map that is gone refuses the change
+		// of every map.
+		Json setTriggerMode(Project& project, CommandContext& context)
+		{
+			const Json& parameters = context.parameters();
+			Json settings = Json::object();
+			if (parameters.contains("remoteTrigger"))
+				settings["remoteTrigger"] = parameters.at("remoteTrigger");
+			if (parameters.contains("latch"))
+				settings["latch"] = parameters.at("latch");
+			require(!settings.empty(), "remoteTrigger or latch is needed");
+			std::vector<ArticulationMap*> maps;
+			for (const Json& id : parameters.at("maps"))
+			{
+				const ObjectId map = id.get<ObjectId>();
+				const auto found = project.articulationMaps.find(map);
+				require(found != project.articulationMaps.end(), "no articulation map " + std::to_string(map));
+				maps.push_back(&found->second);
+			}
+			for (ArticulationMap* map : maps)
+			{
+				change(*map, settings);
+				context.emit("articulationMap.changed", {{"map", toJson(*map)}});
+			}
+			return Json::object();
+		}
+
 		Json importMap(Project& project, CommandContext& context)
 		{
 			const std::string path = context.parameters().at("path").get<std::string>();
@@ -1150,6 +1178,19 @@ namespace gnubase::engine::midi
 					{"map", "action"}),
 				Json::object(), false},
 			"Change remote triggers", remoteTriggers);
+		model.addEdit(engine,
+			{"articulationMap.setTriggerMode", 1,
+				"Changes how several articulation maps' sound slots are triggered at once (reference manual p. 1268): "
+				"Remote Trigger Mode and Latch Mode, which the setup sets for the maps its list selects. maps are the "
+				"maps' ids, at least one; remoteTrigger keySwitch or programChange and latch say what changes, at "
+				"least one of them. A map that is gone refuses the change of every map. Emits "
+				"articulationMap.changed for each map it changes.",
+				object({{"maps", {{"type", "array"}, {"items", idSchema}, {"minItems", 1}}},
+						   {"remoteTrigger", {{"type", "string"}, {"enum", {"keySwitch", "programChange"}}}},
+						   {"latch", booleanSchema}},
+					{"maps"}),
+				Json::object(), false},
+			"Change remote trigger mode", setTriggerMode);
 	}
 }
 
