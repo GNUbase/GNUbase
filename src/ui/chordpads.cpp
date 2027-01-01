@@ -1394,7 +1394,8 @@ namespace gnubase::ui
 				if (!skipLocked || !items[static_cast<size_t>(pad)].at("locked").get<bool>())
 					commands.push_back({{"command", "chordPads.setPad"}, {"parameters", {{"pad", pad}, {state, on}}}});
 			if (!commands.empty())
-				toggle(name, "history.transaction", {{"description", "Change chord pads"}, {"commands", commands}}, on);
+				toggle(name, "history.transaction",
+					{{"description", m_strings.text("undo.changeChordPads")}, {"commands", commands}}, on);
 		}
 		else if (first >= 0 && name == "reference")
 		{

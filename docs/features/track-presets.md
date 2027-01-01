@@ -69,7 +69,9 @@ they are.
   `project.newFiles` no longer lists them, so that closing the project can't delete them (#3294). The archive is a
   DAWproject file rather than the reference's XML, as the project format is DAWproject. Routing to tracks that weren't
   exported doesn't go along. Tracks inside an exported folder that can't be exported yet (VCA tracks) stay behind,
-  and the result lists them as `skipped`; listed themselves, they are refused.
+  and the result lists them as `skipped`; listed themselves, they are refused. The UI's notice after the export names
+  the tracks left out and the media files that are missing from the table (`notices.exportTracksLeftOut`, a form for a
+  single track and one for several, and `notices.missingMediaFiles`, [localization.md](localization.md)).
 - **Child destinations** ([routing.md](routing.md)). Group/effect children follow copied parents through presets and
   archives, with new ids and the same formats, mappings, names and clamped volumes. Outputs, sends and recording inputs
   inside the copy use the copied children. Exporting a subset leaves out children of unexported channels. A route to an

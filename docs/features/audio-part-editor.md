@@ -54,6 +54,9 @@ the audio parts. It shows the project and the view as `MidiEditor` hands them on
     button.ape-grid-type            the Grid Type menu; shows the chosen grid type
     button.ape-part-borders-toggle  Show Part Borders; .checked while on
     .ape-quantize                   the Quantize section (ui::QuantizePanel, ids #ape-quantize-*)
+    button[setting=trackLoop]       Independent Track Loop; .checked while the loop is on; its toolbar section
+                                    (`section=trackLoop`) starts .hidden until the setup pane adds it (p. 1142)
+    textdisplay[loop-field=trackLoopStart|trackLoopEnd]  Loop Start Time and Loop End Time
     button.ape-audition             Audition; .checked while its audition goes on
     button.ape-audition-loop        Audition Loop; .checked while on
     slider.ape-audition-volume      Audition Volume
@@ -66,12 +69,15 @@ the audio parts. It shows the project and the view as `MidiEditor` hands them on
     button.ape-link-cursors         Link Project and Lower Zone Editor Cursors; .checked while on (lower zone only)
   .toolbar.ape-nudge-buttons        .hidden until the points show them; button.ape-nudge[ape-nudge]
   .info-line.ape-info               the first selected event: textdisplay[field=start|end|length|volume]; .empty
-                                    without, .multiple with several selected
+                                    without, .multiple with several selected; with a range its Range Start, Range End
+                                    and Range Length in the same fields, the volume unavailable
   .editor-parts                     an .editor-part-row[track] per track, its .editor-part[part] at their time
   .ape-timeline
     ruler.ape-ruler[format][start][end]  the display's range in seconds, labelled in the chosen time format
     button.ape-ruler-format         the ruler's time format menu, also opened by a right click on the ruler
     .ape-part-borders > .ape-part-border[edge=start|end]  the active part's borders, over the ruler
+    .ape-track-loop > .ruler-track-loop  the independent track loop's bar, over the ruler; .shown while it is on
+                                    and in sight
   .ape-body                         scrolls vertically
     .ape-display
       .ape-lanes                    an .ape-lane[lane] per lane the events are on, and one more below
@@ -164,13 +170,28 @@ engine has answered it, which may be older than it, leaves that selection as it 
   length) and ends the range, as Combine Selection Tools switched off does with the object selection tool. Combined,
   the object selection tool selects ranges in the upper half of a lane and events in its lower half, as in the
   project window. The tool keys (`1` to `9`, F9, F10 and Alt+Shift+1) choose the editor's tools and switch combining
-  when the editor has the focus. The selection range is this editor's own, like its zoom, and adds no undo steps.
+  when the editor has the focus. The info line shows the range's Range Start, Range End and Range Length in the ruler's
+  format, the volume field unavailable, and typing them adjusts the range (pp. 286-288): a start past the end or an
+  end before the start is refused, and a length keeps the start. The nudge commands and the toolbar's buttons move the
+  range without its contents (`edit.nudgeLeft`, `edit.nudgeRight`) or its start or end (`edit.nudgeStartLeft`, ...),
+  stepped by the nudge grid and the start never past the end, and `edit.nudgeTopUp`, `edit.nudgeTopDown`,
+  `edit.nudgeBottomUp` and `edit.nudgeBottomDown` take a lane in at the top or bottom or out, as long as one stays (pp.
+  288-290). The selection range and its edits are this editor's own, like its zoom, and add no undo steps.
 - **Draw** (pp. 399-400, 694): the Draw tool edits the volume curve of the audio event pressed (volume-curves.md): a
   click adds a point, a drag on a point moves it in time and volume inside the event, and a Ctrl (Cmd) drag draws a
   curve, replacing the points between its ends. A point pressed on an unselected event selects it first. The point's
   own volume is kept when the drag goes sideways or up beyond the line's top, as in the project window (#683). The
   volume lines and the waveforms follow the drag, and the release sends one `audioEvent.setVolumeCurve` when the
-  curve changed, one undo step.
+  curve changed, one undo step. A click on a point selects it in place of those selected before, and Shift and a click
+  adds a point to them or takes it out again (p. 400); the volume line draws the selected points in `stroke-color`,
+  Delete (`edit.delete`) removes them as one `audioEvent.setVolumeCurve` instead of the selected events, and Move Left
+  and Right (`edit.nudgeLeft`, `edit.nudgeRight`) move them by a grid step at the first of them as events nudge, as
+  one `audioEvent.setVolumeCurve`, stopping together where the first or last of them reaches the event's start or end
+  and staying selected. A point moved is no longer selected, and the selected points go when their event leaves the
+  selection. With the mouse between two points of a selected event at different volumes (a level line has nothing to
+  bend), a square half as big as theirs shows half way between them on the line, the bend handle (p. 400): a drag on it
+  changes the first point's `curve`, half the lane's height for half the bend, as one `audioEvent.setVolumeCurve` on
+  release.
 - **Comp** (p. 228, 695; the drag is Kuhbeat's own addition): a click with the Comp tool brings the take pressed to
   the front (`event.toFront`); a drag on a lane comps the range, its edges snapped, in the pressed event's audio part,
   or the active part when the press is on an empty lane (`event.comp` with the part): that part's takes split at the
@@ -199,13 +220,16 @@ engine has answered it, which may be older than it, leaves that selection as it 
   ends the drag without its effect. Over the markers the wheel and a right click do what they do on the ruler.
 - **Info line** (p. 698): start, end and length in the ruler's time format, and the volume in dB. A start typed moves
   every selected event by as much as the first one's changes, an end or length resizes their ends, a volume changes
-  theirs by as much. Show/Hide Info on the toolbar hides or shows the line without changing the selection. Its on/off
-  status is independent in the editor window and the lower zone, and hidden fields still follow the selection.
+  theirs by as much. With a selection range it shows Range Start, Range End and Range Length instead and edits them
+  (p. 286; see Selection tools). Show/Hide Info on the toolbar hides or shows the line without changing the
+  selection. Its on/off status is independent in the editor window and the lower zone, and hidden fields still follow
+  the selection.
 - **Setup panes** (p. 1575, [docking.md](docking.md)): a right click on the toolbar or the info line opens its setup
   pane (`#ape-toolbar-setup-window` and `#ape-info-setup-window`, or `-lower` in the lower zone), which shows, hides and
   orders the sections, with presets, Show All and Reset All. The toolbar's (the set `audioPartEditorToolbar`) are Solo
-  Editor, Auto-Scroll, Zoom Presets, Tool Buttons, Color, Nudge, Snap, Show Part Borders, Quantize and Audition;
-  Show/Hide Info stays at its right end. The info line's (`audioPartEditorInfoLine`) are its fields.
+  Editor, Auto-Scroll, Zoom Presets, Tool Buttons, Color, Nudge, Snap, Show Part Borders, Quantize, Track Loop and
+  Audition; Track Loop starts hidden (p. 1142) so that the toolbar keeps two rows in small windows, and Show/Hide Info
+  stays at its right end. The info line's (`audioPartEditorInfoLine`) are its fields.
 - **Ruler** (p. 698): the display's time range, including events outside their parts, in the project's primary time
   format. The arrow at its right or a right click opens a menu for an independent format: Bars+Beats, Seconds, Timecode,
   Samples or fps (User). The info line shows and reads that format too (p. 69), and fps (User) in both uses the user
@@ -214,6 +238,18 @@ engine has answered it, which may be older than it, leaves that selection as it 
   editors, also by Ctrl/Cmd and a choice in this menu (`project.setTimeFormat`). The shared ruler element supplies the
   labels from the project's tempo, signatures, start time, bar offset, sample rate and frame rates. Its time axis stays
   aligned with the lanes beside their scrollbar and after a window resize. These display choices add no undo steps.
+- **Independent Track Loop** (pp. 697, 1142): the toolbar's `trackLoop` section's Loop button, Loop Start Time and
+  Loop End Time, in the section its setup pane adds (hidden at first, p. 1142), show and take times in the editor's
+  ruler format and are the view's `trackLoop`, `trackLoopStart` and `trackLoopEnd` (`editor.set`, `editor.get`,
+  `editor.changed`, [midi-editors.md](midi-editors.md)): while the loop is on and the editor is open, the events of the
+  parts it shows that lie from its start to its end play again and again up to the project's length, and start anew with
+  each cycle of the project; events after the loop don't play. The repeats follow the tempo map in ticks, keep the
+  part's cuts and the events' fades and crossfades (each crossfade pointing at the piece of its own repeat), and don't
+  make the project longer. Turned on without a range it takes the active part's range. The ruler draws the loop as a bar
+  along its upper edge (`.ruler-track-loop`, `.shown` while it is on and in sight) in a color of its own; Ctrl (Cmd) and
+  a click in the ruler set its start and Alt (Opt) and a click its end, snapped as the display's positions are. It adds
+  no undo step. Link Project and Lower Zone Editor Cursors turns off when the loop goes on and cannot be turned on while
+  it is on (pp. 694, 697); MIDI > Repeat Loop stays disabled for this editor.
 - **Zoom and scrolling** (pp. 101, 699), through `ui::TimelineZoom` as in the list editor: the display shows the parts'
   whole range at first and zooms and scrolls as the project window does. The Zoom tool zooms in by 2 around a click,
   with Alt (Opt) out; Ctrl (Cmd) and the wheel over the display or the ruler zoom around the mouse, 1.25 per line, Ctrl
@@ -363,12 +399,12 @@ engine has answered it, which may be older than it, leaves that selection as it 
 The Audition Volume slider changing the level of an audition that plays (it changes the next one; the engine can't
 change a playing audition's level). Solo Editor following the editor's focus (p. 1222; it soloes while it is on); the
 Line and Color tools (their commands are disabled in this editor); double-clicking an event or a gap to select its
-range (p. 285); the range's volume handle and range editing commands, and its fields on the info line (p. 286); the
-Draw tool's bend handle, point selection with Delete and nudge, rectangle and smart controls of the volume curve
-editor; the independent track loop; the quantize panel's Open Crossfade Editor acting on the editor's selected events
-(it opens the crossfade of the project window's selection instead); the toolbar's context menu and the part display's
-context menu (the manual describes neither); Track Height Presets (the project window has none either). The waveforms
-follow a change of the window's size, not yet one of the lower zone's.
+range (p. 285); the range's volume handle and the edit commands that edit the range's contents (Delete, Cut, Copy,
+Paste, the Time commands, Split, Crop, Mute and Unmute, pp. 287-294), and Top Track and Bottom Track on its info line
+(p. 288); the Draw tool's rectangle and the volume curve editor's smart controls; the quantize panel's Open Crossfade
+Editor acting on the editor's selected events (it opens the crossfade of the project window's selection instead); the
+toolbar's context menu and the part display's context menu (the manual describes neither); Track Height Presets (the
+project window has none either). The waveforms follow a change of the window's size, not yet one of the lower zone's.
 
 ## Checks
 
@@ -521,3 +557,17 @@ focus in the editor; the Snap Type and Grid Type menus setting `snap.set`, a mov
 - `tests/audioparteditor_ui_tests.cpp` audits the toolbar with its tools and nudge buttons, the info line, both setup
   panes and the nudge settings, sizing, solo, warp, snap type, grid type, ruler format and toolbox menus in pseudo mode
   (docs/features/localization.md).
+- `tests/audioparteditor_ui_tests.cpp`: Independent Track Loop from the toolbar button its setup pane adds (hidden at
+  first), taking the active part's range, its bar in the ruler spanning the stretch shown, its start and end in the
+  ruler's format and typed there, Ctrl (Cmd) and Alt (Opt) clicks in the ruler setting them, turned off again, Repeat
+  Loop disabled, and Link Project and Lower Zone Editor Cursors turning off when the loop goes on in the lower zone; the
+  selection range's Range Start, Range End and Range Length on the info line and typed there, a start past the end
+  refused, and the nudge keys and a toolbar nudge button moving the range and its edges and lanes without undo steps;
+  the Draw tool selecting a point and two with Shift, Delete removing the selected points in one undo step, Move Left
+  and Right nudging them, and the bend handle bending the line between two points, with a level line having none.
+- `tests/trackloop_tests.cpp`: the audio part editor's loop taking the active audio part's range, repeating its part's
+  audio events up to the project's length while its editor is open, cutting them at the loop's edges and at their
+  part's, keeping a long fade in, the crossfades of its repeats, repeating in ticks after a tempo change, hiding those
+  after the loop and leaving other events alone, the project's end not growing, lane cleanup ignoring the loop,
+  starting anew with the project's cycle, and stopping when the loop is turned off or the editor closes.
+  `tests/bounce_tests.cpp` bounces an event whole while a loop is on.

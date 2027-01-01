@@ -124,6 +124,7 @@ namespace gnubase::engine
 			input.automation.clear();
 			input.soloNotes.clear();
 			input.soloParts.reset();
+			input.trackLoops.clear();
 			for (auto& entry : input.trackById)
 				entry.second.solo = false;
 			for (auto& entry : input.channels)

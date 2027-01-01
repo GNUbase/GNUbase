@@ -69,6 +69,9 @@ namespace gnubase::engine::graph
 		uint32_t send = 0;
 		bool endsSendOnly = false;
 		bool keySwitch = false; // notes: a sound slot's key switch (#175), which the track's MIDI inserts leave alone
+		// Played into a track by midi.inject, or into a layer by its source, not by MIDI thru: the thru filter leaves
+		// it alone (MidiSequence::thruFilter).
+		bool injected = false;
 	};
 
 	// Whether an event is a registered or assignable controller as one event (ProcessEvent::ControllerKind). The

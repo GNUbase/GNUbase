@@ -755,6 +755,11 @@ namespace gnubase::ui
 		const double start = first.at("start").get<double>() / context.sampleRate;
 		const double end = first.at("end").get<double>() / context.sampleRate;
 		const bool audio = first.at("kind") == "audio";
+		const bool video = first.at("kind") == "video";
+		// Video events have no name of their own and can't be muted (#198).
+		for (const char* field : {"name", "mute"})
+			if (Rml::Element* shown = root.QuerySelector("[info-field=" + std::string(field) + "]"))
+				setClass(*shown, "unavailable", video);
 		const std::map<std::string, std::string> texts = {{"name", first.at("name").get<std::string>()},
 			{"start", formatTime(m_format, start, context)}, {"end", formatTime(m_format, end, context)},
 			{"length", formatLength(m_format, start, end, context)}};
@@ -1863,8 +1868,10 @@ namespace gnubase::ui
 		}
 		else if (field == "name")
 		{
-			// Audio events too (#1313): an empty name gives them their clip's again.
-			commands.push_back({{"command", "event.set"}, {"parameters", {{"events", ids}, {"name", text}}}});
+			// Audio events too (#1313): an empty name gives them their clip's again. Video events have no name (#198).
+			const std::vector<uint64_t> named = m_display.withoutVideo(ids);
+			if (!named.empty())
+				commands.push_back({{"command", "event.set"}, {"parameters", {{"events", named}, {"name", text}}}});
 		}
 		else if (field == "volume")
 		{
@@ -1949,7 +1956,11 @@ namespace gnubase::ui
 		else if (field == "mute" || field == "lock" || field == "invertPhase")
 		{
 			// Invert Phase inverts the audio events among them; a part or a MIDI part has no phase (pp. 276-277).
-			commands.push_back({{"command", "event.set"}, {"parameters", {{"events", ids}, {field, number != 0.0F}}}});
+			// Video events can be locked, but can't be muted or inverted in phase (#198).
+			const std::vector<uint64_t> events = field == "lock" ? ids : m_display.withoutVideo(ids);
+			if (!events.empty())
+				commands.push_back(
+					{{"command", "event.set"}, {"parameters", {{"events", events}, {field, number != 0.0F}}}});
 		}
 		if (commands.empty())
 		{

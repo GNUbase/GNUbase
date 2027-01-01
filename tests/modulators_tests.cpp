@@ -1133,6 +1133,71 @@ TEST_CASE("notes of a MIDI track restart a modulator", "[integration]")
 	CHECK(track.list().at(0).at("trigger") == 0);
 }
 
+TEST_CASE("a modulator's waveform says what it plays over its cycle", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const auto track = run(client, "track.add", {{"type", "audio"}}).at("track").at("id").get<ObjectId>();
+	const auto add = [&client, track](const std::string& type, const Json& parameters)
+	{
+		return run(client, "modulator.add", {{"track", track}, {"type", type}, {"parameters", parameters}})
+			.at("modulator");
+	};
+	const auto wave = [](const Json& modulator) { return modulator.at("waveform").get<std::vector<double>>(); };
+
+	// A sine goes from the middle up to its top a quarter through the cycle and down to its bottom three quarters
+	// through it (p. 1049), as it plays.
+	const Json lfo = add("lfo", {{"syncMode", 0}, {"frequency", 1.0}, {"shape", 0.0}});
+	const std::vector<double> sine = wave(lfo);
+	REQUIRE(sine.size() == g_modulatorWaveformPoints);
+	CHECK(sine.at(0) == Approx(0.52).margin(0.03));
+	CHECK(sine.at(sine.size() / 4) == Approx(1.0).margin(0.01));
+	CHECK(sine.at(sine.size() / 2) == Approx(0.5).margin(0.05));
+	CHECK(sine.at((3 * sine.size()) / 4) == Approx(0.0).margin(0.01));
+	// The list says the same, and a change of the parameters changes what it says.
+	CHECK(
+		run(client, "modulator.list", {{"track", track}}).at("modulators").at(0).at("waveform") == lfo.at("waveform"));
+	const Json pulsed = run(
+		client, "modulator.set", {{"modulator", lfo.at("id")}, {"parameters", {{"waveform", 3.0}, {"shape", 0.25}}}})
+							.at("modulator");
+	const std::vector<double> pulse = wave(pulsed);
+	for (size_t i = 0; i < pulse.size(); ++i)
+		CHECK(pulse.at(i) == (i < pulse.size() / 4 ? 1.0 : 0.0));
+
+	// A Step Modulator's whole sequence of steps, each one a part of the cycle's length.
+	const Json step = add("step",
+		{{"numberOfSteps", 4}, {"step1", 0.0}, {"step2", 0.25}, {"step3", 0.5}, {"step4", 0.75}, {"slope", 0.0}});
+	const std::vector<double> steps = wave(step);
+	const size_t perStep = steps.size() / 4;
+	for (size_t i = 0; i < steps.size(); ++i)
+	{
+		const size_t stepIndex = i / perStep;
+		CHECK(steps.at(i) == Approx(0.25 * static_cast<double>(stepIndex)));
+	}
+
+	// A Shaper's envelope, its start and end levels linked (p. 1055).
+	const ObjectId shaper = add("shaper", {{"syncMode", 0}, {"frequency", 1.0}}).at("id").get<ObjectId>();
+	const Json shaped = run(client, "modulator.set",
+		{{"modulator", shaper},
+			{"nodes",
+				Json::array({{{"position", 0.0}, {"value", 0.0}}, {{"position", 0.5}, {"value", 1.0}},
+					{{"position", 1.0}, {"value", 0.0}}})}})
+							.at("modulator");
+	const std::vector<double> shape = wave(shaped);
+	CHECK(shape.front() == Approx(0.0).margin(0.02));
+	CHECK(shape.at(shape.size() / 2) == Approx(1.0).margin(0.02));
+	CHECK(shape.back() == Approx(0.0).margin(0.02));
+	for (size_t i = 1; i <= shape.size() / 2; ++i)
+		CHECK(shape.at(i) >= shape.at(i - 1));
+	CHECK(shape.at(shape.size() / 4) > 0.4);
+
+	// What doesn't move within a cycle is one value all along, and an Envelope Follower's output, which only the audio
+	// it hears decides, has none.
+	const std::vector<double> macro = wave(add("macro", {{"value", 0.25}}));
+	CHECK(std::count(macro.begin(), macro.end(), 0.25) == static_cast<ptrdiff_t>(macro.size()));
+	CHECK(!add("envelopeFollower", Json::object()).contains("waveform"));
+}
+
 TEST_CASE("modulators are added, changed, moved, connected and removed, each in one undo step", "[unit]")
 {
 	Modulated track("lfo");

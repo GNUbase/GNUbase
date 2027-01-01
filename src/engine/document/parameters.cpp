@@ -893,9 +893,9 @@ namespace gnubase::engine
 		}
 
 		// The parameter set of its group that a target is in, from 1, or 0 for the groups without sets: the equalizer's
-		// bands (the first with the bypass), the gate, the compressor and the limiter, the sends, and the pan before
-		// the combined panner's sides and the surround panner. The automation panel's Show options step through them
-		// (reference manual p. 893). Plugins' depend on the channel: see listAutomationTargets.
+		// bands (the first with the bypass), the strip's modules by the tens of their ids, the sends, and the pan
+		// before the combined panner's sides and the surround panner. The automation panel's Show options step through
+		// them (reference manual p. 893). Plugins' depend on the channel: see listAutomationTargets.
 		uint32_t automationSet(const AutomationTarget& target)
 		{
 			if (target.type == AutomationTargetType::Pan)
@@ -1690,9 +1690,10 @@ namespace gnubase::engine
 				"setting one switches as channel.set's directRouting does), and on instrument tracks "
 				"the parameters of their instrument (processor.list for built-in instruments), then on channels "
 				"with audio the channel strip's sections (targets of type strip: the "
-				"pre section's gain, phase and low and high cut, the equalizer's bypass and bands and the gate, "
-				"compressor and limiter, the values channel.set changes in pre, eq and strip; switches are 0 or 1, "
-				"cut slopes and the types of EQ bands 1 and 4 stepped choices), then on MIDI and instrument tracks "
+				"pre section's gain, phase and low and high cut, the equalizer's bypass and bands and the "
+				"strip's modules, the values channel.set changes in pre, eq and strip; switches are 0 or 1, "
+				"cut slopes and the types of EQ bands 1 and 4 and of the modules stepped choices), then on MIDI and "
+				"instrument tracks "
 				"those of the MIDI effects in their MIDI insert and send slots, with targets of type midiEffect that "
 				"name the slot (number: 0-3 the inserts, 4-7 the sends), then those of the built-in "
 				"plugins in its slots and those they reported (plugin.parameters), top to bottom, with targets of "
@@ -1955,7 +1956,7 @@ namespace gnubase::engine
 				"when it has one, Pre, Equalizer or Strip for the channel strip's sections, or MIDI) and lane, the "
 				"id of the track's automation lane for it, or 0; parameterGroup, its group of automation.set's "
 				"suspendRead, and parameterSet, which numbers the sets that the automation panel's Show options step "
-				"through in their order: an equalizer band, the gate, the compressor or the limiter, a send, the pan "
+				"through in their order: an equalizer band, a module of the channel strip, a send, the pan "
 				"or its sides, eight parameters of an insert, 0 for groups without sets. "
 				"Tracks without a channel have none. With bus instead "
 				"of track (an input or output bus, #2339), the parameters of its pre, equalizer and strip "
@@ -2423,11 +2424,14 @@ namespace gnubase::engine
 			send(context);
 	}
 
-	std::string ProjectModel::remoteMovement(const Json& parameters)
+	std::string ProjectModel::remoteMovement(const Json& parameters, bool joinsRunning)
 	{
 		const double time = parameters.value("time",
 			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count());
-		if (std::abs(time - m_remoteTime) > g_remoteMovementPause)
+		// A call that only lets go of controls keeps the movement that ran before it: on the screen the release joins
+		// the drag's step, so that one Undo takes back both, also when the control stood still for longer than the
+		// pause before it was let go.
+		if (!joinsRunning && std::abs(time - m_remoteTime) > g_remoteMovementPause)
 			++m_remoteMovement;
 		m_remoteTime = time;
 		return "remote control " + std::to_string(m_remoteMovement);

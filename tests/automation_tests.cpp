@@ -4743,6 +4743,21 @@ TEST_CASE("parameter.set records the last touched parameters, most recent first"
 		CHECK(events == 3);
 	}
 
+	// A MIDI remote control's set, which has no release, says so in the event.
+	{
+		const std::scoped_lock lock(mutex);
+		heard.clear();
+	}
+	run(client, "parameter.set",
+		{{"channel", channel}, {"target", {{"type", "pan"}}}, {"value", 0.5}, {"held", false}});
+	{
+		const std::scoped_lock lock(mutex);
+		const auto event = std::find_if(
+			heard.begin(), heard.end(), [](const Event& each) { return each.name == "automation.touched"; });
+		REQUIRE(event != heard.end());
+		CHECK(event->data.value("held", true) == false);
+	}
+
 	// At most sixteen, the last one set first: the channel strip's parameters give more than that.
 	const Json parameters = run(client, "parameter.list", {{"channel", channel}}).at("parameters");
 	REQUIRE(parameters.size() > 16);
