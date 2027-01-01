@@ -44,6 +44,13 @@ namespace
 			"\"]";
 	}
 
+	// Moves the UI's clock on a second, so that a click or press after the one before is no double click.
+	void advanceUi()
+	{
+		if (auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface()))
+			clock->advance(1.0);
+	}
+
 	// An instrument track with a one-bar pattern event of a new drum pattern, open in the editor window.
 	struct Fixture
 	{
@@ -166,13 +173,6 @@ namespace
 		{
 			app.ui().click(window, target, ui::MouseButton::Right, 1, modifiers);
 			app.shell().step(std::chrono::milliseconds(0));
-		}
-
-		// Moves the UI's clock on a second, so that a click or press after the one before is no double click.
-		static void advance()
-		{
-			if (auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface()))
-				clock->advance(1.0);
 		}
 
 		test::UiApp app;
@@ -1184,10 +1184,10 @@ TEST_CASE("the step selection tool moves and copies steps by dragging, and edits
 	f.settle();
 	f.click(of(".pattern-tool[pattern-tool=select]"));
 	// A drag of a selected step moves it to another lane and index (p. 926).
-	f.advance();
+	advanceUi();
 	f.click(of(cell(36, 0)));
 	REQUIRE(f.has(cell(36, 0), "selected"));
-	f.advance();
+	advanceUi();
 	f.app.ui().drag(f.window, f.center(cell(36, 0)), f.center(cell(38, 5)));
 	f.app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == std::vector<int>{2, 5}; }));
@@ -1200,10 +1200,10 @@ TEST_CASE("the step selection tool moves and copies steps by dragging, and edits
 	CHECK(f.steps(38) == std::vector<int>{2});
 	f.settle();
 	// With Alt held during the drag the step is copied and stays.
-	f.advance();
+	advanceUi();
 	f.click(of(cell(36, 0)));
 	REQUIRE(f.has(cell(36, 0), "selected"));
-	f.advance();
+	advanceUi();
 	f.app.ui().press(f.window, f.center(cell(36, 0)), ui::MouseButton::Left);
 	f.app.ui().move(f.window, f.center(cell(36, 2)), {"alt"});
 	f.app.ui().release(f.window, f.center(cell(36, 2)), ui::MouseButton::Left);
@@ -1215,13 +1215,13 @@ TEST_CASE("the step selection tool moves and copies steps by dragging, and edits
 	REQUIRE(f.app.waitUntil([&] { return f.steps(36) == std::vector<int>{0, 4}; }));
 	f.settle();
 	// Copy (Mod+C) and paste (Mod+V) at the selected step, cut (Mod+X) and duplicate (Mod+D).
-	f.advance();
+	advanceUi();
 	f.click(of(cell(36, 0)));
 	f.click(of(cell(36, 4)), 1, {"shift"});
 	REQUIRE(f.has(cell(36, 4), "selected"));
 	f.app.ui().key(f.window, "Mod+C");
 	f.app.shell().step(std::chrono::milliseconds(0));
-	f.advance();
+	advanceUi();
 	f.click(of(cell(38, 2)));
 	REQUIRE(f.has(cell(38, 2), "selected"));
 	f.app.ui().key(f.window, "Mod+V");
@@ -1232,7 +1232,7 @@ TEST_CASE("the step selection tool moves and copies steps by dragging, and edits
 	f.app.call("history.undo");
 	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == std::vector<int>{2}; }));
 	f.settle();
-	f.advance();
+	advanceUi();
 	f.click(of(cell(36, 0)));
 	f.click(of(cell(36, 4)), 1, {"shift"});
 	f.app.ui().key(f.window, "Mod+D");
@@ -1463,7 +1463,7 @@ TEST_CASE("the context menus edit lanes, steps and patterns", "[ui]")
 	REQUIRE(f.app.waitUntil([&] { return !f.elements(".pattern-lane").at(0).at("box").empty(); }));
 	// Right-clicking a step opens the step menu, which selects it and has no lane control options.
 	f.click(of(".pattern-tool[pattern-tool=select]"));
-	f.advance();
+	advanceUi();
 	f.rightClick(of(cell(36, 0)));
 	REQUIRE(f.app.waitUntil([&] { return f.visible("#pattern-step-menu [pattern-context=duplicate]"); }));
 	CHECK(f.elements("#pattern-step-menu [pattern-context=renameLane]").empty());
