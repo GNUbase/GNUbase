@@ -3,6 +3,7 @@
 
 #include "engine/audio/arranger.h"
 #include "engine/document/channelformat.h"
+#include "engine/document/formatconverter.h"
 #include "engine/document/nudge.h"
 #include "engine/document/snap.h"
 #include "engine/document/surroundpan.h"
@@ -209,6 +210,9 @@ namespace gnubase::engine
 		StripModules modules;
 		SurroundPan surround;   // an audio channel's; busses have no panner
 		SpeakerStates speakers; // its destination speakers' solo, mute and disable (p. 829); no panner, none
+		// The format converter that takes the place of the panner where the channel is wider than its destination
+		// (#188, reference manual p. 835). Busses have none.
+		FormatConverter converter;
 	};
 
 	// An output bus's extra hardware mapping. Slot 1 uses the bus's existing format and ports.
@@ -305,9 +309,9 @@ namespace gnubase::engine
 	inline bool operator==(const ChannelSections& a, const ChannelSections& b)
 	{
 		return std::tie(a.gain, a.phase, a.lowCut, a.highCut, a.eqBypass, a.eq, a.gate, a.compressor, a.limiter,
-				   a.modules, a.surround, a.speakers) ==
-			std::tie(b.gain, b.phase, b.lowCut, b.highCut, b.eqBypass, b.eq, b.gate, b.compressor, b.limiter, b.modules,
-				b.surround, b.speakers);
+				   a.modules, a.surround, a.speakers, a.converter) ==
+			std::tie(b.gain, b.phase, b.lowCut, b.highCut, b.eqBypass, b.eq, b.gate, b.compressor, b.limiter,
+				b.modules, b.surround, b.speakers, b.converter);
 	}
 
 	// One of an audio channel's sends (reference manual pp. 552-557): a share of its audio, before or after its fader,
@@ -350,12 +354,15 @@ namespace gnubase::engine
 		bool preFader = false;       // before the fader, so it doesn't follow the fader or the mute button
 		SurroundPan surround = {};   // its surround panner, when its cue mix is wider than stereo
 		SpeakerStates speakers = {}; // that panner's destination speakers' solo, mute and disable (p. 829)
+		// The format converter that takes the place of its panner where the channel is wider than its cue mix
+		// (#188, reference manual p. 831).
+		FormatConverter converter;
 	};
 
 	inline bool operator==(const CueSend& a, const CueSend& b)
 	{
-		return std::tie(a.on, a.level, a.pan, a.preFader, a.surround, a.speakers) ==
-			std::tie(b.on, b.level, b.pan, b.preFader, b.surround, b.speakers);
+		return std::tie(a.on, a.level, a.pan, a.preFader, a.surround, a.speakers, a.converter) ==
+			std::tie(b.on, b.level, b.pan, b.preFader, b.surround, b.speakers, b.converter);
 	}
 
 	// A project has at most this many cue mixes (#1865).
