@@ -837,13 +837,11 @@ namespace gnubase::ui
 			// and a small window, where a drag out of it would remove the modulator at a slip, so its label doesn't
 			// drag and doesn't carry the tooltip that says it does (pp. 1072, 1077).
 			const std::string name = encode(info != nullptr ? info->at("name").get<std::string>() : type);
-			const std::string grip = m_only != 0
-				? R"(<span>)" + name + R"(</span>)"
-				: R"(<span class="modulator-grip" title=")" + encode(m_strings.text("modulators.dragTip")) + R"(">)" +
-						name + R"(</span>)";
+			const std::string grip = m_only != 0 ? R"(<span>)" + name + R"(</span>)"
+												 : R"(<span class="modulator-grip" title=")" +
+					encode(m_strings.text("modulators.dragTip")) + R"(">)" + name + R"(</span>)";
 			rml += R"(<div class="modulator" data-id=")" + std::to_string(modulator.at("id").get<uint64_t>()) +
-				R"(" data-slot=")" + std::to_string(slot) +
-				R"("><div class="modulator-header">)" + grip +
+				R"(" data-slot=")" + std::to_string(slot) + R"("><div class="modulator-header">)" + grip +
 				R"(<button class="toggle modulator-bypass" type="toggle" action="bypass" title=")" +
 				encode(m_strings.text("modulators.bypassTip")) + R"(")" +
 				(modulator.at("bypass").get<bool>() ? R"( checked="")" : "") + ">" +
@@ -1293,8 +1291,8 @@ namespace gnubase::ui
 			{
 				const std::string name = preset.at("name").get<std::string>();
 				rml += R"(<button class="modulator-preset" action="browsePreset" data-name=")" + encode(name) +
-					R"(" data-i18n-user="" title=")" + encode(m_strings.text("modulators.loadPresetTip")) +
-					R"(">)" + encode(name);
+					R"(" data-i18n-user="" title=")" + encode(m_strings.text("modulators.loadPresetTip")) + R"(">)" +
+					encode(name);
 				if (preset.value("default", false))
 					rml += R"( <span class="modulator-preset-default">)" +
 						encode(m_strings.text("modulators.defaultPresetMark")) + "</span>";

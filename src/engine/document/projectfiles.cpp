@@ -610,13 +610,13 @@ namespace gnubase::engine
 		m_preview.reset();
 		m_autoSaveSeries.clear();
 		m_history.clear();
-		m_clipboard.reset();           // it holds the old project's track and clip ids
-		m_laneClipboard.reset();       // so does this one
-		m_automationClipboard.reset(); // so does this one
-		m_pointClipboard.reset();      // and this one
+		m_clipboard.reset();            // it holds the old project's track and clip ids
+		m_laneClipboard.reset();        // so does this one
+		m_automationClipboard.reset();  // so does this one
+		m_pointClipboard.reset();       // and this one
 		m_modulatorPresetSteps.clear(); // and where its modulators stand in their types' presets
-		m_touchedParameters.clear();   // and the last touched parameters' ids
-		m_automationPasses.clear();    // and its write passes
+		m_touchedParameters.clear();    // and the last touched parameters' ids
+		m_automationPasses.clear();     // and its write passes
 		m_pendingFaderWrites.clear();
 		m_waitsForFaderWrites = false;
 		m_announcedWriting.clear(); // which the reset ends without an announcement

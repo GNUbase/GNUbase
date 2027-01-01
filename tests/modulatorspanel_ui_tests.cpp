@@ -38,8 +38,8 @@ namespace
 	struct Window
 	{
 		// The MIDI backends the app takes, by default the system's: a test that needs an input of its own gives a dummy
-		// backend with a loopback port. pseudoLocalized shows the pseudo language, as --pseudo-localize does, and the dp
-		// ratio is the one every test uses, 0.5, unless a test needs a control panel's width in dp.
+		// backend with a loopback port. pseudoLocalized shows the pseudo language, as --pseudo-localize does, and the
+		// dp ratio is the one every test uses, 0.5, unless a test needs a control panel's width in dp.
 		explicit Window(std::vector<std::unique_ptr<midi::Backend>> midiBackends = midi::makeBackends(),
 			bool pseudoLocalized = false, float dpRatio = 0.5F)
 			: app{{1200, 700}, std::move(midiBackends), pseudoLocalized}
@@ -930,11 +930,11 @@ TEST_CASE("a modulator's Functions menu and control panel switch and apply its A
 	REQUIRE(window.wait([&] { return panelText("#modulator-switch-setting") == "B"; }));
 	CHECK(panelText("#modulator-apply-compare") == "B→A");
 	CHECK(window.app.ui()
-				  .dom(panel, "#modulator-switch-setting", 0)
-				  .at("elements")
-				  .at(0)
-				  .at("attributes")
-				  .value("title", std::string()) == "Switches the modulator between its A and B settings");
+			  .dom(panel, "#modulator-switch-setting", 0)
+			  .at("elements")
+			  .at(0)
+			  .at("attributes")
+			  .value("title", std::string()) == "Switches the modulator between its A and B settings");
 	const auto clickPanel = [&](const std::string& selector)
 	{
 		window.app.ui().click(panel, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
@@ -1040,8 +1040,8 @@ TEST_CASE("a modulator's control panel steps through its type's presets and list
 	CHECK(window.panelText(panel, frequency) == "6.00 Hz");
 
 	// A program that loads a preset reads the type's lists again (Load next Program, p. 1069), and the browser that is
-	// open lists them once they arrive: it neither stays empty nor says that the type has no presets. The program is the
-	// engine's here, since the browser covers the toolbar's buttons.
+	// open lists them once they arrive: it neither stays empty nor says that the type has no presets. The program is
+	// the engine's here, since the browser covers the toolbar's buttons.
 	window.clickIn(panel, "#modulator-preset-browser-button");
 	REQUIRE(window.wait([&] { return rows().size() == 2; }));
 	window.call("modulator.stepPreset", {{"modulator", lfo}, {"direction", 1}});
@@ -1060,10 +1060,8 @@ TEST_CASE("a control panel's event received indicator lights at the notes that r
 	const Json synth = window.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
 	const uint64_t instrument = synth.at("track").at("id").get<uint64_t>();
 	const Json instrumentChannel = synth.at("channel").at("id");
-	const uint64_t modulator = window.call("modulator.add", {{"track", instrument}, {"type", "lfo"}})
-								   .at("modulator")
-								   .at("id")
-								   .get<uint64_t>();
+	const uint64_t modulator =
+		window.call("modulator.add", {{"track", instrument}, {"type", "lfo"}}).at("modulator").at("id").get<uint64_t>();
 	window.select(instrument);
 	window.openModulators();
 	const ui::WindowId panel = window.openPanel();
@@ -1117,7 +1115,8 @@ TEST_CASE("a control panel's event received indicator lights at the notes that r
 	REQUIRE(window.wait([&] { return window.slotNames().size() == 1; }));
 	const ui::WindowId other = window.openPanel();
 	REQUIRE(window.wait([&] { return window.panelHas(other, "#modulator-received"); }));
-	CHECK(window.panelElements(other, "#modulator-received").at(0).at("attributes").value("channel", std::string()) == "0");
+	CHECK(window.panelElements(other, "#modulator-received").at(0).at("attributes").value("channel", std::string()) ==
+		"0");
 	CHECK_FALSE(window.panelHas(other, "#modulator-received.lit"));
 }
 
