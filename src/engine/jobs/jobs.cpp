@@ -51,6 +51,7 @@ namespace gnubase::engine
 		std::string state = "running"; // then "done", "failed" or "cancelled"
 		double progress = 0.0;
 		std::string detail;
+		bool waiting = false; // it waits before it goes on, and detail says what for
 		Json result;
 		std::string error;
 		double announced = -1.0; // the progress last announced with job.progress
@@ -74,9 +75,28 @@ namespace gnubase::engine
 					return;
 				m_job.detail = detail;
 				m_job.announced = m_job.progress;
-				event = {
-					{"job", m_job.id}, {"kind", m_job.kind}, {"progress", m_job.progress}, {"detail", m_job.detail}};
+				event = {{"job", m_job.id}, {"kind", m_job.kind}, {"progress", m_job.progress},
+					{"detail", m_job.detail}, {"waiting", m_job.waiting}};
 				hook = m_jobs.m_progressHook; // a copy, which stays valid while it runs
+			}
+			m_jobs.m_engine.broadcast("job.progress", std::move(event));
+			if (hook)
+				hook(m_job.id, m_job.kind);
+		}
+
+		void waiting(bool waiting, const std::string& detail) override
+		{
+			Json event;
+			ProgressHook hook;
+			{
+				const std::scoped_lock lock(m_jobs.m_mutex);
+				if (m_job.waiting == waiting && m_job.detail == detail)
+					return;
+				m_job.waiting = waiting;
+				m_job.detail = detail;
+				event = {{"job", m_job.id}, {"kind", m_job.kind}, {"progress", m_job.progress},
+					{"detail", m_job.detail}, {"waiting", m_job.waiting}};
+				hook = m_jobs.m_progressHook;
 			}
 			m_jobs.m_engine.broadcast("job.progress", std::move(event));
 			if (hook)
@@ -125,7 +145,7 @@ namespace gnubase::engine
 	Json Jobs::toJson(const Job& job)
 	{
 		return {{"id", job.id}, {"kind", job.kind}, {"state", job.state}, {"progress", job.progress},
-			{"detail", job.detail}, {"object", job.object}, {"result", job.result},
+			{"detail", job.detail}, {"waiting", job.waiting}, {"object", job.object}, {"result", job.result},
 			{"error", job.error.empty() ? Json(nullptr) : Json(job.error)}};
 	}
 
@@ -165,9 +185,9 @@ namespace gnubase::engine
 				{{"id", {{"type", "integer"}}}, {"kind", {{"type", "string"}}},
 					{"state", {{"type", "string"}, {"enum", {"running", "done", "failed", "cancelled"}}}},
 					{"progress", {{"type", "number"}}}, {"detail", {{"type", "string"}}},
-					{"object", {{"type", {"integer", "null"}}}}, {"result", {{"type", {"object", "null"}}}},
-					{"error", {{"type", {"string", "null"}}}}}},
-			{"required", {"id", "kind", "state", "progress", "detail", "object", "result", "error"}}};
+					{"waiting", {{"type", "boolean"}}}, {"object", {{"type", {"integer", "null"}}}},
+					{"result", {{"type", {"object", "null"}}}}, {"error", {{"type", {"string", "null"}}}}}},
+			{"required", {"id", "kind", "state", "progress", "detail", "waiting", "object", "result", "error"}}};
 	}
 
 	bool Jobs::runs(const std::string& kind, int besides) const
@@ -293,8 +313,9 @@ namespace gnubase::engine
 		engine.registerCommand(
 			{"job.list", 1,
 				"Every background job since the engine started, such as backups: id, kind, state (running, done, "
-				"failed or cancelled), progress from 0 to 1, what it is doing, the id of the project object it works "
-				"on "
+				"failed or cancelled), progress from 0 to 1, what it is doing, whether it waits before it goes on "
+				"(waiting, and detail says for what, such as a media library scan while the transport plays or "
+				"records), the id of the project object it works on "
 				"(object, such as the clip of a clip.detectHitpoints job; null for none), and its result or error once "
 				"it ended.",
 				Json{{"type", "object"}, {"additionalProperties", false}},

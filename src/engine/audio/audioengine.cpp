@@ -2317,7 +2317,7 @@ namespace gnubase::engine
 	}
 
 	plugins::SlotInstances::PendingEditor AudioEngine::openSlotEditor(
-		ObjectId slot, bool floating, std::optional<double> scale, bool allowWindowResize)
+		ObjectId slot, bool floating, double scale, bool allowWindowResize)
 	{
 		if (!m_slots)
 		{
@@ -2328,8 +2328,13 @@ namespace gnubase::engine
 			promise.set_value(std::move(failed));
 			return {0, std::move(result)};
 		}
-		return m_slots->openEditor(
-			slot, floating, scale ? *scale : m_settings.get(settings::g_uiScale), std::nullopt, allowWindowResize);
+		return m_slots->openEditor(slot, floating, scale, std::nullopt, allowWindowResize);
+	}
+
+	void AudioEngine::setSlotEditorScale(const std::string& plugin, double scale)
+	{
+		if (m_slots)
+			m_slots->setEditorScale(plugin, scale);
 	}
 
 	plugins::SlotInstances::PendingEditor AudioEngine::closeSlotEditor(ObjectId slot)
@@ -2674,6 +2679,8 @@ namespace gnubase::engine
 			sequence->controllers = channel.controllers;
 			sequence->expressions = channel.expressions;
 			sequence->modifiers = channel.modifiers;
+			sequence->hmtType = channel.hmtType;
+			sequence->hmtDepth = channel.hmtDepth;
 			sequence->liveInput = channel.liveInput;
 			sequence->articulations = channel.articulations;
 			sequence->drumInput = channel.drumInput;
@@ -2948,8 +2955,9 @@ namespace gnubase::engine
 				if (!tap)
 					tap = std::make_shared<MidiSendTap>(sequencers.at(channel.id), s, ++m_sendSerial);
 				instrument.sends[key] = tap;
-				// Solo and disable don't silence what an instrument track sends, only its audio, nor does its mute.
-				if (channel.type != TrackType::Midi)
+				// Solo and disable don't silence what an instrument track sends, only its audio, nor does its mute,
+				// unless a render plays the send in place of one to a MIDI port.
+				if (channel.type != TrackType::Midi && !channel.midiSends.slots[s].followsMute)
 				{
 					desc.nodes[sendNode++].processor = tap;
 					continue;
@@ -3409,9 +3417,31 @@ namespace gnubase::engine
 			}
 			if (!binauralState)
 				state->binauralState.reset();
+			// The format converter, where it takes the place of the channel's panner (#188, p. 835): its downmix and
+			// the filters of its LFE low-pass and phase shift, built here and nowhere near the audio thread.
+			std::shared_ptr<const ConverterMatrix> converter;
+			if (channel.panner == Panner::Converter && channel.panned != ChannelFormat::None)
+			{
+				auto matrix = std::make_shared<ConverterMatrix>();
+				matrix->inputs = static_cast<size_t>(std::max(channelCount(channel.format), 0));
+				matrix->outputs = static_cast<size_t>(std::max(channelCount(channel.panned), 0));
+				matrix->from = channel.format;
+				matrix->sampleRate = snapshot.sampleRate;
+				matrix->gains = formatConverterGains(
+					channel.format, channel.panned, channel.converter, panGains(snapshot.panLaw, 0.0).first);
+				matrix->filters.build(channel.format, snapshot.sampleRate, channel.converter.lfeLowPass,
+					channel.converter.ltRt && channel.converter.ltRtPhaseShift &&
+						ltRtConversion(channel.format, channel.panned));
+				converter = std::move(matrix);
+				if (!state->converter)
+					state->converter = std::make_shared<downmix::FilterStates>();
+				// The gains it glides from the last graph's, sized here so that the audio thread never allocates them.
+				prepareConverterGains(state->converterGains, converter->gains);
+			}
 			const Panning panning{channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw,
 				channel.panned, decodeGains, binaural, binauralState, &m_headTracking, channel.sections.speakers,
-				channel.objectMode};
+				channel.objectMode, converter, converter != nullptr ? state->converter : nullptr,
+				converter != nullptr ? state->converterGains : nullptr};
 			// The limiter's look-ahead counts while it is on or its automation could turn it on.
 			const bool lookAhead = channel.sections.limiter.on ||
 				std::any_of(channel.automation.begin(), channel.automation.end(),
@@ -3542,8 +3572,8 @@ namespace gnubase::engine
 				strip->pan(saved,
 					{saved.panner, saved.linkPan ? channel.stereoPanner : saved.stereo,
 						saved.linkPan && channel.panBypass, snapshot.panLaw,
-						saved.panner == Panner::Surround ? target : ChannelFormat::None, {}, {}, {}, {},
-						saved.speakers},
+						saved.panner == Panner::Surround ? target : ChannelFormat::None, {}, {}, {}, {}, saved.speakers,
+						false, nullptr, nullptr, nullptr},
 					positions);
 				desc.nodes[sendNode++].processor = std::move(strip);
 			};
@@ -3607,9 +3637,34 @@ namespace gnubase::engine
 				if (sendNode >= desc.nodes.size())
 					break;
 				const ChannelFormat target = snapshot.busses[static_cast<size_t>(cue.destination)].format;
+				// The cue send's format converter, where the channel is wider than its cue mix (#188, p. 831): its
+				// downmix and the filters of its LFE low-pass and phase shift, built here and not on the audio thread.
+				std::shared_ptr<const ConverterMatrix> cueConverter;
+				if (cue.panner == Panner::Converter && target != ChannelFormat::None)
+				{
+					auto matrix = std::make_shared<ConverterMatrix>();
+					matrix->inputs = static_cast<size_t>(std::max(channelCount(channel.format), 0));
+					matrix->outputs = static_cast<size_t>(std::max(channelCount(target), 0));
+					matrix->from = channel.format;
+					matrix->sampleRate = snapshot.sampleRate;
+					matrix->gains = formatConverterGains(
+						channel.format, target, cue.converter, panGains(snapshot.panLaw, 0.0).first);
+					matrix->filters.build(channel.format, snapshot.sampleRate, cue.converter.lfeLowPass,
+						cue.converter.ltRt && cue.converter.ltRtPhaseShift && ltRtConversion(channel.format, target));
+					cueConverter = std::move(matrix);
+				}
+				auto& cueState = state->cueSends[static_cast<size_t>(cue.slot)];
+				if (cueConverter != nullptr)
+				{
+					if (!cueState.converter)
+						cueState.converter = std::make_shared<downmix::FilterStates>();
+					// The gains it glides from the last graph's, sized here so that the audio thread never
+					// allocates them.
+					prepareConverterGains(cueState.converterGains, cueConverter->gains);
+				}
 				desc.nodes[sendNode++].processor = std::make_shared<CueSendStrip>(state, static_cast<size_t>(cue.slot),
 					cue.gain, cue.preFader ? tap : post, cue.panner, snapshot.panLaw, cue.pan, cue.surround,
-					cue.panner == Panner::Surround ? target : ChannelFormat::None, cue.speakers);
+					cue.panner == Panner::Surround ? target : ChannelFormat::None, cue.speakers, cueConverter);
 			}
 			// A side-chain source's node (#74), after the channel's sends, as graph::describe puts it: from the source
 			// channel, whichever channel the slot is on. Its gain glides from the last graph's when it is the same
@@ -4425,10 +4480,18 @@ namespace gnubase::engine
 		for (size_t t = 0; t < count; ++t)
 			threads[t] = static_cast<double>(program.graph.busyNanoseconds(t)) * 1e-9;
 		m_meter.cycle(busy.count(), blockSeconds, threads.data(), count);
+		// What the prefetch threads did since the last block (#3209).
+		const size_t aheadCount = std::min(m_prefetch->threads(), threads.size());
+		for (size_t t = 0; t < aheadCount; ++t)
+			threads[t] = static_cast<double>(m_prefetch->takeBusyNanoseconds(t)) * 1e-9;
+		const uint64_t dropped = m_prefetch->dropouts();
+		const uint64_t silent = dropped - std::exchange(m_prefetchDropoutsSeen, dropped);
+		const double aheadLoad = m_meter.prefetched(blockSeconds, threads.data(), aheadCount, silent);
 		publishPerformance(m_meter.data());
 		const uint64_t dropouts = m_device->overloads();
 		m_performanceHistory.add(busy.count(), blockSeconds, jitter,
-			static_cast<uint32_t>(dropouts - m_overloadsSeen) + (busy.count() > blockSeconds ? 1 : 0));
+			static_cast<uint32_t>(dropouts - m_overloadsSeen) + (busy.count() > blockSeconds ? 1 : 0), aheadLoad,
+			static_cast<uint32_t>(silent));
 		m_overloadsSeen = dropouts;
 		if (!m_prefetch->attached())
 			m_programs->release();
@@ -5661,13 +5724,18 @@ namespace gnubase::engine
 		Json threads = Json::array();
 		for (size_t t = 0; t < data.threads; ++t)
 			threads.push_back(data.threadLoad[t]);
+		Json prefetchThreads = Json::array();
+		for (size_t t = 0; t < data.prefetchThreads; ++t)
+			prefetchThreads.push_back(data.prefetchThreadLoad[t]);
 		const uint64_t dropouts = m_deviceOverloadsKept + (deviceOverloads - m_deviceOverloadsBefore);
 		const audio::DeviceFormat format = m_device ? m_device->format() : audio::DeviceFormat{};
 		const uint32_t blockSize = m_device ? format.blockSize : 0;
 		return {{"load", data.load}, {"average", data.average()}, {"peak", data.peak},
 			{"overloads", data.overloads + dropouts}, {"deviceOverloads", dropouts}, {"cycles", data.cycles},
-			{"threads", threads}, {"jitter", data.jitter}, {"maxJitter", data.maxJitter},
-			{"diskLoad", m_playback.diskLoad()}, {"diskDropouts", m_playback.dropouts()}, {"blockSize", blockSize},
+			{"threads", threads}, {"prefetchLoad", data.prefetchLoad()},
+			{"prefetchThreads", std::move(prefetchThreads)}, {"prefetchDropouts", data.prefetchDropouts},
+			{"jitter", data.jitter}, {"maxJitter", data.maxJitter}, {"diskLoad", m_playback.diskLoad()},
+			{"diskDropouts", m_playback.dropouts()}, {"blockSize", blockSize},
 			{"deadline", m_device ? blockSize / format.sampleRate : 0.0}};
 	}
 
@@ -5677,7 +5745,8 @@ namespace gnubase::engine
 		Json slices = Json::array();
 		for (const PerformanceSlice& slice : m_performanceHistory.since(parameters.value("since", uint64_t{0}), end))
 			slices.push_back({{"seconds", slice.seconds}, {"load", slice.load}, {"peak", slice.peak},
-				{"jitter", slice.jitter}, {"overloads", slice.overloads}});
+				{"jitter", slice.jitter}, {"overloads", slice.overloads}, {"prefetchLoad", slice.prefetchLoad},
+				{"prefetchDropouts", slice.prefetchDropouts}});
 		return {{"next", end}, {"slices", std::move(slices)}};
 	}
 
@@ -5950,11 +6019,14 @@ namespace gnubase::engine
 		const Json performanceSchema = Json::parse(R"({"type": "object", "properties": {"load": {"type": "number"},
 				"peak": {"type": "number"}, "overloads": {"type": "integer"}, "deviceOverloads": {"type": "integer"},
 				"cycles": {"type": "integer"}, "threads": {"type": "array", "items": {"type": "number"}},
+				"prefetchLoad": {"type": "number"}, "prefetchThreads": {"type": "array", "items": {"type": "number"}},
+				"prefetchDropouts": {"type": "integer"},
 				"average": {"type": "number"}, "jitter": {"type": "number"}, "maxJitter": {"type": "number"},
 				"diskLoad": {"type": "number"}, "diskDropouts": {"type": "integer"}, "blockSize": {"type": "integer"},
 				"deadline": {"type": "number"}},
 				"required": ["load", "average", "peak", "overloads", "deviceOverloads", "cycles", "threads", "jitter",
-					"maxJitter", "diskLoad", "diskDropouts", "blockSize", "deadline"]})");
+					"maxJitter", "prefetchLoad", "prefetchThreads", "prefetchDropouts", "diskLoad", "diskDropouts",
+					"blockSize", "deadline"]})");
 		engine.registerCommand(
 			{"audio.performance", 1,
 				"Performance data for the performance monitor. Loads are the share of a block's duration spent "
@@ -5963,10 +6035,15 @@ namespace gnubase::engine
 				"dropouts the driver reported, also those "
 				"it recovers from with a reset (a block that was both counts twice; a reset after a settings change "
 				"counts nothing); cycles: blocks measured; "
-				"threads: the load of each processing thread, the audio thread first; jitter: how far the time "
+				"threads: the load of each processing thread, the audio thread first; prefetchLoad: the load of the "
+				"threads that process ahead of the device (the setting audio.prefetch), which load leaves out: the "
+				"share of their time that they spend processing, averaged over about 0.3 s, so at 1 they have none "
+				"left, and prefetchThreads: that of each, 0 where nothing can be processed ahead, and empty while the "
+				"setting is off; prefetchDropouts: blocks of a channel or bus that were silent because such a thread "
+				"was late; jitter: how far the time "
 				"between two blocks' starts is off the block's duration, in seconds, averaged over about 0.3 s, and "
-				"maxJitter: the most. Average, peak, overloads, cycles and maxJitter count since the last "
-				"audio.resetPerformance, also across audio.reset; everything starts over with "
+				"maxJitter: the most. Average, peak, overloads, prefetchDropouts, cycles and maxJitter count since the "
+				"last audio.resetPerformance, also across audio.reset; everything starts over with "
 				"a new device or new processing threads. "
 				"diskLoad: how far the disk stream furthest behind has run empty, 0 to 1; diskDropouts: frames of "
 				"audio track playback that were silent because a disk stream was late. blockSize: the device's "
@@ -5981,14 +6058,17 @@ namespace gnubase::engine
 				"more, as slices are longer where blocks don't fit into them evenly. "
 				"Each has seconds: how long its blocks play; load: their load together; peak: the highest of a "
 				"block; jitter: the highest period jitter, in seconds; overloads: the dropouts in it, as "
-				"audio.performance counts them. Slices are counted from 0 on, across resets and devices: next is the "
+				"audio.performance counts them; prefetchLoad and prefetchDropouts: as there, of the slice's blocks. "
+				"Slices are counted from 0 on, across resets and devices: next is the "
 				"number of the one after the newest, to pass as since the next time for those that came meanwhile.",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
 					"since": {"type": "integer", "minimum": 0}}})"),
 				Json::parse(R"({"type": "object", "required": ["next", "slices"], "properties": {
 					"next": {"type": "integer"},
 					"slices": {"type": "array", "items": {"type": "object",
-						"required": ["seconds", "load", "peak", "jitter", "overloads"], "properties": {
+						"required": ["seconds", "load", "peak", "jitter", "overloads", "prefetchLoad",
+							"prefetchDropouts"], "properties": {
+						"prefetchLoad": {"type": "number"}, "prefetchDropouts": {"type": "integer"},
 						"seconds": {"type": "number"}, "load": {"type": "number"}, "peak": {"type": "number"},
 						"jitter": {"type": "number"}, "overloads": {"type": "integer"}}}}}})"),
 				true},
@@ -6008,7 +6088,8 @@ namespace gnubase::engine
 		engine.registerCommand(
 			{"audio.resetPerformance", 1,
 				"Starts a new performance measurement, like clicking the overload indicator: clears the peak, the "
-				"average, the overloads, the cycles, maxJitter and the peaks of plugin.performance; the averaged loads "
+				"average, the overloads, prefetchDropouts, the cycles, maxJitter and the peaks of plugin.performance; "
+				"the averaged loads "
 				"and the history go on. Immediately while the device is stopped, "
 				"otherwise with its next block. Returns the measurement that ended, as audio.performance does, and "
 				"sends it as the event audio.performanceReset.",
@@ -7132,7 +7213,7 @@ namespace gnubase::engine
 			sequencer->setChase(chase);
 	}
 
-	PreviewAudio AudioEngine::renderPreview(double seconds, std::optional<time::Samples> start, const Json& project)
+	AudioEngine::PreviewRange AudioEngine::previewRange(double seconds, std::optional<time::Samples> start) const
 	{
 		require(m_device != nullptr && m_programs, "there is no audio device; set one with audio.setDevice");
 		require(!m_transport.recording() && !m_transport.countingIn(), "stop recording first");
@@ -7146,20 +7227,26 @@ namespace gnubase::engine
 			"the device runs at " + std::to_string(std::lround(m_device->format().sampleRate)) +
 				" Hz, not at the project's sample rate of " + std::to_string(std::lround(snapshot.sampleRate)) +
 				" Hz; set the device to the project's sample rate");
-		requireHardware(snapshot, project, {bus->id}, "output", true);
+		PreviewRange range;
+		range.bus = bus->id;
+		range.length = static_cast<time::Samples>(std::llround(std::max(0.0, seconds) * snapshot.sampleRate));
+		const time::Samples end = projectEnd();
+		if (start)
+			range.from = std::clamp(*start, time::Samples{0}, end);
+		else if (end > range.length)
+			range.from = (end - range.length) / 2;
+		return range;
+	}
+
+	PreviewAudio AudioEngine::renderPreview(double seconds, std::optional<time::Samples> start)
+	{
+		const PreviewRange range = previewRange(seconds, start);
 		const audio::DeviceFormat& format = m_device->format();
 		PreviewAudio preview;
-		preview.sampleRate = snapshot.sampleRate;
+		preview.sampleRate = m_snapshots.latest().sampleRate;
 		preview.channels = 2;
-		const auto total = static_cast<uint64_t>(std::llround(std::max(0.0, seconds) * snapshot.sampleRate));
+		const auto total = static_cast<uint64_t>(range.length);
 		preview.samples.resize(static_cast<size_t>(total) * static_cast<size_t>(preview.channels));
-		const auto length = static_cast<time::Samples>(total);
-		const time::Samples end = projectEnd();
-		time::Samples from = 0;
-		if (start)
-			from = std::clamp(*start, time::Samples{0}, end);
-		else if (end > length)
-			from = (end - length) / 2;
 
 		const bool running = m_device->running();
 		if (running)
@@ -7197,11 +7284,11 @@ namespace gnubase::engine
 			if (playing)
 				sent(m_transport.stop());
 			m_linear = true;
-			cue(from, false, format.blockSize, true);
-			sent(m_transport.locate(from));
+			cue(range.from, false, format.blockSize, true);
+			sent(m_transport.locate(range.from));
 			play();
 			const graph::CompiledGraph& graph = m_programs->latest().graph;
-			const int node = graph.find(bus->id);
+			const int node = graph.find(range.bus);
 			require(node >= 0 && graph.outputChannels(node) >= 2, "the main mix has no stereo output");
 			const uint32_t latency = graph.pathLatency(node);
 			uint32_t skip = latency;
@@ -7259,6 +7346,8 @@ namespace gnubase::engine
 		{
 			for (const RenderAudioEvent& event : channel.audioEvents)
 			{
+				if (event.repeated)
+					continue;
 				// The event's length is in media frames; the project may run at another rate. In doubles, so that an
 				// event however late or long can't overflow (#596).
 				double ratio = 1.0;

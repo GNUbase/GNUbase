@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 add_library(gnubase-testutils STATIC
+	testutils/cocoaview.h
 	testutils/commandholds.h
 	testutils/fakeui.cpp testutils/fakeui.h
 	testutils/goldenimage.cpp testutils/goldenimage.h
@@ -135,6 +136,7 @@ add_executable(gnubase-tests
 	files_tests.cpp
 	foldermutesolo_ui_tests.cpp
 	fonts_tests.cpp
+	formatconverter_tests.cpp
 	genericremote_tests.cpp
 	graph_tests.cpp
 	mackiecontrol_tests.cpp
@@ -229,6 +231,7 @@ add_executable(gnubase-tests
 	mixerviews_tests.cpp
 	mixerwindow_tests.cpp
 	modulation_ui_tests.cpp
+	modulationeffects_tests.cpp
 	modulators_tests.cpp
 	modulatorspanel_ui_tests.cpp
 	monitoring_tests.cpp
@@ -330,6 +333,7 @@ add_executable(gnubase-tests
 	tempocontrols_ui_tests.cpp
 	tempoaccuracy_tests.cpp
 	tempodetection_tests.cpp
+	tempoeditor_ui_tests.cpp
 	tempotrack_ui_tests.cpp
 	testing_tests.cpp
 	testrun_tempfolder.cpp
@@ -395,8 +399,9 @@ if(APPLE)
 	target_sources(gnubase-tests PRIVATE
 		coreaudiosettings_tests.cpp
 		macmenubar_tests.mm
+		macwindows_tests.mm
 		windowloops_macos_tests.mm)
-	set_source_files_properties(macmenubar_tests.mm windowloops_macos_tests.mm
+	set_source_files_properties(macmenubar_tests.mm macwindows_tests.mm windowloops_macos_tests.mm
 		PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 	target_link_libraries(gnubase-tests PRIVATE
 		"-framework Cocoa" "-framework CoreAudio" "-framework CoreFoundation")

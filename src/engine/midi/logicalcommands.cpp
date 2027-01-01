@@ -178,7 +178,7 @@ namespace gnubase::engine::midi
 	}
 
 	LogicalResult applyLogical(const Project& project, MidiPart& part, const NoteSelection& selection,
-		const LogicalRules& rules, LogicalRandom& random, const NewId& newId)
+		const LogicalRules& rules, LogicalRandom& random, const NewId& newId, LogicalPositionContext position)
 	{
 		const Ticks start = time::toTicks(part.position, project.tempo, project.sampleRate);
 		const LogicalFunction function = rules.function;
@@ -186,8 +186,10 @@ namespace gnubase::engine::midi
 		const bool transforms = function == LogicalFunction::Transform || function == LogicalFunction::Insert ||
 			function == LogicalFunction::InsertExclusive;
 		LogicalResult result;
-		const auto found = [&rules](const LogicalEvent& event)
-		{ return matches(rules.filters.data(), rules.filters.size(), event); };
+		// A track loop belongs to one track's parts, so the part's own.
+		setRuleTrackLoop(project, part.id, position);
+		const auto found = [&rules, &position](const LogicalEvent& event)
+		{ return matches(rules.filters.data(), rules.filters.size(), event, position); };
 		const double longest = static_cast<double>(longestProjectTicks(project)) / g_ticksPerLogicalTick;
 		// Whether the event stays, after changing it if it is found. Positions and lengths stop at the longest project.
 		const auto apply = [&](bool isFound, LogicalEvent& event)
@@ -333,11 +335,20 @@ namespace gnubase::engine::midi
 		const Json ids = arraySchema(idSchema);
 		const Json rulesSchema = logicalRulesSchema();
 		const std::string rulesText =
-			" rules: filters, each {open, target, condition, parameter1, parameter2, close, join} (target position, "
-			"length, subtype, mainValue, channel, type or secondaryValue; condition equal, unequal, bigger, "
-			"biggerOrEqual, less, lessOrEqual, insideRange, outsideRange or noteIsEqualTo; open and close brackets 0 "
-			"to 3, which must match and nest at most 3 deep; join and or or to the next line, and binding more tightly "
-			"than or), function (delete, transform, insert, insertExclusive or select) and actions, each {target, "
+			" rules: filters, each {open, target, condition, parameter1, parameter2, close, join, timeBase} (target "
+			"position, length, subtype, mainValue, channel, type or secondaryValue; condition equal, unequal, bigger, "
+			"biggerOrEqual, less, lessOrEqual, insideRange, outsideRange, insideBarRange, outsideBarRange, "
+			"beforeCursor, beyondCursor, insideCycle, outsideCycle, insideTrackLoop, exactlyMatchingCycle, "
+			"insideSelectedMarker or noteIsEqualTo; open and close brackets 0 to 3, which must match and nest at most "
+			"3 deep; join and or or to the next line, and binding more tightly than or). The conditions from "
+			"insideBarRange to insideSelectedMarker are for the position only: the bar ranges test how deep into its "
+			"bar the event lies, parameter1 and parameter2, both included, and the others where it lies by the "
+			"transport: before or beyond the cursor, inside or outside the locators, inside the track loop of its "
+			"part's track, where the cycle starts and ends (exactlyMatchingCycle), or inside the cycle marker that "
+			"marker names (insideSelectedMarker). A line whose target is a position or a length has a timeBase, "
+			"ticks (the default) or seconds, samples and frames, that its parameter1 and parameter2 are in; a length "
+			"there is the element's end less its start, so a tempo change in between counts. function "
+			"(delete, transform, insert, insertExclusive or select) and actions, each {target, "
 			"operation, parameter1, parameter2} (operation add, subtract, multiplyBy, divideBy, roundBy, setRandom, "
 			"setFixed, setRelativeRandom, useSubtype, useMainValue, mirror, transposeToScale or addLength), applied in "
 			"order. Values are MIDI 1.0's (registered and assignable controllers' 14-bit ones: 0 to 16383), channels "
@@ -350,8 +361,8 @@ namespace gnubase::engine::midi
 			"controllers turn only into each other, and live input has none (an input transformer leaves an event "
 			"that a rule would turn into one as it is); the secondary value is a note's note-off velocity. preset "
 			"names a preset instead of rules.";
-		const Json targetProperties = {
-			{"parts", ids}, {"notes", ids}, {"rules", rulesSchema}, {"preset", stringSchema}, {"seed", idSchema}};
+		const Json targetProperties = {{"parts", ids}, {"notes", ids}, {"rules", rulesSchema}, {"preset", stringSchema},
+			{"seed", idSchema}, {"marker", idSchema}};
 
 		model.addEdit(engine,
 			{"midi.applyRules", 1,
@@ -366,7 +377,8 @@ namespace gnubase::engine::midi
 				"longest project. seed makes the random operations repeatable; without it each call gives new random "
 				"values." +
 					rulesText +
-					" Use midi.findByRules for select. Returns the parts it changed and how many events "
+					" marker names the cycle marker that insideSelectedMarker tests, if any. Use "
+					"midi.findByRules for select. Returns the parts it changed and how many events "
 					"it found.",
 				objectSchema(targetProperties, {"parts"}),
 				{{"type", "object"}, {"properties", {{"parts", ids}, {"found", idSchema}}},
@@ -380,6 +392,8 @@ namespace gnubase::engine::midi
 				require(rules.function != LogicalFunction::Select, "midi.findByRules selects");
 				const std::vector<MidiPart*> parts = partsOf(project, parameters);
 				const NoteSelection selection = selectionOf(parts, parameters);
+				const LogicalPositionContext position = rulePositionContext(
+					project, context.call("transport.get"), parameters.value("marker", ObjectId{0}));
 				LogicalRandom random{
 					parameters.contains("seed") ? parameters.at("seed").get<uint64_t>() : nextLogicalSeed()};
 				Json changed = Json::array();
@@ -387,8 +401,8 @@ namespace gnubase::engine::midi
 				for (MidiPart* part : parts)
 				{
 					const MidiPart before = *part;
-					const LogicalResult result =
-						applyLogical(project, *part, selection, rules, random, [&project] { return project.newId(); });
+					const LogicalResult result = applyLogical(
+						project, *part, selection, rules, random, [&project] { return project.newId(); }, position);
 					found += result.notes.size() + result.controllers.size();
 					if (part->notes != before.notes || part->controllers != before.controllers)
 					{
@@ -403,7 +417,9 @@ namespace gnubase::engine::midi
 				"Finds the events of MIDI parts that rule editor rules' filters find, as the select function "
 				"does, and changes nothing: the notes (all of them, or of those in notes) and, without notes, the "
 				"controllers, registered and assignable controllers, pressure, pitch bend and program changes." +
-					rulesText + " Returns the notes and controllers found, by id.",
+					rulesText +
+					" marker names the cycle marker that insideSelectedMarker tests, if any. Returns "
+					"the notes and controllers found, by id.",
 				objectSchema(targetProperties, {"parts"}),
 				{{"type", "object"}, {"properties", {{"notes", ids}, {"controllers", ids}}},
 					{"required", {"notes", "controllers"}}},
@@ -417,13 +433,15 @@ namespace gnubase::engine::midi
 				// Select changes nothing.
 				const std::vector<MidiPart*> parts = partsOf(project, parameters);
 				const NoteSelection selection = selectionOf(parts, parameters);
+				const LogicalPositionContext position = rulePositionContext(
+					project, context.call("transport.get"), parameters.value("marker", ObjectId{0}));
 				LogicalRandom random;
 				Json notes = Json::array();
 				Json controllers = Json::array();
 				for (MidiPart* part : parts)
 				{
-					const LogicalResult result =
-						applyLogical(project, *part, selection, rules, random, [&project] { return project.newId(); });
+					const LogicalResult result = applyLogical(
+						project, *part, selection, rules, random, [&project] { return project.newId(); }, position);
 					for (const ObjectId id : result.notes)
 						notes.push_back(id);
 					for (const ObjectId id : result.controllers)

@@ -13,11 +13,20 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <vector>
+
+#ifdef _WIN32
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <winioctl.h>
+#endif
 
 using namespace gnubase::engine;
 namespace test = gnubase::test;
@@ -47,21 +56,62 @@ namespace
 	}
 
 	// Two quarter notes at 60 BPM, then two at 120: 3 seconds.
-	void writeMidi(const fs::path& path)
+	midifile::File midiFile()
 	{
-		fs::create_directories(path.parent_path());
 		midifile::File file;
 		file.tracks.resize(1);
 		file.tracks[0].events = {midifile::metaEvent(0, midifile::g_metaTempo, {0x0F, 0x42, 0x40}),
 			midifile::metaEvent(960, midifile::g_metaTempo, {0x07, 0xA1, 0x20})};
 		file.tracks[0].end = 1920;
-		midifile::save(file, path.u8string());
+		return file;
+	}
+
+	void writeMidi(const fs::path& path)
+	{
+		fs::create_directories(path.parent_path());
+		midifile::save(midiFile(), path.u8string());
+	}
+
+	// The same MIDI file in a RIFF container: "RIFF", its size, the form type RMID and a "data" chunk, which
+	// midifile::read takes.
+	void writeRmid(const fs::path& path)
+	{
+		fs::create_directories(path.parent_path());
+		const std::vector<uint8_t> midi = midifile::write(midiFile());
+		std::vector<uint8_t> bytes{'R', 'I', 'F', 'F', 0, 0, 0, 0, 'R', 'M', 'I', 'D', 'd', 'a', 't', 'a'};
+		for (int i = 0; i < 4; ++i)
+			bytes.push_back(static_cast<uint8_t>(midi.size() >> (8 * i)));
+		bytes.insert(bytes.end(), midi.begin(), midi.end());
+		std::ofstream out(path, std::ios::binary);
+		out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
 	}
 
 	void writeText(const fs::path& path)
 	{
 		fs::create_directories(path.parent_path());
 		std::ofstream(path) << "no media";
+	}
+
+	// Makes a file size bytes long without writing them: a sparse file, where the file system supports it.
+	bool makeSparse(const fs::path& file, uint64_t size)
+	{
+#ifdef _WIN32
+		HANDLE handle = CreateFileW(
+			file.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+		if (handle == INVALID_HANDLE_VALUE)
+			return false;
+		DWORD bytes = 0;
+		LARGE_INTEGER end{};
+		end.QuadPart = static_cast<LONGLONG>(size);
+		const bool done = DeviceIoControl(handle, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &bytes, nullptr) != 0 &&
+			SetFilePointerEx(handle, end, nullptr, FILE_BEGIN) != 0 && SetEndOfFile(handle) != 0;
+		CloseHandle(handle);
+		return done;
+#else
+		std::error_code error;
+		fs::resize_file(file, size, error);
+		return !error;
+#endif
 	}
 
 	struct Library
@@ -115,6 +165,19 @@ namespace
 	};
 
 	using Names = std::vector<std::string>;
+
+	// Waits until the condition holds, 30 seconds at most: tests wait for the state itself, never for a time.
+	template <typename Condition> bool eventually(Condition condition)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+		while (!condition())
+		{
+			if (std::chrono::steady_clock::now() > deadline)
+				return false;
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		}
+		return true;
+	}
 }
 
 TEST_CASE("a text search combines words with and, or, not, parentheses and quotation marks", "[unit]")
@@ -219,6 +282,140 @@ TEST_CASE("scanning a folder puts its media files into the library and keeps the
 	CHECK(run(client, "mediaLibrary.get").at("folders") == Json::array({library.loops.u8string()}));
 	CHECK(run(client, "mediaLibrary.search", {{"text", "category"}}).at("total") == 0);
 	CHECK(run(client, "mediaLibrary.search", {{"text", "drums"}}).at("total") == 2);
+}
+
+TEST_CASE("a scan waits while the transport plays or records, and reads the folders once it stops", "[integration]")
+{
+	Library library;
+	REQUIRE(library.scan(library.loops).at("added") == 4);
+	const auto job = [&library](const Json& started)
+	{ return run(library.client, "job.get", {{"job", started.at("job").at("id").get<uint64_t>()}}).at("job"); };
+	const auto shown = [&library](const std::string& name)
+	{
+		const Names names = library.names();
+		return std::find(names.begin(), names.end(), name) != names.end();
+	};
+
+	// Nothing plays: the scan goes on at once and says that it doesn't wait.
+	const Json started = run(library.client, "mediaLibrary.scan");
+	CHECK(started.at("job").at("waiting") == false);
+	REQUIRE(library.scanned(started).at("added") == 0);
+
+	// While the transport plays, a scan waits for it (reference manual p. 807): it reads nothing until it stops.
+	writeAudio(library.loops / "New.wav", 100);
+	run(library.client, "transport.play");
+	REQUIRE(run(library.client, "transport.get").at("playing") == true);
+	const Json waiting = run(library.client, "mediaLibrary.scan");
+	REQUIRE(eventually([&] { return job(waiting).at("waiting") == true; }));
+	CHECK_THAT(job(waiting).at("detail").get<std::string>(), ContainsSubstring("playback"));
+	CHECK(job(waiting).at("state") == "running");
+	CHECK(!shown("New.wav"));
+	run(library.client, "transport.stop");
+	const Json done = test::waitForJob(library.client, waiting.at("job").at("id").get<uint64_t>());
+	REQUIRE(done.at("state") == "done");
+	CHECK(done.at("waiting") == false);
+	CHECK(done.at("result").at("added") == 1);
+	CHECK(shown("New.wav"));
+
+	// A recording holds it back too.
+	writeAudio(library.loops / "Take.wav", 100);
+	run(library.client, "transport.record", {{"record", true}});
+	REQUIRE(run(library.client, "transport.get").at("recording") == true);
+	const Json recorded = run(library.client, "mediaLibrary.scan");
+	REQUIRE(eventually([&] { return job(recorded).at("waiting") == true; }));
+	CHECK(!shown("Take.wav"));
+	run(library.client, "transport.stop");
+	CHECK(test::waitForJob(library.client, recorded.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	CHECK(shown("Take.wav"));
+}
+
+TEST_CASE("a scan that reads the folders waits before the next file while the transport plays", "[integration]")
+{
+	Library library;
+	REQUIRE(library.scan(library.loops).at("added") == 4);
+	writeAudio(library.loops / "Late.wav", 100);
+	// The scan is held at the first file that it reads, so that the transport starts while it is reading the folders.
+	test::HeldJob held(library.engine, "mediaLibrary.scan");
+	const Json started = run(library.client, "mediaLibrary.scan");
+	REQUIRE(held.waitUntilHeld());
+	run(library.client, "transport.play");
+	REQUIRE(run(library.client, "transport.get").at("playing") == true);
+	held.release();
+
+	// It asks before each file (reference manual p. 807), so it waits for the transport rather than going on reading,
+	// and the job says so.
+	const auto job = [&library, &started]
+	{ return run(library.client, "job.get", {{"job", started.at("job").at("id").get<uint64_t>()}}).at("job"); };
+	REQUIRE(eventually([&] { return job().at("waiting") == true; }));
+	CHECK_THAT(job().at("detail").get<std::string>(), ContainsSubstring("playback"));
+	CHECK(job().at("state") == "running");
+
+	// Once the transport stops, it reads what is left and ends.
+	run(library.client, "transport.stop");
+	const Json done = test::waitForJob(library.client, started.at("job").at("id").get<uint64_t>());
+	REQUIRE(done.at("state") == "done");
+	CHECK(done.at("waiting") == false);
+	CHECK(done.at("result").at("added") == 1);
+}
+
+TEST_CASE("a scan looks at the first bytes of a file that names no media type before it reads it", "[integration]")
+{
+	Library library;
+	REQUIRE(library.scan(library.loops).at("added") == 4);
+	// A SoundFont of 64 GiB, which is a RIFF container whose form type isn't RMID: more memory than a test machine
+	// has, so a scan that read it through would fail with std::bad_alloc or take minutes.
+	const fs::path image = library.loops / "Image.dat";
+	{
+		// "RIFF", the size of the rest of the file, which 64 GiB leaves at zero in four bytes, and the form type.
+		std::ofstream(image, std::ios::binary) << std::string("RIFF") + std::string(4, '\0') + "sfbk";
+	}
+	if (!makeSparse(image, uint64_t{64} << 30))
+		SKIP("this file system can't make sparse files");
+	// A small MIDI file in a RIFF container whose name says nothing of it: the scan keeps it as MIDI.
+	writeRmid(library.loops / "Song.rmi");
+	const auto before = std::chrono::steady_clock::now();
+	const Json result = library.scanned(run(library.client, "mediaLibrary.scan", {{"unknownTypes", true}}));
+	// A runner that reads the whole file through needs minutes, even on a busy machine.
+	CHECK(std::chrono::steady_clock::now() - before < std::chrono::seconds(30));
+	CHECK(result.at("added") == 1);
+	CHECK(run(library.client, "mediaLibrary.search", {{"text", "image.dat"}}).at("total") == 0);
+	const Json song = run(library.client, "mediaLibrary.search", {{"text", "song.rmi"}}).at("files").at(0);
+	CHECK(song.at("type") == "midi");
+	CHECK(song.at("length") == 3.0);
+}
+
+TEST_CASE("a scan reads the files whose extension names no media type only when it is asked to", "[integration]")
+{
+	Library library;
+	// A Wave file named .dat and a MIDI file named .song, beside a text file that no scan can read as media.
+	fs::copy_file(library.loops / "Drums 01.wav", library.loops / "Loop.dat");
+	fs::copy_file(library.loops / "deep" / "Groove.mid", library.loops / "Song.song");
+	REQUIRE(library.scan(library.loops).at("added") == 4);
+	CHECK(run(library.client, "mediaLibrary.search", {{"text", "loop.dat"}}).at("total") == 0);
+
+	// Scan Unknown File Types (p. 807) tries every file and keeps those that it can read, as audio or as MIDI.
+	const Json result = library.scanned(run(library.client, "mediaLibrary.scan", {{"unknownTypes", true}}));
+	CHECK(result.at("added") == 2);
+	CHECK(result.at("unreadable") == 1); // the file named as audio that isn't, not the text file
+	const Json found = run(library.client, "mediaLibrary.search", {{"types", {"audio", "midi"}}}).at("files");
+	const auto file = [&found](const std::string& name) -> Json
+	{
+		for (const Json& each : found)
+			if (each.at("name") == name)
+				return each;
+		return {};
+	};
+	REQUIRE(file("Loop.dat").at("type") == "audio");
+	CHECK(file("Loop.dat").at("length") == 1.0);
+	CHECK(file("Loop.dat").at("sampleRate") == 48000.0);
+	REQUIRE(file("Song.song").at("type") == "midi");
+	CHECK(file("Song.song").at("length") == 3.0);
+	CHECK(file("Song.song").at("attributes") == Json{{"tempo", 60.0}});
+	CHECK(run(library.client, "mediaLibrary.search", {{"text", "notes"}}).at("total") == 0);
+
+	// The files stay in the library, as the files of a known type do.
+	CHECK(library.scanned(run(library.client, "mediaLibrary.scan")).at("added") == 0);
+	CHECK(file("Loop.dat") == run(library.client, "mediaLibrary.search", {{"text", "loop.dat"}}).at("files").at(0));
 }
 
 #ifdef _WIN32
@@ -638,7 +835,8 @@ TEST_CASE("favorites are scanned folders with a name, and browsing shows the dis
 	CHECK(browsed.at("folder") == loops);
 	CHECK(browsed.at("parent") == library.dir.path().lexically_normal().u8string());
 	CHECK(browsed.at("folders") ==
-		Json::array({{{"name", "deep"}, {"path", library.path("deep")}, {"scanned", false}, {"within", false}}}));
+		Json::array({{{"name", "deep"}, {"path", library.path("deep")}, {"scanned", false}, {"within", false},
+			{"containsScanned", false}}}));
 	REQUIRE(browsed.at("files").size() == 3); // broken.wav too: browsing doesn't open the files
 	CHECK(browsed.at("files").at(1).at("name") == "Drums 01.wav");
 	CHECK(browsed.at("files").at(1).at("inLibrary") == false);
@@ -655,6 +853,21 @@ TEST_CASE("favorites are scanned folders with a name, and browsing shows the dis
 	CHECK(browsed.at("files").at(1).at("length") == 1.0);
 	CHECK(run(library.client, "mediaLibrary.browse", {{"folder", library.path("deep")}}).at("within") == true);
 
+	// A folder that a scanned one is in says so, since it is the way to a scanned folder that is no favorite (p. 807).
+	fs::create_directories(library.dir.path() / "elsewhere");
+	const Json around = run(library.client, "mediaLibrary.browse", {{"folder", library.dir.path().u8string()}});
+	const auto folder = [&around](const std::string& name) -> Json
+	{
+		for (const Json& each : around.at("folders"))
+			if (each.at("name") == name)
+				return each;
+		return {};
+	};
+	CHECK(folder("loops").at("scanned") == true);
+	CHECK(folder("loops").at("containsScanned") == true);
+	CHECK(folder("elsewhere").at("scanned") == false);
+	CHECK(folder("elsewhere").at("containsScanned") == false);
+
 	// A text search comes before the limit.
 	browsed = run(library.client, "mediaLibrary.browse", {{"folder", loops}, {"text", "rim or broken"}, {"limit", 1}});
 	CHECK(browsed.at("total") == 2);
@@ -670,8 +883,8 @@ TEST_CASE("favorites are scanned folders with a name, and browsing shows the dis
 		Json::array({{{"name", "My Loops"}, {"folder", loops}}}));
 	Json start = run(library.client, "mediaLibrary.browse");
 	CHECK(start.at("folder").is_null());
-	CHECK(
-		start.at("folders").at(0) == Json{{"name", "My Loops"}, {"path", loops}, {"scanned", true}, {"within", false}});
+	CHECK(start.at("folders").at(0) ==
+		Json{{"name", "My Loops"}, {"path", loops}, {"scanned", true}, {"within", false}, {"containsScanned", true}});
 	run(library.client, "mediaLibrary.removeFavorite", {{"folder", loops}});
 	CHECK(run(library.client, "mediaLibrary.get").at("favorites").empty());
 	CHECK(library.names().size() == 4);
@@ -679,6 +892,29 @@ TEST_CASE("favorites are scanned folders with a name, and browsing shows the dis
 
 	start = run(library.client, "mediaLibrary.browse");
 	CHECK_FALSE(start.at("folders").empty());
+}
+
+TEST_CASE("browsing says of a folder that a scanned folder is in it", "[integration]")
+{
+	Library library;
+	// A favorite two folders down, whose folder no scan covers: the folders around it are the way to it (p. 807).
+	library.scanned(run(library.client, "mediaLibrary.addFavorite", {{"folder", library.path("deep")}}));
+	const auto folder = [](const Json& browsed, const std::string& name) -> Json
+	{
+		for (const Json& each : browsed.at("folders"))
+			if (each.at("name") == name)
+				return each;
+		return {};
+	};
+	const Json browsed = run(library.client, "mediaLibrary.browse", {{"folder", library.loops.u8string()}});
+	CHECK(folder(browsed, "deep").at("scanned") == true);
+	CHECK(folder(browsed, "deep").at("within") == false);
+	CHECK(folder(browsed, "deep").at("containsScanned") == true);
+	// The favorite's own folder is around the scanned one, and neither scanned nor in a scan.
+	const Json around = run(library.client, "mediaLibrary.browse", {{"folder", library.dir.path().u8string()}});
+	CHECK(folder(around, "loops").at("scanned") == false);
+	CHECK(folder(around, "loops").at("within") == false);
+	CHECK(folder(around, "loops").at("containsScanned") == true);
 }
 
 TEST_CASE("the library's media types: loops of slices, MIDI loops, patterns, presets, video and project files",

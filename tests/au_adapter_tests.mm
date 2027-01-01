@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Audio Unit adapter (#148, docs/features/au-adapter.md) with the test plugins as Audio Units, in process and
-// through a plugin host process, the frame windows of the host process on macOS (#69), and the system's own units.
-// Nothing is installed: the units are loaded from their bundles.
+// through a plugin host process, the frame windows of the host process on macOS (#69), also with CLAP and VST3 editors,
+// and the system's own units. Nothing is installed: the units are loaded from their bundles.
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginscanner.h"
+#include "platform/minimizednotice.h"
 #include "platform/rt/realtime.h"
 #include "plugin/extensions.h"
 #include "plugin/remote/proxy.h"
 #include "pluginhost/au/auformat.h"
 #include "pluginhost/au/aulayout.h"
+#include "pluginhost/clap/clapformat.h"
 #include "pluginhost/editorframes.h"
+#include "pluginhost/vst3/vst3format.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -62,6 +66,9 @@
 // CMake passes these; the fallbacks only serve tools that compile this file on its own.
 #ifndef GNUBASE_TEST_PLUGINS_DIR
 #define GNUBASE_TEST_PLUGINS_DIR "plugins"
+#endif
+#ifndef GNUBASE_VST3_ADAPTERTEST
+#define GNUBASE_VST3_ADAPTERTEST "gnubase-vst3-adaptertest.vst3"
 #endif
 #ifndef GNUBASE_SHIPPED_PLUGINHOST
 #define GNUBASE_SHIPPED_PLUGINHOST "gnubase-pluginhost"
@@ -311,6 +318,78 @@ namespace
 			sizes.push_back(bounds.size);
 		}
 		return sizes;
+	}
+
+	// What a frame of this process reports.
+	struct Listener final : plugin::remote::EditorFrameListener
+	{
+		void frameAdjustSize(uint32_t& /*width*/, uint32_t& /*height*/) override {}
+		void frameResized(uint32_t /*width*/, uint32_t /*height*/) override { ++resizes; }
+		void frameClosed() override {}
+		void frameScaled(double /*scale*/) override {}
+		void frameKey(const plugin::KeyEvent& key) override { keys.push_back(key); }
+		void frameMoved(int32_t /*x*/, int32_t /*y*/, uint32_t /*width*/, uint32_t /*height*/) override {}
+		void framePressed() override {}
+		// Scancode, modifiers, down and repeat of the keys since the last call.
+		std::vector<std::array<uint32_t, 4>> heard()
+		{
+			std::vector<std::array<uint32_t, 4>> list;
+			for (const plugin::KeyEvent& key : std::exchange(keys, {}))
+				list.push_back({key.scancode, key.modifiers, key.down ? 1U : 0U, key.repeat ? 1U : 0U});
+			return list;
+		}
+		std::vector<plugin::KeyEvent> keys;
+		int resizes = 0;
+	};
+	using Keys = std::vector<std::array<uint32_t, 4>>;
+
+	constexpr unsigned short g_space = 49;
+
+	NSEvent* keyEvent(
+		NSWindow* window, NSEventType type, unsigned short code, NSEventModifierFlags flags = 0, bool repeat = false)
+	{
+		return [NSEvent keyEventWithType:type
+								location:NSZeroPoint
+						   modifierFlags:flags
+							   timestamp:0
+							windowNumber:window.windowNumber
+								 context:nil
+							  characters:@" "
+			 charactersIgnoringModifiers:@" "
+							   isARepeat:repeat
+								 keyCode:code];
+	}
+
+	NSView* contentOf(const plugin::remote::EditorFrame& frame)
+	{
+		return (__bridge NSView*)reinterpret_cast<void*>(static_cast<uintptr_t>(frame.window().handle));
+	}
+
+	struct ShownWindow
+	{
+		uint32_t process = 0;
+		NSInteger number = 0;
+		NSInteger level = 0;
+		CGRect bounds{};
+	};
+
+	// The windows that show, also those on no monitor, from the front to the back.
+	std::vector<ShownWindow> shownWindows()
+	{
+		std::vector<ShownWindow> shown;
+		NSArray* const windows =
+			CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+		for (NSDictionary* window in windows)
+		{
+			ShownWindow each;
+			each.process = [window[(__bridge NSString*)kCGWindowOwnerPID] unsignedIntValue];
+			each.number = [window[(__bridge NSString*)kCGWindowNumber] integerValue];
+			each.level = [window[(__bridge NSString*)kCGWindowLayer] integerValue];
+			CGRectMakeWithDictionaryRepresentation(
+				(__bridge CFDictionaryRef)window[(__bridge NSString*)kCGWindowBounds], &each.bounds);
+			shown.push_back(each);
+		}
+		return shown;
 	}
 }
 
@@ -968,26 +1047,6 @@ TEST_CASE("an Audio Unit runs in a plugin host process, with its editor in a fra
 
 TEST_CASE("the keys an editor doesn't use reach the engine on macOS", "[integration][au]")
 {
-	struct Listener final : plugin::remote::EditorFrameListener
-	{
-		void frameAdjustSize(uint32_t& /*width*/, uint32_t& /*height*/) override {}
-		void frameResized(uint32_t /*width*/, uint32_t /*height*/) override {}
-		void frameClosed() override {}
-		void frameScaled(double /*scale*/) override {}
-		void frameKey(const plugin::KeyEvent& key) override { keys.push_back(key); }
-		void frameMoved(int32_t /*x*/, int32_t /*y*/, uint32_t /*width*/, uint32_t /*height*/) override {}
-		void framePressed() override {}
-		// Scancode, modifiers, down and repeat of the keys since the last call.
-		std::vector<std::array<uint32_t, 4>> heard()
-		{
-			std::vector<std::array<uint32_t, 4>> list;
-			for (const plugin::KeyEvent& key : std::exchange(keys, {}))
-				list.push_back({key.scancode, key.modifiers, key.down ? 1U : 0U, key.repeat ? 1U : 0U});
-			return list;
-		}
-		std::vector<plugin::KeyEvent> keys;
-	};
-	using Keys = std::vector<std::array<uint32_t, 4>>;
 	@autoreleasepool
 	{
 		pluginhost::EditorFrames frames(false, static_cast<uint32_t>(getpid()), [] {});
@@ -995,32 +1054,20 @@ TEST_CASE("the keys an editor doesn't use reach the engine on macOS", "[integrat
 		const std::unique_ptr<plugin::remote::EditorFrame> frame =
 			frames.factory()(plugin::WindowApi::Cocoa, "Keys", listener);
 		REQUIRE(frame);
-		NSView* const content = (__bridge NSView*)reinterpret_cast<void*>(static_cast<uintptr_t>(frame->window().handle));
+		NSView* const content = contentOf(*frame);
 		NSWindow* const window = content.window;
 		GnubaseTestKeyView* const view = [[GnubaseTestKeyView alloc] initWithFrame:content.bounds];
 		[content addSubview:view];
 		REQUIRE([window makeFirstResponder:view]);
 		const auto key = [window](NSEventType type, unsigned short code, NSEventModifierFlags flags = 0, bool repeat = false)
-		{
-			return [NSEvent keyEventWithType:type
-									location:NSZeroPoint
-							   modifierFlags:flags
-								   timestamp:0
-								windowNumber:window.windowNumber
-									 context:nil
-								  characters:@" "
-				 charactersIgnoringModifiers:@" "
-								   isARepeat:repeat
-									 keyCode:code];
-		};
-		constexpr unsigned short space = 49;
-		[window sendEvent:key(NSEventTypeKeyDown, space)];
-		[window sendEvent:key(NSEventTypeKeyDown, space, 0, true)];
+		{ return keyEvent(window, type, code, flags, repeat); };
+		[window sendEvent:key(NSEventTypeKeyDown, g_space)];
+		[window sendEvent:key(NSEventTypeKeyDown, g_space, 0, true)];
 		REQUIRE(listener.keys.size() == 2);
 		CHECK(listener.keys[0].character == ' ');
 		CHECK(listener.heard() == Keys{{44, 0, 1, 0}, {44, 0, 1, 1}});
-		[window sendEvent:key(NSEventTypeKeyUp, space)];
-		[window sendEvent:key(NSEventTypeKeyUp, space)]; // whose press went elsewhere
+		[window sendEvent:key(NSEventTypeKeyUp, g_space)];
+		[window sendEvent:key(NSEventTypeKeyUp, g_space)]; // whose press went elsewhere
 		CHECK(listener.heard() == Keys{{44, 0, 0, 0}});
 
 		// The view's own key, and one with modifiers, which has no character of AppKit's own.
@@ -1067,10 +1114,246 @@ TEST_CASE("the keys an editor doesn't use reach the engine on macOS", "[integrat
 		};
 		REQUIRE(releaseWithCommand(1));
 		CHECK(listener.heard() == Keys{{22, plugin::KeyEvent::Command, 0, 0}});
-		[window sendEvent:key(NSEventTypeKeyDown, space)];
+		[window sendEvent:key(NSEventTypeKeyDown, g_space)];
 		CHECK(listener.heard() == Keys{{44, 0, 1, 0}});
-		REQUIRE(releaseWithCommand(space));
+		REQUIRE(releaseWithCommand(g_space));
 		CHECK(listener.heard() == Keys{{44, plugin::KeyEvent::Command, 0, 0}});
+	}
+}
+
+TEST_CASE("the keys a CLAP or VST3 editor doesn't use reach the engine on macOS", "[integration]")
+{
+	@autoreleasepool
+	{
+		const bool clap = GENERATE(true, false);
+		CAPTURE(clap);
+		const std::unique_ptr<pluginhost::Format> format =
+			clap ? pluginhost::makeClapFormat() : pluginhost::makeVst3Format();
+		const std::unique_ptr<plugin::Factory> factory = format->load(
+			clap ? (std::filesystem::path(GNUBASE_TEST_PLUGINS_DIR) / "clap" / "gnubase-test-gain.clap").string()
+				 : GNUBASE_VST3_ADAPTERTEST);
+		LocalHost host;
+		const std::unique_ptr<plugin::Plugin> plugin = factory->create(factory->descriptor(0).id, host);
+		REQUIRE(plugin);
+		REQUIRE(plugin->init());
+
+		pluginhost::EditorFrames frames(false, static_cast<uint32_t>(getpid()), [] {});
+		Listener listener;
+		const std::unique_ptr<plugin::remote::EditorFrame> frame =
+			frames.factory()(plugin::WindowApi::Cocoa, "Keys", listener);
+		REQUIRE(frame);
+		auto& gui = ext<plugin::Gui>(*plugin);
+		REQUIRE(gui.guiCreate(plugin::WindowApi::Cocoa, false));
+		REQUIRE(gui.guiSetParent(frame->window()));
+		// The plugin's own view has the keys.
+		NSView* const view = contentOf(*frame).subviews.lastObject;
+		REQUIRE(view != nil);
+		NSWindow* const window = view.window;
+		REQUIRE([window makeFirstResponder:view]);
+		[window sendEvent:keyEvent(window, NSEventTypeKeyDown, g_space)];
+		[window sendEvent:keyEvent(window, NSEventTypeKeyUp, g_space)];
+		CHECK(listener.heard() == Keys{{44, 0, 1, 0}, {44, 0, 0, 0}});
+		gui.guiDestroy();
+		CHECK(contentOf(*frame).subviews.count == 0);
+	}
+}
+
+TEST_CASE("an editor hides while GNUbase is minimized on macOS", "[integration]")
+{
+	@autoreleasepool
+	{
+		const auto process = static_cast<uint32_t>(getpid()); // this test is GNUbase and the host process
+		platform::MinimizedNotice notice(process);
+		Listener listener;
+		const auto shows = [](pluginhost::EditorFrames& frames, const plugin::remote::EditorFrame& frame, bool visible)
+		{
+			return eventually(
+				[&]
+				{
+					frames.pump([] {});
+					return contentOf(frame).window.visible == visible;
+				});
+		};
+		{
+			pluginhost::EditorFrames frames(false, process, [] {});
+			const auto make = [&] { return frames.factory()(plugin::WindowApi::Cocoa, "Frame", listener); };
+			const std::unique_ptr<plugin::remote::EditorFrame> shown = make();
+			const std::unique_ptr<plugin::remote::EditorFrame> hidden = make();
+			const std::unique_ptr<plugin::remote::EditorFrame> late = make();
+			const std::unique_ptr<plugin::remote::EditorFrame> docked = make();
+			const plugin::EditorArea area{100, 200, 640, 120};
+			uint32_t width = 0;
+			uint32_t height = 0;
+			REQUIRE(docked->dock(&area, width, height));
+			shown->show();
+			hidden->show();
+			docked->show();
+			CHECK(contentOf(*docked).window.visible);
+			CHECK(contentOf(*shown).window.visible);
+			notice.set(true);
+			CHECK(shows(frames, *shown, false));
+			CHECK(shows(frames, *hidden, false));
+			CHECK(shows(frames, *docked, false));
+			REQUIRE(docked->dock(&area, width, height)); // its area moves meanwhile
+			CHECK(!contentOf(*docked).window.visible);
+			// What is shown and hidden meanwhile comes back that way.
+			late->show();
+			CHECK(!contentOf(*late).window.visible);
+			hidden->hide();
+			notice.set(false);
+			CHECK(shows(frames, *shown, true));
+			CHECK(shows(frames, *late, true));
+			CHECK(shows(frames, *docked, true));
+			CHECK(!contentOf(*hidden).window.visible);
+			notice.set(true);
+			CHECK(shows(frames, *shown, false));
+		}
+		// A host process that starts while GNUbase is minimized.
+		pluginhost::EditorFrames frames(false, process, [] {});
+		const std::unique_ptr<plugin::remote::EditorFrame> frame =
+			frames.factory()(plugin::WindowApi::Cocoa, "Frame", listener);
+		frame->show();
+		CHECK(!contentOf(*frame).window.visible);
+		notice.set(false);
+		CHECK(shows(frames, *frame, true));
+	}
+}
+
+TEST_CASE("an editor's frame on macOS covers an area without a title bar, and is a window again", "[integration][au]")
+{
+	@autoreleasepool
+	{
+		pluginhost::EditorFrames frames(false, static_cast<uint32_t>(getpid()), [] {});
+		Listener listener;
+		const std::unique_ptr<plugin::remote::EditorFrame> frame =
+			frames.factory()(plugin::WindowApi::Cocoa, "Docked", listener);
+		REQUIRE(frame);
+		frame->setSize(300, 200);
+		NSView* const content = contentOf(*frame);
+		NSWindow* const window = content.window;
+		GnubaseTestKeyView* const view = [[GnubaseTestKeyView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+		[content addSubview:view];
+		REQUIRE([window makeFirstResponder:view]);
+		frame->show();
+		const NSInteger level = window.level;
+
+		const plugin::EditorArea area{100, 200, 640, 120};
+		uint32_t width = 0;
+		uint32_t height = 0;
+		REQUIRE(frame->dock(&area, width, height));
+		CHECK(width == 640);
+		CHECK(height == 120);
+		CHECK((window.styleMask & (NSWindowStyleMaskTitled | NSWindowStyleMaskResizable)) == 0);
+		CHECK(NSEqualSizes(window.frame.size, NSMakeSize(640, 120)));
+		CHECK(window.screen == nil); // tests' frames stay where no monitor shows them
+		CHECK(window.visible);
+		CHECK(window.level < level); // behind the editors in windows of their own
+		// The view keeps its parent, the keys and its place at the top: what doesn't fit is cut off at the bottom.
+		CHECK(window.contentView == content);
+		CHECK(window.canBecomeKeyWindow);
+		CHECK(window.firstResponder == view);
+		CHECK(NSMaxY([view convertRect:view.bounds toView:nil]) == 120.0);
+
+		frame->hide();
+		REQUIRE(frame->dock(&area, width, height));
+		CHECK(!window.visible); // only show() shows it
+		frame->show();
+
+		REQUIRE(frame->dock(nullptr, width, height));
+		frame->setSize(300, 200);
+		CHECK((window.styleMask & NSWindowStyleMaskTitled) != 0);
+		CHECK(NSEqualSizes(content.frame.size, NSMakeSize(300, 200)));
+		CHECK([window.title isEqualToString:@"Docked"]);
+		CHECK(window.firstResponder == view);
+		CHECK(window.level == level);
+		CHECK(listener.resizes == 0); // nothing of it was the user's doing
+	}
+}
+
+TEST_CASE("a docked editor is right above the window of the engine's process it covers on macOS", "[integration][au]")
+{
+	const plugins::PluginScanner::Result scanned =
+		plugins::PluginScanner(GNUBASE_SHIPPED_PLUGINHOST).scan(component("gain"), test::g_waitTimeout);
+	INFO(scanned.error);
+	REQUIRE(scanned.ok());
+	@autoreleasepool
+	{
+		// This process's windows stand in for GNUbase's: they show, but left of every monitor.
+		[NSApplication sharedApplication];
+		[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+		const CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
+		const auto open = [top](CGRect bounds)
+		{
+			const NSRect content =
+				NSMakeRect(NSMinX(bounds), top - NSMaxY(bounds), NSWidth(bounds), NSHeight(bounds));
+			NSWindow* const window = [[NSWindow alloc] initWithContentRect:content
+																 styleMask:NSWindowStyleMaskBorderless
+																   backing:NSBackingStoreBuffered
+																	 defer:NO];
+			window.releasedWhenClosed = NO;
+			[window orderFrontRegardless];
+			return window;
+		};
+		NSWindow* const under = open(CGRectMake(-20000, 100, 800, 600));
+		NSWindow* const beside = open(CGRectMake(-19000, 100, 800, 600)); // in front of it, but not at the area
+		const auto is = [](NSWindow* window)
+		{ return [number = window.windowNumber](const ShownWindow& each) { return each.number == number; }; };
+		const auto shows = [](const auto& matches)
+		{
+			const std::vector<ShownWindow> windows = shownWindows();
+			return std::any_of(windows.begin(), windows.end(), matches);
+		};
+		// AppKit tells the system about this process's windows in the run loop.
+		REQUIRE(runUntil([&] { return shows(is(under)) && shows(is(beside)); }));
+
+		plugins::HostManager::Options options;
+		options.executable = GNUBASE_SHIPPED_PLUGINHOST;
+		plugins::HostManager manager(options);
+		manager.setVisibleEditors(true);
+		const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+			manager.create({scanned.found.value().plugins[0].id, component("gain"), "GNUbase"});
+		REQUIRE(remote->init());
+		const uint32_t process = remote->host()->processId();
+		auto& gui = ext<plugin::Gui>(*remote);
+		auto& dock = ext<plugin::GuiDock>(*remote);
+		REQUIRE(gui.guiCreate(plugin::WindowApi::Cocoa, false));
+		plugin::EditorArea area{-19900, 400, 640, 320};
+		REQUIRE(dock.guiDock(&area)); // before it shows, as the engine does it
+		REQUIRE(gui.guiShow());
+
+		const auto covers = [process, &area](const ShownWindow& window)
+		{
+			return window.process == process &&
+				CGRectEqualToRect(window.bounds, CGRectMake(area.x, area.y, area.width, area.height));
+		};
+		bool front = false; // no other application is the active one, as on a machine without a user
+		const auto inOrder = [&]
+		{
+			const std::vector<ShownWindow> windows = shownWindows();
+			const auto editor = std::find_if(windows.begin(), windows.end(), covers);
+			if (editor >= std::find_if(windows.begin(), windows.end(), is(under)))
+				return false;
+			front = editor->level > NSNormalWindowLevel;
+			return front || editor > std::find_if(windows.begin(), windows.end(), is(beside));
+		};
+		CHECK(eventually(inOrder));
+		uint32_t width = 0;
+		uint32_t height = 0;
+		REQUIRE(gui.guiSize(width, height)); // it can be resized
+		CHECK(width == 640);
+		CHECK(height == 320);
+
+		area = {-19950, 350, 600, 300};
+		REQUIRE(dock.guiDock(&area));
+		CHECK(eventually(inOrder));
+
+		// Without the window under it, as when the user hides GNUbase, it doesn't show alone.
+		[under orderOut:nil];
+		REQUIRE(runUntil([&] { return !shows(is(under)); }));
+		REQUIRE(dock.guiDock(&area));
+		CHECK(eventually([&] { return shows(covers) == front; }));
+		gui.guiDestroy();
+		[beside orderOut:nil];
 	}
 }
 

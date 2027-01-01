@@ -1240,6 +1240,40 @@ TEST_CASE("the tempo modes and the tempo track's events are saved with the proje
 	CHECK(after.at("tracks").at(0).at("type") == "tempo");
 }
 
+TEST_CASE("the visible tempo limits are saved with the project and are no undo step", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "limits.dawproject").u8string();
+	Engine engine;
+	Client client(engine);
+	const Json automatic = {{"lower", nullptr}, {"upper", nullptr}};
+	CHECK(run(client, "project.get").at("tempoLimits") == automatic);
+	const size_t steps = run(client, "history.get").at("steps").size();
+	eventNames(client);
+
+	CHECK(run(client, "tempo.setLimits", {{"lower", 60}, {"upper", 180.5}}) == Json{{"lower", 60.0}, {"upper", 180.5}});
+	const std::vector<std::string> names = eventNames(client);
+	CHECK(std::count(names.begin(), names.end(), "tempo.limitsChanged") == 1);
+	CHECK(run(client, "history.get").at("steps").size() == steps);
+	run(client, "tempo.setLimits", {{"lower", 60}}); // as it is
+	CHECK(eventNames(client).empty());
+
+	// One alone changes, and null follows the events again.
+	const Json limits = {{"lower", 70.0}, {"upper", 180.5}};
+	CHECK(run(client, "tempo.setLimits", {{"lower", 70}}) == limits);
+	CHECK_THAT(reject(client, "tempo.setLimits", {{"upper", 70.5}}), ContainsSubstring("at least 1 BPM"));
+	reject(client, "tempo.setLimits", {{"lower", nullptr}, {"upper", 0.5}});
+	reject(client, "tempo.setLimits", {{"upper", 1001}});
+	reject(client, "tempo.setLimits", {{"lower", -1}});
+	CHECK(run(client, "project.get").at("tempoLimits") == limits);
+
+	run(client, "project.save", {{"path", file}});
+	run(client, "tempo.setLimits", automatic);
+	CHECK(run(client, "project.get").at("tempoLimits") == automatic);
+	run(client, "project.load", {{"path", file}});
+	CHECK(run(client, "project.get").at("tempoLimits") == limits);
+}
+
 TEST_CASE("the tempo track is exported and imported as an XML file with the time signature events", "[integration]")
 {
 	const gnubase::test::TempDir dir;

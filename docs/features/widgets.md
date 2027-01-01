@@ -58,7 +58,8 @@ Widgets with a number share their behaviour (reference manual p. 1598, "Editing 
 - **Reading and typing values** (#2919, reference manual pp. 465-466). With a `unit` or `decimals` (2) attribute, a
   widget's tooltip shows its value after its title, "Gain: 3.0 dB", while the mouse rests on it and as long as the user
   changes it, by drag, wheel or keyboard ([Tooltips](#tooltips)); a value set by someone else shows there too. The unit
-  `pan` reads L50, C and R50, `ratio` 4.0:1, any other follows the number; silence on the volume scale reads -inf. A
+  `pan` reads L50, C and R50, `ratio` 4.0:1, `note` reads a MIDI key as a note name from C-2 to G8 and takes names or
+  numbers, any other follows the number; silence on the volume scale reads -inf. A
   double click on a knob types the value into a text field over it, as in a value field: Enter or leaving the field
   takes it, clamped to the range, Escape keeps the old one. A pan takes L50, R50 and C, a volume or send level -inf for
   silence. Code that has text for a widget from elsewhere, as the volume under a mixer's fader does, hands it on with
@@ -80,7 +81,9 @@ Widgets with a number share their behaviour (reference manual p. 1598, "Editing 
 
 The widgets:
 
-- `<knob>`: the theme's `.knob` with its `.knob-pointer` turned from -135 to 135 degrees.
+- `<knob>`: the theme's `.knob` with its `.knob-pointer` turned from -135 to 135 degrees, and between them a
+  `<knob-arc>`, which draws the value in its `color` over the skin's ring (#3365): from the default for a pan, from 0 on
+  a scale with a middle, such as a gain's, else from the least value.
 - `<fader>`: vertical, the `.fader` track with its `.fader-cap`.
 - `<slider>`: horizontal, `.slider-track` filled up to the `.slider-thumb` (`.slider-fill`).
 - `<valuefield>`: the value as text, with `decimals` (2) and a `unit`, drawn like a display. A double click, or Enter
@@ -332,18 +335,29 @@ band shows the mouse's settings until the mouse lets go. With the attribute `lab
 
 ## Fade display
 
-`<fadedisplay>` shows a fade's curve (reference manual pp. 386, 390), from its attributes as `audioEvent.setFades`
-takes a fade: `shape`, `interpolation`, and `points` as `position:gain` pairs separated by spaces, a fade out's
-(`fade="out"`) backwards. A press on a point grabs it, elsewhere it adds a point there; a drag moves it between its
-neighbours, and a release outside the display removes it. Each change sets `points` and sends `change` with them as
-`value`. A `disabled` attribute makes it take no edits, as the crossfade editor's Equal Power mode has it. With
+`<fadedisplay>` shows a fade's curve (reference manual pp. 386, 390), from its attributes as `audioEvent.setFades` takes
+a fade: `shape`, `interpolation`, and `points` as `position:gain` pairs separated by spaces, a fade out's (`fade="out"`)
+backwards. A press on a point grabs it, elsewhere it adds a point there; a drag moves it between its neighbours, and a
+release outside the display removes it. Each change sets `points` and sends `change` with them as `value`; the release
+sends `gestureend` as well when the points differ from those at the press, so a click on a point without a movement
+sends nothing. A `disabled` attribute makes it take no edits, as the crossfade editor's Equal Power mode has it. With
 `splice` (a fraction between 0 and 1), the crossfade's splice point, the curve and the faded waveform stretch around it
 as the engine plays them, and a dashed `<curve class="splice">` marks it (pp. 390-392). The curve and the points'
 handles are `<curve>` elements over it (classes `line` and `handles`), which the themes style as they style the
 automation curves, so the widget needs no colors of its own. Behind them, `peaks` (`low:high` pairs of the fade's
 stretch, as `media.peaks` gives columns) is drawn by two `<waveform>` elements: `unfaded`, as it is, which the shared
 style sheet makes lighter, and `faded`, as the fade plays it (p. 386). The fade dialog and the crossfade editor use it
-([fades.md](fades.md)).
+([fades.md](fades.md)), and the offline processing window's Fade In and Fade Out panels.
+
+`<envelopedisplay>` shows the Envelope process's curve (reference manual p. 589): `points` as `position:volume:curve`
+triples separated by spaces, a position from 0 to 1 across the display, the volume in dB from -144 to 20 on the event
+volume line's scale (silence at the bottom, 0 dB in the middle, +6 dB at the top), and the curve bend, with
+`interpolation` (`spline`, `dampedSpline` or `linear`, the default) as the engine plays them. A press grabs a point or
+adds one, a drag moves it within its neighbours and the volume range, and a release outside removes it, unless it is the
+only point. Each change sets `points` and sends `change` with them as `value`; the release sends `gestureend` as well
+when the points differ from those at the press, so a click on a point without a movement sends nothing. The curve and
+the points' handles are `<curve>` elements over it (classes `line` and `handles`). The Envelope panel of the offline
+processing window uses it ([offline-processing.md](offline-processing.md)).
 
 `<crossfadedisplay>` shows both events of a crossfade in one display (reference manual pp. 389-393): behind everything
 a `<div class="area">` shades the crossfade area, then for each event (`out` and `in`) a `unfaded` and a `faded`

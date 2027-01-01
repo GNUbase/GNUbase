@@ -23,6 +23,7 @@
 #include "engine/midi/drummaps.h"
 #include "engine/midi/drumscore.h"
 #include "engine/midi/dynamics.h"
+#include "engine/midi/hermode.h"
 #include "engine/midi/mpeinput.h"
 #include "engine/midi/patterns.h"
 #include "engine/processors/builtin.h"
@@ -464,6 +465,22 @@ namespace gnubase::engine
 		return names;
 	}
 
+	const char* fadeInterpolationName(FadeInterpolation interpolation)
+	{
+		for (const auto& entry : g_fadeInterpolationNames)
+			if (entry.interpolation == interpolation)
+				return entry.name;
+		return "spline"; // not reached: every interpolation is in the table
+	}
+
+	std::optional<FadeInterpolation> fadeInterpolationFromName(const std::string& name)
+	{
+		for (const auto& entry : g_fadeInterpolationNames)
+			if (name == entry.name)
+				return entry.interpolation;
+		return std::nullopt;
+	}
+
 	const char* crossfadeModeName(CrossfadeMode mode)
 	{
 		for (const auto& entry : g_crossfadeModeNames)
@@ -815,7 +832,8 @@ namespace gnubase::engine
 	{
 		return {{"recordFileType", setup.recordFileType}, {"recordBitDepth", setup.recordBitDepth},
 			{"frameRate", time::frameRateName(setup.frameRate)}, {"startTime", setup.startTime},
-			{"length", setup.length}, {"barOffset", setup.barOffset}, {"timeFormat", setup.timeFormat}};
+			{"length", setup.length}, {"barOffset", setup.barOffset}, {"timeFormat", setup.timeFormat},
+			{"hmtType", setup.hmtType}, {"hmtDepth", setup.hmtDepth}};
 	}
 
 	ProjectSetup projectSetupFromJson(const Json& json, const ProjectSetup& fallback)
@@ -831,6 +849,7 @@ namespace gnubase::engine
 		setup.recordFileType = oneOf("recordFileType", setup.recordFileType, g_recordFileTypes);
 		setup.recordBitDepth = oneOf("recordBitDepth", setup.recordBitDepth, g_recordBitDepths);
 		setup.timeFormat = oneOf("timeFormat", setup.timeFormat, g_rulerTimeFormats);
+		setup.hmtType = oneOf("hmtType", setup.hmtType, midi::g_hmtTypes);
 		if (json.contains("frameRate"))
 		{
 			const std::string name = json.at("frameRate").get<std::string>();
@@ -842,6 +861,9 @@ namespace gnubase::engine
 		setup.startTime = json.value("startTime", setup.startTime);
 		setup.length = json.value("length", setup.length);
 		setup.barOffset = json.value("barOffset", setup.barOffset);
+		setup.hmtDepth = json.value("hmtDepth", setup.hmtDepth);
+		if (setup.hmtDepth < 0 || setup.hmtDepth > midi::g_hmtMaxDepth)
+			throw std::invalid_argument("hmtDepth must be from 0 to 100");
 
 		// What recording can write (AudioFileWriter): AIFF in integers, FLAC in 16 and 24 bits, Wave in every bit
 		// depth, 64-bit float among them.
@@ -1124,6 +1146,8 @@ namespace gnubase::engine
 					item["surround"] = pannerSurroundToJson(send.surround);
 				if (!(send.speakers == SpeakerStates{}))
 					item["speakerStates"] = speakerStatesToJson(send.speakers);
+				if (!(send.converter == FormatConverter{}))
+					item["converter"] = formatConverterToJson(send.converter);
 				cueSends.push_back(std::move(item));
 			}
 		}
@@ -2194,11 +2218,11 @@ namespace gnubase::engine
 		}
 		Json json = {{"name", project.name}, {"sampleRate", project.sampleRate}, {"tempo", toJson(project.tempo)},
 			{"tempoTrackActive", project.tempoTrackActive}, {"tempoTrack", toJson(project.tempoTrack())},
-			{"fixedTempo", project.fixedTempo()}, {"signatures", signatures}, {"autoFades", toJson(project.autoFades)},
-			{"panLaw", panLawName(project.panLaw)}, {"maxVolume", project.maxVolume},
-			{"colors", toJson(project.colors)}, {"busses", busses}, {"cueMixes", cueMixes}, {"tracks", tracks},
-			{"channels", toJsonArray(project.channels)}, {"slots", toJsonArray(project.slots)},
-			{"media", toJsonArray(project.media)}, {"clips", clipsJson(project)},
+			{"fixedTempo", project.fixedTempo()}, {"tempoLimits", tempoLimitsJson(project)}, {"signatures", signatures},
+			{"autoFades", toJson(project.autoFades)}, {"panLaw", panLawName(project.panLaw)},
+			{"maxVolume", project.maxVolume}, {"colors", toJson(project.colors)}, {"busses", busses},
+			{"cueMixes", cueMixes}, {"tracks", tracks}, {"channels", toJsonArray(project.channels)},
+			{"slots", toJsonArray(project.slots)}, {"media", toJsonArray(project.media)}, {"clips", clipsJson(project)},
 			{"poolFolders", toJsonArray(project.poolFolders)}, {"audioEvents", toJsonArray(project.audioEvents)},
 			{"audioParts", toJsonArray(project.audioParts)}, {"midiParts", toJsonArray(project.midiParts)},
 			{"markers", toJsonArray(project.markers)}, {"videoEvents", toJsonArray(project.videoEvents)},
@@ -3168,6 +3192,7 @@ namespace gnubase::engine
 			json["surround"]["speakerSnap"] = sections.surround.speakerSnap;
 			json["surround"]["objectSize"] = sections.surround.objectSize;
 			json["speakerStates"] = speakerStatesToJson(sections.speakers);
+			json["converter"] = formatConverterToJson(sections.converter);
 		}
 		return json;
 	}
@@ -3497,6 +3522,8 @@ namespace gnubase::engine
 		}
 		read(surround, "objectSize", sections.surround.objectSize, 0.0, 100.0, "surround");
 		readSpeakerStates(section(json, "speakerStates", "speakerStates"), sections.speakers, "speakerStates");
+		if (json.contains("converter"))
+			sections.converter = formatConverterFromJson(json.at("converter"), sections.converter, "converter");
 		return sections;
 	}
 
@@ -3511,7 +3538,8 @@ namespace gnubase::engine
 		return {{"bypass", modifiers.bypass}, {"transpose", modifiers.transpose},
 			{"velocityShift", modifiers.velocityShift}, {"velocityCompression", modifiers.velocityCompression},
 			{"lengthCompression", modifiers.lengthCompression}, {"random", std::move(random)},
-			{"range", std::move(range)}};
+			{"range", std::move(range)}, {"applyTuning", modifiers.applyTuning},
+			{"useForAnalysis", modifiers.useForAnalysis}};
 	}
 
 	midi::Modifiers modifiersFromJson(const Json& json, const midi::Modifiers& fallback)
@@ -3550,6 +3578,8 @@ namespace gnubase::engine
 				if (range.minimum > range.maximum)
 					throw std::invalid_argument(name + ".minimum must not be above its maximum");
 			});
+		read(json, "applyTuning", modifiers.applyTuning, "modifiers");
+		read(json, "useForAnalysis", modifiers.useForAnalysis, "modifiers");
 		return modifiers;
 	}
 
@@ -4021,6 +4051,9 @@ namespace gnubase::engine
 				if (send.contains("speakerStates"))
 					readSpeakerStates(send.at("speakerStates"), parsed.speakers,
 						name + " cue send " + std::to_string(cue) + " speakerStates");
+				if (send.contains("converter"))
+					parsed.converter = formatConverterFromJson(send.at("converter"), parsed.converter,
+						name + " cue send " + std::to_string(cue) + " converter");
 			}
 		}
 
@@ -4288,6 +4321,8 @@ namespace gnubase::engine
 			project.otherTempo = time::TempoMap(json.value("fixedTempo", project.tempo.points().front().bpm));
 		else
 			project.otherTempo = json.contains("tempoTrack") ? tempoFromJson(json.at("tempoTrack")) : project.tempo;
+		// Files from before #3374 have no visible tempo limits.
+		setTempoLimits(project, json.value("tempoLimits", Json::object()));
 		std::vector<time::SignatureChange> signatures;
 		for (const Json& change : json.at("signatures"))
 			signatures.push_back({change.at("bar").get<int64_t>(),

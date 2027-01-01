@@ -4,6 +4,7 @@
 #include "platform/log.h"
 #ifdef __APPLE__
 #include "ui/macmenubar.h"
+#include "ui/macwindows.h"
 #endif
 #include "ui/widgets.h"
 
@@ -34,6 +35,7 @@
 #include <tlhelp32.h>
 #elif defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
+#include <unistd.h>
 #endif
 
 namespace gnubase::ui
@@ -395,6 +397,9 @@ namespace gnubase::ui
 	};
 
 	SdlWindowSystem::SdlWindowSystem()
+#ifdef __APPLE__
+		: m_minimizedNotice(static_cast<uint32_t>(getpid()))
+#endif
 	{
 		// The UI handles SIGINT and SIGTERM itself, rather than SDL turning them into a quit request that asks about
 		// unsaved changes.
@@ -1041,6 +1046,11 @@ namespace gnubase::ui
 			},
 			reinterpret_cast<LPARAM>(&search));
 		return search.covered;
+#elif defined(__APPLE__)
+		return minimized ||
+			macWindowCovered(
+				SDL_GetPointerProperty(SDL_GetWindowProperties(sdl), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr),
+				area);
 #else
 		return minimized;
 #endif
@@ -1381,6 +1391,12 @@ namespace gnubase::ui
 
 	std::optional<WindowEvent> SdlWindowSystem::translate(SDL_Event& event)
 	{
+#ifdef __APPLE__
+		if (event.type == SDL_EVENT_WINDOW_MINIMIZED || event.type == SDL_EVENT_WINDOW_RESTORED ||
+			event.type == SDL_EVENT_WINDOW_MAXIMIZED || event.type == SDL_EVENT_WINDOW_SHOWN ||
+			event.type == SDL_EVENT_WINDOW_HIDDEN || event.type == SDL_EVENT_WINDOW_DESTROYED)
+			m_minimizedNotice.set(windowsMinimized());
+#endif
 		if (event.type == m_wakeEvent && m_wakeEvent != 0)
 			return WindowEvent{WindowEventKind::Wake};
 		if (event.type == m_layerEvent && m_layerEvent != 0)
