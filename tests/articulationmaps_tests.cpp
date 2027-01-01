@@ -325,6 +325,41 @@ TEST_CASE("articulation maps are added, copied, changed and removed", "[unit]")
 		ContainsSubstring("no articulation map 999"));
 }
 
+TEST_CASE("an articulation shows a symbol in place of its name and is sorted into a category", "[unit]")
+{
+	// #3381, pp. 1269, 1276: Articulations can be displayed as text or as symbols, and each is sorted into a
+	// category, which the combinations list shows them by. A map keeps both, exports them and imports them back, and
+	// an articulation without them has neither.
+	Fixture f;
+	const auto id = f.strings();
+	const Json articulations = {{{"name", "Arco"}, {"type", "direction"}, {"group", 0}, {"symbol", "!"}},
+		{{"name", "Pizzicato"}, {"type", "direction"}, {"group", 0}, {"category", "Technique"}},
+		{{"name", "Staccato"}, {"type", "attribute"}, {"group", 1}, {"symbol", "."}, {"category", "Length"}}};
+	const Json shown = f.call("articulationMap.set", {{"map", id}, {"articulations", articulations}}).at("map");
+	CHECK(shown.at("articulations").at(0) == articulations.at(0));
+	CHECK(shown.at("articulations").at(1) == articulations.at(1));
+	CHECK(shown.at("articulations").at(2) == articulations.at(2));
+	// A map that gives neither, as one saved before #3381 does, has neither to show.
+	const Json plain = f
+						   .call("articulationMap.set",
+							   {{"map", id},
+								   {"articulations",
+									   {{{"name", "Arco"}, {"type", "direction"}, {"group", 0}},
+										   {{"name", "Pizzicato"}, {"type", "direction"}, {"group", 0}},
+										   {{"name", "Staccato"}, {"type", "attribute"}, {"group", 1}}}}})
+						   .at("map");
+	CHECK(plain.at("articulations").at(0) == Json{{"name", "Arco"}, {"type", "direction"}, {"group", 0}});
+	f.call("history.undo");
+	REQUIRE(f.maps().at(0).at("articulations") == articulations);
+
+	// Exported and imported back, the symbol and the category come along.
+	const test::TempDir dir;
+	const std::string file = (dir.path() / "symbols.articulationmap").u8string();
+	f.call("articulationMap.export", {{"map", id}, {"path", file}});
+	const Json imported = f.call("articulationMap.import", {{"path", file}}).at("map");
+	CHECK(imported.at("articulations") == articulations);
+}
+
 TEST_CASE("articulation maps have MIDI 2.0 attribute outputs and old maps load unchanged", "[integration]")
 {
 	Fixture f;
@@ -815,6 +850,65 @@ TEST_CASE("an Articulations lane is a lane of the editor views, which controller
 				   {{"part", f.part}, {"lane", {{"type", "articulations"}}}, {"mode", "line"},
 					   {"from", {{"position", 0}, {"value", 0}}}, {"to", {{"position", g_quarter}, {"value", 1}}}}),
 		ContainsSubstring("controller lane type"));
+}
+
+TEST_CASE("note.setArticulation sets an attribute in place of its group's, or takes it away", "[unit]")
+{
+	// #3381, p. 1290: the editors' Articulations menus and the info line's field set an attribute on notes, in
+	// place of the attribute of its group, or take it away. The command does it with the map's groups, so that a
+	// view whose copy of the project is behind changes nothing but which way the choice goes.
+	Fixture f;
+	const Json map = f.call("articulationMap.add",
+						   {{"name", "Strings"},
+							   {"groups", {"Length", "Technique"}},
+							   {"articulations",
+								   {{{"name", "Staccato"}, {"type", "attribute"}, {"group", 0}},
+									   {{"name", "Legato"}, {"type", "attribute"}, {"group", 0}},
+									   {{"name", "SulTasto"}, {"type", "attribute"}, {"group", 1}}}}})
+						   .at("map");
+	f.call("track.set", {{"track", f.track}, {"articulationMap", map.at("id")}});
+	const Json added = f.call("note.add",
+		{{"part", f.part},
+			{"notes", {{{"position", 0}, {"length", g_quarter}, {"pitch", 60}},
+						  {{"position", g_quarter}, {"length", g_quarter}, {"pitch", 64}}}}});
+	const auto first = added.at("notes").at(0).at("id").get<uint64_t>();
+	const auto second = added.at("notes").at(1).at("id").get<uint64_t>();
+	f.call("note.set", {{"part", f.part}, {"notes", {{{"id", first}, {"articulations", {"Staccato", "SulTasto"}}}}}});
+	const auto attributesOf = [&f](uint64_t id)
+	{
+		const Json part = f.partJson(); // the temporary must outlive the loop over its notes
+		for (const Json& note : part.at("notes"))
+			if (note.at("id") == id)
+				return note.value("articulations", Json::array());
+		return Json::array();
+	};
+	REQUIRE(attributesOf(first) == Json{"Staccato", "SulTasto"});
+
+	// Legato takes Staccato's place in the group Length on each note, and leaves SulTasto of the other group.
+	const Json changed = f.call("note.setArticulation", {{"part", f.part}, {"articulation", "Legato"},
+															 {"notes", {first, second}}});
+	CHECK(changed.at("notes").size() == 2);
+	CHECK(attributesOf(first) == Json{"SulTasto", "Legato"});
+	CHECK(attributesOf(second) == Json{"Legato"});
+	// Twice: nothing changes the second time.
+	CHECK(f.call("note.setArticulation", {{"part", f.part}, {"articulation", "Legato"}, {"notes", {first, second}}})
+			  .at("notes")
+			  .empty());
+	// A name the map doesn't have as an attribute comes alone and goes alone.
+	f.call("note.setArticulation", {{"part", f.part}, {"articulation", "Marcato"}, {"notes", {first}}});
+	CHECK(attributesOf(first) == Json{"SulTasto", "Legato", "Marcato"});
+	// With on false the attribute goes from every note named, as one undo step that history.undo takes back.
+	const auto position = f.call("history.get").at("position").get<int64_t>();
+	f.call("note.setArticulation", {{"part", f.part}, {"articulation", "Legato"}, {"on", false}, {"notes", {first, second}}});
+	CHECK(attributesOf(first) == Json{"SulTasto", "Marcato"});
+	CHECK(attributesOf(second).empty());
+	CHECK(f.call("history.get").at("position").get<int64_t>() == position + 1);
+	f.call("history.undo");
+	CHECK(attributesOf(first) == Json{"SulTasto", "Legato", "Marcato"});
+	CHECK(attributesOf(second) == Json{"Legato"});
+	// A note the part doesn't have changes nothing.
+	CHECK_THAT(f.fails("note.setArticulation", {{"part", f.part}, {"articulation", "Legato"}, {"notes", {999}}}),
+		ContainsSubstring("no note 999"));
 }
 
 TEST_CASE("articulation maps export to a file and import from it unchanged", "[integration]")

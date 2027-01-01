@@ -1471,6 +1471,69 @@ TEST_CASE("the articulation map setup changes the remote trigger mode and latch 
 	CHECK(mode(0) == "keySwitch");
 }
 
+TEST_CASE("an articulation's symbol and category show in the setup, and the combinations show the symbols", "[ui]")
+{
+	// #3381, pp. 1269, 1275-1276: Articulations can be displayed as text or as symbols, and are sorted into
+	// categories, which the combinations list shows them by; the setup's list has a field for each.
+	Fixture f;
+	const Json map = f.app
+						 .call("articulationMap.add",
+							 {{"name", "Strings"}, {"groups", {"Technique", "Length"}},
+								 {"articulations", {{{"name", "Arco"}, {"type", "direction"}, {"group", 0}},
+												{{"name", "Pizzicato"}, {"type", "direction"}, {"group", 0},
+													{"symbol", "."}, {"category", "B"}},
+												{{"name", "Staccato"}, {"type", "attribute"}, {"group", 1},
+													{"category", "A"}}}}})
+						 .at("map");
+	f.app.call("track.set", {{"track", f.track}, {"articulationMap", map.at("id")}});
+	f.app.keys().run("midi.articulationMapSetup", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-maps-dialog"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+
+	// The list's fields show what each articulation has, the symbol of the one that has one.
+	const auto fieldOf = [&f](int index, const char* key)
+	{
+		const Json found = f.elements("#articulation-list input[kind=articulation][index=\"" +
+			std::to_string(index) + "\"][key=" + key + "]");
+		return found.empty() ? std::string() : found.at(0).at("attributes").value("value", std::string());
+	};
+	REQUIRE(f.app.waitUntil([&fieldOf] { return fieldOf(2, "symbol") == "." && fieldOf(3, "category") == "A"; }));
+	CHECK(fieldOf(1, "symbol").empty());
+	CHECK(fieldOf(2, "category") == "B");
+
+	// Typed, they go to the map, as one of its undo steps.
+	f.write("#articulation-list input[kind=articulation][index=\"1\"][key=symbol]", "+");
+	REQUIRE(f.app.waitUntil(
+		[&f]
+		{
+			const Json articulations = f.maps().at(0).at("articulations");
+			return articulations.at(0).value("symbol", std::string()) == "+";
+		}));
+	f.write("#articulation-list input[kind=articulation][index=\"1\"][key=category]", "A");
+	REQUIRE(f.app.waitUntil(
+		[&f]
+		{
+			const Json articulations = f.maps().at(0).at("articulations");
+			return articulations.at(0).value("category", std::string()) == "A";
+		}));
+
+	// The combinations show each articulation as its symbol, where it has one, and the categories sort them: the
+	// group Technique's Arco then Pizzicato, and the group Length's Staccato, whose name stands for it. Pizzicato keeps
+	// its name as the tooltip.
+	const auto combinations = [&f]
+	{
+		std::vector<std::string> shown;
+		for (const Json& each : f.elements("#articulation-combinations .combination"))
+			shown.push_back(each.value("text", std::string()));
+		return shown;
+	};
+	REQUIRE(f.app.waitUntil([&combinations] { return combinations().size() == 3; }));
+	CHECK(combinations() == std::vector<std::string>{"+", ".", "Staccato"});
+	const Json pizzicato = f.elements("#articulation-combinations .combination[name=Pizzicato]");
+	REQUIRE(pizzicato.size() == 1);
+	CHECK(pizzicato.at(0).at("attributes").value("title", std::string()) == "Pizzicato");
+}
+
 TEST_CASE("the articulation map setup keeps the maps its list selects when the list changes", "[ui]")
 {
 	// #3381, pp. 1267-1268: the list's selection is kept by the maps' ids, as the map shown is, so that a map that

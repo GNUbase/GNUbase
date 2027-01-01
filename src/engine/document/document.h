@@ -2342,12 +2342,15 @@ namespace gnubase::engine
 	{
 		std::string name; // unique in its map
 		ArticulationType type = ArticulationType::Direction;
-		int group = 0; // its mutual exclusion group: an index into the map's groups
+		int group = 0;        // its mutual exclusion group: an index into the map's groups
+		std::string symbol;   // what it shows in place of its name, empty for its name (#3381, pp. 1269, 1276)
+		std::string category; // what it is sorted into, as the combinations list shows it, empty for none
 	};
 
 	inline bool operator==(const Articulation& a, const Articulation& b)
 	{
-		return std::tie(a.name, a.type, a.group) == std::tie(b.name, b.type, b.group);
+		return std::tie(a.name, a.type, a.group, a.symbol, a.category) ==
+			std::tie(b.name, b.type, b.group, b.symbol, b.category);
 	}
 
 	// What an output mapping sends: a note (a key switch), a control change, a program change or a MIDI 2.0 note-on

@@ -9,6 +9,7 @@
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "engine/midi/articulationmaps.h"
 #include "engine/midi/chords.h"
 #include "engine/midi/controllerlanes.h"
 #include "engine/midi/dynamics.h"
@@ -140,6 +141,57 @@ namespace gnubase::engine
 			}
 			context.emit("note.changed", {{"part", part.id}, {"notes", result}});
 			return {{"notes", result}};
+		}
+
+		// note.setArticulation (#3381, p. 1290): an attribute set on notes in place of its group's, or taken away,
+		// which the editors' Articulations menus and the info line's field do. Absolute, so that a copy of the
+		// project that a view is behind on changes nothing but which way the choice goes.
+		Json setNotesArticulation(Project& project, CommandContext& context)
+		{
+			MidiPart& part = findPart(project, context.parameters());
+			const Json& parameters = context.parameters();
+			const std::string name = parameters.at("articulation").get<std::string>();
+			require(!name.empty(), "articulation must not be empty");
+			const bool on = parameters.value("on", true);
+			// The attributes of the part's track's map, whose group's attribute gives way: a name the map doesn't have
+			// as an attribute comes and goes alone, as one typed into a field may.
+			const ArticulationMap* map = midi::articulationMapOf(project, part.track);
+			const auto groupOf = [map](const std::string& each) -> std::optional<int>
+			{
+				if (map == nullptr)
+					return std::nullopt;
+				for (const Articulation& articulation : map->articulations)
+					if (articulation.name == each && articulation.type == ArticulationType::Attribute)
+						return articulation.group;
+				return std::nullopt;
+			};
+			const std::optional<int> group = groupOf(name);
+			Json changed = Json::array();
+			for (const Json& id : parameters.at("notes"))
+			{
+				const auto number = id.get<ObjectId>();
+				const auto found = part.notes.find(number);
+				require(found != part.notes.end(), "the part has no note " + std::to_string(number));
+				Note& note = found->second;
+				const std::vector<std::string> before = note.articulations;
+				std::vector<std::string>& names = note.articulations;
+				if (on)
+				{
+					if (group)
+						names.erase(std::remove_if(names.begin(), names.end(),
+										[&groupOf, &group](const std::string& each) { return groupOf(each) == group; }),
+							names.end());
+					if (std::find(names.begin(), names.end(), name) == names.end())
+						names.push_back(name);
+				}
+				else
+					names.erase(std::remove(names.begin(), names.end(), name), names.end());
+				if (names != before)
+					changed.push_back(toJson(note));
+			}
+			if (!changed.empty())
+				context.emit("note.changed", {{"part", part.id}, {"notes", changed}});
+			return {{"notes", changed}};
 		}
 
 		// The channel of the MIDI or instrument track that the parameters' track names.
@@ -951,6 +1003,19 @@ namespace gnubase::engine
 						{"lyric", lyricSchema()}, {"expressions", expressionsSchema()}, {"releaseLength", integer}}),
 				resultSchema("notes"), false},
 			setNotes);
+		add(engine,
+			{"note.setArticulation", 1,
+				"Sets an attribute on notes of a MIDI part in place of its group's, or takes it away (reference manual "
+				"p. 1290), as the editors' Articulations menus and the info line's field do: articulations are the "
+				"note's attributes, by name, and their groups are those of the part's track's articulation map, whose "
+				"attribute of the same group gives way; a name the map doesn't have as an attribute comes and goes "
+				"alone. With on false the attribute goes. Returns the notes that changed, as one undo step.",
+				{{"type", "object"}, {"additionalProperties", false}, {"required", {"part", "articulation", "notes"}},
+					{"properties", {{"part", integer}, {"articulation", {{"type", "string"}}},
+								   {"on", {{"type", "boolean"}}},
+								   {"notes", {{"type", "array"}, {"items", integer}}}}}},
+				resultSchema("notes"), false},
+			setNotesArticulation);
 		const Json span = {{"type", "object"}, {"additionalProperties", false},
 			{"required", {"id", "from", "to", "points"}},
 			{"properties",

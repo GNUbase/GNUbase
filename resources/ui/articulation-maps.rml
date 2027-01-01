@@ -327,7 +327,11 @@
 						{{"direction", gnubase.ui.translate{id="articulationMaps.direction"}},
 							{"attribute", gnubase.ui.translate{id="articulationMaps.attribute"}}},
 						articulation.type) ..
-					dropDown("articulation", index, "group", groups, articulation.group) .. "</div>"
+					dropDown("articulation", index, "group", groups, articulation.group) ..
+					-- What it shows in place of its name, empty for its name, and the category it is sorted into
+					-- (#3381, pp. 1269, 1276).
+					field("articulation", index, "symbol", articulation.symbol or "", "symbol") ..
+					field("articulation", index, "category", articulation.category or "", "category") .. "</div>"
 			end
 			fill(document, "articulation-list", rml)
 		end
@@ -1177,13 +1181,27 @@
 				for group, groupName in ipairs(map.groups) do
 					rml[#rml + 1] = '<div class="map-row"><span class="label" data-i18n-user="">' ..
 						escape(groupName) .. "</span>"
+					-- By category, then by name, each showing the symbol it has in place of its name, which stays
+					-- the tooltip and what a search finds (#3381, pp. 1269, 1275-1276).
+					local listed = {}
 					for _, articulation in ipairs(map.articulations) do
 						if articulation.group == group - 1 then
-							rml[#rml + 1] = '<span class="combination" name="' .. escape(articulation.name) ..
-								'" data-i18n-user=""><input type="checkbox" articulation="' ..
-								escape(articulation.name) .. '"' .. (has[articulation.name] and " checked" or "") ..
-								"/>" .. escape(articulation.name) .. "</span>"
+							listed[#listed + 1] = articulation
 						end
+					end
+					table.sort(listed, function(a, b)
+						if (a.category or "") ~= (b.category or "") then
+							return (a.category or "") < (b.category or "")
+						end
+						return a.name < b.name
+					end)
+					for _, articulation in ipairs(listed) do
+						local symbol = articulation.symbol or ""
+						local shown = symbol ~= "" and symbol or articulation.name
+						rml[#rml + 1] = '<span class="combination" name="' .. escape(articulation.name) ..
+							'" title="' .. escape(articulation.name) .. '" data-i18n-user="">' ..
+							'<input type="checkbox" articulation="' .. escape(articulation.name) .. '"' ..
+							(has[articulation.name] and " checked" or "") .. "/>" .. escape(shown) .. "</span>"
 					end
 					rml[#rml + 1] = "</div>"
 				end

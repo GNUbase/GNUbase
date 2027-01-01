@@ -143,7 +143,7 @@
 	"articulationMaps.allKeys": "All Keys",
 	"articulationMaps.allMapsInProject": "All Maps in Project",
 	"articulationMaps.applyToSlot": "Apply to Slot",
-	"articulationMaps.articulationsHeading": "Articulations: Name, Type, Group",
+	"articulationMaps.articulationsHeading": "Articulations: Name, Type, Group, Symbol, Category",
 	"articulationMaps.asDefault": "As Default",
 	"articulationMaps.assignToTrack": "Assign to Track",
 	"articulationMaps.attribute": "Attribute",

@@ -70,6 +70,14 @@ removed).
   instead (p. 1289). Directions are part of the part's controller events, so they move, copy, split, glue and undo
   with them; they play nothing themselves and MIDI files and DAWproject leave them out. Attributes are the notes'
   `articulations` (`note.add`, `note.set`), by name. Names that aren't the map's articulations play nothing (p. 1291).
+- **Choosing an attribute for notes** (`note.setArticulation`, #3381, p. 1290). The editors' Articulations menus and
+  the info line's field set an attribute on the notes they name, in place of the attribute of its group, or take it
+  away with `on` false; a name the map doesn't have as an attribute comes and goes alone. The command reads the
+  notes itself, so a view whose copy of the project is behind changes nothing but which way the choice goes, and it
+  is one undo step. `ui::toggleAttribute` does the same for a copy a view already has.
+- **Symbols and categories** (#3381, pp. 1269, 1276). An articulation may say what it shows in place of its name,
+  `symbol`, and the category it is sorted into, `category` (both `articulationMap.set`, saved with the map, exported
+  and imported back, and left out of the map's JSON where empty). Neither changes what plays.
 - **Muted articulations** (#1684, p. 1289). A direction with `muted` (`controller.add`, `controller.set`; other
   controller events have it too, #719) and the attributes in a note's `mutedArticulations` (`note.add`, `note.set`: only
   attributes the note has, each once, and an attribute that goes is no longer muted; a loaded project's too, #1762)
@@ -329,7 +337,8 @@ removed).
 
 ## Not yet
 
-Playback techniques, aliases and fallbacks, symbols, categories and Add Custom Articulation (pp. 1276-1278); a slot's
+Playback techniques, aliases and fallbacks and Add Custom Articulation (pp. 1276-1278); articulations shown by their
+symbols in the editors' lanes and menus, which the setup's combinations and fields show; a slot's
 length for the notes played into a track, which aren't known to end yet; a slot's color chosen in the setup, which is
 set through `articulationMap.set`; importing the reference's own files and other applications' maps. MIDI 2.0 input
 attributes on Windows need the Windows MIDI Services backend switched on

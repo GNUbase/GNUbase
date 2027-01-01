@@ -999,6 +999,9 @@ namespace gnubase::engine::midi
 				check(type == "direction" || type == "attribute", name + "type must be direction or attribute");
 				articulation.type = type == "attribute" ? ArticulationType::Attribute : ArticulationType::Direction;
 				articulation.group = items[i].value("group", 0);
+				// What it shows in place of its name, and the category it is sorted into (#3381, pp. 1269, 1276).
+				articulation.symbol = items[i].value("symbol", std::string());
+				articulation.category = items[i].value("category", std::string());
 				map.articulations.push_back(std::move(articulation));
 			}
 		}
@@ -1042,7 +1045,7 @@ namespace gnubase::engine::midi
 		};
 		const Json articulationSchema =
 			object({{"name", stringSchema}, {"type", {{"type", "string"}, {"enum", {"direction", "attribute"}}}},
-					   {"group", idSchema}},
+					   {"group", idSchema}, {"symbol", stringSchema}, {"category", stringSchema}},
 				{"name"});
 		const Json outputSchema =
 			object({{"status", {{"type", "string"}, {"enum", {"note", "controller", "program", "attribute"}}}},
@@ -1066,10 +1069,12 @@ namespace gnubase::engine::midi
 		const std::string mapText =
 			"An articulation map (reference manual pp. 1262-1292) has a name; groups, the names of its mutual "
 			"exclusion "
-			"groups, the first the most important (at least one); articulations, each {name, type, group}: a "
-			"direction (the default), valid from its articulation controller event (controller.add type articulation) "
-			"to the next one of its group, or an attribute, valid for the notes that have it (note.add articulations), "
-			"and its group's index; slots, the sound slots, the first the default: {name, color (#rrggbb or empty), "
+			"groups, the first the most important (at least one); articulations, each {name, type, group, symbol, "
+			"category}: a direction (the default), valid from its articulation controller event (controller.add type "
+			"articulation) to the next one of its group, or an attribute, valid for the notes that have it (note.add "
+			"articulations), its group's index, what it shows in place of its name, empty for its name (p. 1269), and "
+			"the category it is sorted into, empty for none (p. 1276); slots, the sound slots, the first the default: "
+			"{name, color (#rrggbb or empty), "
 			"articulations (by name, at most one of each group), trigger (the remote trigger, a key or a program "
 			"0-127, or null), outputs (the output mapping: {status note, controller, program or attribute, data1 the "
 			"pitch, controller, program or an attribute's type 16-31 of the MIDI 2.0 orchestral articulation profile, "
@@ -1200,9 +1205,18 @@ namespace gnubase::engine
 	{
 		Json articulations = Json::array();
 		for (const Articulation& articulation : map.articulations)
-			articulations.push_back({{"name", articulation.name},
+		{
+			Json json = {{"name", articulation.name},
 				{"type", articulation.type == ArticulationType::Attribute ? "attribute" : "direction"},
-				{"group", articulation.group}});
+				{"group", articulation.group}};
+			// What it shows in place of its name and the category it is sorted into, when it has them
+			// (#3381, pp. 1269, 1276).
+			if (!articulation.symbol.empty())
+				json["symbol"] = articulation.symbol;
+			if (!articulation.category.empty())
+				json["category"] = articulation.category;
+			articulations.push_back(std::move(json));
+		}
 		Json slots = Json::array();
 		for (const SoundSlot& slot : map.slots)
 			slots.push_back(midi::slotJson(slot));

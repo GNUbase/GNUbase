@@ -1468,27 +1468,20 @@ namespace gnubase::ui
 		if (map == nullptr)
 			return;
 		const std::vector<std::string>& first = selected.front().articulations;
-		const bool remove = std::find(first.begin(), first.end(), name) != first.end();
-		std::map<uint64_t, Json> changes;
+		// Where the first note has it, the choice takes it away from them all; else it takes the place of its
+		// group's on them, which note.setArticulation does with the map's groups, not with this copy of them.
+		const bool on = std::find(first.begin(), first.end(), name) != first.end();
+		std::map<uint64_t, std::vector<uint64_t>> parts;
 		for (const Note& note : selected)
-		{
-			if (trackArticulationMap(project, note.track) != map)
-				continue; // a note of a track with another map, or none
-			const bool has =
-				std::find(note.articulations.begin(), note.articulations.end(), name) != note.articulations.end();
-			if (has != remove)
-				continue; // it already has the attribute, or hasn't when it goes
-			Json change = Json::object();
-			change["id"] = note.id;
-			change["articulations"] = toggleAttribute(*map, note.articulations, name);
-			changes[note.part].push_back(std::move(change));
-		}
-		if (changes.empty())
+			if (trackArticulationMap(project, note.track) == map) // not one of a track with another map, or none
+				parts[note.part].push_back(note.id);
+		if (parts.empty())
 			return;
 		Json commands = Json::array();
 		std::vector<uint64_t> ids;
-		for (auto& [part, notes] : changes)
-			commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part}, {"notes", notes}}}});
+		for (const auto& [part, notes] : parts)
+			commands.push_back({{"command", "note.setArticulation"},
+				{"parameters", {{"part", part}, {"articulation", name}, {"on", !on}, {"notes", notes}}}});
 		for (const Note& note : selected)
 			ids.push_back(note.id);
 		const std::string key = stepKey(m_stepOwner, "notes", "articulations");
