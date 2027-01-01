@@ -1082,7 +1082,7 @@ namespace gnubase::ui
 			auto changed =
 				engine::midi::parseScale(event.at("scale").get<std::string>()).value_or(engine::midi::Scale());
 			if (field == "scaleRoot")
-				changed.root = std::atoi(text.c_str());
+				changed.root = static_cast<int>(std::strtol(text.c_str(), nullptr, 10));
 			else
 				changed.type = engine::midi::scaleTypeFromName(text).value_or(changed.type);
 			change["scale"] = engine::midi::scaleName(changed);

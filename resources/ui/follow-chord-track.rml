@@ -63,7 +63,7 @@
 			<input type="radio" id="follow-chord-direct" name="follow-chord-sync" value="direct" checked="" onchange="FollowChordTrack.choose(document)" data-i18n-title="followChordTrack.direct" data-i18n-help="help.dialog.followChordTrack.direct"/>
 			<label for="follow-chord-direct" data-i18n="followChordTrack.direct"/>
 		</div>
-		<div class="row" data-i18n="followChordTrack.synchronize"/>
+		<div class="row"><span data-i18n="followChordTrack.synchronize"/></div>
 		<div class="row" id="follow-chord-analyze-row">
 			<input type="radio" id="follow-chord-analyze" name="follow-chord-sync" value="analyze" onchange="FollowChordTrack.choose(document)" data-i18n-title="followChordTrack.analyze" data-i18n-help="help.dialog.followChordTrack.analyze"/>
 			<label for="follow-chord-analyze" data-i18n="followChordTrack.analyze"/>

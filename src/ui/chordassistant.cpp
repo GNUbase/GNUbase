@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/chordassistant.h"
 
+#include "platform/log.h"
 #include "ui/transposetrack.h"
 
 #include <RmlUi/Core/Context.h>
@@ -12,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <exception>
 #include <functional>
 #include <map>
 
@@ -133,7 +135,7 @@ namespace gnubase::ui
 			const auto value = button.GetAttribute<Rml::String>("value", "");
 			if (part == "root")
 			{
-				chord.root = std::atoi(value.c_str());
+				chord.root = static_cast<int>(std::strtol(value.c_str(), nullptr, 10));
 			}
 			else if (part == "type")
 			{
@@ -141,7 +143,7 @@ namespace gnubase::ui
 			}
 			else if (part == "bass")
 			{
-				chord.bass = std::atoi(value.c_str());
+				chord.bass = static_cast<int>(std::strtol(value.c_str(), nullptr, 10));
 			}
 			else if (part == "tension")
 			{
@@ -279,8 +281,16 @@ namespace gnubase::ui
 
 	ChordEditorPanel::~ChordEditorPanel()
 	{
-		if (m_auditioning)
-			m_binding.send("chord.audition", {{"on", false}});
+		// Sending may throw, which a destructor must not pass on.
+		try
+		{
+			if (m_auditioning)
+				m_binding.send("chord.audition", {{"on", false}});
+		}
+		catch (const std::exception& error)
+		{
+			logging::warning("The chord editor cannot end the chord it plays: {}", error.what());
+		}
 		if (m_root)
 			for (const Rml::EventId id : g_events)
 				m_root->RemoveEventListener(id, this);

@@ -501,7 +501,7 @@ TEST_CASE("the info line edits the chord or scale event selected on its lane", "
 	for (const char* field : {"start", "chord", "voicing"})
 		CHECK(available(field));
 	for (const char* field : {"name", "end", "length", "scaleRoot", "scaleType", "mute"})
-		CHECK_FALSE(available(field));
+		CHECK(!available(field));
 
 	// The chord as the text input takes it, and a chord that is none, which stays as it was.
 	window.click("#info-line textdisplay[field=chord]", 2);
@@ -533,9 +533,9 @@ TEST_CASE("the info line edits the chord or scale event selected on its lane", "
 	window.click(on("scale", scale));
 	REQUIRE(window.shows("#info-line select[field=scaleType]", "dorian"));
 	CHECK(window.shows("#info-line select[field=scaleRoot]", "2"));
-	CHECK_FALSE(window.hasClass(on("chord", second), "selected"));
-	CHECK_FALSE(available("chord"));
-	CHECK_FALSE(available("voicing"));
+	CHECK(!window.hasClass(on("chord", second), "selected"));
+	CHECK(!available("chord"));
+	CHECK(!available("voicing"));
 	const auto scales = [&window] { return window.call("chord.get").at("scales"); };
 	window.choose("#info-line select[field=scaleRoot]", "Down", 2);
 	CHECK(window.app.waitUntil([&] { return scales()[0].at("scale") == "E dorian"; }));
@@ -749,7 +749,7 @@ TEST_CASE("the chord editor's Detected tab lists the chords detected in the audi
 		[&] { return !window.element("#chord-editor-audio-event").value("text", std::string()).empty(); }));
 
 	// Highlight Suggestions from List Tab: Am after C is one of the common ones.
-	CHECK_FALSE(window.hasClass(suggestion + "[chord=Am]", "level-0"));
+	CHECK(!window.hasClass(suggestion + "[chord=Am]", "level-0"));
 	window.click("#chord-editor-highlight");
 	CHECK(window.app.waitUntil([&] { return window.hasClass(suggestion + "[chord=Am]", "level-0"); }));
 

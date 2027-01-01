@@ -3339,7 +3339,7 @@ namespace gnubase::ui
 			engine::midi::ChordSymbol chord;
 			if (const auto* root =
 					dynamic_cast<const Rml::ElementFormControl*>(dialog->GetElementById("follow-chord-root")))
-				chord.root = std::atoi(root->GetValue().c_str());
+				chord.root = static_cast<int>(std::strtol(root->GetValue().c_str(), nullptr, 10));
 			if (const auto* type =
 					dynamic_cast<const Rml::ElementFormControl*>(dialog->GetElementById("follow-chord-type")))
 				chord.type = type->GetValue();
