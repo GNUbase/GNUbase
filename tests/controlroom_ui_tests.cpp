@@ -1061,6 +1061,8 @@ TEST_CASE("the Control Room panel sets the click, the reference level and the li
 	app.ui().move(main, {"", 0, ui::Point{at.x, at.y - 12}});
 	REQUIRE(app.waitUntil([&] { return room(app).at("referenceLevel") != start; }));
 	const double first = room(app).at("referenceLevel").get<double>();
+	// The panel has taken the step, and with it the new default of the two levels, before the drag goes on.
+	REQUIRE(app.waitUntil([&] { return std::abs(defaultValue(field("room", 0, "level")) - first) < 0.01; }));
 	CHECK(elements(app, main, reference).size() == 1); // the field stayed, so the drag goes on
 	app.ui().move(main, {"", 0, ui::Point{at.x, at.y - 24}});
 	REQUIRE(app.waitUntil([&] { return room(app).at("referenceLevel") != first; }));
