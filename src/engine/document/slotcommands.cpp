@@ -2841,9 +2841,10 @@ namespace gnubase::engine
 				"Scales the editor of a slot's plugin up or down: the reference manual's User Interface Scaling (p. "
 				"565). scale is a factor on top of the UI scale (the user setting ui.scale). It is kept per plugin id "
 				"in the user setting plugins.editorScale, not in the project, and counts for every slot with the "
-				"plugin: open editors take it at once, and plugin.editorResized follows with their new size. Without "
-				"effect on an editor that takes no scale, as those that leave scaling to the operating system and "
-				"those with Allow Window to be Resized (plugin.setAllowWindowResize). The slot is an insert slot or a "
+				"plugin: open editors take it at once, and plugin.editorResized follows with their new size, except "
+				"LV2 editors, which take it the next time they open. Without effect on an editor that takes no scale, "
+				"as those that leave scaling to the operating system and those with Allow Window to be Resized "
+				"(plugin.setAllowWindowResize). The slot is an insert slot or a "
 				"hosted instrument slot, whose slot id is the channel's id (#73). Emits settings.changed and returns "
 				"the plugin and the scale.",
 				objectSchema({{"slot", idSchema}, {"scale", {{"type", "number"}, {"minimum", 0.5}, {"maximum", 4}}}},

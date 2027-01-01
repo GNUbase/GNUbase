@@ -287,7 +287,7 @@ namespace gnubase::plugin::remote
 		const bool took = gui.guiSetScale(given);
 		const bool taken = took && !m_allowWindowResize;
 		m_scales = taken;
-		if (!m_frame || m_framed || !m_frame->setScales(taken))
+		if (!m_frame || !m_frame->setScales(taken))
 			return taken;
 		// The editor may have made its window already, which can't go into a frame that sees the scales another way: it
 		// is made again as the frame is. If that fails, it can't be shown.

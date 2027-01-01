@@ -1150,6 +1150,10 @@ TEST_CASE(
 	HWND view = FindWindowExW(frame, nullptr, L"Static", nullptr);
 	REQUIRE(view != nullptr);
 	CHECK(awareness(view) == 1);
+	// Another scale has no effect on it while it shows.
+	CHECK(!f.gui->guiSetScale(1.25));
+	CHECK(!aware(frame));
+	CHECK(contentOf(frame) == std::pair<uint32_t, uint32_t>(640, 480));
 	f.gui->guiDestroy();
 
 	// Off again, the same editor takes the scale.
