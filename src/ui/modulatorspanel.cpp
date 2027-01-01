@@ -247,9 +247,10 @@ namespace gnubase::ui
 			{
 				m_binding.send("midi.activityListen", {{"on", false}, {"listener", m_steps}});
 			}
-			catch (const std::exception&)
+			catch (const std::exception& error)
 			{
 				// The engine is going: the listener goes with it.
+				logging::warning("a control panel stops listening: {}", error.what());
 			}
 		if (!m_root)
 			return;
