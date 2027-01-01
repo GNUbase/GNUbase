@@ -721,6 +721,96 @@ TEST_CASE("the info line shows the note an in-place editor has selected, and edi
 	REQUIRE(window.shows("#info-line textdisplay[field=name]", "Keys"));
 }
 
+TEST_CASE("the info line's Articulations field shows and edits an in-place editor's notes' attributes", "[ui]")
+{
+	// #3381, p. 1290: the Articulations field the key editor's info line has, on the project window's info line for an
+	// in-place editor's notes: the first note's attributes, typed for every selected note, with its track's map's
+	// attributes in the field's pop-up menu, and a warning sign for names the map doesn't have (p. 1291).
+	Window window;
+	window.app.setDpRatio(0.8F); // the info line's last fields fit CI's 1024 pixels
+	const uint64_t midi = window.addTrack({{"type", "midi"}});
+	const uint64_t part = window.addPart(midi, 0, 4 * g_quarter, "Keys");
+	const Json map = window
+						 .call("articulationMap.add",
+							 {{"name", "Strings"}, {"groups", {"Length"}},
+								 {"articulations",
+									 {{{"name", "Legato"}, {"type", "attribute"}, {"group", 0}},
+										 {{"name", "Spiccato"}, {"type", "attribute"}, {"group", 0}}}}})
+						 .at("map")
+						 .at("id");
+	window.call("track.set", {{"track", midi}, {"articulationMap", map}});
+	const Json added = window.call("note.add",
+		{{"part", part},
+			{"notes",
+				{{{"position", g_quarter}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}},
+					{{"position", 2 * g_quarter}, {"length", g_quarter}, {"pitch", 64}, {"velocity", 0.5}}}}});
+	const uint64_t first = added.at("notes").at(0).at("id").get<uint64_t>();
+	const uint64_t second = added.at("notes").at(1).at("id").get<uint64_t>();
+	const auto attributesOf = [&](uint64_t id)
+	{
+		const Json shown = window.part(part); // the temporary must outlive the loop over its notes
+		for (const Json& note : shown.at("notes"))
+			if (note.at("id") == id)
+				return note.value("articulations", Json::array());
+		return Json::array();
+	};
+	const std::string editor = "inPlace:" + std::to_string(midi);
+	window.call("editor.inPlace", {{"tracks", {midi}}, {"open", true}});
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.call("editor.get", {{"editor", editor}}).value("open", false) == true; }));
+
+	// The first note's attributes: none yet, and the field shows for an in-place editor's notes.
+	window.call("editor.set", {{"editor", editor}, {"selection", Json::array({{{"part", part}, {"note", first}}})}});
+	REQUIRE(window.shows("#info-line textdisplay[field=articulations]", ""));
+	CHECK_FALSE(hasClass(window.app, "#info-line [info-field=articulations]", "unavailable"));
+	CHECK_FALSE(hasClass(window.app, "#info-line [info-field=articulations]", "unknown"));
+	CHECK(hasClass(window.app, "#info-line [info-field=pitch]", "unavailable") == false);
+
+	// Typed, the attributes go to every selected note, as one undo step; an unknown name warns.
+	window.call("editor.set",
+		{{"editor", editor},
+			{"selection", Json::array({{{"part", part}, {"note", second}}, {{"part", part}, {"note", first}}})}});
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, "#info-line", "multiple"); }));
+	const auto steps = window.historyPosition();
+	window.type("#info-line textdisplay[field=articulations]", "Legato");
+	REQUIRE(window.app.waitUntil([&] { return attributesOf(first).size() == 1 && attributesOf(second).size() == 1; }));
+	CHECK(attributesOf(first).at(0) == "Legato");
+	CHECK(attributesOf(second).at(0) == "Legato");
+	CHECK(window.historyPosition() == steps + 1);
+	REQUIRE(window.shows("#info-line textdisplay[field=articulations]", "Legato"));
+	CHECK_FALSE(hasClass(window.app, "#info-line [info-field=articulations]", "unknown"));
+	window.type("#info-line textdisplay[field=articulations]", "Legato, Unknown");
+	REQUIRE(window.app.waitUntil([&] { return attributesOf(first).size() == 2; }));
+	REQUIRE(
+		window.app.waitUntil([&] { return hasClass(window.app, "#info-line [info-field=articulations]", "unknown"); }));
+
+	// The field's pop-up menu lists the track's map's attributes, the note's checked: one chosen replaces its group's,
+	// and a second click on it takes it away again.
+	window.call("history.undo");
+	REQUIRE(window.app.waitUntil([&] { return attributesOf(first).size() == 1; }));
+	window.click("#info-line button.articulation-menu");
+	const std::string spiccato = "#info-line-articulations-menu menuitem[articulation=Spiccato]";
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			const Json found = elements(window.app, spiccato);
+			return !found.empty() && found.at(0).at("visible") == true;
+		}));
+	window.click(spiccato);
+	REQUIRE(window.app.waitUntil([&] { return attributesOf(first).size() == 1 && attributesOf(second).size() == 1; }));
+	CHECK(attributesOf(first).at(0) == "Spiccato");
+	CHECK(attributesOf(second).at(0) == "Spiccato");
+
+	// An empty field takes the attributes away.
+	window.type("#info-line textdisplay[field=articulations]", "");
+	REQUIRE(window.app.waitUntil([&] { return attributesOf(first).empty() && attributesOf(second).empty(); }));
+
+	// A part selected instead hides the field, as the notes' other fields.
+	window.display.select({part});
+	REQUIRE(window.shows("#info-line textdisplay[field=name]", "Keys"));
+	CHECK(hasClass(window.app, "#info-line [info-field=articulations]", "unavailable"));
+}
+
 TEST_CASE("Ctrl+Enter in the info line takes the first part's own value for all, and only that take", "[ui]")
 {
 	Window window;

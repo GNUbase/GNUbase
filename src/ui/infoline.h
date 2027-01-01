@@ -100,6 +100,7 @@ namespace gnubase::ui
 		struct Note
 		{
 			uint64_t part = 0;
+			uint64_t track = 0; // its part's track, whose articulation map its attributes are of
 			uint64_t id = 0;
 			int64_t start = 0; // project ticks
 			int64_t length = 0;
@@ -107,6 +108,7 @@ namespace gnubase::ui
 			double velocity = 0.0;
 			double releaseVelocity = 0.5;
 			int channel = 0;
+			std::vector<std::string> articulations; // its attributes (#3381, p. 1290)
 		};
 
 		// A selected automation point, from the display's project.
@@ -166,6 +168,9 @@ namespace gnubase::ui
 		void showNotes();
 		// Edits the in-place editor's selected notes as the key editor's info line does (pp. 1140, 1259).
 		void editNotes(const std::string& field, const std::string& text, float number, int gesture);
+		// The attribute chosen in the Articulations field's pop-up menu (p. 1290): in place of its group's attribute
+		// on every selected note of a track with the first one's map, or gone from them where that note has it.
+		void chooseAttribute(const std::string& name);
 		bool shows() const
 		{
 			if (m_showsRange)
@@ -253,6 +258,8 @@ namespace gnubase::ui
 		std::vector<Note> m_notes;                               // the selected ones, the first one first
 		bool m_showsNotes = false;                               // an in-place editor's selection changed last
 		bool m_notesDirty = false;                               // the notes wait to be read again
+		Rml::ObserverPtr<Rml::Element> m_articulationMenu;       // the Articulations field's pop-up menu
+		std::string m_articulationMenuRml;                       // what it shows
 		std::map<uint64_t, std::set<uint64_t>> m_pointSelection; // the display's selected automation points, shown
 		std::vector<Point> m_points;                             // the selected ones, the first one first
 		bool m_showsPoints = false;                              // the points' selection changed last

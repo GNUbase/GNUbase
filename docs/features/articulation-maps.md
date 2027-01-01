@@ -308,11 +308,12 @@ removed).
   (`svg.icon.warning`, which the themes color for every warning sign, the field's state class `.unknown`) shows where
   one of them isn't an attribute of the note's track's map (#1580, p. 1291), as `ui::unknownArticulations` finds. The
   button beside the field (`button.articulation-menu`) opens its pop-up menu of the map's attributes
-  (`#key-articulations-menu`, the first selected note's checked, p. 1290): one chosen goes to every selected note of a
-  track with the first selected note's map in place of its group's attribute, or, if the first selected note has it,
-  goes from them (`ui::toggleAttribute`); the notes of tracks with another map or none keep theirs (#1658). The info
-  line and the list editor join and split the names with `ui::joinNames` and `ui::splitNames`
-  (`ui/articulationnames.h`).
+  (`#key-articulations-menu`, the first selected note's checked, p. 1290; the project window's info line has the field
+  for an in-place editor's notes too, with the menu `#info-line-articulations-menu`, [inspector.md](inspector.md)): one
+  chosen goes to every selected note of a track with the first selected note's map in place of its group's attribute,
+  or, if the first selected note has it, goes from them (`ui::toggleAttribute`); the notes of tracks with another map or
+  none keep theirs (#1658). The info line and the list editor join and split the names with `ui::joinNames` and
+  `ui::splitNames` (`ui/articulationnames.h`).
 - **List editor** (p. 1291, [list-editor.md](list-editor.md)): directions are events of the type Articulation with the
   direction's name in the Attributes column, without a channel; a note's Attributes column has its attributes. Both can
   be typed there. A warning sign follows the column where a direction or one of a note's attributes isn't the track's
@@ -328,11 +329,11 @@ removed).
 
 ## Not yet
 
-The project window's info line for the in-place editor's notes; playback techniques, aliases and fallbacks, symbols,
-categories and Add Custom Articulation, articulation combinations beyond one per group; a slot's length for the notes
-played into a track, which aren't known to end yet; a slot's color chosen in the setup, which is set through
-`articulationMap.set`; importing the reference's own files and other applications' maps. MIDI 2.0 input attributes on
-Windows need the Windows MIDI Services backend switched on ([windows-midi-services.md](windows-midi-services.md)).
+Playback techniques, aliases and fallbacks, symbols, categories and Add Custom Articulation (pp. 1276-1278); a slot's
+length for the notes played into a track, which aren't known to end yet; a slot's color chosen in the setup, which is
+set through `articulationMap.set`; importing the reference's own files and other applications' maps. MIDI 2.0 input
+attributes on Windows need the Windows MIDI Services backend switched on
+([windows-midi-services.md](windows-midi-services.md)).
 
 ## Checks
 

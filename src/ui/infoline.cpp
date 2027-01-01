@@ -3,6 +3,7 @@
 #include "ui/stringtable.h"
 
 #include "engine/midi/chords.h"
+#include "ui/articulationnames.h"
 #include "ui/localization.h"
 #include "ui/widgetutils.h"
 
@@ -112,6 +113,17 @@ namespace gnubase::ui
 			R"(data-i18n-label="infoLine.channel">)"
 			R"(<span class="info-label" data-i18n="infoLine.channel">Channel</span>)"
 			R"(<textdisplay class="display" data-i18n-user="" field="channel"/></div>)"
+			// A note's attributes, which the key editor's info line shows and edits too (#3381, p. 1290): its menu
+			// lists the first selected note's track's map's attributes.
+			R"(<div class="info-field" info-field="articulations" section="articulations" label="Articulations" )"
+			R"(data-i18n-label="keyEditorMenu.articulations">)"
+			R"(<span class="info-label" data-i18n="keyEditorMenu.articulations">Articulations</span>)"
+			R"(<textdisplay class="display" data-i18n-user="" field="articulations"/>)"
+			R"(<button class="articulation-menu" menu="info-line-articulations-menu" )"
+			R"(data-i18n-title="keyEditor.attributes" title="Attributes">)"
+			R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
+			// Its pop-up menu, which showNotes fills.
+			R"(<menu id="info-line-articulations-menu"/>)"
 			// A MIDI part's or an audio event's root key and Global Transpose (pp. 417, 421, #168, #1368).
 			R"(<div class="info-field" info-field="rootKey" section="rootKey" label="Root Key" )"
 			R"(data-i18n-label="infoLine.rootKey">)"
@@ -266,6 +278,9 @@ namespace gnubase::ui
 	{
 		root.SetInnerRML(g_rml);
 		localize(root, m_strings); // the fields' labels, tooltips and section names (#52)
+		// The Articulations field's pop-up menu (#3381, p. 1290): its clicks come to the info line's own handler.
+		if (Rml::Element* menu = root.QuerySelector("#info-line-articulations-menu"))
+			m_articulationMenu = menu->GetObserverPtr();
 		root.AddEventListener(Rml::EventId::Change, this);
 		root.AddEventListener(Rml::EventId::Click, this);
 		root.AddEventListener(Rml::EventId::Keydown, this, true); // whether Enter comes with Ctrl, before the field
@@ -686,7 +701,8 @@ namespace gnubase::ui
 				setClass(*shown, "unavailable", false);
 		// The notes' fields show only for an in-place editor's selection (p. 1259), the automation points' only for
 		// selected points (p. 881).
-		for (const char* field : {"pitch", "releaseVelocity", "channel", "value", "terminator", "clickPattern"})
+		for (const char* field :
+			{"pitch", "releaseVelocity", "channel", "articulations", "value", "terminator", "clickPattern"})
 			if (Rml::Element* shown = root.QuerySelector("[info-field=" + std::string(field) + "]"))
 				setClass(*shown, "unavailable", true);
 		const Json& first = m_events.front();
@@ -858,6 +874,9 @@ namespace gnubase::ui
 					: target->Closest("button[field=clickPattern]");
 			if (pattern != nullptr && m_showsSignatures && !m_dropping && !m_showing)
 				openClickPattern();
+			// The Articulations field's pop-up menu: the attribute chosen, for the notes selected (#3381, p. 1290).
+			if (target != nullptr && target->GetTagName() == "menuitem" && target->HasAttribute("articulation"))
+				chooseAttribute(target->GetAttribute<Rml::String>("articulation", ""));
 			return;
 		}
 		// A display's, a value field's or a button's change, not that of the text field inside a display.
@@ -922,7 +941,7 @@ namespace gnubase::ui
 				setClass(*shown, "unavailable", !first.cycle);
 		for (const char* field :
 			{"volume", "mute", "lock", "invertPhase", "transpose", "velocity", "pitch", "releaseVelocity", "channel",
-				"rootKey", "globalTranspose", "value", "terminator", "clickPattern", "extension"})
+				"articulations", "rootKey", "globalTranspose", "value", "terminator", "clickPattern", "extension"})
 			if (Rml::Element* shown = root.QuerySelector("[info-field=" + std::string(field) + "]"))
 				setClass(*shown, "unavailable", true);
 	}
@@ -1392,9 +1411,25 @@ namespace gnubase::ui
 		for (const auto& [field, text] : texts)
 			if (Rml::Element* display = root.QuerySelector("textdisplay[field=" + field + "]"))
 				setValue(*display, text);
-		for (const char* field : {"start", "end", "length", "pitch", "velocity", "releaseVelocity", "channel"})
+		for (const char* field :
+			{"start", "end", "length", "pitch", "velocity", "releaseVelocity", "channel", "articulations"})
 			if (Rml::Element* shown = root.QuerySelector("[info-field=" + std::string(field) + "]"))
 				setClass(*shown, "unavailable", false);
+		// Its attributes, names separated by commas, as the key editor's info line shows them; a warning where one
+		// isn't an attribute of its track's map (p. 1291).
+		const Json& project = m_display.project();
+		const Json* map = project.is_object() ? trackArticulationMap(project, first.track) : nullptr;
+		if (Rml::Element* shown = root.QuerySelector("[info-field=articulations]"))
+			setClass(*shown, "unknown", unknownArticulations(map, first.articulations, "attribute"));
+		if (Rml::Element* display = root.QuerySelector("textdisplay[field=articulations]"))
+			setValue(*display, joinNames(first.articulations));
+		const std::string items = articulationItems(map, "attribute", first.articulations);
+		if (Rml::Element* menu = m_articulationMenu.get(); menu != nullptr && items != m_articulationMenuRml)
+		{
+			menu->SetInnerRML(items);
+			localize(*menu, m_strings);
+			m_articulationMenuRml = items;
+		}
 		for (const char* field : {"name", "volume", "mute", "lock", "invertPhase", "transpose", "rootKey",
 				 "globalTranspose", "value", "terminator", "clickPattern", "extension"})
 			if (Rml::Element* shown = root.QuerySelector("[info-field=" + std::string(field) + "]"))
@@ -1403,6 +1438,46 @@ namespace gnubase::ui
 			setValue(*velocity,
 				fieldValue("notes", "velocity", first.id,
 					widgets::format(static_cast<float>(std::lround(first.velocity * g_maxVelocity)))));
+	}
+
+	// The attribute chosen in the Articulations field's pop-up menu (#3381, p. 1290): in place of its group's attribute
+	// on every selected note of a track with the first one's map, or gone from them where that note has it, as the key
+	// editor's menu does.
+	void InfoLine::chooseAttribute(const std::string& name)
+	{
+		const Json& project = m_display.project();
+		if (m_notes.empty() || !project.is_object())
+			return;
+		const Json* map = trackArticulationMap(project, m_notes.front().track);
+		if (map == nullptr)
+			return;
+		const std::vector<std::string>& first = m_notes.front().articulations;
+		const bool remove = std::find(first.begin(), first.end(), name) != first.end();
+		std::map<uint64_t, Json> changes;
+		for (const Note& note : m_notes)
+		{
+			if (trackArticulationMap(project, note.track) != map)
+				continue; // a note of a track with another map, or none
+			const bool has =
+				std::find(note.articulations.begin(), note.articulations.end(), name) != note.articulations.end();
+			if (has != remove)
+				continue; // it already has the attribute, or hasn't when it goes
+			Json change = Json::object();
+			change["id"] = note.id;
+			change["articulations"] = toggleAttribute(*map, note.articulations, name);
+			changes[note.part].push_back(std::move(change));
+		}
+		if (changes.empty())
+			return;
+		Json commands = Json::array();
+		std::vector<uint64_t> ids;
+		for (auto& [part, notes] : changes)
+			commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part}, {"notes", notes}}}});
+		for (const Note& note : m_notes)
+			ids.push_back(note.id);
+		const std::string key = stepKey(m_stepOwner, "notes", "articulations");
+		m_binding.sendStep(
+			0, key, m_strings.text("undo.changeNotes"), std::move(commands), {}, Json::object(), mergeName(key, ids));
 	}
 
 	// The notes an in-place editor's selection names, from the display's project, by start, then pitch, as the key
@@ -1424,10 +1499,11 @@ namespace gnubase::ui
 			const int64_t start = partStart(*part->second);
 			for (const Json& note : part->second->at("notes"))
 				if (note.at("id") == selected.at("note"))
-					notes.push_back({part->first, note.at("id").get<uint64_t>(),
-						start + note.at("position").get<int64_t>(), note.at("length").get<int64_t>(),
-						note.at("pitch").get<int>(), note.at("velocity").get<double>(),
-						note.at("releaseVelocity").get<double>(), note.at("channel").get<int>()});
+					notes.push_back({part->first, part->second->at("track").get<uint64_t>(),
+						note.at("id").get<uint64_t>(), start + note.at("position").get<int64_t>(),
+						note.at("length").get<int64_t>(), note.at("pitch").get<int>(),
+						note.at("velocity").get<double>(), note.at("releaseVelocity").get<double>(),
+						note.at("channel").get<int>(), note.value("articulations", std::vector<std::string>())});
 		}
 		std::stable_sort(notes.begin(), notes.end(),
 			[](const Note& a, const Note& b) { return std::tie(a.start, a.pitch) < std::tie(b.start, b.pitch); });
@@ -1504,6 +1580,13 @@ namespace gnubase::ui
 			}
 			typed = *value;
 			delta = *value - first.pitch;
+		}
+		else if (field == "articulations")
+		{
+			// The attributes typed replace every selected note's, one list for all (#3381, p. 1290); typed empty,
+			// they go.
+			typed = 0;
+			delta = 0;
 		}
 		else if (field == "velocity")
 		{
@@ -1588,6 +1671,10 @@ namespace gnubase::ui
 			{
 				change["channel"] = std::clamp<int64_t>(*typed - 1, 0, 15);
 			}
+			else if (field == "articulations")
+			{
+				change["articulations"] = splitNames(text);
+			}
 			changes[note.part].push_back(std::move(change));
 		}
 		Json commands = Json::array();
@@ -1599,7 +1686,8 @@ namespace gnubase::ui
 			return;
 		}
 		const std::map<std::string, const char*> labelIds = {{"releaseVelocity", "undo.field.offVelocity"},
-			{"velocity", "undo.field.velocity"}, {"pitch", "undo.field.pitch"}, {"channel", "undo.field.channel"}};
+			{"velocity", "undo.field.velocity"}, {"pitch", "undo.field.pitch"}, {"channel", "undo.field.channel"},
+			{"articulations", "keyEditorMenu.articulations"}};
 		const char* labelId = labelIds.count(field) != 0 ? labelIds.at(field) : nullptr;
 		std::string label = labelId != nullptr ? m_strings.text(labelId) : field;
 		label.front() = static_cast<char>(std::toupper(static_cast<unsigned char>(label.front())));

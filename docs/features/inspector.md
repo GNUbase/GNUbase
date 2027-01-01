@@ -94,13 +94,15 @@ Layout and Mod+I show and hide ([docking.md](docking.md)). It follows the event 
 - **An in-place editor's notes** (p. 1259, [in-place-editor.md](in-place-editor.md)). When an in-place editor's
   selection changed last, the info line has the class `notes` and shows its first selected note as that editor's own
   info line shows it ([key-editor.md](key-editor.md)): start, end and length in bars and beats, the pitch as a name such
-  as C3, the velocity 0-127, the off velocity and the channel 1-16; its other fields are `.unavailable`. It follows the
-  editors' `editor.changed`, so it shows whichever editor's selection changed last, also while the editor's own toolbar,
-  and with it its info line, is hidden. Edits go to every selected note as one `history.transaction` of `note.set`s per
-  part (p. 1140): relative to the first note's value, or with Ctrl+Enter the value typed for every one, the channel set
-  for all; positions are in ticks. The velocity field's steps work as the events' volume does: each keeps the velocity
-  of every note it changes, by note id, so another note selected while the last step is out shows its own velocity and a
-  dragged note the drag's, and wheel turns over the field on two selections are an undo step for each (#1550,
+  as C3, the velocity 0-127, the off velocity, the channel 1-16 and the attributes (the Articulations field of
+  [articulation-maps.md](articulation-maps.md), whose pop-up menu `#info-line-articulations-menu`
+  lists the map's, #3381); its other fields are `.unavailable`. It follows the editors' `editor.changed`, so it shows
+  whichever editor's selection changed last, also while the editor's own toolbar, and with it its info line, is hidden.
+  Edits go to every selected note as one `history.transaction` of `note.set`s per part (p. 1140): relative to the first
+  note's value, or with Ctrl+Enter the value typed for every one, the channel set for all; positions are in ticks. The
+  velocity field's steps work as the events' volume does: each keeps the velocity of every note it changes, by note id,
+  so another note selected while the last step is out shows its own velocity and a dragged note the drag's, and wheel
+  turns over the field on two selections are an undo step for each (#1550,
   [ui-engine-binding.md](ui-engine-binding.md)). An event or part selected in the project window, an empty selection in
   the editor or the editor closing gives the info line back to what was selected before.
 - **Time signature events** (pp. 163, 321, [signature-track.md](signature-track.md)). While the project window's
@@ -463,28 +465,31 @@ window's document, doesn't open, waits for #517.
   the loaded slot's name closing and opening its panel, another effect selected above a loaded one and a slot removed
   from its context menu, and no removal offered for an empty slot; a note selected in an in-place editor with its fields
   shown and edited, pitch relative and with Ctrl+Enter, velocity, channel and start, a part selected after it, its
-  editor deselecting and closing; two automation points selected with their position, value and Terminator shown,
-  position and value relative and value with Ctrl+Enter kept in range, Terminator set on one point in one undo step and
-  cleared again, and an event and a marker selected after them showing their Name field; the inspector's buttons, volume
-  and pan both ways, the output from another client and from the drop-down list, a refused output, an output list
-  without the channels that would close a loop, the inserts' slots with a bypassed one, the notepad, renaming, notes and
-  a name being typed when another track is selected and when another client loads a project, arrow keys in the notepad
-  and the name, closing a section, hiding one in Set up Sections and opening it only from an empty area, and what a
-  group and a marker track don't have; the info line's and the toolbar's setup panes, a hidden field staying hidden when
-  the selection shows again and Show All leaving an unavailable one out; the MIDI Modifiers section's bypass, values, a
-  fraction's denominator, a generator's target with positions in ticks, a range the engine refuses, changes from another
-  client with undo, and an audio track without it; the MIDI Inserts and MIDI Sends sections' effect, a parameter from a
-  drop-down list and from a value field, on, bypass, the divider from the list and dragged in one step, a drag dropped
-  when the inspector shows another instrument track or a marker track, the control panel opened and closed, a send's
-  output and Pre, changes from another client with undo, and an audio track without them; the Note Expression section's
-  bypass, an expression's input chosen and its range typed, its In column, and MIDI Learn taking a controller from a
-  MIDI input, not from one outside all MIDI inputs, and ending when another track shows, with undo. A drag of the
-  inspector's volume up to the project's maximum, wheel turns on the pan and a drag of the info line's volume are one
-  undo step each, and a MIDI modifier and a part's transpose dragged back to where they started while the engine answers
-  late end there. The info line's volume step that the engine refuses, one of the two selected events being gone, shows
-  in the command log, leaves no undo step and shows the engine's value again. While a dragged note's last velocity step
-  is out, another note selected in an in-place editor shows its own velocity and the dragged one the drag's; wheel turns
-  on the velocity of one note, then of the next with the mouse still over the field, are two undo steps.
+  editor deselecting and closing; the Articulations field of an in-place editor's notes, typed for every selected note
+  in one undo step with a warning sign for a name the track's map doesn't have, its pop-up menu choosing one in place of
+  its group's and an empty field taking them away (#3381); two automation points selected with their position, value and
+  Terminator shown, position and value relative and value with Ctrl+Enter kept in range, Terminator set on one point in
+  one undo step and cleared again, and an event and a marker selected after them showing their Name field; the
+  inspector's buttons, volume and pan both ways, the output from another client and from the drop-down list, a refused
+  output, an output list without the channels that would close a loop, the inserts' slots with a bypassed one, the
+  notepad, renaming, notes and a name being typed when another track is selected and when another client loads a
+  project, arrow keys in the notepad and the name, closing a section, hiding one in Set up Sections and opening it only
+  from an empty area, and what a group and a marker track don't have; the info line's and the toolbar's setup panes, a
+  hidden field staying hidden when the selection shows again and Show All leaving an unavailable one out; the MIDI
+  Modifiers section's bypass, values, a fraction's denominator, a generator's target with positions in ticks, a range
+  the engine refuses, changes from another client with undo, and an audio track without it; the MIDI Inserts and MIDI
+  Sends sections' effect, a parameter from a drop-down list and from a value field, on, bypass, the divider from the
+  list and dragged in one step, a drag dropped when the inspector shows another instrument track or a marker track, the
+  control panel opened and closed, a send's output and Pre, changes from another client with undo, and an audio track
+  without them; the Note Expression section's bypass, an expression's input chosen and its range typed, its In column,
+  and MIDI Learn taking a controller from a MIDI input, not from one outside all MIDI inputs, and ending when another
+  track shows, with undo. A drag of the inspector's volume up to the project's maximum, wheel turns on the pan and a
+  drag of the info line's volume are one undo step each, and a MIDI modifier and a part's transpose dragged back to
+  where they started while the engine answers late end there. The info line's volume step that the engine refuses, one
+  of the two selected events being gone, shows in the command log, leaves no undo step and shows the engine's value
+  again. While a dragged note's last velocity step is out, another note selected in an in-place editor shows its own
+  velocity and the dragged one the drag's; wheel turns on the velocity of one note, then of the next with the mouse
+  still over the field, are two undo steps.
 - `tests/inspector_tests.cpp`: Read and Write Automation both ways, following another client and showing a write pass; a
   MIDI track's volume and pan, edited, undone and following another client; and an instrument track's instrument and
   program chosen, undone and following another client, its panel opened, and both lists disabled while it is frozen.
