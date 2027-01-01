@@ -24,6 +24,8 @@ add_library(gnubase-app-ui STATIC
 	appmedia.cpp
 	appmidifunctions.cpp
 	appquantize.cpp
+	appsafemode.cpp
+	appsafemode.h
 	appscripts.cpp
 	appsettings.cpp
 	appui.cpp

@@ -3,6 +3,7 @@
 
 #include "engine/engine.h"
 #include "scripting/runtime.h"
+#include "ui/chordassistant.h"
 #include "ui/colormenu.h"
 #include "ui/docking.h"
 #include "ui/drummachinepanel.h"
@@ -587,6 +588,8 @@ namespace gnubase::app
 		// The question before the rack deletes media files from the disk (resources/ui/media-delete.rml, reference
 		// manual p. 779), for those it selected.
 		void deleteMediaFiles(const std::vector<ui::MediaItem>& items);
+		// The name that Add Favorite gives a folder (resources/ui/media-favorite.rml, reference manual p. 771).
+		void nameMediaFavorite(const std::string& folder, bool unknownTypes);
 		// Shows why a command of the media rack's failed.
 		std::function<void(const engine::Result&)> mediaDone();
 		// The commands that quantize what a command run in the window and zone takes: the notes of an editor, by part,
@@ -1038,6 +1041,7 @@ namespace gnubase::app
 		Rml::ObserverPtr<Rml::Element> m_preferences;       // the open preferences dialog's document
 		std::weak_ptr<ui::PoolPanel> m_pool;                // the docking system owns it while it is there
 		std::weak_ptr<ui::Inspector> m_inspector;           // so too
+		std::weak_ptr<ui::ChordEditorPanel> m_chordEditor;  // the chord track's chord editor
 		std::weak_ptr<ui::InstrumentRack> m_instrumentRack; // and the instrument rack
 		std::weak_ptr<ui::SamplerPanel> m_sampler;          // so too
 		std::weak_ptr<ui::DrumMachinePanel> m_drums;        // so too
@@ -1064,6 +1068,7 @@ namespace gnubase::app
 		uint64_t m_mediaEffectTracks = 0;                     // for the undo steps' merge keys
 		Rml::ObserverPtr<Rml::Element> m_mediaAttributes;     // the media files' attributes dialog
 		Rml::ObserverPtr<Rml::Element> m_mediaDelete;         // the question before deleting them
+		Rml::ObserverPtr<Rml::Element> m_mediaFavorite;       // the name that Add Favorite gives a folder
 		Rml::ObserverPtr<Rml::Element> m_instrumentPresets;   // the user sound preset browser
 		Rml::ObserverPtr<Rml::Element> m_midiFunction;        // the open dialog of the MIDI menu's
 		Rml::ObserverPtr<Rml::Element> m_ruleEditor;          // the open rule editor or input transformer
@@ -1254,6 +1259,10 @@ namespace gnubase::app
 		// filled the old document and makes the transport bar's sections and the track visibility in the new one
 		// before the docking system attaches it, and the rest after.
 		void releaseProject();
+		// Deselects the arranger, chord and scale events on their lanes, but one lane's.
+		void deselectLanes(const ui::GlobalEventLane* except = nullptr);
+		// The chord or scale event selected on the chord track's lanes.
+		std::vector<uint64_t> selectedChordEvents() const;
 		void deselectTempoEvents(); // another selection takes over from the tempo lane's
 		void prepareProject(Rml::ElementDocument& document);
 		ui::EventDisplay& fillProject(Rml::ElementDocument& document);

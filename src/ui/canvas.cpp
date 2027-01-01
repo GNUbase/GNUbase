@@ -82,6 +82,62 @@ namespace gnubase::ui
 				quad(mesh, x0 + width, y0 + width, x1 - width, y1 - width, body);
 		}
 
+		// A rectangle as outlined() draws it, with corners rounded by a radius: the body as a fan inside the outline's
+		// ring. Without room for the radius the corners take what there is.
+		void rounded(Rml::Mesh& mesh, float x0, float y0, float x1, float y1, Colour body, Colour outline, float width,
+			float radius)
+		{
+			radius = std::min({radius, (x1 - x0) / 2.0F, (y1 - y0) / 2.0F});
+			const float line = outline.alpha == 0 ? 0.0F : width;
+			if (radius < 1.0F || x1 - x0 <= 2.0F * line || y1 - y0 <= 2.0F * line)
+			{
+				outlined(mesh, x0, y0, x1, y1, body, outline, width);
+				return;
+			}
+			constexpr int steps = 4; // per corner
+			constexpr int points = 4 * (steps + 1);
+			const std::array<Rml::Vector2f, 4> centres{Rml::Vector2f{x0 + radius, y0 + radius},
+				{x1 - radius, y0 + radius}, {x1 - radius, y1 - radius}, {x0 + radius, y1 - radius}};
+			// The corners' points clockwise from the left edge, a distance inside the rectangle's edges.
+			const auto contour = [&](float inside, Colour colour)
+			{
+				const auto base = static_cast<int>(mesh.vertices.size());
+				const float r = std::max(radius - inside, 0.0F);
+				for (size_t corner = 0; corner < centres.size(); ++corner)
+					for (int step = 0; step <= steps; ++step)
+					{
+						const double angle = 3.14159265358979323846 *
+							(1.0 + ((static_cast<double>(corner) + (static_cast<double>(step) / steps)) / 2.0));
+						// Where the outline is wider than the radius, the inner corner is the edges' own.
+						const float shift = std::max(inside - radius, 0.0F);
+						const Rml::Vector2f& centre = centres.at(corner);
+						const float dx = corner == 0 || corner == 3 ? shift : -shift;
+						const float dy = corner < 2 ? shift : -shift;
+						mesh.vertices.push_back(
+							{Rml::Vector2f{centre.x + dx + (r * static_cast<float>(std::cos(angle))),
+								 centre.y + dy + (r * static_cast<float>(std::sin(angle)))},
+								colour, {}});
+					}
+				return base;
+			};
+			if (body.alpha != 0)
+			{
+				const int base = contour(line, body);
+				for (int i = 1; i < points - 1; ++i)
+					mesh.indices.insert(mesh.indices.end(), {base, base + i, base + i + 1});
+			}
+			if (line <= 0.0F)
+				return;
+			const int outer = contour(0.0F, outline);
+			const int inner = contour(line, outline);
+			for (int i = 0; i < points; ++i)
+			{
+				const int next = (i + 1) % points;
+				mesh.indices.insert(
+					mesh.indices.end(), {outer + i, outer + next, inner + next, outer + i, inner + next, inner + i});
+			}
+		}
+
 		// A filled ellipse around (x, y) with radii rx and ry, as a twelve-sided polygon.
 		void ellipse(Rml::Mesh& mesh, float x, float y, float rx, float ry, Colour colour)
 		{
@@ -584,6 +640,7 @@ namespace gnubase::ui
 			.AddParser("keyword", "none")
 			.AddParser("color");
 		Rml::StyleSheetSpecification::RegisterProperty("event-inset", "0px", false).AddParser("length");
+		Rml::StyleSheetSpecification::RegisterProperty("event-radius", "0px", false).AddParser("length");
 		Rml::StyleSheetSpecification::RegisterProperty("handle-size", "6dp", false).AddParser("length");
 		rmlui.registerElement<EventLanes>("event-lanes");
 		rmlui.registerElement<EventNames>("event-names");
@@ -679,6 +736,12 @@ namespace gnubase::ui
 		const Rml::Property* inset = GetProperty("event-inset");
 		const float pixels = inset == nullptr ? 0.0F : ResolveLength(inset->GetNumericValue());
 		return pixels > 0.0F ? std::round(pixels) : 0.0F;
+	}
+
+	float Canvas::eventRadius()
+	{
+		const Rml::Property* radius = GetProperty("event-radius");
+		return radius == nullptr ? 0.0F : std::max(ResolveLength(radius->GetNumericValue()), 0.0F);
 	}
 
 	float Canvas::strokeWidth()
@@ -799,10 +862,11 @@ namespace gnubase::ui
 		// An own-color-tint outlines events with a color in stroke-width, also without a stroke-color.
 		const float tinted = own.tint ? stroked : width;
 		const float inset = eventInset();
+		const float radius = eventRadius();
 		// Events reaching beyond the frame end just outside it, so their outline there stays out of view, whichever
 		// width it has: the tinted one is never narrower.
-		const float first = -(tinted + 1.0F);
-		const float last = static_cast<float>(frame.right - frame.left) + tinted + 1.0F;
+		const float first = -(tinted + radius + 1.0F);
+		const float last = static_cast<float>(frame.right - frame.left) + tinted + radius + 1.0F;
 		const double from = frame.from();
 		const double to = frame.to();
 		Rml::Mesh mesh;
@@ -834,12 +898,12 @@ namespace gnubase::ui
 				const float x1 = std::max(std::min(frame.x(event->end()), last), x0 + 1.0F);
 				if (event->color == 0)
 				{
-					outlined(mesh, x0, y0, x1, y1, body, outline, width);
+					rounded(mesh, x0, y0, x1, y1, body, outline, width, radius);
 					continue;
 				}
 				const std::optional<Colour> line = own.line(event->color);
-				outlined(mesh, x0, y0, x1, y1, scaled(own.fill(event->color), bodyOpacity), line ? *line : outline,
-					line ? tinted : width);
+				rounded(mesh, x0, y0, x1, y1, scaled(own.fill(event->color), bodyOpacity), line ? *line : outline,
+					line ? tinted : width, radius);
 			}
 		}
 		meshes.push_back({std::move(mesh), {}});
@@ -889,8 +953,11 @@ namespace gnubase::ui
 		const Rml::FontMetrics& metrics = fonts.GetFontMetrics(font);
 		const float lineHeight = std::ceil(metrics.ascent + metrics.descent);
 		const bool hideTruncated = HasAttribute("hide-truncated");
+		const Colour plate = stroke();
+		const float radius = eventRadius();
 		const double from = frame.from();
 		const double to = frame.to();
+		Rml::Mesh plates;
 		Rml::TexturedMeshList glyphs;
 		const auto [firstLane, endLane] = lanesIn(m_tops, frame.top, frame.bottom, frame.dpRatio);
 		for (size_t lane = firstLane; lane < endLane; ++lane)
@@ -915,11 +982,15 @@ namespace gnubase::ui
 				const size_t fits = fitting(fonts, font, name->text, shaping, room);
 				if (fits == 0 || (hideTruncated && fits < name->text.size()))
 					continue;
-				fonts.GenerateString(*GetRenderManager(), font, 0, name->text.substr(0, fits),
+				const int width = fonts.GenerateString(*GetRenderManager(), font, 0, name->text.substr(0, fits),
 					{x0, y + std::round(static_cast<float>(metrics.ascent))}, text, computed.opacity(), shaping,
 					glyphs);
+				if (plate.alpha != 0)
+					rounded(plates, x0 - margin, y, x0 + std::min(static_cast<float>(width) + margin, room + margin),
+						y + lineHeight, plate, {}, 0.0F, radius);
 			}
 		}
+		meshes.push_back({std::move(plates), {}});
 		std::move(glyphs.begin(), glyphs.end(), std::back_inserter(meshes));
 	}
 

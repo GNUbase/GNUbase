@@ -1219,7 +1219,282 @@ TEST_CASE("the media rack's file browser shows the disk and scans folders", "[ui
 	CHECK(f.app.waitUntil([&f] { return f.app.call("mediaLibrary.get").at("files") == 0; }));
 	f.click(f.row("deep"));
 	f.click("#media-add-favorite"); // the folder selected
+	REQUIRE(f.wait("#media-favorite-dialog"));
+	f.click("#media-favorite-ok"); // under its own name
 	CHECK(f.app.waitUntil([&f] { return f.app.call("mediaLibrary.get").at("favorites").size() == 2; }));
+}
+
+TEST_CASE("the media rack goes forward again to where it went back from", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	f.page("browser");
+	REQUIRE(f.app.waitUntil([&f] { return !f.rows().empty() && f.rows().front() == "My Loops"; }));
+	// Forward has nowhere to go before the rack went back (reference manual pp. 765, 773).
+	CHECK(f.elements("#media-forward:disabled").size() == 1);
+
+	// A double click opens the favorite, and Back goes to the folders again.
+	f.click(f.row("My Loops"), 2);
+	REQUIRE(f.shows({"deep", "Bass.wav", "Drums.wav", "Groove.mid"}));
+	f.click("#media-back");
+	REQUIRE(f.app.waitUntil([&f] { return !f.rows().empty() && f.rows().front() == "My Loops"; }));
+	CHECK(f.elements("#media-forward:disabled").empty());
+	// Forward goes back to the folder that Back left, with the files it showed.
+	f.click("#media-forward");
+	REQUIRE(f.shows({"deep", "Bass.wav", "Drums.wav", "Groove.mid"}));
+	CHECK(f.elements("#media-forward:disabled").size() == 1);
+
+	// Up is a step of its own, and Back and Forward walk it as they walk a folder that was opened.
+	f.click("#media-up");
+	REQUIRE(f.app.waitUntil([&f] { return f.rows() == Names{"loops"}; }));
+	f.click("#media-back");
+	REQUIRE(f.shows({"deep", "Bass.wav", "Drums.wav", "Groove.mid"}));
+	f.click("#media-forward");
+	REQUIRE(f.app.waitUntil([&f] { return f.rows() == Names{"loops"}; }));
+
+	// Going somewhere from a place that Back reached drops what Forward would have shown: the way on from there is
+	// the new place.
+	f.click("#media-back");
+	REQUIRE(f.shows({"deep", "Bass.wav", "Drums.wav", "Groove.mid"}));
+	f.click(f.row("deep"), 2);
+	REQUIRE(f.shows({"Snare.wav"}));
+	CHECK(f.elements("#media-forward:disabled").size() == 1);
+}
+
+TEST_CASE("the media rack asks for a name before it adds a favorite", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	const fs::path extra = f.dir.path() / "extra";
+	fs::create_directories(extra);
+	f.page("browser");
+	REQUIRE(f.app.waitUntil([&f] { return !f.rows().empty() && f.rows().front() == "My Loops"; }));
+	f.click(f.row("My Loops"), 2);
+	REQUIRE(f.shows({"deep", "Bass.wav", "Drums.wav", "Groove.mid"}));
+	f.click("#media-up");
+	REQUIRE(f.app.waitUntil(
+		[&f]
+		{
+			const Names names = f.rows();
+			return std::find(names.begin(), names.end(), "extra") != names.end();
+		}));
+
+	// The dialog asks for the name and starts with the folder's own, and Cancel adds nothing (p. 771).
+	f.click(f.row("extra"));
+	f.click("#media-add-favorite");
+	REQUIRE(f.wait("#media-favorite-dialog"));
+	CHECK(f.elements("#media-favorite-name").at(0).at("attributes").value("value", "") == "extra");
+	f.click("#media-favorite-cancel");
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#media-favorite-dialog").empty(); }));
+	CHECK(f.app.call("mediaLibrary.get").at("favorites").size() == 1);
+
+	// A favorite needs a name, and the dialog says so.
+	f.click("#media-add-favorite");
+	REQUIRE(f.wait("#media-favorite-dialog"));
+	f.click("#media-favorite-name");
+	f.app.ui().key(std::nullopt, "Ctrl+A");
+	f.app.ui().key(std::nullopt, "Delete");
+	f.click("#media-favorite-ok");
+	REQUIRE(f.app.waitUntil(
+		[&f]
+		{
+			const Json message = f.elements("#media-favorite-message");
+			return !message.empty() && message[0].value("text", "") == "Enter a name for the favorite.";
+		}));
+	CHECK(f.app.call("mediaLibrary.get").at("favorites").size() == 1);
+
+	// A name of spaces only names nothing either, and OK keeps the dialog.
+	f.click("#media-favorite-name");
+	f.app.ui().text(std::nullopt, "   ");
+	f.click("#media-favorite-ok");
+	CHECK(f.elements("#media-favorite-dialog").size() == 1);
+	CHECK(f.elements("#media-favorite-message").at(0).value("text", "") == "Enter a name for the favorite.");
+	CHECK(f.app.call("mediaLibrary.get").at("favorites").size() == 1);
+
+	// Under the name that the user gives it, OK adds it and the dialog goes.
+	f.click("#media-favorite-name");
+	f.app.ui().key(std::nullopt, "Ctrl+A");
+	f.app.ui().text(std::nullopt, "All Loops");
+	f.click("#media-favorite-ok");
+	REQUIRE(f.app.waitUntil([&f] { return f.app.call("mediaLibrary.get").at("favorites").size() == 2; }));
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#media-favorite-dialog").empty(); }));
+	const Json favorites = f.app.call("mediaLibrary.get").at("favorites");
+	CHECK(std::any_of(favorites.begin(), favorites.end(), [&f](const Json& each)
+		{ return each.at("name") == "All Loops" && each.at("folder") == (f.dir.path() / "extra").u8string(); }));
+	// Its tile on the Favorites page has that name.
+	f.page("favorites");
+	CHECK(f.app.waitUntil(
+		[&f]
+		{
+			const Json tiles = f.elements("button.media-tile.favorite");
+			return std::any_of(
+				tiles.begin(), tiles.end(), [](const Json& tile) { return tile.at("text") == "All Loops"; });
+		}));
+}
+
+TEST_CASE("a folder's row in the media browser adds it to the favorites and reads it again", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	f.page("browser");
+	REQUIRE(f.app.waitUntil([&f] { return !f.rows().empty() && f.rows().front() == "My Loops"; }));
+	f.click(f.row("My Loops"), 2);
+	REQUIRE(f.shows({"deep", "Bass.wav", "Drums.wav", "Groove.mid"}));
+
+	// Add Favorite in a folder's context menu asks for the name as the toolbar's does (p. 771).
+	f.click(f.row("deep"), 1, ui::MouseButton::Right);
+	REQUIRE(f.wait("#media-list-menu"));
+	CHECK(f.elements("#media-favorite-folder")[0].at("attributes").contains("disabled") == false);
+	f.click("#media-favorite-folder");
+	REQUIRE(f.wait("#media-favorite-dialog"));
+	CHECK(f.elements("#media-favorite-name").at(0).at("attributes").value("value", "") == "deep");
+	f.click("#media-favorite-cancel");
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#media-favorite-dialog").empty(); }));
+
+	// A file's row leaves both of the folder's items switched off.
+	f.click(f.row("Bass.wav"), 1, ui::MouseButton::Right);
+	REQUIRE(f.wait("#media-list-menu"));
+	CHECK(f.elements("#media-favorite-folder")[0].at("attributes").contains("disabled"));
+	CHECK(f.elements("#media-rescan-folder")[0].at("attributes").contains("disabled"));
+
+	// Rescan Folder reads the folder again, as Refresh Views does (p. 777): a file that came while the library
+	// didn't look shows in the results.
+	writeAudio(f.loops / "deep" / "Tom.wav", 4800);
+	f.click(f.row("deep"), 1, ui::MouseButton::Right);
+	REQUIRE(f.wait("#media-list-menu"));
+	f.click("#media-rescan-folder");
+	REQUIRE(f.app.waitUntil([&f] { return f.app.call("mediaLibrary.get").at("files") == 5; }));
+	f.click(f.row("deep"), 2);
+	REQUIRE(f.shows({"Snare.wav", "Tom.wav"}));
+
+	// Refresh Views is for the folders that were scanned before, so Rescan Folder is off for a folder that no scan
+	// covers, where it would add the folder to the library for good (p. 777).
+	const fs::path loose = f.dir.path() / "loose";
+	fs::create_directories(loose);
+	f.click("#media-up");
+	REQUIRE(f.shows({"deep", "Bass.wav", "Drums.wav", "Groove.mid"}));
+	f.click("#media-up");
+	REQUIRE(f.app.waitUntil(
+		[&f]
+		{
+			const Names names = f.rows();
+			return std::find(names.begin(), names.end(), "loose") != names.end();
+		}));
+	f.click(f.row("loose"), 1, ui::MouseButton::Right);
+	REQUIRE(f.wait("#media-list-menu"));
+	CHECK(f.elements("#media-favorite-folder")[0].at("attributes").contains("disabled") == false);
+	CHECK(f.elements("#media-rescan-folder")[0].at("attributes").contains("disabled"));
+}
+
+TEST_CASE("the media browser leaves out the folders that no scan covers when its setting says so", "[ui]")
+{
+	Fixture f;
+	// A folder beside the favorite's, which no scan covers.
+	const fs::path loose = f.dir.path() / "loose";
+	fs::create_directories(loose);
+	writeAudio(loose / "Take.wav", 4800);
+	f.addFavorite();
+	f.page("browser");
+	REQUIRE(f.app.waitUntil([&f] { return !f.rows().empty(); }));
+	f.click(f.row("My Loops"), 2);
+	REQUIRE(f.shows({"deep", "Bass.wav", "Drums.wav", "Groove.mid"}));
+	f.click("#media-up");
+	const auto shown = [&f](const std::string& name)
+	{
+		const Names names = f.rows();
+		return std::find(names.begin(), names.end(), name) != names.end();
+	};
+	REQUIRE(f.app.waitUntil([&] { return shown("loose"); }));
+
+	// Hide Folders That Are Not Scanned (p. 807) leaves out the folder that no scan covers, while the favorite's
+	// stays.
+	const auto setting = [&f] { return f.app.call("settings.get", {{"key", "ui.mediaSettings"}}).at("value"); };
+	f.click("#media-settings");
+	REQUIRE(f.wait("#media-settings-menu"));
+	f.click("#media-settings-menu menuitem[media-setting=hideUnscannedFolders]");
+	REQUIRE(f.app.waitUntil([&setting] { return setting().value("hideUnscannedFolders", false); }));
+	CHECK(f.app.waitUntil([&] { return !shown("loose") && shown("loops"); }));
+
+	// Off again, the folder is back.
+	f.click("#media-settings");
+	f.click("#media-settings-menu menuitem[media-setting=hideUnscannedFolders]");
+	REQUIRE(f.app.waitUntil([&setting] { return setting().value("hideUnscannedFolders", true) == false; }));
+	CHECK(f.app.waitUntil([&] { return shown("loose"); }));
+}
+
+TEST_CASE("the media browser keeps the folders around a scanned one when its setting hides the others", "[ui]")
+{
+	Fixture f;
+	// A favorite two folders down, which no scan covers around it: those folders are the way to it (p. 807).
+	const fs::path inner = f.dir.path() / "outer" / "inner";
+	writeAudio(inner / "Stab.wav", 4800);
+	const auto setting = [&f] { return f.app.call("settings.get", {{"key", "ui.mediaSettings"}}).at("value"); };
+	const Json added = f.app.call("mediaLibrary.addFavorite", {{"folder", inner.u8string()}, {"name", "Inner"}});
+	REQUIRE(f.app.waitUntil([&f, &added]
+		{ return f.app.call("job.get", {{"job", added.at("job").at("id")}}).at("job").at("state") == "done"; }));
+	f.page("browser");
+	REQUIRE(f.app.waitUntil([&f] { return !f.rows().empty() && f.rows().front() == "Inner"; }));
+	const auto shown = [&f](const std::string& name)
+	{
+		const Names names = f.rows();
+		return std::find(names.begin(), names.end(), name) != names.end();
+	};
+	f.click(f.row("Inner"), 2);
+	REQUIRE(f.shows({"Stab.wav"}));
+	f.click("#media-up");
+	REQUIRE(f.shows({"inner"}));
+	f.click("#media-up");
+	REQUIRE(f.app.waitUntil([&] { return shown("loops") && shown("outer"); }));
+
+	// Hide Folders That Are Not Scanned leaves out the folders that no scan covers, and with them the way to a
+	// scanned folder that no favorite names (p. 807).
+	f.click("#media-settings");
+	REQUIRE(f.wait("#media-settings-menu"));
+	f.click("#media-settings-menu menuitem[media-setting=hideUnscannedFolders]");
+	REQUIRE(f.app.waitUntil([&setting] { return setting().value("hideUnscannedFolders", false); }));
+	REQUIRE(f.app.waitUntil([&] { return !shown("loops") && shown("outer"); }));
+	// The folders on the way stay, and the folder that is scanned is reached as before.
+	f.click(f.row("outer"), 2);
+	REQUIRE(f.shows({"inner"}));
+	f.click(f.row("inner"), 2);
+	REQUIRE(f.shows({"Stab.wav"}));
+}
+
+TEST_CASE("the media browser keeps Scan Unknown File Types as a setting of its own", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	f.openFavorite();
+	REQUIRE(f.app.waitUntil([&f] { return f.message() == "4 files"; }));
+
+	// Scan Unknown File Types (p. 807) is off at first, and Settings shows it.
+	const auto setting = [&f] { return f.app.call("settings.get", {{"key", "ui.mediaSettings"}}).at("value"); };
+	CHECK(setting().value("scanUnknownTypes", false) == false);
+	f.click("#media-settings");
+	REQUIRE(f.wait("#media-settings-menu"));
+	f.click("#media-settings-menu menuitem[media-setting=scanUnknownTypes]");
+	REQUIRE(f.app.waitUntil([&setting] { return setting().value("scanUnknownTypes", false); }));
+	f.click("#media-settings");
+	f.click("#media-settings-menu menuitem[media-setting=scanUnknownTypes]");
+	REQUIRE(f.app.waitUntil([&setting] { return setting().value("scanUnknownTypes", true) == false; }));
+}
+
+TEST_CASE("the media rack says that a scan waits for the transport", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	f.openFavorite();
+	REQUIRE(f.app.waitUntil([&f] { return f.message() == "4 files"; }));
+	// A scan that starts while the transport plays waits for it, and the message line says so (p. 807).
+	const std::string waiting = "Waiting for playback or recording to stop before scanning...";
+	f.app.call("transport.play");
+	REQUIRE(f.app.waitUntil([&f] { return f.app.call("transport.get").at("playing") == true; }));
+	f.app.call("mediaLibrary.scan");
+	REQUIRE(f.app.waitUntil([&f, &waiting] { return f.message() == waiting; }));
+	f.app.call("transport.stop");
+	// Once it goes on, the message goes, and the results stay as the library has them.
+	CHECK(f.app.waitUntil([&f, &waiting] { return f.message() != waiting; }));
+	CHECK(f.shows({"Bass.wav", "Drums.wav", "Groove.mid", "Snare.wav"}));
 }
 
 TEST_CASE("the media rack's file browser finds files past those it shows", "[ui]")

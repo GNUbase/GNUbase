@@ -1107,6 +1107,41 @@ TEST_CASE(
 	CHECK_FALSE(crossfade.contains("outPoints"));
 }
 
+TEST_CASE("the crossfade editor's Equal Gain mode mirrors the other curve while a point is dragged", "[ui]")
+{
+	// Reference manual p. 391: an edit of either curve changes both, so the other display follows the drag before the
+	// button is released.
+	test::UiApp app({900, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const Events events(app);
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
+	app.call("event.crossfade", {{"events", {events.first, events.second}}});
+	REQUIRE(
+		app.waitUntil([&display] { return display.project().at("audioEvents").at(1).at("crossfade").is_object(); }));
+	display.select({events.first, events.second});
+	run(app, "audio.crossfade", "#crossfade-editor");
+	CHECK(element(app, "#crossfade-mode").at("value") == "equalGain");
+
+	app.ui().click(std::nullopt, pointIn(app, "#crossfade-in-display", 0.25, 0.8), ui::MouseButton::Left, 1, {});
+	REQUIRE(shownPoints(app, "#crossfade-out-display").size() == 1);
+	CHECK(near(shownPoints(app, "#crossfade-out-display").at(0), 0.75, 0.2));
+
+	app.ui().press(std::nullopt, pointIn(app, "#crossfade-in-display", 0.25, 0.8), ui::MouseButton::Left, {});
+	app.ui().move(std::nullopt, pointIn(app, "#crossfade-in-display", 0.4, 0.6), {});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(shownPoints(app, "#crossfade-in-display").size() == 1);
+	CHECK(near(shownPoints(app, "#crossfade-in-display").at(0), 0.4, 0.6));
+	REQUIRE(shownPoints(app, "#crossfade-out-display").size() == 1);
+	CHECK(near(shownPoints(app, "#crossfade-out-display").at(0), 0.6, 0.4));
+
+	app.ui().release(std::nullopt, pointIn(app, "#crossfade-in-display", 0.4, 0.6), ui::MouseButton::Left, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(shownPoints(app, "#crossfade-out-display").size() == 1);
+	CHECK(near(shownPoints(app, "#crossfade-out-display").at(0), 0.6, 0.4));
+	click(app, "#crossfade-cancel");
+	closes(app, "#crossfade-editor");
+}
+
 TEST_CASE(
 	"the crossfade editor edits splice points with the Overlap controls and shows the Splice Point Offset", "[ui]")
 {

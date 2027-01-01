@@ -18,6 +18,7 @@
 #include "engine/midi/controllerlanes.h"
 #include "engine/midi/drummaps.h"
 #include "engine/midi/dynamics.h"
+#include "engine/midi/hermode.h"
 #include "engine/midi/midivalues.h"
 #include "engine/midi/patterns.h"
 #include "engine/midi/trackchannel.h"
@@ -2028,6 +2029,200 @@ namespace gnubase::engine
 					point.gap = false; // its value is 0
 		}
 
+		// Hermode tuning (#3375, reference manual pp. 1101-1103): the project's HMT type and depth retune the notes of
+		// channels with Apply Tuning, following the notes of channels with Use for Analysis that sound at the same
+		// time, also when another track's solo silences them. The retuning reaches the instrument as the notes' Tuning
+		// note expressions, added to any tuning a note has of its own, at its start and whenever a note that starts
+		// changes the sounding harmony. Notes that end leave the tuning of those that still sound as it was.
+		void applyHermode(const Project& project, RenderSnapshot& snapshot)
+		{
+			const midi::HmtType type = midi::hmtTypeFromString(project.setup.hmtType).value_or(midi::HmtType::None);
+			if (type == midi::HmtType::None || project.setup.hmtDepth <= 0)
+				return;
+			const uint32_t tuning = plugin::expressionId(plugin::NoteExpression::Tuning);
+			const double depth =
+				static_cast<double>(std::clamp(project.setup.hmtDepth, 0, midi::g_hmtMaxDepth)) / 100.0;
+			struct Voice
+			{
+				size_t channel = 0;
+				RenderNote* note = nullptr;
+				bool analysis = false;
+				bool tuned = false;
+				bool emits = false;
+			};
+			std::vector<Voice> voices;
+			for (size_t c = 0; c < snapshot.channels.size(); ++c)
+			{
+				RenderChannel& channel = snapshot.channels[c];
+				const bool enabled = project.trackById.at(channel.track).enabled;
+				const bool bypass = channel.modifiers.bypass;
+				const bool heard = !channel.quiet && !channel.muted && !bypass && enabled;
+				const bool analyzes = channel.modifiers.useForAnalysis && !bypass && enabled && !channel.muted;
+				const bool applies = channel.modifiers.applyTuning && heard;
+				if (!analyzes && !applies)
+					continue;
+				const bool tunedFlag = channel.modifiers.applyTuning && !bypass;
+				const auto add = [&](std::vector<RenderNote>& notes, bool analysis, bool tuned, bool emits)
+				{
+					for (RenderNote& note : notes)
+					{
+						if (note.keySwitch || note.end <= note.start)
+							continue;
+						voices.push_back({c, &note, analysis, tuned, emits});
+					}
+				};
+				if (channel.quiet && channel.type == TrackType::Midi)
+				{
+					if (analyzes)
+						add(channel.analysisNotes, true, tunedFlag, false);
+					continue;
+				}
+				if (channel.quiet || channel.muted)
+				{
+					if (analyzes)
+						add(channel.notes, true, tunedFlag, false);
+					continue;
+				}
+				if (channel.modifiers.useForAnalysis || channel.modifiers.applyTuning)
+					add(channel.notes, analyzes, tunedFlag, applies);
+			}
+			if (voices.empty())
+				return;
+
+			std::vector<size_t> order(voices.size());
+			std::iota(order.begin(), order.end(), size_t{0});
+			std::stable_sort(order.begin(), order.end(),
+				[&voices](size_t a, size_t b) { return voices[a].note->start < voices[b].note->start; });
+			struct Segment
+			{
+				time::Samples time = 0;
+				double cents = 0.0;
+			};
+			std::vector<std::vector<Segment>> segments(voices.size());
+			std::vector<midi::HmtNote> sounding;
+			std::vector<double> cents;
+			std::vector<size_t> active;
+			std::array<double, 128> previous{};
+			size_t next = 0;
+			while (next < order.size())
+			{
+				const time::Samples at = voices[order[next]].note->start;
+				active.erase(std::remove_if(active.begin(), active.end(),
+								 [&voices, at](size_t v) { return voices[v].note->end <= at; }),
+					active.end());
+				while (next < order.size() && voices[order[next]].note->start == at)
+					active.push_back(order[next++]);
+				sounding.resize(active.size());
+				cents.resize(active.size());
+				for (size_t i = 0; i < active.size(); ++i)
+				{
+					const Voice& voice = voices[active[i]];
+					sounding[i] = {voice.note->pitch, voice.analysis, voice.tuned};
+				}
+				midi::hermodeOffsets(sounding.data(), active.size(), type, project.setup.hmtDepth,
+					type == midi::HmtType::Baroque ? previous.data() : nullptr, cents.data());
+				if (type == midi::HmtType::Baroque)
+					for (size_t i = 0; i < active.size(); ++i)
+						if (sounding[i].analysis)
+						{
+							const double raw = cents[i] / depth;
+							const int pitchClass = ((sounding[i].pitch % 12) + 12) % 12;
+							for (int pitch = pitchClass; pitch < 128; pitch += 12)
+								previous[static_cast<size_t>(pitch)] = raw;
+						}
+				for (size_t i = 0; i < active.size(); ++i)
+				{
+					const size_t v = active[i];
+					if (!voices[v].emits)
+						continue;
+					std::vector<Segment>& list = segments[v];
+					if (list.empty() ? cents[i] != 0.0 : list.back().cents != cents[i])
+						list.push_back({at, cents[i]});
+				}
+			}
+
+			struct OwnPoint
+			{
+				time::Samples position = 0;
+				double value = 0.0;
+				size_t index = 0;
+			};
+			const auto offsetAt = [](const std::vector<Segment>& list, time::Samples at)
+			{
+				const auto found = std::upper_bound(list.begin(), list.end(), at,
+					[](time::Samples time, const Segment& segment) { return time < segment.time; });
+				return found == list.begin() ? 0.0 : std::prev(found)->cents;
+			};
+			std::vector<std::vector<size_t>> byChannel(snapshot.channels.size());
+			for (size_t v = 0; v < voices.size(); ++v)
+				if (voices[v].emits)
+					byChannel[voices[v].channel].push_back(v);
+			for (size_t c = 0; c < byChannel.size(); ++c)
+			{
+				if (byChannel[c].empty())
+					continue;
+				RenderChannel& channel = snapshot.channels[c];
+				const auto keyOf = [](uint8_t pitch, uint8_t channelNumber, uint32_t output)
+				{ return std::make_tuple(pitch, channelNumber, output); };
+				std::map<std::tuple<uint8_t, uint8_t, uint32_t>, std::vector<size_t>> ownByNote;
+				for (size_t e = 0; e < channel.expressions.size(); ++e)
+					if (channel.expressions[e].type == tuning)
+					{
+						const RenderExpression& point = channel.expressions[e];
+						ownByNote[keyOf(point.pitch, point.channel, point.output)].push_back(e);
+					}
+				for (auto& [key, indices] : ownByNote)
+					std::stable_sort(indices.begin(), indices.end(), [&channel](size_t a, size_t b)
+						{ return channel.expressions[a].position < channel.expressions[b].position; });
+				std::vector<bool> adjusted(channel.expressions.size(), false);
+				std::vector<RenderExpression> added;
+				for (const size_t v : byChannel[c])
+				{
+					RenderNote& note = *voices[v].note;
+					std::vector<OwnPoint> own;
+					if (const auto found = ownByNote.find(keyOf(note.pitch, note.channel, note.output));
+						found != ownByNote.end())
+					{
+						const std::vector<size_t>& indices = found->second;
+						const auto first = std::lower_bound(indices.begin(), indices.end(), note.start,
+							[&channel](size_t index, time::Samples start)
+							{ return channel.expressions[index].position < start; });
+						for (auto it = first; it != indices.end(); ++it)
+						{
+							const size_t index = *it;
+							const RenderExpression& point = channel.expressions[index];
+							if (point.position >= note.end && point.releaseOf != note.end)
+								break;
+							if (adjusted[index])
+								continue;
+							adjusted[index] = true;
+							own.push_back({point.position, point.value, index});
+						}
+					}
+					const std::vector<Segment>& list = segments[v];
+					for (const OwnPoint& point : own)
+						channel.expressions[point.index].value = point.value + (offsetAt(list, point.position) / 100.0);
+					for (const Segment& segment : list)
+					{
+						if (segment.time < note.start || segment.time >= note.end)
+							continue;
+						const auto at = std::lower_bound(own.begin(), own.end(), segment.time,
+							[](const OwnPoint& point, time::Samples time) { return point.position < time; });
+						if (at != own.end() && at->position == segment.time)
+							continue;
+						const auto after = std::upper_bound(own.begin(), own.end(), segment.time,
+							[](time::Samples time, const OwnPoint& point) { return time < point.position; });
+						const double ownValue = after == own.begin() ? 0.0 : std::prev(after)->value;
+						added.push_back({segment.time, note.pitch, note.channel, tuning,
+							ownValue + (segment.cents / 100.0), note.output});
+						if (segment.time == note.start)
+							note.startsWith |= initialBit(tuning);
+					}
+				}
+				channel.expressions.insert(channel.expressions.end(), added.begin(), added.end());
+			}
+		}
+
 		// Moves by the delay, sorts and merges what a channel plays. early: some of it plays earlier by a delay.
 		void finishChannel(const Project& project, RenderChannel& channel, bool early)
 		{
@@ -2111,6 +2306,18 @@ namespace gnubase::engine
 				}
 			}
 		}
+
+		// A quiet MIDI channel's notes for Hermode tuning's analysis (#3375), which don't play.
+		void compileAnalysisNotes(const Project& project, ObjectId partId, const MidiPart& part,
+			const ChordFollower& follower, RenderChannel& channel)
+		{
+			RenderChannel analysis;
+			analysis.modifiers = channel.modifiers;
+			analysis.expressionBypass = channel.expressionBypass;
+			analysis.soundOutputs = channel.soundOutputs;
+			compilePart(project, partId, part, follower, analysis, channel.delay, nullptr);
+			channel.analysisNotes.insert(channel.analysisNotes.end(), analysis.notes.begin(), analysis.notes.end());
+		}
 	}
 
 	std::unique_ptr<const RenderSnapshot> compile(const Project& project, uint64_t revision,
@@ -2125,8 +2332,6 @@ namespace gnubase::engine
 		snapshot->signatures = project.signatures;
 		snapshot->frameRate = project.setup.frameRate;
 		snapshot->startTime = project.setup.startTime;
-		snapshot->soloNotes = project.soloNotes;
-		snapshot->soloParts = project.soloParts;
 		ArrangerPlan plan = arrangerPlan(project);
 		if (previous != nullptr && *previous->arranger == plan)
 		{
@@ -2303,6 +2508,8 @@ namespace gnubase::engine
 			render.device = channel.device;
 			render.inputChannel = static_cast<int8_t>(midi::trackMidiChannel(project, trackId).value_or(-1));
 			render.modifiers = channel.modifiers;
+			render.hmtType = midi::hmtTypeFromString(project.setup.hmtType).value_or(midi::HmtType::None);
+			render.hmtDepth = project.setup.hmtDepth;
 			render.expressionBypass = channel.noteExpression.bypass;
 			render.expressesMidi = channel.noteExpression.recordMidi;
 			render.overdubsExpression = channel.noteExpression.overdub;
@@ -2501,8 +2708,9 @@ namespace gnubase::engine
 				{
 					render.midiSendOutputs[s] = target->second;
 					// A MIDI track plays into the instrument it sends notes to, as into its output: solo keeps the
-					// two heard together. An instrument track's MIDI send plays while solo silences its audio.
-					if (render.type == TrackType::Midi)
+					// two heard together. An instrument track's MIDI send plays while solo silences its audio, but for
+					// one that solo silences with its track.
+					if (render.type == TrackType::Midi || render.midiSends.slots[s].followsMute)
 						feeds[static_cast<size_t>(channelIndex.at(render.id))].push_back(
 							static_cast<size_t>(target->second));
 				}
@@ -2711,9 +2919,15 @@ namespace gnubase::engine
 									early.insert(to.id);
 							}
 			// A soloed-out or disabled MIDI track's notes would still reach its instrument. A muted one's play into its
-			// strip, whose mute drops them and keeps the latest controller values for unmuting (ChannelStrip).
+			// strip, whose mute drops them and keeps the latest controller values for unmuting (ChannelStrip). Its
+			// notes are still compiled for Hermode tuning's analysis when another track's solo silences it.
 			if (channel.quiet && channel.type == TrackType::Midi)
+			{
+				if (channel.modifiers.useForAnalysis && !channel.modifiers.bypass && !channel.muted &&
+					project.trackById.at(part.track).enabled)
+					compileAnalysisNotes(project, id, compiled, follower(part.track), channel);
 				continue;
+			}
 			compilePart(project, id, compiled, follower(part.track), channel, channel.delay, &slotNotes[part.track]);
 			if (!preNotes(channel))
 				continue;
@@ -2897,6 +3111,7 @@ namespace gnubase::engine
 		applyVcaFaders(project, vcaCurves, *snapshot);
 
 		renderChordTrack(project, *snapshot);
+		applyHermode(project, *snapshot);
 		for (RenderChannel& channel : snapshot->channels)
 			finishChannel(project, channel, channel.delay < 0 || early.count(channel.id) != 0);
 		for (auto& [track, feed] : layerFeeds)

@@ -5,8 +5,8 @@
 {
 	body
 	{
-		background-color: #090b18;
-		color: #f1f4ff;
+		background-color: #080a16;
+		color: #eef1ff;
 		font-family: Inter;
 		font-size: 13dp;
 	}
@@ -23,7 +23,7 @@
 	.text-small
 	{
 		font-size: 11dp;
-		color: #aeb7d0;
+		color: #98a2c4;
 	}
 	.text-label
 	{
@@ -41,11 +41,11 @@
 	}
 	.text-muted
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 	}
 	.text-accent
 	{
-		color: #10dff2;
+		color: #12dff0;
 	}
 	.counter
 	{
@@ -53,52 +53,48 @@
 	}
 	svg.icon
 	{
-		image-color: #f1f4ff;
+		image-color: #eef1ff;
 	}
 	svg.icon.accent
 	{
-		image-color: #10dff2;
+		image-color: #12dff0;
 	}
 	svg.icon.muted
 	{
-		image-color: #aeb7d0;
+		image-color: #98a2c4;
 	}
 	svg.icon.danger
 	{
-		image-color: #ff5270;
+		image-color: #ff4d6a;
 	}
 	svg.icon.warning
 	{
-		image-color: #ffc44d;
+		image-color: #ffc04a;
 	}
 	.dialog, dialog
 	{
-		decorator: svg-ninepatch(dialog.svg, 6 6 6 6);
+		decorator: svg-ninepatch(dialog.svg, 9 9 9 9);
 	}
 	.dialog-titlebar
 	{
-		decorator: svg-ninepatch(dialog-titlebar.svg, 6 6 6 6);
+		decorator: svg-ninepatch(dialog-titlebar.svg, 9 9 2 9);
 		font-weight: 600;
 	}
 	.panel
 	{
-		decorator: svg-ninepatch(panel.svg, 6 6 6 6);
+		decorator: svg-ninepatch(panel.svg, 9 9 9 9);
 	}
 	.panel-header
 	{
 		decorator: svg-ninepatch(panel-header.svg, 6 6 6 6);
-		color: #aeb7d0;
+		color: #98a2c4;
 		font-size: 12dp;
-	}
-	.toolbar
-	{
-		decorator: svg-ninepatch(toolbar.svg, 6 6 6 6);
 	}
 	.display, valuefield
 	{
 		decorator: svg-ninepatch(display.svg, 6 6 6 6);
 		font-family: JetBrains Mono;
-		color: #f1f4ff;
+		color: #eef1ff;
 	}
 	.tooltip, tooltip
 	{
@@ -119,11 +115,11 @@
 	}
 	menuitem:disabled
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 	}
 	menuitem.checked
 	{
-		color: #10dff2;
+		color: #12dff0;
 	}
 	.menu-separator, menuseparator
 	{
@@ -143,27 +139,27 @@
 	}
 	listitem.drop-before
 	{
-		border-top-color: #10dff2;
+		border-top-color: #12dff0;
 	}
 	listitem.drop-after
 	{
-		border-bottom-color: #10dff2;
+		border-bottom-color: #12dff0;
 	}
 	listitem.drop-into
 	{
-		background-color: #106578;
+		background-color: #126679;
 	}
 	.remote-cell.drop-target
 	{
-		background-color: #104759;
+		background-color: #12485c;
 	}
 	.search-match
 	{
-		background-color: #105b6d;
+		background-color: #125c6f;
 	}
 	#settings-results .result-place
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 		font-size: 11dp;
 	}
 	.arranger-row.current
@@ -172,19 +168,19 @@
 	}
 	.arranger-row.selected
 	{
-		background-color: #104759;
+		background-color: #12485c;
 	}
 	.inspector-row.quick-control.selected
 	{
-		background-color: #104759;
+		background-color: #12485c;
 	}
 	.remote-inspector-section.selected, .remote-switch.selected
 	{
-		background-color: #104759;
+		background-color: #12485c;
 	}
 	listview thead td.sorted
 	{
-		color: #10dff2;
+		color: #12dff0;
 	}
 	listview thead td .sort-arrow
 	{
@@ -192,39 +188,16 @@
 	}
 	th
 	{
-		border-bottom-color: #303754;
+		border-bottom-color: #2f375c;
 	}
 	tfoot td
 	{
-		border-top-color: #303754;
-	}
-	tabset tabs
-	{
-		decorator: svg-ninepatch(tabbar.svg, 6 6 6 6);
-	}
-	tabset tab
-	{
-		decorator: svg-ninepatch(tab-normal.svg, 6 6 6 6);
-		color: #aeb7d0;
-	}
-	tabset tab:hover
-	{
-		decorator: svg-ninepatch(tab-hover.svg, 6 6 6 6);
-		color: #f1f4ff;
-	}
-	tabset tab:selected
-	{
-		decorator: svg-ninepatch(tab-active.svg, 6 6 6 6);
-		color: #f1f4ff;
-	}
-	[tabbar=bottom] tabset tab:selected
-	{
-		decorator: svg-ninepatch(tab-active-bottom.svg, 6 6 6 6);
+		border-top-color: #2f375c;
 	}
 	button
 	{
 		decorator: svg-ninepatch(button-normal.svg, 6 6 6 6);
-		color: #f1f4ff;
+		color: #eef1ff;
 	}
 	button:hover
 	{
@@ -241,7 +214,7 @@
 	button.suspended
 	{
 		decorator: svg-ninepatch(button-normal.svg, 6 6 6 6);
-		color: #ffc44d;
+		color: #ffc04a;
 	}
 	button.tapping
 	{
@@ -250,12 +223,12 @@
 	button:disabled
 	{
 		decorator: svg-ninepatch(button-disabled.svg, 6 6 6 6);
-		color: #aeb7d0;
+		color: #98a2c4;
 	}
 	button.primary
 	{
 		decorator: svg-ninepatch(button-primary-normal.svg, 6 6 6 6);
-		color: #090b18;
+		color: #0a0c18;
 	}
 	button.primary:hover
 	{
@@ -267,115 +240,119 @@
 	}
 	button svg.icon
 	{
-		image-color: #f1f4ff;
+		image-color: #eef1ff;
 	}
 	button:disabled svg.icon
 	{
-		image-color: #aeb7d0;
+		image-color: #98a2c4;
 	}
 	button.primary svg.icon
 	{
-		image-color: #090b18;
+		image-color: #0a0c18;
 	}
 	button.toggle
 	{
 		decorator: svg-ninepatch(toggle-off.svg, 6 6 6 6);
-		color: #aeb7d0;
+		color: #98a2c4;
 		font-size: 11dp;
 		font-weight: 600;
+	}
+	button.toggle:not(.checked) svg.icon
+	{
+		image-color: #98a2c4;
 	}
 	button.toggle:hover
 	{
 		decorator: svg-ninepatch(toggle-hover.svg, 6 6 6 6);
-		color: #f1f4ff;
+		color: #eef1ff;
 	}
 	button.toggle.checked
 	{
 		decorator: svg-ninepatch(toggle-on.svg, 6 6 6 6);
-		color: #f1f4ff;
+		color: #eef1ff;
 	}
 	button.toggle.mute.checked
 	{
 		decorator: svg-ninepatch(toggle-mute.svg, 6 6 6 6);
-		color: #f1f4ff;
+		color: #0a0c18;
 	}
 	button.toggle.solo.checked
 	{
 		decorator: svg-ninepatch(toggle-solo.svg, 6 6 6 6);
-		color: #f1f4ff;
+		color: #0a0c18;
 	}
 	button.toggle.record.checked
 	{
 		decorator: svg-ninepatch(toggle-record.svg, 6 6 6 6);
-		color: #f1f4ff;
+		color: #0a0c18;
 	}
 	button.toggle.monitor.checked
 	{
 		decorator: svg-ninepatch(toggle-monitor.svg, 6 6 6 6);
-		color: #f1f4ff;
+		color: #0a0c18;
 	}
 	button.toggle.listen.checked
 	{
 		decorator: svg-ninepatch(toggle-monitor.svg, 6 6 6 6);
-		color: #f1f4ff;
+		color: #0a0c18;
 	}
 	button.toggle.checked:not(:disabled) svg.icon
 	{
-		image-color: #f1f4ff;
+		image-color: #eef1ff;
 	}
 	button.toggle.record.checked:not(:disabled) svg.icon
 	{
-		image-color: #f1f4ff;
+		image-color: #0a0c18;
 	}
 	button.toggle.monitor.checked:not(:disabled) svg.icon
 	{
-		image-color: #f1f4ff;
+		image-color: #0a0c18;
 	}
 	button.toggle.solo.defeated
 	{
 		decorator: svg-ninepatch(toggle-hover.svg, 6 6 6 6);
-		color: #10dff2;
+		color: #12dff0;
 	}
 	button.toggle.write.checked, button.toggle.automation-write.checked
 	{
 		decorator: svg-ninepatch(toggle-record.svg, 6 6 6 6);
-		color: #f1f4ff;
+		color: #0a0c18;
 	}
 	button.toggle.write.checked svg.icon, button.toggle.automation-write.checked svg.icon
 	{
-		image-color: #f1f4ff;
+		image-color: #0a0c18;
 	}
 	button.toggle.write.writing, button.toggle.automation-write.writing
 	{
 		decorator: svg-ninepatch(toggle-mute.svg, 6 6 6 6);
-		color: #f1f4ff;
+		color: #0a0c18;
 	}
 	button.toggle.write.writing svg.icon, button.toggle.automation-write.writing svg.icon
 	{
-		image-color: #f1f4ff;
+		image-color: #0a0c18;
 	}
 	button.toggle.write.writing-plugin
 	{
 		decorator: svg-ninepatch(toggle-off.svg, 6 6 6 6);
-		color: #ffc44d;
+		color: #ffc04a;
 	}
 	button.toggle.write.writing-plugin svg.icon
 	{
-		image-color: #ffc44d;
+		image-color: #ffc04a;
 	}
 	button.toggle.trim.checked
 	{
 		decorator: svg-ninepatch(toggle-mute.svg, 6 6 6 6);
-		color: #f1f4ff;
+		color: #0a0c18;
 	}
 	button.toggle.trim.checked svg.icon
 	{
-		image-color: #f1f4ff;
+		image-color: #0a0c18;
 	}
 	input.text, input.password, textarea
 	{
 		decorator: svg-ninepatch(field-normal.svg, 6 6 6 6);
-		color: #f1f4ff;
+		color: #eef1ff;
 	}
 	input.text:focus, input.password:focus, textarea:focus
 	{
@@ -384,17 +361,17 @@
 	input.text:disabled, input.password:disabled, textarea:disabled
 	{
 		decorator: svg-ninepatch(field-disabled.svg, 6 6 6 6);
-		color: #aeb7d0;
+		color: #98a2c4;
 	}
 	input.text selection, input.password selection, textarea selection
 	{
-		background-color: #147488;
-		color: #f1f4ff;
+		background-color: #18778f;
+		color: #eef1ff;
 	}
 	select
 	{
 		decorator: svg-ninepatch(dropdown-normal.svg, 6 6 6 6);
-		color: #f1f4ff;
+		color: #eef1ff;
 	}
 	select:hover
 	{
@@ -406,12 +383,12 @@
 	}
 	select.unsupported
 	{
-		color: #ffc44d;
+		color: #ffc04a;
 	}
 	select:disabled
 	{
 		decorator: svg-ninepatch(field-disabled.svg, 6 6 6 6);
-		color: #aeb7d0;
+		color: #98a2c4;
 	}
 	select selectarrow, .dropdown-arrow
 	{
@@ -443,11 +420,11 @@
 	}
 	input.range slidertrack, progress, .slider-track
 	{
-		decorator: svg-ninepatch(slider-track.svg, 1 1 1 1);
+		decorator: svg-ninepatch(slider-track.svg, 3 3 3 3);
 	}
 	input.range sliderprogress, progress fill, .slider-fill
 	{
-		decorator: svg-ninepatch(slider-fill.svg, 1 1 1 1);
+		decorator: svg-ninepatch(slider-fill.svg, 3 3 3 3);
 	}
 	input.range sliderbar, .slider-thumb
 	{
@@ -455,35 +432,43 @@
 	}
 	scrollbarvertical slidertrack
 	{
-		decorator: svg-ninepatch(scrollbar-track-vertical.svg, 3 3 3 3);
+		decorator: svg-ninepatch(scrollbar-track-vertical.svg, 5 4 5 4);
 	}
 	scrollbarvertical sliderbar
 	{
-		decorator: svg-ninepatch(scrollbar-thumb-vertical.svg, 2 2 2 2);
+		decorator: svg-ninepatch(scrollbar-thumb-vertical.svg, 6 4 6 4);
 	}
 	scrollbarvertical sliderbar:hover, scrollbarvertical sliderbar:active
 	{
-		decorator: svg-ninepatch(scrollbar-thumb-vertical-hover.svg, 2 2 2 2);
+		decorator: svg-ninepatch(scrollbar-thumb-vertical-hover.svg, 6 4 6 4);
 	}
 	scrollbarhorizontal slidertrack
 	{
-		decorator: svg-ninepatch(scrollbar-track-horizontal.svg, 3 3 3 3);
+		decorator: svg-ninepatch(scrollbar-track-horizontal.svg, 4 5 4 5);
 	}
 	scrollbarhorizontal sliderbar
 	{
-		decorator: svg-ninepatch(scrollbar-thumb-horizontal.svg, 2 2 2 2);
+		decorator: svg-ninepatch(scrollbar-thumb-horizontal.svg, 4 6 4 6);
 	}
 	scrollbarhorizontal sliderbar:hover, scrollbarhorizontal sliderbar:active
 	{
-		decorator: svg-ninepatch(scrollbar-thumb-horizontal-hover.svg, 2 2 2 2);
+		decorator: svg-ninepatch(scrollbar-thumb-horizontal-hover.svg, 4 6 4 6);
 	}
 	scrollbarcorner
 	{
-		background-color: #0b0e1d;
+		background-color: #0c0e1d;
 	}
 	.knob
 	{
 		decorator: svg(knob-base.svg);
+	}
+	knob-arc
+	{
+		color: #12dff0;
+	}
+	knob:disabled knob-arc
+	{
+		color: #98a2c4;
 	}
 	.knob-pointer
 	{
@@ -499,7 +484,7 @@
 	}
 	.meter
 	{
-		decorator: svg-ninepatch(meter-background.svg, 1 1 1 1);
+		decorator: svg-ninepatch(meter-background.svg, 3 3 3 3);
 	}
 	.meter-fill
 	{
@@ -515,11 +500,11 @@
 	}
 	.meter-handle
 	{
-		background-color: #aeb7d0;
+		background-color: #98a2c4;
 	}
 	.meter-handle.selected
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.tree-toggle
 	{
@@ -544,7 +529,7 @@
 	.color-swatch.replacement
 	{
 		border-width: 2dp;
-		border-color: #f1f4ff;
+		border-color: #eef1ff;
 	}
 	.splitter-grip-vertical
 	{
@@ -556,53 +541,55 @@
 	}
 	event-lanes
 	{
-		color: #156075;
-		stroke-color: #10dff2;
+		color: #18647e;
+		stroke-color: #12dff0;
 		stroke-width: 1dp;
 	}
 	waveform
 	{
-		color: #10dff2;
+		color: #12dff0;
 	}
 	event-names
 	{
-		color: #f1f4ff;
+		color: #eef1ff;
 		font-size: 11dp;
+		font-weight: 500;
+		stroke-color: #12162ab3;
 	}
 	part-contents
 	{
-		color: #f1f4ff;
-		stroke-color: #aeb7d0;
+		color: #eef1ff;
+		stroke-color: #98a2c4;
 		stroke-width: 1dp;
 	}
 	curve
 	{
-		stroke-color: #e12ad8;
+		stroke-color: #b45cff;
 		stroke-width: 2dp;
 	}
 	fadedisplay[disabled] curve
 	{
-		color: #aeb7d0;
-		stroke-color: #aeb7d0;
+		color: #98a2c4;
+		stroke-color: #98a2c4;
 	}
 	crossfadedisplay .area
 	{
-		background-color: #10394b;
+		background-color: #123a4e;
 	}
 	crossfadedisplay waveform.in
 	{
-		color: #75e8f8;
+		color: #75e7f7;
 	}
 	ruler
 	{
-		color: #aeb7d0;
-		stroke-color: #303754;
+		color: #98a2c4;
+		stroke-color: #2f375c;
 		stroke-width: 1dp;
 		font-size: 11dp;
 	}
 	.event-display
 	{
-		background-color: #090b18;
+		background-color: #080a16;
 	}
 	.event-display event-lanes.events, .event-display event-lanes.muted-events, .event-display event-lanes.selected-events, .event-display event-lanes.folder-data, .event-display .marker-events, .event-display fade-lines
 	{
@@ -610,10 +597,14 @@
 	}
 	.event-display event-lanes.events
 	{
-		color: #10dff273;
-		stroke-color: #64eaf7;
+		color: #12dff073;
+		stroke-color: #65eaf5;
 		own-fill-opacity: 0.45;
 		own-color-tint: #ffffff59;
+	}
+	.event-display event-lanes.events, .event-display event-lanes.muted-events, .event-display event-lanes.selected-events, .event-display event-names
+	{
+		event-radius: 3dp;
 	}
 	.event-display .waveforms waveform
 	{
@@ -626,287 +617,287 @@
 	}
 	.event-display event-names.muted-events
 	{
-		color: #777e94;
+		color: #69718e;
 	}
 	.event-display part-contents.muted-events
 	{
-		color: #777e94;
-		stroke-color: #777e94;
+		color: #69718e;
+		stroke-color: #69718e;
 	}
 	.event-display .overview
 	{
-		background-color: #101426;
+		background-color: #12162a;
 	}
 	.event-display .overview event-lanes
 	{
-		color: #106f82;
+		color: #127083;
 		stroke-color: transparent;
 	}
 	.event-display .overview-view
 	{
 		border-width: 1dp;
-		border-color: #10dff2;
-		background-color: #10dff226;
+		border-color: #12dff0;
+		background-color: #12dff026;
 	}
 	.event-display event-lanes.muted-events
 	{
-		color: #383d50;
-		stroke-color: #5c6174;
+		color: #343950;
+		stroke-color: #50566d;
 	}
 	.event-display event-lanes.selected-events
 	{
-		color: #f1f4ff29;
-		stroke-color: #f1f4ff;
+		color: #eef1ff29;
+		stroke-color: #eef1ff;
 	}
 	.event-display.highlight-selected-borders event-lanes.selected-events
 	{
-		stroke-color: #ff5270;
+		stroke-color: #ff4d6a;
 		stroke-width: 2dp;
 	}
 	.event-display fade-lines
 	{
-		color: #f1f4ff;
-		stroke-color: #f1f4ff;
+		color: #eef1ff;
+		stroke-color: #eef1ff;
 		stroke-width: 1dp;
 	}
 	.event-display event-lanes.folder-data
 	{
-		color: #105163;
+		color: #125265;
 		stroke-color: transparent;
 	}
 	.event-display ruler
 	{
-		background-color: #101426;
+		background-color: #12162a;
 	}
 	.event-display .project-cursor, .se-cursor, .se-overview-cursor, .list-editor .project-cursor, .key-editor .project-cursor, .audio-part-editor .project-cursor
 	{
-		background-color: #f1f4ff;
+		background-color: #eef1ff;
 	}
 	.event-display .punch-handle
 	{
-		background-color: #ff5270;
+		background-color: #ff4d6a;
 	}
 	.event-display .locator-range
 	{
-		background-color: #aeb7d059;
+		background-color: #98a2c459;
 	}
 	.event-display .locator-area
 	{
-		background-color: #aeb7d01f;
+		background-color: #98a2c41f;
 	}
 	.event-display .locator-handle
 	{
-		border-color: #aeb7d0;
+		border-color: #98a2c4;
 	}
 	.event-display .locator-range.cycle
 	{
-		background-color: #10dff259;
+		background-color: #12dff059;
 	}
 	.event-display .locator-area.cycle
 	{
-		background-color: #10dff21f;
+		background-color: #12dff01f;
 	}
 	.event-display .locator-handle.cycle
 	{
-		border-color: #10dff2;
+		border-color: #12dff0;
 	}
 	.event-display .locator-range.reversed
 	{
-		background-color: #9f7e3d59;
+		background-color: #a07c3d59;
 	}
 	.event-display .locator-area.reversed
 	{
-		background-color: #9f7e3d1f;
+		background-color: #a07c3d1f;
 	}
 	.event-display .locator-handle.reversed
 	{
-		border-color: #9f7e3d;
+		border-color: #a07c3d;
 	}
 	.event-display .locator-range.cycle.reversed
 	{
-		background-color: #ffc44d59;
+		background-color: #ffc04a59;
 	}
 	.event-display .locator-area.cycle.reversed
 	{
-		background-color: #ffc44d1f;
+		background-color: #ffc04a1f;
 	}
 	.event-display .locator-handle.cycle.reversed
 	{
-		border-color: #ffc44d;
+		border-color: #ffc04a;
 	}
 	.event-display .step-input-cursor, .event-display .step-input-handle
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.event-display .cross-hair-vertical, .event-display .cross-hair-horizontal
 	{
-		background-color: #5c6174;
+		background-color: #50566d;
 	}
 	.event-display .cutting-position
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.event-display .hitpoint-line, .event-display .hitpoint-handle
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.event-display event-lanes.grid-lines
 	{
-		color: #323646;
+		color: #2c3042;
 		stroke-color: transparent;
 	}
 	.event-display event-lanes.grid-accents.accent-1
 	{
-		color: #8d95ab;
+		color: #7b84a1;
 		stroke-color: transparent;
 	}
 	.event-display event-lanes.grid-accents.accent-2
 	{
-		color: #646a7d;
+		color: #575e76;
 		stroke-color: transparent;
 	}
 	.event-display event-lanes.grid-accents.accent-3
 	{
-		color: #4e5365;
+		color: #444a5f;
 		stroke-color: transparent;
 	}
 	.event-display event-lanes.grid-accents.accent-4
 	{
-		color: #3f4455;
+		color: #383c4f;
 		stroke-color: transparent;
 	}
 	.event-display event-lanes.snap-points
 	{
-		color: #e12ad8;
+		color: #b45cff;
 		stroke-color: transparent;
 	}
 	.event-display .marker-lines
 	{
-		stroke-color: #751a78;
+		stroke-color: #5e338a;
 		stroke-width: 1dp;
 	}
 	.event-display .marker-events
 	{
-		color: #e12ad840;
-		stroke-color: #e12ad8;
+		color: #b45cff40;
+		stroke-color: #b45cff;
 		stroke-width: 1dp;
 	}
 	.event-display .marker-label
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 		font-size: 11dp;
 	}
 	.event-display .marker-label.active
 	{
-		color: #f1f4ff;
+		color: #eef1ff;
 	}
 	.event-display .marker-label.selected
 	{
-		color: #090b18;
-		background-color: #e12ad8;
+		color: #0a0c18;
+		background-color: #b45cff;
 	}
 	.tempo-curve .tempo-line
 	{
-		stroke-color: #10dff2;
+		stroke-color: #12dff0;
 		stroke-width: 2dp;
 	}
 	.tempo-curve.inactive .tempo-line
 	{
-		stroke-color: #aeb7d0;
+		stroke-color: #98a2c4;
 	}
 	.tempo-curve .tempo-line.fixed-tempo
 	{
-		stroke-color: #10dff2;
+		stroke-color: #12dff0;
 	}
 	.tempo-curve .tempo-point
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.tempo-curve.inactive .tempo-point
 	{
-		background-color: #aeb7d0;
+		background-color: #98a2c4;
 	}
 	.tempo-curve .tempo-point.selected
 	{
-		background-color: #f1f4ff;
+		background-color: #eef1ff;
 	}
 	.tempo-editor .tempo-scale-label
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 		font-size: 11dp;
 	}
 	.tempo-editor .tool-rectangle
 	{
 		border-width: 1dp;
-		border-color: #10dff2;
-		background-color: #10dff21a;
+		border-color: #12dff0;
+		background-color: #12dff01a;
 	}
 	.signature-row .signature-event
 	{
-		color: #f1f4ff;
+		color: #eef1ff;
 		font-size: 11dp;
 		border-left-width: 1dp;
-		border-left-color: #e12ad8;
+		border-left-color: #b45cff;
 	}
 	.signature-row .signature-event.selected
 	{
-		color: #090b18;
-		background-color: #e12ad8;
+		color: #0a0c18;
+		background-color: #b45cff;
 	}
 	.signature-row .click
 	{
-		background-color: #e12ad8;
+		background-color: #b45cff;
 	}
 	.signature-row .click.accent-0
 	{
-		background-color: #aeb7d0;
+		background-color: #98a2c4;
 	}
 	.signature-row .click-pattern-open
 	{
-		color: #e12ad8;
+		color: #b45cff;
 	}
 	.signature-row .click-pattern-open:hover
 	{
-		color: #f1f4ff;
+		color: #eef1ff;
 	}
 	.signature-row .signature-bar
 	{
 		border-left-width: 1dp;
-		border-left-color: #303754;
+		border-left-color: #2f375c;
 	}
 	.transpose-row .transpose-event
 	{
-		color: #f1f4ff;
+		color: #eef1ff;
 		font-size: 11dp;
 		border-left-width: 1dp;
-		border-left-color: #10dff2;
+		border-left-color: #12dff0;
 	}
 	.chord-row .chord-event
 	{
-		color: #f1f4ff;
+		color: #eef1ff;
 		font-size: 11dp;
 		border-left-width: 1dp;
-		border-left-color: #e12ad8;
+		border-left-color: #b45cff;
 	}
 	.chord-row .chord-event.detected
 	{
 		border-right-width: 3dp;
-		border-right-color: #ffc44d;
+		border-right-color: #ffc04a;
 	}
 	.scale-row .scale-event
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 		font-size: 11dp;
 		border-left-width: 1dp;
-		border-left-color: #10dff2;
+		border-left-color: #12dff0;
 	}
 	.arranger-lane-row .arranger-lane-event
 	{
-		color: #f1f4ff;
+		color: #eef1ff;
 		font-size: 11dp;
-		background-color: #10dff240;
+		background-color: #12dff040;
 		border-width: 1dp;
-		border-color: #10dff2;
+		border-color: #12dff0;
 	}
 	.arranger-lane-row .arranger-lane-event.drawing
 	{
@@ -914,122 +905,122 @@
 	}
 	.arranger-lane-row .arranger-lane-event.selected
 	{
-		background-color: #e12ad880;
-		border-color: #f1f4ff;
+		background-color: #b45cff80;
+		border-color: #eef1ff;
 	}
 	.chord-pad
 	{
-		color: #f1f4ff;
-		background-color: #171c32;
+		color: #eef1ff;
+		background-color: #1c2240;
 		border-width: 1dp;
-		border-color: #303754;
-		border-radius: 3dp;
+		border-color: #2f375c;
+		border-radius: 4dp;
 	}
 	.chord-pad.unassigned
 	{
-		color: #aeb7d0;
-		background-color: #101426;
+		color: #98a2c4;
+		background-color: #12162a;
 	}
 	.chord-pad .chord-pad-degree, .chord-pad .chord-pad-key
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 		font-size: 11dp;
 	}
 	.chord-pad.reference
 	{
-		border-color: #ffc44d;
+		border-color: #ffc04a;
 	}
 	.chord-pad .chord-pad-reference
 	{
-		background-color: #ffc44d;
+		background-color: #ffc04a;
 	}
 	.chord-pad.selected
 	{
-		border-color: #f1f4ff;
+		border-color: #eef1ff;
 	}
 	.chord-pad.locked .chord-pad-key
 	{
-		color: #e12ad8;
+		color: #b45cff;
 	}
 	.chord-pad .chord-pad-adaptive
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 		border-radius: 999dp;
 	}
 	.chord-pad.triggered
 	{
-		background-color: #147488;
+		background-color: #18778f;
 	}
 	.chord-pad.listening
 	{
-		border-color: #ff5270;
+		border-color: #ff4d6a;
 	}
 	.chord-pad.drop-target
 	{
-		border-color: #39ddb2;
+		border-color: #2fd99a;
 	}
 	.chord-pad.level-0
 	{
-		border-bottom-color: #39ddb2;
+		border-bottom-color: #2fd99a;
 	}
 	.chord-pad.level-1
 	{
-		border-bottom-color: #ffc44d;
+		border-bottom-color: #ffc04a;
 	}
 	.chord-pad.level-2
 	{
-		border-bottom-color: #ff5270;
+		border-bottom-color: #ff4d6a;
 	}
 	.chord-pad .chord-pad-voicing
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 		font-size: 11dp;
 	}
 	.chord-pad .chord-pad-progress
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.chord-pad.black-key
 	{
-		background-color: #0f1222;
+		background-color: #101427;
 	}
 	.chord-pads-key.white
 	{
-		background-color: #f1f4ff;
+		background-color: #eef1ff;
 		border-width: 1dp;
-		border-color: #303754;
+		border-color: #2f375c;
 	}
 	.chord-pads-key.black
 	{
-		background-color: #090b18;
+		background-color: #080a16;
 	}
 	.chord-pads-key.remote
 	{
-		background-color: #80eaf8;
+		background-color: #80e8f8;
 	}
 	.chord-pads-key.black.remote
 	{
-		background-color: #0d8a9b;
+		background-color: #0e8a99;
 	}
 	.chord-pads-key.section, .chord-pads-key.black.section
 	{
-		background-color: #907135;
+		background-color: #906e33;
 	}
 	.chord-pads-key.modifier, .chord-pads-key.black.modifier
 	{
-		background-color: #39ddb2;
+		background-color: #2fd99a;
 	}
 	.chord-pads-key.hover, .chord-pads-key.black.hover
 	{
-		background-color: #ffc44d;
+		background-color: #ffc04a;
 	}
 	.chord-pads-key.played, .chord-pads-key.black.played
 	{
-		background-color: #e12ad8;
+		background-color: #b45cff;
 	}
 	.chord-proximity-reference
 	{
-		color: #10dff2;
+		color: #12dff0;
 	}
 	.chord-suggestion.recent .chord-suggestion-chord
 	{
@@ -1037,74 +1028,74 @@
 	}
 	.chord-suggestion
 	{
-		color: #f1f4ff;
+		color: #eef1ff;
 		border-left-width: 2dp;
-		border-left-color: #303754;
+		border-left-color: #2f375c;
 	}
 	.chord-suggestion.level-0
 	{
-		border-left-color: #39ddb2;
+		border-left-color: #2fd99a;
 	}
 	.chord-suggestion.level-1
 	{
-		border-left-color: #ffc44d;
+		border-left-color: #ffc04a;
 	}
 	.chord-suggestion.level-2
 	{
-		border-left-color: #ff5270;
+		border-left-color: #ff4d6a;
 	}
 	.chord-suggestion.in-key
 	{
-		border-left-color: #10dff2;
+		border-left-color: #12dff0;
 	}
 	.chord-suggestion .chord-suggestion-degree, .chord-pads-hint
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 		font-size: 11dp;
 	}
 	.event-display .range-selection
 	{
 		border-width: 1dp;
-		border-color: #f1f4ff;
-		background-color: #f1f4ff33;
+		border-color: #eef1ff;
+		background-color: #eef1ff33;
 	}
 	.event-display .range-selection .range-volume
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.event-display .tool-rectangle
 	{
 		border-width: 1dp;
-		border-color: #10dff2;
-		background-color: #10dff21a;
+		border-color: #12dff0;
+		background-color: #12dff01a;
 	}
 	.list-editor-rows .tool-rectangle
 	{
 		border-width: 1dp;
-		border-color: #10dff2;
-		background-color: #10dff21a;
+		border-color: #12dff0;
+		background-color: #12dff01a;
 	}
 	.list-editor-rows .list-editor-trim-line
 	{
 		height: 1dp;
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.track-list
 	{
-		background-color: #101426;
+		background-color: #12162a;
 	}
 	.track-list listitem
 	{
 		border-bottom-width: 1dp;
-		border-bottom-color: #303754;
+		border-bottom-color: #2f375c;
 	}
 	.track-list listitem.disabled
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 	}
 	.track-list listitem.frozen
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 	}
 	.track-list listitem.rendering .track-name
 	{
@@ -1112,7 +1103,11 @@
 	}
 	.track-list .drop-line
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
+	}
+	.track-list .track-controls select.marker-menu
+	{
+		font-size: 11dp;
 	}
 	.track-list .track-controls input.current-tempo, .track-list .track-controls select.tempo-type
 	{
@@ -1120,12 +1115,12 @@
 	}
 	.track-list .automation-rows
 	{
-		background-color: #0c101f;
+		background-color: #0d1020;
 	}
 	.track-list .automation-row
 	{
 		border-top-width: 1dp;
-		border-top-color: #303754;
+		border-top-color: #2f375c;
 	}
 	.track-list .automation-row.selected
 	{
@@ -1133,102 +1128,102 @@
 	}
 	.track-list .automation-row.writing
 	{
-		background-color: #ff527040;
+		background-color: #ff4d6a40;
 	}
 	.event-display .automation-lane.writing
 	{
-		background-color: #ff527026;
+		background-color: #ff4d6a26;
 	}
 	.event-display .automation-lane.writing .automation-curve, .event-display .automation-lane.writing .trim-curve
 	{
-		stroke-color: #ff5270;
+		stroke-color: #ff4d6a;
 	}
 	.event-display .automation-lane
 	{
-		background-color: #10142680;
+		background-color: #12162a80;
 		border-top-width: 1dp;
-		border-top-color: #303754;
+		border-top-color: #2f375c;
 	}
 	.event-display .automation-curve
 	{
-		color: #f1f4ff;
-		stroke-color: #e12ad8;
+		color: #eef1ff;
+		stroke-color: #b45cff;
 	}
 	.event-display .automation-lane.trimmed .automation-curve
 	{
-		stroke-color: #e12ad866;
+		stroke-color: #b45cff66;
 	}
 	.event-display .trimmed-curve
 	{
-		stroke-color: #e12ad8;
+		stroke-color: #b45cff;
 	}
 	.event-display .automation-lane.off .automation-curve
 	{
-		color: #aeb7d0;
-		stroke-color: #aeb7d0;
+		color: #98a2c4;
+		stroke-color: #98a2c4;
 	}
 	.event-display .automation-lane.off .trimmed-curve
 	{
-		stroke-color: #aeb7d0;
+		stroke-color: #98a2c4;
 	}
 	.event-display .automation-lane.off.trimmed .automation-curve
 	{
-		stroke-color: #aeb7d066;
+		stroke-color: #98a2c466;
 	}
 	.event-display .trim-curve
 	{
-		color: #f1f4ff;
-		stroke-color: #ffc44d;
+		color: #eef1ff;
+		stroke-color: #ffc04a;
 	}
 	.event-display .automation-lane.off .trim-curve
 	{
-		color: #aeb7d0;
-		stroke-color: #aeb7d0;
+		color: #98a2c4;
+		stroke-color: #98a2c4;
 	}
 	.event-display .static-value
 	{
-		stroke-color: #f1f4ff;
+		stroke-color: #eef1ff;
 		stroke-width: 1dp;
 	}
 	.event-display .combined-curve
 	{
-		stroke-color: #10dff2;
+		stroke-color: #12dff0;
 		stroke-width: 1dp;
 	}
 	.event-display .automation-editor
 	{
 		border-width: 1dp;
-		border-color: #e12ad8;
-		background-color: #e12ad81a;
+		border-color: #b45cff;
+		background-color: #b45cff1a;
 	}
 	.event-display .automation-scale
 	{
-		background-color: #e12ad8;
+		background-color: #b45cff;
 	}
 	.event-display .volume-curve-editor
 	{
 		border-width: 1dp;
-		border-color: #e12ad8;
-		background-color: #e12ad81a;
+		border-color: #b45cff;
+		background-color: #b45cff1a;
 	}
 	.mixer-channel
 	{
 		border-right-width: 1dp;
-		border-right-color: #303754;
+		border-right-color: #2f375c;
 	}
 	.mixer-channel.selected
 	{
-		background-color: #163b51;
-		border-right-color: #10dff2;
+		background-color: #1a405c;
+		border-right-color: #12dff0;
 	}
 	.mixer-drop-line
 	{
-		background-color: #39ddb2;
+		background-color: #2fd99a;
 	}
 	.mixer-channel-name.colored
 	{
 		color: #ffffff;
-		border-radius: 3dp;
+		border-radius: 4dp;
 	}
 	.mixer-channel-name.colored.bright
 	{
@@ -1236,128 +1231,147 @@
 	}
 	.mixer-clip, .track-clip
 	{
-		background-color: #303754;
+		background-color: #2f375c;
 	}
 	.mixer-clip.clipped, .track-clip.clipped
 	{
-		background-color: #ff5270;
+		background-color: #ff4d6a;
 	}
 	.mixer-reduction
 	{
-		background-color: #090b18;
+		background-color: #080a16;
 	}
 	.mixer-reduction-bar
 	{
-		background-color: #ffc44d;
+		background-color: #ffc04a;
+	}
+	modulator-graph
+	{
+		background-color: #0d1122;
+		border-radius: 4dp;
+	}
+	modulator-graph curve
+	{
+		stroke-color: #12dff0;
+	}
+	modulator-graph .modulator-node
+	{
+		background-color: #b45cff;
+		border-color: #eef1ff;
+		border-radius: 3dp;
+	}
+	modulator-graph .modulator-node:hover
+	{
+		background-color: #eef1ff;
 	}
 	eqdisplay
 	{
-		background-color: #090b18;
-		border-radius: 3dp;
+		background-color: #080a16;
+		border-radius: 4dp;
 	}
 	eqdisplay curve.grid
 	{
-		stroke-color: #303754;
+		stroke-color: #2f375c;
 		stroke-width: 1dp;
 	}
 	eqdisplay curve.line
 	{
-		stroke-color: #10dff2;
+		stroke-color: #12dff0;
 	}
 	eqdisplay curve.bypassed
 	{
-		stroke-color: #aeb7d0;
+		stroke-color: #98a2c4;
 		stroke-width: 1dp;
 	}
 	eqdisplay .eq-point
 	{
-		color: #090b18;
-		background-color: #e12ad8;
+		color: #0a0c18;
+		background-color: #b45cff;
 		border-radius: 6dp;
 		font-size: 9dp;
 	}
 	eqdisplay .eq-point:hover
 	{
-		background-color: #f1f4ff;
+		background-color: #eef1ff;
 	}
 	eqdisplay .eq-point.bypassed
 	{
-		background-color: #aeb7d0;
+		background-color: #98a2c4;
 	}
 	eqdisplay .eq-frequency, eqdisplay .eq-gain
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 		font-size: 8dp;
 	}
 	panner
 	{
-		background-color: #090b18;
-		border-radius: 3dp;
+		background-color: #080a16;
+		border-radius: 4dp;
 	}
 	panner curve.panner-room
 	{
-		stroke-color: #303754;
+		stroke-color: #2f375c;
 		stroke-width: 1dp;
 	}
 	panner curve.panner-overview-lines
 	{
-		stroke-color: #aeb7d0;
+		stroke-color: #98a2c4;
 		stroke-width: 1dp;
 	}
 	panner .panner-handle
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	panner .panner-side.left
 	{
-		background-color: #ffc44d;
+		background-color: #ffc04a;
 	}
 	panner .panner-side.right
 	{
-		background-color: #ff5270;
+		background-color: #ff4d6a;
 	}
 	panner .panner-effective
 	{
-		background-color: #aeb7d0;
+		background-color: #98a2c4;
 	}
 	panner .panner-speaker
 	{
-		color: #f1f4ff;
-		background-color: #171c32;
+		color: #eef1ff;
+		background-color: #1c2240;
 		border-width: 1dp;
-		border-color: #303754;
-		border-radius: 3dp;
+		border-color: #2f375c;
+		border-radius: 4dp;
 		font-size: 8dp;
 	}
 	panner .panner-speaker.solo
 	{
-		color: #090b18;
-		background-color: #10dff2;
-		border-color: #10dff2;
+		color: #0a0c18;
+		background-color: #12dff0;
+		border-color: #12dff0;
 	}
 	panner .panner-speaker.muted
 	{
-		color: #090b18;
-		background-color: #ffc44d;
-		border-color: #ffc44d;
+		color: #0a0c18;
+		background-color: #ffc04a;
+		border-color: #ffc04a;
 	}
 	panner .panner-speaker.disabled
 	{
-		color: #aeb7d0;
-		background-color: #171c32;
-		border-color: #303754;
+		color: #98a2c4;
+		background-color: #1c2240;
+		border-color: #2f375c;
 		opacity: .6;
 	}
 	panner .panner-zone
 	{
-		background-color: #171c32;
-		border-color: #303754;
-		border-radius: 3dp;
+		background-color: #1c2240;
+		border-color: #2f375c;
+		border-radius: 4dp;
 	}
 	panner .panner-zone.active
 	{
-		background-color: #10dff2;
-		border-color: #10dff2;
+		background-color: #12dff0;
+		border-color: #12dff0;
 	}
 	.mixer-fader-scale span, .mixer-meter-scale span, .meter-display .meter-scale span
 	{
@@ -1365,18 +1379,18 @@
 	}
 	.midi-editor .editor-part, .in-place-editor .editor-part
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 		border-width: 1dp;
-		border-color: #303754;
-		background-color: #14182c;
+		border-color: #2f375c;
+		background-color: #171c35;
 	}
 	.midi-editor .editor-part.editable, .in-place-editor .editor-part.editable
 	{
-		color: #f1f4ff;
+		color: #eef1ff;
 	}
 	.midi-editor .editor-part.active, .in-place-editor .editor-part.active, .editor-visibility-track.active
 	{
-		color: #10dff2;
+		color: #12dff0;
 	}
 	.editor-visibility-check
 	{
@@ -1392,204 +1406,204 @@
 	}
 	.editor-visibility-track.unavailable
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 	}
 	.key-editor-key
 	{
-		background-color: #c5c9d6;
-		color: #090b18;
+		background-color: #c4c8d9;
+		color: #080a16;
 		border-bottom-width: 1px;
-		border-bottom-color: #aeb7d0;
+		border-bottom-color: #98a2c4;
 		font-size: 8dp;
 	}
 	.key-editor-key.black
 	{
-		background-color: #090b18;
-		color: #f1f4ff;
-		border-bottom-color: #090b18;
+		background-color: #080a16;
+		color: #eef1ff;
+		border-bottom-color: #080a16;
 	}
 	.key-editor-key.mouse-pitch
 	{
-		background-color: #74d3e3;
+		background-color: #74d2e3;
 	}
 	.key-editor-key.black.mouse-pitch
 	{
-		background-color: #0c6a7a;
+		background-color: #0c6a78;
 	}
 	.key-editor-key.selected
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.key-editor-key.black.selected
 	{
-		background-color: #10dff2;
-		border-bottom-color: #10dff2;
+		background-color: #12dff0;
+		border-bottom-color: #12dff0;
 	}
 	.key-editor-grid
 	{
-		background-color: #101426;
+		background-color: #12162a;
 	}
 	.key-editor-row
 	{
 		border-bottom-width: 1px;
-		border-bottom-color: #20263d;
+		border-bottom-color: #202643;
 	}
 	.key-editor-row.black
 	{
-		background-color: #0c101f;
+		background-color: #0d1020;
 	}
 	.key-note
 	{
-		background-color: #1391a5;
+		background-color: #1693aa;
 		border-width: 1px;
-		border-color: #10dff2;
+		border-color: #12dff0;
 	}
 	.key-note.other-part
 	{
-		background-color: #3f4559;
-		border-color: #aeb7d0;
+		background-color: #3a4058;
+		border-color: #98a2c4;
 	}
 	.key-note.selected
 	{
-		background-color: #e12ad8;
-		border-color: #f1f4ff;
+		background-color: #b45cff;
+		border-color: #eef1ff;
 	}
 	.key-note.inactive
 	{
-		background-color: #3f4559;
-		border-color: #aeb7d0;
+		background-color: #3a4058;
+		border-color: #98a2c4;
 	}
 	.key-note.drawing
 	{
-		background-color: #10dff266;
+		background-color: #12dff066;
 	}
 	.key-note.muted
 	{
-		background-color: #6a7189;
-		border-color: #aeb7d0;
+		background-color: #606889;
+		border-color: #98a2c4;
 	}
 	.key-note.muted.selected
 	{
-		background-color: #c086d3;
+		background-color: #a28ad9;
 	}
 	.key-note-lyric
 	{
-		color: #f1f4ff;
+		color: #eef1ff;
 		font-size: 8dp;
 	}
 	.key-editor-velocity
 	{
-		color: #f1f4ff;
+		color: #eef1ff;
 		font-size: 8dp;
 	}
 	.key-editor-grid .tool-rectangle
 	{
 		border-width: 1dp;
-		border-color: #10dff2;
-		background-color: #10dff21a;
+		border-color: #12dff0;
+		background-color: #12dff01a;
 	}
 	.key-editor-grid .key-editor-range
 	{
 		border-width: 1dp;
-		border-color: #10dff2;
-		background-color: #10dff21a;
+		border-color: #12dff0;
+		background-color: #12dff01a;
 	}
 	.key-editor-trim-line
 	{
 		height: 1dp;
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.key-editor-step-cursor
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.key-editor-marker-line, .lane-marker-line
 	{
 		width: 1dp;
-		background-color: #751a78;
+		background-color: #5e338a;
 	}
 	.editor-grid .grid-bars
 	{
-		color: #6f768c;
+		color: #626a86;
 		stroke-color: transparent;
 	}
 	.editor-grid .grid-beats
 	{
-		color: #43485c;
+		color: #3d435b;
 		stroke-color: transparent;
 	}
 	.editor-grid .grid-steps
 	{
-		color: #292e41;
+		color: #272c43;
 		stroke-color: transparent;
 	}
 	.editor-grid .grid-accents.accent-1
 	{
-		color: #a6afc8;
+		color: #919bbc;
 		stroke-color: transparent;
 	}
 	.editor-grid .grid-accents.accent-2
 	{
-		color: #969fb6;
+		color: #848dad;
 		stroke-color: transparent;
 	}
 	.editor-grid .grid-accents.accent-3
 	{
-		color: #868ea6;
+		color: #767f9e;
 		stroke-color: transparent;
 	}
 	.editor-grid .grid-accents.accent-4
 	{
-		color: #777e94;
+		color: #69718e;
 		stroke-color: transparent;
 	}
 	.key-editor-ruler ruler
 	{
-		background-color: #101426;
+		background-color: #12162a;
 	}
 	.ruler-locator
 	{
-		background-color: #aeb7d0;
+		background-color: #98a2c4;
 	}
 	.ruler-locator.cycle
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.ruler-locator.reversed
 	{
-		background-color: #ff5270;
+		background-color: #ff4d6a;
 	}
 	.ruler-locator-range, .key-editor-locators
 	{
-		background-color: #aeb7d040;
+		background-color: #98a2c440;
 	}
 	.ruler-locator-range.cycle, .key-editor-locators.cycle
 	{
-		background-color: #10dff24d;
+		background-color: #12dff04d;
 	}
 	.ruler-locator-range.reversed, .key-editor-locators.reversed
 	{
-		background-color: #ff52704d;
+		background-color: #ff4d6a4d;
 	}
 	.part-border
 	{
-		color: #090b18;
-		background-color: #10dff2;
+		color: #0a0c18;
+		background-color: #12dff0;
 		font-size: 8dp;
 	}
 	.part-border-line
 	{
 		width: 1dp;
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.part-outside
 	{
-		background-color: #090b1899;
+		background-color: #080a1699;
 	}
 	.key-expression-step
 	{
 		height: 1px;
-		background-color: #f1f4ff;
+		background-color: #eef1ff;
 	}
 	.key-expression-type
 	{
@@ -1597,35 +1611,35 @@
 	}
 	.key-expression-editor
 	{
-		background-color: #171c32;
+		background-color: #1c2240;
 		border-width: 1px;
-		border-color: #10dff2;
+		border-color: #12dff0;
 	}
 	.key-expression-editor .key-expression-step
 	{
-		background-color: #e12ad8;
+		background-color: #b45cff;
 	}
 	.in-place-editor
 	{
-		background-color: #090b18;
+		background-color: #080a16;
 		border-bottom-width: 1px;
-		border-bottom-color: #303754;
+		border-bottom-color: #2f375c;
 	}
 	.key-editor-key.drum-sound
 	{
-		background-color: #171c32;
-		color: #f1f4ff;
+		background-color: #1c2240;
+		color: #eef1ff;
 		font-size: 10dp;
 	}
 	.key-editor-key.drum-sound.selected
 	{
-		background-color: #10dff2;
-		color: #090b18;
+		background-color: #12dff0;
+		color: #0a0c18;
 	}
 	.key-editor-key.drum-sound.drop-target
 	{
-		background-color: #e12ad8;
-		color: #090b18;
+		background-color: #b45cff;
+		color: #0a0c18;
 	}
 	.drum-sound-mute
 	{
@@ -1645,74 +1659,74 @@
 	}
 	.controller-lane-area
 	{
-		background-color: #101426;
+		background-color: #12162a;
 		border-bottom-width: 1px;
-		border-bottom-color: #303754;
+		border-bottom-color: #2f375c;
 	}
 	.controller-bar, .controller-step, .controller-ramp
 	{
-		background-color: #1391a5;
+		background-color: #1693aa;
 	}
 	.controller-bar.selected, .controller-step.selected, .controller-ramp.selected
 	{
-		background-color: #e12ad8;
+		background-color: #b45cff;
 	}
 	.controller-bar.inactive, .controller-step.inactive, .controller-ramp.inactive
 	{
-		background-color: #3f4559;
+		background-color: #3a4058;
 	}
 	.controller-step.symbol
 	{
 		font-size: 8dp;
 		border-left-width: 1px;
-		border-left-color: #303754;
+		border-left-color: #2f375c;
 	}
 	.controller-curve-handle
 	{
-		background-color: #e12ad8;
-		border-color: #f1f4ff;
+		background-color: #b45cff;
+		border-color: #eef1ff;
 	}
 	.controller-step.muted
 	{
-		background-color: #6a7189;
+		background-color: #606889;
 	}
 	.controller-step.muted.selected
 	{
-		background-color: #c086d3;
+		background-color: #a28ad9;
 	}
 	.controller-step.muted.inactive
 	{
-		background-color: #23283a;
+		background-color: #22273c;
 	}
 	.controller-lane[lane-kind=probability] .controller-bar, .controller-lane[lane-kind=velocityVariance] .controller-bar
 	{
 		background-color: transparent;
-		decorator: repeating-linear-gradient(to top, #1391a5 0dp, #1391a5 3dp, #1391a500 3dp, #1391a500 5dp);
+		decorator: repeating-linear-gradient(to top, #1693aa 0dp, #1693aa 3dp, #1693aa00 3dp, #1693aa00 5dp);
 	}
 	.controller-lane[lane-kind=probability] .controller-bar.selected, .controller-lane[lane-kind=velocityVariance] .controller-bar.selected
 	{
 		background-color: transparent;
-		decorator: repeating-linear-gradient(to top, #e12ad8 0dp, #e12ad8 3dp, #e12ad800 3dp, #e12ad800 5dp);
+		decorator: repeating-linear-gradient(to top, #b45cff 0dp, #b45cff 3dp, #b45cff00 3dp, #b45cff00 5dp);
 	}
 	.controller-lane[lane-kind=probability] .controller-bar.inactive, .controller-lane[lane-kind=velocityVariance] .controller-bar.inactive
 	{
 		background-color: transparent;
-		decorator: repeating-linear-gradient(to top, #3f4559 0dp, #3f4559 3dp, #3f455900 3dp, #3f455900 5dp);
+		decorator: repeating-linear-gradient(to top, #3a4058 0dp, #3a4058 3dp, #3a405800 3dp, #3a405800 5dp);
 	}
 	.articulation-name
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 		font-size: 8dp;
 	}
 	.articulation-row.sound-slots
 	{
 		border-bottom-width: 1px;
-		border-bottom-color: #303754;
+		border-bottom-color: #2f375c;
 	}
 	.sound-slot
 	{
-		background-color: #171c32;
-		color: #f1f4ff;
+		background-color: #1c2240;
+		color: #eef1ff;
 		font-size: 8dp;
 	}
 	.articulation-row.collapsed .articulation-item
@@ -1721,61 +1735,61 @@
 	}
 	.sound-slot.light
 	{
-		color: #090b18;
+		color: #080a16;
 	}
 	.sound-slot.dark
 	{
-		color: #f1f4ff;
+		color: #eef1ff;
 	}
 	.articulation-item.direction
 	{
-		background-color: #15566c;
+		background-color: #195b75;
 	}
 	.articulation-item.attribute
 	{
-		background-color: #1391a5;
+		background-color: #1693aa;
 	}
 	.articulation-item.reset
 	{
-		background-color: #aeb7d0;
+		background-color: #98a2c4;
 	}
 	.articulation-item.muted
 	{
-		background-color: #6a7189;
+		background-color: #606889;
 	}
 	.articulation-item.selected
 	{
-		background-color: #e12ad8;
+		background-color: #b45cff;
 	}
 	.articulation-item.inactive
 	{
-		background-color: #3f4559;
+		background-color: #3a4058;
 	}
 	.articulation-item.muted.selected
 	{
-		background-color: #c086d3;
+		background-color: #a28ad9;
 	}
 	.articulation-item.muted.inactive
 	{
-		background-color: #23283a;
+		background-color: #22273c;
 	}
 	.controller-lane-frame
 	{
 		border-width: 2dp;
-		border-color: #10dff2;
+		border-color: #12dff0;
 	}
 	.semitone-line
 	{
 		height: 1px;
-		background-color: #20263d;
+		background-color: #202643;
 	}
 	.semitone-line.zero
 	{
-		background-color: #696e81;
+		background-color: #686d85;
 	}
 	.semitone-label
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 		font-size: 8dp;
 	}
 	.poly-pressure-pitch
@@ -1788,444 +1802,444 @@
 	}
 	.pitchbend-control.on
 	{
-		background-color: #10dff2;
-		color: #090b18;
+		background-color: #12dff0;
+		color: #0a0c18;
 	}
 	.controller-range
 	{
 		border-width: 1px;
-		border-color: #10dff2;
-		background-color: #10dff21a;
+		border-color: #12dff0;
+		background-color: #12dff01a;
 	}
 	.controller-event-editor
 	{
 		border-width: 1px;
-		border-color: #e12ad8;
+		border-color: #b45cff;
 	}
 	.smart-handle
 	{
-		background-color: #e12ad8;
+		background-color: #b45cff;
 	}
 	#audio-part-editor-window .ape-rectangle, #audio-part-editor-lower .ape-rectangle
 	{
 		border-width: 1dp;
-		border-color: #10dff2;
-		background-color: #10dff21a;
+		border-color: #12dff0;
+		background-color: #12dff01a;
 	}
 	.ape-display
 	{
-		background-color: #101426;
+		background-color: #12162a;
 	}
 	.ape-display fade-lines
 	{
-		color: #f1f4ff;
-		stroke-color: #f1f4ff;
+		color: #eef1ff;
+		stroke-color: #eef1ff;
 		stroke-width: 1dp;
 	}
 	.ape-display .ape-range
 	{
 		border-width: 1dp;
-		border-color: #f1f4ff;
-		background-color: #f1f4ff33;
+		border-color: #eef1ff;
+		background-color: #eef1ff33;
 	}
 	.ape-lane
 	{
 		border-bottom-width: 1px;
-		border-bottom-color: #20263d;
+		border-bottom-color: #202643;
 	}
 	.ape-event
 	{
-		background-color: #15566c;
+		background-color: #195b75;
 		border-width: 1px;
-		border-color: #10dff2;
+		border-color: #12dff0;
 	}
 	.ape-event.selected
 	{
-		background-color: #7c2385;
-		border-color: #f1f4ff;
+		background-color: #683fa0;
+		border-color: #eef1ff;
 	}
 	.ape-event.muted, .ape-event.inactive, .ape-event.outside, .audio-part-editor.part-borders .ape-event.other-part
 	{
-		background-color: #3f4559;
-		border-color: #aeb7d0;
+		background-color: #3a4058;
+		border-color: #98a2c4;
 	}
 	.ape-part-border
 	{
-		color: #10dff2;
+		color: #12dff0;
 		border-left-width: 2dp;
-		border-left-color: #10dff2;
+		border-left-color: #12dff0;
 	}
 	.ape-part-border[edge=end]
 	{
 		border-left-width: 0dp;
 		border-right-width: 2dp;
-		border-right-color: #10dff2;
+		border-right-color: #12dff0;
 	}
 	.audio-part-editor .editor-part
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 		border-width: 1dp;
-		border-color: #303754;
-		background-color: #14182c;
+		border-color: #2f375c;
+		background-color: #171c35;
 	}
 	.audio-part-editor .editor-part.editable
 	{
-		color: #f1f4ff;
+		color: #eef1ff;
 	}
 	.audio-part-editor .editor-part.active
 	{
-		color: #10dff2;
+		color: #12dff0;
 	}
 	.se-overview, .se-display
 	{
-		background-color: #101426;
+		background-color: #12162a;
 	}
 	.se-overview-event
 	{
-		background-color: #f1f4ff1a;
+		background-color: #eef1ff1a;
 	}
 	.se-overview-selection, .se-selection, .sampler-selection
 	{
-		background-color: #f1f4ff33;
+		background-color: #eef1ff33;
 	}
 	.se-overview-view
 	{
 		border-width: 1dp;
-		border-color: #10dff2;
+		border-color: #12dff0;
 	}
 	.se-overview-snap, .se-snap-point
 	{
-		background-color: #e12ad8;
+		background-color: #b45cff;
 	}
 	.se-half-axis
 	{
-		background-color: #aeb7d066;
+		background-color: #98a2c466;
 	}
 	.se-draw-stroke, .se-volume-curve
 	{
-		color: #e12ad8;
-		stroke-color: #e12ad8;
+		color: #b45cff;
+		stroke-color: #b45cff;
 		stroke-width: 2dp;
 	}
 	.se-outside
 	{
-		background-color: #090b1899;
+		background-color: #080a1699;
 	}
 	.se-region-shown
 	{
 		border-width: 1dp;
-		border-color: #e12ad8;
-		background-color: #e12ad81a;
+		border-color: #b45cff;
+		background-color: #b45cff1a;
 	}
 	.se-region.selected
 	{
-		background-color: #106578;
+		background-color: #126679;
 	}
 	.se-region-handle
 	{
-		border-color: #e12ad8;
+		border-color: #b45cff;
 	}
 	.se-hitpoint-line, .se-hitpoint-handle
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.se-hitpoint.locked .se-hitpoint-handle
 	{
-		background-color: #e12ad8;
+		background-color: #b45cff;
 	}
 	.se-hitpoint.disabled .se-hitpoint-line, .se-hitpoint.disabled .se-hitpoint-handle
 	{
-		background-color: #aeb7d066;
+		background-color: #98a2c466;
 	}
 	.se-warp-marker-line, .se-warp-marker-handle
 	{
-		background-color: #e12ad8;
+		background-color: #b45cff;
 	}
 	.se-pitch-segment
 	{
 		border-width: 1dp;
-		border-color: #10dff2;
-		background-color: #105163;
+		border-color: #12dff0;
+		background-color: #125265;
 	}
 	.se-pitch-segment.edited
 	{
-		background-color: #108ea0;
+		background-color: #128fa1;
 	}
 	.se-pitch-segment.selected
 	{
 		border-width: 2dp;
-		border-color: #f1f4ff;
+		border-color: #eef1ff;
 	}
 	.se-pitch-segment.dragged
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.se-pitch-resize
 	{
-		background-color: #e12ad8;
+		background-color: #b45cff;
 	}
 	.se-pitch-split
 	{
-		background-color: #f1f4ff;
+		background-color: #eef1ff;
 	}
 	.se-pitch-glue
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.se-pitch-tilt
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.se-pitch-range
 	{
-		background-color: #e12ad8;
+		background-color: #b45cff;
 	}
 	.se-pitch-anchor
 	{
-		background-color: #f1f4ff;
+		background-color: #eef1ff;
 	}
 	.se-pitch-name
 	{
-		color: #f1f4ff;
+		color: #eef1ff;
 	}
 	.se-pitch-curve
 	{
-		color: #e12ad8;
-		stroke-color: #e12ad8;
+		color: #b45cff;
+		stroke-color: #b45cff;
 		stroke-width: 2dp;
 	}
 	.sampler-display
 	{
-		background-color: #101426;
+		background-color: #12162a;
 	}
 	.sampler-outside
 	{
-		background-color: #090b1899;
+		background-color: #080a1699;
 	}
 	.sampler-loop
 	{
-		background-color: #e12ad81a;
+		background-color: #b45cff1a;
 	}
 	.sampler-marker-line, .sampler-marker-flag
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.sampler-marker.loop .sampler-marker-line, .sampler-marker.loop .sampler-marker-flag
 	{
-		background-color: #e12ad8;
+		background-color: #b45cff;
 	}
 	.sampler-marker.dragged .sampler-marker-line, .sampler-marker.dragged .sampler-marker-flag
 	{
-		background-color: #f1f4ff;
+		background-color: #eef1ff;
 	}
 	.sampler-slice-line
 	{
-		background-color: #aeb7d0;
+		background-color: #98a2c4;
 	}
 	.sampler-slice.dragged .sampler-slice-line
 	{
-		background-color: #f1f4ff;
+		background-color: #eef1ff;
 	}
 	.sampler-envelope-graph
 	{
-		background-color: #101426;
+		background-color: #12162a;
 	}
 	.sampler-node-stem
 	{
-		background-color: #aeb7d0;
+		background-color: #98a2c4;
 	}
 	.sampler-node-dot
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 		border-width: 1dp;
-		border-color: #101426;
+		border-color: #12162a;
 	}
 	.sampler-node.sustain .sampler-node-dot
 	{
-		background-color: #e12ad8;
+		background-color: #b45cff;
 	}
 	.sampler-node.selected .sampler-node-dot
 	{
-		border-color: #f1f4ff;
+		border-color: #eef1ff;
 	}
 	.sampler-node.focused .sampler-node-dot, .sampler-node.dragged .sampler-node-dot
 	{
-		background-color: #f1f4ff;
+		background-color: #eef1ff;
 	}
 	.sampler-node-rect
 	{
-		background-color: #f1f4ff33;
+		background-color: #eef1ff33;
 		border-width: 1px;
-		border-color: #f1f4ff;
+		border-color: #eef1ff;
 	}
 	.sampler-bar:hover, .sampler-bar.dragged
 	{
-		background-color: #10dff280;
+		background-color: #12dff080;
 	}
 	.sampler-bar.loop:hover, .sampler-bar.loop.dragged
 	{
-		background-color: #e12ad880;
+		background-color: #b45cff80;
 	}
 	.sampler-section-title, .sampler-label
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 		font-size: 11dp;
 	}
 	.sampler-key
 	{
-		background-color: #f1f4ff;
+		background-color: #eef1ff;
 		border-right-width: 1px;
-		border-right-color: #303754;
+		border-right-color: #2f375c;
 	}
 	.sampler-key.black
 	{
-		background-color: #090b18;
+		background-color: #080a16;
 	}
 	.sampler-key.outside
 	{
-		background-color: #aeb7d0;
+		background-color: #98a2c4;
 	}
 	.sampler-key.black.outside
 	{
-		background-color: #4b5062;
+		background-color: #42475c;
 	}
 	.sampler-key.root
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.sampler-handle
 	{
-		background-color: #aeb7d0;
+		background-color: #98a2c4;
 	}
 	.sampler-handle.root
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.sampler-handle.dragged
 	{
-		background-color: #f1f4ff;
+		background-color: #eef1ff;
 	}
 	.sampler-message.error
 	{
-		color: #ff5270;
+		color: #ff4d6a;
 	}
 	.event-indicator
 	{
-		background-color: #aeb7d0;
+		background-color: #98a2c4;
 		border-radius: 999dp;
 	}
 	.event-indicator.lit
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.drum-pad
 	{
-		color: #aeb7d0;
-		background-color: #101426;
-		border-color: #303754;
-		border-radius: 3dp;
+		color: #98a2c4;
+		background-color: #12162a;
+		border-color: #2f375c;
+		border-radius: 4dp;
 	}
 	.drum-pad.assigned
 	{
-		color: #f1f4ff;
-		background-color: #171c32;
+		color: #eef1ff;
+		background-color: #1c2240;
 	}
 	.drum-pad.selected
 	{
-		border-color: #10dff2;
+		border-color: #12dff0;
 	}
 	.drum-pad.muted, .drum-pad.soloed-out
 	{
-		color: #aeb7d0;
-		background-color: #090b18;
+		color: #98a2c4;
+		background-color: #080a16;
 	}
 	.drum-pad.soloed
 	{
-		border-color: #e12ad8;
+		border-color: #b45cff;
 	}
 	.drum-pad-note, .drum-label
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 		font-size: 11dp;
 	}
 	.drum-group.selected, .drum-page-tab.selected
 	{
-		color: #10dff2;
+		color: #12dff0;
 	}
 	.drum-message.error
 	{
-		color: #ff5270;
+		color: #ff4d6a;
 	}
 	.modulators-message.error
 	{
-		color: #ff5270;
+		color: #ff4d6a;
 	}
 	.room-panel-speaker
 	{
-		color: #aeb7d0;
-		background-color: #101426;
+		color: #98a2c4;
+		background-color: #12162a;
 		font-size: 11dp;
 	}
 	.room-panel-message.error
 	{
-		color: #ff5270;
+		color: #ff4d6a;
 	}
 	.midi-remote-info-line
 	{
-		background-color: #101426;
-		border-color: #303754;
+		background-color: #12162a;
+		border-color: #2f375c;
 	}
 	.midi-controller-name, .midi-field-description, .midi-field-value
 	{
-		color: #f1f4ff;
+		color: #eef1ff;
 	}
 	.midi-field-label, .midi-overview-title, .midi-empty
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 	}
 	.midi-incoming svg.icon
 	{
-		image-color: #aeb7d0;
+		image-color: #98a2c4;
 	}
 	.midi-incoming.active svg.icon
 	{
-		image-color: #10dff2;
+		image-color: #12dff0;
 	}
 	.midi-surface-canvas
 	{
-		background-color: #090b18;
+		background-color: #080a16;
 	}
 	.midi-control
 	{
-		color: #aeb7d0;
-		background-color: #101426;
-		border-color: #303754;
-		border-radius: 3dp;
+		color: #98a2c4;
+		background-color: #12162a;
+		border-color: #2f375c;
+		border-radius: 4dp;
 	}
 	.midi-control.mapped
 	{
-		color: #f1f4ff;
-		background-color: #171c32;
+		color: #eef1ff;
+		background-color: #1c2240;
 	}
 	.midi-control .midi-control-function
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 	}
 	.midi-control .midi-control-place
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 	}
 	.midi-remote-panel.rectangles .midi-control
 	{
-		border-color: #ffc44d;
+		border-color: #ffc04a;
 	}
 	.midi-control.touched
 	{
-		border-color: #10dff2;
+		border-color: #12dff0;
 	}
 	.midi-control.hovered
 	{
-		border-color: #e12ad8;
+		border-color: #b45cff;
 	}
 	.midi-control.shape-circular
 	{
@@ -2233,56 +2247,56 @@
 	}
 	.midi-controller-editor-grid
 	{
-		background-color: #090b18;
-		decorator: repeating-linear-gradient(to right, #303754 0, #303754 1px, transparent 1px, transparent 36dp), repeating-linear-gradient(to bottom, #303754 0, #303754 1px, transparent 1px, transparent 36dp);
+		background-color: #080a16;
+		decorator: repeating-linear-gradient(to right, #2f375c 0, #2f375c 1px, transparent 1px, transparent 36dp), repeating-linear-gradient(to bottom, #2f375c 0, #2f375c 1px, transparent 1px, transparent 36dp);
 	}
 	.midi-overview-item
 	{
-		color: #f1f4ff;
-		background-color: #101426;
-		border-color: #303754;
-		border-radius: 3dp;
+		color: #eef1ff;
+		background-color: #12162a;
+		border-color: #2f375c;
+		border-radius: 4dp;
 	}
 	.midi-overview-item.selected
 	{
-		background-color: #171c32;
-		border-color: #10dff2;
+		background-color: #1c2240;
+		border-color: #12dff0;
 	}
 	.midi-overview-status
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 	}
 	.midi-overview-status.connected
 	{
-		color: #39ddb2;
+		color: #2fd99a;
 	}
 	.ds-display, .sa-graph
 	{
-		background-color: #101426;
+		background-color: #12162a;
 	}
 	.ds-section
 	{
-		background-color: #1391a5;
+		background-color: #1693aa;
 	}
 	.ds-peak
 	{
-		background-color: #f1f4ff;
+		background-color: #eef1ff;
 	}
 	.ds-handle
 	{
-		background-color: #e12ad8;
+		background-color: #b45cff;
 	}
 	.td-beat-line
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.td-beat:hover .td-beat-line, .td-beat.kept .td-beat-line
 	{
-		background-color: #e12ad8;
+		background-color: #b45cff;
 	}
 	.sa-bar
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.sa-graph.all .sa-bar.channel-1
 	{
@@ -2318,289 +2332,276 @@
 	}
 	.sa-bar.reference
 	{
-		background-color: #e12ad8;
+		background-color: #b45cff;
 	}
 	.sa-graph.all .sa-bar.reference
 	{
-		background-color: #f1f4ff;
+		background-color: #eef1ff;
 	}
 	.st-header, .st-name
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 	}
 	.pattern-editor-body, .pattern-bars
 	{
-		background-color: #101426;
+		background-color: #12162a;
 	}
 	.pattern-step
 	{
-		background-color: #20263d;
+		background-color: #202643;
 	}
 	.pattern-step.beat
 	{
-		background-color: #303754;
+		background-color: #2f375c;
 	}
 	.pattern-step.on
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.pattern-step.tied
 	{
-		background-color: #108496;
+		background-color: #128597;
 	}
 	.pattern-step.selected
 	{
-		background-color: #e12ad8;
+		background-color: #b45cff;
 	}
 	.pattern-lane.selected .pattern-lane-name
 	{
-		color: #10dff2;
+		color: #12dff0;
 	}
 	.pattern-bar
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.list-editor-header
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 		border-bottom-width: 1px;
-		border-bottom-color: #303754;
+		border-bottom-color: #2f375c;
 	}
 	.list-editor-rows .list-row
 	{
 		border-bottom-width: 1px;
-		border-bottom-color: #20263d;
+		border-bottom-color: #202643;
 	}
 	.list-editor-body
 	{
-		background-color: #101426;
+		background-color: #12162a;
 	}
 	.ruler-track-loop
 	{
-		background-color: #e12ad880;
+		background-color: #b45cff80;
 	}
 	.list-row.selected
 	{
-		background-color: #104759;
+		background-color: #12485c;
 	}
 	.list-row.inactive
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 	}
 	.list-event
 	{
-		background-color: #1391a5;
+		background-color: #1693aa;
 		border-width: 1px;
-		border-color: #10dff2;
+		border-color: #12dff0;
 	}
 	.list-row.selected .list-event
 	{
-		background-color: #e12ad8;
-		border-color: #f1f4ff;
+		background-color: #b45cff;
+		border-color: #eef1ff;
 	}
 	.list-row.muted .list-event
 	{
-		background-color: #6a7189;
-		border-color: #aeb7d0;
+		background-color: #606889;
+		border-color: #98a2c4;
 	}
 	.list-row.muted.selected .list-event
 	{
-		background-color: #c086d3;
+		background-color: #a28ad9;
 	}
 	.list-value
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.list-row.selected .list-value
 	{
-		background-color: #e12ad8;
-	}
-	.docking [zone]
-	{
-		background-color: #0c101f;
-	}
-	.docking .zone-frame
-	{
-		border-width: 2dp;
-		border-color: #10dff2;
+		background-color: #b45cff;
 	}
 	.docking .strip
 	{
-		background-color: #101426;
-	}
-	.docking .strip, .docking .toolbar
-	{
-		border-color: #5c647f;
+		background-color: #080a16;
 	}
 	.docking .strip-grip
 	{
-		background-color: #303754;
+		background-color: #2f375c;
 	}
 	.docking .strip-grip:hover
 	{
-		background-color: #aeb7d0;
+		background-color: #98a2c4;
 	}
 	.docking .strip-drop
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.status-line .status-field
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 		font-size: 11dp;
 	}
 	.status-line .mismatch, #silent-device, #missing-input
 	{
-		color: #ffc44d;
+		color: #ffc04a;
 	}
 	#lost-device
 	{
-		color: #ff5270;
+		color: #ff4d6a;
 	}
 	.meter-display .meter-values span.over
 	{
-		color: #ff5270;
+		color: #ff4d6a;
 	}
 	.meter-headroom
 	{
-		background-color: #ff5270;
+		background-color: #ff4d6a;
 	}
 	.info-line.multiple .info-field
 	{
-		color: #10dff2;
+		color: #12dff0;
 	}
 	.info-line .info-label, .inspector-label
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 	}
 	.insert.bypassed, .insert.inactive
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 	}
 	.insert.empty .insert-name
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 	}
 	.insert.post-fader
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 	}
 	.insert.not-loaded .insert-name, .instrument-entry.not-loaded .instrument-type
 	{
-		color: #ffc44d;
+		color: #ffc04a;
 	}
 	.insert-divider.at .insert-divider-line
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.insert-divider.drop .insert-divider-line
 	{
-		background-color: #39ddb2;
+		background-color: #2fd99a;
 	}
 	menuitem svg.effect-favorite
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 	}
 	menuitem.favorite svg.effect-favorite
 	{
-		color: #10dff2;
+		color: #12dff0;
 	}
 	.inspector .midi-effect-slot.off select
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 	}
 	.inspector .midi-effect-slot.recorded
 	{
-		border-left-color: #10dff2;
+		border-left-color: #12dff0;
 	}
 	.inspector .midi-divider.at .midi-divider-line
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.pool-message.error
 	{
-		color: #ff5270;
+		color: #ff4d6a;
 	}
 	.media-list span.detail, .media-list span.col, .media-columns
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 	}
 	.media-list listitem.folder.scanned span.name
 	{
-		color: #10dff2;
+		color: #12dff0;
 	}
 	.media-message.error
 	{
-		color: #ff5270;
+		color: #ff4d6a;
 	}
 	.media-rack .media-selection
 	{
 		border-width: 1dp;
-		border-color: #f1f4ff;
-		background-color: #f1f4ff33;
+		border-color: #eef1ff;
+		background-color: #eef1ff33;
 	}
 	.history tr.undone, .history tr.undone input.text
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 	}
 	.history .history-separator
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.mixer-history-line
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.transport-divider
 	{
-		background-color: #303754;
+		background-color: #2f375c;
 	}
 	.quantize-display
 	{
-		background-color: #101426;
+		background-color: #12162a;
 	}
 	.quantize-line
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.quantize-catch
 	{
-		background-color: #10dff233;
+		background-color: #12dff033;
 	}
 	.onscreen-keyboard .white-key
 	{
-		background-color: #f1f4ff;
-		color: #090b18;
-		border-color: #303754;
+		background-color: #eef1ff;
+		color: #080a16;
+		border-color: #2f375c;
 	}
 	.onscreen-keyboard .black-key
 	{
-		background-color: #090b18;
-		color: #aeb7d0;
-		border-color: #303754;
+		background-color: #080a16;
+		color: #a9acb9;
+		border-color: #2f375c;
 	}
 	.onscreen-keyboard .white-key.pressed, .onscreen-keyboard .black-key.pressed
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.onscreen-keyboard .keyboard-wheel
 	{
-		background-color: #090b18;
-		border-color: #303754;
+		background-color: #080a16;
+		border-color: #2f375c;
 		border-width: 1dp;
 	}
 	.onscreen-keyboard .keyboard-wheel-value
 	{
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	menubar
 	{
-		background-color: #101426;
+		background-color: #12162a;
 	}
 	menubar button
 	{
 		decorator: none;
-		color: #f1f4ff;
+		color: #eef1ff;
 	}
 	menubar button:hover
 	{
@@ -2612,12 +2613,12 @@
 	}
 	menuitem .menu-keys
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 	}
 	.name-tag
 	{
-		color: #aeb7d0;
-		border-color: #303754;
+		color: #98a2c4;
+		border-color: #2f375c;
 		font-size: 10dp;
 	}
 	menuitem > .menu-arrow
@@ -2775,28 +2776,32 @@
 	}
 	menubar
 	{
-		background-color: #0c0f1e;
+		background-color: #080a16;
 	}
 	.toolbar
 	{
 		decorator: none;
-		background-color: #0c0f1e;
+		background-color: #080a16;
+	}
+	.docking [zone] .toolbar
+	{
+		background-color: transparent;
 	}
 	.toolbar:not(.transport) button:not(.toggle):not(.primary), .transport .transport-section button:not(.toggle):not(.primary)
 	{
 		decorator: none;
 		background-color: transparent;
 		border-radius: 5dp;
-		color: #aeb7d0;
+		color: #98a2c4;
 	}
 	.toolbar:not(.transport) button:not(.toggle):not(.primary) svg.icon, .transport .transport-section button:not(.toggle):not(.primary) svg.icon
 	{
-		image-color: #aeb7d0;
+		image-color: #98a2c4;
 	}
 	.toolbar:not(.transport) button[menu]:not(.toggle):not(.primary), .transport .transport-section button[menu]:not(.toggle):not(.primary)
 	{
 		decorator: svg-ninepatch(dropdown-button-normal.svg, 6 20 6 6);
-		color: #f1f4ff;
+		color: #eef1ff;
 		text-align: left;
 		padding-right: 22dp;
 	}
@@ -2809,12 +2814,12 @@
 	.toolbar:not(.transport) button:not(.toggle):not(.primary):hover, .transport .transport-section button:not(.toggle):not(.primary):hover
 	{
 		decorator: none;
-		background-color: #16374d;
-		color: #f1f4ff;
+		background-color: #1b3c59;
+		color: #eef1ff;
 	}
 	.toolbar:not(.transport) button:not(.toggle):not(.primary):hover svg.icon, .transport .transport-section button:not(.toggle):not(.primary):hover svg.icon
 	{
-		image-color: #f1f4ff;
+		image-color: #eef1ff;
 	}
 	.toolbar:not(.transport) button[menu]:not(.toggle):not(.primary):hover, .transport .transport-section button[menu]:not(.toggle):not(.primary):hover
 	{
@@ -2827,7 +2832,7 @@
 	.toolbar:not(.transport) button:not(.toggle):not(.primary):active, .transport .transport-section button:not(.toggle):not(.primary):active
 	{
 		decorator: none;
-		background-color: #0b3e4c;
+		background-color: #0a3d4a;
 	}
 	.toolbar:not(.transport) button[menu]:not(.toggle):not(.primary):active, .transport .transport-section button[menu]:not(.toggle):not(.primary):active
 	{
@@ -2840,38 +2845,38 @@
 	.toolbar:not(.transport) button.checked:not(.toggle):not(.primary), .transport .transport-section button.checked:not(.toggle):not(.primary)
 	{
 		decorator: none;
-		background-color: #10dff22e;
-		color: #10dff2;
+		background-color: #12dff02e;
+		color: #12dff0;
 	}
 	.toolbar:not(.transport) button.checked:not(.toggle):not(.primary) svg.icon, .transport .transport-section button.checked:not(.toggle):not(.primary) svg.icon
 	{
-		image-color: #10dff2;
+		image-color: #12dff0;
 	}
 	.toolbar:not(.transport) button.suspended:not(.toggle):not(.primary), .transport .transport-section button.suspended:not(.toggle):not(.primary)
 	{
 		decorator: none;
 		background-color: transparent;
-		color: #ffc44d;
+		color: #ffc04a;
 	}
 	.toolbar:not(.transport) button.tapping:not(.toggle):not(.primary), .transport .transport-section button.tapping:not(.toggle):not(.primary)
 	{
 		decorator: none;
-		background-color: #0b3e4c;
+		background-color: #0a3d4a;
 	}
 	.toolbar:not(.transport) button:not(.toggle):not(.primary):disabled, .transport .transport-section button:not(.toggle):not(.primary):disabled
 	{
 		decorator: none;
 		background-color: transparent;
-		color: #676e84;
+		color: #5c637f;
 	}
 	.toolbar:not(.transport) button:not(.toggle):not(.primary):disabled svg.icon, .transport .transport-section button:not(.toggle):not(.primary):disabled svg.icon
 	{
-		image-color: #676e84;
+		image-color: #5c637f;
 	}
 	.toolbar:not(.transport) button[menu]:not(.toggle):not(.primary):disabled, .transport .transport-section button[menu]:not(.toggle):not(.primary):disabled
 	{
 		decorator: svg-ninepatch(dropdown-button-disabled.svg, 6 20 6 6);
-		color: #676e84;
+		color: #5c637f;
 	}
 	.toolbar:not(.transport) button.icon-only[menu]:not(.toggle):not(.primary):active, .transport .transport-section button.icon-only[menu]:not(.toggle):not(.primary):active
 	{
@@ -2883,104 +2888,88 @@
 	}
 	.transport #start svg.icon
 	{
-		image-color: #10dff2;
+		image-color: #12dff0;
 	}
 	.transport button#start.checked
 	{
 		decorator: none;
-		background-color: #10dff2;
+		background-color: #12dff0;
 	}
 	.transport #start.checked svg.icon
 	{
-		image-color: #090b18;
+		image-color: #0a0c18;
 	}
 	.transport #record svg.icon
 	{
-		image-color: #ff5270;
+		image-color: #ff4d6a;
 	}
 	.transport button#record.checked
 	{
 		decorator: none;
-		background-color: #ff5270;
+		background-color: #ff4d6a;
 	}
 	.transport #record.checked svg.icon
 	{
-		image-color: #ffffff;
+		image-color: #0a0c18;
 	}
 	.transport button#record.waiting
 	{
 		decorator: none;
-		background-color: #ff527040;
+		background-color: #ff4d6a40;
 	}
 	.transport .primary-time
 	{
-		color: #f1f4ff;
+		color: #eef1ff;
 		font-weight: 600;
 		font-size: 15dp;
-	}
-	tabset tabs
-	{
-		decorator: none;
-		background-color: #101426;
 	}
 	tabset tab
 	{
 		decorator: none;
-		color: #aeb7d0;
-		border-bottom-width: 2dp;
-		border-bottom-color: transparent;
+		color: #98a2c4;
 	}
 	tabset tab:hover
 	{
-		decorator: none;
-		color: #f1f4ff;
+		decorator: svg-ninepatch(tab-hover.svg, 6 6 6 6);
+		color: #eef1ff;
 	}
 	tabset tab:selected
 	{
-		decorator: none;
-		color: #f1f4ff;
-		border-bottom-color: #10dff2;
-	}
-	[tabbar=bottom] tabset tab
-	{
-		border-top-width: 2dp;
-		border-top-color: transparent;
-		border-bottom-width: 0;
+		decorator: svg-ninepatch(tab-active.svg, 6 6 6 6);
+		color: #eef1ff;
 	}
 	[tabbar=bottom] tabset tab:selected
 	{
-		decorator: none;
-		border-top-color: #10dff2;
-		border-bottom-color: transparent;
+		decorator: svg-ninepatch(tab-active-bottom.svg, 6 6 6 6);
 	}
 	.docking [zone]
 	{
-		background-color: #101426;
-		border-radius: 6dp;
+		decorator: svg-ninepatch(panel.svg, 9 9 9 9);
+		background-color: transparent;
+		border-radius: 8dp;
 	}
 	.docking .zone-frame
 	{
 		border-width: 1dp;
-		border-color: #10dff28c;
-		border-radius: 6dp;
+		border-color: #12dff059;
+		border-radius: 8dp;
 	}
 	.event-display
 	{
-		background-color: #101426;
+		background-color: #12162a;
 	}
 	.track-list
 	{
-		background-color: #14182c;
+		background-color: #171c35;
 	}
 	.track-list listitem
 	{
-		background-color: #171c32;
-		border-bottom-color: #090b18;
+		decorator: svg-ninepatch(track-row-normal.svg, 6 6 8 6);
+		border-bottom-width: 0;
 	}
 	.track-list listitem:hover
 	{
-		decorator: none;
-		background-color: #20253a;
+		decorator: svg-ninepatch(track-row-hover.svg, 6 6 8 6);
 	}
 	.track-list listitem.selected
 	{
@@ -2988,7 +2977,7 @@
 	}
 	.track-list .track-color
 	{
-		width: 5dp;
+		border-radius: 2dp;
 	}
 	.track-list .track-name, .track-list .track-name-field, .track-list .track-versions-toggle, .track-list .track-controls
 	{
@@ -2998,6 +2987,18 @@
 	{
 		position: relative;
 		z-index: 0.5;
+	}
+	.track-list .automation-toggle, .track-list .track-versions-toggle
+	{
+		decorator: none;
+	}
+	.track-list .automation-toggle:hover, .track-list .track-versions-toggle:hover
+	{
+		decorator: svg-ninepatch(toggle-hover.svg, 6 6 6 6);
+	}
+	.track-list .automation-toggle svg.icon, .track-list .track-versions-toggle svg.icon
+	{
+		image-color: #98a2c4;
 	}
 	.track-list .track-name
 	{
@@ -3010,12 +3011,19 @@
 	}
 	.track-list listitem[type=folder]:not(.colorized) .track-color[color]
 	{
+		left: 0;
+		top: 0;
+		bottom: 2dp;
 		width: auto;
 		right: 0;
-		decorator: svg-ninepatch(track-row-folder.svg, 3 3 3 7);
+		border-radius: 5dp;
+		decorator: svg-ninepatch(track-row-folder.svg, 5 5 5 11);
 	}
 	.track-list listitem.selected[type] .track-color[color]
 	{
+		left: 0;
+		top: 0;
+		bottom: 2dp;
 		width: auto;
 		right: 0;
 		border-radius: 5dp;
@@ -3023,7 +3031,7 @@
 	}
 	.track-list listitem[type=folder]:not(.colorized):hover .track-color[color]
 	{
-		decorator: svg-ninepatch(track-row-folder-hover.svg, 3 3 3 7);
+		decorator: svg-ninepatch(track-row-folder-hover.svg, 5 5 5 11);
 	}
 	.track-list listitem.selected[type]:hover .track-color[color]
 	{
@@ -3031,16 +3039,16 @@
 	}
 	.track-list .track-controls button[control=record]:not(.checked) svg.icon
 	{
-		image-color: #ff5270;
+		image-color: #ff4d6a;
 	}
 	.track-list .track-controls button[control=chordRecord]:not(.checked) svg.icon
 	{
-		image-color: #ff5270;
+		image-color: #ff4d6a;
 	}
 	.inspector-header .inspector-color[color]
 	{
 		display: block;
-		border-radius: 3dp;
+		border-radius: 4dp;
 	}
 	.inspector-header textdisplay
 	{
@@ -3049,12 +3057,17 @@
 		font-size: 15dp;
 		font-weight: 600;
 	}
+	.inspector-section
+	{
+		background-color: #161b34;
+		border-radius: 5dp;
+	}
 	.inspector-section button.section-header
 	{
 		decorator: svg-ninepatch(disclosure-open.svg, 6 6 6 20);
-		background-color: transparent;
+		background-color: #1c2240;
 		border-radius: 5dp;
-		color: #f1f4ff;
+		color: #eef1ff;
 		font-weight: 600;
 		padding-left: 22dp;
 	}
@@ -3064,36 +3077,40 @@
 	}
 	.inspector-section button.section-header:hover
 	{
-		background-color: #163045;
+		background-color: #1a405c;
 	}
 	.inspector-section button.section-header:active
 	{
-		background-color: #0b3e4c;
+		background-color: #0a3d4a;
 	}
 	.mixer-channel
 	{
-		background-color: #171c32;
-		border-radius: 6dp;
-		border-right-color: #090b18;
+		decorator: svg-ninepatch(strip.svg, 6 7 6 7);
+		border-right-width: 0;
 	}
 	.mixer-channel-name
 	{
 		font-weight: 600;
+		font-size: 11dp;
+	}
+	[channel-width=3] .mixer-channel-name, [channel-width=4] .mixer-channel-name, [channel-width=5] .mixer-channel-name
+	{
+		font-size: 12dp;
 	}
 	.mixer-channel.selected
 	{
-		decorator: svg-ninepatch(list-item-selected.svg, 6 6 6 6);
-		border-right-color: #090b18;
+		decorator: svg-ninepatch(strip-selected.svg, 6 7 6 7);
+		background-color: transparent;
 	}
 	.mixer-channel button.mixer-edit
 	{
 		decorator: svg-ninepatch(toggle-off.svg, 6 6 6 6);
-		color: #aeb7d0;
+		color: #98a2c4;
 	}
 	.mixer-channel button.mixer-edit:hover
 	{
 		decorator: svg-ninepatch(toggle-hover.svg, 6 6 6 6);
-		color: #f1f4ff;
+		color: #eef1ff;
 	}
 	.mixer-channel button.mixer-edit:active
 	{
@@ -3101,7 +3118,7 @@
 	}
 	.mixer-fader-scale span, .mixer-meter-scale span
 	{
-		color: #aeb7d0;
+		color: #98a2c4;
 	}
 	.info-line .info-field textdisplay
 	{
@@ -3111,7 +3128,7 @@
 	.info-line .info-color[color]
 	{
 		display: block;
-		border-radius: 3dp;
+		border-radius: 4dp;
 	}
 	.info-line textdisplay[field=name]
 	{
@@ -3124,7 +3141,7 @@
 	.info-line .info-field:not(.unavailable):not(.hidden) ~ .info-field, .status-line .status-field:not(.hidden) ~ .status-field
 	{
 		border-left-width: 1dp;
-		border-left-color: #303754;
+		border-left-color: #2f375c;
 		padding-left: 6dp;
 	}
 	.transport .display
@@ -3206,14 +3223,6 @@
 	.inspector-section.collapsed button.section-header:focus-visible
 	{
 		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(disclosure-closed.svg, 6 6 6 20);
-	}
-	.inspector-section button.section-header:hover:focus-visible
-	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
-	}
-	.inspector-section button.section-header:active:focus-visible
-	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
 	}
 	.mixer-channel button.mixer-edit:focus-visible
 	{

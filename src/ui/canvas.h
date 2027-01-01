@@ -117,6 +117,8 @@ namespace gnubase::ui
 		OwnColors ownColors();
 		// event-inset in pixels.
 		float eventInset();
+		// event-radius in pixels.
+		float eventRadius();
 		void OnRender() override;
 		void OnAttributeChange(const Rml::ElementAttributes& changed) override;
 		void OnPropertyChange(const Rml::PropertyIdSet& changed) override;
@@ -151,7 +153,8 @@ namespace gnubase::ui
 	// <event-lanes>: rows of rectangles, such as the events of tracks or the notes of a key editor (one lane per
 	// pitch). Fills them with color, or with their own color if they have one at own-fill-opacity, outlined by
 	// stroke-color, or an own color with own-color-tint over it, event-inset off their lane's edges. An own-color-tint
-	// outlines events with a color in stroke-width even if stroke-color is transparent. The attribute body-opacity (0
+	// outlines events with a color in stroke-width even if stroke-color is transparent. event-radius rounds the events'
+	// corners (#3365). The attribute body-opacity (0
 	// to 1, 1 by default; the event display's Event Opacity, #1313) makes the bodies more transparent, not the
 	// outlines.
 	class EventLanes final : public Canvas
@@ -181,7 +184,8 @@ namespace gnubase::ui
 	// <event-names>: the names of events at their top left, in color and the element's font, event-inset off the lane's
 	// top (in lanes high enough for a line then) and a quarter em in from the event's left edge (#1313). A name that
 	// doesn't fit its event is cut to the characters that fit, or left out with the attribute hide-truncated; a name of
-	// which no character fits is left out.
+	// which no character fits is left out. A stroke-color puts a plate in that color, rounded by event-radius, behind
+	// each name, so that it reads over a waveform (#3365).
 	class EventNames final : public Canvas
 	{
 	public:

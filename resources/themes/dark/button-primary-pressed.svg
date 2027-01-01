@@ -1,4 +1,4 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
-<rect x="0.5" y="0.5" width="23.0" height="23.0" rx="4" fill="#477f88" stroke="#81bac4" stroke-width="1"/>
+<rect x="0.5" y="1.5" width="23" height="22" rx="5" fill="#000000" fill-opacity="0.50"/><rect x="0.5" y="0.5" width="23" height="22" rx="5" fill="#2e97a5" stroke="#287c88" id="fill"/><line x1="5.5" y1="1.5" x2="18.5" y2="1.5" stroke="#8cc6ce" stroke-opacity="0.8"/>
 </svg>
