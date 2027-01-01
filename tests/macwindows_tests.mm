@@ -7,8 +7,29 @@
 
 #import <Cocoa/Cocoa.h>
 #include <SDL3/SDL.h>
+#include <objc/runtime.h>
 
 using namespace gnubase;
+
+namespace
+{
+	// Puts a block in the place of an NSWindow method until it goes out of scope.
+	class Replaced
+	{
+	public:
+		Replaced(Method method, id block)
+			: m_method(method), m_original(method_setImplementation(method, imp_implementationWithBlock(block)))
+		{
+		}
+		~Replaced() { imp_removeBlock(method_setImplementation(m_method, m_original)); }
+		Replaced(const Replaced&) = delete;
+		Replaced& operator=(const Replaced&) = delete;
+
+	private:
+		Method m_method;
+		IMP m_original;
+	};
+}
 
 TEST_CASE("macOS tells which window covers an area of another one", "[ui]")
 {
@@ -41,6 +62,17 @@ TEST_CASE("macOS tells which window covers an area of another one", "[ui]")
 	windows.setBounds(second, {-20000, 100, 400, 300});
 	CHECK(windows.covered(first, area));
 	windows.destroyWindow(second);
+	CHECK(!windows.covered(first, area));
+
+	// On another space, which no public function puts a window on: AppKit's list leaves the window out then.
+	{
+		const Replaced list(class_getClassMethod([NSWindow class], @selector(windowNumbersWithOptions:)),
+			^NSArray<NSNumber*>*(id, NSWindowNumberListOptions) { return @[]; });
+		CHECK(!windows.covered(first, area)); // the window itself says that it shows
+		const Replaced active(
+			class_getInstanceMethod([NSWindow class], @selector(isOnActiveSpace)), ^BOOL(id) { return NO; });
+		CHECK(windows.covered(first, area));
+	}
 	CHECK(!windows.covered(first, area));
 	windows.destroyWindow(first);
 }

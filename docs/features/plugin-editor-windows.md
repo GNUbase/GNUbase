@@ -98,7 +98,9 @@ On macOS the area is in points, from the upper left corner of the primary monito
 frame is one level above Kuhbeat's windows and below the other editors' frames. While another application is active,
 where those are hidden, a docked editor stays, as it looks like a part of Kuhbeat's window: the host process finds that
 window in the system's list of windows and puts the frame right above it, so that the other application's windows cover
-both. If no window of Kuhbeat's shows there, as when the user hides Kuhbeat, the frame is hidden too.
+both. If no window of Kuhbeat's shows there, as when the user hides Kuhbeat, the frame is hidden too. A window on a
+space that doesn't show counts as covered, so the frame doesn't come along to another space with a window of Kuhbeat's,
+such as the mixer.
 
 ## Windows
 

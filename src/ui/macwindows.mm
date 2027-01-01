@@ -25,7 +25,9 @@ namespace gnubase::ui
 				if (each != nil && each.level <= NSModalPanelWindowLevel && NSIntersectsRect(each.frame, wanted))
 					return true;
 			}
-			return false;
+			// AppKit lists only the windows on the spaces that show: this one is on another space, such as when the
+			// user switched to the one with the mixer. Ask the window too, so that it counts as shown if in doubt.
+			return !own.onActiveSpace;
 		}
 	}
 }
