@@ -239,7 +239,7 @@ TEST_CASE("the converter's levels, solo and mute states and its listens shape it
 	{
 		const std::vector<float> gains =
 			formatConverterGains(ChannelFormat::Surround51, ChannelFormat::Stereo, settings, g_minus3);
-		const float a = static_cast<float>(std::pow(10.0, downmix::g_ltRtSurroundLevel / 20.0));
+		const auto a = static_cast<float>(std::pow(10.0, downmix::g_ltRtSurroundLevel / 20.0));
 		CHECK(gain(gains, ChannelFormat::Surround51, ChannelFormat::Stereo, Speaker::L, Speaker::Ls) ==
 			Approx(-a).epsilon(1e-6));
 		CHECK(gain(gains, ChannelFormat::Surround51, ChannelFormat::Stereo, Speaker::R, Speaker::Rs) ==
@@ -282,7 +282,7 @@ TEST_CASE("the low-pass on the LFE channel and the phase shift of the surround c
 		// The second half's samples add up to half of their count times the sine's amplitude for each of the two
 		// sums, so their magnitude over the half is twice what the sums say.
 		return std::pair{
-			std::hypot(real, imaginary) / (frames / 4), std::atan2(imaginary, real) * 180.0 / 3.14159265358979323846};
+			std::hypot(real, imaginary) / (frames / 4.0), std::atan2(imaginary, real) * 180.0 / 3.14159265358979323846};
 	};
 	{
 		downmix::Filters lowPass;
@@ -327,6 +327,7 @@ TEST_CASE("a channel's format converter plays its downmix where the graph conver
 		run(client, "channel.set", parameters);
 		run(client, "audio.render", {{"frames", 1000}});
 		std::vector<std::vector<float>> sides;
+		sides.reserve(2);
 		for (int channel = 0; channel < 2; ++channel)
 			sides.push_back(run(client, "audio.capture", {{"channel", channel}, {"start", 0}, {"frames", 1000}})
 					.at("samples")
@@ -364,7 +365,7 @@ TEST_CASE("a channel's format converter plays its downmix where the graph conver
 
 TEST_CASE("the format converter's settings are saved with the channel", "[integration]")
 {
-	gnubase::test::TempDir dir;
+	const gnubase::test::TempDir dir;
 	Engine engine;
 	Client client(engine);
 	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
@@ -458,6 +459,7 @@ namespace
 			run(client, "audio.render", {{"frames", frames}});
 			run(client, "transport.stop");
 			std::vector<std::vector<float>> captured;
+			captured.reserve(static_cast<size_t>(channels));
 			for (int c = 0; c < channels; ++c)
 				captured.push_back(run(client, "audio.capture", {{"channel", c}, {"start", 0}, {"frames", frames}})
 						.at("samples")
@@ -515,8 +517,8 @@ TEST_CASE("a channel's output is as wide as its destination, so it exports that 
 	REQUIRE(stereo.samples.size() == static_cast<size_t>(stereo.info.frames) * 2);
 	// The table's fold: L, C and LFE into the left side, R, C and LFE into the right one, and Ls and Rs at -6.02 dB.
 	const double center = std::sqrt(0.5);
-	const float left = static_cast<float>(0.1 + (center * 0.3) + (center * 0.4) + (0.5 * 0.5));
-	const float right = static_cast<float>(0.2 + (center * 0.3) + (center * 0.4) + (0.5 * 0.6));
+	const auto left = static_cast<float>(0.1 + (center * 0.3) + (center * 0.4) + (0.5 * 0.5));
+	const auto right = static_cast<float>(0.2 + (center * 0.3) + (center * 0.4) + (0.5 * 0.6));
 	// The last frame of the thousand, which the clip plays all the way through.
 	const size_t last = (static_cast<size_t>(stereo.info.frames) - 1) * 2;
 	CHECK(stereo.samples[last] == Approx(left).margin(1e-5));
@@ -581,8 +583,8 @@ TEST_CASE("a cue send of a wide channel converts its own audio into its cue mix"
 	CHECK(shown.at("converter").at("inputs").at("mute").empty());
 	const std::vector<std::vector<float>> captured = project.playing(1000, 4);
 	const double center = std::sqrt(0.5);
-	const float left = static_cast<float>(0.1 + (center * 0.4) + (0.5 * 0.5));
-	const float right = static_cast<float>(0.2 + (center * 0.4) + (0.5 * 0.6));
+	const auto left = static_cast<float>(0.1 + (center * 0.4) + (0.5 * 0.5));
+	const auto right = static_cast<float>(0.2 + (center * 0.4) + (0.5 * 0.6));
 	// The graph before the cue send had its converter still folded without the mute, so the first frames glide to the
 	// muted gains over g_faderSmoothing, as a change while playing does (#188).
 	for (size_t frame = 256; frame < 1000; ++frame)
@@ -596,7 +598,7 @@ TEST_CASE("an ADM bed keeps its own speakers where the converter takes the panne
 {
 	// A 7.1.2 bed on a stereo main mix keeps its ten channels in the file (p. 843): the bed plays from before its
 	// converter, which would leave it as narrow as the mix.
-	gnubase::test::TempDir dir;
+	const gnubase::test::TempDir dir;
 	Engine engine;
 	Client client(engine);
 	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"outputChannels", 12}});
@@ -655,7 +657,7 @@ TEST_CASE("a changed level glides over 5 ms instead of jumping at a block's edge
 		run(project.client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 2000}})
 			.at("samples")
 			.get<std::vector<float>>();
-	const float before = static_cast<float>(0.1 + (std::sqrt(0.5) * 0.3));
+	const auto before = static_cast<float>(0.1 + (std::sqrt(0.5) * 0.3));
 	const float after = 0.1f;
 	CHECK(left[900] == Approx(before).margin(1e-5));
 	CHECK(left[1500] == Approx(after).margin(1e-5));

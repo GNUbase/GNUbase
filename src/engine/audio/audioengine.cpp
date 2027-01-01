@@ -3546,8 +3546,8 @@ namespace gnubase::engine
 				strip->pan(saved,
 					{saved.panner, saved.linkPan ? channel.stereoPanner : saved.stereo,
 						saved.linkPan && channel.panBypass, snapshot.panLaw,
-						saved.panner == Panner::Surround ? target : ChannelFormat::None, {}, {}, {}, {},
-						saved.speakers},
+						saved.panner == Panner::Surround ? target : ChannelFormat::None, {}, {}, {}, {}, saved.speakers,
+						false, nullptr, nullptr, nullptr},
 					positions);
 				desc.nodes[sendNode++].processor = std::move(strip);
 			};
