@@ -348,4 +348,4 @@ chosen and its action. `plugin.hostMenuChoose` runs one of GNUbase's entries or 
 shows GNUbase's menu itself (`HostContextMenu::performHostContextMenuAction`). Closing the editor, a failed, replaced
 or removed plugin, and a new popup close the open one. The UI shows the menu in a window of its own at the click, over
 the editor's frame (`resources/ui/plugin-host-menu.rml`), with GNUbase's entries from the string table and the plugin's
-labels as user data.
+labels as user data; `tests/inserts_ui_tests.cpp` checks it on Windows, also in pseudo mode.
