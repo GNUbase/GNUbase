@@ -2801,6 +2801,127 @@ TEST_CASE("Show Lanes in a track's row shows its lanes with their headers, whose
 	CHECK(!on(button));
 }
 
+TEST_CASE("lanes are selected, reordered and sized by their headers (#3371)", "[ui]")
+{
+	Tracks tracks;
+	const uint64_t midi = tracks.add({{"type", "midi"}});
+	const uint64_t group = tracks.add({{"type", "group"}});
+	std::vector<uint64_t> parts;
+	for (const int lane : {0, 1, 2})
+		parts.push_back(
+			tracks.app.call("midiPart.add", {{"track", midi}, {"position", 0}, {"length", 1920 * 8}, {"lane", lane}})
+				.at("part")
+				.at("id")
+				.get<uint64_t>());
+	tracks.rows(2);
+	tracks.click(row(midi) + " button[control=showLanes]");
+	const auto header = [&midi](int lane) { return row(midi) + " .lane-row[take=\"" + std::to_string(lane) + "\"]"; };
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, row(midi) + " .lane-row").size() == 3; }));
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+	const auto selected = [&](int lane) { return hasClass(elements(tracks.app, header(lane)).at(0), "selected"); };
+	const auto lanes = [&]
+	{
+		std::vector<int> found;
+		found.reserve(parts.size());
+		for (const uint64_t part : parts)
+			found.push_back(tracks.find("midiParts", part).at("lane").get<int>());
+		return found;
+	};
+	// A point in a header beside its name, some dp from its top.
+	const auto at = [&](int lane, int y)
+	{
+		const Json box = tracks.box(header(lane));
+		return ui::Point{box.at("x").get<int>() + 220, box.at("y").get<int>() + y};
+	};
+	const auto drag = [&tracks](ui::Point from, ui::Point to, const std::vector<std::string>& modifiers = {})
+	{
+		tracks.app.ui().drag(std::nullopt, {"", 0, from}, {"", 0, to}, modifiers);
+		tracks.app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto press = [&tracks](ui::Point where, const std::vector<std::string>& modifiers = {})
+	{
+		tracks.app.ui().click(std::nullopt, {"", 0, where}, ui::MouseButton::Left, 1, modifiers);
+		tracks.app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	// A click selects the lane and its track, Ctrl adds another, and a click on one of them leaves it alone.
+	tracks.click(row(group) + " .track-name");
+	press(at(0, 25));
+	CHECK(selected(0));
+	CHECK(tracks.list.selection() == std::vector<uint64_t>{midi});
+	press(at(1, 25), {"ctrl"});
+	CHECK(selected(0));
+	CHECK(selected(1));
+	CHECK(tracks.list.selection() == std::vector<uint64_t>{midi});
+
+	// Dragging one of the selected lanes moves them together, below the last one.
+	drag(at(1, 25), at(2, 35));
+	REQUIRE(tracks.app.waitUntil([&] { return lanes() == std::vector<int>{1, 2, 0}; }));
+	REQUIRE(tracks.app.waitUntil([&] { return !selected(0) && selected(1) && selected(2); }));
+	CHECK(!hasClass(elements(tracks.app, "#track-list .drop-line").at(0), "shown"));
+	// One that isn't selected moves alone.
+	drag(at(0, 25), at(1, 35));
+	REQUIRE(tracks.app.waitUntil([&] { return lanes() == std::vector<int>{0, 2, 1}; }));
+	REQUIRE(tracks.app.waitUntil([&] { return selected(1) && !selected(2); }));
+	press(at(1, 25));
+	CHECK(tracks.app.call("history.get").at("steps").size() == 7); // two tracks, three parts and two moves
+
+	// The lower edge sizes a lane, without an undo step.
+	const double own = ui::g_trackHeight;
+	drag(at(1, 38), at(1, 68));
+	CHECK(tracks.display.laneHeight(midi, 1) == Approx(own + 30.0));
+	CHECK(tracks.display.laneHeight(midi, 0) == Approx(own));
+	CHECK(tracks.box(header(1)).at("height") == static_cast<int>(own) + 30);
+	CHECK(tracks.box(header(2)).at("y") == tracks.box(header(1)).at("y").get<int>() + static_cast<int>(own) + 30);
+	REQUIRE(tracks.app.waitUntil(
+		[&] { return tracks.app.call("trackLayout.get").value("laneHeights", Json::array()).size() == 1; }));
+	CHECK(tracks.app.call("history.get").at("steps").size() == 7);
+	// The height goes with the lane when undo moves it back.
+	tracks.app.call("history.undo");
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.display.laneHeight(midi, 0) == own + 30.0; }));
+	CHECK(tracks.display.laneHeight(midi, 1) == Approx(own));
+	tracks.app.call("history.redo");
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.display.laneHeight(midi, 1) == own + 30.0; }));
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+	// With Ctrl all the track's lanes.
+	drag(at(0, 38), at(0, 48), {"ctrl"});
+	for (const int lane : {0, 1, 2})
+		CHECK(tracks.display.laneHeight(midi, lane) == Approx(own + 10.0));
+	CHECK(tracks.display.trackHeight(midi) == Approx(own));
+}
+
+TEST_CASE(
+	"Create Versions from Lanes takes the selected lanes, and Create Lanes from Versions the versions (#3371)", "[ui]")
+{
+	Tracks tracks;
+	const uint64_t midi = tracks.add({{"type", "midi"}});
+	for (const int lane : {0, 1, 2})
+		tracks.app.call("midiPart.add", {{"track", midi}, {"position", 0}, {"length", 1920 * 8}, {"lane", lane}});
+	tracks.rows(1);
+	tracks.click(row(midi) + " button[control=showLanes]");
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, row(midi) + " .lane-row").size() == 3; }));
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+	const auto versions = [&] { return tracks.track(midi).at("versions").size(); };
+	const auto run = [&tracks](const char* command)
+	{
+		CHECK(
+			elements(tracks.app, "#track-versions-submenu menuitem[command=\"" + std::string(command) + "\"]").size() ==
+			1);
+		tracks.app.keys().run(command, Json::object(), tracks.app.main(), nullptr);
+	};
+	tracks.click(row(midi) + " .lane-row[take=\"1\"] .lane-name");
+	run("trackVersions.fromLanes");
+	REQUIRE(tracks.app.waitUntil([&] { return versions() == 2; }));
+	tracks.app.call("history.undo");
+	// With none selected, all of them.
+	tracks.click(row(midi) + " .track-name");
+	run("trackVersions.fromLanes");
+	REQUIRE(tracks.app.waitUntil([&] { return versions() == 4; }));
+	run("trackVersions.toLanes");
+	REQUIRE(tracks.app.waitUntil([&] { return versions() == 5; }));
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, row(midi) + " .lane-row").size() == 6; }));
+}
+
 TEST_CASE("folder tracks: new folders for the selected tracks, group channels and data blocks", "[ui]")
 {
 	Tracks tracks;

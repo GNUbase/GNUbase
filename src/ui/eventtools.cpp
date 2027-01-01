@@ -276,7 +276,10 @@ namespace gnubase::ui
 
 	void EventDisplay::showPointer()
 	{
-		if (!alive() || !m_mouse || m_drag != Drag::None)
+		if (!alive())
+			return;
+		showTakeHandle();
+		if (!m_mouse || m_drag != Drag::None)
 			return;
 		setPointer(*m_area, pointerAt(m_mouse->first, m_mouse->second, m_held));
 		showBendHandle();

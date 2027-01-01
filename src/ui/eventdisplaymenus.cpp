@@ -343,6 +343,12 @@ namespace gnubase::ui
 			select({event});
 			return;
 		}
+		if (item->HasAttribute("to-region"))
+		{
+			const uint64_t region = std::stoull(item->GetAttribute<Rml::String>("to-region", "0"));
+			edit("event.setToRegion", {{"event", m_regionEvent}, {"region", region}});
+			return;
+		}
 		const Rml::Element* menu = item->GetParentNode();
 		const std::string& id = item->GetId();
 		// A menu is the one of the toolbar the item is in (#1322).
@@ -591,6 +597,38 @@ namespace gnubase::ui
 		Rml::Element* menu = submenu != nullptr ? submenu->QuerySelector("menu") : nullptr;
 		if (menu != nullptr)
 			submenu->SetClass("hidden", !fillToFrontMenu(*menu, x, y));
+	}
+
+	void EventDisplay::showRegionMenu(double x, double y)
+	{
+		Rml::Element* submenu = m_contextMenu != nullptr ? m_contextMenu->QuerySelector("#to-region-submenu") : nullptr;
+		Rml::Element* menu = submenu != nullptr ? submenu->QuerySelector("menu") : nullptr;
+		if (menu == nullptr)
+			return;
+		menu->SetInnerRML("");
+		const Shown* shown = eventAt(x, y);
+		const auto find = [this](const char* list, uint64_t id) -> const Json*
+		{
+			for (const Json& item : m_project.at(list))
+				if (item.at("id") == id)
+					return &item;
+			return nullptr;
+		};
+		const Json* event = shown != nullptr && shown->audio ? find("audioEvents", shown->id) : nullptr;
+		const Json* clip = event != nullptr ? find("clips", event->at("clip").get<uint64_t>()) : nullptr;
+		submenu->SetClass("hidden", clip == nullptr || clip->at("regions").empty());
+		if (clip == nullptr)
+			return;
+		m_regionEvent = shown->id;
+		for (const Json& region : clip->at("regions"))
+		{
+			Rml::Element* item = menu->AppendChild(menuElement(
+				*menu, "menuitem", "to-region", region.at("id").dump(), region.at("name").get<std::string>()));
+			item->SetAttribute("data-i18n-user", "");
+			const auto start = region.at("start").get<int64_t>();
+			check(
+				*item, event->at("offset") == start && event->at("length") == region.at("end").get<int64_t>() - start);
+		}
 	}
 
 	bool EventDisplay::fillToFrontMenu(Rml::Element& menu, double x, double y)

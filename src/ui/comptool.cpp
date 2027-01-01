@@ -20,7 +20,12 @@ namespace gnubase::ui
 	{
 		// The handle in the middle of a take's lower border, in dp: to either side of the middle, and up.
 		constexpr double g_handleSide = 8.0;
-		constexpr double g_handleHeight = 6.0;
+		constexpr double g_handleHeight = 12.0;
+
+		Rml::Property dp(double value)
+		{
+			return {static_cast<float>(value), Rml::Unit::DP};
+		}
 	}
 
 	bool EventDisplay::ownLane(size_t lane) const
@@ -162,21 +167,42 @@ namespace gnubase::ui
 	const EventDisplay::Shown* EventDisplay::takeHandleAt(double x, double y) const
 	{
 		const Shown* take = eventAt(x, y);
-		if (take == nullptr || take->video || m_laneTops[take->lane + 1] - m_view.top - y > g_handleHeight)
+		if (take == nullptr || m_laneTops[take->lane + 1] - m_view.top - y > g_handleHeight)
 			return nullptr;
 		const double middle = (((take->start + take->end) / 2.0) - m_view.start) / m_view.scale;
-		if (std::abs(x - middle) > g_handleSide || (take->end - take->start) / m_view.scale < 6.0 * g_handleSide)
-			return nullptr;
+		return std::abs(x - middle) <= g_handleSide && hasTakeHandle(*take) ? take : nullptr;
+	}
+
+	bool EventDisplay::hasTakeHandle(const Shown& take) const
+	{
+		if (take.video || (take.end - take.start) / m_view.scale < 6.0 * g_handleSide)
+			return false;
 		// On its track's lane, where it is one of several (reference manual p. 226).
-		const double time = m_view.start + (x * m_view.scale);
-		if (!ownLane(take->lane) ||
+		const double middle = (take.start + take.end) / 2.0;
+		return !ownLane(take.lane) ||
 			std::any_of(m_events.begin(), m_events.end(),
-				[&](const Shown& other)
+				[&take, middle](const Shown& other)
 				{
-					return other.id != take->id && other.lane == take->lane && other.start <= time && time < other.end;
-				}))
-			return take;
-		return nullptr;
+					return other.id != take.id && other.lane == take.lane && other.start <= middle &&
+						middle < other.end;
+				});
+	}
+
+	void EventDisplay::showTakeHandle()
+	{
+		const Shown* take =
+			m_mouse && m_drag == Drag::None && m_held.empty() && toolAt(m_mouse->second) == Tool::ObjectSelection
+			? eventAt(m_mouse->first, m_mouse->second)
+			: nullptr;
+		const bool shown = take != nullptr && hasTakeHandle(*take);
+		m_takeHandleMark->SetClass("shown", shown);
+		if (!shown)
+			return;
+		// Over the middle of the take's lower border.
+		const double middle = (((take->start + take->end) / 2.0) - m_view.start) / m_view.scale;
+		m_takeHandleMark->SetProperty(Rml::PropertyId::Left, dp(middle - g_handleSide));
+		m_takeHandleMark->SetProperty(
+			Rml::PropertyId::Top, dp(m_laneTops[take->lane + 1] - m_view.top - g_handleHeight));
 	}
 
 	void EventDisplay::takeHandleClick()

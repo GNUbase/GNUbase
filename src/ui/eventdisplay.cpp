@@ -181,6 +181,8 @@ namespace gnubase::ui
 		m_mutedNames = &addCanvas<EventNames>(*m_area, "event-names", "muted-events");
 		m_fadeLines = &addCanvas<FadeLines>(*m_area, "fade-lines", "fades");
 		m_partMarks = &add(*m_area, "div", "part-marks");
+		m_takeHandleMark = &add(*m_area, "div", "take-handle part-mark");
+		m_takeHandleMark->SetInnerRML(R"(<svg class="icon" src="../icons/tool-comp.svg"/>)");
 		m_cuts = &add(*m_area, "div", "cutting-positions");
 		m_hitpoints = &add(*m_area, "div", "hitpoints");
 		m_volumeReadout = &add(*m_area, "div", "volume-readout tooltip");
@@ -855,7 +857,7 @@ namespace gnubase::ui
 				for (int take = 0; take <= topLanes[id]; ++take)
 				{
 					takeLanes[{id, take}] = m_tracks.size();
-					m_tracks.push_back({static_cast<float>(ownHeight(id)), {}});
+					m_tracks.push_back({static_cast<float>(laneHeight(id, take)), {}});
 					m_laneTracks.push_back(id);
 					m_laneTypes.push_back(type);
 					m_laneLinear.push_back(linear[id]);
@@ -1410,7 +1412,7 @@ namespace gnubase::ui
 			double height =
 				m_laneAutomation[i] != 0 ? automationHeight(m_laneAutomation[i]) : trackHeight(m_laneTracks[i]);
 			if (m_laneTakes[i] >= 0)
-				height = ownHeight(m_laneTracks[i]);
+				height = laneHeight(m_laneTracks[i], m_laneTakes[i]);
 			lanes[i].height = static_cast<float>(height * m_view.trackZoom);
 			m_laneTops.push_back(m_laneTops.back() + lanes[i].height);
 			muted.push_back({lanes[i].height, {}});
@@ -2200,6 +2202,23 @@ namespace gnubase::ui
 		setView(m_view);
 	}
 
+	double EventDisplay::laneHeight(uint64_t track, int lane) const
+	{
+		const auto height = m_laneHeights.find({track, lane});
+		return height == m_laneHeights.end() ? ownHeight(track) : height->second;
+	}
+
+	void EventDisplay::setOwnLaneHeights(LaneHeights heights)
+	{
+		for (auto& [lane, height] : heights)
+			height = std::clamp(height, g_minTrackHeight, g_maxTrackHeight);
+		if (heights == m_laneHeights)
+			return;
+		m_laneHeights = std::move(heights);
+		setLanes();
+		setView(m_view);
+	}
+
 	void EventDisplay::setHiddenTracks(std::set<uint64_t> tracks)
 	{
 		if (tracks == m_hidden)
@@ -2623,7 +2642,7 @@ namespace gnubase::ui
 		m_mutedLanes = m_selectedLanes = m_folderLanes = nullptr;
 		m_fadeLines = nullptr;
 		m_partMarks = m_cuts = m_hitpoints = m_volumeReadout = m_dragInfo = nullptr;
-		m_automationArea = m_editor = m_scaleHandle = m_curveEditor = nullptr;
+		m_automationArea = m_editor = m_takeHandleMark = m_scaleHandle = m_curveEditor = nullptr;
 		m_crossVertical = m_crossHorizontal = m_cursorLine = m_stepCursor = nullptr;
 		m_punchHandles = {};
 		m_locatorRange = m_locatorArea = nullptr;
@@ -2721,6 +2740,7 @@ namespace gnubase::ui
 			if (target == m_area)
 			{
 				m_mouse.reset();
+				showTakeHandle();
 				showAutomationHandle();
 			}
 			break;

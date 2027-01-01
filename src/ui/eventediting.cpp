@@ -1509,6 +1509,7 @@ namespace gnubase::ui
 		if (modified != m_toolboxOnRightClick) // the toolbox, which chooses a tool and leaves the selection
 			return;
 		showToFrontMenu(x, y);
+		showRegionMenu(x, y);
 		// A right click on an automation track selects it, for Select All Events and Paste, and one elsewhere none
 		// (#2876).
 		const std::optional<size_t> lane = visibleLaneAt(y);

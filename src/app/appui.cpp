@@ -738,7 +738,7 @@ namespace gnubase::app
 
 		// The track version commands (docs/features/track-versions.md), their own key command category as in the
 		// reference (manual p. 231).
-		constexpr std::array<ProjectCommand, 6> g_trackVersionCommands{{
+		constexpr std::array<ProjectCommand, 8> g_trackVersionCommands{{
 			{"trackVersions.new", "Gives the selected tracks a new, empty version.", nullptr},
 			{"trackVersions.duplicate", "Gives the selected tracks a copy of their active version.", nullptr},
 			{"trackVersions.rename", "Names the active version of the selected tracks.", nullptr},
@@ -746,6 +746,9 @@ namespace gnubase::app
 			{"trackVersions.selectSameId",
 				"Selects the tracks with a version of the ID of the first selected track's active version.", nullptr},
 			{"trackVersions.assignCommonId", "Gives the active versions of the selected tracks a common ID.", nullptr},
+			{"trackVersions.toLanes", "Puts every version of the selected tracks on lanes of a new version.", nullptr},
+			{"trackVersions.fromLanes", "Makes a version of each lane of the selected tracks, or of each selected one.",
+				nullptr},
 		}};
 
 		void disable(std::vector<ui::SystemMenuItem>& items)
