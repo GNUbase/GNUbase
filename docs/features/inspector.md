@@ -17,7 +17,7 @@ Layout and Mod+I show and hide ([docking.md](docking.md)). It follows the event 
   .info-empty                 "No Object Selected"
   .info-field[info-field=…]   a label and its control, a section of the set infoLine (section=…)
     span.info-color           the event's color, its own or else its track's, as background-color and in its
-                              attribute color, neither for the default color; only the default theme shows it
+                              attribute color, neither for the default color
                               (#1316, themes.md)
     textdisplay[field=name]   the name of a part, or of an audio event: its own, or its clip's while it has none
     textdisplay[field=start], [field=end], [field=length]   in the ruler's time format
@@ -133,7 +133,7 @@ no editor is displayed in the lower zone.
 ```
 .inspector                         contextmenu #inspector-setup
   span.inspector-color             the track's color as background-color and in its attribute color, neither for the
-                                   default color; only the default theme shows it (#1316, themes.md)
+                                   default color (#1316, themes.md)
   textdisplay.inspector-name       the track's name: a double click renames it (track.set name)
   .inspector-sections[sections=inspector]
     [section=basics]               mute, solo, read, write (.writing), listen, record, monitor, freeze, timeBase, lock,
