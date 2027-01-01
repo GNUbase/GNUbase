@@ -162,6 +162,7 @@ namespace gnubase::ui
 	{
 		m_track = section.at("track").get<uint64_t>();
 		m_showScales = section.value("showScales", false);
+		m_stacks = m_kind == LaneKind::Chord && section.value("resolveDisplayConflicts", false);
 		m_audition = section.value("acousticFeedback", false) && section.value("audition", uint64_t{0}) != 0 &&
 			!section.value("mute", false);
 		m_linear = false;
@@ -218,12 +219,53 @@ namespace gnubase::ui
 		show();
 	}
 
+	void GlobalEventLane::select(uint64_t event)
+	{
+		if ((m_kind != LaneKind::Chord && m_kind != LaneKind::Scale) || find(event) == nullptr)
+			return;
+		m_selection = {event};
+		if (m_onSelect)
+			m_onSelect();
+		show();
+	}
+
 	bool GlobalEventLane::removeSelected()
 	{
-		if (m_kind != LaneKind::Arranger || m_selection.empty())
+		if (m_selection.empty())
 			return false;
-		send("arranger.remove", {{"events", m_selection}});
+		send(command(".remove"), {{"events", m_selection}});
 		return true;
+	}
+
+	void GlobalEventLane::addNext()
+	{
+		if (m_kind != LaneKind::Chord || m_list.empty())
+			return;
+		const TimeContext& time = m_display.time();
+		const int64_t bar = time.signatures.toBarsBeats(time.tempo.toTicks(seconds(m_list.back().start))).bar;
+		const time::Ticks at = time.signatures.barStart(bar + 1);
+		add(m_linear ? std::llround(time.tempo.toSeconds(at) * time.sampleRate) : at, false);
+	}
+
+	void GlobalEventLane::add(int64_t position, bool edits)
+	{
+		Json parameters = {{"position", position}};
+		if (m_kind == LaneKind::Scale)
+			parameters["scale"] = "C major";
+		send(command(".add"), std::move(parameters),
+			[this, edits](const engine::Result& result)
+			{
+				if (!result.ok())
+					return;
+				const Json& added = result.value.at("event");
+				const auto id = added.at("id").get<uint64_t>();
+				if (find(id) == nullptr) // before the project with the new event comes
+					m_list.push_back(eventFrom(added));
+				show();
+				select(id);
+				if (edits)
+					edit(id);
+			});
 	}
 
 	int64_t GlobalEventLane::nearestBar(double seconds) const
@@ -256,8 +298,11 @@ namespace gnubase::ui
 		if (shownOnLane())
 			for (const Event& event : m_list)
 			{
-				rml += R"(<div class=")" + named("-event") + (event.detected ? " detected" : "") + R"(" event=")" +
-					std::to_string(event.id) + R"(">)" + Rml::StringUtilities::EncodeRml(event.text);
+				// Chord and scale events are list items, whose look the themes give the selected ones.
+				const bool listed = m_kind == LaneKind::Chord || m_kind == LaneKind::Scale;
+				rml += R"(<div class=")" + named("-event") + (listed ? " list-item" : "") +
+					(event.detected ? " detected" : "") + R"(" event=")" + std::to_string(event.id) + R"(">)" +
+					Rml::StringUtilities::EncodeRml(event.text);
 				// An arranger event's edges, which a drag resizes it by.
 				if (m_kind == LaneKind::Arranger)
 					rml +=
@@ -341,10 +386,45 @@ namespace gnubase::ui
 			for (const Event& event : m_list)
 				if (m_editing && event.id == *m_editing)
 					put(*m_field, span(event).first, span(event).second);
+			if (m_kind == LaneKind::Chord)
+				stack(height);
 		}
 		// Answers arrive outside input handling: ask the window to update and draw them.
 		if (Rml::Context* context = m_element->GetContext())
 			context->RequestNextUpdate(0);
+	}
+
+	void GlobalEventLane::stack(double height)
+	{
+		const Rml::Context* context = m_element->GetContext();
+		Rml::ElementDocument* document = m_element->GetOwnerDocument();
+		if (m_stacks && document != nullptr)
+			document->UpdateDocument(); // names just made have no size yet
+		const double ratio = context == nullptr ? 1.0 : context->GetDensityIndependentPixelRatio();
+		m_field->RemoveProperty(Rml::PropertyId::Top);
+		std::vector<double> ends; // of the last name in each row, dp
+		for (int i = 0; i < m_events->GetNumChildren(); ++i)
+		{
+			Rml::Element* name = m_events->GetChild(i);
+			const double rowHeight = name->GetOffsetHeight() / ratio;
+			if (!m_stacks || rowHeight <= 0.0)
+			{
+				name->RemoveProperty(Rml::PropertyId::Top);
+				continue;
+			}
+			// The first row that is free there; if none is and the lane has no room for another, the one free first.
+			const double left = name->GetOffsetLeft() / ratio;
+			auto row = std::find_if(ends.begin(), ends.end(), [left](double end) { return end <= left; });
+			if (row == ends.end() && (ends.empty() || static_cast<double>(ends.size() + 1) * rowHeight <= height))
+				row = ends.insert(ends.end(), left);
+			else if (row == ends.end())
+				row = std::min_element(ends.begin(), ends.end());
+			*row = left + (name->GetOffsetWidth() / ratio);
+			const Rml::Property top = dp(static_cast<double>(row - ends.begin()) * rowHeight);
+			name->SetProperty(Rml::PropertyId::Top, top);
+			if (m_editing && name->GetAttribute<uint64_t>("event", 0) == *m_editing)
+				m_field->SetProperty(Rml::PropertyId::Top, top);
+		}
 	}
 
 	void GlobalEventLane::ProcessEvent(Rml::Event& event)
@@ -465,6 +545,8 @@ namespace gnubase::ui
 					m_edge = Edge::End;
 				show();
 			}
+			// ponytail: one chord or scale event at a time; with Ctrl several, once a drag moves them all.
+			select(*on);
 			// Auditioning (reference manual pp. 1329-1330): the event plays while the button is down.
 			if (m_audition && (m_kind == LaneKind::Chord || m_kind == LaneKind::Scale))
 			{
@@ -478,7 +560,7 @@ namespace gnubase::ui
 		m_lastPress.reset(); // a press beside the events ends a double click
 		if (!drawing)
 		{
-			// A press beside the arranger events clears their selection.
+			// A press beside the events clears their selection.
 			if (!m_selection.empty())
 			{
 				m_selection.clear();
@@ -499,21 +581,7 @@ namespace gnubase::ui
 			listen();
 			return;
 		}
-		Json added = {{"position", nearestBar(view.start + (x * view.scale))}};
-		if (m_kind == LaneKind::Scale)
-			added["scale"] = "C major";
-		send(command(".add"), added,
-			[this](const engine::Result& result)
-			{
-				if (!result.ok())
-					return;
-				const Json& added = result.value.at("event");
-				const auto id = added.at("id").get<uint64_t>();
-				if (std::none_of(m_list.begin(), m_list.end(), [id](const Event& each) { return each.id == id; }))
-					m_list.push_back(eventFrom(added));
-				show();
-				edit(id); // before the project with the new event comes
-			});
+		add(nearestBar(view.start + (x * view.scale)), true);
 	}
 
 	void GlobalEventLane::move(Rml::Event& event)

@@ -177,7 +177,7 @@ namespace gnubase::ui
 		bool chordControl(const std::string& control)
 		{
 			return control == "chordRecord" || control == "chordMute" || control == "chordAudition" ||
-				control == "showScales";
+				control == "resolveDisplayConflicts" || control == "showScales";
 		}
 
 		// The video track's controls (reference manual p. 166), besides Mute and Switch Time Base: Lock, Show
@@ -221,7 +221,7 @@ namespace gnubase::ui
 		{
 			if (control == "chordRecord")
 				return "recordEnable";
-			return control == "chordMute" ? "mute" : "showScales";
+			return control == "chordMute" ? "mute" : control;
 		}
 
 		// What transpose.setTrack calls a transpose track control.
@@ -390,6 +390,8 @@ namespace gnubase::ui
 				return strings.text("trackControls.control.tempoLock");
 			if (control == "chordMute")
 				return strings.text("trackControls.control.chordMute");
+			if (control == "resolveDisplayConflicts")
+				return strings.text("trackControls.control.resolveDisplayConflicts");
 			if (control == "showScales")
 				return strings.text("trackControls.control.showScales");
 			if (control == "showThumbnails")
@@ -444,6 +446,8 @@ namespace gnubase::ui
 				return strings.text("trackControls.tempoLockShort");
 			if (control == "chordMute")
 				return strings.text("trackControls.chordMuteShort");
+			if (control == "resolveDisplayConflicts")
+				return strings.text("trackControls.resolveDisplayConflictsShort");
 			if (control == "showScales")
 				return strings.text("trackControls.showScalesShort");
 			if (control == "showThumbnails")
@@ -540,9 +544,9 @@ namespace gnubase::ui
 				{"keepInOctave", {"", true}}, {"transposeLock", {"", true}}, {"signatureLock", {"", true}},
 				{"tempoLock", {"", true}},
 				{"chordRecord", {R"(<svg class="icon" src="../icons/track-record-arm.svg"/>)", false}},
-				{"chordMute", {"", true}}, {"showScales", {"", true}}, {"showThumbnails", {"", true}},
-				{"showFrameNumbers", {"", true}}, {"arrangerMode", {"", true}}, {"arrangerEditor", {"", true}},
-				{"addPositionMarker", {"+", false}}, {"addCycleMarker", {"[+]", false}},
+				{"chordMute", {"", true}}, {"resolveDisplayConflicts", {"", true}}, {"showScales", {"", true}},
+				{"showThumbnails", {"", true}}, {"showFrameNumbers", {"", true}}, {"arrangerMode", {"", true}},
+				{"arrangerEditor", {"", true}}, {"addPositionMarker", {"+", false}}, {"addCycleMarker", {"[+]", false}},
 				{"activateMarkerTrack", {"", true}}, {"groupEditing", {"", true}},
 				{"channelConfiguration", {"2", false}},
 				{"editInPlace", {R"(<svg class="icon" src="../icons/tool-draw.svg"/>)", false}},

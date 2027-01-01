@@ -43,8 +43,8 @@ its track's.
   [canvas.md](canvas.md)); folder data blocks and the overview line show the same colors. Muted and selected events
   are drawn over them by the style sheets as before. Audio events' waveforms are in the same color where the theme
   tints own colors; the waveforms in an audio part are in the part's color, its own or else its track's, never in
-  their events' colors. The default theme shows events tinted: a translucent body in the color, the outline and the
-  waveform in a lighter shade of it, and selected events lit over it (#1312); the other themes fill events opaque.
+  their events' colors. The themes show events tinted: a translucent body in the color, the outline and the
+  waveform in a lighter shade of it, darker in the light theme, and selected events lit over it (#1312).
   The tint outlines colored events also where the theme gives uncolored ones no outline, and waveforms, fade lines,
   marker events and part marks keep the events' inset off their lanes' edges too (#1332, [canvas.md](canvas.md)). Muted
   events' names and notes are dimmed by the themes as their bodies are (#1830).
@@ -199,8 +199,7 @@ to Notes (p. 1342): the voices are assigned and stored on the notes, shown only 
 - `tests/eventdisplay_tests.cpp`: audio events' waveforms are in their events' colors, or else their tracks'; an audio
   part's waveforms are in the part's color, its own or else its track's; with a track's lanes shown, an event's
   waveforms on the track and on its lane are in its color.
-- `tests/theme_tests.cpp`: only the default theme tints own colors and insets events; the other themes leave events
-  as they were.
+- `tests/theme_tests.cpp`: every theme tints own colors and insets events.
 - `tests/uiapp_tests.cpp`: the golden image `event-colors.png` shows a colored audio event with its waveform and
   colored parts plain, selected and muted in the default theme.
 - `tests/dawproject_tests.cpp`: track, event and part colors and the color set come back from the file, and the

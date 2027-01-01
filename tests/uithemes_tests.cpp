@@ -101,7 +101,7 @@ TEST_CASE("GNUbase's themes are the folders in resources/themes with a theme sty
 	const ui::Themes themes(resources());
 	CHECK(ids(themes) == std::vector<std::string>{"dark", "gnubase", "high-contrast", "light"});
 	// Each theme carries the name the UI shows for it, so that no document names a theme.
-	CHECK(name(themes, "gnubase") == "GNUbase");
+	CHECK(name(themes, "gnubase") == "Kuhbeat");
 	CHECK(name(themes, "dark") == "Dark");
 	CHECK(name(themes, "light") == "Light");
 	CHECK(name(themes, "high-contrast") == "High Contrast");
@@ -268,11 +268,11 @@ TEST_CASE("every theme draws play probability and velocity variance bars dashed,
 TEST_CASE(
 	"the bars' look reaches their sections' buttons, not their setup panes, in each state and with the focus", "[unit]")
 {
-	// #1342: the default theme draws the buttons of toolbars and the transport bar flat (#1328). The transport's setup
-	// pane is filled into the transport bar and the transport panel together with its sections, and keeps framed
-	// buttons, as the toolbar's setup pane outside its bar does. Menu buttons that show a value look pressed and
-	// disabled, and every bar button shows the focus ring over its state. The test sets the states as pseudo-classes,
-	// as the widgets do for the disabled attribute (ui/widgets.h).
+	// #1342: the themes draw the buttons of toolbars and the transport bar without frames (#1328, #3365). The
+	// transport's setup pane is filled into the transport bar and the transport panel together with its sections, and
+	// keeps framed buttons, as the toolbar's setup pane outside its bar does. Menu buttons that show a value look
+	// pressed and disabled, and every bar button shows the focus ring over its state. The test sets the states as
+	// pseudo-classes, as the widgets do for the disabled attribute (ui/widgets.h).
 	test::FakeUi fake{{{1, "Monitor", {0, 0, 1920, 1080}, {0, 0, 1920, 1080}, 1.0F}}};
 	ui::Fonts(resources() / "fonts").load();
 	const ui::Themes themes(resources());
@@ -322,7 +322,6 @@ TEST_CASE(
 	{
 		INFO("theme " << theme);
 		fake.shell.setTheme(theme);
-		const bool flat = theme == "gnubase";
 
 		// Setup panes inside a bar look like the one outside, in every state.
 		for (const char* id : {"bar-pane", "panel-pane"})
@@ -348,14 +347,11 @@ TEST_CASE(
 			}
 		}
 		CHECK_THAT(in("pane", {}), ContainsSubstring("button-normal.svg"));
-		// The sections' buttons in the bar's look: flat in the default theme, framed in the others.
+		// The sections' buttons in the bar's look, without a frame.
 		for (const char* id : {"tool", "locate", "panel-locate"})
 		{
 			INFO(id);
-			if (flat)
-				CHECK_THAT(in(id, {}), !ContainsSubstring(".svg"));
-			else
-				CHECK_THAT(in(id, {}), ContainsSubstring("button-normal.svg"));
+			CHECK_THAT(in(id, {}), !ContainsSubstring(".svg"));
 		}
 
 		// A menu button that shows a value: a field, pressed under the mouse button, dimmed when disabled.
@@ -375,16 +371,13 @@ TEST_CASE(
 			checked->SetPseudoClass("disabled", false);
 			plain->SetPseudoClass("disabled", false);
 		}
-		if (flat)
+		CHECK_THAT(in("value", {"hover", "active"}), ContainsSubstring("dropdown-button-pressed.svg"));
+		CHECK_THAT(in("value-off", {"disabled"}), ContainsSubstring("dropdown-button-disabled.svg"));
+		// An icon-only menu button has no frame in any state, its icon the arrow.
+		for (const char* state : {"active", "disabled"})
 		{
-			CHECK_THAT(in("value", {"hover", "active"}), ContainsSubstring("dropdown-button-pressed.svg"));
-			CHECK_THAT(in("value-off", {"disabled"}), ContainsSubstring("dropdown-button-disabled.svg"));
-			// An icon-only menu button stays flat, its icon the arrow.
-			for (const char* state : {"active", "disabled"})
-			{
-				INFO(state);
-				CHECK_THAT(in("icon-menu", {state}), !ContainsSubstring(".svg"));
-			}
+			INFO(state);
+			CHECK_THAT(in("icon-menu", {state}), !ContainsSubstring(".svg"));
 		}
 
 		// The focus ring over every state of a bar button and the tempo (#1711): the ring first, which RmlUi draws on

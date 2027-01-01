@@ -101,7 +101,9 @@ modules, with a Module list (1 to 4) and its On switch; the inspector's Input Tr
 the project's modules or, in track mode, as Track Input Transformer for the track's own ([inspector.md](inspector.md)).
 A module keeps its edits while another one shows, and OK sets every module edited (`midi.setInputTransformer`, or
 `channel.set` `inputTransformer` for the track's). The input transformers' preset list leaves out the presets they
-can't apply: those that select or have position or length in a line (#969). The document shows the presets (choosing
+can't apply: those that select or have position or length in a line (#969). Its Edit button shows and hides the
+Event Target Filters and Event Transform Actions sections, which start hidden (pp. 1098, 1395); the function stays
+visible. The document shows the presets (choosing
 one shows its rules and puts its name into the name field, and an asterisk after it shows while the lines differ from
 it, p. 1395), the filter lines (brackets, target, condition, parameters, base, and/or), the
 function (Filter instead of Delete for the input transformer, which has no Select) and the action lines. A position's
@@ -121,8 +123,7 @@ Filter targets beyond the event's values (Property, Last Event, Context Variable
 the operations for note expression, VST 3 values, the score editor, loop range ramps and Move to Cursor;
 the functions Copy, Extract to Track, Extract to Lanes and Deselect, and select changing an editor's selection; type
 changes between notes and other events in parts; dragging events into the filter list; a presets browser with folders,
-search and Show User Presets Location; MIDI > Rule Editor > Apply Preset; the input transformer's Edit button and
-resizable sections.
+search and Show User Presets Location; MIDI > Rule Editor > Apply Preset; the input transformer's resizable sections.
 
 ## Checks
 
@@ -147,4 +148,5 @@ Editor (a factory preset, lines put together, Remove, select, a value that isn't
 Project > Project Input Transformer (its preset list, modules keeping their edits, OK setting a module's edits while
 another one shows, the module the engine refuses showing with its message, the name field following the module) and the
 inspector's Input Transformer (modes, Open Panel..., the track's modules, a value that isn't a number and the module
-`channel.set` refuses showing with its message) in the app with `ui::Automation`.
+`channel.set` refuses showing with its message) in the app with `ui::Automation`, and the input transformers' Edit
+button showing and hiding the filters and actions.
