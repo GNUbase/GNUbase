@@ -944,9 +944,12 @@ namespace gnubase::engine
 					for (size_t index = 0; index < presets.size(); ++index)
 						if (presets.at(index).at("name") == last->second)
 							current = static_cast<int64_t>(index);
-				const int64_t count = static_cast<int64_t>(presets.size());
-				const int64_t next =
-					current < 0 ? (direction > 0 ? 0 : count - 1) : ((current + direction) % count + count) % count;
+				const auto count = static_cast<int64_t>(presets.size());
+				int64_t next = 0;
+				if (current < 0)
+					next = direction > 0 ? 0 : count - 1;
+				else
+					next = (((current + direction) % count) + count) % count;
 				const std::string name = presets.at(static_cast<size_t>(next)).at("name").get<std::string>();
 				const auto text = files::readFile(presetFile(engine, modulator.type, name));
 				require(text.has_value(), "there is no " + modulator.type + " preset " + name);
