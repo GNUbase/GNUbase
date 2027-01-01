@@ -835,6 +835,8 @@ namespace gnubase::engine
 			unmodified->liveInput = sequence->liveInput;
 			unmodified->drumInput = sequence->drumInput;
 			unmodified->articulations = sequence->articulations;
+			unmodified->thruFilter = sequence->thruFilter;
+			unmodified->thruOff = sequence->thruOff;
 			m_pre->setSequence(std::move(unmodified), blocks);
 			sequence->pre = m_pre;
 		}
@@ -1032,6 +1034,7 @@ namespace gnubase::engine
 	{
 		QueuedInput item;
 		item.event = event;
+		item.event.injected = true;
 		item.value = mpe;
 		item.position = position;
 		if (direct)
@@ -1201,6 +1204,18 @@ namespace gnubase::engine
 		}
 		if (sequence.inputTransformer)
 			sequence.inputTransformer->process(m_input, sequence.inputTransformerRules);
+	}
+
+	bool MidiSequencer::playsThru(const MidiSequence& sequence, const graph::ProcessEvent& event) const noexcept
+	{
+		// ponytail: the MIDI inserts above the divider don't pass injected on, so what they play for an injected note
+		// is filtered too; a flag of plugin::Event as drumSound has would keep it.
+		if (event.injected || event.drumSound || (!sequence.thruOff && sequence.thruFilter.passes(event)))
+			return true;
+		if (event.type == graph::ProcessEvent::Type::NoteOff)
+			return m_inputDown[((event.channel % 16) * 128) + (event.key % 128)];
+		const int control = graph::endsNotes(event) ? controlIndex(event) : -1;
+		return control >= 0 && m_live->held().at(static_cast<size_t>(control)) != 0;
 	}
 
 	void MidiSequencer::process(const graph::ProcessContext& context) noexcept
@@ -1840,6 +1855,8 @@ namespace gnubase::engine
 		};
 		for (graph::ProcessEvent event : m_input)
 		{
+			if (!playsThru(sequence, event))
+				continue;
 			if (!hermodeHaveOffset || event.offset != hermodeOffset)
 			{
 				flushHermode();
@@ -3054,6 +3071,7 @@ namespace gnubase::engine
 		if (newSource)
 			m_input.nextSource();
 		graph::ProcessEvent release;
+		release.injected = true; // whatever the thru filter leaves out now
 		release.type = Type::NoteOff;
 		for (size_t index = 0; index < m_thruDown.size(); ++index)
 			if (m_thruDown[index])
@@ -3325,8 +3343,11 @@ namespace gnubase::engine
 		graph::EventBuffer& to) noexcept
 	{
 		to.nextSource();
-		for (const graph::ProcessEvent& event : from)
+		for (graph::ProcessEvent event : from)
+		{
+			event.injected = true; // the source's thru filter let it pass
 			passEvent(layer, event, holds, to);
+		}
 	}
 
 	void MidiSequencer::passEvent(const InstrumentLayer& layer, graph::ProcessEvent event, LayerHolds& holds,

@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <tuple>
@@ -64,8 +65,17 @@ namespace gnubase::ui
 		void drag(Rml::Event& event);
 		void release();
 		void click(Rml::Element& target);
+		void change(Rml::Event& event);
 		void choose(Rml::Element& item);
 		void listen(bool document);
+		// The inspector's generator controls (pp. 905-912) and the command they send.
+		std::string inspectorRml() const;
+		std::string laneGeneratorRml() const;
+		void generate(Rml::Element& target);
+		void flushEuclidean();
+		void sendGenerator(engine::Json parameters, int gesture = 0);
+		void updateInspector(Rml::Element& inspector) const;
+		int basePitch() const;
 		// Takes the active part's pattern from the project shown and renders it.
 		void load();
 		void render();
@@ -107,6 +117,7 @@ namespace gnubase::ui
 
 		EngineBinding& m_binding;
 		const StringTable& m_strings;
+		std::string m_stepOwner;
 		Rml::ObserverPtr<Rml::Element> m_root;
 		std::string m_name;
 		engine::Json m_project = engine::Json::object();
@@ -114,8 +125,27 @@ namespace gnubase::ui
 		uint64_t m_part = 0;
 		std::string m_tool = "draw";
 		std::string m_parameter = "velocity";
-		int m_lane = -1;                                     // the selected lane's pitch
-		std::set<std::pair<int, int>> m_selection;           // the selected steps: pitch and index
+		int m_lane = -1;                           // the selected lane's pitch
+		std::set<std::pair<int, int>> m_selection; // the selected steps: pitch and index
+		bool m_inspector = true;                   // the inspector shown (p. 897)
+		std::string m_inspectorMode;               // the mode the inspector's controls were built for
+		std::set<std::string> m_collapsed;         // the inspector sections closed
+		int m_euclideanPulses = 4;
+		int m_euclideanRotation = 0;
+		std::optional<int> m_pendingPulses; // pulses to send once the answer out comes
+		int m_pendingRotation = 0;          // rotation delta to send once the answer out comes
+		int m_pendingGesture = 0;           // the gesture of the pending change
+		int m_drumDensity = 50;
+		std::string m_instrument = "kick";
+		int m_shapeAmount = 8;
+		int m_shapeSpread = 2;
+		int m_ties = 0;
+		int m_tieMin = 1;
+		int m_tieMax = 1;
+		int m_repeats = 0;
+		int m_jumps = 4;
+		double m_variation = 0.5;
+		int m_densityAmount = 0;
 		std::tuple<uint64_t, uint64_t, std::string> m_shown; // the part, pattern and Step Resolution load() showed last
 		Gesture m_gesture = Gesture::None;
 		bool m_changed = false;  // by the gesture going on

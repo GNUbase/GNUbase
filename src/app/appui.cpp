@@ -1576,6 +1576,8 @@ namespace gnubase::app
 					m_keyboard.reset(); // so too: its notes end
 				if (m_markers && m_shell.find(m_markersWindow) == nullptr)
 					m_markers.reset(); // its project subscriptions and playback watch end with its window
+				if (m_mappingAssistant && m_shell.find(m_mappingAssistantWindow) == nullptr)
+					m_mappingAssistant.reset(); // so too
 				if (m_videoPlayer && m_shell.find(m_videoPlayerWindow) == nullptr)
 				{
 					m_videoPlayer.reset(); // its subscriptions and playback watch end with its window
@@ -2088,7 +2090,9 @@ namespace gnubase::app
 							m_openExternally(std::filesystem::u8path(folder), false);
 					},
 					[this] { m_shell.post([this] { m_docking.setFloating("midiRemote", true); }); },
-					[this] { openOnce(m_main, "add-midi-controller-surface.rml", m_addMidiSurface); });
+					[this] { openOnce(m_main, "add-midi-controller-surface.rml", m_addMidiSurface); },
+					[this](const std::string& surface, const std::string& control)
+					{ m_shell.post([this, surface, control] { openMappingAssistant(surface, control); }); });
 				m_midiRemotePanel = panel;
 				return panel;
 			}});
@@ -2315,6 +2319,10 @@ namespace gnubase::app
 			"edits the plug-in collections.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{ openOnce(window, "plugin-manager.rml", m_pluginManager); }});
+		m_keys.add({"window.mappingAssistant",
+			"Opens the MIDI Remote Mapping Assistant, which maps the controls of a MIDI controller to functions.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{ m_shell.post([this] { openMappingAssistant(); }); }});
 		m_lua.addFunction("ui.midiRemoteAddSurface",
 			[this](const engine::Json&)
 			{
@@ -4604,6 +4612,26 @@ namespace gnubase::app
 		return m_markers.get();
 	}
 
+	ui::MappingAssistant& AppUi::openMappingAssistant(const std::string& surface, const std::string& control)
+	{
+		std::string shown = surface;
+		if (const std::shared_ptr<ui::MidiRemotePanel> panel = m_midiRemotePanel.lock(); panel && shown.empty())
+			shown = panel->selectedSurface();
+		if (m_mappingAssistant == nullptr || m_shell.find(m_mappingAssistantWindow) == nullptr)
+		{
+			m_mappingAssistant.reset();
+			Rml::ElementDocument& document = openWindow(m_mappingAssistantWindow, "mappingAssistant",
+				m_strings.text("mappingAssistant.title"), {1000, 640}, "mapping-assistant.rml");
+			document.Show();
+			m_mappingAssistant =
+				std::make_unique<ui::MappingAssistant>(m_binding, m_projectReads, m_strings, m_keys, document);
+			m_docking.saveWindows();
+		}
+		m_mappingAssistant->show(shown, control);
+		m_shell.raise(m_mappingAssistantWindow);
+		return *m_mappingAssistant;
+	}
+
 	void AppUi::openRemoteControlEditor(uint64_t slot)
 	{
 		ui::RemoteControlEditorWindow* editor = remoteControlEditor();
@@ -6133,6 +6161,9 @@ namespace gnubase::app
 		for (const char* event : {"genericRemote.uiCommand", "controllerSurface.uiCommand"})
 			m_genericRemote.push_back(
 				m_binding.on(event, [this](const engine::Event& command) { runRemoteCommand(command); }));
+		// Pick for MIDI Remote Mapping in a parameter's context menu (reference manual p. 1022).
+		m_genericRemote.push_back(m_binding.on("controllerSurface.picked", [this](const engine::Event& event)
+			{ m_shell.post([this, target = event.data.at("target")] { openMappingAssistant().pick(target); }); }));
 		m_genericRemote.push_back(m_binding.on("genericRemote.autoSelected",
 			[this](const engine::Event& event)
 			{

@@ -560,7 +560,7 @@ namespace gnubase::ui
 			R"(Toolbar" contextmenu="key-toolbar-setup)" + m_menuSuffix + R"(">)" +
 			section("tools", "toolbar.section.tools", tools) + section("transpose", "keyEditor.transpose", transpose) +
 			inputs +
-			// Neither is in the in-place editor's toolbar (pp. 1259-1260).
+			// None of them is in the in-place editor's toolbar (pp. 1259-1260).
 			(inPlace ? std::string()
 					 : section("snap", "toolbar.section.snap",
 						   R"(<button class="key-input icon-only" setting="snap" command="edit.snap" )"
@@ -574,6 +574,10 @@ namespace gnubase::ui
 								m_menuSuffix +
 								R"(" title="Solo Editor Mode" data-i18n-title="keyEditor.soloEditorMode">)"
 								R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)") +
+						section("recordInEditor", "keyEditor.recordInEditor",
+							R"(<button class="key-input icon-only" setting="recordInEditor" title="Record in Editor" )"
+							R"(data-i18n-title="keyEditor.recordInEditor">)"
+							R"(<svg class="icon" src="../icons/track-record-arm.svg"/></button>)") +
 						// Hidden at first (p. 1142): the toolbar's context menu shows it.
 						section("trackLoop", "trackLoop.independent", trackLoopControls(), true)) +
 			section("lengthQuantize", "keyEditor.lengthQuantize",
