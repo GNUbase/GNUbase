@@ -59,7 +59,9 @@ Crossfade and Play Fade In buttons audition the crossfade's parts on its track t
   `cd` too. `Playback::Track::source` opens the reader that its disk stream reads instead of a media file.
 - **Auditioning.** The pool panel's Audition button and Space local preview play the selected clip with
   `audition.start` (`clip`, `position` 0 and `end` at its length) and stop it with `audition.stop` ([pool.md](pool.md),
-  reference manual pp. 743, 753, 1616).
+  reference manual pp. 743, 753, 1616). The offline processing window's Audition plays the selected audio's section as
+  it plays now the same way, with Audition Loop (`loop`) and Audition Volume (`level`, also while it plays with
+  `audition.setLevel`; [offline-processing.md](offline-processing.md), reference manual pp. 578-579).
 
 Each returns and announces `audition.changed`: the auditioned `track`, `media` and `clip` (0 for none), the `mode`,
 `off`, `play` or `scrub`, and `loop` true while it loops. Starting one ends what ran before. They need an audio device,

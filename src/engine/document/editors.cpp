@@ -656,13 +656,13 @@ namespace gnubase::engine
 
 		// Solo Editor (pp. 693, 1191): the parts of the open editors that have it on, those that the editor shows or,
 		// in its editing mode, the editable ones; none (not an empty list) while no editor soloes. The pattern editor
-		// has no such button and soloes nothing. Like soloNotes, the stored view rules out the others before current()
-		// copies one.
-		std::optional<std::vector<ObjectId>> soloParts(const Views& views, const ProjectModel& model)
+		// has no such button and soloes nothing. Suspended (editor.suspend), the MIDI editors don't. Like soloNotes,
+		// the stored view rules out the others before current() copies one.
+		std::optional<std::vector<ObjectId>> soloParts(const Views& views, const ProjectModel& model, bool suspended)
 		{
 			std::optional<std::vector<ObjectId>> parts;
-			const auto soloes = [](const EditorView& view)
-			{ return view.open && view.soloEditor && view.content != "pattern"; };
+			const auto soloes = [suspended](const EditorView& view)
+			{ return view.open && view.soloEditor && view.content != "pattern" && (!suspended || showsAudio(view)); };
 			for (const auto& [name, stored] : views)
 				if (soloes(stored))
 					if (const EditorView view = current(views, model, name); soloes(view))
@@ -687,7 +687,7 @@ namespace gnubase::engine
 		{
 			std::vector<TrackLoop> loops;
 			const auto looping = [](const EditorView& view)
-			{ return view.open && view.trackLoop && view.content != "pattern" && !showsAudio(view); };
+			{ return view.open && view.trackLoop && view.content != "pattern"; };
 			for (const auto& [name, stored] : views)
 				if (looping(stored))
 					if (const EditorView view = current(views, model, name); looping(view))
@@ -696,10 +696,12 @@ namespace gnubase::engine
 		}
 
 		// Record in Editor (pp. 349-350, 1191): the active MIDI parts of the open editors that have it on, the editor
-		// window's first, then the lower zone's.
-		std::vector<ObjectId> recordParts(const Views& views, const ProjectModel& model)
+		// window's first, then the lower zone's; none while they are suspended (editor.suspend).
+		std::vector<ObjectId> recordParts(const Views& views, const ProjectModel& model, bool suspended)
 		{
 			std::vector<ObjectId> parts;
+			if (suspended)
+				return parts;
 			const auto records = [](const EditorView& view)
 			{ return view.open && view.recordInEditor && view.content != "pattern" && !showsAudio(view); };
 			for (auto stored = views.rbegin(); stored != views.rend(); ++stored) // inPlace:, lower, window by name
@@ -732,14 +734,26 @@ namespace gnubase::engine
 						0, view.trackLoopEnd - std::max(length, time::Ticks{time::g_ticksPerQuarter}));
 			}
 			if (view.trackLoop && view.trackLoopEnd == view.trackLoopStart)
+			{
+				std::optional<time::Position> position;
+				int64_t partLength = 0;
 				if (const auto part = project.midiParts.find(view.activePart); part != project.midiParts.end())
 				{
-					const time::Position& position = part->second.position;
-					view.trackLoopStart = time::toTicks(position, project.tempo, project.sampleRate);
-					view.trackLoopEnd =
-						time::toTicks(time::Position{position.base, position.value + part->second.length},
-							project.tempo, project.sampleRate);
+					position = part->second.position;
+					partLength = part->second.length;
 				}
+				else if (const auto audio = project.audioParts.find(view.activePart); audio != project.audioParts.end())
+				{
+					position = audio->second.position;
+					partLength = audio->second.length;
+				}
+				if (position)
+				{
+					view.trackLoopStart = time::toTicks(*position, project.tempo, project.sampleRate);
+					view.trackLoopEnd = time::toTicks(time::Position{position->base, position->value + partLength},
+						project.tempo, project.sampleRate);
+				}
+			}
 			require(
 				!(start || end || view.trackLoop) || view.trackLoopEnd - view.trackLoopStart >= midi::g_minTrackLoop,
 				"the track loop must be at least " + std::to_string(midi::g_minTrackLoop) + " ticks long");
@@ -923,10 +937,11 @@ namespace gnubase::engine
 	{
 		auto views = std::make_shared<Views>();
 		auto live = std::make_shared<LiveInput>();
+		auto suspended = std::make_shared<bool>(false); // editor.suspend
 		model.setSoloNotesSource([views, &model] { return soloNotes(*views, model); });
-		model.setSoloPartsSource([views, &model] { return soloParts(*views, model); });
+		model.setSoloPartsSource([views, suspended, &model] { return soloParts(*views, model, *suspended); });
 		model.setTrackLoopsSource([views, &model] { return trackLoops(*views, model); });
-		model.setRecordPartsSource([views, &model] { return recordParts(*views, model); });
+		model.setRecordPartsSource([views, suspended, &model] { return recordParts(*views, model, *suspended); });
 		// A change of the project that changes an open editor's parts (removes or adds them, brings them back or
 		// orders them anew) or closes it, as a new project does, or the keys a plugin instrument names, announces the
 		// editor's view, so that clients that follow events learn of it (#625).
@@ -1105,11 +1120,13 @@ namespace gnubase::engine
 			"recording of the active part's track with the MIDI record mode merge or replace (transport.set) goes into "
 			"the active part, which grows to hold it (recording.add's part); of several editors with parts of one "
 			"track the editor window's counts, then the lower zone's. trackLoop "
-			"(Independent Track Loop, pp. 700-701, 1142), of the key, drum and list editor: while the editor is open, "
-			"the events that its parts have from trackLoopStart to trackLoopEnd, project ticks, play again and again "
-			"from there on, up to the project's length, whatever playback does on other tracks, and start anew with "
-			"each cycle of the project; its parts' events after the loop don't play. Turned on without a range it "
-			"takes the active part's, and a start or end given alone that passes the other moves it along. The "
+			"(Independent Track Loop, pp. 697, 700-701, 1142), of the key, drum, list and audio part editor: while the "
+			"editor is open, the events that its parts have (MIDI notes and controller events, or audio events) from "
+			"trackLoopStart to trackLoopEnd, project ticks, play again and again from there on, up to the project's "
+			"length, whatever playback does on other tracks, and start anew with each cycle of the project; its parts' "
+			"events after the loop don't play. Turned on without a range it takes the active part's, and a start or "
+			"end "
+			"given alone that passes the other moves it along. The "
 			"controller lanes' (pp. "
 			"1157-1188): lanes, from the top, each {type, number}: velocity, offVelocity, probability or "
 			"velocityVariance (the notes' play probability and velocity variance), or the controller events of a "
@@ -1529,6 +1546,25 @@ namespace gnubase::engine
 					view.controllerSelection = controllersOfNotes(project, view);
 				}
 				return store(editor, view, context);
+			});
+
+		engine.registerCommand(
+			{"editor.suspend", 1,
+				"Whether Solo Editor and Record in Editor (editor.set soloEditor and recordInEditor) of the key, drum "
+				"and "
+				"list editors are suspended, not at first: with the user setting editing.soloRecordFollowFocus the UI "
+				"suspends them while the project window has the keyboard focus outside its lower zone and the in-place "
+				"editors ('Edit Solo'/'Record in MIDI Editors' Follow Focus, reference manual p. 1595). The views keep "
+				"the settings; the audio part editor "
+				"goes on soloing, and a recording that runs keeps the part it started with.",
+				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["suspended"],
+					"properties": {"suspended": {"type": "boolean"}}})"),
+				Json::object(), false},
+			[suspended, &model](CommandContext& context)
+			{
+				*suspended = context.parameters().at("suspended").get<bool>();
+				model.updateSoloNotes();
+				return Json::object();
 			});
 
 		engine.registerCommand(

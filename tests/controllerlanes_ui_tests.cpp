@@ -100,7 +100,7 @@ namespace
 					const int height = shown->context().GetDimensions().y;
 					const Json editor = box(".key-editor");
 					const double bottom = editor.at("y").get<double>() + editor.at("height").get<double>();
-					return height > before && std::abs(bottom - height) <= 1;
+					return height > before && std::abs(bottom - height) <= 8; // the zone's margin in the window
 				}));
 		}
 

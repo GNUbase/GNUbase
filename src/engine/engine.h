@@ -35,6 +35,7 @@ namespace gnubase::engine
 	class AudioFileReader;
 	class Jobs;
 	struct MeterFrame;
+	struct Project;
 	class ProjectModel;
 
 	namespace plugins
@@ -293,9 +294,9 @@ namespace gnubase::engine
 		plugins::HostManager& pluginHosts();
 		// The plugin manager window's data: the known plugins, the blocklist, hidden plugins and the collections.
 		plugins::PluginManager& pluginManager();
-		// Command thread: prepare a render from the current snapshot, or of project (the project as JSON) if given, or
-		// start background work.
-		Jobs::Work prepareMixdown(const Json& parameters, const std::optional<Json>& project = std::nullopt);
+		// Command thread: prepare a render from the current snapshot, or of project if given, or start background
+		// work.
+		Jobs::Work prepareMixdown(const Json& parameters, const Project* project = nullptr);
 		Json startJob(std::string kind, Jobs::Work work);
 		bool jobCancelled(JobId job) const;
 
@@ -325,6 +326,10 @@ namespace gnubase::engine
 		// The project cursor in samples, where the audio thread last moved it or a locate puts it, read without a
 		// command and without waiting: for the UI to read once a frame while playing. Not for audio threads.
 		int64_t playbackPosition() const;
+
+		// Whether the transport plays, counts in to a recording or records, read without a command, as
+		// playbackPosition is. Not for audio threads.
+		bool transportRunning() const;
 
 		// Every meter at once, without a command and without JSON, for the UI to read once a frame: the levels of the
 		// channels in frame.channels, the main mix and its loudness (audio/meters.h). Each peak is the largest since

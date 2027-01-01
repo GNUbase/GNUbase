@@ -5,6 +5,7 @@
 #include "engine/engine.h"
 #include "engine/time/signaturemap.h"
 #include "testutils/fakeui.h"
+#include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/canvas.h"
 #include "ui/enginebinding.h"
@@ -791,6 +792,63 @@ TEST_CASE("Signature Track Options in the track list copy and paste click patter
 	choose("resetClickPattern");
 	REQUIRE(app.waitUntil([&] { return refused("locked"); }));
 	CHECK(pattern(2) == Json{1, 0, 3});
+}
+
+TEST_CASE("the click pattern questions and the plus signs take their text from the string table", "[ui]")
+{
+	// #52, docs/features/localization.md: the Signature Track Options' refusals and the plus sign's tooltip come from
+	// the clickPattern.* messages, so that a translation and pseudo mode reach them.
+	test::UiApp app{{1000, 600}, true};
+	const ui::EventDisplay& display = app.appUi().showProject();
+	app.call("track.add", {{"type", "signature"}});
+	Json own = change(1, 3, 4);
+	own["clickPattern"] = {1, 0, 3};
+	app.call("signature.add", own);
+	app.call("signature.add", change(2, 5, 8));
+	ui::SignatureLane& lane = *app.appUi().signatureLane();
+	ui::SignatureRow& row = lane.row();
+	REQUIRE(app.waitUntil([&row] { return row.time().signatures.changes().size() == 3; }));
+	Rml::ElementDocument& document = *display.eventArea().GetOwnerDocument();
+	const Rml::Element* refusal = document.GetElementById("edit-refused");
+	REQUIRE(refusal != nullptr);
+	const auto refusalText = [refusal] { return refusal->GetAttribute<Rml::String>("text", ""); };
+
+	// Copy without a selected event, and paste with nothing copied: the display says why, translated.
+	row.setSelection({});
+	lane.clickPatternOption("copyClickPattern");
+	REQUIRE(app.waitUntil([&refusalText] { return !refusalText().empty(); }));
+	const Rml::String copiedNothing = refusalText();
+	INFO(copiedNothing);
+	CHECK(test::translated(copiedNothing));
+	lane.clickPatternOption("pasteClickPattern");
+	REQUIRE(app.waitUntil([&refusalText, &copiedNothing] { return refusalText() != copiedNothing; }));
+	INFO(refusalText());
+	CHECK(test::translated(refusalText()));
+
+	// A pattern of a 3/4 event into the 5/8 event: the reason names the signature, which stays as it is.
+	row.setSelection({1});
+	lane.clickPatternOption("copyClickPattern");
+	row.setSelection({2});
+	lane.clickPatternOption("pasteClickPattern");
+	REQUIRE(app.waitUntil([&refusalText] { return refusalText().find("3/4") != Rml::String::npos; }));
+	INFO(refusalText());
+	CHECK(test::translated(refusalText()));
+
+	// The plus signs that Show Click Patterns adds carry the tooltip the table has.
+	lane.clickPatternOption("showClickPatterns");
+	const auto plusSigns = [&row]
+	{
+		Rml::ElementList found;
+		row.element()->QuerySelectorAll(found, ".click-pattern-open");
+		return found;
+	};
+	REQUIRE(app.waitUntil([&plusSigns] { return plusSigns().size() == 3; }));
+	for (const Rml::Element* plus : plusSigns())
+	{
+		const auto title = plus->GetAttribute<Rml::String>("title", "");
+		INFO(title);
+		CHECK(test::translated(title));
+	}
 }
 
 TEST_CASE("Show Click Patterns shows the events' click patterns, and their plus signs open them in the editor", "[ui]")

@@ -58,6 +58,7 @@
 #include "engine/midi/drummaps.h"
 #include "engine/midi/dynamics.h"
 #include "engine/midi/functioncommands.h"
+#include "engine/midi/hermode.h"
 #include "engine/midi/logicalcommands.h"
 #include "engine/midi/patterns.h"
 #include "engine/midi/quantizecommands.h"
@@ -67,6 +68,7 @@
 #include "engine/processors/builtin.h"
 #include "engine/processors/midieffects.h"
 #include "engine/settings/store.h"
+#include "platform/files.h"
 #include "platform/log.h"
 
 #include <algorithm>
@@ -2576,7 +2578,27 @@ namespace gnubase::engine
 			disconnect(project, {gone}, context);
 		}
 
-		Json setTrack(Project& project, CommandContext& context)
+		// Track::recordFolder for a folder that track.set gives (reference manual p. 343).
+		std::string recordFolderFrom(const std::string& given, const std::filesystem::path& projectFolder)
+		{
+			if (given.empty())
+				return given;
+			std::filesystem::path folder = std::filesystem::u8path(given);
+			if (!folder.is_absolute())
+			{
+				require(!projectFolder.empty() && !files::isForeignPath(folder),
+					"the record folder must be an absolute path, or relative to the project's folder if it has one");
+				folder = projectFolder / folder;
+			}
+			folder = folder.lexically_normal();
+			if (!projectFolder.empty())
+				if (const std::filesystem::path inside = folder.lexically_relative(projectFolder);
+					!inside.empty() && *inside.begin() != std::filesystem::path("..") && !files::isForeignPath(inside))
+					return inside.generic_u8string(); // it goes where the project's folder goes
+			return folder.u8string();
+		}
+
+		Json setTrack(Project& project, CommandContext& context, const std::filesystem::path& projectFolder)
 		{
 			const Json& parameters = context.parameters();
 			Track& track = find(project.trackById, parameters.at("track").get<ObjectId>(), "track");
@@ -2593,6 +2615,11 @@ namespace gnubase::engine
 				track.picture = picture.empty()
 					? picture
 					: std::filesystem::absolute(std::filesystem::u8path(picture)).lexically_normal().u8string();
+			}
+			if (parameters.contains("recordFolder"))
+			{
+				require(track.type == TrackType::Audio, "only audio tracks have a record folder");
+				track.recordFolder = recordFolderFrom(parameters.at("recordFolder").get<std::string>(), projectFolder);
 			}
 			if (parameters.contains("drumMap"))
 			{
@@ -9225,7 +9252,10 @@ namespace gnubase::engine
 				"up to 24 hours, default 600) how long the project is, barOffset (-9999 to 9999) is added to the bar "
 				"numbers shown, and timeFormat is the primary time format of rulers and position displays. A new "
 				"timeFormat, also by undo or redo, is the snap settings' format too (see snap.set; emits "
-				"snap.changed). rootKey is the Project Root Key (\"\" for none, C, C# and so on to B): MIDI parts "
+				"snap.changed). hmtType is Hermode tuning's type for MIDI notes: none (the default), reference (pure "
+				"3/5), classic (pure 3/5 equalized), popJazz (3/5/7) or baroque (3/5 adaptive); hmtDepth is its "
+				"overall degree of retuning, 0 to 100 percent (default 100). rootKey is the Project Root Key (\"\" for "
+				"none, C, C# and so on to B): MIDI parts "
 				"with a root key of their own that follow global transpose play transposed to it, the nearer way "
 				"(midiPart.set rootKey and globalTranspose; transpose.assignRootKey).",
 				objectSchema({{"name", stringSchema},
@@ -9242,6 +9272,8 @@ namespace gnubase::engine
 						enumSchema(std::vector<std::string>(g_recordBitDepths.begin(), g_recordBitDepths.end()))},
 					{"frameRate", enumSchema(time::frameRateNames())}, {"startTime", numberSchema},
 					{"length", numberSchema}, {"barOffset", integerSchema}, {"timeFormat", timeFormats},
+					{"hmtType", enumSchema(std::vector<std::string>(midi::g_hmtTypes.begin(), midi::g_hmtTypes.end()))},
+					{"hmtDepth", {{"type", "integer"}, {"minimum", 0}, {"maximum", midi::g_hmtMaxDepth}}},
 					{"rootKey", enumSchema(rootKeyNames())}}),
 				noResult, false},
 			setProject);
@@ -9656,7 +9688,12 @@ namespace gnubase::engine
 				"inside it then selects those of its other tracks with the same start and end too. picture is an image "
 				"file (PNG, JPEG or SVG) that the mixer shows "
 				"on the track's channel, or empty for none; a relative path is taken from the working folder, and "
-				"project.save embeds the file (or, without embedMedia, refers to it), as it does media files. drumMap "
+				"project.save embeds the file (or, without embedMedia, refers to it), as it does media files. "
+				"recordFolder, for an audio track, is the folder that its recordings go into (Set Record Folder, "
+				"reference manual p. 343), made when a recording needs it, or empty for the project's media folder "
+				"Audio; a folder inside the project's folder is kept relative to it and goes with the project, and a "
+				"relative path is taken from there. If a recording can't be written there, recording.failed says so "
+				"and it goes into the project's. drumMap "
 				"is the drum map (drumMap.add) a MIDI or instrument "
 				"track's notes play through, or 0 for none; articulationMap its articulation map "
 				"(articulationMap.add), or 0 for none, whose remote triggers also select the sound slot of the notes "
@@ -9723,7 +9760,7 @@ namespace gnubase::engine
 						{"color", color}, {"timeBase", timeBases}, {"timeFormat", timeFormats},
 						{"timeOffset", positionSchema}, {"timeOffsetOn", booleanSchema}, {"enabled", booleanSchema},
 						{"groupChannel", booleanSchema}, {"groupEditing", booleanSchema}, {"picture", stringSchema},
-						{"drumMap", idSchema}, {"articulationMap", idSchema},
+						{"recordFolder", stringSchema}, {"drumMap", idSchema}, {"articulationMap", idSchema},
 						{"nameList", enumSchema({"none", "gm", "pads", "device"})},
 						{"pitchbendGrid",
 							objectSchema({{"show", booleanSchema}, {"snap", booleanSchema},
@@ -9749,7 +9786,7 @@ namespace gnubase::engine
 			{
 				const ObjectId id = context.parameters().at("track").get<ObjectId>();
 				const bool trimmed = project.trackById.count(id) != 0 && inTrimMode(project.trackById.at(id));
-				Json result = setTrack(project, context);
+				Json result = setTrack(project, context, projectFolder());
 				// Write turned off punches out the passes it wrote (reference manual p. 885).
 				const Track& track = project.trackById.at(id);
 				if (!track.writeAutomation)
@@ -9951,7 +9988,9 @@ namespace gnubase::engine
 				"127; live notes get pitch and velocity only) and range (two, [{target (off, velocityLimit, "
 				"velocityFilter, noteLimit or noteFilter), minimum, maximum (0 to 127)}], in order after the others: "
 				"the limits move velocities to the nearest end and pitches by octaves into the range, the filters "
-				"leave out the notes outside it). midiInserts and midiSends (MIDI and instrument tracks; each changes "
+				"leave out the notes outside it). applyTuning applies Hermode tuning to the notes the track plays, "
+				"and useForAnalysis makes its notes the harmony the retuning follows, as project.set's hmtType and "
+				"hmtDepth choose. midiInserts and midiSends (MIDI and instrument tracks; each changes "
 				"only what it has, as project.get shows them) are the track's four MIDI insert and four MIDI send "
 				"slots, which run GNUbase's built-in MIDI effects (midiEffect.list) on the track's own events after "
 				"the modifiers: {bypass (all slots of the section), pre (sends only: they get the events before the "

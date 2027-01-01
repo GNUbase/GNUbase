@@ -473,6 +473,7 @@ add_library(gnubase-engine STATIC
 	midi/functions.cpp midi/functions.h
 	midi/genericremote.cpp midi/genericremote.h
 	midi/harmony.cpp midi/harmony.h
+	midi/hermode.cpp midi/hermode.h
 	midi/logical.cpp midi/logical.h
 	midi/mackiecontrol.cpp midi/mackiecontrol.h
 	midi/mackiesurface.cpp midi/mackiesurface.h
@@ -514,6 +515,7 @@ add_library(gnubase-engine STATIC
 	processors/gainpan.cpp processors/gainpan.h
 	processors/generators.cpp processors/generators.h
 	processors/midieffects.cpp processors/midieffects.h
+	processors/modulation.cpp processors/modulation.h
 	processors/sampler.cpp processors/sampler.h
 	processors/testsynth.cpp processors/testsynth.h
 	rulepresets.h

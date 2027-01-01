@@ -69,7 +69,7 @@ namespace gnubase::plugin::remote
 		virtual bool appears() const { return false; }
 		// Puts it over an area of the desktop, without a title bar or borders, or with null makes it a window of its
 		// own again; it stays hidden or shown. width and height become the content's size. False if the system can't:
-		// only Windows' frames do so far.
+		// Windows' and macOS' frames do so far.
 		virtual bool dock(const EditorArea* /*area*/, uint32_t& /*width*/, uint32_t& /*height*/) { return false; }
 
 		// The scale of the monitor it is on, for an editor that draws at a scale: 1.0 where the OS scales the views.

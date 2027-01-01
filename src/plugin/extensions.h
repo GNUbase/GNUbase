@@ -642,8 +642,8 @@ namespace gnubase::plugin
 		~GuiCapture() = default;
 	};
 
-	// An area of the desktop, in its pixels: where an editor's frame window shows, its outer rectangle, or the area it
-	// is docked over.
+	// An area of the desktop, in its pixels, which are points on macOS: where an editor's frame window shows, its outer
+	// rectangle, or the area it is docked over.
 	struct EditorArea
 	{
 		int32_t x = 0;

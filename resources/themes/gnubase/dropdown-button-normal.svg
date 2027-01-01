@@ -1,4 +1,4 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 24" width="40" height="24">
-<rect x="0.5" y="0.5" width="39.0" height="23.0" rx="5" fill="#151a2e" stroke="#303754" stroke-width="1"/><polyline points="25,10.0 29,14.0 33,10.0" fill="none" stroke="#aeb7d0" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<defs><linearGradient id="face" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2b325a"/><stop offset="100%" stop-color="#1f2546"/></linearGradient></defs><rect x="0.5" y="1.5" width="39" height="22" rx="5" fill="#02030a" fill-opacity="0.60"/><rect x="0.5" y="0.5" width="39" height="22" rx="5" fill="url(#face)" stroke="#0c0f20" id="face-box"/><line x1="5.5" y1="1.5" x2="34.5" y2="1.5" stroke="#4a5590" stroke-opacity="0.8"/><polyline points="25,9.5 29,13.5 33,9.5" fill="none" stroke="#98a2c4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

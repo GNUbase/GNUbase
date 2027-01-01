@@ -599,6 +599,7 @@ namespace gnubase::engine
 		constexpr const char* g_defaultPresetsKey = "plugins.defaultPresets";
 		constexpr const char* g_presetFavoritesKey = "plugins.presetFavorites";
 		constexpr const char* g_allowWindowResizeKey = "plugins.allowWindowResize";
+		constexpr const char* g_editorScaleKey = "plugins.editorScale";
 
 		struct PresetRef
 		{
@@ -2836,6 +2837,41 @@ namespace gnubase::engine
 				return Json{{"plugin", slot.plugin}, {"allow", allow}};
 			});
 		addControl(engine,
+			{"plugin.setEditorScale", 1,
+				"Scales the editor of a slot's plugin up or down: the reference manual's User Interface Scaling (p. "
+				"565). scale is a factor on top of the UI scale (the user setting ui.scale). It is kept per plugin id "
+				"in the user setting plugins.editorScale, not in the project, and counts for every slot with the "
+				"plugin: open editors take it at once, and plugin.editorResized follows with their new size, except "
+				"LV2 editors, which take it the next time they open. Without effect on an editor that takes no scale, "
+				"as those that leave scaling to the operating system and those with Allow Window to be Resized "
+				"(plugin.setAllowWindowResize). The slot is an insert slot or a "
+				"hosted instrument slot, whose slot id is the channel's id (#73). Emits settings.changed and returns "
+				"the plugin and the scale.",
+				objectSchema({{"slot", idSchema}, {"scale", {{"type", "number"}, {"minimum", 0.5}, {"maximum", 4}}}},
+					{"slot", "scale"}),
+				objectSchema({{"plugin", {{"type", "string"}, {"minLength", 1}}}, {"scale", {{"type", "number"}}}},
+					{"plugin", "scale"}),
+				false},
+			[this, &engine](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const std::string plugin = findEditorSlot(m_project, parameters).plugin;
+				const auto scale = parameters.at("scale").get<double>();
+				engine.modifySetting(context, g_editorScaleKey,
+					[&plugin, scale](const Json& current)
+					{
+						Json plugins = current.is_object() ? current : Json::object();
+						if (scale == 1.0)
+							plugins.erase(plugin);
+						else
+							plugins[plugin] = scale;
+						return plugins;
+					});
+				if (m_slotEditors.setScale)
+					m_slotEditors.setScale(plugin, engine.setting("ui.scale").get<double>() * scale);
+				return Json{{"plugin", plugin}, {"scale", scale}};
+			});
+		addControl(engine,
 			{"plugin.setEditorOwner", 1,
 				"Sets the window that the windows of the plugins' editors stay in front of while GNUbase runs natively "
 				"on Wayland, where only GNUbase itself can name its windows: window is the handle that the xdg-foreign "
@@ -2858,7 +2894,8 @@ namespace gnubase::engine
 				"and shows the editor in its host process; floating asks for a window of the plugin's own instead of "
 				"one "
 				"that the host process makes for it, a plugin that only has the other kind opens that, and scale is "
-				"the UI scale (the user setting ui.scale by default), on top of the scale of the monitor. On success "
+				"the UI scale (the user setting ui.scale by default), on top of the scale of the monitor and the "
+				"plugin's own (plugin.setEditorScale). On success "
 				"plugin.editorOpened follows with the slot, whether it is floating, "
 				"its size, whether it can be resized, whether the plugin has it shown (shown is false while the "
 				"plugin hid its editor) and, for an editor in a frame window of its host process, frame: the outer "
@@ -2877,18 +2914,18 @@ namespace gnubase::engine
 				const Json& parameters = context.parameters();
 				const EditorSlot slot = findEditorSlot(m_project, parameters);
 				const bool floating = parameters.value("floating", false);
-				std::optional<double> scale;
-				if (parameters.contains("scale"))
-				{
-					scale = parameters.at("scale").get<double>();
-					require(std::isfinite(*scale) && *scale > 0.0, "scale must be positive");
-				}
+				double scale = parameters.contains("scale") ? parameters.at("scale").get<double>()
+															: engine.setting("ui.scale").get<double>();
+				require(std::isfinite(scale) && scale > 0.0, "scale must be positive");
 				const ObjectId slotId = slot.slot;
 				const std::string plugin = slot.plugin;
 				const auto open = m_slotEditors.open;
 				require(static_cast<bool>(open), "plugin editors are not available");
 				const Json& resizeAllowed = engine.setting(g_allowWindowResizeKey);
 				const bool allowWindowResize = resizeAllowed.is_object() && resizeAllowed.value(plugin, false);
+				const Json& scales = engine.setting(g_editorScaleKey);
+				if (scales.is_object())
+					scale *= scales.value(plugin, 1.0);
 				plugins::SlotInstances::PendingEditor pending = open(slotId, floating, scale, allowWindowResize);
 				const auto turn = takeTurn(slotId);
 				const auto result =

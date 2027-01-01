@@ -4,9 +4,11 @@
 #include "engine/document/snap.h"
 #include "engine/engine.h"
 #include "engine/time/tempomap.h"
+#include "ui/autoscroll.h"
 #include "ui/enginebinding.h"
 #include "ui/eventdisplay.h"
 #include "ui/timeformat.h"
+#include "ui/timelinezoom.h"
 
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
@@ -43,13 +45,18 @@ namespace gnubase::ui
 		time::TempoMap tempoTrack{120.0}; // the tempo track's events
 		uint64_t track = 0;               // the tempo track, 0 without one
 		double length = 600.0;            // the project's, in seconds
-		TimeContext time;                 // for positions as text
+		std::optional<double> lowerLimit; // the visible tempo limits, none for automatic
+		std::optional<double> upperLimit;
+		std::string lowerText; // as their fields show them (tempoLimitText)
+		std::string upperText;
+		TimeContext time; // for positions as text
 	};
 
 	ProjectTempo readTempo(const engine::Json& project);
 
-	// The tempos a tempo curve shows, lower and upper bound in BPM: from below the tempo track's slowest event to above
-	// its fastest, in steps of 10 BPM.
+	// The tempos a tempo curve shows, lower and upper bound in BPM: the project's visible tempo limits (reference
+	// manual pp. 162-163), or without one from below the tempo track's slowest event or to above its fastest, in steps
+	// of 10 BPM.
 	std::pair<double, double> visibleTempo(const ProjectTempo& tempo);
 
 	// Current Tempo (reference manual pp. 162, 1446, 1449), which the transport bar's tempo field, the tempo track's
@@ -63,12 +70,19 @@ namespace gnubase::ui
 	// A tempo as the tempo fields show it, "120.000".
 	std::string tempoText(double bpm);
 
+	// The project's visible tempo limit "lower" or "upper" (project.get, reference manual pp. 162-163) as its fields
+	// show it, empty for automatic; and tempo.setLimits' parameters for what is typed there, none for what isn't a
+	// number.
+	std::string tempoLimitText(const engine::Json& project, const char* limit);
+	std::optional<engine::Json> tempoLimitParameters(const char* limit, const std::string& typed);
+
 	// What a press on a tempo curve does (reference manual p. 1448).
 	enum class TempoTool : uint8_t
 	{
 		Select, // selects and moves tempo events; a click on the curve adds one
 		Draw,   // adds tempo events
 		Erase,  // removes the tempo event clicked
+		Zoom,   // zooms the tempo track editor in, with Alt (Opt) out
 	};
 
 	// A tempo curve in an element of its own (<div class="tempo-curve">, .inactive in fixed tempo mode) that fills its
@@ -81,8 +95,11 @@ namespace gnubase::ui
 	// the selection), and a click there adds an event (tempo.add, whose type follows editing.tempoType) (p. 1450). The
 	// draw tool adds an event where it clicks, and a drag draws several events along its path in one undo step
 	// (history.transaction, "Draw Tempo Curve"), snapped horizontally when snap is on, the last tempo at a position
-	// winning should a stroke return to it; the erase tool removes events, but never the first. The parent places it;
-	// the curve follows the view it is given. Use it on the UI thread; the binding must outlive it.
+	// winning should a stroke return to it; the erase tool removes events, but never the first. Around two or more
+	// selected events is the tempo event editor (.controller-event-editor.open, p. 1450) with its smart controls
+	// (.smart-handle, attribute smart): a drag of one changes them all (tempo.set). The curve shows where a drag of
+	// events or of a smart control takes them. Events beyond the visible tempos are at the curve's edge. The parent
+	// places it; the curve follows the view it is given. Use it on the UI thread; the binding must outlive it.
 	class TempoCurve final : private Rml::EventListener
 	{
 	public:
@@ -114,6 +131,8 @@ namespace gnubase::ui
 		bool removeSelected();
 		// Told why the engine refused an edit, such as while the tempo track is locked.
 		void onRefusal(std::function<void(const std::string&)> handler) { m_onRefusal = std::move(handler); }
+		// Told where a press with the zoom tool was, in pixels, and whether it had Alt (Opt).
+		void onZoom(std::function<void(Rml::Vector2f mouse, bool out)> handler) { m_onZoom = std::move(handler); }
 
 	private:
 		// A point of a draw stroke: its time in seconds and its tempo in BPM.
@@ -134,7 +153,8 @@ namespace gnubase::ui
 			std::optional<int64_t> toggled; // a selected event pressed with Ctrl or Shift, out if it doesn't move
 			std::vector<int64_t> base;      // the selection that the rectangle adds to
 			std::vector<DrawnPoint> drawn;  // the stroke's points, in the order the mouse went
-			bool moved = false;             // beyond g_dragStart
+			std::optional<EventDisplay::EditorControl> smart; // a smart control of the tempo event editor
+			bool moved = false;                               // beyond g_dragStart
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -154,6 +174,14 @@ namespace gnubase::ui
 		void addAt(Rml::Vector2f mouse);
 		// Adds the tempo events of a draw stroke as one undo step, the last tempo at a position winning.
 		void addStroke(const std::vector<DrawnPoint>& drawn);
+		// Where a drag of events or a smart control to a point in pixels takes the tempo track's events: all of them,
+		// in m_tempo's order, with those that aren't selected as they are.
+		std::vector<time::TempoPoint> dragged(const Drag& drag, Rml::Vector2f mouse) const;
+		std::vector<time::TempoPoint> moved(const Drag& drag, double dx, double dv) const;
+		std::vector<time::TempoPoint> reshaped(
+			const Drag& drag, EventDisplay::EditorControl control, double dx, double dv) const;
+		bool selected(int64_t position) const;
+		void placeEditor(const std::vector<time::TempoPoint>& points); // around the selected events
 		// The snapped horizontal position in seconds, with the other tempo events as magnets; moving leaves the
 		// selected events out as magnets.
 		double snapped(double seconds, std::optional<double> from, bool moving) const;
@@ -170,7 +198,11 @@ namespace gnubase::ui
 		Curve* m_fixed = nullptr;
 		Rml::Element* m_points = nullptr;
 		Rml::Element* m_rectangle = nullptr;
+		Rml::Element* m_editor = nullptr;          // the tempo event editor's box
+		std::optional<Subscription> m_heightWatch; // while it has events to go around
 		ProjectTempo m_tempo;
+		// Where a drag takes the events (dragged), until the project's tempo is read again or the engine refuses it.
+		std::optional<std::vector<time::TempoPoint>> m_preview;
 		double m_start = 0.0;
 		double m_scale = 0.01;
 		std::function<TempoTool()> m_tool;
@@ -178,6 +210,7 @@ namespace gnubase::ui
 		std::vector<int64_t> m_selection;
 		std::function<void()> m_onSelect;
 		std::function<void(const std::string&)> m_onRefusal;
+		std::function<void(Rml::Vector2f, bool)> m_onZoom;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for the binding's answers after it went
 		std::optional<Drag> m_drag;
 	};
@@ -210,18 +243,27 @@ namespace gnubase::ui
 		std::vector<Subscription> m_subscriptions;
 	};
 
-	// The tempo track editor (reference manual pp. 1447-1449, 1455): fills a document with the controls of
+	// The tempo track editor (reference manual pp. 1447-1449, 1453, 1455): fills a document with the controls of
 	// resources/ui/tempo-editor.rml and follows the project through the binding. #tempo-track-active switches the
-	// tempo mode; the buttons [tempo-tool] pick the tool (select, draw, erase); #tempo-type is the type of new tempo
-	// events (the user setting editing.tempoType); #current-tempo the fixed tempo, or in tempo track mode the tempo at
-	// the project cursor, also while playing, when it follows the playback position once a frame. #tempo-curve-area
-	// holds the tempo curve of the whole project, #tempo-ruler a bars and beats ruler over it and #tempo-scale the
-	// tempos, as .tempo-scale-label elements. The info line shows the first selected event: #tempo-position,
-	// #tempo-value (its tempo, typed) and #tempo-ramp (ramp or jump). #signature-area under the ruler is the time
-	// signature display, a ui::SignatureRow with the editor's tools (pp. 1468-1469); #signature-info shows its first
-	// selected event instead: #signature-position (its bar) and #signature-value (its signature, typed); the
-	// notification #edit-refused says why the engine refused an edit of tempo or time signature events. Backspace and
-	// Delete remove the selected events. Use it on the UI thread; the engine and the binding must outlive it.
+	// tempo mode; the buttons [tempo-tool] pick the tool (select, draw, erase, zoom); #tempo-type is the type of new
+	// tempo events (the user setting editing.tempoType); #current-tempo the fixed tempo, or in tempo track mode the
+	// tempo at the project cursor, also while playing, when it follows the playback position once a frame.
+	// #tempo-lower-limit and #tempo-upper-limit are the visible tempo limits (tempo.setLimits, pp. 162-163), empty for
+	// automatic. #tempo-auto-scroll switches auto-scroll (the user setting ui.editorAutoScroll) and the menu items
+	// [tempo-auto-scroll] its settings. Buttons with the attribute dialog open that dialog (onDialog).
+	// #tempo-recording-open shows and hides the tempo recording panel #tempo-recording (p. 1453): #tempo-record starts
+	// and stops recording, and while the project plays #tempo-record-slider then raises or lowers the tempo, whose
+	// changes go on the tempo track as jumps at the cursor (tempo.add), one undo step per recording. In a ramp an event
+	// a tick before each jump keeps the ramp up to there.
+	// #tempo-curve-area holds the tempo curve, of the whole project or the stretch zoomed to, and the project cursor
+	// #tempo-cursor, #tempo-ruler a bars and beats ruler over it and #tempo-scale the tempos, as .tempo-scale-label
+	// elements. The wheel scrolls it, and with Ctrl (Cmd) zooms around the mouse. The info line shows the first
+	// selected event: #tempo-position, #tempo-value (its tempo, typed) and #tempo-ramp (ramp or jump). #signature-area
+	// under the ruler is the time signature display, a ui::SignatureRow with the editor's tools (pp. 1468-1469);
+	// #signature-info shows its first selected event instead: #signature-position (its bar) and #signature-value (its
+	// signature, typed); the notification #edit-refused says why the engine refused an edit of tempo or time signature
+	// events. Backspace and Delete remove the selected events. Use it on the UI thread; the engine and the binding must
+	// outlive it.
 	class TempoEditor final : private Rml::EventListener
 	{
 	public:
@@ -236,14 +278,47 @@ namespace gnubase::ui
 		TempoCurve* curve() { return m_curve.get(); }
 		SignatureRow* signatures() { return m_signatures.get(); }
 		TempoTool tool() const { return m_tool; }
+		// The stretch that shows, in seconds from the project start.
+		std::pair<double, double> shown() const { return {m_zoom.from(), m_zoom.to()}; }
+		// Zoom In, Zoom Out and Zoom Full (in, out, full): around the project cursor if it shows, else the middle.
+		// There is no zoom history to undo or redo.
+		static bool canZoom(const std::string& action) { return action != "undo" && action != "redo"; }
+		void zoom(const std::string& action);
+		void toggleAutoScroll();
+		// Opens a dialog of resources/ui in the editor's window, by file name.
+		void onDialog(std::function<void(const std::string&)> open) { m_openDialog = std::move(open); }
 
 	private:
+		// A tempo recording (p. 1453).
+		struct Recording
+		{
+			std::string key;           // the undo step its events share
+			double base = 120.0;       // the tempo it started at, the slider's middle
+			double last = 120.0;       // the tempo recorded last
+			std::optional<int64_t> at; // the cursor then, in samples
+			bool waiting = false;      // for the engine's answer
+		};
+
 		void ProcessEvent(Rml::Event& event) override;
 		void requestProject();
 		void followTransport(const engine::Json& status); // the cursor, also while playing (#831)
 		void show();
-		bool showCurrentTempo(); // #current-tempo; whether its text changed
+		bool showCurrentTempo();  // #current-tempo; whether its text changed
+		double areaWidth() const; // dp
 		void place();
+		void placeCursor();
+		void followCursor();      // auto-scroll
+		void suspendAutoScroll(); // an edit while playing (p. 317)
+		void showAutoScroll();
+		void click(const Rml::Element& target);
+		void wheel(Rml::Event& event);
+		// Zooms by the factor, above 1 out, around a point in pixels.
+		void zoomAt(float x, double factor);
+		double recordTarget() const; // the tempo the slider stands at
+		void record(bool now);       // the slider's tempo, if it is time or at once
+		void startRecording();
+		void stopRecording();
+		void showRecording();
 		// Sends a typed edit; a refused one says why (refused).
 		void send(const std::string& command, engine::Json parameters);
 		void refused(const std::string& error); // #edit-refused says why, and the fields show the project's again
@@ -261,8 +336,13 @@ namespace gnubase::ui
 		std::string m_type = "auto";
 		engine::SnapSettings m_snap;
 		engine::midi::QuantizeSettings m_quantize;
+		TimelineZoom<double> m_zoom; // the stretch of the project shown, in seconds
 		double m_viewStart = 0.0;
 		double m_viewScale = 0.01;
+		AutoScroll m_autoScroll; // the user setting ui.editorAutoScroll
+		bool m_autoScrollSuspended = false;
+		std::optional<Recording> m_recording;
+		std::function<void(const std::string&)> m_openDialog;
 		std::vector<time::Samples> m_markers; // for snapping to events, in samples
 		bool m_showing = false;               // setting the fields' values
 		int64_t m_cursor = 0;                 // samples

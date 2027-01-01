@@ -540,7 +540,8 @@ namespace gnubase::ui
 			{"parameters",
 				{{"channel", m_channel.at("id")}, {"target", {{"type", "instrument"}, {"parameter", id}}},
 					{"value", value}}}};
-		m_binding.sendStep(gesture, stepKey(id), "Change Drum Machine", Json::array({step}), {}, value);
+		m_binding.sendStep(
+			gesture, stepKey(id), m_strings.text("undo.changeDrumMachine"), Json::array({step}), {}, value);
 	}
 
 	void DrumMachinePanel::showMessage(const std::string& text)

@@ -34,6 +34,8 @@ namespace gnubase::engine
 	std::vector<int> parentChannelsFromJson(const Json& json);
 	const char* fadeShapeName(FadeShape shape);
 	std::optional<FadeShape> fadeShapeFromName(const std::string& name);
+	const char* fadeInterpolationName(FadeInterpolation interpolation);
+	std::optional<FadeInterpolation> fadeInterpolationFromName(const std::string& name);
 	const char* crossfadeModeName(CrossfadeMode mode);
 	std::optional<CrossfadeMode> crossfadeModeFromName(const std::string& name);
 
@@ -231,6 +233,12 @@ namespace gnubase::engine
 	// tempo map can't have.
 	Json toJson(const time::TempoMap& tempo);
 	time::TempoMap tempoFromJson(const Json& points);
+
+	// The visible tempo limits as project.get and tempo.limitsChanged report them and the project file keeps them
+	// (tempo.cpp): lower and upper in BPM, null for one that follows the tempo events. setTempoLimits changes those
+	// that limits has, and throws std::invalid_argument for limits that tempo.setLimits refuses.
+	Json tempoLimitsJson(const Project& project);
+	void setTempoLimits(Project& project, const Json& limits);
 
 	// The arranger (#167) as arranger.get describes it, arranger.changed announces it and the project file keeps it:
 	// the arranger track (0 for none); its events in timeline order, positions in the track's time base and start

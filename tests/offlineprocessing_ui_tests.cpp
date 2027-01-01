@@ -4,6 +4,7 @@
 // tests/offlineprocessing_tests.cpp checks the commands themselves.
 #include "testutils/heldjob.h"
 #include "ui/automation.h"
+#include "ui/canvas.h"
 #include "ui/eventdisplay.h"
 #include "ui/keycommands.h"
 #include "uiapp.h"
@@ -15,10 +16,12 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -156,6 +159,54 @@ namespace
 		{
 			app.ui().key(window, keys);
 			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		// A point in a display, from 0 to 1 across it left to right and bottom to top.
+		ui::Target pointIn(const std::string& selector, double x, double y)
+		{
+			const Json found = elements(selector);
+			REQUIRE(found.size() == 1);
+			const Json box = found.at(0).at("box");
+			return ui::Target{"", 0,
+				ui::Point{
+					static_cast<int>(std::lround(box.at("x").get<double>() + (x * box.at("width").get<double>()))),
+					static_cast<int>(
+						std::lround(box.at("y").get<double>() + ((1.0 - y) * box.at("height").get<double>())))}};
+		}
+
+		// Opens a drop-down list, moves the selection that many options down (or up) with the arrow keys, and closes
+		// it.
+		void choose(const std::string& selector, int steps)
+		{
+			click(selector);
+			for (int i = 0; i < std::abs(steps); ++i)
+				key(steps > 0 ? "Down" : "Up");
+			click(selector);
+		}
+
+		// Steps until no job runs and the queued changes are done.
+		void settle()
+		{
+			for (int quiet = 0; quiet < 5;)
+			{
+				app.shell().step(std::chrono::milliseconds(10));
+				bool running = false;
+				const Json jobs = app.call("job.list");
+				for (const Json& job : jobs.at("jobs"))
+					running = running || job.at("state") == "running";
+				quiet = running ? 0 : quiet + 1;
+			}
+		}
+
+		// The parameters of every command of that name in the engine's command log, in order.
+		Json commands(const std::string& name)
+		{
+			Json found = Json::array();
+			const Json log = app.call("engine.commandLog");
+			for (const Json& entry : log.at("commands"))
+				if (entry.at("command") == name)
+					found.push_back(entry.at("parameters"));
+			return found;
 		}
 
 		// Types into a value field.
@@ -795,4 +846,358 @@ TEST_CASE("a change to several clips in the offline processing window is one und
 	f.app.call("history.undo");
 	REQUIRE(f.app.waitUntil([&] { return f.types(f.clip).empty(); }));
 	REQUIRE(f.app.waitUntil([&] { return f.types(other).empty(); }));
+}
+
+TEST_CASE("fade curves are edited with points, curve types and presets in the offline processing window", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.add("fadeIn");
+	REQUIRE(f.waitTypes(f.clip, {"fadeIn"}));
+	REQUIRE(f.waitSelected("Fade In"));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#offline-setting-curve-display").empty(); }));
+
+	// A click adds a point; the curve gets its curve type and the audio is rendered again at once.
+	f.app.ui().click(f.window, f.pointIn("#offline-setting-curve-display", 0.5, 0.8), ui::MouseButton::Left, 1, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json settings = f.stack(f.clip).at(0).at("settings");
+			return settings.contains("points") && settings.at("interpolation") == "spline";
+		}));
+	Json settings = f.stack(f.clip).at(0).at("settings");
+	REQUIRE(settings.at("points").size() == 1);
+	CHECK(settings.at("points").at(0).at("position").get<double>() == Approx(0.5).margin(0.03));
+	CHECK(settings.at("points").at(0).at("gain").get<double>() == Approx(0.8).margin(0.03));
+
+	// The Curve Type list chooses the interpolation.
+	f.choose("#offline-setting-curve-interpolation", 2); // Linear
+	REQUIRE(f.app.waitUntil([&] { return f.stack(f.clip).at(0).at("settings").at("interpolation") == "linear"; }));
+	CHECK(f.stack(f.clip).at(0).at("settings").at("points").size() == 1);
+
+	// Choosing a shape drops the points.
+	f.choose("#offline-setting-curve-shape", 1); // Exponential
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json current = f.stack(f.clip).at(0).at("settings");
+			return current.at("shape") == "exponential" && !current.contains("points");
+		}));
+
+	// Presets save the curve shown and apply it again.
+	f.type("#offline-setting-curve-preset-name", "Soft");
+	f.click("#offline-setting-curve-preset-save");
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json presets = f.app.call("clip.processPresets").at("presets");
+			return !presets.empty() && presets.at(0).at("name") == "Soft" && presets.at(0).at("type") == "fade";
+		}));
+	f.choose("#offline-setting-curve-shape", -1); // back to Linear
+	CHECK(f.waitTypes(f.clip, {"fadeIn"}));
+	REQUIRE(f.app.waitUntil([&] { return f.stack(f.clip).at(0).at("settings").at("shape") == "linear"; }));
+	f.settle();
+	REQUIRE(f.app.waitUntil([&] { return f.value("#offline-setting-curve-preset").empty(); }));
+	f.choose("#offline-setting-curve-preset", 1); // Soft
+	REQUIRE(f.app.waitUntil([&] { return f.value("#offline-setting-curve-preset") == "Soft"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.stack(f.clip).at(0).at("settings").at("shape") == "exponential"; }));
+	f.settle();
+	f.click("#offline-setting-curve-preset-remove");
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("clip.processPresets").at("presets").empty(); }));
+}
+
+TEST_CASE("the curve type list keeps its place while the point's change is applied", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.add("fadeIn");
+	REQUIRE(f.waitTypes(f.clip, {"fadeIn"}));
+	REQUIRE(f.waitSelected("Fade In"));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#offline-setting-curve-display").empty(); }));
+
+	// A click adds a point, and the window starts applying it.
+	uint64_t applied = 0;
+	{
+		test::HeldJob held(f.app.engine(), "clip.process");
+		f.app.ui().click(f.window, f.pointIn("#offline-setting-curve-display", 0.5, 0.8), ui::MouseButton::Left, 1, {});
+		REQUIRE(held.waitUntilHeld());
+		applied = held.job();
+		REQUIRE(applied != 0);
+		REQUIRE(held.release());
+	}
+	engine::Client client(f.app.engine());
+	REQUIRE(test::waitForJob(client, applied).at("state") == "done");
+	REQUIRE(f.stack(f.clip).at(0).at("settings").at("points").size() == 1);
+
+	// The engine has the point, but the window hasn't heard yet: Curve Type is opened and stepped down before the
+	// shell steps, and the change it makes is held so that the window refreshes while the engine still has the old
+	// curve.
+	test::HeldJob next(f.app.engine(), "clip.process");
+	f.app.ui().click(f.window, {"#offline-setting-curve-interpolation", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	f.app.ui().key(f.window, "Down");
+	f.app.shell().step(std::chrono::milliseconds(0));
+
+	// The list still has the selection it was given, so it is still open, and a second step reaches the clip.
+	REQUIRE(f.value("#offline-setting-curve-interpolation") == "dampedSpline");
+	REQUIRE(next.waitUntilHeld());
+	REQUIRE(next.release());
+	f.app.ui().key(f.window, "Down");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.stack(f.clip).at(0).at("settings").at("interpolation") == "linear"; }));
+}
+
+TEST_CASE("the Envelope process draws its curve in the offline processing window", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.add("envelope");
+	REQUIRE(f.waitTypes(f.clip, {"envelope"}));
+	REQUIRE(f.waitSelected("Envelope"));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#offline-setting-curve-display").empty(); }));
+	Json settings = f.stack(f.clip).at(0).at("settings");
+	REQUIRE(settings.at("points").size() == 2);
+	CHECK(settings.at("points").at(0).at("position") == 0);
+	CHECK(settings.at("points").at(1).at("position") == g_frames);
+	CHECK(settings.at("points").at(0).at("volume") == 0.0);
+	CHECK(settings.at("interpolation") == "spline");
+
+	// A click adds a point at that position and volume; the audio has the new curve.
+	f.app.ui().click(f.window, f.pointIn("#offline-setting-curve-display", 0.5, 0.5), ui::MouseButton::Left, 1, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.stack(f.clip).at(0).at("settings").at("points").size() == 3; }));
+	settings = f.stack(f.clip).at(0).at("settings");
+	CHECK(settings.at("points").at(1).at("position").get<double>() == Approx(4800).margin(150));
+	// The volume is on the event volume line's scale, 0 dB in the middle.
+	CHECK(settings.at("points").at(1).at("volume").get<double>() ==
+		Approx(20.0 * std::log10(0.5 * ui::g_volumeLineTop)).margin(0.2));
+
+	// A drag moves it, and the Curve Type chooses the interpolation.
+	const Json at = settings.at("points").at(1);
+	const double x = at.at("position").get<double>() / g_frames;
+	const double y = std::pow(10.0, at.at("volume").get<double>() / 20.0) / ui::g_volumeLineTop;
+	f.app.ui().drag(f.window, f.pointIn("#offline-setting-curve-display", x, y),
+		f.pointIn("#offline-setting-curve-display", 0.4, 0.75));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json point = f.stack(f.clip).at(0).at("settings").at("points").at(1);
+			return point.at("position").get<double>() < 4400;
+		}));
+	settings = f.stack(f.clip).at(0).at("settings");
+	CHECK(settings.at("points").at(1).at("position").get<double>() == Approx(3840).margin(150));
+	CHECK(settings.at("points").at(1).at("volume").get<double>() ==
+		Approx(20.0 * std::log10(0.75 * ui::g_volumeLineTop)).margin(0.2));
+	f.choose("#offline-setting-curve-interpolation", 2); // Linear
+	REQUIRE(f.app.waitUntil([&] { return f.stack(f.clip).at(0).at("settings").at("interpolation") == "linear"; }));
+
+	// Reset goes back to the default curve.
+	f.click("#offline-reset");
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json reset = f.stack(f.clip).at(0).at("settings");
+			return reset.at("points").size() == 2 && reset.at("interpolation") == "spline";
+		}));
+}
+
+TEST_CASE("an envelope added or changed on several events spans each section", "[ui]")
+{
+	Fixture f;
+	const uint64_t other = f.addClip("other");
+	const uint64_t second = f.addEvent(other, 48000);
+	f.app.call("audioEvent.set", {{"event", f.event}, {"offset", 1000}, {"length", 4000}});
+	f.app.call("audioEvent.set", {{"event", second}, {"offset", 2000}, {"length", 6000}});
+	f.open();
+	f.display.select({f.event, second});
+	REQUIRE(f.app.waitUntil([&] { return f.text("#offline-audio") == "take, other"; }));
+	f.add("envelope");
+	REQUIRE(f.waitTypes(f.clip, {"envelope"}));
+	REQUIRE(f.waitTypes(other, {"envelope"}));
+	Json points = f.stack(f.clip).at(0).at("settings").at("points");
+	REQUIRE(points.size() == 2);
+	CHECK(points.at(0).at("position") == 1000);
+	CHECK(points.at(1).at("position") == 5000);
+	points = f.stack(other).at(0).at("settings").at("points");
+	REQUIRE(points.size() == 2);
+	CHECK(points.at(0).at("position") == 2000);
+	CHECK(points.at(1).at("position") == 8000);
+
+	// Changing the curve places its points in each section, not in frames of the first one.
+	REQUIRE(f.app.waitUntil([&] { return f.listed().size() == 1; }));
+	f.click(row(0) + " .name");
+	REQUIRE(f.waitSelected("Envelope"));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#offline-setting-curve-display").empty(); }));
+	f.app.ui().click(f.window, f.pointIn("#offline-setting-curve-display", 0.5, 0.5), ui::MouseButton::Left, 1, {});
+	f.settle();
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return f.stack(f.clip).at(0).at("settings").at("points").size() == 3 &&
+				f.stack(other).at(0).at("settings").at("points").size() == 3;
+		}));
+	points = f.stack(f.clip).at(0).at("settings").at("points");
+	CHECK(points.at(1).at("position").get<double>() == Approx(3000).margin(150));
+	points = f.stack(other).at(0).at("settings").at("points");
+	CHECK(points.at(1).at("position").get<double>() == Approx(5000).margin(150));
+}
+
+TEST_CASE("an envelope without an interpolation stays linear when edited in the window", "[ui]")
+{
+	Fixture f;
+	f.app.call("clip.addProcess",
+		{{"clip", f.clip}, {"type", "envelope"},
+			{"settings",
+				{{"points",
+					{{{"position", 0}, {"volume", 0.0}}, {{"position", g_frames / 2}, {"volume", -6.0}},
+						{{"position", g_frames}, {"volume", 0.0}}}}}}});
+	REQUIRE(f.waitTypes(f.clip, {"envelope"}));
+	f.app.call("clip.saveProcessPreset",
+		{{"name", "Flat"}, {"type", "envelope"}, {"settings", {{"points", {{{"position", 0.25}, {"volume", -3.0}}}}}}});
+	f.open();
+	REQUIRE(f.app.waitUntil([&] { return f.listed().size() == 1; }));
+	f.click(row(0) + " .name");
+	REQUIRE(f.waitSelected("Envelope"));
+	REQUIRE(f.app.waitUntil([&] { return f.value("#offline-setting-curve-interpolation") == "linear"; }));
+
+	// A change keeps it linear.
+	f.app.ui().click(f.window, f.pointIn("#offline-setting-curve-display", 0.25, 0.5), ui::MouseButton::Left, 1, {});
+	f.settle();
+	REQUIRE(f.app.waitUntil([&] { return f.stack(f.clip).at(0).at("settings").at("points").size() == 4; }));
+	CHECK(f.stack(f.clip).at(0).at("settings").at("interpolation") == "linear");
+
+	// A preset without an interpolation is linear too.
+	f.choose("#offline-setting-curve-preset", 1); // Flat
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json settings = f.stack(f.clip).at(0).at("settings");
+			return settings.at("points").size() == 1 && settings.at("interpolation") == "linear";
+		}));
+}
+
+TEST_CASE("a drag in a curve display renders the curve once when it ends", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.add("fadeIn");
+	REQUIRE(f.waitTypes(f.clip, {"fadeIn"}));
+	REQUIRE(f.waitSelected("Fade In"));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#offline-setting-curve-display").empty(); }));
+	f.app.ui().click(f.window, f.pointIn("#offline-setting-curve-display", 0.5, 0.8), ui::MouseButton::Left, 1, {});
+	f.settle();
+	REQUIRE(f.app.waitUntil([&] { return f.stack(f.clip).at(0).at("settings").at("points").size() == 1; }));
+	const size_t steps = f.app.call("history.get").at("steps").size();
+	const size_t renders = f.commands("clip.setProcess").size();
+
+	// A drag with several movements renders once, when it ends, and is one undo step.
+	f.app.ui().drag(f.window, f.pointIn("#offline-setting-curve-display", 0.5, 0.8),
+		f.pointIn("#offline-setting-curve-display", 0.25, 0.6));
+	f.settle();
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json points = f.stack(f.clip).at(0).at("settings").at("points");
+			return points.size() == 1 && points.at(0).at("position").get<double>() == Approx(0.25).margin(0.05);
+		}));
+	CHECK(f.commands("clip.setProcess").size() == renders + 1);
+	CHECK(f.app.call("history.get").at("steps").size() == steps + 1);
+
+	// A click on the point without moving it changes nothing.
+	f.app.ui().click(f.window, f.pointIn("#offline-setting-curve-display", 0.25, 0.6), ui::MouseButton::Left, 1, {});
+	f.settle();
+	CHECK(f.commands("clip.setProcess").size() == renders + 1);
+	CHECK(f.app.call("history.get").at("steps").size() == steps + 1);
+}
+
+TEST_CASE("an envelope point in inserted silence keeps its silence when edited in the window", "[ui]")
+{
+	Fixture f;
+	f.app.call("clip.addProcess",
+		{{"clip", f.clip}, {"type", "insertSilence"}, {"settings", {{"length", 150}, {"sampleRate", 48000}}},
+			{"start", 200}, {"end", 350}});
+	REQUIRE(f.waitTypes(f.clip, {"insertSilence"}));
+	f.app.call("clip.addProcess",
+		{{"clip", f.clip}, {"type", "envelope"},
+			{"settings", {{"points", {{{"position", 0}, {"volume", 0.0}}, {{"position", 275}, {"volume", -144.0}}}}}}});
+	REQUIRE(f.waitTypes(f.clip, {"insertSilence", "envelope"}));
+	const uint64_t silence = f.stack(f.clip).at(0).at("id").get<uint64_t>();
+	const Json before = f.stack(f.clip).at(1).at("settings").at("points");
+	REQUIRE(before.size() == 2);
+	REQUIRE(before.at(1).at("positionSilence").at("process") == silence);
+	REQUIRE(before.at(1).at("positionSilence").at("offset") == 75);
+
+	f.open();
+	REQUIRE(f.app.waitUntil([&] { return f.listed().size() == 2; }));
+	f.click(row(1) + " .name");
+	REQUIRE(f.waitSelected("Envelope"));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#offline-setting-curve-display").empty(); }));
+	f.app.ui().click(f.window, f.pointIn("#offline-setting-curve-display", 0.5, 0.5), ui::MouseButton::Left, 1, {});
+	f.settle();
+	REQUIRE(f.app.waitUntil([&] { return f.stack(f.clip).at(1).at("settings").at("points").size() == 3; }));
+	const Json settings = f.stack(f.clip).at(1).at("settings");
+	bool kept = false;
+	for (const Json& point : settings.at("points"))
+	{
+		if (!point.contains("positionSilence"))
+			continue;
+		kept = true;
+		CHECK(point.at("positionSilence").at("process") == silence);
+		CHECK(point.at("positionSilence").at("offset") == 75);
+	}
+	CHECK(kept);
+}
+
+TEST_CASE("the offline processing window auditions the selected audio with loop and volume", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.app.call("clip.addProcess", {{"clip", f.clip}, {"type", "gain"}, {"settings", {{"gain", -6.0}}}});
+	REQUIRE(f.waitTypes(f.clip, {"gain"}));
+
+	// Audition plays the clip's section; Audition Loop keeps it playing until Audition is clicked again.
+	f.click("#offline-audition-loop");
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#offline-audition-loop.checked").empty(); }));
+	f.click("#offline-audition");
+	REQUIRE(f.app.waitUntil([&] { return f.commands("audition.start").size() == 1; }));
+	Json started = f.commands("audition.start").at(0);
+	CHECK(started.at("clip") == f.clip);
+	CHECK(started.at("position") == 0);
+	CHECK(started.at("end") == g_frames);
+	CHECK(started.at("loop") == true);
+	CHECK(started.at("level") == 1.0);
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#offline-audition.checked").empty(); }));
+
+	// The volume changes what plays without restarting it.
+	f.app.ui().drag(
+		f.window, f.pointIn("#offline-audition-volume", 0.98, 0.5), f.pointIn("#offline-audition-volume", 0.5, 0.5));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return !f.commands("audition.setLevel").empty(); }));
+	const double level = f.commands("audition.setLevel").back().at("level").get<double>();
+	CHECK(level == Approx(f.number("#offline-audition-volume")).margin(0.01));
+	CHECK(level > 0.2);
+	CHECK(level < 0.8);
+	CHECK(f.commands("audition.start").size() == 1);
+
+	// Clicking Audition again stops it.
+	f.click("#offline-audition");
+	REQUIRE(f.app.waitUntil([&] { return f.commands("audition.stop").size() == 1; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#offline-audition.checked").empty(); }));
+
+	// Another audition, of another clip, turns the button off; the next click starts the window's own again.
+	const uint64_t other = f.addClip("other");
+	f.click("#offline-audition");
+	REQUIRE(f.app.waitUntil([&] { return f.commands("audition.start").size() == 2; }));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#offline-audition.checked").empty(); }));
+	f.app.call("audition.start", {{"clip", other}, {"position", 0}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#offline-audition.checked").empty(); }));
+	const size_t starts = f.commands("audition.start").size();
+	f.click("#offline-audition");
+	REQUIRE(f.app.waitUntil([&] { return f.commands("audition.start").size() == starts + 1; }));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#offline-audition.checked").empty(); }));
+
+	// Closing the window stops an audition that plays.
+	f.app.keys().run("window.offlineProcessing", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return f.commands("audition.stop").size() == 2; }));
 }

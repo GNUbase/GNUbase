@@ -74,6 +74,16 @@
 	height: 24dp;
 }
 
+/* The independent track loop's bar over the ruler (docs/features/audio-part-editor.md); code aligns this strip with
+   the ruler and places the bar in percent of it. */
+.ape-track-loop
+{
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
 /* Show Part Borders: the active part's start and end in the ruler with its name (code places the strip over the ruler
    and the borders in percent of it). */
 .ape-part-borders

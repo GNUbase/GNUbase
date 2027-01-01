@@ -48,6 +48,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -1032,6 +1033,48 @@ TEST_CASE("a track color that isn't #rrggbb counts as no color on the track's mi
 	}
 	CHECK(shown.at(4).color == "#F0E060");
 	CHECK(shown.at(5).color == "#204060");
+}
+
+TEST_CASE("a surround channel's meters give way in a wide strip, not its fader and scales", "[ui]")
+{
+	// #3365: the bars are 8 dp wide in wide strips, more than a strip has room for with six, eight or twelve of them.
+	test::UiApp app({1400, 800});
+	app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	app.appUi().docking().open("mixer");
+	// Before the format converter that makes the channel as narrow as the stereo main mix (#188).
+	app.call("settings.set", {{"key", "meter.position"}, {"value", "postFader"}});
+	const uint64_t channel = app.call("track.add", {{"type", "audio"}, {"name", "Surround"}, {"format", "5.1"}})
+								 .at("channel")
+								 .at("id")
+								 .get<uint64_t>();
+	const std::string root = "#lower-zone .mixer-channel[channel=" + std::to_string(channel) + "] ";
+	const auto boxes = [&app, &root](const std::string& selector)
+	{ return app.ui().dom(std::nullopt, root + selector, 0).at("elements"); };
+	for (const auto& [format, step, bars] :
+		std::vector<std::tuple<std::string, int, size_t>>{{"5.1", 3, 6}, {"7.1", 4, 8}, {"7.1.4", 5, 12}})
+	{
+		INFO(format << " at width " << step);
+		app.call("channel.set", {{"channel", channel}, {"format", format}});
+		app.call("mixer.set", {{"mixer", "lower"}, {"channelWidth", step}});
+		app.call("transport.play");
+		REQUIRE(app.waitUntil(
+			[&, bars = bars]
+			{
+				app.call("audio.render", {{"frames", 4096}}); // the strip gets a bar per channel of the levels
+				return boxes(".mixer-meter meter").size() == bars;
+			}));
+		app.call("transport.stop");
+		app.shell().step(std::chrono::milliseconds(0));
+		CHECK(boxes(".mixer-level fader").at(0).at("box").at("width") == 24);
+		CHECK(boxes(".mixer-fader-scale").at(0).at("box").at("width") == 13);
+		CHECK(boxes(".mixer-meter-scale").at(0).at("box").at("width") == 13);
+		const Json strip = app.ui().dom(std::nullopt, root, 0).at("elements").at(0).at("box");
+		const Json last = boxes(".mixer-meter meter").back().at("box");
+		CHECK(last.at("x").get<int>() + last.at("width").get<int>() <=
+			strip.at("x").get<int>() + strip.at("width").get<int>());
+		CHECK(last.at("width").get<int>() >= 1);
+	}
 }
 
 TEST_CASE("the lower zone's mixer in the default theme looks as its golden image", "[ui]")
@@ -2285,6 +2328,9 @@ TEST_CASE("the panner window's knobs, Reset and Bypass change the panner's setti
 		{ return channelJson(app, channel).at("surround").at("lfe").get<double>() == Approx(dragged).margin(0.001); }));
 	CHECK(value("lfe") == Approx(dragged).margin(0.001));
 	CHECK(history() == beforeDrag + 1);
+	// The step is the one the string table names (#52, docs/features/localization.md).
+	CHECK(app.call("history.get").at("steps").back().at("action").get<std::string>() ==
+		app.appUi().strings().text("undo.panInSurround"));
 
 	// Alt/Opt-click on Reset Parameters puts every setting back to its default in one undo step (p. 816).
 	const int64_t beforeReset = history();

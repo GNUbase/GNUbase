@@ -334,13 +334,13 @@ namespace gnubase::ui
 			return {{"id", id}};
 		}
 
-		// A pitch typed: a number 0-127 or a name such as C1.
+		// A pitch typed: a number 0-127 or a name such as C1 or d#3.
 		std::optional<int> parsePitch(const std::string& text)
 		{
 			for (int pitch = 0; pitch < g_pitches; ++pitch)
-				if (text == std::to_string(pitch) || text == engine::midi::pitchName(pitch))
+				if (text == std::to_string(pitch))
 					return pitch;
-			return std::nullopt;
+			return engine::midi::pitchFromName(text);
 		}
 
 		// Whether the expression lines built for a pixel of `built` ticks are off by more than about a pixel at
@@ -581,6 +581,11 @@ namespace gnubase::ui
 							R"(<button class="key-input icon-only" setting="recordInEditor" title="Record in Editor" )"
 							R"(data-i18n-title="keyEditor.recordInEditor">)"
 							R"(<svg class="icon" src="../icons/track-record-arm.svg"/></button>)") +
+						section("insertRetrospective", "keyEditor.insertRetrospective",
+							R"(<button class="key-retrospective icon-only" )"
+							R"(title="Insert MIDI Retrospective Recording in Editor" )"
+							R"(data-i18n-title="keyEditor.insertRetrospective">)"
+							R"(<svg class="icon" src="../icons/general-undo.svg"/></button>)") +
 						// Hidden at first (p. 1142): the toolbar's context menu shows it.
 						section("trackLoop", "trackLoop.independent", trackLoopControls(), true)) +
 			section("lengthQuantize", "keyEditor.lengthQuantize",
@@ -4461,6 +4466,13 @@ namespace gnubase::ui
 			else if (action == "articulation")
 				value = attribute(*item, "articulation");
 			noteMenuAction(action, value);
+		}
+		else if (target.Closest(".key-retrospective") != nullptr)
+		{
+			// What the active part's track got in stop mode or during playback goes into that part (p. 355).
+			m_binding.send("midi.insertRetrospective",
+				{{"track", m_view.value("activeTrack", uint64_t{0})},
+					{"part", m_view.value("activePart", uint64_t{0})}});
 		}
 		else if (target.HasAttribute("semitones"))
 		{
