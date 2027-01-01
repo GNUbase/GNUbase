@@ -17,6 +17,7 @@
 #include "testutils/ticks.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
@@ -1083,6 +1084,57 @@ TEST_CASE("renders of an external instrument hold the drum sounds that play to i
 }
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("a track preset with another instrument starts it without the external instrument's bypass", "[integration]")
+{
+	Rig rig;
+	Client& client = rig.client;
+	rig.engine.setRenderPluginFactory(
+		[](const std::string& plugin, uint32_t channels,
+			gnubase::plugin::Host& host) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{
+			if (plugin.rfind("test:", 0) == 0)
+				return gnubase::testformat::createTestPlugin(plugin, host);
+			return processors::BuiltinFactory(channels).create(plugin, host);
+		});
+	gnubase::plugin::Descriptor descriptor;
+	descriptor.id = "test:synth";
+	descriptor.format = "test";
+	descriptor.formatId = "org.gnubase.test.synth";
+	descriptor.name = "GNUbase Test synth";
+	descriptor.vendor = "GNUbase";
+	descriptor.version = "1";
+	descriptor.features = {"instrument"};
+	rig.engine.pluginManager().noteLoaded({descriptor.id, "", "GNUbase"}, descriptor);
+	rig.addInstrument("Synth", {rig.inputs[2], rig.inputs[3]});
+	rig.addInstrument("Other", {rig.inputs[2], rig.inputs[3]});
+
+	const std::string preset = GENERATE("test:synth", "externalInstrument:Other", "externalInstrument:Synth");
+	CAPTURE(preset);
+	const Json source = run(client, "track.add", {{"type", "instrument"}});
+	run(client, "channel.set", {{"channel", source.at("channel").at("id")}, {"instrument", preset}});
+	run(client, "track.savePreset", {{"tracks", {source.at("track").at("id")}}, {"name", "Sound"}});
+	run(client, "track.remove", {{"track", source.at("track").at("id")}});
+
+	const ObjectId channel = rig.addInstrumentTrack("Synth");
+	waitForInstrument(client, channel);
+	run(client, "instrument.setBypass", {{"channel", channel}, {"bypass", true}});
+	run(client, "track.loadPreset", {{"tracks", {rig.lastTrack}}, {"name", "Sound"}});
+	waitForInstrument(client, channel);
+
+	const Json project = run(client, "project.get");
+	const auto loaded = std::find_if(project.at("channels").begin(), project.at("channels").end(),
+		[channel](const Json& each) { return each.at("id") == channel; });
+	REQUIRE(loaded != project.at("channels").end());
+	CHECK(loaded->at("instrument") == preset);
+	// The same instrument keeps its bypass.
+	CHECK(loaded->at("instrumentBypass") == (preset == "externalInstrument:Synth"));
+	if (preset == "test:synth")
+	{
+		const std::vector<float> played = rig.play();
+		CHECK(std::any_of(played.begin(), played.end(), [](float sample) { return sample != 0.0f; }));
+	}
+}
+
 TEST_CASE("renders that play a project of their own have the automation of hosted plugins", "[integration]")
 {
 	Rig rig;
