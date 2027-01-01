@@ -1877,6 +1877,38 @@ namespace gnubase::engine::midi
 					});
 			});
 		engine.registerCommand(
+			{"controllerSurface.pick", 1,
+				"Picks a parameter for a mapping (Pick for MIDI Remote Mapping, reference manual pp. 1022, 1035): the "
+				"parameter of a track's channel, with target as parameter.list names it. Announces "
+				"controllerSurface.picked with what it returns, on which the user interface shows the function in the "
+				"MIDI Remote Mapping Assistant: target, the mapping's target as controllerSurface.map takes it, and "
+				"name, the parameter's name. Changes no mapping.",
+				objectSchema({{"track", {{"type", "integer"}, {"minimum", 1}}}, {"target", {{"type", "object"}}}},
+					{"track", "target"}),
+				objectSchema({{"target", targetSchema()}, {"name", {{"type", "string"}}}}, {"target", "name"}), false},
+			[&model](CommandContext& context)
+			{
+				const Project& project = model.project();
+				const auto track = context.parameters().at("track").get<ObjectId>();
+				const auto found = project.trackById.find(track);
+				if (found == project.trackById.end() || found->second.channel == 0)
+					throw CommandError("no track " + std::to_string(track) + " with a channel");
+				const Json& target = context.parameters().at("target");
+				const Json parameter =
+					context.call("parameter.get", {{"channel", found->second.channel}, {"target", target}});
+				size_t position = 0; // among the mixer's channels, as channelAt counts them
+				for (const ObjectId id : project.trackOrder())
+				{
+					if (id == track)
+						break;
+					position += project.trackById.at(id).channel != 0 ? 1 : 0;
+				}
+				Json picked = {{"target", {{"type", "parameter"}, {"channel", position}, {"target", target}}},
+					{"name", parameter.at("parameter").at("name")}};
+				context.emit("controllerSurface.picked", picked);
+				return picked;
+			});
+		engine.registerCommand(
 			{"controllerSurface.unmap", 1,
 				"Removes the user's mapping of a control (reference manual p. 1023) from a mapping page, the active "
 				"one "

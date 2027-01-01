@@ -107,7 +107,8 @@ namespace gnubase::pluginhost
 					const std::string& have = m_descriptors[i].id;
 					if (wanted.size() == have.size() && wanted.substr(0, 5) == have.substr(0, 5) &&
 						vst3::sameClassId(wanted.substr(5), std::string_view(have).substr(5)))
-						return std::make_unique<vst3::Vst3Plugin>(m_module, m_classIds[i], m_descriptors[i], host);
+						return std::make_unique<vst3::Vst3Plugin>(
+							m_module, m_application, m_classIds[i], m_descriptors[i], host);
 				}
 				return nullptr;
 			}

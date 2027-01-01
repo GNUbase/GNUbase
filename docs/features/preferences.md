@@ -80,8 +80,10 @@ presets to preferences and clients can tell them from the settings that have a p
     (`midi.chase*`); Reset on Stop (`midi.resetOnStop`, [midi-output.md](midi-output.md), p. 1610), which resets
     instruments and open MIDI ports when playback stops; Never Reset Chased Controllers
     (`midi.neverResetChasedControllers`, [playback.md](playback.md), p. 1610), which leaves the pedals, modulation and
-    pitch bend as playback left them at a stop or a jump. MIDI Filter: the Record section's message types, the channels
-    and the controllers (`midi.recordFilter`); the Thru section waits for MIDI thru filtering. MIDI File: the Export
+    pitch bend as playback left them at a stop or a jump; Length Adjustment and Insert Reset Events after Record
+    (`midi.lengthAdjustment`, `midi.insertResetEvents`, [midi-recording.md](midi-recording.md), p. 1610). MIDI Filter:
+    the Record section's message types, the channels and the controllers (`midi.recordFilter`), and the Thru section's
+    message types (`midi.thruFilter`). MIDI File: the Export
     Options (`midi.export*`) and Import Options (`midi.import*`, [file-import.md](file-import.md)).
   - Metering: Meters' Peak Hold Time (`meter.peakHoldTime`) and Meters' Fallback (`meter.fallback`),
     [mixer-window.md](mixer-window.md). Appearance, the scales' color handles (`meter.colorHandles`), which the page
@@ -90,9 +92,10 @@ presets to preferences and clients can tell them from the settings that have a p
     preference: nothing in the dialog edits them.
   - Record: Stop after Automatic Punch Out (`audio.stopAfterPunchOut`; switched off during the post-roll, playback goes
     on; `tests/recording_tests.cpp`). Audio: Audio Pre-Record Seconds (`audio.preRecordSeconds`), and the Broadcast Wave
-    strings, Description, Author and Reference (`audio.broadcast*`, p. 1615, text fields). MIDI: Snap MIDI Parts to
-    Bars, MIDI Record Catch Range in ms, Retrospective Record Buffer Size in Events (`midi.snapPartsToBars`,
-    `midi.recordCatchRange`, `midi.retrospectiveEvents`), and ASIO Latency Compensation Active by Default
+    strings, Description, Author and Reference (`audio.broadcast*`, p. 1615, text fields). MIDI: Record-Enable
+    allows MIDI Thru (`midi.recordEnableThru`, p. 1615), Snap MIDI Parts to Bars, MIDI Record Catch Range in ms, Retrospective Record Buffer Size in Events (`midi.snapPartsToBars`,
+    `midi.recordCatchRange`, `midi.retrospectiveEvents`), Replace Recording in Editors (`midi.replaceInEditors`,
+    p. 1616), and ASIO Latency Compensation Active by Default
     (`midi.latencyCompensationDefault`, on by default, [midi-recording.md](midi-recording.md);
     `tests/preferences_tests.cpp`).
   - VST: Control Room ([control-room.md](control-room.md), pp. 1624–1625): Show Control Room Volume in Transport Panel
