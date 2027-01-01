@@ -974,7 +974,7 @@ namespace gnubase::ui
 		Json parameters = Json::object();
 		for (int step = 0; step < count; ++step)
 			parameters["step" + std::to_string(step + 1)] =
-				levels.at(static_cast<size_t>(((step - by) % count + count) % count));
+				levels.at(static_cast<size_t>((((step - by) % count) + count) % count));
 		send("modulator.set", {{"modulator", modulator}, {"parameters", std::move(parameters)}});
 	}
 
