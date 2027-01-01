@@ -129,9 +129,8 @@
 }
 
 /* The modulator's type, which drags the modulator to another slot or out of the panel, which removes it (pp. 1072,
-   1077). The modulator that a drag takes fades, and the slot it would drop on takes .drop-target, which has no look
-   yet: its rule goes to the skin generator beside .remote-cell.drop-target once the new look has landed (#3385). The
-   name field keeps the mouse for its text, and its selection. */
+   1077). The modulator that a drag takes fades, and the slot it would drop on takes .drop-target, whose colors the
+   theme gives. The name field keeps the mouse for its text, and its selection. */
 .modulator-grip
 {
 	flex-shrink: 0;
@@ -196,7 +195,7 @@ modulator-graph .modulator-node
 }
 
 /* A Shaper's grid (p. 1055): a vertical line for each Grid Resolution, behind the curve and the nodes, and code gives
-   each line its left. The lines' color is still the themes' to give (#3365). */
+   each line its left, and the theme its color. */
 .modulator-grid
 {
 	position: absolute;

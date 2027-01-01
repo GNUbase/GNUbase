@@ -155,7 +155,7 @@ shows the types as tiles.
 
 A slot shows its modulator's type, whose label drags it to another slot, which changes its place in the signal chain and
 keeps its connections, or out of the panel, which removes it (pp. 1072, 1077): the slot that the drag would drop it on
-takes `.modulator-slot.drop-target`, which no style sheet gives a look yet (see Not yet), the modulator fades while the
+takes `.modulator-slot.drop-target`, the modulator fades while the
 drag takes it, and a release over any other part of the panel changes nothing, or on a slot behind the last modulator,
 which changes nothing either. Its name field keeps the mouse for its text selections. A drag to another slot and a
 removal are one undo step each. A control panel's label doesn't drag: its window has one slot, and a drag out of that
@@ -197,8 +197,7 @@ goes, and a level segment has no rise to bend. Ctrl/Cmd-click on the curve makes
 the segment go: the mouse's first movement, however small, would bend it again. A node keeps a small gap to the ones
 beside it, which the engine needs to tell them apart, and stays where it is while they are closer than that; the first
 and the last node keep the ends of the cycle with their levels linked. The lines of Grid Resolution are drawn behind the
-curve and the nodes (`.modulator-grid-line`), and their color is still the themes' to give: no style sheet colors them
-yet.
+curve and the nodes (`.modulator-grid-line`).
 
 Its Functions menu has Remove, Replace by
 (removes it with its settings and connections and adds one of the type in its place, one undo step), Duplicate, Move to
@@ -254,7 +253,7 @@ chosen or learned.
 
 ## Not yet
 
--   The scripted modulator (pp. 1063-1064), which has its own ticket,
+- The scripted modulator (pp. 1063-1064), which has its own ticket,
   [GNUbase/GNUbase#3421](https://github.com/GNUbase/GNUbase/issues/3421) and waits for the decision how Lua stays off
   the audio thread.
 
@@ -269,10 +268,6 @@ chosen or learned.
 - The modulator slots of the inspector and the mixer (p. 1068).
 
 - Notes played live don't retrigger a modulator; the notes of the parts do.
-
-- The drop target of a dragged modulator has no look yet: the slot that the drag would drop it on takes
-  `.modulator-slot.drop-target`, and no style sheet gives that class a look. A `.modulator-slot.drop-target` rule is to
-  be added to the skin generator beside `.remote-cell.drop-target` once the new look (#3385) has landed.
 
 ## Checks
 
