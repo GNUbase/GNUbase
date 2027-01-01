@@ -3743,31 +3743,44 @@ TEST_CASE("the lists of a channel whose decoder takes a head-locked source leave
 	const Added music = addTrack(app, "group", "Music");
 	const Json added = app.call("track.add", {{"type", "group"}, {"name", "Ambi"}, {"format", "1OA"}});
 	const Added decoded{added.at("track").at("id").get<uint64_t>(), added.at("channel").at("id").get<uint64_t>()};
+	// A third channel, which the decoder plays into: once Music is the head-locked signal's source, Music's audio
+	// reaches it through the decoder, so this strip's list is the one that follows without the change being its own.
+	const Added outer = addTrack(app, "group", "Outer");
+	app.call("channel.set", {{"channel", decoded.channel}, {"output", outer.channel}});
 	const Window window = openMixer(app, 1);
-	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 4; }));
-	const auto values = [&](const char* param)
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 5; }));
+	const auto values = [&](uint64_t channel, const char* param)
 	{
 		std::vector<std::string> offered;
-		const std::string selector = strip(decoded.channel) + " [param=\"" + param + "\"]";
+		const std::string selector = strip(channel) + " [param=\"" + param + "\"]";
 		if (auto* list = dynamic_cast<Rml::ElementFormControlSelect*>(findElement(app, window, selector)))
 			for (int option = 0; option < list->GetNumOptions(); ++option)
 				offered.push_back(list->GetOption(option)->GetAttribute<Rml::String>("value", ""));
 		return offered;
 	};
-	const auto offersMusic = [&](const char* param)
+	const auto offersMusic = [&](uint64_t channel, const char* param)
 	{
-		const std::vector<std::string> offered = values(param);
+		const std::vector<std::string> offered = values(channel, param);
 		return std::find(offered.begin(), offered.end(), std::to_string(music.channel)) != offered.end();
 	};
 	showSection(app, window, decoded.channel, "routing");
 	showSection(app, window, decoded.channel, "sends");
-	// Music plays nowhere of its own, so the decoder can play into it until it is the head-locked signal's source.
-	REQUIRE(app.waitUntil([&] { return offersMusic("output") && offersMusic("sends.1.destination"); }));
+	showSection(app, window, outer.channel, "routing");
+	// Music plays nowhere of its own, so the decoder can play into it, and the group the decoder plays into can play
+	// into Music, until it is the head-locked signal's source.
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return offersMusic(decoded.channel, "output") && offersMusic(decoded.channel, "sends.1.destination") &&
+				offersMusic(outer.channel, "output");
+		}));
 	app.call("channel.set", {{"channel", decoded.channel}, {"decoderSideChain", music.channel}});
 	REQUIRE(app.waitUntil([&] { return channelJson(app, decoded.channel).at("decoderSideChain") == music.channel; }));
-	// The other strips' lists follow without a full project read.
-	REQUIRE(app.waitUntil([&] { return !offersMusic("output"); }));
-	CHECK(!offersMusic("sends.1.destination"));
+	// The other strips' lists follow without a full project read: the group the decoder plays into loses Music.
+	REQUIRE(app.waitUntil([&] { return !offersMusic(outer.channel, "output"); }));
+	// The decoder's own lists are made again for its own change, and leave Music out too.
+	CHECK(!offersMusic(decoded.channel, "output"));
+	CHECK(!offersMusic(decoded.channel, "sends.1.destination"));
 }
 
 TEST_CASE("the mixer's output and send lists offer plugins with side-chaining on", "[ui]")
