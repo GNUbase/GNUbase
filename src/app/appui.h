@@ -20,6 +20,7 @@
 #include "ui/keycommands.h"
 #include "ui/livereload.h"
 #include "ui/mainmenu.h"
+#include "ui/mappingassistant.h"
 #include "ui/markers.h"
 #include "ui/mediarack.h"
 #include "ui/meterpanel.h"
@@ -54,6 +55,7 @@
 #include "ui/transposetrack.h"
 #include "ui/uisettings.h"
 #include "ui/videoplayer.h"
+#include "ui/widgets.h"
 #include "ui/workspacesmenu.h"
 
 #include <RmlUi/Core/EventListener.h>
@@ -146,6 +148,14 @@ namespace gnubase::app
 		// The markers window while it is open, or null.
 		ui::MarkersWindow* markers() { return m_shell.find(m_markersWindow) != nullptr ? m_markers.get() : nullptr; }
 		ui::WindowId markersWindow() const { return m_markersWindow; }
+		// Opens the MIDI Remote Mapping Assistant (#193, reference manual pp. 1033-1038) in a window of its own
+		// (resources/ui/mapping-assistant.rml), or brings it to the front while it is open: the UI command
+		// window.mappingAssistant, which the project window's toolbar runs, and the MIDI Remote tab's button and double
+		// click. It shows the surface, or if its id is empty the one that the tab shows, with the control chosen unless
+		// its name is empty. Throws std::runtime_error if the document can't be loaded.
+		ui::MappingAssistant& openMappingAssistant(const std::string& surface = {}, const std::string& control = {});
+		// The mapping assistant's window, 0 or one that is gone while it isn't open.
+		ui::WindowId mappingAssistantWindow() const { return m_mappingAssistantWindow; }
 		// Opens the Remote Control Editor's window (#194, reference manual pp. 1083-1087) for the plug-in in a slot
 		// (resources/ui/remote-control-editor.rml), or shows that plug-in in it while it is open: the Remote Control
 		// Editor entry of a plug-in panel's context menu. The window of the slot it already shows only comes to the
@@ -450,6 +460,33 @@ namespace gnubase::app
 		void editInstrument(uint64_t channel);
 		bool isHostedInstrument(uint64_t channel) const;
 		void editorJobEnded(const engine::Json& job);
+		// The header of a plugin editor in a frame window of its host process (plugin-editor-header.rml, #69,
+		// docs/features/plugin-editor-windows.md): it opens with the editor, follows its frame, hides with the editor
+		// and closes with it. Its window grows for a menu that opens in it, and gets its bounds back afterwards.
+		struct PluginEditorHeader
+		{
+			bool floating = false;
+			bool shown = true;
+			std::optional<ui::Rect> frame;  // the frame window's outer rectangle
+			std::optional<ui::Rect> normal; // its bounds without the menu that grew its window, while that is open
+			float bottom = 0.0F;            // how far the menu that grew it reaches, in the window's dp
+			ui::WindowId window = 0;        // its window, while open and shown
+		};
+		void updatePluginEditorHeader(uint64_t slot);
+		// On native Wayland, tells the engine which window the plugins' editors stay in front of: the one the user was
+		// in last (plugin.setEditorOwner).
+		void updateEditorOwner();
+		ui::Rect pluginEditorHeaderBounds(const ui::Rect& frame) const;
+		// The bounds the header's window needs for a menu that reaches bottom dp, from its bounds without one.
+		ui::Rect pluginEditorHeaderMenuBounds(const ui::Rect& normal, float bottom, int pixels) const;
+		// A menu opened in a header's window, which needs the window bottom pixels tall, as a floating strip's does
+		// (#2443): the window grows for it, and gets its bounds back once no menu is open in it.
+		void growPluginEditorHeader(Rml::ElementDocument& document, float bottom);
+		// Closes the menus the headers' windows have open, as a click outside them would: the header never has the
+		// keyboard focus, so a click into the editor or another window doesn't reach its document (#69). pressed is
+		// the window of GNUbase's that the press went to, which keeps its own menus, or 0 for a press in an editor's
+		// frame, which its host process reports.
+		void closePluginEditorHeaderMenus(ui::WindowId pressed);
 		// Opens a hosted plugin's own editor, or its generic control panel if it has none or can't open it: the
 		// instrument's of the channel slot, or with effectOf, a track, the insert effect's.
 		void openEditor(uint64_t slot, uint64_t effectOf);
@@ -836,6 +873,10 @@ namespace gnubase::app
 		scripting::Runtime m_lua;
 		ui::RmlUi m_rmlui;
 		ui::Themes m_themes;
+		// The headers' menus that open (g_menuOpenEvent), made once: they ask their window for the room. Before the
+		// shell, whose windows' documents hold it and detach their events as they go.
+		std::unique_ptr<Rml::EventListener> m_headerMenus;
+		Rml::String m_menuOpenEvent = ui::g_menuOpenEvent; // made once, so that removing the listener allocates nothing
 		ui::Shell m_shell;
 		ui::UiSettings m_settings;
 		ui::EngineBinding m_binding;
@@ -852,6 +893,8 @@ namespace gnubase::app
 		bool m_hidden = false; // the main window, and so the others
 		std::unique_ptr<ui::MarkersWindow> m_markers;
 		ui::WindowId m_markersWindow = 0;
+		std::unique_ptr<ui::MappingAssistant> m_mappingAssistant;
+		ui::WindowId m_mappingAssistantWindow = 0;
 		std::unique_ptr<ui::RemoteControlEditorWindow> m_remoteEditor;
 		ui::WindowId m_remoteControlEditorWindow = 0;
 		std::unique_ptr<ui::VideoPlayer> m_videoPlayer;
@@ -950,6 +993,10 @@ namespace gnubase::app
 		ui::Subscription m_audioFallbackEvent;        // audio.fallback
 		ui::Subscription m_pluginEditorOpened;        // plugin.editorOpened
 		ui::Subscription m_pluginEditorClosed;        // plugin.editorClosed
+		ui::Subscription m_pluginEditorShown;         // plugin.editorShown
+		ui::Subscription m_pluginEditorHidden;        // plugin.editorHidden
+		ui::Subscription m_pluginEditorFrame;         // plugin.editorFrame
+		ui::Subscription m_pluginEditorPressed;       // plugin.editorPressed
 		ui::Subscription m_pluginEditorKey;           // plugin.editorKey
 		ui::Subscription m_editInstrumentJobFinished; // job.finished of the edits editInstrument started
 		ui::Subscription m_audioChangedEvent;         // audio.changed
@@ -1192,7 +1239,9 @@ namespace gnubase::app
 		// Plug-in Windows hid the panels and plugin editors.
 		std::optional<ui::MidiActivityLights> m_panelLights;
 		bool m_pluginWindowsHidden = false;
-		std::set<uint64_t> m_openPluginEditors; // slots whose plugin's own editor is open
+		std::pair<ui::WindowId, std::string> m_editorOwner;           // the window and its handle that the engine has
+		std::set<uint64_t> m_openPluginEditors;                       // slots whose plugin's own editor is open
+		std::map<uint64_t, PluginEditorHeader> m_pluginEditorHeaders; // per slot, while its editor is open
 		// The plugin.openEditor jobs openEditor started, by job, with its parameters.
 		std::map<uint64_t, std::pair<uint64_t, uint64_t>> m_editorJobs;
 		// What fills the project window again when live reload loads its document again: the app lets go of what

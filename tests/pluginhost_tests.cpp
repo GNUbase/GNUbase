@@ -16,6 +16,7 @@
 #include "plugin/remote/proxy.h"
 #include "plugin/remote/stub.h"
 #include "pluginhost/formats.h"
+#include "pluginhost/keyusages.h"
 #include "pluginhost/testformat.h"
 #include "testutils/heldjob.h"
 #include "testutils/stopandjoin.h"
@@ -765,6 +766,23 @@ TEST_CASE("a MIDI effect's note port takes every kind of event in MIDI 2.0 and g
 	CHECK(!plugins::toGraphEvent(other, list, back));
 }
 
+TEST_CASE("a key code on macOS is the key's place on ANSI and ISO keyboards", "[unit]")
+{
+	using pluginhost::usageOfMacKeyCode;
+	constexpr uint32_t underEscape = 53;
+	constexpr uint32_t nextToShift = 100;
+	CHECK(usageOfMacKeyCode(50, false) == underEscape);
+	CHECK(usageOfMacKeyCode(10, false) == nextToShift);
+	CHECK(usageOfMacKeyCode(10, true) == underEscape);
+	CHECK(usageOfMacKeyCode(50, true) == nextToShift);
+	for (const bool iso : {false, true})
+	{
+		CHECK(usageOfMacKeyCode(0, iso) == 4);   // A
+		CHECK(usageOfMacKeyCode(49, iso) == 44); // Space
+		CHECK(usageOfMacKeyCode(55, iso) == 0);  // Command
+	}
+}
+
 TEST_CASE("a key the editor didn't handle keeps every field through the notification's two values", "[unit]")
 {
 	for (const uint32_t modifiers : {0u, 1u, 6u, 15u})
@@ -1421,6 +1439,12 @@ TEST_CASE("plugin.openEditor, plugin.resizeEditor and plugin.closeEditor drive a
 		CHECK(openedEvent->at("width") == 640);
 		CHECK(openedEvent->at("height") == 480);
 		CHECK(openedEvent->at("canResize") == true);
+#ifdef _WIN32
+		if (floating)
+			CHECK(!openedEvent->contains("frame"));
+		else
+			CHECK(openedEvent->contains("frame"));
+#endif
 		const Json openDone = test::waitForJob(client, openJob);
 		INFO(openDone.dump());
 		REQUIRE(openDone.at("state") == "done");

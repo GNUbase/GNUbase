@@ -10,6 +10,7 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
 #include <functional>
@@ -25,12 +26,32 @@ namespace gnubase::ui
 	namespace
 	{
 		constexpr float g_minLineDistance = 6.0F; // dp: closer lines are left out
-		// dp: the ruler's 20, a row of notes and the lanes' footer's 22; a lower editor hides the ruler
+		// dp: the ruler's 20, a row of notes' 12 and the lanes' footer's 22, below the info line and the parts' rows
+		// (rowsBelowToolbar): what a lower editor needs there, so that the ruler gives way where those don't fit
 		constexpr float g_minRulerRoom = 54.0F;
+		// And the status line's own 20 in the ruler's place, below the same rows: what it needs there, which it keeps
+		// from the ruler's room
+		constexpr float g_minStatusLineRoom = 54.0F;
+		// dp: the status line's height, its own before the info line (keyeditor.rcss)
+		constexpr float g_statusLineHeight = 20.0F;
 
 		Rml::Property percent(double share)
 		{
 			return {static_cast<float>(share * 100.0), Rml::Unit::PERCENT};
+		}
+
+		// px: how far the rows below the toolbar reach into the editor, from its top: the toolbar's bottom and the
+		// info line's and the parts' heights. The parts take a row of 18 dp per track (KeyEditor::partsRml), and
+		// neither they nor the info line give way, so the room they leave is what the ruler and the status line judge.
+		float rowsBelowToolbar(Rml::Element& root, Rml::Element& toolbar)
+		{
+			float height = toolbar.GetAbsoluteOffset(Rml::BoxArea::Margin).y +
+				toolbar.GetBox().GetSize(Rml::BoxArea::Margin).y - root.GetAbsoluteOffset(Rml::BoxArea::Content).y;
+			const char* const rows[] = {".key-editor-info", ".editor-parts"};
+			for (const char* row : rows)
+				if (Rml::Element* element = root.QuerySelector(row))
+					height += element->GetBox().GetSize(Rml::BoxArea::Border).y;
+			return height;
 		}
 
 		void setClass(Rml::Element* element, const char* name, bool set)
@@ -133,7 +154,8 @@ namespace gnubase::ui
 		m_ruler = std::make_unique<EditorRuler>(m_binding, *row, "key-ruler-format-menu" + m_menuSuffix,
 			EditorRuler::Handlers{[this](double ticks) { return snapToProject(ticks); },
 				[this](double ticks, double fraction, double length) { showRange(ticks, fraction, length); },
-				[this](int64_t from, int64_t length) { recordZoom({from, length}); }, [this] { placeLocators(); }});
+				[this](int64_t from, int64_t length) { recordZoom({from, length}); }, [this] { placeLocators(); },
+				[this](bool start, int64_t ticks) { setView({{start ? "trackLoopStart" : "trackLoopEnd", ticks}}); }});
 		localize(*row, m_strings);
 		Rml::ElementPtr flags = root.GetOwnerDocument()->CreateElement("div");
 		flags->SetClassNames("part-border-flags");
@@ -146,7 +168,37 @@ namespace gnubase::ui
 		if (!m_ruler)
 			return;
 		m_ruler->show(editorTimeFormat(m_view, m_project), m_time);
+		m_ruler->showTrackLoop(m_view.value("trackLoop", false), m_view.value("trackLoopStart", int64_t{0}),
+			m_view.value("trackLoopEnd", int64_t{0}));
 		showRulerMenu();
+	}
+
+	// The status line below the toolbar (pp. 1221, 1230): the independent track loop's start and end while the view's
+	// loop is on, in the ruler's time format, as the list editor's status line shows them (p. 1250). It shows only
+	// then: Mouse Time Position and Mouse Value follow.
+	void KeyEditor::showStatusLine()
+	{
+		Rml::Element* line = m_statusLine.get();
+		if (line == nullptr)
+			return;
+		const auto start = m_view.value("trackLoopStart", int64_t{0});
+		const auto end = m_view.value("trackLoopEnd", int64_t{0});
+		const bool shown = m_view.value("trackLoop", false) && end > start;
+		setClass(line, "shown", shown);
+		if (!shown)
+			return;
+		const TimeFormat format = editorTimeFormat(m_view, m_project); // the ruler's format (pp. 1132, 1199)
+		const auto field = [line](const char* side)
+		{ return line->QuerySelector(std::string(".status-field[status=") + side + "]"); };
+		const auto set = [this, format](Rml::Element* element, int64_t ticks)
+		{
+			const std::string rml =
+				Rml::StringUtilities::EncodeRml(formatTime(format, m_time.tempo.toSeconds(ticks), m_time));
+			if (element != nullptr && element->GetInnerRML() != rml)
+				element->SetInnerRML(rml);
+		};
+		set(field("loopStart"), start);
+		set(field("loopEnd"), end);
 	}
 
 	void KeyEditor::showRulerMenu()
@@ -166,19 +218,45 @@ namespace gnubase::ui
 	{
 		Rml::Element* root = m_ruler ? m_root.get() : nullptr;
 		Rml::Element* row = root != nullptr ? root->QuerySelector(".key-editor-ruler") : nullptr;
-		Rml::Element* body = root != nullptr ? root->QuerySelector(".key-editor-body") : nullptr;
+		Rml::Element* toolbar = root != nullptr ? root->QuerySelector(".key-editor-toolbar") : nullptr;
+		const Rml::Element* line = root != nullptr ? m_statusLine.get() : nullptr;
 		const Rml::Context* context = root != nullptr ? root->GetContext() : nullptr;
-		if (row == nullptr || body == nullptr || context == nullptr)
+		if (row == nullptr || toolbar == nullptr || context == nullptr)
 			return false;
 		const float height = root->GetBox().GetSize(Rml::BoxArea::Content).y;
 		if (height <= 0.0F)
 			return false; // not laid out
-		// From where the ruler is, or would be: the note display's top while it is hidden.
+		const float ratio = context->GetDensityIndependentPixelRatio();
+		// From the rows below the toolbar, which stay where they are, the status line showing or not: its 20 dp,
+		// where it shows, come off the room that the ruler judges, so that the two don't both take the note
+		// display's row of notes when the zone grows and both would come back (fitStatusLine runs first, on the same
+		// rows).
+		float above = rowsBelowToolbar(*root, *toolbar);
+		if (line != nullptr && line->IsClassSet("shown") && !line->IsClassSet("off"))
+			above += g_statusLineHeight * ratio;
 		const bool hidden = row->IsClassSet("off");
-		const float above = (hidden ? body : row)->GetAbsoluteOffset(Rml::BoxArea::Margin).y -
-			root->GetAbsoluteOffset(Rml::BoxArea::Content).y;
-		const bool low = height - above < g_minRulerRoom * context->GetDensityIndependentPixelRatio();
+		const bool low = height - above < g_minRulerRoom * ratio;
 		setClass(row, "off", low);
+		return low != hidden;
+	}
+
+	bool KeyEditor::fitStatusLine()
+	{
+		Rml::Element* root = m_statusLine ? m_root.get() : nullptr;
+		Rml::Element* line = root != nullptr ? m_statusLine.get() : nullptr;
+		Rml::Element* toolbar = root != nullptr ? root->QuerySelector(".key-editor-toolbar") : nullptr;
+		const Rml::Context* context = root != nullptr ? root->GetContext() : nullptr;
+		if (line == nullptr || toolbar == nullptr || context == nullptr || !line->IsClassSet("shown"))
+			return false; // no loop on, so no line to give way
+		const float height = root->GetBox().GetSize(Rml::BoxArea::Content).y;
+		if (height <= 0.0F)
+			return false; // not laid out
+		// Below the rows below the toolbar, which stay where they are whether the line shows or not: the line and the
+		// note display share that room, so that it stays as much while the line comes and goes.
+		const float above = rowsBelowToolbar(*root, *toolbar);
+		const bool hidden = line->IsClassSet("off");
+		const bool low = height - above < g_minStatusLineRoom * context->GetDensityIndependentPixelRatio();
+		setClass(line, "off", low);
 		return low != hidden;
 	}
 
@@ -198,7 +276,9 @@ namespace gnubase::ui
 		const auto [left, right] = m_ruler->locators();
 		const double from = std::clamp(fraction(std::min(left, right)), 0.0, 1.0);
 		const double to = std::clamp(fraction(std::max(left, right)), 0.0, 1.0);
-		setClass(band, "off", bordersShown() || !(to > from));
+		// The ruler hides the locators while the track loop is on (p. 1142): so does the band across the notes, which
+		// could be taken for the loop's range.
+		setClass(band, "off", bordersShown() || m_view.value("trackLoop", false) || !(to > from));
 		setClass(band, "cycle", m_ruler->cycle());
 		setClass(band, "reversed", right < left);
 		band->SetProperty(Rml::PropertyId::Left, percent(from));

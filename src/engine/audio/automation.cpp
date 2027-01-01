@@ -2216,12 +2216,13 @@ namespace gnubase::engine
 			playControls(*m_state, events, m_switches.get(), context.frames);
 			m_state->sections.processPre(events, context.audio, context.channels, context.frames);
 			if (m_meterPosition == MeterPosition::Input)
-				m_state->meter.process(context.audio, context.channels, context.frames, m_sampleRate);
+				m_state->meter.process(context.audio, context.channels, context.frames, m_sampleRate, context.meters);
 		}
 		if (m_part == StripPart::Source)
 			return;
 		ParameterRamp& fader = m_state->busVolume;
-		m_state->sections.processPost(events, m_lookAhead, context.audio, context.channels, context.frames);
+		m_state->sections.processPost(
+			events, m_lookAhead, context.audio, context.channels, context.frames, context.meters);
 		uint32_t position = 0;
 		const auto apply = [&](uint32_t until) noexcept
 		{
@@ -2246,7 +2247,7 @@ namespace gnubase::engine
 			}
 		apply(context.frames);
 		if (m_metered && m_meterPosition != MeterPosition::Input)
-			m_state->meter.process(context.audio, context.channels, context.frames, m_sampleRate);
+			m_state->meter.process(context.audio, context.channels, context.frames, m_sampleRate, context.meters);
 	}
 
 	void ChannelStrip::prepare(double sampleRate, uint32_t maxFrames)
@@ -2539,7 +2540,7 @@ namespace gnubase::engine
 					  context.transport, m_delays.instrument, context.frames, m_sampleRate, *m_instrumentSegments)
 				: context.transport;
 			m_source->process({context.audio, context.channels, context.frames, m_sourceEvents, context.eventsOut,
-				source, context.sideChain, context.sideChainCount, context.routedMidiNotes});
+				source, context.sideChain, context.sideChainCount, context.routedMidiNotes, context.meters});
 		}
 		else
 		{
@@ -2564,7 +2565,7 @@ namespace gnubase::engine
 		// a new tap chases the send controls (tapSendLevels).
 		playControls(*m_state, m_faderEvents, m_sendLevels.get(), context.frames);
 		if (m_instrument)
-			noteMidiActivity(m_instrument->played(), context.frames);
+			noteMidiActivity(m_instrument->played(), context.frames, context.meters);
 		else
 			m_state->midiActivity.store(false, std::memory_order_relaxed);
 		if (context.channels == 0)
@@ -2590,7 +2591,7 @@ namespace gnubase::engine
 		render(RenderPoint::Source, context);
 		m_state->sections.processPre(m_faderEvents, context.audio, context.channels, context.frames);
 		if (m_meterPosition == MeterPosition::Input && context.channels > 0)
-			m_state->meter.process(context.audio, context.channels, context.frames, m_sampleRate);
+			m_state->meter.process(context.audio, context.channels, context.frames, m_sampleRate, context.meters);
 
 		if (m_part == StripPart::Source)
 		{
@@ -2623,14 +2624,24 @@ namespace gnubase::engine
 				std::make_unique<std::array<graph::TransportSegment, TransportHistory::g_capacity>>();
 	}
 
-	void ChannelStrip::noteMidiActivity(const graph::EventBuffer& played, uint32_t frames) noexcept
+	void ChannelStrip::noteMidiActivity(
+		const graph::EventBuffer& played, uint32_t frames, MeterPublication* meters) noexcept
 	{
 		ChannelState& state = *m_state;
 		state.midiQuiet += frames;
 		for (const graph::ProcessEvent& event : played)
 			if (event.type == graph::ProcessEvent::Type::NoteOn || event.type == graph::ProcessEvent::Type::Controller)
 				state.midiQuiet = std::min<uint64_t>(state.midiQuiet, frames - std::min(event.offset, frames));
-		state.midiActivity.store(static_cast<double>(state.midiQuiet) < m_sampleRate / 10.0, std::memory_order_relaxed);
+		const bool active = static_cast<double>(state.midiQuiet) < m_sampleRate / 10.0;
+		if (meters != nullptr)
+		{
+			meters->midiActivityMeasured = true;
+			meters->midiActivity = active;
+		}
+		else
+		{
+			state.midiActivity.store(active, std::memory_order_relaxed);
+		}
 	}
 
 	void ChannelStrip::meterMidi(const graph::ProcessContext& context) noexcept
@@ -2665,7 +2676,7 @@ namespace gnubase::engine
 		}
 		std::fill(m_midiLevel.begin() + at, m_midiLevel.begin() + context.frames, level);
 		const float* levels = m_midiLevel.data();
-		state.meter.process(&levels, 1, context.frames, m_sampleRate);
+		state.meter.process(&levels, 1, context.frames, m_sampleRate, context.meters);
 	}
 
 	int DroppedMidi::kindOf(const graph::ProcessEvent& event) noexcept
@@ -3198,7 +3209,8 @@ namespace gnubase::engine
 		if (context.channels == 0)
 			return;
 		render(RenderPoint::Inserts, context);
-		m_state->sections.processPost(events, m_lookAhead, context.audio, context.channels, context.frames);
+		m_state->sections.processPost(
+			events, m_lookAhead, context.audio, context.channels, context.frames, context.meters);
 		render(RenderPoint::Strip, context);
 		if (m_tap)
 			for (int c = 0; c < std::min(context.channels, m_tap->channels()); ++c)
@@ -3236,9 +3248,9 @@ namespace gnubase::engine
 			for (int c = 0; c < std::min(measured, m_render->channels()); ++c)
 				std::memcpy(m_render->channel(c), m_unpanned->channel(c), context.frames * sizeof(float));
 		if (m_meterPosition == MeterPosition::PostPanner)
-			m_state->meter.process(context.audio, outputs, context.frames, m_sampleRate);
+			m_state->meter.process(context.audio, outputs, context.frames, m_sampleRate, context.meters);
 		else if (m_meterPosition == MeterPosition::PostFader && measured > 0)
-			m_state->meter.process(unpanned.data(), measured, context.frames, m_sampleRate);
+			m_state->meter.process(unpanned.data(), measured, context.frames, m_sampleRate, context.meters);
 	}
 
 	SlotStrip::SlotStrip(std::shared_ptr<ChannelState> state, std::shared_ptr<graph::Processor> plugin, uint8_t slot)

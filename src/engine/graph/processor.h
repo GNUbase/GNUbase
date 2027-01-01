@@ -13,6 +13,11 @@ namespace gnubase::time
 	class TempoMap;
 }
 
+namespace gnubase::engine
+{
+	struct MeterPublication;
+}
+
 namespace gnubase::engine::graph
 {
 	struct RoutedMidiNotes;
@@ -101,6 +106,10 @@ namespace gnubase::engine::graph
 		int sideChainCount = 0;
 		// The instrument's direct MIDI routes, whose holds it clears at a stop or reset.
 		const std::vector<RoutedMidiNotes*>* routedMidiNotes = nullptr;
+		// Anticipative processing (#3209): a prefetch thread processes this block ahead of the device, and its
+		// meters keep what they measured here for the live side to publish when the block's frames play. Null: the
+		// block plays now, and the meters publish at once.
+		MeterPublication* meters = nullptr;
 	};
 
 	// Processes a node's audio and events on the audio thread: GNUbase's built-in processors (#20) and, until plugin

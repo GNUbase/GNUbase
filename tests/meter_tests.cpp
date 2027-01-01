@@ -269,6 +269,20 @@ TEST_CASE("a level meter reads a sine's peak and RMS level and keeps their maxim
 	CHECK(decibels(meter.read().peakMax[0]) == Approx(-20.0).margin(0.01));
 }
 
+TEST_CASE("a gain reduction meter starts its window over when its chain restarts", "[unit]")
+{
+	gnubase::engine::ReductionMeter meter;
+	std::array<float, gnubase::engine::StripModuleCount> reductions{};
+	reductions[gnubase::engine::CompressorModule] = 6.0f;
+	for (int block = 0; block < 4; ++block)
+		meter.process(reductions, 256, g_rate);
+	REQUIRE(meter.read()[gnubase::engine::CompressorModule].value_or(0.0) == Approx(6.0));
+	reductions[gnubase::engine::CompressorModule] = 1.0f;
+	meter.restart();
+	meter.process(reductions, 256, g_rate);
+	CHECK(meter.read()[gnubase::engine::CompressorModule].value_or(0.0) == Approx(1.0));
+}
+
 TEST_CASE("the loudness meter reads EBU Tech 3341's steady sines exactly", "[unit]")
 {
 	// Cases 1 and 2: a stereo 1 kHz sine at -23 and -33 dBFS reads -23 and -33 LUFS, within 0.1 LU.

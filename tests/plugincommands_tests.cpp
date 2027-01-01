@@ -296,6 +296,43 @@ TEST_CASE("plugin.set bypasses or deactivates a slot's plugin as one undo step",
 	CHECK_THAT(reject(client, "plugin.set", {{"slot", 9999}, {"bypass", true}}), ContainsSubstring("9999"));
 }
 
+TEST_CASE("plugin.setAllowWindowResize keeps the setting per plugin", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const TestTrack audio = addTrack(client, "audio");
+	const ObjectId slot = insert(client, audio.channel, "builtin:eq");
+	const auto setting = [&]
+	{ return run(client, "settings.get", {{"key", "plugins.allowWindowResize"}}).at("value"); };
+	CHECK(setting() == Json::object());
+
+	const Json allowed = run(client, "plugin.setAllowWindowResize", {{"slot", slot}, {"allow", true}});
+	CHECK(allowed == Json{{"plugin", "builtin:eq"}, {"allow", true}});
+	CHECK(setting() == Json{{"builtin:eq", true}});
+	// The setting is per plugin, not per slot.
+	const ObjectId other = insert(client, audio.channel, "builtin:gainPan");
+	run(client, "plugin.setAllowWindowResize", {{"slot", other}, {"allow", true}});
+	CHECK(setting() == Json{{"builtin:eq", true}, {"builtin:gainPan", true}});
+	const Json removed = run(client, "plugin.setAllowWindowResize", {{"slot", slot}, {"allow", false}});
+	CHECK(removed == Json{{"plugin", "builtin:eq"}, {"allow", false}});
+	CHECK(setting() == Json{{"builtin:gainPan", true}});
+	CHECK_THAT(
+		reject(client, "plugin.setAllowWindowResize", {{"slot", 9999}, {"allow", true}}), ContainsSubstring("9999"));
+}
+
+TEST_CASE("plugin.setEditorOwner names the window that the plugins' editors stay in front of", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	CHECK(engine.pluginHosts().editorOwner().empty());
+	CHECK(run(client, "plugin.setEditorOwner", {{"window", "exported-7"}}) == Json{{"window", "exported-7"}});
+	CHECK(engine.pluginHosts().editorOwner() == "exported-7");
+	run(client, "plugin.setEditorOwner", {{"window", ""}});
+	CHECK(engine.pluginHosts().editorOwner().empty());
+	CHECK_THAT(
+		reject(client, "plugin.setEditorOwner", {{"window", std::string(1025, 'x')}}), ContainsSubstring("window"));
+}
+
 TEST_CASE("the parameters of a slot's plugin are a channel's parameters", "[unit]")
 {
 	Engine engine;

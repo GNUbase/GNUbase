@@ -119,6 +119,7 @@ namespace gnubase::plugin::remote
 							   public ParamTextQuery,
 							   public GuiCapture,
 							   public GuiDock,
+							   public GuiFrame,
 							   public State,
 							   public Presets,
 							   public Latency,
@@ -198,11 +199,16 @@ namespace gnubase::plugin::remote
 		bool guiSetTransient(const WindowHandle& owner) override;
 		bool guiShow() override;
 		bool guiHide() override;
+		// [any] Whether an editor on Wayland is open, which guiSetTransient keeps in front of one of GNUbase's windows.
+		bool waylandEditorOpen() const { return m_waylandEditor; }
 
 		// GuiCapture: the frame window of the host process that the editor is in.
 		bool guiCapture(EditorImage& image, std::string& error) const override;
 		// GuiDock: the same frame window, over an area of the desktop.
 		bool guiDock(const EditorArea* area) override;
+		// GuiFrame: Allow Window to be Resized, and the frame window's outer rectangle on the desktop.
+		bool guiSetAllowWindowResize(bool allow) override;
+		bool guiFrameBounds(EditorArea& bounds) const override;
 
 		// TrackInfoListener: the engine's track info changed; the instance gets it and its plugin hears it.
 		void trackInfoChanged() override;
@@ -540,6 +546,13 @@ namespace gnubase::plugin::remote
 		// meaning none; the closed state is 0 none, 1 closed, 2 closed and destroyed.
 		std::atomic<uint64_t> m_guiResize{0};
 		std::atomic<uint8_t> m_guiClosed{0};
+		// The frame window's outer rectangle, from Notification::GuiFrameBounds, until refresh.
+		std::atomic<int32_t> m_frameX{0};
+		std::atomic<int32_t> m_frameY{0};
+		std::atomic<uint32_t> m_frameWidth{0};
+		std::atomic<uint32_t> m_frameHeight{0};
+		// Whether a press in the frame or its view waits for refresh (Notification::GuiFramePressed).
+		std::atomic<bool> m_framePressed{false};
 		std::vector<KeyEvent> m_keys; // keys the editor didn't handle, in order, until refresh; guarded by m_mutex
 		std::vector<PlaybackRequest> m_playbacks; // HostPlayback requests until refresh; guarded by m_mutex
 
@@ -579,6 +592,8 @@ namespace gnubase::plugin::remote
 		std::atomic<uint64_t> m_blocksReceived{0};
 		std::atomic<uint64_t> m_bytesSent{0};
 		std::atomic<uint64_t> m_bytesReceived{0};
+
+		std::atomic<bool> m_waylandEditor{false}; // whether the editor was created for Wayland
 
 		// Port switches the engine asked for while the plugin processes. Only the audio thread touches them: it
 		// queues them and sends them with its next block, so they never cross on their own.

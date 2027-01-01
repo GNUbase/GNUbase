@@ -175,8 +175,9 @@ namespace gnubase::app
 			"ratio (pixels per density-independent pixel: its monitor's scale times the UI scale) and its documents "
 			"(title, source file, whether visible and modal) and heldButtons, the mouse buttons (left, right, middle) "
 			"that ui_click's action down holds there and that haven't gone up yet, and cursor, the mouse pointer the "
-			"UI shows as its style sheets name it (empty for the OS's arrow). Coordinates in the other ui_ tools are "
-			"in the window's pixels, as in its screenshots.",
+			"UI shows as its style sheets name it (empty for the OS's arrow). Tool windows of GNUbase's own, such as "
+			"the plugin editor's header, are left out: they go with what they are glued to. Coordinates in the other "
+			"ui_ tools are in the window's pixels, as in its screenshots.",
 			object(Json::object()),
 			object({{"windows", {{"type", "array"}}}, {"cursor", {{"type", "string"}}}}, {"windows", "cursor"}), true,
 			run([](ui::Automation& ui, const Json& /*arguments*/) { return ui.windows(); })});
