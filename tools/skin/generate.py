@@ -1149,6 +1149,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         ("modulator-graph .modulator-node", {"background-color": c["accent2"], "border-color": c["text"],
                                              "border-radius": "3dp"}),
         ("modulator-graph .modulator-node:hover", {"background-color": c["text"]}),
+        # A Shaper's grid (reference manual p. 1055): a line for each Grid Resolution, over the graph's field
+        (".modulator-grid-line", {"background-color": c["border"]}),
+        # The slot that a dragged modulator would drop on (pp. 1072, 1077), as a remote control editor's cell does
+        (".modulator-slot.drop-target", {"background-color": mix(c["surface"], c["accent"], .25)}),
         ("eqdisplay", {"background-color": c["background"], "border-radius": f"{RADII['small']}dp"}),
         ("eqdisplay curve.grid", {"stroke-color": c["border"], "stroke-width": f"{widths['hairline']}dp"}),
         ("eqdisplay curve.line", {"stroke-color": c["accent"]}),
