@@ -344,6 +344,18 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   manager): with unsaved changes, GNUbase writes an auto-save backup as a timed auto save does, never over the project
   file, and quits (`Shell::onSignalQuit`, `ProjectFiles::quitOnSignal`; SDL's signal handlers are off, the window system
   handles them).
+- **Lost display server (Linux, #3408).** When the Wayland compositor or the X server goes away, every window goes with
+  it, so Kuhbeat does what it does on SIGTERM: it auto saves unsaved changes and quits. A thread watches the connection's
+  socket (`ui/displaywatch.h`), which the server's end closes, and the window system sends `WindowEventKind::DisplayLost`.
+  From then on the shell draws nothing, and the window system asks SDL for no more events. SDL's Wayland driver sends a
+  quit request of its own, which would ask the unsaved changes question in a window that nobody sees; it is dropped.
+  The UI can't always do it: a graphics driver may wait for the server forever in the middle of a frame, as NVIDIA's
+  does on Wayland, and Xlib ends the process at its next call, before anything is saved. So the UI thread stops there
+  (`XSetIOErrorHandler`), and if the process still runs 5 seconds after the loss, the watch's thread ends the recording
+  and auto saves through the engine API itself (`quitWithoutUi` in `app/windowed.cpp`). Either way the process ends
+  without closing its windows, as what is left of them may crash or wait for the server. A plugin host that goes with
+  the server leaves its plugins' last known states to the auto save ([plugin-recovery.md](plugin-recovery.md)).
+  `--headless` has no display server.
 - **Start screen.** `start-screen.rml`, the minimal version of the reference's hub: the templates with Create, Create
   Empty Project, the recent projects that are still there with Open, and Open Other..., which asks for a file. A double
   click on a row, or Enter while its list has the focus, does what the list's button does. File > New Project opens it,
@@ -526,8 +538,11 @@ window it was asked in went, and of a device name where it can be a file, not on
 each through file dialogs, Open and Revert with the unsaved changes dialog, Save asking for a file after Open of an auto
 save and proposing the project file it was made of, quitting through the main window's close button and the OS's quit
 request with and without unsaved changes, a signal (SIGINT and SIGTERM) quitting without the question after auto saving
-unsaved changes and without touching the project file, all of these and Close Project during a recording, also a locked,
-a failed and a lossy one, SDL's close and quit requests for the last window and more
+unsaved changes and without touching the project file, a lost display server doing the same
+(`tests/displaylost_tests.cpp`, Linux: the watch of the connection, also over TCP, and the whole app in a process of its
+own, recording, under KWin, where it is installed, and Xvfb; `tests/wayland_tests.cpp`: SDL's Wayland driver), all of
+these and Close Project during a recording, also a locked, a failed and a lossy one, SDL's close and quit requests for the
+last window and more
 requests while the question is open asking one question (the same document stays open) that Cancel and Discard answer, a
 question asked in a panel's own window that closes with it leaving the next quit request to ask again, the start
 screen's buttons and double clicks, creating a project in the folder a dialog chose or in the default location and Save

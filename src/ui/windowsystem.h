@@ -90,6 +90,7 @@ namespace gnubase::ui
 		DisplaysChanged,  // a monitor was connected, disconnected, moved or changed its scale
 		Quit,             // the application should quit, e.g. Cmd+Q or the last window closed by the OS
 		SignalQuit,       // SIGINT or SIGTERM: quit after an auto save, without asking
+		DisplayLost,      // the display server is gone, and every window with it: the same, and draw no more
 		FilesDropped,     // files were dragged from elsewhere and dropped on the window
 		FileDialogClosed, // a file dialog was answered, cancelled or failed
 		Wake,             // another thread asked the UI thread to wake up (wake), e.g. for work it posted

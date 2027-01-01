@@ -22,6 +22,7 @@ add_library(gnubase-platform STATIC
 	midi/queueclock.h
 	midi/sysex.h
 	midi/ump.cpp midi/ump.h
+	minimizednotice.h
 	process.cpp process.h
 	rt/denormals.cpp rt/denormals.h
 	rt/mpmcqueue.h

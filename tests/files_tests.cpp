@@ -19,6 +19,24 @@ namespace
 		out << "x";
 	}
 
+	TEST_CASE("another system's paths are foreign", "[unit]")
+	{
+		for (const char* path : {"", "Audio", "Audio/Speech", "../Audio", "1:2", ":"})
+		{
+			INFO(path);
+			CHECK_FALSE(gnubase::files::isForeignPath(path));
+		}
+		CHECK_FALSE(gnubase::files::isForeignPath(std::filesystem::current_path()));
+		CHECK(gnubase::files::isForeignPath("D:Takes"));
+		const bool windows = gnubase::files::currentOs() == gnubase::files::Os::Windows;
+		for (const char* path : {"D:\\Takes", "d:/Takes", R"(\\server\share)"})
+		{
+			INFO(path);
+			CHECK(gnubase::files::isForeignPath(path) != windows);
+		}
+		CHECK(gnubase::files::isForeignPath("/mnt/takes") == windows);
+	}
+
 	TEST_CASE("a file's identity is the file, not the spelling of its path", "[unit]")
 	{
 		const gnubase::test::TempDir folder;
