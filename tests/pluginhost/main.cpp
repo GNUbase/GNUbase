@@ -19,6 +19,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <string>
 #include <string_view>
 #include <thread>
 
@@ -27,7 +28,7 @@ namespace
 	using namespace gnubase;
 	using namespace std::chrono_literals;
 
-	int playEngine(const char* file)
+	int playEngine(const std::string& file)
 	{
 		plugin::remote::LaunchOptions options;
 		options.executable = platform::currentExecutablePath();
@@ -38,6 +39,7 @@ namespace
 		create.string("test:hang");
 		create.string("");
 		create.u8(0); // no track info
+		create.u8(0); // no menus
 		const uint32_t instance = host->newInstance();
 		if (!host->request(plugin::remote::Message::Create, instance, create.data(), 10s).ok)
 			return 5;
@@ -67,7 +69,7 @@ int main(int argc, char** argv)
 	try
 	{
 		if (argc == 3 && std::string_view(argv[1]) == "--play-engine")
-			return playEngine(argv[2]);
+			return playEngine(platform::commandLineArguments(argc, argv).at(1));
 		pluginhost::Formats formats = pluginhost::builtinFormats();
 		formats.add(testformat::makeTestFormat());
 		return pluginhost::runPluginHost(argc, argv, std::move(formats));

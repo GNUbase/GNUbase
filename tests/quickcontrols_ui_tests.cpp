@@ -337,6 +337,11 @@ TEST_CASE("the Quick Controls section header's Presets submenu saves, loads, ren
 	choose(".quickcontrols-save-preset");
 	REQUIRE(window.app.waitUntil([&] { return elements(window.app, "#quick-control-preset-name").size() == 1; }));
 	CHECK(attribute(window.app, "#quick-control-preset-name", "value").empty());
+	CHECK(attribute(window.app, "#quick-control-preset-name", "title") == "Name");
+	CHECK(attribute(window.app, "#quick-control-preset-ok", "help") ==
+		window.app.appUi().strings().text("help.dialog.quickControlPreset.ok"));
+	CHECK(attribute(window.app, "#quick-control-preset-name", "help") ==
+		window.app.appUi().strings().text("help.dialog.quickControlPreset.name"));
 	name("Mix");
 	REQUIRE(window.app.waitUntil([&] { return presets().size() == 1; }));
 	CHECK(presets().at(0).at("name") == "Mix");
@@ -353,10 +358,21 @@ TEST_CASE("the Quick Controls section header's Presets submenu saves, loads, ren
 	CHECK(window.find("tracks", bass).at("quickControls").at(0) == volume);
 	CHECK(window.call("history.get").at("position").get<int64_t>() == history + 1);
 
-	// Rename asks for the new name, starting with the old one (p. 244).
+	// Rename asks for the new name, starting with the old one (p. 244), and its controls describe renaming.
 	choose("menuitem[qc-rename-preset=Mix]", "rename");
 	REQUIRE(window.app.waitUntil([&] { return elements(window.app, "#quick-control-preset-name").size() == 1; }));
 	CHECK(attribute(window.app, "#quick-control-preset-name", "value") == "Mix");
+	CHECK(attribute(window.app, "#quick-control-preset-name", "title") == "Name");
+	CHECK(attribute(window.app, "#quick-control-preset-name", "help") ==
+		window.app.appUi().strings().text("help.dialog.renamePreset.name"));
+	CHECK(attribute(window.app, "#quick-control-preset-name", "help") !=
+		window.app.appUi().strings().text("help.dialog.quickControlPreset.name"));
+	CHECK(attribute(window.app, "#quick-control-preset-ok", "help") ==
+		window.app.appUi().strings().text("help.dialog.renamePreset.ok"));
+	CHECK(attribute(window.app, "#quick-control-preset-ok", "help") !=
+		window.app.appUi().strings().text("help.dialog.quickControlPreset.ok"));
+	CHECK(attribute(window.app, "#quick-control-preset-cancel", "help") ==
+		window.app.appUi().strings().text("help.dialog.renamePreset.cancel"));
 	name("Drums");
 	REQUIRE(window.app.waitUntil([&] { return presets().at(0).at("name") == "Drums"; }));
 	REQUIRE(window.app.waitUntil([&] { return elements(window.app, menu + "menuitem[qc-preset=Drums]").size() == 1; }));
@@ -822,14 +838,18 @@ TEST_CASE("a MIDI effect parameter's context menu adds it to the quick controls"
 
 TEST_CASE("the quick controls' remote control focuses the track selected in the project window", "[ui]")
 {
-	// Reference manual p. 1088: the remote device drives the track selected in the track list.
+	// Reference manual p. 1088: the remote device drives the track selected in the track list, and so does the
+	// generic remote's assignment to the selected channel (p. 1094).
 	Window window;
 	const uint64_t first = window.addTrack({{"type", "audio"}, {"name", "First"}});
 	const uint64_t second = window.addTrack({{"type", "audio"}, {"name", "Second"}});
 	window.list.select({first});
 	REQUIRE(window.app.waitUntil([&] { return window.call("quickControl.remote").at("track") == first; }));
+	CHECK(window.call("genericRemote.setup").at("track") == first);
 	window.list.select({second});
 	REQUIRE(window.app.waitUntil([&] { return window.call("quickControl.remote").at("track") == second; }));
+	CHECK(window.call("genericRemote.setup").at("track") == second);
 	window.list.select({});
 	REQUIRE(window.app.waitUntil([&] { return window.call("quickControl.remote").at("track").is_null(); }));
+	CHECK(window.call("genericRemote.setup").at("track").is_null());
 }

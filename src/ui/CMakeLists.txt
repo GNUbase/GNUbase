@@ -13,6 +13,8 @@ target_compile_definitions(gnubase-ui-thirdparty PUBLIC RMLUI_SDL_VERSION_MAJOR=
 target_link_libraries(gnubase-ui-thirdparty PUBLIC RmlUi::RmlUi SDL3::SDL3)
 
 add_library(gnubase-ui STATIC
+	accessibility.cpp
+	accessibility.h
 	articulationnames.cpp
 	articulationnames.h
 	audioparteditor.cpp
@@ -22,29 +24,50 @@ add_library(gnubase-ui STATIC
 	automationpanel.cpp
 	automationpanel.h
 	automationtracks.cpp
+	autoscroll.cpp
+	autoscroll.h
 	canvas.cpp
 	canvas.h
+	channelstrip.h
+	chordassistant.cpp
+	chordassistant.h
 	chordpads.cpp
 	chordpads.h
 	clickpatterneditor.cpp
 	clickpatterneditor.h
+	collectionmenu.cpp
+	collectionmenu.h
 	colormenu.cpp
 	colormenu.h
 	colorwidgets.cpp
+	controlroompanel.cpp
+	controlroompanel.h
 	controllerlanes.cpp
 	controllerlanes.h
+	controllernames.cpp
+	controllernames.h
 	cursors.cpp
 	cursors.h
 	datamodel.cpp
 	datamodel.h
+	devicepanels.cpp
+	devicepanels.h
 	displays.cpp
 	displays.h
 	docking.cpp
 	docking.h
 	drummachinepanel.cpp
 	drummachinepanel.h
+	editorgrid.cpp
+	editorgrid.h
+	editorruler.cpp
+	editorruler.h
+	elementinfo.cpp
+	elementinfo.h
 	enginebinding.cpp
 	enginebinding.h
+	eqdisplay.cpp
+	eqdisplay.h
 	eventdisplay.cpp
 	eventdisplay.h
 	eventdisplaymenus.cpp
@@ -55,12 +78,22 @@ add_library(gnubase-ui STATIC
 	eventvolume.cpp
 	eventwaveforms.cpp
 	eventwaveforms.h
+	extensionchoices.cpp
+	extensionchoices.h
+	extensionpanel.cpp
+	extensionpanel.h
+	extensionsmenu.cpp
+	extensionsmenu.h
 	fadewidgets.cpp
 	fileimport.cpp
+	folderparts.cpp
 	fonts.cpp
 	fonts.h
+	frametimes.h
 	gpurenderer.cpp
 	gpurenderer.h
+	helppanel.cpp
+	helppanel.h
 	historypanel.cpp
 	historypanel.h
 	image.cpp
@@ -72,12 +105,17 @@ add_library(gnubase-ui STATIC
 	insertrack.h
 	inspector.cpp
 	inspector.h
+	instrumentchoices.cpp
+	instrumentchoices.h
 	instrumentrack.cpp
 	instrumentrack.h
+	joystickinput.cpp
+	joystickinput.h
 	keycommands.cpp
 	keycommands.h
 	keyeditor.cpp
 	keyeditor.h
+	keyeditortimeline.cpp
 	listeditor.cpp
 	listeditor.h
 	livereload.cpp
@@ -86,28 +124,52 @@ add_library(gnubase-ui STATIC
 	localization.h
 	mainmenu.cpp
 	mainmenu.h
+	mappingassistant.cpp
+	mappingassistant.h
 	markers.cpp
 	markers.h
 	markerswindow.cpp
+	mediarack.cpp
+	mediarack.h
 	metercolors.cpp
 	metercolors.h
 	meterpanel.cpp
 	meterpanel.h
 	midieditor.cpp
 	midieditor.h
+	midievents.cpp
+	midievents.h
 	midipatches.cpp
 	midipatches.h
+	midiremotepanel.cpp
+	midiremotepanel.h
+	modulation.cpp
+	modulation.h
+	modulationconnections.cpp
+	modulationconnections.h
+	modulatorgraph.cpp
+	modulatorgraph.h
+	modulatorspanel.cpp
+	modulatorspanel.h
 	mixer.cpp
 	mixer.h
 	mixersnapshots.cpp
 	mixersnapshots.h
 	onscreenkeyboard.cpp
 	onscreenkeyboard.h
+	pannerview.cpp
+	pannerview.h
+	partborders.cpp
+	partborders.h
 	patterneditor.cpp
 	patterneditor.h
+	pluginproblems.cpp
+	pluginproblems.h
 	poolpanel.cpp
 	poolpanel.h
 	popupwidgets.cpp
+	presetdialog.cpp
+	presetdialog.h
 	projectfiles.cpp
 	projectfiles.h
 	pseudolocale.cpp
@@ -116,6 +178,8 @@ add_library(gnubase-ui STATIC
 	quantizepanel.h
 	recentprojectsmenu.cpp
 	recentprojectsmenu.h
+	remotecontroleditor.cpp
+	remotecontroleditor.h
 	renderer.h
 	rmlui.cpp
 	rmlui.h
@@ -136,8 +200,12 @@ add_library(gnubase-ui STATIC
 	statusline.h
 	stringtable.cpp
 	stringtable.h
+	surfaceview.cpp
+	surfaceview.h
 	tempotrack.cpp
 	tempotrack.h
+	textcase.cpp
+	textcase.h
 	themes.cpp
 	themes.h
 	timeformat.cpp
@@ -145,8 +213,12 @@ add_library(gnubase-ui STATIC
 	timelinezoom.h
 	toolbox.cpp
 	toolbox.h
+	trackloop.cpp
+	trackloop.h
 	tracklist.cpp
 	tracklist.h
+	trackmeters.cpp
+	trackmeters.h
 	trackvisibility.cpp
 	trackvisibility.h
 	transport.cpp
@@ -160,7 +232,12 @@ add_library(gnubase-ui STATIC
 	uisettings.cpp
 	uisettings.h
 	valuewidgets.cpp
+	videoplayer.cpp
+	videoplayer.h
 	viewwidgets.cpp
+	volumecurve.cpp
+	volumecurve.h
+	wheel.h
 	widgets.cpp
 	widgets.h
 	widgetutils.h
@@ -171,6 +248,11 @@ target_link_libraries(gnubase-ui
 	PUBLIC gnubase-engine RmlUi::RmlUi
 	PRIVATE Freetype::Freetype gnubase-ui-thirdparty lunasvg::lunasvg SDL3::SDL3)
 if(WIN32)
-	target_link_libraries(gnubase-ui PRIVATE comctl32) # SetWindowSubclass, for the system menu's Show Menu Bar
+	# SetWindowSubclass, for the system menu's Show Menu Bar, and a window's visible bounds
+	target_link_libraries(gnubase-ui PRIVATE comctl32 dwmapi)
+elseif(APPLE)
+	target_sources(gnubase-ui PRIVATE macmenubar.h macmenubar.mm macwindows.h macwindows.mm)
+	set_source_files_properties(macmenubar.mm macwindows.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+	target_link_libraries(gnubase-ui PRIVATE "-framework Cocoa")
 endif()
 gnubase_target_defaults(gnubase-ui)

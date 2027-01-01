@@ -818,7 +818,7 @@ TEST_CASE("media can be copied into the project folder when they are added", "[i
 	run(song.client, "project.save", {{"path", file}, {"embedMedia", false}});
 	CHECK(run(song.client, "project.location") ==
 		Json{{"file", file}, {"folder", utf8(project)}, {"mediaFolder", utf8(project / "Audio")}, {"name", "Song"},
-			{"autoSaveOf", nullptr}});
+			{"autoSaveOf", nullptr}, {"warnings", Json::array()}});
 	// The file is added at once where it is, and copied by a job, which then points the media file at the copy.
 	const Json added = run(song.client, "media.add", {{"path", utf8(elsewhere / "take.wav")}, {"copy", true}});
 	const ObjectId media = idOf(added, "media");
@@ -862,7 +862,7 @@ TEST_CASE("media can be copied into the project folder when they are added", "[i
 	run(song.client, "project.new");
 	CHECK(run(song.client, "project.location") ==
 		Json{{"file", nullptr}, {"folder", nullptr}, {"mediaFolder", nullptr}, {"name", "Untitled"},
-			{"autoSaveOf", nullptr}});
+			{"autoSaveOf", nullptr}, {"warnings", Json::array()}});
 }
 
 TEST_CASE("media.prepareArchive copies only the media files given", "[integration]")
@@ -1238,6 +1238,43 @@ TEST_CASE("a backup is opened when it's done only if the project didn't change m
 	CHECK_THAT(reject(song.client, "project.load", {{"path", opened.at("file")}, {"revision", revision}}),
 		ContainsSubstring("changed"));
 	CHECK(run(song.client, "project.get").at("name") == "Edited");
+}
+
+TEST_CASE("a backup that opens itself during a recording leaves the project and the take as they are (#3323)",
+	"[integration]")
+{
+	const test::TempDir dir;
+	// The take of a recording goes into the settings folder's Recordings until the project is saved.
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "settings.set", {{"key", "audio.autoMonitoring"}, {"value", "manual"}});
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 10}});
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}});
+	run(client, "channel.set", {{"channel", added.at("channel").at("id")}, {"recordEnable", true}});
+
+	// The recording runs while the backup is copied and ends, and a recording doesn't change the project's revision:
+	// the backup would take the project's place, and the running take would be lost.
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 4800}});
+	const Json finished = backup(client, {{"folder", utf8(dir.path() / "backup")}, {"activate", true}});
+	CHECK(finished.at("activated") == false);
+	CHECK_THAT(finished.at("activationError").get<std::string>(), ContainsSubstring("recording"));
+	// The backup stays where it is, the project stays open and empty, and the recording goes on.
+	CHECK(fs::is_regular_file(fs::u8path(finished.at("file").get<std::string>())));
+	CHECK(run(client, "project.location").at("file").is_null());
+	CHECK(run(client, "project.get").at("media").empty());
+	CHECK(run(client, "transport.get").at("recording") == true);
+
+	// The take lands in the project that stayed open.
+	run(client, "audio.render", {{"frames", 4800}});
+	run(client, "transport.stop");
+	run(client, "audio.render", {{"frames", 640}}); // the input still on its way
+	REQUIRE(test::waitForEvent(client, "recording.added").has_value());
+	const Json project = run(client, "project.get");
+	REQUIRE(project.at("media").size() == 1);
+	CHECK(project.at("audioEvents").size() == 1);
+	CHECK(fs::is_regular_file(fs::u8path(project.at("media").at(0).at("path").get<std::string>())));
 }
 
 TEST_CASE("a folder that a running job writes into takes no other backup", "[integration][slow]")

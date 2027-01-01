@@ -1,14 +1,18 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 add_library(gnubase-testutils STATIC
+	testutils/cocoaview.h
 	testutils/commandholds.h
 	testutils/cprfile.cpp testutils/cprfile.h
 	testutils/fakeui.cpp testutils/fakeui.h
 	testutils/goldenimage.cpp testutils/goldenimage.h
 	testutils/heldcuethread.cpp testutils/heldcuethread.h
 	testutils/heldjob.cpp testutils/heldjob.h
+	testutils/layoutprobe.h
 	testutils/library.h
+	testutils/moviefiles.h
 	testutils/pseudoaudit.h
 	testutils/schemaguards.h
+	testutils/singing.h
 	testutils/slowframe.h
 	testutils/stopandjoin.h
 	testutils/tempfolder.cpp testutils/tempfolder.h
@@ -33,16 +37,23 @@ set(settingsEnvironment "GNUBASE_SETTINGS_DIR=${CMAKE_CURRENT_BINARY_DIR}/output
 
 # One file per line, sorted, so that pull requests adding tests rarely touch the same lines.
 add_executable(gnubase-tests
+	aacreader_tests.cpp
+	aafimport_tests.cpp
 	accessibility_tests.cpp
+	accessibilitytree_ui_tests.cpp
 	addtrack_tests.cpp
+	adm_tests.cpp
+	adm_ui_tests.cpp
 	analysis_tests.cpp
 	app_tests.cpp
+	appwindows_ui_tests.cpp
 	arranger_tests.cpp
 	arranger_ui_tests.cpp
 	articulationmaps_tests.cpp
 	articulationmaps_ui_tests.cpp
 	articulationnames_tests.cpp
 	audio_tests.cpp
+	audiocd_ui_tests.cpp
 	audioconnections_ui_tests.cpp
 	audiofile_tests.cpp
 	audiofunctions_tests.cpp
@@ -51,15 +62,22 @@ add_executable(gnubase-tests
 	audiopart_tests.cpp
 	audioparteditor_tests.cpp
 	audioparteditor_ui_tests.cpp
+	audioprocesses_ui_tests.cpp
 	audioquantize_tests.cpp
 	audioquantize_ui_tests.cpp
 	automation_tests.cpp
+	automationclipboard_tests.cpp
 	automationtrim_tests.cpp
 	automationpanel_ui_tests.cpp
 	automationtracks_tests.cpp
+	automationvalues_tests.cpp
 	automationwrite_tests.cpp
 	backup_tests.cpp
+	bounce_tests.cpp
+	bounce_ui_tests.cpp
 	bus_tests.cpp
+	busautomation_tests.cpp
+	businserts_tests.cpp
 	canvas_tests.cpp
 	ccautomation_tests.cpp
 	ccautomation_ui_tests.cpp
@@ -72,18 +90,27 @@ add_executable(gnubase-tests
 	chordtrack_tests.cpp
 	chordtrack_ui_tests.cpp
 	clock_tests.cpp
+	collectionmenu_tests.cpp
 	color_tests.cpp
 	comping_tests.cpp
 	controllerlanes_tests.cpp
 	controllerlanes_ui_tests.cpp
+	controllernames_tests.cpp
+	controllernames_ui_tests.cpp
+	controllersurfaces_tests.cpp
+	controlroom_tests.cpp
+	controlroom_ui_tests.cpp
 	converttracks_ui_tests.cpp
 	coverage_tests.cpp
 	cpr_tests.cpp
 	cprimport_tests.cpp
+	cuemixes_tests.cpp
+	dawproject_expression_tests.cpp
 	dawproject_tests.cpp
 	debugreports.cpp
 	delaycompensation_tests.cpp
 	device_tests.cpp
+	deviceparameters_tests.cpp
 	docking_tests.cpp
 	document_tests.cpp
 	drumeditor_ui_tests.cpp
@@ -91,6 +118,8 @@ add_executable(gnubase-tests
 	drummachine_ui_tests.cpp
 	drummaps_tests.cpp
 	editors_tests.cpp
+	editortimeline_ui_tests.cpp
+	effectchains_tests.cpp
 	effects_tests.cpp
 	emptytracks_tests.cpp
 	engine_tests.cpp
@@ -98,20 +127,35 @@ add_executable(gnubase-tests
 	eventdisplay_tests.cpp
 	eventedit_tests.cpp
 	eventediting_tests.cpp
+	eventgroups_tests.cpp
+	eventslip_tests.cpp
 	exportqueue_tests.cpp
+	expressionchase_tests.cpp
+	externaleffects_tests.cpp
+	externalinstruments_tests.cpp
 	fade_tests.cpp
 	fades_ui_tests.cpp
 	fileimport_tests.cpp
 	files_tests.cpp
+	foldermutesolo_ui_tests.cpp
 	fonts_tests.cpp
+	formatconverter_tests.cpp
+	genericremote_tests.cpp
 	graph_tests.cpp
+	mackiecontrol_tests.cpp
 	harmony_tests.cpp
+	harmonyvoices_tests.cpp
+	harmonyvoices_ui_tests.cpp
+	headtracking_tests.cpp
+	headtracking_ui_tests.cpp
+	helppanel_tests.cpp
 	history_tests.cpp
 	historypanel_tests.cpp
 	hitpoints_tests.cpp
 	hitpoints_ui_tests.cpp
 	inplaceeditor_tests.cpp
 	inplaceeditor_ui_tests.cpp
+	infoline_ui_tests.cpp
 	inserts_ui_tests.cpp
 	inspector_tests.cpp
 	instrumenthosting_tests.cpp
@@ -119,12 +163,17 @@ add_executable(gnubase-tests
 	instrumentrack_ui_tests.cpp
 	ipc_process_tests.cpp
 	ipc_tests.cpp
+	joystick_tests.cpp
+	joystickinput_tests.cpp
 	keycommands_tests.cpp
 	keycommandsdialog_tests.cpp
 	keyeditor_tests.cpp
 	keyeditor_ui_tests.cpp
 	keyeditormarkers_ui_tests.cpp
 	latency_tests.cpp
+	layered_tests.cpp
+	layered_ui_tests.cpp
+	link_tests.cpp
 	linkgroups_tests.cpp
 	listeditor_tests.cpp
 	listeditor_ui_tests.cpp
@@ -132,25 +181,34 @@ add_executable(gnubase-tests
 	lockrecord_tests.cpp
 	localization_tests.cpp
 	localizeddialogs_ui_tests.cpp
+	locators_ui_tests.cpp
 	log_tests.cpp
 	logical_tests.cpp
+	ltc_tests.cpp
+	lyrics_tests.cpp
 	mainmenu_tests.cpp
+	machinecontrol_tests.cpp
+	mappingassistant_ui_tests.cpp
 	marker_tests.cpp
 	markers_ui_tests.cpp
 	markertrack_ui_tests.cpp
 	mcp_tests.cpp
 	mcpevents_tests.cpp
 	mcptools_tests.cpp
+	medialibrary_tests.cpp
+	mediarack_ui_tests.cpp
 	menubaralt_tests.cpp
 	meter_tests.cpp
 	meterpanel_tests.cpp
 	metronome_tests.cpp
 	metronome_ui_tests.cpp
+	midi2_tests.cpp
 	midi_tests.cpp
 	mididevice_tests.cpp
 	mididevices_ui_tests.cpp
 	midiedit_tests.cpp
 	midieditor_tests.cpp
+	midieditorkeys_ui_tests.cpp
 	midieffects_tests.cpp
 	midifile_tests.cpp
 	midifileimport_tests.cpp
@@ -160,23 +218,36 @@ add_executable(gnubase-tests
 	midioutput_tests.cpp
 	midipatches_tests.cpp
 	midirecording_tests.cpp
+	midiremote_ui_tests.cpp
 	midirules_ui_tests.cpp
 	miditap_tests.cpp
+	missingfiles_ui_tests.cpp
+	missingports_ui_tests.cpp
 	mixdown_tests.cpp
 	mixdown_ui_tests.cpp
 	mixer_tests.cpp
+	mixercontrols_ui_tests.cpp
 	mixerfunctions_tests.cpp
 	mixerfunctions_ui_tests.cpp
 	mixersnapshots_tests.cpp
 	mixersnapshots_ui_tests.cpp
 	mixerviews_tests.cpp
 	mixerwindow_tests.cpp
+	modulation_ui_tests.cpp
+	modulationeffects_tests.cpp
+	modulators_tests.cpp
+	modulatorspanel_ui_tests.cpp
 	monitoring_tests.cpp
+	movieaudio_tests.cpp
 	mpeinput_tests.cpp
+	mpeoutput_tests.cpp
 	multicore_tests.cpp
+	noteconverter_tests.cpp
 	noteexpression_tests.cpp
 	noteexpression_ui_tests.cpp
 	nudge_tests.cpp
+	offlineprocessing_tests.cpp
+	offlineprocessing_ui_tests.cpp
 	onscreenkeyboard_tests.cpp
 	parameter_tests.cpp
 	parametercontrollers_tests.cpp
@@ -184,34 +255,51 @@ add_executable(gnubase-tests
 	patterns_tests.cpp
 	plugincommands_tests.cpp
 	pluginmanager_tests.cpp
+	pluginmanager_ui_tests.cpp
 	pluginpresets_tests.cpp
+	pluginproblems_tests.cpp
+	pluginproblems_ui_tests.cpp
 	pluginscan_tests.cpp
+	pluginsettingsjobs_tests.cpp
 	pluginslots_tests.cpp
 	peaks_tests.cpp
 	performance_tests.cpp
+	pitchsegments_tests.cpp
+	pitchsegments_ui_tests.cpp
 	playback_tests.cpp
 	plugin_api_tests.cpp
 	pointers_ui_tests.cpp
 	pool_tests.cpp
 	poolpanel_tests.cpp
 	preferences_tests.cpp
+	prefetch_tests.cpp
+	prefetchchains_tests.cpp
+	prefetching_tests.cpp
 	profiles_tests.cpp
 	profiles_ui_tests.cpp
 	processor_tests.cpp
+	programstart_tests.cpp
 	projectdialogs_ui_tests.cpp
 	projectfiles_tests.cpp
+	projectfolder_tests.cpp
+	projectreset_ui_tests.cpp
 	projectrules_tests.cpp
 	projectrules_ui_tests.cpp
 	projectsetup_tests.cpp
+	punchpoints_ui_tests.cpp
 	quantize_tests.cpp
 	quantize_ui_tests.cpp
+	queueclock_tests.cpp
 	queuerender_tests.cpp
 	rackinstrument_tests.cpp
 	quickcontrols_tests.cpp
 	quickcontrols_ui_tests.cpp
 	rangeinfoline_ui_tests.cpp
 	recording_tests.cpp
+	remotecontroleditor_tests.cpp
+	remotecontroleditor_ui_tests.cpp
 	renderinplace_tests.cpp
+	rexfile_tests.cpp
 	rmlui_tests.cpp
 	routing_tests.cpp
 	rt_tests.cpp
@@ -226,20 +314,29 @@ add_executable(gnubase-tests
 	scripts_ui_tests.cpp
 	sequencing_tests.cpp
 	settings_tests.cpp
+	settingswindow_ui_tests.cpp
 	shell_tests.cpp
+	sidechainroutes_tests.cpp
 	signature_tests.cpp
 	signaturetrack_ui_tests.cpp
 	snap_tests.cpp
 	statusline_tests.cpp
 	stringtable_tests.cpp
 	streaming_tests.cpp
+	stripmodules_tests.cpp
 	studiosetup_tests.cpp
 	stylerules_tests.cpp
+	surround_tests.cpp
 	svg_tests.cpp
 	syncinput_tests.cpp
+	systemcomponents_tests.cpp
+	syncsetup_ui_tests.cpp
+	sysex_tests.cpp
 	tempo_tests.cpp
 	tempocontrols_ui_tests.cpp
+	tempoaccuracy_tests.cpp
 	tempodetection_tests.cpp
+	tempoeditor_ui_tests.cpp
 	tempotrack_ui_tests.cpp
 	testing_tests.cpp
 	testrun_tempfolder.cpp
@@ -251,28 +348,39 @@ add_executable(gnubase-tests
 	timestretch_tests.cpp
 	timewarp_tests.cpp
 	timewarp_ui_tests.cpp
+	trackdelay_tests.cpp
 	tracklayout_tests.cpp
 	tracklist_tests.cpp
+	tracklock_tests.cpp
+	trackloop_tests.cpp
+	trackmeters_ui_tests.cpp
 	trackpresets_tests.cpp
+	trackselection_ui_tests.cpp
 	trackversions_tests.cpp
 	trackversions_ui_tests.cpp
 	trackvisibility_tests.cpp
 	trackvisibility_ui_tests.cpp
 	transport_tests.cpp
 	transportbar_tests.cpp
+	transportstate_tests.cpp
 	transpose_tests.cpp
 	transpose_ui_tests.cpp
 	uiapp.cpp
 	uiapp.h
 	uiapp_tests.cpp
+	uifit_ui_tests.cpp
 	uiscripts_tests.cpp
 	uisettings_tests.cpp
 	uithemes_tests.cpp
 	uitools_tests.cpp
+	videoexport_tests.cpp
+	videotrack_tests.cpp
+	videotrack_ui_tests.cpp
 	volumecurve_tests.cpp
 	warp_tests.cpp
 	widgets_tests.cpp
 	window_tests.cpp
+	windowloops_tests.cpp
 	workspaces_tests.cpp
 	workspaces_ui_tests.cpp)
 target_link_libraries(gnubase-tests PRIVATE
@@ -289,6 +397,18 @@ target_link_libraries(gnubase-tests PRIVATE
 	gnubase-scripting
 	gnubase-testutils
 	pugixml::pugixml)
+
+if(APPLE)
+	target_sources(gnubase-tests PRIVATE
+		coreaudiosettings_tests.cpp
+		macmenubar_tests.mm
+		macwindows_tests.mm
+		windowloops_macos_tests.mm)
+	set_source_files_properties(macmenubar_tests.mm macwindows_tests.mm windowloops_macos_tests.mm
+		PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+	target_link_libraries(gnubase-tests PRIVATE
+		"-framework Cocoa" "-framework CoreAudio" "-framework CoreFoundation")
+endif()
 
 # The UI's tests (#48, #49) use SDL directly.
 target_link_libraries(gnubase-tests PRIVATE gnubase-ui SDL3::SDL3)
@@ -319,7 +439,8 @@ if(GNUBASE_TEST_PLUGINS)
 	add_subdirectory(vst3adapter)
 	target_sources(gnubase-tests PRIVATE
 		vst3_adapter_tests.cpp
-		vst3_contextmenu_tests.cpp)
+		vst3_contextmenu_tests.cpp
+		vst3_editor_tests.cpp)
 	target_link_libraries(gnubase-tests PRIVATE gnubase-pluginhost-vst3)
 	target_compile_definitions(gnubase-tests PRIVATE GNUBASE_VST3_ADAPTERTEST="${GNUBASE_VST3_ADAPTERTEST}")
 	add_dependencies(gnubase-tests gnubase-vst3-adaptertest)
@@ -329,23 +450,68 @@ if(GNUBASE_TEST_PLUGINS)
 	add_library(gnubase-testformat STATIC pluginhost/testformat.cpp pluginhost/testformat.h)
 	target_include_directories(gnubase-testformat PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 	target_link_libraries(gnubase-testformat PUBLIC gnubase-pluginhost-core PRIVATE gnubase-test-plugins-static)
+	if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+		find_package(X11 REQUIRED)
+		target_link_libraries(gnubase-testformat PUBLIC X11::X11)
+		target_link_libraries(gnubase-tests PRIVATE X11::Xtst)
+	endif()
 	gnubase_target_defaults(gnubase-testformat)
 	add_executable(gnubase-testpluginhost pluginhost/main.cpp)
 	target_link_libraries(gnubase-testpluginhost PRIVATE gnubase-testformat)
 	gnubase_target_defaults(gnubase-testpluginhost)
 	target_sources(gnubase-tests PRIVATE pluginhost_tests.cpp)
 	target_sources(gnubase-tests PRIVATE pluginhostcounts_tests.cpp)
+	# The bridges (cmake/bridges.cmake), with the shipped plugin host, next to which they are, and their test plugins.
+	target_sources(gnubase-tests PRIVATE pluginbridge_tests.cpp)
+	list(JOIN GNUBASE_BRIDGES "," bridges)
+	set_property(SOURCE pluginbridge_tests.cpp PROPERTY COMPILE_DEFINITIONS
+		"GNUBASE_BRIDGES=\"${bridges}\""
+		"GNUBASE_BRIDGE_PLUGINS_DIR=\"${CMAKE_BINARY_DIR}/bridge-?/plugins/$<CONFIG>\""
+		"GNUBASE_SHIPPED_PLUGINHOST=\"$<TARGET_FILE:gnubase-pluginhost>\"")
+	foreach(bridge IN LISTS GNUBASE_BRIDGES)
+		add_dependencies(gnubase-tests gnubase-bridge-${bridge})
+	endforeach()
+	if(WIN32)
+		target_sources(gnubase-tests PRIVATE pluginhostdialogs_tests.cpp)
+	endif()
+	target_sources(gnubase-tests PRIVATE editorframes_tests.cpp)
+	if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+		target_sources(gnubase-tests PRIVATE editorframesx11_tests.cpp)
+	endif()
 	# The plugin notice's window tests (#65) reload test plugins in the tests' plugin host, so they are left out
 	# where the test plugins are, as in ui-macos.yml.
 	target_sources(gnubase-tests PRIVATE pluginrecovery_ui_tests.cpp)
 	target_sources(gnubase-tests PRIVATE pluginautomationnull_tests.cpp)
 	target_sources(gnubase-tests PRIVATE pluginparameters_tests.cpp)
+	target_sources(gnubase-tests PRIVATE pluginstates_tests.cpp)
 	target_link_libraries(gnubase-tests PRIVATE gnubase-testformat)
 	# The CLAP adapter's tests: the CLAP test plugins through it and through the test format.
 	target_sources(gnubase-tests PRIVATE clap_adapter_tests.cpp)
 	target_link_libraries(gnubase-tests PRIVATE gnubase-pluginhost-clap)
+	target_sources(gnubase-tests PRIVATE randomaccess_tests.cpp)
+	target_sources(gnubase-tests PRIVATE extensions_tests.cpp)
+	target_sources(gnubase-tests PRIVATE extensions_ui_tests.cpp)
+	# The FST adapter's tests: the FST test plugins and one that the test defines.
+	target_sources(gnubase-tests PRIVATE fst_adapter_tests.cpp)
+	target_link_libraries(gnubase-tests PRIVATE gnubase-pluginhost-fst)
 	target_compile_definitions(gnubase-tests PRIVATE GNUBASE_PLUGINHOST="$<TARGET_FILE:gnubase-testpluginhost>")
 	add_dependencies(gnubase-tests gnubase-testpluginhost gnubase-pluginhost)
+	# The LV2 adapter's tests and their bundle (lv2adapter/README.md), where the plugin host has the adapter.
+	if(TARGET gnubase-pluginhost-lv2)
+		add_subdirectory(lv2adapter)
+		target_sources(gnubase-tests PRIVATE lv2_adapter_tests.cpp)
+		target_link_libraries(gnubase-tests PRIVATE gnubase-pluginhost-lv2)
+		set_property(SOURCE editorframesx11_tests.cpp lv2_adapter_tests.cpp PROPERTY COMPILE_DEFINITIONS
+			"GNUBASE_LV2_ADAPTERTEST=\"${GNUBASE_LV2_ADAPTERTEST}\"")
+		add_dependencies(gnubase-tests gnubase-lv2-adaptertest)
+	endif()
+	# The Audio Unit adapter's tests, with the test plugins that are built as Audio Units, and the frames on macOS.
+	if(APPLE)
+		target_sources(gnubase-tests PRIVATE au_adapter_tests.mm)
+		set_source_files_properties(au_adapter_tests.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc COMPILE_DEFINITIONS
+			"GNUBASE_SHIPPED_PLUGINHOST=\"$<TARGET_FILE:gnubase-pluginhost>\"")
+		target_link_libraries(gnubase-tests PRIVATE gnubase-pluginhost-au "-framework AppKit")
+	endif()
 else()
 	target_compile_definitions(gnubase-tests PRIVATE GNUBASE_NO_TEST_PLUGINS)
 endif()
@@ -355,6 +521,7 @@ target_link_libraries(gnubase-bench PRIVATE gnubase-engine)
 gnubase_target_defaults(gnubase-bench)
 if(GNUBASE_TEST_PLUGINS)
 	target_compile_definitions(gnubase-bench PRIVATE GNUBASE_PLUGINHOST="$<TARGET_FILE:gnubase-testpluginhost>")
+	target_link_libraries(gnubase-bench PRIVATE gnubase-testformat)
 	add_dependencies(gnubase-bench gnubase-testpluginhost)
 	target_compile_definitions(gnubase-tests PRIVATE GNUBASE_BENCH="$<TARGET_FILE:gnubase-bench>")
 	add_dependencies(gnubase-tests gnubase-bench)
@@ -387,7 +554,8 @@ endif()
 # Every tests/lua/*.lua is a ctest test that the app runs headless; its test cases use gnubase.test (the Lua API
 # reference, docs/api-reference.md). They run in the source folder, so a failure names tests/lua/<file>.lua and the
 # line. Sanitizer builds run them too, with the app built under the same sanitizers, so building gnubase-tests builds
-# the app.
+# the app. As in gnubase-tests (testutils.cpp), the machine's installed plugins are never scanned and its MIDI ports
+# never used.
 add_dependencies(gnubase-tests gnubase)
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/output")
 file(GLOB luaTests CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/lua/*.lua")
@@ -395,7 +563,7 @@ foreach(luaTest IN LISTS luaTests)
 	file(RELATIVE_PATH script "${PROJECT_SOURCE_DIR}" "${luaTest}")
 	add_test(NAME "${script}" COMMAND gnubase --headless --script "${script}" WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 	set_tests_properties("${script}" PROPERTIES LABELS "integration;lua" TIMEOUT 300 ENVIRONMENT
-		"GNUBASE_GOLDEN_DIR=${CMAKE_CURRENT_SOURCE_DIR}/golden;GNUBASE_TEST_OUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/output;${settingsEnvironment}")
+		"GNUBASE_GOLDEN_DIR=${CMAKE_CURRENT_SOURCE_DIR}/golden;GNUBASE_TEST_OUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/output;GNUBASE_NO_STANDARD_PLUGIN_FOLDERS=1;GNUBASE_NO_SYSTEM_MIDI=1;${settingsEnvironment}")
 endforeach()
 
 # Every tests/lua/ui/*.lua is a UI test in Lua (#208), which gnubase-tests runs in the app's UI (tests/uiapp_tests.cpp),
@@ -426,23 +594,83 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	# The ALSA sequencer test makes a sequencer client of its own as a loopback.
 	pkg_check_modules(ALSA REQUIRED IMPORTED_TARGET alsa)
 	target_link_libraries(gnubase-tests PRIVATE PkgConfig::ALSA)
+	# libjack without a server, as PipeWire's JACK layer and as jackd2's, for the JACK MIDI backend's port list (#2942).
+	foreach(variant IN ITEMS pipewire jackd)
+		add_library(gnubase-fakejack-${variant} MODULE fakejack.cpp)
+		target_include_directories(gnubase-fakejack-${variant} SYSTEM PRIVATE ${JACK_INCLUDE_DIRS})
+		set_target_properties(gnubase-fakejack-${variant} PROPERTIES CXX_VISIBILITY_PRESET default)
+		gnubase_target_defaults(gnubase-fakejack-${variant})
+		add_dependencies(gnubase-tests gnubase-fakejack-${variant})
+	endforeach()
+	target_compile_definitions(gnubase-fakejack-pipewire PRIVATE GNUBASE_FAKE_JACK_IS_PIPEWIRE)
+	target_compile_definitions(gnubase-tests PRIVATE
+		GNUBASE_FAKE_JACK_PIPEWIRE="$<TARGET_FILE:gnubase-fakejack-pipewire>"
+		GNUBASE_FAKE_JACK_JACKD="$<TARGET_FILE:gnubase-fakejack-jackd>")
+	# The Wayland tests' compositor. A shared library, since SDL has the client side of the same protocol: the names
+	# that wayland-scanner gives both stay hidden in each.
+	pkg_check_modules(WAYLAND_SERVER REQUIRED IMPORTED_TARGET wayland-server)
+	find_program(GNUBASE_WAYLAND_SCANNER wayland-scanner REQUIRED)
+	set(waylandDir "${CMAKE_CURRENT_BINARY_DIR}/wayland")
+	file(MAKE_DIRECTORY "${waylandDir}")
+	set(waylandSources "")
+	# While configuring, since clang-tidy also runs on configured builds that build nothing (tools/tidy-changed.sh).
+	foreach(protocol IN ITEMS xdg-decoration-unstable-v1 xdg-foreign-unstable-v2 xdg-shell)
+		set(xml "${PROJECT_SOURCE_DIR}/ext/SDL/wayland-protocols/${protocol}.xml")
+		set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${xml}")
+		execute_process(
+			COMMAND "${GNUBASE_WAYLAND_SCANNER}" server-header "${xml}" "${waylandDir}/${protocol}-server-protocol.h"
+			COMMAND_ERROR_IS_FATAL ANY)
+		execute_process(COMMAND "${GNUBASE_WAYLAND_SCANNER}" private-code "${xml}" "${waylandDir}/${protocol}-protocol.c"
+			COMMAND_ERROR_IS_FATAL ANY)
+		list(APPEND waylandSources "${waylandDir}/${protocol}-protocol.c"
+			"${waylandDir}/${protocol}-server-protocol.h")
+	endforeach()
+	add_library(gnubase-testcompositor SHARED wayland/compositor.cpp wayland/compositor.h ${waylandSources})
+	target_include_directories(gnubase-testcompositor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+	target_include_directories(gnubase-testcompositor SYSTEM PRIVATE "${waylandDir}")
+	target_link_libraries(gnubase-testcompositor PRIVATE PkgConfig::WAYLAND_SERVER)
+	gnubase_target_defaults(gnubase-testcompositor)
+	pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
+	target_sources(gnubase-tests PRIVATE
+		wayland/kwin.cpp
+		wayland_tests.cpp)
+	if(GNUBASE_TEST_PLUGINS)
+		target_sources(gnubase-tests PRIVATE editorframeswayland_tests.cpp)
+	endif()
+	target_link_libraries(gnubase-tests PRIVATE gnubase-testcompositor PkgConfig::WAYLAND_CLIENT)
+endif()
+# For jobs that run only some of the tests on a slow machine, such as macos-plugins.yml: the other files' tests are
+# neither built nor known to ctest. After every target_sources above.
+set(GNUBASE_TEST_FILES "" CACHE STRING
+	"Regular expression: build only the *_tests files whose names match it into gnubase-tests (empty: all)")
+if(GNUBASE_TEST_FILES)
+	get_target_property(testSources gnubase-tests SOURCES)
+	foreach(source IN LISTS testSources)
+		get_filename_component(name "${source}" NAME)
+		if(name MATCHES "_tests\\.(cpp|mm)$" AND NOT name MATCHES "${GNUBASE_TEST_FILES}")
+			list(REMOVE_ITEM testSources "${source}")
+		endif()
+	endforeach()
+	set_property(TARGET gnubase-tests PROPERTY SOURCES ${testSources})
 endif()
 gnubase_target_defaults(gnubase-tests) # also defines GNUBASE_SANITIZED in sanitizer builds, too slow for benchmarks
 
-# Every TEST_CASE becomes a ctest test; its tags ([unit], [integration], [ui], [slow], [realtime], [jack]) become ctest
-# labels. PRE_TEST discovery lets cross-compiled builds (e.g. Windows ARM64 on x64) configure and build.
+# Every TEST_CASE becomes a ctest test; its tags ([unit], [integration], [ui], [slow], [realtime], [jack],
+# [benchmark]) become ctest labels. [benchmark] tests measure timings and run only on demand: ctest -L benchmark.
+# PRE_TEST discovery lets cross-compiled builds (e.g. Windows ARM64 on x64) configure and build.
 include(Catch)
-# A test that hangs fails after five minutes instead of blocking the run. Tests tagged [realtime] must keep real-time
-# deadlines on the wall clock, and the [jack] tests share one jackd and check its cycle times, so both run alone when
-# ctest runs tests in parallel (CI does).
+# A test that hangs fails after five minutes instead of blocking the run; benchmarks, which measure timings, get half
+# an hour. Tests tagged [realtime] must keep real-time deadlines on the wall clock, the [jack] tests share one jackd and
+# check its cycle times, and benchmarks measure timings: all run alone when ctest runs tests in parallel (CI does).
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	# The PipeWire tests share one daemon, whose graph some of them change: they never run at the same time (#423).
-	catch_discover_tests(gnubase-tests TEST_SPEC "~[pipewire]~[realtime]~[jack]" DISCOVERY_MODE PRE_TEST ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 300 ENVIRONMENT "${settingsEnvironment}")
-	catch_discover_tests(gnubase-tests TEST_SPEC "[pipewire]" DISCOVERY_MODE PRE_TEST ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 300 RESOURCE_LOCK pipewire ENVIRONMENT "${settingsEnvironment}")
+	catch_discover_tests(gnubase-tests TEST_SPEC "~[pipewire]~[realtime]~[jack]~[benchmark]" DISCOVERY_MODE PRE_TEST ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 300 ENVIRONMENT "${settingsEnvironment}")
+	catch_discover_tests(gnubase-tests TEST_SPEC "[pipewire]~[benchmark]" DISCOVERY_MODE PRE_TEST ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 300 RESOURCE_LOCK pipewire ENVIRONMENT "${settingsEnvironment}")
 else()
-	catch_discover_tests(gnubase-tests TEST_SPEC "~[realtime]~[jack]" DISCOVERY_MODE PRE_TEST ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 300 ENVIRONMENT "${settingsEnvironment}")
+	catch_discover_tests(gnubase-tests TEST_SPEC "~[realtime]~[jack]~[benchmark]" DISCOVERY_MODE PRE_TEST ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 300 ENVIRONMENT "${settingsEnvironment}")
 endif()
-catch_discover_tests(gnubase-tests TEST_SPEC "[realtime],[jack]" DISCOVERY_MODE PRE_TEST ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE ENVIRONMENT "${settingsEnvironment}")
+catch_discover_tests(gnubase-tests TEST_SPEC "[realtime]~[benchmark],[jack]~[benchmark]" DISCOVERY_MODE PRE_TEST ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE ENVIRONMENT "${settingsEnvironment}")
+catch_discover_tests(gnubase-tests TEST_SPEC "[benchmark]" DISCOVERY_MODE PRE_TEST ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 1800 RUN_SERIAL TRUE ENVIRONMENT "${settingsEnvironment}")
 
 # Shell tests for the scripts in tools/. They use the sh next to Git, which on Windows is the one Git runs hooks with
 # (Git/bin, found from Git/cmd or Git/mingw64/bin).
@@ -454,6 +682,12 @@ function(gnubase_add_shell_test name script)
 	set_tests_properties("${name}" PROPERTIES LABELS integration)
 endfunction()
 gnubase_add_shell_test("the clang-tidy cache reruns clang-tidy only when an input changed" clang_tidy_cache_tests.sh)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux") # where CI runs them
+	gnubase_add_shell_test("CI installs its packages from the next mirror when the first is slow" ci_apt_install_tests.sh)
+	gnubase_add_shell_test("the translation tool sorts a language and prints what it lacks" translations_tests.sh)
+	gnubase_add_shell_test("clang-tidy shards check every file of GNUbase's own once" clang_tidy_shard_tests.sh)
+endif()
+gnubase_add_shell_test("the plugin hosts' IPC budget report marks and warns of measurements over the budget" ipc_budget_tests.sh)
 gnubase_add_shell_test("the keyword guard blocks private keywords in commits and pull requests" keyword_guard_tests.sh)
 gnubase_add_shell_test("a failed CI run on main is reported in an issue" report_ci_failure_tests.sh)
 gnubase_add_shell_test("the review agent skips pushes that only merge the base branch cleanly" review_skip_tests.sh)

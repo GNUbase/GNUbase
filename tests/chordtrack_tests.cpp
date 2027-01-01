@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -285,7 +286,8 @@ TEST_CASE("MIDI tracks follow the chord track over reference progressions", "[in
 		CHECK(reject(client, "chord.follow", {{"track", song.track}, {"mode", "chords"}, {"sync", "known"}})
 				  .find("chord") != std::string::npos);
 		const auto audio = run(client, "track.add", {{"type", "audio"}}).at("track").at("id").get<ObjectId>();
-		CHECK(reject(client, "chord.follow", {{"track", audio}, {"mode", "chords"}}).find("MIDI") != std::string::npos);
+		CHECK(reject(client, "chord.follow", {{"track", audio}, {"mode", "chords"}}).find("Single Voice") !=
+			std::string::npos);
 	}
 }
 
@@ -451,6 +453,69 @@ TEST_CASE("a track's Follow Chord Track settings go with it and come with its co
 	CHECK(run(client, "chord.get").at("follow").size() == 2);
 }
 
+TEST_CASE("audio tracks follow the chord track only in Single Voice mode", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "Song.dawproject").u8string();
+	Song song;
+	Client& client = song.client;
+	song.chords({"C", "Am"});
+	const auto audio = run(client, "track.add", {{"type", "audio"}}).at("track").at("id").get<ObjectId>();
+	CHECK(reject(client, "chord.follow", {{"track", audio}, {"mode", "chords"}}).find("Single Voice") !=
+		std::string::npos);
+	CHECK(reject(client, "chord.follow", {{"track", audio}, {"mode", "voicings"}}).find("Single Voice") !=
+		std::string::npos);
+	CHECK(
+		reject(client, "chord.follow", {{"track", audio}, {"mode", "singleVoice"}, {"sync", "analyze"}}).find("MIDI") !=
+		std::string::npos);
+	CHECK(reject(client, "chord.follow", {{"track", audio}, {"mode", "singleVoice"}, {"liveInput", "chords"}})
+			  .find("Live Input") != std::string::npos);
+	const Json followed = run(client, "chord.follow", {{"track", audio}, {"mode", "singleVoice"}, {"voice", "alto"}});
+	CHECK(followed.at("mode") == "singleVoice");
+	CHECK(followed.at("voice") == "alto");
+	CHECK(followed.at("voicings") == "chordTrack");
+	CHECK(followed.at("liveInput") == "off");
+	REQUIRE(followed.at("source").size() == 2); // direct: the chord track as it is
+	CHECK(followed.at("source").at(0).at("chord") == "C");
+	Json chord = run(client, "chord.get");
+	REQUIRE(chord.at("follow").size() == 1);
+	CHECK(chord.at("follow")[0].at("track") == audio);
+	CHECK(chord.at("follow")[0].at("voice") == "alto");
+	// A copy follows as its original does.
+	const auto copy = run(client, "track.duplicate", {{"track", audio}}).at("track").at("id").get<ObjectId>();
+	chord = run(client, "chord.get");
+	REQUIRE(chord.at("follow").size() == 2);
+	Json copied;
+	for (const Json& each : chord.at("follow"))
+		if (each.at("track") == copy)
+			copied = each;
+	REQUIRE(!copied.is_null());
+	CHECK(copied.at("mode") == "singleVoice");
+	CHECK(copied.at("voice") == "alto");
+	run(client, "track.remove", {{"track", copy}});
+	// Saving and loading keeps it.
+	run(client, "project.save", {{"path", path}});
+	Song loaded;
+	run(loaded.client, "project.load", {{"path", path}});
+	chord = run(loaded.client, "chord.get");
+	REQUIRE(chord.at("follow").size() == 1);
+	CHECK(chord.at("follow")[0].at("track") == audio);
+	CHECK(chord.at("follow")[0].at("mode") == "singleVoice");
+	CHECK(chord.at("follow")[0].at("voice") == "alto");
+	// A project file that makes an audio track follow in another mode leaves that track out.
+	std::map<std::string, std::string> entries = readZip(path);
+	Json extension = Json::parse(entries.at("gnubase.json"));
+	Json& follow = extension.at("project").at("chords").at("follow");
+	REQUIRE(follow.size() == 1);
+	follow[0]["mode"] = "chords";
+	follow[0]["liveInput"] = "scales";
+	entries["gnubase.json"] = extension.dump();
+	writeZip(path, entries);
+	Song edited;
+	run(edited.client, "project.load", {{"path", path}});
+	CHECK(run(edited.client, "chord.get").at("follow").empty());
+}
+
 TEST_CASE("drum-mapped tracks don't follow the chord track", "[integration]")
 {
 	Song song;
@@ -539,6 +604,90 @@ TEST_CASE("voicing libraries, This Track's Voicings and Single Voice with a mast
 	// The master's settings go with it.
 	run(client, "track.remove", {{"track", otherTrack}});
 	CHECK(run(client, "chord.get").at("follow")[0].at("master") == 0);
+}
+
+TEST_CASE("a chord event's own voicing inverts its voicing in the chord track's library", "[integration]")
+{
+	// Reference manual p. 1333 (#3372).
+	Song song;
+	Client& client = song.client;
+	song.chords({"X", "C", "G"});
+	const auto event = [&client](size_t index) { return run(client, "chord.get").at("events")[index]; };
+	const auto set = [&](size_t index, int voicing) -> Json
+	{ return {{"events", {{{"event", event(index).at("id")}, {"voicing", voicing}}}}}; };
+	CHECK(event(1).at("voicing") == 0);
+	CHECK(event(1).at("pitches") == Json{48, 60, 64, 67});
+	CHECK(event(2).at("pitches") == Json{55, 59, 62, 67});
+
+	// With Adaptive Voicings only the first chord's voicing changes, and the others follow it.
+	run(client, "chord.set", set(1, 1));
+	CHECK(event(1).at("pitches") == Json{48, 64, 67, 72});
+	CHECK(event(2).at("pitches") == Json{55, 62, 67, 71});
+	CHECK(reject(client, "chord.set", set(2, 1)).find("Adaptive") != std::string::npos);
+	CHECK(event(2).at("voicing") == 0);
+
+	run(client, "chord.setTrack", {{"adaptiveVoicings", false}});
+	run(client, "chord.set", set(2, -1));
+	CHECK(event(1).at("pitches") == Json{48, 64, 67, 72});
+	CHECK(event(2).at("pitches") == Json{55, 62, 67, 71});
+	CHECK(reject(client, "chord.set", set(2, 13)).find("-12 to 12") != std::string::npos);
+	const auto scale = run(client, "chord.add", {{"position", 0}, {"scale", "C major"}}).at("event").at("id");
+	CHECK(reject(client, "chord.set", {{"events", {{{"event", scale}, {"voicing", 1}}}}}).find("scale event") !=
+		std::string::npos);
+
+	// The part of the voicings plays as it is: its source chords have the events' voicings too, which another
+	// library's voicings leave out.
+	const Json converted = run(client, "chord.toMidi", {{"track", song.track}});
+	CHECK(converted.at("part").at("notes").size() == 8);
+	CHECK(song.pitches() == Bars{{}, {48, 64, 67, 72}, {55, 62, 67, 71}, {}});
+	run(client, "chord.set", set(1, 0));
+	CHECK(song.pitches()[1] == std::vector<int>{48, 60, 64, 67});
+	run(client, "chord.follow", {{"track", song.track}, {"mode", "singleVoice"}, {"voice", "soprano"}});
+	CHECK(song.pitches()[2] == std::vector<int>(4, 71));
+	run(client, "chord.set", set(2, -2));
+	CHECK(song.pitches()[2] == std::vector<int>(4, 67));
+	run(client, "chord.follow", {{"track", song.track}, {"voicings", "piano"}});
+	CHECK(song.pitches()[2] == std::vector<int>(4, 71));
+
+	// Pitches stay MIDI notes.
+	run(client, "chord.setTrack", {{"octaveOffset", 3}});
+	run(client, "chord.set", set(1, 12));
+	CHECK(event(1).at("pitches").back().get<int>() <= 127);
+	run(client, "chord.setTrack", {{"octaveOffset", 0}});
+
+	// From the lowest up, each once: below the bass note it goes down too, and in the guitar's voicings, which span
+	// more than an octave, no two voices meet; the soprano is the highest.
+	run(client, "chord.set", set(1, -4));
+	CHECK(event(1).at("pitches") == Json{36, 43, 48, 52});
+	run(client, "chord.setTrack", {{"voicing", {{"library", "guitar"}}}});
+	run(client, "chord.set", set(1, 1));
+	run(client, "chord.set", set(2, 1));
+	CHECK(event(1).at("pitches") == Json{48, 55, 60, 64, 76});
+	CHECK(event(2).at("pitches") == Json{43, 50, 55, 59, 67, 71});
+	run(client, "chord.follow", {{"track", song.track}, {"voicings", "chordTrack"}});
+	CHECK(song.pitches()[2] == std::vector<int>(4, 71));
+	for (const char* library : {"basic", "piano", "guitar"})
+	{
+		run(client, "chord.setTrack",
+			{{"voicing", {{"library", library}, {"duplicateRoot", true}, {"fattenUp", true}}}});
+		for (int voicing = -12; voicing <= 12; ++voicing)
+		{
+			INFO(library << " " << voicing);
+			run(client, "chord.set", set(2, voicing));
+			const auto pitches = event(2).at("pitches").get<std::vector<int>>();
+			CHECK(std::adjacent_find(pitches.begin(), pitches.end(), std::greater_equal<>()) == pitches.end());
+		}
+	}
+
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "Song.dawproject").u8string();
+	run(client, "chord.setTrack", {{"resolveDisplayConflicts", true}});
+	const Json saved = run(client, "chord.get");
+	CHECK(saved.at("resolveDisplayConflicts") == true);
+	run(client, "project.save", {{"path", path}});
+	Song loaded;
+	run(loaded.client, "project.load", {{"path", path}});
+	CHECK(run(loaded.client, "chord.get") == saved);
 }
 
 TEST_CASE("Create Chord Events with Detect Arpeggios and Interpret Sustain Pedal", "[integration]")
@@ -673,6 +822,40 @@ TEST_CASE("chord events from audio events", "[integration]")
 	run(client, "history.undo");
 	CHECK(run(client, "chord.get").at("events")[0].at("audioEvent") == event.at("id"));
 	CHECK(reject(client, "chord.fromAudio", {{"events", {12345}}}).find("12345") != std::string::npos);
+}
+
+TEST_CASE("chord events from a stretched audio event follow what it plays", "[integration]")
+{
+	// #2975: a bar of C major and a bar of A minor, stretched to twice as long.
+	const gnubase::test::TempDir dir;
+	Song song;
+	Client& client = song.client;
+	gnubase::test::Audio audio;
+	const auto frames = static_cast<size_t>(2 * g_barSamples);
+	const std::vector<std::vector<double>> bars = {{261.63, 329.63, 392.0}, {220.0, 261.63, 329.63}};
+	for (size_t i = 0; i < frames; ++i)
+	{
+		double sample = 0.0;
+		for (const double frequency : bars[i / static_cast<size_t>(g_barSamples)])
+			sample += 0.2 * std::sin(2.0 * 3.14159265358979 * frequency * static_cast<double>(i) / 48000.0);
+		audio.samples.push_back(static_cast<float>(sample));
+	}
+	const auto file = dir.path() / "chords.wav";
+	gnubase::test::writeWav(file, audio);
+	const Json audioTrack = run(client, "track.add", {{"type", "audio"}}).at("track").at("id");
+	const Json media = run(client, "media.add", {{"path", file.u8string()}}).at("media");
+	const Json clip = run(client, "clip.add", {{"media", media.at("id")}}).at("clip").at("id");
+	const Json event =
+		run(client, "audioEvent.add", {{"track", audioTrack}, {"clip", clip}, {"position", 0}, {"length", frames}})
+			.at("event")
+			.at("id");
+	run(client, "event.resize", {{"events", {event}}, {"edge", "end"}, {"ticks", 2 * g_bar}, {"mode", "timeStretch"}});
+	run(client, "chord.fromAudio", {{"events", {event}}});
+	CHECK(chordNames(client) == std::vector<std::string>{"C", "Am"});
+	const Json events = run(client, "chord.get").at("events");
+	REQUIRE(events.size() == 2);
+	CHECK(events[0].at("position") == 0);
+	CHECK(events[1].at("position") == 2 * g_bar);
 }
 
 TEST_CASE("recording chord events from the notes a MIDI track records", "[integration]")

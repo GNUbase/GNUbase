@@ -51,12 +51,27 @@ namespace gnubase::files
 	// std::system_error if that fails, leaving the file as it was. Not for audio threads.
 	void writeAtomically(const std::filesystem::path& file, const std::string& contents);
 
+	// Flushes what was written to a closed file to the disk. Throws std::system_error if that fails. Not for audio
+	// threads.
+	void flushToDisk(const std::filesystem::path& file);
+
+	// Moves a finished, closed temporary file over file so that a power loss or a system crash leaves the old contents
+	// or the new ones, never an empty or cut off file: flushes the temporary file to the disk before the rename and,
+	// where the platform needs it, the folder after it. Both must be on the same file system. Throws std::system_error
+	// if that fails, leaving the file as it was and the temporary file to the caller. Not for audio threads.
+	void replaceDurably(const std::filesystem::path& temporary, const std::filesystem::path& file);
+
 	// Removes the temporary files that writeAtomically left next to the file when a process died while writing it:
 	// <file>.<16 hex digits>.tmp. Only while no other process writes the file, e.g. under its FileLock.
 	void removeStaleTemporaries(const std::filesystem::path& file);
 
 	// A file's contents, or nullopt if it can't be read. Not for audio threads.
 	std::optional<std::string> readFile(const std::filesystem::path& file);
+
+	// Whether a path is neither an absolute nor a relative one on this system but another system's, as a project from
+	// there can have: /mnt/takes on Windows, D:\Takes, D:Takes and \\server\share elsewhere, where these would be
+	// plain relative names. D:Takes counts on Windows too, as it depends on that drive's current folder.
+	bool isForeignPath(const std::filesystem::path& path);
 
 	// Which file a path names on disk: the volume and file index on Windows, the device and inode elsewhere. Two
 	// paths have the same identity exactly when the file system sees them as one file, however each spells the name

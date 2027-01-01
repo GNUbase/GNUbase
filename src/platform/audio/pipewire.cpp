@@ -607,6 +607,9 @@ namespace gnubase::audio
 				m_format.inputChannels = static_cast<int>(capture.size());
 				m_info.outputs = channels(playback);
 				m_info.inputs = channels(capture);
+				if (const auto source = m_connection.nodes().find(endpoints.source);
+					source != m_connection.nodes().end())
+					m_inputId = source->second.name;
 				const size_t block = m_format.blockSize;
 				m_silence.resize(block);
 				m_scratch.resize(block * static_cast<size_t>(m_format.outputChannels));
@@ -655,6 +658,7 @@ namespace gnubase::audio
 
 			const DeviceFormat& format() const override { return m_format; }
 			DeviceInfo info() const override { return m_info; }
+			std::string inputId() const override { return m_inputId; }
 
 			DeviceLatency latency() const override
 			{
@@ -989,6 +993,7 @@ namespace gnubase::audio
 			std::unique_ptr<Connection> m_connectionOwner;
 			Connection& m_connection;
 			DeviceInfo m_info;
+			std::string m_inputId; // the source's node name
 			DeviceFormat m_format;
 			pw_filter* m_filter = nullptr;
 			spa_hook m_filterHook{};

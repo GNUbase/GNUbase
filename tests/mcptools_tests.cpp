@@ -6,11 +6,13 @@
 #include "engine/plugins/hostmanager.h"
 #include "mcp/server.h"
 #include "testutils/testutils.h"
+#include "ui/renderer.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -57,6 +59,20 @@ namespace
 			INFO(tool << ": " << result.dump());
 			REQUIRE(result.at("isError") == false);
 			return result.value("structuredContent", Json::object());
+		}
+
+		// Calls a tool that must return a PNG picture.
+		gnubase::ui::Image picture(const std::string& tool, const Json& arguments)
+		{
+			const Json result = callTool(tool, arguments);
+			REQUIRE(result.at("isError") == false);
+			const Json& content = result.at("content").at(0);
+			CHECK(content.at("type") == "image");
+			CHECK(content.at("mimeType") == "image/png");
+			const std::optional<gnubase::ui::Image> image =
+				gnubase::ui::decodePng(gnubase::test::fromBase64(content.at("data").get<std::string>()));
+			REQUIRE(image.has_value());
+			return image.value_or(gnubase::ui::Image());
 		}
 
 		// Calls a tool that must fail; returns why.
@@ -1246,6 +1262,148 @@ TEST_CASE("MCP clients save and load a hosted instrument's parameters and state"
 	CHECK(channelJson.at("instrumentState") == encoded);
 }
 
+TEST_CASE("MCP clients list, load, save, step and remove a hosted instrument's presets", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	useTestPluginHost(engine);
+	McpClient mcp(engine);
+	mcp.call("project_new");
+	mcp.call(
+		"audio_setDevice", {{"sampleRate", 48000.0}, {"blockSize", 128}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	REQUIRE(scanTestPlugin(mcp, dir.path() / "synth.test") == "test:synth");
+
+	const Json track = mcp.call("track_add", {{"type", "instrument"}});
+	const int64_t channel = idOf(track.at("channel"));
+	mcp.call("channel_set", {{"channel", channel}, {"instrument", "test:synth"}});
+	const Json volume = waitInstrumentParameter(mcp, channel, "Volume");
+	const Json release = waitInstrumentParameter(mcp, channel, "Release");
+	REQUIRE(!volume.is_null());
+	REQUIRE(!release.is_null());
+	const int64_t volumeId = volume.at("target").at("parameter").get<int64_t>();
+	const int64_t releaseId = release.at("target").at("parameter").get<int64_t>();
+	CHECK(volume.at("value") == -12.0);
+	CHECK(release.at("value") == 20.0);
+	const auto waitValue = [&mcp, channel](int64_t parameter, double expected)
+	{
+		const Json target = {{"type", "instrument"}, {"parameter", parameter}};
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+		while (std::chrono::steady_clock::now() < deadline)
+		{
+			mcp.call("audio_updatePlugins");
+			const Json parameters = mcp.call("parameter_list", {{"channel", channel}}).at("parameters");
+			for (const Json& each : parameters)
+				if (each.at("target") == target && each.at("value") == expected)
+					return true;
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		return false;
+	};
+
+	// The test synth's two factory presets, discovered in the background; the hosted instrument slot is its channel.
+	Json listed = mcp.call("plugin_presets", {{"slot", channel}});
+	while (listed.at("pending") == true)
+	{
+		mcp.waitEvent("plugin.presetsChanged",
+			[](const Json& data) { return data.value("plugin", std::string()) == "test:synth"; });
+		listed = mcp.call("plugin_presets", {{"slot", channel}});
+	}
+	const Json factory = listed.at("presets");
+	REQUIRE(factory.size() == 2);
+	CHECK(factory.at(0).at("name") == "Bright");
+	CHECK(factory.at(0).at("key") == "bright");
+	CHECK(factory.at(0).at("category") == "Synth");
+	CHECK(factory.at(0).at("source") == "plugin");
+	CHECK(factory.at(0).at("factory") == true);
+	CHECK(factory.at(1).at("name") == "Soft");
+	CHECK(factory.at(1).at("source") == "plugin");
+
+	// Loading a factory preset through a job updates the reported values in one undo step that undoes and redoes.
+	const Json loading = mcp.call("plugin_loadPreset", {{"slot", channel}, {"name", "Soft"}, {"source", "plugin"}});
+	const Json loadedJob = mcp.waitJob(loading.at("job").at("id").get<uint64_t>());
+	REQUIRE(loadedJob.at("state") == "done");
+	CHECK(loadedJob.at("result").at("channel").at("id") == channel);
+	REQUIRE(waitValue(volumeId, -24.0));
+	REQUIRE(waitValue(releaseId, 400.0));
+	CHECK(mcp.call("history_get").at("steps").back().at("action") == "Load plugin preset");
+	mcp.call("history_undo");
+	REQUIRE(waitValue(volumeId, -12.0));
+	REQUIRE(waitValue(releaseId, 20.0));
+	mcp.call("history_redo");
+	REQUIRE(waitValue(volumeId, -24.0));
+	REQUIRE(waitValue(releaseId, 400.0));
+
+	// Saving the live state as a user preset with an attribute, then finding it in the list.
+	const Json saving = mcp.call(
+		"plugin_savePreset", {{"slot", channel}, {"name", "MCP Soft"}, {"attributes", {{"category", "Synth"}}}});
+	const Json savedJob = mcp.waitJob(saving.at("job").at("id").get<uint64_t>());
+	REQUIRE(savedJob.at("state") == "done");
+	CHECK(savedJob.at("result").at("name") == "MCP Soft");
+	const std::string presetFile = savedJob.at("result").at("file").get<std::string>();
+	CHECK((std::filesystem::path(presetFile).extension() == ".state"));
+	REQUIRE(std::filesystem::is_regular_file(presetFile));
+	const Json savedEvent = mcp.waitEvent("plugin.presetsChanged",
+		[channel](const Json& data)
+		{
+			return data.contains("slot") && data.at("slot") == channel &&
+				data.value("name", std::string()) == "MCP Soft";
+		});
+	CHECK(savedEvent.at("data").at("slot") == channel);
+	listed = mcp.call("plugin_presets", {{"slot", channel}});
+	REQUIRE(listed.at("pending") == false);
+	const Json withUser = listed.at("presets");
+	REQUIRE(withUser.size() == 3);
+	CHECK(withUser.at(2).at("name") == "MCP Soft");
+	CHECK(withUser.at(2).at("source") == "user");
+	CHECK(withUser.at(2).at("factory") == false);
+	CHECK(withUser.at(2).at("user") == true);
+	CHECK(withUser.at(2).at("attributes") == Json{{"category", "Synth"}});
+
+	// Loading the factory preset Bright, then the user preset by name, and undoing and redoing the user load.
+	const Json loadingBright =
+		mcp.call("plugin_loadPreset", {{"slot", channel}, {"name", "Bright"}, {"source", "plugin"}});
+	REQUIRE(mcp.waitJob(loadingBright.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	REQUIRE(waitValue(volumeId, -6.0));
+	REQUIRE(waitValue(releaseId, 20.0));
+	const Json loadingUser =
+		mcp.call("plugin_loadPreset", {{"slot", channel}, {"name", "MCP Soft"}, {"source", "user"}});
+	const Json userJob = mcp.waitJob(loadingUser.at("job").at("id").get<uint64_t>());
+	REQUIRE(userJob.at("state") == "done");
+	CHECK(userJob.at("result").at("channel").at("id") == channel);
+	REQUIRE(waitValue(volumeId, -24.0));
+	REQUIRE(waitValue(releaseId, 400.0));
+	CHECK(mcp.call("history_get").at("steps").back().at("action") == "Load plugin preset");
+	mcp.call("history_undo");
+	REQUIRE(waitValue(volumeId, -6.0));
+	REQUIRE(waitValue(releaseId, 20.0));
+	mcp.call("history_redo");
+	REQUIRE(waitValue(volumeId, -24.0));
+	REQUIRE(waitValue(releaseId, 400.0));
+
+	// Stepping from the last preset in the list wraps round to the first factory preset.
+	const Json stepping = mcp.call("plugin_stepPreset", {{"slot", channel}, {"direction", 1}});
+	const Json stepJob = mcp.waitJob(stepping.at("job").at("id").get<uint64_t>());
+	REQUIRE(stepJob.at("state") == "done");
+	CHECK(stepJob.at("result").at("channel").at("id") == channel);
+	REQUIRE(waitValue(volumeId, -6.0));
+	REQUIRE(waitValue(releaseId, 20.0));
+
+	// Removing the user preset deletes its file, announces it and leaves the factory presets.
+	const Json removed = mcp.call("plugin_removePreset", {{"slot", channel}, {"name", "MCP Soft"}});
+	CHECK(removed.at("name") == "MCP Soft");
+	CHECK(!std::filesystem::exists(presetFile));
+	const Json removedEvent = mcp.waitEvent("plugin.presetsChanged",
+		[channel](const Json& data)
+		{
+			return data.contains("slot") && data.at("slot") == channel &&
+				data.value("name", std::string()) == "MCP Soft";
+		});
+	CHECK(removedEvent.at("data").at("slot") == channel);
+	CHECK(mcp.call("plugin_presets", {{"slot", channel}}).at("presets").size() == 2);
+	CHECK_THAT(mcp.fails("plugin_removePreset", {{"slot", channel}, {"name", "MCP Soft"}}),
+		ContainsSubstring("no plugin preset"));
+}
+
 TEST_CASE("MCP clients drive hosted effect and instrument editors and follow editor state", "[integration]")
 {
 	const gnubase::test::TempDir dir;
@@ -1426,5 +1584,178 @@ TEST_CASE("MCP clients drive hosted effect and instrument editors and follow edi
 	CHECK(waitEditorEvent("plugin.editorClosed", instrumentChannel).at("slot") == instrumentChannel);
 	CHECK_THAT(mcp.fails("plugin_openEditor", {{"slot", instrumentChannel}}), ContainsSubstring("hosted instrument"));
 	CHECK_THAT(mcp.fails("plugin_openEditor", {{"slot", 999999}}), ContainsSubstring("999999"));
+}
+
+TEST_CASE("MCP clients take pictures of a hosted plugin's editor", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	useTestPluginHost(engine);
+	McpClient mcp(engine);
+	mcp.call("project_new");
+	mcp.call("audio_setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}});
+	REQUIRE(scanTestPlugin(mcp, dir.path() / "gain.test") == "test:gain");
+	const Json track = mcp.call("track_add", {{"type", "audio"}});
+	const int64_t slot =
+		idOf(mcp.call("plugin_insert", {{"channel", idOf(track.at("channel"))}, {"plugin", "test:gain"}}).at("slot"));
+	const auto done = [&mcp](const Json& started) { return mcp.waitJob(started.at("job").at("id").get<uint64_t>()); };
+	const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
+	while (mcp.call("plugin_get", {{"slot", slot}}).at("slot").at("status") != "active")
+	{
+		REQUIRE(std::chrono::steady_clock::now() < deadline);
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+
+	const Json arguments = {{"slot", slot}};
+	const std::string path = (dir.path() / "editor.png").u8string();
+	const Json saving = {{"slot", slot}, {"path", path}};
+	CHECK(mcp.fails("plugin_editorScreenshot", arguments) == "the slot's editor isn't open");
+	const Json refused = done(mcp.call("plugin_saveEditorScreenshot", saving));
+	CHECK(refused.at("state") == "failed");
+	CHECK(refused.at("error") == "the slot's editor isn't open");
+	CHECK(!std::filesystem::exists(std::filesystem::u8path(path)));
+	CHECK_THAT(mcp.fails("plugin_editorScreenshot", {{"slot", 999999}}), ContainsSubstring("999999"));
+
+	// A floating editor is a window of the plugin's own.
+	REQUIRE(done(mcp.call("plugin_openEditor", {{"slot", slot}, {"floating", true}})).at("state") == "done");
+	CHECK_THAT(mcp.fails("plugin_editorScreenshot", arguments), ContainsSubstring("no frame window"));
+	REQUIRE(done(mcp.call("plugin_closeEditor", arguments)).at("state") == "done");
+
+#ifdef _WIN32
+	// Taken right after it was asked to open: the picture waits for that.
+	mcp.call("plugin_openEditor", arguments);
+	const gnubase::ui::Image image = mcp.picture("plugin_editorScreenshot", arguments);
+	CHECK(image.width == 640);
+	CHECK(image.height == 480);
+	CHECK(image.pixel(10, 10) == std::array<uint8_t, 4>{255, 128, 0, 255});
+	CHECK(image.pixel(630, 470) == std::array<uint8_t, 4>{0, 64, 255, 255});
+	const Json saved = done(mcp.call("plugin_saveEditorScreenshot", saving));
+	REQUIRE(saved.at("state") == "done");
+	CHECK(saved.at("result") == Json{{"slot", slot}, {"path", path}, {"width", 640}, {"height", 480}});
+	const std::optional<gnubase::ui::Image> file = gnubase::ui::readPng(std::filesystem::u8path(path));
+	REQUIRE(file.has_value());
+	CHECK(file.value_or(gnubase::ui::Image()).pixels == image.pixels);
+	const Json lost = done(mcp.call(
+		"plugin_saveEditorScreenshot", {{"slot", slot}, {"path", (dir.path() / "missing" / "editor.png").u8string()}}));
+	CHECK(lost.at("state") == "failed");
+	CHECK_THAT(lost.at("error").get<std::string>(), ContainsSubstring("can't write"));
+#endif
+}
+
+TEST_CASE(
+	"MCP clients create a standalone rack instrument with a hosted instrument and play MIDI into it", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	useTestPluginHost(engine);
+	McpClient mcp(engine);
+	mcp.call("project_new");
+	mcp.call(
+		"audio_setDevice", {{"sampleRate", 48000.0}, {"blockSize", 128}, {"inputChannels", 0}, {"captureSeconds", 2}});
+	REQUIRE(scanTestPlugin(mcp, dir.path() / "synth.test") == "test:synth");
+
+	// instrument.createRack makes a return playing the plugin and a MIDI track routed to it.
+	const Json rack = mcp.call("instrument_createRack", {{"instrument", "test:synth"}, {"name", "Lead"}});
+	CHECK(rack.at("track").at("type") == "rackInstrument");
+	CHECK(rack.at("track").at("name") == "Lead");
+	const int64_t rackChannel = idOf(rack.at("channel"));
+	CHECK(rack.at("channel").at("instrument") == "test:synth");
+	CHECK(rack.at("channel").at("instrumentActive") == true);
+	CHECK(rack.at("folder").get<int64_t>() != 0);
+	const int64_t midiTrack = rack.at("midiTrack").get<int64_t>();
+	REQUIRE(midiTrack != 0);
+	const Json routed = mcp.project();
+	int64_t midiChannel = 0;
+	for (const Json& track : routed.at("tracks"))
+		if (track.at("id") == midiTrack)
+			midiChannel = track.at("channel").get<int64_t>();
+	REQUIRE(midiChannel != 0);
+	CHECK(channelOf(routed, midiChannel).at("output") == rackChannel);
+	const Json volume = waitInstrumentParameter(mcp, rackChannel, "Volume");
+	REQUIRE(!volume.is_null());
+
+	// A note on the MIDI track routed to the return plays through the hosted synth.
+	const Json part =
+		mcp.call("midiPart_add", {{"track", midiTrack}, {"position", 0}, {"length", g_quarter}}).at("part");
+	mcp.call("note_add",
+		{{"part", idOf(part)},
+			{"notes", {{{"position", 0}, {"length", g_quarter / 2}, {"pitch", 69}, {"velocity", 1.0}}}}});
+	mcp.call("transport_play");
+	mcp.call("audio_render", {{"frames", 24000}});
+	mcp.call("transport_stop");
+	const Json playing = mcp.call("audio_analyze", {{"channels", {0}}, {"start", 0}, {"frames", 12000}, {"peaks", 1}});
+	const std::vector<double> found = frequencies(playing.at("channels").at(0));
+	REQUIRE(!found.empty());
+	CHECK(std::abs(found[0] - 440.0) < 2.0);
+	const Json captured = mcp.call("midi_capture").at("captured");
+	const bool noteOn = std::any_of(captured.begin(), captured.end(),
+		[rackChannel](const Json& event)
+		{
+			const Json& bytes = event.at("bytes");
+			return event.at("channel") == rackChannel && bytes.size() >= 2 && bytes.at(0) == 0x90 && bytes.at(1) == 69;
+		});
+	CHECK(noteOn);
+
+	// track.add makes another standalone return playing the same plugin.
+	const Json second = mcp.call("track_add", {{"type", "rackInstrument"}, {"instrument", "test:synth"}});
+	CHECK(second.at("track").at("type") == "rackInstrument");
+	CHECK(second.at("channel").at("instrument") == "test:synth");
+}
+
+TEST_CASE("MCP clients compensate a hosted instrument's reported latency", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	useTestPluginHost(engine);
+	McpClient mcp(engine);
+	mcp.call("project_new");
+	mcp.call(
+		"audio_setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	REQUIRE(scanTestPlugin(mcp, dir.path() / "latencyinstrument.test") == "test:latencyinstrument");
+	REQUIRE(scanTestPlugin(mcp, dir.path() / "plaininstrument.test") == "test:plaininstrument");
+
+	// Two instrument tracks panned apart, both playing a steady tone: one reports 128 samples of latency, the other
+	// none. Delay compensation delays the plain path so both tones start and end at the same frames.
+	const auto addTone = [&mcp](const char* instrument, double pan)
+	{
+		const Json track = mcp.call("track_add", {{"type", "instrument"}});
+		const int64_t channel = idOf(track.at("channel"));
+		mcp.call("channel_set", {{"channel", channel}, {"instrument", instrument}, {"pan", pan}});
+		REQUIRE(!waitInstrumentParameter(mcp, channel, "Latency").is_null());
+		return channel;
+	};
+	const int64_t delayed = addTone("test:latencyinstrument", -1.0);
+	const int64_t plain = addTone("test:plaininstrument", 1.0);
+	for (const int64_t channel : {delayed, plain})
+		mcp.call("midi_inject",
+			{{"channel", channel},
+				{"messages",
+					{{{"position", 0}, {"bytes", {0x90, 60, 127}}}, {{"position", 3000}, {"bytes", {0x80, 60, 0}}}}}});
+	mcp.call("transport_play");
+	mcp.call("audio_render", {{"frames", 6000}});
+	mcp.call("transport_stop");
+
+	const auto range = [&mcp](int channel)
+	{
+		const std::vector<float> samples =
+			mcp.call("audio_capture", {{"channel", channel}, {"start", 0}, {"frames", 6000}})
+				.at("samples")
+				.get<std::vector<float>>();
+		std::pair<size_t, size_t> result{samples.size(), 0};
+		for (size_t i = 0; i < samples.size(); ++i)
+			if (std::abs(samples[i]) > 0.01f)
+			{
+				if (result.first == samples.size())
+					result.first = i;
+				result.second = i;
+			}
+		return result;
+	};
+	const std::pair<size_t, size_t> left = range(0);
+	const std::pair<size_t, size_t> right = range(1);
+	CHECK(left.first == 128);
+	CHECK(right.first == 128);
+	CHECK(left.second == 3127);
+	CHECK(right.second == 3127);
 }
 #endif

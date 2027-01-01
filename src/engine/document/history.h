@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -32,6 +33,8 @@ namespace gnubase::engine
 		std::optional<MidiPart> after;
 		std::vector<ObjectChange<Note>> notes;
 		std::vector<ObjectChange<Controller>> controllers;
+		std::vector<ObjectChange<Note>> hiddenNotes;
+		std::vector<ObjectChange<Controller>> hiddenControllers;
 	};
 
 	// An automation lane's own properties (with its points left out) and its changed points.
@@ -46,7 +49,8 @@ namespace gnubase::engine
 	};
 
 	// The parts of a project that are not objects with ids, or keep their order: name, sample rate, tempo and tempo
-	// mode, time signatures, auto fades, the color set, busses, the top-level tracks and the active marker track.
+	// mode, time signatures, auto fades, the color set, busses, cue mixes, the top-level tracks and the active marker
+	// track.
 	struct ProjectSettings
 	{
 		std::string name;
@@ -61,6 +65,7 @@ namespace gnubase::engine
 		std::vector<ProjectColor> colors;
 		ProjectSetup setup; // timeFormat is excluded; ProjectChange records actual format edits separately
 		std::vector<Bus> busses;
+		std::vector<CueMix> cueMixes;
 		std::vector<ObjectId> tracks;
 		ObjectId activeMarkerTrack = 0;
 		Arranger arranger;
@@ -69,6 +74,9 @@ namespace gnubase::engine
 		ChordTrack chords;
 		ChordPads chordPads; // stepPosition is excluded; ProjectChange records it separately
 		midi::InputTransformerModules inputTransformer;
+		std::vector<LayeredInstrument> layered;
+		std::vector<Modulator> modulators;
+		AdmStructure adm;
 	};
 
 	// How a project changed, object by object. The id counter is left out on purpose: undoing an addition doesn't
@@ -95,16 +103,26 @@ namespace gnubase::engine
 		std::vector<ObjectChange<AudioPart>> audioParts;
 		std::vector<MidiPartChange> midiParts;
 		std::vector<ObjectChange<Marker>> markers;
+		std::vector<ObjectChange<VideoEvent>> videoEvents;
 		std::vector<AutomationLaneChange> automation;
 		std::vector<ObjectChange<LinkGroup>> linkGroups;
 		std::vector<ObjectChange<DrumMap>> drumMaps;
 		std::vector<ObjectChange<ArticulationMap>> articulationMaps;
 		std::vector<ObjectChange<Pattern>> patterns;
+		// The slots, or channels with their hosted instrument, whose running plugin's settings the edit stored
+		// (ProjectModel::keepLiveSettings): redo gives them what it stored.
+		std::set<ObjectId> liveSettings;
 
 		bool empty() const;
 	};
 
 	ProjectChange difference(const Project& before, const Project& after);
+
+	// Marks a change of a slot, or of a hosted instrument's channel, as one that stored its running plugin's settings
+	// (ProjectChange::liveSettings), and adds the values the plugin reported, also if they are equal before and after:
+	// the plugin changes them itself without an undo step, and undo and redo must report the values of the settings
+	// they load (#2986).
+	void markLiveSettings(ProjectChange& change, ObjectId id, const Project& before, const Project& after);
 
 	enum class Direction : uint8_t
 	{
@@ -113,6 +131,14 @@ namespace gnubase::engine
 	};
 
 	void apply(Project& project, const ProjectChange& change, Direction direction);
+
+	// A media file that renaming its clip renamed on the disk (#2892), from and to as MediaFile::path has them.
+	struct FileRename
+	{
+		ObjectId media = 0;
+		std::string from;
+		std::string to;
+	};
 
 	struct HistoryStep
 	{
@@ -130,6 +156,9 @@ namespace gnubase::engine
 		ObjectId samplerTrack = 0;
 		// NOLINTNEXTLINE(readability-redundant-member-init): aggregate callers may omit this field, also with GCC
 		std::vector<ObjectId> movedTracks{}; // explicit track moves, including moves within one folder
+		// The files it renamed, in order: undo renames them back and redo again.
+		// NOLINTNEXTLINE(readability-redundant-member-init): aggregate callers may omit this field, also with GCC
+		std::vector<FileRename> renamedFiles{};
 	};
 
 	// Whether a change is a mixer parameter change (reference manual p. 450): a change of channels, slots or busses

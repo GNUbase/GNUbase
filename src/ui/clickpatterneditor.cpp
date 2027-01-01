@@ -174,11 +174,7 @@ namespace gnubase::ui
 		}
 		Rml::Element& presetSelect = *m_dialog->GetElementById("click-pattern-preset");
 		widgets::fill(presetSelect, options, selected);
-		if (auto* list = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(&presetSelect))
-			for (int i = 0; i < list->GetNumOptions(); ++i)
-				if (Rml::Element* option = list->GetOption(i);
-					option != nullptr && !option->GetAttribute<Rml::String>("value", "").empty())
-					option->SetAttribute("data-i18n-user", "");
+		widgets::markUserOptions(presetSelect);
 		if (m_gridSize != m_accents.size())
 		{
 			const auto encode = [](const std::string& text) { return Rml::StringUtilities::EncodeRml(text); };

@@ -411,6 +411,29 @@ TEST_CASE("splitting a quantized audio event of a musical track keeps both piece
 		std::vector<std::vector<int64_t>>{{original, 0, 30000}, {afterSplit, 30000, 66000}});
 }
 
+TEST_CASE("audio events reset to where they were before quantizing and slicing at a new sample rate", "[integration]")
+{
+	// #2957.
+	const test::TempDir dir;
+	engine::Engine engine;
+	engine::Client client(engine);
+	run(client, "quantize.set", {{"preset", "1/4"}});
+	const Loop loop = addLoop(client, dir, "loop", clicks({1000}, 4 * g_quarter), g_quarter + 2000);
+	const Loop sliced = addLoop(client, dir, "sliced", clicks({6200, 25600}, 4 * g_quarter), 3000);
+	setHitpoints(client, sliced.clip, {6200, 25600});
+	const Json slices = run(client, "quantize.slice", {{"events", {sliced.event}}}).at("events");
+	REQUIRE(slices.size() == 3);
+	run(client, "quantize.apply", {{"events", {loop.event}}});
+	REQUIRE(positionOf(client, loop.event) == g_quarter);
+
+	run(client, "project.set", {{"sampleRate", 96000}});
+	REQUIRE(positionOf(client, loop.event) == 2 * g_quarter);
+	run(client, "quantize.reset", {{"events", {loop.event}}});
+	CHECK(positionOf(client, loop.event) == 2 * (g_quarter + 2000));
+	run(client, "quantize.resetSlices", {{"events", slices}});
+	CHECK(eventsOn(client, sliced.track) == std::vector<std::vector<int64_t>>{{6000, 0, 4 * g_quarter}});
+}
+
 TEST_CASE("Warp quantizing aligns warp markers with the grid by time stretch", "[integration]")
 {
 	const test::TempDir dir;
@@ -466,6 +489,30 @@ TEST_CASE("Warp quantizing aligns warp markers with the grid by time stretch", "
 		checkClicks(render(client, 4 * g_quarter), {25000.0 * 48000.0 / 47000.0, 48000.0});
 		run(client, "quantize.reset", {{"events", {loop.event}}});
 		CHECK(markersOf(client, loop.clip) == Json::array({{{"position", 47000}, {"target", 47000}}}));
+	}
+}
+
+TEST_CASE("Warp quantizing a stretched clip keeps its sections within the stretcher's range", "[integration]")
+{
+	const test::TempDir dir;
+	engine::Engine engine;
+	engine::Client client(engine);
+	const Loop loop = addLoop(client, dir, "loop", clicks({1000, 25000, 36500, 47000, 73000}, 4 * g_quarter));
+	setHitpoints(client, loop.clip, {25000, 36500, 47000, 73000});
+	// Three times as long (#2872): the hitpoints play at 75000, 109500, 141000 and 219000.
+	run(client, "event.resize",
+		{{"events", {loop.event}}, {"edge", "end"}, {"delta", 8 * g_quarter}, {"mode", "timeStretch"}});
+	run(client, "quantize.set", {{"preset", "1/4"}, {"settings", {{"warpQuantize", true}}}});
+	run(client, "quantize.apply", {{"events", {loop.event}}});
+	const Json markers = markersOf(client, loop.clip);
+	REQUIRE(markers.size() == 4);
+	// They go to the quarters at 72000, 120000, 144000 and 216000, but the 11500 frames before the second can play
+	// for 46000 samples at most.
+	const std::vector<double> plays{72000.0, 118000.0, 144000.0, 216000.0};
+	for (size_t i = 0; i < plays.size(); ++i)
+	{
+		CAPTURE(i);
+		CHECK(std::abs((3.0 * markers.at(i).at("target").get<double>()) - plays[i]) <= 3.0);
 	}
 }
 

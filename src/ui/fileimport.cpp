@@ -29,7 +29,7 @@ namespace gnubase::ui
 		bool isMidiFile(const std::string& file)
 		{
 			const std::string extension = text::asciiLower(std::filesystem::u8path(file).extension().u8string());
-			return extension == ".mid" || extension == ".midi" || extension == ".smf";
+			return extension == ".mid" || extension == ".midi" || extension == ".smf" || extension == ".midiloop";
 		}
 
 		// The checked attribute gives a widget the state class .checked, disabled the pseudo-class :disabled.
@@ -78,6 +78,14 @@ namespace gnubase::ui
 		startImport(files, std::move(import));
 	}
 
+	void EventDisplay::insertFiles(const std::vector<std::string>& files)
+	{
+		Import import;
+		import.dropped = true;
+		import.sample = std::max<int64_t>(m_cursorSample, 0);
+		startImport(files, std::move(import));
+	}
+
 	void EventDisplay::startImport(const std::vector<std::string>& files, Import import)
 	{
 		std::vector<std::string> audio;
@@ -89,15 +97,15 @@ namespace gnubase::ui
 		if (audio.empty() || !alive())
 			return;
 		import.files = std::move(audio);
-		// The copy, convert and splitChannels options write into the project folder, which a project has once it is
-		// saved. The settings say whether the dialog opens, and with which options.
+		// The copy, convert and splitChannels options write into the project folder, which a project has that was made
+		// in one or saved. The settings say whether the dialog opens, and with which options.
 		const std::weak_ptr<bool> alive = m_alive;
 		m_binding.send("project.location", Json::object(),
 			[this, alive, import = std::move(import)](const engine::Result& location) mutable
 			{
 				if (alive.expired() || !location.ok())
 					return;
-				const bool saved = !location.value.at("file").is_null();
+				const bool saved = !location.value.at("mediaFolder").is_null();
 				m_binding.send("settings.list", Json::object(),
 					[this, alive, saved, import = std::move(import)](const engine::Result& list)
 					{
@@ -358,12 +366,21 @@ namespace gnubase::ui
 			if ((options.oneTrack && oneTrackApplies(import)) || (import.track && !import.selected))
 				parameters["oneTrack"] = true;
 		}
-		m_binding.send("audioFile.import", parameters, importDone());
+		m_binding.send("audioFile.import", parameters, importDone(import));
 	}
 
-	std::function<void(const engine::Result&)> EventDisplay::importDone()
+	void EventDisplay::tracksImported(const Json& result, std::vector<uint64_t>& added)
 	{
-		return [this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+		const Json tracks = result.is_object() ? result.value("tracks", Json::array()) : Json::array();
+		for (const Json& track : tracks)
+			added.push_back(track.get<uint64_t>());
+		if (!tracks.empty() && m_tracksImported)
+			m_tracksImported(added);
+	}
+
+	std::function<void(const engine::Result&)> EventDisplay::importDone(const Import& import)
+	{
+		return [this, added = import.added, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 		{
 			if (alive.expired())
 				return;
@@ -373,9 +390,12 @@ namespace gnubase::ui
 				return;
 			}
 			if (!result.value.is_object() || !result.value.contains("job") || !result.value.at("job").is_object())
+			{
+				tracksImported(result.value, *added);
 				return;
+			}
 			const uint64_t job = result.value.at("job").at("id").get<uint64_t>();
-			m_importJobs.insert(job);
+			m_importJobs[job] = added;
 			// The job may have ended before its command's result came: job.get tells.
 			m_binding.send("job.get", {{"job", job}},
 				[this, alive, job](const engine::Result& state)
@@ -383,22 +403,23 @@ namespace gnubase::ui
 					if (alive.expired() || !state.ok() || !state.value.is_object() || m_importJobs.count(job) == 0)
 						return;
 					const Json& info = state.value.at("job");
-					if (info.at("state") == "running")
-						return;
-					m_importJobs.erase(job);
-					if (info.at("state") == "failed")
-						reportImportFailure(info.at("error").get<std::string>());
+					if (info.at("state") != "running")
+						importJobEnded(info);
 				});
 		};
 	}
 
 	void EventDisplay::importJobEnded(const engine::Json& job)
 	{
-		const uint64_t id = job.at("id").get<uint64_t>();
-		if (m_importJobs.erase(id) == 0)
+		const auto found = m_importJobs.find(job.at("id").get<uint64_t>());
+		if (found == m_importJobs.end())
 			return;
+		const std::shared_ptr<std::vector<uint64_t>> added = found->second;
+		m_importJobs.erase(found);
 		if (job.at("state") == "failed")
 			reportImportFailure(job.at("error").get<std::string>());
+		else
+			tracksImported(job.value("result", Json()), *added);
 	}
 
 	void EventDisplay::reportImportFailure(const std::string& error)
@@ -440,14 +461,14 @@ namespace gnubase::ui
 					if (import.midiTrack)
 						parameters["track"] = *import.midiTrack;
 				}
-				const auto send = [this, files, parameters](int64_t position)
+				const auto send = [this, files, parameters, import](int64_t position)
 				{
 					for (const std::string& file : files)
 					{
 						Json fileParameters = parameters;
 						fileParameters["position"] = position;
 						fileParameters["path"] = file;
-						m_binding.send("midiFile.import", fileParameters, importDone());
+						m_binding.send("midiFile.import", fileParameters, importDone(import));
 					}
 				};
 				if (import.dropped || !settings.at("midi.importToLeftLocator").get<bool>())

@@ -28,10 +28,18 @@
 				end
 			end
 			table.sort(instruments, function(a, b) return a.name < b.name end)
+			-- The hardware instruments this computer has set up (reference manual p. 49).
+			for _, external in ipairs(gnubase.externalInstrument.list().instruments) do
+				instruments[#instruments + 1] = {id = "externalInstrument:" .. external.name, name = external.name,
+					external = true}
+			end
 			local options = {}
 			for _, processor in ipairs(instruments) do
+				-- With its format as a tag; processor.list's instruments have none, they are built in.
+				local format = processor.external and gnubase.ui.translate{id="plugin.external"} or
+					(processor.format and processor.format:upper() or gnubase.ui.translate{id="plugin.builtIn"})
 				options[#options + 1] = '<option value="' .. escape(processor.id) .. '" data-i18n-user="">' ..
-				escape(processor.name) .. '</option>'
+				escape(processor.name) .. ' <span class="name-tag">' .. escape(format) .. '</span></option>'
 			end
 			document:GetElementById("rack-instrument").inner_rml = table.concat(options)
 			if #instruments == 0 then document:GetElementById("rack-create"):SetAttribute("disabled", "") end
@@ -50,18 +58,18 @@
 		end
 	</script>
 </head>
-<body onshow="AddRackInstrument.load(document)" data-i18n-document-title="rack.addTitle">
+<body data-i18n-help="help.dialog.addRackInstrument" onshow="AddRackInstrument.load(document)" data-i18n-document-title="rack.addTitle">
 	<dialog id="add-rack-instrument-dialog">
 		<div class="dialog-titlebar" data-i18n="rack.addTitle"/>
 		<div class="rack-field"><label for="rack-instrument" data-i18n="rack.instrument"/>
-			<select id="rack-instrument"/></div>
-		<div class="rack-field"><label for="rack-name" data-i18n="common.name"/><input type="text" id="rack-name"/></div>
-		<div class="rack-field"><input type="checkbox" id="rack-create-midi" checked/>
+			<select id="rack-instrument" data-i18n-title="rack.instrument" data-i18n-help="help.dialog.addRackInstrument.instrument"/></div>
+		<div class="rack-field"><label for="rack-name" data-i18n="common.name"/><input type="text" id="rack-name" data-i18n-title="common.name" data-i18n-help="help.dialog.addRackInstrument.name"/></div>
+		<div class="rack-field"><input type="checkbox" id="rack-create-midi" checked data-i18n-title="rack.createMidiTrack" data-i18n-help="help.dialog.addRackInstrument.createMidiTrack"/>
 			<label for="rack-create-midi" data-i18n="rack.createMidiTrack"/></div>
 		<div id="rack-create-message"/>
-		<div class="rack-buttons"><button result="cancel" data-i18n="common.cancel"/>
+		<div class="rack-buttons"><button result="cancel" data-i18n="common.cancel" data-i18n-help="help.dialog.addRackInstrument.cancel"/>
 			<button id="rack-create" class="primary" onclick="AddRackInstrument.create(document)"
-				data-i18n="common.create"/></div>
+				data-i18n="common.create" data-i18n-help="help.dialog.addRackInstrument.create"/></div>
 	</dialog>
 </body>
 </rml>

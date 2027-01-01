@@ -1,0 +1,276 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The Export Video dialog (#198, docs/features/video.md, reference manual pp. 1535-1538): app::AppUi opens it with
+     File > Export > Video (the UI command file.exportVideo). Its Lua lists the project's video events and the stereo
+     output busses; Replace Audio sends video.replaceAudio for the checked events with the chosen folder, file name
+     suffix, channel and real time option, and shows the job's progress with Cancel. Render New Video File needs an
+     H.264 encoder, which Kuhbeat doesn't have yet. -->
+<rml>
+<head>
+	<title>Export Video</title>
+	<style>
+		dialog
+		{
+			width: 620dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 6dp 12dp 0 12dp;
+		}
+
+		.row > *
+		{
+			margin-right: 6dp;
+		}
+
+		.row .label
+		{
+			width: 160dp;
+		}
+
+		#export-video-folder, #export-video-suffix
+		{
+			flex: 1;
+		}
+
+		#export-video-channel
+		{
+			width: 220dp;
+		}
+
+		.section
+		{
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		#export-video-events, #export-video-files
+		{
+			margin: 2dp 12dp 0 12dp;
+			max-height: 110dp;
+			overflow-y: auto;
+		}
+
+		#export-video-events > div, #export-video-files > div
+		{
+			margin: 2dp 0;
+		}
+
+		#export-video-message
+		{
+			flex: 1;
+		}
+	</style>
+	<script src="analysis-job.lua"/>
+	<script>
+		ExportVideo = {}
+		local dialog = ExportVideo
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function element(id)
+			return dialog.document:GetElementById(id)
+		end
+
+		local function value(id)
+			local result = element(id):GetAttribute("value")
+			return result ~= nil and tostring(result) or ""
+		end
+
+		local function setDisabled(id, off)
+			if off then
+				element(id):SetAttribute("disabled", "")
+			else
+				element(id):RemoveAttribute("disabled")
+			end
+		end
+
+		local function show(message)
+			element("export-video-message").inner_rml = escape(message)
+		end
+
+		local function stemOf(path)
+			local name = tostring(path):match("([^/\\]+)$") or tostring(path)
+			return (name:gsub("%.[^.]*$", "")), name
+		end
+
+		local function chosenIds()
+			local ids = {}
+			for _, event in ipairs(dialog.events) do
+				local box = element("export-video-event-" .. event.id)
+				if box ~= nil and box:HasAttribute("checked") then
+					ids[#ids + 1] = event.id
+				end
+			end
+			return ids
+		end
+
+		function dialog.update(document)
+			local rows = {}
+			local suffix = value("export-video-suffix")
+			for _, event in ipairs(dialog.events) do
+				local box = element("export-video-event-" .. event.id)
+				if box ~= nil and box:HasAttribute("checked") then
+					rows[#rows + 1] = '<div data-i18n-user="">' .. escape(event.stem .. suffix .. ".mp4") .. "</div>"
+				end
+			end
+			element("export-video-files").inner_rml = table.concat(rows)
+			setDisabled("export-video-replace", #chosenIds() == 0 or value("export-video-folder") == "" or
+				value("export-video-channel") == "" or #dialog.buses == 0 or dialog.running)
+		end
+
+		function dialog.folderChosen(event)
+			if event.parameters.error then
+				show(event.parameters.error)
+			else
+				dialog.update(dialog.document)
+			end
+		end
+
+		function dialog.replace()
+			if dialog.running then
+				return
+			end
+			local ids = chosenIds()
+			local folder = value("export-video-folder")
+			local channel = math.tointeger(tonumber(value("export-video-channel")))
+			if #ids == 0 or folder == "" or channel == nil then
+				return
+			end
+			local parameters = {events = ids, folder = folder, fileSuffix = value("export-video-suffix"),
+				channel = channel, realTime = element("export-video-realtime"):HasAttribute("checked")}
+			dialog.running = true
+			dialog.update(dialog.document)
+			dialog.job.start(gnubase.video.replaceAudio, parameters,
+				function(done, result)
+					dialog.running = false
+					if dialog.document == nil then
+						return
+					end
+					if done then
+						local count = result ~= nil and result.files ~= nil and #result.files or 0
+						local text = dialog.doneTemplate:gsub("\1", tostring(count))
+						if element("export-video-keep-open"):HasAttribute("checked") then
+							show(text)
+							dialog.update(dialog.document)
+						else
+							dialog.document:Close()
+						end
+					else
+						show(tostring(result))
+						dialog.update(dialog.document)
+					end
+				end)
+		end
+
+		function dialog.load(document)
+			dialog.document = document
+			dialog.events, dialog.buses = {}, {}
+			dialog.running = false
+			local progress = gnubase.ui.translate{id="exportVideo.progress", arguments={percent = "\1"}}
+			dialog.doneTemplate = gnubase.ui.translate{id="exportVideo.done", arguments={count = "\1"}}
+			local job = createAnalysisJob(show, {
+				cancelled = gnubase.ui.translate{id="exportVideo.cancelled"},
+				progress = function(data)
+					return (progress:gsub("\1", tostring(math.floor(data.progress * 100))))
+				end
+			})
+			dialog.job = job
+			document:AddEventListener("unload", function()
+				job.close()
+				dialog.document = nil
+			end)
+
+			local project = gnubase.project.get()
+			local media = {}
+			for _, item in ipairs(project.media) do
+				media[item.id] = item
+			end
+			local rows = {}
+			for _, event in ipairs(gnubase.videoEvent.list().events) do
+				local file = media[event.media]
+				if file ~= nil then
+					local stem, name = stemOf(file.path)
+					dialog.events[#dialog.events + 1] = {id = event.id, stem = stem, name = name}
+					rows[#rows + 1] = '<div><input type="checkbox" id="export-video-event-' .. event.id ..
+						'" checked=""/><span data-i18n-user="">' .. escape(name) .. "</span></div>"
+				end
+			end
+			if #rows == 0 then
+				rows[1] = '<div data-i18n-user="">' ..
+					escape(gnubase.ui.translate{id="exportVideo.noEvents"}) .. "</div>"
+			end
+			element("export-video-events").inner_rml = table.concat(rows)
+
+			local options = {}
+			for _, bus in ipairs(project.busses) do
+				if bus.direction == "output" and bus.format == "stereo" then
+					dialog.buses[#dialog.buses + 1] = bus
+					options[#options + 1] = '<option value="' .. tostring(bus.id) .. '"' ..
+						(bus.mainMix and ' selected=""' or "") .. ' data-i18n-user="">' .. escape(bus.name) ..
+						"</option>"
+				end
+			end
+			element("export-video-channel").inner_rml = table.concat(options)
+			if #dialog.buses == 0 then
+				show(gnubase.ui.translate{id="exportVideo.noChannel"})
+			else
+				local chosen = dialog.buses[1]
+				for _, bus in ipairs(dialog.buses) do
+					if bus.mainMix then
+						chosen = bus
+					end
+				end
+				element("export-video-channel"):SetAttribute("value", tostring(chosen.id))
+			end
+
+			local location = gnubase.project.location()
+			local folder = location.folder or os.getenv("USERPROFILE") or os.getenv("HOME") or "."
+			element("export-video-folder"):SetAttribute("value", folder)
+			element("export-video-suffix"):SetAttribute("value", "")
+			dialog.update(document)
+		end
+	</script>
+</head>
+<body data-i18n-help="help.dialog.exportVideo" data-i18n-document-title="exportVideo.title"
+	onload="ExportVideo.load(document)" onchange="ExportVideo.update(document)"
+	onfolderchosen="ExportVideo.folderChosen(event)">
+	<dialog id="export-video-dialog">
+		<div class="dialog-titlebar" data-i18n="exportVideo.title"/>
+		<div class="section" data-i18n="exportVideo.replaceAudio"/>
+		<div class="section" data-i18n="exportVideo.videoEvents"/>
+		<div id="export-video-events"/>
+		<div class="row">
+			<span class="label" data-i18n="exportVideo.folder"/>
+			<input type="text" id="export-video-folder"/>
+			<button id="export-video-browse" onclick="gnubase.ui.chooseFolder{field = 'export-video-folder'}"
+				data-i18n="exportVideo.browse"/>
+		</div>
+		<div class="row">
+			<span class="label" data-i18n="exportVideo.fileSuffix"/>
+			<input type="text" id="export-video-suffix"/>
+		</div>
+		<div class="row">
+			<span class="label" data-i18n="exportVideo.channel"/>
+			<select id="export-video-channel"/>
+		</div>
+		<div class="row">
+			<input type="checkbox" id="export-video-realtime"/>
+			<span data-i18n="exportVideo.realTime"/>
+		</div>
+		<div class="section" data-i18n="exportVideo.resultingFiles"/>
+		<div id="export-video-files"/>
+		<div class="row buttons">
+			<div id="export-video-message"/>
+			<input type="checkbox" id="export-video-keep-open"/>
+			<span data-i18n="exportVideo.keepOpen"/>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button id="export-video-replace" class="primary" onclick="ExportVideo.replace()"
+				data-i18n="exportVideo.replace"/>
+		</div>
+	</dialog>
+</body>
+</rml>

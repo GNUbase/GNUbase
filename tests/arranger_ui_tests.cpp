@@ -746,9 +746,9 @@ TEST_CASE("the info line shows the arranger events selected on the lane and rena
 	CHECK_FALSE(window.hasClass("#info-line", "markers"));
 	CHECK(label("name") == "Name");
 	CHECK(label("start") == "Start");
-	CHECK(shows("start", "1.1.1.0"));
-	CHECK(shows("end", "3.1.1.0"));
-	CHECK(shows("length", "2.0.0.0"));
+	CHECK(shows("start", "0001.01.01.000"));
+	CHECK(shows("end", "0003.01.01.000"));
+	CHECK(shows("length", "0002.00.00.000"));
 	CHECK(window.hasClass("#info-line [info-field=mute]", "unavailable"));
 	CHECK_FALSE(window.hasClass("#info-line [info-field=end]", "unavailable"));
 
@@ -759,14 +759,14 @@ TEST_CASE("the info line shows the arranger events selected on the lane and rena
 	type("end", "2.1.1.0");
 	REQUIRE(window.app.waitUntil([&] { return window.events()[0].at("end") == 4 * g_quarter; }));
 	// The info line edits from the events it shows, which follow the engine's a step or more later (#929).
-	REQUIRE(shows("end", "2.1.1.0"));
+	REQUIRE(shows("end", "0002.01.01.000"));
 	type("start", "1.3.1.0");
 	REQUIRE(window.app.waitUntil([&] { return window.events()[0].at("position") == 2 * g_quarter; }));
 	CHECK(window.events()[0].at("end") == 6 * g_quarter);
 	CHECK(window.app.call("history.get").at("steps").size() == steps + 3);
 
 	// With B selected too, a name goes to both in one undo step.
-	REQUIRE(shows("start", "1.3.1.0"));
+	REQUIRE(shows("start", "0001.03.01.000"));
 	click(window.at(5.0), {"ctrl"});
 	REQUIRE(window.app.waitUntil([&] { return window.hasClass("#info-line", "multiple"); }));
 	type("name", "Chorus");
@@ -1200,6 +1200,33 @@ TEST_CASE("arranger events dragged from the lane drop into the arranger editor's
 	window.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(window.events() == before);
 
+	// The same on native Wayland, where the window system carries the drag: B goes before the first step.
+	REQUIRE(window.app.waitUntil([&] { return rows().size() == 4; }));
+	const Json first = rows().at(0).at("box");
+	window.app.dragAcross(project, {"", 0, window.at(3.0)}, editor,
+		{static_cast<int>(first.at("x").get<double>() + (first.at("width").get<double>() / 2)),
+			static_cast<int>(first.at("y").get<double>() + (first.at("height").get<double>() / 4))});
+	REQUIRE(window.app.waitUntil([&] { return order() == std::vector<uint64_t>{b, c, a, b, a}; }));
+	window.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(window.events() == before);
+
+	// There a drag that is cancelled, or dropped where the editor doesn't take it, changes neither the lane nor the
+	// chain: how far the mouse went is unknown.
+	const Json list = window.app.ui().dom(editor, "#arranger-events", 0).at("elements").at(0).at("box");
+	const auto unchanged = [&]
+	{
+		REQUIRE(window.app.waitUntil([&] { return window.app.appUi().binding().waiting() == 0; }));
+		window.app.shell().step(std::chrono::milliseconds(0));
+		CHECK(window.events() == before);
+		CHECK(order() == std::vector<uint64_t>{b, c, a, b, a});
+	};
+	window.app.dragAcross(project, {"", 0, window.at(5.0)});
+	unchanged();
+	window.app.dragAcross(project, {"", 0, window.at(3.0)}, editor,
+		{static_cast<int>(list.at("x").get<double>() + (list.at("width").get<double>() / 2)),
+			static_cast<int>(list.at("y").get<double>() + (list.at("height").get<double>() / 2))});
+	unchanged();
+
 	// C released on the editor's Arranger Events list: nothing takes it there, so the chain stays as it is, the drag
 	// ends and the lane moves C, by the bars the mouse went to the right.
 	const auto position = [&window](uint64_t id)
@@ -1210,10 +1237,9 @@ TEST_CASE("arranger events dragged from the lane drop into the arranger editor's
 		return int64_t{-1};
 	};
 	const int64_t from = position(c);
-	const Json list = window.app.ui().dom(editor, "#arranger-events", 0).at("elements").at(0).at("box");
 	window.app.ui().drag(project, {"", 0, window.at(5.0)}, {"", 0, inEditor(list, 0.5)}, {});
 	REQUIRE(window.app.waitUntil([&] { return position(c) > from; }));
-	CHECK(order() == std::vector<uint64_t>{c, a, b, a});
+	CHECK(order() == std::vector<uint64_t>{b, c, a, b, a});
 }
 
 TEST_CASE("arranger events selected on the lane deselect the automation points and points deselect them", "[ui]")
@@ -1234,13 +1260,16 @@ TEST_CASE("arranger events selected on the lane deselect the automation points a
 							   .at(0)
 							   .at("id")
 							   .get<uint64_t>();
+	// Its automation track shows once the display knows the lane, and only points that show stay selected.
+	REQUIRE(window.app.waitUntil([&] { return !window.display.project().at("automation").empty(); }));
 	window.display.showAutomation(track, true);
 	REQUIRE(window.app.waitUntil(
 		[&]
 		{
+			const std::vector<uint64_t>& lanes = window.display.laneAutomation();
 			return window.shown(".arranger-lane-event") == 1 && !window.hasClass(".arranger-lane-row", "hidden") &&
 				window.display.automationTargets(track) != nullptr &&
-				!window.display.project().at("automation").empty();
+				std::find(lanes.begin(), lanes.end(), lane) != lanes.end();
 		}));
 	window.display.setTool(ui::Tool::ObjectSelection);
 	const auto selected = [&window] { return window.hasClass(".arranger-lane-event", "selected"); };

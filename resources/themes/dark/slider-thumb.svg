@@ -1,4 +1,4 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
-<circle cx="8" cy="8" r="5.5" fill="#5ea7b3" stroke="#8ec1ca"/><circle cx="6.5" cy="6.5" r="1.2" fill="#ffffff" opacity=".6"/>
+<defs><linearGradient id="cap" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f2f3f4"/><stop offset="50%" stop-color="#bfc2c6"/><stop offset="100%" stop-color="#878b91"/></linearGradient></defs><rect x="2.5" y="2.5" width="11" height="12" rx="3" fill="#000000" fill-opacity="0.50"/><rect x="2.5" y="1.5" width="11" height="12" rx="3" fill="url(#cap)" stroke="#64676c"/>
 </svg>

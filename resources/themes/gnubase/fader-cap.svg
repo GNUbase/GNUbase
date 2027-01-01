@@ -1,4 +1,4 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 12" width="22" height="12">
-<defs><linearGradient id="cap" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#dadfef"/><stop offset="100%" stop-color="#8e93a9"/></linearGradient></defs><rect x=".5" y=".5" width="21" height="11" rx="2.5" fill="url(#cap)" stroke="#262c43"/><line x1="5" y1="3.5" x2="17" y2="3.5" stroke="#090b18" opacity=".55"/><line x1="5" y1="6.5" x2="17" y2="6.5" stroke="#090b18" opacity=".55"/><line x1="5" y1="8.5" x2="17" y2="8.5" stroke="#090b18" opacity=".55"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 14" width="24" height="14">
+<defs><linearGradient id="cap" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f6f7fd"/><stop offset="25%" stop-color="#c3c8da"/><stop offset="50%" stop-color="#8b92ab"/><stop offset="75%" stop-color="#c3c8da"/><stop offset="100%" stop-color="#8b92ab"/></linearGradient></defs><rect x="0.5" y="2" width="23" height="12" rx="3" fill="#02030a" fill-opacity="0.60"/><rect x="0.5" y="0.5" width="23" height="11.5" rx="3" fill="url(#cap)" stroke="#5a5f76"/><line x1="3" y1="1.5" x2="21" y2="1.5" stroke="#f6f7fd"/><rect x="4" y="5.5" width="16" height="1.5" rx="0.75" fill="#1d2136"/>
 </svg>

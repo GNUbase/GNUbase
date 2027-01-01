@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/settings/usersettings.h"
 
+#include "engine/audio/controlroom.h"
+#include "engine/audio/externaleffects.h"
+#include "engine/audio/externalinstruments.h"
 #include "engine/document/document.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "engine/media/video.h"
 #include "engine/midi/controllerlanes.h"
+#include "engine/midi/controllernames.h"
 #include "engine/midi/devices.h"
 #include "engine/midi/mpeinput.h"
+#include "engine/midi/mpeoutput.h"
 #include "platform/files.h"
 
 #include <algorithm>
@@ -31,11 +37,10 @@ namespace gnubase::engine::settings
 			return path.empty() ? Json(nullptr) : Json(path.u8string());
 		}
 
-		// midi.portSettings' mpe: every member that midi.setPort takes, by its type only, so that a later GNUbase's
-		// values stay.
-		Json mpeSettingSchema()
+		// midi.portSettings' mpe and mpeOutput, from midi.setPort's schema: every member it takes, by its type only, so
+		// that a later GNUbase's values stay.
+		Json mpeSettingSchema(const Json& mpe)
 		{
-			const Json mpe = midi::mpeSchema();
 			Json properties = Json::object();
 			for (const auto& member : mpe.at("properties").items())
 				properties[member.key()] = {{"type", member.value().at("type")}};
@@ -100,6 +105,15 @@ namespace gnubase::engine::settings
 			return text + ", default " + definition.defaultValue.dump() + "): " + description;
 		}
 
+		// ui.autoScroll and ui.editorAutoScroll.
+		Json autoScrollSchema()
+		{
+			return {{"type", "object"},
+				{"properties",
+					{{"on", {{"type", "boolean"}}}, {"mode", {{"type", "string"}, {"enum", {"page", "stationary"}}}},
+						{"suspendWhenEditing", {{"type", "boolean"}}}}}};
+		}
+
 		// ui.layout: the windows' zones, strips, sections and the sizes of other elements that splitters size, and the
 		// panels in windows of their own (docs/features/docking.md).
 		Json layoutSchema()
@@ -131,10 +145,12 @@ namespace gnubase::engine::settings
 						{"sections", {{"type", "object"}, {"additionalProperties", sections}}},
 						{"sizes", {{"type", "object"}, {"additionalProperties", {{"type", "number"}, {"minimum", 0}}}}},
 						{"open", {{"type", "boolean"}}}, {"maximized", {{"type", "boolean"}}}, {"bounds", bounds},
-						{"monitor", text}, {"fittedWidth", size},
+						{"monitor", text}, {"fittedWidth", size}, {"page", text},
 						{"uiScale", {{"type", "number"}, {"exclusiveMinimum", 0}}}}}};
 			const Json panel = {{"type", "object"},
-				{"properties", {{"floating", {{"type", "boolean"}}}, {"bounds", bounds}, {"monitor", text}}}};
+				{"properties",
+					{{"floating", {{"type", "boolean"}}}, {"tabShown", {{"type", "boolean"}}}, {"bounds", bounds},
+						{"monitor", text}}}};
 			return {{"type", "object"},
 				{"properties",
 					{{"windows", {{"type", "object"}, {"additionalProperties", window}}},
@@ -149,7 +165,7 @@ namespace gnubase::engine::settings
 			Json properties = Json::object();
 			for (const char* action : {"dragDrop.constraintDirection", "dragDrop.copy", "dragDrop.sharedCopy",
 					 "erase.deleteLaterEvents", "glue.glueAllFollowing", "range.audioSegmentEditing",
-					 "range.selectFullVertical", "select.setCursorPosition", "select.splitEvent",
+					 "range.selectFullVertical", "select.setCursorPosition", "select.slipContent", "select.splitEvent",
 					 "sizeObjects.disableSnapping", "split.splitRepeated"})
 				properties[action] = keys;
 			return {{"type", "object"}, {"properties", properties}, {"additionalProperties", false}};
@@ -526,8 +542,9 @@ namespace gnubase::engine::settings
 				});
 		}
 
-		// zoom.*: one preset of the event display's horizontal zoom presets (ui.zoomPresets) at a time, changed from
-		// the settings file as it is now, so that presets another GNUbase process added meanwhile stay (#526).
+		// zoom.*: one preset of the horizontal zoom presets (ui.zoomPresets) that the event display and the audio part
+		// editor share, at a time, changed from the settings file as it is now, so that presets another GNUbase process
+		// added meanwhile stay (#526).
 		void registerZoomPresetCommands(Engine& engine, Store& store)
 		{
 			const Json name = {{"type", "string"}, {"description", "The preset's name."}};
@@ -549,9 +566,9 @@ namespace gnubase::engine::settings
 			};
 			engine.registerCommand(
 				{"zoom.savePreset", 1,
-					"Saves a horizontal zoom preset of the event display (the user setting ui.zoomPresets), replacing "
-					"one of the same name: name, and seconds, the length of time the view shows. Changes the setting "
-					"from the settings file, so presets another GNUbase process saved stay.",
+					"Saves a horizontal zoom preset of the event display or the audio part editor (the user setting "
+					"ui.zoomPresets), replacing one of the same name: name, and seconds, the length of time the view "
+					"shows. Changes the setting from the settings file, so presets another GNUbase process saved stay.",
 					{{"type", "object"}, {"properties", {{"name", name}, {"seconds", seconds}}},
 						{"required", Json::array({"name", "seconds"})}, {"additionalProperties", false}},
 					noResult, false},
@@ -577,8 +594,10 @@ namespace gnubase::engine::settings
 				});
 			engine.registerCommand(
 				{"zoom.renamePreset", 1,
-					"Renames one of the event display's horizontal zoom presets (the user setting ui.zoomPresets). "
-					"Changes the setting from the settings file, so presets another GNUbase process saved stay.",
+					"Renames one of the horizontal zoom presets of the event display or the audio part editor (the "
+					"user "
+					"setting ui.zoomPresets). Changes the setting from the settings file, so presets another GNUbase "
+					"process saved stay.",
 					{{"type", "object"}, {"properties", {{"name", name}, {"newName", name}}},
 						{"required", Json::array({"name", "newName"})}, {"additionalProperties", false}},
 					noResult, false},
@@ -604,10 +623,12 @@ namespace gnubase::engine::settings
 				});
 			engine.registerCommand(
 				{"zoom.removePreset", 1,
-					"Removes one of the event display's horizontal zoom presets (the user setting ui.zoomPresets), "
-					"also "
-					"one that another GNUbase process removed already: then this one takes the presets of the settings "
-					"file. Changes the setting from the settings file, so presets another GNUbase process saved stay.",
+					"Removes one of the horizontal zoom presets of the event display or the audio part editor (the "
+					"user "
+					"setting ui.zoomPresets), also one that another GNUbase process removed already: then this one "
+					"takes "
+					"the presets of the settings file. Changes the setting from the settings file, so presets another "
+					"GNUbase process saved stay.",
 					{{"type", "object"}, {"properties", {{"name", name}}}, {"required", Json::array({"name"})},
 						{"additionalProperties", false}},
 					noResult, false},
@@ -632,10 +653,12 @@ namespace gnubase::engine::settings
 				});
 			engine.registerCommand(
 				{"zoom.applyPresets", 1,
-					"Organizes the event display's horizontal zoom presets (the user setting ui.zoomPresets): removes "
-					"the presets named in remove and renames those in rename, old name to new name, together and "
-					"all or nothing. A swap or a chain of renames applies at once. Changes the setting from the "
-					"settings file, so presets another GNUbase process saved stay; a refusal changes nothing.",
+					"Organizes the horizontal zoom presets of the event display and the audio part editor (the user "
+					"setting ui.zoomPresets): removes the presets named in remove and renames those in rename, old "
+					"name "
+					"to new name, together and all or nothing. A swap or a chain of renames applies at once. Changes "
+					"the setting from the settings file, so presets another GNUbase process saved stay; a refusal "
+					"changes nothing.",
 					{{"type", "object"},
 						{"properties",
 							{{"remove",
@@ -752,6 +775,18 @@ namespace gnubase::engine::settings
 						{"controllers", {{"type", "array"}, {"items", ccController}, {"uniqueBy", "controller"}}}}},
 				{"required", Json::array({"recordDestinationOnConflict", "globalMergeMode", "controllers"})},
 				{"additionalProperties", false}};
+			const Json favoriteProcess = {{"type", "object"},
+				{"properties",
+					{{"type", {{"type", "string"}, {"minLength", 1}}}, {"settings", {{"type", "object"}}},
+						{"sampleRate", {{"type", "number"}, {"exclusiveMinimum", 0}}}}},
+				{"required", Json::array({"type", "settings"})}, {"additionalProperties", false}};
+			const Json offlineFavorite = {{"type", "object"},
+				{"properties",
+					{{"id", {{"type", "integer"}, {"minimum", 1}}},
+						{"bank", {{"type", "integer"}, {"minimum", 0}, {"maximum", 3}}},
+						{"name", {{"type", "string"}, {"minLength", 1}}},
+						{"processes", {{"type", "array"}, {"minItems", 1}, {"items", favoriteProcess}}}}},
+				{"required", Json::array({"id", "bank", "name", "processes"})}, {"additionalProperties", false}};
 			Format result;
 			result.name = "settings";
 			result.version = 4;
@@ -806,12 +841,44 @@ namespace gnubase::engine::settings
 					"high cut filters and equalizers glide to a changed setting as they play; quick, each change "
 					"applies at once.",
 					Json{{"type", "string"}, {"enum", {"soft", "quick"}}}, "soft"},
+				{"audio.groupMuteSources",
+					"Group Channels: Mute Sources as well (reference manual p. 1623): muting a group channel also "
+					"mutes "
+					"the channels directly routed to it, and unmuting it unmutes them, including those muted before. "
+					"Mute automation and writing it are unaffected.",
+					Json{{"type", "boolean"}}, false, true},
 				{"audio.lastBusConfiguration",
 					"The bus configuration that was used last, per direction (input, output): each a list of busses "
 					"with their name, format, ports and child busses, and for an output bus whether it is the main "
 					"mix. project.new keeps the configuration of the project it replaces, and a new empty project "
 					"gets it unless the user's bus presets named Default say otherwise (reference manual p. 44).",
 					Json{{"type", "object"}}, Json::object()},
+				{"audio.controlRoom",
+					"The control room (docs/features/control-room.md, reference manual pp. 520-532), which the "
+					"controlRoom commands change: whether it is enabled, its channels with their device ports, and "
+					"what "
+					"each of them plays at which level.",
+					controlRoomSchema(), Json::object()},
+				{"audio.controlRoomExclusiveMonitorPorts",
+					"Exclusive Device Ports for Monitor Channels (reference manual pp. 521, 1625): while on, monitor "
+					"channels cannot share their device ports with each other, as they otherwise can; setting a port "
+					"takes it from the other control room channels, monitors included.",
+					Json{{"type", "boolean"}}, false, true},
+				{"audio.controlRoomPhonesPreview",
+					"Use Phones Channel as Preview Channel (reference manual pp. 522, 1625): while on and the control "
+					"room is enabled with a phones channel, auditions and previews play on the phones channel instead "
+					"of the control room channel's monitors.",
+					Json{{"type", "boolean"}}, false, true},
+				{"audio.controlRoomPresets",
+					"The user's own control room presets, by name (controlRoom.savePreset): each the monitors, "
+					"phones, external inputs and talkbacks of the control room with their names, formats, device "
+					"ports, input gains, phases and downmix presets, and the state of Exclusive Device Ports for "
+					"Monitor Channels that it brings back (reference manual pp. 40, 521, 528-530).",
+					Json{{"type", "object"}}, Json::object()},
+				{"audio.controlRoomShowVolume",
+					"Show Control Room Volume in Transport Panel (reference manual p. 1624): while on and the control "
+					"room is enabled, the transport bar and panel show its volume, which controlRoom.set changes.",
+					Json{{"type", "boolean"}}, true, true},
 				{"audio.listenDim",
 					"How far the main mix is turned down on the monitoring bus while channels listen (channel.set "
 					"listen), in dB from -144 (silence: only the listening channels are heard) to 0.",
@@ -838,6 +905,34 @@ namespace gnubase::engine::settings
 								{"properties",
 									{{"showAs", {{"type", "string"}}}, {"visible", {{"type", "boolean"}}}}}}}},
 					Json::object()},
+				{"audio.externalEffects",
+					"The external effects (reference manual pp. 45-47, docs/features/external-hardware.md), hardware "
+					"effects used in insert slots, by name: each has sendPorts and returnPorts, one device port name "
+					"per "
+					"channel or empty for none, its delay in milliseconds on top of the device's latency, its "
+					"sendGain and returnGain in dB, and midiDevice, the installed MIDI device it is associated with "
+					"(empty for none). externalEffect.add, externalEffect.set and externalEffect.remove change them.",
+					externalEffectsSchema(), Json::object()},
+				{"audio.externalEffectFavorites",
+					"The favorites of the external effects (reference manual pp. 50-51), by the effect's name: "
+					"settings as "
+					"in audio.externalEffects, which externalEffect.saveFavorite keeps and "
+					"externalEffect.applyFavorite "
+					"sets up again.",
+					externalEffectsSchema(), Json::object()},
+				{"audio.externalInstruments",
+					"The external instruments (reference manual pp. 48-50, docs/features/external-hardware.md), "
+					"hardware instruments that instrument tracks play, by name: each has returnPorts, one device input "
+					"port name per return channel or empty for none, its delay in milliseconds on top of the device's "
+					"latency, its returnGain in dB, and midiDevice, the installed MIDI device whose output port plays "
+					"the track's MIDI (empty for none). externalInstrument.add, externalInstrument.set and "
+					"externalInstrument.remove change them.",
+					externalInstrumentsSchema(), Json::object()},
+				{"audio.externalInstrumentFavorites",
+					"The favorites of the external instruments (reference manual pp. 50-51), by the instrument's name: "
+					"settings as in audio.externalInstruments, which externalInstrument.saveFavorite keeps and "
+					"externalInstrument.applyFavorite sets up again.",
+					externalInstrumentsSchema(), Json::object()},
 				{"audio.fallbackDevice",
 					"The device that plays while the chosen audio device is lost, until it returns: none, default (the "
 					"lost device's backend's default device, or the dummy device if that doesn't open), or dummy (the "
@@ -845,14 +940,21 @@ namespace gnubase::engine::settings
 					"back once the lost device returns. With default, a device that the windowed app can't open when "
 					"it starts gives way to its backend's default device too, instead of the dummy device.",
 					Json{{"type", "string"}, {"enum", {"none", "default", "dummy"}}}, "none"},
+				{"audio.prefetch",
+					"Anticipative processing (reference manual pp. 1591-1592): off, or how far ahead of the device "
+					"the inserts of audio tracks that aren't monitored or record-enabled are processed, on threads of "
+					"their own. The higher the level, the fewer dropouts, but the later a changed parameter is heard: "
+					"by 2, 4, 8 and 16 blocks of 512 frames at 48 kHz (audio.get's prefetch has the latencies). "
+					"extra is for big projects with many heavy plugins. A new level applies while playing.",
+					Json{{"type", "string"}, {"enum", {"off", "low", "normal", "high", "extra"}}}, "off"},
 				{"audio.preRecordSeconds",
 					"Audio pre-record: how many seconds of input from before recording starts go into the files of "
 					"record-enabled audio tracks, 0 to 60 (0: none). The events start where recording started; "
 					"resizing an event's start to the left brings out what was played before.",
 					Json{{"type", "number"}, {"minimum", 0}, {"maximum", 60}}, 0.0, true},
 				{"audio.stopAfterPunchOut",
-					"Stop after automatic punch out: playback stops when recording punches out at the right locator, "
-					"after the post-roll if it's on (see transport.set), unless it cycles.",
+					"Stop after automatic punch out: playback stops when recording punches out at the punch out "
+					"position, after the post-roll if it's on (see transport.set), unless it cycles.",
 					Json{{"type", "boolean"}}, false, true},
 				{"audio.broadcastDescription",
 					"The description in the Broadcast Wave chunk of recorded Broadcast Wave files, cut to 256 bytes, "
@@ -890,6 +992,15 @@ namespace gnubase::engine::settings
 					"added to the project by importing (audioFile.import) or recording (recording.add), its clip's "
 					"hitpoints are detected automatically, as clip.detectHitpoints does, in a job of its own.",
 					Json{{"type", "boolean"}}, true, true},
+				{"editing.automationFollowsEvents",
+					"Automation Follows Events (reference manual p. 874): the automation of moved events and parts "
+					"moves "
+					"along. automation.set's followsEvents, which sets it.",
+					Json{{"type", "boolean"}}, false},
+				{"editing.automationWriteMode",
+					"The global automation write mode (reference manual pp. 885-887): touch, latch or crossover. "
+					"automation.set's writeMode, which sets it.",
+					Json{{"type", "string"}, {"enum", {"touch", "latch", "crossover"}}}, "latch"},
 				{"editing.autoTrackColor",
 					"The color new tracks get when none is given (reference manual p. 1621): default (the default "
 					"color), previous (the color of the track above), previousPlusOne (the color after that one in "
@@ -1011,12 +1122,33 @@ namespace gnubase::engine::settings
 					"Stretch, -1 to 1: 0 is linear, above 0 a ritardando, the notes coming gradually further apart, "
 					"below 0 an accelerando.",
 					Json{{"type", "number"}, {"minimum", -1}, {"maximum", 1}}, 0.0, true},
+				{"editing.offlineProcessingFavorites",
+					"The favorites of the offline processing window (reference manual pp. 578, 583-585), saved "
+					"globally: up to 36 single processes or process batches on 4 banks (0 to 3), each with its name, "
+					"the settings it keeps and, for an envelope's points, the sample rate they are relative to. "
+					"clip.favorites, clip.saveFavorite, clip.renameFavorite and clip.removeFavorite change them.",
+					Json{{"type", "array"}, {"maxItems", 36}, {"items", offlineFavorite}}, Json::array()},
+				{"editing.onProcessingSharedClips",
+					"On Processing Shared Clips (reference manual pp. 1597-1598): what applying offline processing to "
+					"an audio event whose clip another event, sampler track or drum pad uses does. openOptionsDialog "
+					"asks whether the selected events get new versions of the clip or all its users change; "
+					"createNewVersion and processExistingClip choose without asking. The dialogs pass the choice as "
+					"sharedCopies newVersion or all.",
+					Json{
+						{"type", "string"}, {"enum", {"openOptionsDialog", "createNewVersion", "processExistingClip"}}},
+					"openOptionsDialog", true},
 				{"editing.onImportAudio",
 					"What importing audio files in the project window does (reference manual p. 357): "
 					"openOptionsDialog opens the Import Options dialog, useSettings imports at once with the "
 					"editing.importAudio* settings. The dialog's Do not ask again switches to useSettings.",
 					Json{{"type", "string"}, {"enum", {"openOptionsDialog", "useSettings"}}}, "openOptionsDialog",
 					true},
+				{"editing.soloRecordFollowFocus",
+					"'Edit Solo'/'Record in MIDI Editors' Follow Focus (reference manual p. 1595): while the project "
+					"window has the keyboard focus outside its lower zone and the in-place editors, Solo Editor and "
+					"Record in Editor of the MIDI editors are suspended (editor.suspend). Off, the editors keep them "
+					"while they are open.",
+					Json{{"type", "boolean"}}, false, true},
 				{"editing.rangeToolSplitsPartlySelectedEvents",
 					"Range Tool Splits Partly Selected Events (reference manual pp. 276-277, 293, 1595): Mute, Unmute, "
 					"Invert Phase On/Off, and Range Start and Range End to Cursor on a selection range work on "
@@ -1136,6 +1268,23 @@ namespace gnubase::engine::settings
 					"its "
 					"values.",
 					Json{{"type", "object"}}, Json::object()},
+				{"link.enabled",
+					"Ableton Link: this project, other applications and other devices on the local network play at one "
+					"tempo with their bars aligned (see link.set).",
+					Json{{"type", "boolean"}}, false},
+				{"link.startStopSync",
+					"Start Stop Sync: with Ableton Link on, starting and stopping playback here starts and stops the "
+					"peers that share it too, and the other way round (see link.set).",
+					Json{{"type", "boolean"}}, false},
+				{"headTracking.device",
+					"The device that sends the head's orientation (reference manual pp. 862-866, "
+					"docs/features/head-tracking.md): none, or osc for an OSC server whose messages head tracking "
+					"receives on 127.0.0.1 at headTracking.port.",
+					Json{{"type", "string"}, {"enum", {"none", "osc"}}}, "none"},
+				{"headTracking.port",
+					"The UDP port on which head tracking's OSC server listens when headTracking.device is osc "
+					"(reference manual p. 863).",
+					Json{{"type", "integer"}, {"minimum", 1}, {"maximum", 65535}}, 7000},
 				{"meter.resetOnStart",
 					"Reset on Start: the loudness meter, and the main mix's peak and RMS maxima, start over when "
 					"playback starts (see meter.get).",
@@ -1225,6 +1374,14 @@ namespace gnubase::engine::settings
 					"Where playback starts or jumps, or the cursor moves while stopped, MIDI tracks send each "
 					"channel's last program change before that position.",
 					Json{{"type", "boolean"}}, true, true},
+				{"midi.controllerNames",
+					"The names of MIDI controllers (#1870, docs/features/controller-names.md), which controller lanes, "
+					"the controller menus, the list editor, the inspector and MIDI learn show instead of the "
+					"standard ones: for each kind, controller (CC, 0 to 127), registered (RPN) or assignable (NRPN, "
+					"0 to 16383, bank * 128 + index), the names by number as a decimal string. A MIDI device's own "
+					"controllerNames (midi.devices) go before these. midiController.setName and "
+					"midiController.resetName change them.",
+					midi::controllerNamesSchema(), Json::object()},
 				{"midi.devices",
 					"The installed MIDI devices (midiDevice.install), by name: each has banks, an optional "
 					"bankAssignment and an optional output, the MIDI output port it is connected to. Each bank has a "
@@ -1234,8 +1391,50 @@ namespace gnubase::engine::settings
 					"while they are empty. bankAssignment gives MIDI channels \"1\" to \"16\" a bank by its index "
 					"(midiDevice.set). A "
 					"MIDI track that names a device (channel.set device) chooses its program and bank by patch, and "
-					"plays to the device's output when it plays to neither an instrument nor a port of its own.",
+					"plays to the device's output when it plays to neither an instrument nor a port of its own. A "
+					"device's optional controllerNames are the names it gives MIDI controllers, as "
+					"midi.controllerNames "
+					"has them (midiController.setName).",
 					midi::devicesSchema(), Json::object()},
+				{"midi.exportAutomation",
+					"Export Automation (reference manual p. 1611): File > Export > MIDI File includes automation as "
+					"MIDI controller events.",
+					Json{{"type", "boolean"}}, true, true},
+				{"midi.exportDelay",
+					"Export includes Delay (reference manual p. 1612): File > Export > MIDI File writes the events "
+					"where the tracks' delays play them.",
+					Json{{"type", "boolean"}}, true, true},
+				{"midi.exportInspectorPatch",
+					"Export Inspector Patch (reference manual p. 1611): File > Export > MIDI File includes each "
+					"track's Inspector patch as bank select and program change events.",
+					Json{{"type", "boolean"}}, true, true},
+				{"midi.exportInspectorVolumePan",
+					"Export Inspector Volume/Pan (reference manual p. 1611): File > Export > MIDI File includes each "
+					"track's Inspector MIDI volume and pan as CC 7 and CC 10 events.",
+					Json{{"type", "boolean"}}, true, true},
+				{"midi.exportInserts",
+					"Export Inserts (reference manual p. 1611): File > Export > MIDI File includes MIDI modifiers and "
+					"MIDI inserts.",
+					Json{{"type", "boolean"}}, true, true},
+				{"midi.exportLocatorRange",
+					"Export Locator Range (reference manual p. 1612): File > Export > MIDI File exports only the range "
+					"between the left and right locators, moved to the file's start.",
+					Json{{"type", "boolean"}}, false, true},
+				{"midi.exportMarkers",
+					"Export Markers (reference manual p. 1611): File > Export > MIDI File includes markers as standard "
+					"MIDI file marker events.",
+					Json{{"type", "boolean"}}, true, true},
+				{"midi.exportResolution",
+					"Export Resolution (reference manual pp. 1611-1612): the exported MIDI file's ticks per quarter "
+					"note, 24 to 960 (midiFile.export ppq).",
+					Json{{"type", "integer"}, {"minimum", 24}, {"maximum", 960}}, 480, true},
+				{"midi.exportSends",
+					"Export Sends (reference manual p. 1611): File > Export > MIDI File includes MIDI sends.",
+					Json{{"type", "boolean"}}, true, true},
+				{"midi.exportType0",
+					"Export as Type 0 (reference manual p. 1611): File > Export > MIDI File writes all data to one "
+					"track, on different MIDI channels, instead of a type 1 file with a track per track.",
+					Json{{"type", "boolean"}}, false, true},
 				{"midi.importAutomation",
 					"Import Controller as Automation Tracks (reference manual p. 365): importing a MIDI file in the "
 					"project window moves its continuous controllers into automation lanes (midiFile.import "
@@ -1277,6 +1476,13 @@ namespace gnubase::engine::settings
 					"Import to Left Locator (reference manual p. 365): File > Import > MIDI File places the file at "
 					"the left locator instead of the project start (midiFile.import position).",
 					Json{{"type", "boolean"}}, false, true},
+				{"midi.neverResetChasedControllers",
+					"Never Reset Chased Controllers (reference manual p. 1610): when playback stops or jumps to a new "
+					"position, the pedals that hold notes (sustain, sostenuto, hold 2), modulation and pitch bend stay "
+					"where playback left them. Off, those that nothing sets at the new position go back to rest, "
+					"except "
+					"the ones held on a MIDI input.",
+					Json{{"type", "boolean"}}, false, true},
 				{"midi.newControllerEvents",
 					"Type of New Controller Events (reference manual p. 1159): how new MIDI controller events change "
 					"from the previous event of their lane, step or ramp (reference manual pp. 1181-1182). Recorded "
@@ -1286,7 +1492,7 @@ namespace gnubase::engine::settings
 					"The MIDI ports' settings (midi.setPort), by backend/in or out/port id, also for ports that aren't "
 					"connected: the name shown (showAs), whether it is visible, and for inputs whether it belongs to "
 					"all MIDI inputs (inAllInputs) and its MPE input (mpe: the whole setup once a member differs from "
-					"the defaults or the detected device's preset). Ports "
+					"the defaults or the detected device's preset), and for outputs their MPE zone (mpeOutput). Ports "
 					"without an entry show their system name, are visible, belong to all MIDI inputs and have no MPE "
 					"input, but for a detected MPE device's input (mpeDevice in midi.ports), which has the device's "
 					"preset. Members of an entry that this GNUbase doesn't know, from a later one, stay.",
@@ -1295,16 +1501,42 @@ namespace gnubase::engine::settings
 							{{"type", "object"},
 								{"properties",
 									{{"showAs", {{"type", "string"}}}, {"visible", {{"type", "boolean"}}},
-										{"inAllInputs", {{"type", "boolean"}}}, {"mpe", mpeSettingSchema()}}}}}},
+										{"inAllInputs", {{"type", "boolean"}}},
+										{"mpe", mpeSettingSchema(midi::mpeSchema())},
+										{"mpeOutput", mpeSettingSchema(midi::mpeOutputSchema())}}}}}},
 					Json::object()},
+				{"midi.insertResetEvents",
+					"Insert Reset Events after Record (reference manual p. 1610): each recorded MIDI part gets a Reset "
+					"All Controllers (CC 121) at its end, on each MIDI channel that was recorded, so that no sustain "
+					"pedal, bend or modulation stays when a recording stops before its release.",
+					Json{{"type", "boolean"}}, false, true},
+				{"midi.lengthAdjustment",
+					"Length Adjustment (reference manual p. 1610), in ticks of 120 per sixteenth note: the shortest "
+					"gap "
+					"between the end of a recorded note and the start of the next one played with the same pitch and "
+					"MIDI channel, which the recording shortens the note for; 0 leaves the notes as they were played.",
+					Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 480}}, 0, true},
+				{"midi.latencyCompensationDefault",
+					"ASIO Latency Compensation Active by Default (reference manual p. 1616): the initial state of the "
+					"latency compensation switch of new MIDI and instrument tracks. On by default; changing it leaves "
+					"the "
+					"existing tracks as they are.",
+					Json{{"type", "boolean"}}, true, true},
 				{"midi.recordCatchRange",
 					"MIDI record catch range in ms, 0 to 1000: MIDI input that comes this long before a recording "
 					"starts is recorded at its start, so that the very start isn't lost.",
 					Json{{"type", "number"}, {"minimum", 0}, {"maximum", 1000}}, 0.0, true},
+				{"midi.recordEnableThru",
+					"Record-Enable allows MIDI Thru (reference manual p. 1615): record-enabled MIDI and instrument "
+					"tracks play what comes from their MIDI input. Off, they only record it, and play it while they "
+					"monitor.",
+					Json{{"type", "boolean"}}, true, true},
 				{"midi.recordFilter",
-					"What MIDI recording leaves out (it still plays): types, of notes, controllers, pitchBend, "
-					"channelPressure, polyPressure and programs; channels, MIDI channels 1 to 16; controllers, "
-					"controller numbers 0 to 127.",
+					"The MIDI filter (reference manual p. 1613). What MIDI recording leaves out: types, of notes, "
+					"controllers, pitchBend, channelPressure, polyPressure, programs and sysEx, which still play "
+					"(unless "
+					"midi.thruFilter has them); channels, MIDI channels 1 to 16, and controllers, controller numbers 0 "
+					"to 127, which MIDI thru leaves out too.",
 					Json{{"type", "object"},
 						{"properties",
 							{{"types",
@@ -1313,7 +1545,7 @@ namespace gnubase::engine::settings
 										 {{"type", "string"},
 											 {"enum",
 												 {"notes", "controllers", "pitchBend", "channelPressure",
-													 "polyPressure", "programs"}}}}}},
+													 "polyPressure", "programs", "sysEx"}}}}}},
 								{"channels",
 									{{"type", "array"},
 										{"items", {{"type", "integer"}, {"minimum", 1}, {"maximum", 16}}}}},
@@ -1321,6 +1553,11 @@ namespace gnubase::engine::settings
 									{{"type", "array"},
 										{"items", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}}}}}}},
 					Json::object(), true},
+				{"midi.replaceInEditors",
+					"Replace Recording in Editors (reference manual p. 1616): what a recording into a MIDI editor's "
+					"part (editor.set recordInEditor) replaces there with the MIDI record mode replace: none, "
+					"controllers or all, controllers and notes.",
+					Json{{"type", "string"}, {"enum", {"none", "controllers", "all"}}}, "none", true},
 				{"midi.resetOnStop",
 					"Reset on Stop (reference manual pp. 352, 1610): when playback stops, ends held instrument "
 					"notes and resets controllers on every MIDI channel of instruments and open MIDI output ports, "
@@ -1330,10 +1567,37 @@ namespace gnubase::engine::settings
 					"How many MIDI events each MIDI or instrument track's retrospective buffer keeps of what came "
 					"from its MIDI input while it didn't record (midi.insertRetrospective); 0 keeps none, only the "
 					"catch "
-					"range's input (midi.recordCatchRange).",
+					"range's input (midi.recordCatchRange). Of SysEx a buffer keeps at most 4 MiB: the oldest events "
+					"go first.",
 					Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 100000}}, 10000, true},
+				{"midi.thruFilter",
+					"The MIDI filter's Thru section (reference manual p. 1613): what MIDI thru leaves out, which is "
+					"still recorded: types, of notes, controllers, pitchBend, channelPressure, polyPressure, "
+					"programs and sysEx, by default sysEx, as a dump echoed to its device confuses it (p. 1256). MIDI "
+					"thru also leaves out midi.recordFilter's channels and controllers.",
+					Json{{"type", "object"}, {"additionalProperties", false},
+						{"properties",
+							{{"types",
+								{{"type", "array"},
+									{"items",
+										{{"type", "string"},
+											{"enum",
+												{"notes", "controllers", "pitchBend", "channelPressure", "polyPressure",
+													"programs", "sysEx"}}}}}}}}},
+					Json{{"types", Json::array({"sysEx"})}}, true},
 				{"midi.snapPartsToBars", "Recorded MIDI parts start and end at whole bars.", Json{{"type", "boolean"}},
 					true, true},
+				{"midi.windowsMidiServices",
+					"Use Windows MIDI Services (the MIDI backend wms) instead of WinMM where Windows has it: MIDI 2.0 "
+					"devices keep their full resolution and per-note controllers. The ports get other ids, so their "
+					"settings and the tracks' MIDI inputs and outputs have to be chosen again. Experimental, so off "
+					"by default. midi.ports tells which of the two is used. Windows only.",
+					Json{{"type", "boolean"}}, false},
+				{"modulators.defaultPresets",
+					"The default preset of each modulator type (Save as Default Preset, reference manual p. 1075), by "
+					"modulator type: the preset's name in Modulator Presets. modulator.add applies it to every new "
+					"modulator of the type; modulator.setDefaultPreset and modulator.clearDefaultPreset change it.",
+					Json{{"type", "object"}, {"additionalProperties", {{"type", "string"}}}}, Json::object()},
 				{"preferences.presets",
 					"The preferences dialog's presets (reference manual pp. 1593-1595), by name: each the values of "
 					"the user settings it sets, all of them or only some (preferences.savePreset). Applying one is "
@@ -1344,6 +1608,12 @@ namespace gnubase::engine::settings
 					"Folders to scan for CLAP and VST3 plug-ins in addition to the standard folders and CLAP_PATH: "
 					"plugins.scan without paths scans them, and a scan runs at startup "
 					"(docs/features/plugin-manager.md).",
+					Json{{"type", "array"}, {"items", {{"type", "string"}, {"minLength", 1}}}}, Json::array()},
+				{"plugins.fstFolders",
+					"Folders to scan for VST2-compatible (FST) plug-ins in addition to the standard folders and "
+					"VST_PATH "
+					"(the VST 2 plug-in paths, reference manual p. 1003): .dll files on Windows, .so files on Linux, "
+					".vst bundles on macOS (docs/features/plugin-manager.md).",
 					Json{{"type", "array"}, {"items", {{"type", "string"}, {"minLength", 1}}}}, Json::array()},
 				{"plugins.hostingMode",
 					"How plugins are grouped into plugin host processes (pluginhost.get, pluginhost.setMode): shared, "
@@ -1377,9 +1647,9 @@ namespace gnubase::engine::settings
 					Json::array()},
 				{"plugins.scanCache",
 					"What the plugin scan (#66) found in each plugin file, by path: the file's modification time, "
-					"size, format and plugins. A scan of a file whose path, modification time and size are the same "
-					"as the entry's skips its host process; a new or changed file is scanned "
-					"(docs/features/plugin-manager.md).",
+					"size, format, plugins and the version of the scan, plus bridged for a file that needs a bridge. "
+					"A file is scanned again when its modification time, size or scan version changes, or its "
+					"entry has no scan version or sample precision result (docs/features/plugin-manager.md).",
 					Json{{"type", "array"},
 						{"items",
 							{{"type", "object"},
@@ -1387,9 +1657,24 @@ namespace gnubase::engine::settings
 									{{"path", {{"type", "string"}, {"minLength", 1}}},
 										{"modified", {{"type", "integer"}}},
 										{"size", {{"type", "integer"}, {"minimum", 0}}},
-										{"format", {{"type", "string"}}},
+										{"version", {{"type", "integer"}}}, {"format", {{"type", "string"}}},
+										{"bridged", {{"type", "boolean"}}},
 										{"plugins", {{"type", "array"}, {"items", {{"type", "object"}}}}}}},
 								{"required", Json::array({"path", "modified", "format", "plugins"})},
+								{"additionalProperties", false}}}},
+					Json::array()},
+				{"plugins.scanFailures",
+					"The plugin files that failed the plugin scan (#66), by path, with the modification time and "
+					"size they had: while a file is on plugins.blocklist and unchanged, the scan at startup leaves it "
+					"out (docs/features/plugin-manager.md).",
+					Json{{"type", "array"},
+						{"items",
+							{{"type", "object"},
+								{"properties",
+									{{"path", {{"type", "string"}, {"minLength", 1}}},
+										{"modified", {{"type", "integer"}}},
+										{"size", {{"type", "integer"}, {"minimum", 0}}}}},
+								{"required", Json::array({"path", "modified", "size"})},
 								{"additionalProperties", false}}}},
 					Json::array()},
 				{"plugins.collections",
@@ -1418,9 +1703,43 @@ namespace gnubase::engine::settings
 					"plugin.clearDefaultPreset and plugin.defaultPresets change and list them.",
 					Json{{"type", "object"}, {"additionalProperties", {{"type", "string"}, {"minLength", 1}}}},
 					Json::object()},
+				{"plugins.presetFavorites",
+					"The plugin presets marked as favorites (plugin.setPresetFavorite), by plugin id: each preset's "
+					"source (plugin or user), name, location and key identify it, and favorite is true to list it "
+					"under Favorites or false to unmark one the plugin itself reports as a favorite. plugin.presets "
+					"reports the mark in each preset's favorite flag.",
+					Json{{"type", "object"},
+						{"additionalProperties",
+							{{"type", "array"},
+								{"items",
+									{{"type", "object"}, {"additionalProperties", false},
+										{"required", Json::array({"source", "favorite"})},
+										{"properties",
+											{{"source", {{"type", "string"}, {"enum", {"plugin", "user"}}}},
+												{"name", {{"type", "string"}}}, {"location", {{"type", "string"}}},
+												{"key", {{"type", "string"}}},
+												{"favorite", {{"type", "boolean"}}}}}}}}}},
+					Json::object()},
+				{"plugins.allowWindowResize",
+					"The plugins whose editors the host process runs without per-monitor DPI awareness, so that the "
+					"OS scales their window as a whole, also when the editor would take a scale, by plugin id "
+					"(plugin.setAllowWindowResize, the reference manual's Allow Window to be Resized, pp. 565, 988). "
+					"Restored when GNUbase starts.",
+					Json{{"type", "object"}, {"additionalProperties", {{"type", "boolean"}}}}, Json::object()},
+				{"plugins.editorScale",
+					"The User Interface Scaling of the plugins' editors (reference manual p. 565), by plugin id: the "
+					"factor on top of ui.scale that plugin.setEditorScale sets. A plugin it leaves out has 1.",
+					Json{{"type", "object"},
+						{"additionalProperties", {{"type", "number"}, {"minimum", 0.5}, {"maximum", 4}}}},
+					Json::object()},
 				{"plugins.hidden",
 					"The plug-ins the plugin manager window hides from all collections (reference manual p. 1005), "
 					"by id: they stay out of the selectors (plugins.setHidden).",
+					Json{{"type", "array"}, {"items", {{"type", "string"}, {"minLength", 1}}}}, Json::array()},
+				{"plugins.inactiveMidiEffects",
+					"The built-in MIDI effects that the System Component Information window deactivated (reference "
+					"manual pp. 573-574), by id: the selectors of the MIDI inserts and sends leave them out "
+					"(system.setComponentActive).",
 					Json{{"type", "array"}, {"items", {{"type", "string"}, {"minLength", 1}}}}, Json::array()},
 				// The hub's settings (docs/features/project-files.md, reference manual pp. 122-125).
 				{"hub.useDefaultLocation",
@@ -1442,6 +1761,10 @@ namespace gnubase::engine::settings
 					"Show Project Location on Projects' Page: the start screen shows hub.useDefaultLocation, "
 					"hub.defaultLocation and hub.projectFolderName.",
 					Json{{"type", "boolean"}}, false},
+				{"hub.openWhenClosingProjects",
+					"Open Hub When Closing Projects (reference manual p. 125): Close Project opens the start screen. "
+					"Without it, it leaves the empty project that stands for no project open.",
+					Json{{"type", "boolean"}}, true},
 				{"hub.userLocations",
 					"The user locations: folders where the user keeps projects, whose projects the start screen lists "
 					"in a list of their own each (project.inLocations).",
@@ -1474,9 +1797,26 @@ namespace gnubase::engine::settings
 				{"project.autoSaveInterval", "Minutes between auto saves.",
 					Json{{"type", "integer"}, {"minimum", 1}, {"maximum", 120}}, 15, true},
 				{"project.createPreviewWhenClosing",
-					"Create when Closing Projects (reference manual pp. 132-133): creates a preview of a project each "
-					"time it closes, and saves the preview with the project file.",
+					"Create when Closing Projects (reference manual pp. 132-133): Close Project (project.close) "
+					"creates a "
+					"preview and saves it with the project file, if the project has a file and no unsaved changes. "
+					"Opening another project, New Project and Quit make none.",
 					Json{{"type", "boolean"}}, false},
+				{"project.embedMedia",
+					"Copy Audio into Project Files: the File menu's Save, Save As and Save New Version write the media "
+					"files, freeze files and track pictures into the project file too, so that the one file has the "
+					"whole project, as for another application; off, the file refers to them (project.save's "
+					"embedMedia).",
+					Json{{"type", "boolean"}}, false, true},
+				{"project.openLastProjectOnStartup",
+					"Open Last Project on Startup (reference manual p. 1609): opens the most recent project of "
+					"project.recent when GNUbase starts without a project on the command line, if its file is still "
+					"there; otherwise the start screen shows.",
+					Json{{"type", "boolean"}}, false, true},
+				{"project.runSetupOnCreateNewProject",
+					"Run Setup on Create New Project (reference manual p. 128): opens the Project Setup dialog after "
+					"the user creates a new project.",
+					Json{{"type", "boolean"}}, false, true},
 				// Render in place and freeze (docs/features/render-in-place.md).
 				{"render.freezeTail",
 					"The Freeze Channel Options dialog's Tail Size in seconds (reference manual p. 992), which Freeze "
@@ -1517,6 +1857,42 @@ namespace gnubase::engine::settings
 								{"folder", {{"type", "string"}, {"minLength", 1}}},
 								{"mixdown", {{"type", "boolean"}}}}}},
 					Json::object()},
+				{"sync.setup",
+					"The project synchronization setup (reference manual pp. 1507-1511): the values changed with "
+					"sync.set, as "
+					"sync.get returns them without the status.",
+					Json{{"type", "object"}}, Json::object()},
+				{"transport.audioRecordMode",
+					"The audio record mode, which transport.set audioRecordMode changes, so that it is there again "
+					"after a "
+					"restart, as the transport's other modes here.",
+					Json{{"type", "string"}, {"enum", {"keepHistory", "cycleHistoryReplace", "replace"}}},
+					"keepHistory"},
+				{"transport.midiRecordMode", "The MIDI record mode (transport.set midiRecordMode).",
+					Json{{"type", "string"}, {"enum", {"newParts", "merge", "replace"}}}, "newParts"},
+				{"transport.midiCycleRecordMode", "The MIDI cycle record mode (transport.set midiCycleRecordMode).",
+					Json{{"type", "string"}, {"enum", {"mix", "overwrite", "keepLast", "stacked", "mixStacked"}}},
+					"mix"},
+				{"transport.returnToStart",
+					"Whether the cursor returns to where playback started on stop (transport.set returnToStart).",
+					Json{{"type", "boolean"}}, false},
+				{"transport.videoFollowsEditing",
+					"Whether Video Follows Editing is on (transport.set videoFollowsEditing, reference manual p. "
+					"1534): the "
+					"project cursor and the video follow each edit.",
+					Json{{"type", "boolean"}}, false},
+				{"video.settings",
+					"The video output and player settings (video.get and video.set, reference manual pp. 1531-1533), "
+					"the "
+					"same in every project: the active video output device, the video offset in milliseconds, the "
+					"color spaces "
+					"of the output device and of the project's video files, whether the video player window shows the "
+					"timecode "
+					"and where, and the window's size and aspect ratio mode.",
+					videoSettingsSchema(), toJson(VideoSettings{})},
+				{"transport.startMode", "Where playback starts (transport.set startMode).",
+					Json{{"type", "string"}, {"enum", {"cursor", "cycleStart", "selection", "selectionOrCycleStart"}}},
+					"cursor"},
 				{"transport.cycleFollowsMarkers",
 					"Locating to a marker sets the left and right locators to it (marker.locate, marker.locateNext, "
 					"marker.locatePrevious): a cycle marker's range, or from a position marker to the next marker.",
@@ -1527,6 +1903,11 @@ namespace gnubase::engine::settings
 					Json{{"type", "string"},
 						{"enum", {"auto", "selection", "playbackStart", "cursor", "project", "display"}}},
 					"auto"},
+				{"transport.playbackToggleLocalPreview",
+					"Playback Toggle Triggers Local Preview (reference manual p. 1616): while on, Space with an audio "
+					"clip selected in the pool, or an audio file in the media rack, starts or stops its local preview "
+					"instead of toggling transport playback.",
+					Json{{"type", "boolean"}}, true, true},
 				{"transport.userFramesPerSecond",
 					"The frame rate of the user frames time format, fps (User) (reference manual pp. 69-70, 1616): "
 					"frames per second from 1 to 1000, 30 by default. The event display, the editors and their info "
@@ -1583,8 +1964,9 @@ namespace gnubase::engine::settings
 					"draws them, less dims them, more lightens them.",
 					Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 100}}, 50, true},
 				{"ui.partDataMode",
-					"How MIDI parts in the event display show their notes: as lines (lines) or not at all (off).",
-					Json{{"type", "string"}, {"enum", {"off", "lines"}}}, "lines", true},
+					"How MIDI parts in the event display show their notes: as lines (lines), as notation on a staff "
+					"(scores), or not at all (off).",
+					Json{{"type", "string"}, {"enum", {"off", "lines", "scores"}}}, "lines", true},
 				{"ui.showControllers",
 					"Whether MIDI parts in the event display show their controllers and other events that aren't "
 					"notes, as bars from their bottom edge.",
@@ -1674,6 +2056,44 @@ namespace gnubase::engine::settings
 					"Whether the markers window and the project window select the same markers. It pauses while "
 					"recording.",
 					Json{{"type", "boolean"}}, true},
+				{"ui.mediaColumns",
+					"The columns of the media browser's results (reference manual p. 778), by media type (audio, midi "
+					"and so on), or all for every type: for each, the attributes that show as columns and whether "
+					"each does. The name has a column always, and what a set leaves out has its default: the length "
+					"and the tempo.",
+					Json{{"type", "object"},
+						{"additionalProperties",
+							Json{{"type", "object"}, {"additionalProperties", Json{{"type", "boolean"}}}}}},
+					Json::object()},
+				{"ui.mediaSettings",
+					"How the media browser shows and scans its files (reference manual p. 807): showExtensions, "
+					"whether the results show the files' name extensions; allowEditing, whether the user can change "
+					"the attributes of a file there; hideUnscannedFolders, whether the File Browser leaves out the "
+					"folders that aren't scanned; scanUnknownTypes, whether a scan tries the files whose extension "
+					"names no media type. What it leaves out has its default, which shows them, doesn't let the "
+					"results list edit, shows every folder and scans by extension only.",
+					Json{{"type", "object"},
+						{"properties",
+							Json{{"allowEditing", Json{{"type", "boolean"}}},
+								{"showExtensions", Json{{"type", "boolean"}}},
+								{"hideUnscannedFolders", Json{{"type", "boolean"}}},
+								{"scanUnknownTypes", Json{{"type", "boolean"}}}}},
+						{"additionalProperties", false}},
+					Json::object()},
+				{"ui.mediaPreview",
+					"The media rack's previewer (reference manual pp. 783-785): loop, whether it repeats the file; "
+					"autoPlay, whether it plays a file once it is selected; waitForPlay, whether the transport's "
+					"play starts the preview and its stop ends it; linkTempo, whether the file plays stretched from "
+					"its own tempo to the project's; speed, its tape-style speed from 0.25 to 4; transpose, its pitch "
+					"shift in semitones from -24 to 24; and level, its linear gain.",
+					Json{{"type", "object"},
+						{"properties",
+							{{"loop", {{"type", "boolean"}}}, {"autoPlay", {{"type", "boolean"}}},
+								{"waitForPlay", {{"type", "boolean"}}}, {"linkTempo", {{"type", "boolean"}}},
+								{"speed", {{"type", "number"}, {"minimum", 0.25}, {"maximum", 4}}},
+								{"transpose", {{"type", "number"}, {"minimum", -24}, {"maximum", 24}}},
+								{"level", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}}}}},
+					Json::object()},
 				{"ui.noWorkspaceLayout",
 					"The window layout without a workspace (workspace.activate, docs/features/workspaces.md): a copy "
 					"of ui.layout as it was when a workspace last became active while none was, which No Workspace "
@@ -1698,6 +2118,15 @@ namespace gnubase::engine::settings
 					"track's "
 					"Solo button selects that channel in the mixer or that track in the track list. Off by default.",
 					Json{{"type", "boolean"}}, false, true},
+				{"ui.syncSelection",
+					"Sync Selection in Project Window and Mixer (reference manual p. 1600): whether selecting tracks "
+					"in the project window selects their channels in the lower zone's mixer and the mixer windows, "
+					"and selecting channels there selects their tracks. On by default.",
+					Json{{"type", "boolean"}}, true, true},
+				{"ui.trackSelectionFollowsEvents",
+					"Track Selection Follows Event Selection (reference manual p. 1596): whether selecting events or "
+					"parts in the project window selects their tracks. Off by default.",
+					Json{{"type", "boolean"}}, false, true},
 				{"ui.mixdownRecentPaths",
 					"Recently browsed mixdown folders, most recent first; excludes the default Mixdown folder.",
 					Json{{"type", "array"}, {"items", {{"type", "string"}, {"minLength", 1}}}}, Json::array()},
@@ -1708,15 +2137,27 @@ namespace gnubase::engine::settings
 					"Track Color, Choose Event Color) list the colors by name; otherwise they show them as swatches. "
 					"The project colors setup's Options tab sets it (Select Colors by Name, reference manual p. 118).",
 					Json{{"type", "boolean"}}, false},
+				{"ui.autoScroll",
+					"The project window's auto-scroll (reference manual pp. 316-317): on, whether it follows the "
+					"project "
+					"cursor while playing; mode, page (Page Scroll, the default) or stationary (Stationary Cursor); "
+					"suspendWhenEditing, Suspend Auto-Scroll when Editing. What it leaves out is off.",
+					autoScrollSchema(), Json::object()},
+				{"ui.editorAutoScroll",
+					"The key, drum, audio part and tempo track editors' auto-scroll (pp. 316, 1192, 1224, 1448), as "
+					"ui.autoScroll.",
+					autoScrollSchema(), Json::object()},
 				{"ui.automationPanel",
 					"The automation panel's own state (reference manual pp. 882-883, "
 					"docs/features/automation-panel.md): "
-					"view, horizontal (default) or the more compact vertical, and page, operations (default) or "
-					"settings. What it leaves out has its default.",
+					"view, horizontal (default) or the more compact vertical, page, operations (default) or "
+					"settings, and usedOnly (default false), whether the Show options (p. 893) open only automation "
+					"tracks with automation. What it leaves out has its default.",
 					Json{{"type", "object"},
 						{"properties",
 							{{"view", {{"type", "string"}, {"enum", {"horizontal", "vertical"}}}},
-								{"page", {{"type", "string"}, {"enum", {"operations", "settings"}}}}}}},
+								{"page", {{"type", "string"}, {"enum", {"operations", "settings"}}}},
+								{"usedOnly", {{"type", "boolean"}}}}}},
 					Json{{"view", "horizontal"}, {"page", "operations"}}},
 				{"ui.chordPads",
 					"The chord pads zone's display settings (reference manual pp. 1390-1391): primary and secondary, "
@@ -1742,6 +2183,10 @@ namespace gnubase::engine::settings
 					"one version: Show Version Name in Track List in the Track Versions pop-up menu (reference manual "
 					"p. 231).",
 					Json{{"type", "boolean"}}, true},
+				{"ui.language",
+					"The language of the UI: a file name in resources/strings without .json, such as en or de. A "
+					"change takes effect the next time GNUbase starts.",
+					Json{{"type", "string"}}, "en", true},
 				{"ui.theme", "The theme's folder name in resources/themes.", Json{{"type", "string"}}, "gnubase", true},
 				{"ui.timeDisplay",
 					"The time display window's options: beatCountOnly shows only the beat in its bar, size is the "
@@ -1765,7 +2210,8 @@ namespace gnubase::engine::settings
 					"(Cmd on macOS), alt and shift joined with +, or empty for none: dragDrop.constraintDirection "
 					"(default ctrl), dragDrop.copy (alt), dragDrop.sharedCopy (alt+shift), erase.deleteLaterEvents "
 					"(alt), glue.glueAllFollowing (alt), range.audioSegmentEditing (ctrl+shift), "
-					"range.selectFullVertical (alt+shift), select.setCursorPosition (alt+shift), select.splitEvent "
+					"range.selectFullVertical (alt+shift), select.setCursorPosition (alt+shift), select.slipContent "
+					"(ctrl+alt), select.splitEvent "
 					"(alt), sizeObjects.disableSnapping (ctrl) and split.splitRepeated (alt). What it leaves out has "
 					"its default.",
 					toolModifiersSchema(), Json::object(), true},
@@ -1780,22 +2226,29 @@ namespace gnubase::engine::settings
 					Json{{"type", "boolean"}}, false, true},
 				{"ui.trackControls",
 					"The controls the track list shows, by track type (audio, instrument, midi, group, effect, "
-					"folder, marker, ruler, tempo, signature, transpose, chord, arranger), in order: mute, solo, "
-					"record, monitor "
+					"folder, marker, ruler, tempo, signature, transpose, chord, arranger, video), in order: mute, "
+					"solo, record, monitor "
 					"(audio, instrument "
 					"and MIDI tracks), read, write and trim (automation), volume (the channel's fader in dB, or a MIDI "
-					"channel's midiVolume), pan (the channel's panner, or a MIDI channel's midiPan), timeBase, "
+					"channel's midiVolume), pan (the channel's panner, or a MIDI channel's midiPan), timeBase, lock "
+					"(Lock, which protects the track's events from editing: track.set lock), "
 					"midiChannel (MIDI tracks: their "
 					"channel.set "
 					"midiChannel, Any or "
 					"1 to 16), output (MIDI tracks: Output Routing to an instrument, output port or installed device), "
 					"program (Programs: on MIDI tracks their channel.set program and bank, by their device's "
 					"patches with one; on instrument tracks their instrument's programs, instrument.loadProgram), "
+					"editInstrument and instrument (instrument tracks: Edit Instrument, which opens the instrument's "
+					"panel, and Instrument, which chooses the channel's instrument), "
 					"editInPlace (MIDI and instrument tracks: Edit In-Place, which opens and closes "
-					"the track's in-place editor), channelConfiguration (audio, group and effect tracks: Channel "
+					"the track's in-place editor), latencyCompensation (MIDI and instrument tracks: ASIO Latency "
+					"Compensation, which moves recorded notes and controllers by the current latency), "
+					"channelConfiguration (audio, group and effect tracks: Channel "
 					"Configuration, which switches the channel between mono and stereo, "
 					"channel.switchMonoStereo), on the tempo track tempoTrack (Activate Tempo "
-					"Track), currentTempo (Current Tempo) and tempoType (Type of New Tempo Points), for marker tracks "
+					"Track), tempoLock (Lock), currentTempo (Current Tempo), tempoType (Type of New Tempo Points), "
+					"tempoLowerLimit and tempoUpperLimit (Visible Tempo Lower and Upper Limit, p. 162), "
+					"for marker tracks "
 					"addPositionMarker (Add Position Marker), addCycleMarker (Add Cycle Marker), activateMarkerTrack "
 					"(Activate Track) and the menus markerLocate (Locate), markerCycle (Cycle) and markerZoom (Zoom), "
 					"for ruler tracks "
@@ -1803,14 +2256,17 @@ namespace gnubase::engine::settings
 					"to Project Cursor Position), and for the transpose track transposeMute (Mute Transpose Events), "
 					"keepInOctave (Keep Transpose in Octave Range) and transposeLock (Lock), for the chord track "
 					"chordRecord (Record Enable), chordMute (Mute Chord Track), chordAudition (Select Track for "
-					"Auditioning) and showScales (Show Scales), for the arranger track arrangerChain (Select Active "
+					"Auditioning), resolveDisplayConflicts (Resolve Display Conflicts) and showScales (Show Scales), "
+					"for video tracks showThumbnails (Show Thumbnails) and "
+					"showFrameNumbers (Show "
+					"Frame Numbers, reference manual p. 166), and for the arranger track arrangerChain (Select Active "
 					"Arranger Chain), arrangerItem (Current Item), arrangerRepeat (Current Repeat, such as 2/4), "
 					"arrangerMode (Activate Arranger Mode) and arrangerEditor (Open Arranger Editor), for the "
 					"signature "
 					"track signatureLock (Lock) and "
 					"signatureOptions (Signature Track Options), and for "
-					"folders groupEditing (Group Editing). Mute and solo always show on tracks with a channel; a type "
-					"left out shows none.",
+					"folders groupEditing (Group Editing). Mute and solo always show on tracks with a channel, Mute on "
+					"folders and video tracks; a type left out shows none.",
 					Json{{"type", "object"},
 						{"additionalProperties",
 							{{"type", "array"},
@@ -1818,18 +2274,23 @@ namespace gnubase::engine::settings
 									{{"type", "string"},
 										{"enum",
 											{"mute", "solo", "record", "monitor", "read", "write", "trim", "volume",
-												"pan", "timeBase", "midiChannel", "output", "tempoTrack",
-												"currentTempo", "tempoType", "timeFormat", "timeOffsetOn", "timeOffset",
+												"pan", "timeBase", "lock", "midiChannel", "output", "tempoTrack",
+												"tempoLock", "currentTempo", "tempoType", "tempoLowerLimit",
+												"tempoUpperLimit", "timeFormat", "timeOffsetOn", "timeOffset",
 												"setTimeOffset", "transposeMute", "keepInOctave", "transposeLock",
-												"chordRecord", "chordMute", "chordAudition", "showScales",
-												"addPositionMarker", "addCycleMarker", "activateMarkerTrack",
-												"markerLocate", "markerCycle", "markerZoom", "groupEditing",
-												"signatureLock", "signatureOptions", "arrangerChain", "arrangerItem",
-												"arrangerRepeat", "arrangerMode", "arrangerEditor", "editInPlace",
-												"program", "channelConfiguration"}}}}}}},
+												"chordRecord", "chordMute", "chordAudition", "resolveDisplayConflicts",
+												"showScales", "addPositionMarker", "addCycleMarker",
+												"activateMarkerTrack", "markerLocate", "markerCycle", "markerZoom",
+												"groupEditing", "signatureLock", "signatureOptions", "arrangerChain",
+												"arrangerItem", "arrangerRepeat", "arrangerMode", "arrangerEditor",
+												"editInPlace", "latencyCompensation", "program", "channelConfiguration",
+												"editInstrument", "instrument", "showThumbnails",
+												"showFrameNumbers"}}}}}}},
 					Json{{"audio", {"mute", "solo", "record", "monitor", "read", "write", "channelConfiguration"}},
-						{"instrument", {"mute", "solo", "record", "monitor", "read", "write"}},
-						{"midi", {"mute", "solo", "record", "monitor", "read", "write"}},
+						{"instrument",
+							{"mute", "solo", "record", "monitor", "read", "write", "editInstrument",
+								"latencyCompensation"}},
+						{"midi", {"mute", "solo", "record", "monitor", "read", "write", "latencyCompensation"}},
 						{"group", {"mute", "solo", "read", "write", "channelConfiguration"}},
 						{"effect", {"mute", "solo", "read", "write", "channelConfiguration"}},
 						{"folder", {"mute", "solo", "read", "groupEditing"}},
@@ -1837,22 +2298,25 @@ namespace gnubase::engine::settings
 							{"addPositionMarker", "addCycleMarker", "activateMarkerTrack", "markerLocate",
 								"markerCycle", "markerZoom"}},
 						{"ruler", {"timeFormat", "timeOffsetOn", "timeOffset", "setTimeOffset"}},
-						{"tempo", {"tempoTrack", "currentTempo", "tempoType"}},
+						{"tempo", {"tempoTrack", "tempoLock", "currentTempo", "tempoType"}},
 						{"signature", {"signatureLock", "signatureOptions"}},
 						{"transpose", {"transposeMute", "keepInOctave", "timeBase", "transposeLock"}},
-						{"chord", {"chordRecord", "chordMute", "showScales", "timeBase", "chordAudition"}},
+						{"chord",
+							{"chordRecord", "chordMute", "resolveDisplayConflicts", "showScales", "timeBase",
+								"chordAudition"}},
 						{"arranger",
 							{"arrangerMode", "timeBase", "arrangerChain", "arrangerItem", "arrangerRepeat",
-								"arrangerEditor"}}}},
+								"arrangerEditor"}},
+						{"video", {"mute", "lock", "showThumbnails", "showFrameNumbers"}}}},
 				{"ui.trackWidths",
 					"The widths in the track list's rows, in dp: name, the track name's for every track type (20 to "
 					"400), and controls, by track type, the width of its controls area (0 to 800), whose controls go "
 					"onto more lines when they don't fit. A width left out uses the type's default: 120, except marker "
-					"and ruler tracks' 140, the tempo track's 144 and the chord and arranger tracks' 160. output is "
-					"the width of the MIDI tracks' Output Group and Channel (60 to 400, default 142): the output "
-					"control's, and with the channel control beside it the two together (reference manual p. 191). A "
-					"width outside those limits, such as one a later GNUbase widened them for, is held at the limit "
-					"when the file is read.",
+					"and ruler tracks' 140, the tempo track's 168 and the chord, arranger and video tracks' 160. "
+					"output is the width of the MIDI tracks' Output Group and Channel (60 to 400, default 142): the "
+					"output control's, and with the channel control beside it the two together (reference manual p. "
+					"191). A width outside those limits, such as one a later GNUbase widened them for, is held at the "
+					"limit when the file is read.",
 					Json{{"type", "object"},
 						{"properties",
 							{{"name", {{"type", "number"}, {"minimum", 20}, {"maximum", 400}}},
@@ -1865,8 +2329,8 @@ namespace gnubase::engine::settings
 						{"controls",
 							{{"audio", 120}, {"instrument", 120}, {"rackInstrument", 120}, {"midi", 120},
 								{"group", 120}, {"effect", 120}, {"vca", 120}, {"folder", 120}, {"marker", 140},
-								{"ruler", 140}, {"tempo", 144}, {"signature", 120}, {"transpose", 120}, {"chord", 160},
-								{"arranger", 160}}}}},
+								{"ruler", 140}, {"tempo", 168}, {"signature", 120}, {"transpose", 120}, {"chord", 160},
+								{"arranger", 160}, {"video", 160}}}}},
 				{"ui.trackControlGroups",
 					"The track list's controls that stay side by side, by track type: each a list of two or more "
 					"controls that are next to each other in ui.trackControls (the track controls settings dialog's "
@@ -1883,6 +2347,15 @@ namespace gnubase::engine::settings
 					"controls (ui.trackControls), groups (ui.trackControlGroups) and widths (ui.trackWidths) it "
 					"sets. Switch Presets in the track list recalls one of them.",
 					Json{{"type", "object"}, {"additionalProperties", {{"type", "object"}}}}, Json::object()},
+				{"editing.recordSelectedMidi",
+					"Enable Record on Selected MIDI Track (reference manual p. 1600): whether a MIDI or instrument "
+					"track is record-enabled while it is selected, so that it plays its MIDI input at once "
+					"(recording.followSelection). On by default.",
+					Json{{"type", "boolean"}}, true, true},
+				{"editing.recordSelectedAudio",
+					"Enable Record on Selected Audio Track (reference manual p. 1600): whether an audio track is "
+					"record-enabled while it is selected (recording.followSelection). Off by default.",
+					Json{{"type", "boolean"}}, false, true},
 				{"ui.upDownSelectsTracksOnly",
 					"Whether Up and Down (track.selectPrevious, track.selectNext) only select tracks; when off, while "
 					"an event or part is selected they also select the first one on the newly selected track "
@@ -1970,6 +2443,15 @@ namespace gnubase::engine::settings
 								{"velocity", {{"type", "integer"}, {"minimum", 1}, {"maximum", 127}}},
 								{"display", {{"type", "string"}, {"enum", Json::array({"piano", "computer"})}}}}}},
 					Json{{"octave", 3}, {"velocity", 100}, {"display", "piano"}}},
+				{"ui.devicePanels",
+					"The panel that the Device Panel sections of the inspector and the mixer show for a MIDI device "
+					"(reference manual p. 1116, docs/features/midi-devices.md), by the device's name.",
+					Json{{"type", "object"}, {"additionalProperties", {{"type", "string"}}}}, Json::object()},
+				{"ui.talkHold",
+					"How long the Talk button of the Control Room window must be held down for momentary talkback, in "
+					"seconds; a shorter click latches the talkback on or off (reference manual p. 528, "
+					"docs/features/control-room.md).",
+					Json{{"type", "number"}, {"minimum", 0}}, 1.0},
 				{"ui.workspaces",
 					"The global workspaces, for every project (workspace.* commands, docs/features/workspaces.md): "
 					"each a name and its layout, a copy of ui.layout.",
@@ -1981,8 +2463,9 @@ namespace gnubase::engine::settings
 								{"required", Json::array({"name", "layout"})}}}},
 					Json::array()},
 				{"ui.zoomPresets",
-					"The horizontal zoom presets of the event display, for every project: each a name and the "
-					"seconds the view shows (zoom.savePreset, zoom.renamePreset, zoom.removePreset, "
+					"The horizontal zoom presets of the event display and the audio part editor, for every project: "
+					"each "
+					"a name and the seconds the view shows (zoom.savePreset, zoom.renamePreset, zoom.removePreset, "
 					"zoom.applyPresets).",
 					Json{{"type", "array"},
 						{"items",
@@ -1994,7 +2477,8 @@ namespace gnubase::engine::settings
 					Json::array()},
 				{"ui.zoomToolHorizontalOnly",
 					"Zoom Tool Standard Mode: Horizontal Zooming Only: whether the zoom tool's rectangle zooms the "
-					"event display across only; when off, it zooms the track heights too (docs/features/tools.md).",
+					"event display or the audio part editor across only; when off, it zooms the track heights or the "
+					"lanes' heights too (docs/features/tools.md).",
 					Json{{"type", "boolean"}}, true, true},
 			};
 			// A measurement preset holds only the meter display's thresholds, each as its setting takes it.
@@ -2111,7 +2595,8 @@ namespace gnubase::engine::settings
 		// The engine emits these events (Engine::settingsChanged).
 		const std::string portEvents =
 			"A change of audio.portSettings also sends audio.ports as the event audio.portsChanged, one of "
-			"midi.portSettings midi.ports as midi.changed, once the MIDI ports are listed.";
+			"midi.portSettings or midi.windowsMidiServices midi.ports as midi.changed, once the MIDI ports are "
+			"listed.";
 		const Json keyAndValue = {{"type", "object"},
 			{"properties", {{"key", {{"type", "string"}}}, {"value", {{"description", "The setting's value."}}}}},
 			{"required", Json::array({"key", "value"})}};

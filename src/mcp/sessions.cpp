@@ -16,6 +16,12 @@ namespace gnubase::mcp
 	{
 		{
 			const std::scoped_lock lock(m_mutex);
+			// The whole list, many times a second while automation plays: only the newest says anything, and the
+			// older ones would push the other events out (#2874).
+			if (event.name == "automation.values")
+				m_events.erase(std::remove_if(m_events.begin(), m_events.end(),
+								   [](const engine::Event& each) { return each.name == "automation.values"; }),
+					m_events.end());
 			if (m_events.size() == m_capacity)
 			{
 				m_events.pop_front();

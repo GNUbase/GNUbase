@@ -92,6 +92,7 @@
 			arranger = {}, -- one per project (reference manual p. 164)
 			transpose = {}, -- one per project (reference manual p. 165)
 			chord = {}, -- one per project (reference manual p. 1319)
+			video = {"name", "count"}, -- at most two per project (reference manual p. 166)
 			vca = {"projectFolder", "name", "count"}, -- reference manual p. 154
 		}
 
@@ -120,6 +121,10 @@
 				["quadro+LFE"] = gnubase.ui.translate{id="format.quadroLfe"},
 				["6.0 cine"] = gnubase.ui.translate{id="format.cine60"},
 				["6.0 music"] = gnubase.ui.translate{id="format.music60"},
+				["1OA"] = gnubase.ui.translate{id="format.ambisonics1"},
+				["2OA"] = gnubase.ui.translate{id="format.ambisonics2"},
+				["3OA"] = gnubase.ui.translate{id="format.ambisonics3"},
+				["4OA"] = gnubase.ui.translate{id="format.ambisonics4"},
 			}
 			return labels[name] or name
 		end
@@ -135,9 +140,18 @@
 			return labels[name] or name
 		end
 
-		local function option(value, text, selected, userData)
+		local function option(value, text, selected, userData, tag)
 			return '<option value="' .. escape(value) .. '"' .. (selected and " selected" or "") ..
-				(userData and ' data-i18n-user=""' or "") .. ">" .. escape(text) .. "</option>"
+				(userData and ' data-i18n-user=""' or "") .. ">" .. escape(text) .. (tag or "") .. "</option>"
+		end
+
+		-- An instrument's format as a tag beside its name; processor.list's have none, they are built in.
+		local function formatTag(plugin)
+			if plugin.external then
+				return ' <span class="name-tag">' .. escape(gnubase.ui.translate{id="plugin.external"}) .. "</span>"
+			end
+			local name = plugin.format and plugin.format:upper() or gnubase.ui.translate{id="plugin.builtIn"}
+			return ' <span class="name-tag">' .. escape(name) .. "</span>"
 		end
 
 		local function dropdown(id, options)
@@ -162,10 +176,10 @@
 
 		-- Where a new track's channel can play: output busses, group and effect channels, or for MIDI tracks the instrument
 		-- channels. The engine's defaults are selected: the main output, or for MIDI none.
-		local function childOptions(options, project, parent, name)
+		local function childOptions(options, project, parent, name, selected)
 			for _, bus in ipairs(project.busses) do
 				if bus.parent == parent then
-					options[#options + 1] = option(bus.id, name .. " / " .. bus.name, false, true)
+					options[#options + 1] = option(bus.id, name .. " / " .. bus.name, selected == tostring(bus.id), true)
 				end
 			end
 		end
@@ -173,8 +187,10 @@
 		local function outputs(project, type)
 			if type == "midi" then
 				local options = {option(0, gnubase.ui.translate{id="addTrack.notConnected"}, true)}
+				local returns = {} -- the returns that play a further output of an instrument take no MIDI
+				for _, channel in ipairs(project.channels) do returns[channel.id] = channel.instrumentOutput end
 				for _, track in ipairs(project.tracks) do
-					if track.type == "instrument" or track.type == "rackInstrument" then
+					if (track.type == "instrument" or track.type == "rackInstrument") and not returns[track.channel] then
 						options[#options + 1] = option(track.channel, track.name, false, true)
 					end
 				end
@@ -196,19 +212,45 @@
 			return options
 		end
 
+		-- A speaker of a bus (its speakers in project.get) as the input lists name it.
+		local function speakerLabel(name)
+			local labels = {
+				L = gnubase.ui.translate{id="speaker.left"},
+				R = gnubase.ui.translate{id="speaker.right"},
+				C = gnubase.ui.translate{id="speaker.center"},
+				Ls = gnubase.ui.translate{id="speaker.leftSurround"},
+				Rs = gnubase.ui.translate{id="speaker.rightSurround"},
+				Cs = gnubase.ui.translate{id="speaker.centerSurround"},
+				Sl = gnubase.ui.translate{id="speaker.sideLeft"},
+				Sr = gnubase.ui.translate{id="speaker.sideRight"},
+			}
+			return labels[name] or name
+		end
+
+		-- The input busses that an audio track of the format can record, for a mono one also each channel of a wider bus
+		-- as "bus:channel" (reference manual p. 472). Without a selected one the engine's default, the first bus, is.
+		local function inputs(project, format, selected)
+			local options = {option(0, gnubase.ui.translate{id="addTrack.noBus"}, selected == "0")}
+			for _, bus in ipairs(project.busses) do
+				if bus.direction == "input" and bus.parent == 0 then
+					selected = selected or tostring(bus.id)
+					options[#options + 1] = option(bus.id, bus.name, selected == tostring(bus.id), true)
+					for channel, speaker in ipairs(format == "mono" and #bus.speakers > 1 and bus.speakers or {}) do
+						local value = bus.id .. ":" .. channel - 1
+						options[#options + 1] = option(value, bus.name .. " - " .. speakerLabel(speaker),
+							selected == value, true)
+					end
+					childOptions(options, project, bus.id, bus.name, selected)
+				end
+			end
+			return options
+		end
+
 		-- The controls of the settings, by name.
 		local builders = {
 			input = function(project)
-				local options = {option(0, gnubase.ui.translate{id="addTrack.noBus"})}
-				local first = true
-				for _, bus in ipairs(project.busses) do
-					if bus.direction == "input" and bus.parent == 0 then
-						options[#options + 1] = option(bus.id, bus.name, first, true) -- the engine's default
-						childOptions(options, project, bus.id, bus.name)
-						first = false
-					end
-				end
-				return field(gnubase.ui.translate{id="addTrack.audioInputs"}, dropdown("track-input", options))
+				return field(gnubase.ui.translate{id="addTrack.audioInputs"},
+					dropdown("track-input", inputs(project, "stereo")))
 			end,
 			-- The track's MIDI input, as channel.set's midiInput: then the visible input ports, by the names they show as
 			-- (reference manual p. 348), as the inspector lists them.
@@ -227,7 +269,7 @@
 			instrument = function()
 				local options = {option("", gnubase.ui.translate{id="addTrack.noInstrument"}, true)}
 				for _, processor in ipairs(dialog.instruments) do
-					options[#options + 1] = option(processor.id, processor.name, false, true)
+					options[#options + 1] = option(processor.id, processor.name, false, true, formatTag(processor))
 				end
 				return field(gnubase.ui.translate{id="addTrack.instrument"}, dropdown("track-instrument", options))
 			end,
@@ -240,7 +282,8 @@
 				for _, name in ipairs(dialog.formats) do
 					options[#options + 1] = option(name, formatLabel(name), name == "stereo")
 				end
-				return field(gnubase.ui.translate{id="addTrack.configuration"}, dropdown("track-format", options))
+				return field(gnubase.ui.translate{id="addTrack.configuration"}, '<select id="track-format" ' ..
+					'onchange="AddTrack.format(document)">' .. table.concat(options) .. "</select>")
 			end,
 			output = function(project, type)
 				return field(gnubase.ui.translate{id="addTrack.outputRouting"},
@@ -311,6 +354,11 @@
 					end
 				end
 			end
+			-- The hardware instruments this computer has set up (reference manual p. 49).
+			for _, external in ipairs(gnubase.externalInstrument.list().instruments) do
+				dialog.instruments[#dialog.instruments + 1] = {id = "externalInstrument:" .. external.name,
+					name = external.name, external = true}
+			end
 			-- Group Track, Effect Track and VCA Track to Selected Tracks open the page with the tracks to route or link.
 			dialog.forType = document:GetAttribute("type")
 			dialog.tracks = {}
@@ -339,6 +387,22 @@
 			document:GetElementById("track-fields").inner_rml = table.concat(rml)
 			document:GetElementById("add-track-message").inner_rml = ""
 			dialog.groupChannel(document)
+		end
+
+		-- Another configuration: an audio track's inputs are the ones for it, with the choice kept if it still is one;
+		-- a channel of a bus, which only a mono track takes, becomes the bus.
+		function dialog.format(document)
+			local list = document:GetElementById("track-input")
+			if list == nil then
+				return
+			end
+			local format, selected = valueOf(document, "track-format"), valueOf(document, "track-input")
+			if format ~= "mono" and selected ~= nil then
+				selected = selected:match("^%d+")
+			end
+			local options = table.concat(inputs(gnubase.project.get(), format, selected))
+			Element.As.ElementFormControlSelect(list):RemoveAll()
+			list.inner_rml = options
 		end
 
 		-- A folder's configuration and output apply to its group channel only.
@@ -371,7 +435,9 @@
 				result.groupChannel = channel
 			end
 			if channel then
-				result.input = idOf(document, "track-input")
+				local input, single = (valueOf(document, "track-input") or ""):match("^(%d+):?(%d*)$")
+				result.input = math.tointeger(tonumber(input))
+				result.inputChannel = math.tointeger(tonumber(single))
 				result.output = idOf(document, "track-output")
 				result.format = valueOf(document, "track-format")
 			end
@@ -461,10 +527,20 @@
 				each.index = index and index + i - 1
 				commands[i] = {command = creators[dialog.type] or "track.add", parameters = each}
 			end
-			local ok, result = pcall(gnubase.history.transaction, {description = "Add Track", commands = commands})
+			local ok, result = pcall(gnubase.history.transaction, {description = gnubase.ui.translate{id="undo.dialog.addTrack"}, commands = commands})
 			if not ok then
 				document:GetElementById("add-track-message").inner_rml = escape(result)
-			elseif document:GetElementById("keep-open"):HasAttribute("checked") then
+				return
+			end
+			-- The new tracks are selected, but not an effect track for a send: the channel whose send it is stays.
+			if dialog.send == nil then
+				local added = {}
+				for i, each in ipairs(result.results) do
+					added[i] = each.track.id
+				end
+				gnubase.ui.selectAddedTracks{tracks = added}
+			end
+			if document:GetElementById("keep-open"):HasAttribute("checked") then
 				if dialog.below ~= nil and not track.projectFolder then
 					dialog.below = result.results[count].track.id
 				end
@@ -477,11 +553,11 @@
 		end
 	</script>
 </head>
-<body onshow="AddTrack.load(document)" data-i18n-document-title="addTrack.title">
+<body data-i18n-help="help.dialog.addTrack" onshow="AddTrack.load(document)" data-i18n-document-title="addTrack.title">
 	<dialog id="add-track-dialog">
 		<div class="dialog-titlebar" data-i18n="addTrack.title"/>
 		<div class="content">
-			<listview id="track-types" value="audio" onchange="AddTrack.show(document, element:GetAttribute('value'))">
+			<listview id="track-types" value="audio" data-i18n-label="addTrack.type" onchange="AddTrack.show(document, element:GetAttribute('value'))">
 				<listitem id="type-audio" value="audio" class="selected" data-i18n="addTrack.typeAudio"/>
 				<listitem id="type-instrument" value="instrument" data-i18n="addTrack.typeInstrument"/>
 				<listitem id="type-sampler" value="sampler" data-i18n="addTrack.typeSampler"/>
@@ -497,6 +573,7 @@
 				<listitem id="type-arranger" value="arranger" data-i18n="addTrack.typeArranger"/>
 				<listitem id="type-transpose" value="transpose" data-i18n="addTrack.typeTranspose"/>
 				<listitem id="type-chord" value="chord" data-i18n="addTrack.typeChord"/>
+				<listitem id="type-video" value="video" data-i18n="addTrack.typeVideo"/>
 				<listitem id="type-vca" value="vca" data-i18n="addTrack.typeVca"/>
 			</listview>
 			<div id="track-fields"/>

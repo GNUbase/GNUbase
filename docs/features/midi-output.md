@@ -9,6 +9,8 @@ directly or through a MIDI device, and so can the metronome's MIDI click.
   clears the other, and giving both in one call is refused. Only MIDI channels have it. `project.get` shows it with the
   channel, the project file keeps it in GNUbase's entry, and undo takes it back. A port that isn't connected keeps the
   routing and plays nothing.
+- **MPE.** A port can have an MPE zone (`midi.setPort` `mpeOutput`), in which each note that plays there gets a MIDI
+  channel to itself: [note-expression.md](note-expression.md), "MPE output".
 - **Inspector and track-list choices.** Output Routing lists instrument tracks, visible connected output ports by their
   display names, and installed MIDI devices. Choosing a device clears the track's direct output and port so it plays
   through that device; choosing Not Connected clears all three. Shift+Alt applies the choice to every selected MIDI
@@ -55,15 +57,17 @@ directly or through a MIDI device, and so can the metronome's MIDI click.
 - **Reset on Stop** (pp. 352, 1610), the MIDI preference `midi.resetOnStop`, is off by default. Activate it on the
   Preferences MIDI page to request that reset when playback or a count-in stops. Both Stop and Start/Stop use it,
   including a stop followed by a restart before another audio block. Automatic stops, such as Stop after Automatic Punch
-  Out, reset on the first stopped block. With the preference off, stopping still ends notes as before and leaves
-  controller values in place. Automatic resets queue hardware messages through the same sender as playback; the audio
-  thread never opens ports, locks or sends to the hardware itself.
+  Out, reset on the first stopped block. With the preference off, stopping still ends notes as before and puts back
+  only the pedals, modulation and pitch bend that playback left away from rest ([playback.md](playback.md)). Automatic
+  resets queue hardware messages through the same sender as playback; the audio thread never opens ports, locks or
+  sends to the hardware itself.
 - **The events** are the ones the track's channel sends to an instrument: its parts' and its input's, after its MIDI
   modifiers, inserts and mute, on the track's MIDI channel (`midiChannel`, [mixer.md](mixer.md)), with the note-offs it
   sends where playback stops or jumps, and its program, bank, MIDI volume and pan. They become MIDI 1.0 messages as
-  `midi.capture` shows them (`MidiTap::toMidi1`). A channel that leaves a port, routed elsewhere or removed or with
-  another project loaded, ends the notes it started there in the first block without it, except those another
-  channel on that port still holds (`MidiPorts::release`), as tracks that leave an instrument do.
+  `midi.capture` shows them (`MidiTap::toMidi1`); a port that speaks MIDI 2.0 gets them at full resolution instead
+  ([windows-midi-services.md](windows-midi-services.md#midi-20-messages)). A channel that leaves a port, routed
+  elsewhere or removed or with another project loaded, ends the notes it started there in the first block without it,
+  except those another channel on that port still holds (`MidiPorts::release`), as tracks that leave an instrument do.
 - **Drum sounds** (reference manual pp. 1236, 1238): a MIDI or instrument track's drum map sound whose output
   (`drumMap.set` sounds' `output`) names something of its own plays there instead of on the track's output, a port or an
   instrument: a MIDI output port by its key, as `channel.set` `midiPort` takes it, or an instrument track's channel as
@@ -95,9 +99,15 @@ directly or through a MIDI device, and so can the metronome's MIDI click.
   command has yet (`MidiPorts::outputSlot`). The port opens then if it is there, and otherwise once it is plugged in:
   `midi.refresh`, which runs on its own when a backend's ports change, opens the slots' ports that came and closes
   those that went, so a port plugged in after the routing plays at once and one that went and came back opens again.
-  Meanwhile what the slot gets is dropped. The outputs close with the engine.
+  Meanwhile what the slot gets is dropped.
+- **Quitting** (#2944). The outputs close with the engine, also during playback. Once the audio device has stopped,
+  `MidiPorts` sends what is still queued, then the note-offs and pedal releases (CC 64, 66 and 69) of what each output
+  holds, which it knows from what it sent there, due 10 ms after the last message, as ports that schedule by time may
+  swap messages due at the same time. It then waits, a second at most, until the ports have sent it all
+  (`midi::Output::flush`), as a port that closes drops what is due later.
 
-Tests: `tests/midioutput_tests.cpp` plays MIDI tracks to dummy loopback ports through the dummy device, offline, and
+Tests: `tests/midioutput_tests.cpp` plays MIDI tracks to dummy loopback ports through the dummy device, offline, quits
+during playback with a note and a pedal held, and
 checks the messages' times, the output latency and MIDI channel, that one and four processing threads give the same
 messages at the same times, the note-offs of a channel that leaves the port, a port that isn't connected, undo, saving
 and loading, and the routing's rules; a port plugged in after the routing, and one unplugged and plugged in again, whose

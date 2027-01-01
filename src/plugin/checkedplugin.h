@@ -30,8 +30,10 @@ namespace gnubase::plugin
 								public Tail,
 								public Render,
 								public KeySwitches,
+								public NoteExpressions,
 								public Voices,
 								public ContextMenu,
+								public MenuPopup,
 								public RemoteControls,
 								public Gui,
 								public TrackInfoListener,
@@ -170,8 +172,8 @@ namespace gnubase::plugin
 			if (wrapped == nullptr)
 				return nullptr;
 			if (void* checked = provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames,
-					Params, State, Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, RemoteControls,
-					Gui, TrackInfoListener, LowLatency>(this, id))
+					Params, State, Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, MenuPopup,
+					RemoteControls, Gui, TrackInfoListener, LowLatency, NoteExpressions>(this, id))
 				return checked;
 			return wrapped;
 		}
@@ -329,6 +331,15 @@ namespace gnubase::plugin
 			return keys != nullptr ? keys->keySwitches() : std::vector<KeySwitch>{};
 		}
 
+		// NoteExpressions
+		std::vector<NoteExpressionInfo> noteExpressions(uint32_t port, uint32_t channel) override
+		{
+			auto* expressions =
+				checked<NoteExpressions>("NoteExpressions::noteExpressions: not on the main thread or before init");
+			return expressions != nullptr ? expressions->noteExpressions(port, channel)
+										  : std::vector<NoteExpressionInfo>{};
+		}
+
 		// ConfigurableAudioPorts
 		bool applyAudioPortRequests(const std::vector<AudioPortRequest>& requests) override
 		{
@@ -386,6 +397,14 @@ namespace gnubase::plugin
 			auto* menu =
 				checked<ContextMenu>("ContextMenu::performContextMenuAction: not on the main thread or before init");
 			return menu != nullptr && menu->performContextMenuAction(param, action);
+		}
+
+		// MenuPopup
+		void hostMenuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept override
+		{
+			auto* menu = checked<MenuPopup>("MenuPopup::hostMenuClosed: not on the main thread or before init");
+			if (menu != nullptr)
+				menu->hostMenuClosed(popup, chosen, action);
 		}
 
 		// RemoteControls

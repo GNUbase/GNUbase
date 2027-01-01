@@ -12,6 +12,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -25,6 +26,7 @@ namespace gnubase::engine
 {
 	struct RenderSnapshot;
 	struct RenderChannel;
+	struct RenderPlace;
 
 	// A fade on a stretch of the timeline, in the project's samples: a fade in is silent before start and at full
 	// volume from end on, a fade out at full volume before start and silent from end on.
@@ -92,6 +94,10 @@ namespace gnubase::engine
 	// treatMutedLikeDeleted is the user setting editing.treatMutedAudioLikeDeleted (reference manual pp. 228, 1597).
 	Playlist makePlaylist(const RenderSnapshot& snapshot, const RenderChannel& channel, bool treatMutedLikeDeleted);
 
+	// Where makePlaylist has each event of a track play, by id, with the pieces of a split joined.
+	std::map<ObjectId, RenderPlace> eventPlaces(
+		const RenderSnapshot& snapshot, const RenderChannel& channel, bool treatMutedLikeDeleted);
+
 	// A playlist of only the given events of a track's playlist: each layer keeps the entries of those events, with
 	// the fades and crossfade curves the whole track's playlist built for them. For auditioning chosen events.
 	Playlist onlyEvents(const Playlist& playlist, const std::set<ObjectId>& events);
@@ -130,6 +136,8 @@ namespace gnubase::engine
 		{
 			ObjectId channel = 0;
 			std::shared_ptr<const Playlist> playlist;
+			// Opens what its playlist plays instead of the media file, such as an audio CD's track.
+			std::function<std::unique_ptr<AudioFileReader>()> source = nullptr;
 		};
 
 		// Voices per track, and the disk stream buffer of each. Where events crossfade, two entries play at once.
@@ -142,12 +150,15 @@ namespace gnubase::engine
 		struct Warp
 		{
 			std::vector<dsp::WarpPoint> map;
-			dsp::StretchPreset preset = dsp::StretchPreset::Quality;
-			std::vector<dsp::PitchPoint> pitch; // global transposition (#1368)
+			dsp::StretchAlgorithm algorithm;
+			std::vector<dsp::PitchPoint> pitch;      // global transposition (#1368) and pitch edits (#183)
+			std::vector<dsp::FormantPoint> formants; // formant shifts of pitch segments (#183)
+			std::vector<dsp::GainPoint> gains;       // volumes and mutes of pitch segments (#183)
 
 			bool operator==(const Warp& other) const
 			{
-				return map == other.map && preset == other.preset && pitch == other.pitch;
+				return map == other.map && algorithm == other.algorithm && pitch == other.pitch &&
+					formants == other.formants && gains == other.gains;
 			}
 		};
 
@@ -156,13 +167,44 @@ namespace gnubase::engine
 		void setTracks(std::vector<Track> tracks, std::map<ObjectId, std::string> mediaPaths, double sampleRate,
 			std::map<ObjectId, Warp> warps = {});
 
-		// Any thread but the audio thread: positions voices for the playback path from cue.position on. Call it when
-		// playback is about to start, after a locate, and regularly while playing.
-		void cue(const Cue& cue);
+		// Any thread but the audio thread: opens the clips' files from now on with open instead of
+		// AudioFileReader::open, for tests with a disk that doesn't answer.
+		using OpenFile = std::function<std::unique_ptr<AudioFileReader>(const std::string& path)>;
+		void setOpenFile(OpenFile open);
+
+		// A channel whose source may read ahead of the audio thread (#1866): where in the project it has got to, for
+		// any thread, or -1 if that isn't known, how many frames ahead that may be at most, and how many frames past
+		// it the source may have read already, for a block that is still being processed.
+		struct ReadAhead
+		{
+			std::function<time::Samples()> position;
+			time::Samples most = 0;
+			time::Samples block = 0;
+		};
+		// Command thread: those channels. While playing, cue goes on for them from where they have got to.
+		void setReadAhead(std::map<ObjectId, ReadAhead> channels);
+
+		// Any thread but the audio thread: positions voices for the playback path from the cue's position on. Call it
+		// when playback is about to start, after a locate, and regularly while playing.
+		void cue(const Cue& everyTrack);
 
 		// Any thread but the audio thread: waits until every voice's buffer is full, or the timeout passes. Offline
 		// rendering waits before each block, so it never drops out and renders the same every time.
 		bool waitUntilBuffered(std::chrono::milliseconds timeout);
+
+		// Any thread but the audio thread: the files that waitUntilBuffered still waits for.
+		std::set<std::string> unbuffered() const;
+
+		// Any thread but the audio thread: the files that the blocks since the last call played as silence, wholly or
+		// in part, as they couldn't be opened, reading them failed, or they ended before the length their header gives.
+		std::set<std::string> takeSilenced();
+
+		// Any thread but the audio thread: the files that the tracks' playlists play.
+		std::set<std::string> files() const;
+
+		// The thread that destroys this: whether the destructor leaves disk threads that are stuck in a read to
+		// themselves instead of waiting for them (#3193). They end, and close their files, once the read does.
+		void abandonReads(bool abandon) { m_abandonReads = abandon; }
 
 		// Command thread: the voices open, each with its disk stream.
 		size_t voices() const;
@@ -191,14 +233,23 @@ namespace gnubase::engine
 			uint64_t cues = 0;                      // command side
 		};
 
-		// Audio thread, around every block.
-		void beginBlock() noexcept;
-		void endBlock() noexcept;
+		// Audio thread, around every block. While other threads may read voices between and during the blocks (#1866),
+		// the voices stay as they are: a block takes the newest ones only with renew, when none of those threads is at
+		// work, and gives them up only without keep.
+		void beginBlock(bool renew = true) noexcept;
+		void endBlock(bool keep = false) noexcept;
+		// Audio thread: whether a cue has changed the voices since the block that keeps them.
+		bool stale() const noexcept { return m_tables.stale(); }
 
-		// Audio thread, between beginBlock and endBlock: a voice of the channel's that reads media from frame, or
-		// else the one that will soonest within the next frames (lead says after how many), or none.
+		// Audio or prefetch thread, between beginBlock and endBlock or while they keep the voices: a voice of the
+		// channel's that reads media from frame, or else the one that will soonest within the next frames (lead says
+		// after how many), or none.
 		Voice* take(
 			ObjectId channel, ObjectId media, time::Samples frame, time::Samples frames, time::Samples& lead) noexcept;
+		// As take, but only looks: whether more than others voices of the channel's have media ready to read from a
+		// frame from first to last.
+		bool canRead(
+			ObjectId channel, ObjectId media, time::Samples first, time::Samples last, size_t others) const noexcept;
 		void missed(time::Samples frames) noexcept; // frames played as silence for want of a voice
 		uint64_t block() const noexcept { return m_block.load(std::memory_order_relaxed); }
 
@@ -224,12 +275,15 @@ namespace gnubase::engine
 		std::vector<Point> points(const Playlist& playlist, const Cue& cue) const;
 		// The position frames of playback after the cursor.
 		static time::Samples ahead(const Cue& cue, time::Samples frames);
-		std::shared_ptr<Voice> open(ObjectId channel, ObjectId media, time::Samples frame);
+		std::shared_ptr<Voice> open(const Track& track, ObjectId media, time::Samples frame);
 		void retire(const std::shared_ptr<Voice>& voice);
+		std::string fileOf(ObjectId media) const; // for messages; under m_mutex
 		// Takes the voice from the audio thread to reposition or retire it, unless its state is no longer seen.
 		static bool claim(Voice& voice, uint64_t seen);
-		// Positions a claimed or new voice at frame, waiting there for the audio thread.
+		// Positions a claimed voice at frame, waiting there for the audio thread.
 		static void place(Voice& voice, time::Samples frame);
+		// Hands a voice whose stream is at frame to the audio thread, which may read it from there.
+		static void waitAt(Voice& voice, time::Samples frame);
 		// Audio thread: takes the voice to read from next on, unless its state is no longer seen.
 		bool startReading(Voice& voice, uint64_t seen, time::Samples next) const noexcept;
 
@@ -243,14 +297,22 @@ namespace gnubase::engine
 		std::map<ObjectId, Warp> m_warps;
 		std::set<ObjectId> m_unreadable; // media that failed to open, not retried until the tracks change
 		double m_sampleRate = 48000.0;
+		std::map<ObjectId, ReadAhead> m_readAhead;
+		OpenFile m_openFile = &AudioFileReader::open;
 		std::unique_ptr<DiskStreamer> m_streamer; // started with the first voice
+		bool m_abandonReads = false;
 		std::vector<std::shared_ptr<Voice>> m_voices;
 		uint64_t m_retiredDropouts = 0;
+		// For takeSilenced, since its last call: media that cues wanted a voice for and couldn't open, the files of
+		// retired voices that lost frames, and m_missedFrames then.
+		std::set<ObjectId> m_unopened;
+		std::set<std::string> m_lostFiles;
+		uint64_t m_missedBefore = 0;
 
 		rt::SnapshotPublisher<VoiceTable> m_tables;
 		std::atomic<uint64_t> m_block{0};
 		std::atomic<uint64_t> m_missedFrames{0};
-		const VoiceTable* m_table = nullptr; // audio thread, during a block
+		const VoiceTable* m_table = nullptr; // the audio thread's, during a block or as long as endBlock keeps it
 	};
 
 	// Plays an audio track's playlist into its channel node, on top of the node's input.
@@ -260,6 +322,8 @@ namespace gnubase::engine
 		TrackPlayer(std::shared_ptr<const Playlist> playlist, ObjectId channel, Playback& playback);
 
 		void process(const graph::ProcessContext& context) noexcept override;
+		// Whether every entry in the block has a voice.
+		bool readyAhead(const graph::TransportBlock& transport) const noexcept override;
 
 	protected:
 		void prepare(double sampleRate, uint32_t maxFrames) override;

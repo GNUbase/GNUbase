@@ -2,6 +2,7 @@
 #pragma once
 
 #include "engine/audio/heardagain.h"
+#include "engine/audio/midifilter.h"
 #include "engine/audio/transportjumps.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/graph/processor.h"
@@ -10,6 +11,7 @@
 #include "engine/processors/builtinplugin.h"
 #include "engine/processors/midieffects.h"
 #include "platform/rt/snapshotpublisher.h"
+#include "platform/rt/spscqueue.h"
 #include "plugin/events.h"
 #include "plugin/extensions.h"
 #include "plugin/plugin.h"
@@ -60,9 +62,10 @@ namespace gnubase::engine
 	{
 		int64_t position = std::numeric_limits<int64_t>::min(); // where it was; the minimum: none of its kind
 		uint32_t value = 0;
-		uint16_t track = 0;  // in MidiSequence::chase
-		uint8_t number = 0;  // the program's, which its kind doesn't hold
-		bool played = false; // one of its kind is at the position and plays there: not chased
+		uint16_t track = 0;   // in MidiSequence::chase
+		uint8_t number = 0;   // the program's, which its kind doesn't hold
+		bool played = false;  // one of its kind is at the position and plays there: not chased
+		bool layered = false; // RenderController::layered
 	};
 
 	// Audio-thread scratch of a chase, sized in setSequence by the kinds the sequence's chase tracks have (its
@@ -72,6 +75,7 @@ namespace gnubase::engine
 		std::vector<ChasedController> chased; // by kind
 		std::vector<uint32_t> order;          // while finding: touched kinds; then chased kinds by time
 		std::vector<uint8_t> resent;          // while chasing tracks heard again: the kinds their channels sent
+		std::vector<uint8_t> expressed;       // while chasing notes: whether an expression lane's value was sent
 		size_t count = 0;                     // order's first count kinds were found, by time
 		size_t sent = 0;                      // order's first sent were sent
 		size_t touched = 0;                   // while finding, order's first touched kinds are those chased holds
@@ -197,7 +201,24 @@ namespace gnubase::engine
 		bool send = false;      // a MIDI send, not an insert
 	};
 
+	// A point of the notes' expression as a jump into a note chases it (#1516). own: not a point but an event of the
+	// track's parts with the same MIDI message, after which an earlier point no longer counts.
+	struct ChasedExpression
+	{
+		int64_t position = 0;
+		double value = 0.0;
+		uint32_t type = plugin::expressionId(plugin::NoteExpression::Volume);
+		bool own = false;
+	};
+
 	class MidiSequencer;
+
+	// A graph node that only makes one node come after another (graph::NodeKind::LayerInput): it passes nothing on.
+	class OrderingNode : public graph::Processor
+	{
+	public:
+		void process(const graph::ProcessContext& /*context*/) noexcept override {}
+	};
 
 	// What a MIDI or instrument track plays, in the project's samples.
 	struct MidiSequence
@@ -216,20 +237,66 @@ namespace gnubase::engine
 		// included, so it doesn't carry a fixed table of every possible kind.
 		mutable ChaseScratch chaseScratch;
 		// A MIDI track routed to an instrument: its chase goes to stripChase() instead of its output, so its strip
-		// knows which pedals are down, and a mute button keeps the values for unmuting (ChannelStrip).
+		// knows which pedals are down, and a mute button keeps the values for unmuting (ChannelStrip), and to its MIDI
+		// sends to other destinations, which nothing else chases.
 		bool chaseIntoStrip = false;
+		// An instrument track's: what the input of the other tracks that play to its instrument holds, those routed to
+		// it and those whose MIDI sends lead there, whose strips may drop it, except for an instrument track's sends,
+		// which don't pass a strip (MidiSequencer::liveControls).
+		struct LiveSource
+		{
+			std::shared_ptr<const LiveControls> controls;
+			bool throughStrip = true;
+		};
+		std::vector<LiveSource> liveSources;
+		// A layered instrument's layer (#1854): the source's sequencer, which the graph runs before this one
+		// (graph::NodeKind::LayerInput), and the filter that what is played into the source passes on its way here.
+		std::shared_ptr<const MidiSequencer> layerSource;
+		InstrumentLayer layer;
+		bool layerMuted = false;                  // RenderChannel::layerMuted
+		std::array<uint16_t, 3> layerPedals = {}; // RenderChannel::layerPedals
+		// Such a layer whose source's parts play through its MIDI inserts or a mute lane (RenderChannel::layerFeed):
+		// what the source plays, which setSequence hands to feeder, a sequencer that plays it for this layer alone,
+		// and the points of the mute lane, or none. What feeder plays, the source's input among it, passes the filter
+		// and the modifiers on its way here.
+		std::unique_ptr<MidiSequence> feed;
+		std::shared_ptr<MidiSequencer> feeder;
+		std::vector<RenderAutomationPoint> feedMute;
 		std::vector<uint32_t> noteOrder;  // filled in by setSequence: indices into notes with a length, by pitch, then
 										  // start
 		std::vector<ChaseLane> noteLanes; // filled in by setSequence: runs of noteOrder, by channel and pitch
-		midi::Modifiers modifiers;        // for the notes played into the track (input); notes has them applied
+		// Filled in by setSequence: the notes' expression to chase with them, by what it changes (its kind: output,
+		// channel, for a note's own expression its pitch, and expression) and then position, and the runs of a kind.
+		std::vector<ChasedExpression> chasedExpressions;
+		std::vector<ChaseLane> expressionLanes;
+		// The number of distinct expression types in the lanes, at least 1: the stride between the expression lanes of
+		// one output, channel and pitch (#1516).
+		uint32_t expressionTypeCount = 1;
+		midi::Modifiers modifiers; // for the notes played into the track (input); notes has them applied
+		midi::HmtType hmtType = midi::HmtType::None; // Hermode tuning: the project's type and depth
+		int hmtDepth = 100;
+		// The track's input transformer, which plays the input after the MIDI thru, and the rules it applies.
+		std::shared_ptr<processors::InputTransformerProcessor> inputTransformer;
+		std::vector<midi::LogicalRules> inputTransformerRules;
 		std::vector<LiveHarmony> liveInput;  // Live Input: what the notes played into the track move to, by position
 		std::vector<LiveDrumNote> drumInput; // RenderChannel::drumInput: by I-note, then by sound; or empty
 		int8_t inputChannel = -1; // the MIDI channel the events played into the track go out on, or -1 for theirs
+		// What of its MIDI thru only records and doesn't play (reference manual pp. 1613, 1615): the messages that
+		// thruFilter leaves out, or with thruOff all of it.
+		MidiFilter thruFilter;
+		bool thruOff = false;
 		// The track's note expression setup (#1513): the input assignment of each expression, by
 		// plugin::NoteExpression, and whether the events played into the track play without their expression.
 		std::array<ExpressionInput, g_pointExpressionNames.size()> expressionInputs;
 		bool expressionBypass = false;
 		bool assignsExpression = false; // filled in by setSequence: an expression has a message
+		// Record MIDI as Note Exp. (#1515): messages no expression has as its input play as their own MIDI expression
+		// kind of the notes held. Overdub Note Exp.: assigned messages play as the expression of the parts' notes that
+		// sound too. Latch Buffer: the assigned expressions' latest values are kept, for the parts' notes that start
+		// while it overdubs.
+		bool expressesMidi = false;
+		bool overdubs = false;
+		bool latches = false;
 		// The track's articulation map (#175): its remote triggers select the sound slot of the notes played into the
 		// track; without slots for none.
 		ArticulationMap articulations;
@@ -261,6 +328,8 @@ namespace gnubase::engine
 		// Filled in by setSequence: changes when another map is assigned or the map's slots change, so that the
 		// notes played into the track start from the default slot again.
 		uint64_t slotsSerial = 0;
+		// The generation of the first graph that plays it (graph::TransportBlock::generation).
+		uint64_t generation = 0;
 	};
 
 	// Which events a jump chases (the midi.chase* user settings): the controller events in effect where playback
@@ -274,6 +343,9 @@ namespace gnubase::engine
 		// Controller events from the whole track, not just the parts under the position and the sound slots' output
 		// events, which are the track's.
 		bool beyondParts = true;
+		// Never Reset Chased Controllers (midi.neverResetChasedControllers, reference manual p. 1610): a stop and a
+		// jump leave the pedals, modulation and pitch bend as playback left them (ControlReset).
+		bool neverReset = false;
 	};
 
 	// Plays a track's MIDI parts as events at their sample offsets, after the events it receives (from MIDI tracks
@@ -290,7 +362,8 @@ namespace gnubase::engine
 	// at the position itself, on any of the tracks chased, and plays there; then the controller events at the position;
 	// then the notes that sound there as they would have if playback had run up to it: of each pitch the last one that
 	// started, with its velocity, until its end, or for a sample if it is an articulation map's key switch that ended
-	// (RenderNote::keySwitch); then the notes that start there. A locate while stopped chases the
+	// (RenderNote::keySwitch), each followed by the last value of each of its expressions since it started, unless a
+	// point there plays; then the notes that start there. A locate while stopped chases the
 	// controller events alone, up to and including those at the cursor. A chase takes a binary search per kind of
 	// event. A registered or assignable controller is chased by its number, as the four control changes it plays as
 	// (#2331): the last value of each registered and assignable parameter the sequence has, one compact slot each
@@ -331,16 +404,24 @@ namespace gnubase::engine
 		// processors::BuiltinFactory every sequencer shares.
 		explicit MidiSequencer(std::shared_ptr<plugin::Factory> effects = nullptr);
 
-		// Command thread: what to play from the next block on. Indexes the notes for chasing, and makes the MIDI
-		// effects its slots hold, keeping those that play in the same slot as before, unless an effect before them in
-		// their chain is new or gone: they would hold notes whose note-offs they never get (#1157).
-		void setSequence(std::unique_ptr<MidiSequence> sequence);
+		// Command thread: what to play from the next block of its graph on (MidiSequence::generation). Indexes the
+		// notes for chasing, and makes the MIDI effects its slots hold, keeping those that play in the same slot as
+		// before, unless an effect before them in their chain is new or gone: they would hold notes whose note-offs
+		// they never get (#1157). blocks: the graphs a block may still run, which keep theirs.
+		void setSequence(std::unique_ptr<MidiSequence> sequence, rt::BlockGenerations blocks = {});
 
 		// Command thread: what jumps chase from the next block on. Nothing until set.
 		void setChase(const MidiChase& chase) noexcept;
 		// Any thread: whether a jump chases events of the kind of event (a controller, program or pitch bend), as
 		// set.
 		bool chasesKindOf(const graph::ProcessEvent& event) const noexcept;
+		// Any thread: MidiChase::neverReset, as set.
+		bool keepsControls() const noexcept;
+		// The controls its MIDI input holds away from rest on the channels they play on.
+		const std::shared_ptr<LiveControls>& liveControls() const noexcept { return m_live; }
+		// Audio thread, after process: those, and those that the input of the other tracks that play to its
+		// instrument holds (MidiSequence::liveSources).
+		const ControlBits& heldLive() const noexcept { return m_heldLive; }
 
 		// The controller events its last block chased with MidiSequence::chaseIntoStrip, at the offset of the jump or
 		// of the segment where its track is heard again (ChaseTrack::heardAgain); empty without. Cleared and filled in
@@ -357,6 +438,26 @@ namespace gnubase::engine
 		const graph::EventBuffer& sendOutput(size_t slot) const noexcept { return m_sendOut[slot % m_sendOut.size()]; }
 		// Audio thread, before processing: forgets held notes and effect voices without moving the playback cursor.
 		void reset() noexcept override;
+		// Any thread while another processes it (a prefetched chain): resets at the start of its next block.
+		void requestReset() noexcept { m_resetRequested.store(true, std::memory_order_release); }
+		// Audio thread, at a chain's restart in the device's block, after it is claimed: the reset a prefetch thread
+		// may have taken on a block that was thrown away (#3209).
+		void resetMidi() noexcept override { requestReset(); }
+
+		// Audio thread: hands the sequencer's next block its input from outside its parts. It waits in a lock-free
+		// queue that the thread that processes the sequencer (the audio thread or a prefetch thread) empties at the
+		// start of its block, after clearing the input (#3209). position is the project position of the device block
+		// that queues it, so that an event of an earlier device block can go to the start of the block that plays it.
+		// Injected: midi.inject's (direct goes to direct(), mpe through the setup, 0 for none); false if the queue
+		// is full, leaving it unqueued. Thru: MIDI thru's state for the block (on, port), then the events it plays;
+		// and the chord pads' events after a source boundary.
+		bool queueInjected(const graph::ProcessEvent& event, uint64_t mpe, bool direct, int64_t position) noexcept;
+		void queueThru(bool on, uint64_t port, int64_t position) noexcept;
+		void queueThruEvent(const graph::ProcessEvent& event, int64_t position) noexcept;
+		void queuePadsBegin(int64_t position) noexcept;
+		void queuePadEvent(const graph::ProcessEvent& event, int64_t position) noexcept;
+		// While no audio thread runs: forgets what waits in the queue, e.g. for a new device.
+		void discardQueued() noexcept;
 
 		// Audio thread: whether the note, channel * 128 + pitch, sounds.
 		bool sounds(uint16_t index) const noexcept;
@@ -380,6 +481,7 @@ namespace gnubase::engine
 					m_sounding[kept++] = m_sounding[i];
 			m_soundingCount = kept;
 			m_inputHeld.fill(false);
+			m_fedEnded.set();
 			forgetEffects();
 		}
 
@@ -393,6 +495,7 @@ namespace gnubase::engine
 			if (instrument == m_instrument)
 				return;
 			m_inputHeld.fill(false);
+			m_fedEnded.set();
 			forgetEffects();
 			m_instrument = instrument;
 		}
@@ -421,10 +524,25 @@ namespace gnubase::engine
 		// MIDI input, so nothing records them. The audio engine fills them before the graph processes a block.
 		graph::EventBuffer& direct() noexcept { return m_direct; }
 
+		// Audio thread, after process: what its input played in the block, after its modifiers, for the layers of the
+		// layered instrument it is the source of (MidiSequence::layerSource).
+		const graph::EventBuffer& playedInput() const noexcept { return m_playedInput; }
+		// Audio thread, after process: what overdubbing and the latch buffer take of the block's input (#1515), for the
+		// recorder: note expression events of an assigned message's values, whose key is g_anyKey, or poly pressure's
+		// key, and of g_latchReset where the latch buffer was reset.
+		const graph::EventBuffer& overdubbed() const noexcept { return m_overdubbed; }
+		// Audio thread, before the graph processes a block, which may leave the sequencer out.
+		void clearOverdubbed() noexcept { m_overdubbed.clear(); }
+		static constexpr uint8_t g_anyKey = 255;
+		static constexpr uint32_t g_latchReset = 0xFFFFFFFF;
+		// Any thread: empties the latch buffer in the next block (Reset Latch Buffer, reference manual p. 1308).
+		void resetLatchBuffer() noexcept { m_resetLatch.store(true, std::memory_order_release); }
+
 	protected:
 		void prepare(double sampleRate, uint32_t maxFrames) override;
 
 	private:
+		struct QueuedInput;
 		// The track's own events: its input's and, by the transport, its parts'.
 		void playOwn(const MidiSequence& sequence, const graph::ProcessContext& context, graph::EventBuffer& out,
 			bool sequenceChanged) noexcept;
@@ -440,6 +558,20 @@ namespace gnubase::engine
 			uint32_t frames, const graph::TransportBlock& transport) noexcept;
 		// process without playing registered and assignable controllers as control changes.
 		void processEvents(const graph::ProcessContext& context) noexcept;
+		// reset's, with the sequence it plays.
+		void resetState(const MidiSequence& sequence) noexcept;
+		// Clears the input, direct and overdubbed buffers and empties the queue into them, then runs the input
+		// transformer. An event of an earlier device block goes to the start of the block, in the order it came, and
+		// every offset stays below context.frames. Sources start within a device block, not between blocks, so that
+		// rankOf does not sort a later block's note-off before an earlier block's note-on at the same offset.
+		void takeQueued(const MidiSequence& sequence, const graph::ProcessContext& context) noexcept;
+		// Whether an event of its input plays, or MidiSequence::thruFilter and thruOff leave it to the recorder. What
+		// ends a note or a pedal that its input holds always plays.
+		bool playsThru(const MidiSequence& sequence, const graph::ProcessEvent& event) const noexcept;
+		// Applies one queued item; false if the buffer it goes to has no room, to retry in the next block. sameBlock:
+		// the item's device block already put events in the input. startSource: the event starts a new source.
+		// touched: it may have put events there.
+		bool applyQueued(const QueuedInput& item, bool sameBlock, bool startSource, bool& touched) noexcept;
 		// Runs the inserts above the divider on m_input, which then holds what they play.
 		void runInputEffects(const MidiSequence& sequence, const graph::ProcessContext& context) noexcept;
 		// Runs the effects below the divider on the events in m_own and adds what they play to out.
@@ -459,10 +591,46 @@ namespace gnubase::engine
 		void remember(const MidiSequence& sequence, const graph::EventBuffer& events) noexcept;
 		// Plays the messages of the input that the track's note expression setup assigns as the expression of the
 		// notes the input holds on their channel, each expression's value over its range, in their place (#1513).
-		void assignExpression(const MidiSequence& sequence) noexcept;
+		void assignExpression(const MidiSequence& sequence, const graph::TransportBlock& transport) noexcept;
+		// Plays an event of m_overdubbed as the expression of the parts' notes that sound.
+		void playOverdubbed(const graph::ProcessEvent& event, uint32_t offset, graph::EventBuffer& out) noexcept;
+		// Such an event as the expression of the note that a note event sounds.
+		static graph::ProcessEvent overdubbedOn(
+			const graph::ProcessEvent& note, const graph::ProcessEvent& event, uint32_t offset) noexcept;
 		// Forgets the notes the inserts and the sends to the track's output hold.
 		void forgetEffects() noexcept;
-		void releaseThru() noexcept; // ends what MIDI thru holds (thru)
+		void releaseThru(bool newSource = true) noexcept; // ends what MIDI thru holds (thru)
+		// What a layer's filter let through of its source's input (played) or of what is played straight to the
+		// instrument (direct): where each note went, as channel * 128 + pitch, g_notes for nowhere, so that its
+		// note-off follows it whatever the filter does meanwhile, and the pedals that are down.
+		struct LayerHolds
+		{
+			LayerHolds() noexcept { to.fill(static_cast<uint16_t>(g_notes)); }
+			std::array<uint16_t, g_notes> to{};
+			std::bitset<size_t{16} * 128> pedals; // by channel * 128 + controller
+			bool any = false;
+		};
+		// Adds the source's input to this layer's, through its filter; without a source, or with another one than
+		// before, ends what the input of the one before holds here first.
+		void takeLayerInput(const MidiSequence& sequence) noexcept;
+		static void passLayer(const InstrumentLayer& layer, const graph::EventBuffer& from, LayerHolds& holds,
+			graph::EventBuffer& to) noexcept;
+		// One event, whose notes the modifiers, if any, change after the filter, with the seed for their random values.
+		static void passEvent(const InstrumentLayer& layer, graph::ProcessEvent event, LayerHolds& holds,
+			graph::EventBuffer& to, const midi::Modifiers* modifiers = nullptr, uint64_t seed = 0) noexcept;
+		static void releaseLayer(LayerHolds& holds, graph::EventBuffer& to) noexcept;
+		static void releaseLayerNotes(LayerHolds& holds, uint32_t offset, graph::EventBuffer& to) noexcept;
+		// Runs MidiSequence::feeder on what is played into the source and adds what it plays to out, through the
+		// layer's filter and modifiers and the source's mute lane, which releases the pedals as it mutes and presses
+		// them again as it unmutes, as a MIDI track's strip does (ChannelStrip::muteMidi). After the layer's own
+		// events, whose key switches come first at a sample.
+		void takeFeed(
+			const MidiSequence& sequence, const graph::ProcessContext& context, graph::EventBuffer& out) noexcept;
+		// Ends the notes that the source's parts started in the layer's own sequence and that still sound, where the
+		// source mutes.
+		void endLayered(uint32_t offset, graph::EventBuffer& out) noexcept;
+		// Keeps the value of a pedal that the source's parts play in m_fedPedals; other events change nothing.
+		void followPedal(const graph::ProcessEvent& event) noexcept;
 		// An event of its input as the modifiers play it, on the track's MIDI channel if it has one
 		// (MidiSequence::inputChannel); false if left out. A second note-on for a held key whose
 		// note goes elsewhere this time sets ends to where the first one went, which still sounds: that note ends
@@ -470,6 +638,11 @@ namespace gnubase::engine
 		// ends with the last of their note-offs (Live Input moves keys onto one note).
 		bool modifyInput(const MidiSequence& sequence, int64_t position, graph::ProcessEvent& event, uint16_t& ends,
 			uint32_t& endOutput) noexcept;
+		// Whether Hermode tuning is on for the track's input notes.
+		static bool liveHermodeActive(const MidiSequence& sequence) noexcept;
+		// Hermode tuning of the notes the input holds (#3375): retunes them as their tuning expressions when a note
+		// starts, following the project's HMT type and depth, adding to the tuning they have of their own.
+		void liveHermode(const MidiSequence& sequence, uint32_t offset, graph::EventBuffer& out) noexcept;
 		// A note-on on the channel of its input: the keys there that aren't held lose the note their expression went
 		// to, which has faded as far as MPE is concerned.
 		void forgetReleased(uint8_t channel) noexcept;
@@ -478,9 +651,10 @@ namespace gnubase::engine
 		// one before, then its own on events.
 		bool triggerSlot(
 			const MidiSequence& sequence, const graph::ProcessEvent& event, graph::EventBuffer& out) noexcept;
-		// Audio thread, of the sequencer for sends before the modifiers once it plays (MidiSequence::pre): takes the
-		// sound slot that the track's sequencer's remote triggers selected, which its own triggers select from then on.
-		// It is made anew whenever such sends start to play, after triggers that it didn't get.
+		// Audio thread, of the sequencer for sends before the modifiers once it plays (MidiSequence::pre) and of a
+		// layer's feeder: takes the sound slot that the remote triggers of the track's or the source's sequencer
+		// selected, which its own triggers select from then on. It is made anew whenever such sends or a feed start to
+		// play, after triggers that it didn't get.
 		void takeSlot(const MidiSequencer& track) noexcept;
 		// again sends the off and on events of the slot that is selected, as for a new one.
 		void selectSlot(const ArticulationMap& map, int slot, uint8_t channel, uint32_t offset, graph::EventBuffer& out,
@@ -496,8 +670,8 @@ namespace gnubase::engine
 		// went to, their on events on the new one (#1718). track is the track's MIDI channel, -1 for none: then each
 		// goes by the channel of the trigger that turned it on.
 		void moveAddOns(const ArticulationMap& map, int track, uint32_t offset, graph::EventBuffer& out) noexcept;
-		// A slot's on or off output events, on channel.
-		static void sendSlotEvents(
+		// A slot's on or off output events, on channel. The layers get them too (m_switches).
+		void sendSlotEvents(
 			const SoundSlot& slot, bool off, uint8_t channel, uint32_t offset, graph::EventBuffer& out) noexcept;
 		void play(
 			const MidiSequence& sequence, const graph::TransportSegment& segment, graph::EventBuffer& out) noexcept;
@@ -524,7 +698,13 @@ namespace gnubase::engine
 			const MidiSequence& sequence, int64_t position, uint8_t chase, bool stopped) noexcept;
 		static void consider(ChaseScratch& scratch, const ChaseIndex& index, uint16_t track, int64_t position,
 			uint8_t chase, bool stopped, bool skipParameters) noexcept;
-		static bool sendChased(const MidiSequence& sequence, uint32_t offset, graph::EventBuffer& out) noexcept;
+		bool sendChased(const MidiSequence& sequence, uint32_t offset, graph::EventBuffer& out) noexcept;
+		// Sends a chased note's expression, after its note-on: of each kind the last point since the note's start, if
+		// none plays at the position and no event of the track's parts has changed it since (#1516). MIDI expressions
+		// that a whole channel shares may be another note's, and come with the first note that has them. Control
+		// changes and pitch bends as chase has them. Returns how many events that is; without out it only counts.
+		static size_t chaseExpression(const MidiSequence& sequence, const RenderNote& note, int64_t position,
+			uint8_t chase, uint32_t offset, graph::EventBuffer* out) noexcept;
 		// Starts the notes that sound at a position; false if the buffer was full before it started them all.
 		bool chaseNotes(
 			const MidiSequence& sequence, int64_t position, uint32_t offset, graph::EventBuffer& out) noexcept;
@@ -538,18 +718,46 @@ namespace gnubase::engine
 			uint8_t channel = 0;
 		};
 
+		// What the audio thread hands the next block: see queueInjected, queueThru and queuePadsBegin.
+		struct QueuedInput
+		{
+			enum class Kind : uint8_t
+			{
+				Injected,
+				Direct,
+				Mpe,
+				Thru,
+				ThruEvent,
+				PadsBegin,
+				PadEvent,
+			};
+			graph::ProcessEvent event{};
+			uint64_t value = 0;   // Mpe: the setup; Thru: the port hash
+			int64_t position = 0; // the project position of the device block that queues it
+			Kind kind = Kind::Injected;
+			bool on = false; // Thru
+		};
+		static constexpr size_t g_queued = 2048;
+		rt::SpscQueue<QueuedInput> m_queued{g_queued};
+
 		// The effects' plugin host, which the effects keep: before the sequences and slots that hold them, so it goes
 		// after them. Their factory.
 		MidiEffectHost m_host;
 		std::shared_ptr<plugin::Factory> m_factory;
-		rt::SnapshotPublisher<MidiSequence> m_sequence;
+		rt::GenerationPublisher<MidiSequence> m_sequence;
 		std::atomic<uint8_t> m_chase{0};                // MidiChase as flags
 		std::array<int64_t, 2 * g_notes> m_ends{};      // where each sounding note ends
 		std::array<uint16_t, 2 * g_notes> m_sounding{}; // the sounding notes, as channel * 128 + pitch, in order
 		// Extra voices for notes on ports: equal channel and pitch on different outputs must not end one another.
 		std::array<RoutedNote, g_notes> m_routed{};
 		std::array<bool, g_notes> m_routedLive{};
+		// Where the note that sounded last on each channel * 128 + pitch since playback jumped ended, or -1, for its
+		// release phase (#1515).
+		std::array<int64_t, g_notes> m_ended{};
 		size_t m_soundingCount = 0;
+		// What the notes in m_sounding are: key switches, and those that a layered instrument's source plays.
+		std::bitset<2 * g_notes> m_keySwitches;
+		std::bitset<2 * g_notes> m_layeredNotes;
 		TransportJumps m_jumps;      // while stopped, its cursor is the position whose controller events were sent last
 		uint64_t m_pass = 0;         // the current cycle pass, for play probability and velocity variance (#128)
 		bool m_chaseNotes = false;   // whether the last jump has yet to chase the notes
@@ -557,13 +765,46 @@ namespace gnubase::engine
 		bool m_chasePending = false; // the last block left a chase still to send (ChaseScratch::sent < count)
 		std::array<uint32_t, 2 * g_notes> m_chasedNotes{}; // while chasing: the notes to start, as indices into notes
 		graph::EventBuffer m_input;
-		graph::EventBuffer m_direct;                      // see direct
+		graph::EventBuffer m_direct;                  // see direct
+		graph::EventBuffer m_playedInput;             // see playedInput
+		const MidiSequencer* m_layerSource = nullptr; // whose input m_layerPlayed and m_layerDirect hold
+		LayerHolds m_layerPlayed;
+		LayerHolds m_layerDirect;
+		LayerHolds m_layerFed; // what m_fedBy played that went on here
+		// The keys in m_layerFed whose notes the instrument ended, at a stop or as it went, before their note-offs.
+		std::bitset<g_notes> m_fedEnded;
+		// The pedals' values as m_fedBy left them, by MIDI channel and index in ControlBits, also while the lane mutes;
+		// without a feeder as the source's parts in the layer's own sequence left them, for a feeder that comes later.
+		std::array<std::array<uint32_t, 3>, 16> m_fedPedals{};
+		const MidiSequencer* m_fedBy = nullptr;  // the MidiSequence::feeder of the last block
+		bool m_fedMuted = false;                 // MidiSequence::feedMute muted where the last block ended
+		bool m_layerMuted = false;               // MidiSequence::layerMuted of the last block
+		std::array<uint16_t, 3> m_layerPedals{}; // MidiSequence::layerPedals of the last block
+		std::shared_ptr<MidiSequencer> m_feeder; // command thread: MidiSequence::feeder while the layer needs it
+		bool m_feeds = false;                    // it is one: the source sends the slots' output events to the layer
+		bool m_takesQueued = true;               // takes its input from the queue (not the pre or feeder sequencer)
+		graph::EventBuffer m_feedOut;            // what the feeder played in the block
+		graph::EventBuffer m_feedEvents;         // its effects' parameter events
+		graph::EventBuffer m_switches; // the output events of the sound slots its input's triggers selected, for layers
 		std::shared_ptr<graph::EventBuffer> m_stripChase; // see stripChase
+		std::shared_ptr<LiveControls> m_live;             // see liveControls
+		ControlBits m_heldLive{};                         // see heldLive
 		std::array<bool, g_notes> m_inputHeld{};          // notes its input sent a note-on for and no note-off since
 		// Held notes of its input that a second note-on for their key had to end in a block without room: they end at
 		// the start of the next block, unless something else ended them first. m_inputEnding: any of them.
 		std::array<bool, g_notes> m_inputEnds{};
 		bool m_inputEnding = false;
+		// Hermode tuning of the input's notes: each held note's last offset in cents, its own tuning in semitones and
+		// the last tuning value it was sent, all NaN or zero as it isn't held or hasn't sounded yet; the tuning events
+		// waiting for their offset's Hermode calculation; and Baroque mode's offsets of the harmony before, by pitch.
+		std::array<double, g_notes> m_liveHermode{};
+		std::array<double, g_notes> m_liveHermodeOwn{};
+		std::array<double, g_notes> m_liveHermodeLast{};
+		std::array<bool, g_notes> m_liveTuningDirty{};
+		std::array<uint32_t, g_notes> m_liveTuningOutput{};
+		std::array<uint16_t, g_notes> m_liveTuningDirtyKeys{};
+		size_t m_liveTuningDirtyCount = 0;
+		std::array<double, 128> m_liveHermodePrevious{};
 		std::array<bool, g_notes> m_thruDown{};          // the keys MIDI thru holds (thru)
 		std::array<bool, size_t{16} * 3> m_thruPedals{}; // the pedals it holds, per channel (graph::holdsNotes)
 		bool m_thruHolds = false;                        // any of them
@@ -588,7 +829,7 @@ namespace gnubase::engine
 		uint64_t m_injectedMpeSetup = 0;
 		int8_t m_inputSlotTrack = -1;   // the MidiSequence::inputChannel they belong to
 		uint8_t m_inputSlotTrigger = 0; // the channel of the trigger that selected the slot
-		bool m_tookSlot = false;        // a sequencer for sends before the modifiers: takeSlot ran
+		bool m_tookSlot = false;        // a sequencer for sends before the modifiers or a feeder: takeSlot ran
 		// The add-on slots its input's remote triggers turned on and nothing turned off yet, by index, with the
 		// channel their on events went to (#1667) and that of their trigger (#1718). ponytail: at most 16 at once, one
 		// per group as a rule; one more sends no off events.
@@ -626,7 +867,13 @@ namespace gnubase::engine
 		graph::EventBuffer m_own;      // the track's own events, for the effects
 		graph::EventBuffer m_assigned; // assignExpression's, there once a sequence assigned a message
 		std::array<std::bitset<128>, 16> m_assignedHeld{}; // the notes the input holds, by channel, for it
-		graph::EventBuffer m_chainA;                       // what the effects play, in turns
+		graph::EventBuffer m_overdubbed;                   // see overdubbed
+		// The latch buffer: the latest event of each assigned expression but poly pressure's, which is one key's.
+		std::array<std::optional<graph::ProcessEvent>, g_pointExpressionNames.size()> m_latched{};
+		std::atomic<bool> m_resetLatch{false};
+		std::atomic<bool> m_resetRequested{false};
+		bool m_playsLatched = false; // the parts' notes that start get them, in place of their own points
+		graph::EventBuffer m_chainA; // what the effects play, in turns
 		graph::EventBuffer m_chainB;
 		// The block's parameter events for the effects (midi::g_effectEvents), which its automation sends among its
 		// events in, and an effect's events in with its own of them.
@@ -674,24 +921,47 @@ namespace gnubase::engine
 		std::array<std::array<bool, g_notes>, midi::g_effectSlots> m_sendHeld{};
 	};
 
+	// What one of an instrument's sources holds there: the notes, by channel * 128 + pitch, and the pedals pressed at
+	// least half (graph::endsNotes; the other controls of ControlBits are followed but not used).
+	struct MidiHolds
+	{
+		std::array<bool, MidiSequencer::g_notes> notes{};
+		ControlBits controls{};
+
+		// An event of the source that arrives.
+		void follow(const graph::ProcessEvent& event) noexcept;
+		// Whether it holds the note or the pedal that the event ends.
+		bool holds(const graph::ProcessEvent& event) const noexcept;
+		// A jump or a stop puts the controls back to rest, except those that MIDI input holds (ControlReset).
+		void rest(const ControlBits& live) noexcept;
+	};
+
 	// A MIDI send's way to another instrument track (graph::NodeKind::MidiSend): it outputs what the send's effect
-	// played in the block (MidiSequencer::sendOutput), after the track's sequencer, and remembers the notes it holds
-	// there, so that the instrument ends them when the send goes (InstrumentChannel::releaseNotesOf).
+	// played in the block (MidiSequencer::sendOutput), after the track's sequencer. A MIDI track's goes through a
+	// ChannelStrip of its own, which silences it with the track. The instrument notes here what of it arrives and
+	// still holds there, so that it ends the notes when the send goes (InstrumentChannel::releaseNotesOf).
 	class MidiSendTap : public graph::Processor
 	{
 	public:
-		MidiSendTap(std::shared_ptr<MidiSequencer> source, size_t slot);
+		// id: the send's ProcessEvent::send, unique in the engine; 0 for a send to a MIDI output port.
+		MidiSendTap(std::shared_ptr<MidiSequencer> source, size_t slot, uint32_t id = 0);
 
 		void process(const graph::ProcessContext& context) noexcept override;
 
-		// Audio thread: whether a note-on for the note, channel * 128 + pitch, went through and no note-off since.
-		bool holds(uint16_t index) const noexcept { return m_held[index]; }
-		void forget() noexcept { m_held.fill(false); }
+		uint32_t id() const noexcept { return m_id; }
+		// Audio thread, for the instrument it plays to.
+		MidiHolds& held() noexcept { return m_held; }
+		// The controls that its track's MIDI input holds and that reach the instrument.
+		ControlBits live() const noexcept;
+		// Audio thread: whether a note-on for the note, channel * 128 + pitch, arrived and no note-off since.
+		bool holds(uint16_t index) const noexcept { return m_held.notes[index]; }
+		void forget() noexcept { m_held = {}; }
 
 	private:
 		std::shared_ptr<MidiSequencer> m_source;
 		size_t m_slot = 0;
-		std::array<bool, MidiSequencer::g_notes> m_held{};
+		uint32_t m_id = 0;
+		MidiHolds m_held;
 	};
 
 	// A drum sound's way to another instrument track (graph::NodeKind::SoundOutput): it outputs what the source
@@ -727,33 +997,47 @@ namespace gnubase::engine
 		void process(const graph::ProcessContext& context) noexcept override;
 		// The instrument's latency: a plugin instrument reports it, a built-in one has none (#71, #73).
 		uint32_t latency() const override { return m_instrument ? m_instrument->latency() : 0; }
+		uint64_t settingsSerial() const noexcept override { return m_instrument ? m_instrument->settingsSerial() : 1; }
 
 		uint64_t serial() const noexcept { return m_serial; }
 		// Whether a built-in instrument plays here: an empty slot or an unknown id has none.
 		bool hasInstrument() const noexcept { return m_instrument != nullptr; }
 		// Audio thread: the next block ends held notes and resets controllers before playing new events.
-		void reset() noexcept override { m_resetMidi = true; }
+		void reset() noexcept override { m_resetMidi.store(true, std::memory_order_release); }
+		// Audio thread, at a chain's restart in the device's block, after it is claimed: the same for the instrument
+		// and its sequencer, which a prefetch thread may have reset on a block that was thrown away (#3209).
+		void resetMidi() noexcept override
+		{
+			m_sequencer->requestReset();
+			m_resetMidi.store(true, std::memory_order_release);
+		}
 
 		// Command thread, before the graph compiles: the events of the channel's drum sounds that play on an
 		// output of their own (SoundTap or MIDI output port) leave for those outputs here, before its own instrument
 		// gets them (SoundPortEvents).
 		void playsSoundPorts(std::shared_ptr<SoundPortEvents> sounds) { m_soundPorts = std::move(sounds); }
+		// Command thread, before the graph compiles: the events its instrument gets leave for a MIDI output port
+		// (the external instrument of an external instrument track). The channel stays over graph rebuilds, so the
+		// audio thread reads it as an atomic.
+		void playsToPort(bool on) noexcept { m_playsToPort.store(on, std::memory_order_relaxed); }
 
-		// The notes a staying MIDI track's strip let through to the instrument and that haven't ended, by
-		// channel * 128 + pitch (ChannelState::midiHeld): its mute drops notes that its sequencer holds.
-		using PassedNotes = std::shared_ptr<const std::array<bool, MidiSequencer::g_notes>>;
+		// Command thread: the other tracks' MIDI sends that play here from the graph of that generation on.
+		void playsSends(
+			std::vector<std::shared_ptr<MidiSendTap>> sends, uint64_t generation, rt::BlockGenerations blocks);
+
+		// The notes a MIDI track's connection delivered and that haven't ended, by channel * 128 + pitch.
+		using PassedNotes = std::shared_ptr<const graph::RoutedMidiNotes>;
 
 		// Audio thread, before the first block of the graph without a MIDI track that was routed here (removed or
-		// rerouted), and before the sequencers' playOn: ends the notes that track's sequencer started here, from its
-		// parts or its input, at the next block, except those this channel's own sequencer or one of the staying
-		// tracks' also holds. A staying track counts only if it played here in the graph that ran last: one that
-		// arrives in this graph holds notes from somewhere else; and, with its passed notes (passed, in the order of
-		// staying), only if its strip let the note through: a note its mute dropped doesn't sound here. Nor those
-		// the other tracks' MIDI sends that stay here (stayingSends) or drum sounds (stayingSounds) hold. The
-		// departed sequencer forgets them.
+		// rerouted), and before the sequencers' playOn: ends the notes that track delivered here. A note remains held
+		// until the delay delivers its note-off, even after the sequencer let it go. The channel's own sequencer,
+		// staying tracks, MIDI sends and drum sounds can keep the note sounding. A staying track must have played here
+		// in the last graph. Its delivered notes are in passed, in the order of staying. The departed sequencer
+		// forgets its notes.
 		void releaseNotesOf(MidiSequencer& departed, const std::vector<std::shared_ptr<MidiSequencer>>& staying,
 			const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends, const std::vector<PassedNotes>& passed = {},
-			const std::vector<std::shared_ptr<SoundTap>>& stayingSounds = {}) noexcept;
+			const std::vector<std::shared_ptr<SoundTap>>& stayingSounds = {},
+			const PassedNotes& delivered = {}) noexcept;
 		// The same for another track's MIDI send that played here and goes: the notes it holds here end.
 		void releaseNotesOf(MidiSendTap& departed, const std::vector<std::shared_ptr<MidiSequencer>>& staying,
 			const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends, const std::vector<PassedNotes>& passed = {},
@@ -779,18 +1063,33 @@ namespace gnubase::engine
 		template <typename Departed> void release(const Departed& departed,
 			const std::vector<std::shared_ptr<MidiSequencer>>& staying,
 			const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends,
-			const std::vector<std::shared_ptr<SoundTap>>& stayingSounds,
-			const std::vector<PassedNotes>& passed) noexcept;
+			const std::vector<std::shared_ptr<SoundTap>>& stayingSounds, const std::vector<PassedNotes>& passed,
+			const PassedNotes& delivered = {}) noexcept;
+		// Follows what each MIDI send that plays here holds, and all other sources together, through the block's
+		// events, and leaves out the ends of a silenced send's notes and pedals that something else still holds
+		// (ProcessEvent::endsSendOnly).
+		void followHolds(const graph::ProcessContext& context) noexcept;
+
+		struct Sends
+		{
+			std::vector<std::shared_ptr<MidiSendTap>> taps;
+			uint64_t generation = 0;
+		};
 
 		std::shared_ptr<MidiSequencer> m_sequencer;
 		std::shared_ptr<graph::Processor> m_instrument;
 		uint64_t m_serial = 0;
 		graph::EventBuffer m_events;
 		std::shared_ptr<SoundPortEvents> m_soundPorts;       // see playsSoundPorts
+		std::atomic<bool> m_playsToPort{false};              // see playsToPort
 		std::array<bool, MidiSequencer::g_notes> m_held{};   // notes the instrument got a note-on for and no note-off
 		std::array<bool, MidiSequencer::g_notes> m_ending{}; // held notes to end as soon as the buffer has room
 		size_t m_endingCount = 0;                            // how many m_ending are set
 		bool m_playing = false;                              // in the last block
-		bool m_resetMidi = false;
+		std::atomic<bool> m_resetMidi{false};
+		ControlReset m_controls; // where the events left the pedals, modulation and pitch bend
+		rt::GenerationPublisher<Sends> m_sends{std::make_unique<Sends>()}; // see playsSends
+		MidiHolds m_others;     // what the sources that aren't MIDI sends hold
+		TransportJumps m_jumps; // for followHolds
 	};
 }

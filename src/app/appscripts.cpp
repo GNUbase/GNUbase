@@ -191,6 +191,12 @@ namespace gnubase::app
 			if (!SDL_OpenURL(fileUrl(path).c_str()))
 				logging::warning("Can't open {}: {}", path.u8string(), SDL_GetError());
 		};
+		// The help panel's link to the docs (docs/features/context-help.md), which tests can't open.
+		m_openUrl = [this](const std::string& url)
+		{
+			if (!m_hidden && !SDL_OpenURL(url.c_str()))
+				logging::warning("Can't open {}: {}", url, SDL_GetError());
+		};
 		// The start screen's Show in File Explorer, which opens the file's folder through m_openExternally where it
 		// can't show the file in it (revealWith replaces it).
 		m_files.revealWith(
@@ -266,38 +272,54 @@ namespace gnubase::app
 				m_openExternally(path, false);
 				return engine::Json::object();
 			});
-		m_lua.addFunction("ui.chooseMixdownFolder",
-			[this](const engine::Json&)
+		// The OS's folder dialog for a text field: the folder becomes its value, and the field gets the event chosen,
+		// with the parameter error if the dialog failed.
+		const auto chooseFolder = [this](
+									  const std::string& id, const std::string& title, const std::string& chosenEvent)
+		{
+			const ui::Window& window = callingWindow();
+			for (int i = 0; i < window.context().GetNumDocuments(); ++i)
 			{
-				const ui::Window& window = callingWindow();
-				for (int i = 0; i < window.context().GetNumDocuments(); ++i)
-				{
-					Rml::Element* field = window.context().GetDocument(i)->GetElementById("mixdown-folder");
-					if (field == nullptr)
-						continue;
-					ui::FileDialog dialog;
-					dialog.kind = ui::FileDialogKind::Folder;
-					dialog.title = "Mixdown Folder";
-					dialog.parent = window.id();
-					dialog.location = std::filesystem::u8path(field->GetAttribute<Rml::String>("value", ""));
-					m_shell.showFileDialog(dialog,
-						[watched = field->GetObserverPtr()](const ui::FileDialogResult& chosen)
+				Rml::Element* field = window.context().GetDocument(i)->GetElementById(id);
+				if (field == nullptr)
+					continue;
+				ui::FileDialog dialog;
+				dialog.kind = ui::FileDialogKind::Folder;
+				dialog.title = title;
+				dialog.parent = window.id();
+				dialog.location = std::filesystem::u8path(field->GetAttribute<Rml::String>("value", ""));
+				m_shell.showFileDialog(dialog,
+					[watched = field->GetObserverPtr(), chosenEvent](const ui::FileDialogResult& chosen)
+					{
+						Rml::Element* live = watched.get();
+						if (live == nullptr || live->GetOwnerDocument() == nullptr)
+							return;
+						if (!chosen.error.empty())
 						{
-							Rml::Element* live = watched.get();
-							if (live == nullptr || live->GetOwnerDocument() == nullptr)
-								return;
-							if (!chosen.error.empty())
-							{
-								live->DispatchEvent("mixdownfolderchosen", {{"error", Rml::Variant(chosen.error)}});
-							}
-							else if (!chosen.files.empty())
-							{
-								live->SetAttribute("value", chosen.files.front().u8string());
-								live->DispatchEvent("mixdownfolderchosen", {});
-							}
-						});
-					return engine::Json::object();
-				}
+							live->DispatchEvent(chosenEvent, {{"error", Rml::Variant(chosen.error)}});
+						}
+						else if (!chosen.files.empty())
+						{
+							live->SetAttribute("value", chosen.files.front().u8string());
+							live->DispatchEvent(chosenEvent, {});
+						}
+					});
+				return;
+			}
+		};
+		const std::string mixdownFolder = m_strings.text("fileDialog.mixdownFolder");
+		m_lua.addFunction("ui.chooseMixdownFolder",
+			[chooseFolder, mixdownFolder](const engine::Json&)
+			{
+				chooseFolder("mixdown-folder", mixdownFolder, "mixdownfolderchosen");
+				return engine::Json::object();
+			});
+		// For any dialog's field: its id.
+		const std::string destinationFolder = m_strings.text("fileDialog.destinationFolder");
+		m_lua.addFunction("ui.chooseFolder",
+			[chooseFolder, destinationFolder](const engine::Json& parameters)
+			{
+				chooseFolder(parameters.at("field").get<std::string>(), destinationFolder, "folderchosen");
 				return engine::Json::object();
 			});
 		m_lua.addFunction("ui.luaReference",

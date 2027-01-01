@@ -67,6 +67,7 @@ TEST_CASE("initialize negotiates the protocol version and describes the server",
 	CHECK(result.at("capabilities").contains("tools"));
 	CHECK(result.at("capabilities").contains("resources"));
 	CHECK(result.at("serverInfo").at("name") == "gnubase");
+	CHECK(result.at("serverInfo").at("title") == "Kuhbeat");
 	CHECK(result.at("serverInfo").at("version") == GNUBASE_VERSION);
 
 	// A version the server doesn't know gets the one it speaks.
@@ -83,7 +84,7 @@ TEST_CASE("every engine command is a tool with its schemas", "[unit]")
 	registerTestCommands(engine);
 	Server server(engine);
 	const Json tools = respond(server, request(1, "tools/list")).at("result").at("tools");
-	CHECK(tools.size() == engine.commands().size() + 1); // and events_take
+	CHECK(tools.size() == engine.commands().size() + 2); // and events_take and plugin_editorScreenshot
 
 	const Json* echo = findTool(tools, "test_echo"); // MCP clients accept letters, digits, '_' and '-' only
 	REQUIRE(echo != nullptr);
@@ -95,6 +96,16 @@ TEST_CASE("every engine command is a tool with its schemas", "[unit]")
 	const Json* version = findTool(tools, "engine_version");
 	REQUIRE(version != nullptr);
 	CHECK(version->at("annotations").at("readOnlyHint") == true);
+}
+
+TEST_CASE("transport.setSelection changes the transport's selection, so its tool isn't read-only", "[unit]")
+{
+	Engine engine;
+	Server server(engine);
+	const Json tools = respond(server, request(1, "tools/list")).at("result").at("tools");
+	const Json* found = findTool(tools, "transport_setSelection");
+	REQUIRE(found != nullptr);
+	CHECK(found->at("annotations").at("readOnlyHint") == false);
 }
 
 TEST_CASE("file-writing exports are not read-only tools", "[unit]")

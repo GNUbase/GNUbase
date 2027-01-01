@@ -112,10 +112,85 @@ fadedisplay curve, fadedisplay waveform
 	pointer-events: none;
 }
 
+/* The envelope process's curve display (ui/widgets.h): documents give it its size, code draws its curve and points in
+   two <curve> elements over it. */
+envelopedisplay
+{
+	display: block;
+	position: relative;
+	drag: drag;
+}
+
+envelopedisplay curve
+{
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
 /* The waveform as it is, in a lighter shade behind the waveform as the fade plays it (reference manual p. 386). */
 fadedisplay waveform.unfaded, crossfadedisplay waveform.unfaded
 {
 	opacity: 0.4;
+}
+
+/* The equalizer's curve display (ui/eqdisplay.h): documents give it its size, code draws its grid and curves in <curve>
+   elements over it and places a point for each band that is on, and the axes' labels where it has some. */
+eqdisplay
+{
+	display: block;
+	position: relative;
+	overflow: hidden;
+	drag: drag;
+}
+
+eqdisplay curve
+{
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
+eqdisplay .eq-point
+{
+	position: absolute;
+	width: 12dp;
+	height: 12dp;
+	margin-left: -6dp;
+	margin-top: -6dp;
+	line-height: 12dp;
+	text-align: center;
+	cursor: move;
+}
+
+eqdisplay .eq-point.hidden
+{
+	display: none;
+}
+
+eqdisplay .eq-frequency, eqdisplay .eq-gain
+{
+	position: absolute;
+	line-height: 10dp;
+	pointer-events: none;
+}
+
+eqdisplay .eq-frequency
+{
+	bottom: 1dp;
+	margin-left: 2dp;
+}
+
+eqdisplay .eq-gain
+{
+	left: 2dp;
+	margin-top: -5dp;
 }
 
 /* The crossfade display (ui/widgets.h): both events of a crossfade in one display, the area where they overlap
@@ -160,15 +235,11 @@ button
 	nav: auto;
 }
 
-/* Buttons outside dialogs are for the mouse: those of toolbars, the transport controls, the track list, the
-   inspector's track buttons, the mixer's channels, the zones, the ruler, the info line, the chord pads, the drum sound
-   list and the pattern lanes. A click focuses them, but Tab skips them and Space and Enter go to the key commands, so
-   Space still starts and stops playback (#456, #653, #2016, docs/features/widgets.md). Setup panes keep Tab, Space and
-   Enter for their buttons, also those of a toolbar's or the transport controls' setup pane. */
-.toolbar button, .transport button, .track-list button, .inspector-buttons button, .mixer-channels button,
-	.mixer-locked-zone button,
-button.zone-close, button.ruler-format, .info-field button, .chord-pads-toolbar button, button.drum-sound-mute,
-.pattern-lane-controls button
+/* Buttons in docking windows (body.docking) and panel windows (body.panel-window) are for the mouse. A click focuses
+   them, but Tab skips them and Space and Enter go to the key commands, so Space still starts and stops playback (#456,
+   #653, #2016, #2961, docs/features/widgets.md). Dialogs, which are documents of their own, and setup panes keep Tab,
+   Space and Enter for their buttons. */
+.docking button, .panel-window button
 {
 	tab-index: none;
 }
@@ -255,6 +326,7 @@ select
 	nav: auto;
 }
 
+/* The selected text is one line, shortened with an ellipsis where it doesn't fit; its tooltip shows all of it (#3169). */
 select selectvalue
 {
 	width: auto;
@@ -262,6 +334,9 @@ select selectvalue
 	margin-right: 24dp;
 	padding: 4dp 0 0 6dp;
 	box-sizing: border-box;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 select selectarrow
@@ -376,15 +451,15 @@ tabset tabs
 {
 	display: flex;
 	height: 28dp;
-	padding: 2dp 4dp 0 4dp;
+	padding: 2dp 6dp;
 	box-sizing: border-box;
 }
 
 tabset tab
 {
 	display: block;
-	height: 26dp;
-	padding: 5dp 12dp 0 12dp;
+	height: 24dp;
+	padding: 4dp 12dp 0 12dp;
 	box-sizing: border-box;
 	margin-right: 2dp;
 }
@@ -497,7 +572,7 @@ tabset tab
 .dropdown-arrow { display: inline-block; width: 12dp; height: 8dp; }
 .knob, .knob-pointer { display: block; width: 40dp; height: 40dp; }
 .fader { display: block; width: 12dp; }
-.fader-cap { display: block; width: 22dp; height: 12dp; }
+.fader-cap { display: block; width: 24dp; height: 14dp; }
 .meter { display: block; width: 12dp; }
 .meter-fill { display: block; width: 12dp; }
 .meter-peak { display: block; width: 12dp; height: 4dp; }
@@ -520,6 +595,11 @@ knob:disabled, fader:disabled, slider:disabled, valuefield:disabled, listview[di
 	tab-index: none;
 }
 
+knob:disabled
+{
+	opacity: 0.4;
+}
+
 knob
 {
 	display: inline-block;
@@ -528,13 +608,40 @@ knob
 	height: 40dp;
 }
 
-knob .knob, knob .knob-pointer
+knob .knob, knob knob-arc, knob .knob-pointer
 {
 	position: absolute;
 	left: 0;
 	top: 0;
 	width: 100%;
 	height: 100%;
+}
+
+/* A double click types the value into a text field over the knob, wider than it and not cut off by the strip or the
+   section around it. */
+knob input.text
+{
+	display: none;
+	position: absolute;
+	left: 50%;
+	top: 50%;
+	width: 52dp;
+	height: 18dp;
+	margin-left: -26dp;
+	margin-top: -9dp;
+	text-align: center;
+	clip: none;
+	z-index: 1;
+}
+
+knob.editing
+{
+	drag: none;
+}
+
+knob.editing input.text
+{
+	display: block;
 }
 
 fader
@@ -559,15 +666,15 @@ fader .fader-travel
 	position: absolute;
 	left: 0;
 	right: 0;
-	top: 6dp;
-	bottom: 6dp;
+	top: 7dp;
+	bottom: 7dp;
 }
 
 fader .fader-cap
 {
 	position: absolute;
-	left: 1dp;
-	margin-top: -6dp;
+	left: 0;
+	margin-top: -7dp;
 }
 
 slider
@@ -676,8 +783,8 @@ valuefield.editing .valuefield-text
 
 .docking .strip.transport > .transport-section
 {
-	margin-left: 6dp;
-	margin-right: 6dp;
+	margin-left: 3dp;
+	margin-right: 3dp;
 }
 
 .transport-section
@@ -688,7 +795,7 @@ valuefield.editing .valuefield-text
 	margin-right: 12dp;
 }
 
-.transport-section.hidden
+.transport-section.hidden, .transport-section.off
 {
 	display: none;
 }
@@ -712,9 +819,31 @@ valuefield.editing .valuefield-text
 	min-width: 24dp;
 }
 
+/* Narrow sides, so that the zero-padded locators (#3162) leave all sections room in 1280 dp too. */
 .transport textdisplay
 {
+	padding-left: 4dp;
+	padding-right: 4dp;
 	min-width: 72dp;
+}
+
+/* As wide as 99/16. */
+.transport textdisplay[field=signature]
+{
+	min-width: 48dp;
+}
+
+/* The external sync's status keeps the width of the longest, Lock 29.97dfps, while it changes (docs/features/sync.md). */
+.transport .sync-status
+{
+	min-width: 88dp;
+	margin: 0 4dp;
+}
+
+/* Locked to the locators, the punch points have no position fields (reference manual p. 319). */
+.transport-section textdisplay.locked
+{
+	display: none;
 }
 
 /* The project cursor's displays keep their width while the transport runs, locates or scrubs (#1335): the width of
@@ -812,12 +941,13 @@ meter .meter
 	height: 100%;
 }
 
+/* As tall as the meter, as are the fill and the slices in it: code moves the level's top edge. */
 meter .meter-level
 {
 	position: absolute;
 	left: 0;
-	bottom: 0;
 	width: 100%;
+	height: 100%;
 	overflow: hidden;
 	clip: always;
 }
@@ -826,17 +956,16 @@ meter .meter-fill
 {
 	position: absolute;
 	left: 0;
-	bottom: 0;
+	height: 100%;
 }
 
-/* A meter's RMS level: the fill again over its level, up to the RMS level's height; themes dim the level under it. */
+/* A meter's RMS level: the fill again over its level, up to the RMS level; themes dim the level under it. */
 meter .meter-rms
 {
 	position: absolute;
 	left: 0;
-	bottom: 0;
 	width: 100%;
-	height: 0;
+	height: 100%;
 	overflow: hidden;
 	clip: always;
 }
@@ -848,14 +977,14 @@ meter.colored .meter-fill
 	display: none;
 }
 
-/* The bar's slices, as tall as the meter and anchored at its bottom (ui/metercolors.cpp), so that a level crops them:
+/* The bar's slices, as tall as the meter (ui/metercolors.cpp), so that a level crops them:
    the colors up to the level show, and the color at its top is the level it reads. */
 meter .meter-colors
 {
 	position: absolute;
 	left: 0;
-	right: 0;
-	bottom: 0;
+	width: 100%;
+	height: 100%;
 }
 
 meter .meter-color-slice
@@ -978,6 +1107,23 @@ meter .meter-peak
 	display: block;
 }
 
+/* The handle at the top of an automation track that scales a curve segment vertically (reference manual p. 877). Code
+   puts it over the segment's middle and sets the state class .shown. */
+.event-display .automation-scale
+{
+	position: absolute;
+	display: none;
+	width: 24dp;
+	height: 5dp;
+	margin-left: -12dp;
+	pointer-events: none;
+}
+
+.event-display .automation-scale.shown
+{
+	display: block;
+}
+
 /* The volume curve editor around the selected curve points (docs/features/volume-curves.md, reference manual p. 400).
    Code sets where it is and the state class .shown. */
 .event-display .volume-curve-editor
@@ -1029,6 +1175,9 @@ meter .meter-peak
 	right: 0;
 	top: 0;
 	height: 24dp;
+	/* A press on the locators is a drag for RmlUi, whose end comes when the button goes up outside the window too. The
+	   range and the handles are drag elements of their own, so that their pointers stay while they are dragged. */
+	drag: drag;
 }
 
 /* A document's button at the ruler's right end, for the ruler's time format menu. */
@@ -1074,7 +1223,7 @@ meter .meter-peak
 {
 	position: absolute;
 	top: 0;
-	bottom: 0;
+	height: 100%; /* not bottom: 0, with which each move would lay out the document */
 	width: 1dp;
 	pointer-events: none;
 }
@@ -1083,6 +1232,74 @@ meter .meter-peak
 .event-display .step-input-cursor.hidden
 {
 	display: none;
+}
+
+/* The punch points' handles in the ruler while unlocked from the locators (docs/features/transport-bar.md): a flag
+   to the right of the punch in position and one to the left of the punch out position. */
+.event-display .punch-handle
+{
+	position: absolute;
+	top: 12dp;
+	width: 8dp;
+	height: 12dp;
+	cursor: ew-resize;
+}
+
+.event-display .punch-handle.punch-out
+{
+	margin-left: -8dp;
+}
+
+.event-display .punch-handle.hidden
+{
+	display: none;
+}
+
+/* The locators (docs/features/event-display.md): the range in the ruler's upper half and behind the events, and a
+   handle at each locator, whose line stands inside the range beside the ruler's labels. Code sets where they are, and
+   the state classes .shown, .cycle and, with the right locator before the left one, .reversed; the themes color them. */
+.event-display .locator-range, .event-display .locator-area
+{
+	display: none;
+	position: absolute;
+	top: 0;
+}
+
+.event-display .locator-range.shown, .event-display .locator-area.shown
+{
+	display: block;
+}
+
+.event-display .locator-range
+{
+	height: 12dp;
+	cursor: pointer;
+	drag: drag;
+}
+
+.event-display .locator-area
+{
+	bottom: 0;
+	pointer-events: none;
+}
+
+.event-display .locator-handle
+{
+	position: absolute;
+	top: 0;
+	box-sizing: border-box;
+	width: 8dp;
+	height: 12dp;
+	border-left-width: 3dp;
+	cursor: ew-resize;
+	drag: drag;
+}
+
+.event-display .locator-handle.right-locator
+{
+	margin-left: -8dp;
+	border-left-width: 0;
+	border-right-width: 3dp;
 }
 
 .event-display .step-input-handle
@@ -1641,8 +1858,9 @@ meter .meter-peak
 }
 
 /* Marks at the upper right corner of events and parts: .independent if excluded from global transpose (reference manual
-   p. 421), .locked (p. 276), .shared for shared copies (p. 272). Code puts each event's marks in a .part-marks-of and
-   sets its right to the event's end, so the icons line up leftwards inside the event. */
+   p. 421), .locked (p. 276), .shared for shared copies (p. 272), .stretched for time-stretched audio (p. 266),
+   .grouped for grouped events (p. 274). Code puts each event's marks in a .part-marks-of and sets its right to the
+   event's end, so the icons line up leftwards inside the event. */
 .event-display .part-marks
 {
 	position: absolute;
@@ -2068,10 +2286,16 @@ meter .meter-peak
 .track-list .track-color
 {
 	position: absolute;
-	left: 0;
-	top: 0;
-	bottom: 0;
+	left: 2dp;
+	top: 4dp;
+	bottom: 6dp;
 	width: 4dp;
+}
+
+/* At the lower edge of a track's own lane or of an automation track, which a press there drags (#3167). */
+.track-list [pointer=resizeVertical]
+{
+	cursor: ns-resize;
 }
 
 /* The name and the controls area: code gives each the width of the user setting ui.trackWidths. The controls go onto
@@ -2085,17 +2309,42 @@ meter .meter-peak
 	height: 18dp;
 }
 
+/* The mark of a track with an extension (docs/features/extensions.md) before its name, in the name's left padding, so
+   that the controls keep their place. */
+.track-list .track-extension
+{
+	display: none;
+}
+
+.track-list listitem.extended .track-extension
+{
+	display: block;
+	flex: 0 0 auto;
+	width: 12dp;
+	height: 12dp;
+	margin-right: -12dp;
+}
+
+.track-list listitem.extended .track-name
+{
+	box-sizing: border-box;
+	padding-left: 14dp;
+}
+
 .track-list .track-name-field,
 .track-list listitem.renaming .track-name
 {
 	display: none;
 }
 
+/* The field is as high as the name: its line fills it, so that the name is centred and keeps its descenders (#3166). */
 .track-list listitem.renaming .track-name-field
 {
 	display: block;
 	flex: 0 1 auto;
 	height: 18dp;
+	line-height: 18dp;
+	padding: 0 4dp;
 }
 
 /* The Track Versions pop-up menu's arrow, at the right end of the name of a track with versions
@@ -2157,6 +2406,18 @@ meter .meter-peak
 	margin-left: 2dp;
 }
 
+/* The selected text in the middle of the lower field (#3365). */
+.track-list .track-controls select selectvalue
+{
+	height: 18dp;
+	padding-top: 1dp;
+}
+
+.track-list .track-controls select selectarrow
+{
+	margin-top: 5dp;
+}
+
 .track-list .track-controls textdisplay
 {
 	min-width: 0;
@@ -2193,6 +2454,28 @@ meter .meter-peak
 {
 	width: 44dp;
 	padding: 0 2dp;
+	text-align: center;
+}
+
+/* Their names fill them, so they have no arrow (#3365). */
+.track-list .track-controls select.marker-menu selectarrow
+{
+	display: none;
+}
+
+.track-list .track-controls select.marker-menu selectvalue
+{
+	margin-right: 0;
+	padding: 1dp 0 0 0;
+}
+
+/* Lists of a few short words: as much of the word as there is room for, without an ellipsis in its place. */
+.track-list .track-controls select.midi-channel selectvalue,
+.track-list .track-controls select.signature-options selectvalue, .track-list .track-controls select.tempo-type selectvalue
+{
+	margin-right: 20dp;
+	padding-left: 2dp;
+	text-overflow: clip;
 }
 
 /* The signature track's Signature Track Options (docs/features/signature-track.md), next to Lock. */
@@ -2249,7 +2532,7 @@ meter .meter-peak
 }
 
 /* A MIDI track's Programs (docs/features/midi-devices.md): Off, 1 to 128, or its device's patches by name. */
-.track-list .track-controls select.program
+.track-list .track-controls select.program, .track-list .track-controls select.instrument
 {
 	width: 96dp;
 	height: 18dp;
@@ -2366,7 +2649,25 @@ meter .meter-peak
 	padding: 0 4dp;
 	overflow: hidden;
 	white-space: nowrap;
+	text-overflow: ellipsis;
 	text-align: left;
+}
+
+/* The delta indicator of an automation track that is written: how far the new value is from the previous one. */
+.track-list .automation-delta
+{
+	flex: 0 1 auto;
+	min-width: 0;
+	height: 18dp;
+	margin-left: 4dp;
+	line-height: 18dp;
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+.track-list .automation-delta.hidden
+{
+	display: none;
 }
 
 .track-list .automation-row .automation-read, .track-list .automation-row .automation-write,
@@ -2397,7 +2698,9 @@ menu input.editor-part-search
 }
 
 menu menuitem.hidden,
-menu menuseparator.hidden
+menu button.hidden,
+menu menuseparator.hidden,
+menu menuitem.hidden:first-child + menuseparator
 {
 	display: none;
 }
@@ -2443,6 +2746,9 @@ menuitem:disabled
 menuitem > menu
 {
 	left: 100%;
+	/* The item is its containing block, whose width would be the most a submenu gets: the margin gives it more, so that
+	   it is as wide as its longest label and its widest keys (#3164). */
+	margin-right: -2000dp;
 	top: -4dp;
 	clip: none; /* also beside a menu that scrolls */
 }
@@ -2507,6 +2813,15 @@ menu.toolbox svg.icon
 	display: block;
 	width: 20dp;
 	height: 20dp;
+}
+
+/* A plugin's format beside its name, where a plugin is picked (#3165). */
+.name-tag
+{
+	margin-left: 4dp;
+	padding: 0 3dp;
+	border-width: 1dp;
+	border-radius: 2dp;
 }
 
 menuitem .menu-keys
@@ -2624,6 +2939,46 @@ dialog
 dialog .dialog-titlebar
 {
 	drag: drag;
+}
+
+/* A dialog's document in the settings window (docs/features/settings-window.md) fills the window beside the list of
+   categories, without its title and the buttons that close it. */
+body.embedded-dialog
+{
+	position: absolute;
+	left: 240dp;
+	top: 0;
+	right: 0;
+	bottom: 0;
+}
+
+.embedded-dialog dialog
+{
+	display: flex;
+	flex-direction: column;
+	box-sizing: border-box;
+	left: 0;
+	top: 0;
+	width: 100%;
+	height: 100%;
+	max-height: none;
+}
+
+.embedded-dialog .dialog-titlebar, .embedded-dialog .dialog-only
+{
+	display: none;
+}
+
+.embedded-dialog dialog .row, .embedded-dialog dialog .connections-row
+{
+	flex-wrap: wrap; /* a narrow window */
+}
+
+.embedded-dialog dialog > .content
+{
+	flex: 1 1 0;
+	height: auto;
+	min-height: 0;
 }
 
 /* List, tree and table views (ui/widgets.h). Rows inside a collapsed tree row are hidden; a tree row starts with its
@@ -2748,6 +3103,23 @@ splitter.column
 	cursor: ns-resize;
 }
 
+/* Keeps the mouse over the splitter while it is dragged. */
+splitter .splitter-cover
+{
+	display: none;
+	position: fixed;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	z-index: 1000;
+}
+
+splitter:active .splitter-cover
+{
+	display: block;
+}
+
 splitter .splitter-grip-horizontal, splitter.column .splitter-grip-vertical
 {
 	display: none;
@@ -2771,6 +3143,13 @@ splitter.column .splitter-grip-horizontal
 	display: flex;
 	flex: 1 1 0;
 	min-height: 0;
+	padding: 0 4dp 4dp 4dp;
+}
+
+/* A zone's toolbars start where the zone does, its margin in the window taken off their padding. */
+.docking [zone] .toolbar
+{
+	padding: 0 2dp;
 }
 
 .docking .zone-column
@@ -2822,6 +3201,12 @@ splitter.column .splitter-grip-horizontal
 .docking .strip
 {
 	height: 24dp;
+}
+
+/* The zones are panels of their own, so strips need no line beside them, only room (#3163, #3365). */
+.docking .strip, .docking .toolbar
+{
+	box-sizing: border-box;
 }
 
 /* A movable strip's grip in its left padding, which a drag moves the strip by, and the drop indicator at the window's
@@ -2901,15 +3286,24 @@ splitter.column .splitter-grip-horizontal
 
 .docking [tabbar=bottom] > tabset > tabs
 {
-	padding: 0 4dp 2dp 32dp;
+	height: 24dp;
+	min-height: 24dp;
+	padding: 1dp 6dp 1dp 36dp;
+}
+
+/* A little lower than tabs elsewhere: the editors above them need the height in a low window. */
+.docking [tabbar=bottom] > tabset > tabs tab
+{
+	height: 22dp;
+	padding-top: 3dp;
 }
 
 .docking [tabbar=bottom] > .zone-close
 {
 	position: absolute;
-	left: 4dp;
-	bottom: 2dp;
-	height: 24dp;
+	left: 6dp;
+	bottom: 1dp;
+	height: 22dp;
 	z-index: 1;
 }
 
@@ -2972,7 +3366,7 @@ splitter.column .splitter-grip-horizontal
 	margin-left: 4dp;
 }
 
-/* The selected event's color swatch before its name (#1316), which only the default theme shows. */
+/* The selected event's color swatch before its name (#1316), which the themes show for an event with a color. */
 .info-color
 {
 	display: none;
@@ -2980,6 +3374,13 @@ splitter.column .splitter-grip-horizontal
 	width: 10dp;
 	height: 10dp;
 	margin-right: 6dp;
+}
+
+/* Narrow sides, as zero-padded positions are long (#3162). */
+.info-line .info-field textdisplay
+{
+	padding-left: 4dp;
+	padding-right: 4dp;
 }
 
 .info-line textdisplay[field=name]
@@ -3035,13 +3436,19 @@ splitter.column .splitter-grip-horizontal
 	text-align: left;
 }
 
-.inspector-edit
+.inspector-edit, .inspector-edit-instrument
 {
 	flex-shrink: 0;
 	margin-left: 4dp;
 }
 
-/* The track's color swatch before its name (#1316), which only the default theme shows. */
+/* Narrower than a text button, so that the instrument's name has room beside its label. */
+.inspector-row .inspector-edit-instrument
+{
+	min-width: 24dp;
+}
+
+/* The track's color swatch before its name (#1316), which the themes show for a track with a color. */
 .inspector-color
 {
 	display: none;
@@ -3067,18 +3474,19 @@ splitter.column .splitter-grip-horizontal
 {
 	display: block;
 	width: 100%;
-	margin-top: 4dp;
+	margin-top: 6dp;
 	text-align: left;
 }
 
 .section-body
 {
-	padding: 4dp 0;
+	padding: 6dp 3dp 6dp 6dp;
 }
 
 .inspector-buttons
 {
 	display: flex;
+	flex-wrap: wrap;
 	margin-bottom: 4dp;
 }
 
@@ -3091,13 +3499,27 @@ splitter.column .splitter-grip-horizontal
 {
 	display: flex;
 	align-items: center;
-	margin-bottom: 2dp;
+	margin-bottom: 4dp;
 }
 
+/* The labels' column grows to 88 dp in every row that has the room, so that it is the same in all of them; a longer label
+   ends in an ellipsis, and its tooltip shows all of it (#3170). */
 .inspector-label
 {
-	width: 56dp;
-	flex-shrink: 0;
+	flex: 1 0 56dp;
+	max-width: 88dp;
+	margin-right: 4dp;
+	box-sizing: border-box;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* A label longer than the others' column. */
+.inspector-row[row=extension] .inspector-label
+{
+	width: auto;
+	margin-right: 4dp;
 }
 
 .inspector-row select, .inspector-row valuefield, .inspector-row textdisplay
@@ -3106,13 +3528,35 @@ splitter.column .splitter-grip-horizontal
 	width: auto;
 }
 
+/* The Pre, Equalizer and Strip sections of an audio channel (docs/features/inspector.md): compact controls that wrap
+   in the inspector's narrow column. */
+.inspector .strip-row
+{
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	margin-bottom: 2dp;
+}
+
+.inspector .strip-row valuefield, .inspector .strip-row select
+{
+	flex: 1 1 48dp;
+	width: auto;
+	min-width: 0;
+}
+
+.inspector .strip-row button.toggle
+{
+	margin: 0 2dp 2dp 0;
+}
+
 /* The Quick Controls section's rows (docs/features/quick-controls.md): the parameter assigned to the slot and its
    value share the row. The assignment list gets a width of its own, so that its selected text, No Parameter for an
    empty slot, shows on one line instead of wrapping and being cut off; the value takes the rest of the row. */
 .inspector-row.quick-control > select
 {
 	flex: 0 1 auto;
-	width: 128dp;
+	width: 118dp;
 	margin-right: 2dp;
 }
 
@@ -3126,6 +3570,151 @@ splitter.column .splitter-grip-horizontal
 {
 	flex: 1 1 0;
 	width: auto;
+}
+
+/* A MIDI device's panel (docs/features/midi-devices.md) in the Device Panel sections and in its own window: the list
+   of the device's panels with the button that opens the window, and the controls, which wrap. A panel wider than
+   the section scrolls, as the panel window's does. */
+.device-panel-head
+{
+	display: flex;
+	align-items: center;
+	margin-bottom: 2dp;
+}
+
+.device-panel-head select
+{
+	flex: 1 1 0;
+	min-width: 0;
+	width: auto;
+	margin-right: 2dp;
+}
+
+.device-panel-head button
+{
+	flex-shrink: 0;
+}
+
+.device-controls
+{
+	display: flex;
+	flex-wrap: wrap;
+	overflow: auto;
+}
+
+/* The area a device panel's objects are placed on (docs/features/midi-devices.md): the panel's size when it has
+   one, with its placed objects absolutely on it; without a size, the controls that have no place flow in it
+   and wrap, as they did before panels had a size. It doesn't shrink to the section's width, so a panel wider
+   than the section scrolls the list of controls. */
+.device-panel-area
+{
+	display: flex;
+	flex-wrap: wrap;
+	flex-shrink: 0;
+	position: relative;
+}
+
+/* A panel that has a size (the class "sized"): the area is as large as the panel, so its placed objects are
+   clipped there. RmlUi clips only content that overflows in flow, not the absolute parts: a panel whose controls
+   stand further right or lower than its size would lie over what is beside it. An area without the panel's size
+   is 0 dp high, as the placed objects are absolute, and clipping it would hide all of them. */
+.device-panel-area.sized
+{
+	clip: always;
+}
+
+/* The picture that a panel has as its background (MIDI Devices p. 12), behind its objects and across the whole
+   panel. A picture that the folder of the pictures no longer has is left out, so that the panel shows an empty
+   background with its own border. */
+.device-panel-bitmap
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	width: 100%;
+	height: 100%;
+}
+
+.device-control
+{
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	box-sizing: border-box;
+	width: 64dp;
+	padding: 2dp;
+}
+
+/* A control the device panel places (its x in the panel's data): absolutely at its place, in dp, in the controls'
+   order, the first at the back. */
+.device-control.placed
+{
+	position: absolute;
+	margin: 0;
+}
+
+.device-control.placed knob, .device-control.placed valuefield
+{
+	width: 100%;
+}
+
+.device-control.placed knob
+{
+	height: auto;
+	flex: 1 1 0;
+	min-height: 0;
+}
+
+.device-control.placed fader
+{
+	width: 100%;
+	height: auto;
+	flex: 1 1 0;
+	min-height: 0;
+}
+
+.device-control.placed fader .fader
+{
+	left: 50%;
+	margin-left: -6dp;
+}
+
+.device-control.placed input.checkbox
+{
+	align-self: center;
+	flex: 1 1 0;
+}
+
+/* A background object of a device panel: a rectangle, its color user data when it has one. */
+.device-control.device-background
+{
+	border-width: 1dp;
+	padding: 0;
+}
+
+.device-control.device-label
+{
+	width: 100%;
+	align-items: flex-start;
+}
+
+.device-control-name
+{
+	width: 100%;
+	text-align: center;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.device-label .device-control-name
+{
+	text-align: left;
+}
+
+.device-control valuefield
+{
+	width: 100%;
 }
 
 .insert
@@ -3143,6 +3732,12 @@ splitter.column .splitter-grip-horizontal
 	overflow: hidden;
 	white-space: nowrap;
 	text-align: left;
+	drag: drag; /* a loaded slot's effect, to another slot */
+}
+
+.insert.empty .insert-name
+{
+	drag: none;
 }
 
 .insert .insert-bypass, .insert .insert-active, .insert .insert-edit
@@ -3175,8 +3770,8 @@ splitter.column .splitter-grip-horizontal
 	display: block;
 }
 
-/* The Preset Management pop-up and A/B settings switch at the top of a loaded slot's control panel (reference manual
-   pp. 563-569, docs/features/inspector.md). */
+/* The Preset Management pop-up, program buttons and A/B settings buttons at the top of a loaded slot's control panel
+   (reference manual pp. 563-569, docs/features/inspector.md). */
 .insert-panel-controls
 {
 	display: flex;
@@ -3185,16 +3780,49 @@ splitter.column .splitter-grip-horizontal
 	margin-bottom: 2dp;
 }
 
-.insert-panel .insert-presets, .insert-panel .insert-ab
+.insert-panel .insert-preset-field
+{
+	display: block;
+	width: 100%;
+	box-sizing: border-box;
+	height: 20dp;
+	margin-bottom: 2dp;
+	padding: 2dp 8dp;
+	overflow: hidden;
+	white-space: nowrap;
+	text-align: left;
+}
+
+.insert-panel .insert-presets, .insert-panel .insert-ab, .insert-panel .insert-ab-apply,
+.insert-panel .insert-step, .insert-panel .insert-measure,
+.insert-panel .insert-sidechain-enabled, .insert-panel .insert-sidechain-routing
 {
 	min-width: 0;
 	height: 20dp;
 	padding: 2dp 8dp;
 }
 
-.insert-panel .insert-ab
+/* The side-chain switch and routing panel button of a loaded slot's panel (#74, docs/features/plugin-slots.md). */
+.insert-panel .insert-sidechain.hidden
+{
+	display: none;
+}
+
+/* What an external effect's panel says of its delay measurement, or that the effect isn't set up here. */
+.insert-panel .insert-external-message
+{
+	white-space: normal;
+}
+
+.insert-panel .insert-ab, .insert-panel .insert-step
 {
 	width: 24dp;
+	padding: 2dp 0;
+}
+
+.insert-panel .insert-ab-apply
+{
+	width: 34dp;
 	padding: 2dp 0;
 }
 
@@ -3208,7 +3836,8 @@ splitter.column .splitter-grip-horizontal
 
 .insert .insert-split .inspector-label
 {
-	width: 12dp;
+	flex: 0 0 12dp;
+	margin-right: 0;
 	text-align: center;
 }
 
@@ -3242,6 +3871,19 @@ splitter.column .splitter-grip-horizontal
 {
 	display: block;
 	height: 2dp;
+}
+
+/* Where a dragged effect lands: a line that moves no row, so that the slot under the mouse stays the same. */
+.insert-divider.drop
+{
+	height: 2dp;
+	padding: 1dp 0;
+	margin: -2dp 0;
+}
+
+.insert-divider.at.drop
+{
+	margin: 0;
 }
 
 /* The event received indicator (the sampler's panel, the instruments' rack slots and panels): code sets .lit, the
@@ -3306,6 +3948,29 @@ menuitem svg.effect-favorite
 {
 	flex: 0 0 auto;
 	margin-left: 6dp;
+}
+
+/* The Layered Instrument section (docs/features/layered-instruments.md): a block of rows per layer. */
+.inspector-layer
+{
+	margin-bottom: 6dp;
+}
+
+/* Its MIDI channels: two rows of eight. */
+.inspector-layer-channels
+{
+	display: flex;
+	flex-wrap: wrap;
+	flex: 1 1 0;
+}
+
+.inspector-layer-channel
+{
+	box-sizing: border-box;
+	width: 12.5%;
+	min-width: 0;
+	padding: 0;
+	text-align: center;
 }
 
 /* The Arranger Track section (docs/features/arranger.md): Open Arranger Editor beside its header, and its lists' rows,
@@ -3675,6 +4340,7 @@ menuitem svg.effect-favorite
 {
 	width: 64dp;
 	height: 18dp;
+	padding: 1dp 6dp;
 }
 
 .meter-display .meter-buttons
@@ -3738,6 +4404,79 @@ listview.history
 .history .history-separator
 {
 	height: 2dp;
+}
+
+/* The Extension panel (ui/extensionpanel.h): a toolbar, and the area that the plug-in's editor, a window of its host
+   process, covers. */
+.extension-panel
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.extension-toolbar
+{
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	padding: 2dp 6dp;
+}
+
+.extension-toolbar .extension-name
+{
+	flex: 1 1 0;
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+.extension-toolbar button
+{
+	margin-left: 4dp;
+}
+
+.extension-area
+{
+	flex: 1 1 0;
+	overflow: hidden;
+}
+
+.extension-message
+{
+	padding: 8dp;
+}
+
+/* The help panel (ui/helppanel.h): the name of the element under the mouse, what it does, its keys and a link to the
+   docs, or the empty message until the mouse was over an element with help. Parts that don't apply have .hidden. */
+.help-panel
+{
+	padding: 8dp;
+}
+
+.help-panel .hidden
+{
+	display: none;
+}
+
+.help-panel .help-name
+{
+	font-weight: bold;
+	margin-bottom: 4dp;
+}
+
+.help-panel .help-description,
+.help-panel .help-command
+{
+	margin-bottom: 6dp;
+}
+
+.help-panel .help-label
+{
+	margin-right: 4dp;
 }
 
 /* The pool (ui/poolpanel.h): a toolbar, the message line, the info line, the column headers and a tree of folders and
@@ -4014,6 +4753,50 @@ colorpicker valuefield
 .automation-panel .automation-page.hidden
 {
 	display: none;
+}
+
+.automation-panel .automation-columns
+{
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+	align-items: flex-start;
+	gap: 8dp;
+	width: 100%;
+}
+
+.automation-panel .automation-column
+{
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 2dp;
+}
+
+.automation-panel.vertical .automation-columns
+{
+	flex-direction: column;
+	flex-wrap: nowrap;
+	align-items: stretch;
+}
+
+.automation-panel .automation-heading
+{
+	font-weight: bold;
+}
+
+/* The lock of a Fill option that stays on (continuous fill, reference manual p. 892). */
+.automation-panel .automation-lock
+{
+	display: none;
+	width: 10dp;
+	height: 10dp;
+	margin-left: 4dp;
+}
+
+.automation-panel button.locked .automation-lock
+{
+	display: inline-block;
 }
 
 .automation-panel .automation-option

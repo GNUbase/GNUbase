@@ -6,9 +6,9 @@
 // as a file of their own (#160, reference manual p. 1462). tempo.fromMidi and tempo.detect make the tempo track follow
 // tapped MIDI notes or the beats of a recording (#158, reference manual pp. 1130, 1459-1461).
 #include "engine/analysis/tempodetect.h"
+#include "engine/audiofile/audiofile.h"
 #include "engine/dawproject/dawproject.h"
 #include "engine/document/document.h"
-#include "engine/document/hitpoints.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
@@ -18,8 +18,10 @@
 #include <cstddef>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -221,6 +223,7 @@ namespace gnubase::engine
 			return result;
 		}
 
+		constexpr double g_highestTempoLimit = 1000.0; // BPM, above the fastest tempo
 		constexpr double g_secondsPerMinute = 60.0;
 		constexpr double g_minDetectSeconds = 7.0; // reference manual p. 1460
 		constexpr double g_chord = 0.03;           // seconds: notes that start this close together are one tap
@@ -337,14 +340,53 @@ namespace gnubase::engine
 			return {{"tempo", tempoJson(project)}};
 		}
 
-		// The material of an audio event or a MIDI part: where it is, in project seconds, and its pulses, from its
-		// hitpoints' peaks or its notes' velocities.
+		// The material of an audio event or a MIDI part: where it is, in project seconds, and its pulses, from where
+		// its sounds start or its notes' velocities.
 		struct Material
 		{
 			double start = 0.0;
 			double end = 0.0;
 			std::vector<analysis::Pulse> pulses;
 		};
+
+		// Where sounds start in a file from frame start to end, in seconds from start at rate frames per second.
+		std::vector<analysis::Pulse> pulsesOf(
+			const MediaFile& media, time::Samples start, time::Samples end, double rate)
+		{
+			try
+			{
+				const std::unique_ptr<AudioFileReader> reader = AudioFileReader::open(media.path);
+				const int channels = std::max(reader->info().channels, 1);
+				// What sounds already at the start doesn't start there.
+				const time::Samples from =
+					std::max<time::Samples>(0, start - analysis::OnsetDetector::lead(media.sampleRate));
+				reader->seek(from);
+				analysis::PulseDetector detector(media.sampleRate, channels);
+				constexpr size_t block = 65536;
+				std::vector<float> buffer(block * static_cast<size_t>(channels));
+				for (time::Samples at = from; at < end;)
+				{
+					const size_t read =
+						reader->read(buffer.data(), static_cast<size_t>(std::min<time::Samples>(block, end - at)));
+					if (read == 0)
+						break;
+					detector.feed(buffer.data(), read);
+					at += static_cast<time::Samples>(read);
+				}
+				std::vector<analysis::Pulse> pulses;
+				for (const analysis::Pulse& pulse : detector.finish())
+				{
+					const double frame = (pulse.time * media.sampleRate) - static_cast<double>(start - from);
+					if (frame >= -0.5 && frame < static_cast<double>(end - start))
+						pulses.push_back({std::max(frame, 0.0) / rate, pulse.weight});
+				}
+				return pulses;
+			}
+			catch (const AudioFileError& error)
+			{
+				throw CommandError("can't read " + media.path + ": " + error.what());
+			}
+		}
 
 		Material materialOf(const Project& project, ObjectId id)
 		{
@@ -359,12 +401,9 @@ namespace gnubase::engine
 				material.start =
 					static_cast<double>(time::toSamples(audio.position, project.tempo, project.sampleRate)) /
 					project.sampleRate;
-				material.end = material.start + (static_cast<double>(audio.length) / media.sampleRate);
-				for (const Hitpoint& hitpoint : detectHitpoints(media))
-					if (hitpoint.position >= audio.offset && hitpoint.position < audio.offset + audio.length)
-						material.pulses.push_back(
-							{static_cast<double>(hitpoint.position - audio.offset) / media.sampleRate,
-								std::pow(10.0, hitpoint.peak / 20.0)});
+				const double rate = media.sampleRate / clip.warp.stretch; // the clip frames played in a second
+				material.end = material.start + (static_cast<double>(audio.length) / rate);
+				material.pulses = pulsesOf(media, audio.offset, audio.offset + audio.length, rate);
 				return material;
 			}
 			const auto part = project.midiParts.find(id);
@@ -378,6 +417,56 @@ namespace gnubase::engine
 				material.pulses.push_back(
 					{project.tempo.toSeconds(at + note.position) - material.start, static_cast<double>(note.velocity)});
 			return material;
+		}
+
+		// The beats of the material of event, in project seconds, as the parameters of tempo.detect and
+		// tempo.detectBeats ask for them.
+		std::vector<double> beatsOf(const Project& project, const Material& material, const Json& parameters)
+		{
+			require(material.end - material.start >= g_minDetectSeconds - 1e-9,
+				"tempo detection needs 7 seconds of material at least");
+			const double factor = parameters.value("factor", 1.0);
+			require(factor > 0.0, "factor must be positive");
+			std::vector<double> kept;
+			for (const Json& position : parameters.value("keep", Json::array()))
+			{
+				const double at = (position.get<double>() / project.sampleRate) - material.start;
+				require(at >= -0.5 / project.sampleRate && at < material.end - material.start,
+					"keep must name positions within the event");
+				require(kept.empty() || at > kept.back(), "keep must be in order");
+				kept.push_back(std::max(at, 0.0));
+			}
+			std::vector<double> beats =
+				analysis::rescaleBeats(analysis::detectBeats(material.pulses, material.end - material.start, kept),
+					factor, parameters.value("offbeat", false));
+			if (parameters.value("smooth", false))
+				beats = analysis::smoothBeats(beats);
+			require(beats.size() >= 2, "no beats found in " + parameters.at("event").dump());
+			for (double& beat : beats)
+				beat += material.start;
+			return beats;
+		}
+
+		Json positionsJson(const Project& project, const std::vector<double>& beats)
+		{
+			Json positions = Json::array();
+			for (const double beat : beats)
+				positions.push_back(std::llround(beat * project.sampleRate));
+			return positions;
+		}
+
+		Json detectBeats(Project& project, CommandContext& context)
+		{
+			const Json& parameters = context.parameters();
+			const Material material = materialOf(project, parameters.at("event").get<ObjectId>());
+			Json sounds = Json::array();
+			for (const analysis::Pulse& pulse : material.pulses)
+				sounds.push_back({{"position", std::llround((material.start + pulse.time) * project.sampleRate)},
+					{"weight", pulse.weight}});
+			return {{"start", std::llround(material.start * project.sampleRate)},
+				{"end", std::llround(material.end * project.sampleRate)},
+				{"positions", positionsJson(project, beatsOf(project, material, parameters))},
+				{"sounds", std::move(sounds)}};
 		}
 
 		Json exportTempo(Project& project, CommandContext& context)
@@ -405,7 +494,7 @@ namespace gnubase::engine
 			{
 				throw CommandError(error.what());
 			}
-			require(!signatureTrackLocked(project) || file.signatures == project.signatures,
+			require(!trackLocked(project, TrackType::Signature) || file.signatures == project.signatures,
 				"the signature track is locked");
 			// The file's tempo changes play: the tempo track becomes active, as for a MIDI file's (midiFile.import).
 			const time::TempoMap before = project.tempo;
@@ -426,6 +515,34 @@ namespace gnubase::engine
 	{
 		return {{"tempo", toJson(project.tempo)}, {"tempoTrackActive", project.tempoTrackActive},
 			{"tempoTrack", toJson(project.tempoTrack())}, {"fixedTempo", project.fixedTempo()}};
+	}
+
+	Json tempoLimitsJson(const Project& project)
+	{
+		const auto json = [](const std::optional<double>& limit) { return limit ? Json(*limit) : Json(); };
+		return {{"lower", json(project.tempoLowerLimit)}, {"upper", json(project.tempoUpperLimit)}};
+	}
+
+	void setTempoLimits(Project& project, const Json& limits)
+	{
+		const auto limit = [&limits](const char* key, const std::optional<double>& now) -> std::optional<double>
+		{
+			const auto given = limits.find(key);
+			if (given == limits.end())
+				return now;
+			if (given->is_null())
+				return std::nullopt;
+			const auto bpm = given->get<double>();
+			if (bpm < 0.0 || bpm > g_highestTempoLimit)
+				throw std::invalid_argument("a visible tempo limit must be from 0 to 1000 BPM");
+			return bpm;
+		};
+		const std::optional<double> lower = limit("lower", project.tempoLowerLimit);
+		const std::optional<double> upper = limit("upper", project.tempoUpperLimit);
+		if (upper && *upper - lower.value_or(0.0) < 1.0)
+			throw std::invalid_argument("the upper visible tempo limit must be at least 1 BPM above the lower one");
+		project.tempoLowerLimit = lower;
+		project.tempoUpperLimit = upper;
 	}
 
 	void tempoChanged(Project& project, const time::TempoMap& before, CommandContext& context)
@@ -460,17 +577,26 @@ namespace gnubase::engine
 				update(position, retime(position));
 				update(length, std::max<time::Ticks>(length > 0 ? 1 : 0, end - position));
 			};
-			for (auto& [noteId, note] : part.notes)
-			{
-				retimeNote(note.position, note.length);
-				if (note.origin)
+			for (auto* notes : {&part.notes, &part.hiddenNotes})
+				for (auto& [noteId, note] : *notes)
 				{
-					retimeNote(note.origin->original.position, note.origin->original.length);
-					retimeNote(note.origin->quantized.position, note.origin->quantized.length);
+					retimeNote(note.position, note.length);
+					if (note.origin)
+					{
+						retimeNote(note.origin->original.position, note.origin->original.length);
+						retimeNote(note.origin->quantized.position, note.origin->quantized.length);
+					}
 				}
-			}
-			for (auto& [controllerId, controller] : part.controllers)
-				update(controller.position, retime(controller.position));
+			for (auto* controllers : {&part.controllers, &part.hiddenControllers})
+				for (auto& [controllerId, controller] : *controllers)
+				{
+					update(controller.position, retime(controller.position));
+					if (controller.quantizeOrigin)
+					{
+						update(controller.quantizeOrigin->position, retime(controller.quantizeOrigin->position));
+						update(controller.quantizeOrigin->movedTo, retime(controller.quantizeOrigin->movedTo));
+					}
+				}
 			return moved;
 		};
 		std::set<ObjectId> changed;
@@ -504,8 +630,8 @@ namespace gnubase::engine
 				if (plays)
 					playing.insert(&part);
 				std::vector<std::vector<MidiPart*>>& sets = groups[part.shared];
-				const auto matching = std::find_if(sets.begin(), sets.end(), [&part](const std::vector<MidiPart*>& set)
-					{ return set.front()->notes == part.notes && set.front()->controllers == part.controllers; });
+				const auto matching = std::find_if(sets.begin(), sets.end(),
+					[&part](const std::vector<MidiPart*>& set) { return sameContents(*set.front(), part); });
 				if (matching != sets.end())
 					matching->push_back(&part);
 				else
@@ -541,8 +667,7 @@ namespace gnubase::engine
 				for (auto other = std::next(set->begin()); other != set->end(); ++other)
 				{
 					(*other)->shared = source.shared;
-					(*other)->notes = source.notes;
-					(*other)->controllers = source.controllers;
+					copyContents(source, **other);
 					report(**other);
 				}
 			}
@@ -553,6 +678,9 @@ namespace gnubase::engine
 		for (auto& [id, marker] : project.markers)
 			if (keepMinimumLength(project, marker))
 				context.emit("marker.changed", {{"marker", toJson(marker)}});
+		for (auto& [id, event] : project.videoEvents)
+			if (keepMinimumLength(project, event))
+				context.emit("videoEvent.changed", {{"event", toJson(event)}});
 		context.emit("tempo.changed", tempoJson(project));
 	}
 
@@ -560,11 +688,10 @@ namespace gnubase::engine
 	{
 		const Json& parameters = context.parameters();
 		const Material material = materialOf(project, parameters.at("event").get<ObjectId>());
+		const bool reset = parameters.value("reset", false);
 		require(material.end - material.start >= g_minDetectSeconds - 1e-9,
 			"tempo detection needs 7 seconds of material at least");
-		const bool reset = parameters.value("reset", false);
-		const double factor = parameters.value("factor", 1.0);
-		require(reset || factor > 0.0, "factor must be positive");
+		const std::vector<double> beats = reset ? std::vector<double>() : beatsOf(project, material, parameters);
 		// Nothing moves in time while the tempo changes (reference manual p. 1461): the musical tracks become linear
 		// before the old tempo events go.
 		if (!reset)
@@ -589,17 +716,9 @@ namespace gnubase::engine
 		if (points.size() != project.tempoTrack().points().size())
 			setTempoTrack(project, std::move(points), context);
 		if (reset)
-			return {{"tempo", tempoJson(project)}, {"beats", 0}};
-		std::vector<double> beats =
-			analysis::rescaleBeats(analysis::detectBeats(material.pulses, material.end - material.start), factor,
-				parameters.value("offbeat", false));
-		if (parameters.value("smooth", false))
-			beats = analysis::smoothBeats(beats);
-		require(beats.size() >= 2, "no beats found in " + parameters.at("event").dump());
-		for (double& beat : beats)
-			beat += material.start;
+			return {{"tempo", tempoJson(project)}, {"beats", 0}, {"positions", Json::array()}};
 		followBeats(project, beats, time::g_ticksPerQuarter, false, context);
-		return {{"tempo", tempoJson(project)}, {"beats", beats.size()}};
+		return {{"tempo", tempoJson(project)}, {"beats", beats.size()}, {"positions", positionsJson(project, beats)}};
 	}
 
 	void ProjectModel::registerTempoCommands(Engine& engine)
@@ -618,7 +737,8 @@ namespace gnubase::engine
 				"false jumps there; without it the user setting editing.tempoType decides (ramp, step, or auto: the "
 				"type of the event before it). The tempo track keeps its events in fixed tempo mode too, and plays "
 				"them in tempo track mode (project.set tempoTrackActive). Returns the position in ticks and the "
-				"tempo as tempo.changed reports it.",
+				"tempo as tempo.changed reports it. Like every command that would change the tempo track's events, "
+				"refused while the tempo track is locked (track.set lock).",
 				objectSchema(
 					{{"position", positionSchema}, {"bpm", bpmSchema}, {"ramp", booleanSchema}}, {"position", "bpm"}),
 				tempoResult, false},
@@ -627,7 +747,7 @@ namespace gnubase::engine
 			{"tempo.set", 1,
 				"Changes tempo events of the tempo track, each named by its position in ticks: to moves it (the "
 				"first event stays at the project start, and no two events share a position), bpm sets its tempo "
-				"and ramp its type. All changes happen at once.",
+				"and ramp its type. All changes happen at once. Refused while the tempo track is locked.",
 				objectSchema({{"events",
 								 {{"type", "array"},
 									 {"items",
@@ -639,10 +759,68 @@ namespace gnubase::engine
 			setTempo);
 		add(engine,
 			{"tempo.remove", 1,
-				"Removes tempo events from the tempo track, by their positions in ticks. The first one stays.",
+				"Removes tempo events from the tempo track, by their positions in ticks. The first one stays. Refused "
+				"while the tempo track is locked.",
 				objectSchema({{"positions", {{"type", "array"}, {"items", ticksSchema}}}}, {"positions"}), tempoResult,
 				false},
 			removeTempo);
+		const Json limitSchema = {{"type", {"number", "null"}}, {"minimum", 0.0}, {"maximum", g_highestTempoLimit}};
+		addEdit(engine,
+			{"tempo.setLimits", 1,
+				"Visible Tempo Lower and Upper Limit: the tempos in BPM (0 to 1000, at least 1 apart) that the tempo "
+				"curve shows on the tempo track and in the tempo track editor. null, a new project's, follows the "
+				"tempo events; one that isn't given stays. It changes how the curve looks, not the tempo, so it is "
+				"no undo step; it is saved with the project (project.get tempoLimits). Emits tempo.limitsChanged. "
+				"Limits the project has already change nothing.",
+				objectSchema({{"lower", limitSchema}, {"upper", limitSchema}}),
+				objectSchema({{"lower", limitSchema}, {"upper", limitSchema}}, {"lower", "upper"}), false},
+			"Change visible tempo limits",
+			[](Project& project, CommandContext& context) -> Json
+			{
+				const Json before = tempoLimitsJson(project);
+				try
+				{
+					setTempoLimits(project, context.parameters());
+				}
+				catch (const std::invalid_argument& error)
+				{
+					throw CommandError(error.what());
+				}
+				Json limits = tempoLimitsJson(project);
+				if (limits == before)
+					context.markUnchanged();
+				else
+					context.emit("tempo.limitsChanged", limits);
+				return limits;
+			});
+		addEdit(engine,
+			{"tempo.follow", 1,
+				"The project plays at a fixed tempo in BPM (fixed tempo mode), the one of an Ableton Link session "
+				"(link.set). The engine runs it on its own while Link is on; it is no undo step, and the tempo track "
+				"keeps "
+				"its events.",
+				objectSchema({{"bpm", bpmSchema}}, {"bpm"}), tempoResult, false},
+			"Follow tempo",
+			[](Project& project, CommandContext& context) -> Json
+			{
+				require(context.internal(), "only the engine runs tempo.follow; use project.set tempo or link.set");
+				context.markUnrecorded();
+				const time::TempoMap tempo(checkedBpm(context.parameters().at("bpm")));
+				if (!project.tempoTrackActive && project.tempo == tempo)
+				{
+					context.markUnchanged();
+					return {{"tempo", tempoJson(project)}};
+				}
+				const time::TempoMap before = project.tempo;
+				if (project.tempoTrackActive)
+				{
+					project.otherTempo = project.tempo;
+					project.tempoTrackActive = false;
+				}
+				project.tempo = tempo;
+				tempoChanged(project, before, context);
+				return {{"tempo", tempoJson(project)}};
+			});
 		add(engine,
 			{"tempo.tap", 1,
 				"Applies a tempo found by tapping (Tap Tempo), rounded to 0.001 BPM, as mode says (default: the user "
@@ -684,25 +862,53 @@ namespace gnubase::engine
 					{"parts"}),
 				tempoResult, false},
 			tempoFromMidi);
+		const Json positionsSchema = {{"type", "array"}, {"items", ticksSchema}};
+		const std::string keepText =
+			"keep are beats that stay where they are, positions in project samples in order, such as those an earlier "
+			"call returned up to one corrected by hand: the detection goes on after the last one, at the tempo of the "
+			"last few. factor, offbeat and smooth change those too. ";
+		add(engine,
+			{"tempo.detectBeats", 1,
+				"Finds the beats that tempo.detect with the same parameters puts on the tempo track, and changes "
+				"nothing: to show and correct them first. " +
+					keepText +
+					"Returns where the event starts and ends, the beats' positions, and the sounds they were found "
+					"from, the position of each and how much it weighs. Positions are in project samples.",
+				objectSchema({{"event", ticksSchema}, {"factor", bpmSchema}, {"offbeat", booleanSchema},
+								 {"smooth", booleanSchema}, {"keep", positionsSchema}},
+					{"event"}),
+				objectSchema({{"start", ticksSchema}, {"end", ticksSchema}, {"positions", positionsSchema},
+								 {"sounds",
+									 {{"type", "array"},
+										 {"items",
+											 objectSchema({{"position", ticksSchema}, {"weight", bpmSchema}},
+												 {"position", "weight"})}}}},
+					{"start", "end", "positions", "sounds"}),
+				true},
+			detectBeats);
 		add(engine,
 			{"tempo.detect", 1,
 				"Detects the tempo of an audio event or a MIDI part (event, its id) of at least 7 seconds with "
 				"discernible beats (Tempo Detection), audio not in musical mode, and makes the tempo track follow it: "
-				"where its sounds start "
-				"(the hitpoints of the clip's section, or the notes) give the beats, which may drift. The tempo "
+				"where its sounds start (as hitpoint detection hears them, and changes of the spectrum such as legato "
+				"notes; or the notes) give the beats, whose tempo may change. The tempo "
 				"events inside the event but the first go, which an earlier detection made, and a step tempo event "
 				"at each beat but the last, a quarter apart, replaces those from the first beat, which keeps its "
 				"position, to the last. factor (default 1) makes the beats that many times as fast: 2 (Multiply by "
 				"2), 0.5 (Divide by 2), 4/3 or 3/4. offbeat moves them by half a beat (Offbeat Correction), smooth "
-				"puts them on one steady tempo (Smooth Tempo). Every musical track that holds events, parts, markers "
-				"or automation becomes linear first, so nothing moves in time. reset only removes the tempo events "
-				"inside the event (Reset the analysis result). Makes the tempo track active. One undo step. Returns "
-				"the tempo as tempo.changed reports it and the number of beats.",
+				"puts them on one steady tempo (Smooth Tempo). " +
+					keepText +
+					"Every musical track that holds events, parts, markers "
+					"or automation becomes linear first, so nothing moves in time. reset only removes the tempo events "
+					"inside the event (Reset the analysis result). Makes the tempo track active. One undo step. "
+					"Returns "
+					"the tempo as tempo.changed reports it, the number of beats and their positions in project "
+					"samples.",
 				objectSchema({{"event", ticksSchema}, {"factor", bpmSchema}, {"offbeat", booleanSchema},
-								 {"smooth", booleanSchema}, {"reset", booleanSchema}},
+								 {"smooth", booleanSchema}, {"keep", positionsSchema}, {"reset", booleanSchema}},
 					{"event"}),
-				{{"type", "object"}, {"properties", {{"tempo", {{"type", "object"}}}, {"beats", ticksSchema}}},
-					{"required", {"tempo", "beats"}}},
+				objectSchema({{"tempo", {{"type", "object"}}}, {"beats", ticksSchema}, {"positions", positionsSchema}},
+					{"tempo", "beats", "positions"}),
 				false},
 			[this](Project& project, CommandContext& context) { return detectTempo(project, context); });
 		const Json pathSchema = objectSchema({{"path", {{"type", "string"}}}}, {"path"});
@@ -721,9 +927,9 @@ namespace gnubase::engine
 				"Imports a file that tempo.export wrote (File > Import > Tempo Track): its tempo events replace the "
 				"tempo track's and its time signature events the project's. A file with tempo changes makes the "
 				"tempo track active; the fixed tempo stays. Refused while the signature track is locked (track.set "
-				"lock), unless the file's time signature events are the project's. One undo step. Returns the tempo as "
-				"tempo.changed reports "
-				"it and the time signature events as signature.changed does.",
+				"lock), unless the file's time signature events are the project's, and while the tempo track is "
+				"locked, unless the file's tempo events are the project's. One undo step. Returns the tempo as "
+				"tempo.changed reports it and the time signature events as signature.changed does.",
 				pathSchema,
 				{{"type", "object"},
 					{"properties", {{"tempo", {{"type", "object"}}}, {"signatures", {{"type", "array"}}}}},

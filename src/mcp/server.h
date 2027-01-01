@@ -73,6 +73,8 @@ namespace gnubase::mcp
 		engine::Json dispatch(const std::string& method, const engine::Json& params, std::string* session);
 		engine::Json listTools() const;
 		engine::Json callTool(const engine::Json& params, const std::string& session);
+		// The tool plugin_editorScreenshot: the PNG file's bytes.
+		engine::Json editorScreenshot(const engine::Json& slot) const;
 		engine::Json takeEvents(const engine::Json& arguments, const std::string& session);
 		engine::Json listResources() const;
 		engine::Json readResource(const engine::Json& params);

@@ -5,7 +5,9 @@
 #include "engine/graph/graph.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginslot.h"
+#include "platform/log.h"
 #include "platform/rt/realtime.h"
+#include "plugin/clap/lowlatency.h"
 #include "plugin/extensions.h"
 #include "plugin/plugin.h"
 #include "plugin/remote/proxy.h"
@@ -15,6 +17,7 @@
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <clap/clap.h>
 
@@ -29,6 +32,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -73,7 +77,9 @@ namespace
 								public plugin::HostState,
 								public plugin::HostAudioPorts,
 								public plugin::HostNotePorts,
+								public plugin::HostNoteNames,
 								public plugin::HostContextMenu,
+								public plugin::HostMenuPopup,
 								public plugin::HostVoices,
 								public plugin::HostGui,
 								public plugin::HostTimers,
@@ -88,9 +94,12 @@ namespace
 		{
 			if (!offerHostContextMenu && id == plugin::HostContextMenu::extensionId())
 				return nullptr;
+			if (offerMenuPopup && id == plugin::HostMenuPopup::extensionId())
+				return static_cast<plugin::HostMenuPopup*>(this);
 			return plugin::provide<plugin::HostParams, plugin::HostLatency, plugin::HostTail, plugin::HostState,
-				plugin::HostAudioPorts, plugin::HostNotePorts, plugin::HostVoices, plugin::HostContextMenu,
-				plugin::HostGui, plugin::HostTimers, plugin::HostFileDescriptors, plugin::HostTrackInfo>(this, id);
+				plugin::HostAudioPorts, plugin::HostNotePorts, plugin::HostNoteNames, plugin::HostVoices,
+				plugin::HostContextMenu, plugin::HostGui, plugin::HostTimers, plugin::HostFileDescriptors,
+				plugin::HostTrackInfo>(this, id);
 		}
 
 		void rescanParams(uint32_t what) override { rescans |= what; }
@@ -100,6 +109,7 @@ namespace
 		void markStateDirty() override { ++dirty; }
 		void rescanAudioPorts() override { ++audioPortRescans; }
 		void rescanNotePorts(uint32_t what) override { notePortRescans |= what; }
+		void noteNamesChanged() override { ++noteNameChanges; }
 		void voiceInfoChanged() override { ++voiceChanges; }
 		bool guiRequestResize(uint32_t width, uint32_t height) override
 		{
@@ -162,6 +172,15 @@ namespace
 			lastPopupY = y;
 			return allowContextPopup;
 		}
+		uint32_t popUpHostMenu(
+			uint32_t param, const std::vector<plugin::MenuItem>& items, int32_t x, int32_t y) override
+		{
+			menuPopupItems = items;
+			lastPopupParam = param;
+			lastPopupX = x;
+			lastPopupY = y;
+			return allowContextPopup ? ++menuPopups : 0;
+		}
 		uint32_t registerTimer(uint32_t periodMs) override
 		{
 			timerPeriod = periodMs;
@@ -206,6 +225,7 @@ namespace
 		std::atomic<int> tailChanges{0};
 		std::atomic<int> dirty{0};
 		std::atomic<int> voiceChanges{0};
+		std::atomic<int> noteNameChanges{0};
 		std::atomic<int> audioPortRescans{0};
 		std::atomic<uint32_t> notePortRescans{0};
 		std::atomic<int> guiResizeRequests{0};
@@ -217,6 +237,9 @@ namespace
 		std::atomic<bool> guiClosedDestroyed{false};
 		std::atomic<bool> allowGuiRequests{true};
 		std::atomic<bool> offerHostContextMenu{true};
+		bool offerMenuPopup = false;
+		uint32_t menuPopups = 0;
+		std::vector<plugin::MenuItem> menuPopupItems;
 		std::atomic<bool> populateHostMenu{true};
 		mutable std::atomic<bool> allowContextPopup{true};
 		mutable std::atomic<int> contextCanPopups{0};
@@ -596,6 +619,8 @@ namespace
 		{
 			std::mutex mutex;
 			std::vector<Recorded> events;       // of the last block or flush
+			std::vector<AnyEvent> outputs;      // the next blocks' output events, in place of one of every kind
+			std::vector<bool> taken;            // whether the host took each of them in the last block
 			clap_event_transport_t transport{}; // the last block's
 			bool hadTransport = false;
 			int64_t steadyTime = 0;
@@ -627,6 +652,7 @@ namespace
 			uint32_t lastFdFlags = 0;
 			// Context menus.
 			bool contextMenuPopulateFails = false;
+			std::vector<ClapMenuItem> contextMenuItems; // a parameter's entries, instead of the usual one
 			bool contextMenuTargetNull = true;
 			uint32_t contextMenuTargetKind = 0;
 			uint32_t contextMenuTargetId = 0;
@@ -678,6 +704,8 @@ namespace
 			bool sideSurround = false;
 			bool sideAmbisonic = false;
 			uint32_t sideChannels = 1;
+			bool mainTakes64Bits = false;
+			bool sideTakes64Bits = false;
 			std::vector<uint8_t> sideChannelMap;
 			uint32_t sideAmbisonicOrdering = CLAP_AMBISONIC_ORDERING_ACN;
 			uint32_t sideAmbisonicNormalization = CLAP_AMBISONIC_NORMALIZATION_SN3D;
@@ -700,12 +728,21 @@ namespace
 			bool guiOpenAtDestroy = false; // the plugin was destroyed while its editor was still open
 			int trackInfoChanges = 0;
 			bool trackInfoOnMain = false;
+			// GNUbase's low-latency extension.
+			bool lowLatency = false;
+			bool acceptLowLatency = true;
+			int lowLatencySets = 0;
+			bool lowLatencyOnMain = false;
 		};
 
 		Record g_record;
 		bool g_offerGui = true;
 		bool g_offerContextMenu = true;
 		bool g_trackInfoCompat = false;
+		// The note input port's dialects.
+		constexpr uint32_t g_allInputDialects =
+			CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI | CLAP_NOTE_DIALECT_MIDI2;
+		uint32_t g_inputDialects = g_allInputDialects;
 
 		const clap_host_t* g_host = nullptr;
 
@@ -801,6 +838,8 @@ namespace
 			hostExtension<clap_host_state_t>(CLAP_EXT_STATE)->mark_dirty(g_host);
 			hostExtension<clap_host_audio_ports_t>(CLAP_EXT_AUDIO_PORTS)->rescan(g_host, CLAP_AUDIO_PORTS_RESCAN_NAMES);
 			hostExtension<clap_host_note_ports_t>(CLAP_EXT_NOTE_PORTS)->rescan(g_host, CLAP_NOTE_PORTS_RESCAN_NAMES);
+			if (const auto* hostNames = hostExtension<clap_host_note_name_t>(CLAP_EXT_NOTE_NAME); hostNames != nullptr)
+				hostNames->changed(g_host);
 			if (const auto* hostVoices = hostExtension<clap_host_voice_info_t>(CLAP_EXT_VOICE_INFO);
 				hostVoices != nullptr)
 				hostVoices->changed(g_host);
@@ -827,6 +866,20 @@ namespace
 				return false;
 			if (target != nullptr && target->kind == CLAP_CONTEXT_MENU_TARGET_KIND_PARAM)
 			{
+				for (const ClapMenuItem& item : g_record.contextMenuItems)
+				{
+					const clap_context_menu_entry_t entry{item.label.c_str(), item.enabled, item.action};
+					const clap_context_menu_submenu_t submenu{item.label.c_str(), item.enabled};
+					const void* data = nullptr;
+					if (item.kind == CLAP_CONTEXT_MENU_ITEM_ENTRY)
+						data = &entry;
+					else if (item.kind == CLAP_CONTEXT_MENU_ITEM_BEGIN_SUBMENU)
+						data = &submenu;
+					if (!builder->add_item(builder, item.kind, data))
+						return false;
+				}
+				if (!g_record.contextMenuItems.empty())
+					return true;
 				const clap_context_menu_check_entry_t check{"Param Checked", true, false, 14};
 				return builder->add_item(builder, CLAP_CONTEXT_MENU_ITEM_CHECK_ENTRY, &check);
 			}
@@ -917,6 +970,17 @@ namespace
 			return true;
 		}
 
+		// Has the host show its menu for a parameter, or with CLAP_INVALID_ID for the plugin. Without the record's
+		// lock: the host asks for the plugin's entries.
+		bool popUpHostMenu(clap_id id)
+		{
+			const auto* menu = hostExtension<clap_host_context_menu_t>(CLAP_EXT_CONTEXT_MENU);
+			clap_context_menu_target_t param{};
+			param.kind = CLAP_CONTEXT_MENU_TARGET_KIND_PARAM;
+			param.id = id;
+			return menu != nullptr && menu->popup(g_host, id == CLAP_INVALID_ID ? nullptr : &param, 0, 5, 6);
+		}
+
 		void askHostContextMenu()
 		{
 			const std::scoped_lock lock(g_record.mutex);
@@ -959,7 +1023,11 @@ namespace
 					process->audio_inputs[0].data32[c] + process->frames_count, process->audio_outputs[0].data32[c]);
 			}
 			process->audio_outputs[0].constant_mask = 1;
-			output(process->out_events);
+			if (g_record.outputs.empty())
+				output(process->out_events);
+			g_record.taken.clear();
+			for (const AnyEvent& event : g_record.outputs)
+				g_record.taken.push_back(push(process->out_events, event.header));
 			if (g_record.requestFromAudio)
 				askHost();
 			return CLAP_PROCESS_TAIL;
@@ -991,6 +1059,8 @@ namespace
 			info->id = 10 + index;
 			std::snprintf(info->name, sizeof(info->name), "%s", side ? "Side" : "Main");
 			info->flags = side ? 0 : CLAP_AUDIO_PORT_IS_MAIN;
+			if (side ? g_record.sideTakes64Bits : g_record.mainTakes64Bits)
+				info->flags |= CLAP_AUDIO_PORT_SUPPORTS_64BITS;
 			if (side)
 			{
 				info->channel_count = g_record.sideChannels;
@@ -1108,8 +1178,7 @@ namespace
 			if (index != 0)
 				return false;
 			info->id = input ? 20 : 21;
-			info->supported_dialects = input ? CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI | CLAP_NOTE_DIALECT_MIDI2
-											 : CLAP_NOTE_DIALECT_MIDI;
+			info->supported_dialects = input ? g_inputDialects : uint32_t{CLAP_NOTE_DIALECT_MIDI};
 			info->preferred_dialect = input ? CLAP_NOTE_DIALECT_CLAP : CLAP_NOTE_DIALECT_MIDI;
 			std::snprintf(info->name, sizeof(info->name), "%s", input ? "Notes In" : "Notes Out");
 			return true;
@@ -1482,6 +1551,24 @@ namespace
 		}
 		const clap_plugin_track_info_t g_trackInfo = {trackInfoChanged};
 
+		bool setLowLatency(const clap_plugin_t* /*plugin*/, bool enabled)
+		{
+			++g_record.lowLatencySets;
+			g_record.lowLatencyOnMain = isMain();
+			if (g_record.acceptLowLatency)
+				g_record.lowLatency = enabled;
+			return g_record.acceptLowLatency;
+		}
+
+		bool lowLatency(const clap_plugin_t* /*plugin*/)
+		{
+			return g_record.lowLatency;
+		}
+
+		const clap_plugin_gnubase_low_latency_t g_lowLatency = {setLowLatency, lowLatency};
+		// What the plugin offers as the extension: nothing, unless a test sets it.
+		const clap_plugin_gnubase_low_latency_t* g_offeredLowLatency = nullptr;
+
 		bool fromLocation(const clap_plugin_t* /*plugin*/, uint32_t kind, const char* location, const char* loadKey)
 		{
 			++g_presetLoadCalls;
@@ -1503,6 +1590,8 @@ namespace
 				return g_trackInfoCompat ? nullptr : &g_trackInfo;
 			if (std::strcmp(id, CLAP_EXT_TRACK_INFO_COMPAT) == 0)
 				return &g_trackInfo;
+			if (std::strcmp(id, CLAP_EXT_GNUBASE_LOW_LATENCY) == 0)
+				return g_offeredLowLatency;
 			const std::pair<const char*, const void*> extensions[] = {{CLAP_EXT_AUDIO_PORTS, &g_audioPorts},
 				{CLAP_EXT_CONFIGURABLE_AUDIO_PORTS, &g_configurableAudioPorts},
 				{CLAP_EXT_AUDIO_PORTS_ACTIVATION, &g_audioPortsActivation}, {CLAP_EXT_SURROUND, &g_surround},
@@ -2055,16 +2144,18 @@ TEST_CASE("a CLAP plugin's editor passes the adapter and its requests reach the 
 	auto* gui = plugin::extension<plugin::Gui>(*plugin);
 	REQUIRE(gui != nullptr);
 
-	// The adapter supports floating editors only; embedded parenting waits for the editor window design of #69.
+	// CLAP has no embedded editors on Wayland.
 	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, true));
 	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Wayland, true));
 	CHECK(!gui->guiIsApiSupported(plugin::WindowApi::Wayland, false));
-	CHECK(!gui->guiIsApiSupported(plugin::WindowApi::Win32, false));
+	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, false));
+	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Cocoa, false));
+	CHECK(gui->guiIsApiSupported(plugin::WindowApi::X11, false));
 	uint32_t width = 0;
 	uint32_t height = 0;
 	CHECK(!gui->guiSize(width, height));
 	CHECK(!gui->guiCanResize());
-	CHECK(!gui->guiCreate(plugin::WindowApi::Win32, false));
+	CHECK(!gui->guiCreate(plugin::WindowApi::Wayland, false));
 	{
 		const std::scoped_lock lock(recorder::g_record.mutex);
 		CHECK(!recorder::g_record.guiCreated);
@@ -2128,6 +2219,36 @@ TEST_CASE("a CLAP plugin's editor passes the adapter and its requests reach the 
 	CHECK(!gui->guiShow());
 	CHECK(!gui->guiCanResize());
 
+	// An embedded editor gets a parent and takes the host's sizes, but no owner window and no title.
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		recorder::g_record.guiTitle.clear();
+	}
+	REQUIRE(gui->guiCreate(plugin::WindowApi::Win32, false));
+	CHECK(!gui->guiSetTransient({plugin::WindowApi::Win32, 0x1234, {}}));
+	CHECK(!gui->guiSetParent({plugin::WindowApi::Win32, 0, {}}));
+	CHECK(gui->guiSetParent({plugin::WindowApi::Win32, 0x1234, {}}));
+	CHECK(gui->guiCanResize());
+	width = 101;
+	height = 37;
+	CHECK(gui->guiAdjustSize(width, height));
+	CHECK(width == 112);
+	CHECK(height == 48);
+	CHECK(gui->guiSetSize(width, height));
+	CHECK(!gui->guiSetSize(0, height));
+	REQUIRE(gui->guiSize(width, height));
+	CHECK(width == 112);
+	CHECK(height == 48);
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(!recorder::g_record.guiFloating);
+		CHECK(recorder::g_record.guiSetParentCalls == 1);
+		CHECK(recorder::g_record.guiTitle.empty());
+	}
+	CHECK(gui->guiShow());
+	gui->guiDestroy();
+	CHECK(!gui->guiSetSize(112, 48));
+
 	// An editor still open when the plugin is destroyed is destroyed first.
 	REQUIRE(gui->guiCreate(plugin::WindowApi::Win32, true));
 	plugin = nullptr;
@@ -2182,11 +2303,12 @@ TEST_CASE("a CLAP test plugin's editor passes through a host process in every ho
 		CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, true));
 		CHECK(gui->guiIsApiSupported(plugin::WindowApi::Wayland, true));
 		CHECK(!gui->guiIsApiSupported(plugin::WindowApi::Wayland, false));
-		CHECK(!gui->guiIsApiSupported(plugin::WindowApi::Win32, false));
+		CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, false));
+		CHECK(gui->guiIsApiSupported(plugin::WindowApi::X11, false));
 		uint32_t width = 0;
 		uint32_t height = 0;
 		CHECK(!gui->guiSize(width, height));
-		CHECK(!gui->guiCreate(plugin::WindowApi::Win32, false));
+		CHECK(!gui->guiCreate(plugin::WindowApi::Wayland, false));
 		REQUIRE(gui->guiCreate(plugin::WindowApi::Win32, true));
 		CHECK(!gui->guiCreate(plugin::WindowApi::Win32, true));
 		REQUIRE(gui->guiSize(width, height));
@@ -2333,6 +2455,90 @@ TEST_CASE("the CLAP latency test plugin reports its latency and asks for a resta
 	}
 }
 
+TEST_CASE("the CLAP latency test plugin's low-latency mode cuts its latency to a quarter", "[integration]")
+{
+	Pair pair("latency");
+	for (const bool clap : {true, false})
+	{
+		INFO((clap ? "clap" : "test"));
+		plugin::Plugin& plugin = clap ? *pair.clap : *pair.test;
+		auto& low = ext<plugin::LowLatency>(plugin);
+		const std::vector<float> input(128, 0.5f);
+		CHECK(!low.lowLatency());
+		for (const bool enabled : {true, false})
+		{
+			REQUIRE(low.setLowLatency(enabled));
+			CHECK(low.lowLatency() == enabled);
+			const uint32_t latency = enabled ? 16 : 64;
+			start(plugin);
+			CHECK(ext<plugin::Latency>(plugin).latency() == latency);
+			Runner runner(plugin);
+			const std::vector<float> output = runner.run(input, {});
+			CHECK(output[latency - 1] == 0.0f);
+			CHECK(output[latency] == 0.5f);
+			stop(plugin);
+		}
+	}
+	// A plugin without a low-latency mode doesn't get one from the adapter.
+	const Pair gain("gain");
+	CHECK(plugin::extension<plugin::LowLatency>(*gain.clap) == nullptr);
+}
+
+TEST_CASE("a CLAP plugin's low-latency extension passes the adapter", "[integration]")
+{
+	struct ResetLowLatency
+	{
+		ResetLowLatency() = default;
+		~ResetLowLatency() { recorder::g_offeredLowLatency = nullptr; }
+		ResetLowLatency(const ResetLowLatency&) = delete;
+		ResetLowLatency& operator=(const ResetLowLatency&) = delete;
+	} const reset;
+	recorder::g_record.lowLatency = false;
+	recorder::g_record.acceptLowLatency = true;
+	recorder::g_record.lowLatencySets = 0;
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	const auto create = [&](const clap_plugin_gnubase_low_latency_t* offered)
+	{
+		recorder::g_offeredLowLatency = offered;
+		std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+		REQUIRE(plugin != nullptr);
+		REQUIRE(plugin->init());
+		return plugin;
+	};
+
+	// Without the extension, or with one that lacks a function, the plugin has no low-latency mode.
+	const clap_plugin_gnubase_low_latency_t noSet = {nullptr, recorder::lowLatency};
+	const clap_plugin_gnubase_low_latency_t noGet = {recorder::setLowLatency, nullptr};
+	CHECK(plugin::extension<plugin::LowLatency>(*create(nullptr)) == nullptr);
+	CHECK(plugin::extension<plugin::LowLatency>(*create(&noSet)) == nullptr);
+	CHECK(plugin::extension<plugin::LowLatency>(*create(&noGet)) == nullptr);
+
+	const std::unique_ptr<plugin::Plugin> plugin = create(&recorder::g_lowLatency);
+	auto& low = ext<plugin::LowLatency>(*plugin);
+	CHECK(!low.lowLatency());
+	REQUIRE(low.setLowLatency(true));
+	CHECK(low.lowLatency());
+	CHECK(recorder::g_record.lowLatencyOnMain);
+	CHECK(recorder::g_record.lowLatencySets == 1);
+
+	// Only while inactive: an active plugin isn't asked.
+	REQUIRE(plugin->activate(g_sampleRate, 1, g_maxFrames));
+	CHECK(!low.setLowLatency(false));
+	CHECK(recorder::g_record.lowLatencySets == 1);
+	CHECK(low.lowLatency());
+	plugin->deactivate();
+
+	// The plugin may refuse.
+	recorder::g_record.acceptLowLatency = false;
+	CHECK(!low.setLowLatency(false));
+	CHECK(recorder::g_record.lowLatencySets == 2);
+	CHECK(low.lowLatency());
+	recorder::g_record.acceptLowLatency = true;
+	REQUIRE(low.setLowLatency(false));
+	CHECK(!low.lowLatency());
+}
+
 TEST_CASE("the CLAP synth test plugin reports its tail at the sample rate it is activated with", "[integration]")
 {
 	Pair synth("synth");
@@ -2455,6 +2661,8 @@ namespace
 		recorder::g_record.sideSurround = false;
 		recorder::g_record.sideAmbisonic = false;
 		recorder::g_record.sideChannels = 1;
+		recorder::g_record.mainTakes64Bits = false;
+		recorder::g_record.sideTakes64Bits = false;
 		recorder::g_record.sideChannelMap.clear();
 		recorder::g_record.sideAmbisonicOrdering = CLAP_AMBISONIC_ORDERING_ACN;
 		recorder::g_record.sideAmbisonicNormalization = CLAP_AMBISONIC_NORMALIZATION_SN3D;
@@ -2469,6 +2677,24 @@ namespace
 	};
 
 	constexpr uint64_t g_surround51 = 0x3f;
+}
+
+TEST_CASE("a CLAP plugin supports 64-bit float processing when all its audio ports take it", "[integration]")
+{
+	const ResetRecorderPorts reset;
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	for (const auto& [main, side] : {std::pair{false, false}, std::pair{true, false}, std::pair{true, true}})
+	{
+		CAPTURE(main, side);
+		recorder::g_record.mainTakes64Bits = main;
+		recorder::g_record.sideTakes64Bits = side;
+		const std::unique_ptr<plugin::Plugin> plugin = factory->create(factory->descriptor(0).id, host);
+		REQUIRE(plugin != nullptr);
+		CHECK(!plugin->descriptor().doublePrecision); // only an instance that was initialized knows
+		REQUIRE(plugin->init());
+		CHECK(plugin->descriptor().doublePrecision == (main && side));
+	}
 }
 
 TEST_CASE("a CLAP plugin's audio ports take layouts and switch ports through the adapter", "[integration]")
@@ -2965,6 +3191,159 @@ TEST_CASE("a CLAP plugin's context menu maps its entries and actions", "[integra
 	CHECK(plugin::extension<plugin::ContextMenu>(*plugin) == nullptr);
 }
 
+TEST_CASE("a CLAP plugin's own menu entries go into the host's popup, and the chosen one runs", "[integration]")
+{
+	recorder::g_record.contextMenuPopulateFails = false;
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	host.offerMenuPopup = true;
+	const std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+	REQUIRE(plugin != nullptr);
+	REQUIRE(plugin->init());
+	auto* menu = plugin::extension<plugin::MenuPopup>(*plugin);
+	REQUIRE(menu != nullptr);
+	const auto performed = []
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		const uint32_t action = recorder::g_record.contextMenuPerformAction;
+		recorder::g_record.contextMenuPerformAction = 0;
+		return action;
+	};
+	performed();
+
+	REQUIRE(recorder::popUpHostMenu(7));
+	CHECK(host.lastPopupParam == 7);
+	CHECK(host.lastPopupX == 5);
+	CHECK(host.lastPopupY == 6);
+	REQUIRE(host.menuPopupItems.size() == 1);
+	CHECK(host.menuPopupItems[0].label == "Param Checked");
+	CHECK(host.menuPopupItems[0].action == 14);
+	menu->hostMenuClosed(host.menuPopups + 1, true, 14); // another popup's id
+	CHECK(performed() == 0);
+	menu->hostMenuClosed(host.menuPopups, true, 14);
+	CHECK(performed() == 14);
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(recorder::g_record.contextMenuPerformParam == 7);
+	}
+	menu->hostMenuClosed(host.menuPopups, true, 14); // closed already
+	CHECK(performed() == 0);
+	REQUIRE(recorder::popUpHostMenu(7));
+	menu->hostMenuClosed(host.menuPopups, false, 0);
+	CHECK(performed() == 0);
+	host.allowContextPopup = false;
+	CHECK(!recorder::popUpHostMenu(7));
+	host.allowContextPopup = true;
+
+	// A plugin without entries of its own gets the host's menu alone.
+	CHECK(host.contextPopups == 0);
+	recorder::g_record.contextMenuPopulateFails = true;
+	CHECK(recorder::popUpHostMenu(CLAP_INVALID_ID));
+	recorder::g_record.contextMenuPopulateFails = false;
+	CHECK(host.contextPopups == 1);
+	CHECK(host.lastPopupParam == plugin::g_noParam);
+
+	// The host's menu alone replaces a popup with entries, but not when the host refuses it.
+	for (const bool shown : {false, true})
+	{
+		REQUIRE(recorder::popUpHostMenu(7));
+		recorder::g_record.contextMenuPopulateFails = true;
+		host.allowContextPopup = shown;
+		CHECK(recorder::popUpHostMenu(CLAP_INVALID_ID) == shown);
+		host.allowContextPopup = true;
+		recorder::g_record.contextMenuPopulateFails = false;
+		menu->hostMenuClosed(host.menuPopups, true, 14);
+		CHECK(performed() == (shown ? 0U : 14U));
+	}
+
+	// Closing the editor drops the popup: a later choice is ignored.
+	auto* gui = plugin::extension<plugin::Gui>(*plugin);
+	REQUIRE(gui != nullptr);
+	REQUIRE(gui->guiCreate(plugin::WindowApi::X11, true));
+	REQUIRE(recorder::popUpHostMenu(7));
+	gui->guiDestroy();
+	menu->hostMenuClosed(host.menuPopups, true, 14);
+	CHECK(performed() == 0);
+}
+
+TEST_CASE("a CLAP plugin's menu entries are balanced, limited and valid UTF-8 in the host's popup", "[integration]")
+{
+	recorder::g_record.contextMenuPopulateFails = false;
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	host.offerMenuPopup = true;
+	const std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+	REQUIRE(plugin != nullptr);
+	REQUIRE(plugin->init());
+	using Kind = plugin::MenuItem::Kind;
+	constexpr uint32_t entry = CLAP_CONTEXT_MENU_ITEM_ENTRY;
+	constexpr uint32_t begin = CLAP_CONTEXT_MENU_ITEM_BEGIN_SUBMENU;
+	constexpr uint32_t end = CLAP_CONTEXT_MENU_ITEM_END_SUBMENU;
+	// The items the host is asked to show for these of the plugin.
+	const auto popUp = [&host](std::vector<recorder::ClapMenuItem> items)
+	{
+		{
+			const std::scoped_lock lock(recorder::g_record.mutex);
+			recorder::g_record.contextMenuItems = std::move(items);
+		}
+		const bool shown = recorder::popUpHostMenu(7);
+		{
+			const std::scoped_lock lock(recorder::g_record.mutex);
+			recorder::g_record.contextMenuItems.clear();
+		}
+		REQUIRE(shown);
+		return host.menuPopupItems;
+	};
+
+	SECTION("an end without a start is left out, and an open group is closed")
+	{
+		const auto items = popUp({{end, ""}, {begin, "Outer"}, {begin, "Inner"}, {entry, "Entry", true, false, 5}});
+		REQUIRE(items.size() == 5);
+		CHECK(items[0].kind == Kind::BeginSubmenu);
+		CHECK(items[0].label == "Outer");
+		CHECK(items[1].kind == Kind::BeginSubmenu);
+		CHECK(items[2].kind == Kind::Entry);
+		CHECK(items[2].action == 5);
+		CHECK(items[3].kind == Kind::EndSubmenu);
+		CHECK(items[4].kind == Kind::EndSubmenu);
+	}
+
+	SECTION("nothing but an end leaves the host's menu alone")
+	{
+		popUp({{end, ""}});
+		CHECK(host.menuPopups == 0);
+		CHECK(host.contextPopups == 1);
+	}
+
+	SECTION("the entries beyond the limit are left out, with room for the open groups' ends")
+	{
+		std::vector<recorder::ClapMenuItem> many(1022, {entry, "Entry", true, false, 1});
+		many.insert(many.begin(), {begin, "Group"});
+		many.push_back({begin, "No room for its end"});
+		many.push_back({entry, "Inside it"});
+		many.push_back({end, ""});
+		const auto items = popUp(many);
+		REQUIRE(items.size() == 1024);
+		CHECK(items[0].kind == Kind::BeginSubmenu);
+		CHECK(items[1022].kind == Kind::Entry);
+		CHECK(items[1023].kind == Kind::EndSubmenu);
+	}
+
+	SECTION("labels are cut at a character, and invalid bytes replaced")
+	{
+		const auto items = popUp({{entry, std::string(1023, 'a') + "\xc3\xa4"}, {entry, std::string(5000, 'b')},
+			{begin, "\xc3\xa4 \xe2\x82\xac \xf0\x9f\x98\x80"}, {entry, "a\xc3"}, {entry, "\xa4 \xff"},
+			{entry, "\xc0\xaf \xed\xa0\x80 \xf4\x90\x80\x80"}});
+		REQUIRE(items.size() == 7);
+		CHECK(items[0].label == std::string(1023, 'a'));
+		CHECK(items[1].label == std::string(1024, 'b'));
+		CHECK(items[2].label == "\xc3\xa4 \xe2\x82\xac \xf0\x9f\x98\x80");
+		CHECK(items[3].label == "a?");
+		CHECK(items[4].label == "? ?");
+		CHECK(items[5].label == "?? ??? ????"); // overlong, a surrogate, and beyond Unicode
+	}
+}
+
 TEST_CASE("a CLAP plugin's host context menu callbacks reach the host's HostContextMenu", "[integration]")
 {
 	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
@@ -2972,6 +3351,7 @@ TEST_CASE("a CLAP plugin's host context menu callbacks reach the host's HostCont
 	std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
 	REQUIRE(plugin != nullptr);
 	REQUIRE(plugin->init());
+	CHECK(plugin::extension<plugin::MenuPopup>(*plugin) == nullptr); // this host offers no popup for its entries
 	recorder::askHostContextMenu();
 	{
 		const std::scoped_lock lock(recorder::g_record.mutex);
@@ -3448,6 +3828,350 @@ TEST_CASE("notes, expressions, parameters, modulation, MIDI, sysex and transport
 	stop(*plugin);
 }
 
+TEST_CASE("a CLAP plugin gets every common expression in CLAP's range, for the notes it is for", "[integration]")
+{
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	const std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+	REQUIRE(plugin->init());
+	start(*plugin);
+	Runner runner(*plugin);
+	const auto expression = [](uint32_t offset, plugin::NoteExpression kind, double value)
+	{
+		plugin::Event event = noteEvent(plugin::EventType::NoteExpression, offset, 60, value);
+		event.expression = plugin::expressionId(kind);
+		return event;
+	};
+	struct Sent
+	{
+		plugin::NoteExpression kind;
+		clap_note_expression id;
+		double value;
+		double received;
+	};
+	using Kind = plugin::NoteExpression;
+	const std::vector<Sent> sent{{Kind::Volume, CLAP_NOTE_EXPRESSION_VOLUME, 2.0, 2.0},
+		{Kind::Volume, CLAP_NOTE_EXPRESSION_VOLUME, 5.0, 4.0}, {Kind::Pan, CLAP_NOTE_EXPRESSION_PAN, 0.25, 0.25},
+		{Kind::Pan, CLAP_NOTE_EXPRESSION_PAN, -1.0, 0.0}, {Kind::Tuning, CLAP_NOTE_EXPRESSION_TUNING, -7.5, -7.5},
+		{Kind::Tuning, CLAP_NOTE_EXPRESSION_TUNING, 130.0, 120.0},
+		{Kind::Vibrato, CLAP_NOTE_EXPRESSION_VIBRATO, 0.5, 0.5},
+		{Kind::Expression, CLAP_NOTE_EXPRESSION_EXPRESSION, 0.6, 0.6},
+		{Kind::Brightness, CLAP_NOTE_EXPRESSION_BRIGHTNESS, 0.7, 0.7},
+		{Kind::Pressure, CLAP_NOTE_EXPRESSION_PRESSURE, 1.5, 1.0}};
+
+	SECTION("values and order")
+	{
+		// All on the note's own frame: they stay behind the note-on, and ahead of the note-off on theirs.
+		std::vector<plugin::Event> events{noteEvent(plugin::EventType::NoteOn, 3, 60, 1.0)};
+		for (const Sent& each : sent)
+			events.push_back(expression(3, each.kind, each.value));
+		events.push_back(expression(3, Kind::Tuning, std::numeric_limits<double>::quiet_NaN())); // dropped
+		plugin::Event own = expression(3, Kind::Volume, 0.5);
+		own.expression = plugin::g_firstPluginExpression; // CLAP has no plugin's own expressions
+		events.push_back(own);
+		events.push_back(noteEvent(plugin::EventType::NoteOff, 9, 60, 0.0));
+		events.push_back(expression(9, Kind::Pressure, 0.5)); // the note's release
+		runner.prepare(std::vector<float>(32, 0.0f), events);
+		runner.process();
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		const std::vector<recorder::Recorded>& in = recorder::g_record.events;
+		REQUIRE(in.size() == sent.size() + 3);
+		CHECK(in[0].event.header.type == CLAP_EVENT_NOTE_ON);
+		for (size_t i = 0; i < sent.size(); ++i)
+		{
+			INFO("expression " << i);
+			const clap_event_note_expression_t& received = in[i + 1].event.expression;
+			CHECK(received.header.type == CLAP_EVENT_NOTE_EXPRESSION);
+			CHECK(received.header.size == sizeof(clap_event_note_expression_t));
+			CHECK(received.header.time == 3);
+			CHECK(received.expression_id == sent[i].id);
+			CHECK(received.value == sent[i].received);
+		}
+		CHECK(in[in.size() - 2].event.header.type == CLAP_EVENT_NOTE_OFF);
+		CHECK(in.back().event.header.type == CLAP_EVENT_NOTE_EXPRESSION);
+		CHECK(in.back().event.header.time == 9);
+	}
+	SECTION("the note match, wildcards as wildcards")
+	{
+		std::vector<plugin::Event> events{expression(1, Kind::Pan, 0.5)}; // by port, channel and key
+		plugin::Event byId = expression(2, Kind::Pan, 0.5);
+		byId.noteId = 9;
+		byId.port = byId.channel = byId.key = -1;
+		events.push_back(byId);
+		plugin::Event everyNote = byId;
+		everyNote.offset = 3;
+		everyNote.noteId = -1;
+		events.push_back(everyNote);
+		runner.prepare(std::vector<float>(32, 0.0f), events);
+		runner.process();
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		const std::vector<recorder::Recorded>& in = recorder::g_record.events;
+		REQUIRE(in.size() == 3);
+		const auto match = [](const recorder::Recorded& received)
+		{
+			const clap_event_note_expression_t& event = received.event.expression;
+			return std::array<int, 4>{event.note_id, event.port_index, event.channel, event.key};
+		};
+		CHECK(match(in[0]) == std::array<int, 4>{-1, 0, 0, 60});
+		CHECK(match(in[1]) == std::array<int, 4>{9, -1, -1, -1});
+		CHECK(match(in[2]) == std::array<int, 4>{-1, -1, -1, -1});
+	}
+	stop(*plugin);
+}
+
+TEST_CASE("a CLAP plugin's own expressions and MIDI 2.0 per-note packets come back as expressions", "[integration]")
+{
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	const std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+	REQUIRE(plugin->init());
+	start(*plugin);
+	const auto expression = [](clap_note_expression id, double value)
+	{
+		recorder::AnyEvent event{};
+		event.expression = {{sizeof(clap_event_note_expression_t), 2, CLAP_CORE_EVENT_SPACE_ID,
+								CLAP_EVENT_NOTE_EXPRESSION, CLAP_EVENT_IS_LIVE},
+			id, 5, 0, 1, 60, value};
+		return event;
+	};
+	const auto packet = [](uint32_t word0, uint32_t word1)
+	{
+		recorder::AnyEvent event{};
+		event.midi2 = {
+			{sizeof(clap_event_midi2_t), 4, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI2, 0}, 0, {word0, word1, 0, 0}};
+		return event;
+	};
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		recorder::g_record.outputs = {expression(CLAP_NOTE_EXPRESSION_TUNING, 2.5),
+			expression(CLAP_NOTE_EXPRESSION_VOLUME, 9.0),
+			expression(CLAP_NOTE_EXPRESSION_PAN, std::numeric_limits<double>::quiet_NaN()), expression(7, 0.5),
+			packet(0x40623C00, 0xC0000000), packet(0x40023C07, 0xFFFFFFFF), packet(0x40123C07, 1),
+			packet(0x40A23C00, 1)};
+	}
+	Runner runner(*plugin);
+	runner.prepare(std::vector<float>(32, 0.0f));
+	runner.process();
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(recorder::g_record.taken == std::vector<bool>{true, true, false, false, true, true, true, true});
+		recorder::g_record.outputs.clear();
+	}
+	const plugin::EventList& out = runner.out;
+	REQUIRE(out.size() == 6);
+	const auto check = [&out](size_t index, plugin::NoteExpression kind, double value)
+	{
+		INFO("event " << index);
+		CHECK(out[index].type == plugin::EventType::NoteExpression);
+		CHECK(out[index].expression == plugin::expressionId(kind));
+		CHECK(out[index].value == value);
+	};
+	check(0, plugin::NoteExpression::Tuning, 2.5);
+	CHECK(out[0].offset == 2);
+	CHECK(out[0].flags == plugin::Event::Live);
+	CHECK(out[0].noteId == 5);
+	CHECK(out[0].channel == 1);
+	CHECK(out[0].key == 60);
+	check(1, plugin::NoteExpression::Volume, 4.0);
+	check(2, plugin::NoteExpression::Tuning, 24.0);
+	CHECK(out[2].offset == 4);
+	CHECK(out[2].noteId == -1);
+	CHECK(out[2].channel == 2);
+	CHECK(out[2].key == 60);
+	check(3, plugin::NoteExpression::Volume, 1.0);
+	// An assignable per-note controller has no expression, and poly pressure is a message the engine knows.
+	CHECK(out[4].type == plugin::EventType::Midi2);
+	CHECK(out[5].type == plugin::EventType::Midi2);
+	stop(*plugin);
+}
+
+TEST_CASE("a note's MIDI 2.0 attribute reaches a CLAP plugin as a MIDI 2.0 note-on", "[integration]")
+{
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	const std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+	REQUIRE(plugin->init());
+	start(*plugin);
+	Runner runner(*plugin);
+	plugin::Event on = noteEvent(plugin::EventType::NoteOn, 12, 60, 1.0);
+	on.channel = 2;
+	on.data[0] = plugin::packNoteAttribute(0x11, 0xA000);
+	runner.prepare(std::vector<float>(32, 0.0f), {on});
+	CHECK(runner.process() == plugin::ProcessStatus::Tail);
+	const std::scoped_lock lock(recorder::g_record.mutex);
+	const std::vector<recorder::Recorded>& in = recorder::g_record.events;
+	REQUIRE(in.size() == 1);
+	CHECK(in[0].event.header.type == CLAP_EVENT_MIDI2);
+	CHECK(in[0].event.header.time == 12);
+	CHECK(in[0].event.midi2.data[0] == (0x40000000U | (0x92U << 16) | (60U << 8) | 0x11U));
+	CHECK(in[0].event.midi2.data[1] == ((65535U << 16) | 0xA000U));
+	stop(*plugin);
+}
+
+namespace
+{
+	// The recorder with other note input dialects, started, for one test.
+	class DialectRecorder
+	{
+	public:
+		explicit DialectRecorder(uint32_t dialects)
+		{
+			recorder::g_inputDialects = dialects;
+			plugin = factory->create("clap:org.gnubase.test.recorder", host);
+			REQUIRE(plugin->init());
+			start(*plugin);
+		}
+		~DialectRecorder()
+		{
+			stop(*plugin);
+			recorder::g_inputDialects = recorder::g_allInputDialects;
+		}
+		DialectRecorder(const DialectRecorder&) = delete;
+		DialectRecorder& operator=(const DialectRecorder&) = delete;
+		DialectRecorder(DialectRecorder&&) = delete;
+		DialectRecorder& operator=(DialectRecorder&&) = delete;
+
+		const std::unique_ptr<plugin::Factory> factory =
+			pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+		RecordingHost host;
+		std::unique_ptr<plugin::Plugin> plugin;
+	};
+}
+
+TEST_CASE("a CLAP plugin that takes no notes gets them in a MIDI dialect it takes", "[integration]")
+{
+	plugin::Event on = noteEvent(plugin::EventType::NoteOn, 3, 60, 1.0);
+	on.noteId = 5;
+	on.channel = 1;
+	plugin::Event pressure = on;
+	pressure.offset = 4;
+	pressure.type = plugin::EventType::NoteExpression;
+	pressure.expression = plugin::expressionId(plugin::NoteExpression::Pressure);
+	const plugin::Event cutoff = paramEvent(5, recorder::g_cutoff, 500.0);
+	plugin::Event off = noteEvent(plugin::EventType::NoteOff, 6, -1, 0.0);
+	off.noteId = 5;
+	off.channel = -1;
+	const auto midiBytes = [](const recorder::Recorded& recorded)
+	{
+		CHECK(recorded.event.header.type == CLAP_EVENT_MIDI);
+		CHECK(recorded.event.header.size == sizeof(clap_event_midi_t));
+		CHECK(recorded.event.midi.port_index == 0);
+		const uint8_t* data = recorded.event.midi.data;
+		return std::vector<int>{data[0], data[1], data[2]};
+	};
+
+	SECTION("MIDI 1.0, with parameters and system exclusive messages in their places")
+	{
+		DialectRecorder recorder(CLAP_NOTE_DIALECT_MIDI);
+		Runner runner(*recorder.plugin);
+		runner.prepare(std::vector<float>(32, 0.0f), {on, pressure, cutoff, off});
+		const std::vector<uint8_t> sysex = {0xF0, 0x7D, 0xF7};
+		REQUIRE(runner.in.pushSysex(7, 0, sysex.data(), static_cast<uint32_t>(sysex.size())));
+		runner.process();
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		const std::vector<recorder::Recorded>& in = recorder::g_record.events;
+		REQUIRE(in.size() == 5);
+		CHECK(midiBytes(in[0]) == std::vector<int>{0x91, 60, 127});
+		CHECK(in[0].event.header.time == 3);
+		CHECK(midiBytes(in[1]) == std::vector<int>{0xA1, 60, 127});
+		CHECK(in[2].event.header.type == CLAP_EVENT_PARAM_VALUE);
+		CHECK(midiBytes(in[3]) == std::vector<int>{0x81, 60, 0});
+		CHECK(in[3].event.header.time == 6);
+		CHECK(in[4].sysex == sysex);
+	}
+	SECTION("MPE, set up again after a reset")
+	{
+		DialectRecorder recorder(CLAP_NOTE_DIALECT_MIDI | CLAP_NOTE_DIALECT_MIDI_MPE);
+		Runner runner(*recorder.plugin);
+		for (int i = 0; i < 2; ++i)
+		{
+			runner.prepare(std::vector<float>(32, 0.0f), {on, pressure});
+			runner.process();
+			const std::scoped_lock lock(recorder::g_record.mutex);
+			const std::vector<recorder::Recorded>& in = recorder::g_record.events;
+			REQUIRE(in.size() == 8);
+			CHECK(midiBytes(in[2]) == std::vector<int>{0xB0, 6, 15});
+			CHECK(midiBytes(in[6]) == std::vector<int>{0x91, 60, 127});
+			CHECK(midiBytes(in[7]) == std::vector<int>{0xD1, 127, 0});
+			(*recorder.plugin).reset();
+		}
+	}
+	SECTION("MIDI 2.0")
+	{
+		DialectRecorder recorder(CLAP_NOTE_DIALECT_MIDI2);
+		Runner runner(*recorder.plugin);
+		runner.prepare(std::vector<float>(32, 0.0f), {on, off});
+		runner.process();
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		const std::vector<recorder::Recorded>& in = recorder::g_record.events;
+		REQUIRE(in.size() == 4);
+		CHECK(in[0].event.header.type == CLAP_EVENT_MIDI2);
+		CHECK(in[0].event.midi2.data[0] == 0x40210007); // the bend range
+		CHECK(in[1].event.midi2.data[0] == 0x40F13C03); // the key's reset
+		CHECK(in[2].event.midi2.data[0] == 0x40913C00);
+		CHECK(in[2].event.midi2.data[1] == 0xFFFF0000);
+		CHECK(in[3].event.midi2.data[0] == 0x40813C00);
+	}
+}
+
+TEST_CASE("a CLAP plugin that takes MPE gets every note's end in a block full of events", "[integration]")
+{
+	DialectRecorder recorder(CLAP_NOTE_DIALECT_MIDI_MPE);
+	Runner runner(*recorder.plugin);
+	runner.in = plugin::EventList(plugin::remote::g_maxEvents, 0, 0);
+	std::vector<plugin::Event> events;
+	for (size_t i = 0; i + 1 < plugin::remote::g_maxEvents; ++i)
+		events.push_back(noteEvent(plugin::EventType::NoteOn, 0, static_cast<int16_t>(i % 128), 1.0));
+	events.push_back(noteEvent(plugin::EventType::NoteOff, 1, -1, 0.0));
+	events.back().channel = -1;
+	runner.prepare(std::vector<float>(32, 0.0f), events);
+	runner.process();
+	const std::scoped_lock lock(recorder::g_record.mutex);
+	std::vector<bool> sounding(size_t{16} * 128);
+	size_t starts = 0;
+	for (const recorder::Recorded& recorded : recorder::g_record.events)
+	{
+		const uint8_t* data = recorded.event.midi.data;
+		const size_t note = (size_t{data[0] & 0x0FU} * 128) + data[1];
+		if ((data[0] & 0xF0) == 0x90)
+		{
+			sounding[note] = true;
+			++starts;
+		}
+		else if ((data[0] & 0xF0) == 0x80)
+		{
+			sounding[note] = false;
+		}
+	}
+	CHECK(starts > 1000);
+	CHECK(std::count(sounding.begin(), sounding.end(), true) == 0);
+}
+
+TEST_CASE("a CLAP plugin's log messages go to the host process's log", "[integration]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "plugin.log";
+	{
+		const logging::Session session(file);
+		const std::unique_ptr<plugin::Factory> factory =
+			pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+		RecordingHost host;
+		const std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+		REQUIRE(plugin->init());
+		const auto* log = recorder::hostExtension<clap_host_log_t>(CLAP_EXT_LOG);
+		REQUIRE(log != nullptr);
+		log->log(recorder::g_host, CLAP_LOG_INFO, "loaded {} samples"); // braces are the plugin's text
+		log->log(recorder::g_host, CLAP_LOG_HOST_MISBEHAVING, "wrong thread");
+		log->log(recorder::g_host, CLAP_LOG_ERROR, nullptr);
+		const rt::ScopedRealtimeContext realtime;
+		log->log(recorder::g_host, CLAP_LOG_WARNING, "from the audio thread");
+	}
+	const std::string text = test::readText(file);
+	CHECK_THAT(text, Catch::Matchers::ContainsSubstring("info    Recorder: loaded {} samples"));
+	CHECK_THAT(text, Catch::Matchers::ContainsSubstring("error   Recorder: the host misbehaves: wrong thread"));
+	CHECK_THAT(text, Catch::Matchers::ContainsSubstring("warning Recorder: from the audio thread"));
+}
+
 TEST_CASE("a CLAP plugin's parameter flush takes values and modulation on the thread CLAP gives it", "[integration]")
 {
 	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
@@ -3527,6 +4251,7 @@ TEST_CASE("what a CLAP plugin asks of its host on the audio thread reaches the h
 	CHECK(host.tailChanges == tailChanges);
 	CHECK(host.dirty == 0);
 	CHECK(host.voiceChanges == 0);
+	CHECK(host.noteNameChanges == 0);
 	CHECK(host.audioPortRescans == 0);
 	CHECK(host.notePortRescans == 0);
 	CHECK(host.guiResizeRequests == 0);
@@ -3539,6 +4264,7 @@ TEST_CASE("what a CLAP plugin asks of its host on the audio thread reaches the h
 	CHECK(host.tailChanges == tailChanges + 1);
 	CHECK(host.dirty == 1);
 	CHECK(host.voiceChanges == 1);
+	CHECK(host.noteNameChanges == 1);
 	CHECK(host.audioPortRescans == 1);
 	CHECK(host.notePortRescans == plugin::HostNotePorts::Names);
 	CHECK(host.guiResizeRequests == 1);
@@ -3561,6 +4287,7 @@ TEST_CASE("what a CLAP plugin asks of its host on the audio thread reaches the h
 	CHECK(host.latencyChanges == 2);
 	CHECK(host.dirty == 2);
 	CHECK(host.voiceChanges == 2);
+	CHECK(host.noteNameChanges == 2);
 	CHECK(host.audioPortRescans == 2);
 	CHECK(host.guiResizeRequests == 2);
 	CHECK(host.guiShowRequests == 2);

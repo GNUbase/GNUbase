@@ -4,10 +4,14 @@
 // inspector's Range and Process sections, the regions list and the window layout. tests/sampleeditor_tests.cpp checks
 // the engine's side.
 #include "testutils/heldjob.h"
+#include "testutils/layoutprobe.h"
+#include "testutils/pseudoaudit.h"
 #include "ui/canvas.h"
 #include "ui/enginebinding.h"
+#include "ui/pseudolocale.h"
 #include "ui/rmlui.h"
 #include "ui/sampleeditor.h"
+#include "ui/sdlwindowsystem.h"
 #include "uiapp.h"
 
 #include <RmlUi/Core/Context.h>
@@ -43,7 +47,8 @@ namespace
 	// frames, selected in the project window and open in the sample editor.
 	struct Fixture
 	{
-		explicit Fixture(int sampleRate = 48000, int channels = 1) : display(app.appUi().showProject())
+		explicit Fixture(int sampleRate = 48000, int channels = 1, bool pseudoLocalized = false)
+			: app({1200, 800}, pseudoLocalized), display(app.appUi().showProject())
 		{
 			test::Audio sine;
 			sine.sampleRate = sampleRate;
@@ -173,6 +178,36 @@ namespace
 
 		static bool near(double a, double b, double tolerance = 1.5) { return std::abs(a - b) <= tolerance; }
 
+		// The element and everything below it come from the string table (#52): no plain English words and no unknown
+		// ids, in visible text, tooltips and drop-down options, except what is marked data-i18n-user.
+		void audit(const std::string& selector)
+		{
+			const Json found = app.ui().dom(window, selector, 32).at("elements");
+			REQUIRE(found.size() == 1);
+			Json shown = found.at(0);
+			reveal(shown);
+			INFO(selector << ": " << shown.dump());
+			CHECK(test::translatedTree(shown));
+		}
+
+	private:
+		// Every node shown, and the keys that key commands show beside a menu item left as they are: they are not text
+		// that the table translates.
+		static void reveal(Json& node)
+		{
+			if (!node.is_object())
+				return;
+			if (node.contains("visible"))
+				node["visible"] = true;
+			const Json classes = node.value("classes", Json::array());
+			if (std::find(classes.begin(), classes.end(), "menu-keys") != classes.end())
+				node["attributes"]["data-i18n-user"] = "";
+			if (const auto children = node.find("children"); children != node.end())
+				for (Json& child : *children)
+					reveal(child);
+		}
+
+	public:
 		// The parameters the last time the command ran, or null.
 		Json lastParameters(const std::string& command)
 		{
@@ -255,6 +290,12 @@ namespace
 				static_cast<int>(std::lround(
 					(projectBounds.y + (py * projectBounds.height / projectPixels.height) - editorBounds.y) *
 					editorPixels.height / editorBounds.height))}};
+		if (mode == "wayland")
+		{
+			auto* windows = dynamic_cast<ui::SdlWindowSystem*>(&f.app.appUi().shell().windowSystem());
+			REQUIRE(windows != nullptr);
+			windows->setWindowPositionsKnown(false);
+		}
 		const Json before = f.app.call("project.get");
 		if (mode == "escape" || mode == "removed")
 		{
@@ -272,11 +313,15 @@ namespace
 			}
 			f.app.ui().release(f.window, destination, ui::MouseButton::Left, {});
 		}
+		else if (mode == "wayland drag")
+		{
+			f.app.dragAcross(f.window, of(row), project.id(), {static_cast<int>(px), static_cast<int>(py)});
+		}
 		else
 		{
 			f.drag(of(row), destination);
 		}
-		if (mode == "midi" || mode == "outside" || mode == "escape" || mode == "removed")
+		if (mode == "midi" || mode == "outside" || mode == "escape" || mode == "removed" || mode == "wayland")
 		{
 			REQUIRE(f.app.waitUntil([&] { return f.app.appUi().binding().waiting() == 0; }));
 			CHECK(f.app.call("project.get").at("audioEvents") == before.at("audioEvents"));
@@ -290,11 +335,13 @@ namespace
 		CHECK(added.at("offset") == 2000);
 		CHECK(added.at("length") == 1500);
 		CHECK(added.at("lane") == (mode == "lane" ? 1 : 0));
-		const float actualX = static_cast<float>((editorBounds.x +
-													 (destination.point.value_or(ui::Point{}).x *
-														 static_cast<double>(editorBounds.width) / editorPixels.width) -
-													 projectBounds.x) *
-			projectPixels.width / projectBounds.width);
+		const float actualX = mode == "wayland drag"
+			? std::floor(static_cast<float>(px))
+			: static_cast<float>((editorBounds.x +
+									 (destination.point.value_or(ui::Point{}).x *
+										 static_cast<double>(editorBounds.width) / editorPixels.width) -
+									 projectBounds.x) *
+				  projectPixels.width / projectBounds.width);
 		const double seconds = f.display.view().start +
 			((actualX - lanes.at("x").get<double>()) * f.display.view().scale /
 				f.app.main().context().GetDensityIndependentPixelRatio());
@@ -322,6 +369,16 @@ TEST_CASE("sample editor regions drag across windows into audio tracks: escape, 
 {
 	const std::string mode = GENERATE("escape", "removed", "snapped", "lane");
 	checkRegionDrag(mode);
+}
+
+TEST_CASE("sample editor regions cross windows with the window system's drag and drop", "[ui]")
+{
+	checkRegionDrag("wayland drag");
+}
+
+TEST_CASE("sample editor regions create nothing when the window system doesn't know where windows are", "[ui]")
+{
+	checkRegionDrag("wayland");
 }
 
 namespace
@@ -439,6 +496,37 @@ TEST_CASE("the sample editor asks before processing shared copies: escape, chang
 {
 	const std::string answer = GENERATE("escape", "changed", "selection", "closed");
 	checkSharedCopiesQuestion(answer);
+}
+
+TEST_CASE("On Processing Shared Clips answers the sample editor's shared copies question", "[ui]")
+{
+	const std::string preference = GENERATE("createNewVersion", "processExistingClip");
+	CAPTURE(preference);
+	Fixture f;
+	f.app.call("audioEvent.add", {{"track", f.track}, {"clip", f.clip}, {"position", 2 * g_second}, {"length", 5000}});
+	f.app.call("settings.set", {{"key", "editing.onProcessingSharedClips"}, {"value", preference}});
+	f.open();
+	f.selection();
+	const Json before = f.app.call("project.get");
+	f.processMenu("delete");
+	f.jobsDone(1);
+	CHECK(f.elements("#se-shared-copy-dialog").empty());
+	const Json project = f.app.call("project.get");
+	if (preference == "createNewVersion")
+	{
+		CHECK(project.at("clips").size() == 2);
+		CHECK(f.view().at("clip") != f.clip);
+		CHECK(project.at("audioEvents").at(1).at("clip") == f.clip);
+	}
+	else
+	{
+		CHECK(project.at("clips").size() == 1);
+		CHECK(f.view().at("clip") == f.clip);
+	}
+	CHECK(f.lastParameters("sampleEditor.process").at("sharedCopies") ==
+		(preference == "createNewVersion" ? "newVersion" : "all"));
+	f.app.call("history.undo");
+	CHECK(f.app.call("project.get") == before);
 }
 
 TEST_CASE("the sample editor ruler follows the waveform and the level scale follows its channels", "[ui]")
@@ -623,6 +711,37 @@ TEST_CASE("the sample editor opens an audio event with its info line, overview a
 	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().sampleEditorWindow() != nullptr; }));
 	f.app.call("sampleEditor.close");
 	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().sampleEditorWindow() == nullptr; }));
+}
+
+TEST_CASE("opening an audio event again brings the open sample editor window to the front (#2962)", "[ui]")
+{
+	Fixture f;
+	f.open();
+	std::vector<ui::WindowId> raised;
+	f.app.shell().onRaise([&raised](ui::WindowId id) { raised.push_back(id); });
+	// Another client changes what it shows where it is.
+	f.app.call("sampleEditor.open", {{"event", f.event}});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(raised.empty());
+	// Open/Close Editor (Return, Mod+E) in the project window.
+	f.app.keys().run("editor.openClose", Json::object(), f.app.main(), nullptr);
+	CHECK(raised == std::vector<ui::WindowId>{f.window});
+	// A double click on the event (reference manual p. 613), which plays from 1 s for 4000 frames.
+	raised.clear();
+	const float ratio = f.app.main().dpRatio();
+	Rml::Element& area = f.display.eventArea();
+	const double x = (1.0 + (2000.0 / g_second) - f.display.view().start) / f.display.view().scale;
+	const std::vector<uint64_t>& lanes = f.display.laneTracks();
+	const auto lane = static_cast<size_t>(std::find(lanes.begin(), lanes.end(), f.track) - lanes.begin());
+	REQUIRE(lane < lanes.size());
+	const double y = ((f.display.laneTops()[lane] + f.display.laneTops()[lane + 1]) / 2.0) - f.display.view().top;
+	f.app.ui().click(std::nullopt,
+		{"", 0,
+			ui::Point{static_cast<int>(area.GetAbsoluteLeft() + (x * ratio)),
+				static_cast<int>(area.GetAbsoluteTop() + (y * ratio))}},
+		ui::MouseButton::Left, 2, {});
+	CHECK(raised == std::vector<ui::WindowId>{f.window});
+	CHECK(f.app.appUi().sampleEditorWindowId() == f.window);
 }
 
 TEST_CASE("the range selection tool and the Range section select ranges of the clip", "[ui]")
@@ -1459,7 +1578,8 @@ TEST_CASE("with Snap On the sample editor's range, region edges and snap point l
 	REQUIRE(f.app.waitUntil([&] { return f.view().at("selectionStart") == gridFrame(4); }));
 	CHECK(f.view().at("selectionEnd") == gridFrame(6));
 	// Shift and a click moves the nearer end of the range, here the end, to the line nearest to the mouse: 3400, not
-	// 3200.
+	// 3200. The editor takes the nearer end from the range it shows, which follows the engine's a step later.
+	REQUIRE(f.app.waitUntil([&] { return f.text(".se-info [field=selectionStart]") == std::to_string(gridFrame(4)); }));
 	f.click(f.at(3200), {"shift"});
 	REQUIRE(f.app.waitUntil([&] { return f.view().at("selectionEnd") == gridFrame(7); }));
 	CHECK(f.view().at("selectionStart") == gridFrame(4));
@@ -1524,4 +1644,297 @@ TEST_CASE("the sample editor's grid and snapping follow the event's clip-to-proj
 	f.drag(f.at(2000), f.at(3000));
 	REQUIRE(f.app.waitUntil([&] { return f.view().at("selectionStart") == 40 + (240 * 8); }));
 	CHECK(f.view().at("selectionEnd") == 40 + (240 * 12));
+}
+
+TEST_CASE("the sample editor shows the project cursor and Auto-Scroll follows it while playing", "[ui]")
+{
+	Fixture f(24000); // a project sample spans half a clip frame: the mapping's offset and ratio count
+	f.app.call("audio.setDevice", {{"blockSize", 256}}); // the dummy device
+	f.app.call("audio.stop");                            // which plays only what the test renders
+	const int64_t clipStart = g_second - 2000;
+	f.app.call("transport.locate", {{"position", clipStart + 4000}});
+	f.open();
+	const auto cursorAt = [&](double frame)
+	{
+		const Json overview = f.box(".se-overview");
+		return !f.has(".se-cursor", "off") && Fixture::near(f.box(".se-cursor").at("x").get<double>(), f.x(frame)) &&
+			Fixture::near(f.box(".se-overview-cursor").at("x").get<double>(),
+				overview.at("x").get<double>() + (overview.at("width").get<double>() * frame / g_frames), 2.5);
+	};
+	REQUIRE(f.app.waitUntil([&] { return cursorAt(2000); }));
+	// Outside the clip it doesn't show.
+	f.app.call("transport.locate", {{"position", 0}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(".se-cursor", "off") && f.has(".se-overview-cursor", "off"); }));
+
+	f.tool("zoom");
+	f.click(f.at(1000));
+	f.click(f.at(1000));
+	const double start = f.editor().start();
+	const double visible = f.box(".se-display").at("width").get<double>() / f.dpRatio() * f.editor().scale();
+	REQUIRE(start + visible < 4000);
+	const auto play = [&](int64_t frame)
+	{
+		const auto position = f.app.call("transport.get").at("position").get<int64_t>();
+		f.app.call("audio.render", {{"frames", clipStart + (2 * frame) - position}});
+	};
+	f.app.call("transport.locate", {{"position", clipStart + 1000}});
+	f.app.call("transport.play");
+	play(1500);
+	REQUIRE(f.app.waitUntil([&] { return cursorAt(1500); }));
+	{
+		// A new place of the cursors every frame, so without a layout of the window (#3177).
+		const test::LayoutProbe probe(f.app.shell().find(f.window)->context(), ".se-cursor");
+		REQUIRE(cursorAt(1500));
+		CHECK(test::LayoutProbe::take() > 0);
+		for (int64_t frame = 1550; frame <= 1900; frame += 50)
+		{
+			play(frame);
+			REQUIRE(f.app.waitUntil([&] { return cursorAt(static_cast<double>(frame)); }));
+		}
+		CHECK(test::LayoutProbe::take() == 0);
+	}
+	// Without Auto-Scroll the view stays when the cursor leaves it.
+	play(4000);
+	REQUIRE(f.app.waitUntil([&] { return cursorAt(4000); }));
+	CHECK(f.editor().start() == start);
+	// With it, the cursor goes on at the left edge, also when it is on already as it leaves on the right.
+	f.click(of("#se-auto-scroll"));
+	CHECK(f.has("#se-auto-scroll", "checked"));
+	CHECK(f.editor().start() == Catch::Approx(4000).margin(1));
+	const auto next = static_cast<int64_t>(4000 + visible + 100);
+	play(next);
+	REQUIRE(f.app.waitUntil([&] { return std::abs(f.editor().start() - static_cast<double>(next)) <= 1.0; }));
+	CHECK(cursorAt(static_cast<double>(next)));
+	// Near the clip's end the last stretch stays.
+	play(g_frames - 100);
+	REQUIRE(f.app.waitUntil([&] { return cursorAt(g_frames - 100); }));
+	CHECK(f.editor().start() == Catch::Approx(g_frames - visible).margin(1));
+	// Stopped, a locate moves the cursor and not the view.
+	f.app.call("transport.stop");
+	const double last = f.editor().start();
+	f.app.call("transport.locate", {{"position", clipStart + 2000}});
+	REQUIRE(f.app.waitUntil([&] { return cursorAt(1000); }));
+	CHECK(f.editor().start() == last);
+}
+
+TEST_CASE("the sample editor's Audition plays the selection or the event, once or looped, at its volume", "[ui]")
+{
+	Fixture f;
+	const Json media = f.app.call("project.get").at("clips").at(0).at("media");
+	const Json otherClip = f.app.call("clip.add", {{"media", media}}).at("clip").at("id");
+	const Json otherEvent =
+		f.app.call("audioEvent.add", {{"track", f.track}, {"clip", otherClip}, {"position", 3 * g_second}})
+			.at("event")
+			.at("id");
+	f.open();
+	const Json project = f.app.call("project.get");
+	f.app.call("audio.setDevice", {{"blockSize", 256}}); // the dummy device
+	f.app.call("audio.stop");                            // which plays only what the test renders
+	const Json transport = f.app.call("transport.get");
+	const auto on = [&](bool checked)
+	{ return f.app.waitUntil([&] { return f.has("#se-audition", "checked") == checked; }); };
+	// The event without a selection, once.
+	f.click(of("#se-audition"));
+	REQUIRE(on(true));
+	CHECK(f.lastParameters("audition.start") == Json{{"clip", f.clip}, {"position", 1000}, {"end", 5000}});
+	f.app.call("audio.render", {{"frames", 4096}});
+	REQUIRE(on(false));
+	// A loop that the engine refuses as too short says so.
+	f.selection(2000, 2100);
+	f.click(of("#se-audition-loop"));
+	CHECK(f.has("#se-audition-loop", "checked"));
+	f.click(of("#se-audition"));
+	REQUIRE(f.app.waitUntil([&] { return f.text("#se-process-message").find("a loop must be at least") == 0; }));
+	CHECK(!f.has("#se-audition", "checked"));
+	// The selection, looped until the next click, at the volume.
+	f.selection(2000, 3000);
+	const Json slider = f.box("#se-audition-volume");
+	const auto along = [&](double fraction)
+	{
+		return ui::Target{"", 0,
+			ui::Point{static_cast<int>(slider.at("x").get<double>() + (slider.at("width").get<double>() * fraction)),
+				static_cast<int>(slider.at("y").get<double>() + (slider.at("height").get<double>() / 2))}};
+	};
+	f.drag(along(0.8), along(0.4));
+	f.click(of("#se-audition"));
+	REQUIRE(on(true));
+	CHECK(f.text("#se-process-message").empty());
+	Json looped = f.lastParameters("audition.start");
+	CHECK(looped.at("level").get<double>() < 1.0);
+	CHECK(looped.at("level").get<double>() >= 0.01);
+	looped.erase("level");
+	CHECK(looped == Json{{"clip", f.clip}, {"position", 2000}, {"end", 3000}, {"loop", true}});
+	f.app.call("audio.render", {{"frames", 8192}});
+	CHECK(f.app.call("audition.update").at("mode") == "play");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.has("#se-audition", "checked"));
+	f.click(of("#se-audition"));
+	REQUIRE(on(false));
+	CHECK(f.app.call("audition.update").at("mode") == "off");
+	f.click(of("#se-audition-loop"));
+	CHECK(!f.has("#se-audition-loop", "checked"));
+
+	// Another client's audition of the clip shows, with its loop, and that of another subject doesn't.
+	f.app.call("audition.start", {{"clip", f.clip}, {"position", 0}, {"end", 4000}, {"loop", true}});
+	REQUIRE(on(true));
+	CHECK(f.has("#se-audition-loop", "checked"));
+	f.app.call("audition.start", {{"track", f.track}, {"position", 0}});
+	REQUIRE(on(false));
+	f.app.call("audition.start", {{"clip", f.clip}, {"position", 0}});
+	REQUIRE(on(true));
+	f.app.call("audition.stop");
+	REQUIRE(on(false));
+
+	// Showing another clip ends what it auditions, here a loop.
+	f.app.call("audition.start", {{"clip", f.clip}, {"position", 0}, {"end", 4000}, {"loop", true}});
+	REQUIRE(on(true));
+	f.app.call("sampleEditor.open", {{"event", otherEvent}});
+	REQUIRE(on(false));
+	CHECK(f.view().at("clip") == otherClip);
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("audition.update").at("mode") == "off"; }));
+
+	// Closing the editor ends what it auditions.
+	f.click(of("#se-audition"));
+	REQUIRE(on(true));
+	f.app.call("sampleEditor.close");
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().sampleEditorWindow() == nullptr; }));
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("audition.update").at("mode") == "off"; }));
+	CHECK(f.app.call("project.get") == project);
+	const Json after = f.app.call("transport.get");
+	for (const char* kept : {"position", "left", "right", "cycle", "playing"})
+		CHECK(after.at(kept) == transport.at(kept));
+}
+
+TEST_CASE("the wheel scrolls the sample editor and with Ctrl zooms it around the mouse", "[ui]")
+{
+	Fixture f;
+	f.open();
+	const double full = f.editor().scale();
+	const auto wheel = [&](const ui::Target& target, float dx, float dy, const std::vector<std::string>& modifiers)
+	{
+		f.app.ui().wheel(f.window, target, dx, dy, modifiers);
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto ruler = [&](double frame)
+	{
+		const Json box = f.box(".se-ruler");
+		return ui::Target{"", 0,
+			ui::Point{static_cast<int>(std::lround(f.x(frame))),
+				static_cast<int>(std::lround(box.at("y").get<double>() + (box.at("height").get<double>() / 2)))}};
+	};
+	// Ctrl (Cmd) and the wheel zoom by 1.25 per line, up in, and the frame under the mouse stays there.
+	for (const bool overRuler : {false, true})
+	{
+		const double before = f.editor().scale();
+		const double x = f.x(3000);
+		wheel(overRuler ? ruler(3000) : f.at(3000), 0.0F, -3.0F, {"ctrl"});
+		CHECK(f.editor().scale() == Catch::Approx(before * std::pow(1.25, -3.0)));
+		CHECK(f.near(f.x(3000), x));
+	}
+	// The wheel alone scrolls a tenth of what shows per line, down to the right, as Shift and the wheel and a wheel
+	// turned across do.
+	const double scale = f.editor().scale();
+	const double visible = f.box(".se-display").at("width").get<double>() / f.dpRatio() * scale;
+	const double start = f.editor().start();
+	wheel(f.at(3000), 0.0F, 1.0F, {});
+	CHECK(f.editor().start() == Catch::Approx(start + (visible * 0.1)));
+	wheel(ruler(3000), 0.0F, 1.0F, {"shift"});
+	CHECK(f.editor().start() == Catch::Approx(start + (visible * 0.2)));
+	// A swipe on a trackpad is never quite level: its larger part counts.
+	wheel(f.at(3000), -2.0F, 0.2F, {});
+	CHECK(f.editor().start() == Catch::Approx(start));
+	CHECK(f.editor().scale() == scale);
+	// Not past the clip's ends, nor out further than the whole clip.
+	wheel(f.at(3000), 0.0F, -100.0F, {});
+	CHECK(f.editor().start() == 0.0);
+	wheel(f.at(500), 0.0F, 100.0F, {});
+	CHECK(f.editor().start() == Catch::Approx(g_frames - visible));
+	// Undo Zoom goes back over the zoom, not the scrolling; over the overview the wheel does nothing.
+	wheel(of(".se-overview"), 0.0F, 1.0F, {"ctrl"});
+	CHECK(f.editor().scale() == scale);
+	f.app.keys().run("zoom.undo", Json::object(), *f.app.shell().find(f.window), nullptr);
+	CHECK(f.editor().scale() == Catch::Approx(full * std::pow(1.25, -3.0)));
+	wheel(f.at(3000), 0.0F, 100.0F, {"ctrl"});
+	CHECK(f.editor().scale() == Catch::Approx(full));
+	CHECK(f.editor().start() == 0.0);
+}
+
+TEST_CASE("the zoom keys act on the sample editor in its window and on the project window in its own", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.app.call("transport.locate", {{"position", g_second + 1000}}); // clip frame 2000
+	const double full = f.editor().scale();
+	const double project = f.display.view().scale;
+	f.app.ui().key(f.window, "H");
+	REQUIRE(f.app.waitUntil([&] { return f.editor().scale() == Catch::Approx(full / 2.0); }));
+	const Json display = f.box(".se-display");
+	CHECK(f.near(f.x(2000), display.at("x").get<double>() + (display.at("width").get<double>() / 2.0)));
+	f.app.ui().key(f.window, "H");
+	REQUIRE(f.app.waitUntil([&] { return f.editor().scale() == Catch::Approx(full / 4.0); }));
+	f.app.ui().key(f.window, "G");
+	REQUIRE(f.app.waitUntil([&] { return f.editor().scale() == Catch::Approx(full / 2.0); }));
+	f.app.ui().key(f.window, "Shift+F");
+	REQUIRE(f.app.waitUntil([&] { return f.editor().scale() == Catch::Approx(full); }));
+	CHECK(f.editor().start() == 0.0);
+	CHECK(f.display.view().scale == project);
+
+	f.app.ui().key(f.app.main().id(), "H");
+	REQUIRE(f.app.waitUntil([&] { return f.display.view().scale == Catch::Approx(project / 2.0); }));
+	f.app.ui().key(f.app.main().id(), "G");
+	REQUIRE(f.app.waitUntil([&] { return f.display.view().scale == Catch::Approx(project); }));
+	f.app.ui().key(f.app.main().id(), "Shift+F");
+	REQUIRE(f.app.waitUntil([&] { return f.display.view().scale != Catch::Approx(project); }));
+	CHECK(f.app.waitUntil([&] { return f.app.appUi().binding().waiting() == 0; }));
+	CHECK(f.editor().scale() == Catch::Approx(full));
+}
+
+TEST_CASE("the sample editor's toolbar, info line, sections and menus take their text from the string table", "[ui]")
+{
+	Fixture f(48000, 1, true);
+	const auto pseudo = [](const char* text) { return ui::pseudoLocalize(text); };
+	f.open();
+
+	// The toolbar: the tools, the snap, grid and zoom controls, the layout buttons and the sections' own.
+	f.audit(".sample-editor-toolbar");
+	CHECK(f.text(".se-tool[se-tool=range]") == pseudo("Range Selection"));
+	CHECK(f.text(".se-tool[se-tool=scrub]") == pseudo("Scrub"));
+	CHECK(f.text(".se-layout[layout=info]") == pseudo("Info Line"));
+	CHECK(f.text(".se-layout[layout=overview]") == pseudo("Overview"));
+	CHECK(f.text("#se-zero-crossing") == pseudo("Snap to Zero Crossing"));
+	CHECK(f.text("#se-show-grid") == pseudo("Grid"));
+	// The button shows the project's grid type from the table, and the menu behind it lists them from it.
+	CHECK(f.text("#se-grid-type") == pseudo("Bar"));
+
+	// The info line: its labels and every field's value.
+	f.audit(".se-info");
+	// The fields' labels, in the order the line shows them: Format, Length, the three selection fields and Zoom.
+	const Json labels = f.elements(".se-info .info-label");
+	REQUIRE(labels.size() == 6);
+	CHECK(labels.at(2).value("text", "") == pseudo("Selection Start"));
+	CHECK(labels.at(5).value("text", "") == pseudo("Zoom"));
+	// The fields' readouts are the engine's data, with its units.
+	CHECK(f.text(".se-info [field=format]").find(" Hz, ") != std::string::npos);
+
+	// Every section of the inspector, from the Range section to the Pitch one, with the options of Convert
+	// Hitpoints to MIDI Notes.
+	f.audit(".se-inspector");
+	CHECK(f.text("#se-add-region") == pseudo("Add Region"));
+
+	// The regions list: the toolbar and a region's row, whose name stays as the user typed it.
+	f.app.call("clip.addRegion", {{"clip", f.clip}, {"name", "Excerpt"}, {"start", 2000}, {"end", 3500}});
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(".se-region").empty(); }));
+	f.audit(".se-regions");
+	CHECK(f.text(".se-region-name") == "Excerpt");
+
+	// The menus: what the editor opens them for.
+	for (const char* menu : {"#se-process-menu", "#se-processes-menu", "#se-level-units", "#se-zoom-actions",
+			 "#se-beats-menu", "#se-pitch-snap-menu", "#se-pitch-reset-menu", "#se-grid-type-menu", "#se-toolbox"})
+		f.audit(menu);
+	CHECK(f.text("#se-process-menu [process=cut]") == pseudo("Cut"));
+	CHECK(f.text("#se-processes-menu [command='audio.processNormalize']") == pseudo("Normalize"));
+	CHECK(f.text("#se-level-units [level-unit=db]") == pseudo("dB"));
+	CHECK(f.text("#se-zoom-actions [zoom=inVertical]") == pseudo("Zoom In Vertically"));
+	CHECK(f.text("#se-beats-menu [beats='1/16T']") == pseudo("1/16 Triplet"));
+	CHECK(f.text("#se-pitch-snap-menu [pitch-snap=relative]") == pseudo("Relative"));
 }

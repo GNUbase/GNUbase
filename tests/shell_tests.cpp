@@ -15,7 +15,9 @@
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/Input.h>
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <chrono>
 #include <filesystem>
@@ -272,6 +274,51 @@ TEST_CASE("windows open on a connected monitor", "[unit]")
 	}
 }
 
+TEST_CASE("a window without bounds opens at its size in dp, whatever the scale and the coordinates (#2959)", "[unit]")
+{
+	// The same monitor of 3840x2160 pixels at 200 %, as Windows and X11 have it and as macOS and Wayland have it.
+	const bool pixels = GENERATE(true, false);
+	CAPTURE(pixels);
+	const ui::Display display = pixels ? ui::Display{1, "4K", {0, 0, 3840, 2160}, {0, 0, 3840, 2080}, 2.0F}
+									   : ui::Display{1, "4K", {0, 0, 1920, 1080}, {0, 0, 1920, 1040}, 2.0F};
+	Ui ui({display}, pixels ? test::Coordinates::Pixels : test::Coordinates::Points);
+	const int perPoint = pixels ? 2 : 1;
+	ui::WindowSpec spec;
+	spec.size = {1000, 560};
+
+	SECTION("at the monitor's scale")
+	{
+		const ui::Window& window = ui.shell.open(spec);
+		CHECK(window.dpRatio() == 2.0F);
+		CHECK(window.pixelSize() == ui::Size{2000, 1120});
+		CHECK(ui.windows.bounds(window.id()) ==
+			ui::Rect{460 * perPoint, 240 * perPoint, 1000 * perPoint, 560 * perPoint});
+	}
+
+	SECTION("times the UI scale")
+	{
+		ui.shell.setUiScale(1.5F);
+		const ui::Window& window = ui.shell.open(spec);
+		CHECK(window.dpRatio() == 3.0F);
+		CHECK(window.pixelSize() == ui::Size{3000, 1680});
+	}
+
+	SECTION("shrunk to the monitor's usable area")
+	{
+		ui.shell.setUiScale(2.5F);
+		const ui::Window& window = ui.shell.open(spec);
+		CHECK(ui.windows.bounds(window.id()) == display.usable);
+	}
+
+	SECTION("saved bounds stay as they are")
+	{
+		ui.shell.setUiScale(1.5F);
+		spec.bounds = ui::Rect{100, 100, 500, 280};
+		const ui::Window& window = ui.shell.open(spec);
+		CHECK(ui.windows.bounds(window.id()) == ui::Rect{100, 100, 500, 280});
+	}
+}
+
 TEST_CASE("each window has its own RmlUi context, which gets the window's input", "[unit]")
 {
 	Ui ui({primary()});
@@ -481,6 +528,40 @@ TEST_CASE("a window keeps drawing while its document animates", "[unit]")
 	CHECK_FALSE(ui.shell.idleTimeout().has_value());
 }
 
+TEST_CASE("following values takes a step a frame period after the last, whatever a frame's work takes", "[unit]")
+{
+	Ui ui({primary()});
+	ui.shell.open(at({100, 100, 800, 600}));
+	ui.shell.eachStep(
+		[]
+		{
+			std::this_thread::sleep_for(milliseconds(5));
+			return true;
+		});
+	ui.shell.step(milliseconds(0));
+	CHECK(ui.shell.idleTimeout().value_or(milliseconds::max()) <= ui::g_framePeriod - milliseconds(4));
+}
+
+TEST_CASE("the shell records how long the frames it drew took", "[unit]")
+{
+	Ui ui({primary()});
+	ui.shell.open(at({100, 100, 800, 600}));
+	ui.shell.step(milliseconds(0));
+	CHECK(ui.shell.frameTimes().count() == 1);
+	ui.shell.step(milliseconds(0)); // draws nothing
+	CHECK(ui.shell.frameTimes().count() == 1);
+	ui.shell.requestRender();
+	ui.shell.step(milliseconds(0));
+	REQUIRE(ui.shell.frameTimes().count() == 2);
+	// A frame's own work comes after its period, which is no shorter than the work of the frame before.
+	const ui::FrameTimes::Frame& before = ui.shell.frameTimes().frames().front();
+	CHECK(before.update >= 0.0);
+	CHECK(ui.shell.frameTimes().frames().back().period >=
+		Catch::Approx(before.input + before.tasks + before.update + before.draw));
+	ui.shell.frameTimes().clear();
+	CHECK(ui.shell.frameTimes().count() == 0);
+}
+
 TEST_CASE("step tasks run in every step, and once a frame while they have values to follow", "[unit]")
 {
 	Ui ui({primary()});
@@ -539,6 +620,174 @@ TEST_CASE("files dropped on a window go to the element under the mouse", "[unit]
 	CHECK(listener.target == "left");
 	CHECK(listener.files == "/music/bass.wav");
 	CHECK(listener.count == 1);
+}
+
+TEST_CASE("points map between windows only when the window system knows their desktop positions", "[unit]")
+{
+	Ui ui({primary(), retina()});
+	const ui::Window& from = ui.shell.open(at({100, 200, 400, 300}));
+	const ui::Window& to = ui.shell.open(at({2000, 100, 800, 600}));
+	ui.shell.step(milliseconds(0));
+	REQUIRE(ui.windows.windowPositionsKnown());
+	const std::optional<Rml::Vector2f> mapped = ui.shell.windowPoint(from.id(), to.id(), 200.0F, 150.0F);
+	REQUIRE(mapped.has_value());
+	const Rml::Vector2f point = mapped.value_or(Rml::Vector2f{});
+	CHECK(point.x == Catch::Approx(-3400.0F));
+	CHECK(point.y == Catch::Approx(500.0F));
+	ui.windows.setWindowPositionsKnown(false);
+	CHECK_FALSE(ui.shell.windowPoint(from.id(), to.id(), 200.0F, 150.0F).has_value());
+	CHECK_FALSE(ui.shell.windowPoint(from.id(), to.id(), 0.0F, 0.0F).has_value());
+}
+
+TEST_CASE("the window system carries a drag between windows whose positions it doesn't know", "[unit]")
+{
+	// Where the source window's context sees the drag end, and where that is in the target window.
+	struct DragListener final : Rml::EventListener
+	{
+		void ProcessEvent(Rml::Event& event) override
+		{
+			const Rml::Vector2f at{
+				event.GetParameter<float>("mouse_x", 0.0F), event.GetParameter<float>("mouse_y", 0.0F)};
+			if (event.GetId() == Rml::EventId::Drag)
+			{
+				moved = at;
+				return;
+			}
+			++ends;
+			ended = at;
+			shift = event.GetParameter<int>("shift_key", 0) != 0;
+			dropped = shell->windowPoint(source, target, at.x, at.y);
+			elsewhere = shell->windowPoint(source, other, at.x, at.y);
+		}
+
+		ui::Shell* shell = nullptr;
+		ui::WindowId source = 0;
+		ui::WindowId target = 0;
+		ui::WindowId other = 0;
+		int ends = 0;
+		bool shift = false;
+		Rml::Vector2f moved;
+		Rml::Vector2f ended;
+		std::optional<Rml::Vector2f> dropped;
+		std::optional<Rml::Vector2f> elsewhere;
+	} listener; // outlives the document it listens to
+	Ui ui({primary()});
+	ui::Window& source = ui.shell.open(at({100, 100, 400, 300}));
+	const ui::WindowId target = ui.shell.open(at({600, 100, 400, 300})).id();
+	const ui::WindowId other = ui.shell.open(at({600, 500, 400, 300})).id();
+	Rml::Element* left = show(source, "drop.rml").GetElementById("left");
+	left->SetProperty("drag", "drag");
+	left->AddEventListener(Rml::EventId::Drag, &listener);
+	left->AddEventListener(Rml::EventId::Dragend, &listener);
+	ui.shell.step(milliseconds(0));
+	listener.shell = &ui.shell;
+	listener.source = source.id();
+	listener.target = target;
+	listener.other = other;
+	bool wanted = true;
+	ui.shell.onDragOut([&](ui::Window& window) { return wanted && window.id() == source.id(); });
+	ui.windows.setWindowPositionsKnown(false);
+	ui.windows.setDrags(true);
+
+	const auto send = [&](ui::WindowEventKind kind, ui::WindowId window, ui::Point position, int modifiers = 0)
+	{
+		ui::WindowEvent event{kind, window};
+		event.position = position;
+		event.modifiers = modifiers;
+		if (kind == ui::WindowEventKind::DragDropped)
+			event.payload = ui.windows.begunDrags().back().second;
+		ui.windows.push(event);
+		ui.shell.step(milliseconds(0));
+	};
+	const auto leave = [&]
+	{
+		source.context().ProcessMouseMove(20, 20, 0);
+		source.context().ProcessMouseButtonDown(0, 0);
+		source.context().ProcessMouseMove(-30, 40, 0);
+		ui::WindowEvent out{ui::WindowEventKind::Input, source.id()};
+		out.draggedOut = ui::Point{-30, 40};
+		ui.windows.push(out);
+		ui.shell.step(milliseconds(0));
+	};
+
+	SECTION("dropped on another window, with the modifiers held there")
+	{
+		leave();
+		REQUIRE(ui.windows.begunDrags().size() == 1);
+		CHECK(ui.windows.begunDrags().front().first == source.id());
+		send(ui::WindowEventKind::DragMoved, target, {5, 6});
+		CHECK(listener.moved == Rml::Vector2f(-30.0F, 40.0F)); // over the other window, not the source
+		CHECK_FALSE(ui.shell.windowPoint(source.id(), target, -30.0F, 40.0F).has_value()); // not dropped yet
+		send(ui::WindowEventKind::DragDropped, target, {70, 80}, Rml::Input::KM_SHIFT);
+		CHECK(listener.ends == 1);
+		CHECK(listener.ended == Rml::Vector2f(-30.0F, 40.0F)); // outside the source window
+		CHECK(listener.shift);
+		CHECK(listener.dropped == Rml::Vector2f(70.0F, 80.0F));
+		CHECK_FALSE(listener.elsewhere.has_value());
+		send(ui::WindowEventKind::DragEnded, source.id(), {});
+		CHECK(listener.ends == 1);
+		CHECK_FALSE(ui.shell.windowPoint(source.id(), target, -30.0F, 40.0F).has_value());
+	}
+	SECTION("back over its window and dropped there")
+	{
+		leave();
+		send(ui::WindowEventKind::DragMoved, source.id(), {50, 60});
+		CHECK(listener.moved == Rml::Vector2f(50.0F, 60.0F));
+		send(ui::WindowEventKind::DragDropped, source.id(), {52, 61});
+		CHECK(listener.ends == 1);
+		CHECK(listener.ended == Rml::Vector2f(52.0F, 61.0F));
+		CHECK_FALSE(listener.dropped.has_value());
+	}
+	SECTION("dropped nowhere, after it was over its window again")
+	{
+		leave();
+		send(ui::WindowEventKind::DragMoved, source.id(), {50, 60});
+		send(ui::WindowEventKind::DragEnded, source.id(), {});
+		CHECK(listener.ends == 1);
+		CHECK(listener.ended == Rml::Vector2f(-30.0F, 40.0F));
+		CHECK_FALSE(listener.dropped.has_value());
+		leave(); // the next one starts anew
+		CHECK(ui.windows.begunDrags().size() == 2);
+	}
+	SECTION("another drag's payload")
+	{
+		leave();
+		ui::WindowEvent foreign{ui::WindowEventKind::DragDropped, target};
+		foreign.payload = "something else";
+		ui.windows.push(foreign);
+		ui.shell.step(milliseconds(0));
+		CHECK(listener.ends == 0);
+	}
+	SECTION("its window closes")
+	{
+		leave();
+		left->RemoveEventListener(Rml::EventId::Drag, &listener);
+		left->RemoveEventListener(Rml::EventId::Dragend, &listener);
+		const ui::WindowId closed = source.id();
+		ui.shell.close(closed);
+		send(ui::WindowEventKind::DragDropped, target, {70, 80});
+		CHECK(listener.ends == 0);
+		CHECK_FALSE(ui.shell.windowPoint(closed, target, -30.0F, 40.0F).has_value());
+	}
+	SECTION("a drag that stays in its window")
+	{
+		wanted = false;
+		leave();
+		CHECK(ui.windows.begunDrags().empty());
+	}
+	SECTION("window positions are known")
+	{
+		ui.windows.setWindowPositionsKnown(true);
+		leave();
+		CHECK(ui.windows.begunDrags().empty());
+	}
+	SECTION("the window system has no drags")
+	{
+		ui.windows.setDrags(false);
+		leave();
+		send(ui::WindowEventKind::DragMoved, source.id(), {50, 60});
+		CHECK(listener.moved == Rml::Vector2f(-30.0F, 40.0F));
+	}
 }
 
 TEST_CASE("a text field turns its window's text input on while it has the focus", "[unit]")
@@ -739,6 +988,116 @@ TEST_CASE("the shell doesn't step inside one of its steps, e.g. for a script tha
 	ui.shell.step(milliseconds(0));
 	CHECK(refused);
 	ui.shell.step(milliseconds(0)); // steps as before once the step ended
+}
+
+TEST_CASE("the shell works and draws while the window system waits in an event loop of the OS's own (#3099)", "[unit]")
+{
+	// As while a menu of the macOS menu bar is open, or the user moves or resizes a window on Windows.
+	Ui ui{{primary()}};
+	const ui::Window& window = ui.shell.open(at({100, 100, 800, 600}));
+	const ui::Window& other = ui.shell.open(at({200, 200, 400, 300}));
+	ui.shell.step(milliseconds(0));
+	const uint64_t frames = window.frames();
+	const uint64_t otherFrames = other.frames();
+	int posted = 0;
+	int stepTasks = 0;
+	int periodic = 0;
+	bool refused = false;
+	ui.shell.eachStep(
+		[&]
+		{
+			++stepTasks;
+			return false;
+		});
+	ui.shell.every(milliseconds(0), [&] { ++periodic; });
+	bool looped = false;
+	ui.windows.loopInside(
+		[&](const std::function<void()>& frame)
+		{
+			REQUIRE(frame);
+			frame();
+			CHECK(stepTasks == 1);
+			CHECK(periodic == 1);
+			CHECK(window.frames() == frames); // nothing changed
+
+			ui.shell.post([&] { ++posted; });
+			CHECK(posted == 0);
+			frame();
+			CHECK(posted == 1);
+			CHECK(stepTasks == 2);
+			CHECK(window.frames() == frames + 1);
+			CHECK(other.frames() == otherFrames + 1);
+
+			// The window's new size shows before its Resized event, which waits for the loop's end.
+			ui.windows.drag(window.id(), {100, 100, 1000, 700});
+			frame();
+			CHECK(window.pixelSize() == ui::Size{1000, 700});
+			CHECK(window.context().GetDimensions() == Rml::Vector2i(1000, 700));
+			CHECK(window.frames() == frames + 2);
+			CHECK(other.frames() == otherFrames + 1);
+
+			// Work still can't step: the shell is inside its step.
+			ui.shell.post(
+				[&]
+				{
+					try
+					{
+						ui.shell.step(milliseconds(0));
+					}
+					catch (const std::logic_error&)
+					{
+						refused = true;
+					}
+				});
+			frame();
+			CHECK(refused);
+			looped = true;
+		});
+	ui.shell.step(milliseconds(0));
+	CHECK(looped);
+	CHECK(posted == 1); // once
+	ui.shell.step(milliseconds(0));
+}
+
+TEST_CASE(
+	"work that fails in an event loop of the OS's own fails the shell's step, not the OS's loop (#3099)", "[unit]")
+{
+	Ui ui{{primary()}};
+	ui.shell.open(at({100, 100, 800, 600}));
+	int stepTasks = 0;
+	ui.shell.eachStep(
+		[&]
+		{
+			++stepTasks;
+			return false;
+		});
+	ui.shell.post([] { throw std::runtime_error("failed"); });
+	ui.windows.loopInside(
+		[&](const std::function<void()>& frame)
+		{
+			CHECK_NOTHROW(frame());
+			CHECK_NOTHROW(frame()); // which does nothing any more
+		});
+	CHECK_THROWS_AS(ui.shell.step(milliseconds(0)), std::runtime_error);
+	CHECK(stepTasks == 0);
+	ui.shell.step(milliseconds(0)); // steps as before
+	CHECK(stepTasks == 1);
+}
+
+TEST_CASE("work can quit the shell in an event loop of the OS's own (#3099)", "[unit]")
+{
+	Ui ui{{primary()}};
+	ui.shell.open(at({100, 100, 800, 600}));
+	ui.shell.post([&] { ui.shell.quit(); });
+	ui.windows.loopInside(
+		[&](const std::function<void()>& frame)
+		{
+			frame();
+			CHECK(ui.windows.windowCount() == 0);
+			frame();
+		});
+	CHECK(ui.shell.run() == 0);
+	CHECK(!ui.shell.running());
 }
 
 TEST_CASE("the theme applies in every window, also in windows opened later, without loading documents again", "[unit]")

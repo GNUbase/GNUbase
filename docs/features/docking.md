@@ -35,18 +35,21 @@ zones, the status line and the transport bar, which come in that order in the re
 (p. 73) has the panel Channel, empty until the channel strip fills it with the selected track's channel (#107). The
 lower zone has its tabs at its bottom, with a Close Lower Zone button to their left that hides it (p. 83); the other
 zones have theirs at the top. The active tab of tabs at the bottom has its marker on its top edge, next to the panels
-(`[tabbar=bottom]`, #521): the flat default theme moves its accent line from the tab's bottom to its top, and the other
-themes use their own skin `tab-active-bottom`. The project window's toolbar has Show/Hide Channel, Show/Hide Left, Lower
-and Right Zone and the Set up Window Layout menu, which shows or hides the menu bar (the reference's Show Menu Bar, p.
-55), the zones and the info line, overview line, status line and transport bar (p. 65). The overview line is part of the
-event display: while a strip is hidden, the body has the class `no-<strip>`, which the style sheet uses to hide it. The
-transport bar has the [transport controls](transport-bar.md). The [status line](status-line.md) shows the record format
-and a lost audio device. The [info line](inspector.md) shows the selected event or part.
+(`[tabbar=bottom]`, #521), the skin `tab-active-bottom`. The project window's toolbar has Show/Hide Channel, Show/Hide
+Left, Lower and Right Zone and the Set up Window Layout menu, which shows or hides the menu bar (the reference's Show
+Menu Bar, p. 55), the zones and the info line, overview line, status line and transport bar (p. 65). The overview line
+is part of the event display: while a strip is hidden, the body has the class `no-<strip>`, which the style sheet uses
+to hide it. A line in the theme's border color sets each strip and the toolbar apart from the zones, on the side that
+faces them (#3163). The transport bar, shown by default (#3161), has the [transport controls](transport-bar.md). The
+[status line](status-line.md) shows the record format and a lost audio device. The [info line](inspector.md) shows the
+selected event or part.
 
 States are classes for the themes: zones, their splitters and strips get `.hidden`, and the zone with the keyboard
 focus gets `.focused`, whose `.zone-frame` (an element the docking system adds over each zone) the theme draws as a
 frame (p. 99). Code only sets the zones' sizes, which come from data. A zone that hides with the focus in it, e.g. with
-Close Lower Zone, gives the focus to the main zone, so that its keys no longer apply.
+Close Lower Zone, gives the focus to the main zone, so that its keys no longer apply; so does one that a menu's item
+hides with the focus in it before the menu opened (#3048). A tab that a menu's item puts behind another one leaves the
+focus to the zone.
 
 ## Panels and tab groups
 
@@ -54,16 +57,19 @@ A panel (`ui::Panel`) has an id, a title, the docking window and the zone it doc
 element it shows in, wherever that is; what the function returns lives as long as the panel shows there. `add`
 registers panels; the project window has the Inspector ([inspector.md](inspector.md)), Visibility and the Editor
 inspector of the lower zone editor ([midi-editors.md](midi-editors.md)) on the left, Editor and Mixer in the lower zone,
-and Media and Meter on the right (pp. 75–98), the others empty until their tickets
+and Media ([media-rack.md](media-rack.md)) and Meter on the right (pp. 75–98), the others empty until their tickets
 fill them (the Meter panel is the meter display, [metering.md](metering.md); the Editor panel is the lower zone
 editor's, [midi-editors.md](midi-editors.md), the Visibility panel has the track visibility and the lower zone editor's,
 [track-visibility.md](track-visibility.md)), the Pool in the lower zone
 ([pool.md](pool.md), `window.pool`, Mod+P), the chord pads in the lower zone
-([chord-pads.md](chord-pads.md), `window.chordPads`), the sampler panel in the lower zone
+([chord-pads.md](chord-pads.md), `window.chordPads`), the chord editor there
+([chord-track.md](chord-track.md), `window.chordEditor`, its tab hidden at first), the sampler panel in the lower zone
 ([sampler-track.md](sampler-track.md), `window.sampler`), the drum machine in the lower zone
 ([drum-track.md](drum-track.md), `window.drumMachine`), the edit history on the right
-([edit-history.md](edit-history.md)) and the automation panel on the right
-([automation-panel.md](automation-panel.md), `window.automation`, F6).
+([edit-history.md](edit-history.md)), the automation panel on the right
+([automation-panel.md](automation-panel.md), `window.automation`, F6), the editor of an extension in the lower zone
+([extensions.md](extensions.md), hidden until one opens) and the help panel on the left
+([context-help.md](context-help.md), `window.help`).
 `open` shows a panel as its zone's active tab, with the zone shown; a panel in a window of its own stays there, and
 its window comes to the front with the keyboard focus, restored if it is minimized, so commands such as
 `window.history` show it even when it is behind another window. The OS has the last word: it may refuse the focus to
@@ -75,8 +81,12 @@ again.
 - **Tabs.** A zone's tab group shows its panels' tabs in the user's order. A tab dragged onto another takes its place.
   A right click on the tabs opens the zone's tab menu: Open in Separate Window for the tab clicked (or the active one),
   then an item per panel to show or hide its tab (p. 84). The tab shown last is the active tab the next time.
+  A panel added with `hidden` (the help panel) starts with its tab hidden, until `setTabHidden` or `open` shows it; the
+  layout keeps that it was shown.
 - **Windows of their own.** A panel in a window of its own leaves its zone; the window (`resources/ui/panel-window.rml`)
-  has its title and a Dock button. Dock, or closing the window, puts it back. The window opens where it was last,
+  has its title and a Dock button. Dock, or closing the window, puts it back. A window without saved bounds opens at
+  800 by 500 dp, a floating strip's as wide as its docking window and as high as the strip was docked, in dp too, so
+  that they fit their contents on a scaled display (#2959). The window opens where it was last,
   moved onto a connected monitor if its monitor is gone, and renders at its monitor's scale like every window
   (architecture.md, "UI shell"). Its bounds are read twice a second and kept when they changed. A panel of an app
   window that `addWindow` opens and closes, such as a mixer window's Visibility tab, shows in its window of its own
@@ -153,12 +163,12 @@ every Reset All, also of a set that had its defaults, so the app can fit the win
   An element out of the flow that isn't a section, such as an open setup pane inside the container, takes no room.
   So the room, not a fixed width, decides: at another UI scale, with wider labels such as the snap type Events + Grid
   + Cursor, and after the setup pane hid sections. Parts of sections with `fit="spare"`, such as the quantize
-  section's Warp Quantize On/Off ([audio-quantize.md](audio-quantize.md)), go before any section does, the last one
-  first: they get `.no-room` while the shown sections fit only without them, and the style keeps their width the same
-  way. The room a part gives up counts only for its own section: when that section goes too, the sections before it
-  don't get it. If the room changed the classes, the shell lays the window out again before drawing it, so it draws
-  no frame with sections over each other, and fitting costs no layout of its own: it reads the widths of the layout
-  the draw makes anyway, and windows that don't draw aren't fitted.
+  section's Warp Quantize On/Off ([audio-quantize.md](audio-quantize.md)) and the state buttons' R and W, go before
+  any section does, the last one first: they get `.no-room` while the shown sections fit only without them, and the
+  style keeps their width the same way. The room a part gives up counts only for its own section: when that section
+  goes too, the sections before it don't get it. If the room changed the classes, the shell lays the window out again
+  before drawing it, so it draws no frame with sections over each other, and fitting costs no layout of its own: it
+  reads the widths of the layout the draw makes anyway, and windows that don't draw aren't fitted.
 - **Defaults.** The set's first container in the document says which sections there are, their default order and which
   are hidden by default. Not every container has every section: only audio channels have the mixer's EQ section
   (p. 479), so on a project whose first track is a MIDI track the first channel has none. A section that a later
@@ -180,9 +190,9 @@ every Reset All, also of a set that had its defaults, so the app can fit the win
 
 The transport bar and the transport panel (a docking window `transportPanel` of its own) have the sections of the set
 `transport`, with a setup pane as their context menu ([transport-bar.md](transport-bar.md)). The project window's
-toolbar has the sections of the set `toolbar` (`.toolbar-section`: Tool Buttons, Automation Mode, Auto-Scroll, Zoom
-Presets, Snap, Grid Type, Quantize, Color Menu, Nudge, Track Visibility Configurations, State Buttons, Project Root Key
-and Window Zone Controls, pp. 57–65) with the setup pane `#toolbar-setup` as its context menu (p. 57), and the info line has its fields as the
+toolbar has the sections of the set `toolbar` (`.toolbar-section`: Constrain Delay Compensation, Tool Buttons,
+Automation Mode, Auto-Scroll, Zoom Presets, Snap, Grid Type, Quantize, Color Menu, Nudge, Track Visibility Configurations, State Buttons, Project Root Key,
+MIDI Remote Mapping Assistant (hidden by default) and Window Zone Controls, pp. 57–65) with the setup pane `#toolbar-setup` as its context menu (p. 57), and the info line has its fields as the
 sections of the set `infoLine`, with `#info-line-setup` ([inspector.md](inspector.md)), whose buttons name the fields as
 the info line does: Description and Position for its name and start with markers selected (p. 430), Name and Start
 otherwise. The mixer's channels are such containers ([mixer-window.md](mixer-window.md)), and so are the MIDI editors'
@@ -233,26 +243,28 @@ The status line has no context menu, so its grip moves it, and `ui.layout` float
   gives its document the strip's title, copies the strip element's attributes, classes and markup (without its grip)
   onto the document's `#strip` and fills it with the strip's `create`, as a panel's window does: the status line's
   `create` gives the copied fields a `ui::StatusLine` of their own, the info line's and the transport bar's make their
-  content again. The project window makes the floating info line's `ui::InfoLine` again with its event display, and
-  the floating toolbar's quantize panel (`ui::QuantizePanel`), color menu (`ui::ColorMenu`) and track visibility
+  content again. The project window makes the floating info line's `ui::InfoLine` again with its event display, and the
+  floating toolbar's quantize panel (`ui::QuantizePanel`), color menu (`ui::ColorMenu`) and track visibility
   configurations (`ui::TrackVisibility`) in its window's document, which those look in; the event display finds the
   toolbar's controls there too (`EventDisplay::addToolbar`) and follows them with the project window's, so a click, a
-  snap type or a zone toggle in either toolbar shows in both. The
-  strip's element in the docking window hides while it floats and keeps what it shows, so that docking it again needs no
-  refill. The window opens where `ui.layout` last kept it, on a connected monitor (moved onto one, as every window,
-  architecture.md "UI shell"), renders at its monitor's scale and keeps its width, position and monitor there, checked
-  twice a second and when it closes. Closing the window docks the strip where it was docked before. The strip keeps its
-  own context menu when its content has one, such as the transport bar's setup pane, or a copy of it from the docking
-  window's document, such as the info line's and the toolbar's setup panes, with the same three dock items at its top;
-  the window's `#strip-menu` docks it otherwise, as for the status line. The menus that the strip's controls open —
-  a button's `menu` or `tool-menu` attribute — are copied from the docking window's document too, with the menus those
-  open in turn, since a menu is looked for in its button's own document (`ui/popupwidgets.cpp`), which the toolbar's
-  snap type, grid type, nudge, tool and zoom presets menus need. The toggles of a floating strip's window check what
-  they toggle, as the docking window's do, so that the zone toggles show the zones' state wherever the toolbar is. Lua
-  in a floating strip's window, such as the status line's record format opening the project setup, runs its commands in
-  the project window (`AppUi::callingWindow`), whose dialogs don't fit the strip's window; a setup pane's Save Preset
-  there opens its dialog in the docking window for the same reason. Sections that `ui.layout` changes later, and
-  sections dropped for lack of room, reach the floating window too, as they reach the docking one.
+  snap type or a zone toggle in either toolbar shows in both. The strip's element in the docking window hides while it
+  floats and keeps what it shows, so that docking it again needs no refill. The window opens where `ui.layout` last kept
+  it, on a connected monitor (moved onto one, as every window, architecture.md "UI shell"), renders at its monitor's
+  scale and keeps its width, position and monitor there, checked twice a second and when it closes. Closing the window
+  docks the strip where it was docked before. The strip keeps its own context menu when its content has one, such as the
+  transport bar's setup pane, or a copy of it from the docking window's document, such as the info line's and the
+  toolbar's setup panes, with the same three dock items at its top; the window's `#strip-menu` docks it otherwise, as
+  for the status line. The dock items and the grip's tooltip take their text from the string table (`docking.*`), and
+  the Save Preset dialog from `setup.savePreset` and `common.*` ([localization.md](localization.md)). The menus that the
+  strip's controls open — a button's `menu` or `tool-menu` attribute — are copied from the docking window's document
+  too, with the menus those open in turn, since a menu is looked for in its button's own document
+  (`ui/popupwidgets.cpp`), which the toolbar's snap type, grid type, nudge, tool and zoom presets menus need. The
+  toggles of a floating strip's window check what they toggle, as the docking window's do, so that the zone toggles show
+  the zones' state wherever the toolbar is. Lua in a floating strip's window, such as the status line's record format
+  opening the project setup, runs its commands in the project window (`AppUi::callingWindow`), whose dialogs don't fit
+  the strip's window; a setup pane's Save Preset there opens its dialog in the docking window for the same reason.
+  Sections that `ui.layout` changes later, and sections dropped for lack of room, reach the floating window too, as they
+  reach the docking one.
 - **Room for menus (#2443).** A strip's window is a row high, too low for the menus and setup panes its controls and
   its context menu open, such as the toolbar's snap type menu or the transport bar's time format menus. A menu sends
   `menuopen` (`ui::g_menuOpenEvent`) when it opens, with the height its window needs to show it whole where it opens;
@@ -282,20 +294,22 @@ their way to the engine it ignores the echoes, so a quick second change doesn't 
       "sections": {"channel": {"order": ["fader", "routing", "inserts"], "hidden": ["inserts"]}}
     }
   },
-  "panels": {"mixer": {"floating": true, "bounds": {"x": 200, "y": 150, "width": 800, "height": 500}}}
+  "panels": {"mixer": {"floating": true, "bounds": {"x": 200, "y": 150, "width": 800, "height": 500}},
+    "help": {"tabShown": true}}
 }
 ```
 
 The setting has only what the user changed; what it leaves out has its default from the document's attributes and the
 panels' order. A strip's entry is whether it is shown, or what it says and where a movable one is: `place` "top",
-"bottom" or "floating", with the floating window's `bounds` and `monitor`. A set's `order` has the sections it names in
-that order, and puts each one it doesn't name, such as a section new since the set was saved, after the section before
-it in the document. Once a set has `hidden`, it lists every hidden section the set knows, those its `order` or `hidden`
-names, so their defaults no longer count; a section it doesn't know has its default, so an older set or preset keeps the
-transport bar's new dividers hidden. Showing or hiding a section saves the `order` with `hidden`. Panels, zones and
-sections it names that don't exist are ignored, so a layout from a newer GNUbase still loads. The app's top-level
-windows are in it too, with whether they are open, their bounds and monitors, and workspaces keep copies of it by name
-([workspaces.md](workspaces.md)).
+"bottom" or "floating", with the floating window's `bounds` and `monitor`. A panel's `tabShown` says whether its tab
+shows when the panel itself starts with a hidden tab (the help panel): `setTabHidden` and `open` set it, and without it
+the panel's default counts. A set's `order` has the sections it names in that order, and puts each one it doesn't name,
+such as a section new since the set was saved, after the section before it in the document. Once a set has `hidden`, it
+lists every hidden section the set knows, those its `order` or `hidden` names, so their defaults no longer count; a
+section it doesn't know has its default, so an older set or preset keeps the transport bar's new dividers hidden.
+Showing or hiding a section saves the `order` with `hidden`. Panels, zones and sections it names that don't exist are
+ignored, so a layout from a newer GNUbase still loads. The app's top-level windows are in it too, with whether they are
+open, their bounds and monitors, and workspaces keep copies of it by name ([workspaces.md](workspaces.md)).
 
 ## Key commands
 
@@ -338,8 +352,8 @@ Double-click opens Editor in a Window the last two open the editor window instea
 
 ## Not yet
 
-Removing and renaming setup pane presets; the setup panes of the list and audio part editors' toolbars and info lines
-(p. 1575), which have no sections yet; the toolbar's Left and Right Divider (p. 65), sections with `divider` as the
+Removing and renaming setup pane presets; the setup panes of the list editor's toolbar and info line (p. 1575), which
+have no sections yet; the toolbar's Left and Right Divider (p. 65), sections with `divider` as the
 transport bar has. The Channel zone's contents (p. 73) with the channel strip (#107), shown as its zone's one tab until
 then; dragging a tab out of its zone to open it in a window; and after live reload, the windows the app opens and fills
 itself that aren't listed under Live reload (markers, on-screen keyboard, tempo track, sample editor, channel settings,
@@ -430,9 +444,13 @@ documents discover definitions once before applying the shared layout; the apply
 `tests/docking_tests.cpp` also checks a setup pane beside the arranged element and a setup pane added later getting
 their buttons in the user's order and checked, a container or setup pane with an empty set name being ignored, a Close
 button in a zone with tabs at the top sitting in its tab row, side zones shrinking toward their minimums in a narrow
-window, and the app's panel commands and pool command results raising a floating panel's window.
+window, and the app's panel commands and pool command results raising a floating panel's window; on a fake monitor at
+200 %, in window coordinates that are pixels and ones that are points, the sizes a panel's and a strip's window open at.
 `tests/shell_tests.cpp` checks on the fake window system that closing the focused window gives the focus to the
 frontmost window that isn't minimized. In the app's UI, `tests/historypanel_tests.cpp`,
 `tests/mixerwindow_tests.cpp` and `tests/poolpanel_tests.cpp` check that `window.history`, `window.lowerZoneMixer`,
-`window.pool` and the results of `pool.removeUnused`, `media.locate`, `media.removeMissing` and `media.conform` bring a
-floating panel's window to the front, through `Shell::onRaise`.
+`window.pool` and the results of `pool.removeUnused`, `media.removeMissing` and `media.conform` bring a floating
+panel's window to the front, through `Shell::onRaise`.
+
+`tests/localizeddialogs_ui_tests.cpp` audits the docking strip items, grip tooltip and setup preset dialog in pseudo
+mode.

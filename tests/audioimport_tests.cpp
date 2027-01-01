@@ -4,8 +4,10 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/resampler.h"
 #include "engine/engine.h"
+#include "engine/omf/omf.h"
 #include "engine/omf/omfwriter.h"
 #include "engine/time/tempomap.h"
+#include "platform/audio/device.h"
 #include "platform/cd/drive.h"
 #include "testutils/heldjob.h"
 #include "testutils/tempfolder.h"
@@ -16,6 +18,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -417,6 +420,97 @@ TEST_CASE("audioFile.import always converts MP3 and Ogg Vorbis files to WAV file
 	const Json pooled = importAudio(song.client, {{"files", {files[0]}}, {"clipsOnly", true}});
 	CHECK(byId(run(song.client, "project.get").at("media"), pooled.at("media")[0]).at("path") ==
 		utf8(song.media / "song-3.wav"));
+}
+
+TEST_CASE("audioFile.import converts AAC files in M4A containers and ADTS streams to WAV files at their length",
+	"[integration]")
+{
+	SavedProject song;
+	fs::create_directories(song.library);
+	fs::copy_file(dataFile("aac-stereo-48000.m4a"), song.library / "voice.m4a");
+	fs::copy_file(dataFile("aac-stereo-44100.aac"), song.library / "raw.aac");
+	const std::vector<std::string> files{utf8(song.library / "voice.m4a"), utf8(song.library / "raw.aac")};
+	const Json result = importAudio(song.client, {{"files", files}});
+	const Json project = run(song.client, "project.get");
+
+	// As the MP3 and Ogg Vorbis files: 32-bit float WAV files at their own sample rate with the signal they decode to,
+	// without the encoder's delay and padding; the clips and tracks keep the names of the files imported.
+	const std::vector<std::pair<double, int64_t>> expected{{48000.0, 12000}, {44100.0, 11264}};
+	for (size_t i = 0; i < files.size(); ++i)
+	{
+		const std::string stem = fs::u8path(files[i]).stem().u8string();
+		INFO(stem);
+		const std::string wav = utf8(song.media / (stem + ".wav"));
+		const Json media = byId(project.at("media"), result.at("media")[i]);
+		CHECK(media.at("path") == wav);
+		CHECK(media.at("sampleRate") == expected[i].first);
+		CHECK(media.at("length") == expected[i].second);
+		const AudioFileInfo info = AudioFileReader::open(wav)->info();
+		CHECK(info.format == AudioFormat::Wav);
+		CHECK(info.sampleFormat == SampleFormat::Float32);
+		CHECK(info.frames == expected[i].second);
+		CHECK(readAll(wav) == readAll(files[i]));
+		const Json event = byId(project.at("audioEvents"), result.at("events")[i]);
+		CHECK(byId(project.at("clips"), event.at("clip")).at("name") == stem);
+	}
+
+	// A file that is cut off fails the import with the reason, and leaves nothing behind.
+	std::vector<char> cut(fs::file_size(song.library / "voice.m4a") / 2);
+	std::ifstream(song.library / "voice.m4a", std::ios::binary)
+		.read(cut.data(), static_cast<std::streamsize>(cut.size()));
+	std::ofstream(song.library / "cut.m4a", std::ios::binary)
+		.write(cut.data(), static_cast<std::streamsize>(cut.size()));
+	CHECK_THAT(importFailed(song.client, {{"files", {utf8(song.library / "cut.m4a")}}}), ContainsSubstring("cut off"));
+	CHECK(!fs::exists(song.media / "cut.wav"));
+}
+
+TEST_CASE(
+	"each speaker of a 5.1 bus plays its own channel of imported Ogg Vorbis and AAC files (#3117)", "[integration]")
+{
+	SavedProject song;
+	const std::string name = GENERATE("surround-51.ogg", "aac-surround-51.m4a", "aac-surround-51.aac");
+	CAPTURE(name);
+	constexpr std::array<double, 6> amplitudes{0.05, 0.1, 0.15, 0.4, 0.2, 0.25};  // L R C LFE Ls Rs
+	const auto margin = [](size_t channel) { return channel == 3 ? 0.1 : 0.01; }; // libvorbis raises LFE
+	const auto amplitude = [](const std::vector<float>& samples, size_t channels, size_t channel)
+	{
+		REQUIRE(samples.size() >= 44000 * channels);
+		double sum = 0.0;
+		for (size_t frame = 4000; frame < 44000; ++frame) // 50 periods
+			sum += std::pow(static_cast<double>(samples[(frame * channels) + channel]), 2.0);
+		return std::sqrt(sum / 20000.0);
+	};
+	run(song.client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	const Json bus =
+		run(song.client, "bus.add", {{"direction", "output"}, {"format", "5.1"}, {"name", "Speakers"}}).at("bus");
+	const Json added = run(song.client, "track.add", {{"type", "audio"}, {"format", "5.1"}, {"name", "Surround"}});
+	run(song.client, "channel.set", {{"channel", added.at("channel").at("id")}, {"output", bus.at("id")}});
+	importAudio(song.client, {{"files", {dataFile(name.c_str())}}, {"track", added.at("track").at("id")}});
+	const Json started = run(song.client, "mixdown.export",
+		{{"folder", utf8(song.dir.path())}, {"name", "mix"}, {"channels", {bus.at("id")}}, {"start", 0}, {"end", 48000},
+			{"sampleFormat", "float32"}});
+	const Json job = waitForJob(song.client, started.at("job").at("id").get<uint64_t>());
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	const std::vector<float> played = readAll(job.at("result").at("files").at(0).at("path").get<std::string>());
+	for (size_t channel = 0; channel < amplitudes.size(); ++channel)
+	{
+		INFO("channel " << channel);
+		CHECK(std::abs(amplitude(played, 6, channel) - amplitudes.at(channel)) < margin(channel));
+	}
+
+	// Split files are named after the speaker that they have.
+	const Json split = importAudio(song.client, {{"files", {dataFile(name.c_str())}}, {"splitChannels", true}});
+	REQUIRE(split.at("media").size() == 6);
+	const Json media = run(song.client, "project.get").at("media");
+	const std::array<const char*, 6> speakers{"-L.wav", "-R.wav", "-C.wav", "-LFE.wav", "-Ls.wav", "-Rs.wav"};
+	for (size_t channel = 0; channel < speakers.size(); ++channel)
+	{
+		const std::string path = byId(media, split.at("media")[channel]).at("path").get<std::string>();
+		INFO(path);
+		CHECK(path == utf8(song.media / (fs::u8path(name).stem().u8string() + speakers.at(channel))));
+		CHECK(std::abs(amplitude(readAll(path), 1, 0) - amplitudes.at(channel)) < margin(channel));
+	}
 }
 
 TEST_CASE("audioFile.import converts MP3 and Ogg Vorbis files of an unsaved project into its recordings folder",
@@ -826,6 +920,73 @@ TEST_CASE("audioFile.import converts as a job and adds the import as one undo st
 	CHECK(run(song.client, "history.get").at("steps").back().at("action") == "Import audio files");
 }
 
+TEST_CASE("audioFile.import starts events from media files tagged as drums or effects Independent", "[integration]")
+{
+	const test::TempDir dir;
+	const fs::path loops = dir.path() / "loops";
+	const fs::path settings = dir.path() / "settings";
+	writeFile(loops / "Drums.wav", 4800, 1);
+	writeFile(loops / "FX.wav", 4800, 1);
+	writeFile(loops / "Hats.wav", 4800, 1);
+	writeFile(loops / "Bass.wav", 4800, 1);
+	writeFile(loops / "Plain.wav", 4800, 1);
+	Engine engine(gnubase::audio::makeBackends(), settings);
+	Client client(engine);
+	const Json scan = run(client, "mediaLibrary.scan", {{"folder", loops.u8string()}});
+	const Json scanned = test::waitForJob(client, scan.at("job").at("id").get<uint64_t>());
+	REQUIRE(scanned.at("state") == "done");
+	const auto tag = [&](const char* file, Json attributes)
+	{
+		run(client, "mediaLibrary.setAttributes",
+			{{"files", {utf8(loops / file)}}, {"attributes", std::move(attributes)}});
+	};
+	tag("Drums.wav", {{"category", "Drum&Percussion"}});
+	tag("FX.wav", {{"category", "FX"}});
+	tag("Hats.wav", {{"category", "Loops"}, {"subCategory", "Drums"}});
+	tag("Bass.wav", {{"category", "Bass"}});
+
+	const std::vector<std::string> files = {utf8(loops / "Drums.wav"), utf8(loops / "FX.wav"), utf8(loops / "Hats.wav"),
+		utf8(loops / "Bass.wav"), utf8(loops / "Plain.wav")};
+	const Json result = importAudio(client, {{"files", files}});
+	REQUIRE(result.at("events").size() == files.size());
+	const Json project = run(client, "project.get");
+	for (size_t i = 0; i < files.size(); ++i)
+	{
+		INFO(files[i]);
+		const Json event = byId(project.at("audioEvents"), result.at("events")[i]);
+		CHECK(event.at("globalTranspose") == (i < 3 ? "independent" : "follow"));
+	}
+	// Taking the tags away gives Follow again.
+	tag("Drums.wav", {{"category", nullptr}});
+	tag("FX.wav", {{"category", "Effects"}});
+	tag("Hats.wav", {{"subCategory", ""}});
+	const Json again = importAudio(client, {{"files", {files[0], files[1], files[2]}}});
+	REQUIRE(again.at("events").size() == 3);
+	const Json updated = run(client, "project.get");
+	CHECK(byId(updated.at("audioEvents"), again.at("events")[0]).at("globalTranspose") == "follow");
+	CHECK(byId(updated.at("audioEvents"), again.at("events")[1]).at("globalTranspose") == "independent");
+	CHECK(byId(updated.at("audioEvents"), again.at("events")[2]).at("globalTranspose") == "follow");
+}
+
+TEST_CASE("audioFile.import starts events from files tagged in an in-memory media library Independent", "[integration]")
+{
+	const test::TempDir dir;
+	const fs::path loops = dir.path() / "loops";
+	writeFile(loops / "Drums.wav", 4800, 1);
+	// No settings folder: the media library is kept in memory, and its tags still count.
+	Engine engine;
+	Client client(engine);
+	const Json scan = run(client, "mediaLibrary.scan", {{"folder", loops.u8string()}});
+	const Json scanned = test::waitForJob(client, scan.at("job").at("id").get<uint64_t>());
+	REQUIRE(scanned.at("state") == "done");
+	run(client, "mediaLibrary.setAttributes",
+		{{"files", {utf8(loops / "Drums.wav")}}, {"attributes", {{"category", "FX Loops"}}}});
+	const Json result = importAudio(client, {{"files", {utf8(loops / "Drums.wav")}}});
+	REQUIRE(result.at("events").size() == 1);
+	const Json event = byId(run(client, "project.get").at("audioEvents"), result.at("events")[0]);
+	CHECK(event.at("globalTranspose") == "independent");
+}
+
 TEST_CASE("a cancelled conversion removes its partial file and adds no undo step", "[integration]")
 {
 	SavedProject song;
@@ -888,7 +1049,7 @@ TEST_CASE("a cancelled conversion removes its partial file and adds no undo step
 namespace
 {
 	// The OMF import's files (#202) are written by the export's writer in both byte orders and with references in
-	// the object or in a reference list, as files in the wild have them.
+	// the object or in a reference list, whose ID comes before or after the value, as files in the wild have them.
 	using OmfWriter = gnubase::engine::omf::Writer;
 
 	std::vector<uint8_t> fileBytes(const fs::path& path)
@@ -901,9 +1062,11 @@ namespace
 	// embedded kick through its master mob, a transition and a nested scope with a clip of the snare file next to the
 	// OMF file; a video track; and a track without a name at 48 kHz with a clip longer than the kick. The hat file next
 	// to the OMF file is one no clip plays.
-	void writeOmf(const fs::path& path, const std::vector<uint8_t>& kick, bool bigEndian, bool referenceLists)
+	void writeOmf(const fs::path& path, const std::vector<uint8_t>& kick, bool bigEndian, bool referenceLists,
+		bool wideOffsets = false, bool objectFirst = false, bool classLast = false,
+		bool referenceListAfterValue = false, bool large = false)
 	{
-		OmfWriter omf(bigEndian, referenceLists);
+		OmfWriter omf(bigEndian, referenceLists, wideOffsets, objectFirst, classLast, referenceListAfterValue, large);
 		const auto kind = [&omf](const char* id)
 		{
 			const uint32_t definition = omf.add("DDEF");
@@ -981,7 +1144,7 @@ namespace
 		};
 		const uint32_t effect = component("EFFE", sound, 10);
 		omf.references(
-			effect, "OMFI:EFFE:EffectSlots", {effectSlot(-1, clip(3, 4800, 10)), effectSlot(1, clip(2, 0, 10))});
+			effect, "OMFI:EFFE:EffectSlots", {effectSlot(-1, clip(3, 5, 10)), effectSlot(1, clip(2, 0, 10))});
 		const uint32_t nested = component("NEST", sound, 25);
 		omf.references(nested, "OMFI:NEST:Slots", {clip(3, 0, 25), clip(2, 0, 25)});
 		const uint32_t dialog = component("SEQU", sound, 50);
@@ -996,18 +1159,96 @@ namespace
 	}
 }
 
+namespace
+{
+	// An OMF 2.0 file with a composition of tracks at 48 kHz whose clips play the file take.wav next to it.
+	struct SimpleOmf : OmfWriter
+	{
+		uint32_t kind(const char* id)
+		{
+			const uint32_t definition = add("DDEF");
+			text(definition, "OMFI:DDEF:DataKindID", id);
+			return definition;
+		}
+
+		uint32_t component(const char* type, int64_t length, uint32_t dataKind)
+		{
+			const uint32_t object = add(type);
+			reference(object, "OMFI:CPNT:DataKind", dataKind);
+			integer(object, "OMFI:CPNT:Length", length);
+			return object;
+		}
+
+		uint32_t component(const char* type, int64_t length) { return component(type, length, sound); }
+
+		uint32_t clip(int64_t start, int64_t length)
+		{
+			const uint32_t object = component("SCLP", length);
+			uid(object, "OMFI:SCLP:SourceID", 1);
+			integer(object, "OMFI:SCLP:SourceTrackID", 1);
+			integer(object, "OMFI:SCLP:StartTime", start);
+			return object;
+		}
+
+		uint32_t slot(uint32_t editRate, int64_t track, const std::string& name, uint32_t segment)
+		{
+			const uint32_t object = add("MSLT");
+			const uint32_t description = add("TRKD");
+			integer(description, "OMFI:TRKD:TrackID", track);
+			text(description, "OMFI:TRKD:TrackName", name);
+			rate(object, "OMFI:MSLT:EditRate", editRate);
+			reference(object, "OMFI:MSLT:TrackDesc", description);
+			reference(object, "OMFI:MSLT:Segment", segment);
+			return object;
+		}
+
+		// Tracks by name with their components, whose first one gives the kind, and others by edit rate.
+		void composition(const std::vector<std::pair<std::string, std::vector<uint32_t>>>& tracks,
+			const std::vector<std::pair<uint32_t, uint32_t>>& others = {})
+		{
+			std::vector<uint32_t> slots;
+			for (const auto& [name, components] : tracks)
+			{
+				const uint32_t sequence = component("SEQU", 0, name == "V1" ? picture : sound);
+				references(sequence, "OMFI:SEQU:Components", components);
+				slots.push_back(slot(48000, static_cast<int64_t>(slots.size() + 1), name, sequence));
+			}
+			for (const auto& [editRate, segment] : others)
+				slots.push_back(slot(editRate, static_cast<int64_t>(slots.size() + 1), "", segment));
+			const uint32_t mob = add("CMOB");
+			uid(mob, "OMFI:MOBJ:MobID", 2);
+			references(mob, "OMFI:MOBJ:Slots", slots);
+			const uint32_t take = add("SMOB");
+			uid(take, "OMFI:MOBJ:MobID", 1);
+			text(take, "OMFI:MOBJ:Name", "take");
+			references(take, "OMFI:MOBJ:Slots", {slot(48000, 1, "", component("FILL", 48000))});
+			const uint32_t description = add("WAVD");
+			rate(description, "OMFI:MDFL:SampleRate", 48000);
+			reference(take, "OMFI:SMOB:MediaDescription", description);
+			const uint32_t locator = add("MACL");
+			text(locator, "OMFI:MACL:FileName", "take.wav");
+			references(description, "OMFI:MDES:Locator", {locator});
+		}
+
+		uint32_t sound = kind("omfi:data:Sound");
+		uint32_t picture = kind("omfi:data:Picture");
+		uint32_t timecode = kind("omfi:data:Timecode");
+	};
+}
+
 TEST_CASE("omfFile.import puts the clips of an OMF file's audio tracks on new tracks", "[integration]")
 {
 	const bool bigEndian = GENERATE(false, true);
-	const bool referenceLists = GENERATE(false, true);
-	INFO("big-endian " << bigEndian << ", reference lists " << referenceLists);
+	// 0: references in the object; 1: reference lists, ID before the value; 2: ID after the object's first value.
+	const int references = GENERATE(0, 1, 2);
+	INFO("big-endian " << bigEndian << ", references " << references);
 	const test::TempDir dir;
 	writeFile(dir.path() / "source" / "kick.wav", 48000, 1);
 	writeFile(dir.path() / "mix" / "snare.wav", 44100, 2, 44100.0);
 	writeFile(dir.path() / "mix" / "hat.wav", 4800, 1);
 	const std::vector<uint8_t> kick = fileBytes(dir.path() / "source" / "kick.wav");
 	const std::string file = utf8(dir.path() / "mix" / "mix.omf");
-	writeOmf(dir.path() / "mix" / "mix.omf", kick, bigEndian, referenceLists);
+	writeOmf(dir.path() / "mix" / "mix.omf", kick, bigEndian, references != 0, false, false, false, references == 2);
 
 	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
 	Client client(engine);
@@ -1038,10 +1279,11 @@ TEST_CASE("omfFile.import puts the clips of an OMF file's audio tracks on new tr
 		int64_t offset;
 		int64_t length;
 	};
-	// After a second of filler, 0.4 s of the kick from 0.2 s into the file: 0.1 s into the master clip, which starts
-	// 0.1 s into the file. The transition moves the snare back by 0.2 s. The last clip is cut at the kick's end.
+	// After a second of filler, 0.4 s of the kick from 0.3 s into the file: 0.2 s into the master clip, which starts
+	// 0.1 s into the file; a clip's start counts in its own track's frames. The transition moves the snare back by 0.2
+	// s. The last clip is cut at the kick's end.
 	const std::vector<Expected> expected{
-		{0, 48000 + 48000, 9600, 19200}, {0, 48000 + 57600, 0, 44100}, {1, 48000, 0, 48000}};
+		{0, 48000 + 48000, 14400, 19200}, {0, 48000 + 57600, 0, 44100}, {1, 48000, 0, 48000}};
 	for (size_t i = 0; i < expected.size(); ++i)
 	{
 		INFO("event " << i);
@@ -1076,6 +1318,73 @@ TEST_CASE("omfFile.import puts the clips of an OMF file's audio tracks on new tr
 	CHECK(media.at("events").empty());
 }
 
+TEST_CASE("omfFile.import reads 8-byte value offsets, reference list IDs before values, object-first references and "
+		  "the form of files of 4 GiB or more",
+	"[integration]")
+{
+	const bool bigEndian = GENERATE(false, true);
+	// The form of files of 4 GiB or more (#2793): the 48-byte label and 8-byte offsets and lengths.
+	const bool large = GENERATE(false, true);
+	INFO("big-endian " << bigEndian << ", large " << large);
+	const test::TempDir dir;
+	writeFile(dir.path() / "source" / "kick.wav", 48000, 1);
+	writeFile(dir.path() / "mix" / "snare.wav", 44100, 2, 44100.0);
+	writeFile(dir.path() / "mix" / "hat.wav", 4800, 1);
+	const std::vector<uint8_t> kick = fileBytes(dir.path() / "source" / "kick.wav");
+	const std::string file = utf8(dir.path() / "mix" / "mix.omf");
+	writeOmf(dir.path() / "mix" / "mix.omf", kick, bigEndian, true, true, true, true, false, large);
+
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Json result = run(client, "omfFile.import", {{"file", file}});
+	REQUIRE(result.at("tracks").size() == 2);
+	REQUIRE(result.at("events").size() == 3);
+	// The embedded kick, written in two pieces.
+	CHECK(fileBytes(dir.path() / "settings" / "Recordings" / "kick.wav") == kick);
+	const Json project = run(client, "project.get");
+	struct Expected
+	{
+		int64_t position;
+		int64_t offset;
+		int64_t length;
+	};
+	const std::vector<Expected> expected{{48000, 14400, 19200}, {57600, 0, 44100}, {0, 0, 48000}};
+	for (size_t i = 0; i < expected.size(); ++i)
+	{
+		INFO("event " << i);
+		const Json event = byId(project.at("audioEvents"), result.at("events")[i]);
+		CHECK(event.at("position") == expected[i].position);
+		CHECK(event.at("offset") == expected[i].offset);
+		CHECK(event.at("length") == expected[i].length);
+	}
+}
+
+TEST_CASE(
+	"omfFile.import follows a selector's selected alternate and finds media named by a Mac locator", "[integration]")
+{
+	const test::TempDir dir;
+	writeFile(dir.path() / "mix" / "take.wav", 48000, 1);
+	SimpleOmf omf;
+	const uint32_t selector = omf.component("SLCT", 48000);
+	omf.reference(selector, "OMFI:SLCT:Selected", omf.clip(0, 48000));
+	omf.references(selector, "OMFI:SLCT:Alternates", {omf.clip(24000, 48000)});
+	omf.composition({{"Tour", {selector}}});
+	const fs::path file = dir.path() / "mix" / "mix.omf";
+	omf.save(file);
+
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Json result = run(client, "omfFile.import", {{"file", utf8(file)}});
+	REQUIRE(result.at("tracks").size() == 1);
+	REQUIRE(result.at("events").size() == 1);
+	const Json project = run(client, "project.get");
+	CHECK(byId(project.at("media"), result.at("media")[0]).at("path") == utf8(dir.path() / "mix" / "take.wav"));
+	const Json event = byId(project.at("audioEvents"), result.at("events")[0]);
+	CHECK(event.at("position") == 0);
+	CHECK(event.at("offset") == 0);
+	CHECK(event.at("length") == 48000);
+}
+
 TEST_CASE("omfFile.import refuses what it can't import", "[integration]")
 {
 	const test::TempDir dir;
@@ -1098,12 +1407,12 @@ TEST_CASE("omfFile.import refuses what it can't import", "[integration]")
 	REQUIRE(fs::exists(dir.path() / "settings" / "Recordings"));
 	CHECK(fs::is_empty(dir.path() / "settings" / "Recordings"));
 
-	// OMF 1.0 files have another layout.
-	std::vector<uint8_t> old = fileBytes(dir.path() / "mix.omf");
-	old[old.size() - 12] = 1;
-	std::ofstream(dir.path() / "old.omf", std::ios::binary)
-		.write(reinterpret_cast<const char*>(old.data()), static_cast<std::streamsize>(old.size()));
-	CHECK_THAT(reject(client, "omfFile.tracks", {{"file", utf8(dir.path() / "old.omf")}}), ContainsSubstring("1.0"));
+	std::vector<uint8_t> unknown = fileBytes(dir.path() / "mix.omf");
+	unknown[unknown.size() - 12] = 3;
+	std::ofstream(dir.path() / "unknown.omf", std::ios::binary)
+		.write(reinterpret_cast<const char*>(unknown.data()), static_cast<std::streamsize>(unknown.size()));
+	CHECK_THAT(reject(client, "omfFile.tracks", {{"file", utf8(dir.path() / "unknown.omf")}}),
+		ContainsSubstring("unknown version"));
 }
 
 TEST_CASE("omfFile.export writes audio tracks into an OMF 2.0 file that omfFile.import reads back", "[integration]")
@@ -1311,8 +1620,7 @@ TEST_CASE("omfFile.export cuts events to their part, leaves out a muted part's a
 	CHECK(run(f.reader, "omfFile.tracks", {{"file", utf8(f.dir.path() / "none.omf")}}).at("tracks").empty());
 }
 
-TEST_CASE(
-	"omfFile.export describes media by their header, embeds AIFF files and refers to other formats", "[integration]")
+TEST_CASE("omfFile.export describes media by their header and embeds AIFF and other formats as WAV", "[integration]")
 {
 	OmfExport f;
 	writeFile(f.dir.path() / "kick.wav", 4800, 1);
@@ -1323,6 +1631,7 @@ TEST_CASE(
 	f.event(track, f.clip("snare.aif"), 4800, 0, 4800);
 	f.event(track, f.clip("hat.flac"), 9600, 0, 4800);
 	const std::vector<uint8_t> snare = fileBytes(f.dir.path() / "snare.aif");
+	const std::vector<float> hat = readAll(utf8(f.dir.path() / "hat.flac"));
 
 	// The media descriptors' Summary holds the media file's header up to its samples, also when it is referenced.
 	const fs::path references = f.dir.path() / "references.omf";
@@ -1346,12 +1655,13 @@ TEST_CASE(
 	run(f.client, "omfFile.export", {{"file", utf8(f.dir.path() / "again.omf")}, {"embedMedia", false}});
 	CHECK(fileBytes(f.dir.path() / "again.omf") != written);
 
-	// Embedded, the AIFF file comes back as it was; the FLAC file is referenced.
+	// Embedded, the AIFF file comes back as it was and the FLAC file as a WAV file of the media.
 	const fs::path embedded = f.dir.path() / "embedded.omf";
 	run(f.client, "omfFile.export", {{"file", utf8(embedded)}});
 	const std::vector<uint8_t> embeddedBytes = fileBytes(embedded);
 	CHECK(std::search(embeddedBytes.begin(), embeddedBytes.end(), isOmfi.begin(), isOmfi.end()) != embeddedBytes.end());
 	fs::remove(f.dir.path() / "snare.aif");
+	fs::remove(f.dir.path() / "hat.flac");
 	const Json result = run(f.reader, "omfFile.import", {{"file", utf8(embedded)}});
 	const Json project = run(f.reader, "project.get");
 	REQUIRE(result.at("media").size() == 3);
@@ -1359,7 +1669,10 @@ TEST_CASE(
 		fs::u8path(byId(project.at("media"), result.at("media")[1]).at("path").get<std::string>());
 	CHECK(snarePath.parent_path() == f.dir.path() / "importing" / "Recordings");
 	CHECK(fileBytes(snarePath) == snare);
-	CHECK(byId(project.at("media"), result.at("media")[2]).at("path") == utf8(f.dir.path() / "hat.flac"));
+	const fs::path hatPath = fs::u8path(byId(project.at("media"), result.at("media")[2]).at("path").get<std::string>());
+	CHECK(hatPath.parent_path() == f.dir.path() / "importing" / "Recordings");
+	CHECK(hatPath.extension() == ".wav");
+	CHECK(readAll(utf8(hatPath)) == hat);
 
 	// An export that fails, as with an embedded media file gone, is refused and leaves no file behind.
 	const fs::path failed = f.dir.path() / "failed.omf";
@@ -1407,7 +1720,8 @@ TEST_CASE("omfFile.export writes the events' fades into its clips and omfFile.im
 	CHECK(fades(events[1]) == Json{0, 0});
 }
 
-TEST_CASE("omfFile.export leaves out the fades a crossfade plays instead of", "[integration]")
+TEST_CASE(
+	"omfFile.export writes crossfades as transitions, which omfFile.import makes crossfades again", "[integration]")
 {
 	OmfExport f;
 	writeFile(f.dir.path() / "long.wav", 96000, 1);
@@ -1429,10 +1743,33 @@ TEST_CASE("omfFile.export leaves out the fades a crossfade plays instead of", "[
 	setFades(b);
 	CHECK(fades(f.imported(later).at(1)) == Json{2400, 1200});
 	run(f.client, "crossfade.set", {{"from", a}, {"to", b}});
-	Json events = f.imported(later);
-	REQUIRE(events.size() == 2);
-	CHECK(fades(events[0]) == Json{2400, 0}); // cut by b
-	CHECK(fades(events[1]) == Json{0, 1200});
+	// Both play the overlap, with the crossfade in place of the fades there.
+	const auto crossfaded = [&fades](const Json& events, const Json& crossfade)
+	{
+		REQUIRE(events.size() == 2);
+		CHECK(events[0].at("length") == 48000);
+		CHECK(events[1].at("position") == 40000);
+		CHECK(events[1].at("length") == 24000);
+		CHECK(fades(events[0]) == Json{2400, 0});
+		CHECK(fades(events[1]) == Json{0, 1200});
+		INFO(events[1].at("crossfade").dump());
+		CHECK(events[1].at("crossfade").at("from") == events[0].at("id"));
+		for (const auto& [key, value] : crossfade.items())
+			CHECK(events[1].at("crossfade").at(key) == value);
+	};
+	const Json equalGain = {{"mode", "equalGain"}, {"shape", "linear"}, {"length", 8000}, {"outLength", 8000}};
+	crossfaded(f.imported(later), equalGain);
+	run(f.client, "crossfade.set", {{"from", a}, {"to", b}, {"mode", "equalPower"}});
+	crossfaded(f.imported(later), {{"mode", "equalPower"}});
+	run(f.client, "crossfade.set",
+		{{"from", a}, {"to", b}, {"mode", "custom"}, {"shape", "linear"}, {"outShape", "equalPower"}, {"length", 6000},
+			{"outLength", 4000}});
+	crossfaded(f.imported(later),
+		{{"mode", "custom"}, {"shape", "linear"}, {"outShape", "equalPower"}, {"length", 6000}, {"outLength", 4000}});
+	// Where the range cuts the overlap, and without Use Fade Curves, the one in front cuts the other.
+	CHECK(f.exported(later, {{"range", {{"start", 0}, {"end", 44000}}}}) ==
+		Json::parse("[[0, 0, 40000], [40000, 0, 4000]]"));
+	CHECK(f.exported(later, {{"fades", false}}) == Json::parse("[[0, 0, 40000], [40000, 0, 24000]]"));
 
 	// The earlier event in front: its fade out plays until a crossfade to the later one replaces it.
 	const Json earlier = f.track();
@@ -1442,10 +1779,397 @@ TEST_CASE("omfFile.export leaves out the fades a crossfade plays instead of", "[
 	setFades(d);
 	CHECK(fades(f.imported(earlier).at(0)) == Json{2400, 1200});
 	run(f.client, "crossfade.set", {{"from", c}, {"to", d}});
-	events = f.imported(earlier);
+	crossfaded(f.imported(earlier), equalGain);
+}
+
+TEST_CASE("omfFile.import crossfades a dissolve and leaves clips that a transition can't join apart", "[integration]")
+{
+	// Two clips of a second that a transition overlaps by a quarter second, then one that ends with the second one's
+	// start: nothing to crossfade.
+	const bool dissolve = GENERATE(true, false);
+	const test::TempDir dir;
+	writeFile(dir.path() / "take.wav", 48000, 1);
+	SimpleOmf omf;
+	const uint32_t transition = omf.component("TRAN", 12000);
+	const uint32_t definition = omf.add("EDEF");
+	omf.text(definition, "OMFI:EDEF:EffectID",
+		dissolve ? "omfi:effect:SimpleMonoAudioDissolve" : "omfi:effect:MonoAudioMixdown");
+	const uint32_t effect = omf.component("EFFE", 12000);
+	omf.reference(effect, "OMFI:EFFE:EffectKind", definition);
+	omf.reference(transition, "OMFI:TRAN:Effect", effect);
+	omf.composition({{"Tour", {omf.clip(0, 48000), transition, omf.clip(0, 48000), omf.clip(0, 6000)}}});
+	omf.save(dir.path() / "mix.omf");
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Json events = run(client, "omfFile.import", {{"file", utf8(dir.path() / "mix.omf")}}).at("events");
+	REQUIRE(events.size() == 3);
+	const Json project = run(client, "project.get");
+	const Json second = byId(project.at("audioEvents"), events[1]);
+	CHECK(second.at("position") == 36000);
+	CHECK(second.at("crossfade").at("from") == events[0]);
+	CHECK(second.at("crossfade").at("mode") == (dissolve ? "equalGain" : "equalPower"));
+	CHECK(byId(project.at("audioEvents"), events[2]).at("position") == 84000);
+	CHECK(byId(project.at("audioEvents"), events[2]).at("crossfade").is_null());
+}
+
+TEST_CASE("omfFile.import makes a dissolve from or to a filler a fade and keeps the fade out of a clip that no "
+		  "crossfade joins",
+	"[integration]")
+{
+	const test::TempDir dir;
+	writeFile(dir.path() / "take.wav", 48000, 1);
+	SimpleOmf omf;
+	const auto transition = [&omf](int64_t length, const char* id)
+	{
+		const uint32_t definition = omf.add("EDEF");
+		omf.text(definition, "OMFI:EDEF:EffectID", id);
+		const uint32_t effect = omf.component("EFFE", length);
+		omf.reference(effect, "OMFI:EFFE:EffectKind", definition);
+		const uint32_t object = omf.component("TRAN", length);
+		omf.reference(object, "OMFI:TRAN:Effect", effect);
+		return object;
+	};
+	const char* const dissolve = "omfi:effect:SimpleMonoAudioDissolve";
+	const char* const mixdown = "omfi:effect:MonoAudioMixdown";
+	const auto fadedOut = [&omf]
+	{
+		const uint32_t object = omf.clip(0, 12000);
+		omf.integer(object, "OMFI:SCLP:FadeOutLength", 1200);
+		return object;
+	};
+	omf.composition({// A dissolve on both sides of a clip, none of which has to do with the clip before the filler.
+		{"Dissolves",
+			{fadedOut(), omf.component("FILL", 12000), transition(4800, dissolve), omf.clip(0, 24000),
+				transition(2400, dissolve), omf.component("FILL", 12000)}},
+		// A mixdown fades nothing itself.
+		{"Mixdown", {omf.component("FILL", 12000), transition(4800, mixdown), omf.clip(0, 24000)}},
+		// The later clip ends before the earlier one: no crossfade.
+		{"Short", {fadedOut(), transition(4800, dissolve), omf.clip(0, 2400)}}});
+	omf.save(dir.path() / "mix.omf");
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Json result = run(client, "omfFile.import", {{"file", utf8(dir.path() / "mix.omf")}});
+	const Json project = run(client, "project.get");
+	Json found = Json::array();
+	for (const Json& id : result.at("events"))
+	{
+		const Json event = byId(project.at("audioEvents"), id);
+		CHECK(event.at("crossfade").is_null());
+		CHECK(event.at("fadeIn").at("shape") == "linear");
+		found.push_back({event.at("position"), event.at("length"), event.at("fadeIn").at("length"),
+			event.at("fadeOut").at("length")});
+	}
+	CHECK(found ==
+		Json::parse("[[0, 12000, 0, 1200], [19200, 24000, 4800, 2400], [7200, 24000, 0, 0], [0, 12000, 0, 1200], "
+					"[7200, 2400, 0, 0]]"));
+}
+
+TEST_CASE("omfFile.export writes the events' volumes and names, and omfFile.import reads them back", "[integration]")
+{
+	OmfExport f;
+	writeFile(f.dir.path() / "long.wav", 96000, 1);
+	const Json clip = f.clip("long.wav");
+	const Json track = f.track();
+	const Json flat = f.event(track, clip, 0, 0, 24000);
+	const Json curved = f.event(track, clip, 24000, 12000, 48000);
+	f.event(track, clip, 72000, 0, 9600);
+	run(f.client, "audioEvent.set", {{"event", flat}, {"volume", -6.0}});
+	run(f.client, "audioEvent.set", {{"event", curved}, {"volume", -3.0}});
+	// Before the event's start, inside it with a jump, and after its end.
+	run(f.client, "audioEvent.setVolumeCurve",
+		{{"event", curved},
+			{"points",
+				{{{"position", 0}, {"volume", 0.0}}, {{"position", 24000}, {"volume", 0.0}},
+					{{"position", 36000}, {"volume", -12.0}}, {{"position", 36000}, {"volume", 3.0}},
+					{{"position", 96000}, {"volume", 3.0}}}}});
+	const auto near = [](const Json& value, double expected)
+	{ return std::abs(value.get<double>() - expected) < 0.01; };
+
+	Json events = f.imported(track);
+	REQUIRE(events.size() == 3);
+	CHECK(near(events[0].at("volume"), -6.0));
+	CHECK(events[0].at("name") == "long.wav"); // the pool clip's, not the media file's
+	CHECK(events[2].at("volume") == 0.0);
+	const Json curve = events[1].at("volumeCurve");
+	const std::vector<std::pair<int64_t, double>> expected{
+		{12000, -3.0}, {24000, -3.0}, {36000, -15.0}, {36000, 0.0}, {60000, 0.0}};
+	REQUIRE(curve.size() == expected.size());
+	for (size_t i = 0; i < expected.size(); ++i)
+	{
+		INFO("point " << i);
+		CHECK(std::abs(curve[i].at("position").get<int64_t>() - expected[i].first) <= 1);
+		CHECK(near(curve[i].at("volume"), expected[i].second));
+	}
+	// Without Export Clip-Based Volume and Export Clip Names.
+	events = f.imported(track, {{"clipVolume", false}, {"clipNames", false}});
+	CHECK(events[0].at("volume") == 0.0);
+	CHECK(events[0].value("name", std::string()).empty());
+	CHECK(events[1].value("volumeCurve", Json::array()).empty());
+
+	// Import Clip Gain as Automation: the track's volume automation plays the gains, the events play at 0 dB.
+	const std::string file = utf8(f.dir.path() / "gain.omf");
+	run(f.client, "omfFile.export", {{"file", file}, {"embedMedia", false}});
+	const Json result = run(f.reader, "omfFile.import", {{"file", file}, {"clipGainAsAutomation", true}});
+	const Json project = run(f.reader, "project.get");
+	CHECK(byId(project.at("audioEvents"), result.at("events")[0]).at("volume") == 0.0);
+	Json lane;
+	for (const Json& each : project.at("automation"))
+		if (each.at("track") == result.at("tracks")[0])
+			lane = each;
+	REQUIRE(lane.is_object());
+	CHECK(lane.at("target").at("type") == "volume");
+	struct Point
+	{
+		int64_t position;
+		double value;
+		const char* shape;
+	};
+	const std::vector<Point> points{{0, -6.0, "step"}, {24000, -3.0, "linear"}, {36000, -3.0, "linear"},
+		{48000, -15.0, "linear"}, {48000, 0.0, "linear"}, {72000, 0.0, "step"}, {72000, 0.0, "step"}};
+	REQUIRE(lane.at("points").size() == points.size());
+	for (size_t i = 0; i < points.size(); ++i)
+	{
+		INFO("point " << i);
+		CHECK(std::abs(lane.at("points")[i].at("position").get<int64_t>() - points[i].position) <= 1);
+		CHECK(near(lane.at("points")[i].at("value"), points[i].value));
+		CHECK(lane.at("points")[i].at("shape") == points[i].shape);
+	}
+}
+
+TEST_CASE(
+	"omfFile.import follows a clip's gain up to the clip that crossfades in with clipGainAsAutomation", "[integration]")
+{
+	OmfExport f;
+	writeFile(f.dir.path() / "long.wav", 96000, 1);
+	const Json clip = f.clip("long.wav");
+	const Json track = f.track();
+	const Json out = f.event(track, clip, 0, 0, 48000);
+	const Json in = f.event(track, clip, 40000, 0, 24000);
+	run(f.client, "crossfade.set", {{"from", out}, {"to", in}});
+	run(f.client, "audioEvent.setVolumeCurve",
+		{{"event", out}, {"points", {{{"position", 0}, {"volume", 0.0}}, {{"position", 48000}, {"volume", -20.0}}}}});
+	const std::string file = utf8(f.dir.path() / "gain.omf");
+	run(f.client, "omfFile.export", {{"file", file}, {"embedMedia", false}});
+	run(f.reader, "omfFile.import", {{"file", file}, {"clipGainAsAutomation", true}});
+	const Json lanes = run(f.reader, "project.get").at("automation");
+	REQUIRE(lanes.size() == 1);
+	const Json& points = lanes[0].at("points");
+	REQUIRE(points.size() == 3);
+	CHECK(points[0].at("position") == 0);
+	CHECK(std::abs(points[0].at("value").get<double>()) < 0.01);
+	CHECK(points[0].at("shape") == "linear");
+	// The gain falls from 1 to 0.1 over 48000 samples: 0.25 after 40000.
+	CHECK(points[1].at("position") == 40000);
+	CHECK(std::abs(points[1].at("value").get<double>() - (20.0 * std::log10(0.25))) < 0.01);
+	CHECK(points[1].at("shape") == "step");
+	CHECK(points[2].at("position") == 40000);
+	CHECK(points[2].at("value") == 0.0);
+}
+
+TEST_CASE("omfFile.export consolidates events with handles and converts the sample size", "[integration]")
+{
+	const bool embed = GENERATE(false, true);
+	OmfExport f;
+	writeFile(f.dir.path() / "long.wav", 96000, 1);
+	const Json clip = f.clip("long.wav");
+	const Json track = f.track();
+	f.event(track, clip, 0, 48000, 24000);
+	f.event(track, clip, 24000, 1000, 4000);
+	const fs::path file = f.dir.path() / "out" / "mix.omf";
+	fs::create_directories(file.parent_path());
+	const auto exported = [&](Json options)
+	{
+		options.update({{"file", utf8(file)}, {"embedMedia", embed}});
+		run(f.client, "omfFile.export", options);
+		const Json result = run(f.reader, "omfFile.import", {{"file", utf8(file)}});
+		const Json project = run(f.reader, "project.get");
+		Json events = Json::array();
+		for (const Json& id : result.at("events"))
+		{
+			Json event = byId(project.at("audioEvents"), id);
+			const Json used = byId(project.at("clips"), event.at("clip"));
+			event["media"] = byId(project.at("media"), used.at("media"));
+			events.push_back(event);
+		}
+		return events;
+	};
+	const auto samples = [](const Json& event)
+	{
+		const auto reader = AudioFileReader::open(event.at("media").at("path").get<std::string>());
+		std::vector<float> all(static_cast<size_t>(reader->info().frames));
+		reader->read(all.data(), all.size());
+		return all;
+	};
+	const std::vector<float> source = [&]
+	{
+		const auto reader = AudioFileReader::open(utf8(f.dir.path() / "long.wav"));
+		std::vector<float> all(96000);
+		reader->read(all.data(), all.size());
+		return all;
+	}();
+
+	// 100 ms of handles, as far as the file goes, each portion in a file of its own.
+	Json events = exported({{"consolidate", true}, {"handleLength", 100}});
 	REQUIRE(events.size() == 2);
-	CHECK(fades(events[0]) == Json{2400, 0});
-	CHECK(fades(events[1]) == Json{0, 1200}); // cut by c
+	CHECK(events[0].at("offset") == 4800);
+	CHECK(events[0].at("length") == 24000);
+	CHECK(events[0].at("media").at("length") == 24000 + 9600);
+	CHECK(events[1].at("offset") == 1000);
+	CHECK(events[1].at("media").at("length") == 1000 + 4000 + 4800);
+	const std::vector<float> portion = samples(events[0]);
+	CHECK(std::equal(portion.begin(), portion.end(), source.begin() + 48000 - 4800));
+	// Referenced, the portions are in the media folder next to the file, even without Copy Media.
+	CHECK(fs::exists(f.dir.path() / "out" / "mix Media" / "long.wav") == !embed);
+
+	// Another sample size; media files that have it stay as they are.
+	events = exported({{"sampleSize", 16}});
+	REQUIRE(events.size() == 2);
+	CHECK(events[0].at("media").at("id") == events[1].at("media").at("id"));
+	const std::string converted = events[0].at("media").at("path").get<std::string>();
+	CHECK(AudioFileReader::open(converted)->info().sampleFormat == SampleFormat::Int16);
+	CHECK(AudioFileReader::open(converted)->info().frames == 96000);
+
+	// A file that has the sample size, but has to be converted to be embedded, keeps it.
+	writeFile(f.dir.path() / "hat.flac", 4800, 1, 48000.0, AudioFormat::Flac, SampleFormat::Int16);
+	const Json hats = f.track();
+	f.event(hats, f.clip("hat.flac"), 0, 0, 4800);
+	events = exported({{"sampleSize", 16}, {"tracks", {hats}}});
+	REQUIRE(events.size() == 1);
+	const std::string hat = events[0].at("media").at("path").get<std::string>();
+	CHECK(AudioFileReader::open(hat)->info().sampleFormat == SampleFormat::Int16);
+	CHECK(samples(events[0]) == readAll(utf8(f.dir.path() / "hat.flac")));
+}
+
+TEST_CASE("omfFile.export and omfFile.import know OMF 1.0 files", "[integration]")
+{
+	const bool embed = GENERATE(false, true);
+	OmfExport f;
+	run(f.client, "project.set", {{"startTime", 3600.0}});
+	run(f.reader, "project.set", {{"startTime", 3590.0}});
+	writeFile(f.dir.path() / "long.wav", 96000, 1);
+	writeFile(f.dir.path() / "snare.wav", 44100, 2, 44100.0);
+	const Json track = f.track();
+	run(f.client, "track.set", {{"track", track}, {"name", "Tour"}});
+	const Json faded = f.event(track, f.clip("long.wav"), 4800, 1000, 48000);
+	f.event(track, f.clip("snare.wav"), 60000, 22050, 22050);
+	run(f.client, "audioEvent.setFades", {{"event", faded}, {"fadeIn", {{"length", 4800}, {"shape", "linear"}}}});
+	const std::string file = utf8(f.dir.path() / "old.omf");
+	CHECK(run(f.client, "omfFile.export", {{"file", file}, {"version", 1}, {"embedMedia", embed}}) ==
+		Json{{"tracks", 1}, {"events", 2}});
+	const std::vector<uint8_t> bytes = fileBytes(f.dir.path() / "old.omf");
+	CHECK(bytes.at(bytes.size() - 12) == 1);
+	CHECK(run(f.reader, "omfFile.tracks", {{"file", file}}).at("tracks") ==
+		Json::parse(R"([{"name": "Tour", "type": "audio", "clips": 2}])"));
+	const Json result = run(f.reader, "omfFile.import", {{"file", file}, {"placement", "timecode"}});
+	REQUIRE(result.at("events").size() == 2);
+	REQUIRE(result.at("media").size() == 2);
+	const Json project = run(f.reader, "project.get");
+	const Json first = byId(project.at("audioEvents"), result.at("events")[0]);
+	const Json second = byId(project.at("audioEvents"), result.at("events")[1]);
+	CHECK(first.at("position") == 480000 + 4800);
+	CHECK(first.at("offset") == 1000);
+	CHECK(first.at("length") == 48000);
+	CHECK(first.at("fadeIn").at("length") == 0); // OMF 1.0 has none
+	CHECK(second.at("position") == 480000 + 60000);
+	CHECK(second.at("offset") == 22050);
+	CHECK(second.at("length") == 22050);
+}
+
+TEST_CASE(
+	"omfFile.import places clips at the file's timecode, extends the project and marks video clips", "[integration]")
+{
+	// A file at 30 frames per second whose timecode starts at 01:00:00:15, with a clip after 1.5 seconds.
+	const test::TempDir dir;
+	writeFile(dir.path() / "take.wav", 48000, 1);
+	SimpleOmf omf;
+	const uint32_t start = omf.component("TCCP", 300, omf.timecode);
+	omf.integer(start, "OMFI:TCCP:Start", (3600 * 30) + 15);
+	omf.integer(start, "OMFI:TCCP:FPS", 30, "omfi:UInt16", 2);
+	const uint32_t shot = omf.component("SCLP", 48000, omf.picture);
+	omf.uid(shot, "OMFI:SCLP:SourceID", 77); // a mob that isn't in the file
+	omf.composition({{"Tour", {omf.component("FILL", 72000), omf.clip(0, 24000)}},
+						{"V1", {omf.component("FILL", 24000, omf.picture), shot}}},
+		{{30, start}});
+	omf.save(dir.path() / "mix.omf");
+	const std::string file = utf8(dir.path() / "mix.omf");
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "project.set", {{"frameRate", "25"}, {"startTime", 3000.0}, {"length", 60.0}});
+	CHECK(run(client, "omfFile.tracks", {{"file", file}}).at("tracks") ==
+		Json::parse(R"([{"name": "Tour", "type": "audio", "clips": 1}, {"name": "V1", "type": "video", "clips": 1}])"));
+	const auto import = [&](Json parameters)
+	{
+		parameters["file"] = file;
+		return run(client, "omfFile.import", parameters);
+	};
+	const auto position = [&](const Json& result)
+	{
+		return byId(run(client, "project.get").at("audioEvents"), result.at("events")[0]).at("position").get<int64_t>();
+	};
+
+	CHECK(position(import({{"position", 100}})) == 100 + 72000);
+	CHECK(run(client, "project.get").at("length") == 60.0);
+	// At the timecode position: 01:00:02:00. Its start's 15 frames of 30 are half a second at any frame rate, 12.5
+	// frames of 25, as are the others.
+	CHECK(position(import({{"placement", "timecode"}})) == 602 * 48000);
+	CHECK(run(client, "project.get").at("length") == 602.5);
+	CHECK(position(import({{"placement", "absolute"}})) == 602 * 48000);
+	// At a pulled-down rate a second of timecode takes 1.001 seconds, but the distances in the file stay with absolute.
+	run(client, "project.set", {{"frameRate", "29.97"}});
+	CHECK(position(import({{"placement", "timecode"}})) == std::llround(((3602 * 1.001) - 3000.0) * 48000.0));
+	CHECK(position(import({{"placement", "absolute"}})) == std::llround(((3600.5 * 1.001) + 1.5 - 3000.0) * 48000.0));
+
+	// Markers where the video clips start.
+	const Json marked = import({{"position", 0}, {"videoMarkers", true}, {"tracks", Json::array()}});
+	REQUIRE(marked.at("markers").size() == 1);
+	const Json marker = byId(run(client, "project.get").at("markers"), marked.at("markers")[0]);
+	CHECK(marker.at("position") == 24000);
+	CHECK(marker.at("name") == "V1");
+
+	run(client, "project.set", {{"startTime", 4000.0}});
+	CHECK_THAT(reject(client, "omfFile.import", {{"file", file}, {"placement", "timecode"}}),
+		ContainsSubstring("before the project's start"));
+	CHECK_THAT(reject(client, "omfFile.import", {{"file", file}, {"placement", "absolute"}, {"position", 0}}),
+		ContainsSubstring("position"));
+}
+
+TEST_CASE("omfFile.import and omfFile.export count drop-frame timecode", "[integration]")
+{
+	OmfExport f;
+	writeFile(f.dir.path() / "take.wav", 48000, 1);
+	// At 25 frames per second from 01:00:59:24, with a clip there, at 01:01:00:00 and at 01:01:00:02.
+	SimpleOmf omf;
+	const uint32_t start = omf.component("TCCP", 250, omf.timecode);
+	omf.integer(start, "OMFI:TCCP:Start", (3659 * 25) + 24);
+	omf.integer(start, "OMFI:TCCP:FPS", 25, "omfi:UInt16", 2);
+	omf.composition({{"Tour", {omf.clip(0, 1920), omf.clip(0, 3840), omf.clip(0, 1920)}}}, {{25, start}});
+	omf.save(f.dir.path() / "mix.omf");
+	run(f.reader, "project.set", {{"frameRate", "29.97dfps"}, {"startTime", 3000.0}});
+	const Json result =
+		run(f.reader, "omfFile.import", {{"file", utf8(f.dir.path() / "mix.omf")}, {"placement", "timecode"}});
+	const Json project = run(f.reader, "project.get");
+	// 01:00:59;28.8, the minute's first label 01:01:00;02 as ;00 and ;01 don't exist, and 01:01:00;02.4.
+	const std::vector<double> frames{109690.8, 109692.0, 109692.4};
+	REQUIRE(result.at("events").size() == frames.size());
+	for (size_t i = 0; i < frames.size(); ++i)
+	{
+		INFO("event " << i);
+		CHECK(byId(project.at("audioEvents"), result.at("events")[i]).at("position") ==
+			std::llround(((frames[i] * 1.001 / 30.0) - 3000.0) * 48000.0));
+	}
+
+	// The export counts frames, not labels: 01:01:00;02 is frame 109692.
+	run(f.client, "project.set", {{"frameRate", "29.97dfps"}, {"startTime", 109692.0 * 1.001 / 30.0}});
+	const Json track = f.track();
+	f.event(track, f.clip("take.wav"), 0, 0, 48000);
+	run(f.client, "omfFile.export", {{"file", utf8(f.dir.path() / "drop.omf")}});
+	const gnubase::engine::omf::File written = gnubase::engine::omf::read(f.dir.path() / "drop.omf");
+	REQUIRE(written.tracks.size() == 1);
+	const auto timecode = written.tracks[0].start.value_or(gnubase::engine::omf::StartTimecode{});
+	CHECK(timecode.frame == 109692);
+	CHECK(timecode.fps == 30);
+	CHECK(timecode.drop);
+	CHECK(timecode.pullDown);
 }
 
 TEST_CASE("omfFile.export and omfFile.import keep the fades of media at another sample rate", "[integration]")
@@ -1487,6 +2211,48 @@ TEST_CASE("omfFile.export moves clips to frames with quantizeToFrames", "[integr
 	run(f.client, "project.set", {{"frameRate", "50"}});
 	CHECK(f.exported(track, {{"quantizeToFrames", true}}) ==
 		Json::parse("[[0, 0, 2000], [2000, 80, 920], [4800, 0, 1000]]"));
+}
+
+TEST_CASE("omfFile.export fades a crossfade over the overlap that quantizeToFrames leaves", "[integration]")
+{
+	OmfExport f;
+	writeFile(f.dir.path() / "long.wav", 96000, 1);
+	const Json clip = f.clip("long.wav");
+	// At 25 frames per second a frame is 1920 sample frames.
+	const auto quantized = [&](int64_t end, int64_t start, const Json& lengths)
+	{
+		const Json track = f.track();
+		const Json out = f.event(track, clip, 0, 0, end);
+		const Json in = f.event(track, clip, start, 0, 24000);
+		Json crossfade = {{"from", out}, {"to", in}, {"mode", "equalGain"}, {"shape", "linear"}};
+		crossfade.update(lengths);
+		run(f.client, "crossfade.set", crossfade);
+		return f.imported(track, {{"quantizeToFrames", true}});
+	};
+
+	// 47000 moves to 46080: the overlap grows from 2000 to 2920, and with it both fades, also those of a set length.
+	for (const auto& [length, expected] : std::vector<std::pair<int, int>>{{0, 2920}, {2000, 2920}, {1000, 1460}})
+	{
+		INFO("length " << length);
+		const Json events = quantized(49000, 47000, {{"length", length}, {"outLength", length}});
+		REQUIRE(events.size() == 2);
+		CHECK(events[1].at("position") == 46080);
+		REQUIRE(events[1].at("crossfade").is_object());
+		CHECK(events[1].at("crossfade").at("length") == expected);
+		CHECK(events[1].at("crossfade").at("outLength") == expected);
+	}
+
+	// 47100 moves to 48000, where the clip before ends: neither a transition nor fades.
+	for (const int length : {0, 500})
+	{
+		INFO("length " << length);
+		const Json events = quantized(48000, 47100, {{"length", length}, {"outLength", length}});
+		REQUIRE(events.size() == 2);
+		CHECK(events[1].at("position") == 48000);
+		CHECK(events[1].at("crossfade").is_null());
+		CHECK(events[0].at("fadeOut").at("length") == 0);
+		CHECK(events[1].at("fadeIn").at("length") == 0);
+	}
 }
 
 TEST_CASE("omfFile.export copies the media it refers to with copyMedia", "[integration]")
@@ -1542,6 +2308,73 @@ TEST_CASE("omfFile.export copies the media it refers to with copyMedia", "[integ
 	CHECK(!fs::exists(embedded));
 }
 
+TEST_CASE("omfFile.export embeds Wave64, Ogg Vorbis and MP3 media as WAV", "[integration]")
+{
+	OmfExport f;
+	writeWave64(f.dir.path() / "take.w64", 4800);
+	fs::copy_file(dataFile("sine440.ogg"), f.dir.path() / "sine.ogg");
+	fs::copy_file(dataFile("sine440.mp3"), f.dir.path() / "sine.mp3");
+	const std::vector<const char*> names{"take.w64", "sine.ogg", "sine.mp3"};
+	struct Original
+	{
+		std::vector<float> samples;
+		double sampleRate = 0.0;
+		int channels = 0;
+	};
+	std::vector<Original> originals;
+	for (const char* name : names)
+	{
+		const auto reader = AudioFileReader::open(utf8(f.dir.path() / name));
+		originals.push_back({readAll(utf8(f.dir.path() / name)), reader->info().sampleRate, reader->info().channels});
+	}
+	const Json track = f.track();
+	int64_t position = 0;
+	for (const char* name : names)
+	{
+		const Json media = run(f.client, "media.add", {{"path", utf8(f.dir.path() / name)}}).at("media");
+		const Json clip = run(f.client, "clip.add", {{"media", media.at("id")}, {"name", name}}).at("clip").at("id");
+		const auto length = media.at("length").get<int64_t>();
+		f.event(track, clip, position, 0, length);
+		position += length;
+	}
+	const fs::path file = f.dir.path() / "out.omf";
+	run(f.client, "omfFile.export", {{"file", utf8(file)}, {"tracks", {track}}});
+	// The temporary WAV files the export converted the media into are removed again.
+	for (const fs::directory_entry& entry : fs::directory_iterator(f.dir.path()))
+		CHECK(entry.path().extension() != ".wav");
+
+	// A failed export removes what it converted meanwhile: the Wave64 clip comes first, the missing file second.
+	writeFile(f.dir.path() / "lost.wav", 480, 1);
+	const Json lost = f.clip("lost.wav");
+	fs::remove(f.dir.path() / "lost.wav");
+	const Json failing = f.track();
+	f.event(failing, f.clip("take.w64"), 0, 0, 4800);
+	f.event(failing, lost, 4800, 0, 480);
+	const fs::path failed = f.dir.path() / "failed.omf";
+	CHECK_THAT(
+		reject(f.client, "omfFile.export", {{"file", utf8(failed)}, {"tracks", {failing}}}), ContainsSubstring("lost"));
+	CHECK(!fs::exists(failed));
+	for (const fs::directory_entry& entry : fs::directory_iterator(f.dir.path()))
+		CHECK(entry.path().extension() != ".wav");
+
+	for (const char* name : names)
+		fs::remove(f.dir.path() / name);
+	const Json result = run(f.reader, "omfFile.import", {{"file", utf8(file)}});
+	const Json project = run(f.reader, "project.get");
+	REQUIRE(result.at("media").size() == names.size());
+	for (size_t i = 0; i < names.size(); ++i)
+	{
+		INFO(names[i]);
+		const Json imported = byId(project.at("media"), result.at("media")[i]);
+		const fs::path path = fs::u8path(imported.at("path").get<std::string>());
+		CHECK(path.parent_path() == f.dir.path() / "importing" / "Recordings");
+		CHECK(path.extension() == ".wav");
+		CHECK(imported.at("sampleRate") == originals[i].sampleRate);
+		CHECK(imported.at("channels") == originals[i].channels);
+		CHECK(readAll(utf8(path)) == originals[i].samples);
+	}
+}
+
 namespace
 {
 	namespace cd = gnubase::cd;
@@ -1555,6 +2388,8 @@ namespace
 		int wrongReads = 0; // per sector
 		bool failing = false;
 		size_t cache = 0; // sectors
+		bool ejected = false;
+		std::vector<int> speeds;
 
 		static int16_t sampleAt(int64_t frame, int channel)
 		{
@@ -1563,7 +2398,11 @@ namespace
 
 		std::string id() const override { return "fake"; }
 
-		std::vector<cd::Track> tracks() override { return {{1, 0, 10}, {2, 10, 30}}; }
+		std::vector<cd::Track> tracks() override { return {{1, 0, 10, "First: Song"}, {2, 10, 30, ""}}; }
+
+		void eject() override { ejected = true; }
+
+		void setSpeed(int speed) override { speeds.push_back(speed); }
 
 		int64_t cacheSectors() const override { return static_cast<int64_t>(cache); }
 
@@ -1647,13 +2486,163 @@ TEST_CASE("An enhanced CD's last audio track ends before the gap to the data ses
 	CHECK((mixed[0].number == 2 && mixed[0].start == 3000 && mixed[0].sectors == 6000));
 }
 
+TEST_CASE("CD-Text packs give the tracks' titles", "[unit]")
+{
+	// Titles run on from one pack into the next, a tab repeats the one before, and performers (0x81) and a second
+	// language's titles don't count.
+	std::vector<uint8_t> packs;
+	const auto pack = [&packs](uint8_t kind, uint8_t track, uint8_t place, const std::string& text)
+	{
+		packs.insert(packs.end(), {kind, track, static_cast<uint8_t>(packs.size() / 18), place});
+		for (size_t i = 0; i < 12; ++i)
+			packs.push_back(i < text.size() ? static_cast<uint8_t>(text[i]) : uint8_t{0});
+		packs.insert(packs.end(), {0, 0}); // the checksum, which isn't read
+	};
+	pack(0x80, 0, 0, std::string("Album\0First ", 12));
+	pack(0x80, 1, 6,
+		std::string("Song\0\xDC"
+					"ber\0\t\0",
+			12));
+	pack(0x81, 0, 0, "Somebody");
+	pack(0x80, 0, 0x10, "Another");
+	const std::map<int, std::string> titles = cd::cdTextTitles(packs.data(), packs.size());
+	CHECK(titles ==
+		std::map<int, std::string>{{0, "Album"}, {1, "First Song"},
+			{2,
+				"\xC3\x9C"
+				"ber"},
+			{3,
+				"\xC3\x9C"
+				"ber"}});
+	CHECK(cd::cdTextTitles(packs.data(), 17).empty()); // cut off
+	packs[3] |= 0x80;                                  // two-byte characters
+	CHECK(cd::cdTextTitles(packs.data(), packs.size()).empty());
+}
+
+TEST_CASE("audition.start plays a section of a CD track", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const auto drive = insertFakeDrive(engine);
+	run(client, "project.set", {{"sampleRate", 44100}});
+	run(client, "audio.setDevice",
+		{{"sampleRate", 44100}, {"blockSize", 100}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	const auto playing = [](int track)
+	{
+		return Json{
+			{"track", 0}, {"media", 0}, {"clip", 0}, {"mode", "play"}, {"cd", {{"drive", "fake"}, {"track", track}}}};
+	};
+	// From inside a sector, over the sectors of several reads.
+	CHECK(run(client, "audition.start",
+			  {{"cd", {{"drive", "fake"}, {"track", 2}}}, {"position", 1000}, {"end", 13000}}) == playing(2));
+	run(client, "audio.render", {{"frames", 14000}});
+	CHECK(run(client, "audition.stop").at("mode") == "off");
+	for (const int channel : {0, 1})
+	{
+		const auto output = run(client, "audio.capture", {{"channel", channel}, {"start", 0}, {"frames", 14000}})
+								.at("samples")
+								.get<std::vector<float>>();
+		size_t wrong = 0;
+		for (int64_t i = 0; i < 14000; ++i)
+		{
+			const float expected =
+				i < 12000 ? static_cast<float>(FakeDrive::sampleAt(5880 + 1000 + i, channel)) / 32768.0f : 0.0f;
+			if (output[static_cast<size_t>(i)] != expected)
+				++wrong;
+		}
+		CHECK(wrong == 0);
+	}
+	const auto refused = [&client](int track, int64_t position)
+	{
+		return reject(
+			client, "audition.start", {{"cd", {{"drive", "fake"}, {"track", track}}}, {"position", position}});
+	};
+	CHECK_THAT(refused(3, 0), ContainsSubstring("no audio track 3"));
+	CHECK_THAT(refused(1, 5880), ContainsSubstring("position must be 0 to 5879"));
+	// A track that can't be read plays as silence.
+	drive->failing = true;
+	CHECK(run(client, "audition.start", {{"cd", {{"drive", "fake"}, {"track", 1}}}, {"position", 0}}) == playing(1));
+	run(client, "audio.render", {{"frames", 100}});
+	run(client, "audition.stop");
+}
+
+TEST_CASE("audition.start plays a section of a CD track at the project's sample rate", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	insertFakeDrive(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 100}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	run(client, "project.set", {{"sampleRate", 48000}});
+	// position and end are frames of the CD: 14700 of them last 16000 at 48 kHz, from frame 1600 on.
+	run(client, "audition.start",
+		{{"cd", {{"drive", "fake"}, {"track", 2}}}, {"position", 1470}, {"end", 1470 + 14700}});
+	run(client, "audio.render", {{"frames", 17000}});
+	CHECK(run(client, "audition.stop").at("mode") == "off");
+	for (const int channel : {0, 1})
+	{
+		const auto output = run(client, "audio.capture", {{"channel", channel}, {"start", 0}, {"frames", 17000}})
+								.at("samples")
+								.get<std::vector<float>>();
+		size_t wrong = 0;
+		for (int64_t i = 0; i < 17000; ++i)
+		{
+			// The fake CD's samples rise by 7 a frame until they wrap, so the frames between them lie on the line. The
+			// resampler rings where they wrap and next to the ends.
+			const double frame = 5880.0 + (static_cast<double>(1600 + i) * 44100.0 / 48000.0);
+			const double place = std::fmod((frame * 7.0) + (channel * 1000.0), 65536.0);
+			if (i < 16000 && (place < 2000.0 || place > 63536.0))
+				continue;
+			const auto expected = i < 16000 ? static_cast<float>((place - 32768.0) / 32768.0) : 0.0f;
+			if (std::abs(output[static_cast<size_t>(i)] - expected) > 0.002f)
+				++wrong;
+		}
+		CHECK(wrong == 0);
+	}
+}
+
+TEST_CASE("audioCd.eject opens the drive, and audioCd.import can only copy, at a speed", "[integration]")
+{
+	SavedProject song;
+	const auto drive = insertFakeDrive(song.engine);
+	const Json before = run(song.client, "project.get");
+	const Json job = importCd(song.client,
+		{{"tracks", {{{"number", 2}, {"name", "Copy"}}}}, {"copyOnly", true}, {"speed", 8},
+			{"folder", utf8(song.library)}});
+	REQUIRE(job.at("state") == "done");
+	CHECK(job.at("result") == Json{{"files", {utf8(song.library / "Copy.wav")}}});
+	CHECK(holdsCd(song.library / "Copy.wav", 5880, 17640));
+	CHECK(drive->speeds == std::vector<int>{8, 0}); // as fast as it can again once it is done
+	CHECK(run(song.client, "project.get") == before);
+
+	CHECK(!drive->ejected);
+	run(song.client, "audioCd.eject", {{"drive", "fake"}});
+	CHECK(drive->ejected);
+	CHECK_THAT(reject(song.client, "audioCd.eject", {{"drive", "E:"}}), ContainsSubstring("no CD drive E:"));
+
+	// Also when the job is cancelled or fails.
+	drive->speeds.clear();
+	const Json copy = {{"drive", "fake"}, {"tracks", {{{"number", 2}}}}, {"copyOnly", true}, {"speed", 4}};
+	const Json cancelled = test::whileHeld(song.engine, song.client, "audioCd.import", copy,
+		[&song](uint64_t id) { run(song.client, "job.cancel", {{"job", id}}); });
+	CHECK(cancelled.at("state") == "cancelled");
+	CHECK(drive->speeds == std::vector<int>{4, 0});
+	drive->speeds.clear();
+	drive->failing = true;
+	CHECK(importCd(song.client, copy).at("state") == "failed");
+	CHECK(drive->speeds == std::vector<int>{4, 0});
+}
+
 TEST_CASE("audioCd.import copies CD tracks into WAV files and imports them onto new tracks", "[integration]")
 {
 	SavedProject song;
 	insertFakeDrive(song.engine);
-	CHECK(run(song.client, "audioCd.drives").at("drives") == Json::parse(R"([{"id": "fake"}])"));
+	const Json drives = run(song.client, "audioCd.drives");
+	CHECK(drives.at("drives") == Json::parse(R"([{"id": "fake"}])"));
+	CHECK(drives.at("folder") == utf8(song.media));
 	CHECK(run(song.client, "audioCd.tracks", {{"drive", "fake"}}).at("tracks") ==
-		Json::parse(R"([{"number": 1, "length": 5880}, {"number": 2, "length": 17640}])"));
+		Json::parse(R"([{"number": 1, "length": 5880, "name": "First_ Song"},
+			{"number": 2, "length": 17640, "name": ""}])"));
 
 	// A section of track 2, which starts inside a sector and runs over several reads, and track 1 under a name.
 	const Json job = importCd(song.client,
@@ -1717,7 +2706,7 @@ TEST_CASE("audioCd.import of an unsaved project goes into its recordings folder,
 	const auto drive = insertFakeDrive(engine);
 	const Json job = importCd(client, {{"tracks", {{{"number", 1}, {"end", 100}}}}, {"clipsOnly", true}});
 	REQUIRE(job.at("state") == "done");
-	const fs::path file = dir.path() / "settings" / "Recordings" / "Track 01.wav";
+	const fs::path file = dir.path() / "settings" / "Recordings" / "First_ Song.wav"; // its CD-Text title
 	CHECK(job.at("result").at("files") == Json::array({utf8(file)}));
 	CHECK(holdsCd(file, 0, 100));
 	CHECK(run(client, "project.get").at("tracks").empty()); // the pool only

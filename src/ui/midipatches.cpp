@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/midipatches.h"
 
+#include "ui/stringtable.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -25,15 +27,23 @@ namespace gnubase::ui::midipatches
 		return patchValue(channel.value("program", Json()), channel.value("bank", Json()));
 	}
 
-	widgets::Options options(const Json& devices, const Json& channel)
+	widgets::Options options(
+		const Json& devices, const Json& channel, const StringTable* strings, std::vector<bool>* userData)
 	{
-		widgets::Options options{{"off", "Off"}};
+		widgets::Options options;
+		const auto add = [&](std::string value, std::string text, bool user)
+		{
+			options.emplace_back(std::move(value), std::move(text));
+			if (userData != nullptr)
+				userData->push_back(user);
+		};
+		add("off", strings != nullptr ? (*strings).text("common.off") : "Off", false);
 		const Json bank = channel.value("bank", Json());
 		const auto device = devices.find(channel.value("device", std::string()));
 		if (device == devices.end())
 		{
 			for (int program = 0; program < 128; ++program)
-				options.emplace_back(patchValue(program, bank), std::to_string(program + 1));
+				add(patchValue(program, bank), std::to_string(program + 1), false);
 			return options;
 		}
 		// The bank that the Bank Assignment (p. 1109) gives the track's MIDI channel, else all of them. A track on Any
@@ -53,11 +63,17 @@ namespace gnubase::ui::midipatches
 						 patch.value("folder", std::string()), patch.at("name").get<std::string>()})
 					if (!part.empty())
 						name += (name.empty() ? "" : " / ") + part;
-				options.emplace_back(patchValue(patch.at("program"), patch.value("bank", Json())), name);
+				add(patchValue(patch.at("program"), patch.value("bank", Json())), name, true);
 			}
 		const std::string current = value(channel);
 		if (std::none_of(options.begin(), options.end(), [&](const auto& option) { return option.first == current; }))
-			options.emplace_back(current, "Program " + std::to_string(channel.at("program").get<int>() + 1));
+		{
+			const std::string number = std::to_string(channel.at("program").get<int>() + 1);
+			add(current,
+				strings != nullptr ? (*strings).text("midiDevices.program", {{"program", number}})
+								   : "Program " + number,
+				false);
+		}
 		return options;
 	}
 

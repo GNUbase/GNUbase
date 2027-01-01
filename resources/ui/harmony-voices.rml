@@ -1,0 +1,125 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Audio > Generate Harmony Voices (#184, docs/features/harmony-voices.md, reference manual p. 691): app::AppUi opens it
+     with the audio event in the document's attribute events. OK runs event.generateHarmonyVoices with the options, which
+     the next time shows again, and closes the dialog once its job is done; a job that fails shows why. Cancel, or
+     closing it otherwise, cancels the job. -->
+<rml>
+<head>
+	<title>Generate Harmony Voices</title>
+	<style>
+		dialog
+		{
+			width: 360dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.row label, #harmony-voices-message
+		{
+			flex: 1;
+		}
+
+		.row select, .row valuefield
+		{
+			width: 80dp;
+		}
+
+		.row button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+	<script src="analysis-job.lua"/>
+	<script>
+		-- The dialog's state, in the UI's Lua. last keeps the last used options.
+		HarmonyVoices = {last = HarmonyVoices and HarmonyVoices.last or {voices = 4, vibrato = 0, open = false}}
+		local dialog = HarmonyVoices
+
+		local function element(document, id)
+			return document:GetElementById("harmony-voices-" .. id)
+		end
+
+		local function message(document, text)
+			element(document, "message").inner_rml =
+				(text:gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		function dialog.load(document)
+			-- Translated once here: looking strings up from a job event handler would dispatch events again.
+			local marker = "\1"
+			local progress = gnubase.ui.translate{id = "harmonyVoices.generating", arguments = {percent = marker}}
+			dialog.job = createAnalysisJob(function(text) message(document, text) end, {progress = function(data)
+				return (progress:gsub(marker, tostring(math.floor(data.progress * 100))))
+			end})
+			element(document, "count"):SetAttribute("value", tostring(dialog.last.voices))
+			element(document, "vibrato"):SetAttribute("value", tostring(dialog.last.vibrato))
+			if dialog.last.open then
+				element(document, "open"):SetAttribute("checked", "")
+			end
+		end
+
+		function dialog.ok(document)
+			local last = {
+				voices = tonumber(tostring(element(document, "count"):GetAttribute("value"))),
+				vibrato = tonumber(tostring(element(document, "vibrato"):GetAttribute("value"))),
+				open = element(document, "open"):HasAttribute("checked")}
+			dialog.last = last
+			local ok = element(document, "ok")
+			ok:SetAttribute("disabled", "")
+			local event = tonumber(tostring(document:GetAttribute("events")))
+			dialog.job.start(gnubase.event.generateHarmonyVoices,
+				{event = event, voices = last.voices, reduceVibrato = last.vibrato}, function(done, result)
+					if not done then
+						message(document, tostring(result))
+						ok:RemoveAttribute("disabled")
+						return
+					end
+					if last.open then
+						gnubase.sampleEditor.open{event = result.events[1]}
+					end
+					document:Close()
+				end)
+		end
+
+		function dialog.close()
+			if dialog.job then
+				dialog.job.close()
+				dialog.job = nil
+			end
+		end
+	</script>
+</head>
+<body data-i18n-help="help.dialog.harmonyVoices" onshow="HarmonyVoices.load(document)" onunload="HarmonyVoices.close()"
+	data-i18n-document-title="harmonyVoices.title">
+	<dialog id="harmony-voices">
+		<div class="dialog-titlebar" data-i18n="harmonyVoices.title">Generate Harmony Voices</div>
+		<div class="row">
+			<label for="harmony-voices-count" data-i18n="harmonyVoices.count">Number of Voices</label>
+			<select id="harmony-voices-count">
+				<option value="1">1</option>
+				<option value="2">2</option>
+				<option value="3">3</option>
+				<option value="4" selected="">4</option>
+			</select>
+		</div>
+		<div class="row">
+			<label for="harmony-voices-vibrato" data-i18n="harmonyVoices.reduceVibrato">Reduce Vibrato Strength (%)</label>
+			<valuefield id="harmony-voices-vibrato" value="0" min="0" max="100" step="1" decimals="0"/>
+		</div>
+		<div class="row">
+			<label for="harmony-voices-open" data-i18n="harmonyVoices.openSampleEditor">Open Sample Editor after Completion</label>
+			<input type="checkbox" id="harmony-voices-open"/>
+		</div>
+		<div class="row">
+			<div id="harmony-voices-message"/>
+			<button id="harmony-voices-cancel" result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button id="harmony-voices-ok" class="primary" onclick="HarmonyVoices.ok(document)" data-i18n="common.ok">OK</button>
+		</div>
+	</dialog>
+</body>
+</rml>

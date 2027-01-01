@@ -5,6 +5,7 @@
 // tests/drummaps_tests.cpp checks the engine's side.
 #include "engine/time/tempomap.h"
 #include "platform/midi/dummyport.h"
+#include "testutils/pseudoaudit.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
@@ -25,6 +26,7 @@
 #include <memory>
 #include <numeric>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -63,7 +65,13 @@ namespace
 			return backends;
 		}
 
-		explicit Fixture(const std::string& type = "midi") : app({1200, 800}, loopback(ports))
+		explicit Fixture(const std::string& type = "midi", bool pseudo = false)
+			: app({1200, 800}, loopback(ports), pseudo)
+		{
+			setUp(type);
+		}
+
+		void setUp(const std::string& type)
 		{
 			track = app.call("track.add", {{"type", type}}).at("track").at("id").get<uint64_t>();
 			const Json project = app.call("project.get");
@@ -76,6 +84,8 @@ namespace
 					   .at("part")
 					   .at("id")
 					   .get<uint64_t>();
+			for (const char* editor : {"window", "lower"}) // the note display then spans just the parts
+				app.call("editor.set", {{"editor", editor}, {"showPartBorders", false}});
 			app.call("editor.open", {{"editor", "window"}, {"parts", Json::array({part})}});
 			REQUIRE(app.waitUntil([&] { return app.appUi().editorWindow() != nullptr; }));
 			window = app.appUi().editorWindowId();
@@ -556,6 +566,60 @@ TEST_CASE("the Drum Map Setup lists the maps, renames them and changes their sou
 	REQUIRE(f.app.waitUntil([&] { return f.elements("#drum-maps listitem").size() == 3; }));
 }
 
+TEST_CASE("the Drum Map Setup's Score tab changes the sounds' score settings", "[ui]")
+{
+	// Display Note, Noteheads, Voice, Instrument Type and Technique (reference manual p. 1237, #1838).
+	Fixture f;
+	f.click(of("#drum-map"));
+	f.click(of("#drum-map-menu menuitem[drum-map-action=setup]"));
+	REQUIRE(f.app.waitUntil([&] { return f.value("#drum-map-name") == "Kit"; }));
+	f.click(of("#drum-map-score-tab"));
+	const std::string row = "#drum-map-score .sound-row[pitch=\"2\"] ";
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#drum-map-score .sound-row").size() == 128; }));
+	CHECK(f.elements("#drum-map-sounds .sound-row").empty());
+	const auto sound = [&f] { return f.drumMap().at("sounds").at(2); };
+
+	f.write(row + "input[key=displayNote]", "C3");
+	REQUIRE(f.app.waitUntil([&] { return sound().at("displayNote") == 60; }));
+	REQUIRE(f.app.waitUntil([&] { return f.value(row + "input[key=displayNote]") == "C3"; }));
+	f.write(row + "input[key=displayNote]", "H9");
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#drum-maps-message").at(0).value("text", "").empty(); }));
+	CHECK(f.value(row + "input[key=displayNote]") == "C3");
+
+	// Each pop-up offers what drumMap.set takes, once it has the focus.
+	Json properties;
+	const Json commands = f.app.call("engine.commands").at("commands");
+	for (const Json& command : commands)
+		if (command.at("name") == "drumMap.set")
+			properties = command.at("parameters").at("properties").at("sounds").at("items").at("properties");
+	for (const auto& choice : {std::pair<std::string, std::string>{"notehead", "triangleUp"}, {"voice", "down2"},
+			 {"instrumentType", "snareDrum"}, {"technique", "mute"}})
+	{
+		const std::string& key = choice.first;
+		const std::string& value = choice.second;
+		INFO(key);
+		std::string select = row;
+		select.append("select[key=").append(key).append("]");
+		REQUIRE(f.app.waitUntil([&] { return f.options(select).size() == 1; }));
+		f.click(of(select)); // opens it, with its options
+		REQUIRE(f.app.waitUntil([&] { return f.options(select).size() > 1; }));
+		std::set<std::string> offered;
+		for (const Json& option : f.options(select))
+			offered.insert(option.at("value").get<std::string>());
+		CHECK(offered == properties.at(key).at("enum").get<std::set<std::string>>());
+		CHECK(f.options(select).size() == offered.size()); // each once
+		f.click(of(select));                               // and closes it
+		f.choose(select, value);
+		REQUIRE(f.app.waitUntil([&] { return sound().at(key) == value; }));
+		REQUIRE(f.app.waitUntil([&] { return f.value(select) == value; }));
+	}
+
+	f.click(of("#drum-map-sounds-tab"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#drum-map-sounds .sound-row").size() == 128; }));
+	CHECK(f.elements("#drum-map-score .sound-row").empty());
+	CHECK(f.options("#drum-map-output").size() == 1); // shown three times, its port is there once
+}
+
 TEST_CASE("the Drum Map Setup's Output pop-up and auditioning a sound in the setup", "[ui]")
 {
 	Fixture f;
@@ -603,6 +667,41 @@ TEST_CASE("the Drum Map Setup's Output pop-up and auditioning a sound in the set
 	f.click(of("#drum-maps-close"));
 	REQUIRE(f.app.waitUntil([&] { return heard.size() == 4; }));
 	CHECK(heard.at(3) == std::vector<int>({0x80, 52}));
+}
+
+TEST_CASE("the Drum Map Setup keeps the chosen Output port when New Map ends typing a map's name", "[ui]")
+{
+	Fixture f;
+	f.ports->addLoopback("Drums");
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("midi.ports").at("ports").size() == 4; }));
+	f.click(of("#drum-map"));
+	f.click(of("#drum-map-menu menuitem[drum-map-action=setup]"));
+	const std::string popUp = "#drum-map-output";
+	REQUIRE(f.app.waitUntil([&] { return f.options(popUp).size() == 2; }));
+	REQUIRE(f.app.waitUntil([&] { return f.value("#drum-map-name") == "Kit"; }));
+	const auto second = f.options(popUp).at(1).at("value").get<std::string>();
+	f.choose(popUp, second);
+	REQUIRE(f.app.waitUntil([&] { return f.options(popUp).at(1).at("selected") == true; }));
+
+	// Without Enter: the press on New Map renames the map and the release adds one, before the next update.
+	f.click(of("#drum-map-name"));
+	f.app.ui().key(f.window, "Mod+A");
+	f.app.ui().text(f.window, "Rock Kit");
+	f.click(of("#drum-map-new"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#drum-maps listitem").size() == 3; }));
+	REQUIRE(f.app.waitUntil([&] { return f.value("#drum-map-name") == "Empty Map"; }));
+	CHECK(f.drumMap().at("name") == "Rock Kit");
+	REQUIRE(f.options(popUp).size() == 2);
+	CHECK(f.options(popUp).at(1).at("value") == second);
+	CHECK(f.options(popUp).at(1).at("selected") == true);
+	CHECK(f.value(popUp) == second);
+
+	// A Default sound is auditioned on it.
+	size_t heard = 0;
+	const std::string id = second.substr(second.rfind('/') + 1);
+	auto input = f.ports->openInput(id, [&heard](const audio::MidiMessage&, HostTime) { ++heard; });
+	f.click(of(".sound-row[pitch=\"2\"] .pitch"));
+	CHECK(f.app.waitUntil([&] { return heard == 1; }));
 }
 
 TEST_CASE("the setup's audition ends the note as it started when its sound changes meanwhile", "[ui]")
@@ -1580,12 +1679,17 @@ TEST_CASE("a right click in the drum editor's note display opens the toolbox, by
 		f.app.shell().step(std::chrono::milliseconds(0));
 	};
 
-	// Off, as by default: plain right click opens nothing; with a modifier the toolbox opens at the mouse with the drum
-	// editor's tools, the draw tool the Drumstick.
+	const auto noteMenu = [&f] { return f.elements("#key-note-menu").at(0).at("visible").get<bool>(); };
+	// Off, as by default: plain right click opens the note context menu; with a modifier the toolbox opens at the mouse
+	// with the drum editor's tools, the draw tool the Drumstick.
 	rightClick(f.at(8, 38), {});
 	CHECK(!toolbox());
+	CHECK(noteMenu());
+	f.app.ui().key(f.window, "Escape"); // the open menu covers the point
+	f.app.shell().step(std::chrono::milliseconds(0));
 	rightClick(f.at(8, 38), {"shift"});
 	REQUIRE(toolbox());
+	CHECK(!noteMenu());
 	CHECK(f.elements("#key-editor-toolbox > menuitem").size() == 8);
 	CHECK(f.elements("#key-editor-toolbox > menuitem[key-tool=draw]").at(0).value("text", "") == "Drumstick");
 	CHECK(f.elements("#key-editor-toolbox > menuitem[checked]").at(0).at("attributes").at("key-tool") ==
@@ -1595,17 +1699,23 @@ TEST_CASE("a right click in the drum editor's note display opens the toolbox, by
 	CHECK(f.has(".key-tool[key-tool=draw]", "checked"));
 	CHECK(!toolbox());
 
-	// On: a right click without a modifier opens it; with one it opens nothing.
+	// On: a right click without a modifier opens the toolbox; with one the note context menu.
 	f.app.call("settings.set", {{"key", "ui.toolboxOnRightClick"}, {"value", true}});
 	REQUIRE(f.app.waitUntil(
-		[&f] { return !f.elements(".key-editor-grid").at(0).at("attributes").value("contextmenu", "").empty(); }));
+		[&f]
+		{
+			return f.elements(".key-editor-grid").at(0).at("attributes").value("contextmenu", "") ==
+				"key-editor-toolbox";
+		}));
 	rightClick(f.at(8, 38), {});
 	REQUIRE(toolbox());
+	CHECK(!noteMenu());
 	f.click(of("#key-editor-toolbox > menuitem[key-tool=mute]"));
 	CHECK(tool() == ui::KeyTool::Mute);
 	CHECK(f.has(".key-tool[key-tool=mute]", "checked"));
 	rightClick(f.at(8, 38), {"ctrl"});
 	CHECK(!toolbox());
+	CHECK(noteMenu());
 	f.app.call("settings.set", {{"key", "ui.toolboxOnRightClick"}, {"value", false}});
 }
 
@@ -1737,4 +1847,125 @@ TEST_CASE("a drag of a drum sound released outside the editor leaves no drop row
 	f.app.ui().move(f.window, of(sound(38) + " .drum-sound-pitch"));
 	f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(f.elements(".drum-sound.drop-target").empty());
+}
+
+TEST_CASE("the drum editor's note context menu edits its clicked notes without changing the selection", "[ui]")
+{
+	Fixture f;
+	f.scroll(36);
+	f.app.call("note.add",
+		{{"part", f.part},
+			{"notes", {{{"position", g_quarter}, {"length", g_sixteenth}, {"pitch", 36}, {"velocity", 0.5}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".drum-note").size() == 1; }));
+	const ui::Target hit = of(".drum-note");
+	const auto selection = [&] { return f.app.call("editor.get", {{"editor", "window"}}).at("selection"); };
+	const auto rightClick = [&](const ui::Target& target)
+	{
+		f.app.ui().click(f.window, target, ui::MouseButton::Right, 1, {});
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto visible = [&](const std::string& which)
+	{
+		const Json found = f.elements(which);
+		return !found.empty() && found.at(0).at("visible").get<bool>();
+	};
+	const auto disabled = [&](const std::string& which)
+	{
+		const Json found = f.elements("#key-note-menu " + which);
+		return found.empty() || found.at(0).at("attributes").contains("disabled");
+	};
+	const auto stepName = [&]
+	{
+		const Json history = f.app.call("history.get");
+		return history.at("steps").at(history.at("steps").size() - 1).at("action").get<std::string>();
+	};
+
+	f.click(hit);
+	REQUIRE(f.app.waitUntil([&] { return selection().size() == 1; }));
+	rightClick(hit);
+	REQUIRE(visible("#key-note-menu"));
+	CHECK(f.elements("#key-note-menu menuitem[note-action=editExpression]").empty());
+	CHECK(!disabled("menuitem[note-action=mute]"));
+	CHECK(disabled("menuitem[note-action=unmute]"));
+	f.click(of("#key-note-menu menuitem[note-action=mute]"));
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().at(0).value("mute", false); }));
+	CHECK(selection().size() == 1);
+	CHECK(stepName() == "Change notes");
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return !f.partNotes().at(0).value("mute", false); }));
+
+	// Transpose the selected note up by a semitone.
+	rightClick(hit);
+	REQUIRE(visible("#key-note-menu"));
+	f.app.ui().move(f.window, of("#key-note-transpose-submenu"));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const std::string transposeUp = "#key-note-menu menuitem[note-action=transpose][semitones=\"1\"]";
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json found = f.elements(transposeUp);
+			return !found.empty() && found.at(0).at("visible").get<bool>();
+		}));
+	f.click(of(transposeUp));
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().at(0).at("pitch") == 37; }));
+	CHECK(selection().size() == 1);
+	CHECK(stepName() == "Change notes");
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().at(0).at("pitch") == 36; }));
+
+	// With nothing selected, Delete removes the clicked note and leaves the selection empty.
+	f.app.call("editor.set", {{"editor", "window"}, {"selection", Json::array()}});
+	REQUIRE(f.app.waitUntil([&] { return selection().empty(); }));
+	rightClick(hit);
+	REQUIRE(visible("#key-note-menu"));
+	f.click(of("#key-note-menu menuitem[note-action=delete]"));
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().empty(); }));
+	CHECK(selection().empty());
+	CHECK(stepName() == "Remove notes");
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() == 1; }));
+}
+
+TEST_CASE("the drum editor's toolbar, info line, sounds and menus have no untranslated text in pseudo mode", "[ui]")
+{
+	Fixture f("midi", true);
+	const auto reveal = [](Json& node, auto&& self) -> void
+	{
+		if (!node.is_object())
+			return;
+		if (node.contains("visible"))
+			node["visible"] = true;
+		const Json classes = node.value("classes", Json::array());
+		if (std::find(classes.begin(), classes.end(), "menu-keys") != classes.end())
+			node["attributes"]["data-i18n-user"] = "";
+		if (const auto children = node.find("children"); children != node.end())
+			for (Json& child : *children)
+				self(child, self);
+	};
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = f.app.ui().dom(f.window, selector, 16).at("elements");
+		REQUIRE(found.size() == 1);
+		Json shown = found.at(0);
+		reveal(shown, reveal);
+		INFO(selector << ": " << shown.dump());
+		CHECK(test::translatedTree(shown));
+	};
+	audit(".key-editor-toolbar");
+	audit(".key-editor-info");
+	audit(".key-editor-ruler");
+	audit(".drum-editor .drum-sound[pitch=\"36\"]");
+	// The fields' value displays are user data; their tooltips are translated.
+	const Json fields = f.elements(".drum-editor .drum-sound[pitch=\"36\"] .drum-sound-field");
+	CHECK(fields.size() == 5);
+	for (const Json& field : fields)
+		CHECK(test::translated(field.at("attributes").value("title", std::string())));
+	for (const char* menu : {"#key-length-menu", "#key-line-menu", "#key-editor-toolbox", "#drum-map-menu",
+			 "#drum-pitch-menu", "#drum-grid-menu", "#drum-names-menu", "#key-event-colors-menu", "#key-toolbar-setup",
+			 "#key-info-setup", "#key-select-menu", "#key-solo-menu", "#key-note-menu", "#key-auto-scroll-menu",
+			 "#key-ruler-format-menu", "#key-articulations-menu"})
+	{
+		INFO(menu);
+		audit(menu);
+	}
 }

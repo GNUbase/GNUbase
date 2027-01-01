@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/audio/meters.h"
 #include "engine/document/document.h"
 #include "engine/engine.h"
+#include "ui/devicepanels.h"
 #include "ui/enginebinding.h"
 #include "ui/meterpanel.h"
 #include "ui/mixersnapshots.h"
+#include "ui/modulation.h"
 #include "ui/stringtable.h"
 #include "ui/widgetutils.h"
 
@@ -58,21 +61,57 @@ namespace gnubase::ui
 	// instead. The mixer, the track list and the inspector use it.
 	engine::Json soloClick(const engine::Json& channel, bool exclusive, bool defeat);
 
-	// Whether any of the project's channels has the state, mute, solo (solo defeat too) or listen: what the Deactivate
-	// All buttons show (reference manual pp. 58, 447).
+	// Whether any of the project's channels has the state, mute, solo (solo defeat too) or listen, or any folder
+	// without a group channel its own mute or solo (#2745): what the Deactivate All buttons show (reference manual
+	// pp. 58, 447).
 	bool anyChannelHas(const engine::Json& project, const std::string& state);
 
+	// Whether any automation lane, track or bus of the project reads (what is "read") or writes ("write") automation:
+	// what the Read and Write for All Tracks buttons of the toolbars show (reference manual p. 871).
+	bool anyAutomation(const engine::Json& project, const std::string& what);
+
 	// Whether the audio of channel from reaches channel to through outputs, sends and the tracks that record a channel
-	// (engine::routingLoops): a channel can't play into one whose audio comes back to it. The mixer's send destination
-	// and input lists and the inspector's output and input lists leave such channels out.
+	// or plugins' side-chain inputs (engine::routingLoops): a channel can't play into one whose audio comes back to it.
+	// The mixer's send destination and input lists and the inspector's output and input lists leave such channels out.
 	bool routesTo(const engine::Json& project, uint64_t from, uint64_t to);
+
+	// Whether MIDI can play into a track: an instrument track or a rack return, but not a return that plays a further
+	// output of another instrument. The lists of MIDI outputs offer these.
+	bool takesNotes(const engine::Json& project, const engine::Json& track);
 
 	// Where the channel of a track of the type can play: output busses, group and effect channels whose audio doesn't
 	// come back to it (routesTo), or for MIDI tracks the instrument channels, as in the add track dialog; and where an
 	// audio track records from: the input busses, and the output busses and group and effect channels whose audio
-	// doesn't come back to it. The inspector's and the mixer's routing lists (reference manual pp. 471-473).
+	// doesn't come back to it. The inspector's and the mixer's routing lists (reference manual pp. 471-473). An audio
+	// channel can also play into side-chain inputs (sideChainChoices).
 	widgets::Options outputChoices(const engine::Json& project, const std::string& type, uint64_t channel);
+	// The same with the fixed entries from the string table, as the mixer strips and the channel settings window list
+	// them (#52).
+	widgets::Options outputChoices(
+		const engine::Json& project, const std::string& type, uint64_t channel, const StringTable& strings);
+	// A mono track can also take one channel of a stereo or surround input bus (p. 472): "Stereo In - Left".
 	widgets::Options inputChoices(const engine::Json& project, uint64_t channel);
+	widgets::Options inputChoices(const engine::Json& project, uint64_t channel, const StringTable& strings);
+	// outputChoices' value for where a send or direct route (project.get's JSON) goes, the destination's id or for
+	// another side-chain input of a plugin than its first "id:input" (#74), and such a value as channel.set's
+	// destination and sideChainInput.
+	std::string routeChoice(const engine::Json& route);
+	engine::Json routeFields(const std::string& choice);
+	// The same for a channel's output, and as the parameters of channel.set that route it there.
+	std::string outputChoice(const engine::Json& channel);
+	engine::Json outputRoute(const std::string& choice);
+	// inputChoices' value for what a channel (project.get's JSON) records from, the input's id or for one channel of a
+	// bus "id:channel", and such a value as channel.set's input and inputChannel.
+	std::string inputChoice(const engine::Json& channel);
+	engine::Json inputRoute(const std::string& choice);
+
+	// Adds the plugins whose side-chain input an audio channel can play or send into (#74, reference manual pp. 559,
+	// 997), as routeChoice values of their slot's id or their hosted instrument's channel's: those with side-chaining
+	// switched on, or with a source or a route already, on channels whose audio doesn't come back to it. A loaded
+	// plugin with several side-chain inputs has an entry for each.
+	void addSideChainChoices(widgets::Options& choices, const engine::Json& project, uint64_t channel);
+	void addSideChainChoices(
+		widgets::Options& choices, const engine::Json& project, uint64_t channel, const StringTable& strings);
 
 	// The MIDI output ports of a midi.ports answer, as a chooser of them lists them (the inspector's Output
 	// routing, the drum sound list's and the Drum Map Setup's Output): each visible, present output port with its
@@ -82,9 +121,10 @@ namespace gnubase::ui
 
 	// The choices of a drum sound's Output pop-up (p. 1238): Default for the track's output, the instrument tracks
 	// by their channel as a decimal id, as the Output Routing chooser lists them, and the MIDI output ports as
-	// midiOutputPortChoices does. selected, when it is in neither list, is added last as unavailable.
-	widgets::Options soundOutputChoices(
-		const engine::Json& project, const engine::Json& ports, const std::string& selected);
+	// midiOutputPortChoices does. selected, when it is in neither list, is added last as unavailable. The fixed
+	// entries take their text from strings.
+	widgets::Options soundOutputChoices(const engine::Json& project, const engine::Json& ports,
+		const std::string& selected, const StringTable& strings);
 
 	// Click and hold on a solo button switches solo defeat, as Alt-click does (p. 466): a view tells it where the mouse
 	// went down, and asks at the click on a solo button (control="solo") whether the press there was that long.
@@ -105,6 +145,8 @@ namespace gnubase::ui
 	// the output busses.
 	std::vector<MixerChannel> mixerChannels(const engine::Json& project);
 
+	struct PannerSource;
+
 	// Where a mixer shows: in the project window's lower zone, in a mixer window, or in the channel settings window
 	// (#112, docs/features/channel-settings.md), which shows one channel with all its sections.
 	enum class MixerKind : uint8_t
@@ -121,12 +163,21 @@ namespace gnubase::ui
 		std::function<void(const Rml::Element& from, uint64_t track)> choosePicture;
 		// Edit Channel Settings (reference manual p. 500): open the channel settings window for the track's channel.
 		std::function<void(uint64_t track)> editChannel;
+		// A double click on a strip's panner miniature (reference manual p. 815): open the panner's window for the
+		// channel, a send or a cue send.
+		std::function<void(const PannerSource& source)> openPanner;
+		// Remote Control Editor in a loaded slot's context menu (reference manual p. 1083): opens its window with
+		// the plug-in in the slot.
+		std::function<void(uint64_t slot)> openRemoteControlEditor;
 		// Add Effect Track to Send (p. 554): the add track dialog for an effect track that the send goes to, in the
 		// window of the element.
 		std::function<void(Rml::Element& from, uint64_t track, int send)> addEffectTrack;
 		// Freeze Channel on a strip (reference manual pp. 220, 991-993): opens the freeze or unfreeze options for the
 		// strip's track, in the window of the element.
 		std::function<void(Rml::Element& from, uint64_t track)> freezeChannel;
+		// Open Device Panels in the Device Panel section (reference manual p. 1116), with the device's name and the
+		// panel to show (empty for the one its window shows now).
+		std::function<void(const std::string& device, const std::string& panel)> openDevicePanel;
 		// The Functions menu's Open Audio Connections (reference manual p. 462), in the window of the element.
 		std::function<void(const Rml::Element& from)> openAudioConnections;
 		// The Functions menu's Save Selected Channels and Load Selected Channels (reference manual pp. 462-463): the
@@ -137,8 +188,13 @@ namespace gnubase::ui
 		// Show Automated QC Assignments on the Quick Controls section's header menu (reference manual pp. 1012-1013):
 		// shows the automation tracks of the targets on the track in the project window.
 		std::function<void(uint64_t track, const std::vector<engine::Json>& targets)> showAutomation;
+		// The user selected channels in a lower zone's or a window's mixer: the tracks of all that are selected now,
+		// empty when the click deselected everything. Not called while only busses are selected, which have no track.
+		std::function<void(const Mixer& from, const std::vector<uint64_t>& tracks)> selected;
 		// The channel settings window went to another track's channel by itself (previous, next, Go to Output).
 		std::function<void(uint64_t track)> wentTo;
+		// What the modulation connections of effects' control panels open (reference manual pp. 1073-1074).
+		ModulatorActions modulators;
 		// The snapshots' recall settings, which every mixer shares (MixerSnapshots); null: the mixer keeps settings of
 		// its own.
 		std::shared_ptr<engine::Json> snapshotRecall;
@@ -208,10 +264,19 @@ namespace gnubase::ui
 
 		// The ids of the channels the strips show, in order.
 		std::vector<uint64_t> shown() const { return m_shown; }
+		// The selected channels and busses.
+		const std::set<uint64_t>& selection() const { return m_selected; }
+
+		// Selects the channels of the tracks, as the project window's track selection asks (Sync Selection in Project
+		// Window and Mixer, reference manual p. 1600), without reporting it to MixerActions::selected. Tracks whose
+		// channels the mixer doesn't show are skipped; when it shows none of them, its selection stays.
+		void selectTracks(const std::vector<uint64_t>& tracks);
 
 		// The channel settings window's: shows the track's channel, or nothing for a track without one.
 		void showTrack(uint64_t track);
 		uint64_t track() const { return m_track; }
+		// Shows the control panel of an insert slot, e.g. for Open Destination of a modulation connection.
+		void openInsertPanel(uint64_t slot);
 		// Whether it follows the Edit Channel Settings buttons and the track selection (on by default).
 		bool follows() const { return m_follows; }
 		// Recall Snapshot x (reference manual p. 452) as the mixer's toolbar recalls it, with its selected channels.
@@ -256,12 +321,21 @@ namespace gnubase::ui
 		void showSendMenu(Rml::Element& row);
 		void sendMenuClick(bool addEffect);
 		void showDirectRoutingMenu(Rml::Element& section);
+		void showPannerMenu(Rml::Element& control);
+		// Assign to Modulator (reference manual p. 1072) in the context menu that a press on a control opens.
+		void showModulatorMenu(Rml::Element& pressed);
 		// The channels Copy and Paste of the Functions menu work on, in the mixer's order: the selected ones, or the
 		// channel settings window's, with settings to copy (not MIDI or VCA channels or busses). showFunctions
 		// disables those and the menu's Save and Load Selected Channels while there are none.
 		std::vector<uint64_t> settingsChannels() const;
 		void showFunctions();
 		void show();
+		// Fills the Functions menu's Control Room Cue Channels submenu (reference manual p. 462), once per change of
+		// the project's cue mixes or the control room.
+		void showCueChannels();
+		// The value dialog of the Control Room Cue Channels submenu (p. 462): the cue-value.rml dialog document,
+		// shown while a cue channel's Level or Click Pan is asked for.
+		void openCueValue(int slot, const std::string& field);
 		// One channel's JSON changed in m_project: its strip and what else shows it, not every strip (#1881).
 		void showChannel(uint64_t id);
 		// Drops pending clicks that the mixer's project has caught up with.
@@ -275,7 +349,34 @@ namespace gnubase::ui
 		const PendingClick* pendingClick(uint64_t channel, const std::string& control) const;
 		void showStates();
 		void buildStrips(const std::vector<const MixerChannel*>& strips);
+		// The strip's processing and send sections, empty, with their controls' markup by section in contents. A
+		// section gets them in fillSections once it is shown: RmlUi updates, styles and lays out hidden elements too,
+		// so controls nobody sees would cost every frame time (#3177). sectionsWait tells whether a shown one waits.
+		std::string stripSections(const MixerChannel& channel, std::map<std::string, std::string>& contents) const;
+		bool sectionsWait() const;
+		void fillSections(Rml::Element& strip, const MixerChannel& channel);
+		// The context menu with Assign to Modulator for the controls that modulators move, of a strip or a section just
+		// filled, where they have no menu of their own.
+		static void addModulatorMenus(Rml::Element& within, const MixerChannel& channel);
 		void updateStrip(Rml::Element& strip, const MixerChannel& channel);
+		// A strip's fader and one of its toggles, as the automation plays them if it does.
+		void showFader(Rml::Element& strip, const MixerChannel& channel);
+		void showButton(Rml::Element& strip, uint64_t channel, const engine::Json& json, const std::string& control);
+		// A strip's equalizer curve display, as the automation plays the equalizer and the cuts if it does.
+		void showEqualizer(Rml::Element& strip, const MixerChannel& channel);
+		// What the mouse changed in a curve display.
+		void changeEqualizer(Rml::Element& display, const Rml::Event& event);
+		// A strip's panner miniature (the room from the top, reference manual pp. 815-820), where the strip's channel
+		// has the surround panner.
+		void showPanner(
+			Rml::Element& strip, const MixerChannel& channel, const engine::Json& json, engine::Panner panner);
+		// The miniatures of the sends and cue sends whose destination gives them the surround panner, made and removed
+		// with it (docs/features/surround.md).
+		void showSendPanners(Rml::Element& strip, const MixerChannel& channel, const engine::Json& json);
+		// What a drag in a panner miniature changed: pan and the rear-front or bottom-top position.
+		void changePanner(Rml::Element& view, const Rml::Event& event);
+		// The controls that the last automation.values moved.
+		void showPlaying();
 		void requestHardwarePorts();
 		void showHardwareRouting(Rml::Element& strip, const engine::Json& bus);
 		void changeHardwareRoute(Rml::Element& control, const Rml::Event& event);
@@ -298,6 +399,7 @@ namespace gnubase::ui
 		// While the Functions menu's Scroll to Selected Channel is on (p. 461), selecting a channel also scrolls the
 		// fader section to show its strip.
 		void select(uint64_t id, bool additive, bool range);
+		void reportSelection(); // MixerActions::selected
 		// The strips' selection and the toolbar's link group options.
 		void showSelection();
 		// The selected channels, not busses, in the mixer's order; the link group the first of them that has one is in,
@@ -315,7 +417,8 @@ namespace gnubase::ui
 		void applyLinkModes(engine::Json& parameters, bool quick = true) const;
 		// Input or Output Routing, with Shift+Alt for one destination on the selection and Shift for consecutive
 		// destinations (p. 471), in one transaction. Each channel must offer its assigned destination in its list.
-		void setRouting(const MixerChannel& source, const std::string& param, uint64_t destination);
+		// destination: a value of the list, see inputChoices and outputChoices.
+		void setRouting(const MixerChannel& source, const std::string& param, const std::string& destination);
 		// The selected channels' tracks, in mixer order, without those inside other selected folders.
 		std::vector<uint64_t> selectedTracks() const;
 		// The visibility agents that work on the selection, the tracks' data or a channel's connections (reference
@@ -323,8 +426,8 @@ namespace gnubase::ui
 		void agent(const std::string& agent);
 		// Move Selected Channels (reference manual p. 496): newFolder, previous, next, first or last.
 		void moveSelected(const std::string& command);
-		// Leaves the notepad being typed in, whose blur sends its text: before its strip or the mixer goes, and on
-		// project.reset, which drops it.
+		// Leaves the notepad or the name being typed in, whose blur sends its text: before its strip or the mixer goes,
+		// and on project.reset, which drops it.
 		void leaveNotes();
 		// Dragging channels (reference manual pp. 496-497): the dragged channels take the place of the one dropped
 		// on, after it when they came from the left, before it otherwise; busses keep their places.
@@ -341,7 +444,7 @@ namespace gnubase::ui
 		// The Quick Controls section (reference manual p. 495): the shown tracks' slots and the parameters a slot can
 		// be assigned, from quickControl.list and parameter.list, while the section is shown. requestQuickControls asks
 		// for all shown tracks, requestQuickControl for one, showQuickControls fills the strips, and changeQuickControl
-		// sends quickControl.assign or quickControl.set for a slot's list or value.
+		// sends quickControl.assign or a quickControlStep for a slot's list or value.
 		void requestQuickControls(bool parameters = true);
 		void requestQuickControl(uint64_t track, bool parameters = false);
 		void showQuickControls(uint64_t track);
@@ -435,6 +538,7 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_sendSource;         // the send row whose menu opened, while it still exists
 		Rml::ObserverPtr<Rml::Element> m_directSource;       // the Direct Routing section whose menu opened
 		Rml::ObserverPtr<Rml::Element> m_quickSource;        // the Quick Controls header whose menu opened
+		Rml::ObserverPtr<Rml::Element> m_pannerSource;       // the pan control whose menu opened
 		int m_sendNumber = 0;
 		bool m_sendPre = false; // the position named when the menu opened, even if another client changes the send
 		std::string m_view;
@@ -446,6 +550,9 @@ namespace gnubase::ui
 
 		engine::Json m_project = engine::Json::object();
 		engine::Json m_hardwarePorts = engine::Json::object();
+		// The control room as controlRoom.get gave it, for the Functions menu's Control Room Cue Channels (p. 462).
+		engine::Json m_room = engine::Json::object();
+		std::string m_cueMenuRml;    // the cue channels submenu's markup as it stands
 		ChannelSteps m_channelSteps; // channel.changed until their step's history.changed (#1881)
 		uint64_t m_projectRead = 0;  // EngineBinding::handed when m_project last took a read or a channel's change
 		// What the Mute and Solo buttons show while their channel.set is out (#1880), by channel and control: a project
@@ -480,7 +587,8 @@ namespace gnubase::ui
 		int m_historyDragTo = 0;
 		float m_historyMouse = 0.0F;
 		std::vector<float> m_historyMiddles;
-		std::map<uint64_t, Rml::Element*> m_stripOf; // by channel id, while m_strips lives
+		std::map<uint64_t, Rml::Element*> m_stripOf;          // by channel id, while m_strips lives
+		std::map<uint64_t, std::set<std::string>> m_unfilled; // the sections still without controls, by channel id
 		MeterReader& m_meterReader;
 		std::shared_ptr<std::vector<uint64_t>> m_metered; // the channels whose strips have meters
 		bool m_loading = false;
@@ -494,6 +602,7 @@ namespace gnubase::ui
 		bool m_dropAfter = false;       // the side of m_dropTarget the drop line shows
 		Rml::ObserverPtr<Rml::Element> m_dropLine; // the green line at the drop position (reference manual p. 496)
 		std::set<uint64_t> m_selected;             // the selected channels
+		std::vector<uint64_t> m_awaited;           // selectTracks' tracks, while the project read lacks one of them
 		uint64_t m_anchor = 0;                     // the last channel a click selected, for Shift ranges
 		bool m_scrollToSelected = false;           // the Functions menu's Scroll to Selected Channel (p. 461)
 		bool m_linked = false;                     // Link Mixer Windows (p. 462)
@@ -512,10 +621,11 @@ namespace gnubase::ui
 		bool m_quickLink = false;                           // Q-Link on the toolbar
 		// The Channel Latency section's values (#119), by channel: each channel's channel.latency entry.
 		std::map<uint64_t, engine::Json> m_latency;
-		Rml::ObserverPtr<Rml::Element> m_latencyDialog; // channel-latency.rml while open
-		uint64_t m_latencyDialogChannel = 0;            // the channel it shows
-		bool m_updating = false;                        // while the strips show the project's values
-		bool m_dropping = false;                        // while another project drops the notes being typed
+		Rml::ObserverPtr<Rml::Element> m_latencyDialog;  // channel-latency.rml while open
+		Rml::ObserverPtr<Rml::Element> m_cueValueDialog; // cue-value.rml while open
+		uint64_t m_latencyDialogChannel = 0;             // the channel it shows
+		bool m_updating = false;                         // while the strips show the project's values
+		bool m_dropping = false;                         // while another project drops the notes being typed
 		// The Quick Controls section (reference manual p. 495): each shown track's slots as quickControl.list has them,
 		// with the parameters its channel offers (parameter.list), by track; and whether the section shows.
 		std::map<uint64_t, engine::Json> m_quickControls;
@@ -546,7 +656,9 @@ namespace gnubase::ui
 			std::chrono::steady_clock::time_point at;
 			float bar = 0.0f; // the level the bar shows, which falls back from the peaks
 		};
-		std::map<uint64_t, std::vector<HeldPeak>> m_held;   // each metered channel's peak marks and bars, per side
+		std::map<uint64_t, std::vector<HeldPeak>> m_held; // each metered channel's peak marks and bars, per side
+		// The dB that each metered channel's gain reduction bars show, which fall back as the meters' do.
+		std::map<uint64_t, std::array<float, engine::StripModuleCount>> m_reductions;
 		std::chrono::steady_clock::time_point m_metersRead; // when readMeters read them last
 		Rml::ObserverPtr<Rml::Element> m_meterMenu;
 
@@ -558,6 +670,12 @@ namespace gnubase::ui
 		// The toolbar's snapshot buttons and the Snapshots tab (#542), except in the channel settings window.
 		std::unique_ptr<MixerSnapshots> m_snapshots;
 		std::unique_ptr<InsertRack> m_insertRack;
+		std::map<std::string, std::unique_ptr<ModulatorMenu>> m_modulatorMenus; // by the context menu they are in
+		DevicePanels m_devicePanels{m_binding, m_strings, [this](const std::string& device, const std::string& panel)
+			{
+				if (m_actions.openDevicePanel)
+					m_actions.openDevicePanel(device, panel);
+			}};
 	};
 
 	// The linked mixer windows (Link Mixer Windows, reference manual p. 462): they continue one another, so that

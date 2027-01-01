@@ -6,6 +6,7 @@
 #include "engine/document/document.h"
 #include "engine/engine.h"
 #include "engine/time/tempomap.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/tracklist.h"
@@ -19,6 +20,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -272,6 +274,71 @@ TEST_CASE(
 	CHECK(sound(channelOf(project, "Other")) == sound(channelOf(project, "Vocals")));
 }
 
+TEST_CASE("track.renamePreset and track.removePreset change the user track preset library", "[unit]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Added vocals = add(client, {{"type", "audio"}, {"name", "Vocals"}});
+	const Added other = add(client, {{"type", "audio"}, {"name", "Other"}});
+	run(client, "channel.set", {{"channel", vocals.channel}, {"volume", -4.0}});
+	std::mutex mutex;
+	std::vector<std::string> announced;
+	const Listener listener(engine,
+		[&](const Event& event)
+		{
+			if (event.name != "track.presetsChanged")
+				return;
+			const std::scoped_lock lock(mutex);
+			announced.push_back(event.data.at("name").get<std::string>());
+		});
+	run(client, "track.savePreset", {{"tracks", {vocals.track}}, {"name", "Vox"}});
+	run(client, "track.savePreset", {{"tracks", {vocals.track}}, {"name", "Bass"}});
+	const fs::path folder = dir.path() / "settings" / "Track Presets";
+	const size_t steps = run(client, "history.get").at("steps").size();
+
+	CHECK(run(client, "track.renamePreset", {{"name", "Vox"}, {"newName", "Lead"}}).is_object());
+	CHECK(!fs::exists(folder / "Vox.dawproject"));
+	CHECK(fs::exists(folder / "Lead.dawproject"));
+	Json presets = run(client, "track.presets").at("presets");
+	REQUIRE(presets.size() == 2);
+	CHECK(presets[0].at("name") == "Bass");
+	CHECK(presets[1].at("name") == "Lead");
+	CHECK(run(client, "history.get").at("steps").size() == steps);
+
+	// The renamed preset loads.
+	run(client, "track.loadPreset", {{"tracks", {other.track}}, {"name", "Lead"}});
+	CHECK(channelOf(run(client, "project.get"), "Other").at("volume") == -4.0);
+	CHECK(run(client, "history.get").at("steps").size() == steps + 1);
+
+	CHECK_THAT(
+		reject(client, "track.renamePreset", {{"name", "Nothing"}, {"newName", "X"}}), ContainsSubstring("Nothing"));
+	CHECK_THAT(
+		reject(client, "track.renamePreset", {{"name", "Lead"}, {"newName", "Bass"}}), ContainsSubstring("Bass"));
+	CHECK_THAT(reject(client, "track.renamePreset", {{"name", "Lead"}, {"newName", "a/b"}}), ContainsSubstring("name"));
+	CHECK(fs::exists(folder / "Lead.dawproject"));
+	// Renaming to the same name changes nothing.
+	CHECK(run(client, "track.renamePreset", {{"name", "Lead"}, {"newName", "Lead"}}).is_object());
+	CHECK(fs::exists(folder / "Lead.dawproject"));
+	// A change of letter case only is a rename, also where the file system ignores case.
+	run(client, "track.renamePreset", {{"name", "Lead"}, {"newName", "lead"}});
+	presets = run(client, "track.presets").at("presets");
+	REQUIRE(presets.size() == 2);
+	CHECK(presets[1].at("name") == "lead");
+	run(client, "track.renamePreset", {{"name", "lead"}, {"newName", "Lead"}});
+
+	CHECK(run(client, "track.removePreset", {{"name", "Lead"}}).is_object());
+	CHECK(!fs::exists(folder / "Lead.dawproject"));
+	presets = run(client, "track.presets").at("presets");
+	REQUIRE(presets.size() == 1);
+	CHECK(presets[0].at("name") == "Bass");
+	CHECK_THAT(reject(client, "track.removePreset", {{"name", "Lead"}}), ContainsSubstring("Lead"));
+	CHECK_THAT(reject(client, "track.removePreset", {{"name", "a/b"}}), ContainsSubstring("name"));
+	CHECK(run(client, "history.get").at("steps").size() == steps + 1);
+	const std::scoped_lock lock(mutex);
+	CHECK(announced == std::vector<std::string>{"Vox", "Bass", "Lead", "lead", "Lead", "Lead"});
+}
+
 TEST_CASE("a MIDI track's preset keeps its channel or its patch, which loading it leaves as the track has it", "[unit]")
 {
 	const test::TempDir dir;
@@ -463,6 +530,107 @@ TEST_CASE("track.export and track.import round-trip tracks with their events, se
 		ContainsSubstring("123456"));
 }
 
+TEST_CASE("track archives and imports keep a clip's pasted audio", "[integration]")
+{
+	const test::TempDir dir;
+	const fs::path take = dir.path() / "take.wav";
+	test::writeWav(take, {std::vector<float>(4800, 0.25F), 1, 48000});
+	const fs::path pastedFile = dir.path() / "pasted.wav";
+	test::writeWav(pastedFile, {std::vector<float>(480, -0.5F), 1, 48000});
+	const fs::path song = dir.path() / "song.dawproject";
+	const fs::path archive = dir.path() / "Clip.dawproject";
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "project.save", {{"path", song.u8string()}});
+	const Added track = add(client, {{"type", "audio"}, {"name", "Audio"}});
+	const ObjectId media = run(client, "media.add", {{"path", take.u8string()}}).at("media").at("id").get<ObjectId>();
+	const ObjectId clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id").get<ObjectId>();
+	run(client, "audioEvent.add",
+		{{"track", track.track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 4800}});
+	const ObjectId pasteMedia =
+		run(client, "media.add", {{"path", pastedFile.u8string()}}).at("media").at("id").get<ObjectId>();
+	const Json started = run(client, "clip.addProcess",
+		{{"clip", clip}, {"type", "paste"}, {"start", 100}, {"end", 200}, {"settings", {{"media", pasteMedia}}}});
+	REQUIRE(test::waitForJob(client, started.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	Json project = run(client, "project.get");
+	REQUIRE(find(project.at("clips"), clip).at("processes").size() == 1);
+	CHECK(find(project.at("clips"), clip).at("processes").at(0).at("settings").at("media") == pasteMedia);
+	run(client, "project.save");
+	CHECK(run(client, "track.export", {{"tracks", {track.track}}, {"path", archive.u8string()}, {"copyMedia", true}})
+			.at("missing")
+			.empty());
+
+	// A target project that already has an unrelated file with the old paste id.
+	run(client, "project.new");
+	ObjectId collision = 0;
+	for (int i = 0; i < 50 && collision == 0; ++i)
+	{
+		const fs::path dummy = dir.path() / ("dummy" + std::to_string(i) + ".wav");
+		test::writeWav(dummy, {std::vector<float>(10, static_cast<float>(i + 1) / 100.0F), 1, 48000});
+		const ObjectId id = run(client, "media.add", {{"path", dummy.u8string()}}).at("media").at("id").get<ObjectId>();
+		if (id == pasteMedia)
+			collision = id;
+	}
+	REQUIRE(collision == pasteMedia);
+	const fs::path target = dir.path() / "target.dawproject";
+	run(client, "project.save", {{"path", target.u8string()}});
+	const Json imported = run(client, "track.import", {{"path", archive.u8string()}});
+	REQUIRE(imported.at("tracks").size() == 1);
+	project = run(client, "project.get");
+	const Json event = project.at("audioEvents")[0];
+	const Json clipJson = find(project.at("clips"), event.at("clip").get<ObjectId>());
+	REQUIRE(clipJson.at("processes").size() == 1);
+	CHECK(clipJson.at("processes").at(0).at("type") == "paste");
+	const ObjectId importedPaste = clipJson.at("processes").at(0).at("settings").at("media").get<ObjectId>();
+	CHECK(importedPaste != pasteMedia);
+	const Json importedMedia = find(project.at("media"), importedPaste);
+	CHECK(importedMedia.at("length") == 480);
+	CHECK(fs::exists(fs::u8path(importedMedia.at("path").get<std::string>())));
+	const Json again = run(client, "clip.addProcess", {{"clip", clipJson.at("id")}, {"type", "reverse"}});
+	REQUIRE(test::waitForJob(client, again.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	const Json clipAfter = find(run(client, "project.get").at("clips"), clipJson.at("id").get<ObjectId>());
+	CHECK(find(run(client, "project.get").at("media"), clipAfter.at("media").get<ObjectId>()).at("length") == 5180);
+}
+
+TEST_CASE("track archives and presets leave out the inserts on the output busses", "[integration]")
+{
+	const test::TempDir dir;
+	const std::string archive = (dir.path() / "Vocals.dawproject").u8string();
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Added vocals = add(client, {{"type", "audio"}, {"name", "Vocals"}});
+	run(client, "plugin.insert", {{"channel", vocals.channel}, {"plugin", "builtin:eq"}});
+	const Json main = channelJson(client, vocals.channel).at("output");
+	run(client, "plugin.insert", {{"channel", main}, {"plugin", "builtin:limiter"}});
+	run(client, "bus.set", {{"bus", main}, {"preFaderSlots", 0}});
+	run(client, "track.savePreset", {{"tracks", {vocals.track}}, {"name", "Vox"}});
+	run(client, "track.export", {{"tracks", {vocals.track}}, {"path", archive}});
+
+	// Both bring the track with its own insert, and the project's bus keeps its one.
+	run(client, "track.import", {{"path", archive}});
+	run(client, "track.addFromPreset", {{"name", "Vox"}});
+	Json project = run(client, "project.get");
+	REQUIRE(project.at("channels").size() == 3);
+	for (const Json& channel : project.at("channels"))
+	{
+		CHECK(slotPlugins(project, channel) == std::vector<std::string>{"builtin:eq"});
+		CHECK(channel.at("output") == main);
+	}
+	const Json slots = run(client, "plugin.list", {{"channel", main}}).at("slots");
+	REQUIRE(slots.size() == 1);
+	CHECK(slots[0].at("plugin") == "builtin:limiter");
+
+	run(client, "project.load", {{"path", archive}});
+	project = run(client, "project.get");
+	CHECK(project.at("slots").size() == 1); // the track's
+	for (const Json& bus : project.at("busses"))
+		if (bus.at("direction") == "output")
+		{
+			CHECK(bus.at("slots").empty());
+			CHECK(bus.at("preFaderSlots") == 16);
+		}
+}
+
 TEST_CASE("track.import takes tracks from a project file", "[integration]")
 {
 	const test::TempDir dir;
@@ -557,6 +725,34 @@ TEST_CASE("track.import routes by name only to the tracks the project had before
 	run(client, "track.import", {{"path", song.u8string()}, {"tracks", {source.track}}});
 	project = run(client, "project.get");
 	CHECK(channelOf(project, "Source").at("output") == mine.channel);
+}
+
+TEST_CASE("track.import keeps a mono track's input channel where the input bus of that name has it", "[integration]")
+{
+	const test::TempDir dir;
+	const std::string song = (dir.path() / "Song.dawproject").u8string();
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Json source =
+		run(client, "track.add", {{"type", "audio"}, {"name", "Source"}, {"format", "mono"}, {"inputChannel", 1}});
+	const std::string name =
+		find(run(client, "project.get").at("busses"), source.at("channel").at("input").get<ObjectId>())
+			.at("name")
+			.get<std::string>();
+	run(client, "project.save", {{"path", song}});
+
+	const std::string format = GENERATE("stereo", "mono");
+	CAPTURE(format);
+	run(client, "project.new");
+	const Json busses = run(client, "project.get").at("busses");
+	for (const Json& bus : busses)
+		if (bus.at("direction") == "input")
+			run(client, "bus.remove", {{"bus", bus.at("id")}});
+	const Json input = run(client, "bus.add", {{"direction", "input"}, {"name", name}, {"format", format}}).at("bus");
+	run(client, "track.import", {{"path", song}});
+	const Json channel = channelOf(run(client, "project.get"), "Source");
+	CHECK(channel.at("input") == input.at("id"));
+	CHECK(channel.at("inputChannel") == (format == "stereo" ? Json(1) : Json(nullptr)));
 }
 
 TEST_CASE("track.import keeps the time of linear positions from a file at another sample rate", "[integration]")
@@ -1829,10 +2025,17 @@ TEST_CASE("Import Options copies the imported media into the project folder, con
 	REQUIRE(archiveTracks[0].at("name") == "Low");
 	const std::string lowRow = "#import-source-" + std::to_string(archiveTracks[0].at("id").get<ObjectId>());
 
-	app.call("project.new"); // at 48 kHz
 	const fs::path song = dir.path() / "song" / "Song.dawproject";
-	fs::create_directories(song.parent_path());
-	app.call("project.save", {{"path", song.u8string()}, {"embedMedia", false}});
+	if (GENERATE(true, false))
+	{
+		app.call("project.new"); // at 48 kHz
+		fs::create_directories(song.parent_path());
+		app.call("project.save", {{"path", song.u8string()}, {"embedMedia", false}});
+	}
+	else // it has a project folder without a file too
+	{
+		app.call("project.new", {{"folder", song.parent_path().u8string()}});
+	}
 	app.keys().run("file.importTracks", Json::object(), app.main(), nullptr);
 	answer(app, archive);
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#track-import-dialog"); }));
@@ -2220,6 +2423,61 @@ TEST_CASE("the track preset dialog saves, loads and adds track presets", "[ui]")
 	REQUIRE(app.waitUntil([&app] { return app.call("project.get").at("tracks").size() == 4; }));
 	CHECK(outline(app.call("project.get")) ==
 		std::vector<std::string>{"Vocals:audio", "Keys:midi", "Other:audio", "Keys:midi"});
+	// The new track is selected (#2920).
+	const auto added = app.call("project.get").at("tracks").back().at("id").get<ObjectId>();
+	CHECK(app.waitUntil([&] { return app.appUi().trackList()->selection() == std::vector<ObjectId>{added}; }));
+}
+
+TEST_CASE("the track preset dialog renames and removes user track presets", "[ui]")
+{
+	test::UiApp app{{1000, 700}};
+	app.appUi().showProject();
+	const Json vocals = app.call("track.add", {{"type", "audio"}, {"name", "Vocals"}});
+	select(app, {vocals.at("track").at("id").get<ObjectId>()});
+	app.call("track.savePreset", {{"tracks", {vocals.at("track").at("id")}}, {"name", "Vox"}});
+	app.call("track.savePreset", {{"tracks", {vocals.at("track").at("id")}}, {"name", "Bass"}});
+
+	app.keys().run("track.loadTrackPreset", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#track-preset-dialog"); }));
+	CHECK(options(app, "#preset-list") == std::vector<std::string>{"Bass", "Vox"});
+
+	// Rename the selected preset, Bass.
+	click(app, "#preset-rename");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#preset-rename-name"); }));
+	CHECK(app.ui().dom(std::nullopt, "#preset-rename-name", 0).at("elements")[0].at("value") == "Bass");
+	click(app, "#preset-rename-name");
+	app.ui().key(std::nullopt, "Mod+A");
+	app.ui().text(std::nullopt, "Renamed");
+	click(app, "#preset-rename-ok");
+	REQUIRE(
+		app.waitUntil([&app] { return options(app, "#preset-list") == std::vector<std::string>{"Renamed", "Vox"}; }));
+	CHECK(!shown(app, "#preset-rename-name"));
+	Json presets = app.call("track.presets").at("presets");
+	REQUIRE(presets.size() == 2);
+	CHECK(presets[0].at("name") == "Renamed");
+
+	// Renaming onto an existing preset is refused, showing the engine's message.
+	click(app, "#preset-rename");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#preset-rename-name"); }));
+	click(app, "#preset-rename-name");
+	app.ui().key(std::nullopt, "Mod+A");
+	app.ui().text(std::nullopt, "Vox");
+	click(app, "#preset-rename-ok");
+	const auto message = [&app]
+	{ return app.ui().dom(std::nullopt, "#preset-message", 0).at("elements")[0].at("text").get<std::string>(); };
+	REQUIRE(app.waitUntil([&message] { return message().find("Vox") != std::string::npos; }));
+	CHECK(shown(app, "#preset-rename-name"));
+	CHECK(options(app, "#preset-list") == std::vector<std::string>{"Renamed", "Vox"});
+	click(app, "#preset-rename-cancel");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#preset-rename-name"); }));
+
+	// Remove the selected preset, Renamed.
+	click(app, "#preset-remove");
+	REQUIRE(app.waitUntil([&app] { return options(app, "#preset-list") == std::vector<std::string>{"Vox"}; }));
+	presets = app.call("track.presets").at("presets");
+	REQUIRE(presets.size() == 1);
+	CHECK(presets[0].at("name") == "Vox");
+	click(app, "#track-preset-dialog button[result=cancel]");
 }
 
 TEST_CASE("track presets keep a MIDI send's effect but not its output to another track", "[unit]")

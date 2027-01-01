@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="art/splash/loadingbanner.png" alt="GNUbase" width="100%">
+  <img src="art/splash/loadingbanner.png" alt="Kuhbeat" width="100%">
 </p>
 
 <p align="center">
@@ -11,20 +11,22 @@
   <a href="https://github.com/GNUbase/GNUbase/milestones"><img alt="Status: early development" src="https://img.shields.io/badge/status-early_development-ffe066?style=flat-square"></a>
 </p>
 
-# GNUbase
+# Kuhbeat
 
-GNUbase is a free and open-source digital audio workstation for Windows, macOS and Linux. The goal is a complete professional environment for recording, editing, MIDI and mixing, with features and workflow that closely follow an established commercial DAW, built from scratch in C++.
+Kuhbeat is a free and open-source digital audio workstation for Windows, macOS and Linux. The goal is a complete professional environment for recording, editing, MIDI and mixing, with features and workflow that closely follow an established commercial DAW, built from scratch in C++.
 
 > [!NOTE]
-> GNUbase is in early development. The foundation is in place: the build and CI on all platforms, real-time primitives, the time model, logging and crash reports, and the engine's command API. It can't play or record audio yet. The roadmap lives in the [milestones](https://github.com/GNUbase/GNUbase/milestones) and [issues](https://github.com/GNUbase/GNUbase/issues).
+> Kuhbeat was called GNUbase until now. The repository, the programs and the code keep the old name for the time being and are renamed later.
+>
+> Kuhbeat is in early development. The foundation is in place: the build and CI on all platforms, real-time primitives, the time model, logging and crash reports, and the engine's command API. It can't play or record audio yet. The roadmap lives in the [milestones](https://github.com/GNUbase/GNUbase/milestones) and [issues](https://github.com/GNUbase/GNUbase/issues).
 
 ## Goals
 
-- **Crash-safe plugin hosting:** plugins run in separate host processes, so a crashing plugin never takes GNUbase down. 32-bit and Intel-only plugins work through bridges.
+- **Crash-safe plugin hosting:** plugins run in separate host processes, so a crashing plugin never takes Kuhbeat down. 32-bit and Intel-only plugins work through bridges.
 - **Plugin formats:** VST3, CLAP, AU (macOS), LV2 (Linux) and VST2-compatible plugins via FST.
 - **Audio drivers:** ASIO and WASAPI on Windows, CoreAudio on macOS, PipeWire and JACK on Linux.
 - **Open project format:** projects are stored as [DAWproject](https://github.com/bitwig/dawproject) files.
-- **Scriptable:** automate GNUbase with Lua.
+- **Scriptable:** automate Kuhbeat with Lua.
 - **AI-ready:** a built-in MCP server lets AI agents drive and test everything, from the engine to the user interface.
 - **Native 64-bit** on x86-64 and ARM64.
 
@@ -63,7 +65,8 @@ sudo apt-get install pkg-config ninja-build ccache \
   libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev \
   libdrm-dev libgbm-dev libgl1-mesa-dev libgles2-mesa-dev libegl1-mesa-dev \
   libdbus-1-dev libibus-1.0-dev libudev-dev libfribidi-dev libthai-dev \
-  libvulkan1 mesa-vulkan-drivers
+  libvulkan1 mesa-vulkan-drivers \
+  xvfb libxcomposite1
 ```
 
 Use the preset `linux-gcc` or `linux-clang`.
@@ -76,7 +79,7 @@ cmake --build --preset linux-gcc --config Release
 ctest --preset linux-gcc -C Release
 ```
 
-The programs end up in `build/<preset>/bin/<configuration>/`. Add `-L unit` to the `ctest` command to run only the unit tests; the other labels are `integration`, `ui`, `slow` and `lua` (the Lua tests in `tests/lua`, see [docs/api-reference.md](docs/api-reference.md)). The `ui` tests open hidden windows and draw them through SDL_GPU (Metal, Direct3D 12 or Vulkan); on Linux they use SDL's offscreen video driver, so they need no display. A machine without SDL_GPU skips them.
+The programs end up in `build/<preset>/bin/<configuration>/`. Add `-L unit` to the `ctest` command to run only the unit tests; the other labels are `integration`, `ui`, `slow`, `lua` (the Lua tests in `tests/lua`, see [docs/api-reference.md](docs/api-reference.md)) and `benchmark` (timing measurements that CI leaves out; run them on demand with `ctest --preset <preset> -L benchmark`). The `ui` tests open hidden windows and draw them through SDL_GPU (Metal, Direct3D 12 or Vulkan); on Linux they use SDL's offscreen video driver, so they need no display. A machine without SDL_GPU skips them.
 
 `gnubase` opens the main window, which stays empty until the UI takes shape in milestone M04.
 
@@ -88,7 +91,7 @@ The programs end up in `build/<preset>/bin/<configuration>/`. Add `-L unit` to t
 claude mcp add gnubase -- /path/to/gnubase --headless
 ```
 
-`--mcp-http` serves MCP over HTTP on 127.0.0.1 instead and prints the URL and the access token. `--script file.lua` runs a Lua script instead of serving MCP, with every engine command as a function, e.g. `gnubase.track.add{type = "audio"}` (reference: [docs/api-reference.md](docs/api-reference.md)); a script that raises an error, or whose test cases fail (`gnubase.test`), ends with exit code 4. MCP clients run scripts with the tool `script_run`. `--project FILE` loads a DAWproject file first, and `--sample-rate` and `--block-size` set up the audio device, which is the dummy device (no hardware) for now. `gnubase --help` lists everything. Exit codes: 0 done, 1 unexpected error, 2 invalid command line, 3 the audio device or the project could not be set up.
+`--mcp-http` serves MCP over HTTP on 127.0.0.1 instead and prints the URL and the access token. `--script file.lua` runs a Lua script instead of serving MCP, with every engine command as a function, e.g. `gnubase.track.add{type = "audio"}` (reference: [docs/api-reference.md](docs/api-reference.md)); a script that raises an error, or whose test cases fail (`gnubase.test`), ends with exit code 4. MCP clients run scripts with the tool `script_run`. A file, or `--project FILE`, loads that DAWproject file first, and `--sample-rate` and `--block-size` set up the audio device, which is the dummy device (no hardware) for now. `gnubase --help` lists everything. Exit codes: 0 done, 1 unexpected error, 2 invalid command line, 3 the audio device or the project could not be set up.
 
 [docs/mcp.md](docs/mcp.md) explains how to connect Claude Code and other MCP clients, shows example sessions and the security model; the generated references of `main` are on the web: the [Lua API](https://gnubase.github.io/GNUbase/lua.html) and the [MCP tool catalogue](https://gnubase.github.io/GNUbase/mcp-tools.html) ([docs/api-reference.md](docs/api-reference.md)).
 
@@ -98,4 +101,4 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) and [CLAUDE.md](CLAUDE.md) first: they h
 
 ## License
 
-GNUbase is free software, licensed under the [GNU General Public License v3.0 or later](LICENSE). Third-party components and their licenses are listed in [docs/third-party.md](docs/third-party.md).
+Kuhbeat is free software, licensed under the [GNU General Public License v3.0 or later](LICENSE). Third-party components and their licenses are listed in [docs/third-party.md](docs/third-party.md).

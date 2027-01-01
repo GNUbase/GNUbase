@@ -5,6 +5,7 @@
 #include "platform/rt/spscqueue.h"
 #include "plugin/extensions.h"
 #include "plugin/plugin.h"
+#include "pluginhost/vst3/editor.h"
 #include "pluginhost/vst3/hostobjects.h"
 #include "pluginhost/vst3/vst3ns.h"
 
@@ -13,16 +14,24 @@
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/vst/ivstmessage.h"
+#include "pluginterfaces/vst/ivstmidimapping2.h"
 #include "pluginterfaces/vst/ivstnoteexpression.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 #include "pluginterfaces/vst/ivstunits.h"
 #include "public.sdk/source/vst/hosting/module.h"
+
+#ifdef GNUBASE_PLUGINHOST_ARA
+#include "pluginhost/ara/aradocument.h"
+
+#include <ARA_API/ARAVST3.h>
+#endif
 
 #include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -48,10 +57,17 @@ namespace gnubase::pluginhost::vst3
 	//   next block, or with flushParams while it doesn't process. Calls from other threads than the main thread are
 	//   deferred to it.
 	// - Notes, expressions, MIDI 1.0 and MIDI 2.0 become VST3 events; controllers, pitch bend and channel pressure
-	//   become parameter changes through the plugin's MIDI mapping.
+	//   become parameter changes through the plugin's MIDI mapping, also MIDI 2.0's registered and assignable
+	//   controllers for a plugin with IMidiMapping2.
 	// - Blocks are split where the transport changes, so every sub-block gets its own process context.
-	// - The state is a .vstpreset with the component's and the controller's state.
+	// - The state is a .vstpreset with the component's and the controller's state. For a component without a state
+	//   (kNotImplemented) it has the parameters' values instead.
+	// - The controller's editor view is the Gui extension (Editor).
+	// - The parameter that the controller names as its low-latency mode is the LowLatency extension.
 	class Vst3Plugin final : public plugin::Plugin,
+#ifdef GNUBASE_PLUGINHOST_ARA
+							 public plugin::RandomAccess,
+#endif
 							 public plugin::AudioPorts,
 							 public plugin::ConfigurableAudioPorts,
 							 public plugin::AudioPortsActivation,
@@ -63,13 +79,17 @@ namespace gnubase::pluginhost::vst3
 							 public plugin::Tail,
 							 public plugin::NoteNames,
 							 public plugin::KeySwitches,
+							 public plugin::NoteExpressions,
 							 public plugin::TrackInfoListener,
+							 public plugin::MenuPopup,
+							 public plugin::LowLatency,
 							 private ComponentHandlerListener
 	{
 	public:
 		// [main] The thread it is created on is its main thread.
-		Vst3Plugin(VST3::Hosting::Module::Ptr module, const VST3::UID& classId, plugin::Descriptor descriptor,
-			plugin::Host& host);
+		// moduleApplication: the host application that the module's factory has, which outlives the plugin.
+		Vst3Plugin(VST3::Hosting::Module::Ptr module, const HostApplication& moduleApplication,
+			const VST3::UID& classId, plugin::Descriptor descriptor, plugin::Host& host);
 		~Vst3Plugin() override;
 		Vst3Plugin(const Vst3Plugin&) = delete;
 		Vst3Plugin& operator=(const Vst3Plugin&) = delete;
@@ -121,14 +141,34 @@ namespace gnubase::pluginhost::vst3
 		bool loadPreset(const plugin::PresetInfo& preset) override;
 		// Latency, Tail
 		uint32_t latency() const override;
+		// LowLatency: the parameter that the controller names for it (IParameterFunctionName), if it does. Turned off,
+		// the parameter gets back the value it had, unless it was switched off meanwhile; a saved state has that value
+		// too.
+		bool setLowLatency(bool enabled) override;
+		bool lowLatency() const override;
 		uint32_t tail() const noexcept override;
 		// NoteNames
 		std::vector<plugin::NoteName> noteNames() override;
 		// KeySwitches: the controller's IKeyswitchController on the first event input's first channel, each key
 		// switch's title and keyswitchMin, those with a key 0-127.
 		std::vector<plugin::KeySwitch> keySwitches() override;
+		// NoteExpressions: the controller's INoteExpressionController, the predefined types as the common expressions
+		// in the wrapper's units and the others as the plugin's own with normalized values; no text or
+		// phoneme types and no note-on or note-off attributes.
+		std::vector<plugin::NoteExpressionInfo> noteExpressions(uint32_t port, uint32_t channel) override;
 		// TrackInfoListener
 		void trackInfoChanged() override;
+
+#ifdef GNUBASE_PLUGINHOST_ARA
+		// RandomAccess: the component's ARA entry points
+		bool openAudioSource(const plugin::AudioSource& source) override;
+		bool setMusicalContent(const plugin::MusicalContent& content) override;
+#endif
+		// MenuPopup
+		void hostMenuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept override
+		{
+			m_handler.menuClosed(popup, chosen, action);
+		}
 
 	private:
 		struct Bus
@@ -251,11 +291,21 @@ namespace gnubase::pluginhost::vst3
 		void stateDirtyNow();
 		void programListChangedNow();
 		void terminate();
-		// Deactivates the component; what a pending change still had to tell the processor waits for the next start.
+		// Deactivates the component; what the processor still had to learn waits for the next activation.
 		void stopComponent() noexcept;
+		// [main] Has the processor learn the value with its next block.
+		void tellProcessor(vst::Vst::ParamID id, double normalized);
+		bool lowLatencyParamOn() const;
+		void setLowLatencyParam(double normalized);
+		// After a state was loaded: the low-latency mode is as the user had it (own, or what the state set), or on
+		// while the host has it on.
+		void loadedLowLatency(std::optional<double> own);
+		// [main] The controller learns the values that the processor got or reported.
+		void updateController();
 		void readBuses();
 		void readParams();
 		void readMidiMapping();
+		void readMidiMapping2();
 		void readProgramMap();
 		void sendTrackInfo();
 		void busesChanged();
@@ -265,6 +315,10 @@ namespace gnubase::pluginhost::vst3
 		static int32_t stepOf(const Param& param, double normalized) noexcept;
 		std::string unitPath(vst::Vst::UnitID unit) const;
 		const Param* programParam(vst::Vst::ProgramListID list) const;
+		// The normalized values of the parameters that aren't read only, for the state of a component without its own.
+		std::vector<std::pair<uint32_t, double>> parameterValues() const;
+		// Sets the values for the controller and the processor.
+		void setParameterValues(const std::vector<std::pair<uint32_t, double>>& values);
 		vst::Vst::ProgramListID rootProgramList() const;
 		bool loadPresetFile(const std::string& path);
 
@@ -276,16 +330,27 @@ namespace gnubase::pluginhost::vst3
 		void midi1(const plugin::Event& event, const uint8_t* bytes, vst::int32 offset) noexcept;
 		void midi2(const plugin::Event& event, vst::int32 offset) noexcept;
 		void noteOn(int16_t port, int16_t channel, int16_t key, int32_t noteId, float velocity, uint16_t flags,
-			vst::int32 offset) noexcept;
+			vst::int32 offset, uint8_t attributeType = 0, uint16_t attributeData = 0) noexcept;
 		void noteOff(int16_t port, int16_t channel, int16_t key, int32_t noteId, float velocity, uint16_t flags,
 			vst::int32 offset) noexcept;
 		void noteExpression(const plugin::Event& event, vst::int32 offset) noexcept;
 		void controller(int16_t port, int16_t channel, int32_t control, double normalized, vst::int32 offset) noexcept;
+		// A MIDI 2.0 registered or assignable controller.
+		void midi2Controller(int16_t port, int16_t channel, vst::Vst::Midi2Controller control, double normalized,
+			vst::int32 offset) noexcept;
 		void programChange(int16_t port, int16_t channel, uint32_t program, vst::int32 offset) noexcept;
 		// A change of a parameter that a MIDI message controls: for the processor, and for the engine's mirror.
 		void mappedChange(vst::Vst::ParamID id, double normalized, vst::int32 offset) noexcept;
 		void addEvent(vst::Vst::Event& event) noexcept;
 		void takeMainThreadChanges() noexcept;
+		// The values from the main thread, without the editor's edits; false if some must wait for the next block.
+		bool takeValues() noexcept;
+		// A process call without audio, as VST3 gives a processor parameter changes, and what it put out.
+		void beginEmptyBlock() noexcept;
+		void runEmptyBlock() noexcept;
+		// [main] Gives the values that wait for the next activation to the processor, which takes them in a process
+		// call only: activates the plugin for an empty block. Does nothing while it is active.
+		void giveWaitingValues();
 		void drainEdits(plugin::EventList* out, bool toProcessor) noexcept;
 		void setContext(
 			const plugin::Process& process, const plugin::TransportSegment& segment, uint32_t start) noexcept;
@@ -300,6 +365,11 @@ namespace gnubase::pluginhost::vst3
 		plugin::Descriptor m_descriptor;
 		plugin::Host& m_host;
 		const std::thread::id m_mainThread = std::this_thread::get_id();
+#ifdef GNUBASE_PLUGINHOST_ARA
+		vst::IPtr<ARA::IPlugInEntryPoint> m_ara; // with m_araEntry, or neither
+		vst::IPtr<ARA::IPlugInEntryPoint2> m_araEntry;
+		std::unique_ptr<ara::Document> m_araDocument; // once openAudioSource gave the plugin its audio
+#endif
 		plugin::HostParams* m_hostParams = nullptr;
 		plugin::HostLatency* m_hostLatency = nullptr;
 		plugin::HostAudioPorts* m_hostAudioPorts = nullptr;
@@ -307,8 +377,10 @@ namespace gnubase::pluginhost::vst3
 		plugin::HostState* m_hostState = nullptr;
 		plugin::HostTrackInfo* m_hostTrackInfo = nullptr;
 		plugin::HostContextMenu* m_hostContextMenu = nullptr;
+		plugin::HostPlayback* m_hostPlayback = nullptr;
 
 		ComponentHandler m_handler{*this};
+		Editor m_editor{m_handler, m_application};
 		vst::IPtr<vst::Vst::IComponent> m_component;
 		vst::IPtr<vst::Vst::IAudioProcessor> m_processor;
 		vst::IPtr<vst::Vst::IEditController> m_controller;
@@ -316,8 +388,13 @@ namespace gnubase::pluginhost::vst3
 		vst::IPtr<vst::Vst::IConnectionPoint> m_controllerConnection;
 		vst::IPtr<vst::Vst::IUnitInfo> m_units;
 		vst::IPtr<vst::Vst::IMidiMapping> m_midiMapping;
+		vst::IPtr<vst::Vst::IMidiMapping2> m_midiMapping2; // replaces m_midiMapping where the controller has it
 		vst::IPtr<vst::Vst::IKeyswitchController> m_keySwitches;
+		vst::IPtr<vst::Vst::INoteExpressionController> m_noteExpressions;
 		vst::IPtr<vst::Vst::ChannelContext::IInfoListener> m_infoListener;
+		std::optional<vst::Vst::ParamID> m_lowLatencyParam;
+		bool m_lowLatency = false;             // the host turned the mode on
+		std::optional<double> m_ownLowLatency; // what the parameter had, if the host switched it on
 		bool m_separateController = false;
 		bool m_initialized = false;
 		bool m_hasContextRequirements = false;
@@ -332,6 +409,8 @@ namespace gnubase::pluginhost::vst3
 		std::vector<std::pair<vst::Vst::ParamID, size_t>> m_paramIndex; // sorted by id
 		// For each event input bus, channel and controller (vst::Vst::kCountCtrlNumber): the mapped parameter.
 		std::vector<vst::Vst::ParamID> m_midiMap;
+		// The parameters of MIDI 2.0's registered and assignable controllers, sorted by midi2Key.
+		std::vector<std::pair<uint64_t, vst::Vst::ParamID>> m_midi2Map;
 		// For each event input bus and channel: the program change parameter of the unit that plays it, or kNoParamId.
 		std::vector<vst::Vst::ParamID> m_programMap;
 		// Changes the plugin reported while active, applied when it is deactivated for the restart it asked for.
@@ -369,6 +448,9 @@ namespace gnubase::pluginhost::vst3
 		rt::SpscQueue<Edit> m_edits{4096}; // main -> audio: editor edits
 		// main -> audio: values the processor has to learn. Sized for the parameter count in init.
 		std::unique_ptr<rt::SpscQueue<Edit>> m_toProcessor = std::make_unique<rt::SpscQueue<Edit>>(4096);
+		// main: while inactive, the latest value of each parameter for the processor, in the order they were set.
+		// activate moves them to m_toProcessor, and a loaded state drops them.
+		std::vector<Edit> m_waitingValues;
 		// audio -> main: values for the controller, the latest per parameter (by index into m_params), and the
 		// indices of those pending. Sized for the parameter count in init.
 		std::vector<ControllerValue> m_controllerValues;

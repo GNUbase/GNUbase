@@ -92,6 +92,7 @@ namespace gnubase::engine
 			if (parameters.contains("tracks"))
 				tracks = parameters.at("tracks").get<std::vector<ObjectId>>();
 			Json events = Json::array();
+			std::string locked; // the name of a locked track with an event that crosses the range
 			for (auto& entry : project.audioEvents)
 			{
 				const ObjectId id = entry.first;
@@ -101,6 +102,11 @@ namespace gnubase::engine
 				const EventSpan span = eventSpan(project, event);
 				if (end <= span.start || start >= span.end)
 					continue;
+				if (trackLocked(project, event.track))
+				{
+					locked = project.trackById.at(event.track).name;
+					continue;
+				}
 				const auto frame = [&project, &span, &event](time::Samples sample)
 				{
 					const auto into = std::llround(eventFrames(
@@ -125,6 +131,7 @@ namespace gnubase::engine
 				changed(event, context);
 				events.push_back(id);
 			}
+			require(!events.empty() || locked.empty(), locked + " is locked");
 			require(!events.empty(), "no audio event on the range's tracks crosses the range");
 			return {{"events", events}};
 		}
@@ -165,7 +172,8 @@ namespace gnubase::engine
 				"Sets the volume curves of the audio events on tracks (ids, default every track) that cross the range "
 				"from start to end (project samples) to volume (dB, -144 to 6, default 0) inside the range, with "
 				"jumps at its edges; outside it they stay as they were. With volume 0, Remove Volume Curve on a "
-				"range: the original level there. A curve left at 0 dB everywhere is none. Returns the events "
+				"range: the original level there. A curve left at 0 dB everywhere is none. Events on locked tracks "
+				"(track.set lock) stay as they are; a range that only such ones cross is refused. Returns the events "
 				"changed.",
 				object({{"start", integer}, {"end", integer}, {"tracks", ids}, {"volume", number}}, {"start", "end"}),
 				eventsResult, false},

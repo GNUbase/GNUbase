@@ -518,15 +518,20 @@
 			if not editor.filling and chain ~= nil and chain ~= editor.arranger.chain then gnubase.arranger.setMode{chain = chain} end
 		end
 
-		-- Enter renames the active chain; an empty name keeps the old one.
+		-- Enter renames the active chain and leaves the field, which then shows the chain's name again (onblur); an
+		-- empty name keeps the old one. Escape leaves the field without a new name (#2963).
 		function editor.renameChain(event)
 			local name = tostring(event.parameters.value or "")
 			local chain = activeChain(editor.arranger)
 			if not event.parameters.linebreak or chain == nil then return end
-			if name == "" then
-				event.current_element:SetAttribute("value", chain.name)
-			elseif name ~= chain.name then
-				gnubase.arranger.setChain{name = name}
+			if name ~= "" and name ~= chain.name then gnubase.arranger.setChain{name = name} end
+			event.current_element:Blur()
+		end
+
+		function editor.chainNameKey(event)
+			if tonumber(event.parameters.key_identifier) == rmlui.key_identifier.ESCAPE then
+				event.current_element:Blur()
+				event:StopPropagation()
 			end
 		end
 
@@ -670,7 +675,7 @@
 		end
 	</script>
 </head>
-<body onload="ArrangerEditor.load(document)" onunload="ArrangerEditor.document = nil" onmouseup="ArrangerEditor.release(event)"
+<body class="panel-window" data-i18n-help="help.dialog.arrangerEditor" onload="ArrangerEditor.load(document)" onunload="ArrangerEditor.document = nil" onmouseup="ArrangerEditor.release(event)"
 	data-i18n-document-title="arrangerEditor.title">
 	<div id="toolbar" class="toolbar">
 		<button id="arranger-mode" class="toggle" title="Activate Arranger Mode" data-i18n-title="arrangerEditor.modeTip" data-i18n="arrangerEditor.mode" onclick="ArrangerEditor.toggleMode()">Arranger Mode</button>
@@ -680,7 +685,7 @@
 		<button id="first-repeat" title="First Repeat of Current Chain Step" data-i18n-title="arrangerEditor.firstRepeatTip" data-i18n="arrangerEditor.firstRepeat" onclick="ArrangerEditor.repeatOf(false)">First Repeat</button>
 		<button id="last-repeat" title="Last Repeat of Current Chain Step" data-i18n-title="arrangerEditor.lastRepeatTip" data-i18n="arrangerEditor.lastRepeat" onclick="ArrangerEditor.repeatOf(true)">Last Repeat</button>
 		<select id="arranger-chain" title="Select Active Chain" data-i18n-title="arrangerEditor.selectChainTip" onchange="ArrangerEditor.setChain(element:GetAttribute('value'))"/>
-		<input type="text" id="chain-name" title="Rename Arranger Chain" data-i18n-title="arrangerEditor.renameChainTip" onchange="ArrangerEditor.renameChain(event)" onfocus="ArrangerEditor.typing = true" onblur="ArrangerEditor.typing = false; ArrangerEditor.refresh()"/>
+		<input type="text" id="chain-name" title="Rename Arranger Chain" data-i18n-title="arrangerEditor.renameChainTip" onchange="ArrangerEditor.renameChain(event)" onkeydown="ArrangerEditor.chainNameKey(event)" onfocus="ArrangerEditor.typing = true" onblur="ArrangerEditor.typing = false; ArrangerEditor.refresh()"/>
 		<button id="new-chain" title="Create New Chain" data-i18n-title="arrangerEditor.newChainTip" data-i18n="arrangerEditor.newChain" onclick="gnubase.arranger.addChain{}">New</button>
 		<button id="duplicate-chain" title="Duplicate Current Chain" data-i18n-title="arrangerEditor.duplicateChainTip" data-i18n="arrangerEditor.duplicateChain" onclick="gnubase.arranger.addChain{duplicate = true}">Duplicate</button>
 		<button id="remove-chain" title="Remove Current Chain" data-i18n-title="arrangerEditor.removeChainTip" data-i18n="common.remove" onclick="gnubase.arranger.removeChain{}">Remove</button>

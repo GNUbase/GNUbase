@@ -56,7 +56,7 @@ EOF
 chmod +x "$tmp/bin/"*
 
 failures=0
-# check <description> <expected exit status> <expected clang-tidy calls so far>: runs the wrapper as CMake does.
+# check <description> <expected exit status> <expected clang-tidy calls so far>: runs the wrapper as tools/clang-tidy-shard.sh does.
 check()
 {
 	PATH=$path "$bash" "$src/tools/clang-tidy-cache.sh" "$tmp/cache" "$tmp/clang-tidy" "$options" \

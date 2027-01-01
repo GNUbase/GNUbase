@@ -2,6 +2,7 @@
 #include "engine/audio/arranger.h"
 
 #include <algorithm>
+#include <limits>
 
 namespace gnubase::engine
 {
@@ -32,6 +33,14 @@ namespace gnubase::engine
 		{
 			return validSection(plan, section) && sectionOf(plan, section).start <= position &&
 				position < sectionOf(plan, section).end;
+		}
+
+		// The section that playback in state plays, or -1 outside the chain.
+		int32_t playingSection(const ArrangerPlan& plan, const ArrangerState& state)
+		{
+			if (validStep(plan, state.step))
+				return stepOf(plan, state.step).section;
+			return state.step < 0 && validSection(plan, state.section) ? state.section : -1;
 		}
 
 		uint64_t stepEvent(const ArrangerPlan& plan, int32_t step)
@@ -173,16 +182,60 @@ namespace gnubase::engine
 		return result;
 	}
 
+	ArrangerPlace arrangerAtChainTime(const ArrangerPlan& plan, time::Samples chainTime) noexcept
+	{
+		time::Samples rest = std::max<time::Samples>(chainTime, 0);
+		time::Samples end = 0;
+		for (size_t s = 0; s < plan.steps.size(); ++s)
+		{
+			if (!validStep(plan, static_cast<int32_t>(s)))
+				continue;
+			const ArrangerSection& section = sectionOf(plan, plan.steps[s].section);
+			const time::Samples length = section.end - section.start;
+			if (length <= 0)
+				continue;
+			end = section.end;
+			const bool forever = plan.steps[s].mode == ArrangerRepeat::Forever;
+			if (forever || rest < length * plan.steps[s].repeats)
+			{
+				const auto repeat =
+					static_cast<int32_t>(std::min<time::Samples>(rest / length, std::numeric_limits<int32_t>::max()));
+				return {static_cast<int32_t>(s), repeat, section.start + (rest % length)};
+			}
+			rest -= length * plan.steps[s].repeats;
+		}
+		return {-1, 0, end + rest};
+	}
+
+	std::optional<time::Samples> arrangerChainTime(
+		const ArrangerPlan& plan, const ArrangerState& state, time::Samples position) noexcept
+	{
+		time::Samples before = 0; // the chain's time at the start of the step looked at
+		time::Samples end = 0;
+		for (size_t s = 0; s < plan.steps.size(); ++s)
+		{
+			if (!validStep(plan, static_cast<int32_t>(s)))
+				continue;
+			const ArrangerSection& section = sectionOf(plan, plan.steps[s].section);
+			const time::Samples length = section.end - section.start;
+			if (length <= 0)
+				continue;
+			if (static_cast<int32_t>(s) == state.step)
+				return before + (length * state.repeat) + (position - section.start);
+			before += length * plan.steps[s].repeats;
+			end = section.end;
+		}
+		if (state.step < 0 && state.section < 0) // past the chain, or located where no event of it holds
+			return before + (position - end);
+		return std::nullopt;
+	}
+
 	ArrangerTurn arrangerNext(const ArrangerPlan& plan, const ArrangerState& state, time::Samples position) noexcept
 	{
 		ArrangerTurn turn;
 		if (!plan.plays())
 			return turn;
-		int32_t current = -1; // the section playing
-		if (validStep(plan, state.step))
-			current = stepOf(plan, state.step).section;
-		else if (state.step < 0 && validSection(plan, state.section))
-			current = state.section;
+		const int32_t current = playingSection(plan, state);
 		// A step or event that waits takes over at the next jump point of the event playing, or at once outside one.
 		const bool pendingStep = validStep(plan, state.pendingStep);
 		if (pendingStep || validSection(plan, state.pendingSection))
@@ -232,6 +285,46 @@ namespace gnubase::engine
 			turn.to = turn.at; // after the chain playback goes on
 		}
 		return turn;
+	}
+
+	bool arrangerReaches(
+		const ArrangerPlan& plan, const ArrangerState& state, time::Samples position, time::Samples point) noexcept
+	{
+		const int32_t current = playingSection(plan, state);
+		const bool pendingStep = validStep(plan, state.pendingStep);
+		const bool pending = pendingStep || validSection(plan, state.pendingSection);
+		if (current < 0 && !pending)
+			return point >= position; // linear
+		time::Samples end = 0;        // of the last section looked at
+		if (current >= 0)
+		{
+			end = sectionOf(plan, current).end;
+			if (point >= position && point < end)
+				return true;
+			if (!pending)
+			{
+				if (state.step < 0)
+					return holds(plan, current, point); // a triggered event loops
+				const ArrangerPlanStep& step = stepOf(plan, state.step);
+				const bool forever = step.mode == ArrangerRepeat::Forever;
+				if ((forever || state.repeat + 1 < step.repeats) && holds(plan, current, point))
+					return true;
+				if (step.mode != ArrangerRepeat::Normal)
+					return false; // it loops, or playback stops after it
+			}
+		}
+		if (pending && !pendingStep)
+			return holds(plan, state.pendingSection, point);
+		for (int32_t s = pendingStep ? state.pendingStep : state.step + 1; validStep(plan, s); ++s)
+		{
+			const ArrangerPlanStep& step = stepOf(plan, s);
+			if (holds(plan, step.section, point))
+				return true;
+			if (step.mode != ArrangerRepeat::Normal)
+				return false;
+			end = sectionOf(plan, step.section).end;
+		}
+		return point >= end; // after the chain playback goes on
 	}
 
 	namespace

@@ -51,19 +51,23 @@ if the document changes meanwhile.
   floating point beyond 24), the estimated fundamental pitch, the RMS of every sample and the highest RMS of 50 ms
   windows 10 ms apart, both as AES17 has them (a full-scale sine is 0 dB). Loudness and true peak come from the loudness
   meter ([metering.md](metering.md)), which the audio is fed through offline: maximum momentary and short-term loudness,
-  integrated loudness, loudness range and the true peak per channel, 4 times oversampled, of up to 8 channels; channels
+  integrated loudness, loudness range and the true peak per channel, 4 times oversampled, of up to 25 channels; channels
   beyond have their sample peak as true peak. Loudness uses WAVEFORMATEXTENSIBLE speaker masks from WAV when their set
   bits match the channel count. FLAC reads the case-insensitive Vorbis comment field specified in [RFC
   9639](https://www.rfc-editor.org/rfc/rfc9639.html#section-8.6.2), or its standard layout without a usable tag. FLAC
-  masks can leave trailing channels unassigned, including every channel with a zero mask; these have unit weight. Vorbis
-  uses its source speaker order for one to eight channels ([Vorbis I, section
-  4.3.9](https://www.xiph.org/vorbis/doc/Vorbis_I_spec.html)), preserving that order in decoded audio. AIFF reads the
+  masks can leave trailing channels unassigned, including every channel with a zero mask; these have unit weight. Ogg
+  Vorbis files of one to eight channels have the speakers of [Vorbis I, section
+  4.3.9](https://www.xiph.org/vorbis/doc/Vorbis_I_spec.html), AAC files those that the stream says. Both are decoded
+  into WAVE's order ([file-import.md](file-import.md), #3117), so the statistics list their channels as L R C LFE Ls Rs,
+  not in the codec's order; Ogg Vorbis files exported from a layout that Vorbis doesn't have count as files without a
+  usable layout. AIFF reads the
   CHAN chunk (Apple's channel layout): its bitmap of the same speaker bits, its channel descriptions' labels, or a
   layout tag of the common layouts from mono to 7.1. A bitmap with fewer bits than channels leaves the trailing channels
   unassigned, with unit weight; a bitmap with more, or descriptions or a tag for another channel count, is ignored.
   Front speakers weigh 1, back and side surrounds 1.41 and LFE 0. LFE still contributes to true peak and its channel
   statistics. Files without a usable layout use the default [channel format](channel-formats.md) for their count, or
-  unit weights for the first eight channels when the count is unknown.
+  unit weights for the first 25 channels when the count is unknown. Top speakers have unit weight. Of an AIFF file's
+  layout only the first eight speakers count; the channels after them have unit weight.
 - **Pitch** (`analysis::PitchEstimator`, also used by Statistics): scans each channel in fixed memory, averaging samples
   down to about 12 kHz and keeping the loudest 2048-sample window by its energy without DC. The window's spectrum
   (Hann-windowed, zero-padded to 8192 points) gives every candidate fundamental from 40 to 2000 Hz a harmonic salience:
@@ -87,11 +91,14 @@ follows its job's progress without waiting on the UI thread, shows failures, and
 Analyze or Auto request cancels the previous job and ignores its later results. Statistics analyzes selected events
 successively, showing each table as it finishes.
 
-Audio > Spectrum Analyzer and Audio > Statistics capture the pool's selected whole clips, including unused clips, when
-the pool has focus in the lower zone. The same commands, `audio.spectrumAnalyzer` and `audio.statistics`, target the
-pool selection in its own window. They are disabled there without selected clips. In the project zone they use selected
-events instead. Analysis creates no events or undo steps; Statistics shows one table per clip and Spectrum Analyzer
-shows the first clip. Existing analysis windows keep their captured sources when raised again.
+The Spectrum Analyzer takes its window title, title bar, labels, channel names, note names, levels and reference
+difference from the string table (`spectrum.*` and `common.*`), as do the native window titles of all three dialogs
+([localization.md](localization.md)). Audio > Spectrum Analyzer and Audio > Statistics capture the pool's selected whole
+clips, including unused clips, when the pool has focus in the lower zone. The same commands, `audio.spectrumAnalyzer`
+and `audio.statistics`, target the pool selection in its own window. They are disabled there without selected clips. In
+the project zone they use selected events instead. Analysis creates no events or undo steps; Statistics shows one table
+per clip and Spectrum Analyzer shows the first clip. Existing analysis windows keep their captured sources when raised
+again.
 
 Audio > Advanced > Detect Silence also opens for the pool's selected clips, including unused ones: the same command,
 `audio.detectSilence`, captures them as whole-clip sources, and the dialog analyzes the whole clip with the same
@@ -177,7 +184,8 @@ retain the channel-count fallback.
   changed project.
 - `tests/audiofunctions_tests.cpp`: FLAC masks including LFE and back-center, case-insensitive names and values, invalid
   values, unassigned channels and the default seven-channel layout; the synthetic `tests/data/surround-lfe.ogg` verifies
-  Vorbis LFE exclusion while its true peak remains measured in the source channel order.
+  Vorbis LFE exclusion while its true peak is measured, on the channel that LFE has in WAVE's order; a 5.1 Ogg Vorbis and
+  a 5.1 AAC file have the loudness of a WAV file with the same speakers.
 
 - `tests/audiofunctions_ui_tests.cpp`: waveform zoom and scroll preserve section counts, scale section geometry and
   preview the frame under the pointer with Mute Gaps; scrollbar clicks do not audition, and threshold handles stay
@@ -216,3 +224,6 @@ retain the channel-count fallback.
   read, and the channel of a stereo clip that its selector chooses; all three dialogs remaining responsive during held
   analysis jobs and cancelling pending analysis or processing when closed; All Channels with a reference across two
   curves, and zoom preserving that reference.
+
+`tests/localizeddialogs_ui_tests.cpp` audits the Spectrum Analyzer in pseudo mode with a stereo clip: its channel
+selector, left and right channel values, All Channels and a reference difference.

@@ -94,4 +94,12 @@ namespace gnubase::engine::dsp
 		const double k = std::tan(omega(sampleRate, frequency) / 2.0);
 		return normalize(k, k, 0.0, 1.0 + k, k - 1.0, 0.0);
 	}
+
+	Biquad Biquad::allPass1(double sampleRate, double frequency)
+	{
+		// (1 - s) / (1 + s) with s = (1 - z^-1) / (k (1 + z^-1)), k = tan(w / 2).
+		const double k = std::tan(omega(sampleRate, frequency) / 2.0);
+		const double a = (k - 1.0) / (k + 1.0);
+		return {a, 1.0, 0.0, a, 0.0};
+	}
 }

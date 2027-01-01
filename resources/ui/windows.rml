@@ -175,7 +175,7 @@
 		end
 	</script>
 </head>
-<body data-i18n-document-title="windowsDialog.title" onload="WindowsDialog.load(document)" onunload="WindowsDialog.document = nil">
+<body data-i18n-help="help.dialog.windows" data-i18n-document-title="windowsDialog.title" onload="WindowsDialog.load(document)" onunload="WindowsDialog.document = nil">
 	<dialog id="windows-dialog">
 		<div class="dialog-titlebar" data-i18n="windowsDialog.title"/>
 		<div class="content">

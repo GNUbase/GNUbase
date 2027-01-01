@@ -20,18 +20,27 @@
 			margin: 8dp 12dp 0 12dp;
 		}
 
+		/* A notice may list something, a line each. */
+		#project-error-message
+		{
+			display: block;
+			white-space: pre-line;
+			max-height: 400dp;
+			overflow-y: auto;
+		}
+
 		.buttons
 		{
 			justify-content: flex-end;
 		}
 	</style>
 </head>
-<body data-i18n-document-title="projectError.title">
+<body data-i18n-help="help.dialog.projectError" data-i18n-document-title="projectError.title">
 	<dialog id="project-error-dialog">
 		<div class="dialog-titlebar" id="project-error-title" data-i18n="projectError.title">Project Error</div>
 		<div class="row" id="project-error-message" data-i18n-user=""></div>
 		<div class="row buttons">
-			<button class="primary" result="ok" data-i18n="common.ok">OK</button>
+			<button class="primary" result="ok" data-i18n="common.ok" data-i18n-help="help.dialog.projectError.ok">OK</button>
 		</div>
 	</dialog>
 </body>

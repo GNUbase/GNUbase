@@ -3,10 +3,13 @@
 // plugin.get, the parameters of the plugins in them, and how they are saved.
 #include "engine/audiofile/audiofile.h"
 #include "engine/document/serialize.h"
+#include "engine/dsp/delay.h"
+#include "engine/dsp/dynamics.h"
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
 #include "engine/processors/gainpan.h"
+#include "engine/processors/modulation.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
@@ -217,6 +220,52 @@ TEST_CASE("plugin.move and plugin.remove rearrange slots within and between chan
 	CHECK(run(client, "project.get").at("slots") == before.at("slots"));
 }
 
+TEST_CASE("plugin.copy copies a slot's effect with its settings to a slot of any channel", "[unit]")
+{
+	// Reference manual pp. 546, 558.
+	Engine engine;
+	Client client(engine);
+	const TestTrack audio = addTrack(client, "audio");
+	const TestTrack group = addTrack(client, "group");
+	const ObjectId a = insert(client, audio.channel, "builtin:gainPan");
+	const ObjectId b = insert(client, audio.channel, "builtin:gate");
+	run(client, "parameter.set", {{"channel", audio.channel}, {"target", pluginTarget(a, 0)}, {"value", -6.0}});
+	run(client, "plugin.set",
+		{{"slot", a}, {"bypass", true}, {"sideChain", {{{"channel", group.channel}, {"level", -3.0}}}}});
+	run(client, "automationLane.add", {{"track", audio.track}, {"target", pluginTarget(a, 0)}});
+	const Json source = run(client, "plugin.get", {{"slot", a}}).at("slot");
+
+	// Onto a slot that has an effect: that one moves down.
+	const Json copy = run(client, "plugin.copy", {{"slot", a}, {"index", 1}}).at("slot");
+	const ObjectId copied = copy.at("id").get<ObjectId>();
+	CHECK(copied != a);
+	CHECK(slotIds(client, audio.channel) == std::vector<ObjectId>{a, copied, b});
+	CHECK(copy.at("plugin") == "builtin:gainPan");
+	CHECK(copy.at("bypass") == true);
+	CHECK(copy.at("parameters") == source.at("parameters"));
+	CHECK(source.contains("sideChain"));
+	CHECK(!copy.contains("sideChain"));
+	CHECK(run(client, "automationLane.list", {{"track", audio.track}}).at("lanes").size() == 1);
+	CHECK(run(client, "plugin.get", {{"slot", a}}).at("slot") == source);
+	CHECK(run(client, "history.get").at("steps").back().at("action") == "Copy plugin");
+
+	// To another channel, and back in one undo step.
+	run(client, "plugin.copy", {{"slot", b}, {"channel", group.channel}, {"index", 0}});
+	REQUIRE(slotIds(client, group.channel).size() == 1);
+	CHECK(slotIds(client, audio.channel).size() == 3);
+	run(client, "history.undo");
+	CHECK(slotIds(client, group.channel).empty());
+
+	const TestTrack midi = addTrack(client, "midi");
+	CHECK_THAT(reject(client, "plugin.copy", {{"slot", a}, {"channel", midi.channel}, {"index", 0}}),
+		ContainsSubstring("MIDI"));
+	CHECK_THAT(reject(client, "plugin.copy", {{"slot", a}, {"index", 4}}), ContainsSubstring("index"));
+	CHECK_THAT(reject(client, "plugin.copy", {{"slot", 9999}, {"index", 0}}), ContainsSubstring("9999"));
+	while (slotIds(client, audio.channel).size() < 16)
+		run(client, "plugin.copy", {{"slot", b}, {"index", 0}});
+	CHECK_THAT(reject(client, "plugin.copy", {{"slot", b}, {"index", 0}}), ContainsSubstring("16"));
+}
+
 TEST_CASE("plugin.set bypasses or deactivates a slot's plugin as one undo step", "[unit]")
 {
 	Engine engine;
@@ -246,6 +295,43 @@ TEST_CASE("plugin.set bypasses or deactivates a slot's plugin as one undo step",
 	CHECK(changed.at("active") == true);
 	CHECK(changed.at("index") == 0);
 	CHECK_THAT(reject(client, "plugin.set", {{"slot", 9999}, {"bypass", true}}), ContainsSubstring("9999"));
+}
+
+TEST_CASE("plugin.setAllowWindowResize keeps the setting per plugin", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const TestTrack audio = addTrack(client, "audio");
+	const ObjectId slot = insert(client, audio.channel, "builtin:eq");
+	const auto setting = [&]
+	{ return run(client, "settings.get", {{"key", "plugins.allowWindowResize"}}).at("value"); };
+	CHECK(setting() == Json::object());
+
+	const Json allowed = run(client, "plugin.setAllowWindowResize", {{"slot", slot}, {"allow", true}});
+	CHECK(allowed == Json{{"plugin", "builtin:eq"}, {"allow", true}});
+	CHECK(setting() == Json{{"builtin:eq", true}});
+	// The setting is per plugin, not per slot.
+	const ObjectId other = insert(client, audio.channel, "builtin:gainPan");
+	run(client, "plugin.setAllowWindowResize", {{"slot", other}, {"allow", true}});
+	CHECK(setting() == Json{{"builtin:eq", true}, {"builtin:gainPan", true}});
+	const Json removed = run(client, "plugin.setAllowWindowResize", {{"slot", slot}, {"allow", false}});
+	CHECK(removed == Json{{"plugin", "builtin:eq"}, {"allow", false}});
+	CHECK(setting() == Json{{"builtin:gainPan", true}});
+	CHECK_THAT(
+		reject(client, "plugin.setAllowWindowResize", {{"slot", 9999}, {"allow", true}}), ContainsSubstring("9999"));
+}
+
+TEST_CASE("plugin.setEditorOwner names the window that the plugins' editors stay in front of", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	CHECK(engine.pluginHosts().editorOwner().empty());
+	CHECK(run(client, "plugin.setEditorOwner", {{"window", "exported-7"}}) == Json{{"window", "exported-7"}});
+	CHECK(engine.pluginHosts().editorOwner() == "exported-7");
+	run(client, "plugin.setEditorOwner", {{"window", ""}});
+	CHECK(engine.pluginHosts().editorOwner().empty());
+	CHECK_THAT(
+		reject(client, "plugin.setEditorOwner", {{"window", std::string(1025, 'x')}}), ContainsSubstring("window"));
 }
 
 TEST_CASE("the parameters of a slot's plugin are a channel's parameters", "[unit]")
@@ -639,9 +725,23 @@ TEST_CASE("plugin.set split routes a slot's stereo output to two mono channels",
 	CHECK(run(client, "plugin.get", {{"slot", gain}}).at("slot").at("split") ==
 		Json{{"left", left.channel}, {"right", left.channel}});
 
+	// One side alone keeps the other, and its destination must be a mono channel too.
+	run(client, "plugin.set", {{"slot", gain}, {"split", {{"left", right.channel}}}});
+	CHECK(run(client, "plugin.get", {{"slot", gain}}).at("slot").at("split") ==
+		Json{{"left", right.channel}, {"right", left.channel}});
+	run(client, "plugin.set", {{"slot", gain}, {"split", {{"right", right.channel}}}});
+	CHECK(run(client, "plugin.get", {{"slot", gain}}).at("slot").at("split") ==
+		Json{{"left", right.channel}, {"right", right.channel}});
+	CHECK_THAT(reject(client, "plugin.set", {{"slot", gain}, {"split", {{"left", stereo.channel}}}}),
+		ContainsSubstring("mono"));
+	CHECK_THAT(reject(client, "plugin.set", {{"slot", gain}, {"split", Json::object()}}),
+		ContainsSubstring("left, right or both"));
+
 	// Off again with null.
 	run(client, "plugin.set", {{"slot", gain}, {"split", nullptr}});
 	CHECK(!run(client, "plugin.get", {{"slot", gain}}).at("slot").contains("split"));
+	CHECK_THAT(reject(client, "plugin.set", {{"slot", gain}, {"split", {{"right", right.channel}}}}),
+		ContainsSubstring("both left and right"));
 
 	// A loop through another slot's split is refused, whichever end is set last: a mono source whose slot splits to a
 	// mono group that plays into an effect channel whose own slot splits back to the source.
@@ -1101,6 +1201,18 @@ TEST_CASE("instrument.setSideChain routes side-chain sources into a hosted instr
 	REQUIRE(loaded != nullptr);
 	CHECK(loaded->at("instrumentSideChain") == sources);
 
+	// A lower maximum volume brings its level down, as a file that has it higher does (#2956).
+	run(client, "project.set", {{"maxVolume", 12.0}});
+	run(client, "instrument.setSideChain",
+		{{"channel", destination.channel},
+			{"sideChain", Json::array({{{"channel", source.channel}, {"level", 10.0}}})}});
+	Json loud = run(client, "project.get");
+	run(client, "project.set", {{"maxVolume", 6.0}});
+	const Json loweredProject = run(client, "project.get");
+	CHECK(channelJson(loweredProject, destination.channel)->at("instrumentSideChain")[0].at("level") == 6.0);
+	loud["maxVolume"] = 6.0;
+	CHECK(toJson(projectFromJson(loud)).at("channels") == toJson(projectFromJson(loweredProject)).at("channels"));
+
 	// The loop check knows the side-chain edge.
 	CHECK_THAT(reject(client, "channel.set", {{"channel", destination.channel}, {"output", source.channel}}),
 		ContainsSubstring("would make a loop"));
@@ -1260,4 +1372,268 @@ TEST_CASE("the audio engine renders a project with a side-chain from another cha
 						  .at(0)
 						  .at("peak");
 	CHECK(peak.get<double>() > 0.1);
+}
+
+TEST_CASE("a built-in effect's side-chain input takes its signal from another channel", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const gnubase::test::TempDir dir;
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+
+	// A track that plays a constant sample level for the whole export, 100 ms unless frames says otherwise.
+	const auto addConstant = [&](const char* name, float level, uint32_t length = 4800)
+	{
+		const TestTrack track = addTrack(client, "audio");
+		run(client, "track.set", {{"track", track.track}, {"timeBase", "linear"}});
+		gnubase::test::Audio audio;
+		audio.samples.assign(length, level);
+		const std::filesystem::path file = dir.path() / (std::string(name) + ".wav");
+		gnubase::test::writeWav(file, audio);
+		const ObjectId media =
+			run(client, "media.add", {{"path", file.u8string()}}).at("media").at("id").get<ObjectId>();
+		const ObjectId clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id").get<ObjectId>();
+		run(client, "audioEvent.add",
+			{{"track", track.track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", length}});
+		return track;
+	};
+
+	// The peak of the export's last 10 ms, once the effect has settled.
+	const auto exportedPeak = [&](const char* name, uint32_t end = 2400)
+	{
+		const Json started = run(client, "mixdown.export",
+			{{"folder", dir.path().u8string()}, {"name", name}, {"start", 0}, {"end", end},
+				{"sampleFormat", "float32"}});
+		const Json job = gnubase::test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
+		INFO(job.dump());
+		REQUIRE(job.at("state") == "done");
+		const std::unique_ptr<AudioFileReader> reader =
+			AudioFileReader::open(job.at("result").at("files").at(0).at("path").get<std::string>());
+		const auto frames = static_cast<size_t>(reader->info().frames);
+		const auto channels = static_cast<size_t>(reader->info().channels);
+		std::vector<float> samples(frames * channels);
+		REQUIRE(reader->read(samples.data(), frames) == frames);
+		const size_t first = frames > 480 ? frames - 480 : 0;
+		float peak = 0.0f;
+		for (size_t frame = first; frame < frames; ++frame)
+			for (size_t c = 0; c < channels; ++c)
+				peak = std::max(peak, std::abs(samples[(frame * channels) + c]));
+		return peak;
+	};
+
+	const auto setParameter = [&](ObjectId channel, ObjectId slot, uint32_t parameter, double value)
+	{
+		run(client, "parameter.set",
+			{{"channel", channel}, {"target", pluginTarget(slot, parameter)}, {"value", value}});
+	};
+
+	SECTION("the compressor's detector follows the side-chain signal")
+	{
+		const TestTrack source = addConstant("source", 0.5f);            // -6 dB
+		const TestTrack destination = addConstant("destination", 0.01f); // -40 dB, below the threshold
+		run(client, "channel.set", {{"channel", source.channel}, {"output", 0}});
+		const ObjectId slot = insert(client, destination.channel, "builtin:compressor");
+		gnubase::test::waitForPlugin(client, slot);
+		setParameter(destination.channel, slot, dsp::Compressor::Threshold, -30.0);
+		setParameter(destination.channel, slot, dsp::Compressor::Ratio, 20.0);
+		setParameter(destination.channel, slot, dsp::Compressor::Knee, 0.0);
+		setParameter(destination.channel, slot, dsp::Compressor::Attack, 1.0);
+		setParameter(destination.channel, slot, dsp::Compressor::Release, 10.0);
+		setParameter(destination.channel, slot, dsp::Compressor::Makeup, 0.0);
+
+		const Json routing = run(client, "plugin.sideChainRouting", {{"slot", slot}});
+		REQUIRE(routing.at("inputs").size() == 1);
+		CHECK(routing.at("inputs").at(0).at("input") == 0);
+		CHECK(routing.at("inputs").at(0).at("name") == "Side-chain In");
+		CHECK(routing.at("inputs").at(0).at("channels") == 2);
+		CHECK(routing.at("enabled") == false);
+
+		// Without a side-chain the quiet main signal passes uncompressed.
+		const float plain = exportedPeak("compressor-plain");
+		CHECK(plain > 0.009);
+		CHECK(plain < 0.011);
+
+		run(client, "plugin.set",
+			{{"slot", slot},
+				{"sideChain", Json::array({{{"input", 0}, {"channel", source.channel}, {"level", 0.0}}})}});
+		const Json routed = run(client, "plugin.sideChainRouting", {{"slot", slot}});
+		CHECK(routed.at("enabled") == true);
+		REQUIRE(routed.at("routes").size() == 1);
+		CHECK(routed.at("routes").at(0).at("type") == "source");
+		CHECK(routed.at("routes").at(0).at("channel") == source.channel);
+		// The loud side-chain drives the gain reduction of the quiet destination signal.
+		const float compressed = exportedPeak("compressor-sidechain");
+		CHECK(compressed < 0.002);
+		CHECK(compressed > 0.0003);
+
+		run(client, "plugin.set", {{"slot", slot}, {"sideChainEnabled", false}});
+		CHECK(run(client, "plugin.sideChainRouting", {{"slot", slot}}).at("enabled") == false);
+		const float disabled = exportedPeak("compressor-off");
+		CHECK(disabled > 0.009);
+		CHECK(disabled < 0.011);
+	}
+
+	SECTION("the gate opens by its side-chain signal")
+	{
+		const TestTrack source = addConstant("gate-source", 0.5f);
+		const TestTrack destination = addConstant("gate-destination", 0.01f); // below the gate threshold
+		run(client, "channel.set", {{"channel", source.channel}, {"output", 0}});
+		const ObjectId slot = insert(client, destination.channel, "builtin:gate");
+		gnubase::test::waitForPlugin(client, slot);
+		setParameter(destination.channel, slot, dsp::Gate::Threshold, -30.0);
+		setParameter(destination.channel, slot, dsp::Gate::Range, -80.0);
+		setParameter(destination.channel, slot, dsp::Gate::Attack, 0.1);
+		setParameter(destination.channel, slot, dsp::Gate::Hold, 0.0);
+		setParameter(destination.channel, slot, dsp::Gate::Release, 10.0);
+
+		const float closed = exportedPeak("gate-closed");
+		CHECK(closed < 1e-4);
+
+		run(client, "plugin.set",
+			{{"slot", slot},
+				{"sideChain", Json::array({{{"input", 0}, {"channel", source.channel}, {"level", 0.0}}})}});
+		const float open = exportedPeak("gate-open");
+		CHECK(open > 0.009);
+		CHECK(open < 0.011);
+
+		run(client, "plugin.set", {{"slot", slot}, {"sideChainEnabled", false}});
+		CHECK(exportedPeak("gate-off") < 1e-4);
+	}
+
+	SECTION("the tremolo's modulation follows its side-chain signal")
+	{
+		// Reference manual pp. 558: the side-chain bypasses the LFO and modulates by its envelope.
+		const TestTrack source = addConstant("tremolo-source", 0.5f, 14400);
+		const TestTrack destination = addConstant("tremolo-destination", 0.5f, 14400);
+		run(client, "channel.set", {{"channel", source.channel}, {"output", 0}});
+		const ObjectId slot = insert(client, destination.channel, "builtin:tremolo");
+		gnubase::test::waitForPlugin(client, slot);
+		setParameter(destination.channel, slot, processors::modulation::Tremolo::Rate, 1.0);
+		setParameter(destination.channel, slot, processors::modulation::Tremolo::Depth, 100.0);
+		setParameter(destination.channel, slot, processors::modulation::Tremolo::Threshold, -40.0);
+
+		const float free = exportedPeak("tremolo-free", 14400);
+		CHECK(free > 0.45);
+		CHECK(free < 0.53);
+
+		run(client, "plugin.set",
+			{{"slot", slot},
+				{"sideChain", Json::array({{{"input", 0}, {"channel", source.channel}, {"level", 0.0}}})}});
+		const float driven = exportedPeak("tremolo-sidechain", 14400);
+		CHECK(driven > 0.23);
+		CHECK(driven < 0.27);
+
+		run(client, "plugin.set", {{"slot", slot}, {"sideChainEnabled", false}});
+		const float restored = exportedPeak("tremolo-off", 14400);
+		CHECK(restored > 0.45);
+		CHECK(restored < 0.53);
+	}
+
+	SECTION("the delay's echoes are ducked by its side-chain signal")
+	{
+		// Reference manual pp. 558-559: a delay that plays only in the gaps of another track. Its echoes take 100 ms,
+		// so their first repeat arrives once the duck is all the way down, and the source outlasts them.
+		const TestTrack source = addConstant("delay-source", 0.5f, 9600); // -6 dB, above the -40 dB threshold
+		const TestTrack destination = addConstant("delay-destination", 0.1f);
+		run(client, "channel.set", {{"channel", source.channel}, {"output", 0}});
+		const ObjectId slot = insert(client, destination.channel, "builtin:delay");
+		gnubase::test::waitForPlugin(client, slot);
+		setParameter(destination.channel, slot, dsp::Delay::Time, 100.0);
+		setParameter(destination.channel, slot, dsp::Delay::Sync, 0.0);
+		setParameter(destination.channel, slot, dsp::Delay::Feedback, 0.0);
+		setParameter(destination.channel, slot, dsp::Delay::Mix, 100.0);
+		setParameter(destination.channel, slot, dsp::Delay::PingPong, 0.0);
+
+		// Without a side-chain the echoes play the sample's level.
+		const float plain = exportedPeak("delay-plain", 9600);
+		CHECK(plain > 0.099);
+		CHECK(plain < 0.101);
+
+		run(client, "plugin.set",
+			{{"slot", slot},
+				{"sideChain", Json::array({{{"input", 0}, {"channel", source.channel}, {"level", 0.0}}})}});
+		CHECK(exportedPeak("delay-ducked", 9600) < 1e-4);
+
+		// Switching the side-chain off brings the echoes back.
+		run(client, "plugin.set", {{"slot", slot}, {"sideChainEnabled", false}});
+		const float restored = exportedPeak("delay-restored", 9600);
+		CHECK(restored > 0.099);
+		CHECK(restored < 0.101);
+	}
+}
+
+TEST_CASE("a built-in gate leaves its side-chain input off when the last source or switch is gone", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const gnubase::test::TempDir dir;
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 2}});
+
+	// A track that plays a constant sample level, long enough for every render below.
+	const auto addConstant = [&](const char* name, float level)
+	{
+		const TestTrack track = addTrack(client, "audio");
+		run(client, "track.set", {{"track", track.track}, {"timeBase", "linear"}});
+		gnubase::test::Audio audio;
+		audio.samples.assign(48000, level);
+		const std::filesystem::path file = dir.path() / (std::string(name) + ".wav");
+		gnubase::test::writeWav(file, audio);
+		const ObjectId media =
+			run(client, "media.add", {{"path", file.u8string()}}).at("media").at("id").get<ObjectId>();
+		const ObjectId clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id").get<ObjectId>();
+		run(client, "audioEvent.add",
+			{{"track", track.track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 48000}});
+		return track;
+	};
+
+	const TestTrack destination = addConstant("gate-plays", 0.5f); // above the gate's threshold
+	const TestTrack source = addConstant("gate-silent-source", 0.0f);
+	run(client, "channel.set", {{"channel", source.channel}, {"output", 0}});
+	const ObjectId slot = insert(client, destination.channel, "builtin:gate");
+	gnubase::test::waitForPlugin(client, slot);
+	const auto setParameter = [&](uint32_t parameter, double value)
+	{
+		run(client, "parameter.set",
+			{{"channel", destination.channel}, {"target", pluginTarget(slot, parameter)}, {"value", value}});
+	};
+	setParameter(dsp::Gate::Threshold, -30.0);
+	setParameter(dsp::Gate::Range, -80.0);
+	setParameter(dsp::Gate::Attack, 0.1);
+	setParameter(dsp::Gate::Hold, 0.0);
+	setParameter(dsp::Gate::Release, 1.0);
+
+	run(client, "transport.play");
+	int64_t rendered = 0;
+	// Renders through the device and returns the peak of the last 10 ms it played.
+	const auto renderPeak = [&]()
+	{
+		run(client, "audio.render", {{"frames", 4800}});
+		rendered += 4800;
+		const std::vector<float> samples =
+			run(client, "audio.capture", {{"channel", 0}, {"start", rendered - 480}, {"frames", 480}})
+				.at("samples")
+				.get<std::vector<float>>();
+		float peak = 0.0f;
+		for (const float sample : samples)
+			peak = std::max(peak, std::abs(sample));
+		return peak;
+	};
+
+	// The main signal opens the gate while the side-chain input is off.
+	CHECK(renderPeak() > 0.4f);
+
+	// A silent side-chain source closes it.
+	run(client, "plugin.set",
+		{{"slot", slot}, {"sideChain", Json::array({{{"input", 0}, {"channel", source.channel}, {"level", 0.0}}})}});
+	CHECK(renderPeak() < 1e-4f);
+
+	// Removing the last source switches the side-chain input off, so the main signal opens the gate again.
+	run(client, "plugin.set", {{"slot", slot}, {"sideChain", Json::array()}});
+	CHECK(renderPeak() > 0.4f);
+
+	// The switch with no source closes it too; undoing the switch opens it again.
+	run(client, "plugin.set", {{"slot", slot}, {"sideChainEnabled", true}});
+	CHECK(renderPeak() < 1e-4f);
+	run(client, "history.undo");
+	CHECK(renderPeak() > 0.4f);
 }

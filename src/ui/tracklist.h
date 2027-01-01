@@ -4,6 +4,7 @@
 #include "engine/engine.h"
 #include "ui/enginebinding.h"
 #include "ui/eventdisplay.h"
+#include "ui/instrumentchoices.h"
 #include "ui/mixer.h"
 #include "ui/stringtable.h"
 
@@ -34,6 +35,9 @@ namespace gnubase::ui
 	// control.
 	std::string trackControlRml(const StringTable& strings, const std::string& control);
 
+	class MeterReader;
+	class TrackMeters;
+
 	// Fills an element of a document with a row per track of the event display's project, at its lanes' heights and
 	// scrolled with them: a <listview multiple> with a tree row (<listitem>) per track, whose value is the track's id,
 	// with its name (.track-name) and its controls (button.toggle with a control attribute) in its controls area
@@ -50,7 +54,8 @@ namespace gnubase::ui
 	class TrackList final : private Rml::EventListener
 	{
 	public:
-		TrackList(EventDisplay& display, EngineBinding& binding, const StringTable& strings, Rml::Element& root);
+		TrackList(EventDisplay& display, EngineBinding& binding, MeterReader& meters, const StringTable& strings,
+			Rml::Element& root);
 		~TrackList() override;
 		TrackList(const TrackList&) = delete;
 		TrackList& operator=(const TrackList&) = delete;
@@ -59,11 +64,25 @@ namespace gnubase::ui
 
 		// The selected tracks, top to bottom, and selecting them (the list view's value).
 		std::vector<uint64_t> selection() const;
+		// The same with the selected rows of input and output busses (#2761), whose ids the automation functions take
+		// as tracks'; everything else works on tracks only.
+		std::vector<uint64_t> selectedRows() const;
 		void select(const std::vector<uint64_t>& tracks);
+		// Runs listener whenever tracks are selected, by select or by the user in the list, also the same ones again.
+		void onSelected(std::function<void()> listener) { m_onSelected = std::move(listener); }
+		// Selects tracks that the user just added in this window and scrolls them into view, opening the folders they
+		// are in, once the display's project has them; another selection before that drops them.
+		void selectAdded(const std::vector<uint64_t>& tracks);
+		// Whether the track is in the list: not one that the track visibility hides (a folded folder's tracks are).
+		bool shows(uint64_t track) const;
 		// The selected automation tracks' lanes (#125): a click on an automation track's row, beside its buttons,
-		// selects it, Ctrl or Shift adds or removes it, a click on a track's own row deselects them. Unadded lanes
-		// (#1918) only with unadded, for the paste, which adds them: they have no automation to copy.
+		// selects it, Ctrl or Shift adds or removes it, a click on a track's own row deselects them. So do presses in
+		// the event display: one on an automation track selects it, a right click elsewhere deselects them. Unadded
+		// lanes (#1918) only with unadded, for the paste, which adds them: they have no automation to copy.
 		std::vector<uint64_t> selectedLanes(bool unadded = false) const;
+		// Deselects them, as a click on a track's own row does: for the user selecting tracks elsewhere, e.g. in a
+		// mixer.
+		void deselectLanes();
 		// The element in a track's row that hosts its in-place editor's keyboard (#1766, reference manual p. 1259):
 		// the .track-keyboard at the row's right edge, while the track's in-place editor is open, else null. The
 		// in-place editor fills it with the keyboard (ui/inplaceeditor.h, ui/keyeditor.h).
@@ -102,7 +121,10 @@ namespace gnubase::ui
 		// Down, in the list too, which also select the first event on the new track while the event display has one
 		// selected, unless ui.upDownSelectsTracksOnly), track.rename (the first selected track),
 		// track.removeSelected (asks first for tracks that aren't empty, see warnsBeforeRemoving),
-		// track.duplicateSelected, track.disableSelected, track.enableSelected, track.toggleFolding (the selected
+		// track.muteSelected, track.soloSelected, track.recordEnableSelected, track.monitorSelected and
+		// track.writeSelected (the selected tracks' switches, toggleSelected),
+		// track.duplicateSelected, track.disableSelected, track.enableSelected, track.setRecordFolderSelected (asks for
+		// the folder that the selected audio tracks record into), track.toggleFolding (the selected
 		// folders), track.foldAll, track.unfoldAll and track.flipFolding; track.freezeSelected (freezes the selected
 		// audio and instrument tracks, or unfreezes them if every one is frozen), track.freezeSelectedSettings (the
 		// same, asking for its options first in the document's freeze-options.rml or unfreeze-options.rml),
@@ -127,6 +149,8 @@ namespace gnubase::ui
 		// plugin and the track's parameters; Read (.automation-read), Write (.automation-write: .checked while the lane
 		// writes, .writing while a write pass runs on it) and Append Automation Track (.automation-append).
 		const std::map<std::string, std::function<void()>>& actions() const { return m_actions; }
+		// Whether track.removeSelected's question about tracks that aren't empty is open.
+		bool asksToRemove() const { return m_removeDialog.get() != nullptr; }
 		// A marker track's controls (reference manual pp. 422-423): Add Position Marker (addPositionMarker) at the
 		// cursor, Add Cycle Marker (addCycleMarker) at the locators, Activate Track (activateMarkerTrack, .checked on
 		// the active one), and the drop-down lists of its markers Locate (markerLocate), which locates to the marker
@@ -136,6 +160,12 @@ namespace gnubase::ui
 		void onMarker(std::function<void(uint64_t marker, bool rename)> listener) { m_onMarker = std::move(listener); }
 		// The arranger track's Open Arranger Editor (arrangerEditor, reference manual p. 164) calls the listener.
 		void onArrangerEditor(std::function<void()> listener) { m_onArrangerEditor = std::move(listener); }
+		// An instrument track's Edit Instrument (editInstrument, reference manual p. 194) calls the listener with its
+		// channel.
+		void onEditInstrument(std::function<void(uint64_t channel)> listener)
+		{
+			m_onEditInstrument = std::move(listener);
+		}
 		// Signature Track Options' click pattern items (reference manual p. 163) call the listener with
 		// copyClickPattern, pasteClickPattern, applyClickPattern, resetClickPattern or showClickPatterns, which reads
 		// Hide Click Patterns while they are shown (ui::SignatureLane).
@@ -143,11 +173,11 @@ namespace gnubase::ui
 		{
 			m_onClickPatternOption = std::move(listener);
 		}
-		// How the render dialog's File Path chooses a folder: in a file dialog, then calls back with it.
-		void onChooseFolder(std::function<void(std::function<void(const std::string&)>)> chooser)
-		{
-			m_chooseFolder = std::move(chooser);
-		}
+		// How the render dialog's File Path and Set Record Folder choose a folder: in a file dialog with the title,
+		// then calls back with it.
+		using ChooseFolder =
+			std::function<void(const std::string& title, std::function<void(const std::string& folder)> chosen)>;
+		void onChooseFolder(ChooseFolder chooser) { m_chooseFolder = std::move(chooser); }
 		// Freeze Channel in the inspector and the mixer (reference manual pp. 220, 991-993), for one track: opens
 		// the document's freeze-options.rml for an audio or instrument track that isn't frozen, else
 		// unfreeze-options.rml for a frozen one. The dialog loads into the window of from, or the track list's own
@@ -169,9 +199,10 @@ namespace gnubase::ui
 		enum class Drag : uint8_t
 		{
 			None,
-			Pressed, // on a row, not moved yet
-			Move,    // moves the selected tracks
-			Height,  // a row's lower edge
+			Pressed,          // on a row, not moved yet
+			Move,             // moves the selected tracks
+			Height,           // a row's lower edge
+			AutomationHeight, // an automation track's lower edge
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -212,6 +243,8 @@ namespace gnubase::ui
 		const Row* rowOf(Rml::Element* element) const;
 		Rml::Element* rowElement(uint64_t track) const;
 		const engine::Json* channelOf(const Row& row) const;
+		// Whether it has automation tracks: a track with a channel, or a bus.
+		static bool automatable(const Row& row) { return row.channel != 0 || row.type == "bus"; }
 		std::vector<std::string> controlsOf(const Row& row) const;
 		// A click on a track control, the button that was clicked; solo takes Ctrl (exclusive) and Alt (solo defeat),
 		// see soloClick. A switch goes from what its button shows and shows what it sends at once (#1852).
@@ -222,6 +255,15 @@ namespace gnubase::ui
 		// done: a refused command shows the engine's state again.
 		std::function<void(const engine::Result&)> showClick(
 			Rml::Element& button, uint64_t track, const std::string& name, bool checked, bool defeated = false);
+		// The same without the button, for a switch that a command changed: showState shows it.
+		std::function<void(const engine::Result&)> switchSent(
+			uint64_t track, const std::string& name, bool checked, bool defeated);
+		// Whether a track's switch is on, by the display's project: mute, solo, record, monitor, write and the other
+		// channel switches, and the chord and transpose tracks' own.
+		bool switchedOn(const Row& row, const engine::Json& track, const std::string& name) const;
+		// Mute, Solo, Record Enable, Monitor and Write of the selected tracks (reference manual pp. 1562-1564): all on
+		// if one of them is off, else all off, as one undo step. Tracks without the switch are left out.
+		void toggleSelected(const std::string& name, const std::string& description);
 		// The click a switch shows instead of the display's project, or null once the project has caught up with it.
 		const PendingClick* pendingClick(uint64_t track, const std::string& name) const;
 		// A marker chosen in a marker track's Locate, Cycle or Zoom list.
@@ -244,11 +286,18 @@ namespace gnubase::ui
 		// The patch a MIDI track's Programs chose (channel.set program and bank), or the program an instrument track's
 		// chose (instrument.loadProgram).
 		void programChange(Rml::Element& control, const std::string& value);
+		void instrumentChange(Rml::Element& control, const std::string& value); // channel.set instrument
 		void step(int direction);
 		void reveal(uint64_t track); // scrolls the display so that the track's lane shows
+		void showAdded();            // selectAdded's tracks, if the project has them
 		void finishRename(bool keep);
 
 		void mouseDown(Rml::Event& event);
+		// What a press on the target at y, in the window's pixels, sizes: the row of the automation track or the
+		// listitem of the track whose lower edge is there, null where a press does something else.
+		Rml::Element* heightEdge(Rml::Element* target, float y) const;
+		// Gives the element whose lower edge is under the mouse the resize cursor (setPointer).
+		void showHeightEdge(Rml::Element* edge);
 		void mouseMove(Rml::Event& event);
 		void mouseUp(Rml::Event& event);
 		// Where a drag at y (window pixels) drops: the folder to go into and the track to go before (0: the end).
@@ -327,6 +376,7 @@ namespace gnubase::ui
 		EngineBinding& m_binding;
 		const StringTable& m_strings;
 		UserFramesSetting m_userFrames;
+		InstrumentChoices m_instruments; // for instrument tracks' Instrument and Programs
 		std::string m_stepOwner;
 		std::string m_outputStep;
 		widgets::Options m_outputPorts;
@@ -351,10 +401,12 @@ namespace gnubase::ui
 		std::set<uint64_t> m_selectedLanes;      // the selected automation tracks' lanes
 		bool m_automationCopied = false;
 		std::set<uint64_t>
-			m_writing;             // the automation lanes write passes run on (automation.writing), for the W buttons
-		std::vector<Row> m_tracks; // every track in the project's order
+			m_writing; // the automation lanes write passes run on (automation.writing), for the W buttons
+		std::map<uint64_t, double> m_writingDeltas; // and their writing lanes' deviation from the previous curve
+		std::vector<Row> m_tracks;                  // every track in the project's order
 		std::map<uint64_t, size_t> m_index;
 		std::set<uint64_t> m_folded;
+		int m_foldsSent = 0; // the list's own changes of the folded folders that the engine hasn't answered yet
 		std::set<uint64_t> m_filtered;                    // what the track visibility hides (#166)
 		engine::Json m_controls = engine::Json::object(); // ui.trackControls
 		engine::Json m_widths = engine::Json::object();   // ui.trackWidths
@@ -362,10 +414,9 @@ namespace gnubase::ui
 		engine::Json m_presets = engine::Json::object();  // ui.trackControlPresets
 		// ui.trackWidths defaults by type, from settings.list; until they arrive the rows keep their style sheet widths
 		engine::Json m_defaultWidths = engine::Json::object();
-		std::string m_tempoType = "auto";                   // editing.tempoType
-		engine::Json m_devices = engine::Json::object();    // midi.devices, for Programs
-		bool m_devicesKnown = false;                        // settings.changed came before settings.get's answer
-		engine::Json m_processors = engine::Json::object(); // processor.list by id, for instruments' Programs
+		std::string m_tempoType = "auto";                // editing.tempoType
+		engine::Json m_devices = engine::Json::object(); // midi.devices, for Programs
+		bool m_devicesKnown = false;                     // settings.changed came before settings.get's answer
 		// The rows' Current Tempo and Type of New Tempo Points, kept by showState so that a frame doesn't search for
 		// them (#1406); one whose row went is null.
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_tempoFields;
@@ -395,8 +446,10 @@ namespace gnubase::ui
 		Drag m_drag = Drag::None;
 		uint64_t m_dragTrack = 0;
 		float m_dragY = 0.0F;                     // where it started, in the window's pixels
+		uint64_t m_dragLane = 0;                  // the automation track whose lower edge drags, its lane
 		double m_dragHeight = 0.0;                // the track's height then, before zoom
 		bool m_dragAll = false;                   // Ctrl: every track's height
+		Rml::ObserverPtr<Rml::Element> m_edge;    // what showHeightEdge gave the resize cursor
 		std::map<uint64_t, double> m_dragHeights; // the engine's heights, from when a height drag started and since
 		std::set<uint64_t> m_dragTracks;          // the tracks whose heights it set; empty unless m_drag is Height
 		uint64_t m_dropParent = 0;                // where a move drops
@@ -414,12 +467,15 @@ namespace gnubase::ui
 		};
 		std::map<std::pair<uint64_t, std::string>, PendingClick> m_pendingClicks;
 		SoloHold m_soloHold;
+		std::unique_ptr<TrackMeters> m_meters; // the rows' level meters (#2891)
 
 		std::map<std::string, std::function<void()>> m_actions;
+		std::function<void()> m_onSelected;
 		std::function<void(uint64_t, bool)> m_onMarker;
 		std::function<void()> m_onArrangerEditor;
+		std::function<void(uint64_t)> m_onEditInstrument;
 		std::function<void(const std::string&)> m_onClickPatternOption;
-		std::function<void(std::function<void(const std::string&)>)> m_chooseFolder;
+		ChooseFolder m_chooseFolder;
 		std::vector<Subscription> m_subscriptions;
 		std::optional<Subscription> m_playback; // while playing, Current Tempo follows the cursor (#831)
 		bool m_playing = false;                 // the transport status followTransport last heard
@@ -428,5 +484,6 @@ namespace gnubase::ui
 		uint64_t m_arrangerHanded = 0; // when it was handed on (EngineBinding::handed)
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 		uint64_t m_addTrackMerges = 0; // addTrack's merge keys, one per double click
+		std::vector<uint64_t> m_added; // selectAdded's tracks that wait for the project
 	};
 }

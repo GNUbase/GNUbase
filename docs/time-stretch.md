@@ -95,11 +95,25 @@ Rubber Band documents its real-time mode as free of allocations, locks and block
 - **R2 onset detector.** `PercussiveAudioCurve::setFftSize` freed and allocated its buffer on every FFT size change, so a ratio automated across a window size boundary allocated each time it crossed (the drums preset at a ratio of about 0.38, for example). The patch makes it grow only, and `configure` grows it to the largest size up front.
 - **The built-in resampler** (`BQResampler`, used for pitch in both engines) replaced its buffer with a new vector on its first use and whenever its ratio changed, and reserved room for fewer phases than some ratios need. The patch reassigns the buffer in place and reserves the most phases any ratio needs.
 
+The patch also completes Rubber Band's `reset()`, which left state of the audio before it (#3145). Playback resets the stretcher at every seek, so a stretched or transposed event sounded slightly different depending on what had played, or on whether a disk thread had read ahead, before the seek, and renders weren't always bit-identical. The reset now covers:
+
+- **R3** (quality, efficient): the guidance of the last frame (the next one's band edges, phase reset range and kick), the bin classes and spectra, and the peaks of the last frame, which it zeroed instead of setting each bin to its own, as the constructor does.
+- **R2**: the phases and phase errors that the next chunk goes on from, the frequency below which phases still have to be reset at unity, the last chunk's samples, and the onset detector's count of rising frames. Offline, the studied audio too: a second study added to the first one's.
+- **The resampler**: the buffer, position and phase of the ratio before, which the next ratio took over.
+
+Measured in a Debug build at 48 kHz stereo, a reset now takes 0.03 to 0.3 ms instead of 0.03 to 0.13 ms, well under 1 % of the about 40 ms or more that the start pad and the first 4096 frames after it take, so locating is as fast as before. Constructing a new stretcher for each seek would take up to 46 ms and allocate everything again.
+
 What the patch leaves to the wrapper: the R2 output buffer, which only grows, and grows the first time ratio and pitch reach a new extreme. The wrapper's constructor steps through the whole real-time range once, so it reaches its largest size before playback. That is why real-time mode has a narrower range than offline mode (ratio 0.25 to 4, pitch within 24 semitones, against 0.1 to 10 and 48 semitones): the buffers stay a reasonable size. The R3 engine needs none of this.
+
+The patch also makes offline stretching of very short audio work (#3188):
+
+- **R2's peak picking** (`StretchCalculator::findPeaks`) compared the only chunk of audio within a single window with the one after it, past the end of a buffer.
+- **R2's study pass** ignored a final call without samples, which is what `stretch` ends with when the length is a multiple of its block of 4096 frames. The last window was never studied, so onsets there were missed; at 192 kHz, where the window of the pads preset is longer than that, 4096 frames weren't stretched at all. This also led to the single chunk above: 4096 frames at more than five times their length.
+- **R3** counted the padding before the audio, which it drops again, towards the output length. When the whole output was shorter than a hop (about 256 frames with the quality preset and 512 with efficient, at ratios near 1), it dropped the audio as well and gave silence.
 
 The patch should become a GNUbase fork of Rubber Band like SDL and RmlUi (and go upstream); see [dependencies.md](dependencies.md).
 
-`tests/timestretch_tests.cpp` plays every preset in real-time mode while ratio and pitch sweep the whole real-time range back and forth, crossing every window and FFT size change, under the RT checker. The RT checker sees the C heap too (`malloc`, `posix_memalign`, `free`) on Linux with glibc and in MSVC Debug builds, so the Linux CI jobs catch allocations in Rubber Band, which allocates with those. GNUbase builds Rubber Band without threads, timing or thread checks; its log messages go to GNUbase's real-time safe log.
+`tests/timestretch_tests.cpp` plays every preset in real-time mode while ratio and pitch sweep the whole real-time range back and forth, crossing every window and FFT size change, under the RT checker. It also checks, for every preset and both modes, that a stretcher that played other audio, in real time at other ratios and pitches too, and was reset plays exactly what a new one plays; `tests/warp_tests.cpp` compares every preset after a seek with a new reader. For offline mode it checks inputs from one frame up, directly and through `media.stretch`, and that the result doesn't depend on the block size. The RT checker sees the C heap too (`malloc`, `posix_memalign`, `free`) on Linux with glibc and in MSVC Debug builds, so the Linux CI jobs catch allocations in Rubber Band, which allocates with those. GNUbase builds Rubber Band without threads, timing or thread checks; its log messages go to GNUbase's real-time safe log.
 
 ## Alignment
 
@@ -117,24 +131,39 @@ Unchanged (ratio 1, no shift), the output is the input, to the sample, in both m
 | `vocals` | R2, mixed transients, soft detector | slower material with soft transients and a tonal character |
 | `mix` | R2, mixed transients, compound detector, channels together | mixed material where CPU matters |
 | `solo` | R2, crisp transients, soft detector | monophonic instruments and voices |
+| `spectral` | GNUbase's own, see [The spectral presets](#the-spectral-presets) | smooth at any factor, up to 100 times as long |
+| `smear` | the same, smearing | sound design: textures and freezes |
 
 "Channels together" keeps stereo mono-compatible. Formant preservation is a separate switch for every preset. Real-time mode always uses Rubber Band's high-consistency pitch method, so pitch can change while playing without clicks.
 
 The reference's tape variant (pitch follows the speed, like a tape) is resampling rather than stretching; it will use the r8brain resampler GNUbase already has.
 
+## The spectral presets
+
+`spectral` and `smear` (#1858) are for factors and shifts far beyond what Rubber Band keeps clean, and for sounds that are meant to smear. `SpectralStretcher` (`src/engine/dsp/spectralstretch.h`) is a phase vocoder of our own, as Rubber Band has nothing for ratios like 100: its real-time buffers and its transient handling are made for musical tempo changes.
+
+- Spectra of the input, a Hann window long, go out a quarter of a window apart, wherever the ratio puts them in the input. Each one is taken twice, a hop apart in the input, so a partial's turn over a hop, and with it its frequency, is exact at any ratio: there is no phase to unwrap over a hop that depends on it.
+- `spectral`: every peak of the spectrum goes on from the phase it had, at its frequency times the pitch scale, and the bins around it keep their phases to it (Laroche and Dolson's phase locking and peak shifting, 1999). A peak ten times louder than what sounded there starts as it is, which keeps attacks when the ratio is near 1. A sine stays within 0.1 cents and 0.3 dB from ratio 0.1 to 100.
+- `smear`: each bin holds the loudest it had, decaying by 60 dB in 8 seconds times the square of the smear (100 % never decays: a freeze), and its phase is random in each window, the same in all channels, so the stereo image stays, and from a fixed seed, so every render is the same. What it holds starts anew where playback starts, as `WarpReader` resets the stretcher at a seek and at a transposition point: started after the sound has ended, a freeze is silent.
+- The window is 10 to 1000 ms, rounded to a power of two of frames: longer is smoother and resolves lower chords, shorter keeps attacks. Formants stay (Keep Formants) or shift on their own by dividing the spectrum by its envelope, the average within 300 Hz, and multiplying by the envelope moved.
+
+Unchanged, `spectral` gives back its input. It works the same in both modes, with ratios from 0.1 to 100 and pitch shifts within 48 semitones (`stretchLimits`); in offline mode `stretch` pads and trims it as in real time. The constructor allocates everything; a 100 ms window costs a few percent of a core for each channel in real time, the work of a window at once every quarter of it.
+
+`StretchAlgorithm` is what a clip chooses: the preset, `window`, `smear` and `formantShift` (semitones, which the quality and efficient presets have too). `clip.setWarp`, `media.stretch` and the `pitchShift` offline process take them, so do musical mode, warp markers, sizing with time stretch and flattening through the clip's warp ([features/warp.md](features/warp.md)).
+
 ## Engine wrapper
 
-`src/engine/dsp/timestretch.h`, the only code that includes Rubber Band:
+`src/engine/dsp/timestretch.h`, the only code that includes Rubber Band, which runs the spectral presets too:
 
 - `StretchSettings`: channels, sample rate, mode (`RealTime` or `Offline`), preset, ratio (output length over input length), pitch in semitones and cents, formant preservation, a formant shift in semitones of its own (the Quality and Efficient presets only, the engine that has it; the sampler's Formant setting, #1122) and the largest block per process call.
 - `TimeStretcher`: one stretcher. The constructor allocates everything. In real-time mode `setRatio`, `setPitch`, `setPreserveFormants`, `inputRequired`, `process`, `available` and `retrieve` are real-time safe. `startPad()` and `latency()` report the input frames to feed before the first one and the output frames to drop. Offline mode takes the input length and a `study` pass first, then outputs exactly the stretched length with no latency.
-- `stretch()` for whole buffers and `stretchFile()` for files, in either mode, aligned and exactly `round(frames * ratio)` long.
+- `stretch()` for whole buffers and `stretchFile()` for files, in either mode, aligned and exactly `round(frames * ratio)` long. That holds for inputs down to a single frame, though what is much shorter than a window (a few milliseconds) keeps only its rough shape and level: there is too little of it to analyze, and with the R2 and R3 presets even an unchanged one isn't sample-exact.
 
 The same input and settings always give the same output, in both modes and for any block size a player pulls (tested). Across platforms, results may differ in the last bits: Rubber Band uses the C library's math functions, whose rounding differs between platforms.
 
 ## Engine command
 
-`media.stretch` stretches and shifts a media file into a new 32-bit float WAV file and adds it as a new media file, one undo step, like `media.convert`. Parameters: `ratio`, `semitones`, `cents`, `preset`, `formants` and `mode` (`offline` by default; `realtime` renders what playback would sound like). It is the engine side of the offline time-stretch and pitch-shift processes; MCP and Lua get it from the command registry ([API references](api-reference.md)).
+`media.stretch` stretches and shifts a media file into a new 32-bit float WAV file and adds it as a new media file, one undo step, like `media.convert`. Parameters: `ratio`, `semitones`, `cents`, `preset`, `formants`, `window`, `smear`, `formantShift` and `mode` (`offline` by default; `realtime` renders what playback would sound like). It is the engine side of the offline time-stretch and pitch-shift processes; MCP and Lua get it from the command registry ([API references](api-reference.md)).
 
 ## How audio tracks will use it
 

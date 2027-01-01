@@ -14,6 +14,7 @@
 #include "testutils/ticks.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
@@ -183,8 +184,9 @@ namespace
 		double m_value = 0.0;
 	};
 
-	// An instrument that blocks the audio thread when it plays controller 1 while armed, so that a locate command can
-	// run while a block from before it is still processing.
+	// An instrument that blocks the audio thread when it plays controller 1 at its highest value while armed, so that a
+	// locate command can run while a block from before it is still processing. Other values don't block: the track
+	// plays its lane's controller 1 too, from the first block on, where the transport is already ahead of the graph.
 	struct InputGate
 	{
 		std::atomic<bool> armed{false};
@@ -212,16 +214,16 @@ namespace
 		gnubase::plugin::ProcessStatus process(const gnubase::plugin::Process& process) noexcept override
 		{
 			m_gate->blocks.fetch_add(1, std::memory_order_release);
-			bool controller = false;
+			bool injected = false;
 			for (const gnubase::plugin::Event& event : process.eventsIn)
 			{
 				if (event.space != gnubase::plugin::g_coreEventSpace || event.type != gnubase::plugin::EventType::Midi)
 					continue;
 				const uint32_t word = event.data[0];
-				if ((word & 0xF0U) == 0xB0U && ((word >> 8U) & 0x7FU) == 1U)
-					controller = true;
+				if ((word & 0xF0U) == 0xB0U && ((word >> 8U) & 0x7FU) == 1U && ((word >> 16U) & 0x7FU) == 127U)
+					injected = true;
 			}
-			if (controller && m_gate->armed.load(std::memory_order_acquire))
+			if (injected && m_gate->armed.load(std::memory_order_acquire))
 			{
 				m_gate->entered.store(true, std::memory_order_release);
 				while (!m_gate->release.load(std::memory_order_acquire))
@@ -510,6 +512,27 @@ TEST_CASE("controller input goes to an automation track while the track records 
 	CHECK(setup.parts().empty());
 }
 
+TEST_CASE("latency compensation moves controller input written to an automation track later", "[integration]")
+{
+	const bool on = GENERATE(true, false);
+	INFO("latency compensation " << on);
+	Setup setup(true);
+	Client& client = setup.client;
+	run(client, "audio.updateLatency", {{"outputLatency", 128}});
+	if (!on)
+		run(client, "channel.set", {{"channel", setup.channel}, {"latencyCompensation", false}});
+	run(client, "ccAutomation.set", {{"recordDestinationOnConflict", "automationTrack"}});
+	run(client, "transport.record");
+	setup.inject({message(1000, {0xB0, 1, 127})});
+	run(client, "audio.render", {{"frames", 2000}});
+	run(client, "automation.writeInput");
+	setup.stop();
+	const Json lane = controllerLane(client, setup.track, 1);
+	REQUIRE(lane.is_object());
+	REQUIRE(!lane.at("points").empty());
+	CHECK(lane.at("points")[0].at("position") == 1000 + (on ? 128 : 0));
+}
+
 TEST_CASE("controller input goes into the MIDI part when the record destination says so", "[integration]")
 {
 	Setup setup(true);
@@ -525,6 +548,32 @@ TEST_CASE("controller input goes into the MIDI part when the record destination 
 	REQUIRE(parts.size() == 1);
 	REQUIRE(parts[0].at("controllers").size() == 1);
 	CHECK(parts[0].at("controllers")[0].at("type") == "controller");
+	CHECK(parts[0].at("controllers")[0].at("number") == 1);
+	CHECK_FALSE(controllerLane(client, setup.track, 1).is_object());
+}
+
+TEST_CASE("controller input goes into the MIDI part while Suspend Write has others (p. 1184)", "[integration]")
+{
+	const bool duringTake = GENERATE(false, true);
+	INFO("suspended during the take: " << duringTake);
+	Setup setup(true);
+	Client& client = setup.client;
+	run(client, "ccAutomation.set", {{"recordDestinationOnConflict", "automationTrack"}});
+	const Json suspend = {{"suspendWrite", {"others"}}};
+	if (!duringTake)
+		run(client, "automation.set", suspend);
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 500}});
+	if (duringTake)
+		run(client, "automation.set", suspend);
+	setup.inject({message(1000, {0xB0, 1, 100})});
+	run(client, "audio.render", {{"frames", 4000}});
+	run(client, "automation.writeInput");
+	setup.stopAndWait();
+
+	const std::vector<Json> parts = setup.parts();
+	REQUIRE(parts.size() == 1);
+	REQUIRE(parts[0].at("controllers").size() == 1);
 	CHECK(parts[0].at("controllers")[0].at("number") == 1);
 	CHECK_FALSE(controllerLane(client, setup.track, 1).is_object());
 }
@@ -704,7 +753,7 @@ TEST_CASE("controller input queued before a locate doesn't erase points when it 
 	}
 	REQUIRE(playing);
 	// Arm the gate and inject a controller event; the audio thread blocks in the block that plays it, before it
-	// queues the controller input.
+	// queues the controller input. The gate tells it by its value from the lane's 0.5, which the first block plays.
 	gate.armed.store(true, std::memory_order_release);
 	run(client, "midi.inject", {{"channel", channel}, {"messages", {{{"position", 0}, {"bytes", {0xB0, 1, 127}}}}}});
 	while (!gate.entered.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)

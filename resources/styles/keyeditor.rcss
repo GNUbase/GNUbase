@@ -56,6 +56,38 @@
 	padding: 0 6dp;
 }
 
+/* The status line (pp. 1221, 1230), below the toolbar: it shows while the view's independent track loop is on, with
+   the loop's start and end. The themes give its fields the project window's status line's look. In the lower zone it
+   is part of the project window, whose document gives its own status line a display and a height: the editor names
+   itself here, as the list editor does, so that these rules win over that one and the line takes no height while the
+   loop is off, also there (#719). */
+.key-editor .key-editor-status
+{
+	flex-shrink: 0;
+	display: none;
+	align-items: center;
+	height: 20dp;
+	padding: 0 6dp;
+}
+
+.key-editor .key-editor-status.shown
+{
+	display: flex;
+}
+
+/* In an editor too low for it, where the note display would lose its row of notes to it (KeyEditor::fitStatusLine). */
+.key-editor .key-editor-status.shown.off
+{
+	display: none;
+}
+
+/* The Lyric field (#1860): a syllable or several, as wide as a few while it is empty, so that it can be clicked. */
+.key-editor-info textdisplay[field=lyric]
+{
+	min-width: 80dp;
+	text-align: left;
+}
+
 /* The Articulations field: names, as wide as a few even while it is empty, so that it can be clicked. */
 .key-editor-info textdisplay[field=articulations]
 {
@@ -106,6 +138,233 @@
 	overflow: hidden;
 }
 
+/* The ruler (#2883) over the note display, as wide as it, beside the keyboard and the vertical scrollbar, over the note
+   display's top, where the part borders' flags hang. Code sets the stretch it shows. The locators lie over its upper
+   half: code places their handles and the range between them, with .off outside the stretch shown, .cycle while cycle
+   mode is on and .reversed while the right locator is before the left one. Its parts are drag elements, whose drags go
+   on wherever the mouse is. */
+.key-editor-ruler
+{
+	position: relative;
+	z-index: 1;
+	flex-shrink: 0;
+	height: 20dp;
+	margin-left: 48dp;
+	margin-right: 10dp;
+}
+
+/* In an editor too low for it, a row of notes and the lanes' footer (KeyEditor::fitRuler). */
+.key-editor-ruler.off
+{
+	display: none;
+}
+
+.key-editor-ruler ruler
+{
+	display: block;
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	drag: drag;
+}
+
+.key-editor-ruler .ruler-format
+{
+	position: absolute;
+	right: -10dp;
+	top: 0;
+	bottom: 0;
+	width: 20dp;
+	min-width: 20dp;
+	padding: 0;
+}
+
+.ruler-locators
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	height: 50%;
+	pointer-events: none;
+}
+
+/* The independent track loop takes the ruler's upper half where the locators lie: it hides them and shows its own bar
+   there (p. 1142, midieditor.rcss). */
+.ruler-locators.track-loop
+{
+	display: none;
+}
+
+.ruler-locator-range, .ruler-locator
+{
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	pointer-events: auto;
+	drag: drag;
+}
+
+.ruler-locator-range
+{
+	cursor: pointer;
+}
+
+.ruler-locator
+{
+	width: 6dp;
+	cursor: ew-resize;
+}
+
+/* Each locator's handle on its side inside the range. */
+.ruler-locator[edge=right]
+{
+	margin-left: -6dp;
+}
+
+.ruler-locator.off, .ruler-locator-range.off
+{
+	display: none;
+}
+
+/* The vertical lines of bars, beats and the grid (#2895) in the note display and the controller lanes, behind the
+   notes and events: a canvas for each kind, on which code puts the lines; the themes color them. */
+.editor-grid, .editor-grid event-lanes
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
+.editor-grid event-lanes
+{
+	display: block;
+}
+
+/* The locator range across the note display (p. 313), and the project cursor over it (#2880) and over the controller
+   lanes, which code places. */
+.key-editor-locators, .key-editor .project-cursor
+{
+	position: absolute;
+	top: 0;
+	height: 100%;
+	pointer-events: none;
+}
+
+.key-editor .project-cursor
+{
+	width: 1dp;
+}
+
+.key-editor-locators.off, .key-editor .project-cursor.off
+{
+	display: none;
+}
+
+/* Over the lane list's areas: beside the lanes' headers and the scrollbar, down to the footer. */
+.controller-lanes-cursor
+{
+	position: absolute;
+	left: 48dp;
+	top: 0;
+	right: 10dp;
+	bottom: 22dp;
+	pointer-events: none;
+}
+
+.key-editor.named-keys .controller-lanes-cursor
+{
+	left: 128dp;
+}
+
+.drum-editor .controller-lanes-cursor
+{
+	left: 360dp;
+}
+
+/* Show Part Borders in the key, drum and list editors (#2900, p. 1143): a flag with the active part's name at its start
+   and one at its end, which a drag moves (not .locked parts'), the lines below them and the time outside them dimmed.
+   Code places them, with .off outside the stretch shown. In the key and drum editors the flags hang from the ruler
+   over the note display's top edge, in the list editor they lie in its ruler's upper half. They end at its sides, not
+   over the keyboard or the drum sound list beside it. */
+.part-border-flags
+{
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 100%;
+	height: 12dp;
+	overflow: hidden;
+	clip: always; /* RmlUi clips only content that overflows in flow, not the absolute parts */
+	pointer-events: none;
+}
+
+.list-editor .part-border-flags
+{
+	top: 0;
+	height: 50%;
+}
+
+.part-border
+{
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	width: 72dp;
+	box-sizing: border-box;
+	padding: 0 3dp;
+	line-height: 12dp;
+	white-space: nowrap;
+	overflow: hidden;
+	pointer-events: auto;
+	cursor: ew-resize;
+	drag: drag;
+}
+
+.list-editor .part-border
+{
+	line-height: 10dp;
+}
+
+.part-border[edge=end]
+{
+	margin-left: -72dp;
+	text-align: right;
+}
+
+.part-border.locked
+{
+	pointer-events: none;
+}
+
+.part-border-lines
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
+.part-border-line, .part-outside
+{
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
+.part-border.off, .part-border-line.off, .part-outside.off
+{
+	display: none;
+}
+
 /* A line that may wrap is as high as its highest item, the grid, where a single line would be as high as the view: the
    keyboard stretches to it. It starts from 40% of the editor, so that in a low editor the controller lanes below,
    which shrink far faster, give way first, down to their footer; then it shrinks too (#1775). */
@@ -140,6 +399,7 @@
 }
 
 .key-editor.named-keys .editor-parts,
+.key-editor.named-keys .key-editor-ruler,
 .key-editor.named-keys .key-editor-hscroll
 {
 	margin-left: 128dp;
@@ -297,6 +557,12 @@
 	cursor: resize;
 }
 
+/* Over a note where a drag with Alt (Opt) copies the selected ones (p. 1141). */
+.key-editor .key-editor-grid[pointer=copy]
+{
+	cursor: copy;
+}
+
 /* While a gesture goes on, the grid and the keyboard's left part are RmlUi drag elements: their drag events come
    wherever the mouse is, also outside the window, and their dragend comes when the button goes up, also out there,
    where the document gets no mouseup. Only then: RmlUi doesn't scroll on a touch move during a drag. The keyboard's
@@ -322,6 +588,19 @@
 {
 	position: absolute;
 	box-sizing: border-box;
+}
+
+/* A note's syllable (#1860), in the note's box; the mouse goes to the note. */
+.key-note-lyric
+{
+	position: absolute;
+	left: 3dp;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	pointer-events: none;
 }
 
 /* The marker lines (docs/features/key-editor.md, reference manual pp. 422, 425-426) behind the notes: a layer over the
@@ -422,11 +701,17 @@
 	pointer-events: none; /* the note or the expression editor's area takes the mouse */
 }
 
+/* A selected point (p. 1311): a thicker line, visible without a theme color of its own yet. */
+.key-expression-step.selected
+{
+	height: 3dp;
+}
+
 .key-expression-editor
 {
 	position: absolute;
 	height: 96dp;
-	min-width: 72dp; /* wider than Parameter Selection on a short note */
+	min-width: 160dp; /* wider than Parameter Selection, One-Shot Mode and Horizontal Snap on a short note */
 	box-sizing: border-box;
 	display: flex;
 	flex-direction: column;
@@ -435,6 +720,15 @@
 .key-expression-editor.off
 {
 	display: none;
+}
+
+/* The editor's top row: Parameter Selection, One-Shot Mode and Horizontal Snap (p. 1309). */
+.key-expression-controls
+{
+	display: flex;
+	flex-direction: row;
+	flex-shrink: 0;
+	align-items: flex-start;
 }
 
 .key-expression-type
@@ -453,7 +747,7 @@
 /* The drum editor (#129, docs/features/drum-editor.md): the drum sound list instead of the keyboard, a row per
    sound with its pitch, mute button, name, snap, I-note, O-note, channel and output; taller rows; the notes as diamonds at
    their start, which code places by their left edge. The parts and the controller lanes start where the grid does. */
-.drum-editor .editor-parts, .drum-editor .key-editor-hscroll
+.drum-editor .editor-parts, .drum-editor .key-editor-ruler, .drum-editor .key-editor-hscroll
 {
 	margin-left: 360dp;
 }

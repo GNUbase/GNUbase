@@ -13,6 +13,7 @@
 #include "uiapp.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -55,6 +56,21 @@ namespace
 	std::string dialogSelector(const std::string& name, const std::string& dialog)
 	{
 		return dialog.empty() ? "#" + name + "-dialog" : dialog;
+	}
+
+	// Audits the element that the selector names: its text, tooltips, options and children.
+	void auditIn(test::UiApp& app, std::optional<ui::WindowId> window, const std::string& selector)
+	{
+		const Json elements = app.ui().dom(window, selector, 32).at("elements");
+		REQUIRE(elements.size() == 1);
+		INFO(elements[0].dump());
+		CHECK(test::translatedTree(elements[0]));
+	}
+
+	bool classSet(const Json& element, const std::string& name)
+	{
+		const Json classes = element.value("classes", Json::array());
+		return std::find(classes.begin(), classes.end(), name) != classes.end();
 	}
 
 	// Waits for the dialog resources/ui/<name>.rml and checks that its title and the text of its dialog element, its
@@ -117,6 +133,29 @@ namespace
 	{
 		REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().size() == 1; }));
 		REQUIRE(app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {file}));
+	}
+
+	// Checks the OS's file dialog that the last command opened: its title and the names of its filters are the text
+	// given, which the test builds from the table as the user sees it. With plainText nothing in them is left
+	// untranslated; a title that names a file format keeps that name, as a user reads it. Cancels the dialog after
+	// that, as a user would.
+	void checkFileDialog(
+		test::UiApp& app, const std::string& title, const std::vector<std::string>& filters, bool plainText = true)
+	{
+		INFO(title);
+		REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().size() == 1; }));
+		const auto dialogs = app.shell().fileDialogs();
+		const ui::FileDialog& dialog = dialogs.begin()->second;
+		INFO(dialog.title);
+		CHECK((!plainText || test::translated(dialog.title)));
+		CHECK(dialog.title == title);
+		std::vector<std::string> names;
+		names.reserve(dialog.filters.size());
+		for (const ui::FileFilter& filter : dialog.filters)
+			names.push_back(filter.name);
+		CHECK(names == filters);
+		REQUIRE(app.shell().answerFileDialog(dialogs.begin()->first, {}));
+		REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().empty(); }));
 	}
 
 	// Selects the track in the track list, and the events or parts in the project window.
@@ -208,15 +247,16 @@ namespace
 
 	// Audits the open menu that selector names and every submenu it holds, opening each submenu in turn through the
 	// item that holds it, as the mouse does. Returns how many submenus it audited.
-	int auditOpenedMenu(test::UiApp& app, const std::string& selector)
+	int auditOpenedMenu(
+		test::UiApp& app, const std::string& selector, std::optional<ui::WindowId> window = std::nullopt)
 	{
-		const Json found = app.ui().dom(std::nullopt, selector, 32).at("elements");
+		const Json found = app.ui().dom(window, selector, 32).at("elements");
 		REQUIRE(found.size() == 1);
 		Json opened = found[0];
 		dropMenuKeys(opened);
 		INFO(opened.dump());
 		CHECK(test::translatedTree(opened));
-		const Json children = app.ui().dom(std::nullopt, selector, 2).at("elements");
+		const Json children = app.ui().dom(window, selector, 2).at("elements");
 		REQUIRE(children.size() == 1);
 		int audited = 0;
 		for (const Json& item : children[0].value("children", Json::array()))
@@ -230,35 +270,58 @@ namespace
 			const std::string itemId = item.value("id", std::string());
 			INFO(item.dump());
 			REQUIRE(!itemId.empty());
-			app.ui().move(std::nullopt, {"#" + itemId, 0, std::nullopt});
+			app.ui().move(window, {"#" + itemId, 0, std::nullopt});
 			app.shell().step(std::chrono::milliseconds(0));
 			const std::string submenu = "#" + itemId + " > menu";
 			REQUIRE(app.waitUntil(
-				[&app, &submenu]
+				[&app, &submenu, window]
 				{
-					const Json found = app.ui().dom(std::nullopt, submenu, 0).at("elements");
+					const Json found = app.ui().dom(window, submenu, 0).at("elements");
 					return found.size() == 1 && found[0].at("visible") == true;
 				}));
 			++audited;
-			audited += auditOpenedMenu(app, submenu);
+			audited += auditOpenedMenu(app, submenu, window);
 		}
 		return audited;
 	}
 
 	// Opens the menu of a menu bar title and audits it and its submenus. Returns how many submenus it audited.
-	int auditMenu(test::UiApp& app, const std::string& menu)
+	int auditMenu(test::UiApp& app, const std::string& menu, std::optional<ui::WindowId> window = std::nullopt)
 	{
-		click(app, std::nullopt, "#menu-bar button[menu=" + menu + "]");
+		click(app, window, "#menu-bar button[menu=" + menu + "]");
 		REQUIRE(app.waitUntil(
-			[&app, &menu]
+			[&app, &menu, window]
 			{
-				const Json found = app.ui().dom(std::nullopt, "#" + menu, 0).at("elements");
+				const Json found = app.ui().dom(window, "#" + menu, 0).at("elements");
 				return found.size() == 1 && found[0].at("visible") == true;
 			}));
-		const int audited = auditOpenedMenu(app, "#" + menu);
-		app.ui().key(std::nullopt, "Escape");
+		const int audited = auditOpenedMenu(app, "#" + menu, window);
+		app.ui().key(window, "Escape");
 		app.shell().step(std::chrono::milliseconds(0));
 		return audited;
+	}
+
+	// Waits until the menu with the id is visible, audits it and its submenus, and closes it.
+	int auditVisibleMenu(test::UiApp& app, const std::string& menu, std::optional<ui::WindowId> window = std::nullopt)
+	{
+		REQUIRE(app.waitUntil(
+			[&app, &menu, window]
+			{
+				const Json found = app.ui().dom(window, "#" + menu, 0).at("elements");
+				return found.size() == 1 && found[0].at("visible") == true;
+			}));
+		const int audited = auditOpenedMenu(app, "#" + menu, window);
+		app.ui().key(window, "Escape");
+		app.shell().step(std::chrono::milliseconds(0));
+		return audited;
+	}
+
+	// Opens the pop-up menu of a button and audits it; returns how many submenus it audited.
+	int auditPopupMenu(test::UiApp& app, const std::string& button, const std::string& menu)
+	{
+		INFO(button);
+		click(app, std::nullopt, button);
+		return auditVisibleMenu(app, menu);
 	}
 
 	// A macro and the example scripts, so that the Edit menu's Macros and Scripts submenus list user data beside
@@ -497,6 +560,18 @@ TEST_CASE("the project file and pool dialogs have no untranslated text in pseudo
 	run(app, "file.revert");
 	auditAndCancel(app, "discard-changes");
 
+	// And about the new files, such as a copy made since the save.
+	app.call("media.add", {{"path", outside.u8string()}, {"copy", true}});
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json jobs = app.call("job.list").at("jobs");
+			return std::none_of(jobs.begin(), jobs.end(), [](const Json& job) { return job.at("state") == "running"; });
+		}));
+	run(app, "file.revert");
+	click(app, audit(app, "discard-changes"), "#discard-changes");
+	auditAndCancel(app, "revert-files");
+
 	// The pool's Prepare Archive, for the file from outside, and Clean Up Media Folders, for a file in the media
 	// folder that nothing uses.
 	run(app, "pool.prepareArchive");
@@ -504,6 +579,31 @@ TEST_CASE("the project file and pool dialogs have no untranslated text in pseudo
 	test::writeWav(dir.path() / "project" / "Song media" / "2-kick.wav", {std::vector<float>(480, 0.25F), 1, 48000});
 	run(app, "pool.cleanup");
 	auditAndCancel(app, "cleanup");
+
+	// Delete in the pool, for a clip that an event plays.
+	const Json file = app.call("project.get").at("media")[0].at("id");
+	const Json clip = app.call("clip.add", {{"media", file}}).at("clip").at("id");
+	const Json track = app.call("track.add", {{"type", "audio"}}).at("track").at("id");
+	app.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}});
+	run(app, "window.pool");
+	const std::string row = "#pool listitem[value=c" + std::to_string(clip.get<uint64_t>()) + "]";
+	REQUIRE(app.waitUntil([&] { return app.ui().dom(std::nullopt, row, 0).at("elements").size() == 1; }));
+	click(app, app.main().id(), row + " span.used");
+	app.ui().key(std::nullopt, "Delete");
+	auditAndCancel(app, "remove-clips");
+	app.call("pool.trash", {{"clips", {clip}}, {"withEvents", true}});
+	run(app, "pool.emptyTrash");
+	auditAndCancel(app, "empty-trash");
+
+	// What a project whose GNUbase data is damaged lost.
+	const fs::path damaged = dir.path() / "Damaged.dawproject";
+	app.call("project.save", {{"path", damaged.u8string()}});
+	std::map<std::string, std::string> entries = test::readZip(damaged.u8string());
+	entries["gnubase.json"] = "{";
+	test::writeZip(damaged.u8string(), entries);
+	app.call("project.load", {{"path", damaged.u8string()}});
+	click(app, audit(app, "load-warnings"), "#load-warnings-dialog button[result=ok]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "load-warnings"); }));
 }
 
 TEST_CASE("the add track, add bus and add rack instrument dialogs have no untranslated text in pseudo mode", "[ui]")
@@ -575,7 +675,7 @@ TEST_CASE("the Audio Connections dialog has no untranslated text in pseudo mode"
 	app.call("track.add", {{"type", "effect"}, {"name", "Room"}});
 	app.call("bus.add", {{"parent", group.at("channel").at("id")}, {"format", "mono"}, {"parentChannels", {0}}});
 
-	run(app, "window.audioConnections");
+	run(app, "dialog.audioConnections");
 	const ui::WindowId window = audit(app, "audio-connections", "#audio-connections");
 	// The list's context menu.
 	app.ui().click(window, {".connection-bus .bus-format", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
@@ -592,6 +692,40 @@ TEST_CASE("the Audio Connections dialog has no untranslated text in pseudo mode"
 	// Group/Effect: tracks, their output lists and a mapped child bus.
 	click(app, window, "#connections-groups");
 	audit(app, "audio-connections", "#audio-connections");
+	// Control Room: a cue mix with a missing port and a channel of each type.
+	for (const char* channel : {"monitor", "phones", "external", "talkback"})
+		app.call("controlRoom.addChannel", {{"type", channel}, {"name", channel}});
+	app.call("cue.add", {{"name", "Singer"}, {"ports", {"Output 1", "Absent"}}});
+	app.call("controlRoom.savePreset", {{"name", "My Monitors"}});
+	click(app, window, "#connections-cues");
+	REQUIRE(app.waitUntil([&] { return !app.ui().dom(window, ".connection-cue", 0).at("elements").empty(); }));
+	audit(app, "audio-connections", "#audio-connections");
+	// External Effects: one that is set up, a missing one, a favorite, a MIDI device and the add dialog.
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	app.call("externalEffect.add", {{"name", "Plate"}});
+	app.call("plugin.insert", {{"channel", group.at("channel").at("id")}, {"plugin", "external:Plate"}});
+	app.call("externalEffect.remove", {{"name", "Plate"}});
+	app.call("externalEffect.add", {{"name", "Tank"}, {"sendPorts", {"Output 3", "Absent"}}, {"midiDevice", "Rack"}});
+	app.call("externalEffect.saveFavorite", {{"name", "Tank"}});
+	click(app, window, "#connections-external");
+	REQUIRE(app.waitUntil([&] { return !app.ui().dom(window, ".connection-external", 0).at("elements").empty(); }));
+	audit(app, "audio-connections", "#audio-connections");
+	click(app, window, "#connections-add-external");
+	auditAndCancel(app, "add-bus", "#add-bus");
+	// External Instruments: one that is set up and one that a track plays without it, and the add dialog.
+	app.call("externalInstrument.add", {{"name", "Lead"}, {"midiDevice", "Rack"}});
+	const Json instrumentTrack = app.call("track.add", {{"type", "instrument"}}).at("channel").at("id");
+	app.call("externalInstrument.add", {{"name", "Pad"}, {"returnPorts", {"Absent", "Input 4"}}});
+	app.call("channel.set", {{"channel", instrumentTrack}, {"instrument", "externalInstrument:Pad"}});
+	click(app, window, "#connections-external-instruments");
+	REQUIRE(app.waitUntil([&] { return !app.ui().dom(window, ".connection-instrument", 0).at("elements").empty(); }));
+	audit(app, "audio-connections", "#audio-connections");
+	app.call("externalInstrument.remove", {{"name", "Pad"}});
+	REQUIRE(app.waitUntil(
+		[&] { return !app.ui().dom(window, ".connection-instrument.missing", 0).at("elements").empty(); }));
+	audit(app, "audio-connections", "#audio-connections");
+	click(app, window, "#connections-add-instrument");
+	auditAndCancel(app, "add-bus", "#add-bus");
 	// A refused edit's message beside the translated controls.
 	click(app, window, "#connections-inputs");
 	click(app, window, "#bus-preset-save");
@@ -641,6 +775,22 @@ TEST_CASE("the track preset, import and conversion dialogs have no untranslated 
 	auditAndCancel(app, "split-to-mono");
 	run(app, "project.convertMergeToMultiChannel");
 	auditAndCancel(app, "merge-to-multichannel");
+}
+
+TEST_CASE("the Import Options dialog has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	ui::EventDisplay& display = app.appUi().showProject();
+	const test::TempDir dir;
+	app.call("project.save", {{"path", (dir.path() / "Project.dawproject").u8string()}, {"embedMedia", false}});
+	const fs::path first = dir.path() / "kick.wav";
+	const fs::path second = dir.path() / "snare.wav";
+	test::writeWav(first, {std::vector<float>(4800, 0.25F), 2, 48000});
+	test::writeWav(second, {std::vector<float>(4800, 0.25F), 2, 48000});
+	display.importFiles({first.u8string(), second.u8string()});
+	const ui::WindowId window = audit(app, "import-options");
+	click(app, window, "#import-options-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "import-options"); }));
 }
 
 TEST_CASE("the export and render dialogs have no untranslated text in pseudo mode", "[ui]")
@@ -942,6 +1092,24 @@ TEST_CASE("the recording and click dialogs have no untranslated text in pseudo m
 	audit(app, "metronome-setup", "#metronome-setup");
 	click(app, setup, "#metronome-cancel");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "metronome-setup"); }));
+
+	// The Project Synchronization Setup, on its three tabs, and the MMC Master Panel.
+	run(app, "window.syncSetup");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "sync-setup"); }));
+	const ui::WindowId syncSetup = shownDocument(app, "sync-setup").first;
+	audit(app, "sync-setup", "#sync-setup");
+	for (const char* tab : {"#sync-destinations-tab", "#sync-machine-tab"})
+	{
+		click(app, syncSetup, tab);
+		audit(app, "sync-setup", "#sync-setup");
+	}
+	click(app, syncSetup, "#sync-close");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "sync-setup"); }));
+	run(app, "window.mmcMaster");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "mmc-master"); }));
+	audit(app, "mmc-master", "#mmc-panel");
+	run(app, "window.mmcMaster");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "mmc-master"); }));
 }
 
 TEST_CASE("the start screen and the Windows dialog have no untranslated text in pseudo mode", "[ui]")
@@ -1073,7 +1241,7 @@ TEST_CASE("the preferences dialog has no untranslated text in pseudo mode", "[ui
 	test::UiApp app({1024, 700}, true);
 	app.appUi().showProject();
 	app.call("preferences.savePreset", {{"name", "Mine"}, {"values", {{"project.autoSave", false}}}});
-	run(app, "window.preferences");
+	run(app, "dialog.preferences");
 	const ui::WindowId window = audit(app, "preferences", "#preferences");
 
 	// Every page, including the ones Lua builds: their headings, labels, choices and sections.
@@ -1139,7 +1307,7 @@ TEST_CASE("the key commands dialog has no untranslated text in pseudo mode", "[u
 	test::UiApp app({1024, 700}, true);
 	app.appUi().showProject();
 	app.call("keyCommands.savePreset", {{"name", "Mine"}});
-	run(app, "window.keyCommands");
+	run(app, "dialog.keyCommands");
 	const ui::WindowId window = audit(app, "key-commands", "#key-commands");
 
 	// A command selected shows its keys and description; the command rows, keys and descriptions are user data.
@@ -1252,6 +1420,65 @@ TEST_CASE("the channel settings window's title has no untranslated text in pseud
 	CHECK(test::translated(title));
 }
 
+// The windows that open in their own: their native titles come from the string table, as their documents' do.
+TEST_CASE("the editors' and other windows' native titles have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	const auto otherWindows = [&app]
+	{
+		const Json all = app.ui().windows();
+		Json found = Json::array();
+		for (const Json& window : all.at("windows"))
+			if (!window.at("main").get<bool>())
+				found.push_back(window);
+		return found;
+	};
+	// The window's title with the project's name after it, as the shell composes it: the title part is translated.
+	for (const auto& [command, title] :
+		{std::pair{"window.markers", "Markers"}, {"window.onScreenKeyboard", "On-Screen Keyboard"},
+			{"window.tempoTrack", "Tempo Track"}, {"window.arranger", "Arranger"}})
+	{
+		INFO(command);
+		const size_t before = otherWindows().size();
+		run(app, command);
+		REQUIRE(app.waitUntil([&otherWindows, before] { return otherWindows().size() > before; }));
+		const Json opened = otherWindows().back();
+		INFO(opened.dump());
+		const std::string native = opened.at("title").get<std::string>();
+		CHECK(native.find(ui::pseudoLocalize(title)) != std::string::npos);
+		run(app, command); // closes it again
+		REQUIRE(app.waitUntil([&otherWindows, before] { return otherWindows().size() == before; }));
+	}
+}
+
+// The undo steps the UI names: their descriptions come from the string table, so the history shows them translated.
+TEST_CASE("the UI's undo step names have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	const uint64_t track =
+		app.call("track.add", {{"type", "audio"}, {"name", "Guitar"}}).at("track").at("id").get<uint64_t>();
+	selectTrack(app, track);
+	run(app, "track.removeSelected");
+	// The track's row goes from the track list once the step is done.
+	REQUIRE(app.waitUntil(
+		[&app, track]
+		{
+			return app.ui()
+				.dom(std::nullopt, "#track-list listitem[value=\"" + std::to_string(track) + "\"]", 0)
+				.at("elements")
+				.empty();
+		}));
+	const Json history = app.call("history.get");
+	const Json& steps = history.at("steps");
+	REQUIRE(!steps.empty());
+	const std::string action = steps.at(history.at("position").get<size_t>() - 1).at("action").get<std::string>();
+	INFO(action);
+	CHECK(test::translated(action));
+	CHECK(action == ui::pseudoLocalize("Remove Selected Tracks"));
+}
+
 TEST_CASE("the project window's menu bar, toolbar and layout menus have no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1280, 700}, true);
@@ -1264,16 +1491,13 @@ TEST_CASE("the project window's menu bar, toolbar and layout menus have no untra
 	waitForElement(app, std::nullopt, "#workspaces-menu menuitem[workspace-type=project]");
 	app.shell().step(std::chrono::milliseconds(0));
 
-	// A strip's contents; the grip that docking.cpp adds, with its tooltip, isn't migrated yet.
+	// A strip's contents, including the grip that docking.cpp adds with its tooltip.
 	const auto audited = [&app](const std::string& selector)
 	{
 		const Json elements = app.ui().dom(std::nullopt, selector, 32).at("elements");
 		REQUIRE(elements.size() == 1);
 		for (const Json& child : elements[0].value("children", Json::array()))
 		{
-			const Json classes = child.value("classes", Json::array());
-			if (std::find(classes.begin(), classes.end(), "strip-grip") != classes.end())
-				continue;
 			INFO(child.dump());
 			CHECK(test::translatedTree(child));
 		}
@@ -1283,26 +1507,42 @@ TEST_CASE("the project window's menu bar, toolbar and layout menus have no untra
 	audited("#track-list .track-list-footer");
 	audited("#status-line");
 	audited("#transport-bar");
-	// The toolbar's sections that show nothing from menus or from C++ that isn't migrated yet: Snap and Grid Type show
-	// the chosen menu entry, Quantize is filled by ui::QuantizePanel and Track Visibility Configurations shows the
-	// active configuration.
 	const Json sections = app.ui().dom(std::nullopt, "#toolbar .toolbar-section", 32).at("elements");
 	REQUIRE(sections.size() >= 8);
 	size_t checked = 0;
 	for (const Json& section : sections)
 	{
-		const std::string id = section.at("attributes").value("section", std::string());
-		if (id == "snap" || id == "gridType" || id == "quantize" || id == "trackVisibility")
-			continue;
 		INFO(section.dump());
 		CHECK(test::translatedTree(section));
 		++checked;
 	}
-	CHECK(checked >= 6);
+	CHECK(checked >= 10);
+
+	// A zone's tabs and its tab menu: the tabs' titles and the menu's items, which docking.cpp writes from the
+	// panels' string-table entries, together with the Open in Separate Window item.
+	app.appUi().docking().setVisible("project", "lower", true);
+	app.shell().step(std::chrono::milliseconds(0));
+	const Json tabs = app.ui().dom(std::nullopt, "tab[panel]", 32).at("elements");
+	REQUIRE(!tabs.empty());
+	for (const Json& tab : tabs)
+	{
+		INFO(tab.dump());
+		CHECK(test::translatedTree(tab));
+	}
+	app.ui().click(std::nullopt, {"tab[panel=mixer]", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	const Json tabMenu = app.ui().dom(std::nullopt, "#tab-menu-lower", 32).at("elements");
+	REQUIRE(tabMenu.size() == 1);
+	CHECK(tabMenu[0].at("visible") == true);
+	INFO(tabMenu[0].dump());
+	CHECK(test::translatedTree(tabMenu[0]));
+	app.ui().key(std::nullopt, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
 
 	// The Workspaces and Window menus and the window layout menu, opened from their buttons.
 	for (const auto& [button, menu] : {std::pair{"#menu-bar button[menu=workspaces-menu]", "#workspaces-menu"},
 			 std::pair{"#menu-bar button[menu=window-menu]", "#window-menu"},
+			 std::pair{"#menu-bar button[menu=help-menu]", "#help-menu"},
 			 std::pair{"#window-layout", "#window-layout-menu"}, std::pair{"#toolbar-setup", "#toolbar-setup"}})
 	{
 		INFO(button);
@@ -1311,29 +1551,130 @@ TEST_CASE("the project window's menu bar, toolbar and layout menus have no untra
 		else
 			click(app, std::nullopt, button);
 		app.shell().step(std::chrono::milliseconds(0));
-		const Json opened = app.ui().dom(std::nullopt, menu, 32).at("elements");
+		Json opened = app.ui().dom(std::nullopt, menu, 32).at("elements");
 		REQUIRE(opened.size() == 1);
+		dropMenuKeys(opened[0]);
 		CHECK(opened[0].at("visible") == true);
 		INFO(opened[0].dump());
-		// The Dock at Top, Dock at Bottom and Float in Window items that docking.cpp adds aren't migrated yet.
-		Json shownMenu = opened[0];
-		const std::function<void(Json&)> dropDocking = [&dropDocking](Json& node)
-		{
-			Json kept = Json::array();
-			for (Json& child : node.value("children", Json::array()))
-				if (!child.value("attributes", Json::object()).contains("strip-place"))
-				{
-					dropDocking(child);
-					kept.push_back(child);
-				}
-			if (node.contains("children"))
-				node["children"] = kept;
-		};
-		dropDocking(shownMenu);
-		CHECK(test::translatedTree(shownMenu));
+		CHECK(test::translatedTree(opened[0]));
 		app.ui().key(std::nullopt, "Escape");
 		app.shell().step(std::chrono::milliseconds(0));
 	}
+}
+
+TEST_CASE("the Transport and Studio menus have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 700}, true);
+	app.setDpRatio(0.7F);
+	app.appUi().showProject();
+	CHECK(auditMenu(app, "transport-menu") == 9);
+	CHECK(auditMenu(app, "studio-menu") == 1);
+}
+
+TEST_CASE("the project window's remaining menus have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 700}, true);
+	app.setDpRatio(0.7F);
+	const ui::EventDisplay& display = app.appUi().showProject();
+	app.appUi().docking().setSectionHidden("project", "toolbar", "automationMode", false);
+	app.shell().step(std::chrono::milliseconds(0));
+
+	// The track list's context menu.
+	const uint64_t track =
+		app.call("track.add", {{"type", "audio"}, {"name", "Lead"}}).at("track").at("id").get<uint64_t>();
+	const std::string row = "#track-list listitem[value=\"" + std::to_string(track) + "\"] .track-name";
+	waitForElement(app, std::nullopt, row);
+	app.ui().click(std::nullopt, {row, 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(auditVisibleMenu(app, "track-list-menu") == 2);
+
+	// The event display's context menu, with a right click in the lanes, on two parts that To Front lists.
+	for (int part = 0; part < 2; ++part)
+		app.call("audioPart.add", {{"track", track}, {"position", 0}, {"length", 100 * time::g_ticksPerQuarter}});
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioParts").size() == 2; }));
+	const Json lanes = app.ui().dom(std::nullopt, "event-lanes.events", 0).at("elements");
+	REQUIRE(lanes.size() == 1);
+	const Json box = lanes[0].at("box");
+	const ui::Point at{box.at("x").get<int>() + 100, box.at("y").get<int>() + 20};
+	app.ui().click(std::nullopt, {"", 0, at}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(auditVisibleMenu(app, "event-display-menu") == 4);
+
+	// The toolbar's pop-up menus.
+	CHECK(auditPopupMenu(app, "#global-automation-mode", "automation-mode-menu") == 0);
+	REQUIRE(app.waitUntil(
+		[&app] { return !app.ui().dom(std::nullopt, "#grid-type-menu > menuitem", 0).at("elements").empty(); }));
+	CHECK(auditPopupMenu(app, "#snap-type", "snap-type-menu") == 0);
+	CHECK(auditPopupMenu(app, "#grid-type", "grid-type-menu") == 0);
+	CHECK(auditPopupMenu(app, "#auto-scroll-settings", "auto-scroll-menu") == 0);
+	// A tool's button opens its menu on the second click, once it is the tool chosen.
+	const auto toolMenu = [&app](const std::string& button, const std::string& menu)
+	{
+		click(app, std::nullopt, button);
+		const Json found = app.ui().dom(std::nullopt, "#" + menu, 0).at("elements");
+		if (found.size() == 1 && found[0].at("visible") == true)
+			return auditVisibleMenu(app, menu);
+		return auditPopupMenu(app, button, menu);
+	};
+	CHECK(toolMenu("#toolbar button[tool=objectSelection]", "object-selection-menu") == 0);
+	CHECK(toolMenu("#toolbar button[tool=line]", "line-menu") == 0);
+	CHECK(toolMenu("#toolbar button[tool=play]", "play-menu") == 0);
+	CHECK(toolMenu("#toolbar button[tool=timeWarp]", "time-warp-toolbar-menu") == 0);
+
+	// The Automation Functions menu of the automation panel, which the project document holds.
+	app.ui().key(std::nullopt, "F6");
+	app.shell().step(std::chrono::milliseconds(0));
+	waitForElement(app, std::nullopt, "#right-zone .automation-functions");
+	CHECK(auditPopupMenu(app, "#right-zone .automation-functions", "automation-functions-menu") == 0);
+
+	// Track visibility: a configuration's name is user data on the button and in the menu.
+	app.call("trackVisibility.set",
+		{{"configurations", {{{"name", "Mix"}, {"hidden", Json::array()}}}}, {"configuration", "Mix"}});
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			return !app.ui()
+						.dom(std::nullopt, "#track-visibility-configurations [data-i18n-user]", 0)
+						.at("elements")
+						.empty();
+		}));
+	CHECK(auditPopupMenu(app, "#track-visibility-configurations", "track-visibility-configurations-menu") == 0);
+
+	// Add Configuration and its name-taken message with the user's name in its own span.
+	click(app, std::nullopt, "#track-visibility-configurations");
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json found = app.ui().dom(std::nullopt, "#track-visibility-configurations-menu", 0).at("elements");
+			return found.size() == 1 && found[0].at("visible") == true;
+		}));
+	click(app, std::nullopt, "#track-visibility-configurations-menu menuitem[visibility-configuration=add]");
+	const ui::WindowId dialog = audit(app, "visibility-configuration");
+	app.ui().text(dialog, "Mix");
+	app.ui().key(dialog, "Enter");
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil(
+		[&app, dialog]
+		{
+			const Json found = app.ui().dom(dialog, "#visibility-configuration-error", 0).at("elements");
+			return found.size() == 1 && !found[0].value("text", std::string()).empty();
+		}));
+	auditIn(app, dialog, "#visibility-configuration-error");
+	click(app, dialog, "#visibility-configuration-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "visibility-configuration"); }));
+
+	// Rename Configuration shows its own title.
+	click(app, std::nullopt, "#track-visibility-configurations");
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json found = app.ui().dom(std::nullopt, "#track-visibility-configurations-menu", 0).at("elements");
+			return found.size() == 1 && found[0].at("visible") == true;
+		}));
+	click(app, std::nullopt, "#track-visibility-configurations-menu menuitem[visibility-configuration=rename]");
+	const ui::WindowId rename = audit(app, "visibility-configuration");
+	click(app, rename, "#visibility-configuration-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "visibility-configuration"); }));
 }
 
 TEST_CASE("the markers window has no untranslated text in pseudo mode", "[ui]")
@@ -1393,6 +1734,72 @@ TEST_CASE("the Statistics window has no untranslated text in pseudo mode", "[ui]
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "statistics"); }));
 }
 
+TEST_CASE("the audio process dialogs have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	ui::EventDisplay& display = app.appUi().showProject();
+	const test::TempDir dir;
+	addToneEvent(app, display, dir.path());
+	for (const char* command : {"audio.processFadeIn", "audio.processFadeOut", "audio.processGain",
+			 "audio.processNormalize", "audio.processPitchShift", "audio.processResample", "audio.processTimeStretch"})
+	{
+		run(app, command);
+		auditAndCancel(app, "audio-process", "#audio-process");
+	}
+}
+
+TEST_CASE("the offline processing window has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	ui::EventDisplay& display = app.appUi().showProject();
+	const test::TempDir dir;
+	addToneEvent(app, display, dir.path());
+	run(app, "window.offlineProcessing");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "offline-processing"); }));
+	const auto shownWindow = shownDocument(app, "offline-processing");
+	const ui::WindowId window = shownWindow.first;
+	CHECK(test::translated(shownWindow.second));
+	const auto auditPart = [&app, window](const std::string& selector)
+	{
+		INFO(selector);
+		const Json elements = app.ui().dom(window, selector, 32).at("elements");
+		REQUIRE(elements.size() == 1);
+		INFO(elements.dump());
+		CHECK(test::translatedTree(elements[0]));
+	};
+	auditPart("#toolbar");
+	click(app, window, "#offline-add");
+	waitForElement(app, window, "#offline-add-timeStretch");
+	auditPart("#offline-add-menu");
+	click(app, window, "#offline-add-timeStretch");
+	waitForElement(app, window, "#offline-list listitem.selected");
+	waitForElement(app, window, "#offline-setting-ratio");
+	auditPart("#offline-zones");
+	auditPart("#offline-list-menu");
+	click(app, window, "#offline-add");
+	waitForElement(app, window, "#offline-add-fadeIn");
+	click(app, window, "#offline-add-fadeIn");
+	waitForElement(app, window, "#offline-setting-curve-display");
+	auditPart("#offline-zones");
+	click(app, window, "#offline-add");
+	waitForElement(app, window, "#offline-add-envelope");
+	click(app, window, "#offline-add-envelope");
+	waitForElement(app, window, "#offline-setting-curve-display");
+	auditPart("#offline-zones");
+	run(app, "window.offlineProcessing");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "offline-processing"); }));
+}
+
+TEST_CASE("the harmony voices dialog has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	ui::EventDisplay& display = app.appUi().showProject();
+	const test::TempDir dir;
+	addToneEvent(app, display, dir.path());
+	run(app, "audio.generateHarmonyVoices");
+	auditAndCancel(app, "harmony-voices", "#harmony-voices");
+}
+
 TEST_CASE("the Auto Fades dialog has no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
@@ -1441,6 +1848,35 @@ TEST_CASE("the project error dialog has no untranslated text in pseudo mode", "[
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "project-error"); }));
 }
 
+TEST_CASE("the AAF and OMF dialogs have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	ui::EventDisplay& display = app.appUi().showProject();
+	const test::TempDir dir;
+	addToneEvent(app, display, dir.path());
+	const std::string prefix = GENERATE("aaf", "omf");
+	const std::string name = prefix == "aaf" ? "Aaf" : "Omf";
+	const std::filesystem::path file = dir.path() / ("song." + prefix);
+	app.call(prefix + "File.export", {{"file", file.u8string()}});
+	run(app, "file.export" + name);
+	auditAndCancel(app, prefix + "-export");
+	for (const char* choice : {"#import-current-project", ""})
+	{
+		run(app, "file.import" + name);
+		REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().size() == 1; }));
+		CHECK(app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {file}));
+		if (*choice == '\0')
+		{
+			auditAndCancel(app, "import-new-project");
+			continue;
+		}
+		REQUIRE(app.waitUntil([&app] { return shown(app, "import-new-project"); }));
+		click(app, std::nullopt, choice);
+		REQUIRE(app.waitUntil([&] { return shown(app, prefix + "-import"); }));
+		auditAndCancel(app, prefix + "-import");
+	}
+}
+
 TEST_CASE("the Repeat Events and Import MIDI File dialogs have no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
@@ -1451,6 +1887,41 @@ TEST_CASE("the Repeat Events and Import MIDI File dialogs have no untranslated t
 	auditAndCancel(app, "repeat-events");
 	run(app, "file.importMidi");
 	auditAndCancel(app, "import-midi");
+}
+
+TEST_CASE("the chord track dialogs have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	ui::EventDisplay& display = app.appUi().showProject();
+	const uint64_t track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const Json part =
+		app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 3840}}).at("part").at("id");
+	REQUIRE(app.waitUntil([&display, &part] { return showsObject(display, "midiParts", part); }));
+	select(app, display, track, {part.get<uint64_t>()});
+	run(app, "track.createChordEventsSelected");
+	auditAndCancel(app, "create-chord-events");
+	run(app, "track.mapToChordTrackSelected");
+	auditAndCancel(app, "map-to-chord-track");
+
+	// The Follow Chord Track dialog, which the first mode chosen for a track opens.
+	app.call("track.add", {{"type", "chord"}});
+	app.appUi().docking().open("inspector");
+	app.setDpRatio(0.5F); // so that the Chords section fits in the window
+	selectTrack(app, track);
+	const std::string follow = ".inspector select[control=followChords]";
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json sections = app.ui().dom(std::nullopt, ".inspector [section=chords]", 0).at("elements");
+			return !sections.empty() && sections[0].at("visible") == true;
+		}));
+	click(app, std::nullopt, ".inspector [section=midiInserts] .section-header");
+	click(app, std::nullopt, ".inspector [section=midiSends] .section-header");
+	click(app, std::nullopt, follow);
+	app.ui().key(std::nullopt, "Down");
+	click(app, std::nullopt, follow);
+	REQUIRE(app.waitUntil([&app] { return shown(app, "follow-chord-track"); }));
+	auditAndCancel(app, "follow-chord-track");
 }
 
 TEST_CASE("the controller lane preset dialog has no untranslated text in pseudo mode", "[ui]")
@@ -1599,6 +2070,17 @@ TEST_CASE("the floating panel window has no untranslated text in pseudo mode", "
 	REQUIRE(app.waitUntil([&app] { return app.appUi().docking().windowOf("automation") != nullptr; }));
 	const ui::WindowId window = app.appUi().docking().windowOf("automation")->id();
 	app.shell().step(std::chrono::milliseconds(0));
+	// Its title comes from the panel's string-table entry: the window's native one and the document's.
+	const Json windows = app.ui().windows().at("windows");
+	const Json* floating = nullptr;
+	for (const Json& open : windows)
+		if (open.at("id") == window)
+			floating = &open;
+	REQUIRE(floating != nullptr);
+	INFO(floating->dump());
+	// The shell composes the window's native title with the project's name after it, which is user data.
+	CHECK(floating->at("title").get<std::string>().find(ui::pseudoLocalize("Automation")) != std::string::npos);
+	CHECK(test::translated(shownDocument(app, "panel-window").second));
 	const auto auditPart = [&app, window](const std::string& selector)
 	{
 		const Json elements = app.ui().dom(window, selector, 32).at("elements");
@@ -1622,7 +2104,7 @@ TEST_CASE("the Project Setup dialog has no untranslated text in pseudo mode", "[
 {
 	test::UiApp app({1024, 640}, true);
 	app.appUi().showProject();
-	run(app, "window.projectSetup");
+	run(app, "dialog.projectSetup");
 	const ui::WindowId window = audit(app, "project-setup", "#project-setup");
 	typeText(app, window, "#setup-start", "soon");
 	click(app, window, "#setup-ok");
@@ -1644,7 +2126,7 @@ TEST_CASE("the Studio Setup dialog has no untranslated text in pseudo mode", "[u
 {
 	test::UiApp app({1024, 640}, true);
 	app.appUi().showProject();
-	run(app, "window.studioSetup");
+	run(app, "dialog.studioSetup");
 	const ui::WindowId window = audit(app, "studio-setup", "#studio-setup");
 	const auto auditDialog = [&app, window]
 	{
@@ -1653,12 +2135,16 @@ TEST_CASE("the Studio Setup dialog has no untranslated text in pseudo mode", "[u
 		INFO(elements.dump());
 		CHECK(test::translatedTree(elements[0]));
 	};
-	for (const char* page : {"#devices-device", "#devices-midi", "#devices-mpe", "#devices-remote"})
+	for (const char* page : {"#devices-device", "#devices-video", "#devices-midi", "#devices-mpe", "#devices-remote",
+			 "#devices-generic-remote"})
 	{
 		INFO(page);
 		click(app, window, page);
 		auditDialog();
 	}
+	click(app, window, "#devices-generic-remote");
+	click(app, window, "#generic-add");
+	auditDialog();
 	click(app, window, "#devices-system");
 	typeText(app, window, "#record-shift", "soon");
 	click(app, window, "#ok");
@@ -1764,14 +2250,37 @@ TEST_CASE(
 	REQUIRE(app.waitUntil(
 		[&] { return app.ui().dom(panel, "#device-controls .device-control", 0).at("elements").size() == 3; }));
 	audit(app, "midi-device-panel", "#midi-device-panel");
+	// Edit Panel shows the panel's controls as rows, and its message.
+	click(app, panel, "#edit-panel");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "midi-panel-editor"); }));
+	const ui::WindowId editor = shownDocument(app, "midi-panel-editor").first;
+	REQUIRE(app.waitUntil([&] { return app.ui().dom(editor, ".control-row", 0).at("elements").size() == 3; }));
+	click(app, editor, "#add-control");
+	REQUIRE(app.waitUntil([&] { return app.ui().dom(editor, ".control-row", 0).at("elements").size() == 4; }));
+	audit(app, "midi-panel-editor", "#midi-panel-editor");
+	click(app, editor, "#panel-editor-close");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "midi-panel-editor"); }));
+	// Edit Device shows the device's structure: a node with a variable, and a parameter's SysEx message.
+	click(app, panel, "#edit-device");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "midi-device-structure"); }));
+	const ui::WindowId structure = shownDocument(app, "midi-device-structure").first;
+	click(app, structure, "#add-node");
+	click(app, structure, "#add-variable");
+	audit(app, "midi-device-structure", "#midi-device-structure");
+	click(app, structure, "#add-parameter");
+	click(app, structure, "#create-sysex");
+	REQUIRE(app.waitUntil([&] { return app.ui().dom(structure, ".message-value", 0).at("elements").size() == 1; }));
+	audit(app, "midi-device-structure", "#midi-device-structure");
+	click(app, structure, "#device-structure-close");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "midi-device-structure"); }));
 	click(app, panel, "knob[control=\"1\"]");
-	app.ui().key(std::nullopt, "Up");
+	app.ui().key(panel, "Up");
 	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", banks}, {"output", ""}});
 	REQUIRE(app.waitUntil(
 		[&]
 		{
 			const Json value = app.ui().dom(panel, ".device-value[control=\"1\"]", 0).at("elements");
-			return !value.empty() && value[0].at("text") == "64";
+			return !value.empty() && value[0].at("text") == "65"; // the panel keeps its values
 		}));
 	click(app, panel, "input[control=\"3\"]");
 	REQUIRE(app.waitUntil(
@@ -1790,8 +2299,7 @@ TEST_CASE(
 			return !choice.empty() && choice[0].value("text", std::string()) == ui::pseudoLocalize("No panels");
 		}));
 	audit(app, "midi-device-panel", "#midi-device-panel");
-	click(app, panel, "#device-panel-close");
-	REQUIRE(app.waitUntil([&app] { return !shown(app, "midi-device-panel"); }));
+	app.shell().close(panel);
 	click(app, manager, "#close");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "midi-devices"); }));
 }
@@ -1811,8 +2319,51 @@ TEST_CASE("the Drum Map Setup has no untranslated text in pseudo mode", "[ui]")
 	REQUIRE(elements.size() == 1);
 	INFO(elements.dump());
 	CHECK(test::translatedTree(elements[0]));
+	click(app, window, "#drum-map-score-tab");
+	waitForElement(app, window, "#drum-map-score .sound-row select");
+	click(app, window, "#drum-map-score .sound-row select");
+	const Json score = app.ui().dom(window, "#drum-maps-dialog", 32).at("elements");
+	REQUIRE(score.size() == 1);
+	CHECK(test::translatedTree(score[0]));
 	click(app, window, "#drum-maps-close");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "drum-maps"); }));
+}
+
+TEST_CASE("the Control Room window has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	run(app, "window.controlRoom");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "control-room"); }));
+	const auto [window, title] = shownDocument(app, "control-room");
+	const ui::WindowId room = window; // a lambda can't capture a structured binding before C++20
+	CHECK(test::translated(title));
+	auditIn(app, window, "#control-room-off");
+	for (const char* channel : {"monitor", "phones", "external", "talkback"})
+		app.call("controlRoom.addChannel", {{"type", channel}, {"name", "My channel"}});
+	app.call("cue.add", {{"name", "Singer"}});
+	app.call("controlRoom.set", {{"enabled", true}});
+	waitForElement(app, window, "[room=cue1]");
+	waitForElement(app, window, "[room=gain-talkback1]");
+	auditIn(app, window, "#control-room-sections");
+
+	// The cue mix context menu (pp. 530-532), with its two submenu titles, and the cue value dialog that Change Cue
+	// Sends Levels opens.
+	app.ui().click(window, {"[room=cue1]", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return !app.ui().dom(room, "#cue-menu-1.open", 0).at("elements").empty(); }));
+	app.ui().move(window, {"#cue-1-own", 0, std::nullopt});
+	app.shell().step(std::chrono::milliseconds(0));
+	auditIn(app, window, "#control-room-menus");
+	click(app, window, "#cue-menu-1 menuitem[cue-action=changeLevels][cue-all=false]");
+	auditAndCancel(app, "cue-value");
+
+	// The Control Room panel in the project window's right zone, which its key command shows there (p. 520), shows no
+	// untranslated text either.
+	run(app, "window.controlRoomPanel");
+	waitForElement(app, std::nullopt, "[room=cue1]");
+	waitForElement(app, std::nullopt, "[room=speakers] [speaker=\"L\"]");
+	auditIn(app, std::nullopt, "#control-room-panel");
 }
 
 TEST_CASE("the arranger editor has no untranslated text in pseudo mode", "[ui]")
@@ -1881,7 +2432,7 @@ TEST_CASE("the crossfade editor has no untranslated text in pseudo mode", "[ui]"
 	const uint64_t second = addEvent(36000);
 	REQUIRE(app.waitUntil([&] { return display.project().at("audioEvents").size() == 2; }));
 	app.call("event.crossfade", {{"events", {first, second}}});
-	REQUIRE(app.waitUntil([&] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	REQUIRE(app.waitUntil([&] { return display.project().at("audioEvents").at(1).at("crossfade").is_object(); }));
 	display.select({first, second});
 	app.shell().step(std::chrono::milliseconds(0));
 	app.keys().run("audio.crossfade", Json::object(), app.main(), nullptr);
@@ -1914,7 +2465,7 @@ TEST_CASE("the Edit menu has no untranslated text in pseudo mode", "[ui]")
 	test::UiApp app({1024, 640}, true);
 	app.appUi().showProject();
 	addMacroAndScripts(app);
-	CHECK(auditMenu(app, "edit-menu") == 9);
+	CHECK(auditMenu(app, "edit-menu") == 10);
 }
 
 TEST_CASE("the Media menu has no untranslated text in pseudo mode", "[ui]")
@@ -1942,7 +2493,7 @@ TEST_CASE("the Audio menu has no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
 	app.appUi().showProject();
-	CHECK(auditMenu(app, "audio-menu") == 4);
+	CHECK(auditMenu(app, "audio-menu") == 6);
 }
 
 TEST_CASE("the MIDI menu has no untranslated text in pseudo mode", "[ui]")
@@ -1950,4 +2501,468 @@ TEST_CASE("the MIDI menu has no untranslated text in pseudo mode", "[ui]")
 	test::UiApp app({1024, 640}, true);
 	app.appUi().showProject();
 	CHECK(auditMenu(app, "midi-menu") == 2);
+}
+
+TEST_CASE("the tempo track editor has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	app.call("tempo.add", {{"position", 4 * 48000}, {"bpm", 90.0}, {"ramp", true}});
+	app.call("signature.add", {{"bar", 1}, {"numerator", 3}, {"denominator", 4}});
+	app.ui().key(std::nullopt, "Mod+T");
+	REQUIRE(app.waitUntil([&app] { return app.appUi().tempoEditor() != nullptr; }));
+	const ui::WindowId window = app.appUi().tempoWindow();
+	REQUIRE(app.waitUntil([&app] { return shown(app, "tempo-editor"); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(test::translated(shownDocument(app, "tempo-editor").second));
+	auditIn(app, window, "#toolbar");
+
+	// A selected tempo event shows the tempo info line, including its drop-down list's options.
+	waitForElement(app, window, ".tempo-point");
+	click(app, window, ".tempo-point");
+	const auto hidden = [&app, window](const std::string& selector)
+	{
+		const Json found = app.ui().dom(window, selector, 0).at("elements");
+		return found.empty() || classSet(found[0], "hidden");
+	};
+	REQUIRE(app.waitUntil([&] { return !hidden("#tempo-info"); }));
+	auditIn(app, window, "#tempo-info");
+
+	// A selected time signature event shows the signature info line.
+	waitForElement(app, window, ".signature-event");
+	click(app, window, ".signature-event");
+	REQUIRE(app.waitUntil([&] { return !hidden("#signature-info"); }));
+	auditIn(app, window, "#signature-info");
+	app.ui().key(window, "Mod+T");
+	REQUIRE(app.waitUntil([&app] { return app.appUi().tempoEditor() == nullptr; }));
+}
+
+TEST_CASE("the tempo detection and grid settings dialogs have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1200, 800}, true);
+	ui::EventDisplay& display = app.appUi().showProject();
+	const uint64_t track = app.call("track.add", {{"type", "instrument"}}).at("track").at("id").get<uint64_t>();
+	const Json part = app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 3840}, {"name", "Keys"}})
+						  .at("part")
+						  .at("id");
+	REQUIRE(app.waitUntil([&display, &part] { return showsObject(display, "midiParts", part); }));
+	display.select({part.get<uint64_t>()});
+	app.shell().step(std::chrono::milliseconds(0));
+
+	// Tempo Detection, from its command for the selected part.
+	run(app, "tempo.detection");
+	auditAndCancel(app, "tempo-detection");
+
+	// Grid Settings, from the pitchbend controller lane's Set up Grid button.
+	app.call("editor.open", {{"editor", "window"}, {"parts", Json::array({part})}});
+	REQUIRE(app.waitUntil([&app] { return app.appUi().editorWindow() != nullptr; }));
+	const ui::WindowId editor = app.appUi().editorWindowId();
+	app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "pitchBend"}}}}});
+	REQUIRE(app.waitUntil([&app, editor]
+		{ return !app.ui().dom(editor, ".controller-lane[lane-kind=pitchBend]", 0).at("elements").empty(); }));
+	app.call("track.set", {{"track", track}, {"pitchbendGrid", {{"show", true}}}});
+	REQUIRE(app.waitUntil(
+		[&app, editor]
+		{
+			const Json found = app.ui().dom(editor, ".pitchbend-control[lane-action=setupGrid]", 0).at("elements");
+			return !found.empty() && found[0].at("visible") == true;
+		}));
+	click(app, editor, ".pitchbend-control[lane-action=setupGrid]");
+	auditAndCancel(app, "pitchbend-grid-settings", "#pitchbend-grid-dialog");
+
+	// Dynamics Mapping Setup, from the Dynamics lane's Set button (#737).
+	app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "dynamics"}}}}});
+	waitForElement(app, editor, ".pitchbend-control[lane-action=setupDynamics]");
+	click(app, editor, ".pitchbend-control[lane-action=setupDynamics]");
+	auditAndCancel(app, "dynamics-mapping", "#dynamics-mapping-dialog");
+}
+
+TEST_CASE("the fade editor and Detect Silence dialogs have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 700}, true);
+	ui::EventDisplay& display = app.appUi().showProject();
+	const test::TempDir dir;
+	const fs::path file = dir.path() / "tone.wav";
+	test::writeWav(file, {std::vector<float>(48000, 0.25F), 1, 48000});
+	const uint64_t track =
+		app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>();
+	const Json media =
+		app.call("media.add", {{"path", file.u8string()}, {"sampleRate", 48000}, {"channels", 1}, {"length", 48000}})
+			.at("media");
+	const Json clip = app.call("clip.add", {{"media", media.at("id")}, {"name", "Take <clip>"}}).at("clip").at("id");
+	const Json first =
+		app.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"length", 48000}})
+			.at("event")
+			.at("id");
+	const Json second =
+		app.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 48000}, {"length", 48000}})
+			.at("event")
+			.at("id");
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
+
+	// The fade editor, with a user preset and the translated length error message.
+	app.call("fade.savePreset",
+		{{"name", "Soft <preset>"},
+			{"fades",
+				{{"fadeIn", {{"shape", "linear"}, {"length", 0.01}}},
+					{"fadeOut", {{"shape", "linear"}, {"length", 0.02}}}}}});
+	display.select({first.get<uint64_t>()});
+	app.shell().step(std::chrono::milliseconds(0));
+	run(app, "audio.fadeEditor");
+	const ui::WindowId fades = audit(app, "fade-editor", "#fade-editor");
+	const Json presetOptions = app.ui().dom(fades, "#fade-preset", 0).at("elements").at(0).at("options");
+	REQUIRE(presetOptions.size() == 2);
+	CHECK(presetOptions[1].value("userData", false));
+	typeText(app, fades, "#fade-in-length", "bad");
+	click(app, fades, "#fade-editor-default");
+	REQUIRE(app.waitUntil(
+		[&app, fades]
+		{
+			const Json found = app.ui().dom(fades, "#fade-editor-message", 0).at("elements");
+			return !found.empty() && !found[0].value("text", std::string()).empty();
+		}));
+	audit(app, "fade-editor", "#fade-editor");
+	click(app, fades, "#fade-editor-cancel");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "fade-editor"); }));
+
+	run(app, "audio.bounceSelection");
+	auditAndCancel(app, "bounce-selection");
+
+	// Detect Silence for the two selected events, whose clip name is user data beside the translated position.
+	display.select({first.get<uint64_t>(), second.get<uint64_t>()});
+	app.shell().step(std::chrono::milliseconds(0));
+	run(app, "audio.detectSilence");
+	const ui::WindowId silence = audit(app, "detect-silence", "#detect-silence-dialog");
+	const Json eventName = app.ui().dom(silence, "#ds-event", 0).at("elements");
+	REQUIRE(eventName.size() == 1);
+	CHECK(eventName[0].value("text", std::string()).find("Take <clip>") != std::string::npos);
+	click(app, silence, "#ds-analyze");
+	REQUIRE(app.waitUntil(
+		[&app, silence]
+		{
+			const Json sections = app.ui().dom(silence, "#ds-sections", 0).at("elements");
+			const Json message = app.ui().dom(silence, "#ds-message", 0).at("elements");
+			return !sections.empty() && sections[0].value("text", std::string()) != "-" &&
+				(message.empty() || message[0].value("text", std::string()).empty());
+		}));
+	audit(app, "detect-silence", "#detect-silence-dialog");
+	click(app, silence, "#ds-cancel");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "detect-silence"); }));
+}
+
+TEST_CASE("the on-screen keyboard has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	app.ui().key(std::nullopt, "Alt+K");
+	REQUIRE(app.waitUntil([&app] { return app.appUi().keyboard() != nullptr; }));
+	const ui::WindowId window = app.appUi().keyboardWindow();
+	REQUIRE(app.waitUntil([&app] { return shown(app, "onscreen-keyboard"); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(test::translated(shownDocument(app, "onscreen-keyboard").second));
+	auditIn(app, window, "#keyboard-controls");
+	auditIn(app, window, "#keyboard-wheels");
+	auditIn(app, window, "#keys");
+	click(app, window, "#keyboard-type");
+	auditIn(app, window, "#keyboard-controls");
+	app.ui().key(std::nullopt, "Alt+K");
+	REQUIRE(app.waitUntil([&app] { return app.appUi().keyboard() == nullptr; }));
+}
+
+TEST_CASE("the editor window's menus have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	const uint64_t track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const Json part =
+		app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 3840}}).at("part").at("id");
+	app.call("editor.open", {{"editor", "window"}, {"parts", Json::array({part})}});
+	REQUIRE(app.waitUntil([&app] { return app.appUi().editorWindow() != nullptr; }));
+	const ui::WindowId window = app.appUi().editorWindowId();
+	REQUIRE(app.waitUntil([&app] { return shown(app, "editor"); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(test::translated(shownDocument(app, "editor").second));
+	app.appUi().docking().setVisible("editorWindow", "menuBar", true);
+	REQUIRE(app.waitUntil(
+		[&app, window]
+		{
+			const Json found = app.ui().dom(window, "#menu-bar button[menu=file-menu]", 0).at("elements");
+			return !found.empty() && found[0].at("visible") == true;
+		}));
+	for (const auto& [menu, submenus] :
+		{std::pair{"file-menu", 0}, std::pair{"edit-menu", 1}, std::pair{"window-menu", 0}}) // Edit > Select
+	{
+		INFO(menu);
+		CHECK(auditMenu(app, menu, window) == submenus);
+	}
+}
+
+TEST_CASE("the sample editor's shared copies dialog has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 700}, true);
+	ui::EventDisplay& display = app.appUi().showProject();
+	const test::TempDir dir;
+	const fs::path file = dir.path() / "tone.wav";
+	test::writeWav(file, {std::vector<float>(9600, 0.25F), 1, 48000});
+	const uint64_t track =
+		app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>();
+	const Json media =
+		app.call("media.add", {{"path", file.u8string()}, {"sampleRate", 48000}, {"channels", 1}, {"length", 9600}})
+			.at("media");
+	const Json clip = app.call("clip.add", {{"media", media.at("id")}}).at("clip").at("id");
+	const Json event = app.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"length", 9600}})
+						   .at("event")
+						   .at("id");
+	app.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 48000}, {"length", 9600}});
+	REQUIRE(app.waitUntil([&display, &event] { return showsObject(display, "audioEvents", event); }));
+	display.select({event.get<uint64_t>()});
+	app.keys().run("editor.openClose", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&app] { return app.appUi().sampleEditorWindow() != nullptr; }));
+	const ui::WindowId window = app.appUi().sampleEditorWindowId();
+	REQUIRE(app.waitUntil([&app] { return shown(app, "sample-editor"); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(test::translated(shownDocument(app, "sample-editor").second));
+	app.call("sampleEditor.set", {{"selectionStart", 2000}, {"selectionEnd", 3000}});
+	// The button is always visible but is disabled until the editor has shown the selection, and a click on a
+	// disabled button opens no menu: wait for it to be enabled.
+	REQUIRE(app.waitUntil(
+		[&app, window]
+		{
+			const Json found = app.ui().dom(window, "#se-basic-commands", 0).at("elements");
+			return !found.empty() && found[0].at("visible") == true &&
+				!found[0].value("attributes", Json::object()).contains("disabled");
+		}));
+	click(app, window, "#se-basic-commands");
+	REQUIRE(app.waitUntil(
+		[&app, window]
+		{
+			const Json found = app.ui().dom(window, "#se-process-menu [process=delete]", 0).at("elements");
+			return !found.empty() && found[0].at("visible") == true;
+		}));
+	click(app, window, "#se-process-menu [process=delete]");
+	auditAndCancel(app, "sample-editor-shared-copy", "#se-shared-copy-dialog");
+}
+
+TEST_CASE("the setup preset dialog and the floating strip's menu have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1280, 700}, true);
+	app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "statusLine", true);
+	app.shell().step(std::chrono::milliseconds(0));
+
+	// Save Preset in the toolbar's setup pane opens the setup preset dialog in the project window.
+	app.ui().click(std::nullopt, {"#toolbar", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	waitForElement(app, std::nullopt, "#toolbar-setup [setup-preset-save]");
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json found = app.ui().dom(std::nullopt, "#toolbar-setup", 0).at("elements");
+			return found.size() == 1 && found[0].at("visible") == true;
+		}));
+	click(app, std::nullopt, "#toolbar-setup [setup-preset-save]");
+	const ui::WindowId presetDialog = audit(app, "setup-preset", "#setup-preset-dialog");
+	click(app, presetDialog, "#setup-preset-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "setup-preset"); }));
+
+	// The status line has no context menu of its own: its floating window's static #strip-menu docks it.
+	ui::Docking& docking = app.appUi().docking();
+	docking.setStripPlace("project", "statusLine", "floating");
+	REQUIRE(app.waitUntil([&docking] { return docking.stripWindow("statusLine") != nullptr; }));
+	const ui::WindowId stripWindow = docking.stripWindow("statusLine")->id();
+	app.shell().step(std::chrono::milliseconds(0));
+	const Json menu = app.ui().dom(stripWindow, "#strip-menu", 32).at("elements");
+	REQUIRE(menu.size() == 1);
+	INFO(menu[0].dump());
+	CHECK(test::translatedTree(menu[0]));
+	docking.setStripPlace("project", "statusLine", "bottom");
+	REQUIRE(app.waitUntil([&docking] { return docking.stripWindow("statusLine") == nullptr; }));
+}
+
+TEST_CASE("the Spectrum Analyzer has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	ui::EventDisplay& display = app.appUi().showProject();
+	const test::TempDir dir;
+	// A second of stereo: 1 kHz on the left, 3 kHz on the right, so that the channel selector lists both and All
+	// Channels.
+	test::Audio audio;
+	audio.sampleRate = 48000;
+	audio.channels = 2;
+	audio.samples.resize(size_t{2} * 48000);
+	for (size_t i = 0; i < 48000; ++i)
+	{
+		const double t = static_cast<double>(i) / 48000.0;
+		audio.samples[2 * i] = static_cast<float>(0.5 * std::sin(2.0 * 3.14159265358979323846 * 1000.0 * t));
+		audio.samples[(2 * i) + 1] = static_cast<float>(0.5 * std::sin(2.0 * 3.14159265358979323846 * 3000.0 * t));
+	}
+	const fs::path file = dir.path() / "stereo.wav";
+	test::writeWav(file, audio);
+	const uint64_t track =
+		app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>();
+	const Json media =
+		app.call("media.add", {{"path", file.u8string()}, {"sampleRate", 48000}, {"channels", 2}, {"length", 48000}})
+			.at("media");
+	const Json clip = app.call("clip.add", {{"media", media.at("id")}}).at("clip").at("id");
+	const Json event =
+		app.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"length", 48000}})
+			.at("event")
+			.at("id");
+	REQUIRE(app.waitUntil([&display, &event] { return showsObject(display, "audioEvents", event); }));
+	display.select({event.get<uint64_t>()});
+	app.shell().step(std::chrono::milliseconds(0));
+
+	run(app, "audio.spectrumAnalyzer");
+	const ui::WindowId window = audit(app, "spectrum-analyzer");
+	REQUIRE(app.waitUntil([&] { return !app.ui().dom(window, ".sa-bar", 0).at("elements").empty(); }));
+	const auto auditDialog = [&app, window]
+	{
+		const Json elements = app.ui().dom(window, "#spectrum-analyzer-dialog", 32).at("elements");
+		REQUIRE(elements.size() == 1);
+		INFO(elements.dump());
+		CHECK(test::translatedTree(elements[0]));
+	};
+	const Json graph = app.ui().dom(window, "#sa-graph", 0).at("elements");
+	REQUIRE(graph.size() == 1);
+	const Json box = graph[0].at("box");
+	const int left = box.at("x").get<int>() + (box.at("width").get<int>() / 3);
+	const int right = box.at("x").get<int>() + ((2 * box.at("width").get<int>()) / 3);
+	const int middle = box.at("y").get<int>() + (box.at("height").get<int>() / 2);
+	// The text of #sa-value, which the audit alone would pass if it were empty.
+	const auto value = [&app, window]
+	{
+		const Json element = app.ui().dom(window, "#sa-value", 1).at("elements").at(0);
+		std::string text = element.value("text", std::string());
+		for (const Json& child : element.value("children", Json::array()))
+			text += child.value("text", std::string());
+		return text;
+	};
+	const auto channel = [&app, window]
+	{ return app.ui().dom(window, "#sa-channel", 0).at("elements").at(0).at("value").get<std::string>(); };
+
+	// The left channel's values under the mouse: channel, frequency, note and level.
+	app.ui().move(window, {"", 0, ui::Point{left, middle}});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK_FALSE(value().empty());
+	auditDialog();
+
+	// Choose the right channel from #sa-channel: the channel name changes.
+	click(app, window, "#sa-channel");
+	app.ui().key(window, "Down");
+	click(app, window, "#sa-channel");
+	CHECK(channel() == "2");
+	app.ui().move(window, {"", 0, ui::Point{right, middle}});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK_FALSE(value().empty());
+	auditDialog();
+
+	// All channels, with a reference right-clicked on another bar: the difference uses its own template.
+	click(app, window, "#sa-channel");
+	app.ui().key(window, "Down");
+	click(app, window, "#sa-channel");
+	CHECK(channel() == "0");
+	app.ui().move(window, {"", 0, ui::Point{right, middle}});
+	app.shell().step(std::chrono::milliseconds(0));
+	const std::string plain = value();
+	CHECK_FALSE(plain.empty());
+	app.ui().click(window, {"", 0, ui::Point{left, middle}}, ui::MouseButton::Right, 1, {});
+	app.ui().move(window, {"", 0, ui::Point{right, middle}});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(app.ui().dom(window, ".sa-bar.reference", 0).at("elements").size() == 1);
+	CHECK(value().size() > plain.size());
+	auditDialog();
+
+	click(app, window, "#sa-close");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "spectrum-analyzer"); }));
+}
+
+TEST_CASE("the Export Video dialog has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	run(app, "file.exportVideo");
+	audit(app, "export-video");
+}
+
+// The OS's own file and folder dialogs that the UI opens take their titles and their filters' names from the string
+// table (#52): those are UI text, not part of the files or the formats they name.
+TEST_CASE("the file and folder dialogs take their titles and filter names from the string table", "[ui]")
+{
+	test::UiApp app({1280, 700}, true);
+	app.appUi().showProject();
+	// The text the table has for the exchange formats' messages, whose format name is an argument.
+	const auto exchange = [&app](const char* id, const char* kind)
+	{ return app.appUi().strings().text(id, {{"kind", kind}}); };
+
+	// The project files' dialogs.
+	run(app, "file.open");
+	checkFileDialog(
+		app, ui::pseudoLocalize("Open Project"), {ui::pseudoLocalize("DAWproject"), ui::pseudoLocalize("All files")});
+	run(app, "file.saveAs");
+	checkFileDialog(app, ui::pseudoLocalize("Save Project As"),
+		{ui::pseudoLocalize("DAWproject"), ui::pseudoLocalize("All files")});
+	run(app, "file.backup");
+	checkFileDialog(app, ui::pseudoLocalize("Back up Project"), {});
+
+	// The files that File > Import, Media > Import Medium and File > Export bring in and write out.
+	run(app, "pool.import");
+	checkFileDialog(
+		app, ui::pseudoLocalize("Import Medium"), {ui::pseudoLocalize("Audio files"), ui::pseudoLocalize("All files")});
+	run(app, "file.importAudio");
+	checkFileDialog(app, ui::pseudoLocalize("Import Audio Files"),
+		{ui::pseudoLocalize("Audio files"), ui::pseudoLocalize("All files")});
+	run(app, "pool.extractAudio");
+	checkFileDialog(app, ui::pseudoLocalize("Import Audio from Video File"),
+		{ui::pseudoLocalize("Video files"), ui::pseudoLocalize("All files")});
+	// File > Import > MIDI File asks first whether to create a new project; No asks for the file into the open one.
+	run(app, "file.importMidi");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "import-midi"); }));
+	click(app, shownDocument(app, "import-midi").first, "#import-midi-current");
+	checkFileDialog(app, ui::pseudoLocalize("Import MIDI File"),
+		{ui::pseudoLocalize("MIDI files"), ui::pseudoLocalize("All files")});
+	run(app, "file.exportMidi");
+	checkFileDialog(app, ui::pseudoLocalize("Export MIDI File"),
+		{ui::pseudoLocalize("MIDI files"), ui::pseudoLocalize("All files")});
+	run(app, "file.quickExport");
+	checkFileDialog(app, ui::pseudoLocalize("Quick Audio Export"), {ui::pseudoLocalize("Wave files")});
+	run(app, "file.importTracks");
+	checkFileDialog(app, ui::pseudoLocalize("Import Tracks"),
+		{ui::pseudoLocalize("DAWproject files"), ui::pseudoLocalize("All files")});
+	const uint64_t track = app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	selectTrack(app, track);
+	run(app, "file.exportTracks");
+	checkFileDialog(app, ui::pseudoLocalize("Export Selected Tracks"), {ui::pseudoLocalize("DAWproject files")});
+
+	// The exchange formats, whose title names the format that the file is in.
+	run(app, "file.importAaf");
+	checkFileDialog(app, exchange("fileDialog.importExchangeFile", "AAF"),
+		{exchange("fileDialog.exchangeFiles", "AAF"), ui::pseudoLocalize("All files")}, false);
+	run(app, "file.importOmf");
+	checkFileDialog(app, exchange("fileDialog.importExchangeFile", "OMF"),
+		{exchange("fileDialog.exchangeFiles", "OMF"), ui::pseudoLocalize("All files")}, false);
+
+	// The key commands, the MIDI devices' setup file and a drum map.
+	run(app, "keyCommands.importFile");
+	checkFileDialog(app, ui::pseudoLocalize("Import Key Commands"), {ui::pseudoLocalize("Key commands files")});
+	run(app, "keyCommands.exportFile");
+	checkFileDialog(app, ui::pseudoLocalize("Export Key Commands"), {ui::pseudoLocalize("Key commands files")});
+	run(app, "keyCommands.exportAssignments");
+	checkFileDialog(app, ui::pseudoLocalize("Export Key Command Assignments"), {ui::pseudoLocalize("HTML files")});
+	run(app, "midiDevice.importSetup");
+	checkFileDialog(app, ui::pseudoLocalize("Import Setup"),
+		{ui::pseudoLocalize("MIDI device setups"), ui::pseudoLocalize("All files")});
+	run(app, "midiDevice.exportSetup");
+	checkFileDialog(app, ui::pseudoLocalize("Export Setup"), {ui::pseudoLocalize("MIDI device setups")});
+	run(app, "drumMap.load");
+	checkFileDialog(
+		app, ui::pseudoLocalize("Load Drum Map"), {ui::pseudoLocalize("Drum maps"), ui::pseudoLocalize("All files")});
+
+	// The folders that the export dialogs ask for.
+	run(app, "file.exportMixdown");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "export-mixdown"); }));
+	click(app, shownDocument(app, "export-mixdown").first, "#mixdown-browse-folder");
+	checkFileDialog(app, ui::pseudoLocalize("Mixdown Folder"), {});
+	run(app, "file.exportVideo");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "export-video"); }));
+	click(app, shownDocument(app, "export-video").first, "#export-video-browse");
+	checkFileDialog(app, ui::pseudoLocalize("Destination Folder"), {});
 }

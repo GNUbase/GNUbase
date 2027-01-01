@@ -458,7 +458,7 @@
 		end
 	</script>
 </head>
-<body onload="MetronomeSetup.load(document)" onunload="MetronomeSetup.close()"
+<body data-i18n-help="help.dialog.metronomeSetup" onload="MetronomeSetup.load(document)" onunload="MetronomeSetup.close()"
 	data-i18n-document-title="metronomeSetup.title">
 	<dialog id="metronome-setup">
 		<div class="dialog-titlebar" data-i18n="metronomeSetup.title"/>

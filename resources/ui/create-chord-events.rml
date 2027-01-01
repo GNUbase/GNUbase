@@ -35,32 +35,32 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-help="help.dialog.createChordEvents" data-i18n-document-title="chordTrack.createTitle">
 	<dialog id="create-chord-events-dialog">
-		<div class="dialog-titlebar">Create Chord Events</div>
+		<div class="dialog-titlebar" data-i18n="chordTrack.createTitle">Create Chord Events</div>
 		<div class="row">
-			<label for="chord-events-bass">Include Bass Notes</label>
+			<label for="chord-events-bass" data-i18n="chordTrack.includeBass">Include Bass Notes</label>
 			<input type="checkbox" id="chord-events-bass" checked=""/>
 		</div>
 		<div class="row">
-			<label for="chord-events-tensions">Include Tensions</label>
+			<label for="chord-events-tensions" data-i18n="chordTrack.includeTensions">Include Tensions</label>
 			<input type="checkbox" id="chord-events-tensions" checked=""/>
 		</div>
 		<div class="row">
-			<label for="chord-events-arpeggios">Detect Arpeggios</label>
+			<label for="chord-events-arpeggios" data-i18n="chordTrack.detectArpeggios">Detect Arpeggios</label>
 			<input type="checkbox" id="chord-events-arpeggios"/>
 		</div>
 		<div class="row">
-			<label for="chord-events-sustain">Interpret Sustain Pedal</label>
+			<label for="chord-events-sustain" data-i18n="chordTrack.interpretSustain">Interpret Sustain Pedal</label>
 			<input type="checkbox" id="chord-events-sustain"/>
 		</div>
 		<div class="row">
-			<label for="chord-events-min-length">Ignore Notes Shorter Than</label>
+			<label for="chord-events-min-length" data-i18n="chordTrack.ignoreShorterThan">Ignore Notes Shorter Than</label>
 			<valuefield id="chord-events-min-length" value="0" min="0" max="1920" step="10" decimals="0"/>
 		</div>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button id="create-chord-events" class="primary" result="ok">OK</button>
+			<button result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button id="create-chord-events" class="primary" result="ok" data-i18n="common.ok">OK</button>
 		</div>
 	</dialog>
 </body>

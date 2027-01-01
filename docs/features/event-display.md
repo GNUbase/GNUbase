@@ -22,7 +22,10 @@ changed. The app shows it in the main zone of the project window (`resources/ui/
     .overview-view              the part the view shows
   .timeline
     ruler.timeline-ruler        the ruler, in the chosen time format
+      .locator-range            the locator range, in the upper half
+      .locator-handle           two, .left-locator and .right-locator
     .event-area
+      .locator-area             the locator range, behind everything
       event-lanes.grid-lines    the grid's lines, behind everything (snap.md)
       event-lanes.grid-accents  four, .accent-1 to .accent-4: the grid lines on metronome clicks (snap.md)
       event-lanes.events        a lane per track
@@ -48,21 +51,24 @@ where the cursors are, and the overview's rectangle. The cross-hair cursor shows
 the lanes and the display has the class `cross-hair` (`setCrossHair`), with the tools that use it ([tools.md](tools.md)). The
 attributes show the view to MCP's `ui_dom`.
 
-- **Data.** On `history.changed` (every change to the project and every undo) and `project.reset` it asks for
+- - **Data.** On `history.changed` (every change to the project and every undo) and `project.reset` it asks for
   `project.get` again, through the app's shared project reads (`ui::ProjectReads`, #378), so that the views that read
-  the whole project after a change (the marker lines, the markers window, the MIDI editors) share one read per
-  change, but not after a step that changed only channels or a bus's volume, whose `channel.changed` and
-  `bus.volume.changed` it takes into the project it read instead (#1881, [ui-engine-binding.md](ui-engine-binding.md)),
-  and shows each track's audio events and MIDI parts in
-  seconds: musical positions through the tempo map, linear ones by the sample rate, audio lengths by their media
-  file's rate, and a warped event's by its `playedLength`, where its warp ends it, its waveform stretched evenly over
-  it ([warp.md](warp.md)). The project cursor follows `transport.changed`, and while playing
-  `Engine::playbackPosition` once a frame. Reading the whole project after each change is simple; reading only what
-  the events name can come when projects get large.
+  the whole project after a change (the marker lines, the markers window, the MIDI editors) share one read per change,
+  but not after a step that changed only channels or a bus's volume, whose `channel.changed` and `bus.volume.changed` it
+  takes into the project it read instead (#1881, [ui-engine-binding.md](ui-engine-binding.md)), and shows each track's
+  audio events and MIDI parts in seconds: musical positions through the tempo map, linear ones by the sample rate, audio
+  lengths by their media file's rate, and a warped event's by its `playedLength`, where its warp ends it, its waveform
+  stretched evenly over it ([warp.md](warp.md)). The project cursor follows `transport.changed`, and while playing
+  `Engine::playbackPosition` once a frame. Reading the whole project after each change is simple; reading only what the
+  events name can come when projects get large. A video track's video events draw as blocks named after the media file
+  ([video.md](video.md)) and are selected and edited as the other events are.
 - **Recording takes.** While a recording runs (`recording.changed`, or `recording.get` when the display opens), the
   display draws each track's growing files as events over its lanes with their waveforms in the track's color, from the
-  take positions and file frames the recorder reports. `recording.added` or `recording.failed` ends them, and the
-  project's events show in their place (#2709).
+  take positions and file frames the recorder reports, and each MIDI and instrument track's takes as parts with their
+  notes and controller events, the one that goes on and its held notes up to the project cursor (#2884).
+  `recording.added` or `recording.failed` ends them, and the project's events show in their place (#2709); a
+  `recording.changed` without tracks ends them too, when a MIDI recording recorded nothing or Re-Record threw the
+  recording away.
 - **Time axis.** Seconds from the project start, so that the view keeps its time when the sample rate changes. Nothing
   scrolls before the project start.
 - **Live reload** loads `project.rml` again without the display in it; reopen the app.
@@ -93,7 +99,7 @@ follows `settings.changed`:
 | `ui.smallestTrackHeightForName` | 28 dp | lanes lower than this show no names |
 | `ui.appendClipName` | off | Append Clip Name to Event Name (p. 1604): an audio event with a name of its own shows its clip's after it in brackets, "Lead (take)" |
 | `ui.waveformBrightness` | 50 % | the waveforms' `brightness` |
-| `ui.partDataMode` | Lines | MIDI parts show their notes as lines (`<part-contents>`), or nothing with Off |
+| `ui.partDataMode` | Lines | MIDI parts show their notes as lines (`<part-contents>`), as notation on a staff with Scores, or nothing with Off |
 | `ui.showControllers` | on | MIDI parts show their controllers, pitch bend and pressure as bars under the notes |
 | `ui.noteBrightness` | 50 % | the notes' `brightness` |
 | `ui.controllerBrightness` | 50 % | the controllers' `controller-brightness` |
@@ -107,8 +113,16 @@ its name at the start of each piece of it that shows, as the lane shows those pi
 names and notes follow the selection overlay, and a repeat drag shows them on each copy too. Muted events' names and
 notes draw in `.muted-events` layers (`<event-names class="muted-events">` and `<part-contents class="muted-events">`),
 which the themes dim. Event Opacity applies to the bodies of every event the display draws: selected and muted ones and
-folders' data blocks too. A display that opens starts with the preferences stored then. Open: the part data mode Scores,
-which waits for a score editor's notation (#1313).
+folders' data blocks too. With Part Data Mode Scores, `<part-contents>` draws the notes as notation on a five-line
+staff in the theme's muted color, with ledger lines past the staff and the noteheads inside each part's box: the clef
+is chosen from the part's range, whole and half notes have hollow noteheads, shorter notes have flags or beams grouped
+by the time signature at the part's start, and notes are spelled by the key of the part's root key or else the
+project's, with sharps, flats and double accidentals before the noteheads. Parts on a track with a drum map (while Use
+Drum Editor when Drum Map is assigned is off) show percussion notation by the map's score settings
+([drum-editor.md](drum-editor.md), #1838): a percussion clef, each note at its sound's display note with its notehead
+and without accidentals, stems and beams by voice, a ring for the technique Open, a ring with a line for Half Open and a
+plus for Closed and Mute, and nothing for sounds without an instrument type. The ticks the display gives the notes keep
+their lengths through the tempo map. A display that opens starts with the preferences stored then.
 
 ## Ruler and time formats
 
@@ -123,7 +137,7 @@ project keeps it ([snap.md](snap.md)). `ui::rulerScale` puts labels at least the
   `5.2.3.60`. Minor ticks mark beats, sixteenths or parts of the step.
 - **Seconds** in steps from 1 ms to an hour (`0:00:05`, `0:00:01.020`), **timecode** in steps of frames, then of
   seconds and minutes (`00:01:00:00`, `;` before the frames at drop-frame rates), **samples** in decimal steps.
-- `ui::formatTime` writes a position the way position displays do (`1.1.1.0`, `0:00:01.500`, `00:00:01:12`, `72000`),
+- `ui::formatTime` writes a position the way position displays do (`0001.01.01.000`, `0:00:01.500`, `00:00:01:12`, `72000`),
   exactly as the engine converts it (`engine/time`).
 
 **Time format menu** (`#ruler-format-menu`): the arrow button at the ruler's right end (`.ruler-format`, in the
@@ -139,6 +153,27 @@ timecode count from its start time and bars from its bar offset ([project-setup.
 rulers and info lines, the markers window and ruler tracks show user frames at the same setting. Its mode "bars and
 beats linear" (p. 70), which keeps bars evenly spaced across tempo changes, comes with the tempo track (#155).
 
+## Locators in the ruler
+
+The locator range (#2879, #2902, reference manual pp. 313-315) shows in the ruler's upper half, with a handle at each
+locator, and behind the events. It follows `transport.changed`, whoever set the locators or cycle mode. The themes
+color it by the state classes `.cycle` (cycle mode is on) and `.reversed` (the right locator is before the left one:
+cycle mode skips the range) of `.locator-range`, `.locator-area` and `.locator-handle`. With both locators at one
+position only the handles show.
+
+| Mouse, in the ruler's upper half | Does |
+|---|---|
+| Drag, outside the range | a new range, from the earlier to the later end, whichever way it is dragged |
+| Drag a handle | moves that locator, also past the other one |
+| Drag inside the range, under a hand pointer | moves the range; its earlier end snaps and its length stays |
+| Click inside the range | cycle mode on or off |
+| Ctrl/Cmd-click, Alt/Opt-click | the left, the right locator there; with both keys both locators |
+
+Positions snap as the event display's other drags do ([snap.md](snap.md)). Each gesture sends `transport.set`, which is
+no undo step. A press becomes a drag after 3 dp, so that a click with a shaky hand still switches cycle mode. A drag
+ends where the button goes up, also outside the window: the locators stay where it brought them. The lower half locates and zooms as before, and has the unlocked punch points' handles
+([transport-bar.md](transport-bar.md)).
+
 ## Zoom and scrolling
 
 | Action | Command (`actions()`) | Keys | Mouse |
@@ -146,9 +181,11 @@ beats linear" (p. 70), which keeps bars evenly spaced across tempo changes, come
 | Zoom in, zoom out by 2, around the project cursor, or onto it when it's out of view | `zoom.in`, `zoom.out` | H, G | Ctrl (Cmd) and the wheel, around the mouse, 1.25 per line; drag down or up in the ruler's lower half, around where the drag started, 2 per 40 dp |
 | Track heights by 1.25 | `zoom.inVertically`, `zoom.outVertically` | Shift+H, Shift+G | Ctrl and Shift and the wheel |
 | The whole project: from its start to the end of the project setup's length, or of its last event if that is later | `zoom.full` | Shift+F | |
+| Zoom to Selection: the selection range, or else the selected events, across and down | `zoom.toSelection` | Alt+S | |
+| Zoom to Selection (Horiz.): only across | `zoom.toSelectionHorizontally` | | |
 | Undo and redo zoom | `zoom.undo`, `zoom.redo` | | |
 | Auto-scroll on or off | `view.autoScroll` | F | |
-| Scroll | `scrollTo`, `scrollVertically` | | the wheel down, Shift and the wheel across (a tenth of the view per line) |
+| Scroll | `scrollTo`, `scrollVertically` | | the wheel down, a wheel or trackpad turned across, or Shift and the wheel, across (a tenth of the view per line). macOS turns Shift and the wheel into a wheel across |
 
 - Every zoom, and every drag that zooms, is one step in the zoom history; scrolling isn't. `zoomTo(from, to)` shows a
   stretch, such as a cycle marker's. Zoom stops at 10 µs and 60 s per dp, track heights at a quarter and eight times
@@ -171,7 +208,13 @@ beats linear" (p. 70), which keeps bars evenly spaced across tempo changes, come
   whose name can be edited and which a Delete button marks deleted. OK sends `zoom.applyPresets` with the removals and
   renames as shown; on a refusal it shows why in `#edit-refused` and reads the presets again. Cancel and Escape drop the
   changes. The dialogs load from the folder of the display's document.
-- Zoom to selection waits for selections (#85); the track height presets menu isn't there yet.
+- **Zoom to Selection** (#2907, p. 102) leaves a fiftieth of the view free at each side. Down, it shows the lanes from
+  the first to the last one of the range's tracks or the selected events, as far as track heights zoom: one track alone
+  doesn't fill a high window. A range of no length gives way to selected events. Without a selected event or a range with a length both commands are disabled, and Undo
+  and Redo Zoom are without a step to go to (`EventDisplay::canRun`).
+- **Edit > Zoom** (pp. 102-103) has Zoom In, Zoom Out, Zoom Full, the two above, Zoom In and Out Vertically, and Undo
+  and Redo Zoom. Zoom In Tracks, Zoom Out Tracks and Zoom Selected Tracks aren't there yet, nor is the track height
+  presets menu.
 
 ## Overview line, cursors and auto-scroll
 
@@ -192,6 +235,9 @@ beats linear" (p. 70), which keeps bars evenly spaced across tempo changes, come
   changes the button's color, p. 317). A click on a suspended button resumes auto-scroll rather than switching it
   off. The arrow beside it opens `#auto-scroll-menu`: Page Scroll and Stationary Cursor, the mode checked, and Suspend
   Auto-Scroll when Editing, checked while it's on.
+- **Remembered.** The state, the mode and Suspend Auto-Scroll when Editing are the user setting `ui.autoScroll`
+  (`ui::AutoScroll`, `src/ui/autoscroll.h`), so they are the same after GNUbase starts again. The key and drum editors
+  have a setting of their own, `ui.editorAutoScroll` ([key-editor.md](key-editor.md)); in one of them F switches theirs.
 
 ## Checks
 
@@ -204,23 +250,33 @@ beats linear" (p. 70), which keeps bars evenly spaced across tempo changes, come
   drag, click and edge; auto-scroll in both modes, suspended and off, while the dummy device plays; zoom presets through
   the user settings; the cross-hair cursor; the time format; the command ids; the names of events and parts and MIDI
   parts' notes and controllers in seconds, as each event display preference and the lanes' heights say, the waveforms'
-  brightness and smallest height, an audio event's own name with and without its clip's, and drum symbols on a track
-  with a drum map in the map's order; names and notes following a drag, muted ones in the theme's muted layer, pattern
-  events' pattern notes, names and contents on a track's lanes while shown, the name at the start of each piece of an
-  audio event partly behind another, and a preference changed before the display's settings.get answers (#1313, #1830);
-  a take being recorded with its growing waveform and its replacement by the project's events.
+  brightness and smallest height, an audio event's own name with and without its clip's, drum symbols on a track with a
+  drum map in the map's order, the Scores part data mode, also with the drum map's score settings, and the project and part root keys and the time signature
+  reaching notation; names and notes following a drag, muted ones in the theme's muted layer, pattern events' pattern
+  notes, names and contents on a track's lanes while shown, the name at the start of each piece of an audio event partly
+  behind another, and a preference changed before the display's settings.get answers (#1313, #1830); a take being
+  recorded with its growing waveform and its replacement by the project's events.
+- `tests/locators_ui_tests.cpp`: every mouse gesture on the locators with snap on and off, a click switching cycle
+  mode, also after moving less than 3 dp, a drag released outside the window, the lower half of the ruler, the range and handles following `transport.set`, zoom, scrolling and a tempo
+  change, golden images of the range with cycle mode off and on and with the locators reversed
+  (`tests/golden/ui/locators.png`, `locators-cycle.png`, `locators-reversed.png`); Zoom to Selection with events and a
+  range, by key and from Edit > Zoom, as one step in the zoom history, and disabled without a selection.
 - `tests/settings_tests.cpp`: `zoom.savePreset`, `zoom.renamePreset` and `zoom.removePreset` change one preset of
   `ui.zoomPresets` at a time and keep what another GNUbase process saved; `zoom.applyPresets` applies removals and
   renames together, including a swap, a chain and a refusal that changes nothing.
 - `tests/canvas_tests.cpp`: `<event-names>` at their events' top left, cut to fit, also cutting multi-byte UTF-8 between
   characters, hidden when truncated and only near the view; `<part-contents>` over the part's pitch range, clipped to
   the part, with controllers as bars; a drum part's notes as diamonds, inside its box and part at a monitor scale of 2
-  too; brightness, controller brightness and body opacity; the default theme's Highlight Borders outline of selected
-  events; `event-inset` on `<fade-lines>`' lines, handles and volume controls (#1830, #1332).
+  too; a scores part's noteheads, stems, staff and ledger lines, and with a drum map its noteheads, voices, techniques
+  and display notes; brightness, controller brightness and body opacity;
+  the default theme's Highlight Borders outline of selected events; `event-inset` on `<fade-lines>`' lines, handles
+  and volume controls (#1830, #1332).
 - `tests/preferences_tests.cpp`, `tests/lua/settings.lua`: the preferences' defaults and limits, on their pages.
 - `tests/uiapp_tests.cpp` shows the project window in the app's own window through SDL_GPU: the cursor's box 150 dp from
   the lanes as MCP's `ui_dom` reports it, a golden image (`tests/golden/ui/event-display.png`), drum symbols on tracks
-  with the GM map (`event-drum-symbols.png`), and zooming with Ctrl and the wheel through the UI tools. It drives the
+  with the GM map (`event-drum-symbols.png`), parts' notes as notation in Scores mode (`event-scores.png`), a drum beat's
+  as percussion notation (`event-drum-scores.png`), and zooming
+  with Ctrl and the wheel through the UI tools. It drives the
   menus with clicks, keys and text as MCP's UI tools do: the time format menu from its arrow and a right click in the
   ruler, every format, the checked one; zoom presets added through the dialog (and cancelled with Escape), listed and
   applied, Zoom Full, a cycle marker from the engine listed and zoomed to, presets renamed and deleted in the organize

@@ -49,7 +49,8 @@ namespace gnubase::engine
 		}
 
 		// An event as MIDI 1.0 messages: none for SysEx and parameter changes, three for a program change with a bank
-		// (bank select MSB and LSB, then the program change), one for the others.
+		// (bank select MSB and LSB, then the program change) and for a registered or assignable controller, one for the
+		// others.
 		size_t asMidi1(const graph::ProcessEvent& event, std::array<audio::MidiMessage, 3>& out) noexcept
 		{
 			size_t count = 0;
@@ -69,6 +70,15 @@ namespace gnubase::engine
 				add(0x80U, event.key, 3, midi::velocityToMidi1(event.velocity));
 				break;
 			case Type::Controller:
+				if (graph::isParameterController(event)) // but for the value's low 7 bits
+				{
+					const auto controls =
+						midi::parameterControls(event.controllerKind == graph::ProcessEvent::ControllerKind::Registered,
+							static_cast<uint16_t>(event.parameter), event.value);
+					for (size_t i = 0; i < out.size(); ++i)
+						add(0xB0U, controls.at(i).first, 3, controls.at(i).second);
+					break;
+				}
 				add(0xB0U, event.key, 3, midi::controllerToMidi1(event.value));
 				break;
 			case Type::PitchBend:
@@ -147,6 +157,11 @@ namespace gnubase::engine
 		case 0x90U:
 			event.type = data2 == 0 ? Type::NoteOff : Type::NoteOn;
 			event.velocity = midi::velocityFromMidi1(data2 == 0 ? 64 : data2);
+			if (event.type == Type::NoteOn)
+			{
+				event.attributeType = message.attributeType;
+				event.attributeData = message.attributeData;
+			}
 			break;
 		case 0xA0U:
 			event.type = Type::PolyPressure;
@@ -171,7 +186,66 @@ namespace gnubase::engine
 			event.value = midi::pitchBendFromMidi1(static_cast<uint16_t>(data1 | (uint32_t{data2} << 7U)));
 			break;
 		}
+		if (message.packet[0] != 0)
+		{
+			if (event.type == Type::NoteOn || event.type == Type::NoteOff)
+				event.velocity = static_cast<uint16_t>(message.packet[1] >> 16U);
+			else if (event.type != Type::Program)
+				event.value = message.packet[1];
+		}
 		return event;
+	}
+
+	bool MidiTap::toExpression(const audio::MidiMessage& message, graph::ProcessEvent& event) noexcept
+	{
+		plugin::NoteExpression kind = plugin::NoteExpression::Tuning;
+		if (!plugin::perNoteExpression(message.packet[0], message.packet[1], kind, event.parameterValue))
+			return false;
+		event.offset = message.offset;
+		event.type = Type::NoteExpression;
+		event.channel = static_cast<uint8_t>((message.packet[0] >> 16U) & 0x0FU);
+		event.key = static_cast<uint8_t>((message.packet[0] >> 8U) & 0x7FU);
+		event.parameter = plugin::expressionId(kind);
+		return true;
+	}
+
+	std::array<uint32_t, 2> MidiTap::toPacket(const graph::ProcessEvent& event) noexcept
+	{
+		const auto packet = [&event](uint32_t status, uint32_t index, uint32_t value)
+		{ return std::array<uint32_t, 2>{(0x4U << 28U) | ((status | (event.channel & 0x0FU)) << 16U) | index, value}; };
+		const uint32_t key = (event.key & 0x7FU) << 8U;
+		switch (event.type)
+		{
+		case Type::NoteOn:
+			return packet(0x90U, key | event.attributeType, (uint32_t{event.velocity} << 16U) | event.attributeData);
+		case Type::NoteOff:
+			return packet(0x80U, key, uint32_t{event.velocity} << 16U);
+		case Type::Controller:
+			if (graph::isParameterController(event))
+				return packet(event.controllerKind == graph::ProcessEvent::ControllerKind::Registered ? 0x20U : 0x30U,
+					((event.parameter & 0x3F80U) << 1U) | (event.parameter & 0x7FU), event.value);
+			return packet(0xB0U, key, event.value);
+		case Type::PolyPressure:
+			return packet(0xA0U, key, event.value);
+		case Type::ChannelPressure:
+			return packet(0xD0U, 0, event.value);
+		case Type::PitchBend:
+			return packet(0xE0U, 0, event.value);
+		case Type::Program: // the bank's MSB and LSB, and the bit that says there is one
+			return event.value <= g_maxBank
+				? packet(0xC0U, 1, (key << 16U) | ((event.value >> 7U) << 8U) | (event.value & 0x7FU))
+				: packet(0xC0U, 0, key << 16U);
+		case Type::NoteExpression:
+			if (event.parameter == plugin::expressionId(plugin::NoteExpression::Tuning))
+				return packet(0x60U, key, midi::semitonesToBend(event.parameterValue, plugin::g_perNoteBendRange));
+			if (event.parameter == plugin::expressionId(plugin::NoteExpression::Pressure))
+				return packet(0xA0U, key, midi::controllerFromUnit(event.parameterValue));
+			if (event.parameter == plugin::expressionId(plugin::NoteExpression::Brightness))
+				return packet(0x00U, key | 74U, midi::controllerFromUnit(event.parameterValue));
+			return {};
+		default:
+			return {};
+		}
 	}
 
 	MidiTap::MidiTap() : m_waiting(g_size)
@@ -206,13 +280,9 @@ namespace gnubase::engine
 		m_waitingCount = 0;
 	}
 
-	void MidiTap::deliver(uint64_t position, uint32_t frames, const Sequencers& sequencers) noexcept
+	void MidiTap::deliver(
+		uint64_t position, uint32_t frames, int64_t blockPosition, const Sequencers& sequencers) noexcept
 	{
-		for (const auto& entry : sequencers)
-		{
-			entry.second->input().clear();
-			entry.second->direct().clear();
-		}
 		while (m_waitingCount < m_waiting.size() && m_injected.tryPop(m_waiting[m_waitingCount]))
 			++m_waitingCount;
 
@@ -230,15 +300,10 @@ namespace gnubase::engine
 					message.position > position ? static_cast<uint32_t>(message.position - position) : 0;
 				graph::ProcessEvent event = toEvent(message.message, offset);
 				event.drumSound = message.drumSound;
+				event.attributeType = message.attributeType;
+				event.attributeData = message.attributeData;
 				if (found != sequencers.end() && found->first == message.channel)
-				{
-					MidiSequencer& sequencer = *found->second;
-					if (message.direct)
-						wait = !sequencer.direct().add(event);
-					else
-						wait =
-							message.mpe != 0 ? !sequencer.injectMpe(message.mpe, event) : !sequencer.input().add(event);
-				}
+					wait = !found->second->queueInjected(event, message.mpe, message.direct, blockPosition);
 			}
 			if (wait)
 				m_waiting[kept++] = message;
@@ -246,8 +311,8 @@ namespace gnubase::engine
 		m_waitingCount = kept;
 	}
 
-	void MidiTap::thru(
-		const audio::MidiBuffer& input, const Sequencers& sequencers, const std::vector<uint8_t>& thru) noexcept
+	void MidiTap::thru(const audio::MidiBuffer& input, const Sequencers& sequencers, const std::vector<uint8_t>& thru,
+		int64_t blockPosition) noexcept
 	{
 		if (input.empty())
 			return;
@@ -255,28 +320,33 @@ namespace gnubase::engine
 		{
 			if (thru[i] == 0)
 				continue;
-			graph::EventBuffer& events = sequencers[i].second->input();
-			events.nextSource();
+			MidiSequencer& sequencer = *sequencers[i].second;
+			sequencer.queuePadsBegin(blockPosition);
 			for (const audio::MidiMessage& message : input)
 				if (message.size == gnubase::midi::messageSize(message.bytes[0]) && message.bytes[0] >= 0x80 &&
 					message.bytes[0] < 0xF0)
-					events.add(toEvent(message, message.offset));
+					sequencer.queuePadEvent(toEvent(message, message.offset), blockPosition);
 		}
 	}
 
 	void MidiTap::thru(const graph::EventBuffer& input, const PortInputs& ports, const Sequencers& sequencers,
-		const std::vector<uint8_t>& thru) noexcept
+		const std::vector<uint8_t>& thru, int64_t blockPosition) noexcept
 	{
 		for (size_t i = 0; i < sequencers.size(); ++i)
 		{
 			const uint8_t from = i < thru.size() ? thru[i] : 0;
 			// By the port's hash, not its index, which moves when other tracks change their input.
-			sequencers[i].second->thru(
-				from >= 2 ? ports.events.at(from - 2U) : input, from != 0, from >= 2 ? ports.hashes.at(from - 2U) : 0);
+			MidiSequencer& sequencer = *sequencers[i].second;
+			sequencer.queueThru(from != 0, from >= 2 ? ports.hashes.at(from - 2U) : 0, blockPosition);
+			if (from == 0)
+				continue;
+			const graph::EventBuffer& events = from >= 2 ? ports.events.at(from - 2U) : input;
+			for (const graph::ProcessEvent& event : events)
+				sequencer.queueThruEvent(event, blockPosition);
 		}
 	}
 
-	void MidiTap::capture(uint64_t position, const Instruments& instruments) noexcept
+	void MidiTap::capture(uint64_t position, const Played& instruments) noexcept
 	{
 		std::array<audio::MidiMessage, 3> messages;
 		for (const auto& [channel, instrument] : instruments)
@@ -290,7 +360,7 @@ namespace gnubase::engine
 			};
 			// The expression of a note that starts at the same frame, which follows its note-on, as MPE before it:
 			// its initial pitch bend, pressure and CC 74 (docs/features/note-expression.md).
-			const graph::EventBuffer& played = instrument->played();
+			const graph::EventBuffer& played = *instrument;
 			const auto initial = [&played](size_t expression, size_t noteOn)
 			{
 				const graph::ProcessEvent& a = played[expression];
@@ -347,7 +417,11 @@ namespace gnubase::engine
 				"track's instrument as they are, past its drum map, Live Input, its input transformer, its MIDI "
 				"modifiers and its MIDI effects, and aren't recorded either (the drum machine panel plays a pad so, "
 				"p. 942); with drumSounds too, no drum map maps their keys, but the notes reach the instrument marked "
-				"as drum sounds' pitches. mpe: the messages play through this MPE "
+				"as drum sounds' pitches. attribute, on a note-on's message: {type 16-31, data 0-65535}, the MIDI 2.0 "
+				"note-on attribute of the orchestral articulation profile the note carries (bits 15-12 subclass, "
+				"11-8 variation, 7-6 direction, 3 reset round robin, 2-0 string), as a MIDI 2.0 input sends it "
+				"(#1862); a recording takes it into the track's articulation map. mpe: the messages play through this "
+				"MPE "
 				"input setup (midi.setPort mpe; what it leaves out has its default), as a MIDI input port with it "
 				"plays them: on the notes' channels the messages of the setup's dimensions reach the track as its "
 				"notes' per-note expression (docs/features/note-expression.md). The track keeps the state of those "
@@ -362,7 +436,10 @@ namespace gnubase::engine
 						"messages": {"type": "array", "items": {
 							"type": "object", "additionalProperties": false, "required": ["position", "bytes"],
 							"properties": {"position": {"type": "integer", "minimum": 0}, "bytes": {"type": "array",
-								"items": {"type": "integer", "minimum": 0, "maximum": 255}}}}}}})");
+								"items": {"type": "integer", "minimum": 0, "maximum": 255}},
+								"attribute": {"type": "object", "additionalProperties": false, "required": ["type", "data"],
+									"properties": {"type": {"type": "integer", "minimum": 16, "maximum": 31},
+										"data": {"type": "integer", "minimum": 0, "maximum": 65535}}}}}}}})");
 					schema["properties"]["mpe"] = midi::mpeSchema();
 					return schema;
 				}(),
@@ -386,9 +463,24 @@ namespace gnubase::engine
 				injected.reserve(messages.size());
 				for (size_t i = 0; i < messages.size(); ++i)
 				{
-					injected.push_back({channel, messages[i].at("position").get<uint64_t>(),
-						channelMessage(messages[i].at("bytes"), "messages[" + std::to_string(i) + "]: "), drumSounds,
-						direct, mpe});
+					const std::string where = "messages[" + std::to_string(i) + "]: ";
+					const audio::MidiMessage message = channelMessage(messages[i].at("bytes"), where);
+					uint8_t attributeType = 0;
+					uint16_t attributeData = 0;
+					if (messages[i].contains("attribute"))
+					{
+						const Json& attribute = messages[i].at("attribute");
+						const auto type = attribute.at("type").get<int64_t>();
+						const auto data = attribute.at("data").get<int64_t>();
+						require(type >= 16 && type <= 31, where + "attribute.type must be 16 to 31");
+						require(data >= 0 && data <= 65535, where + "attribute.data must be 0 to 65535");
+						require((message.bytes[0] & 0xF0U) == 0x90U && message.bytes[2] > 0,
+							where + "attribute applies only to a note-on");
+						attributeType = static_cast<uint8_t>(type);
+						attributeData = static_cast<uint16_t>(data);
+					}
+					injected.push_back({channel, messages[i].at("position").get<uint64_t>(), message, drumSounds,
+						direct, mpe, attributeType, attributeData});
 				}
 				require(m_tap.inject(injected),
 					"too many MIDI messages wait for the audio device; none were injected, try again later");
@@ -492,11 +584,14 @@ namespace gnubase::engine
 				"playback in cycle mode after a stop in cycle mode begins a lap too, where it starts, and the lap "
 				"before it ends where playback stopped. It needs input from at least two laps. allInputs: Insert from "
 				"All MIDI Inputs (p. 354): inserts into the track what came in at all MIDI inputs, which a buffer of "
-				"its own keeps in the same way, whatever the tracks' MIDI inputs, monitor and record enable. Returns "
-				"what recording.add returns.",
+				"its own keeps in the same way, whatever the tracks' MIDI inputs, monitor and record enable. part: "
+				"Insert MIDI Retrospective Recording in Editor (p. 355): inserts into this MIDI part of the track, "
+				"which "
+				"grows to hold it and keeps what it has; refused with cycle and for a locked part. Returns "
+				"what recording.add returns. Refused for a locked track (track.set lock).",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["track"],
 					"properties": {"track": {"type": "integer"}, "cycle": {"type": "boolean"},
-						"allInputs": {"type": "boolean"}}})"),
+						"allInputs": {"type": "boolean"}, "part": {"type": "integer"}}})"),
 				Json::parse(R"({"type": "object", "properties": {"parts": {"type": "array"}},
 					"required": ["parts"]})"),
 				false},
@@ -508,10 +603,12 @@ namespace gnubase::engine
 				// The buffer of all MIDI inputs is channel 0's (Recorder::process).
 				const ObjectId buffer = context.parameters().value("allInputs", false) ? 0 : channel;
 				const std::vector<RetrospectiveEvent> events = m_recorder.retrospective(buffer);
-				const MidiRecordFilter filter = MidiRecordFilter::fromJson(m_settings.value("midi.recordFilter"));
+				const MidiFilter filter = MidiFilter::fromJson(m_settings.value("midi.recordFilter"));
 				const double ratio = m_snapshots.latest().sampleRate / m_device->format().sampleRate;
 				const time::Samples cursor = m_transport.position();
 				const bool cycle = context.parameters().value("cycle", false);
+				const bool edited = context.parameters().contains("part");
+				require(!cycle || !edited, "Insert as Cycle Recording makes parts of its own: leave part out");
 				std::vector<std::pair<time::Samples, time::Samples>> laps; // cycle: each lap's start and end
 				MidiTakeBuilder builder;
 				time::Samples start = -1;
@@ -570,12 +667,12 @@ namespace gnubase::engine
 						playedFrame = frame;
 						playedLap = kept.lap;
 					}
-					if (!filter.records(kept.event))
+					if (!filter.passes(kept.event))
 						continue;
 					start = start < 0 ? at : std::min(start, at);
 					if (cycle)
 						laps.back().second = std::max(laps.back().second, at + 1);
-					builder.add(at, kept.event);
+					builder.add(at, kept.input());
 				}
 				require(!cycle || laps.size() > 1,
 					"Insert as Cycle Recording needs input from at least two cycle laps "
@@ -593,12 +690,20 @@ namespace gnubase::engine
 					builder.endNotes(builder.last() + 1);
 					takes.push_back({{"position", start}, {"length", builder.last() - start + 1}});
 				}
+				Json recorded = {{"track", track}, {"takes", std::move(takes)}, {"notes", builder.notes()},
+					{"controllers", builder.controllers()}};
+				if (edited)
+				{
+					// recording.add would put it into a part of its own instead.
+					const Json& part = recorded["part"] = context.parameters().at("part");
+					const Json place = context.call("event.get", {{"events", Json::array({part})}}).at("events").at(0);
+					require(place.at("kind") == "midi" && place.at("track") == track && !place.at("lock").get<bool>(),
+						"part " + part.dump() + " isn't an unlocked MIDI part of track " + track.dump());
+				}
 				Json added = context.call("recording.add",
-					{{"midiMode", "newParts"}, {"snapToBars", m_settings.get(settings::g_midiSnapPartsToBars)},
-						{"chordEvents", false}, {"cycle", cycle}, {"cycleMode", "stacked"},
-						{"tracks",
-							Json::array({{{"track", track}, {"takes", std::move(takes)}, {"notes", builder.notes()},
-								{"controllers", builder.controllers()}}})}});
+					{{"midiMode", edited ? "merge" : "newParts"},
+						{"snapToBars", m_settings.get(settings::g_midiSnapPartsToBars)}, {"chordEvents", false},
+						{"cycle", cycle}, {"cycleMode", "stacked"}, {"tracks", Json::array({std::move(recorded)})}});
 				m_recorder.inserted(buffer, events.back().deviceFrame); // only now: a failed insert keeps the buffer
 				return added;
 			});

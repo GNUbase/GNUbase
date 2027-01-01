@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/audio/linksession.h"
 #include "engine/clock.h"
 #include "engine/jobs/jobs.h"
 #include "engine/media/audiocd.h"
@@ -31,8 +32,10 @@
 namespace gnubase::engine
 {
 	class AudioEngine;
+	class AudioFileReader;
 	class Jobs;
 	struct MeterFrame;
+	struct Project;
 	class ProjectModel;
 
 	namespace plugins
@@ -271,6 +274,11 @@ namespace gnubase::engine
 		// done must be quick and must not call the engine.
 		void post(std::string command, Json parameters, std::function<void(Result result)> done);
 
+		// Whether a command of that name waits to run; the one that runs now doesn't count. A thread that posts what it
+		// sees again and again asks this first, so that a busy command thread has one of its commands to run and not
+		// one for each time it looked (#3172). Not for audio threads.
+		bool waits(const std::string& command) const;
+
 		// Announces an event from one of the engine's own threads, such as a background job's progress. Every client
 		// receives it. Not for audio threads.
 		void broadcast(std::string name, Json data = Json::object());
@@ -286,9 +294,9 @@ namespace gnubase::engine
 		plugins::HostManager& pluginHosts();
 		// The plugin manager window's data: the known plugins, the blocklist, hidden plugins and the collections.
 		plugins::PluginManager& pluginManager();
-		// Command thread: prepare a render from the current snapshot, or of project (the project as JSON) if given, or
-		// start background work.
-		Jobs::Work prepareMixdown(const Json& parameters, const std::optional<Json>& project = std::nullopt);
+		// Command thread: prepare a render from the current snapshot, or of project if given, or start background
+		// work.
+		Jobs::Work prepareMixdown(const Json& parameters, const Project* project = nullptr);
 		Json startJob(std::string kind, Jobs::Work work);
 		bool jobCancelled(JobId job) const;
 
@@ -319,6 +327,10 @@ namespace gnubase::engine
 		// command and without waiting: for the UI to read once a frame while playing. Not for audio threads.
 		int64_t playbackPosition() const;
 
+		// Whether the transport plays, counts in to a recording or records, read without a command, as
+		// playbackPosition is. Not for audio threads.
+		bool transportRunning() const;
+
 		// Every meter at once, without a command and without JSON, for the UI to read once a frame: the levels of the
 		// channels in frame.channels, the main mix and its loudness (audio/meters.h). Each peak is the largest since
 		// the last read, so none between two frames goes unseen; meant for one reader. Not for audio threads.
@@ -343,12 +355,21 @@ namespace gnubase::engine
 		// For tests: lists these CD drives, such as a fake one, instead of the OS's (cd::drives); set it before the
 		// audioCd commands run.
 		void setCdDrives(CdDrives drives) { m_cdDrives = std::move(drives); }
+		const CdDrives& cdDrives() const { return m_cdDrives; }
 		// Substitute the plugin factory for tests: for private renders and for the live slots' plugins made from now
 		// on, instrument slots included (#73). Set before issuing render commands.
 		void setRenderPluginFactory(plugins::SlotInstances::Factory factory);
+		// For tests: makes the Ableton Link session, instead of the network's; set it before Link is switched on.
+		void setLinkFactory(LinkFactory factory);
 		// For tests: how long an offline render waits for the samplers' samples before it logs a warning and waits
 		// again, 30 s unless set, 20 rounds at most before it fails (AudioEngine::setOfflineSampleWait). Any thread.
 		void setOfflineSampleWait(std::chrono::milliseconds wait);
+		// For tests: how long an offline render waits before each block for the disk streams before it fails, 30 s
+		// unless set (AudioEngine::setOfflineStreamWait). Any thread.
+		void setOfflineStreamWait(std::chrono::milliseconds wait);
+		// For tests: opens the audio files that tracks, auditions and exports stream with open instead of
+		// AudioFileReader::open, e.g. as a disk that doesn't answer; call it while no command runs.
+		void setOpenFile(std::function<std::unique_ptr<AudioFileReader>(const std::string& path)> open);
 		// For tests: calls hook on a job's thread after each job.progress the job sends, outside every lock, e.g. to
 		// hold the job there until the test ran what must come before the job goes on (tests/testutils/heldjob.h).
 		// Events and commands go on meanwhile, unlike in a Listener that blocks; job.cancel, project.load and
@@ -357,6 +378,16 @@ namespace gnubase::engine
 		// there: uncaught, a std::exception ends the job as failed, JobCancelled as cancelled. Empty for none. Any
 		// thread.
 		void setJobProgressHook(std::function<void(uint64_t job, const std::string& kind)> hook);
+		// For tests: the next graph build runs while a block of this many frames, at most the block size, is in flight
+		// on the graph from before, as the audio thread's may be: it has taken its graph, and plays it once all of the
+		// build is published. Only on the dummy device while it is stopped. Set it between commands.
+		void renderAcrossNextGraph(uint64_t frames);
+		// For tests: how many graphs the engine has built so far.
+		uint64_t graphBuilds() const;
+		// For tests: with the user setting audio.prefetch on, blocks wait for a prefetch thread as long as it takes, so
+		// that the output doesn't depend on the machine's load, and audio.render processes inserts ahead on those
+		// threads too, as a running device does. Set it between commands while no device runs.
+		void waitForPrefetch(bool wait);
 		// For tests: calls hook on the audio engine's cue thread whenever a device start starts it (each one:
 		// audio.start, audio.setDevice on a running device, a reset, a reconnect, a fallback, the restart after an
 		// offline mixdown), when the thread first runs and before it reads anything, e.g. to hold it back until what
@@ -398,11 +429,16 @@ namespace gnubase::engine
 
 		void run();
 		void execute(Request& request);
+		void sendRemoteFeedback(CommandContext& context); // ProjectModel::sendRemoteFeedback, logging a failure
+		// Gives the project the cycle of a transport status, as the editors' track loops start anew with it (#719).
+		void followCycle(const Json& transport);
 		std::shared_ptr<const Command> find(const std::string& name) const; // throws CommandError if unknown
 		Json runInside(const std::string& command, const Json& parameters, CommandContext& outer);
 		// Hands the user settings to the parts of the engine that use them; with context, announces the events they
 		// cause.
 		void applySettings(CommandContext* context = nullptr);
+		// Hands the project model its user settings, those asked for.
+		void applyAutomationSettings(bool followsEvents, bool writeMode, CommandContext* context = nullptr);
 		// After a command changed the user settings with these keys: applies them and emits the events that follow.
 		void settingsChanged(CommandContext& context, const std::vector<std::string>& keys);
 

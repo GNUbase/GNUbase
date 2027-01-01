@@ -4,8 +4,10 @@
 // ui::Automation, as MCP's ui_key does, and through SDL's own events.
 #include "engine/engine.h"
 #include "ui/automation.h"
+#include "ui/docking.h"
 #include "ui/enginebinding.h"
 #include "ui/keycommands.h"
+#include "ui/tracklist.h"
 #include "uiapp.h"
 
 #include <RmlUi/Core/Context.h>
@@ -14,6 +16,7 @@
 #include <RmlUi/Core/Input.h>
 #include <SDL3/SDL.h>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
@@ -115,6 +118,62 @@ TEST_CASE("keys are written the same way on every platform, Mod being Cmd on mac
 		INFO(keys);
 		CHECK(ui::keyName(ui::parseKeys(keys, Platform::Windows), Platform::Windows) == keys);
 	}
+}
+
+TEST_CASE("a plugin editor's key event maps to a key press for the key commands", "[unit]")
+{
+	using namespace Rml::Input;
+	// Space: scancode 44, character ' '.
+	ui::KeyPress keys = ui::editorKeyPress(44, 32, 0, false);
+	CHECK(keys.key == KI_SPACE);
+	CHECK(keys.position == KI_SPACE);
+	CHECK(keys.modifiers == 0);
+	CHECK(!keys.repeat);
+	// A letter follows the character, with the modifiers and a repeat.
+	keys = ui::editorKeyPress(16, 'm', KM_CTRL, true);
+	CHECK(keys.key == KI_M);
+	CHECK(keys.position == KI_M);
+	CHECK(keys.modifiers == KM_CTRL);
+	CHECK(keys.repeat);
+	// A key that types no character follows the physical key.
+	keys = ui::editorKeyPress(41, 0, KM_SHIFT, false);
+	CHECK(keys.key == KI_ESCAPE);
+	CHECK(keys.position == KI_ESCAPE);
+	CHECK(keys.modifiers == KM_SHIFT);
+	// A character that has no key identifier of its own uses the physical key too, and an unknown scancode stays
+	// unknown.
+	keys = ui::editorKeyPress(30, '!', 0, false);
+	CHECK(keys.key == KI_1);
+	CHECK(keys.position == KI_1);
+	keys = ui::editorKeyPress(0, 0, 0, false);
+	CHECK(keys.key == KI_UNKNOWN);
+	// A keypad key stays a keypad key, even when it types the character of a main keyboard key.
+	keys = ui::editorKeyPress(89, '1', 0, false);
+	CHECK(keys.key == KI_NUMPAD1);
+	CHECK(keys.position == KI_NUMPAD1);
+	keys = ui::editorKeyPress(87, '+', 0, false);
+	CHECK(keys.key == KI_ADD);
+	CHECK(keys.position == KI_ADD);
+	keys = ui::editorKeyPress(88, 13, 0, false);
+	CHECK(keys.key == KI_NUMPADENTER);
+	CHECK(keys.position == KI_NUMPADENTER);
+	// A control character is no key of its own: Ctrl+M, Ctrl+I and Ctrl+J arrive as 13, 9 and 10, and stay M, I and J.
+	keys = ui::editorKeyPress(16, 13, KM_CTRL, false);
+	CHECK(keys.key == KI_M);
+	CHECK(keys.position == KI_M);
+	keys = ui::editorKeyPress(12, 9, KM_CTRL, false);
+	CHECK(keys.key == KI_I);
+	CHECK(keys.position == KI_I);
+	keys = ui::editorKeyPress(13, 10, KM_CTRL, false);
+	CHECK(keys.key == KI_J);
+	CHECK(keys.position == KI_J);
+	// The real Return and Tab keys still follow their scancodes.
+	keys = ui::editorKeyPress(40, '\r', 0, false);
+	CHECK(keys.key == KI_RETURN);
+	CHECK(keys.position == KI_RETURN);
+	keys = ui::editorKeyPress(43, '\t', 0, false);
+	CHECK(keys.key == KI_TAB);
+	CHECK(keys.position == KI_TAB);
 }
 
 TEST_CASE("the default key map binds the engine's commands as the reference does, per platform", "[unit]")
@@ -466,4 +525,194 @@ TEST_CASE("the OS's key repeats run only the commands that ask for them, such as
 	}
 	REQUIRE(app.waitUntil([&repeated] { return repeated == 6; })); // F5's come after F6's
 	CHECK(once == 2);
+}
+
+TEST_CASE(
+	"the reference's default keys for tracks, Project Setup, instruments, chord pads and workspaces (#2934)", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	app.appUi().showProject();
+	const auto name = [](const char* keys) { return ui::keyName(ui::parseKeys(keys)); };
+	const std::vector<std::pair<const char*, const char*>> defaults{{"T", "project.addTrack"},
+		{"Shift+Delete", "track.removeSelected"}, {"Shift+S", "window.projectSetup"}, {"F11", "window.instrumentRack"},
+		{"Mod+Shift+C", "window.chordPads"}, {"Mod+Num0", "window.addWorkspace"}, {"Alt+U", "window.updateWorkspace"}};
+	const Json assignments = app.keys().assignments();
+	for (const auto& [keys, command] : defaults)
+	{
+		INFO(keys);
+		CHECK(app.keys().keysFor(command) == Strings{name(keys)});
+		// No other command has them, in any zone.
+		int owners = 0;
+		for (const Json& each : assignments)
+			for (const Json& key : each.at("keys"))
+				owners += key == name(keys) ? 1 : 0;
+		CHECK(owners == 1);
+	}
+
+	const auto exists = [&app](const char* selector)
+	{ return !app.ui().dom(std::nullopt, selector, 0).at("elements").empty(); };
+	const auto showing = [&app](const char* panel) { return app.appUi().docking().showing(panel); };
+	const auto tracks = [&app] { return app.call("project.get").at("tracks").size(); };
+
+	const auto updatesWorkspace = [&app] { return !lastCommand(app, "workspace.update").is_null(); };
+
+	// A text field keeps them: they type or do nothing.
+	Rml::ElementDocument* document = app.main().context().GetFocusElement()->GetOwnerDocument();
+	Rml::ElementPtr made = document->CreateElement("input");
+	made->SetAttribute("type", "text");
+	Rml::Element* field = document->AppendChild(std::move(made));
+	app.shell().step(std::chrono::milliseconds(0));
+	const uint64_t track = app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	REQUIRE(app.waitUntil([&app] { return app.appUi().trackList() != nullptr; }));
+	app.appUi().trackList()->select({track});
+	const size_t before = tracks();
+	const bool pads = showing("chordPads");
+	REQUIRE(!showing("instruments"));
+	field->Focus();
+	for (const auto& [keys, command] : defaults)
+		press(app, keys);
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!exists("#add-track-dialog"));
+	CHECK(app.shell().find(app.appUi().settingsWindow()) == nullptr);
+	CHECK(!exists("#workspace-name"));
+	CHECK(showing("chordPads") == pads);
+	CHECK(!showing("instruments"));
+	CHECK(tracks() == before); // answered after any command a key sent
+	CHECK(!updatesWorkspace());
+	field->Blur();
+	document->RemoveChild(field);
+	document->Focus();
+
+	// Elsewhere they run their commands.
+	press(app, "F11");
+	REQUIRE(app.waitUntil([&] { return showing("instruments"); }));
+	press(app, "Mod+Shift+C");
+	REQUIRE(app.waitUntil([&] { return showing("chordPads") != pads; }));
+	press(app, "Shift+Delete"); // an empty track goes without a question
+	REQUIRE(app.waitUntil([&] { return tracks() == before - 1; }));
+	press(app, "Alt+U");
+	REQUIRE(app.waitUntil(updatesWorkspace));
+	press(app, "Shift+S");
+	const auto settings = [&app] { return app.appUi().settingsWindow(); };
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return app.shell().find(settings()) != nullptr &&
+				!app.ui().dom(settings(), "#project-setup", 0).at("elements").empty();
+		}));
+	app.shell().requestClose(settings());
+	REQUIRE(app.waitUntil([&] { return app.shell().find(settings()) == nullptr; }));
+	press(app, "T");
+	REQUIRE(app.waitUntil([&] { return exists("#add-track-dialog"); }));
+	click(app, "#add-track-cancel");
+	REQUIRE(app.waitUntil([&] { return !exists("#add-track-dialog"); }));
+	press(app, "Mod+Num0");
+	REQUIRE(app.waitUntil([&] { return exists("#workspace-name"); }));
+}
+
+TEST_CASE("the user's own Shift+Delete replaces Remove Selected Tracks', whose own key works in every window", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	app.appUi().showProject();
+	const uint64_t track = app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	const auto tracks = [&app] { return app.call("project.get").at("tracks").size(); };
+	const size_t before = tracks();
+	REQUIRE(app.waitUntil([&app] { return app.appUi().trackList() != nullptr; }));
+	app.appUi().trackList()->select({track});
+
+	// Shift+Delete on a command without a default key, as a user may have set it before GNUbase bound it (#2934).
+	Json keys = Json::array({{{"command", "automation.punchOut"}, {"keys", {"Shift+Delete"}}}});
+	app.call("settings.set", {{"key", "ui.keyCommands"}, {"value", keys}});
+	REQUIRE(app.waitUntil([&app] { return !app.keys().keysFor("automation.punchOut").empty(); }));
+	press(app, "Shift+Delete");
+	REQUIRE(app.waitUntil([&app] { return !lastCommand(app, "automation.punchOut").is_null(); }));
+	CHECK(tracks() == before);
+
+	// The mixer window has no project zone around its focus.
+	keys.push_back({{"command", "track.removeSelected"}, {"keys", {"Mod+Alt+F9"}}});
+	app.call("settings.set", {{"key", "ui.keyCommands"}, {"value", keys}});
+	REQUIRE(app.waitUntil([&app] { return !app.keys().keysFor("track.removeSelected").empty(); }));
+	app.keys().run("window.mixer", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&app] { return app.appUi().mixer(1) != nullptr; }));
+	app.appUi().trackList()->select({track});
+	app.ui().key(app.appUi().mixerWindow(1), "Mod+Alt+F9"); // an empty track goes without a question
+	REQUIRE(app.waitUntil([&] { return tracks() == before - 1; }));
+}
+
+TEST_CASE("Shift+Delete in the mixer window brings the project window with its question to the front (#2934)", "[ui]")
+{
+	std::vector<ui::WindowId> raised;
+	test::UiApp app({1000, 700});
+	app.appUi().showProject();
+	const uint64_t track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 1920}});
+	const auto tracks = [&app] { return app.call("project.get").at("tracks").size(); };
+	const size_t before = tracks();
+	REQUIRE(app.waitUntil([&app] { return app.appUi().trackList() != nullptr; }));
+	app.keys().run("window.mixer", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&app] { return app.appUi().mixer(1) != nullptr; }));
+	app.shell().step(std::chrono::milliseconds(0));
+	app.appUi().trackList()->select({track});
+	app.shell().onRaise([&raised](ui::WindowId id) { raised.push_back(id); });
+	const auto questions = [&app]
+	{ return app.ui().dom(app.main().id(), "#remove-tracks-dialog", 0).at("elements").size(); };
+
+	app.ui().key(app.appUi().mixerWindow(1), "Shift+Delete");
+	CHECK(questions() == 1);
+	CHECK(raised == std::vector<ui::WindowId>{app.main().id()});
+	app.ui().key(app.appUi().mixerWindow(1), "Shift+Delete"); // the same question again
+	CHECK(questions() == 1);
+	CHECK(raised == std::vector<ui::WindowId>{app.main().id(), app.main().id()});
+	CHECK(tracks() == before);
+}
+
+TEST_CASE("Shift+Delete in the chord pads, the pool, the arranger editor and the settings window leaves the project's "
+		  "tracks alone, unless the user bound it (#2934)",
+	"[ui]")
+{
+	test::UiApp app({1000, 700});
+	app.appUi().showProject();
+	const uint64_t track = app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	const auto tracks = [&app] { return app.call("project.get").at("tracks").size(); };
+	const size_t before = tracks();
+	REQUIRE(app.waitUntil([&app] { return app.appUi().trackList() != nullptr; }));
+	ui::WindowId window = app.main().id();
+	const std::string place = GENERATE("chordPads", "pool", "arranger", "settings");
+	INFO(place);
+	if (place == "arranger")
+	{
+		app.keys().run("window.arranger", Json::object(), app.main(), nullptr);
+		REQUIRE(app.waitUntil([&app] { return app.shell().find(app.appUi().arrangerWindow()) != nullptr; }));
+		window = app.appUi().arrangerWindow();
+	}
+	else if (place == "settings")
+	{
+		app.keys().run("window.audioConnections", Json::object(), app.main(), nullptr);
+		REQUIRE(app.waitUntil([&app] { return app.shell().find(app.appUi().settingsWindow()) != nullptr; }));
+		window = app.appUi().settingsWindow();
+		// The window opens with the focus in its search field, which would take the key.
+		app.ui().click(window, at("#settings-audioConnections"), ui::MouseButton::Left, 1, {});
+	}
+	else
+	{
+		app.appUi().docking().open(place);
+	}
+	app.shell().step(std::chrono::milliseconds(0));
+	if (place == "chordPads" || place == "pool")
+	{
+		app.ui().click(
+			window, {place == "pool" ? "#pool" : ".chord-pad", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+	}
+	app.appUi().trackList()->select({track});
+	app.ui().key(window, "Shift+Delete");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(tracks() == before); // answered after any command the key sent
+
+	app.call("settings.set",
+		{{"key", "ui.keyCommands"},
+			{"value", Json::array({{{"command", "track.removeSelected"}, {"keys", {"Shift+Delete"}}}})}});
+	app.shell().step(std::chrono::milliseconds(0));
+	app.ui().key(window, "Shift+Delete"); // an empty track goes without a question
+	REQUIRE(app.waitUntil([&] { return tracks() == before - 1; }));
 }

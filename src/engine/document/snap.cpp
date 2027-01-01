@@ -607,9 +607,9 @@ namespace gnubase::engine
 			"format (the frames to timecode unless userFrames is in use). grids: the grid type each format keeps, "
 			"by default bar, 100ms, frame, 100samples and frame. zeroCrossing: splitting and resizing audio events, "
 			"and the edges of selection ranges, in the project window go where the audio crosses zero. "
-			"clickPatternEmphasis: the project window's grid lines on a metronome click show the level of its accent "
-			"in the click pattern there, the ruler context menu's Use Metronome Click Pattern Level for Grid Line "
-			"Emphasis.";
+			"clickPatternEmphasis: grid lines on a metronome click show the level of its accent in the click pattern "
+			"there, in the project window, the key editor and the drum editor; the ruler context menu's Use Metronome "
+			"Click Pattern Level for Grid Line Emphasis.";
 
 		engine.registerCommand(
 			{"snap.get", 1, "The project's snap settings. " + settingsText,

@@ -7,6 +7,7 @@
 #include "engine/time/tempomap.h"
 #include "testutils/commandholds.h"
 #include "testutils/fakeui.h"
+#include "testutils/moviefiles.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/canvas.h"
@@ -314,6 +315,34 @@ TEST_CASE("the event display shows events and the project cursor where the engin
 	CHECK(fixture.left(".project-cursor") == Approx(1000.0).margin(0.5));
 }
 
+TEST_CASE("video events show as blocks named after their media file", "[unit]")
+{
+	Fixture fixture;
+	const test::TempDir dir;
+	const auto avi = dir.path() / std::filesystem::u8path(u8"Übung.avi");
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100));
+	const Json media = fixture.call("media.add", {{"path", avi.u8string()}}).at("media");
+	const Json track = fixture.call("track.add", {{"type", "video"}, {"timeBase", "linear"}}).at("track");
+	const Json event =
+		fixture
+			.call("videoEvent.add",
+				{{"media", media.at("id")}, {"track", track.at("id")}, {"position", 48000}, {"end", 144000}})
+			.at("event");
+	REQUIRE(fixture.waitUntil([&] { return fixture.lanes().size() == 1 && fixture.lanes()[0].events.size() == 1; }));
+	CHECK(fixture.lanes()[0].events[0].start == Approx(1.0));
+	CHECK(fixture.lanes()[0].events[0].length == Approx(2.0));
+	auto* names = dynamic_cast<ui::EventNames*>(&fixture.element(".event-area event-names"));
+	REQUIRE(names != nullptr);
+	REQUIRE(fixture.waitUntil([&] { return names->lanes().size() == 1 && names->lanes()[0].names.size() == 1; }));
+	CHECK(names->lanes()[0].names[0].text == u8"Übung.avi");
+	CHECK(names->lanes()[0].names[0].start == Approx(1.0));
+
+	// Moving it follows.
+	fixture.call("videoEvent.set", {{"event", event.at("id")}, {"position", 96000}, {"end", 192000}});
+	REQUIRE(fixture.waitUntil(
+		[&] { return fixture.lanes()[0].events.size() == 1 && fixture.lanes()[0].events[0].start == Approx(2.0); }));
+}
+
 TEST_CASE("a warped event ends where its warp ends it", "[unit]")
 {
 	Fixture fixture;
@@ -530,6 +559,55 @@ TEST_CASE("the event display shows a growing take and its waveform while recordi
 	REQUIRE(fixture.waitUntil([&] { return same(waveforms(fixture.document)[0]->channels(), columnsOf(peaks)); }));
 }
 
+TEST_CASE("the event display shows a growing MIDI part with its notes while recording (#2884)", "[unit]")
+{
+	Fixture fixture;
+	fixture.call("audio.setDevice", {{"blockSize", 64}});
+	fixture.call("settings.set", {{"key", "midi.snapPartsToBars"}, {"value", false}});
+	const Json added = fixture.call("track.add", {{"type", "instrument"}});
+	const Json channel = added.at("channel").at("id");
+	fixture.call("channel.set", {{"channel", channel}, {"recordEnable", true}});
+	auto* contents = dynamic_cast<ui::PartContents*>(&fixture.element(".event-area part-contents"));
+	REQUIRE(contents != nullptr);
+	const auto shows = [&](size_t notes, double part, double lastNote)
+	{
+		if (contents->lanes().size() != 1 || contents->lanes()[0].parts.size() != 1 || fixture.lanes().size() != 1 ||
+			fixture.lanes()[0].events.size() != 1)
+			return false;
+		const ui::PartContents::Part& shown = contents->lanes()[0].parts[0];
+		return shown.notes.size() == notes && shown.start == Approx(0.0) && shown.length == Approx(part) &&
+			fixture.lanes()[0].events[0].length == Approx(part) && shown.notes.back().length == Approx(lastNote);
+	};
+	const auto inject = [&](int position, std::vector<int> bytes)
+	{
+		const Json message = {{"position", position}, {"bytes", std::move(bytes)}};
+		fixture.call("midi.inject", {{"channel", channel}, {"messages", Json::array({message})}});
+	};
+	fixture.call("transport.record");
+	inject(4800, {0x90, 60, 100});
+	inject(9600, {0x80, 60, 0});
+	inject(14400, {0x90, 64, 100});
+	fixture.call("audio.render", {{"frames", 24000}});
+	// The part reaches to the project cursor, and so does the note that is held.
+	REQUIRE(fixture.waitUntil([&] { return shows(2, 0.5, 0.2); }));
+	CHECK(contents->lanes()[0].parts[0].notes[0].pitch == 60);
+	CHECK(contents->lanes()[0].parts[0].notes[0].start == Approx(0.1));
+	CHECK(contents->lanes()[0].parts[0].notes[0].length == Approx(0.1));
+	CHECK(fixture.call("project.get").at("midiParts").empty());
+	fixture.call("audio.render", {{"frames", 24000}});
+	REQUIRE(fixture.waitUntil([&] { return shows(2, 1.0, 0.7); }));
+	inject(48000 + 4800, {0x80, 64, 0});
+	fixture.call("audio.render", {{"frames", 24000}});
+	REQUIRE(fixture.waitUntil([&] { return shows(2, 1.5, 0.8); }));
+
+	// After the stop only the project's part shows.
+	fixture.call("transport.stop");
+	fixture.call("audio.render", {{"frames", 640}});
+	REQUIRE(fixture.waitUntil([&] { return !fixture.call("project.get").at("midiParts").empty(); }));
+	const auto part = fixture.call("project.get").at("midiParts").at(0).at("id").get<uint64_t>();
+	REQUIRE(fixture.waitUntil([&] { return shows(2, 1.5, 0.8) && contents->lanes()[0].parts[0].id == part; }));
+}
+
 TEST_CASE("audio events' waveforms are in their events' colors, or else their tracks'", "[unit]")
 {
 	// #1312: the event display gives each waveform the color its event shows in.
@@ -620,6 +698,44 @@ TEST_CASE("an audio part's waveforms are in the part's color, its own or else it
 	REQUIRE(waveformsIn(fixture, 1, 0xc08040ffU));
 	fixture.call("event.set", {{"events", {part}}, {"color", nullptr}});
 	REQUIRE(waveformsIn(fixture, 1, 0x204060ffU));
+}
+
+TEST_CASE("an audio part's waveform shows only where no event is in front of the part (#2906)", "[unit]")
+{
+	// A second of audio: loud in the first half, silent in the second.
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "take.wav";
+	test::Audio audio;
+	audio.samples.assign(24000, 0.9F);
+	audio.samples.resize(48000, 0.0F);
+	test::writeWav(file, audio);
+
+	Fixture fixture;
+	const Json track = fixture.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");
+	const Json media = fixture.call("media.add", {{"path", file.u8string()}}).at("media").at("id");
+	const Json clip = fixture.call("clip.add", {{"media", media}}).at("clip").at("id");
+	const auto add = [&](int64_t length)
+	{
+		return fixture.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"length", length}})
+			.at("event")
+			.at("id");
+	};
+	fixture.call("event.toPart", {{"events", {add(48000)}}});
+	add(24000); // over the part's first half
+	CHECK(fixture.waitUntil(
+		[&fixture]
+		{
+			const std::vector<ui::Waveform*> list = waveforms(fixture.document);
+			return list.size() == 2 &&
+				std::any_of(list.begin(), list.end(),
+					[](const ui::Waveform* wave)
+					{
+						const std::vector<ui::PeakColumns>& channels = wave->channels();
+						return std::abs(wave->span().start - 0.5) < 1e-6 &&
+							std::abs(wave->span().length - 0.5) < 1e-6 && channels.size() == 1 &&
+							channels[0].high.size() == 50 && channels[0].high[25] == 0;
+					});
+		}));
 }
 
 TEST_CASE("with a track's lanes shown, an event's waveforms on the track and on its lane are in its color", "[unit]")
@@ -1267,10 +1383,18 @@ TEST_CASE("events show their names and MIDI parts their notes and controllers, a
 	CHECK(held.notes[0].start == Approx(1.0));
 	CHECK(held.notes[0].length == Approx(0.5));
 	CHECK(held.notes[0].pitch == 60);
+	CHECK(held.notes[0].ticks == 2 * g_quarter);
+	CHECK(held.notes[0].lengthTicks == g_quarter);
 	CHECK(held.notes[1].start == Approx(1.5));
 	CHECK(held.notes[1].pitch == 64);
+	CHECK(held.notes[1].ticks == 3 * g_quarter);
+	CHECK(held.notes[1].lengthTicks == g_quarter);
 	CHECK(held.controllers[0].position == Approx(1.5));
 	CHECK(held.controllers[0].value == Approx(0.75));
+	// Notation reads the part's key and time signature for its spelling and beams (#2782).
+	CHECK(held.keySignature == 0);
+	CHECK(held.beats == 4);
+	CHECK(held.beatType == 4);
 
 	// Lanes lower than the smallest heights show no names, then no data; a higher track shows them again.
 	fixture.call("settings.set", {{"key", "ui.smallestTrackHeightForName"}, {"value", 41}});
@@ -1291,6 +1415,16 @@ TEST_CASE("events show their names and MIDI parts their notes and controllers, a
 	CHECK(contents->lanes()[1].parts[0].notes.size() == 2);
 	fixture.call("settings.set", {{"key", "ui.partDataMode"}, {"value", "off"}});
 	REQUIRE(fixture.waitUntil([&] { return contents->lanes()[1].parts.empty(); }));
+	// Scores mode shows the part's notes as notation on a staff, with its controllers if Show Controllers is on.
+	fixture.call("settings.set", {{"values", {{"ui.partDataMode", "scores"}, {"ui.showControllers", true}}}});
+	REQUIRE(fixture.waitUntil(
+		[&]
+		{
+			return contents->lanes()[1].parts.size() == 1 && contents->lanes()[1].parts[0].scores &&
+				contents->lanes()[1].parts[0].notes.size() == 2 &&
+				contents->lanes()[1].parts[0].controllers.size() == 1;
+		}));
+	CHECK(!contents->lanes()[1].parts[0].drums);
 
 	// The others reach the canvases' attributes and a state of the event display for the style sheets.
 	fixture.call("settings.set",
@@ -1386,9 +1520,38 @@ TEST_CASE("a MIDI part on a track with a drum map shows drum symbols while drum 
 	fixture.call("settings.set", {{"values", {{"ui.partDataMode", "off"}, {"ui.noteBrightness", 80}}}});
 	REQUIRE(fixture.waitUntil([&] { return contents->GetAttribute<double>("brightness", 0.0) == Approx(0.8); }));
 	CHECK(drums(true));
-	// Without Use Drum Editor it follows Part Data Mode like any other part.
+	// Without Use Drum Editor it follows Part Data Mode like any other part, Scores included.
 	fixture.call("settings.set", {{"key", "editing.useDrumEditor"}, {"value", false}});
 	REQUIRE(fixture.waitUntil([&] { return contents->lanes().size() == 2 && contents->lanes()[1].parts.empty(); }));
+	fixture.call("settings.set", {{"key", "ui.partDataMode"}, {"value", "scores"}});
+	REQUIRE(fixture.waitUntil(
+		[&]
+		{
+			return contents->lanes().size() == 2 && contents->lanes()[1].parts.size() == 1 &&
+				contents->lanes()[1].parts[0].scores && !contents->lanes()[1].parts[0].drums;
+		}));
+	// Its notation follows the map's score settings (p. 1237, #1838).
+	using Notation = ui::PartContents::DrumNotation;
+	const auto kick = [contents]() -> const Notation*
+	{
+		const std::vector<ui::PartContents::Part>& parts = contents->lanes()[1].parts;
+		return parts.size() == 1 && !parts[0].notes.empty() ? parts[0].drum(parts[0].notes[0]) : nullptr;
+	};
+	REQUIRE(kick() != nullptr);
+	CHECK(kick()->shown);
+	CHECK(kick()->displayNote == 65);
+	CHECK(kick()->voice == 1);
+	fixture.call("drumMap.set",
+		{{"map", map},
+			{"sounds",
+				{{{"pitch", 36}, {"displayNote", 60}, {"notehead", "rectangular"}, {"voice", "up2"},
+					{"technique", "mute"}}}}});
+	REQUIRE(fixture.waitUntil([&] { return kick() != nullptr && kick()->displayNote == 60; }));
+	CHECK(kick()->notehead == ui::PartContents::Notehead::Rectangular);
+	CHECK(kick()->voice == 2);
+	CHECK(kick()->mark == ui::PartContents::TechniqueMark::Closed);
+	fixture.call("drumMap.set", {{"map", map}, {"sounds", {{{"pitch", 36}, {"instrumentType", "none"}}}}});
+	REQUIRE(fixture.waitUntil([&] { return kick() != nullptr && !kick()->shown; }));
 	fixture.call("settings.set", {{"key", "ui.partDataMode"}, {"value", "lines"}});
 	REQUIRE(fixture.waitUntil([&] { return drums(false); }));
 
@@ -1520,7 +1683,8 @@ TEST_CASE("dragged events show their names and part contents where the drag move
 				names->lanes()[1].names[0].text == "Keys" && contents->lanes().size() == 2 &&
 				contents->lanes()[1].parts.size() == 1 && std::abs(contents->lanes()[1].parts[0].start - 2.0) < 1e-6 &&
 				!contents->lanes()[1].parts[0].notes.empty() &&
-				std::abs(contents->lanes()[1].parts[0].notes[0].start - 2.0) < 1e-6;
+				std::abs(contents->lanes()[1].parts[0].notes[0].start - 2.0) < 1e-6 &&
+				contents->lanes()[1].parts[0].notes[0].ticks == 4 * g_quarter;
 		}));
 	context.ProcessMouseButtonUp(0, 0);
 	fixture.step();
@@ -1596,6 +1760,40 @@ TEST_CASE("pattern events show the notes of the pattern they play", "[unit]")
 	CHECK(part.notes[0].pitch == 60);
 	CHECK(part.notes[1].start == Approx(0.25));
 	CHECK(part.notes[1].pitch == 60);
+	// The pattern's notes carry their ticks too, for their note values and beams (#2782).
+	CHECK(part.notes[0].lengthTicks > 0);
+	CHECK(part.notes[1].ticks > part.notes[0].ticks);
+	CHECK(part.notes[1].lengthTicks > 0);
+}
+
+TEST_CASE("notation takes the key and time signature from the project and the part", "[unit]")
+{
+	// #2782: notation spells notes by the project's root key, or the part's when it has one, and beams them by the
+	// time signature at the part's start.
+	Fixture fixture;
+	fixture.addEvents();
+	const Json project = fixture.call("project.get");
+	const Json part = project.at("midiParts").at(0).at("id");
+	fixture.call("note.add",
+		{{"part", part}, {"notes", {{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}}}}});
+	auto* contents = dynamic_cast<ui::PartContents*>(&fixture.element(".event-area part-contents"));
+	REQUIRE(contents != nullptr);
+	const auto partOf = [&]() -> const ui::PartContents::Part& { return contents->lanes()[1].parts[0]; };
+	REQUIRE(fixture.waitUntil([&] { return contents->lanes().size() == 2 && contents->lanes()[1].parts.size() == 1; }));
+	CHECK(partOf().keySignature == 0);
+	CHECK(partOf().beats == 4);
+	CHECK(partOf().beatType == 4);
+
+	fixture.call("project.set", {{"rootKey", "F"}});
+	REQUIRE(fixture.waitUntil([&] { return partOf().keySignature == -1; }));
+	fixture.call("midiPart.set", {{"part", part}, {"rootKey", "G"}});
+	REQUIRE(fixture.waitUntil([&] { return partOf().keySignature == 1; }));
+	// The project's root key comes back when the part has none of its own.
+	fixture.call("project.set", {{"rootKey", "F#"}});
+	fixture.call("midiPart.set", {{"part", part}, {"rootKey", ""}});
+	REQUIRE(fixture.waitUntil([&] { return partOf().keySignature == 6; }));
+	fixture.call("signature.add", {{"bar", 0}, {"numerator", 3}, {"denominator", 4}});
+	REQUIRE(fixture.waitUntil([&] { return partOf().beats == 3 && partOf().beatType == 4; }));
 }
 
 TEST_CASE("names and part contents show on a track's lanes while they are shown", "[unit]")

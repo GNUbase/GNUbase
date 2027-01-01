@@ -71,7 +71,12 @@ namespace gnubase::audio
 			{
 				std::array<char, 16> code{};
 				std::snprintf(code.data(), code.size(), "0x%08lx", static_cast<unsigned long>(result));
-				throw DeviceError(std::string("WASAPI: ") + what + " failed (" + code.data() + ")");
+				const char* why = "";
+				if (result == AUDCLNT_E_DEVICE_IN_USE)
+					why = ": another application uses the device exclusively";
+				else if (result == E_ACCESSDENIED)
+					why = ": Windows denies access to the device, see its privacy settings";
+				throw DeviceError(std::string("WASAPI: ") + what + " failed (" + code.data() + ")" + why);
 			}
 		}
 
@@ -466,8 +471,9 @@ namespace gnubase::audio
 		public:
 			// A block size of 0 makes a block a period of the output.
 			WasapiDevice(DeviceInfo info, const Endpoint& output, const Endpoint* input, double rate,
-				uint32_t blockSize, bool exclusive, bool followsDefault)
-				: m_info(std::move(info)), m_exclusive(exclusive), m_output(output)
+				uint32_t blockSize, bool exclusive, bool followsDefault, std::string missingInput)
+				: m_info(std::move(info)), m_missingInput(std::move(missingInput)), m_exclusive(exclusive),
+				  m_output(output)
 			{
 				initialize(m_output, rate, exclusive);
 				check(m_output.client->GetService(IID_PPV_ARGS(&m_render)), "IAudioClient::GetService");
@@ -475,9 +481,17 @@ namespace gnubase::audio
 				if (input != nullptr)
 				{
 					m_input.emplace(*input);
-					initialize(*m_input, rate, exclusive);
+					try
+					{
+						initialize(*m_input, rate, exclusive);
+					}
+					catch (const DeviceError& error)
+					{
+						throw DeviceError(input->name + ": " + error.what());
+					}
 					check(m_input->client->GetService(IID_PPV_ARGS(&m_capture)), "IAudioClient::GetService");
 					ids.push_back(wide(input->id));
+					m_inputId = input->id;
 				}
 
 				m_format.sampleRate = rate;
@@ -519,6 +533,8 @@ namespace gnubase::audio
 			const DeviceFormat& format() const override { return m_format; }
 			DeviceInfo info() const override { return m_info; }
 			DeviceLatency latency() const override { return m_latency; }
+			std::string missingInputReason() const override { return m_missingInput; }
+			std::string inputId() const override { return m_inputId; }
 			bool running() const override { return m_thread.joinable(); }
 			uint64_t position() const override { return m_position.load(std::memory_order_acquire); }
 
@@ -677,6 +693,8 @@ namespace gnubase::audio
 
 			MtaUsage m_mta;
 			DeviceInfo m_info;
+			std::string m_missingInput;
+			std::string m_inputId; // the input endpoint's
 			bool m_exclusive;
 			Stream m_output;
 			std::optional<Stream> m_input;
@@ -734,12 +752,17 @@ namespace gnubase::audio
 				std::vector<DeviceInfo> devices;
 				const Endpoint* output = find(outputs, defaultId(*enumerator.Get(), eRender));
 				const Endpoint* input = find(inputs, defaultId(*enumerator.Get(), eCapture));
-				if (output != nullptr)
+				if (output != nullptr && !rates[output->id].empty())
 				{
-					const std::vector<double> both =
-						input != nullptr ? intersect(rates[output->id], rates[input->id]) : rates[output->id];
-					if (!both.empty())
-						devices.push_back(makeInfo("default", "Default output and input", *output, input, both));
+					std::vector<double> both;
+					if (input != nullptr)
+						both = intersect(rates[output->id], rates[input->id]);
+					if (both.empty()) // no input, or none that runs with the output: open leaves it out
+					{
+						input = nullptr;
+						both = rates[output->id];
+					}
+					devices.push_back(makeInfo("default", "Default output and input", *output, input, both));
 				}
 				for (const Endpoint& out : outputs)
 					if (!rates[out.id].empty())
@@ -781,39 +804,63 @@ namespace gnubase::audio
 					return describe(device);
 				};
 				const Endpoint output = endpoint(outputId);
-				const std::optional<Endpoint> input =
-					inputId.empty() ? std::nullopt : std::optional<Endpoint>(endpoint(inputId));
-
-				std::vector<double> rates = sampleRates(output, m_exclusive);
-				if (input)
-					rates = intersect(rates, sampleRates(*input, m_exclusive));
-				const auto has = [&rates](double rate)
-				{ return std::find(rates.begin(), rates.end(), rate) != rates.end(); };
-				double rate = config.sampleRate;
-				if (rate == 0.0)
-					rate = has(output.mixRate) || rates.empty() ? output.mixRate : rates.front();
-				if (!has(rate))
-					throw DeviceError(output.name + " doesn't run at " + std::to_string(std::lround(rate)) + " Hz");
-				if (config.blockSize > 8192)
-					throw DeviceError("WASAPI blocks have at most 8192 frames");
-				if (!config.clockSource.empty())
-					throw DeviceError("WASAPI devices have no clock sources");
-
-				std::string id = "default";
-				std::string name = "Default output and input";
-				if (!followsDefault)
+				const std::vector<double> outputRates = sampleRates(output, m_exclusive);
+				const auto openStreams = [&](bool withInput, const std::string& missing) -> std::unique_ptr<Device>
 				{
-					id = config.device;
-					name = input ? output.name + " + " + input->name : output.name;
-				}
-				DeviceInfo info = makeInfo(id, name, output, input ? &*input : nullptr, rates);
-				return std::make_unique<WasapiDevice>(std::move(info), output, input ? &*input : nullptr, rate,
-					config.blockSize, m_exclusive, followsDefault);
+					std::optional<Endpoint> input;
+					std::vector<double> rates = outputRates;
+					if (withInput)
+					{
+						input = endpoint(inputId);
+						rates = intersect(outputRates, sampleRates(*input, m_exclusive));
+						if (rates.empty() && !outputRates.empty())
+							throw DeviceError(input->name + " and " + output.name + " share no sample rate");
+					}
+					const auto has = [](const std::vector<double>& list, double rate)
+					{ return std::find(list.begin(), list.end(), rate) != list.end(); };
+					double rate = config.sampleRate;
+					if (rate == 0.0)
+						rate = has(rates, output.mixRate) || rates.empty() ? output.mixRate : rates.front();
+					if (!has(rates, rate))
+						throw DeviceError((input && has(outputRates, rate) ? input->name : output.name) +
+							" doesn't run at " + std::to_string(std::lround(rate)) + " Hz");
+					if (config.blockSize > 8192)
+						throw DeviceError("WASAPI blocks have at most 8192 frames");
+					if (!config.clockSource.empty())
+						throw DeviceError("WASAPI devices have no clock sources");
+
+					std::string id = "default";
+					std::string name = "Default output and input";
+					if (!followsDefault)
+					{
+						id = config.device;
+						name = input ? output.name + " + " + input->name : output.name;
+					}
+					const Endpoint* in = input ? &*input : nullptr;
+					return std::make_unique<WasapiDevice>(makeInfo(id, name, output, in, rates), output, in, rate,
+						config.blockSize, m_exclusive, followsDefault, missing);
+				};
+				return inputId.empty() ? openStreams(false, {}) : openWithInput(followsDefault, openStreams);
 			}
 
 		private:
 			bool m_exclusive;
 		};
+	}
+
+	std::unique_ptr<Device> openWithInput(
+		bool optional, const std::function<std::unique_ptr<Device>(bool input, const std::string& missing)>& open)
+	{
+		try
+		{
+			return open(true, {});
+		}
+		catch (const DeviceError& error)
+		{
+			if (!optional)
+				throw;
+			return open(false, error.what()); // or throws why the output can't be opened either
+		}
 	}
 
 	bool wasapiDropout(WasapiGaveUp why)

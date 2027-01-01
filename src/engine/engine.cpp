@@ -3,19 +3,30 @@
 
 #include "engine/audio/audioengine.h"
 #include "engine/document/channelformat.h"
+#include "engine/document/extensions.h"
+#include "engine/document/joystick.h"
+#include "engine/document/performancecommands.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/jobs/jobs.h"
 #include "engine/media/audiocd.h"
 #include "engine/media/backup.h"
 #include "engine/media/diskspace.h"
+#include "engine/media/medialibrary.h"
+#include "engine/media/video.h"
 #include "engine/metronome/metronomecommands.h"
 #include "engine/metronome/patternlibrary.h"
+#include "engine/midi/controllernames.h"
+#include "engine/midi/controllersurfaces.h"
 #include "engine/midi/devices.h"
 #include "engine/midi/drummaps.h"
+#include "engine/midi/genericremote.h"
+#include "engine/midi/mackiecontrol.h"
+#include "engine/midi/remotecontroleditor.h"
 #include "engine/peaks/peakcache.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
+#include "engine/plugins/systemcomponents.h"
 #include "engine/processors/builtin.h"
 #include "engine/settings/profiles.h"
 #include "engine/settings/usersettings.h"
@@ -30,6 +41,8 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
+#include <string>
 #include <utility>
 
 namespace gnubase::engine
@@ -122,6 +135,23 @@ namespace gnubase::engine
 		}
 	}
 
+	namespace
+	{
+		// The ids of the plugins that the project has in slots and as instruments.
+		std::set<std::string> pluginsIn(const Project& project)
+		{
+			std::set<std::string> plugins;
+			for (const auto& [id, slot] : project.slots)
+				plugins.insert(slot.plugin);
+			// A built-in instrument goes by its bare id there.
+			for (const auto& [id, channel] : project.channels)
+				if (!channel.instrument.empty())
+					plugins.insert(channel.instrument.find(':') == std::string::npos ? "builtin:" + channel.instrument
+																					 : channel.instrument);
+			return plugins;
+		}
+	}
+
 	const char* version()
 	{
 		return GNUBASE_VERSION;
@@ -189,20 +219,40 @@ namespace gnubase::engine
 		// The first project gets the last used bus configuration, as project.new gives it (#2218).
 		m_project = std::make_unique<ProjectModel>(m_settings->value("audio.lastBusConfiguration"));
 		m_project->registerCommands(*this, *m_jobs);
+		registerSystemComponentCommands(*this, *m_project);
+		m_pluginManager->onInProject([this] { return pluginsIn(m_project->project()); });
 		m_cdDrives = cd::drives;
 		registerAudioCdCommands(*this, *m_jobs, *m_project, m_cdDrives);
+		registerMediaLibraryCommands(*this, *m_jobs, *m_project);
 		settings::registerCommands(*this, *m_settings,
 			[this](CommandContext& context, const std::vector<std::string>& keys) { settingsChanged(context, keys); });
+		registerVideoSettingCommands(*this, *m_settings); // video.get, video.set (#198)
 		settings::registerProfileCommands(*this, m_profileDirectory);
 		m_audio = std::make_unique<AudioEngine>(
 			m_project->snapshots(), *m_settings, std::move(backends), std::move(midiBackends));
 		m_audio->registerCommands(*this);
 		m_project->setQuickControlRemoteInput(
 			[this](const std::string& key) { m_audio->setQuickControlRemoteInput(key); });
+		m_project->setQuickControlGlobalRemoteInput(
+			[this](const std::string& key) { m_audio->setQuickControlGlobalRemoteInput(key); });
+		m_project->setMidiOutput([this](const std::string& key, const audio::MidiMessage& message)
+			{ return m_audio->playMidiOutput(key, message); });
+		midi::registerGenericRemoteCommands(
+			*m_project, *this, [this](const std::string& key) { m_audio->setGenericRemoteInput(key); });
+		midi::registerMackieControlCommands(
+			*m_project, *this, [this](const std::vector<std::string>& keys) { m_audio->setMackieControlInputs(keys); },
+			[this](midi::RemoteDisplay display) { m_audio->setRemoteDisplay(display); });
+		midi::registerControllerSurfaceCommands(*m_project, *this,
+			[this](const std::vector<std::string>& keys) { m_audio->setControllerSurfaceInputs(keys); });
+		midi::registerRemoteControlEditorCommands(*m_project, *this);
+		registerJoystickCommands(*m_project, *this);
 		metronome::registerClickAuditionCommands(*m_project, *this, *m_audio);
 		midi::registerDrumMapAuditionCommand(*m_project, *this, *m_audio);
 		midi::registerDeviceCommands(*this);
+		midi::registerControllerNameCommands(*this);
 		m_project->setSlotStatus([this](ObjectId slot) { return m_audio->slotStatus(slot); });
+		m_project->setPluginProblems([this] { return m_audio->pluginProblems(); });
+		registerPluginPerformanceCommands(*m_project, *this, [this](ObjectId slot) { return m_audio->slotLoad(slot); });
 		m_project->setSlotLatency([this](ObjectId slot) { return m_audio->slotLatency(slot); });
 		m_project->setSlotParameterText({[this](ObjectId slot, uint32_t parameter, double value)
 			{
@@ -214,7 +264,14 @@ namespace gnubase::engine
 				const plugins::ParameterNumber value = m_audio->slotParameterTextToValue(slot, parameter, text);
 				return ProjectModel::SlotParameterText::TextValue{value.value, value.unanswered};
 			}});
+		m_project->setSlotOutputs([this](ObjectId slot) { return m_audio->slotOutputs(slot); });
+		m_project->setSlotSideChainInputs([this](ObjectId slot) { return m_audio->slotSideChainInputs(slot); });
 		m_project->setSlotRemoteControls([this](ObjectId slot) { return m_audio->slotRemoteControls(slot); });
+		m_project->setSlotKeySwitches(
+			[this](ObjectId slot, const std::string& plugin) { return m_audio->slotKeySwitches(slot, plugin); });
+		m_project->setSlotNoteExpressions(
+			[this](ObjectId slot, const std::string& plugin, uint32_t port, uint32_t channel)
+			{ return m_audio->slotNoteExpressions(slot, plugin, port, channel); });
 		m_project->setSlotPresets({[this](const std::string& plugin)
 			{
 				const AudioEngine::PluginPresetList listed = m_audio->pluginPresets(plugin);
@@ -222,24 +279,36 @@ namespace gnubase::engine
 			},
 			[this](ObjectId slot, std::function<bool(plugins::PluginSlot&)> action)
 			{ return m_audio->loadSlot(slot, std::move(action)); },
-			[this](ObjectId slot, plugin::StateContext context) { return m_audio->saveSlotState(slot, context); },
+			[this](ObjectId slot, plugin::StateContext context, const std::map<uint32_t, double>& own)
+			{ return m_audio->saveSlotState(slot, context, own); },
 			[this](ObjectId slot) { return m_audio->slotGeneration(slot); },
 			[this](ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state)
-			{ m_audio->adoptSlotState(slot, std::move(state)); }});
-		m_project->setSlotEditors({[this](ObjectId slot, bool floating, double scale)
-			{ return m_audio->openSlotEditor(slot, floating, scale); }, [this](ObjectId slot)
-			{ return m_audio->closeSlotEditor(slot); }, [this](ObjectId slot, uint32_t width, uint32_t height)
+			{ m_audio->adoptSlotState(slot, std::move(state)); },
+			[this](ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> before)
+			{ m_audio->restoreSlotState(slot, std::move(before)); },
+			[this](const std::optional<std::vector<ObjectId>>& slots) { return m_audio->saveSlotStates(slots); }});
+		m_audio->setPluginStateChanged([this] { m_project->pluginStateChanged(); });
+		m_project->setSlotEditors({[this](ObjectId slot, bool floating, double scale, bool allowWindowResize)
+			{ return m_audio->openSlotEditor(slot, floating, scale, allowWindowResize); },
+			[this](const std::string& plugin, double scale) { m_audio->setSlotEditorScale(plugin, scale); },
+			[this](ObjectId slot) { return m_audio->closeSlotEditor(slot); }, [this](ObjectId slot, bool shown)
+			{ return m_audio->setSlotEditorShown(slot, shown); }, [this](ObjectId slot, uint32_t width, uint32_t height)
 			{ return m_audio->resizeSlotEditor(slot, width, height); },
-			[this](ObjectId slot) { return m_audio->slotGeneration(slot); }});
-		// The project's previews (reference manual pp. 132-133): rendered offline through the audio engine, and played
-		// from the hub without opening the project.
+			[this](ObjectId slot) { return m_audio->slotGeneration(slot); },
+			[this](ObjectId slot) { return m_audio->captureSlotEditor(slot); }});
+		// The project's previews (reference manual pp. 132-133): rendered through the audio engine, offline or in real
+		// time through external hardware, and played from the hub without opening the project.
 		m_project->setPreviewRenderer([this](double seconds, std::optional<time::Samples> start)
-			{ return m_audio->renderPreview(seconds, start); });
+			{ return m_audio->renderPreview(seconds, start); },
+			[this](double seconds, std::optional<time::Samples> start, bool waiting)
+			{ return m_audio->previewWork(seconds, start, toJson(m_project->project()), waiting); });
 		m_project->setPreviewPlayback(
 			{[this](std::vector<float> samples, int channels, double sampleRate, std::string file)
 				{ m_audio->playPreview(std::move(samples), channels, sampleRate, std::move(file)); },
 				[this] { m_audio->stopPreview(); }, [this] { return m_audio->previewPlaying(); },
 				[this] { return m_audio->previewFile(); }});
+		m_project->setTransportState([this] { return m_audio->transportState(); },
+			[this](const TransportState& state) { m_audio->restoreTransport(state); });
 		m_audio->setSlotDescriber(
 			[this](ObjectId slot) { return m_project->describeSlot(m_project->project(), slot); });
 		// The controllers that record-enabled tracks that write automation received from their MIDI input, for
@@ -251,14 +320,24 @@ namespace gnubase::engine
 		// A stopped or jumping playback punches running automation write passes out (reference manual p. 885).
 		m_audio->setTransportHook(
 			[this](CommandContext& context, const std::string& command, const Json& before, const Json& status)
-			{ m_project->transportCommandRan(context, command, before, status); });
+			{
+				followCycle(status);
+				m_project->transportCommandRan(context, command, before, status);
+				m_project->announceAutomationValues(context); // what plays at the cursor now (#2874)
+			});
+		m_audio->setProject([this]() -> const Project& { return m_project->project(); });
+		m_audio->setPlaysAutomation([this] { return m_project->playsAutomation(); });
+		m_audio->setWaitsForFaderWrites([this] { return m_project->waitsForFaderWrites(); });
+		m_project->setFaderWritePosition([this](ObjectId channel, const Json& transport)
+			{ return m_audio->faderWritePosition(channel, transport); });
 		// Play Selection Solo solos the selection's tracks for playback and restores the solo state afterwards.
 		m_audio->setSelectionSolo([this](CommandContext& context, const std::vector<ObjectId>& tracks)
 			{ m_project->beginSelectionSolo(tracks, context); },
 			[this](CommandContext& context) { m_project->restoreSelectionSolo(context); });
-		const auto recordSetup = [this, recordings = unsavedMediaFolder(settingsDirectory)]
+		m_project->setRecords([this] { return m_audio->records(); });
+		const auto recordSetup = [this]
 		{
-			// Into the project's media folder, or for an unsaved project a folder of the user's.
+			// Into the project's media folder, or for a project without a project folder one of the user's.
 			const Project& project = m_project->project();
 			RecordSetup setup;
 			setup.project = m_project->openedRevision();
@@ -277,8 +356,7 @@ namespace gnubase::engine
 				setup.format.text = text;
 			if (m_settings->get(settings::g_audioWaveOver4GB) == "split")
 				setup.format.rf64 = Rf64::Never;
-			const std::string& file = m_project->file();
-			setup.folder = file.empty() ? recordings : mediaFolderFor(std::filesystem::u8path(file));
+			setup.folder = m_project->writeFolder();
 			// With the chord track record-enabled, MIDI and instrument tracks that only monitor play in chord events
 			// too (reference manual p. 1345).
 			const bool chords = project.chords.recordEnable &&
@@ -291,26 +369,38 @@ namespace gnubase::engine
 				if (!track.enabled || channel == project.channels.end())
 					continue;
 				const bool notes = track.type == TrackType::Midi || track.type == TrackType::Instrument;
-				if (!channel->second.recordEnable)
+				if (notes && channel->second.noteExpression.latchBuffer)
+					setup.latchBuffers.insert(track.channel);
+				const bool locked = channel->second.armed() && track.lock; // nothing is added to it (#2929)
+				if (locked)
+					setup.locked.push_back(track.name);
+				if (!channel->second.armed() || locked)
 				{
-					if (notes && chords && channel->second.monitor)
-						setup.midiTracks.push_back({id, track.channel, true, {}});
+					if (notes && chords && (locked || channel->second.monitor))
+						setup.midiTracks.push_back({id, track.channel, true, {}, false});
 					continue;
 				}
 				if (track.type == TrackType::Audio && channel->second.input != 0)
 				{
-					setup.tracks.push_back({id, track.name, {}});
+					setup.tracks.push_back({id, track.name, {}, m_project->recordFolder(track)});
 				}
 				else if (notes)
 				{
-					MidiRecordTrack midi{id, track.channel, false, {}};
+					MidiRecordTrack midi{id, track.channel, false, {}, channel->second.noteExpression.overdub};
 					// While the track writes automation too, controllers whose record destination on conflict is an
 					// automation track go there instead of the part (reference manual p. 1184).
-					if (track.writeAutomation)
+					if (track.writeAutomation && project.automationSettings.suspendWrite.count("others") == 0)
 						for (size_t controller = 0; controller < 128; ++controller)
 							if (project.ccAutomation.recordDestination(static_cast<uint8_t>(controller)) ==
 								CcRecordDestination::AutomationTrack)
 								midi.controllersToAutomation.set(controller);
+					const auto edited = std::find_if(project.recordParts.begin(), project.recordParts.end(),
+						[&project, id](ObjectId part)
+						{
+							const auto found = project.midiParts.find(part);
+							return found != project.midiParts.end() && found->second.track == id;
+						});
+					midi.part = edited != project.recordParts.end() ? *edited : 0;
 					setup.midiTracks.push_back(midi);
 				}
 			}
@@ -318,12 +408,34 @@ namespace gnubase::engine
 		};
 		m_audio->setRecordSetup(recordSetup);
 		registerCommand(
+			{"noteExpression.resetLatchBuffer", 1,
+				"Reset Latch Buffer (reference manual p. 1308): empties the latch buffer of a MIDI or instrument "
+				"track (noteExpression.set latchBuffer), so that the notes that start from now on get no value from "
+				"it until the track receives an assigned message again. Changes nothing in the project. Refuses a "
+				"track that is no MIDI or instrument track.",
+				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["track"],
+					"properties": {"track": {"type": "integer"}}})"),
+				Json::object(), false},
+			[this](CommandContext& context)
+			{
+				const Project& project = m_project->project();
+				const auto id = context.parameters().at("track").get<ObjectId>();
+				const auto track = project.trackById.find(id);
+				if (track == project.trackById.end() ||
+					(track->second.type != TrackType::Midi && track->second.type != TrackType::Instrument))
+					throw CommandError("no MIDI or instrument track " + std::to_string(id));
+				m_audio->resetLatchBuffer(track->second.channel);
+				return Json::object();
+			});
+		registerCommand(
 			{"recording.remainingTime", 1,
 				"The remaining record time (reference manual p. 356): how many seconds the record-enabled "
-				"audio tracks can record before the disk with the record folder is full, at the project's "
+				"audio tracks can record before the first disk with one of their record folders is full, at the "
+				"project's "
 				"sample rate and record bit depth; null while no track would record. With the space "
-				"available there in bytes, the channels that would record and the record folder: the "
-				"project's media folder Audio, or for an unsaved project a folder of the user's. The disk "
+				"available there in bytes, the channels that would record on any disk and the record folder on that "
+				"one: a track's own (track.set recordFolder) if its disk can be read, or the "
+				"project's media folder Audio, or for a project without a project folder one of the user's. The disk "
 				"is measured off the command thread: each question starts a measurement unless one runs and "
 				"answers with the folder's last one at once; only while the folder has none yet does it "
 				"wait up to a quarter of a second for it, and both are null while there is none.",
@@ -333,21 +445,40 @@ namespace gnubase::engine
 								"folder": {"type": "string"}},
 								"required": ["seconds", "availableBytes", "channels", "folder"]})"),
 				true},
-			[this, recordSetup, disk = std::make_shared<DiskSpace>()](CommandContext&)
+			[this, recordSetup, disks = std::make_shared<std::map<std::filesystem::path, DiskSpace>>()](CommandContext&)
 			{
 				const RecordSetup setup = recordSetup();
 				const Project& project = m_project->project();
 				int channels = 0;
+				std::map<std::filesystem::path, int> folders; // the channels recorded into each
 				for (const RecordTrack& track : setup.tracks)
-					channels += channelCount(project.channels.at(project.trackById.at(track.track).channel).format);
+				{
+					const int count =
+						channelCount(project.channels.at(project.trackById.at(track.track).channel).format);
+					channels += count;
+					folders[track.folder.empty() ? setup.folder : track.folder] += count;
+				}
+				for (auto disk = disks->begin(); disk != disks->end();)
+					disk = disk->first == setup.folder || folders.count(disk->first) != 0 ? std::next(disk)
+																						  : disks->erase(disk);
 				// A slow or unreachable folder, such as one on a network drive, doesn't hold up the commands (#645).
-				const std::optional<uintmax_t> available = disk->measure(setup.folder, std::chrono::milliseconds(250));
+				const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+				const std::optional<DiskUse> first = firstFull(folders, setup.folder,
+					[&](const std::filesystem::path& folder)
+					{
+						const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+							until - std::chrono::steady_clock::now());
+						return (*disks)[folder].measure(folder, std::max(left, std::chrono::milliseconds(0)));
+					});
+				if (!first)
+					return Json{{"seconds", nullptr}, {"availableBytes", nullptr}, {"channels", channels},
+						{"folder", setup.folder.u8string()}};
 				Json seconds = nullptr;
-				if (channels > 0 && available)
-					seconds = static_cast<double>(*available) /
-						(setup.format.sampleRate * (bitsOf(setup.format.sampleFormat) / 8.0) * channels);
-				return Json{{"seconds", seconds}, {"availableBytes", available ? Json(*available) : Json()},
-					{"channels", channels}, {"folder", setup.folder.u8string()}};
+				if (channels > 0)
+					seconds = static_cast<double>(first->disk.available) /
+						(setup.format.sampleRate * (bitsOf(setup.format.sampleFormat) / 8.0) * first->channels);
+				return Json{{"seconds", seconds}, {"availableBytes", first->disk.available}, {"channels", channels},
+					{"folder", first->folder.u8string()}};
 			});
 		registerCommand(
 			{"recording.get", 1,
@@ -355,8 +486,18 @@ namespace gnubase::engine
 				"files so far with the temporary media id media.peaks answers under while the file grows (media), "
 				"path, "
 				"channels, sampleRate and takes (position in project samples, offset and length in the file's frames, "
-				"continues when a take goes on in the next file). The engine announces recording.changed as the takes "
-				"grow and on new takes; recording.added or recording.failed ends them.",
+				"continues when a take goes on in the next file). Each MIDI and instrument track that records a part "
+				"lists its takes (position and length in project samples) and what they hold so far, as recording.add "
+				"takes "
+				"it: notes, those still held with held true and the length they have now, and controllers, but a sysEx "
+				"without its data, here and in recording.changed: recording.added's part has it; recording "
+				"is whether its last take goes on. The engine announces recording.changed as the takes grow, as MIDI "
+				"comes in and on new takes; there a MIDI take that goes on, and its held notes, end at the last input: "
+				"they go on to where the transport plays. recording.added or recording.failed ends them, or "
+				"recording.changed without tracks if a MIDI recording recorded nothing or Re-Record threw the "
+				"recording away. If the disk didn't keep up and input was lost, recording.inputLost follows once the "
+				"recording has ended: frames of audio input, their length in seconds, and midiEvents, the MIDI input "
+				"events of all MIDI and instrument tracks, also of those that only monitor.",
 				CommandInfo{}.parameters,
 				Json::parse(R"({"type": "object", "properties": {"tracks": {"type": "array", "items": {
 					"type": "object", "properties": {
@@ -370,8 +511,15 @@ namespace gnubase::engine
 										"position": {"type": "integer"}, "offset": {"type": "integer"},
 										"length": {"type": "integer"}, "continues": {"type": "boolean"}},
 									"required": ["position", "offset", "length"]}}},
-							"required": ["media", "path", "channels", "sampleRate", "takes"]}}},
-					"required": ["track", "files"]}}},
+							"required": ["media", "path", "channels", "sampleRate", "takes"]}},
+						"recording": {"type": "boolean"},
+						"takes": {"type": "array", "items": {
+							"type": "object", "properties": {
+								"position": {"type": "integer"}, "length": {"type": "integer"}},
+							"required": ["position", "length"]}},
+						"notes": {"type": "array", "items": {"type": "object"}},
+						"controllers": {"type": "array", "items": {"type": "object"}}},
+					"required": ["track"]}}},
 					"required": ["tracks"]})"),
 				true},
 			[this](CommandContext&) { return m_audio->recordingState(); });
@@ -379,7 +527,9 @@ namespace gnubase::engine
 			[this](const std::string& name, const Json& data) { broadcast(name, data); });
 		m_peaks->registerCommands(*this);
 		m_audio->setPeakCache(m_peaks.get());
+		m_pluginManager->onFound([this] { m_audio->pluginsFound(); });
 		applySettings();
+		applyAutomationSettings(true, true);
 		if (!deactivated && !m_settings->file().empty())
 			m_pluginManager->startStartupScan();
 		// The first project gets the user's defaults too, as project.new gives them (#2119): the start screen's Close,
@@ -397,11 +547,9 @@ namespace gnubase::engine
 		m_clock.start(g_autoSaveCheck, [this] { post("project.autoSave", {{"due", true}}); });
 	}
 
-	Jobs::Work Engine::prepareMixdown(const Json& parameters, const std::optional<Json>& project)
+	Jobs::Work Engine::prepareMixdown(const Json& parameters, const Project* project)
 	{
-		if (project)
-			return m_audio->mixdownWork(parameters, *project, true);
-		return m_audio->mixdownWork(parameters, toJson(m_project->project()));
+		return m_audio->mixdownWork(parameters, toJson(project != nullptr ? *project : m_project->project()), project);
 	}
 
 	Json Engine::startJob(std::string kind, Jobs::Work work)
@@ -438,9 +586,15 @@ namespace gnubase::engine
 		chase.programs = m_settings->get(settings::g_midiChasePrograms);
 		chase.pitchBend = m_settings->get(settings::g_midiChasePitchBend);
 		chase.beyondParts = m_settings->get(settings::g_midiChaseBeyondParts);
+		chase.neverReset = m_settings->get(settings::g_midiNeverResetChasedControllers);
 		m_audio->setChase(chase);
 		m_audio->setMidiResetOnStop(m_settings->get(settings::g_midiResetOnStop));
 		m_audio->setStopAfterPunchOut(m_settings->get(settings::g_audioStopAfterPunchOut));
+		m_audio->syncSetup().apply(m_settings->value("sync.setup"), context);
+		m_audio->syncSettingsChanged();
+		m_audio->link().apply(m_settings->get(settings::g_linkEnabled), m_settings->get(settings::g_linkStartStopSync));
+		m_audio->headTracking().apply(context);
+		m_audio->applyTransportModes();
 		m_audio->setMeterResetOnStart(m_settings->get(settings::g_meterResetOnStart));
 		m_audio->setMeterLoudness(
 			m_settings->get(settings::g_meterMeasureLoudness), m_settings->get(settings::g_meterHoldOnStop));
@@ -451,12 +605,27 @@ namespace gnubase::engine
 			m_plugins->setHosting(hosting.mode, std::move(hosting.overrides));
 	}
 
+	void Engine::applyAutomationSettings(bool followsEvents, bool writeMode, CommandContext* context)
+	{
+		std::optional<bool> follows;
+		if (followsEvents)
+			follows = m_settings->get(settings::g_editingAutomationFollowsEvents);
+		std::optional<AutomationWriteMode> mode;
+		if (writeMode)
+			mode = automationWriteModeFromName(m_settings->get(settings::g_editingAutomationWriteMode));
+		m_project->setAutomationUserSettings(follows, mode, context);
+	}
+
 	void Engine::settingsChanged(CommandContext& context, const std::vector<std::string>& keys)
 	{
 		applySettings(&context);
 		const auto changed = [&keys](std::string_view key)
 		{ return std::find(keys.begin(), keys.end(), key) != keys.end(); };
-		m_audio->portSettingsChanged(context, changed("audio.portSettings"), changed("midi.portSettings"));
+		// Each only when it changed: what automation.set couldn't save stays until GNUbase ends.
+		applyAutomationSettings(changed(settings::g_editingAutomationFollowsEvents.name),
+			changed(settings::g_editingAutomationWriteMode.name), &context);
+		m_audio->portSettingsChanged(
+			context, changed("audio.portSettings"), changed("midi.portSettings"), changed("midi.windowsMidiServices"));
 	}
 
 	const Json& Engine::setting(std::string_view key) const
@@ -528,6 +697,14 @@ namespace gnubase::engine
 		done({id, nullptr, "the engine stopped before " + command + " ran"});
 	}
 
+	bool Engine::waits(const std::string& command) const
+	{
+		rt::assertNotRealtime("engine::Engine::waits");
+		const std::scoped_lock lock(m_mutex);
+		return std::any_of(m_requests.begin(), m_requests.end(),
+			[&command](const Request& request) { return request.command == command; });
+	}
+
 	void Engine::broadcast(std::string name, Json data)
 	{
 		rt::assertNotRealtime("engine::Engine::broadcast");
@@ -561,6 +738,11 @@ namespace gnubase::engine
 		return m_audio->position();
 	}
 
+	bool Engine::transportRunning() const
+	{
+		return m_audio->transportRunning();
+	}
+
 	void Engine::setSampleReader(std::function<std::shared_ptr<const processors::Sample>(const std::string& path)> read)
 	{
 		m_audio->setSampleReader(std::move(read));
@@ -578,14 +760,44 @@ namespace gnubase::engine
 		m_audio->setRenderPluginFactory(std::move(factory));
 	}
 
+	void Engine::setLinkFactory(LinkFactory factory)
+	{
+		m_audio->link().setFactory(std::move(factory));
+	}
+
 	void Engine::setOfflineSampleWait(std::chrono::milliseconds wait)
 	{
 		m_audio->setOfflineSampleWait(wait);
 	}
 
+	void Engine::setOfflineStreamWait(std::chrono::milliseconds wait)
+	{
+		m_audio->setOfflineStreamWait(wait);
+	}
+
+	void Engine::setOpenFile(std::function<std::unique_ptr<AudioFileReader>(const std::string& path)> open)
+	{
+		m_audio->setOpenFile(std::move(open));
+	}
+
 	void Engine::setJobProgressHook(std::function<void(uint64_t job, const std::string& kind)> hook)
 	{
 		m_jobs->setProgressHook(std::move(hook));
+	}
+
+	void Engine::renderAcrossNextGraph(uint64_t frames)
+	{
+		m_audio->renderAcrossNextGraph(frames);
+	}
+
+	uint64_t Engine::graphBuilds() const
+	{
+		return m_audio->graphBuilds();
+	}
+
+	void Engine::waitForPrefetch(bool wait)
+	{
+		m_audio->waitForPrefetch(wait);
 	}
 
 	void Engine::setCueStartHook(std::function<void()> hook)
@@ -711,6 +923,15 @@ namespace gnubase::engine
 		return m_engine->runInside(command, parameters, *this);
 	}
 
+	void Engine::followCycle(const Json& transport)
+	{
+		const auto left = transport.at("left").get<time::Samples>();
+		const auto right = transport.at("right").get<time::Samples>();
+		m_project->setCycle(transport.at("cycle").get<bool>() && left < right
+				? std::make_optional(std::make_pair(left, right))
+				: std::nullopt);
+	}
+
 	void Engine::execute(Request& request)
 	{
 		CommandContext context(request.parameters);
@@ -728,6 +949,12 @@ namespace gnubase::engine
 				throw CommandError(problem);
 			Json value = command->handler(context);
 			m_audio->sync(); // a changed project gets a new processing graph
+			if (Json transport = m_audio->takeTransportMove(); !transport.is_null())
+			{
+				followCycle(transport); // another project's cycle, or the same one at another tempo or sample rate
+				m_audio->sync();        // a loop that plays has a new render snapshot then
+				context.emit("transport.changed", std::move(transport));
+			}
 			for (const plugins::SlotInstances::EditorEvent& event : m_audio->takeSlotEditorEvents())
 			{
 				switch (event.kind)
@@ -750,11 +977,25 @@ namespace gnubase::engine
 						{{"slot", event.slot}, {"scancode", event.scancode}, {"character", event.character},
 							{"modifiers", event.modifiers}, {"down", event.down}, {"repeat", event.repeat}});
 					break;
+				case plugins::SlotInstances::EditorEvent::Kind::Frame:
+					context.emit("plugin.editorFrame",
+						{{"slot", event.slot}, {"x", event.x}, {"y", event.y}, {"width", event.width},
+							{"height", event.height}});
+					break;
+				case plugins::SlotInstances::EditorEvent::Kind::Pressed:
+					context.emit("plugin.editorPressed", {{"slot", event.slot}});
+					break;
 				}
 			}
+			m_project->extensionEditors().announceClosed(context);
 			if (const std::string problem = validate(value, command->info.result, "result"); !problem.empty())
 				throw CommandError(request.command + " returned an invalid result: " + problem);
+			// What a control shows changes with an event, so a command without one has no feedback to send.
+			if (!context.m_events.empty())
+				sendRemoteFeedback(context);
 			result.value = std::move(value);
+			if (!query)
+				m_project->announceTitle(context);
 		}
 		catch (const std::exception& error)
 		{
@@ -803,6 +1044,19 @@ namespace gnubase::engine
 			request.done(std::move(result));
 		else if (!result.ok() && !context.m_quietFailure)
 			logging::error("{} failed: {}", request.command, result.error);
+	}
+
+	void Engine::sendRemoteFeedback(CommandContext& context)
+	{
+		try
+		{
+			m_project->sendRemoteFeedback(context);
+		}
+		catch (const std::exception& error)
+		{
+			// The command did what it should, whatever its remote control shows.
+			logging::error("The remote controls got no feedback: {}", error.what());
+		}
 	}
 
 	Client::Client(Engine& engine, std::string name, std::function<void()> arrived)

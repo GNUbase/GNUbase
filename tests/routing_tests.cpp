@@ -2,11 +2,13 @@
 // Sends to group and effect channels, and routing that never closes a loop (#108, docs/features/routing.md).
 #include "engine/document/document.h"
 #include "engine/document/serialize.h"
+#include "engine/document/stripparameters.h"
 #include "engine/engine.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 #include "testutils/ticks.h"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -15,11 +17,13 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
 using namespace gnubase::engine;
+using Catch::Approx;
 using Catch::Matchers::ContainsSubstring;
 using gnubase::test::ticks;
 
@@ -111,6 +115,100 @@ namespace
 		return added.at("track").at("id").get<ObjectId>();
 	}
 
+	void checkLevels(const std::vector<double>& actual, std::initializer_list<double> wanted)
+	{
+		REQUIRE(actual.size() == wanted.size());
+		size_t c = 0;
+		for (const double gain : wanted)
+		{
+			INFO("speaker " << c);
+			CHECK(actual[c++] == Approx(gain).margin(2e-3));
+		}
+	}
+
+	std::vector<double> speakerLevels(Client& client, int64_t start, int64_t frames = 2177)
+	{
+		const double full = 0.5 / std::sqrt(2.0);
+		std::vector<double> result;
+		for (int c = 0; c < 6; ++c)
+		{
+			const std::vector<float> samples =
+				run(client, "audio.capture", {{"channel", 2 + c}, {"start", start}, {"frames", frames}})
+					.at("samples")
+					.get<std::vector<float>>();
+			double sum = 0.0;
+			for (const float sample : samples)
+				sum += static_cast<double>(sample) * sample;
+			result.push_back(std::sqrt(sum / static_cast<double>(frames)) / full);
+		}
+		return result;
+	}
+
+	// A mono track with the surround panner on a 5.1 output bus, sending to a 5.1 effect channel on the same bus. Its
+	// fader is silent, so only the send plays on the bus.
+	class SurroundSend
+	{
+	public:
+		explicit SurroundSend(bool linked = false)
+		{
+			run(client, "audio.setDevice",
+				{{"blockSize", 64}, {"inputChannels", 1}, {"outputChannels", 8}, {"captureSeconds", 1},
+					{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 441.0}, {"Level", 0.5}}}}}});
+			const Json added = run(client, "track.add", {{"type", "audio"}, {"format", "mono"}});
+			track = added.at("channel").at("id").get<ObjectId>();
+			trackId = added.at("track").at("id").get<ObjectId>();
+			const ObjectId input = run(
+				client, "bus.add", {{"direction", "input"}, {"name", "In"}, {"format", "mono"}, {"ports", {"Input 1"}}})
+									   .at("bus")
+									   .at("id")
+									   .get<ObjectId>();
+			bus = run(client, "bus.add",
+				{{"direction", "output"}, {"name", "Surround"}, {"format", "5.1"},
+					{"ports", {"Output 3", "Output 4", "Output 5", "Output 6", "Output 7", "Output 8"}}})
+					  .at("bus")
+					  .at("id")
+					  .get<ObjectId>();
+			effect = run(client, "track.add", {{"type", "effect"}, {"format", "5.1"}})
+						 .at("channel")
+						 .at("id")
+						 .get<ObjectId>();
+			run(client, "channel.set", {{"channel", effect}, {"output", bus}});
+			run(client, "channel.set",
+				{{"channel", track}, {"input", input}, {"output", bus}, {"monitor", true}, {"volume", -144.0},
+					{"pan", -1.0}, {"surround", {{"front", -1.0}}},
+					{"sends",
+						{{{"send", 1}, {"destination", effect}, {"on", true}, {"preFader", true},
+							{"linkPan", linked}}}}});
+		}
+
+		void set(Json parameters)
+		{
+			parameters["channel"] = track;
+			run(client, "channel.set", std::move(parameters));
+		}
+
+		void render(int64_t frames)
+		{
+			run(client, "audio.render", {{"frames", frames}});
+			end += frames;
+		}
+
+		std::vector<double> levels(int64_t start = -1, int64_t frames = 2177)
+		{
+			if (start < 0)
+				start = end - frames;
+			return speakerLevels(client, start, frames);
+		}
+
+		Engine engine;
+		Client client{engine};
+		ObjectId track = 0;
+		ObjectId trackId = 0;
+		ObjectId bus = 0;
+		ObjectId effect = 0;
+		int64_t end = 0;
+	};
+
 	// The sine as the track alone passes it on, which is never silent: a silent reference would pass any gain.
 	const std::vector<float>& sine()
 	{
@@ -174,6 +272,327 @@ TEST_CASE("send panners persist and refuse edits while linked to the channel", "
 	run(mixer.client, "channel.copySettings", {{"channel", mixer.track}});
 	run(mixer.client, "channel.pasteSettings", {{"channels", {mixer.effect}}});
 	CHECK(channel(mixer.client, mixer.effect).at("sends") == before);
+}
+
+TEST_CASE("send panners on surround destinations place the send in the room", "[integration][send-panners]")
+{
+	Engine engine;
+	Client client{engine};
+	run(client, "audio.setDevice",
+		{{"blockSize", 64}, {"inputChannels", 1}, {"outputChannels", 8}, {"captureSeconds", 1},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 441.0}, {"Level", 0.5}}}}}});
+	const ObjectId track =
+		run(client, "track.add", {{"type", "audio"}, {"format", "mono"}}).at("channel").at("id").get<ObjectId>();
+	const ObjectId input =
+		run(client, "bus.add", {{"direction", "input"}, {"name", "In"}, {"format", "mono"}, {"ports", {"Input 1"}}})
+			.at("bus")
+			.at("id")
+			.get<ObjectId>();
+	const ObjectId bus = run(client, "bus.add",
+		{{"direction", "output"}, {"name", "Surround"}, {"format", "5.1"},
+			{"ports", {"Output 3", "Output 4", "Output 5", "Output 6", "Output 7", "Output 8"}}})
+							 .at("bus")
+							 .at("id")
+							 .get<ObjectId>();
+	const ObjectId effect =
+		run(client, "track.add", {{"type", "effect"}, {"format", "5.1"}}).at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", effect}, {"output", bus}});
+	run(client, "channel.set", {{"channel", track}, {"input", input}, {"monitor", true}});
+	run(client, "channel.set", sends(track, {{{"send", 1}, {"destination", effect}, {"on", true}, {"level", 0.0}}}));
+
+	int64_t end = 0;
+	const auto render = [&](int64_t frames)
+	{
+		run(client, "audio.render", {{"frames", frames}});
+		end += frames;
+	};
+	const auto levels = [&]()
+	{
+		constexpr int64_t frames = 2177;
+		const double full = 0.5 / std::sqrt(2.0);
+		std::vector<double> result;
+		for (int c = 0; c < 6; ++c)
+		{
+			const std::vector<float> samples =
+				run(client, "audio.capture", {{"channel", 2 + c}, {"start", end - frames}, {"frames", frames}})
+					.at("samples")
+					.get<std::vector<float>>();
+			double sum = 0.0;
+			for (const float sample : samples)
+				sum += static_cast<double>(sample) * sample;
+			result.push_back(std::sqrt(sum / static_cast<double>(frames)) / full);
+		}
+		return result;
+	};
+	const auto expect = [](const std::vector<double>& actual, std::initializer_list<double> wanted)
+	{
+		REQUIRE(actual.size() == wanted.size());
+		size_t c = 0;
+		for (const double gain : wanted)
+		{
+			INFO("speaker " << c);
+			CHECK(actual[c++] == Catch::Approx(gain).margin(2e-3));
+		}
+	};
+
+	// Default: a mono send at the front center plays on C.
+	render(3000);
+	expect(levels(), {0.0, 0.0, 1.0, 0.0, 0.0, 0.0});
+
+	// Pan and front-rear places it at Ls, then L.
+	run(client, "channel.set", sends(track, {{{"send", 1}, {"pan", -1.0}, {"surround", {{"front", -1.0}}}}}));
+	render(3000);
+	expect(levels(), {0.0, 0.0, 0.0, 0.0, 1.0, 0.0});
+	run(client, "channel.set", sends(track, {{{"send", 1}, {"surround", {{"front", 1.0}}}}}));
+	render(3000);
+	expect(levels(), {1.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+
+	// It is undone, saved, loaded and refuses values out of range.
+	run(client, "history.undo");
+	CHECK(channel(client, track).at("sends")[0].at("surround").at("front") == -1.0);
+	run(client, "channel.set", sends(track, {{{"send", 1}, {"surround", {{"front", 1.0}, {"rotation", 30.0}}}}}));
+	const Json before = channel(client, track).at("sends");
+	CHECK(before[0].at("surround").at("front") == 1.0);
+	CHECK(before[0].at("surround").at("rotation") == 30.0);
+	CHECK(before[0].at("pan") == -1.0);
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "surround-send.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.load", {{"path", file}});
+	CHECK(channel(client, track).at("sends") == before);
+	CHECK_THAT(reject(client, "channel.set", sends(track, {{{"send", 1}, {"surround", {{"front", 2.0}}}}})),
+		ContainsSubstring("front"));
+	CHECK_THAT(reject(client, "channel.set", sends(track, {{{"send", 1}, {"surround", {{"bogus", 1.0}}}}})),
+		ContainsSubstring("surround.bogus is not allowed"));
+	CHECK_THAT(reject(client, "channel.set",
+				   sends(track, {{{"send", 1}, {"linkPan", true}, {"surround", {{"height", 0.5}}}}})),
+		ContainsSubstring("linked send panner"));
+}
+
+TEST_CASE("linked surround send panners follow the channel's room position and bypass", "[integration][send-panners]")
+{
+	SurroundSend mixer(true);
+	mixer.render(3000);
+	checkLevels(mixer.levels(), {0.0, 0.0, 0.0, 0.0, 1.0, 0.0}); // Ls, the channel's left rear
+	mixer.set({{"panBypass", true}});
+	mixer.render(3000);
+	checkLevels(mixer.levels(), {0.0, 0.0, 1.0, 0.0, 0.0, 0.0}); // C, with pan 0 and the default surround settings
+}
+
+TEST_CASE("a channel without the surround panner gives its linked send the default surround settings",
+	"[integration][send-panners]")
+{
+	SurroundSend mixer(true);
+	mixer.render(3000);
+	checkLevels(mixer.levels(), {0.0, 0.0, 0.0, 0.0, 1.0, 0.0}); // Ls, front -1
+	// Speaker states saved on the channel stay off the send once the channel has no surround panner.
+	mixer.set({{"speakerStates", {{"L", {{"mute", true}}}}}});
+	CHECK(channel(mixer.client, mixer.track).at("speakerStates").contains("L"));
+	const Json busses = run(mixer.client, "project.get").at("busses");
+	ObjectId stereo = 0;
+	for (const Json& bus : busses)
+		if (bus.at("direction") == "output" && bus.at("format") == "stereo")
+			stereo = bus.at("id").get<ObjectId>();
+	REQUIRE(stereo != 0);
+	mixer.set({{"output", stereo}});
+	mixer.render(3000);
+	checkLevels(mixer.levels(), {1.0, 0.0, 0.0, 0.0, 0.0, 0.0}); // L: pan -1 at the default front
+	// A new session starts from the defaults too and plays the same.
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "linked-send-stereo-channel.dawproject").u8string();
+	run(mixer.client, "project.save", {{"path", file}});
+	Engine engine;
+	Client client{engine};
+	run(client, "audio.setDevice",
+		{{"blockSize", 64}, {"inputChannels", 1}, {"outputChannels", 8}, {"captureSeconds", 1},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 441.0}, {"Level", 0.5}}}}}});
+	run(client, "project.load", {{"path", file}});
+	run(client, "audio.render", {{"frames", 3000}});
+	checkLevels(speakerLevels(client, 3000 - 2177), {1.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+}
+
+TEST_CASE("a send's surround panner solos, mutes and disables its speakers (p. 829)", "[integration][send-panners]")
+{
+	SurroundSend mixer(false);
+	const auto states = [&](const Json& speakers)
+	{
+		run(mixer.client, "channel.set", sends(mixer.track, {{{"send", 1}, {"speakerStates", speakers}}}));
+		mixer.render(3000);
+		return mixer.levels();
+	};
+	const auto send = [&] { return channel(mixer.client, mixer.track).at("sends")[0]; };
+	run(mixer.client, "channel.set",
+		sends(mixer.track, {{{"send", 1}, {"pan", -1.0}, {"surround", {{"front", -1.0}}}}}));
+	mixer.render(3000);
+	checkLevels(mixer.levels(), {0.0, 0.0, 0.0, 0.0, 1.0, 0.0}); // Ls
+	CHECK(!send().contains("speakerStates"));
+	checkLevels(states({{"Ls", {{"mute", true}}}}), {0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+	CHECK(send().at("speakerStates") == Json{{"Ls", {{"solo", false}, {"mute", true}, {"disabled", false}}}});
+	CHECK(channel(mixer.client, mixer.track).at("speakerStates").empty()); // the channel's own panner's
+	checkLevels(states({{"Ls", {{"mute", false}}}, {"L", {{"solo", true}}}}), {0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+	// A disabled speaker's share goes to the others, at the same power.
+	const std::vector<double> disabled = states({{"Ls", {{"disabled", true}}}, {"L", {{"solo", false}}}});
+	CHECK(disabled[4] == Catch::Approx(0.0).margin(2e-3));
+	double power = 0.0;
+	for (const double level : disabled)
+		power += level * level;
+	CHECK(power == Catch::Approx(1.0).margin(0.01));
+
+	// Saved, loaded, undone and refused for an unknown speaker.
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "send-speakers.dawproject").u8string();
+	const Json before = send();
+	run(mixer.client, "project.save", {{"path", file}});
+	run(mixer.client, "project.load", {{"path", file}});
+	CHECK(send() == before);
+	states({{"Ls", {{"disabled", false}}}});
+	CHECK(!send().contains("speakerStates"));
+	run(mixer.client, "history.undo");
+	CHECK(send() == before);
+	CHECK_THAT(reject(mixer.client, "channel.set",
+				   sends(mixer.track, {{{"send", 1}, {"speakerStates", {{"Nowhere", {{"solo", true}}}}}}})),
+		ContainsSubstring("no speaker named"));
+	CHECK_THAT(
+		reject(mixer.client, "channel.set",
+			sends(mixer.track, {{{"send", 1}, {"linkPan", true}, {"speakerStates", {{"L", {{"solo", true}}}}}}})),
+		ContainsSubstring("linked send panner"));
+}
+
+TEST_CASE("a linked send's surround panner has its channel's speaker states", "[integration][send-panners]")
+{
+	SurroundSend mixer(true);
+	mixer.set({{"speakerStates", {{"Ls", {{"mute", true}}}}}});
+	mixer.render(3000);
+	checkLevels(mixer.levels(), {0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+	mixer.set({{"speakerStates", {{"Ls", {{"mute", false}}}}}});
+	mixer.render(3000);
+	checkLevels(mixer.levels(), {0.0, 0.0, 0.0, 0.0, 1.0, 0.0});
+}
+
+TEST_CASE("linked surround send panners follow the channel's surround automation", "[integration][send-panners]")
+{
+	SurroundSend mixer(true);
+	run(mixer.client, "track.set", {{"track", mixer.trackId}, {"timeBase", "linear"}});
+	const ObjectId lane = run(mixer.client, "automationLane.add",
+		{{"track", mixer.trackId}, {"target", {{"type", "strip"}, {"parameter", StripParameter::SurroundFront}}}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	run(mixer.client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", -1.0}}, {{"position", 24000}, {"value", 1.0}}}}});
+	run(mixer.client, "transport.play");
+	mixer.render(30000);
+	const std::vector<double> early = mixer.levels(100, 1000);
+	const std::vector<double> late = mixer.levels(25000, 2000);
+	CHECK(early[4] > 0.9);
+	CHECK(early[0] < 0.2);
+	CHECK(late[0] > 0.95);
+	CHECK(late[4] < 0.05);
+}
+
+TEST_CASE("a send's surround panner change while playing glides", "[integration][send-panners]")
+{
+	SurroundSend mixer;
+	mixer.set({{"sends", {{{"send", 1}, {"pan", -1.0}}}}});
+	run(mixer.client, "transport.play");
+	mixer.render(4800);
+	checkLevels(mixer.levels(), {1.0, 0.0, 0.0, 0.0, 0.0, 0.0}); // L
+	mixer.set({{"sends", {{{"send", 1}, {"surround", {{"front", -1.0}}}}}}});
+	mixer.render(4800);
+	checkLevels(mixer.levels(), {0.0, 0.0, 0.0, 0.0, 1.0, 0.0}); // Ls
+	const auto capture = [&](int channel)
+	{
+		return run(mixer.client, "audio.capture", {{"channel", channel}, {"start", 0}, {"frames", 9600}})
+			.at("samples")
+			.get<std::vector<float>>();
+	};
+	const std::vector<float> left = capture(2);
+	const std::vector<float> rear = capture(6);
+	double most = 0.0;
+	for (size_t i = 1; i < left.size(); ++i)
+		most = std::max({most, static_cast<double>(std::abs(left[i] - left[i - 1])),
+			static_cast<double>(std::abs(rear[i] - rear[i - 1]))});
+	CHECK(most < 0.05); // the sine's steepest is 0.029; a jump from its peak would be 0.5
+}
+
+TEST_CASE("a send's speaker states glide its panner's gains", "[integration][send-panners]")
+{
+	const auto checkGlided = [](const std::vector<float>& samples)
+	{
+		double most = 0.0;
+		double peak = 0.0;
+		for (size_t i = 0; i < samples.size(); ++i)
+		{
+			peak = std::max(peak, static_cast<double>(std::abs(samples[i])));
+			if (i > 0)
+				most = std::max(most, static_cast<double>(std::abs(samples[i] - samples[i - 1])));
+		}
+		INFO("peak " << peak << " step " << most);
+		CHECK(peak > 0.1);
+		CHECK(most < 0.05); // the sine's steepest is 0.029; a gain that jumped would step by 0.5
+	};
+	const auto capture = [](SurroundSend& mixer, int channel, int64_t start, int64_t frames)
+	{
+		return run(mixer.client, "audio.capture", {{"channel", channel}, {"start", start}, {"frames", frames}})
+			.at("samples")
+			.get<std::vector<float>>();
+	};
+	const auto setSend = [](SurroundSend& mixer, Json settings)
+	{ mixer.set({{"sends", Json::array({std::move(settings)})}}); };
+	{
+		// A send's own speaker states, muted while the send plays (p. 829).
+		SurroundSend mixer(false);
+		setSend(mixer, {{"send", 1}, {"pan", -1.0}, {"surround", {{"front", -1.0}}}});
+		run(mixer.client, "transport.play");
+		mixer.render(4800);
+		checkLevels(mixer.levels(), {0.0, 0.0, 0.0, 0.0, 1.0, 0.0}); // Ls
+		setSend(mixer, {{"send", 1}, {"speakerStates", {{"Ls", {{"mute", true}}}}}});
+		mixer.render(4800);
+		checkGlided(capture(mixer, 6, 4700, 3000));
+		checkLevels(mixer.levels(7000), {0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+	}
+	{
+		// A linked send takes its channel's change, and glides there too.
+		SurroundSend mixer(true);
+		run(mixer.client, "transport.play");
+		mixer.render(4800);
+		checkLevels(mixer.levels(), {0.0, 0.0, 0.0, 0.0, 1.0, 0.0}); // Ls, the channel's left rear
+		mixer.set({{"speakerStates", {{"Ls", {{"mute", true}}}}}});
+		mixer.render(4800);
+		checkGlided(capture(mixer, 6, 4700, 3000));
+	}
+}
+
+TEST_CASE("send schemas take only the surround panner fields", "[unit]")
+{
+	const Engine engine;
+	const std::vector<CommandInfo> commands = engine.commands();
+	const auto command = std::find_if(
+		commands.begin(), commands.end(), [](const CommandInfo& info) { return info.name == "channel.set"; });
+	REQUIRE(command != commands.end());
+	std::set<std::string> pannerFields;
+	for (size_t field = 0; field < g_pannerFieldCount; ++field)
+		pannerFields.insert(g_surroundFields[field].key);
+	const Json& properties = command->parameters.at("properties");
+	for (const Json* schema : {&properties.at("sends").at("items").at("properties").at("surround"),
+			 &properties.at("cueSends").at("items").at("properties").at("surround")})
+	{
+		std::set<std::string> fields;
+		for (auto field = schema->at("properties").begin(); field != schema->at("properties").end(); ++field)
+			fields.insert(field.key());
+		CHECK(fields == pannerFields);
+	}
+}
+
+TEST_CASE("send panners choose the surround panner only for room destinations", "[unit]")
+{
+	CHECK(sendPannerFor(ChannelFormat::Mono, ChannelFormat::Surround51) == Panner::Surround);
+	CHECK(sendPannerFor(ChannelFormat::Stereo, ChannelFormat::Surround714) == Panner::Surround);
+	CHECK(sendPannerFor(ChannelFormat::Mono, ChannelFormat::Ambisonics1) == Panner::Surround);
+	CHECK(sendPannerFor(ChannelFormat::Stereo, ChannelFormat::Stereo) == Panner::Stereo);
+	CHECK(sendPannerFor(ChannelFormat::Mono, ChannelFormat::Mono) == Panner::None);
+	CHECK(sendPannerFor(ChannelFormat::Surround51, ChannelFormat::Surround71) == Panner::None);
+	CHECK(sendPannerFor(ChannelFormat::Ambisonics1, ChannelFormat::Stereo) == Panner::None);
 }
 
 TEST_CASE("new tracks take the link send panners preference without changing existing tracks",
@@ -322,9 +741,9 @@ TEST_CASE("audio send automation plays sample accurate ramps and returns to the 
 	}
 	run(mixer.client, "channel.set",
 		sends(mixer.track,
-			{{{"send", 8}, {"destination", mixer.effect}, {"on", true}, {"level", -12.0}, {"preFader", pre}}}));
+			{{{"send", 16}, {"destination", mixer.effect}, {"on", true}, {"level", -12.0}, {"preFader", pre}}}));
 	const Json lane = run(mixer.client, "automationLane.add",
-		{{"track", mixer.trackId}, {"target", {{"type", "sendLevel"}, {"number", 8}}}})
+		{{"track", mixer.trackId}, {"target", {{"type", "sendLevel"}, {"number", 16}}}})
 						  .at("lane")
 						  .at("id");
 	run(mixer.client, "automationPoint.add",
@@ -401,7 +820,7 @@ TEST_CASE("send On and pre post controls are stepped automation targets", "[inte
 {
 	const std::string type = GENERATE("sendOn", "sendPreFader");
 	Sends mixer;
-	const Json target = {{"type", type}, {"number", 8}};
+	const Json target = {{"type", type}, {"number", 16}};
 	const Json targets = run(mixer.client, "automationLane.targets", {{"track", mixer.trackId}}).at("targets");
 	const auto found = std::find_if(
 		targets.begin(), targets.end(), [&target](const Json& item) { return item.at("target") == target; });
@@ -424,7 +843,7 @@ TEST_CASE("send On and pre post controls are stepped automation targets", "[inte
 	run(mixer.client, "project.save", {{"path", path}});
 	run(mixer.client, "project.load", {{"path", path}});
 	CHECK(run(mixer.client, "project.get") == before);
-	for (const int number : {0, 9})
+	for (const int number : {0, 17})
 		CHECK(!mixer.client
 				.call(
 					"automationLane.add", {{"track", mixer.trackId}, {"target", {{"type", type}, {"number", number}}}})
@@ -658,9 +1077,9 @@ TEST_CASE("channel.set sets a channel's sends, refuses what can't be a destinati
 	const ObjectId midi = channelOf(run(client, "track.add", {{"type", "midi"}}));
 	const ObjectId folder = channelOf(run(client, "track.add", {{"type", "folder"}, {"groupChannel", true}}));
 
-	// Eight sends, off and without a destination; MIDI channels have none.
+	// Sixteen sends, off and without a destination; MIDI channels have none.
 	const Json fresh = channel(client, audio).at("sends");
-	REQUIRE(fresh.size() == 8);
+	REQUIRE(fresh.size() == 16);
 	CHECK(fresh[0] == toJson(Send{}));
 	CHECK(channel(client, midi).at("sends") == Json::array());
 
@@ -668,11 +1087,11 @@ TEST_CASE("channel.set sets a channel's sends, refuses what can't be a destinati
 	const Json set = run(client, "channel.set",
 		sends(audio,
 			{{{"send", 1}, {"destination", effect}, {"on", true}, {"level", -6.0}},
-				{{"send", 8}, {"destination", group}, {"preFader", true}}}))
+				{{"send", 16}, {"destination", group}, {"preFader", true}}}))
 						 .at("channel")
 						 .at("sends");
 	CHECK(set[0] == toJson(Send{effect, true, -6.0, false}));
-	CHECK(set[7] == toJson(Send{group, false, 0.0, true}));
+	CHECK(set[15] == toJson(Send{group, false, 0.0, true}));
 	run(client, "channel.set", sends(audio, {{{"send", 1}, {"level", -12.0}}}));
 	CHECK(channel(client, audio).at("sends")[0].at("destination") == effect);
 	CHECK(channel(client, audio).at("sends")[0].at("level") == -12.0);
@@ -682,7 +1101,7 @@ TEST_CASE("channel.set sets a channel's sends, refuses what can't be a destinati
 	run(client, "channel.set", sends(audio, {{{"send", 2}, {"level", -300.0}}}));
 	CHECK(channel(client, audio).at("sends")[1].at("level") == -144.0);
 
-	CHECK_THAT(reject(client, "channel.set", sends(audio, {{{"send", 9}}})), ContainsSubstring("send"));
+	CHECK_THAT(reject(client, "channel.set", sends(audio, {{{"send", 17}}})), ContainsSubstring("send"));
 	CHECK_THAT(reject(client, "channel.set", sends(audio, {{{"send", 0}}})), ContainsSubstring("send"));
 	CHECK_THAT(reject(client, "channel.set", sends(midi, {{{"send", 1}, {"on", true}}})), ContainsSubstring("MIDI"));
 	CHECK_THAT(reject(client, "channel.set", sends(effect, {{{"send", 1}, {"destination", audio}}})),
@@ -803,6 +1222,70 @@ TEST_CASE("an audio track's input takes output busses, group and effect channels
 	CHECK(std::find(order.begin(), order.end(), static_cast<int>(groupNode)) <
 		std::find(order.begin(), order.end(), static_cast<int>(trackNode)));
 	CHECK(order.size() == count);
+}
+
+TEST_CASE("routingReach holds what routingLoops says for every channel and bus", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	// Every kind of edge the walk follows: sends, direct routes, an input from an output bus, a bus with a child, an
+	// insert whose side-chain source is a group, and the MIDI sends of an instrument track.
+	const Json busses = run(client, "project.get").at("busses");
+	const ObjectId out = busses[1].at("id").get<ObjectId>();
+	const ObjectId spare = run(client, "bus.add", {{"direction", "output"}, {"name", "Surround"}, {"format", "5.1"}})
+							   .at("bus")
+							   .at("id")
+							   .get<ObjectId>();
+	run(client, "bus.add", {{"parent", spare}, {"name", "Pair"}, {"format", "stereo"}});
+	const ObjectId audio = channelOf(run(client, "track.add", {{"type", "audio"}}));
+	const ObjectId group = channelOf(run(client, "track.add", {{"type", "group"}}));
+	const ObjectId other = channelOf(run(client, "track.add", {{"type", "group"}}));
+	const ObjectId effect = channelOf(run(client, "track.add", {{"type", "effect"}, {"format", "5.1"}}));
+	const ObjectId host = channelOf(run(client, "track.add", {{"type", "instrument"}}));
+	const ObjectId player = channelOf(run(client, "track.add", {{"type", "instrument"}}));
+	run(client, "channel.set", {{"channel", host}, {"instrument", "testSynth"}});
+	run(client, "channel.set", {{"channel", player}, {"instrument", "testSynth"}});
+	const ObjectId slot = run(client, "plugin.insert", {{"channel", host}, {"plugin", "builtin:gainPan"}})
+							  .at("slot")
+							  .at("id")
+							  .get<ObjectId>();
+	const Json route = {{"routes", {{{"slot", 2}, {"destination", spare}}}}};
+	run(client, "channel.set", {{"channel", audio}, {"output", 0}, {"input", spare}});
+	run(client, "channel.set", {{"channel", group}, {"output", slot}});
+	run(client, "channel.set", sends(group, {{{"send", 1}, {"destination", other}}}));
+	run(client, "channel.set", {{"channel", other}, {"output", effect}, {"directRouting", route}});
+	run(client, "channel.set", {{"channel", effect}, {"output", spare}});
+	run(client, "channel.set",
+		{{"channel", host}, {"output", out},
+			{"midiSends", {{"slots", Json::array({{{"effect", "transformer"}, {"output", player}}})}}}});
+
+	// The group reaches the host's insert's side-chain input, which its events leave alone: the player plays the host's
+	// MIDI and takes the group's audio as a send's destination, as channel.set does.
+	const Project project = projectFromJson(run(client, "project.get"));
+	REQUIRE(!routingLoops(project, player, group));
+	CHECK(routingReach(project, player).upstream.count(group) == 0);
+	// The group's audio does reach the host itself, at that input.
+	CHECK(routingLoops(project, host, group));
+	CHECK(routingReach(project, host).upstream.count(group) == 1);
+
+	// Both of a channel's or a bus's sets hold what routingLoops says of every other one.
+	std::vector<ObjectId> objects;
+	objects.reserve(project.channels.size() + project.busses.size());
+	for (const auto& each : project.channels)
+		objects.push_back(each.first);
+	for (const Bus& bus : project.busses)
+		objects.push_back(bus.id);
+	REQUIRE(objects.size() > 8);
+	for (const ObjectId id : objects)
+	{
+		const RoutingReach reach = routingReach(project, id);
+		for (const ObjectId object : objects)
+		{
+			INFO(id << " and " << object);
+			CHECK((reach.downstream.count(object) != 0) == routingLoops(project, object, id));
+			CHECK((reach.upstream.count(object) != 0) == routingLoops(project, id, object));
+		}
+	}
 }
 
 TEST_CASE("an audio track that monitors a group channel plays what the group plays", "[integration]")
@@ -1343,7 +1826,7 @@ TEST_CASE("a new group or effect track for selected tracks takes their outputs o
 	CHECK_THAT(reject(client, "track.add", {{"type", "group"}, {"tracks", ids}, {"send", 1}}),
 		ContainsSubstring("only effect tracks"));
 	CHECK_THAT(
-		reject(client, "track.add", {{"type", "effect"}, {"tracks", ids}, {"send", 9}}), ContainsSubstring("send"));
+		reject(client, "track.add", {{"type", "effect"}, {"tracks", ids}, {"send", 17}}), ContainsSubstring("send"));
 	CHECK_THAT(reject(client, "track.add", {{"type", "effect"}, {"send", 1}}), ContainsSubstring("send needs tracks"));
 }
 
@@ -1397,7 +1880,7 @@ TEST_CASE(
 	const Json grouped = run(client, "track.add", {{"type", "folder"}, {"groupChannel", true}});
 	const ObjectId old = channelOf(run(client, "track.add", {{"type", "effect"}}));
 	Json all = Json::array();
-	for (int send = 1; send <= 8; ++send)
+	for (int send = 1; send <= static_cast<int>(g_maxSends); ++send)
 		all.push_back({{"send", send}, {"destination", old}});
 	run(client, "channel.set", sends(channelOf(full), all));
 	const Json selection = {
@@ -1475,11 +1958,11 @@ TEST_CASE(
 	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
 	const Json track = added.at("track").at("id");
 	const Json channel = added.at("channel").at("id");
-	const Json target = {{"type", "sendLevel"}, {"number", 8}};
+	const Json target = {{"type", "sendLevel"}, {"number", 16}};
 	run(client, "project.set", {{"maxVolume", 12.0}});
 	const Json parameters = run(client, "parameter.list", {{"channel", channel}}).at("parameters");
 	CHECK(std::count_if(parameters.begin(), parameters.end(),
-			  [](const Json& item) { return item.at("target").at("type") == "sendLevel"; }) == 8);
+			  [](const Json& item) { return item.at("target").at("type") == "sendLevel"; }) == 16);
 	run(client, "parameter.set", {{"channel", channel}, {"target", target}, {"text", "-12 dB"}});
 	CHECK(
 		run(client, "parameter.get", {{"channel", channel}, {"target", target}}).at("parameter").at("value") == -12.0);
@@ -1503,9 +1986,9 @@ TEST_CASE(
 	run(client, "project.load", {{"path", path}});
 	CHECK(run(client, "project.get") == before);
 	Json invalidFile = before;
-	invalidFile.at("automation").at(0).at("target")["number"] = 9;
-	CHECK_THROWS(projectFromJson(invalidFile));
-	for (const int number : {0, 9})
+	invalidFile.at("automation").at(0).at("target")["number"] = 17;
+	CHECK(projectFromJson(invalidFile).automation.empty()); // left out with a warning (#2954)
+	for (const int number : {0, 17})
 	{
 		const Json invalid = {{"type", "sendLevel"}, {"number", number}};
 		CHECK(!client.call("automationLane.add", {{"track", track}, {"target", invalid}}).ok());
@@ -1987,4 +2470,400 @@ TEST_CASE("old native post fader sends retain their link to the channel pan", "[
 	const Project legacy = projectFromJson(saved);
 	CHECK(legacy.channels.at(mixer.track).sends[0].linkPan);
 	CHECK(!legacy.channels.at(mixer.track).sends[1].linkPan);
+}
+
+namespace
+{
+	// The track's sixteen sends, each to an effect channel of its own at a level of its own, and the stereo output
+	// after it has played for a while on the given number of threads.
+	std::vector<float> renderSixteenSends(bool pre, int threads)
+	{
+		Sends mixer(64);
+		mixer.set({{"volume", -6.0}});
+		Json items = Json::array();
+		for (int number = 1; number <= 16; ++number)
+		{
+			const ObjectId destination =
+				number == 1 ? mixer.effect : channelOf(run(mixer.client, "track.add", {{"type", "effect"}}));
+			items.push_back({{"send", number}, {"destination", destination}, {"on", true}, {"level", -12.0 - number},
+				{"preFader", pre}});
+		}
+		run(mixer.client, "channel.set", sends(mixer.track, items));
+		run(mixer.client, "audio.setProcessing", {{"multiProcessing", threads > 1}, {"threads", threads}});
+		run(mixer.client, "audio.render", {{"frames", 1000}});
+		return mixer.output(1000);
+	}
+}
+
+TEST_CASE(
+	"all sixteen sends are heard at their levels, before or after the fader, and the same on any number of threads",
+	"[integration][send-automation]")
+{
+	const bool pre = GENERATE(false, true);
+	const std::vector<float> output = renderSixteenSends(pre, 1);
+	double total = gain(-6.0);
+	for (int number = 1; number <= 16; ++number)
+		total += (pre ? 1.0 : gain(-6.0)) * gain(-12.0 - number);
+	checkGain(output, total);
+	for (const int threads : {2, 4})
+		CHECK(renderSixteenSends(pre, threads) == output);
+}
+
+namespace
+{
+	Json directRoute(int number)
+	{
+		return {{"type", "directRoute"}, {"number", number}};
+	}
+
+	// Slot 2 of the track's direct routing: the effect channel.
+	Json slot2(Json changes)
+	{
+		changes["slot"] = 2;
+		return {{"routes", Json::array({std::move(changes)})}};
+	}
+
+	Json routesOf(Client& client, ObjectId id)
+	{
+		return channel(client, id).at("directRouting").at("routes");
+	}
+
+	// The values of the track's lane of a direct routing slot, in time order.
+	std::vector<double> switches(Client& client, ObjectId trackId, int number)
+	{
+		const Json lanes = run(client, "automationLane.list", {{"track", trackId}}).at("lanes");
+		std::vector<std::pair<double, double>> points;
+		for (const Json& lane : lanes)
+			if (lane.at("target") == directRoute(number))
+				for (const Json& point : lane.at("points"))
+					points.emplace_back(point.at("position").get<double>(), point.at("value").get<double>());
+		std::sort(points.begin(), points.end());
+		std::vector<double> values;
+		values.reserve(points.size());
+		for (const auto& [position, value] : points)
+			values.push_back(value);
+		return values;
+	}
+
+	// The value of the point at position in the track's lane of a direct routing slot, or -1 without one.
+	double switchAt(Client& client, ObjectId trackId, int number, double position)
+	{
+		const Json lanes = run(client, "automationLane.list", {{"track", trackId}}).at("lanes");
+		for (const Json& lane : lanes)
+			if (lane.at("target") == directRoute(number))
+				for (const Json& point : lane.at("points"))
+					if (point.at("position").get<double>() == position)
+						return point.at("value").get<double>();
+		return -1.0;
+	}
+}
+
+TEST_CASE("direct routing switches are stepped automation targets", "[integration][direct-route-automation]")
+{
+	Sends mixer;
+	const Json targets = run(mixer.client, "automationLane.targets", {{"track", mixer.trackId}}).at("targets");
+	const auto found = std::find_if(
+		targets.begin(), targets.end(), [](const Json& item) { return item.at("target") == directRoute(2); });
+	REQUIRE(found != targets.end());
+	CHECK(found->at("group") == "Direct Routing");
+	CHECK(found->at("stepped") == true);
+	for (const int number : {0, 9})
+		CHECK(
+			!mixer.client.call("automationLane.add", {{"track", mixer.trackId}, {"target", directRoute(number)}}).ok());
+
+	// As channel.set: a slot needs a destination, and without Summing Mode activating one switches to it.
+	CHECK_THAT(
+		reject(mixer.client, "parameter.set", {{"channel", mixer.track}, {"target", directRoute(2)}, {"value", 1.0}}),
+		ContainsSubstring("destination"));
+	mixer.set({{"directRouting", slot2({{"destination", mixer.effect}})}});
+	run(mixer.client, "parameter.set", {{"channel", mixer.track}, {"target", directRoute(2)}, {"value", 1.0}});
+	CHECK(routesOf(mixer.client, mixer.track)[0].at("active") == false);
+	CHECK(routesOf(mixer.client, mixer.track)[1].at("active") == true);
+
+	run(mixer.client, "automationLane.add", {{"track", mixer.trackId}, {"target", directRoute(2)}});
+	const Json before = run(mixer.client, "project.get");
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "direct-routes.dawproject").u8string();
+	run(mixer.client, "project.save", {{"path", path}});
+	run(mixer.client, "project.load", {{"path", path}});
+	CHECK(run(mixer.client, "project.get") == before);
+}
+
+TEST_CASE("direct routing switch automation switches destinations from its points on",
+	"[integration][direct-route-automation]")
+{
+	const int blockSize = GENERATE(64, 127);
+	const bool reading = GENERATE(false, true);
+	Sends mixer(blockSize);
+	run(mixer.client, "channel.set", {{"channel", mixer.effect}, {"volume", -6.0}});
+	mixer.set({{"directRouting", slot2({{"destination", mixer.effect}})}});
+	run(mixer.client, "track.set", {{"track", mixer.trackId}, {"timeBase", "linear"}});
+	for (const int number : {1, 2})
+	{
+		const Json lane = run(mixer.client, "automationLane.add",
+			{{"track", mixer.trackId}, {"target", directRoute(number)}, {"read", reading}})
+							  .at("lane")
+							  .at("id");
+		const double first = number == 1 ? 1.0 : 0.0;
+		run(mixer.client, "automationPoint.add",
+			{{"lane", lane},
+				{"points",
+					{{{"position", 0}, {"value", first}}, {{"position", 300}, {"value", 1.0 - first}},
+						{{"position", 700}, {"value", first}}}}});
+	}
+	// A reading switch puts every configured destination behind a gate; without one, only the active ones connect.
+	const Json nodes = run(mixer.client, "graph.get").at("nodes");
+	CHECK(std::count_if(nodes.begin(), nodes.end(),
+			  [](const Json& node) { return node.at("kind") == "directRoute"; }) == (reading ? 2 : 0));
+	run(mixer.client, "transport.play");
+	run(mixer.client, "audio.render", {{"frames", 1100}});
+	// The main output until 300, the effect channel (at -6 dB) until 700, then the main output again; each switch
+	// declicks over 5 ms.
+	checkGain(mixer.output(1000),
+		[reading](size_t frame)
+		{
+			double effect = 0.0;
+			if (reading && frame >= 300 && frame < 700)
+				effect = std::min(1.0, static_cast<double>(frame - 300) / 240.0);
+			if (reading && frame >= 700)
+				effect = std::max(0.0, 1.0 - (static_cast<double>(frame - 700) / 240.0));
+			return (1.0 - effect) + (effect * gain(-6.0));
+		});
+}
+
+TEST_CASE("direct routing switches are recorded in write passes, for every channel they go to",
+	"[integration][direct-route-automation]")
+{
+	const std::string mode = GENERATE("touch", "latch");
+	const bool parameter = GENERATE(false, true);
+	const bool group = GENERATE(false, true); // the other channel: in a link group that links the routing, or Q-Linked
+	Sends mixer;
+	const Json added = run(mixer.client, "track.add", {{"type", "audio"}});
+	const ObjectId other = channelOf(added);
+	const ObjectId otherTrack = trackOf(added);
+	for (const ObjectId id : {mixer.track, other})
+		run(mixer.client, "channel.set", {{"channel", id}, {"directRouting", slot2({{"destination", mixer.effect}})}});
+	for (const ObjectId id : {mixer.trackId, otherTrack})
+		run(mixer.client, "track.set", {{"track", id}, {"writeAutomation", true}});
+	if (group)
+		run(mixer.client, "linkGroup.add", {{"channels", {mixer.track, other}}});
+	run(mixer.client, "automation.set", {{"writeMode", mode}});
+	run(mixer.client, "transport.play");
+	run(mixer.client, "audio.render", {{"frames", 64}});
+	Json command = {{"channel", mixer.track}};
+	if (!group)
+		command["quickLink"] = {other};
+	if (parameter)
+	{
+		command["target"] = directRoute(2);
+		command["value"] = 1.0;
+	}
+	else
+	{
+		command["directRouting"] = slot2({{"active", true}});
+	}
+	run(mixer.client, parameter ? "parameter.set" : "channel.set", command);
+	// Releasing the button keeps the switch, in touch mode too: switches latch.
+	run(mixer.client, "channel.set", {{"channel", mixer.track}, {"released", true}});
+	CHECK(!run(mixer.client, "automation.get").at("writingLanes").empty());
+	run(mixer.client, "transport.stop");
+	for (const ObjectId id : {mixer.trackId, otherTrack})
+	{
+		// The state before the switch from the project's start, then the switch.
+		CHECK(switches(mixer.client, id, 1) == std::vector<double>{1.0, 0.0});
+		CHECK(switches(mixer.client, id, 2) == std::vector<double>{0.0, 1.0});
+	}
+}
+
+TEST_CASE("a recorded direct routing switch plays back where it was made", "[integration][direct-route-automation]")
+{
+	Sends mixer;
+	run(mixer.client, "channel.set", {{"channel", mixer.effect}, {"volume", -6.0}});
+	mixer.set({{"directRouting", slot2({{"destination", mixer.effect}})}});
+	run(mixer.client, "track.set", {{"track", mixer.trackId}, {"timeBase", "linear"}, {"writeAutomation", true}});
+	run(mixer.client, "transport.play");
+	run(mixer.client, "audio.render", {{"frames", 64}});
+	mixer.set({{"directRouting", slot2({{"active", true}})}});
+	run(mixer.client, "audio.render", {{"frames", 64}});
+	run(mixer.client, "transport.stop");
+	run(mixer.client, "track.set", {{"track", mixer.trackId}, {"writeAutomation", false}});
+	run(mixer.client, "transport.locate", {{"position", 0}});
+	run(mixer.client, "audio.render", {{"frames", 256}}); // the switches go back while stopped
+	run(mixer.client, "transport.play");
+	run(mixer.client, "audio.render", {{"frames", 500}});
+	const std::vector<float> output = mixer.output(884);
+	size_t wrong = 0;
+	for (size_t frame = 384; frame < output.size(); ++frame)
+	{
+		const size_t at = frame - 384;
+		const double effect = at < 64 ? 0.0 : std::min(1.0, static_cast<double>(at - 64) / 240.0);
+		if (std::abs(output[frame] - (sine()[frame] * ((1.0 - effect) + (effect * gain(-6.0))))) > 1e-6)
+			++wrong;
+	}
+	CHECK(wrong == 0);
+}
+
+TEST_CASE("a direct routing switch on a second pass records every slot that can play",
+	"[integration][direct-route-automation]")
+{
+	const int chosen = GENERATE(3, 1); // 1 is the stored slot already
+	const bool parameter = GENERATE(false, true);
+	Sends mixer;
+	const ObjectId group = channelOf(run(mixer.client, "track.add", {{"type", "group"}}));
+	mixer.set({{"directRouting",
+		{{"routes", {{{"slot", 2}, {"destination", mixer.effect}}, {{"slot", 3}, {"destination", group}}}}}}});
+	run(mixer.client, "track.set", {{"track", mixer.trackId}, {"timeBase", "linear"}});
+	// What a first pass recorded: slot 2 from 300 to 700.
+	for (const int number : {1, 2})
+	{
+		const Json lane =
+			run(mixer.client, "automationLane.add", {{"track", mixer.trackId}, {"target", directRoute(number)}})
+				.at("lane")
+				.at("id");
+		const double first = number == 1 ? 1.0 : 0.0;
+		run(mixer.client, "automationPoint.add",
+			{{"lane", lane},
+				{"points",
+					{{{"position", 0}, {"value", first}}, {{"position", 300}, {"value", 1.0 - first}},
+						{{"position", 700}, {"value", first}}}}});
+	}
+	run(mixer.client, "track.set", {{"track", mixer.trackId}, {"writeAutomation", true}});
+	run(mixer.client, "transport.play");
+	run(mixer.client, "audio.render", {{"frames", 448}});
+	if (parameter)
+		run(mixer.client, "parameter.set", {{"channel", mixer.track}, {"target", directRoute(chosen)}, {"value", 1.0}});
+	else
+		mixer.set({{"directRouting", {{"routes", {{{"slot", chosen}, {"active", true}}}}}}});
+	run(mixer.client, "transport.stop");
+	for (const int number : {1, 2, 3})
+	{
+		INFO("slot " << number);
+		CHECK(switchAt(mixer.client, mixer.trackId, number, 448.0) == (number == chosen ? 1.0 : 0.0));
+	}
+}
+
+TEST_CASE("direct routing switches are recorded again after a locate", "[integration][direct-route-automation]")
+{
+	Sends mixer;
+	mixer.set({{"directRouting", slot2({{"destination", mixer.effect}})}});
+	run(mixer.client, "track.set", {{"track", mixer.trackId}, {"timeBase", "linear"}, {"writeAutomation", true}});
+	run(mixer.client, "transport.play");
+	run(mixer.client, "audio.render", {{"frames", 64}});
+	run(mixer.client, "parameter.set",
+		{{"channel", mixer.track}, {"target", directRoute(2)}, {"value", 1.0}, {"released", true}});
+	run(mixer.client, "transport.locate", {{"position", 1024}});
+	run(mixer.client, "audio.render", {{"frames", 64}});
+	mixer.set({{"directRouting", {{"routes", {{{"slot", 1}, {"active", true}}}}}}});
+	run(mixer.client, "transport.stop");
+	CHECK(switchAt(mixer.client, mixer.trackId, 1, 1088.0) == 1.0);
+	CHECK(switchAt(mixer.client, mixer.trackId, 2, 1088.0) == 0.0);
+}
+
+TEST_CASE("switch lanes that start during playback keep the gain of the slots that stay on",
+	"[integration][direct-route-automation]")
+{
+	const bool summing = GENERATE(false, true);
+	Sends mixer;
+	run(mixer.client, "channel.set", {{"channel", mixer.effect}, {"volume", -6.0}});
+	mixer.set({{"directRouting", slot2({{"destination", mixer.effect}})}});
+	if (summing)
+		mixer.set({{"directRouting", {{"summing", true}, {"routes", {{{"slot", 2}, {"active", true}}}}}}});
+	run(mixer.client, "track.set", {{"track", mixer.trackId}, {"timeBase", "linear"}});
+	run(mixer.client, "transport.play");
+	run(mixer.client, "audio.render", {{"frames", 384}});
+	// Lanes on for slot 2 and for slot 3, which has no destination and plays nothing.
+	for (const int number : {2, 3})
+	{
+		const Json lane =
+			run(mixer.client, "automationLane.add", {{"track", mixer.trackId}, {"target", directRoute(number)}})
+				.at("lane")
+				.at("id");
+		run(mixer.client, "automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", 1.0}}}}});
+	}
+	run(mixer.client, "audio.render", {{"frames", 616}});
+	// Two slots on at once play both, without Summing Mode too.
+	checkGain(mixer.output(1000),
+		[summing](size_t frame)
+		{
+			double effect = 1.0;
+			if (!summing)
+				effect = frame < 384 ? 0.0 : std::min(1.0, static_cast<double>(frame - 384) / 240.0);
+			return 1.0 + (effect * gain(-6.0));
+		});
+}
+
+TEST_CASE("a first recorded mute or send switch plays back where it was made (#2990)", "[integration]")
+{
+	const std::string change = GENERATE("mute", "sendOn", "volume");
+	const bool parameter = GENERATE(false, true);
+	CAPTURE(change, parameter);
+	Sends mixer;
+	run(mixer.client, "channel.set", {{"channel", mixer.effect}, {"volume", -6.0}});
+	mixer.set(sends(mixer.track, {{{"send", 1}, {"destination", mixer.effect}, {"on", false}, {"level", 0.0}}}));
+	run(mixer.client, "track.set", {{"track", mixer.trackId}, {"timeBase", "linear"}, {"writeAutomation", true}});
+	run(mixer.client, "transport.play");
+	run(mixer.client, "audio.render", {{"frames", 128}});
+	Json target = {{"type", change}};
+	if (change == "sendOn")
+		target["number"] = 1;
+	const double value = change == "volume" ? -12.0 : 1.0;
+	if (parameter)
+		run(mixer.client, "parameter.set", {{"channel", mixer.track}, {"target", target}, {"value", value}});
+	else if (change == "sendOn")
+		mixer.set(sends(mixer.track, {{{"send", 1}, {"on", true}}}));
+	else if (change == "mute")
+		mixer.set({{"mute", true}});
+	else
+		mixer.set({{"volume", value}});
+	run(mixer.client, "audio.render", {{"frames", 64}});
+	run(mixer.client, "transport.stop");
+	run(mixer.client, "track.set", {{"track", mixer.trackId}, {"writeAutomation", false}});
+	run(mixer.client, "transport.locate", {{"position", 0}});
+	run(mixer.client, "audio.render", {{"frames", 1024}}); // the strip goes back while stopped
+	run(mixer.client, "transport.play");
+	run(mixer.client, "audio.render", {{"frames", 1000}});
+	constexpr size_t start = 128 + 64 + 1024;
+	double after = 0.0; // muted
+	if (change == "sendOn")
+		after = 1.0 + gain(-6.0);
+	if (change == "volume")
+		after = gain(value);
+	const std::vector<float> output = mixer.output(static_cast<int64_t>(start) + 1000);
+	Sends plain; // the input's sine goes on while playback stops
+	run(plain.client, "audio.render", {{"frames", start + 1000}});
+	const std::vector<float> input = plain.output(static_cast<int64_t>(start) + 1000);
+	size_t wrong = 0;
+	for (size_t at = 0; at < 1000; ++at)
+	{
+		if (at >= 128 && at < 128 + 512)
+			continue; // the change declicks
+		if (std::abs(output[start + at] - (input[start + at] * (at < 128 ? 1.0 : after))) > 1e-6)
+			++wrong;
+	}
+	CHECK(wrong == 0);
+}
+
+TEST_CASE("a linked channel records a switch that only turns off a slot it has no destination in (#2990)",
+	"[integration][direct-route-automation]")
+{
+	Sends mixer;
+	const ObjectId group = channelOf(run(mixer.client, "track.add", {{"type", "group"}}));
+	const Json added = run(mixer.client, "track.add", {{"type", "audio"}});
+	mixer.set({{"directRouting",
+		{{"routes", {{{"slot", 2}, {"destination", mixer.effect}}, {{"slot", 3}, {"destination", group}}}}}}});
+	run(mixer.client, "channel.set",
+		{{"channel", channelOf(added)}, {"directRouting", {{"routes", {{{"slot", 3}, {"destination", group}}}}}}});
+	run(mixer.client, "track.set", {{"track", trackOf(added)}, {"timeBase", "linear"}, {"writeAutomation", true}});
+	run(mixer.client, "transport.play");
+	run(mixer.client, "audio.render", {{"frames", 64}});
+	const auto change = [&](Json routes)
+	{ mixer.set({{"quickLink", {channelOf(added)}}, {"directRouting", {{"routes", std::move(routes)}}}}); };
+	// A slot the linked channel can't switch to: it keeps its own, and records nothing.
+	change({{{"slot", 2}, {"active", true}}});
+	CHECK(run(mixer.client, "automationLane.list", {{"track", trackOf(added)}}).at("lanes").empty());
+	change({{{"slot", 2}, {"active", false}}, {{"slot", 3}, {"active", true}}});
+	run(mixer.client, "transport.stop");
+	CHECK(routesOf(mixer.client, channelOf(added))[2].at("active") == true);
+	CHECK(switches(mixer.client, trackOf(added), 1) == std::vector<double>{1.0, 0.0});
+	CHECK(switches(mixer.client, trackOf(added), 3) == std::vector<double>{0.0, 1.0});
 }

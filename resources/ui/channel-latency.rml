@@ -39,7 +39,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="latency.title">
+<body data-i18n-help="help.dialog.channelLatency" data-i18n-document-title="latency.title">
 	<dialog id="channel-latency-dialog">
 		<div class="dialog-titlebar" data-i18n="latency.title"/>
 		<table class="latency-table">

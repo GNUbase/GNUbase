@@ -396,7 +396,7 @@
 			for _, color in ipairs(order) do
 				commands[#commands + 1] = {command = "event.set", parameters = {events = events[color], color = color}}
 			end
-			gnubase.history.transaction{description = "Change project", commands = commands}
+			gnubase.history.transaction{description = gnubase.ui.translate{id="undo.dialog.changeProject"}, commands = commands}
 			local byName = document:GetElementById("colors-by-name"):HasAttribute("checked")
 			if byName ~= gnubase.settings.get{key = "ui.selectColorsByName"}.value then
 				gnubase.settings.set{key = "ui.selectColorsByName", value = byName}
@@ -405,7 +405,7 @@
 		end
 	</script>
 </head>
-<body onload="ProjectColors.load(document)" data-i18n-document-title="projectColors.title">
+<body data-i18n-help="help.dialog.projectColors" onload="ProjectColors.load(document)" data-i18n-document-title="projectColors.title">
 	<dialog id="project-colors-dialog">
 		<div class="dialog-titlebar" data-i18n="projectColors.title">Project Colors Setup</div>
 		<tabset id="project-colors-tabs">

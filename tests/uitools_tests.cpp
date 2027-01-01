@@ -8,8 +8,10 @@
 #include "testutils/fakeui.h"
 #include "testutils/schemaguards.h"
 #include "testutils/slowframe.h"
+#include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/fonts.h"
+#include "ui/keycommands.h"
 #include "ui/renderer.h"
 #include "ui/rmlui.h"
 #include "ui/shell.h"
@@ -74,31 +76,6 @@ namespace
 
 		Json events = Json::object();
 	};
-
-	// Decodes base64, as MCP clients do for an image's data.
-	std::vector<uint8_t> fromBase64(const std::string& text)
-	{
-		const std::string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-		std::vector<uint8_t> bytes;
-		uint32_t bits = 0;
-		int count = 0;
-		for (const char c : text)
-		{
-			if (c == '=')
-				break;
-			const size_t value = alphabet.find(c);
-			if (value == std::string::npos)
-				FAIL("not base64: " << c);
-			bits = (bits << 6U) | static_cast<uint32_t>(value);
-			count += 6;
-			if (count >= 8)
-			{
-				count -= 8;
-				bytes.push_back(static_cast<uint8_t>(bits >> static_cast<uint32_t>(count)));
-			}
-		}
-		return bytes;
-	}
 
 	// The element with the id in a DOM tree that ui_dom returned; null if none.
 	const Json* findId(const Json& nodes, const std::string& id)
@@ -190,7 +167,7 @@ namespace
 			const Json& image = result.at("content").at(0);
 			CHECK(image.at("type") == "image");
 			CHECK(image.at("mimeType") == "image/png");
-			const std::optional<ui::Image> png = ui::decodePng(fromBase64(image.at("data").get<std::string>()));
+			const std::optional<ui::Image> png = ui::decodePng(test::fromBase64(image.at("data").get<std::string>()));
 			REQUIRE(png.has_value());
 			return {png.value_or(ui::Image{}).width, png.value_or(ui::Image{}).height};
 		}
@@ -224,10 +201,10 @@ TEST_CASE("the UI tools are listed, those that only read marked read-only", "[un
 	}
 	CHECK(unbounded.empty());
 	CHECK(unchecked.empty());
-	for (const char* name : {"ui_windows", "ui_dom", "ui_screenshot", "ui_wait"})
+	for (const char* name : {"ui_windows", "ui_dom", "ui_accessibility", "ui_screenshot", "ui_wait"})
 		CHECK(readOnly.value(name, false));
 	for (const char* name : {"ui_move", "ui_click", "ui_drag", "ui_drop", "ui_wheel", "ui_key", "ui_text", "ui_close",
-			 "ui_window", "ui_file_dialog"})
+			 "ui_window", "ui_frames", "ui_menu_bar", "ui_file_dialog", "ui_accessibility_action"})
 		CHECK(readOnly.value(name, true) == false);
 }
 
@@ -250,6 +227,29 @@ TEST_CASE("ui_windows lists the windows with their pixel size, dp ratio and docu
 	CHECK(windows[1].at("main") == false);
 	CHECK(windows[1].at("width") == 800);
 	CHECK(windows[1].at("dpRatio") == 2.0);
+}
+
+TEST_CASE("ui_frames counts the frames drawn and tells what they took", "[unit]")
+{
+	Fixture fixture;
+	const Json before = fixture.call("ui_frames", {{"clear", true}});
+	CHECK(before.at("count").get<int>() > 0);
+	CHECK(fixture.call("ui_frames").at("count") == 0);
+	for (int i = 0; i < 3; ++i)
+	{
+		ui::Shell& shell = fixture.ui.shell;
+		shell.requestRender();
+		shell.step(milliseconds(0));
+	}
+	const Json frames = fixture.call("ui_frames");
+	CHECK(frames.at("count") == 3);
+	for (const char* part : {"period", "frame", "input", "tasks", "update", "draw"})
+	{
+		CAPTURE(part);
+		CHECK(frames.at(part).at("median").get<double>() <= frames.at(part).at("p95").get<double>());
+		CHECK(frames.at(part).at("p95").get<double>() <= frames.at(part).at("max").get<double>());
+	}
+	CHECK(frames.at("frame").at("max").get<double>() >= frames.at("draw").at("max").get<double>());
 }
 
 TEST_CASE("ui_dom reads the DOM: ids, classes, attributes, text, values, visibility and boxes in pixels", "[unit]")
@@ -328,6 +328,34 @@ TEST_CASE("an MCP client opens a dialog by clicking and reads its contents back"
 	fixture.call("ui_key", {{"keys", "Mod+A"}});
 	CHECK(fixture.call("ui_text", {{"text", "Bass"}}).at("focus").at("id") == "name");
 	CHECK(fixture.call("ui_dom", {{"selector", "#name"}}).at("elements")[0].at("value") == "Bass");
+}
+
+TEST_CASE("ui_text fails while the window's text input is off, as a user's typing never arrives then", "[unit]")
+{
+	Fixture fixture;
+	Recorder recorder;
+	fixture.main->AddEventListener(Rml::EventId::Textinput, &recorder, true);
+	Rml::Element* search = fixture.main->GetElementById("search");
+
+	SECTION("no element has the focus")
+	{
+		CHECK(fixture.fail("ui_text", {{"text", "drums"}}).find("text input is off") != std::string::npos);
+	}
+	SECTION("an element that is no text field has it")
+	{
+		REQUIRE(fixture.main->GetElementById("handle")->Focus());
+		const std::string error = fixture.fail("ui_text", {{"text", "drums"}});
+		CHECK(error.find("text input is off") != std::string::npos);
+		CHECK(error.find("div#handle") != std::string::npos);
+	}
+	SECTION("the text field lost it")
+	{
+		search->Focus();
+		search->Blur();
+		CHECK(fixture.fail("ui_text", {{"text", "drums"}}).find("text input is off") != std::string::npos);
+	}
+	CHECK(!recorder.events.contains("textinput"));
+	CHECK(fixture.call("ui_dom", {{"selector", "#search"}}).at("elements")[0].at("value").get<std::string>().empty());
 }
 
 TEST_CASE("ui_key presses keys with modifiers, and ui_text types into the focused field", "[unit]")
@@ -838,6 +866,42 @@ TEST_CASE("Automation::close posts the request: nothing closes or runs before th
 	CHECK(shell.find(other) == nullptr);
 	CHECK(closing == std::vector<ui::WindowId>{other});
 	CHECK(quitting.size() == 1);
+}
+
+TEST_CASE("ui_menu_bar lists the system menu bar's menus and chooses their items", "[unit]")
+{
+	Fixture fixture;
+	CHECK_THAT(fixture.fail("ui_menu_bar", Json::object()), ContainsSubstring("in the windows"));
+	int saved = 0;
+	fixture.ui.shell.setSystemMenuBar({{{"file", "File"}, {"empty", "Empty"}}, [&saved](const std::string& menu)
+		{
+			std::vector<ui::SystemMenuItem> items;
+			if (menu == "file")
+			{
+				items.push_back({"Save", ui::parseKeys("Mod+S"), true, true, {}, [&saved] { ++saved; }});
+				items.push_back({"Revert", {}, false, false, {}, [] { FAIL("it is disabled"); }});
+				items.emplace_back();
+				items.push_back({"Import", {}, true, false, {{"MIDI File...", {}, true, false, {}, [] {}}}, {}});
+			}
+			return items;
+		}});
+	const Json menus = fixture.call("ui_menu_bar").at("menus");
+	REQUIRE(menus.size() == 2);
+	CHECK(menus[0].at("text") == "File");
+	CHECK(menus[0].at("items") ==
+		Json{{{"text", "Save"}, {"enabled", true}, {"checked", true}, {"key", ui::keyName(ui::parseKeys("Mod+S"))}},
+			{{"text", "Revert"}, {"enabled", false}, {"checked", false}}, Json::object(),
+			{{"text", "Import"}, {"enabled", true}, {"checked", false},
+				{"items", Json::array({{{"text", "MIDI File..."}, {"enabled", true}, {"checked", false}}})}}});
+	CHECK(!menus[1].contains("items"));
+	CHECK(saved == 0);
+	fixture.call("ui_menu_bar", {{"item", {"File", "Save"}}});
+	CHECK(saved == 1);
+	fixture.call("ui_menu_bar", {{"item", {"File", "Import", "MIDI File..."}}});
+	CHECK_THAT(fixture.fail("ui_menu_bar", {{"item", {"File", "Revert"}}}), ContainsSubstring("disabled"));
+	CHECK_THAT(fixture.fail("ui_menu_bar", {{"item", {"File", "Import"}}}), ContainsSubstring("is a menu"));
+	CHECK_THAT(fixture.fail("ui_menu_bar", {{"item", {"File", "Load"}}}), ContainsSubstring("no menu item Load"));
+	CHECK(saved == 1);
 }
 
 TEST_CASE("ui_file_dialog lists the file dialogs that wait and answers them as the user would", "[unit]")

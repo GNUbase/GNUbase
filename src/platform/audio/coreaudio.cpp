@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "platform/audio/coreaudio.h"
 
+#include "platform/audio/coreaudiosettings.h"
 #include "platform/audio/defaultdevice.h"
 #include "platform/hosttime.h"
 #include "platform/log.h"
@@ -267,6 +268,10 @@ namespace gnubase::audio
 			info.outputs = channelNames(device, kAudioObjectPropertyScopeOutput, outputs, "Output ");
 			info.sampleRates = sampleRates(device, nominalRate(device));
 			info.blockSizes = blockSizes(device, bufferFrames(device));
+			ClockSources clocks = clockSources(device);
+			info.clockSources = std::move(clocks.names);
+			info.clockSource = clocks.current;
+			info.controlPanel = !configurationApplication(device).empty();
 			return info;
 		}
 
@@ -499,11 +504,17 @@ namespace gnubase::audio
 			}
 
 			const DeviceFormat& format() const override { return m_format; }
-			DeviceInfo info() const override { return m_info; }
+			DeviceInfo info() const override
+			{
+				DeviceInfo info = m_info;
+				info.clockSource = m_clockSource.load(std::memory_order_relaxed);
+				return info;
+			}
 			DeviceLatency latency() const override { return m_latency; }
 			bool running() const override { return m_running; }
 			uint64_t position() const override { return m_position.load(std::memory_order_acquire); }
 			void* workgroup() const override { return m_workgroup; }
+			void openControlPanel() override { openConfigurationApplication(m_object); }
 
 			void start(AudioCallback& callback) override
 			{
@@ -574,8 +585,9 @@ namespace gnubase::audio
 			}
 
 			// Asks for a reset when the device goes away, its channel counts change or another program changes its
-			// rate, and counts the dropouts the device reports (processor overloads). Notifications come on a queue of
-			// the device's own, so that none is still running once it's gone.
+			// rate, follows its clock source, which its configuration application may change, and counts the dropouts
+			// the device reports (processor overloads). Notifications come on a queue of the device's own, so that none
+			// is still running once it's gone.
 			void listen()
 			{
 				m_queue = dispatch_queue_create("gnubase.coreaudio", DISPATCH_QUEUE_SERIAL);
@@ -585,6 +597,8 @@ namespace gnubase::audio
 				  {
 					  if (addresses[i].mSelector == kAudioDeviceProcessorOverload)
 						  reportOverload(); // a dropout
+					  else if (addresses[i].mSelector == kAudioDevicePropertyClockSource)
+						  m_clockSource.store(clockSources(m_object).current, std::memory_order_relaxed);
 					  else if (addresses[i].mSelector == kAudioDevicePropertyDeviceIsAlive)
 					  {
 						  UInt32 alive = 1;
@@ -605,6 +619,9 @@ namespace gnubase::audio
 					address(kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeInput),
 					address(kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeOutput),
 					address(kAudioDeviceProcessorOverload)};
+				m_clockSource.store(m_info.clockSource, std::memory_order_relaxed);
+				if (!m_info.clockSources.empty())
+					m_listened.push_back(address(kAudioDevicePropertyClockSource));
 				for (const AudioObjectPropertyAddress& where : m_listened)
 					if (AudioObjectAddPropertyListenerBlock(m_object, &where, m_queue, m_listener) != noErr)
 						logging::warning("CoreAudio: {} won't report changes", m_info.name);
@@ -619,7 +636,8 @@ namespace gnubase::audio
 			os_workgroup_t m_workgroup = nullptr;
 			dispatch_queue_t m_queue = nullptr;
 			AudioObjectPropertyListenerBlock m_listener = nullptr;
-			std::array<AudioObjectPropertyAddress, 5> m_listened{};
+			std::vector<AudioObjectPropertyAddress> m_listened;
+			std::atomic<int> m_clockSource{-1};   // DeviceInfo::clockSource as it is now
 			DefaultDevices* m_defaults = nullptr; // while it follows the default device
 			bool m_running = false;
 
@@ -687,13 +705,19 @@ namespace gnubase::audio
 				std::optional<DeviceInfo> info = describe(object);
 				if (!info)
 					throw DeviceError("the device " + config.device + " has no channels");
-				const double rate = config.sampleRate != 0.0 ? config.sampleRate : nominalRate(object);
-				if (std::find(info->sampleRates.begin(), info->sampleRates.end(), rate) == info->sampleRates.end())
-					throw DeviceError(info->name + " doesn't run at " + std::to_string(std::lround(rate)) + " Hz");
 				if (config.blockSize > 8192)
 					throw DeviceError("CoreAudio blocks have at most 8192 frames");
 				if (!config.clockSource.empty())
-					throw DeviceError("CoreAudio devices have no clock sources here");
+				{
+					// Before the rate, which an external clock may set along with the rates there are.
+					selectClockSource(object, config.clockSource);
+					info = describe(object);
+					if (!info)
+						throw DeviceError("the device has no channels with the clock source " + config.clockSource);
+				}
+				const double rate = config.sampleRate != 0.0 ? config.sampleRate : nominalRate(object);
+				if (std::find(info->sampleRates.begin(), info->sampleRates.end(), rate) == info->sampleRates.end())
+					throw DeviceError(info->name + " doesn't run at " + std::to_string(std::lround(rate)) + " Hz");
 				return std::make_unique<CoreAudioDevice>(
 					object, std::move(*info), rate, config.blockSize, config.device.empty());
 			}

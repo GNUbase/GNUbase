@@ -291,7 +291,11 @@ namespace gnubase::engine::midi
 		bool includeChase = false;
 		bool includeInserts = false; // also the tracks' MIDI modifiers and MIDI insert effects (Include Inserts)
 		bool includeSends = false;   // also what the tracks' MIDI send effects play (Include Sends)
+		bool includeDelay = false;   // the events where the tracks' delays play them (#2930), as the effects get them
 		std::string name;            // the new part's; empty: the destination track's
+		// Freeze MIDI Modifiers: merges this part of the destination track alone and puts its events into it, as
+		// freezeModifiers does, instead of into a new part; 0: none.
+		ObjectId into = 0;
 		// The output ports of the installed MIDI devices that have one, by name (midi.devices), which a MIDI track
 		// without an output of its own plays through.
 		std::map<std::string, std::string> midiDeviceOutputs;
@@ -335,8 +339,25 @@ namespace gnubase::engine::midi
 	// the one of the earliest source part, and has the controllers; the others follow in the order of their earliest
 	// source parts on new lanes, with the articulation events only. A part of its own that no note goes into (all of
 	// them left out, or playing nowhere) is left out, and the next one takes its place (#1491). A new destination track
-	// goes to the end of the track list, routed to the instrument of the first track merged.
+	// goes to the end of the track list, routed to the instrument of the first track merged. includeDelay, which
+	// midi.merge doesn't have, puts the events where the tracks' delays play them: in the range is what plays in it,
+	// notes that a negative delay moves before the project's start are at it with their length, and controllers as
+	// startAtZero (controllerlanes.h) has them.
 	PartChanges merge(Project& project, const MergeSettings& settings);
+
+	// Freeze MIDI Modifiers (reference manual pp. 1103-1104): writes what a MIDI or instrument track's parts play into
+	// them, as merge with includeInserts and includeDelay does, and sets back what played it: the track's delay, but
+	// not a layer's (LayeredInstrument), whose notes are in its source's parts, its MIDI modifiers, its MIDI inserts
+	// below the divider, which are switched off, and its program and bank, which become a program change at the start
+	// of its first part that plays unless that plays one there, the parts' transpose and velocity, and the notes' play
+	// probability and velocity variance (pp. 1171, 1173). The parts stay, with their root keys and Global Transpose
+	// settings; one whose transposed notes don't fit 0-127 becomes Independent, a pattern event an ordinary part, and a
+	// shared copy leaves its copies. With a delay a part moves along with its events, but not to before the project's
+	// start, and gets longer where the notes held there or what the inserts play need it. Muted parts are frozen too
+	// and stay muted. Parts that play as they are stay as they are, and so do bypassed modifiers and inserts and events
+	// that don't play for lying outside their part, for their drum sound being muted or, on a track with inserts, being
+	// muted themselves.
+	PartChanges freezeModifiers(Project& project, ObjectId track);
 
 	enum class DissolveBy : uint8_t
 	{

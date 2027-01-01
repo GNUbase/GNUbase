@@ -50,7 +50,7 @@ namespace gnubase::test
 	class UiApp
 	{
 	public:
-		// The main window's size in desktop coordinates; in pixels at a monitor scale of 1. Every runner opens it at
+		// The main window's size in dp; in pixels at a monitor scale of 1. Every runner opens it at
 		// that size, except that macOS fits it to the monitor: CI's macOS runner opens windows at most 1024x684, and
 		// the test warns when its window is smaller than asked (#1078). A test that needs a lane or a control in view
 		// in a larger window scrolls it there, or asks for a window that fits. The engine takes MIDI and audio from
@@ -63,6 +63,8 @@ namespace gnubase::test
 		UiApp(ui::Size size, std::filesystem::path resources);
 		// The same app startup pseudo-language option as --pseudo-localize.
 		UiApp(ui::Size size, bool pseudoLocalized);
+		// The same with the given MIDI backends and the pseudo-language option.
+		UiApp(ui::Size size, std::vector<std::unique_ptr<midi::Backend>> midiBackends, bool pseudoLocalized);
 
 		engine::Engine& engine() { return *m_engine; }
 		app::AppUi& appUi() { return *m_ui; }
@@ -92,13 +94,20 @@ namespace gnubase::test
 		// everywhere.
 		void setDpRatio(float ratio);
 
+		// Drags from one window to a point of another, in that one's pixels, as on native Wayland: no window knows
+		// where it is, and the window system carries the drag from where it leaves its window (Shell::onDragOut). The
+		// drag's SDL events come from the test, since only Wayland has it. Without a target the drag ends on no window,
+		// as when Escape cancels it.
+		void dragAcross(ui::WindowId source, const ui::Target& from, ui::WindowId target = 0, ui::Point to = {});
+
 		// The main window's top-left corner, dp in size, as it looks now; also written to the test output folder as
 		// ui/<name>.png for a look when a check fails.
 		ui::Image screenshot(const std::string& name, ui::Size dp);
 
 		// Checks the image against tests/golden/ui/<name>.png, allowing what GPUs round differently: one pixel in 500
-		// may differ by more than 8 of 255.
-		static void checkGolden(const std::string& name, const ui::Image& image);
+		// may differ by more than 8 of 255. A small image with many clipped parts passes a smaller oneIn: CI's lavapipe
+		// half covers the pixels left of and above each clip (docs/render-backend.md).
+		static void checkGolden(const std::string& name, const ui::Image& image, size_t oneIn = 500);
 
 		// The sections the main window shows in the container with this id, such as "toolbar", in their order: those
 		// neither hidden nor out of room (docs/features/docking.md). A section cut off at the edge of a container that

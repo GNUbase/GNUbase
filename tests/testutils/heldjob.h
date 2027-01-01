@@ -75,9 +75,23 @@ namespace gnubase::test
 	void settlePeaks(engine::Client& client);
 
 	// Waits until the slot's plugin has the status, 30 seconds at most, as plugins load slowly on a busy machine, then
-	// builds the graph with it through audio.updatePlugins, as the engine does on its own then. Until that, renders
-	// and exports pass the slot's audio on unchanged (#725, #1777).
+	// builds the graph with it through audio.updatePlugins, as the engine does on its own then, until the plugin keeps
+	// the status: a change made while it loaded can restart it. Until that, renders and exports pass the slot's audio
+	// on unchanged (#725, #1777).
 	void waitForPlugin(engine::Client& client, const engine::Json& slot, const std::string& status = "active");
+
+	// The same for the hosted instrument of a channel, until it is active.
+	void waitForInstrument(engine::Client& client, const engine::Json& channel);
+
+	// Real-time blocks of the plugins that are loaded from now on wait for their host process as long as offline ones.
+	// A process that a loaded machine doesn't run for a few milliseconds is never late then: a late block is silence,
+	// and what was sent with it, such as a parameter's value, is replaced by a newer one (#950).
+	void setPatientDeadlines(engine::Engine& engine);
+
+	// Runs during while the engine's command thread is held: what the engine posts to itself meanwhile, such as the
+	// midi.refresh of a MIDI port that returns, runs only after it. So a test can plug a port back in and listen to it
+	// before the engine sends to it, however the threads are scheduled. Once per engine, as it registers a command.
+	void whileCommandsHeld(engine::Engine& engine, const std::function<void()>& during);
 
 	// Starts a job with the command, through client, and holds it at its first job.progress while during runs with the
 	// job's id; then checks that the job still runs and was held all along, lets it go on and returns the job once it

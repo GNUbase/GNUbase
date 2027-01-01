@@ -6,6 +6,7 @@
 #include "uiapp.h"
 
 #include "engine/engine.h"
+#include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/tracklist.h"
 
@@ -237,6 +238,25 @@ TEST_CASE("the Track Versions pop-up menu at a track's name", "[ui]")
 	CHECK(app.call("settings.get", {{"key", "ui.showVersionName"}}).at("value") == true);
 }
 
+// The pop-up menu's fixed items come from the string table; the versions' names and IDs in its list stay user data.
+TEST_CASE("the Track Versions pop-up menu has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1000, 600}, true);
+	app.appUi().showProject();
+	const uint64_t audio = add(app, "Vox");
+	app.call("trackVersion.add", {{"tracks", Json::array({audio})}});
+	REQUIRE(app.waitUntil([&] { return track(app, audio).at("versions").size() == 2; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, row(audio) + " .track-versions-toggle").size() == 1; }));
+	openPopup(app, audio);
+	const Json menu = elements(app, "#track-versions-menu menuitem");
+	REQUIRE(!menu.empty());
+	for (const Json& item : menu)
+	{
+		INFO(item.dump());
+		CHECK(test::translatedTree(item));
+	}
+}
+
 TEST_CASE("Rename Version and the inspector's Track Versions section", "[ui]")
 {
 	test::UiApp app({1200, 600});
@@ -269,6 +289,7 @@ TEST_CASE("Rename Version and the inspector's Track Versions section", "[ui]")
 	click(app, "menuitem[command=\"trackVersions.rename\"]");
 	REQUIRE(app.waitUntil([&] { return elements(app, "#rename-version-name").size() == 1; }));
 	CHECK(attribute(app, "#rename-version-name", "value") == "v1"); // the name it renames, ready to type over
+	CHECK(attribute(app, "#rename-version-name", "title") == "Name");
 	app.ui().key(std::nullopt, "Mod+A");
 	app.ui().text(std::nullopt, "Chorus");
 	app.ui().key(std::nullopt, "Enter");
@@ -345,7 +366,7 @@ TEST_CASE("the track version commands are a key command category of their own", 
 	test::UiApp app({1000, 760});
 	app.appUi().showProject();
 	app.setDpRatio(1.0F);
-	app.keys().run("window.keyCommands", Json::object(), app.main(), nullptr);
+	app.keys().run("dialog.keyCommands", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&] { return !elements(app, "#key-commands").empty(); }));
 	// A search opens the categories (reference manual p. 231, docs/features/key-commands.md).
 	click(app, "#keycommands-search");

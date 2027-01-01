@@ -563,6 +563,10 @@ namespace gnubase::ui
 			{
 				appendPart(*this, "splitter-grip-vertical");
 				appendPart(*this, "splitter-grip-horizontal");
+				// Over the whole window while the button is down, so that the mouse, ahead of the splitter, doesn't
+				// hover over the elements beside it: each change of their state would style them and all they contain
+				// anew (#3174).
+				appendPart(*this, "splitter-cover");
 			}
 
 			void ProcessDefaultAction(Rml::Event& event) override

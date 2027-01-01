@@ -92,6 +92,11 @@ namespace gnubase::ui
 	// GNUbase's default key map, the reference's (manual pp. 1560-1573) for the commands that exist so far.
 	std::vector<KeyBinding> defaultKeyMap();
 
+	// The command that an element runs by its tool, nudge, control, time, field or toggle attribute, e.g. "tool.split"
+	// for tool="split" or "window.leftZone" for toggle="left"; empty when it has none or the attribute names no
+	// command.
+	std::string impliedCommand(const Rml::Element& element);
+
 	// The commands that keys run, and the key map. Used on the UI thread only.
 	class KeyCommands
 	{
@@ -115,10 +120,25 @@ namespace gnubase::ui
 		// it can't read or Alt on its own, which opens the menu bar, or a command and parameters that check refuses.
 		void bind(const KeyBinding& binding);
 
+		// What the command does: the description of the UI's or the engine's command, empty for one it doesn't know.
+		std::string description(const std::string& command) const;
+
+		// Whether the command is one of the engine's, not of the UI's own.
+		bool isEngineCommand(const std::string& command) const { return m_engineCommands.count(command) != 0; }
+
 		// The keys bound to the command with these parameters, in every zone, as the platform writes them, e.g. for a
 		// menu item.
 		std::vector<std::string> keysFor(
 			const std::string& command, const engine::Json& parameters = engine::Json::object()) const;
+
+		// The first of those keys, for a menu that shows only one, such as macOS's.
+		std::optional<KeyPress> keyFor(
+			const std::string& command, const engine::Json& parameters = engine::Json::object()) const;
+
+		// The tooltip text of an element whose title attribute is title: the keys bound to the command that the
+		// element runs, in parentheses as keyName writes them and all of them separated by ", ", or "!" at the end
+		// when it has none (reference manual p. 1554). Controls whose command the UI doesn't know keep title.
+		std::string tooltipText(const Rml::Element& element, const std::string& title) const;
 
 		// Runs the command that the keys, pressed in the window, are bound to. The focus zones are the elements with a
 		// focuszone attribute around the focused element: the innermost zone's binding counts first, then the outer
@@ -171,6 +191,12 @@ namespace gnubase::ui
 		// would run in. Throws std::invalid_argument for a command it doesn't know.
 		void enableWhen(const std::string& command, std::function<bool(Window& window, Rml::Element* zone)> enabled);
 
+		// Says where the default keys that the command has everywhere don't run it, by the window and the focused
+		// element, which may be null. Keys that the user gave it run it there too. Throws std::invalid_argument for a
+		// command it doesn't know.
+		void keepDefaultKeysOut(
+			const std::string& command, std::function<bool(const Window& window, const Rml::Element* focus)> out);
+
 		// Whether the command exists and can run in the window and zone now: what enableWhen says, or true.
 		bool canRun(const std::string& command, Window& window, Rml::Element* zone) const;
 
@@ -195,6 +221,7 @@ namespace gnubase::ui
 			KeyPress keys;
 			std::string command;
 			engine::Json parameters;
+			bool custom = false; // the user's, not a default
 		};
 
 		struct Customized
@@ -214,8 +241,9 @@ namespace gnubase::ui
 		Platform m_platform;
 		std::map<std::string, engine::CommandInfo> m_engineCommands; // by name
 		std::map<std::string, UiCommand> m_uiCommands;
-		std::map<std::string, std::function<bool(Window&, Rml::Element*)>> m_enabled; // by command
-		std::map<std::string, std::function<bool(const engine::Json&)>> m_checked;    // by command
+		std::map<std::string, std::function<bool(Window&, Rml::Element*)>> m_enabled;             // by command
+		std::map<std::string, std::function<bool(const engine::Json&)>> m_checked;                // by command
+		std::map<std::string, std::function<bool(const Window&, const Rml::Element*)>> m_keptOut; // by command
 		std::vector<Bound> m_bindings;    // the defaults, in the order they were bound
 		std::vector<Customized> m_custom; // the user's key commands
 		std::map<std::string, std::vector<std::pair<std::string, engine::Json>>> m_macros; // by command id

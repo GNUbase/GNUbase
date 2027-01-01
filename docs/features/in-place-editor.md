@@ -69,28 +69,29 @@ menu#in-place-editing-mode-menu-inPlace-<track>, menu#in-place-active-part-menu-
   read once per project it reads, and a new range only moves the notes, a note being drawn, the parts' boxes and the
   controller lanes' bars (`KeyEditor::placeItems`, `ControllerLanes::setRange`), so scrolling, zooming and following
   the project cursor read and build nothing again.
-- **Editing** is the key editor's: its tools, the toolbox on a right click, the transpose palette, step and MIDI input,
-  the info line and the controller lanes, sent as `note.*` and `editor.set` for the view `inPlace:<track>` — without
-  the Zoom tool, which the key editor has: the in-place editor is the project window's timeline (p. 1259) and zooms
-  only vertically, from its keyboard (p. 1261), so its time axis is always the given range itself. Presses,
-  clicks and double clicks in an in-place editor stay there: the event display doesn't select, move or add parts under
-  it. A press on a key of the keyboard in the track's row plays its pitch, and a drag on its left part zooms and
-  scrolls the pitches (p. 1261). The controller lane headers sit in the row too, under the keyboard
-  (`.track-lane-headers`), each at its lane's height and scrolled with the lane list: the lane's name menu chooses
-  what the lane shows, and a right click below a lane's name adds and removes controller lanes (p. 1261,
-  [key-editor.md](key-editor.md), [controller-lanes.md](controller-lanes.md)). The editor's own headers take no width
-  then, so the lanes' areas span the editor under the grid. The keyboard and the headers follow the editor
-  (`KeyEditor::setKeysHost`, `KeyEditor::setLaneHeaderHost`, `KeyEditor::placeKeys`, `KeyEditor::placeLaneHeaders`,
-  once a frame): the keyboard is as high as the note display's rows and scrolled with them.
-  Dragging the selected notes onto another in-place editor's grid sends one `note.move` per source part, which moves
-  them to that track's part at the drop, keeping their ids, their distances to the pressed one and every other field
-  they have, as one undo step; the selected controller events go along, as in a move within the editor (p. 1188), each
-  part's in its `note.move`, with empty `notes` for a part that gives only controller events; several source parts' go
-  in one `history.transaction`, named "Move notes" as one part's lone `note.move` is (#2014); nothing moves
-  when the drop lies where the target track has no part, or a note would land before that part's start or outside the
-  pitches (p. 1261). A click on a part in the row of parts activates it (p. 1152). The editors' menus have ids of their
-  own, ending in `-inPlace-<track>` (`ui::menuIdSuffix`), since they share the project window's document with each other
-  and with the lower zone's editor.
+- **Editing** is the key editor's: its tools, the toolbox or the note context menu on a right click
+  ([key-editor.md](key-editor.md)), the transpose palette, step and MIDI input, the info line and the controller lanes,
+  sent as `note.*` and `editor.set` for the view `inPlace:<track>` — without the Zoom tool, which the key editor has:
+  the in-place editor is the project window's timeline (p. 1259) and zooms only vertically, from its keyboard (p. 1261),
+  so its time axis is always the given range itself. The project window's Snap (J, [snap.md](snap.md)) controls whether
+  its notes and controller events snap, to the quantize grid (p. 1261). Presses, clicks and double clicks in an in-place
+  editor stay there: the event display doesn't select, move or add parts under it. A press on a key of the keyboard in
+  the track's row plays its pitch, and a drag on its left part zooms and scrolls the pitches (p. 1261). The controller
+  lane headers sit in the row too, under the keyboard (`.track-lane-headers`), each at its lane's height and scrolled
+  with the lane list: the lane's name menu chooses what the lane shows, and a right click below a lane's name adds and
+  removes controller lanes (p. 1261, [key-editor.md](key-editor.md), [controller-lanes.md](controller-lanes.md)). The
+  editor's own headers take no width then, so the lanes' areas span the editor under the grid. The keyboard and the
+  headers follow the editor (`KeyEditor::setKeysHost`, `KeyEditor::setLaneHeaderHost`, `KeyEditor::placeKeys`,
+  `KeyEditor::placeLaneHeaders`, once a frame): the keyboard is as high as the note display's rows and scrolled with
+  them. Dragging the selected notes onto another in-place editor's grid sends one `note.move` per source part, which
+  moves them to that track's part at the drop, keeping their ids, their distances to the pressed one and every other
+  field they have, as one undo step; the selected controller events go along, as in a move within the editor (p. 1188),
+  each part's in its `note.move`, with empty `notes` for a part that gives only controller events; several source parts'
+  go in one `history.transaction`, named "Move notes" as one part's lone `note.move` is (#2014); nothing moves when the
+  drop lies where the target track has no part, or a note would land before that part's start or outside the pitches (p.
+  1261). A click on a part in the row of parts activates it (p. 1152). The editors' menus have ids of their own, ending
+  in `-inPlace-<track>` (`ui::menuIdSuffix`), since they share the project window's document with each other and with
+  the lower zone's editor.
 - **Multiple part controls** (p. 1260), first in the toolbar: Part Editing Mode, a menu of All Parts and Active Part
   (`editingMode` allParts or activePart), and Activate Part for Editing, a menu of the track's parts with the active
   one's name on the button (`activePart`).
@@ -164,7 +165,8 @@ toolbar and the info line ([key-editor.md](key-editor.md)).
   drawn, and nothing with it off; Indicate Transpositions from the toolbar showing the notes of a part that follows
   the project root key on the rows they play at; the toolbar's and the info line's setup panes, with the sets of the
   in-place editors (Multiple Part Controls first) and not the key editor's, hiding Event Colors and the velocity, which
-  an editor that opens again keeps hidden.
+  an editor that opens again keeps hidden. A pseudo-mode audit of the multiple part controls and both of their menus
+  finds no untranslated text, the parts' names staying user data.
 - `tests/midiedit_tests.cpp`: `note.move` moving notes to another part as one undo step, keeping every field, a quantize
   origin included, and their ids, two notes keeping their distance, with its `note.removed` and `note.added` events,
   undo and redo; ticks counting on the project's timeline, so that parts starting at different places and a part on a

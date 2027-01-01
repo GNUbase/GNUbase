@@ -20,6 +20,8 @@ namespace Rml
 
 namespace gnubase::ui
 {
+	class StringTable;
+
 	// The quantize panel (#132, reference manual pp. 372-378, docs/features/quantize.md), or the project window
 	// toolbar's quantize section (p. 368), in an element. Both show the project's quantize settings (quantize.get,
 	// quantize.changed) and the quantize presets (quantize.presets, quantize.presetsChanged), whichever client changes
@@ -27,17 +29,17 @@ namespace gnubase::ui
 	//
 	// The panel: the Quantize Presets menu (#quantize-presets), which shows the preset the settings are (quantize.get),
 	// or No Preset, with a name field to save the settings as a preset and to rename or remove the user preset shown;
-	// Soft Quantize and the strength (Position for a groove); for a grid its type, Quantize Tuplet, Quantize Swing
-	// (straight grids without tuplets only) and Catch Range, for a groove Velocity, Length, Pre-Q, Max. Move and Orig.
-	// Position; Safe Range and Rough Quantize; the grid display, a bar of the grid or groove's positions with the
-	// catch range around them; Auto Apply Quantize, Reset Quantize and Apply Quantize. The toolbar's section: Apply
-	// Quantize, the Quantize Presets menu, Soft Quantize and Open Quantize Panel.
+	// Soft Quantize and the strength (Position for a groove), Move MIDI Controllers; for a grid its type, Quantize
+	// Tuplet, Quantize Swing (straight grids without tuplets only) and Catch Range, for a groove Velocity, Length,
+	// Pre-Q, Max. Move and Orig. Position; Safe Range and Rough Quantize; the grid display, a bar of the grid or
+	// groove's positions with the catch range around them; Auto Apply Quantize, Reset Quantize and Apply Quantize. The
+	// toolbar's section: Apply Quantize, the Quantize Presets menu, Soft Quantize and Open Quantize Panel.
 	//
 	// Apply and Reset run the UI commands edit.quantize and edit.resetQuantize through run, as the Edit menu does, so
 	// they quantize what it quantizes. With Auto Apply on, every change of the settings quantizes again (p. 375),
 	// whichever client made it (quantize.changed): through autoApply with the gesture of the panel's value field that
 	// made it, or 0, so that a drag can be one undo step, or without autoApply by running edit.quantize. Open Quantize
-	// Panel runs window.quantizePanel. Use it on the UI thread; the binding must outlive it.
+	// Panel runs window.quantizePanel. Use it on the UI thread; the binding and the strings must outlive it.
 	//
 	// prefix gives the ids of the toolbar's section a prefix of their own, for a second toolbar section in a document
 	// that already has one, such as the list editor's (empty for the usual ones: "quantize" for the panel,
@@ -60,7 +62,7 @@ namespace gnubase::ui
 			Toolbar,
 		};
 
-		QuantizePanel(EngineBinding& binding, Rml::Element& element, Layout layout,
+		QuantizePanel(EngineBinding& binding, const StringTable& strings, Rml::Element& element, Layout layout,
 			std::function<void(const std::string&)> run,
 			std::function<void(const std::string&, engine::Json)> audio = {},
 			std::function<void(int gesture)> autoApply = {}, const std::string& prefix = {});
@@ -100,6 +102,7 @@ namespace gnubase::ui
 		Rml::Element* find(const std::string& id) const;
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		Rml::ObserverPtr<Rml::Element> m_root;
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus; // in the document's body
 		Layout m_layout;

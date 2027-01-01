@@ -72,8 +72,10 @@ namespace gnubase::engine::plugins
 		std::string name;
 		std::string path;
 		uint32_t process = 0;
-		std::string reason;  // "crashed", "hung" or "protocol"
-		uint32_t repeat = 0; // how often the plugin itself failed and was counted since the engine started; 0 if not
+		std::string reason; // "crashed", "hung" or "protocol"
+		// How often the plugin itself failed and was counted since the engine started or the plugin was reactivated; 0
+		// if it wasn't.
+		uint32_t repeat = 0;
 		bool blocklisted = false; // it failed often enough to be put on the blocklist
 	};
 
@@ -107,7 +109,7 @@ namespace gnubase::engine::plugins
 			// process of their own until it answers again. As long as the default job deadline, the longest a call may
 			// take.
 			std::chrono::milliseconds silenceLimit{std::chrono::seconds(30)};
-			std::chrono::milliseconds launchTimeout{10000};
+			std::chrono::milliseconds launchTimeout = plugin::remote::LaunchOptions().timeout;
 			std::chrono::milliseconds monitorInterval{20};
 		};
 
@@ -132,9 +134,30 @@ namespace gnubase::engine::plugins
 		void setDeactivated(bool deactivated) { m_deactivated = deactivated; }
 		bool deactivated() const { return m_deactivated; }
 
+		// [any] Whether the frames of the plugins' embedded editors show on the user's monitors, for the host processes
+		// started from now on. The app with its windows sets it; without, as in headless runs and tests, they open
+		// where no monitor shows them. A floating editor is the plugin's own window: it shows where the plugin puts it.
+		void setVisibleEditors(bool visible) { m_visibleEditors = visible; }
+
+		// [any] The window of GNUbase's that the plugins' editors stay in front of, by its xdg-foreign handle, while
+		// GNUbase runs natively on Wayland; empty: none. The open editors on Wayland follow it on the job thread.
+		// Elsewhere the host processes find GNUbase's windows themselves.
+		void setEditorOwner(std::string window);
+		std::string editorOwner() const;
+
 		// The deadlines for the blocks of the plugins made from now on; set before any is made. For tests: patient
 		// deadlines, so a host process a loaded machine doesn't run for a few milliseconds is never late (#950).
 		void setDeadlines(plugin::remote::Deadlines deadlines) { m_options.deadlines = deadlines; }
+		// How long a host process may take to start and connect; set before any is started. For tests, which start
+		// them on loaded machines.
+		void setLaunchTimeout(std::chrono::milliseconds timeout) { m_options.launchTimeout = timeout; }
+		std::chrono::milliseconds launchTimeout() const { return m_options.launchTimeout; }
+		// [command thread] How long a command waits for the plugins' states (Deadlines::states).
+		std::chrono::milliseconds statesDeadline() const { return m_options.deadlines.states; }
+
+		// [any] Whether the caller runs on the job thread, where loadHere and plugin calls run directly instead of
+		// through run().
+		bool onJobThread() const;
 
 		// [any] Runs `job` on the job thread after the jobs before it. The future reports its exception, if any.
 		std::future<void> run(std::function<void()> job);
@@ -184,7 +207,9 @@ namespace gnubase::engine::plugins
 		struct HostStatus
 		{
 			uint32_t process = 0;
-			std::string group; // what its plugins have in common: "shared", "vendor:<vendor>", "plugin:<id>", ...
+			// What its plugins have in common: "shared", "vendor:<vendor>", "plugin:<id>", ..., and for a bridge its
+			// architecture behind it: "shared (x86)".
+			std::string group;
 			std::string state; // "running", "hung" or "exited"
 			std::string log;   // its log file's name in the log folder
 			std::vector<InstanceStatus> instances;
@@ -196,6 +221,11 @@ namespace gnubase::engine::plugins
 		// The engine's id of a plugin this manager created.
 		uint64_t instanceOf(const plugin::remote::RemotePlugin& plugin) const;
 
+		// [any] Starts the failure counts of the plugins that `matches` accepts (by id and file) at 0 again, when they
+		// come off the blocklist. A failure from before that nobody took yet no longer puts them on it. Calls `matches`
+		// with a lock held: it must not call the manager.
+		void resetFailures(const std::function<bool(const std::string& id, const std::string& path)>& matches);
+
 		// Failures that were not taken yet, oldest first.
 		std::vector<PluginFailure> takeFailures();
 		// Reloads that are done and were not taken yet, oldest first.
@@ -205,7 +235,9 @@ namespace gnubase::engine::plugins
 		std::vector<std::vector<std::string>> takeMoves();
 
 		// [command thread] Queues reloading a failed plugin instance in a new host process, with the state the engine
-		// kept of it. Returns why it can't, or an empty string; the recovery follows as a PluginRecovery.
+		// kept of it. Returns why it can't, or an empty string; the recovery follows as a PluginRecovery. A job that
+		// still uses the plugin, such as fetching what a notification said changed, finishes first. Of several queued
+		// reloads, those after the one that brought the plugin back do nothing.
 		std::string reloadInstance(uint64_t instance);
 
 		// Called on the monitor or the job thread when there are failures, recoveries or moves to take. Must not
@@ -228,14 +260,23 @@ namespace gnubase::engine::plugins
 
 	private:
 		std::atomic<bool> m_deactivated{false};
+		std::atomic<bool> m_visibleEditors{false};
 		struct Instance
 		{
 			plugin::remote::RemotePlugin* plugin = nullptr;
 			PluginRef ref;
 			std::string group;
+			std::string bridge; // the architecture whose bridge runs the plugin file (bridgeFor); empty: none
 			std::shared_ptr<plugin::remote::HostConnection> host;
 			bool reported = false;
 			bool busy = false; // a job uses the plugin: it isn't destroyed meanwhile
+		};
+
+		// How often a plugin failed itself, and its file.
+		struct FailureCount
+		{
+			uint32_t count = 0;
+			std::string path;
 		};
 
 		// What the remote plugins share with the manager; they unregister themselves, even after it is gone.
@@ -249,7 +290,8 @@ namespace gnubase::engine::plugins
 			std::vector<PluginFailure> failures;
 			std::vector<PluginRecovery> recoveries;
 			std::vector<std::vector<std::string>> moves;
-			std::map<std::string, uint32_t> failureCounts; // by plugin id
+			std::string editorOwner;
+			std::map<std::string, FailureCount> failureCounts; // by plugin id
 			HostingMode mode = g_defaultHostingMode;
 			std::map<std::string, HostingMode> overrides;
 			uint64_t nextInstance = 1;
@@ -263,14 +305,16 @@ namespace gnubase::engine::plugins
 			bool stopping = false;
 		};
 
-		static std::string groupOf(const Shared& shared, uint64_t instance, const PluginRef& plugin);
+		static std::string groupOf(
+			const Shared& shared, uint64_t instance, const PluginRef& plugin, const std::string& bridge);
 		std::shared_ptr<plugin::remote::HostConnection> hostFor(
-			const std::string& group, plugin::remote::HostConnection* exclude = nullptr);
+			const std::string& group, const std::string& bridge, plugin::remote::HostConnection* exclude = nullptr);
 		bool answers(const plugin::remote::HostConnection& host) const; // new plugins may go there
 		bool awayFromGroup(const Instance& instance) const;             // with Shared::mutex locked
 		static void post(Shared& shared, std::function<void()> job);
 		static std::vector<std::shared_ptr<plugin::remote::HostConnection>> dropUnused(Shared& shared);
-		static void refresh(Shared& shared, uint64_t id);
+		// [job thread] Runs work on the instance's plugin, which isn't destroyed meanwhile, if it still exists.
+		static void use(Shared& shared, uint64_t id, const std::function<void(plugin::remote::RemotePlugin&)>& work);
 		std::unique_ptr<plugin::remote::RemotePlugin> make(
 			const PluginRef& plugin, plugin::Host* engineHost, bool patient = false);
 		std::future<std::vector<std::string>> reload();

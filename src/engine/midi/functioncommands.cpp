@@ -7,11 +7,13 @@
 #include "engine/midi/drummaps.h"
 #include "engine/midi/functions.h"
 #include "engine/midi/quantizesettings.h"
+#include "engine/midi/trackloop.h"
 
 #include <algorithm>
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -194,6 +196,31 @@ namespace gnubase::engine::midi
 			settings.includeSends = parameters.value("includeSends", false);
 			settings.name = parameters.value("name", std::string());
 			return announce(project, merge(project, settings), context);
+		}
+
+		Json runFreezeModifiers(Project& project, CommandContext& context)
+		{
+			PartChanges changes;
+			std::set<ObjectId> tracks;
+			for (const ObjectId id : context.parameters().at("tracks").get<std::vector<ObjectId>>())
+			{
+				noteTrack(project, id, "track " + std::to_string(id));
+				const Track& track = project.trackById.at(id);
+				require(tracks.insert(id).second, "track " + std::to_string(id) + " is named twice");
+				require(!track.frozen, track.name + " is frozen: unfreeze it to freeze its MIDI modifiers");
+			}
+			require(!tracks.empty(), "tracks must name at least one track");
+			for (const ObjectId id : tracks)
+			{
+				const Channel& channel = project.channels.at(project.trackById.at(id).channel);
+				const Json before = toJson(channel);
+				const PartChanges frozen = freezeModifiers(project, id);
+				changes.changedParts.insert(
+					changes.changedParts.end(), frozen.changedParts.begin(), frozen.changedParts.end());
+				if (Json after = toJson(channel); after != before)
+					context.emit("channel.changed", {{"channel", std::move(after)}});
+			}
+			return announce(project, changes, context);
 		}
 
 		Json runDissolve(Project& project, CommandContext& context)
@@ -391,6 +418,7 @@ namespace gnubase::engine::midi
 			std::vector<std::string> required; // besides parts
 			bool notes;                        // takes a note selection
 			Prepare prepare;
+			bool patterns = true; // without notes: changes the controllers of pattern events
 		};
 	}
 
@@ -523,6 +551,46 @@ namespace gnubase::engine::midi
 				"Of notes with the same pitch, channel and position, keeps the longest (the first added on a tie).",
 				Json::object(), {}, true, [](const Json&) -> PartFunction
 				{ return [](Project&, MidiPart& part, const NoteSelection& notes) { deleteDoubles(part, notes); }; }},
+			{"midi.repeatLoop", "Repeat loop",
+				"Repeat Loop (reference manual p. 1123): repeats the events from start to end, project ticks such as "
+				"editor.get's trackLoopStart and trackLoopEnd, up to the part's end, in place of those after end. The "
+				"parts must end after end.",
+				{{"start", integerSchema}, {"end", integerSchema}}, {"start", "end"}, false,
+				[](const Json& parameters) -> PartFunction
+				{
+					const auto start = parameters.at("start").get<Ticks>();
+					const auto end = parameters.at("end").get<Ticks>();
+					if (start < 0 || end - start < g_minTrackLoop)
+						throw CommandError(
+							"the loop must be at least " + std::to_string(g_minTrackLoop) + " ticks long");
+					return [=](Project& project, MidiPart& part, const NoteSelection&)
+					{
+						if (part.pattern != 0) // it plays its pattern's steps, which go on by themselves
+							return;
+						const Ticks from = time::toTicks(part.position, project.tempo, project.sampleRate);
+						const Ticks length = lengthInTicks(project, part);
+						if (from + length <= end)
+							throw CommandError("MIDI part " + std::to_string(part.id) + " ends before the loop does");
+						MidiPart filled = repeatedLoop(part, start - from, end - from, length);
+						std::map<ObjectId, ObjectId> newIds; // the repeated notes', which controllers can follow
+						part.notes.clear();
+						for (auto& [id, note] : filled.notes)
+						{
+							if (id > g_lastEventId)
+								note.id = newIds[id] = project.newId();
+							part.notes[note.id] = std::move(note);
+						}
+						part.controllers.clear();
+						for (auto& [id, controller] : filled.controllers)
+						{
+							if (id > g_lastEventId)
+								controller.id = project.newId();
+							followNote(controller, newIds);
+							part.controllers[controller.id] = std::move(controller);
+						}
+					};
+				},
+				false},
 			{"midi.oNoteConversion", "O-Note conversion",
 				"O-Note Conversion (reference manual p. 1240): gives the notes of a track with a drum map their "
 				"sound's O-note as their pitch (drumMap.set), so that they play the same sounds without the map. "
@@ -536,6 +604,41 @@ namespace gnubase::engine::midi
 							for (auto& entry : part.notes)
 								if (notes.contains(entry.first))
 									entry.second.pitch = map->sounds.at(entry.second.pitch).oNote;
+					};
+				}},
+			{"noteExpression.trim", "Trim note expression",
+				"Trim Note Expression to Note Length (reference manual p. 1314): removes each note's expression points "
+				"at "
+				"or after its end, and, for a note with a release phase, at or after that phase's end, so that points "
+				"that never play go; the note's other points stay.",
+				Json::object(), {}, true,
+				[](const Json&) -> PartFunction
+				{
+					return [](Project&, MidiPart& part, const NoteSelection& selection)
+					{
+						for (auto& [id, note] : part.notes)
+						{
+							if (!selection.contains(id))
+								continue;
+							const Ticks end = note.length + note.releaseLength;
+							note.expressions.erase(
+								std::remove_if(note.expressions.begin(), note.expressions.end(),
+									[end](const ExpressionPoint& point) { return point.position >= end; }),
+								note.expressions.end());
+						}
+					};
+				}},
+			{"noteExpression.remove", "Remove note expression",
+				"Remove Note Expression (reference manual p. 1314): removes all expression points of the notes of the "
+				"MIDI parts in parts, or of the notes named in notes.",
+				Json::object(), {}, true,
+				[](const Json&) -> PartFunction
+				{
+					return [](Project&, MidiPart& part, const NoteSelection& selection)
+					{
+						for (auto& [id, note] : part.notes)
+							if (selection.contains(id))
+								note.expressions.clear();
 					};
 				}},
 			{"midi.deleteControllers", "Delete controllers",
@@ -634,7 +737,7 @@ namespace gnubase::engine::midi
 			std::string description = command.description;
 			description += command.notes ? " Works on the MIDI parts in parts;" + std::string(selection)
 										 : " Works on the MIDI parts in parts.";
-			description += command.notes
+			description += command.notes || !command.patterns
 				? " Pattern events (pattern.add), which play their pattern's steps, stay as they are."
 				: " Pattern events (pattern.add) play their own controllers too, and the function changes them.";
 			description += " Returns the parts it changed.";
@@ -776,6 +879,35 @@ namespace gnubase::engine::midi
 					returns,
 				objectSchema({{"parts", ids}}, {"parts"}), changesResult, false},
 			"Bounce MIDI", runBounce);
+		model.addEdit(engine,
+			{"midi.freezeModifiers", 1,
+				"Freezes the MIDI modifiers of MIDI and instrument tracks: writes what their parts play into the "
+				"parts' "
+				"notes and controllers and sets back what played it, so that the parts sound the same, but for these "
+				"cases: the inserts play with their slots' values, not their automation, MIDI sends with Pre get "
+				"the frozen notes from then on, not the unmodified ones, a note on a track that follows the chord "
+				"track can play another pitch where no stored pitch gives the old one, as after a delay across a chord "
+				"change, and notes that a negative delay holds at the project's start all play with the last direction "
+				"and dynamics event held there. What it writes is what the "
+				"tracks' MIDI modifiers (channel.set modifiers, with the random values playback draws), their MIDI "
+				"insert effects below the divider (midiInserts), which are switched off, their program and bank, which "
+				"become a program change at the start of the first part that plays unless it plays one there on that "
+				"channel, their delay (channel.set delay), the parts' transpose "
+				"and velocity, and the notes' play probability and velocity variance. With a delay the parts move "
+				"along with their events, not to before the project's start, and a part gets longer where notes that a "
+				"negative delay holds there, or what the inserts play, would end past it; the delay of a layered "
+				"instrument's layer stays, as the notes it "
+				"plays are its source's. Notes and controllers are "
+				"written as midi.merge writes them with includeInserts, with new ids; the parts keep their root keys "
+				"and Global Transpose settings, but one whose transposed notes don't fit 0-127 becomes Independent. A "
+				"pattern event becomes an ordinary part and a shared copy leaves its copies. Muted parts are frozen "
+				"too and stay muted. Bypassed "
+				"modifiers and inserts, MIDI sends and parts that play as they are stay as they are, and events that "
+				"don't play, as they lie outside their part, are muted on a track with inserts or play a muted sound "
+				"of the drum map, stay unchanged." +
+					returns,
+				objectSchema({{"tracks", ids}}, {"tracks"}), changesResult, false},
+			"Freeze MIDI modifiers", runFreezeModifiers);
 		model.addEdit(engine,
 			{"midi.extractAutomation", 1,
 				"Moves the continuous controllers of MIDI parts (as midi.deleteContinuousControllers takes them) into "

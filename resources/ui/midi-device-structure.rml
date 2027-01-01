@@ -1,0 +1,1048 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The structure of a MIDI device (docs/features/midi-devices.md, the separate document MIDI Devices, pp. 7-9 and
+     23-32): the device panel's Edit Device opens it with the device's name (gnubase.ui.openDeviceStructure). The tree
+     has the device's nodes with their parameters; beside it are the properties of what is selected: a node's name, MIDI
+     channel and variables, or a parameter's name, node, range and transmission, a controller or a SysEx message with
+     its definition and a formula for each of its values. Create Multiple makes copies of the selection that differ in
+     a variable. Snapshot stores a snapshot of the selected node, or of the whole device for the root, with
+     midiDevice.storeSnapshot; a node added here has to be applied first. It works on a copy of the device until Apply
+     writes it with midiDevice.set, which refuses what isn't valid. -->
+<rml>
+<head>
+	<title>Device Structure</title>
+	<style>
+		dialog
+		{
+			width: 610dp;
+		}
+
+		.columns
+		{
+			display: flex;
+			height: 260dp;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		#device-tree
+		{
+			width: 190dp;
+			margin-right: 12dp;
+		}
+
+		#device-properties
+		{
+			flex: 1 1 0;
+			min-width: 0;
+			overflow: auto;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin-bottom: 4dp;
+		}
+
+		.row > *
+		{
+			margin-right: 6dp;
+		}
+
+		.row > span
+		{
+			width: 72dp;
+			flex-shrink: 0;
+			white-space: nowrap;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+
+		.row input.text, .row select
+		{
+			width: 60dp;
+		}
+
+		.row input.wide, .row select.wide
+		{
+			flex: 1 1 0;
+			width: 0dp;
+		}
+
+		.message-value input.text, .message-head > span
+		{
+			width: 40dp;
+			flex-shrink: 0;
+		}
+
+		.message-value input.name, .message-head > span.name
+		{
+			width: 66dp;
+		}
+
+		.message-value input.checkbox
+		{
+			flex-shrink: 0;
+			margin: 0 14dp 0 10dp;
+		}
+
+		.removed, .unavailable
+		{
+			display: none;
+		}
+
+		.heading
+		{
+			display: block;
+			margin: 6dp 0 4dp 0;
+		}
+
+		.tools
+		{
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.tools > span
+		{
+			width: auto;
+		}
+
+		#device-structure-message, #parameter-message
+		{
+			flex: 1 1 0;
+			min-width: 0;
+			white-space: normal;
+		}
+	</style>
+	<script src="midi-snapshots.lua"/>
+	<script>
+		DeviceStructure = {}
+		-- The device being edited: its nodes as a tree of tables, the root being the device itself, and its SysEx
+		-- messages. Numbers are kept as the text typed until Apply. A node that shares another's parameters names it
+		-- in sameAs. saved is the path or name that a node or parameter has in the setting, to follow it when it is
+		-- renamed or moved.
+		local root = nil
+		-- The rows of the tree ({node, parameter}) and the index of the selected one.
+		local rows = {}
+		local selected = 1
+		-- While elements are filled, whose changes aren't the user's.
+		local filling = false
+		local valueFields = {"name", "byte", "bits", "bitsPerByte", "bitOffset"}
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function translate(id, arguments)
+			return gnubase.ui.translate{id = id, arguments = arguments}
+		end
+
+		local function get(document, id)
+			return tostring(document:GetElementById(id):GetAttribute("value") or "")
+		end
+
+		local function put(document, id, value)
+			document:GetElementById(id):SetAttribute("value", tostring(value))
+		end
+
+		local function show(document, id, shown)
+			document:GetElementById(id):SetClass("unavailable", not shown)
+		end
+
+		-- A message of GNUbase's own, or one that has the user's names in it.
+		local function report(document, id, message, user)
+			document:GetElementById(id).inner_rml = user and '<span data-i18n-user="">' .. escape(message) .. "</span>" or
+				escape(message)
+		end
+
+		-- A whole number that was typed, or nil for none.
+		local function number(text, needed)
+			local parsed = tonumber(text)
+			if parsed == nil and (needed or text ~= "") or parsed ~= nil and parsed % 1 ~= 0 then
+				error({problem = translate("deviceStructure.numberInvalid")}, 0)
+			end
+			return parsed and math.floor(parsed)
+		end
+
+		-- A name that no element of list has: name itself, or numbered.
+		local function free(list, name)
+			local taken = {}
+			for _, each in ipairs(list) do
+				taken[each.name] = true
+			end
+			local result, count = name, 1
+			while taken[result] do
+				count = count + 1
+				result = name .. " " .. count
+			end
+			return result
+		end
+
+		local function eachNode(call, node, path)
+			node = node or root
+			call(node, path or "")
+			for _, child in ipairs(node.children) do
+				eachNode(call, child, (path ~= nil and path ~= "" and path .. "/" or "") .. child.name)
+			end
+		end
+
+		-- The parameters that the node shows: its own or those of the node it shares them with.
+		local function parametersOf(node)
+			return (node.sameAs or node).parameters
+		end
+
+		-- The values of the parameter's message without a formula get what the engine takes then: x, the parameter's
+		-- own value, for the last one and 0 for the others.
+		local function fillFormulas(parameter)
+			local values = parameter.sysex and parameter.sysex.values or {}
+			for i, value in ipairs(values) do
+				parameter.formulas[value] = parameter.formulas[value] or (i == #values and "x" or "0")
+			end
+		end
+
+		local function read(name, device)
+			local messages, byName = {}, {}
+			for i, message in ipairs(device.sysexMessages or {}) do
+				local bytes = {}
+				for b, byte in ipairs(message.bytes) do
+					bytes[b] = string.format("%02X", byte)
+				end
+				local entry = {name = message.name, bytes = table.concat(bytes, " "), checksum = message.checksum or "none",
+					checksumFrom = tostring(message.checksumFrom or 5), values = {}}
+				for v, value in ipairs(message.values or {}) do
+					entry.values[v] = {name = value.name, byte = tostring(value.byte), bits = tostring(value.bits or 7),
+						bitsPerByte = tostring(value.bitsPerByte or 7), bitOffset = tostring(value.bitOffset or 0),
+						lowFirst = value.lowFirst == true}
+				end
+				messages[i] = entry
+				byName[message.name] = entry
+			end
+			root = {name = name, channel = "", variables = {}, parameters = {}, children = {}, saved = "",
+				messages = messages}
+			-- Parents first, whatever their order in the setting; the others keep it.
+			local nodes, byPath = {}, {[""] = root}
+			for i, node in ipairs(device.nodes or {}) do
+				nodes[i] = {node = node, depth = select(2, node.path:gsub("/", "")), index = i}
+			end
+			table.sort(nodes, function(a, b)
+				if a.depth ~= b.depth then
+					return a.depth < b.depth
+				end
+				return a.index < b.index
+			end)
+			for _, each in ipairs(nodes) do
+				local node = each.node
+				local entry = byPath[node.path]
+				if entry == nil then
+					entry = {name = node.path:match("[^/]*$"), parameters = {}, children = {}, saved = node.path}
+					byPath[node.path] = entry
+					local parent = byPath[node.path:match("^(.*)/[^/]*$") or ""] or root
+					parent.children[#parent.children + 1] = entry
+				end
+				entry.channel = tostring(node.channel or "")
+				entry.variables = {}
+				for variable, value in pairs(node.variables or {}) do
+					entry.variables[#entry.variables + 1] = {name = variable, value = tostring(value)}
+				end
+				table.sort(entry.variables, function(a, b) return a.name < b.name end)
+				for i, parameter in ipairs(node.parameters or {}) do
+					local message = byName[parameter.sysex]
+					local made = {name = parameter.name, saved = parameter.name, savedNode = entry,
+						min = tostring(parameter.min or 0), max = tostring(parameter.max or 127),
+						default = tostring(parameter.default or parameter.min or 0),
+						controller = tostring(parameter.controller or 1), sysex = message, formulas = {}}
+					for _, value in ipairs(message and message.values or {}) do
+						made.formulas[value] = parameter.values and parameter.values[value.name]
+					end
+					fillFormulas(made)
+					entry.parameters[i] = made
+				end
+			end
+			for _, each in ipairs(nodes) do
+				byPath[each.node.path].sameAs = byPath[each.node.sameAs]
+			end
+		end
+
+		local function live(list)
+			local kept = {}
+			for _, each in ipairs(list) do
+				if not each.removed then
+					kept[#kept + 1] = each
+				end
+			end
+			return kept
+		end
+
+		-- Drops what was removed, whose rows only hid, as a button can't take out the row it is in.
+		local function clean()
+			for _, message in ipairs(root.messages) do
+				message.values = live(message.values)
+			end
+			eachNode(function(node) node.variables = live(node.variables) end)
+		end
+
+		local function current()
+			local row = rows[selected] or rows[1]
+			return row.node, row.parameter
+		end
+
+		-- The properties shown back into what is selected.
+		local function collect(document)
+			local node, parameter = current()
+			local function rowsOf(selector, list, fields)
+				for i, each in ipairs(list) do
+					for _, field in ipairs(fields) do
+						local element = document:QuerySelector(selector .. '[row="' .. i .. '"] [field="' .. field .. '"]')
+						if element ~= nil then
+							each[field] = tostring(element:GetAttribute("value") or "")
+						end
+					end
+				end
+			end
+			if parameter == nil then
+				if node ~= root then
+					node.name = get(document, "node-name")
+				end
+				node.channel = get(document, "node-channel")
+				rowsOf(".variable", node.variables, {"name", "value"})
+				return
+			end
+			for _, field in ipairs({"name", "min", "max", "default", "controller"}) do
+				parameter[field] = get(document, "parameter-" .. field)
+			end
+			local message = parameter.sysex
+			if message ~= nil then
+				message.name = get(document, "message-name")
+				message.bytes = get(document, "message-bytes")
+				message.checksum = get(document, "message-checksum")
+				message.checksumFrom = get(document, "message-checksum-from")
+				rowsOf(".message-value", message.values, valueFields)
+				for i, value in ipairs(message.values) do
+					local lowFirst = document:QuerySelector('.message-value[row="' .. i .. '"] [field="lowFirst"]')
+					if lowFirst ~= nil then
+						value.lowFirst = lowFirst:HasAttribute("checked")
+					end
+					local formula = document:QuerySelector('.formula[row="' .. i .. '"] [field="formula"]')
+					if formula ~= nil then
+						parameter.formulas[value] = tostring(formula:GetAttribute("value") or "")
+					end
+				end
+			end
+		end
+
+		local function field(name, value, title, class)
+			return '<input type="text" class="text ' .. (class or "") .. '" data-i18n-user="" field="' .. name ..
+				'" value="' .. escape(value) .. '" title="' .. escape(translate(title)) .. '"/>'
+		end
+
+		local function removeButton(call, i)
+			return '<button onclick="DeviceStructure.' .. call .. "(document, " .. i .. ')">' ..
+				escape(translate("common.remove")) .. "</button>"
+		end
+
+		local function showVariables(document, node)
+			local list = {}
+			for i, variable in ipairs(node.variables) do
+				list[i] = '<div class="row variable' .. (variable.removed and " removed" or "") .. '" row="' .. i .. '">' ..
+					field("name", variable.name, "common.name", "wide") ..
+					field("value", variable.value, "deviceStructure.value") .. removeButton("removeVariable", i) .. "</div>"
+			end
+			document:GetElementById("variables").inner_rml = table.concat(list)
+		end
+
+		-- The transmission's own fields: the controller, or the message with the parameter's formulas.
+		local function showTransmission(document, parameter)
+			local message = parameter.sysex
+			show(document, "controller-row", message == nil)
+			show(document, "sysex-message", message ~= nil)
+			local formulas, values = {}, {}
+			if message ~= nil then
+				put(document, "message-name", message.name)
+				put(document, "message-bytes", message.bytes)
+				put(document, "message-checksum", message.checksum)
+				put(document, "message-checksum-from", message.checksumFrom)
+				for i, value in ipairs(message.values) do
+					local class = (value.removed and " removed" or "") .. '" row="' .. i .. '">'
+					formulas[i] = '<div class="row formula' .. class .. '<span data-i18n-user="">' .. escape(value.name) ..
+						"</span>" .. field("formula", parameter.formulas[value] or "0", "deviceStructure.formula", "wide") .. "</div>"
+					local fields = {field("name", value.name, "common.name", "name")}
+					for _, name in ipairs({"byte", "bits", "bitsPerByte", "bitOffset"}) do
+						fields[#fields + 1] = field(name, value[name], "deviceStructure." .. name)
+					end
+					values[i] = '<div class="row message-value' .. class .. table.concat(fields) ..
+						'<input type="checkbox" class="checkbox" field="lowFirst"' .. (value.lowFirst and " checked" or "") ..
+						' title="' .. escape(translate("deviceStructure.lowFirst")) .. '"/>' .. removeButton("removeValue", i) ..
+						"</div>"
+				end
+			end
+			document:GetElementById("formulas").inner_rml = table.concat(formulas)
+			document:GetElementById("message-values").inner_rml = table.concat(values)
+		end
+
+		local function showChoices(document, parameter, owner)
+			-- inner_rml adds to a list's options.
+			local function fill(id, options)
+				local select = document:GetElementById(id)
+				Element.As.ElementFormControlSelect(select):RemoveAll()
+				select.inner_rml = table.concat(options)
+			end
+			local options = {'<option value="controller"' .. (parameter.sysex == nil and " selected" or "") .. ">" ..
+				escape(translate("panelEditor.controller")) .. "</option>"}
+			for i, message in ipairs(root.messages) do
+				options[#options + 1] = '<option value="' .. i .. '"' .. (message == parameter.sysex and " selected" or "") ..
+					' data-i18n-user="">' .. escape(message.name) .. "</option>"
+			end
+			fill("transmission", options)
+			-- Where the parameter can go: the nodes with parameters of their own, by their place in the tree.
+			options = {}
+			for i, row in ipairs(rows) do
+				if row.parameter == nil and row.node.sameAs == nil then
+					options[#options + 1] = '<option value="' .. i .. '"' .. (row.node == owner and " selected" or "") ..
+						' data-i18n-user="">' .. escape(row.node.name) .. "</option>"
+				end
+			end
+			fill("parameter-node", options)
+		end
+
+		-- The message that the parameter sends at the value it has, as the setting has it: what Apply wrote last.
+		local function showMessage(document, node, parameter)
+			if parameter.saved == nil or node.saved == nil then
+				report(document, "parameter-message", "")
+				return
+			end
+			local ok, result = pcall(gnubase.midiDevice.parameterMessage,
+				{device = root.name, node = node.saved, parameter = parameter.saved})
+			local bytes = {}
+			for i, byte in ipairs(ok and result.bytes or {}) do
+				bytes[i] = string.format("%02X", byte)
+			end
+			report(document, "parameter-message", ok and table.concat(bytes, " ") or tostring(result), true)
+		end
+
+		local function showProperties(document)
+			local node, parameter = current()
+			filling = true
+			show(document, "node-properties", parameter == nil)
+			show(document, "parameter-properties", parameter ~= nil)
+			for id, on in pairs({["remove-item"] = node ~= root or parameter ~= nil,
+				["add-multiple"] = node ~= root or parameter ~= nil}) do
+				local button = document:GetElementById(id)
+				if on then
+					button:RemoveAttribute("disabled")
+				else
+					button:SetAttribute("disabled", "")
+				end
+			end
+			if parameter == nil then
+				put(document, "node-name", node.name)
+				if node == root then -- the MIDI device manager's
+					document:GetElementById("node-name"):SetAttribute("disabled", "")
+				else
+					document:GetElementById("node-name"):RemoveAttribute("disabled")
+				end
+				put(document, "node-channel", node.channel)
+				show(document, "node-shared", node.sameAs ~= nil)
+				if node.sameAs ~= nil then
+					document:GetElementById("node-original").inner_rml = '<span data-i18n-user="">' ..
+						escape(node.sameAs.name) .. "</span>"
+				end
+				showVariables(document, node)
+			else
+				for _, name in ipairs({"name", "min", "max", "default", "controller"}) do
+					put(document, "parameter-" .. name, parameter[name])
+				end
+				showChoices(document, parameter, node.sameAs or node)
+				showTransmission(document, parameter)
+				showMessage(document, node, parameter)
+			end
+			filling = false
+		end
+
+		-- The tree, with the row of the node and parameter selected.
+		local function showTree(document, node, parameter)
+			clean()
+			rows, selected = {}, 1
+			local items = {}
+			local function row(level, each, name)
+				rows[#rows + 1] = each
+				if each.node == node and each.parameter == parameter then
+					selected = #rows
+				end
+				items[#items + 1] = '<listitem level="' .. level .. '" value="' .. #rows .. '" expanded=""><span class="' ..
+					(each.parameter and "parameter" or "node") .. '" data-i18n-user="">' .. escape(name) .. "</span></listitem>"
+			end
+			local function add(each, level)
+				row(level, {node = each}, each.name)
+				for _, own in ipairs(parametersOf(each)) do
+					row(level + 1, {node = each, parameter = own}, own.name)
+				end
+				for _, child in ipairs(each.children) do
+					add(child, level + 1)
+				end
+			end
+			add(root, 0)
+			filling = true
+			local tree = document:GetElementById("device-tree")
+			tree.inner_rml = table.concat(items)
+			tree:SetAttribute("value", tostring(selected))
+			filling = false
+			showProperties(document)
+		end
+
+		-- Stores a snapshot of the selected node (the whole device for the root) with midiDevice.storeSnapshot.
+		function DeviceStructure.storeSnapshot(document)
+			collect(document)
+			local node = current()
+			if node ~= root and node.saved == nil then
+				report(document, "device-structure-message", translate("deviceStructure.snapshotUnsaved"), false)
+				return
+			end
+			local device = gnubase.settings.get{key = "midi.devices"}.value[root.name]
+			if device == nil then
+				report(document, "device-structure-message", translate("deviceStructure.noDevice"), false)
+				return
+			end
+			local typed = tostring(document:GetElementById("device-structure-snapshot-name"):GetAttribute("value") or "")
+			local folder, name = MidiSnapshots.name(typed, device.snapshots, translate("devicePanel.snapshot"))
+			local parameters = {device = root.name, name = name}
+			if node ~= root then
+				parameters.node = node.saved
+			end
+			if folder ~= "" then
+				parameters.folder = folder
+			end
+			local ok, result = pcall(gnubase.midiDevice.storeSnapshot, parameters)
+			if ok then
+				report(document, "device-structure-message", "")
+				document:GetElementById("device-structure-snapshot-name"):SetAttribute("value", "")
+			else
+				report(document, "device-structure-message", tostring(result), true)
+			end
+		end
+
+		function DeviceStructure.load(document)
+			local name = tostring(document:GetAttribute("device"))
+			local device = gnubase.settings.get{key = "midi.devices"}.value[name]
+			if device == nil then
+				report(document, "device-structure-message", translate("deviceStructure.noDevice"))
+				document:GetElementById("device-structure-apply"):SetAttribute("disabled", "")
+			end
+			read(name, device or {})
+			showTree(document, root)
+		end
+
+		function DeviceStructure.unload()
+			root, rows, selected = nil, {}, 1
+		end
+
+		-- Another row of the tree. The rows stay, so that the keys can go on; a changed name shows in its row.
+		function DeviceStructure.select(document)
+			local index = tonumber(get(document, "device-tree"))
+			if filling or index == nil or index == selected then
+				return
+			end
+			collect(document)
+			for i, row in ipairs(rows) do
+				local text = document:QuerySelector('#device-tree listitem[value="' .. i .. '"] span[data-i18n-user]')
+				if text ~= nil then
+					text.inner_rml = escape((row.parameter or row.node).name)
+				end
+			end
+			clean()
+			selected = index
+			showProperties(document)
+		end
+
+		function DeviceStructure.addNode(document)
+			collect(document)
+			local parent = current()
+			local node = {name = free(parent.children, translate("deviceStructure.node")), channel = "", variables = {},
+				parameters = {}, children = {}}
+			parent.children[#parent.children + 1] = node
+			showTree(document, node)
+		end
+
+		function DeviceStructure.addParameter(document)
+			collect(document)
+			local node = current()
+			local list = parametersOf(node)
+			local parameter = {name = free(list, translate("deviceStructure.parameter")), min = "0", max = "127",
+				default = "0", controller = "1", formulas = {}}
+			list[#list + 1] = parameter
+			showTree(document, node, parameter)
+		end
+
+		local function take(list, item)
+			for i, each in ipairs(list) do
+				if each == item then
+					table.remove(list, i)
+				end
+			end
+		end
+
+		function DeviceStructure.remove(document)
+			collect(document)
+			local node, parameter = current()
+			if parameter ~= nil then
+				take(parametersOf(node), parameter)
+				showTree(document, node)
+				return
+			end
+			if node == root then
+				return
+			end
+			local parent = root
+			eachNode(function(each)
+				for _, child in ipairs(each.children) do
+					parent = child == node and each or parent
+				end
+			end)
+			take(parent.children, node)
+			-- Parameters that others share stay with the first of them.
+			local there, heirs = {}, {}
+			eachNode(function(each) there[each] = true end)
+			eachNode(function(each)
+				local original = each.sameAs
+				if original ~= nil and not there[original] then
+					each.sameAs = heirs[original]
+					if each.sameAs == nil then
+						heirs[original] = each
+						each.parameters = original.parameters
+						for _, own in ipairs(each.parameters) do
+							if own.savedNode == original then -- not one moved there since
+								own.savedNode, own.saved = each, each.saved and own.saved
+							end
+						end
+					end
+				end
+			end)
+			showTree(document, parent)
+		end
+
+		-- Delete and Backspace in the tree remove what is selected (MIDI Devices p. 7).
+		function DeviceStructure.key(document, event)
+			local keys, pressed = rmlui.key_identifier, event.parameters.key_identifier
+			if pressed == keys.DELETE or pressed == keys.BACK then
+				event:StopPropagation()
+				DeviceStructure.remove(document)
+			end
+		end
+
+		-- Create Multiple (MIDI Devices pp. 29-32): the selection once for each value of the variable. Nodes share the
+		-- parameters and have the variable, or the MIDI channel for the variable channel; in parameters' formulas the
+		-- value replaces it.
+		function DeviceStructure.multiply(document)
+			collect(document)
+			clean()
+			local node, parameter = current()
+			local ok, problem = pcall(function()
+				local variable = get(document, "multiple-variable")
+				local from, to = number(get(document, "multiple-from"), true), number(get(document, "multiple-to"), true)
+				if not variable:find("^[%a_][%w_]*$") or to < from or to - from >= 256 then
+					error({problem = translate("deviceStructure.rangeInvalid")}, 0)
+				end
+				local first = parameter or node
+				local base = first.name
+				local list = parameter ~= nil and parametersOf(node) or nil
+				if list == nil then
+					eachNode(function(each)
+						for _, child in ipairs(each.children) do
+							list = child == node and each.children or list
+						end
+					end)
+				end
+				local position = 1
+				while list[position] ~= first do
+					position = position + 1
+				end
+				local originals = {}
+				for i, formula in pairs(first.formulas or {}) do
+					originals[i] = formula
+				end
+				for value = from, to do
+					local copy = first
+					if value > from then
+						copy = {}
+						for key, each in pairs(first) do
+							copy[key] = each
+						end
+						copy.saved = nil
+						table.insert(list, position + value - from, copy)
+					end
+					copy.name = base .. " " .. value
+					if parameter ~= nil then
+						copy.formulas = {}
+						for each, formula in pairs(originals) do
+							copy.formulas[each] = formula:gsub("[%a_][%w_]*", function(word)
+								return word == variable and (value < 0 and "(" .. value .. ")" or tostring(value)) or nil
+							end)
+						end
+					else
+						if value > from then
+							copy.sameAs, copy.parameters, copy.children = first.sameAs or first, {}, {}
+						end
+						local variables = {}
+						for _, each in ipairs(first.variables) do
+							if each.name ~= variable then
+								variables[#variables + 1] = {name = each.name, value = each.value}
+							end
+						end
+						if variable == "channel" then
+							copy.channel = tostring(value)
+						else
+							variables[#variables + 1] = {name = variable, value = tostring(value)}
+						end
+						copy.variables = variables
+					end
+				end
+			end)
+			report(document, "device-structure-message", ok and "" or problem.problem or tostring(problem),
+				not ok and problem.problem == nil)
+			showTree(document, node, parameter)
+		end
+
+		function DeviceStructure.addVariable(document)
+			collect(document)
+			local node = current()
+			node.variables[#node.variables + 1] = {name = "var" .. #node.variables + 1, value = "0"}
+			showVariables(document, node)
+		end
+
+		function DeviceStructure.removeVariable(document, index)
+			collect(document)
+			current().variables[index].removed = true
+			document:QuerySelector('.variable[row="' .. index .. '"]'):SetClass("removed", true)
+		end
+
+		-- The parameter goes to the node chosen.
+		function DeviceStructure.move(document)
+			collect(document)
+			local node, parameter = current()
+			local target = rows[tonumber(get(document, "parameter-node"))].node
+			if target ~= (node.sameAs or node) then
+				take(parametersOf(node), parameter)
+				target.parameters[#target.parameters + 1] = parameter
+				showTree(document, target, parameter)
+			end
+		end
+
+		function DeviceStructure.transmit(document)
+			if filling then
+				return
+			end
+			collect(document)
+			local _, parameter = current()
+			parameter.sysex = root.messages[tonumber(get(document, "transmission"))]
+			fillFormulas(parameter)
+			showTransmission(document, parameter)
+		end
+
+		function DeviceStructure.createSysex(document)
+			collect(document)
+			local node, parameter = current()
+			local message = {name = free(root.messages, translate("deviceStructure.sysex")), bytes = "F0 00 F7",
+				checksum = "none", checksumFrom = "5",
+				values = {{name = translate("deviceStructure.data"), byte = "1", bits = "7", bitsPerByte = "7", bitOffset = "0",
+					lowFirst = false}}}
+			root.messages[#root.messages + 1] = message
+			parameter.sysex = message
+			fillFormulas(parameter)
+			filling = true
+			showChoices(document, parameter, node.sameAs or node)
+			showTransmission(document, parameter)
+			filling = false
+		end
+
+		function DeviceStructure.addValue(document)
+			collect(document)
+			local _, parameter = current()
+			local values = parameter.sysex.values
+			values[#values + 1] = {name = free(values, translate("deviceStructure.value")), byte = "1", bits = "7",
+				bitsPerByte = "7", bitOffset = "0", lowFirst = false}
+			showTransmission(document, parameter)
+		end
+
+		function DeviceStructure.removeValue(document, index)
+			collect(document)
+			local _, parameter = current()
+			parameter.sysex.values[index].removed = true
+			for _, kind in ipairs({".message-value", ".formula"}) do
+				document:QuerySelector(kind .. '[row="' .. index .. '"]'):SetClass("removed", true)
+			end
+		end
+
+		-- The whole device as midiDevice.set takes it, with the panels' controls and the snapshots following the nodes
+		-- and parameters that were renamed or moved.
+		local function written(device)
+			local nodes, messages, used, paths, places = {}, {}, {}, {}, {}
+			eachNode(function(node, path) paths[node] = path end)
+			eachNode(function(node, path)
+				if node ~= root and (node.name == "" or node.name:find("/")) then
+					error({problem = translate("deviceStructure.nameInvalid")}, 0)
+				end
+				local entry = {path = path, channel = number(node.channel), sameAs = paths[node.sameAs]}
+				for _, variable in ipairs(node.variables) do
+					entry.variables = entry.variables or {}
+					if entry.variables[variable.name] ~= nil then
+						error({problem = translate("deviceStructure.variableTwice", {name = variable.name})}, 0)
+					end
+					entry.variables[variable.name] = number(variable.value, true)
+				end
+				for i, parameter in ipairs(node.parameters) do
+					local made = {name = parameter.name, min = number(parameter.min), max = number(parameter.max),
+						default = number(parameter.default)}
+					if parameter.sysex == nil then
+						made.controller = number(parameter.controller, true)
+					else
+						made.sysex = parameter.sysex.name
+						used[parameter.sysex] = true
+						for v, value in ipairs(parameter.sysex.values) do
+							made.values = made.values or {}
+							made.values[value.name] = parameter.formulas[value] or "0"
+						end
+					end
+					entry.parameters = entry.parameters or {}
+					entry.parameters[i] = made
+					if parameter.saved ~= nil then
+						places[parameter.savedNode.saved .. "\n" .. parameter.saved] = {path, parameter.name}
+					end
+				end
+				if node ~= root or next(entry, next(entry)) ~= nil then -- the device itself only with something in it
+					nodes[#nodes + 1] = entry
+				end
+			end)
+			-- A shared parameter is also in the nodes that share it.
+			eachNode(function(node, path)
+				for _, parameter in ipairs(node.sameAs and node.saved and node.sameAs.parameters or {}) do
+					if parameter.saved ~= nil and parameter.savedNode == node.sameAs then
+						places[node.saved .. "\n" .. parameter.saved] = {path, parameter.name}
+					end
+				end
+			end)
+			for _, message in ipairs(root.messages) do
+				if used[message] then -- the others go, as nothing sends them
+					local bytes = {}
+					for text in message.bytes:gmatch("%S+") do
+						bytes[#bytes + 1] = text:find("^%x%x?$") and tonumber(text, 16) or
+							error({problem = translate("deviceStructure.bytesInvalid")}, 0)
+					end
+					local entry = {name = message.name, bytes = bytes, checksum = message.checksum,
+						checksumFrom = number(message.checksumFrom), values = {}}
+					for i, value in ipairs(message.values) do
+						entry.values[i] = {name = value.name, byte = number(value.byte, true), bits = number(value.bits),
+							bitsPerByte = number(value.bitsPerByte), bitOffset = number(value.bitOffset), lowFirst = value.lowFirst}
+					end
+					messages[#messages + 1] = entry
+				end
+			end
+			local renamed = {}
+			eachNode(function(node, path) renamed[node.saved or 0] = path end)
+			for _, panel in ipairs(device.panels or {}) do
+				if panel.node ~= nil then
+					panel.node = renamed[panel.node] or panel.node
+					if panel.node == "" then
+						panel.node = nil
+					end
+				end
+				for _, control in ipairs(panel.controls) do
+					local place = control.parameter and places[(control.node or "") .. "\n" .. control.parameter]
+					if place then
+						control.node, control.parameter = place[1], place[2]
+					elseif control.node ~= nil then
+						-- A subpanel names the node whose view of the panel that it embeds, which a rename or a move
+						-- here takes along as it does the panel's own node.
+						control.node = renamed[control.node] or control.node
+						if control.node == "" then
+							control.node = nil
+						end
+					end
+				end
+			end
+			for _, snapshot in ipairs(device.snapshots or {}) do
+				local parameters = {}
+				for path, values in pairs(snapshot.parameters or {}) do
+					for name, value in pairs(values) do
+						local place = places[path .. "\n" .. name]
+						if place then -- else the parameter is gone, and another may have its name now
+							parameters[place[1]] = parameters[place[1]] or {}
+							parameters[place[1]][place[2]] = value
+						end
+					end
+				end
+				snapshot.parameters = parameters
+				snapshot.node = snapshot.node and (renamed[snapshot.node] or snapshot.node)
+			end
+			return {name = root.name, banks = device.banks, panels = device.panels, snapshots = device.snapshots,
+				nodes = nodes, sysexMessages = messages}
+		end
+
+		function DeviceStructure.apply(document)
+			collect(document)
+			clean()
+			local index = selected
+			local ok, result = pcall(function()
+				local device = gnubase.settings.get{key = "midi.devices"}.value[root.name]
+				if device == nil then
+					error({problem = translate("deviceStructure.noDevice")}, 0)
+				end
+				return gnubase.midiDevice.set(written(device))
+			end)
+			if not ok then
+				local own = type(result) == "table" and result.problem
+				report(document, "device-structure-message", own or tostring(result), not own)
+				showProperties(document) -- clean took the removed rows out
+				return
+			end
+			report(document, "device-structure-message", "")
+			local node, parameter = current()
+			local path
+			eachNode(function(each, itsPath) path = each == node and itsPath or path end)
+			read(root.name, result.device)
+			-- The same row again, if the order stayed.
+			showTree(document, root)
+			for i, row in ipairs(rows) do
+				if row.node.saved == path and (row.parameter and row.parameter.name) == (parameter and parameter.name) then
+					index = i
+				end
+			end
+			showTree(document, rows[index].node, rows[index].parameter)
+		end
+	</script>
+</head>
+<body data-i18n-help="help.dialog.midiDeviceStructure" onshow="DeviceStructure.load(document)"
+	onunload="DeviceStructure.unload()" data-i18n-document-title="deviceStructure.title">
+	<dialog id="midi-device-structure">
+		<div class="dialog-titlebar" data-i18n="deviceStructure.title">Device Structure</div>
+		<div class="columns">
+			<listview id="device-tree" title="Device Structure" data-i18n-title="deviceStructure.title"
+				onchange="DeviceStructure.select(document)" onkeydown="DeviceStructure.key(document, event)"/>
+			<div id="device-properties">
+				<div id="node-properties">
+					<div class="row">
+						<span data-i18n="common.name">Name</span>
+						<input type="text" class="text wide" id="node-name" data-i18n-user="" title="Name"
+							data-i18n-title="common.name"/>
+					</div>
+					<div class="row">
+						<span data-i18n="panelEditor.channel">MIDI Channel</span>
+						<input type="text" class="text" id="node-channel" title="MIDI Channel"
+							data-i18n-title="panelEditor.channel"/>
+					</div>
+					<div class="row" id="node-shared">
+						<span data-i18n="deviceStructure.sharedWith">Shared with</span>
+						<div id="node-original"/>
+					</div>
+					<span class="heading" data-i18n="deviceStructure.variables">Variables</span>
+					<div id="variables"/>
+					<button id="add-variable" onclick="DeviceStructure.addVariable(document)"
+						data-i18n="deviceStructure.addVariable">Add Variable</button>
+				</div>
+				<div id="parameter-properties" class="unavailable">
+					<div class="row">
+						<span data-i18n="common.name">Name</span>
+						<input type="text" class="text wide" id="parameter-name" data-i18n-user="" title="Name"
+							data-i18n-title="common.name"/>
+					</div>
+					<div class="row">
+						<span data-i18n="deviceStructure.node">Node</span>
+						<select id="parameter-node" class="wide" title="Node" data-i18n-title="deviceStructure.node"/>
+						<button id="move-parameter" onclick="DeviceStructure.move(document)"
+							data-i18n="deviceStructure.move">Move</button>
+					</div>
+					<div class="row">
+						<span data-i18n="deviceStructure.range">Range</span>
+						<input type="text" class="text" id="parameter-min" title="Min" data-i18n-title="panelEditor.min"/>
+						<input type="text" class="text" id="parameter-max" title="Max" data-i18n-title="panelEditor.max"/>
+						<span data-i18n="panelEditor.default">Default</span>
+						<input type="text" class="text" id="parameter-default" title="Default"
+							data-i18n-title="panelEditor.default"/>
+					</div>
+					<div class="row">
+						<span data-i18n="deviceStructure.transmission">Transmission</span>
+						<select id="transmission" class="wide" title="Transmission"
+							data-i18n-title="deviceStructure.transmission" onchange="DeviceStructure.transmit(document)"/>
+						<button id="create-sysex" onclick="DeviceStructure.createSysex(document)"
+							data-i18n="deviceStructure.createSysex">Create SysEx</button>
+					</div>
+					<div class="row" id="controller-row">
+						<span data-i18n="panelEditor.controller">Controller</span>
+						<input type="text" class="text" id="parameter-controller" title="Controller"
+							data-i18n-title="panelEditor.controller"/>
+					</div>
+					<div id="formulas"/>
+					<div class="row">
+						<span data-i18n="deviceStructure.message">Message</span>
+						<div id="parameter-message"/>
+					</div>
+					<div id="sysex-message">
+						<span class="heading" data-i18n="deviceStructure.sysex">SysEx Message</span>
+						<div class="row">
+							<span data-i18n="common.name">Name</span>
+							<input type="text" class="text wide" id="message-name" data-i18n-user="" title="Name"
+								data-i18n-title="common.name"/>
+						</div>
+						<div class="row">
+							<span data-i18n="deviceStructure.bytes">Bytes (hex)</span>
+							<input type="text" class="text wide" id="message-bytes" title="Bytes (hex)"
+								data-i18n-title="deviceStructure.bytes"/>
+						</div>
+						<div class="row">
+							<span data-i18n="deviceStructure.checksum">Checksum</span>
+							<select id="message-checksum" class="wide" title="Checksum"
+								data-i18n-title="deviceStructure.checksum">
+								<option value="none" data-i18n="deviceStructure.noChecksum">No Checksum</option>
+								<option value="roland" data-i18n="deviceStructure.roland">Roland Checksum</option>
+							</select>
+							<span data-i18n="deviceStructure.checksumFrom">From byte</span>
+							<input type="text" class="text" id="message-checksum-from" title="From byte"
+								data-i18n-title="deviceStructure.checksumFrom"/>
+						</div>
+						<div class="row message-head">
+							<span class="name" data-i18n="deviceStructure.value">Value</span>
+							<span data-i18n="deviceStructure.byte">Byte</span>
+							<span data-i18n="deviceStructure.bits">Bits</span>
+							<span data-i18n="deviceStructure.bitsPerByte">Per byte</span>
+							<span data-i18n="deviceStructure.bitOffset">Offset</span>
+							<span data-i18n="deviceStructure.lowFirst">Low first</span>
+						</div>
+						<div id="message-values"/>
+						<button id="add-value" onclick="DeviceStructure.addValue(document)"
+							data-i18n="deviceStructure.addValue">Add Value</button>
+					</div>
+				</div>
+			</div>
+		</div>
+		<div class="row tools">
+			<button id="add-node" onclick="DeviceStructure.addNode(document)"
+				data-i18n="deviceStructure.addNode">Add Subnode</button>
+			<button id="add-parameter" onclick="DeviceStructure.addParameter(document)"
+				data-i18n="deviceStructure.addParameter">Add Parameter</button>
+			<button id="remove-item" onclick="DeviceStructure.remove(document)"
+				data-i18n="common.remove">Remove</button>
+		</div>
+		<div class="row tools">
+			<span data-i18n="deviceStructure.variable">Variable</span>
+			<input type="text" class="text" id="multiple-variable" data-i18n-user="" value="index" title="Variable"
+				data-i18n-title="deviceStructure.variable"/>
+			<span data-i18n="deviceStructure.range">Range</span>
+			<input type="text" class="text" id="multiple-from" value="1" title="From"
+				data-i18n-title="deviceStructure.from"/>
+			<input type="text" class="text" id="multiple-to" value="16" title="To" data-i18n-title="deviceStructure.to"/>
+			<button id="add-multiple" onclick="DeviceStructure.multiply(document)"
+				data-i18n="deviceStructure.createMultiple">Create Multiple</button>
+		</div>
+		<div class="row tools">
+			<span data-i18n="devicePanel.snapshot">Snapshot</span>
+			<input type="text" class="text wide" id="device-structure-snapshot-name" data-i18n-user=""
+				title="Snapshot Name (Folder/Name)" data-i18n-title="devicePanel.snapshotName"/>
+			<button id="device-structure-store-snapshot" onclick="DeviceStructure.storeSnapshot(document)"
+				data-i18n="devicePanel.storeSnapshot">Store Snapshot</button>
+		</div>
+		<div class="row buttons tools">
+			<div id="device-structure-message"/>
+			<button id="device-structure-apply" onclick="DeviceStructure.apply(document)"
+				data-i18n="midiDevices.apply">Apply</button>
+			<button id="device-structure-close" class="primary" result="ok" data-i18n="common.close">Close</button>
+		</div>
+	</dialog>
+</body>
+</rml>

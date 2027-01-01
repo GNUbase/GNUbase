@@ -4,6 +4,7 @@
 // data models bound to it.
 #include "uiapp.h"
 
+#include "testutils/layoutprobe.h"
 #include "ui/automation.h"
 #include "ui/datamodel.h"
 #include "ui/rmlui.h"
@@ -21,6 +22,7 @@
 #include <SDL3/SDL.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -335,18 +337,18 @@ TEST_CASE("fader caps follow the mouse, data-value binds faders, and the wheel t
 	test::UiApp app;
 	ValuesPage page(app);
 
-	// The cap travels 108 of the fader's 120 pixels; -60 to 6 dB is 66 dB, so 54 pixels are 33 dB.
+	// The cap travels 106 of the fader's 120 pixels; -60 to 6 dB is 66 dB, so 53 pixels are 33 dB.
 	const Json before = page.box("#volume .fader-cap");
-	page.drag("#volume .fader-cap", 0, 54);
+	page.drag("#volume .fader-cap", 0, 53);
 	CHECK(page.value("#volume") == Catch::Approx(-33.0F).margin(0.01));
 	CHECK(page.volume == Catch::Approx(-33.0F).margin(0.01));
-	CHECK(page.box("#volume .fader-cap").at("y").get<int>() - before.at("y").get<int>() == 54);
+	CHECK(page.box("#volume .fader-cap").at("y").get<int>() - before.at("y").get<int>() == 53);
 
 	// The fader follows its data, e.g. after an engine event.
 	page.volume = -60.0F;
 	page.model.changed("volume");
 	const Json fader = page.box("#volume");
-	const int bottom = fader.at("y").get<int>() + fader.at("height").get<int>() - 6;
+	const int bottom = fader.at("y").get<int>() + fader.at("height").get<int>() - 7;
 	CHECK(app.waitUntil(
 		[&page, bottom]
 		{
@@ -362,6 +364,30 @@ TEST_CASE("fader caps follow the mouse, data-value binds faders, and the wheel t
 	CHECK(scrolled.GetScrollTop() == 0.0F);
 	app.ui().wheel(std::nullopt, {"", 0, ui::Point{300, 400}}, 0.0F, 3.0F);
 	CHECK(app.waitUntil([&scrolled] { return scrolled.GetScrollTop() > 0.0F; }));
+}
+
+TEST_CASE("the volume scale has silence at the bottom, 0 dB at three quarters and is finest around it", "[unit]")
+{
+	for (const float maximum : {6.0F, 12.0F})
+	{
+		CHECK(ui::widgets::volumePosition(-144.0F, maximum) == 0.0F);
+		CHECK(ui::widgets::volumePosition(0.0F, maximum) == 0.75F);
+		CHECK(ui::widgets::volumePosition(maximum, maximum) == 1.0F);
+		CHECK(ui::widgets::volumeAt(-0.1F, maximum) == -144.0F);
+		CHECK(ui::widgets::volumeAt(0.75F, maximum) == 0.0F);
+		CHECK(ui::widgets::volumeAt(1.1F, maximum) == maximum);
+		// Each step down the scale covers at least as many dB as the one above it, below 0 dB.
+		float span = 0.0F;
+		for (int percent = 74; percent >= 0; --percent)
+		{
+			const float at = static_cast<float>(percent) / 100.0F;
+			const float level = ui::widgets::volumeAt(at, maximum);
+			CHECK(ui::widgets::volumePosition(level, maximum) == Catch::Approx(at).margin(1e-5));
+			const float next = ui::widgets::volumeAt(at + 0.01F, maximum) - level;
+			CHECK(next > span - 0.001F);
+			span = next;
+		}
+	}
 }
 
 TEST_CASE("slider thumbs follow the mouse, with the track filled up to them", "[ui]")
@@ -547,28 +573,114 @@ TEST_CASE("meters show the level and the peak in dB", "[ui]")
 	// -60 to 6 dB over 120 pixels: -12 dB is 87 pixels up, the peak at -6 dB 98 pixels up.
 	const Json meter = page.box("#left");
 	const int bottom = meter.at("y").get<int>() + meter.at("height").get<int>();
+	// The level is as tall as the meter, which crops what hangs out below.
 	const Json level = page.box("#left .meter-level");
-	CHECK(level.at("height").get<int>() == 87);
-	CHECK(level.at("y").get<int>() + level.at("height").get<int>() == bottom);
+	CHECK(level.at("height").get<int>() == 120);
+	CHECK(level.at("y").get<int>() == bottom - 87);
 	const Json fill = page.box("#left .meter-level .meter-fill");
 	CHECK(fill.at("height").get<int>() == 120);
 	CHECK(fill.at("y").get<int>() + fill.at("height").get<int>() == bottom);
 	CHECK(page.box("#left .meter-peak").at("y").get<int>() == bottom - 98);
 
 	// A meter without a level shows none; values arrive as attributes, e.g. once a frame from the engine.
-	CHECK(page.box("#right .meter-level").at("height").get<int>() == 0);
+	const auto up = [&page, bottom](const std::string& bar) { return bottom - page.box(bar).at("y").get<int>(); };
+	CHECK(up("#right .meter-level") == 0);
+	const test::LayoutProbe probe(*page.document);
 	const ui::Image silent = app.ui().screenshot(std::nullopt, at("#right"));
+	CHECK(test::LayoutProbe::take() > 0);
 	page.document->GetElementById("right")->SetAttribute("value", "0");
-	CHECK(app.waitUntil([&page] { return page.box("#right .meter-level").at("height").get<int>() == 109; }));
+	page.document->GetElementById("right")->SetAttribute("peak", "0");
+	CHECK(app.waitUntil([&up] { return up("#right .meter-level") == 109; }));
+	CHECK(test::LayoutProbe::take() == 0); // once a frame for every meter, so without laying out the document (#3177)
 	CHECK_FALSE(test::compareImages(app.ui().screenshot(std::nullopt, at("#right")), silent, {8}).equal);
 
 	// The RMS level shows over the level up to its height, and only with an rms attribute.
-	CHECK(page.box("#left .meter-rms").at("height").get<int>() == 0);
+	CHECK(up("#left .meter-rms") == 0);
 	page.document->GetElementById("left")->SetAttribute("rms", "-27");
-	CHECK(app.waitUntil([&page] { return page.box("#left .meter-rms").at("height").get<int>() == 60; }));
-	const Json rms = page.box("#left .meter-rms");
-	CHECK(rms.at("y").get<int>() + rms.at("height").get<int>() == bottom);
+	CHECK(app.waitUntil([&up] { return up("#left .meter-rms") == 60; }));
+	CHECK(up("#left .meter-rms .meter-fill") == 120);
 	CHECK(page.box("#left .meter-rms .meter-fill").at("height").get<int>() == 120);
+}
+
+TEST_CASE("a text that fits the space of the one before changes without a layout of the document", "[ui]")
+{
+	test::UiApp app;
+	const ValuesPage page(app);
+	const test::LayoutProbe probe(*page.document);
+	Rml::Element* position = page.document->GetElementById("position");
+	const auto show = [&](const std::string& text)
+	{
+		position->SetAttribute("value", text);
+		return app.ui().screenshot(std::nullopt, at("#position"));
+	};
+	const ui::Image wide = show("888.8.8.888");
+	CHECK(test::LayoutProbe::take() > 0);
+	const ui::Image narrow = show("111.1.1.111"); // narrower where the digits' widths differ, right-aligned still
+	CHECK(element(app, "#position .textdisplay-text").at("text") == "111.1.1.111");
+	const ui::Image back = show("888.8.8.888");
+	CHECK(test::LayoutProbe::take() == 0);
+	CHECK(test::compareImages(back, wide, {8}).equal);
+	CHECK_FALSE(test::compareImages(narrow, wide, {8}).equal);
+
+	// A layout puts it at the same place.
+	show("111.1.1.111");
+	page.document->GetElementById("pan")->SetProperty("margin-bottom", "1dp");
+	const ui::Image placed = app.ui().screenshot(std::nullopt, at("#position"));
+	CHECK(test::LayoutProbe::take() > 0);
+	CHECK(test::compareImages(placed, narrow, {8}).equal);
+
+	// So does a text of another length than the one that was laid out, and the next one, as wide as it.
+	for (const char* align : {"right", "center"})
+	{
+		CAPTURE(align);
+		position->SetProperty("text-align", align);
+		show("0");
+		CHECK(test::LayoutProbe::take() > 0);
+		show("2352");
+		const ui::Image next = show("2532");
+		CHECK(test::LayoutProbe::take() == 0);
+		page.document->GetElementById("pan")->SetProperty(
+			"margin-bottom", align == std::string("right") ? "2dp" : "3dp");
+		const ui::Image same = app.ui().screenshot(std::nullopt, at("#position"));
+		CHECK(test::LayoutProbe::take() > 0);
+		CHECK(test::compareImages(same, next, {8}).equal);
+	}
+
+	// One that doesn't fit, or has spaces, which may wrap, is laid out.
+	show("88888888.8.8.888");
+	CHECK(test::LayoutProbe::take() > 0);
+	show("1 bar");
+	CHECK(test::LayoutProbe::take() > 0);
+	CHECK(element(app, "#position .textdisplay-text").at("text") == "1 bar");
+}
+
+TEST_CASE("playback moves the project cursor and the time without laying out the project window", "[ui]")
+{
+	test::UiApp app({1024, 600});
+	app.appUi().showProject();
+	Rml::ElementDocument* document = app.main().context().GetDocument("project");
+	if (document == nullptr)
+		document = app.main().context().GetFocusElement()->GetOwnerDocument();
+	REQUIRE(document != nullptr);
+	const test::LayoutProbe probe(*document);
+	Rml::Element* cursor = document->QuerySelector(".project-cursor");
+	REQUIRE(cursor != nullptr);
+	const auto play = [&](int blocks)
+	{
+		for (int i = 0; i < blocks; ++i)
+		{
+			const auto left = cursor->GetProperty<Rml::String>("left");
+			app.call("audio.render", {{"frames", 4800}});
+			REQUIRE(app.waitUntil([&] { return cursor->GetProperty<Rml::String>("left") != left; }));
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+	};
+	app.call("transport.play");
+	play(12);
+	const int before = test::LayoutProbe::take(); // what starting changes, and texts wider than all before
+	CHECK(before < 12);
+	play(12);
+	CHECK(test::LayoutProbe::take() <= 1);
 }
 
 namespace
@@ -1144,6 +1256,128 @@ TEST_CASE("a closed menu gives the focus back to the element that had it before 
 	CHECK(app.main().context().GetFocusElement() == &document);
 }
 
+TEST_CASE("a menu opened with the mouse gives the focus back to what had it before the press on its button", "[ui]")
+{
+	// #3048: the press on the button takes the focus before the click opens the menu.
+	test::UiApp app;
+	Rml::ElementDocument& document = app.show("popups.rml");
+	const auto start = [&app]
+	{
+		click(app, "#field");
+		REQUIRE(focused(app, "#field"));
+	};
+	const auto open = [&app](const std::string& button, const std::string& menu)
+	{
+		click(app, button);
+		REQUIRE(visible(app, menu));
+		REQUIRE(!focused(app, "#field"));
+	};
+	const auto closed = [&app](const std::string& menu)
+	{
+		CHECK(!visible(app, menu));
+		CHECK(focused(app, "#field"));
+	};
+
+	// Closed by an item, by Escape and by its button again.
+	start();
+	open("#edit-button", "#edit");
+	click(app, "#undo");
+	closed("#edit");
+	open("#edit-button", "#edit");
+	app.ui().key(std::nullopt, "Escape");
+	closed("#edit");
+	open("#edit-button", "#edit");
+	click(app, "#edit-button");
+	closed("#edit");
+
+	// Closed by a press on another menu's button, whose menu opens instead.
+	open("#edit-button", "#edit");
+	open("#controls-button", "#controls-menu");
+	CHECK(!visible(app, "#edit"));
+	click(app, "#controls-first");
+	closed("#controls-menu");
+
+	// A press on the button that is let go elsewhere, then a click on it.
+	const Json button = element(app, "#edit-button").at("box");
+	app.ui().drag(std::nullopt,
+		point(button.at("x").get<int>() + (button.at("width").get<int>() / 2),
+			button.at("y").get<int>() + (button.at("height").get<int>() / 2)),
+		at("#plain"));
+	CHECK(!visible(app, "#edit"));
+	open("#edit-button", "#edit");
+	click(app, "#cut");
+	closed("#edit");
+
+	// Along the menu bar, with the mouse and with the keys, and from a submenu's item.
+	open("#file-title", "#file");
+	app.ui().move(std::nullopt, at("#view-title"));
+	REQUIRE(visible(app, "#view"));
+	click(app, "#zoom-in");
+	closed("#view");
+	open("#file-title", "#file");
+	moveAway(app);
+	app.ui().key(std::nullopt, "Right");
+	REQUIRE(visible(app, "#view"));
+	app.ui().key(std::nullopt, "Enter");
+	closed("#view");
+	open("#file-title", "#file");
+	app.ui().move(std::nullopt, at("#recent"));
+	REQUIRE(visible(app, "#recent-menu"));
+	click(app, "#first-recent");
+	closed("#file");
+
+	// A right click elsewhere closes it and opens a context menu.
+	open("#edit-button", "#edit");
+	app.ui().click(std::nullopt, at("#track"), ui::MouseButton::Right, 1, {});
+	REQUIRE(visible(app, "#track-menu"));
+	click(app, "#rename");
+	closed("#track-menu");
+
+	// A click elsewhere gives the focus to what it hits, and a press on a button without a menu to the button.
+	open("#edit-button", "#edit");
+	click(app, "#plain");
+	CHECK(!visible(app, "#edit"));
+	CHECK(focused(app, "#plain"));
+	CHECK(!focused(app, "#field"));
+	open("#controls-button", "#controls-menu");
+	click(app, "#nested-control");
+	CHECK(focused(app, "#nested-control"));
+	click(app, "#plain");
+
+	// An item whose click moves the focus keeps it there.
+	Rml::Element* undo = document.GetElementById("undo");
+	REQUIRE(undo != nullptr);
+	{
+		ui::widgets::Listener listener{[&document](Rml::Event&) { document.GetElementById("track")->Focus(); }};
+		undo->AddEventListener(Rml::EventId::Click, &listener);
+		start();
+		open("#edit-button", "#edit");
+		click(app, "#undo");
+		undo->RemoveEventListener(Rml::EventId::Click, &listener);
+		CHECK(!visible(app, "#edit"));
+		CHECK(focused(app, "#track"));
+	}
+
+	// An element that is gone when the menu closes, or can't take the focus, leaves it to what was around it.
+	Rml::Element* plain = document.GetElementById("plain");
+	REQUIRE(plain != nullptr);
+	for (const bool removed : {true, false})
+	{
+		INFO("removed " << removed);
+		plain->SetInnerRML(R"(<div id="box"><input id="inner" type="text"/></div>)");
+		click(app, "#inner");
+		REQUIRE(focused(app, "#inner"));
+		open("#edit-button", "#edit");
+		if (removed)
+			document.GetElementById("box")->SetInnerRML("");
+		else
+			document.GetElementById("inner")->SetAttribute("disabled", "");
+		click(app, "#undo");
+		CHECK(!visible(app, "#edit"));
+		CHECK(app.main().context().GetFocusElement() == document.GetElementById("box"));
+	}
+}
+
 TEST_CASE("in a menu bar the mouse and Left and Right move between the open menus", "[ui]")
 {
 	test::UiApp app;
@@ -1217,6 +1451,29 @@ TEST_CASE("in a menu bar the mouse and Left and Right move between the open menu
 	app.ui().key(std::nullopt, "Enter");
 	CHECK(events.clicks.at("about") == 1);
 	CHECK_FALSE(visible(app, "#help"));
+}
+
+TEST_CASE("moving from one open menu of a menu bar to the next lays out the document once", "[ui]")
+{
+	// Each layout comes with a restyle of the whole document, which showed as a delay in the project window (#3175).
+	test::UiApp app;
+	Rml::ElementDocument& document = app.show("popups.rml");
+	const test::LayoutProbe probe(document);
+	click(app, "#plain");
+	click(app, "#file-title");
+	REQUIRE(visible(app, "#file"));
+	test::LayoutProbe::take();
+	Rml::Context& context = app.main().context();
+	const Json title = element(app, "#view-title").at("box");
+	context.ProcessMouseMove(title.at("x").get<int>() + 2, title.at("y").get<int>() + 2, 0);
+	CHECK(document.GetElementById("view")->IsClassSet("open"));
+	CHECK(!document.GetElementById("file")->IsClassSet("open"));
+	CHECK(test::LayoutProbe::take() == 1);
+	CHECK(context.GetFocusElement() == document.GetElementById("view"));
+	// It gives the focus back to what had it before the first menu.
+	app.ui().key(std::nullopt, "Escape");
+	CHECK_FALSE(visible(app, "#view"));
+	CHECK(focused(app, "#plain"));
 }
 
 TEST_CASE("Alt opens the menu bar's first menu on Windows and Linux, and closes it again", "[ui]")
@@ -1415,6 +1672,31 @@ TEST_CASE("a tooltip doesn't outlive the element it belongs to", "[ui][slow]")
 	REQUIRE(app.waitUntil([&app] { return visible(app, "tooltip"); }));
 	remove("corner");
 	CHECK(app.waitUntil([&app] { return !visible(app, "tooltip"); }));
+}
+
+TEST_CASE("tooltips come again after a widget is removed in the middle of a drag", "[ui]")
+{
+	test::UiApp app;
+	const ValuesPage page(app);
+	Rml::Element& pan = *page.document->GetElementById("pan");
+	pan.SetAttribute("title", "Pan");
+	pan.SetAttribute("decimals", "0");
+	page.document->GetElementById("volume")->SetAttribute("title", "Volume");
+	const Json box = page.box("#pan");
+	const int x = box.at("x").get<int>() + (box.at("width").get<int>() / 2);
+	const int y = box.at("y").get<int>() + (box.at("height").get<int>() / 2);
+	app.ui().move(std::nullopt, point(x, y));
+	app.ui().press(std::nullopt, {}, ui::MouseButton::Left);
+	app.ui().move(std::nullopt, point(x, y - 10));
+	REQUIRE(app.waitUntil([&app] { return visible(app, "tooltip"); }));
+	CHECK(element(app, "tooltip").at("text") == "Pan: 10");
+	pan.GetParentNode()->RemoveChild(&pan);
+	CHECK(app.waitUntil([&app] { return !visible(app, "tooltip"); }));
+	// The button is still held, so no click or key hides the tooltip.
+	app.ui().move(std::nullopt, at("#volume"));
+	CHECK(app.waitUntil([&app] { return visible(app, "tooltip"); }));
+	CHECK(element(app, "tooltip").at("text") == "Volume");
+	app.ui().release(std::nullopt, {}, ui::MouseButton::Left);
 }
 
 TEST_CASE("an element that replaces the one under a resting mouse gets its tooltip", "[ui]")
@@ -1751,16 +2033,23 @@ namespace
 		std::vector<std::string> results;
 	};
 
-	// Loads the dialog from tests/data/ui and shows it modal over the main window's documents.
-	Rml::ElementDocument& openDialog(test::UiApp& app, Closes& closes)
+	// Loads the dialog from tests/data/ui and shows it over the main window's documents, modal unless modal says.
+	Rml::ElementDocument& showDialog(test::UiApp& app, Closes& closes, Rml::ModalFlag modal = Rml::ModalFlag::Modal)
 	{
 		Rml::ElementDocument* dialog =
 			app.main().context().LoadDocument(std::string(GNUBASE_TEST_DATA_DIR) + "/ui/dialog.rml");
 		REQUIRE(dialog != nullptr);
 		dialog->AddEventListener(ui::g_dialogCloseEvent, &closes);
-		dialog->Show(Rml::ModalFlag::Modal);
-		app.shell().step(std::chrono::milliseconds(0));
+		dialog->Show(modal);
 		return *dialog;
+	}
+
+	// The same, with the shell's step that follows.
+	Rml::ElementDocument& openDialog(test::UiApp& app, Closes& closes)
+	{
+		Rml::ElementDocument& dialog = showDialog(app, closes);
+		app.shell().step(std::chrono::milliseconds(0));
+		return dialog;
 	}
 
 	bool dialogOpen(test::UiApp& app)
@@ -1837,6 +2126,108 @@ TEST_CASE("the app closes a dialog with a result as its buttons do, and only onc
 	CHECK(!ui::closeDialog(dialog, "cancel"));
 	CHECK(app.waitUntil([&app] { return !dialogOpen(app); }));
 	CHECK(closes.results == std::vector<std::string>{"discard"});
+}
+
+TEST_CASE("a dialog that a menu's item opens keeps the focus, which goes back to what had it when it closes", "[ui]")
+{
+	// #3048: closing the dialog leaves nothing with the focus if the dialog's document had it, and gives it to the
+	// closed menu's item if an element in the dialog had it.
+	Closes closes;
+	test::UiApp app;
+	Rml::ElementDocument& document = app.show("popups.rml");
+	const Rml::ModalFlag modal = GENERATE(Rml::ModalFlag::Modal, Rml::ModalFlag::None);
+	const bool contextMenu = GENERATE(false, true);
+	INFO("modal " << (modal == Rml::ModalFlag::Modal) << ", context menu " << contextMenu);
+	Rml::ElementDocument* dialog = nullptr;
+	ui::widgets::Listener listener{[&](Rml::Event&) { dialog = &showDialog(app, closes, modal); }};
+	Rml::Element* undo = document.GetElementById("undo");
+	REQUIRE(undo != nullptr);
+	undo->AddEventListener(Rml::EventId::Click, &listener);
+	const auto open = [&]
+	{
+		click(app, "#field");
+		REQUIRE(focused(app, "#field"));
+		if (contextMenu)
+			app.ui().click(std::nullopt, at("#modified"), ui::MouseButton::Right, 1, {"Ctrl"});
+		else
+			click(app, "#edit-button");
+		REQUIRE(visible(app, "#edit"));
+		click(app, "#undo");
+		CHECK(!visible(app, "#edit"));
+		REQUIRE(dialogOpen(app));
+		const Rml::Element* focus = app.main().context().GetFocusElement();
+		REQUIRE(focus != nullptr);
+		CHECK(focus->GetOwnerDocument() != &document);
+	};
+	for (const std::string closedBy : {"Escape", "Enter", "#ok", "#cancel"})
+		for (const bool inside : {false, true})
+		{
+			INFO("closed by " << closedBy << ", focus inside " << inside);
+			open();
+			if (inside)
+				click(app, "#name");
+			if (closedBy.front() == '#')
+				click(app, closedBy);
+			else
+				app.ui().key(std::nullopt, closedBy);
+			CHECK(app.waitUntil([&app] { return !dialogOpen(app); }));
+			CHECK(app.waitUntil([&app] { return focused(app, "#field"); }));
+		}
+	if (modal == Rml::ModalFlag::None)
+	{
+		// What took the focus from a dialog that isn't modal keeps the focus when the dialog closes.
+		open();
+		document.Focus();
+		app.shell().step(std::chrono::milliseconds(0));
+		CHECK(ui::closeDialog(*dialog, "cancel")); // it is behind the document now
+		CHECK(app.waitUntil([&app] { return !dialogOpen(app); }));
+		app.shell().step(std::chrono::milliseconds(0));
+		CHECK(app.main().context().GetFocusElement() == &document);
+	}
+	undo->RemoveEventListener(Rml::EventId::Click, &listener);
+}
+
+TEST_CASE("a dialog over the one that a menu's item opened leaves the focus and the front to that one", "[ui]")
+{
+	// #3048: neither the menu nor the document behind the dialogs gets the focus while one of them is open.
+	Closes closes;
+	test::UiApp app;
+	Rml::ElementDocument& document = app.show("popups.rml");
+	Rml::ElementDocument* lower = nullptr;
+	ui::widgets::Listener listener{[&](Rml::Event&) { lower = &showDialog(app, closes); }};
+	Rml::Element* undo = document.GetElementById("undo");
+	REQUIRE(undo != nullptr);
+	undo->AddEventListener(Rml::EventId::Click, &listener);
+	const bool lowerInside = GENERATE(false, true);
+	const bool upperInside = GENERATE(false, true);
+	INFO("focus inside the lower dialog " << lowerInside << ", inside the upper one " << upperInside);
+	click(app, "#field");
+	click(app, "#edit-button");
+	click(app, "#undo");
+	REQUIRE(lower != nullptr);
+	if (lowerInside)
+		click(app, "#name");
+	Rml::ElementDocument& upper = openDialog(app, closes);
+	if (upperInside)
+	{
+		upper.GetElementById("name")->Focus();
+		app.shell().step(std::chrono::milliseconds(0));
+	}
+	Rml::Context& context = app.main().context();
+	app.ui().key(std::nullopt, "Escape");
+	CHECK(closes.results == std::vector<std::string>{"cancel"});
+	for (int i = 0; i < 3; ++i)
+	{
+		app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(context.GetFocusElement() != nullptr);
+		CHECK(context.GetFocusElement()->GetOwnerDocument() == lower);
+		CHECK(context.GetRootElement()->GetLastChild() == lower);
+	}
+	app.ui().key(std::nullopt, "Enter"); // clicks the lower one's OK
+	CHECK(app.waitUntil([&app] { return !dialogOpen(app); }));
+	CHECK(closes.results == std::vector<std::string>{"cancel", "ok"});
+	CHECK(app.waitUntil([&app] { return focused(app, "#field"); }));
+	undo->RemoveEventListener(Rml::EventId::Click, &listener);
 }
 
 TEST_CASE("Alt leaves a menu bar behind a modal dialog closed", "[ui]")
@@ -2688,6 +3079,28 @@ TEST_CASE("splitters move the boundary between the elements of a row or a column
 	// Not smaller than nothing.
 	app.ui().drag(std::nullopt, point(x + 40, y), point(x - 400, y));
 	CHECK(element(app, "#tracks").at("box").at("width") == 0);
+
+	// While it is dragged the mouse stays over the splitter, wherever it is: hovering over the elements beside it
+	// would style them and all they contain anew for every step (#3174).
+	const Json moved = element(app, "#split").at("box");
+	const int from = moved.at("x").get<int>() + (moved.at("width").get<int>() / 2);
+	const auto hovered = [&app, &page]
+	{
+		const Rml::Element* hover = app.main().context().GetHoverElement();
+		const Rml::Element* splitter = page.document->GetElementById("split");
+		while (hover != nullptr && hover != splitter)
+			hover = hover->GetParentNode();
+		return hover != nullptr;
+	};
+	app.ui().press(std::nullopt, point(from, y), ui::MouseButton::Left);
+	app.ui().move(std::nullopt, point(1, y + 60)); // past the end of its way, and further down
+	CHECK(hovered());
+	app.ui().move(std::nullopt, point(from + 150, y));
+	CHECK(hovered());
+	app.ui().release(std::nullopt, point(from + 150, y), ui::MouseButton::Left);
+	app.ui().move(std::nullopt, point(from + 250, y));
+	CHECK(!hovered());
+	CHECK(element(app, "#tracks").at("box").at("width") == 150);
 
 	const Json rows = element(app, "#split-rows").at("box");
 	const int rowsX = rows.at("x").get<int>() + (rows.at("width").get<int>() / 2);

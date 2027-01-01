@@ -6,6 +6,7 @@
 #include "engine/document/projectmodel.h"
 #include "engine/engine.h"
 #include "testutils/heldjob.h"
+#include "testutils/singing.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_approx.hpp>
@@ -744,6 +745,49 @@ TEST_CASE("the beats filter follows the project's tempo and signature or a clip'
 	CHECK(active() == Json::array({8000}));
 }
 
+TEST_CASE("the beats filter counts a clip's stretch, also when no event plays the clip", "[unit]")
+{
+	engine::Engine engine;
+	engine::Client client(engine);
+	const auto call = [&](const std::string& command, const Json& parameters = Json::object())
+	{
+		const engine::Result result = client.call(command, parameters);
+		INFO(command << ": " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	};
+	const Json track = call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");
+	const Json media =
+		call("media.add", {{"path", "missing-loop.wav"}, {"sampleRate", 48000}, {"channels", 1}, {"length", 192000}})
+			.at("media")
+			.at("id");
+	const Json clip = call("clip.add", {{"media", media}}).at("clip").at("id");
+	const Json event =
+		call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 192000}})
+			.at("event")
+			.at("id");
+	Json hitpoints = Json::array();
+	for (const int64_t position : {0, 6000, 12000, 24000, 36000})
+		hitpoints.push_back({{"position", position}, {"peak", -3.0}, {"intensity", 1.0}});
+	call("clip.setHitpoints", {{"clip", clip}, {"hitpoints", hitpoints}});
+	call("clip.setHitpointFilter", {{"clip", clip}, {"beats", "1/4"}, {"beatsTolerance", 10.0}});
+	const auto active = [&]
+	{
+		Json positions = Json::array();
+		const Json project = call("project.get");
+		for (const Json& hitpoint : project.at("clips").at(0).at("hitpoints"))
+			if (hitpoint.at("active").get<bool>())
+				positions.push_back(hitpoint.at("position"));
+		return positions;
+	};
+	CHECK(active() == Json::array({0, 24000}));
+	// Twice as long, 12000 frames play for a quarter.
+	call("event.resize", {{"events", {event}}, {"edge", "end"}, {"delta", 192000}, {"mode", "timeStretch"}});
+	CHECK(active() == Json::array({0, 12000, 24000, 36000}));
+	call("event.remove", {{"events", {event}}});
+	CHECK(active() == Json::array({0, 12000, 24000, 36000}));
+}
+
 TEST_CASE("each beat value keeps the hitpoints up to its tolerance from a grid line and none past it", "[unit]")
 {
 	engine::Engine engine;
@@ -1391,6 +1435,69 @@ TEST_CASE("Close Gaps time stretches only the selected slice audio and preserves
 	CHECK(f.call("project.get") == after);
 }
 
+TEST_CASE("Close Gaps time stretches a slice with its pitch edits", "[integration]")
+{
+	Fixture f;
+	test::Audio tone;
+	tone.samples = test::sing({{69.0, 4.0}});
+	test::writeWav(f.file, tone);
+	f.call("project.save", {{"path", (f.dir.path() / "stretch.dawproject").u8string()}});
+	f.call("clip.setPitchSegments",
+		{{"clip", f.clip}, {"segments", {{{"start", 0}, {"end", 192000}, {"pitch", 69}, {"shift", 7}}}}});
+	f.call("audioEvent.set", {{"event", f.event}, {"offset", 48000}, {"length", 24000}});
+	const auto second =
+		f.call("audioEvent.add",
+			 {{"track", f.track}, {"clip", f.clip}, {"position", 144000}, {"offset", 168000}, {"length", 24000}})
+			.at("event")
+			.at("id");
+	f.stretch(Json::array({f.event, second}));
+	const Json events = f.call("project.get").at("audioEvents");
+	const auto stretched =
+		std::find_if(events.begin(), events.end(), [&](const Json& event) { return event.at("id") == f.event; });
+	REQUIRE(stretched != events.end());
+	CHECK(stretched->at("length") == 48000);
+	const Json clip = stretched->at("clip");
+	CHECK(clip != f.clip);
+	const Json job = f.waitForJob(f.call("clip.estimatePitch", {{"clip", clip}}));
+	REQUIRE(job.at("state") == "done");
+	CHECK(job.at("result").at("channels")[0].at("pitch").get<double>() ==
+		Catch::Approx(440.0 * std::exp2(7.0 / 12.0)).margin(3));
+	// The new audio has the edits in it, so they don't play twice.
+	CHECK(f.call("clip.getPitchSegments", {{"clip", clip}}).at("segments").empty());
+}
+
+TEST_CASE("Close Gaps time stretches a slice with its track's Single Voice follow", "[integration]")
+{
+	Fixture f;
+	test::Audio tone;
+	tone.samples = test::sing({{69.0, 4.0}});
+	test::writeWav(f.file, tone);
+	f.call("project.save", {{"path", (f.dir.path() / "stretch.dawproject").u8string()}});
+	f.call("clip.setPitchSegments", {{"clip", f.clip}, {"segments", {{{"start", 0}, {"end", 192000}, {"pitch", 69}}}}});
+	f.call("chord.add", {{"position", 0}, {"chord", "C"}});
+	f.call("chord.follow", {{"track", f.track}, {"mode", "singleVoice"}, {"voice", "soprano"}});
+	f.call("audioEvent.set", {{"event", f.event}, {"offset", 48000}, {"length", 24000}});
+	const auto second =
+		f.call("audioEvent.add",
+			 {{"track", f.track}, {"clip", f.clip}, {"position", 144000}, {"offset", 168000}, {"length", 24000}})
+			.at("event")
+			.at("id");
+	f.stretch(Json::array({f.event, second}));
+	const Json events = f.call("project.get").at("audioEvents");
+	const auto stretched =
+		std::find_if(events.begin(), events.end(), [&](const Json& event) { return event.at("id") == f.event; });
+	REQUIRE(stretched != events.end());
+	CHECK(stretched->at("length") == 48000);
+	const Json clip = stretched->at("clip");
+	CHECK(clip != f.clip);
+	const Json job = f.waitForJob(f.call("clip.estimatePitch", {{"clip", clip}}));
+	REQUIRE(job.at("state") == "done");
+	// C's soprano is G4: the slice plays two semitones below the sung A4.
+	CHECK(job.at("result").at("channels")[0].at("pitch").get<double>() ==
+		Catch::Approx(440.0 * std::exp2(-2.0 / 12.0)).margin(3));
+	CHECK(f.call("clip.getPitchSegments", {{"clip", clip}}).at("segments").empty());
+}
+
 TEST_CASE("Close Gaps time stretch follows musical warping and rolls back failed pairs", "[integration]")
 {
 	Fixture f;
@@ -1418,6 +1525,56 @@ TEST_CASE("Close Gaps time stretch follows musical warping and rolls back failed
 	CHECK(after.at("audioEvents")[0].at("offset") == 0);
 	CHECK(after.at("audioEvents")[1] == before.at("audioEvents")[1]);
 	CHECK(f.clipJson() == before.at("clips")[0]);
+}
+
+TEST_CASE("Close Gaps time stretch shifts a stretched clip's formants once", "[integration]")
+{
+	Fixture f;
+	// Eight harmonics of 220 Hz at falling levels.
+	test::Audio tone;
+	for (int i = 0; i < 192000; ++i)
+	{
+		double value = 0.0;
+		for (int harmonic = 1; harmonic <= 8; ++harmonic)
+			value += std::sin(2.0 * 3.14159265358979 * 220.0 * harmonic * i / 48000.0) / harmonic;
+		tone.samples.push_back(static_cast<float>(0.25 * value));
+	}
+	test::writeWav(f.file, tone);
+	f.call("project.save", {{"path", (f.dir.path() / "stretch.dawproject").u8string()}});
+	f.call("clip.setWarp", {{"clip", f.clip}, {"preset", "spectral"}, {"formantShift", 7}});
+	f.call("audioEvent.set", {{"event", f.event}, {"length", 24000}});
+	f.call("event.resize", {{"events", {f.event}}, {"edge", "end"}, {"delta", 24000}, {"mode", "timeStretch"}});
+	const auto second =
+		f.call("audioEvent.add", {{"track", f.track}, {"clip", f.clip}, {"position", 156000}, {"length", 24000}})
+			.at("event")
+			.at("id");
+	// How steep the waveform the event plays is for its level: higher the more its high partials have.
+	const auto brightness = [&f]
+	{
+		const Json project = f.call("project.get");
+		const auto find = [&project](const char* list, const Json& id)
+		{
+			for (const Json& each : project.at(list))
+				if (each.at("id") == id)
+					return each;
+			return Json();
+		};
+		const Json clip = find("clips", find("audioEvents", f.event).at("clip"));
+		const test::Audio audio = test::readWav(find("media", clip.at("media")).at("path").get<std::string>());
+		double steps = 0.0;
+		double level = 0.0;
+		for (size_t i = 9600; i < 38400; ++i)
+		{
+			steps += std::pow(static_cast<double>(audio.samples.at(i)) - audio.samples.at(i - 1), 2.0);
+			level += std::pow(static_cast<double>(audio.samples.at(i)), 2.0);
+		}
+		return std::sqrt(steps / level);
+	};
+	f.call("event.flatten", {{"events", {f.event}}});
+	const double played = brightness();
+	f.call("history.undo");
+	f.stretch(Json::array({f.event, second}));
+	CHECK(brightness() == Catch::Approx(played).epsilon(0.03));
 }
 
 TEST_CASE("Close Gaps crossfades selected slices without moving their starts", "[integration]")

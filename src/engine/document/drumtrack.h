@@ -3,6 +3,8 @@
 
 #include "engine/document/document.h"
 
+#include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -38,4 +40,14 @@ namespace gnubase::engine
 	// The channel of the built-in drum machine the track plays: a drum track's own, or the instrument track's that a
 	// MIDI track plays to; nullptr for none.
 	const Channel* playedDrums(const Project& project, ObjectId track);
+
+	// The sounds of the instrument a track plays (reference manual p. 1234), its own or the one a MIDI track plays to:
+	// the drum machine's pads that play something, or the keys a plugin instrument names.
+	struct InstrumentSounds
+	{
+		ObjectId track = 0;               // the instrument's
+		std::map<int, std::string> names; // by pitch
+	};
+	// None for an instrument that can't tell.
+	std::optional<InstrumentSounds> instrumentSounds(const Project& project, ObjectId track);
 }

@@ -114,6 +114,30 @@ namespace gnubase::engine
 			event.fadeOut = out;
 			Json result = {{"event", toJson(event)}};
 			context.emit("audioEvent.changed", result);
+			if (!parameters.value("wholeGroups", false) || event.group == 0 || project.inEditGroup(event.track))
+				return result;
+			// The other audio events of its group (#2908) get the same fades, as long in seconds, as far as they fit.
+			const auto rate = [&project](const AudioEvent& of)
+			{ return project.media.at(project.clips.at(of.clip).media).sampleRate; };
+			for (auto& [id, mate] : project.audioEvents)
+			{
+				if (mate.group != event.group || id == event.id || project.inEditGroup(mate.track))
+					continue;
+				const time::Samples room = fadeRoom(project, mate);
+				for (const auto& [key, own, other] : {std::tuple{"fadeIn", &AudioEvent::fadeIn, &AudioEvent::fadeOut},
+						 std::tuple{"fadeOut", &AudioEvent::fadeOut, &AudioEvent::fadeIn}})
+				{
+					if (!parameters.contains(key))
+						continue;
+					Fade changed = fade(parameters, key, mate.*own);
+					if (parameters.at(key).contains("length"))
+						changed.length = std::llround(static_cast<double>(changed.length) * rate(mate) / rate(event));
+					changed.length = std::clamp<time::Samples>(
+						changed.length, 0, std::max<time::Samples>(room - (mate.*other).length, 0));
+					mate.*own = changed;
+				}
+				context.emit("audioEvent.changed", {{"event", toJson(mate)}});
+			}
 			return result;
 		}
 
@@ -196,7 +220,7 @@ namespace gnubase::engine
 		bool lengthen(Project& project, ProjectModel& model, AudioEvent& from, AudioEvent& to,
 			const std::optional<std::pair<time::Samples, time::Samples>>& range, CommandContext& context)
 		{
-			if (from.lock || to.lock || from.part != to.part || from.lane != to.lane)
+			if (isLocked(project, from) || isLocked(project, to) || from.part != to.part || from.lane != to.lane)
 				return false;
 			const EventSpan out = eventSpan(project, from);
 			const EventSpan in = eventSpan(project, to);
@@ -491,14 +515,23 @@ namespace gnubase::engine
 				tracks = parameters.at("tracks").get<std::vector<ObjectId>>();
 			const auto onTracks = [&tracks](const AudioEvent& event)
 			{ return tracks.empty() || std::find(tracks.begin(), tracks.end(), event.track) != tracks.end(); };
+			std::string locked; // the name of a locked track whose events the edit leaves alone
+			const auto leave = [&project, &locked](const AudioEvent& event)
+			{
+				const bool on = trackLocked(project, event.track);
+				if (on)
+					locked = project.trackById.at(event.track).name;
+				return on;
+			};
 			Json events = Json::array();
 			if (kind == "crossfade")
 			{
 				std::vector<ObjectId> crossing;
 				for (const auto& [id, event] : project.audioEvents)
 					if (const EventSpan span = eventSpan(project, event);
-						onTracks(event) && start < span.end && end > span.start)
+						onTracks(event) && start < span.end && end > span.start && !leave(event))
 						crossing.push_back(id);
+				require(!crossing.empty() || locked.empty(), locked + " is locked");
 				require(!crossing.empty(), "no audio event on the range's tracks crosses the range");
 				return crossfade(project, model, crossing, context, std::pair{start, end});
 			}
@@ -507,6 +540,8 @@ namespace gnubase::engine
 			std::set<ObjectId> crossfaded;
 			for (AudioEvent* to : crossfadesIn(project, tracks, start, end))
 			{
+				if (leave(*to))
+					continue;
 				const AudioEvent& from = project.audioEvents.at(to->crossfade.from);
 				if (kind == "remove")
 				{
@@ -526,6 +561,7 @@ namespace gnubase::engine
 			}
 			if (kind == "remove")
 			{
+				require(!events.empty() || locked.empty(), locked + " is locked");
 				require(!events.empty(), "no crossfade plays in the range");
 				return {{"events", events}};
 			}
@@ -548,7 +584,7 @@ namespace gnubase::engine
 				// Adjust sets only the fades at the edges the range crosses, both when it is inside the event.
 				const bool inSet = fadeIn && (coversStart || kind == "in" || !coversEnd);
 				const bool outSet = fadeOut && (coversEnd || kind == "out" || !coversStart);
-				if (!inSet && !outSet)
+				if ((!inSet && !outSet) || leave(event))
 					continue;
 				if (inSet)
 					in.length = std::min(frames(coversStart ? end - span.start : start - span.start), length);
@@ -567,6 +603,7 @@ namespace gnubase::engine
 				changed(event, context);
 				events.push_back(id);
 			}
+			require(!events.empty() || locked.empty(), locked + " is locked");
 			require(!events.empty(), "no audio event on the range's tracks crosses the range");
 			return {{"events", events}};
 		}
@@ -901,8 +938,12 @@ namespace gnubase::engine
 				"the shape. What isn't given stays. Together they fit into the event (on a warped event, into the "
 				"sample frames it plays for at the clip's sample rate); fades that no longer "
 				"fit, as a warped event's after a tempo change or a warp marker move, may still change if they don't "
-				"grow together. A crossfade replaces the fades at the ends it joins while it plays.",
-				object({{"event", id}, {"fadeIn", fade}, {"fadeOut", fade}}, {"event"}), result("event"), false},
+				"grow together. A crossfade replaces the fades at the ends it joins while it plays. With wholeGroups, "
+				"the other audio events of its group (event.group) get the same fades, as long in seconds, as far as "
+				"they fit.",
+				object({{"event", id}, {"fadeIn", fade}, {"fadeOut", fade}, {"wholeGroups", {{"type", "boolean"}}}},
+					{"event"}),
+				result("event"), false},
 			setEventFades);
 		add(engine,
 			{"clip.setFades", 1,
@@ -980,7 +1021,8 @@ namespace gnubase::engine
 				"whose clips do, unlocked and in the same part and lane, are lengthened over a range that reaches "
 				"across where they meet), with the crossfades fitted to the range as adjust does it; a range that "
 				"touches no overlap is refused. remove (Remove Fades): the crossfades that play "
-				"within the range. Returns the events changed, for crossfade and remove those that fade in.",
+				"within the range. Events on locked tracks (track.set lock) stay as they are; a range with nothing "
+				"else to change is refused. Returns the events changed, for crossfade and remove those that fade in.",
 				object({{"start", integer}, {"end", integer}, {"tracks", ids},
 						   {"fade", {{"type", "string"}, {"enum", {"in", "out", "adjust", "crossfade", "remove"}}}}},
 					{"start", "end", "fade"}),

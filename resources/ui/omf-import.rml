@@ -1,0 +1,49 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The OMF Import Options dialog (docs/features/omf.md, reference manual pp. 1549-1551): app::AppUi opens it with the
+     path of the file. exchange-import.lua lists the tracks and sends omfFile.import. -->
+<rml>
+<head>
+	<title>OMF Import Options</title>
+	<link type="text/rcss" href="../styles/exchange.rcss"/>
+	<script src="exchange-import.lua"/>
+	<script>
+		OmfImport = createExchangeImport("omf-import", gnubase.omfFile, function()
+			return OmfImport.checked("-timecode") and "timecode" or "absolute"
+		end)
+	</script>
+</head>
+<body data-i18n-help="help.dialog.omfImport" onshow="OmfImport.load(document)" data-i18n-document-title="omf.importTitle">
+	<dialog class="exchange-dialog" id="omf-import-dialog">
+		<div class="dialog-titlebar" data-i18n="omf.importTitle"/>
+		<div class="exchange-tracks" id="omf-import-tracks"/>
+		<div class="row">
+			<button id="omf-import-select-all" onclick="OmfImport.selectAll()" data-i18n="exchange.selectAllTracks"/>
+		</div>
+		<div class="row">
+			<input type="checkbox" id="omf-import-all-media"/>
+			<label for="omf-import-all-media" data-i18n="exchange.importAllMedia"/>
+		</div>
+		<div class="row">
+			<input type="checkbox" id="omf-import-gain"/>
+			<label for="omf-import-gain" data-i18n="exchange.clipGainAsAutomation"/>
+		</div>
+		<div class="row">
+			<input type="checkbox" id="omf-import-markers"/>
+			<label for="omf-import-markers" data-i18n="exchange.videoMarkers"/>
+		</div>
+		<div class="row">
+			<input type="radio" id="omf-import-timecode" name="omf-import-placement" value="timecode" checked=""/>
+			<label for="omf-import-timecode" data-i18n="omf.atTimecode"/>
+		</div>
+		<div class="row">
+			<input type="radio" id="omf-import-absolute" name="omf-import-placement" value="absolute"/>
+			<label for="omf-import-absolute" data-i18n="omf.atAbsoluteTime"/>
+		</div>
+		<div class="row">
+			<div class="exchange-message" id="omf-import-message" data-i18n-user=""/>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button id="omf-import-ok" class="primary" onclick="OmfImport.ok()" data-i18n="common.ok"/>
+		</div>
+	</dialog>
+</body>
+</rml>

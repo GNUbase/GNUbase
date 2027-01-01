@@ -14,6 +14,8 @@
 #include "platform/log.h"
 #include "ui/audioparteditor.h"
 #include "ui/keyeditor.h"
+#include "ui/listeditor.h"
+#include "ui/stringtable.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
@@ -23,6 +25,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -117,6 +120,14 @@ namespace gnubase::app
 		}
 	}
 
+	std::vector<uint64_t> AppUi::midiTargetParts(ui::Window& window, Rml::Element* zone) const
+	{
+		std::vector<uint64_t> parts;
+		for (const auto& [part, notes] : quantizeTarget(window, zone).parts)
+			parts.push_back(part);
+		return parts;
+	}
+
 	void AppUi::openArticulationMaps(ui::Window& window, uint64_t track)
 	{
 		const Json project = m_eventDisplay ? m_eventDisplay->project() : Json();
@@ -124,13 +135,23 @@ namespace gnubase::app
 		if (project.is_object())
 			for (const Json& each : project.value("tracks", Json::array()))
 				types[each.at("id").get<uint64_t>()] = each.value("type", std::string());
-		if (track == 0)
+		// From the editor window (#2899) for the track it edits, not one selected in the project window.
+		if (track == 0 && window.id() == m_editor.window)
+		{
+			const auto view = m_editorViews.find("window");
+			const uint64_t active = view != m_editorViews.end() ? view->value("activeTrack", uint64_t{0}) : 0;
+			if (types[active] == "midi" || types[active] == "instrument")
+				track = active;
+		}
+		else if (track == 0)
+		{
 			for (const uint64_t selected : m_trackList ? m_trackList->selection() : std::vector<uint64_t>())
 				if (types[selected] == "midi" || types[selected] == "instrument")
 				{
 					track = selected;
 					break;
 				}
+		}
 		std::vector<std::pair<std::string, std::string>> attributes;
 		if (track != 0)
 			attributes.emplace_back("track", std::to_string(track));
@@ -156,7 +177,8 @@ namespace gnubase::app
 			? document->GetElementById("articulation-maps-message")
 			: nullptr;
 		if (!result.ok() && message != nullptr)
-			message->SetInnerRML(Rml::StringUtilities::EncodeRml(result.error));
+			message->SetInnerRML(
+				R"(<span data-i18n-user="">)" + Rml::StringUtilities::EncodeRml(result.error) + "</span>");
 	}
 
 	void AppUi::addMidiFunctions()
@@ -178,7 +200,7 @@ namespace gnubase::app
 			return std::make_pair(target, parameters);
 		};
 		const auto hasTarget = [this](ui::Window& window, Rml::Element* zone)
-		{ return !quantizeTarget(window, zone).parts.empty(); };
+		{ return !midiTargetParts(window, zone).empty(); };
 
 		for (const MidiFunction& each : g_midiFunctions)
 		{
@@ -324,21 +346,22 @@ namespace gnubase::app
 				for (const char* key : {"parts", "notes"})
 					if (parameters.contains(key))
 						attributes.emplace_back(key, listOf(parameters.at(key).get<std::vector<uint64_t>>()));
-				openDialog(window, "rule-editor.rml", attributes);
+				openOnce(window, "rule-editor.rml", m_ruleEditor, attributes);
 			}});
 		m_keys.enableWhen("midi.ruleEditor", hasTarget);
 		// The articulation map setup (#175, pp. 1264-1283, docs/features/articulation-maps.md), and the file dialogs of
 		// its Import Map and Export Map.
 		m_keys.add({"midi.articulationMapSetup",
-			"Opens the articulation map setup, for the selected MIDI or instrument track if there is one.",
+			"Opens the articulation map setup, for the selected MIDI or instrument track if there is one, or in the "
+			"editor window the track it edits.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openArticulationMaps(window, 0); }});
 		m_lua.addFunction("ui.importArticulationMap",
 			[this](const Json& /*parameters*/)
 			{
 				ui::FileDialog dialog;
-				dialog.title = "Import Articulation Map";
-				dialog.filters = {{"Articulation maps", "articulationmap"}, {"All files", "*"}};
-				dialog.parent = m_main.id();
+				dialog.title = m_strings.text("fileDialog.importArticulationMap");
+				dialog.filters = {fileFilter("fileDialog.articulationMaps", "articulationmap"), allFilesFilter()};
+				dialog.parent = callingWindow().id();
 				m_shell.showFileDialog(dialog,
 					[this](const ui::FileDialogResult& result)
 					{
@@ -359,11 +382,11 @@ namespace gnubase::app
 				const uint64_t map = parameters.value("map", uint64_t{0});
 				ui::FileDialog dialog;
 				dialog.kind = ui::FileDialogKind::Save;
-				dialog.title = "Export Articulation Map";
-				dialog.filters = {{"Articulation maps", "articulationmap"}};
+				dialog.title = m_strings.text("fileDialog.exportArticulationMap");
+				dialog.filters = {fileFilter("fileDialog.articulationMaps", "articulationmap")};
 				dialog.location = std::filesystem::u8path(
 					engine::safeFileName(parameters.value("name", std::string("Map"))) + ".articulationmap");
-				dialog.parent = m_main.id();
+				dialog.parent = callingWindow().id();
 				chooseProjectFile(dialog,
 					[this, map](std::filesystem::path file)
 					{
@@ -383,30 +406,31 @@ namespace gnubase::app
 				const bool save = parameters.is_object() && parameters.value("save", false);
 				ui::FileDialog dialog;
 				dialog.kind = save ? ui::FileDialogKind::Save : ui::FileDialogKind::Open;
-				dialog.title = save ? "Export SysEx" : "Import SysEx";
-				dialog.filters = {{"MIDI SysEx files", "syx"}};
+				dialog.title = m_strings.text(save ? "fileDialog.exportSysex" : "fileDialog.importSysex");
+				dialog.filters = {fileFilter("fileDialog.sysexFiles", "syx")};
 				if (save)
 					dialog.location = "SysEx.syx";
 				else
-					dialog.filters.push_back({"All files", "*"});
-				dialog.parent = callingWindow().id();
-				m_shell.showFileDialog(dialog,
-					[this, save, id = dialog.parent](const ui::FileDialogResult& result)
-					{
-						if (!result.error.empty())
-							logging::warning("The file dialog failed: {}", result.error);
-						const ui::Window* window = m_shell.find(id);
-						Rml::ElementDocument* editor = window != nullptr && !result.files.empty()
-							? window->context().GetDocument("sysex-editor")
-							: nullptr;
-						if (editor == nullptr)
-							return;
-						std::filesystem::path file = result.files.front();
-						if (save && file.extension().empty())
-							file += ".syx";
-						editor->SetAttribute("file", file.u8string());
-						editor->DispatchEvent(save ? "sysexsave" : "sysexopen", Rml::Dictionary());
-					});
+					dialog.filters.push_back(allFilesFilter());
+				chooseDocumentFile(std::move(dialog), "sysex-editor", save ? "sysexsave" : "sysexopen");
+				return Json::object();
+			});
+		// The generic remote's Import and Export (p. 1092, docs/features/generic-remote.md): the same for the studio
+		// setup dialog, with the events remotesetupopen and remotesetupsave.
+		m_lua.addFunction("ui.chooseRemoteSetup",
+			[this](const Json& parameters)
+			{
+				const bool save = parameters.is_object() && parameters.value("save", false);
+				ui::FileDialog dialog;
+				dialog.kind = save ? ui::FileDialogKind::Save : ui::FileDialogKind::Open;
+				dialog.title = m_strings.text(save ? "fileDialog.exportRemoteSetup" : "fileDialog.importRemoteSetup");
+				dialog.filters = {fileFilter("fileDialog.remoteSetups", "xml")};
+				if (save)
+					dialog.location = "Generic Remote.xml";
+				else
+					dialog.filters.push_back(allFilesFilter());
+				chooseDocumentFile(
+					std::move(dialog), "studio-setup-document", save ? "remotesetupsave" : "remotesetupopen");
 				return Json::object();
 			});
 		// The MIDI device manager's Export Setup and Import Setup (pp. 1110, 1115, docs/features/midi-devices.md): the
@@ -417,8 +441,8 @@ namespace gnubase::app
 			{
 				ui::FileDialog dialog;
 				dialog.kind = ui::FileDialogKind::Save;
-				dialog.title = "Export Setup";
-				dialog.filters = {{"MIDI device setups", "xml"}};
+				dialog.title = m_strings.text("fileDialog.exportSetup");
+				dialog.filters = {fileFilter("fileDialog.midiDeviceSetups", "xml")};
 				dialog.location = "MIDI Devices.xml";
 				dialog.parent = window.id();
 				m_shell.showFileDialog(dialog,
@@ -454,8 +478,8 @@ namespace gnubase::app
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{
 				ui::FileDialog dialog;
-				dialog.title = "Import Setup";
-				dialog.filters = {{"MIDI device setups", "xml"}, {"All files", "*"}};
+				dialog.title = m_strings.text("fileDialog.importSetup");
+				dialog.filters = {fileFilter("fileDialog.midiDeviceSetups", "xml"), allFilesFilter()};
 				dialog.parent = window.id();
 				m_shell.showFileDialog(dialog,
 					[this, id = window.id()](const ui::FileDialogResult& result)
@@ -467,20 +491,62 @@ namespace gnubase::app
 							openDialog(*found, "import-midi-devices.rml", {{"path", result.files.front().u8string()}});
 					});
 			}});
-		// The manager's Open Device (p. 1115): the device's panels over the calling document.
+		// The manager's Open Device (p. 1115): the device's panels in a window of their own, showing the panel
+		// that panel names when it does.
 		m_lua.addFunction("ui.openDevicePanel",
 			[this](const Json& parameters)
 			{
-				const auto device = parameters.find("device");
-				if (!parameters.is_object() || device == parameters.end() || !device->is_string())
-					throw std::invalid_argument("ui.openDevicePanel needs a table with a device, its name");
-				openDialog(callingWindow(), "midi-device-panel.rml", {{"device", device->get<std::string>()}});
+				const auto device = parameters.is_object() ? parameters.find("device") : parameters.end();
+				const auto panel = parameters.is_object() ? parameters.find("panel") : parameters.end();
+				if (device == parameters.end() || !device->is_string() ||
+					(panel != parameters.end() && !panel->is_string()))
+					throw std::invalid_argument(
+						"ui.openDevicePanel needs a table with a device, its name, and optionally a panel");
+				const std::string chosen = panel != parameters.end() ? panel->get<std::string>() : std::string();
+				m_shell.post([this, name = device->get<std::string>(), chosen] { openDevicePanel(name, chosen); });
+				return Json::object();
+			});
+		// The device panel's Edit Panel (MIDI Devices pp. 10-12): one panel of the device in the Edit Panel window.
+		// The Edit Panel window's Import Bitmap (MIDI Devices p. 12, docs/features/midi-devices.md): the OS's file
+		// dialog for a picture, then the window's document (resources/ui/midi-panel-editor.rml, whose body is
+		// midi-panel-editor-document) gets it in its attribute file and the event bitmapchosen, imports it with
+		// midiDevice.importBitmap and shows it as the panel's background.
+		m_lua.addFunction("ui.choosePanelBitmap",
+			[this](const Json& /*parameters*/)
+			{
+				ui::FileDialog dialog;
+				dialog.title = m_strings.text("panelEditor.importBitmap");
+				dialog.filters = {{"Pictures", "png;bmp"}, {"All files", "*"}};
+				chooseDocumentFile(std::move(dialog), "midi-panel-editor-document", "bitmapchosen");
+				return Json::object();
+			});
+		m_lua.addFunction("ui.openPanelEditor",
+			[this](const Json& parameters)
+			{
+				const auto device = parameters.is_object() ? parameters.find("device") : parameters.end();
+				const auto panel = parameters.is_object() ? parameters.find("panel") : parameters.end();
+				if (device == parameters.end() || !device->is_string() || panel == parameters.end() ||
+					!panel->is_string())
+					throw std::invalid_argument(
+						"ui.openPanelEditor needs a table with a device and a panel, their names");
+				openDialog(callingWindow(), "midi-panel-editor.rml",
+					{{"device", device->get<std::string>()}, {"panel", panel->get<std::string>()}});
+				return Json::object();
+			});
+		// The device panel's Edit Device (MIDI Devices pp. 7-9): the device's nodes and parameters.
+		m_lua.addFunction("ui.openDeviceStructure",
+			[this](const Json& parameters)
+			{
+				const auto device = parameters.is_object() ? parameters.find("device") : parameters.end();
+				if (device == parameters.end() || !device->is_string())
+					throw std::invalid_argument("ui.openDeviceStructure needs a table with a device, its name");
+				openDialog(callingWindow(), "midi-device-structure.rml", {{"device", device->get<std::string>()}});
 				return Json::object();
 			});
 		m_keys.add({"project.inputTransformer",
 			"Opens the project input transformer, which changes what MIDI input plays on the tracks that use it.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
-			{ openDialog(window, "rule-editor.rml", {{"target", "project"}}); }});
+			{ openOnce(window, "rule-editor.rml", m_ruleEditor, {{"target", "project"}}); }});
 		// MIDI Controller Setup (#737, pp. 1165, 1302): Controller Lane Setup's Set up Available Controllers and the
 		// Note Expression section's Show Additional Functions open it.
 		m_keys.add({"midi.controllerSetup",
@@ -545,10 +611,27 @@ namespace gnubase::app
 				if (commands.size() == 1)
 					m_binding.send("midi.bounce", commands[0].at("parameters"));
 				else if (!commands.empty())
-					m_binding.send(
-						"history.transaction", {{"description", "Bounce MIDI"}, {"commands", std::move(commands)}});
+					m_binding.send("history.transaction",
+						{{"description", m_strings.text("undo.bounceMidi")}, {"commands", std::move(commands)}});
 			}});
 		m_keys.enableWhen("midi.bounceMidi", hasParts);
+
+		// Freeze MIDI Modifiers (p. 1103, #737) of the selected MIDI and instrument tracks.
+		m_keys.add({"midi.freezeModifiersSelected",
+			"Writes the MIDI modifiers, MIDI inserts, program, bank and delay of the selected MIDI and instrument "
+			"tracks into their parts' events and sets them back.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{
+				if (Json tracks = selectedNoteTracks(); !tracks.empty())
+					m_binding.send("midi.freezeModifiers", {{"tracks", std::move(tracks)}},
+						[this](const engine::Result& result)
+						{
+							if (!result.ok() && m_eventDisplay)
+								m_eventDisplay->showRefusal(result.error);
+						});
+			}});
+		m_keys.enableWhen("midi.freezeModifiersSelected",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { return !selectedNoteTracks().empty(); });
 
 		// MIDI > Note Expression > Convert to Note Expression (p. 1316, #1515): the parts quantizing takes, an editor's
 		// or the project window's selected ones, in one undo step.
@@ -564,9 +647,29 @@ namespace gnubase::app
 					m_binding.send("noteExpression.convert", commands[0].at("parameters"));
 				else if (!commands.empty())
 					m_binding.send("history.transaction",
-						{{"description", "Convert to note expression"}, {"commands", std::move(commands)}});
+						{{"description", m_strings.text("undo.convertToNoteExpression")},
+							{"commands", std::move(commands)}});
 			}});
 		m_keys.enableWhen("midi.convertToNoteExpression", hasTarget);
+		// MIDI > Note Expression > Trim Note Expression to Note Length and Remove Note Expression (p. 1314).
+		for (const auto& entry :
+			{std::tuple{"midi.trimNoteExpression", "noteExpression.trim",
+				 "Removes the selected notes' or parts' expression points that lie at or after their notes' ends, and "
+				 "after a release phase ends, where they don't play."},
+				std::tuple{"midi.removeNoteExpression", "noteExpression.remove",
+					"Removes all note expression data from the selected notes or parts."}})
+		{
+			const char* id = std::get<0>(entry);
+			const char* engine = std::get<1>(entry);
+			const char* description = std::get<2>(entry);
+			m_keys.add({id, description, [this, targetOf, engine](ui::Window& window, Rml::Element* zone)
+				{
+					const auto [target, parameters] = targetOf(window, zone, true);
+					if (!target.parts.empty())
+						m_binding.send(engine, parameters);
+				}});
+			m_keys.enableWhen(id, hasTarget);
+		}
 
 		// The key editor's keys for its selected notes (#679, reference manual p. 1214), key commands of its focus
 		// zone that the Key Commands dialog binds to other keys: each acts on the editor whose zone the keys were
@@ -578,61 +681,236 @@ namespace gnubase::app
 			int semitones; // 0: delete
 			const char* keys;
 		};
-		for (const NoteKeys& command :
-			{NoteKeys{"keyEditor.transposeUp", "Transposes the key editor's selected notes up by a semitone.", 1, "Up"},
-				NoteKeys{"keyEditor.transposeDown", "Transposes the key editor's selected notes down by a semitone.",
-					-1, "Down"},
-				NoteKeys{"keyEditor.transposeOctaveUp", "Transposes the key editor's selected notes up by an octave.",
-					12, "Shift+Up"},
-				NoteKeys{"keyEditor.transposeOctaveDown",
-					"Transposes the key editor's selected notes down by an octave.", -12, "Shift+Down"},
-				NoteKeys{"keyEditor.delete", "Deletes the key editor's selected notes.", 0, "Delete"}})
+		for (const NoteKeys& command : {NoteKeys{"keyEditor.transposeUp",
+											"Transposes the key editor's selected notes up by a semitone, or with the "
+											"Dynamics lane focused makes the "
+											"selected dynamics a symbol louder.",
+											1, "Up"},
+				 NoteKeys{"keyEditor.transposeDown",
+					 "Transposes the key editor's selected notes down by a semitone, or with the Dynamics lane focused "
+					 "makes the selected dynamics a symbol softer.",
+					 -1, "Down"},
+				 NoteKeys{"keyEditor.transposeOctaveUp", "Transposes the key editor's selected notes up by an octave.",
+					 12, "Shift+Up"},
+				 NoteKeys{"keyEditor.transposeOctaveDown",
+					 "Transposes the key editor's selected notes down by an octave.", -12, "Shift+Down"},
+				 NoteKeys{"keyEditor.delete",
+					 "Deletes the key editor's selected notes, or with a controller lane focused the selected "
+					 "controller "
+					 "events, or the Articulations lane's selected directions and attributes.",
+					 0, "Delete"}})
 		{
 			ui::UiCommand added(command.id, command.description,
 				[this, semitones = command.semitones](ui::Window& /*window*/, Rml::Element* zone)
 				{
 					ui::KeyEditor* keys = keyEditorOf(zone);
-					if (keys != nullptr && semitones != 0)
+					if (keys == nullptr)
+						return;
+					if (semitones == 0)
+						keys->removeSelected(zone);
+					else if (std::abs(semitones) != 1 || !keys->stepDynamics(zone, semitones))
 						keys->transpose(semitones);
-					else if (keys != nullptr)
-						keys->removeSelected();
 				});
 			added.repeats = command.semitones != 0; // holding Up or Down goes on transposing (#2109)
 			m_keys.add(std::move(added));
 			m_keys.bind({command.keys, command.id, Json::object(), "keyEditor"});
 		}
 		m_keys.bind({"Backspace", "keyEditor.delete", Json::object(), "keyEditor"});
-		// Copy (Mod+C in the note display, reference manual p. 1180): the selected notes go on the lane clipboard, for
-		// the controller lane context menu's Paste to make modulation of.
+		// In the controller lanes' zone too, so that it gets that zone and acts on the focused lane (#3004).
+		m_keys.bind({"Delete", "keyEditor.delete", Json::object(), "controllerLanes"});
+		m_keys.bind({"Up", "keyEditor.transposeUp", Json::object(), "controllerLanes"});
+		m_keys.bind({"Down", "keyEditor.transposeDown", Json::object(), "controllerLanes"});
+		m_keys.bind({"Backspace", "keyEditor.delete", Json::object(), "controllerLanes"});
+		// Copy, Cut and Paste (Mod+C, Mod+X and Mod+V, reference manual pp. 1133, 1156, 1160, 1180, 1189): the selected
+		// notes to the lane clipboard and back in at the project cursor, or in the zone of the controller lanes while a
+		// controller lane has the keyboard focus its selected events, pasted on that lane (#2866).
 		m_keys.add({"keyEditor.copy",
-			"Copies the key editor's selected notes to the lane clipboard, for pasting on a controller lane as "
-			"modulation.",
+			"Copies the key editor's selected notes, or with a controller lane focused the selected controller events, "
+			"to "
+			"the lane clipboard. Notes paste on a controller lane as modulation.",
 			[this](ui::Window& /*window*/, Rml::Element* zone)
 			{
 				if (ui::KeyEditor* keys = keyEditorOf(zone))
-					keys->copySelected();
+					keys->copySelected(zone);
 			}});
 		m_keys.enableWhen("keyEditor.copy", [this](ui::Window& /*window*/, Rml::Element* zone)
-			{ return keyEditorOf(zone) != nullptr && keyEditorOf(zone)->hasSelection(); });
-		m_keys.bind({"Mod+C", "keyEditor.copy", Json::object(), "keyEditor"});
+			{ return keyEditorOf(zone) != nullptr && keyEditorOf(zone)->canCopy(zone); });
+		m_keys.add({"keyEditor.cut",
+			"Cuts the key editor's selected notes, or with a controller lane focused the selected controller events, "
+			"to "
+			"the lane clipboard.",
+			[this](ui::Window& /*window*/, Rml::Element* zone)
+			{
+				if (ui::KeyEditor* keys = keyEditorOf(zone))
+					keys->cutSelected(zone);
+			}});
+		m_keys.enableWhen("keyEditor.cut", [this](ui::Window& /*window*/, Rml::Element* zone)
+			{ return keyEditorOf(zone) != nullptr && keyEditorOf(zone)->canCopy(zone); });
+		m_keys.add({"keyEditor.paste",
+			"Pastes the notes on the lane clipboard at the project cursor into the key editor's editable part there, "
+			"or "
+			"with a controller lane focused the lane clipboard's controller events or notes on that lane.",
+			[this](ui::Window& /*window*/, Rml::Element* zone)
+			{
+				if (ui::KeyEditor* keys = keyEditorOf(zone))
+					keys->paste(zone);
+			}});
+		m_keys.enableWhen("keyEditor.paste", [this](ui::Window& /*window*/, Rml::Element* zone)
+			{ return keyEditorOf(zone) != nullptr && keyEditorOf(zone)->canPaste(zone); });
+		for (const char* zone : {"keyEditor", "controllerLanes"})
+		{
+			m_keys.bind({"Mod+X", "keyEditor.cut", Json::object(), zone});
+			m_keys.bind({"Mod+C", "keyEditor.copy", Json::object(), zone});
+			m_keys.bind({"Mod+V", "keyEditor.paste", Json::object(), zone});
+		}
 		// Right and Left Arrow in step input (p. 1220): the step input cursor, or the length of the chord whose keys
 		// are held; with step input off they select the next or previous event, as elsewhere.
 		for (const auto& [id, description, steps, keys] : {std::tuple{"keyEditor.stepRight",
 															   "Moves the key editor's step input cursor a step right, "
-															   "a rest, or makes the chord held a step longer.",
+															   "a rest, or makes the chord held a step longer. With "
+															   "step input off it selects the next note.",
 															   1, "Right"},
 				 std::tuple{"keyEditor.stepLeft",
-					 "Moves the key editor's step input cursor a step left, or makes the chord held a step shorter.",
+					 "Moves the key editor's step input cursor a step left, or makes the chord held a step shorter. "
+					 "With step input off it selects the previous note.",
 					 -1, "Left"}})
 		{
-			m_keys.add({id, description, [this, steps = steps](ui::Window& window, Rml::Element* zone)
+			m_keys.add({id, description,
+				[this, steps = steps](ui::Window& /*window*/, Rml::Element* zone)
 				{
-					ui::KeyEditor* editor = keyEditorOf(zone);
-					if (editor == nullptr || !editor->step(steps))
-						m_keys.run(steps > 0 ? "edit.selectNext" : "edit.selectPrevious", Json::object(), window, zone);
-				}});
+					if (ui::KeyEditor* editor = keyEditorOf(zone); editor != nullptr && !editor->step(steps))
+						editor->selectNeighbour(steps > 0, false);
+				},
+				[this] { stopEditorSounds(); }});
 			m_keys.bind({keys, id, Json::object(), "keyEditor"});
 		}
+		// With Shift they extend the selection (p. 1137).
+		for (const bool next : {true, false})
+		{
+			const char* id = next ? "keyEditor.extendRight" : "keyEditor.extendLeft";
+			m_keys.add({id,
+				next ? "Adds the note or event after the last selected one to the selection of the key, drum or list "
+					   "editor."
+					 : "Adds the note or event before the first selected one to the selection of the key, drum or list "
+					   "editor.",
+				[this, next](ui::Window& /*window*/, Rml::Element* zone)
+				{
+					if (ui::KeyEditor* keys = keyEditorOf(zone))
+						keys->selectNeighbour(next, true);
+					else if (ui::ListEditor* list = listEditorOf(zone))
+						list->selectNeighbour(next, true);
+				},
+				[this] { stopEditorSounds(); }});
+			for (const char* zone : {"keyEditor", "listEditor"})
+				m_keys.bind({next ? "Shift+Right" : "Shift+Left", id, Json::object(), zone});
+		}
+	}
+
+	void AppUi::stopEditorSounds()
+	{
+		for (ui::MidiEditor* editor : {editorWindow(), lowerZoneEditor()})
+		{
+			if (editor != nullptr && editor->keyEditor() != nullptr)
+				editor->keyEditor()->stopSound();
+			if (editor != nullptr && editor->listEditor() != nullptr)
+				editor->listEditor()->stopSound();
+		}
+		if (m_inPlace)
+			for (const uint64_t track : m_inPlace->tracks())
+				if (ui::KeyEditor* keys = m_inPlace->keyEditor(track))
+					keys->stopSound();
+	}
+
+	ui::EventFilter AppUi::eventFilter(const std::string& id) const
+	{
+		if (id == "edit.selectAll")
+			return [](int64_t, int64_t, bool) { return true; };
+		if (id == "edit.selectNone")
+			return [](int64_t, int64_t, bool) { return false; };
+		if (id == "edit.invertSelection")
+			return [](int64_t, int64_t, bool selected) { return !selected; };
+		if (!m_eventDisplay || !m_transport.is_object())
+			return {};
+		// The project cursor, as it moves while playing, and the locators, in project ticks. An event without a length
+		// counts as a tick long.
+		const ui::TimeContext& time = m_eventDisplay->time();
+		const auto ticks = [&time](double samples)
+		{ return time.tempo.toTicks(std::llround(samples), time.sampleRate); };
+		const int64_t cursor = ticks(m_eventDisplay->cursor() * time.sampleRate);
+		if (id == "edit.selectInLoop")
+			return [left = ticks(m_transport.value("left", 0.0)), right = ticks(m_transport.value("right", 0.0))](
+					   int64_t start, int64_t end, bool) { return std::max(end, start + 1) > left && start < right; };
+		if (id == "edit.selectFromStartToCursor")
+			return [cursor](int64_t start, int64_t, bool) { return start < cursor; };
+		if (id == "edit.selectFromCursorToEnd")
+			return [cursor](int64_t start, int64_t end, bool) { return std::max(end, start + 1) > cursor; };
+		if (id == "edit.selectUnderCursor")
+			return [cursor](int64_t start, int64_t end, bool)
+			{ return start <= cursor && std::max(end, start + 1) > cursor; };
+		return {};
+	}
+
+	std::optional<AppUi::EditorCommand> AppUi::editorCommand(
+		const std::string& id, ui::Window& window, Rml::Element* zone)
+	{
+		ui::KeyEditor* keys = keyEditorOf(zone);
+		ui::ListEditor* list = keys == nullptr ? listEditorOf(zone) : nullptr;
+		if (ui::AudioPartEditor* audio = audioPartEditorOf(zone))
+		{
+			if (id == "tool.combineSelectionTools")
+				return EditorCommand{true, [audio] { audio->toggleCombineSelection(); }};
+			if (id.rfind("tool.", 0) == 0)
+			{
+				const std::string name = id.substr(5);
+				if (name != "next" && name != "previous" && !ui::audioPartToolFromName(name))
+					return EditorCommand{false, {}};
+				return EditorCommand{true, [audio, name] { audio->chooseTool(name); }};
+			}
+		}
+		if (keys == nullptr && list == nullptr)
+			return std::nullopt;
+		const bool selection = keys != nullptr ? keys->hasSelection() : list->hasSelection();
+		if (const ui::EventFilter filter = eventFilter(id))
+			return EditorCommand{
+				true, [=] { keys != nullptr ? keys->selectWhere(filter) : list->selectWhere(filter); }};
+		if (id == "edit.selectPrevious" || id == "edit.selectNext")
+			return EditorCommand{true, [=, next = id == "edit.selectNext"]
+				{ keys != nullptr ? keys->selectNeighbour(next, false) : list->selectNeighbour(next, false); }};
+		if (id == "edit.duplicate")
+			return EditorCommand{
+				selection, [=] { keys != nullptr ? keys->repeatSelected(1) : list->repeatSelected(1); }};
+		if (id == "edit.repeat")
+			return EditorCommand{selection, [this, &window, zone] { openRepeatEvents(window, *zone); }};
+		if (const std::optional<std::string> action = ui::AudioPartEditor::nudgeAction(id))
+		{
+			if (list != nullptr)
+				return EditorCommand{selection, [=] { list->nudge(*action); }};
+			// The key editor has no nudges of the notes' ends yet: their keys do nothing there, not to the project
+			// window's events either.
+			const bool moves = *action == "left" || *action == "right";
+			return EditorCommand{selection && moves, [=] { keys->nudge(*action == "left"); }};
+		}
+		if (keys == nullptr)
+			return std::nullopt;
+		// The key and drum editor's own Snap; an in-place editor has none in its toolbar, so J there is the project
+		// window's.
+		if (id == "edit.snap" && keys->zoomsTime())
+			return EditorCommand{true, [=] { keys->toggleSnap(); }};
+		if (id.rfind("tool.", 0) == 0 && id != "tool.combineSelectionTools")
+			return EditorCommand{true, [=] { keys->chooseTool(id.substr(5)); }};
+		// An in-place editor's time axis is the project window's.
+		if (const std::optional<std::string> action = ui::AudioPartEditor::zoomAction(id); action && keys->zoomsTime())
+			return EditorCommand{keys->canZoom(*action), [=] { keys->zoom(*action); }};
+		return std::nullopt;
+	}
+
+	ui::ListEditor* AppUi::listEditorOf(const Rml::Element* zone)
+	{
+		for (ui::MidiEditor* editor : {editorWindow(), lowerZoneEditor()})
+			if (ui::ListEditor* list = editor != nullptr ? editor->listEditor() : nullptr;
+				list != nullptr && zone != nullptr && list->zone() == zone)
+				return list;
+		return nullptr;
 	}
 
 	// The key editor whose focus zone is this element: the editor window's or the lower zone's key editor, or an
@@ -642,11 +920,11 @@ namespace gnubase::app
 	{
 		for (ui::MidiEditor* editor : {editorWindow(), lowerZoneEditor()})
 			if (ui::KeyEditor* keys = editor != nullptr ? editor->keyEditor() : nullptr;
-				keys != nullptr && zone != nullptr && keys->zone() == zone)
+				keys != nullptr && keys->hasZone(zone))
 				return keys;
 		if (m_inPlace)
 			for (const uint64_t track : m_inPlace->tracks())
-				if (ui::KeyEditor* keys = m_inPlace->keyEditor(track); keys != nullptr && keys->zone() == zone)
+				if (ui::KeyEditor* keys = m_inPlace->keyEditor(track); keys != nullptr && keys->hasZone(zone))
 					return keys;
 		return nullptr;
 	}
@@ -660,5 +938,26 @@ namespace gnubase::app
 				audio != nullptr && zone != nullptr && audio->zone() == zone)
 				return audio;
 		return nullptr;
+	}
+
+	void AppUi::openDevicePanel(const std::string& device, const std::string& panel)
+	{
+		auto* document = dynamic_cast<Rml::ElementDocument*>(m_devicePanel.get());
+		if (m_shell.find(m_devicePanelWindow) != nullptr && document != nullptr)
+		{
+			document->SetAttribute("device", device);
+			document->SetAttribute("panel", panel);
+			document->Show(); // its show event loads the device
+			m_shell.raise(m_devicePanelWindow);
+			return;
+		}
+		// Large enough for the Edit Panel and Device Structure windows, which open in it.
+		document = &openWindow(m_devicePanelWindow, "devicePanel", m_strings.text("devicePanel.title"), {640, 440},
+			"midi-device-panel.rml");
+		m_devicePanel = document->GetObserverPtr();
+		document->SetAttribute("device", device);
+		document->SetAttribute("panel", panel);
+		document->Show();
+		m_docking.saveWindows();
 	}
 }

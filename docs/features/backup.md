@@ -2,7 +2,7 @@
 
 A project that is moved or archived needs its media with it (#170). `src/engine/media/backup.h` has the file work; the commands are in the project model.
 
-- The **project folder** is the folder of the file the project was last saved as or loaded from (`project.location`; `project.save` announces it with `project.saved`); its **media folder** is `Audio` in it. A project without a file has neither. Auto saves go into its `Auto Saves` folder ([project-files.md](project-files.md)).
+- The **project folder** is the folder of the file the project was last saved as or loaded from (`project.location`; `project.save` announces it with `project.saved`); its **media folder** is `Audio` in it. A project without a file has the folder that `project.new` made it in (`folder`), or neither. Auto saves go into the `Auto Saves` folder in the folder of the project's file; those of a project without a file go into the settings folder's, also if it was made in a project folder ([project-files.md](project-files.md)).
 - `media.add` with `copy` adds a file from outside the project folder where it is and copies it into the media folder as a job, which then points the media file at the copy (the engine part of the import option, #92). Names stay unique: `take.wav`, `take-2.wav`.
 - `media.prepareArchive` copies external media into `Audio`, freeze files into `Freeze`, and track pictures into `Track
   Pictures` (the reference manual, p. 125), each path once per kind even when tracks share it. The job points media and
@@ -15,8 +15,14 @@ A project that is moved or archived needs its media with it (#170). `src/engine/
   and froze meanwhile, which went into a folder outside any project (`unsavedMediaFolder`: `Recordings` in the settings
   folder, or the temporary folder), into its media and `Freeze` folders in the same way (#611): `project.save` returns
   that copy's job as `job` (null without one) and points the project at the copies as an undo step of its own. One
-  save's copies run at a time: a save while they run starts none, and the next save copies what is left. When the
-  project is closed without saving, those files stay in the folder.
+  save's copies run at a time: a save while they run starts none, and the next save copies what is left. Saved without
+  its media, the project file refers to the copies once the job is done ([project-files.md](project-files.md)). When the
+  project is closed without saving, those files stay in the folder. A project made in a project folder has its files
+  there already, and copies them only when its first save goes elsewhere, also into a folder inside that one. Later
+  saves elsewhere refer to them where they are.
+- A save without the media, also Save New Version, copies the samples of loaded track presets (`Track Presets/<name>
+  media` in the settings folder) into the media folder in the same way: they move with the project folder then, and
+  `media.cleanup` in another project, which can't know that this one uses them, doesn't take them from it.
 - The copy jobs (`startMediaCopy`: the first save's, `media.prepareArchive`'s, `media.add`'s and the import's) copy into
   the media folder that the project has when the copies are done: if it was saved under another name in another folder
   meanwhile, they remove their copies and copy the files again into that folder's `Audio`, `Freeze` and `Track Pictures`
@@ -39,7 +45,11 @@ A project that is moved or archived needs its media with it (#170). `src/engine/
   - `minimize` writes only the ranges of each audio file that its audio events play, plus `handles` seconds on each side, merged where they overlap and joined one after the other; the events' offsets move with them. Ranges of a file at another sample rate than the project's start on the resampling grid, which counts from the file's first frame (a multiple of 147 frames for 44.1 kHz in a 48 kHz project), so every file plays sample for sample the same. A minimized file keeps its format where GNUbase writes it without changing a sample (16- and 24-bit WAV, AIFF and FLAC, float WAV) and is a 32-bit float WAV otherwise, which holds every sample as it is read. 32-bit integer and 64-bit float files, whose samples don't fit into a 32-bit float, and Broadcast Wave files, whose time reference counts from the first frame, are copied whole, as is a file that no range leaves out. Other metadata, such as tags or cue points, isn't kept in minimized files.
   - `removeUnused` leaves out clips that no audio event uses and media that no clip uses.
   - `name` names the file and the backed-up project; without it, the backup gets the name that `project.location` tells as `name`. It must be a name that files can have on every platform: no `<>:"/\|?*` or control characters, no dot or space at the end, which Windows drops, and not a name that Windows keeps for a device (`CON`, `PRN`, `AUX`, `NUL`, `COM0` to `COM9`, `LPT0` to `LPT9`, also with a superscript 1 to 3), or such a name with an extension (`nul.mix`), which is a device there before Windows 11. Without `name` the backup is named after the project file: its whole name without the dots and spaces at its end and the `.dawproject` extension before them, as for versions and auto saves ([project-files.md](project-files.md)), or else after the project. Either name then has the characters files can't have replaced by `_`, the dots and spaces at its end dropped and `_` before a device's name: a project `CON`, or a file `CON.dawproject` on Linux, backs up as `_CON.dawproject`.
-  - `activate` opens the backup once it's done, unless the project changed meanwhile; the result says whether it was opened, and why not.
+  - `activate` opens the backup once it's done, unless the project changed meanwhile or a hosted plugin didn't tell its
+    state in time (`outdatedPlugins`, [plugin-slots.md](plugin-slots.md#what-a-plugin-changes-by-itself-2937)). A
+    recording that runs, or whose takes are still on their way, is another reason to keep the project: it and its takes
+    don't advance the project's revision, so the backup would replace the project and drop the running take. The backup
+    then stays unopened, and the result says whether it was opened, and why not (#3323).
   - The files in the project folder's `Mixdown` folder, where File > Export > Audio Mixdown suggests to put mixdowns ([mixdown.md](mixdown.md)), go along into the backup's `Mixdown` folder, with the folders in it, empty ones too, unless `skipMixdown` is true (the reference manual, p. 137). A backup into a folder inside `Mixdown` leaves itself out. Links to folders in there aren't followed, so one to a folder above it doesn't copy that folder again and again. Files and folders get free names as media do: two files whose names differ only in case, from a file system that tells them apart, become `Mix.wav` and `mix-2.wav`, so that neither overwrites the other on a backup drive that doesn't, and a file `Notes` and a folder `notes` become `Notes` and `notes-2`, which can both be there.
   - `currentVersionsOnly` (offline processing #141, track versions #165) and `skipVideo` (#198) are accepted and do nothing until those exist.
   - A media file, freeze file or track picture that can't be read doesn't stop the backup: the result lists it under
@@ -68,6 +78,10 @@ pictures, and undoes and redoes the archive's media and picture paths together. 
 copy jobs while pictures change, tracks are removed, another project opens, the project is saved elsewhere or the job is
 cancelled; it checks that edits survive and unused copies go. It also checks `track.relinkPicture` guards, refusals and
 undo/redo.
+
+`a backup that opens itself during a recording leaves the project and the take as they are` records a take, has a backup
+with `activate` end while the recording runs, and finds the project open and empty with the take in it afterwards
+(#3323).
 
 ## Not yet
 

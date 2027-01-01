@@ -3,6 +3,7 @@
 // Edit menu's quantize items on the project window's selected MIDI parts and on an editor's selected notes, the
 // quantize panel and the toolbar's quantize section. tests/quantize_tests.cpp checks the engine's side.
 #include "engine/time/tempomap.h"
+#include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
 #include "ui/keycommands.h"
@@ -169,6 +170,19 @@ namespace
 		bool lengthsAre(const std::vector<int64_t>& expected)
 		{
 			return app.waitUntil([&] { return values("length") == expected; });
+		}
+
+		// The part's controller event positions, sorted.
+		std::vector<int64_t> controllerPositions()
+		{
+			const Json project = app.call("project.get");
+			std::vector<int64_t> found;
+			for (const Json& each : project.at("midiParts"))
+				if (each.at("id") == part)
+					for (const Json& controller : each.at("controllers"))
+						found.push_back(controller.at("position").get<int64_t>());
+			std::sort(found.begin(), found.end());
+			return found;
 		}
 
 		Json settings() { return app.call("quantize.get").at("settings"); }
@@ -513,6 +527,39 @@ TEST_CASE("the quantize panel's Apply, Reset and Auto Apply quantize the selecte
 	CHECK(f.startsAre({26 * g_unit, 50 * g_unit, 73 * g_unit}));
 }
 
+TEST_CASE("the quantize panel's Move MIDI Controllers moves controllers with the notes", "[ui]")
+{
+	Fixture f;
+	const Json added = f.app.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", 28 * g_unit}, {"number", 1}, {"value", 0.5}, {"channel", 0}},
+					{{"position", 48 * g_unit}, {"number", 1}, {"value", 0.5}, {"channel", 0}}}}});
+	REQUIRE(added.at("controllers").size() == 2);
+	REQUIRE(f.app.waitUntil([&] { return f.controllerPositions().size() == 2; }));
+	f.display.select({f.part});
+	f.openPanel();
+	REQUIRE(f.app.waitUntil([&] { return f.shown("#quantize-move-controllers"); }));
+	CHECK(!f.hasClass("#quantize-move-controllers", "checked"));
+	f.click("#quantize-move-controllers");
+	CHECK(f.app.waitUntil([&] { return f.settings().at("moveControllers") == true; }));
+	CHECK(f.app.waitUntil([&] { return f.hasClass("#quantize-move-controllers", "checked"); }));
+
+	f.click("#quantize-apply");
+	CHECK(f.startsAre({24 * g_unit, 48 * g_unit, 72 * g_unit}));
+	CHECK(f.app.waitUntil([&] { return f.controllerPositions() == std::vector<int64_t>{26 * g_unit, 48 * g_unit}; }));
+	f.click("#quantize-reset");
+	CHECK(f.startsAre({26 * g_unit, 50 * g_unit, 73 * g_unit}));
+	CHECK(f.app.waitUntil([&] { return f.controllerPositions() == std::vector<int64_t>{28 * g_unit, 48 * g_unit}; }));
+
+	// Settings changed by another client show in the panel, and with the setting off the controllers stay put.
+	f.app.call("quantize.set", {{"settings", {{"moveControllers", false}}}});
+	CHECK(f.app.waitUntil([&] { return !f.hasClass("#quantize-move-controllers", "checked"); }));
+	f.click("#quantize-apply");
+	CHECK(f.startsAre({24 * g_unit, 48 * g_unit, 72 * g_unit}));
+	CHECK(f.app.waitUntil([&] { return f.controllerPositions() == std::vector<int64_t>{28 * g_unit, 48 * g_unit}; }));
+}
+
 TEST_CASE("the toolbar's quantize section applies, chooses presets, switches soft quantize and opens the panel", "[ui]")
 {
 	Fixture f;
@@ -683,4 +730,53 @@ TEST_CASE("the transport bar's MIDI Auto Quantize switches auto quantize and fol
 	REQUIRE(f.app.waitUntil([&] { return autoQuantize() && f.hasClass(button, "checked"); }));
 	f.app.call("project.new");
 	CHECK(f.app.waitUntil([&] { return !autoQuantize() && !f.hasClass(button, "checked"); }));
+}
+
+TEST_CASE("the quantize panel and its menus take their text from the string table", "[ui]")
+{
+	test::UiApp app({1024, 720}, true);
+	app.appUi().showProject();
+	app.call("quantize.savePreset", {{"name", "My Preset"}});
+	app.keys().run("window.quantizePanel", Json::object(), app.main(), nullptr);
+	const auto element = [&app](const std::string& selector)
+	{
+		const Json found = app.ui().dom(std::nullopt, selector, 32).at("elements");
+		return found.empty() ? Json() : found.at(0);
+	};
+	const auto text = [&app](const std::string& selector)
+	{
+		const Json found = app.ui().dom(std::nullopt, selector, 0).at("elements");
+		return found.empty() ? std::string() : found.at(0).value("text", std::string());
+	};
+	REQUIRE(app.waitUntil([&] { return text("#quantize-grid") == "1/16"; }));
+	// A max. move that is no note value shows as ticks, in the groove's settings; the grid's show without a groove.
+	app.call("quantize.set", {{"settings", {{"maxMove", 7}}}});
+	for (const char* menu : {"", "presets", "grid", "tuplet", "pre-quantize", "max-move"})
+	{
+		INFO("menu " << menu);
+		const std::string id = std::string("#quantize-") + menu;
+		if (*menu != '\0')
+		{
+			// The menus' items are audited where they are, as the groove's menus open only with a groove.
+			const Json opened = element(id + "-menu");
+			for (Json item : opened.at("children"))
+			{
+				item["visible"] = true;
+				INFO(item.dump());
+				CHECK(test::translatedTree(item));
+			}
+		}
+		else
+		{
+			const Json panel = element("#quantize-panel");
+			INFO(panel.dump());
+			CHECK(test::translatedTree(panel));
+		}
+	}
+	CHECK(app.waitUntil(
+		[&]
+		{
+			const std::string move = text("#quantize-max-move");
+			return move.find('7') != std::string::npos && test::translated(move);
+		}));
 }

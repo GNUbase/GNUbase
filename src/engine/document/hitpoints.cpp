@@ -11,7 +11,9 @@
 #include "engine/audio/playback.h"
 #include "engine/audiofile/audiofile.h"
 #include "engine/document/audioquantize.h"
+#include "engine/document/chordtrack.h"
 #include "engine/document/document.h"
+#include "engine/document/pitchsegments.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/document/warp.h"
@@ -163,7 +165,7 @@ namespace gnubase::engine
 			{
 				const MediaFile& media = project.media.at(clip.media);
 				const double warped = warpedFrameAtMarkers(clip, media.length, static_cast<double>(frame));
-				tick = project.tempo.toTicksExact(warped / media.sampleRate);
+				tick = project.tempo.toTicksExact(warped * clip.warp.stretch / media.sampleRate);
 			}
 			return distanceToGrid(*signatures, tick, step) <= tolerance + (1e-9 * step);
 		};
@@ -400,27 +402,33 @@ namespace gnubase::engine
 		void stretchSlice(Project& project, AudioEvent& event, time::Samples duration,
 			const std::filesystem::path& folder, SliceFiles& files, CommandContext& context, JobContext& job)
 		{
-			const Clip source = project.clips.at(event.clip);
+			const auto map = playedMap(project, event);
+			const Clip source = playedClip(project, event, ChordFollower(project, event.track), map);
 			const MediaFile& media = project.media.at(source.media);
-			const auto map = warpMap(project, event);
+			const bool processed = warped(source) || playsPitchEdits(source, event);
 			const auto edges = warpedClipEdges(source, media.length, map);
 			const GainRamp fadeIn{edges.start, edges.fadeInEnd, source.fadeIn, false};
 			const GainRamp fadeOut{edges.fadeOutStart, edges.end, source.fadeOut, true};
 			auto reader = AudioFileReader::open(media.path);
-			const auto preset = dsp::stretchPresetFromString(source.warp.preset).value_or(dsp::StretchPreset::Quality);
-			if (warped(source))
-				reader = std::make_unique<dsp::WarpReader>(std::move(reader), map, preset);
+			const dsp::StretchAlgorithm algorithm = playedAlgorithm(source, event, stretchAlgorithm(source.warp));
+			if (processed)
+				reader = std::make_unique<dsp::WarpReader>(std::move(reader), map, algorithm,
+					withPitchEdits(source, map, {}), 0, withFormantEdits(source, map),
+					withGainEdits(source, map, media.sampleRate));
 			else
 				reader->seek(event.offset);
-			const auto inputFrames = warped(source) ? reader->info().frames : event.length;
+			const auto inputFrames = processed ? reader->info().frames : event.length;
 			const auto outputFrames =
 				std::llround(static_cast<double>(duration) * media.sampleRate / project.sampleRate);
 			dsp::StretchSettings settings;
 			settings.ratio = static_cast<double>(outputFrames) / static_cast<double>(inputFrames);
 			settings.sampleRate = media.sampleRate;
-			settings.preset = preset;
-			require(settings.ratio >= dsp::g_minStretchRatio && settings.ratio <= dsp::g_maxStretchRatio,
-				"the stretch ratio must be between 0.1 and 10");
+			settings.preset = algorithm.preset;
+			settings.spectral = algorithm.spectral;
+			// Without the clip's formant shift: what a warped clip plays has it already, and others play without.
+			const dsp::StretchLimits limits = dsp::stretchLimits(settings.preset, settings.mode);
+			require(settings.ratio >= limits.minRatio && settings.ratio <= limits.maxRatio,
+				"the stretch ratio must be between 0.1 and " + std::to_string(std::lround(limits.maxRatio)));
 			const auto channels = static_cast<size_t>(reader->info().channels);
 			std::vector<std::vector<float>> input(channels, std::vector<float>(static_cast<size_t>(inputFrames)));
 			constexpr size_t block = 4096;
@@ -460,8 +468,8 @@ namespace gnubase::engine
 				writer->write(buffer.data(), count);
 			}
 			writer->close();
-			const MediaFile rendered{
-				project.newId(), path.u8string(), media.sampleRate, static_cast<int>(channels), outputFrames};
+			const MediaFile rendered{project.newId(), path.u8string(), media.sampleRate, static_cast<int>(channels),
+				outputFrames, std::nullopt};
 			project.media[rendered.id] = rendered;
 			context.emit("media.added", {{"media", toJson(rendered)}});
 			Clip clip;
@@ -559,7 +567,7 @@ namespace gnubase::engine
 						const Json& file = item.at("media");
 						const MediaFile rendered{project.newId(), file.at("path").get<std::string>(),
 							file.at("sampleRate").get<double>(), file.at("channels").get<int>(),
-							file.at("length").get<time::Samples>()};
+							file.at("length").get<time::Samples>(), std::nullopt};
 						project.media[rendered.id] = rendered;
 						clip.id = project.newId();
 						clip.media = rendered.id;
@@ -614,7 +622,8 @@ namespace gnubase::engine
 						require(found != project.audioEvents.end(), "no audio event " + std::to_string(id));
 						require(seen.insert(id).second, "duplicate audio event");
 						const AudioEvent& event = found->second;
-						require(!event.lock && (event.part == 0 || !project.audioParts.at(event.part).lock),
+						require(
+							!isLocked(project, event) && (event.part == 0 || !project.audioParts.at(event.part).lock),
 							"audio event or part is locked");
 						require(!project.trackById.at(event.track).frozen, "audio track is frozen");
 						events.push_back(id);
@@ -631,9 +640,7 @@ namespace gnubase::engine
 					if (context.parameters().value("mode", std::string("crossfade")) == "timeStretch")
 					{
 						require(!context.nested(), "timeStretch cannot be part of a transaction");
-						const auto folder = model.file().empty()
-							? unsavedMediaFolder(engine.settingsDirectory())
-							: mediaFolderFor(std::filesystem::u8path(model.file()));
+						const std::filesystem::path folder = model.writeFolder();
 						require(!folder.empty(), "there is no folder to render into: save the project first");
 						const auto revision = context.call("project.revision").at("revision").get<uint64_t>();
 						context.markUnchanged();
@@ -695,7 +702,8 @@ namespace gnubase::engine
 						require(found != project.audioEvents.end(), "no audio event " + std::to_string(id));
 						require(seen.insert(id).second, "duplicate audio event");
 						const AudioEvent& event = found->second;
-						require(!event.lock && (event.part == 0 || !project.audioParts.at(event.part).lock),
+						require(
+							!isLocked(project, event) && (event.part == 0 || !project.audioParts.at(event.part).lock),
 							"audio event or part is locked");
 						events.push_back(event);
 					}
@@ -1138,13 +1146,13 @@ namespace gnubase::engine
 
 				if (create == "slices" || create == "events")
 				{
-					require(!event.lock, "audio event " + std::to_string(id) + " is locked");
+					require(!isLocked(project, event), "audio event " + std::to_string(id) + " is locked");
 					require(points.size() > 1 || points.front()->position > event.offset,
 						"audio event " + std::to_string(id) + " has no hitpoints inside it to cut it at");
 					std::vector<ObjectId> cut = {id};
 					if (create == "slices")
 						for (const auto& [other, each] : project.audioEvents)
-							if (other != id && each.clip == clip.id && !each.lock)
+							if (other != id && each.clip == clip.id && !isLocked(project, each))
 								cut.push_back(other);
 					Json made = Json::array();
 					for (const ObjectId each : cut)

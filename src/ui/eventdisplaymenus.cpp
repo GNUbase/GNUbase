@@ -7,11 +7,12 @@
 #include "engine/time/tempomap.h"
 #include "platform/log.h"
 #include "ui/mixer.h"
+#include "ui/presetdialog.h"
+#include "ui/timeformat.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
-#include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/StringUtilities.h>
 
@@ -47,22 +48,6 @@ namespace gnubase::ui
 			while (element != nullptr && element->GetTagName() != tag)
 				element = element->GetParentNode();
 			return element;
-		}
-
-		// The result that a click on the element closes a dialog with: its own, or its nearest ancestor's.
-		std::string resultOf(Rml::Element* element)
-		{
-			while (element != nullptr && !element->HasAttribute("result"))
-				element = element->GetParentNode();
-			return element != nullptr && !element->HasAttribute("disabled")
-				? element->GetAttribute<Rml::String>("result", "")
-				: std::string();
-		}
-
-		std::string valueOf(Rml::Element* field)
-		{
-			auto* control = dynamic_cast<Rml::ElementFormControl*>(field);
-			return control != nullptr ? control->GetValue() : std::string();
 		}
 
 		// An element for a menu, with the text and the attribute that says what it stands for.
@@ -154,6 +139,7 @@ namespace gnubase::ui
 		controls.gridTypeButton = document.GetElementById("grid-type");
 		controls.gridTypeMenu = document.GetElementById("grid-type-menu");
 		controls.zeroCrossingButton = document.GetElementById("snap-zero-crossing");
+		controls.constrainLatencyButton = document.GetElementById("constrain-latency");
 		controls.nudgeMenu = document.GetElementById("nudge-settings-menu");
 		controls.nudgeButtonsToggle = document.GetElementById("nudge-show-buttons");
 		controls.nudgeButtonsRow = document.GetElementById("nudge-commands");
@@ -168,6 +154,9 @@ namespace gnubase::ui
 		buttons.clear();
 		document.QuerySelectorAll(buttons, "[strip=toolbar] button[deactivate]");
 		controls.stateButtons.assign(buttons.begin(), buttons.end());
+		buttons.clear();
+		document.QuerySelectorAll(buttons, "[strip=toolbar] button[automation-all]");
+		controls.automationButtons.assign(buttons.begin(), buttons.end());
 		controls.combineButton = document.GetElementById("combine-selection-tools");
 		controls.objectMenu = document.GetElementById("object-selection-menu");
 		controls.lineMenu = document.GetElementById("line-menu");
@@ -195,6 +184,7 @@ namespace gnubase::ui
 		showPresets();
 		showAutoScroll();
 		showAutomationMode();
+		showConstrainLatency();
 		if (m_project.is_object())
 			showRootKey(m_project);
 	}
@@ -343,6 +333,16 @@ namespace gnubase::ui
 			setNudge({{"grids", std::move(grids)}});
 			return;
 		}
+		// The To Front submenu (reference manual p. 226); in an edit group, the corresponding takes too (p. 275).
+		if (item->HasAttribute("to-front-event"))
+		{
+			const uint64_t event = std::stoull(item->GetAttribute<Rml::String>("to-front-event", "0"));
+			const std::vector<uint64_t> events = withoutVideo(withEditGroups({event}));
+			if (!events.empty())
+				edit("event.toFront", {{"events", events}});
+			select({event});
+			return;
+		}
 		const Rml::Element* menu = item->GetParentNode();
 		const std::string& id = item->GetId();
 		// A menu is the one of the toolbar the item is in (#1322).
@@ -396,8 +396,10 @@ namespace gnubase::ui
 		}
 		else if (menuId == "object-selection-menu")
 		{
-			if (item->HasAttribute("sizing"))
-				setSizingMovesContents(item->GetAttribute<Rml::String>("sizing", "") == "moveContents");
+			const auto mode = item->GetAttribute<Rml::String>("sizing", "");
+			for (size_t i = 0; i < g_sizingModes.size(); ++i)
+				if (mode == g_sizingModes[i])
+					setSizing(static_cast<SizingMode>(i));
 		}
 		else if (menuId == "line-menu")
 		{
@@ -427,19 +429,19 @@ namespace gnubase::ui
 			else if (id == "stationary-cursor")
 				setAutoScrollMode(AutoScrollMode::Stationary);
 			else if (id == "suspend-auto-scroll")
-				setSuspendAutoScrollWhenEditing(!m_suspendWhenEditing);
+				setSuspendAutoScrollWhenEditing(!m_autoScroll.suspendWhenEditing());
 		}
 	}
 
 	// Opens a dialog from the folder of the display's document, modal.
-	void EventDisplay::openDialog(const char* file)
+	void EventDisplay::openDialog(const char* file, Rml::Context* context)
 	{
 		if (m_dialog)
 			return;
 		const std::string path = std::filesystem::u8path(m_root->GetOwnerDocument()->GetSourceURL())
 									 .replace_filename(file)
 									 .generic_u8string();
-		Rml::ElementDocument* dialog = m_root->GetContext()->LoadDocument(path);
+		Rml::ElementDocument* dialog = (context != nullptr ? context : m_root->GetContext())->LoadDocument(path);
 		if (dialog == nullptr)
 		{
 			logging::warning("The event display can't open the dialog {}", path);
@@ -449,12 +451,7 @@ namespace gnubase::ui
 		{
 			// The organize dialog: a row per preset, with its name to edit and a button that deletes it.
 			m_organized = m_presets;
-			std::string rows;
-			for (size_t i = 0; i < m_organized.size(); ++i)
-				rows += R"(<div class="preset" index=")" + std::to_string(i) + R"("><input type="text" value=")" +
-					Rml::StringUtilities::EncodeRml(m_organized[i].at("name").get<std::string>()) + R"("/><button>)" +
-					Rml::StringUtilities::EncodeRml(m_strings.text("common.delete")) + "</button></div>";
-			list->SetInnerRML(rows);
+			list->SetInnerRML(presetdialog::rows(m_organized, m_strings.text("common.delete")));
 		}
 		dialog->AddEventListener(Rml::EventId::Click, this);
 		dialog->Show(Rml::ModalFlag::Modal);
@@ -463,19 +460,33 @@ namespace gnubase::ui
 		m_dialogForObjects = std::string_view(file).rfind("zoom-preset", 0) != 0;
 	}
 
+	void EventDisplay::calculateTempo(std::vector<uint64_t> parts, Rml::Context& context)
+	{
+		if (parts.empty() || m_dialog)
+			return;
+		m_tempoParts = std::move(parts);
+		openDialog("calculate-tempo.rml", &context);
+	}
+
 	// A click in a dialog, before a button with a result closes it: OK, also when Enter clicks it, takes what the
 	// dialog says.
 	void EventDisplay::dialogEvent(Rml::Event& event)
 	{
 		Rml::Element* dialog = event.GetCurrentElement();
 		Rml::Element* target = event.GetTargetElement();
-		if (dialog->GetElementById("tempo-detection-dialog") != nullptr)
+		if (dialog->GetElementById("bounce-selection-dialog") != nullptr)
 		{
-			if (const Rml::Element* button = closest(target, "button"); button != nullptr && !button->GetId().empty())
-				detectTempo(button->GetId());
+			const std::string result = presetdialog::resultOf(target);
+			if (result != "ok" && result != "no")
+				return;
+			std::vector<uint64_t> events = selectedAudio();
+			const std::vector<uint64_t> parts = selectedAudioParts();
+			events.insert(events.end(), parts.begin(), parts.end());
+			if (!events.empty())
+				edit("event.bounce", {{"events", events}, {"replace", result == "ok"}});
 			return;
 		}
-		if (resultOf(target) != "ok")
+		if (presetdialog::resultOf(target) != "ok")
 		{
 			// A row's Delete button marks the row deleted, for the dialog's style sheet to hide it.
 			if (const Rml::Element* button = closest(target, "button"))
@@ -492,11 +503,9 @@ namespace gnubase::ui
 		else if (Rml::Element* distance = dialog->GetElementById("calculate-tempo-distance"))
 		{
 			const Rml::Element* barStart = dialog->GetElementById("calculate-tempo-bar-start");
-			const std::vector<uint64_t> parts = selectedMidi();
-			if (!parts.empty())
-				edit("tempo.fromMidi",
-					{{"parts", parts}, {"distance", std::stoll(valueOf(distance))},
-						{"beginAtBarStart", barStart != nullptr && barStart->HasAttribute("checked")}});
+			edit("tempo.fromMidi",
+				{{"parts", m_tempoParts}, {"distance", std::stoll(presetdialog::valueOf(distance))},
+					{"beginAtBarStart", barStart != nullptr && barStart->HasAttribute("checked")}});
 		}
 		else if (dialog->GetElementById("import-copy") != nullptr)
 		{
@@ -504,7 +513,7 @@ namespace gnubase::ui
 		}
 		else if (Rml::Element* name = dialog->GetElementById("zoom-preset-name"))
 		{
-			if (const std::string text = valueOf(name); !text.empty())
+			if (const std::string text = presetdialog::valueOf(name); !text.empty())
 				addZoomPreset(text);
 		}
 		else if (Rml::Element* list = dialog->GetElementById("zoom-presets-list"))
@@ -512,41 +521,17 @@ namespace gnubase::ui
 			// The presets that weren't deleted, renamed as typed, from the presets the dialog listed. One command
 			// applies them to the settings file together: a swap or a chain works, and a refusal changes nothing,
 			// re-reads the presets and says why.
-			Json presets = Json::array();
-			std::vector<std::string> removed;
-			std::vector<std::pair<std::string, std::string>> renamed;
-			Rml::ElementList rows;
-			list->QuerySelectorAll(rows, ".preset");
-			for (Rml::Element* row : rows)
-			{
-				const int index = row->GetAttribute<int>("index", -1);
-				if (index < 0 || index >= static_cast<int>(m_organized.size()))
-					continue;
-				Json preset = m_organized[static_cast<size_t>(index)];
-				const std::string from = preset.at("name").get<std::string>();
-				if (row->IsClassSet("deleted"))
-				{
-					removed.push_back(from);
-					continue;
-				}
-				const std::string text = valueOf(row->QuerySelector("input"));
-				if (!text.empty() && text != from)
-				{
-					renamed.emplace_back(from, text);
-					preset["name"] = text;
-				}
-				presets.push_back(std::move(preset));
-			}
-			if (removed.empty() && renamed.empty())
+			presetdialog::Changes changes = presetdialog::read(*list, m_organized);
+			if (!changes.any())
 				return;
-			m_presets = std::move(presets);
+			m_presets = std::move(changes.presets);
 			m_presetsKnown = true;
 			showPresets();
 			Json removeJson = Json::array();
-			for (const std::string& presetName : removed)
+			for (const std::string& presetName : changes.removed)
 				removeJson.push_back(presetName);
 			Json renameJson = Json::object();
-			for (const auto& [from, to] : renamed)
+			for (const auto& [from, to] : changes.renamed)
 				renameJson[from] = to;
 			m_binding.send("zoom.applyPresets", {{"remove", std::move(removeJson)}, {"rename", std::move(renameJson)}},
 				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
@@ -557,54 +542,6 @@ namespace gnubase::ui
 					requestPresets();
 				});
 		}
-	}
-
-	// The Tempo Detection dialog's buttons (reference manual pp. 1460-1461): Analyze detects the tempo afresh, the
-	// factors, Offbeat Correction and Smooth Tempo detect it again with them, Reset removes what it made. Offbeat
-	// Correction and Smooth Tempo switch on and off, and are .checked while on (#812).
-	void EventDisplay::detectTempo(const std::string& button)
-	{
-		TempoDetection& detection = m_detection;
-		const auto showSwitches = [this, &detection]
-		{
-			if (Rml::Element* dialog = m_dialog.get())
-			{
-				if (Rml::Element* offbeat = dialog->GetElementById("tempo-detection-offbeat"))
-					offbeat->SetClass("checked", detection.offbeat);
-				if (Rml::Element* smooth = dialog->GetElementById("tempo-detection-smooth"))
-					smooth->SetClass("checked", detection.smooth);
-			}
-		};
-		Json parameters = {{"event", detection.event}};
-		if (button == "tempo-detection-reset")
-		{
-			detection = TempoDetection{detection.event};
-			showSwitches();
-			parameters["reset"] = true;
-			edit("tempo.detect", std::move(parameters));
-			return;
-		}
-		if (button == "tempo-detection-analyze")
-			detection = TempoDetection{detection.event};
-		else if (button == "tempo-detection-double")
-			detection.factor *= 2.0;
-		else if (button == "tempo-detection-halve")
-			detection.factor /= 2.0;
-		else if (button == "tempo-detection-four-thirds")
-			detection.factor *= 4.0 / 3.0;
-		else if (button == "tempo-detection-three-quarters")
-			detection.factor *= 3.0 / 4.0;
-		else if (button == "tempo-detection-offbeat")
-			detection.offbeat = !detection.offbeat;
-		else if (button == "tempo-detection-smooth")
-			detection.smooth = !detection.smooth;
-		else
-			return;
-		showSwitches();
-		parameters["factor"] = detection.factor;
-		parameters["offbeat"] = detection.offbeat;
-		parameters["smooth"] = detection.smooth;
-		edit("tempo.detect", std::move(parameters));
 	}
 
 	void EventDisplay::showFormat()
@@ -648,6 +585,37 @@ namespace gnubase::ui
 		}
 	}
 
+	void EventDisplay::showToFrontMenu(double x, double y)
+	{
+		Rml::Element* submenu = m_contextMenu != nullptr ? m_contextMenu->QuerySelector("#to-front-submenu") : nullptr;
+		Rml::Element* menu = submenu != nullptr ? submenu->QuerySelector("menu") : nullptr;
+		if (menu == nullptr)
+			return;
+		while (menu->HasChildNodes())
+			menu->RemoveChild(menu->GetFirstChild());
+		const std::optional<size_t> lane = visibleLaneAt(y);
+		const double time = m_view.start + (x * m_view.scale);
+		std::vector<const Shown*> found; // each once, also where the track's lanes show it too
+		if (lane)
+			for (auto shown = m_events.rbegin(); shown != m_events.rend(); ++shown)
+				if (m_laneTracks[shown->lane] == m_laneTracks[*lane] && time >= shown->start && time < shown->end &&
+					std::none_of(
+						found.begin(), found.end(), [&shown](const Shown* other) { return other->id == shown->id; }))
+					found.push_back(&*shown);
+		submenu->SetClass("hidden", found.size() < 2);
+		if (found.size() < 2)
+			return;
+		for (const Shown* shown : found)
+		{
+			const bool named = !shown->name.empty();
+			Rml::ElementPtr item = menuElement(*menu, "menuitem", "to-front-event", std::to_string(shown->id),
+				named ? shown->name : m_strings.text("eventDisplay.unnamedEvent"));
+			if (named)
+				item->SetAttribute("data-i18n-user", "");
+			menu->AppendChild(std::move(item));
+		}
+	}
+
 	namespace
 	{
 		// The grid types of the ruler's time format, from the engine's table.
@@ -656,6 +624,7 @@ namespace gnubase::ui
 			const std::optional<engine::GridFormat> grid = engine::gridFormatFromName(timeFormatName(format));
 			return grid ? engine::gridTypes(*grid) : std::vector<engine::GridType>();
 		}
+
 	}
 
 	// A format sent along counts until the engine answers: settings it sent before keep the display's (takeSnap).
@@ -711,13 +680,27 @@ namespace gnubase::ui
 		}
 	}
 
-	// The toolbar's state buttons light up while any channel has their state, as the mixer's do.
+	// The toolbar's state buttons light up while any channel has their state, or any track reads or writes automation,
+	// as the mixer's do.
 	void EventDisplay::showStates(const Json& project)
 	{
 		for (const ToolbarControls* controls : toolbars())
+		{
 			for (Rml::Element* button : controls->stateButtons)
 				button->SetClass(
 					"checked", anyChannelHas(project, button->GetAttribute<Rml::String>("deactivate", "")));
+			for (Rml::Element* button : controls->automationButtons)
+				button->SetClass(
+					"checked", anyAutomation(project, button->GetAttribute<Rml::String>("automation-all", "")));
+		}
+	}
+
+	// Constrain Delay Compensation (#119, reference manual pp. 57, 994) shows the user setting audio.constrainLatency.
+	void EventDisplay::showConstrainLatency()
+	{
+		for (const ToolbarControls* controls : toolbars())
+			if (controls->constrainLatencyButton != nullptr)
+				check(*controls->constrainLatencyButton, m_constrainLatency);
 	}
 
 	// The buttons show the settings, the snap type menu checks the type, the grid type menu has the format's grid
@@ -745,7 +728,8 @@ namespace gnubase::ui
 					controls->snapTypeButton->SetInnerRML(item->GetInnerRML());
 			}
 			if (controls->gridTypeButton != nullptr)
-				controls->gridTypeButton->SetInnerRML(Rml::StringUtilities::EncodeRml(gridTypeText(m_snap.grid())));
+				controls->gridTypeButton->SetInnerRML(
+					Rml::StringUtilities::EncodeRml(m_strings.text(gridTypeMessageId(m_snap.grid()))));
 			Rml::Element* menu = controls->gridTypeMenu;
 			if (menu == nullptr)
 				continue;
@@ -753,8 +737,8 @@ namespace gnubase::ui
 				menu->RemoveChild(menu->GetChild(0));
 			for (const engine::GridType grid : gridTypes(m_format))
 			{
-				Rml::ElementPtr item =
-					menuElement(*menu, "menuitem", "grid-type", engine::gridTypeName(grid), gridTypeText(grid));
+				Rml::ElementPtr item = menuElement(*menu, "menuitem", "grid-type", engine::gridTypeName(grid),
+					m_strings.text(gridTypeMessageId(grid)));
 				check(*item, grid == m_snap.grid());
 				menu->AppendChild(std::move(item));
 			}
@@ -811,8 +795,8 @@ namespace gnubase::ui
 				// Adapt to zoom is the view's, not a nudge grid (reference manual p. 107).
 				if (each == engine::GridType::AdaptToZoom)
 					continue;
-				Rml::ElementPtr item =
-					menuElement(*menu, "menuitem", "nudge-grid", engine::gridTypeName(each), gridTypeText(each));
+				Rml::ElementPtr item = menuElement(*menu, "menuitem", "nudge-grid", engine::gridTypeName(each),
+					m_strings.text(gridTypeMessageId(each)));
 				check(*item, each == grid);
 				menu->AppendChild(std::move(item));
 			}
@@ -864,7 +848,7 @@ namespace gnubase::ui
 					if (Rml::Element* item = controls->objectMenu->GetChild(i); item->HasAttribute("sizing"))
 						check(*item,
 							item->GetAttribute<Rml::String>("sizing", "") ==
-								(m_sizingMovesContents ? "moveContents" : "normal"));
+								g_sizingModes.at(static_cast<size_t>(m_sizing)));
 			if (controls->lineMenu != nullptr)
 				for (int i = 0; i < controls->lineMenu->GetNumChildren(); ++i)
 					if (Rml::Element* item = controls->lineMenu->GetChild(i); item->HasAttribute("line-mode"))
@@ -891,14 +875,14 @@ namespace gnubase::ui
 	{
 		if (!alive())
 			return;
-		const std::map<std::string, bool> items = {{"page-scroll", m_autoScrollMode == AutoScrollMode::Page},
-			{"stationary-cursor", m_autoScrollMode == AutoScrollMode::Stationary},
-			{"suspend-auto-scroll", m_suspendWhenEditing}};
+		const std::map<std::string, bool> items = {{"page-scroll", m_autoScroll.mode() == AutoScrollMode::Page},
+			{"stationary-cursor", m_autoScroll.mode() == AutoScrollMode::Stationary},
+			{"suspend-auto-scroll", m_autoScroll.suspendWhenEditing()}};
 		for (const ToolbarControls* controls : toolbars())
 		{
 			if (controls->autoScrollButton != nullptr)
 			{
-				check(*controls->autoScrollButton, m_autoScroll);
+				check(*controls->autoScrollButton, m_autoScroll.on());
 				controls->autoScrollButton->SetClass("suspended", m_suspended);
 			}
 			if (controls->autoScrollMenu == nullptr)
@@ -927,5 +911,7 @@ namespace gnubase::ui
 			setCombineSelectionTools(on);
 		else if (target == controls->followsEventsButton)
 			m_binding.send("automation.set", {{"followsEvents", on}});
+		else if (target == controls->constrainLatencyButton)
+			m_binding.send("settings.set", {{"key", "audio.constrainLatency"}, {"value", on}});
 	}
 }

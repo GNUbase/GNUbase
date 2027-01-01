@@ -10,9 +10,11 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -161,6 +163,42 @@ namespace
 		int64_t clip = 0;
 		int64_t event = 0;
 	};
+
+	// Makes the float WAV file at path, with channels channels, a WAVEFORMATEXTENSIBLE one with the speaker mask in its
+	// fmt chunk, keeping its samples.
+	void maskWave(const std::filesystem::path& path, uint32_t channels, uint32_t mask)
+	{
+		std::ifstream input(path, std::ios::binary);
+		const std::string original((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+		input.close();
+		const auto data = original.find("data");
+		REQUIRE(data != std::string::npos);
+		std::ofstream output(path, std::ios::binary | std::ios::trunc);
+		const auto integer = [&output](uint32_t value, int bytes)
+		{
+			for (int i = 0; i < bytes; ++i)
+				output.put(static_cast<char>((value >> (8 * i)) & 0xff));
+		};
+		output.write("RIFF", 4);
+		integer(static_cast<uint32_t>(52 + original.size() - data), 4);
+		output.write("WAVEfmt ", 8);
+		integer(40, 4);
+		integer(0xfffe, 2);
+		integer(channels, 2);
+		integer(g_rate, 4);
+		integer(g_rate * channels * 4, 4);
+		integer(channels * 4, 2);
+		integer(32, 2);
+		integer(22, 2);
+		integer(32, 2);
+		integer(mask, 4);
+		integer(3, 4); // IEEE float subformat GUID
+		integer(0x00100000, 4);
+		integer(0xaa000080, 4);
+		integer(0x719b3800, 4);
+		output.write(original.data() + data, static_cast<std::streamsize>(original.size() - data));
+		output.close();
+	}
 
 	double number(const Json& value)
 	{
@@ -540,37 +578,7 @@ TEST_CASE("clip.statistics uses an extensible WAV speaker mask instead of the ch
 		CAPTURE(mask);
 		f.add(make(1.0, 4, [](int c, double t) { return c == 3 ? sine(1000.0, 0.25, t) : 0.0; }), "masked");
 		const auto path = f.dir.path() / "masked.wav";
-		// WAVEFORMATEXTENSIBLE float, with the speaker mask in its fmt chunk. Keep the generated sample data.
-		std::ifstream input(path, std::ios::binary);
-		const std::string original((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
-		input.close();
-		const auto data = original.find("data");
-		REQUIRE(data != std::string::npos);
-		std::ofstream output(path, std::ios::binary | std::ios::trunc);
-		const auto integer = [&output](uint32_t value, int bytes)
-		{
-			for (int i = 0; i < bytes; ++i)
-				output.put(static_cast<char>((value >> (8 * i)) & 0xff));
-		};
-		output.write("RIFF", 4);
-		integer(static_cast<uint32_t>(52 + original.size() - data), 4);
-		output.write("WAVEfmt ", 8);
-		integer(40, 4);
-		integer(0xfffe, 2);
-		integer(4, 2);
-		integer(g_rate, 4);
-		integer(g_rate * 16, 4);
-		integer(16, 2);
-		integer(32, 2);
-		integer(22, 2);
-		integer(32, 2);
-		integer(mask, 4);
-		integer(3, 4); // IEEE float subformat GUID
-		integer(0x00100000, 4);
-		integer(0xaa000080, 4);
-		integer(0x719b3800, 4);
-		output.write(original.data() + data, static_cast<std::streamsize>(original.size() - data));
-		output.close();
+		maskWave(path, 4, mask);
 		std::ifstream rendered(path, std::ios::binary);
 		rendered.seekg(4);
 		uint32_t riffSize = 0;
@@ -585,6 +593,30 @@ TEST_CASE("clip.statistics uses an extensible WAV speaker mask instead of the ch
 			CHECK(number(measured.at("loudness").at("integrated")) ==
 				Approx(reference + (mask == 0xc3U ? 0.0 : 10.0 * std::log10(1.41))).margin(0.05));
 		CHECK(number(measured.at("channels")[3].at("truePeak")) == Approx(0.25).margin(0.002));
+	}
+}
+
+TEST_CASE("clip.statistics uses the speaker mask of a WAV file with more than 8 channels", "[integration]")
+{
+	Fixture f;
+	const double reference = number(f.statistics(make(1.0, 1, [](int, double t) { return sine(1000.0, 0.25, t); }))
+			.at("loudness")
+			.at("integrated"));
+	// 7.1.4: L R C LFE Ls Rs Sl Sr and four top speakers. The tone plays on one of them.
+	for (const int channel : {2, 3, 5, 7, 8, 11})
+	{
+		CAPTURE(channel);
+		f.add(make(1.0, 12, [&](int c, double t) { return c == channel ? sine(1000.0, 0.25, t) : 0.0; }), "wide");
+		maskWave(f.dir.path() / "wide.wav", 12, 0x2d63f);
+		const Json measured = f.call("clip.statistics", {{"clip", f.clip}});
+		const Json loudness = measured.at("loudness").at("integrated");
+		if (channel == 3)
+			CHECK(loudness.is_null());
+		else
+			CHECK(number(loudness) ==
+				Approx(reference + (channel == 5 || channel == 7 ? 10.0 * std::log10(1.41) : 0.0)).margin(0.05));
+		CHECK(number(measured.at("channels").at(static_cast<size_t>(channel)).at("truePeak")) ==
+			Approx(0.25).margin(0.002));
 	}
 }
 
@@ -607,7 +639,7 @@ TEST_CASE("clip.statistics uses the default FLAC speaker layout without a mask t
 	CHECK(number(measured.at("channels")[3].at("truePeak")) == Approx(0.25).margin(0.002));
 }
 
-TEST_CASE("clip.statistics respects the Vorbis channel order for LFE", "[integration]")
+TEST_CASE("clip.statistics leaves the LFE channel of a Vorbis file out of the loudness", "[integration]")
 {
 	Fixture f;
 	const auto path = std::filesystem::path(GNUBASE_TEST_DATA_DIR) / "surround-lfe.ogg";
@@ -615,8 +647,34 @@ TEST_CASE("clip.statistics respects the Vorbis channel order for LFE", "[integra
 	const auto clip = f.call("clip.add", {{"media", media}}).at("clip").at("id");
 	const Json measured = f.call("clip.statistics", {{"clip", clip}});
 	CHECK(measured.at("loudness").at("integrated").is_null());
-	CHECK(number(measured.at("channels")[5].at("truePeak")) > 0.2);
-	CHECK(number(measured.at("channels")[3].at("peak")) == Approx(0.0).margin(1e-5));
+	CHECK(number(measured.at("channels")[3].at("truePeak")) > 0.2); // L R C LFE Ls Rs, not Vorbis's order (#3117)
+	CHECK(number(measured.at("channels")[5].at("peak")) == Approx(0.0).margin(1e-5));
+}
+
+TEST_CASE("clip.statistics weights the speakers of 5.1 Ogg Vorbis and AAC files as those of a WAV file (#3117)",
+	"[integration]")
+{
+	Fixture f;
+	const std::string name = GENERATE("surround-51.ogg", "aac-surround-51.m4a");
+	CAPTURE(name);
+	const auto statistics = [&f](const std::filesystem::path& path)
+	{
+		const auto media = f.call("media.add", {{"path", path.u8string()}}).at("media").at("id");
+		const auto clip = f.call("clip.add", {{"media", media}}).at("clip").at("id");
+		return f.call("clip.statistics", {{"clip", clip}});
+	};
+	const auto source = std::filesystem::path(GNUBASE_TEST_DATA_DIR) / name;
+	const Json measured = statistics(source);
+	// The LFE channel is by far the loudest, so that it would show in the loudness.
+	CHECK(number(measured.at("channels")[3].at("peak")) > 0.38);
+
+	// The amplitudes of L R C LFE Ls Rs in a WAV file, without LFE.
+	constexpr std::array<double, 6> amplitudes{0.05, 0.1, 0.15, 0.0, 0.2, 0.25};
+	const auto wave = f.dir.path() / "speakers.wav";
+	test::writeWav(wave,
+		make(1.0, 6, [&amplitudes](int c, double t) { return sine(60.0, amplitudes.at(static_cast<size_t>(c)), t); }));
+	CHECK(number(measured.at("loudness").at("integrated")) ==
+		Approx(number(statistics(wave).at("loudness").at("integrated"))).margin(0.2));
 }
 
 TEST_CASE("clip.statistics reads FLAC speaker masks from comments", "[integration]")
@@ -706,6 +764,7 @@ TEST_CASE("clip.statistics reads AIFF speaker layouts from the CHAN chunk", "[in
 	{
 		std::string chunk;
 		std::optional<double> loudness; // above the mono reference; none without (LFE)
+		int channels = 4;               // the tone plays on the last one
 	};
 	const std::vector<Case> cases{
 		{layout(0, 0, {1, 2, 3, 4}), std::nullopt},           // descriptions: the fourth is LFE
@@ -718,15 +777,19 @@ TEST_CASE("clip.statistics reads AIFF speaker layouts from the CHAN chunk", "[in
 		{layout(0, 0, {1, 2, 4}), surround},                  // nor are three descriptions
 		{layout(0x10000, 0x3f, {}), surround},                // nor six bits
 		{layout(0, 0, {1, 2, 3, 4}).substr(0, 40), surround}, // a chunk cut short
+		{layout(0x10000, 0x63f, {}), 0.0, 10},                // 7.1 and two channels without a speaker
+		{layout(0x10000, 0x2d63f, {}), 0.0, 12},              // 7.1.4
 	};
 	for (const Case& each : cases)
 	{
 		CAPTURE(each.loudness.has_value(), each.chunk.size());
 		const auto path = f.dir.path() / "speakers.aiff";
-		const test::Audio audio = make(1.0, 4, [](int c, double t) { return c == 3 ? sine(1000.0, 0.25, t) : 0.0; });
+		const int last = each.channels - 1;
+		const test::Audio audio =
+			make(1.0, each.channels, [&](int c, double t) { return c == last ? sine(1000.0, 0.25, t) : 0.0; });
 		engine::WriteOptions options;
 		options.format = engine::AudioFormat::Aiff;
-		options.channels = 4;
+		options.channels = each.channels;
 		{
 			const auto writer = engine::AudioFileWriter::create(path.u8string(), options);
 			writer->write(audio.samples.data(), audio.frames());
@@ -753,7 +816,8 @@ TEST_CASE("clip.statistics reads AIFF speaker layouts from the CHAN chunk", "[in
 		else
 			CHECK(number(measured.at("loudness").at("integrated")) ==
 				Approx(reference + each.loudness.value_or(0.0)).margin(0.05));
-		CHECK(number(measured.at("channels")[3].at("truePeak")) == Approx(0.25).margin(0.002));
+		CHECK(
+			number(measured.at("channels").at(static_cast<size_t>(last)).at("truePeak")) == Approx(0.25).margin(0.002));
 	}
 }
 

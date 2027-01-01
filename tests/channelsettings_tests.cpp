@@ -3,6 +3,7 @@
 // link groups that link them in the engine, and the window in the app, driven with ui::Automation as MCP's UI tools
 // drive it.
 #include "engine/engine.h"
+#include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/enginebinding.h"
 #include "uiapp.h"
@@ -90,13 +91,16 @@ TEST_CASE(
 	CHECK_THAT(reject(client, "channel.pasteSettings", {{"channels", {target}}}), ContainsSubstring("nothing"));
 
 	run(client, "channel.set",
-		{{"channel", source}, {"volume", -12.0}, {"preFaderSlots", 1}, {"pre", {{"gain", 6.0}, {"phase", true}}},
+		{{"channel", source}, {"volume", -12.0}, {"preFaderSlots", 1}, {"surround", {{"front", -1.0}, {"lfe", 50.0}}},
+			{"speakerStates", {{"C", {{"mute", true}}}}}, {"pre", {{"gain", 6.0}, {"phase", true}}},
 			{"eq", {{"bands", {{{"band", 2}, {"on", true}, {"gain", -4.5}}}}}},
 			{"strip", {{"compressor", {{"on", true}, {"ratio", 8.0}}}}},
 			{"sends", {{{"send", 1}, {"destination", effect}, {"on", true}, {"level", -3.0}}}}});
 	run(client, "plugin.insert", {{"channel", source}, {"plugin", "builtin:eq"}});
 	run(client, "plugin.insert", {{"channel", source}, {"plugin", "builtin:gainPan"}});
 	run(client, "plugin.insert", {{"channel", target}, {"plugin", "builtin:limiter"}});
+	run(client, "channel.set",
+		{{"channel", target}, {"surround", {{"front", 0.25}}}, {"speakerStates", {{"L", {{"disabled", true}}}}}});
 	run(client, "channel.copySettings", {{"channel", source}});
 	CHECK_THAT(reject(client, "channel.pasteSettings", {{"channels", Json::array()}}),
 		ContainsSubstring("parameters.channels must have at least 1 item"));
@@ -114,8 +118,12 @@ TEST_CASE(
 		CHECK(channel.at("strip").at("compressor").at("ratio") == 8.0);
 		CHECK(channel.at("sends").at(0).at("destination") == effect);
 		CHECK(channel.at("sends").at(0).at("level") == -3.0);
-		// The fader stays the channel's own.
+		// The fader and the panner stay the channel's own.
 		CHECK(channel.at("volume") == 0.0);
+		CHECK(channel.at("surround").at("front") == (id == target ? 0.25 : 1.0));
+		CHECK(channel.at("surround").at("lfe") == 0.0);
+		CHECK((channel.at("speakerStates") ==
+			(id == target ? Json{{"L", {{"disabled", true}, {"mute", false}, {"solo", false}}}} : Json::object())));
 		CHECK(channel.at("preFaderSlots") == 1);
 		// The inserts are copies of the source's, in their order, instead of the channel's own.
 		CHECK(plugins(client, id) == std::vector<std::string>{"builtin:eq", "builtin:gainPan"});
@@ -407,6 +415,28 @@ TEST_CASE("the channel settings window shows a channel with its sections, goes t
 				channelJson(app, guitar.channel).at("directRouting").at("routes")[0].at("active") == false;
 		}));
 
+	// So is the Cue Sends section (pp. 511-512), with a send for every cue mix.
+	app.call("cue.add", {{"name", "Singer"}});
+	CHECK(has(element(app, window, "[section=cueSends]"), "hidden"));
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [setup-section=cueSends]");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, "[section=cueSends]"), "hidden"); }));
+	app.ui().key(window, "Escape");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, "[section=cueSends] [cue='1']"), "hidden"); }));
+	CHECK(element(app, window, "[section=cueSends] [cue='1'] .mixer-cue-name").at("text") == "Singer");
+	click(app, window, "[param=\"cueSends.1.on\"]");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("cueSends")[0].at("on") == true; }));
+
+	// Cue Sends Bypass (p. 512) at the top of the section switches all of the channel's cue sends off, and the button
+	// shows it.
+	CHECK(!channelJson(app, guitar.channel).at("cueSendsBypass"));
+	const std::string bypass = "[section=cueSends] [param=\"cueSendsBypass\"]";
+	click(app, window, bypass);
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("cueSendsBypass") == true; }));
+	CHECK(app.waitUntil([&] { return element(app, window, bypass).at("attributes").contains("checked"); }));
+	click(app, window, bypass);
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("cueSendsBypass") == false; }));
+
 	// The previous and the next mixer channel, which the track list selects too.
 	click(app, window, "#settings-next");
 	REQUIRE(app.waitUntil([&] { return strips(app, window) == std::vector<uint64_t>{keys.channel}; }));
@@ -670,4 +700,53 @@ TEST_CASE(
 	// Ctrl-click gives the send that level.
 	app.ui().click(window, {knob, 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
 	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("sends")[0].at("level") == -12.0; }));
+}
+
+TEST_CASE("the channel settings window has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1200, 800}, true);
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Added drums = addTrack(app, "group", "Drums");
+	const Added reverb = addTrack(app, "effect", "Reverb");
+	app.call("cue.add", {{"name", "Singer"}});
+	app.call("channel.set",
+		{{"channel", guitar.channel}, {"output", drums.channel},
+			{"sends", {{{"send", 1}, {"destination", reverb.channel}, {"on", true}}}}});
+	REQUIRE(app.appUi().openChannelSettings(guitar.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	REQUIRE(app.waitUntil([&] { return strips(app, window) == std::vector<uint64_t>{guitar.channel}; }));
+
+	// Direct Routing and Cue Sends are hidden until Set up Window Layout shows them.
+	click(app, window, "#mixer-layout");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-layout-pane").size() == 1; }));
+	for (const char* section : {"directRouting", "cueSends"})
+	{
+		const std::string inWindow = std::string("[section=") + section + "]";
+		if (has(element(app, window, inWindow), "hidden"))
+		{
+			click(app, window, std::string("#mixer-layout-pane [setup-section=") + section + "]");
+			REQUIRE(app.waitUntil([&] { return !has(element(app, window, inWindow), "hidden"); }));
+		}
+	}
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = app.ui().dom(window, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector << ": " << found[0].dump());
+		CHECK(test::translatedTree(found[0]));
+	};
+	audit("#mixer-layout-pane");
+	app.ui().key(window, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+
+	audit(".mixer.channel-settings");
+	click(app, window, "#settings-functions");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, window, "#settings-functions-menu");
+			return found.size() == 1 && has(found[0], "open");
+		}));
+	audit("#settings-functions-menu");
 }

@@ -2,6 +2,8 @@
 #include "testutils/heldjob.h"
 
 #include "engine/engine.h"
+#include "engine/plugins/hostmanager.h"
+#include "testutils/commandholds.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -40,6 +42,29 @@ namespace gnubase::test
 			INFO(command << ": " << result.error);
 			REQUIRE(result.ok());
 			return result.value;
+		}
+
+		// Waits until now returns status and still does once the graph is built with the plugin.
+		void waitForStatus(engine::Client& client, const engine::Json& slot, const std::string& status,
+			const std::function<std::string()>& now)
+		{
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+			for (;;)
+			{
+				std::string current = now();
+				while (current != status && std::chrono::steady_clock::now() < deadline)
+				{
+					std::this_thread::sleep_for(std::chrono::milliseconds(1));
+					current = now();
+				}
+				INFO("slot " << slot << "'s plugin is " << current << ", not " << status);
+				REQUIRE(current == status);
+				run(client, "audio.updatePlugins", engine::Json::object());
+				// What changed while the plugin loaded, such as its side-chain switch, may take it out of the graph
+				// again.
+				if (now() == status)
+					return;
+			}
 		}
 	}
 
@@ -181,18 +206,37 @@ namespace gnubase::test
 
 	void waitForPlugin(engine::Client& client, const engine::Json& slot, const std::string& status)
 	{
-		const auto now = [&client, &slot]
-		{ return run(client, "plugin.get", {{"slot", slot}}).at("slot").at("status").get<std::string>(); };
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-		std::string current = now();
-		while (current != status && std::chrono::steady_clock::now() < deadline)
-		{
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
-			current = now();
-		}
-		INFO("slot " << slot << "'s plugin is " << current << ", not " << status);
-		REQUIRE(current == status);
-		run(client, "audio.updatePlugins", engine::Json::object());
+		waitForStatus(client, slot, status, [&client, &slot]
+			{ return run(client, "plugin.get", {{"slot", slot}}).at("slot").at("status").get<std::string>(); });
+	}
+
+	void waitForInstrument(engine::Client& client, const engine::Json& channel)
+	{
+		// plugin.get knows inserts only.
+		waitForStatus(client, channel, "active", [&client, &channel]
+			{ return run(client, "plugin.sideChainRouting", {{"slot", channel}}).at("status").get<std::string>(); });
+	}
+
+	void setPatientDeadlines(engine::Engine& engine)
+	{
+		plugin::remote::Deadlines patient;
+		patient.realtimeMinimum = patient.offline;
+		patient.realtimeMaximum = patient.offline;
+		engine.pluginHosts().setDeadlines(patient);
+	}
+
+	void whileCommandsHeld(engine::Engine& engine, const std::function<void()>& during)
+	{
+		// The command keeps the holds alive while it waits in them, also when during fails.
+		const auto holds = std::make_shared<CommandHolds>();
+		engine.registerCommand({"test.holdCommands", 1, "Waits for the test to release it.",
+								   engine::CommandInfo{}.parameters, engine::Json::object(), false},
+			[holds](engine::CommandContext&) { return holds->hold(); });
+		engine::Client holder(engine, "holder");
+		const ReleaseHolds releaseHolds{*holds};
+		holder.send("test.holdCommands");
+		REQUIRE(holds->waitEntered(1));
+		during();
 	}
 
 	engine::Json whileHeld(engine::Engine& engine, engine::Client& client, const std::string& command,

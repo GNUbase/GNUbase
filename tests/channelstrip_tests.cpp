@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/audio/automation.h"
+#include "engine/audio/eqresponse.h"
 #include "engine/audio/stripsections.h"
 #include "engine/document/serialize.h"
 #include "engine/document/stripparameters.h"
@@ -9,6 +10,7 @@
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
@@ -219,7 +221,8 @@ TEST_CASE("channel.set changes the strip's sections, checks them, undoes them an
 	CHECK(changed.at("pre").at("lowCut") == Json({{"on", true}, {"frequency", 20.0}, {"slope", 24}}));
 	CHECK(changed.at("eq").at("bands")[3].at("type") == "highCut");
 	CHECK(changed.at("eq").at("bands")[3].at("frequency") == 8000.0);
-	CHECK(changed.at("strip").at("limiter") == Json({{"on", true}, {"threshold", -3.0}, {"release", 50.0}}));
+	CHECK(changed.at("strip").at("limiter") ==
+		Json({{"on", true}, {"type", "brickwall"}, {"threshold", -3.0}, {"release", 50.0}}));
 	const Json before = run(strip.client, "project.get");
 
 	const auto refused = [&strip](Json parameters, const std::string& reason)
@@ -562,10 +565,11 @@ TEST_CASE("a bus limiter reports and applies its look-ahead only while enabled",
 		const auto state = std::make_shared<ChannelState>();
 		for (const bool enabled : {false, true, false})
 		{
-			ChannelSections settings;
-			settings.limiter.on = enabled;
-			settings.limiter.threshold = -20.0;
-			BusStrip strip(state, 0.0, settings);
+			RenderBus bus;
+			bus.sections.limiter.on = enabled;
+			bus.sections.limiter.threshold = -20.0;
+			state->automation.setAutomation(busAutomation(bus, 0.0));
+			BusStrip strip(state, enabled);
 			strip.prepareFor(sampleRate, 256);
 			const auto latency = enabled ? static_cast<uint32_t>(sampleRate / 1000.0) : 0;
 			CHECK(strip.latency() == latency);
@@ -585,6 +589,43 @@ TEST_CASE("a bus limiter reports and applies its look-ahead only while enabled",
 			}
 		}
 	}
+}
+
+TEST_CASE("a bus takes its volume at once in its first block, and later volumes glide (#2950)", "[unit]")
+{
+	const auto state = std::make_shared<ChannelState>();
+	const bool playing = GENERATE(false, true);
+	// Each strip is the bus's processor in a graph of its own; the state is what the graphs share.
+	const auto play = [&state](double volume, bool rolling)
+	{
+		RenderBus bus;
+		bus.volume = volume;
+		std::unique_ptr<ChannelAutomation> automation = busAutomation(bus, 6.0);
+		for (PlayedLane& lane : automation->lanes)
+			for (const PlayedLane& old : state->automation.latest().lanes)
+				lane.smooth = lane.smooth ||
+					(lane.glides() && lane.target == old.target && lane.points.empty() && old.points.empty() &&
+						lane.staticValue != old.staticValue);
+		state->automation.setAutomation(std::move(automation));
+		BusStrip strip(state, false);
+		strip.prepareFor(48000.0, 512);
+		std::vector<float> audio(512, 1.0F);
+		float* const channels[] = {audio.data()};
+		graph::EventBuffer events;
+		const graph::TransportSegment segment{0, 512, 0};
+		const graph::TransportBlock transport{rolling, 0, rolling ? &segment : nullptr, rolling ? 1U : 0U};
+		strip.process({channels, 1, 512, events, events, transport});
+		return audio;
+	};
+	const auto gain = [](double volume) { return static_cast<float>(volumeGain(volume)); };
+	const std::vector<float> first = play(-12.0, playing);
+	CHECK(first.front() == gain(-12.0));
+	CHECK(std::count(first.begin(), first.end(), gain(-12.0)) == 512);
+	const std::vector<float> changed = play(6.0, true); // over 5 ms, 240 frames
+	CHECK(changed.front() < 0.3F);
+	CHECK(changed[120] > changed.front());
+	CHECK(changed[120] < gain(6.0));
+	CHECK(changed.back() == gain(6.0));
 }
 
 TEST_CASE("the strip's limiter delays only while its look-ahead counts in the channel's latency", "[unit]")
@@ -635,4 +676,74 @@ TEST_CASE("the strip's limiter delays only while its look-ahead counts in the ch
 		else
 			CHECK(limited[i] <= ceiling); // no sample leaves above the threshold
 	CHECK_THAT(limited.back(), WithinAbs(ceiling, 1e-6));
+}
+
+TEST_CASE("the equalizer's computed response is what the engine does to the sound", "[integration]")
+{
+	// Every kind of band, both cuts, and what a bypass leaves of them.
+	const Json settings = GENERATE(Json::parse(R"({"eq": {"bands": [{"band": 1, "on": true, "gain": 6.0},
+			{"band": 2, "on": true, "frequency": 700.0, "gain": -9.0, "q": 2.0},
+			{"band": 3, "on": true, "frequency": 3000.0, "gain": 12.0, "q": 0.5}, {"band": 4, "on": true, "gain": -5.0}]},
+			"pre": {"gain": 0.0}})"),
+		Json::parse(R"({"eq": {"bands": [{"band": 1, "on": true, "type": "lowCut", "frequency": 200.0},
+			{"band": 4, "on": true, "type": "highCut", "frequency": 6000.0}]},
+			"pre": {"lowCut": {"on": true, "frequency": 60.0, "slope": 24},
+				"highCut": {"on": true, "frequency": 9000.0, "slope": 6}}})"),
+		Json::parse(R"({"eq": {"bypass": true, "bands": [{"band": 2, "on": true, "gain": 20.0}]},
+			"pre": {"lowCut": {"on": true, "frequency": 500.0, "slope": 24}}})"));
+	const std::vector<double> frequencies = {50.0, 200.0, 700.0, 2000.0, 8000.0, 14000.0};
+	const std::vector<double> computed = eqResponse(sectionsFromJson(settings), 48000.0, frequencies);
+	REQUIRE(computed.size() == frequencies.size());
+	for (size_t i = 0; i < frequencies.size(); ++i)
+	{
+		INFO(settings.dump() << " at " << frequencies[i] << " Hz");
+		Strip strip(frequencies[i], -30.0);
+		const double before = strip.measure().at("rmsDb").get<double>();
+		strip.set(settings);
+		CHECK_THAT(strip.measure().at("rmsDb").get<double>() - before, WithinAbs(computed[i], 0.05));
+	}
+}
+
+TEST_CASE("meter.get tells by how much the strip's gate, compressor and limiter reduce the level", "[integration]")
+{
+	const std::string direction = GENERATE("", "output"); // a channel's strip and an output bus's
+	Strip strip(1000.0, -6.0, direction);
+	const auto reductions = [&strip]
+	{
+		strip.measure();
+		const Json channels =
+			run(strip.client, "meter.get", {{"channels", {strip.targetBus != 0 ? strip.targetBus : strip.channel}}})
+				.at("channels");
+		REQUIRE(channels.size() == 1);
+		return channels[0].at("gainReduction");
+	};
+	CHECK(reductions() ==
+		Json{{"gate", nullptr}, {"compressor", nullptr}, {"limiter", nullptr}, {"tools", nullptr},
+			{"saturation", nullptr}});
+
+	// Below the compressor's threshold and the limiter's, and above the gate's, they pass the signal on.
+	strip.set({{"strip",
+		{{"gate", {{"on", true}, {"threshold", -20.0}, {"range", -40.0}}},
+			{"compressor", {{"on", true}, {"threshold", 0.0}, {"ratio", 4.0}}},
+			{"limiter", {{"on", true}, {"threshold", -3.0}}}}}});
+	Json now = reductions();
+	CHECK_THAT(now.at("gate").get<double>(), WithinAbs(0.0, 0.01));
+	CHECK(now.at("compressor") == 0.0);
+	CHECK_THAT(now.at("limiter").get<double>(), WithinAbs(0.0, 0.01));
+
+	// 14 dB over the compressor's threshold at 4:1 are 10.5 dB less, which the makeup gain doesn't count in.
+	strip.set({{"strip", {{"compressor", {{"threshold", -20.0}, {"attack", 0.1}, {"makeup", 6.0}}}}}});
+	CHECK_THAT(reductions().at("compressor").get<double>(), WithinAbs(10.5, 0.2));
+	// Nothing opens the gate: it closes to its range, and what comes after it has nothing to reduce.
+	strip.set({{"strip", {{"gate", {{"threshold", -3.0}, {"release", 10.0}}}, {"compressor", {{"release", 10.0}}}}}});
+	now = reductions();
+	CHECK_THAT(now.at("gate").get<double>(), WithinAbs(40.0, 0.1));
+	CHECK_THAT(now.at("compressor").get<double>(), WithinAbs(0.0, 0.01));
+	// The limiter takes the 14 dB over its threshold.
+	strip.set(
+		{{"strip", {{"gate", {{"on", false}}}, {"compressor", {{"on", false}}}, {"limiter", {{"threshold", -20.0}}}}}});
+	now = reductions();
+	CHECK_THAT(now.at("limiter").get<double>(), WithinAbs(14.0, 0.05));
+	CHECK(now.at("gate").is_null());
+	CHECK(now.at("compressor").is_null());
 }

@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -48,6 +49,10 @@ namespace gnubase::ui
 
 	// A color as "#rrggbb" for TimeSpan::color: opaque, or 0 if it isn't one.
 	uint32_t spanColor(const std::string& text);
+
+	// The major key signature in fifths for a project root key name ("C" 0, "G" 1, "F" -1, "C#" -5, "G#" -4, ...),
+	// 0 for none: sharps positive, flats negative, taking the enharmonic key with fewer accidentals.
+	int keySignatureForRoot(const std::string& rootKey);
 
 	// Base of the canvas elements. The attributes start (the timeline position at the left edge, default 0) and scale
 	// (units per dp, default 1) are the time axis, or start and end (the position at the right edge, past start),
@@ -112,6 +117,8 @@ namespace gnubase::ui
 		OwnColors ownColors();
 		// event-inset in pixels.
 		float eventInset();
+		// event-radius in pixels.
+		float eventRadius();
 		void OnRender() override;
 		void OnAttributeChange(const Rml::ElementAttributes& changed) override;
 		void OnPropertyChange(const Rml::PropertyIdSet& changed) override;
@@ -130,7 +137,7 @@ namespace gnubase::ui
 
 		double m_start = 0.0;
 		double m_scale = 1.0;
-		double m_end = 0.0; // the end attribute, or 0 without one
+		double m_end = 0.0; // the end attribute, or m_start without one
 		double m_scrollTop = 0.0;
 		bool m_dirty = true;
 		Frame m_built;
@@ -146,7 +153,8 @@ namespace gnubase::ui
 	// <event-lanes>: rows of rectangles, such as the events of tracks or the notes of a key editor (one lane per
 	// pitch). Fills them with color, or with their own color if they have one at own-fill-opacity, outlined by
 	// stroke-color, or an own color with own-color-tint over it, event-inset off their lane's edges. An own-color-tint
-	// outlines events with a color in stroke-width even if stroke-color is transparent. The attribute body-opacity (0
+	// outlines events with a color in stroke-width even if stroke-color is transparent. event-radius rounds the events'
+	// corners (#3365). The attribute body-opacity (0
 	// to 1, 1 by default; the event display's Event Opacity, #1313) makes the bodies more transparent, not the
 	// outlines.
 	class EventLanes final : public Canvas
@@ -176,7 +184,8 @@ namespace gnubase::ui
 	// <event-names>: the names of events at their top left, in color and the element's font, event-inset off the lane's
 	// top (in lanes high enough for a line then) and a quarter em in from the event's left edge (#1313). A name that
 	// doesn't fit its event is cut to the characters that fit, or left out with the attribute hide-truncated; a name of
-	// which no character fits is left out.
+	// which no character fits is left out. A stroke-color puts a plate in that color, rounded by event-radius, behind
+	// each name, so that it reads over a waveform (#3365).
 	class EventNames final : public Canvas
 	{
 	public:
@@ -219,7 +228,12 @@ namespace gnubase::ui
 	// attribute brightness (0 to 1, 0.5 by default; the event display's Note Brightness) draws the notes brighter or
 	// dimmer (brightened), controller-brightness (Controller Brightness) the controllers. A part with drums shows its
 	// notes as drum symbols: diamonds a line high, at least 4 dp, centred on their starts inside the part's box, in
-	// rows in its drum map's order, as the drum editor has them.
+	// rows in its drum map's order, as the drum editor has them. A part with scores (Part Data Mode Scores) shows its
+	// notes as noteheads with stems on a five-line staff in stroke-color, the clef chosen from their range, with
+	// ledger lines past it, hollow heads for half and whole notes, flags or beams for shorter notes grouped by the
+	// part's time signature, and key-aware spellings and accidentals from its key signature, the noteheads inside the
+	// part's box. With a drum map (percussion) the notation has a percussion clef and each note its sound's display
+	// note, notehead, voice and technique, without accidentals; sounds without an instrument type don't show.
 	class PartContents final : public Canvas
 	{
 	public:
@@ -228,11 +242,47 @@ namespace gnubase::ui
 			double start = 0.0;
 			double length = 0.0;
 			int pitch = 0;
+			int64_t ticks = 0;       // its position in project ticks, for beams
+			int64_t lengthTicks = 0; // its length in project ticks, for its note value
 		};
 		struct Controller
 		{
 			double position = 0.0;
 			double value = 0.0; // 0 to 1
+		};
+		// The notehead sets of a drum map's sounds, in the order of engine::midi::g_drumNoteheads: each has a hollow
+		// or ringed head for half and whole notes.
+		enum class Notehead : uint8_t
+		{
+			Default,
+			Circled,
+			X,
+			CircleX,
+			Plus,
+			Diamond,
+			TriangleUp,
+			TriangleDown,
+			TriangleLeft,
+			TriangleRight,
+			Slash,
+			Rectangular,
+		};
+		// What marks a drum sound's playing technique, on the notehead's side away from the stem.
+		enum class TechniqueMark : uint8_t
+		{
+			None,
+			Open,     // a ring
+			HalfOpen, // a ring with a line through it
+			Closed,   // a plus, also for muted
+		};
+		// How notation shows a drum sound's notes: its map's score settings (reference manual p. 1237, #1838).
+		struct DrumNotation
+		{
+			bool shown = false; // it has an instrument type
+			int displayNote = 0;
+			Notehead notehead = Notehead::Default;
+			size_t voice = 0; // 0 to 3, whose stems and beams the notes share: even ones up, odd ones down
+			TechniqueMark mark = TechniqueMark::None;
 		};
 		struct Part
 		{
@@ -244,7 +294,18 @@ namespace gnubase::ui
 			std::vector<int> drumRows;           // by pitch, its sound's row in the drum map's order, from 0 at the top
 			uint64_t id = 0;                     // the part's id, for a drag that moves it
 			bool muted = false;
+			bool scores = false;  // its notes as notation on a staff
+			int keySignature = 0; // sharps positive, flats negative, for spelling notes
+			int beats = 4;        // the time signature at its start, for grouping beams
+			int beatType = 4;
+			// By pitch, how the track's drum map has notation show its sounds, or none without a map.
+			std::shared_ptr<const std::vector<DrumNotation>> percussion = nullptr;
 
+			// How notation shows a note's sound; null without a drum map.
+			const DrumNotation* drum(const Note& note) const
+			{
+				return percussion == nullptr ? nullptr : &percussion->at(static_cast<size_t>(note.pitch));
+			}
 			double end() const { return start + length; }
 			// A note's row, the highest at the top: its pitch, or with drums its row in the drum map's order.
 			int row(const Note& note) const
@@ -269,11 +330,13 @@ namespace gnubase::ui
 		bool drawsWith(const Rml::ElementAttributes& changed) const override;
 
 	private:
-		// What setLanes works out for each part: its pitch range and its longest note.
+		// What setLanes works out for each part: its pitch range, its spelled diatonic range and its longest note.
 		struct Range
 		{
 			int lowest = 0;
 			int highest = 0;
+			int lowestStep = 41;
+			int highestStep = 41;
 			double longest = 0.0;
 		};
 
@@ -370,12 +433,22 @@ namespace gnubase::ui
 		// Virgin territory instead of initial values (engine::Project::virginTerritory).
 		void setVirginTerritory(bool on);
 		bool virginTerritory() const { return m_virginTerritory; }
+		// The value up to the first point, where the curve jumps to it, instead of the first point's: a trim curve's 0
+		// dB (reference manual p. 888). Without points, a level line there.
+		void setLevelBefore(std::optional<double> value);
+		std::optional<double> levelBefore() const { return m_levelBefore; }
+		// The segment from this point to the next with its Bézier handle half way along it (reference manual p. 874),
+		// a square filled with color around stroke-color. setPoints keeps it.
+		void setBendHandle(std::optional<size_t> point);
+		std::optional<size_t> bendHandle() const { return m_bendHandle; }
 
 	protected:
 		void build(const Frame& frame, Rml::TexturedMeshList& meshes) override;
 
 	private:
 		std::vector<CurvePoint> m_points;
+		std::optional<size_t> m_bendHandle;
+		std::optional<double> m_levelBefore;
 		bool m_handles = false;
 		bool m_dashed = false;
 		bool m_virginTerritory = false;

@@ -29,14 +29,14 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="backup.title">
+<body data-i18n-help="help.dialog.backupProgress" data-i18n-document-title="backup.title">
 	<dialog id="backup-progress-dialog">
 		<div class="dialog-titlebar" data-i18n="backup.title"/>
 		<div class="row" data-i18n="backup.running"/>
 		<div class="row"><progress id="backup-progress" value="0"/></div>
 		<div class="row" id="backup-progress-file" data-i18n-user=""></div>
 		<div class="row buttons">
-			<button result="cancel" data-i18n="common.cancel"/>
+			<button result="cancel" data-i18n="common.cancel" data-i18n-help="help.dialog.backupProgress.cancel"/>
 		</div>
 	</dialog>
 </body>

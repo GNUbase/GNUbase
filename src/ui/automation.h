@@ -2,10 +2,12 @@
 #pragma once
 
 #include "engine/schema.h"
+#include "ui/accessibility.h"
 #include "ui/renderer.h"
 #include "ui/shell.h"
 
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <future>
 #include <memory>
@@ -66,6 +68,12 @@ namespace gnubase::ui
 		// mouse (ui/cursors.h), empty for the OS's arrow.
 		engine::Json windows();
 
+		// How long the shell's last frames took (Shell::frameTimes, #3177): count, the frames since the start or since
+		// clear, and of the last FrameTimes::g_kept ones the median, the 95th percentile and the maximum, in
+		// milliseconds, of the period from frame to frame, the whole frame and its parts input, tasks, update and
+		// draw. clear forgets them after reading.
+		engine::Json frames(bool clear);
+
 		// {"elements": [...]}: the window's documents, or the elements the CSS selector matches in them, as trees of
 		// elements with tag, id, classes, the other attributes, a form control's value, a drop-down list's options
 		// (each its value, text, whether it's selected and userData when it's marked data-i18n-user), pseudo-classes
@@ -73,6 +81,15 @@ namespace gnubase::ui
 		// (all if it's negative). Text is a child
 		// {"text": ...}; an element whose children are left out has its text instead.
 		engine::Json dom(std::optional<WindowId> window, const std::string& selector, int depth);
+
+		// {"window": {...}}: what a screen reader gets of the window (ui/accessibility.h): its controls and texts as a
+		// tree of nodes with id, role, name, value, states, box and children (#1921).
+		engine::Json accessibility(std::optional<WindowId> window);
+
+		// Does to a node of that tree, by its id, what a screen reader can: "press", "focus", "increment" or
+		// "decrement". Returns an empty object; throws std::invalid_argument for a node that is gone, disabled or can't
+		// do that.
+		engine::Json act(std::optional<WindowId> window, uint64_t node, const std::string& action);
 
 		// The window as it looks, or the element's border box in it. The element must be visible.
 		Image screenshot(std::optional<WindowId> window, const Target& element);
@@ -124,7 +141,8 @@ namespace gnubase::ui
 		// whatever the modifiers then. Returns {"focus": ...}, the element with the keyboard focus, or null.
 		engine::Json key(std::optional<WindowId> window, const std::string& keys, KeyAction action = KeyAction::Press);
 
-		// Types the UTF-8 text into the element with the focus. Returns the focus, as key does.
+		// Types the UTF-8 text into the element with the focus. Returns the focus, as key does. Throws while the
+		// window's text input is off (WindowSystem::textInputActive), as the user's typing never arrives then.
 		engine::Json text(std::optional<WindowId> window, const std::string& text);
 
 		// Asks to close the window as its close button does (Shell::requestClose): the main window asks to quit, a
@@ -140,11 +158,19 @@ namespace gnubase::ui
 		// there, e.g. winding (#2143). Returns an empty object; throws std::invalid_argument for another action.
 		engine::Json arrange(std::optional<WindowId> window, const std::string& action);
 
+		// The menus in the OS's menu bar (Shell::systemMenuBar): {"menus": [...]}, each menu and item with its text,
+		// and an item with its key, whether it is enabled and checked, and its submenu's items; a separator is empty.
+		// With a path, the texts from a menu to an item, chooses that item, as the user would; it runs in the shell's
+		// next step, so the menus returned are those before. Throws std::invalid_argument if the menus are in the
+		// windows only, or for an item that isn't there, is disabled or has a submenu.
+		engine::Json menuBar(const std::vector<std::string>& path);
+
 	private:
 		// The window, or the main window.
 		Window& resolve(std::optional<WindowId> window);
 
 		Shell& m_shell;
+		Accessibility m_accessibility;
 	};
 
 	// Runs task on the UI thread through Shell::postQuietly and returns what it returned, or throws what it threw: it

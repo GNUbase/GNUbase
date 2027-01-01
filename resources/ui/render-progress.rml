@@ -6,7 +6,7 @@
 	<title>Rendering Audio</title>
 	<link type="text/rcss" href="../styles/render-progress.rcss"/>
 </head>
-<body data-i18n-document-title="render.progressTitle">
+<body data-i18n-help="help.dialog.renderProgress" data-i18n-document-title="render.progressTitle">
 	<dialog id="render-progress-dialog">
 		<div class="dialog-titlebar" data-i18n="render.progressTitle"/>
 		<div class="row" id="render-progress-message" data-i18n="render.progressMessage"/>
@@ -14,7 +14,7 @@
 		<div class="row" id="render-progress-file" data-i18n-user=""/>
 		<div class="row" id="render-progress-time" data-i18n="render.estimating"/>
 		<div class="row buttons">
-			<button result="cancel" data-i18n="common.cancel"/>
+			<button result="cancel" data-i18n="common.cancel" data-i18n-help="help.dialog.renderProgress.cancel"/>
 		</div>
 	</dialog>
 </body>

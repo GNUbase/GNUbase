@@ -10,6 +10,7 @@
 #include "engine/dawproject/dawproject.h"
 #include "engine/document/channelformat.h"
 #include "engine/document/document.h"
+#include "engine/document/offlineprocessing.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/document/warp.h"
@@ -109,6 +110,48 @@ namespace gnubase::engine
 			return uses;
 		}
 
+		// Refuses to remove a clip that a sampler track or a drum pad plays.
+		void requireNoInstrument(const Project& project, ObjectId id)
+		{
+			const std::string name = "clip \"" + find(project.clips, id, "clip").name + "\"";
+			for (const auto& entry : project.channels)
+			{
+				const Channel& channel = entry.second; // C++17 lambdas can't capture structured bindings
+				forEveryInstrumentClip(channel,
+					[&](ObjectId clip)
+					{
+						require(clip != id,
+							name + " is played by " + (channel.sample == id ? "sampler" : "drum") + " track \"" +
+								project.trackById.at(channel.track).name + "\"");
+					});
+			}
+		}
+
+		// Refuses to remove a clip that a locked event (or one in a locked part) plays, and without withEvents one that
+		// any audio event plays.
+		void requireRemovableEvents(const Project& project, ObjectId id, bool withEvents)
+		{
+			const std::string name = "clip \"" + find(project.clips, id, "clip").name + "\"";
+			std::set<ObjectId> lockedParts;
+			forEveryEventAndPart(
+				project, [](const AudioEvent&, bool) {},
+				[&lockedParts](const AudioPart& part, bool)
+				{
+					if (part.lock)
+						lockedParts.insert(part.id);
+				},
+				[](const MidiPart&, bool) {});
+			forEveryAudioEvent(project,
+				[&](const AudioEvent& event)
+				{
+					if (event.clip != id)
+						return;
+					require(withEvents, name + " is used by events; withEvents removes them too");
+					require(!isLocked(project, event) && lockedParts.count(event.part) == 0,
+						name + " is used by the locked event " + idText(event.id));
+				});
+		}
+
 		// Positions in a file's sample frames at the rate a media file had, in frames at the rate it has now.
 		struct Rescale
 		{
@@ -189,6 +232,14 @@ namespace gnubase::engine
 									 }),
 				clip.hitpoints.end());
 			clip.hitpointFilter.minimumLength = rescale(clip.hitpointFilter.minimumLength);
+			for (ClipPitchSegment& segment : clip.pitchSegments)
+			{
+				segment.start = rescale(segment.start);
+				segment.end = std::min(rescale(segment.end), rescale.length);
+			}
+			clip.pitchSegments.erase(std::remove_if(clip.pitchSegments.begin(), clip.pitchSegments.end(),
+										 [](const ClipPitchSegment& segment) { return segment.start >= segment.end; }),
+				clip.pitchSegments.end());
 			clip.regions.erase(std::remove_if(clip.regions.begin(), clip.regions.end(),
 								   [&](ClipRegion& region)
 								   {
@@ -199,6 +250,42 @@ namespace gnubase::engine
 				clip.regions.end());
 			std::sort(clip.regions.begin(), clip.regions.end(), [](const ClipRegion& a, const ClipRegion& b)
 				{ return a.start != b.start ? a.start < b.start : a.id < b.id; });
+		}
+
+		// The processes of a clip whose source file changed: their sections and envelope points are in its frames,
+		// scaled without rounding so that a position between two frames stays there.
+		void rescaleProcesses(Clip& clip, const Rescale& rescale)
+		{
+			const auto moved = [&rescale](double frame) { return frame * rescale.ratio; };
+			const auto length = static_cast<double>(rescale.length);
+			const auto position = [&](OfflinePosition& at)
+			{
+				at.frame = std::clamp(moved(at.frame), 0.0, length);
+				if (at.silence != 0)
+					at.offset = std::max(0.0, moved(at.offset));
+			};
+			for (OfflineProcess& process : clip.processes)
+			{
+				position(process.start);
+				if (process.type == "insertSilence")
+					process.end = process.start;
+				else
+					position(process.end);
+				if (process.type == "envelope")
+				{
+					Json settings = Json::parse(process.settings);
+					for (Json& point : settings.at("points"))
+					{
+						point["position"] =
+							frameJson(std::clamp(moved(point.at("position").get<double>()), 0.0, length));
+						if (const auto silence = point.find("positionSilence");
+							silence != point.end() && silence->is_object() && silence->contains("offset"))
+							silence->at("offset") =
+								frameJson(std::max(0.0, moved(silence->at("offset").get<double>())));
+					}
+					process.settings = settings.dump();
+				}
+			}
 		}
 
 		void rescaleRange(time::Samples& offset, time::Samples& length, const Rescale& rescale)
@@ -252,15 +339,20 @@ namespace gnubase::engine
 		{
 			const auto rescaleOf = [&project, &rescales](ObjectId clip) -> const Rescale*
 			{
-				const auto found = rescales.find(project.clips.at(clip).media);
-				return found == rescales.end() ? nullptr : &found->second;
+				const auto media = rescales.find(project.clips.at(clip).media);
+				return media == rescales.end() ? nullptr : &media->second;
 			};
 			for (auto& [id, clip] : project.clips)
-				if (const Rescale* rescale = rescaleOf(id))
-				{
+			{
+				const Rescale* rescale = rescaleOf(id);
+				const auto source = rescales.find(clip.sourceMedia);
+				if (rescale != nullptr)
 					rescaleClip(clip, *rescale);
+				if (source != rescales.end())
+					rescaleProcesses(clip, source->second);
+				if (rescale != nullptr || source != rescales.end())
 					context.emit("clip.changed", {{"clip", toJson(project, clip)}});
-				}
+			}
 			// Crossfades' outLength is in the frames of the event they come from, so read those before changing.
 			// Inactive track versions' events play the media too.
 			std::map<ObjectId, const Rescale*> eventRescales;
@@ -430,6 +522,8 @@ namespace gnubase::engine
 					missing.push_back(media.id);
 					continue;
 				}
+				// Used where it is: an export made before the last save is no new file.
+				forgetOlderWrittenFile(*fits);
 				relink.push_back(
 					{{"media", media.id}, {"path", fits->u8string()}, {"from", media.path}, {"length", frames}});
 				found.push_back(media.id);
@@ -468,8 +562,8 @@ namespace gnubase::engine
 		};
 
 		// The media files that media.conform converts: the ones the media parameter names, each once, or every one
-		// that isn't missing; those at the project's sample rate are left out. A media file given that is missing is
-		// refused.
+		// that isn't missing; those at the project's sample rate, silent video files and files that a video event
+		// plays (whose picture a WAV file would lose) are left out. A media file given that is missing is refused.
 		std::vector<Conversion> conversionsOf(const Project& project, const Json& parameters)
 		{
 			// Each media file once: a second pass would convert the converted file and lose the first ratio.
@@ -478,7 +572,9 @@ namespace gnubase::engine
 			for (const ObjectId id : mediaIds(project, parameters))
 			{
 				const MediaFile& media = project.media.at(id);
-				if (media.sampleRate == project.sampleRate)
+				const bool playsVideo = std::any_of(project.videoEvents.begin(), project.videoEvents.end(),
+					[id](const auto& entry) { return entry.second.media == id; });
+				if (media.sampleRate == project.sampleRate || media.channels == 0 || playsVideo)
 					continue;
 				if (missing(media))
 				{
@@ -553,6 +649,7 @@ namespace gnubase::engine
 				relinked.push_back(id);
 			}
 			rescaleUses(project, context, rescales);
+			requireProcessedSourcesMatch(project);
 			return Json{{"relinked", std::move(relinked)}, {"skipped", std::move(skipped)}};
 		}
 
@@ -666,13 +763,9 @@ namespace gnubase::engine
 			const std::string& projectFile, const fs::path& settingsDirectory)
 		{
 			std::set<files::FileIdentity> used;
-			// The project's paths may be relative to the working folder, as media.add and loads take them; a project
-			// file read without extracting keeps its entries' names inside it as relative paths, which aren't files.
-			bool fromFile = false;
-			const auto use = [&used, &fromFile](const std::string& path)
+			// The project's paths may be relative to the working folder, as media.add and loads take them.
+			const auto use = [&used](const std::string& path)
 			{
-				if (fromFile && fs::u8path(path).is_relative())
-					return;
 				if (const auto identity = files::fileIdentity(fs::u8path(path)))
 					used.insert(*identity);
 			};
@@ -683,14 +776,10 @@ namespace gnubase::engine
 				if (!track.picture.empty())
 					use(track.picture);
 			};
-			const auto useProject = [&](const Project& uses)
-			{
-				for (const auto& [id, media] : uses.media)
-					use(media.path);
-				for (const auto& [id, track] : uses.trackById)
-					useTrack(track);
-			};
-			useProject(project);
+			for (const auto& [id, media] : project.media)
+				use(media.path);
+			for (const auto& [id, track] : project.trackById)
+				useTrack(track);
 			for (const HistoryStep& step : history.steps())
 			{
 				for (const ObjectChange<MediaFile>& change : step.change.media)
@@ -702,20 +791,9 @@ namespace gnubase::engine
 						if (track->has_value())
 							useTrack(**track);
 			}
-			// The project file and the templates may refer to files they don't embed (project.saveTemplate never
-			// embeds). One that can't be read keeps every file.
-			fromFile = true;
-			const auto useFile = [&useProject](const fs::path& file)
-			{
-				try
-				{
-					useProject(loadDawProject(file.u8string(), {}, false));
-				}
-				catch (const std::exception& failure)
-				{
-					throw CommandError("can't tell which files " + file.u8string() + " uses: " + failure.what());
-				}
-			};
+			// The project file, its other versions and the templates may refer to files they don't embed
+			// (project.saveTemplate never embeds). One that can't be read keeps every file.
+			std::vector<fs::path> projectFiles;
 			const auto endsWith = [](const std::string& name, const std::string& end)
 			{ return name.size() > end.size() && name.compare(name.size() - end.size(), end.size(), end) == 0; };
 			std::vector<fs::path> folders;
@@ -724,8 +802,9 @@ namespace gnubase::engine
 			{
 				const fs::path file = fs::u8path(projectFile);
 				folders.push_back(extractedMediaFolderFor(file));
+				projectFiles = projectFilesIn(file.parent_path());
 				if (fs::exists(file, error) || error)
-					useFile(file);
+					projectFiles.push_back(file); // whatever its extension is
 			}
 			if (!settingsDirectory.empty())
 			{
@@ -733,7 +812,7 @@ namespace gnubase::engine
 					fs::directory_iterator(settingsDirectory / "Project Templates", error))
 				{
 					if (entry.path().extension() == ".dawproject" && entry.is_regular_file(error))
-						useFile(entry.path());
+						projectFiles.push_back(entry.path());
 				}
 				for (const fs::directory_entry& entry :
 					fs::directory_iterator(settingsDirectory / "Track Presets", error))
@@ -742,6 +821,8 @@ namespace gnubase::engine
 						folders.push_back(entry.path());
 				}
 			}
+			for (const files::FileIdentity& file : filesReferredBy(projectFiles))
+				used.insert(file);
 			std::vector<std::pair<fs::path, fs::path>> unused;
 			for (const fs::path& folder : folders)
 				for (const fs::directory_entry& entry : fs::recursive_directory_iterator(folder, error))
@@ -763,6 +844,51 @@ namespace gnubase::engine
 		}
 	}
 
+	std::set<files::FileIdentity> filesReferredBy(const std::vector<fs::path>& projectFiles)
+	{
+		std::set<files::FileIdentity> referred;
+		const auto use = [&referred](const std::string& path)
+		{
+			// Read without extracting, an embedded file is its entry's name inside the project file, a relative path.
+			const fs::path file = fs::u8path(path);
+			if (file.empty() || file.is_relative())
+				return;
+			if (const auto identity = files::fileIdentity(file))
+				referred.insert(*identity);
+		};
+		for (const fs::path& file : projectFiles)
+		{
+			try
+			{
+				const Project project = loadDawProject(file.u8string(), {}, false);
+				for (const auto& [id, media] : project.media)
+					use(media.path);
+				for (const auto& [id, track] : project.trackById)
+				{
+					if (track.frozen)
+						use(track.frozen->path);
+					use(track.picture);
+				}
+			}
+			catch (const std::exception& failure)
+			{
+				throw CommandError("can't tell which files " + file.u8string() + " uses: " + failure.what());
+			}
+		}
+		return referred;
+	}
+
+	std::vector<fs::path> projectFilesIn(const fs::path& folder)
+	{
+		std::vector<fs::path> projectFiles;
+		std::error_code error;
+		for (const auto& [in, extension] : {std::pair{folder, ".dawproject"}, std::pair{folder / "Auto Saves", ".bak"}})
+			for (const fs::directory_entry& entry : fs::directory_iterator(in, error))
+				if (foldedName(entry.path().extension()) == extension && entry.is_regular_file(error))
+					projectFiles.push_back(entry.path());
+		return projectFiles;
+	}
+
 	void trimUsesToMedia(Project& project, CommandContext& context, const std::set<ObjectId>& media)
 	{
 		std::map<ObjectId, Rescale> rescales;
@@ -770,6 +896,27 @@ namespace gnubase::engine
 			rescales[id] = {1.0, project.media.at(id).length};
 		if (!rescales.empty())
 			rescaleUses(project, context, rescales);
+	}
+
+	void requireProcessedSourcesMatch(const Project& project)
+	{
+		for (const auto& [id, clip] : project.clips)
+		{
+			if (clip.processes.empty() || clip.sourceMedia == 0)
+				continue;
+			const auto source = project.media.find(clip.sourceMedia);
+			const auto media = project.media.find(clip.media);
+			require(source != project.media.end() && media != project.media.end(),
+				"clip " + idText(id) + " has offline processing without its source and rendered media files");
+			const OfflineMediaMap referenced = offlineMedia(project, clip.processes);
+			require(OfflineFrames(clip.processes, source->second.length, source->second.sampleRate, &referenced)
+						.fits(media->second.length),
+				"media file " + idText(clip.sourceMedia) + " is the source of processed clip " + idText(id) +
+					" and must be as long as before, as its rendered media file " + idText(clip.media) + " is");
+			require(source->second.sampleRate == media->second.sampleRate,
+				"media file " + idText(clip.sourceMedia) + " is the source of processed clip " + idText(id) +
+					" and must have the same sample rate as its rendered media file " + idText(clip.media));
+		}
 	}
 
 	Json ProjectModel::insertClips(Project& project, CommandContext& context)
@@ -828,8 +975,9 @@ namespace gnubase::engine
 			if (warped(clip) && clip.warp.musical)
 			{
 				const time::Ticks insertTicks = project.tempo.toTicks(position, project.sampleRate);
-				const double deltaBeats = definitionBeatAt(project, clip, static_cast<double>(*clip.snapPoint)) -
-					definitionBeatAt(project, clip, 0.0);
+				const double deltaBeats = clip.warp.stretch *
+					(definitionBeatAt(project, clip, static_cast<double>(*clip.snapPoint)) -
+						definitionBeatAt(project, clip, 0.0));
 				const time::Ticks startTicks = std::max<time::Ticks>(
 					0, insertTicks - std::llround(deltaBeats * static_cast<double>(time::g_ticksPerQuarter)));
 				if (track.timeBase == time::TimeBase::Musical)
@@ -852,6 +1000,8 @@ namespace gnubase::engine
 		};
 
 		ObjectId sharedTrack = givenTrack;
+		// Where the clip before ended in project samples, as audioFile.import places files on one track.
+		std::optional<time::Samples> next;
 		for (size_t i = 0; i < clips.size(); ++i)
 		{
 			const Clip& clip = find(project.clips, clips[i], "clip");
@@ -875,7 +1025,11 @@ namespace gnubase::engine
 			{
 				target = newAudioTrack(clip, media);
 			}
-			const time::Position at = alignedPosition(clip, media, project.trackById.at(target));
+			const Track& targetTrack = project.trackById.at(target);
+			// Only the first clip's snap point lands on position; the next ones follow on the same track.
+			const time::Position at = oneTrack && next
+				? time::rebase({time::TimeBase::Linear, *next}, targetTrack.timeBase, project.tempo, project.sampleRate)
+				: alignedPosition(clip, media, targetTrack);
 			Json eventParameters = {{"track", target}, {"clip", clip.id}, {"position", at.value}};
 			if (onGiven && lane > 0)
 				eventParameters["lane"] = lane;
@@ -883,6 +1037,8 @@ namespace gnubase::engine
 				eventParameters["snapPoint"] = *clip.snapPoint;
 			const Json added = run("audioEvent.add", eventParameters).at("event");
 			events.push_back(added.at("id"));
+			if (oneTrack)
+				next = eventSpan(project, project.audioEvents.at(added.at("id").get<ObjectId>())).end;
 		}
 		return {{"tracks", std::move(tracks)}, {"events", std::move(events)}};
 	}
@@ -907,14 +1063,15 @@ namespace gnubase::engine
 		const Json nullableInteger = {{"type", {"integer", "null"}}};
 		const Json clipSchema = objectSchema({{"id", integer}, {"name", string}, {"folder", integer},
 			{"media", integer}, {"used", integer}, {"path", string}, {"sampleRate", number}, {"channels", integer},
-			{"length", integer}, {"missing", boolean}, {"external", boolean}, {"rootKey", string},
+			{"length", integer}, {"missing", boolean}, {"external", boolean}, {"trash", boolean}, {"rootKey", string},
 			{"audioEvents", integer}, {"rootKeysDiffer", boolean}, {"snapPoint", nullableInteger}});
 		add(engine,
 			{"pool.get", 1,
 				"The pool (reference manual pp. 739-744): its folders, and every clip with the folder it is in, the "
 				"number of audio events and sampler tracks that use it (used), its media file's path, sample rate, "
 				"channel count and length in sample frames, whether the file is missing and whether it is external, "
-				"outside the project folder (every file of a project that has no file yet). The totals of the info "
+				"outside the project folder (every file of a project that has none yet), and whether it is in the "
+				"pool's Trash folder (trash, see pool.trash). The totals of the info "
 				"line: audioFiles, usedFiles (media files that an event plays), missingFiles, externalFiles and "
 				"totalSize, the bytes of the files on disk; and missingExternalFiles, how many of the external files "
 				"are missing, which Prepare Archive can't copy. missingMedia has the ids of the media files that are "
@@ -933,7 +1090,7 @@ namespace gnubase::engine
 				true},
 			[this](Project& project, CommandContext&)
 			{
-				const fs::path projectFolder = m_file.empty() ? fs::path() : fs::u8path(m_file).parent_path();
+				const fs::path projectFolder = this->projectFolder();
 				const auto external = [&projectFolder](const MediaFile& media)
 				{ return projectFolder.empty() || !isInside(media.path, projectFolder); };
 				// Each media file is looked at on disk once, for whether it is there and its size, not once per clip
@@ -985,15 +1142,23 @@ namespace gnubase::engine
 					const auto keyed = keys.find(id);
 					const Keys found = keyed == keys.end() ? Keys{} : keyed->second;
 					if (count > 0)
+					{
 						usedMedia.insert(clip.media);
+						if (clip.sourceMedia != 0)
+							usedMedia.insert(clip.sourceMedia);
+						for (const ObjectId mediaId : offlineMediaIds(clip.processes))
+							usedMedia.insert(mediaId);
+					}
 					clips.push_back({{"id", id}, {"name", clip.name}, {"folder", clip.folder}, {"media", clip.media},
 						{"used", count}, {"path", media.path}, {"sampleRate", media.sampleRate},
 						{"channels", media.channels}, {"length", media.length},
 						{"missing", missingMedia.count(clip.media) != 0}, {"external", external(media)},
-						{"rootKey", rootKeyName(found.differ ? -1 : found.key)}, {"audioEvents", found.events},
-						{"rootKeysDiffer", found.differ},
+						{"trash", clip.trash}, {"rootKey", rootKeyName(found.differ ? -1 : found.key)},
+						{"audioEvents", found.events}, {"rootKeysDiffer", found.differ},
 						{"snapPoint", clip.snapPoint ? Json(*clip.snapPoint) : Json(nullptr)}});
 				}
+				for (const auto& [id, event] : project.videoEvents)
+					usedMedia.insert(event.media);
 				Json folders = Json::array();
 				for (const auto& [id, folder] : project.poolFolders)
 					folders.push_back(toJson(folder));
@@ -1067,7 +1232,14 @@ namespace gnubase::engine
 			});
 		add(engine,
 			{"clip.set", 1,
-				"Renames a clip or moves it into a pool folder (0: the pool's Audio folder). The file keeps its name. "
+				"Renames a clip or moves it into a pool folder (0: the pool's Audio folder). A new name renames the "
+				"clip's media file too (reference manual p. 745), with its peak file, if the file is in the project "
+				"folder and nothing else in the project uses it; other files keep their names. The file takes a free "
+				"name (Kick-2.wav) if another has this one, without characters that file names can't have. A missing "
+				"file, or one that can't be renamed, refuses the name. Undo renames the file back, unless another "
+				"file took its name meanwhile: then the file keeps the new one. Closing the project without saving "
+				"renames it back too. trash false takes the clip out of the Trash folder into its folder, and true "
+				"moves a clip that nothing uses there (see pool.trash). "
 				"rootKey (\"\" for none, C, C# and so on to B) is the pool's Key column (reference manual p. 417): "
 				"every audio event that plays the clip gets it as its root key (audioEvent.set rootKey), also those "
 				"that inactive track versions hold; the audio file stays as it is. Refused for a clip that no audio "
@@ -1076,16 +1248,20 @@ namespace gnubase::engine
 				"p. 627); null for its start.",
 				objectSchema({{"clip", integer}, {"name", string}, {"folder", integer},
 								 {"rootKey", Json{{"type", "string"}, {"enum", rootKeyNames()}}},
-								 {"snapPoint", nullableInteger}},
+								 {"snapPoint", nullableInteger}, {"trash", boolean}},
 					{"clip"}),
 				result({"clip"}), false},
-			[](Project& project, CommandContext& context)
+			[this](Project& project, CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				Clip& clip = find(project.clips, parameters.at("clip").get<ObjectId>(), "clip");
+				const std::string oldName = clip.name;
 				clip.name = folderName(parameters, clip.name);
 				clip.folder = parameters.value("folder", clip.folder);
 				requireFolder(project, clip.folder);
+				clip.trash = parameters.value("trash", clip.trash);
+				require(!parameters.value("trash", false) || clipUsers(project, clip.id) == 0,
+					"clip \"" + clip.name + "\" is in use; pool.trash with withEvents removes its events");
 				if (parameters.contains("snapPoint"))
 				{
 					if (parameters.at("snapPoint").is_null())
@@ -1128,17 +1304,22 @@ namespace gnubase::engine
 					for (const ObjectId track : tracks)
 						context.emit("track.changed", {{"track", toJson(project.trackById.at(track))}});
 				}
+				if (clip.name != oldName)
+					renameClipFile(project, clip, context); // last, as nothing may fail after it
 				Json changed = {{"clip", toJson(project, clip)}};
 				context.emit("clip.changed", changed);
 				return changed;
 			});
+
+		registerPoolFileCommands(engine, jobs);
 
 		addEdit(engine,
 			{"pool.insert", 1,
 				"Inserts pool clips into the project as audio events that play them, without copying media, as one "
 				"undo step (reference manual pp. 745-746). Each clip's event is positioned so the clip's snap point "
 				"(if it has one) aligns with position, in project samples (default the project cursor). With track, "
-				"an audio track, the clips go on it; with oneTrack true all clips share one track, else every clip "
+				"an audio track, the clips go on it; with oneTrack true all clips share one track, the first aligned "
+				"at position and each next one starting where the one before ends, else every clip "
 				"after the first goes on a new audio track (without track each clip gets one). New audio tracks go "
 				"at the end of the project, named after their clips, with the clips' channels. lane puts events that "
 				"go on track on that lane of it. With replace, an audio event, the first (only) clip replaces the "
@@ -1154,9 +1335,10 @@ namespace gnubase::engine
 
 		add(engine,
 			{"pool.removeUnused", 1,
-				"Removes the clips that no audio event or sampler track uses, then the media files that no clip uses, "
-				"from the pool (reference manual p. 747), as one undo step. The files stay on disk. Returns the ids "
-				"removed.",
+				"Removes the clips that no audio event or sampler track uses, then the media files that no clip or "
+				"video event uses, from the pool (reference manual p. 747), as one undo step. Clips in the Trash "
+				"folder "
+				"stay there. The files stay on disk. Returns the ids removed.",
 				objectSchema({}), objectSchema({{"clips", ids}, {"media", ids}}, {"clips", "media"}), false},
 			[](Project& project, CommandContext& context)
 			{
@@ -1164,7 +1346,7 @@ namespace gnubase::engine
 				Json clips = Json::array();
 				for (auto clip = project.clips.begin(); clip != project.clips.end();)
 				{
-					if (uses.count(clip->first) != 0)
+					if (uses.count(clip->first) != 0 || clip->second.trash)
 					{
 						++clip;
 						continue;
@@ -1175,7 +1357,15 @@ namespace gnubase::engine
 				}
 				std::set<ObjectId> used;
 				for (const auto& [id, clip] : project.clips)
+				{
 					used.insert(clip.media);
+					if (clip.sourceMedia != 0)
+						used.insert(clip.sourceMedia);
+					for (const ObjectId mediaId : offlineMediaIds(clip.processes))
+						used.insert(mediaId);
+				}
+				for (const auto& [id, event] : project.videoEvents)
+					used.insert(event.media);
 				Json media = Json::array();
 				for (auto file = project.media.begin(); file != project.media.end();)
 				{
@@ -1196,13 +1386,15 @@ namespace gnubase::engine
 				"Lists the files that loads extracted and nothing uses: the files in the project's media folder "
 				"(<name> media next to its project file) and in the track presets' (Track Presets/<name> media in the "
 				"settings folder) that neither the project, nor a step of its undo history, nor its project file, nor "
+				"another project file or an auto save in its folder, nor "
 				"a project template has as a media or freeze file or a track picture, such as the numbered ones "
 				"(2-kick.wav) that a load "
 				"puts beside a file with other content. A peak file goes with its audio file. With files, removes "
 				"those of them that are among these from the disk, which undo can't bring back. A project or track "
-				"preset that loads again extracts what it needs. A file that another project refers to without "
-				"embedding it, which project.save with embedMedia false, auto saves and track.export with copyMedia "
-				"false write, counts as unused. Returns files, the files unused or, with files, removed; sizes, the "
+				"preset that loads again extracts what it needs. A file that a project elsewhere, or an auto save "
+				"of one, refers to without embedding it, which project.save with embedMedia false and track.export "
+				"with copyMedia false write, counts as unused. Returns files, the files unused or, with files, "
+				"removed; sizes, the "
 				"bytes of each of them; size, their sum; and failed, the files that couldn't be removed.",
 				objectSchema({{"files", strings}}),
 				objectSchema({{"files", strings}, {"sizes", {{"type", "array"}, {"items", integer}}}, {"size", integer},
@@ -1276,14 +1468,137 @@ namespace gnubase::engine
 							JobContext& job) { return locateFiles(sought, folder, project, job); })}};
 			});
 
+		// Removes every audio event that plays the clip, and those that inactive track versions hold, with the
+		// crossfades from them; adds their ids to events.
+		const auto removeEventsOf = [this](Project& project, ObjectId clipId, CommandContext& context, Json& events)
+		{
+			std::vector<ObjectId> eventIds;
+			for (const auto& [id, event] : project.audioEvents)
+				if (event.clip == clipId)
+					eventIds.push_back(id);
+			for (const ObjectId eventId : eventIds)
+			{
+				const Json removeParameters = {{"event", eventId}};
+				CommandContext inner(removeParameters, &context);
+				m_edits.at("audioEvent.remove").handler(project, inner);
+				events.push_back(eventId);
+			}
+			for (auto& [trackId, track] : project.trackById)
+			{
+				std::set<ObjectId> gone;
+				for (TrackVersion& version : track.versions)
+				{
+					for (const AudioEvent& event : version.audioEvents)
+						if (event.clip == clipId)
+							gone.insert(event.id);
+					version.audioEvents.erase(std::remove_if(version.audioEvents.begin(), version.audioEvents.end(),
+												  [clipId](const AudioEvent& event) { return event.clip == clipId; }),
+						version.audioEvents.end());
+					for (AudioEvent& event : version.audioEvents)
+						if (gone.count(event.crossfade.from) != 0)
+							event.crossfade = Crossfade();
+				}
+				if (gone.empty())
+					continue;
+				for (const ObjectId eventId : gone)
+					events.push_back(eventId);
+				context.emit("track.changed", {{"track", toJson(track)}});
+			}
+		};
+
+		const auto removeClips = [this, removeEventsOf](Project& project, CommandContext& context, bool trash)
+		{
+			const Json& parameters = context.parameters();
+			Json clips = Json::array();
+			Json folders = Json::array();
+			Json events = Json::array();
+			std::set<ObjectId> files;
+			const auto given = parameters.value("clips", std::set<ObjectId>());
+			// For all clips first: withEvents, which the error for events names, doesn't help with these.
+			for (const ObjectId id : given)
+				requireNoInstrument(project, id);
+			for (const ObjectId id : given)
+			{
+				requireRemovableEvents(project, id, parameters.value("withEvents", false));
+				removeEventsOf(project, id, context, events);
+				clips.push_back(id);
+				Clip& clip = project.clips.at(id);
+				if (trash)
+				{
+					clip.trash = true;
+					context.emit("clip.changed", {{"clip", toJson(project, clip)}});
+					continue;
+				}
+				files.insert({clip.media, clip.sourceMedia});
+				for (const ObjectId mediaId : offlineMediaIds(clip.processes))
+					files.insert(mediaId);
+				project.clips.erase(id);
+				context.emit("clip.removed", {{"clip", id}});
+			}
+			for (const auto& [id, clip] : project.clips)
+			{
+				files.erase(clip.media);
+				files.erase(clip.sourceMedia);
+				for (const ObjectId mediaId : offlineMediaIds(clip.processes))
+					files.erase(mediaId);
+			}
+			for (const auto& [id, event] : project.videoEvents)
+				files.erase(event.media);
+			files.erase(0); // no source file
+			Json media = Json::array();
+			for (const ObjectId file : files)
+			{
+				project.media.erase(file);
+				context.emit("media.removed", {{"media", file}});
+				media.push_back(file);
+			}
+			for (const ObjectId id : parameters.value("folders", std::set<ObjectId>()))
+			{
+				const Json removeParameters = {{"folder", id}};
+				CommandContext inner(removeParameters, &context);
+				m_edits.at("poolFolder.remove").handler(project, inner);
+				folders.push_back(id);
+			}
+			return Json{{"clips", std::move(clips)}, {"media", std::move(media)}, {"folders", std::move(folders)},
+				{"events", std::move(events)}};
+		};
+
+		addEdit(engine,
+			{"pool.trash", 1,
+				"Moves clips into the pool's Trash folder (reference manual p. 747), as one undo step, and removes the "
+				"given pool folders as pool.remove does. Their media files stay in the pool and on the disk until "
+				"media.emptyTrash deletes them; clip.set with trash false takes a clip out again. A clip that events, "
+				"a sampler track or a drum pad play is refused, or with withEvents goes with its events, as in "
+				"pool.remove. Returns the clips moved and the ids of the folders and events removed.",
+				objectSchema({{"clips", ids}, {"folders", ids}, {"withEvents", boolean}}),
+				objectSchema({{"clips", ids}, {"media", ids}, {"folders", ids}, {"events", ids}},
+					{"clips", "media", "folders", "events"}),
+				false},
+			"Move to Trash",
+			[removeClips](Project& project, CommandContext& context) { return removeClips(project, context, true); });
+		addEdit(engine,
+			{"pool.remove", 1,
+				"Removes clips and pool folders from the pool (Delete in the pool, reference manual pp. 746-747), as "
+				"one undo step: the clips, the media files of theirs that no other clip uses, and the folders, whose "
+				"clips and folders go into their parent folder. The files stay on disk. A clip that audio events "
+				"play, those of inactive track versions too, is refused unless withEvents is true, which removes them "
+				"with it; one that a locked event, a sampler track or a drum pad plays always is. Returns the ids "
+				"removed.",
+				objectSchema({{"clips", ids}, {"folders", ids}, {"withEvents", boolean}}),
+				objectSchema({{"clips", ids}, {"media", ids}, {"folders", ids}, {"events", ids}},
+					{"clips", "media", "folders", "events"}),
+				false},
+			"Remove from pool",
+			[removeClips](Project& project, CommandContext& context) { return removeClips(project, context, false); });
+
 		add(engine,
 			{"media.removeMissing", 1,
-				"Removes the media files that are missing from the pool with their clips and the audio events that "
-				"play them (reference manual p. 752), as one undo step; sampler tracks that play them are left without "
-				"a sample. Returns the ids removed.",
+				"Removes the media files that are missing from the pool with their clips, the audio events that play "
+				"them and their video events (reference manual p. 752), as one undo step; sampler tracks that play "
+				"them are left without a sample. Returns the ids removed.",
 				objectSchema({}),
 				objectSchema({{"media", ids}, {"clips", ids}, {"events", ids}}, {"media", "clips", "events"}), false},
-			[this](Project& project, CommandContext& context)
+			[removeEventsOf](Project& project, CommandContext& context)
 			{
 				Json media = Json::array();
 				Json clips = Json::array();
@@ -1296,28 +1611,15 @@ namespace gnubase::engine
 				{
 					std::vector<ObjectId> clipIds;
 					for (const auto& [id, clip] : project.clips)
-						if (clip.media == mediaId)
+					{
+						const std::vector<ObjectId> pasted = offlineMediaIds(clip.processes);
+						if (clip.media == mediaId || clip.sourceMedia == mediaId ||
+							std::find(pasted.begin(), pasted.end(), mediaId) != pasted.end())
 							clipIds.push_back(id);
+					}
 					for (const ObjectId clipId : clipIds)
 					{
-						std::vector<ObjectId> eventIds;
-						for (const auto& [id, event] : project.audioEvents)
-							if (event.clip == clipId)
-								eventIds.push_back(id);
-						for (const ObjectId eventId : eventIds)
-						{
-							const Json removeParameters = {{"event", eventId}};
-							CommandContext inner(removeParameters, &context);
-							m_edits.at("audioEvent.remove").handler(project, inner);
-							events.push_back(eventId);
-						}
-						// Inactive track versions lose theirs too.
-						for (auto& [trackId, track] : project.trackById)
-							for (TrackVersion& version : track.versions)
-								version.audioEvents.erase(
-									std::remove_if(version.audioEvents.begin(), version.audioEvents.end(),
-										[clipId](const AudioEvent& event) { return event.clip == clipId; }),
-									version.audioEvents.end());
+						removeEventsOf(project, clipId, context, events);
 						// Sampler tracks and drum pads play nothing (#180, #182).
 						for (auto& [channelId, channel] : project.channels)
 						{
@@ -1338,6 +1640,16 @@ namespace gnubase::engine
 						context.emit("clip.removed", {{"clip", clipId}});
 						clips.push_back(clipId);
 					}
+					std::vector<ObjectId> videoEvents;
+					for (const auto& [id, event] : project.videoEvents)
+						if (event.media == mediaId)
+							videoEvents.push_back(id);
+					for (const ObjectId eventId : videoEvents)
+					{
+						project.videoEvents.erase(eventId);
+						context.emit("videoEvent.removed", {{"event", eventId}});
+						events.push_back(eventId);
+					}
 					project.media.erase(mediaId);
 					context.emit("media.removed", {{"media", mediaId}});
 					media.push_back(mediaId);
@@ -1350,7 +1662,9 @@ namespace gnubase::engine
 				"Conforms media files to the project's sample rate (Convert Files with New + Replace in Pool, "
 				"reference manual pp. 759-760): writes each one at another sample rate into the media folder as a "
 				"32-bit float WAV file at the project's sample rate and points the media file at it with "
-				"media.relinkResampled, as one undo step. Clip fades, warp data, hitpoints and regions, and the event "
+				"media.relinkResampled, as one undo step. Media files that a video event plays, and silent video "
+				"files, are left out, since converting them would lose the picture. Clip fades, warp data, hitpoints "
+				"and regions, and the event "
 				"offsets, lengths, fades, crossfades, snap "
 				"points and volume curves of what plays it move with the new sample frames, so events play the same "
 				"section. Slice origins and both quantize reset timings move too, in every track version. "
@@ -1373,9 +1687,9 @@ namespace gnubase::engine
 				ConformTarget target;
 				if (!files.empty())
 				{
-					require(!m_file.empty(),
-						"save the project first: files are conformed into the folder of its project file");
-					target.folder = mediaFolderFor(fs::u8path(m_file));
+					target.folder = mediaFolder();
+					require(
+						!target.folder.empty(), "save the project first: files are conformed into its project folder");
 				}
 				target.sampleRate = m_project.sampleRate;
 				target.project = m_openedRevision;

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "pluginhost/clap/clapplugin.h"
 
+#include "platform/log.h"
 #include "plugin/remote/protocol.h"
+#include "pluginhost/popupitems.h"
 
 #include <algorithm>
 #include <cctype>
@@ -116,6 +118,13 @@ namespace gnubase::pluginhost::clap
 			if ((flags & plugin::FileDescriptorError) != 0)
 				result |= CLAP_POSIX_FD_ERROR;
 			return result;
+		}
+
+		// Whether there are embedded editors for the frame windows of the host process (pluginhost/editorframes.h):
+		// CLAP has none on Wayland.
+		bool hasFrame(plugin::WindowApi api) noexcept
+		{
+			return api != plugin::WindowApi::Wayland;
 		}
 
 		const char* clapWindowApi(plugin::WindowApi api) noexcept
@@ -448,6 +457,11 @@ namespace gnubase::pluginhost::clap
 			ClapPlugin::host(host).rescanNotePorts(flags);
 		}
 
+		void hostNoteNamesChanged(const clap_host_t* host) noexcept
+		{
+			ClapPlugin::host(host).noteNamesChanged();
+		}
+
 		bool registerTimer(const clap_host_t* host, uint32_t periodMs, clap_id* timerId) noexcept
 		{
 			return timerId != nullptr && ClapPlugin::host(host).registerTimer(periodMs, *timerId);
@@ -547,6 +561,7 @@ namespace gnubase::pluginhost::clap
 		const clap_host_surround_t g_hostSurround = {surroundChanged};
 		const clap_host_ambisonic_t g_hostAmbisonic = {ambisonicChanged};
 		const clap_host_note_ports_t g_hostNotePorts = {supportedDialects, rescanNotePorts};
+		const clap_host_note_name_t g_hostNoteName = {hostNoteNamesChanged};
 		const clap_host_gui_t g_hostGui = {
 			guiResizeHintsChanged, guiRequestResize, guiRequestShow, guiRequestHide, hostGuiClosed};
 		const clap_host_context_menu_t g_hostContextMenu = {
@@ -563,9 +578,15 @@ namespace gnubase::pluginhost::clap
 			ClapPlugin::host(host).presetLoaded();
 		}
 
+		void hostLog(const clap_host_t* host, clap_log_severity severity, const char* message) noexcept
+		{
+			ClapPlugin::host(host).log(severity, message);
+		}
+
 		const clap_host_preset_load_t g_hostPresetLoad = {hostPresetError, hostPresetLoaded};
 		const clap_host_timer_support_t g_hostTimers = {registerTimer, unregisterTimer};
 		const clap_host_track_info_t g_hostTrackInfo = {trackInfo};
+		const clap_host_log_t g_hostLog = {hostLog};
 #ifndef _WIN32
 		// POSIX file descriptors don't exist on Windows, so the host offers neither the extension nor the watches
 		// there.
@@ -665,6 +686,9 @@ namespace gnubase::pluginhost::clap
 			stopProcessing();
 		deactivate();
 		guiDestroy();
+#ifdef GNUBASE_PLUGINHOST_ARA
+		m_araDocument = nullptr;
+#endif
 		m_plugin->destroy(m_plugin);
 	}
 
@@ -680,8 +704,11 @@ namespace gnubase::pluginhost::clap
 		m_hostState = plugin::extension<plugin::HostState>(m_host);
 		m_hostAudioPorts = plugin::extension<plugin::HostAudioPorts>(m_host);
 		m_hostNotePorts = plugin::extension<plugin::HostNotePorts>(m_host);
+		m_hostNoteNames = plugin::extension<plugin::HostNoteNames>(m_host);
 		m_hostGui = plugin::extension<plugin::HostGui>(m_host);
 		m_hostContextMenu = plugin::extension<plugin::HostContextMenu>(m_host);
+		m_hostMenuPopup = plugin::extension<plugin::HostMenuPopup>(m_host);
+		m_hostPlayback = plugin::extension<plugin::HostPlayback>(m_host);
 		m_hostTimers = plugin::extension<plugin::HostTimers>(m_host);
 		m_hostTrackInfo = plugin::extension<plugin::HostTrackInfo>(m_host);
 #ifndef _WIN32
@@ -729,11 +756,18 @@ namespace gnubase::pluginhost::clap
 		m_trackInfo = static_cast<const clap_plugin_track_info_t*>(find(CLAP_EXT_TRACK_INFO));
 		if (m_trackInfo == nullptr)
 			m_trackInfo = static_cast<const clap_plugin_track_info_t*>(find(CLAP_EXT_TRACK_INFO_COMPAT));
+#ifdef GNUBASE_PLUGINHOST_ARA
+		m_ara = static_cast<const clap_ara_plugin_extension_t*>(find(CLAP_EXT_ARA_PLUGINEXTENSION));
+		if (m_ara == nullptr)
+			m_ara = static_cast<const clap_ara_plugin_extension_t*>(find(CLAP_EXT_ARA_PLUGINEXTENSION_COMPAT));
+#endif
+		m_lowLatency = static_cast<const clap_plugin_gnubase_low_latency_t*>(find(CLAP_EXT_GNUBASE_LOW_LATENCY));
 		m_timerSupport = static_cast<const clap_plugin_timer_support_t*>(find(CLAP_EXT_TIMER_SUPPORT));
 #ifndef _WIN32
 		m_fdSupport = static_cast<const clap_plugin_posix_fd_support_t*>(find(CLAP_EXT_POSIX_FD_SUPPORT));
 #endif
 		readParamCookies();
+		m_descriptor.doublePrecision = supportsDoublePrecision();
 		m_initialized = true;
 		return true;
 	}
@@ -756,6 +790,7 @@ namespace gnubase::pluginhost::clap
 		m_inputs.assign(audioPortCount(true), clap_audio_buffer_t{});
 		m_outputs.assign(audioPortCount(false), clap_audio_buffer_t{});
 		m_sampleRate = sampleRate;
+		readNoteInputs();
 		if (!m_plugin->activate(m_plugin, sampleRate, minFrames, maxFrames))
 			return false;
 		m_active = true;
@@ -804,12 +839,21 @@ namespace gnubase::pluginhost::clap
 	{
 		if (!m_active)
 			return;
+		for (NoteInput& port : m_noteInputs)
+			if (port.converter)
+				port.converter->reset();
 		const AudioScope scope(*this);
 		m_plugin->reset(m_plugin);
 	}
 
 	void* ClapPlugin::extension(std::string_view id)
 	{
+		bool hasState = m_state != nullptr || m_stateContext != nullptr;
+#ifdef GNUBASE_PLUGINHOST_ARA
+		hasState = hasState || m_ara != nullptr;
+		if (id == plugin::RandomAccess::extensionId())
+			return m_ara != nullptr ? static_cast<plugin::RandomAccess*>(this) : nullptr;
+#endif
 		const bool missing = (id == plugin::AudioPorts::extensionId() && m_audioPorts == nullptr) ||
 			(id == plugin::ConfigurableAudioPorts::extensionId() &&
 				(m_configurablePorts == nullptr || m_configurablePorts->apply_configuration == nullptr)) ||
@@ -817,7 +861,7 @@ namespace gnubase::pluginhost::clap
 				(m_portActivation == nullptr || m_portActivation->set_active == nullptr)) ||
 			(id == plugin::NotePorts::extensionId() && m_notePorts == nullptr) ||
 			(id == plugin::Params::extensionId() && m_params == nullptr) ||
-			(id == plugin::State::extensionId() && m_state == nullptr && m_stateContext == nullptr) ||
+			(id == plugin::State::extensionId() && !hasState) ||
 			(id == plugin::Presets::extensionId() && m_module->presetDiscoveryFactory() == nullptr &&
 				m_presetLoad == nullptr) ||
 			(id == plugin::Latency::extensionId() && m_latency == nullptr) ||
@@ -829,17 +873,21 @@ namespace gnubase::pluginhost::clap
 			(id == plugin::ContextMenu::extensionId() &&
 				(m_contextMenu == nullptr || m_contextMenu->populate == nullptr ||
 					m_contextMenu->perform == nullptr)) ||
+			(id == plugin::MenuPopup::extensionId() && m_hostMenuPopup == nullptr) ||
 			(id == plugin::Gui::extensionId() && m_gui == nullptr) ||
 			(id == plugin::Timers::extensionId() && m_timerSupport == nullptr) ||
 			(id == plugin::FileDescriptors::extensionId() && m_fdSupport == nullptr) ||
 			(id == plugin::TrackInfoListener::extensionId() &&
-				(m_trackInfo == nullptr || m_trackInfo->changed == nullptr));
+				(m_trackInfo == nullptr || m_trackInfo->changed == nullptr)) ||
+			(id == plugin::LowLatency::extensionId() &&
+				(m_lowLatency == nullptr || m_lowLatency->set == nullptr || m_lowLatency->get == nullptr));
 		if (missing)
 			return nullptr;
 		return plugin::provide<plugin::AudioPorts, plugin::ConfigurableAudioPorts, plugin::AudioPortsActivation,
 			plugin::NotePorts, plugin::Params, plugin::State, plugin::Presets, plugin::Latency, plugin::Tail,
-			plugin::Voices, plugin::Render, plugin::NoteNames, plugin::RemoteControls, plugin::ContextMenu, plugin::Gui,
-			plugin::Timers, plugin::FileDescriptors, plugin::TrackInfoListener>(this, id);
+			plugin::Voices, plugin::Render, plugin::NoteNames, plugin::RemoteControls, plugin::ContextMenu,
+			plugin::MenuPopup, plugin::Gui, plugin::Timers, plugin::FileDescriptors, plugin::TrackInfoListener,
+			plugin::LowLatency>(this, id);
 	}
 
 	void ClapPlugin::onMainThread()
@@ -858,6 +906,8 @@ namespace gnubase::pluginhost::clap
 			tailChanged();
 		if ((deferred & DeferredVoiceInfo) != 0)
 			voiceInfoChanged();
+		if ((deferred & DeferredNoteNames) != 0)
+			noteNamesChanged();
 		if ((deferred & DeferredDirty) != 0)
 			markStateDirty();
 		if (const uint64_t resize = m_guiResize.exchange(0, std::memory_order_acq_rel);
@@ -872,6 +922,13 @@ namespace gnubase::pluginhost::clap
 			m_hostGui->guiClosed(closed == uint8_t{2});
 		if (m_initialized && m_callback.exchange(false, std::memory_order_acq_rel))
 			m_plugin->on_main_thread(m_plugin);
+#ifdef GNUBASE_PLUGINHOST_ARA
+		if (m_araDocument)
+		{
+			m_araDocument->update();
+			m_host.requestCallback(); // again with the next pass of the host's main loop
+		}
+#endif
 	}
 
 	// ---- Processing ----
@@ -938,8 +995,24 @@ namespace gnubase::pluginhost::clap
 			while (segment < segmentCount && segments[segment].offset <= event.offset)
 				addTransport(segments[segment++]);
 			const bool param = event.type == plugin::EventType::ParamValue || event.type == plugin::EventType::ParamMod;
-			if (!paramsOnly || param)
+			if (paramsOnly && !param)
+				continue;
+			NoteInput* port = param || event.type == plugin::EventType::Sysex ? nullptr : noteInput(event.port);
+			if (port == nullptr || !port->converter)
+			{
 				addEvent(event, events);
+				continue;
+			}
+			m_converted.clear();
+			port->converter->convert(event, m_converted);
+			for (const plugin::Event& converted : m_converted)
+			{
+				// The last places are for what one event stays one event, above all the ends of notes.
+				const uint32_t status = converted.type == plugin::EventType::Midi ? converted.data[0] & 0xF0U
+																				  : (converted.data[0] >> 16) & 0xF0U;
+				if (status == 0x80U || m_inCount + g_maxInputEvents + NoteConverter::g_maxVoices < m_in.size())
+					addEvent(converted, m_converted);
+			}
 		}
 		while (segment < segmentCount)
 			addTransport(segments[segment++]);
@@ -957,6 +1030,22 @@ namespace gnubase::pluginhost::clap
 		case plugin::EventType::NoteOff:
 		case plugin::EventType::NoteChoke:
 		{
+			const uint8_t attributeType =
+				event.type == plugin::EventType::NoteOn ? plugin::noteAttributeType(event) : 0;
+			const NoteInput* port = noteInput(event.port);
+			if (attributeType != 0 && port != nullptr && port->midi2)
+			{
+				// A MIDI 2.0 note-on attribute goes in a MIDI 2.0 note-on packet (#1862).
+				const uint32_t velocity =
+					static_cast<uint32_t>(std::lround(std::clamp(event.value, 0.0, 1.0) * 65535.0)) & 0xFFFFU;
+				const auto channel = static_cast<uint32_t>(event.channel < 0 ? 0 : event.channel & 0x0F);
+				const auto key = static_cast<uint32_t>(event.key < 0 ? 0 : event.key & 0x7F);
+				to.midi2 = {header(sizeof(clap_event_midi2_t), event.offset, CLAP_EVENT_MIDI2, flags),
+					static_cast<uint16_t>(notePort(event.port)),
+					{0x40000000U | ((0x90U | channel) << 16U) | (key << 8U) | attributeType,
+						(velocity << 16U) | plugin::noteAttributeData(event), 0, 0}};
+				break;
+			}
 			uint16_t type = CLAP_EVENT_NOTE_CHOKE;
 			if (event.type == plugin::EventType::NoteOn)
 				type = CLAP_EVENT_NOTE_ON;
@@ -967,13 +1056,16 @@ namespace gnubase::pluginhost::clap
 			break;
 		}
 		case plugin::EventType::NoteExpression:
-			if (event.expression >= g_expressionCount)
+		{
+			plugin::Event limited = event;
+			if (event.expression >= g_expressionCount || !limitExpression(limited))
 				return; // GNUbase's MIDI expressions and plugins' own: CLAP has none of them
 			to.expression = {
 				header(sizeof(clap_event_note_expression_t), event.offset, CLAP_EVENT_NOTE_EXPRESSION, flags),
 				static_cast<clap_note_expression>(event.expression), event.noteId, event.port, event.channel, event.key,
-				event.value};
+				limited.value};
 			break;
+		}
 		case plugin::EventType::ParamValue:
 			to.value = {header(sizeof(clap_event_param_value_t), event.offset, CLAP_EVENT_PARAM_VALUE, flags),
 				event.param, cookieOf(event.param), event.noteId, event.port, event.channel, event.key, event.value};
@@ -1088,6 +1180,8 @@ namespace gnubase::pluginhost::clap
 			to.channel = expression.channel;
 			to.key = expression.key;
 			to.value = expression.value;
+			if (!limitExpression(to))
+				return false;
 			break;
 		}
 		case CLAP_EVENT_PARAM_VALUE:
@@ -1136,6 +1230,9 @@ namespace gnubase::pluginhost::clap
 			to.type = plugin::EventType::Midi2;
 			to.port = static_cast<int16_t>(midi.port_index);
 			std::copy(std::begin(midi.data), std::end(midi.data), std::begin(to.data));
+			// In the wrapper, per-note expressions are events of their own, not packets. PluginSlot drops both for now.
+			if (plugin::Event expression; expressionFromPacket(to, expression))
+				to = expression;
 			break;
 		}
 		case CLAP_EVENT_MIDI_SYSEX:
@@ -1158,11 +1255,57 @@ namespace gnubase::pluginhost::clap
 		return port < 0 ? int16_t{0} : port;
 	}
 
+	void ClapPlugin::readNoteInputs()
+	{
+		m_noteInputs.clear();
+		bool converts = false;
+		for (uint32_t i = 0; i < notePortCount(true); ++i)
+		{
+			plugin::NotePortInfo info;
+			NoteInput& port = m_noteInputs.emplace_back();
+			if (!notePortInfo(true, i, info))
+				continue;
+			port.midi2 = (info.dialects & plugin::NotePortInfo::Midi2) != 0;
+			const plugin::NotePortInfo::Dialect dialect = noteDialect(info.dialects, info.preferred);
+			if (dialect == plugin::NotePortInfo::Notes)
+				continue;
+			port.converter.emplace(dialect);
+			converts = true;
+		}
+		if (!converts)
+			return;
+		m_converted = plugin::EventList(NoteConverter::g_maxOutputs, 0, 0);
+		// A note's start is four messages in MPE; the rest of the room is for what fillInput() keeps it for.
+		m_in.resize((g_maxInputEvents * 5) + NoteConverter::g_maxVoices);
+	}
+
+	ClapPlugin::NoteInput* ClapPlugin::noteInput(int16_t port) noexcept
+	{
+		const auto index = static_cast<size_t>(notePort(port));
+		return index < m_noteInputs.size() ? &m_noteInputs[index] : nullptr;
+	}
+
 	// ---- Audio and note ports ----
 
 	uint32_t ClapPlugin::audioPortCount(bool input) const
 	{
 		return m_audioPorts != nullptr ? m_audioPorts->count(m_plugin, input) : 0;
+	}
+
+	bool ClapPlugin::supportsDoublePrecision() const
+	{
+		if (m_audioPorts == nullptr)
+			return false;
+		uint32_t ports = 0;
+		for (const bool input : {true, false})
+			for (uint32_t index = 0; index < m_audioPorts->count(m_plugin, input); ++index, ++ports)
+			{
+				clap_audio_port_info_t port{};
+				if (!m_audioPorts->get(m_plugin, index, input, &port) ||
+					(port.flags & CLAP_AUDIO_PORT_SUPPORTS_64BITS) == 0)
+					return false;
+			}
+		return ports != 0;
 	}
 
 	bool ClapPlugin::audioPortInfo(bool input, uint32_t index, plugin::AudioPortInfo& info) const
@@ -1426,8 +1569,41 @@ namespace gnubase::pluginhost::clap
 
 	// ---- State, latency, tail, rendering ----
 
+#ifdef GNUBASE_PLUGINHOST_ARA
+	bool ClapPlugin::openAudioSource(const plugin::AudioSource& source)
+	{
+		if (!m_initialized || m_active || m_ara == nullptr || m_araDocument)
+			return false;
+		const ARA::ARAFactory* factory = m_ara->get_factory(m_plugin);
+		if (factory == nullptr)
+			return false;
+		m_araDocument = ara::Document::open(
+			*factory, source, [this](auto controller, auto known, auto assigned)
+			{ return m_ara->bind_to_document_controller(m_plugin, controller, known, assigned); },
+			[this] { markStateDirty(); },
+			[this](const plugin::PlaybackRequest& request)
+			{
+				if (m_hostPlayback != nullptr)
+					m_hostPlayback->playbackRequest(request);
+			});
+		m_host.requestCallback();
+		return m_araDocument != nullptr;
+	}
+
+	bool ClapPlugin::setMusicalContent(const plugin::MusicalContent& content)
+	{
+		return m_araDocument != nullptr && m_araDocument->setMusicalContent(content);
+	}
+#endif
+
+	// With an audio source, the state is the plugin's edits of it: what else the plugin saves is for its use as an
+	// insert effect.
 	bool ClapPlugin::saveState(std::vector<uint8_t>& data, plugin::StateContext context)
 	{
+#ifdef GNUBASE_PLUGINHOST_ARA
+		if (m_araDocument)
+			return m_araDocument->save(data);
+#endif
 		data.clear();
 		const clap_ostream_t stream{&data, writeState};
 		if (m_stateContext != nullptr)
@@ -1437,6 +1613,10 @@ namespace gnubase::pluginhost::clap
 
 	bool ClapPlugin::loadState(const uint8_t* data, size_t size, plugin::StateContext context)
 	{
+#ifdef GNUBASE_PLUGINHOST_ARA
+		if (m_araDocument)
+			return m_araDocument->load(data, size);
+#endif
 		StateReader reader{data, size, 0};
 		const clap_istream_t stream{&reader, readState};
 		if (m_stateContext != nullptr)
@@ -1821,6 +2001,16 @@ namespace gnubase::pluginhost::clap
 		return m_render != nullptr && m_render->has_hard_realtime_requirement(m_plugin);
 	}
 
+	bool ClapPlugin::setLowLatency(bool enabled)
+	{
+		return m_lowLatency != nullptr && !m_active && m_lowLatency->set(m_plugin, enabled);
+	}
+
+	bool ClapPlugin::lowLatency() const
+	{
+		return m_lowLatency != nullptr && m_lowLatency->get(m_plugin);
+	}
+
 	void ClapPlugin::trackInfoChanged()
 	{
 		if (m_trackInfo != nullptr && m_trackInfo->changed != nullptr)
@@ -1839,9 +2029,9 @@ namespace gnubase::pluginhost::clap
 			{CLAP_EXT_AUDIO_PORTS, &g_hostAudioPorts}, {CLAP_EXT_SURROUND, &g_hostSurround},
 			{CLAP_EXT_SURROUND_COMPAT, &g_hostSurround}, {CLAP_EXT_AMBISONIC, &g_hostAmbisonic},
 			{CLAP_EXT_AMBISONIC_COMPAT, &g_hostAmbisonic}, {CLAP_EXT_NOTE_PORTS, &g_hostNotePorts},
-			{CLAP_EXT_GUI, &g_hostGui}, {CLAP_EXT_TIMER_SUPPORT, &g_hostTimers},
+			{CLAP_EXT_NOTE_NAME, &g_hostNoteName}, {CLAP_EXT_GUI, &g_hostGui}, {CLAP_EXT_TIMER_SUPPORT, &g_hostTimers},
 			{CLAP_EXT_PRESET_LOAD, &g_hostPresetLoad}, {CLAP_EXT_TRACK_INFO, &g_hostTrackInfo},
-			{CLAP_EXT_TRACK_INFO_COMPAT, &g_hostTrackInfo}};
+			{CLAP_EXT_TRACK_INFO_COMPAT, &g_hostTrackInfo}, {CLAP_EXT_LOG, &g_hostLog}};
 		for (const auto& [name, extension] : extensions)
 		{
 			if (std::strcmp(id, name) == 0)
@@ -1860,6 +2050,25 @@ namespace gnubase::pluginhost::clap
 	bool ClapPlugin::isAudioThread() const noexcept
 	{
 		return g_audioPlugin == this;
+	}
+
+	void ClapPlugin::log(clap_log_severity severity, const char* message) const noexcept
+	{
+		if (message == nullptr)
+			return;
+		logging::Level level = logging::Level::Error;
+		if (severity == CLAP_LOG_DEBUG)
+			level = logging::Level::Debug;
+		else if (severity == CLAP_LOG_INFO)
+			level = logging::Level::Info;
+		else if (severity == CLAP_LOG_WARNING)
+			level = logging::Level::Warning;
+		const char* blame = "";
+		if (severity == CLAP_LOG_HOST_MISBEHAVING)
+			blame = "the host misbehaves: ";
+		else if (severity == CLAP_LOG_PLUGIN_MISBEHAVING)
+			blame = "the plugin misbehaves: ";
+		logging::write(level, "{}: {}{}", m_descriptor.name, blame, message);
 	}
 
 	bool ClapPlugin::trackInfo(clap_track_info_t& info) const noexcept
@@ -2007,6 +2216,14 @@ namespace gnubase::pluginhost::clap
 
 	// ---- Note names and remote controls ----
 
+	void ClapPlugin::noteNamesChanged() noexcept
+	{
+		if (!isMainThread())
+			defer(DeferredNoteNames);
+		else if (m_hostNoteNames != nullptr)
+			m_hostNoteNames->noteNamesChanged();
+	}
+
 	std::vector<plugin::NoteName> ClapPlugin::noteNames()
 	{
 		std::vector<plugin::NoteName> names;
@@ -2075,35 +2292,51 @@ namespace gnubase::pluginhost::clap
 		return m_contextMenu->perform(m_plugin, target, action);
 	}
 
+	void ClapPlugin::hostMenuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept
+	{
+		if (popup == 0 || popup != m_popup)
+			return;
+		m_popup = 0;
+		if (chosen)
+			static_cast<void>(performContextMenuAction(m_popupParam, action));
+	}
+
 	// ---- Editors ----
 
 	bool ClapPlugin::guiIsApiSupported(plugin::WindowApi api, bool floating) const
 	{
-		if (m_gui == nullptr || m_gui->is_api_supported == nullptr || !floating)
+		if (m_gui == nullptr || m_gui->is_api_supported == nullptr)
+			return false;
+		if (!floating && !hasFrame(api))
 			return false;
 		const char* name = clapWindowApi(api);
-		return name != nullptr && m_gui->is_api_supported(m_plugin, name, true);
+		return name != nullptr && m_gui->is_api_supported(m_plugin, name, floating);
 	}
 
 	bool ClapPlugin::guiCreate(plugin::WindowApi api, bool floating)
 	{
-		if (m_gui == nullptr || m_gui->create == nullptr || !floating || m_guiCreated)
+		if (m_gui == nullptr || m_gui->create == nullptr || m_guiCreated)
+			return false;
+		if (!floating && !hasFrame(api))
 			return false;
 		const char* name = clapWindowApi(api);
 		if (name == nullptr)
 			return false;
-		if (m_gui->is_api_supported != nullptr && !m_gui->is_api_supported(m_plugin, name, true))
+		if (m_gui->is_api_supported != nullptr && !m_gui->is_api_supported(m_plugin, name, floating))
 			return false;
-		if (!m_gui->create(m_plugin, name, true))
+		if (!m_gui->create(m_plugin, name, floating))
 			return false;
 		m_guiCreated = true;
-		if (m_gui->suggest_title != nullptr && !m_descriptor.name.empty())
+		m_guiFloating = floating;
+		// CLAP has the title for floating editors only; the frame of an embedded one has its own.
+		if (floating && m_gui->suggest_title != nullptr && !m_descriptor.name.empty())
 			m_gui->suggest_title(m_plugin, m_descriptor.name.c_str());
 		return true;
 	}
 
 	void ClapPlugin::guiDestroy()
 	{
+		m_popup = 0; // the editor's popup goes with it
 		if (m_gui != nullptr && m_guiCreated && m_gui->destroy != nullptr)
 			m_gui->destroy(m_plugin);
 		m_guiCreated = false;
@@ -2131,31 +2364,36 @@ namespace gnubase::pluginhost::clap
 
 	bool ClapPlugin::guiCanResize() const
 	{
-		// CLAP allows can_resize and get_resize_hints only on embedded editors; the adapter creates floating ones.
-		return false;
+		// CLAP allows can_resize, adjust_size, set_size and set_parent only on embedded editors.
+		return embedded() && m_gui->can_resize != nullptr && m_gui->can_resize(m_plugin);
 	}
 
-	bool ClapPlugin::guiAdjustSize(uint32_t& /*width*/, uint32_t& /*height*/) const
+	bool ClapPlugin::guiAdjustSize(uint32_t& width, uint32_t& height) const
 	{
-		// adjust_size is embedded-only in CLAP, like guiCanResize.
-		return false;
+		uint32_t w = width;
+		uint32_t h = height;
+		if (!embedded() || m_gui->adjust_size == nullptr || !m_gui->adjust_size(m_plugin, &w, &h))
+			return false;
+		width = w;
+		height = h;
+		return true;
 	}
 
-	bool ClapPlugin::guiSetSize(uint32_t /*width*/, uint32_t /*height*/)
+	bool ClapPlugin::guiSetSize(uint32_t width, uint32_t height)
 	{
-		// set_size is embedded-only in CLAP, like guiCanResize.
-		return false;
+		return embedded() && m_gui->set_size != nullptr && m_gui->set_size(m_plugin, width, height);
 	}
 
-	bool ClapPlugin::guiSetParent(const plugin::WindowHandle& /*parent*/)
+	bool ClapPlugin::guiSetParent(const plugin::WindowHandle& parent)
 	{
-		// Embedded editors need the host process's frame window and the editor window design of #69.
-		return false;
+		clap_window_t window{};
+		return embedded() && m_gui->set_parent != nullptr && clapWindow(parent, window) &&
+			m_gui->set_parent(m_plugin, &window);
 	}
 
 	bool ClapPlugin::guiSetTransient(const plugin::WindowHandle& owner)
 	{
-		if (m_gui == nullptr || !m_guiCreated || m_gui->set_transient == nullptr)
+		if (m_gui == nullptr || !m_guiCreated || !m_guiFloating || m_gui->set_transient == nullptr)
 			return false;
 		clap_window_t window{};
 		if (!clapWindow(owner, window))
@@ -2321,7 +2559,30 @@ namespace gnubase::pluginhost::clap
 		uint32_t param = plugin::g_noParam;
 		if (!menuTargetParam(target, param))
 			return false;
-		return m_hostContextMenu->hostContextMenuPopup(param, x, y);
+		try
+		{
+			// The plugin's own entries go with GNUbase's, if it has any and the host can show them.
+			std::vector<plugin::MenuItem> items;
+			if (m_hostMenuPopup != nullptr && populateContextMenu(param, items))
+				items = popupItems(std::move(items));
+			if (m_hostMenuPopup == nullptr || items.empty())
+			{
+				if (!m_hostContextMenu->hostContextMenuPopup(param, x, y))
+					return false;
+				m_popup = 0; // it replaced one with the plugin's entries
+				return true;
+			}
+			const uint32_t popup = m_hostMenuPopup->popUpHostMenu(param, items, x, y);
+			if (popup == 0)
+				return false; // a popup that is still open stays
+			m_popup = popup;
+			m_popupParam = param;
+			return true;
+		}
+		catch (const std::exception&)
+		{
+			return false;
+		}
 	}
 
 	bool ClapPlugin::registerFileDescriptor(int fd, clap_posix_fd_flags_t flags) noexcept

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "engine/audio/linksync.h"
 #include "engine/audio/meters.h"
 #include "engine/audio/transport.h"
 #include "engine/audiofile/diskstream.h"
+#include "engine/document/surroundpan.h"
 #include "engine/engine.h"
 #include "engine/graph/graph.h"
 #include "engine/metronome/metronome.h"
@@ -39,6 +41,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -424,8 +427,8 @@ TEST_CASE("the meters measure at every RMS resolution and sample rate without al
 	std::vector<float> signal(4096);
 	for (size_t i = 0; i < signal.size(); ++i)
 		signal[i] = (i % 7 == 0) ? 0.9f : -0.3f;
-	const std::array<const float*, g_maxMeterChannels> audio{signal.data(), signal.data(), signal.data(), signal.data(),
-		signal.data(), signal.data(), signal.data(), signal.data()};
+	std::array<const float*, g_maxMeterChannels> audio{};
+	audio.fill(signal.data());
 	const RecordViolations record;
 	for (const double rate : {44100.0, 96000.0})
 	{
@@ -449,6 +452,33 @@ TEST_CASE("the meters measure at every RMS resolution and sample rate without al
 			}
 		}
 	}
+	CHECK(g_violations == 0);
+}
+
+TEST_CASE("the surround panner and the Ambisonics rotation work out their gains without allocating", "[unit]")
+{
+	using namespace gnubase::engine;
+	for (const std::string& name : formatNames()) // the table of formats is made off the audio thread
+		channelCount(formatFromName(name).value_or(ChannelFormat::None));
+	const RecordViolations record;
+	float sum = 0.0f;
+	{
+		const ScopedRealtimeContext realtime;
+		SurroundPan settings;
+		settings.centerDistribution = settings.frontDivergence = settings.lfe = settings.sourceSize = 50.0;
+		for (const ChannelFormat format :
+			{ChannelFormat::Surround714, ChannelFormat::Ambisonics3, ChannelFormat::Ambisonics4})
+		{
+			SurroundGains gains{};
+			surroundGains(format, 2, 0.3, settings, gains);
+			sum += gains[0][0];
+		}
+		sum += ambisonicsRotation(10.0, 20.0, 30.0)[1][1];
+		RotationGains fuma{};
+		ambisonicsFuMaGains(3, true, fuma);
+		sum += fuma[0][0];
+	}
+	CHECK(sum > 0.0f);
 	CHECK(g_violations == 0);
 }
 
@@ -790,7 +820,8 @@ TEST_CASE("the built-in plugins process, flush parameters and reset without allo
 		REQUIRE(instance->init());
 		REQUIRE(instance->activate(48000.0, 1, frames));
 		auto* params = extension<Params>(*instance);
-		const bool instrument = extension<AudioPorts>(*instance)->audioPortCount(true) == 0;
+		const uint32_t inputCount = extension<AudioPorts>(*instance)->audioPortCount(true);
+		const std::vector<AudioBuffer> inputBuffers(inputCount, AudioBuffer{inputs, 2, 0});
 		REQUIRE(instance->startProcessing());
 		for (int block = 0; block < 4; ++block)
 		{
@@ -806,14 +837,13 @@ TEST_CASE("the built-in plugins process, flush parameters and reset without allo
 					event.value = block % 2 == 0 ? info.maximum : info.defaultValue;
 					eventsIn.push(event);
 				}
-			const AudioBuffer input{inputs, 2, 0};
 			AudioBuffer output{outputs, 2, 0};
 			// The event lists are references, so they come first; the rest is set by name.
 			Process process{0, -1, ProcessMode::Realtime, nullptr, 0, nullptr, 0, eventsIn, eventsOut, nullptr, 0};
 			process.frames = frames;
 			process.steadyTime = int64_t{block} * frames;
-			process.audioInputs = &input;
-			process.audioInputCount = instrument ? 0U : 1U;
+			process.audioInputs = inputBuffers.data();
+			process.audioInputCount = inputCount;
 			process.audioOutputs = &output;
 			process.audioOutputCount = 1;
 			process.transport = &segment;
@@ -969,6 +999,49 @@ TEST_CASE("MIDI clock and timecode to MIDI output ports, with cycle jumps and st
 	run("audio.render", {{"frames", 60000}}); // two cycle jumps
 	run("transport.stop");
 	run("audio.render", {{"frames", 2400}});
+	CHECK(g_violations == 0);
+}
+
+TEST_CASE("reading an Ableton Link session and following it passes the RT checker", "[unit]")
+{
+	using namespace gnubase::engine;
+	// A real session, switched off so that it stays off the network: the phase is read the same way as while it is on.
+	const std::unique_ptr<LinkSession> session = makeLinkSession(120.0, [] {});
+	Transport transport;
+	LinkFollower follower;
+	const gnubase::time::TempoMap tempo(120.0);
+	const gnubase::time::SignatureMap signatures;
+	REQUIRE(transport.locate(12345));
+	REQUIRE(transport.play());
+	bool moved = false;
+	double phases = 0.0;
+
+	const RecordViolations record;
+	for (int block = 0; block < 400; ++block)
+	{
+		{
+			const ScopedRealtimeContext realtime;
+			transport.update();
+			const int64_t position = transport.positionNow();
+			// The session half a bar on, at the block's own time.
+			const BarPhase bar = barPhase(tempo.toTicks(position, 48000.0), signatures);
+			const gnubase::HostTime at = position * 1000000000 / 48000;
+			const double read = session->phaseAt(at, bar.quantum);
+			phases += read;
+			const int64_t to = follower.follow(position, position, transport.moveRange(false), 480,
+				std::fmod((static_cast<double>(at) * 2e-9) + 2.0, bar.quantum), tempo, signatures, 48000.0);
+			if (to != CuedChase::g_keep)
+			{
+				moved = true;
+				transport.moveAlong(to, nullptr);
+			}
+			transport.advance(480);
+		}
+		if (const auto [target, sequence] = follower.chase().target(); sequence != 0)
+			follower.chase().acknowledge(sequence, target);
+	}
+	CHECK(moved);
+	CHECK(phases > 0.0);
 	CHECK(g_violations == 0);
 }
 
@@ -1513,7 +1586,19 @@ TEST_CASE("playing automation of volume, pan, instrument, plugin and strip param
 		run("bus.set",
 			{{"bus", bus.at("id")}, {"pre", {{"gain", -3.0}, {"phase", true}}},
 				{"eq", {{"bands", {{{"band", 2}, {"on", true}, {"gain", 6.0}}}}}},
-				{"strip", {{"gate", {{"on", true}}}, {"compressor", {{"on", true}}}, {"limiter", {{"on", true}}}}}});
+				{"strip",
+					{{"gate", {{"on", true}}}, {"compressor", {{"on", true}}},
+						{"tools", {{"on", true}, {"type", "envelopeShaper"}}},
+						{"saturation", {{"on", true}, {"type", "tube"}, {"highFilter", 9000.0}}},
+						{"limiter", {{"on", true}, {"type", "maximizer"}}}, {"maximizer", {{"softClip", true}}}}}});
+	// The tools' and the saturation's switches and types change while they play (#3370).
+	run("channel.set",
+		{{"channel", audio.at("channel").at("id")},
+			{"strip", {{"tools", {{"on", true}}}, {"limiter", {{"on", true}}}}}});
+	for (const uint32_t parameter : {121U, 140U, 141U, 73U})
+		run("automationPoint.add",
+			{{"lane", lane(audio, strip(parameter))},
+				{"points", points({{0, 1.0}, {2500, 0.0}, {4500, 1.0}, {6500, 0.0}}, "step")}});
 	run("transport.set", {{"left", 1000}, {"right", 9000}, {"cycle", true}});
 	run("transport.play", Json::object());
 
@@ -1689,3 +1774,139 @@ TEST_CASE("late blocks to a plugin host, and blocks it can't take yet, neither a
 	CHECK(plugin.failure() == plugin::remote::Failure::None);
 }
 #endif
+
+TEST_CASE(
+	"layers added, filtered, moved and removed while a layered instrument plays pass the RT checker", "[integration]")
+{
+	using gnubase::engine::Json;
+	gnubase::engine::Engine engine;
+	gnubase::engine::Client client(engine);
+	const auto run = [&client](const std::string& command, const Json& parameters)
+	{
+		const gnubase::engine::Result result = client.call(command, parameters);
+		INFO(command << ": " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	};
+	constexpr int64_t quarter = 1720320; // ticks per 24000 samples at 120 BPM and 48 kHz
+	const auto folder = run("layered.create", {{"name", "Stack"}}).at("folder").at("id");
+	const auto source = run("layered.list", Json::object()).at("layered").at(0).at("source");
+	const auto addLayer = [&]
+	{ return run("layered.addLayer", {{"folder", folder}, {"instrument", "testSynth"}}).at("track").at("id"); };
+	const std::vector<Json> layers = {addLayer(), addLayer()};
+	const auto part =
+		run("midiPart.add", {{"track", source}, {"position", 0}, {"length", quarter}}).at("part").at("id");
+	Json notes = Json::array();
+	for (int i = 0; i < 16; ++i)
+		notes.push_back(
+			{{"position", i * quarter / 32}, {"length", quarter / 8}, {"pitch", 48 + i}, {"velocity", 0.5}});
+	run("note.add", {{"part", part}, {"notes", notes}});
+	run("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	run("transport.set", {{"left", 1000}, {"right", 9000}, {"cycle", true}});
+	run("transport.play", Json::object());
+
+	Json sourceChannel;
+	const Json tracks = run("project.get", Json::object()).at("tracks");
+	for (const Json& track : tracks)
+		if (track.at("id") == source)
+			sourceChannel = track.at("channel");
+	const auto inject = [&](int key, int velocity)
+	{
+		run("midi.inject",
+			{{"channel", sourceChannel},
+				{"messages",
+					{{{"position", 0}, {"bytes", {0x90, key, velocity}}},
+						{{"position", 0}, {"bytes", {0xB0, 64, velocity}}}}}});
+	};
+
+	const RecordViolations record;
+	inject(50, 100);
+	inject(60, 100);
+	run("audio.render", {{"frames", 4800}});
+	run("layered.setLayer", {{"folder", folder}, {"track", layers[0]}, {"keyHigh", 52}, {"transpose", 7}});
+	inject(50, 0);
+	run("audio.render", {{"frames", 4800}});
+	const auto added = run("layered.addLayer", {{"folder", folder}, {"instrument", "testSynth"}, {"index", 0}});
+	run("audio.render", {{"frames", 4800}});
+	run("layered.moveLayer", {{"folder", folder}, {"track", layers[1]}, {"index", 0}});
+	run("layered.removeLayer", {{"folder", folder}, {"track", added.at("track").at("id")}});
+	run("audio.render", {{"frames", 4800}});
+	run("history.undo", Json::object());
+	run("audio.render", {{"frames", 960}});
+	// The mute button ends what its parts and its input hold on the layers.
+	inject(50, 100);
+	for (const bool mute : {true, false})
+	{
+		run("channel.set", {{"channel", sourceChannel}, {"mute", mute}});
+		run("audio.render", {{"frames", 960}});
+	}
+	// An insert and a mute lane on the source, whose parts then reach the layers through sequencers of their own.
+	run("channel.set",
+		{{"channel", sourceChannel},
+			{"midiInserts", {{"slots", {{{"effect", "chordGenerator"}, {"parameters", {{"chord", "Octave"}}}}}}}}});
+	inject(50, 100);
+	run("audio.render", {{"frames", 4800}});
+	const auto lane =
+		run("automationLane.add", {{"track", source}, {"target", {{"type", "mute"}}}}).at("lane").at("id");
+	run("automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", 0.0}}, {{"position", quarter / 8}, {"value", 1.0}},
+					{{"position", quarter / 4}, {"value", 0.0}}}}});
+	run("audio.render", {{"frames", 9600}});
+	run("layered.setLayer", {{"folder", folder}, {"track", layers[0]}, {"keyHigh", 70}, {"transpose", -5}});
+	inject(50, 0);
+	run("audio.render", {{"frames", 4800}});
+	run("history.undo", Json::object());
+	run("channel.set", {{"channel", sourceChannel}, {"midiInserts", {{"bypass", true}}}});
+	run("audio.render", {{"frames", 4800}});
+	CHECK(g_violations == 0);
+}
+
+TEST_CASE("modulators added, connected, changed and removed while they play pass the RT checker", "[integration]")
+{
+	using gnubase::engine::Json;
+	gnubase::engine::Engine engine;
+	gnubase::engine::Client client(engine);
+	const auto run = [&client](const std::string& command, const Json& parameters)
+	{
+		const gnubase::engine::Result result = client.call(command, parameters);
+		INFO(command << ": " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	};
+	const Json track = run("track.add", {{"type", "audio"}}).at("track");
+	const Json slot =
+		run("plugin.insert", {{"channel", track.at("channel")}, {"plugin", "builtin:gainPan"}}).at("slot").at("id");
+	run("audio.setDevice", {{"blockSize", 512}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	run("transport.play", Json::object());
+
+	const RecordViolations record;
+	run("audio.render", {{"frames", 4800}});
+	Json modulator;
+	const Json types = run("modulator.types", Json::object()).at("types");
+	// A side-chain source for the types that take one, so their audio path runs too.
+	const Json source = run("track.add", {{"type", "audio"}}).at("track");
+	const uint64_t sourceChannel = source.at("channel").get<uint64_t>();
+	for (size_t i = 0; i < types.size(); ++i)
+	{
+		const std::string id = types.at(i).at("id").get<std::string>();
+		if (i >= 8) // a track has at most 8 modulators
+			run("modulator.remove", {{"modulator", modulator}});
+		modulator = run("modulator.add", {{"track", track.at("id")}, {"type", id}}).at("modulator").at("id");
+		if (id == "envelopeFollower" || id == "sampleHold")
+			run("modulator.set", {{"modulator", modulator}, {"sideChain", {{{"channel", sourceChannel}}}}});
+		run("modulator.connect", {{"modulator", modulator}, {"target", {{"type", "volume"}}}, {"depth", 0.1}});
+		run("modulator.connect",
+			{{"modulator", modulator}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}}},
+				{"depth", 0.1}, {"bipolar", true}});
+		run("audio.render", {{"frames", 2048}});
+	}
+	run("plugin.remove", {{"slot", slot}});
+	run("audio.render", {{"frames", 4800}});
+	run("modulator.remove", {{"track", track.at("id")}});
+	run("audio.render", {{"frames", 4800}});
+	run("history.undo", Json::object());
+	run("audio.render", {{"frames", 960}});
+	CHECK(g_violations == 0);
+}

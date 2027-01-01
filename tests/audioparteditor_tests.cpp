@@ -348,14 +348,27 @@ TEST_CASE("Solo Editor plays only the audio events of the editor's parts", "[uni
 		f.call("editor.set", {{"editor", "lower"}, {"soloEditor", true}});
 		CHECK(played() == sorted({firstEvent, drumEvent, bassEvent}));
 	}
-	SECTION("the key editor's parts are not audio parts")
+	SECTION("the key editor's solo leaves only its MIDI part, no audio event")
 	{
 		const uint64_t keys = f.track("midi");
 		const auto midiPart = f.call("midiPart.add", {{"track", keys}, {"position", 0}, {"length", 1920}})
 								  .at("part")
 								  .at("id")
 								  .get<uint64_t>();
+		f.call("midiPart.add", {{"track", keys}, {"position", 1920}, {"length", 1920}});
 		f.call("editor.open", {{"editor", "window"}, {"parts", {midiPart}}});
-		CHECK(played() == everything);
+		CHECK(played().empty());
+		const auto midiParts = [&f]
+		{
+			size_t count = 0;
+			for (const engine::RenderChannel& channel : f.engine.renderSnapshots().acquire().channels)
+				count += channel.midiParts.size();
+			return count;
+		};
+		CHECK(midiParts() == 1);
+		// The audio part editor's leaves MIDI playing.
+		f.call("editor.open", {{"editor", "window"}, {"parts", {first}}});
+		CHECK(played() == std::vector<uint64_t>{firstEvent});
+		CHECK(midiParts() == 2);
 	}
 }

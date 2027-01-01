@@ -1,0 +1,338 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The media rack (ui/mediarack.h, docs/features/media-rack.md): its root has a class per page (page-library and so
+   on), which shows the controls the page has. */
+.media-rack
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.media-rack .toolbar
+{
+	flex-shrink: 0;
+	height: auto;
+	min-height: 32dp;
+	flex-wrap: wrap;
+	gap: 4dp;
+	padding: 4dp 6dp;
+}
+
+/* The toolbars, the filters and the message above the results give way in a rack that is too low for them all: they
+   scroll in the room that the results and the previewer leave, so that a row of the results, the whole waveform and
+   Play stay in sight (media-rack.md). */
+.media-controls
+{
+	display: flex;
+	flex-direction: column;
+	flex: 0 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+}
+
+.media-rack .toolbar button
+{
+	flex-shrink: 0;
+}
+
+.media-place
+{
+	display: block;
+	flex: 1;
+	min-width: 60dp;
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+#media-search
+{
+	flex: 1;
+	min-width: 80dp;
+}
+
+.media-filters select
+{
+	flex: 1 0 96dp;
+}
+
+/* The logical filter (reference manual pp. 791-793): filter lines instead of the attribute lists, each with what it
+   looks at, how it compares it and the value, and the upper limit of in range. */
+.media-rack .media-logical
+{
+	display: none;
+}
+
+.page-library.logical .media-logical
+{
+	display: flex;
+	flex-direction: column;
+	flex: 0 0 auto;
+	max-height: 50%;
+	overflow-y: auto;
+	gap: 4dp;
+	padding: 0 6dp 4dp 6dp;
+}
+
+/* Logical and Attribute are the two ways of filtering (p. 791). */
+.page-library.logical .media-filters .media-filter
+{
+	display: none;
+}
+
+/* A line of the logical filter: what it looks at and how above, the value with the line's buttons below, which fits
+   the rack's narrow window. */
+.media-logical-line
+{
+	display: flex;
+	flex-direction: column;
+	gap: 4dp;
+}
+
+.media-logical-head, .media-logical-values
+{
+	display: flex;
+	align-items: center;
+	gap: 4dp;
+}
+
+.media-logical-line select, .media-logical-line input
+{
+	flex: 1;
+	min-width: 0;
+}
+
+.media-logical-line .media-logical-to
+{
+	display: none;
+}
+
+.media-logical-line.range .media-logical-to
+{
+	display: block;
+}
+
+/* A yes-and-no attribute's value is Yes and No in a list of its own, and any other one is a field. */
+.media-logical-line .media-logical-bool
+{
+	display: none;
+}
+
+.media-logical-line.boolean .media-logical-bool
+{
+	display: block;
+}
+
+.media-logical-line.boolean .media-logical-value
+{
+	display: none;
+}
+
+.media-logical-line button
+{
+	flex-shrink: 0;
+}
+
+#media-level
+{
+	flex: 1;
+	min-width: 40dp;
+}
+
+.media-message
+{
+	flex-shrink: 0;
+	padding: 2dp 10dp;
+	word-break: break-word;
+}
+
+.media-tiles
+{
+	display: flex;
+	flex-wrap: wrap;
+	flex: 1;
+	align-content: flex-start;
+	gap: 4dp;
+	padding: 6dp;
+	overflow: hidden auto;
+}
+
+button.media-tile
+{
+	flex: 1 0 90dp;
+	height: 56dp;
+	padding: 20dp 4dp;
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+listview.media-list
+{
+	flex: 1;
+	/* A rack that is too low keeps a row of the results anyway, and the controls above it scroll instead
+	   (media-rack.md). */
+	min-height: 24dp;
+	/* More columns can show than the rack's width holds: the rows scroll sideways to reach them, and the titles above
+	   them go with them (media-rack.md). */
+	overflow-x: auto;
+}
+
+.media-list listitem
+{
+	display: flex;
+	drag: drag;
+}
+
+.media-list listitem.folder, .media-list listitem.not-insertable
+{
+	drag: none;
+}
+
+.media-list listitem span
+{
+	display: block;
+	flex-shrink: 0;
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+.media-list listitem span.name
+{
+	flex: 1;
+	min-width: 60dp;
+	padding-right: 6dp;
+}
+
+.media-rack .media-filters, .media-rack .media-folders, #media-up, #media-scan, #media-rescan, #media-columns,
+#media-settings, #media-shuffle, .media-tiles, .media-previewer, #media-columns-head
+{
+	display: none;
+}
+
+.page-library .media-filters, .page-browser .media-folders, .page-favorites .media-folders, .page-home .media-tiles,
+.page-presets .media-tiles, .page-favorites .media-tiles, .page-library .media-previewer,
+.page-browser .media-previewer, .page-trackPresets .media-previewer, .page-userPresets .media-previewer,
+.page-library #media-columns-head, .page-browser #media-columns-head
+{
+	display: flex;
+}
+
+.page-browser #media-up, .page-browser #media-scan, .page-favorites #media-rescan, .page-library #media-columns,
+.page-library #media-settings, .page-library #media-shuffle, .page-browser #media-columns,
+.page-browser #media-settings, .page-browser #media-shuffle
+{
+	display: inline-block;
+}
+
+.page-home listview.media-list, .page-favorites listview.media-list, .page-presets listview.media-list
+{
+	display: none;
+}
+
+/* The result columns (reference manual p. 778): their titles above the rows, and a value in each row, in the same
+   order and as wide. A column is as wide as its values need, which leaves the default ones far less than the room they
+   had, so that they fit the rack's width beside a long file name; what more columns need is reached by scrolling. */
+.media-columns
+{
+	display: flex;
+	flex-shrink: 0;
+	padding: 2dp 10dp;
+	white-space: nowrap;
+	overflow: hidden;
+}
+
+.media-columns span
+{
+	display: block;
+	flex-shrink: 0;
+	padding-right: 6dp;
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+.media-columns span.name
+{
+	flex: 1;
+	min-width: 60dp;
+}
+
+.media-columns span.col, .media-list listitem span.col
+{
+	width: 64dp;
+}
+
+.media-list listitem span.col
+{
+	padding-right: 6dp;
+}
+
+/* The length and the tempo, the columns that show until the user sets them up. */
+.media-columns span.col-length, .media-list listitem span.col-length
+{
+	width: 46dp;
+}
+
+.media-columns span.col-tempo, .media-list listitem span.col-tempo
+{
+	width: 68dp;
+}
+
+/* Allow Editing in Results List (reference manual p. 807): the field that edits a value where its cell shows it, as
+   wide as the cell. */
+.media-list listitem span.col[media-attribute]
+{
+	border-radius: 2dp;
+}
+
+.media-list listitem span.col .media-cell-edit
+{
+	width: 100%;
+	min-width: 40dp;
+}
+
+/* The previewer (pp. 783-785): the waveform of the selected file with its selection range, and the controls. */
+.media-previewer
+{
+	flex-direction: column;
+	flex-shrink: 0;
+}
+
+.media-wave-row
+{
+	position: relative;
+	height: 44dp;
+	margin: 0 6dp;
+}
+
+waveform.media-wave
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	drag: drag;
+}
+
+.media-selection
+{
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	display: none;
+	pointer-events: none;
+}
+
+.media-selection.shown
+{
+	display: block;
+}
+
+#media-transpose
+{
+	width: 96dp;
+	flex-shrink: 0;
+}

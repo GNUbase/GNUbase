@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Turns a test plugin (common/testplugin.h) into a CLAP plugin: the entry point, a factory with one plugin, and the
 // audio-ports, configurable-audio-ports, audio-ports-activation, note-ports, note-name, remote-controls, context-menu,
-// params, state, latency, tail, render, voice-info and gui extensions. Linked into every .clap test plugin.
+// params, state, latency, tail, render, voice-info and gui extensions, and GNUbase's low-latency one. Linked into every
+// .clap test plugin.
 #include "../common/testplugin.h"
+#include "plugin/clap/lowlatency.h"
+#include "testutils/cocoaview.h"
 
+#include <ARA_API/ARACLAP.h>
 #include <clap/clap.h>
 
 #include <cmath>
@@ -21,6 +25,8 @@ namespace gnubase::testplugins
 			CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, CLAP_PLUGIN_FEATURE_UTILITY, CLAP_PLUGIN_FEATURE_STEREO, nullptr};
 		const char* const g_instrumentFeatures[] = {
 			CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_SYNTHESIZER, CLAP_PLUGIN_FEATURE_STEREO, nullptr};
+		const char* const g_araFeatures[] = {
+			CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, CLAP_PLUGIN_FEATURE_ARA_SUPPORTED, nullptr};
 		const char* const g_analyzerFeatures[] = {CLAP_PLUGIN_FEATURE_ANALYZER, nullptr};
 
 		const clap_plugin_descriptor_t& clapDescriptor()
@@ -42,6 +48,8 @@ namespace gnubase::testplugins
 					d.features = g_instrumentFeatures;
 				else if (plugin.analyzer)
 					d.features = g_analyzerFeatures;
+				else if (plugin.araFactory != nullptr)
+					d.features = g_araFeatures;
 				else
 					d.features = g_effectFeatures;
 				return d;
@@ -287,6 +295,9 @@ namespace gnubase::testplugins
 					process.audio_outputs[0].constant_mask = 0;
 				}
 				block.frames = process.frames_count;
+				if (process.transport != nullptr)
+					block.position = std::llround(
+						static_cast<double>(process.transport->song_pos_seconds) / CLAP_SECTIME_FACTOR * m_sampleRate);
 				block.events = &in;
 				block.outEvents = &out;
 				m_core->process(block);
@@ -578,6 +589,14 @@ namespace gnubase::testplugins
 
 			static uint32_t latency(const clap_plugin_t* plugin) { return self(plugin)->m_core->latency(); }
 
+			static bool setLowLatency(const clap_plugin_t* plugin, bool enabled)
+			{
+				self(plugin)->m_core->setLowLatency(enabled);
+				return true;
+			}
+
+			static bool lowLatency(const clap_plugin_t* plugin) { return self(plugin)->m_core->lowLatency(); }
+
 			// The longest tail at the sample rate of the activation: the synth's longest release.
 			static uint32_t tail(const clap_plugin_t* plugin)
 			{
@@ -601,6 +620,19 @@ namespace gnubase::testplugins
 			static bool setRenderMode(const clap_plugin_t* /*plugin*/, clap_plugin_render_mode /*mode*/)
 			{
 				return true;
+			}
+
+			static const ARA::ARAFactory* araFactory(const clap_plugin_t* /*plugin*/)
+			{
+				return static_cast<const ARA::ARAFactory*>(pluginDescriptor().araFactory());
+			}
+
+			static const ARA::ARAPlugInExtensionInstance* bindToAra(const clap_plugin_t* plugin,
+				ARA::ARADocumentControllerRef controller, ARA::ARAPlugInInstanceRoleFlags known,
+				ARA::ARAPlugInInstanceRoleFlags assigned)
+			{
+				return static_cast<const ARA::ARAPlugInExtensionInstance*>(
+					ClapPlugin::self(plugin)->m_core->bindToAra(controller, known, assigned));
 			}
 
 			// Gui: a fake editor that records its size and passes host requests on, so tests reach a GUI without a
@@ -633,6 +665,9 @@ namespace gnubase::testplugins
 			static void guiDestroy(const clap_plugin_t* plugin)
 			{
 				ClapPlugin* self = ClapPlugin::self(plugin);
+#ifdef __APPLE__
+				test::removeCocoaView(self->m_guiView);
+#endif
 				self->m_guiCreated = false;
 				self->m_guiApi.clear();
 				self->m_guiTitle.clear();
@@ -687,7 +722,16 @@ namespace gnubase::testplugins
 			static bool guiSetParent(const clap_plugin_t* plugin, const clap_window_t* window)
 			{
 				const ClapPlugin* self = ClapPlugin::self(plugin);
-				return self->m_guiCreated && !self->m_guiFloating && self->validWindow(window);
+				const bool fits = self->m_guiCreated && !self->m_guiFloating && self->validWindow(window);
+#ifdef __APPLE__
+				if (fits && self->m_guiApi == CLAP_WINDOW_API_COCOA)
+				{
+					id& view = ClapPlugin::self(plugin)->m_guiView;
+					test::removeCocoaView(view);
+					view = test::addCocoaView(window->cocoa, self->m_guiWidth, self->m_guiHeight);
+				}
+#endif
+				return fits;
 			}
 
 			static bool guiSetTransient(const clap_plugin_t* plugin, const clap_window_t* window)
@@ -709,6 +753,7 @@ namespace gnubase::testplugins
 				if (!self->m_guiCreated)
 					return false;
 				// The test editor reports the requests so tests can see them reach the host.
+				self->m_core->editorShown();
 				if (self->m_hostGui != nullptr && self->m_hostGui->request_show != nullptr)
 					self->m_hostGui->request_show(self->m_host);
 				if (self->m_hostGui != nullptr && self->m_hostGui->request_resize != nullptr)
@@ -761,6 +806,9 @@ namespace gnubase::testplugins
 			bool m_guiCreated = false;
 			bool m_guiFloating = false;
 			std::string m_guiApi;
+#ifdef __APPLE__
+			id m_guiView = nil; // in its parent
+#endif
 			std::string m_guiTitle;
 			uint32_t m_guiWidth = 640;
 			uint32_t m_guiHeight = 480;
@@ -784,6 +832,7 @@ namespace gnubase::testplugins
 		const clap_plugin_state_t g_state = {ClapPlugin::saveState, ClapPlugin::loadState};
 		const clap_plugin_preset_load_t g_presetLoad = {ClapPlugin::fromLocation};
 		const clap_plugin_latency_t g_latency = {ClapPlugin::latency};
+		const clap_plugin_gnubase_low_latency_t g_lowLatency = {ClapPlugin::setLowLatency, ClapPlugin::lowLatency};
 		const clap_plugin_tail_t g_tail = {ClapPlugin::tail};
 		const clap_plugin_voice_info_t g_voiceInfo = {ClapPlugin::voiceInfo};
 		const clap_plugin_render_t g_render = {ClapPlugin::hasHardRealtimeRequirement, ClapPlugin::setRenderMode};
@@ -793,8 +842,12 @@ namespace gnubase::testplugins
 			ClapPlugin::guiSetParent, ClapPlugin::guiSetTransient, ClapPlugin::guiSuggestTitle, ClapPlugin::guiShow,
 			ClapPlugin::guiHide};
 
+		const clap_ara_plugin_extension_t g_ara = {ClapPlugin::araFactory, ClapPlugin::bindToAra};
+
 		const void* ClapPlugin::extension(const char* id)
 		{
+			if (std::strcmp(id, CLAP_EXT_ARA_PLUGINEXTENSION) == 0 && pluginDescriptor().araFactory != nullptr)
+				return &g_ara;
 			if (std::strcmp(id, CLAP_EXT_AUDIO_PORTS) == 0)
 				return &g_audioPorts;
 			if (std::strcmp(id, CLAP_EXT_CONFIGURABLE_AUDIO_PORTS) == 0 ||
@@ -827,6 +880,8 @@ namespace gnubase::testplugins
 				return &g_voiceInfo;
 			if (std::strcmp(id, CLAP_EXT_GUI) == 0)
 				return &g_gui;
+			if (std::strcmp(id, CLAP_EXT_GNUBASE_LOW_LATENCY) == 0 && pluginDescriptor().lowLatency)
+				return &g_lowLatency;
 			return nullptr;
 		}
 

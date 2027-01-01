@@ -2,9 +2,12 @@
 #include "uiapp.h"
 
 #include "app/headless.h"
+#include "ui/rmlui.h"
+#include "ui/sdlwindowsystem.h"
 #include "ui/shell.h"
 
 #include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Core.h>
 #include <SDL3/SDL.h>
 #include <catch2/catch_test_macros.hpp>
 
@@ -96,6 +99,12 @@ namespace gnubase::test
 		start(midi::makeBackends(), audio::makeBackends());
 	}
 
+	UiApp::UiApp(ui::Size size, std::vector<std::unique_ptr<midi::Backend>> midiBackends, bool pseudoLocalized)
+		: m_size(size), m_pseudoLocalized(pseudoLocalized)
+	{
+		start(std::move(midiBackends), audio::makeBackends());
+	}
+
 	void UiApp::start(std::vector<std::unique_ptr<midi::Backend>> midiBackends,
 		std::vector<std::unique_ptr<audio::Backend>> audioBackends)
 	{
@@ -132,7 +141,7 @@ namespace gnubase::test
 
 	engine::Json UiApp::call(const std::string& command, const engine::Json& parameters)
 	{
-		const engine::Result result = engine::Client(*m_engine).call(command, parameters);
+		const engine::Result result = engine::Client(*m_engine).call(command, parameters, g_waitTimeout);
 		INFO(command << ": " << result.error);
 		REQUIRE(result.ok());
 		return result.value;
@@ -180,6 +189,74 @@ namespace gnubase::test
 		shell().step(std::chrono::milliseconds(0));
 	}
 
+	void UiApp::dragAcross(ui::WindowId source, const ui::Target& from, ui::WindowId target, ui::Point to)
+	{
+		auto* windows = dynamic_cast<ui::SdlWindowSystem*>(&shell().windowSystem());
+		REQUIRE(windows != nullptr);
+		std::string payload;
+		windows->setWindowPositionsKnown(false);
+		windows->setDragStarter(
+			[&payload, source](ui::WindowId window, const std::string& dragged)
+			{
+				CHECK(window == source);
+				payload = dragged;
+				return true;
+			});
+		const auto send = [this](SDL_Event event)
+		{
+			REQUIRE(SDL_PushEvent(&event));
+			shell().step(std::chrono::milliseconds(0));
+		};
+		// A pixel of the window in SDL's coordinates, its middle so that it is the same one again in pixels.
+		const auto density = [](ui::WindowId window)
+		{ return SDL_GetWindowPixelDensity(ui::SdlWindowSystem::sdlWindow(window)); };
+		const auto drop = [&](SDL_EventType type)
+		{
+			SDL_Event event{};
+			event.type = type;
+			event.drop.windowID = target;
+			event.drop.x = (static_cast<float>(to.x) + 0.5F) / density(target);
+			event.drop.y = (static_cast<float>(to.y) + 0.5F) / density(target);
+			if (type == SDL_EVENT_DROP_TEXT)
+			{
+				event.drop.source = ui::SdlWindowSystem::g_dragType;
+				event.drop.data = payload.c_str();
+			}
+			send(event);
+		};
+
+		// The mouse leaves the window with the button held, which starts the drag; then SDL lets the button go.
+		const ui::Point out{-20, 30};
+		ui().press(source, from, ui::MouseButton::Left, {});
+		auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface());
+		REQUIRE(clock != nullptr);
+		clock->advance(1.0); // past the drag delay, as Automation::drag does
+		ui().move(source, {"", 0, out});
+		SDL_Event motion{};
+		motion.type = SDL_EVENT_MOUSE_MOTION;
+		motion.motion.windowID = source;
+		motion.motion.state = SDL_BUTTON_LMASK;
+		motion.motion.x = static_cast<float>(out.x) / density(source);
+		motion.motion.y = static_cast<float>(out.y) / density(source);
+		send(motion);
+		REQUIRE_FALSE(payload.empty());
+		SDL_Event up{};
+		up.type = SDL_EVENT_MOUSE_BUTTON_UP;
+		up.button.windowID = source;
+		up.button.button = SDL_BUTTON_LEFT;
+		send(up);
+		if (target != 0)
+			for (const SDL_EventType type :
+				{SDL_EVENT_DROP_BEGIN, SDL_EVENT_DROP_POSITION, SDL_EVENT_DROP_TEXT, SDL_EVENT_DROP_COMPLETE})
+				drop(type);
+		SDL_Event finished{};
+		finished.type = SDL_EVENT_DRAG_FINISHED;
+		finished.drop.windowID = source;
+		send(finished);
+		windows->setDragStarter({});
+		windows->setWindowPositionsKnown(true);
+	}
+
 	ui::Image UiApp::screenshot(const std::string& name, ui::Size dp)
 	{
 		const std::optional<ui::Image> captured = shell().screenshot(main().id());
@@ -201,9 +278,9 @@ namespace gnubase::test
 		return cropped;
 	}
 
-	void UiApp::checkGolden(const std::string& name, const ui::Image& image)
+	void UiApp::checkGolden(const std::string& name, const ui::Image& image, size_t oneIn)
 	{
-		const ImageDiff diff = compareWithGolden("ui/" + name, image, {8, image.pixels.size() / 4 / 500});
+		const ImageDiff diff = compareWithGolden("ui/" + name, image, {8, image.pixels.size() / 4 / oneIn});
 		INFO(diff.report);
 		CHECK(diff.equal);
 	}

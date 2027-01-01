@@ -4,7 +4,10 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/file.h"
 #include "engine/dawproject/dawproject.h"
+#include "engine/document/offlineprocessing.h"
+#include "engine/engine.h"
 #include "engine/jobs/jobs.h"
+#include "platform/log.h"
 #include "platform/text.h"
 
 #include <algorithm>
@@ -107,6 +110,7 @@ namespace gnubase::engine
 			output.close();
 			if (!output)
 				throw std::runtime_error("can't write " + to.u8string());
+			noteWrittenFile(to);
 		}
 
 		// A range of sample frames in a file, and where it starts in the minimized file.
@@ -250,6 +254,10 @@ namespace gnubase::engine
 					continue;
 				}
 				usedMedia.insert(clip->second.media);
+				if (clip->second.sourceMedia != 0)
+					usedMedia.insert(clip->second.sourceMedia);
+				for (const ObjectId id : offlineMediaIds(clip->second.processes))
+					usedMedia.insert(id);
 				++clip;
 			}
 			for (auto media = project.media.begin(); media != project.media.end();)
@@ -263,6 +271,11 @@ namespace gnubase::engine
 		// sampler track does (#180), since a sampler's start, end and loop are shares of the whole file.
 		bool minimizable(const Project& project, ObjectId media)
 		{
+			// What offline processing renders is cut by its source's length, and a source is rendered from whole
+			// (#141).
+			for (const auto& [id, clip] : project.clips)
+				if ((clip.media == media && !clip.processes.empty()) || clip.sourceMedia == media)
+					return false;
 			bool events = false;
 			forEveryAudioEvent(project,
 				[&](const AudioEvent& event) { events = events || project.clips.at(event.clip).media == media; });
@@ -400,11 +413,6 @@ namespace gnubase::engine
 		};
 	}
 
-	fs::path mediaFolderFor(const fs::path& projectFile)
-	{
-		return fs::absolute(projectFile).parent_path() / "Audio";
-	}
-
 	fs::path unsavedMediaFolder(const fs::path& settingsDirectory)
 	{
 		if (!settingsDirectory.empty())
@@ -417,6 +425,12 @@ namespace gnubase::engine
 	std::string foldedName(const fs::path& name)
 	{
 		return text::asciiLower(name.u8string());
+	}
+
+	std::string fileKey(const fs::path& file)
+	{
+		std::error_code error;
+		return foldedName(fs::absolute(file, error).lexically_normal());
 	}
 
 	bool isInside(const std::string& file, const fs::path& folder)
@@ -555,10 +569,10 @@ namespace gnubase::engine
 	}
 
 	Json startMediaCopy(Jobs& jobs, std::string kind, std::vector<MediaCopy> files, std::filesystem::path folder,
-		std::string action, uint64_t project)
+		std::string action, uint64_t project, bool save)
 	{
 		return jobs.start(std::move(kind),
-			[files = std::move(files), folder = std::move(folder), action = std::move(action), project](
+			[files = std::move(files), folder = std::move(folder), action = std::move(action), project, save](
 				JobContext& job) mutable
 			{
 				copyMedia(files, folder, job);
@@ -680,6 +694,27 @@ namespace gnubase::engine
 					throw;
 				}
 
+				// The project file that the save wrote. Not saved over since, it refers to all of the copies.
+				bool saved = false;
+				if (save && !made.empty())
+				{
+					Json fromTo = Json::array();
+					for (const MediaCopy& file : files)
+						if (!file.to.empty())
+							fromTo.push_back({{"from", file.from}, {"to", file.to}});
+					try
+					{
+						saved = job.command("project.saveCopies", {{"files", std::move(fromTo)}, {"project", project}})
+									.at("saved")
+									.get<bool>();
+					}
+					catch (const CommandError& error)
+					{
+						// The file refers to the originals, which stay, until the next save.
+						logging::warning("The project file isn't pointed at the copies: {}", error.what());
+					}
+				}
+
 				// A track file's copy is used if one of its tracks still uses it.
 				Json copied = Json::array();
 				Json changed = Json::array();
@@ -704,7 +739,8 @@ namespace gnubase::engine
 					{
 						if (file.tracks.empty())
 							changed.push_back(file.media);
-						unused.push_back(file.to);
+						if (!saved)
+							unused.push_back(file.to);
 						continue;
 					}
 					copied.push_back(resultEntry(relinked, {{"from", file.from}, {"to", file.to}}));
@@ -821,8 +857,11 @@ namespace gnubase::engine
 		};
 		std::vector<Plan> plans;
 		std::uintmax_t total = 1;
+		const std::set<ObjectId> superseded = project.supersededMedia(); // left out of the backup's file (#2831)
 		for (const auto& [id, media] : project.media)
 		{
+			if (superseded.count(id) != 0)
+				continue;
 			Plan plan{id, options.minimize && minimizable(project, id), 0};
 			if (plan.minimize)
 			{

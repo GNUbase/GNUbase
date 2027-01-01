@@ -23,32 +23,41 @@ presets to preferences and clients can tell them from the settings that have a p
 
 ## The dialog
 
-- **Opening it.** The UI command `window.preferences` opens `resources/ui/preferences.rml`, modal, in the window it
-  runs in (`app::AppUi::openPreferences`): Edit > Preferences... runs it. The manual names no key for it, so it has
-  none. Running it while the dialog is open brings it to the front.
+- **Opening it.** Edit > Preferences... (`window.preferences`) shows `resources/ui/preferences.rml` in the settings
+  window ([settings-window.md](settings-window.md)), where changes apply at once; the UI command `dialog.preferences`
+  opens it as the reference's dialog, modal, in the window it runs in. The manual names no key for it, so neither has
+  one. Running the command while the dialog is open brings it and the window it is in to the front (`AppUi::openOnce`,
+  #2962).
 - **Pages.** A tree on the left, in the reference's order, with the pages that have preferences in GNUbase; a page whose
   own preferences GNUbase doesn't have yet would only hold the pages under it. Each preference is a check box, a
   drop-down list or a number field, from its setting's schema, labelled as in the manual:
   - Editing: Display Warning before Deleting Non-Empty Tracks (`ui.removeTracksWarning`), Default Track Time Type
-    (`editing.defaultTimeBase`), Range Tool Splits Partly Selected Events
+    (`editing.defaultTimeBase`), 'Edit Solo'/'Record in MIDI Editors' Follow Focus (`editing.soloRecordFollowFocus`, off
+    by default, [midi-recording.md](midi-recording.md)), Range Tool Splits Partly Selected Events
     (`editing.rangeToolSplitsPartlySelectedEvents`, [range-editing.md](range-editing.md)), Use Up/Down Navigation
-    Commands for Selecting Tracks only (`ui.upDownSelectsTracksOnly`), Select Channel/Track on Solo (`ui.selectOnSolo`,
-    off by default, [solo-mute-listen.md](solo-mute-listen.md)), Drag Delay (`editing.dragDelay`,
+    Commands for Selecting Tracks only (`ui.upDownSelectsTracksOnly`), Enable Record on Selected MIDI Track
+    (`editing.recordSelectedMidi`, on by default) and Audio Track (`editing.recordSelectedAudio`, off by default,
+    [midi-recording.md](midi-recording.md)), Track Selection Follows Event Selection (`ui.trackSelectionFollowsEvents`,
+    off by default, [track-list.md](track-list.md)), Select Channel/Track on Solo (`ui.selectOnSolo`, off by default,
+    [solo-mute-listen.md](solo-mute-listen.md)), Sync Selection in Project Window and Mixer (`ui.syncSelection`, on by
+    default, [mixer-window.md](mixer-window.md)), Drag Delay (`editing.dragDelay`,
     [parts-and-events.md](parts-and-events.md)). Audio: Treat Muted Audio Events like Deleted
     (`editing.treatMutedAudioLikeDeleted`, [comping.md](comping.md)), Use Mouse Wheel for Event Volume and Fades
     (`editing.wheelEventVolumeAndFades`, [volume-curves.md](volume-curves.md)), Enable Automatic Hitpoint Detection
     (`editing.automaticHitpointDetection`, [hitpoints.md](hitpoints.md)), On Import Audio Files
     (`editing.onImportAudio`) and its settings, Copy Files to Project Folder, Convert to Project Sample Rate, Split
-    Channels and Name Format (`editing.importAudio*`, [file-import.md](file-import.md)). MIDI: Legato Overlap
-    (`editing.legatoOverlap`), Legato Mode: Between Selected Notes Only (`editing.legatoBetweenSelected`). Tool
-    Modifiers: each action's modifier keys (`ui.toolModifiers`, over the defaults that
-    `ui::EventDisplay::defaultToolModifiers` has; the dialog keeps only those that differ), chosen from a list or, as in
-    the reference (p. 1574), by holding the keys and clicking the action's Assign (Ctrl or Cmd, Alt, Shift). Either way,
-    when another action of the same tool already has those keys, the dialog asks first (p. 1602), naming the tool, that
-    action and the keys; Replace gives them to the action and leaves the other without any, and Cancel changes nothing
-    (a list puts itself back). Tools: Show Toolbox on Right-Click (`ui.toolboxOnRightClick`), Show Notification when
-    Switching Tool Mode with Key Command (`ui.toolSwitchNotification`). Zoom: Zoom Tool Standard Mode: Horizontal
-    Zooming Only (`ui.zoomToolHorizontalOnly`, [tools.md](tools.md)).
+    Channels and Name Format (`editing.importAudio*`, [file-import.md](file-import.md)), On Processing Shared Clips
+    (`editing.onProcessingSharedClips`: openOptionsDialog, createNewVersion or processExistingClip,
+    [offline-processing.md](offline-processing.md)). MIDI: Legato Overlap (`editing.legatoOverlap`), Legato Mode:
+    Between Selected Notes Only (`editing.legatoBetweenSelected`). Tool Modifiers: each action's modifier keys
+    (`ui.toolModifiers`, over the defaults that `ui::EventDisplay::defaultToolModifiers` has; the dialog keeps only
+    those that differ), chosen from a list or, as in the reference (p. 1574), by holding the keys and clicking the
+    action's Assign (Ctrl or Cmd, Alt, Shift). Either way, when another action of the same tool already has those keys,
+    the dialog asks first (p. 1602), naming the tool, that action and the keys; Replace gives them to the action and
+    leaves the other without any, and Cancel changes nothing (a list puts itself back). Tools: Show Toolbox on
+    Right-Click (`ui.toolboxOnRightClick`), Show Notification when Switching Tool Mode with Key Command
+    (`ui.toolSwitchNotification`). Zoom: Zoom Tool Standard Mode: Horizontal Zooming Only (`ui.zoomToolHorizontalOnly`,
+    [tools.md](tools.md)).
   - Editors: Use Drum Editor when Drum Map is assigned (`editing.useDrumEditor`, [drum-editor.md](drum-editor.md)),
     Double-click opens Editor in a Window/in Lower Zone (`editing.doubleClickOpensEditorIn`,
     [midi-editors.md](midi-editors.md)).
@@ -58,15 +67,25 @@ presets to preferences and clients can tell them from the settings that have a p
     `ui.smallestTrackHeightForName`; [event-display.md](event-display.md)). Audio: Append Clip Name to Event Name
     (`ui.appendClipName`), Waveform Brightness (`ui.waveformBrightness`). Folders: Show Data on Folder Tracks
     (`ui.folderData`), Apply Color of Folder Track Automatically (`editing.applyFolderColor`). MIDI: Part Data Mode
-    (`ui.partDataMode`), Show Controllers (`ui.showControllers`), Note Brightness (`ui.noteBrightness`), Controller
-    Brightness (`ui.controllerBrightness`). Markers: Show Marker Lines (`ui.markerLines`).
+    (`ui.partDataMode`: Off, Lines and Scores), Show Controllers (`ui.showControllers`), Note Brightness
+    (`ui.noteBrightness`), Controller Brightness (`ui.controllerBrightness`). Markers: Show Marker Lines
+    (`ui.markerLines`).
   - General: Auto Save, Auto Save Interval, Maximum Number of Auto Save Files (`project.autoSave*`), Maximum Undo
-    Steps (`editing.maxUndoSteps`, [edit-history.md](edit-history.md), p. 112).
+    Steps (`editing.maxUndoSteps`, [edit-history.md](edit-history.md), p. 112), Copy Audio into Project Files
+    (`project.embedMedia`, [project-files.md](project-files.md)), Run Setup on Create New Project
+    (`project.runSetupOnCreateNewProject`, [project-setup.md](project-setup.md), p. 128), Open Last Project on Startup
+    (`project.openLastProjectOnStartup`, [project-files.md](project-files.md), p. 1609), Language (`ui.language`,
+    [localization.md](localization.md), p. 1608), which lists the translations there are and takes effect after a
+    restart.
   - MIDI: Chase Events for notes, controllers, program changes and pitch bend, and Chase not limited to Part Boundaries
     (`midi.chase*`); Reset on Stop (`midi.resetOnStop`, [midi-output.md](midi-output.md), p. 1610), which resets
-    instruments and open MIDI ports when playback stops. MIDI Filter: the Record section's message types, the channels
-    and the controllers (`midi.recordFilter`); the Thru section waits for MIDI thru filtering. MIDI File: the Import
-    Options (`midi.import*`, [file-import.md](file-import.md)); its Export Options wait for the export preferences.
+    instruments and open MIDI ports when playback stops; Never Reset Chased Controllers
+    (`midi.neverResetChasedControllers`, [playback.md](playback.md), p. 1610), which leaves the pedals, modulation and
+    pitch bend as playback left them at a stop or a jump; Length Adjustment and Insert Reset Events after Record
+    (`midi.lengthAdjustment`, `midi.insertResetEvents`, [midi-recording.md](midi-recording.md), p. 1610). MIDI Filter:
+    the Record section's message types, the channels and the controllers (`midi.recordFilter`), and the Thru section's
+    message types (`midi.thruFilter`). MIDI File: the Export
+    Options (`midi.export*`) and Import Options (`midi.import*`, [file-import.md](file-import.md)).
   - Metering: Meters' Peak Hold Time (`meter.peakHoldTime`) and Meters' Fallback (`meter.fallback`),
     [mixer-window.md](mixer-window.md). Appearance, the scales' color handles (`meter.colorHandles`), which the page
     edits as the meters draw them: a Scale list, Add and Remove, and a handle's level and colors
@@ -74,11 +93,21 @@ presets to preferences and clients can tell them from the settings that have a p
     preference: nothing in the dialog edits them.
   - Record: Stop after Automatic Punch Out (`audio.stopAfterPunchOut`; switched off during the post-roll, playback goes
     on; `tests/recording_tests.cpp`). Audio: Audio Pre-Record Seconds (`audio.preRecordSeconds`), and the Broadcast Wave
-    strings, Description, Author and Reference (`audio.broadcast*`, p. 1615, text fields). MIDI: Snap MIDI Parts to
-    Bars, MIDI Record Catch Range in ms, Retrospective Record Buffer Size in Events (`midi.snapPartsToBars`,
-    `midi.recordCatchRange`, `midi.retrospectiveEvents`).
-  - Transport: User-definable Frame Rate (`transport.userFramesPerSecond`, p. 1616), the frame rate of fps (User) in the
-    event display, editors, info lines, markers window, transport and snap grid, from 1 to 1000 frames per second, 30 by
+    strings, Description, Author and Reference (`audio.broadcast*`, p. 1615, text fields). MIDI: Record-Enable
+    allows MIDI Thru (`midi.recordEnableThru`, p. 1615), Snap MIDI Parts to Bars, MIDI Record Catch Range in ms, Retrospective Record Buffer Size in Events (`midi.snapPartsToBars`,
+    `midi.recordCatchRange`, `midi.retrospectiveEvents`), Replace Recording in Editors (`midi.replaceInEditors`,
+    p. 1616), and ASIO Latency Compensation Active by Default
+    (`midi.latencyCompensationDefault`, on by default, [midi-recording.md](midi-recording.md);
+    `tests/preferences_tests.cpp`).
+  - VST: Control Room ([control-room.md](control-room.md), pp. 1624–1625): Show Control Room Volume in Transport Panel
+    (`audio.controlRoomShowVolume`, on by default), Use Phones Channel as Preview Channel
+    (`audio.controlRoomPhonesPreview`) and Exclusive Device Ports for Monitor Channels
+    (`audio.controlRoomExclusiveMonitorPorts`).
+  - Transport: Playback Toggle Triggers Local Preview (`transport.playbackToggleLocalPreview`, p. 1616), on by default,
+    which makes Space play or stop the selected pool clip, or the audio file selected in the
+    [media rack](media-rack.md), locally instead of toggling playback ([pool.md](pool.md)), and
+    User-definable Frame Rate (`transport.userFramesPerSecond`, p. 1616), the frame rate of fps (User) in the event
+    display, editors, info lines, markers window, transport and snap grid, from 1 to 1000 frames per second, 30 by
     default ([snap.md](snap.md)).
   - User Interface: Application Scaling (`ui.scale`) and the theme (`ui.theme`), which lists the themes there are with
     the names they carry ([themes.md](themes.md)). Track & Channel Colors: Auto Track/Channel Color Mode
@@ -86,7 +115,9 @@ presets to preferences and clients can tell them from the settings that have a p
     Channels, Color Strength and Show Color for Selected Channel (`ui.selectionBrightness`, `ui.colorize*`,
     `ui.colorStrength`, `ui.showSelectedChannelColor`, [colors.md](colors.md)).
   - Audio, the reference's page of the audio system's preferences (p. 1622): Mute Pre-Send when Mute
-    (`audio.mutePreSends`), Default Send Level (`audio.defaultSendLevel`), Auto Monitoring (`audio.autoMonitoring`).
+    (`audio.mutePreSends`), Default Send Level (`audio.defaultSendLevel`), Group Channels: Mute Sources as well
+    (`audio.groupMuteSources`, [solo-mute-listen.md](solo-mute-listen.md)), Auto Monitoring
+    (`audio.autoMonitoring`).
 - **Not preferences.** User settings that have a place of their own stay there, and their definitions say so by leaving
   the preference flag off: Studio Setup's devices and ports, the meter display's scale and alignment level, which the
   display edits, the markers window's options, the tempo track's type of new tempo events and Tap Tempo Mode, the

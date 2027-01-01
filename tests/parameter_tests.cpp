@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/dawproject/dawproject.h"
 #include "engine/document/serialize.h"
+#include "engine/document/stripparameters.h"
 #include "engine/engine.h"
 #include "engine/processors/builtin.h"
 #include "engine/processors/gainpan.h"
@@ -83,7 +84,7 @@ namespace
 	}
 
 	// The channel strip's section parameters of an audio channel (docs/features/channel-strip.md).
-	constexpr size_t g_stripParameterCount = 41;
+	constexpr size_t g_stripParameterCount = 68;
 
 	Json stripTarget(uint32_t parameter)
 	{
@@ -115,6 +116,7 @@ TEST_CASE("parameter.list returns a channel's parameters with their ranges, valu
 	std::vector<std::string> expectedTypes{"volume", "pan", "panLeft", "panRight", "mute"};
 	for (size_t number = 0; number < g_maxSends; ++number)
 		expectedTypes.insert(expectedTypes.end(), {"sendLevel", "sendOn", "sendPreFader"});
+	expectedTypes.insert(expectedTypes.end(), g_maxDirectRoutes, "directRoute");
 	CHECK(types == expectedTypes);
 
 	const Json& volume = parameters.at(0);
@@ -145,7 +147,7 @@ TEST_CASE("parameter.list returns a channel's parameters with their ranges, valu
 	// An instrument track's channel also has its instrument's parameters, with targets automation lanes take.
 	const TestTrack synth = addSynth(client);
 	const Json synthParameters = run(client, "parameter.list", {{"channel", synth.channel}}).at("parameters");
-	REQUIRE(synthParameters.size() == 8 + g_stripParameterCount + (3 * g_maxSends));
+	REQUIRE(synthParameters.size() == 8 + g_stripParameterCount + (3 * g_maxSends) + g_maxDirectRoutes);
 	const Json& level = synthParameters.at(5);
 	CHECK(level.at("target") == instrumentTarget(processors::TestSynth::Level));
 	CHECK(level.at("name") == "Level");
@@ -310,7 +312,7 @@ TEST_CASE("instrument parameters keep their values per channel until the instrum
 	// Another instrument, or the same one again, starts at its defaults.
 	run(client, "channel.set", {{"channel", synth.channel}, {"instrument", ""}});
 	CHECK(run(client, "parameter.list", {{"channel", synth.channel}}).at("parameters").size() ==
-		5 + g_stripParameterCount + (3 * g_maxSends));
+		5 + g_stripParameterCount + (3 * g_maxSends) + g_maxDirectRoutes);
 	CHECK_THAT(reject(client, "parameter.get", {{"channel", synth.channel}, {"target", level}}),
 		ContainsSubstring("instrument"));
 	run(client, "channel.set", {{"channel", synth.channel}, {"instrument", "testSynth"}});
@@ -650,6 +652,36 @@ TEST_CASE("automationLane.targets lists what a track's automation tracks can sho
 	CHECK(targets.back().at("target").at("slot") == gain);
 	CHECK(targets.back().at("group") == processors::findBuiltinPlugin("builtin:gainPan")->name);
 
+	// The parameter groups and the sets of the automation panel's Show options (reference manual p. 893).
+	const auto set = [&](const std::string& name, const std::string& group) -> int
+	{
+		for (const Json& each : targets)
+			if (each.at("name") == name)
+				return each.at("parameterGroup") == group ? each.at("parameterSet").get<int>() : -1;
+		return -2;
+	};
+	CHECK(set("Volume", "volume") == 0);
+	CHECK(set("Mute", "mute") == 0);
+	CHECK(set("Pan", "pan") == 1);
+	CHECK(set("Pan right", "pan") == 2);
+	CHECK(set("Send 16 on", "sends") == 16);
+	const auto strip = [&](uint32_t id) -> Json
+	{
+		for (const Json& each : targets)
+			if (each.at("target") == Json{{"type", "strip"}, {"parameter", id}})
+				return {each.at("parameterGroup"), each.at("parameterSet")};
+		return nullptr;
+	};
+	CHECK(strip(StripParameter::PreGain) == Json{"others", 0});
+	CHECK(strip(StripParameter::EqBypass) == Json{"eq", 1});
+	CHECK(strip(StripParameter::band(1, StripParameter::BandGain)) == Json{"eq", 1});
+	CHECK(strip(StripParameter::band(4, StripParameter::BandQ)) == Json{"eq", 4});
+	CHECK(strip(StripParameter::GateOn) == Json{"dynamics", 1});
+	CHECK(strip(StripParameter::CompressorMakeup) == Json{"dynamics", 2});
+	CHECK(strip(StripParameter::LimiterRelease) == Json{"dynamics", 3});
+	CHECK(targets.back().at("parameterGroup") == "inserts");
+	CHECK(targets.back().at("parameterSet") == 1);
+
 	// MIDI and instrument tracks also have pitch bend, channel pressure, the 128 controllers and the 128 pitches' poly
 	// pressure, from 0 to 1; a MIDI track has its mute first.
 	const TestTrack midi = addTrack(client, "midi");
@@ -675,7 +707,7 @@ TEST_CASE("automationLane.targets lists what a track's automation tracks can sho
 	CHECK(run(client, "automationLane.targets", {{"track", midi.track}}).at("targets")[10].at("lane") != 0);
 	const TestTrack synth = addSynth(client);
 	CHECK(run(client, "automationLane.targets", {{"track", synth.track}}).at("targets").size() ==
-		8 + g_stripParameterCount + (3 * g_maxSends) + 258);
+		8 + g_stripParameterCount + (3 * g_maxSends) + g_maxDirectRoutes + 258);
 
 	// Tracks without a channel have none.
 	const Json marker = run(client, "track.add", {{"type", "marker"}}).at("track").at("id");

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "platform/midi/alsaseq.h"
 
+#include "platform/midi/queueclock.h"
+#include "platform/midi/sysex.h"
+
 #include <alsa/asoundlib.h>
 #include <poll.h>
 
@@ -23,6 +26,7 @@ namespace gnubase::midi
 	{
 		constexpr unsigned g_readable = SND_SEQ_PORT_CAP_READ | SND_SEQ_PORT_CAP_SUBS_READ;
 		constexpr unsigned g_writable = SND_SEQ_PORT_CAP_WRITE | SND_SEQ_PORT_CAP_SUBS_WRITE;
+		constexpr int g_wholeClient = -1; // for a port, when its client went
 		constexpr unsigned g_portType = SND_SEQ_PORT_TYPE_MIDI_GENERIC | SND_SEQ_PORT_TYPE_APPLICATION;
 
 		std::runtime_error failure(const std::string& what, int error)
@@ -112,6 +116,7 @@ namespace gnubase::midi
 			AlsaSeqOutput& operator=(const AlsaSeqOutput&) = delete;
 
 			void send(const audio::MidiMessage& message, HostTime time) override;
+			void flush(HostTime until) override;
 
 		private:
 			AlsaSeqBackend& m_backend;
@@ -155,18 +160,27 @@ namespace gnubase::midi
 			{
 				const std::scoped_lock lock(m_mutex);
 				start();
+				// A device that comes back mostly gets its old numbers again, so how often they went is part of it. A
+				// listing before the reader heard of the exit is followed by another one (portsChanged).
+				const auto exits = [this](int client, int port)
+				{
+					const auto found = m_exits.find({client, port});
+					return found == m_exits.end() ? 0 : found->second;
+				};
 				std::vector<PortInfo> ports;
 				const std::vector<Listed> listed = list(m_seq);
 				for (const bool input : {true, false})
 					for (const Listed& port : listed)
 						if (input ? port.readable : port.writable)
-							ports.push_back({port.id, port.name, input, false});
+							ports.push_back({port.id, port.name, input, false,
+								std::to_string(port.client) + ':' + std::to_string(port.port) + ':' +
+									std::to_string(exits(port.client, g_wholeClient) + exits(port.client, port.port))});
 				return ports;
 			}
 
 			std::unique_ptr<Input> openInput(const std::string& id, Receiver receiver) override
 			{
-				const std::scoped_lock lock(m_mutex);
+				std::unique_lock lock(m_mutex);
 				start();
 				const Listed source = find(id, true);
 				const int port = createPort("GNUbase in", SND_SEQ_PORT_CAP_WRITE | SND_SEQ_PORT_CAP_SUBS_WRITE);
@@ -176,6 +190,7 @@ namespace gnubase::midi
 				}
 				if (const int error = snd_seq_connect_from(m_seq, port, source.client, source.port); error < 0)
 				{
+					lock.unlock(); // closeInput locks it
 					closeInput(port);
 					throw failure("cannot connect the MIDI input " + id, error);
 				}
@@ -205,6 +220,7 @@ namespace gnubase::midi
 				}
 				const std::scoped_lock receiving(m_receiversMutex);
 				m_receivers.erase(port);
+				m_sysex.erase(port);
 			}
 
 			void closeOutput(int port)
@@ -213,10 +229,14 @@ namespace gnubase::midi
 				snd_seq_delete_simple_port(m_seq, port);
 			}
 
-			// To the port's subscriber, now or through the queue.
+			// To the port's subscriber, through the queue, which sorts by absolute time and keeps the order of one
+			// time: a delay from the queue's now would count from its timer's last tick, so of two messages due at the
+			// same time the one sent later would leave first (#3147). Late ones go through it too, as they would
+			// overtake what it still holds; it passes on at once what has a time that has passed.
 			void send(int port, const audio::MidiMessage& message, HostTime time)
 			{
-				const int size = messageSize(message.bytes[0]);
+				const int size =
+					message.bytes[0] == 0xf0 ? static_cast<int>(message.size) : messageSize(message.bytes[0]);
 				if (size == 0)
 					return;
 				const std::scoped_lock lock(m_mutex);
@@ -228,18 +248,34 @@ namespace gnubase::midi
 					return;
 				snd_seq_ev_set_source(&event, port);
 				snd_seq_ev_set_subs(&event);
-				const HostTime ahead = time - hostTime();
-				if (ahead <= 0)
+				readQueueClock(m_seq);
+				const HostTime now = hostTime();
+				const HostTime at = m_queueClock.schedule(time, now);
+				const snd_seq_real_time_t queueTime{
+					static_cast<unsigned>(at / 1000000000), static_cast<unsigned>(at % 1000000000)};
+				snd_seq_ev_schedule_real(&event, m_queue, 0, &queueTime);
+				if (snd_seq_event_output_direct(m_seq, &event) < 0 && time <= now)
 				{
+					// The queue has no room left: better out of order than lost, a note-off above all.
 					snd_seq_ev_set_direct(&event);
+					snd_seq_event_output_direct(m_seq, &event);
 				}
-				else
+			}
+
+			// Waits until the queue has delivered the client's events, whose cells in its output pool are free then.
+			// snd_seq_sync_output_queue() does the same, but without a limit.
+			void flush(HostTime until)
+			{
+				snd_seq_client_pool_t* pool = nullptr;
+				snd_seq_client_pool_alloca(&pool);
+				const auto waiting = [this, pool]
 				{
-					const snd_seq_real_time_t delay{
-						static_cast<unsigned>(ahead / 1000000000), static_cast<unsigned>(ahead % 1000000000)};
-					snd_seq_ev_schedule_real(&event, m_queue, 1, &delay); // relative to the queue's now
-				}
-				snd_seq_event_output_direct(m_seq, &event);
+					const std::scoped_lock lock(m_mutex);
+					return snd_seq_get_client_pool(m_seq, pool) >= 0 &&
+						snd_seq_client_pool_get_output_free(pool) < snd_seq_client_pool_get_output_pool(pool);
+				};
+				while (waiting() && hostTime() < until)
+					std::this_thread::sleep_for(std::chrono::milliseconds(1));
 			}
 
 		private:
@@ -267,6 +303,8 @@ namespace gnubase::midi
 						throw failure("cannot allocate a queue", m_queue);
 					snd_seq_start_queue(seq, m_queue, nullptr);
 					snd_seq_drain_output(seq);
+					if (const int error = readQueueClock(seq); error < 0)
+						throw failure("cannot read the queue's clock", error);
 					if (snd_midi_event_new(16, &m_decoder) < 0 || snd_midi_event_new(16, &m_encoder) < 0)
 						throw std::bad_alloc();
 					snd_midi_event_no_status(m_decoder, 1);
@@ -284,6 +322,21 @@ namespace gnubase::midi
 				}
 				m_seq = seq;
 				m_reader = std::thread([this] { read(); });
+			}
+
+			// Compares the queue's clock with the host's; the mapping stays as it is if that fails.
+			int readQueueClock(snd_seq_t* seq) noexcept
+			{
+				snd_seq_queue_status_t* status = nullptr;
+				snd_seq_queue_status_alloca(&status);
+				const HostTime before = hostTime();
+				const int error = snd_seq_get_queue_status(seq, m_queue, status);
+				const HostTime after = hostTime();
+				if (error < 0)
+					return error;
+				const snd_seq_real_time_t* time = snd_seq_queue_status_get_real_time(status);
+				m_queueClock.read(before, (static_cast<HostTime>(time->tv_sec) * 1000000000) + time->tv_nsec, after);
+				return 0;
 			}
 
 			int createPort(const char* name, unsigned caps)
@@ -317,11 +370,19 @@ namespace gnubase::midi
 					{
 						switch (event->type)
 						{
-						case SND_SEQ_EVENT_CLIENT_START:
 						case SND_SEQ_EVENT_CLIENT_EXIT:
+						case SND_SEQ_EVENT_PORT_EXIT:
+						{
+							const snd_seq_addr_t& gone = event->data.addr;
+							const std::scoped_lock lock(m_mutex);
+							++m_exits[{
+								gone.client, event->type == SND_SEQ_EVENT_CLIENT_EXIT ? g_wholeClient : gone.port}];
+							changed = changed || gone.client != self;
+							break;
+						}
+						case SND_SEQ_EVENT_CLIENT_START:
 						case SND_SEQ_EVENT_CLIENT_CHANGE:
 						case SND_SEQ_EVENT_PORT_START:
-						case SND_SEQ_EVENT_PORT_EXIT:
 						case SND_SEQ_EVENT_PORT_CHANGE:
 							changed = changed || event->data.addr.client != self;
 							break;
@@ -335,23 +396,29 @@ namespace gnubase::midi
 			}
 
 			// An event may stand for several messages, all with a status byte: a 14-bit controller for two control
-			// changes, an RPN or NRPN change for four.
+			// changes, an RPN or NRPN change for four. A SysEx comes in one event or, a long one, in several.
 			void receive(const snd_seq_event_t& event, HostTime time)
 			{
+				const std::scoped_lock lock(m_receiversMutex);
+				const auto receiver = m_receivers.find(event.dest.port);
+				if (receiver == m_receivers.end())
+					return;
+				if (event.type == SND_SEQ_EVENT_SYSEX)
+				{
+					m_sysex[event.dest.port].take(static_cast<const uint8_t*>(event.data.ext.ptr), event.data.ext.len,
+						[&receiver, time](const audio::MidiMessage& message) { receiver->second(message, time); });
+					return;
+				}
 				std::array<unsigned char, 16> bytes{};
 				const long decoded = snd_midi_event_decode(m_decoder, bytes.data(), bytes.size(), &event);
 				if (decoded < 1)
 					return; // what isn't MIDI
 				const auto size = static_cast<size_t>(decoded);
-				const std::scoped_lock lock(m_receiversMutex);
-				const auto receiver = m_receivers.find(event.dest.port);
-				if (receiver == m_receivers.end())
-					return;
 				for (size_t at = 0; at < size;)
 				{
 					const int length = messageSize(bytes[at]);
 					if (length == 0 || at + static_cast<size_t>(length) > size)
-						return; // SysEx
+						return; // not a channel message
 					audio::MidiMessage message;
 					message.size = static_cast<uint8_t>(length);
 					std::copy_n(bytes.begin() + static_cast<std::ptrdiff_t>(at), length, message.bytes.begin());
@@ -364,10 +431,13 @@ namespace gnubase::midi
 			snd_seq_t* m_seq = nullptr;
 			int m_announcements = -1;
 			int m_queue = -1;
-			snd_midi_event_t* m_encoder = nullptr; // guarded by m_mutex
-			snd_midi_event_t* m_decoder = nullptr; // the reader's
-			std::mutex m_receiversMutex;           // guards m_receivers; receivers are called with it held
-			std::map<int, Receiver> m_receivers;   // by the client's port
+			QueueClock m_queueClock;                    // of all ports; guarded by m_mutex
+			snd_midi_event_t* m_encoder = nullptr;      // guarded by m_mutex
+			snd_midi_event_t* m_decoder = nullptr;      // the reader's
+			std::map<std::pair<int, int>, int> m_exits; // how often a client's port went; guarded by m_mutex
+			std::mutex m_receiversMutex;                // guards m_receivers; receivers are called with it held
+			std::map<int, Receiver> m_receivers;        // by the client's port
+			std::map<int, SysexStream> m_sysex;         // likewise, guarded too
 			std::atomic<bool> m_stopping{false};
 			std::thread m_reader;
 		};
@@ -385,6 +455,11 @@ namespace gnubase::midi
 		void AlsaSeqOutput::send(const audio::MidiMessage& message, HostTime time)
 		{
 			m_backend.send(m_port, message, time);
+		}
+
+		void AlsaSeqOutput::flush(HostTime until)
+		{
+			m_backend.flush(until);
 		}
 	}
 

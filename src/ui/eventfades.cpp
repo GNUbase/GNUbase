@@ -5,6 +5,7 @@
 #include "engine/document/serialize.h"
 #include "platform/log.h"
 #include "ui/eventdisplay.h"
+#include "ui/stringtable.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
@@ -16,6 +17,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -63,13 +65,41 @@ namespace gnubase::ui
 		return events;
 	}
 
+	std::vector<uint64_t> EventDisplay::selectedAudioParts() const
+	{
+		std::vector<uint64_t> parts;
+		for (const Shown* shown : selectedEvents())
+			if (!shown->audio && !shown->midi)
+				parts.push_back(shown->id);
+		return parts;
+	}
+
+	std::vector<uint64_t> EventDisplay::fadedAudio() const
+	{
+		std::vector<uint64_t> events = selectedAudio();
+		// Group Editing overrides the groups on the tracks of an edit group (reference manual p. 275).
+		const std::map<uint64_t, uint64_t> editing = editGroups();
+		std::set<uint64_t> groups;
+		for (const Shown* shown : selectedEvents())
+			if (const auto group = m_eventGroups.find(shown->id);
+				group != m_eventGroups.end() && editing.count(shown->track) == 0)
+				groups.insert(group->second);
+		if (groups.empty())
+			return events;
+		for (const auto& [id, fades] : m_fades)
+			if (const auto group = m_eventGroups.find(id); group != m_eventGroups.end() &&
+				groups.count(group->second) != 0 && editing.count(m_audioSpans.at(id).track) == 0 &&
+				!std::binary_search(m_selection.begin(), m_selection.end(), id))
+				events.push_back(id);
+		return events;
+	}
+
 	std::vector<uint64_t> EventDisplay::selectedMidi() const
 	{
 		std::vector<uint64_t> parts;
-		for (const Shown& shown : m_events)
-			if ((m_laneTypes[shown.lane] == "midi" || m_laneTypes[shown.lane] == "instrument") &&
-				std::binary_search(m_selection.begin(), m_selection.end(), shown.id))
-				parts.push_back(shown.id);
+		for (const Shown* shown : selectedEvents())
+			if (shown->midi)
+				parts.push_back(shown->id);
 		return parts;
 	}
 
@@ -84,8 +114,7 @@ namespace gnubase::ui
 		const bool dragged = (m_drag == Drag::FadeIn && in) || (m_drag == Drag::FadeOut && !in);
 		// The pressed event can go during the drag, with an undo or a remote client: then no fade changes.
 		const auto found = m_fades.find(m_dragEvent);
-		if (!dragged || !m_dragMoved || found == m_fades.end() ||
-			!std::binary_search(m_selection.begin(), m_selection.end(), event))
+		if (!dragged || !m_dragMoved || found == m_fades.end())
 			return own;
 		// Every selected event gets the fade that the pressed one gets (reference manual p. 384).
 		const AudioFades& pressed = found->second;
@@ -170,7 +199,7 @@ namespace gnubase::ui
 	{
 		const bool in = m_drag == Drag::FadeIn;
 		Json commands = Json::array();
-		for (const uint64_t id : m_fades.count(m_dragEvent) != 0 ? selectedAudio() : std::vector<uint64_t>())
+		for (const uint64_t id : m_fades.count(m_dragEvent) != 0 ? fadedAudio() : std::vector<uint64_t>())
 		{
 			const AudioFades& fades = m_fades.at(id);
 			const engine::Fade& other = in ? fades.out : fades.in;
@@ -183,7 +212,8 @@ namespace gnubase::ui
 		m_dragMoved = false;
 		m_dragDx = 0.0;
 		if (!commands.empty())
-			edit("history.transaction", {{"description", "Change fades"}, {"commands", std::move(commands)}});
+			edit("history.transaction",
+				{{"description", m_strings.text("undo.changeFades")}, {"commands", std::move(commands)}});
 		showFades();
 	}
 
@@ -233,8 +263,9 @@ namespace gnubase::ui
 		{
 			const AudioFades& fades = m_fades.at(id);
 			FadeLines::Lane& lane = lanes[event->lane];
-			const double in = draggedFade(id, true);
-			const double out = draggedFade(id, false);
+			const bool selected = std::binary_search(m_selection.begin(), m_selection.end(), id);
+			const double in = selected ? draggedFade(id, true) : static_cast<double>(fades.in.length) / fades.rate;
+			const double out = selected ? draggedFade(id, false) : static_cast<double>(fades.out.length) / fades.rate;
 			const bool crossfadesIn = fades.crossfade.from != 0 && fadesInto.count(fades.crossfade.from) != 0 &&
 				fadesInto.at(fades.crossfade.from) == id;
 			if (crossfadesIn)
@@ -257,7 +288,7 @@ namespace gnubase::ui
 			}
 			if (out > 0.0 && fadesInto.count(id) == 0)
 				lane.fades.push_back({event->end - out, out, fades.out, false});
-			if (std::binary_search(m_selection.begin(), m_selection.end(), id))
+			if (selected)
 				lane.handles.insert(lane.handles.end(), {event->start + in, event->end - out});
 			showVolume(lane, *event);
 		}
@@ -338,7 +369,7 @@ namespace gnubase::ui
 
 	void EventDisplay::applyStandardFade(bool in)
 	{
-		const std::vector<uint64_t> events = selectedAudio();
+		const std::vector<uint64_t> events = fadedAudio();
 		if (events.empty())
 			return;
 		const char* key = in ? "editing.defaultFadeIn" : "editing.defaultFadeOut";
@@ -369,7 +400,7 @@ namespace gnubase::ui
 					}
 				if (!commands.empty())
 					edit("history.transaction",
-						{{"description", in ? "Apply Standard Fade In" : "Apply Standard Fade Out"},
+						{{"description", m_strings.text(in ? "undo.applyStandardFadeIn" : "undo.applyStandardFadeOut")},
 							{"commands", std::move(commands)}});
 			});
 	}
@@ -380,6 +411,9 @@ namespace gnubase::ui
 			return;
 		if (job.at("state") == "failed")
 			showRefusal(job.at("error").get<std::string>());
+		else if (job.at("state") == "done" && job.at("kind") == "event.bounce" &&
+			!job.at("result").at("events").empty())
+			select(job.at("result").at("events").get<std::vector<uint64_t>>());
 	}
 
 	void EventDisplay::addFadeActions()
@@ -403,7 +437,7 @@ namespace gnubase::ui
 			{
 				if (in && out && onRange("remove"))
 					return;
-				if (const std::vector<uint64_t> events = selectedAudio(); !events.empty())
+				if (const std::vector<uint64_t> events = fadedAudio(); !events.empty())
 					edit("event.removeFades", {{"events", events}, {"fadeIn", in}, {"fadeOut", out}});
 			};
 		};
@@ -437,7 +471,7 @@ namespace gnubase::ui
 			{"audio.fadeEditor",
 				[this]
 				{
-					if (const std::vector<uint64_t> events = selectedAudio(); !events.empty())
+					if (const std::vector<uint64_t> events = fadedAudio(); !events.empty())
 						openFadeDialog("fade-editor.rml", {{"events", ids(events)}});
 				}},
 			// The audio functions (#147, docs/features/audio-functions.md), whose dialogs work on the selected audio

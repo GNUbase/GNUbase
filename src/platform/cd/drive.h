@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -19,6 +21,7 @@ namespace gnubase::cd
 		int number = 0;      // as on the disc, 1 to 99
 		int64_t start = 0;   // its first sector from the disc's start (LBA)
 		int64_t sectors = 0; // how many it has
+		std::string name;    // its title in the disc's CD-Text, UTF-8; empty without one
 	};
 
 	// An entry of a disc's table of contents: a track, or the lead-out that follows the last one.
@@ -33,6 +36,10 @@ namespace gnubase::cd
 	// that an audio track a data track follows ends 11400 sectors before it: on an enhanced CD that data track lies in
 	// a second session, after the first one's lead-out, the second's lead-in and the data track's pregap.
 	std::vector<Track> audioTracks(const std::vector<TocEntry>& entries);
+
+	// The tracks' titles, by track number (0 is the album's), in the CD-Text packs that a drive reads from the lead-in:
+	// 18 bytes each. The disc's first language only, and none for one in Japanese's two-byte characters.
+	std::map<int, std::string> cdTextTitles(const uint8_t* packs, size_t size);
 
 	class Drive
 	{
@@ -52,6 +59,13 @@ namespace gnubase::cd
 		// Reads sectors sectors from start (LBA) into samples: g_framesPerSector frames per sector, left and right
 		// interleaved. At most 25 sectors at a time. Throws std::runtime_error.
 		virtual void read(int64_t start, int sectors, int16_t* samples) = 0;
+
+		// Opens the drive's tray. Throws std::runtime_error.
+		virtual void eject() = 0;
+
+		// Reads at up to so many times the speed the disc plays at; 0 is as fast as the drive can. The drive takes the
+		// nearest speed it has, and one that can't change it stays as it is.
+		virtual void setSpeed(int speed) = 0;
 
 		// How many of the sectors read last the drive may answer a read of again from its cache instead of the disc:
 		// secure mode reads this many others in between. 0 for a drive whose reads always come from the disc.

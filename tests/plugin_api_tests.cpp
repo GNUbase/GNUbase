@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/dsp/delay.h"
 #include "engine/dsp/dither.h"
+#include "engine/dsp/dynamics.h"
 #include "engine/dsp/equalizer.h"
 #include "engine/graph/events.h"
 #include "engine/graph/graph.h"
@@ -19,6 +20,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -69,33 +71,43 @@ namespace
 		return {0, -1, ProcessMode::Realtime, nullptr, 0, nullptr, 0, in, out, nullptr, 0};
 	}
 
-	// Processes a plugin with one stereo input and output, the way the engine's plugin slot will.
+	// Processes a plugin with one or more stereo inputs and a stereo output, the way the engine's plugin slot will,
+	// a side-chain input holding what fill() puts into it.
 	class Runner
 	{
 	public:
 		explicit Runner(Plugin& plugin, uint32_t inputs = 1)
-			: m_plugin(plugin), m_in(size_t{2} * g_frames), m_out(size_t{2} * g_frames), m_inputs(inputs)
+			: m_plugin(plugin), m_in(size_t{2} * g_frames * inputs), m_out(size_t{2} * g_frames), m_inputs(inputs)
 		{
-			for (uint32_t c = 0; c < 2; ++c)
-			{
+			for (uint32_t c = 0; c < 2 * inputs; ++c)
 				m_inPointers.push_back(m_in.data() + (static_cast<size_t>(c) * g_frames));
+			for (uint32_t c = 0; c < 2; ++c)
 				m_outPointers.push_back(m_out.data() + (static_cast<size_t>(c) * g_frames));
-			}
 			m_transport.transport.flags = Transport::Playing | Transport::TempoValid;
 		}
 
-		void fill(float value) { std::fill(m_in.begin(), m_in.end(), value); }
+		// Fills one input, the main one unless input says otherwise.
+		void fill(float value, uint32_t input = 0)
+		{
+			for (uint32_t c = 0; c < 2; ++c)
+			{
+				float* const channel = m_inPointers[(2 * input) + c];
+				std::fill(channel, channel + g_frames, value);
+			}
+		}
 		void add(const Event& event) { REQUIRE(m_events.push(event)); }
 
 		// One block; returns the output, channel after channel.
 		std::vector<float> process(ProcessStatus expected = ProcessStatus::Continue)
 		{
-			const AudioBuffer input{m_inPointers.data(), 2, 0};
+			std::vector<AudioBuffer> inputs(m_inputs);
+			for (uint32_t input = 0; input < m_inputs; ++input)
+				inputs[input] = {m_inPointers.data() + (static_cast<size_t>(input) * 2), 2, 0};
 			AudioBuffer output{m_outPointers.data(), 2, 0};
 			Process process = blockWith(m_events, m_eventsOut);
 			process.frames = g_frames;
 			process.steadyTime = m_steadyTime;
-			process.audioInputs = &input;
+			process.audioInputs = inputs.data();
 			process.audioInputCount = m_inputs;
 			process.audioOutputs = &output;
 			process.audioOutputCount = 1;
@@ -232,6 +244,111 @@ TEST_CASE("the plugin API describes a built-in processor through its factory and
 	}
 }
 
+TEST_CASE("a built-in effect's side-chain input is a port its plugin switches and uses", "[unit]")
+{
+	BuiltinFactory factory;
+	TestHost host;
+
+	// gainPan has neither a side-chain input nor port activation.
+	const std::unique_ptr<Plugin> gain = factory.create("builtin:gainPan", host);
+	REQUIRE(gain);
+	REQUIRE(gain->init());
+	CHECK(extension<AudioPorts>(*gain)->audioPortCount(true) == 1);
+	CHECK(extension<AudioPortsActivation>(*gain) == nullptr);
+
+	// The compressor, the delay, the gate and the modulation effects with one (not the chopper) each have a
+	// side-chain input after their main input.
+	for (const char* id :
+		{"builtin:autoPan", "builtin:chorus", "builtin:compressor", "builtin:delay", "builtin:flanger", "builtin:gate",
+			"builtin:phaser", "builtin:tremolo", "builtin:twoStageChorus", "builtin:vibrato"})
+	{
+		const std::unique_ptr<Plugin> plugin = factory.create(id, host);
+		REQUIRE(plugin);
+		REQUIRE(plugin->init());
+		const AudioPorts* ports = extension<AudioPorts>(*plugin);
+		REQUIRE(ports != nullptr);
+		REQUIRE(ports->audioPortCount(true) == 2);
+		AudioPortInfo info;
+		REQUIRE(ports->audioPortInfo(true, 0, info));
+		CHECK((info.flags & AudioPortInfo::Main) != 0);
+		CHECK(info.id == 0);
+		REQUIRE(ports->audioPortInfo(true, 1, info));
+		CHECK((info.flags & AudioPortInfo::Main) == 0);
+		CHECK(info.id == 1);
+		CHECK(info.name == "Side-chain In");
+		CHECK(info.channelCount == 2);
+		CHECK(info.layout == ChannelLayout::Stereo);
+		CHECK(!ports->audioPortInfo(true, 2, info));
+		const AudioPortsActivation* activation = extension<AudioPortsActivation>(*plugin);
+		REQUIRE(activation != nullptr);
+		CHECK(activation->audioPortsActivatableWhileProcessing());
+	}
+
+	// The side-chain port starts off, so the detector follows the main input; switched on, it follows the side-chain.
+	const std::unique_ptr<Plugin> compressor = factory.create("builtin:compressor", host);
+	REQUIRE(compressor);
+	REQUIRE(compressor->init());
+	auto* activation = extension<AudioPortsActivation>(*compressor);
+	REQUIRE(activation != nullptr);
+	REQUIRE(compressor->activate(g_sampleRate, 1, g_frames));
+	REQUIRE(compressor->startProcessing());
+
+	std::vector<float> main(size_t{2} * g_frames, 0.01f); // -40 dB, below the threshold
+	std::vector<float> side(size_t{2} * g_frames, 0.5f);  // -6 dB, above the threshold
+	std::vector<float> out(size_t{2} * g_frames, 0.0f);
+	float* const mainPointers[] = {main.data(), main.data() + g_frames};
+	float* const sidePointers[] = {side.data(), side.data() + g_frames};
+	float* const outPointers[] = {out.data(), out.data() + g_frames};
+	std::array<AudioBuffer, 2> inputs{{{mainPointers, 2, 0}, {sidePointers, 2, 0}}};
+	AudioBuffer output{outPointers, 2, 0};
+	TransportSegment transport;
+	transport.transport.flags = Transport::Playing | Transport::TempoValid;
+	EventList in(64);
+	EventList eventsOut(64);
+	int64_t steadyTime = 0;
+
+	const auto runBlocks = [&](int count, bool setParameters)
+	{
+		for (int block = 0; block < count; ++block)
+		{
+			in.clear();
+			if (setParameters && block == 0)
+			{
+				REQUIRE(in.push(paramValue(0, engine::dsp::Compressor::Threshold, -30.0)));
+				REQUIRE(in.push(paramValue(0, engine::dsp::Compressor::Ratio, 20.0)));
+				REQUIRE(in.push(paramValue(0, engine::dsp::Compressor::Knee, 0.0)));
+				REQUIRE(in.push(paramValue(0, engine::dsp::Compressor::Attack, 1.0)));
+				REQUIRE(in.push(paramValue(0, engine::dsp::Compressor::Release, 10.0)));
+				REQUIRE(in.push(paramValue(0, engine::dsp::Compressor::Makeup, 0.0)));
+			}
+			eventsOut.clear();
+			Process process = blockWith(in, eventsOut);
+			process.frames = g_frames;
+			process.steadyTime = steadyTime;
+			process.audioInputs = inputs.data();
+			process.audioInputCount = 2;
+			process.audioOutputs = &output;
+			process.audioOutputCount = 1;
+			process.transport = &transport;
+			process.transportCount = 1;
+			REQUIRE(compressor->process(process) == ProcessStatus::Continue);
+			steadyTime += g_frames;
+			transport.transport.position += g_frames;
+		}
+	};
+
+	runBlocks(200, true);
+	CHECK_THAT(out[g_frames - 1], WithinAbs(0.01, 1e-4));
+	REQUIRE(activation->setAudioPortActiveWhileProcessing(true, 1, true));
+	runBlocks(200, false);
+	const double levelDb = 20.0 * std::log10(0.5);
+	const double target = engine::dsp::Compressor::curve(levelDb, -30.0, 20.0, 0.0) - levelDb;
+	CHECK_THAT(20.0 * std::log10(out[g_frames - 1] / 0.01), WithinAbs(target, 0.05));
+	REQUIRE(activation->setAudioPortActiveWhileProcessing(true, 1, false));
+	runBlocks(200, false);
+	CHECK_THAT(out[g_frames - 1], WithinAbs(0.01, 1e-4));
+}
+
 TEST_CASE("an instrument reports its key switches through the plugin wrapper", "[unit]")
 {
 	BuiltinFactory factory;
@@ -253,6 +370,32 @@ TEST_CASE("an instrument reports its key switches through the plugin wrapper", "
 	REQUIRE(sampler);
 	REQUIRE(sampler->init());
 	CHECK(extension<KeySwitches>(*sampler) == nullptr);
+}
+
+TEST_CASE("an instrument lists its note expressions through the plugin wrapper", "[unit]")
+{
+	BuiltinFactory factory;
+	TestHost host;
+	const std::unique_ptr<Plugin> synth = factory.create("builtin:testSynth", host);
+	REQUIRE(synth);
+	REQUIRE(synth->init());
+	auto* expressions = extension<NoteExpressions>(*synth);
+	REQUIRE(expressions != nullptr);
+	const std::vector<NoteExpressionInfo> reported = expressions->noteExpressions(0, 0);
+	REQUIRE(reported.size() == 2);
+	CHECK(reported[0].id == expressionId(NoteExpression::Pressure));
+	CHECK(reported[0].name == "Pressure");
+	CHECK(reported[1].id == g_firstPluginExpression);
+	CHECK(reported[1].name == "Own");
+	CHECK(reported[1].minValue == -2.0);
+	CHECK(reported[1].maxValue == 2.0);
+	CHECK(reported[1].flags == NoteExpressionInfo::Bipolar);
+
+	// A plugin without its own note expressions has no such extension.
+	const std::unique_ptr<Plugin> sampler = factory.create("builtin:sampler", host);
+	REQUIRE(sampler);
+	REQUIRE(sampler->init());
+	CHECK(extension<NoteExpressions>(*sampler) == nullptr);
 }
 
 TEST_CASE("an instrument lists its programs through the plugin wrapper and loads one", "[unit]")
@@ -806,7 +949,7 @@ TEST_CASE("the mixing effects are built-in plugins with their latency, tail and 
 		CHECK_THAT(static_cast<double>(extension<Tail>(*reverb)->tail()), WithinAbs(3.02 * g_sampleRate, 1.0));
 
 		const std::unique_ptr<Plugin> delay = createActive(factory, "builtin:delay", host);
-		Runner runner(*delay);
+		Runner runner(*delay, 2); // its side-chain input
 		runner.add(paramValue(0, engine::dsp::Delay::Feedback, 100.0));
 		runner.process();
 		CHECK(extension<Tail>(*delay)->tail() == g_infiniteTail);
@@ -853,7 +996,7 @@ TEST_CASE("the mixing effects are built-in plugins with their latency, tail and 
 	{
 		using engine::dsp::Delay;
 		const std::unique_ptr<Plugin> plugin = createActive(factory, "builtin:delay", host);
-		Runner runner(*plugin);
+		Runner runner(*plugin, 2); // its side-chain input, which stays silent here
 		const std::shared_ptr<engine::graph::Processor> processor = engine::processors::createBuiltin("delay");
 		processor->prepareFor(g_sampleRate, g_frames);
 		std::vector<float> samples(size_t{2} * g_frames);

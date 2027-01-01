@@ -6,13 +6,16 @@
 
 #include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
+#include "testutils/moviefiles.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/timeformat.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -48,8 +51,8 @@ namespace
 	Json setup(const Json& project)
 	{
 		Json settings = Json::object();
-		for (const char* key :
-			{"recordFileType", "recordBitDepth", "frameRate", "startTime", "length", "barOffset", "timeFormat"})
+		for (const char* key : {"recordFileType", "recordBitDepth", "frameRate", "startTime", "length", "barOffset",
+				 "timeFormat", "hmtType", "hmtDepth"})
 			settings[key] = project.at(key);
 		return settings;
 	}
@@ -58,7 +61,8 @@ namespace
 	Json changedSetup()
 	{
 		return {{"recordFileType", "broadcastWav"}, {"recordBitDepth", "float32"}, {"frameRate", "29.97dfps"},
-			{"startTime", 3600.0}, {"length", 300.0}, {"barOffset", -1}, {"timeFormat", "timecode"}};
+			{"startTime", 3600.0}, {"length", 300.0}, {"barOffset", -1}, {"timeFormat", "timecode"},
+			{"hmtType", "popJazz"}, {"hmtDepth", 60}};
 	}
 
 	Json elements(test::UiApp& app, const std::string& selector)
@@ -111,7 +115,7 @@ namespace
 	// Opens the dialog through its UI command, as the main menu does.
 	void openDialog(test::UiApp& app)
 	{
-		app.keys().run("window.projectSetup", Json::object(), app.main(), nullptr);
+		app.keys().run("dialog.projectSetup", Json::object(), app.main(), nullptr);
 		REQUIRE(app.waitUntil([&app] { return open(app); }));
 		app.shell().step(std::chrono::milliseconds(0));
 	}
@@ -143,7 +147,7 @@ TEST_CASE("the project setup's settings are set, announced, undone and saved", "
 	engine::Client listener(engine);
 	CHECK(setup(run(client, "project.get")) ==
 		Json({{"recordFileType", "wav"}, {"recordBitDepth", "int24"}, {"frameRate", "25"}, {"startTime", 0.0},
-			{"length", 600.0}, {"barOffset", 0}, {"timeFormat", "barsBeats"}}));
+			{"length", 600.0}, {"barOffset", 0}, {"timeFormat", "barsBeats"}, {"hmtType", "none"}, {"hmtDepth", 100}}));
 
 	run(client, "project.set", changedSetup());
 	const Json changed = run(client, "project.get");
@@ -236,6 +240,9 @@ TEST_CASE("project.set refuses project setup settings that don't go together", "
 	CHECK_THAT(reject(client, "project.set", {{"barOffset", 100000}}), ContainsSubstring("barOffset"));
 	reject(client, "project.set", {{"frameRate", "26"}});
 	reject(client, "project.set", {{"recordBitDepth", "8"}});
+	reject(client, "project.set", {{"hmtType", "pure"}});
+	CHECK_THAT(reject(client, "project.set", {{"hmtDepth", 101}}), ContainsSubstring("hmtDepth"));
+	CHECK_THAT(reject(client, "project.set", {{"hmtDepth", -1}}), ContainsSubstring("hmtDepth"));
 	CHECK(run(client, "project.get") == before);
 
 	// Both at once is fine.
@@ -253,7 +260,7 @@ TEST_CASE("the time displays follow the project's frame rate, start time and bar
 	// Positions count from the start time and bar offset; lengths don't.
 	CHECK(ui::formatTime(ui::TimeFormat::Timecode, 0.5, context) == "01:00:00:15");
 	CHECK(ui::formatTime(ui::TimeFormat::Seconds, 1.5, context) == "1:00:01.500");
-	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 0.0, context) == "0.1.1.0");
+	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 0.0, context) == "0000.01.01.000");
 	CHECK(ui::formatTime(ui::TimeFormat::Samples, 1.0, context) == "48000");
 	CHECK(ui::formatLength(ui::TimeFormat::Timecode, 10.0, 11.0, context) == "00:00:01:00");
 	CHECK(ui::parseTime(ui::TimeFormat::Timecode, "01:00:01:00", context) == 1.0);
@@ -280,6 +287,8 @@ TEST_CASE("the project setup dialog shows the project's settings and changes the
 	CHECK(element(app, "#setup-time-format").at("value") == "barsBeats");
 	CHECK(element(app, "#setup-pan-law").at("value") == "-3dB");
 	CHECK(element(app, "#setup-max-volume").at("value") == "6");
+	CHECK(element(app, "#setup-hmt-type").at("value") == "none");
+	CHECK(element(app, "#setup-hmt-depth").at("value") == "100");
 
 	choose(app, "#setup-bit-depth", 2);  // 32 bit float
 	choose(app, "#setup-frame-rate", 3); // 30, after 29.97 and 29.97 dfps
@@ -288,6 +297,8 @@ TEST_CASE("the project setup dialog shows the project's settings and changes the
 	type(app, "#setup-bar-offset", "-1");
 	choose(app, "#setup-pan-law", 1); // -4.5 dB
 	choose(app, "#setup-max-volume", 1);
+	choose(app, "#setup-hmt-type", 3); // popJazz, after none, reference and classic
+	type(app, "#setup-hmt-depth", "60");
 	click(app, "#setup-ok");
 	CHECK(closed(app));
 	const Json project = app.call("project.get");
@@ -298,6 +309,8 @@ TEST_CASE("the project setup dialog shows the project's settings and changes the
 	CHECK(project.at("barOffset") == -1);
 	CHECK(project.at("panLaw") == "-4.5dB");
 	CHECK(project.at("maxVolume") == 12.0);
+	CHECK(project.at("hmtType") == "popJazz");
+	CHECK(project.at("hmtDepth") == 60);
 	// One undo step.
 	CHECK(app.call("history.get").at("steps").back().at("action") == "Project Setup");
 
@@ -313,15 +326,22 @@ TEST_CASE("the project setup dialog shows the project's settings and changes the
 	click(app, "#setup-ok");
 	CHECK(open(app));
 	CHECK_THAT(text(app, "#project-setup-message"), ContainsSubstring("Length"));
+	// HMT Depth outside 0 to 100 keeps the dialog open too.
+	type(app, "#setup-length", "00:05:00:00");
+	type(app, "#setup-hmt-depth", "120");
+	click(app, "#setup-ok");
+	CHECK(open(app));
+	CHECK_THAT(text(app, "#project-setup-message"), ContainsSubstring("HMT Depth"));
+	click(app, "#setup-cancel");
+	CHECK(closed(app));
 }
 
-TEST_CASE("Project > Project Setup... opens the dialog, and Escape closes it as Cancel does", "[ui]")
+TEST_CASE("Escape closes the project setup dialog as Cancel does", "[ui]")
 {
 	test::UiApp app({1000, 700});
 	app.appUi().showProject();
 	app.shell().step(std::chrono::milliseconds(0));
-	click(app, "#menu-bar button[menu=project-menu]");
-	click(app, "#project-menu menuitem[command=window.projectSetup]");
+	app.keys().run("dialog.projectSetup", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&app] { return open(app); }));
 	app.shell().step(std::chrono::milliseconds(0));
 	type(app, "#setup-bar-offset", "7");
@@ -329,6 +349,42 @@ TEST_CASE("Project > Project Setup... opens the dialog, and Escape closes it as 
 	CHECK(closed(app));
 	CHECK(app.call("project.get").at("barOffset") == 0);
 	CHECK(app.call("history.get").at("steps").empty());
+}
+
+TEST_CASE("the project setup dialog marks sample rates the audio device doesn't support", "[ui]")
+{
+	// Reference manual p. 129: a sample rate the hardware doesn't support is indicated by a different color; an
+	// externally clocked device accepts mismatches.
+	test::UiApp app({900, 700});
+	const auto hasClass = [&app](const std::string& selector, const std::string& name)
+	{
+		const Json classes = element(app, selector).value("classes", Json::array());
+		return std::find(classes.begin(), classes.end(), name) != classes.end();
+	};
+	openDialog(app);
+	CHECK(element(app, "#setup-sample-rate").at("value") == "48000");
+	CHECK(!hasClass("#setup-sample-rate", "unsupported"));
+	choose(app, "#setup-sample-rate", 2); // 96000, supported by the dummy device
+	CHECK(element(app, "#setup-sample-rate").at("value") == "96000");
+	CHECK(!hasClass("#setup-sample-rate", "unsupported"));
+	choose(app, "#setup-sample-rate", -4); // 32000, which the dummy device doesn't support
+	CHECK(element(app, "#setup-sample-rate").at("value") == "32000");
+	CHECK(hasClass("#setup-sample-rate", "unsupported"));
+	choose(app, "#setup-sample-rate", 2); // 48000, supported again
+	CHECK(element(app, "#setup-sample-rate").at("value") == "48000");
+	CHECK(!hasClass("#setup-sample-rate", "unsupported"));
+	click(app, "#setup-cancel");
+	CHECK(closed(app));
+	CHECK(app.call("project.get").at("sampleRate") == 48000.0);
+
+	// An externally clocked device accepts sample rate mismatches, so no rate is marked.
+	app.call("audio.set", {{"externallyClocked", true}});
+	openDialog(app);
+	choose(app, "#setup-sample-rate", -2); // 32000
+	CHECK(element(app, "#setup-sample-rate").at("value") == "32000");
+	CHECK(!hasClass("#setup-sample-rate", "unsupported"));
+	click(app, "#setup-cancel");
+	CHECK(closed(app));
 }
 
 TEST_CASE("the project setup dialog conforms the audio files to a new sample rate", "[ui]")
@@ -353,7 +409,15 @@ TEST_CASE("the project setup dialog conforms the audio files to a new sample rat
 	CHECK(closed(app));
 
 	// The pool's Conform Files job converts them once the sample rate is set; the pool opens to show it.
-	app.call("project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
+	if (GENERATE(true, false))
+	{
+		app.call("project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
+	}
+	else // a project made in a folder has one before it is saved
+	{
+		app.call("project.new", {{"folder", (dir.path() / "Song").u8string()}});
+		app.call("media.add", {{"path", wav.u8string()}});
+	}
 	openDialog(app);
 	choose(app, "#setup-sample-rate", -1);
 	click(app, "#setup-ok");
@@ -413,6 +477,84 @@ TEST_CASE("the project setup dialog needs no saved project when no file it would
 	CHECK(app.call("job.list").at("jobs").empty());
 }
 
+TEST_CASE("the project setup dialog gets the frame rate from a video file", "[ui]")
+{
+	test::UiApp app({900, 700});
+	const test::TempDir dir;
+	// 01:00:00:12 at 25 fps: the same time reads 01:00:00:14 at 30 fps.
+	app.call("project.set", {{"startTime", 3600.48}});
+	openDialog(app);
+	CHECK(element(app, "#setup-start").at("value") == "01:00:00:12");
+
+	// Without a video event, the button says so and keeps the frame rate.
+	click(app, "#setup-get-frame-rate");
+	CHECK_THAT(text(app, "#project-setup-message"),
+		ContainsSubstring("the project has no video event to take a frame rate from"));
+	CHECK(element(app, "#setup-frame-rate").at("value") == "25");
+
+	const auto mp4 = dir.path() / "thirty.mp4";
+	test::writeBytes(mp4, test::makeMp4(640, 480, 30, 1, 300)); // 30 fps
+	const Json media = app.call("media.add", {{"path", mp4.u8string()}});
+	app.call("videoEvent.add", {{"media", media.at("media").at("id")}, {"position", 0}});
+
+	// The button sets the frame rate and relabels the start time; OK applies both as one undo step.
+	click(app, "#setup-get-frame-rate");
+	CHECK(element(app, "#setup-frame-rate").at("value") == "30");
+	CHECK(element(app, "#setup-start").at("value") == "01:00:00:14");
+	CHECK(app.call("project.get").at("frameRate") == "25");
+	click(app, "#setup-ok");
+	CHECK(closed(app));
+	const Json project = app.call("project.get");
+	CHECK(project.at("frameRate") == "30");
+	CHECK(project.at("startTime") == 3600.48);
+	CHECK(app.call("history.get").at("steps").back().at("action") == "Project Setup");
+
+	// Cancel drops the adopted frame rate.
+	app.call("project.set", {{"frameRate", "25"}});
+	openDialog(app);
+	click(app, "#setup-get-frame-rate");
+	CHECK(element(app, "#setup-frame-rate").at("value") == "30");
+	click(app, "#setup-cancel");
+	CHECK(closed(app));
+	CHECK(app.call("project.get").at("frameRate") == "25");
+}
+
+TEST_CASE("the project setup dialog keeps a typed start and length when it changes the frame rate", "[ui]")
+{
+	test::UiApp app({900, 700});
+	const test::TempDir dir;
+	const auto mp4 = dir.path() / "thirty.mp4";
+	test::writeBytes(mp4, test::makeMp4(640, 480, 30, 1, 300)); // 30 fps
+	const Json media = app.call("media.add", {{"path", mp4.u8string()}});
+	app.call("videoEvent.add", {{"media", media.at("media").at("id")}, {"position", 0}});
+
+	// Typed before Get Frame Rate from Video: the button relabels them and OK sends them with the new rate.
+	openDialog(app);
+	type(app, "#setup-start", "01:00:01:00");
+	type(app, "#setup-length", "5:00:00");
+	click(app, "#setup-get-frame-rate");
+	CHECK(element(app, "#setup-frame-rate").at("value") == "30");
+	click(app, "#setup-ok");
+	CHECK(closed(app));
+	Json project = app.call("project.get");
+	CHECK(project.at("frameRate") == "30");
+	CHECK(project.at("startTime") == 3601.0);
+	CHECK(project.at("length") == 300.0);
+
+	// The same when the frame rate is picked in the list.
+	openDialog(app);
+	type(app, "#setup-start", "01:00:02:00");
+	type(app, "#setup-length", "6:00:00");
+	choose(app, "#setup-frame-rate", -3); // 25, before 29.97
+	CHECK(element(app, "#setup-frame-rate").at("value") == "25");
+	click(app, "#setup-ok");
+	CHECK(closed(app));
+	project = app.call("project.get");
+	CHECK(project.at("frameRate") == "25");
+	CHECK(project.at("startTime") == 3602.0);
+	CHECK(project.at("length") == 360.0);
+}
+
 TEST_CASE("the status line's record format shows the project's record bit depth", "[ui]")
 {
 	test::UiApp app({1000, 700});
@@ -423,9 +565,15 @@ TEST_CASE("the status line's record format shows the project's record bit depth"
 	app.call("history.undo");
 	CHECK(app.waitUntil([&] { return text(app, "#record-format") == "Record: 48 kHz - 24 bit"; }));
 
-	// A click on it opens the project setup dialog (reference manual p. 71).
+	// A click on it opens the project setup (reference manual p. 71), in the settings window (#1868).
 	app.appUi().docking().setVisible("project", "statusLine", true);
 	app.shell().step(std::chrono::milliseconds(0));
 	click(app, "#record-format");
-	CHECK(app.waitUntil([&app] { return open(app); }));
+	CHECK(app.waitUntil(
+		[&app]
+		{
+			const ui::WindowId settings = app.appUi().settingsWindow();
+			return app.shell().find(settings) != nullptr &&
+				!app.ui().dom(settings, "#project-setup", 0).at("elements").empty();
+		}));
 }

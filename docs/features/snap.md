@@ -177,20 +177,23 @@ the step in use from the settings, the snap settings and the primary time format
   of the view's width so that scrolling builds them again once a block. Where two lines would be less than 4 dp apart,
   as with the sample grids zoomed out, it draws none. The themes color them; the reference's Grid Overlay Intensity
   comes with the preferences.
-- **Grid line emphasis** (p. 320): with the snap setting `clickPatternEmphasis` (the ruler context menu's Use
-  Metronome Click Pattern Level for Grid Line Emphasis, [event-display.md](event-display.md)), the lines that fall on a
-  metronome click move to `event-lanes.grid-accents.accent-1` to `accent-4`, right over the plain ones, by the click's
-  accent: the signature event's own pattern, else the project's pattern for the signature, else the default one
-  (`engine::metronome::clicksIn`, [metronome.md](metronome.md)). Lines between clicks and on muted clicks stay plain,
-  and lines that aren't drawn aren't emphasized either: a 6-click pattern in 4/4 shows on a triplet quantize grid. The
-  themes make the stronger accents brighter. The display reads the patterns from `project.get` and follows
-  `metronome.changed`.
+- **Grid line emphasis** (p. 320): with the snap setting `clickPatternEmphasis` (the ruler context menus' Use Metronome
+  Click Pattern Level for Grid Line Emphasis, in the project window, the key editor and the drum editor,
+  [event-display.md](event-display.md), [key-editor.md](key-editor.md)), the lines that fall on a metronome click move
+  to the accent canvas of its level, `.event-lanes.grid-accents.accent-1` to `accent-4` in the project window and
+  `.editor-grid .grid-accents.accent-1` to `accent-4` in the key and drum editors' note display and controller lanes,
+  right over the plain ones, by the click's accent: the signature event's own pattern, else the project's pattern for
+  the signature, else the default one (`engine::metronome::clicksIn`, [metronome.md](metronome.md)). Lines between
+  clicks and on muted clicks stay plain, and lines that aren't drawn aren't emphasized either: a 6-click pattern in 4/4
+  shows on a triplet quantize grid. The themes make the stronger accents brighter. The event display and the editors
+  read the patterns from `project.get` and follow `metronome.changed`; the editors follow `snap.changed` too.
 - **Snap point lines** (p. 105): `event-lanes.snap-points`, over the waveforms, a line at each audio event's snap point
   on its lane while the snap point is inside the event. A drag doesn't move it with the event yet.
 
 The tools snap too: selection ranges, drawn parts and the split tool ([tools.md](tools.md)).
 
-Not yet: the editors' own grids.
+The key and drum editors draw a grid of their own ([key-editor.md](key-editor.md)). Not yet: the list and audio part
+editors' grids.
 
 ## Checks
 

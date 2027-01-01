@@ -4,7 +4,7 @@ Listing, reading and setting a channel's automatable parameters by value or disp
 
 - **Parameters** are what automation lanes can target and what has a static value: on channels with audio the fader's
 `volume` (dB, from -144 to the project's `maxVolume`), `pan`, `panLeft` and `panRight` (-1 to 1; see
-[mixer.md](mixer.md)), audio send levels (`sendLevel`, `number` 1-8, in dB; [routing.md](routing.md)), `mute` (0 off, 1
+[mixer.md](mixer.md)), audio send levels (`sendLevel`, `number` 1-16, in dB; [routing.md](routing.md)), `mute` (0 off, 1
 on: the mute button, stepped; also on MIDI tracks, where its automation silences the track's notes and controllers,
 [automation.md](automation.md)), on instrument tracks the parameters of their built-in instrument
 ([processors.md](processors.md)), on channels with audio the channel strip's sections (`{"type": "strip", "parameter":
@@ -43,9 +43,28 @@ then its defaults.
   `plugin.parameters` (`rescan`), so `parameter.list`, `parameter.get`, `parameter.set`, quick controls and
   `automationLane.targets` show the new names, modules, ranges, options and values without the plugin being made again.
   A rescan takes the plugin's values for every parameter, including one set with `parameter.set`, which follow the
-  plugin as its own changes do, and sends nothing back to it. The change is transient (not an undo step or in the
+  plugin as its own changes do, and sends nothing back to it; a parameter that modulation or a lane that plays moves keeps its
+  own value unless the plugin changed it itself ([modulators.md](modulators.md)). The change is transient (not an undo step or in the
   project file), and automation lanes of parameters a plugin no longer reports are kept. A parameter list change (ids
-  added, removed or reordered) applies only while the plugin is inactive.
+  added, removed or reordered) applies only while the plugin is inactive. A rescan report whose plugin instance was made
+  again since, such as one on its way when undo put the slot's earlier state back, is skipped so that its old values
+  don't overwrite the restored ones. A rescan asked for while a preset or state load is pending waits until the load's
+  job has run its finish command or failed, which brings the loaded parameters into the document or leaves the
+  instance unchanged, so the report doesn't become the undo step's previous state or wait forever.
+- **Plugins in slots that are off.** No block takes parameter changes to an inactive plugin, so the engine hands it the
+  values set with `parameter.set` with `Params::flushParams`, as a job on the plugin job thread: its editor, its texts
+  and the state it saves for a preset have them. Two kinds need more (#3001). A VST3 plugin's processor, whose state it
+  is, takes parameter changes in process calls only: until its first block the adapter keeps the latest value of each
+  parameter, and drops them when a state is loaded. Before it saves the state it activates the plugin and gives the
+  processor the values with a process call without audio (`Vst3Plugin::giveWaitingValues`), at the sample rate and
+  block size the plugin was active for last. A built-in effect gets its values from its automation lanes' static values,
+  which only a block sends, so it gets them all right before its state is saved. A parameter the user changes in such a
+  plugin's own editor reaches the document the same way (`HostParams::requestParamFlush`), without writing automation.
+- **Undo of a hosted plugin's values** (#3029). Undoing a `parameter.set` gives the plugin the value the parameter had
+  before: one set, or the plugin's own, such as a preset's or a knob's in its editor. The document keeps the latter as a
+  value set (`applyReported` in `history.cpp`), as the plugin wouldn't get its own report back otherwise. Undo and redo
+  change only the parameters the step changed; what the plugin changed itself of others stays, in the document and in
+  the plugin.
 - **Hung or failed plugins.** A slot whose plugin has failed (`PluginSlot::failed()`, e.g. a crashed or hung host)
   isn't asked for value or text conversion, so its parameters use the generic texts. When a plugin in a host process
   gets no answer to one conversion query, the rest of that command's parameters of that plugin use the generic texts
@@ -67,8 +86,8 @@ then its defaults.
   channel's `instrumentParameters` get its values, those at their defaults left out, replacing the values set before, in
   one undo step "Load program". The channel keeps no program name: the track list's Programs shows the program whose
   values the parameters have, and No Program once one of them changes (GNUbase's choice, so undo and files need nothing
-  of their own). Only the test synth has programs so far (Pluck and Pad, for tests); instrument plugins' programs and
-  presets come with them (#73, #72).
+  of their own). Among the built-in instruments only the test synth has programs so far (Pluck and Pad, for tests);
+  instrument plugins' programs and presets come with them (#73, #72).
 - **Files.** `instrumentParameters` is saved in GNUbase's entry of the project file, as a list of `{parameter, value}`.
   Files from before it have none. Values beyond the parameter's range, e.g. from a build that widened it, stop at its
   ends, and stepped ones round; values that aren't finite numbers, or given twice, refuse the file. Values of parameters
@@ -95,4 +114,14 @@ then its defaults.
   and non-automatable ones, in one undo step; and a plugin's `rescanParams` updating its names, texts and values
   transiently in the document, taking the plugin's value for a parameter set with `parameter.set` without sending values
   back, adding a parameter while inactive, in process and through a host process, and a hosted instrument's values
-  rescan taking the plugin's fresh values.
+  rescan taking the plugin's fresh values, a rescan the replaced plugin instance reported after undo being skipped, a
+  rescan a preset load asked for arriving before its finish command not entering the undo step's previous state, and
+  overlapping preset loads or a failed A/B switch releasing their hold so a later rescan reaches the document. It also
+  covers the gestures a plugin leaves open: ended when its slot is switched off, when it fails or its host process is
+  gone, after a full queue or a late block, at a second begin and before another parameter list replaces the old one; the
+  values a plugin sets in late blocks, which all arrive in their order unless a newer value was set before the late
+  answer was read, and of which a reload keeps those the new instance has too; and a slot that is off getting the values
+  set and reporting its plugin's own changes. Undo and redo of `parameter.set` are checked in the document and in the
+  running plugin, for an effect, also while its slot is off, and an instrument: after a value of the plugin's own, a
+  value it turned itself, and with another parameter that it turned meanwhile; and for the plugin of a linked or Q-Link
+  channel, which the value is passed on to.

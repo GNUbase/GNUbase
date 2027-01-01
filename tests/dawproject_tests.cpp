@@ -129,6 +129,29 @@ namespace
 		return test::readText(std::filesystem::u8path(path));
 	}
 
+	// Writes a file as writeZip does, with one more entry whose name starts with a slash or a backslash. The zip
+	// library writes no name with a slash at its start, so the entry goes in with '#' there, and the names are changed
+	// in the written file: an entry's name is no part of its checksum.
+	void writeZipWithRootedEntry(const std::string& path, std::map<std::string, std::string> entries,
+		const std::string& rooted, const std::string& data)
+	{
+		const std::string placeholder = "#" + rooted.substr(1);
+		entries[placeholder] = data;
+		writeZip(path, entries);
+		std::string bytes = fileText(path);
+		size_t changed = 0;
+		for (size_t at = bytes.find(placeholder); at != std::string::npos; at = bytes.find(placeholder, at + 1))
+		{
+			bytes[at] = rooted.front();
+			++changed;
+		}
+		REQUIRE(changed == 2); // the entry's own header and the central directory
+		std::ofstream out(std::filesystem::u8path(path), std::ios::binary | std::ios::trunc);
+		out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+		out.close();
+		REQUIRE(static_cast<bool>(out));
+	}
+
 	// A project with every kind of object GNUbase has, and gaps in its ids.
 	void buildProject(Client& client, const std::string& audioFile)
 	{
@@ -374,7 +397,8 @@ namespace
           <Clip time="8" duration="4" playStart="1" name="Riff">
             <Lanes id="riff">
               <Notes id="notes">
-                <Note time="1" duration="0.5" key="60" vel="0.5" channel="0"/>
+                <Note time="0.5" duration="1" key="59" vel="0.5" channel="0"/>
+                <Note time="0.999999" duration="0.5" key="60" vel="0.5" channel="0"/>
                 <Note time="2.5" duration="1" key="64" vel="1" channel="0"/>
               </Notes>
               <Points id="modulation" unit="normalized">
@@ -597,6 +621,35 @@ TEST_CASE("a save fails on a media file that the file system can't say is there"
 	CHECK_THAT(failed.error, ContainsSubstring("take.wav"));
 	CHECK(fs::file_size(fs::u8path(file)) == size);
 	CHECK(!fs::exists(fs::u8path(file + ".saving")));
+}
+#endif
+
+#ifdef __linux__
+// Only on Linux, where a file that takes all writes but can't be flushed to the disk is at hand.
+TEST_CASE("a save that can't be flushed to the disk fails and keeps the old file", "[integration]")
+{
+	namespace fs = std::filesystem;
+	const test::TempDir dir;
+	Engine engine;
+	Client client(engine);
+	const std::string file = utf8(dir.path() / "song.dawproject");
+	run(client, "project.save", {{"path", file}});
+	const auto read = [&file]
+	{
+		std::ifstream in(fs::u8path(file), std::ios::binary);
+		return std::string(std::istreambuf_iterator<char>(in), {});
+	};
+	const std::string earlier = read();
+	REQUIRE(!earlier.empty());
+	run(client, "tempo.add", {{"position", 3840}, {"bpm", 90.0}});
+	fs::create_symlink("/dev/null", fs::u8path(file + ".saving")); // the save writes into it, but fsync refuses it
+	const Result failed = client.call("project.save", Json::object());
+	CHECK(!failed.ok());
+	CHECK_THAT(failed.error, ContainsSubstring("song.dawproject"));
+	CHECK(!fs::is_symlink(fs::u8path(file)));
+	CHECK(read() == earlier);
+	CHECK(!fs::is_symlink(fs::u8path(file + ".saving")));
+	CHECK(run(client, "project.revision").at("modified") == true);
 }
 #endif
 
@@ -881,13 +934,16 @@ TEST_CASE("folders, groups, nested clips, markers and tempo changes load from pr
 	CHECK(loopEvent.at("length") == 22050);
 	CHECK(withId(project.at("media"), "sampleRate", 44100.0).at("path") == utf8(dir.path() / "loop.wav"));
 
-	// Notes and controllers count from the clip's playStart, one beat in.
+	// Notes and controllers count from the clip's playStart, one beat in; what starts before it is hidden (#2958).
 	const Json part = withId(project.at("midiParts"), "track", track("Keys").at("id"));
 	CHECK(part.at("name") == "Riff");
 	CHECK(part.at("position") == 8 * g_ticksPerQuarter);
 	CHECK(withId(part.at("notes"), "pitch", 60).at("position") == 0);
 	CHECK(withId(part.at("notes"), "pitch", 64).at("position") == 3 * g_ticksPerQuarter / 2);
 	CHECK(withId(part.at("notes"), "pitch", 64).at("velocity").get<double>() == 1.0);
+	CHECK(part.at("notes").size() == 2);
+	REQUIRE(part.at("hiddenNotes").size() == 1);
+	CHECK(part.at("hiddenNotes")[0].at("position") == -g_ticksPerQuarter / 2);
 	REQUIRE(part.at("controllers").size() == 1);
 	CHECK(part.at("controllers")[0].at("position") == 0);
 	CHECK(std::abs(part.at("controllers")[0].at("value").get<double>() - 0.25) < 1e-9);
@@ -1441,6 +1497,87 @@ TEST_CASE("unsafe and broken DAWproject files are refused", "[integration]")
 		ContainsSubstring("project.xml"));
 	CHECK_THAT(reject(client, "project.load", {{"path", utf8(dir.path() / "missing.dawproject")}}),
 		ContainsSubstring("missing.dawproject"));
+}
+
+TEST_CASE("embedded files with a rooted path are never extracted outside the media folder", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine;
+	Client client(engine);
+	const std::string mediaFolder = utf8(dir.path() / "media");
+
+	// A project of GNUbase's own, whose entry names its media files, freeze files and track pictures.
+	const std::string audio = utf8(dir.path() / "take.wav");
+	writeWav(audio, 44100.0, 1, 4410);
+	const ObjectId track = idOf(run(client, "track.add", {{"type", "audio"}, {"name", "Vocals"}}), "track");
+	const ObjectId media = idOf(run(client, "media.add", {{"path", audio}}), "media");
+	const std::string saved = utf8(dir.path() / "song.dawproject");
+	run(client, "project.save", {{"path", saved}});
+	const std::map<std::string, std::string> own = readZip(saved);
+
+	int cases = 0;
+	for (const bool backslashes : {false, true})
+	{
+		// The file names its entry in project.xml, or in one of the lists of GNUbase's entry.
+		for (const std::string list : {"project.xml", "media", "frozen", "pictures"})
+		{
+			// On Windows a path with a root directory but no drive is not absolute and has no root name, and the media
+			// folder with it appended is that path on the folder's drive. The entry's name leads into a folder of this
+			// case's own beside the media folder, so that a load which extracts it leaves nothing elsewhere.
+			const std::filesystem::path outside = dir.path() / ("outside" + std::to_string(++cases));
+			std::string rooted = "/" + (outside / "escaped.wav").relative_path().generic_u8string();
+			if (backslashes)
+				std::replace(rooted.begin(), rooted.end(), '/', '\\');
+			CAPTURE(rooted, list);
+			// Outside Windows a backslash is a character of a file name like any other: that path has no root there,
+			// and its file goes into the media folder under that name.
+			const bool hasRoot = std::filesystem::u8path(rooted).has_root_path();
+
+			std::map<std::string, std::string> entries;
+			if (list == "project.xml")
+			{
+				std::string xml = g_bitwigExample;
+				const std::string inside = "audio/Drumfunk3 170bpm.wav";
+				xml.replace(xml.find(inside), inside.size(), rooted);
+				entries["project.xml"] = xml;
+			}
+			else
+			{
+				entries = own;
+				Json extension = Json::parse(own.at("gnubase.json"));
+				extension[list][std::to_string(list == "media" ? media : track)] = rooted;
+				if (list == "frozen")
+				{
+					for (Json& each : extension.at("project").at("tracks"))
+					{
+						if (each.at("id") == track)
+							each["frozen"] = {{"path", "freeze.wav"}, {"sampleRate", 44100.0}, {"channels", 1},
+								{"length", 4410}, {"inserts", true}};
+					}
+				}
+				entries["gnubase.json"] = extension.dump();
+			}
+			const std::string file = utf8(dir.path() / ("rooted" + std::to_string(cases) + ".dawproject"));
+			writeZipWithRootedEntry(file, entries, rooted, "data");
+			const Result result = client.call("project.load", {{"path", file}, {"mediaFolder", mediaFolder}});
+			CHECK(!std::filesystem::exists(outside));
+			if (!hasRoot)
+				continue;
+			if (list == "project.xml")
+			{
+				// Named by project.xml, the file is refused.
+				CHECK(!result.ok());
+				CHECK_THAT(result.error, ContainsSubstring("unsafe"));
+			}
+			else
+			{
+				// Named by GNUbase's entry, the entry isn't used: the project opens from its project.xml, with a
+				// warning that says why.
+				REQUIRE(result.ok());
+				CHECK_THAT(result.value.at("warnings").dump(), ContainsSubstring("unsafe"));
+			}
+		}
+	}
 }
 
 TEST_CASE(
@@ -2548,8 +2685,8 @@ TEST_CASE("every built-in plugin parameter is saved with a unit DAWproject allow
 	// The values of the Unit type in DAWproject's schema, and the one each unit of a built-in parameter becomes.
 	const std::set<std::string> allowed = {
 		"linear", "normalized", "percent", "decibel", "hertz", "semitones", "seconds", "beats", "bpm"};
-	const std::map<std::string, std::string> expected = {
-		{"dB", "decibel"}, {"Hz", "hertz"}, {"s", "seconds"}, {"%", "percent"}, {"ms", "linear"}, {"", "linear"}};
+	const std::map<std::string, std::string> expected = {{"dB", "decibel"}, {"Hz", "hertz"}, {"s", "seconds"},
+		{"%", "percent"}, {"ms", "linear"}, {"°", "linear"}, {"", "linear"}};
 
 	const test::TempDir dir;
 	Engine engine;
@@ -2647,9 +2784,10 @@ TEST_CASE("audio send automation survives the DAWproject XML fallback", "[integr
 	const Json audio = run(client, "track.add", {{"type", "audio"}});
 	const Json effect = run(client, "track.add", {{"type", "effect"}}).at("channel").at("id");
 	run(client, "channel.set",
-		{{"channel", audio.at("channel").at("id")}, {"sends", {{{"send", 8}, {"destination", effect}, {"on", true}}}}});
+		{{"channel", audio.at("channel").at("id")},
+			{"sends", {{{"send", 16}, {"destination", effect}, {"on", true}}}}});
 	const Json lane = run(client, "automationLane.add",
-		{{"track", audio.at("track").at("id")}, {"target", {{"type", type}, {"number", 8}}}})
+		{{"track", audio.at("track").at("id")}, {"target", {{"type", type}, {"number", 16}}}})
 						  .at("lane")
 						  .at("id");
 	run(client, "automationPoint.add",
@@ -2672,4 +2810,104 @@ TEST_CASE("audio send automation survives the DAWproject XML fallback", "[integr
 	REQUIRE(points.size() == 2);
 	CHECK(std::abs(points.at(0).at("value").get<double>() - first) < 1e-9);
 	CHECK(std::abs(points.at(1).at("value").get<double>() - last) < 1e-9);
+}
+
+TEST_CASE("sixteen sends round trip, and a project from before them loads unchanged", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine;
+	Client client(engine);
+	const Json audio = run(client, "track.add", {{"type", "audio"}, {"name", "Audio"}});
+	const Json reverb = run(client, "track.add", {{"type", "effect"}, {"name", "Reverb"}});
+	const Json delay = run(client, "track.add", {{"type", "effect"}, {"name", "Delay"}});
+	run(client, "channel.set",
+		{{"channel", idOf(audio, "channel")},
+			{"sends",
+				{{{"send", 1}, {"destination", idOf(reverb, "channel")}, {"on", true}, {"level", -6.0}},
+					{{"send", 9}, {"destination", idOf(delay, "channel")}, {"on", true}, {"level", -9.0}},
+					{{"send", 16}, {"destination", idOf(reverb, "channel")}, {"preFader", true}, {"level", -12.0}}}}});
+	const Json before = run(client, "project.get");
+	REQUIRE(before.at("channels")[0].at("sends").size() == 16);
+	const std::string file = utf8(dir.path() / "sixteen.dawproject");
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.load", {{"path", file}});
+	CHECK(run(client, "project.get") == before);
+
+	// From project.xml alone the three sends with a destination come one after the other.
+	std::map<std::string, std::string> entries = readZip(file);
+	const std::string extension = entries.at("gnubase.json");
+	REQUIRE(entries.erase("gnubase.json") == 1);
+	writeZip(file, entries);
+	run(client, "project.load", {{"path", file}});
+	const Json fromXml = run(client, "project.get").at("channels")[0].at("sends");
+	CHECK(fromXml.size() == 16);
+	CHECK(fromXml[2].at("preFader") == true);
+	CHECK(fromXml[3].at("destination") == 0);
+
+	// A file from before the sends went from 8 to 16 has 8 in its entry: they load as they were, the rest are empty.
+	Json old = Json::parse(extension);
+	for (Json& channel : old.at("project").at("channels"))
+		if (channel.contains("sends") && channel.at("sends").size() == 16)
+			channel["sends"].erase(channel.at("sends").begin() + 8, channel.at("sends").end());
+	entries["gnubase.json"] = old.dump();
+	writeZip(file, entries);
+	run(client, "project.load", {{"path", file}});
+	const Json loaded = run(client, "project.get").at("channels")[0].at("sends");
+	REQUIRE(loaded.size() == 16);
+	CHECK(loaded[0] == before.at("channels")[0].at("sends")[0]);
+	for (size_t s = 8; s < 16; ++s)
+		CHECK(loaded[s].at("destination") == 0);
+
+	// With all 8 panners linked to the channel's, the 8 new ones are too, so the Link button stays lit; one panner of
+	// its own keeps the new ones of their own.
+	for (const bool allLinked : {true, false})
+	{
+		for (Json& channel : old.at("project").at("channels"))
+			if (channel.contains("sends") && channel.at("sends").size() == 8)
+				for (size_t s = 0; s < 8; ++s)
+					channel["sends"][s]["linkPan"] = allLinked || s != 3;
+		entries["gnubase.json"] = old.dump();
+		writeZip(file, entries);
+		run(client, "project.load", {{"path", file}});
+		const Json sends = run(client, "project.get").at("channels")[0].at("sends");
+		for (size_t s = 0; s < 16; ++s)
+			CHECK(sends[s].at("linkPan") == (s < 8 ? allLinked || s != 3 : allLinked));
+	}
+}
+
+TEST_CASE("a project with automation lanes their tracks lack loads without them and keeps the rest", "[integration]")
+{
+	// What Write Automation wrote before #2954: a VCA track's mute, and a hosted instrument's parameter as a plugin
+	// lane, whose slot is the channel's id.
+	const test::TempDir dir;
+	const std::string file = utf8(dir.path() / "lanes.dawproject");
+	Engine engine;
+	Client client(engine);
+	const Json vca = run(client, "track.add", {{"type", "vca"}});
+	const Json instrument = run(client, "track.add", {{"type", "instrument"}});
+	run(client, "track.set", {{"track", idOf(vca, "track")}, {"writeAutomation", true}}); // only GNUbase's entry has it
+	run(client, "automationLane.add", {{"track", idOf(vca, "track")}, {"target", {{"type", "volume"}}}});
+	const Json expected = run(client, "project.get");
+	run(client, "project.save", {{"path", file}});
+	auto entries = readZip(file);
+	Json extension = Json::parse(entries.at("gnubase.json"));
+	Json& lanes = extension.at("project").at("automation");
+	REQUIRE(lanes.size() == 1);
+	Json mute = lanes.at(0);
+	mute["id"] = 9001;
+	mute["target"] = {{"type", "mute"}};
+	Json plugin = lanes.at(0);
+	plugin["id"] = 9002;
+	plugin["track"] = idOf(instrument, "track");
+	plugin["target"] = {{"type", "plugin"}, {"slot", idOf(instrument, "channel")}, {"parameter", 1}};
+	lanes.push_back(mute);
+	lanes.push_back(plugin);
+	entries["gnubase.json"] = extension.dump();
+	writeZip(file, entries);
+
+	const Json warnings = run(client, "project.load", {{"path", file}}).at("warnings");
+	REQUIRE(warnings.size() == 2);
+	CHECK_THAT(warnings.at(0).get<std::string>(), ContainsSubstring("automation lane 9001 was dropped"));
+	CHECK_THAT(warnings.at(1).get<std::string>(), ContainsSubstring("automation lane 9002 was dropped"));
+	CHECK(run(client, "project.get") == expected);
 }

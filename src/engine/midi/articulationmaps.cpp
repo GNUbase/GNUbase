@@ -33,7 +33,7 @@ namespace gnubase::engine::midi
 	namespace
 	{
 		constexpr const char* g_fileFormat = "gnubase.articulationMap";
-		constexpr std::array<const char*, 3> g_statusNames = {"note", "controller", "program"};
+		constexpr std::array<const char*, 4> g_statusNames = {"note", "controller", "program", "attribute"};
 
 		// The host of an instrument asked for its key switches only.
 		class NoHost final : public plugin::Host
@@ -133,10 +133,18 @@ namespace gnubase::engine::midi
 			size_t index = 0;
 			while (index < g_statusNames.size() && status != g_statusNames.at(index))
 				++index;
-			check(index < g_statusNames.size(), name + "status must be note, controller or program");
+			check(index < g_statusNames.size(), name + "status must be note, controller, program or attribute");
 			output.status = static_cast<OutputStatus>(index);
+			if (output.status == OutputStatus::Attribute)
+			{
+				output.data1 = static_cast<uint8_t>(integer(json, "data1", 0x10, 0x10, 0x1F, name));
+				output.data2 = static_cast<uint16_t>(integer(json, "data2", 0, 0, 65535, name));
+				output.off = json.value("off", false);
+				check(!output.off, name + "off must be false for an attribute output");
+				return output;
+			}
 			output.data1 = static_cast<uint8_t>(integer(json, "data1", 0, 0, 127, name));
-			output.data2 = static_cast<uint8_t>(
+			output.data2 = static_cast<uint16_t>(
 				integer(json, "data2", output.status == OutputStatus::Note ? 100 : 0, 0, 127, name));
 			output.off = json.value("off", false);
 			return output;
@@ -198,11 +206,16 @@ namespace gnubase::engine::midi
 			}
 			for (size_t i = 0; i < map.slots.size(); ++i)
 			{
+				const std::string name = "slots[" + std::to_string(i) + "]";
+				size_t attributeOutputs = 0;
+				for (const OutputEvent& output : map.slots[i].outputs)
+					if (output.status == OutputStatus::Attribute)
+						++attributeOutputs;
+				check(attributeOutputs <= 1, name + " may have only one attribute output");
 				std::vector<bool> groups(map.groups.size());
 				for (const std::string& articulation : map.slots[i].articulations)
 				{
 					const Articulation* found = findArticulation(map, articulation);
-					const std::string name = "slots[" + std::to_string(i) + "]";
 					if (found == nullptr)
 					{
 						std::string message = name;
@@ -247,8 +260,10 @@ namespace gnubase::engine::midi
 
 		// Import Key Switches (p. 1284): a direction and a sound slot for each key switch that the instrument of a
 		// MIDI or instrument track reports through the plugin wrapper, triggered by its key and sending it. A MIDI
-		// track's instrument is that of the instrument track it plays.
-		void importKeySwitches(const Project& project, ObjectId trackId, ArticulationMap& map)
+		// track's instrument is that of the instrument track it plays. A plugin's are those of the preset the running
+		// instance has now; a built-in instrument has the same ones whatever it plays, so a new one tells them.
+		void importKeySwitches(
+			const ProjectModel& model, const Project& project, ObjectId trackId, ArticulationMap& map)
 		{
 			const auto track = project.trackById.find(trackId);
 			require(track != project.trackById.end() &&
@@ -271,6 +286,11 @@ namespace gnubase::engine::midi
 				if (extension != nullptr)
 					keySwitches = extension->keySwitches();
 			}
+			else if (channel != nullptr && model.slotKeySwitches())
+			{
+				// Its slot has the channel's id (#73).
+				keySwitches = model.slotKeySwitches()(channel->id, channel->instrument);
+			}
 			require(
 				!keySwitches.empty(), "the instrument of track " + std::to_string(trackId) + " has no key switches");
 			for (const plugin::KeySwitch& each : keySwitches)
@@ -287,7 +307,7 @@ namespace gnubase::engine::midi
 			}
 		}
 
-		Json addMap(Project& project, CommandContext& context)
+		Json addMap(const ProjectModel& model, Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
 			ArticulationMap map = newArticulationMap();
@@ -297,7 +317,7 @@ namespace gnubase::engine::midi
 				map.name += " Copy";
 			}
 			if (parameters.contains("keySwitches"))
-				importKeySwitches(project, parameters.at("keySwitches").get<ObjectId>(), map);
+				importKeySwitches(model, project, parameters.at("keySwitches").get<ObjectId>(), map);
 			Json changes = parameters;
 			changes.erase("copy");
 			changes.erase("keySwitches");
@@ -311,6 +331,16 @@ namespace gnubase::engine::midi
 		// Renames (to the new name) or removes (to "") a part's directions and its notes' attributes.
 		void rename(MidiPart& part, const std::map<std::string, std::string>& renamed, CommandContext* context)
 		{
+			// Those hidden before its start as well, which no event announces (#2958).
+			if (!part.hiddenNotes.empty() || !part.hiddenControllers.empty())
+			{
+				MidiPart hidden;
+				hidden.notes = std::move(part.hiddenNotes);
+				hidden.controllers = std::move(part.hiddenControllers);
+				rename(hidden, renamed, nullptr);
+				part.hiddenNotes = std::move(hidden.notes);
+				part.hiddenControllers = std::move(hidden.controllers);
+			}
 			Json changed = Json::array();
 			Json removed = Json::array();
 			for (auto it = part.controllers.begin(); it != part.controllers.end();)
@@ -711,6 +741,25 @@ namespace gnubase::engine::midi
 		return static_cast<uint16_t>(std::clamp<int64_t>((int64_t{velocity} * slot.velocity) / 100, low, high));
 	}
 
+	NoteAttribute slotAttribute(const SoundSlot& slot) noexcept
+	{
+		for (const OutputEvent& output : slot.outputs)
+			if (output.status == OutputStatus::Attribute)
+				return {output.data1, output.data2};
+		return {};
+	}
+
+	int slotWithAttribute(const ArticulationMap& map, uint8_t type, uint16_t data) noexcept
+	{
+		for (size_t i = 0; i < map.slots.size(); ++i)
+		{
+			const NoteAttribute attribute = slotAttribute(map.slots[i]);
+			if (attribute.type == type && attribute.data == data)
+				return static_cast<int>(i);
+		}
+		return -1;
+	}
+
 	bool shareGroup(const ArticulationMap& map, const SoundSlot& a, const SoundSlot& b) noexcept
 	{
 		for (const std::string& first : a.articulations)
@@ -759,6 +808,51 @@ namespace gnubase::engine::midi
 					static_cast<size_t>(slot), take(note)});
 			}
 			notes = std::move(kept);
+		}
+		// Notes recorded with MIDI 2.0 note-on attributes (#1862): the slot whose attribute output is the note's
+		// attribute selects the map's articulations for it. Its attribute articulations go on the note; its direction
+		// articulations hold from its start to its end.
+		for (Json& note : notes)
+		{
+			if (!note.contains("midi2Attribute"))
+				continue;
+			const Json attribute = note.at("midi2Attribute");
+			note.erase("midi2Attribute");
+			const int type = attribute.value("type", 0);
+			const int data = attribute.value("data", 0);
+			if (type < 0 || type > 255 || data < 0 || data > 65535)
+				continue;
+			const int selected = slotWithAttribute(map, static_cast<uint8_t>(type), static_cast<uint16_t>(data));
+			if (selected < 0)
+				continue;
+			const SoundSlot& slot = map.slots[static_cast<size_t>(selected)];
+			const auto position = note.at("position").get<int64_t>();
+			const auto length = note.at("length").get<int64_t>();
+			const Json takeValue = take(note);
+			for (const std::string& name : slot.articulations)
+			{
+				const Articulation* articulation = findArticulation(map, name);
+				if (articulation == nullptr)
+					continue;
+				if (articulation->type == ArticulationType::Attribute)
+				{
+					if (!note.contains("articulations") || !note.at("articulations").is_array())
+						note["articulations"] = Json::array();
+					Json& names = note["articulations"];
+					if (std::find(names.begin(), names.end(), name) == names.end())
+						names.push_back(name);
+					continue;
+				}
+				Json direction = {{"position", position}, {"type", "articulation"}, {"articulation", name}};
+				if (!takeValue.is_null())
+					direction["take"] = takeValue;
+				controllers.push_back(direction);
+				Json reset = {
+					{"position", position + length}, {"type", "articulation"}, {"articulation", name}, {"reset", true}};
+				if (!takeValue.is_null())
+					reset["take"] = takeValue;
+				controllers.push_back(std::move(reset));
+			}
 		}
 		if (triggers.empty())
 			return;
@@ -922,9 +1016,10 @@ namespace gnubase::engine::midi
 			object({{"name", stringSchema}, {"type", {{"type", "string"}, {"enum", {"direction", "attribute"}}}},
 					   {"group", idSchema}},
 				{"name"});
-		const Json outputSchema = object({{"status", {{"type", "string"}, {"enum", {"note", "controller", "program"}}}},
-											 {"data1", idSchema}, {"data2", idSchema}, {"off", booleanSchema}},
-			{});
+		const Json outputSchema =
+			object({{"status", {{"type", "string"}, {"enum", {"note", "controller", "program", "attribute"}}}},
+					   {"data1", idSchema}, {"data2", idSchema}, {"off", booleanSchema}},
+				{});
 		const Json slotSchema =
 			object({{"name", stringSchema}, {"color", stringSchema},
 					   {"articulations", {{"type", "array"}, {"items", stringSchema}}}, {"trigger", nullableInteger},
@@ -948,9 +1043,13 @@ namespace gnubase::engine::midi
 			"to the next one of its group, or an attribute, valid for the notes that have it (note.add articulations), "
 			"and its group's index; slots, the sound slots, the first the default: {name, color (#rrggbb or empty), "
 			"articulations (by name, at most one of each group), trigger (the remote trigger, a key or a program "
-			"0-127, or null), outputs (the output mapping: {status note, controller or program, data1 the pitch, "
-			"controller or program, data2 the velocity or value, off: sent when the slot ends instead of when it "
-			"starts}), channel (0-15, or null for the notes' own), length and velocity (percent of the notes', "
+			"0-127, or null), outputs (the output mapping: {status note, controller, program or attribute, data1 the "
+			"pitch, controller, program or an attribute's type 16-31 of the MIDI 2.0 orchestral articulation profile, "
+			"data2 the velocity, value or the attribute's 16-bit data (bits 15-12 subclass, 11-8 variation, 7-6 "
+			"direction, 3 reset round robin, 2-0 string), off: sent when the slot ends instead of when it starts, "
+			"false for attribute; at most one attribute output per slot, which sends the attribute on every note "
+			"the slot plays)}, channel (0-15, or null for the notes' own), length and velocity (percent of the "
+			"notes', "
 			"1-1000), transpose (semitones), addOn (an add-on slot, not the default: its output events go besides the "
 			"slot "
 			"of the other groups, for the notes that have all its articulations, on their channel; its MIDI modifiers "
@@ -974,11 +1073,14 @@ namespace gnubase::engine::midi
 				"(p. 1267). With keySwitches, a MIDI or instrument track, Import Key Switches (p. 1284) adds a "
 				"direction of the first group and a sound slot for each key switch its instrument reports (a MIDI "
 				"track's: the instrument track's it plays), named after it, with the key as its remote trigger and "
-				"a note on it at velocity 100 as its output mapping; refused if the instrument reports none. Then "
+				"a note on it at velocity 100 as its output mapping; a plugin instrument's are those of the preset it "
+				"has "
+				"loaded now; refused if the instrument reports none, as one that isn't running does. Then "
 				"changed by what is given. " +
 					mapText + " Emits articulationMap.added and returns the map.",
 				object(addProperties, {}), mapResult, false},
-			"Add articulation map", addMap);
+			"Add articulation map",
+			[&model](Project& project, CommandContext& context) { return addMap(model, project, context); });
 		Json setProperties = settings;
 		setProperties["map"] = idSchema;
 		model.addEdit(engine,

@@ -9,6 +9,7 @@
 #include "engine/time/tempomap.h"
 #include "scripting/runtime.h"
 #include "testutils/commandholds.h"
+#include "testutils/fakelink.h"
 #include "testutils/fakeui.h"
 #include "ui/automation.h"
 #include "ui/canvas.h"
@@ -175,9 +176,9 @@ TEST_CASE("the transport bar's buttons run the transport and show its state", "[
 	app.call("transport.set", {{"left", 48000}, {"right", 96000}});
 
 	// Locators: 120 BPM at 48 kHz, so a quarter is 24000 samples.
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#left-locator") == "1.3.1.0"; }));
-	CHECK(shows(app, "#right-locator") == "2.1.1.0");
-	CHECK(shows(app, "#locator-range") == "0.2.0.0");
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#left-locator") == "0001.03.01.000"; }));
+	CHECK(shows(app, "#right-locator") == "0002.01.01.000");
+	CHECK(shows(app, "#locator-range") == "0000.02.00.000");
 	click(app, "#go-to-right");
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("position") == 96000; }));
 	click(app, "#go-to-left");
@@ -385,6 +386,188 @@ TEST_CASE("Space and NumEnter run their key commands after a click on the info l
 }
 
 TEST_CASE(
+	"Space and NumEnter run their key commands after a click on a button of the panels in the zones (#2961)", "[ui]")
+{
+	test::UiApp app({1024, 684});
+	app.setDpRatio(0.5F); // whole panels
+	app.appUi().showProject();
+	const auto shown = [&app](const std::string& selector)
+	{
+		return app.waitUntil(
+			[&app, &selector]
+			{
+				const Json found = app.ui().dom(std::nullopt, selector, 0).at("elements");
+				return found.size() == 1 && found[0].value("visible", false);
+			});
+	};
+	const auto spaceToggles = [&app, &shown](const std::string& button, const char* state = "checked")
+	{
+		REQUIRE(shown(button));
+		keysAfterClick(app, button, std::nullopt, [&app, &button, state] { return hasClass(app, button, state); });
+	};
+	const auto select = [&app](const Json& added)
+	{
+		const auto track = added.at("track").at("id").get<uint64_t>();
+		REQUIRE(app.waitUntil(
+			[&app, track]
+			{
+				app.appUi().trackList()->select({track});
+				return app.appUi().trackList()->selection() == std::vector<uint64_t>{track};
+			}));
+	};
+
+	SECTION("the inspector's insert slots")
+	{
+		const Json added = app.call("track.add", {{"type", "audio"}});
+		app.call("plugin.insert", {{"channel", added.at("channel").at("id")}, {"plugin", "builtin:gainPan"}});
+		app.appUi().docking().open("inspector");
+		select(added);
+		const std::string inserts = ".inspector [section=inserts]";
+		REQUIRE(shown(inserts + " .section-header"));
+		if (!element(app, inserts + " .insert[slot=0]").at("visible").get<bool>())
+			click(app, inserts + " .section-header");
+		spaceToggles(inserts + " .insert[slot=0] .insert-bypass");
+	}
+	SECTION("the drum machine")
+	{
+		select(app.call("drum.create"));
+		app.keys().run("window.drumMachine", Json::object(), app.main(), nullptr);
+		spaceToggles("#drum-bypass");
+		// Reset Pad empties the pad; a second one would leave it as it is, but only without it playback starts.
+		const std::string pad = ".drum-pad[pad=\"36\"]";
+		REQUIRE(app.waitUntil([&app, &pad] { return hasClass(app, pad, "assigned"); }));
+		click(app, pad);
+		keysAfterClick(app, "#drum-reset", std::nullopt, [&app, &pad] { return hasClass(app, pad, "assigned"); });
+	}
+	SECTION("the sampler")
+	{
+		const test::TempDir folder;
+		const std::filesystem::path file = folder.path() / "hit.wav";
+		test::Audio hit;
+		hit.samples.assign(4800, 0.25F);
+		test::writeWav(file, hit);
+		select(app.call("sampler.create", {{"path", file.u8string()}}));
+		app.keys().run("window.sampler", Json::object(), app.main(), nullptr);
+		REQUIRE(app.waitUntil([&app] { return !hasClass(app, "#sampler-panel", "empty"); }));
+		spaceToggles("#sampler-lock");
+	}
+	SECTION("the quantize panel")
+	{
+		app.keys().run("window.quantizePanel", Json::object(), app.main(), nullptr);
+		spaceToggles("#quantize-soft");
+	}
+	SECTION("the meter")
+	{
+		app.appUi().docking().open("meter");
+		REQUIRE(shown(".meter-tab[value=loudness]"));
+		click(app, ".meter-tab[value=loudness]");
+		spaceToggles(".meter-measure");
+	}
+	SECTION("the instrument rack")
+	{
+		app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+		app.keys().run("window.instrumentRack", Json::object(), app.main(), nullptr);
+		const std::string quick = ".instrument-entry .instrument-quick-toggle";
+		REQUIRE(shown(quick));
+		// The rack builds its entries again, which takes the focus off the button.
+		keysAfterClick(app, quick, std::nullopt, [&app, &quick] { return checked(app, quick); }, false);
+	}
+}
+
+TEST_CASE("buttons in docking and panel windows are for the mouse, those of dialogs and setup panes keep Tab, Space "
+		  "and Enter (#2961)",
+	"[ui]")
+{
+	test::UiApp app({1024, 684});
+	app.appUi().showProject();
+	app.call("track.add", {{"type", "arranger"}, {"timeBase", "linear"}});
+	const auto run = [&app](const char* command) { app.keys().run(command, Json::object(), app.main(), nullptr); };
+	const auto opensWindow = [&app](const auto& open)
+	{
+		const size_t before = app.shell().windows().size();
+		open();
+		REQUIRE(app.waitUntil([&app, before] { return app.shell().windows().size() == before + 1; }));
+	};
+	for (const char* command :
+		{"window.transportPanel", "window.timeDisplay", "window.markers", "window.onScreenKeyboard",
+			"window.tempoTrack", "window.arranger", "window.controlRoom", "window.scriptConsole", "window.mixer"})
+	{
+		INFO(command);
+		opensWindow([&run, command] { run(command); });
+	}
+
+	// The sample editor needs an audio event, the instrument control panel an instrument in the rack.
+	const test::TempDir folder;
+	const std::filesystem::path file = folder.path() / "hit.wav";
+	test::Audio hit;
+	hit.samples.assign(4800, 0.25F);
+	test::writeWav(file, hit);
+	const Json track = app.call("track.add", {{"type", "audio"}}).at("track").at("id");
+	const Json media = app.call("media.add", {{"path", file.u8string()}}).at("media").at("id");
+	const Json clip = app.call("clip.add", {{"media", media}}).at("clip").at("id");
+	const Json event =
+		app.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}}).at("event").at("id");
+	opensWindow([&app, &event] { app.call("sampleEditor.open", {{"event", event}}); });
+	app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	run("window.instrumentRack");
+	const std::string edit = ".instrument-entry .instrument-edit";
+	REQUIRE(app.waitUntil(
+		[&app, &edit]
+		{
+			const Json found = app.ui().dom(std::nullopt, edit, 0).at("elements");
+			return found.size() == 1 && found[0].value("visible", false);
+		}));
+	opensWindow([&app, &edit] { click(app, edit); });
+	app.shell().step(std::chrono::milliseconds(0));
+
+	// Every button of every window, by what the style sheets give it.
+	const auto check = [](Rml::ElementDocument& document, bool dialog)
+	{
+		INFO(document.GetSourceURL());
+		Rml::ElementList buttons;
+		document.QuerySelectorAll(buttons, "button");
+		int panes = 0;
+		for (const Rml::Element* button : buttons)
+		{
+			INFO(button->GetAddress());
+			const bool pane = button->Closest(".setup-pane") != nullptr;
+			panes += pane ? 1 : 0;
+			if (button->HasAttribute("disabled"))
+				continue;
+			CHECK((button->GetComputedValues().tab_index() == Rml::Style::TabIndex::Auto) == (dialog || pane));
+		}
+		return std::pair(static_cast<int>(buttons.size()), panes);
+	};
+	int buttons = 0;
+	int panes = 0;
+	for (const ui::Window* window : app.shell().windows())
+	{
+		Rml::ElementDocument* document = window->context().GetDocument(0);
+		REQUIRE(document != nullptr);
+		const auto [found, inPanes] = check(*document, false);
+		buttons += found;
+		panes += inPanes;
+	}
+	CHECK(buttons > 100);
+	CHECK(panes > 0);
+
+	// The plug-in manager is a dialog, also its toolbar.
+	run("window.pluginManager");
+	Rml::Context& context = app.main().context();
+	const auto dialog = [&context]
+	{
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			if (Rml::ElementDocument* each = context.GetDocument(i);
+				each->GetSourceURL().find("plugin-manager.rml") != Rml::String::npos)
+				return each;
+		return static_cast<Rml::ElementDocument*>(nullptr);
+	};
+	REQUIRE(app.waitUntil([&dialog] { return dialog() != nullptr; }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(check(*dialog(), true).first > 0);
+}
+
+TEST_CASE(
 	"a narrow window hides the transport bar's last sections, and its dividers keep the sections outside them", "[ui]")
 {
 	test::UiApp app({1024, 700});
@@ -397,10 +580,11 @@ TEST_CASE(
 	REQUIRE(bar != nullptr);
 	const float right = bar->GetAbsoluteLeft() + bar->GetOffsetWidth();
 	const std::vector<std::string> order = app.appUi().docking().sections("project", "transport");
-	REQUIRE(order.size() == 12);
-	CHECK(order.front() == "midiAutoQuantize"); // before the left divider, as in the reference manual, p. 306
-	CHECK(order.at(1) == "leftDivider");
-	CHECK(order.at(order.size() - 3) == "rightDivider");
+	REQUIRE(order.size() == 15);
+	CHECK(order.front() == "constrainLatency"); // before the left divider, as in the reference manual, p. 306
+	CHECK(order.at(1) == "midiAutoQuantize");
+	CHECK(order.at(2) == "leftDivider");
+	CHECK(order.at(order.size() - 5) == "rightDivider");
 	const auto shown = [&app] { return app.shownSections("transport-bar"); };
 	const auto has = [](const std::vector<std::string>& list, const std::string& id)
 	{ return std::find(list.begin(), list.end(), id) != list.end(); };
@@ -426,6 +610,8 @@ TEST_CASE(
 			for (int i = 0; i < section->GetNumChildren(); ++i)
 			{
 				Rml::Element* control = section->GetChild(i);
+				if (!control->IsVisible(true)) // the punch position fields while locked to the locators
+					continue;
 				INFO(control->GetId());
 				const Rml::Vector2f middle(control->GetAbsoluteLeft() + (control->GetOffsetWidth() / 2.0F),
 					control->GetAbsoluteTop() + (control->GetOffsetHeight() / 2.0F));
@@ -438,7 +624,8 @@ TEST_CASE(
 	};
 	checkShown();
 	std::vector<std::string> now = shown();
-	CHECK(!has(now, "midiAutoQuantize")); // hidden by default
+	CHECK(!has(now, "constrainLatency")); // hidden by default
+	CHECK(!has(now, "midiAutoQuantize"));
 	CHECK(!has(now, "leftDivider"));
 	CHECK(!has(now, "click"));
 	CHECK(has(now, "transportControls"));
@@ -457,7 +644,7 @@ TEST_CASE(
 	// displays and the tempo, between the dividers, go first, also in a window too narrow for those outside.
 	app.appUi().docking().moveSection("project", "transport", "leftDivider", "transportControls"); // after them
 	app.appUi().docking().setSectionHidden("project", "transport", "leftDivider", false);
-	REQUIRE(app.appUi().docking().sections("project", "transport").at(5) == "leftDivider");
+	REQUIRE(app.appUi().docking().sections("project", "transport").at(6) == "leftDivider");
 	app.setDpRatio(2.0F);
 	app.shell().step(std::chrono::milliseconds(0));
 	now = app.shownSections("transport-bar");
@@ -478,7 +665,7 @@ TEST_CASE(
 	const ui::WindowId panel = app.appUi().transportPanel()->id();
 	CHECK(app.ui().dom(panel, "[divider]", 0).at("elements").empty());
 	CHECK(app.ui().dom(panel, "[setup-section=leftDivider]", 0).at("elements").empty());
-	CHECK(app.appUi().docking().sections("transportPanel", "transport").size() == 10);
+	CHECK(app.appUi().docking().sections("transportPanel", "transport").size() == 13);
 }
 
 TEST_CASE("a transport set saved before the dividers keeps them hidden in their places, and the bar still hides its "
@@ -501,12 +688,13 @@ TEST_CASE("a transport set saved before the dividers keeps them hidden in their 
 		REQUIRE(app.waitUntil([&app, &layout] { return app.appUi().docking().layout() == layout; }));
 		app.shell().step(std::chrono::milliseconds(0));
 		CHECK(app.appUi().docking().sections("project", "transport") ==
-			std::vector<std::string>{"midiAutoQuantize", "leftDivider", "locators", "locatorRange", "punchPoints",
-				"transportControls", "timeDisplays", "prePostRoll", "tempoSignature", "rightDivider", "click",
-				"clickPattern"});
+			std::vector<std::string>{"constrainLatency", "midiAutoQuantize", "leftDivider", "locators", "locatorRange",
+				"punchPoints", "transportControls", "timeDisplays", "prePostRoll", "tempoSignature", "rightDivider",
+				"externalSync", "link", "click", "clickPattern"});
 		const std::vector<std::string> shown = app.shownSections("transport-bar");
 		const auto has = [&shown](const std::string& id)
 		{ return std::find(shown.begin(), shown.end(), id) != shown.end(); };
+		CHECK(!has("constrainLatency"));
 		CHECK(!has("midiAutoQuantize"));
 		CHECK(!has("leftDivider"));
 		CHECK(!has("rightDivider"));
@@ -627,14 +815,13 @@ TEST_CASE("a new transport panel takes the width of its sections", "[ui]")
 
 TEST_CASE("a new transport panel takes the width of the project it shows", "[ui]")
 {
-	// The locator and range displays grow with their text: in timecode, with the locators an hour out, the sections are
-	// wider than in bars and beats from the project start, the defaults the controls show before the engine answers.
+	// The locator and range displays grow with their text: with the locators at bars of five digits the sections are
+	// wider than from the project start, the defaults the controls show before the engine answers.
 	test::UiApp app({1024, 700});
 	app.appUi().showProject();
-	app.call("project.set", {{"timeFormat", "timecode"}});
-	app.call("transport.set", {{"left", int64_t{48000} * 3600}, {"right", int64_t{48000} * 7200}});
-	checkPanelFits(
-		app, 0.5F, [&app] { return shows(app, "#left-locator", app.appUi().transportPanel()->id()) == "01:00:00:00"; });
+	app.call("transport.set", {{"left", int64_t{48000} * 20000}, {"right", int64_t{48000} * 40000}});
+	checkPanelFits(app, 0.5F,
+		[&app] { return shows(app, "#left-locator", app.appUi().transportPanel()->id()) == "10001.01.01.000"; });
 }
 
 TEST_CASE("a transport panel closed right after its fit comes back as wide", "[ui]")
@@ -643,14 +830,13 @@ TEST_CASE("a transport panel closed right after its fit comes back as wide", "[u
 	// the width of the project it shows, wider than the controls' defaults.
 	test::UiApp app({1024, 700});
 	app.appUi().showProject();
-	app.call("project.set", {{"timeFormat", "timecode"}});
-	app.call("transport.set", {{"left", int64_t{48000} * 3600}, {"right", int64_t{48000} * 7200}});
+	app.call("transport.set", {{"left", int64_t{48000} * 20000}, {"right", int64_t{48000} * 40000}});
 	checkPanelFits(
 		app, 0.5F,
 		[&app]
 		{
 			const ui::Window* panel = app.appUi().transportPanel();
-			return panel != nullptr && shows(app, "#left-locator", panel->id()) == "01:00:00:00";
+			return panel != nullptr && shows(app, "#left-locator", panel->id()) == "10001.01.01.000";
 		},
 		true);
 }
@@ -667,17 +853,16 @@ namespace
 
 TEST_CASE("an open transport panel follows the width of its sections until the user sizes it", "[ui]")
 {
-	// In bars and beats from the project start the sections are narrower than in timecode with the locators an hour
-	// out; at a dp ratio of 0.5 both fit CI's 1024-pixel monitor.
+	// From the project start the sections are narrower than with the locators at bars of five digits; at a dp ratio of
+	// 0.5 both fit CI's 1024-pixel monitor.
 	test::UiApp app({1024, 700});
 	app.appUi().showProject();
 	checkPanelFits(app, 0.5F);
 	const int narrow = panelWidth(app);
 	const int left = app.shell().bounds(app.appUi().transportPanel()->id()).x;
 
-	// A time format picked later and the locators moved far out: the panel grows where it is.
-	app.call("project.set", {{"timeFormat", "timecode"}});
-	app.call("transport.set", {{"left", int64_t{48000} * 3600}, {"right", int64_t{48000} * 7200}});
+	// The locators moved far out: the panel grows where it is.
+	app.call("transport.set", {{"left", int64_t{48000} * 20000}, {"right", int64_t{48000} * 40000}});
 	REQUIRE(app.waitUntil([&] { return panelWidth(app) > narrow; }));
 	const int wide = panelWidth(app);
 	CHECK(app.shell().bounds(app.appUi().transportPanel()->id()).x == left);
@@ -699,14 +884,14 @@ TEST_CASE("an open transport panel follows the width of its sections until the u
 	hidden(Json::array());
 	REQUIRE(app.waitUntil([&] { return panelWidth(app) == wide; }));
 
-	// Sized by the user, it keeps its width: back in bars and beats it doesn't get narrower, also when it opens again.
+	// Sized by the user, it keeps its width: back at the start it doesn't get narrower, also when it opens again.
 	ui::Rect sized = app.shell().bounds(app.appUi().transportPanel()->id());
 	sized.width = wide + 40;
 	app.shell().setBounds(app.appUi().transportPanel()->id(), sized);
 	app.call("project.set", {{"timeFormat", "barsBeats"}});
 	app.call("transport.set", {{"left", 0}, {"right", int64_t{48000} * 8}});
-	REQUIRE(
-		app.waitUntil([&app] { return shows(app, "#left-locator", app.appUi().transportPanel()->id()) == "1.1.1.0"; }));
+	REQUIRE(app.waitUntil(
+		[&app] { return shows(app, "#left-locator", app.appUi().transportPanel()->id()) == "0001.01.01.000"; }));
 	const auto settle = [&app] { app.waitUntil([] { return false; }, std::chrono::milliseconds(300)); };
 	settle();
 	CHECK(panelWidth(app) == wide + 40);
@@ -738,17 +923,17 @@ namespace
 		std::promise<void> m_release;
 	};
 
-	// A project whose transport controls are wider than their defaults: timecode, with the locators an hour out.
+	// A project whose transport controls are wider than their defaults: the locators at bars of five digits, and as far
+	// from each other, at 120 BPM.
 	void wideProject(test::UiApp& app)
 	{
-		app.call("project.set", {{"timeFormat", "timecode"}});
-		app.call("transport.set", {{"left", int64_t{48000} * 3600}, {"right", int64_t{48000} * 7200}});
+		app.call("transport.set", {{"left", int64_t{48000} * 20000}, {"right", int64_t{48000} * 40000}});
 	}
 
 	bool showsWideProject(test::UiApp& app)
 	{
 		const ui::Window* panel = app.appUi().transportPanel();
-		return panel != nullptr && shows(app, "#left-locator", panel->id()) == "01:00:00:00";
+		return panel != nullptr && shows(app, "#left-locator", panel->id()) == "10001.01.01.000";
 	}
 
 	// Steps the shell for a while, adding the transport panel's width after every step.
@@ -819,6 +1004,7 @@ TEST_CASE("each fit of the transport panel saves the window layout once", "[ui]"
 	checkPanelFits(app, 0.5F);
 	REQUIRE(app.waitUntil([&app]
 		{ return app.call("settings.get", {{"key", "ui.layout"}}).at("value") == app.appUi().docking().layout(); }));
+	app.shell().step(std::chrono::milliseconds(0)); // hands on the event of that save before counting the next
 	int saves = 0;
 	const ui::Subscription counting = app.appUi().binding().on("settings.changed",
 		[&saves](const engine::Event& event)
@@ -838,13 +1024,16 @@ TEST_CASE("each fit of the transport panel saves the window layout once", "[ui]"
 		return false;
 	};
 	wideProject(app);
+	// A save arrives asynchronously, as the settings change it sends, so wait for each fit's save instead of counting
+	// whatever arrives in a fixed time.
 	REQUIRE(app.waitUntil(
 		[&]
 		{
 			count();
-			return fits > 0;
+			return fits > 0 && saves >= fits;
 		}));
-	app.waitUntil(count, std::chrono::seconds(1)); // counts the fits that follow the first
+	app.waitUntil([&] { return count() || saves > fits; }, std::chrono::milliseconds(300)); // a second save or fit
+	REQUIRE(app.waitUntil([&] { return count() || saves >= fits; }));
 	CHECK(saves == fits);
 }
 
@@ -901,8 +1090,9 @@ namespace
 		test::FakeUi ui{{{1, "Monitor", {0, 0, 1920, 1080}, {0, 0, 1920, 1040}, 1.0F}}};
 		ui::WindowId main = ui.shell.open({}).id();
 		ui::EngineBinding binding{engine, [this] { ui.shell.wake(); }};
-		ui::Docking docking{
-			engine, binding, ui.shell, std::filesystem::path(GNUBASE_RESOURCES_DIR) / "ui" / "panel-window.rml"};
+		ui::StringTable strings{std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json"};
+		ui::Docking docking{engine, binding, ui.shell, strings,
+			std::filesystem::path(GNUBASE_RESOURCES_DIR) / "ui" / "panel-window.rml"};
 		ui::TransportPanelFit fit{ui.shell, docking};
 		ui::Window* panel = nullptr;
 		Rml::Element* second = nullptr;
@@ -1206,7 +1396,7 @@ TEST_CASE("the time displays show the cursor in their formats and take positions
 	test::UiApp app({1024, 700});
 	showBar(app);
 	app.call("transport.locate", {{"position", 72000}}); // 1.5 seconds
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "1.4.1.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "0001.04.01.000"; }));
 	CHECK(shows(app, "#secondary-time") == "00:00:01:12");
 
 	// Leaving a display without typing changes nothing, also at a position off its rounded value.
@@ -1244,7 +1434,7 @@ TEST_CASE("the time displays show the cursor in their formats and take positions
 	// The secondary format menu.
 	click(app, "#secondary-format");
 	click(app, "menuitem[slot=secondary][format=barsBeats]");
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#secondary-time") == "1.4.1.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#secondary-time") == "0001.04.01.000"; }));
 	CHECK(element(app, "menuitem[slot=secondary][format=barsBeats]").at("attributes").contains("checked"));
 	CHECK_FALSE(element(app, "menuitem[slot=secondary][format=timecode]").at("attributes").contains("checked"));
 	REQUIRE(app.waitUntil([&app]
@@ -1259,33 +1449,33 @@ TEST_CASE("the time displays show the cursor in their formats and take positions
 	REQUIRE(app.waitUntil([&app] { return shows(app, "#secondary-time") == "72000"; }));
 	CHECK(shows(app, "#primary-time") == "0:00:01.500");
 	app.call("project.set", {{"timeFormat", "barsBeats"}});
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "1.4.1.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "0001.04.01.000"; }));
 	app.call("history.undo"); // the project's time format is a project setting, undone as one
 	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "0:00:01.500"; }));
 	app.call("history.redo");
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "1.4.1.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "0001.04.01.000"; }));
 
 	// Positions typed in the display's format.
 	type(app, "#primary-time", "3");
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("position") == 192000; }));
 	type(app, "#secondary-time", "24000");
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("position") == 24000; }));
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "1.2.1.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "0001.02.01.000"; }));
 	type(app, "#left-locator", "2");
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("left") == 96000; }));
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#left-locator") == "2.1.1.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#left-locator") == "0002.01.01.000"; }));
 	type(app, "#right-locator", "4.3");
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("right") == 336000; }));
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#right-locator") == "4.3.1.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#right-locator") == "0004.03.01.000"; }));
 	type(app, "#locator-range", "1");
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("right") == 192000; }));
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#locator-range") == "1.0.0.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#locator-range") == "0001.00.00.000"; }));
 
 	// Text that isn't a position changes nothing and goes.
 	type(app, "#left-locator", "soon");
 	app.shell().step(std::chrono::milliseconds(0));
 	CHECK(transport(app).at("left") == 96000);
-	CHECK(shows(app, "#left-locator") == "2.1.1.0");
+	CHECK(shows(app, "#left-locator") == "0002.01.01.000");
 }
 
 TEST_CASE("user frames in the transport's time displays use the user frame rate setting", "[ui]")
@@ -1358,13 +1548,10 @@ TEST_CASE("the time displays keep their width while the cursor moves, and their 
 			// The shell applies the setting in a task, and a name it has no theme for would keep the default (#1424).
 			REQUIRE(app.waitUntil([&app, theme] { return app.shell().theme() == theme; }));
 			app.shell().step(std::chrono::milliseconds(0));
-			// The default theme's primary display is larger than the secondary, the others' as large (#1342).
+			// The primary display is larger than the secondary (#1342, #3365).
 			const float primarySize = rml("primary-time")->GetComputedValues().font_size();
 			const float secondarySize = rml("secondary-time")->GetComputedValues().font_size();
-			if (std::string_view(theme) == "gnubase")
-				CHECK(primarySize > secondarySize);
-			else
-				CHECK(primarySize == secondarySize);
+			CHECK(primarySize > secondarySize);
 			// The cursor's displays are as high as the transport's other displays, the larger primary display higher.
 			const float height = rml("signature")->GetOffsetHeight();
 			CHECK(rml("left-locator")->GetOffsetHeight() == height);
@@ -1475,8 +1662,8 @@ TEST_CASE("transport time format choices and exchange do not add undo steps", "[
 {
 	test::UiApp app({1024, 700});
 	showBar(app);
+	app.call("project.set", {{"tempo", 130.0}}); // first, as the cursor keeps its bar with a new tempo (#2881)
 	app.call("transport.locate", {{"position", 72000}});
-	app.call("project.set", {{"tempo", 130.0}});
 	const size_t before = app.call("history.get").at("steps").size();
 
 	click(app, "#primary-format");
@@ -1521,7 +1708,7 @@ TEST_CASE("the tempo and signature fields set the project's first tempo and sign
 
 	// The displays follow the project's tempo: 1.5 seconds at 90 BPM are 2.25 quarters.
 	app.call("transport.locate", {{"position", 72000}});
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "1.3.2.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "0001.03.02.000"; }));
 
 	// Undo puts the tempo back, and the field follows.
 	app.call("history.undo");
@@ -1585,7 +1772,7 @@ TEST_CASE("the transport panel and the time display window", "[ui]")
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("cycle") == true; }));
 	REQUIRE(app.waitUntil([&app, id] { return checked(app, "#cycle", id); }));
 	app.call("transport.locate", {{"position", 96000}});
-	REQUIRE(app.waitUntil([&app, id] { return shows(app, "#primary-time", id) == "2.1.1.0"; }));
+	REQUIRE(app.waitUntil([&app, id] { return shows(app, "#primary-time", id) == "0002.01.01.000"; }));
 	app.ui().key(std::nullopt, "F2");
 	CHECK(app.appUi().transportPanel() == nullptr);
 
@@ -1614,7 +1801,7 @@ TEST_CASE("the transport panel and the time display window", "[ui]")
 	const ui::WindowId window = display->id();
 	app.call("transport.locate", {{"position", 72000}});
 	INFO(element(app, "#time-display", window).dump());
-	REQUIRE(app.waitUntil([&app, window] { return shows(app, "#time-display", window) == "1.4.1.0"; }));
+	REQUIRE(app.waitUntil([&app, window] { return shows(app, "#time-display", window) == "0001.04.01.000"; }));
 	app.ui().click(window, at("#time-display"), ui::MouseButton::Right, 1, {});
 	click(app, "menuitem[format=samples]", window);
 	REQUIRE(app.waitUntil([&app, window] { return shows(app, "#time-display", window) == "72000"; }));
@@ -1838,7 +2025,7 @@ TEST_CASE("the mouse wheel changes a display's value", "[ui]")
 	test::UiApp app({1024, 700});
 	showBar(app);
 	app.call("transport.set", {{"left", 48000}, {"right", 96000}});
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#left-locator") == "1.3.1.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#left-locator") == "0001.03.01.000"; }));
 
 	// A scroll sideways, as a touchpad or a tilt wheel sends, moves nothing.
 	app.ui().wheel(std::nullopt, at("#primary-time"), 1, 0);
@@ -1980,11 +2167,11 @@ TEST_CASE(
 	turnsBetweenEchoes(
 		app, holds, holder, runs, transports, [&app] { app.ui().wheel(std::nullopt, at("#primary-time"), 0, -1); });
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("position") == 72000; }));
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "1.4.1.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "0001.04.01.000"; }));
 
 	// Nudge Cursor: three bars.
 	app.call("transport.locate", {{"position", 0}});
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "1.1.1.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "0001.01.01.000"; }));
 	turnsBetweenEchoes(app, holds, holder, runs, transports, [&app] { app.ui().key(std::nullopt, "Mod+Num+"); });
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("position") == 288000; }));
 
@@ -2091,7 +2278,7 @@ TEST_CASE("positions typed or wheeled past the largest project position stop the
 	app.call("project.set", {{"timeFormat", "barsBeats"}});
 	app.call("transport.locate", {{"position", 0}});
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("position") == 0; }));
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "1.1.1.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "0001.01.01.000"; }));
 	app.ui().wheel(std::nullopt, at("#primary-time"), 0, -1e13F);
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("position") == int64_t{24000} * 1000000000; }));
 	const int64_t beforeNaN = position(app);
@@ -2246,6 +2433,88 @@ TEST_CASE("typing the position the primary time display showed during playback j
 	app.call("audio.stop");
 }
 
+TEST_CASE("the transport bar and panel show the control room's volume while it is enabled", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	showBar(app);
+	CHECK(!element(app, "#transport-bar #transport-control-room").at("visible").get<bool>());
+	app.call("controlRoom.set", {{"enabled", true}, {"level", -6.0}});
+	REQUIRE(
+		app.waitUntil([&] { return element(app, "#transport-bar #control-room-level").at("visible").get<bool>(); }));
+	CHECK(std::stod(shows(app, "#control-room-level")) == -6.0);
+
+	// Shift makes the wheel finer: steps of 0.05 dB, each from the step before, not from a rounded field.
+	const auto level = [&] { return app.call("controlRoom.get").at("level").get<double>(); };
+	for (const double expected : {-6.05, -6.10, -6.15, -6.20})
+	{
+		INFO(expected);
+		app.ui().wheel(std::nullopt, at("#control-room-level"), 0, 1, {"shift"});
+		REQUIRE(app.waitUntil([&] { return std::abs(level() - expected) < 1e-6; }));
+		settle(app);
+	}
+
+	// A level typed is heard at once and saved.
+	type(app, "#control-room-level", "-12");
+	REQUIRE(app.waitUntil([&] { return app.call("controlRoom.get").at("level") == -12.0; }));
+	const auto savedLevel = [&]
+	{ return app.call("settings.get", {{"key", "audio.controlRoom"}}).at("value").at("level").get<double>(); };
+	REQUIRE(app.waitUntil([&] { return savedLevel() == -12.0; }));
+
+	// Ctrl-click sets the level to the reference level.
+	app.call("controlRoom.set", {{"referenceLevel", -20.0}});
+	REQUIRE(app.waitUntil([&]
+		{ return std::stod(element(app, "#control-room-level").at("attributes").value("default", "0")) == -20.0; }));
+	app.ui().click(std::nullopt, at("#control-room-level"), ui::MouseButton::Left, 1, {"ctrl"});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return app.call("controlRoom.get").at("level") == -20.0; }));
+
+	// Show Control Room Volume in Transport Panel hides it, and showing it again brings it back.
+	app.call("settings.set", {{"key", "audio.controlRoomShowVolume"}, {"value", false}});
+	REQUIRE(
+		app.waitUntil([&] { return !element(app, "#transport-bar #control-room-level").at("visible").get<bool>(); }));
+	app.call("settings.set", {{"key", "audio.controlRoomShowVolume"}, {"value", true}});
+	REQUIRE(
+		app.waitUntil([&] { return element(app, "#transport-bar #control-room-level").at("visible").get<bool>(); }));
+
+	// The transport panel shows it too, until the control room is disabled.
+	app.ui().key(std::nullopt, "F2");
+	REQUIRE(app.appUi().transportPanel() != nullptr);
+	const ui::WindowId panel = app.appUi().transportPanel()->id();
+	REQUIRE(app.waitUntil([&] { return element(app, "#control-room-level", panel).at("visible").get<bool>(); }));
+	app.call("controlRoom.set", {{"enabled", false}});
+	REQUIRE(app.waitUntil([&] { return !element(app, "#control-room-level", panel).at("visible").get<bool>(); }));
+	REQUIRE(
+		app.waitUntil([&] { return !element(app, "#transport-bar #control-room-level").at("visible").get<bool>(); }));
+}
+
+TEST_CASE("the control room's volume steps on from each Shift step over older answers (#569)", "[ui]")
+{
+	test::CommandHolds holds;
+	test::UiApp app({1200, 700});
+	const test::ReleaseHolds releaseHolds{holds};
+	app.engine().registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", engine::CommandInfo{}.parameters, Json::object(), false},
+		[&holds](engine::CommandContext&) { return holds.hold(); });
+	engine::Client holder(app.engine(), "holder");
+	showBar(app);
+	app.call("controlRoom.set", {{"enabled", true}, {"level", -6.0}});
+	REQUIRE(
+		app.waitUntil([&] { return element(app, "#transport-bar #control-room-level").at("visible").get<bool>(); }));
+	const auto level = [&] { return app.call("controlRoom.get").at("level").get<double>(); };
+	REQUIRE(app.waitUntil([&] { return std::stod(shows(app, "#control-room-level")) == -6.0; }));
+	settle(app);
+
+	int echoes = 0;
+	const ui::Subscription counting =
+		app.appUi().binding().on("controlRoom.changed", [&echoes](const engine::Event&) { ++echoes; });
+	size_t runs = 0;
+	turnsBetweenEchoes(app, holds, holder, runs, echoes,
+		[&app] { app.ui().wheel(std::nullopt, at("#control-room-level"), 0, 1, {"shift"}); });
+	REQUIRE(app.waitUntil([&] { return std::abs(level() - (-6.15)) < 1e-6; }));
+	settle(app);
+	CHECK(shows(app, "#control-room-level") == "-6.15");
+}
+
 TEST_CASE("the time display window shows beat counts only and changes its size", "[ui]")
 {
 	test::UiApp app({1000, 700});
@@ -2255,7 +2524,7 @@ TEST_CASE("the time display window shows beat counts only and changes its size",
 	REQUIRE(display != nullptr);
 	const ui::WindowId window = display->id();
 	app.call("transport.locate", {{"position", 72000}}); // 1.4.1.0
-	REQUIRE(app.waitUntil([&app, window] { return shows(app, "#time-display", window) == "1.4.1.0"; }));
+	REQUIRE(app.waitUntil([&app, window] { return shows(app, "#time-display", window) == "0001.04.01.000"; }));
 	CHECK(hasClass(app, "#time-display", "size-1", window));
 	const ui::Size normal = app.shell().bounds(window).size();
 
@@ -2513,8 +2782,8 @@ TEST_CASE("setup panes show and hide the transport bar's and the transport panel
 	CHECK(visible(app, "#transport-bar [section=transportControls]"));
 	const Json layout = app.call("settings.get", {{"key", "ui.layout"}}).at("value");
 	CHECK(layout.at("windows").at("project").at("sections").at("transport").at("hidden") ==
-		Json::array({"midiAutoQuantize", "leftDivider", "locators", "punchPoints", "prePostRoll", "rightDivider",
-			"clickPattern"}));
+		Json::array({"constrainLatency", "midiAutoQuantize", "leftDivider", "locators", "punchPoints", "prePostRoll",
+			"rightDivider", "externalSync", "link", "clickPattern"}));
 
 	// The transport panel has sections of its own.
 	app.ui().key(std::nullopt, "F2");
@@ -2598,8 +2867,9 @@ TEST_CASE("setup panes save and recall presets and reset their sections to the d
 	REQUIRE(saved.size() == 1);
 	CHECK(saved.at(0).at("name") == "Compact");
 	CHECK(saved.at(0).at("hidden") ==
-		Json::array({"midiAutoQuantize", "leftDivider", "locators", "prePostRoll", "rightDivider", "clickPattern"}));
-	CHECK(saved.at(0).at("order").at(2) == "locators");
+		Json::array({"constrainLatency", "midiAutoQuantize", "leftDivider", "locators", "prePostRoll", "rightDivider",
+			"externalSync", "link", "clickPattern"}));
+	CHECK(saved.at(0).at("order").at(3) == "locators");
 	REQUIRE(app.waitUntil([&exists] { return exists("#transport-setup [setup-preset=Compact]"); }));
 
 	// Reset All: the default order and sections, also after the sections were reordered.
@@ -2738,8 +3008,8 @@ TEST_CASE(
 	Rml::Element& time = drawn(*timeWindow, "#time-display");
 	Rml::Element& panel = drawn(*panelWindow, "#primary-time");
 	REQUIRE(panel.GetTagName() == "textdisplay");
-	REQUIRE(
-		app.waitUntil([&] { return value(bar) == "1.1.1.0" && value(panel) == value(bar) && !value(time).empty(); }));
+	REQUIRE(app.waitUntil(
+		[&] { return value(bar) == "0001.01.01.000" && value(panel) == value(bar) && !value(time).empty(); }));
 	app.call("audio.setDevice", {{"blockSize", 256}}); // the dummy device
 	app.call("audio.start");
 	app.call("transport.play");
@@ -2812,8 +3082,8 @@ TEST_CASE(
 			CHECK(timeWindow->frames() == timeFrames + 1);
 		if (value(panel) != panelBefore)
 			CHECK(panelWindow->frames() == panelFrames + 1);
-		shown =
-			display.cursor() == 2.0 && value(bar) == "2.1.1.0" && value(panel) == value(bar) && value(time) != stopped;
+		shown = display.cursor() == 2.0 && value(bar) == "0002.01.01.000" && value(panel) == value(bar) &&
+			value(time) != stopped;
 	}
 	CHECK(shown);
 }
@@ -2882,7 +3152,7 @@ TEST_CASE(
 	"the pre-roll and post-roll section and the Transport menu switch the rolls and set their amounts (#583)", "[ui]")
 {
 	test::UiApp app({1024, 700});
-	showBar(app);
+	showBar(app, 0.6F);
 	app.call("transport.set", {{"left", 48000}, {"right", 96000}, {"preRollAmount", 48000}, {"postRollAmount", 24000}});
 
 	// Hidden until the setup pane shows it (reference manual p. 318).
@@ -2892,8 +3162,8 @@ TEST_CASE(
 	REQUIRE(visible(app, "#transport-bar [section=prePostRoll]"));
 
 	// The amounts as lengths in the primary time format: 120 BPM at 48 kHz, so a quarter is 24000 samples.
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#pre-roll-amount") == "0.2.0.0"; }));
-	CHECK(shows(app, "#post-roll-amount") == "0.1.0.0");
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#pre-roll-amount") == "0000.02.00.000"; }));
+	CHECK(shows(app, "#post-roll-amount") == "0000.01.00.000");
 	type(app, "#pre-roll-amount", "0.1.0.0");
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("preRollAmount") == 24000; }));
 	app.ui().wheel(std::nullopt, at("#post-roll-amount"), 0, -1); // up: a beat longer
@@ -2940,12 +3210,12 @@ TEST_CASE("a wheel turn that the engine refuses leaves the display at the engine
 	"[ui]")
 {
 	test::UiApp app({1024, 700});
-	showBar(app);
+	showBar(app, 0.6F); // room for the rolls too
 	app.appUi().docking().setSectionHidden("project", "transport", "prePostRoll", false);
 	app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(visible(app, "#transport-bar [section=prePostRoll]"));
 	app.call("transport.set", {{"left", 48000}, {"right", 96000}, {"preRollAmount", 48000}});
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#pre-roll-amount") == "0.2.0.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#pre-roll-amount") == "0000.02.00.000"; }));
 
 	// A billion beats, which injected input may turn, are far more pre-roll than transport.set takes (an hour at the
 	// highest sample rate): the engine refuses it, with no transport.changed. The UI asks for the transport instead.
@@ -2964,7 +3234,7 @@ TEST_CASE("a wheel turn that the engine refuses leaves the display at the engine
 			return binding.waiting("transport.set") == 0 && binding.waiting("transport.get") == 0;
 		}));
 	CHECK(transport(app).at("preRollAmount") == 48000);
-	CHECK(shows(app, "#pre-roll-amount") == "0.2.0.0");
+	CHECK(shows(app, "#pre-roll-amount") == "0000.02.00.000");
 	// Shown afresh in seconds, the amount the controls hold is the engine's: two beats, a second, not a billion.
 	app.call("project.set", {{"timeFormat", "seconds"}});
 	REQUIRE(app.waitUntil([&app] { return shows(app, "#left-locator") == "0:00:01.000"; }));
@@ -3170,4 +3440,69 @@ TEST_CASE(
 	REQUIRE(waitFor(app, [](const Json& playing) { return playing.at("playing") == true; }));
 	CHECK(transport(app).at("position") == start);
 	app.call("transport.stop");
+}
+
+TEST_CASE("Constrain Delay Compensation on the toolbar and the transport bar switches the setting", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	showBar(app, 0.5F);
+	app.appUi().docking().setSectionHidden("project", "toolbar", "constrainLatency", false);
+	app.appUi().docking().setSectionHidden("project", "transport", "constrainLatency", false);
+	const std::string toolbar = "#constrain-latency";
+	const std::string transport = "#transport-constrain-latency";
+	REQUIRE(app.waitUntil([&] { return visible(app, toolbar) && visible(app, transport); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	const auto constrained = [&app]
+	{ return app.call("settings.get", {{"key", "audio.constrainLatency"}}).at("value").get<bool>(); };
+	const auto shows = [&](bool on)
+	{ return app.waitUntil([&] { return checked(app, toolbar) == on && checked(app, transport) == on; }); };
+	CHECK(!constrained());
+	CHECK(shows(false));
+
+	// Each switches the user setting, and both show it, also when another client changes it.
+	click(app, toolbar);
+	REQUIRE(app.waitUntil(constrained));
+	CHECK(shows(true));
+	click(app, transport);
+	REQUIRE(app.waitUntil([&] { return !constrained(); }));
+	CHECK(shows(false));
+	app.call("settings.set", {{"key", "audio.constrainLatency"}, {"value", true}});
+	CHECK(shows(true));
+}
+
+TEST_CASE("the transport bar's Link section and the Transport menu switch Ableton Link and show its peers", "[ui]")
+{
+	test::FakeLinkNetwork network;
+	test::UiApp app({1920, 700});
+	app.engine().setLinkFactory(network.factory());
+	showBar(app);
+	CHECK(!visible(app, "#transport-bar [section=link]")); // hidden by default
+	app.appUi().docking().setSectionHidden("project", "transport", "link", false);
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(visible(app, "#transport-bar #link"));
+	CHECK(shows(app, "#transport-bar #link") == "Link");
+	click(app, "#transport-bar #link");
+	REQUIRE(app.waitUntil([&app] { return app.call("link.get").at("enabled") == true; }));
+	CHECK(checked(app, "#transport-bar #link"));
+
+	auto first = network.join(120.0);
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#transport-bar #link") == "1 Link"; }));
+	{
+		const auto second = network.join(120.0);
+		REQUIRE(app.waitUntil([&app] { return shows(app, "#transport-bar #link") == "2 Links"; }));
+	}
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#transport-bar #link") == "1 Link"; }));
+
+	click(app, "#menu-bar button[menu=transport-menu]");
+	REQUIRE(visible(app, "#link-toggle"));
+	CHECK(checked(app, "#link-toggle"));
+	CHECK(!checked(app, "#link-start-stop"));
+	click(app, "#link-start-stop");
+	REQUIRE(app.waitUntil([&app] { return app.call("link.get").at("startStopSync") == true; }));
+	app.shell().step(std::chrono::milliseconds(0)); // the UI has heard of it before the menu opens
+	click(app, "#menu-bar button[menu=transport-menu]");
+	CHECK(checked(app, "#link-start-stop"));
+	click(app, "#link-toggle");
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#transport-bar #link") == "Link"; }));
+	CHECK(!checked(app, "#transport-bar #link"));
 }

@@ -122,7 +122,7 @@ namespace
 	{
 		explicit TestPanel(test::UiApp& app, const std::string& id = "test")
 		{
-			app.appUi().docking().add({id, "Test", "project", "lower",
+			app.appUi().docking().add({id, "panel.mixer", "project", "lower",
 				[this, created = created, content = id + "-content"](Rml::Element& element)
 				{
 					++*created;
@@ -206,14 +206,15 @@ namespace
 	// with a main window as the project window and a test panel in its lower zone.
 	struct FakeDocking
 	{
-		FakeDocking() { docking.add({"test", "Test", "project", "lower", {}}); }
+		FakeDocking() { docking.add({"test", "panel.mixer", "project", "lower", {}}); }
 
 		engine::Engine engine;
 		test::FakeUi ui{{{1, "Monitor", {0, 0, 1920, 1080}, {0, 0, 1920, 1080}, 1.0F}}};
 		ui::WindowId main = ui.shell.open({}).id();
 		ui::EngineBinding binding{engine, [this] { ui.shell.wake(); }};
-		ui::Docking docking{
-			engine, binding, ui.shell, std::filesystem::path(GNUBASE_RESOURCES_DIR) / "ui" / "panel-window.rml"};
+		ui::StringTable strings{std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json"};
+		ui::Docking docking{engine, binding, ui.shell, strings,
+			std::filesystem::path(GNUBASE_RESOURCES_DIR) / "ui" / "panel-window.rml"};
 	};
 }
 
@@ -257,7 +258,6 @@ TEST_CASE("opening a panel in a window of its own brings that window to the fron
 
 TEST_CASE("the app's panel commands and pool results raise a floating panel's window", "[ui]")
 {
-	const test::TempDir dir;
 	test::UiApp app({1200, 700});
 	app.appUi().showProject();
 	ui::Docking& docking = app.appUi().docking();
@@ -284,9 +284,9 @@ TEST_CASE("the app's panel commands and pool results raise a floating panel's wi
 	REQUIRE(docking.windowOf("pool") != nullptr);
 	const ui::WindowId pool = docking.windowOf("pool")->id();
 	ui::EngineBinding& binding = app.appUi().binding();
-	for (const auto& [command, parameters] : std::vector<std::pair<std::string, Json>>{
-			 {"pool.removeUnused", Json::object()}, {"media.locate", {{"folder", dir.path().u8string()}}},
-			 {"media.removeMissing", Json::object()}, {"media.conform", Json::object()}})
+	for (const auto& [command, parameters] :
+		std::vector<std::pair<std::string, Json>>{{"pool.removeUnused", Json::object()},
+			{"media.removeMissing", Json::object()}, {"media.conform", Json::object()}})
 	{
 		INFO(command);
 		clear();
@@ -301,13 +301,13 @@ TEST_CASE("the project window's zones and strips show and hide with buttons, key
 	test::UiApp app({1000, 700});
 	app.appUi().showProject();
 	app.shell().step(std::chrono::milliseconds(0)); // fit the toolbar before clicking its zone controls
-	for (const char* zone :
-		{"#channel-zone", "#left-zone", "#lower-zone", "#right-zone", "#info-line", "#status-line", "#transport-bar"})
+	for (const char* zone : {"#channel-zone", "#left-zone", "#lower-zone", "#right-zone", "#info-line", "#status-line"})
 	{
 		INFO(zone);
 		CHECK(!shown(app, zone)); // the defaults
 	}
 	CHECK(shown(app, "#toolbar"));
+	CHECK(shown(app, "#transport-bar"));
 	CHECK(shown(app, ".overview"));
 
 	app.ui().click(std::nullopt, at("#show-left-zone"), ui::MouseButton::Left, 1, {});
@@ -322,6 +322,8 @@ TEST_CASE("the project window's zones and strips show and hide with buttons, key
 	CHECK(element(app, "#show-lower-zone").at("attributes").contains("checked"));
 	app.ui().key(std::nullopt, "Mod+I");
 	CHECK(shown(app, "#info-line"));
+	app.ui().key(std::nullopt, "Mod+Alt+T");
+	CHECK(!shown(app, "#transport-bar"));
 	app.ui().key(std::nullopt, "Mod+Alt+T");
 	CHECK(shown(app, "#transport-bar"));
 	app.ui().key(std::nullopt, "Alt+O");
@@ -389,7 +391,8 @@ TEST_CASE("splitters size the zones down to their minimum, and a double click hi
 	CHECK(boxOf(app, "#left-zone", "width") == 120);
 	const ui::Target left3 = middle(app, "splitter[for=left]");
 	app.ui().drag(std::nullopt, left3, moved(left3, 900, 0));
-	CHECK(boxOf(app, "#left-zone", "width") == 1000 - 260 - (2 * 8) - 200); // the column keeps 200 dp
+	// The column keeps 200 dp, and the zones 4 dp to the window's sides.
+	CHECK(boxOf(app, "#left-zone", "width") == 1000 - (2 * 4) - 260 - (2 * 8) - 200);
 
 	// A double click collapses the zone; showing it again restores its size.
 	app.ui().click(std::nullopt, middle(app, "splitter[for=lower]"), ui::MouseButton::Left, 2, {});
@@ -618,7 +621,8 @@ TEST_CASE("tab groups move, hide and step through their tabs and remember the ac
 	app.appUi().docking().setVisible("project", "lower", true);
 	app.shell().step(std::chrono::milliseconds(0));
 	CHECK(tabs(app, "lower") ==
-		std::vector<std::string>{"editor", "mixer", "pool", "chordPads", "sampler", "drumMachine"});
+		std::vector<std::string>{
+			"editor", "mixer", "pool", "chordPads", "sampler", "drumMachine", "modulators", "midiRemote"});
 
 	app.ui().click(std::nullopt, at("tab[panel=mixer]"), ui::MouseButton::Left, 1, {});
 	waitUntilSaved(app);
@@ -630,7 +634,8 @@ TEST_CASE("tab groups move, hide and step through their tabs and remember the ac
 		[&app]
 		{
 			return tabs(app, "lower") ==
-				std::vector<std::string>{"mixer", "editor", "pool", "chordPads", "sampler", "drumMachine"};
+				std::vector<std::string>{
+					"mixer", "editor", "pool", "chordPads", "sampler", "drumMachine", "modulators", "midiRemote"};
 		}));
 	CHECK(element(app, "tab[panel=mixer]").value("pseudoClasses", Json::array()).dump().find("selected") !=
 		std::string::npos);
@@ -643,11 +648,13 @@ TEST_CASE("tab groups move, hide and step through their tabs and remember the ac
 		[&app]
 		{
 			return tabs(app, "lower") ==
-				std::vector<std::string>{"mixer", "pool", "chordPads", "sampler", "drumMachine"};
+				std::vector<std::string>{
+					"mixer", "pool", "chordPads", "sampler", "drumMachine", "modulators", "midiRemote"};
 		}));
 	app.appUi().docking().setTabHidden("editor", false);
 	CHECK(tabs(app, "lower") ==
-		std::vector<std::string>{"mixer", "editor", "pool", "chordPads", "sampler", "drumMachine"});
+		std::vector<std::string>{
+			"mixer", "editor", "pool", "chordPads", "sampler", "drumMachine", "modulators", "midiRemote"});
 
 	// The keys go through the tabs of the zone with the focus, which shows it.
 	app.ui().click(std::nullopt, at("#lower-zone panels"), ui::MouseButton::Left, 1, {});
@@ -665,6 +672,12 @@ TEST_CASE("tab groups move, hide and step through their tabs and remember the ac
 	app.ui().key(std::nullopt, "Mod+Alt+Right");
 	CHECK(app.appUi().docking().layout().at("windows").at("project").at("zones").at("lower").at("active") ==
 		"drumMachine");
+	app.ui().key(std::nullopt, "Mod+Alt+Right");
+	CHECK(app.appUi().docking().layout().at("windows").at("project").at("zones").at("lower").at("active") ==
+		"modulators");
+	app.ui().key(std::nullopt, "Mod+Alt+Right");
+	CHECK(app.appUi().docking().layout().at("windows").at("project").at("zones").at("lower").at("active") ==
+		"midiRemote");
 	app.ui().key(std::nullopt, "Mod+Alt+Right"); // around to the first
 	CHECK(app.appUi().docking().layout().at("windows").at("project").at("zones").at("lower").at("active") == "mixer");
 	app.ui().click(std::nullopt, at("#event-display"), ui::MouseButton::Left, 1, {});
@@ -835,20 +848,26 @@ TEST_CASE("Tab and Shift+Tab are the key commands Focus Next and Previous, and f
 	CHECK(!context.GetFocusElement()->HasAttribute("zone"));
 	lower->RemoveChild(select);
 
-	// Tab gives the focus back to the control that had it last in the zone, while that is still there.
-	Rml::Element* button = lower->AppendChild(document->CreateElement("button"));
+	// Tab gives the focus back to the control that had it last in the zone, while that is still there, and not to one
+	// of the elements around it, which get its focus events too, in the order of their addresses. The right zone, whose
+	// search field would keep Tab, is hidden.
+	docking.setVisible("project", "right", false);
+	Rml::Element* inner = lower;
+	for (int i = 0; i < 12; ++i)
+		inner = inner->AppendChild(document->CreateElement("div"));
+	Rml::Element* button = inner->AppendChild(document->CreateElement("button"));
 	button->SetId("remembered");
 	button->SetInnerRML("Remembered");
 	app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(button->Focus());
-	app.ui().key(std::nullopt, "Tab"); // to the right zone
-	REQUIRE(focusedZone() == "right");
+	app.ui().key(std::nullopt, "Tab"); // to the project zone
+	REQUIRE(focusedZone() == "main");
 	app.ui().key(std::nullopt, "Shift+Tab");
 	CHECK(focusedZone() == "lower");
 	CHECK(context.GetFocusElement() == button);
 	// A control that is gone doesn't: the zone has the focus then.
 	app.ui().key(std::nullopt, "Tab");
-	lower->RemoveChild(button);
+	inner->RemoveChild(button);
 	app.ui().key(std::nullopt, "Shift+Tab");
 	CHECK(focusedZone() == "lower");
 	CHECK(context.GetFocusElement() == lower);
@@ -908,14 +927,15 @@ TEST_CASE("a panel moves between its zone and a window of its own", "[ui]")
 	CHECK(*panel.alive == 1); // the one in the zone went
 	const Json windows = app.ui().windows().at("windows");
 	REQUIRE(windows.size() == 2);
-	CHECK(windows[1].at("documents")[0].at("title") == "Test");
+	CHECK(windows[1].at("documents")[0].at("title") == "Mixer");
 
 	// Dock puts it back into its zone.
 	app.ui().click(window, at("#dock"), ui::MouseButton::Left, 1, {});
 	REQUIRE(app.waitUntil([&docking] { return docking.windowOf("test") == nullptr; }));
 	CHECK(app.shell().find(window) == nullptr);
 	CHECK(tabs(app, "lower") ==
-		std::vector<std::string>{"editor", "mixer", "pool", "chordPads", "sampler", "drumMachine", "test"});
+		std::vector<std::string>{
+			"editor", "mixer", "pool", "chordPads", "sampler", "drumMachine", "modulators", "midiRemote", "test"});
 	CHECK(*panel.alive == 1);
 
 	// So does closing its window, which keeps where it was for the next time.
@@ -940,9 +960,9 @@ TEST_CASE("Tab and Shift+Tab move between the controls of a panel in a window of
 	test::UiApp app({1000, 700});
 	app.appUi().showProject();
 	ui::Docking& docking = app.appUi().docking();
-	docking.add({"controls", "Controls", "project", "lower", [](Rml::Element& element)
+	docking.add({"controls", "panel.inspector", "project", "lower", [](Rml::Element& element)
 		{
-			element.SetInnerRML("<button id='controls-first'>One</button><button id='controls-second'>Two</button>");
+			element.SetInnerRML("<input type='text' id='controls-first'/><input type='text' id='controls-second'/>");
 			return std::shared_ptr<void>();
 		}});
 	docking.setFloating("controls", true);
@@ -991,13 +1011,16 @@ TEST_CASE("documents that live reload loads again are docking windows again", "[
 	app.ui().click(std::nullopt, at("tab[panel=chordPads]"), ui::MouseButton::Right, 1, {});
 	CHECK(has(element(app, "#tab-menu-lower"), "open"));
 	app.ui().click(std::nullopt, at("menuitem[tab=chordPads]"), ui::MouseButton::Left, 1, {});
-	const std::vector<std::string> lowerTabs{"editor", "mixer", "pool", "sampler", "drumMachine", "test"};
+	const std::vector<std::string> lowerTabs{
+		"editor", "mixer", "pool", "sampler", "drumMachine", "modulators", "midiRemote", "test"};
 	REQUIRE(app.waitUntil([&app, &lowerTabs] { return tabs(app, "lower") == lowerTabs; }));
 	waitUntilSaved(app);
 	const int lowerHeight = boxOf(app, "#lower-zone", "height");
 	CHECK(lowerHeight == 200);
 	const std::vector<std::string> inspectorOrder = docking.sections("project", "inspector");
 	CHECK(inspectorOrder.front() == inspector.back());
+	// The channel strip's and surround pan's sections are hidden by default; notepad was hidden above.
+	const std::vector<std::string> hidden{"pre", "eq", "strip", "surround", "notepad"};
 
 	// The project window's document and the panel window's are loaded again, once for each file that changes. What
 	// the panels' create returned for the old documents goes, and they fill the new ones.
@@ -1021,7 +1044,10 @@ TEST_CASE("documents that live reload loads again are docking windows again", "[
 		CHECK(docking.sections("project", "inspector") == inspectorOrder);
 		CHECK(sections(app, ".inspector [sections=inspector]", true) == inspectorOrder);
 		for (const Json& section : elements(app, ".inspector [sections=inspector] > [section]"))
-			CHECK(has(section, "hidden") == (section.at("attributes").at("section") == "notepad"));
+		{
+			const auto id = section.at("attributes").at("section").get<std::string>();
+			CHECK(has(section, "hidden") == (std::count(hidden.begin(), hidden.end(), id) == 1));
+		}
 		CHECK(shown(app, "#lower-zone"));
 	}
 
@@ -1119,7 +1145,9 @@ TEST_CASE("documents that live reload loads again are docking windows again", "[
 	REQUIRE(app.waitUntil(
 		[&app]
 		{
-			return tabs(app, "lower") == std::vector<std::string>{"editor", "mixer", "sampler", "drumMachine", "test"};
+			return tabs(app, "lower") ==
+				std::vector<std::string>{
+					"editor", "mixer", "sampler", "drumMachine", "modulators", "midiRemote", "test"};
 		}));
 
 	// Without #panel-content again, the window is empty and the panel has to be made again in its zone when the
@@ -1141,7 +1169,8 @@ TEST_CASE("documents that live reload loads again are docking windows again", "[
 	REQUIRE(app.waitUntil([&docking] { return docking.windowOf("floating") == nullptr; }));
 	CHECK(app.shell().find(window) == nullptr);
 	CHECK(tabs(app, "lower") ==
-		std::vector<std::string>{"editor", "mixer", "sampler", "drumMachine", "test", "floating"});
+		std::vector<std::string>{
+			"editor", "mixer", "sampler", "drumMachine", "modulators", "midiRemote", "test", "floating"});
 	CHECK(*floating.alive == 1);
 	CHECK(*floating.late == 0);
 	CHECK(*docked.alive == 1);
@@ -1215,8 +1244,8 @@ TEST_CASE("the layout comes back exactly after a restart", "[ui]")
 	const Json before = snapshot();
 	const Json layout = docking.layout();
 	CHECK(before["left"] == Json{"visibility", "inspector", "lowerEditorInspector"});
-	CHECK(before["lower"] == Json{"editor", "pool", "chordPads", "sampler", "drumMachine"});
-	CHECK(before["right"] == Json{"media", "automation", "instruments", "history", "quantize"});
+	CHECK(before["lower"] == Json{"editor", "pool", "chordPads", "sampler", "drumMachine", "modulators", "midiRemote"});
+	CHECK(before["right"] == Json{"media", "automation", "controlRoomPanel", "instruments", "history", "quantize"});
 	CHECK(before["active"] == "inspector");
 
 	app.restart();
@@ -1253,7 +1282,7 @@ TEST_CASE("a floating panel learns sections and follows its owning window's setu
 		root.SetInnerRML(rml);
 		ui::sectionsAdded(root);
 	};
-	docking.add({"routingSource", "Routing", "project", "lower", [fill](Rml::Element& root)
+	docking.add({"routingSource", "panel.visibility", "project", "lower", [fill](Rml::Element& root)
 		{
 			fill(root);
 			return std::shared_ptr<void>();
@@ -1276,7 +1305,7 @@ TEST_CASE("a floating panel learns sections and follows its owning window's setu
 	REQUIRE(elements(app, "#panel-routing-menu [setup-section=sends]", window).size() == 1);
 	app.ui().click(window, at("#panel-routing-menu [setup-section=sends]"), ui::MouseButton::Left, 1, {});
 	REQUIRE(app.waitUntil([&] { return !has(element(app, "#panel-sends", window), "hidden"); }));
-	docking.add({"routingPeer", "Other Routing", "project", "lower", [fill](Rml::Element& root)
+	docking.add({"routingPeer", "panel.editor", "project", "lower", [fill](Rml::Element& root)
 		{
 			fill(root);
 			return std::shared_ptr<void>();
@@ -1706,7 +1735,7 @@ TEST_CASE("a window learns a set from containers in a docked panel's content", "
 	REQUIRE(app.waitUntil([&docking, &layout] { return docking.layout() == layout; }));
 
 	// The panel makes its channel only when it shows, after attach has looked at the document.
-	docking.add({"channels", "Channels", "test", "left", [](Rml::Element& element)
+	docking.add({"channels", "panel.channel", "test", "left", [](Rml::Element& element)
 		{
 			element.SetInnerRML(R"(<div id="panel-channel" class="channel" sections="channel">
 				<div section="routing" label="Routing"/><div section="eq" label="EQ"/>
@@ -1736,11 +1765,14 @@ namespace
 	// only statusBar with content that floats.
 	struct FakeStrips
 	{
-		explicit FakeStrips(const Json& layout = Json::object(), bool ownMenu = false)
-			: laidOut(layout.empty() || client.call("settings.set", {{"key", "ui.layout"}, {"value", layout}}).ok())
+		explicit FakeStrips(const Json& layout = Json::object(), bool ownMenu = false,
+			std::vector<ui::Display> displays = {leftMonitor(), rightMonitor()},
+			test::Coordinates coordinates = test::Coordinates::Points)
+			: laidOut(layout.empty() || client.call("settings.set", {{"key", "ui.layout"}, {"value", layout}}).ok()),
+			  ui(std::move(displays), coordinates)
 		{
 			// ownMenu: the strip's content makes a context menu of its own, as the transport bar's does.
-			docking.addStrip({"statusBar", "test", "Status", [this, ownMenu](Rml::Element& element)
+			docking.addStrip({"statusBar", "test", "windowLayout.statusLine", [this, ownMenu](Rml::Element& element)
 				{
 					element.SetInnerRML(ownMenu
 							? "<div id='status-content'>Status</div><menu id='status-menu'>"
@@ -1752,7 +1784,7 @@ namespace
 					return std::shared_ptr<void>(nullptr, [count = alive](void*) { --*count; });
 				}});
 			// The info strip can dock at the top or bottom but has no content to float.
-			docking.addStrip({"infoBar", "test", "Info", {}});
+			docking.addStrip({"infoBar", "test", "windowLayout.infoLine", {}});
 			document = mainWindow.context().LoadDocument(
 				(std::filesystem::path(GNUBASE_TEST_DATA_DIR) / "ui" / "strips.rml").generic_u8string());
 			REQUIRE(document != nullptr);
@@ -1811,12 +1843,13 @@ namespace
 		engine::Engine engine;
 		engine::Client client{engine};
 		bool laidOut;
-		test::FakeUi ui{{leftMonitor(), rightMonitor()}};
+		test::FakeUi ui;
 		ui::Window& mainWindow = ui.shell.open({});
 		ui::WindowId main = mainWindow.id();
 		ui::EngineBinding binding{engine, [this] { ui.shell.wake(); }};
-		ui::Docking docking{
-			engine, binding, ui.shell, std::filesystem::path(GNUBASE_RESOURCES_DIR) / "ui" / "panel-window.rml"};
+		ui::StringTable strings{std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json"};
+		ui::Docking docking{engine, binding, ui.shell, strings,
+			std::filesystem::path(GNUBASE_RESOURCES_DIR) / "ui" / "panel-window.rml"};
 		Rml::ElementDocument* document = nullptr;
 		std::shared_ptr<int> alive = std::make_shared<int>(0);
 	};
@@ -1918,6 +1951,37 @@ TEST_CASE("a strip docks at the top or bottom of its window, floats in a window 
 	CHECK(f.docking.stripPlace("test", "statusBar") == "bottom");
 	CHECK(!status->IsClassSet("hidden"));
 	CHECK(*f.alive == 0);
+}
+
+TEST_CASE("a panel's and a strip's own windows open at their size in dp on a scaled display (#2959)", "[unit]")
+{
+	const bool pixels = GENERATE(true, false); // window coordinates, as on Windows or as on macOS
+	CAPTURE(pixels);
+	const ui::Display display = pixels ? ui::Display{1, "4K", {0, 0, 3840, 2160}, {0, 0, 3840, 2080}, 2.0F}
+									   : ui::Display{1, "4K", {0, 0, 1920, 1080}, {0, 0, 1920, 1040}, 2.0F};
+	FakeStrips f(Json::object(), false, {display}, pixels ? test::Coordinates::Pixels : test::Coordinates::Points);
+	REQUIRE(f.laidOut);
+	REQUIRE(f.mainWindow.pixelSize() == ui::Size{2560, 1600});
+
+	f.docking.add({"panel", "panel.pool", "test", "main", {}});
+	f.docking.setFloating("panel", true);
+	const ui::Window* panel = f.docking.windowOf("panel");
+	REQUIRE(panel != nullptr);
+	CHECK(panel->pixelSize() == ui::Size{1600, 1000});
+	CHECK(f.ui.shell.bounds(panel->id()).size() == (pixels ? ui::Size{1600, 1000} : ui::Size{800, 500}));
+
+	// As wide as its window and as high as the strip was docked, 30 dp.
+	Rml::Element* status = f.document->GetElementById("status");
+	REQUIRE(status != nullptr);
+	status->SetProperty("display", "block");
+	status->SetProperty("height", "30dp");
+	f.mainWindow.requestRender();
+	f.ui.shell.step(std::chrono::milliseconds(0));
+	f.docking.setStripPlace("test", "statusBar", "floating");
+	REQUIRE(f.waitUntil([&f] { return f.docking.stripWindow("statusBar") != nullptr; }));
+	const ui::Window* strip = f.docking.stripWindow("statusBar");
+	CHECK(strip->pixelSize() == ui::Size{2560, 60});
+	CHECK(f.ui.shell.bounds(strip->id()).size() == (pixels ? ui::Size{2560, 60} : ui::Size{1280, 30}));
 }
 
 TEST_CASE(
@@ -2240,7 +2304,7 @@ TEST_CASE(
 		[&app, stripWindow]
 		{
 			const Json found = elements(app, "#strip #primary-time", stripWindow);
-			return found.size() == 1 && found[0].at("text").get<std::string>() == "1.3.1.0";
+			return found.size() == 1 && found[0].at("text").get<std::string>() == "0001.03.01.000";
 		}));
 
 	// The floating bar keeps its own context menu: a right click on it opens its setup pane, with the dock items at
@@ -2659,7 +2723,8 @@ TEST_CASE("the project window's info line and status line float in windows of th
 	CHECK(docking.stripPlace("project", "infoLine") == "top");
 
 	// The status line has no context menu: float it through ui.layout, as MCP and Lua do. Its window shows the record
-	// format, and a click on it opens the project setup in the project window, not in the strip's small window.
+	// format, and a click on it opens the project setup in the settings window (#1868), not in the strip's small
+	// window.
 	Json layout = savedLayout(app);
 	layout["windows"]["project"]["strips"]["statusLine"] = {{"visible", true}, {"place", "floating"}};
 	app.call("settings.set", {{"key", "ui.layout"}, {"value", layout}});
@@ -2674,9 +2739,13 @@ TEST_CASE("the project window's info line and status line float in windows of th
 			return format.size() == 1 && !format[0].value("text", std::string()).empty();
 		}));
 	app.ui().click(statusWindow, at("#strip #record-format"), ui::MouseButton::Left, 1, {});
-	REQUIRE(app.waitUntil([&app] { return !elements(app, "#project-setup").empty(); }));
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const ui::WindowId settings = app.appUi().settingsWindow();
+			return app.shell().find(settings) != nullptr && !elements(app, "#project-setup", settings).empty();
+		}));
 	CHECK(elements(app, "#project-setup", statusWindow).empty());
-	app.ui().key(std::nullopt, "Escape");
 	// Docked back through ui.layout, its window closes and the docked one shows again.
 	layout = savedLayout(app);
 	layout["windows"]["project"]["strips"]["statusLine"] = {{"visible", true}, {"place", "bottom"}};

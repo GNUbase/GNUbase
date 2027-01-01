@@ -3,7 +3,7 @@
    the inspector beside the waveform display and the regions list. Code places the event's edges, the selection, the
    snap point and the region shown in dp from the display's left, and the overview's in percent of the clip. The root
    gets .empty without an event, .no-info, .no-overview and .no-regions for the parts the window layout hides, and
-   .edit-hitpoints while Edit Hitpoints is on, .free-warp while Free Warp is; the tools and switches get .checked, regions in the list .selected,
+   .edit-hitpoints while Edit Hitpoints is on, .free-warp while Free Warp is, .edit-pitch while Edit Pitch is; the tools and switches get .checked, regions in the list .selected,
    and what isn't there .off. The themes color
    them. */
 .sample-editor
@@ -55,7 +55,7 @@
 	z-index: 1;
 }
 
-.se-overview-event, .se-overview-selection, .se-overview-view, .se-overview-snap
+.se-overview-event, .se-overview-selection, .se-overview-view, .se-overview-snap, .se-cursor, .se-overview-cursor
 {
 	position: absolute;
 	top: 0;
@@ -65,6 +65,20 @@
 .se-overview-snap, .se-snap-point
 {
 	min-width: 1dp;
+}
+
+/* The project cursor, over everything else; presses go through it. */
+.se-cursor, .se-overview-cursor
+{
+	height: 100%; /* over bottom: 0, with which each move would lay out the document */
+	width: 1dp;
+	pointer-events: none;
+	z-index: 2;
+}
+
+#se-audition-volume
+{
+	width: 40dp;
 }
 
 .se-body
@@ -379,6 +393,180 @@
 	height: 7dp;
 }
 
+/* The pitch segments (docs/features/pitch-editing.md), while Edit Pitch is on: a block each at the pitch it plays, with
+   its note's name, under a hand, as a drag moves it (reference manual p. 674), and their pitch curves over them. Code
+   places them; .selected, .edited and .dragged are for the themes. */
+.se-pitch
+{
+	display: none;
+	pointer-events: none;
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+}
+
+.sample-editor.edit-pitch .se-pitch
+{
+	display: block;
+}
+
+.sample-editor.edit-pitch .se-wave, .sample-editor.edit-pitch .se-volume-curve
+{
+	opacity: 0.3;
+}
+
+.se-pitch-segment
+{
+	pointer-events: auto;
+	position: absolute;
+	box-sizing: border-box;
+	min-height: 8dp;
+	cursor: pointer;
+}
+
+/* The segment's smart controls (reference manual pp. 667-668, 669-671, 680-683): its bottom edge splits it where
+   clicked, its bottom corners glue it to the segment before or after, its ends warp it in time or resize it with Alt
+   held, its upper corners tilt or rotate its curve, its upper left and right set the range straightened, its anchor
+   sits above the upper edge and moves along it. The range controls stay inside the segment from their places at its
+   ends. They show while the mouse is over the segment, and the split and glue controls take at most a third of its
+   height so that a low display keeps the segment's middle clear. */
+.se-pitch-resize, .se-pitch-split, .se-pitch-glue, .se-pitch-tilt, .se-pitch-range, .se-pitch-anchor
+{
+	position: absolute;
+	opacity: 0;
+}
+
+.se-pitch-resize
+{
+	top: 0;
+	bottom: 0;
+	width: 6dp;
+	cursor: ew-resize;
+}
+
+.se-pitch-resize[edge=start]
+{
+	left: 0;
+}
+
+.se-pitch-resize[edge=end]
+{
+	right: 0;
+}
+
+.se-pitch-split
+{
+	left: 6dp;
+	right: 6dp;
+	bottom: 0;
+	height: 33.333%;
+	max-height: 6dp;
+	cursor: tool-split;
+}
+
+.se-pitch-glue
+{
+	bottom: 0;
+	width: 6dp;
+	height: 33.333%;
+	max-height: 6dp;
+	cursor: tool-glue;
+}
+
+.se-pitch-glue[direction=previous]
+{
+	left: 0;
+}
+
+.se-pitch-glue[direction=next]
+{
+	right: 0;
+}
+
+.se-pitch-tilt
+{
+	top: -8dp;
+	width: 8dp;
+	height: 8dp;
+	cursor: ns-resize;
+}
+
+.se-pitch-tilt[edge=start]
+{
+	left: 0;
+}
+
+.se-pitch-tilt[edge=end]
+{
+	right: 0;
+}
+
+.se-pitch-range
+{
+	top: 0;
+	width: 8dp;
+	height: 33.333%;
+	max-height: 8dp;
+	cursor: ew-resize;
+}
+
+.se-pitch-range[edge=end]
+{
+	margin-left: -8dp;
+}
+
+.se-pitch-anchor
+{
+	top: -8dp;
+	width: 8dp;
+	height: 8dp;
+	margin-left: -4dp;
+	cursor: ew-resize;
+}
+
+.se-pitch-segment:hover .se-pitch-resize, .se-pitch-segment:hover .se-pitch-split,
+	.se-pitch-segment:hover .se-pitch-glue, .se-pitch-segment:hover .se-pitch-tilt,
+	.se-pitch-segment:hover .se-pitch-range, .se-pitch-segment:hover .se-pitch-anchor
+{
+	opacity: 1;
+}
+
+.se-pitch-segment.narrow .se-pitch-resize, .se-pitch-segment.narrow .se-pitch-split,
+	.se-pitch-segment.narrow .se-pitch-glue, .se-pitch-segment.narrow .se-pitch-tilt,
+	.se-pitch-segment.narrow .se-pitch-range, .se-pitch-segment.narrow .se-pitch-anchor
+{
+	display: none;
+}
+
+.se-pitch-name
+{
+	pointer-events: none;
+	position: absolute;
+	left: 2dp;
+	bottom: 100%;
+	white-space: nowrap;
+}
+
+/* Too narrow for their names, which would cover each other: only the one under the mouse and those selected. */
+.se-pitch-segment.narrow:not(:hover):not(.selected) .se-pitch-name
+{
+	display: none;
+}
+
+.se-pitch-curve
+{
+	display: block;
+	pointer-events: none;
+	position: absolute;
+	left: 0;
+	top: 0;
+	width: 100%;
+	height: 100%;
+	z-index: 1;
+}
+
 /* Free Warp: a press inserts a warp marker or moves one, under a clock with arrows (reference manual p. 655). */
 .sample-editor.free-warp .se-display
 {
@@ -411,6 +599,11 @@
 .sample-editor.free-warp[pointer=erase] .se-warp-marker
 {
 	cursor: tool-erase;
+}
+
+.sample-editor.edit-pitch[pointer=resize] .se-pitch-resize
+{
+	cursor: resize;
 }
 
 .se-filter

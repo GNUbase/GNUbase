@@ -8,6 +8,7 @@
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/canvas.h"
+#include "ui/eventdisplay.h"
 #include "ui/fonts.h"
 #include "ui/gpurenderer.h"
 #include "ui/pseudolocale.h"
@@ -705,6 +706,84 @@ TEST_CASE("mouse input reaches the document of the window it happened in", "[ui]
 	CHECK(near(at(gpu.screenshot(window, "hover-after"), window.dpRatio(), 60.0F, 45.0F), g_green));
 }
 
+TEST_CASE("the click that gives a window the focus acts once, on what is under it", "[ui]")
+{
+	struct Counter final : Rml::EventListener
+	{
+		void ProcessEvent(Rml::Event& event) override
+		{
+			++count;
+			x = event.GetParameter("mouse_x", 0.0F);
+		}
+		int count = 0;
+		float x = 0.0F;
+	};
+
+	Gpu gpu;
+	// SDL throws that click away unless it is told not to.
+	CHECK(SDL_GetHintBoolean(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, false));
+	const ui::Window& window = gpu.open("boxes.rml");
+	gpu.shell->step(milliseconds(0));
+	Counter pressed;
+	Counter clicked;
+	Rml::Element* box = window.context().GetDocument(0)->GetElementById("box");
+	box->AddEventListener(Rml::EventId::Mousedown, &pressed);
+	box->AddEventListener(Rml::EventId::Click, &clicked);
+
+	// The mouse was last seen outside the box, before another window had the focus. The click brings its own position.
+	SDL_Event motion = windowEvent(SDL_EVENT_MOUSE_MOTION, window);
+	motion.motion.x = toWindowCoordinates(window, 200.0F * window.dpRatio());
+	motion.motion.y = toWindowCoordinates(window, 100.0F * window.dpRatio());
+	push(motion);
+	push(windowEvent(SDL_EVENT_WINDOW_FOCUS_LOST, window));
+	push(windowEvent(SDL_EVENT_WINDOW_FOCUS_GAINED, window));
+	for (const Uint32 type : {SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP})
+	{
+		SDL_Event button = windowEvent(type, window);
+		button.button.button = SDL_BUTTON_LEFT;
+		button.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+		button.button.x = toWindowCoordinates(window, 60.0F * window.dpRatio());
+		button.button.y = toWindowCoordinates(window, 45.0F * window.dpRatio());
+		push(button);
+	}
+	gpu.shell->step(milliseconds(0));
+	CHECK(pressed.count == 1);
+	CHECK(std::abs(pressed.x - (60.0F * window.dpRatio())) <= 1.0F); // where a drag starts
+	CHECK(clicked.count == 1);
+	box->RemoveEventListener(Rml::EventId::Mousedown, &pressed);
+	box->RemoveEventListener(Rml::EventId::Click, &clicked);
+}
+
+TEST_CASE("a wheel turned across scrolls the project window across, also with Shift as macOS turns it", "[ui]")
+{
+	test::UiApp app({1024, 600});
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.shell().step(std::chrono::milliseconds(0));
+	app.ui().move(std::nullopt, {".event-area", 0, std::nullopt});
+	const auto wheel = [&app](float x, float y)
+	{
+		SDL_Event event{};
+		event.type = SDL_EVENT_MOUSE_WHEEL;
+		event.wheel.windowID = app.main().id();
+		event.wheel.x = x;
+		event.wheel.y = y;
+		REQUIRE(SDL_PushEvent(&event));
+	};
+	const double start = display.view().start;
+	wheel(2.0F, 0.0F);
+	REQUIRE(app.waitUntil([&] { return display.view().start > start; }));
+	const double step = (display.view().start - start) / 2.0;
+	wheel(-1.0F, 0.0F);
+	CHECK(app.waitUntil([&] { return std::abs(display.view().start - start - step) < step / 100.0; }));
+	const SDL_Keymod modifiers = SDL_GetModState();
+	SDL_SetModState(SDL_KMOD_LSHIFT);
+	wheel(1.0F, 0.0F);
+	const bool scrolled =
+		app.waitUntil([&] { return std::abs(display.view().start - start - (2.0 * step)) < step / 100.0; });
+	SDL_SetModState(modifiers);
+	CHECK(scrolled);
+}
+
 TEST_CASE("UI automation takes screenshots of single elements and hovers over them", "[ui]")
 {
 	Gpu gpu;
@@ -860,6 +939,41 @@ TEST_CASE("a text field turns SDL's text input and IME on for its window", "[ui]
 
 	name.Blur();
 	CHECK_FALSE(SDL_TextInputActive(sdl));
+
+	// Automation types only while SDL's text input is on, as the user does.
+	ui::Automation automation(*gpu.shell);
+	CHECK_THROWS_AS(automation.text(window.id(), "y"), std::runtime_error);
+	CHECK(name.GetValue() == "abx");
+	name.Focus();
+	automation.text(window.id(), "y");
+	CHECK(name.GetValue() == "abxy");
+
+	// A focused field that stops being one without losing the focus turns the text input off too.
+	name.SetAttribute("type", "button");
+	CHECK(!SDL_TextInputActive(sdl));
+	CHECK_THROWS_AS(automation.text(window.id(), "z"), std::runtime_error);
+}
+
+TEST_CASE("a dialog that closes while its text field has the focus turns SDL's text input off", "[ui]")
+{
+	Gpu gpu;
+	ui::Window& window = gpu.open("input.rml");
+	gpu.shell->step(milliseconds(0));
+	SDL_Window* sdl = ui::SdlWindowSystem::sdlWindow(window.id());
+	Rml::ElementDocument* dialog =
+		window.context().LoadDocumentFromMemory(R"(<rml><head/><body><input type="text" id="field"/></body></rml>)");
+	REQUIRE(dialog != nullptr);
+	dialog->Show(Rml::ModalFlag::Modal);
+	REQUIRE(dialog->GetElementById("field")->Focus());
+	CHECK(SDL_TextInputActive(sdl));
+
+	// RmlUi sends the field no blur: only the end of its widget tells the window system.
+	dialog->Close();
+	window.requestRender();
+	gpu.shell->step(milliseconds(0));
+	CHECK(!SDL_TextInputActive(sdl));
+	ui::Automation automation(*gpu.shell);
+	CHECK_THROWS_AS(automation.text(window.id(), "y"), std::runtime_error);
 }
 
 TEST_CASE("text fields copy to and paste from SDL's clipboard", "[ui]")

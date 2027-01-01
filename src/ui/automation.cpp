@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/automation.h"
 
+#include "ui/elementinfo.h"
 #include "ui/keycommands.h"
 #include "ui/rmlui.h"
 
@@ -20,6 +21,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <map>
 #include <sstream>
 
 namespace gnubase::ui
@@ -34,47 +36,27 @@ namespace gnubase::ui
 		// drag only after a delay (the event display's drag delay) becomes one.
 		constexpr double g_dragHold = 1.0; // seconds
 
-		// Text as it shows with white-space: normal: runs of white space as one space, none at the ends.
-		std::string collapsed(const std::string& text)
+		Json menuItems(const std::vector<SystemMenuItem>& items)
 		{
-			std::string result;
-			bool space = false;
-			for (const char c : text)
+			Json result = Json::array();
+			for (const SystemMenuItem& item : items)
 			{
-				if (std::isspace(static_cast<unsigned char>(c)) != 0)
-				{
-					space = !result.empty();
-					continue;
-				}
-				if (space)
-					result += ' ';
-				space = false;
-				result += c;
+				Json shown = Json::object();
+				if (!item.text.empty())
+					shown = {{"text", item.text}, {"enabled", item.enabled}, {"checked", item.checked}};
+				if (item.key)
+					shown["key"] = keyName(*item.key);
+				if (!item.items.empty())
+					shown["items"] = menuItems(item.items);
+				result.push_back(std::move(shown));
 			}
 			return result;
-		}
-
-		// The text of the element and its descendants.
-		void collectText(Rml::Element& element, std::string& text)
-		{
-			if (const auto* node = rmlui_dynamic_cast<Rml::ElementText*>(&element))
-				text += node->GetText() + ' ';
-			for (int i = 0; i < element.GetNumChildren(); ++i)
-				collectText(*element.GetChild(i), text);
 		}
 
 		bool visible(Rml::Element& element)
 		{
 			const Rml::Vector2f size = element.GetBox().GetSize(Rml::BoxArea::Border);
 			return element.IsVisible(true) && size.x > 0.0F && size.y > 0.0F;
-		}
-
-		Rect box(Rml::Element& element)
-		{
-			const Rml::Vector2f offset = element.GetAbsoluteOffset(Rml::BoxArea::Border);
-			const Rml::Vector2f size = element.GetBox().GetSize(Rml::BoxArea::Border);
-			return {static_cast<int>(std::lround(offset.x)), static_cast<int>(std::lround(offset.y)),
-				static_cast<int>(std::lround(size.x)), static_cast<int>(std::lround(size.y))};
 		}
 
 		// The pixels RmlUi's hit test gives the element: those whose centre is in its box, so a pixel whose centre is
@@ -117,10 +99,8 @@ namespace gnubase::ui
 				for (int i = 0; i < select->GetNumOptions(); ++i)
 				{
 					Rml::Element& option = *select->GetOption(i);
-					std::string text;
-					collectText(option, text);
-					Json entry = {{"value", option.GetAttribute<Rml::String>("value", "")}, {"text", collapsed(text)},
-						{"selected", i == select->GetSelection()}};
+					Json entry = {{"value", option.GetAttribute<Rml::String>("value", "")},
+						{"text", elementText(option)}, {"selected", i == select->GetSelection()}};
 					if (option.HasAttribute("data-i18n-user"))
 						entry["userData"] = true;
 					options.push_back(std::move(entry));
@@ -130,15 +110,13 @@ namespace gnubase::ui
 			if (const Rml::StringList pseudoClasses = element.GetActivePseudoClasses(); !pseudoClasses.empty())
 				result["pseudoClasses"] = pseudoClasses;
 			result["visible"] = visible(element);
-			const Rect bounds = box(element);
+			const Rect bounds = borderBox(element);
 			result["box"] = {{"x", bounds.x}, {"y", bounds.y}, {"width", bounds.width}, {"height", bounds.height}};
 
 			if (depth == 0)
 			{
-				std::string text;
-				collectText(element, text);
-				if (!collapsed(text).empty())
-					result["text"] = collapsed(text);
+				if (std::string text = elementText(element); !text.empty())
+					result["text"] = std::move(text);
 				return result;
 			}
 			Json children = Json::array();
@@ -334,8 +312,11 @@ namespace gnubase::ui
 		};
 
 		// The element under the mouse after input, which the window draws again, once the shell's input handler ran.
-		Json under(Shell& shell, Window& window)
+		// pressed tells it that a mouse button went down, the only input that a menu open elsewhere closes with.
+		Json under(Shell& shell, Window& window, bool pressed = false)
 		{
+			if (pressed)
+				shell.input(window);
 			shell.inputHandled();
 			window.requestRender();
 			return {{"element", nodeOrNull(window.context().GetHoverElement())}};
@@ -361,6 +342,10 @@ namespace gnubase::ui
 		Json list = Json::array();
 		for (const Window* open : m_shell.windows())
 		{
+			// A tool window, such as the plugin editor's header, is no window of GNUbase's to activate, minimize or
+			// close: it goes with what it is glued to (#69).
+			if (open->utility())
+				continue;
 			Rml::Context& context = open->context();
 			Json documents = Json::array();
 			for (int i = 0; i < context.GetNumDocuments(); ++i)
@@ -374,12 +359,42 @@ namespace gnubase::ui
 			Json held = Json::array();
 			for (const int index : open->heldButtons())
 				held.push_back(buttonName(index));
-			list.push_back({{"id", open->id()}, {"main", open->main()}, {"width", open->pixelSize().width},
-				{"height", open->pixelSize().height}, {"dpRatio", open->dpRatio()}, {"documents", std::move(documents)},
-				{"heldButtons", std::move(held)}});
+			list.push_back({{"id", open->id()}, {"main", open->main()}, {"title", open->title()},
+				{"width", open->pixelSize().width}, {"height", open->pixelSize().height}, {"dpRatio", open->dpRatio()},
+				{"documents", std::move(documents)}, {"heldButtons", std::move(held)}});
 		}
 		const auto* system = dynamic_cast<SystemInterface*>(Rml::GetSystemInterface());
 		return {{"windows", std::move(list)}, {"cursor", system != nullptr ? system->cursor() : std::string()}};
+	}
+
+	Json Automation::frames(bool clear)
+	{
+		using Frame = FrameTimes::Frame;
+		FrameTimes& times = m_shell.frameTimes();
+		const auto spread = [&times](auto valueOf)
+		{
+			std::vector<double> values;
+			values.reserve(times.frames().size());
+			for (const Frame& frame : times.frames())
+				values.push_back(valueOf(frame));
+			std::sort(values.begin(), values.end());
+			const auto at = [&values](double part)
+			{
+				if (values.empty())
+					return 0.0;
+				return values[static_cast<size_t>(part * static_cast<double>(values.size() - 1))];
+			};
+			return Json{{"median", at(0.5)}, {"p95", at(0.95)}, {"max", at(1.0)}};
+		};
+		Json result{{"count", times.count()}, {"period", spread([](const Frame& frame) { return frame.period; })},
+			{"frame", spread([](const Frame& frame) { return frame.input + frame.tasks + frame.update + frame.draw; })},
+			{"input", spread([](const Frame& frame) { return frame.input; })},
+			{"tasks", spread([](const Frame& frame) { return frame.tasks; })},
+			{"update", spread([](const Frame& frame) { return frame.update; })},
+			{"draw", spread([](const Frame& frame) { return frame.draw; })}};
+		if (clear)
+			times.clear();
+		return result;
 	}
 
 	Json Automation::dom(std::optional<WindowId> window, const std::string& selector, int depth)
@@ -408,7 +423,7 @@ namespace gnubase::ui
 		if (element.empty())
 			return *image;
 
-		const Rect bounds = box(targetElement(shown, element));
+		const Rect bounds = borderBox(targetElement(shown, element));
 		const int left = std::clamp(bounds.x, 0, image->width);
 		const int top = std::clamp(bounds.y, 0, image->height);
 		const int right = std::clamp(bounds.x + bounds.width, left, image->width);
@@ -452,7 +467,7 @@ namespace gnubase::ui
 			context.ProcessMouseButtonDown(buttonIndex(button), state);
 			buttonUp(shown, buttonIndex(button), state);
 		}
-		return under(m_shell, shown);
+		return under(m_shell, shown, true);
 	}
 
 	Json Automation::drag(
@@ -474,7 +489,7 @@ namespace gnubase::ui
 			context.ProcessMouseMove(start.x + ((end.x - start.x) * step / g_dragSteps),
 				start.y + ((end.y - start.y) * step / g_dragSteps), state);
 		buttonUp(shown, 0, state);
-		return under(m_shell, shown);
+		return under(m_shell, shown, true);
 	}
 
 	Json Automation::press(
@@ -486,7 +501,7 @@ namespace gnubase::ui
 		Rml::Context& context = movedTo(shown, at, state);
 		shown.holdButton(buttonIndex(button));
 		context.ProcessMouseButtonDown(buttonIndex(button), state);
-		return under(m_shell, shown);
+		return under(m_shell, shown, true);
 	}
 
 	Json Automation::release(
@@ -549,10 +564,46 @@ namespace gnubase::ui
 	{
 		Window& shown = resolve(window);
 		Rml::Context& context = updated(shown);
+		// The OS sends the app no text while the window's text input is off, so an element that only a test can type
+		// into would work in the test and not for the user (#2863).
+		if (!m_shell.windowSystem().textInputActive(shown.id()))
+		{
+			std::string focus = "nothing";
+			if (const Rml::Element* element = context.GetFocusElement())
+			{
+				focus = element->GetTagName();
+				if (!element->GetId().empty())
+					focus += "#" + element->GetId();
+			}
+			throw std::runtime_error("the window's text input is off, so typing wouldn't arrive (the focus is on " +
+				focus + "): click a text field first");
+		}
 		context.ProcessTextInput(text);
 		m_shell.inputHandled();
 		shown.requestRender();
 		return {{"focus", nodeOrNull(context.GetFocusElement())}};
+	}
+
+	Json Automation::accessibility(std::optional<WindowId> window)
+	{
+		Window& shown = resolve(window);
+		return {{"window", toJson(m_accessibility.tree(updated(shown)))}};
+	}
+
+	Json Automation::act(std::optional<WindowId> window, uint64_t node, const std::string& action)
+	{
+		static const std::map<std::string, AccessibleAction> actions = {{"press", AccessibleAction::Press},
+			{"focus", AccessibleAction::Focus}, {"increment", AccessibleAction::Increment},
+			{"decrement", AccessibleAction::Decrement}};
+		const auto found = actions.find(action);
+		if (found == actions.end())
+			throw std::invalid_argument("action is press, focus, increment or decrement, not " + action);
+		Window& shown = resolve(window);
+		if (!m_accessibility.perform(updated(shown), node, found->second))
+			throw std::invalid_argument(
+				"there is no node " + std::to_string(node) + " in the window that can " + action + " now");
+		m_shell.inputHandled();
+		return Json::object();
 	}
 
 	Json Automation::arrange(std::optional<WindowId> window, const std::string& action)
@@ -576,6 +627,38 @@ namespace gnubase::ui
 		else
 			throw std::invalid_argument("action is activate, deactivate, minimize or restore, not " + action);
 		return Json::object();
+	}
+
+	Json Automation::menuBar(const std::vector<std::string>& path)
+	{
+		const SystemMenuBar* bar = m_shell.systemMenuBar();
+		if (bar == nullptr)
+			throw std::invalid_argument("the menus are in the windows here: click them there");
+		SystemMenuItem menus; // as the items of one
+		for (const SystemMenuBar::Menu& menu : bar->menus)
+		{
+			SystemMenuItem& shown = menus.items.emplace_back();
+			shown.text = menu.title;
+			shown.items = bar->items(menu.id);
+		}
+		if (!path.empty())
+		{
+			const SystemMenuItem* chosen = &menus;
+			for (const std::string& text : path)
+			{
+				const auto found = std::find_if(chosen->items.begin(), chosen->items.end(),
+					[&text](const SystemMenuItem& item) { return !text.empty() && item.text == text; });
+				if (found == chosen->items.end())
+					throw std::invalid_argument("there is no menu item " + text);
+				if (!found->enabled)
+					throw std::invalid_argument("the menu item " + text + " is disabled");
+				chosen = &*found;
+			}
+			if (!chosen->choose)
+				throw std::invalid_argument(chosen->text + " is a menu: name one of its items too");
+			chosen->choose();
+		}
+		return {{"menus", menuItems(menus.items)}};
 	}
 
 	Json Automation::close(std::optional<WindowId> window, bool quit)

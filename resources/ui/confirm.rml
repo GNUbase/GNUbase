@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- A confirmation the UI's Lua asks for with gnubase.ui.confirm (docs/features/key-commands.md): the caller sets the
-     global ConfirmDialog to {title, message, ok, onOk, onCancel} and calls gnubase.ui.confirm{}, which opens this
-     dialog over its own. OK runs onOk and closes; Cancel and Escape run onCancel and close, so the caller goes on only
-     for a confirmed choice, and can undo what it did optimistically when the choice is cancelled. -->
+     global ConfirmDialog to {title, message, ok, onOk, onCancel, document} and calls gnubase.ui.confirm{}, which opens
+     this dialog over its own. OK runs onOk and closes; Cancel and Escape run onCancel and close, so the caller goes on
+     only for a confirmed choice, and can undo what it did optimistically when the choice is cancelled. document is the
+     caller's: in the settings window, where changes apply at once, it applies what onOk changed. -->
 <rml>
 <head>
 	<title>Confirm</title>
@@ -50,6 +51,9 @@
 			if request and request.onOk then
 				request.onOk()
 			end
+			if request and request.document and request.document:IsClassSet("embedded-dialog") then
+				request.document:DispatchEvent("applychanges", {})
+			end
 		end
 
 		-- The dialog closed: for Cancel or Escape, ConfirmDialog is still set, so run the caller's onCancel, if it has
@@ -63,13 +67,13 @@
 		end
 	</script>
 </head>
-<body onload="Confirm.open(document)" onunload="Confirm.closed()" data-i18n-document-title="common.confirm">
+<body data-i18n-help="help.dialog.confirm" onload="Confirm.open(document)" onunload="Confirm.closed()" data-i18n-document-title="common.confirm">
 	<dialog id="confirm-dialog">
 		<div class="dialog-titlebar" id="confirm-title" data-i18n="common.confirm"/>
 		<div class="row" id="confirm-message"></div>
 		<div class="row buttons">
-			<button id="confirm-cancel" result="cancel" data-i18n="common.cancel"/>
-			<button id="confirm-ok" class="primary" onclick="Confirm.ok(document)" data-i18n="common.ok"/>
+			<button id="confirm-cancel" result="cancel" data-i18n="common.cancel" data-i18n-help="help.dialog.confirm.cancel"/>
+			<button id="confirm-ok" class="primary" onclick="Confirm.ok(document)" data-i18n="common.ok" data-i18n-help="help.dialog.confirm.ok"/>
 		</div>
 	</dialog>
 </body>

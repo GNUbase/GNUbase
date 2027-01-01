@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -398,13 +399,34 @@ namespace gnubase::ui
 
 	namespace
 	{
+		// Bars, beats, sixteenths and display ticks as every display shows them, padded with zeros: a part keeps its
+		// number of digits, so that no digit moves while the transport runs. A bar before bar 1 has its minus in the
+		// place of a digit ("-003"); one over 9999 takes the digits it needs.
+		std::string paddedBarsBeats(int64_t bar, int beat, int sixteenth, int tick)
+		{
+			const auto padded = [](int64_t number, size_t digits)
+			{
+				const std::string text = std::to_string(std::abs(number));
+				const std::string sign = number < 0 ? "-" : "";
+				const size_t shown = sign.size() + text.size();
+				return sign + std::string(digits > shown ? digits - shown : 0, '0') + text;
+			};
+			return padded(bar, 4) + "." + padded(beat, 2) + "." + padded(sixteenth, 2) + "." + padded(tick, 3);
+		}
+
+		// A zero-based position, starting at 0001.01.01.000.
+		std::string paddedPosition(const time::BarsBeats& position)
+		{
+			return paddedBarsBeats(position.bar + 1, position.beat + 1, position.sixteenth + 1, position.tick);
+		}
+
 		// A time in the format without the start time and bar offset, as lengths show it.
 		std::string formatClock(TimeFormat format, double seconds, const TimeContext& context)
 		{
 			switch (format)
 			{
 			case TimeFormat::BarsBeats:
-				return time::formatBarsBeats(context.signatures.toBarsBeats(context.tempo.toTicks(seconds)));
+				return paddedPosition(context.signatures.toBarsBeats(context.tempo.toTicks(seconds)));
 			case TimeFormat::Seconds:
 				return time::formatSeconds(seconds);
 			case TimeFormat::Timecode:
@@ -425,7 +447,7 @@ namespace gnubase::ui
 			time::BarsBeats position =
 				context.signatures.toBarsBeats(context.tempo.toTicks(seconds) - context.barShift);
 			position.bar += context.barOffset;
-			return time::formatBarsBeats(position);
+			return paddedPosition(position);
 		}
 		return formatClock(format, seconds + startOffset(format, context), context);
 	}
@@ -609,8 +631,7 @@ namespace gnubase::ui
 		const time::Ticks at = barsLater(signatures, start, bars);
 		time::BarsBeats length = time::SignatureMap(signatures.signatureAt(at)).toBarsBeats(end - at);
 		length.bar += bars;
-		return std::to_string(length.bar) + "." + std::to_string(length.beat) + "." + std::to_string(length.sixteenth) +
-			"." + std::to_string(length.tick);
+		return paddedBarsBeats(length.bar, length.beat, length.sixteenth, length.tick);
 	}
 
 	std::optional<double> parseLength(
@@ -751,48 +772,48 @@ namespace gnubase::ui
 		return scale;
 	}
 
-	const char* gridTypeText(engine::GridType grid)
+	const char* gridTypeMessageId(engine::GridType grid)
 	{
 		using engine::GridType;
 		switch (grid)
 		{
 		case GridType::Bar:
-			return "Bar";
+			return "gridType.bar";
 		case GridType::Beat:
-			return "Beat";
+			return "gridType.beat";
 		case GridType::Quantize:
-			return "Use Quantize";
+			return "gridType.quantize";
 		case GridType::AdaptToZoom:
-			return "Adapt to Zoom";
+			return "gridType.adaptToZoom";
 		case GridType::Ms1:
-			return "1ms";
+			return "gridType.1ms";
 		case GridType::Ms10:
-			return "10ms";
+			return "gridType.10ms";
 		case GridType::Ms100:
-			return "100ms";
+			return "gridType.100ms";
 		case GridType::Ms1000:
-			return "1000ms";
+			return "gridType.1000ms";
 		case GridType::Subframe:
-			return "Subframe";
+			return "gridType.subframe";
 		case GridType::QuarterFrame:
-			return "1/4 Frame";
+			return "gridType.quarterFrame";
 		case GridType::HalfFrame:
-			return "1/2 Frame";
+			return "gridType.halfFrame";
 		case GridType::Frame:
-			return "1 Frame";
+			return "gridType.frame";
 		case GridType::TwoFrames:
-			return "2 Frames";
+			return "gridType.twoFrames";
 		case GridType::Second:
-			return "1 Second";
+			return "gridType.second";
 		case GridType::Samples1:
-			return "1 Sample";
+			return "gridType.1sample";
 		case GridType::Samples10:
-			return "10 Samples";
+			return "gridType.10samples";
 		case GridType::Samples100:
-			return "100 Samples";
+			return "gridType.100samples";
 		case GridType::Samples44100:
-			return "44100 Samples";
+			return "gridType.44100samples";
 		}
-		return engine::gridTypeName(grid);
+		return "gridType.bar";
 	}
 }

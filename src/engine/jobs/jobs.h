@@ -51,10 +51,45 @@ namespace gnubase::engine
 		// job.progress event when it moved on by a percent or the detail changed.
 		virtual void progress(double fraction, const std::string& detail) = 0;
 
+		// Tells that the job waits before it goes on, such as a media library scan while the transport plays or
+		// records, and what it waits for; false once it goes on. job.get and job.list say so meanwhile, and
+		// job.progress announces the change.
+		virtual void waiting(bool /*waiting*/, const std::string& /*detail*/) {}
+
 		// Runs a command on the command thread, after the ones already waiting, and returns its result: how a job
 		// changes the project. Its events reach every client before job.finished. Throws CommandError if it fails or
 		// the engine stops first. It waits for the command even if the job is cancelled meanwhile.
 		virtual Json command(std::string name, Json parameters) = 0;
+
+		// Tells of a file that was missing before the job began and that the job goes on without, such as an audio file
+		// that a render plays as silence: once the job is done, its result names them all in missingFiles.
+		virtual void missingFile(const std::string& path) = 0;
+	};
+
+	// One of a job's count equal steps, by index: what it reports as its progress is the job's within that step.
+	class StepProgress final : public JobContext
+	{
+	public:
+		StepProgress(JobContext& job, size_t index, size_t count)
+			: m_job(job), m_index(static_cast<double>(index)), m_count(static_cast<double>(count))
+		{
+		}
+		bool cancelled() const override { return m_job.cancelled(); }
+		void progress(double fraction, const std::string& detail) override
+		{
+			m_job.progress((m_index + fraction) / m_count, detail);
+		}
+		void waiting(bool waiting, const std::string& detail) override { m_job.waiting(waiting, detail); }
+		Json command(std::string name, Json parameters) override
+		{
+			return m_job.command(std::move(name), std::move(parameters));
+		}
+		void missingFile(const std::string& path) override { m_job.missingFile(path); }
+
+	private:
+		JobContext& m_job;
+		double m_index;
+		double m_count;
 	};
 
 	// The engine's jobs. Each runs on a thread of its own at normal priority, never on an audio thread.
@@ -86,8 +121,8 @@ namespace gnubase::engine
 		// Whether a running job writes file, whichever way it is spelled.
 		bool writesFile(const std::filesystem::path& file) const;
 
-		// Whether a job of the kind, e.g. "project.save", is running.
-		bool runs(const std::string& kind) const;
+		// Whether a job of the kind, e.g. "project.save", is running, or with besides, more than that many of them.
+		bool runs(const std::string& kind, int besides = 0) const;
 
 		// The running job of the kind that was started with that subject and isn't being cancelled, as job.get shows
 		// it, so that a command can return it instead of starting another one; none without one.

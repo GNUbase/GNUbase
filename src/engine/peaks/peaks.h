@@ -160,11 +160,15 @@ namespace gnubase::engine::peaks
 		PeakData data;
 	};
 
-	// The binary format, version g_peakFileVersion, little-endian: a header (the magic "GBPEAKS" and a zero byte, the
-	// version, channels, sample rate, frames, the source's stamp and path), the level table (factor and peak count per
-	// level) and the levels' values. Writing goes to a temporary file that is then renamed, so readers never see half a
-	// file. Both throw PeakFileError.
-	constexpr uint32_t g_peakFileVersion = 1;
+	// The binary format, little-endian: a header (the magic "GBPEAKS" and a zero byte, the version, channels, sample
+	// rate, frames, the source's stamp and path), the level table (factor and peak count per level) and the levels'
+	// values. Writing goes to a temporary file that is then renamed, so readers never see half a file. Both throw
+	// PeakFileError. The version is 1, or 2 with more than two channels: surround files of version 1 may be from before
+	// the readers gave Ogg Vorbis and AAC channels in WAVE's order (#3117), so they aren't read.
+	constexpr uint32_t peakFileVersion(uint64_t channels)
+	{
+		return channels > 2 ? 2 : 1;
+	}
 	void writePeakFile(
 		const std::filesystem::path& file, const std::string& source, const SourceStamp& stamp, const PeakData& data);
 	PeakFile readPeakFile(const std::filesystem::path& file);

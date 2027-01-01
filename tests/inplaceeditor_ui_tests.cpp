@@ -4,7 +4,9 @@
 // the notes on the project window's timeline, editing notes there without the event display taking the presses, and
 // closing. tests/inplaceeditor_tests.cpp checks the engine's side.
 #include "engine/time/tempomap.h"
+#include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
+#include "ui/canvas.h"
 #include "ui/docking.h"
 #include "ui/eventdisplay.h"
 #include "ui/inplaceeditor.h"
@@ -12,6 +14,7 @@
 #include "ui/tracklist.h"
 #include "uiapp.h"
 
+#include <RmlUi/Core/Context.h>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -37,9 +40,12 @@ namespace
 	// E3 on its second, each a quarter long, and an audio track below it, in the project window at a dp ratio of 1.
 	struct Fixture
 	{
-		Fixture() : display(app.appUi().showProject())
+		// pseudoLocalized: the app startup pseudo-language option, for the audit of the text (#52).
+		explicit Fixture(bool pseudoLocalized = false)
+			: app(ui::Size{1200, 800}, pseudoLocalized), display(app.appUi().showProject())
 		{
 			app.setDpRatio(1.0F);
+			app.call("snap.set", {{"on", true}}); // the in-place editors' Snap (p. 1261)
 			track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
 			audio = app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
 			part =
@@ -180,7 +186,7 @@ namespace
 			app.shell().step(std::chrono::milliseconds(0));
 		}
 
-		test::UiApp app{ui::Size{1200, 800}};
+		test::UiApp app;
 		ui::EventDisplay& display;
 		uint64_t track = 0;
 		uint64_t audio = 0;
@@ -485,9 +491,10 @@ TEST_CASE("two in-place editors and the lower zone's key editor have menus and s
 		}));
 
 	// The toolbar's multiple part controls (reference manual p. 1260): Part Editing Mode and Activate Part for
-	// Editing, for the editor whose toolbar they are in.
+	// Editing, for the editor whose toolbar they are in. The part's name has an ampersand, which the button shows as
+	// it is, encoded once.
 	const uint64_t later =
-		f.app.call("midiPart.add", {{"track", f.track}, {"position", 3 * g_bar}, {"length", g_bar}, {"name", "More"}})
+		f.app.call("midiPart.add", {{"track", f.track}, {"position", 3 * g_bar}, {"length", g_bar}, {"name", "A & B"}})
 			.at("part")
 			.at("id")
 			.get<uint64_t>();
@@ -506,7 +513,7 @@ TEST_CASE("two in-place editors and the lower zone's key editor have menus and s
 		[&]
 		{
 			const Json found = f.elements(f.editor() + " .in-place-active-part");
-			return !found.empty() && found.at(0).value("text", std::string()) == "More";
+			return !found.empty() && found.at(0).value("text", std::string()) == "A & B";
 		}));
 	CHECK(viewOf(stringsView).at("activePart") == stringsPart);
 
@@ -1176,13 +1183,38 @@ TEST_CASE("an in-place editor's notes stay under the ruler across a tempo change
 	f.settle(2);
 	f.display.zoomIn();
 	f.settle(2);
-	f.display.scrollTo(1.0);
+	// From the part's start: up to its third beat, 5.25 seconds, in a window 1024 pixels wide too, as on CI.
+	f.display.scrollTo(2.0);
 	f.settle(2);
 	// The part's box and the velocity lane's bars lie on the tempo map too.
 	const Json partBox = f.box(f.editor() + " .editor-part[part=\"" + std::to_string(f.part) + "\"]");
 	CHECK(std::abs(partBox.at("x").get<double>() + partBox.at("width").get<double>() - f.timelineX(2 * g_bar)) <= 1.5);
 	const Json bar = f.box(f.editor() + " .controller-bar[note=\"" + std::to_string(f.notes[1]) + "\"]");
 	CHECK(std::abs(bar.at("x").get<double>() - f.timelineX(g_bar + g_quarter)) <= 1.5);
+	// So do the grid's lines (#2895), here the beats', on an axis in seconds; the ruler and the project cursor are the
+	// project window's.
+	auto* beats = dynamic_cast<ui::EventLanes*>(
+		f.app.main().context().GetRootElement()->QuerySelector(f.editor() + " .key-editor-grid .grid-beats"));
+	REQUIRE(beats != nullptr);
+	const auto lineAt = [&](int64_t ticks)
+	{
+		const Json grid = f.box(f.editor() + " .key-editor-grid");
+		const double from = std::stod(beats->GetAttribute<Rml::String>("start", ""));
+		const double to = std::stod(beats->GetAttribute<Rml::String>("end", ""));
+		const std::vector<ui::TimeSpan>& lines = beats->lanes().at(0).events;
+		return std::any_of(lines.begin(), lines.end(),
+			[&](const ui::TimeSpan& line)
+			{
+				const double x =
+					grid.at("x").get<double>() + ((line.start - from) / (to - from) * grid.at("width").get<double>());
+				return std::abs(x - f.timelineX(ticks)) <= 1.5;
+			});
+	};
+	CHECK(lineAt(g_bar + g_quarter));
+	CHECK(lineAt(g_bar + (2 * g_quarter)));
+	CHECK_FALSE(lineAt(g_bar + (3 * g_quarter / 2)));
+	CHECK(f.elements(f.editor() + " .key-editor-ruler").empty());
+	CHECK(f.elements(f.editor() + " .project-cursor").empty());
 	// A click lands where the ruler has its time: on the second note, after the tempo change.
 	f.scroll(64);
 	f.click(f.at(g_bar + g_quarter + (g_quarter / 2), 64));
@@ -1302,6 +1334,36 @@ TEST_CASE("quantizing in an in-place editor quantizes its notes, not the project
 	};
 	REQUIRE(f.app.waitUntil([&] { return position(67) == 2 * g_quarter; }));
 	CHECK(position(69) == (3 * g_quarter) + 7);
+}
+
+TEST_CASE("Edit > Delete with an in-place editor focused deletes its selected notes, not the selected part", "[ui]")
+{
+	// #3004.
+	Fixture f;
+	f.app.keys().run("editor.openInPlace", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return f.elements(f.editor() + " .key-note").size() == 2; }));
+	f.settle(2);
+	f.display.select({f.part});
+	f.scroll(62);
+	f.click(f.note(f.notes[1]));
+	REQUIRE(f.app.waitUntil([&] { return f.has(f.note(f.notes[1]), "selected"); }));
+	CHECK(f.display.selection() == std::vector<uint64_t>{f.part});
+
+	const std::string item = "#edit-menu menuitem[command=\"edit.delete\"]";
+	const auto disabled = [&] { return f.elements(item).at(0).at("attributes").contains("disabled"); };
+	REQUIRE(f.app.waitUntil([&] { return !disabled(); }));
+	f.click("#menu-bar button[menu=edit-menu]");
+	f.click(item);
+	const auto left = [&] { return f.app.call("project.get").at("midiParts").at(0).at("notes"); };
+	REQUIRE(f.app.waitUntil([&] { return left().size() == 1; }));
+	CHECK(left().at(0).at("id") == f.notes[0]);
+	CHECK(f.app.call("project.get").at("midiParts").size() == 1);
+	CHECK(f.display.selection() == std::vector<uint64_t>{f.part});
+
+	// With nothing selected there, it has nothing to delete, whatever the project window has selected. The menu bar
+	// took the keyboard focus, which a click on the empty grid brings back.
+	f.click(f.at(g_bar + (2 * g_quarter) + (g_sixteenth / 2), 62));
+	CHECK(f.app.waitUntil(disabled));
 }
 
 TEST_CASE("Open In-Place Editor and Edit In-Place wait for a MIDI or instrument track to be selected", "[ui]")
@@ -1617,8 +1679,9 @@ TEST_CASE("the in-place editor's toolbar and info line have setup panes", "[ui]"
 		std::vector<std::string>{"parts", "tools", "transpose", "stepInput", "autoSelect", "acousticFeedback",
 			"lengthQuantize", "insertVelocity", "eventColors", "expression", "transpositions"});
 	CHECK(docking.sections("project", "inPlaceInfoLine") ==
-		std::vector<std::string>{"start", "end", "length", "pitch", "articulations", "velocity", "releaseVelocity",
-			"channel", "controllerType", "controllerStart", "controllerValue", "controllerChannel", "curveType"});
+		std::vector<std::string>{"start", "end", "length", "pitch", "articulations", "lyric", "velocity",
+			"releaseVelocity", "channel", "controllerType", "controllerStart", "controllerValue", "controllerChannel",
+			"curveType"});
 
 	// The toolbar's pane hides Event Colors.
 	f.app.ui().click(std::nullopt, ui::Target{f.editor() + " .key-tool[key-tool=erase]", 0, std::nullopt},
@@ -1671,4 +1734,37 @@ TEST_CASE("the in-place editor's lane values in the track's row follow the playb
 	f.app.call("audio.render", {{"frames", 30000}}); // a quarter is 24000 frames
 	REQUIRE(f.app.waitUntil([&] { return value() == "0"; }));
 	f.app.call("transport.stop");
+}
+
+TEST_CASE("the in-place editor's part controls and their menus have no untranslated text in pseudo mode", "[ui]")
+{
+	Fixture f(true);
+	f.app.call("editor.inPlace", {{"tracks", {f.track}}, {"open", true}});
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(f.editor() + " .in-place-active-part").empty(); }));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("menu[id^=\"in-place-editing-mode-menu\"]").empty(); }));
+	// Hidden elements still have their text and tooltips audited.
+	const auto reveal = [](Json& node, auto&& self) -> void
+	{
+		if (!node.is_object())
+			return;
+		if (node.contains("visible"))
+			node["visible"] = true;
+		if (const auto children = node.find("children"); children != node.end())
+			for (Json& child : *children)
+				self(child, self);
+	};
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = f.app.ui().dom(std::nullopt, selector, 16).at("elements");
+		REQUIRE(found.size() == 1);
+		Json shown = found.at(0);
+		reveal(shown, reveal);
+		INFO(selector << ": " << shown.dump());
+		CHECK(test::translatedTree(shown));
+	};
+	audit(f.editor() + " .toolbar-section[section=\"parts\"]");
+	audit("menu[id^=\"in-place-editing-mode-menu\"]");
+	audit("menu[id^=\"in-place-active-part-menu\"]");
+	// The parts' names stay as the user wrote them, so the menu shows them untranslated on purpose.
+	CHECK(!f.elements("menu[id^=\"in-place-active-part-menu\"] menuitem[data-i18n-user]").empty());
 }

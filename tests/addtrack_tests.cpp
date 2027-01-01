@@ -8,6 +8,8 @@
 #include "engine/time/tempomap.h"
 #include "mcp/server.h"
 #include "ui/automation.h"
+#include "ui/enginebinding.h"
+#include "ui/eventdisplay.h"
 #include "ui/shell.h"
 #include "ui/tracklist.h"
 
@@ -149,6 +151,40 @@ namespace
 	};
 }
 
+TEST_CASE("the add track dialog gives a mono audio track one channel of a stereo input bus", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	click(app, "#add-track");
+	REQUIRE(app.waitUntil([&app] { return open(app); }));
+	const auto inputs = [&app]
+	{
+		std::vector<std::string> texts;
+		for (const Json& option : test::selectOptions(app, "#track-input"))
+			texts.push_back(option.at("text").get<std::string>());
+		return texts;
+	};
+	const std::vector<std::string> busses{"No Bus", "Stereo In"};
+	CHECK(inputs() == busses);
+	choose(app, "#track-format", -1); // mono, before stereo
+	CHECK(inputs() == std::vector<std::string>{"No Bus", "Stereo In", "Stereo In - Left", "Stereo In - Right"});
+	CHECK(test::selectedOption(app, "#track-input") == "Stereo In");
+	choose(app, "#track-input", 2);
+	CHECK(test::selectedOption(app, "#track-input") == "Stereo In - Right");
+
+	// Another configuration has whole busses again, with the bus kept.
+	choose(app, "#track-format", 1);
+	CHECK(inputs() == busses);
+	CHECK(test::selectedOption(app, "#track-input") == "Stereo In");
+	choose(app, "#track-format", -1);
+	choose(app, "#track-input", 2);
+	click(app, "#add-track-confirm");
+	REQUIRE(app.waitUntil([&app] { return !open(app); }));
+	const Json channel = app.call("project.get").at("channels").at(0);
+	CHECK(channel.at("format") == "mono");
+	CHECK(channel.at("inputChannel") == 1);
+}
+
 TEST_CASE("the add track dialog adds every track type as MCP's track_add does", "[ui]")
 {
 	test::UiApp app({900, 640});
@@ -263,18 +299,27 @@ TEST_CASE("the add track dialog shows what the engine refuses and stays open", "
 TEST_CASE("Group and Effect Track to Selected Tracks route the selected tracks into the new track", "[ui]")
 {
 	test::UiApp app({900, 640});
-	app.appUi().showProject();
+	const ui::EventDisplay& display = app.appUi().showProject();
 	const Json first = app.call("track.add", {{"type", "audio"}});
 	const Json second = app.call("track.add", {{"type", "audio"}});
 	app.call("track.add", {{"type", "audio"}});
-	// Selected once the track list shows them.
-	REQUIRE(app.waitUntil(
-		[&]
-		{
-			app.appUi().trackList()->select(
-				{first.at("track").at("id").get<uint64_t>(), second.at("track").at("id").get<uint64_t>()});
-			return app.appUi().trackList()->selection().size() == 2;
-		}));
+	// Selects the two tracks once the track list shows all of the project's. The dialog selects what it adds (#2920).
+	const auto selectBoth = [&]
+	{
+		const size_t count = app.call("project.get").at("tracks").size();
+		REQUIRE(app.waitUntil(
+			[&]
+			{
+				const Json& shown = display.project();
+				return shown.is_object() && shown.at("tracks").size() == count && app.appUi().binding().waiting() == 0;
+			}));
+		app.shell().step(std::chrono::milliseconds(0));
+		app.appUi().trackList()->select(
+			{first.at("track").at("id").get<uint64_t>(), second.at("track").at("id").get<uint64_t>()});
+		app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(app.appUi().trackList()->selection().size() == 2);
+	};
+	selectBoth();
 	const auto channel = [&app](const Json& added)
 	{
 		const Json channels = app.call("project.get").at("channels");
@@ -301,6 +346,7 @@ TEST_CASE("Group and Effect Track to Selected Tracks route the selected tracks i
 			CHECK(track.at("name") == "FX");
 
 	// Group Track to Selected Tracks: they play into the new group, below the lower one.
+	selectBoth();
 	app.keys().run("track.addGroupToSelected", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&app] { return open(app); }));
 	click(app, "#add-track-confirm");
@@ -313,6 +359,7 @@ TEST_CASE("Group and Effect Track to Selected Tracks route the selected tracks i
 	// Count 2: the tracks play into the first of the new groups, and with Keep Dialog Open the next Add Track routes
 	// nothing either.
 	const size_t before = project.at("tracks").size();
+	selectBoth();
 	app.keys().run("track.addGroupToSelected", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&app] { return open(app); }));
 	setCount(app, 2);
@@ -336,6 +383,7 @@ TEST_CASE("Group and Effect Track to Selected Tracks route the selected tracks i
 	project = app.call("project.get");
 	for (const Json& track : project.at("tracks"))
 		channels.push_back(track.at("channel"));
+	selectBoth();
 	app.keys().run("track.addEffectToSelected", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&app] { return open(app); }));
 	setCount(app, 2);
@@ -358,6 +406,7 @@ TEST_CASE("Group and Effect Track to Selected Tracks route the selected tracks i
 
 	// VCA Track to Selected Tracks (p. 517): a VCA fader that controls a new link group of their channels, here in
 	// the project's VCA folder (p. 154).
+	selectBoth();
 	app.keys().run("track.addVcaToSelected", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&app] { return open(app); }));
 	CHECK(elements(app, "#track-types").at(0).at("attributes").at("value") == "vca");
@@ -696,6 +745,77 @@ TEST_CASE("the add track dialog offers scanned third-party instruments from the 
 		}));
 	listed = options();
 	CHECK(std::find(listed.begin(), listed.end(), "test:synth") == listed.end());
+	click(app, "#add-track-cancel");
+	REQUIRE(app.waitUntil([&app] { return !open(app); }));
+}
+
+TEST_CASE("the add track dialog offers the external instruments that are set up", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	app.call("externalInstrument.add", {{"name", "Lead"}});
+	app.call("externalInstrument.add", {{"name", "Pad"}});
+	const auto options = [&app]
+	{
+		std::vector<std::string> values;
+		for (const Json& option : test::selectOptions(app, "#track-instrument"))
+			values.push_back(option.at("value").get<std::string>());
+		return values;
+	};
+	const auto text = [&app](const std::string& value)
+	{
+		for (const Json& option : test::selectOptions(app, "#track-instrument"))
+			if (option.at("value") == value)
+				return option.at("text").get<std::string>();
+		return std::string();
+	};
+
+	click(app, "#add-track");
+	REQUIRE(app.waitUntil([&app] { return open(app); }));
+	page(app, "instrument");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const std::vector<std::string> listed = options();
+			return std::find(listed.begin(), listed.end(), "externalInstrument:Lead") != listed.end();
+		}));
+	const std::vector<std::string> listed = options();
+	CHECK(std::find(listed.begin(), listed.end(), "externalInstrument:Pad") != listed.end());
+	// The tag beside its name says it is hardware, not a plugin (reference manual p. 49).
+	CHECK_THAT(text("externalInstrument:Lead"), ContainsSubstring("Lead"));
+	CHECK_THAT(text("externalInstrument:Lead"), ContainsSubstring("External"));
+
+	// Choosing one adds an instrument track that plays it.
+	const auto lead = std::find(listed.begin(), listed.end(), "externalInstrument:Lead");
+	click(app, "#track-instrument");
+	for (auto option = listed.begin(); option != lead; ++option)
+		app.ui().key(std::nullopt, "Down");
+	click(app, "#track-instrument");
+	setName(app, "Brass");
+	click(app, "#add-track-confirm");
+	REQUIRE(app.waitUntil([&app] { return !open(app); }));
+	const Json project = app.call("project.get");
+	bool created = false;
+	for (const Json& track : project.at("tracks"))
+		if (track.at("type") == "instrument" && track.at("name") == "Brass")
+			for (const Json& channel : project.at("channels"))
+				if (channel.at("id") == track.at("channel"))
+					created = channel.at("instrument") == "externalInstrument:Lead";
+	CHECK(created);
+
+	// An instrument that isn't set up any more is no choice any more; the one that is still is.
+	app.call("externalInstrument.remove", {{"name", "Pad"}});
+	click(app, "#add-track");
+	REQUIRE(app.waitUntil([&app] { return open(app); }));
+	page(app, "instrument");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const std::vector<std::string> shown = options();
+			return std::find(shown.begin(), shown.end(), "externalInstrument:Pad") == shown.end();
+		}));
+	const std::vector<std::string> remaining = options();
+	CHECK(std::find(remaining.begin(), remaining.end(), "externalInstrument:Lead") != remaining.end());
 	click(app, "#add-track-cancel");
 	REQUIRE(app.waitUntil([&app] { return !open(app); }));
 }

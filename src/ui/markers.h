@@ -57,6 +57,7 @@ namespace gnubase::ui
 			uint64_t id = 0;
 			bool marker = false;
 			bool linear = false; // a marker track's time base
+			bool hidden = false; // hidden in the Visibility tab (trackVisibility.set)
 			std::string name;
 		};
 
@@ -84,7 +85,8 @@ namespace gnubase::ui
 	// The user setting ui.markerLines as a mode: anything but "all" and "off" is the active marker track's.
 	MarkerLineMode markerLineMode(const engine::Json& value);
 	// The times in seconds that the marker lines of a mode are at, in timeline order: the markers' positions and the
-	// start and end of cycle markers. The key editor draws its marker lines at them too (ui/keyeditor.h).
+	// start and end of cycle markers, of the marker tracks that the Visibility tab doesn't hide (reference manual
+	// pp. 422, 426). The key editor draws its marker lines at them too (ui/keyeditor.h).
 	std::vector<double> markerLineTimes(const ProjectMarkers& markers, MarkerLineMode mode);
 
 	// Draws the markers into an event display (ui/eventdisplay.h) and follows the project through the binding, reading

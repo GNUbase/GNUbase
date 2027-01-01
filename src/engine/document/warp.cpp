@@ -6,6 +6,8 @@
 
 #include "engine/audio/playback.h"
 #include "engine/audiofile/audiofile.h"
+#include "engine/document/chordtrack.h"
+#include "engine/document/pitchsegments.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
@@ -16,6 +18,7 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -43,6 +46,12 @@ namespace gnubase::engine
 		{
 			return {{"type", "object"}, {"properties", std::move(properties)}, {"required", required},
 				{"additionalProperties", false}};
+		}
+
+		// A limit as text: 0.25, 4.
+		std::string limitText(double value)
+		{
+			return value == std::floor(value) ? std::to_string(std::llround(value)) : Json(value).dump();
 		}
 
 		const MediaFile& mediaOf(const Project& project, const Clip& clip)
@@ -143,17 +152,30 @@ namespace gnubase::engine
 				[](const BeatEdit& a, const BeatEdit& b) { return a.beat < b.beat; });
 		}
 
-		// Real-time warping stretches audio up to 4 times and squeezes it to a quarter (dsp::WarpReader): no section
-		// between two markers, or a marker and the clip's end, may go beyond.
-		void checkRatio(const WarpMarker& from, const WarpMarker& to)
+		// Real-time warping stretches audio within its preset's range (dsp::WarpReader), 4 times to a quarter as long
+		// for most: no section between two markers, or a marker and the clip's end, may go beyond.
+		void checkRatio(const WarpMarker& from, const WarpMarker& to, const ClipWarp& warp)
 		{
-			const double ratio =
-				static_cast<double>(to.target - from.target) / static_cast<double>(to.position - from.position);
-			require(ratio >= dsp::g_minRealtimeRatio && ratio <= dsp::g_maxRealtimeRatio,
-				"warp markers can stretch the audio up to 4 times as long and squeeze it to a quarter: the audio "
-				"from " +
+			const dsp::StretchLimits limits = realtimeLimits(warp);
+			const double ratio = warp.stretch * static_cast<double>(to.target - from.target) /
+				static_cast<double>(to.position - from.position);
+			require(ratio >= limits.minRatio && ratio <= limits.maxRatio,
+				"the " + warp.preset + " preset can stretch audio in real time to " + limitText(limits.minRatio) +
+					" to " + limitText(limits.maxRatio) + " times as long: the audio from " +
 					std::to_string(from.position) + " to " + std::to_string(to.position) + " would play " +
 					std::to_string(ratio) + " times as long");
+		}
+
+		// All sections, for another preset, if its range is narrower than the one before it had.
+		void checkRatios(const ClipWarp& warp, time::Samples length, const dsp::StretchLimits& before)
+		{
+			const dsp::StretchLimits limits = realtimeLimits(warp);
+			if (limits.minRatio <= before.minRatio && limits.maxRatio >= before.maxRatio)
+				return;
+			WarpMarker from;
+			for (const WarpMarker& marker : warp.markers)
+				checkRatio(std::exchange(from, marker), marker, warp);
+			checkRatio(from, {length, length}, warp);
 		}
 
 		WarpMarker& markerAt(ClipWarp& warp, time::Samples position)
@@ -190,12 +212,15 @@ namespace gnubase::engine
 		// Renders what the event plays of its clip, warped as it plays and with the clip's fades where playback puts
 		// them (warpedClipEdges), into a 32-bit float WAV file.
 		AudioFileInfo renderWarped(const MediaFile& media, const Clip& clip, std::vector<dsp::WarpPoint> map,
-			dsp::StretchPreset preset, const fs::path& path)
+			const dsp::StretchAlgorithm& algorithm, const std::vector<dsp::PitchPoint>& pitch,
+			const std::vector<dsp::FormantPoint>& formants, const std::vector<dsp::GainPoint>& gains,
+			const fs::path& path)
 		{
 			const WarpedClipEdges edges = warpedClipEdges(clip, media.length, map);
 			const GainRamp fadeIn{edges.start, edges.fadeInEnd, clip.fadeIn, false};
 			const GainRamp fadeOut{edges.fadeOutStart, edges.end, clip.fadeOut, true};
-			dsp::WarpReader reader(AudioFileReader::open(media.path), std::move(map), preset);
+			dsp::WarpReader reader(
+				AudioFileReader::open(media.path), std::move(map), algorithm, pitch, 0, formants, gains);
 			const AudioFileInfo& info = reader.info();
 			fs::create_directories(path.parent_path());
 			WriteOptions options;
@@ -234,6 +259,44 @@ namespace gnubase::engine
 		}
 	}
 
+	std::vector<dsp::WarpPoint> clipWarpMap(const ClipWarp& warp, time::Samples length)
+	{
+		return markerMap(warp, static_cast<double>(length));
+	}
+
+	dsp::StretchAlgorithm stretchAlgorithm(const ClipWarp& warp)
+	{
+		return {dsp::stretchPresetFromString(warp.preset).value_or(dsp::StretchPreset::Quality),
+			{warp.window, warp.smear}, warp.formantShift};
+	}
+
+	dsp::StretchLimits realtimeLimits(const ClipWarp& warp)
+	{
+		return dsp::stretchLimits(stretchAlgorithm(warp).preset, dsp::StretchMode::RealTime);
+	}
+
+	const char* const g_stretchParametersText =
+		"The spectral presets are for factors of up to 100 and sound design: spectral keeps tones clean and smears "
+		"attacks, smear leaves only the color of the sound. window (ms, 10 to 1000, default 100) is how much audio "
+		"their spectra span, longer being smoother; smear (0 to 100 %, default 50) how long the smear preset holds "
+		"what sounded, 100 freezing it. formantShift (semitones, -24 to 24, default 0) shifts the spectral envelope on "
+		"its own, with the presets quality, efficient, spectral and smear. ";
+
+	dsp::StretchAlgorithm stretchAlgorithmFrom(const Json& parameters, dsp::StretchAlgorithm algorithm)
+	{
+		algorithm.preset = dsp::stretchPresetFromString(parameters.value("preset", std::string()))
+							   .value_or(algorithm.preset); // the schemas only let known names through
+		algorithm.spectral.window = parameters.value("window", algorithm.spectral.window);
+		algorithm.spectral.smear = parameters.value("smear", algorithm.spectral.smear);
+		algorithm.formantShift = parameters.value("formantShift", algorithm.formantShift);
+		require(algorithm.spectral.window >= dsp::g_minSpectralWindow &&
+				algorithm.spectral.window <= dsp::g_maxSpectralWindow,
+			"window must be from 10 to 1000 ms");
+		require(algorithm.spectral.smear >= 0.0 && algorithm.spectral.smear <= 100.0, "smear must be from 0 to 100");
+		require(std::abs(algorithm.formantShift) <= dsp::g_maxFormantShift, "formantShift must be from -24 to 24");
+		return algorithm;
+	}
+
 	void checkMarkers(ClipWarp& warp, time::Samples length, const std::vector<WarpMarker>& unchanged)
 	{
 		std::sort(warp.markers.begin(), warp.markers.end(),
@@ -268,11 +331,11 @@ namespace gnubase::engine
 				"warp markers can't pass each other: the marker at " + std::to_string(marker.position) +
 					" must go after " + std::to_string(before.target));
 			if (!asBefore(before, marker))
-				checkRatio(before, marker);
+				checkRatio(before, marker, warp);
 			before = marker;
 		}
 		if (const WarpMarker end{length, length}; !asBefore(before, end))
-			checkRatio(before, end);
+			checkRatio(before, end, warp);
 	}
 
 	EventWarp::EventWarp(const Project& project, const AudioEvent& event)
@@ -286,7 +349,7 @@ namespace gnubase::engine
 	EventWarp::EventWarp(const ClipWarp& warp, double definitionTempo, double mediaLength, double mediaSampleRate,
 		double sampleRate, const time::TempoMap& tempo, time::Position eventPosition, double eventOffset,
 		double eventLength)
-		: m_tempo(&tempo), m_sampleRate(sampleRate), m_ratio(sampleRate / mediaSampleRate),
+		: m_tempo(&tempo), m_sampleRate(sampleRate), m_ratio(sampleRate / mediaSampleRate), m_stretch(warp.stretch),
 		  m_framesPerBeat(mediaSampleRate * 60.0 / (definitionTempo > 0.0 ? definitionTempo : 1.0)),
 		  m_eventOffset(eventOffset), m_eventLength(eventLength), m_musical(warp.musical),
 		  m_markers(markerMap(warp, mediaLength))
@@ -325,8 +388,15 @@ namespace gnubase::engine
 	{
 		const double warpedAt = warpedFrame(frame);
 		if (!m_musical)
-			return (warpedAt - m_startFrame) * m_ratio;
-		return samplesAt(beatAt(warpedAt) - m_startBeat) - m_startSamples;
+			return (warpedAt - m_startFrame) * m_ratio * m_stretch;
+		return samplesAt((beatAt(warpedAt) - m_startBeat) * m_stretch) - m_startSamples;
+	}
+
+	double EventWarp::unstretchedLength() const
+	{
+		const double end = warpedFrame(m_eventOffset + m_eventLength);
+		return m_musical ? (beatAt(end) - m_startBeat) * static_cast<double>(time::g_ticksPerQuarter)
+						 : (end - m_startFrame) * m_ratio;
 	}
 
 	double EventWarp::frameAt(double samples) const
@@ -418,7 +488,7 @@ namespace gnubase::engine
 
 	bool warped(const Clip& clip)
 	{
-		return clip.warp.musical || !clip.warp.markers.empty();
+		return clip.warp.musical || !clip.warp.markers.empty() || clip.warp.stretch != 1.0;
 	}
 
 	namespace
@@ -436,7 +506,9 @@ namespace gnubase::engine
 			return warp.tempo;
 		// The events that play decide, so that they play as before. Without one, inactive track versions' events do:
 		// they play the clip as soon as their version is active (#1461, #1534).
-		return tempo.bpmAt(starts.playing.value_or(starts.inactive.value_or(0)));
+		// The audio of a stretched clip is that much faster than it plays (#2872).
+		const double bpm = tempo.bpmAt(starts.playing.value_or(starts.inactive.value_or(0)));
+		return warp.stretch == 1.0 ? bpm : std::clamp(bpm * warp.stretch, 1.0, g_maxTempo);
 	}
 
 	double definitionTempo(const Project& project, const Clip& clip)
@@ -481,6 +553,295 @@ namespace gnubase::engine
 		return tempos;
 	}
 
+	StretchRoom stretchRoom(const Project& project, const AudioEvent& event)
+	{
+		const Clip& clip = project.clips.at(event.clip);
+		const EventWarp warp(project, event);
+		double shortest = 1.0;
+		double longest = 1.0;
+		const auto count = [&shortest, &longest](double ratio)
+		{
+			shortest = std::min(shortest, ratio);
+			longest = std::max(longest, ratio);
+		};
+		const std::vector<dsp::WarpPoint> map =
+			markerMap(clip.warp, static_cast<double>(mediaOf(project, clip).length));
+		for (size_t i = 1; i < map.size(); ++i)
+		{
+			count((map[i].target - map[i - 1].target) / (map[i].source - map[i - 1].source));
+			// In musical mode the tempo stretches what the event plays of the section too: on average over it. The
+			// markers count alone as well, as checkMarkers has them.
+			const double from = std::max(map[i - 1].source, static_cast<double>(event.offset));
+			const double to = std::min(map[i].source, static_cast<double>(event.offset + event.length));
+			if (clip.warp.musical && from < to)
+				count((warp.offset(to) - warp.offset(from)) / ((to - from) * warp.ratio() * clip.warp.stretch));
+		}
+		// A little within the range, so that rounding in the warp map doesn't leave it.
+		constexpr double inside = 1e-9;
+		const dsp::StretchLimits limits = realtimeLimits(clip.warp);
+		return {clip.warp.musical, warp.unstretchedLength(),
+			std::min(clip.warp.stretch, limits.minRatio / shortest * (1.0 + inside)),
+			std::max(clip.warp.stretch, limits.maxRatio / longest * (1.0 - inside))};
+	}
+
+	HeardMap heardMap(
+		const std::vector<dsp::WarpPoint>& old, const std::function<double(double)>& at, std::vector<double> breaks)
+	{
+		const double oldEnd = old.back().source;
+		// Step back past what rounding through the processes can undo.
+		const auto left = [&at](double frame) { return at(frame - 0.001); };
+		breaks.erase(std::remove_if(breaks.begin(), breaks.end(),
+						 [oldEnd](double frame) { return frame <= 0.0 || frame >= oldEnd; }),
+			breaks.end());
+		std::sort(breaks.begin(), breaks.end());
+		// Where audio was heard, to where it is heard now: each stretch of it is as many times as long as its frames.
+		HeardMap heard;
+		heard.map.push_back({0.0, at(0.0)});
+		double from = 0.0;
+		const auto stretchTo = [&](double to, double atTo)
+		{
+			const double startTarget = dsp::warpTarget(old, from);
+			const double end = dsp::warpTarget(old, to);
+			heard.map.push_back(
+				{end, heard.map.back().target + ((end - startTarget) * (atTo - at(from)) / (to - from))});
+			from = to;
+		};
+		for (const double frame : breaks)
+		{
+			if (frame - from < 1e-6)
+				continue;
+			const double atLeft = left(frame);
+			stretchTo(frame, atLeft);
+			// Audio inserted at frame moves everything after it right by the frames inserted; it doesn't stretch what
+			// comes before it.
+			if (const double jump = at(frame) - atLeft; jump > 0.5)
+			{
+				const dsp::WarpPoint last = heard.map.back();
+				heard.map.push_back({last.source, last.target + jump});
+			}
+			heard.breaks.push_back(heard.map.back().source);
+		}
+		stretchTo(oldEnd, left(oldEnd));
+		return heard;
+	}
+
+	void moveWarp(ClipWarp& warp, const std::function<double(double)>& at, std::vector<double> breaks,
+		time::Samples oldLength, time::Samples length, double sampleRate)
+	{
+		const auto oldEnd = static_cast<double>(oldLength);
+		constexpr double below = -std::numeric_limits<double>::infinity();
+		// Step back past what rounding through the processes can undo.
+		const auto left = [&at](double frame) { return at(frame - 0.001); };
+		const std::vector<dsp::WarpPoint> old = markerMap(warp, oldEnd);
+		const auto slope = [&old](double frame, bool after)
+		{
+			const auto next = after
+				? std::upper_bound(old.begin(), old.end(), frame,
+					  [](double value, const dsp::WarpPoint& point) { return value < point.source; })
+				: std::lower_bound(old.begin(), old.end(), frame,
+					  [](const dsp::WarpPoint& point, double value) { return point.source < value; });
+			size_t index = static_cast<size_t>(next - old.begin());
+			if (index > 0)
+				--index;
+			index = std::min(index, old.size() - 2);
+			return (old[index + 1].target - old[index].target) / (old[index + 1].source - old[index].source);
+		};
+		struct Splice
+		{
+			double position = 0.0; // where the inserted audio starts in the new clip
+			double end = 0.0;      // where it ends
+			double oldTarget = 0.0;
+			double oldPosition = 0.0;
+			bool markerAtStart = false;
+		};
+		std::sort(breaks.begin(), breaks.end());
+		// Audio removed at the clip's end leaves the warp, grid and markers in front of it as they were.
+		const auto preservesPrefix = [&]()
+		{
+			if (length > oldLength)
+				return false;
+			const auto newEnd = static_cast<double>(length);
+			if (std::abs(at(newEnd) - newEnd) > 0.5)
+				return false;
+			return std::all_of(breaks.begin(), breaks.end(),
+				[&](double frame)
+				{
+					if (frame <= 0.0 || frame > newEnd)
+						return true;
+					return std::abs(left(frame) - frame) <= 0.5 && std::abs(at(frame) - frame) <= 0.5;
+				});
+		};
+		if (preservesPrefix())
+		{
+			std::vector<WarpMarker> markers;
+			for (const WarpMarker& marker : warp.markers)
+				if (marker.position < length && marker.target < length)
+					markers.push_back(marker);
+			warp.markers = std::move(markers);
+			warp.quantizeOrigin.reset();
+			warp.created.clear();
+			warp.gridStart = std::min<time::Samples>(warp.gridStart, length - 1);
+			std::vector<BeatEdit> beats;
+			for (const BeatEdit& edit : warp.beats)
+				if (edit.frame > warp.gridStart && edit.frame < length)
+					beats.push_back(edit);
+			warp.beats = std::move(beats);
+			return;
+		}
+		std::vector<Splice> splices;
+		double lastBreak = 0.0;
+		for (const double frame : breaks)
+		{
+			if (frame <= 0.0 || frame >= oldEnd || frame - lastBreak <= 1e-6)
+				continue;
+			lastBreak = frame;
+			const double atLeft = left(frame);
+			const double atRight = at(frame);
+			if (atRight - atLeft <= 0.5)
+				continue;
+			Splice splice;
+			splice.position = atLeft;
+			splice.end = atRight;
+			splice.oldPosition = frame;
+			splice.oldTarget = dsp::warpTarget(old, frame);
+			splice.markerAtStart =
+				std::any_of(warp.markers.begin(), warp.markers.end(), [frame](const WarpMarker& marker)
+					{ return std::abs(static_cast<double>(marker.position) - frame) <= 0.5; });
+			splices.push_back(splice);
+		}
+		HeardMap heard = heardMap(old, at, std::move(breaks));
+		std::vector<double> bends = std::move(heard.breaks);
+		const auto heardLeft = [&heard](double source)
+		{
+			if (source >= heard.map.back().source)
+				return heard.map.back().target;
+			return dsp::warpTarget(heard.map, std::nextafter(source, below));
+		};
+		// Shorter audio can bring anchors together: only those that still come one after the other stay.
+		WarpMarker before;
+		double lastKept = 0.0; // the target it had
+		std::vector<WarpMarker> markers;
+		for (const WarpMarker& marker : warp.markers)
+		{
+			const auto target = static_cast<double>(marker.target);
+			const WarpMarker next{std::llround(at(static_cast<double>(marker.position))),
+				std::llround(dsp::warpTarget(heard.map, target))};
+			if (next.position <= before.position || next.target <= before.target || next.position >= length ||
+				next.target >= length)
+				continue;
+			markers.push_back(next);
+			before = next;
+			lastKept = target;
+		}
+		// The clip's end always plays at its end, so a section behind the last marker kept can be heard elsewhere than
+		// the map says. The grid goes by the clip's new warp then, which bends at that marker, to stay on the audio.
+		const double oldEndLeft = left(oldEnd);
+		const bool mapped =
+			markers.size() == warp.markers.size() && std::abs(heard.map.back().target - oldEndLeft) <= 2.0;
+		if (!mapped)
+			for (const WarpMarker& marker : warp.markers)
+				if (static_cast<double>(marker.target) >= lastKept)
+					bends.push_back(static_cast<double>(marker.target));
+		// An insertion at the end of the clip leaves all audio in front where it was; a marker at the old end keeps
+		// the stretch before it and lets what comes after follow one to one.
+		if (static_cast<double>(length) > oldEndLeft + 0.5 && oldEndLeft > 0.5 &&
+			oldEndLeft < static_cast<double>(length) - 0.5 && std::abs(slope(oldEnd, false) - 1.0) > 1e-12)
+			markers.push_back({std::llround(oldEndLeft), std::llround(heardLeft(oldEnd))});
+		for (const Splice& splice : splices)
+		{
+			const double atLeft = heardLeft(splice.oldTarget);
+			if (splice.position > 0.5 && splice.position < static_cast<double>(length) - 0.5 &&
+				std::abs(slope(splice.oldPosition, false) - 1.0) > 1e-12)
+				markers.push_back({std::llround(splice.position), std::llround(atLeft)});
+			if (splice.end > 0.5 && splice.end < static_cast<double>(length) - 0.5 && !splice.markerAtStart &&
+				std::abs(slope(splice.oldPosition, true) - 1.0) > 1e-12)
+				markers.push_back(
+					{std::llround(splice.end), std::llround(dsp::warpTarget(heard.map, splice.oldTarget))});
+		}
+		std::sort(markers.begin(), markers.end(), [](const WarpMarker& a, const WarpMarker& b)
+			{ return std::tie(a.position, a.target) < std::tie(b.position, b.target); });
+		{
+			std::vector<WarpMarker> settled;
+			settled.reserve(markers.size());
+			WarpMarker keptBefore;
+			for (const WarpMarker& marker : markers)
+			{
+				if (marker.position <= keptBefore.position || marker.target <= keptBefore.target ||
+					marker.position >= length || marker.target >= length)
+					continue;
+				settled.push_back(marker);
+				keptBefore = marker;
+			}
+			markers = std::move(settled);
+		}
+		warp.markers = std::move(markers);
+		warp.quantizeOrigin.reset();
+		warp.created.clear();
+		const std::vector<dsp::WarpPoint> now = markerMap(warp, static_cast<double>(length));
+		const auto moved = [&](double frame)
+		{ return mapped ? dsp::warpTarget(heard.map, frame) : dsp::warpTarget(now, at(dsp::warpSource(old, frame))); };
+		const auto gridStart = static_cast<double>(warp.gridStart);
+		const time::Samples newStart = std::min<time::Samples>(std::llround(moved(gridStart)), length - 1);
+		if (warp.tempo <= 0.0)
+		{
+			warp.gridStart = newStart;
+			return;
+		}
+		const Definition grid(warp, warp.tempo, sampleRate);
+		std::map<int64_t, double> beats; // to their frames before the edit
+		for (const BeatEdit& edit : warp.beats)
+			beats[edit.beat] = static_cast<double>(edit.frame);
+		double last = gridStart;
+		for (const double frame : bends)
+		{
+			if (frame <= gridStart || frame >= oldEnd)
+				continue;
+			last = std::max(last, frame);
+			const double beat = grid.beatAt(frame);
+			const double low = std::floor(beat + 1e-6);
+			const double high = std::ceil(beat - 1e-6);
+			for (const double whole : {low, high})
+				if (whole > 0.0 && grid.frameAt(whole) < oldEnd)
+					beats.emplace(static_cast<int64_t>(whole), grid.frameAt(whole));
+			// An insertion that starts on a beat moves the audio of that beat behind it; pin the beat before too, so
+			// that the grid in front of the insertion stays where it was.
+			const bool insertion = std::any_of(splices.begin(), splices.end(),
+				[frame](const Splice& splice) { return std::abs(splice.oldTarget - frame) <= 0.5; });
+			if (low == high && insertion)
+			{
+				const double prior = low - 1.0;
+				if (prior > 0.0 && grid.frameAt(prior) < oldEnd)
+					beats.emplace(static_cast<int64_t>(prior), grid.frameAt(prior));
+			}
+		}
+		if (const double span = moved(oldEnd) - moved(last); last < oldEnd && span > 1e-6)
+		{
+			if (const double audioSpan = oldEnd - last; std::abs(span - audioSpan) > 0.5)
+				warp.tempo = std::clamp(warp.tempo * audioSpan / span, 1.0 / g_maxMovedTempo, g_maxMovedTempo);
+		}
+		warp.gridStart = newStart;
+		warp.beats.clear();
+		time::Samples previous = warp.gridStart;
+		for (const auto& [beat, frame] : beats)
+			if (const auto next = static_cast<time::Samples>(std::llround(moved(frame)));
+				next > previous && next < length)
+			{
+				warp.beats.push_back({beat, next});
+				previous = next;
+			}
+		// Beats back where the tempo puts them, as when the process that moved them goes, are no edited ones.
+		ClipWarp plain = warp;
+		plain.beats.clear();
+		const Definition even(plain, warp.tempo, sampleRate);
+		if (std::all_of(warp.beats.begin(), warp.beats.end(),
+				[&even](const BeatEdit& edit)
+				{
+					return std::abs(even.frameAt(static_cast<double>(edit.beat)) - static_cast<double>(edit.frame)) <=
+						1.0;
+				}))
+			warp.beats.clear();
+	}
+
 	double definitionBeatAt(const Project& project, const Clip& clip, double frame)
 	{
 		const MediaFile& media = mediaOf(project, clip);
@@ -523,6 +884,15 @@ namespace gnubase::engine
 		return map;
 	}
 
+	std::vector<dsp::WarpPoint> playedMap(const Project& project, const AudioEvent& event)
+	{
+		if (warped(project.clips.at(event.clip)))
+			return warpMap(project, event);
+		const auto offset = static_cast<double>(event.offset);
+		const auto length = static_cast<double>(std::max<time::Samples>(event.length, 1));
+		return {{offset, 0.0}, {offset + length, length}};
+	}
+
 	WarpedClipEdges warpedClipEdges(const Clip& clip, time::Samples length, const std::vector<dsp::WarpPoint>& map)
 	{
 		const auto at = [&map](time::Samples frame)
@@ -544,12 +914,13 @@ namespace gnubase::engine
 				{"beats",
 					{{"type", "array"},
 						{"items", objectSchema({{"beat", integer}, {"frame", integer}}, {"beat", "frame"})}}},
-				{"markers", markersSchema}, {"preset", preset},
+				{"markers", markersSchema}, {"stretch", number}, {"preset", preset}, {"window", number},
+				{"smear", number}, {"formantShift", number},
 				{"quantizeOrigin",
 					objectSchema(
 						{{"original", markersSchema}, {"quantized", markersSchema}}, {"original", "quantized"})},
 				{"created", ids}},
-			{"musical", "tempo", "beatsPerBar", "gridStart", "beats", "markers", "preset"});
+			{"musical", "tempo", "beatsPerBar", "gridStart", "beats", "markers", "stretch", "preset"});
 		const Json resultSchema = objectSchema({{"clip", integer}, {"warp", warpSchema}}, {"clip", "warp"});
 		const std::string warpText =
 			"A clip's warp has musical (musical mode: its beats follow the project's tempo), its definition: tempo "
@@ -557,13 +928,17 @@ namespace gnubase::engine
 			"precede the audio) and beats "
 			"(the beats, counted in quarters from the grid start, that Auto Adjust or Manual Adjust put elsewhere "
 			"than the tempo would, each at a clip frame), its free warp markers (each plays the audio at its "
-			"position where the clip frame target would play without it) and preset, the time stretch algorithm of "
-			"real-time warping; after warp quantizing also quantizeOrigin, the markers before it (original) and as it "
+			"position where the clip frame target would play without it), stretch (how many times as long all of it "
+			"plays on top of the others, 0.25 to 4, or 0.1 to 100 with the spectral presets, as event.resize with mode "
+			"timeStretch sets it) and preset, the time stretch algorithm of real-time warping, with window, smear and "
+			"formantShift; after warp quantizing also quantizeOrigin, the markers before it "
+			"(original) and as it "
 			"left them (quantized), and created, the positions of the markers quantize.createWarpMarkers made. Emits "
 			"clip.changed. Returns the clip's id and its warp.";
 		const std::string markerRules =
 			"Markers can't pass each other, and no section between two of them, or one and the clip's start or end, "
-			"may play more than 4 times or less than a quarter as long, the real-time stretcher's range; a section "
+			"may play more than 4 times or less than a quarter as long, the real-time stretcher's range (0.1 to 100 "
+			"times with the spectral presets); a section "
 			"that plays as it did, as in a project from before the range was checked, may stay beyond it. ";
 
 		addEdit(engine,
@@ -572,14 +947,16 @@ namespace gnubase::engine
 				"editor, the pool's Musical Mode column, reference manual pp. 616, 648-650): musical turns musical "
 				"mode on or off, which in a clip without a tempo takes the project's at the start of its first event "
 				"on the active track versions, or without one there on an inactive version, so that nothing changes "
-				"until the tempo does; tempo (1-999 BPM); bars and beats, its length from the "
+				"until the tempo does, and ends the clip's stretch, which its tempo takes the place of; tempo (1-999 "
+				"BPM); bars and beats, its length from the "
 				"grid start to its end in bars and quarters, which sets the tempo that makes it that long; "
 				"beatsPerBar (1-64); gridStart (a clip frame, 0 or more; the edited beats move with it); preset (the "
-				"algorithm preset of real-time warping). What isn't given stays. " +
-					warpText,
-				objectSchema(
-					{{"clip", integer}, {"musical", boolean}, {"tempo", number}, {"bars", integer}, {"beats", integer},
-						{"beatsPerBar", integer}, {"gridStart", integer}, {"preset", preset}},
+				"algorithm preset of real-time warping, refused where its range is too narrow for the clip's warp), "
+				"window, smear and formantShift. " +
+					std::string(g_stretchParametersText) + "What isn't given stays. " + warpText,
+				objectSchema({{"clip", integer}, {"musical", boolean}, {"tempo", number}, {"bars", integer},
+								 {"beats", integer}, {"beatsPerBar", integer}, {"gridStart", integer},
+								 {"preset", preset}, {"window", number}, {"smear", number}, {"formantShift", number}},
 					{"clip"}),
 				resultSchema, false},
 			"Set musical mode",
@@ -600,7 +977,12 @@ namespace gnubase::engine
 						edit.frame += start - warp.gridStart;
 					warp.gridStart = start;
 				}
-				warp.preset = parameters.value("preset", warp.preset);
+				const dsp::StretchAlgorithm algorithm = stretchAlgorithmFrom(parameters, stretchAlgorithm(warp));
+				const dsp::StretchLimits limits = realtimeLimits(warp);
+				warp.preset = dsp::toString(algorithm.preset);
+				warp.window = algorithm.spectral.window;
+				warp.smear = algorithm.spectral.smear;
+				warp.formantShift = algorithm.formantShift;
 				if (parameters.contains("tempo"))
 				{
 					warp.tempo = parameters.at("tempo").get<double>();
@@ -617,9 +999,12 @@ namespace gnubase::engine
 						"that length makes a tempo of " + std::to_string(warp.tempo) + " BPM, not 1 to 999");
 					warp.beats.clear();
 				}
-				warp.musical = parameters.value("musical", warp.musical);
+				const bool was = std::exchange(warp.musical, parameters.value("musical", warp.musical));
 				if (warp.musical)
 					defineTempo(project, clip);
+				if (warp.musical && !was) // in the tempo it got, or replaced by following the project's
+					warp.stretch = 1.0;
+				checkRatios(warp, length, limits);
 				checkBeats(warp, length);
 				return warpResult(project, clip, context);
 			});
@@ -775,9 +1160,11 @@ namespace gnubase::engine
 
 		addEdit(engine,
 			{"audioEvent.addWarpMarker", 1,
-				"Free Warp in the project window (reference manual p. 1467): inserts a marker at the audio under "
-				"position and makes it play at to, both project sample positions. Maps through the event's musical "
-				"mode, definition and existing markers. Anchors a trimmed event's offset if inserting the marker "
+				"Free Warp in the project window and the audio part editor (reference manual p. 1467): inserts a "
+				"marker "
+				"at the audio under position and makes it play at to, both project sample positions. Maps through the "
+				"event's musical mode, definition and existing markers. Anchors a trimmed event's offset if inserting "
+				"the marker "
 				"would otherwise move it. " +
 					markerRules + warpText,
 				objectSchema({{"event", integer}, {"position", integer}, {"to", integer}}, {"event", "position", "to"}),
@@ -890,8 +1277,9 @@ namespace gnubase::engine
 		addEdit(engine,
 			{"event.unstretch", 1,
 				"Removes all real-time stretching from the clips of audio events (Unstretch Audio, reference manual "
-				"pp. 657-658): turns musical mode off and removes their free warp markers, keeping their "
-				"definitions. Every event of those clips plays its audio unstretched again. Emits clip.changed for "
+				"pp. 657-658): turns musical mode off and removes their free warp markers and their stretch, keeping "
+				"their definitions. Every event of those clips plays its audio unstretched again. Emits clip.changed "
+				"for "
 				"each clip that changes. Returns the clips changed.",
 				objectSchema({{"events", ids}}, {"events"}), objectSchema({{"clips", ids}}, {"clips"}), false},
 			"Unstretch audio",
@@ -906,6 +1294,7 @@ namespace gnubase::engine
 					clip.warp.musical = false;
 					clip.warp.markers.clear();
 					clip.warp.created.clear();
+					clip.warp.stretch = 1.0;
 					context.emit("clip.changed", {{"clip", toJson(project, clip)}});
 					clips.push_back(clip.id);
 				}
@@ -914,14 +1303,16 @@ namespace gnubase::engine
 
 		addEdit(engine,
 			{"event.flatten", 1,
-				"Flattens the real-time processing of audio events (Flatten Real Time Processing, reference manual p. "
-				"657): renders what each event of a warped clip plays, as it plays it now, into a 32-bit float WAV "
-				"file in the project's media folder (for a project without a file, the folder its recordings go to, "
+				"Flattens the real-time processing of audio events (Flatten Real Time Processing, reference manual pp. "
+				"657, 689): renders what each event of a warped clip, or one with pitch edits (clip.detectPitch), "
+				"plays, as it plays it now, into a 32-bit float WAV file in the project's media folder (for a project "
+				"without a file, the folder its recordings go to, "
 				"and refused without that folder) "
-				"with the algorithm preset (default the clip's), named after the clip with Flattened, and makes the "
+				"with the algorithm preset (default the clip's; refused where its range is too narrow for the clip's "
+				"warp), named after the clip with Flattened, and makes the "
 				"event play a new clip of it from its start, with its volume curve and snap point where its audio "
-				"is. It then no longer follows tempo changes or warp edits. Events of clips that aren't warped stay; "
-				"fails if none is. Emits media.added, clip.added and audioEvent.changed. Returns the events "
+				"is. It then no longer follows tempo changes, warp or pitch edits. Events without either stay; "
+				"fails if none has one. Emits media.added, clip.added and audioEvent.changed. Returns the events "
 				"flattened and their new media files and clips. Clears slice and quantize origins from the old clip. "
 				"A failed outer transaction or late render-lock check also removes the rendered files.",
 				objectSchema({{"events", ids}, {"preset", preset}}, {"events"}),
@@ -930,13 +1321,22 @@ namespace gnubase::engine
 			[this](Project& project, CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
+				// The clip as the track's Single Voice follow plays the event (#184).
+				const auto followedClip = [&project](const AudioEvent& event, const std::vector<dsp::WarpPoint>& map)
+				{ return playedClip(project, event, ChordFollower(project, event.track), map); };
 				std::vector<ObjectId> events;
 				for (const ObjectId id : eventList(project, parameters))
-					if (warped(project.clips.at(project.audioEvents.at(id).clip)))
+				{
+					const AudioEvent& event = project.audioEvents.at(id);
+					const Clip& clip = project.clips.at(event.clip);
+					bool pitched = playsPitchEdits(clip, event);
+					if (!pitched && !clip.pitchSegments.empty())
+						pitched = playsPitchEdits(followedClip(event, playedMap(project, event)), event);
+					if (warped(clip) || pitched)
 						events.push_back(id);
-				require(!events.empty(), "none of the events plays a warped clip");
-				const fs::path folder =
-					m_file.empty() ? unsavedMediaFolder(m_settingsDirectory) : mediaFolderFor(fs::u8path(m_file));
+				}
+				require(!events.empty(), "none of the events plays a warped clip or pitch edits");
+				const fs::path folder = writeFolder();
 				require(!folder.empty(), "there is no folder to flatten into: save the project first");
 				Json flattened = Json::array();
 				Json media = Json::array();
@@ -945,10 +1345,13 @@ namespace gnubase::engine
 				{
 					AudioEvent& event = project.audioEvents.at(id);
 					const Clip& source = project.clips.at(event.clip);
-					const std::vector<dsp::WarpPoint> map = warpMap(project, event);
-					const dsp::StretchPreset algorithm =
-						dsp::stretchPresetFromString(parameters.value("preset", source.warp.preset))
-							.value_or(dsp::StretchPreset::Quality);
+					const std::vector<dsp::WarpPoint> map = playedMap(project, event);
+					const Clip played = playedClip(project, event, ChordFollower(project, event.track), map);
+					const dsp::StretchAlgorithm algorithm =
+						playedAlgorithm(played, event, stretchAlgorithmFrom(parameters, stretchAlgorithm(source.warp)));
+					ClipWarp warp = source.warp;
+					warp.preset = dsp::toString(algorithm.preset);
+					checkRatios(warp, mediaOf(project, source).length, realtimeLimits(source.warp));
 					const fs::path path = newFile(folder, source.name + " Flattened");
 					MediaFile file;
 					context.onFailure(
@@ -959,8 +1362,12 @@ namespace gnubase::engine
 						});
 					try
 					{
-						const AudioFileInfo info = renderWarped(mediaOf(project, source), source, map, algorithm, path);
-						file = {project.newId(), path.u8string(), info.sampleRate, info.channels, info.frames};
+						const MediaFile& sourceMedia = mediaOf(project, source);
+						const AudioFileInfo info = renderWarped(sourceMedia, source, map, algorithm,
+							withPitchEdits(played, map, {}), withFormantEdits(played, map),
+							withGainEdits(played, map, sourceMedia.sampleRate), path);
+						file = {project.newId(), path.u8string(), info.sampleRate, info.channels, info.frames,
+							std::nullopt};
 					}
 					catch (const AudioFileError& error)
 					{

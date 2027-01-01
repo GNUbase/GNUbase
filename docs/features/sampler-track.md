@@ -55,6 +55,11 @@ The sampler's settings are its parameters (`processor.list`, `parameter.set`, au
 | Envelopes | Each of the three envelopes' node count, sustain node and up to 512 nodes' time (s) and level (0 to 1), as
   parameters with ids from 1024 on, in strides of one per envelope (pitch, filter, amp) | pp. 722-727 |
 
+The sample loader keeps why a file has no sample, or not all of it: its file is missing, or it couldn't be opened or
+read to the length its header gives (#3222), and reads it again once its file changes if that read failed. Offline
+renders fail naming such a file for a sampler or drum pad they play, while a sample missing from the start plays as
+silence and the job names it in `missingFiles`; playback on a device plays silence as before.
+
 How it plays:
 
 - A note plays the sample from Start to End, transposed by its distance from the root key (none with Fixed pitch),
@@ -183,7 +188,7 @@ How it plays:
   command thread, or waits there for the loader's read of it.
 
 Not yet: Key F (p. 719), the envelope editors' tools, shapes and curves between nodes (pp. 723, 727), Hot Swap Preview
-Sample that restores the sample before (it loads the file selected in the Media Rack, which GNUbase hasn't yet), loading
+Sample that restores the sample before (it loads the file selected in the [media rack](media-rack.md)), loading
 a MIDI part dragged onto the panel (rendered through its instrument, p. 711), and transferring the sample to another
 instrument, which needs a plugin wrapper extension for samples. The toolbar's Write Automation (with the write modes,
 #122) and preset section are open too (#1122), and so are the warp modes' remaining differences (p. 718): the Spectral
@@ -336,7 +341,8 @@ root `.sampler-panel` has the class `.empty`):
   hears the drop (`dragdrop`), it runs `sampler.slicePhrase` with that track and the time there, so the part plays the
   slices in their order and its notes can be moved to play them in another. In a window of its own the drop ends
   outside the panel window: its `dragend` (`SamplerPanel::onPhraseDrop`) reaches the event display through the app, at
-  the same point of the project window.
+  the same point of the project window. Both drags work between windows on native Wayland too
+  ([cross-window-drags.md](cross-window-drags.md)).
 - **Key commands** (p. 717, #1122): a press in the display gives the panel the keyboard focus. The panel is the focus
   zone `sampler`, where the project window's zoom keys zoom the display instead ([key-commands.md](key-commands.md)):
   H and G (`samplerPanel.zoomIn`, `samplerPanel.zoomOut`) halve and double the part shown around its middle, as far
@@ -360,7 +366,8 @@ on to `tests/sampler_tests.cpp`, with the engine's side of a load while the dumm
 back (`Engine::setSampleReader`) leaves `sampler.load` and later commands running and the sampler silent, the posted
 `audio.updateSamples` alone hands the sample over, and a project loaded over another doesn't play the other's sample
 meanwhile. It added the load and Normalize Sample messages for dropped and imported files, the lock and level as a user
-setting, the keyboard's handles, and drags released outside the window to `tests/sampler_ui_tests.cpp`. #1180 and
+setting, the keyboard's handles, and drags released outside the window to `tests/sampler_ui_tests.cpp`. #1180 and It
+also audits the panel, its empty state, an open envelope and the envelope context menu in pseudo mode.
 #1191 added a key held from polyphonic mode that a monophonic note goes back to, the loader waiting only for the files
 asked for and its end, `sharedSample` reading a file asked for while it is read once, and, with the read held back, a
 hot swap that plays the sample before on, a project loaded while the one before reads, playback waiting for the
@@ -381,7 +388,8 @@ note-off and an input outside all MIDI inputs don't light; `tests/sampler_tests.
 Controllers, which also forgets the held keys, and `sampler.zeroCrossings`, reversed too.
 #1343 added the warnings at every round of an offline render's wait for a sample and the error after the last of its
 20 rounds, tested with rounds of 20 ms instead of 30 s (`Engine::setOfflineSampleWait`), and checks that starting
-playback and recording from stop answer only after the held read is released.
+playback and recording from stop answer only after the held read is released. #3222 added the loader's states for
+missing and unreadable samples to `tests/sampler_tests.cpp`.
 #1122 then added to `tests/sampler_tests.cpp` the pool folder Sampler Tracks that files loaded into samplers, and
 imported samplers' samples, go into, and to `tests/sampler_ui_tests.cpp` the ruler with its format and the zoom
 sliders, with a marker's drag while zoomed in. Then `sampler.create`'s `midiInput` went into `tests/sampler_tests.cpp`,
@@ -443,12 +451,12 @@ its A/B switch and the first sample's pool folder, and refuses the mixer's, the 
 setting back and forth.
 
 The envelope editors (#1122): `tests/sampler_tests.cpp` has `sampler.envelope` set, shrink and undo an envelope's nodes,
-set the amp envelope's Attack, Decay, Sustain and Release and what it refuses; `tests/sampler_ui_tests.cpp`
-adds (double-click), moves (the later nodes following), sets the sustain node of (context menu) and removes nodes with
-the mouse (the sustain node refused), and drags the amp envelope's sustain node; another case selects nodes (click,
-Shift, rectangle, Mod+A, arrow keys), moves them together with Fixed Mode off and on, sets the focused node's Time
-(from the node before it) and Level, deletes the selected nodes with Fixed Mode off, and copies, pastes and inverts
-them from the context menu; a second case keeps a group selected after a real drag (the Click that ends it is
-ignored), pastes before the sustain node (which stays on its node), replaces nodes with a clipboard longer and shorter
-than the selection, duplicates and reverses times (and refuses when unselected nodes would change places), and
-deletes with Fixed Mode on.
+set the amp envelope's Attack, Decay, Sustain and Release and what it refuses; `tests/sampler_ui_tests.cpp` has a case
+that adds (double-click) and moves (the later nodes following) nodes, one that sets the sustain node (context menu),
+removes nodes with the mouse (the sustain node refused) and drags the amp envelope's sustain node, one that selects
+nodes (click, Shift, rectangle), moves them together with Fixed Mode off and on, and sets the focused node's Time (from
+the node before it) and Level, and one that selects with Mod+A and the arrow keys, deletes the selected nodes with
+Fixed Mode off and copies, pastes and inverts them from the context menu; another case keeps a group selected after a
+real drag (the Click that ends it is ignored), one replaces nodes with a clipboard longer and shorter than the
+selection, one reverses times (and refuses when unselected nodes would change places), and one pastes before the
+sustain node (which stays on its node), duplicates and deletes with Fixed Mode on.

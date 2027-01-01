@@ -14,6 +14,7 @@
 #include "testutils/testutils.h"
 #include "testutils/ticks.h"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -37,6 +38,7 @@
 #include <vector>
 
 using namespace gnubase::engine;
+using Catch::Approx;
 using Catch::Matchers::ContainsSubstring;
 using gnubase::test::ticks;
 
@@ -48,9 +50,12 @@ namespace
 	{
 		return {{"followsEvents", followsEvents}, {"virginTerritory", virginTerritory}, {"writeMode", "latch"},
 			{"trim", false}, {"fillToPunch", false}, {"fillToStart", false}, {"fillToEnd", false}, {"fillLoop", false},
-			{"fillGaps", false}, {"showDataOnTracks", true}, {"continueOnTransportJump", false},
+			{"fillGaps", false}, {"fillToPunchOnce", false}, {"fillToStartOnce", false}, {"fillToEndOnce", false},
+			{"fillLoopOnce", false}, {"fillGapsOnce", false}, {"suspendRead", Json::array()},
+			{"suspendWrite", Json::array()}, {"showDataOnTracks", true}, {"continueOnTransportJump", false},
 			{"revealOnWrite", false}, {"lastTouchedParameter", "off"}, {"returnTime", 0.0}, {"reductionLevel", 50.0},
-			{"spikeDetectionRange", 0.0}, {"freezeTrim", "manually"}, {"writingLanes", Json::array()}};
+			{"spikeDetectionRange", 0.0}, {"freezeTrim", "manually"}, {"writingLanes", Json::array()},
+			{"writingDeltas", Json::array()}};
 	}
 
 	Json run(Client& client, const std::string& command, Json parameters = Json::object())
@@ -352,6 +357,15 @@ TEST_CASE("automation lanes hold points on tracks, with checks, events and undo"
 			  .at("volume") == 6.0);
 }
 
+TEST_CASE("the bend of a curve segment comes back from where its middle is", "[unit]")
+{
+	for (const double curve : {-1.0, -0.4, 0.0, 0.25, 1.0})
+		CHECK(std::abs(automationCurveAt(automationBend(0.5, curve)) - curve) < 1e-9);
+	// Past what a curve can bend to, the strongest bend that way.
+	CHECK(automationCurveAt(1.5) == 1.0);
+	CHECK(automationCurveAt(-0.5) == -1.0);
+}
+
 TEST_CASE("automation points are compiled to the project's samples, following the tempo map", "[unit]")
 {
 	Project project = newProject();
@@ -554,6 +568,128 @@ TEST_CASE("the automation player turns curves into parameter and controller even
 	player.play({false, 50, nullptr, 0}, {}, {}, source, fader, plugins);
 	CHECK(fader.empty());
 	CHECK(source.empty());
+}
+
+TEST_CASE("late lanes play what the transport played their delay before", "[unit]")
+{
+	// The same automation and transport in time and late: the gain that the late events make is the other's, delay
+	// frames later, across the start, a cycle jump, a stop and a locate, wherever the blocks fall.
+	constexpr uint32_t delay = 150;
+	constexpr uint32_t frames = 64;
+	RenderChannel channel;
+	channel.type = TrackType::Audio;
+	channel.format = ChannelFormat::Stereo;
+	channel.automation = {{{AutomationTargetType::Volume, 0, 0, 0, 0},
+							  {{100, 0.25, AutomationShape::Linear, 0.0}, {420, 1.0, AutomationShape::Step, 0.0},
+								  {500, 0.5, AutomationShape::Curve, 0.7}, {900, 0.0, AutomationShape::Step, 0.0}}},
+		{{AutomationTargetType::Mute, 0, 0, 0, 0},
+			{{0, 0.0, AutomationShape::Step, 0.0}, {230, 1.0, AutomationShape::Step, 0.0},
+				{260, 0.0, AutomationShape::Step, 0.0}}}};
+	struct Rendered
+	{
+		AutomationPlayer player;
+		ChannelFader fader;
+		std::vector<float> gain;
+	};
+	Rendered inTime;
+	Rendered late;
+	const auto play = [&](const graph::TransportBlock& transport)
+	{
+		for (Rendered* each : {&inTime, &late})
+		{
+			AutomationDelays delays;
+			delays.frames = frames;
+			delays.fader = each == &late ? delay : 0;
+			graph::EventBuffer source(graph::g_maxEventsPerBlock);
+			graph::EventBuffer events(graph::g_maxEventsPerBlock);
+			graph::EventBuffer plugins(graph::g_maxEventsPerBlock);
+			each->player.play(transport, {}, {}, source, events, plugins, 0, nullptr, 0, false, delays);
+			std::vector<float> left(frames, 1.0f);
+			std::vector<float> right(frames, 1.0f);
+			float* const audio[] = {left.data(), right.data()};
+			graph::EventBuffer out;
+			each->fader.process({audio, 2, frames, events, out, transport}, {});
+			each->gain.insert(each->gain.end(), left.begin(), left.end());
+		}
+	};
+	const auto runs = [&](int64_t from, int blocks)
+	{
+		for (int b = 0; b < blocks; ++b)
+		{
+			const graph::TransportSegment segment{0, frames, from + (int64_t{b} * frames)};
+			play({true, segment.position, &segment, 1});
+		}
+	};
+	const auto stands = [&](int64_t position, int blocks)
+	{
+		for (int b = 0; b < blocks; ++b)
+			play({false, position, nullptr, 0});
+	};
+	for (Rendered* each : {&inTime, &late})
+		each->player.setAutomation(channelAutomation(channel, 6.0));
+	stands(130, 3);
+	runs(130, 5); // up to 450
+	const graph::TransportSegment lap[] = {{0, 20, 450}, {20, 44, 200}};
+	play({true, 450, lap, 2});
+	runs(244, 8); // up to 756
+	stands(756, 1);
+	stands(600, 5);
+	runs(240, 1); // shorter than the delay
+	stands(304, 6);
+
+	const std::vector<float>& expected = inTime.gain;
+	REQUIRE(late.gain.size() == expected.size());
+	for (size_t f = 0; f < expected.size(); ++f)
+	{
+		// Before the first block the transport stood where that one began.
+		const float value = f < delay ? expected.front() : expected[f - delay];
+		if (std::abs(late.gain[f] - value) > 1e-6f)
+			FAIL("frame " << f << ": " << late.gain[f] << " instead of " << value);
+	}
+
+	// A fader set by hand moves at once, and a delay that goes brings the lanes to where the transport is.
+	channel.automation.clear();
+	channel.volume = 0.125;
+	late.player.setAutomation(channelAutomation(channel, 6.0));
+	stands(304, 1);
+	CHECK(late.gain[late.gain.size() - frames] == 0.125f);
+}
+
+TEST_CASE("a lane whose delay changes gets the value of its new position", "[unit]")
+{
+	RenderChannel channel;
+	channel.type = TrackType::Audio;
+	channel.format = ChannelFormat::Stereo;
+	channel.automation = {{{AutomationTargetType::Volume, 0, 0, 0, 0},
+		{{0, 0.25, AutomationShape::Step, 0.0}, {130, 1.0, AutomationShape::Step, 0.0}}}};
+	AutomationPlayer player;
+	player.setAutomation(channelAutomation(channel, 6.0));
+	int64_t position = 0;
+	const auto volumes = [&](uint32_t delay)
+	{
+		graph::EventBuffer source(graph::g_maxEventsPerBlock);
+		graph::EventBuffer fader(graph::g_maxEventsPerBlock);
+		graph::EventBuffer plugins(graph::g_maxEventsPerBlock);
+		AutomationDelays delays;
+		delays.frames = 64;
+		delays.fader = delay;
+		const graph::TransportSegment segment{0, 64, position};
+		player.play({true, position, &segment, 1}, {}, {}, source, fader, plugins, 0, nullptr, 0, false, delays);
+		position += 64;
+		std::vector<std::pair<uint32_t, double>> values;
+		for (const graph::ProcessEvent& event : fader)
+			if (event.parameter == ChannelFader::Volume)
+				values.emplace_back(event.offset, event.parameterValue);
+		return values;
+	};
+	using Values = std::vector<std::pair<uint32_t, double>>;
+	CHECK(volumes(0) == Values{{0, 0.25}});
+	CHECK(volumes(0).empty());
+	CHECK(volumes(0) == Values{{2, 1.0}});
+	CHECK(volumes(100) == Values{{0, 0.25}, {38, 1.0}}); // from 92 on
+	CHECK(volumes(100).empty());
+	CHECK(volumes(0) == Values{{0, 1.0}});
+	CHECK(volumes(0).empty());
 }
 
 TEST_CASE("the automation player waits for the graph's MIDI destination before resending the patch", "[unit]")
@@ -1403,7 +1539,7 @@ TEST_CASE("a new send levels tap chases automation consumed by the old strip", "
 	}
 	channel.sends.push_back({7, 0, 1.0f, false, -1, 1.0, true});
 	auto state = std::make_shared<ChannelState>();
-	const std::vector<const void*> plugins(inserts ? g_maxSlots : 0, nullptr);
+	const std::vector<const graph::Processor*> plugins(inserts ? g_maxSlots : 0, nullptr);
 	std::vector<ObjectId> slots(plugins.size(), 1);
 	for (size_t i = 0; i < slots.size(); ++i)
 		slots[i] = i + 1;
@@ -1671,18 +1807,37 @@ TEST_CASE("projects whose automation or channels have values out of range or not
 	refused([nan](Json& p) { p["automation"][0]["points"][0]["curve"] = nan; });
 	refused([nan](Json& p) { p["automation"][0]["points"][0]["value"] = nan; });
 	refused([infinity](Json& p) { p["automation"][0]["points"][0]["value"] = -infinity; });
-	refused([](Json& p) { p["automation"][0]["points"][0]["value"] = 7.0; });
 	refused([](Json& p) { p["automation"][0]["points"][0]["position"] = -1; });
 	refused([](Json& p) { p["automation"][0]["points"][0]["shape"] = "wobble"; });
 	refused([](Json& p) { p["automation"][1]["points"][0]["value"] = 1.5; });
 	refused([](Json& p) { p["automation"][0]["track"] = 9999; });
-	refused([midi](Json& p) { p["automation"][0]["track"] = midi; });   // a MIDI track has no volume
-	refused([audio](Json& p) { p["automation"][1]["track"] = audio; }); // nor an audio track controllers
 	refused([](Json& p) { p["automation"][0]["target"]["type"] = "brightness"; });
 	refused([](Json& p) { p["automation"][1]["target"]["number"] = 300; });
 	refused([](Json& p) { p["automation"][1]["target"]["channel"] = 16; });
-	refused([](Json& p) { p["channels"][0]["volume"] = 1000.0; });
+	refused([nan](Json& p) { p["channels"][0]["volume"] = nan; });
 	refused([nan](Json& p) { p["channels"][0]["pan"] = nan; });
+
+	// Levels beyond the faders' range come to its end instead (#2956).
+	Json loud = good;
+	loud["automation"][0]["points"][0]["value"] = 7.0;
+	loud["channels"][0]["volume"] = -1000.0;
+	std::vector<std::string> warnings;
+	const Json limited = toJson(projectFromJson(loud, &warnings));
+	CHECK(limited.at("automation")[0].at("points")[0].at("value") == 6.0);
+	CHECK(limited.at("channels")[0].at("volume") == -144.0);
+	CHECK(warnings.size() == 2);
+
+	// A lane whose track lacks the target is left out alone, with a warning (#2954): a MIDI track has no volume, nor an
+	// audio track controllers.
+	for (const auto& [lane, track] : {std::pair{0, midi}, std::pair{1, audio}})
+	{
+		Json bad = good;
+		bad["automation"][lane]["track"] = track;
+		std::vector<std::string> dropped;
+		CHECK(projectFromJson(bad, &dropped).automation.size() == 1);
+		REQUIRE(dropped.size() == 1);
+		CHECK(dropped[0].find("was dropped") != std::string::npos);
+	}
 }
 
 namespace
@@ -4431,9 +4586,12 @@ namespace
 	{
 		return {{"followsEvents", false}, {"virginTerritory", false}, {"writeMode", "latch"}, {"trim", false},
 			{"fillToPunch", false}, {"fillToStart", false}, {"fillToEnd", false}, {"fillLoop", false},
-			{"fillGaps", false}, {"showDataOnTracks", true}, {"continueOnTransportJump", false},
+			{"fillGaps", false}, {"fillToPunchOnce", false}, {"fillToStartOnce", false}, {"fillToEndOnce", false},
+			{"fillLoopOnce", false}, {"fillGapsOnce", false}, {"suspendRead", Json::array()},
+			{"suspendWrite", Json::array()}, {"showDataOnTracks", true}, {"continueOnTransportJump", false},
 			{"revealOnWrite", false}, {"lastTouchedParameter", "off"}, {"returnTime", 0.0}, {"reductionLevel", 50.0},
-			{"spikeDetectionRange", 0.0}, {"freezeTrim", "manually"}, {"writingLanes", Json::array()}};
+			{"spikeDetectionRange", 0.0}, {"freezeTrim", "manually"}, {"writingLanes", Json::array()},
+			{"writingDeltas", Json::array()}};
 	}
 
 	ObjectId linearAudioTrack(Client& client)
@@ -4585,6 +4743,21 @@ TEST_CASE("parameter.set records the last touched parameters, most recent first"
 		CHECK(events == 3);
 	}
 
+	// A MIDI remote control's set, which has no release, says so in the event.
+	{
+		const std::scoped_lock lock(mutex);
+		heard.clear();
+	}
+	run(client, "parameter.set",
+		{{"channel", channel}, {"target", {{"type", "pan"}}}, {"value", 0.5}, {"held", false}});
+	{
+		const std::scoped_lock lock(mutex);
+		const auto event = std::find_if(
+			heard.begin(), heard.end(), [](const Event& each) { return each.name == "automation.touched"; });
+		REQUIRE(event != heard.end());
+		CHECK(event->data.value("held", true) == false);
+	}
+
 	// At most sixteen, the last one set first: the channel strip's parameters give more than that.
 	const Json parameters = run(client, "parameter.list", {{"channel", channel}}).at("parameters");
 	REQUIRE(parameters.size() > 16);
@@ -4725,6 +4898,311 @@ TEST_CASE("automation.delete in a range holds the curve's values at the edges, a
 			{0, -1.0, false}, {1000, -0.5, true}, {3000, 0.5, false}, {4000, 1.0, false}});
 }
 
+TEST_CASE("automation.delete takes lanes instead of tracks", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId track = linearAudioTrack(client);
+	std::vector<ObjectId> lanes;
+	for (const char* target : {"pan", "volume"})
+	{
+		lanes.push_back(
+			idOf(run(client, "automationLane.add", {{"track", track}, {"target", {{"type", target}}}}), "lane"));
+		run(client, "automationPoint.add",
+			{{"lane", lanes.back()},
+				{"points", {{{"position", 0}, {"value", -1.0}}, {{"position", 4000}, {"value", 1.0}}}}});
+	}
+	const auto counts = [&]
+	{
+		std::vector<size_t> points;
+		const Json listed = run(client, "automationLane.list", {{"track", track}});
+		for (const Json& lane : listed.at("lanes"))
+			points.push_back(lane.at("points").size());
+		return points;
+	};
+	run(client, "automation.delete", {{"lanes", {lanes[0]}}, {"start", 1000}, {"end", 3000}});
+	CHECK(counts() == std::vector<size_t>{4, 2});
+	run(client, "automation.delete", {{"lanes", {lanes[0]}}});
+	CHECK(counts() == std::vector<size_t>{2});
+	CHECK_THAT(reject(client, "automation.delete", {{"lanes", {lanes[0]}}}), ContainsSubstring("no automation lane"));
+	CHECK_THAT(reject(client, "automation.delete", {{"lanes", {lanes[1]}}, {"tracks", {track}}}),
+		ContainsSubstring("tracks or lanes"));
+}
+
+namespace
+{
+	// A lane's points as the tests read them back: position, value, shape and curve, in the lane's order.
+	struct ReadPoint
+	{
+		int64_t position = 0;
+		double value = 0.0;
+		std::string shape;
+		double curve = 0.0;
+	};
+
+	std::vector<ReadPoint> pointsOf(Client& client, ObjectId track, const Json& target)
+	{
+		std::vector<ReadPoint> points;
+		const Json lanes = run(client, "automationLane.list", {{"track", track}}).at("lanes");
+		for (const Json& lane : lanes)
+			if (lane.at("target") == target)
+				for (const Json& point : lane.at("points"))
+					points.push_back({point.at("position").get<int64_t>(), point.at("value").get<double>(),
+						point.at("shape").get<std::string>(), point.value("curve", 0.0)});
+		return points;
+	}
+
+	const ReadPoint* pointAt(const std::vector<ReadPoint>& points, int64_t position)
+	{
+		for (const ReadPoint& point : points)
+			if (point.position == position)
+				return &point;
+		return nullptr;
+	}
+
+	// The last of the points at a position: the one that shapes the segment after it, as a lane plays them in the
+	// order of their ids.
+	const ReadPoint* lastPointAt(const std::vector<ReadPoint>& points, int64_t position)
+	{
+		const ReadPoint* found = nullptr;
+		for (const ReadPoint& point : points)
+			if (point.position == position)
+				found = &point;
+		return found;
+	}
+
+	// The gain a lane whose values are decibels (volume, a send's level, the strip's pre gain) plays at a position,
+	// worked out independently of the engine: the gain moves in a straight line between linear points and along the
+	// bend of a curve segment, (1 - e^(-kx)) / (1 - e^(-k)) with k = 6 * curve, in straight pieces every 64 frames
+	// from the segment's start.
+	double playedGain(const std::vector<ReadPoint>& points, int64_t position)
+	{
+		size_t next = 0;
+		while (next < points.size() && points[next].position <= position)
+			++next;
+		if (next == 0)
+			return gain(points.front().value);
+		if (next == points.size())
+			return gain(points.back().value);
+		const ReadPoint& from = points[next - 1];
+		const ReadPoint& to = points[next];
+		const auto at = [&](int64_t p)
+		{
+			const double x = static_cast<double>(p - from.position) / static_cast<double>(to.position - from.position);
+			const double k = 6.0 * from.curve;
+			const double bent = std::abs(k) < 1e-9 ? x : (1.0 - std::exp(-k * x)) / (1.0 - std::exp(-k));
+			return gain(from.value) + ((gain(to.value) - gain(from.value)) * bent);
+		};
+		if (from.shape == "step")
+			return gain(from.value);
+		if (from.shape == "linear")
+			return at(position);
+		const int64_t start = from.position + ((position - from.position) / 64 * 64);
+		const int64_t end = std::min(start + 64, to.position);
+		return at(start) +
+			((at(end) - at(start)) * static_cast<double>(position - start) / static_cast<double>(end - start));
+	}
+
+	// The decibels the lane plays at a position.
+	double playedDb(const std::vector<ReadPoint>& points, int64_t position)
+	{
+		return 20.0 * std::log10(playedGain(points, position));
+	}
+
+	// The played curve at every position from 0 to the last point's, outside a range, its edges included.
+	std::vector<std::pair<int64_t, double>> playedOutside(
+		const std::vector<ReadPoint>& points, int64_t from, int64_t to, int64_t step)
+	{
+		std::vector<std::pair<int64_t, double>> played;
+		for (int64_t at = 0; at <= points.back().position; at += step)
+			if (at <= from || at >= to)
+				played.emplace_back(at, playedDb(points, at));
+		return played;
+	}
+
+	// A linear audio track with a send to an effect track, and a lane of the given target with the given points on it.
+	ObjectId trackWithLane(Client& client, const Json& target, const Json& points)
+	{
+		const ObjectId track = linearAudioTrack(client);
+		const ObjectId fx = idOf(run(client, "track.add", {{"type", "effect"}, {"name", "FX"}}), "track");
+		run(client, "channel.set",
+			{{"channel", channelOf(client, track)},
+				{"sends", {{{"send", 1}, {"destination", channelOf(client, fx)}, {"level", 0.0}}}}});
+		const ObjectId lane = idOf(run(client, "automationLane.add", {{"track", track}, {"target", target}}), "lane");
+		run(client, "automationPoint.add", {{"lane", lane}, {"points", points}});
+		return track;
+	}
+}
+
+TEST_CASE("range edits put the played value at the edges of send level and pre gain lanes", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json sendLevel = {{"type", "sendLevel"}, {"number", 1}};
+	const Json preGain = {{"type", "strip"}, {"parameter", 0}};
+	const ObjectId sendTrack =
+		trackWithLane(client, sendLevel, {{{"position", 0}, {"value", -60.0}}, {{"position", 4000}, {"value", 0.0}}});
+	const ObjectId gainTrack =
+		trackWithLane(client, preGain, {{{"position", 0}, {"value", -24.0}}, {{"position", 4000}, {"value", 6.0}}});
+
+	const auto send = [&] { return pointsOf(client, sendTrack, sendLevel); };
+	const auto pre = [&] { return pointsOf(client, gainTrack, preGain); };
+	// The played curves outside the range [2000, 3000], before the edit.
+	const auto sendBefore = playedOutside(send(), 2000, 3000, 137);
+	const auto preBefore = playedOutside(pre(), 2000, 3000, 137);
+
+	run(client, "automation.delete", {{"start", 2000}, {"end", 3000}});
+
+	// The points at the edges hold what the curve plays there: halfway a ramp from -60 dB to 0 dB the gain is
+	// (10^-3 + 1) / 2, about -6 dB, not -30 dB (#3065).
+	const double send2000 = 20.0 * std::log10((gain(-60.0) + gain(0.0)) / 2.0);
+	const double send3000 = 20.0 * std::log10((gain(-60.0) + (0.75 * (gain(0.0) - gain(-60.0)))));
+	const double pre2000 = 20.0 * std::log10((gain(-24.0) + gain(6.0)) / 2.0);
+	const double pre3000 = 20.0 * std::log10((gain(-24.0) + (0.75 * (gain(6.0) - gain(-24.0)))));
+	REQUIRE(pointAt(send(), 2000) != nullptr);
+	REQUIRE(pointAt(send(), 3000) != nullptr);
+	REQUIRE(pointAt(pre(), 2000) != nullptr);
+	REQUIRE(pointAt(pre(), 3000) != nullptr);
+	CHECK(pointAt(send(), 2000)->value == Approx(send2000).margin(1e-9));
+	CHECK(pointAt(send(), 3000)->value == Approx(send3000).margin(1e-9));
+	CHECK(pointAt(pre(), 2000)->value == Approx(pre2000).margin(1e-9));
+	CHECK(pointAt(pre(), 3000)->value == Approx(pre3000).margin(1e-9));
+	// And the curve outside the range plays as it did.
+	for (const auto& [at, db] : sendBefore)
+		CHECK(playedDb(send(), at) == Approx(db).margin(1e-9));
+	for (const auto& [at, db] : preBefore)
+		CHECK(playedDb(pre(), at) == Approx(db).margin(1e-9));
+
+	run(client, "history.undo");
+	CHECK(send().size() == 2);
+	CHECK(pre().size() == 2);
+}
+
+TEST_CASE("range edits keep bent segments outside the range as they played, on both sides", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json volume = {{"type", "volume"}};
+	const ObjectId track = trackWithLane(client, volume,
+		{{{"position", 0}, {"value", -60.0}, {"shape", "curve"}, {"curve", 0.5}},
+			{{"position", 4000}, {"value", 0.0}}});
+	const auto points = [&] { return pointsOf(client, track, volume); };
+	const auto original = points();
+	const auto beforeAt = [&](int64_t at) { return playedDb(original, at); };
+	// The played curve outside [1024, 3072], both edges on multiples of 64, so that the curve's 64-frame pieces
+	// align before and after the edit.
+	const auto before = playedOutside(original, 1024, 3072, 64);
+
+	run(client, "automation.delete", {{"start", 1024}, {"end", 3072}});
+
+	// The bend of the segment before the range goes on over what remains of it, and the one after the range too:
+	// the part from a to b of a segment is the same bend with curve * (b - a) (#3065).
+	REQUIRE(pointAt(points(), 0) != nullptr);
+	CHECK(pointAt(points(), 0)->curve == Approx(0.5 * 1024.0 / 4000.0).margin(1e-12));
+	REQUIRE(pointAt(points(), 3072) != nullptr);
+	CHECK(pointAt(points(), 3072)->curve == Approx(0.5 * (4000.0 - 3072.0) / 4000.0).margin(1e-12));
+	for (const auto& [at, db] : before)
+		CHECK(playedDb(points(), at) == Approx(db).margin(1e-9));
+
+	run(client, "history.undo");
+
+	// Delete Time closes the gap: what comes after the range moves back with its events, the bent segment after the
+	// range keeping its bend over its new place.
+	run(client, "range.delete", {{"start", 1024}, {"end", 3072}, {"time", true}});
+	REQUIRE(pointAt(points(), 0) != nullptr);
+	CHECK(pointAt(points(), 0)->curve == Approx(0.5 * 1024.0 / 4000.0).margin(1e-12));
+	REQUIRE(lastPointAt(points(), 1024) != nullptr); // the point at the joint, after the one the value holds with
+	CHECK(lastPointAt(points(), 1024)->curve == Approx(0.5 * (4000.0 - 3072.0) / 4000.0).margin(1e-12));
+	REQUIRE(pointAt(points(), 1952) != nullptr); // the point at 4000 moved back by the range's length
+	for (int64_t at = 0; at < 1024; at += 64)
+		CHECK(playedDb(points(), at) == Approx(beforeAt(at)).margin(1e-9));
+	for (int64_t at = 1024; at <= 1952; at += 64)
+		CHECK(playedDb(points(), at) == Approx(beforeAt(at + 2048)).margin(1e-9));
+}
+
+TEST_CASE("copies and pastes of send level automation keep the curve outside the pasted range as it played", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json sendLevel = {{"type", "sendLevel"}, {"number", 1}};
+	const ObjectId track = trackWithLane(client, sendLevel,
+		{{{"position", 0}, {"value", -60.0}, {"shape", "curve"}, {"curve", 0.5}},
+			{{"position", 4000}, {"value", 0.0}}});
+	const auto points = [&] { return pointsOf(client, track, sendLevel); };
+	const auto original = points();
+	const auto beforeAt = [&](int64_t at) { return playedDb(original, at); };
+
+	run(client, "automation.copy", {{"tracks", {track}}, {"start", 2048}, {"end", 3072}});
+	run(client, "automation.paste", {{"tracks", {track}}, {"start", 1024}, {"end", 2048}});
+
+	// Outside the pasted range [1024, 2048] the curve plays as it did, on both sides, with the values at the edges
+	// the gain plays there.
+	REQUIRE(pointAt(points(), 1024) != nullptr);
+	CHECK(pointAt(points(), 1024)->value == Approx(beforeAt(1024)).margin(1e-9));
+	CHECK(playedDb(points(), 2048) == Approx(beforeAt(2048)).margin(1e-9)); // the last point at the edge plays
+	for (int64_t at = 0; at < 1024; at += 64)
+		CHECK(playedDb(points(), at) == Approx(beforeAt(at)).margin(1e-9));
+	for (int64_t at = 2048; at <= 4000; at += 64)
+		CHECK(playedDb(points(), at) == Approx(beforeAt(at)).margin(1e-9));
+	// And the pasted range itself plays what played where it was copied from: the bent segment the copy cuts keeps
+	// its bend over the part of it in the copy (#3065). The point at the right edge plays the curve outside again.
+	for (int64_t at = 1024; at < 2048; at += 64)
+		CHECK(playedDb(points(), at) == Approx(beforeAt(at + 1024)).margin(1e-9));
+}
+
+TEST_CASE("a moved range keeps its bent segment as it played, out of a longer one", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json volume = {{"type", "volume"}};
+	const ObjectId track = trackWithLane(client, volume,
+		{{{"position", 0}, {"value", -60.0}, {"shape", "curve"}, {"curve", 0.5}},
+			{{"position", 4000}, {"value", 0.0}}});
+	const auto points = [&] { return pointsOf(client, track, volume); };
+	const auto original = points();
+	const auto beforeAt = [&](int64_t at) { return playedDb(original, at); };
+
+	// Move the range [1024, 3072] out of the bent segment to 4096, by 3072.
+	run(client, "range.move", {{"start", 1024}, {"end", 3072}, {"tracks", {track}}, {"position", 4096}});
+
+	// The moved range plays what played in it where it was. The point at the right edge plays the curve outside again.
+	for (int64_t at = 4096; at < 6144; at += 64)
+		CHECK(playedDb(points(), at) == Approx(beforeAt(at - 3072)).margin(1e-9));
+	// And the curve outside it, where it was, plays as it did, on both sides.
+	for (int64_t at = 0; at <= 1024; at += 64)
+		CHECK(playedDb(points(), at) == Approx(beforeAt(at)).margin(1e-9));
+	for (int64_t at = 3072; at <= 4000; at += 64)
+		CHECK(playedDb(points(), at) == Approx(beforeAt(at)).margin(1e-9));
+}
+
+TEST_CASE("inserting silence keeps the bent segments outside it as they played", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json volume = {{"type", "volume"}};
+	const ObjectId track = trackWithLane(client, volume,
+		{{{"position", 0}, {"value", -60.0}, {"shape", "curve"}, {"curve", 0.5}},
+			{{"position", 4000}, {"value", 0.0}}});
+	const auto points = [&] { return pointsOf(client, track, volume); };
+	const auto original = points();
+	const auto beforeAt = [&](int64_t at) { return playedDb(original, at); };
+
+	run(client, "range.insertSilence", {{"start", 1024}, {"end", 3008}, {"tracks", {track}}});
+
+	// The silence of 1984 samples from 1024: the segments before and after it keep their bends, the one after it
+	// moving later with its points.
+	REQUIRE(pointAt(points(), 0) != nullptr);
+	CHECK(pointAt(points(), 0)->curve == Approx(0.5 * 1024.0 / 4000.0).margin(1e-12));
+	REQUIRE(pointAt(points(), 3008) != nullptr);
+	CHECK(pointAt(points(), 3008)->curve == Approx(0.5 * (4000.0 - 1024.0) / 4000.0).margin(1e-12));
+	REQUIRE(pointAt(points(), 5984) != nullptr); // the point at 4000 moved later by the silence's length
+	CHECK(pointAt(points(), 5984)->value == Approx(0.0).margin(1e-12));
+	for (int64_t at = 0; at < 1024; at += 64)
+		CHECK(playedDb(points(), at) == Approx(beforeAt(at)).margin(1e-9));
+	for (int64_t at = 3008; at <= 5984; at += 64)
+		CHECK(playedDb(points(), at) == Approx(beforeAt(at - 1984)).margin(1e-9));
+}
+
 TEST_CASE("channel.set records the fader's, pan's and mute button's parameters as last touched", "[unit]")
 {
 	Engine engine;
@@ -4768,6 +5246,50 @@ TEST_CASE("channel.set records the fader's, pan's and mute button's parameters a
 	run(client, "channel.set", {{"channel", channel}, {"solo", true}});
 	CHECK(run(client, "automation.touched").at("touched").size() == 3);
 	CHECK(announced() == before + 4);
+}
+
+TEST_CASE("channel.set records the section parameters it changes as last touched", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId track = linearAudioTrack(client);
+	const ObjectId channel = channelOf(client, track);
+	CHECK(run(client, "automation.touched").at("touched").empty());
+
+	// The pre section's gain, an equalizer band's gain and the compressor's threshold.
+	run(client, "channel.set",
+		{{"channel", channel}, {"pre", {{"gain", 4.0}}}, {"eq", {{"bands", {{{"band", 2}, {"gain", -3.0}}}}}},
+			{"strip", {{"compressor", {{"threshold", -25.0}}}}}});
+	const Json touched = run(client, "automation.touched").at("touched");
+	auto target = [](uint32_t parameter) { return Json{{"type", "strip"}, {"parameter", parameter}}; };
+	auto has = [&touched](const Json& wanted)
+	{
+		return std::any_of(
+			touched.begin(), touched.end(), [&wanted](const Json& each) { return each.at("target") == wanted; });
+	};
+	REQUIRE(touched.size() == 3);
+	CHECK(has(target(0)));  // PreGain
+	CHECK(has(target(24))); // Band 2 gain
+	CHECK(has(target(61))); // Compressor threshold
+	CHECK(touched.at(0).at("track") == track);
+	CHECK(touched.at(0).at("channel") == channel);
+
+	// Setting a section to what it already has touches nothing.
+	std::vector<Event> heard;
+	std::mutex mutex;
+	const Listener listener(engine,
+		[&](const Event& event)
+		{
+			const std::scoped_lock lock(mutex);
+			heard.push_back(event);
+		});
+	run(client, "channel.set", {{"channel", channel}, {"pre", {{"gain", 4.0}}}});
+	{
+		const std::scoped_lock lock(mutex);
+		CHECK(std::none_of(
+			heard.begin(), heard.end(), [](const Event& event) { return event.name == "automation.touched"; }));
+	}
+	CHECK(run(client, "automation.touched").at("touched") == touched);
 }
 
 namespace
@@ -4950,6 +5472,209 @@ namespace
 	};
 }
 
+TEST_CASE("a fader writes and releases at the position of its delayed audio", "[integration]")
+{
+	OfflinePass pass;
+	pass.previousCurve();
+	run(pass.client, "automation.set", {{"writeMode", "touch"}});
+	run(pass.client, "channel.set",
+		{{"channel", pass.channel}, {"strip", {{"limiter", {{"on", true}, {"threshold", 0.0}}}}}});
+	constexpr int64_t delay = 48; // the limiter's 1 ms look-ahead at 48 kHz
+	pass.render(1024);
+	const int64_t movedAt = pass.cursor();
+	pass.write(-3.0);
+	pass.render(512);
+	const int64_t releasedAt = pass.cursor();
+	pass.release();
+	const std::vector<Written> points = writtenPoints(pass.client, pass.track, pass.lane);
+	REQUIRE(points.size() == 4);
+	CHECK(points[1].position == movedAt - delay);
+	CHECK(points[1].value == -3.0);
+	CHECK(points[2].position == releasedAt - delay);
+	CHECK(points[2].value == -6.0);
+}
+
+TEST_CASE("a fader waits for the audio of a locate or cycle jump before writing again", "[integration]")
+{
+	const bool cycle = GENERATE(false, true);
+	const bool continues = GENERATE(false, true);
+	const bool retouch = GENERATE(false, true);
+	CAPTURE(cycle, continues, retouch);
+	OfflinePass pass;
+	pass.previousCurve();
+	run(pass.client, "automation.set", {{"writeMode", "touch"}, {"continueOnTransportJump", continues}});
+	const ObjectId slot =
+		idOf(run(pass.client, "plugin.insert", {{"channel", pass.channel}, {"plugin", "builtin:limiter"}}), "slot");
+	gnubase::test::waitForPlugin(pass.client, slot);
+	constexpr int64_t left = 512;
+	constexpr int64_t jumpFrom = 2048;
+	const int64_t target = cycle ? left : 4096;
+	if (cycle)
+		run(pass.client, "transport.set", {{"left", left}, {"right", jumpFrom}, {"cycle", true}});
+	pass.render(1024);
+	pass.write(-3.0);
+	pass.render(jumpFrom - pass.cursor());
+	if (!cycle)
+		run(pass.client, "transport.locate", {{"position", target}});
+	pass.render(16);
+	REQUIRE(pass.cursor() == target + 16);
+
+	if (!continues || retouch)
+		pass.write(-9.0);
+	CHECK(!writing(pass.client, pass.lane));
+	const auto punched = writtenPoints(pass.client, pass.track, pass.lane);
+	REQUIRE(punched.size() == 4);
+	CHECK(punched[2].position == jumpFrom);
+	CHECK(punched[2].value == -3.0);
+	if (!continues && retouch)
+	{
+		pass.release();
+		pass.write(-15.0); // a new touch while the previous position's audio is still at the fader
+		CHECK(!writing(pass.client, pass.lane));
+	}
+	pass.render(64);
+	if (!continues && !retouch)
+	{
+		pass.write(-15.0);
+		CHECK(!writing(pass.client, pass.lane));
+		CHECK(writtenPoints(pass.client, pass.track, pass.lane).size() == punched.size());
+		return;
+	}
+	CHECK(writing(pass.client, pass.lane)); // no extra move is needed to start the pass
+	const auto resumed = writtenPoints(pass.client, pass.track, pass.lane);
+	const double continued = retouch ? -9.0 : -3.0;
+	const double expected = continues ? continued : -15.0;
+	CHECK(std::any_of(resumed.begin(), resumed.end(),
+		[&](const Written& point) { return point.position == target && point.value == expected; }));
+}
+
+TEST_CASE("ending a waiting fader touch leaves the previous curve in place", "[integration]")
+{
+	OfflinePass pass;
+	pass.previousCurve();
+	run(pass.client, "automation.set", {{"writeMode", "touch"}, {"continueOnTransportJump", true}});
+	const ObjectId slot =
+		idOf(run(pass.client, "plugin.insert", {{"channel", pass.channel}, {"plugin", "builtin:limiter"}}), "slot");
+	gnubase::test::waitForPlugin(pass.client, slot);
+	const auto release = [&]
+	{ run(pass.client, "automation.release", {{"controls", {{{"channel", pass.channel}, {"volume", true}}}}}); };
+	SECTION("the drag is released during the next cycle's wait")
+	{
+		run(pass.client, "transport.set", {{"left", 512}, {"right", 2048}, {"cycle", true}});
+		pass.render(1024);
+		pass.write(-3.0);
+		pass.render(1040);
+		REQUIRE(pass.cursor() == 528);
+		release();
+	}
+	SECTION("one command changes and releases the fader as playback starts")
+	{
+		pass.render(16);
+		run(pass.client, "channel.set", {{"channel", pass.channel}, {"volume", -3.0}, {"released", true}});
+	}
+	SECTION("an explicit punch out during the wait")
+	{
+		pass.render(16);
+		pass.write(-3.0);
+		run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
+	}
+	REQUIRE(!writing(pass.client, pass.lane));
+	const auto before = writtenPoints(pass.client, pass.track, pass.lane);
+	REQUIRE(before.size() >= 2);
+	pass.render(256);
+	run(pass.client, "automation.syncLaps");
+	CHECK(!writing(pass.client, pass.lane));
+	const auto after = writtenPoints(pass.client, pass.track, pass.lane);
+	REQUIRE(after.size() == before.size());
+	for (size_t i = 0; i < before.size(); ++i)
+	{
+		CHECK(after[i].position == before[i].position);
+		CHECK(after[i].value == before[i].value);
+	}
+	CHECK(after.front().value == -6.0);
+	CHECK(after.back().value == -18.0);
+}
+
+TEST_CASE("releasing a fader that waits after a locate restores automation playback", "[integration]")
+{
+	const auto capture = [](bool gesture)
+	{
+		Mixer mixer(64);
+		Client& client = mixer.client;
+		const auto lane = mixer.lane({{"type", "volume"}});
+		// The first touch holds its value through the locate's origin. The curve has a point beyond that pass.
+		mixer.add(lane, {{0, -18.0, "step"}, {3000, -18.0, "step"}});
+		run(client, "automationLane.set", {{"lane", lane}, {"write", true}});
+		run(client, "automation.set", {{"writeMode", "touch"}, {"continueOnTransportJump", false}});
+		run(client, "channel.set",
+			{{"channel", mixer.channel}, {"strip", {{"limiter", {{"on", true}, {"threshold", 0.0}}}}}});
+		run(client, "transport.play");
+		run(client, "audio.render", {{"frames", 1024}});
+		if (gesture)
+			run(client, "channel.set", {{"channel", mixer.channel}, {"volume", -3.0}});
+		run(client, "audio.render", {{"frames", 1024}});
+		run(client, "transport.locate", {{"position", 4096}});
+		run(client, "audio.render", {{"frames", 16}});
+		if (gesture)
+		{
+			run(client, "channel.set", {{"channel", mixer.channel}, {"volume", 0.0}});
+			run(client, "automation.release", {{"controls", {{{"channel", mixer.channel}, {"volume", true}}}}});
+		}
+		run(client, "audio.render", {{"frames", 1024}});
+		return mixer.capture(0, 3088);
+	};
+	const auto expected = capture(false);
+	const auto released = capture(true);
+	REQUIRE(loudest(expected, 2560, 3088) > 0.01F);
+	CHECK(loudest(released, 2560, 3088) == Catch::Approx(loudest(expected, 2560, 3088)).margin(1.e-6));
+}
+
+TEST_CASE("a live fader waiting for delayed audio follows its VCA fader", "[integration]")
+{
+	const bool automated = GENERATE(false, true);
+	CAPTURE(automated);
+	const auto capture = [automated](bool vca)
+	{
+		Mixer mixer(64);
+		Client& client = mixer.client;
+		const auto lane = mixer.lane({{"type", "volume"}});
+		const double trim = vca ? 0.0 : -10.0;
+		run(client, "channel.set", {{"channel", mixer.channel}, {"volume", -12.0 + trim}});
+		mixer.add(lane, {{0, -6.0 + trim, "step"}});
+		run(client, "automationLane.set", {{"lane", lane}, {"write", true}});
+		run(client, "automation.set", {{"writeMode", "touch"}, {"continueOnTransportJump", false}});
+		if (vca)
+		{
+			const Json added = run(client, "track.add", {{"type", "vca"}});
+			const ObjectId fader = idOf(added, "channel");
+			run(client, "channel.set", {{"channel", fader}, {"volume", automated ? -20.0 : -10.0}});
+			run(client, "linkGroup.add", {{"channels", {mixer.channel}}, {"vca", fader}});
+			if (automated)
+			{
+				const auto vcaLane = idOf(run(client, "automationLane.add",
+											  {{"track", idOf(added, "track")}, {"target", {{"type", "volume"}}}}),
+					"lane");
+				run(client, "automationPoint.add",
+					{{"lane", vcaLane}, {"points", {{{"position", 0}, {"value", -10.0}}}}});
+			}
+		}
+		run(client, "channel.set",
+			{{"channel", mixer.channel}, {"strip", {{"limiter", {{"on", true}, {"threshold", 0.0}}}}}});
+		run(client, "transport.play");
+		run(client, "audio.render", {{"frames", 2048}});
+		run(client, "transport.locate", {{"position", 4096}});
+		run(client, "audio.render", {{"frames", 16}});
+		run(client, "channel.set", {{"channel", mixer.channel}, {"volume", trim}});
+		CHECK(!writing(client, lane));
+		run(client, "audio.render", {{"frames", 32}});
+		return mixer.capture(0, 2096);
+	};
+	const auto expected = capture(false);
+	const auto actual = capture(true);
+	REQUIRE(loudest(expected, 2064, 2096) > 0.01F);
+	CHECK(loudest(actual, 2064, 2096) == Catch::Approx(loudest(expected, 2064, 2096)).margin(1.e-6));
+}
+
 TEST_CASE("automation write passes record parameter gestures per write mode", "[integration]")
 {
 	SECTION("touch returns to the previously set value at the punch out")
@@ -5055,15 +5780,16 @@ TEST_CASE("automation write passes record parameter gestures per write mode", "[
 		REQUIRE(waitPast(pass.client, 4800));
 		run(pass.client, "channel.set", {{"channel", pass.channel}, {"mute", true}});
 		CHECK(writing(pass.client, mute));
-		REQUIRE(waitPast(pass.client, 9600));
+		REQUIRE(waitPast(pass.client, pass.cursor() + 1200));
 		run(pass.client, "automation.punchOut", {{"lane", mute}});
 		const std::vector<Written> points = writtenPoints(pass.client, pass.track, mute);
-		REQUIRE(points.size() == 2);
-		CHECK(points[0].value == 1.0); // the mute: a stepped lane
-		CHECK(points[0].shape == "step");
-		CHECK(points[1].value == 1.0); // latched: the value is kept, not returned
+		REQUIRE(points.size() == 3);
+		CHECK(points[0].value == 0.0); // before the mute, from the project's start (#2990)
+		CHECK(points[1].value == 1.0); // the mute: a stepped lane
 		CHECK(points[1].shape == "step");
-		CHECK(!points[1].terminator); // touch would end in a terminator here, as there is no previous curve
+		CHECK(points[2].value == 1.0); // latched: the value is kept, not returned
+		CHECK(points[2].shape == "step");
+		CHECK(!points[2].terminator);
 		CHECK(!writing(pass.client, mute));
 	}
 
@@ -5082,13 +5808,13 @@ TEST_CASE("automation write passes record parameter gestures per write mode", "[
 		WritePass pass;
 		REQUIRE(waitPast(pass.client, 4800));
 		pass.write(-3.0);
-		REQUIRE(waitPast(pass.client, 9600));
+		REQUIRE(waitPast(pass.client, pass.cursor() + 1200));
 		pass.write(0.0);
 		run(pass.client, "automationLane.set", {{"lane", pass.lane}, {"write", false}});
 		std::vector<Written> points = writtenPoints(pass.client, pass.track, pass.lane);
-		REQUIRE(points.size() >= 2);
-		CHECK(points[0].value == -3.0);
-		bool kept = false; // the latch end point at the cursor: the last value, kept as a step
+		REQUIRE(points.size() >= 3);
+		CHECK(points[1].value == -3.0); // after the value before the write
+		bool kept = false;              // the latch end point at the cursor: the last value, kept as a step
 		for (const Written& point : points)
 			if (point.value == 0.0 && point.shape == "step")
 				kept = true;
@@ -5106,9 +5832,9 @@ TEST_CASE("automation write passes record parameter gestures per write mode", "[
 		pass.write(-3.0);
 		run(pass.client, "automationLane.set", {{"lane", pass.lane}, {"suspendWrite", true}});
 		std::vector<Written> points = writtenPoints(pass.client, pass.track, pass.lane);
-		REQUIRE(points.size() >= 1);
-		CHECK(points[0].value == -3.0);
-		bool kept = false; // the latch end point at the cursor: the last value, kept as a step
+		REQUIRE(points.size() >= 2);
+		CHECK(points[1].value == -3.0); // after the value before the write
+		bool kept = false;              // the latch end point at the cursor: the last value, kept as a step
 		for (const Written& point : points)
 			if (point.value == -3.0 && point.shape == "step")
 				kept = true;
@@ -5454,38 +6180,45 @@ TEST_CASE(
 {
 	const bool continues = GENERATE(false, true);
 	CAPTURE(continues);
-	WritePass pass;
+	// Playback advanced offline by audio.render: a write in the new lap at position 0 would replace the value from
+	// before the first write, and with the wall clock it could land there.
+	OfflinePass pass;
 	run(pass.client, "automation.set", {{"continueOnTransportJump", continues}});
 	run(pass.client, "transport.set", {{"left", 0}, {"right", 144000}, {"cycle", true}});
-	REQUIRE(waitIn(pass.client, 72000, 96000));
+	pass.render(84000);
 	pass.write(-3.0);
-	REQUIRE(waitIn(pass.client, 0, 36000)); // the cycle jumped back
+	pass.render(78000); // the cycle jumped back
+	REQUIRE(pass.cursor() == 18000);
 	pass.write(-12.0);
 	if (!continues)
 	{
 		// Punched out at the right locator; the control is still held, so the lane doesn't write yet.
 		CHECK(!writing(pass.client, pass.lane));
 		const std::vector<Written> points = writtenPoints(pass.client, pass.track, pass.lane);
-		REQUIRE(points.size() == 2);
-		CHECK(points[0].position >= 72000);
-		CHECK(points[0].value == -3.0);
-		CHECK(points[1].position == 144000);
+		REQUIRE(points.size() == 3); // the first one is the value from before the write (#2990)
+		CHECK(points[1].position == 84000);
 		CHECK(points[1].value == -3.0);
-		CHECK(points[1].shape == "step");
+		CHECK(points[2].position == 144000);
+		CHECK(points[2].value == -3.0);
+		CHECK(points[2].shape == "step");
 		run(pass.client, "automation.punchOut", {{"lane", pass.lane}}); // released
 		pass.write(-12.0);
 	}
 	CHECK(writing(pass.client, pass.lane)); // a new pass in the new lap
-	REQUIRE(waitIn(pass.client, 36000, 72000));
+	pass.render(36000);
 	run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
 	const std::vector<Written> points = writtenPoints(pass.client, pass.track, pass.lane);
-	REQUIRE(points.size() == 4);
-	CHECK(points[0].value == -12.0);
-	CHECK(points[1].value == -12.0); // the new pass's punch out, which brings the first lap's points back
-	CHECK(points[2].position >= 72000);
-	CHECK(points[2].value == -3.0);
-	CHECK(points[3].position == 144000);
+	REQUIRE(points.size() == 5);
+	CHECK(points[0].value == -12.0); // before the first write, from the project's start
+	CHECK(points[0].position == 0);
+	CHECK(points[1].position == 18000);
+	CHECK(points[1].value == -12.0);
+	CHECK(points[2].position == 54000);
+	CHECK(points[2].value == -12.0); // the new pass's punch out, which brings the first lap's points back
+	CHECK(points[3].position == 84000);
 	CHECK(points[3].value == -3.0);
+	CHECK(points[4].position == 144000);
+	CHECK(points[4].value == -3.0);
 }
 
 TEST_CASE("a pass punches out at the right locator once the cycle jumped, wherever the cursor is in the next lap",
@@ -5520,6 +6253,46 @@ TEST_CASE("a pass punches out at the right locator once the cycle jumped, wherev
 	CHECK(points[2].value == -3.0);     // latched
 	CHECK(points[3].position == 96000); // the previous curve from the right locator on
 	CHECK(points[3].value == -18.0);
+}
+
+namespace
+{
+	// Waits until no write pass runs on the lane, without a command that writes or stops; false after
+	// test::g_waitTimeout.
+	bool waitNotWriting(Client& client, ObjectId lane)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
+		while (writing(client, lane))
+		{
+			if (std::chrono::steady_clock::now() > deadline)
+				return false;
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+		}
+		return true;
+	}
+}
+
+TEST_CASE(
+	"the engine ends a pass at a cycle lap without a next write, and tells the W buttons (#2461)", "[integration]")
+{
+	WritePass pass;
+	pass.previousCurve();
+	run(pass.client, "transport.set", {{"left", 0}, {"right", 48000}, {"cycle", true}});
+	REQUIRE(waitIn(pass.client, 6000, 18000));
+	const auto laps = run(pass.client, "transport.get").at("laps").get<uint64_t>();
+	pass.write(-3.0);
+	CHECK(writing(pass.client, pass.lane));
+	REQUIRE(waitLap(pass.client, laps));
+	// Only the cue thread's command can end it: nothing writes, locates or stops.
+	REQUIRE(waitNotWriting(pass.client, pass.lane));
+	const std::vector<Written> points = writtenPoints(pass.client, pass.track, pass.lane);
+	REQUIRE(points.size() == 4);
+	CHECK(points[1].value == -3.0);
+	CHECK(points[2].position == 48000); // the right locator, not where playback is by now
+	CHECK(points[2].value == -3.0);
+	CHECK(points[3].position == 96000);
+	pass.write(-12.0); // the control is still held: the lane stays blocked until it is released
+	CHECK(!writing(pass.client, pass.lane));
 }
 
 TEST_CASE("a stop with return to start punches out where playback was (p. 885)", "[integration]")
@@ -5745,7 +6518,7 @@ TEST_CASE("an arranger jump while playing is a transport jump for a write pass (
 	CAPTURE(continues);
 	// Two arranger events with a gap between them: A 0..9600, B 19200..28800 samples (the arranger track is
 	// linear: positions in samples). Playback is driven offline by audio.render, so every command lands at a
-	// known position.
+	// known position. The first point of the lane is the value from before the first write (#2990).
 	OfflineArranger song(9600, 19200, 28800, "none");
 	run(song.client, "automation.set", {{"continueOnTransportJump", continues}});
 
@@ -5760,19 +6533,19 @@ TEST_CASE("an arranger jump while playing is a transport jump for a write pass (
 		CHECK(song.cursor() == 19200);
 		CHECK(!writing(song.client, song.lane)); // punched out at the jump
 		const std::vector<Written> points = writtenPoints(song.client, song.track, song.lane);
-		REQUIRE(points.size() == 2);
-		CHECK(points[0].position == 2400); // the write in the first event
-		CHECK(points[0].value == -3.0);
-		CHECK(points[1].position == 3600); // where playback was, not where the step went
-		CHECK(points[1].value == -3.0);    // kept: the control is held, latch keeps the last value
-		CHECK(points[1].shape == "step");
+		REQUIRE(points.size() == 3);
+		CHECK(points[1].position == 2400); // the write in the first event
+		CHECK(points[1].value == -3.0);
+		CHECK(points[2].position == 3600); // where playback was, not where the step went
+		CHECK(points[2].value == -3.0);    // kept: the control is held, latch keeps the last value
+		CHECK(points[2].shape == "step");
 		song.render(2000); // the cursor at 21200, in the second event
 		CHECK(song.cursor() == 21200);
-		song.write(-12.0);
+		song.write(-15.0);
 		if (!continues)
 		{
 			CHECK(!writing(song.client, song.lane)); // the control is held across the jump: blocked
-			CHECK(writtenPoints(song.client, song.track, song.lane).size() == 2);
+			CHECK(writtenPoints(song.client, song.track, song.lane).size() == 3);
 			song.release();
 			song.write(-9.0);
 			CHECK(writing(song.client, song.lane));
@@ -5785,7 +6558,7 @@ TEST_CASE("an arranger jump while playing is a transport jump for a write pass (
 		{
 			CHECK(writing(song.client, song.lane)); // writing goes on at the new position
 			const std::vector<Written> written = writtenPoints(song.client, song.track, song.lane);
-			const Written* on = pointWith(written, -12.0);
+			const Written* on = pointWith(written, -15.0);
 			REQUIRE(on != nullptr);
 			CHECK(on->position == 21200);
 		}
@@ -5804,23 +6577,49 @@ TEST_CASE("an arranger jump while playing is a transport jump for a write pass (
 		if (!continues)
 		{
 			CHECK(!writing(song.client, song.lane)); // punched out at the turn, blocked: the control is held
-			REQUIRE(points.size() == 2);
-			CHECK(points[0].position == 2400);
-			CHECK(points[0].value == -3.0);
-			CHECK(points[1].position == 9600); // where playback was: the event's end the chain turned at
+			REQUIRE(points.size() == 3);
+			CHECK(points[1].position == 2400);
 			CHECK(points[1].value == -3.0);
+			CHECK(points[2].position == 9600); // where playback was: the event's end the chain turned at
+			CHECK(points[2].value == -3.0);
 		}
 		else
 		{
 			CHECK(writing(song.client, song.lane)); // a new pass where playback went
-			REQUIRE(points.size() == 3);
-			CHECK(points[0].value == -3.0);
-			CHECK(points[1].position == 9600);
-			CHECK(points[1].value == -3.0); // kept: the control is held
-			CHECK(points[2].position == 20000);
-			CHECK(points[2].value == -12.0);
+			REQUIRE(points.size() == 4);
+			CHECK(points[1].value == -3.0);
+			CHECK(points[2].position == 9600);
+			CHECK(points[2].value == -3.0); // kept: the control is held
+			CHECK(points[3].position == 20000);
+			CHECK(points[3].value == -12.0);
 		}
 	}
+}
+
+TEST_CASE(
+	"automation.syncLaps ends a pass after the chain's own arranger turn without a next write (#2461)", "[integration]")
+{
+	// A 0..9600, B 19200..28800: the chain turns at 9600 and playback goes on at 19200.
+	OfflineArranger song(9600, 19200, 28800, "none");
+	song.render(2400);
+	song.write(-3.0);
+	CHECK(writing(song.client, song.lane));
+	song.render(8000); // the turn: the cursor at 20000
+	CHECK(song.arrangerJumps() == 1);
+	CHECK(writing(song.client, song.lane)); // nobody told the engine yet
+	run(song.client, "automation.syncLaps");
+	CHECK(!writing(song.client, song.lane));
+	const std::vector<Written> points = writtenPoints(song.client, song.track, song.lane);
+	REQUIRE(points.size() == 3);
+	CHECK(points[2].position == 9600); // where playback was: the event's end the chain turned at
+	CHECK(points[2].value == -3.0);
+	// The control is held: the lane stays blocked until it is released.
+	song.write(-12.0);
+	CHECK(!writing(song.client, song.lane));
+	CHECK(writtenPoints(song.client, song.track, song.lane).size() == 3);
+	song.release();
+	song.write(-9.0);
+	CHECK(writing(song.client, song.lane));
 }
 
 TEST_CASE("a chain turn that doesn't move playback is no transport jump for a write pass (p. 894)", "[integration]")
@@ -5846,14 +6645,14 @@ TEST_CASE("a chain turn that doesn't move playback is no transport jump for a wr
 	CHECK(song.arrangerJumps() == 0); // the chain's end is no jump either
 	song.write(-9.0);
 	CHECK(writing(song.client, song.lane));
-	const std::vector<Written> points = writtenPoints(song.client, song.track, song.lane);
-	REQUIRE(points.size() == 3);
-	CHECK(points[0].position == 2400);
-	CHECK(points[0].value == -3.0);
-	CHECK(points[1].position == 10400); // in the second event, where playback went on without a jump
-	CHECK(points[1].value == -12.0);
-	CHECK(points[2].position == 20400); // past the chain's end
-	CHECK(points[2].value == -9.0);
+	const std::vector<Written> points = writtenPoints(song.client, song.track, song.lane); // [0]: before the write
+	REQUIRE(points.size() == 4);
+	CHECK(points[1].position == 2400);
+	CHECK(points[1].value == -3.0);
+	CHECK(points[2].position == 10400); // in the second event, where playback went on without a jump
+	CHECK(points[2].value == -12.0);
+	CHECK(points[3].position == 20400); // past the chain's end
+	CHECK(points[3].value == -9.0);
 }
 
 TEST_CASE(
@@ -5885,29 +6684,29 @@ TEST_CASE(
 	CHECK(song.cursor() == 21600);
 	CHECK(song.arrangerJumps() == 1);
 	song.write(-12.0); // the next touch finds the turn
-	const std::vector<Written> points = writtenPoints(song.client, song.track, song.lane);
+	const std::vector<Written> points = writtenPoints(song.client, song.track, song.lane); // [0]: before the write
 	if (!continues)
 	{
 		CHECK(!writing(song.client, song.lane)); // punched out at the jump point, blocked: the control is held
-		REQUIRE(points.size() == 3);
-		CHECK(points[0].position == 2400);
-		CHECK(points[0].value == -3.0);
-		CHECK(points[1].position == 7200);
-		CHECK(points[1].value == -6.0);    // written before the jump point
-		CHECK(points[2].position == 9600); // the jump point the chain turned at
-		CHECK(points[2].value == -6.0);
-		CHECK(points[2].shape == "step");
+		REQUIRE(points.size() == 4);
+		CHECK(points[1].position == 2400);
+		CHECK(points[1].value == -3.0);
+		CHECK(points[2].position == 7200);
+		CHECK(points[2].value == -6.0);    // written before the jump point
+		CHECK(points[3].position == 9600); // the jump point the chain turned at
+		CHECK(points[3].value == -6.0);
+		CHECK(points[3].shape == "step");
 	}
 	else
 	{
 		CHECK(writing(song.client, song.lane)); // a new pass where playback went
-		REQUIRE(points.size() == 4);
-		CHECK(points[0].value == -3.0);
-		CHECK(points[1].value == -6.0);
-		CHECK(points[2].position == 9600);
-		CHECK(points[2].value == -6.0); // kept: the control is held
-		CHECK(points[3].position == 21600);
-		CHECK(points[3].value == -12.0);
+		REQUIRE(points.size() == 5);
+		CHECK(points[1].value == -3.0);
+		CHECK(points[2].value == -6.0);
+		CHECK(points[3].position == 9600);
+		CHECK(points[3].value == -6.0); // kept: the control is held
+		CHECK(points[4].position == 21600);
+		CHECK(points[4].value == -12.0);
 	}
 }
 
@@ -5923,7 +6722,8 @@ TEST_CASE("punching out applies spike detection in milliseconds (p. 894)", "[int
 	pass.writeAfter(7200, -3.0);
 	REQUIRE(waitPast(pass.client, pass.cursor() + 1200));
 	run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
-	CHECK(pass.values() == std::vector<double>{-3.0, -3.0, -20.0, -3.0, -3.0}); // the last one latches at the punch out
+	// The fader's value before the pass, from the project's start; the last one latches at the punch out.
+	CHECK(pass.values() == std::vector<double>{-12.0, -3.0, -3.0, -20.0, -3.0, -3.0});
 }
 
 TEST_CASE("punching out applies reduction by the parameter's range (p. 894)", "[integration]")
@@ -5939,7 +6739,8 @@ TEST_CASE("punching out applies reduction by the parameter's range (p. 894)", "[
 	REQUIRE(waitPast(pass.client, pass.cursor() + 1200));
 	run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
 	CHECK(pass.values() ==
-		(level == 100 ? std::vector<double>{-3.0, -3.0, -3.0} : std::vector<double>{-3.0, -3.1, -3.0, -3.0}));
+		(level == 100 ? std::vector<double>{-12.0, -3.0, -3.0, -3.0}
+					  : std::vector<double>{-12.0, -3.0, -3.1, -3.0, -3.0})); // -12: before the pass
 }
 
 TEST_CASE("in touch mode the parameter returns to the previous value over the return time (p. 894)", "[integration]")
@@ -5998,15 +6799,17 @@ TEST_CASE("parameter.set writes the parameters of write-enabled lanes, the chann
 	run(pass.client, "parameter.set", {{"channel", pass.channel}, {"target", {{"type", "volume"}}}, {"value", -3.0}});
 	CHECK(writing(pass.client, gain));
 	CHECK(writing(pass.client, pass.lane));
-	REQUIRE(waitPast(pass.client, 9600));
+	REQUIRE(waitPast(pass.client, pass.cursor() + 1200));
 	run(pass.client, "automation.punchOut", {{"track", pass.track}});
 	const std::vector<Written> gains = writtenPoints(pass.client, pass.track, gain);
-	REQUIRE(gains.size() == 2);
-	CHECK(gains[0].value == 6.0);
-	CHECK(gains[1].value == 6.0); // latched
-	CHECK(gains[1].shape == "step");
-	REQUIRE(writtenPoints(pass.client, pass.track, pass.lane).size() == 2);
-	CHECK(writtenPoints(pass.client, pass.track, pass.lane)[0].value == -3.0);
+	REQUIRE(gains.size() == 3);
+	CHECK(gains[0].value == 0.0); // before the write, from the project's start (#2990)
+	CHECK(gains[0].position == 0);
+	CHECK(gains[1].value == 6.0);
+	CHECK(gains[2].value == 6.0); // latched
+	CHECK(gains[2].shape == "step");
+	REQUIRE(writtenPoints(pass.client, pass.track, pass.lane).size() == 3);
+	CHECK(writtenPoints(pass.client, pass.track, pass.lane)[1].value == -3.0);
 }
 
 namespace
@@ -6061,6 +6864,44 @@ TEST_CASE("spike detection removes a sudden change and back within its range (p.
 			{0, 0.0}, {100, 0.0}, {200, 0.0}, {1000, 0.0}, {1100, 6.0}, {1600, 0.0}});
 	removeSpikes(points, 0); // off
 	CHECK(points.size() == 6);
+}
+
+TEST_CASE(
+	"Suspend Read of a parameter group stops its lanes playing, saved with the project (pp. 892-893)", "[integration]")
+{
+	Mixer mixer(64);
+	run(mixer.client, "channel.set", {{"channel", mixer.channel}, {"volume", -6.0}});
+	const ObjectId lane = mixer.lane({{"type", "volume"}});
+	mixer.add(lane, {{0, -60.0, "step"}});
+	// The groups come back sorted by name, whatever the order given; an unknown one is refused.
+	CHECK(run(mixer.client, "automation.set", {{"suspendRead", {"mute", "volume"}}}).at("suspendRead") ==
+		Json{"mute", "volume"});
+	reject(mixer.client, "automation.set", {{"suspendRead", {"loudness"}}});
+
+	run(mixer.client, "transport.play");
+	run(mixer.client, "audio.render", {{"frames", 2000}});
+	Mixer reference(64);
+	run(reference.client, "channel.set", {{"channel", reference.channel}, {"volume", -6.0}});
+	run(reference.client, "audio.render", {{"frames", 2000}});
+	CHECK(mixer.capture(0, 2000) == reference.capture(0, 2000));
+
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "suspended.dawproject").u8string();
+	run(mixer.client, "project.save", {{"path", path}});
+	run(mixer.client, "project.new");
+	CHECK(run(mixer.client, "automation.get").at("suspendRead") == Json::array());
+	run(mixer.client, "project.load", {{"path", path}});
+	CHECK(run(mixer.client, "automation.get").at("suspendRead") == Json{"mute", "volume"});
+
+	// Reading again plays the curve.
+	run(mixer.client, "automation.set", {{"suspendRead", Json::array()}});
+	run(mixer.client, "transport.play");
+	run(mixer.client, "audio.render", {{"frames", 2000}});
+	const std::vector<float> played =
+		run(mixer.client, "audio.capture", {{"channel", 0}, {"start", 2000}, {"frames", 2000}})
+			.at("samples")
+			.get<std::vector<float>>(); // the second render's frames
+	CHECK(std::all_of(played.begin(), played.end(), [](float sample) { return std::abs(sample) <= 1e-3f; })); // -60 dB
 }
 
 TEST_CASE("a suspended lane does not read, and the lane flags round-trip through the project file", "[integration]")

@@ -32,9 +32,10 @@ namespace gnubase::app
 		bool headless = false;
 		bool pseudoLocalized = false; // expand and accent string-table messages in the UI for localization checks
 		Transport transport = Transport::Stdio;
-		int port = 0;        // HTTP: 0 picks a free port
-		std::string project; // a DAWproject file to load (UTF-8), or none
-		std::string script;  // a Lua file to run instead of serving MCP (UTF-8), or none
+		int port = 0; // HTTP: 0 picks a free port
+		std::string
+			project; // a DAWproject file to load (UTF-8), or none: --project's, or the argument without an option
+		std::string script; // a Lua file to run instead of serving MCP (UTF-8), or none
 		// The audio backend --audio names, or empty: headless then opens the dummy device, the windowed app the
 		// device the user chose last (setUpWindowedEngine).
 		std::string audio;
@@ -64,11 +65,8 @@ namespace gnubase::app
 		using std::runtime_error::runtime_error;
 	};
 
-	// main's arguments after the program name, as UTF-8 like every path in GNUbase. On Windows main's argv has them
-	// in the legacy code page, which can't hold every file name, so they are read again from the UTF-16 command line.
-	std::vector<std::string> commandLineArguments(int argc, char** argv);
-
-	// The command-line arguments after the program name. Throws UsageError for invalid ones.
+	// The command-line arguments after the program name (platform::commandLineArguments). Throws UsageError for invalid
+	// ones.
 	Options parseOptions(const std::vector<std::string>& args);
 
 	// The settings folder: --settings if given, otherwise the user's (GNUBASE_SETTINGS_DIR or the OS's folder).

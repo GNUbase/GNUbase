@@ -2,11 +2,13 @@
 // Project handling (#77, docs/features/project-files.md): save, save as, save new version, revert, auto save, recent
 // projects and templates through the engine API, which MCP and Lua use as they are, and the File menu and the start
 // screen in the app's UI.
+#include "engine/dawproject/dawproject.h"
 #include "engine/engine.h"
 #include "platform/audio/dummydevice.h"
 #include "platform/log.h"
 #include "testutils/commandholds.h"
 #include "testutils/heldjob.h"
+#include "testutils/pseudoaudit.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/enginebinding.h"
@@ -25,22 +27,32 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <csignal>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <future>
+#include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 using namespace gnubase::engine;
 namespace test = gnubase::test;
@@ -379,6 +391,74 @@ TEST_CASE(
 	CHECK(run(client, "project.autoSave", {{"due", true}}).at("file").is_null()); // just loaded
 	run(client, "settings.set", {{"key", "project.autoSave"}, {"value", false}});
 	CHECK(run(client, "project.autoSave", {{"due", true}}).at("file").is_null());
+}
+
+TEST_CASE("files written during a selection solo keep the solo states from before it", "[integration]")
+{
+	// Play Selection Solo and Loop Selection Solo solo the selected tracks only while they play (#2747).
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const Json first = run(client, "track.add", {{"type", "midi"}});
+	const Json second = run(client, "track.add", {{"type", "midi"}});
+	run(client, "channel.set", {{"channel", second.at("channel").at("id").get<ObjectId>()}, {"solo", true}});
+	// A chain to flatten into a new project.
+	const Json event = run(client, "arranger.add", {{"position", 0}, {"end", 4800}});
+	run(client, "arranger.setChain", {{"steps", {{{"event", event.at("event").at("id")}}}}});
+	const auto solos = [&client]
+	{
+		std::vector<bool> states;
+		const Json project = run(client, "project.get");
+		for (const Json& channel : project.at("channels"))
+			states.push_back(channel.at("solo").get<bool>());
+		return states;
+	};
+	const std::vector<bool> before = solos();
+	REQUIRE(before.size() == 2);
+	const fs::path file = dir.path() / "Song" / "Song.dawproject";
+	fs::create_directories(file.parent_path());
+	run(client, "project.save", {{"path", utf8(file)}});
+	run(client, "transport.setSelection",
+		{{"start", 4800}, {"end", 9600}, {"tracks", Json::array({first.at("track").at("id")})}});
+	run(client, "transport.playProjectRange", {{"action", "loopSelectionSolo"}});
+	const std::vector<bool> soloed = solos();
+	REQUIRE(soloed != before);
+
+	// Saving during the loop writes the states from before it, and the project doesn't count as changed by it.
+	run(client, "project.save");
+	CHECK(!modified(client));
+	CHECK(solos() == soloed); // the loop goes on as it was
+	const Json flattened = run(client, "arranger.flatten",
+		{{"destination", "newProject"}, {"folder", utf8(dir.path() / "Flattened")}, {"useChainName", true}});
+	REQUIRE(flattened.at("projects").size() == 1);
+	CHECK(solos() == soloed);
+	run(client, "track.add", {{"type", "audio"}});
+	const std::string autoSave = run(client, "project.autoSave").at("file").get<std::string>();
+	const fs::path versions = dir.path() / "Song" / "Song-01.dawproject";
+	CHECK(run(client, "project.saveNewVersion").at("file") == utf8(versions));
+	run(client, "project.saveTemplate", {{"name", "Solo"}});
+	const Json backup = run(client, "project.backup", {{"folder", utf8(dir.path() / "Backup")}, {"name", "Backup"}});
+	const Json finished = test::waitForJob(client, backup.at("job").at("id").get<uint64_t>());
+	REQUIRE(finished.at("state") == "done");
+	run(client, "transport.stop");
+	CHECK(solos() == std::vector<bool>{before[0], before[1], false});
+	CHECK(!modified(client)); // the new version saved the track added after the save
+
+	// Every file has the solo states of before the playback.
+	const std::vector<fs::path> written = {file, fs::u8path(autoSave), versions,
+		dir.path() / "settings" / "Project Templates" / "Solo.dawproject", dir.path() / "Backup" / "Backup.dawproject",
+		fs::u8path(flattened.at("projects")[0].at("file").get<std::string>())};
+	for (const fs::path& path : written)
+	{
+		INFO(utf8(path));
+		REQUIRE(fs::exists(path));
+		run(client, "project.load", {{"path", utf8(path)}});
+		const std::vector<bool> loaded = solos();
+		REQUIRE(loaded.size() >= 2);
+		CHECK(loaded[0] == before[0]);
+		CHECK(loaded[1] == before[1]);
+	}
 }
 
 TEST_CASE("each untitled project auto saves in a series of its own, which the next one leaves alone", "[integration]")
@@ -1400,6 +1480,7 @@ namespace
 
 	void click(test::UiApp& app, const std::string& selector, int count = 1)
 	{
+		INFO("click " << selector);
 		REQUIRE(app.waitUntil([&app, &selector] { return shown(app, selector); }));
 		app.ui().click(std::nullopt, {selector, 0, std::nullopt}, gnubase::ui::MouseButton::Left, count, {});
 		app.shell().step(std::chrono::milliseconds(0));
@@ -1606,11 +1687,132 @@ TEST_CASE("File > Save As, Save and Save New Version save the project through fi
 	CHECK(fs::is_regular_file(dir.path() / "NUL.dawproject"));
 }
 
+TEST_CASE("Save, Save As and Save New Version refer to the media, or copy them into the file with a setting", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	test::writeWav(dir.path() / "take.wav", {std::vector<float>(480, 0.5F), 1, 48000});
+	app.call("media.add", {{"path", utf8(dir.path() / "take.wav")}});
+	const auto saved = [&app](const char* command, const fs::path& file)
+	{
+		fileMenu(app, command);
+		const std::string path = utf8(fs::absolute(file));
+		REQUIRE(app.waitUntil([&app, &path]
+			{ return location(app) == path && !app.call("project.revision").at("modified").get<bool>(); }));
+		return dawProjectEmbedsMedia(path);
+	};
+	fileMenu(app, "file.saveAs");
+	answer(app, {dir.path() / "Song.dawproject"});
+	REQUIRE(app.waitUntil([&app] { return location(app).is_string(); }));
+	CHECK(!dawProjectEmbedsMedia(utf8(dir.path() / "Song.dawproject")));
+	CHECK(!saved("file.saveNewVersion", dir.path() / "Song-01.dawproject"));
+	app.call("track.add", {{"type", "audio"}});
+	CHECK(!saved("file.save", dir.path() / "Song-01.dawproject"));
+
+	app.call("settings.set", {{"key", "project.embedMedia"}, {"value", true}});
+	CHECK(saved("file.saveNewVersion", dir.path() / "Song-02.dawproject"));
+	app.call("track.add", {{"type", "audio"}});
+	CHECK(saved("file.save", dir.path() / "Song-02.dawproject"));
+	fileMenu(app, "file.saveAs");
+	answer(app, {dir.path() / "Whole.dawproject"});
+	REQUIRE(app.waitUntil(
+		[&app, whole = utf8(fs::absolute(dir.path() / "Whole.dawproject"))] { return location(app) == whole; }));
+	CHECK(dawProjectEmbedsMedia(utf8(dir.path() / "Whole.dawproject")));
+}
+
+TEST_CASE("the windows' titles show the project's name and whether it has unsaved changes", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const auto titles = [&app](const std::string& title)
+	{
+		return app.waitUntil(
+			[&app, &title]
+			{
+				const Json windows = app.ui().windows();
+				const Json& open = windows.at("windows");
+				return std::all_of(open.begin(), open.end(),
+					[&title](const Json& window)
+					{
+						return window.at("title") ==
+							(window.at("main").get<bool>() ? title + " - Kuhbeat" : "Mixer - " + title);
+					});
+			});
+	};
+	CHECK(titles("Untitled"));
+	app.keys().run("window.mixer", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&app] { return app.shell().windows().size() == 2; }));
+	CHECK(titles("Untitled"));
+	app.call("track.add", {{"type", "audio"}});
+	CHECK(titles("Untitled*"));
+	app.call("project.save", {{"path", utf8(dir.path() / "Song.dawproject")}});
+	CHECK(titles("Song"));
+	app.call("track.add", {{"type", "audio"}});
+	CHECK(titles("Song*"));
+	app.call("project.save");
+	CHECK(titles("Song"));
+	app.call("history.undo");
+	CHECK(titles("Song*"));
+	app.call("project.saveNewVersion");
+	CHECK(titles("Song-01"));
+	app.call("track.add", {{"type", "audio"}});
+	app.call("project.revert");
+	CHECK(titles("Song-01"));
+	app.call("project.save", {{"path", utf8(dir.path() / "Other.dawproject")}});
+	CHECK(titles("Other"));
+	app.call("project.load", {{"path", utf8(dir.path() / "Song.dawproject")}});
+	CHECK(titles("Song"));
+	app.call("project.close");
+	CHECK(titles("Untitled"));
+}
+
+TEST_CASE("a project file dropped on the main window opens, asking about unsaved changes first", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	app.call("track.add", {{"type", "audio"}});
+	const std::string song = utf8(fs::absolute(dir.path() / "Song.DAWproject"));
+	app.call("project.save", {{"path", song}});
+	test::writeWav(dir.path() / "take.wav", {std::vector<float>(480, 0.5F), 1, 48000});
+	const auto drop = [&](const char* selector)
+	{ app.ui().drop(std::nullopt, {selector, 0, std::nullopt}, {dir.path() / "take.wav", fs::u8path(song)}); };
+
+	app.call("project.new");
+	drop("event-lanes.events");
+	REQUIRE(app.waitUntil([&] { return location(app) == song; }));
+	CHECK(app.call("project.get").at("tracks").size() == 1);
+	CHECK(app.call("project.get").at("media").empty()); // the other file isn't imported
+	CHECK(elements(app, "#import-options-dialog").empty());
+
+	app.call("project.new");
+	app.call("track.add", {{"type", "midi"}});
+	app.call("track.add", {{"type", "midi"}});
+	drop("#track-list");
+	REQUIRE(app.waitUntil([&app] { return question(app) != nullptr; }));
+	click(app, "#discard-changes-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return question(app) == nullptr; }));
+	CHECK(app.call("project.get").at("tracks").size() == 2);
+	drop("#menu-bar"); // anywhere in the window
+	click(app, "#discard-changes");
+	REQUIRE(app.waitUntil([&] { return location(app) == song; }));
+
+	// Also on the start screen, which closes.
+	app.call("project.new");
+	app.appUi().openStartScreen();
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
+	drop("#start-screen");
+	REQUIRE(app.waitUntil([&] { return location(app) == song && !shown(app, "#start-screen"); }));
+}
+
 TEST_CASE("a save that refers to missing media files instead of having them in it says so", "[ui]")
 {
 	// #1614: the file keeps no copy of a file that is gone, which the user learns.
 	test::UiApp app({900, 640});
 	app.appUi().showProject();
+	app.call("settings.set", {{"key", "project.embedMedia"}, {"value", true}});
 	const test::TempDir dir;
 	const fs::path gone = dir.path() / "gone.wav";
 	app.call("media.add", {{"path", utf8(gone)}, {"sampleRate", 48000.0}, {"channels", 2}, {"length", 10}});
@@ -1624,6 +1826,149 @@ TEST_CASE("a save that refers to missing media files instead of having them in i
 	CHECK_THAT(message, ContainsSubstring("gone.wav"));
 	CHECK_THAT(message, ContainsSubstring("media and freeze files"));
 	CHECK(fs::is_regular_file(dir.path() / "Song.dawproject"));
+	click(app, "#project-error-dialog button[result=ok]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#project-error-dialog"); }));
+}
+
+TEST_CASE("the missing media notice takes its text from the string table", "[ui]")
+{
+	// #52, docs/features/localization.md: the notice names the files that a save left out as user data in a span of
+	// its own, while its words come from notices.missingMediaFiles, which a translation and pseudo mode reach.
+	test::UiApp app({900, 640}, true);
+	app.appUi().showProject();
+	app.call("settings.set", {{"key", "project.embedMedia"}, {"value", true}});
+	const test::TempDir dir;
+	const fs::path gone = dir.path() / "gone.wav";
+	app.call("media.add", {{"path", utf8(gone)}, {"sampleRate", 48000.0}, {"channels", 2}, {"length", 10}});
+	app.call("project.save", {{"path", utf8(dir.path() / "Song.dawproject")}});
+	fileMenu(app, "file.save");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#project-error-dialog"); }));
+	const Json title = elements(app, "#project-error-title");
+	REQUIRE(title.size() == 1);
+	INFO(title.dump());
+	CHECK(test::translated(title.at(0).value("text", "")));
+	// The message is the table's, with the missing file's name as it is in a span of its own.
+	const Json message = app.ui().dom(std::nullopt, "#project-error-message", 4).at("elements");
+	REQUIRE(message.size() == 1);
+	INFO(message.dump());
+	std::string plain;
+	std::string named;
+	for (const Json& child : message.at(0).value("children", Json::array()))
+	{
+		if (!child.contains("tag"))
+		{
+			plain += child.value("text", "");
+			continue;
+		}
+		CHECK(child.value("attributes", Json::object()).contains("data-i18n-user"));
+		for (const Json& inside : child.value("children", Json::array()))
+			named += inside.value("text", "");
+	}
+	CHECK(test::translated(plain));
+	CHECK(named.find("gone.wav") != std::string::npos);
+	click(app, "#project-error-dialog button[result=ok]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#project-error-dialog"); }));
+}
+
+TEST_CASE("the notice after exporting tracks takes its text from the string table", "[ui]")
+{
+	// #52, docs/features/localization.md: under the title notices.exportTracks, the notice names the tracks the export
+	// left out (notices.exportTracksLeftOut, a form for one track and another for several) and the media files that are
+	// missing (notices.missingMediaFiles), their names as user data in spans of their own, while its words come from
+	// the table.
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const std::string gone = utf8(dir.path() / "gone.wav");
+	// A folder with a track that can't be exported yet (a VCA track) and an audio track that plays a missing file.
+	const ObjectId folder =
+		app.call("track.add", {{"type", "folder"}, {"name", "Band"}}).at("track").at("id").get<ObjectId>();
+	app.call("track.add", {{"type", "vca"}, {"name", "Faders"}, {"parent", folder}});
+	const ObjectId drums = app.call("track.add", {{"type", "audio"}, {"name", "Drums"}, {"parent", folder}})
+							   .at("track")
+							   .at("id")
+							   .get<ObjectId>();
+	const Json media =
+		app.call("media.add", {{"path", gone}, {"sampleRate", 48000.0}, {"channels", 2}, {"length", 10}});
+	const Json clip = app.call("clip.add", {{"media", media.at("media").at("id")}});
+	app.call("audioEvent.add",
+		{{"track", drums}, {"clip", clip.at("clip").at("id")}, {"position", 0}, {"offset", 0}, {"length", 10}});
+	const gnubase::ui::StringTable& strings = app.appUi().strings();
+
+	// The notice's words with the names taken out, as the table has them for that many tracks left out. RML drops the
+	// whitespace at the end of a text run next to a span, so that the words there have no space before the punctuation
+	// that follows a name.
+	const auto wordsOf = [&strings](uint64_t tracks)
+	{
+		std::string words = strings.plural("notices.exportTracksLeftOut", tracks, {{"tracks", ""}}) + " " +
+			strings.text("notices.missingMediaFiles", {{"files", ""}});
+		for (const std::string& mark : {std::string(" ,"), std::string(" :"), std::string(" .")})
+			for (size_t at = words.find(mark); at != std::string::npos; at = words.find(mark))
+				words.erase(at, 1);
+		return words;
+	};
+	// The words outside the user data spans, and what those spans hold.
+	const auto notice = [&app]()
+	{
+		const Json message = app.ui().dom(std::nullopt, "#project-error-message", 4).at("elements");
+		REQUIRE(message.size() == 1);
+		std::string words;
+		std::vector<std::string> user;
+		for (const Json& child : message.at(0).value("children", Json::array()))
+		{
+			if (!child.contains("tag"))
+			{
+				words += child.value("text", "");
+				continue;
+			}
+			CHECK(child.value("attributes", Json::object()).contains("data-i18n-user"));
+			std::string held;
+			for (const Json& inside : child.value("children", Json::array()))
+				held += inside.value("text", "");
+			user.push_back(held);
+		}
+		return std::make_pair(words, user);
+	};
+	// The track list shows new tracks once their events came: select the folder until it took the selection.
+	const auto selectFolder = [&app, folder]
+	{
+		REQUIRE(app.waitUntil(
+			[&app, folder]
+			{
+				app.appUi().trackList()->select({folder});
+				return app.appUi().trackList()->selection() == std::vector<ObjectId>{folder};
+			}));
+	};
+	const auto exportFolder = [&app, &selectFolder, &dir](const char* name)
+	{
+		selectFolder();
+		app.keys().run("file.exportTracks", Json::object(), app.main(), nullptr);
+		answer(app, {dir.path() / name});
+		REQUIRE(app.waitUntil([&app] { return shown(app, "#project-error-dialog"); }));
+		CHECK(test::translated(elements(app, "#project-error-title").at(0).value("text", "")));
+	};
+
+	// One track left out: the message for a single track.
+	exportFolder("band.dawproject");
+	const auto [oneWords, oneUser] = notice();
+	INFO(oneWords);
+	CHECK(oneWords == wordsOf(1));
+	REQUIRE(oneUser.size() == 2);
+	CHECK(oneUser[0] == "Faders");
+	CHECK_THAT(oneUser[1], ContainsSubstring("gone.wav"));
+	click(app, "#project-error-dialog button[result=ok]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#project-error-dialog"); }));
+
+	// Another track left out: the message for several tracks.
+	app.call("track.add", {{"type", "vca"}, {"name", "Players"}, {"parent", folder}});
+	exportFolder("band-again.dawproject");
+	const auto [severalWords, severalUser] = notice();
+	INFO(severalWords);
+	CHECK(severalWords == wordsOf(2));
+	CHECK(oneWords != severalWords);
+	REQUIRE(severalUser.size() == 2);
+	CHECK(severalUser[0] == "Faders, Players");
+	CHECK_THAT(severalUser[1], ContainsSubstring("gone.wav"));
 	click(app, "#project-error-dialog button[result=ok]");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "#project-error-dialog"); }));
 }
@@ -1857,7 +2202,7 @@ TEST_CASE("a failed auto save's error waits while other modal dialogs are open, 
 	// dialogs.
 	app.keys().run("project.autoFades", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#auto-fades"); }));
-	app.keys().run("window.studioSetup", Json::object(), app.main(), nullptr);
+	app.keys().run("dialog.studioSetup", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#studio-setup"); }));
 	app.engine().advanceClock(g_pastInterval);
 	handleEarlierEvents(app);
@@ -2218,6 +2563,189 @@ TEST_CASE("a signal quits without the unsaved changes question, after auto savin
 	CHECK(run(client, "project.get").at("tracks").size() == 2);
 }
 
+namespace
+{
+	// Saves the project as file with a record-enabled audio track in it, starts the device and records.
+	void recordInto(test::UiApp& app, const fs::path& file)
+	{
+		app.call("settings.set", {{"key", "audio.autoMonitoring"}, {"value", "manual"}});
+		const Json added = app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+		app.call("channel.set", {{"channel", added.at("channel").at("id")}, {"recordEnable", true}});
+		app.call("project.save", {{"path", utf8(file)}});
+		app.call("audio.start");
+		app.call("transport.record");
+	}
+
+	// The same, until something is recorded.
+	void recordTakeInto(test::UiApp& app, const fs::path& file)
+	{
+		recordInto(app, file);
+		REQUIRE(app.waitUntil([&app] { return !app.call("recording.get").at("tracks").empty(); }));
+		REQUIRE(!app.call("project.revision").at("modified").get<bool>());
+	}
+
+	bool recording(test::UiApp& app)
+	{
+		return app.call("transport.get").at("recording").get<bool>();
+	}
+
+	std::string errorShown(test::UiApp& app)
+	{
+		return app.ui().dom(std::nullopt, "#project-error-message", 0).at("elements")[0].value("text", "");
+	}
+}
+
+TEST_CASE("quitting or closing the project while recording ends the recording and asks with its take (#3289)", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const fs::path file = dir.path() / "Song.dawproject";
+	recordTakeInto(app, file);
+	const bool quits = GENERATE(true, false);
+	const auto leave = [&app, quits]
+	{
+		SDL_Event request{};
+		request.type = SDL_EVENT_QUIT;
+		if (quits)
+			REQUIRE(SDL_PushEvent(&request));
+		else
+			fileMenu(app, "file.close");
+	};
+
+	leave();
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#discard-changes-dialog"); }));
+	CHECK(!recording(app));
+	CHECK(app.call("project.get").at("audioEvents").size() == 1);
+	click(app, "#discard-changes-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#discard-changes-dialog"); }));
+
+	// Saved, the project has the take, and leaving it asks nothing more.
+	app.call("project.save");
+	leave();
+	if (quits)
+		REQUIRE(app.waitUntil([&app] { return !app.shell().running(); }));
+	else
+		REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
+	Engine verify(gnubase::audio::makeBackends(), dir.path() / "verify");
+	Client client(verify);
+	run(client, "project.load", {{"path", utf8(file)}});
+	CHECK(run(client, "project.get").at("audioEvents").size() == 1);
+}
+
+TEST_CASE("quitting doesn't end a locked recording, and says so (#3289)", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	app.call("transport.set", {{"lockRecord", true}});
+	recordTakeInto(app, dir.path() / "Song.dawproject");
+	app.shell().requestQuit();
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#project-error-dialog"); }));
+	CHECK_THAT(errorShown(app), ContainsSubstring("Recording is locked"));
+	click(app, "#project-error-dialog button");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#project-error-dialog"); }));
+	CHECK(recording(app));
+	CHECK(app.shell().running());
+
+	// Unlocked, it asks as ever.
+	app.call("transport.set", {{"lockRecord", false}});
+	app.shell().requestQuit();
+	click(app, "#discard-changes");
+	REQUIRE(app.waitUntil([&app] { return !app.shell().running(); }));
+}
+
+TEST_CASE("a signal that quits while recording auto saves the project with the take (#3289)", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	app.call("transport.set", {{"lockRecord", true}}); // nobody is there to confirm
+	recordTakeInto(app, dir.path() / "Song.dawproject");
+	REQUIRE(std::raise(SIGTERM) == 0);
+	REQUIRE(app.waitUntil([&app] { return !app.shell().running(); }, std::chrono::seconds(30)));
+	Engine verify(gnubase::audio::makeBackends(), dir.path() / "verify");
+	Client client(verify);
+	run(client, "project.load", {{"path", utf8(dir.path() / "Auto Saves" / "Song-01.bak")}});
+	CHECK(run(client, "project.get").at("audioEvents").size() == 1);
+}
+
+TEST_CASE("the user hears why a recording failed, also when quitting ends it (#3288)", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	// A file is where the project's media folder would be, so nothing can be written.
+	std::ofstream(dir.path() / "Audio") << "not a folder";
+	recordInto(app, dir.path() / "Song.dawproject");
+	SECTION("while it records")
+	{
+		REQUIRE(app.waitUntil([&app] { return shown(app, "#project-error-dialog"); }));
+		CHECK_THAT(errorShown(app), ContainsSubstring("can't create the record folder"));
+	}
+	SECTION("before it quits")
+	{
+		// Something is recorded, and the UI hears nothing of it yet, as it doesn't step here.
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+		while (app.call("transport.get").at("position").get<int64_t>() < 4800)
+		{
+			REQUIRE(std::chrono::steady_clock::now() < deadline);
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		app.shell().requestQuit();
+		REQUIRE(app.waitUntil([&app] { return shown(app, "#project-error-dialog"); }));
+		CHECK_THAT(errorShown(app), ContainsSubstring("can't create the record folder"));
+		CHECK(app.shell().running());
+		click(app, "#project-error-dialog button");
+		REQUIRE(app.waitUntil([&app] { return !app.shell().running(); })); // nothing is unsaved
+	}
+}
+
+TEST_CASE("the user reads that a locked track's take isn't added before quitting (#3288)", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	recordTakeInto(app, dir.path() / "Song.dawproject");
+	const Json track = app.call("recording.get").at("tracks").at(0).at("track");
+	// Another track, record-enabled too late for this recording, keeps it going when the one that records is locked.
+	const Json other = app.call("track.add", {{"type", "audio"}});
+	app.call("channel.set", {{"channel", other.at("channel").at("id")}, {"recordEnable", true}});
+	app.call("track.set", {{"track", track}, {"lock", true}});
+	app.call("project.save");
+	REQUIRE(recording(app));
+	REQUIRE(!app.call("recording.get").at("tracks").empty());
+	REQUIRE(!shown(app, "#project-error-dialog"));
+	app.shell().requestQuit();
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#project-error-dialog"); }));
+	CHECK_THAT(errorShown(app), ContainsSubstring("is locked"));
+	// Nothing is unsaved, but it doesn't quit behind the message.
+	CHECK(!app.waitUntil([&app] { return !app.shell().running(); }, std::chrono::milliseconds(500)));
+	click(app, "#project-error-dialog button");
+	REQUIRE(app.waitUntil([&app] { return !app.shell().running(); }));
+}
+
+TEST_CASE("the user hears what a recording lost, in one message (#3288)", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	app.engine().broadcast("recording.failed", {{"reason", "can't write Audio.wav: the disk is full"}});
+	app.engine().broadcast("recording.inputLost", {{"frames", 12000}, {"seconds", 0.25}, {"midiEvents", 0}});
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#project-error-dialog"); }));
+	REQUIRE(app.waitUntil([&app] { return errorShown(app).find("0.250 s") != std::string::npos; }));
+	CHECK_THAT(errorShown(app), ContainsSubstring("the disk is full"));
+	// What comes while it shows joins it.
+	app.engine().broadcast("recording.inputLost", {{"frames", 0}, {"seconds", 0.0}, {"midiEvents", 3}});
+	REQUIRE(app.waitUntil([&app] { return errorShown(app).find("3 MIDI events") != std::string::npos; }));
+	click(app, "#project-error-dialog button");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#project-error-dialog"); }));
+
+	// Read once, it is gone from the next message.
+	app.engine().broadcast("recording.inputLost", {{"frames", 0}, {"seconds", 0.0}, {"midiEvents", 1}});
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#project-error-dialog"); }));
+	CHECK_THAT(errorShown(app), ContainsSubstring("1 MIDI event") && !ContainsSubstring("the disk is full"));
+}
+
 TEST_CASE(
 	"closing the last window asks one question for SDL's close and quit requests, and for requests after them", "[ui]")
 {
@@ -2339,10 +2867,13 @@ TEST_CASE("a quit question cancelled before the engine answered its second look 
 	holder.send("test.hold");
 	REQUIRE(holds.waitEntered(1));
 	app.ui().close(std::nullopt, false);
+	REQUIRE(app.waitUntil([&binding] { return binding.waiting("recording.finish") != 0; }));
+	holder.send("test.hold");
+	holds.release(1); // no recording runs
 	REQUIRE(app.waitUntil([&binding] { return binding.waiting("project.revision") != 0; }));
 	holder.send("test.hold");
-	holds.release(1);
-	REQUIRE(holds.waitEntered(2));
+	holds.release(2);
+	REQUIRE(holds.waitEntered(3));
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#discard-changes-dialog"); }));
 
 	// Cancel before the engine answered, and quit again, as dialog.lua's test does at once (#1454): the request asks
@@ -2352,7 +2883,7 @@ TEST_CASE("a quit question cancelled before the engine answered its second look 
 	app.ui().close(std::nullopt, true);
 	for (int i = 0; i < 5; ++i)
 		app.shell().step(std::chrono::milliseconds(0));
-	holds.release(2);
+	holds.release(3);
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#discard-changes-dialog"); }));
 	click(app, "#discard-changes");
 	REQUIRE(app.waitUntil([&app] { return !app.shell().running(); }));
@@ -2487,9 +3018,13 @@ namespace
 	// Lets the shell run what it posted and the engine answered before, as the waiting tests above do.
 	void settle(test::UiApp& app)
 	{
-		app.call("project.revision"); // after the engine answered whatever the UI asked
-		for (int i = 0; i < 5; ++i)
-			app.shell().step(std::chrono::milliseconds(0));
+		// Twice, as the unsaved changes question sends recording.finish first and project.revision once it is answered.
+		for (int round = 0; round < 2; ++round)
+		{
+			app.call("project.revision"); // after the engine answered whatever the UI asked
+			for (int i = 0; i < 5; ++i)
+				app.shell().step(std::chrono::milliseconds(0));
+		}
 	}
 }
 
@@ -2763,6 +3298,7 @@ TEST_CASE("the dialogs that wait open in the order they came", "[ui]")
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
 	app.keys().run("file.open", Json::object(), app.main(), nullptr);
 	answer(app, {file});
+	settle(app); // the question comes once a recording would have ended
 	app.keys().run("file.saveAs", Json::object(), app.main(), nullptr);
 	answer(app, {notFolder / "Other.dawproject"});
 	settle(app);
@@ -2829,6 +3365,118 @@ TEST_CASE("the start screen creates projects, from templates too, and opens rece
 	click(app, "#start-screen button[result=cancel]");
 }
 
+TEST_CASE("Open Last Project on Startup opens the last project or shows the start screen", "[ui]")
+{
+	SECTION("off by default, the start screen shows")
+	{
+		test::UiApp app({900, 640});
+		const test::TempDir dir;
+		app.call("project.save", {{"path", utf8(dir.path() / "Saved.dawproject")}});
+		CHECK(app.call("settings.get", {{"key", "project.openLastProjectOnStartup"}}).at("value") == false);
+		app.restart();
+		app.appUi().openStartup();
+		REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
+		CHECK(location(app).is_null());
+	}
+
+	SECTION("on, the most recent project opens without the start screen")
+	{
+		test::UiApp app({900, 640});
+		const test::TempDir dir;
+		const fs::path saved = dir.path() / "Saved.dawproject";
+		app.call("project.save", {{"path", utf8(saved)}});
+		app.call("settings.set", {{"key", "project.openLastProjectOnStartup"}, {"value", true}});
+		app.restart();
+		app.appUi().openStartup();
+		REQUIRE(app.waitUntil([&app, &saved] { return location(app) == utf8(fs::absolute(saved)); }));
+		app.shell().step(std::chrono::milliseconds(0));
+		CHECK(!shown(app, "#start-screen"));
+	}
+
+	SECTION("on, the start screen shows when the last project's file is gone")
+	{
+		test::UiApp app({900, 640});
+		const test::TempDir dir;
+		const fs::path older = dir.path() / "Older.dawproject";
+		const fs::path gone = dir.path() / "Gone.dawproject";
+		app.call("project.save", {{"path", utf8(older)}});
+		app.call("project.save", {{"path", utf8(gone)}});
+		REQUIRE(fs::remove(gone));
+		app.call("settings.set", {{"key", "project.openLastProjectOnStartup"}, {"value", true}});
+		app.restart();
+		app.appUi().openStartup();
+		REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
+		CHECK(location(app).is_null());
+	}
+
+	SECTION("on, the start screen shows without a recent project")
+	{
+		test::UiApp app({900, 640});
+		app.call("settings.set", {{"key", "project.openLastProjectOnStartup"}, {"value", true}});
+		app.restart();
+		app.appUi().openStartup();
+		REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
+		CHECK(location(app).is_null());
+	}
+}
+
+TEST_CASE("Run Setup on Create New Project opens the project setup after creating a new project", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	app.call("settings.set", {{"key", "hub.useDefaultLocation"}, {"value", true}});
+	app.call("settings.set", {{"key", "hub.defaultLocation"}, {"value", utf8(dir.path())}});
+	app.call("track.add", {{"type", "audio"}});
+	app.call("project.saveTemplate", {{"name", "One Track"}});
+	app.call("project.new");
+
+	// Off, the default: Create Empty Project makes the project without Project Setup.
+	CHECK(app.call("settings.get", {{"key", "project.runSetupOnCreateNewProject"}}).at("value") == false);
+	app.appUi().openStartScreen();
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#start-templates listitem").size() == 1; }));
+	click(app, "#create-empty");
+	REQUIRE(app.waitUntil([&app] { return app.call("project.get").at("tracks").empty(); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!shown(app, "#project-setup"));
+	CHECK(location(app).is_null());
+
+	// On: Create Empty Project opens Project Setup for the new project; Cancel leaves the new project in place.
+	app.call("settings.set", {{"key", "project.runSetupOnCreateNewProject"}, {"value", true}});
+	app.appUi().openStartScreen();
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#start-templates listitem").size() == 1; }));
+	click(app, "#create-empty");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#project-setup"); }));
+	CHECK(app.call("project.get").at("tracks").empty());
+	click(app, "#setup-cancel");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#project-setup"); }));
+	CHECK(app.call("project.get").at("tracks").empty());
+	CHECK(location(app).is_null());
+
+	// A template opens it too, and Cancel keeps the template's tracks.
+	app.appUi().openStartScreen();
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#start-templates listitem").size() == 1; }));
+	click(app, "#start-templates listitem");
+	click(app, "#create-template");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#project-setup"); }));
+	CHECK(app.call("project.get").at("tracks").size() == 1);
+	click(app, "#setup-cancel");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#project-setup"); }));
+	CHECK(app.call("project.get").at("tracks").size() == 1);
+
+	// A project made through the engine API, and opening an existing project, don't open it.
+	app.call("project.new");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!shown(app, "#project-setup"));
+	app.call("project.save", {{"path", utf8(dir.path() / "Saved.dawproject")}});
+	app.appUi().openStartScreen();
+	REQUIRE(app.waitUntil([&app] { return !elements(app, "#start-recent listitem").empty(); }));
+	click(app, "#start-recent listitem", 2);
+	REQUIRE(app.waitUntil([&app, &dir] { return location(app) == utf8(dir.path() / "Saved.dawproject"); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!shown(app, "#project-setup"));
+}
+
 TEST_CASE("the start screen's context menus remove recent projects and rename and delete templates", "[ui]")
 {
 	test::UiApp app({900, 640});
@@ -2874,6 +3522,15 @@ TEST_CASE("the start screen's context menus remove recent projects and rename an
 	click(app, "#rename-template");
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#template-name"); }));
 	CHECK(elements(app, "#template-name").at(0).at("attributes").at("value") == "Band");
+	CHECK(elements(app, "#template-name").at(0).at("attributes").value("title", "") == "Template Name");
+	CHECK(elements(app, "#template-name").at(0).at("attributes").value("help", "") ==
+		app.appUi().strings().text("help.dialog.rename.name"));
+	CHECK(elements(app, "#save-template-ok").at(0).at("attributes").value("help", "") ==
+		app.appUi().strings().text("help.dialog.rename.ok"));
+	CHECK(elements(app, "#save-template-ok").at(0).at("attributes").value("help", "") !=
+		app.appUi().strings().text("help.dialog.saveTemplate.ok"));
+	CHECK(elements(app, "#save-template-cancel").at(0).at("attributes").value("help", "") ==
+		app.appUi().strings().text("help.dialog.rename.cancel"));
 	app.ui().text(std::nullopt, "Big Band");
 	click(app, "#save-template-dialog button.primary");
 	REQUIRE(app.waitUntil(
@@ -2896,6 +3553,10 @@ TEST_CASE("the start screen's context menus remove recent projects and rename an
 	rightClick("#start-templates listitem[value=1]");
 	click(app, "#delete-template");
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#delete-template-dialog"); }));
+	CHECK(elements(app, "#delete-template-confirm").at(0).at("attributes").value("help", "") ==
+		app.appUi().strings().text("help.dialog.deleteTemplate.delete"));
+	CHECK_THAT(elements(app, "#delete-template-confirm").at(0).at("attributes").value("help", ""),
+		ContainsSubstring("project file"));
 	click(app, "#delete-template-dialog button[result=cancel]");
 	REQUIRE(app.waitUntil([&app] { return elements(app, "#start-templates listitem").size() == 2; }));
 	rightClick("#start-templates listitem[value=1]");
@@ -2968,6 +3629,137 @@ TEST_CASE("creating a project asks for its folder, or takes the hub's default lo
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "#project-error-dialog"); }));
 }
 
+TEST_CASE("discarding a project that was never saved asks whether to delete or keep the files made for it", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	test::writeWav(dir.path() / "take.wav", {std::vector<float>(480, 0.5F), 1, 48000});
+	const fs::path copy = dir.path() / "Song" / "Audio" / "take.wav";
+	const auto closeWithFile = [&]
+	{
+		app.call("project.new", {{"folder", utf8(dir.path() / "Song")}});
+		app.call("media.add", {{"path", utf8(dir.path() / "take.wav")}, {"copy", true}});
+		REQUIRE(app.waitUntil([&] { return app.call("project.newFiles").at("files") == Json::array({utf8(copy)}); }));
+		fileMenu(app, "file.close");
+		REQUIRE(app.waitUntil([&app] { return shown(app, "#discard-changes-dialog"); }));
+		CHECK(elements(app, "#discard-changes").at(0).at("attributes").value("help", "") ==
+			"Goes on and loses the changes that aren't saved.");
+		click(app, "#discard-changes");
+		REQUIRE(app.waitUntil([&app] { return shown(app, "#revert-files-dialog"); }));
+		CHECK(elements(app, "#revert-files-list").at(0).at("text") == "take.wav");
+		CHECK(elements(app, "#revert-files-dialog button[result=cancel]").at(0).at("attributes").value("help", "") ==
+			"Keeps the project as it is.");
+	};
+	const auto closed = [&app]
+	{ return shown(app, "#start-screen") && app.call("project.location").at("folder").is_null(); };
+
+	closeWithFile();
+	click(app, "#revert-files-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#revert-files-dialog"); }));
+	CHECK(app.call("project.get").at("media").size() == 1);
+	CHECK(fs::exists(copy));
+
+	fs::remove(copy);
+	closeWithFile();
+	click(app, "#revert-files-dialog button[result=keep]");
+	REQUIRE(app.waitUntil(closed));
+	CHECK(fs::exists(copy));
+	click(app, "#start-screen button[result=cancel]");
+	fs::remove(copy);
+
+	closeWithFile();
+	click(app, "#revert-files-dialog button[result=delete]");
+	REQUIRE(app.waitUntil(closed));
+	CHECK(!fs::exists(copy));
+	CHECK(fs::exists(dir.path() / "take.wav"));
+	click(app, "#start-screen button[result=cancel]");
+
+	// Once it was saved, its new files stay without a question, as those of a project that was opened.
+	app.call("project.new", {{"folder", utf8(dir.path() / "Song")}});
+	app.call("project.save", {{"path", utf8(dir.path() / "Song" / "Song.dawproject")}, {"embedMedia", false}});
+	app.call("media.add", {{"path", utf8(dir.path() / "take.wav")}, {"copy", true}});
+	REQUIRE(app.waitUntil([&] { return app.call("project.newFiles").at("files") == Json::array({utf8(copy)}); }));
+	fileMenu(app, "file.close");
+	click(app, "#discard-changes");
+	REQUIRE(app.waitUntil(closed));
+	CHECK(!shown(app, "#revert-files-dialog"));
+	CHECK(fs::exists(copy));
+}
+
+TEST_CASE("a file that can't be deleted with a discarded project shows before anything else goes on", "[ui]")
+{
+#ifndef _WIN32
+	if (geteuid() == 0)
+		SKIP("root deletes files in read-only folders");
+#endif
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	test::writeWav(dir.path() / "take.wav", {std::vector<float>(480, 0.5F), 1, 48000});
+	const fs::path copy = dir.path() / "Song" / "Audio" / "take.wav";
+	app.call("project.new", {{"folder", utf8(dir.path() / "Song")}});
+	app.call("media.add", {{"path", utf8(dir.path() / "take.wav")}, {"copy", true}});
+	REQUIRE(app.waitUntil([&] { return app.call("project.newFiles").at("files") == Json::array({utf8(copy)}); }));
+	// The empty project between keeps the busses, whose ports the device doesn't have: Missing Ports doesn't ask yet.
+	app.call("audio.setDevice", {{"inputChannels", 2}, {"outputChannels", 2}});
+	// The new project and the new device make the app look for missing ports: it has to be done before there are some.
+	settle(app);
+	REQUIRE(app.waitUntil([&app] { return app.appUi().binding().waiting("audio.ports") == 0; }));
+	const Json busses = app.call("project.get").at("busses");
+	REQUIRE(!busses.empty());
+	app.call("bus.set", {{"bus", busses.at(0).at("id")}, {"ports", {"Studio 1", "Studio 2"}}});
+	fileMenu(app, "file.close");
+	click(app, "#discard-changes");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#revert-files-dialog"); }));
+	// Windows doesn't delete a file that is open, the others none in a read-only folder.
+	const std::ifstream open(copy);
+#ifndef _WIN32
+	fs::permissions(copy.parent_path(), fs::perms::owner_read | fs::perms::owner_exec);
+#endif
+	click(app, "#revert-files-dialog button[result=delete]");
+	const bool told = app.waitUntil([&app] { return shown(app, "#project-error-dialog"); });
+#ifndef _WIN32
+	fs::permissions(copy.parent_path(), fs::perms::owner_all); // before a check can end the test
+#endif
+	REQUIRE(told);
+	CHECK_THAT(errorMessage(app), ContainsSubstring("take.wav"));
+	settle(app);
+	CHECK(!shown(app, "#start-screen"));
+	CHECK(!shown(app, "#missing-ports-dialog"));
+	closeError(app);
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
+	CHECK(fs::exists(copy));
+	settle(app);
+	CHECK(!shown(app, "#missing-ports-dialog"));
+	click(app, "#start-screen button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#missing-ports-dialog"); }));
+}
+
+TEST_CASE("a save without the media says so if the file it replaces had the last copy of a missing one", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const std::string song = utf8(dir.path() / "Song.dawproject");
+	test::writeWav(dir.path() / "take.wav", {std::vector<float>(480, 0.5F), 1, 48000});
+	app.call("media.add", {{"path", utf8(dir.path() / "take.wav")}});
+	app.call("project.save", {{"path", song}});
+	fs::remove(dir.path() / "take.wav");
+	fileMenu(app, "file.save");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#project-error-dialog"); }));
+	CHECK_THAT(
+		elements(app, "#project-error-message").at(0).at("text").get<std::string>(), ContainsSubstring("take.wav"));
+	click(app, "#project-error-dialog button[result=ok]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#project-error-dialog"); }));
+	// The next save loses nothing.
+	app.call("track.add", {{"type", "audio"}});
+	fileMenu(app, "file.save");
+	REQUIRE(app.waitUntil([&app] { return !app.call("project.revision").at("modified").get<bool>(); }));
+	settle(app);
+	CHECK(!shown(app, "#project-error-dialog"));
+}
+
 TEST_CASE("Save right after a new or opened project goes by the file that comes with its reset", "[ui]")
 {
 	test::UiApp app({900, 640});
@@ -3035,6 +3827,7 @@ TEST_CASE("the Hub Settings dialog and the start screen's Project Location set t
 	type("#hub-folder-name", "Sessions");
 	click(app, "#hub-show-paths");
 	click(app, "#hub-show-location");
+	click(app, "#hub-open-when-closing"); // on by default
 	click(app, "#hub-settings-ok");
 	REQUIRE(app.waitUntil([&app] { return elements(app, "#start-recent listitem").size() == 1; }));
 	CHECK(setting("hub.useDefaultLocation") == true);
@@ -3042,6 +3835,7 @@ TEST_CASE("the Hub Settings dialog and the start screen's Project Location set t
 	CHECK(setting("hub.projectFolderName") == "Sessions");
 	CHECK(setting("hub.showFilePaths") == true);
 	CHECK(setting("hub.showProjectLocation") == true);
+	CHECK(setting("hub.openWhenClosingProjects") == false);
 
 	// Display File Paths shows the recent project's file under its name; Show Project Location the location's fields,
 	// which closing the start screen sets before it acts.
@@ -3097,7 +3891,10 @@ TEST_CASE("Hub Settings adds, removes and moves user locations, and the start sc
 	const auto locations = [&rows]
 	{
 		std::vector<std::string> found = rows();
-		found.erase(found.begin(), found.begin() + 2); // the two fixed lists: Project Templates, Recent Projects
+		// Without the two fixed lists, Project Templates and Recent Projects; none are there until the dialog shows
+		// them.
+		found.erase(
+			found.begin(), std::next(found.begin(), static_cast<std::ptrdiff_t>(std::min<size_t>(found.size(), 2))));
 		return found;
 	};
 	const auto rightClick = [&app](const std::string& selector)
@@ -3160,6 +3957,11 @@ TEST_CASE("Hub Settings adds, removes and moves user locations, and the start sc
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#template-name"); }));
 	CHECK(elements(app, "#template-name").at(0).at("attributes").at("value") == "Take");
 	CHECK(texts("#template-name-label") == std::vector<std::string>{"Project Name"});
+	CHECK(elements(app, "#template-name").at(0).at("attributes").value("title", "") == "Project Name");
+	CHECK(elements(app, "#template-name").at(0).at("attributes").value("help", "") ==
+		app.appUi().strings().text("help.dialog.rename.name"));
+	CHECK(elements(app, "#save-template-ok").at(0).at("attributes").value("help", "") ==
+		app.appUi().strings().text("help.dialog.rename.ok"));
 	CHECK(!shown(app, "#template-description")); // only Save as Template gives a description
 	app.ui().text(std::nullopt, "Live");
 	click(app, "#save-template-dialog button.primary");
@@ -3170,6 +3972,10 @@ TEST_CASE("Hub Settings adds, removes and moves user locations, and the start sc
 	rightClick("#start-recent listitem[value=0]");
 	click(app, "#delete-recent");
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#delete-template-dialog"); }));
+	CHECK(elements(app, "#delete-template-confirm").at(0).at("attributes").value("help", "") ==
+		app.appUi().strings().text("help.dialog.deleteTemplate.delete"));
+	CHECK(elements(app, "#delete-template-dialog button[result=cancel]").at(0).at("attributes").value("help", "") ==
+		app.appUi().strings().text("help.dialog.deleteTemplate.cancel"));
 	click(app, "#delete-template-confirm");
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
 	REQUIRE(app.waitUntil([&texts] { return texts("#start-location-1 listitem").empty(); }));
@@ -3250,6 +4056,51 @@ TEST_CASE("Hub Settings moves the lists of the Projects page, and the start scre
 		Json::array({"recent", utf8(first), utf8(second), "templates"}));
 	CHECK(app.call("settings.get", {{"key", "hub.userLocations"}}).at("value") ==
 		Json::array({utf8(first), utf8(second)}));
+	click(app, "#start-screen button[result=cancel]");
+}
+
+TEST_CASE("the Hub Settings dialog has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1000, 700}, true);
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const fs::path location = dir.path() / "Songs";
+	fs::create_directories(location);
+	app.call("project.save", {{"path", utf8(dir.path() / "Recent.dawproject")}});
+	app.call("project.saveTemplate", {{"name", "Band"}});
+	app.call("project.new");
+	app.call("settings.set", {{"key", "hub.userLocations"}, {"value", Json::array({utf8(location)})}});
+	const auto audit = [&app]
+	{
+		const Json found = app.ui().dom(std::nullopt, "#hub-settings-dialog", 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(found[0].dump());
+		CHECK(test::translatedTree(found[0]));
+		bool foundDocument = false;
+		const Json allWindows = app.ui().windows();
+		for (const Json& window : allWindows.at("windows"))
+			for (const Json& document : window.at("documents"))
+				if (fs::u8path(document.at("source").get<std::string>()).filename() == "hub-settings.rml")
+				{
+					CHECK(test::translated(document.at("title").get<std::string>()));
+					foundDocument = true;
+				}
+		CHECK(foundDocument);
+	};
+	app.appUi().openStartScreen();
+	click(app, "#hub-settings");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#hub-settings-dialog"); }));
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#hub-lists listitem").size() == 3; }));
+	audit();
+
+	// Browse... and Add User Location... open folder dialogs whose titles are translated too.
+	click(app, "#hub-browse");
+	CHECK(test::translated(answer(app, {location}).title));
+	click(app, "#hub-add-location");
+	CHECK(test::translated(answer(app, {dir.path() / "More"}).title));
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#hub-lists listitem").size() == 4; }));
+	audit();
+	click(app, "#hub-settings-dialog button[result=cancel]");
 	click(app, "#start-screen button[result=cancel]");
 }
 
@@ -3598,8 +4449,7 @@ TEST_CASE("the Project menu's Project Preview items create, start, remove and to
 	click(app, remove);
 	REQUIRE(app.waitUntil([&app] { return !app.call("project.preview").at("available").get<bool>(); }));
 
-	// Create when Closing Projects is a user setting. Create stays enabled while it is on: projects cannot be
-	// closed yet, so the setting would otherwise leave the user no way to make a preview.
+	// Create when Closing Projects is a user setting. Create stays enabled while it is on.
 	open();
 	click(app, toggle);
 	REQUIRE(app.waitUntil([&app]
@@ -3615,6 +4465,26 @@ TEST_CASE("the Project menu's Project Preview items create, start, remove and to
 	open();
 	CHECK(!disabled(app, create));
 	CHECK(!checked(toggle));
+	close();
+
+	// Through external hardware it is made in real time: its progress shows, with Cancel. Nothing drives the device
+	// here.
+	app.call("externalEffect.add", {{"name", "Tank"}});
+	const Json channel = app.call("project.get").at("channels").at(0).at("id");
+	app.call("plugin.insert", {{"channel", channel}, {"plugin", "external:Tank"}});
+	open();
+	click(app, create);
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#render-progress-dialog"); }));
+	click(app, "#render-progress-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json jobs = app.call("job.list").at("jobs");
+			return !jobs.empty() && jobs.back().at("kind") == "project.createPreview" &&
+				jobs.back().at("state") == "cancelled";
+		}));
+	CHECK(app.waitUntil([&app] { return !shown(app, "#render-progress-dialog"); }));
+	CHECK(app.call("project.preview").at("available") == false);
 }
 
 TEST_CASE(
@@ -4156,6 +5026,26 @@ TEST_CASE(
 	CHECK(!shown(app, "#project-error-dialog"));
 }
 
+TEST_CASE("an export that plays a missing file as silence says so", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const Json media =
+		app.call("media.add",
+			   {{"path", utf8(dir.path() / "gone.wav")}, {"sampleRate", 48000.0}, {"channels", 2}, {"length", 48000}})
+			.at("media")
+			.at("id");
+	const Json clip = app.call("clip.add", {{"media", media}}).at("clip").at("id");
+	const Json track = app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");
+	app.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 4800}});
+	app.call("mixdown.export", {{"folder", utf8(dir.path())}, {"name", "mix"}, {"start", 0}, {"end", 4800}});
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#project-error-dialog"); }));
+	CHECK(errorMessage(app) ==
+		"These audio files are missing, so the rendered audio has silence in their place: gone.wav.");
+	CHECK(fs::exists(dir.path() / "mix.wav"));
+}
+
 TEST_CASE("a backup that couldn't read a folder in the Mixdown folder counts it as a folder", "[ui]")
 {
 	test::UiApp app({900, 640});
@@ -4377,4 +5267,803 @@ TEST_CASE(
 	CHECK(!shown(app, "#backup-progress-dialog"));
 	handleEarlierEvents(app);
 	CHECK(!shown(app, "#project-error-dialog"));
+}
+
+namespace
+{
+	// Puts a record-enabled stereo audio track into the project, on the main input bus, which doesn't monitor.
+	ObjectId addRecordTrack(Client& client)
+	{
+		run(client, "settings.set", {{"key", "audio.autoMonitoring"}, {"value", "manual"}});
+		const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}});
+		run(client, "channel.set", {{"channel", added.at("channel").at("id")}, {"recordEnable", true}});
+		return added.at("track").at("id").get<ObjectId>();
+	}
+
+	// Records a short take on the record-enabled tracks and waits until it is in the project.
+	void recordTake(Client& client)
+	{
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 4800}});
+		run(client, "transport.stop");
+		run(client, "audio.render", {{"frames", 640}}); // the input still on its way
+		REQUIRE(waitForEvent(client, "recording.added"));
+	}
+
+	std::vector<std::string> newFiles(Client& client)
+	{
+		return run(client, "project.newFiles").at("files").get<std::vector<std::string>>();
+	}
+
+	// A silent stereo WAV file of 4800 frames, written by the test, as a file of the user's: not by GNUbase.
+	fs::path writeSilence(const fs::path& file, int sampleRate = 48000)
+	{
+		test::Audio audio;
+		audio.channels = 2;
+		audio.sampleRate = sampleRate;
+		audio.samples.assign(size_t{4800} * 2, 0.0f);
+		fs::create_directories(file.parent_path());
+		test::writeWav(file, audio);
+		return file;
+	}
+}
+
+TEST_CASE("project.newFiles lists the audio files recorded or created since the last save, which revert deletes only "
+		  "when asked to",
+	"[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 10}});
+	const fs::path folder = dir.path() / "Song";
+	const fs::path file = folder / "Song.dawproject";
+	CHECK(newFiles(client).empty()); // no file yet
+
+	// What the saved version uses is not new: a take recorded before the save. Nor is a file that was in the media
+	// folder at the save, which GNUbase didn't write, and comes into the project only afterwards.
+	const fs::path old = writeSilence(folder / "Audio" / "old.wav");
+	run(client, "project.save", {{"path", utf8(file)}});
+	const ObjectId track = addRecordTrack(client);
+	recordTake(client);
+	const std::vector<std::string> first = newFiles(client);
+	REQUIRE(first.size() == 1);
+	run(client, "project.save");
+	CHECK(newFiles(client).empty());
+	run(client, "media.add", {{"path", utf8(old)}});
+	CHECK(newFiles(client).empty());
+
+	// Recording and rendering after the save are new, also a take that was undone. A file that the project doesn't
+	// use is not, whoever put it there.
+	recordTake(client);
+	const Json job = run(client, "track.renderInPlace", {{"tracks", {track}}, {"tail", 0}}).at("job");
+	REQUIRE(test::waitForJob(client, job.at("id").get<uint64_t>()).at("state") == "done");
+	run(client, "history.undo"); // the render, which redo brings back
+	writeSilence(folder / "Audio" / "stray.wav");
+	const std::vector<std::string> created = newFiles(client);
+	REQUIRE(created.size() == 2);
+	CHECK(std::find(created.begin(), created.end(), first.front()) == created.end());
+
+	// A template refers to the files where they are, which stay with it: the take, not the render that was undone.
+	run(client, "project.saveTemplate", {{"name", "Takes"}});
+	CHECK(newFiles(client).size() == 1);
+	run(client, "project.deleteTemplate", {{"name", "Takes"}});
+
+	// Keep, the default, leaves them.
+	recordTake(client);
+	const std::vector<std::string> kept = newFiles(client);
+	REQUIRE(kept.size() == 2); // also the undone render, which left the history with this recording
+	const Json keep = run(client, "project.revert");
+	CHECK(keep.at("deleted").empty());
+	for (const std::string& path : kept)
+		CHECK(fs::exists(fs::u8path(path)));
+	CHECK(newFiles(client).empty()); // the reverted project doesn't use them
+
+	// Delete removes the new ones, and only those.
+	addRecordTrack(client);
+	recordTake(client);
+	const std::vector<std::string> gone = newFiles(client);
+	REQUIRE(!gone.empty());
+	const Json removed = run(client, "project.revert", {{"deleteNewFiles", true}});
+	CHECK(removed.at("deleted").get<std::vector<std::string>>() == gone);
+	CHECK(removed.at("failed").empty());
+	for (const std::string& path : gone)
+		CHECK(!fs::exists(fs::u8path(path)));
+	CHECK(fs::exists(fs::u8path(first.front())));
+	CHECK(fs::exists(fs::u8path(kept.front())));
+	CHECK(fs::exists(old));
+	CHECK(fs::exists(folder / "Audio" / "stray.wav"));
+	CHECK(!modified(client));
+}
+
+TEST_CASE("a take that an exported track archive refers to is no new file, which closing deletes", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 10}});
+	const fs::path file = dir.path() / "Song" / "Song.dawproject";
+	fs::create_directories(file.parent_path());
+	run(client, "project.save", {{"path", utf8(file)}});
+	const ObjectId exported = addRecordTrack(client);
+	recordTake(client);
+	const std::vector<std::string> first = newFiles(client);
+	REQUIRE(first.size() == 1);
+	const Json exportedChannel = run(client, "project.get").at("channels").at(0).at("id");
+	run(client, "channel.set", {{"channel", exportedChannel}, {"recordEnable", false}});
+	addRecordTrack(client);
+	recordTake(client);
+	const std::vector<std::string> both = newFiles(client);
+	REQUIRE(both.size() == 2);
+
+	// An archive with the media in it needs no file of the project's.
+	const fs::path archive = dir.path() / "Track.dawproject";
+	run(client, "track.export", {{"tracks", {exported}}, {"path", utf8(archive)}});
+	CHECK(newFiles(client) == both);
+
+	// One that refers to the take keeps it, and not the other track's.
+	run(client, "track.export", {{"tracks", {exported}}, {"path", utf8(archive)}, {"copyMedia", false}});
+	const std::vector<std::string> other = newFiles(client);
+	REQUIRE(other.size() == 1);
+	CHECK(other.front() != first.front());
+
+	const char* const command = GENERATE("project.close", "project.revert");
+	CAPTURE(command);
+	const Json removed = run(client, command, {{"deleteNewFiles", true}});
+	CHECK(removed.at("deleted").get<std::vector<std::string>>() == other);
+	CHECK(!fs::exists(fs::u8path(other.front())));
+	CHECK(fs::exists(fs::u8path(first.front())));
+	run(client, "track.import", {{"path", utf8(archive)}});
+	CHECK(run(client, "project.get").at("media").at(0).at("path") == first.front());
+}
+
+TEST_CASE("a take that an exchange file or a flattened new project refers to where it is stays with it (#3318)",
+	"[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 10}});
+	const fs::path file = dir.path() / "Song" / "Song.dawproject";
+	fs::create_directories(file.parent_path());
+	run(client, "project.save", {{"path", utf8(file)}});
+	addRecordTrack(client);
+	recordTake(client);
+	const std::vector<std::string> take = newFiles(client);
+	REQUIRE(take.size() == 1);
+	// The arranger chain that flattens to a new project spans the take.
+	run(client, "track.add", {{"type", "arranger"}, {"timeBase", "linear"}});
+	const Json step = run(client, "arranger.add", {{"position", 0}, {"end", 4800}}).at("event");
+	run(client, "arranger.setChain", {{"steps", {{{"event", step.at("id")}}}}});
+	const fs::path flattened = dir.path() / "flattened";
+	const fs::path exported = dir.path() / "Mix.exchange";
+
+	const char* const kind = GENERATE("omf", "aaf", "flatten");
+	CAPTURE(kind);
+	// Writes the export that has the media in it (embed true) or refers to them where they are, and returns the file
+	// the export made.
+	const auto write = [&](bool embed) -> std::string
+	{
+		if (std::string(kind) == "flatten")
+		{
+			const Json result = run(client, "arranger.flatten",
+				{{"destination", "newProject"}, {"folder", utf8(flattened)}, {"embedMedia", embed}});
+			return result.at("projects").at(0).at("file").get<std::string>();
+		}
+		run(client, std::string(kind) + "File.export", {{"file", utf8(exported)}, {"embedMedia", embed}});
+		return utf8(exported);
+	};
+
+	// An export that has the media in it changes nothing: the take stays a new file, which closing deletes.
+	write(true);
+	CHECK(newFiles(client) == take);
+	// One that refers to the take where it is keeps it, and closing the project without saving doesn't delete it.
+	const std::string refers = write(false);
+	CHECK(newFiles(client).empty());
+	const Json removed = run(client, "project.close", {{"deleteNewFiles", true}});
+	CHECK(removed.at("deleted").empty());
+	REQUIRE(fs::exists(fs::u8path(take.front())));
+
+	// What was written still finds the take.
+	Engine reader(gnubase::audio::makeBackends(), dir.path() / "reader");
+	Client reading(reader);
+	if (std::string(kind) == "flatten")
+		run(reading, "project.load", {{"path", refers}});
+	else
+		run(reading, std::string(kind) + "File.import", {{"file", refers}});
+	CHECK(fs::equivalent(fs::u8path(run(reading, "project.get").at("media").at(0).at("path").get<std::string>()),
+		fs::u8path(take.front())));
+}
+
+TEST_CASE("project.newFiles lists takes that were undone and dropped from the history, and a take that was recording "
+		  "during the save",
+	"[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 10}});
+	const fs::path file = dir.path() / "Song" / "Song.dawproject";
+	fs::create_directories(file.parent_path());
+	run(client, "project.save", {{"path", utf8(file)}});
+	addRecordTrack(client);
+
+	// Recording after the undo drops the undone step, and the first take with it.
+	recordTake(client);
+	const std::vector<std::string> first = newFiles(client);
+	REQUIRE(first.size() == 1);
+	run(client, "history.undo");
+	recordTake(client);
+	const std::vector<std::string> both = newFiles(client);
+	CHECK(both.size() == 2);
+	CHECK(std::find(both.begin(), both.end(), first.front()) != both.end());
+
+	// The file of a take that is recording is there at the save, but the take comes into the project after it.
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 4800}});
+	run(client, "project.save");
+	CHECK(newFiles(client).empty());
+	run(client, "audio.render", {{"frames", 4800}});
+	run(client, "transport.stop");
+	run(client, "audio.render", {{"frames", 640}});
+	REQUIRE(waitForEvent(client, "recording.added"));
+	const std::vector<std::string> across = newFiles(client);
+	REQUIRE(across.size() == 1);
+	const Json removed = run(client, "project.revert", {{"deleteNewFiles", true}});
+	CHECK(removed.at("deleted").get<std::vector<std::string>>() == across);
+	CHECK(!fs::exists(fs::u8path(across.front())));
+	for (const std::string& path : both)
+		CHECK(fs::exists(fs::u8path(path)));
+}
+
+TEST_CASE("a file imported from where it is is no new file, also in the project's media folder", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const fs::path folder = dir.path() / "Song";
+	const fs::path file = folder / "Song.dawproject";
+	fs::create_directories(folder);
+	run(client, "project.save", {{"path", utf8(file)}});
+
+	// GNUbase writes a mixdown into the media folder, and the project is saved after it.
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 10}});
+	const Json mix = run(
+		client, "mixdown.export", {{"folder", utf8(folder / "Audio")}, {"name", "mix"}, {"start", 0}, {"end", 4800}})
+						 .at("job");
+	const Json mixed = test::waitForJob(client, mix.at("id").get<uint64_t>());
+	REQUIRE(mixed.at("state") == "done");
+	const std::string exported = mixed.at("result").at("files").at(0).at("path").get<std::string>();
+	run(client, "project.save");
+
+	// The user puts originals into the media folder after the save and imports them, which uses them where they are,
+	// as the export from before the save is.
+	const fs::path added = writeSilence(folder / "Audio" / "added.wav");
+	const fs::path imported = writeSilence(folder / "Audio" / "imported.wav");
+	run(client, "media.add", {{"path", utf8(added)}});
+	const Json job = run(client, "audioFile.import", {{"files", {utf8(imported), exported}}, {"copy", true}}).at("job");
+	const Json done = test::waitForJob(client, job.at("id").get<uint64_t>());
+	REQUIRE(done.at("state") == "done");
+	CHECK(done.at("result").at("job").is_null()); // nothing to copy: it is in the project folder
+	CHECK(run(client, "project.get").at("media").size() == 3);
+
+	CHECK(newFiles(client).empty());
+	const Json removed = run(client, "project.revert", {{"deleteNewFiles", true}});
+	CHECK(removed.at("deleted").empty());
+	CHECK(fs::exists(added));
+	CHECK(fs::exists(imported));
+	CHECK(fs::exists(fs::u8path(exported)));
+}
+
+TEST_CASE("an export from before the save that media.locate finds for a missing file is no new file", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 10}});
+	const fs::path folder = dir.path() / "Song";
+	const fs::path file = folder / "Song.dawproject";
+	fs::create_directories(folder);
+	const fs::path elsewhere = writeSilence(dir.path() / "elsewhere" / "mix.wav");
+	run(client, "media.add", {{"path", utf8(elsewhere)}});
+	run(client, "project.save", {{"path", utf8(file)}});
+	const Json mix = run(
+		client, "mixdown.export", {{"folder", utf8(folder / "Audio")}, {"name", "mix"}, {"start", 0}, {"end", 4800}})
+						 .at("job");
+	REQUIRE(test::waitForJob(client, mix.at("id").get<uint64_t>()).at("state") == "done");
+	run(client, "project.save");
+
+	fs::remove(elsewhere);
+	const Json locate = run(client, "media.locate", {{"folder", utf8(folder)}}).at("job");
+	const Json located = test::waitForJob(client, locate.at("id").get<uint64_t>());
+	REQUIRE(located.at("state") == "done");
+	CHECK(located.at("result").at("relinked").size() == 1);
+	CHECK(newFiles(client).empty());
+}
+
+TEST_CASE("freeze files and the copies that imports and conversions make are new files, and project.revert deletes "
+		  "those of them that the client names",
+	"[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 10}});
+	const fs::path folder = dir.path() / "Song";
+	const fs::path file = folder / "Song.dawproject";
+	fs::create_directories(folder);
+	run(client, "project.save", {{"path", utf8(file)}});
+	const fs::path copied = writeSilence(dir.path() / "copied.wav");
+	const fs::path converted = writeSilence(dir.path() / "converted.wav", 44100);
+
+	const auto finished = [&client](const Json& job)
+	{
+		Json done = test::waitForJob(client, job.at("id").get<uint64_t>());
+		REQUIRE(done.at("state") == "done");
+		return done.at("result");
+	};
+	const Json import =
+		finished(run(client, "audioFile.import", {{"files", {utf8(copied)}}, {"copy", true}}).at("job"));
+	finished(import.at("job")); // the copy
+	finished(run(client, "audioFile.import", {{"files", {utf8(converted)}}, {"convert", true}}).at("job"));
+	finished(run(client, "track.freeze", {{"tracks", {import.at("tracks").at(0)}}, {"tail", 0}}).at("job"));
+
+	// The copy, the converted file and the freeze file, not the originals.
+	const std::vector<std::string> created = newFiles(client);
+	REQUIRE(created.size() == 3);
+	std::vector<fs::path> folders(created.size());
+	std::transform(created.begin(), created.end(), folders.begin(),
+		[](const std::string& path) { return fs::u8path(path).parent_path().filename(); });
+	CHECK(std::count(folders.begin(), folders.end(), "Audio") == 2);
+	CHECK(std::count(folders.begin(), folders.end(), "Freeze") == 1);
+
+	// With files, only those are deleted, and only if they are new. The list is sorted, so Freeze comes last.
+	const Json some = run(client, "project.revert",
+		{{"deleteNewFiles", true}, {"files", {created.front(), created.back(), utf8(copied)}}});
+	CHECK(some.at("deleted") == Json::array({created.front(), created.back()}));
+	CHECK(some.at("failed").empty());
+	CHECK(!fs::exists(fs::u8path(created.front())));
+	CHECK(!fs::exists(fs::u8path(created.back())));
+	CHECK(fs::exists(fs::u8path(created.at(1))));
+	CHECK(fs::exists(copied));
+
+	// Without files, every new one.
+	const Json again =
+		finished(run(client, "audioFile.import", {{"files", {utf8(converted)}}, {"convert", true}}).at("job"));
+	CHECK(again.at("job").is_null());
+	const std::vector<std::string> latest = newFiles(client);
+	REQUIRE(latest.size() == 1);
+	const Json rest = run(client, "project.revert", {{"deleteNewFiles", true}});
+	CHECK(rest.at("deleted").get<std::vector<std::string>>() == latest);
+	CHECK(!fs::exists(fs::u8path(latest.front())));
+	CHECK(fs::exists(converted));
+}
+
+TEST_CASE("a job that writes several files lists all of them as new, also those written before a save while it runs",
+	"[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const fs::path folder = dir.path() / "Song";
+	fs::create_directories(folder);
+	run(client, "project.save", {{"path", utf8(folder / "Song.dawproject")}});
+	const fs::path one = writeSilence(dir.path() / "one.wav", 44100);
+	const fs::path two = writeSilence(dir.path() / "two.wav", 44100);
+
+	// Held once the second converted file is there, so that the first one is complete.
+	std::promise<void> reached;
+	std::promise<void> release;
+	std::shared_future<void> released = release.get_future().share();
+	std::atomic<bool> held{false};
+	engine.setJobProgressHook(
+		[&](uint64_t, const std::string& kind)
+		{
+			if (kind == "audioFile.import" && fs::exists(folder / "Audio" / "two.wav") && !held.exchange(true))
+			{
+				reached.set_value();
+				released.wait_for(std::chrono::seconds(30));
+			}
+		});
+	const Json job = run(client, "audioFile.import", {{"files", {utf8(one), utf8(two)}}, {"convert", true}}).at("job");
+	const bool there = reached.get_future().wait_for(std::chrono::seconds(30)) == std::future_status::ready;
+	const Result saved = client.call("project.save", Json::object());
+	release.set_value();
+	const Json done = test::waitForJob(client, job.at("id").get<uint64_t>());
+	engine.setJobProgressHook({});
+	REQUIRE(there);
+	REQUIRE(saved.ok());
+	REQUIRE(done.at("state") == "done");
+
+	CHECK(newFiles(client) ==
+		std::vector<std::string>{utf8(folder / "Audio" / "one.wav"), utf8(folder / "Audio" / "two.wav")});
+}
+
+TEST_CASE("project.close leaves an empty project without a file, saving a preview first when the user setting asks",
+	"[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 10}});
+	const fs::path file = dir.path() / "Song.dawproject";
+	const ObjectId media = run(client, "media.add", {{"path", utf8(writeSilence(dir.path() / "silence.wav"))}})
+							   .at("media")
+							   .at("id")
+							   .get<ObjectId>();
+	const ObjectId clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id").get<ObjectId>();
+	const ObjectId track = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}})
+							   .at("track")
+							   .at("id")
+							   .get<ObjectId>();
+	run(client, "audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 4800}});
+	run(client, "project.save", {{"path", utf8(file)}});
+
+	const auto closed = [&client](bool preview)
+	{
+		CHECK(run(client, "project.close").at("previewSaved") == preview);
+		CHECK(trackCount(client) == 0);
+		CHECK(run(client, "project.location").at("file").is_null());
+		CHECK(!modified(client));
+	};
+	const auto hasPreview = [&client, &file]
+	{
+		run(client, "project.load", {{"path", utf8(file)}});
+		return run(client, "project.preview").at("available").get<bool>();
+	};
+
+	closed(false); // the setting is off
+	CHECK(!hasPreview());
+	run(client, "settings.set", {{"key", "project.createPreviewWhenClosing"}, {"value", true}});
+
+	// Unsaved changes are discarded, as project.new does: the file stays as it was saved.
+	run(client, "track.add", {{"type", "midi"}});
+	const std::string saved = test::readText(file);
+	closed(false);
+	CHECK(test::readText(file) == saved);
+
+	CHECK(!hasPreview());
+	closed(true);
+	CHECK(hasPreview());
+	CHECK(trackCount(client) == 1);
+
+	closed(true);
+	closed(false); // a project without a file has nowhere to keep one
+
+	// It stops a playing preview and the test signal.
+	run(client, "project.load", {{"path", utf8(file)}});
+	run(client, "project.playPreview", {{"file", utf8(file)}});
+	run(client, "audio.testSignal", {{"enabled", true}});
+	CHECK(run(client, "project.preview").at("playing") == true);
+	CHECK(run(client, "audio.get").at("testSignal").at("playing") == true);
+	run(client, "project.close");
+	CHECK(run(client, "project.preview").at("playing") == false);
+	CHECK(run(client, "audio.get").at("testSignal").at("playing") == false);
+
+	// A project that misses a file it uses isn't written: saving it would drop the copy that its file embeds.
+	run(client, "project.load", {{"path", utf8(file)}});
+	const std::string used = run(client, "project.get").at("media").at(0).at("path").get<std::string>();
+	REQUIRE(fs::remove(fs::u8path(used)));
+	const std::string before = test::readText(file);
+	closed(false);
+	CHECK(test::readText(file) == before);
+}
+
+TEST_CASE("a project whose GNUbase data can't be read opens with a warning, and saving it keeps a copy of its file",
+	"[integration]")
+{
+	const test::TempDir dir;
+	const fs::path file = dir.path() / "Song.dawproject";
+	const fs::path copy = dir.path() / "Song original.dawproject";
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice", {{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}});
+	const ObjectId media = run(client, "media.add", {{"path", utf8(writeSilence(dir.path() / "silence.wav"))}})
+							   .at("media")
+							   .at("id")
+							   .get<ObjectId>();
+	const ObjectId clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id").get<ObjectId>();
+	const ObjectId track =
+		run(client, "track.add", {{"type", "audio"}, {"name", "Vocals"}, {"timeBase", "linear"}, {"channels", 2}})
+			.at("track")
+			.at("id")
+			.get<ObjectId>();
+	run(client, "audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 4800}});
+	run(client, "project.save", {{"path", utf8(file)}});
+	CHECK(run(client, "project.load", {{"path", utf8(file)}}).at("warnings").empty());
+
+	std::map<std::string, std::string> entries = test::readZip(utf8(file));
+	Json extension = Json::parse(entries.at("gnubase.json"));
+	std::string reason;
+	SECTION("a value that the loader refuses")
+	{
+		extension.at("project").at("channels").at(0)["pan"] = 5.0;
+		entries["gnubase.json"] = extension.dump();
+		reason = "pan must be a number";
+	}
+	SECTION("a damaged entry")
+	{
+		entries["gnubase.json"].resize(entries["gnubase.json"].size() / 2);
+		reason = "can't be read";
+	}
+	SECTION("an unknown format")
+	{
+		extension["format"] = 99;
+		entries["gnubase.json"] = extension.dump();
+		reason = "format 99";
+	}
+	SECTION("a project.xml that another application changed")
+	{
+		entries["project.xml"] += "<!-- edited -->";
+		reason = "Another application changed the file";
+	}
+	test::writeZip(utf8(file), entries);
+	const std::string original = test::readText(file);
+	const auto load = [&client, &file, &reason]
+	{
+		const Json warnings = run(client, "project.load", {{"path", utf8(file)}}).at("warnings");
+		REQUIRE(warnings.size() == 1);
+		CHECK_THAT(warnings.at(0).get<std::string>(), ContainsSubstring(reason));
+		CHECK_THAT(warnings.at(0).get<std::string>(), ContainsSubstring("keeps a copy"));
+		CHECK(run(client, "project.location").at("warnings") == warnings);
+		CHECK(trackCount(client) == 1); // from project.xml
+	};
+	load();
+
+	// The preview that closing the project makes isn't saved over the file, though it could be made.
+	run(client, "project.createPreview");
+	load();
+	run(client, "settings.set", {{"key", "project.createPreviewWhenClosing"}, {"value", true}});
+	CHECK(run(client, "project.close").at("previewSaved") == false);
+	CHECK(run(client, "project.location").at("warnings").empty());
+	CHECK(test::readText(file) == original);
+	CHECK(!fs::exists(copy));
+
+	// Neither a new version nor a save as another file touches it.
+	load();
+	CHECK(run(client, "project.saveNewVersion").at("file") == utf8(dir.path() / "Song-01.dawproject"));
+	load();
+	CHECK(run(client, "project.save", {{"path", utf8(dir.path() / "Other.dawproject")}}).at("original").is_null());
+	CHECK(test::readText(file) == original);
+	CHECK(!fs::exists(copy));
+
+	// The first save over it keeps a copy, the next one doesn't.
+	load();
+	CHECK(run(client, "project.save").at("original") == utf8(copy));
+	CHECK(test::readText(copy) == original);
+	CHECK(run(client, "project.location").at("warnings").empty());
+	CHECK(run(client, "project.save").at("original").is_null());
+	CHECK(run(client, "project.load", {{"path", utf8(file)}}).at("warnings").empty());
+	CHECK(run(client, "project.save").at("original").is_null());
+	CHECK(!fs::exists(dir.path() / "Song original-2.dawproject"));
+
+	// A copy that is there already stays.
+	test::writeZip(utf8(file), entries);
+	load();
+	CHECK(run(client, "project.save", {{"path", utf8(file)}}).at("original") ==
+		utf8(dir.path() / "Song original-2.dawproject"));
+	CHECK(test::readText(copy) == original);
+}
+
+TEST_CASE("a template whose GNUbase data can't be read opens with a warning", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "track.add", {{"type", "audio"}});
+	run(client, "project.saveTemplate", {{"name", "Band"}});
+	run(client, "project.new", {{"template", "Band"}});
+	CHECK(run(client, "project.location").at("warnings").empty());
+
+	const fs::path file = dir.path() / "settings" / "Project Templates" / "Band.dawproject";
+	std::map<std::string, std::string> entries = test::readZip(utf8(file));
+	entries.at("gnubase.json") = "{";
+	test::writeZip(utf8(file), entries);
+	std::mutex mutex;
+	Json announced;
+	const Listener listener(engine,
+		[&](const Event& event)
+		{
+			const std::scoped_lock lock(mutex);
+			if (event.name == "project.reset")
+				announced = event.data.at("warnings");
+		});
+	run(client, "project.new", {{"template", "Band"}});
+	CHECK(trackCount(client) == 1); // from project.xml
+	const Json location = run(client, "project.location");
+	CHECK(location.at("file").is_null());
+	REQUIRE(location.at("warnings").size() == 1);
+	CHECK_THAT(location.at("warnings").at(0).get<std::string>(), ContainsSubstring("can't be read"));
+	CHECK_THAT(location.at("warnings").at(0).get<std::string>(), !ContainsSubstring("keeps a copy"));
+	{
+		const std::scoped_lock lock(mutex);
+		CHECK(announced == location.at("warnings"));
+	}
+
+	run(client, "project.new");
+	CHECK(run(client, "project.location").at("warnings").empty());
+}
+
+TEST_CASE("opening a project whose GNUbase data can't be read shows why in a dialog", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const fs::path file = dir.path() / "Song.dawproject";
+	app.call("track.add", {{"type", "audio"}});
+	app.call("project.save", {{"path", utf8(file)}});
+	std::map<std::string, std::string> entries = test::readZip(utf8(file));
+	entries["gnubase.json"] = "{";
+	test::writeZip(utf8(file), entries);
+
+	// Whichever client opened it.
+	app.call("project.load", {{"path", utf8(file)}});
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#load-warnings-dialog"); }));
+	const std::string warning = app.call("project.location").at("warnings").at(0).get<std::string>();
+	CHECK_THAT(app.ui().dom(std::nullopt, "#load-warnings-list", 2).dump(), ContainsSubstring("can't be read"));
+	CHECK_THAT(warning, ContainsSubstring("can't be read"));
+	click(app, "#load-warnings-dialog button[result=ok]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#load-warnings-dialog"); }));
+
+	// Save keeps a copy; opened again, the project has nothing to tell.
+	app.keys().run("file.save", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&dir] { return fs::exists(dir.path() / "Song original.dawproject"); }));
+	REQUIRE(app.waitUntil([&app] { return app.call("project.location").at("warnings").empty(); }));
+	app.call("project.load", {{"path", utf8(file)}});
+	settle(app);
+	CHECK(!shown(app, "#load-warnings-dialog"));
+}
+
+TEST_CASE("File > Close Project asks about unsaved changes and shows the start screen", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const fs::path file = dir.path() / "Song.dawproject";
+	app.call("track.add", {{"type", "audio"}});
+	app.call("project.save", {{"path", utf8(file)}});
+	const auto tracks = [&app] { return app.call("project.get").at("tracks").size(); };
+	const auto closeStartScreen = [&app]
+	{
+		click(app, "#start-screen button[result=cancel]");
+		REQUIRE(app.waitUntil([&app] { return !shown(app, "#start-screen"); }));
+	};
+
+	// A clean project closes without a question.
+	fileMenu(app, "file.close");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
+	CHECK(question(app) == nullptr);
+	CHECK(location(app).is_null());
+	CHECK(tracks() == 0);
+	closeStartScreen();
+
+	// A modified one asks first. Cancel keeps the project and its changes; Discard closes it.
+	app.call("project.load", {{"path", utf8(file)}});
+	app.call("track.add", {{"type", "audio"}});
+	app.keys().run("file.close", Json::object(), app.main(), nullptr);
+	click(app, "#discard-changes-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return question(app) == nullptr; }));
+	settle(app);
+	CHECK(!shown(app, "#start-screen"));
+	CHECK(tracks() == 2);
+	CHECK(app.call("project.revision").at("modified") == true);
+
+	app.ui().key(std::nullopt, "Mod+W");
+	click(app, "#discard-changes");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
+	CHECK(tracks() == 0);
+	CHECK(location(app).is_null());
+	closeStartScreen();
+
+	// From a panel's own window it asks there, as Open and Quit do, and the start screen opens in the main window.
+	const gnubase::ui::WindowId panel = panelWindow(app).id();
+	app.call("track.add", {{"type", "audio"}});
+	app.ui().key(panel, "Mod+W");
+	REQUIRE(app.waitUntil(
+		[&app, panel] { return app.ui().dom(panel, "#discard-changes-dialog", 0).at("elements").size() == 1; }));
+	app.ui().click(panel, {"#discard-changes", 0, std::nullopt}, gnubase::ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
+	CHECK(tracks() == 0);
+	closeStartScreen();
+
+	// Without Open Hub When Closing Projects (reference manual p. 125) the empty project is all that is left.
+	app.call("settings.set", {{"key", "hub.openWhenClosingProjects"}, {"value", false}});
+	app.call("project.load", {{"path", utf8(file)}});
+	app.keys().run("file.close", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return tracks() == 0 && app.appUi().binding().waiting() == 0; }));
+	CHECK(location(app).is_null());
+	CHECK(!shown(app, "#start-screen"));
+}
+
+TEST_CASE("Revert asks whether to delete or keep new audio files only when there are some", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const fs::path file = dir.path() / "Song.dawproject";
+	app.call("project.save", {{"path", utf8(file)}});
+	const auto revert = [&app] { app.keys().run("file.revert", Json::object(), app.main(), nullptr); };
+	const auto tracks = [&app] { return app.call("project.get").at("tracks").size(); };
+
+	// Without new files, the unsaved changes question is all.
+	app.call("track.add", {{"type", "audio"}});
+	revert();
+	click(app, "#discard-changes");
+	REQUIRE(app.waitUntil([&tracks] { return tracks() == 0; }));
+	settle(app);
+	CHECK(!shown(app, "#revert-files-dialog"));
+
+	// A file from outside the project folder, added with a copy into its media folder: a new file.
+	const test::TempDir elsewhere;
+	const fs::path original = writeSilence(elsewhere.path() / "take.wav");
+	const auto copy = [&app, &original]
+	{
+		app.call("media.add", {{"path", utf8(original)}, {"copy", true}});
+		REQUIRE(app.waitUntil(
+			[&app]
+			{
+				const Json jobs = app.call("job.list").at("jobs");
+				return std::none_of(
+					jobs.begin(), jobs.end(), [](const Json& job) { return job.at("state") == "running"; });
+			}));
+	};
+	const fs::path take = dir.path() / "Audio" / "take.wav";
+	const auto change = [&]
+	{
+		app.call("track.add", {{"type", "audio"}});
+		copy();
+		REQUIRE(fs::exists(take));
+		revert();
+		click(app, "#discard-changes");
+		REQUIRE(app.waitUntil([&app] { return shown(app, "#revert-files-dialog"); }));
+	};
+
+	// Cancel in the unsaved changes question leaves the project and its new files.
+	app.call("track.add", {{"type", "audio"}});
+	copy();
+	revert();
+	click(app, "#discard-changes-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return question(app) == nullptr; }));
+	settle(app);
+	CHECK(!shown(app, "#revert-files-dialog"));
+	CHECK(tracks() == 1);
+	CHECK(fs::exists(take));
+	app.call("project.save");
+	fs::remove(take);
+	app.call("project.revert");
+
+	// Cancel in the question about the new files does too.
+	app.call("project.save");
+	change();
+	click(app, "#revert-files-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#revert-files-dialog"); }));
+	settle(app);
+	CHECK(fs::exists(take));
+
+	// Keep reverts and leaves the file.
+	const size_t saved = tracks() - 1;
+	revert();
+	click(app, "#discard-changes");
+	click(app, "#revert-files-dialog button[result=keep]");
+	REQUIRE(app.waitUntil([&tracks, saved] { return tracks() == saved; }));
+	CHECK(fs::exists(take));
+
+	// Delete reverts and removes the files that the question named, not one that became new while it was open.
+	fs::remove(take);
+	change();
+	const fs::path later = dir.path() / "Audio" / "take-2.wav";
+	copy();
+	REQUIRE(fs::exists(later));
+	click(app, "#revert-files-dialog button[result=delete]");
+	REQUIRE(app.waitUntil([&tracks, &take, saved] { return tracks() == saved && !fs::exists(take); }));
+	settle(app);
+	CHECK(fs::exists(later));
 }

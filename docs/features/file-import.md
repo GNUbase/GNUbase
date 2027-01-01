@@ -6,18 +6,21 @@ by dropping them from the OS's file manager onto the event display.
 ## Audio files
 
 `audioFile.import` (`src/engine/document/audiofilecommands.cpp`) imports audio files in every format the engine reads:
-WAV (also RF64 and Wave64), AIFF, FLAC, Ogg Vorbis and MP3. Each file becomes a media file, a clip named after it and an
-audio event at `position` (sample frames from the project start, rebased to the track's time base), each on an audio
-track of its own: the first on `track` if given, the others on new audio tracks named after them with their channel
-format (stereo beyond 8 channels), all at `position`. With `oneTrack` the files go one after another on one track:
-`track`, or a new one. Files that are split (below) aren't placed by either: `track` takes the first file that isn't.
-Before #480, `track` alone put every file on that track; `oneTrack` with `track` does that now. The command's result is
-the job (version 3, since #611), whose result has the tracks, media files and events.
+WAV (also RF64 and Wave64), AIFF, FLAC, Ogg Vorbis, MP3 and AAC in M4A, MP4 and ADTS files
+([aac-import.md](aac-import.md), #1872). The audio of video files and REX loops are below. Each file becomes a media
+file, a clip named after it and an audio event at `position` (sample frames from the project start, rebased to the
+track's time base), each on an audio track of its own: the first on `track` if given, the others on new audio tracks
+named after them with their channel format (stereo beyond 8 channels), all at `position`. With `oneTrack` the files go
+one after another on one track: `track`, or a new one. Files that are split (below) aren't placed by either: `track`
+takes the first file that isn't. A file the media library tags as drums or effects makes an event that starts with
+Global Transpose Independent (p. 421, [transpose.md](transpose.md)). Before #480, `track` alone put every file on that
+track; `oneTrack` with `track` does that now. The command's result is the job (version 3, since #611), whose result has
+the tracks, media files and events.
 
-MP3 and Ogg Vorbis files are always converted, whatever the options say (reference manual p. 360): each is written as
-a 32-bit float WAV file at its own sample rate into the media folder, and the media file, clip and event use the WAV
-file, while the clip and track keep the name of the file imported. FLAC files stay as they are. A project without a
-file has no media folder yet, so its MP3 and Ogg Vorbis files go where its recordings go: `Recordings` in the settings
+MP3, Ogg Vorbis and AAC files are always converted, whatever the options say (reference manual p. 360): each is written
+as a 32-bit float WAV file at its own sample rate into the media folder, and the media file, clip and event use the WAV
+file, while the clip and track keep the name of the file imported. FLAC files stay as they are. A project without a file
+that wasn't made in a project folder ([project-files.md](project-files.md)) has no media folder yet, so its MP3, Ogg Vorbis and AAC files go where its recordings go: `Recordings` in the settings
 folder, or the temporary folder without one (`unsavedMediaFolder` in `src/engine/media/backup.h`,
 [recording.md](recording.md)), and are referenced from there; without either folder the import refuses them. Saving the
 project copies them into its media folder, as it does its recordings, so that they end up in the project's `Audio`
@@ -27,6 +30,18 @@ next save keeps (#611). They stay in `Recordings` when the project is closed wit
 keeps one place and one rule for the files an unsaved project makes. Converting only once the project is saved would
 play the compressed file until then and make saving a long conversion; a temporary folder of their own would be a second
 such place, with recordings left out.
+
+Surround Ogg Vorbis and AAC files come in the order of the [channel formats](channel-formats.md), which is WAVE's: a 5.1
+file is L R C LFE Ls Rs, though it is stored as L C R Ls Rs LFE in Ogg Vorbis ([Vorbis I, section
+4.3.9](https://www.xiph.org/vorbis/doc/Vorbis_I_spec.html)) and mostly as C L R Ls Rs LFE in AAC (the channel
+configurations of ISO/IEC 14496-3; [aac-import.md](aac-import.md) has the others). `AudioFileReader` reorders them
+(#3117, `src/engine/audiofile/channelorder.h`), so everything that reads a file gets the same order: the import and its
+split files, playback of a file used where it is, waveforms, previews and statistics. Channels keep the order of the
+file if one has no known speaker or two have the same, or if there are more than eight. The 6.1 layout of Ogg Vorbis
+becomes WAVE's, L R C LFE Cs Sl Sr, for which there is no channel format. WAV files converted by an import before #3117
+keep the codec's order: import the file again. So do the WAV files that offline processing, sample editor edits and the
+like made before #3117 of an Ogg Vorbis or AAC file used where it is, until they are rendered again. The other formats'
+channels, such as those of an AIFF file with a layout of its own, come as they are stored.
 
 The options of the reference's Import Options dialog:
 
@@ -45,12 +60,40 @@ The options of the reference's Import Options dialog:
   and `oneTrack` say.
 
 With **clipsOnly** the files only go into the pool, as clips without tracks or events (the pool's Import Medium,
-[pool.md](pool.md)). `copy`, `convert` and `splitChannels` need a saved project. Reads, conversions and splits run as a
+[pool.md](pool.md)). `copy`, `convert` and `splitChannels` need a project folder. Reads, conversions and splits run as a
 job, off the command thread, as `media.convert` does, and the command returns the job at once; `job.progress` says which
 file it works on and `job.cancel` stops it. Once the job finishes, the import is one undo step ("Import audio files")
 made of the `media.add`, `clip.add`, `track.add` and `audioEvent.add` a client would send, so it emits their events. A
 cancelled or failed job changes nothing and removes the files it wrote. Undo leaves written files on disk, as for
 `media.convert`, whose job removes only files it created and refuses a path a running conversion writes.
+
+## Audio from video files
+
+`AudioFileReader` also reads the audio of video files (#479, reference manual pp. 363, 1541-1542), in the reference's
+containers: MOV, MP4 and AVI. It finds the first audio track and reads AAC ([aac-import.md](aac-import.md)), PCM (8 to
+32 bits, 32 and 64-bit float, both byte orders) and MP3. `aacreader.cpp` parses MOV and MP4 files, old MOV files without
+a file type box too, and `moviereader.cpp` AVI files, also longer ones of several RIFF lists and recordings that were
+cut off. Both give the places of the audio between the pictures, which `moviereader.cpp` reads. The audio of MOV and MP4
+files starts and ends where their edit list says, so it stays in time with the picture and has none of an MP3 encoder's
+priming. Other codecs are refused by name.
+
+`AudioFileInfo::movie` marks PCM and MP3 from a video file, so that an import always writes the audio into a WAV file in
+the media folder, as it does AAC. The video itself is not imported yet ([video.md](video.md#not-yet)).
+
+- **File > Import > Audio from Video File...** (`file.importVideoAudio`) imports onto the selected track at the project
+  cursor, as Audio File does, with the Import Options dialog or its settings.
+- **Media > Extract Audio from Video File...** (`pool.extractAudio`) puts the audio into the pool only.
+
+## REX loops
+
+`audioFile.import` reads REX2 (`.rx2`) files, recognized by content, and the older `.rex` and `.rcy` files, by name
+(#479, reference manual pp. 363-364). `rexfile.cpp` decodes them with VelociLoops ([third-party.md](../third-party.md)).
+The slices go one after another into a 32-bit float WAV file at the loop's sample rate in the media folder, and instead
+of an audio event the track gets an audio part ([audio-parts.md](audio-parts.md)) named after the file, as long as the
+loop, with an event for each slice at its place in the bar. So the loop plays at the project's tempo from the start, and
+on a track with musical time base follows later tempo changes. A slice's event is as long as the slice with the tail
+that the file asks for to fill the gaps at slower tempos; a muted slice's event is muted. `convert` and `splitChannels`
+don't apply, as the events play the slices' places in the file; `clipsOnly` adds the WAV file's clip without the slices.
 
 ## MIDI files
 
@@ -104,10 +147,10 @@ All of it is the one undo step of the import.
   selection (#480). MIDI File... asks first whether to create a new project, and the file goes to
   `ui::EventDisplay::importMidi`, at the project start or the left locator ([MIDI file import](#midi-file-import)).
 - **Refused imports** say why: when the engine refuses `audioFile.import` or `midiFile.import` from the project window,
-  such as for a file that can't be read or, with the signature track locked, a MIDI file in another time signature, the
-  event display tells the app (`EventDisplay::onImportFailed`), which shows the error in the dialog the project file
-  commands use (`project-error.rml`, [project-files.md](project-files.md)); without the app it is logged. So do File >
-  Import > Tempo Track and Markers and their exports ([tempo-track.md](tempo-track.md)) (#1976).
+  such as for a file that can't be read or, with the signature or tempo track locked, a MIDI file in another time
+  signature or tempo, the event display tells the app (`EventDisplay::onImportFailed`), which shows the error in the
+  dialog the project file commands use (`project-error.rml`, [project-files.md](project-files.md)); without the app it
+  is logged. So do File > Import > Tempo Track and Markers and their exports ([tempo-track.md](tempo-track.md)) (#1976).
 - **The selected track** (reference manual p. 360): audio files go onto the selected track, and onto new tracks only
   when no track is selected. The manual describes one file and one selected track; for the other cases GNUbase
   follows the pool's Insert into Project (pp. 745-746), which inserts clips onto one track or each onto a different
@@ -135,13 +178,15 @@ All of it is the one undo step of the import.
   of a track that doesn't take them (an audio file on a MIDI track's row, a MIDI file on an audio track's row or,
   without Import Dropped File as Single Part, on a MIDI track's row), onto new tracks. Agents and UI tests drop files
   with `ui_drop` (`ui::Automation::drop`).
-- MIDI files (`.mid`, `.midi`, `.smf`) are imported at once, with the MIDI import preferences below, where they are
-  dropped; with Import Dropped File as Single Part into one part, on the MIDI or instrument track of the lane under the
-  mouse or of the track list row, or on a new track elsewhere. Audio files open the **Import Options** dialog
-  (`resources/ui/import-options.rml`): Copy Files to Project Folder, Convert to Project Sample Rate, Split Channels and
-  Import Files on One Track. The first three are disabled while the project has no file (`project.location`), the last
-  for a single file and for files dropped on a track, which all go on it. Split Channels has the Name Format pop-up
-  (`nameFormat`), disabled with it. OK sends `audioFile.import`.
+- MIDI files (`.mid`, `.midi`, `.smf`, and `.midiloop` from the media rack) are imported at once, with the MIDI import
+  preferences below, where they are dropped; with Import Dropped File as Single Part into one part, on the MIDI or
+  instrument track of the lane under the mouse or of the track list row, or on a new track elsewhere. Audio files open
+  the **Import Options** dialog (`resources/ui/import-options.rml`): Copy Files to Project Folder, Convert to Project
+  Sample Rate, Split Channels and Import Files on One Track. The first three are disabled while the project has no media
+  folder (`project.location`), the last for a single file and for files dropped on a track, which all go on it. Split
+  Channels has the Name Format pop-up (`nameFormat`), disabled with it. OK sends `audioFile.import`. The dialog takes
+  its title, labels, drop-down choices and buttons from the string table (`importOptions.*` and `common.*`,
+  [localization.md](localization.md)).
 
 ## Import preferences
 
@@ -189,13 +234,31 @@ the next import.
   defaults keep everything the file holds and its tempo. The preferences dialog shows them on its MIDI > MIDI File
   page ([preferences.md](preferences.md)).
 
+## MIDI file export
+
+- **File > Export > MIDI File...** (`file.exportMidi`, reference manual pp. 207-208, #2765) opens the OS's save
+  dialog with a MIDI file filter (`mid;midi;smf`) and adds `.mid` when the chosen name has no extension. It then shows
+  the MIDI Export Options dialog (`resources/ui/midi-export-options.rml`), whose options start from the user settings
+  `midi.export*`; OK sends `midiFile.export` for all MIDI and instrument tracks (the engine's default) with the chosen
+  path and the options: type 0 or 1 (`type`), resolution (`ppq`), the locators as `range` when Export Locator Range is
+  on, Export Markers (`markers`), Export Inspector Patch (`inspectorPatch`), Export Inspector Volume/Pan
+  (`inspectorVolumePan`), Export Automation (`automation`), Export Inserts (`inserts`), Export Sends (`sends`) and
+  Export includes Delay (`delay`, #3101). A refused or failed export shows in the project error dialog
+  ([project-files.md](project-files.md)).
+- **The MIDI export preferences** (MIDI > MIDI File, reference manual pp. 1611-1612) are the same options on that page
+  ([preferences.md](preferences.md)): Export Inspector Patch (`midi.exportInspectorPatch`), Export Inspector Volume/Pan
+  (`midi.exportInspectorVolumePan`), Export Automation (`midi.exportAutomation`), Export Inserts (`midi.exportInserts`),
+  Export Sends (`midi.exportSends`), Export Markers (`midi.exportMarkers`), Export as Type 0 (`midi.exportType0`, off
+  by default), Export Resolution (`midi.exportResolution`, 24 to 960 ppq, 480 by default), Export Locator Range
+  (`midi.exportLocatorRange`, off by default) and Export includes Delay (`midi.exportDelay`). The first six and the
+  last are on by default, so that the file plays as the project does; the manual doesn't say.
+
 ## Not yet
 
 Of the MIDI file import options: Convert RPN/NRPN to Single Events, which needs RPN and NRPN events of their own (the
 project holds them as the control changes they are made of, #177), Import Karaoke Lyrics as Text, which needs lyric and
 text events (#719), and the Destination that loads a multi-timbral instrument per channel, which needs plugin
-instruments; the export options of the MIDI File page. Import of audio from video and REX files; audio CDs have their
-engine side only ([audio-cd-import.md](audio-cd-import.md)).
+instruments. Audio CDs on macOS ([audio-cd-import.md](audio-cd-import.md)).
 
 ## Checks
 
@@ -211,6 +274,14 @@ kHz file where it is, splits stereo and 5.1 files into mono files per speaker, s
 file in one pass, which leaves only its two mono files in the media folder, names split files as each `nameFormat` says,
 copies with one job, puts the first file on a given track and the others on new tracks (one undo step), places only the
 files that aren't split with `track`, and rejects what it can't do, removing converted files when a later file fails.
+`tests/movieaudio_tests.cpp` reads small MOV, MP4 and AVI files with PCM in several formats bit for bit, also after a
+seek, and with MP3 and AAC, also trimmed by an edit list, refuses damaged files and other codecs, and imports them into
+the media folder; `tests/audiocd_ui_tests.cpp` runs the two menu items for them. 5.1 Ogg Vorbis, M4A and ADTS files with
+a level of its own on each speaker play each one on its speaker of a 5.1 bus, and split into files named after them (#3117).
+`tests/rexfile_tests.cpp` reads the
+sample files of the REX library and imports two loops one after another on a linear and a musical track at another tempo
+than theirs: the parts' places and lengths and each slice's event, undone in one step; muted slices, a loop into the
+pool only, and one that `convert` and `splitChannels` leave as it is.
 `tests/fileimport_tests.cpp` drives the app's UI through the automation API: the File > Import items, the Import Options
 dialog with its disabled options, Cancel and Import Files on One Track at the project cursor; File > Import > Audio File
 with the file dialog answered as the user would, onto the selected musical audio track (the first file, all of them with
@@ -221,45 +292,51 @@ row in the track list at the project cursor, on a take lane and on the track lis
 0 and 1 dropped below the tracks. Its track list rows that don't take a drop get new tracks: a folder's, an automation
 track's, a single-part MIDI file on an audio track's row, an audio file on a MIDI track's row and a MIDI file on a MIDI
 track's row without Import Dropped File as Single Part; a single-part MIDI file on an instrument track's row goes on
-that track.
-`tests/midifileimport_tests.cpp` imports MIDI files with each option of `midiFile.import`: at a position with and
-without tempo (the project's tempo before it, the file's after, its signature at the next bar and its markers moved
-along; inside a tempo ramp, which plays on up to the position and after the file's end; the project's later tempo and
-signature changes kept after the file's end, and its constant tempo and signature kept after the file's end when a part
-follows it, or an audio event, an audio or MIDI part or a marker on a linear track, a part on another version of its
-track, an arranger, chord or scale event, a transpose event on a linear transpose track or an automation point on a
-linear track, a chord, a scale, a linear transpose event and a linear automation point right at the file's end, a linear
-audio event that ends after it only in the file's tempo, audio events and parts on another version of their track and an
-audio event on a musical track after a file slower than the project, audio events on musical tracks that end after the
-file's end only in the file's tempo (one that starts in the file, one that starts before it) and audio events in musical
-mode on linear tracks that end after it only in the file's tempo (one that starts in the file, one that starts before
-it, one that ends before it in ticks in the project's tempo), but not for content before the file's end, such as an
-audio event on a musical track that ends there in the file's tempo, also one that ends after it only in the project's,
-one in musical mode on a linear track, also one that ends after it in ticks in the project's tempo, and one on a musical
-track whose clip plays in musical mode that ends after it only by its start in the file's tempo plus its length), undo
-and redo of such an import with the project's tempo, signatures and tempo mode, a type 0 file kept in one track, the
-whole file in one part on a new track and on an instrument track at a position and on a linear MIDI track in samples,
-refusing an audio track or `track` without `singlePart`, the file tracks' MIDI channels on new MIDI tracks (Any for one
-of several channels, also without extraction, and for a single part on a new track from several channels), the first
-patch and volume and pan of that channel (channel 1 for Any, the `track`'s own channel for a single part) in a MIDI
-track's settings while other channels' and later events stay, none on instrument tracks, a track of nothing but those
-kept without a part, and controllers in automation lanes with the sustain pedal left in the part, in one undo step.
+that track. It also runs File > Export > MIDI File: the menu item, the save dialog and its `.mid` extension, the MIDI
+Export Options dialog's settings, values, type 0 choice, locator range and the delay switched off and on, the exported
+file, and a failed export's error dialog. `tests/trackdelay_tests.cpp` exports a track with a delay of either sign.
+`tests/midifile_tests.cpp` exports the Inspector patch, MIDI volume and pan and automation lanes as controller events
+and applies MIDI modifiers, inserts and sends when their options are on, and round-trips the written events through
+`midiFile.import` and `midiFile.export`. `tests/midifileimport_tests.cpp` imports MIDI files with each option of
+`midiFile.import`: at a position with and without tempo (the project's tempo before it, the file's after, its signature
+at the next bar and its markers moved along; inside a tempo ramp, which plays on up to the position and after the file's
+end; the project's later tempo and signature changes kept after the file's end, and its constant tempo and signature
+kept after the file's end when a part follows it, or an audio event, an audio or MIDI part or a marker on a linear
+track, a part on another version of its track, an arranger, chord or scale event, a transpose event on a linear
+transpose track or an automation point on a linear track, a chord, a scale, a linear transpose event and a linear
+automation point right at the file's end, a linear audio event that ends after it only in the file's tempo, audio events
+and parts on another version of their track and an audio event on a musical track after a file slower than the project,
+audio events on musical tracks that end after the file's end only in the file's tempo (one that starts in the file, one
+that starts before it) and audio events in musical mode on linear tracks that end after it only in the file's tempo (one
+that starts in the file, one that starts before it, one that ends before it in ticks in the project's tempo), but not
+for content before the file's end, such as an audio event on a musical track that ends there in the file's tempo, also
+one that ends after it only in the project's, one in musical mode on a linear track, also one that ends after it in
+ticks in the project's tempo, and one on a musical track whose clip plays in musical mode that ends after it only by its
+start in the file's tempo plus its length), undo and redo of such an import with the project's tempo, signatures and
+tempo mode, a type 0 file kept in one track, the whole file in one part on a new track and on an instrument track at a
+position and on a linear MIDI track in samples, refusing an audio track or `track` without `singlePart`, the file
+tracks' MIDI channels on new MIDI tracks (Any for one of several channels, also without extraction, and for a single
+part on a new track from several channels), the first patch and volume and pan of that channel (channel 1 for Any, the
+`track`'s own channel for a single part) in a MIDI track's settings while other channels' and later events stay, none on
+instrument tracks, a track of nothing but those kept without a part, and controllers in automation lanes with the
+sustain pedal left in the part, in one undo step.
 `tests/fileimport_tests.cpp` runs File > Import > MIDI File: Cancel, No at the left locator keeping the project's tempo
 with Ignore Master Track Events on Merge, and Yes into a new project after the unsaved changes question, with the file's
 tempo; and drops MIDI files with the default settings (the part at the drop's bar, the first patch extracted), as a
 single part on the MIDI track dropped on, and on the track list at the project cursor, on the MIDI track of the row and
 below the rows on a new track; and that a MIDI file that can't be read, dropped or chosen with File > Import > MIDI File
-or Tempo Track, says why in the error dialog and imports nothing. `tests/preferences_tests.cpp` checks every preference of the MIDI File page with the
-others. For the import preferences: Use Settings imports without the dialog with the stored options (on one track in an
-unsaved project; split with a name format and copied in a saved one; with Copy and Convert off a 44.1 kHz file keeps its
-path and no copy job starts; with Convert alone it is converted into the project's `Audio` folder at the project's
-sample rate with no copy job; the pool's Import Medium imports without the dialog and keeps a file from outside the
-project where it is, with no copy job, as Copy off says; the selected track imports without the dialog with the stored
-options; and files dropped on an audio track's lane import without the dialog, keeping a file from outside the project
-where it is with Copy and Convert off and splitting a stereo file as the name format says), the dialog starts from the
-settings and keeps its choices in them, Do not ask again skips the dialog next time and after a restart until the
-setting is reset, and each Name Format chosen in the dialog names the split files. The preferences' Editing > Audio page
-shows the settings, Use Settings imports with what it sets (a stereo file split as its Name Format says, with Copy off
-as the page set it: Split Channels writes into `Audio` whatever Copy says, as the Use Settings test shows with Copy on;
-and with Copy off a mono file that isn't split keeping its original path with no copy job), and its Open Options Dialog
-brings the dialog back, starting from the same settings.
+or Tempo Track, says why in the error dialog and imports nothing. `tests/preferences_tests.cpp` checks every preference
+of the MIDI File page with the others, including the MIDI file export options' defaults, limits and saving in the
+settings file and their page. For the import preferences: Use Settings imports without the dialog with the stored
+options (on one track in an unsaved project; split with a name format and copied in a saved one; with Copy and Convert
+off a 44.1 kHz file keeps its path and no copy job starts; with Convert alone it is converted into the project's `Audio`
+folder at the project's sample rate with no copy job; the pool's Import Medium imports without the dialog and keeps a
+file from outside the project where it is, with no copy job, as Copy off says; the selected track imports without the
+dialog with the stored options; and files dropped on an audio track's lane import without the dialog, keeping a file
+from outside the project where it is with Copy and Convert off and splitting a stereo file as the name format says), the
+dialog starts from the settings and keeps its choices in them, Do not ask again skips the dialog next time and after a
+restart until the setting is reset, and each Name Format chosen in the dialog names the split files. The preferences'
+Editing > Audio page shows the settings, Use Settings imports with what it sets (a stereo file split as its Name Format
+says, with Copy off as the page set it: Split Channels writes into `Audio` whatever Copy says, as the Use Settings test
+shows with Copy on; and with Copy off a mono file that isn't split keeping its original path with no copy job), and its
+Open Options Dialog brings the dialog back, starting from the same settings.

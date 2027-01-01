@@ -11,6 +11,7 @@ they play.
 | Command | What it does |
 |---|---|
 | `audioPart.add` | An empty part on an audio track, at `position` and `length` in the track's time base |
+| `audioEvent.add` with `part` | An audio event in that part of its track |
 | `event.toPart` | Events to Part: puts audio events into a new part on their track, from the first start to the last end; one part per track |
 | `event.dissolvePart` | Dissolve Part: removes parts and makes their events events of their own, cut at the part's edges so that they play as they did, and muted if the part was; events the part hid entirely go |
 
@@ -28,6 +29,7 @@ The `event.*` commands ([parts-and-events.md](parts-and-events.md)) take audio p
 - **Gluing** audio events that continue each other in a clip, as after a split, makes one event; any other audio events
   and parts of one track become one part from the first start to the last end (reference manual p. 269), the first of
   the parts or a new one, with all their events.
+- **Bouncing** a part (`event.bounce`) makes one audio event of all its events ([bounce-selection.md](bounce-selection.md)).
 - **Deleting** a part deletes its events. `event.set` mutes, locks, colors and renames parts; `event.toRealCopy` gives
   each of a part's events a clip of its own; `event.get` has `kind` `audioPart`.
 - **Ranges** (`range.*`) cut parts at their edges like events and copy and paste them with their events.

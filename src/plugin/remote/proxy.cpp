@@ -3,8 +3,10 @@
 
 #include "platform/log.h"
 #include "platform/rt/realtime.h"
+#include "platform/text.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <exception>
 #include <thread>
@@ -17,14 +19,6 @@ namespace gnubase::plugin::remote
 		// The audio thread waits for an answer in slices this long, so a host that crashed or was marked hung
 		// meanwhile fails the block at once instead of at its deadline.
 		constexpr std::chrono::nanoseconds g_slice = std::chrono::milliseconds(1);
-
-		uint32_t channelsOf(const std::vector<AudioPortInfo>& ports)
-		{
-			uint32_t channels = 0;
-			for (const AudioPortInfo& port : ports)
-				channels += port.channelCount;
-			return channels;
-		}
 
 		std::vector<uint32_t> channelsPerPort(const std::vector<AudioPortInfo>& ports)
 		{
@@ -62,20 +56,12 @@ namespace gnubase::plugin::remote
 				[](const ParamInfo& x, const ParamInfo& y) { return x.id == y.id; });
 		}
 
-		// Ends the marking of the parameters that change during a move or a rescan, however it ends.
-		class Tracking
-		{
-		public:
-			explicit Tracking(std::atomic<bool>& tracking) : m_tracking(tracking) { m_tracking = true; }
-			~Tracking() { m_tracking = false; }
-			Tracking(const Tracking&) = delete;
-			Tracking& operator=(const Tracking&) = delete;
-			Tracking(Tracking&&) = delete;
-			Tracking& operator=(Tracking&&) = delete;
+		// The parameter values a block or a flush has room for: the host's event list keeps the rest for ends.
+		constexpr size_t g_maxValues = g_maxEvents - (g_maxEvents / 8);
 
-		private:
-			std::atomic<bool>& m_tracking;
-		};
+		// The most questions a proxy keeps until refresh(). A host's main thread asks one at a time; while the plugin
+		// moves there are two hosts.
+		constexpr size_t g_maxQuestions = 4;
 	}
 
 	std::chrono::nanoseconds Deadlines::forBlock(uint32_t frames, double sampleRate, bool offlineBlock) const noexcept
@@ -117,12 +103,16 @@ namespace gnubase::plugin::remote
 			m_hostParams = plugin::extension<HostParams>(*m_host);
 			m_hostAudioPorts = plugin::extension<HostAudioPorts>(*m_host);
 			m_hostNotePorts = plugin::extension<HostNotePorts>(*m_host);
+			m_hostNoteNames = plugin::extension<HostNoteNames>(*m_host);
 			m_hostState = plugin::extension<HostState>(*m_host);
 			m_hostLatency = plugin::extension<HostLatency>(*m_host);
 			m_hostTail = plugin::extension<HostTail>(*m_host);
 			m_hostVoices = plugin::extension<HostVoices>(*m_host);
 			m_hostTrackInfo = plugin::extension<HostTrackInfo>(*m_host);
 			m_hostGui = plugin::extension<HostGui>(*m_host);
+			m_hostContextMenu = plugin::extension<HostContextMenu>(*m_host);
+			m_hostMenuPopup = plugin::extension<HostMenuPopup>(*m_host);
+			m_hostPlayback = plugin::extension<HostPlayback>(*m_host);
 		}
 	}
 
@@ -141,7 +131,7 @@ namespace gnubase::plugin::remote
 		publish(nullptr);
 		try
 		{
-			release(*binding());
+			release(*binding(), failure() != Failure::None);
 		}
 		catch (...) // NOLINT(bugprone-empty-catch): a destructor can't report it; only out of memory gets here
 		{
@@ -165,7 +155,9 @@ namespace gnubase::plugin::remote
 	{
 		if (!binding.host)
 			return {false, "no plugin host", {}, false};
-		return binding.host->request(type, binding.instance, body, timeout);
+		HostConnection::Reply reply = binding.host->request(type, binding.instance, body, timeout);
+		binding.unanswered = reply.late;
+		return reply;
 	}
 
 	bool RemotePlugin::create(Binding& binding, PluginInfo& info, std::string& error)
@@ -176,8 +168,14 @@ namespace gnubase::plugin::remote
 			return false;
 		}
 		binding.instance = binding.host->newInstance();
-		binding.host->listen(binding.instance, [this](Notification notification, uint32_t detail, uint32_t extra)
-			{ notified(notification, detail, extra); });
+		// The listener keeps no reference to the connection, which owns it.
+		binding.host->listen(
+			binding.instance,
+			[this](Notification notification, uint32_t detail, uint32_t extra, const std::vector<uint8_t>& payload)
+			{ notified(notification, detail, extra, payload); },
+			[this, host = std::weak_ptr<HostConnection>(binding.host), instance = binding.instance](
+				Message type, uint32_t id, std::vector<uint8_t> body)
+			{ asked({host, instance, type, id, std::move(body), std::chrono::steady_clock::now(), {}}); });
 		Writer writer;
 		writer.string(m_id);
 		writer.string(m_path);
@@ -187,6 +185,8 @@ namespace gnubase::plugin::remote
 		writer.u8(hasTrack ? 1 : 0);
 		if (hasTrack)
 			write(writer, track);
+		writer.u8(static_cast<uint8_t>((m_hostContextMenu != nullptr ? OffersContextMenu : 0) |
+			(m_hostMenuPopup != nullptr ? OffersMenuPopup : 0)));
 		const HostConnection::Reply reply = call(binding, Message::Create, writer.data(), m_deadlines.job);
 		if (!reply.ok)
 		{
@@ -201,9 +201,68 @@ namespace gnubase::plugin::remote
 		Reader reader(reply.body);
 		if (!read(reader, info))
 		{
+			release(binding, false); // or another init() would take it for an initialized plugin
 			error = "the plugin host sent invalid plugin info";
 			return false;
 		}
+		if (m_audioSource && !openIn(binding, *m_audioSource, error))
+		{
+			release(binding, false);
+			return false;
+		}
+		if (m_musicalContent && !sendMusicalContent(binding, *m_musicalContent, error))
+		{
+			release(binding, false);
+			return false;
+		}
+		return true;
+	}
+
+	bool RemotePlugin::sendMusicalContent(Binding& binding, const MusicalContent& content, std::string& error) const
+	{
+		Writer writer;
+		write(writer, content);
+		const HostConnection::Reply reply = call(binding, Message::SetMusicalContent, writer.data(), m_deadlines.job);
+		Reader reader(reply.body);
+		if (reply.ok && reader.u8() != 0 && reader.ok())
+			return true;
+		error = "the plugin cannot take the musical context: " + (reply.ok ? std::string("refused") : reply.error);
+		return false;
+	}
+
+	bool RemotePlugin::openIn(Binding& binding, const AudioSource& source, std::string& error) const
+	{
+		Writer writer;
+		write(writer, source);
+		const HostConnection::Reply reply = call(binding, Message::OpenAudioSource, writer.data(), m_deadlines.job);
+		Reader reader(reply.body);
+		if (reply.ok && reader.u8() != 0 && reader.ok())
+			return true;
+		error = "the plugin cannot open the audio: " + (reply.ok ? std::string("refused") : reply.error);
+		return false;
+	}
+
+	bool RemotePlugin::openAudioSource(const AudioSource& source)
+	{
+		rt::assertNotRealtime("RemotePlugin::openAudioSource");
+		const std::scoped_lock calls(m_callMutex);
+		const std::shared_ptr<Binding> current = binding();
+		std::string error;
+		if (!current->created || current->active || m_audioSource || !openIn(*current, source, error))
+			return false;
+		m_audioSource = source;
+		return true;
+	}
+
+	bool RemotePlugin::setMusicalContent(const MusicalContent& content)
+	{
+		rt::assertNotRealtime("RemotePlugin::setMusicalContent");
+		const std::scoped_lock calls(m_callMutex);
+		const std::shared_ptr<Binding> current = binding();
+		std::string error;
+		if (!current->created || !sendMusicalContent(*current, content, error))
+			return false;
+		m_musicalContent = content;
 		return true;
 	}
 
@@ -224,6 +283,8 @@ namespace gnubase::plugin::remote
 		rt::assertNotRealtime("RemotePlugin::init");
 		const std::scoped_lock calls(m_callMutex);
 		const std::shared_ptr<Binding> current = binding();
+		if (current->created)
+			return true; // another Create would leave this instance behind in the host, with this proxy as its listener
 		PluginInfo info;
 		std::string error;
 		if (!create(*current, info, error))
@@ -242,7 +303,7 @@ namespace gnubase::plugin::remote
 		}
 		if (!fetchRemoteControls(*current))
 		{
-			release(*current);
+			release(*current, failure() != Failure::None);
 			return false;
 		}
 		return true;
@@ -284,12 +345,14 @@ namespace gnubase::plugin::remote
 
 	bool RemotePlugin::activateIn(Binding& binding, PluginInfo& info, std::string& error)
 	{
+		m_restartRequested = false; // this activation is the restart asked for before it
 		// The ports as they are now: a state or the plugin itself may have changed them since they were cached.
 		PluginInfo current;
 		if (!describeIn(binding, current, error))
 			return false;
-		const uint32_t inputChannels = channelsOf(current.inputs);
-		const uint32_t outputChannels = channelsOf(current.outputs);
+		// Read from the host, so g_maxPluginChannels at most in each direction: the audio connection has room for all.
+		const auto inputChannels = static_cast<uint32_t>(channelsOf(current.inputs));
+		const auto outputChannels = static_cast<uint32_t>(channelsOf(current.outputs));
 		try
 		{
 			binding.audio = ipc::Connection::create(audioConfig(inputChannels, outputChannels, m_maxFrames));
@@ -310,6 +373,8 @@ namespace gnubase::plugin::remote
 		{
 			if (reply.late) // it may still activate: deactivate it again
 				binding.host->post(Message::Deactivate, binding.instance, {}, m_deadlines.query);
+			else if (reply.ok) // active there, with ports or a latency that no plugin can have: deactivate it again
+				call(binding, Message::Deactivate, {}, m_deadlines.job);
 			error = reply.ok ? "the plugin host sent invalid plugin info" : reply.error;
 			binding.audio = ipc::Connection();
 			return false;
@@ -336,24 +401,32 @@ namespace gnubase::plugin::remote
 		rt::assertNotRealtime("RemotePlugin::activate");
 		const std::scoped_lock calls(m_callMutex);
 		const std::shared_ptr<Binding> current = binding();
-		if (!current->created || current->active || failure() != Failure::None)
+		if (!current->created || current->active)
+			return false;
+		// Kept for a failed plugin too: reload() activates it for them.
+		m_wantedActive = true;
+		m_sampleRate = sampleRate;
+		m_minFrames = minFrames;
+		m_maxFrames = maxFrames;
+		if (failure() != Failure::None)
 			return false;
 		if (!applyMode(*current, m_deadlines.job))
 		{
 			logging::warning("Cannot set the process mode of the plugin {}", m_id);
 			return false;
 		}
-		m_sampleRate = sampleRate;
-		m_minFrames = minFrames;
-		m_maxFrames = maxFrames;
 		PluginInfo info;
 		std::string error;
+		const uint64_t since = appliedSince();
+		const std::map<uint32_t, double> waiting = unprocessedValues(since);
 		if (!activateIn(*current, info, error))
 		{
 			logging::warning("Cannot activate the plugin {}: {}", m_id, error);
 			return false;
 		}
-		applyInfo(info, false);
+		const std::vector<double> values = info.values;
+		const bool replaced = applyInfo(std::move(info), true);
+		applyReportedValues(values, since, waiting, replaced);
 		fetchRemoteControls(*current);
 		m_flags = 0;
 		m_processing = false;
@@ -361,10 +434,18 @@ namespace gnubase::plugin::remote
 		return true;
 	}
 
+	bool RemotePlugin::activeFor(double sampleRate, uint32_t maxFrames, ProcessMode mode)
+	{
+		const std::scoped_lock calls(m_callMutex);
+		return binding()->active && m_sampleRate == sampleRate && m_maxFrames == maxFrames && m_mode == mode &&
+			!m_restartRequested;
+	}
+
 	void RemotePlugin::deactivate()
 	{
 		rt::assertNotRealtime("RemotePlugin::deactivate");
 		const std::scoped_lock calls(m_callMutex);
+		m_wantedActive = false;
 		const std::shared_ptr<Binding> current = binding();
 		if (!current->active)
 			return;
@@ -384,22 +465,30 @@ namespace gnubase::plugin::remote
 		}
 	}
 
-	void RemotePlugin::release(Binding& binding)
+	void RemotePlugin::release(Binding& binding, bool failed)
 	{
 		if (!binding.created)
 			return;
 		// A failed plugin's host is gone or hangs: it goes when its process ends.
-		const bool reachable = failure() == Failure::None && !binding.host->exited();
+		const bool reachable = !failed && !binding.host->exited() && !binding.host->hung();
+		// A host that still carries out a call it didn't answer in time does this after it, without anyone waiting.
+		const auto request = [&binding, this](Message message)
+		{
+			if (binding.unanswered)
+				binding.host->post(message, binding.instance, {}, m_deadlines.query);
+			else
+				call(binding, message, {}, m_deadlines.job);
+		};
 		if (binding.active)
 		{
 			binding.audio.close();
 			if (reachable)
-				call(binding, Message::Deactivate, {}, m_deadlines.job);
+				request(Message::Deactivate);
 			binding.audio = ipc::Connection();
 			binding.active = false;
 		}
 		if (reachable)
-			call(binding, Message::Destroy, {}, m_deadlines.job);
+			request(Message::Destroy);
 		binding.host->listen(binding.instance, {});
 		binding.created = false;
 	}
@@ -432,10 +521,13 @@ namespace gnubase::plugin::remote
 		m_onNotification = std::move(callback);
 	}
 
-	void RemotePlugin::notified(Notification notification, uint32_t detail, uint32_t extra)
+	void RemotePlugin::notified(
+		Notification notification, uint32_t detail, uint32_t extra, const std::vector<uint8_t>& payload)
 	{
+		m_textSerial.fetch_add(1, std::memory_order_acq_rel); // whatever changed, a text may show it
 		if (notification == Notification::RequestRestart)
 		{
+			m_restartRequested = true;
 			if (m_host != nullptr)
 				m_host->requestRestart(); // [any]
 			return;
@@ -456,13 +548,46 @@ namespace gnubase::plugin::remote
 		{
 			m_guiClosed.store(static_cast<uint8_t>(detail != 0 ? 2 : 1), std::memory_order_release);
 		}
+		else if (notification == Notification::GuiFrameBounds)
+		{
+			Reader size(payload);
+			const uint32_t width = size.u32();
+			const uint32_t height = size.ok() ? size.u32() : 0;
+			if (width != 0 && height != 0)
+			{
+				m_frameX.store(static_cast<int32_t>(detail), std::memory_order_relaxed);
+				m_frameY.store(static_cast<int32_t>(extra), std::memory_order_relaxed);
+				m_frameWidth.store(width, std::memory_order_relaxed);
+				m_frameHeight.store(height, std::memory_order_relaxed);
+			}
+		}
+		else if (notification == Notification::GuiFramePressed)
+		{
+			m_framePressed.store(true, std::memory_order_relaxed);
+		}
 		else if (notification == Notification::GuiKeyUnhandled)
 		{
 			const std::scoped_lock lock(m_mutex);
 			if (m_keys.size() < g_maxPendingKeys)
 				m_keys.push_back(unpackKey(detail, extra));
 		}
+		else if (notification == Notification::Playback)
+		{
+			PlaybackRequest request;
+			Reader reader(payload);
+			if (read(reader, request))
+			{
+				const std::scoped_lock lock(m_mutex);
+				if (m_playbacks.size() < g_maxPendingPlaybacks)
+					m_playbacks.push_back(request);
+			}
+		}
 		m_notifications.fetch_or(uint32_t{1} << static_cast<uint32_t>(notification), std::memory_order_acq_rel);
+		wake();
+	}
+
+	void RemotePlugin::wake()
+	{
 		std::function<void()> callback;
 		{
 			const std::scoped_lock lock(m_mutex);
@@ -470,6 +595,104 @@ namespace gnubase::plugin::remote
 		}
 		if (callback)
 			callback();
+	}
+
+	void RemotePlugin::asked(Question question)
+	{
+		const std::chrono::milliseconds wait{Reader(question.body).u32()}; // 0 if it is cut short
+		question.wait = std::min(wait, g_answerTimeout);                   // whatever the host process says
+		{
+			// The host's main thread asks one question at a time, so when there are more, the plugin has given up on
+			// the oldest while the job thread was busy, or the host misbehaves.
+			const std::scoped_lock lock(m_mutex);
+			if (m_questions.size() >= g_maxQuestions)
+				m_questions.erase(m_questions.begin());
+			m_questions.push_back(std::move(question));
+		}
+		wake();
+	}
+
+	void RemotePlugin::answerQuestions()
+	{
+		std::vector<Question> questions;
+		std::shared_ptr<HostConnection> currentHost;
+		uint32_t currentInstance = 0;
+		{
+			const std::scoped_lock lock(m_mutex);
+			questions.swap(m_questions);
+			currentHost = m_binding->host;
+			currentInstance = m_binding->instance;
+		}
+		for (const Question& question : questions)
+		{
+			// The instance is gone or replaced, or has given up on the question and goes on without the menu: showing
+			// one now would be wrong. The age is for a plugin that has given up without a later message of its host:
+			// it hasn't returned to it yet, or asked outside a request, e.g. after a click in its editor.
+			const std::shared_ptr<HostConnection> host = question.host.lock();
+			if (!host || host != currentHost || question.instance != currentInstance || host->exited() ||
+				!host->waitsFor(question.id) || std::chrono::steady_clock::now() - question.asked >= question.wait)
+				continue;
+			Writer writer;
+			try
+			{
+				answer(question, writer);
+			}
+			catch (const std::exception& error)
+			{
+				logging::warning("The host's menu for the plugin {} failed: {}", m_id, std::string_view(error.what()));
+				writer = Writer();
+			}
+			host->answer(question.instance, question.id, writer.data(), m_deadlines.query);
+		}
+	}
+
+	void RemotePlugin::answer(const Question& question, Writer& writer) const
+	{
+		Reader reader(question.body);
+		reader.u32(); // Question::wait
+		const uint32_t param = question.type == Message::HostMenuCanPopup ? g_noParam : reader.u32();
+		switch (question.type)
+		{
+		case Message::HostMenuPopulate:
+		{
+			std::vector<MenuItem> items;
+			if (reader.ok() && m_hostContextMenu != nullptr && m_hostContextMenu->populateHostContextMenu(param, items))
+			{
+				writer.u8(1);
+				write(writer, items);
+			}
+			return;
+		}
+		case Message::HostMenuPerform:
+		{
+			const uint32_t action = reader.u32();
+			if (reader.ok() && m_hostContextMenu != nullptr)
+				writer.u8(m_hostContextMenu->performHostContextMenuAction(param, action) ? 1 : 0);
+			return;
+		}
+		case Message::HostMenuCanPopup:
+			if (m_hostContextMenu != nullptr)
+				writer.u8(m_hostContextMenu->hostContextMenuCanPopup() ? 1 : 0);
+			return;
+		case Message::HostMenuPopup:
+		case Message::HostMenuPopupWith:
+		{
+			const auto x = static_cast<int32_t>(reader.u32());
+			const auto y = static_cast<int32_t>(reader.u32());
+			if (question.type == Message::HostMenuPopup)
+			{
+				if (reader.ok() && m_hostContextMenu != nullptr)
+					writer.u8(m_hostContextMenu->hostContextMenuPopup(param, x, y) ? 1 : 0);
+				return;
+			}
+			std::vector<MenuItem> items;
+			if (read(reader, items) && validMenu(items) && m_hostMenuPopup != nullptr)
+				writer.u32(m_hostMenuPopup->popUpHostMenu(param, items, x, y));
+			return;
+		}
+		default:
+			return;
+		}
 	}
 
 	IpcStatistics RemotePlugin::ipcStatistics() const noexcept
@@ -499,6 +722,8 @@ namespace gnubase::plugin::remote
 	bool RemotePlugin::refresh()
 	{
 		rt::assertNotRealtime("RemotePlugin::refresh");
+		// First, and without m_callMutex: the plugin's main thread waits for the answers.
+		answerQuestions();
 		uint32_t bits = 0;
 		uint32_t paramRescan = 0;
 		uint32_t notePortRescan = 0;
@@ -523,20 +748,19 @@ namespace gnubase::plugin::remote
 				const std::shared_ptr<Binding> current = binding();
 				PluginInfo info;
 				std::string error;
-				// The blocks under way when the rescan begins reach the plugin before it reports its values.
-				{
-					const std::scoped_lock lock(m_mutex);
-					for (size_t i = 0; i < m_paramIndex.size(); ++i)
-						m_changed[i] = false;
-				}
-				const Tracking rescanning(m_rescanning);
+				// The block under way when the rescan begins reaches the plugin before it reports its values. While
+				// blocks run, or if the last one was late, the plugin surely has the changes up to the last answered
+				// one, and else all but the dirty ones.
 				awaitIdle();
+				uint64_t since = m_changes;
+				if (m_processing || m_busy || m_late)
+					since = m_answered;
 				ok = current->created && describeIn(*current, info, error);
 				if (ok)
 				{
 					const std::vector<double> values = info.values;
 					applyInfo(std::move(info), true);
-					rescanValues(values);
+					rescanValues(values, since);
 					fetchRemoteControls(*current);
 				}
 				else
@@ -549,10 +773,14 @@ namespace gnubase::plugin::remote
 		// while the engine calls back into the proxy.
 		if (has(Notification::RescanParams) && m_hostParams != nullptr)
 			m_hostParams->rescanParams(paramRescan);
+		if (has(Notification::ParamFlush) && m_hostParams != nullptr)
+			m_hostParams->requestParamFlush();
 		if (has(Notification::RescanAudioPorts) && m_hostAudioPorts != nullptr)
 			m_hostAudioPorts->rescanAudioPorts();
 		if (has(Notification::RescanNotePorts) && m_hostNotePorts != nullptr)
 			m_hostNotePorts->rescanNotePorts(notePortRescan);
+		if (has(Notification::NoteNamesChanged) && m_hostNoteNames != nullptr)
+			m_hostNoteNames->noteNamesChanged();
 		if (has(Notification::LatencyChanged) && m_hostLatency != nullptr)
 			m_hostLatency->latencyChanged();
 		if (has(Notification::TailChanged) && m_hostTail != nullptr)
@@ -577,6 +805,20 @@ namespace gnubase::plugin::remote
 				closed != 0 && m_hostGui != nullptr)
 				m_hostGui->guiClosed(closed == uint8_t{2});
 		}
+		if (has(Notification::GuiFrameBounds))
+		{
+			const int32_t x = m_frameX.load(std::memory_order_relaxed);
+			const int32_t y = m_frameY.load(std::memory_order_relaxed);
+			const uint32_t width = m_frameWidth.load(std::memory_order_relaxed);
+			const uint32_t height = m_frameHeight.load(std::memory_order_relaxed);
+			if (m_hostGui != nullptr)
+				m_hostGui->guiFrameMoved(x, y, width, height);
+		}
+		if (has(Notification::GuiFramePressed))
+		{
+			if (m_framePressed.exchange(false, std::memory_order_acq_rel) && m_hostGui != nullptr)
+				m_hostGui->guiFramePressed();
+		}
 		if (has(Notification::GuiKeyUnhandled))
 		{
 			std::vector<KeyEvent> keys;
@@ -587,6 +829,17 @@ namespace gnubase::plugin::remote
 			if (m_hostGui != nullptr)
 				for (const KeyEvent& key : keys)
 					m_hostGui->guiKeyUnhandled(key);
+		}
+		if (has(Notification::Playback))
+		{
+			std::vector<PlaybackRequest> playbacks;
+			{
+				const std::scoped_lock lock(m_mutex);
+				playbacks.swap(m_playbacks);
+			}
+			if (m_hostPlayback != nullptr)
+				for (const PlaybackRequest& request : playbacks)
+					m_hostPlayback->playbackRequest(request);
 		}
 		return ok;
 	}
@@ -600,15 +853,17 @@ namespace gnubase::plugin::remote
 		std::sort(m_paramIndex.begin(), m_paramIndex.end());
 		m_values = std::make_unique<std::atomic<double>[]>(m_info.params.size());
 		m_dirty = std::make_unique<std::atomic<bool>[]>(m_info.params.size());
-		m_changed = std::make_unique<std::atomic<bool>[]>(m_info.params.size());
+		m_changedAt = std::make_unique<std::atomic<uint64_t>[]>(m_info.params.size());
 		for (size_t i = 0; i < m_info.params.size(); ++i)
 			m_values[i].store(i < info.values.size() ? info.values[i] : m_info.params[i].defaultValue);
 	}
 
-	void RemotePlugin::applyInfo(PluginInfo info, bool keepValues)
+	bool RemotePlugin::applyInfo(PluginInfo info, bool keepValues)
 	{
+		m_textSerial.fetch_add(1, std::memory_order_acq_rel);
 		const std::scoped_lock lock(m_mutex);
 		const bool active = m_binding->active;
+		bool replaced = false;
 		m_info.extensions = std::move(info.extensions);
 		m_activatable = info.audioPortsActivatable;
 		if (active)
@@ -646,45 +901,149 @@ namespace gnubase::plugin::remote
 		else if (!active)
 		{
 			setParams(info);
+			replaced = true;
 		}
 		else
 		{
 			logging::warning(
 				"The plugin {} changed its parameters while active; ignored until it is deactivated", m_id);
 		}
+		return replaced;
 	}
 
-	void RemotePlugin::mirror(const Event& event, bool markDirty) noexcept
+	uint64_t RemotePlugin::appliedSince() const noexcept
+	{
+		// A block under way, or one not answered in time, may reach the plugin after a load or activation: what
+		// changed since the last answered block is newer than the values it reports. Between blocks, only changes
+		// since now are. m_changes first: a block that begins after makes a newer change, which the busy check then
+		// keeps.
+		const uint64_t changes = m_changes.load(std::memory_order_acquire);
+		if (m_busy.load(std::memory_order_acquire) || m_late.load(std::memory_order_acquire))
+			return m_answered.load(std::memory_order_acquire);
+		return changes;
+	}
+
+	void RemotePlugin::applyReportedValues(
+		const std::vector<double>& values, uint64_t since, const std::map<uint32_t, double>& waiting, bool replaced)
+	{
+		const std::scoped_lock lock(m_mutex);
+		if (values.size() != m_paramIndex.size())
+			return;
+		const uint64_t done = nextChange();
+		uint64_t kept = 0;
+		bool resync = false;
+		bool changed = false;
+		for (size_t i = 0; i < values.size(); ++i)
+		{
+			const uint32_t id = m_info.params[i].id;
+			bool stay = false;
+			if (replaced)
+			{
+				const auto old = waiting.find(id);
+				if (old != waiting.end())
+				{
+					m_values[i].store(old->second, std::memory_order_release);
+					stay = true;
+				}
+			}
+			else
+			{
+				double seen = m_values[i].load(std::memory_order_acquire);
+				uint64_t changedAt = m_changedAt[i].load(std::memory_order_acquire);
+				if (unprocessed(static_cast<uint32_t>(i), since))
+				{
+					stay = true;
+				}
+				else if (seen != values[i])
+				{
+					if (!m_changedAt[i].compare_exchange_strong(changedAt, done, std::memory_order_acq_rel) ||
+						!m_values[i].compare_exchange_strong(seen, values[i], std::memory_order_acq_rel))
+						stay = true;
+					else
+						changed = true;
+				}
+			}
+			if (stay)
+			{
+				if (kept == 0)
+					kept = nextChange();
+				m_changedAt[i].store(kept, std::memory_order_release);
+				m_dirty[i].store(true, std::memory_order_release);
+				resync = true;
+				changed = true;
+			}
+			else if (replaced)
+			{
+				m_changedAt[i].store(done, std::memory_order_release);
+				changed = true;
+			}
+		}
+		if (resync && m_binding != nullptr)
+			m_binding->resync = true;
+		if (changed)
+			m_textSerial.fetch_add(1, std::memory_order_acq_rel);
+	}
+
+	const uint32_t* RemotePlugin::paramOf(const Event& event) const noexcept
 	{
 		if (!isCoreEvent(event) || event.type != EventType::ParamValue || isPerNote(event))
-			return;
+			return nullptr;
 		const auto found =
 			std::lower_bound(m_paramIndex.begin(), m_paramIndex.end(), std::pair<uint32_t, uint32_t>(event.param, 0));
-		if (found == m_paramIndex.end() || found->first != event.param)
-			return;
-		if (m_rescanning.load())
-			m_changed[found->second].store(true);
-		m_values[found->second].store(event.value, std::memory_order_release);
-		if (markDirty || m_tracking.load(std::memory_order_relaxed))
-			m_dirty[found->second].store(true, std::memory_order_relaxed);
+		return found != m_paramIndex.end() && found->first == event.param ? &found->second : nullptr;
 	}
 
-	void RemotePlugin::rescanValues(const std::vector<double>& values)
+	void RemotePlugin::mirror(const Event& event, uint64_t change, bool markDirty) noexcept
 	{
-		// The audio thread may mirror a newer value at any time: it marks a value before it stores it, so one that
-		// changed since the rescan began is either marked or no longer the one replaced, and stays. Only an equal
-		// value sent again at that moment can lose. A value that waits for a resync hasn't reached the plugin, which
-		// reports an older one: it stays too. A resync marks a value before it clears its dirty flag, so a value it
-		// sends meanwhile is either still dirty or marked.
+		const uint32_t* const index = paramOf(event);
+		if (index == nullptr)
+			return;
+		m_changedAt[*index] = change;
+		if (m_values[*index].exchange(event.value, std::memory_order_acq_rel) != event.value)
+			m_textSerial.fetch_add(1, std::memory_order_acq_rel);
+		if (markDirty)
+			m_dirty[*index] = true;
+	}
+
+	void RemotePlugin::rescanValues(const std::vector<double>& values, uint64_t since)
+	{
+		// The audio thread may mirror a newer value at any time: it notes the change before it stores the value, so
+		// one that changed since the rescan began is either noted or no longer the one replaced, and stays. Only an
+		// equal value sent again at that moment can lose. A dirty value may not have reached the plugin, which reports
+		// an older one: it stays too.
 		const std::scoped_lock lock(m_mutex);
 		if (values.size() != m_paramIndex.size())
 			return;
 		for (size_t i = 0; i < values.size(); ++i)
 		{
 			double seen = m_values[i].load(std::memory_order_acquire);
-			if (!m_dirty[i].load() && !m_changed[i].load())
+			if (!unprocessed(static_cast<uint32_t>(i), since))
 				m_values[i].compare_exchange_strong(seen, values[i]);
 		}
+	}
+
+	bool RemotePlugin::unprocessed(uint32_t index, uint64_t processed) const noexcept
+	{
+		// A resync notes the change before it clears the dirty flag, so a value it sends meanwhile has one of the two.
+		return m_dirty[index].load() || m_changedAt[index].load() > processed;
+	}
+
+	std::map<uint32_t, double> RemotePlugin::unprocessedValues(uint64_t processed) const
+	{
+		std::map<uint32_t, double> values;
+		const std::scoped_lock lock(m_mutex);
+		for (const auto& [id, index] : m_paramIndex)
+			if (unprocessed(index, processed))
+				values[id] = m_values[index].load(std::memory_order_acquire);
+		return values;
+	}
+
+	void RemotePlugin::markUnprocessed(Binding& binding, uint64_t processed)
+	{
+		for (uint32_t i = 0; i < m_paramIndex.size(); ++i)
+			if (unprocessed(i, processed))
+				m_dirty[i] = true;
+		binding.resync = true;
 	}
 
 	bool RemotePlugin::has(std::string_view extension) const
@@ -700,11 +1059,17 @@ namespace gnubase::plugin::remote
 			return static_cast<TrackInfoListener*>(this);
 		if (id == ParamTextQuery::extensionId())
 			return static_cast<ParamTextQuery*>(this);
+		if (id == GuiCapture::extensionId())
+			return has(Gui::extensionId()) ? static_cast<GuiCapture*>(this) : nullptr;
+		if (id == GuiDock::extensionId())
+			return has(Gui::extensionId()) ? static_cast<GuiDock*>(this) : nullptr;
+		if (id == GuiFrame::extensionId())
+			return has(Gui::extensionId()) ? static_cast<GuiFrame*>(this) : nullptr;
 		if (!has(id))
 			return nullptr;
 		return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params, State,
-			Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, RemoteControls, Gui, TrackInfoListener,
-			LowLatency>(this, id);
+			Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, MenuPopup, RemoteControls, Gui,
+			TrackInfoListener, LowLatency, NoteExpressions, RandomAccess>(this, id);
 	}
 
 	void RemotePlugin::fail(Failure failure, bool caused) noexcept
@@ -720,6 +1085,7 @@ namespace gnubase::plugin::remote
 		if (failure() != Failure::None)
 			return false;
 		bool started = false;
+		m_lateEvents.clear(); // of a run before, whose gestures ended with it
 		m_busy.store(true);
 		if (Binding* live = m_live.load(); live != nullptr)
 		{
@@ -764,6 +1130,7 @@ namespace gnubase::plugin::remote
 	ProcessStatus RemotePlugin::process(const Process& process) noexcept
 	{
 		ProcessStatus status = ProcessStatus::Error;
+		m_tookBlock = false;
 		if (failure() == Failure::None && m_processing.load(std::memory_order_relaxed))
 		{
 			m_busy.store(true);
@@ -778,8 +1145,9 @@ namespace gnubase::plugin::remote
 					const Exchanged block = exchange(*live, &process, flags, process.eventsIn, &process.eventsOut);
 					status = block.status;
 					live->started = live->started || status != ProcessStatus::Error;
+					m_tookBlock = block.sent;
 					// A block the host never got lost its notes and audio: the next one resets the plugin, so no
-					// note hangs.
+					// note hangs. For a plugin that keeps its voices then, the slot sends the lost note-offs again.
 					m_flags = block.sent ? 0 : m_flags | Reset;
 				}
 			}
@@ -792,30 +1160,39 @@ namespace gnubase::plugin::remote
 
 	void RemotePlugin::flushParams(const EventList& in, EventList& out) noexcept
 	{
+		rt::assertNotRealtime("RemotePlugin::flushParams");
 		if (failure() != Failure::None)
 			return;
 		if (m_processing.load(std::memory_order_acquire))
 		{
-			// [audio] A block without frames.
+			// [main, not audio] A block without frames. This isn't the audio thread: it waits for the host's late
+			// answers and for the plugin to take the events (up to Deadlines::job), as a save may need them in its
+			// state, so it must not be called on an audio thread. A Start that didn't get through rides along.
 			m_busy.store(true);
-			if (Binding* live = m_live.load(); live != nullptr && live->started)
-				exchange(*live, nullptr, Flush, in, &out);
-			else if (live != nullptr)
-				keep(*live, in); // the Start goes with the next block, and so do the changes
+			if (Binding* live = m_live.load(); live != nullptr)
+			{
+				const uint32_t flags = Flush | (live->started ? 0U : static_cast<uint32_t>(Start));
+				const Exchanged block = exchange(*live, nullptr, flags, in, &out, m_deadlines.job);
+				live->started = live->started || block.status != ProcessStatus::Error;
+			}
 			idle();
 			return;
 		}
 		// [main]
 		try
 		{
+			// Dirty until the plugin has them, so nothing takes them for its values meanwhile.
+			uint64_t change = 0;
+			std::shared_ptr<Binding> current;
 			{
 				const std::scoped_lock lock(m_mutex);
+				change = nextChange();
 				for (const Event& event : in)
-					mirror(event);
+					mirror(event, change, true);
+				current = m_binding;
 			}
 			Writer writer;
 			write(writer, in);
-			const std::shared_ptr<Binding> current = binding();
 			// The host refuses it until its audio thread handled a Stop that came too late: the flush waits for that,
 			// within its deadline. A change the host never takes goes with the next block, after a start.
 			const auto deadline = std::chrono::steady_clock::now() + m_deadlines.query;
@@ -826,21 +1203,21 @@ namespace gnubase::plugin::remote
 					std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
 				if (m_processing.load(std::memory_order_acquire) || !m_stopSent.load(std::memory_order_relaxed) ||
 					remaining <= std::chrono::milliseconds(1))
-				{
-					const std::scoped_lock lock(m_mutex);
-					keep(*current, in);
-					return;
-				}
+					break;
 				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 				reply = call(*current, Message::FlushParams, writer.data(), remaining);
 			}
 			Reader reader(reply.body);
 			const size_t before = out.size();
-			if (reply.ok && read(reader, out))
+			const bool answered = reply.ok && read(reader, out);
+			const std::scoped_lock lock(m_mutex);
+			const uint64_t done = flushed(*current, in, change, reply.ok);
+			for (size_t i = before; answered && i < out.size(); ++i)
 			{
-				const std::scoped_lock lock(m_mutex);
-				for (size_t i = before; i < out.size(); ++i)
-					mirror(out[i]);
+				const uint32_t* const index = paramOf(out[i]);
+				const uint64_t last = index != nullptr ? m_changedAt[*index].load() : 0;
+				if (last <= change || last == done) // else a block changed it after the flush
+					mirror(out[i], done);
 			}
 		}
 		catch (const std::exception& error)
@@ -849,18 +1226,24 @@ namespace gnubase::plugin::remote
 		}
 	}
 
-	bool RemotePlugin::resync(Binding& binding, const EventList* in, uint32_t& count) noexcept
+	bool RemotePlugin::resync(Binding& binding, const EventList& in, uint32_t& count) noexcept
 	{
 		// The parameters that changed while the instance moved, at the block's start, with the mirror's values.
 		if (!binding.resync.exchange(false, std::memory_order_acq_rel))
 			return true;
-		(void)in;
+		size_t room = g_maxValues - std::min(in.size(), g_maxValues);
+		const uint64_t change = nextChange();
 		for (const auto& [id, index] : m_paramIndex)
 		{
 			if (!m_dirty[index].load())
 				continue;
-			if (m_rescanning.load())
-				m_changed[index].store(true);
+			if (room == 0)
+			{
+				binding.resync.store(true, std::memory_order_release); // the rest goes with the next blocks
+				return true;
+			}
+			--room;
+			m_changedAt[index] = change;
 			if (!m_dirty[index].exchange(false))
 				continue;
 			Event event;
@@ -879,43 +1262,69 @@ namespace gnubase::plugin::remote
 	{
 		if (!binding.resync.exchange(false, std::memory_order_acq_rel))
 			return true; // the audio thread sent them
-		EventList events(m_paramIndex.size() + 1, 0, 0);
+		EventList events(g_maxValues, 0, 0);
+		do
 		{
-			const std::scoped_lock lock(m_mutex);
-			for (const auto& [id, index] : m_paramIndex)
+			events.clear();
+			uint64_t change = 0;
 			{
-				if (!m_dirty[index].exchange(false, std::memory_order_relaxed))
-					continue;
-				Event event;
-				event.type = EventType::ParamValue;
-				event.param = id;
-				event.value = m_values[index].load(std::memory_order_relaxed);
-				events.push(event);
+				const std::scoped_lock lock(m_mutex);
+				change = nextChange();
+				for (const auto& [id, index] : m_paramIndex)
+				{
+					if (events.size() == events.capacity())
+						break;
+					if (!m_dirty[index].load())
+						continue;
+					m_changedAt[index] = change;
+					Event event;
+					event.type = EventType::ParamValue;
+					event.param = id;
+					event.value = m_values[index].load(std::memory_order_acquire);
+					events.push(event);
+				}
 			}
-		}
-		if (events.empty())
-			return true;
-		Writer writer;
-		write(writer, events);
-		if (call(binding, Message::FlushParams, writer.data(), m_deadlines.query).ok)
-			return true;
-		// It started processing meanwhile: its first block takes them.
-		const std::scoped_lock lock(m_mutex);
+			if (events.empty())
+				return true;
+			Writer writer;
+			write(writer, events);
+			const bool taken = call(binding, Message::FlushParams, writer.data(), m_deadlines.query).ok;
+			const std::scoped_lock lock(m_mutex);
+			flushed(binding, events, change, taken);
+			if (!taken)
+				return false; // e.g. it started processing meanwhile: its first block takes them
+		} while (events.size() == events.capacity());
+		return true;
+	}
+
+	uint64_t RemotePlugin::flushed(const Binding& binding, const EventList& events, uint64_t change, bool taken)
+	{
+		const uint64_t done = nextChange();
 		for (const Event& event : events)
 		{
-			const auto found = std::lower_bound(
-				m_paramIndex.begin(), m_paramIndex.end(), std::pair<uint32_t, uint32_t>(event.param, 0));
-			m_dirty[found->second].store(true, std::memory_order_relaxed);
+			const uint32_t* const index = paramOf(event);
+			if (index == nullptr)
+				continue;
+			if (taken && &binding == m_binding.get())
+			{
+				m_dirty[*index] = false;
+				uint64_t seen = change;
+				if (m_changedAt[*index].compare_exchange_strong(seen, done) || seen == done)
+					continue;
+				m_dirty[*index] = true; // changed meanwhile, maybe by a block the host never got: the newer value goes
+			}
+			m_binding->resync = true;
 		}
-		binding.resync = true;
-		return false;
+		m_textSerial.fetch_add(1, std::memory_order_acq_rel); // a text asked for meanwhile may be the old one
+		return done;
 	}
 
 	bool RemotePlugin::sendEvents(ipc::Connection& audio, const EventList& events, uint32_t& count) noexcept
 	{
+		const uint64_t change = nextChange();
 		for (const Event& event : events)
 		{
-			mirror(event);
+			mirror(event, change);
 			if (!audio.sendEvent(static_cast<uint16_t>(AudioMessage::Event), g_version, &event, sizeof(event)))
 				return false;
 			sentMessage(sizeof(event));
@@ -930,6 +1339,90 @@ namespace gnubase::plugin::remote
 			}
 		}
 		return true;
+	}
+
+	ipc::WaitResult RemotePlugin::waitForAnswer(
+		ipc::Connection& audio, uint64_t sequence, std::chrono::nanoseconds timeout) noexcept
+	{
+		// One deadline for all of it, however many late answers come first.
+		const auto deadline = std::chrono::steady_clock::now() + timeout;
+		const auto remaining = [deadline]
+		{ return std::max(deadline - std::chrono::steady_clock::now(), std::chrono::steady_clock::duration::zero()); };
+		while (m_late)
+		{
+			const ipc::WaitResult wait = audio.waitForBlock(remaining());
+			if (wait != ipc::WaitResult::Ready)
+				return wait;
+			ipc::AudioBlock answer;
+			if (audio.receiveBlock(answer) != ipc::ReadStatus::Ok ||
+				static_cast<int64_t>(sequence - answer.sequence) <= 0)
+				break; // not a late one
+			if (!keepLate(audio, answer))
+			{
+				fail(Failure::Protocol, true);
+				return ipc::WaitResult::PeerClosed;
+			}
+			audio.releaseBlock();
+		}
+		return audio.waitForAnswer(sequence, remaining());
+	}
+
+	bool RemotePlugin::keepLate(ipc::Connection& audio, const ipc::AudioBlock& answer) noexcept
+	{
+		// At most the two blocks before are unanswered when a block goes out: a host with more late answers than its
+		// ring holds makes them up, and could go on for ever.
+		if (++m_lateAnswers > audio.config().blockSlots)
+			return false;
+		// Its audio and notes belong to a block that was silence. But the plugin's own parameter changes and gestures
+		// still hold: without a gesture's end, touch automation would go on recording. A value that changed since that
+		// block went out is newer than the plugin's then, and stays.
+		const uint64_t sent = m_sentChanges[answer.sequence % m_sentChanges.size()];
+		for (uint32_t i = 0; i < answer.eventCount; ++i)
+		{
+			ipc::MessageHeader header;
+			if (audio.receiveEvent(header, m_message.data(), m_message.size()) != ipc::ReadStatus::Ok)
+				return false;
+			receivedMessage(header.size);
+			if (header.type != static_cast<uint16_t>(AudioMessage::Event) || header.size != sizeof(Event))
+				continue;
+			Event event;
+			std::memcpy(&event, m_message.data(), sizeof(event));
+			if (!isCoreEvent(event) ||
+				(event.type != EventType::ParamValue && event.type != EventType::ParamGestureBegin &&
+					event.type != EventType::ParamGestureEnd))
+				continue;
+			if (const uint32_t* const index = paramOf(event);
+				index != nullptr && !mirrorLate(*index, event.value, sent))
+				continue;
+			event.offset = 0;
+			m_lateEvents.push(event);
+		}
+		m_textSerial.fetch_add(1, std::memory_order_acq_rel);
+		return true;
+	}
+
+	bool RemotePlugin::mirrorLate(uint32_t index, double value, uint64_t sent) noexcept
+	{
+		// With the block's own number, not a new one: the plugin's next value, of this answer or of the next late one,
+		// isn't older and replaces this one. While a start waits, the main thread may flush a newer value at any time:
+		// it notes the change before it stores the value, so one of the exchanges fails or its value comes later.
+		double seen = m_values[index].load(std::memory_order_acquire);
+		uint64_t changed = m_changedAt[index];
+		return !m_dirty[index] && changed <= sent && m_changedAt[index].compare_exchange_strong(changed, sent) &&
+			m_values[index].compare_exchange_strong(seen, value);
+	}
+
+	void RemotePlugin::dropCrashed() noexcept
+	{
+		const size_t count = m_lateEvents.size();
+		m_lateEvents.clear();
+		for (size_t i = 0; i < count; ++i)
+		{
+			const Event event = m_lateEvents[i]; // stays until a push replaces it, and none is ahead of this
+			const uint32_t* const index = paramOf(event);
+			if (event.type != EventType::ParamGestureBegin && (index == nullptr || m_values[*index] == event.value))
+				m_lateEvents.push(event);
+		}
 	}
 
 	void RemotePlugin::missed(Binding& binding, std::chrono::steady_clock::time_point sent) noexcept
@@ -952,13 +1445,14 @@ namespace gnubase::plugin::remote
 	{
 		// A block the host never got: its parameter changes go with the next block that it gets, with the mirror's
 		// values, and its other events are lost.
+		const uint64_t change = nextChange();
 		for (const Event& event : in)
-			mirror(event, true);
+			mirror(event, change, true);
 		binding.resync.store(true, std::memory_order_release);
 	}
 
-	RemotePlugin::Exchanged RemotePlugin::exchange(
-		Binding& binding, const Process* process, uint32_t flags, const EventList& in, EventList* out) noexcept
+	RemotePlugin::Exchanged RemotePlugin::exchange(Binding& binding, const Process* process, uint32_t flags,
+		const EventList& in, EventList* out, std::chrono::nanoseconds patient) noexcept
 	{
 		Exchanged result;
 		// A host that is gone or hangs fails its plugins at once, without waiting for a deadline per plugin.
@@ -972,10 +1466,60 @@ namespace gnubase::plugin::remote
 			fail(Failure::Deadline);
 			return result;
 		}
+		if (std::exchange(binding.reloaded, false))
+			dropCrashed();
+		m_lateAnswers = 0;
 		const auto sentAt = std::chrono::steady_clock::now();
+		const uint64_t textSerial = m_textSerial.load(std::memory_order_relaxed);
 		ipc::Connection& audio = binding.audio;
 		ipc::AudioBlock block;
-		if (!audio.beginBlock(block)) // the host still has the two blocks before: it is far behind, or hangs
+		if (patient > std::chrono::nanoseconds::zero())
+		{
+			// A call that can wait (not the audio thread's block): take the late answers still in the way of the
+			// outgoing slot, waiting for a slow host to answer them before the new block goes out.
+			const auto deadline = sentAt + patient;
+			for (;;)
+			{
+				if (audio.beginBlock(block))
+					break;
+				const auto now = std::chrono::steady_clock::now();
+				if (now >= deadline)
+				{
+					keep(binding, in);
+					missed(binding, sentAt);
+					return result;
+				}
+				const ipc::WaitResult wait = audio.waitForBlock(std::min(deadline - now, g_slice));
+				if (wait == ipc::WaitResult::PeerClosed)
+				{
+					fail(Failure::HostGone);
+					return result;
+				}
+				if (wait != ipc::WaitResult::Ready)
+				{
+					if (binding.host->exited())
+					{
+						fail(Failure::HostGone);
+						return result;
+					}
+					if (binding.host->hung())
+					{
+						fail(Failure::Deadline);
+						return result;
+					}
+					continue;
+				}
+				ipc::AudioBlock answer;
+				if (audio.receiveBlock(answer) != ipc::ReadStatus::Ok ||
+					static_cast<int64_t>(answer.sequence - m_sequence) > 0 || !keepLate(audio, answer))
+				{
+					fail(Failure::Protocol, true);
+					return result;
+				}
+				audio.releaseBlock();
+			}
+		}
+		else if (!audio.beginBlock(block)) // the host still has the two blocks before: it is far behind, or hangs
 		{
 			keep(binding, in);
 			missed(binding, sentAt);
@@ -983,11 +1527,11 @@ namespace gnubase::plugin::remote
 		}
 		if (m_late)
 		{
-			// Answers that came too late are dropped before the next block goes out: the host can't answer a block
-			// while the answer ring is full of them, and would drop it unprocessed. They are dropped once the slot
+			// Answers that came too late are taken out before the next block goes out: the host can't answer a block
+			// while the answer ring is full of them, and would drop it unprocessed. They are taken once the slot
 			// is taken, since the host answers a block before it frees its slot: the answer to the block that freed
 			// it is in then, and only the block ahead of this one can still be answered before it.
-			const ipc::WaitResult drained = audio.waitForAnswer(m_sequence + 1, std::chrono::nanoseconds::zero());
+			const ipc::WaitResult drained = waitForAnswer(audio, m_sequence + 1, std::chrono::nanoseconds::zero());
 			if (drained == ipc::WaitResult::PeerClosed)
 			{
 				fail(Failure::HostGone);
@@ -1032,21 +1576,25 @@ namespace gnubase::plugin::remote
 			if (sent)
 				sentMessage(sizeof(TransportSegment));
 		}
-		sent = sent && resync(binding, &in, count) && sendActivations(audio, count) && sendEvents(audio, in, count);
+		// Not if the main thread left some only now: without Flush, the host would drop them.
+		sent = sent && (!resyncing || resync(binding, in, count)) && sendActivations(audio, count) &&
+			sendEvents(audio, in, count);
 		if (!sent) // the host doesn't read its event ring
 		{
 			fail(Failure::Protocol, true);
 			return result;
 		}
 
-		// The inputs, port after port, each with the channels the instance was activated with.
+		// The inputs, port after port, each with the channels the instance was activated with: never more than the
+		// block has, whatever the ports say.
 		const uint32_t frames = process != nullptr ? process->frames : 0;
+		const uint32_t room = audio.config().maxChannels;
 		uint32_t channel = 0;
 		for (uint32_t port = 0; port < binding.inputPorts.size(); ++port)
 		{
 			const AudioBuffer* buffer =
 				process != nullptr && port < process->audioInputCount ? &process->audioInputs[port] : nullptr;
-			for (uint32_t c = 0; c < binding.inputPorts[port]; ++c, ++channel)
+			for (uint32_t c = 0; c < binding.inputPorts[port] && channel < room; ++c, ++channel)
 			{
 				float* samples = block.channel(channel);
 				if (buffer != nullptr && c < buffer->channelCount)
@@ -1056,6 +1604,7 @@ namespace gnubase::plugin::remote
 			}
 		}
 		block.sequence = ++m_sequence;
+		m_sentChanges[m_sequence % m_sentChanges.size()] = m_changes;
 		block.position =
 			process != nullptr && process->transportCount > 0 ? process->transport[0].transport.position : 0;
 		block.frames = frames;
@@ -1071,14 +1620,16 @@ namespace gnubase::plugin::remote
 		// The answer, until the deadline: a number of block periods, or the offline deadline.
 		const bool offline =
 			m_mode == ProcessMode::Offline || (process != nullptr && process->mode == ProcessMode::Offline);
-		const auto deadline =
-			sentAt + m_deadlines.forBlock(process != nullptr ? frames : m_maxFrames, m_sampleRate, offline);
+		const auto deadline = sentAt +
+			(patient > std::chrono::nanoseconds::zero()
+					? patient
+					: m_deadlines.forBlock(process != nullptr ? frames : m_maxFrames, m_sampleRate, offline));
 		for (;;)
 		{
 			const auto remaining =
 				std::max(deadline - std::chrono::steady_clock::now(), std::chrono::steady_clock::duration::zero());
 			const ipc::WaitResult wait =
-				audio.waitForAnswer(block.sequence, std::min<std::chrono::nanoseconds>(remaining, g_slice));
+				waitForAnswer(audio, block.sequence, std::min<std::chrono::nanoseconds>(remaining, g_slice));
 			if (wait == ipc::WaitResult::Ready)
 				break;
 			if (wait == ipc::WaitResult::PeerClosed || binding.host->exited())
@@ -1094,7 +1645,8 @@ namespace gnubase::plugin::remote
 			if (remaining <= g_slice)
 			{
 				// Silence for this block. Its answer, when it comes, is dropped by the next block's wait, so it never
-				// mixes into a later block; the output events it carries are lost.
+				// mixes into a later block; of the output events it carries only the parameter changes and gestures
+				// go with that block's (keepLate).
 				result.late = true;
 				missed(binding, sentAt);
 				return result;
@@ -1110,12 +1662,27 @@ namespace gnubase::plugin::remote
 		}
 		m_blocksReceived.fetch_add(1, std::memory_order_relaxed);
 		m_bytesReceived.fetch_add(uint64_t{reply.frames} * reply.channels * sizeof(float), std::memory_order_relaxed);
+		if (out != nullptr)
+		{
+			for (const Event& event : m_lateEvents)
+				out->push(event);
+			m_lateEvents.clear();
+		}
 		const bool valid = readReply(binding, reply, process, out, result.status);
+		if (m_textSerial.load(std::memory_order_relaxed) != textSerial)
+			m_textSerial.fetch_add(1, std::memory_order_acq_rel); // a text asked for meanwhile may be the old one
 		audio.releaseBlock();
 		if (!valid)
 		{
 			fail(Failure::Protocol, true);
 			result.status = ProcessStatus::Error;
+		}
+		if (result.status != ProcessStatus::Error)
+		{
+			const uint64_t changes = m_changes;
+			m_answered = changes;
+			if (process != nullptr) // values flushed without audio may still wait in the plugin
+				m_processed = changes;
 		}
 		return result;
 	}
@@ -1170,7 +1737,7 @@ namespace gnubase::plugin::remote
 				}
 				else
 				{
-					mirror(event);
+					mirror(event, nextChange());
 					if (out != nullptr)
 						out->push(event);
 				}
@@ -1192,11 +1759,12 @@ namespace gnubase::plugin::remote
 		// The outputs, port after port, as the inputs.
 		if (reply.frames != process->frames || reply.channels != binding.outputChannels)
 			return false;
+		const uint32_t room = binding.audio.config().maxChannels;
 		uint32_t channel = 0;
 		for (uint32_t port = 0; port < binding.outputPorts.size(); ++port)
 		{
 			const AudioBuffer* buffer = port < process->audioOutputCount ? &process->audioOutputs[port] : nullptr;
-			for (uint32_t c = 0; c < binding.outputPorts[port]; ++c, ++channel)
+			for (uint32_t c = 0; c < binding.outputPorts[port] && channel < room; ++c, ++channel)
 			{
 				if (buffer != nullptr && c < buffer->channelCount)
 					std::memcpy(buffer->channels[c], reply.channel(channel), process->frames * sizeof(float));
@@ -1359,6 +1927,29 @@ namespace gnubase::plugin::remote
 		return performed && reader.ok();
 	}
 
+	void RemotePlugin::hostMenuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept
+	{
+		try
+		{
+			rt::assertNotRealtime("RemotePlugin::hostMenuClosed");
+			const std::shared_ptr<Binding> current = binding();
+			if (!current->created || failure() != Failure::None) // created first: then the host is set for good
+				return;
+			Writer writer;
+			writer.u32(popup);
+			writer.u8(chosen ? 1 : 0);
+			writer.u32(action);
+			current->host->post(Message::HostMenuClosed, current->instance, writer.data(), m_deadlines.query);
+			if (chosen)
+				m_textSerial.fetch_add(1, std::memory_order_acq_rel); // the plugin's entry may change what texts say
+		}
+		catch (const std::exception& error)
+		{
+			logging::warning(
+				"Cannot tell the plugin {} that its menu closed: {}", m_id, std::string_view(error.what()));
+		}
+	}
+
 	std::vector<RemoteControlsPage> RemotePlugin::remoteControlsPages()
 	{
 		rt::assertNotRealtime("RemotePlugin::remoteControlsPages");
@@ -1401,7 +1992,7 @@ namespace gnubase::plugin::remote
 		writer.u8(static_cast<uint8_t>(api));
 		writer.u8(floating ? 1 : 0);
 		const HostConnection::Reply reply =
-			call(*binding(), Message::GuiIsApiSupported, writer.data(), m_deadlines.query);
+			call(*binding(), Message::GuiIsApiSupported, writer.data(), m_deadlines.job);
 		Reader reader(reply.body);
 		return reply.ok && reader.u8() != 0 && reader.ok();
 	}
@@ -1416,7 +2007,10 @@ namespace gnubase::plugin::remote
 		writer.u8(floating ? 1 : 0);
 		const HostConnection::Reply reply = call(*binding(), Message::GuiCreate, writer.data(), m_deadlines.job);
 		Reader reader(reply.body);
-		return reply.ok && reader.u8() != 0 && reader.ok();
+		const bool created = reply.ok && reader.u8() != 0 && reader.ok();
+		if (created)
+			m_waylandEditor = api == WindowApi::Wayland;
+		return created;
 	}
 
 	void RemotePlugin::guiDestroy()
@@ -1424,6 +2018,7 @@ namespace gnubase::plugin::remote
 		rt::assertNotRealtime("RemotePlugin::guiDestroy");
 		if (!has(Gui::extensionId()))
 			return;
+		m_waylandEditor = false;
 		static_cast<void>(call(*binding(), Message::GuiDestroy, {}, m_deadlines.job));
 	}
 
@@ -1434,7 +2029,8 @@ namespace gnubase::plugin::remote
 			return false;
 		Writer writer;
 		writer.f64(scale);
-		const HostConnection::Reply reply = call(*binding(), Message::GuiSetScale, writer.data(), m_deadlines.query);
+		// A job, as the host process may make the editor again for it.
+		const HostConnection::Reply reply = call(*binding(), Message::GuiSetScale, writer.data(), m_deadlines.job);
 		Reader reader(reply.body);
 		return reply.ok && reader.u8() != 0 && reader.ok();
 	}
@@ -1510,7 +2106,7 @@ namespace gnubase::plugin::remote
 			return false;
 		Writer writer;
 		write(writer, parent);
-		const HostConnection::Reply reply = call(*binding(), Message::GuiSetParent, writer.data(), m_deadlines.query);
+		const HostConnection::Reply reply = call(*binding(), Message::GuiSetParent, writer.data(), m_deadlines.job);
 		Reader reader(reply.body);
 		return reply.ok && reader.u8() != 0 && reader.ok();
 	}
@@ -1533,7 +2129,8 @@ namespace gnubase::plugin::remote
 		rt::assertNotRealtime("RemotePlugin::guiShow");
 		if (!has(Gui::extensionId()))
 			return false;
-		const HostConnection::Reply reply = call(*binding(), Message::GuiShow, {}, m_deadlines.query);
+		// A job, as the host process embeds the editor first, and many plugins build their whole view then.
+		const HostConnection::Reply reply = call(*binding(), Message::GuiShow, {}, m_deadlines.job);
 		Reader reader(reply.body);
 		return reply.ok && reader.u8() != 0 && reader.ok();
 	}
@@ -1546,6 +2143,74 @@ namespace gnubase::plugin::remote
 		const HostConnection::Reply reply = call(*binding(), Message::GuiHide, {}, m_deadlines.query);
 		Reader reader(reply.body);
 		return reply.ok && reader.u8() != 0 && reader.ok();
+	}
+
+	bool RemotePlugin::guiCapture(EditorImage& image, std::string& error) const
+	{
+		rt::assertNotRealtime("RemotePlugin::guiCapture");
+		// A job, as the editor paints itself.
+		const HostConnection::Reply reply = call(*binding(), Message::GuiCapture, {}, m_deadlines.job);
+		error = reply.error;
+		if (!reply.ok)
+			return false;
+		Reader reader(reply.body);
+		image.width = reader.u32();
+		image.height = reader.u32();
+		image.pixels = reader.bytes();
+		if (reader.ok() && !image.pixels.empty() &&
+			image.pixels.size() == static_cast<uint64_t>(image.width) * image.height * 4)
+			return true;
+		error = "the plugin host sent an invalid picture of the editor";
+		return false;
+	}
+
+	bool RemotePlugin::guiDock(const EditorArea* area)
+	{
+		rt::assertNotRealtime("RemotePlugin::guiDock");
+		const EditorArea place = area != nullptr ? *area : EditorArea{};
+		Writer writer;
+		writer.u8(area != nullptr ? 1 : 0);
+		writer.u32(static_cast<uint32_t>(place.x));
+		writer.u32(static_cast<uint32_t>(place.y));
+		writer.u32(place.width);
+		writer.u32(place.height);
+		// A job, as an editor may build its view anew for another size.
+		const HostConnection::Reply reply = call(*binding(), Message::GuiDock, writer.data(), m_deadlines.job);
+		Reader reader(reply.body);
+		return reply.ok && reader.u8() != 0 && reader.ok();
+	}
+
+	bool RemotePlugin::guiSetAllowWindowResize(bool allow)
+	{
+		rt::assertNotRealtime("RemotePlugin::guiSetAllowWindowResize");
+		if (!has(Gui::extensionId()))
+			return false;
+		Writer writer;
+		writer.u8(allow ? 1 : 0);
+		const HostConnection::Reply reply =
+			call(*binding(), Message::GuiSetAllowWindowResize, writer.data(), m_deadlines.query);
+		Reader reader(reply.body);
+		return reply.ok && reader.u8() != 0 && reader.ok();
+	}
+
+	bool RemotePlugin::guiFrameBounds(EditorArea& bounds) const
+	{
+		rt::assertNotRealtime("RemotePlugin::guiFrameBounds");
+		if (!has(Gui::extensionId()))
+			return false;
+		const HostConnection::Reply reply = call(*binding(), Message::GuiFrameBounds, {}, m_deadlines.query);
+		if (!reply.ok)
+			return false;
+		Reader reader(reply.body);
+		const bool framed = reader.u8() != 0;
+		const auto x = static_cast<int32_t>(reader.u32());
+		const auto y = static_cast<int32_t>(reader.u32());
+		const uint32_t width = reader.u32();
+		const uint32_t height = reader.u32();
+		if (!reader.ok() || !framed || width == 0 || height == 0)
+			return false;
+		bounds = {x, y, width, height};
+		return true;
 	}
 
 	void RemotePlugin::trackInfoChanged()
@@ -1585,6 +2250,7 @@ namespace gnubase::plugin::remote
 		Writer writer;
 		write(writer, info);
 		call(binding, Message::TrackInfo, writer.data(), m_deadlines.query);
+		m_textSerial.fetch_add(1, std::memory_order_acq_rel);
 	}
 
 	bool RemotePlugin::replayPorts(Binding& binding, PluginInfo& info, std::string& error)
@@ -1742,6 +2408,24 @@ namespace gnubase::plugin::remote
 
 	bool RemotePlugin::paramValueToText(uint32_t param, double value, std::string& text) const
 	{
+		// parameter.list and the views ask for every parameter's text again and again. A text may depend on more than
+		// its value, such as another parameter or the channel's name, and few plugins tell their host then, so any
+		// change the proxy knows of drops all texts.
+		const uint64_t serial = m_textSerial.load(std::memory_order_acquire);
+		const bool cached = !std::isnan(value); // which has no place in an ordered map
+		if (cached)
+		{
+			const std::scoped_lock lock(m_textMutex);
+			if (m_textsSerial != serial || m_texts.size() >= g_maxTexts)
+				m_texts.clear();
+			m_textsSerial = serial;
+			if (const auto known = m_texts.find({param, value}); known != m_texts.end())
+			{
+				text = known->second;
+				m_textUnanswered.store(false, std::memory_order_relaxed);
+				return true;
+			}
+		}
 		Writer writer;
 		writer.u32(param);
 		writer.f64(value);
@@ -1752,8 +2436,13 @@ namespace gnubase::plugin::remote
 		Reader reader(reply.body);
 		if (!reply.ok)
 			return false;
-		text = reader.string();
-		return reader.ok();
+		text = reader.text();
+		if (!reader.ok())
+			return false;
+		const std::scoped_lock lock(m_textMutex);
+		if (cached && m_textsSerial == serial)
+			m_texts.insert_or_assign({param, value}, text);
+		return true;
 	}
 
 	bool RemotePlugin::paramTextUnanswered() const noexcept
@@ -1772,9 +2461,45 @@ namespace gnubase::plugin::remote
 		for (uint32_t i = 0; i < count && reader.ok(); ++i)
 		{
 			KeySwitch each;
-			each.name = reader.string();
+			each.name = reader.text();
 			each.key = static_cast<int16_t>(reader.u16());
 			list.push_back(std::move(each));
+		}
+		if (!reader.ok())
+			list.clear();
+		return list;
+	}
+
+	std::vector<NoteExpressionInfo> RemotePlugin::noteExpressions(uint32_t port, uint32_t channel)
+	{
+		Writer writer;
+		writer.u32(port);
+		writer.u32(channel);
+		const HostConnection::Reply reply =
+			call(*binding(), Message::NoteExpressions, writer.data(), m_deadlines.query);
+		std::vector<NoteExpressionInfo> list;
+		if (!reply.ok)
+			return list;
+		Reader reader(reply.body);
+		const uint32_t count = reader.count((6 * sizeof(uint32_t)) + (3 * sizeof(double)));
+		for (uint32_t i = 0; i < count && reader.ok(); ++i)
+		{
+			NoteExpressionInfo each;
+			each.id = reader.u32();
+			each.name = reader.text();
+			each.shortName = reader.text();
+			each.unit = reader.text();
+			each.minValue = reader.f64();
+			each.maxValue = reader.f64();
+			each.defaultValue = reader.f64();
+			each.stepCount = reader.u32();
+			each.flags = reader.u32();
+			// A plugin's mistakes stay out of the engine. Comparisons with a value that is no number are false.
+			const bool known = each.id <= expressionId(NoteExpression::Pressure) || each.id >= g_firstPluginExpression;
+			if (known && std::isfinite(each.minValue) && std::isfinite(each.maxValue) &&
+				each.minValue < each.maxValue && each.defaultValue >= each.minValue &&
+				each.defaultValue <= each.maxValue)
+				list.push_back(std::move(each));
 		}
 		if (!reader.ok())
 			list.clear();
@@ -1792,7 +2517,7 @@ namespace gnubase::plugin::remote
 		for (uint32_t i = 0; i < count && reader.ok(); ++i)
 		{
 			NoteName each;
-			each.name = reader.string();
+			each.name = reader.text();
 			each.port = static_cast<int16_t>(reader.u16());
 			each.channel = static_cast<int16_t>(reader.u16());
 			each.key = static_cast<int16_t>(reader.u16());
@@ -1823,6 +2548,10 @@ namespace gnubase::plugin::remote
 	{
 		rt::assertNotRealtime("RemotePlugin::saveState");
 		const std::scoped_lock calls(m_callMutex);
+		// Values that wait for a block belong to the state.
+		if (!m_processing.load(std::memory_order_acquire) && !flushResync(*binding()))
+			logging::warning("The state of {} is saved without parameter values that still wait for it", m_id);
+		const uint64_t processed = m_processed;
 		Writer writer;
 		writer.u8(static_cast<uint8_t>(context));
 		const HostConnection::Reply reply = call(*binding(), Message::SaveState, writer.data(), m_deadlines.job);
@@ -1835,8 +2564,12 @@ namespace gnubase::plugin::remote
 		data = reader.bytes();
 		if (!reader.ok())
 			return false;
-		// The engine keeps the last state it saved of every remote plugin, to reload a failed one with it.
+		// A preset may leave data out, such as an FST plugin's other programs, so a reload can't start from one.
+		if (context == StateContext::Preset)
+			return true;
+		// The engine keeps the last whole state it saved of every remote plugin, to reload a failed one with it.
 		m_lastState = data;
+		m_lastUnprocessed = unprocessedValues(processed); // after the state, so none is older than the state's
 		m_hasState = true;
 		return true;
 	}
@@ -1863,6 +2596,8 @@ namespace gnubase::plugin::remote
 		Writer writer;
 		writer.u8(static_cast<uint8_t>(context));
 		writer.bytes(data, size);
+		const uint64_t since = appliedSince();
+		const std::map<uint32_t, double> waiting = unprocessedValues(since);
 		const HostConnection::Reply reply = call(*binding(), Message::LoadState, writer.data(), m_deadlines.job);
 		PluginInfo info;
 		Reader reader(reply.body);
@@ -1871,13 +2606,16 @@ namespace gnubase::plugin::remote
 			logging::warning("Cannot load the state of {}: {}", m_id, reply.ok ? "invalid plugin info" : reply.error);
 			return false;
 		}
-		applyInfo(std::move(info), false);
+		const std::vector<double> values = info.values;
+		const bool replaced = applyInfo(std::move(info), true);
+		applyReportedValues(values, since, waiting, replaced);
 		fetchRemoteControls(*binding());
 		// The state it was loaded with is the one the engine knows of it, so a reload brings it back with that.
 		if (data != nullptr)
 			m_lastState.assign(data, data + size);
 		else
 			m_lastState.clear();
+		m_lastUnprocessed.clear();
 		m_hasState = true;
 		return true;
 	}
@@ -1899,8 +2637,14 @@ namespace gnubase::plugin::remote
 		for (uint32_t i = 0; i < count && reader.ok(); ++i)
 		{
 			PresetInfo preset;
-			if (read(reader, preset))
+			if (!read(reader, preset))
+				break;
+			// The engine names a preset to the plugin by these, and it can't keep them if they aren't UTF-8.
+			if (text::isUtf8(preset.location) && text::isUtf8(preset.key))
 				list.push_back(std::move(preset));
+			else
+				logging::warning(
+					"The preset {} of {} is left out: its location or key isn't valid UTF-8", preset.name, m_id);
 		}
 		if (!reader.ok())
 			list.clear();
@@ -1913,6 +2657,8 @@ namespace gnubase::plugin::remote
 		const std::scoped_lock calls(m_callMutex);
 		Writer writer;
 		write(writer, preset);
+		const uint64_t since = appliedSince();
+		const std::map<uint32_t, double> waiting = unprocessedValues(since);
 		const HostConnection::Reply reply = call(*binding(), Message::LoadPreset, writer.data(), m_deadlines.job);
 		PluginInfo info;
 		Reader reader(reply.body);
@@ -1921,7 +2667,9 @@ namespace gnubase::plugin::remote
 			logging::warning("Cannot load the preset of {}: {}", m_id, reply.ok ? "invalid plugin info" : reply.error);
 			return false;
 		}
-		applyInfo(std::move(info), false);
+		const std::vector<double> values = info.values;
+		const bool replaced = applyInfo(std::move(info), true);
+		applyReportedValues(values, since, waiting, replaced);
 		fetchRemoteControls(*binding());
 		return true;
 	}
@@ -1945,13 +2693,15 @@ namespace gnubase::plugin::remote
 			return true;
 		}
 
-		// From the state's saving on, every parameter that changes is marked, so the new instance gets it.
-		{
-			const std::scoped_lock lock(m_mutex);
-			for (size_t i = 0; i < m_paramIndex.size(); ++i)
-				m_dirty[i] = false;
-		}
-		const Tracking tracking(m_tracking);
+		// The state may lack the values of blocks after this one, and those that wait or were only flushed: the new
+		// instance gets them too.
+		const uint64_t processed = m_processed;
+		if (!m_processing.load(std::memory_order_acquire))
+			flushResync(*old);
+		// Before the state is saved: the first block after a start may run meanwhile, too late for the state.
+		// If the last block before it was late, its answer may still bring values, which have that block's number.
+		const uint64_t described = m_late ? m_answered : m_changes;
+		const bool processing = m_processing.load(std::memory_order_acquire);
 		std::vector<uint8_t> state;
 		const bool hasState = has(State::extensionId());
 		if (hasState)
@@ -1968,8 +2718,14 @@ namespace gnubase::plugin::remote
 				return false;
 			}
 			m_lastState = state;
+			m_lastUnprocessed = unprocessedValues(processed);
 			m_hasState = true;
 		}
+		// While no block runs, the state may lack values the old instance reports: a VST3 plugin's processor only
+		// learns a flushed value with its next block.
+		PluginInfo oldInfo;
+		if (!processing && !describeIn(*old, oldInfo, error))
+			return false;
 		auto fresh = std::make_shared<Binding>();
 		fresh->host = std::move(host);
 		PluginInfo info;
@@ -2011,24 +2767,43 @@ namespace gnubase::plugin::remote
 		{
 			if (error.empty())
 				error = "cannot read the plugin's remote controls";
-			release(*fresh);
+			release(*fresh, false);
 			return false;
 		}
 
 		// Take over between two blocks. The parameters that changed since the state was saved go with the new
-		// instance's first block, or below if it doesn't process.
-		fresh->resync = true;
+		// instance's first blocks, or below if it doesn't process. So do the values the state lacks, as the old
+		// instance reports them: the mirror's can be rounded differently, or outdated if the plugin changed one without
+		// telling. A newer value that a block or a flush mirrors meanwhile stays, as in rescanValues, and is marked
+		// here, or goes to the new instance itself.
+		const uint64_t handover = m_processed;
 		{
 			const std::scoped_lock lock(m_mutex);
+			if (sameParams(oldInfo.params, m_info.params))
+			{
+				for (size_t i = 0; i < m_info.params.size(); ++i)
+				{
+					double seen = m_values[i].load(std::memory_order_acquire);
+					if ((m_info.params[i].flags & ParamInfo::ReadOnly) == 0 && oldInfo.values[i] != info.values[i] &&
+						!unprocessed(static_cast<uint32_t>(i), described) &&
+						m_values[i].compare_exchange_strong(seen, oldInfo.values[i]))
+						m_dirty[i] = true;
+				}
+			}
+			markUnprocessed(*fresh, processed);
 			m_binding = fresh;
 		}
 		if (old->active)
+		{
 			publish(fresh.get());
+			const std::scoped_lock lock(m_mutex);
+			markUnprocessed(*fresh, handover); // what the old instance still got after the values above were marked
+		}
 		// An active instance reports its latency only once activated.
 		applyInfo(old->active ? std::move(activeInfo) : std::move(info), true);
 		if (!m_processing.load(std::memory_order_acquire))
 			flushResync(*fresh);
-		release(*old);
+		release(*old, failure() != Failure::None);
 		// After the state: a change the old instance hadn't heard of yet reaches the plugin's listener.
 		sendTrackInfo(*fresh);
 		m_epoch.fetch_add(1, std::memory_order_acq_rel);
@@ -2038,13 +2813,14 @@ namespace gnubase::plugin::remote
 	bool RemotePlugin::reload(std::shared_ptr<HostConnection> host, std::string& error)
 	{
 		rt::assertNotRealtime("RemotePlugin::reload");
-		const std::scoped_lock calls(m_callMutex);
+		std::unique_lock calls(m_callMutex);
 		if (failure() == Failure::None)
 		{
 			error = "the plugin didn't fail";
 			return false;
 		}
 		const std::shared_ptr<Binding> old = binding();
+		const bool wasActive = old->active;
 		auto fresh = std::make_shared<Binding>();
 		fresh->host = std::move(host);
 		PluginInfo info;
@@ -2056,17 +2832,20 @@ namespace gnubase::plugin::remote
 			ok = loadIn(*fresh, m_lastState, info, error);
 		if (ok)
 			ok = replayPorts(*fresh, info, error);
-		if (ok && m_mode != ProcessMode::Realtime)
+		// An inactive plugin gets the mode asked for last, as when it is activated.
+		const ProcessMode mode = wasActive ? m_mode : m_wantedMode.load(std::memory_order_relaxed);
+		if (ok && mode != ProcessMode::Realtime)
 		{
 			Writer writer;
-			writer.u8(static_cast<uint8_t>(m_mode));
+			writer.u8(static_cast<uint8_t>(mode));
 			const HostConnection::Reply reply = call(*fresh, Message::SetProcessMode, writer.data(), m_deadlines.job);
 			ok = reply.ok;
 			if (!ok)
 				error = "cannot set the process mode: " + reply.error;
 		}
 		PluginInfo activeInfo;
-		if (ok && old->active)
+		// Also one that failed before it was active, if activate() was asked for: it only recovered if that works.
+		if (ok && (wasActive || m_wantedActive))
 			ok = activateIn(*fresh, activeInfo, error);
 		if (ok)
 			ok = fetchRemoteControls(*fresh);
@@ -2074,17 +2853,14 @@ namespace gnubase::plugin::remote
 		{
 			if (error.empty())
 				error = "cannot read the plugin's remote controls";
-			release(*fresh);
+			release(*fresh, false);
 			return false;
 		}
 
-		// Take over between two blocks. A plugin without a saved state gets the mirror's values with its first block.
-		if (!restoring)
+		if (!wasActive)
 		{
-			const std::scoped_lock lock(m_mutex);
-			for (size_t i = 0; i < m_paramIndex.size(); ++i)
-				m_dirty[i].store(true, std::memory_order_relaxed);
-			fresh->resync = true;
+			m_mode = mode;
+			applyInfo(info, !restoring); // no block can run: its ports and parameter list may be others
 		}
 		{
 			const std::scoped_lock lock(m_mutex);
@@ -2101,12 +2877,34 @@ namespace gnubase::plugin::remote
 		}
 		m_late = false;
 		m_stopSent.store(false, std::memory_order_relaxed);
-		if (old->active)
-			publish(fresh.get());
-		applyInfo(old->active ? std::move(activeInfo) : std::move(info), !restoring);
-		release(*old);
+		if (fresh->active)
+			applyInfo(std::move(activeInfo), !restoring);
+		// The values the state lacks or, without one, all of the mirror's reach the plugin before its first block, so a
+		// state saved until then has them. What doesn't get there goes with its first blocks.
+		{
+			const std::scoped_lock lock(m_mutex);
+			for (const auto& [id, index] : m_paramIndex)
+			{
+				const auto value = m_lastUnprocessed.find(id);
+				const bool lacking = restoring && value != m_lastUnprocessed.end();
+				if (lacking)
+					m_values[index] = value->second;
+				m_dirty[index] = lacking || !restoring;
+			}
+			fresh->resync = true;
+		}
+		flushResync(*fresh);
+		fresh->reloaded = true;
+		if (fresh->active)
+			publish(fresh.get()); // take over between two blocks
+		release(*old, true);
 		sendTrackInfo(*fresh);
 		m_epoch.fetch_add(1, std::memory_order_acq_rel);
+		// The engine doesn't know yet that a plugin that wasn't active is active now: a restart request makes its slot
+		// go on with it (PluginSlot::activate). Outside m_callMutex, as in refresh.
+		calls.unlock();
+		if (!wasActive && fresh->active && m_host != nullptr)
+			m_host->requestRestart();
 		return true;
 	}
 }

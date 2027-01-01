@@ -1,20 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginmanager.h"
 #include "testutils/pseudoaudit.h"
 #include "uiapp.h"
 
 #include "ui/automation.h"
 #include "ui/docking.h"
+#include "ui/mixer.h"
 #include "ui/pseudolocale.h"
 #include "ui/tracklist.h"
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+#include "pluginhost/testformat.h"
+#endif
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -29,6 +37,7 @@
 #endif
 
 using namespace gnubase;
+using Catch::Matchers::ContainsSubstring;
 using engine::Json;
 
 namespace
@@ -233,6 +242,10 @@ TEST_CASE("the instrument rack context menu adds a rack instrument in either win
 	CHECK(elements(app, "#instrument-menu-add-rack", window)[0].at("text") == "Add Rack Instrument");
 	click(app, "#instrument-menu-add-rack", window);
 	REQUIRE(app.waitUntil([&] { return elements(app, "#add-rack-instrument-dialog", window).size() == 1; }));
+	const Json midiTrack = elements(app, "#rack-create-midi", window);
+	REQUIRE(midiTrack.size() == 1);
+	CHECK(midiTrack[0].at("attributes").value("help", "") ==
+		"Adds a MIDI track that plays the rack instrument, with its output routed to the instrument.");
 	click(app, "#add-rack-instrument-dialog button[result=cancel]", window);
 	CHECK(app.call("project.get").at("tracks").empty());
 }
@@ -353,6 +366,9 @@ TEST_CASE("the instrument rack adds MIDI tracks routed to the chosen instrument"
 		if (each.at("id") == midi.at("channel"))
 			channel = each;
 	CHECK(channel.at("output") == synth.at("channel").at("id"));
+	// It is selected, as other added tracks are, so that it plays the keyboard at once (#2887).
+	const std::vector<uint64_t> added = {midi.at("id").get<uint64_t>()};
+	CHECK(app.waitUntil([&] { return app.appUi().trackList()->selection() == added; }));
 	app.call("history.undo");
 	CHECK(app.call("project.get").at("tracks").size() == 2);
 	app.call("history.redo");
@@ -1159,7 +1175,7 @@ TEST_CASE("the instrument selector searches the offered instruments and chooses 
 	REQUIRE(app.waitUntil([&] { return shown("noteProbe") && !shown("testSynth"); }));
 	for (int i = 0; i < 5; ++i)
 		app.ui().key(std::nullopt, "Backspace");
-	app.ui().text(std::nullopt, "instrument"); // every built-in instrument's category
+	app.ui().text(std::nullopt, "instrument"); // a feature of every built-in instrument
 	REQUIRE(app.waitUntil([&] { return shown("noteProbe") && shown("testSynth"); }));
 	const int position = app.call("history.get").at("position").get<int>();
 	click(app, item("noteProbe"));
@@ -1180,7 +1196,11 @@ TEST_CASE("the instrument selector searches the offered instruments and chooses 
 	option(".instrument-sort-category");
 	click(app, row(rack) + " .instrument-selector");
 	REQUIRE(app.waitUntil([&] { return !elements(app, menu + " .instrument-group").empty(); }));
-	CHECK(elements(app, menu + " .instrument-group")[0].at("text") == "instrument"); // the plugins' features
+	// The categories of the plug-in manager's Sort By Category: Other has the probe.
+	std::vector<std::string> categories;
+	for (const Json& header : elements(app, menu + " .instrument-group"))
+		categories.push_back(header.at("text").get<std::string>());
+	CHECK(categories == std::vector<std::string>{"Drum Machine", "Other", "Sampler", "Synthesizer"});
 	CHECK(elements(app, menu + " .instrument-sort-category")[0].at("attributes").contains("checked"));
 	app.ui().key(std::nullopt, "Escape");
 	option(".instrument-sort-vendor");
@@ -1223,6 +1243,7 @@ TEST_CASE("the instrument selector searches the offered instruments and chooses 
 			{"entries",
 				Json::array({{{"type", "folder"}, {"name", "Synths"}, {"plugins", {"builtin:testSynth"}}},
 					{{"type", "separator"}},
+					{{"type", "folder"}, {"name", "Gone"}, {"plugins", {"clap:gone"}}}, // nothing to offer: no header
 					{{"type", "folder"}, {"name", "Probes"}, {"plugins", {"builtin:noteProbe"}}}})}});
 	const auto headers = [&]
 	{
@@ -1254,6 +1275,24 @@ TEST_CASE("the instrument selector searches the offered instruments and chooses 
 	REQUIRE(app.waitUntil([&] { return shown("noteProbe") && shown("testSynth"); }));
 	CHECK(headers() == std::vector<std::string>{"Synths", "Probes"});
 	CHECK(separatorShown());
+
+	// An instrument right after a folder isn't part of it: a separator is between them, and a search for the instrument
+	// hides the folder's header. No instrument to offer leaves one separator between the selector's own items.
+	app.call("plugins.collectionSetEntries",
+		{{"kind", "instrument"}, {"name", "Few & <far>"},
+			{"entries",
+				Json::array({{{"type", "folder"}, {"name", "Synths"}, {"plugins", {"builtin:testSynth"}}},
+					{{"type", "plugin"}, {"id", "builtin:noteProbe"}}})}});
+	REQUIRE(app.waitUntil([&] { return headers() == std::vector<std::string>{"Synths"}; }));
+	CHECK(separatorShown());
+	app.ui().text(std::nullopt, "probe");
+	REQUIRE(app.waitUntil([&] { return shown("noteProbe") && !shown("testSynth"); }));
+	CHECK(headers().empty());
+	CHECK(elements(app, menu + " > menuseparator").size() == 3);
+	app.call("plugins.collectionSetEntries",
+		{{"kind", "instrument"}, {"name", "Few & <far>"}, {"entries", Json::array({{{"type", "separator"}}})}});
+	REQUIRE(app.waitUntil([&] { return elements(app, item("noteProbe")).empty(); }));
+	CHECK(elements(app, menu + " > menuseparator").size() == 1);
 	app.ui().key(std::nullopt, "Escape");
 	option(R"(.instrument-collection[collection="Default"])");
 	REQUIRE(app.waitUntil([&]
@@ -1303,6 +1342,17 @@ TEST_CASE("the instrument selector and Add Rack Instrument offer scanned third-p
 	click(app, menu + " input.insert-search");
 	app.ui().text(std::nullopt, "gnubase");
 	REQUIRE(app.waitUntil([&] { return shown("test:synth") && !shown("noteProbe"); }));
+
+	// A change of the plugins while the user searches keeps the search field's focus and text, and filters the new
+	// items.
+	app.call("plugins.setHidden", {{"plugin", "test:synth"}, {"hidden", true}});
+	REQUIRE(app.waitUntil([&] { return elements(app, item("test:synth")).empty(); }));
+	CHECK(!shown("noteProbe"));
+	app.call("plugins.setHidden", {{"plugin", "test:synth"}, {"hidden", false}});
+	REQUIRE(app.waitUntil([&] { return shown("test:synth"); }));
+	app.ui().text(std::nullopt, " test");
+	REQUIRE(app.waitUntil([&] { return shown("test:synth") && !shown("noteProbe"); }));
+	CHECK(elements(app, menu + " input.insert-search")[0].at("value") == "gnubase test");
 	app.ui().key(std::nullopt, "Mod+A");
 	app.ui().key(std::nullopt, "Backspace");
 	REQUIRE(app.waitUntil([&] { return shown("test:synth") && shown("noteProbe"); }));
@@ -1364,6 +1414,144 @@ TEST_CASE("the instrument selector and Add Rack Instrument offer scanned third-p
 					created = channel.at("instrument") == "test:synth";
 	CHECK(created);
 	REQUIRE(app.waitUntil([&] { return elements(app, ".instrument-entry[kind=rack]").size() == 2; }));
+}
+
+TEST_CASE("the instrument rack's selector offers the external instruments that are set up", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.call("externalInstrument.add", {{"name", "Brass"}});
+	app.call("externalInstrument.add", {{"name", "Pad"}});
+	const Json rack = app.call("track.add", {{"type", "rackInstrument"}, {"instrument", "testSynth"}});
+	open(app);
+	const std::string menu = "#instrument-selector-menu";
+	const auto item = [&](const std::string& id) { return menu + R"( menuitem[instrument=")" + id + R"("])"; };
+	const auto shown = [&](const std::string& id)
+	{
+		const Json found = elements(app, item(id));
+		if (found.empty())
+			return false;
+		const Json classes = found[0].value("classes", Json::array());
+		return std::find(classes.begin(), classes.end(), "hidden") == classes.end();
+	};
+	REQUIRE(app.waitUntil([&] { return !elements(app, row(rack) + " .instrument-selector").empty(); }));
+	click(app, row(rack) + " .instrument-selector");
+	REQUIRE(app.waitUntil([&] { return shown("externalInstrument:Brass") && shown("externalInstrument:Pad"); }));
+	// They follow the collection's instruments, tagged External (reference manual p. 49).
+	std::vector<std::string> order;
+	for (const Json& choice : elements(app, menu + " menuitem.instrument-choice"))
+		order.push_back(choice.at("attributes").value("instrument", ""));
+	const auto brass = std::find(order.begin(), order.end(), "externalInstrument:Brass");
+	REQUIRE(brass != order.end());
+	CHECK(std::none_of(
+		order.begin(), brass, [](const std::string& id) { return id.rfind("externalInstrument:", 0) == 0; }));
+	CHECK_THAT(elements(app, item("externalInstrument:Brass"))[0].at("text").get<std::string>(),
+		ContainsSubstring("External"));
+
+	// The search finds one by its name, in any case.
+	click(app, menu + " input.insert-search");
+	app.ui().text(std::nullopt, "brass");
+	REQUIRE(app.waitUntil([&] { return shown("externalInstrument:Brass") && !shown("externalInstrument:Pad"); }));
+	for (int i = 0; i < 5; ++i)
+		app.ui().key(std::nullopt, "Backspace");
+	REQUIRE(app.waitUntil([&] { return shown("externalInstrument:Brass") && shown("externalInstrument:Pad"); }));
+
+	// The Default collection sorts its instruments by category under headers, and the external ones stay after them,
+	// where the search still finds them.
+	const std::string options = menu + " menuitem[submenu=collections]";
+	click(app, row(rack) + " .instrument-selector");
+	REQUIRE(app.waitUntil([&] { return !elements(app, options).empty(); }));
+	app.ui().move(std::nullopt, {options, 0, std::nullopt});
+	REQUIRE(app.waitUntil([&] { return elements(app, menu + " .instrument-sort-category")[0].at("visible") == true; }));
+	click(app, menu + " .instrument-sort-category");
+	click(app, row(rack) + " .instrument-selector");
+	REQUIRE(app.waitUntil(
+		[&] { return !elements(app, menu + " .instrument-group").empty() && shown("externalInstrument:Pad"); }));
+	click(app, menu + " input.insert-search");
+	app.ui().text(std::nullopt, "pad");
+	REQUIRE(app.waitUntil([&] { return shown("externalInstrument:Pad") && !shown("externalInstrument:Brass"); }));
+	for (int i = 0; i < 3; ++i)
+		app.ui().key(std::nullopt, "Backspace");
+	REQUIRE(app.waitUntil([&] { return shown("externalInstrument:Brass") && shown("externalInstrument:Pad"); }));
+
+	// Choosing one makes the rack entry play it, named without the prefix of its id.
+	click(app, item("externalInstrument:Brass"));
+	REQUIRE(app.waitUntil([&] { return elements(app, row(rack) + " .instrument-type")[0].at("text") == "Brass"; }));
+	click(app, row(rack) + " .instrument-selector");
+	REQUIRE(app.waitUntil([&] { return elements(app, item("externalInstrument:Brass")).size() == 1; }));
+	CHECK(elements(app, item("externalInstrument:Brass"))[0].at("attributes").contains("checked"));
+
+	// Its panel names it too, without the prefix (pp. 49, 984).
+	app.ui().key(std::nullopt, "Escape"); // the selector's menu, so that the press reaches the row's Edit
+	app.shell().step(std::chrono::milliseconds(0));
+	const ui::WindowId panelWindow = edit(app, rack);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json title = elements(app, "#instrument-title", panelWindow);
+			return !title.empty() && title[0].at("text").get<std::string>().find("Brass") != std::string::npos;
+		}));
+	const std::string title = elements(app, "#instrument-title", panelWindow)[0].at("text").get<std::string>();
+	CHECK(title.find("externalInstrument:") == std::string::npos);
+	app.ui().close(panelWindow, false);
+
+	// An instrument that isn't set up any more leaves the open selector, and the entry that plays it keeps its name.
+	click(app, row(rack) + " .instrument-selector");
+	REQUIRE(app.waitUntil([&] { return elements(app, item("externalInstrument:Pad")).size() == 1; }));
+	app.call("externalInstrument.remove", {{"name", "Pad"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, item("externalInstrument:Pad")).empty(); }));
+	app.call("externalInstrument.remove", {{"name", "Brass"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, item("externalInstrument:Brass")).empty(); }));
+	CHECK(elements(app, row(rack) + " .instrument-type")[0].at("text") == "Brass");
+}
+
+TEST_CASE("Add Rack Instrument creates an external instrument's rack and opens its panel", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.call("externalInstrument.add", {{"name", "Brass"}});
+	open(app);
+	click(app, "#instrument-add-rack");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#add-rack-instrument-dialog").size() == 1; }));
+	// Tagged External, as in the rack's own selector (reference manual p. 49).
+	const Json choices = test::selectOptions(app, "#rack-instrument");
+	const auto brass = std::find_if(choices.begin(), choices.end(),
+		[](const Json& choice) { return choice.at("value") == "externalInstrument:Brass"; });
+	REQUIRE(brass != choices.end());
+	CHECK_THAT(brass->at("text").get<std::string>(), ContainsSubstring("External"));
+	choose(app, "#rack-instrument", "externalInstrument:Brass");
+	click(app, "#rack-name");
+	app.ui().text(std::nullopt, "Hardware");
+	click(app, "#rack-create");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#add-rack-instrument-dialog").empty(); }));
+	const Json project = app.call("project.get");
+	Json channel;
+	for (const Json& track : project.at("tracks"))
+		if (track.at("type") == "rackInstrument" && track.at("name") == "Hardware")
+			channel = track.at("channel");
+	REQUIRE(channel.is_number());
+	for (const Json& each : project.at("channels"))
+		if (each.at("id") == channel)
+			CHECK(each.at("instrument") == "externalInstrument:Brass");
+
+	// It opens the new rack's panel, whose title names the instrument without the prefix of its id.
+	ui::WindowId panelWindow{};
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const auto found = panel(app, channel);
+			if (!found.has_value())
+				return false;
+			panelWindow = *found;
+			return true;
+		}));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json title = elements(app, "#instrument-title", panelWindow);
+			return !title.empty() && title[0].at("text").get<std::string>().find("Brass") != std::string::npos;
+		}));
+	const std::string title = elements(app, "#instrument-title", panelWindow)[0].at("text").get<std::string>();
+	CHECK_THAT(title, ContainsSubstring("Hardware"));
+	CHECK(title.find("externalInstrument:") == std::string::npos);
 }
 
 TEST_CASE("the save preset dialog's attribute inspector saves the preset's attributes", "[ui]")
@@ -1602,6 +1790,36 @@ namespace
 	}
 }
 
+TEST_CASE("the rack's preset browser keeps Revert to Last Setting off for a built-in instrument", "[ui]")
+{
+	test::UiApp app({1024, 684});
+	const Json synth = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const Json channel = synth.at("channel").at("id");
+	const Json target = {{"type", "instrument"}, {"parameter", 0}};
+	const auto parameter = [&]
+	{ return app.call("parameter.get", {{"channel", channel}, {"target", target}}).at("parameter").at("value"); };
+	app.call("parameter.set", {{"channel", channel}, {"target", target}, {"value", 0.3}});
+	app.call("instrument.savePreset", {{"channel", channel}, {"name", "Alpha"}});
+	app.call("parameter.set", {{"channel", channel}, {"target", target}, {"value", 0.7}});
+	app.call("instrument.savePreset", {{"channel", channel}, {"name", "Beta"}});
+	open(app);
+	REQUIRE(app.waitUntil([&] { return elements(app, row(synth) + " .instrument-presets").size() == 1; }));
+	click(app, row(synth) + " .instrument-presets");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog").size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return test::selectOptions(app, "#instrument-preset-list").size() == 2; }));
+	// No preset is current, so Revert would have nothing to return to.
+	CHECK(elements(app, "#instrument-preset-revert")[0].at("attributes").contains("disabled"));
+	click(app, "#instrument-preset-load");
+	REQUIRE(app.waitUntil([&] { return parameter() == 0.3; }));
+	CHECK(elements(app, "#instrument-preset-revert")[0].at("attributes").contains("disabled"));
+	click(app, "#instrument-preset-list");
+	app.ui().key(std::nullopt, "Down");
+	click(app, "#instrument-preset-list");
+	click(app, "#instrument-preset-load");
+	REQUIRE(app.waitUntil([&] { return parameter() == 0.7; }));
+	CHECK(elements(app, "#instrument-preset-revert")[0].at("attributes").contains("disabled"));
+}
+
 TEST_CASE("the rack's preset browser renames removes and sets default instrument presets", "[ui]")
 {
 	presetLibraryUi(false);
@@ -1613,22 +1831,125 @@ TEST_CASE("the instrument panel's Default Preset opens the preset library", "[ui
 }
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
+namespace
+{
+	// Makes an instrument of the test format known and runs it in this process: the tests of the rack don't depend on
+	// how fast a plugin host process starts.
+	void useTestInstrument(test::UiApp& app, const std::string& name)
+	{
+		app.engine().setRenderPluginFactory([](const std::string& plugin, uint32_t /*channels*/, plugin::Host& host)
+			{ return testformat::createTestPlugin(plugin, host); });
+		plugin::Descriptor descriptor;
+		descriptor.id = "test:" + name;
+		descriptor.format = "test";
+		descriptor.formatId = "org.gnubase.test." + name;
+		descriptor.name = "GNUbase Test " + name;
+		descriptor.vendor = "GNUbase";
+		descriptor.version = "1";
+		descriptor.features = {"instrument"};
+		app.engine().pluginManager().noteLoaded({descriptor.id, "", "GNUbase"}, descriptor);
+	}
+}
+
+TEST_CASE("the rack's Input Options activate a hosted instrument's outputs", "[ui]")
+{
+	// Reference manual p. 987: Activate Outputs, in the Input/Output Options menu of an instrument with several.
+	test::UiApp app({1024, 684});
+	useTestInstrument(app, "multioutput");
+	const Json kit = app.call("track.add", {{"type", "instrument"}, {"name", "Kit"}});
+	const Json channel = kit.at("channel").at("id");
+	app.call("channel.set", {{"channel", channel}, {"instrument", "test:multioutput"}});
+	const auto outputs = [&] { return app.call("instrument.outputs", {{"channel", channel}}).at("outputs"); };
+	REQUIRE(app.waitUntil([&] { return outputs().size() == 3; }, std::chrono::seconds(30)));
+	open(app);
+	const std::string inputs = row(kit) + " .instrument-inputs";
+	REQUIRE(app.waitUntil([&] { return elements(app, inputs).size() == 1; }));
+	const std::string items = "#instrument-input-menu .instrument-output";
+	const std::string bass = items + "[output=1]";
+	const auto checked = [&] { return elements(app, bass)[0].at("attributes").contains("checked"); };
+	click(app, inputs);
+	REQUIRE(app.waitUntil([&] { return elements(app, items).size() == 2; }));
+	CHECK(elements(app, bass)[0].at("text") == "Bass");
+	CHECK_FALSE(checked());
+	click(app, bass);
+	REQUIRE(app.waitUntil([&] { return outputs().at(1).at("return") != 0; }));
+
+	// The return is a track and channel, but no instrument of the rack, and the menu shows the output as active.
+	const Json project = app.call("project.get");
+	const Json& tracks = project.at("tracks");
+	REQUIRE(tracks.size() == 2);
+	CHECK(tracks[1].at("name") == "Kit Bass");
+	// The lists of outputs don't offer the return its instrument's side-chain input, as the engine refuses that loop.
+	const uint64_t kitChannel = channel.get<uint64_t>();
+	const uint64_t bassChannel = tracks[1].at("channel").get<uint64_t>();
+	CHECK(gnubase::ui::routesTo(project, kitChannel, bassChannel));
+	CHECK_FALSE(gnubase::ui::routesTo(project, bassChannel, kitChannel));
+	click(app, inputs);
+	REQUIRE(app.waitUntil([&] { return elements(app, items).size() == 2 && checked(); }));
+	CHECK(elements(app, ".instrument-entry").size() == 1);
+	click(app, bass);
+	REQUIRE(app.waitUntil([&] { return outputs().at(1).at("return") == 0; }));
+	CHECK(app.call("project.get").at("tracks").size() == 1);
+
+	// Two clicks before the engine answers the first list each output once, and a menu closed by then stays closed.
+	const auto answered = [&app]
+	{
+		app.call("engine.version"); // after the menu's request
+		for (int i = 0; i < 3; ++i)
+			app.shell().step(std::chrono::milliseconds(0));
+	};
+	click(app, inputs);
+	click(app, inputs);
+	answered();
+	CHECK(elements(app, items).size() == 2);
+	app.ui().key(std::nullopt, "Escape");
+	REQUIRE(elements(app, "#instrument-input-menu.open").empty());
+	click(app, inputs);
+	app.ui().key(std::nullopt, "Escape");
+	answered();
+	CHECK(elements(app, "#instrument-input-menu.open").empty());
+}
+
+TEST_CASE("the inspector's MIDI Sends leave out the returns of an instrument's further outputs", "[ui]")
+{
+	test::UiApp app({1024, 684});
+	useTestInstrument(app, "multioutput");
+	const Json kit =
+		app.call("track.add", {{"type", "instrument"}, {"name", "Kit"}, {"instrument", "test:multioutput"}});
+	const Json channel = kit.at("channel").at("id");
+	REQUIRE(
+		app.waitUntil([&] { return app.call("instrument.outputs", {{"channel", channel}}).at("outputs").size() == 3; },
+			std::chrono::seconds(30)));
+	app.call("instrument.setOutputActive", {{"channel", channel}, {"output", 1}, {"active", true}});
+	const Json rack = app.call("track.add", {{"type", "rackInstrument"}, {"name", "Rack"}});
+	const uint64_t keys =
+		app.call("track.add", {{"type", "midi"}, {"name", "Keys"}}).at("track").at("id").get<uint64_t>();
+	open(app);
+	app.appUi().docking().open("inspector");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			app.appUi().trackList()->select({keys});
+			return app.appUi().trackList()->selection() == std::vector<uint64_t>{keys};
+		}));
+	const std::string output = ".inspector select[control=midiSends-0-output]";
+	const auto offered = [&](const std::string& value)
+	{
+		const Json options = test::selectOptions(app, output);
+		return std::any_of(
+			options.begin(), options.end(), [&](const Json& option) { return option.at("value") == value; });
+	};
+	REQUIRE(app.waitUntil([&] { return offered(channel.dump()) && offered(rack.at("channel").at("id").dump()); }));
+	const Json plays = app.call("instrument.outputs", {{"channel", channel}}).at("outputs").at(1).at("return");
+	REQUIRE(plays != 0);
+	CHECK_FALSE(offered(plays.dump()));
+}
+
 TEST_CASE("the rack's preset browser lists loads saves and removes a hosted instrument's presets", "[ui]")
 {
 	test::UiApp app({1024, 684});
 	app.setDpRatio(1.0F);
-	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
-	const test::TempDir dir;
-	const std::filesystem::path file = dir.path() / "synth.test";
-	std::ofstream(file, std::ios::binary | std::ios::trunc) << "plugin";
-	app.call("plugins.scan", {{"paths", Json::array({file.u8string()})}, {"timeout", 30000}});
-	REQUIRE(app.waitUntil(
-		[&]
-		{
-			const Json plugins = app.call("plugins.get");
-			return std::any_of(plugins.at("plugins").begin(), plugins.at("plugins").end(),
-				[](const Json& plugin) { return plugin.at("id") == "test:synth"; });
-		}));
+	useTestInstrument(app, "synth");
 	const Json added = app.call("track.add", {{"type", "instrument"}});
 	const Json channel = added.at("channel").at("id");
 	app.call("channel.set", {{"channel", channel}, {"instrument", "test:synth"}});
@@ -1699,9 +2020,8 @@ TEST_CASE("the rack's preset browser lists loads saves and removes a hosted inst
 	CHECK(disabled("#instrument-preset-default"));
 	CHECK(disabled("#instrument-preset-remove"));
 
-	// Loading a factory preset loads it into the live plugin and updates the reported values.
+	// Loading a factory preset loads it into the live plugin and updates the reported values; the browser stays open.
 	click(app, "#instrument-preset-load");
-	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog").empty(); }));
 	REQUIRE(app.waitUntil(
 		[&]
 		{
@@ -1709,10 +2029,11 @@ TEST_CASE("the rack's preset browser lists loads saves and removes a hosted inst
 			return v && *v == -6.0;
 		},
 		std::chrono::seconds(30)));
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog").size() == 1; }));
+	// The load job applies the value before job.finished reaches the browser, so wait until it can act again.
+	REQUIRE(app.waitUntil([&] { return !disabled("#instrument-preset-load"); }));
 
 	// Saving the live state as a user preset sends the attributes and lists the preset.
-	click(app, row(added) + " .instrument-presets");
-	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog").size() == 1; }));
 	REQUIRE(app.waitUntil([&] { return options().size() == 2; }));
 	click(app, "#instrument-preset-name");
 	app.ui().text(std::nullopt, "Mine");
@@ -1729,6 +2050,8 @@ TEST_CASE("the rack's preset browser lists loads saves and removes a hosted inst
 		},
 		std::chrono::seconds(30)));
 	REQUIRE(app.waitUntil([&] { return options().size() == 3; }));
+	// The preset is listed before the job that saves it has ended, and until then the browser loads nothing.
+	REQUIRE(app.waitUntil([&] { return !disabled("#instrument-preset-load"); }));
 	{
 		const Json listed = app.call("plugin.presets", {{"slot", channel}}).at("presets");
 		const auto mine = std::find_if(listed.begin(), listed.end(),
@@ -1740,7 +2063,6 @@ TEST_CASE("the rack's preset browser lists loads saves and removes a hosted inst
 	// Loading another factory preset changes the values; loading the user preset restores them.
 	choosePreset("Soft");
 	click(app, "#instrument-preset-load");
-	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog").empty(); }));
 	REQUIRE(app.waitUntil(
 		[&]
 		{
@@ -1748,15 +2070,41 @@ TEST_CASE("the rack's preset browser lists loads saves and removes a hosted inst
 			return v && *v == -24.0;
 		},
 		std::chrono::seconds(30)));
-	click(app, row(added) + " .instrument-presets");
-	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog").size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return !disabled("#instrument-preset-load"); }));
 	REQUIRE(app.waitUntil([&] { return options().size() == 3; }));
 	choosePreset("Mine");
 	CHECK(!disabled("#instrument-preset-remove"));
-	CHECK(disabled("#instrument-preset-rename"));
-	CHECK(disabled("#instrument-preset-default"));
+	CHECK(!disabled("#instrument-preset-rename"));
+	CHECK(!disabled("#instrument-preset-default"));
+
+	// Rename and Default work on user presets; the preset stays chosen and the default under its new name.
+	const auto isDefault = [&]
+	{ return elements(app, "#instrument-preset-default")[0].at("attributes").contains("checked"); };
+	const auto defaultName = [&app]
+	{
+		const Json defaults = app.call("plugin.defaultPresets").at("defaults");
+		return defaults.empty() ? std::string() : defaults[0].at("name").get<std::string>();
+	};
+	click(app, "#instrument-preset-default");
+	REQUIRE(app.waitUntil([&] { return isDefault(); }));
+	CHECK(defaultName() == "Mine");
+	const auto rename = [&](const std::string& name)
+	{
+		click(app, "#instrument-preset-name");
+		app.ui().key(std::nullopt, "Ctrl+A");
+		app.ui().text(std::nullopt, name);
+		click(app, "#instrument-preset-rename");
+		REQUIRE(app.waitUntil([&] { return options()[2].at("text") == name; }));
+		CHECK(options()[2].at("selected").get<bool>());
+		CHECK(isDefault());
+		CHECK(defaultName() == name);
+	};
+	rename("Yours");
+	rename("Mine");
+	click(app, "#instrument-preset-default");
+	REQUIRE(app.waitUntil([&] { return !isDefault(); }));
+	CHECK(defaultName().empty());
 	click(app, "#instrument-preset-load");
-	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog").empty(); }));
 	REQUIRE(app.waitUntil(
 		[&]
 		{
@@ -1764,10 +2112,10 @@ TEST_CASE("the rack's preset browser lists loads saves and removes a hosted inst
 			return v && *v == -6.0;
 		},
 		std::chrono::seconds(30)));
+	REQUIRE(app.waitUntil([&] { return !disabled("#instrument-preset-load"); }));
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog").size() == 1; }));
 
 	// The open browser follows presets saved and removed by another client.
-	click(app, row(added) + " .instrument-presets");
-	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog").size() == 1; }));
 	REQUIRE(app.waitUntil([&] { return options().size() == 3; }));
 	app.call("plugin.savePreset", {{"slot", channel}, {"name", "Remote"}});
 	REQUIRE(app.waitUntil([&] { return options().size() == 4; }, std::chrono::seconds(30)));
@@ -1785,6 +2133,317 @@ TEST_CASE("the rack's preset browser lists loads saves and removes a hosted inst
 	REQUIRE(app.waitUntil([&] { return options().size() == 2; }));
 	CHECK(disabled("#instrument-preset-remove"));
 }
+
+TEST_CASE("a hosted instrument's generic editor edits parameters and assigns track quick controls", "[ui]")
+{
+	const char* type = GENERATE("instrument", "rackInstrument");
+	test::UiApp app({1024, 600});
+	useTestInstrument(app, "synth");
+	const Json synth = app.call("track.add", {{"type", type}, {"name", "Lead"}, {"instrument", "test:synth"}});
+	const Json track = synth.at("track").at("id");
+	const Json channel = synth.at("channel").at("id");
+	const Json volume = {{"type", "instrument"}, {"parameter", 1}};
+	const Json release = {{"type", "instrument"}, {"parameter", 2}};
+	app.call("quickControl.clear", {{"track", track}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json parameters = app.call("parameter.list", {{"channel", channel}}).at("parameters");
+			return std::any_of(
+				parameters.begin(), parameters.end(), [&](const Json& item) { return item.at("target") == release; });
+		}));
+	open(app);
+	const std::string editButton = row(synth) + " .instrument-edit";
+	REQUIRE(app.waitUntil([&] { return elements(app, editButton).size() == 1; }));
+	rightClick(app, editButton);
+	const std::string generic = "#instrument-editor-menu.open #instrument-generic-editor";
+	REQUIRE(app.waitUntil([&] { return elements(app, generic).size() == 1; }));
+	click(app, generic);
+	ui::WindowId window{};
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const auto found = panel(app, channel);
+			if (!found.has_value())
+				return false;
+			window = *found;
+			return true;
+		}));
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-parameter-1", window).size() == 1; }));
+	CHECK(elements(app, "#instrument-title", window).at(0).at("text") == "Lead — GNUbase Test synth");
+	const auto displayedVolume = [&](double value)
+	{
+		return app.waitUntil(
+			[&] { return test::controlValue(app, window, "#instrument-parameter-1") == Catch::Approx(value); });
+	};
+	const auto lists = std::make_shared<std::atomic<size_t>>(0);
+	app.engine().setCommandRanHook(
+		[lists](const std::string& command)
+		{
+			if (command == "parameter.list")
+				lists->fetch_add(1);
+		});
+	app.call("parameter.set", {{"channel", channel}, {"target", volume}, {"value", -24.0}});
+	REQUIRE(displayedVolume(-24.0));
+	app.ui().wheel(window, {"#instrument-parameter-1", 0, std::nullopt}, 0.0F, 1.0F);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return app.call("parameter.get", {{"channel", channel}, {"target", volume}}).at("parameter").at("value") !=
+				-24.0;
+		}));
+	CHECK(std::abs(test::controlValue(app, window, "#instrument-parameter-1") + 24.0) == Catch::Approx(0.6));
+	app.call("parameter.set", {{"channel", channel}, {"target", volume}, {"value", -24.0}});
+	REQUIRE(displayedVolume(-24.0));
+	app.call("automation.pluginChanges",
+		{{"slot", channel}, {"parameter", 1},
+			{"changes",
+				{{{"kind", "value"}, {"value", -30.0}, {"position", 0}, {"playing", false}, {"record", false}}}}});
+	REQUIRE(displayedVolume(-30.0));
+	bool levelChanged = false;
+	const ui::Subscription changed = app.appUi().binding().on("channel.changed",
+		[&](const engine::Event& event)
+		{
+			const Json& current = event.data.at("channel");
+			levelChanged = levelChanged || (current.at("id") == channel && current.at("volume") == -12.0);
+		});
+	app.call("channel.set", {{"channel", channel}, {"volume", -12.0}, {"pan", 0.2}});
+	REQUIRE(app.waitUntil([&] { return levelChanged; }));
+	CHECK(test::controlValue(app, window, "#instrument-parameter-1") == Catch::Approx(-30.0));
+	// An explicit set takes over even when its value is already in the saved parameter map.
+	app.call("parameter.set", {{"channel", channel}, {"target", volume}, {"value", -24.0}});
+	REQUIRE(displayedVolume(-24.0));
+	app.engine().setCommandRanHook({});
+	CHECK(lists->load() == 0);
+
+	const auto assigned = [&](int slot)
+	{ return app.call("quickControl.list", {{"track", track}}).at("quickControls").at(slot).at("target"); };
+	const std::string menu = "#instrument-parameter-menu.open ";
+	rightClick(app, "#instrument-parameter-1", window);
+	REQUIRE(app.waitUntil([&] { return elements(app, menu + ".insert-menu-add-qc", window).size() == 1; }));
+	CHECK(elements(app, menu + ".insert-menu-add-qc .qc-label", window).at(0).at("text") ==
+		"Add \"Volume\" to Quick Controls");
+	click(app, menu + ".insert-menu-add-qc", window);
+	REQUIRE(app.waitUntil([&] { return assigned(0) == volume; }));
+
+	rightClick(app, "#instrument-parameter-2", window);
+	REQUIRE(app.waitUntil([&] { return elements(app, menu + ".insert-menu-qc-slot", window).size() == 1; }));
+	app.ui().move(window, {menu + ".insert-menu-qc-slot", 0, std::nullopt});
+	const std::string sixth = menu + "menuitem[qc-insert-slot=\"5\"]";
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, sixth, window);
+			return found.size() == 1 && found.at(0).at("visible") == true;
+		}));
+	click(app, sixth, window);
+	REQUIRE(app.waitUntil([&] { return assigned(5) == release; }));
+
+	const auto changeBanks = [&](const std::string& kind, const std::string& selector, std::optional<ui::WindowId> at)
+	{
+		Json completed;
+		const ui::Subscription finished = app.appUi().binding().on("job.finished",
+			[&](const engine::Event& event)
+			{
+				const Json& job = event.data.at("job");
+				if (job.at("kind") == kind)
+					completed = job;
+			});
+		const Json clicked = app.ui().click(at, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+		INFO(clicked.dump());
+		REQUIRE(app.waitUntil([&] { return !completed.is_null(); }));
+		INFO(completed.dump());
+		REQUIRE(completed.at("state") == "done");
+		return completed.at("result").at("channel").at("settingsB").get<bool>();
+	};
+	rightClick(app, "#instrument-title", window);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-settings-menu.open", window).size() == 1; }));
+	CHECK_FALSE(changeBanks("plugin.applyCompare", "#instrument-copy-ab", window));
+	const std::string rackCompare = row(synth) + " .instrument-ab";
+	REQUIRE(changeBanks("plugin.compare", rackCompare, std::nullopt));
+	REQUIRE(app.waitUntil([&] { return elements(app, rackCompare).at(0).at("text") == "B"; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-ab", window).at(0).at("text") == "B"; }));
+	app.call("parameter.set", {{"channel", channel}, {"target", volume}, {"value", -32.0}});
+	REQUIRE(displayedVolume(-32.0));
+	// An engine query can deliver a metadata event before it returns. Force the nested refresh before switching back.
+	const std::optional<std::string> refreshError =
+		app.lua().run("local panel = assert(InstrumentPanels['" + std::to_string(window) + "'])\n" + R"(
+			local metadata = {name = "instrument.parametersChanged", data = {channel = panel.channel.id, metadata = true}}
+			local list = gnubase.processor.list
+			gnubase.processor.list = function()
+				gnubase.processor.list = list
+				panel.follow(metadata)
+				return list()
+			end
+			panel.follow(metadata)
+			assert(panel.hosted, "a nested refresh lost the hosted instrument connection")
+		)",
+			"overlapping hosted instrument parameter refreshes");
+	INFO(refreshError.value_or(""));
+	REQUIRE(!refreshError.has_value());
+	REQUIRE_FALSE(changeBanks("plugin.compare", "#instrument-ab", window));
+	REQUIRE(app.waitUntil([&] { return elements(app, rackCompare).at(0).at("text") == "A"; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-ab", window).at(0).at("text") == "A"; }));
+	REQUIRE(displayedVolume(-24.0));
+}
+
+TEST_CASE("the instrument rack and inspector edit buttons open a hosted instrument's own editor", "[ui]")
+{
+	test::UiApp app({1080, 684});
+	useTestInstrument(app, "synth");
+	const Json added = app.call("track.add", {{"type", "instrument"}, {"instrument", "test:synth"}});
+	const uint64_t track = added.at("track").at("id").get<uint64_t>();
+	const uint64_t channel = added.at("channel").at("id").get<uint64_t>();
+	app.call("audio.updatePlugins");
+	app.engine().pluginHosts().run([] {}).get();
+	app.call("audio.updatePlugins");
+	open(app);
+	app.appUi().docking().open("inspector");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			app.appUi().trackList()->select({track});
+			return app.appUi().trackList()->selection() == std::vector<uint64_t>{track};
+		}));
+	REQUIRE(app.waitUntil([&] { return elements(app, row(added) + " .instrument-edit").size() == 1; }));
+	engine::Client client(app.engine());
+	const auto heard = [&](const std::string& name)
+	{
+		return app.waitUntil(
+			[&]
+			{
+				while (const std::optional<engine::Message> message = client.wait(std::chrono::milliseconds(0)))
+					if (const auto* event = std::get_if<engine::Event>(&*message);
+						event != nullptr && event->name == name && event->data.value("slot", uint64_t{0}) == channel)
+						return true;
+				return false;
+			},
+			std::chrono::seconds(30));
+	};
+
+	// The rack's Edit opens the hosted instrument's editor, not the generic control panel.
+	click(app, row(added) + " .instrument-edit");
+	REQUIRE(heard("plugin.editorOpened"));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK_FALSE(panel(app, added.at("channel").at("id")).has_value());
+
+	// Close it; the inspector's Edit opens it again.
+	app.call("plugin.closeEditor", {{"slot", channel}});
+	REQUIRE(heard("plugin.editorClosed"));
+	const auto editable = [&]
+	{
+		const Json button = elements(app, ".inspector .inspector-edit-instrument");
+		return button.size() == 1 && !button[0].at("attributes").contains("disabled");
+	};
+	REQUIRE(app.waitUntil(editable));
+	click(app, ".inspector .inspector-edit-instrument");
+	REQUIRE(heard("plugin.editorOpened"));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK_FALSE(panel(app, added.at("channel").at("id")).has_value());
+
+	// Hide it with Window > Hide Plug-in Windows; the inspector's Edit shows it again while it stays open.
+	const std::string hide = "#window-menu menuitem[command=window.hidePluginWindows]";
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return elements(app, hide).size() == 1 && !elements(app, hide).at(0).at("attributes").contains("disabled");
+		}));
+	app.keys().run("window.hidePluginWindows", Json::object(), app.main(), nullptr);
+	REQUIRE(heard("plugin.editorHidden"));
+	REQUIRE(app.waitUntil(editable));
+	click(app, ".inspector .inspector-edit-instrument");
+	REQUIRE(heard("plugin.editorShown"));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK_FALSE(panel(app, added.at("channel").at("id")).has_value());
+}
+TEST_CASE("the instrument panel sets a hosted instrument's side-chain and opens the routing panel", "[ui]")
+{
+	// Reference manual pp. 987-988, 996-997.
+	test::UiApp app({1024, 684});
+	useTestInstrument(app, "sidechaininstrument");
+	const Json lead =
+		app.call("track.add", {{"type", "instrument"}, {"name", "Lead"}, {"instrument", "test:sidechaininstrument"}});
+	const Json kick = app.call("track.add", {{"type", "audio"}, {"name", "Kick"}});
+	const uint64_t channel = lead.at("channel").at("id").get<uint64_t>();
+	const uint64_t kickChannel = kick.at("channel").at("id").get<uint64_t>();
+	const auto routing = [&] { return app.call("plugin.sideChainRouting", {{"slot", channel}}); };
+	const auto channelJson = [&]
+	{
+		const Json project = app.call("project.get");
+		for (const Json& each : project.at("channels"))
+			if (each.at("id") == channel)
+				return each;
+		return Json::object();
+	};
+	REQUIRE(app.waitUntil([&] { return routing().at("inputs").size() == 1; }, std::chrono::seconds(30)));
+	open(app);
+	rightClick(app, row(lead) + " .instrument-edit");
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, "#instrument-editor-menu.open #instrument-generic-editor").size() == 1; }));
+	click(app, "#instrument-editor-menu.open #instrument-generic-editor");
+	ui::WindowId window{};
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const auto found = panel(app, Json(channel));
+			if (!found.has_value())
+				return false;
+			window = *found;
+			return true;
+		}));
+	const auto visible = [&](const std::string& selector)
+	{
+		const Json found = elements(app, selector, window);
+		if (found.size() != 1)
+			return false;
+		const Json classes = found[0].value("classes", Json::array());
+		return std::find(classes.begin(), classes.end(), "hidden") == classes.end();
+	};
+	const std::string toggle = "#instrument-sidechain";
+	const std::string setup = "#instrument-sidechain-routing";
+	REQUIRE(app.waitUntil([&] { return visible(toggle); }));
+	CHECK(visible(setup));
+	CHECK(visible("#instrument-sidechain-menu"));
+	CHECK(!elements(app, toggle, window)[0].at("attributes").contains("checked"));
+
+	// The panel's switch activates side-chaining and the context menu's item deactivates it.
+	click(app, toggle, window);
+	REQUIRE(app.waitUntil([&] { return channelJson().at("instrumentSideChainEnabled") == true; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, toggle, window)[0].at("attributes").contains("checked"); }));
+	click(app, "#instrument-functions", window);
+	REQUIRE(app.waitUntil([&] { return !elements(app, "#instrument-settings-menu.open", window).empty(); }));
+	click(app, "#instrument-sidechain-menu", window);
+	REQUIRE(app.waitUntil([&] { return channelJson().at("instrumentSideChainEnabled") == false; }));
+	REQUIRE(app.waitUntil([&] { return !elements(app, toggle, window)[0].at("attributes").contains("checked"); }));
+
+	// Set up Side-Chain Routing opens the panel for the instrument and adds a source.
+	click(app, setup, window);
+	const std::string dialog = "#sidechain-routing-dialog";
+	REQUIRE(app.waitUntil([&] { return elements(app, dialog, window).size() == 1; }));
+	const std::string add = dialog + " #sidechain-add";
+	choose(app, add, std::to_string(kickChannel), window);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json sources = channelJson().value("instrumentSideChain", Json::array());
+			return sources.size() == 1 && sources.at(0).at("channel") == kickChannel;
+		}));
+	const std::string sourceRow = dialog + " .sidechain-row[type=source]";
+	REQUIRE(app.waitUntil([&] { return elements(app, sourceRow, window).size() == 1; }));
+	CHECK(elements(app, sourceRow + " .sidechain-row-name", window)[0].at("text") == "Kick");
+	// The panel's switch also switches the instrument's side-chain on again.
+	click(app, dialog + " #sidechain-enabled", window);
+	REQUIRE(app.waitUntil([&] { return channelJson().at("instrumentSideChainEnabled") == true; }));
+	click(app, dialog + " button[result=cancel]", window);
+	REQUIRE(app.waitUntil([&] { return elements(app, dialog, window).empty(); }));
+
+	// With the source added and side-chaining on, the routing panel lists it again.
+	click(app, setup, window);
+	REQUIRE(app.waitUntil([&] { return elements(app, dialog + " .sidechain-row[type=source]", window).size() == 1; }));
+	click(app, dialog + " button[result=cancel]", window);
+	REQUIRE(app.waitUntil([&] { return elements(app, dialog, window).empty(); }));
+}
+
 #endif
 
 TEST_CASE("rack input options and the panel's event received indicator light while an instrument receives MIDI", "[ui]")
@@ -1951,6 +2610,11 @@ TEST_CASE("rack global quick controls show/hide all, focus and follow the track 
 	const auto checked = [&](const std::string& selector)
 	{ return elements(app, selector)[0].value("attributes", Json::object()).contains("checked"); };
 
+	// The rack's remote-control focus is what the engine's global quick controls remote control drives.
+	const uint64_t firstId = first.at("track").at("id").get<uint64_t>();
+	const uint64_t secondId = second.at("track").at("id").get<uint64_t>();
+	REQUIRE(app.waitUntil([&] { return app.call("quickControl.globalRemote").at("track") == firstId; }));
+
 	// Show All global quick controls expands every loaded instrument's slots.
 	click(app, all);
 	REQUIRE(app.waitUntil(
@@ -1967,9 +2631,11 @@ TEST_CASE("rack global quick controls show/hide all, focus and follow the track 
 	CHECK(!checked(row(second) + " .instrument-global-focus"));
 	click(app, row(second) + " .instrument-global-focus");
 	REQUIRE(app.waitUntil([&] { return checked(row(second) + " .instrument-global-focus"); }));
+	REQUIRE(app.waitUntil([&] { return app.call("quickControl.globalRemote").at("track") == secondId; }));
 	CHECK(!checked(row(first) + " .instrument-global-focus"));
 	click(app, "#instrument-focus-prev");
 	REQUIRE(app.waitUntil([&] { return checked(row(first) + " .instrument-global-focus"); }));
+	REQUIRE(app.waitUntil([&] { return app.call("quickControl.globalRemote").at("track") == firstId; }));
 	click(app, "#instrument-focus-prev");
 	REQUIRE(app.waitUntil([&] { return checked(row(second) + " .instrument-global-focus"); }));
 	click(app, "#instrument-focus-next");
@@ -2082,6 +2748,48 @@ TEST_CASE("an instrument panel parameter's context menu adds it to the track's q
 	click(app, first, window);
 	app.shell().step(std::chrono::milliseconds(0));
 	CHECK(slots() == before);
+}
+
+TEST_CASE("an instrument panel shows what automation plays, and lets go of a parameter after its drag", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.call("audio.setDevice", {{"blockSize", 64}}); // not started: audio.render moves the cursor
+	const Json synth =
+		app.call("track.add", {{"type", "instrument"}, {"timeBase", "linear"}, {"instrument", "testSynth"}});
+	const Json lane =
+		app.call("automationLane.add",
+			   {{"track", synth.at("track").at("id")}, {"target", {{"type", "instrument"}, {"parameter", 0}}}})
+			.at("lane")
+			.at("id");
+	app.call("automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", 0.75}, {"shape", "step"}},
+					{{"position", 9600}, {"value", 0.25}, {"shape", "step"}}}}});
+	open(app);
+	const ui::WindowId window = edit(app, synth);
+	const std::string level = "valuefield[parameter=0]";
+	const auto shows = [&](double value)
+	{
+		return app.waitUntil(
+			[&] { return test::controlValue(app, window, level) == Catch::Approx(value).margin(1e-3); });
+	};
+	CHECK(shows(0.75)); // also what plays as the panel opens
+	app.call("transport.locate", {{"position", 9600}});
+	CHECK(shows(0.25));
+
+	app.call("automation.set", {{"writeMode", "touch"}});
+	app.call("automationLane.set", {{"lane", lane}, {"write", true}});
+	const auto writing = [&] { return !app.call("automation.get").at("writingLanes").empty(); };
+	app.call("transport.play");
+	test::LateDrag drag(app, window, level);
+	CHECK(drag.move(5, -1) > 0.25);
+	CHECK(writing());
+	app.call("audio.render", {{"frames", 4800}});
+	drag.release(false);
+	CHECK(app.waitUntil([&] { return !writing(); }));
+	CHECK(shows(0.25)); // the curve is back
+	app.call("transport.stop");
 }
 
 TEST_CASE("an instrument panel's quick control menu is translated in pseudo mode", "[ui]")
@@ -2234,4 +2942,70 @@ TEST_CASE("the instrument panel and its sound preset browser are translated in p
 	audit("#instrument-presets-dialog");
 	click(app, "#instrument-presets-dialog button[result=cancel]", window);
 	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog", window).empty(); }));
+}
+
+TEST_CASE("the instrument rack and its menus are translated in pseudo mode", "[ui]")
+{
+	test::UiApp app({1280, 900}, true);
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = app.ui().dom(std::nullopt, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector << ": " << found.dump());
+		CHECK(found[0].at("visible") == true);
+		CHECK(test::translatedTree(found[0]));
+	};
+	open(app);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-rack-empty").size() == 1; }));
+	audit("#instrument-rack");
+
+	const Json synth = app.call("track.add", {{"type", "instrument"}, {"name", "Synth"}, {"instrument", "testSynth"}});
+	const Json rack = app.call("track.add", {{"type", "rackInstrument"}, {"name", "Rack"}, {"instrument", ""}});
+	REQUIRE(
+		app.waitUntil([&] { return elements(app, row(synth)).size() == 1 && elements(app, row(rack)).size() == 1; }));
+	CHECK(elements(app, row(rack) + " .instrument-type")[0].at("text") == ui::pseudoLocalize("No Instrument"));
+	const Json found = test::selectOptions(app, "#instrument-find");
+	REQUIRE(found.size() == 2);
+	CHECK(found[0].at("text") == ui::pseudoLocalize("Find Instruments"));
+	click(app, row(synth) + " .instrument-quick-toggle");
+	const std::string value = row(synth) + " .instrument-quick-value";
+	REQUIRE(app.waitUntil([&] { return !elements(app, value).empty(); }));
+	CHECK(elements(app, row(synth) + " .instrument-quick-control[slot=3]")[0].at("text") ==
+		"4. " + ui::pseudoLocalize("No Parameter"));
+	audit("#instrument-rack");
+
+	// Input Options: without a routed MIDI track, then with one.
+	const std::string inputs = "#instrument-input-menu";
+	click(app, row(synth) + " .instrument-inputs");
+	REQUIRE(app.waitUntil([&] { return elements(app, inputs + ".open").size() == 1; }));
+	REQUIRE(elements(app, inputs + " .instrument-input-empty").size() == 1);
+	audit(inputs);
+	app.call("track.add", {{"type", "midi"}, {"name", "Keys <1>"}, {"output", synth.at("channel").at("id")}});
+	REQUIRE(app.waitUntil([&] { return elements(app, inputs + " .instrument-input-mute").size() == 1; }));
+	CHECK(elements(app, inputs + " .instrument-input-mute span[data-i18n-user]")[0].at("text") == "Keys <1>");
+	audit(inputs);
+	app.ui().key(std::nullopt, "Escape");
+
+	// The selector, with its collections and sort options.
+	const std::string selector = "#instrument-selector-menu";
+	click(app, row(synth) + " .instrument-selector");
+	REQUIRE(
+		app.waitUntil([&] { return elements(app, selector + ".open menuitem[instrument=testSynth]").size() == 1; }));
+	const Json search = elements(app, selector + " input.insert-search");
+	REQUIRE(search.size() == 1);
+	CHECK(search[0].at("attributes").at("placeholder") == ui::pseudoLocalize("Search"));
+	audit(selector);
+	app.ui().move(std::nullopt, {selector + " menuitem[submenu=collections]", 0, std::nullopt});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json sort = elements(app, selector + " .instrument-sort-vendor");
+			return sort.size() == 1 && sort[0].at("visible") == true;
+		}));
+	audit(selector);
+	app.ui().key(std::nullopt, "Escape");
+
+	rightClick(app, "#instrument-rack .instrument-section-title");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-rack-menu.open").size() == 1; }));
+	audit("#instrument-rack-menu");
 }

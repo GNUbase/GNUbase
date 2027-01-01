@@ -53,11 +53,12 @@ and panners' engine side is in [mixer.md](mixer.md).
   bus, but not the effect channels those tracks also send to. Each is a visibility change as `mixer.set` makes one.
 - **The Functions menu's channel commands** (pp. 462-463): `mixer.resetChannels` resets the equalizer, the inserts
   and the sends of the given channels and busses (of all of them, without `channels`), with solo and mute off, the
-  fader at 0 dB and the pan at the center, in one undo step. `mixer.saveChannels` writes the given audio channels'
+  fader at 0 dB, the pan at the center and the surround panner at its defaults, in one undo step. `mixer.saveChannels` writes the given audio channels'
   fader, pan, strip sections, sends and inserts, but not their routing, to a JSON file of its own
   (`gnubase-mixer-channels`), and `mixer.loadChannels` reads such a file and gives its channels' settings to the given
   channels in the order given, in one undo step, so that they load into any project; a saved send's destination
-  resolves by the name it had when saved, since ids are per project.
+  resolves by the name it had when saved, since ids are per project; one to a plugin's side-chain input stays while
+  that plugin is in its slot.
 - **Notes** (p. 497): the channel's notes (`channel.set` `notes`), which the inspector's notepad edits too
   ([inspector.md](inspector.md)). **Pictures** (p. 497): `track.set` `picture`, an image file (PNG, JPEG or SVG) that
   the mixer shows on the track's channel, or empty; a relative path is taken from the working folder and kept
@@ -77,7 +78,10 @@ only channels or busses, such as each step of a fader, panner or knob drag, it r
 and busses that `channel.changed` and `bus.changed` or `bus.volume.changed` bring into the project it read and updates
 only their strips, the Deactivate All buttons and the channel settings window's Go to Output, so that a drag follows
 the mouse however many tracks the project has (#1881). A
-control's last step answered, its strip shows the engine's value; a refused one reads the project again.
+control's last step answered, its strip shows the engine's value; a refused one reads the project again. Faders,
+panners, mute buttons, send levels and switches, direct routing switches and the strip sections' controls show what
+automation plays at the cursor (`automation.values`, [automation.md](automation.md), #2874) in place of the static
+values.
 
 ```
 .mixer
@@ -93,21 +97,29 @@ control's last step answered, its strip shows the engine's value; a refused one 
     #mixer-channel-count     Set Number of Channels, a value field between width- and width+
     #mixer-functions         Functions Menu, menu #mixer-functions-menu
     #mixer-left-zone         Show/Hide Left Zone (windows only)
+    #mixer-right-zone        Show/Hide Right Zone (windows only), where the control room shows (p. 520,
+                             control-room.md)
     #mixer-layout            Set up Window Layout, the setup pane #mixer-layout-pane
   .mixer-fader-section
     .mixer-locked-zone[side=left]    the strips the Zones tab locked to the left of the fader section
     .mixer-channels[channel-width][section-height]   the fader section, scrolled sideways, with the zoom steps
       .mixer-channel[sections=channel][channel=<id>][type=<type>]   a strip per channel it shows
-      .mixer-top                     the top row: .mixer-channel-name[color] (the track's color, .colored while it has
+      .mixer-top                     the top row: textdisplay.mixer-channel-name[color] (the track's color, .colored while it has
                                    one, .bright on a bright color) and on an audio or instrument track
                                    button[control=freeze] (Freeze Channel, .checked while the track is frozen)
       .mixer-picture[section=picture]   Pictures, hidden by default
       .mixer-routing[section=routing]   Routing (mixers only): select[param=input] (audio tracks), select[param=output], hidden by default
-      .mixer-pre, .mixer-eq, .mixer-strip   Pre, Equalizer and Strip (audio channels), hidden by default (channel-strip.md)
-      .mixer-inserts[section=inserts]   Inserts (audio channels), hidden by default: the shared insert rack
-                                        (.insert rows, plugin-slots.md)
+      .mixer-pre, .mixer-eq, .mixer-strip   Pre, Equalizer and Strip (audio channels), hidden by default (channel-strip.md);
+                                        .mixer-strip-header, contextmenu #mixer-chain-menu (strip presets)
+      .mixer-inserts[section=inserts]   Inserts (audio channels, top-level busses), hidden by default (insert rack)
+                                        (.insert rows, plugin-slots.md) below .mixer-inserts-header,
+                                        contextmenu #mixer-chain-menu (FX chain presets)
       .mixer-sends[section=sends]       Sends (audio channels), hidden by default (routing.md)
+      .mixer-cue-sends[section=cueSends]   Cue Sends (audio channels; mixer windows and channel settings only), hidden
+                                        by default (control-room.md)
       .mixer-direct-routing[section=directRouting]   Direct Routing (audio channels), hidden by default (routing.md)
+      .mixer-device-panel[section=devicePanel]   Device Panel (not in the channel settings), hidden by default: a panel
+                                        of the MIDI device the channel names (midi-devices.md)
       .mixer-quick-controls[section=quickControls]   Quick Controls, hidden by default (quick-controls.md):
         .mixer-quick-controls-header, contextmenu #mixer-quickcontrols-menu (combined or separate view, Show Automated
         QC Assignments), .mixer-quick-control
@@ -115,20 +127,29 @@ control's last step answered, its strip shows the engine's value; a refused one 
       .mixer-fader[section=fader]       Fader: the panner (.mixer-pan), M, S and L (button[control], solo-mute-listen.md), the fader and .mixer-volume
         .mixer-automation              R, W and T (button[control=read], [control=write], [control=trim], automation.md)
         button.mixer-edit               Edit Channel Settings on a track's channel (channel-settings.md)
-      .mixer-latency[section=latency]  Channel Latency (audio channels), hidden by default: .mixer-latency-value, the total in ms,
-        and button.mixer-latency-overview, Open Channel Latency Overview (#119, latency-and-monitoring.md)
+      .mixer-latency[section=latency]  Channel Latency (audio channels and busses), hidden by default:
+        .mixer-latency-value, the total in ms, and button.mixer-latency-overview, Open Channel Latency Overview (#119,
+        latency-and-monitoring.md)
 ```
 
-- **Inserts** (p. 477, [plugin-slots.md](plugin-slots.md)): the shared `ui::InsertRack` rack in the audio channels'
-  strips, hidden by default until Set up Window Layout shows it. Its menus are `#mixer-effect-menu` and
-  `#mixer-insert-menu`.
+Pre, Inserts, Equalizer, Strip, Sends, Cue Sends and Direct Routing are in the DOM from the start, but empty: a strip
+gets a section's controls when the section is first shown (#3177), so a selector such as `[param="sends.1.level"]`
+matches nothing before that.
+
+- **Inserts** (p. 477, [plugin-slots.md](plugin-slots.md)): the shared `ui::InsertRack` rack in the strips of audio
+  channels and top-level busses, hidden by default until Set up Window Layout shows it. Its menus are
+  `#mixer-effect-menu`, `#mixer-insert-menu`, `#mixer-preset-menu` and, on the section's header
+  (`.mixer-inserts-header`, p. 478), `#mixer-chain-menu` with the FX chain presets.
 - **Channels** (p. 438): the input busses first, then the channels of the tracks from top to bottom (audio,
   instrument, MIDI, group and effect tracks, and folders with a group channel), then the output busses, as in the
   reference, where input and output channels have fixed places. MIDI channels have mute and solo but no fader; busses
-  have a fader but no mute or solo (p. 440). The fader goes from -60 dB to the project's maximum volume, linear in dB
-  until the channel strip's dB law (#107); its value and dB text show the channel's volume, and a bus's its bus volume
-  (`bus.set` `volume`, which the engine applies to the bus in the graph and saves with the project,
-  [busses.md](busses.md)).
+  have a fader but no mute or solo (p. 440). The fader goes from silence to the project's maximum volume on the
+  volume scale ([widgets.md](widgets.md), #2916), with 0 dB at three quarters of its travel. Its marks
+  (`.mixer-fader-scale`: the maximum volume, 0, -6, -12, -24 and -48 dB) stand to its left at the heights of its cap,
+  except on the narrowest strips, which have no room for them; the marks to its right are the meter's, on the meter's
+  own scale. Its value and dB text show the channel's volume, and a bus's its bus volume (`bus.set` `volume`, which the
+  engine applies to the bus in the graph and saves with the project, [busses.md](busses.md)). A double click on the dB
+  text types the volume, -inf for silence, as one undo step (#2919).
 - **Read, Write and Trim Automation** (pp. 870–871, 888, #122): the strip of a channel of a track has R, W and T
   (`.mixer-automation button[control=read]`, `[control=write]` and `[control=trim]`, icons `track-read-automation.svg`,
   `track-write-automation.svg` and `track-trim-automation.svg`). R shows `.checked` while every automation lane of the
@@ -141,8 +162,12 @@ control's last step answered, its strip shows the engine's value; a refused one 
   enabling it (p. 871) in the same undo step. T shows `track.set`'s `trimAutomation` as `.checked`, is disabled on a
   track without a channel, and a click sends `track.set` to switch it; the themes color it in the warning color while
   on, and it stays hidden until the user setting `mixer.showTrimAutomation` (off by default) or the Set up Window Layout
-  pane's Trim Automation toggle shows it, so the default strips keep R and W alone. Busses have no R, W or T
-  ([automation.md](automation.md)).
+  pane's Trim Automation toggle shows it, so the default strips keep R and W alone. Input and output busses have R and W
+  without T (#2339): R switches the `read` of every lane of the bus, its pre, equalizer and strip parameters and an
+  output bus's direct routing switches, in one undo step and is disabled without lanes;
+  W (`.checked` with `bus.set`'s `writeAutomation`, `.writing` while a lane of the bus writes) sends `bus.set`, or
+  `automation.punchOut` of the bus on a click while writing ([channel-strip.md](channel-strip.md),
+  [automation.md](automation.md)).
 - **Freeze Channel** (pp. 220, 991–993): the strip of an audio or instrument track has F beside its name
   (`.mixer-top button[control=freeze]`), lit (`.checked`) while the track plays its freeze file. A click opens the
   Freeze Channel Options dialog for the strip's track in the mixer's own window, or the Unfreeze Channel Options
@@ -172,6 +197,18 @@ control's last step answered, its strip shows the engine's value; a refused one 
   channel that isn't selected selects it alone, for its context menu. A channel of a link group that links the selection
   takes the group's channels along, into the selection and out of it, and a Shift-click range those of every channel in
   it (p. 460, [link-groups.md](link-groups.md)).
+- **Sync Selection in Project Window and Mixer** (p. 1600), the user setting `ui.syncSelection`, on by default: selecting
+  channels in the lower zone's mixer or a mixer window selects their tracks in the project window and their channels in
+  the other mixers, and selecting tracks selects their channels in all of them. `MixerActions::selected` reports what the
+  user selected, `Mixer::selectTracks` takes the track selection without reporting it, and `AppUi::syncMixers` hands it
+  on once a step after tracks were selected, also the same ones again (a mixer may show a bus instead), so nothing goes
+  round in circles and no project is read. Tracks and channels that the
+  other side hides or doesn't have (a bus, a track without a channel) are skipped there; when nothing is left, the
+  selection there stays, so selecting only a bus, in a mixer or by its row in the track list, keeps the other side's. With Scroll to Selected Channel on, the
+  first selected track's strip scrolls into view. A mixer that opens starts with the track selection.
+- **Renaming.** A double click on a strip's name, or on the channel settings window's, edits it in place (a
+  `<textdisplay>`, [widgets.md](widgets.md)): Return or leaving the field sends `track.set` `name`, or `bus.set` for a
+  bus; Escape or an empty name keeps the old one. A drag in the field selects text, one of the name reorders.
 - **Visibility and filter** (pp. 442, 454–456). The channel type filter's menu has a check item per type; the agents'
   menu has Show All Channels, Show Only Selected Channels and Hide Selected Channels (disabled while nothing is
   selected), which send `mixer.set` for the hidden set; Show Channels for Tracks with Data, at the Cursor Position and
@@ -218,7 +255,9 @@ control's last step answered, its strip shows the engine's value; a refused one 
   Constrain Delay Compensation ([latency-and-monitoring.md](latency-and-monitoring.md)), the user setting
   `audio.constrainLatency`; and EQ/Filter Transition, a submenu whose Soft and Quick items set the user setting
   `audio.eqTransition` and are checked as it says: there the strips' cut filters and equalizers take their changes at
-  once instead of gliding ([channel-strip.md](channel-strip.md)). Direct Routing: Summing Mode (pp. 492, 494), a toggle
+  once instead of gliding ([channel-strip.md](channel-strip.md)). Control Room Cue Channels (p. 462), a submenu per cue
+  mix (`#mixer-cue-channels-menu`) that switches its cue channel on and off and asks for its level or click pan in the
+  cue value dialog ([control-room.md](control-room.md)). Direct Routing: Summing Mode (pp. 492, 494), a toggle
   that sets Summing Mode for every selected audio channel and output bus with direct routing in one undo step, enabled
   while one is selected and checked while all of them sum ([routing.md](routing.md)). Save Selected Channels and Load
   Selected Channels open the file dialog in the mixer's window and then send `mixer.saveChannels` or
@@ -227,10 +266,11 @@ control's last step answered, its strip shows the engine's value; a refused one 
   Link Mixer Windows (p. 462) sends `mixer.set` `linked` and is checked while the window is linked, and is not in the
   lower zone's menu. Global Meter Settings has the items of a meter's context menu (Hold Peaks, Hold Forever, the meter
   position and Reset Meters, p. 467), which follow the meter settings in both menus.
-- **Set up Window Layout** (p. 439): the setup pane ([docking.md](docking.md)) shows and hides the left zone (in a
-  window) and the strips' sections Pictures, Routing, Pre, Equalizer, Strip, Sends, Quick Controls, Notepad and Fader,
-  and reorders them, with Show All, Reset All and presets ([docking.md](docking.md)). Its Trim Automation toggle sets
-  the user setting `mixer.showTrimAutomation` (off by default), which shows the strips' Trim Automation button
+- **Set up Window Layout** (p. 439): the setup pane ([docking.md](docking.md)) shows and hides the left and right
+  zones (in a window) and the strips' sections Pictures, Routing, Pre, Equalizer, Strip, Sends, Cue Sends (in a
+  window), Direct Routing, Device Panel, Quick Controls, Notepad and Fader, and reorders them, with Show All, Reset
+  All and presets ([docking.md](docking.md)). Its Trim Automation toggle sets the user setting
+  `mixer.showTrimAutomation` (off by default), which shows the strips' Trim Automation button
   ([automation.md](automation.md)). In a window it also shows and hides the menu bar, GNUbase's own addition for
   platforms whose title bar has no Show Menu Bar item (p. 55; the reduced menus are in [main-menu.md](main-menu.md)).
   The layout is the user setting `ui.layout`, per window (`mixer1` to `mixer4`, and `project` for the lower zone's).
@@ -280,21 +320,22 @@ control's last step answered, its strip shows the engine's value; a refused one 
   changes, so a note still being typed counts as one. Another project that came in the meantime (`project.reset`) drops
   it, as the inspector does. The picture section shows the track's picture (an `<img>`, or an `<svg>` for SVG files); a
   double click opens the OS's file dialog for a picture, in the mixer's window, then `track.set`.
-- **Channel Latency** (pp. 498-499, #119, [latency-and-monitoring.md](latency-and-monitoring.md)): an audio channel's
-  strip has a Channel Latency section, hidden by default and shown from the Set up Window Layout pane. Its readout
-  (`.mixer-latency-value`) shows the channel's total latency in ms, with the samples in its tooltip, from the engine's
-  `channel.latency`, which the mixer reads when the project, a slot's plugin, latency constraining or the channel's
-  slots, strip limiter or record enable change; while the total is 0, the section's Open Channel Latency Overview button
-  (`.mixer-latency-overview`) is disabled, as the overview is available only if latencies are present (p. 498). The
-  button opens the Channel Latency Overview dialog (`resources/ui/channel-latency.rml`) for the channel: one row per
-  source of its `channel.latency` — its name (marked `(*)` in its low-latency mode, `(**)` turned off by latency
-  constraining), its type (insert effect, channel strip module or panner), its latency in ms and in samples — and a
-  Total Channel Latency row.
+- **Channel Latency** (pp. 498-499, #119, [latency-and-monitoring.md](latency-and-monitoring.md)): an audio channel's or
+  a bus's strip has a Channel Latency section, hidden by default and shown from the Set up Window Layout pane. Its
+  readout (`.mixer-latency-value`) shows the channel's or bus's total latency in ms, with the samples in its tooltip,
+  from the engine's `channel.latency`, which the mixer reads when the project, a slot's plugin, latency constraining or
+  the channel's slots, strip limiter or record enable change, or a bus's slots or limiter change; while the total is 0,
+  the section's Open Channel Latency Overview button (`.mixer-latency-overview`) is disabled, as the overview is
+  available only if latencies are present (p. 498). The button opens the Channel Latency Overview dialog
+  (`resources/ui/channel-latency.rml`) for the channel or bus: one row per source of its `channel.latency` — its name,
+  its type (insert effect, channel strip module or panner), its latency in ms (an insert's marked `(*)` if its plugin
+  has a low-latency mode, `(**)` if not) and in samples — and a Total Channel Latency row.
 
 ## Windows and the lower zone
 
-- **Mixer windows** (pp. 437–438): `resources/ui/mixer.rml`, a docking window with the left zone and the main zone
-  with the mixer. `window.mixer` (F3, Studio > Mixer) opens the first one in a window of its own, or closes it;
+- **Mixer windows** (pp. 437–438): `resources/ui/mixer.rml`, a docking window with the left zone, the main zone
+  with the mixer, and the right zone, where the control room shows (p. 520, [control-room.md](control-room.md)).
+  `window.mixer` (F3, Studio > Mixer) opens the first one in a window of its own, or closes it;
   `window.mixer2` to `window.mixer4` (Studio > Mixer 2 to 4) the others, each with its own view and layout. Like every
   window, each opens on any monitor and renders at its monitor's scale (architecture.md, "UI shell"). The left zone
   has the Visibility, History and Snapshots tabs at the top of its left zone (`mixer1Visibility` to
@@ -342,10 +383,9 @@ below their -60 dB end to silence: the UI keeps each bar's level and lowers it b
 
 ## Not yet
 
-The right zone; the channel overview and the meter bridge; channel visibility configurations, the transport buttons of
+The channel overview and the meter bridge; channel visibility configurations, the transport buttons of
 the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and the
-Functions menu's other items (pp. 461-462): Link Sections to Configurations, Control Room Cue Channels and After Fader
-Listen Mode. The windows' places are kept in `ui.layout` and
+Functions menu's other items (pp. 461-462): Link Sections to Configurations and After Fader Listen Mode. The windows' places are kept in `ui.layout` and
 workspaces ([workspaces.md](workspaces.md)).
 
 ## Checks
@@ -362,7 +402,7 @@ workspaces ([workspaces.md](workspaces.md)).
   between the locators, and those connected to a channel; notes and pictures as undo steps, copied with a track, saved
   and loaded; a picture embedded in the file and extracted next to it once the original is gone, kept by
   `media.cleanup`, and referred to relative to the file when not embedded, so it loads from a folder that moved.
-- `tests/mixerwindow_tests.cpp`: the mixer's R and W buttons on a track's strip, and none on busses: R switches every
+- `tests/mixerwindow_tests.cpp`: the mixer's R and W buttons on a track's strip, and on busses without T: R switches every
   lane's read flag in one undo step and is disabled without lanes; W switches the track's write enable, turns reading on
   for existing lanes, shows enabled and writing, punches out on a click while writing, shows plugin-only writing
   inverted, and follows another client's changes (#122). The Trim Automation button is hidden until
@@ -401,11 +441,11 @@ workspaces ([workspaces.md](workspaces.md)).
   the strip made again shows the engine's volume; a strip made again while its fader's step is in flight shows the
   engine's volume at once, not the widget's default. The lower zone's mixer in the default theme, with colored and plain
   names, is compared with the golden image `lower-zone-mixer.png`.
-  The Channel Latency section, shown from the setup pane, reads the channel's total latency from `channel.latency`
-  as a limiter in a slot reports its 1 ms and the strip's limiter adds its look-ahead, the Open Channel Latency
-  Overview button opens the dialog with the insert and panner rows and the total in ms and samples and is disabled
-  while there is no latency (#119, [latency-and-monitoring.md](latency-and-monitoring.md),
-  `tests/channellatency_tests.cpp`).
+  The Channel Latency section, shown from the setup pane, reads a channel's or a bus's total latency from
+  `channel.latency` as a limiter in a slot reports its 1 ms and the strip's limiter adds its look-ahead, the Open
+  Channel Latency Overview button opens the dialog with the insert and panner rows and the total in ms and samples and
+  is disabled while there is no latency (#119, [latency-and-monitoring.md](latency-and-monitoring.md),
+  `tests/channellatency_tests.cpp`). On an output bus its readout turns off when latency constraining does.
 - `tests/inserts_ui_tests.cpp` checks the mixer's Inserts section: hidden until Set up Window Layout shows it, the
   shared rack's effect selector, control panel, bypass, deactivate, split destinations and slot context menu, the same
   rack in the channel settings window replacing an effect in one undo step, and its pseudo-localization audit.
@@ -422,10 +462,11 @@ workspaces ([workspaces.md](workspaces.md)).
   refusing MIDI and VCA channels, busses and files that aren't a mixer channel settings file; and the Functions menu's
   Scroll to Selected Channel toggle, which displays and selects a channel picked on the Visibility tab, Reset Mixer
   Channels on the selection or on every channel, Save and Load Selected Channels through the file dialog in the mixer's
-  window, and EQ/Filter Transition, whose Quick item saves the user setting `audio.eqTransition` and whose checks follow
-  it when the engine changes it. The Quick Controls section header's Show Quick Controls as menu switches its strips
-  between combined and separate layouts, its Show Automated QC Assignments opens the strip's automated parameters'
-  automation tracks without an undo step, and the header and menu are translated in pseudo mode.
+  window, and EQ/Filter Transition, whose Soft and Quick items save the user setting `audio.eqTransition`, whose checks
+  follow it when the engine changes it, and whose item already set keeps its mark when clicked. The Quick Controls
+  section header's Show Quick Controls as menu switches its strips between combined and separate layouts, its Show
+  Automated QC Assignments opens the strip's automated parameters' automation tracks without an undo step, and the
+  header and menu are translated in pseudo mode.
 - `tests/mixerwindow_tests.cpp`: Shift+Alt routing with the mouse and the keyboard, including a bus already selected, No
   Bus, plain choices after modified ones, mixed channel selections, MIDI outputs, one-step undo and redo, routing to a
   selected group while it keeps its output, and skipping a selected audio input whose own list excludes the source.
@@ -451,11 +492,19 @@ workspaces ([workspaces.md](workspaces.md)).
   where the first one's visible channels end, scrolling either one moves the other by the same amount, hiding a
   channel or a type reaches both windows, a channel locked in one window doesn't shift the chain, and the lower
   zone's mixer stays unlinked.
-
+- `tests/mixercontrols_ui_tests.cpp`: the volume scale (#2916): the fader's cap at a few levels, drags to the bottom,
+  which render silence, its marks at the cap's heights, the wheel around it, Ctrl-click and Shift, and the same for a
+  send level knob; linked channels' offsets through silence; a knob's tooltip with its value at rest, dragged, turned
+  and changed with the keyboard, and values typed into knobs and under the fader (#2919); the equalizer's curve display
+  and the gain reduction bars ([channel-strip.md](channel-strip.md)).
 - `tests/mixerwindow_tests.cpp`: a strip's name is bright at the threshold colors (`#757575` not bright, `#767676` and
   upper-case `#F0E060` bright); a track color that isn't `#rrggbb` counts as no color on the track's mixer strip; and
   the mixer's Mute and Solo show their click at once while the engine is held, keep it against a project read from
   before the clicks, switch back on a second click, and show the engine's state again after a refused command.
+- `tests/trackselection_ui_tests.cpp`: Sync Selection in Project Window and Mixer, both ways
+  ([track-list.md](track-list.md)).
+- `tests/mixerwindow_tests.cpp`: a track's and a bus's name typed into their strips and the channel settings window,
+  applied with Return, on leaving the field and when the strip goes, kept with Escape and an empty name, and undone.
 - `tests/mixerwindow_tests.cpp`: Select Channel/Track on Solo (`ui.selectOnSolo`) selects the channel on a click on Solo
   only while the preference is on, and off leaves the selection, also a multi-selection, as it is.
 - `tests/mixerwindow_tests.cpp`: the Direct Routing section shows with Set up Window Layout, slot 1 mirrors and is the
@@ -464,3 +513,6 @@ workspaces ([workspaces.md](workspaces.md)).
   slot 1's destination changes the output, and another client's change shows (see [routing.md](routing.md)).
 - `tests/mixerwindow_tests.cpp`: `window.lowerZoneMixer` brings the lower zone mixer's window to the front while the
   panel is in a window of its own, and its description says so.
+- `tests/mixerwindow_tests.cpp`: the window's toolbar, its audio, MIDI, VCA and bus strips with every section shown, its
+  menus and pop-up menus, and its Visibility, Zones, History and Snapshots tabs are audited in pseudo mode, with
+  channel, track, bus, group, snapshot and parameter names as user data and fixed options still checked.

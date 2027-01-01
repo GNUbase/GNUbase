@@ -11,6 +11,8 @@
 #include "pluginterfaces/base/funknownimpl.h"
 #include "pluginterfaces/base/ibstream.h"
 #include "pluginterfaces/base/ipluginbase.h"
+#include "pluginterfaces/gui/iplugview.h"
+#include "pluginterfaces/gui/iplugviewcontentscalesupport.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivstchannelcontextinfo.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
@@ -21,15 +23,22 @@
 #include "pluginterfaces/vst/ivstmessage.h"
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
 #include "pluginterfaces/vst/ivstmidilearn.h"
+#include "pluginterfaces/vst/ivstmidimapping2.h"
 #include "pluginterfaces/vst/ivstnoteexpression.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
+#include "pluginterfaces/vst/ivstparameterfunctionname.h"
 #include "pluginterfaces/vst/ivstpluginterfacesupport.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 #include "pluginterfaces/vst/ivstunits.h"
 #include "pluginterfaces/vst/vstspeaker.h"
+#include "testutils/cocoaview.h"
+#ifdef __linux__
+#include "waylandview.h"
+#endif
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -37,7 +46,10 @@
 #include <cstring>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace
@@ -51,6 +63,11 @@ namespace
 
 	const vst::TUID g_componentId = INLINE_UID(0x6E7A2B11, 0x4C3D4E5F, 0x8A9B0C1D, 0x2E3F4051);
 	const vst::TUID g_controllerId = INLINE_UID(0x1F2E3D4C, 0x5B6A7988, 0x97A6B5C4, 0xD3E2F100);
+	// With IMidiMapping2 (g_midi2ClassId)
+	const vst::TUID g_midi2ComponentId = INLINE_UID(0x6E7A2B11, 0x4C3D4E5F, 0x8A9B0C1D, 0x2E3F4052);
+	const vst::TUID g_midi2ControllerId = INLINE_UID(0x1F2E3D4C, 0x5B6A7988, 0x97A6B5C4, 0xD3E2F101);
+	// Without a component state (g_statelessClassId), with the first controller
+	const vst::TUID g_statelessComponentId = INLINE_UID(0x6E7A2B11, 0x4C3D4E5F, 0x8A9B0C1D, 0x2E3F4053);
 	constexpr std::array<double, 3> g_programGains{0.5, 1.0, 0.25}; // normalized Gain of each program
 	constexpr std::array<const char*, 3> g_programNames{"Init", "Loud", "Quiet"};
 	constexpr std::array<const char*, 3> g_modeNames{"Clean", "Invert", "Mute"};
@@ -101,16 +118,18 @@ namespace
 		sv::IComponentHandler* handler = nullptr;
 	};
 
-	// The component state: the magic number and the normalized values of Gain to Program.
+	// The component state: the magic number and the normalized values of Gain to Program and of the low-latency mode.
 	struct ComponentState
 	{
 		std::array<double, Program + 1> values{0.5, 0.0, 0.0, 0.064, 0.0};
+		double lowLatency = 0.0;
 
 		bool write(vst::IBStream* stream)
 		{
 			int32_t magic = g_componentMagic;
 			return stream->write(&magic, sizeof(magic)) == kResultOk &&
-				stream->write(values.data(), static_cast<vst::int32>(sizeof(values))) == kResultOk;
+				stream->write(values.data(), static_cast<vst::int32>(sizeof(values))) == kResultOk &&
+				stream->write(&lowLatency, sizeof(lowLatency)) == kResultOk;
 		}
 
 		bool read(vst::IBStream* stream)
@@ -124,7 +143,11 @@ namespace
 			if (stream->read(read.data(), static_cast<vst::int32>(sizeof(read)), &count) != kResultOk ||
 				count != static_cast<vst::int32>(sizeof(read)))
 				return false;
+			double low = 0.0;
+			if (stream->read(&low, sizeof(low), &count) != kResultOk || count != sizeof(low))
+				return false;
 			values = read;
+			lowLatency = low;
 			return true;
 		}
 	};
@@ -136,6 +159,8 @@ namespace
 								vst::U::Indirectly<vst::IPluginBase>>
 	{
 	public:
+		explicit Component(bool midi2, bool stateless = false) : m_midi2(midi2), m_stateless(stateless) {}
+
 		// IPluginBase
 		tresult PLUGIN_API initialize(vst::FUnknown* context) override
 		{
@@ -151,7 +176,7 @@ namespace
 		// IComponent
 		tresult PLUGIN_API getControllerClassId(vst::TUID classId) override
 		{
-			std::memcpy(classId, g_controllerId, sizeof(vst::TUID));
+			std::memcpy(classId, m_midi2 ? g_midi2ControllerId : g_controllerId, sizeof(vst::TUID));
 			return kResultOk;
 		}
 		tresult PLUGIN_API setIoMode(sv::IoMode /*mode*/) override { return kResultOk; }
@@ -207,7 +232,7 @@ namespace
 		{
 			if (state != 0)
 			{
-				m_latency = latencyOf(m_state.values[Latency]);
+				m_latency = getLatencySamples();
 				for (std::vector<float>& line : m_delay)
 					line.assign(g_maxLatency + 1, 0.0f);
 				m_position = 0;
@@ -224,10 +249,14 @@ namespace
 
 		tresult PLUGIN_API setState(vst::IBStream* state) override
 		{
+			if (m_stateless)
+				return vst::kNotImplemented;
 			return m_state.read(state) ? kResultOk : kResultFalse;
 		}
 		tresult PLUGIN_API getState(vst::IBStream* state) override
 		{
+			if (m_stateless)
+				return vst::kNotImplemented;
 			return m_state.write(state) ? kResultOk : kResultFalse;
 		}
 
@@ -260,12 +289,16 @@ namespace
 			return kResultOk;
 		}
 
+		// The MIDI 2 class says that it takes 64-bit samples too, which the host only reports.
 		tresult PLUGIN_API canProcessSampleSize(vst::int32 size) override
 		{
-			return size == sv::kSample32 ? kResultTrue : kResultFalse;
+			return size == sv::kSample32 || (m_midi2 && size == sv::kSample64) ? kResultTrue : kResultFalse;
 		}
 
-		vst::uint32 PLUGIN_API getLatencySamples() override { return latencyOf(m_state.values[Latency]); }
+		vst::uint32 PLUGIN_API getLatencySamples() override
+		{
+			return m_state.lowLatency >= 0.5 ? 0 : latencyOf(m_state.values[Latency]);
+		}
 		tresult PLUGIN_API setupProcessing(sv::ProcessSetup& setup) override
 		{
 			m_setupMode = setup.processMode;
@@ -301,6 +334,14 @@ namespace
 				render(data);
 			else
 				applyChanges(std::numeric_limits<vst::int32>::max());
+			if (m_programChanged)
+			{
+				// What the program set, or changes after it in the same call.
+				const vst::int32 offset = m_changes[m_changeCount - 1].offset;
+				output(data, Gain, offset, m_state.values[Gain]);
+				output(data, Mode, offset, m_state.values[Mode]);
+				m_programChanged = false;
+			}
 			return kResultOk;
 		}
 
@@ -388,7 +429,13 @@ namespace
 				if (change.id <= Program)
 					m_state.values[change.id] = change.value;
 				if (change.id == Program)
+				{
 					m_state.values[Gain] = g_programGains[static_cast<size_t>(programIndex(change.value))];
+					m_state.values[Mode] = 0.0; // which the controller learns from the process call only
+					m_programChanged = true;
+				}
+				if (change.id == LowLatency)
+					m_state.lowLatency = change.value;
 				if (change.id == Layout)
 					m_wantMono = change.value >= 0.5;
 				if (change.id == AudioEdit && change.value >= 0.5 && m_handler != nullptr)
@@ -425,12 +472,65 @@ namespace
 				if (event.type == sv::Event::kNoteExpressionValueEvent &&
 					event.noteExpressionValue.typeId == sv::kTuningTypeID)
 					output(data, LastTuning, event.sampleOffset, event.noteExpressionValue.value);
+				if (event.type == sv::Event::kNoteExpressionIntValueEvent &&
+					event.noteExpressionIntValue.typeId >= sv::kMidi2NoteOnAttributeStart &&
+					event.noteExpressionIntValue.typeId <= sv::kMidi2NoteOnAttributeEnd)
+				{
+					output(data, LastAttributeType, event.sampleOffset,
+						static_cast<double>(event.noteExpressionIntValue.typeId - sv::kMidi2NoteOnAttributeStart) /
+							32.0);
+					output(data, LastAttributeData, event.sampleOffset,
+						static_cast<double>(event.noteExpressionIntValue.value & 0xFFFFU) / 65535.0);
+				}
+				if (event.type == sv::Event::kNoteExpressionIntValueEvent &&
+					event.noteExpressionIntValue.typeId >= sv::kMidi2AssignablePerNoteControllerStart &&
+					event.noteExpressionIntValue.typeId <= sv::kMidi2RegisteredPerNoteControllerEnd)
+					output(data, LastAttributeData, event.sampleOffset,
+						static_cast<double>(event.noteExpressionIntValue.value) / 4294967295.0);
+				if (event.type == sv::Event::kNoteOnEvent && event.noteOn.pitch == g_brokenExpressionsKey)
+					sendBrokenExpressions(data, event);
 				// Every event comes back on the output bus, as it came in.
 				if (data.outputEvents != nullptr)
 				{
 					event.busIndex = 0;
 					data.outputEvents->addEvent(event);
 				}
+			}
+		}
+
+		// Expressions of a note out of their ranges or without a number, as a broken plugin might send them.
+		static void sendBrokenExpressions(sv::ProcessData& data, const sv::Event& note)
+		{
+			if (data.outputEvents == nullptr)
+				return;
+			constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+			const std::array<std::pair<sv::NoteExpressionTypeID, double>, 6> values{
+				{{sv::kVolumeTypeID, -1.0}, {sv::kTuningTypeID, 1.5}, {sv::kPanTypeID, nan},
+					{sv::kPanTypeID, std::numeric_limits<double>::infinity()}, {sv::kCustomStart, 2.0},
+					{sv::kCustomStart, nan}}};
+			sv::Event event{};
+			event.sampleOffset = note.sampleOffset;
+			event.type = sv::Event::kNoteExpressionValueEvent;
+			for (const auto& [type, value] : values)
+			{
+				event.noteExpressionValue.typeId = type;
+				event.noteExpressionValue.noteId = note.noteOn.noteId;
+				event.noteExpressionValue.value = value;
+				data.outputEvents->addEvent(event);
+			}
+			event.type = sv::Event::kNoteExpressionIntValueEvent;
+			event.noteExpressionIntValue.typeId = sv::kMidi2RegisteredPerNoteControllerStart + 3;
+			event.noteExpressionIntValue.noteId = note.noteOn.noteId;
+			event.noteExpressionIntValue.value = vst::uint64{1} << 40U; // more than the controller's 32 bits
+			data.outputEvents->addEvent(event);
+			event.type = sv::Event::kPolyPressureEvent;
+			for (const float pressure : {3.0f, std::numeric_limits<float>::quiet_NaN()})
+			{
+				event.polyPressure.channel = note.noteOn.channel;
+				event.polyPressure.pitch = note.noteOn.pitch;
+				event.polyPressure.pressure = pressure;
+				event.polyPressure.noteId = note.noteOn.noteId;
+				data.outputEvents->addEvent(event);
 			}
 		}
 
@@ -468,8 +568,11 @@ namespace
 
 		vst::IPtr<sv::IHostApplication> m_host;
 		sv::IComponentHandler* m_handler = nullptr; // the controller's, which outlives processing
+		const bool m_midi2;
+		const bool m_stateless;
 		vst::int32 m_setupMode = -1;
 		bool m_wantMono = false;
+		bool m_programChanged = false; // in this process call
 		ComponentState m_state;
 		std::array<sv::SpeakerArrangement, 2> m_inputs{sv::SpeakerArr::kStereo, sv::SpeakerArr::kStereo};
 		sv::SpeakerArrangement m_output = sv::SpeakerArr::kStereo;
@@ -484,15 +587,240 @@ namespace
 		uint32_t m_notes = 0;
 	};
 
-	// ---- The controller: parameters, units, programs, key switches, MIDI mapping, edits ----
+	int g_menuTargets = 0;     // of all controllers
+	int g_menuTargetsLeft = 0; // those that lived when a controller terminated: the host must have let go of them
 
-	class Controller final : public vst::U::Implements<
-								 vst::U::Directly<sv::IEditController, sv::IUnitInfo, sv::IMidiMapping,
-									 sv::IConnectionPoint, sv::IKeyswitchController, sv::ChannelContext::IInfoListener>,
-								 vst::U::Indirectly<vst::IPluginBase>>
+	// The target of the controller's own entry in the host's menu: reports its tag in MenuResult.
+	class OwnMenuTarget final : public vst::U::Implements<vst::U::Directly<sv::IContextMenuTarget>>
 	{
 	public:
-		Controller()
+		explicit OwnMenuTarget(std::string& result) : m_result(result) { ++g_menuTargets; }
+		~OwnMenuTarget() override { --g_menuTargets; }
+		OwnMenuTarget(const OwnMenuTarget&) = delete;
+		OwnMenuTarget& operator=(const OwnMenuTarget&) = delete;
+
+		tresult PLUGIN_API executeMenuItem(vst::int32 tag) override
+		{
+			m_result += ";mine=" + std::to_string(tag);
+			return kResultOk;
+		}
+
+	private:
+		std::string& m_result;
+	};
+
+	// ---- The editor: a view without a window that logs what its host does ----
+
+	class View;
+
+	// What the controller and its view share: the log outlives the view.
+	struct ViewState
+	{
+		std::string log;
+		View* view = nullptr; // while it exists
+		ViewAsk ask = AskPlain;
+		std::chrono::milliseconds delay{0};
+		vst::IPtr<sv::IHostApplication> host;
+		ViewOnWayland onWayland = WaylandPlain;
+		bool fixed = false;
+#ifdef __linux__
+		int showing = 0;                         // WaylandNoWindow's count
+		vst::IPtr<vst::IWaylandHost> connection; // WaylandEarly's
+#endif
+	};
+
+	class View final
+		: public vst::U::Implements<
+			  vst::U::Directly<vst::IPlugView, vst::IPlugViewContentScaleSupport, vst::Linux::ITimerHandler>>
+	{
+	public:
+		explicit View(std::shared_ptr<ViewState> state) : m_state(std::move(state))
+		{
+			std::this_thread::sleep_for(m_state->delay);
+			m_state->view = this;
+			log("view");
+		}
+		~View() override
+		{
+			m_state->view = nullptr;
+			log("gone");
+		}
+		View(const View&) = delete;
+		View& operator=(const View&) = delete;
+
+		void askFor(vst::int32 width, vst::int32 height)
+		{
+			if (m_state->ask == AskAfterResizing)
+			{
+				m_width = width;
+				m_height = height;
+			}
+			vst::ViewRect rect(0, 0, width, height);
+			bool taken = false;
+			const auto ask = [&] { taken = m_frame != nullptr && m_frame->resizeView(this, &rect) == kResultTrue; };
+			if (m_state->ask == AskOnThread)
+				std::thread(ask).join();
+			else
+				ask();
+			log(taken ? "asked=1" : "asked=0");
+		}
+
+		tresult PLUGIN_API isPlatformTypeSupported(vst::FIDString type) override
+		{
+			return std::strcmp(type, vst::kPlatformTypeHWND) == 0 || std::strcmp(type, vst::kPlatformTypeNSView) == 0 ||
+					std::strcmp(type, vst::kPlatformTypeX11EmbedWindowID) == 0 ||
+#ifdef __linux__
+					std::strcmp(type, vst::kPlatformTypeWaylandSurfaceID) == 0
+#else
+					false
+#endif
+				? kResultTrue
+				: kResultFalse;
+		}
+		tresult PLUGIN_API attached(void* parent, vst::FIDString type) override
+		{
+			std::this_thread::sleep_for(m_state->delay);
+			log("attach=" + std::string(type) + ":" + std::to_string(reinterpret_cast<uintptr_t>(parent)));
+#ifdef __linux__
+			m_onWayland = std::strcmp(type, vst::kPlatformTypeWaylandSurfaceID) == 0;
+			if (m_onWayland && !showsOnWayland(parent != nullptr))
+				return kResultTrue;
+#endif
+#ifdef __APPLE__
+			if (std::strcmp(type, vst::kPlatformTypeNSView) == 0)
+				m_cocoaView = gnubase::test::addCocoaView(parent, m_width, m_height);
+#endif
+			// Only a Linux host has a run loop for its editors.
+			m_runLoop = vst::U::cast<vst::Linux::IRunLoop>(m_frame);
+			if (m_runLoop != nullptr)
+				m_runLoop->registerTimer(this, 1);
+#ifdef __linux__
+			if (m_onWayland)
+			{
+				vst::IPtr<vst::IWaylandHost> host;
+				if (m_state->onWayland == WaylandNoWindow)
+					host = WaylandView::hostOf(m_frame);
+				else if (m_state->onWayland == WaylandEarly)
+					host = m_state->connection;
+				else
+					host = WaylandView::hostOf(m_state->host);
+				m_wayland = WaylandView::open(host, m_frame, parent, m_width, m_height, m_state->onWayland);
+				if (m_wayland == nullptr)
+				{
+					removed();
+					return kResultFalse;
+				}
+			}
+#endif
+			return kResultTrue;
+		}
+		tresult PLUGIN_API removed() override
+		{
+#ifdef __APPLE__
+			gnubase::test::removeCocoaView(m_cocoaView);
+#endif
+#ifdef __linux__
+			m_wayland = nullptr;
+			if (m_onWayland && m_state->onWayland == WaylandNoWindow)
+				--m_state->showing;
+#endif
+			if (m_runLoop != nullptr)
+				m_runLoop->unregisterTimer(this);
+			m_runLoop = nullptr;
+			// The host must have let go of its menu's targets, which may use the view.
+			log(g_menuTargets == 0 ? "removed" : "removed with menu targets");
+			return kResultTrue;
+		}
+		tresult PLUGIN_API onWheel(float /*distance*/) override { return kResultFalse; }
+		tresult PLUGIN_API onKeyDown(vst::char16 /*key*/, vst::int16 /*code*/, vst::int16 /*modifiers*/) override
+		{
+			return kResultFalse;
+		}
+		tresult PLUGIN_API onKeyUp(vst::char16 /*key*/, vst::int16 /*code*/, vst::int16 /*modifiers*/) override
+		{
+			return kResultFalse;
+		}
+		tresult PLUGIN_API getSize(vst::ViewRect* size) override
+		{
+			*size = vst::ViewRect(0, 0, m_width, m_height);
+			return kResultTrue;
+		}
+		tresult PLUGIN_API onSize(vst::ViewRect* size) override
+		{
+			m_width = size->getWidth();
+			m_height = size->getHeight();
+			log("size=" + std::to_string(m_width) + "x" + std::to_string(m_height));
+#ifdef __linux__
+			if (m_wayland != nullptr)
+				m_wayland->resize(m_width, m_height);
+#endif
+			if (m_state->ask == AskInOnSize && m_width != 600)
+				askFor(600, 400);
+			return kResultTrue;
+		}
+		tresult PLUGIN_API onFocus(vst::TBool /*state*/) override { return kResultTrue; }
+		tresult PLUGIN_API setFrame(vst::IPlugFrame* frame) override
+		{
+			m_frame = frame;
+			log(frame != nullptr ? "frame" : "no frame");
+			return kResultTrue;
+		}
+		tresult PLUGIN_API canResize() override { return m_state->fixed ? kResultFalse : kResultTrue; }
+		tresult PLUGIN_API checkSizeConstraint(vst::ViewRect* rect) override
+		{
+			rect->right = rect->left + std::max(200, rect->getWidth() / 2 * 2);
+			rect->bottom = rect->top + std::max(100, rect->getHeight());
+			return kResultTrue;
+		}
+
+		tresult PLUGIN_API setContentScaleFactor(ScaleFactor factor) override
+		{
+			askFor(static_cast<vst::int32>(400.0f * factor), static_cast<vst::int32>(300.0f * factor));
+			return kResultTrue;
+		}
+
+		void PLUGIN_API onTimer() override
+		{
+			log("tick");
+			m_runLoop->unregisterTimer(this);
+		}
+
+	private:
+		void log(const std::string& what) { m_state->log += what + ";"; }
+
+		std::shared_ptr<ViewState> m_state;
+		vst::IPtr<vst::IPlugFrame> m_frame;
+		vst::IPtr<vst::Linux::IRunLoop> m_runLoop;
+#ifdef __APPLE__
+		id m_cocoaView = nil; // in the window it is attached to
+#endif
+#ifdef __linux__
+		// Whether the view shows something in the window it is attached to, or without one.
+		bool showsOnWayland(bool window) const
+		{
+			if (m_state->onWayland == WaylandNoWindow)
+				return !window && ++m_state->showing == 1;
+			return m_state->onWayland != WaylandNothing;
+		}
+
+		std::unique_ptr<WaylandView> m_wayland;
+		bool m_onWayland = false;
+#endif
+		vst::int32 m_width = 400;
+		vst::int32 m_height = 300;
+	};
+
+	// ---- The controller: parameters, units, programs, key switches, MIDI mapping, edits ----
+
+	class Controller final
+		: public vst::U::Implements<
+			  vst::U::Directly<sv::IEditController, sv::IUnitInfo, sv::IMidiMapping, sv::IMidiMapping2,
+				  sv::IConnectionPoint, sv::IKeyswitchController, sv::INoteExpressionController,
+				  sv::ChannelContext::IInfoListener, sv::IParameterFunctionName>,
+			  vst::U::Indirectly<vst::IPluginBase>>
+	{
+	public:
+		explicit Controller(bool midi2) : m_midi2(midi2)
 		{
 			for (vst::int32 i = 0; i < ParamCount; ++i)
 			{
@@ -503,7 +831,9 @@ namespace
 					"Program", "Note count", "Last tuning", "Tempo", "Edit trigger", "Layout", "Audio edit",
 					"Process mode", "", "Bend", "Pressure", "Bank MSB", "Bank LSB", "Host supported",
 					"Host unsupported", "Menu", "Menu result", "Context state", "Context music", "Context bar",
-					"Context continuous", "Context time signature", "Host context requirements"};
+					"Context continuous", "Context time signature", "Host context requirements", "Last attribute type",
+					"Last attribute data", "View log", "View resize", "Registered", "Assignable", "View asks",
+					"View delay", "Low latency", "View on Wayland", "View fixed"};
 				copy(info.title, titles[static_cast<size_t>(i)]);
 				switch (i)
 				{
@@ -552,14 +882,31 @@ namespace
 				case ContextContinuous:
 				case ContextTimeSig:
 				case HostContextRequirements:
+				case LastAttributeType:
+				case LastAttributeData:
+				case ViewLog:
 					info.flags = sv::ParameterInfo::kIsReadOnly;
 					break;
 				case Bend:
 				case Pressure:
 				case BankMsb:
-				case BankLsb: // continuous and automatable, from 0
+				case BankLsb:
+				case Registered:
+				case Assignable: // continuous and automatable, from 0
 					break;
-				default: // EditTrigger, Layout, AudioEdit, Menu
+				case ViewAsks:
+					info.stepCount = AskOnThread;
+					info.flags = sv::ParameterInfo::kIsHidden;
+					break;
+				case ViewWayland:
+					info.stepCount = WaylandAnimated;
+					info.flags = sv::ParameterInfo::kIsHidden;
+					break;
+				case ViewResize:
+				case ViewDelay: // continuous
+					info.flags = sv::ParameterInfo::kIsHidden;
+					break;
+				default: // EditTrigger, Layout, AudioEdit, Menu, LowLatency, ViewFixed
 					info.stepCount = 1;
 					info.flags = sv::ParameterInfo::kIsHidden;
 					break;
@@ -579,14 +926,30 @@ namespace
 			}
 		}
 
+		tresult PLUGIN_API queryInterface(const vst::TUID id, void** object) override
+		{
+			if (!m_midi2 && object != nullptr && vst::FUnknownPrivate::iidEqual(id, sv::IMidiMapping2::iid))
+			{
+				*object = nullptr;
+				return vst::kNoInterface;
+			}
+			return Base::queryInterface(id, object);
+		}
+
 		// IPluginBase
 		tresult PLUGIN_API initialize(vst::FUnknown* context) override
 		{
 			m_host = vst::U::cast<sv::IHostApplication>(context);
+			m_view->host = m_host;
 			if (const auto support = vst::U::cast<sv::IPlugInterfaceSupport>(context))
 			{
-				m_values[HostSupported] =
-					support->isPlugInterfaceSupported(sv::IMidiMapping::iid) == kResultTrue ? 1.0 : 0.0;
+				const auto supported = [&](const vst::FUID& id)
+				{ return support->isPlugInterfaceSupported(id) == kResultTrue; };
+				m_values[HostSupported] = supported(sv::IMidiMapping::iid) && supported(sv::IMidiMapping2::iid) &&
+						supported(sv::INoteExpressionController::iid) && supported(vst::IPlugView::iid) &&
+						supported(vst::IPlugViewContentScaleSupport::iid)
+					? 1.0
+					: 0.0;
 				m_values[HostUnsupported] =
 					support->isPlugInterfaceSupported(sv::IMidiLearn::iid) == kResultFalse ? 1.0 : 0.0;
 				m_values[HostContextRequirements] =
@@ -596,8 +959,25 @@ namespace
 		}
 		tresult PLUGIN_API terminate() override
 		{
+			g_menuTargetsLeft += g_menuTargets;
+			if (m_view->view != nullptr)
+				std::abort(); // the host must close the editor before
 			m_handler = nullptr;
 			m_host = nullptr;
+			m_view->host = nullptr;
+#ifdef __linux__
+			m_view->connection = nullptr;
+#endif
+			return kResultOk;
+		}
+
+		// IParameterFunctionName
+		tresult PLUGIN_API getParameterIDFromFunctionName(
+			sv::UnitID unit, vst::FIDString function, sv::ParamID& id) override
+		{
+			if (unit != sv::kRootUnitId || std::strcmp(function, sv::FunctionNameType::kLowLatencyMode) != 0)
+				return kResultFalse;
+			id = LowLatency;
 			return kResultOk;
 		}
 
@@ -608,6 +988,7 @@ namespace
 			if (!component.read(state))
 				return kResultFalse;
 			std::copy(component.values.begin(), component.values.end(), m_values.begin());
+			m_values[LowLatency] = component.lowLatency;
 			return kResultOk;
 		}
 
@@ -690,7 +1071,12 @@ namespace
 			}
 			else if (id == MenuResult)
 			{
-				copy(text.data(), m_menuResult.empty() ? "none" : m_menuResult.c_str(), text.size());
+				const std::string none = g_menuTargetsLeft == 0 ? "none" : "targets left at terminate";
+				copy(text.data(), m_menuResult.empty() ? none.c_str() : m_menuResult.c_str(), text.size());
+			}
+			else if (id == ViewLog)
+			{
+				copy(text.data(), m_view->log.c_str(), text.size());
 			}
 			else if (id < ParamCount)
 			{
@@ -835,9 +1221,38 @@ namespace
 						m_menuResult += std::to_string(execResult == kResultOk ? 1 : 0);
 						m_menuResult += ";popup=";
 						m_menuResult += std::to_string(popupResult == kResultOk ? 1 : 0);
+						// The SDK's way: an entry of its own, the popup, and no reference kept to the target or the
+						// menu.
+						sv::IContextMenuItem own{};
+						copy(own.name, "Mine");
+						own.tag = 9;
+						const auto target = vst::IPtr<sv::IContextMenuTarget>::adopt(new OwnMenuTarget(m_menuResult));
+						const bool shown = menu->addItem(own, target) == kResultOk && menu->popup(56, 78) == kResultOk;
+						m_menuResult += shown ? ";own=1" : ";own=0";
 					}
 				}
 			}
+			if (id == ViewResize && value >= 0.5)
+			{
+				m_values[ViewResize] = 0.0;
+				if (m_view->view != nullptr)
+					m_view->view->askFor(
+						static_cast<vst::int32>(500.0 * value), static_cast<vst::int32>(350.0 * value));
+			}
+			if (id == ViewAsks)
+				m_view->ask = static_cast<ViewAsk>(std::lround(value * AskOnThread));
+			if (id == ViewDelay)
+				m_view->delay = std::chrono::milliseconds(std::lround(value * 1000.0));
+			if (id == ViewWayland)
+			{
+				m_view->onWayland = static_cast<ViewOnWayland>(std::lround(value * WaylandAnimated));
+#ifdef __linux__
+				if (m_view->onWayland == WaylandEarly)
+					m_view->connection = WaylandView::connect(m_host);
+#endif
+			}
+			if (id == ViewFixed)
+				m_view->fixed = value >= 0.5;
 			if (id == Layout && value != old)
 				m_handler->restartComponent(sv::kIoChanged);
 			return kResultOk;
@@ -871,7 +1286,10 @@ namespace
 			return kResultOk;
 		}
 
-		vst::IPlugView* PLUGIN_API createView(vst::FIDString /*name*/) override { return nullptr; }
+		vst::IPlugView* PLUGIN_API createView(vst::FIDString name) override
+		{
+			return std::strcmp(name, sv::ViewType::kEditor) == 0 ? new View(m_view) : nullptr;
+		}
 
 		// IUnitInfo: the root unit with the program list, and the unit "Amp".
 		vst::int32 PLUGIN_API getUnitCount() override { return 2; }
@@ -974,6 +1392,36 @@ namespace
 			return kResultTrue;
 		}
 
+		// IMidiMapping2, on the first channel only: CC 11 controls Gain, the registered controller 0/5 Registered and
+		// the assignable one 3/9 Assignable. Each list also has an entry for a bus the plugin doesn't have.
+		vst::uint32 PLUGIN_API getNumMidi1ControllerAssignments(sv::BusDirections direction) override
+		{
+			return direction == sv::kInput ? 2 : 0;
+		}
+		tresult PLUGIN_API getMidi1ControllerAssignments(
+			sv::BusDirections direction, const sv::Midi1ControllerParamIDAssignmentList& list) override
+		{
+			if (direction != sv::kInput || list.count != 2)
+				return kResultFalse;
+			list.map[0] = {Bypass, 7, 0, g_midi2GainController};
+			list.map[1] = {Gain, 0, 0, g_midi2GainController};
+			return kResultTrue;
+		}
+		vst::uint32 PLUGIN_API getNumMidi2ControllerAssignments(sv::BusDirections direction) override
+		{
+			return direction == sv::kInput ? 3 : 0;
+		}
+		tresult PLUGIN_API getMidi2ControllerAssignments(
+			sv::BusDirections direction, const sv::Midi2ControllerParamIDAssignmentList& list) override
+		{
+			if (direction != sv::kInput || list.count != 3)
+				return kResultFalse;
+			list.map[0] = {Registered, 0, 0, sv::Midi2Controller::create(true, 0, 5)};
+			list.map[1] = {Bypass, 7, 0, sv::Midi2Controller::create(true, 0, 5)};
+			list.map[2] = {Assignable, 0, 0, sv::Midi2Controller::create(false, 3, 9)};
+			return kResultTrue;
+		}
+
 		// IKeyswitchController, on every channel of the event input: Sustain (key 24), Staccato (25) and Pizzicato
 		// (26), as many of them as the program's number, from Init's 1 to Quiet's 3, and after them Unplayable at key
 		// 128, outside MIDI's keys, with every program.
@@ -999,6 +1447,75 @@ namespace
 			info.keyswitchMax = info.keyswitchMin;
 			info.keyRemapped = -1;
 			return kResultOk;
+		}
+
+		// INoteExpressionController, on the event input's first channel: the predefined Tuning over 24 semitones each
+		// way, a text type, two types of its own, Growl with a range and steps, and one that leaves its range out, and
+		// a MIDI 2.0 note-on and a note-off attribute.
+		vst::int32 PLUGIN_API getNoteExpressionCount(vst::int32 bus, vst::int16 channel) override
+		{
+			return bus == 0 && channel == 0 ? 6 : 0;
+		}
+
+		tresult PLUGIN_API getNoteExpressionInfo(
+			vst::int32 bus, vst::int16 channel, vst::int32 index, sv::NoteExpressionTypeInfo& info) override
+		{
+			using Info = sv::NoteExpressionTypeInfo;
+			if (index < 0 || index >= getNoteExpressionCount(bus, channel))
+				return kResultFalse;
+			info = {};
+			info.unitId = -1;
+			switch (index)
+			{
+			case 0:
+				info.typeId = sv::kTuningTypeID;
+				copy(info.title, "Tuning");
+				copy(info.shortTitle, "Tun");
+				copy(info.units, "st");
+				info.valueDesc = {0.5, 0.4, 0.6, 0};
+				info.flags = Info::kIsBipolar;
+				break;
+			case 1:
+				info.typeId = sv::kTextTypeID;
+				copy(info.title, "Lyrics");
+				info.valueDesc = {0.0, 0.0, 1.0, 0};
+				break;
+			case 2:
+				info.typeId = sv::kCustomStart;
+				copy(info.title, "Growl");
+				copy(info.units, "%");
+				info.valueDesc = {0.5, 0.25, 0.75, 4};
+				info.flags = Info::kIsOneShot | Info::kIsAbsolute;
+				break;
+			case 3:
+				info.typeId = sv::kCustomStart + 1;
+				copy(info.title, "Rangeless");
+				info.valueDesc = {3.0, 0.0, 0.0, 0};
+				break;
+			case 4:
+				info.typeId = sv::kMidi2NoteOnAttributeStart;
+				copy(info.title, "Attack");
+				info.valueDesc = {0.0, 0.0, 1.0, 0};
+				break;
+			default:
+				info.typeId = sv::kMidi2NoteOffAttributeEnd;
+				copy(info.title, "Release");
+				info.valueDesc = {0.0, 0.0, 1.0, 0};
+				break;
+			}
+			return kResultOk;
+		}
+
+		tresult PLUGIN_API getNoteExpressionStringByValue(vst::int32 /*bus*/, vst::int16 /*channel*/,
+			sv::NoteExpressionTypeID /*id*/, sv::NoteExpressionValue /*value*/, sv::String128 /*text*/) override
+		{
+			return vst::kNotImplemented;
+		}
+
+		tresult PLUGIN_API getNoteExpressionValueByString(vst::int32 /*bus*/, vst::int16 /*channel*/,
+			sv::NoteExpressionTypeID /*id*/, const sv::TChar* /*text*/, sv::NoteExpressionValue& /*value*/) override
+		{
+			return vst::kNotImplemented;
 		}
 
 		// IConnectionPoint
@@ -1050,6 +1567,7 @@ namespace
 				std::snprintf(text, size, "%lld", static_cast<long long>(value));
 		}
 
+		const bool m_midi2; // has IMidiMapping2
 		std::array<sv::ParameterInfo, ParamCount> m_infos{};
 		std::array<double, ParamCount> m_values{};
 		std::array<sv::ParameterInfo, g_contextParamCount> m_contextInfos{};
@@ -1059,6 +1577,7 @@ namespace
 		bool m_connected = false;
 		int32_t m_edits = 0;
 		std::string m_menuResult;
+		std::shared_ptr<ViewState> m_view = std::make_shared<ViewState>();
 		std::string m_contextName;
 		bool m_contextNameSet = false;
 		vst::int64 m_contextNameLength = -1;
@@ -1082,7 +1601,7 @@ namespace
 			return kResultOk;
 		}
 
-		vst::int32 PLUGIN_API countClasses() override { return 2; }
+		vst::int32 PLUGIN_API countClasses() override { return 5; }
 
 		tresult PLUGIN_API getClassInfo(vst::int32 index, vst::PClassInfo* info) override
 		{
@@ -1098,13 +1617,21 @@ namespace
 
 		tresult PLUGIN_API getClassInfo2(vst::int32 index, vst::PClassInfo2* info) override
 		{
-			if (index != 0 && index != 1)
+			if (index < 0 || index >= countClasses())
 				return vst::kInvalidArgument;
-			std::memcpy(info->cid, index == 0 ? g_componentId : g_controllerId, sizeof(vst::TUID));
+			const bool component = index % 2 == 0;
+			if (index < 2)
+				std::memcpy(info->cid, component ? g_componentId : g_controllerId, sizeof(vst::TUID));
+			else if (index == 4)
+				std::memcpy(info->cid, g_statelessComponentId, sizeof(vst::TUID));
+			else
+				std::memcpy(info->cid, component ? g_midi2ComponentId : g_midi2ControllerId, sizeof(vst::TUID));
 			info->cardinality = vst::PClassInfo::kManyInstances;
-			copy(info->category, index == 0 ? kVstAudioEffectClass : kVstComponentControllerClass,
+			copy(info->category, component ? kVstAudioEffectClass : kVstComponentControllerClass,
 				sizeof(info->category));
-			copy(info->name, index == 0 ? "Adapter Test" : "Adapter Test Controller", sizeof(info->name));
+			static constexpr std::array<const char*, 5> names{"Adapter Test", "Adapter Test Controller",
+				"Adapter Test MIDI 2", "Adapter Test MIDI 2 Controller", "Adapter Test No State"};
+			copy(info->name, names[static_cast<size_t>(index)], sizeof(info->name));
 			info->classFlags = 0;
 			copy(info->subCategories, "Fx|Tools", sizeof(info->subCategories));
 			copy(info->vendor, "GNUbase", sizeof(info->vendor));
@@ -1118,9 +1645,15 @@ namespace
 			*object = nullptr;
 			vst::FUnknown* instance = nullptr;
 			if (sameId(classId, g_componentId))
-				instance = static_cast<sv::IComponent*>(new Component);
+				instance = static_cast<sv::IComponent*>(new Component(false));
 			else if (sameId(classId, g_controllerId))
-				instance = static_cast<sv::IEditController*>(new Controller);
+				instance = static_cast<sv::IEditController*>(new Controller(false));
+			else if (sameId(classId, g_midi2ComponentId))
+				instance = static_cast<sv::IComponent*>(new Component(true));
+			else if (sameId(classId, g_statelessComponentId))
+				instance = static_cast<sv::IComponent*>(new Component(false, true));
+			else if (sameId(classId, g_midi2ControllerId))
+				instance = static_cast<sv::IEditController*>(new Controller(true));
 			else
 				return vst::kNoInterface;
 			vst::TUID wanted{};

@@ -81,16 +81,31 @@ namespace gnubase::audio
 		double pan = -1.0;
 	};
 
-	// A MIDI 1.0 channel message at a frame within a block.
+	// A MIDI 1.0 message at a frame within a block: a channel or system message of 1 to 3 bytes, or a whole SysEx
+	// (0xF0 ... 0xF7) of up to g_maxBytes bytes. An input hands on a longer SysEx in pieces, one message each: the
+	// first starts with the 0xF0, the last ends with the 0xF7 (midi::SysexAssembler puts them together).
 	struct MidiMessage
 	{
+		static constexpr size_t g_maxBytes = 32; // what bytes holds, a SysEx included
+
 		uint32_t offset = 0;
-		uint8_t size = 0; // bytes used, 1 to 3
-		std::array<uint8_t, 3> bytes{};
+		uint8_t size = 0; // bytes used, 1 to g_maxBytes
+		std::array<uint8_t, g_maxBytes> bytes{};
+		// A note-on's MIDI 2.0 attribute (#1862, #2777): the orchestral articulation profile's classification
+		// (0x10-0x1F) and its 16-bit data; type 0 for none. Backends that receive MIDI 2.0 set it.
+		uint8_t attributeType = 0;
+		uint16_t attributeData = 0;
+		// The MIDI 2.0 channel voice packet (UMP type 4, without its group) that the message is, at full resolution
+		// (#1871); zeros for a MIDI 1.0 message. bytes are its translation to MIDI 1.0. What MIDI 1.0 doesn't have, a
+		// per-note controller or pitch bend, has a packet and size 0.
+		std::array<uint32_t, 2> packet{};
+		uint16_t piece = 0; // which piece of a SysEx in pieces it is, from 0; 0 for every other message
 
 		bool operator==(const MidiMessage& other) const
 		{
-			return offset == other.offset && size == other.size && bytes == other.bytes;
+			return offset == other.offset && size == other.size && bytes == other.bytes &&
+				attributeType == other.attributeType && attributeData == other.attributeData &&
+				packet == other.packet && piece == other.piece;
 		}
 	};
 
@@ -170,6 +185,15 @@ namespace gnubase::audio
 		// Why the device plays silence while it runs, e.g. because its driver runs at another sample rate that a reset
 		// doesn't change; empty while it plays. A change is reported as a latency change. Not on the audio thread.
 		virtual std::string silenceReason() const { return {}; }
+
+		// Why the device opened without the inputs it should have, e.g. because another application holds them; empty
+		// if it has them, or there are none. Stays the same while the device is open.
+		virtual std::string missingInputReason() const { return {}; }
+
+		// Which input the device records from, the same whenever that input is opened; empty without inputs. A device
+		// that follows the system's default keeps its id while its input changes, so its backend says which it opened.
+		// Stays the same while the device is open.
+		virtual std::string inputId() const { return format().inputChannels > 0 ? info().id : std::string(); }
 
 		// Opens the driver's control panel, if it has one (DeviceInfo::controlPanel).
 		virtual void openControlPanel() {}

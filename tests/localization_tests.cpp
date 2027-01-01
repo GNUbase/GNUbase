@@ -16,8 +16,10 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <regex>
 #include <string>
 #include <utility>
@@ -32,7 +34,7 @@ TEST_CASE("localization coverage finds every literal id in UI sources and featur
 	const std::filesystem::path root = std::filesystem::path(GNUBASE_RESOURCES_DIR).parent_path();
 	const ui::StringTable strings(root / "resources/strings/en.json");
 	const std::regex uses(
-		R"re(data-i18n(?:-title|-document-title|-label)?=["']([^"']+)["']|\.(?:text|plural)\(\s*"([^"]+)"|\btranslate\s*\{\s*id\s*=\s*["']([^"']+)["']|\blocalizedRml\(\s*\w+,\s*"([^"]+)"|"(notices\.[\w.]+)")re");
+		R"re(data-i18n(?:-title|-document-title|-label|-help)?=["']([^"']+)["']|\.(?:text|plural)\(\s*"([^"]+)"|\btranslate\s*\{\s*id\s*=\s*["']([^"']+)["']|\blocalizedRml\(\s*\w+,\s*"([^"]+)"|"(notices\.[\w.]+)")re");
 	size_t found = 0;
 	for (const char* folder : {"src/ui", "src/app", "resources/ui", "docs/features"})
 		for (const auto& file : std::filesystem::recursive_directory_iterator(root / folder))
@@ -82,17 +84,44 @@ TEST_CASE("RML localization inserts plain text and tooltips and leaves unknown i
 	CHECK(document->GetElementById("parent")->GetNumChildren() == 1);
 }
 
+TEST_CASE("RML localization translates an element that isn't in a document yet", "[unit]")
+{
+	// As the inspector does with its contents. Making the text through the missing document only fails visibly under
+	// the undefined behavior sanitizer.
+	const test::TempDir folder;
+	const auto file = folder.path() / "en.json";
+	std::ofstream(file) << R"({"literal":"<b>Save & Close</b>"})";
+	const ui::StringTable strings(file);
+	test::FakeUi fake{{{1, "Monitor", {0, 0, 1024, 600}, {0, 0, 1024, 600}, 1.0F}}};
+	const ui::Window& window = fake.shell.open({});
+	auto* document = window.context().LoadDocumentFromMemory("<rml><head/><body/></rml>");
+	REQUIRE(document != nullptr);
+	Rml::ElementPtr detached = document->CreateElement("div");
+	REQUIRE(detached);
+	detached->SetInnerRML(R"(<span data-i18n="literal"/>)");
+	REQUIRE(detached->GetOwnerDocument() == nullptr);
+	ui::localize(*detached, strings);
+	const Rml::Element* added = document->AppendChild(std::move(detached));
+	REQUIRE(added->GetNumChildren() == 1);
+	const auto* text = dynamic_cast<const Rml::ElementText*>(added->GetFirstChild()->GetFirstChild());
+	REQUIRE(text != nullptr);
+	CHECK(text->GetText() == "<b>Save & Close</b>");
+}
+
 TEST_CASE("localizedRml encodes the message and puts each argument, as literal text, in a user data span", "[unit]")
 {
 	const test::TempDir folder;
 	const auto file = folder.path() / "en.json";
-	std::ofstream(file) << R"({"twice":"{name} & {name}? <{other}>","none":"Plain"})";
+	std::ofstream(file) << R"({"twice":"{name} & {name}? <{other}>","none":"Plain",
+		"counted":{"one":"{name}: {count} thing","other":"{name}: {count} things"}})";
 	ui::StringTable strings(file);
 	const std::string user = R"(<span data-i18n-user="">)";
 	const std::string markup = user + "a&lt;b&gt; &amp; &quot;c&quot;</span>";
 	CHECK(ui::localizedRml(strings, "twice", {{"name", R"(a<b> & "c")"}, {"other", "x"}}) ==
 		markup + " &amp; " + markup + "? &lt;" + user + "x</span>&gt;");
 	CHECK(ui::localizedRml(strings, "none", {}) == "Plain");
+	CHECK(ui::localizedRml(strings, "counted", 1, {{"name", "Song"}}) == user + "Song</span>: 1 thing");
+	CHECK(ui::localizedRml(strings, "counted", 2, {{"name", "Song"}}) == user + "Song</span>: 2 things");
 
 	// Pseudo mode transforms the message, never the arguments.
 	strings.setPseudoLocalized(true);
@@ -224,4 +253,44 @@ TEST_CASE("Lua localization returns English text and visible unknown ids and val
 		"localization");
 	INFO(error.value_or(""));
 	CHECK(!error.has_value());
+}
+
+TEST_CASE("the UI speaks the language of ui.language after a restart (#172)", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	app.appUi().showProject();
+	const auto text = [&app](const std::string& selector)
+	{ return app.ui().dom(std::nullopt, selector, 0).at("elements").at(0).value("text", std::string()); };
+	const auto preferences = [&app]
+	{
+		app.keys().run("dialog.preferences", Json::object(), app.main(), nullptr);
+		REQUIRE(
+			app.waitUntil([&app] { return !app.ui().dom(std::nullopt, "#preferences", 0).at("elements").empty(); }));
+	};
+	CHECK(text("#menu-bar button[menu=file-menu]") == "File");
+	preferences();
+	const Json list = app.ui().dom(std::nullopt, "#pref-ui-language", 0).at("elements").at(0);
+	CHECK(list.at("value") == "en");
+	CHECK(list.at("options").at(0).at("text") == "English");
+	CHECK(list.at("options").at(1).at("text") == "Deutsch");
+
+	app.call("settings.set", {{"key", "ui.language"}, {"value", "de"}});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(text("#menu-bar button[menu=file-menu]") == "File"); // not before the restart
+	app.restart();
+	app.appUi().showProject();
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(text("#menu-bar button[menu=file-menu]") == "Datei");
+	CHECK(app.appUi().strings().plural("selection.tracks", 2) == "2 Spuren ausgewählt");
+	preferences();
+	CHECK(text("#preferences .dialog-titlebar") == "Programmeinstellungen");
+	CHECK(!app.lua().run(R"(assert(gnubase.ui.translate{id="common.cancel"} == "Abbrechen"))", "test").has_value());
+	// What a translation lacks stays English.
+	CHECK(app.appUi().strings().text("mixdown.title") == "Export Audio Mixdown");
+
+	// A language there is no translation for is English.
+	app.call("settings.set", {{"key", "ui.language"}, {"value", "../de"}});
+	app.restart();
+	app.appUi().showProject();
+	CHECK(text("#menu-bar button[menu=file-menu]") == "File");
 }

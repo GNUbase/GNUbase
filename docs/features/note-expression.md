@@ -23,12 +23,12 @@ reference manual p. 1294), each in its unit:
 MIDI expression points play as ordinary MIDI messages on the note's played channel while it sounds, after its note-on at
 the same sample; poly pressure uses its played pitch too, including transposition. The points follow a drum note's sound
 output too, even when another sound shares its played key and channel. Like the common expressions, points at or after
-the note's end stay saved but do not play, and a track's expression bypass silences them. They use the engine's full
-controller resolution and the usual MIDI 1.0 min-center-max scaling at MIDI destinations. They do not send the common
-expressions' MPE initial values or reset controllers when a note starts or ends: channel-wide messages affect all notes
-sounding on that channel, as MIDI does. The common expressions keep their plugin and MPE playback. The engine converts
-MIDI expression kinds before sending to plugins, so a plugin receives MIDI messages rather than plugin note expression
-events for them.
+the note's end stay saved but do not play, except in its release phase (below), and a track's expression bypass silences
+them. They use the engine's full controller resolution and the usual MIDI 1.0 min-center-max scaling at MIDI
+destinations. They do not send the common expressions' MPE initial values or reset controllers when a note starts or
+ends: channel-wide messages affect all notes sounding on that channel, as MIDI does. The common expressions keep their
+plugin and MPE playback. The engine converts MIDI expression kinds before sending to plugins, so a plugin receives MIDI
+messages rather than plugin note expression events for them.
 
 `note.add` and `note.set` take them (`note.set` replaces a note's points), `project.get` lists them with each note
 that has any, and they are saved in the project's GNUbase entry. `note.replaceExpression` replaces only the points of
@@ -41,6 +41,73 @@ change). The commands refuse a point more than the longest project's end after i
 can't overflow together (#1906); past the note's end is fine, as a note shortened by the trim tool keeps its points
 there. A project whose file has points out of range loads with them clamped, as the notes' other values, their positions
 cut at the longest project's end, and without points of expressions it doesn't know.
+
+**A plugin's own expressions** (#1516). `plugin.noteExpressions` reports the note expressions a slot's plugin lists for
+a note input port and MIDI channel (port 0 and channel 0 by default), with their ids, names, short names, units,
+ranges, defaults, steps and flags (`plugin::NoteExpressions`, [plugin-api.md](../plugin-api.md)); entries with a broken
+id, range or default are left out, as the proxy leaves them out. A note's point may carry a plugin's own expression as
+its `type`, `plugin<id>` from `plugin::g_firstPluginExpression` (65536) on, such as `plugin65536`: `note.add`,
+`note.set`, `note.replaceExpression`, `project.get` and the project file take it, with its value in the plugin's unit,
+which only the plugin knows, so the engine doesn't clamp it. Playback sends it to the plugin as a note expression with
+that id, and a jump into a note chases it like the common expressions; the engine's MIDI output and MPE have no message
+for it. A note split, resized at its start or glued keeps it like the common expressions; at a glue join where the
+other note has no point of it, it gets no default, as vibrato and expression, because the plugin decides. GNUbase's
+entry of a DAWproject file keeps it; `project.xml` has no type for it and leaves it out. The key editor's expression
+lanes take it: its Parameter Selection lists the own expressions of the view's instruments with the plugin's names,
+and its overlay and expression editor use the plugin's range. `plugin.parameters` carries an instrument's own
+expressions to the document: the engine reads them when it reads the instrument's note names and announces them when
+they changed, so `audio.updatePlugins` never asks a plugin for them. The editor view lists them in `noteExpressions`.
+
+**Trimming and removing** (#1516, p. 1314). `noteExpression.trim` removes each named note's expression points at or
+after its end, and after its release phase ends, where they never play; `noteExpression.remove` removes all expression
+points of the notes it names. Both work on a part's notes, or those named in `notes`, and return the parts they changed.
+The MIDI menu's Note Expression submenu offers both as Trim Note Expression to Note Length and Remove Note Expression
+(`midi.trimNoteExpression`, `midi.removeNoteExpression`), on the edited notes or the selected notes or parts.
+
+**In DAWproject files** (#1516). GNUbase's entry (`gnubase.json`) has every note's `expressions` as they are, and
+GNUbase's own files load from it. `project.xml` has them too, inside the `Note` elements, for other applications and
+for a file that another one changed, which loads from `project.xml` alone as for every other data
+([project-files.md](project-files.md)), so nothing outdated comes back from GNUbase's entry. A note's expression is one
+`Points` timeline, or `Lanes` with one for each type, with times in beats from the note's start
+(`engine/dawproject/noteexpressions.cpp`):
+
+| Expression | DAWproject type | Unit written | Units read besides |
+|---|---|---|---|
+| `volume` | `gain` | `linear` | `normalized`, `percent`, `decibel` |
+| `pan` | `pan` | `normalized`, 0.5 the center | `linear` from -1 to 1, `percent` |
+| `tuning` | `transpose` | `semitones` | `linear`, as semitones |
+| `brightness`, `pressure` | `timbre`, `pressure` | `normalized` | `linear`, `percent` |
+| `pitchBend`, `aftertouch`, `polyPressure`, `cc0` to `cc127` | `pitchBend`, `channelPressure`, `polyPressure`, `channelController`, on the note's channel and key | `normalized` | `linear`, `percent` |
+
+DAWproject has no type for `vibrato` and `expression`, nor for the release phase's length: only GNUbase's entry has
+them. Points that never play, after the note's end and its release phase, aren't written; those in the release phase
+are. Every point is written as `hold`, as playback plays it. On reading:
+
+- Points after the note's end are kept, but don't play, as the format doesn't say what they mean and the note gets no
+  release phase from them.
+- A `linear` segment becomes steps of 1/64 of a beat up to the note's end, or 1024 longer ones. It is linear in the
+  timeline's unit, so a ramp in decibels is one, and only its steps are clamped; from or to `-inf` decibels it is
+  linear in gain. It is linear in beats also where times are in seconds: a tempo change inside it puts its steps
+  slightly off. An `interpolation` left out is `hold`, as the format has it.
+- The segments of a file add at most 1048576 points, those of hidden notes as many again. The steps after that are left
+  out, which is one of the load's `warnings`.
+- Points are in the time unit of the nearest timeline inside the note that has one, else in the clip's; seconds follow
+  the tempo from the note's start on, and so does the length of a note in a clip in seconds.
+- What holds or a ramp has reached at the note's start becomes its initial point; earlier points are left out. Of
+  several points at one time the last one counts, and of several timelines of one expression the last one with points,
+  both in the document's order.
+- Values out of range are clamped. Left out are notes without a finite time, points without a finite time and value
+  (`-inf` decibels are silence), types and units that the table doesn't have, a controller without a number from 0 to
+  127, and MIDI messages for another channel or key than the note's. Without a `unit`, values are in the one GNUbase
+  writes.
+
+**Release phase** (#1515, p. 1313). A note's `releaseLength` (`note.add`, `note.set`, in ticks, 0 by default) is how
+long after its end its points still play, while the instrument lets it fade: up to the part's end, and until another
+note starts on its key. The instrument gets them after the note-off, as it gets what an MPE device sends for a released
+note. Cutting a note leaves the release phase with the rest, gluing keeps that of the note that ends last, and
+stretching stretches it. A jump of playback into a release phase, and a cycle lap whose play probability left the note
+out, play nothing of it. Not played yet: the release phases of drum sounds that go to an output of their own. Merge MIDI
+in Loop drops the release phase of the notes that go through MIDI effects and keeps that of the others.
 
 **Cutting and resizing.** Splitting a part with `splitNotes` (`event.split`) leaves the first piece of a cut note its
 points before the cut, and the rest gets the points from the cut on, moved back by the cut, with each expression's
@@ -174,6 +241,93 @@ snapshot marks which of the three each note has a point of at its start, so this
 recording of an MPE controller plays back to an MPE instrument as it was played. MIDI sends before the modifiers get
 the notes' expression too.
 
+**MPE output** (#1516). A MIDI output port can have an MPE zone, `mpeOutput` in `midi.setPort` and `midi.ports`, kept in
+its entry of the user setting `midi.portSettings`, which the studio setup's MIDI Port Setup page edits
+([studio-setup.md](studio-setup.md)): `mode` is off (the default: every event plays on its own MIDI
+channel, the expression as above but after the note-on), `lower` (MPE's lower zone: manager channel 1, the notes on
+channels 2 and up), `upper` (manager channel 16, the notes on 15 and down) or `both` zones at once; `channels` is how
+many member channels the zone has, 15 by default, and `pitchRange` the semitones of their pitch bend, 1 to 96, 48 by
+default. With one zone the MIDI channels of the tracks don't matter: everything that plays to the port, from any track,
+send, drum sound or the MIDI click, plays in the zone (`midi::MpeOutput`, `src/engine/midi/mpeoutput.h`), by the MPE
+specification (M1-100-UM, version 1.1):
+
+- **A channel for each note.** Each sounding note gets a member channel to itself. Its tuning (scaled by the pitch range
+  and ending at it), pressure and brightness are pitch bend, channel pressure and CC 74 there. All three always come
+  right before the note-on too, its own at its start or else no bend, no pressure and CC 74 at 64, so it takes nothing
+  from the channel's last note. Its poly pressure is channel pressure, as the specification allows none on member
+  channels. The other expressions have no message.
+- **Which channel** (its appendix A.3): the one with the fewest sounding notes; of the free ones the one that played the
+  key last, so that repeated notes don't stack, else the one whose last note-off is the longest ago. A note that starts
+  again without a note-off ends first, so it stays on its channel.
+- **More notes than channels.** A new note shares a channel then (2.2.4.1), if possible one that doesn't hold its key,
+  else that key's note ends first. What a channel gets moves all its notes, and the specification leaves it to the
+  device how. Here the last note that started has the channel's expression, and when it ends, the one before it gets it
+  back, with its latest values.
+- **Note-off.** A note's expression ends with its note-off: MPE receivers ignore it from then on (2.2.6 to 2.2.8). So a
+  note's release phase (above) isn't sent, and its bend isn't taken back while it fades: the next note on the channel
+  sets its own.
+- **Everything else**, pitch bend, controllers, channel pressure and program changes of the tracks, also a note's MIDI
+  expression points, goes to the manager channel, whatever channel it was on. So a pedal on one track acts on all that
+  play to the port. What a jump or a stop puts back to rest ([playback.md](playback.md)) is found on the manager channel
+  too: a control stays where any track sets it there or holds it live.
+- **Configuration.** A port that something has been routed to gets the MPE Configuration Message (RPN 6) and the pitch
+  range as RPN 0 on every member channel, also for 48, which the message alone sets on devices that follow it fully.
+  They come when the setup changes, when the port opens again and after a MIDI reset (`midi.reset`,
+  `midi.resetOnStop`), also while nothing plays to the port any more. Before that the notes that sound there end and
+  the channels that had notes go back to no bend, no pressure and CC 74 at 64. Off, or the other zone, turns the old
+  zone off with a configuration message of no channels. When a zone starts, ends, becomes the other one or gives
+  channels to the other one, the pedals, modulation and pitch bend that the tracks left on their old channels go back to
+  rest first.
+- **Both zones**, e.g. for a device that plays two sounds. `channels` is the lower zone's number of member
+  channels and `upperChannels` the upper zone's (7 by default, at most 13), together at most 14: the upper zone keeps
+  its channels and the lower one gets at most the rest, as with MPE input (below). A MIDI channel plays in the zone that
+  it belongs to at the device: 16 and the upper zone's member channels in the upper zone, all others in the lower one,
+  also those that belong to neither. So a track set to channel 16 plays in the upper zone and one set to 1 in the lower
+  one, and what an MPE input with both zones of the same size played or recorded comes, as long as the track keeps its
+  MIDI channels, out in the zone it came in. Each zone has its manager channel, chooses among its own member channels
+  and shares only those; the pitch range is the port's, for both. The lower zone is configured first, then the upper
+  one, each with its number: a device takes channels from one zone when the other's message claims them, and the second
+  message puts that right. A zone that is no more is turned off before the other one takes its channels.
+- **Jumps, cycles and stops** end the notes with playback's own note-offs, a track that leaves the port ends its own, and
+  closing the port ends all.
+
+The audio thread allocates the channels after the graph, from all that plays to the port in the order of time, so the
+result doesn't depend on the number of processing threads. It allocates no memory: 256 notes can sound at a port with
+MPE output, in both zones together, and one more ends the oldest. A note-off that finds no room in the output queue
+comes in the next block, also when its track has left the port. A note that doesn't find room for its three values and its note-on doesn't play. Other messages
+without room are lost, as on ports without a zone. A MIDI 2.0 port gets the same messages as MIDI 2.0 packets, the setup
+as Registered Controllers, as its receivers should ignore the control changes of RPNs (M2-104-UM, 7.4.6 and 7.4.7); the
+control changes 101 and 100 before and after them go out too. Off suits such a port better, as MIDI 2.0 has per-note
+messages. With ALSA on Linux, messages that are due at the same time may arrive in another order, as each is scheduled
+by its own distance from now (`src/platform/midi/alsaseq.cpp`): a note's bend after its note-on, or an RPN's parts
+swapped. `drumMap.audition` and a MIDI device's panel send straight to the port, past the zone. `midi.capture` shows
+what instruments play and knows no zones.
+
+`tests/mpeoutput_tests.cpp` covers the messages of a zone, its channels, sharing, configuration and a full queue on their
+own, and through an engine two tracks on one port, also with controls that only one of them holds, jumps, cycles and
+stops, changes while notes sound, a port that its tracks left, a MIDI 2.0 port, `midi.setPort` and the setting; for both
+zones their channels, sharing and configuration, and the controls of a track in each. `tests/studiosetup_tests.cpp` and
+`tests/settingswindow_ui_tests.cpp` set up the zones on the studio setup's page.
+
+**Jumping into a note** (#1516). Where playback starts, is located or cycles into a note, the note is chased
+(`midi.chaseNotes`, [playback.md](playback.md)) with its expression: right after its note-on, at the same sample, as
+the plugin formats need it, come the last value of each of its expressions since its start, MPE's initial values
+included, except where a point at the position itself plays there. In `midi.capture` they come before the note-on, as a
+note's initial values do. Without note chasing neither the note nor its expression plays. A note's poly pressure points
+go with it the same way. The other MIDI expressions are messages for the whole channel, so of each message the
+channel's latest point since the note's start counts, also one of another note; where several notes sound on a
+channel, it comes once, with the first of them that it counts for. Control changes and pitch bends follow
+their own chase settings too (`midi.chaseControllers`, `midi.chasePitchBend`), and data entry and the parameter numbers
+aren't chased, as with controller events. Where the track's parts changed the same message after the point, the point
+isn't sent. A note whose expression doesn't fit into the sequencer's events of a block any more starts with it in the
+next block, where the channel's messages come again.
+The command thread indexes the points by note pitch or channel and expression
+(`MidiSequence::chasedExpressions`), so the audio thread finds each value by binary search.
+
+**Through the MIDI effects** (#1516). The arpeggiator and the chord generator play a note's common expressions and poly
+pressure on the notes they make of it, as the transformer does ([midi-effects.md](midi-effects.md)). The other MIDI
+expressions pass as the channel's messages they are.
+
 The acceptance test plays MPE into a dummy MIDI port set to MPE's lower zone, records it and plays it back to the note
 probe, comparing what the instrument gets with what was played (`tests/mpeinput_tests.cpp`). Its other tests check
 `midi::MpeInput` with the lower and upper zone, both zones at once, channel rotation, Send Initial Value and without Use
@@ -258,6 +412,21 @@ track's inspector visibility and Parameter Color settings apply as for the commo
   The `.key-expression-step` lines, in the editor and over the notes, take no mouse events: a client of the UI tools
   that clicks one reaches its note or `.key-expression-area`.
 
+**Selection and edits** (pp. 1309-1313). With the object selection tool a rectangle selects points of the edited
+expression on the selected notes; pressing a point selects it and dragging moves the selected points in time and value,
+Ctrl (Cmd) restricting the drag to one direction. A point at an area border comes before the smart controls there,
+which take a fixed few dp of the border. Horizontal Snap (`expressionHorizontalSnap`) makes horizontal edits stick to
+the grid, and One-Shot Mode (`expressionOneShot`, always on for a plugin expression marked one-shot only) makes a draw
+with the draw tool set one fixed value at each reached note's start, the mouse's last value, replacing its points.
+Edit > Delete and Cut remove the selected points; Copy keeps them on the expression clipboard and Paste puts them on
+the selected notes, repeated in order across them, replacing only the stretch from the first to the last pasted point,
+into the current expression with its range clamping the values (pp. 1311-1312). Copying or cutting notes or lane
+events empties the expression clipboard, and a selection drops points a project read no longer has. The smart controls
+on the editor's borders tilt and compress the corners' halves, scale and move the curve vertically on the upper border
+(scaling from the curve's lowest point), scale it around the range's or its own center on the right border and stretch
+it on the lower border from the curve's left edge (p. 1310). Selected points draw as a 3 dp line in the shared sheet,
+until the themes color them.
+
 The UI tests (`tests/keyeditor_ui_tests.cpp`) check the overlay's lines at their positions and values, volume's range
 and tuning beyond 48 semitones at the edge, the steps narrower than a pixel joined, opening the editor with a double
 click, Parameter Selection, drawing a point and a drag of points with their values, undo, the erase tool deleting only
@@ -269,23 +438,49 @@ the editor centered on its note while the pitches zoom; on the top row the edito
 its button, and a draw released outside the window; on a short note right of the note display's middle the editor
 starting at the note; a dense note's lines a pixel each after the window's layout and a resize, a resize by less than a
 quarter keeping them, and lines that first show after the window narrowed by less than a quarter, also on the box of the
-layout before, built for the narrower width. `tests/inplaceeditor_ui_tests.cpp` checks the draw tool on a line of the
-editor in an in-place editor, an erase over nothing in two parts of its track leaving the project unmodified after a
-draw (the in-place editor hands its key editor the read it shows, #1831), and a dense note's lines a pixel each after
-its layout, kept as the project window zooms by a tenth once the window has laid them out (the app's update task fits
-the in-place editors' lines, #1782) and built again as it zooms in a step, `tests/drumeditor_ui_tests.cpp` that the drum
-editor has neither the buttons, the overlay nor the editor, and `tests/keyeditor_tests.cpp` the three settings as view
-state. `tests/noteexpression_ui_tests.cpp` makes four edits on notes of two parts before the UI hands on any answer of
-the engine, an erase of a point, two draws and an erase of the last point drawn, and checks that the engine keeps all of
-them, as four undo steps of one name, and that an erase where there is nothing to erase then leaves the project
-unmodified; that an erase made after a draw was answered, while the editor still shows the project read before it,
-deletes the point drawn (#1795); and that an erase that changed nothing, answered after the read shown, doesn't keep the
-editor behind (#1831). `tests/noteexpression_tests.cpp` checks `note.replaceExpression`: the span with both ends, the
-other expressions and the points outside it kept, the order, edits made from the same state all kept, a note named
-twice, one undo step, a change of nothing leaving the project unmodified, its refusals changing nothing and the shared
-copies following it; and the bound of point positions in `note.add`, `note.set` and `note.replaceExpression`, and
-loading cutting them there.
+layout before, built for the narrower width. They also check selecting points with a rectangle and the selected
+step's 3 dp line, deleting them with Delete, copying and pasting them onto another note and into another expression,
+pasting replacing only their stretch, copying notes emptying the expression clipboard, moving selected points with
+Ctrl constraining the direction and Horizontal Snap, One-Shot Mode setting a fixed value at the note's start and
+following a drag to the left, points at the top and bottom of the range pressed before the smart controls there, a
+selection dropping points the project no longer has, the controls fitting a short note, all nine smart controls on the
+editor's borders, and Trim Note Expression to Note Length and Remove Note Expression in the MIDI menu. `tests/inplaceeditor_ui_tests.cpp` checks the draw tool on a line of the editor in an in-place editor, an erase
+over nothing in two parts of its track leaving the project unmodified after a draw (the in-place editor hands its key
+editor the read it shows, #1831), and a dense note's lines a pixel each after its layout, kept as the project window
+zooms by a tenth once the window has laid them out (the app's update task fits the in-place editors' lines, #1782) and
+built again as it zooms in a step, `tests/drumeditor_ui_tests.cpp` that the drum editor has neither the buttons, the
+overlay nor the editor, and `tests/keyeditor_tests.cpp` the settings as view state. `tests/noteexpression_ui_tests.cpp`
+makes four edits on notes of two parts before the UI hands on any answer of the engine, an erase of a point, two draws
+and an erase of the last point drawn, and checks that the engine keeps all of them, as four undo steps of one name, and
+that an erase where there is nothing to erase then leaves the project unmodified; that an erase made after a draw was
+answered, while the editor still shows the project read before it, deletes the point drawn (#1795); and that an erase
+that changed nothing, answered after the read shown, doesn't keep the editor behind (#1831).
+`tests/noteexpression_tests.cpp` checks `note.replaceExpression`: the span with both ends, the other expressions and
+the points outside it kept, the order, edits made from the same state all kept, a note named twice, one undo step, a
+change of nothing leaving the project unmodified, its refusals changing nothing and the shared copies following it; and
+the bound of point positions in `note.add`, `note.set` and `note.replaceExpression`, and loading cutting them there. It
+also checks `noteExpression.trim` and `noteExpression.remove` with a note's release phase, a part's notes and a note
+selection, and that they record undo steps only when they change points.
 
+`tests/expressionchase_tests.cpp` checks the expression a jump into notes sends, for several block sizes: its values and
+order, a point at the position, an earlier note of the same pitch, no note chasing, the MIDI expressions with another
+note's points, the part's own events and the chase settings, drum sounds on outputs of their own, a full block, and
+50 notes with 20 control changes of their channel. It also checks a start, a locate and a cycle jump in the engine, the
+MIDI effects' notes with the expression they come with, the pitches that chords share, and chased notes through chord
+generators and arpeggiators, of two MIDI tracks into one instrument and of another instrument track, with one and four
+processing threads.
+
+`tests/dawproject_expression_tests.cpp` checks the notes' expression in `project.xml`: types, units, times and
+interpolation as written, a note without any and what is left out; loading with GNUbase's entry, without it and after a
+change by another application; units, time units with a tempo change, ramps, points before the note's start, odd and
+missing values, hidden notes, a linear track, and the limit of what ramps add with its warning.
+
+`tests/noteexpression_tests.cpp` also checks `plugin.noteExpressions` with the test synth's common and own
+expressions, a note carrying a plugin's own expression through `note.add`, `note.replaceExpression`, the project
+file, a split and an unclamped load, and that a wrong plugin id or name is refused; `tests/keyeditor_ui_tests.cpp`
+checks the expression editor's overlay, Parameter Selection, label and draw range for a plugin instrument's own
+expression, `tests/expressionchase_tests.cpp` that a plugin's own expression plays and is chased by its id, and
+`tests/plugin_api_tests.cpp` the test synth's `NoteExpressions` extension.
 `tests/noteexpression_tests.cpp` also checks every MIDI controller and the three other MIDI expression kinds through
 `note.add`, `note.set`, `note.replaceExpression`, undo and a saved project; atomic rejection of invalid points and
 clamping on load; playback's message bytes, timing, transposed poly pressure and track channel, the expression bypass
@@ -299,26 +494,27 @@ builder keeps all 131 MIDI kinds and ignores unknown kinds and points for keys w
 
 ## Not yet
 
-- In the expression editor (pp. 1309-1313, #1655 until they get tickets of their own): One-Shot Mode, the Horizontal
-  Snap button, Change Editor Size, the value at the mouse (Parameter Range), the smart controls on its borders (tilt,
-  compress, scale, move, stretch), the Line tool, selecting points with a rectangle, deleting, moving, copying, pasting
-  (also to other notes and to another expression) and repeating them, choosing the expression by a click on its curve,
-  which needs the other expressions' curves in the editor and a hit test by position (p. 1311), the Left and Right
-  Arrow and Tab keys to step through the notes, the release phase (Change Release Length) and a key command for
-  Double-Click Opens Note Expression Editor (p. 1308); the overlay's display size slider and Acoustic Feedback (p.
-  1303), and Trim Note Expression to Note Length and Remove Note Expression in the MIDI menu (p. 1314).
+- In the expression editor (pp. 1309-1313, #1655 until they get tickets of their own): Change Editor Size, the value
+  at the mouse (Parameter Range), the Line tool, repeating selected points (Alt-drag), choosing the expression by a
+  click on its curve, which needs the other expressions' curves in the editor and a hit test by position (p. 1311),
+  the Left and Right Arrow and Tab keys to step through the notes, setting the release phase (Change Release Length)
+  and a key command for Double-Click Opens Note Expression Editor (p. 1308); the overlay's display size slider and
+  Acoustic Feedback (p. 1303). The themes don't color selected expression steps (`.key-expression-step.selected`)
+  or draw the smart controls' cursors yet; the shared sheet draws a selected step as a 3 dp line.
 - What the inspector's Note Expression section doesn't have yet: [note-expression-setup.md](note-expression-setup.md).
 - The Note Expression Assignment's Preferred and Alternative rules (Expression Name Contains, Note Expression Number, As
   Recommended by Instrument, p. 1299), and renewing the assignments when the instrument or its preset changes (p. 1298,
   #1829): they choose among a plugin's own expressions and need to know which expressions an instrument has, which need
   #1516; with the seven common ones and MIDI PolyPressure the assignment is what the page sets. More known MPE
   devices, which are detected by their port's name only.
-- Overdubbing note expression and the release phases of Convert to Note Expression (pp. 1316-1318, #1515; recording
-  the assigned controllers, `noteExpression.convert` and its MIDI menu item are in
-  [note-expression-setup.md](note-expression-setup.md)), with the toolbar switch that records expression for a selected
-  note from MIDI input (pp. 1303, 1308) and the dialog that sets which MIDI messages record as expression (pp.
-  1314-1315).
-- A plugin's own expressions with their names and ranges (VST3 custom note expressions), CLAP and MIDI 2.0 per-note
-  controllers in the adapters, MPE output that allocates channels for notes that share one and a pitch range other
-  than 48, chasing expression after a jump into a note, per-note expression in DAWproject's own note content, and the
-  arpeggiator and chord generator moving the expression of the notes they play (#1516).
+- The toolbar switch that records expression for a selected note from MIDI input (pp. 1303, 1308), the dialog that sets
+  which MIDI messages record as expression (pp. 1314-1315), and a release phase for the notes recorded while the sustain
+  pedal is held (p. 1305).
+- Per-note MIDI 2.0 packets from the engine to hosted plugins, and expressions that hosted plugins send, which their
+  slot drops (#1516).
+- After a jump, the control changes and pitch bends that the points of notes that have ended left on their channel, and
+  a MIDI expression of a note against a later event of the same message on another track that plays to its
+  instrument, or in an automation lane of its track: the chased value comes after the lane's and wins until the lane's
+  next point. A later event of the parts always keeps the point from being chased, but isn't always chased itself:
+  channel and poly pressure never are, and with `midi.chaseBeyondParts` off only the events of the parts under the
+  position. Then neither value is sent.

@@ -4,6 +4,7 @@
 #include "engine/time/tempomap.h"
 #include "platform/log.h"
 #include "ui/signaturetrack.h"
+#include "ui/stringtable.h"
 #include "ui/tempotrack.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
@@ -30,6 +31,8 @@ namespace gnubase::ui
 		constexpr const char* g_formatsKey = "ui.timeFormats";
 		constexpr const char* g_timeDisplayKey = "ui.timeDisplay";
 		constexpr const char* g_tapModeKey = "transport.tapTempoMode";
+		constexpr const char* g_constrainLatencyKey = "audio.constrainLatency";
+		constexpr const char* g_roomVolumeKey = "audio.controlRoomShowVolume";
 		constexpr std::array<Rml::EventId, 7> g_events{Rml::EventId::Click, Rml::EventId::Change,
 			Rml::EventId::Mousedown, Rml::EventId::Mouseup, Rml::EventId::Mouseout, Rml::EventId::Dragstart,
 			Rml::EventId::Dragend};
@@ -74,10 +77,9 @@ namespace gnubase::ui
 				element.SetAttribute("value", text);
 				return true;
 			}
-			const std::string encoded = Rml::StringUtilities::EncodeRml(text);
-			if (element.GetInnerRML() == encoded)
+			if (element.GetInnerRML() == Rml::StringUtilities::EncodeRml(text))
 				return false;
-			element.SetInnerRML(encoded);
+			widgets::showText(element, text);
 			return true;
 		}
 
@@ -135,6 +137,18 @@ namespace gnubase::ui
 				show();
 			}));
 		m_subscriptions.push_back(m_binding.on("project.reset", [this](const engine::Event&) { requestQuantize(); }));
+		m_subscriptions.push_back(
+			m_binding.on("link.changed", [this](const engine::Event& event) { followLink(event.data); }));
+		m_subscriptions.push_back(
+			m_binding.on("sync.changed", [this](const engine::Event& event) { followSync(event.data); }));
+		m_subscriptions.push_back(m_binding.on("controlRoom.changed",
+			[this](const engine::Event& event)
+			{
+				if (older(event.request, m_sentRoom))
+					return;
+				m_room = event.data;
+				show();
+			}));
 		m_subscriptions.push_back(m_binding.on("metronome.changed",
 			[this](const engine::Event& event)
 			{
@@ -178,11 +192,46 @@ namespace gnubase::ui
 					followTapMode(*mode);
 				if (const auto rate = values.find(g_userFramesPerSecondKey); rate != values.end())
 					followUserFrames(*rate);
+				if (const auto constrain = values.find(g_constrainLatencyKey); constrain != values.end())
+				{
+					m_constrainLatency = constrain->get<bool>();
+					m_constrainLatencyKnown = true;
+					show();
+				}
+				if (const auto volume = values.find(g_roomVolumeKey); volume != values.end())
+				{
+					m_showRoomVolume = volume->get<bool>();
+					show();
+				}
 			}));
 		const std::weak_ptr<bool> alive = m_alive;
 		requestProject();
 		requestQuantize();
 		requestMetronome();
+		m_binding.send("controlRoom.get", Json::object(),
+			[this, alive](const engine::Result& result)
+			{
+				if (alive.expired())
+					return;
+				if (result.ok() && !older(result.request, m_sentRoom))
+				{
+					m_room = result.value;
+					show();
+				}
+				answered();
+			});
+		m_binding.send("settings.get", {{"key", g_roomVolumeKey}},
+			[this, alive](const engine::Result& result)
+			{
+				if (alive.expired())
+					return;
+				if (result.ok())
+				{
+					m_showRoomVolume = result.value.at("value").get<bool>();
+					show();
+				}
+				answered();
+			});
 		m_binding.send("transport.get", Json::object(),
 			[this, alive](const engine::Result& result)
 			{
@@ -191,6 +240,18 @@ namespace gnubase::ui
 				if (result.ok())
 					followTransport(result.value, result.request);
 				answered();
+			});
+		m_binding.send("sync.get", Json::object(),
+			[this, alive](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok())
+					followSync(result.value);
+			});
+		m_binding.send("link.get", Json::object(),
+			[this, alive](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok())
+					followLink(result.value);
 			});
 		m_binding.send("settings.get", {{"key", g_formatsKey}},
 			[this, alive](const engine::Result& result)
@@ -212,6 +273,14 @@ namespace gnubase::ui
 			{
 				if (!alive.expired() && result.ok())
 					followTapMode(result.value.at("value"));
+			});
+		m_binding.send("settings.get", {{"key", g_constrainLatencyKey}},
+			[this, alive](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok() || m_constrainLatencyKnown)
+					return;
+				m_constrainLatency = result.value.at("value").get<bool>();
+				show();
 			});
 		m_binding.send("settings.get", {{"key", g_userFramesPerSecondKey}},
 			[this, alive](const engine::Result& result)
@@ -239,20 +308,21 @@ namespace gnubase::ui
 		return std::clamp(60.0 / beat, time::g_minBpm, time::g_maxBpm);
 	}
 
-	std::string tapTempoMessage(const std::string& mode, bool tempoTrackActive, bool selection, bool playing)
+	std::string tapTempoMessage(
+		const StringTable& strings, const std::string& mode, bool tempoTrackActive, bool selection, bool playing)
 	{
-		std::string where = "inserts a tempo event at the cursor position";
+		std::string_view where = "transport.tapTempoAtCursor";
 		if (mode == "display")
-			where = "displays the tempo only";
+			where = "transport.tapTempoDisplayOnly";
 		else if (mode == "project" || (mode == "auto" && !tempoTrackActive))
-			where = tempoTrackActive ? "changes the first tempo event" : "sets the project tempo";
+			where = tempoTrackActive ? "transport.tapTempoChangeFirst" : "transport.tapTempoSetProject";
 		else if (mode == "selection" && !selection)
-			where = "inserts no tempo event without a selection";
+			where = "transport.tapTempoNoSelection";
 		else if (mode == "selection" || (mode == "auto" && selection))
-			where = "inserts a tempo event at the selection start";
+			where = "transport.tapTempoAtSelectionStart";
 		else if (mode == "playbackStart" || (mode == "auto" && playing))
-			where = "inserts a tempo event at the last playback start position";
-		return "Tap Tempo: " + where;
+			where = "transport.tapTempoAtPlaybackStart";
+		return strings.text("transport.tapTempoMessage", {{"what", strings.text(where)}});
 	}
 
 	TransportControls::~TransportControls()
@@ -282,9 +352,15 @@ namespace gnubase::ui
 				document->RemoveEventListener(id, this);
 		// Before the field or display under the mouse: the tempo field turns with the wheel itself.
 		if (on)
+		{
 			document->AddEventListener(Rml::EventId::Mousescroll, this, true);
+			document->AddEventListener("gestureend", this);
+		}
 		else
+		{
 			document->RemoveEventListener(Rml::EventId::Mousescroll, this, true);
+			document->RemoveEventListener("gestureend", this);
+		}
 	}
 
 	std::vector<Rml::Element*> TransportControls::all(const std::string& selector) const
@@ -297,11 +373,13 @@ namespace gnubase::ui
 
 	bool TransportControls::edit(const std::string& field)
 	{
-		const bool time = field != "tempo" && field != "signature";
+		const bool time = field != "tempo" && field != "signature" && field != "controlRoomLevel";
 		for (Rml::Element* element : all(time ? "[time=" + field + "]" : "[field=" + field + "]"))
 			if (element->IsVisible(true) && (!time || attribute(*element, "format", "primary") == "primary"))
 			{
+				// A whole double click: a value field, such as the tempo, starts editing with the click that ends it.
 				element->DispatchEvent(Rml::EventId::Dblclick, Rml::Dictionary());
+				element->DispatchEvent(Rml::EventId::Click, Rml::Dictionary());
 				return true;
 			}
 		return false;
@@ -404,7 +482,7 @@ namespace gnubase::ui
 			return;
 		}
 		m_loading = true;
-		m_binding.send("project.get", Json::object(),
+		m_binding.projectReads().read(
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired())
@@ -454,6 +532,21 @@ namespace gnubase::ui
 				show();
 				takeEditedAccents();
 			});
+	}
+
+	void TransportControls::followSync(const Json& sync)
+	{
+		m_externalSync = sync.at("sources").at("externalSync").get<bool>();
+		const Json& rate = sync.at("status").at("frameRate");
+		m_syncRate = rate.is_string() ? rate.get<std::string>() : std::string();
+		show();
+	}
+
+	void TransportControls::followLink(const Json& link)
+	{
+		m_link = link.at("enabled").get<bool>();
+		m_linkPeers = link.at("peers").get<uint64_t>();
+		show();
 	}
 
 	time::TimeSignature TransportControls::clickSignature() const
@@ -591,6 +684,13 @@ namespace gnubase::ui
 		Rml::Element* target = event.GetTargetElement();
 		if (root == nullptr || target == nullptr)
 			return;
+		if (event == "gestureend")
+		{
+			const Rml::Element* field = withAttribute(target, "field");
+			if (field != nullptr && inside(field, root) && attribute(*field, "field") == "controlRoomLevel")
+				m_binding.send("controlRoom.set", {{"save", true}});
+			return;
+		}
 		if (event == Rml::EventId::Mousescroll)
 		{
 			Rml::Element* control = withAttribute(target, "field");
@@ -699,6 +799,33 @@ namespace gnubase::ui
 					show();
 					return;
 				}
+				if (attribute(*field, "field") == "constrainLatency")
+				{
+					m_constrainLatency = !m_constrainLatency; // until settings.changed says so
+					m_binding.send("settings.set", {{"key", g_constrainLatencyKey}, {"value", m_constrainLatency}});
+					show();
+					return;
+				}
+				if (attribute(*field, "field") == "externalSync")
+				{
+					// Ctrl-click, or Cmd on macOS, opens the setup instead (reference manual p. 1507).
+					if (event.GetParameter<int>("ctrl_key", 0) != 0 || event.GetParameter<int>("meta_key", 0) != 0)
+					{
+						m_run("window.syncSetup", Json::object());
+						return;
+					}
+					m_externalSync = !m_externalSync; // until sync.changed says so
+					m_binding.send("sync.set", {{"sources", {{"externalSync", m_externalSync}}}});
+					show();
+					return;
+				}
+				if (attribute(*field, "field") == "link")
+				{
+					m_link = !m_link; // until link.changed says so
+					m_binding.send("link.set", {{"enabled", m_link}});
+					show();
+					return;
+				}
 				if (attribute(*field, "field") == "clickPattern")
 				{
 					openClickPattern();
@@ -715,6 +842,12 @@ namespace gnubase::ui
 					"The transport control {} has parameters that aren't JSON", attribute(*button, "command"));
 			else
 				m_run(attribute(*button, "command"), parameters);
+			return;
+		}
+		if (inside(target, root) && attribute(*target, "field") == "controlRoomLevel")
+		{
+			m_sentRoom = m_binding.send(
+				"controlRoom.set", {{"level", event.GetParameter<float>("value", 0.0F)}, {"save", false}});
 			return;
 		}
 		// A display or field that the user changed, rather than the text field inside it.
@@ -736,6 +869,7 @@ namespace gnubase::ui
 			{
 				const auto [command, parameters] = currentTempoCommand(m_time, m_tempoTrackActive, m_position, *tempo);
 				m_binding.send(command, parameters);
+				requestProject(); // a refused tempo, such as on a locked tempo track, shows the project's again
 			}
 			return;
 		}
@@ -758,7 +892,7 @@ namespace gnubase::ui
 			show(); // the text typed goes
 		else if (time == "position")
 			m_binding.send("transport.locate", {{"position", samples(*seconds)}});
-		else if (time == "left" || time == "right" || amount)
+		else if (time == "left" || time == "right" || time == "punchInPosition" || time == "punchOutPosition" || amount)
 			m_binding.send("transport.set", {{time, samples(*seconds)}});
 		else if (time == "length")
 			m_binding.send("transport.set", {{"right", samples(left + *seconds)}});
@@ -788,14 +922,13 @@ namespace gnubase::ui
 		const std::string time = attribute(element, "time");
 		const double rate = m_time.sampleRate;
 		const double left = static_cast<double>(m_status.value("left", int64_t{0})) / rate;
-		const double right = static_cast<double>(m_status.value("right", int64_t{0})) / rate;
-		double from = right; // the range's length moves the right locator
+		// What the display turns: the range's length moves the right locator.
+		const std::string setting = time == "length" ? "right" : time;
+		double from = static_cast<double>(m_status.value(setting, int64_t{0})) / rate;
 		if (time == "position")
 			from = static_cast<double>(m_position) / rate;
-		else if (time == "left")
-			from = left;
 		else if (isAmount(time)) // where the amount ends
-			from = amountStart(time) + (static_cast<double>(m_status.value(time, int64_t{0})) / rate);
+			from += amountStart(time);
 		double to = from + static_cast<double>(steps); // by seconds in seconds and samples
 		switch (format(attribute(element, "format", "primary")))
 		{
@@ -833,9 +966,8 @@ namespace gnubase::ui
 		}
 		else
 		{
-			const std::string locator = time == "left" ? "left" : "right";
-			m_status[locator] = samples(time == "length" ? std::max(to, left) : to);
-			sendTransport("transport.set", {{locator, m_status[locator]}});
+			m_status[setting] = samples(time == "length" ? std::max(to, left) : to);
+			sendTransport("transport.set", {{setting, m_status[setting]}});
 		}
 	}
 
@@ -909,7 +1041,7 @@ namespace gnubase::ui
 		// Where the tempo goes, shown again with every tap.
 		const bool selection = m_selectionStart && m_selectionStart().has_value();
 		const std::string message =
-			tapTempoMessage(m_tapMode, m_tempoTrackActive, selection, m_status.value("playing", false));
+			tapTempoMessage(m_strings, m_tapMode, m_tempoTrackActive, selection, m_status.value("playing", false));
 		if (Rml::Element* document = m_document.get())
 		{
 			Rml::ElementList messages;
@@ -979,11 +1111,43 @@ namespace gnubase::ui
 			setChecked(*element, m_autoQuantize);
 		for (Rml::Element* element : all("[field=countIn]"))
 			setChecked(*element, m_countIn);
+		for (Rml::Element* element : all("[field=constrainLatency]"))
+			setChecked(*element, m_constrainLatency);
+		for (Rml::Element* element : all("[field=externalSync]"))
+			setChecked(*element, m_externalSync);
+		for (Rml::Element* element : all("[field=syncStatus]"))
+		{
+			std::string status;
+			if (!m_syncRate.empty())
+				status = m_strings.text("transport.syncLock", {{"rate", m_syncRate}});
+			else if (m_externalSync)
+				status = m_strings.text("transport.syncWaiting");
+			setText(*element, status);
+		}
+		for (Rml::Element* element : all("[field=link]"))
+		{
+			setChecked(*element, m_link);
+			setText(*element,
+				m_linkPeers == 0 ? m_strings.text("transport.link")
+								 : m_strings.plural("transport.linkPeers", m_linkPeers));
+		}
 		for (Rml::Element* element : all("[field=tap]"))
 			element->SetClass("tapping", !m_taps.empty());
 		const time::TimeSignature signature = m_time.signatures.signatureAt(0);
 		for (Rml::Element* element : all("[field=signature]"))
 			setText(*element, std::to_string(signature.numerator) + "/" + std::to_string(signature.denominator));
+		const bool roomShown = m_room.value("enabled", false) && m_showRoomVolume;
+		for (Rml::Element* element : all("#transport-control-room"))
+			element->SetClass("off", !roomShown);
+		const std::string roomLevel = widgets::format(static_cast<float>(m_room.value("level", 0.0)));
+		for (Rml::Element* element : all("[field=controlRoomLevel]"))
+		{
+			if (attribute(*element, "value") != roomLevel)
+				element->SetAttribute("value", roomLevel);
+			if (m_room.contains("referenceLevel"))
+				element->SetAttribute(
+					"default", widgets::format(static_cast<float>(m_room.at("referenceLevel").get<double>())));
+		}
 		if (Rml::Element* document = m_document.get())
 		{
 			Rml::ElementList items;
@@ -1002,6 +1166,9 @@ namespace gnubase::ui
 		for (Rml::Element* element : all("[format=timeDisplay]"))
 			for (int size = 0; size <= g_largestSize; ++size)
 				element->SetClass("size-" + std::to_string(size), size == m_size);
+		// The punch positions have their fields while unlocked from the locators (reference manual p. 319).
+		for (Rml::Element* element : all("[time=punchInPosition], [time=punchOutPosition]"))
+			element->SetClass("locked", m_status.value("lockPunchToLocators", true));
 		// Each time display's format as a state class, so that the stylesheets give it the width of the format's widest
 		// text and running the transport doesn't change it (#1335).
 		for (Rml::Element* element : all("[time]"))
@@ -1052,13 +1219,10 @@ namespace gnubase::ui
 				changed =
 					setText(*element, formatTime(format, static_cast<double>(m_position) / rate, m_time)) || changed;
 			}
-			else if (time == "left")
+			else if (time == "left" || time == "right" || time == "punchInPosition" || time == "punchOutPosition")
 			{
-				changed = setText(*element, formatTime(format, left, m_time)) || changed;
-			}
-			else if (time == "right")
-			{
-				changed = setText(*element, formatTime(format, right, m_time)) || changed;
+				const double at = static_cast<double>(m_status.value(time, int64_t{0})) / rate;
+				changed = setText(*element, formatTime(format, at, m_time)) || changed;
 			}
 			else if (time == "length")
 			{

@@ -455,6 +455,17 @@ namespace
 			position += size;
 		}
 
+		// Whether the next block could play ahead of the device now.
+		bool readyAhead()
+		{
+			const auto size = static_cast<uint32_t>(m_output.size());
+			const graph::TransportSegment segment{0, size, position};
+			m_playback.beginBlock();
+			const bool ready = m_player.readyAhead({true, position, &segment, 1});
+			m_playback.endBlock();
+			return ready;
+		}
+
 		int64_t position = 0;
 		size_t wrong = 0;
 
@@ -561,6 +572,95 @@ TEST_CASE("an exact cue while playback runs on elsewhere leaves the voice it rea
 	blocks.play();
 
 	CHECK(blocks.wrong == 0);
+	CHECK(playback.dropouts() == 0);
+}
+
+TEST_CASE("a cue leaves the voice alone of a track that reads ahead and is long in processing it", "[integration]")
+{
+	// A chain that runs ahead (#1866) has read its voice for the block that its plugins are processing, but tells where
+	// the block before it ended. The device plays on meanwhile, so the voice looks unread for a while. Also where that
+	// block goes on into another event. Two files with the same ramp, so that every frame plays ramp(position).
+	const int read = GENERATE(3, 4); // blocks; the second event begins in the fourth
+	CAPTURE(read);
+	const gnubase::test::TempDir dir;
+	const std::string first = writeRamp(dir, "first", 1, 48000);
+	const std::string second = writeRamp(dir, "second", 1, 48000);
+	constexpr ObjectId channel = 1;
+	const auto section = [](ObjectId media, gnubase::time::Samples start, gnubase::time::Samples end)
+	{
+		PlaylistEntry entry;
+		entry.start = start;
+		entry.end = end;
+		entry.media = media;
+		entry.frame = start;
+		return entry;
+	};
+	Playlist sections;
+	sections.layers.push_back({section(2, 0, 1000), section(3, 1000, 48000)});
+	const auto playlist = std::make_shared<const Playlist>(std::move(sections));
+	Playback playback(4);
+	playback.setTracks({{channel, playlist}}, {{2, first}, {3, second}}, 48000.0);
+	constexpr uint32_t blockSize = 256;
+	Blocks blocks(playlist, channel, playback, blockSize);
+	constexpr auto timeout = gnubase::test::g_waitTimeout;
+	playback.setReadAhead({{channel, {[&blocks] { return blocks.position - blockSize; }, 4096, blockSize}}});
+
+	Playback::Cue cue;
+	cue.window = 4800;
+	playback.cue(cue);
+	REQUIRE(playback.waitUntilBuffered(timeout));
+	for (int i = 0; i < read; ++i)
+		blocks.play();
+	REQUIRE(playback.waitUntilBuffered(timeout));
+	for (int i = 0; i < 3; ++i) // the device's, which play what ran ahead
+	{
+		playback.beginBlock();
+		playback.endBlock();
+	}
+	cue.position = blockSize;
+	cue.playing = true;
+	playback.cue(cue);
+	CHECK(blocks.readyAhead());
+	blocks.play();
+
+	CHECK(blocks.wrong == 0);
+	CHECK(playback.dropouts() == 0);
+}
+
+TEST_CASE("a cue leaves both voices alone of a track that reads a clip twice at once ahead", "[integration]")
+{
+	// As above, where two layers play the same frames of a clip, as where it crossfades with itself.
+	const gnubase::test::TempDir dir;
+	constexpr ObjectId channel = 1;
+	PlaylistEntry entry;
+	entry.end = 48000;
+	entry.media = 2;
+	Playlist layers;
+	layers.layers = {{entry}, {entry}};
+	const auto playlist = std::make_shared<const Playlist>(std::move(layers));
+	Playback playback(4);
+	playback.setTracks({{channel, playlist}}, {{2, writeRamp(dir, "ramp", 1, 48000)}}, 48000.0);
+	constexpr uint32_t blockSize = 256;
+	Blocks blocks(playlist, channel, playback, blockSize);
+	playback.setReadAhead({{channel, {[&blocks] { return blocks.position - blockSize; }, 4096, blockSize}}});
+
+	Playback::Cue cue;
+	cue.window = 4800;
+	playback.cue(cue);
+	REQUIRE(playback.waitUntilBuffered(gnubase::test::g_waitTimeout));
+	for (int i = 0; i < 3; ++i)
+		blocks.play();
+	REQUIRE(playback.waitUntilBuffered(gnubase::test::g_waitTimeout));
+	for (int i = 0; i < 3; ++i) // the device's, which play what ran ahead
+	{
+		playback.beginBlock();
+		playback.endBlock();
+	}
+	cue.position = blockSize;
+	cue.playing = true;
+	playback.cue(cue);
+	CHECK(blocks.readyAhead());
+	blocks.play();
 	CHECK(playback.dropouts() == 0);
 }
 
@@ -780,6 +880,38 @@ TEST_CASE("a cue at a start gives an entry there without a voice one at the star
 	CHECK(one.playback.dropouts() == 0);
 }
 
+TEST_CASE("a cycle much shorter than the cue thread's slack plays on lap after lap", "[integration]")
+{
+	// A looped audition or a short transport cycle of 0.096 seconds: every voice waits at its start, within the
+	// distance at which a cue keeps one waiting, also after the audio thread has read it to the cycle's end. A cue
+	// must give those out again, or the four voices run out after a few laps.
+	constexpr auto timeout = gnubase::test::g_waitTimeout;
+	OneEntry one;
+	Playback::Cue cue;
+	cue.settings.left = 1024;
+	cue.settings.right = 1024 + (18 * 256);
+	cue.settings.cycle = true;
+	cue.position = cue.settings.left;
+	cue.window = 256;
+	one.playback.cue(cue);
+	REQUIRE(one.playback.waitUntilBuffered(timeout));
+	cue.playing = true;
+	cue.window = 48000;
+	one.blocks.position = cue.settings.left;
+	for (int i = 0; i < 20 * 18; ++i)
+	{
+		one.blocks.play();
+		if (one.blocks.position == cue.settings.right)
+			one.blocks.position = cue.settings.left;
+		cue.position = one.blocks.position;
+		one.playback.cue(cue);
+		REQUIRE(one.playback.waitUntilBuffered(timeout));
+	}
+
+	CHECK(one.blocks.wrong == 0);
+	CHECK(one.playback.dropouts() == 0);
+}
+
 TEST_CASE("auditioning plays only the pressed audio track, past its channel and without the transport", "[integration]")
 {
 	const int blockSize = GENERATE(64, 100);
@@ -894,6 +1026,145 @@ TEST_CASE("an audition up to its end ends there and says so, once", "[integratio
 	CHECK(run(song.client, "audition.stop") == Json{{"track", 0}, {"media", 0}, {"clip", 0}, {"mode", "off"}});
 }
 
+TEST_CASE("an audition ends when the project has no output bus", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Song song(64);
+	const TestTrack track = song.addTrack(2);
+	const ObjectId clip = song.addClip(writeRamp(dir, "stereo", 2, 4000));
+	song.add({track.id, 0, 0, 4000, 2}, clip);
+	const Json busses = run(song.client, "project.get").at("busses");
+	for (const Json& bus : busses)
+		if (bus.at("direction").get<std::string>() == "output")
+			run(song.client, "bus.remove", {{"bus", bus.at("id")}});
+	REQUIRE(run(song.client, "audio.ports").at("mainMix").is_null());
+
+	const auto announced = [&song]
+	{
+		std::vector<std::string> modes;
+		while (const auto message = song.client.poll())
+			if (const auto* event = std::get_if<gnubase::engine::Event>(&*message);
+				event != nullptr && event->name == "audition.changed")
+				modes.push_back(event->data.at("mode").get<std::string>());
+		return modes;
+	};
+	run(song.client, "audition.start", {{"track", track.id}, {"position", 100}, {"end", 500}});
+	run(song.client, "audio.render", {{"frames", 1000}});
+	run(song.client, "transport.get"); // after the update the engine posted
+	CHECK(announced() == std::vector<std::string>{"play", "off"});
+	CHECK(run(song.client, "audition.update").at("mode") == "off");
+}
+
+TEST_CASE("a looped audition repeats its section without a gap until it is stopped", "[integration]")
+{
+	const int blockSize = GENERATE(64, 1024); // a loop of several blocks, and several passes in a block
+	INFO("block size " << blockSize);
+	const gnubase::test::TempDir dir;
+	Song song(blockSize);
+	const ObjectId clip = song.addClip(writeRamp(dir, "stereo", 2, 4000));
+	const Json before = run(song.client, "transport.get");
+
+	const Json refused = {{"clip", clip}, {"position", 100}, {"loop", true}};
+	CHECK_THAT(song.client.call("audition.start", refused).error, ContainsSubstring("loop needs an end"));
+	Json parameters = refused;
+	parameters["end"] = 579; // a sample less than 0.01 seconds
+	CHECK_THAT(song.client.call("audition.start", parameters).error, ContainsSubstring("at least 480 samples"));
+
+	parameters["end"] = 600;
+	parameters["level"] = 0.5;
+	parameters["sections"] = {{{"start", 0}, {"end", 550}}};
+	const Json looping = run(song.client, "audition.start", parameters);
+	CHECK(looping.at("mode") == "play");
+	CHECK(looping.at("loop") == true);
+	run(song.client, "audio.render", {{"frames", 40000}});
+	CHECK(run(song.client, "audition.update") == looping); // it has no end to reach
+	run(song.client, "audio.render", {{"frames", 5000}});
+	for (int channel = 0; channel < 2; ++channel)
+	{
+		const std::vector<float> output = song.capture(channel, 45000);
+		size_t wrong = 0;
+		for (int64_t i = 0; i < 45000; ++i)
+		{
+			const int64_t position = 100 + (i % 500);
+			const float expected = position < 550 ? ramp(position, channel) * 0.5f : 0.0f;
+			if (output[static_cast<size_t>(i)] != expected && wrong++ == 0)
+				UNSCOPED_INFO("channel " << channel << ", frame " << i << ": " << output[static_cast<size_t>(i)]
+										 << " instead of " << expected);
+		}
+		CHECK(wrong == 0);
+	}
+	const Json stopped = run(song.client, "audition.stop");
+	CHECK(stopped.at("mode") == "off");
+	CHECK(!stopped.contains("loop"));
+	CHECK(run(song.client, "transport.get") == before); // neither the locators, the cycle nor the cursor
+}
+
+TEST_CASE("a short looped audition keeps its streams ahead while the cue thread cues it", "[integration]")
+{
+	// As the cue thread does it while the audio thread reads: every pass needs a stream back at the start, also
+	// after more passes than a track has streams.
+	const gnubase::test::TempDir dir;
+	PlaylistEntry entry;
+	entry.end = 4000;
+	entry.media = 1;
+	Playlist playlist;
+	playlist.layers.push_back({entry});
+	const Playback::Track track{2, std::make_shared<const Playlist>(std::move(playlist))};
+	constexpr uint32_t frames = 256;
+	Audition audition;
+	audition.play({3, 0, 0, {}, {}, 0}, track, {{1, writeRamp(dir, "mono", 1, 4000)}}, 48000.0, 1000, 1500, 1, frames,
+		1.0f, std::nullopt, {}, true);
+	std::vector<float> output(frames);
+	const std::vector<int> ports{0};
+	const std::array<float*, 1> out{output.data()};
+	size_t wrong = 0;
+	for (int64_t block = 0; block < 200; ++block)
+	{
+		audition.cue(96000, true); // the cue thread's two seconds
+		REQUIRE(audition.waitUntilBuffered(gnubase::test::g_waitTimeout));
+		std::fill(output.begin(), output.end(), 0.0f);
+		audition.process(out.data(), 1, ports, frames);
+		for (int64_t i = 0; i < frames; ++i)
+			if (output[static_cast<size_t>(i)] != ramp(1000 + (((block * frames) + i) % 500), 0) && wrong++ == 0)
+				UNSCOPED_INFO("first wrong in block " << block << ", frame " << i);
+	}
+	CHECK(wrong == 0);
+	CHECK_FALSE(audition.ended());
+}
+
+TEST_CASE("the shortest looped audition repeats without a gap before the cue thread's first cue", "[integration]")
+{
+	// The cue thread may take a while to open the streams of the next passes: those of the first 0.1 seconds are there
+	// when the audition starts.
+	const gnubase::test::TempDir dir;
+	PlaylistEntry entry;
+	entry.end = 4000;
+	entry.media = 1;
+	Playlist playlist;
+	playlist.layers.push_back({entry});
+	const Playback::Track track{2, std::make_shared<const Playlist>(std::move(playlist))};
+	constexpr uint32_t frames = 256;
+	const gnubase::time::Samples length = Audition::shortestLoop(48000.0, frames);
+	REQUIRE(length == 480);
+	Audition audition;
+	audition.play({3, 0, 0, {}, {}, 0}, track, {{1, writeRamp(dir, "mono", 1, 4000)}}, 48000.0, 1000, 1000 + length, 1,
+		frames, 1.0f, std::nullopt, {}, true);
+	REQUIRE(audition.waitUntilBuffered(gnubase::test::g_waitTimeout));
+	std::vector<float> output(frames);
+	const std::vector<int> ports{0};
+	const std::array<float*, 1> out{output.data()};
+	size_t wrong = 0;
+	for (int64_t block = 0; (block + 1) * frames <= 4800; ++block)
+	{
+		std::fill(output.begin(), output.end(), 0.0f);
+		audition.process(out.data(), 1, ports, frames);
+		for (int64_t i = 0; i < frames; ++i)
+			if (output[static_cast<size_t>(i)] != ramp(1000 + (((block * frames) + i) % length), 0) && wrong++ == 0)
+				UNSCOPED_INFO("first wrong in block " << block << ", frame " << i);
+	}
+	CHECK(wrong == 0);
+}
+
 TEST_CASE("an audition that another replaced before its end is not ended by the first one's end", "[integration]")
 {
 	const gnubase::test::TempDir dir;
@@ -910,13 +1181,13 @@ TEST_CASE("an audition that another replaced before its end is not ended by the 
 	const std::vector<int> ports{0, 1};
 	const auto block = [&] { audition.process(outputs.data(), 2, ports, 64); };
 
-	audition.play({3, 0, 0}, track, paths, 48000.0, 0, 100, 2, 64);
+	audition.play({3, 0, 0, {}, {}, 0}, track, paths, 48000.0, 0, 100, 2, 64);
 	block();
 	CHECK_FALSE(audition.ended());
 	block(); // 128 frames, past the end of 100
 	CHECK(audition.endedSerial() != 0);
 	// A new audition has its own end, though the audio thread has not played a block of it yet.
-	audition.play({3, 0, 0}, track, paths, 48000.0, 0, 1000, 2, 64);
+	audition.play({3, 0, 0, {}, {}, 0}, track, paths, 48000.0, 0, 1000, 2, 64);
 	CHECK_FALSE(audition.ended());
 	for (int i = 0; i < 15; ++i)
 		block();
@@ -1049,9 +1320,9 @@ TEST_CASE("auditioning a media file plays its frames, also outside the events th
 	CHECK_THAT(song.client.call("audition.start", {{"media", media}, {"position", 4001}}).error,
 		ContainsSubstring("position must be 0 to 4000"));
 	CHECK_THAT(song.client.call("audition.scrub", {{"media", media}, {"track", track.id}, {"position", 0}}).error,
-		ContainsSubstring("a track, a media file or a clip"));
+		ContainsSubstring("track, tracks, media, clip, file or cd"));
 	CHECK_THAT(song.client.call("audition.start", {{"position", 0}}).error,
-		ContainsSubstring("a track, a media file or a clip"));
+		ContainsSubstring("track, tracks, media, clip, file or cd"));
 
 	// Positions are the file's frames: the last 500 frames of a file at half the project's rate play for 1000
 	// samples.
@@ -1126,6 +1397,35 @@ TEST_CASE("scrubbing a media file goes by its frames at its own sample rate", "[
 	CHECK(wrong == 0);
 }
 
+TEST_CASE("auditioning a file outside the project plays it without adding it", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Song song(64);
+	const std::string file = writeRamp(dir, "outside", 2, 4000);
+	const Json before = run(song.client, "project.get");
+	const Json playing = {{"track", 0}, {"media", 0}, {"clip", 0}, {"mode", "play"}, {"file", file}};
+	CHECK(run(song.client, "audition.start", {{"file", file}, {"position", 500}, {"end", 900}, {"level", 0.5}}) ==
+		playing);
+	run(song.client, "audio.render", {{"frames", 500}});
+	// It ended at its end.
+	CHECK(run(song.client, "audition.stop") == Json{{"track", 0}, {"media", 0}, {"clip", 0}, {"mode", "off"}});
+	for (int channel = 0; channel < 2; ++channel)
+	{
+		const std::vector<float> output = song.capture(channel, 500);
+		size_t wrong = 0;
+		for (int64_t i = 0; i < 500; ++i)
+			wrong += output[static_cast<size_t>(i)] != (i < 400 ? ramp(500 + i, channel) * 0.5f : 0.0f) ? 1 : 0;
+		CHECK(wrong == 0);
+	}
+	CHECK(run(song.client, "project.get") == before);
+
+	CHECK_FALSE(song.client.call("audition.start", {{"file", file + ".gone"}, {"position", 0}}).ok());
+	CHECK_THAT(song.client.call("audition.start", {{"file", file}, {"position", 4001}}).error,
+		ContainsSubstring("position must be 0 to 4000"));
+	CHECK_THAT(song.client.call("audition.start", {{"file", file}, {"media", 1}, {"position", 0}}).error,
+		ContainsSubstring("track, tracks, media, clip, file or cd"));
+}
+
 TEST_CASE("auditioning a clip plays its media file with the clip's fades", "[integration]")
 {
 	// The sample editor's play and scrub tools play its clip (reference manual p. 630), with its fades.
@@ -1175,7 +1475,7 @@ TEST_CASE("auditioning a clip plays its media file with the clip's fades", "[int
 	// Its errors: a clip that isn't there, a clip and a media file.
 	CHECK(song.client.call("audition.start", {{"clip", 999}, {"position", 0}}).error == "no clip 999");
 	CHECK_THAT(song.client.call("audition.scrub", {{"clip", clip}, {"media", media}, {"position", 0}}).error,
-		ContainsSubstring("a track, a media file or a clip"));
+		ContainsSubstring("track, tracks, media, clip, file or cd"));
 }
 
 TEST_CASE("auditioning a media file needs its sample rate and length", "[integration]")
@@ -1334,7 +1634,7 @@ TEST_CASE("an audition that stops closes the files it played", "[integration]")
 	playlist.layers.push_back({entry});
 	const Playback::Track track{2, std::make_shared<const Playlist>(std::move(playlist))};
 	Audition audition;
-	audition.play({3, 0, 0}, track, {{1, writeRamp(dir, "mono", 1, 4000)}}, 48000.0, 0, 4000, 2, 64);
+	audition.play({3, 0, 0, {}, {}, 0}, track, {{1, writeRamp(dir, "mono", 1, 4000)}}, 48000.0, 0, 4000, 2, 64);
 	CHECK(audition.voices() > 0);
 	audition.stop();
 	CHECK(audition.voices() == 0);
@@ -1370,7 +1670,7 @@ TEST_CASE(
 	size_t kept = 0;
 	for (int i = 0; i < 50; ++i)
 	{
-		audition.play({3, 0, 0}, track, paths, 48000.0, 0, 48000, 2, 64);
+		audition.play({3, 0, 0, {}, {}, 0}, track, paths, 48000.0, 0, 48000, 2, 64);
 		audition.stop();
 		if (playlist.use_count() != users)
 			++kept;
@@ -1419,7 +1719,7 @@ TEST_CASE("an audition whose first block plays while the cue thread cues it play
 	const Playback::Track track{2, std::make_shared<const Playlist>(std::move(sections))};
 	constexpr uint32_t frames = 256;
 	RacingAudition audition;
-	audition.play({3, 0, 0}, track, {{1, writeRamp(dir, "mono", 1, 48000)}}, 48000.0, 0, 48000, 1, frames);
+	audition.play({3, 0, 0, {}, {}, 0}, track, {{1, writeRamp(dir, "mono", 1, 48000)}}, 48000.0, 0, 48000, 1, frames);
 	// play() waits for the streams at most two seconds: a slow disk thread gets more, and is reported as that.
 	REQUIRE(audition.waitUntilBuffered(gnubase::test::g_waitTimeout));
 	std::vector<float> output(size_t{frames} * 2, 0.0f);
@@ -1470,14 +1770,14 @@ TEST_CASE("an audition that starts while another plays keeps the cue thread away
 		const std::array<float*, 1> out{output.data() + (block * frames)};
 		audition.process(out.data(), 1, ports, frames);
 	};
-	audition.play({3, 0, 0}, track, paths, 48000.0, 0, 96000, 1, frames);
+	audition.play({3, 0, 0, {}, {}, 0}, track, paths, 48000.0, 0, 96000, 1, frames);
 	REQUIRE(audition.waitUntilBuffered(gnubase::test::g_waitTimeout));
 	playBlock(0);
 	audition.cue(window, true);
 	REQUIRE(audition.voices() == 2);
 
 	audition.whileStarting = [&audition] { audition.cue(window, true); };
-	audition.play({3, 0, 0}, track, paths, 48000.0, 24000, 96000, 1, frames);
+	audition.play({3, 0, 0, {}, {}, 0}, track, paths, 48000.0, 24000, 96000, 1, frames);
 	CHECK(!audition.whileStarting); // the cue came before the second audition was out
 	REQUIRE(audition.waitUntilBuffered(gnubase::test::g_waitTimeout));
 	std::fill(output.begin(), output.end(), 0.0f);

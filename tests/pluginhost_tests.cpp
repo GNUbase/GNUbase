@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/graph/graph.h"
 #include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginmanager.h"
 #include "engine/plugins/pluginslot.h"
 #include "engine/processors/builtinplugin.h"
 #include "ipc/connection.h"
@@ -13,6 +15,8 @@
 #include "plugin/remote/protocol.h"
 #include "plugin/remote/proxy.h"
 #include "plugin/remote/stub.h"
+#include "pluginhost/formats.h"
+#include "pluginhost/keyusages.h"
 #include "pluginhost/testformat.h"
 #include "testutils/heldjob.h"
 #include "testutils/stopandjoin.h"
@@ -30,9 +34,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <iterator>
 #include <limits>
@@ -70,6 +76,7 @@ namespace
 	constexpr uint32_t g_stateSize = 2;       // test:stateblob, bytes
 	constexpr uint32_t g_stall = 1;           // test:stall, ms
 	constexpr uint32_t g_value = 2;           // test:stall
+	constexpr uint32_t g_flood = 2;           // test:flood, 0 or 1; its parameter 1 is test:stall's
 	constexpr uint32_t g_rescan = 4;          // test:stall
 	constexpr uint32_t g_resets = 3;          // test:stall
 	constexpr uint32_t g_offline = 5;         // test:stall, 0 or 1
@@ -79,6 +86,8 @@ namespace
 	constexpr uint32_t g_trackChannels = 9;   // test:stall, set by its TrackInfoListener to the track's channels
 	constexpr uint32_t g_sidechain = 10;      // test:stall, 1 while its side-chain is active
 	constexpr uint32_t g_lowLatency = 11;     // test:stall, 1 while its low-latency mode is on
+	constexpr uint32_t g_portMask = 12;       // side-chain probe, 1 if the last block marked the stereo port constant
+	constexpr uint32_t g_refusePort = 13;     // side-chain probe, 1 to refuse the next port switch
 	constexpr uint32_t g_editorRequest = 1;   // test:editor: 1 resize, 2 show, 3 hide, 4 closed, 5 key
 	constexpr uint32_t g_editorWidth = 2;     // test:editor, the width a resize asks for
 	constexpr uint32_t g_editorHeight = 3;    // test:editor, the height a resize asks for
@@ -87,6 +96,7 @@ namespace
 	constexpr uint32_t g_editorCharacter = 6; // test:editor, its character
 	constexpr uint32_t g_editorModifiers = 7; // test:editor, its modifiers
 	constexpr uint32_t g_editorKeyFlags = 8;  // test:editor, 1 for a key release, 2 for a repeat
+	constexpr uint32_t g_editorScale = 10;    // 1: its size follows its scale
 
 	plugins::HostManager::Options testOptions()
 	{
@@ -160,8 +170,13 @@ namespace
 			if ((what & plugin::HostParams::Values) != 0)
 				++valueRescans;
 		}
-		void requestParamFlush() override {}
-		void rescanNotePorts(uint32_t what) override { notePortRescans.fetch_or(what); }
+		void requestParamFlush() override { ++flushRequests; }
+		void rescanNotePorts(uint32_t what) override
+		{
+			notePortRescans.fetch_or(what);
+			if (onNotePortRescan)
+				onNotePortRescan();
+		}
 		void rescanAudioPorts() override { ++audioPortRescans; }
 		void voiceInfoChanged() override { ++voiceChanges; }
 		bool trackInfo(plugin::TrackInfo& info) const override
@@ -175,8 +190,10 @@ namespace
 		std::atomic<int> restarts{0};
 		std::atomic<int> latencyChanges{0};
 		std::atomic<int> valueRescans{0};
+		std::atomic<int> flushRequests{0};
 		std::atomic<uint32_t> paramRescans{0};
 		std::atomic<uint32_t> notePortRescans{0};
+		std::function<void()> onNotePortRescan; // [job thread]
 		std::atomic<int> audioPortRescans{0};
 		std::atomic<int> voiceChanges{0};
 		plugin::TrackInfo track;
@@ -408,17 +425,22 @@ namespace
 		return value;
 	}
 
-	// A parameter's value in the plugin's state, as its host saved it.
-	double savedValue(plugin::Plugin& plugin, const std::string& id, uint32_t param)
+	std::unique_ptr<plugin::Plugin> pluginFromState(
+		const std::string& id, LocalHost& host, const std::vector<uint8_t>& state)
 	{
-		const std::vector<uint8_t> state = stateOf(plugin);
-		LocalHost host;
 		std::unique_ptr<plugin::Plugin> local = testformat::createTestPlugin(id, host);
 		REQUIRE(local);
 		REQUIRE(local->init());
 		REQUIRE(plugin::extension<plugin::State>(*local)->loadState(
 			state.data(), state.size(), plugin::StateContext::Project));
-		return valueOf(*local, param);
+		return local;
+	}
+
+	// A parameter's value in the plugin's state, as its host saved it.
+	double savedValue(plugin::Plugin& plugin, const std::string& id, uint32_t param)
+	{
+		LocalHost host;
+		return valueOf(*pluginFromState(id, host, stateOf(plugin)), param);
 	}
 
 	// Waits until the condition holds, for up to `timeout`.
@@ -439,7 +461,7 @@ namespace
 	std::map<uint64_t, Json> waitForFailures(Client& client, std::set<uint64_t> instances)
 	{
 		std::map<uint64_t, Json> failures;
-		const auto deadline = std::chrono::steady_clock::now() + 5s;
+		const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
 		while (!instances.empty() && std::chrono::steady_clock::now() < deadline)
 		{
 			const std::optional<Message> message = client.wait(100ms);
@@ -744,6 +766,23 @@ TEST_CASE("a MIDI effect's note port takes every kind of event in MIDI 2.0 and g
 	CHECK(!plugins::toGraphEvent(other, list, back));
 }
 
+TEST_CASE("a key code on macOS is the key's place on ANSI and ISO keyboards", "[unit]")
+{
+	using pluginhost::usageOfMacKeyCode;
+	constexpr uint32_t underEscape = 53;
+	constexpr uint32_t nextToShift = 100;
+	CHECK(usageOfMacKeyCode(50, false) == underEscape);
+	CHECK(usageOfMacKeyCode(10, false) == nextToShift);
+	CHECK(usageOfMacKeyCode(10, true) == underEscape);
+	CHECK(usageOfMacKeyCode(50, true) == nextToShift);
+	for (const bool iso : {false, true})
+	{
+		CHECK(usageOfMacKeyCode(0, iso) == 4);   // A
+		CHECK(usageOfMacKeyCode(49, iso) == 44); // Space
+		CHECK(usageOfMacKeyCode(55, iso) == 0);  // Command
+	}
+}
+
 TEST_CASE("a key the editor didn't handle keeps every field through the notification's two values", "[unit]")
 {
 	for (const uint32_t modifiers : {0u, 1u, 6u, 15u})
@@ -977,14 +1016,15 @@ TEST_CASE("low-latency mode passes through a host process in every hosting mode"
 
 TEST_CASE("the remote proxy covers every plugin extension id of the API", "[integration]")
 {
-	// Timers and FileDescriptors are served inside the host process, so they never cross to the engine.
+	// Timers and FileDescriptors are served inside the host process, so they never cross to the engine. RandomAccess is
+	// missing, as only plugins with ARA have it (randomaccess_tests.cpp).
 	constexpr std::array ids = {plugin::AudioPorts::extensionId(), plugin::ConfigurableAudioPorts::extensionId(),
 		plugin::AudioPortsActivation::extensionId(), plugin::NotePorts::extensionId(), plugin::NoteNames::extensionId(),
 		plugin::Params::extensionId(), plugin::State::extensionId(), plugin::Presets::extensionId(),
 		plugin::Latency::extensionId(), plugin::Tail::extensionId(), plugin::Render::extensionId(),
 		plugin::KeySwitches::extensionId(), plugin::Voices::extensionId(), plugin::ContextMenu::extensionId(),
 		plugin::RemoteControls::extensionId(), plugin::Gui::extensionId(), plugin::TrackInfoListener::extensionId(),
-		plugin::LowLatency::extensionId()};
+		plugin::LowLatency::extensionId(), plugin::NoteExpressions::extensionId(), plugin::MenuPopup::extensionId()};
 	LocalHost host;
 	const std::unique_ptr<plugin::Plugin> local = localPlugin("test:gain", host);
 	for (const std::string_view id : ids)
@@ -999,6 +1039,89 @@ TEST_CASE("the remote proxy covers every plugin extension id of the API", "[inte
 		CAPTURE(id);
 		CHECK(remote->extension(id) != nullptr);
 	}
+}
+
+TEST_CASE("texts of a plugin that aren't UTF-8 reach the engine with replacement characters", "[integration]")
+{
+	plugins::HostManager manager(patientOptions());
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager, {"test:notutf8", "", "GNUbase"});
+	CHECK(remote->descriptor().name == "GNUbase Test Fl\xEF\xBF\xBDgel");
+	CHECK(remote->descriptor().vendor == "Kl\xEF\xBF\xBDnge");
+
+	plugin::ParamInfo param;
+	REQUIRE(remote->paramInfo(0, param));
+	CHECK(param.name == "H\xEF\xBF\xBDhe");
+	CHECK(param.unit == "\xEF\xBF\xBDs");
+	CHECK(param.module == "Ger\xEF\xBF\xBDt");
+	std::string text;
+	REQUIRE(remote->paramValueToText(param.id, 0.5, text));
+	CHECK(text == "gro\xEF\xBF\xBD");
+
+	plugin::AudioPortInfo audioPort;
+	REQUIRE(remote->audioPortInfo(false, 0, audioPort));
+	CHECK(audioPort.name == "Ausg\xEF\xBF\xBDnge");
+	plugin::NotePortInfo notePort;
+	REQUIRE(remote->notePortInfo(true, 0, notePort));
+	CHECK(notePort.name == "T\xEF\xBF\xBDne");
+
+	const std::vector<plugin::NoteName> noteNames = remote->noteNames();
+	REQUIRE(noteNames.size() == 1);
+	CHECK(noteNames[0].name == "B\xEF\xBF\xBDsse");
+	const std::vector<plugin::KeySwitch> keySwitches = remote->keySwitches();
+	REQUIRE(keySwitches.size() == 1);
+	CHECK(keySwitches[0].name == "D\xEF\xBF\xBDmpfer");
+	const std::vector<plugin::NoteExpressionInfo> expressions = remote->noteExpressions(0, 0);
+	REQUIRE(expressions.size() == 2);
+	CHECK(expressions[1].name == "Schw\xEF\xBF\xBDrze");
+	const std::vector<plugin::RemoteControlsPage> pages = remote->remoteControlsPages();
+	REQUIRE(pages.size() == 1);
+	CHECK(pages[0].section == "Kn\xEF\xBF\xBDpfe");
+	CHECK(pages[0].name == "Kn\xEF\xBF\xBDpfe");
+	std::vector<plugin::MenuItem> menu;
+	REQUIRE(remote->populateContextMenu(plugin::g_noParam, menu));
+	REQUIRE(menu.size() == 1);
+	CHECK(menu[0].label == "L\xEF\xBF\xBDschen");
+
+	// The preset whose key isn't UTF-8 is left out: with another key, the plugin wouldn't find it.
+	const std::vector<plugin::PresetInfo> presets = remote->presets();
+	REQUIRE(presets.size() == 1);
+	CHECK(presets[0].name == "H\xEF\xBF\xBDrner");
+	CHECK(presets[0].category == "Bl\xEF\xBF\xBDser");
+	CHECK(presets[0].key == "horns");
+}
+
+TEST_CASE("an error of the plugin host with text that isn't UTF-8 reaches the engine as UTF-8", "[integration]")
+{
+	plugin::remote::LaunchOptions options;
+	options.executable = GNUBASE_PLUGINHOST;
+	options.timeout = test::g_waitTimeout;
+	const std::shared_ptr<plugin::remote::HostConnection> host = plugin::remote::HostConnection::launch(options);
+	plugin::remote::Writer create;
+	create.string("test:nothing");
+	create.string("Ger\xE4t");
+	create.u8(0); // no track info
+	create.u8(0); // no menus
+	const plugin::remote::HostConnection::Reply reply =
+		host->request(plugin::remote::Message::Create, host->newInstance(), create.data(), test::g_waitTimeout);
+	CHECK(!reply.ok);
+	CHECK(reply.error == "no plugin test:nothing in Ger\xEF\xBF\xBDt");
+}
+
+TEST_CASE("the remote proxy leaves out note expressions with broken ranges, defaults or ids", "[integration]")
+{
+	plugins::HostManager manager(patientOptions());
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager, gain());
+	auto* expressions = plugin::extension<plugin::NoteExpressions>(*remote);
+	REQUIRE(expressions != nullptr);
+	const std::vector<plugin::NoteExpressionInfo> list = expressions->noteExpressions(0, 0);
+	REQUIRE(list.size() == 2);
+	CHECK(list[0].name == "Pressure");
+	CHECK(list[0].id == plugin::expressionId(plugin::NoteExpression::Pressure));
+	CHECK(list[1].name == "Own");
+	CHECK(list[1].id == plugin::g_firstPluginExpression);
+	CHECK(list[1].minValue == -2.0);
+	CHECK(list[1].maxValue == 2.0);
+	CHECK(list[1].defaultValue == 2.0);
 }
 
 TEST_CASE(
@@ -1069,6 +1192,62 @@ TEST_CASE("a remote plugin's parameter rescan reaches the engine host with fresh
 			return (engineHost.paramRescans.load() & plugin::HostParams::Values) != 0 && proxy.paramValue(2, value) &&
 				std::abs(value - 0.75) < 1e-9;
 		}));
+}
+
+#if defined(_WIN32) || defined(__APPLE__)
+TEST_CASE("work that a plugin posts to its main thread runs in the host process", "[integration]")
+{
+	plugins::HostManager manager(testOptions());
+	EngineHost engineHost;
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		manager.load({"test:mainloop", "", "GNUbase"}, &engineHost).get();
+	REQUIRE(remote);
+	// The engine asks nothing of the plugin meanwhile, and it has no editor.
+	CHECK(eventually(
+		[&]
+		{
+			double ran = 0.0;
+			return engineHost.valueRescans.load() > 0 && remote->paramValue(1, ran) && ran == 1.0;
+		}));
+}
+#endif
+
+TEST_CASE("a remote plugin's parameter texts are kept until a parameter changes", "[integration]")
+{
+	plugins::HostManager manager(patientOptions());
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		createRemote(manager, {"test:touch", "", "GNUbase"}); // its texts of Value count the queries it got
+	const auto textOf = [&](double value)
+	{
+		std::string text;
+		CHECK(remote->paramValueToText(2, value, text));
+		return text;
+	};
+	CHECK(textOf(0.25) == "Text 0");
+	CHECK(textOf(0.75) == "Text 1");
+	CHECK(textOf(0.25) == "Text 0");
+	CHECK(!remote->paramTextUnanswered());
+
+	// A text may depend on any parameter, so another one's change asks the plugin again; the same value doesn't.
+	flush(*remote, {paramEvent(3, 1.0)});
+	CHECK(textOf(0.25) == "Text 2");
+	CHECK(textOf(0.25) == "Text 2");
+
+	// And so does a state.
+	REQUIRE(remote->loadState(stateOf(*remote).data(), stateOf(*remote).size(), plugin::StateContext::Project));
+	CHECK(textOf(0.25) == "Text 3");
+}
+
+TEST_CASE("a plugin that doesn't process asks the engine host for a parameter flush", "[integration]")
+{
+	plugins::HostManager manager(patientOptions());
+	EngineHost engineHost;
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		manager.load({"test:touch", "", "GNUbase"}, &engineHost).get();
+	REQUIRE(remote);
+	CHECK(engineHost.flushRequests == 0);
+	flush(*remote, {paramEvent(1, 1.0)});
+	CHECK(eventually([&] { return engineHost.flushRequests > 0; }));
 }
 
 TEST_CASE("remote controls pass through a host process in every hosting mode", "[integration]")
@@ -1260,6 +1439,12 @@ TEST_CASE("plugin.openEditor, plugin.resizeEditor and plugin.closeEditor drive a
 		CHECK(openedEvent->at("width") == 640);
 		CHECK(openedEvent->at("height") == 480);
 		CHECK(openedEvent->at("canResize") == true);
+#ifdef _WIN32
+		if (floating)
+			CHECK(!openedEvent->contains("frame"));
+		else
+			CHECK(openedEvent->contains("frame"));
+#endif
 		const Json openDone = test::waitForJob(client, openJob);
 		INFO(openDone.dump());
 		REQUIRE(openDone.at("state") == "done");
@@ -1294,6 +1479,37 @@ TEST_CASE("plugin.openEditor, plugin.resizeEditor and plugin.closeEditor drive a
 		CHECK(reopenDone.at("result").at("height") == 608);
 		CHECK(reopenDone.at("result").at("canResize") == true);
 
+		// Hiding and showing through the engine changes the tracked shown state and announces it once.
+		const Json hidden = run("plugin.setEditorShown", {{"slot", slot}, {"shown", false}});
+		const uint64_t hideJob = hidden.at("job").at("id").get<uint64_t>();
+		const std::optional<Json> hiddenEvent = test::waitForEvent(
+			client, "plugin.editorHidden", [slot](const Json& data) { return data.at("slot") == slot; });
+		REQUIRE(hiddenEvent.has_value());
+		CHECK(hiddenEvent->at("slot") == slot);
+		const Json hideDone = test::waitForJob(client, hideJob);
+		INFO(hideDone.dump());
+		REQUIRE(hideDone.at("state") == "done");
+		CHECK(hideDone.at("result").at("slot") == slot);
+		CHECK(hideDone.at("result").at("shown") == false);
+		const Json hiddenAgain = run("plugin.setEditorShown", {{"slot", slot}, {"shown", false}});
+		const Json hiddenAgainDone = test::waitForJob(client, hiddenAgain.at("job").at("id").get<uint64_t>());
+		REQUIRE(hiddenAgainDone.at("state") == "done");
+		CHECK(hiddenAgainDone.at("result").at("shown") == false);
+		const std::optional<Json> hiddenRepeated = test::waitForEvent(
+			client, "plugin.editorHidden", [slot](const Json& data) { return data.at("slot") == slot; },
+			std::chrono::milliseconds(100));
+		CHECK(!hiddenRepeated.has_value());
+		const Json shown = run("plugin.setEditorShown", {{"slot", slot}, {"shown", true}});
+		const uint64_t showJob = shown.at("job").at("id").get<uint64_t>();
+		const std::optional<Json> shownEvent = test::waitForEvent(
+			client, "plugin.editorShown", [slot](const Json& data) { return data.at("slot") == slot; });
+		REQUIRE(shownEvent.has_value());
+		CHECK(shownEvent->at("slot") == slot);
+		const Json showDone = test::waitForJob(client, showJob);
+		INFO(showDone.dump());
+		REQUIRE(showDone.at("state") == "done");
+		CHECK(showDone.at("result").at("shown") == true);
+
 		const Json closed = run("plugin.closeEditor", {{"slot", slot}});
 		const uint64_t closeJob = closed.at("job").at("id").get<uint64_t>();
 		const std::optional<Json> closedEvent = test::waitForEvent(
@@ -1310,6 +1526,10 @@ TEST_CASE("plugin.openEditor, plugin.resizeEditor and plugin.closeEditor drive a
 		INFO(refusedDone.dump());
 		REQUIRE(refusedDone.at("state") == "failed");
 		CHECK(refusedDone.at("error") == "the slot's editor isn't open");
+		const Json refusedShow = run("plugin.setEditorShown", {{"slot", slot}, {"shown", false}});
+		const Json refusedShowDone = test::waitForJob(client, refusedShow.at("job").at("id").get<uint64_t>());
+		REQUIRE(refusedShowDone.at("state") == "failed");
+		CHECK(refusedShowDone.at("error") == "the slot's editor isn't open");
 	};
 
 	for (const plugins::HostingMode mode : {plugins::HostingMode::Shared, plugins::HostingMode::PerVendor,
@@ -1830,6 +2050,16 @@ TEST_CASE("a plugin's editor requests resize, show, hide and close its editor", 
 		setParameter(g_editorScancode, 44.0);
 		render();
 	}
+
+	// Without a scale of its own, plugin.openEditor gives the editor the user's UI scale.
+	setParameter(g_editorScale, 1.0);
+	render();
+	run("settings.set", {{"key", "ui.scale"}, {"value", 1.5}});
+	const Json scaled = run("plugin.openEditor", {{"slot", slot}, {"floating", true}});
+	const Json scaledDone = test::waitForJob(client, scaled.at("job").at("id").get<uint64_t>());
+	REQUIRE(scaledDone.at("state") == "done");
+	CHECK(scaledDone.at("result").at("width") == 960);
+	CHECK(scaledDone.at("result").at("height") == 720);
 }
 
 TEST_CASE("plugin editor events arrive in the order the open and close commands were sent", "[integration]")
@@ -2103,6 +2333,145 @@ TEST_CASE("audio port requests and activation pass through a host process", "[in
 	CHECK(valueOf(*local, g_sidechain) == 1.0);
 }
 
+TEST_CASE("side-chain commands switch inactive-by-default ports and undo restores them", "[integration]")
+{
+	for (const bool whileProcessing : {false, true})
+	{
+		CAPTURE(whileProcessing);
+		const std::string name = whileProcessing ? "sidechainprobelive" : "sidechainprobe";
+		const std::string id = "test:" + name;
+		Engine engine;
+		engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+		engine.pluginHosts().setDeadlines(patientOptions().deadlines);
+		plugin::Descriptor descriptor;
+		descriptor.id = id;
+		descriptor.format = "test";
+		descriptor.name = name;
+		descriptor.features = {"audio-effect"};
+		engine.pluginManager().noteLoaded({id, "", "GNUbase"}, descriptor);
+		Client client(engine);
+		const auto run = [&](const char* command, Json args = Json::object())
+		{
+			const Result result = client.call(command, std::move(args));
+			INFO(command << ": " << result.error);
+			REQUIRE(result.ok());
+			return result.value;
+		};
+		run("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+		const Json sourceTrack = run("track.add", {{"type", "audio"}});
+		const Json source = sourceTrack.at("channel").at("id");
+		const Json track = sourceTrack.at("track").at("id");
+		const Json channel = run("track.add", {{"type", "audio"}}).at("channel").at("id");
+		const Json slot = run("plugin.insert", {{"channel", channel}, {"plugin", id}}).at("slot").at("id");
+		const test::TempDir dir;
+		const auto audioPath = dir.path() / "source.wav";
+		test::Audio audio;
+		audio.channels = 2;
+		audio.samples.assign(size_t{2} * 4800, 0.5f);
+		test::writeWav(audioPath, audio);
+		const Json media = run("media.add", {{"path", audioPath.u8string()}}).at("media").at("id");
+		const Json clip = run("clip.add", {{"media", media}}).at("clip").at("id");
+		run("track.set", {{"track", track}, {"timeBase", "linear"}});
+		run("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 4800}});
+		run("channel.set", {{"channel", source}, {"output", 0}});
+		run("transport.play");
+		const std::string path = (dir.path() / "ports.dawproject").u8string();
+		constexpr int frames = 256;
+		int captured = 0;
+		const auto render = [&]()
+		{
+			run("audio.render", {{"frames", frames}});
+			const Json data = run("audio.capture", {{"channel", 0}, {"start", captured}, {"frames", frames}});
+			captured += frames;
+			return data.at("samples").back().get<double>();
+		};
+		const auto check = [&](bool enabled)
+		{
+			test::waitForPlugin(client, slot);
+			CHECK(render() == (enabled ? 0.5 : 0.0));
+			run("project.save", {{"path", path}});
+			const Json project = Json::parse(test::readZip(path).at("gnubase.json")).at("project");
+			const auto state = fromBase64(project.at("slots").at(0).at("state").get<std::string>());
+			REQUIRE(state.has_value());
+			LocalHost host;
+			const auto probe = pluginFromState(id, host, *state);
+			CHECK(valueOf(*probe, g_sidechain) == (enabled ? 1.0 : 0.0));
+			if (whileProcessing)
+				CHECK(valueOf(*probe, g_portMask) == (enabled ? 0.0 : 1.0));
+		};
+		// Start processing before changing the port, so the live-capable plugin must switch it on the audio path.
+		test::waitForPlugin(client, slot);
+		CHECK(render() == 0.0);
+		if (whileProcessing)
+			run("channel.set", {{"channel", source}, {"output", slot}});
+		else
+			run("plugin.set", {{"slot", slot}, {"sideChain", Json::array({{{"channel", source}}})}});
+		CHECK(run("plugin.sideChainRouting", {{"slot", slot}}).at("enabled") == true);
+		check(true);
+		run("plugin.set", {{"slot", slot}, {"sideChainEnabled", false}});
+		check(false);
+		run("plugin.set", {{"slot", slot}, {"sideChainEnabled", true}});
+		check(true);
+		run("history.undo");
+		check(false);
+		run("history.undo");
+		check(true);
+	}
+}
+
+TEST_CASE("removing the last side-chain connection leaves the ports on without a restart", "[unit]")
+{
+	LocalHost host;
+	std::unique_ptr<plugin::Plugin> local = localPlugin("test:sidechainprobe", host);
+	plugins::PluginSlot slot(std::move(local));
+	// Switching on from automatic changes the ports: a plugin that can't switch while processing restarts.
+	CHECK(slot.setSideChainEnabled(true));
+	CHECK(!slot.setSideChainEnabled(std::nullopt)); // on -> automatic: the ports stay on
+	// Off and back on again change them, so they still need the restart.
+	CHECK(slot.setSideChainEnabled(false));
+	CHECK(slot.setSideChainEnabled(std::nullopt));
+	CHECK(slot.setSideChainEnabled(true));
+}
+
+TEST_CASE("a side-chain port switch refused during processing is retried", "[unit]")
+{
+	LocalHost host;
+	std::unique_ptr<plugin::Plugin> local = localPlugin("test:sidechainprobelive", host);
+	plugin::Plugin& probe = *local;
+	SlotGraph graph(std::move(local));
+	const std::vector<float> input(64, 0.5f);
+	graph.render(input, {parameter(0, g_refusePort, 1.0)});
+	CHECK(!graph.slot().setSideChainEnabled(true));
+	graph.render(input);
+	CHECK(valueOf(probe, g_sidechain) == 0.0);
+	graph.render(input);
+	CHECK(valueOf(probe, g_sidechain) == 1.0);
+}
+
+TEST_CASE("a side-chain switch missed by a failed host is applied after reload", "[integration]")
+{
+	Engine engine;
+	plugins::HostManager& manager = engine.pluginHosts();
+	manager.setExecutable(GNUBASE_PLUGINHOST);
+	const std::string id = "test:sidechainprobe";
+	auto remote = createRemote(manager, {id, "", "GNUbase"});
+	const uint64_t instance = manager.instanceOf(*remote);
+	plugin::remote::RemotePlugin& proxy = *remote;
+	plugins::PluginSlot slot(std::move(remote));
+	REQUIRE(slot.setSideChainEnabled(false));
+	REQUIRE(slot.activate(g_sampleRate, g_maxFrames));
+	REQUIRE(savedValue(proxy, id, g_sidechain) == 0.0);
+	REQUIRE(manager.kill(proxy.host()->processId()));
+	REQUIRE(eventually([&] { return proxy.failure() != plugin::remote::Failure::None; }));
+	slot.deactivate();
+	REQUIRE(slot.setSideChainEnabled(true));
+	REQUIRE(!slot.activate(g_sampleRate, g_maxFrames));
+	REQUIRE(manager.reloadInstance(instance).empty());
+	REQUIRE(eventually([&] { return proxy.failure() == plugin::remote::Failure::None; }));
+	REQUIRE(slot.activate(g_sampleRate, g_maxFrames));
+	CHECK(savedValue(proxy, id, g_sidechain) == 1.0);
+}
+
 TEST_CASE("a remote plugin keeps its port layout, switched ports and track info when it moves or is reloaded",
 	"[integration]")
 {
@@ -2148,9 +2517,9 @@ TEST_CASE("a remote plugin keeps its port layout, switched ports and track info 
 	// state it was saved with.
 	engineHost.track.channelCount = 2;
 	REQUIRE(manager.kill(remote->host()->processId()));
-	REQUIRE(eventually([&] { return remote->failure() != plugin::remote::Failure::None; }, 10s));
+	REQUIRE(eventually([&] { return remote->failure() != plugin::remote::Failure::None; }));
 	REQUIRE(manager.reloadInstance(instance).empty());
-	REQUIRE(eventually([&] { return remote->failure() == plugin::remote::Failure::None; }, 10s));
+	REQUIRE(eventually([&] { return remote->failure() == plugin::remote::Failure::None; }));
 	check();
 	CHECK(savedValue(*remote, "test:stall", g_trackChannels) == 2.0);
 }
@@ -2309,6 +2678,10 @@ TEST_CASE("a checked plugin checks the voices, context menu, track info and audi
 	std::vector<plugin::MenuItem> items;
 	CHECK(menu->populateContextMenu(plugin::g_noParam, items));
 	CHECK(menu->performContextMenuAction(plugin::g_noParam, 1));
+	auto* popup = plugin::extension<plugin::MenuPopup>(checked);
+	REQUIRE(popup != nullptr);
+	popup->hostMenuClosed(1, true, 2);
+	CHECK(valueOf(checked, g_value) == 1.0);
 
 	// Voices are for an active plugin only.
 	auto* voices = plugin::extension<plugin::Voices>(checked);
@@ -2332,9 +2705,10 @@ TEST_CASE("a checked plugin checks the voices, context menu, track info and audi
 	CHECK(!voices->voiceInfo(voiceInfo));
 	CHECK(!menu->populateContextMenu(plugin::g_noParam, items));
 	CHECK(!menu->performContextMenuAction(plugin::g_noParam, 1));
+	popup->hostMenuClosed(1, true, 1);
 	listener->trackInfoChanged();
 	CHECK(activation->setAudioPortActiveWhileProcessing(true, 0, true));
-	CHECK(checked.violations() == violations + 7);
+	CHECK(checked.violations() == violations + 8);
 	threads.audio = false;
 
 	// And the audio-thread call on the main thread is refused too.
@@ -2462,6 +2836,7 @@ TEST_CASE("the host process checks blocks and activation against what the plugin
 	create.string("test:gain");
 	create.string("");
 	create.u8(0); // no track info
+	create.u8(0); // no menus
 	REQUIRE(host->request(plugin::remote::Message::Create, instance, create.data(), 5s).ok);
 
 	ipc::Connection audio = ipc::Connection::create(plugin::remote::audioConfig(2, 2, g_maxFrames));
@@ -2532,6 +2907,7 @@ TEST_CASE("the host process hands a block's slot back only once the block's answ
 	create.string("test:stall");
 	create.string("");
 	create.u8(0); // no track info
+	create.u8(0); // no menus
 	REQUIRE(host->request(plugin::remote::Message::Create, instance, create.data(), 5s).ok);
 	ipc::Connection audio = ipc::Connection::create(plugin::remote::audioConfig(2, 2, g_maxFrames));
 	plugin::remote::Writer activate;
@@ -2919,25 +3295,17 @@ TEST_CASE("a reloaded crash or hang plugin comes back with its last saved state"
 			{
 				graph.render(input);
 				return proxy->failure() != plugin::remote::Failure::None;
-			},
-			10s));
-		bool failed = false;
-		const auto failureDeadline = std::chrono::steady_clock::now() + 5s;
-		while (!failed && std::chrono::steady_clock::now() < failureDeadline)
-		{
-			const std::optional<Message> message = client.wait(100ms);
-			const auto* event = message ? std::get_if<Event>(&*message) : nullptr;
-			if (event != nullptr && event->name == "plugin.failed" && event->data.at("plugin") == id)
-				failed = true;
-		}
-		CHECK(failed);
+			}));
+		const std::map<uint64_t, Json> failures = waitForFailures(client, {instance});
+		REQUIRE(failures.size() == 1);
+		CHECK(failures.at(instance).at("plugin") == id);
 		CHECK(client.call("engine.version").ok());
 
 		// Reloading it in a new host process restores the saved state, so the trigger is off again and the plugin
 		// processes.
 		const Result reload = client.call("pluginhost.reload", {{"instance", instance}});
 		REQUIRE(reload.ok());
-		REQUIRE(eventually([&] { return proxy->failure() == plugin::remote::Failure::None; }, 10s));
+		REQUIRE(eventually([&] { return proxy->failure() == plugin::remote::Failure::None; }));
 		CHECK(stateOf(*proxy) == saved);
 		CHECK(valueOf(*proxy, trigger) == 0.0);
 		// The new host process starts the plugin with its first block, which a loaded machine can make miss its
@@ -2945,6 +3313,75 @@ TEST_CASE("a reloaded crash or hang plugin comes back with its last saved state"
 		CHECK(eventually([&] { return !silent(graph.render(input)); }));
 		CHECK(proxy->failure() == plugin::remote::Failure::None);
 	}
+}
+
+TEST_CASE("a state saved for a preset is not what a plugin is reloaded with", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	plugins::HostManager& manager = engine.pluginHosts();
+	manager.setExecutable(GNUBASE_PLUGINHOST);
+	std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager);
+	const uint64_t instance = manager.instanceOf(*remote);
+	const auto crashAndReload = [&]
+	{
+		REQUIRE(manager.kill(remote->host()->processId()));
+		REQUIRE(waitForFailures(client, {instance}).size() == 1);
+		REQUIRE(client.call("pluginhost.reload", {{"instance", instance}}).ok());
+		REQUIRE(eventually([&] { return remote->failure() == plugin::remote::Failure::None; }));
+	};
+	const auto savePreset = [&]
+	{
+		std::vector<uint8_t> preset;
+		REQUIRE(plugin::extension<plugin::State>(*remote)->saveState(preset, plugin::StateContext::Preset));
+	};
+
+	// With only a preset saved, the plugin gets the values the engine last knew.
+	flush(*remote, {paramEvent(g_gain, -3.0)});
+	savePreset();
+	flush(*remote, {paramEvent(g_gain, -9.0)});
+	crashAndReload();
+	CHECK(valueOf(*remote, g_gain) == -9.0);
+
+	// A preset may leave data out that the project's state has.
+	flush(*remote, {paramEvent(g_gain, -6.0)});
+	static_cast<void>(stateOf(*remote));
+	flush(*remote, {paramEvent(g_gain, -12.0)});
+	savePreset();
+	crashAndReload();
+	CHECK(valueOf(*remote, g_gain) == -6.0);
+	CHECK(savedValue(*remote, "test:gain", g_gain) == -6.0);
+}
+
+TEST_CASE("a plugin that failed while a job fetched its changes is reloaded once the job is done", "[integration]")
+{
+	plugins::HostManager manager(patientOptions());
+	EngineHost engineHost;
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		manager.load({"test:stall", "", "GNUbase"}, &engineHost).get();
+	REQUIRE(remote);
+	const uint64_t instance = manager.instanceOf(*remote);
+
+	// The job that passes the plugin's rescan on to the engine lasts until the test releases it. If the test ends
+	// early, the promise goes before the plugin, which releases the job too.
+	std::promise<void> release;
+	manager
+		.run([&engineHost, released = release.get_future().share()]
+			{ engineHost.onNotePortRescan = [released] { released.wait(); }; })
+		.get();
+	flush(*remote, {paramEvent(g_notePorts, plugin::HostNotePorts::Names)});
+	REQUIRE(eventually([&] { return engineHost.notePortRescans.load() != 0; }));
+
+	REQUIRE(manager.kill(remote->host()->processId()));
+	REQUIRE(eventually([&] { return remote->failure() != plugin::remote::Failure::None; }));
+	CHECK(manager.reloadInstance(instance).empty());
+	CHECK(manager.reloadInstance(instance).empty()); // the first one brings it back, so this one does nothing
+	release.set_value();
+	manager.run([] {}).get();
+	const std::vector<plugins::PluginRecovery> recoveries = manager.takeRecoveries();
+	REQUIRE(recoveries.size() == 1);
+	CHECK(recoveries[0].recovered);
+	CHECK(remote->failure() == plugin::remote::Failure::None);
 }
 
 TEST_CASE("a plugin that fails twice is put on the blocklist", "[integration]")
@@ -2996,6 +3433,130 @@ TEST_CASE("a plugin that fails twice is put on the blocklist", "[integration]")
 	CHECK(client.call("engine.version").ok());
 }
 
+TEST_CASE("a reactivated plugin is blocklisted again only after two more failures", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	plugins::HostManager& manager = engine.pluginHosts();
+	manager.setExecutable(GNUBASE_PLUGINHOST);
+	// Not a file: reactivating has nothing to scan, and only the entries say what belongs together.
+	const std::string path = "no-such-folder/gain.clap";
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager, {"test:gain", path, "GNUbase"});
+	const uint64_t instance = manager.instanceOf(*remote);
+
+	// Crashes the plugin and returns its plugin.failed event.
+	const auto crash = [&]
+	{
+		REQUIRE(manager.kill(remote->host()->processId()));
+		const std::map<uint64_t, Json> failures = waitForFailures(client, {instance});
+		REQUIRE(failures.count(instance) == 1);
+		return failures.at(instance);
+	};
+	const auto reload = [&]
+	{
+		REQUIRE(client.call("pluginhost.reload", {{"instance", instance}}).ok());
+		REQUIRE(eventually([&] { return remote->failure() == plugin::remote::Failure::None; }));
+	};
+	const auto reactivate = [&](const std::string& id)
+	{
+		const Result result = client.call("plugins.reactivate", {{"plugins", Json::array({id})}});
+		INFO(result.error);
+		REQUIRE(result.ok());
+	};
+	const auto listed = [&client]
+	{
+		std::vector<std::string> ids;
+		const Result state = client.call("plugins.get");
+		REQUIRE(state.ok());
+		for (const Json& entry : state.value.at("blocklist"))
+			ids.push_back(entry.at("id").get<std::string>());
+		return ids;
+	};
+	const auto checkFailure = [](const Json& failure, uint32_t repeat, bool blocklisted)
+	{
+		CHECK(failure.at("repeat") == repeat);
+		CHECK(failure.at("blocklisted") == blocklisted);
+	};
+	const auto listFile = [&]
+	{
+		Json list = client.call("plugins.get").value.at("blocklist");
+		list.push_back({{"id", path}, {"path", path}, {"reason", "crashed"}});
+		REQUIRE(client.call("settings.set", {{"key", "plugins.blocklist"}, {"value", list}}).ok());
+	};
+
+	checkFailure(crash(), 1, false);
+	reload();
+
+	SECTION("the plugin's own entry")
+	{
+		checkFailure(crash(), 2, true);
+		REQUIRE(listed() == std::vector<std::string>{"test:gain"});
+		reactivate("test:gain");
+		REQUIRE(listed().empty());
+		reload();
+		checkFailure(crash(), 1, false);
+		CHECK(listed().empty());
+		reload();
+		checkFailure(crash(), 2, true);
+		CHECK(listed() == std::vector<std::string>{"test:gain"});
+	}
+	SECTION("the scan's entry for the plugin's file")
+	{
+		listFile();
+		reactivate(path);
+		checkFailure(crash(), 1, false);
+		CHECK(listed().empty());
+		reload();
+		checkFailure(crash(), 2, true);
+		CHECK(listed() == std::vector<std::string>{"test:gain"});
+	}
+	SECTION("the file's entry leaves the count of a plugin that stays listed")
+	{
+		checkFailure(crash(), 2, true);
+		listFile();
+		reactivate(path);
+		CHECK(listed() == std::vector<std::string>{"test:gain"});
+		reload();
+		checkFailure(crash(), 3, true);
+	}
+}
+
+TEST_CASE("resetting a plugin's failure count covers failures nobody took yet", "[integration]")
+{
+	std::atomic<int> reports{0}; // outlives the manager, whose monitor thread counts it up
+	plugins::HostManager manager(testOptions());
+	manager.onReport([&reports] { ++reports; });
+	const std::unique_ptr<plugin::remote::RemotePlugin> first = createRemote(manager);
+	REQUIRE(manager.kill(first->host()->processId()));
+	REQUIRE(eventually([&] { return reports == 1; }));
+	const std::unique_ptr<plugin::remote::RemotePlugin> second = createRemote(manager);
+	REQUIRE(manager.kill(second->host()->processId()));
+	REQUIRE(eventually([&] { return reports == 2; }));
+
+	bool others = false;
+	SECTION("the plugin's")
+	{
+		manager.resetFailures([](const std::string& plugin, const std::string&) { return plugin == "test:gain"; });
+	}
+	SECTION("another plugin's")
+	{
+		others = true;
+		manager.resetFailures([](const std::string& plugin, const std::string&) { return plugin == "test:synth"; });
+	}
+	const std::vector<plugins::PluginFailure> failures = manager.takeFailures();
+	REQUIRE(failures.size() == 2);
+	CHECK(failures[1].repeat == 2);
+	CHECK(failures[1].blocklisted == others); // it failed before the reset, so it mustn't go back on the list
+
+	const std::unique_ptr<plugin::remote::RemotePlugin> third = createRemote(manager);
+	REQUIRE(manager.kill(third->host()->processId()));
+	REQUIRE(eventually([&] { return reports == 3; }));
+	const std::vector<plugins::PluginFailure> next = manager.takeFailures();
+	REQUIRE(next.size() == 1);
+	CHECK(next[0].repeat == (others ? 3U : 1U));
+	CHECK(next[0].blocklisted == others);
+}
+
 TEST_CASE("a crash of a host that runs several plugins is counted against none of them", "[integration]")
 {
 	Engine engine;
@@ -3025,8 +3586,7 @@ TEST_CASE("a crash of a host that runs several plugins is counted against none o
 				other.render(input);
 				return crashingProxy->failure() != plugin::remote::Failure::None &&
 					otherProxy->failure() != plugin::remote::Failure::None;
-			},
-			10s));
+			}));
 	};
 	crash();
 	std::map<uint64_t, Json> failures = waitForFailures(client, {crashingInstance, otherInstance});
@@ -3198,6 +3758,37 @@ TEST_CASE("a late block is silence for that plugin and that block only", "[integ
 	CHECK(manager.takeFailures().empty());
 }
 
+TEST_CASE("a host that floods the engine with late answers fails its plugin before the deadline", "[integration]")
+{
+	// The deadlines the flood runs into are the offline block's and the flush's, which are long: a plugin that failed
+	// for breaking the protocol, not for its deadline, gave the audio thread back before them.
+	plugins::HostManager::Options options = testOptions();
+	options.deadlines.realtimeMinimum = 20ms;
+	options.deadlines.realtimeMaximum = 20ms;
+	options.deadlines.hang = 60s; // so no late block makes the plugin hang
+	plugins::HostManager manager(options);
+	std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager, {"test:flood", "", "GNUbase"});
+	plugin::remote::RemotePlugin& plugin = *remote;
+	Noise noise;
+	const std::vector<float> input = noise.block(128);
+
+	SECTION("while no block was late")
+	{
+		SlotGraph graph(std::move(remote));
+		CHECK(!silent(graph.render(input)));
+		CHECK(silent(graph.render(input, {parameter(0, g_flood, 1.0)})));
+		CHECK(plugin.failure() == plugin::remote::Failure::Protocol);
+	}
+	SECTION("after a late block, whose answer the engine still reads")
+	{
+		SlotGraph graph(std::move(remote), plugin::ProcessMode::Realtime);
+		CHECK(silent(graph.render(input, {parameter(0, g_stall, 100.0)})));
+		REQUIRE(plugin.failure() == plugin::remote::Failure::None);
+		flush(plugin, {paramEvent(g_flood, 1.0)});
+		CHECK(plugin.failure() == plugin::remote::Failure::Protocol);
+	}
+}
+
 TEST_CASE("a block its host can't take yet passes its parameter changes on, and resets the plugin", "[integration]")
 {
 	plugins::HostManager::Options options = testOptions();
@@ -3225,6 +3816,72 @@ TEST_CASE("a block its host can't take yet passes its parameter changes on, and 
 	CHECK(plugin.failure() == plugin::remote::Failure::None);
 	CHECK(savedValue(plugin, "test:stall", g_value) == 0.75);
 	CHECK(savedValue(plugin, "test:stall", g_resets) > resets);
+}
+
+TEST_CASE("a plugin's slow note ends though its host was still busy with it at the note-off (#3168)", "[integration]")
+{
+	plugins::HostManager::Options options = testOptions();
+	options.deadlines.realtimeMinimum = 20ms;
+	options.deadlines.realtimeMaximum = 20ms;
+	options.deadlines.hang = 10s;
+	plugins::HostManager manager(options);
+	std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager, {"test:slownote", "", "GNUbase"});
+	const plugin::remote::RemotePlugin& plugin = *remote;
+	SlotGraph synth(std::move(remote), plugin::ProcessMode::Realtime);
+	const std::vector<float> input(128, 0.0f);
+	std::vector<float> output; // of the last block
+	// Any block can miss its deadline on a busy machine, and is silent then: these wait for one that came in time.
+	const auto answers = [&]
+	{
+		return eventually(
+			[&]
+			{
+				std::this_thread::sleep_for(5ms);
+				output = synth.render(input);
+				return !synth.slot().failed();
+			});
+	};
+	const auto becomes = [&](bool sounding)
+	{
+		return (!synth.slot().failed() && silent(output) != sounding) ||
+			eventually([&] { return answers() && silent(output) != sounding; });
+	};
+	const auto note = [](graph::ProcessEvent::Type type, uint16_t velocity)
+	{
+		graph::ProcessEvent event;
+		event.type = type;
+		event.key = 60;
+		event.velocity = velocity;
+		return event;
+	};
+	const graph::ProcessEvent slow = note(graph::ProcessEvent::Type::NoteOn, 0xFFFF);
+	const graph::ProcessEvent quick = note(graph::ProcessEvent::Type::NoteOn, 0x8000);
+	const graph::ProcessEvent off = note(graph::ProcessEvent::Type::NoteOff, 0x8000);
+	REQUIRE(answers());
+
+	// The host works on the note while two more blocks come: it can take one, and the note-off is in the other. When
+	// this thread was held up for so long that the host took that one too, the note is played again.
+	REQUIRE(eventually(
+		[&]
+		{
+			synth.render(input, {slow});
+			synth.render(input);
+			synth.render(input, {off});
+			if (!plugin.tookBlock())
+				return true;
+			REQUIRE(answers());
+			return false;
+		}));
+	// The first block that comes in time is silent, as the note ended at its start.
+	REQUIRE(answers());
+	CHECK(silent(output));
+	CHECK(plugin.failure() == plugin::remote::Failure::None);
+
+	// The next note plays and ends as usual.
+	output = synth.render(input, {quick});
+	CHECK(becomes(true));
+	output = synth.render(input, {off});
+	CHECK(becomes(false));
 }
 
 TEST_CASE("a values rescan keeps the parameter changes of a block its host can't take yet", "[integration]")
@@ -3355,6 +4012,56 @@ TEST_CASE("a parameter flush after a late stop reaches the plugin once its host 
 	flush(plugin, {paramEvent(g_value, 0.75)});
 	CHECK(valueOf(plugin, g_value) == 0.75);
 	CHECK(eventually([&] { return savedValue(plugin, "test:stall", g_value) == 0.75; }));
+	CHECK(plugin.failure() == plugin::remote::Failure::None);
+}
+
+TEST_CASE(
+	"a parameter flush waits for the blocks its host still has to answer before a state is saved", "[integration]")
+{
+	plugins::HostManager::Options options = testOptions();
+	options.deadlines.realtimeMinimum = 20ms;
+	options.deadlines.realtimeMaximum = 20ms;
+	options.deadlines.hang = 10s;
+	plugins::HostManager manager(options);
+	std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager, {"test:stall", "", "GNUbase"});
+	plugin::remote::RemotePlugin& plugin = *remote;
+	SlotGraph stalling(std::move(remote), plugin::ProcessMode::Realtime);
+	Noise noise;
+	const std::vector<float> input = noise.block(128);
+
+	// Two real-time blocks are sent while the host sleeps for 200 ms on the first: both miss their deadline and are
+	// still unanswered when the flush comes.
+	CHECK(silent(stalling.render(input, {parameter(0, g_stall, 200.0)})));
+	CHECK(silent(stalling.render(input)));
+	flush(plugin, {paramEvent(g_value, 0.5)});
+	CHECK(savedValue(plugin, "test:stall", g_value) == 0.5);
+	CHECK(plugin.failure() == plugin::remote::Failure::None);
+}
+
+TEST_CASE("a parameter flush starts a plugin whose Start didn't get through and waits for the state to have it",
+	"[integration]")
+{
+	plugins::HostManager::Options options = testOptions();
+	options.deadlines.realtimeMinimum = 20ms;
+	options.deadlines.realtimeMaximum = 20ms;
+	options.deadlines.hang = 10s;
+	plugins::HostManager manager(options);
+	std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager, {"test:stall", "", "GNUbase"});
+	plugin::remote::RemotePlugin& plugin = *remote;
+	SlotGraph stalling(std::move(remote), plugin::ProcessMode::Realtime);
+	LocalHost host;
+	SlotGraph reference(localPlugin("test:stall", host), plugin::ProcessMode::Realtime);
+	Noise noise;
+	const std::vector<float> input = noise.block(128);
+	REQUIRE(inTime(stalling, reference, input));
+
+	// A block stalls the host for 300 ms, so the Stop and the new Start are late or don't fit: the Start doesn't get
+	// through, and the flush has to send it along for the plugin to take Value.
+	CHECK(silent(stalling.render(input, {parameter(0, g_stall, 300.0)})));
+	plugin.stopProcessing();
+	REQUIRE(plugin.startProcessing());
+	flush(plugin, {paramEvent(g_value, 0.5)});
+	CHECK(savedValue(plugin, "test:stall", g_value) == 0.5);
 	CHECK(plugin.failure() == plugin::remote::Failure::None);
 }
 
@@ -3508,11 +4215,18 @@ TEST_CASE("a host whose main thread answers nothing for longer than the silence 
 	REQUIRE(manager.hosts().size() == 1); // the same vendor: the same process
 
 	// The host's main thread takes 1.5 s for a flush: the query isn't answered, and for longer than the silence limit,
-	// the host answers nothing. A new plugin of the group goes to a process of its own, with a log of its own.
-	flush(*stalling, {paramEvent(g_stall, 1500.0)});
-	std::this_thread::sleep_for(600ms);
-	const std::unique_ptr<plugin::remote::RemotePlugin> spare = createRemote(manager);
-	CHECK(spare->host() != before->host());
+	// the host answers nothing. A new plugin of the group goes to a process of its own, with a log of its own. On a
+	// loaded machine this thread may run again only after the host answers, so it tries until it is in time.
+	std::unique_ptr<plugin::remote::RemotePlugin> spare;
+	REQUIRE(eventually(
+		[&]
+		{
+			flush(*stalling, {paramEvent(g_stall, 1500.0)});
+			std::this_thread::sleep_for(600ms);
+			spare = createRemote(manager);
+			return spare->host() != before->host();
+		},
+		30000ms));
 	const std::vector<plugins::HostManager::HostStatus> hosts = manager.hosts();
 	REQUIRE(hosts.size() == 2);
 	CHECK(hosts[0].group == hosts[1].group);
@@ -3610,6 +4324,26 @@ TEST_CASE("a host process exits when the engine dies, even while a plugin blocks
 	engine.kill();
 	CHECK(eventually([&] { return !platform::processExists(host); }));
 }
+
+#ifdef _WIN32
+TEST_CASE("a plugin host reports an argument that is no valid text", "[integration]")
+{
+	// Half of a surrogate pair, which a Windows file name may have but UTF-8 can't. The outer quotes are cmd's.
+	const std::wstring command = L"\"\"" + std::filesystem::u8path(GNUBASE_PLUGINHOST).make_preferred().wstring() +
+		L"\" --connect none --scan \xD800.clap 2>&1\"";
+	std::FILE* output = _wpopen(command.c_str(), L"r");
+	REQUIRE(output != nullptr);
+	std::string text;
+	std::array<char, 256> buffer{};
+	while (std::fgets(buffer.data(), static_cast<int>(buffer.size()), output) != nullptr)
+		text += buffer.data();
+	const int code = _pclose(output);
+	INFO(text);
+	CHECK(code == 1);
+	// Not the message of the tests' host, which catches what runPluginHost lets through.
+	CHECK(text.rfind("GNUbase plugin host: ", 0) == 0);
+}
+#endif
 
 TEST_CASE("the hosting mode and overrides are user settings restored at startup", "[integration]")
 {
@@ -3803,6 +4537,149 @@ TEST_CASE("the plugin protocol's reader never reads past its data", "[unit]")
 	CHECK(!plugin::remote::read(truncated, info));
 }
 
+TEST_CASE("a plugin's texts are read as UTF-8 up to a limit, what identifies a preset as it is", "[unit]")
+{
+	using plugin::remote::g_maxText;
+	const std::string tooLong(g_maxText + 1, 'x');
+	const std::string longest(g_maxText, 'x');
+
+	plugin::remote::ScanResult scan;
+	scan.format = "test";
+	scan.plugins.resize(1);
+	plugin::Descriptor& written = scan.plugins[0];
+	written.id = "test:\xE4";
+	written.formatId = "\xE4";
+	written.name = tooLong;
+	written.vendor = tooLong;
+	written.version = tooLong;
+	written.features = {"instrument", tooLong};
+	plugin::remote::Writer writer;
+	plugin::remote::writeScanResult(writer, scan);
+	plugin::remote::Reader reader(writer.data());
+	plugin::remote::ScanResult result;
+	REQUIRE(plugin::remote::readScanResult(reader, result));
+	CHECK(reader.remaining() == 0);
+	REQUIRE(result.plugins.size() == 1);
+	const plugin::Descriptor& descriptor = result.plugins[0];
+	CHECK(descriptor.id == "test:\xEF\xBF\xBD");
+	CHECK(descriptor.formatId == "\xEF\xBF\xBD");
+	CHECK(descriptor.name == longest);
+	CHECK(descriptor.vendor == longest);
+	CHECK(descriptor.version == longest);
+	CHECK(descriptor.features == std::vector<std::string>{"instrument", longest});
+
+	plugin::PresetInfo preset;
+	preset.name = tooLong;
+	preset.location = tooLong;
+	preset.key = "\xE4";
+	preset.category = tooLong;
+	plugin::remote::Writer presetWriter;
+	write(presetWriter, preset);
+	plugin::remote::Reader presetReader(presetWriter.data());
+	plugin::PresetInfo read;
+	REQUIRE(plugin::remote::read(presetReader, read));
+	CHECK(read.name == longest);
+	CHECK(read.category == longest);
+	CHECK(read.location == tooLong);
+	CHECK(read.key == "\xE4");
+}
+
+namespace
+{
+	// A plugin file whose plugins have ids that the engine can't have as they are. It makes no plugin, but says which
+	// one it was asked for.
+	class OddIds final : public pluginhost::Format
+	{
+	public:
+		explicit OddIds(std::vector<std::string>& created) : m_created(created) {}
+		std::string_view name() const override { return "odd"; }
+		bool handles(std::string_view /*path*/) const override { return true; }
+		std::unique_ptr<plugin::Factory> load(const std::string& /*path*/) override
+		{
+			return std::make_unique<Factory>(m_created);
+		}
+
+		static std::string longId() { return "odd:" + std::string(plugin::remote::g_maxText, 'x'); }
+
+	private:
+		class Factory final : public plugin::Factory
+		{
+		public:
+			explicit Factory(std::vector<std::string>& created) : m_created(created)
+			{
+				for (const std::string& id : {std::string("odd:plain"), std::string("odd:Ger\xE4t"), longId()})
+				{
+					m_descriptors.emplace_back();
+					m_descriptors.back().id = id;
+				}
+			}
+			size_t count() const override { return m_descriptors.size(); }
+			const plugin::Descriptor& descriptor(size_t index) const override { return m_descriptors.at(index); }
+			std::unique_ptr<plugin::Plugin> create(std::string_view id, plugin::Host& /*host*/) override
+			{
+				m_created.emplace_back(id);
+				return nullptr;
+			}
+
+		private:
+			std::vector<std::string>& m_created;
+			std::vector<plugin::Descriptor> m_descriptors;
+		};
+
+		std::vector<std::string>& m_created;
+	};
+}
+
+TEST_CASE("the host process finds a plugin by the id that the engine has of it", "[unit]")
+{
+	std::vector<std::string> created;
+	pluginhost::Formats formats;
+	formats.add(std::make_unique<OddIds>(created));
+	LocalHost host;
+	for (const std::string& id : {std::string("odd:plain"), std::string("odd:Ger\xEF\xBF\xBDt"),
+			 OddIds::longId().substr(0, plugin::remote::g_maxText), std::string("odd:none\xEF\xBF\xBD")})
+		CHECK_THROWS(formats.create(id, "file", host));
+	CHECK(created == std::vector<std::string>{"odd:plain", "odd:Ger\xE4t", OddIds::longId(), "odd:none\xEF\xBF\xBD"});
+}
+
+TEST_CASE("the entries a plugin adds to the host's menu are checked: count, labels and submenus", "[unit]")
+{
+	using plugin::MenuItem;
+	const MenuItem entry{MenuItem::Kind::Entry, 1, "Entry", true, false};
+	const MenuItem begin{MenuItem::Kind::BeginSubmenu, 0, "More", true, false};
+	const MenuItem end{MenuItem::Kind::EndSubmenu, 0, "", true, false};
+	CHECK(plugin::remote::validMenu({}));
+	CHECK(plugin::remote::validMenu({entry, begin, begin, entry, end, end, entry}));
+	CHECK(!plugin::remote::validMenu({begin, entry}));
+	CHECK(!plugin::remote::validMenu({end, begin}));
+	CHECK(!plugin::remote::validMenu({begin, end, end}));
+
+	CHECK(plugin::remote::validMenu(std::vector<MenuItem>(plugin::remote::g_maxMenuItems, entry)));
+	CHECK(!plugin::remote::validMenu(std::vector<MenuItem>(plugin::remote::g_maxMenuItems + 1, entry)));
+	MenuItem labelled = entry;
+	labelled.label.assign(plugin::remote::g_maxMenuLabel, 'x');
+	CHECK(plugin::remote::validMenu({labelled}));
+	plugin::remote::Writer largest; // a question with the largest menu: no larger one is taken from a host process
+	for (uint32_t field = 0; field < 4; ++field) // the time left, the parameter and the position
+		largest.u32(field);
+	write(largest, std::vector<MenuItem>(plugin::remote::g_maxMenuItems, labelled));
+	CHECK(largest.data().size() == plugin::remote::g_maxQuestion);
+	labelled.label += 'x';
+	CHECK(!plugin::remote::validMenu({labelled}));
+
+	for (const char* valid : {"\xc3\xbc", "\xe2\x82\xac 1", "\xf0\x9f\x8e\xb9"})
+	{
+		labelled.label = valid;
+		CHECK(plugin::remote::validMenu({labelled}));
+	}
+	// Not valid UTF-8: a byte on its own, cut short, overlong, a surrogate and beyond Unicode.
+	for (const char* invalid : {"a\xfc", "\x80", "\xe2\x82", "\xc0\xaf", "\xed\xa0\x80", "\xf4\x90\x80\x80"})
+	{
+		labelled.label = invalid;
+		CHECK(!plugin::remote::validMenu({labelled}));
+	}
+}
+
 TEST_CASE("the plugin protocol reads at most one audio port request per port", "[unit]")
 {
 	const auto roundTrip = [](uint32_t count)
@@ -3872,6 +4749,80 @@ TEST_CASE("plugin infos with empty names round-trip, however many parameters the
 	plugin::remote::Reader truncated(writer.data().data(), writer.data().size() - 1);
 	plugin::remote::PluginInfo partial;
 	CHECK(!plugin::remote::read(truncated, partial));
+}
+
+TEST_CASE("plugin infos with a latency above the limit are refused, whatever their tail", "[unit]")
+{
+	// What a host process may send: an info as written, with any number in it.
+	const auto reads = [](uint32_t latency, uint32_t tail)
+	{
+		plugin::remote::PluginInfo info;
+		info.descriptor.id = "test:gain";
+		info.latency = latency;
+		info.tail = tail;
+		plugin::remote::Writer writer;
+		plugin::remote::write(writer, info);
+		plugin::remote::Reader reader(writer.data());
+		plugin::remote::PluginInfo read;
+		const bool ok = plugin::remote::read(reader, read);
+		CHECK((!ok || (read.latency == latency && read.tail == tail)));
+		return ok;
+	};
+	constexpr uint32_t most = std::numeric_limits<uint32_t>::max();
+	CHECK(reads(0, 0));
+	CHECK(reads(plugin::g_maxPluginLatency, 0));
+	CHECK(!reads(plugin::g_maxPluginLatency + 1, 0));
+	// Within a block of 2^32: a ring of the latency and a block would have a 32-bit length of nearly nothing.
+	CHECK(!reads(most - 255, 0));
+	CHECK(!reads(most, 0));
+	// The tail is a time and never a size: every number is one, the endless tail being the largest.
+	CHECK(reads(64, plugin::g_infiniteTail));
+	CHECK(reads(64, plugin::g_infiniteTail - 1));
+	CHECK(!reads(most, plugin::g_infiniteTail));
+}
+
+TEST_CASE("plugin infos whose ports have more channels than an audio connection are refused", "[unit]")
+{
+	const auto ports = [](const std::vector<uint32_t>& channels)
+	{
+		std::vector<plugin::AudioPortInfo> list;
+		list.reserve(channels.size());
+		for (const uint32_t count : channels)
+		{
+			plugin::AudioPortInfo port;
+			port.id = static_cast<uint32_t>(list.size());
+			port.channelCount = count;
+			list.push_back(port);
+		}
+		return list;
+	};
+	const auto reads = [&ports](const std::vector<uint32_t>& inputs, const std::vector<uint32_t>& outputs)
+	{
+		plugin::remote::PluginInfo info;
+		info.descriptor.id = "test:gain";
+		info.inputs = ports(inputs);
+		info.outputs = ports(outputs);
+		plugin::remote::Writer writer;
+		plugin::remote::write(writer, info);
+		plugin::remote::Reader reader(writer.data());
+		plugin::remote::PluginInfo read;
+		return plugin::remote::read(reader, read);
+	};
+	constexpr uint32_t most = plugin::remote::g_maxPluginChannels;
+	CHECK(reads({}, {}));
+	CHECK(reads({most}, {most}));
+	CHECK(reads({most / 2, most / 2}, {2}));
+	CHECK(!reads({most + 1}, {2}));
+	CHECK(!reads({2}, {most + 1}));
+	CHECK(!reads({most - 1, 2}, {2}));
+	CHECK(!reads({2}, {most, 1}));
+	// Counts whose sum is small in 32 bits: 2, 5 and 0.
+	CHECK(!reads({0xffffffff, 3}, {2}));
+	CHECK(!reads({2}, {0xffffffff, 2, 4}));
+	CHECK(!reads({0x80000000, 0x80000000}, {2}));
+	CHECK(plugin::remote::channelsOf(ports({0xffffffff, 3})) == 0x100000002ULL);
+	CHECK(plugin::remote::channelsOf(ports(std::vector<uint32_t>(plugin::remote::g_maxPorts, 0xffffffff))) ==
+		plugin::remote::g_maxPorts * 0xffffffffULL);
 }
 
 TEST_CASE("plugin hosts find the engine's process and their program", "[unit]")
@@ -4033,6 +4984,261 @@ TEST_CASE("the host process serves the timers and file descriptor watches a plug
 #endif
 }
 
+namespace
+{
+	// A plugin with an editor that keeps what it hears of its popups.
+	class MenuPlugin final : public plugin::Plugin, public plugin::MenuPopup, public plugin::Gui
+	{
+	public:
+		const plugin::Descriptor& descriptor() const override { return m_descriptor; }
+		bool init() override { return true; }
+		bool activate(double /*sampleRate*/, uint32_t /*minFrames*/, uint32_t /*maxFrames*/) override { return true; }
+		void deactivate() override {}
+		bool startProcessing() noexcept override { return true; }
+		void stopProcessing() noexcept override {}
+		void reset() noexcept override {}
+		plugin::ProcessStatus process(const plugin::Process& /*process*/) noexcept override
+		{
+			return plugin::ProcessStatus::Continue;
+		}
+		void* extension(std::string_view id) override
+		{
+			return plugin::provide<plugin::MenuPopup, plugin::Gui>(this, id);
+		}
+
+		void hostMenuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept override
+		{
+			++closed;
+			lastPopup = popup;
+			lastChosen = chosen;
+			lastAction = action;
+		}
+
+		bool guiIsApiSupported(plugin::WindowApi /*api*/, bool /*floating*/) const override { return true; }
+		bool guiCreate(plugin::WindowApi /*api*/, bool /*floating*/) override { return true; }
+		void guiDestroy() override {}
+		bool guiSetScale(double /*scale*/) override { return true; }
+		bool guiSize(uint32_t& /*width*/, uint32_t& /*height*/) const override { return false; }
+		bool guiCanResize() const override { return false; }
+		bool guiAdjustSize(uint32_t& /*width*/, uint32_t& /*height*/) const override { return false; }
+		bool guiSetSize(uint32_t /*width*/, uint32_t /*height*/) override { return false; }
+		bool guiSetParent(const plugin::WindowHandle& /*parent*/) override { return true; }
+		bool guiSetTransient(const plugin::WindowHandle& /*owner*/) override { return true; }
+		bool guiShow() override { return true; }
+		bool guiHide() override { return true; }
+
+		int closed = 0;
+		uint32_t lastPopup = 0;
+		bool lastChosen = false;
+		uint32_t lastAction = 0;
+
+	private:
+		plugin::Descriptor m_descriptor{"test:menu", "test", "org.gnubase.test.menu", "Menu", "GNUbase", "1", {}};
+	};
+}
+
+TEST_CASE("the stub tells a plugin only of its open popup and of the entries it offered", "[unit]")
+{
+	using plugin::MenuItem;
+	using plugin::remote::Message;
+	plugin::remote::PluginStub stub;
+	uint32_t shown = 0;
+	int questions = 0;
+	const auto answer = [&](Message question, const std::vector<uint8_t>& /*body*/, std::vector<uint8_t>& reply)
+	{
+		++questions;
+		plugin::remote::Writer writer;
+		if (question == Message::HostMenuPopupWith)
+			writer.u32(++shown);
+		else
+			writer.u8(1);
+		reply = writer.data();
+		return true;
+	};
+	stub.setHostMenus(plugin::remote::OffersContextMenu, answer);
+	CHECK(plugin::extension<plugin::HostContextMenu>(stub) != nullptr);
+	CHECK(plugin::extension<plugin::HostMenuPopup>(stub) == nullptr); // the engine has none
+	stub.setHostMenus(plugin::remote::OffersContextMenu | plugin::remote::OffersMenuPopup, answer);
+	REQUIRE(plugin::extension<plugin::HostMenuPopup>(stub) != nullptr);
+
+	auto owned = std::make_unique<MenuPlugin>();
+	const MenuPlugin& plugin = *owned;
+	stub.setPlugin(std::move(owned));
+	const auto handle = [&](Message type, const plugin::remote::Writer& body)
+	{
+		plugin::remote::Reader request(body.data());
+		plugin::remote::Writer reply;
+		std::string error;
+		return stub.handle(type, request, reply, error);
+	};
+	const auto close = [&](uint32_t popup, uint32_t action)
+	{
+		plugin::remote::Writer body;
+		body.u32(popup);
+		body.u8(1);
+		body.u32(action);
+		REQUIRE(handle(Message::HostMenuClosed, body));
+	};
+	const std::vector<MenuItem> items{
+		{MenuItem::Kind::Entry, 5, "On", true, false}, {MenuItem::Kind::Entry, 6, "Off", false, false}};
+	const auto open = [&] { return stub.popUpHostMenu(plugin::g_noParam, items, 1, 2); };
+
+	REQUIRE(open() == 1);
+	close(2, 5); // another popup
+	CHECK(plugin.closed == 0);
+	close(1, 5);
+	CHECK(plugin.closed == 1);
+	CHECK(plugin.lastPopup == 1);
+	CHECK(plugin.lastChosen);
+	CHECK(plugin.lastAction == 5);
+	close(1, 5); // closed already
+	CHECK(plugin.closed == 1);
+	REQUIRE(open() == 2);
+	close(2, 6); // a disabled entry: closed without a choice
+	CHECK(plugin.closed == 2);
+	CHECK(!plugin.lastChosen);
+
+	// A popup without entries of the plugin replaces the open one, and closing the editor drops it.
+	REQUIRE(open() == 3);
+	REQUIRE(stub.hostContextMenuPopup(plugin::g_noParam, 1, 2));
+	close(3, 5);
+	CHECK(plugin.closed == 2);
+	REQUIRE(open() == 4);
+	REQUIRE(handle(Message::GuiDestroy, {}));
+	close(4, 5);
+	CHECK(plugin.closed == 2);
+
+	CHECK(!handle(Message::HostMenuClosed, {})); // cut short
+
+	// Neither broken entries nor a call off the main thread reach the engine.
+	questions = 0;
+	CHECK(stub.popUpHostMenu(plugin::g_noParam, {{MenuItem::Kind::EndSubmenu, 0, "", true, false}}, 1, 2) == 0);
+	bool offThread = true;
+	std::thread([&] { offThread = stub.hostContextMenuCanPopup(); }).join();
+	CHECK(!offThread);
+	CHECK(questions == 0);
+}
+
+namespace
+{
+	// The engine's side of the menu for test:menu: notes the entries it runs.
+	class MenuEngine final : public plugin::Host, public plugin::HostContextMenu
+	{
+	public:
+		void requestRestart() override {}
+		void requestProcess() override {}
+		void requestCallback() override {}
+		void* extension(std::string_view id) override { return plugin::provide<plugin::HostContextMenu>(this, id); }
+		bool populateHostContextMenu(uint32_t /*param*/, std::vector<plugin::MenuItem>& /*items*/) override
+		{
+			return false;
+		}
+		bool performHostContextMenuAction(uint32_t /*param*/, uint32_t action) override
+		{
+			performed.push_back(action);
+			return true;
+		}
+		bool hostContextMenuCanPopup() const override { return false; }
+		bool hostContextMenuPopup(uint32_t /*param*/, int32_t /*x*/, int32_t /*y*/) override { return false; }
+
+		std::vector<uint32_t> performed;
+	};
+
+	// test:menu in a host process of its own, whose questions only the test answers, with refresh().
+	struct MenuFixture
+	{
+		MenuFixture()
+		{
+			REQUIRE(remote.init());
+			remote.onNotification(
+				[this]
+				{
+					++notified;
+					while (hold)
+						std::this_thread::sleep_for(1ms);
+				});
+		}
+		~MenuFixture() { hold = false; }
+		MenuFixture(const MenuFixture&) = delete;
+		MenuFixture& operator=(const MenuFixture&) = delete;
+		MenuFixture(MenuFixture&&) = delete;
+		MenuFixture& operator=(MenuFixture&&) = delete;
+
+		static std::shared_ptr<plugin::remote::HostConnection> launch()
+		{
+			plugin::remote::LaunchOptions options;
+			options.executable = GNUBASE_PLUGINHOST;
+			return plugin::remote::HostConnection::launch(options);
+		}
+		static plugin::remote::Deadlines deadlines()
+		{
+			plugin::remote::Deadlines patient;
+			patient.query = 30s; // so a loaded machine doesn't make the test's own calls late
+			return patient;
+		}
+		void ask(double value)
+		{
+			plugin::EventList in(1);
+			plugin::EventList out(4);
+			plugin::Event event;
+			event.type = plugin::EventType::ParamValue;
+			event.param = 1;
+			event.value = value;
+			in.push(event);
+			remote.flushParams(in, out);
+		}
+
+		MenuEngine engine;
+		std::atomic<int> notified{0};
+		std::atomic<bool> hold{false}; // the plugin control thread stays in the next notification
+		plugin::remote::RemotePlugin remote{"test:menu", "", launch(), deadlines(), &engine};
+	};
+}
+
+TEST_CASE("a menu question outside a request is over once the rest of the plugin's time is", "[integration]")
+{
+	MenuFixture f;
+	// The first answer comes so late that the second question has at most 300 ms left. On a loaded machine it can come
+	// too late altogether: then there is no second question, and the plugin asks again.
+	REQUIRE(eventually(
+		[&]
+		{
+			f.engine.performed.clear();
+			f.notified = 0;
+			f.ask(1.0);
+			if (!eventually([&] { return f.notified == 1; }))
+				return false;
+			std::this_thread::sleep_for(700ms);
+			f.remote.refresh();
+			const auto end = std::chrono::steady_clock::now() + plugin::remote::g_answerTimeout;
+			while (f.notified < 2 && std::chrono::steady_clock::now() < end)
+				std::this_thread::sleep_for(1ms);
+			return f.notified == 2;
+		}));
+	REQUIRE(f.engine.performed == std::vector<uint32_t>{1});
+
+	// The plugin has given up on it, but sends nothing that says so. A whole second hasn't passed yet.
+	std::this_thread::sleep_for(400ms);
+	f.remote.refresh();
+	CHECK(f.engine.performed == std::vector<uint32_t>{1});
+}
+
+TEST_CASE("a menu question that the engine reads only after the plugin gave up is over", "[integration]")
+{
+	MenuFixture f;
+	// The plugin control thread is busy while the plugin asks and gives up, so the question is new when it reads it.
+	f.hold = true;
+	f.ask(2.0);
+	REQUIRE(eventually([&] { return f.notified == 1; }));
+	std::thread request([&] { f.ask(3.0); });
+	std::this_thread::sleep_for(plugin::remote::g_answerTimeout + 500ms);
+	f.hold = false;
+	request.join(); // the reply, which follows the question, says that the plugin has gone on
+	CHECK(f.notified == 2);
+	f.remote.refresh();
+	CHECK(f.engine.performed.empty());
+}
+
 TEST_CASE("a plugin's side-chain input is delay-compensated in process and through a host process", "[integration]")
 {
 	plugins::HostManager manager(patientOptions());
@@ -4122,6 +5328,16 @@ TEST_CASE("the plugin host benchmark runs every hosting mode at every block size
 		CHECK(run.at("hostProcesses").get<size_t>() == processes.at(mode));
 		CHECK(run.at("microsecondsPerInstanceBlock").get<double>() > 0.0);
 		CHECK(run.at("realTimeFactor").get<double>() > 0.0);
+		// The budget is reported, never enforced: only how the numbers relate is checked, not how large they are.
+		const auto median = run.at("medianMicrosecondsPerInstanceBlock").get<double>();
+		const auto inProcess = run.at("inProcessMicrosecondsPerInstanceBlock").get<double>();
+		const auto overhead = run.at("ipcOverheadMicrosecondsPerInstanceBlock").get<double>();
+		const auto budget = run.at("budgetMicrosecondsPerInstanceBlock").get<double>();
+		CHECK(inProcess > 0.0);
+		CHECK(run.at("p99MicrosecondsPerInstanceBlock").get<double>() >= median);
+		CHECK(std::abs(overhead - (median - inProcess)) < 1e-6);
+		CHECK(budget > 0.0);
+		CHECK(run.at("withinBudget").get<bool>() == (overhead <= budget));
 		seen.emplace(mode, blockSize);
 	}
 	CHECK(seen.size() == 12);

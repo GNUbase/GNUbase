@@ -8,6 +8,13 @@
 
 namespace gnubase::engine
 {
+	struct FaderWritePosition
+	{
+		uint32_t delay = 0;
+		int64_t start = -1;    // project sample where the current continuous run began
+		int64_t position = -1; // the sample at the fader, or -1 until this run reaches it
+	};
+
 	// What playback had at a frame: where it played, its cycle lap with the right locator the lap jumped from, and
 	// the arranger turns with where the last one jumped from.
 	struct TransportStamp
@@ -28,5 +35,11 @@ namespace gnubase::engine
 	{
 		std::optional<TransportStamp> stamp;
 		bool held = true;
+		// The value before the write, if it is known (controller input's isn't): a lane without points keeps it from
+		// the project's start up to the write (initial values).
+		std::optional<double> before;
+		// False for one write of many: the caller announces the lane once they are all written, as each announcement
+		// has all of the lane's points (#3172).
+		bool announce = true;
 	};
 }

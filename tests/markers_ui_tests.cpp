@@ -164,6 +164,24 @@ namespace
 	};
 }
 
+TEST_CASE("marker lines leave out marker tracks hidden in the Visibility tab (#2752)", "[unit]")
+{
+	Fixture fixture;
+	fixture.addMarkers();
+	fixture.call("settings.set", {{"key", "ui.markerLines"}, {"value", "all"}});
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.lines() == std::vector<double>{1.0, 2.0, 4.0, 5.0}; }));
+
+	// Hiding is no undo step and reads no project, yet the lines follow at once; showing the track brings them back.
+	fixture.call("trackVisibility.set", {{"hidden", {fixture.first}}});
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.lines() == std::vector<double>{5.0}; }));
+	fixture.call("settings.set", {{"key", "ui.markerLines"}, {"value", "active"}});
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.lines() == std::vector<double>{5.0}; }));
+	fixture.call("marker.activateTrack", {{"track", fixture.first}}); // the hidden track is active: no lines
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.lines().empty(); }));
+	fixture.call("trackVisibility.set", {{"hidden", Json::array()}});
+	REQUIRE(fixture.waitUntil([&fixture] { return fixture.lines() == std::vector<double>{1.0, 2.0, 4.0}; }));
+}
+
 TEST_CASE("marker lines show the active marker track's markers, every track's or none", "[unit]")
 {
 	Fixture fixture;
@@ -173,12 +191,13 @@ TEST_CASE("marker lines show the active marker track's markers, every track's or
 	// timeline.
 	// The grid lines on metronome clicks (reference manual p. 320) are grid lines too.
 	const Rml::Element& area = fixture.element(".event-area");
-	CHECK(area.GetChild(0)->IsClassSet("grid-lines"));
-	for (int accent = 1; accent <= 4; ++accent)
+	CHECK(area.GetChild(0)->IsClassSet("locator-area")); // the locator range, behind the grid lines
+	CHECK(area.GetChild(1)->IsClassSet("grid-lines"));
+	for (int accent = 2; accent <= 5; ++accent)
 		CHECK(area.GetChild(accent)->IsClassSet("grid-accents"));
-	CHECK(area.GetChild(5)->IsClassSet("marker-lines"));
-	CHECK(area.GetChild(6)->IsClassSet("folder-data"));
-	CHECK(area.GetChild(7)->IsClassSet("events"));
+	CHECK(area.GetChild(6)->IsClassSet("marker-lines"));
+	CHECK(area.GetChild(7)->IsClassSet("folder-data"));
+	CHECK(area.GetChild(8)->IsClassSet("events"));
 	const Rml::Element& lines = fixture.element("event-lanes.marker-lines");
 	CHECK(lines.GetAttribute<double>("scale", -1.0) == fixture.display.view().scale);
 	fixture.display.zoomIn();
@@ -758,7 +777,7 @@ TEST_CASE("the markers window edits positions, ends and lengths in the time form
 	CHECK(field(document, 0, "end") == std::nullopt);
 	CHECK(field(document, 0, "length") == std::nullopt);
 	CHECK(field(document, 1, "end") == ui::formatTime(ui::TimeFormat::BarsBeats, 3.0, context));
-	CHECK(field(document, 1, "length") == "0.2.0.0");
+	CHECK(field(document, 1, "length") == "0000.02.00.000");
 
 	// The end, the length from the position, and the position, which moves a cycle marker as a whole.
 	edit(app, 0, "end", "3");
@@ -1429,8 +1448,8 @@ TEST_CASE("a position typed in another notation of the time it has sends no chan
 	app.call("marker.add", {{"type", "cycle"}, {"position", 4 * g_quarter}, {"end", 8 * g_quarter}});
 	openMarkers(app, 1);
 	Rml::ElementDocument& document = markersDocument(app);
-	REQUIRE(field(document, 0, "position") == "2.1.1.0");
-	REQUIRE(field(document, 0, "length") == "1.0.0.0");
+	REQUIRE(field(document, 0, "position") == "0002.01.01.000");
+	REQUIRE(field(document, 0, "length") == "0001.00.00.000");
 	engine::Client holder(app.engine(), "holder");
 	holder.send("test.hold");
 	REQUIRE(holds.waitEntered(1));
@@ -1444,8 +1463,8 @@ TEST_CASE("a position typed in another notation of the time it has sends no chan
 	REQUIRE(app.waitUntil(
 		[&document]
 		{
-			return field(document, 0, "position") == "2.1.1.0" && field(document, 0, "end") == "3.1.1.0" &&
-				field(document, 0, "length") == "1.0.0.0";
+			return field(document, 0, "position") == "0002.01.01.000" &&
+				field(document, 0, "end") == "0003.01.01.000" && field(document, 0, "length") == "0001.00.00.000";
 		}));
 	edit(app, 0, "end", "4");
 	CHECK(app.appUi().binding().waiting("marker.set") == 1);

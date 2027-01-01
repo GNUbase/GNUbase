@@ -1,5 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- Add Input/Output Bus (#108, reference manual pp. 42-43). The command schema supplies the formats. -->
+<!-- Add Input/Output Bus (#108, reference manual pp. 42-43) and, with the direction external, Add External Effect (#1867,
+     pp. 46-47) or with the direction instrument, Add External Instrument (pp. 48-50), for a new device or the missing
+     one that name gives. The command schema supplies the formats. -->
 <rml>
 <head>
 	<title>Add Bus</title>
@@ -9,7 +11,9 @@
 		local dialog = AddBus
 		local counts = {mono = 1, stereo = 2, LRC = 3, LRS = 3, ["LRC+LFE"] = 4, ["LRS+LFE"] = 4,
 			LRCS = 4, ["LRCS+LFE"] = 5, quadro = 4, ["quadro+LFE"] = 5, ["5.0"] = 5, ["5.1"] = 6,
-			["6.0 cine"] = 6, ["6.0 music"] = 6, ["7.0"] = 7, ["7.1"] = 8}
+			["6.0 cine"] = 6, ["6.0 music"] = 6, ["7.0"] = 7, ["7.1"] = 8,
+			["5.0.2"] = 7, ["5.1.2"] = 8, ["5.0.4"] = 9, ["5.1.4"] = 10, ["7.0.2"] = 9, ["7.1.2"] = 10,
+			["7.0.4"] = 11, ["7.1.4"] = 12, ["1OA"] = 4, ["2OA"] = 9, ["3OA"] = 16, ["4OA"] = 25}
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
 		end
@@ -27,6 +31,10 @@
 				["quadro+LFE"] = gnubase.ui.translate{id="format.quadroLfe"},
 				["6.0 cine"] = gnubase.ui.translate{id="format.cine60"},
 				["6.0 music"] = gnubase.ui.translate{id="format.music60"},
+				["1OA"] = gnubase.ui.translate{id="format.ambisonics1"},
+				["2OA"] = gnubase.ui.translate{id="format.ambisonics2"},
+				["3OA"] = gnubase.ui.translate{id="format.ambisonics3"},
+				["4OA"] = gnubase.ui.translate{id="format.ambisonics4"},
 			}
 			return labels[name] or name
 		end
@@ -62,6 +70,35 @@
 				end
 			end
 			document:GetElementById("bus-format").inner_rml = table.concat(options)
+			dialog.external = tostring(document:GetAttribute("direction")) == "external"
+			dialog.instrument = tostring(document:GetAttribute("direction")) == "instrument"
+			document:GetElementById("add-bus"):SetClass("external", dialog.external)
+			document:GetElementById("add-bus"):SetClass("instrument", dialog.instrument)
+			if dialog.external or dialog.instrument then
+				document:SetAttribute("help", gnubase.ui.translate{
+					id = dialog.external and "help.dialog.addExternalEffect" or "help.dialog.addExternalInstrument"})
+				document:GetElementById("bus-return-format").inner_rml = table.concat(options)
+				document:GetElementById("add-bus-title").inner_rml = escape(gnubase.ui.translate{
+					id = dialog.external and "bus.addExternalEffectTitle" or "bus.addExternalInstrumentTitle"})
+				local devices = gnubase.settings.get{key = "midi.devices"}.value or {}
+				local names = {}
+				for device in pairs(devices) do names[#names + 1] = device end
+				table.sort(names)
+				local choices = {'<option value="" selected>' ..
+					escape(gnubase.ui.translate{id="externalEffect.noMidiDevice"}) .. '</option>'}
+				for _, device in ipairs(names) do
+					choices[#choices + 1] = '<option value="' .. escape(device) ..
+						'" data-i18n-user="">' .. escape(device) .. '</option>'
+				end
+				document:GetElementById("bus-midi-device").inner_rml = table.concat(choices)
+				local name = document:GetAttribute("name")
+				if name then
+					local field = document:GetElementById("bus-name")
+					field:SetAttribute("value", tostring(name))
+					field:SetAttribute("disabled", "")
+				end
+				return
+			end
 			local input = tostring(document:GetAttribute("direction")) == "input"
 			document:GetElementById("add-bus-title").inner_rml = escape(input
 				and gnubase.ui.translate{id="bus.addInputTitle"} or gnubase.ui.translate{id="bus.addOutputTitle"})
@@ -95,6 +132,26 @@
 		end
 		function dialog.create(document)
 			local function value(id) return tostring(document:GetElementById(id):GetAttribute("value") or "") end
+			if dialog.external or dialog.instrument then
+				-- The rows of the External Effects or External Instruments page connect the ports.
+				local function unconnected(format)
+					local ports = {}
+					for index = 1, counts[format] or 2 do ports[index] = "" end
+					return ports
+				end
+				local midiDevice = value("bus-midi-device")
+				local ok, result
+				if dialog.external then
+					ok, result = pcall(gnubase.externalEffect.add, {name = value("bus-name"),
+						sendPorts = unconnected(value("bus-format")),
+						returnPorts = unconnected(value("bus-return-format")), midiDevice = midiDevice})
+				else
+					ok, result = pcall(gnubase.externalInstrument.add, {name = value("bus-name"),
+						returnPorts = unconnected(value("bus-return-format")), midiDevice = midiDevice})
+				end
+				if ok then document:Close() else document:GetElementById("add-bus-message").inner_rml = escape(result) end
+				return
+			end
 			local parameters = {direction = tostring(document:GetAttribute("direction")), format = value("bus-format")}
 			if dialog.parent then
 				parameters.direction = nil
@@ -110,11 +167,16 @@
 		end
 	</script>
 </head>
-<body onshow="AddBus.load(document)" onunload="AddBus.close()" data-i18n-document-title="bus.addTitle">
+<body data-i18n-help="help.dialog.addBus" onshow="AddBus.load(document)" onunload="AddBus.close()" data-i18n-document-title="bus.addTitle">
 	<dialog id="add-bus">
 		<div class="dialog-titlebar" id="add-bus-title" data-i18n="bus.addTitle"/>
-		<div class="connections-row"><span data-i18n="bus.configuration"/>
+		<div class="connections-row"><span class="bus-only" data-i18n="bus.configuration"/>
+			<span class="external-only" data-i18n="bus.sendConfiguration"/>
 			<select id="bus-format" onchange="AddBus.mapping(document)"/></div>
+		<div class="connections-row external-only instrument-only"><span data-i18n="bus.returnConfiguration"/>
+			<select id="bus-return-format"/></div>
+		<div class="connections-row external-only instrument-only"><span data-i18n="bus.midiDevice"/>
+			<select id="bus-midi-device"/></div>
 		<div class="connections-row"><span data-i18n="common.name"/><input type="text" id="bus-name"/></div>
 		<div id="child-mapping"/>
 		<div class="connections-row">

@@ -4,7 +4,10 @@
 #include "engine/document/nudge.h"
 #include "engine/document/snap.h"
 #include "engine/engine.h"
+#include "ui/controllernames.h"
 #include "ui/enginebinding.h"
+#include "ui/midievents.h"
+#include "ui/partborders.h"
 #include "ui/quantizepanel.h"
 #include "ui/timeformat.h"
 #include "ui/timelinezoom.h"
@@ -32,6 +35,8 @@ namespace Rml
 // The list editor (#130, reference manual pp. 1243-1258): docs/features/list-editor.md describes it.
 namespace gnubase::ui
 {
+	class StringTable;
+
 	// Fills an element of a MidiEditor with the list editor: its toolbar (tools, Insert Event Type, Length Quantize,
 	// Insert Velocity, the Nudge section with its settings menu and buttons, the Snap On/Off and Snap Type, the
 	// Quantize section, Event Colors, Show/Hide Value Display, Set up Window Layout), the filters bar, and a row per
@@ -49,11 +54,11 @@ namespace gnubase::ui
 	// (editor.set selection and controllerSelection), and every edit goes to the engine as note.* and controller.*
 	// commands, those of several parts in one history.transaction. The auditioning column points at the event at the
 	// project cursor, which playbackPosition (Engine::playbackPosition) gives while playing. Use it on the UI thread;
-	// the binding must outlive it.
+	// the binding and the strings must outlive it.
 	class ListEditor final : private Rml::EventListener
 	{
 	public:
-		ListEditor(EngineBinding& binding, Rml::Element& root, std::string view,
+		ListEditor(EngineBinding& binding, const StringTable& strings, Rml::Element& root, std::string view,
 			std::function<int64_t()> playbackPosition = {},
 			std::function<void(const std::string&, Rml::Element*)> runCommand = {});
 		~ListEditor() override;
@@ -65,6 +70,23 @@ namespace gnubase::ui
 		// read: EngineBinding::handed() when project came, so that an older project doesn't take back the snap and
 		// nudge settings that a later snap.changed or nudge.changed brought; 0 for the project shown already.
 		void show(const engine::Json& project, const engine::Json& view, uint64_t read = 0);
+		// Deletes the selected events: Delete and Backspace anywhere in the editor (pp. 1255, 1258) and the Edit menu's
+		// Delete (#3004).
+		void eraseSelected();
+		// Whether an event that eraseSelected deletes is selected.
+		bool canErase() const;
+
+		// Its element, the focus zone listEditor, where these commands and their keys act on the list's events (#2896,
+		// #2897) instead of the project window's: Edit > Select's, on the editable parts' events that the list shows,
+		// Left and Right Arrow, Duplicate and Repeat, the nudges (startLeft, startRight, left, right, endLeft or
+		// endRight), as KeyEditor's.
+		const Rml::Element* zone() const { return m_root.get(); }
+		bool hasSelection() const { return !m_selection.empty(); }
+		void selectWhere(const EventFilter& filter);
+		void selectNeighbour(bool next, bool extend);
+		void stopSound();
+		void repeatSelected(int64_t count);
+		void nudge(const std::string& action);
 
 	private:
 		// An event of the list: a note or a controller event, with its values in MIDI 1.0's units as the list shows
@@ -86,7 +108,7 @@ namespace gnubase::ui
 			std::optional<int> bank;                // program changes: the bank select, 0 to 16383
 			std::vector<int> data;                  // SysEx and SMF events
 			std::string articulation;               // a direction's name (#1112)
-			std::string text;                       // text and lyrics events (#719)
+			std::string text;                       // text and lyrics events (#719), a dynamics symbol
 			bool reset = false;                     // a direction that is a reset
 			bool muted = false;                     // an event that doesn't play (p. 1255)
 			std::vector<std::string> articulations; // a note's attributes
@@ -150,6 +172,9 @@ namespace gnubase::ui
 		// The auditioning column's arrow (p. 1251): at the last row shown that starts at the cursor or before it, and
 		// the status line's chord. Returns whether either changed.
 		bool showCursor();
+		// The project cursor's line over the event display (p. 1245), off it outside the stretch shown. Returns
+		// whether it moved.
+		bool placeCursor();
 		// The status line (p. 1250), while it shows: Current Chord Display, the chord the notes at the cursor make
 		// (returns whether it changed), and Mouse Time Position, where the mouse is in the event display, unsnapped.
 		bool showChord(time::Ticks cursor);
@@ -191,9 +216,6 @@ namespace gnubase::ui
 		// Asks the engine which events the applied preset's filters find (midi.findByRules, preset): only those
 		// show while a preset is applied.
 		void findPresetEvents();
-		// The Focus menu's Setup: the rule editor for the editor's parts and its selected notes, as MIDI > Rule
-		// Editor opens it (docs/features/midi-rules.md).
-		void openRulesSetup();
 		// The MIDI SysEx Editor (sysex-editor.rml, p. 1258) of a SysEx event, from a click on its Attributes column.
 		void openSysexEditor(const Row& row);
 		// A modal dialog of resources/ui, with its attributes, over the list editor's document; null if it can't load.
@@ -231,13 +253,10 @@ namespace gnubase::ui
 		engine::GridFormat nudgeFormat() const;
 		engine::GridType nudgeGridType() const;
 		int64_t nudgeStep(int64_t at) const;
-		void nudge(const std::string& action);  // startLeft, startRight, left, right, endLeft or endRight
 		void setNudge(engine::Json parameters); // sends nudge.set
 		void showNudgeButtons(bool shown);
 		void showSnap();  // #list-snap and the snap type menu and button
 		void showNudge(); // #list-nudge-settings-menu's items
-		// The zone the list editor lies in, with its focuszone attribute, for UI commands its toolbar runs.
-		Rml::Element* zoneElement() const;
 		void runCommand(const std::string& command);
 
 		// The view's selected notes and controller events.
@@ -253,13 +272,11 @@ namespace gnubase::ui
 		void erase(const Row& row);
 		// The mute tool (p. 1255): mutes the rows' events, or unmutes the muted ones, in one undo step.
 		void toggleMute(const std::set<std::pair<uint64_t, uint64_t>>& rows);
-		// The row's event as the project has it.
-		engine::Json eventJson(const Row& row) const;
-		// Deletes the selected events: Delete and Backspace (pp. 1255, 1258).
-		void eraseSelected();
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings; // for the toolbar's quantize section; the rest is still English (#52)
 		UserFramesSetting m_userFrames;
+		ControllerNames m_names; // the names of MIDI controllers, which rows of controllers show (#1870)
 		Rml::ObserverPtr<Rml::Element> m_root;
 		std::string m_name;
 		std::string m_tool = "objectSelection";
@@ -287,10 +304,12 @@ namespace gnubase::ui
 		std::vector<Part> m_parts;
 		std::vector<Row> m_rows;
 		std::set<std::pair<uint64_t, uint64_t>> m_selection; // notes and controller events: ids are unique
+		std::optional<std::pair<uint64_t, int>> m_sounding; // the channel and pitch of the note that an arrow key plays
 		int m_selectionsOut = 0;      // select()'s editor.set commands not answered yet: show() keeps m_selection then
 		TimelineZoom<int64_t> m_zoom; // the event display's time axis, project ticks: what it shows
 		int64_t m_zoomLength = 0;     // what the event display showed at the press of a drag in the ruler
-		std::string m_rowsRml;        // the rows' elements as last set
+		std::unique_ptr<PartBorders> m_borders; // Show Part Borders (#2900)
+		std::string m_rowsRml;                  // the rows' elements as last set
 		bool m_ctrl = false; // Ctrl (Cmd) held at the last key press: an edit sets every selected event's value
 
 		Gesture m_gesture = Gesture::None;
@@ -328,8 +347,9 @@ namespace gnubase::ui
 		std::function<void(const std::string&, Rml::Element*)> m_runCommand; // runs a UI command of the toolbar
 		int64_t m_cursor = 0;                                                // the project cursor, samples
 		std::vector<time::Ticks> m_starts;                                   // the rows shown's starts, in their order
-		std::vector<time::Ticks> m_lengths; // and their notes' lengths, 0 for other events, which keep their width
-		int m_atCursor = -1;                // the row shown that the arrow is at, -1 for none
+		std::vector<time::Ticks> m_lengths;  // and their notes' lengths, 0 for other events, which keep their width
+		int m_atCursor = -1;                 // the row shown that the arrow is at, -1 for none
+		std::optional<double> m_cursorShare; // where the cursor's line lies in the stretch shown, 0 to 1
 		std::vector<Subscription> m_subscriptions;
 		std::optional<Subscription> m_position; // while playing
 		bool m_doubleClicked = false;           // the auditioning column's dblclick, until the click that ends it

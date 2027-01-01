@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The type of the project files that kuhbeat.desktop opens; installed as share/mime/packages/kuhbeat.xml. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-dawproject">
+    <comment>DAWproject audio project</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.dawproject"/>
+  </mime-type>
+</mime-info>

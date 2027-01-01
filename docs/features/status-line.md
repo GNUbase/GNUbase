@@ -9,8 +9,8 @@ its grip docks it at the window's top or bottom, and `ui.layout` floats it in a 
 - **Record format.** `#record-format` shows the project's sample rate and record bit depth, e.g. "Record: 44.1 kHz -
   24 bit" or "- 32 bit float" (#454). While the audio device runs at another rate, because it doesn't support the
   project's ([audio-devices.md](audio-devices.md)), the field has the class `mismatch`, which the themes color as a
-  warning (p. 26: the field "is highlighted in a different color"). A click on it opens the project setup dialog
-  (p. 71, [project-setup.md](project-setup.md)).
+  warning (p. 26: the field "is highlighted in a different color"). A click on it opens the settings window on
+  the project setup (p. 71, [settings-window.md](settings-window.md), [project-setup.md](project-setup.md)).
 - **Remaining record time.** `#record-time` shows how long the record-enabled audio tracks can still record
   (#104, p. 356), from `recording.remainingTime` ([recording.md](recording.md)): "Max. Record Time: 52 h 07 min", under
   an hour "4 min 09 s", and "-" while no track would record or the disk has no measurement yet. The status line reads
@@ -28,8 +28,12 @@ its grip docks it at the window's top or bottom, and `ui.layout` floats it in a 
   client holds at another sample rate ([audio-devices.md](audio-devices.md), #422), `#silent-device` shows "Audio
   Device Silent: " and the device's name (its id if it has none), with the reason as its tooltip (#1974). The themes
   color it as a warning. Otherwise it has the class `hidden`.
+- **Audio device without inputs.** While the device plays without the inputs it should have, as its input couldn't be
+  opened ([audio-devices.md](audio-devices.md), #2935), `#missing-input` shows "Audio Device Without Inputs: " and the
+  device's name in the same way, with the reason as its tooltip.
 - **The engine.** The fields follow `audio.changed`, after `audio.get` when the window opens: `projectSampleRate` and
-  `recordBitDepth` (also there without a device), `device.sampleRateMismatch`, `device.silenceReason` and `lost`. The
+  `recordBitDepth` (also there without a device), `device.sampleRateMismatch`, `device.silenceReason`,
+  `device.missingInputReason` and `lost`. The
   engine sends `audio.changed` for every new project sample rate and record bit depth, also when the device stays at
   its rate and after undo, as the audio engine follows both in the render snapshot, so the status line needs no
   project events. MCP and Lua read the same with `audio.get`, and the UI tools see the classes and the tooltip

@@ -22,29 +22,42 @@ they are.
   their patch (program and bank), or with `keep` `channel` or `patch` only one of them (p. 238): the file has the other
   at its default and says which one it kept (the project's `presetKeeps`, in GNUbase's entry of the file), so that
   loading the preset leaves the other as the track has it and new tracks from it have the default. `keep` without a MIDI
-  track among the tracks is refused, so a preset of audio tracks never says it keeps one.
+  track among the tracks is refused, so a preset of audio tracks never says it keeps one. Saving announces
+  `track.presetsChanged` with `name`.
 - **Listing them.** `track.presets` lists the presets by name with their file and the types of their tracks, top to
   bottom, and of a preset that keeps only one of a MIDI track's channel and patch which one (`keeps`), which the Load
   dialog shows after its name ("Keys (Patch only)"). A file that isn't a readable DAWproject file is left out.
+- **Renaming and removing them.** `track.renamePreset` `{name, newName}` renames the preset's file and
+  `track.removePreset` `{name}` deletes it, from the settings folder's `Track Presets` directory. Renaming to the same
+  name changes nothing, while a change of letter case only renames, also on file systems that ignore case; both refuse
+  an unknown preset or an invalid name, and a rename onto another preset. Neither
+  changes the project or the undo history. Both announce `track.presetsChanged` (with the new name for a rename).
+  Media files that a load extracted next to the preset stay and `media.cleanup` removes them when nothing uses them
+  ([pool.md](pool.md)).
 - **Loading a preset** (pp. 239-243). `track.loadPreset` `{tracks, name}` gives tracks the preset's sound, in one undo
   step (the reference can't undo it; GNUbase can, as every edit): the pre section, the equalizer, the strip, the fader
   and pan, the inserts (copies of the preset's, which replace the track's own and the automation of their plugins, as
-  Paste Channel Settings does), the MIDI modifiers, inserts, sends, volume, pan, program, bank and device, the MIDI
-  channel (`channel.set` `midiChannel`; of a preset that keeps only one of them, that one), the instrument with its
-  parameters, a sampler's sample, a drum machine's pads with their names and samples, and for MIDI and instrument tracks
-  the color, and the quick control assignments, a plugin target on the track's copy of its insert
-  ([quick-controls.md](quick-controls.md), p. 243). The samples' files are extracted next to the preset
-  (`Track Presets/<name> media`), as `track.import` extracts an archive's: a file there with other content, as after the
-  preset was saved again with another file of the same name, stays, as a project may play it, and the new one goes
-  beside it under a numbered name (`2-kick.wav`); one
-  with the same content (size and CRC-32) is used as it is, write time included, so that loading the preset again
-  doesn't write over the files the project plays (#1567); `media.cleanup` removes the ones nothing uses any more
-  (#1827, [pool.md](pool.md)). Their clips come into the pool (`media.added`, `clip.added`)
-  unless it has the same clips already, so loading a preset again adds none, a media file with the same audio as one of
-  the project's, as in the project the preset was saved in, shares the project's file, and the lanes of a drum track's
-  patterns take the names of the pads (`pattern.changed`). Not the name, routing, sends, buttons or notes. The tracks
-  must be as many as the preset's, of the same types in the same order (p. 241): the first of `tracks` gets the sound of
-  the preset's top track, and so on.
+  Paste Channel Settings does), the delay ([playback.md](playback.md)), except on a track where a freeze locks it, the
+  MIDI modifiers, inserts, sends, volume, pan, program, bank and device, the MIDI channel (`channel.set` `midiChannel`;
+  of a preset that keeps only one of them, that one), the instrument with its parameters, a sampler's sample, a drum
+  machine's pads with their names and samples, and for MIDI and instrument tracks the color, the quick control
+  assignments, a plugin target on the track's copy of its insert ([quick-controls.md](quick-controls.md), p. 243), and
+  the modulators, with their connections to the track's inserts and parameters remapped to the copies and a trigger
+  track or side-chain source among the preset's tracks remapped to their copies; a side-chain source that would close a
+  routing loop with the tracks' routing or the preset's other side-chain sources is left out. The samples' files are
+  extracted next to the preset (`Track Presets/<name> media`), as `track.import` extracts an archive's: a file there
+  with other content, as after the preset was saved again with another file of the same name, stays, as a project may
+  play it, and the new one goes beside it under a numbered name (`2-kick.wav`); one with the same content (size and
+  CRC-32) is used as it is, write time included, so that loading the preset again doesn't write over the files the
+  project plays (#1567); `media.cleanup` removes the ones nothing uses any more (#1827, [pool.md](pool.md)). Their clips
+  come into the pool (`media.added`, `clip.added`) unless it has the same clips already, so loading a preset again adds
+  none, a media file with the same audio as one of the project's, as in the project the preset was saved in, shares the
+  project's file, and the lanes of a drum track's patterns take the names of the pads (`pattern.changed`). Not the name,
+  routing, sends, buttons or notes. The tracks must be as many as the preset's, of the same types in the same order (p.
+  241): the first of `tracks` gets the sound of the preset's top track, and so on. `track.savePreset` saves no rack
+  returns, but a project file put into the presets' folder may have one: a return that plays another instrument's output
+  ([plugin-slots.md](plugin-slots.md)) refuses it if it has an instrument, as `channel.set` refuses the instrument, and
+  otherwise keeps its output. Checked in `tests/instrumenthosting_tests.cpp`.
 - **Adding tracks from a preset** (Use Track Preset, p. 199). `track.addFromPreset` `{name, track}` adds the preset's
   tracks below `track` in its folder, or at the bottom of the track list, with their sound. Outputs go to the project's
   busses with the same names, or the main output.
@@ -52,10 +65,13 @@ they are.
   file with the tracks, a folder with the tracks inside it, their channels, inserts, events, parts, patterns, markers,
   track versions and automation, and the project's sample rate, busses, tempo, time signatures and fader top, so that
   positions, volumes and routing mean the same there. `copyMedia` (default true, the reference's Copy Media Files)
-  embeds the media files in the archive; false refers to them where they are (Reference Media Files). The archive is a
+  embeds the media files in the archive; false refers to them where they are (Reference Media Files), and
+  `project.newFiles` no longer lists them, so that closing the project can't delete them (#3294). The archive is a
   DAWproject file rather than the reference's XML, as the project format is DAWproject. Routing to tracks that weren't
   exported doesn't go along. Tracks inside an exported folder that can't be exported yet (VCA tracks) stay behind,
-  and the result lists them as `skipped`; listed themselves, they are refused.
+  and the result lists them as `skipped`; listed themselves, they are refused. The UI's notice after the export names
+  the tracks left out and the media files that are missing from the table (`notices.exportTracksLeftOut`, a form for a
+  single track and one for several, and `notices.missingMediaFiles`, [localization.md](localization.md)).
 - **Child destinations** ([routing.md](routing.md)). Group/effect children follow copied parents through presets and
   archives, with new ids and the same formats, mappings, names and clamped volumes. Outputs, sends and recording inputs
   inside the copy use the copied children. Exporting a subset leaves out children of unexported channels. A route to an
@@ -108,7 +124,8 @@ they are.
   content, the entry going beside it under a numbered name. The result lists the media files the import added as
   `media`.
   Linear positions from a file at another sample rate are rescaled to keep their time, as `project.set` does; faders,
-  send levels and volume automation above the project's fader top come down to it, from presets too. When what is
+  send and cue send levels and volume and send level automation above the project's fader top come down to it, from
+  presets too. When what is
   imported ends after the project's end (its length in the project setup), the end moves to where it ends, up to the
   setup's 24 hours (the note on Import Position, p. 204): its events, parts, markers (a cycle marker's end too) and
   automation points, not those of versions that aren't active.
@@ -125,17 +142,17 @@ they are.
   manual's note on Events and Parts says; the tracks imported onto get their new versions together), and its other
   versions after the track's, versions that share an ID in the file sharing a new one in the project, and a version
   named as one of the track's getting the next free `vN` name (a source with only its first version, with `replace`
-  or `add`, leaves the track storing no version of its own, #1629); with `settings` its channel settings, inserts,
-  routing and drum and articulation maps, the track's plugins going with their automation; with `automation` its
-  automation in place of the track's, and without it, once events or settings are imported onto the track, the track
-  loses its automation (the note on Automation, p. 204). The IDs of the file's versions become new ones, one for each ID
-  of the file, on the new tracks too, including the implicit first version of a track without a version list, so that
-  none of them falls into a version group the project has of its own; the new version of a track imported onto gets the
-  ID its source's active version has, so that the tracks imported onto get one ID when the versions their sources played
-  shared one in the file, and the versions that shared one there keep playing together here when they didn't (p. 233).
-  What played or sent into the copy's channel, such as another imported track, goes into the track's. Its events, parts,
-  versions and automation take the track's time base. A source goes onto one track, and not one inside a listed folder,
-  which brings it along.
+  or `add`, leaves the track storing no version of its own, #1629); with `settings` its channel settings (the delay not
+  onto a track where a freeze locks it), inserts, routing and drum and articulation maps, the track's plugins going with
+  their automation; with `automation` its automation in place of the track's, and without it, once events or settings
+  are imported onto the track, the track loses its automation (the note on Automation, p. 204). The IDs of the file's
+  versions become new ones, one for each ID of the file, on the new tracks too, including the implicit first version of
+  a track without a version list, so that none of them falls into a version group the project has of its own; the new
+  version of a track imported onto gets the ID its source's active version has, so that the tracks imported onto get one
+  ID when the versions their sources played shared one in the file, and the versions that shared one there keep playing
+  together here when they didn't (p. 233). What played or sent into the copy's channel, such as another imported track,
+  goes into the track's. Its events, parts, versions and automation take the track's time base. A source goes onto one
+  track, and not one inside a listed folder, which brings it along.
 - **Where the events go** (Import Position, p. 204). `position` `absolute` (the default) puts them at the timecode
   they had in the file, so they move by the difference of the project start times (project setup's start); `relative`
   keeps them as far from the project start as from the file's; `cursor` puts them as far from the project cursor. That
@@ -179,7 +196,8 @@ left and right locators, which is where Absolute Position puts what has them in 
 Settings, Automation and Import Position for New Tracks (Bottom of Track List without a selected track). The range
 fields are timecodes at the project's frame rate, which the dialog turns into `range` as samples at the project's sample
 rate from the file's start. Project Settings shows the file's and the project's file name, sample rate, frame rate and
-start. Copy to Active Project Folder (disabled while the project has no file) sends `media.prepareArchive` for the media
+start. Copy to Active Project Folder (disabled while the project has no project folder: neither a file nor a folder it
+was made in) sends `media.prepareArchive` for the media
 files the import added, and Convert Sample Rate (only with it, and only while one of the tracks imported, checked or
 going along with a checked folder, has a media file at another sample rate than the project's in what the import
 brings, whatever the file's own rate: the dialog unions those tracks' `mediaSampleRates`, p. 205, listed again for the
@@ -206,13 +224,16 @@ The track preset dialog (`resources/ui/track-preset.rml`) gets the mode and the 
 does the rest in its Lua through the engine's commands: a name field for Save, with MIDI tracks among the selected ones
 a choice of what they keep, Channel and Patch, Channel or Patch (`keep`), a list of the presets for Add, and for Load
 only the presets whose track types are those of the selected tracks in their order, a preset that keeps only one of a
-MIDI track's channel and patch named with it ("Keys (Patch only)"). When the engine refuses, its message shows and the
-dialog stays open.
+MIDI track's channel and patch named with it ("Keys (Patch only)"). In Load and Add modes the dialog also offers Rename
+Preset, which edits the selected preset's name in place with OK and Cancel, and Remove, which deletes it; both refresh
+the list. When the engine refuses, its message shows and the dialog stays open.
 
 ```
 #track-preset-dialog
   #preset-title     Save Track Preset, Load Track Preset or Add Track from Preset
   #preset-row       #preset-name (Save) or #preset-list (Load, Add)
+  #preset-manage-row  #preset-rename, #preset-remove (Load, Add)
+  #preset-rename-row  #preset-rename-name, #preset-rename-ok, #preset-rename-cancel
   #preset-keep-row  #preset-keep (Save with MIDI tracks): "", channel or patch
   #preset-message   the engine's message when it refuses
   #preset-confirm   OK
@@ -223,21 +244,22 @@ dialog stays open.
 Of the Import Options dialog: Range cuts nothing, so events and parts that start in it come whole, and musical positions
 move by the same time rather than by bars and beats when Bars+Beats is the primary time format (p. 204); tracks inside
 an imported folder are all imported or none; the media files are copied and converted after the import, as undo steps of
-their own. Importing chord, signature and tempo tracks, VCA tracks and link
-groups; the Export Selected Tracks dialog with Reference Media Files (the engine's `copyMedia` false); routing of
-exported tracks to tracks that weren't exported; frozen tracks keep their freeze file only in their own project, so
-they import unfrozen; shared copies of MIDI parts import as parts of their own. Presets: the media browser with
-attributes, previews, the type subfolders, renaming and removing presets, factory presets, instrument plugin presets
-and extracting the sound of an instrument (p. 241), loading only the inserts or the equalizer of a preset (p. 243), drum
-maps and Input Transformer settings in presets, pattern banks, dragging presets onto tracks, and the inspector's Load
-Track Preset button.
+their own. Importing chord, signature and tempo tracks, VCA tracks and link groups; the Export Selected Tracks dialog
+with Reference Media Files (the engine's `copyMedia` false); routing of exported tracks to tracks that weren't exported;
+frozen tracks keep their freeze file only in their own project, so they import unfrozen; shared copies of MIDI parts
+import as parts of their own. Presets: the media browser with attributes, previews, the type subfolders, factory
+presets, instrument plugin presets and extracting the sound of an instrument (p. 241), loading only the inserts or the
+equalizer of a preset (p. 243), drum maps and Input Transformer settings in presets, pattern banks, and the inspector's
+Load Track Preset button. The [media rack](media-rack.md) drags presets onto tracks.
 
 ## Checks
 
 - `tests/trackpresets_tests.cpp`: `track.savePreset` and `track.loadPreset` give tracks of the preset's types its sound
   in one undo step, not the buttons or the routing, and refuse other types, counts and orders, unknown presets, folders
-  and bad names; multi-track presets; a MIDI track's preset keeping its channel or its patch alone, which loading it
-  leaves as the track has it and new tracks from it get at the default, and another `keep` refused; `track.presets`
+  and bad names; multi-track presets; modulators come with the preset, with their connections, trigger tracks and
+  side-chain sources remapped (`tests/modulators_tests.cpp`); a MIDI track's preset keeping its channel or its patch
+  alone, which loading it leaves as the track has it and new tracks from it get at the default, and another `keep`
+  refused; `track.presets`
   lists names and types, and what a preset keeps; `track.addFromPreset` adds below a track or
   at the bottom; `track.export` and `track.import` round-trip a folder with its group channel, an audio track with its
   event, media file, insert, send and automation, a MIDI track playing an instrument track and an effect track, in one
@@ -279,4 +301,6 @@ Track Preset button.
   again with Use Locators, and imports a range from the locators' timecodes at Relative Position; the engine's refusals
   of an export in the project error dialog and the tracks it left out in the dialog titled Export Selected Tracks; and
   the track preset dialog's Save, with a MIDI track's patch alone and no choice for an audio track, Load (with only
-  matching presets listed, the one that keeps the patch alone named so) and Add.
+  matching presets listed, the one that keeps the patch alone named so) and Add; `track.renamePreset` and
+  `track.removePreset` change the preset library without touching the project or its undo history, and the dialog
+  renames and removes presets and shows a refusal.

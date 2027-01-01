@@ -98,6 +98,69 @@ namespace
 		return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
 	}
 
+	// A theme file's text without what a theme may choose: its colors, their opacities and its own name. A color is
+	// #rrggbb or #rrggbbaa, and an SVG gives a color's opacity as an attribute of its own.
+	std::string withoutColors(const std::string& text, const std::string& theme)
+	{
+		std::string result;
+		for (size_t at = 0; at < text.size();)
+		{
+			if (text[at] == '#')
+			{
+				size_t end = at + 1;
+				while (end < text.size() && std::isxdigit(static_cast<unsigned char>(text[end])) != 0)
+					++end;
+				const size_t digits = end - at - 1;
+				if (digits == 6 || digits == 8)
+				{
+					result += "#";
+					at = end;
+					continue;
+				}
+			}
+			bool skipped = false;
+			for (const std::string_view opacity : {"-opacity=\"", "(theme: ", "The "})
+			{
+				if (text.compare(at, opacity.size(), opacity) != 0)
+					continue;
+				const size_t from = at + opacity.size();
+				if (opacity == "-opacity=\"")
+				{
+					result += opacity;
+					at = text.find('"', from);
+					skipped = true;
+				}
+				else if (text.compare(from, theme.size(), theme) == 0)
+				{
+					result += opacity;
+					at = from + theme.size();
+					skipped = true;
+				}
+				break;
+			}
+			if (!skipped)
+				result += text[at++];
+		}
+		return result;
+	}
+
+	// A theme's tokens or manifest without its colors and names: colors become "#", lists of colors keep their length.
+	nlohmann::json withoutColors(const nlohmann::json& value)
+	{
+		if (value.is_string())
+			return value.get<std::string>().rfind('#', 0) == 0 ? nlohmann::json("#") : value;
+		nlohmann::json result = value;
+		if (value.is_structured())
+			for (const auto& [key, item] : result.items())
+				item = withoutColors(item);
+		if (value.is_object())
+		{
+			result.erase("theme");
+			result.erase("displayName");
+		}
+		return result;
+	}
+
 	void checkSvg(const std::filesystem::path& file, const nlohmann::json& asset)
 	{
 		const std::string text = gnubase::test::readText(file);
@@ -123,6 +186,35 @@ namespace
 			CHECK((href.empty() || href[0] == '#')); // no external references
 		}
 	}
+}
+
+TEST_CASE("the themes differ in nothing but color", "[unit]")
+{
+	// #3365: every size, shape, radius, border width, font, icon and distance is the same in each theme, so that
+	// switching the theme moves nothing. Gradients have the same stops, only in other colors.
+	const std::filesystem::path reference = themesDir() / "gnubase";
+	size_t files = 0;
+	for (const std::string& theme : themes())
+	{
+		INFO("theme " << theme);
+		const std::filesystem::path dir = themesDir() / theme;
+		for (const auto& entry : std::filesystem::directory_iterator(reference))
+		{
+			const std::filesystem::path name = entry.path().filename();
+			INFO(name.u8string());
+			REQUIRE(std::filesystem::exists(dir / name));
+			++files;
+			if (name.extension() == ".json")
+				CHECK(withoutColors(readJson(dir / name)) == withoutColors(readJson(reference / name)));
+			else
+				CHECK(withoutColors(gnubase::test::readText(dir / name), theme) ==
+					withoutColors(gnubase::test::readText(reference / name), "gnubase"));
+		}
+		const auto count = [](const std::filesystem::path& folder)
+		{ return std::distance(std::filesystem::directory_iterator(folder), std::filesystem::directory_iterator()); };
+		CHECK(count(dir) == count(reference));
+	}
+	CHECK(files > 200);
 }
 
 TEST_CASE("every theme has the same assets, each a renderable SVG of its manifest's size", "[unit]")
@@ -153,8 +245,7 @@ TEST_CASE("every theme has the same assets, each a renderable SVG of its manifes
 			}
 		}
 
-		// The theme's style sheet uses every skin but those its manifest marks unused, which belong to another look
-		// (#1314), and styles the same widgets and states as every other theme.
+		// The theme's style sheet uses every skin, and styles the same widgets and states as every other theme.
 		const std::string sheet = gnubase::test::readText(dir / "theme.rcss");
 		CHECK(sheet.find("@media (theme: " + std::string(theme) + ")") != std::string::npos);
 		for (const auto& [name, asset] : assets.items())
@@ -163,7 +254,7 @@ TEST_CASE("every theme has the same assets, each a renderable SVG of its manifes
 			const std::string file = asset.at("file").get<std::string>();
 			const bool used =
 				sheet.find("(" + file + ")") != std::string::npos || sheet.find("(" + file + ",") != std::string::npos;
-			CHECK(used != asset.value("unused", false));
+			CHECK(used);
 		}
 		CHECK(selectors(sheet) == selectors(gnubase::test::readText(themesDir() / "gnubase" / "theme.rcss")));
 
@@ -241,18 +332,20 @@ TEST_CASE("the high contrast theme's text, accents and borders stand out from it
 	}
 	// Text on accent-colored fills, such as the primary button's.
 	CHECK(contrast(tokens.at("background").get<std::string>(), tokens.at("accent").get<std::string>()) >= 7.0);
-	// The focus ring is thicker than in the other themes, and each theme's focus-ring.svg is as wide as its tokens say.
-	const auto ring = [](const std::string& theme)
-	{ return readJson(themesDir() / theme / "tokens.json").at("borderWidths").at("focusRing").get<int>(); };
+}
+
+TEST_CASE("every theme's focus ring is as wide as its tokens say, wide enough to be seen", "[unit]")
+{
+	// #3365: 2 dp in every theme, as WCAG 2.2's focus appearance asks (2.4.13); it was that wide only in high contrast.
 	for (const std::string& theme : themes())
 	{
 		INFO("theme " << theme);
+		const int ring = readJson(themesDir() / theme / "tokens.json").at("borderWidths").at("focusRing").get<int>();
+		CHECK(ring >= 2);
 		// The ring is the first rect, the line in the background color inside it the second.
 		pugi::xml_document document;
 		REQUIRE(document.load_string(gnubase::test::readText(themesDir() / theme / "focus-ring.svg").c_str()));
-		CHECK(document.child("svg").child("rect").attribute("stroke-width").as_int() == ring(theme));
-		if (theme != "high-contrast")
-			CHECK(ring("high-contrast") > ring(theme));
+		CHECK(document.child("svg").child("rect").attribute("stroke-width").as_int() == ring);
 	}
 }
 
@@ -292,7 +385,7 @@ TEST_CASE("the high contrast theme's labels and marks stand out from the fills u
 			{"button.toggle.listen.checked", "toggle-monitor.svg"}})
 	{
 		INFO(selector);
-		CHECK(contrast(color(selector), attribute(skin, "//rect", "fill")) >= 7.0);
+		CHECK(contrast(color(selector), attribute(skin, "//rect[@id='fill']", "fill")) >= 7.0);
 	}
 	// The icons of record and monitor buttons and of toggles of no kind, such as Edit In-Place, too.
 	for (const auto& [kind, skin] : std::vector<std::pair<std::string, std::string>>{
@@ -300,13 +393,27 @@ TEST_CASE("the high contrast theme's labels and marks stand out from the fills u
 	{
 		INFO("toggle" << kind);
 		CHECK(contrast(color("button.toggle" + kind + ".checked:not(:disabled) svg.icon", "image-color"),
-				  attribute(skin, "//rect", "fill")) >= 7.0);
+				  attribute(skin, "//rect[@id='fill']", "fill")) >= 7.0);
 	}
+	// Record while recording: its icon on the button filled with the danger color (#3365).
+	const nlohmann::json tokens = readJson(dir / "tokens.json");
+	const auto token = [&tokens](const char* name) { return tokens.at(name).get<std::string>(); };
+	CHECK(contrast(color(".transport #record.checked svg.icon", "image-color"), token("danger")) >= 7.0);
+	// What is on has an outline as strong as what is off, and WCAG's contrast for controls' borders (1.4.11).
+	for (const char* skin : {"button-checked.svg", "toggle-on.svg", "toggle-off.svg", "toggle-hover.svg"})
+	{
+		INFO(skin);
+		CHECK(contrast(attribute(skin, "//rect[@id='fill']", "stroke"), token("background")) >= 3.0);
+	}
+	CHECK(contrast(attribute("toggle-on.svg", "//rect[@id='fill']", "stroke"), token("background")) >=
+		contrast(attribute("toggle-off.svg", "//rect[@id='fill']", "stroke"), token("background")));
+	// A knob's value on its ring.
+	CHECK(contrast(token("accent"), attribute("knob-base.svg", "//circle", "stroke")) >= 3.0);
 	// The marks of checked and mixed check boxes on the accent.
 	CHECK(contrast(attribute("checkbox-on.svg", "//polyline", "stroke"),
-			  attribute("checkbox-on.svg", "//rect", "fill")) >= 7.0);
+			  attribute("checkbox-on.svg", "//rect[@id='fill']", "fill")) >= 7.0);
 	CHECK(contrast(attribute("checkbox-mixed.svg", "//line", "stroke"),
-			  attribute("checkbox-mixed.svg", "//rect", "fill")) >= 7.0);
+			  attribute("checkbox-mixed.svg", "//rect[@id='fill']", "fill")) >= 7.0);
 }
 
 TEST_CASE("every theme's piano keyboard has light white keys and dark black keys", "[unit]")
@@ -454,12 +561,11 @@ TEST_CASE("every theme dims the audio part editor's events that their part hides
 	}
 }
 
-TEST_CASE("the default theme's bars, tabs and inspector headers are flat, the other themes' framed as before", "[unit]")
+TEST_CASE("every theme gives the windows' areas the same look: bars, tabs, zones, rows, strips", "[unit]")
 {
-	// #1328: the default theme follows the mockup; dark, light and high contrast keep their framed widgets, with the
-	// same selectors as the default theme. Their drop-down button and disclosure skins are the plain button's, so the
-	// rules that use them change nothing. The bars' rules reach the transport's sections, not its setup pane, which
-	// is filled in with them (#1342; tests/uithemes_tests.cpp checks the cascade).
+	// #1328, #3365: bars' buttons have no frame until the mouse is over them or they are checked, tabs are names, the
+	// selected one a key, zones are panels, rows and strips are plates. The bars' rules reach the transport's sections,
+	// not its setup pane, which is filled in with them (#1342; tests/uithemes_tests.cpp checks the cascade).
 	const std::string header = ".inspector-section button.section-header";
 	const std::string collapsed = ".inspector-section.collapsed button.section-header";
 	// The selector of the buttons in bars with more classes or attributes and a state, as tools/skin/generate.py
@@ -523,210 +629,182 @@ TEST_CASE("the default theme's bars, tabs and inspector headers are flat, the ot
 		const auto file = [&dir](const char* asset) { return gnubase::test::readText(dir / asset); };
 		const nlohmann::json tokens = readJson(dir / "tokens.json");
 		const auto token = [&tokens](const char* name) { return tokens.at(name).get<std::string>(); };
-		if (std::string_view(theme) == "gnubase")
+		CHECK(last(bar).find("decorator: none") != std::string::npos);
+		CHECK(last(bar).find("border-radius") != std::string::npos);
+		CHECK(last(menu).find("dropdown-button-normal.svg") != std::string::npos);
+		CHECK(last("tabset tab").find("decorator: none") != std::string::npos);
+		// The selected tab's line in the accent at the side next to its panel, at the top in a tab bar below its panels
+		// (#521).
+		CHECK(last("tabset tab:selected").find("tab-active.svg") != std::string::npos);
+		CHECK(last("[tabbar=bottom] tabset tab:selected").find("tab-active-bottom.svg") != std::string::npos);
+		const auto line = [&dir, &token](const char* asset)
 		{
-			CHECK(last(bar).find("decorator: none") != std::string::npos);
-			CHECK(last(bar).find("border-radius") != std::string::npos);
-			CHECK(last(menu).find("dropdown-button-normal.svg") != std::string::npos);
-			CHECK(last("tabset tab").find("decorator: none") != std::string::npos);
-			// A tab bar below its panels (#521): the selected tab's accent line at the top, next to them
-			CHECK(value(last("[tabbar=bottom] tabset tab:selected"), "decorator") == "none");
-			CHECK(value(last("[tabbar=bottom] tabset tab:selected"), "border-top-color") == token("accent"));
-			CHECK(value(last("[tabbar=bottom] tabset tab"), "border-bottom-width") == "0");
-			CHECK(value(last("[tabbar=bottom] tabset tab"), "border-top-width") == "2dp");
-			CHECK(last(header).find("disclosure-open.svg") != std::string::npos);
-			CHECK(last(collapsed).find("disclosure-closed.svg") != std::string::npos);
-			// Bar buttons: a soft fill under the mouse, the accent when checked.
-			CHECK(value(last(bars("", ":hover")), "decorator") == "none");
-			CHECK(value(last(bars("", ":hover")), "background-color").rfind('#', 0) == 0);
-			CHECK(value(last(bars(".checked", "")), "color") == token("accent"));
-			// Start in the accent, filled while playing; Record in the danger color, filled while recording; the
-			// primary time display bold and in the titles' size (#1342).
-			CHECK(value(last(".transport #start svg.icon"), "image-color") == token("accent"));
-			CHECK(value(last(".transport button#start.checked"), "background-color") == token("accent"));
-			CHECK(value(last(".transport #record svg.icon"), "image-color") == token("danger"));
-			CHECK(value(last(".transport button#record.checked"), "background-color") == token("danger"));
-			CHECK(value(last(".transport .primary-time"), "font-weight") == "600");
-			CHECK(value(last(".transport .primary-time"), "color") == token("text"));
-			CHECK(value(last(".transport .primary-time"), "font-size") ==
-				std::to_string(tokens.at("fontSizes").at("title").get<int>()) + "dp");
-			// The inspector's track name in the titles' font, not in a display, its section headers without bars until
-			// the mouse is over them; the info line's values plain, and thin lines between the info line's and the
-			// status line's fields (#1316).
-			CHECK(value(last(".inspector-header .inspector-color[color]"), "display") == "block");
-			CHECK(value(last(".inspector-header textdisplay"), "decorator") == "none");
-			CHECK(value(last(".inspector-header textdisplay"), "font-family") ==
-				tokens.at("fontFamilies").at("ui").get<std::string>());
-			CHECK(value(last(header), "background-color") == "transparent");
-			CHECK(value(last(header + ":hover"), "background-color").rfind('#', 0) == 0);
-			CHECK(value(last(".info-line .info-field textdisplay"), "decorator") == "none");
-			// The info line's values in the UI font, after a swatch in the selected event's color (#1316).
-			CHECK(value(last(".info-line .info-field textdisplay"), "font-family") ==
-				tokens.at("fontFamilies").at("ui").get<std::string>());
-			CHECK(value(last(".info-line .info-color[color]"), "display") == "block");
-			// The lines only before fields after a shown one, so that the first shown field has none.
-			const std::string divided = ".info-line .info-field:not(.unavailable):not(.hidden) ~ .info-field, "
-										".status-line .status-field:not(.hidden) ~ .status-field";
-			CHECK(value(last(divided), "border-left-color") == token("border"));
-			CHECK(value(last(divided), "border-left-width") ==
-				std::to_string(tokens.at("borderWidths").at("hairline").get<int>()) + "dp");
-			// Zones as rounded panels on the surface.
-			CHECK(!value(last(".docking [zone]"), "border-radius").empty());
-			CHECK(value(last(".docking [zone]"), "background-color") == token("surface"));
-			// The zone with the keyboard focus framed by a hairline in the accent, as round as the zone (#1342).
-			CHECK(value(last(".docking .zone-frame"), "border-width") ==
-				std::to_string(tokens.at("borderWidths").at("hairline").get<int>()) + "dp");
-			CHECK(value(last(".docking .zone-frame"), "border-color").rfind(token("accent"), 0) == 0);
-			CHECK(value(last(".docking .zone-frame"), "border-radius") ==
-				value(last(".docking [zone]"), "border-radius"));
-			// The tempo plain digits, as the time displays (#1342).
-			CHECK(value(last(".transport .transport-section valuefield"), "decorator") == "none");
-			// The fader's slot keeps its round ends in the nine-patch's corners, which don't stretch (#1342): from the
-			// slot's top and bottom edges a radius inwards.
-			const nlohmann::json slice = readJson(dir / "manifest.json").at("assets").at("fader-track").at("slice");
-			const std::string slot = file("fader-track.svg");
-			const size_t slotAt = slot.find("<rect", slot.find("<rect") + 1);
-			REQUIRE(slotAt != std::string::npos);
-			const auto attribute = [&slot, slotAt](const std::string& name)
+			pugi::xml_document document;
+			REQUIRE(document.load_string(gnubase::test::readText(dir / asset).c_str()));
+			const std::string query = "//rect[@fill='" + token("accent") + "']";
+			const pugi::xml_node rect = document.select_node(query.c_str()).node();
+			REQUIRE(rect);
+			return rect.attribute("y").as_double() + (rect.attribute("height").as_double() / 2.0);
+		};
+		CHECK(line("tab-active.svg") > 18.0);
+		CHECK(line("tab-active-bottom.svg") < 6.0);
+		CHECK(last(header).find("disclosure-open.svg") != std::string::npos);
+		CHECK(last(collapsed).find("disclosure-closed.svg") != std::string::npos);
+		// Bar buttons: a soft fill under the mouse, the accent when checked.
+		CHECK(value(last(bars("", ":hover")), "decorator") == "none");
+		CHECK(value(last(bars("", ":hover")), "background-color").rfind('#', 0) == 0);
+		CHECK(value(last(bars(".checked", "")), "color") == token("accent"));
+		// Start in the accent, filled while playing; Record in the danger color, filled while recording; the
+		// primary time display bold and in the titles' size (#1342).
+		CHECK(value(last(".transport #start svg.icon"), "image-color") == token("accent"));
+		CHECK(value(last(".transport button#start.checked"), "background-color") == token("accent"));
+		CHECK(value(last(".transport #record svg.icon"), "image-color") == token("danger"));
+		CHECK(value(last(".transport button#record.checked"), "background-color") == token("danger"));
+		CHECK(value(last(".transport .primary-time"), "font-weight") == "600");
+		CHECK(value(last(".transport .primary-time"), "color") == token("text"));
+		CHECK(value(last(".transport .primary-time"), "font-size") ==
+			std::to_string(tokens.at("fontSizes").at("title").get<int>()) + "dp");
+		// The inspector's track name in the titles' font, not in a display, its section headers lit when
+		// the mouse is over them; the info line's values plain, and thin lines between the info line's and the
+		// status line's fields (#1316).
+		CHECK(value(last(".inspector-header .inspector-color[color]"), "display") == "block");
+		CHECK(value(last(".inspector-header textdisplay"), "decorator") == "none");
+		CHECK(value(last(".inspector-header textdisplay"), "font-family") ==
+			tokens.at("fontFamilies").at("ui").get<std::string>());
+		CHECK(value(last(header), "background-color").rfind('#', 0) == 0);
+		CHECK(value(last(header + ":hover"), "background-color").rfind('#', 0) == 0);
+		CHECK(value(last(".info-line .info-field textdisplay"), "decorator") == "none");
+		// The info line's values in the UI font, after a swatch in the selected event's color (#1316).
+		CHECK(value(last(".info-line .info-field textdisplay"), "font-family") ==
+			tokens.at("fontFamilies").at("ui").get<std::string>());
+		CHECK(value(last(".info-line .info-color[color]"), "display") == "block");
+		// The lines only before fields after a shown one, so that the first shown field has none.
+		const std::string divided = ".info-line .info-field:not(.unavailable):not(.hidden) ~ .info-field, "
+									".status-line .status-field:not(.hidden) ~ .status-field";
+		CHECK(value(last(divided), "border-left-color") == token("border"));
+		CHECK(value(last(divided), "border-left-width") ==
+			std::to_string(tokens.at("borderWidths").at("hairline").get<int>()) + "dp");
+		// Zones as rounded panels on the surface.
+		CHECK(!value(last(".docking [zone]"), "border-radius").empty());
+		CHECK(value(last(".docking [zone]"), "decorator").find("panel.svg") != std::string::npos);
+		// The zone with the keyboard focus framed by a hairline in the accent, as round as the zone (#1342).
+		CHECK(value(last(".docking .zone-frame"), "border-width") ==
+			std::to_string(tokens.at("borderWidths").at("hairline").get<int>()) + "dp");
+		CHECK(value(last(".docking .zone-frame"), "border-color").rfind(token("accent"), 0) == 0);
+		CHECK(value(last(".docking .zone-frame"), "border-radius") == value(last(".docking [zone]"), "border-radius"));
+		// The tempo plain digits, as the time displays (#1342).
+		CHECK(value(last(".transport .transport-section valuefield"), "decorator") == "none");
+		// The fader's slot keeps its round ends in the nine-patch's corners, which don't stretch (#1342): from the
+		// slot's top and bottom edges a radius inwards.
+		const nlohmann::json slice = readJson(dir / "manifest.json").at("assets").at("fader-track").at("slice");
+		const std::string slot = file("fader-track.svg");
+		const size_t slotAt = slot.find("<rect");
+		REQUIRE(slotAt != std::string::npos);
+		const auto attribute = [&slot, slotAt](const std::string& name)
+		{
+			const size_t at = slot.find(" " + name + "=\"", slotAt) + name.size() + 3;
+			return std::stod(slot.substr(at, slot.find('"', at) - at));
+		};
+		const double end = attribute("y") + attribute("rx");
+		CHECK(slice.at("top").get<double>() >= end);
+		CHECK(slice.at("bottom").get<double>() >= end);
+		// The selected track list row's rounded outline keeps its corners in the nine-patch's corners too, the
+		// color strip at its left included (#1314).
+		const nlohmann::json row = readJson(dir / "manifest.json").at("assets").at("track-row-selected");
+		const std::string lit = file("track-row-selected.svg");
+		const size_t litAt = lit.find("<rect");
+		REQUIRE(litAt != std::string::npos);
+		const auto litAttribute = [&lit, litAt](const std::string& name)
+		{
+			const size_t at = lit.find(" " + name + "=\"", litAt) + name.size() + 3;
+			return std::stod(lit.substr(at, lit.find('"', at) - at));
+		};
+		const double radius = litAttribute("rx");
+		CHECK(radius > 0);
+		const nlohmann::json& rowSlice = row.at("slice");
+		CHECK(rowSlice.at("left").get<double>() >= litAttribute("x") + radius);
+		CHECK(rowSlice.at("top").get<double>() >= litAttribute("y") + radius);
+		CHECK(rowSlice.at("right").get<double>() >=
+			row.at("width").get<double>() - litAttribute("x") - litAttribute("width") + radius);
+		CHECK(rowSlice.at("bottom").get<double>() >=
+			row.at("height").get<double>() - litAttribute("y") - litAttribute("height") + radius);
+		// Lanes and the track list on the panels' surface over the window's background, the selected row outlined.
+		CHECK(value(last(".event-display"), "background-color") == token("surface"));
+		CHECK(value(last(".track-list"), "background-color").rfind('#', 0) == 0);
+		CHECK(value(last(".track-list"), "background-color") != token("background"));
+		CHECK(last(".track-list listitem.selected").find("list-item-selected.svg") != std::string::npos);
+		CHECK(file("list-item-selected.svg").find("stroke=") != std::string::npos);
+		// Track list rows: medium-weight names, Record Enable in the record color on both tracks that have one,
+		// compact buttons, hover skins for colored folder and selected rows, and selects above the folder toggles
+		// (#1314, #1800).
+		CHECK(value(last(".track-list .track-name"), "font-weight") == "500");
+		CHECK(value(last(".track-list .track-controls button[control=record]:not(.checked) svg.icon"), "image-color") ==
+			token("danger"));
+		CHECK(value(last(".track-list .track-controls button[control=chordRecord]:not(.checked) svg.icon"),
+				  "image-color") == token("danger"));
+		CHECK(value(last(".track-list .track-controls button"), "width") == "20dp");
+		CHECK(value(last(".track-list .track-controls button"), "height") == "18dp");
+		// The toggle stays below the z-index 1 RmlUi gives select boxes, so an open list over it takes the mouse.
+		CHECK(value(last(".track-list listitem > .tree-toggle"), "z-index") == "0.5");
+		const std::string folderHover = ".track-list listitem[type=folder]:not(.colorized):hover .track-color[color]";
+		const std::string selectedHover = ".track-list listitem.selected[type]:hover .track-color[color]";
+		CHECK(value(last(folderHover), "decorator").find("track-row-folder-hover.svg") != std::string::npos);
+		CHECK(value(last(selectedHover), "decorator").find("track-row-selected-hover.svg") != std::string::npos);
+		const auto fillOpacity = [&file](const char* asset)
+		{
+			const std::string svg = file(asset);
+			const size_t at = svg.find("fill-opacity=\"");
+			REQUIRE(at != std::string::npos);
+			const size_t from = at + std::string_view("fill-opacity=\"").size();
+			return std::stod(svg.substr(from, svg.find('"', from) - from));
+		};
+		CHECK(fillOpacity("track-row-folder-hover.svg") < fillOpacity("track-row-folder.svg"));
+		CHECK(fillOpacity("track-row-selected-hover.svg") < fillOpacity("track-row-selected.svg"));
+		// Mixer channel strips as raised panels, a selected one lit as the track list's selected row, its Edit
+		// Channel Settings button in the toggles' look (#1317); the transport bar's time displays as plain digits.
+		CHECK(value(last(".mixer-channel"), "decorator").find("strip.svg") != std::string::npos);
+		CHECK(value(last(".mixer-channel.selected"), "decorator").find("strip-selected.svg") != std::string::npos);
+		CHECK(value(last(".mixer-channel button.mixer-edit"), "decorator").find("toggle-off.svg") != std::string::npos);
+		CHECK(value(last(".mixer-channel button.mixer-edit:hover"), "decorator").find("toggle-hover.svg") !=
+			std::string::npos);
+		CHECK(last(".transport .display").find("decorator: none") != std::string::npos);
+		// A light fader cap with grip lines; a knob without a fixed accent arc.
+		CHECK(file("fader-cap.svg").find("linearGradient") != std::string::npos);
+		CHECK(file("knob-base.svg").find(readJson(dir / "tokens.json").at("accent").get<std::string>()) ==
+			std::string::npos);
+		for (const char* arrow : {"dropdown-button-normal.svg", "disclosure-open.svg", "disclosure-closed.svg"})
+		{
+			INFO(arrow);
+			CHECK(file(arrow).find("<polyline") != std::string::npos);
+		}
+	}
+}
+
+TEST_CASE("every theme colors a sample rate the audio device doesn't support", "[unit]")
+{
+	// Project Setup marks the selected sample rate of an internally clocked device that the hardware doesn't support
+	// with the state class `unsupported` (docs/features/project-setup.md, reference manual p. 129).
+	for (const std::string& theme : themes())
+	{
+		INFO("theme " << theme);
+		const nlohmann::json tokens = readJson(themesDir() / theme / "tokens.json");
+		const std::string warning = tokens.at("warning").get<std::string>();
+		std::string color;
+		for (const auto& [selectors, declarations] : rules(gnubase::test::readText(themesDir() / theme / "theme.rcss")))
+		{
+			const size_t first = selectors.find_first_not_of(" \t");
+			const std::string name = selectors.substr(first, selectors.find_last_not_of(" \t\r") + 1 - first);
+			if (name == "select.unsupported")
 			{
-				const size_t at = slot.find(" " + name + "=\"", slotAt) + name.size() + 3;
-				return std::stod(slot.substr(at, slot.find('"', at) - at));
-			};
-			const double end = attribute("y") + attribute("rx");
-			CHECK(slice.at("top").get<double>() >= end);
-			CHECK(slice.at("bottom").get<double>() >= end);
-			// The selected track list row's rounded outline keeps its corners in the nine-patch's corners too, the
-			// color strip at its left included (#1314).
-			const nlohmann::json row = readJson(dir / "manifest.json").at("assets").at("track-row-selected");
-			const std::string lit = file("track-row-selected.svg");
-			const size_t litAt = lit.find("<rect");
-			REQUIRE(litAt != std::string::npos);
-			const auto litAttribute = [&lit, litAt](const std::string& name)
-			{
-				const size_t at = lit.find(" " + name + "=\"", litAt) + name.size() + 3;
-				return std::stod(lit.substr(at, lit.find('"', at) - at));
-			};
-			const double radius = litAttribute("rx");
-			CHECK(radius > 0);
-			const nlohmann::json& rowSlice = row.at("slice");
-			CHECK(rowSlice.at("left").get<double>() >= litAttribute("x") + radius);
-			CHECK(rowSlice.at("top").get<double>() >= litAttribute("y") + radius);
-			CHECK(rowSlice.at("right").get<double>() >=
-				row.at("width").get<double>() - litAttribute("x") - litAttribute("width") + radius);
-			CHECK(rowSlice.at("bottom").get<double>() >=
-				row.at("height").get<double>() - litAttribute("y") - litAttribute("height") + radius);
-			// Lanes and the track list on the panels' surface over the window's background, the selected row outlined.
-			const std::string background = token("background");
-			CHECK(value(last(".event-display"), "background-color") == token("surface"));
-			CHECK(value(last(".track-list"), "background-color").rfind('#', 0) == 0);
-			CHECK(last(".track-list").find("background-color: " + background) == std::string::npos);
-			CHECK(last(".track-list listitem.selected").find("list-item-selected.svg") != std::string::npos);
-			CHECK(file("list-item-selected.svg").find("stroke=") != std::string::npos);
-			// Track list rows: medium-weight names, Record Enable in the record color on both tracks that have one,
-			// compact buttons, hover skins for colored folder and selected rows, and selects above the folder toggles
-			// (#1314, #1800).
-			CHECK(value(last(".track-list .track-name"), "font-weight") == "500");
-			CHECK(value(last(".track-list .track-controls button[control=record]:not(.checked) svg.icon"),
-					  "image-color") == token("danger"));
-			CHECK(value(last(".track-list .track-controls button[control=chordRecord]:not(.checked) svg.icon"),
-					  "image-color") == token("danger"));
-			CHECK(value(last(".track-list .track-controls button"), "width") == "20dp");
-			CHECK(value(last(".track-list .track-controls button"), "height") == "18dp");
-			// The toggle stays below the z-index 1 RmlUi gives select boxes, so an open list over it takes the mouse.
-			CHECK(value(last(".track-list listitem > .tree-toggle"), "z-index") == "0.5");
-			const std::string folderHover =
-				".track-list listitem[type=folder]:not(.colorized):hover .track-color[color]";
-			const std::string selectedHover = ".track-list listitem.selected[type]:hover .track-color[color]";
-			CHECK(value(last(folderHover), "decorator").find("track-row-folder-hover.svg") != std::string::npos);
-			CHECK(value(last(selectedHover), "decorator").find("track-row-selected-hover.svg") != std::string::npos);
-			const auto fillOpacity = [&file](const char* asset)
-			{
-				const std::string svg = file(asset);
-				const size_t at = svg.find("fill-opacity=\"");
-				REQUIRE(at != std::string::npos);
-				const size_t from = at + std::string_view("fill-opacity=\"").size();
-				return std::stod(svg.substr(from, svg.find('"', from) - from));
-			};
-			CHECK(fillOpacity("track-row-folder-hover.svg") < fillOpacity("track-row-folder.svg"));
-			CHECK(fillOpacity("track-row-selected-hover.svg") < fillOpacity("track-row-selected.svg"));
-			// Mixer channel strips as raised panels, a selected one lit as the track list's selected row, its Edit
-			// Channel Settings button in the toggles' look (#1317); the transport bar's time displays as plain digits.
-			CHECK(last(".mixer-channel").find("border-radius") != std::string::npos);
-			CHECK(value(last(".mixer-channel.selected"), "decorator").find("list-item-selected.svg") !=
-				std::string::npos);
-			CHECK(value(last(".mixer-channel button.mixer-edit"), "decorator").find("toggle-off.svg") !=
-				std::string::npos);
-			CHECK(value(last(".mixer-channel button.mixer-edit:hover"), "decorator").find("toggle-hover.svg") !=
-				std::string::npos);
-			CHECK(last(".transport .display").find("decorator: none") != std::string::npos);
-			// A light fader cap with grip lines; a knob without a fixed accent arc.
-			CHECK(file("fader-cap.svg").find("linearGradient") != std::string::npos);
-			CHECK(file("knob-base.svg").find(readJson(dir / "tokens.json").at("accent").get<std::string>()) ==
-				std::string::npos);
-			for (const char* arrow : {"dropdown-button-normal.svg", "disclosure-open.svg", "disclosure-closed.svg"})
-			{
-				INFO(arrow);
-				CHECK(file(arrow).find("<polyline") != std::string::npos);
+				const size_t at = declarations.find("\tcolor: ");
+				if (at != std::string::npos)
+				{
+					const size_t from = at + 8;
+					color = declarations.substr(from, declarations.find(';', from) - from);
+				}
 			}
 		}
-		else
-		{
-			// The track list rows keep their buttons' size and the shared style sheet's stacking of their toggles.
-			CHECK(value(last(".track-list .track-controls button"), "width").empty());
-			CHECK(value(last(".track-list listitem > .tree-toggle"), "z-index").empty());
-			CHECK(last(bar).find("button-normal.svg") != std::string::npos);
-			CHECK(last("tabset tab").find("tab-normal.svg") != std::string::npos);
-			CHECK(value(last("[tabbar=bottom] tabset tab:selected"), "decorator").find("tab-active-bottom.svg") !=
-				std::string::npos);
-			// The marker is the rect of the accent color: at the top in the bottom skin, not in the plain one
-			CHECK(file("tab-active-bottom.svg").find("y=\"1\" width=\"20\" height=\"2\"") != std::string::npos);
-			CHECK(file("tab-active.svg").find("y=\"1\" width=\"20\" height=\"2\"") == std::string::npos);
-			CHECK(last(".toolbar").find("toolbar.svg") != std::string::npos);
-			// The bar rules outrank the general button rules, so each state of a button in a bar, plain or a menu
-			// button, gives what the general rule of that state gives: its skin (a drop-down button's skin is the
-			// plain button's), and its color where it sets one. So do the inspector headers' states.
-			const auto same = [&](const std::string& selector, const std::string& general)
-			{
-				INFO(selector << " as " << general);
-				const std::string own = last(selector);
-				REQUIRE(!own.empty());
-				std::string skin = value(own, "decorator");
-				if (const size_t at = skin.find("dropdown-button-"); at != std::string::npos)
-					skin.erase(at, std::string_view("dropdown-").size());
-				CHECK(skin == value(last(general), "decorator"));
-				if (const std::string color = value(last(general), "color"); !color.empty())
-					CHECK(value(own, "color") == color);
-			};
-			for (const char* state : {":hover", ":active", ":disabled"})
-				same(bars("", state), std::string("button") + state);
-			for (const char* state : {".checked", ".suspended", ".tapping"})
-				same(bars(state, ""), std::string("button") + state);
-			same(bars("[menu]", ":hover"), "button:hover");
-			same(bars("[menu]", ":active"), "button:active");
-			same(bars(".checked[menu]", ""), "button.checked");
-			same(bars("[menu]", ":disabled"), "button:disabled");
-			same(header + ":hover", "button:hover");
-			same(header + ":active", "button:active");
-			const std::string background = readJson(dir / "tokens.json").at("background").get<std::string>();
-			// The lanes stay on the window's background.
-			for (const auto& [name, declarations] : found)
-				if (name == ".event-display" && declarations.find("background-color") != std::string::npos)
-					CHECK(declarations.find("background-color: " + background) != std::string::npos);
-			CHECK(file("dropdown-button-normal.svg") == file("button-normal.svg"));
-			CHECK(file("dropdown-button-hover.svg") == file("button-hover.svg"));
-			CHECK(file("dropdown-button-pressed.svg") == file("button-pressed.svg"));
-			CHECK(file("dropdown-button-disabled.svg") == file("button-disabled.svg"));
-			// The primary time display in the displays' size, as before, and no swatch before the inspector's track
-			// name or the info line's event name.
-			CHECK(value(last(".transport .primary-time"), "font-size").empty());
-			CHECK(value(last(".inspector-header .inspector-color[color]"), "display").empty());
-			CHECK(value(last(".info-line .info-color[color]"), "display").empty());
-			// The tempo keeps the displays' skin.
-			CHECK(value(last(".transport .transport-section valuefield"), "decorator") ==
-				value(last(".display, valuefield"), "decorator"));
-			CHECK(file("disclosure-open.svg") == file("button-normal.svg"));
-			CHECK(file("disclosure-closed.svg") == file("button-normal.svg"));
-		}
+		CHECK(color == warning);
 	}
 }
 
@@ -767,6 +845,19 @@ TEST_CASE("every theme draws the arranger event being drawn as an outline", "[un
 				drawing = declarations;
 		}
 		CHECK(drawing.find("background-color: transparent") != std::string::npos);
+	}
+}
+
+TEST_CASE("every theme's toggles and buttons change under the mouse", "[unit]")
+{
+	// #3365: a hover skin of its own colors, not the skin of the state without the mouse.
+	for (const std::string& theme : themes())
+	{
+		INFO("theme " << theme);
+		const auto file = [&theme](const char* asset) { return gnubase::test::readText(themesDir() / theme / asset); };
+		CHECK(file("toggle-hover.svg") != file("toggle-off.svg"));
+		CHECK(file("button-hover.svg") != file("button-normal.svg"));
+		CHECK(file("track-row-hover.svg") != file("track-row-normal.svg"));
 	}
 }
 
@@ -830,16 +921,13 @@ TEST_CASE("every theme marks a selected arranger event", "[unit]")
 	}
 }
 
-TEST_CASE(
-	"only the default theme tints events and keeps them off their lanes' edges; no theme pads waveforms", "[unit]")
+TEST_CASE("every theme tints events and keeps them off their lanes' edges, and none pads waveforms", "[unit]")
 {
-	// #1312, #1332: dark, light and high contrast show events as before the tint: opaque in their colors, no tint over
-	// their outlines and waveforms, at their lanes' full height. A <waveform> takes event-inset itself, so the padding
-	// stays in the shared style sheet.
+	// #1312, #1332, #3365: a tint over events' outlines and waveforms, their bodies translucent. A <waveform> takes
+	// event-inset itself, so the padding stays in the shared style sheet.
 	for (const std::string& theme : themes())
 	{
 		INFO("theme " << theme);
-		const bool tinted = std::string_view(theme) == "gnubase";
 		std::map<std::string, std::set<std::string>> values; // by property, the values the theme's rules give it
 		bool insetsFades = false;
 		bool insetsMarkers = false;
@@ -874,20 +962,12 @@ TEST_CASE(
 		CHECK(insetsMarkers);
 		CHECK(dimsNames);
 		CHECK(dimsContents);
-		const std::map<std::string, std::string> defaults{
-			{"own-fill-opacity", "1"}, {"own-color-tint", "none"}, {"event-inset", "0dp"}};
-		for (const auto& [property, value] : defaults)
+		for (const auto& [property, off] : std::map<std::string, std::string>{
+				 {"own-fill-opacity", "1"}, {"own-color-tint", "none"}, {"event-inset", "0dp"}})
 		{
 			INFO(property);
 			REQUIRE(!values[property].empty());
-			if (!tinted)
-				CHECK(values[property] == std::set<std::string>{value});
-		}
-		if (tinted)
-		{
-			CHECK(values["own-fill-opacity"].count("1") == 0);
-			CHECK(values["own-color-tint"].count("none") == 0);
-			CHECK(values["event-inset"].count("0dp") == 0);
+			CHECK(values[property].count(off) == 0);
 		}
 	}
 }

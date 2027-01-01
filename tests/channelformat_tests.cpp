@@ -34,7 +34,9 @@ namespace
 	constexpr ChannelFormat g_formats[] = {ChannelFormat::Mono, ChannelFormat::Stereo, ChannelFormat::Lrc,
 		ChannelFormat::Lrs, ChannelFormat::LrcLfe, ChannelFormat::LrsLfe, ChannelFormat::Lrcs, ChannelFormat::LrcsLfe,
 		ChannelFormat::Quadro, ChannelFormat::QuadroLfe, ChannelFormat::Surround50, ChannelFormat::Surround51,
-		ChannelFormat::Cine60, ChannelFormat::Music60, ChannelFormat::Surround70, ChannelFormat::Surround71};
+		ChannelFormat::Cine60, ChannelFormat::Music60, ChannelFormat::Surround70, ChannelFormat::Surround71,
+		ChannelFormat::Surround502, ChannelFormat::Surround512, ChannelFormat::Surround504, ChannelFormat::Surround514,
+		ChannelFormat::Surround702, ChannelFormat::Surround712, ChannelFormat::Surround704, ChannelFormat::Surround714};
 
 	Json run(Client& client, const std::string& command, Json parameters = Json::object())
 	{
@@ -90,15 +92,20 @@ TEST_CASE("channel formats have names, a fixed speaker order and a default per c
 			Speaker::L, Speaker::R, Speaker::C, Speaker::Lfe, Speaker::Ls, Speaker::Rs, Speaker::Sl, Speaker::Sr});
 	CHECK(speakers(ChannelFormat::Mono) == std::vector<Speaker>{Speaker::M});
 	CHECK(channelCount(ChannelFormat::None) == 0);
-	CHECK(formatNames().size() == std::size(g_formats));
+	CHECK(formatNames().size() == std::size(g_formats) + 4); // and four orders of Ambisonics
 	for (const ChannelFormat format : g_formats)
 	{
 		INFO(formatName(format));
 		CHECK(formatFromName(formatName(format)) == format);
 		CHECK(channelCount(format) == static_cast<int>(speakers(format).size()));
-		CHECK(channelCount(format) <= g_maxFormatChannels);
 	}
 	CHECK(formatName(ChannelFormat::Surround51) == std::string("5.1"));
+	CHECK(channelCount(ChannelFormat::Surround714) == 12);
+	CHECK(formatFromName("3OA") == ChannelFormat::Ambisonics3);
+	CHECK(channelCount(ChannelFormat::Ambisonics3) == 16);
+	CHECK(formatFromName("4OA") == ChannelFormat::Ambisonics4);
+	CHECK(channelCount(ChannelFormat::Ambisonics4) == 25);
+	CHECK(ambisonicsOrder(ChannelFormat::Ambisonics4) == 4);
 	CHECK(formatFromName("5.2") == std::nullopt);
 	CHECK(defaultFormat(1) == ChannelFormat::Mono);
 	CHECK(defaultFormat(2) == ChannelFormat::Stereo);
@@ -186,10 +193,11 @@ TEST_CASE("a 5.1 channel on a stereo bus plays the downmix; mono reaches only th
 	// A 5.1 input bus feeds a 5.1 channel, which plays on a stereo output bus; a mono input bus feeds a mono channel
 	// on a 5.1 output bus.
 	RenderSnapshot snapshot;
-	snapshot.busses = {{1, BusDirection::Input, ChannelFormat::Surround51, {}, -1, {}},
-		{2, BusDirection::Output, ChannelFormat::Stereo, {}, -1, {}},
-		{3, BusDirection::Input, ChannelFormat::Mono, {}, -1, {}},
-		{4, BusDirection::Output, ChannelFormat::Surround51, {}, -1, {}}};
+	snapshot.busses = {
+		{1, BusDirection::Input, ChannelFormat::Surround51, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}, {}},
+		{2, BusDirection::Output, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}, {}},
+		{3, BusDirection::Input, ChannelFormat::Mono, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}, {}},
+		{4, BusDirection::Output, ChannelFormat::Surround51, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}, {}}};
 	RenderChannel surround;
 	surround.id = 10;
 	surround.format = ChannelFormat::Surround51;
@@ -468,6 +476,36 @@ TEST_CASE("track.splitToMono puts each channel of a track on a mono track of its
 	CHECK(song.topTracks() == std::vector<Json>{"Guitar-L", "Guitar-R"});
 }
 
+TEST_CASE("track.splitToMono gives the clips of a processed clip no processes, as their files hold the audio",
+	"[integration]")
+{
+	MultiChannel song;
+	const ObjectId clip = song.clip("guitar", 2);
+	const Json guitar = song.track("Guitar", "stereo", clip);
+	const Json job = run(song.client, "clip.addProcess",
+		{{"clip", clip}, {"type", "gain"}, {"settings", {{"gain", -6.0}}}}); // plays a processed copy of the file
+	REQUIRE(gnubase::test::waitForJob(song.client, job.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	REQUIRE(song.get("clips", clip).at("processes").size() == 1);
+
+	const Json result = run(song.client, "track.splitToMono", {{"tracks", {guitar.at("track").at("id")}}});
+	REQUIRE(result.at("tracks").size() == 2);
+	for (size_t c = 0; c < 2; ++c)
+	{
+		INFO(c);
+		const Json events = song.eventsOn(result.at("tracks")[c]);
+		REQUIRE(events.size() == 1);
+		const Json split = song.get("clips", events[0].at("clip"));
+		CHECK(split.at("processes").empty());
+		CHECK(split.at("sourceMedia") == 0);
+		// The mono file has the processed audio: the channel 6 dB lower.
+		const std::vector<float> samples = song.read(split.at("media"));
+		REQUIRE(samples.size() == 1000);
+		CHECK(samples[123] == Approx(MultiChannel::sample(static_cast<int>(c), 123) * 0.501187).margin(1e-5));
+		CHECK_THAT(reject(song.client, "clip.removeProcess", {{"clip", split.at("id")}, {"all", true}}),
+			ContainsSubstring("no offline processing"));
+	}
+}
+
 TEST_CASE("track.splitToMono gives a mono file on a multichannel track to its first two tracks", "[integration]")
 {
 	MultiChannel song;
@@ -687,6 +725,23 @@ TEST_CASE("track.splitToMono and track.mergeToMultiChannel refuse what they can'
 	run(song.client, "history.undo");
 	run(song.client, "clip.addWarpMarker", {{"clip", clip}, {"position", 500}});
 	CHECK_THAT(reject(song.client, "track.mergeToMultiChannel", {{"tracks", pair}}), ContainsSubstring("warped"));
+	run(song.client, "history.undo");
+
+	// Clips with pitch edits.
+	run(song.client, "clip.setPitchSegments",
+		{{"clip", clip}, {"segments", {{{"start", 200}, {"end", 400}, {"pitch", 60}, {"shift", 1}}}}});
+	CHECK_THAT(reject(song.client, "track.mergeToMultiChannel", {{"tracks", pair}}), ContainsSubstring("pitch edits"));
+	run(song.client, "history.undo");
+
+	// Clips whose track follows the chord track in Single Voice mode and moves their notes.
+	run(song.client, "clip.setPitchSegments",
+		{{"clip", clip}, {"segments", {{{"start", 100}, {"end", 600}, {"pitch", 62}}}}});
+	run(song.client, "chord.add", {{"position", 0}, {"chord", "C"}});
+	run(song.client, "chord.follow",
+		{{"track", right.at("track").at("id")}, {"mode", "singleVoice"}, {"voice", "soprano"}});
+	CHECK_THAT(reject(song.client, "track.mergeToMultiChannel", {{"tracks", pair}}), ContainsSubstring("pitch edits"));
+	run(song.client, "history.undo");
+	run(song.client, "history.undo");
 	run(song.client, "history.undo");
 
 	// Files of different sample rates at one position.

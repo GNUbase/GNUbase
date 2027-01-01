@@ -18,7 +18,7 @@ studio setup dialog ([studio-setup.md](studio-setup.md)).
 
 | Page | Settings | `track.add` parameters |
 |---|---|---|
-| Audio | Audio Inputs, Configuration, Output Routing, Name, Count | `input`, `format`, `output`, `name` |
+| Audio | Audio Inputs, Configuration, Output Routing, Name, Count | `input`, `inputChannel`, `format`, `output`, `name` |
 | Instrument | Instrument (the offered built-in and third-party instruments from `processor.list` and `plugins.get`), Output Routing, Event Type, Name, Count (p. 142) | `instrument`, `output`, `eventType`, `name` |
 | Sampler | Input Routing (All MIDI Inputs, Chord Pads, Not Connected, then the visible MIDI input ports from `midi.ports` by the names they show as, p. 348), Output Routing, Event Type, Name, Count (p. 144): sampler tracks, added with `sampler.create` instead of `track.add` | `midiInput`, `output`, `eventType`, `name` |
 | Drum | Output Routing, Event Type, Name, Count (p. 146): drum tracks, added with `drum.create` instead of `track.add` ([drum-track.md](drum-track.md)) | `output`, `eventType`, `name` |
@@ -27,6 +27,7 @@ studio setup dialog ([studio-setup.md](studio-setup.md)).
 | Folder | Group Channel, Configuration and Output Routing (for the group channel only), Name, Count | `groupChannel`, `format`, `output`, `name` |
 | Marker | Name, Count | `name` |
 | Ruler | Time Format, Time Offset, Count | `timeFormat`, `timeOffset` and `timeOffsetOn` ([ruler-tracks.md](ruler-tracks.md)) |
+| Video | Name, Count (p. 166); a project has at most two video tracks | `name` |
 
 - **Choices** come from the engine whenever a page shows: the input busses (and No Bus), the output busses, the group
   channels of group tracks and folders and the effect channels (and No Bus), the instrument channels for MIDI tracks
@@ -36,6 +37,8 @@ studio setup dialog ([studio-setup.md](studio-setup.md)).
   Type (`#track-event-type`, MIDI Part or Pattern Event, #1122) is whether the parts drawn on the track are MIDI parts
   or pattern events ([pattern-editor.md](pattern-editor.md)). An empty name takes the engine's default name ("Audio
   01", "Audio 02" and so on).
+- **Audio Inputs** lists each channel of the stereo and surround input busses too while Configuration is Mono ("Stereo
+  In - Left", `inputChannel`, #2912, [routing.md](routing.md)); another configuration takes the bus of the channel chosen.
 - **Add Track** adds Count tracks (1 to 100, as in the reference) with the page's settings, all with the same
   parameters, in one `history.transaction` named "Add Track", so one undo removes them. New tracks go below the selected
   track (p. 198), the lowest one if several are, in its folder and in the order they were added, as `track.add`'s
@@ -46,7 +49,10 @@ studio setup dialog ([studio-setup.md](studio-setup.md)).
   instrument channels among the outputs, for adding more of another type, below the tracks it just added; tracks that
   went into the project's Group, FX or VCA folder leave `below` where it was, so the next tracks go below the selection, not
   into that folder. A track the engine refuses, such as an eleventh marker track, adds nothing, and the dialog stays
-  open with the engine's message. Cancel and Escape close it.
+  open with the engine's message. Cancel and Escape close it. The tracks added are selected then
+  (`ui::TrackList::selectAdded`), so a new instrument or MIDI track is record-enabled at once
+  ([midi-recording.md](midi-recording.md), #2887). Only an effect track for a send (below) leaves the selection as it
+  is.
 
 - **For selected tracks.** Group Track, Effect Track and VCA Track to Selected Tracks (p. 517) in the track list's
   context menu open the dialog on the group, effect or VCA page with the document attributes `type` and `tracks` (the
@@ -71,7 +77,7 @@ track adds a track, as a double click in the empty part of the reference's track
 - Without a selected track, a MIDI track at the end of the project.
 
 `ui::TrackList` adds it (`EventDisplay::onAddTrack` hands it the event display's double click), with one
-`track.add`; a selected MIDI track whose MIDI input is none takes a `channel.set` for the new channel after it,
+`track.add`, and selects it; a selected MIDI track whose MIDI input is none takes a `channel.set` for the new channel after it,
 which `track.add` doesn't take, in the same undo step (both go as `history.transaction`s whose merge key joins
 them).
 
@@ -91,13 +97,17 @@ them).
   [signature-track.md](signature-track.md)).
 - **VCA tracks** (`type` `vca`, p. 154) have Add to Project 'VCA' Folder (`projectFolder`), the name and the count
   ([link-groups.md](link-groups.md)).
+- **Video tracks** (`type` `video`, p. 166) have no channel and may go into folders, and a project has at most two of
+  them; duplicating one copies its events and respects that limit. Their track list controls are Mute, Lock, Show
+  Thumbnails and Show Frame Numbers, all `track.set`. Their video events and the video player window are in
+  [video.md](video.md).
 
 ## Not yet
 
 The track color (the default color until the color picker joins the dialog), the reference's other track types (the
-video track with its ticket; the arranger, transpose and chord tracks are there, once per project,
-[arranger.md](arranger.md), [transpose.md](transpose.md), [chord-track.md](chord-track.md)), an effect plugin chosen
-on the page (M05), MIDI inputs on the other pages and MIDI 2.0 output groups, and track presets.
+arranger, transpose and chord tracks are there, once per project, [arranger.md](arranger.md),
+[transpose.md](transpose.md), [chord-track.md](chord-track.md)), an effect plugin chosen on the page (M05), MIDI inputs
+on the other pages and MIDI 2.0 output groups, and track presets.
 
 ## Checks
 
@@ -115,7 +125,8 @@ on the page (M05), MIDI inputs on the other pages and MIDI 2.0 output groups, an
   after an effect track into the project's FX folder, and double-clicks in the track list and the
   event display with a selected audio track, a selected MIDI track (its MIDI input, in one undo step) and none.
 - `tests/addtrack_tests.cpp` also lists and adds a scanned third-party instrument from the active collection, leaves
-  an effect out, and follows hiding and the active collection.
+  an effect out, and follows hiding and the active collection; and it lists the external instruments that are set up,
+  tagged External, adds a track that plays one, and drops the one that isn't set up any more.
 - `tests/sampler_ui_tests.cpp` and `tests/drummachine_ui_tests.cpp` add a sampler and a drum track on their pages, Event
   Type starting at MIDI Part and set to Pattern Event.
 - `tests/channelsettings_tests.cpp` adds an effect track to a send below the track whose send it is.

@@ -66,6 +66,20 @@ manual pp. 160–161, 221–226). Adding, nesting, moving and folding folders is
 - **Data blocks** (p. 226): a folder's lane in the event display shows the events and parts of every track inside
   it as blocks (`event-lanes.folder-data`, under the events; `EventDisplay::folderData`), always, never, or only while
   the folder is folded, by `ui.folderData`.
+- **Folder parts** (p. 251, #2910): the blocks joined where they touch or overlap (`EventDisplay::folderParts`;
+  `track.folderParts` lists them for other clients) are edited as one with the object selection tool, on folded and
+  unfolded folders, nested ones too. A press on one selects the events and parts it contains, also those on tracks that
+  a folded folder hides, so that every edit of the selection edits all of it with the usual `event.*` commands, one undo
+  step: moving, copying, deleting, splitting, muting, duplicating and so on. The folder part shows selected while all it
+  contains is, and follows a drag; while only some of it is, the folder's lane shows the selected events that a folded
+  folder hides. A drag moves the contents in time, not onto other tracks. Its lower corners resize every event in it by
+  as much, as a selection of several events does. Slip Event Content (Ctrl or Cmd, Alt and a drag) slips every event
+  in it. The groups of its events ([parts-and-events.md](parts-and-events.md)) are selected with it. The split, mute,
+  erase and color tools and Alt and a click take it whole; the mute tool unmutes it when all of it is muted. The range
+  selection tool's double click selects its range. Clicking an empty spot, rectangles, Select All and the other select
+  commands treat it as its contents. A double click opens the editors for the contents: the MIDI parts in one editor,
+  or without any the audio parts, and the first audio event in the sample editor. While `ui.folderData` shows no data,
+  there are none.
 - A folder with a group channel shows the track controls of its channel (mute, solo and read), as a group track does.
   Write Automation is not among a folder's default controls, since a folder without a group channel can't write, but a
   folder with one can add `write` to its `ui.trackControls`.
@@ -85,11 +99,10 @@ manual pp. 160–161, 221–226). Adding, nesting, moving and folding folders is
 
 ## Not yet
 
-Event details instead of data blocks on folders, and automation instead of data on folders with a group channel
-(p. 222); the Deactivate All buttons of the project window toolbar and the mixer lighting for a folder's mute or
-solo, and the project rule editor seeing them (#2745); phase-coherent warping of the edit group (p. 196); the modified
-folder icon; the folder's channel in the mixer, and moving channels into folders there; Deep Track Folding;
-and a folder's data blocks following an event drag (they move on the drop).
+Event details instead of data blocks on folders, and automation instead of data on folders with a group channel (p.
+222); folder parts with the glue tool and repeating them with the handle; phase-coherent warping of the edit group (p.
+196); the modified folder icon; the folder's channel in the mixer, and moving channels into folders there; Deep Track
+Folding; and a folder's data blocks following the drag of part of their events (they move on the drop).
 
 ## Checks
 
@@ -102,6 +115,13 @@ and a folder's data blocks following an event drag (they move on the drop).
 - `tests/document_tests.cpp` also: a folder's mute and solo silence and keep the tracks inside it, nested ones too,
   with other soloed channels, solo defeat and a muted track inside, exclusive solo and Deactivate All, the move to the
   group channel and back, refusals and undo and redo; `tests/dawproject_tests.cpp` saves and loads them.
+- A folder's own mute and solo count for the Deactivate All buttons and the project rules (#2745): the buttons of the
+  mixer's toolbar and of the project window's toolbar are `.checked` while a folder without a group channel is muted or
+  soloed (`ui::anyChannelHas` looks at the tracks' `mute` and `solo` too, and both follow the project read that every
+  `track.set` and `channel.deactivateAll` step causes); the rule property `isMuted` finds a muted folder, and the Mute
+  and Solo track operations of `project.applyRules` switch the folder's own buttons with `track.set` (on, off or
+  toggle). `tests/foldermutesolo_ui_tests.cpp` checks both toolbars, undo and redo and the clicks;
+  `tests/projectrules_tests.cpp` the rules.
 - `tests/tracklist_tests.cpp` drives the project window with `ui::Automation`: Move Selected Tracks to New Folder,
   with and without a group channel, the context menu's Enable and Disable Group Channel, disabled while they have
   nothing to do, and the data blocks by `ui.folderData` while the folder is folded and unfolded.
@@ -109,3 +129,10 @@ and a folder's data blocks following an event drag (they move on the drop).
   track; `tests/audioquantize_ui_tests.cpp` turns it on and off with the folder's button and selects events and a
   range of the folder's tracks with it; `tests/eventediting_tests.cpp` selects MIDI and audio parts with it, not one on
   another lane, by the outermost folder with it, and takes a group out with Ctrl and a click.
+- `tests/eventediting_tests.cpp`, folder parts, on a folded and an unfolded folder with another one inside it: selecting
+  with clicks, Ctrl and a rectangle, moving, copying, resizing and deleting in one undo step each, with the other events
+  left alone; the split, mute and erase tools and Alt and a click; a double click opening the contents; the color tool,
+  the eraser with Delete Later Events, a right click and the range selection tool's double click; Invert Phase, Snap
+  Point to Cursor and Dissolve Part; the selected events that show on a folded folder's lane; Group Editing with a
+  folded folder in the group; Select All, unfolding with a selection and `ui.folderData` never; and `track.folderParts`
+  listing the same.

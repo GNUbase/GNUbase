@@ -11,6 +11,8 @@
 #include "engine/engine.h"
 #include "engine/midi/chords.h"
 #include "engine/midi/controllerlanes.h"
+#include "engine/midi/dynamics.h"
+#include "engine/midi/expressionevent.h"
 #include "engine/midi/mpeinput.h"
 #include "plugin/events.h"
 
@@ -21,10 +23,12 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -118,8 +122,13 @@ namespace gnubase::engine
 				note.mute = item.value("mute", note.mute);
 				note.articulations = item.value("articulations", note.articulations);
 				note.mutedArticulations = mutedArticulationsFrom(item, note, name);
+				if (item.contains("lyric"))
+					note.lyric = lyricFromJson(item.at("lyric"), name + ".lyric");
 				if (item.contains("expressions"))
 					note.expressions = expressionsFromJson(item.at("expressions"), name + ".expressions", longest);
+				note.releaseLength = item.value("releaseLength", note.releaseLength);
+				require(note.releaseLength >= 0 && note.releaseLength <= longest,
+					name + ".releaseLength must be 0 to " + std::to_string(longest) + ", the longest project");
 				notes.push_back(note);
 			}
 			// Changed only once every item is valid. ProjectModel::add would restore the project anyway.
@@ -203,7 +212,9 @@ namespace gnubase::engine
 
 		// Convert to Note Expression (#1515, reference manual p. 1316): the part's controller events whose message the
 		// track's setup assigns to an expression become points of it in the notes that sound there on their channel,
-		// each the event's value over the expression's range, and leave the part. Those that no note sounds at stay.
+		// each the event's value over the expression's range, and leave the part. The notes that ended last before an
+		// event that no note sounds at get a release phase up to it (p. 1313), so that nothing is lost; one before
+		// every note stays.
 		Json convertToExpression(Project& project, CommandContext& context)
 		{
 			MidiPart& part = findPart(project, context.parameters());
@@ -223,22 +234,50 @@ namespace gnubase::engine
 					message = midi::MpeSetup::g_aftertouch;
 				else if (event.type == ControllerType::PolyPressure)
 					message = ExpressionInput::g_polyPressure;
-				bool taken = false;
-				for (const auto& [type, input] : setup.inputs)
+				std::vector<std::pair<plugin::NoteExpression, ExpressionInput>> assigned;
+				if (message)
+					for (const auto& [type, input] : setup.inputs)
+						if (input.message == message)
+							assigned.emplace_back(type, input);
+				// Record MIDI as Note Exp. takes the others as their own kind, as recording does.
+				if (message && assigned.empty() && setup.recordMidi && midi::isExpressive(*message))
 				{
-					if (!message || input.message != message)
-						continue;
-					const double value = input.min + ((input.max - input.min) * (event.value / g_maxControllerValue));
-					for (const auto& [id, note] : part.notes)
-						if (note.channel == event.channel &&
-							(event.type != ControllerType::PolyPressure || note.pitch == event.number) &&
-							event.position >= note.position && event.position < note.position + note.length)
-						{
-							taken = true;
-							notes.try_emplace(id, note).first->second.expressions.push_back(
-								{type, event.position - note.position, value});
-						}
+					const plugin::NoteExpression own = midi::expressionOf(*message);
+					const auto found = setup.inputs.find(own);
+					assigned.emplace_back(
+						own, found != setup.inputs.end() ? found->second : ExpressionInput::none(own));
 				}
+				// The notes that sound at it, or those that ended last before it.
+				std::vector<ObjectId> takers;
+				time::Ticks ended = -1;
+				bool sounding = false;
+				for (const auto& [id, note] : part.notes)
+				{
+					const time::Ticks end = note.position + note.length;
+					if (note.channel != event.channel || event.position < note.position ||
+						(event.type == ControllerType::PolyPressure && note.pitch != event.number))
+						continue;
+					const bool sounds = event.position < end;
+					if ((sounding && !sounds) || (!sounding && !sounds && end < ended))
+						continue;
+					if ((sounds && !sounding) || (!sounds && end > ended))
+						takers.clear();
+					sounding = sounds;
+					ended = end;
+					takers.push_back(id);
+				}
+				const bool taken = !assigned.empty() && !takers.empty();
+				if (taken)
+					for (const ObjectId id : takers)
+					{
+						Note& note = notes.try_emplace(id, part.notes.at(id)).first->second;
+						const time::Ticks at = event.position - note.position;
+						for (const auto& [type, input] : assigned)
+							note.expressions.push_back({plugin::expressionId(type), at,
+								input.min + ((input.max - input.min) * (event.value / g_maxControllerValue))});
+						if (!sounding)
+							note.releaseLength = std::max(note.releaseLength, at - note.length + 1);
+					}
 				if (!taken)
 				{
 					++controller;
@@ -271,7 +310,9 @@ namespace gnubase::engine
 		{
 			const Json& parameters = context.parameters();
 			MidiPart& part = findPart(project, parameters);
-			const auto type = parameters.at("type").get<std::string>();
+			const auto typeName = parameters.at("type").get<std::string>();
+			const std::optional<uint32_t> type = expressionFromName(typeName);
+			require(type.has_value(), "there is no expression " + typeName);
 			const Json& items = parameters.at("notes");
 			std::map<ObjectId, Note> notes; // as the changes so far leave them, also a note named twice
 			std::vector<ObjectId> order;
@@ -291,7 +332,7 @@ namespace gnubase::engine
 					require(position >= from && position <= to,
 						name + ".points[" + std::to_string(j) + "].position must be from " + std::to_string(from) +
 							" to " + std::to_string(to));
-					points.push_back({{"type", type}, {"position", position}, {"value", each.at("value")}});
+					points.push_back({{"type", typeName}, {"position", position}, {"value", each.at("value")}});
 				}
 				const std::vector<ExpressionPoint> added =
 					expressionsFromJson(points, name + ".points", longestProjectTicks(project));
@@ -299,12 +340,9 @@ namespace gnubase::engine
 				if (inserted)
 					order.push_back(current.id);
 				std::vector<ExpressionPoint>& expressions = found->second.expressions;
-				expressions.erase(std::remove_if(expressions.begin(), expressions.end(),
-									  [&](const ExpressionPoint& point)
-									  {
-										  return g_pointExpressionNames.at(static_cast<size_t>(point.type)) == type &&
-											  point.position >= from && point.position <= to;
-									  }),
+				expressions.erase(
+					std::remove_if(expressions.begin(), expressions.end(), [&](const ExpressionPoint& point)
+						{ return point.type == *type && point.position >= from && point.position <= to; }),
 					expressions.end());
 				expressions.insert(expressions.end(), added.begin(), added.end());
 				std::stable_sort(expressions.begin(), expressions.end(),
@@ -371,27 +409,26 @@ namespace gnubase::engine
 			time::Ticks cut, const std::vector<ExpressionPoint>& from, time::Ticks at, AtStart atStart)
 		{
 			std::vector<ExpressionPoint> result;
-			std::array<std::optional<double>, g_pointExpressionNames.size()> playing{}; // by type, at the join
+			std::map<uint32_t, std::optional<double>> playing; // by type, at the join
 			for (const ExpressionPoint& point : points)
 				if (point.position < cut)
 				{
 					result.push_back(point);
-					playing.at(static_cast<size_t>(point.type)) = point.value;
+					playing[point.type] = point.value;
 				}
-			std::array<bool, g_pointExpressionNames.size()> starts{};
+			std::set<uint32_t> starts;
 			for (const ExpressionPoint& point : from)
 				if (atStart(point.position))
-					starts.at(static_cast<size_t>(point.type)) = true;
-			for (size_t type = 0; type < playing.size(); ++type)
+					starts.insert(point.type);
+			for (const auto& [type, value] : playing)
 			{
-				const auto expression = static_cast<plugin::NoteExpression>(type);
-				const std::optional<double> value = defaultExpression(expression);
-				if (playing.at(type).has_value() && !starts.at(type) && value.has_value() && value != playing.at(type))
-					result.push_back({expression, at, *value});
+				const std::optional<double> initial = defaultExpression(type);
+				if (value.has_value() && starts.count(type) == 0 && initial.has_value() && initial != value)
+					result.push_back({type, at, *initial});
 			}
 			for (const ExpressionPoint& point : from)
 			{
-				std::optional<double>& value = playing.at(static_cast<size_t>(point.type));
+				std::optional<double>& value = playing[point.type];
 				if (atStart(point.position) && value == point.value)
 					continue;
 				result.push_back({point.type, point.position + at, point.value});
@@ -421,7 +458,8 @@ namespace gnubase::engine
 			const time::Ticks nextEnd = offset + next.length;
 			std::vector<ExpressionPoint> played;
 			std::copy_if(next.expressions.begin(), next.expressions.end(), std::back_inserter(played),
-				[&next](const ExpressionPoint& point) { return point.position < next.length; });
+				[limit = next.length + (nextEnd >= note.length ? next.releaseLength : 0)](const ExpressionPoint& point)
+				{ return point.position < limit; });
 			// A point within the next note's first sample is one it starts with, as playback has it
 			// (RenderNote::startsWith).
 			const time::Ticks start = time::toTicks(part.position, project.tempo, project.sampleRate) + next.position;
@@ -434,6 +472,8 @@ namespace gnubase::engine
 				points = joined(points, nextEnd, expressionsFrom(note.expressions, nextEnd), nextEnd,
 					[](time::Ticks position) { return position == 0; });
 			note.expressions = std::move(points);
+			if (nextEnd >= note.length) // the one that ends last has the release phase
+				note.releaseLength = next.releaseLength;
 			note.length = std::max(next.position + next.length, note.position + note.length) - note.position;
 			const ObjectId removed = next.id;
 			part.notes.erase(removed); // next dangles from here on
@@ -492,6 +532,7 @@ namespace gnubase::engine
 						std::to_string(controllerIds[i]));
 				Controller controller = found->second;
 				controller.position = std::max<time::Ticks>(sourceStart + controller.position + ticks - targetStart, 0);
+				controller.quantizeOrigin.reset();
 				controllers.push_back(std::move(controller));
 			}
 			Json added = Json::array();
@@ -610,6 +651,8 @@ namespace gnubase::engine
 				return key == "data";
 			case ControllerType::Articulation:
 				return key == "articulation" || key == "reset";
+			case ControllerType::Dynamics:
+				return key == "dynamics" || key == "dynamicsSteps";
 			case ControllerType::Text:
 			case ControllerType::Lyrics:
 				return key == "text";
@@ -636,6 +679,17 @@ namespace gnubase::engine
 					merged[field.key()] = field.value();
 				if (merged.contains("bank") && merged.at("bank").is_null())
 					merged.erase("bank");
+				if (const auto steps = item.find("dynamicsSteps"); steps != item.end())
+				{
+					require(!item.contains("dynamics"), name + " has both dynamics and dynamicsSteps");
+					require(current.type == ControllerType::Dynamics,
+						name + ".dynamicsSteps needs an event that is a dynamics one already");
+					constexpr auto last = static_cast<int64_t>(g_dynamicsSymbols) - 1;
+					const int64_t by = std::clamp<int64_t>(steps->get<int64_t>(), -last, last);
+					merged["dynamics"] = midi::dynamicsName(
+						static_cast<size_t>(std::clamp<int64_t>(int64_t{current.number} + by, 0, last)));
+					merged.erase("dynamicsSteps");
+				}
 				const std::optional<ControllerType> type = controllerTypeFromName(merged.at("type").get<std::string>());
 				if (type.has_value())
 				{
@@ -651,6 +705,9 @@ namespace gnubase::engine
 				}
 				Controller controller = controllerFrom(merged, name);
 				controller.id = current.id;
+				// A controller moved by hand is no longer where quantizing put it.
+				if (item.contains("position"))
+					controller.quantizeOrigin.reset();
 				// Snap Pitchbend Events (pp. 1173-1176): a pitchbend event's new value snaps to the track's grid, as
 				// does an event made a pitchbend one; a change of position or channel alone keeps the value.
 				if (item.contains("value") || current.type != ControllerType::PitchBend)
@@ -658,13 +715,199 @@ namespace gnubase::engine
 				controllers.push_back(std::move(controller));
 			}
 			Json result = Json::array();
+			bool same = true;
 			for (const Controller& controller : controllers)
 			{
+				same = same && part.controllers[controller.id] == controller;
 				part.controllers[controller.id] = controller;
 				result.push_back(toJson(controller));
 			}
-			context.emit("controller.changed", {{"part", part.id}, {"controllers", result}});
+			if (same)
+				context.markUnchanged(); // such as dynamics already at the end of the list
+			else
+				context.emit("controller.changed", {{"part", part.id}, {"controllers", result}});
 			return {{"controllers", result}};
+		}
+
+		// The part's notes in the order lyrics run over them (#1860): by start, then pitch, then id.
+		void sortLyricOrder(std::vector<Note*>& notes)
+		{
+			std::sort(notes.begin(), notes.end(), [](const Note* a, const Note* b)
+				{ return std::tie(a->position, a->pitch, a->id) < std::tie(b->position, b->pitch, b->id); });
+		}
+
+		std::vector<Note*> inLyricOrder(MidiPart& part)
+		{
+			std::vector<Note*> notes;
+			notes.reserve(part.notes.size());
+			for (auto& [id, note] : part.notes)
+				notes.push_back(&note);
+			sortLyricOrder(notes);
+			return notes;
+		}
+
+		// The syllables of typed text, one per whitespace separated word or, inside a word, up to each hyphen: "a-b c
+		// _" is "a-", "b", "c" and "_".
+		std::vector<std::string> syllablesOf(const std::string& text)
+		{
+			std::vector<std::string> syllables;
+			std::string word;
+			const auto end = [&syllables, &word]
+			{
+				if (!word.empty())
+					syllables.push_back(word);
+				word.clear();
+			};
+			for (size_t i = 0; i < text.size(); ++i)
+			{
+				const char c = text[i];
+				if (c == ' ' || c == '\t' || c == '\n' || c == '\r')
+				{
+					end();
+					continue;
+				}
+				word += c;
+				const bool joins = c == '-' && word.size() > 1 && i + 1 < text.size() && text[i + 1] != ' ' &&
+					text[i + 1] != '\t' && text[i + 1] != '\n' && text[i + 1] != '\r';
+				if (joins)
+					end();
+			}
+			end();
+			return syllables;
+		}
+
+		// Announces the notes whose lyric changed, or marks the command unchanged.
+		Json lyricsChanged(MidiPart& part, const std::vector<Note*>& changed, CommandContext& context)
+		{
+			Json result = Json::array();
+			for (const Note* note : changed)
+				result.push_back(toJson(*note));
+			if (changed.empty())
+				context.markUnchanged();
+			else
+				context.emit("note.changed", {{"part", part.id}, {"notes", result}});
+			return {{"notes", result}};
+		}
+
+		// lyrics.set: each item names a note and types its syllable.
+		Json setLyrics(Project& project, CommandContext& context)
+		{
+			MidiPart& part = findPart(project, context.parameters());
+			const Json& items = context.parameters().at("lyrics");
+			std::vector<std::pair<Note*, NoteLyric>> changes;
+			for (size_t i = 0; i < items.size(); ++i)
+			{
+				const Json& item = items[i];
+				const std::string name = "lyrics[" + std::to_string(i) + "]";
+				const auto found = part.notes.find(item.at("note").get<ObjectId>());
+				require(found != part.notes.end(), name + ": the part has no note " + item.at("note").dump());
+				NoteLyric lyric = found->second.lyric;
+				if (item.contains("text"))
+					lyric = lyricFromTyped(item.at("text").get<std::string>(), lyric);
+				if (item.contains("language"))
+					lyric.language = item.at("language").get<std::string>();
+				if (item.contains("phonemes"))
+					lyric.phonemes = item.at("phonemes").get<std::string>();
+				lyric = lyricFromJson(toJson(lyric), name); // within the limits
+				changes.emplace_back(&found->second, lyric);
+			}
+			std::vector<Note*> changed;
+			for (auto& [note, lyric] : changes)
+				if (!(note->lyric == lyric))
+				{
+					note->lyric = lyric;
+					changed.push_back(note);
+				}
+			return lyricsChanged(part, changed, context);
+		}
+
+		// lyrics.enter: typed text over the notes from one on, a syllable each, in the order of lyric entry.
+		Json enterLyrics(Project& project, CommandContext& context)
+		{
+			MidiPart& part = findPart(project, context.parameters());
+			const auto from = context.parameters().at("from").get<ObjectId>();
+			require(part.notes.count(from) != 0, "the part has no note " + std::to_string(from));
+			const std::vector<Note*> notes = inLyricOrder(part);
+			const auto first =
+				std::find_if(notes.begin(), notes.end(), [from](const Note* note) { return note->id == from; });
+			const std::vector<std::string> syllables = syllablesOf(context.parameters().at("text").get<std::string>());
+			require(!syllables.empty(), "text has no syllable");
+			require(syllables.size() <= static_cast<size_t>(notes.end() - first),
+				"the text has " + std::to_string(syllables.size()) + " syllables, but the part has only " +
+					std::to_string(notes.end() - first) + " notes from the first one on");
+			std::vector<Note*> changed;
+			for (size_t i = 0; i < syllables.size(); ++i)
+			{
+				Note* note = *(first + static_cast<std::ptrdiff_t>(i));
+				NoteLyric before;
+				before.language = note->lyric.language; // a pronunciation belongs to its syllable
+				const NoteLyric lyric = lyricFromTyped(syllables[i], before);
+				if (lyric.text.size() > 256)
+					throw CommandError("a syllable must be at most 256 bytes");
+				if (!(note->lyric == lyric))
+				{
+					note->lyric = lyric;
+					changed.push_back(note);
+				}
+			}
+			Json result = lyricsChanged(part, changed, context);
+			const auto after = first + static_cast<std::ptrdiff_t>(syllables.size());
+			result["next"] = after == notes.end() ? Json() : Json((*after)->id);
+			return result;
+		}
+
+		// The notes lyrics.clear and lyrics.get take: the ones named, else those that start from from up to to (the
+		// part's start and end by default), in the order of lyric entry.
+		std::vector<Note*> lyricRange(MidiPart& part, const Json& parameters)
+		{
+			std::vector<Note*> notes;
+			if (parameters.contains("notes"))
+			{
+				for (const Json& id : parameters.at("notes"))
+				{
+					const auto found = part.notes.find(id.get<ObjectId>());
+					require(found != part.notes.end(), "the part has no note " + id.dump());
+					notes.push_back(&found->second);
+				}
+				sortLyricOrder(notes);
+				return notes;
+			}
+			const auto from = parameters.value("from", std::numeric_limits<time::Ticks>::min());
+			const auto to = parameters.value("to", std::numeric_limits<time::Ticks>::max());
+			notes = inLyricOrder(part);
+			notes.erase(std::remove_if(notes.begin(), notes.end(),
+							[from, to](const Note* note) { return note->position < from || note->position >= to; }),
+				notes.end());
+			return notes;
+		}
+
+		Json clearLyrics(Project& project, CommandContext& context)
+		{
+			MidiPart& part = findPart(project, context.parameters());
+			std::vector<Note*> changed;
+			for (Note* note : lyricRange(part, context.parameters()))
+				if (!note->lyric.empty())
+				{
+					note->lyric = {};
+					changed.push_back(note);
+				}
+			return lyricsChanged(part, changed, context);
+		}
+
+		Json getLyrics(Project& project, CommandContext& context)
+		{
+			MidiPart& part = findPart(project, context.parameters());
+			Json lyrics = Json::array();
+			for (const Note* note : lyricRange(part, context.parameters()))
+				if (!note->lyric.empty())
+				{
+					Json item = toJson(note->lyric);
+					item["note"] = note->id;
+					item["position"] = note->position;
+					item["typed"] = lyricTyped(note->lyric);
+					lyrics.push_back(std::move(item));
+				}
+			return {{"lyrics", lyrics}};
 		}
 
 		// {"part": id, key: [changes]}, each change {"id": id, and what changes}.
@@ -694,8 +937,9 @@ namespace gnubase::engine
 				"0-1, release velocity 0-1, MIDI channel 0-15, play probability 0-1, velocity variance -1 to 1, "
 				"voice -1 (none) to 3 (bass), mute "
 				"(a muted note doesn't play), articulations, the attributes it has, mutedArticulations, those of them "
-				"that are muted (an attribute that goes is no longer muted), or expressions, which replace its "
-				"expression points (see note.add). "
+				"that are muted (an attribute that goes is no longer muted), lyric, which replaces its syllable (see "
+				"note.add; lyrics.set types it), releaseLength, its release phase in ticks, or expressions, which "
+				"replace its expression points (see note.add). "
 				"The points move with the note's start, but for a start that moves while the end stays: then they stay "
 				"where they are, and the values at the new start become its initial ones. Returns the changed notes.",
 				changesSchema("notes",
@@ -704,7 +948,7 @@ namespace gnubase::engine
 						{"velocityVariance", number}, {"voice", integer}, {"mute", {{"type", "boolean"}}},
 						{"articulations", {{"type", "array"}, {"items", {{"type", "string"}}}}},
 						{"mutedArticulations", {{"type", "array"}, {"items", {{"type", "string"}}}}},
-						{"expressions", expressionsSchema()}}),
+						{"lyric", lyricSchema()}, {"expressions", expressionsSchema()}, {"releaseLength", integer}}),
 				resultSchema("notes"), false},
 			setNotes);
 		const Json span = {{"type", "object"}, {"additionalProperties", false},
@@ -740,7 +984,7 @@ namespace gnubase::engine
 				"Returns the notes whose points changed.",
 				{{"type", "object"}, {"additionalProperties", false}, {"required", {"part", "type", "notes"}},
 					{"properties",
-						{{"part", integer}, {"type", {{"type", "string"}, {"enum", g_pointExpressionNames}}},
+						{{"part", integer}, {"type", expressionTypeSchema()},
 							{"notes", {{"type", "array"}, {"items", span}}}}}},
 				resultSchema("notes"), false},
 			replaceExpression);
@@ -772,8 +1016,15 @@ namespace gnubase::engine
 				"inspector's visibility hides from the key editor's note expression editor and its notes (all of "
 				"them visible by default). colors gives expressions their Parameter Colors (p. 1301), #rrggbb, "
 				"which "
-				"the key editor draws their points in, or an empty color for the theme's. What a call leaves out "
-				"stays as it was. "
+				"the key editor draws their points in, or an empty color for the theme's. recordMidi is Record MIDI as "
+				"Note Exp. (p. 1302): MIDI messages that no expression is assigned to are taken as the expression of "
+				"their own MIDI kind while a note is held, but for controllers 0, 6, 32, 38, 64, 66, 69, 96 to 101 and "
+				"120 to "
+				"127, which are none of a note. overdub is Overdub Note Exp. (p. 1307): recording on the track records "
+				"only the assigned messages, into the notes of its parts that play, which they play in too. "
+				"latchBuffer is the Latch Buffer, which keeps the latest value of each assigned expression (not poly "
+				"pressure's) for the notes that start while the track overdubs; noteExpression.resetLatchBuffer "
+				"empties it, and so does the end of a recorded cycle. What a call leaves out stays as it was. "
 				"The setup belongs to the track and is saved with the project; project.get lists it as the "
 				"channel's noteExpression, whose inputs are the expressions that have a message or a range other "
 				"than the whole one. Refuses, changing nothing, a track that is no MIDI or instrument track, unknown "
@@ -782,7 +1033,8 @@ namespace gnubase::engine
 				"setup.",
 				{{"type", "object"}, {"additionalProperties", false}, {"required", {"track"}},
 					{"properties",
-						{{"track", integer}, {"bypass", {{"type", "boolean"}}},
+						{{"track", integer}, {"bypass", {{"type", "boolean"}}}, {"recordMidi", {{"type", "boolean"}}},
+							{"overdub", {{"type", "boolean"}}}, {"latchBuffer", {{"type", "boolean"}}},
 							{"inputs", {{"type", "array"}, {"items", expressionInput}}},
 							{"hidden",
 								{{"type", "array"}, {"items", {{"type", "string"}, {"enum", g_pointExpressionNames}}}}},
@@ -817,7 +1069,10 @@ namespace gnubase::engine
 				"their position on their MIDI channel, every such note getting the same one, the event's value over "
 				"the expression's range, and are removed from the part. Poly pressure addresses only its key's notes. "
 				"MIDI expression kinds use the same assignments as common expressions (see noteExpression.set). "
-				"Events that no note sounds at stay. Refuses a "
+				"An event that no note sounds at goes to the notes there that ended last before it, which get a "
+				"release phase up to it (releaseLength, see note.add), so that nothing is lost; one before every note "
+				"stays. With the setup's recordMidi, the messages that no expression is assigned to become points of "
+				"their own MIDI kind, but for the controllers it leaves out (noteExpression.set). Refuses a "
 				"part that doesn't exist. Emits note.changed and controller.removed; with nothing to convert it "
 				"changes nothing. Returns the notes that got points.",
 				{{"type", "object"}, {"additionalProperties", false}, {"required", {"part"}},
@@ -864,14 +1119,19 @@ namespace gnubase::engine
 			{"controller.set", 1,
 				"Changes controller events of a MIDI part: each change names a controller event by id and gives what "
 				"changes: position in ticks, type, and the fields of the type as controller.add takes them (number, "
-				"value, channel, bank, data, articulation, reset, text, curve, bend), and muted, which every type has. "
+				"value, channel, bank, data, articulation, reset, dynamics, text, curve, bend), and muted, which every "
+				"type has. "
 				"A "
 				"field the "
 				"type "
 				"doesn't have is an error, such as value on a program change; a null bank removes it. curve is step or "
 				"ramp, for a control change, pitch bend, channel pressure, poly pressure or registered or assignable "
 				"controller event; bend (-1 to 1) bends its ramp into a curve. A new type keeps "
-				"the fields it shares with the old one and needs the others. A pitchBend event's new value, or the "
+				"the fields it shares with the old one and needs the others. dynamicsSteps moves a dynamics event "
+				"through "
+				"the list of symbols instead, by that many steps toward the louder ones, or if negative the softer "
+				"ones, "
+				"up to the list's end. A pitchBend event's new value, or the "
 				"value of an event made a pitchBend one, snaps to its "
 				"track's semitones grid (track.set pitchbendGrid) while the track has Snap Pitchbend Events on "
 				"(reference manual pp. 1173-1176); a change without a value keeps a pitchBend event's value. Returns "
@@ -882,12 +1142,14 @@ namespace gnubase::engine
 							{{"type", "string"},
 								{"enum",
 									{"controller", "pitchBend", "channelPressure", "polyPressure", "program", "sysEx",
-										"articulation", "registered", "assignable", "text", "lyrics", "smf"}}}},
+										"articulation", "registered", "assignable", "text", "lyrics", "smf",
+										"dynamics"}}}},
 						{"number", integer}, {"value", number}, {"channel", integer},
 						{"bank", {{"type", {"integer", "null"}}}}, {"data", {{"type", "array"}, {"items", integer}}},
 						{"articulation", {{"type", "string"}}}, {"reset", {{"type", "boolean"}}},
-						{"text", {{"type", "string"}}}, {"muted", {{"type", "boolean"}}},
-						{"curve", {{"type", "string"}, {"enum", {"step", "ramp"}}}}, {"bend", number}}),
+						{"dynamics", {{"type", "string"}}}, {"dynamicsSteps", integer}, {"text", {{"type", "string"}}},
+						{"muted", {{"type", "boolean"}}}, {"curve", {{"type", "string"}, {"enum", {"step", "ramp"}}}},
+						{"bend", number}}),
 				resultSchema("controllers"), false},
 			setControllers);
 
@@ -953,5 +1215,53 @@ namespace gnubase::engine
 				"notes down an octave. Give chord or voicing. Returns the notes that changed.",
 				voicingSchema, resultSchema("notes"), false},
 			voiceNotes);
+
+		const Json rangeProperties = {
+			{"part", integer}, {"notes", {{"type", "array"}, {"items", integer}}}, {"from", integer}, {"to", integer}};
+		const Json lyricItem = {{"type", "object"}, {"additionalProperties", false}, {"required", {"note"}},
+			{"properties",
+				{{"note", integer}, {"text", {{"type", "string"}}}, {"language", {{"type", "string"}}},
+					{"phonemes", {{"type", "string"}}}}}};
+		add(engine,
+			{"lyrics.set", 1,
+				"Types the lyrics of notes of a MIDI part (#1860): each item names a note and gives text, its syllable "
+				"as it is typed (a trailing \"-\" joins it to the next syllable of the word, \"_\" alone holds an "
+				"earlier syllable over the note, empty text takes the syllable away), and optionally language (such "
+				"as \"en\") and phonemes, its pronunciation for a vocal synthesis instrument. What an item leaves out "
+				"stays. Returns the notes that changed.",
+				{{"type", "object"}, {"additionalProperties", false}, {"required", {"part", "lyrics"}},
+					{"properties", {{"part", integer}, {"lyrics", {{"type", "array"}, {"items", lyricItem}}}}}},
+				resultSchema("notes"), false},
+			setLyrics);
+		add(engine,
+			{"lyrics.enter", 1,
+				"Types lyrics over notes of a MIDI part, one syllable per note from the note from on, in the order of "
+				"their starts (then pitches): text is split at spaces and after hyphens inside a word, so that "
+				"\"hel-lo world _\" is \"hel-\", \"lo\", \"world\" and an extender. It fails if the text has more "
+				"syllables than the part has notes from there on. A note's language stays, its pronunciation goes. "
+				"Returns the notes that changed and next, the note after the last that got a syllable, or null.",
+				{{"type", "object"}, {"additionalProperties", false}, {"required", {"part", "from", "text"}},
+					{"properties", {{"part", integer}, {"from", integer}, {"text", {{"type", "string"}}}}}},
+				{{"type", "object"}, {"required", {"notes", "next"}},
+					{"properties", {{"notes", {{"type", "array"}}}, {"next", {{"type", {"integer", "null"}}}}}}},
+				false},
+			enterLyrics);
+		const Json clearSchema = {{"type", "object"}, {"additionalProperties", false}, {"required", {"part"}},
+			{"properties", rangeProperties}};
+		add(engine,
+			{"lyrics.clear", 1,
+				"Takes the lyrics away from notes of a MIDI part: the notes named, else those that start from from "
+				"(ticks from the part's start, default the start) up to but not including to (default the end). "
+				"Returns the notes that changed.",
+				clearSchema, resultSchema("notes"), false},
+			clearLyrics);
+		add(engine,
+			{"lyrics.get", 1,
+				"The lyrics of notes of a MIDI part, in the order of their starts: the notes named, else those that "
+				"start from from (ticks from the part's start, default the start) up to but not including to "
+				"(default the end). Each is {note, position, typed, text, hyphen, extender, language, phonemes}, "
+				"typed the syllable as lyrics.set takes it; notes without lyrics are left out.",
+				clearSchema, resultSchema("lyrics"), true},
+			getLyrics);
 	}
 }

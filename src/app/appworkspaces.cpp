@@ -44,6 +44,20 @@ namespace gnubase::app
 			"markers", [this] { return m_markersWindow; },
 			opener([this] { return markers() != nullptr; }, [this] { toggleMarkers(); }));
 		m_docking.addWindow(
+			"mappingAssistant", [this] { return m_mappingAssistantWindow; },
+			opener([this] { return m_shell.find(m_mappingAssistantWindow) != nullptr; },
+				[this]
+				{
+					if (m_shell.find(m_mappingAssistantWindow) == nullptr)
+					{
+						openMappingAssistant();
+						return;
+					}
+					m_mappingAssistant.reset();
+					m_shell.close(m_mappingAssistantWindow);
+					m_docking.saveWindows();
+				}));
+		m_docking.addWindow(
 			"onScreenKeyboard", [this] { return m_keyboardWindow; },
 			opener([this] { return keyboard() != nullptr; }, [this] { toggleKeyboard(); }));
 		m_docking.addWindow(
@@ -52,6 +66,22 @@ namespace gnubase::app
 		m_docking.addWindow(
 			"arranger", [this] { return m_arrangerWindow; },
 			opener([this] { return m_shell.find(m_arrangerWindow) != nullptr; }, [this] { toggleArranger(); }));
+		m_docking.addWindow(
+			"admAuthoring", [this] { return m_admWindow; },
+			opener([this] { return m_shell.find(m_admWindow) != nullptr; }, [this] { toggleAdmAuthoring(); }));
+		m_docking.addWindow(
+			"controlRoom", [this] { return m_controlRoomWindow; },
+			opener([this] { return m_shell.find(m_controlRoomWindow) != nullptr; }, [this] { toggleControlRoom(); }));
+		m_docking.addWindow(
+			"headTracking", [this] { return m_headTrackingWindow; },
+			opener([this] { return m_shell.find(m_headTrackingWindow) != nullptr; }, [this] { toggleHeadTracking(); }));
+		m_docking.addWindow(
+			"videoPlayer", [this] { return m_videoPlayerWindow; },
+			opener([this] { return videoPlayer() != nullptr; }, [this] { toggleVideoPlayer(); }));
+		m_docking.addWindow(
+			"offlineProcessing", [this] { return m_offlineWindow; },
+			opener([this] { return m_shell.find(m_offlineWindow) != nullptr; },
+				[this] { toggleOfflineProcessing(m_main, nullptr); }));
 		m_docking.addWindow(
 			"transportPanel", [this] { return m_transportPanel.window; },
 			opener([this] { return transportPanel() != nullptr; }, [this] { toggleTransportPanel(); }));
@@ -64,13 +94,22 @@ namespace gnubase::app
 			opener(
 				[this] { return m_shell.find(m_maxRecordTimeWindow) != nullptr; }, [this] { toggleMaxRecordTime(); }));
 		m_docking.addWindow(
+			"mmcMaster", [this] { return m_mmcMasterWindow; },
+			opener([this] { return m_shell.find(m_mmcMasterWindow) != nullptr; }, [this] { toggleMmcMaster(); }));
+		m_docking.addWindow(
 			"scriptConsole", [this] { return m_scriptConsoleWindow; },
 			opener(
 				[this] { return m_shell.find(m_scriptConsoleWindow) != nullptr; }, [this] { toggleScriptConsole(); }));
+		m_docking.addWindow(
+			"settings", [this] { return m_settingsWindow; },
+			opener([this] { return m_shell.find(m_settingsWindow) != nullptr; }, [this] { toggleSettings(); }),
+			[this] { openSettings(); }); // on the category of the ui.layout that placed it
 		// Windows that follow what they show, which a workspace only places while they are open.
 		m_docking.addWindow("channelSettings", [this] { return m_channelSettings.window; });
+		m_docking.addWindow("devicePanel", [this] { return m_devicePanelWindow; });
 		m_docking.addWindow("editor", [this] { return m_editor.window; });
 		m_docking.addWindow("sampleEditor", [this] { return m_sampleEditor.window; });
+		m_docking.addWindow("remoteControlEditor", [this] { return m_remoteControlEditorWindow; });
 
 		m_keys.add({"window.addWorkspace",
 			"Opens the New Workspace dialog, which adds a global or project workspace with the window layout as it "
@@ -80,6 +119,7 @@ namespace gnubase::app
 				m_docking.saveWindows(); // the windows as they are now, for the workspace
 				openDialog(window, "add-workspace.rml");
 			}});
+		m_keys.bind({"Mod+Num0", "window.addWorkspace"});
 		m_keys.add({"window.updateWorkspace",
 			"Gives the active workspace the window layout as it is now (workspace.update), with the windows where "
 			"they are at this moment.",
@@ -88,6 +128,7 @@ namespace gnubase::app
 				m_docking.saveWindows();
 				m_binding.send("workspace.update", engine::Json::object());
 			}});
+		m_keys.bind({"Alt+U", "window.updateWorkspace"});
 		m_keys.add({"window.workspaces",
 			"Opens the workspaces organizer, which renames, deletes and reorders the workspaces.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openOnce(window, "workspaces.rml", m_workspaces); }});
@@ -126,8 +167,9 @@ namespace gnubase::app
 			[this](const engine::Json&)
 			{
 				ui::FileDialog dialog;
-				dialog.title = "Import Profile";
-				dialog.filters = {{"GNUbase profiles", "json"}, {"All files", "*"}};
+				dialog.title = m_strings.text("profiles.importTitle");
+				dialog.filters = {
+					{m_strings.text("profiles.filter"), "json"}, {m_strings.text("profiles.allFiles"), "*"}};
 				dialog.parent = m_main.id();
 				m_shell.showFileDialog(dialog,
 					[this](const ui::FileDialogResult& result)
@@ -145,8 +187,8 @@ namespace gnubase::app
 				const std::string name = parameters.value("name", std::string());
 				ui::FileDialog dialog;
 				dialog.kind = ui::FileDialogKind::Save;
-				dialog.title = "Export Profile";
-				dialog.filters = {{"GNUbase profiles", "json"}};
+				dialog.title = m_strings.text("profiles.exportTitle");
+				dialog.filters = {{m_strings.text("profiles.filter"), "json"}};
 				dialog.location = std::filesystem::u8path(name + ".json");
 				dialog.parent = m_main.id();
 				m_shell.showFileDialog(dialog,

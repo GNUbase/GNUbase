@@ -22,11 +22,13 @@
 #endif
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -35,6 +37,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -1377,9 +1380,10 @@ TEST_CASE(
 	// All events of one remoteInput call are one undo step.
 	const size_t before = run(client, "history.get").at("position").get<size_t>();
 	run(client, "quickControl.remoteInput",
-		{{"events",
-			{{{"channel", 0}, {"controller", 7}, {"value", 64}},
-				{{"channel", 0}, {"controller", 7}, {"value", 127}}}}});
+		{{"time", 0.0}, // long before what audio.render gave it: another movement
+			{"events",
+				{{{"channel", 0}, {"controller", 7}, {"value", 64}},
+					{{"channel", 0}, {"controller", 7}, {"value", 127}}}}});
 	CHECK(panOf(first.track) == 1.0);
 	CHECK(run(client, "history.get").at("position").get<size_t>() == before + 1);
 	run(client, "history.undo");
@@ -1409,6 +1413,99 @@ TEST_CASE(
 	CHECK(panOf(first.track) == -0.5);
 	send(0, 7, 32); // where -0.5 lies
 	CHECK_THAT(panOf(first.track), Catch::Matchers::WithinAbs(-1.0 + ((32.0 / 127.0) * 2.0), 1e-9));
+}
+
+TEST_CASE("one movement of the quick controls' remote control is one undo step", "[unit]")
+{
+	const bool global = GENERATE(false, true);
+	INFO((global ? "global quick controls" : "track quick controls"));
+	const std::string input = global ? "quickControl.globalRemoteInput" : "quickControl.remoteInput";
+	Engine engine;
+	Client client(engine);
+	const TestTrack synth = addSynth(client);
+	if (!global)
+		for (const int each : {0, 1})
+			assign(client, synth.track, each, {{"type", "instrument"}, {"parameter", each}});
+	const auto values = [&]
+	{
+		const Json slots = global ? globalList(client, synth.track) : list(client, synth.track);
+		return Json::array({slot(slots, 0).at("value"), slot(slots, 1).at("value")});
+	};
+	run(client, global ? "quickControl.setGlobalRemote" : "quickControl.setRemote",
+		{{"controls",
+			Json::array({Json{{"channel", 0}, {"controller", 7}}, Json{{"channel", 0}, {"controller", 8}}, nullptr,
+				nullptr, nullptr, nullptr, nullptr, nullptr})}});
+	run(client, global ? "quickControl.globalRemoteFocus" : "quickControl.remoteFocus", {{"track", synth.track}});
+	const auto send = [&](double time, int controller, int value)
+	{
+		run(client, input,
+			{{"time", time}, {"events", {{{"channel", 0}, {"controller", controller}, {"value", value}}}}});
+	};
+	const auto position = [&] { return run(client, "history.get").at("position").get<size_t>(); };
+	const size_t before = position();
+	const Json original = values();
+
+	// Two controls that move at once, over many calls: one step, and one undo restores both.
+	for (int step = 0; step <= 60; ++step)
+		send(1000.0 + (step * 5.0), 7 + (step % 2), 40 + step);
+	const Json moved = values();
+	CHECK(moved != original);
+	CHECK(position() == before + 1);
+	run(client, "history.undo");
+	CHECK(values() == original);
+	run(client, "history.redo");
+	CHECK(values() == moved);
+
+	// After a pause the next movement is a step of its own, however long it takes in all.
+	for (int step = 0; step < 10; ++step)
+		send(5000.0 + (step * 400.0), 7, 10 + step);
+	CHECK(position() == before + 2);
+
+	// So is what follows another edit, without a pause.
+	run(client, "track.set", {{"track", synth.track}, {"name", "Lead"}});
+	send(8605.0, 7, 90);
+	send(8610.0, 7, 91);
+	CHECK(position() == before + 4);
+	run(client, "history.undo", {{"steps", 3}});
+	CHECK(values() == moved);
+
+	// A control that no slot has neither changes the project nor keeps a movement going.
+	const Json revision = run(client, "project.revision");
+	send(20000.0, 100, 1);
+	CHECK(run(client, "project.revision") == revision);
+}
+
+TEST_CASE("pick-up of the quick controls' remote control waits for what the automation plays", "[integration]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const TestTrack track = addTrack(client, "audio");
+	assign(client, track.track, 0, Json{{"type", "pan"}});
+	run(client, "quickControl.setRemote",
+		{{"pickup", true},
+			{"controls",
+				Json::array({Json{{"channel", 0}, {"controller", 7}}, nullptr, nullptr, nullptr, nullptr, nullptr,
+					nullptr, nullptr})}});
+	run(client, "quickControl.remoteFocus", {{"track", track.track}});
+	const Json lane =
+		run(client, "automationLane.add", {{"track", track.track}, {"target", {{"type", "pan"}}}}).at("lane");
+	run(client, "automationPoint.add",
+		{{"lane", lane.at("id")}, {"points", {{{"position", 0}, {"value", 0.5}, {"shape", "step"}}}}});
+	const auto move = [&](const std::vector<int>& values)
+	{
+		Json events = Json::array();
+		for (const int value : values)
+			events.push_back({{"channel", 0}, {"controller", 7}, {"value", value}});
+		run(client, "quickControl.remoteInput", {{"events", events}});
+		return run(client, "parameter.get", {{"channel", track.channel}, {"target", {{"type", "pan"}}}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	};
+	// The played value is at 95 of 127, the static one at 64.
+	CHECK(move({0, 90}) == 0.0);
+	CHECK(std::abs(move({97, 98, 100}) - ((100.0 / 127.0 * 2.0) - 1.0)) < 1e-9);
 }
 
 TEST_CASE("quickControl.remoteInput ignores events from a port other than the remote control input", "[unit]")
@@ -1527,4 +1624,256 @@ TEST_CASE(
 	CHECK(valueOf("Pan") == 0.0);
 	CHECK(valueOf("Pan left") == 1.0);
 	run(client, "audio.stop");
+}
+
+TEST_CASE(
+	"quickControl.globalRemote saves a global quick controls remote setup globally, learns controls and focuses an "
+	"instrument",
+	"[unit]")
+{
+	const gnubase::test::TempDir dir;
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path());
+		Client client(engine);
+		const TestTrack synth = addSynth(client);
+		const TestTrack audio = addTrack(client, "audio");
+
+		// Defaults: no input, no pick-up, 8 empty controls, no learn slot and no focused track. They are separate
+		// from the track quick controls' remote setup.
+		const Json initial = run(client, "quickControl.globalRemote");
+		CHECK(initial.at("input") == "");
+		CHECK(initial.at("pickup") == false);
+		CHECK(initial.at("controls").size() == g_maxQuickControls);
+		for (const Json& each : initial.at("controls"))
+			CHECK(each.is_null());
+		CHECK(initial.at("learn").is_null());
+		CHECK(initial.at("track").is_null());
+
+		// The configuration is saved globally with the user settings folder.
+		const Json controls = Json::array({Json{{"channel", 0}, {"controller", 7}}, nullptr, nullptr, nullptr, nullptr,
+			nullptr, nullptr, Json{{"channel", 15}, {"controller", 64}}});
+		const Json saved = run(client, "quickControl.setGlobalRemote",
+			{{"input", "dummy/in/Keys"}, {"pickup", true}, {"controls", controls}});
+		CHECK(saved.at("input") == "dummy/in/Keys");
+		CHECK(saved.at("pickup") == true);
+		CHECK(saved.at("controls") == controls);
+		// The track quick controls' setup stays as it was.
+		CHECK(run(client, "quickControl.remote").at("input") == "");
+		// Refusals: wrong controller or channel, wrong number of slots.
+		CHECK(!client
+				.call("quickControl.setGlobalRemote",
+					{{"controls",
+						Json::array({Json{{"channel", 0}, {"controller", 128}}, nullptr, nullptr, nullptr, nullptr,
+							nullptr, nullptr, nullptr})}})
+				.ok());
+		CHECK(!client
+				.call("quickControl.setGlobalRemote",
+					{{"controls",
+						Json::array({Json{{"channel", 16}, {"controller", 7}}, nullptr, nullptr, nullptr, nullptr,
+							nullptr, nullptr, nullptr})}})
+				.ok());
+		CHECK(!client.call("quickControl.setGlobalRemote", {{"controls", Json::array({nullptr})}}).ok());
+
+		// Focus is session state, not saved; only a track that plays an instrument can be focused.
+		CHECK(run(client, "quickControl.globalRemoteFocus", {{"track", synth.track}}).at("track") == synth.track);
+		CHECK(run(client, "quickControl.globalRemoteFocus", {{"track", nullptr}}).at("track").is_null());
+		CHECK_THAT(reject(client, "quickControl.globalRemoteFocus", {{"track", 9999}}), ContainsSubstring("9999"));
+		CHECK_THAT(reject(client, "quickControl.globalRemoteFocus", {{"track", audio.track}}),
+			ContainsSubstring("plays no instrument"));
+
+		// Learn binds the next control change on the chosen slot, keeps learn on it, and moving the same control to
+		// another slot leaves the former slot empty.
+		run(client, "quickControl.learnGlobalRemote", {{"slot", 0}});
+		CHECK(run(client, "quickControl.globalRemote").at("learn") == 0);
+		Client listener(engine);
+		run(client, "quickControl.globalRemoteInput",
+			{{"events", {{{"channel", 2}, {"controller", 20}, {"value", 100}}}}});
+		Json remote = run(client, "quickControl.globalRemote");
+		CHECK(remote.at("controls")[0] == Json{{"channel", 2}, {"controller", 20}});
+		CHECK(remote.at("learn") == 0);
+		// The event announced it.
+		bool announced = false;
+		while (const auto message = listener.poll())
+			if (const auto* event = std::get_if<Event>(&*message);
+				event != nullptr && event->name == "quickControl.globalRemoteChanged")
+			{
+				announced = true;
+				CHECK(event->data.at("controls")[0] == Json{{"channel", 2}, {"controller", 20}});
+			}
+		CHECK(announced);
+		run(client, "quickControl.learnGlobalRemote", {{"slot", 1}});
+		run(client, "quickControl.globalRemoteInput",
+			{{"events", {{{"channel", 2}, {"controller", 20}, {"value", 100}}}}});
+		remote = run(client, "quickControl.globalRemote");
+		CHECK(remote.at("controls")[0].is_null());
+		CHECK(remote.at("controls")[1] == Json{{"channel", 2}, {"controller", 20}});
+		run(client, "quickControl.learnGlobalRemote", Json::object());
+		CHECK(run(client, "quickControl.globalRemote").at("learn").is_null());
+		CHECK_THAT(reject(client, "quickControl.learnGlobalRemote", {{"slot", 8}}), ContainsSubstring("slot"));
+	}
+
+	// A new engine with the same settings folder has the configuration back.
+	Engine again(gnubase::audio::makeBackends(), dir.path());
+	Client client(again);
+	const Json restored = run(client, "quickControl.globalRemote");
+	CHECK(restored.at("input") == "dummy/in/Keys");
+	CHECK(restored.at("pickup") == true);
+	CHECK(restored.at("controls")[0].is_null());
+	CHECK(restored.at("controls")[1] == Json{{"channel", 2}, {"controller", 20}});
+	CHECK(restored.at("controls")[7] == Json{{"channel", 15}, {"controller", 64}});
+	CHECK(restored.at("learn").is_null());
+	CHECK(restored.at("track").is_null());
+}
+
+TEST_CASE(
+	"the global quick controls' remote control changes the focused instrument's slots with pick-up mode and one undo "
+	"step",
+	"[integration]")
+{
+	auto dummy = std::make_unique<gnubase::midi::DummyBackend>();
+	gnubase::midi::DummyBackend& backend = *dummy;
+	backend.addLoopback("Keys");
+	std::vector<std::unique_ptr<gnubase::midi::Backend>> midi;
+	midi.push_back(std::move(dummy));
+	Engine engine(gnubase::audio::makeBackends(), {}, std::move(midi));
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	run(client, "midi.ports");
+	const auto keys = backend.openOutput("Keys");
+	const auto send = [&](uint8_t channel, uint8_t controller, uint8_t value)
+	{
+		gnubase::audio::MidiMessage message;
+		message.size = 3;
+		message.bytes = {static_cast<uint8_t>(0xB0 | channel), controller, value};
+		keys->send(message, gnubase::hostTime() - 1000000000);
+		run(client, "audio.render", {{"frames", 64}});
+	};
+	const auto levelOf = [&](ObjectId track) { return slot(globalList(client, track), 0).at("value").get<double>(); };
+
+	const TestTrack synth = addSynth(client);
+	const TestTrack other = addSynth(client);
+	run(client, "quickControl.setGlobalRemote",
+		{{"input", "dummy/in/Keys"},
+			{"controls",
+				Json::array({Json{{"channel", 0}, {"controller", 7}}, nullptr, nullptr, nullptr, nullptr, nullptr,
+					nullptr, nullptr})}});
+	run(client, "quickControl.globalRemoteFocus", {{"track", synth.track}});
+
+	// CC 7 on channel 0 changes the focused instrument's Level, not the other instrument's; another controller or
+	// channel does nothing.
+	send(0, 7, 0);
+	CHECK(levelOf(synth.track) == 0.0);
+	CHECK(levelOf(other.track) == 0.25);
+	send(0, 8, 127);
+	send(1, 7, 127);
+	CHECK(levelOf(synth.track) == 0.0);
+
+	// Events tagged with another port are ignored, and the current input's apply.
+	const uint64_t keysPort = chordPadPortHash("dummy/in/Keys");
+	const uint64_t otherPort = chordPadPortHash("dummy/in/Other");
+	run(client, "quickControl.globalRemoteInput",
+		{{"events", {{{"channel", 0}, {"controller", 7}, {"value", 127}, {"port", otherPort}}}}});
+	CHECK(levelOf(synth.track) == 0.0);
+	run(client, "quickControl.globalRemoteInput",
+		{{"events", {{{"channel", 0}, {"controller", 7}, {"value", 127}, {"port", keysPort}}}}});
+	CHECK(levelOf(synth.track) == 1.0);
+
+	// All events of one remoteInput call are one undo step.
+	send(0, 7, 0);
+	const size_t before = run(client, "history.get").at("position").get<size_t>();
+	run(client, "quickControl.globalRemoteInput",
+		{{"time", 0.0}, // long before what audio.render gave it: another movement
+			{"events",
+				{{{"channel", 0}, {"controller", 7}, {"value", 64}},
+					{{"channel", 0}, {"controller", 7}, {"value", 127}}}}});
+	CHECK(levelOf(synth.track) == 1.0);
+	CHECK(run(client, "history.get").at("position").get<size_t>() == before + 1);
+	run(client, "history.undo");
+	CHECK(levelOf(synth.track) == 0.0);
+
+	// The focused instrument follows globalRemoteFocus.
+	run(client, "quickControl.globalRemoteFocus", {{"track", other.track}});
+	send(0, 7, 64);
+	CHECK(levelOf(synth.track) == 0.0);
+	CHECK_THAT(levelOf(other.track), Catch::Matchers::WithinAbs(64.0 / 127.0, 1e-9));
+	run(client, "quickControl.globalRemoteFocus", {{"track", nullptr}});
+	send(0, 7, 0);
+	CHECK_THAT(levelOf(other.track), Catch::Matchers::WithinAbs(64.0 / 127.0, 1e-9));
+
+	// Pick-up mode: a hardware value that isn't at the parameter's value yet leaves it alone until the control
+	// reaches it.
+	run(client, "quickControl.setGlobalRemote", {{"pickup", true}});
+	run(client, "quickControl.globalRemoteFocus", {{"track", synth.track}});
+	run(client, "parameter.set",
+		{{"channel", synth.channel}, {"target", {{"type", "instrument"}, {"parameter", processors::TestSynth::Level}}},
+			{"value", 0.5}});
+	send(0, 7, 10);
+	CHECK_THAT(levelOf(synth.track), Catch::Matchers::WithinAbs(0.5, 1e-9));
+	send(0, 7, 64); // where 0.5 lies on the 0 to 127 range
+	CHECK_THAT(levelOf(synth.track), Catch::Matchers::WithinAbs(64.0 / 127.0, 1e-9));
+	// A parameter changed elsewhere disarms it again.
+	run(client, "parameter.set",
+		{{"channel", synth.channel}, {"target", {{"type", "instrument"}, {"parameter", processors::TestSynth::Level}}},
+			{"value", 0.25}});
+	send(0, 7, 100);
+	CHECK_THAT(levelOf(synth.track), Catch::Matchers::WithinAbs(0.25, 1e-9));
+	send(0, 7, 32); // where 0.25 lies
+	CHECK_THAT(levelOf(synth.track), Catch::Matchers::WithinAbs(32.0 / 127.0, 1e-9));
+}
+
+TEST_CASE("a quick control remote's MIDI output shows the slots' values on the device", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	const Json controls = Json::array({Json{{"channel", 0}, {"controller", 7}}, Json{{"channel", 1}, {"controller", 8}},
+		nullptr, nullptr, nullptr, nullptr, nullptr, nullptr});
+	{
+		auto dummy = std::make_unique<gnubase::midi::DummyBackend>();
+		gnubase::midi::DummyBackend& backend = *dummy;
+		backend.addLoopback("Lights");
+		std::vector<std::unique_ptr<gnubase::midi::Backend>> midi;
+		midi.push_back(std::move(dummy));
+		Engine engine(gnubase::audio::makeBackends(), dir.path(), std::move(midi));
+		Client client(engine);
+		// Sent on the command thread before a command answers, so each is there once it has.
+		std::vector<std::vector<int>> received;
+		const auto lights = backend.openInput("Lights",
+			[&received](const gnubase::audio::MidiMessage& message, gnubase::HostTime /*time*/)
+			{ received.emplace_back(message.bytes.begin(), message.bytes.begin() + message.size); });
+		const auto sent = [&received] { return std::exchange(received, {}); };
+		using Sent = std::vector<std::vector<int>>;
+
+		const TestTrack track = addTrack(client, "audio");
+		const TestTrack other = addTrack(client, "audio");
+		run(client, "quickControl.assign", {{"track", track.track}, {"slot", 0}, {"target", {{"type", "pan"}}}});
+		run(client, "quickControl.remoteFocus", {{"track", track.track}});
+		run(client, "quickControl.setRemote", {{"controls", controls}});
+		CHECK(sent().empty());
+		CHECK(
+			run(client, "quickControl.setRemote", {{"output", "dummy/out/Lights"}}).at("output") == "dummy/out/Lights");
+		CHECK(sent() == Sent{{0xB0, 7, 64}, {0xB1, 8, 0}});
+
+		// The value changed elsewhere, another track's slots, and what the device sent itself.
+		run(client, "quickControl.set", {{"track", track.track}, {"slot", 0}, {"value", 1.0}});
+		CHECK(sent() == Sent{{0xB0, 7, 127}});
+		run(client, "quickControl.remoteFocus", {{"track", other.track}});
+		CHECK(sent() == Sent{{0xB0, 7, 0}});
+		run(client, "quickControl.remoteFocus", {{"track", track.track}});
+		CHECK(sent() == Sent{{0xB0, 7, 127}});
+		run(client, "quickControl.remoteInput", {{"events", {{{"channel", 0}, {"controller", 7}, {"value", 20}}}}});
+		CHECK(sent().empty());
+		run(client, "history.undo");
+		CHECK(sent() == Sent{{0xB0, 7, 127}});
+
+		// The global quick controls have an output of their own.
+		const TestTrack synth = addSynth(client);
+		run(client, "quickControl.setRemote", {{"output", ""}});
+		run(client, "quickControl.setGlobalRemote", {{"controls", controls}, {"output", "dummy/out/Lights"}});
+		sent();
+		run(client, "quickControl.globalRemoteFocus", {{"track", synth.track}});
+		CHECK(sent().front() == std::vector<int>{0xB0, 7, 32}); // the test synth's Level, 0.25
+	}
+	Engine again(gnubase::audio::makeBackends(), dir.path());
+	Client client(again);
+	CHECK(run(client, "quickControl.remote").at("output") == "");
+	CHECK(run(client, "quickControl.globalRemote").at("output") == "dummy/out/Lights");
 }

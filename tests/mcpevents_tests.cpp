@@ -3,6 +3,7 @@
 // takes them.
 #include "engine/engine.h"
 #include "mcp/server.h"
+#include "mcp/sessions.h"
 #include "mcp/transport.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -188,6 +189,23 @@ TEST_CASE("events_take waits up to the given seconds for the first event", "[uni
 	CHECK(tooLong.at("isError") == true);
 	CHECK_THAT(tooLong.at("content").at(0).at("text").get<std::string>(), ContainsSubstring("60"));
 	CHECK(call(server, session, "events_take", {{"seconds", -1}}).at("isError") == true);
+}
+
+TEST_CASE("a session keeps only the newest automation.values, so that playback pushes no other event out", "[unit]")
+{
+	EventQueue queue(3);
+	const auto post = [&](const std::string& name, int data) { queue.post({name, data}); };
+	post("job.progress", 0);
+	for (int i = 1; i <= 10; ++i)
+		post("automation.values", i);
+	post("job.finished", 0);
+	const EventQueue::Taken taken = queue.take({}, std::chrono::milliseconds(0));
+	CHECK(taken.dropped == 0);
+	REQUIRE(taken.events.size() == 3);
+	CHECK(taken.events.at(0).name == "job.progress");
+	CHECK(taken.events.at(1).name == "automation.values");
+	CHECK(taken.events.at(1).data == 10);
+	CHECK(taken.events.at(2).name == "job.finished");
 }
 
 TEST_CASE("a full session queue drops the oldest events and reports how many", "[unit]")

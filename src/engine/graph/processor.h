@@ -5,14 +5,23 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <vector>
 
 namespace gnubase::time
 {
 	class TempoMap;
 }
 
+namespace gnubase::engine
+{
+	struct MeterPublication;
+}
+
 namespace gnubase::engine::graph
 {
+	struct RoutedMidiNotes;
+
 	// Frames of a block that play consecutive project positions.
 	struct TransportSegment
 	{
@@ -28,6 +37,8 @@ namespace gnubase::engine::graph
 		uint64_t locates = 0;
 		int64_t lapFrom = -1;
 		int64_t arrangerJumpFrom = -1;
+		// Not recording between a cycle's automatic punch out and the punch in that follows: the recording stays open.
+		bool punchedOut = false;
 	};
 
 	// A count-in before playback starts, during which the metronome clicks on a timeline of its own (#101): the
@@ -63,7 +74,11 @@ namespace gnubase::engine::graph
 		CountIn countIn{};
 		// The project's tempo map, for the tempo anywhere in the segments, or none: then tempo holds for the block.
 		const gnubase::time::TempoMap* tempoMap = nullptr;
-		bool cycle = false; // playback cycles between the locators: cycle mode is on, outside arranger mode
+		bool cycle = false;    // playback cycles between the locators: cycle mode is on, outside arranger mode
+		uint64_t discards = 0; // how many recordings Re-Record has thrown away so far (Transport::stop)
+		// The generation of the graph that runs: processors play the newest of what was made for it or an earlier one
+		// (rt::GenerationPublisher::acquire). Outside an engine's graphs, the newest.
+		uint64_t generation = std::numeric_limits<uint64_t>::max();
 	};
 
 	// An extra audio bus a node receives besides its main audio, a plugin's side-chain input: its channels, each
@@ -89,6 +104,12 @@ namespace gnubase::engine::graph
 		// node's audio. None for a node without side-chain connections.
 		const AudioBus* sideChain = nullptr;
 		int sideChainCount = 0;
+		// The instrument's direct MIDI routes, whose holds it clears at a stop or reset.
+		const std::vector<RoutedMidiNotes*>* routedMidiNotes = nullptr;
+		// Anticipative processing (#3209): a prefetch thread processes this block ahead of the device, and its
+		// meters keep what they measured here for the live side to publish when the block's frames play. Null: the
+		// block plays now, and the meters publish at once.
+		MeterPublication* meters = nullptr;
 	};
 
 	// Processes a node's audio and events on the audio thread: GNUbase's built-in processors (#20) and, until plugin
@@ -113,9 +134,24 @@ namespace gnubase::engine::graph
 		// delay, a reverb's decay. UINT32_MAX for endless. Read off the audio thread, like latency.
 		virtual uint32_t tail() const { return 0; }
 
+		// Audio thread. Another number than before once its parameters may have got other values than those of the
+		// events it played, e.g. as a plugin loaded a state or its user turned a knob: a modulator sends its values
+		// again then (ModulationPlayer). 0 while a plugin loads them, when a modulator sends it none.
+		virtual uint64_t settingsSerial() const noexcept { return 1; }
+
+		// A prefetch thread, before it processes the block at transport ahead of the device, maybe while another one is
+		// in process: whether everything the block plays is there, such as what is read from disk. Otherwise the block
+		// waits, until the device needs it at the latest.
+		virtual bool readyAhead(const TransportBlock& /*transport*/) const noexcept { return true; }
+
 		// Audio thread. Forgets the past without reallocating: clears delay lines, filter states and voices. The
 		// parameters keep their values. For hosts that must not let earlier audio ring on, e.g. after a locate.
 		virtual void reset() noexcept {}
+
+		// Audio thread, when a chain restarts in the device's block and is claimed, after a MIDI reset or a stop
+		// with Reset on Stop: resets the MIDI state in this block, which a prefetch thread may have taken on a block
+		// that was thrown away (#3209).
+		virtual void resetMidi() noexcept {}
 
 		// Compiling a graph calls this off the audio thread. It prepares the processor the first time and when the
 		// sample rate or the maximum block size changes, which may only happen while no graph is processing.

@@ -278,6 +278,39 @@ TEST_CASE("audio parts move, copy, split, glue, mute, lock and go with their eve
 	CHECK(f.count("audioParts") == 2);
 }
 
+TEST_CASE("gluing keeps the first event's group, also into a later audio part (#2908)", "[unit]")
+{
+	Fixture f;
+	const int64_t audio = f.track("audio");
+	const int64_t other = f.track("audio");
+	const auto group = [&f](int64_t a, int64_t b)
+	{ return f.call("event.group", {{"events", {a, b}}}).at("group").get<int64_t>(); };
+	const int64_t event = f.audioEvent(audio, 0, g_second);
+	const int64_t later = f.audioEvent(audio, 2 * g_second, g_second);
+	const auto part = f.call("event.toPart", {{"events", {later}}}).at("events").at(0).get<int64_t>();
+	const int64_t eventsGroup = group(event, f.audioEvent(other, 0, g_second));
+	const int64_t partsGroup = group(part, f.audioEvent(other, 2 * g_second, g_second));
+
+	SECTION("an event with a later part")
+	{
+		CHECK(f.call("event.glue", {{"events", {part, event}}}).at("event") == part);
+		CHECK(f.part(part).at("group") == eventsGroup);
+		CHECK(f.audio(event).at("group") == 0);
+	}
+	SECTION("an ungrouped event with a later part")
+	{
+		f.call("event.ungroup", {{"events", {event}}});
+		f.call("event.glue", {{"events", {event, part}}});
+		CHECK(f.part(part).at("group") == 0);
+	}
+	SECTION("a part with a later event")
+	{
+		f.call("event.move", {{"events", {event}}, {"delta", 4 * g_second}});
+		f.call("event.glue", {{"events", {event, part}}});
+		CHECK(f.part(part).at("group") == partsGroup);
+	}
+}
+
 TEST_CASE("shared copies of an audio part share their events", "[unit]")
 {
 	Fixture f;

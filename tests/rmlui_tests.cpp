@@ -13,19 +13,24 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/Factory.h>
+#include <RmlUi/Core/Input.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace gnubase;
@@ -99,6 +104,28 @@ namespace
 			SetClass("lit", true);
 			if (Rml::Context* context = GetContext())
 				context->RequestNextUpdate(0);
+		}
+	};
+
+	// A window with a drop-down in a box.
+	struct OneDropDown : OneWindow
+	{
+		OneDropDown()
+		{
+			REQUIRE(ui::RmlUi::loadFont(font("Inter-Regular.ttf")));
+			show(window, R"(<rml><head><style>
+					body, div, select { display: block; font-family: Inter; font-size: 20dp; }
+				</style></head>
+				<body id="body"><div id="box"><select id="list"><option value="a" selected="">A</option>
+					<option value="b">B</option></select></div></body></rml>)");
+			ui.shell.step(milliseconds(0));
+		}
+
+		Rml::ElementFormControlSelect& list() const
+		{
+			auto* select = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(&find(window, "list"));
+			REQUIRE(select != nullptr);
+			return *select;
 		}
 	};
 }
@@ -364,4 +391,144 @@ TEST_CASE("the shell runs periodic tasks between its waits for events", "[unit]"
 	CHECK(runs == 1);
 	fixture.ui.shell.step(milliseconds(0));
 	CHECK(runs == 1); // not due again yet
+}
+
+TEST_CASE("a drop-down removed while it is open no longer listens to the document's scrolling", "[unit]")
+{
+	// Replaces the markup around the drop-down, as a handler that rebuilds its panel does.
+	struct Clearer final : Rml::EventListener
+	{
+		explicit Clearer(Rml::Element& parent) : box(parent) {}
+
+		void ProcessEvent(Rml::Event& /*event*/) override
+		{
+			++changes;
+			box.SetInnerRML("");
+		}
+
+		Rml::Element& box;
+		int changes = 0;
+	};
+
+	const OneDropDown fixture;
+	Rml::Element& body = find(fixture.window, "body");
+	Rml::Element& box = find(fixture.window, "box");
+	const auto listensToScroll = [&body]
+	{ return body.GetEventDispatcherSummary().find("scroll") != std::string::npos; };
+	REQUIRE_FALSE(listensToScroll());
+	fixture.list().Click(); // opens it without giving it the focus, as a script does
+	REQUIRE(fixture.list().IsSelectBoxVisible());
+	REQUIRE(listensToScroll());
+
+	SECTION("destroyed with the markup around it")
+	{
+		box.SetInnerRML("");
+		CHECK_FALSE(listensToScroll());
+	}
+	SECTION("taken out, closed and destroyed later")
+	{
+		Rml::ElementFormControlSelect& list = fixture.list();
+		Rml::ElementPtr taken = box.RemoveChild(&list);
+		list.HideSelectBox();
+		CHECK_FALSE(listensToScroll());
+		taken.reset();
+	}
+	SECTION("replaced by the change event of a click on an option")
+	{
+		Clearer clearer(box);
+		box.AddEventListener(Rml::EventId::Change, &clearer);
+		fixture.list().GetOption(1)->Click();
+		box.RemoveEventListener(Rml::EventId::Change, &clearer);
+		CHECK(clearer.changes == 1);
+		CHECK(box.GetNumChildren() == 0);
+		CHECK_FALSE(listensToScroll());
+	}
+	fixture.window.context().Update(); // frees what an event replaced
+	body.DispatchEvent(Rml::EventId::Scroll, Rml::Dictionary());
+}
+
+TEST_CASE("a drop-down whose change event destroys it leaves its freed memory alone", "[unit]")
+{
+	static constexpr char mark = 0x55; // neither true nor false, as the widget writes flags
+
+	// Destroys the drop-down at once and takes the memory that this frees: blocks in every size the widget could have.
+	struct Remover final : Rml::EventListener
+	{
+		explicit Remover(Rml::Element& parent) : box(parent) {}
+
+		void ProcessEvent(Rml::Event& /*event*/) override
+		{
+			++changes;
+			box.RemoveChild(box.GetFirstChild()).reset();
+			for (size_t size = 64; size <= 192; size += 8)
+				for (int i = 0; i < 1000; ++i)
+					taken.push_back(std::make_unique<std::vector<char>>(size, mark));
+		}
+
+		Rml::Element& box;
+		std::vector<std::unique_ptr<std::vector<char>>> taken;
+		int changes = 0;
+	};
+
+	const OneDropDown fixture;
+	Rml::Element& box = find(fixture.window, "box");
+	Remover remover(box);
+	Rml::ElementFormControlSelect& list = fixture.list();
+	list.Click(); // opens it
+	SECTION("chosen with a key")
+	{
+		list.Focus();
+		box.AddEventListener(Rml::EventId::Change, &remover);
+		fixture.window.context().ProcessKeyDown(Rml::Input::KI_DOWN, 0);
+	}
+	SECTION("chosen with a click")
+	{
+		box.AddEventListener(Rml::EventId::Change, &remover);
+		list.GetOption(1)->Click();
+	}
+	SECTION("set by code")
+	{
+		box.AddEventListener(Rml::EventId::Change, &remover);
+		list.SetValue("b");
+	}
+	SECTION("set back by closing it without a choice")
+	{
+		list.SetValue("b");
+		box.AddEventListener(Rml::EventId::Change, &remover);
+		list.CancelSelectBox();
+	}
+	box.RemoveEventListener(Rml::EventId::Change, &remover);
+	CHECK(remover.changes == 1);
+	CHECK(std::all_of(remover.taken.begin(), remover.taken.end(), [](const auto& block)
+		{ return std::all_of(block->begin(), block->end(), [](char byte) { return byte == mark; }); }));
+}
+
+TEST_CASE("a drop-down filled again by the change event of its update selects one of the new options", "[unit]")
+{
+	struct Filler final : Rml::EventListener
+	{
+		void ProcessEvent(Rml::Event& event) override
+		{
+			if (std::exchange(filled, true))
+				return; // the new options tell their changes too
+			auto* list = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(event.GetTargetElement());
+			REQUIRE(list != nullptr);
+			list->RemoveAll();
+			list->Add("C", "c");
+			list->Add("D", "d");
+		}
+		bool filled = false;
+	} filler;
+
+	const OneDropDown fixture;
+	Rml::ElementFormControlSelect& list = fixture.list();
+	list.Remove(0); // the selected option, so the next update selects another one
+	list.AddEventListener(Rml::EventId::Change, &filler);
+	fixture.window.context().Update();
+	REQUIRE(filler.filled);
+	CHECK(fixture.window.context().GetNextUpdateDelay() == 0); // asks for the update that selects the new option
+	fixture.window.context().Update();
+	CHECK(list.GetSelection() == 0);
+	CHECK(list.GetValue() == "c");
+	list.RemoveEventListener(Rml::EventId::Change, &filler);
 }

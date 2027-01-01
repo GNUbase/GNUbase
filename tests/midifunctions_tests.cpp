@@ -46,16 +46,17 @@ namespace
 		PartBuilder& note(
 			ObjectId id, Ticks position, Ticks length, int pitch, int channel = 0, uint16_t velocity = g_velocity)
 		{
-			part.notes[id] = Note{id, position, length, static_cast<uint8_t>(pitch), velocity,
-				static_cast<uint8_t>(channel), g_defaultReleaseVelocity, std::nullopt, 1.0, 0.0, -1, false, {}, {}, {}};
+			part.notes[id] =
+				Note{id, position, length, static_cast<uint8_t>(pitch), velocity, static_cast<uint8_t>(channel),
+					g_defaultReleaseVelocity, std::nullopt, 1.0, 0.0, -1, false, {}, {}, {}, 0, {}};
 			return *this;
 		}
 
 		PartBuilder& controller(
 			ObjectId id, Ticks position, ControllerType type, int number, uint32_t value, int channel = 0)
 		{
-			part.controllers[id] = Controller{
-				id, position, type, static_cast<uint16_t>(number), value, static_cast<uint8_t>(channel), {}, {}};
+			part.controllers[id] = Controller{id, position, type, static_cast<uint16_t>(number), value,
+				static_cast<uint8_t>(channel), {}, {}, {}, {}, {}, {}};
 			return *this;
 		}
 
@@ -810,7 +811,8 @@ TEST_CASE("stretch scales notes, their expression and the given controllers, lin
 	PartBuilder builder;
 	builder.note(1, 0, g_quarter, 60).note(2, g_quarter, g_quarter, 62).note(3, 3 * g_quarter, g_quarter, 64);
 	builder.cc(10, g_quarter, 1, 64).cc(11, g_quarter, 7, 64);
-	builder.part.notes.at(1).expressions = {{gnubase::plugin::NoteExpression::Tuning, g_quarter / 2, 0.75}};
+	builder.part.notes.at(1).expressions = {
+		{gnubase::plugin::expressionId(gnubase::plugin::NoteExpression::Tuning), g_quarter / 2, 0.75}};
 	const MidiPart original = builder.part;
 	const NoteSelection selected(std::set<ObjectId>{1, 2});
 
@@ -1972,7 +1974,7 @@ TEST_CASE("merge with Include Sends keeps everything of the notes of a track who
 	Note& note = project.midiParts.at(part).notes.begin()->second;
 	note.releaseVelocity = velocityFromMidi1(30);
 	note.articulations = {"Accent"};
-	note.expressions = {{gnubase::plugin::NoteExpression::Tuning, g_quarter / 2, 0.75}};
+	note.expressions = {{gnubase::plugin::expressionId(gnubase::plugin::NoteExpression::Tuning), g_quarter / 2, 0.75}};
 	Channel& channel = project.channels.at(project.trackById.at(piano).channel);
 	channel.modifiers.transpose = 2;
 	channel.midiSends.slots[0] = {"transformer", true, {0, 0, 127, 0, 12}, 0, ""}; // transposes by 12
@@ -2012,6 +2014,52 @@ TEST_CASE("merge with Include Sends keeps everything of the notes of a track who
 	CHECK(with.second.begin()->first == without.second.begin()->first);
 	CHECK(with.second.begin()->second == without.second.begin()->second);
 	CHECK(with.second.rbegin()->first == (settings.includeInserts ? 74 : 72));
+}
+
+TEST_CASE("merge gives the notes of an arpeggio or a chord the articulations of the note they come from", "[unit]")
+{
+	Project project = newProject();
+	const ObjectId piano = addTrack(project, TrackType::Instrument, "Piano");
+	ArticulationMap strings;
+	strings.id = project.newId();
+	strings.name = "Strings";
+	strings.groups = {"Technique"};
+	strings.articulations = {{"Accent", ArticulationType::Attribute, 0}};
+	SoundSlot accent;
+	accent.name = "Accent";
+	accent.articulations = {"Accent"};
+	strings.slots = {SoundSlot{}, accent};
+	project.articulationMaps[strings.id] = strings;
+	project.trackById.at(piano).articulationMap = strings.id;
+	const ObjectId part = addPart(
+		project, piano, 0, 4 * g_quarter, PartBuilder().note(1, 0, g_quarter, 60, 0, velocityFromMidi1(100)).part);
+	project.midiParts.at(part).notes.begin()->second.articulations = {"Accent"};
+	EffectSlot& slot = project.channels.at(project.trackById.at(piano).channel).midiInserts.slots[0];
+	std::vector<int> expected;
+	SECTION("a major chord")
+	{
+		slot = {"chordGenerator", true, {0}, 0, ""};
+		expected = {60, 64, 67};
+	}
+	SECTION("an arpeggio in eighths over two octaves")
+	{
+		slot = {"arpeggiator", true, {0, 1, 50, 2}, 0, ""};
+		expected = {60, 72};
+	}
+	MergeSettings settings;
+	settings.end = project.tempo.toSamples(4 * g_quarter, project.sampleRate);
+	settings.tracks = {piano};
+	settings.includeInserts = true;
+	const PartChanges changes = merge(project, settings);
+	REQUIRE(changes.addedParts.size() == 1);
+	std::vector<int> pitches;
+	for (const auto& [id, each] : project.midiParts.at(changes.addedParts[0]).notes)
+	{
+		pitches.push_back(each.pitch);
+		CHECK(each.articulations == std::vector<std::string>{"Accent"});
+	}
+	std::sort(pitches.begin(), pitches.end());
+	CHECK(pitches == expected);
 }
 
 TEST_CASE("merge with Include Inserts writes only what the effects play before the right locator", "[unit]")

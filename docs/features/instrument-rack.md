@@ -41,11 +41,12 @@ the cached project before the next one is read, so reused channel ids cannot kee
 
 Track Quick Controls on each slot expands eight existing track quick-control assignments, initially collapsed to keep
 compact rack windows usable. Assign parameters with the inspector or `quickControl.assign`; the rack reads them through
-`quickControl.list` and edits assigned values through `quickControl.set`. Unassigned or unavailable parameters show No
-Parameter. Continuous values use a value field and parameters with named options use a selector. A wheel or drag gesture
-is one undo step. Value replies update controls in place, keeping a gesture ahead of earlier replies. Channel-only steps
-query expanded slots without reading the full project. Closing the section stops these queries. These are track
-assignments, shared with the inspector, rather than a separate bank of global instrument quick controls.
+`quickControl.list` and edits assigned values with `parameter.set` on the slot's channel. Unassigned or unavailable
+parameters show No Parameter. Continuous values use a value field and parameters with named options use a selector. A
+wheel or drag gesture is one undo step. Value replies update controls in place, keeping a gesture ahead of earlier
+replies. Channel-only steps query expanded slots without reading the full project. Closing the section stops these
+queries. These are track assignments, shared with the inspector, rather than a separate bank of global instrument quick
+controls.
 
 Each loaded instrument also has its own up to 8 global (VST) quick controls (reference manual pp. 985–986,
 1089–1090), which the user doesn't assign: `quickControl.globalList` lists the instrument's defaults. A focus button
@@ -57,23 +58,34 @@ previous and next focus buttons (`#instrument-focus-prev`, `#instrument-focus-ne
 and Settings (`#instrument-global-settings`, menu `#instrument-global-settings-menu`) with Show global quick controls
 for One Slot Only (`#instrument-global-one`) and Remote-Control Focus for global quick controls follows track selection
 (`#instrument-focus-follow`). The focus follows a selected instrument track or rack return, or the instrument a selected
-MIDI track plays into. The modes, focus and expansions are local to each rack window and add no undo step. Unloaded
-returns have no global quick controls. The slots follow the instrument a track plays, and channel-only steps refresh
-their values without a project read.
+MIDI track plays into, and is sent to the engine as `quickControl.globalRemoteFocus` so that the global (VST) quick
+controls' remote control drives it. The modes and expansions are local to each rack window, and neither they nor the
+focus add an undo step. Unloaded returns have no global quick controls. The slots follow the instrument a track plays,
+and channel-only steps refresh their values without a project read.
 
 ## Instrument selector
+
+`ui::InstrumentChoices` (`src/ui/instrumentchoices.h`) gives the inspector's, the track list's and the rack's instrument
+selector the same offered instruments and their programs.
 
 The instrument selector (reference manual p. 984) lists No Instrument, then the offered instruments of the plugin
 manager's active instrument collection ([plugin-manager.md](plugin-manager.md)) that `processor.list` and `plugins.get`
 name, in the collection's order, with its folders as headers and its separators; the loaded one is checked. Built-in
 instruments come from `processor.list`; third-party instruments come from `plugins.get` and must be instruments that
-are not hidden or blocklisted. The search field keeps the instruments whose name or category (the plugin's features
-from `plugins.get`) has the text, in any case, and the headers with a kept instrument under them; the collection's
-separators show only without a search. Plug-in Collections and Options lists the instrument collections and activates
-the one chosen (`plugins.collectionActivate`); for the Default collection, Sort By Category and Sort By Vendor group
-its instruments under a header per category or vendor, and choosing the checked one again turns sorting off. Sorting
-is local to each rack window. The selector follows `plugins.changed`, also while it is closed. The tree's Expand and
-Collapse are left out: its folders and groups are flat headers.
+are not hidden or blocklisted. The external instruments this computer has set up follow them, tagged External
+([external-hardware.md](external-hardware.md), p. 49), and the selector reads them again when they change. A track whose
+instrument isn't set up any more shows its name without the prefix, in the rack's entry and in the panel's title. The
+search field keeps the instruments whose name, category or features (from `plugins.get`) have the text, in any case,
+and the headers with a kept instrument under them; the collection's separators show only without a search. Plug-in
+Collections and Options lists the instrument collections and activates the one chosen (`plugins.collectionActivate`);
+for the Default collection, Sort By Category and Sort By Vendor group its instruments under a header per category or
+vendor, and choosing the checked one again turns sorting off. Sorting is local to each rack window. The selector
+follows `plugins.changed`, also while it is closed; while it is open, its
+search field keeps the focus and the text (`ui::fillSearchMenu`, as in the insert rack's effect selector). The tree's
+Expand and Collapse are left out: its folders and groups are flat headers, and a folder without an offered instrument has
+none. A separator marks the end of a folder before an instrument that follows it, and separators show only between two
+things to list. The insert effect selector shares the code for a collection's entries and the search
+(`src/ui/collectionmenu.h`).
 
 ## Adding tracks
 
@@ -81,8 +93,8 @@ Add Track Instrument opens the existing add-track dialog on its Instrument page,
 Count, placement and undo behavior are those of [the add-track dialog](add-track.md).
 
 Add MIDI Track on an entry adds a MIDI track with that instrument track's name and its channel as the output, through
-one `track.add`. Undo removes that MIDI track in one step. The rack shows the engine's error if the track cannot be
-added, for example if another client removed the instrument while the rack was still showing it.
+one `track.add`, and selects it. Undo removes that MIDI track in one step. The rack shows the engine's error if the
+track cannot be added, for example if another client removed the instrument while the rack was still showing it.
 
 ## Input options and freeze
 
@@ -93,6 +105,11 @@ source channel's existing flags through `channel.set`, each in one undo step; th
 than muting only this destination. The menu shows their checked states and follows external changes, renames, routing
 changes and removal. Without sources it shows No MIDI inputs routed. The instrument track's internal MIDI source is
 managed through its own track controls; it is not a separate incoming route in this menu.
+
+For a hosted instrument with more than one output, the menu lists the further ones under Activate Outputs (p. 987),
+checked while they are active; choosing one sends `instrument.setOutputActive`, which adds or removes the return that
+plays it ([plugin-slots.md](plugin-slots.md#outputs-of-a-hosted-instrument-73)). Such a return is a track and a mixer
+channel, but no entry of the rack, and the lists of MIDI outputs leave it out.
 
 The input menu reads the rack's cached project. Channel-only steps update that cache and its menu without another full
 project read. Each rack window owns its menu and removes its event listeners and document elements when it closes.
@@ -115,11 +132,13 @@ indicator the sampler's panel uses too (`.event-indicator`).
 
 ## Plug-in windows
 
-Window > Hide Plug-in Windows (`window.hidePluginWindows`, reference manual p. 983) minimizes every open instrument
-panel, the plug-in windows of GNUbase's built-in instruments, and is checked while they are hidden; choosing it again
-(Show Plug-in Windows) restores them. Close All Plug-in Windows (`window.closePluginWindows`, p. 984) closes them all.
-Both are disabled while no panel is open, and hiding ends when the last panel closes. A panel opened while the others
-are hidden opens normally. They are UI commands, which the MCP UI tools reach (`ui.command`).
+Window > Hide Plug-in Windows (`window.hidePluginWindows`, reference manual pp. 566, 983) minimizes every open
+instrument panel, the plug-in windows of GNUbase's built-in instruments, and hides every open hosted plug-in editor
+through `plugin.setEditorShown`; it is checked while they are hidden, and choosing it again (Show Plug-in Windows)
+restores the panels and shows the editors. Close All Plug-in Windows (`window.closePluginWindows`, p. 984) closes them
+all, closing the editors through `plugin.closeEditor`. Both are disabled while no panel or editor is open, and hiding
+ends when the last one closes. A panel or editor opened while the others are hidden opens normally. They are UI
+commands, which the MCP UI tools reach (`ui.command`).
 
 Freeze on a track-instrument or standalone-return slot opens the existing Freeze Channel Options dialog in that rack's
 window (reference manual pp. 991–993). It targets that instrument independently of the project track-list selection.
@@ -139,10 +158,19 @@ and regular instrument tracks.
 
 ## Instrument control panels
 
-Edit Instrument opens a separate generic control panel for a built-in track instrument or return (reference manual pp.
-982–988). Opening it again raises the same window. Each panel shows the track and instrument names, editable parameter
-values and the instrument's factory programs. Parameter edits share the engine's undo history; successive wheel or drag
-changes in one gesture form one undo step. Programs and changes from other clients update the displayed controls.
+Edit Instrument opens a hosted instrument's own editor for an instrument track or return whose instrument is a
+third-party plug-in, like the Inserts rack's edit button, and shows it again when Window > Hide Plug-in Windows hid it;
+if the plug-in has no editor or can't open it, and for a built-in track instrument or return, it opens a separate
+generic control panel (reference manual pp. 982–988). Right-click Edit Instrument on a hosted rack entry and choose
+Switch to Generic Editor to open that panel directly. Opening it again raises the same window. Each panel shows the
+track and instrument names and editable parameters from `parameter.list`. Built-in instruments with factory programs
+also show their program selector. Parameter edits share the engine's undo history. Successive wheel or drag changes in
+one gesture form one undo step. On continuous hosted parameters, the wheel and arrow keys move one hundredth of the
+range per step. Programs, presets and parameter changes update the displayed controls. A hosted panel that opens while a
+plug-in is loading fills in its controls when the engine reports the parameters. It follows numeric changes from the
+channel and the plug-in, and refreshes the list when parameter metadata, the instrument, its preset or its bank changes.
+If an engine query delivers another refresh while one is already running, the panel keeps the newer controls and
+continues to use the loaded instrument's A/B commands.
 
 Active in a rack slot or its panel activates or deactivates the loaded instrument's live source (reference manual pp.
 982, 987). Deactivation removes the source processor from the live graph, while keeping the instrument, its parameters,
@@ -172,10 +200,12 @@ values; sample references, drum pads, routing and automation are shared. Each op
 and rack follow changes from other clients.
 
 The engine commands are `instrument.setActive` (`channel`, `active`), `instrument.switchSettings` (`channel`) and
-`instrument.copySettingsToOther` (`channel`). Each returns the changed `channel` and emits `channel.changed`. They
-require a loaded built-in instrument on an instrument track or standalone return. Native project data saves
-`instrumentActive`, `settingsB` and `otherParameters`; projects without the activation flag load as active, and
-instruments without bank data use A.
+`instrument.copySettingsToOther` (`channel`) for built-in instruments. Each returns the changed `channel` and emits
+`channel.changed`. For hosted instruments, the rack and generic panel use `plugin.compare` and `plugin.applyCompare`
+with the instrument's channel as the slot. These background jobs save and restore the plug-in state and parameter
+values. Each completion reports the channel and updates the bank shown in both views. Native project data saves
+`instrumentActive`, `settingsB`, `otherParameters` and hosted instruments' `otherInstrumentState`. Projects without the
+activation flag load as active, and instruments without bank data use A.
 
 Read toggles reading the instrument's existing automation lanes in one undo step, leaves other automation targets and
 write flags unchanged and follows lane changes from other clients. The button shows its enabled state when all
@@ -194,10 +224,10 @@ sends its `parameter.set` commands in one undoable transaction; subsequent sourc
 It copies parameter values only, leaving samples, drum-pad assignments, routing and automation lanes alone. The
 clipboard lasts for the application session and can be used after the source panel closes.
 
-A right click on a parameter in the panel opens `#instrument-parameter-menu` with Add "x" to Quick Controls and Add "x"
-to Quick Controls Slot (reference manual p. 1009); they send `quickControl.assign` with the parameter's instrument
-target to the first empty slot or the slot chosen, as [quick-controls.md](quick-controls.md) describes. Elsewhere the
-right click opens the Functions menu.
+A right click on a built-in or hosted parameter in the generic panel opens `#instrument-parameter-menu` with Add "x" to
+Quick Controls and Add "x" to Quick Controls Slot (reference manual p. 1009). They send `quickControl.assign` with the
+parameter's instrument target to the first empty slot or the slot chosen, as [quick-controls.md](quick-controls.md)
+describes. Elsewhere the right click opens the Functions menu.
 
 Panels follow track renames and instrument replacements, and close when their track or instrument is removed or the
 project is replaced. Each panel reads the project once when opened, then follows channel, track and automation events.
@@ -208,12 +238,17 @@ subscriptions, and different instruments have independent windows and controls.
 
 Presets on a rack slot or in its generic panel opens Instrument Sound Presets in that window (reference manual pp.
 988–990). The panel Functions/context menu also offers Load Preset and Save Preset, which open the same browser. The
-browser lists the user's compatible presets by name. Save as stores the current sound under the entered name, replacing
-that name; Load applies the selected sound and closes the browser, and Cancel closes it without changing the sound.
-Saving adds no undo step; loading is one undo step. Show Attribute Inspector shows the attributes the preset is saved
-with (reference manual pp. 795, 989): Category, Sub Category, Style, Sub Style, Character, Author and Comment, as text.
-Missing sample files are named after saving. An unloaded slot disables Presets. Removing the target or replacing its
-instrument/project closes the browser. The docked rack, floating rack and panel share the same library.
+browser lists the user's compatible presets by name, filters Results by a search text and the category and style
+attributes, and lists favorites first. Save as stores the current sound under the entered name, replacing that name;
+Load applies the selected sound and keeps the browser open, and Close closes it without changing the sound. Revert to
+Last Setting loads again the preset that was current when the browser opened and selects it in the Results list; it
+stays disabled when no preset is current, as for the built-in instruments, whose presets report none. Saving adds no
+undo step; loading is one undo step. Show Attribute Inspector shows the attributes the preset is saved with (reference
+manual pp. 795, 989): Category, Sub Category, Style, Sub Style, Character, Author and Comment, as text. Missing sample
+files are named after saving. An unloaded slot disables Presets. Removing the target or replacing its
+instrument/project closes the browser. The docked rack, floating rack and panel share the same library. For a hosted
+instrument the presets are the plugin's, the Favorite button marks or unmarks the chosen preset with
+`plugin.setPresetFavorite`, and Revert follows a renamed or removed preset.
 
 `instrument.savePreset` takes `channel`, `name` and optional `attributes`, an object with any of `category`,
 `subCategory`, `style`, `subStyle`, `character`, `author` and `comment` as text; empty ones are left out, and saving
@@ -309,26 +344,27 @@ saved and loaded through the plugin preset commands with the channel's id as the
 folder and the plugin's format-native presets; loading one replaces the sound in one undo step named Load plugin preset.
 The rack's and panel's preset browser opens for hosted instruments too: it lists the plugin's factory presets once
 background discovery finishes and GNUbase user presets, saves the live state and attributes with `plugin.savePreset`,
-loads a chosen preset with `plugin.loadPreset` on a background job, removes a user preset with `plugin.removePreset` and
-follows `plugin.presetsChanged`; Rename and Default are disabled, and Remove only enables on user presets.
+loads a chosen preset with `plugin.loadPreset` on a background job, and follows `plugin.presetsChanged`. Rename, Remove
+and Default work on user presets, with `plugin.renamePreset`, `plugin.removePreset`, `plugin.setDefaultPreset` and
+`plugin.clearDefaultPreset`; they are disabled on the plugin's own presets. A hosted instrument that `track.add`,
+`instrument.createRack` or `channel.set` loads starts with its plugin's default preset, in the command's own undo step.
 
 ## Remaining work
 
 The engine now records parameter edits for existing write-enabled lanes. Enabling instrument Write without an existing
-lane and creating lanes on first write remain, as does automation recording through the rack's `quickControl.set`
-controls, which currently set static values. The automation engine, its write modes and the automation panel are outside
-this slice; #122, #123 and #195 remain open with partial work merged.
+lane and creating lanes on first write remain. The automation engine, its write modes and the automation panel are
+outside this slice; #122, #123 and #195 remain open with partial work merged.
 
 Third-party instruments are offered in the instrument selector and the add track and Add Rack Instrument dialogs, and
 the engine hosts plugin instruments in `channel.set`, `track.add` and `instrument.createRack` (#73), with their
 parameters, state, presets and automation wired. Native editors and generic control panels for third-party instruments
-are still to come, as are the conditional Activate Outputs and Side-Chaining controls (reference manual pp. 987–988)
-for instruments with extra outputs or side-chain inputs; built-in instruments expose one output and no side-chain input,
-while a hosted instrument's side-chain sources are set with `instrument.setSideChain` through the engine API
-([plugin-slots.md](plugin-slots.md#side-chain-sources-74)). Global quick controls are the instrument's own and shown on
-each loaded instrument; MIDI Channel follows track selection (p. 986) is not in the rack because it has no MIDI channel
-selector yet. Preset attributes are the instrument presets' own; track presets don't have them yet, and nothing searches
-or filters by them before the media browser.
+are still to come, as are their A/B settings. A hosted instrument with side-chain inputs has Activate/Deactivate
+Side-Chaining and Set up Side-Chain Routing in its control panel and the switch in its context menu (reference manual
+pp. 987-988, 996-997), which open the Side-Chain Routing panel of
+[plugin-slots.md](plugin-slots.md#side-chain-sources-74); built-in instruments expose one output and no side-chain
+input. Global quick controls are the instrument's own and shown on each loaded instrument; MIDI Channel follows track
+selection (p. 986) is not in the rack because it has no MIDI channel selector yet. Preset attributes are the instrument
+presets' own; track presets don't have them yet, and nothing searches or filters by them before the media browser.
 
 ## Checks
 
@@ -338,6 +374,10 @@ replacement; a MIDI track routed to the chosen one of two instruments with undo 
 Instrument page, adding a track there, docking it and opening the same page in the right zone. It also counts UI project
 reads for level, pan, send and bus-volume steps with the rack visible and hidden, for routing, mute and record-enable
 changes, and checks that an instrument replacement still refreshes the rack.
+
+`tests/instrumentrack_ui_tests.cpp` (`the instrument panel sets a hosted instrument's side-chain and opens the routing
+panel`) checks the side-chain switch, the routing panel button and the context menu item of a hosted instrument with
+side-chain inputs, switching its side-chain and adding a source in the panel.
 
 The panel tests cover opening an existing window again, grouped parameter edits and undo, external value and name
 changes, independent programs and automation controls, instrument replacement, track removal, project replacement and
@@ -383,8 +423,9 @@ wheel edits, undo, external value changes and removed assignments on instrument 
 floating racks at both compact window sizes. They count project reads during gestures and external level-only changes.
 The global quick-control tests cover the instrument's own slots, value edits through `parameter.set` in one undo step
 without project reads, values following an external `parameter.set` and a changed instrument, Show All/Hide All,
-per-instrument and Previous/Next focus with wrapping, Show global quick controls for One Slot Only, the focus following
-the track selection for an instrument track, a rack return and a MIDI track routed to one, disabled controls on unloaded
+per-instrument and Previous/Next focus with wrapping and the engine's `quickControl.globalRemoteFocus` following it,
+Show global quick controls for One Slot Only, the focus following the track selection for an instrument track, a rack
+return and a MIDI track routed to one, disabled controls on unloaded
 returns, and pseudo-mode translation of the new toolbar, entry and settings menu text. The instrument panel's parameter
 context menu adds Level and Attack to the next empty and a chosen quick control slot for an instrument track and a rack
 return, one undo step each, opens the panel's Functions menu elsewhere, assigns nothing when all 8 slots are taken, and
@@ -421,7 +462,8 @@ changes, refuse taken, missing and invalid names and check the announcements. Th
 into new instrument tracks, rack instruments and replaced instruments in one undo step, keep a reselected instrument's
 sound, follow a rename and fall back to the instrument's defaults after removing, clearing or losing the preset file.
 The UI tests rename, set, clear and remove presets in the docked rack's browser and through the panel's Default Preset
-at 1024×600 and 1024×684, and step through the panel's factory programs with the previous and next buttons, with undo.
+at 1024×600 and 1024×684, step through the panel's factory programs with the previous and next buttons, with undo, and
+check that a built-in instrument's browser keeps Revert to Last Setting disabled, also after loading user presets.
 `tests/renderinplace_tests.cpp` checks that freeze/unfreeze refusal messages name standalone rack returns, while
 render-in-place retains its existing restriction.
 
@@ -440,14 +482,33 @@ hides, shows and closes two panels through the menu commands and checks their ch
 The third-party instrument tests in `tests/instrumentrack_ui_tests.cpp` scan the test plugins and check that the
 selector lists the scanned instrument while leaving the scanned effect out, searches it by name, loads it through
 `channel.set`, follows hiding and the active collection, and checks that Add Rack Instrument lists it and creates a
-return with it. Its hosted preset browser test scans the test synth with factory presets, waits for background discovery
+return with it. Another test sets up external instruments and checks that the rack's own selector lists them after the
+collection's, tagged External, finds them by the search and with the Default collection sorted, loads one through
+`channel.set`, shows it checked while loaded, names it without its prefix in the entry and in the panel's title, and
+drops it once it isn't set up any more; and that Add Rack Instrument creates a rack with one and opens its panel. Its
+hosted preset browser test uses the test synth with factory presets, waits for background discovery
 in the open browser, loads factory and saved user presets with attributes, removes a user preset, follows presets saved
-and removed by another client, and checks the disabled Rename, Default and factory Remove buttons.
+and removed by another client, and checks that Rename, Default and Remove are disabled on factory presets.
 `tests/instrumenthosting_tests.cpp` checks that `instrument.createRack` accepts an offered plugin instrument and refuses
 an effect, an unknown plugin and a hidden one, that a hosted instrument's parameters and state survive a project save
 and load and render the same in process and every hosting mode, and that its state is saved as the instrument device's
 state file in the container; `tests/pluginparameters_tests.cpp` checks that a hosted instrument's reported parameters
 are listed, set, undone and redone, survive a project round trip, and take the plugin's fresh values on a rescan.
 `tests/mcptools_tests.cpp` scans the test synth through MCP, sets a hosted instrument's Volume through `parameter.set`,
-plays a part's note and injected MIDI into it and receives what it played and its rendered audio, and loads a project
-file with a hosted instrument's state and reads the state's parameter values back.
+plays a part's note and injected MIDI into it and receives what it played and its rendered audio, loads a project file
+with a hosted instrument's state and reads the state's parameter values back, creates a standalone rack return playing a
+hosted instrument and plays a note from its MIDI track into it, and renders a latency tone beside a plain tone to check
+that instrument latency is delay-compensated, and lists, saves, loads, steps and removes its presets through its
+channel id.
+
+The hosted instrument tests run the test format's plugins in the test process: Input Options lists a multi-output
+instrument's further outputs, activates one, which adds its return's track but no rack entry, and deactivates it again;
+the preset browser loads, saves, renames, removes and makes default a hosted instrument's user presets.
+
+The generic editor test uses both a hosted instrument track and a rack instrument at 1024×600. It opens the panel from
+the Edit context menu, checks the wheel increment and both Quick Controls assignments, and switches banks from the rack
+and the panel. It checks that host and plug-in parameter edits and channel level changes issue no `parameter.list`
+calls. Before switching back from the panel, it delivers a nested parameter refresh during a query and verifies the
+panel still uses the hosted instrument's compare command. The hosted activation test checks that deactivation silences
+the main and active return outputs, preserves the two settings banks and restores playback on both outputs when
+reactivated.

@@ -91,6 +91,21 @@ namespace gnubase::time
 		return toTicks(static_cast<double>(sample) / sampleRate);
 	}
 
+	Ticks gridTicks(Samples sample, const TempoMap& tempo, double sampleRate)
+	{
+		const Ticks nearest = tempo.toTicks(sample, sampleRate);
+		for (Ticks division = 1; division <= 128; ++division)
+		{
+			if (g_ticksPerQuarter % division != 0)
+				continue;
+			const Ticks step = g_ticksPerQuarter / division;
+			const Ticks onGrid = (nearest + (step / 2)) / step * step;
+			if (tempo.toSamples(onGrid, sampleRate) == sample)
+				return onGrid;
+		}
+		return nearest;
+	}
+
 	bool TempoMap::operator==(const TempoMap& other) const
 	{
 		return std::equal(m_points.begin(), m_points.end(), other.m_points.begin(), other.m_points.end(),

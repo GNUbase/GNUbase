@@ -2,8 +2,10 @@
 #include "ui/projectfiles.h"
 
 #include "platform/log.h"
+#include "platform/text.h"
 #include "ui/localization.h"
 #include "ui/meterpanel.h"
+#include "ui/rmlui.h"
 #include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
@@ -21,9 +23,12 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <initializer_list>
+#include <iomanip>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -39,6 +44,7 @@ namespace gnubase::ui
 		constexpr const char* g_replaced = "replaced";
 		// The document that shows an error or a notice (showError, showNotice).
 		constexpr const char* g_errorDialog = "project-error.rml";
+		constexpr const char* g_startScreen = "start-screen.rml";
 		constexpr const char* g_replaceFileDialog = "replace-file.rml";
 		// The result with which a backup's progress dialog closes once the backup ended.
 		constexpr const char* g_backupDone = "done";
@@ -53,10 +59,11 @@ namespace gnubase::ui
 					focus->Blur();
 		}
 
-		const std::vector<FileFilter>& projectFilters()
+		// The project files that the OS's dialogs show, the first one selected.
+		std::vector<FileFilter> projectFilters(const StringTable& strings)
 		{
-			static const std::vector<FileFilter> filters{{"DAWproject", "dawproject"}, {"All files", "*"}};
-			return filters;
+			return {{strings.text("fileDialog.projectFileFilter"), "dawproject"},
+				{strings.text("fileDialog.allFiles"), "*"}};
 		}
 
 		// A file chosen to save a project as, with the DAWproject extension unless it has it already, in any case:
@@ -76,15 +83,16 @@ namespace gnubase::ui
 			return file.parent_path() / std::filesystem::u8path(name);
 		}
 
-		// The rows of the Hub Settings' list: value is the row's index in the list, text what it shows, and title the
-		// list's key.
-		std::string listItems(const std::vector<std::string>& texts, const std::vector<std::string>& titles)
+		// The rows of the Hub Settings' list: value is the row's index in the list, text what it shows, and key the
+		// list's key. A row whose text is user data is marked so for the pseudo-mode audit.
+		std::string listItems(const std::vector<std::string>& texts, const std::vector<std::string>& keys,
+			const std::vector<bool>& userData)
 		{
 			std::string rml;
 			for (size_t i = 0; i < texts.size(); ++i)
-				rml += "<listitem value=\"" + std::to_string(i) + "\" title=\"" +
-					Rml::StringUtilities::EncodeRml(titles[i]) + "\">" + Rml::StringUtilities::EncodeRml(texts[i]) +
-					"</listitem>";
+				rml += "<listitem value=\"" + std::to_string(i) + "\" key=\"" +
+					Rml::StringUtilities::EncodeRml(keys[i]) + "\"" + (userData[i] ? R"( data-i18n-user="")" : "") +
+					">" + Rml::StringUtilities::EncodeRml(texts[i]) + "</listitem>";
 			return rml;
 		}
 
@@ -95,9 +103,10 @@ namespace gnubase::ui
 			const char* key;
 			bool checkbox;
 		};
-		constexpr std::array<HubField, 5> g_hubFields = {{{"hub-use-default", "hub.useDefaultLocation", true},
+		constexpr std::array<HubField, 6> g_hubFields = {{{"hub-use-default", "hub.useDefaultLocation", true},
 			{"hub-default-location", "hub.defaultLocation", false}, {"hub-folder-name", "hub.projectFolderName", false},
-			{"hub-show-paths", "hub.showFilePaths", true}, {"hub-show-location", "hub.showProjectLocation", true}}};
+			{"hub-show-paths", "hub.showFilePaths", true}, {"hub-show-location", "hub.showProjectLocation", true},
+			{"hub-open-when-closing", "hub.openWhenClosingProjects", true}}};
 
 		// The hub.* settings of a settings.list result, by key.
 		Json hubSettings(const Json& list)
@@ -343,40 +352,45 @@ namespace gnubase::ui
 			return order;
 		}
 
-		// The titles of the rows of a Hub Settings list, in their order: the Projects page's lists' keys ("recent",
+		// The keys of the rows of a Hub Settings list, in their order: the Projects page's lists' keys ("recent",
 		// "templates" or a user location's path).
 		std::vector<std::string> hubList(Rml::ElementDocument& dialog, const std::string& list)
 		{
 			Rml::ElementList rows;
 			dialog.QuerySelectorAll(rows, "#" + list + " listitem");
-			std::vector<std::string> titles;
+			std::vector<std::string> keys;
 			for (const Rml::Element* row : rows)
-				titles.push_back(row->GetAttribute<Rml::String>("title", ""));
-			return titles;
+				keys.push_back(row->GetAttribute<Rml::String>("key", ""));
+			return keys;
 		}
 
 		// What a row of the Hub Settings' list of the Projects page's lists shows for its key.
-		std::string hubListText(const std::string& key)
+		std::string hubListText(const StringTable& strings, const std::string& key)
 		{
 			if (key == g_recentList)
-				return "Recent Projects";
+				return strings.text("hub.recentProjects");
 			if (key == g_templatesList)
-				return "Project Templates";
+				return strings.text("hub.projectTemplates");
 			return key;
 		}
 
 		// Shows the Projects page's lists in the Hub Settings dialog, in the order the rows hold, with the row key
 		// selected when given.
-		void showHubLists(
-			Rml::ElementDocument& dialog, const std::vector<std::string>& rows, const std::string& selected = {})
+		void showHubLists(Rml::ElementDocument& dialog, const StringTable& strings,
+			const std::vector<std::string>& rows, const std::string& selected = {})
 		{
 			if (Rml::Element* list = dialog.GetElementById("hub-lists"))
 			{
 				std::vector<std::string> texts;
+				std::vector<bool> userData;
 				texts.reserve(rows.size());
+				userData.reserve(rows.size());
 				for (const std::string& row : rows)
-					texts.push_back(hubListText(row));
-				list->SetInnerRML(listItems(texts, rows));
+				{
+					texts.push_back(hubListText(strings, row));
+					userData.push_back(row != g_recentList && row != g_templatesList);
+				}
+				list->SetInnerRML(listItems(texts, rows, userData));
 				size_t row = 0;
 				for (; row < rows.size(); ++row)
 					if (rows[row] == selected)
@@ -410,7 +424,7 @@ namespace gnubase::ui
 				return;
 			Rml::Element* parent = (*found)->GetParentNode();
 			const auto row = static_cast<size_t>(found - rows.begin());
-			const auto key = (*found)->GetAttribute<Rml::String>("title", "");
+			const auto key = (*found)->GetAttribute<Rml::String>("key", "");
 			std::optional<size_t> selected = row;
 			if (button == "hub-remove-location" && key != g_recentList && key != g_templatesList)
 			{
@@ -545,7 +559,8 @@ namespace gnubase::ui
 		}
 	}
 
-	std::string missingMedia(const Json& result)
+	// The media and freeze files the project refers to that are missing, which a save or an export left out.
+	std::string missingMedia(const StringTable& strings, const Json& result)
 	{
 		const auto found = result.find("missing");
 		if (found == result.end() || !found->is_array() || found->empty())
@@ -553,9 +568,7 @@ namespace gnubase::ui
 		std::string files;
 		for (const Json& path : *found)
 			files += (files.empty() ? "" : ", ") + path.get<std::string>();
-		return "The file was saved without the media and freeze files that are missing; it refers to them where they "
-			   "were: " +
-			files + ".";
+		return localizedRml(strings, "notices.missingMediaFiles", {{"files", files}});
 	}
 
 	ProjectFiles::ProjectFiles(KeyCommands& keys, EngineBinding& binding, MeterReader& meters, Shell& shell,
@@ -565,15 +578,13 @@ namespace gnubase::ui
 			  [this](const engine::Event& event)
 			  {
 				  m_file = event.data.at("file").get<std::string>();
+				  m_newProjectFolder.clear();
 				  autoSaveWorks();
 			  })),
 		  m_reset(binding.on("project.reset",
 			  [this](const engine::Event& event)
 			  {
 				  autoSaveWorks();
-				  // A project that createProject made comes with its own reset, before project.new answers: another one
-				  // has no folder until it is saved.
-				  m_newProjectFolder.clear();
 				  // From the reset itself, not from a project.location sent now: until that answered, Save would go by
 				  // the file of the project before, e.g. send project.save without a path for a new project.
 				  takeLocation(event.data);
@@ -590,7 +601,8 @@ namespace gnubase::ui
 				  const Json job = event.data.at("job");
 				  const std::string kind = job.at("kind").get<std::string>();
 				  if (kind != "track.freeze" && kind != "track.renderInPlace" && kind != "mixdown.export" &&
-					  kind != "mixdown.quickExport" && kind != "mixdown.queueExport")
+					  kind != "mixdown.quickExport" && kind != "mixdown.queueExport" && kind != "adm.export" &&
+					  kind != "project.createPreview")
 					  return;
 				  if (const Window* main = mainWindow())
 					  backupStarted(main->id(), engine::Result{0, {{"job", job}}, {}});
@@ -602,6 +614,12 @@ namespace gnubase::ui
 					  if (const Window* main = mainWindow())
 						  backupStarted(main->id(), result);
 			  })),
+		  m_bounceStarted(binding.onResult("event.bounce",
+			  [this](const engine::Result& result)
+			  {
+				  if (const Window* main = mainWindow(); main != nullptr && result.ok())
+					  backupStarted(main->id(), result);
+			  })),
 		  m_jobProgress(binding.on("job.progress",
 			  [this](const engine::Event& event)
 			  {
@@ -610,9 +628,29 @@ namespace gnubase::ui
 			  })),
 		  m_jobFinished(
 			  binding.on("job.finished", [this](const engine::Event& event) { backupEnded(event.data.at("job")); })),
+		  m_titleChanged(binding.on("project.titleChanged",
+			  [this](const engine::Event& event)
+			  {
+				  m_titleKnown = true;
+				  showTitle(event.data.at("name").get<std::string>(), event.data.at("modified").get<bool>());
+			  })),
 		  m_autoSaveFailed(
 			  binding.on("project.autoSaveFailed", [this](const engine::Event& event) { autoSaveFailed(event.data); })),
 		  m_autoSaved(binding.on("project.autoSaved", [this](const engine::Event&) { autoSaveWorks(); })),
+		  m_recordingFailed(binding.on("recording.failed",
+			  [this](const engine::Event& event) { recordingProblem(event.data.at("reason").get<std::string>()); })),
+		  m_recordingLost(binding.on("recording.inputLost",
+			  [this](const engine::Event& event)
+			  {
+				  if (event.data.at("frames").get<uint64_t>() > 0)
+				  {
+					  std::ostringstream seconds;
+					  seconds << std::fixed << std::setprecision(3) << event.data.at("seconds").get<double>();
+					  recordingProblem(m_strings.text("files.audioInputLost", {{"seconds", seconds.str()}}));
+				  }
+				  if (const auto events = event.data.at("midiEvents").get<uint64_t>(); events > 0)
+					  recordingProblem(m_strings.plural("files.midiInputLost", events));
+			  })),
 		  m_previewChanged(binding.on("project.previewChanged",
 			  [this](const engine::Event& event)
 			  {
@@ -629,15 +667,51 @@ namespace gnubase::ui
 					  m_createPreviewWhenClosing = value->get<bool>();
 					  m_createPreviewWhenClosingKnown = true;
 				  }
+				  if (const auto value = values.find("project.embedMedia"); value != values.end())
+				  {
+					  m_embedMedia = value->get<bool>();
+					  m_embedMediaKnown = true;
+				  }
+				  if (const auto value = values.find("project.runSetupOnCreateNewProject"); value != values.end())
+				  {
+					  m_runSetupOnCreateNewProject = value->get<bool>();
+					  m_runSetupOnCreateNewProjectKnown = true;
+				  }
 			  }))
 	{
 		readLocation();
+		m_binding.send("project.revision", Json::object(),
+			[this](const engine::Result& revision)
+			{
+				m_binding.send("project.location", Json::object(),
+					[this, modified = revision.ok() && revision.value.at("modified").get<bool>()](
+						const engine::Result& location)
+					{
+						// A project.titleChanged that came first is newer than these answers.
+						if (location.ok() && !m_titleKnown)
+							showTitle(location.value.at("name").get<std::string>(), modified);
+					});
+			});
 		m_binding.send("settings.get", {{"key", "project.createPreviewWhenClosing"}},
 			[this](const engine::Result& result)
 			{
 				// A settings.changed that came first is newer than this answer.
 				if (result.ok() && !m_createPreviewWhenClosingKnown)
 					m_createPreviewWhenClosing = result.value.at("value").get<bool>();
+			});
+		m_binding.send("settings.get", {{"key", "project.embedMedia"}},
+			[this](const engine::Result& result)
+			{
+				// A settings.changed that came first is newer than this answer.
+				if (result.ok() && !m_embedMediaKnown)
+					m_embedMedia = result.value.at("value").get<bool>();
+			});
+		m_binding.send("settings.get", {{"key", "project.runSetupOnCreateNewProject"}},
+			[this](const engine::Result& result)
+			{
+				// A settings.changed that came first is newer than this answer.
+				if (result.ok() && !m_runSetupOnCreateNewProjectKnown)
+					m_runSetupOnCreateNewProject = result.value.at("value").get<bool>();
 			});
 		m_binding.send("project.preview", Json::object(),
 			[this](const engine::Result& result)
@@ -664,7 +738,7 @@ namespace gnubase::ui
 				if (m_file.empty())
 					saveAs(window);
 				else
-					m_binding.send("project.save", Json::object(), reportFailure(window));
+					m_binding.send("project.save", {{"embedMedia", m_embedMedia}}, reportFailure(window));
 			}});
 		keys.add({"file.saveAs", "Saves the project as a file chosen in a file dialog.",
 			[this](Window& window, Rml::Element*) { saveAs(window); }});
@@ -675,7 +749,7 @@ namespace gnubase::ui
 				if (m_file.empty())
 					saveAs(window);
 				else
-					m_binding.send("project.saveNewVersion", Json::object(), reportFailure(window));
+					m_binding.send("project.saveNewVersion", {{"embedMedia", m_embedMedia}}, reportFailure(window));
 			}});
 		keys.add({"file.saveTemplate", "Saves the project as a template, named in a dialog.",
 			[this](Window& window, Rml::Element*)
@@ -708,7 +782,7 @@ namespace gnubase::ui
 			{
 				FileDialog dialog;
 				dialog.kind = FileDialogKind::Folder;
-				dialog.title = "Back up Project";
+				dialog.title = m_strings.text("fileDialog.backUpProject");
 				dialog.parent = window.id();
 				m_shell.showFileDialog(dialog,
 					[this, id = window.id()](const FileDialogResult& chosen)
@@ -717,12 +791,17 @@ namespace gnubase::ui
 							backup(*asked, chosen.files.front().u8string());
 					});
 			}});
-		keys.add({"file.revert", "Goes back to the project as it was last saved.", [this](Window& window, Rml::Element*)
-			{
-				unlessUnsaved(window,
-					[this, done = reportFailure(window)] { m_binding.send("project.revert", Json::object(), done); });
-			}});
+		keys.add({"file.revert",
+			"Goes back to the project as it was last saved, asking whether to delete or keep the audio files recorded "
+			"or created since.",
+			[this](Window& window, Rml::Element*)
+			{ unlessUnsaved(window, [this, id = window.id()] { revert(id); }); }});
 		keys.enableWhen("file.revert", [this](Window&, Rml::Element*) { return !m_file.empty(); });
+		keys.add({"file.close",
+			"Closes the project and opens the start screen, unless Open Hub When Closing Projects is off in the Hub "
+			"Settings.",
+			[this](Window& window, Rml::Element*)
+			{ unlessUnsaved(window, [this, id = window.id()] { closeProject(id); }); }});
 		// The Project menu's Project Preview items (reference manual pp. 132-133): Create, Set Preview Start to Cursor,
 		// Remove, and Create when Closing Projects, which is the user setting of that name.
 		keys.add({"project.preview.create",
@@ -755,6 +834,7 @@ namespace gnubase::ui
 		keys.bind({"Mod+S", "file.save"});
 		keys.bind({"Mod+Shift+S", "file.saveAs"});
 		keys.bind({"Mod+Alt+S", "file.saveNewVersion"});
+		keys.bind({"Mod+W", "file.close"});
 		keys.bind({"Mod+Q", "file.quit"});
 	}
 
@@ -762,6 +842,8 @@ namespace gnubase::ui
 	{
 		m_shell.onQuitRequest({});
 		m_shell.onSignalQuit({});
+		if (const Window* main = mainWindow())
+			main->context().RemoveEventListener(g_fileDropEvent, this, true);
 		dropWaitingError();
 		if (Rml::Element* dialog = m_dialog.get())
 		{
@@ -781,10 +863,47 @@ namespace gnubase::ui
 			}
 	}
 
+	void ProjectFiles::openStartup(Window& window)
+	{
+		const WindowId id = window.id();
+		m_binding.send("settings.get", {{"key", "project.openLastProjectOnStartup"}},
+			[this, id](const engine::Result& setting)
+			{
+				Window* window = m_shell.find(id);
+				if (window == nullptr)
+					return;
+				if (!setting.ok() || !setting.value.at("value").get<bool>())
+				{
+					openStartScreen(*window);
+					return;
+				}
+				m_binding.send("project.recent", Json::object(),
+					[this, id](const engine::Result& recent)
+					{
+						Window* window = m_shell.find(id);
+						if (window == nullptr)
+							return;
+						std::string file;
+						if (recent.ok() && !recent.value.at("projects").empty())
+						{
+							const Json& project = recent.value.at("projects").front();
+							if (project.at("exists").get<bool>())
+								file = project.at("file").get<std::string>();
+						}
+						if (file.empty())
+						{
+							openStartScreen(*window);
+							return;
+						}
+						m_binding.send("project.load", {{"path", file}}, reportFailure(*window));
+					});
+			});
+	}
+
 	void ProjectFiles::openStartScreen(Window& window)
 	{
 		openDialog(
-			window.id(), "start-screen.rml",
+			window.id(), g_startScreen,
 			[this](Rml::ElementDocument* dialog)
 			{
 				if (dialog == nullptr)
@@ -917,11 +1036,38 @@ namespace gnubase::ui
 							localizedRml(m_strings, "files.deleteProjectNamed", {{"file", file}}), "project.deleteFile",
 							{{"file", file}});
 				}
+				else if (result == "cancel" && !m_quitting)
+				{
+					projectKept();
+				}
 			});
+	}
+
+	void ProjectFiles::projectKept()
+	{
+		if (m_startScreenLeft)
+			m_startScreenLeft();
+	}
+
+	bool ProjectFiles::startScreenComing() const
+	{
+		return m_startScreenComing ||
+			std::any_of(m_waitingDialogs.begin(), m_waitingDialogs.end(),
+				[](const WaitingDialog& waiting) { return std::string_view(waiting.file) == g_startScreen; });
+	}
+
+	void ProjectFiles::leadsToStartScreen(const Rml::ElementDocument* dialog)
+	{
+		m_leadsToStartScreen = dialog != nullptr;
+		if (dialog != nullptr || m_quitting)
+			return;
+		m_startScreenComing = false;
+		projectKept();
 	}
 
 	std::function<void(const engine::Result&)> ProjectFiles::thenStartScreen(Window& window)
 	{
+		m_startScreenComing = true;
 		return [this, done = reportFailure(window), id = window.id()](const engine::Result& result)
 		{
 			done(result);
@@ -932,8 +1078,13 @@ namespace gnubase::ui
 
 	void ProjectFiles::reopenStartScreen(WindowId id)
 	{
-		if (Window* window = m_shell.find(id); window != nullptr && !m_quitting)
+		m_startScreenComing = false;
+		if (m_quitting)
+			return;
+		if (Window* window = m_shell.find(id))
 			openStartScreen(*window);
+		else
+			projectKept();
 	}
 
 	void ProjectFiles::askRename(Window& window, const std::string& title, const std::string& label,
@@ -941,18 +1092,30 @@ namespace gnubase::ui
 	{
 		openDialog(
 			window.id(), "save-template.rml",
-			[name, title, label](Rml::ElementDocument* dialog)
+			[this, name, title, label](Rml::ElementDocument* dialog)
 			{
+				leadsToStartScreen(dialog);
 				if (dialog == nullptr)
 					return;
+				dialog->SetTitle(title);
 				if (Rml::Element* titlebar = dialog->QuerySelector(".dialog-titlebar"))
 					titlebar->SetInnerRML(Rml::StringUtilities::EncodeRml(title));
 				if (Rml::Element* caption = dialog->GetElementById("template-name-label"))
 					caption->SetInnerRML(Rml::StringUtilities::EncodeRml(label));
 				if (Rml::Element* attributes = dialog->GetElementById("template-attributes"))
 					attributes->SetClass("hidden", true); // only Save as Template has them
+				const auto setHelp = [this, dialog](const char* id, const char* key)
+				{
+					if (Rml::Element* element = dialog->GetElementById(id))
+						element->SetAttribute("help", m_strings.text(key));
+				};
+				dialog->SetAttribute("help", m_strings.text("help.dialog.rename"));
+				setHelp("save-template-cancel", "help.dialog.rename.cancel");
+				setHelp("save-template-ok", "help.dialog.rename.ok");
 				if (auto* field = dynamic_cast<Rml::ElementFormControlInput*>(dialog->GetElementById("template-name")))
 				{
+					field->SetAttribute("title", label);
+					field->SetAttribute("help", m_strings.text("help.dialog.rename.name"));
 					field->SetValue(name);
 					field->Focus();
 					field->Select(); // typing replaces the name
@@ -981,10 +1144,12 @@ namespace gnubase::ui
 	{
 		openDialog(
 			window.id(), "delete-template.rml",
-			[title, message](Rml::ElementDocument* dialog)
+			[this, title, message](Rml::ElementDocument* dialog)
 			{
+				leadsToStartScreen(dialog);
 				if (dialog == nullptr)
 					return;
+				dialog->SetTitle(title);
 				if (Rml::Element* titlebar = dialog->QuerySelector(".dialog-titlebar"))
 					titlebar->SetInnerRML(Rml::StringUtilities::EncodeRml(title));
 				if (Rml::Element* text = dialog->GetElementById("delete-template-message"))
@@ -1458,19 +1623,17 @@ namespace gnubase::ui
 			unlessUnsaved(window,
 				[this, parameters, folder, id = window.id(), done = reportFailure(window)]
 				{
-					std::error_code error;
-					std::filesystem::create_directories(folder, error);
-					if (error)
-					{
-						showError(id, "The project folder " + folder.u8string() + " can't be made: " + error.message());
-						return;
-					}
-					m_binding.send("project.new", parameters,
-						[this, folder, done](const engine::Result& result)
+					Json created = parameters;
+					created["folder"] = folder.u8string();
+					m_binding.send("project.new", created,
+						[this, id, done](const engine::Result& result)
 						{
 							done(result);
-							if (result.ok())
-								m_newProjectFolder = folder;
+							if (!result.ok())
+								return;
+							if (m_runSetupOnCreateNewProject && m_openProjectSetup)
+								if (Window* window = m_shell.find(id); window != nullptr)
+									m_openProjectSetup(*window);
 						});
 				});
 		};
@@ -1482,7 +1645,7 @@ namespace gnubase::ui
 		// Asks for the project folder (reference manual p. 120); Cancel goes back to the start screen.
 		FileDialog dialog;
 		dialog.kind = FileDialogKind::Folder;
-		dialog.title = "Select Project Folder";
+		dialog.title = m_strings.text("fileDialog.selectProjectFolder");
 		dialog.parent = window.id();
 		dialog.location = std::filesystem::u8path(m_hub.value("hub.defaultLocation", std::string()));
 		m_shell.showFileDialog(dialog,
@@ -1502,23 +1665,25 @@ namespace gnubase::ui
 
 	void ProjectFiles::openHubSettings(Window& window)
 	{
+		m_startScreenComing = true;
 		openDialog(
 			window.id(), "hub-settings.rml",
 			[this](Rml::ElementDocument* dialog)
 			{
+				leadsToStartScreen(dialog);
 				if (dialog == nullptr)
 					return;
 				dialog->AddEventListener(Rml::EventId::Click, this);
 				const Rml::ObserverPtr<Rml::Element> shown = dialog->GetObserverPtr();
 				m_binding.send("settings.list", Json::object(),
-					[shown](const engine::Result& settings)
+					[shown, this](const engine::Result& settings)
 					{
 						if (auto* document = dynamic_cast<Rml::ElementDocument*>(shown.get());
 							document != nullptr && settings.ok())
 						{
 							const Json hub = hubSettings(settings.value);
 							showHubFields(*document, hub);
-							showHubLists(*document, projectsPageOrder(hub));
+							showHubLists(*document, m_strings, projectsPageOrder(hub));
 						}
 					});
 			},
@@ -1546,7 +1711,7 @@ namespace gnubase::ui
 			return;
 		FileDialog browse;
 		browse.kind = FileDialogKind::Folder;
-		browse.title = "Default Location";
+		browse.title = m_strings.text("start.defaultLocation");
 		browse.location = std::filesystem::u8path(field->GetValue());
 		browse.parent = windowOf(m_shell, dialog);
 		m_shell.showFileDialog(browse,
@@ -1562,10 +1727,10 @@ namespace gnubase::ui
 	{
 		FileDialog add;
 		add.kind = FileDialogKind::Folder;
-		add.title = "Add User Location";
+		add.title = m_strings.text("hub.addUserLocationTitle");
 		add.parent = windowOf(m_shell, dialog);
 		m_shell.showFileDialog(add,
-			[shown = dialog.GetObserverPtr()](const FileDialogResult& chosen)
+			[shown = dialog.GetObserverPtr(), this](const FileDialogResult& chosen)
 			{
 				auto* document = dynamic_cast<Rml::ElementDocument*>(shown.get());
 				if (document == nullptr || chosen.files.empty())
@@ -1574,7 +1739,7 @@ namespace gnubase::ui
 				const std::string location = chosen.files.front().u8string();
 				if (std::find(rows.begin(), rows.end(), location) == rows.end())
 					rows.push_back(location);
-				showHubLists(*document, rows, location);
+				showHubLists(*document, m_strings, rows, location);
 			});
 	}
 
@@ -1740,16 +1905,26 @@ namespace gnubase::ui
 		const Json& state = job.at("state");
 		if (state == "failed")
 		{
-			// The event display reports Close Gaps failures in its edit-refused notification.
-			if (job.at("kind") != "event.closeGaps")
+			// The event display reports Close Gaps and Bounce Selection failures in its edit-refused notification.
+			if (job.at("kind") != "event.closeGaps" && job.at("kind") != "event.bounce")
 				showError(window, job.at("error").get<std::string>());
 			return;
 		}
 		if (state != "done")
 			return; // cancelled: as the user asked
-		if (job.at("kind") != "project.backup")
-			return;
 		const Json& result = job.at("result");
+		if (job.at("kind") != "project.backup")
+		{
+			// A render goes on without the files that were missing before it, but not without a word (#3195).
+			std::string list;
+			for (const Json& path : result.value("missingFiles", Json::array()))
+				list +=
+					(list.empty() ? "" : ", ") + std::filesystem::u8path(path.get<std::string>()).filename().u8string();
+			if (!list.empty())
+				showError(window,
+					"These audio files are missing, so the rendered audio has silence in their place: " + list + ".");
+			return;
+		}
 		std::string problems;
 		if (const Json& missing = result.at("missing"); !missing.empty())
 		{
@@ -1837,6 +2012,7 @@ namespace gnubase::ui
 			m_dialog = dialog->GetObserverPtr();
 			m_closed = std::move(next.closed);
 			m_autoSaveErrorOpen = false;
+			m_leadsToStartScreen = false;
 			if (next.shown)
 				next.shown(dialog);
 		}
@@ -1863,6 +2039,11 @@ namespace gnubase::ui
 	// event and unloading, and the dialogs that keep a failed auto save's error away hiding or unloading.
 	void ProjectFiles::ProcessEvent(Rml::Event& event)
 	{
+		if (event.GetType() == g_fileDropEvent)
+		{
+			dropped(event);
+			return;
+		}
 		if (event.GetId() == Rml::EventId::Unload && cancelBackupOf(event.GetCurrentElement()))
 			return;
 		if (event.GetId() == Rml::EventId::Hide || event.GetId() == Rml::EventId::Unload)
@@ -1871,11 +2052,18 @@ namespace gnubase::ui
 			// next update and calls OnDetach on its listeners then, which may be after the teardown (#985).
 			if (event.GetId() == Rml::EventId::Unload)
 				event.GetCurrentElement()->RemoveEventListener(Rml::EventId::Unload, this);
+			// Still the open dialog, it goes with its window: closing it would have reset m_dialog, and called
+			// m_closed, which opens the start screen again.
+			const bool gone = event.GetId() == Rml::EventId::Unload && event.GetCurrentElement() == m_dialog.get();
+			if (gone && m_leadsToStartScreen)
+				m_startScreenComing = false;
 			// The dialog is still in its context while it unloads.
 			m_shell.post(
-				[this]
+				[this, gone]
 				{
 					openWaiting();
+					if (gone && !m_quitting)
+						projectKept();
 					showWaitingError();
 				});
 			return;
@@ -2019,6 +2207,16 @@ namespace gnubase::ui
 			});
 	}
 
+	void ProjectFiles::showTitle(const std::string& name, bool modified)
+	{
+		m_shell.setTitles(
+			[this, project = modified ? name + "*" : name](const std::string& own, bool main)
+			{
+				return main ? m_strings.text("window.mainTitle", {{"project", project}})
+							: m_strings.text("window.title", {{"window", own}, {"project", project}});
+			});
+	}
+
 	void ProjectFiles::takeLocation(const Json& location)
 	{
 		const auto field = [&location](const char* key)
@@ -2027,7 +2225,34 @@ namespace gnubase::ui
 			return value.is_string() ? value.get<std::string>() : std::string();
 		};
 		m_file = field("file");
+		m_newProjectFolder = m_file.empty() ? std::filesystem::u8path(field("folder")) : std::filesystem::path();
 		m_autoSaveOf = field("autoSaveOf");
+		if (const Json& warnings = location.at("warnings"); !warnings.empty())
+			showLoadWarnings(warnings);
+	}
+
+	void ProjectFiles::showLoadWarnings(const Json& warnings)
+	{
+		std::string lines;
+		for (const Json& warning : warnings)
+			lines +=
+				"<div data-i18n-user=\"\">" + Rml::StringUtilities::EncodeRml(warning.get<std::string>()) + "</div>";
+		// The dialog that opened the project may still be closing.
+		m_shell.post(
+			// NOLINTNEXTLINE(bugprone-exception-escape): only MSVC's std::string; out of memory only
+			[this, lines]
+			{
+				if (const Window* main = mainWindow(); main != nullptr)
+					openDialog(
+						main->id(), "load-warnings.rml",
+						[lines](Rml::ElementDocument* dialog)
+						{
+							if (Rml::Element* list =
+									dialog != nullptr ? dialog->GetElementById("load-warnings-list") : nullptr)
+								list->SetInnerRML(lines);
+						},
+						[](Rml::ElementDocument&, const std::string&) {});
+			});
 	}
 
 	std::function<void(const engine::Result&)> ProjectFiles::reportFailure(Window& window)
@@ -2036,27 +2261,28 @@ namespace gnubase::ui
 		{
 			if (!result.ok())
 				showError(id, result.error);
-			else if (const std::string missing = missingMedia(result.value); !missing.empty())
-				showNotice(id, "notices.missingMedia", missing);
+			else if (const std::string missing = missingMedia(m_strings, result.value); !missing.empty())
+				showNotice(id, "notices.missingMedia", missing, true);
 		};
 	}
 
-	void ProjectFiles::showError(WindowId window, const std::string& error)
+	void ProjectFiles::showError(WindowId window, const std::string& error, std::function<void()> then)
 	{
 		logging::warning("Project handling: {}", error);
-		openError(window, error, false);
+		openError(window, error, false, 0, std::move(then));
 	}
 
-	void ProjectFiles::showNotice(WindowId window, const std::string& titleId, const std::string& message)
+	void ProjectFiles::showNotice(WindowId window, const std::string& titleId, const std::string& message, bool markup)
 	{
 		// The dialog that asked may still be closing.
 		m_shell.post(
 			// NOLINTNEXTLINE(bugprone-exception-escape): only MSVC's std::string; out of memory only
-			[this, window, title = m_strings.text(titleId), message]
+			[this, window, title = m_strings.text(titleId), message, markup]
 			{
 				openDialog(
 					window, g_errorDialog,
-					[title, message](Rml::ElementDocument* dialog)
+					// NOLINTNEXTLINE(bugprone-exception-escape): only MSVC's std::string; out of memory only
+					[title, message, markup](Rml::ElementDocument* dialog)
 					{
 						if (dialog == nullptr)
 							return;
@@ -2065,18 +2291,64 @@ namespace gnubase::ui
 							heading->SetInnerRML(Rml::StringUtilities::EncodeRml(title));
 						}
 						if (Rml::Element* text = dialog->GetElementById("project-error-message"))
-							text->SetInnerRML(Rml::StringUtilities::EncodeRml(message));
+							text->SetInnerRML(markup ? message : Rml::StringUtilities::EncodeRml(message));
 					},
 					[](Rml::ElementDocument&, const std::string&) {});
 			});
 	}
 
-	void ProjectFiles::openError(WindowId window, const std::string& error, bool autoSave, uint64_t failure)
+	void ProjectFiles::recordingProblem(const std::string& message)
+	{
+		const auto show = [this](Rml::Element* dialog)
+		{
+			if (Rml::Element* text = dialog != nullptr ? dialog->GetElementById("project-error-message") : nullptr)
+				text->SetInnerRML(Rml::StringUtilities::EncodeRml(m_recordingProblems));
+		};
+		const Window* main = mainWindow();
+		if (main == nullptr)
+			return;
+		const bool first = m_recordingProblems.empty();
+		m_recordingProblems += (first ? "" : "\n") + message;
+		if (!first)
+		{
+			show(m_recordingNotice.get()); // or it is still to open
+			return;
+		}
+		const auto read = [this]
+		{
+			m_recordingProblems.clear();
+			for (const std::function<void()>& next : std::exchange(m_afterRecordingNotice, {}))
+				next();
+		};
+		// The dialog that asked may still be closing.
+		m_shell.post(
+			[this, window = main->id(), show, read]
+			{
+				openDialog(
+					window, g_errorDialog,
+					[this, show, read](Rml::ElementDocument* dialog)
+					{
+						if (dialog == nullptr)
+						{
+							read();
+							return;
+						}
+						m_recordingNotice = dialog->GetObserverPtr();
+						if (Rml::Element* heading = dialog->GetElementById("project-error-title"))
+							heading->SetInnerRML(Rml::StringUtilities::EncodeRml(m_strings.text("notices.recording")));
+						show(dialog);
+					},
+					[read](Rml::ElementDocument&, const std::string&) { read(); });
+			});
+	}
+
+	void ProjectFiles::openError(
+		WindowId window, const std::string& error, bool autoSave, uint64_t failure, std::function<void()> then)
 	{
 		// The dialog that asked may still be closing.
 		m_shell.post(
 			// NOLINTNEXTLINE(bugprone-exception-escape): only MSVC's std::string; out of memory only
-			[this, window, error, autoSave, failure, worked = m_autoSaveWorked]
+			[this, window, error, autoSave, failure, then = std::move(then), worked = m_autoSaveWorked]
 			{
 				if (autoSave && worked != m_autoSaveWorked)
 					return; // an auto save succeeded or the project was saved or opened since it failed
@@ -2096,10 +2368,14 @@ namespace gnubase::ui
 				// Any other error waits for the project dialog that is open.
 				openDialog(
 					window, g_errorDialog,
-					[this, error, autoSave](Rml::ElementDocument* dialog)
+					[this, error, autoSave, then](Rml::ElementDocument* dialog)
 					{
-						if (dialog == nullptr)
-							return; // an auto save's error shows at the next failure instead
+						if (dialog == nullptr) // an auto save's error shows at the next failure instead
+						{
+							if (then)
+								then();
+							return;
+						}
 						if (Rml::Element* message = dialog->GetElementById("project-error-message"))
 							message->SetInnerRML(Rml::StringUtilities::EncodeRml(error));
 						if (autoSave)
@@ -2109,11 +2385,15 @@ namespace gnubase::ui
 							dropWaitingError(); // an older one
 						}
 					},
-					[this, autoSave](Rml::ElementDocument&, const std::string& result)
+					[this, autoSave, then](Rml::ElementDocument&, const std::string& result)
 					{
 						// Shown again at the next failure if another dialog took its place.
 						if (autoSave && result == g_replaced)
 							m_autoSaveFailureShown = false;
+						if (then)
+							then();
+						else if (!autoSave)
+							projectKept(); // the error may be that the start screen's project didn't open
 					},
 					!autoSave);
 			});
@@ -2194,13 +2474,47 @@ namespace gnubase::ui
 		Window& window, std::function<void()> action, std::function<void(Rml::ElementDocument*)> asked)
 	{
 		endTyping(m_shell); // a note being typed is a change too
-		const uint64_t question = ++m_questions;
+		m_binding.send("recording.finish", Json::object(),
+			[this, question = ++m_questions, id = window.id(), action = std::move(action), asked = std::move(asked)](
+				const engine::Result& recording)
+			{
+				if (!recording.ok())
+				{
+					// Lock Record: the user stops or unlocks it first. The project stays open.
+					if (asked)
+						asked(nullptr);
+					m_shell.raise(id);
+					showError(id,
+						recording.error.find("locked") != std::string::npos ? m_strings.text("files.recordingLocked")
+																			: recording.error);
+					return;
+				}
+				if (!recording.value.at("finished").get<bool>())
+					recordingProblem(m_strings.text("files.recordingUnfinished"));
+				const auto ask = [this, question, id, action, asked] { askUnsaved(question, id, action, asked); };
+				if (m_recordingProblems.empty())
+					ask();
+				else
+					m_afterRecordingNotice.emplace_back(ask);
+			});
+	}
+
+	void ProjectFiles::askUnsaved(
+		uint64_t question, WindowId id, std::function<void()> action, std::function<void(Rml::ElementDocument*)> asked)
+	{
 		m_binding.send("project.revision", Json::object(),
-			[this, question, id = window.id(), action = std::move(action), asked = std::move(asked)](
-				const engine::Result& result)
+			[this, question, id, action = std::move(action), asked = std::move(asked)](const engine::Result& result)
 			{
 				if (!result.ok() || !result.value.at("modified").get<bool>())
 				{
+					if (!m_recordingProblems.empty())
+					{
+						// recording.add, which ran after recording.finish, refused a take, such as a locked track's:
+						// the user reads that before the action closes the project, which is asked about again then.
+						m_afterRecordingNotice.emplace_back(
+							[this, question, id, action, asked] { askUnsaved(question, id, action, asked); });
+						return;
+					}
 					if (asked)
 						asked(nullptr);
 					action();
@@ -2251,10 +2565,12 @@ namespace gnubase::ui
 										}
 									});
 							},
-							[action](Rml::ElementDocument&, const std::string& answer)
+							[this, id, action](Rml::ElementDocument&, const std::string& answer)
 							{
 								if (answer == "ok")
-									action();
+									discardProject(id, action);
+								else
+									projectKept();
 							});
 					});
 			});
@@ -2298,6 +2614,7 @@ namespace gnubase::ui
 				waiting->shown(nullptr);
 			waiting = m_waitingDialogs.erase(waiting);
 		}
+		m_startScreenComing = false;
 		m_quitting = true; // again: the asked of a question that went may have cleared it
 		// Quitting closes every window, so it waits until the event that asked for it is done with them.
 		unlessUnsaved(
@@ -2321,15 +2638,19 @@ namespace gnubase::ui
 			return;
 		m_signalQuitting = true;
 		endTyping(m_shell);
-		m_binding.send("project.autoSave", Json::object(),
-			[this](const engine::Result&) { m_shell.post([this] { m_shell.quit(); }); });
+		m_binding.send("recording.finish", {{"confirmed", true}},
+			[this](const engine::Result&)
+			{
+				m_binding.send("project.autoSave", Json::object(),
+					[this](const engine::Result&) { m_shell.post([this] { m_shell.quit(); }); });
+			});
 	}
 
 	void ProjectFiles::open(Window& window)
 	{
 		FileDialog dialog;
-		dialog.title = "Open Project";
-		dialog.filters = projectFilters();
+		dialog.title = m_strings.text("fileDialog.openProject");
+		dialog.filters = projectFilters(m_strings);
 		dialog.parent = window.id();
 		if (!m_file.empty())
 			dialog.location = std::filesystem::u8path(m_file).parent_path();
@@ -2338,7 +2659,10 @@ namespace gnubase::ui
 			{
 				Window* window = m_shell.find(id);
 				if (chosen.files.empty() || window == nullptr)
+				{
+					projectKept();
 					return;
+				}
 				const std::string file = chosen.files.front().u8string();
 				unlessUnsaved(*window, [this, file, done = reportFailure(*window)]
 					{ m_binding.send("project.load", {{"path", file}}, done); });
@@ -2351,13 +2675,206 @@ namespace gnubase::ui
 			[this, file, done = reportFailure(window)] { m_binding.send("project.load", {{"path", file}}, done); });
 	}
 
+	void ProjectFiles::takeDrops()
+	{
+		// Before the document under the mouse gets them.
+		if (const Window* main = mainWindow())
+			main->context().AddEventListener(g_fileDropEvent, this, true);
+	}
+
+	void ProjectFiles::dropped(Rml::Event& event)
+	{
+		std::istringstream files(event.GetParameter<Rml::String>("files", ""));
+		std::string project;
+		for (std::string file; project.empty() && std::getline(files, file);)
+			if (text::asciiLower(std::filesystem::u8path(file).extension().u8string()) == ".dawproject")
+				project = file;
+		if (project.empty())
+			return;
+		event.StopImmediatePropagation();
+		if (Rml::Element* dialog = m_dialog.get())
+		{
+			if (dialog->GetElementById("start-screen") == nullptr)
+				return;
+			closeDialog(g_replaced); // not left with the open project kept (projectKept): the dropped one opens
+		}
+		if (Window* main = mainWindow())
+			openFile(*main, project);
+	}
+
+	void ProjectFiles::closeProject(WindowId window)
+	{
+		m_startScreenComing = true; // before the project.reset that project.close emits
+		m_binding.send("project.close", Json::object(),
+			[this, window](const engine::Result& result)
+			{
+				if (!result.ok())
+				{
+					m_startScreenComing = false;
+					showError(window, result.error);
+					return;
+				}
+				// The empty project stands for no project open, as the one GNUbase started with (showStereoOutput).
+				m_binding.send("project.revision", Json::object(),
+					[this](const engine::Result& revision)
+					{
+						m_startScreenComing = false;
+						if (revision.ok())
+							m_startProject = revision.value.at("project");
+					});
+				// Open Hub When Closing Projects (reference manual p. 125).
+				m_binding.send("settings.get", {{"key", "hub.openWhenClosingProjects"}},
+					[this](const engine::Result& setting)
+					{
+						if (setting.ok() && !setting.value.at("value").get<bool>())
+							return;
+						// In the main window, as the window that asked may go with the project, like an editor's.
+						if (Window* main = mainWindow(); main != nullptr && !m_quitting)
+						{
+							m_shell.raise(main->id());
+							openStartScreen(*main);
+						}
+					});
+			});
+	}
+
+	void ProjectFiles::revert(WindowId window)
+	{
+		m_binding.send("project.newFiles", Json::object(),
+			[this, window](const engine::Result& result)
+			{
+				if (!result.ok())
+				{
+					showError(window, result.error);
+					return;
+				}
+				const Json files = result.value.at("files");
+				if (files.empty())
+				{
+					sendRevert(window, false, files);
+					return;
+				}
+				askNewFiles(window, files, false,
+					// NOLINTNEXTLINE(bugprone-exception-escape): only MSVC's copy of the Json; out of memory only
+					[this, window, files](bool deleteThem) { sendRevert(window, deleteThem, files); });
+			});
+	}
+
+	void ProjectFiles::askNewFiles(
+		WindowId window, const Json& files, bool ofUnsaved, std::function<void(bool deleteThem)> answered)
+	{
+		openDialog(
+			window, "revert-files.rml",
+			// NOLINTNEXTLINE(bugprone-exception-escape): only MSVC's copy of the Json; out of memory only
+			[this, files, ofUnsaved](Rml::ElementDocument* dialog)
+			{
+				if (dialog == nullptr)
+					return;
+				const auto show = [dialog](const char* id, const std::string& rml)
+				{
+					if (Rml::Element* element = dialog->GetElementById(id))
+						element->SetInnerRML(rml);
+				};
+				if (ofUnsaved)
+				{
+					show("revert-files-title", Rml::StringUtilities::EncodeRml(m_strings.text("files.unsavedTitle")));
+					show("revert-files-question",
+						Rml::StringUtilities::EncodeRml(m_strings.text("files.unsavedFilesQuestion")));
+				}
+				std::string names;
+				for (const Json& file : files)
+					names += "<div data-i18n-user=\"\">" +
+						Rml::StringUtilities::EncodeRml(
+							std::filesystem::u8path(file.get<std::string>()).filename().u8string()) +
+						"</div>";
+				show("revert-files-list", names);
+			},
+			[this, answered = std::move(answered)](Rml::ElementDocument&, const std::string& answer)
+			{
+				if (answer == "delete" || answer == "keep")
+					answered(answer == "delete");
+				else
+					projectKept();
+			});
+	}
+
+	namespace
+	{
+		// The files that project.close or project.revert couldn't delete; empty for none.
+		std::string failedFiles(const Json& result)
+		{
+			std::string failed;
+			for (const Json& file : result.at("failed"))
+				failed += (failed.empty() ? "" : ", ") + file.get<std::string>();
+			return failed;
+		}
+	}
+
+	void ProjectFiles::discardProject(WindowId window, const std::function<void()>& action)
+	{
+		if (m_newProjectFolder.empty()) // it has a file, or its recordings stay in the user's folder
+		{
+			action();
+			return;
+		}
+		m_binding.send("project.newFiles", Json::object(),
+			[this, window, action](const engine::Result& result)
+			{
+				if (!result.ok() || result.value.at("files").empty())
+				{
+					action();
+					return;
+				}
+				const Json files = result.value.at("files");
+				askNewFiles(window, files, true,
+					// NOLINTNEXTLINE(bugprone-exception-escape): only MSVC's copy of the Json; out of memory only
+					[this, window, files, action](bool deleteThem)
+					{
+						if (!deleteThem)
+						{
+							action();
+							return;
+						}
+						// Or what action opens: nothing asks about the empty project between.
+						m_startScreenComing = true;
+						m_binding.send("project.close", {{"deleteNewFiles", true}, {"files", files}},
+							[this, window, action](const engine::Result& closed)
+							{
+								m_startScreenComing = false;
+								if (!closed.ok())
+									showError(window, closed.error);
+								else if (const std::string failed = failedFiles(closed.value); !failed.empty())
+									// The project is closed. What follows, such as quitting, waits until the user saw
+									// it.
+									showError(window,
+										"The project is closed, but these files can't be deleted: " + failed, action);
+								else
+									action();
+							});
+					});
+			});
+	}
+
+	void ProjectFiles::sendRevert(WindowId window, bool deleteNewFiles, const Json& files)
+	{
+		// Only the files that the dialog named: what became new while it was open stays.
+		m_binding.send("project.revert", {{"deleteNewFiles", deleteNewFiles}, {"files", files}},
+			[this, window](const engine::Result& result)
+			{
+				if (!result.ok())
+					showError(window, result.error);
+				else if (const std::string failed = failedFiles(result.value); !failed.empty())
+					showError(window, "The project is reverted, but these files can't be deleted: " + failed);
+			});
+	}
+
 	void ProjectFiles::saveAs(Window& window)
 	{
 		endTyping(m_shell);
 		FileDialog dialog;
 		dialog.kind = FileDialogKind::Save;
-		dialog.title = "Save Project As";
-		dialog.filters = projectFilters();
+		dialog.title = m_strings.text("fileDialog.saveProjectAs");
+		dialog.filters = projectFilters(m_strings);
 		dialog.parent = window.id();
 		// A project opened from an auto save proposes the project file it was made of, which the OS's dialog asks
 		// before it replaces.
@@ -2376,7 +2893,7 @@ namespace gnubase::ui
 					return;
 				const std::filesystem::path& named = chosen.files.front();
 				const std::filesystem::path file = withProjectExtension(named);
-				const Json save = {{"path", file.u8string()}};
+				const Json save = {{"path", file.u8string()}, {"embedMedia", m_embedMedia}};
 				// The dialog asked before it replaces the file it named, but not about the file that GNUbase makes of
 				// that name, such as Song.dawproject for "Song." or "Song", as the dialogs of Linux check the name as
 				// typed (#798).

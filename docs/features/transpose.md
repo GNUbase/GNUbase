@@ -27,6 +27,12 @@ transpose events and controls, and MIDI parts and audio events that follow it or
   global transposition as a MIDI part's transpose does, also while the event is Independent, and Keep Transpose in
   Octave Range folds it with the rest. `project.get` gives each audio event `rootKeyTranspose` too, as each part.
   `event.glue` refuses audio events that transpose differently by their own Transpose.
+- **Media library tags** (p. 421): an audio event that `audioFile.import` makes from a file that the
+  [media library](media-library.md) tags as drums or effects (a word of its `category` or `subCategory` starts with
+  drum, percussion or effect, or is FX or SFX, except chromatic percussion) starts with Global Transpose Independent.
+  `audioEvent.add` takes `globalTranspose` too, so that the import sets it as it adds the event; the tags come from the
+  loaded library, also while it is kept in memory without a settings folder, and a file the library doesn't know or
+  doesn't tag follows.
 - **The pool's Key column** (#1555, p. 417): `clip.set` `rootKey` gives every audio event that plays the clip that
   root key, also those in inactive track versions; `pool.get` gives each clip `rootKey`, the root key its audio events
   share (`""` when they have none or differ), `rootKeysDiffer` (they differ) and `audioEvents`, how many play it
@@ -72,9 +78,10 @@ semitones from the event's start and from each transpose event within it, in the
 it through the warp map of a warped event or an identity map of a plain one, with the clip's warp preset, clamped to the
 real-time range of 24 semitones. The stretcher's latency depends on the pitch, so the reader starts over at each point
 with the pitch from there on, as [warp.md](warp.md) says, and crossfades the run it ends into the new one over 5 ms, so
-that sustained audio doesn't click there (#1564). An event that nothing can shift, without a Transpose of its own and
-Independent or without a root key step and transpose events, gets no warp or pitch map at all (#1555), so a project
-without global transposition pays nothing for it; it plays its file as before.
+that sustained audio doesn't click there (#1564). After a seek an event plays the same whatever played before (#3145).
+An event that nothing can shift, without a Transpose of its own and Independent or without a root key step and transpose
+events, gets no warp or pitch map at all (#1555), so a project without global transposition pays nothing for it; it
+plays its file as before.
 
 What following the root key costs, `gnubase-bench --case transposedEvents` ([performance.md](performance.md)): 16 and 64
 mono audio events in C on tracks of their own, played as they are and in a project in D, each render in a process of its
@@ -156,10 +163,19 @@ Independent; a MIDI part and an audio event in different keys selected together 
 key shown changes and after its undo.
 `tests/poolpanel_tests.cpp`: the pool's Key column, its options filled once it is used, differing keys cleared with
 "-", and disabled for a clip without audio events; View/Attributes' Root Key showing it.
+`tests/medialibrary_tests.cpp`: which category and subCategory tags name drums or effects by their words, such as
+Drum&Percussion, FX Loops and SFX, and not Chromatic Percussion.
+`tests/audioimport_tests.cpp`: audio events imported from files the media library tags as drums or effects, by category
+or subCategory, start Independent also without a settings folder, and those whose tag is taken away or says something
+else follow.
+`tests/rexfile_tests.cpp`: the slices of a REX loop tagged as drums or effects start Independent, and those of an
+untagged one follow.
+`tests/mediarack_ui_tests.cpp`: files tagged as drums or effects go into the project Independent by double click and by
+drag and drop, while an untagged file follows.
 
 ## Not yet
 
-Ready-made events tagged as drums or effects set to Independent (p. 421), which waits for media files to have tags (the
-media browser, #196, then #1735); live
-MIDI input through the transpose track; the transpose track's controls in the
-track controls dialog; selecting several transpose events and the Delete key.
+MIDI parts made from MIDI files that the media library tags as drums or effects, and events made from the pool
+(`pool.insert`, and dragging a clip or region), which follow Global Transpose even when the file is tagged; live MIDI
+input through the transpose track; the transpose track's controls in the track controls dialog; selecting several
+transpose events and the Delete key.

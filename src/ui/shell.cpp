@@ -10,6 +10,7 @@
 #include <RmlUi/Core/ElementDocument.h>
 
 #include <algorithm>
+#include <cmath>
 #include <optional>
 #include <stdexcept>
 #include <utility>
@@ -29,9 +30,21 @@ namespace gnubase::ui
 			return std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(std::max(seconds, 0.0)));
 		}
 
-		// 80 % of the primary monitor's usable area, for a window opened without a size.
-		Size defaultSize(const std::vector<Display>& displays)
+		double milliseconds(Clock::time_point from, Clock::time_point to)
 		{
+			return std::chrono::duration<double, std::milli>(to - from).count();
+		}
+
+		// The size of a window opened without bounds, in desktop coordinates: size, in dp, on the primary monitor at
+		// the UI scale, or without one 80 % of that monitor's usable area.
+		Size openingSize(Size size, const std::vector<Display>& displays, float uiScale)
+		{
+			if (size.width > 0 && size.height > 0)
+			{
+				const float scale = displays.empty() ? uiScale : displays.front().scale * uiScale;
+				return {static_cast<int>(std::lround(static_cast<float>(size.width) * scale)),
+					static_cast<int>(std::lround(static_cast<float>(size.height) * scale))};
+			}
 			if (displays.empty())
 				return {1280, 800};
 			const Rect& area = displays.front().usable;
@@ -61,10 +74,12 @@ namespace gnubase::ui
 
 	Shell::Shell(WindowSystem& windows, Renderer& renderer) : m_windows(windows), m_renderer(renderer)
 	{
+		m_windows.onWaiting([this] { frame(); });
 	}
 
 	Shell::~Shell()
 	{
+		m_windows.onWaiting({});
 		quit();
 	}
 
@@ -74,17 +89,21 @@ namespace gnubase::ui
 		WindowSpec placed = spec;
 		if (spec.bounds)
 		{
-			placed.bounds = place(*spec.bounds, displays);
+			placed.bounds = spec.place ? place(*spec.bounds, displays) : *spec.bounds;
 		}
 		else
 		{
-			const Size size = spec.size.width > 0 && spec.size.height > 0 ? spec.size : defaultSize(displays);
+			const Size size = openingSize(spec.size, displays, m_uiScale);
 			placed.bounds = displays.empty() ? Rect{0, 0, size.width, size.height} : centred(size, displays.front());
 		}
 
 		auto window = std::make_unique<Window>();
-		window->m_id = m_windows.createWindow(placed);
 		window->m_main = m_open.empty();
+		window->m_utility = spec.utility;
+		window->m_ownTitle = spec.title;
+		window->m_title = m_composeTitle ? m_composeTitle(spec.title, window->m_main) : spec.title;
+		placed.title = window->m_title;
+		window->m_id = m_windows.createWindow(placed);
 		window->m_contextName = "window-" + std::to_string(window->m_id);
 		try
 		{
@@ -111,9 +130,24 @@ namespace gnubase::ui
 
 		Window& opened = *window;
 		m_open.emplace(opened.m_id, std::move(window));
+		focus(opened.m_id);
 		logging::info("Window {} opened: {}x{} pixels, dp ratio {}", opened.m_id, opened.m_pixelSize.width,
 			opened.m_pixelSize.height, opened.m_dpRatio);
 		return opened;
+	}
+
+	void Shell::setTitles(std::function<std::string(const std::string& own, bool main)> compose)
+	{
+		m_composeTitle = std::move(compose);
+		for (auto& [id, window] : m_open)
+		{
+			std::string title =
+				m_composeTitle ? m_composeTitle(window->m_ownTitle, window->m_main) : window->m_ownTitle;
+			if (title == window->m_title)
+				continue;
+			window->m_title = std::move(title);
+			m_windows.setTitle(id, window->m_title);
+		}
 	}
 
 	void Shell::close(WindowId id)
@@ -121,11 +155,14 @@ namespace gnubase::ui
 		const auto it = m_open.find(id);
 		if (it == m_open.end())
 			return;
+		if (m_drag && m_drag->source == id)
+			m_drag.reset();
 		m_windows.setInputTarget(id, nullptr);
 		Rml::RemoveContext(it->second->m_contextName);
 		m_renderer.detach(id);
 		m_windows.destroyWindow(id);
 		m_open.erase(it);
+		m_focusOrder.erase(std::remove(m_focusOrder.begin(), m_focusOrder.end(), id), m_focusOrder.end());
 		logging::info("Window {} closed", id);
 	}
 
@@ -133,6 +170,86 @@ namespace gnubase::ui
 	{
 		const auto it = m_open.find(id);
 		return it == m_open.end() ? nullptr : it->second.get();
+	}
+
+	std::optional<Rml::Vector2f> Shell::windowPoint(WindowId from, WindowId to, float x, float y) const
+	{
+		if (!m_windows.windowPositionsKnown())
+		{
+			if (!m_drag || m_drag->source != from || m_drag->target != to)
+				return std::nullopt;
+			return Rml::Vector2f(static_cast<float>(m_drag->dropped.x), static_cast<float>(m_drag->dropped.y));
+		}
+		const auto source = m_open.find(from);
+		const auto target = m_open.find(to);
+		if (source == m_open.end() || target == m_open.end())
+			return std::nullopt;
+		const Rect fromRect = m_windows.bounds(from);
+		const Rect toRect = m_windows.bounds(to);
+		const Size fromPixels = source->second->pixelSize();
+		const Size toPixels = target->second->pixelSize();
+		if (fromPixels.width <= 0 || fromPixels.height <= 0 || toPixels.width <= 0 || toPixels.height <= 0 ||
+			fromRect.width <= 0 || fromRect.height <= 0 || toRect.width <= 0 || toRect.height <= 0)
+			return std::nullopt;
+		const double screenX = fromRect.x + (static_cast<double>(x) * fromRect.width / fromPixels.width);
+		const double screenY = fromRect.y + (static_cast<double>(y) * fromRect.height / fromPixels.height);
+		return Rml::Vector2f(static_cast<float>((screenX - toRect.x) * toPixels.width / toRect.width),
+			static_cast<float>((screenY - toRect.y) * toPixels.height / toRect.height));
+	}
+
+	std::optional<std::pair<WindowId, Point>> Shell::dropTarget(WindowId source, float x, float y) const
+	{
+		const auto inside = [this](WindowId id, Point at)
+		{
+			const auto found = m_open.find(id);
+			if (found == m_open.end())
+				return false;
+			const Size size = found->second->pixelSize();
+			return at.x >= 0 && at.y >= 0 && at.x < size.width && at.y < size.height;
+		};
+		if (!m_windows.windowPositionsKnown())
+		{
+			if (m_drag && m_drag->source == source)
+			{
+				if (m_drag->target == 0 || !inside(m_drag->target, m_drag->dropped))
+					return std::nullopt;
+				return std::make_pair(m_drag->target, m_drag->dropped);
+			}
+			const Point at{static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y))};
+			if (!inside(source, at))
+				return std::nullopt;
+			return std::make_pair(source, at);
+		}
+		std::optional<Rect> dropArea;
+		const auto sourceWindow = m_open.find(source);
+		if (sourceWindow != m_open.end())
+		{
+			const Rect bounds = m_windows.bounds(source);
+			const Size pixels = sourceWindow->second->pixelSize();
+			if (bounds.width > 0 && bounds.height > 0 && pixels.width > 0 && pixels.height > 0)
+			{
+				const double screenX = bounds.x + (static_cast<double>(x) * bounds.width / pixels.width);
+				const double screenY = bounds.y + (static_cast<double>(y) * bounds.height / pixels.height);
+				dropArea = Rect{static_cast<int>(std::floor(screenX)), static_cast<int>(std::floor(screenY)), 1, 1};
+			}
+		}
+		for (auto it = m_focusOrder.rbegin(); it != m_focusOrder.rend(); ++it)
+		{
+			const auto found = m_open.find(*it);
+			if (found == m_open.end())
+				continue;
+			const Size size = found->second->pixelSize();
+			if (size.width <= 0 || size.height <= 0)
+				continue;
+			const std::optional<Rml::Vector2f> point = windowPoint(source, *it, x, y);
+			if (!point || point->x < 0.0F || point->y < 0.0F || point->x >= static_cast<float>(size.width) ||
+				point->y >= static_cast<float>(size.height))
+				continue;
+			if (dropArea && m_windows.covered(*it, *dropArea))
+				continue;
+			return std::make_pair(*it, Point{static_cast<int>(point->x), static_cast<int>(point->y)});
+		}
+		return std::nullopt;
 	}
 
 	std::vector<Window*> Shell::windows()
@@ -144,13 +261,19 @@ namespace gnubase::ui
 		return result;
 	}
 
-	void Shell::setBounds(WindowId id, const Rect& bounds)
+	void Shell::setBounds(WindowId id, const Rect& bounds, bool reachable)
 	{
 		Window* window = find(id);
 		if (window == nullptr)
 			return;
-		m_windows.setBounds(id, place(bounds, m_windows.displays()));
+		m_windows.setBounds(id, reachable ? place(bounds, m_windows.displays()) : bounds);
 		refresh(*window);
+	}
+
+	void Shell::focus(WindowId id)
+	{
+		m_focusOrder.erase(std::remove(m_focusOrder.begin(), m_focusOrder.end(), id), m_focusOrder.end());
+		m_focusOrder.push_back(id);
 	}
 
 	void Shell::raise(WindowId id)
@@ -160,6 +283,7 @@ namespace gnubase::ui
 		if (m_raise)
 			m_raise(id);
 		m_windows.raise(id);
+		focus(id);
 	}
 
 	void Shell::minimize(WindowId id)
@@ -284,6 +408,8 @@ namespace gnubase::ui
 
 	void Shell::handle(const WindowEvent& event)
 	{
+		if (const WindowId focused = m_windows.focusedWindow(); find(focused) != nullptr)
+			focus(focused);
 		switch (event.kind)
 		{
 		case WindowEventKind::Quit:
@@ -371,12 +497,32 @@ namespace gnubase::ui
 			break;
 		case WindowEventKind::Input:
 			window->m_renderRequested = true;
+			if (event.buttonDown) // a press, not a move or a key: what an open menu elsewhere closes with (#69)
+				input(*window);
 			if (event.buttonUp) // the user's: what the automation held is let go too
 				window->releaseButton(*event.buttonUp);
 			if (event.key)
 				unusedKey(*window, *event.key);
 			if (event.keyUp)
 				keyReleased(*window, *event.keyUp);
+			if (event.draggedOut)
+				dragOut(*window, *event.draggedOut);
+			break;
+		case WindowEventKind::DragMoved:
+			if (m_drag && m_drag->source == event.window)
+			{
+				window->m_context->ProcessMouseMove(event.position.x, event.position.y, event.modifiers);
+				window->m_renderRequested = true;
+			}
+			break;
+		case WindowEventKind::DragDropped:
+			if (m_drag && m_open.count(m_drag->source) != 0 &&
+				event.payload == m_open.at(m_drag->source)->m_contextName)
+				endDrag(event);
+			break;
+		case WindowEventKind::DragEnded:
+			if (m_drag && m_drag->source == event.window)
+				endDrag(event);
 			break;
 		case WindowEventKind::FilesDropped:
 			window->m_renderRequested = true;
@@ -391,14 +537,58 @@ namespace gnubase::ui
 		}
 	}
 
+	void Shell::setSystemMenuBar(SystemMenuBar menuBar)
+	{
+		m_systemMenuBar = std::move(menuBar);
+		m_windows.setSystemMenuBar(*m_systemMenuBar);
+	}
+
+	void Shell::dragOut(Window& window, Point at)
+	{
+		if (m_drag || m_windows.windowPositionsKnown() || !m_dragOut || !m_dragOut(window))
+			return;
+		if (m_windows.beginDrag(window.m_id, window.m_contextName))
+		{
+			Drag drag;
+			drag.source = window.m_id;
+			drag.out = at;
+			m_drag = drag;
+		}
+	}
+
+	void Shell::endDrag(const WindowEvent& event)
+	{
+		if (!m_drag)
+			return;
+		Point at = m_drag->out;
+		if (event.kind == WindowEventKind::DragDropped)
+		{
+			m_drag->target = event.window;
+			m_drag->dropped = event.position;
+			if (event.window == m_drag->source)
+				at = event.position;
+		}
+		// The drag's listeners map the drop with windowPoint. They may close windows.
+		if (Window* source = find(m_drag->source))
+		{
+			source->m_context->ProcessMouseMove(at.x, at.y, event.modifiers);
+			source->m_context->ProcessMouseButtonUp(0, event.modifiers);
+			source->releaseButton(0);
+		}
+		m_drag.reset();
+		requestRender(); // the window dropped on shows the drop
+	}
+
 	void Shell::update(Window& window)
 	{
+		const Clock::time_point begin = Clock::now();
 		window.m_context->Update();
 		bool again = false;
 		for (const std::function<bool(Window&)>& task : m_afterUpdate)
 			again = task(window) || again;
 		if (again)
 			window.m_context->Update();
+		m_updating += milliseconds(begin, Clock::now());
 	}
 
 	void Shell::draw(Window& window)
@@ -418,6 +608,32 @@ namespace gnubase::ui
 		return delay ? std::min(window.m_nextUpdate, now + *delay) : window.m_nextUpdate;
 	}
 
+	std::optional<WindowEvent> Shell::nextEvent(std::optional<std::chrono::milliseconds> timeout)
+	{
+		std::optional<WindowEvent> event = m_windows.nextEvent(timeout);
+		if (m_frameFailed)
+			std::rethrow_exception(std::exchange(m_frameFailed, nullptr));
+		return event;
+	}
+
+	void Shell::frame()
+	{
+		if (!m_stepping || !m_running || m_frameFailed)
+			return;
+		try
+		{
+			const Clock::time_point begin = Clock::now();
+			// The events that say so wait until the OS's loop ends.
+			for (auto& [id, window] : m_open)
+				refresh(*window);
+			work(begin);
+		}
+		catch (...) // the OS called this, and can't take an exception
+		{
+			m_frameFailed = std::current_exception();
+		}
+	}
+
 	void Shell::step(std::optional<std::chrono::milliseconds> timeout)
 	{
 		if (m_stepping)
@@ -429,12 +645,19 @@ namespace gnubase::ui
 			~Stepped() { stepping = false; }
 		} stepped{m_stepping};
 
-		std::optional<WindowEvent> event = m_windows.nextEvent(timeout);
+		std::optional<WindowEvent> event = nextEvent(timeout);
+		const Clock::time_point begin = Clock::now();
 		while (event && m_running)
 		{
 			handle(*event);
-			event = m_windows.nextEvent(std::chrono::milliseconds(0));
+			event = nextEvent(std::chrono::milliseconds(0));
 		}
+		work(begin);
+	}
+
+	void Shell::work(Clock::time_point begin)
+	{
+		const Clock::time_point handled = Clock::now();
 
 		std::vector<Posted> posted;
 		{
@@ -473,12 +696,31 @@ namespace gnubase::ui
 			const std::function<bool()> task = m_stepTasks[i];
 			following = task() || following;
 		}
-		m_nextFrame = following ? Clock::now() + g_framePeriod : Clock::time_point::max();
+		// A period after the frame before was due, not after this one's work, which would make every frame longer by
+		// it.
+		if (!following)
+			m_nextFrame = Clock::time_point::max();
+		else if (const Clock::time_point due = now;
+			m_nextFrame > due + g_framePeriod || m_nextFrame + g_framePeriod < due)
+			m_nextFrame = due + g_framePeriod; // the first one, or one that came late: from now on
+		else if (m_nextFrame <= due)
+			m_nextFrame += g_framePeriod;
 
 		now = Clock::now();
+		m_updating = 0.0;
+		bool drawn = false;
 		for (auto& [id, window] : m_open)
+		{
 			if (window->m_renderRequested || nextUpdate(*window, now) <= now)
+			{
 				draw(*window);
+				drawn = true;
+			}
+		}
+		if (drawn)
+			m_frameTimes.add(begin,
+				{0.0, milliseconds(begin, handled), milliseconds(handled, now), m_updating,
+					milliseconds(now, Clock::now()) - m_updating});
 	}
 
 	void Shell::unusedKey(Window& window, const KeyPress& keys)
@@ -491,6 +733,12 @@ namespace gnubase::ui
 	{
 		if (m_keyReleased)
 			m_keyReleased(window, keys);
+	}
+
+	void Shell::input(Window& window)
+	{
+		if (m_input)
+			m_input(window);
 	}
 
 	void Shell::inputHandled()

@@ -1,6 +1,6 @@
-# Contributing to GNUbase
+# Contributing to Kuhbeat
 
-Thanks for helping. GNUbase is licensed under the [GPL-3.0-or-later](LICENSE), and contributions are accepted under the same license.
+Thanks for helping. Kuhbeat is licensed under the [GPL-3.0-or-later](LICENSE), and contributions are accepted under the same license.
 
 [CLAUDE.md](CLAUDE.md) holds the rules for everyone, human or AI: architecture rules, test-driven development and code conventions. This file covers the workflow around them. Read both, plus [docs/architecture.md](docs/architecture.md) before you change module boundaries, threads or the engine API.
 
@@ -24,7 +24,7 @@ Formatting and static analysis use clang-format 22.1.3 and clang-tidy 22.1.8, th
 
 ## Naming policy
 
-GNUbase follows the feature set and workflow of an established commercial DAW, called "the reference". Never write the reference's product name, its vendor's name or any of its branded feature names anywhere public: code, comments, file names, commit messages, branch names, issues, pull requests, the wiki and docs. Say "the reference", and use generic feature names, for example "mixer" or "sampler track".
+Kuhbeat follows the feature set and workflow of an established commercial DAW, called "the reference". Never write the reference's product name, its vendor's name or any of its branded feature names anywhere public: code, comments, file names, commit messages, branch names, issues, pull requests, the wiki and docs. Say "the reference", and use generic feature names, for example "mixer" or "sampler track".
 
 Two checks enforce this:
 
@@ -36,7 +36,7 @@ One exception: the VST3 SDK's C++ namespace is a keyword, so the list allows it 
 ## Workflow
 
 1. Create one branch per issue from an up-to-date `main`. Work that needs a pull request that isn't merged yet starts from that pull request's branch instead, and its pull request targets that branch; once the first one is merged, it targets `main`.
-2. Write the failing test first and make sure it fails, then implement until it passes. Tag every Catch2 test case `[unit]`, `[integration]` or `[ui]`, plus `[slow]` for long ones. Shared helpers are in `tests/testutils/`.
+2. Write the failing test first and make sure it fails, then implement until it passes. Tag every Catch2 test case `[unit]`, `[integration]` or `[ui]`, plus `[slow]` for long ones and `[benchmark]` for timing measurements (CI leaves those out; run them with `ctest -L benchmark`). Shared helpers are in `tests/testutils/`.
    Use `test::StopAndJoin` (`tests/testutils/stopandjoin.h`) for a thread that must be joined even when an assertion
    fails. Pass its stop flag too if the worker needs one to finish.
 3. Before committing, run `tools/format.sh` and build and test with your preset (see the [README](README.md#building)). clang-tidy must report nothing: `tools/tidy-changed.sh` (Windows and Linux) runs it on the lines your branch changes and 5 lines around each change (readability-function-size, which reports on a function's first line, on the whole changed files), with only a configured compile database and no build (on Windows in WSL, where it has clang-tidy 22 and the Linux setup in `tools/ci-local.sh`'s header, on the commit at HEAD: CI's clang-tidy runs on Linux, and some checks find nothing with Windows' headers; on Linux it also compiles the changed files whole with Clang and GCC as CI's Linux jobs do, with `-Werror`), or configure with `-DGNUBASE_CLANG_TIDY=ON` to run it on every file while compiling. On Linux, `-DGNUBASE_CLANG_TIDY_CACHE=<folder>` also keeps its passes in that folder and skips files whose input hasn't changed since, as CI does ([tools/clang-tidy-cache.sh](tools/clang-tidy-cache.sh)). Fix findings rather than silencing them; `NOLINT` only with the check name and a reason. CI on GitHub checks every pull request. To reproduce a CI failure on your machine, `tools/ci-local.sh` runs all of CI except macOS at once, the Linux jobs in WSL on Windows; its header says what it needs.
@@ -57,7 +57,7 @@ These are summaries; [CLAUDE.md](CLAUDE.md) has the full rules.
 
 - **Engine and UI stay separate.** The engine is a headless library. The UI only sends commands through the engine API and renders engine events. CMake fails if the engine links UI code.
 - **Real-time safety.** On audio threads: no allocations, no locks, no blocking system calls, no file or network I/O, no exceptions, and logging only through the real-time logger. The RT checker in the tests must stay green.
-- **Plugins never run inside GNUbase.** They run in separate `gnubase-pluginhost` processes.
+- **Plugins never run inside Kuhbeat.** They run in separate `gnubase-pluginhost` processes.
 - **Deterministic rendering.** The same project and input give bit-identical output with any number of threads.
 - **License headers.** Every source file starts with `SPDX-License-Identifier: GPL-3.0-or-later`. CI checks this with `tools/check-spdx.sh`.
 - **Third-party code** comes in as a pinned git submodule in `ext/` under a GPLv3-compatible license. List it in [docs/third-party.md](docs/third-party.md); [docs/dependencies.md](docs/dependencies.md) explains how to add and update submodules.

@@ -44,6 +44,10 @@ TEST_CASE("a failed plugin's notice reloads it and reports it again", "[ui]")
 	CHECK(elements(app, "#plugin-failed-message").at(0).at("text").get<std::string>().find("Test Gain") !=
 		std::string::npos);
 	REQUIRE(elements(app, "#plugin-failed-reload").size() == 1);
+	CHECK(elements(app, "#plugin-failed-reload").at(0).at("attributes").value("help", "") ==
+		"Loads the plug-ins again with the state each last saved.");
+	CHECK(elements(app, "#plugin-failed-dismiss").at(0).at("attributes").value("help", "") ==
+		"Leaves the plug-ins off and closes the message.");
 	click(app, "#plugin-failed-reload");
 
 	// The plugin runs again in a new host process, the notice goes away, and the engine keeps running.
@@ -76,6 +80,23 @@ TEST_CASE("a failed reload's error stays in the plugin notice", "[ui]")
 				message.at(0).at("text").get<std::string>().find("couldn't be reloaded") != std::string::npos;
 		}));
 	CHECK(remote->failure() != plugin::remote::Failure::None);
+	CHECK(app.call("engine.version").is_object());
+}
+
+TEST_CASE("the plugin notice drops a plugin that is gone when it is reloaded", "[ui]")
+{
+	test::UiApp app;
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		app.engine().pluginHosts().create({"test:gain", "", "GNUbase"});
+	REQUIRE(remote->init());
+	REQUIRE(app.engine().pluginHosts().kill(remote->host()->processId()));
+	REQUIRE(app.waitUntil([&] { return elements(app, "#plugin-failed-dialog").size() == 1; }));
+
+	// Its owner destroys the plugin, as a crashed extension's editor does (#185): nothing is left to reload.
+	remote = nullptr;
+	click(app, "#plugin-failed-reload");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#plugin-failed-dialog").empty(); }));
 	CHECK(app.call("engine.version").is_object());
 }
 

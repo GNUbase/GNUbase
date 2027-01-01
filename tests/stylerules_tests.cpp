@@ -36,14 +36,15 @@ namespace
 	// Articulations lane (#1112), the drum pads' colors (#1567), the key and list editors' events in the colors of the
 	// Event Colors menu (their velocities', pitches', channels', parts' or sound slots') with the swatches of the event
 	// colors setup dialog (#553), the note expressions' Parameter Colors on the inspector's swatch and the key
-	// editor's expression lines (#2120), the level meters' color handles (#2024), and the swatches of the track's color
-	// in the inspector and the selected event's in the info line (#1316). Event colors are data that
-	// <event-lanes> draws (docs/features/canvas.md), not a style property.
+	// editor's expression lines (#2120), the level meters' color handles (#2024), the swatches of the track's color
+	// in the inspector and the selected event's in the info line (#1316), and a device panel's background objects'
+	// colors (#877). Event colors are data that <event-lanes> draws (docs/features/canvas.md), not a style property.
 	std::set<std::string> dataColors(const std::filesystem::path& file)
 	{
 		static const std::set<std::string> files = {"audioparteditor.cpp", "colorwidgets.cpp", "colormenu.cpp",
-			"controllerlanes.cpp", "drummachinepanel.cpp", "event-colors.rml", "infoline.cpp", "inspector.cpp",
-			"keyeditor.cpp", "listeditor.cpp", "metercolors.cpp", "mixer.cpp", "project-colors.rml", "tracklist.cpp"};
+			"controllerlanes.cpp", "devicepanels.cpp", "drummachinepanel.cpp", "event-colors.rml", "infoline.cpp",
+			"inspector.cpp", "keyeditor.cpp", "listeditor.cpp", "metercolors.cpp", "midi-device-panel.rml",
+			"midi-panel-editor.rml", "mixer.cpp", "project-colors.rml", "tracklist.cpp"};
 		if (files.count(file.filename().string()) != 0)
 			return {"background-color"};
 		return {};
@@ -70,7 +71,7 @@ namespace
 	std::vector<std::string> styleViolations(const std::string& code, const std::set<std::string>& colors = {})
 	{
 		static const std::regex setProperty(
-			R"re(SetProperty\s*\(\s*(?:"([a-zA-Z-]+)"|(?:Rml::)?PropertyId::(\w+)|([^,)]*)))re");
+			R"re(\bSetProperty\s*\(\s*(?:"([a-zA-Z-]+)"|(?:Rml::)?PropertyId::(\w+)|([^,)]*)))re");
 		static const std::regex luaStyle(
 			R"re(\.style\s*(?:\.\s*([a-zA-Z_]+)|\[\s*["']([a-zA-Z-]+)["']\s*\])\s*=[^=])re");
 		static const std::regex styleAttribute(R"re(SetAttribute\s*\(\s*["']style["'])re");
@@ -158,6 +159,7 @@ TEST_CASE("the style check finds code that sets a style property, but allows geo
 	CHECK(styleViolations(R"code(event->SetProperty(Rml::PropertyId::Left, Rml::Property(x, Rml::Unit::DP));)code")
 			.empty());
 	CHECK(styleViolations(R"code(fader->SetProperty("transform", "translateY(12dp)");)code").empty());
+	CHECK(styleViolations("AudioUnitSetProperty(unit, id, scope, 0, &value, size);").empty()); // no element's
 	CHECK(styleViolations("knob.style.transform = 'rotate(45deg)'").empty());
 	CHECK(styleViolations("if element.style.color == 'red' then end").empty());
 	CHECK(styleViolations(R"code(element->SetClass("muted", true); element->SetPseudoClass("checked", true);)code")
@@ -224,4 +226,29 @@ TEST_CASE("documents and the shared style sheets never name a theme", "[unit]")
 		CHECK(text.find("themes/") == std::string::npos);
 		CHECK(text.find("(theme:") == std::string::npos);
 	}
+}
+
+TEST_CASE("the shared style sheets and themes match no element of any kind by the one before it", "[unit]")
+{
+	// Every document gets these sheets (docs/features/themes.md). RmlUi looks for rules by an element's tag, id and
+	// classes, so it checks a rule such as ".row > * + *" for every element of every window, and each check searches
+	// the element's siblings: the options of a long drop-down list, thousands with a sampler track's parameters, took
+	// seconds each time the window was styled again. A flex container's gap needs no such rule.
+	const std::regex anyAfterSibling(R"re([+~]\s*[*:\[])re");
+	const std::filesystem::path resources(GNUBASE_RESOURCES_DIR);
+	size_t checked = 0;
+	for (const char* folder : {"styles", "themes"})
+		for (const std::filesystem::path& file : files(resources / folder, {".rcss"}))
+		{
+			INFO(file);
+			std::string rules = gnubase::test::readText(file);
+			for (size_t at = rules.find("/*"); at != std::string::npos; at = rules.find("/*", at))
+			{
+				const size_t end = rules.find("*/", at + 2);
+				rules.erase(at, end == std::string::npos ? end : end + 2 - at);
+			}
+			CHECK(!std::regex_search(rules, anyAfterSibling));
+			++checked;
+		}
+	CHECK(checked > 4);
 }

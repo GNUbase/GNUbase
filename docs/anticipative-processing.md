@@ -1,6 +1,16 @@
 # Anticipative processing
 
-Design note for #23. Status: decided, not implemented yet. It follows the reference manual, pp. 1587–1592.
+Design note for #23. Status: decided; step 1 of the implementation is in, and audio and instrument tracks, groups,
+effect channels and output busses run ahead in real time ([features/prefetch.md](features/prefetch.md)). It follows the
+reference manual, pp. 1587–1592.
+
+What runs in real time today (#1866, #3209) differs from this note where that is simpler and safer: chains run ahead in
+the device's own blocks instead of larger ones, so the output is bit-identical to that without prefetching, and what
+isn't there in time is processed in the device's block. A chain holds a channel's or bus's whole strip that no live
+node reaches, and a chain that reads another chain's output waits until that chain has processed the frames. That needs
+no handshake for play and locate, and a node that was live runs ahead again at once, not only after a stop. A track
+whose automation is in a write mode isn't live yet, unlike below ("Two paths through one graph"). Larger blocks, which
+cost less per sample, are still to come and will need the rest of this note.
 
 ## Goal
 
@@ -33,7 +43,7 @@ The graph (#15) gets a **live** flag per node. The command thread computes it wh
 Every connection from a prefetched node to a live node becomes a **prefetch link**, a single-producer, single-consumer ring:
 
 - An audio link holds the node's channels for *L + P* frames.
-- An event link holds timestamped events, with their offsets converted to stream frames.
+- An event link holds timestamped events, with their offsets converted to stream frames, and its own copy of the bytes of system exclusive messages ([features/prefetch.md](features/prefetch.md)).
 
 The live schedule reads a link like an input: it mixes the link's frames for the current device block, or slices its events into the block. An output bus that only prefetched nodes reach becomes a plain link: the live side copies it to the device.
 
@@ -41,7 +51,7 @@ Each processor belongs to exactly one schedule at a time. No processor is ever p
 
 ## Timing
 
-The prefetch side runs ahead by the **prefetch latency** *L*, a whole number of prefetch blocks. A setting chooses the level: low, normal or high, for example 2, 4 or 8 blocks of *P* = 512 frames at 48 kHz, scaled with the sample rate. Higher levels are more stable, but they add latency and use more memory, just like the reference's levels.
+The prefetch side runs ahead by the **prefetch latency** *L*, a whole number of prefetch blocks. A setting chooses the level: low, normal, high or extra (#1866), for example 2, 4, 8 or 16 blocks of *P* = 512 frames at 48 kHz, scaled with the sample rate. Higher levels are more stable, but they add latency and use more memory, just like the reference's levels.
 
 Both sides count **stream frames**, the frames the device has played since it started. Every link entry is stamped with the stream frame it is meant for. The prefetch side processes stream frames [*T + L*, *T + L + P*) while the device plays *T*.
 
@@ -100,13 +110,13 @@ The scheduler, not cooperation, makes the live path win. A prefetch task can tak
 
 ## Latency, meters and taps
 
-- `audio.get` reports `prefetchLatency` in frames. Channels with a parameter control or editor should be able to show whether they are live (`graph.get`: `live` per node).
+- `audio.get` reports the prefetch latency in frames (`prefetch.latency`). Channels with a parameter control or editor should be able to show whether they are live (`graph.get`: `live` per node).
 - The live path never sees the prefetch latency, so live input stays aligned with prefetched material by stream frame. I/O latency compensation for recording (#44) is unchanged.
 - **Meters and capture taps** of prefetched nodes are computed early. They go through the links with their stream frame, and the live side publishes them when it plays that frame, so meters match what is heard (#111).
 
 ## Engine API
 
-- `audio.setDevice` / `audio.get`: `prefetch` (on or off) and `prefetchLevel` (low, normal or high). Turning it on or off rebuilds the graph and applies at the next stop.
+- The user setting `audio.prefetch` (off, low, normal, high or extra), which applies while playing; `audio.get` has the level and its latency in `prefetch`.
 - `graph.get`: `live` per node, and the reason (input, monitored, record-enabled, plugin setting, editor open, automation writing, downstream).
 - Plugin slots: `prefetch` (true by default), with the plugin slot milestone.
 
@@ -118,11 +128,11 @@ Each step comes with tests first, as always.
    - A project without live nodes renders identically for every device block size *B* at a fixed *P*.
    - A project with a monitored input renders identically with prefetching on and off, except for the documented parameter-change latency.
    - The position probe and the note probe check sample positions across the links.
-2. **Real time:** the prefetch threads and the transport handshake for play, locate, stop and cycle. Tests:
+2. **Real time** (in for audio tracks' inserts, #1866): the prefetch threads and the transport handshake for play, locate, stop and cycle. Tests:
    - Real time matches offline.
    - The RT checker stays green on both sides.
    - Prefetch dropouts are counted when the prefetch threads are artificially stalled.
-3. **Switching:** moving nodes to the live path while playing, and back at stop.
+3. **Switching** (in for audio tracks' inserts, #1866): moving nodes to the live path while playing, and back at stop.
 4. **Plugins:** the process mode in the plugin API, the per-plugin setting, and watchdog deadlines (with M05).
 
 ## Alternatives considered

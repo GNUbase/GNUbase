@@ -3,13 +3,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace gnubase::engine::dsp
 {
 	namespace
 	{
 		// The highest square of the first channels at frame i.
-		double peakSquare(float* const* audio, int channels, uint32_t i) noexcept
+		double peakSquare(const float* const* audio, int channels, uint32_t i) noexcept
 		{
 			double peak = 0.0;
 			for (int c = 0; c < channels; ++c)
@@ -76,14 +77,19 @@ namespace gnubase::engine::dsp
 		m_holdFrames = static_cast<uint64_t>(std::llround(m_holdMs / 1000.0 * m_sampleRate));
 	}
 
-	void Gate::process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept
+	void Gate::process(float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom,
+		const float* const* sideChain, int sideChainChannels) noexcept
 	{
 		const int count = std::min(channels, g_maxChannels);
+		const bool hasSideChain = sideChain != nullptr && sideChainChannels > 0;
+		const int detectedChannels = hasSideChain ? std::min(sideChainChannels, g_maxChannels) : count;
+		const float* const* detector = hasSideChain ? sideChain : audio;
 		const double threshold = m_threshold * m_threshold;
+		m_lowestGain = 1.0;
 		for (uint32_t i = begin; i < end; ++i)
 		{
 			bool open = false;
-			if (peakSquare(audio, count, i) >= threshold)
+			if (peakSquare(detector, detectedChannels, i) >= threshold)
 			{
 				open = true;
 				m_holding = m_holdFrames;
@@ -95,6 +101,8 @@ namespace gnubase::engine::dsp
 			}
 			const double target = open ? 1.0 : m_range;
 			m_gain = follow(m_gain, target, target > m_gain ? m_attack : m_release);
+			if (i >= measureFrom)
+				m_lowestGain = std::min(m_lowestGain, m_gain);
 			const auto gain = static_cast<float>(m_gain);
 			for (int c = 0; c < count; ++c)
 				audio[c][i] = flushDenormal(audio[c][i] * gain);
@@ -171,13 +179,18 @@ namespace gnubase::engine::dsp
 		m_makeup.set(m_makeupDb, !m_fresh);
 	}
 
-	void Compressor::process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept
+	void Compressor::process(float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom,
+		const float* const* sideChain, int sideChainChannels) noexcept
 	{
 		const int count = std::min(channels, g_maxChannels);
+		const bool hasSideChain = sideChain != nullptr && sideChainChannels > 0;
+		const int detectedChannels = hasSideChain ? std::min(sideChainChannels, g_maxChannels) : count;
+		const float* const* detector = hasSideChain ? sideChain : audio;
 		m_fresh = m_fresh && begin == end;
+		m_strongestReduction = 0.0;
 		for (uint32_t i = begin; i < end; ++i)
 		{
-			double square = peakSquare(audio, count, i);
+			double square = peakSquare(detector, detectedChannels, i);
 			if (m_detection == DetectionMode::Rms)
 			{
 				m_meanSquare = flushDenormal(follow(m_meanSquare, square, m_rmsCoefficient));
@@ -186,6 +199,8 @@ namespace gnubase::engine::dsp
 			const double levelDb = 10.0 * std::log10(std::max(square, 1e-30));
 			const double target = curve(levelDb, m_thresholdDb, m_ratio, m_kneeDb) - levelDb;
 			m_reduction = flushDenormal(follow(m_reduction, target, target < m_reduction ? m_attack : m_release));
+			if (i >= measureFrom)
+				m_strongestReduction = std::min(m_strongestReduction, m_reduction);
 			const auto gain = static_cast<float>(dbToGain(m_reduction + m_makeup.next()));
 			for (int c = 0; c < count; ++c)
 				audio[c][i] = flushDenormal(audio[c][i] * gain);
@@ -200,6 +215,7 @@ namespace gnubase::engine::dsp
 		m_lookahead = static_cast<uint32_t>(std::max(1L, std::lround(g_lookaheadSeconds * sampleRate)));
 		m_window = m_lookahead + 1;
 		m_delay.assign(static_cast<size_t>(g_maxChannels) * m_lookahead, 0.0f);
+		m_delayedInput.assign(m_lookahead, 1.0f);
 		m_average.assign(m_window, 1.0);
 		m_minValues.assign(m_window, 1.0);
 		m_minExpiry.assign(m_window, 0);
@@ -213,6 +229,8 @@ namespace gnubase::engine::dsp
 		std::fill(m_average.begin(), m_average.end(), 1.0);
 		m_sum = static_cast<double>(m_window);
 		m_input.finish();
+		m_mix.finish();
+		m_softClip.finish();
 		m_fresh = true;
 		m_position = 0;
 		m_minFront = 0;
@@ -234,6 +252,12 @@ namespace gnubase::engine::dsp
 		case Release:
 			m_releaseMs = clampParameter(value, 1.0, 1000.0);
 			break;
+		case Mix:
+			m_mix.set(clampParameter(value, 0.0, 100.0) / 100.0, !m_fresh);
+			break;
+		case SoftClip:
+			m_softClip.set(clampParameter(value, 0.0, 1.0, true), !m_fresh);
+			break;
 		default:
 			return;
 		}
@@ -242,29 +266,35 @@ namespace gnubase::engine::dsp
 
 	void Limiter::update() noexcept
 	{
-		m_input.setTime(g_smoothingSeconds, m_sampleRate);
+		for (Smoothed* value : {&m_input, &m_mix, &m_softClip})
+			value->setTime(g_smoothingSeconds, m_sampleRate);
 		m_input.set(dbToGain(m_inputDb), !m_fresh);
 		m_ceiling = dbToGain(m_ceilingDb);
 		m_release = smoothingCoefficient(m_releaseMs / 1000.0, m_sampleRate);
 	}
 
-	void Limiter::process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept
+	void Limiter::process(
+		float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom) noexcept
 	{
 		if (m_lookahead == 0) // not prepared
 			return;
 		const int count = std::min(channels, g_maxChannels);
 		const auto ceiling = static_cast<float>(m_ceiling);
 		const uint32_t window = m_window;
+		m_lowestGain = 1.0;
 		m_fresh = m_fresh && begin == end;
 		for (uint32_t i = begin; i < end; ++i)
 		{
 			const auto input = static_cast<float>(m_input.next());
+			const double mix = m_mix.next();
+			const double soft = m_softClip.next();
+			const double limit = m_ceiling * (1.0 + (soft / 2.0));
 			// The gain this frame needs once it leaves the delay. The detector keeps running while bypassed, so the
 			// gain is ready when the bypass ends and its first frames are lowered by the gain, not hard-clipped.
 			double peak = 0.0;
 			for (int c = 0; c < count; ++c)
 				peak = std::max(peak, static_cast<double>(std::abs(audio[c][i] * input)));
-			const double required = peak > m_ceiling ? m_ceiling / peak : 1.0;
+			const double required = peak > limit ? limit / peak : 1.0;
 
 			// The minimum over the last L + 1 frames. The candidates that leave the window go first, which makes room
 			// for the new one: the window holds L + 1 frames, this one included.
@@ -294,13 +324,26 @@ namespace gnubase::engine::dsp
 			}
 			const auto gain = static_cast<float>(m_sum / window);
 			m_gain = gain;
+			if (i >= measureFrom)
+				m_lowestGain = std::min(m_lowestGain, m_gain);
 
+			// The gain that the leaving frame came in with: the input gain may have moved since.
+			const float delayedInput = std::exchange(m_delayedInput[m_position], input);
 			for (int c = 0; c < count; ++c)
 			{
 				float& delayed = m_delay[(static_cast<size_t>(c) * m_lookahead) + m_position];
-				const float out = m_bypass ? delayed : delayed * gain;
-				delayed = audio[c][i] * input;
-				audio[c][i] = m_bypass ? flushDenormal(out) : std::clamp(flushDenormal(out), -ceiling, ceiling);
+				const float dry = delayed;
+				float out = dry * delayedInput * gain;
+				if (soft != 0.0)
+				{
+					const double x = out / m_ceiling;
+					out = static_cast<float>(m_ceiling * (x - (soft * 4.0 / 27.0 * x * x * x)));
+				}
+				out = std::clamp(flushDenormal(out), -ceiling, ceiling);
+				if (mix != 1.0)
+					out = flushDenormal(static_cast<float>(dry + (mix * (out - dry))));
+				delayed = audio[c][i];
+				audio[c][i] = m_bypass ? flushDenormal(dry) : out;
 			}
 			m_position = m_position + 1 == m_lookahead ? 0 : m_position + 1;
 			++m_frame;

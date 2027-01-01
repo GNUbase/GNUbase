@@ -443,6 +443,20 @@ TEST_CASE("the key editor's Acoustic Feedback is view state and off at first", "
 	CHECK(!f.fails("editor.set", {{"editor", "window"}, {"acousticFeedback", "on"}}).empty());
 }
 
+TEST_CASE("the key editor's Snap is view state of each editor and on at first", "[unit]")
+{
+	// Reference manual p. 1141 (#2898).
+	Fixture f;
+	CHECK(f.view().at("snap") == true);
+	const Json before = f.call("project.revision");
+	CHECK(f.call("editor.set", {{"editor", "window"}, {"snap", false}}).at("snap") == false);
+	CHECK(f.view().at("snap") == false);
+	CHECK(f.call("editor.get", {{"editor", "lower"}}).at("snap") == true);
+	CHECK(f.call("snap.get").at("on") == false); // the project window's own, off at first
+	CHECK(f.call("project.revision") == before);
+	CHECK(!f.fails("editor.set", {{"editor", "window"}, {"snap", 1}}).empty());
+}
+
 TEST_CASE("Indicate Transpositions gives the transposition the parts' notes play with", "[unit]")
 {
 	// Indicate Transpositions (#1766, reference manual pp. 419, 1260): off at first, without transpositions.
@@ -491,16 +505,24 @@ TEST_CASE("the note expression settings of the key editor are view state", "[uni
 	CHECK(initial.at("showExpression") == false);
 	CHECK(initial.at("expressionDoubleClick") == false);
 	CHECK(initial.at("expressionType") == "tuning");
+	CHECK(initial.at("expressionOneShot") == false);
+	CHECK(initial.at("expressionHorizontalSnap") == false);
 	const int64_t revision = f.call("project.revision").at("revision").get<int64_t>();
 	const Json changed = f.call("editor.set",
 		{{"editor", "window"}, {"showExpression", true}, {"expressionDoubleClick", true},
-			{"expressionType", "brightness"}});
+			{"expressionType", "brightness"}, {"expressionOneShot", true}, {"expressionHorizontalSnap", true}});
 	CHECK(changed.at("showExpression") == true);
 	CHECK(changed.at("expressionDoubleClick") == true);
 	CHECK(changed.at("expressionType") == "brightness");
+	CHECK(changed.at("expressionOneShot") == true);
+	CHECK(changed.at("expressionHorizontalSnap") == true);
 	CHECK(f.view().at("expressionType") == "brightness");
 	CHECK(f.call("project.revision").at("revision").get<int64_t>() == revision); // no undo step
 	CHECK(!f.fails("editor.set", {{"editor", "window"}, {"expressionType", "loudness"}}).empty());
+	// A plugin's own expression (#1516), named plugin<id> from 65536 on.
+	CHECK(f.call("editor.set", {{"editor", "window"}, {"expressionType", "plugin65536"}}).at("expressionType") ==
+		"plugin65536");
+	CHECK(!f.fails("editor.set", {{"editor", "window"}, {"expressionType", "plugin65535"}}).empty());
 }
 
 TEST_CASE("the expression editor selects every MIDI expression kind as view state", "[unit]")

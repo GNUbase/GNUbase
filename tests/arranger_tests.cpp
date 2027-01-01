@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/audio/arranger.h"
 #include "engine/audio/transport.h"
+#include "engine/audiofile/audiofile.h"
+#include "engine/dawproject/dawproject.h"
 #include "engine/document/document.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -14,6 +17,8 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -87,6 +92,55 @@ TEST_CASE("arranger playback plays the chain's steps and repeats at the exact sa
 	CHECK(state.step == -1); // after the chain: on from the end of its last event
 }
 
+TEST_CASE("the transport says whether the chain still comes to the punch in (#3019)", "[unit]")
+{
+	ArrangerPlan plan = abPlan();
+	Transport transport;
+	TransportSettings settings;
+	settings.lockPunchToLocators = false;
+	settings.punchIn = true;
+	const auto recordsAt = [&](Samples position, Samples punchIn, int32_t chosenStep = -1, int32_t chosenSection = -1)
+	{
+		settings.punchInPosition = punchIn;
+		REQUIRE(transport.set(settings));
+		REQUIRE(transport.locate(position));
+		REQUIRE(transport.play());
+		ArrangerState chosen;
+		chosen.step = chosenStep;
+		chosen.section = chosenSection;
+		REQUIRE(transport.arrange(chosen, true, &plan));
+		transport.advance(10, &plan);
+		const bool result = transport.recordsOrWill();
+		REQUIRE(transport.stop());
+		transport.advance(10, &plan);
+		return result;
+	};
+	plan.jump = ArrangerJump::End;
+	plan.steps = {{1, 1}, {0, 2}}; // B, A twice, then on from A's end
+	CHECK(recordsAt(2000, 2050));  // ahead in B
+	CHECK(recordsAt(2060, 1100));  // in A
+	CHECK(recordsAt(1200, 1100));  // in its second round
+	CHECK(recordsAt(2060, 2050));  // after the chain
+	CHECK(!recordsAt(2000, 900));
+	CHECK(!recordsAt(500, 100)); // outside the chain it plays linearly
+	CHECK(recordsAt(500, 700));
+
+	plan.steps = {{1, 1}, {0, 2, ArrangerRepeat::Pause}}; // stops after A
+	++plan.generation;
+	CHECK(recordsAt(2060, 1100));
+	CHECK(!recordsAt(2060, 2050));
+	CHECK(!recordsAt(2060, 3100));
+	plan.steps = {{1, 1, ArrangerRepeat::Forever}, {0, 1}};
+	++plan.generation;
+	CHECK(recordsAt(2060, 2050));
+	CHECK(!recordsAt(2060, 1100));
+
+	// A step or an event that was chosen.
+	CHECK(recordsAt(2060, 1100, 1));
+	CHECK(recordsAt(2060, 3100, -1, 2));
+	CHECK(!recordsAt(2060, 1100, -1, 2)); // C loops
+}
+
 TEST_CASE("arranger mode without a chain or switched off plays linearly and cycles as usual", "[unit]")
 {
 	ArrangerPlan plan = abPlan();
@@ -104,6 +158,35 @@ TEST_CASE("arranger mode without a chain or switched off plays linearly and cycl
 	plan.active = true; // arranger mode wins over the cycle, outside the chain too
 	REQUIRE(transport.locate(150));
 	CHECK(play(transport, plan, 100, 64) == path({{150, 250}}, 100));
+}
+
+TEST_CASE("stop after punch out stops a chain's playback with cycle on, as the cycle doesn't play there", "[unit]")
+{
+	const uint32_t blockSize = GENERATE(1u, 64u, 100u);
+	const bool postRoll = GENERATE(false, true);
+	ArrangerPlan plan = abPlan();
+	plan.steps = {{0, 1, ArrangerRepeat::Normal}}; // A, 1000 to 1300
+	Transport transport;
+	TransportSettings settings;
+	settings.left = 1100;
+	settings.right = 1200;
+	settings.cycle = true;
+	settings.punchIn = true;
+	settings.punchOut = true;
+	settings.stopAfterPunchOut = true;
+	settings.postRoll = postRoll;
+	settings.postRollAmount = 50;
+	REQUIRE(transport.set(settings));
+	REQUIRE(transport.locate(1000));
+	REQUIRE(transport.play());
+	const Samples stop = postRoll ? 1250 : 1200;
+	const std::vector<Samples> played = play(transport, plan, 300, blockSize);
+	std::vector<Samples> expected = path({{1000, stop}}, static_cast<size_t>(stop - 1000));
+	expected.resize(300, -1);
+	CHECK(played == expected); // at the exact sample
+	CHECK(transport.position() == stop);
+	CHECK(transport.sync());
+	CHECK_FALSE(transport.playing());
 }
 
 TEST_CASE("pause after repeats stops at the next step's start", "[unit]")
@@ -424,6 +507,67 @@ TEST_CASE("a locate from a repeated step enters the step it lands in at its own 
 	CHECK(transport.arranger().repeat == 1); // B's own second repeat, not the repeat A was in
 }
 
+TEST_CASE("a time along the chain falls in a step, a repeat and a position, and maps back (#1393)", "[unit]")
+{
+	ArrangerPlan plan = abPlan(); // A 300 long, B 100, C 500
+	plan.steps = {{0, 1, ArrangerRepeat::Normal}, {0, 1, ArrangerRepeat::Normal}, {1, 2, ArrangerRepeat::Pause}};
+	const auto place = [&plan](Samples time) { return arrangerAtChainTime(plan, time); };
+	// The reference's example: the second A is the second 300 of the chain, not where the project's time is.
+	CHECK(place(10).step == 0);
+	CHECK(place(10).position == 1010);
+	CHECK(place(310).step == 1);
+	CHECK(place(310).repeat == 0);
+	CHECK(place(310).position == 1010);
+	CHECK(place(650).step == 2);
+	CHECK(place(650).repeat == 0);
+	CHECK(place(750).repeat == 1); // B's second repeat
+	CHECK(place(750).position == 2050);
+	CHECK(place(900).step == -1); // after the chain: on from the last event's end
+	CHECK(place(900).position == 2200);
+	CHECK(place(-5).position == 1000);
+	// Back: the transport's own place along the chain.
+	ArrangerState state;
+	state.step = 1;
+	CHECK(arrangerChainTime(plan, state, 1010) == 310);
+	state.step = 2;
+	state.repeat = 1;
+	CHECK(arrangerChainTime(plan, state, 2050) == 750);
+	state = ArrangerState();
+	CHECK(arrangerChainTime(plan, state, 2200) == 900);
+	state.section = 1; // a triggered event that loops is not on the chain
+	CHECK(!arrangerChainTime(plan, state, 2050).has_value());
+	// A step that repeats forever holds the rest of the time.
+	plan.steps[1].mode = ArrangerRepeat::Forever;
+	CHECK(place(1000).step == 1);
+	CHECK(place(1000).repeat == 2);
+	CHECK(place(1000).position == 1100);
+	// Far into it, past the packed repeat field: the transport's own count maps back to the same time.
+	const Samples far = 300 + (1500 * 300) + 40; // the first A, then 1500 of the second A's 300 and 40 more
+	const ArrangerPlace deep = place(far);
+	CHECK(deep.step == 1);
+	CHECK(deep.repeat == 1500);
+	state = ArrangerState();
+	state.step = deep.step;
+	state.repeat = deep.repeat;
+	CHECK(arrangerChainTime(plan, state, deep.position) == far);
+}
+
+TEST_CASE(
+	"a chase in arranger mode plays on in the step it names, not the first whose event holds the position", "[unit]")
+{
+	ArrangerPlan plan = abPlan();
+	plan.steps = {{0, 1, ArrangerRepeat::Normal}, {0, 1, ArrangerRepeat::Normal}}; // A twice
+	Transport transport;
+	REQUIRE(transport.play());
+	play(transport, plan, 10, 10);
+	ArrangerState second;
+	second.step = 1;
+	transport.chase(1100, arrangerIdentity(plan, second), plan.generation);
+	// The last step ends at 1300: on linearly from there, not back to 1000 for a second A that entering would find.
+	CHECK(play(transport, plan, 400, 100) == path({{1100, 1300}}, 400));
+	CHECK(transport.arranger().step == -1);
+}
+
 TEST_CASE("a stop or a cycle jump ends the pre-roll the transport remembers", "[unit]")
 {
 	ArrangerPlan plan = abPlan();
@@ -590,6 +734,7 @@ namespace
 		{
 			const ObjectId track =
 				idOf(run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}}), "track");
+			audioTrack = track;
 			const ObjectId media =
 				idOf(run(client, "media.add", {{"path", writeRamp(dir, 20000 * m_scale, name)}}), "media");
 			const ObjectId clip = idOf(run(client, "clip.add", {{"media", media}}), "clip");
@@ -616,6 +761,7 @@ namespace
 		Client client{engine};
 		ObjectId a = 0;
 		ObjectId b = 0;
+		ObjectId audioTrack = 0; // the last one added
 		std::vector<std::tuple<int64_t, int64_t, int64_t>> events;
 
 	private:
@@ -1522,4 +1668,123 @@ TEST_CASE("repeats loaded from a file are capped at 999 and raised to 1", "[inte
 	REQUIRE(loaded.arranger.chains[0].steps.size() == 2);
 	CHECK(loaded.arranger.chains[0].steps[0].repeats == 999);
 	CHECK(loaded.arranger.chains[0].steps[1].repeats == 1);
+}
+
+namespace
+{
+	// The result of a command that runs as a job.
+	Json runJob(Client& client, const std::string& command, Json parameters)
+	{
+		const Json started = run(client, command, std::move(parameters));
+		const Json job = gnubase::test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
+		INFO(command << ": " << job.dump());
+		REQUIRE(job.at("state") == "done");
+		return job.at("result");
+	}
+
+	// Interleaved stereo samples against the ramp at the positions they should have.
+	void checkStereo(const Song& song, const std::vector<float>& samples, const std::vector<int64_t>& played)
+	{
+		std::vector<float> expected;
+		for (const int64_t position : played)
+			expected.insert(expected.end(), 2, song.expected(position));
+		REQUIRE(samples.size() == expected.size());
+		const auto wrong = std::mismatch(samples.begin(), samples.end(), expected.begin());
+		INFO("the first wrong sample is " << (wrong.first - samples.begin()));
+		CHECK(wrong.first == samples.end());
+	}
+
+	void checkFile(const Song& song, const Json& path, const std::vector<int64_t>& played)
+	{
+		const std::unique_ptr<AudioFileReader> reader = AudioFileReader::open(path.get<std::string>());
+		REQUIRE(reader->info().channels == 2);
+		std::vector<float> samples(static_cast<size_t>(reader->info().frames) * 2);
+		REQUIRE(reader->read(samples.data(), samples.size() / 2) == samples.size() / 2);
+		checkStereo(song, samples, played);
+	}
+}
+
+TEST_CASE("exports in arranger mode render the timeline range, not the chain (#2948)", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Song song;
+	song.addAudio(dir);
+	// The range has both events. The chain leaves out the one it starts in, or plays it twice.
+	const bool outside = GENERATE(true, false);
+	run(song.client, "arranger.setChain", {{"steps", {{{"event", outside ? song.b : song.a}, {"repeats", 2}}}}});
+	run(song.client, "arranger.setMode", {{"mode", true}});
+	const Json busses = run(song.client, "project.get").at("busses");
+	const auto main =
+		std::find_if(busses.begin(), busses.end(), [](const Json& bus) { return bus.at("mainMix") == true; });
+	REQUIRE(main != busses.end());
+	const Json settings = {{"folder", dir.path().u8string()}, {"name", "range"}, {"start", 1000}, {"end", 2600},
+		{"channels", {main->at("id")}}, {"sampleFormat", "float32"}};
+	const std::vector<int64_t> timeline = path({{1000, 2600}}, 1600);
+	checkFile(song, runJob(song.client, "mixdown.export", settings).at("files").at(0).at("path"), timeline);
+
+	run(song.client, "mixdown.queueAdd", {{"settings", settings}});
+	const Json queued = runJob(song.client, "mixdown.queueExport", Json::object());
+	checkFile(song, queued.at("entries").at(0).at("files").at(0).at("path"), timeline);
+}
+
+TEST_CASE("a freeze and a render in place in arranger mode hold the timeline's audio (#2948)", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Song song;
+	song.addAudio(dir);
+	run(song.client, "arranger.setChain", {{"steps", {{{"event", song.b}}, {{"event", song.a}, {"repeats", 2}}}}});
+	run(song.client, "arranger.setMode", {{"mode", true}});
+	const Json rendered = runJob(song.client, "track.renderInPlace", {{"tracks", {song.audioTrack}}});
+	INFO(rendered.dump());
+	const Json project = run(song.client, "project.get");
+	const Json& media = project.at("media").back();
+	REQUIRE(media.at("id") == rendered.at("media").at(0));
+	checkFile(song, media.at("path"), path({{900, 3400}}, 2500));
+
+	const Json frozen = runJob(song.client, "track.freeze", {{"tracks", {song.audioTrack}}});
+	checkFile(song, frozen.at("tracks").at(0).at("frozen").at("path"), path({{0, 3400}}, 3400));
+}
+
+TEST_CASE("a quick export writes the active chain once, without a tail (#2948)", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Song song;
+	song.addAudio(dir);
+	// The repeats count, but the repeat modes don't: neither the pause nor the endless step ends the file's chain.
+	run(song.client, "arranger.setChain",
+		{{"steps",
+			{{{"event", song.b}, {"repeats", 2}, {"mode", "pauseAfterRepeats"}},
+				{{"event", song.a}, {"mode", "repeatForever"}}, {{"event", song.b}}}}});
+	run(song.client, "arranger.setMode", {{"mode", true}});
+	const Json request = {{"path", (dir.path() / "quick.wav").u8string()}};
+	const Json chain = runJob(song.client, "mixdown.quickExport", request);
+	CHECK(chain.at("frames") == 2100);
+	checkFile(song, chain.at("path"), path({{2000, 2500}, {2000, 2500}, {1000, 1600}, {2000, 2500}}, 2100));
+
+	run(song.client, "arranger.setMode", {{"mode", false}}); // every event again
+	const Json all = runJob(song.client, "mixdown.quickExport", request);
+	checkFile(song, all.at("path"), path({{900, 3400}}, 2500));
+}
+
+TEST_CASE(
+	"the project preview in arranger mode plays the timeline, and playback the chain again (#2948)", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Song song;
+	song.addAudio(dir);
+	run(song.client, "arranger.setChain", {{"steps", {{{"event", song.b}, {"repeats", 2}}, {{"event", song.a}}}}});
+	run(song.client, "arranger.setMode", {{"mode", true}});
+	run(song.client, "project.setPreviewStart", {{"position", 2000}});
+	run(song.client, "project.createPreview");
+	const std::string file = (dir.path() / "song.dawproject").u8string();
+	run(song.client, "project.save", {{"path", file}});
+	const std::optional<DawProjectPreview> preview = readDawProjectPreview(file);
+	REQUIRE(preview.has_value());
+	if (preview.has_value())
+		checkStereo(song, preview->samples, path({{2000, 3400}}, size_t{5} * 48000));
+
+	run(song.client, "audio.reset");
+	run(song.client, "transport.play");
+	run(song.client, "audio.render", {{"frames", 1700}});
+	checkOutput(song, path({{2000, 2500}, {2000, 2500}, {1000, 1600}}, 1700));
 }

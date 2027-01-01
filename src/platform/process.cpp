@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -18,6 +19,8 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+// shellapi.h needs windows.h first.
+#include <shellapi.h>
 #else
 #include <csignal>
 #include <fcntl.h>
@@ -316,6 +319,27 @@ namespace gnubase::platform
 #endif
 	}
 
+	std::vector<std::string> commandLineArguments(int argc, char** argv)
+	{
+#ifdef _WIN32
+		struct LocalFreer
+		{
+			void operator()(LPWSTR* arguments) const { LocalFree(static_cast<void*>(arguments)); }
+		};
+		int count = 0;
+		const std::unique_ptr<LPWSTR, LocalFreer> wide(CommandLineToArgvW(GetCommandLineW(), &count));
+		if (wide && count == argc)
+		{
+			std::vector<std::string> args;
+			args.reserve(static_cast<size_t>(count));
+			for (int i = 1; i < count; ++i)
+				args.push_back(std::filesystem::path(wide.get()[i]).u8string());
+			return args;
+		}
+#endif
+		return {argv + std::min(argc, 1), argv + argc};
+	}
+
 	void endWithParent([[maybe_unused]] uint32_t parentId) noexcept
 	{
 #ifdef __linux__
@@ -323,6 +347,17 @@ namespace gnubase::platform
 			return;
 		prctl(PR_SET_PDEATHSIG, SIGKILL);
 		// Had the parent ended just before, the signal would never come; ProcessWatch notices that case.
+#endif
+	}
+
+	void disableErrorDialogs() noexcept
+	{
+#ifdef _WIN32
+		// Not SEM_NOGPFAULTERRORBOX: the crash handler ends a crashed process before the system would show anything,
+		// and what it never sees, a fast fail, still gets the system's own crash report.
+		constexpr DWORD noDialogs = SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX;
+		SetErrorMode(GetErrorMode() | noDialogs);
+		SetThreadErrorMode(GetThreadErrorMode() | noDialogs, nullptr);
 #endif
 	}
 
@@ -510,7 +545,14 @@ namespace gnubase::platform
 		const int error =
 			posix_spawn(&pid, path.c_str(), &setup.actions, &setup.attributes, argv.data(), environment());
 		if (error != 0)
-			throw std::system_error(error, std::generic_category(), "Cannot start " + path);
+		{
+			const char* hint = "";
+#ifdef __APPLE__
+			if (error == EBADARCH)
+				hint = " (Intel programs need Rosetta: softwareupdate --install-rosetta)";
+#endif
+			throw std::system_error(error, std::generic_category(), "Cannot start " + path + hint);
+		}
 		process.m_id = static_cast<uint32_t>(pid);
 #endif
 		return process;

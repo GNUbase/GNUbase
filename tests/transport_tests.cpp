@@ -477,6 +477,278 @@ TEST_CASE("cycle recording with punch in and out records every lap, nothing befo
 	CHECK(transport.advance(blockSize).playing);
 }
 
+TEST_CASE("the transport says whether a recording runs or is still to come (#3019)", "[unit]")
+{
+	constexpr uint32_t blockSize = 100;
+	Transport transport;
+	TransportSettings settings = cycle(1000, 5000);
+	settings.lockPunchToLocators = false;
+	settings.punchInPosition = 2000;
+	settings.punchOutPosition = 3000;
+	settings.punchIn = true;
+	settings.punchOut = true;
+	const auto recordsAt = [&](Samples position)
+	{
+		REQUIRE(transport.set(settings));
+		REQUIRE(transport.locate(position));
+		REQUIRE(transport.play());
+		CHECK(transport.recordsOrWill() == settings.punchIn); // asked for, not applied yet
+		transport.advance(blockSize);
+		const bool result = transport.recordsOrWill();
+		REQUIRE(transport.stop());
+		CHECK(!transport.recordsOrWill());
+		transport.advance(blockSize);
+		CHECK(!transport.recordsOrWill());
+		return result;
+	};
+	CHECK(!transport.recordsOrWill());
+
+	// The cycle comes back to the punch in, also after the punch out; not from the right locator on.
+	CHECK(recordsAt(500));
+	CHECK(recordsAt(2500));
+	CHECK(recordsAt(4000));
+	CHECK(!recordsAt(5000));
+	settings.punchInPosition = 500; // before the cycle
+	CHECK(recordsAt(200));
+	CHECK(!recordsAt(1000));
+	settings.punchInPosition = 6000; // after it
+	CHECK(!recordsAt(1000));
+	CHECK(recordsAt(5500));
+
+	// A cycle that skips the range from its right to its left locator.
+	settings.left = 5000;
+	settings.right = 1000;
+	CHECK(recordsAt(500));
+	settings.punchInPosition = 2000;
+	CHECK(!recordsAt(500));
+	CHECK(recordsAt(1500));
+
+	settings.cycle = false;
+	CHECK(recordsAt(500));
+	CHECK(!recordsAt(2500));
+	settings.punchIn = false;
+	CHECK(!recordsAt(500));
+
+	// Playback that stops before the punch in; one whose punch in is held.
+	settings.punchIn = true;
+	REQUIRE(transport.set(settings));
+	REQUIRE(transport.locate(0));
+	REQUIRE(transport.play(-1, 1500));
+	transport.advance(blockSize);
+	CHECK(!transport.recordsOrWill());
+	REQUIRE(transport.stop());
+	REQUIRE(transport.play());
+	transport.advance(blockSize);
+	CHECK(transport.recordsOrWill());
+	transport.endRecording();
+	CHECK(!transport.recordsOrWill());
+
+	// Recording by hand, and waiting for the punch in.
+	REQUIRE(transport.record(true));
+	CHECK(transport.recordsOrWill());
+	transport.advance(blockSize);
+	CHECK(transport.recordsOrWill());
+	REQUIRE(transport.locate(2200));
+	REQUIRE(transport.record(true));
+	transport.advance(blockSize);
+	CHECK(transport.recordsOrWill());
+	REQUIRE(transport.record(false));
+	transport.advance(blockSize);
+	CHECK(!transport.recordsOrWill());
+}
+
+TEST_CASE("punch points follow the locators while locked and stay apart when unlocked", "[unit]")
+{
+	const uint32_t blockSize = GENERATE(32u, 100u, 257u);
+	const bool locked = GENERATE(true, false);
+	INFO((locked ? "locked" : "unlocked"));
+	Transport transport;
+	TransportSettings settings;
+	settings.left = 1000;
+	settings.right = 3000;
+	settings.punchIn = true;
+	settings.punchOut = true;
+	if (!locked)
+	{
+		settings.lockPunchToLocators = false;
+		settings.punchInPosition = 1200;
+		settings.punchOutPosition = 2800;
+	}
+	REQUIRE(transport.set(settings));
+	CHECK(transport.settings().lockPunchToLocators == locked);
+	CHECK(transport.settings().punchInPoint() == (locked ? 1000 : 1200));
+	CHECK(transport.settings().punchOutPoint() == (locked ? 3000 : 2800));
+
+	// Moving the locators moves the punch points only while locked.
+	settings.left = 1400;
+	settings.right = 3200;
+	REQUIRE(transport.set(settings));
+	CHECK(transport.settings().punchInPoint() == (locked ? 1400 : 1200));
+	CHECK(transport.settings().punchOutPoint() == (locked ? 3200 : 2800));
+	if (!locked)
+	{
+		// Setting the punch positions moves only them.
+		settings.punchInPosition = 1600;
+		settings.punchOutPosition = 3000;
+		REQUIRE(transport.set(settings));
+		CHECK(transport.settings().punchInPoint() == 1600);
+		CHECK(transport.settings().punchOutPoint() == 3000);
+		CHECK(transport.settings().left == 1400);
+		CHECK(transport.settings().right == 3200);
+	}
+
+	REQUIRE(transport.locate(500));
+	REQUIRE(transport.play()); // playback alone records from the punch in position on
+	std::vector<Samples> expected;
+	const std::vector<Samples> played = model(transport.settings(), 500, 3500);
+	const Samples in = transport.settings().punchInPoint();
+	const Samples out = transport.settings().punchOutPoint();
+	for (size_t i = 0; i < 3500; ++i)
+		if (played[i] >= in && played[i] < out)
+			expected.push_back(played[i]);
+	CHECK(recordedPositions(transport, 3500, blockSize) == expected);
+}
+
+TEST_CASE("unlocked punch points work with cycle, pre-roll, post-roll and stop after punch out", "[unit]")
+{
+	const uint32_t blockSize = GENERATE(32u, 100u, 257u);
+	Transport transport;
+	TransportSettings settings;
+	settings.left = 5000;
+	settings.right = 9000;
+	settings.lockPunchToLocators = false;
+	settings.punchInPosition = 2500;
+	settings.punchOutPosition = 6000;
+	settings.punchIn = true;
+	settings.punchOut = true;
+	settings.stopAfterPunchOut = true;
+	settings.preRoll = true;
+	settings.preRollAmount = 1000;
+	settings.postRoll = true;
+	settings.postRollAmount = 500;
+	REQUIRE(transport.set(settings));
+
+	// Recording from stop at 2000: the pre-roll starts playback at 1000, recording waits for the punch in at 2500,
+	// punches out at 6000 and stops after the post-roll at 6500, away from the locators.
+	REQUIRE(transport.locate(2000));
+	REQUIRE(transport.record(true));
+	Samples last = -1;
+	std::vector<Samples> recorded;
+	for (int block = 0; block < 200; ++block)
+	{
+		const TransportBlock& played = transport.advance(blockSize);
+		if (!played.playing)
+			break;
+		for (size_t s = 0; s < played.segmentCount; ++s)
+		{
+			const graph::TransportSegment& segment = played.segments[s];
+			last = segment.position + segment.frames - 1;
+			if (segment.recording)
+				for (uint32_t i = 0; i < segment.frames; ++i)
+					recorded.push_back(segment.position + i);
+		}
+	}
+	CHECK(recorded == range(2500, 6000));
+	CHECK(last == 6499);
+	CHECK(transport.position() == 6500);
+	CHECK(transport.sync());
+	CHECK(!transport.playing());
+	CHECK(!transport.recording());
+
+	// In a cycle the locators still loop, and each lap records between the punch positions.
+	TransportSettings cycling;
+	cycling.left = 1000;
+	cycling.right = 2000;
+	cycling.cycle = true;
+	cycling.lockPunchToLocators = false;
+	cycling.punchInPosition = 1300;
+	cycling.punchOutPosition = 1700;
+	cycling.punchIn = true;
+	cycling.punchOut = true;
+	cycling.stopAfterPunchOut = true;
+	Transport loop;
+	REQUIRE(loop.set(cycling));
+	REQUIRE(loop.locate(500));
+	REQUIRE(loop.play());
+	std::vector<Samples> expected;
+	const std::vector<Samples> played = model(cycling, 500, 3000);
+	for (size_t i = 0; i < 3000; ++i)
+		if (played[i] >= 1300 && played[i] < 1700)
+			expected.push_back(played[i]);
+	CHECK(recordedPositions(loop, 3000, blockSize) == expected);
+	CHECK(loop.advance(blockSize).playing);
+}
+
+TEST_CASE("a record while playing in a cycle that skips the unlocked punch in starts at the left locator", "[unit]")
+{
+	const uint32_t blockSize = GENERATE(32u, 100u, 257u);
+	TransportSettings settings = cycle(3000, 1000); // playback jumps from 1000 to 3000
+	settings.punchIn = true;
+	settings.lockPunchToLocators = false;
+	settings.punchInPosition = 2000;
+	Transport transport;
+	REQUIRE(transport.set(settings));
+	REQUIRE(transport.locate(500));
+	REQUIRE(transport.play());
+	REQUIRE(transport.record(true));
+	CHECK(recordedPositions(transport, 1000, blockSize) == range(3000, 3500));
+}
+
+TEST_CASE("a locate while recording waits for the unlocked punch point", "[unit]")
+{
+	const uint32_t blockSize = GENERATE(32u, 100u, 257u);
+	Transport transport;
+	TransportSettings settings;
+	settings.left = 5000;
+	settings.right = 9000;
+	settings.lockPunchToLocators = false;
+	settings.punchInPosition = 2500;
+	settings.punchOutPosition = 6000;
+	settings.punchIn = true;
+	settings.punchOut = true;
+	REQUIRE(transport.set(settings));
+	REQUIRE(transport.locate(1000));
+	REQUIRE(transport.record(true)); // waits for the punch in position
+	transport.advance(blockSize);
+	REQUIRE(transport.locate(1500)); // still before it
+	CHECK(recordedPositions(transport, 1500, blockSize) == range(2500, 3000));
+	REQUIRE(transport.stop());
+	transport.update();
+
+	// Moving the locator leaves the punch in alone; moving the punch position takes the waiting recording with it.
+	REQUIRE(transport.locate(1000));
+	REQUIRE(transport.record(true));
+	transport.advance(blockSize);
+	settings.left = 6000;
+	REQUIRE(transport.set(settings));
+	CHECK(recordedPositions(transport, 500, blockSize).empty());
+	settings.punchInPosition = 4000;
+	REQUIRE(transport.set(settings));
+	CHECK(recordedPositions(transport, 5000, blockSize) == range(4000, 6000));
+}
+
+TEST_CASE("lock record ignores the automatic punch out at the unlocked punch point", "[unit]")
+{
+	const uint32_t blockSize = GENERATE(32u, 100u, 257u);
+	Transport transport;
+	TransportSettings settings;
+	settings.left = 1000;
+	settings.right = 5000;
+	settings.lockPunchToLocators = false;
+	settings.punchInPosition = 1200;
+	settings.punchOutPosition = 3000;
+	settings.punchOut = true;
+	settings.stopAfterPunchOut = true;
+	settings.lockRecord = true;
+	REQUIRE(transport.set(settings));
+	REQUIRE(transport.locate(500));
+	REQUIRE(transport.record(true));
+	CHECK(recordedPositions(transport, 4000, blockSize) == range(500, 4500));
+	CHECK(!transport.sync());
+	CHECK(transport.recording());
+	CHECK(transport.advance(blockSize).recording);
+}
+
 TEST_CASE("a count-in that the command thread restarts after it ended doesn't punch in", "[unit]")
 {
 	// The audio thread ended the count-in, but the command thread hasn't seen it yet (no update): a locate or a new
@@ -497,6 +769,81 @@ TEST_CASE("a count-in that the command thread restarts after it ended doesn't pu
 	REQUIRE(transport.sync());
 	CHECK(!transport.countingIn());
 	CHECK(transport.recording());
+}
+
+TEST_CASE("where a recording started is known while other requests wait (#2893)", "[unit]")
+{
+	Transport transport;
+	REQUIRE(transport.locate(5000));
+	REQUIRE(transport.record(true));
+	CHECK(transport.recordedFrom() == -1); // the audio thread starts it at its next block
+	CHECK(recordedPositions(transport, 300, 100) == range(5000, 5300));
+	CHECK(transport.recordedFrom() == 5000);
+	TransportSettings settings;
+	settings.metronome = true;
+	REQUIRE(transport.set(settings));
+	CHECK(transport.recordedFrom() == 5000);
+	REQUIRE(transport.record(true)); // the recording goes on
+	CHECK(transport.recordedFrom() == 5000);
+
+	// Re-Record, and again before the audio thread has started it.
+	REQUIRE(transport.stop(true));
+	REQUIRE(transport.record(true, {}, 5000));
+	CHECK(transport.recordedFrom() == 5000);
+	CHECK(recordedPositions(transport, 200, 100) == range(5000, 5200));
+	CHECK(transport.recordedFrom() == 5000);
+}
+
+TEST_CASE("a lost device ends recording, and the playback that goes on doesn't punch in again (#2952)", "[unit]")
+{
+	constexpr uint32_t blockSize = 64;
+	Transport transport;
+	TransportSettings settings = cycle(1000, 2000);
+	settings.punchIn = true;
+	REQUIRE(transport.set(settings));
+	REQUIRE(transport.record(true)); // waits for the left locator
+	transport.advance(blockSize);
+	REQUIRE(transport.sync() == false);
+	CHECK(transport.recordWaits());
+	transport.endRecording();
+	CHECK(transport.sync());
+	CHECK(!transport.recordWaits());
+	CHECK(transport.playing());
+	CHECK(recordedPositions(transport, 3000, blockSize).empty());
+
+	// Recording again is the user's, and so is punch in switched on again.
+	REQUIRE(transport.locate(1500));
+	REQUIRE(transport.record(true));
+	CHECK(recordedPositions(transport, 100, 100) == range(1500, 1600));
+	REQUIRE(transport.sync() == false);
+	transport.endRecording();
+	CHECK(transport.sync());
+	CHECK(!transport.recording());
+	CHECK(recordedPositions(transport, 1000, blockSize).empty());
+	settings.punchIn = false;
+	REQUIRE(transport.set(settings));
+	settings.punchIn = true;
+	REQUIRE(transport.set(settings));
+	CHECK(recordedPositions(transport, 600, 100) == range(1000, 1200));
+
+	// So is playback that starts anew.
+	transport.endRecording();
+	REQUIRE(transport.stop());
+	REQUIRE(transport.locate(900));
+	REQUIRE(transport.play());
+	CHECK(recordedPositions(transport, 200, 100) == range(1000, 1100));
+	REQUIRE(transport.stop());
+
+	// A count-in ends without playback.
+	graph::CountIn countIn;
+	countIn.length = 600;
+	REQUIRE(transport.record(true, countIn));
+	transport.advance(blockSize);
+	transport.endRecording();
+	CHECK(transport.sync());
+	CHECK(!transport.countingIn());
+	CHECK(!transport.playing());
+	CHECK(recordedPositions(transport, 1000, blockSize).empty());
 }
 
 TEST_CASE("pre-roll starts playback before the cursor, and recording from stop at the cursor", "[unit]")
@@ -868,10 +1215,12 @@ TEST_CASE("transport commands play, stop, locate and set the locators", "[integr
 	CHECK(state ==
 		Json{{"playing", false}, {"recording", false}, {"countingIn", false}, {"position", 0}, {"start", 0},
 			{"left", 0}, {"right", 0}, {"cycle", false}, {"startMode", "cursor"}, {"returnToStart", false},
-			{"punchIn", false}, {"punchOut", false}, {"preRoll", false}, {"preRollAmount", 0}, {"postRoll", false},
-			{"postRollAmount", 0}, {"metronome", false}, {"audioRecordMode", "keepHistory"},
-			{"midiRecordMode", "newParts"}, {"midiCycleRecordMode", "mix"}, {"lockRecord", false},
-			{"recordWaiting", false}, {"laps", 0}, {"locates", 0}, {"arrangerJumps", 0}, {"arrangerJumpFrom", -1},
+			{"punchIn", false}, {"punchOut", false}, {"lockPunchToLocators", true}, {"punchInPosition", 0},
+			{"punchOutPosition", 0}, {"preRoll", false}, {"preRollAmount", 0}, {"postRoll", false},
+			{"postRollAmount", 0}, {"metronome", false}, {"videoFollowsEditing", false},
+			{"audioRecordMode", "keepHistory"}, {"midiRecordMode", "newParts"}, {"midiCycleRecordMode", "mix"},
+			{"recordMode", "punchInOut"}, {"recordStart", "cursor"}, {"lockRecord", false}, {"recordWaiting", false},
+			{"laps", 0}, {"locates", 0}, {"arrangerJumps", 0}, {"arrangerJumpFrom", -1},
 			{"arranger", {{"step", -1}, {"repeat", 0}, {"event", 0}}}});
 
 	state = run(client, "transport.set", {{"left", 48000}, {"right", 96000}, {"cycle", true}});
@@ -907,6 +1256,7 @@ TEST_CASE("transport commands play, stop, locate and set the locators", "[integr
 	while (const auto message = listener.poll())
 		if (const auto* event = std::get_if<Event>(&*message))
 			names.push_back(event->name);
+	names.erase(std::remove(names.begin(), names.end(), "settings.changed"), names.end()); // of returnToStart
 	CHECK(names.size() == 14);
 	CHECK(std::all_of(names.begin(), names.end(), [](const std::string& name) { return name == "transport.changed"; }));
 
@@ -934,6 +1284,54 @@ TEST_CASE("transport commands play, stop, locate and set the locators", "[integr
 	CHECK_THAT(reject(client, "transport.set", {{"postRollAmount", -1}}), ContainsSubstring("postRollAmount"));
 }
 
+TEST_CASE("transport.set and transport.get expose the punch points and their lock", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	Json state = run(client, "transport.set", {{"left", 1000}, {"right", 3000}});
+	CHECK(state.at("lockPunchToLocators") == true);
+	CHECK(state.at("punchInPosition") == 1000); // locked to the locators by default
+	CHECK(state.at("punchOutPosition") == 3000);
+	state = run(client, "transport.set", {{"left", 1400}});
+	CHECK(state.at("punchInPosition") == 1400);
+
+	// Unlocked: moving the locators leaves the punch positions alone, and setting them moves only the punch points.
+	state = run(client, "transport.set", {{"lockPunchToLocators", false}});
+	CHECK(state.at("lockPunchToLocators") == false);
+	CHECK(state.at("punchInPosition") == 1400);
+	CHECK(state.at("punchOutPosition") == 3000);
+	state = run(client, "transport.set", {{"left", 2000}, {"right", 4000}});
+	CHECK(state.at("punchInPosition") == 1400);
+	CHECK(state.at("punchOutPosition") == 3000);
+	state = run(client, "transport.set", {{"punchInPosition", 1600}, {"punchOutPosition", 2800}});
+	CHECK(state.at("left") == 2000);
+	CHECK(state.at("right") == 4000);
+	CHECK(state.at("punchInPosition") == 1600);
+	CHECK(state.at("punchOutPosition") == 2800);
+	run(client, "transport.locate", {{"position", 900}});
+	state = run(client, "transport.set", {{"punchInPosition", "cursor"}});
+	CHECK(state.at("punchInPosition") == 900);
+	CHECK(state.at("punchOutPosition") == 2800);
+
+	state = run(client, "transport.set", {{"lockPunchToLocators", true}});
+	CHECK(state.at("punchInPosition") == 2000);
+	CHECK(state.at("punchOutPosition") == 4000);
+	state = run(client, "transport.set", {{"punchInPosition", 100}, {"punchOutPosition", 200}}); // ignored
+	CHECK(state.at("punchInPosition") == 2000);
+	CHECK(state.at("punchOutPosition") == 4000);
+	state = run(client, "transport.toggle", {{"setting", "lockPunchToLocators"}});
+	CHECK(state.at("lockPunchToLocators") == false);
+	CHECK(state.at("punchInPosition") == 2000);
+
+	CHECK_THAT(reject(client, "transport.set", {{"punchInPosition", -1}}), ContainsSubstring("punchInPosition"));
+	CHECK_THAT(reject(client, "transport.set", {{"punchOutPosition", g_maxPosition + 1}}),
+		ContainsSubstring("punchOutPosition"));
+	CHECK_THAT(
+		reject(client, "transport.set", {{"punchInPosition", "somewhere"}}), ContainsSubstring("punchInPosition"));
+	CHECK_THAT(
+		reject(client, "transport.set", {{"lockPunchToLocators", "yes"}}), ContainsSubstring("lockPunchToLocators"));
+}
+
 TEST_CASE("the transport's position and amount schemas give their bounds", "[unit]")
 {
 	// For MCP clients and Lua, and the same bound as the handlers' (#592).
@@ -941,7 +1339,8 @@ TEST_CASE("the transport's position and amount schemas give their bounds", "[uni
 	int found = 0;
 	for (const CommandInfo& info : engine.commands())
 		for (const auto& [command, property] : {std::pair{"transport.locate", "position"},
-				 std::pair{"transport.set", "left"}, std::pair{"transport.set", "right"}})
+				 std::pair{"transport.set", "left"}, std::pair{"transport.set", "right"},
+				 std::pair{"transport.set", "punchInPosition"}, std::pair{"transport.set", "punchOutPosition"}})
 			if (info.name == command)
 			{
 				INFO(command << " " << property);
@@ -950,7 +1349,7 @@ TEST_CASE("the transport's position and amount schemas give their bounds", "[uni
 				CHECK(schema.at("maximum") == g_maxPosition);
 				++found;
 			}
-	CHECK(found == 3);
+	CHECK(found == 5);
 
 	// The pre-roll and post-roll amounts: up to an hour at 768 kHz (#583).
 	for (const CommandInfo& info : engine.commands())
@@ -963,7 +1362,7 @@ TEST_CASE("the transport's position and amount schemas give their bounds", "[uni
 				CHECK(schema.at("maximum") == Samples{3600} * 768000);
 				++found;
 			}
-	CHECK(found == 5);
+	CHECK(found == 7);
 }
 
 TEST_CASE("record starts playback and recording, punches in and out, and stop ends both", "[integration]")
@@ -1599,6 +1998,92 @@ TEST_CASE("selection start modes start playback at the selection or the left loc
 		ContainsSubstring("tracks"));
 	CHECK_THAT(reject(client, "transport.setSelection", {{"start", 10}, {"end", nullptr}}),
 		ContainsSubstring("start and end"));
+
+	// It changes what Play Project Range plays, so it isn't a query: the command log shows which selection was set.
+	const std::vector<CommandInfo> commands = engine.commands();
+	CHECK(std::any_of(commands.begin(), commands.end(),
+		[](const CommandInfo& info) { return info.name == "transport.setSelection" && !info.query; }));
+	run(client, "transport.setSelection", {{"start", 7000}, {"end", 8000}, {"tracks", Json::array()}});
+	const Json log = run(client, "engine.commandLog").at("commands");
+	REQUIRE_FALSE(log.empty());
+	CHECK(log.back().at("command") == "transport.setSelection");
+	CHECK(log.back().at("parameters").at("start") == 7000);
+}
+
+TEST_CASE("transport.locate goes to the selection's start and end, and is refused without one", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "transport.locate", {{"position", 5000}});
+	for (const char* target : {"selectionStart", "selectionEnd"})
+		CHECK_THAT(reject(client, "transport.locate", {{"target", target}}), ContainsSubstring("no selection"));
+	CHECK(run(client, "transport.get").at("position") == 5000);
+
+	run(client, "transport.setSelection", {{"start", 48000}, {"end", 96000}, {"tracks", Json::array()}});
+	CHECK(run(client, "transport.locate", {{"target", "selectionEnd"}}).at("position") == 96000);
+	CHECK(run(client, "transport.locate", {{"target", "selectionStart"}}).at("position") == 48000);
+}
+
+TEST_CASE("transport.toggle switches Return to Start Position on Stop", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	CHECK(run(client, "transport.toggle", {{"setting", "returnToStart"}}).at("returnToStart") == true);
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	run(client, "transport.locate", {{"position", 1000}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 640}});
+	run(client, "transport.stop");
+	run(client, "audio.render", {{"frames", 64}});
+	CHECK(run(client, "transport.get").at("position") == 1000);
+	CHECK(run(client, "transport.toggle", {{"setting", "returnToStart"}}).at("returnToStart") == false);
+}
+
+TEST_CASE(
+	"event.locateNext and event.locatePrevious go through the starts and ends of the tracks' events", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const auto addTrack = [&client](const char* type)
+	{ return run(client, "track.add", {{"type", type}, {"timeBase", "linear"}}).at("track").at("id"); };
+	const Json midi = addTrack("midi");
+	const Json audio = addTrack("audio");
+	const Json empty = addTrack("midi");
+	const Json part =
+		run(client, "midiPart.add", {{"track", midi}, {"position", 1000}, {"length", 2000}}).at("part").at("id");
+	// An audio event of one second at 24 kHz, 48000 project samples long.
+	const Json media = run(client, "media.add",
+		{{"path", "/audio/half-rate.wav"}, {"sampleRate", 24000.0}, {"channels", 1}, {"length", 24000}});
+	const Json clip = run(client, "clip.add", {{"media", media.at("media").at("id")}}).at("clip").at("id");
+	const Json event =
+		run(client, "audioEvent.add", {{"track", audio}, {"clip", clip}, {"position", 2000}}).at("event").at("id");
+	const auto step = [&client](const char* command, const Json& tracks)
+	{ return run(client, command, {{"tracks", tracks}}); };
+
+	// Both tracks' events, each start and end; then none further, and the cursor stays.
+	const Json both = {midi, audio};
+	CHECK(step("event.locateNext", both) == Json{{"event", part}, {"position", 1000}});
+	CHECK(run(client, "transport.get").at("position") == 1000);
+	CHECK(step("event.locateNext", both) == Json{{"event", event}, {"position", 2000}});
+	CHECK(step("event.locateNext", both) == Json{{"event", part}, {"position", 3000}});
+	CHECK(step("event.locateNext", both) == Json{{"event", event}, {"position", 50000}});
+	CHECK(step("event.locateNext", both) == Json{{"event", nullptr}, {"position", 50000}});
+	CHECK(run(client, "transport.get").at("position") == 50000);
+
+	// Only the tracks given.
+	CHECK(step("event.locatePrevious", Json::array({midi})) == Json{{"event", part}, {"position", 3000}});
+	CHECK(step("event.locatePrevious", Json::array({midi})) == Json{{"event", part}, {"position", 1000}});
+	CHECK(step("event.locatePrevious", Json::array({midi})) == Json{{"event", nullptr}, {"position", 1000}});
+	CHECK(step("event.locateNext", Json::array({empty})) == Json{{"event", nullptr}, {"position", 1000}});
+
+	// An event that ends past the largest position: the cursor goes to that one.
+	run(client, "audioEvent.add", {{"track", audio}, {"clip", clip}, {"position", g_maxPosition}});
+	run(client, "transport.locate", {{"position", 60000}});
+	CHECK(step("event.locateNext", Json::array({audio})).at("position") == g_maxPosition);
+	CHECK(step("event.locateNext", Json::array({audio})).at("event").is_null());
+
+	CHECK_THAT(reject(client, "event.locateNext", {{"tracks", Json::array()}}), ContainsSubstring("tracks"));
+	CHECK_THAT(reject(client, "event.locatePrevious", {{"tracks", {999}}}), ContainsSubstring("999"));
 }
 
 TEST_CASE("Play Project Range plays from the selection and stops at its bounds", "[integration]")
@@ -1736,6 +2221,29 @@ TEST_CASE(
 	run(client, "transport.stop");
 	CHECK(solo(firstChannel) == false);
 	CHECK(solo(secondChannel) == true);
+}
+
+TEST_CASE("Play and Loop Selection are refused, changing nothing, while the selection has no length", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const Json track = run(client, "track.add", {{"type", "midi"}}).at("track").at("id");
+	run(client, "transport.set", {{"left", 1000}, {"right", 2000}, {"cycle", false}});
+	run(client, "transport.setSelection", {{"start", 48000}, {"end", 48000}, {"tracks", {track}}});
+	const Json before = run(client, "transport.get");
+	const Json channels = run(client, "project.get").at("channels");
+	for (const char* action : {"selection", "selectionSolo", "loopSelection", "loopSelectionSolo"})
+	{
+		INFO(action);
+		CHECK_THAT(
+			reject(client, "transport.playProjectRange", {{"action", action}}), ContainsSubstring("has no length"));
+		CHECK(run(client, "transport.get") == before);
+		CHECK(run(client, "project.get").at("channels") == channels);
+	}
+	// The others need only a position.
+	CHECK(run(client, "transport.playProjectRange", {{"action", "fromSelectionStart"}}).at("start") == 48000);
+	run(client, "transport.stop");
 }
 
 TEST_CASE("a play stop position stops at its exact sample and overrides cycle", "[unit]")

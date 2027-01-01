@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -20,12 +21,22 @@
 
 namespace gnubase::engine::processors
 {
+	// Why a sample has no frames, or not all of them: its file is missing, or it couldn't be read (opened, decoded,
+	// or read to the length its header gives).
+	enum class SampleStatus : uint8_t
+	{
+		Loaded,
+		Missing,
+		Unreadable,
+	};
+
 	// The audio a sampler plays (#180): one or two channels at the file's sample rate. Mono samples have right empty.
 	struct Sample
 	{
 		double sampleRate = 48000.0;
 		std::vector<float> left;
 		std::vector<float> right;
+		SampleStatus status = SampleStatus::Loaded;
 
 		int64_t frames() const { return static_cast<int64_t>(left.size()); }
 	};
@@ -244,6 +255,17 @@ namespace gnubase::engine::processors
 		virtual void setSample(size_t slot, std::shared_ptr<const Sample> sample) = 0;
 		// Command thread: lets go of the samples played before the last setSample once the audio thread has moved on.
 		virtual void collect() = 0;
+		// Any thread but the audio thread: the slots a note started a voice on since the last call (#3222).
+		std::vector<size_t> takePlayed();
+
+	protected:
+		// slots: the sampler's one, the drum machine's one per pad.
+		explicit SamplePlayer(size_t slots);
+		// Audio thread: notes that a voice started on a slot, before an empty sample turns the note away (#3222).
+		void notePlayed(size_t slot) noexcept;
+
+	private:
+		std::vector<std::atomic<uint8_t>> m_played; // per slot: a note started a voice on it since takePlayed
 	};
 
 	// The sampler track's instrument (#180, reference manual pp. 712-735): plays a sample chromatically from its root
@@ -515,7 +537,7 @@ namespace gnubase::engine::processors
 		WarpWorker* m_warps = nullptr;
 		rt::SnapshotPublisher<std::shared_ptr<const Modulations>> m_modulations;
 		const Sample* m_playing = nullptr;      // what the block that runs plays: m_sample's, acquired once per block
-		const Modulations* m_current = nullptr; // likewise, for the slices' markers
+		const Modulations* m_current = nullptr; // likewise, m_modulations'
 		TrimmedFrames m_trim;                   // its frames that Trim Sample leaves, likewise
 		uint64_t m_playingSourceSerial = 0;     // the source of what the block before played, audio thread only
 		uint64_t m_playingGeneration = 0;       // the generation it played, likewise

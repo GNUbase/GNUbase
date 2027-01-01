@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "ui/frametimes.h"
 #include "ui/renderer.h"
 #include "ui/windowsystem.h"
 
@@ -8,6 +9,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -33,6 +35,11 @@ namespace gnubase::ui
 	public:
 		WindowId id() const { return m_id; }
 		bool main() const { return m_main; }
+		// A tool window of GNUbase's own, such as the plugin editor's header, which Window > Windows leaves out
+		// (WindowSpec::utility).
+		bool utility() const { return m_utility; }
+		// What its title bar and the task bar show (Shell::setTitles).
+		const std::string& title() const { return m_title; }
 		Rml::Context& context() const { return *m_context; }
 
 		// RmlUi's dp ratio for the window: its monitor's scale times the user's UI scale.
@@ -60,6 +67,9 @@ namespace gnubase::ui
 
 		WindowId m_id = 0;
 		bool m_main = false;
+		bool m_utility = false;
+		std::string m_ownTitle; // what it was opened with
+		std::string m_title;    // what it shows (Shell::setTitles)
 		std::string m_contextName;
 		Rml::Context* m_context = nullptr;
 		float m_dpRatio = 1.0F;
@@ -96,18 +106,46 @@ namespace gnubase::ui
 		Shell& operator=(Shell&&) = delete;
 
 		// Opens a window with an empty RmlUi context. The first window is the main window: closing it quits.
-		// Without a size it takes 80 % of the primary monitor's usable area. Bounds on a monitor that isn't
-		// connected are moved onto one. Throws std::runtime_error if the window can't be opened.
+		// Without bounds it opens in the middle of the primary monitor at its size in dp, shrunk to the monitor's
+		// usable area; without a size it takes 80 % of that area. Bounds are kept as they are, except that those on a
+		// monitor that isn't connected are moved onto one. Throws std::runtime_error if the window can't be opened.
 		Window& open(const WindowSpec& spec);
 		void close(WindowId id);
 		Window* find(WindowId id);
 		std::vector<Window*> windows();
 
+		// Has the windows, those open and those opened later, show the titles that compose makes of the title each was
+		// opened with (WindowSpec::title) and whether it is the main window, e.g. with the project's name (#2932).
+		void setTitles(std::function<std::string(const std::string& own, bool main)> compose);
+
 		// Where the window is on the desktop, and moving it there (onto a connected monitor if it isn't on one).
 		Rect bounds(WindowId id) const { return m_windows.bounds(id); }
-		void setBounds(WindowId id, const Rect& bounds);
+		// reachable false moves the window to the bounds as they are, also where no monitor shows them, e.g. a header
+		// glued to a plugin editor's frame.
+		void setBounds(WindowId id, const Rect& bounds, bool reachable = true);
+		// Whether an area of the desktop over the window can't be seen (WindowSystem::covered).
+		bool covered(WindowId id, const Rect& area) const { return m_windows.covered(id, area); }
 		// The connected monitors, the primary one first.
 		std::vector<Display> displays() const { return m_windows.displays(); }
+		// The window system the shell uses.
+		WindowSystem& windowSystem() { return m_windows; }
+		// A point in one window's pixels (also outside it, as captured mouse input is) in another window's pixels.
+		// Null when the window system doesn't know where its windows are on the desktop (native Wayland), or for a
+		// window that isn't open or has no size. There, while a drag that onDragOut handed to the window system is
+		// dropped, the point is where it was dropped on the other window, whatever x and y; null for other windows.
+		std::optional<Rml::Vector2f> windowPoint(WindowId from, WindowId to, float x, float y) const;
+		// Where a drag from the source window released at x, y in its pixels lands: the window it was dropped on and
+		// the point there, in that window's pixels. On a window system that doesn't know where its windows are (native
+		// Wayland), the window the window system handed the drop to, or the source window; elsewhere the topmost open
+		// window that contains the release, mapped with windowPoint, leaving out a window whose point is covered
+		// (WindowSystem::covered). Null if no such window contains it.
+		std::optional<std::pair<WindowId, Point>> dropTarget(WindowId source, float x, float y) const;
+
+		// Where the window system doesn't know window positions, asks handler whether the drag that just left the
+		// window with the mouse may end in another window. If so, the window system's drag-and-drop goes on with it
+		// (WindowSystem::beginDrag). The window's context sees the drag move while the mouse is over the window, and
+		// end where it is dropped: outside the window for another one, whose windowPoint then says where.
+		void onDragOut(std::function<bool(Window&)> handler) { m_dragOut = std::move(handler); }
 
 		// Brings the window in front of the others with the keyboard focus, restoring it if it is minimized
 		// (WindowSystem::raise). Runs onRaise's handler first, for UI tests of hidden windows to see raise requests.
@@ -158,7 +196,9 @@ namespace gnubase::ui
 		void postQuietly(std::function<void()> task);
 
 		// Handles the events that arrive within timeout (all that are waiting, without timeout), then updates and
-		// draws every window that needs it. Throws std::logic_error inside a step, e.g. from an event handler.
+		// draws every window that needs it. Throws std::logic_error inside a step, e.g. from an event handler. While
+		// the OS has the events, e.g. with a menu of the macOS menu bar open, the step doesn't return, but goes on with
+		// the posted work, the tasks and the drawing (WindowSystem::onWaiting).
 		void step(std::optional<std::chrono::milliseconds> timeout);
 
 		// Steps until the shell quits, sleeping while no window needs drawing. Returns the exit code, 0.
@@ -224,6 +264,13 @@ namespace gnubase::ui
 		// (ui/keycommands.h). Elements that use a key stop its propagation.
 		void onUnusedKey(std::function<void(Window&, const KeyPress&)> handler) { m_unusedKey = std::move(handler); }
 
+		// Runs handler with the window that a mouse button went down in: the window system's presses, and the ones
+		// ui::Automation presses. Not a move, a key or the wheel, which a menu that is open elsewhere stays open
+		// through, as menus do. For what a click into another window closes elsewhere, such as an open menu of a
+		// window that never has the keyboard focus (#69).
+		void onInput(std::function<void(Window&)> handler) { m_input = std::move(handler); }
+		void input(Window& window);
+
 		// Hands a key that no element of the window used to that handler. The shell calls it for the window system's
 		// input, and ui::Automation for the keys it presses.
 		void unusedKey(Window& window, const KeyPress& keys);
@@ -248,6 +295,11 @@ namespace gnubase::ui
 		void onMenuBarToggled(std::function<void(Window&)> handler) { m_menuBarToggled = std::move(handler); }
 		void setMenuBarShown(WindowId id, bool shown) { m_windows.setMenuBarShown(id, shown); }
 
+		// The menus in the OS's menu bar (WindowSystem::setSystemMenuBar), null while they are only in the windows.
+		// They are kept here also where the OS has no menu bar, for automation (ui_menu_bar) and tests.
+		void setSystemMenuBar(SystemMenuBar menuBar);
+		const SystemMenuBar* systemMenuBar() const { return m_systemMenuBar ? &*m_systemMenuBar : nullptr; }
+
 		// What the keyboard layout has at a physical key's place (WindowSystem::keyLabel), and a handler that runs
 		// when the layout changed, and with it what keyLabel gives.
 		std::string keyLabel(Rml::Input::KeyIdentifier position) const { return m_windows.keyLabel(position); }
@@ -268,6 +320,9 @@ namespace gnubase::ui
 		// next event.
 		std::optional<std::chrono::milliseconds> idleTimeout() const;
 
+		// How long the last steps that drew a window took, for ui::Automation (#3177).
+		FrameTimes& frameTimes() { return m_frameTimes; }
+
 	private:
 		using Clock = std::chrono::steady_clock;
 
@@ -279,6 +334,19 @@ namespace gnubase::ui
 		};
 
 		void handle(const WindowEvent& event);
+		// The next event from the window system, with what failed in frame while it waited thrown here.
+		std::optional<WindowEvent> nextEvent(std::optional<std::chrono::milliseconds> timeout);
+		// What a step does after the events: runs posted work and the tasks that are due, then updates and draws every
+		// window that needs it. begin is when the frame began, for its times.
+		void work(Clock::time_point begin);
+		// A step's work while its window system waits in an event loop of the OS's own (WindowSystem::onWaiting).
+		void frame();
+		// Puts the window last in m_focusOrder, the most recently focused.
+		void focus(WindowId id);
+		// Hands a drag that left the window to the window system, if onDragOut's handler wants that.
+		void dragOut(Window& window, Point at);
+		// Ends the drag in the context it started in, dropped where event says, or nowhere.
+		void endDrag(const WindowEvent& event);
 		void refresh(Window& window);
 		void draw(Window& window);
 		void update(Window& window); // its context, with the afterUpdate tasks
@@ -289,10 +357,15 @@ namespace gnubase::ui
 		WindowSystem& m_windows;
 		Renderer& m_renderer;
 		std::map<WindowId, std::unique_ptr<Window>> m_open;
+		// The open windows in the order they last had the keyboard focus, the most recent last: the order dropTarget
+		// takes for the topmost window.
+		std::vector<WindowId> m_focusOrder;
 		float m_uiScale = 1.0F;
 		std::string m_theme;
+		std::function<std::string(const std::string& own, bool main)> m_composeTitle;
 		bool m_running = true;
 		bool m_stepping = false;
+		std::exception_ptr m_frameFailed; // what frame threw, for the step around it
 		struct OpenFileDialog
 		{
 			FileDialog dialog;
@@ -314,6 +387,7 @@ namespace gnubase::ui
 		std::vector<std::function<void(const std::map<WindowId, Moved>&)>> m_displaysChanged;
 		Clock::time_point m_nextFrame = Clock::time_point::max(); // when a step task that follows values runs again
 		std::function<void(Window&, const KeyPress&)> m_unusedKey;
+		std::function<void(Window&)> m_input;
 		std::function<void(Window&, const KeyPress&)> m_keyReleased;
 		std::function<void()> m_inputHandled;
 		std::function<void(Window&)> m_closeRequest;
@@ -322,6 +396,19 @@ namespace gnubase::ui
 		std::function<void(Window&)> m_signalQuit;
 		std::function<void(Window&)> m_menuBarToggled;
 		std::function<void()> m_keymapChanged;
+		std::optional<SystemMenuBar> m_systemMenuBar;
+		std::function<bool(Window&)> m_dragOut;
+		// A drag that the window system carries between the windows.
+		struct Drag
+		{
+			WindowId source = 0;
+			Point out;           // where it left the window, in its pixels: outside
+			WindowId target = 0; // the window it is being dropped on
+			Point dropped;       // where, in that window's pixels
+		};
+		std::optional<Drag> m_drag;
+		FrameTimes m_frameTimes;
+		double m_updating = 0.0; // milliseconds that update() took in this step
 		std::function<void(WindowId)> m_raise;
 	};
 }

@@ -226,6 +226,16 @@ TEST_CASE("Project > Project Input Transformer sets the project's modules", "[ui
 {
 	Fixture f;
 	f.open("project-menu", "project.inputTransformer", "Project Input Transformer");
+	// The Edit button shows and hides the filters and actions (reference manual p. 1395).
+	CHECK(f.shown("#rule-editor-edit"));
+	CHECK(!f.shown("#rule-editor-filters-heading"));
+	CHECK(!f.shown("#rule-editor-actions-heading"));
+	f.click("#rule-editor-edit");
+	CHECK(f.shown("#rule-editor-filters-heading"));
+	CHECK(f.shown("#rule-editor-actions-heading"));
+	f.click("#rule-editor-edit");
+	CHECK(!f.shown("#rule-editor-filters-heading"));
+	f.click("#rule-editor-edit");
 	// Only the presets that input transformers take (#969).
 	CHECK(f.offers("#rule-editor-preset", "Transform/Octave up"));
 	CHECK(f.offers("#rule-editor-preset", "Input/Sustain pedal to bass drum"));
@@ -258,6 +268,7 @@ TEST_CASE("Project > Project Input Transformer sets the project's modules", "[ui
 
 	// It shows the module again.
 	f.open("project-menu", "project.inputTransformer", "Project Input Transformer");
+	f.click("#rule-editor-edit");
 	f.choose("#rule-editor-module", 1);
 	CHECK(f.elements("#rule-editor-on").at(0).at("attributes").contains("checked"));
 	CHECK(f.shown("#rule-editor-action-1-p1"));
@@ -268,6 +279,7 @@ TEST_CASE("the input transformer's OK sets every module edited and shows the mod
 {
 	Fixture f;
 	f.open("project-menu", "project.inputTransformer", "Project Input Transformer");
+	f.click("#rule-editor-edit");
 	// Module 1: a preset, whose name the name field takes, and on.
 	f.choose("#rule-editor-preset", f.optionIndex("#rule-editor-preset", "Transform/Octave up"));
 	f.click("#rule-editor-on");
@@ -317,6 +329,11 @@ TEST_CASE("the inspector's Input Transformer sets a track's mode and opens its p
 	REQUIRE(f.app.waitUntil([&] { return f.shown("#rule-editor"); }));
 	f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(f.text("#rule-editor-title") == "Track Input Transformer");
+	// The Edit button shows the filters and actions (reference manual p. 1098).
+	CHECK(f.shown("#rule-editor-edit"));
+	CHECK(!f.shown("#rule-editor-actions-heading"));
+	f.click("#rule-editor-edit");
+	CHECK(f.shown("#rule-editor-actions-heading"));
 	f.click("#rule-editor-on");
 	f.click("#rule-editor-insert-action");
 	// A value that isn't a number keeps the dialog open with the message.

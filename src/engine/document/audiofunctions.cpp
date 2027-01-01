@@ -290,7 +290,7 @@ namespace gnubase::engine
 					require(std::find(ids.begin(), ids.end(), id) == ids.end(), "duplicate audio event");
 					ids.push_back(id);
 					const AudioEvent& event = found->second;
-					require(!parameters.value("strip", true) || !event.lock,
+					require(!parameters.value("strip", true) || !isLocked(project, event),
 						"audio event " + std::to_string(id) + " is locked");
 					require(parameters.contains("start") == parameters.contains("end"), "give both start and end");
 					const Range range{
@@ -401,7 +401,7 @@ namespace gnubase::engine
 					std::vector<ObjectId> pieces = {id};
 					if (strip)
 					{
-						require(!event.lock, "audio event " + std::to_string(id) + " is locked");
+						require(!isLocked(project, event), "audio event " + std::to_string(id) + " is locked");
 						if (range.start > event.offset)
 							sections.insert(sections.begin(), {event.offset, range.start});
 						if (range.end < event.offset + event.length)
@@ -691,8 +691,8 @@ namespace gnubase::engine
 					"both in dB as AES17 has it, where a full-scale sine reads 0 dB. The levels are linear and in "
 					"dBFS (Db; minSampleDb and maxSampleDb of the samples' absolute values); null for silence. "
 					"maxRmsAllChannels is the highest maxRms. loudness (EBU R 128) uses WAV masks whose bit count "
-					"matches the channels, FLAC masks or its standard layout, Vorbis source speaker order, and AIFF "
-					"CHAN "
+					"matches the channels, FLAC masks or its standard layout, the speakers of Ogg Vorbis and AAC "
+					"files, and AIFF CHAN "
 					"chunks (a bitmap, channel labels or a layout tag; trailing channels of a short bitmap "
 					"unassigned). "
 					"Other "
@@ -729,7 +729,10 @@ namespace gnubase::engine
 						weights[c] = 1.41;
 				}
 				const uint32_t mask = reader->info().channelMask;
-				auto channelSpeakers = reader->info().channelSpeakers.value_or(std::array<uint32_t, 8>{});
+				// The reader knows the first 8 channels' speakers; those of a mask can be as many as are measured.
+				const auto known = reader->info().channelSpeakers.value_or(std::array<uint32_t, 8>{});
+				std::array<uint32_t, g_maxMeterChannels> channelSpeakers{};
+				std::copy(known.begin(), known.end(), channelSpeakers.begin());
 				bool speakersKnown = reader->info().channelSpeakers.has_value();
 				size_t maskChannels = 0;
 				for (uint32_t bits = mask; bits != 0; bits &= bits - 1)

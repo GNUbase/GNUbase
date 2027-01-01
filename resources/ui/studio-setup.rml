@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The studio setup dialog (#79, docs/features/studio-setup.md): the audio system, the audio device with its ports,
      the MIDI ports and the MIDI inputs' MPE setup, each a page that the devices list on the left selects, and a page
-     for each detected MPE input device (#1674). app::AppUi opens it (the UI command
-     window.studioSetup). Its Lua reads everything from the engine when the dialog loads and after Apply, and changes
-     it only through engine commands: Apply and OK send what the pages changed, Cancel drops it. -->
+     for each detected MPE input device (#1674). app::AppUi shows it in the settings window
+     (window.studioSetup) or opens it as a dialog (dialog.studioSetup, docs/features/settings-window.md). Its Lua reads everything from the engine when the dialog loads and after Apply, and changes
+     it only through engine commands: Apply and OK send what the pages changed, Cancel drops it. In the settings window
+     it follows the devices and ports while its category shows. -->
 <rml>
 <head>
 	<title>Studio Setup</title>
@@ -50,6 +51,11 @@
 			width: 160dp;
 		}
 
+		#midi-services-status
+		{
+			margin-left: 8dp;
+		}
+
 		.ports
 		{
 			margin-top: 8dp;
@@ -78,9 +84,131 @@
 			vertical-align: middle;
 		}
 
-		.remote-control.selected
+		.remote-control.selected, .generic-row.selected
 		{
 			font-weight: bold;
+		}
+
+		/* The Generic Remote page: its rows of fields and buttons, and the tables, which scroll on their own. */
+		.remote-row
+		{
+			display: flex;
+			align-items: center;
+			height: 28dp;
+		}
+
+		.remote-row .label
+		{
+			width: 160dp;
+		}
+
+		.remote-row button, .remote-row select, .remote-row input.text
+		{
+			margin-right: 6dp;
+		}
+
+		.remote-row .flag
+		{
+			margin: 0 12dp 0 4dp;
+		}
+
+		.remote-row input.text
+		{
+			width: 60dp;
+		}
+
+		#generic-control-name, #generic-bank-name, #generic-bank
+		{
+			width: 110dp;
+		}
+
+		.remote-row #generic-control-channel
+		{
+			width: 60dp;
+		}
+
+		#generic-banks .label
+		{
+			width: 40dp;
+		}
+
+		#generic-category-field select, #generic-action-field select
+		{
+			width: 190dp;
+		}
+
+		#mackie-button-field select, #mackie-category-field select, #mackie-command-field select
+		{
+			width: 160dp;
+		}
+
+		#mackie-button-field, #mackie-category-field, #mackie-command-field, #generic-bank-field, #generic-category-field,
+		#generic-action-field
+		{
+			display: flex;
+		}
+
+		#generic-device
+		{
+			width: 150dp;
+		}
+
+		.remote-table
+		{
+			height: 92dp;
+			overflow-y: auto;
+		}
+
+		.remote-table table
+		{
+			margin-top: 0;
+		}
+
+		/* Control Name, MIDI Status, Channel, Address, Max. Value and Flags */
+		.generic-controls td:nth-child(1)
+		{
+			width: 106dp;
+		}
+
+		.generic-controls td:nth-child(2)
+		{
+			width: 118dp;
+		}
+
+		.generic-controls td:nth-child(3)
+		{
+			width: 54dp;
+		}
+
+		.generic-controls td:nth-child(4)
+		{
+			width: 56dp;
+		}
+
+		.generic-controls td:nth-child(5)
+		{
+			width: 72dp;
+		}
+
+		/* Control Name, Device, Channel/Category, Value/Action and Flags */
+		.generic-assignments td:nth-child(1)
+		{
+			width: 106dp;
+		}
+
+		.generic-assignments td:nth-child(2)
+		{
+			width: 100dp;
+		}
+
+		.generic-assignments td:nth-child(3)
+		{
+			width: 124dp;
+		}
+
+		.generic-assignments td:nth-child(4)
+		{
+			width: 130dp;
 		}
 
 		/* I/O, Port System Name, Show As, Visible, State and, for MIDI, In 'All MIDI Inputs' */
@@ -135,6 +263,49 @@
 			width: 200dp;
 		}
 
+		/* Room for the zones' names, on both MPE pages. */
+		select.mpe-mode
+		{
+			width: 220dp;
+		}
+
+		/* The MIDI Port Setup page's MPE output: the selected output's settings. */
+		.mpe-outputs
+		{
+			margin-top: 8dp;
+		}
+
+		.mpe-outputs .field .label
+		{
+			width: 200dp;
+		}
+
+		.mpe-output
+		{
+			display: none;
+		}
+
+		.mpe-output.shown
+		{
+			display: block;
+		}
+
+		.mpe-output input.text
+		{
+			width: 60dp;
+		}
+
+		/* The Video Player page: the video output device and the player settings. */
+		#page-video .label
+		{
+			width: 200dp;
+		}
+
+		#page-video select, #page-video input.text
+		{
+			width: 180dp;
+		}
+
 		/* The MIDI Activity display: the input's last messages, the newest at the bottom. */
 		.mpe-activity
 		{
@@ -167,6 +338,7 @@
 		-- The dialog's state, in the UI's Lua: what the engine said when the dialog loaded, to send only what changed.
 		StudioSetup = {}
 		local setup = StudioSetup
+		setup.missed = {}
 
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
@@ -192,6 +364,25 @@
 				arguments={value=string.format("%.1f", frames * 1000 / sampleRate)}}
 		end
 
+		-- How far ahead of the device the inserts of tracks that nothing live reaches are processed, each level with its
+		-- latency.
+		local function prefetchSelect(status)
+			local rate = status.device ~= nil and status.device.sampleRate or status.projectSampleRate
+			local prefetch = status.prefetch
+			local options = {option("off", gnubase.ui.translate{id="studioSetup.prefetchOff"}, prefetch.level == "off")}
+			local function add(level, text)
+				options[#options + 1] = option(level, text, prefetch.level == level)
+			end
+			local function latency(level)
+				return {latency=milliseconds(prefetch.latencies[level], rate)}
+			end
+			add("low", gnubase.ui.translate{id="studioSetup.prefetchLow", arguments=latency("low")})
+			add("normal", gnubase.ui.translate{id="studioSetup.prefetchNormal", arguments=latency("normal")})
+			add("high", gnubase.ui.translate{id="studioSetup.prefetchHigh", arguments=latency("high")})
+			add("extra", gnubase.ui.translate{id="studioSetup.prefetchExtra", arguments=latency("extra")})
+			return '<select id="prefetch">' .. table.concat(options) .. "</select>"
+		end
+
 		local function numberText(value)
 			return math.tointeger(value) and tostring(math.tointeger(value)) or tostring(value)
 		end
@@ -200,6 +391,24 @@
 		local function valueOf(element)
 			local value = element and element:GetAttribute("value")
 			return value ~= nil and tostring(value) or nil
+		end
+
+		-- Whether two values from the engine are the same, also objects and lists.
+		local function same(a, b)
+			if type(a) ~= "table" or type(b) ~= "table" then
+				return a == b
+			end
+			for key, value in pairs(a) do
+				if not same(value, b[key]) then
+					return false
+				end
+			end
+			for key in pairs(b) do
+				if a[key] == nil then
+					return false
+				end
+			end
+			return true
 		end
 
 		local function checked(element)
@@ -243,7 +452,57 @@
 						'<input type="text" id="record-shift" value="' .. device.recordShift .. '"/>')
 			end
 			return rml .. field(gnubase.ui.translate{id="studioSetup.multiProcessing"},
-				checkbox('id="multi-processing"', status.processing.multiProcessing))
+				checkbox('id="multi-processing"', status.processing.multiProcessing)) ..
+				field(gnubase.ui.translate{id="studioSetup.prefetch"}, prefetchSelect(status))
+		end
+
+		-- The Video Player page (reference manual pp. 1531-1532): the video output device and the player settings,
+		-- video.get's video.settings.
+		local function videoPage(settings)
+			local colorSpaces = {
+				{"auto", gnubase.ui.translate{id="studioSetup.videoColorSpaceAuto"}},
+				{"srgb", gnubase.ui.translate{id="studioSetup.videoColorSpaceSrgb"}},
+				{"p3d65", gnubase.ui.translate{id="studioSetup.videoColorSpaceP3d65"}},
+				{"none", gnubase.ui.translate{id="studioSetup.videoColorSpaceNone"}}
+			}
+			local positions = {
+				{"topLeft", gnubase.ui.translate{id="studioSetup.videoPositionTopLeft"}},
+				{"topRight", gnubase.ui.translate{id="studioSetup.videoPositionTopRight"}},
+				{"bottomLeft", gnubase.ui.translate{id="studioSetup.videoPositionBottomLeft"}},
+				{"bottomRight", gnubase.ui.translate{id="studioSetup.videoPositionBottomRight"}}
+			}
+			local function select(id, values, current, helpId)
+				local options = {}
+				for _, value in ipairs(values) do
+					options[#options + 1] = option(value[1], value[2], value[1] == current)
+				end
+				return '<select id="' .. id .. '" help="' .. escape(gnubase.ui.translate{id=helpId}) .. '">' ..
+					table.concat(options) .. "</select>"
+			end
+			local function helpAttribute(id)
+				return ' help="' .. escape(gnubase.ui.translate{id=id}) .. '"'
+			end
+			return field(gnubase.ui.translate{id="studioSetup.device"},
+					"<span>" .. escape(gnubase.ui.translate{id="studioSetup.videoDeviceOnscreen"}) .. "</span>") ..
+				field(gnubase.ui.translate{id="studioSetup.videoFormat"},
+					"<span>" .. escape(gnubase.ui.translate{id="studioSetup.videoFormatFixed"}) .. "</span>") ..
+				field(gnubase.ui.translate{id="studioSetup.videoColorSpace"},
+					select("video-color-space", colorSpaces, settings.colorSpace, "help.studioSetup.videoColorSpace")) ..
+				field(gnubase.ui.translate{id="studioSetup.videoOffset"},
+					'<input type="text" id="video-offset" value="' .. escape(numberText(settings.offsetMs)) .. '"' ..
+					helpAttribute("help.studioSetup.videoOffset") .. "/>") ..
+				field(gnubase.ui.translate{id="studioSetup.active"},
+					checkbox('id="video-active"' .. helpAttribute("help.studioSetup.videoActive"),
+						settings.outputDevice == "onscreen", true)) ..
+				field(gnubase.ui.translate{id="studioSetup.videoShowTimecode"},
+					checkbox('id="video-show-timecode"' .. helpAttribute("help.studioSetup.videoShowTimecode"),
+						settings.showTimecode)) ..
+				field(gnubase.ui.translate{id="studioSetup.videoTimecodePosition"},
+					select("video-timecode-position", positions, settings.timecodePosition,
+						"help.studioSetup.videoTimecodePosition")) ..
+				field(gnubase.ui.translate{id="studioSetup.videoFilesColorSpace"},
+					select("video-files-color-space", colorSpaces, settings.filesColorSpace,
+						"help.studioSetup.videoFilesColorSpace"))
 		end
 
 		-- A select of values with current selected; current is added when values lack it, so that the select never
@@ -312,9 +571,11 @@
 				clock = field(gnubase.ui.translate{id="studioSetup.clockSource"},
 					'<select id="clock-source">' .. table.concat(options) .. "</select>")
 			end
+			-- On macOS, the application that configures the hardware (reference manual p. 21).
+			local controlPanel = device.backend == "coreaudio" and "studioSetup.openConfigApp" or "studioSetup.controlPanel"
 			return '<div class="field"><button id="control-panel" onclick="StudioSetup.controlPanel(document)"' ..
 				(device.controlPanel and "" or " disabled") .. ">" ..
-				escape(gnubase.ui.translate{id="studioSetup.controlPanel"}) .. "</button></div>" ..
+				escape(gnubase.ui.translate{id=controlPanel}) .. "</button></div>" ..
 				field(gnubase.ui.translate{id="studioSetup.inputLatency"},
 					"<span>" .. milliseconds(device.inputLatency, device.sampleRate) .. "</span>") ..
 				field(gnubase.ui.translate{id="studioSetup.outputLatency"},
@@ -337,7 +598,22 @@
 				portRows(ports.outputs, false) .. "</tbody></table>"
 		end
 
-		local function midiPage(ports)
+		-- services is midi.ports' windowsMidiServices: off, used or unavailable, or nil on systems without the choice.
+		local function midiPage(ports, services)
+			local choice = ""
+			if services ~= nil then
+				local inUse
+				if services == "used" then
+					inUse = gnubase.ui.translate{id="studioSetup.windowsMidiServicesUsed"}
+				elseif services == "unavailable" then
+					inUse = gnubase.ui.translate{id="studioSetup.windowsMidiServicesUnavailable"}
+				else
+					inUse = gnubase.ui.translate{id="studioSetup.windowsMidiServicesOff"}
+				end
+				choice = field(gnubase.ui.translate{id="studioSetup.windowsMidiServices"},
+					checkbox('id="windows-midi-services"', services ~= "off") ..
+					'<span id="midi-services-status">' .. escape(inUse) .. "</span>")
+			end
 			local rows = {}
 			for index, port in ipairs(ports) do
 				local state
@@ -357,7 +633,7 @@
 					state .. "</td><td>" .. (port.input and checkbox('class="all-inputs"', port.inAllInputs) or "") ..
 					"</td></tr>"
 			end
-			return portsTitle("midi-ports") ..
+			return choice .. portsTitle("midi-ports") ..
 				'<table class="ports"><thead><tr><td>' .. gnubase.ui.translate{id="studioSetup.io"} .. "</td><td>" ..
 				gnubase.ui.translate{id="studioSetup.portSystemName"} .. "</td><td>" ..
 				gnubase.ui.translate{id="studioSetup.showAs"} .. "</td><td>" ..
@@ -536,9 +812,68 @@
 				"element:GetAttribute('value'))\">" .. table.concat(inputs) .. "</select>") .. table.concat(fields)
 		end
 
-		-- The Track Quick Controls remote page (reference manual pp. 1088-1089): the MIDI input its control changes come
-		-- from, pick-up mode, Learn and the 8 slots, each showing the control change learned for it.
-		local function remoteControlRows(remote)
+		-- The MIDI Port Setup page's MPE output (#1516), below its ports: the list selects an output, whose MPE zones
+		-- (mpeOutput in midi.ports) show below it, as an input's do on the Note Expression Input page.
+		local function mpeOutputs(ports)
+			local shownKey = nil
+			for _, port in ipairs(ports) do
+				if not port.input and (shownKey == nil or portKey(port) == setup.mpeOutputShown) then
+					shownKey = portKey(port)
+				end
+			end
+			if shownKey == nil then
+				return ""
+			end
+			local modes = {}
+			for _, mode in ipairs(mpeModes) do
+				if mode[1] ~= "rotation" then
+					modes[#modes + 1] = mode
+				end
+			end
+			local outputs, fields = {}, {}
+			for index, port in ipairs(ports) do
+				if not port.input then
+					local mpe = port.mpeOutput
+					local off = mpe.mode == "off"
+					local shown = portKey(port) == shownKey
+					outputs[#outputs + 1] = option(index, port.showAs, shown, true)
+					fields[#fields + 1] = '<div class="mpe-output' .. (shown and " shown" or "") .. '" index="' .. index ..
+						'">' ..
+						field(gnubase.ui.translate{id="studioSetup.multiChannelOutputMode"},
+							named("mpe-mode", modes, mpe.mode, ' onchange="StudioSetup.mpeOutputModeChanged(element)"')) ..
+						field(gnubase.ui.translate{id="studioSetup.memberChannels"},
+							numbered("mpe-channels", 15, mpe.channels, off)) ..
+						field(gnubase.ui.translate{id="studioSetup.upperZoneChannels"},
+							numbered("mpe-upper-channels", 13, mpe.upperChannels, mpe.mode ~= "both")) ..
+						field(gnubase.ui.translate{id="studioSetup.pitchRange"},
+							'<input type="text" class="mpe-pitch-range" value="' .. mpe.pitchRange .. '"' ..
+							(off and " disabled" or "") .. "/>") .. "</div>"
+				end
+			end
+			return '<div class="mpe-outputs">' .. field(gnubase.ui.translate{id="studioSetup.mpeOutput"},
+				'<select id="mpe-output" onchange="StudioSetup.showMpeOutput(document, ' ..
+				"element:GetAttribute('value'))\">" .. table.concat(outputs) .. "</select>") .. table.concat(fields) ..
+				"</div>"
+		end
+
+		-- The quick controls' remote pages (reference manual pp. 1088-1090): the MIDI input its control changes come
+		-- from, pick-up mode, Learn and the 8 slots, each showing the control change learned for it. global is true for
+		-- the Global Quick Controls page, false for the Track Quick Controls page.
+		local function remoteApi(global)
+			local quickControl = gnubase.quickControl
+			if global then
+				return {set = quickControl.setGlobalRemote, learn = quickControl.learnGlobalRemote,
+					event = "quickControl.globalRemoteChanged"}
+			end
+			return {set = quickControl.setRemote, learn = quickControl.learnRemote,
+				event = "quickControl.remoteChanged"}
+		end
+
+		local function remoteBase(global)
+			return global and "global-remote" or "remote"
+		end
+
+		local function remoteControlRows(remote, global)
 			local rows = {}
 			for slot = 0, 7 do
 				local binding = (remote.controls or {})[slot + 1]
@@ -551,7 +886,8 @@
 					gnubase.ui.translate{id="studioSetup.remoteController", arguments={controller=tostring(binding.controller)}} or
 					""
 				rows[#rows + 1] = '<tr class="remote-control' .. (selected and " selected" or "") .. '" slot="' .. slot ..
-					'" onclick="StudioSetup.remoteSelect(document, ' .. slot .. ')"><td class="remote-name">' ..
+					'" onclick="StudioSetup.remoteSelect(document, ' .. tostring(global) .. ', ' .. slot ..
+					')"><td class="remote-name">' ..
 					escape(gnubase.ui.translate{id="studioSetup.quickControl", arguments={number=tostring(slot + 1)}}) ..
 					'</td><td class="remote-status">' .. status .. '</td><td class="remote-channel">' .. channel ..
 					'</td><td class="remote-controller">' .. controller .. "</td></tr>"
@@ -559,33 +895,42 @@
 			return table.concat(rows)
 		end
 
-		local function remotePage(remote, ports)
-			local options = {option("", gnubase.ui.translate{id="studioSetup.none"}, remote.input == "")}
-			local found = remote.input == ""
+		-- A list of the MIDI inputs or outputs with None first; the port with the key current is selected, also when it
+		-- isn't there now.
+		local function portSelect(id, ports, current, input, attributes)
+			local options = {option("", gnubase.ui.translate{id="studioSetup.none"}, current == "")}
+			local found = current == ""
 			for _, port in ipairs(ports) do
-				if port.input then
-					local key = port.backend .. "/in/" .. port.id
-					local selected = key == remote.input
+				if port.input == input then
+					local key = port.backend .. (input and "/in/" or "/out/") .. port.id
+					local selected = key == current
 					found = found or selected
 					options[#options + 1] = option(key, port.backend .. " - " .. port.showAs, selected, true)
 				end
 			end
 			if not found then
-				options[#options + 1] = option(remote.input, remote.input, true, true)
+				options[#options + 1] = option(current, current, true, true)
 			end
+			return '<select id="' .. id .. '"' .. (attributes or "") .. ">" .. table.concat(options) .. "</select>"
+		end
+
+		local function remotePage(remote, ports, global)
+			local base = remoteBase(global)
 			return field(gnubase.ui.translate{id="studioSetup.midiInput"},
-				'<select id="remote-input">' .. table.concat(options) .. "</select>") ..
+				portSelect(base .. "-input", ports, remote.input, true)) ..
+				field(gnubase.ui.translate{id="studioSetup.midiOutput"},
+					portSelect(base .. "-output", ports, remote.output, false)) ..
 				field(gnubase.ui.translate{id="studioSetup.pickupMode"},
-					checkbox('id="remote-pickup"', remote.pickup)) ..
+					checkbox('id="' .. base .. '-pickup"', remote.pickup)) ..
 				field(gnubase.ui.translate{id="studioSetup.learn"},
-					checkbox('id="remote-learn" onchange="StudioSetup.remoteLearnChanged(document, element)"',
-						remote.learn ~= nil)) ..
+					checkbox('id="' .. base .. '-learn" onchange="StudioSetup.remoteLearnChanged(document, element, ' ..
+						tostring(global) .. ')"', remote.learn ~= nil)) ..
 				'<table class="remote-controls"><thead><tr><td>' .. gnubase.ui.translate{id="studioSetup.controlName"} ..
 				"</td><td>" .. gnubase.ui.translate{id="studioSetup.midiStatus"} .. "</td><td>" ..
 				gnubase.ui.translate{id="studioSetup.channel"} .. "</td><td>" ..
 				gnubase.ui.translate{id="studioSetup.address"} ..
-				'</td></tr></thead><tbody id="remote-controls">' ..
-				remoteControlRows(remote) .. "</tbody></table>"
+				'</td></tr></thead><tbody id="' .. base .. '-controls">' ..
+				remoteControlRows(remote, global) .. "</tbody></table>"
 		end
 
 		-- Why the device chosen last can't be used while a fallback plays instead (failed in audio.get), or nil: the
@@ -605,15 +950,30 @@
 				arguments={device=name, reason=failed.reason, instead=instead}}
 		end
 
-		-- Shows the errors of commands that failed, and why the device chosen last can't be used.
+		-- Why the device that plays has no inputs although it should (missingInputReason in audio.get), or nil.
+		local function missingInput(status)
+			local device = status.device
+			if device == nil or device.missingInputReason == nil then
+				return nil
+			end
+			return gnubase.ui.translate{id="studioSetup.missingInput",
+				arguments={device=device.backend .. " - " .. device.name, reason=device.missingInputReason}}
+		end
+
+		-- Shows the errors of commands that failed, and why the device chosen last can't be used or has no inputs.
 		local function report(document, errors)
+			setup.errors = errors
 			local messages = {table.unpack(errors)}
-			local problem = failure(setup.status)
-			if problem ~= nil then
-				messages[#messages + 1] = problem
+			local problem = false
+			for _, describe in ipairs{failure, missingInput} do
+				local text = describe(setup.status)
+				if text ~= nil then
+					problem = true
+					messages[#messages + 1] = text
+				end
 			end
 			local message = document:GetElementById("studio-setup-message")
-			if errors.user or problem ~= nil then
+			if errors.user or problem then
 				message:SetAttribute("data-i18n-user", "")
 			else
 				message:RemoveAttribute("data-i18n-user")
@@ -629,16 +989,130 @@
 			end
 		end
 
-		-- Reads everything from the engine and fills the pages.
-		function setup.load(document)
-			setup.driverTouched = false
-			local devices = gnubase.audio.devices()
+		-- What the user sets with a control of a page, whatever the control's place: its id, or its port and class.
+		local function controlKey(control)
+			if control.id ~= "" then
+				return control.id
+			end
+			local element = control.parent_node
+			while not element:IsClassSet("port") and not element:IsClassSet("mpe-port") and
+				not element:IsClassSet("mpe-output") do
+				element = element.parent_node
+			end
+			local name
+			if element:HasAttribute("index") then
+				local port = setup.midiPorts[tonumber(element:GetAttribute("index"))]
+				name = portKey(port) .. tostring(port.input)
+			else
+				name = tostring(element:GetAttribute("name")) .. tostring(element:GetAttribute("input"))
+			end
+			return name .. " " .. control.class_name
+		end
+
+		-- The controls of a page, by their key. The MIDI Input list of the Note Expression Input page and the MPE Output
+		-- list are none: they only choose what shows.
+		local function controlsOf(document, page)
+			local controls = {}
+			for _, control in ipairs(document:QuerySelectorAll("#page-" .. page .. " select, #page-" .. page .. " input")) do
+				if control.id ~= "mpe-input" and control.id ~= "mpe-output" then
+					controls[controlKey(control)] = control
+				end
+			end
+			return controls
+		end
+
+		-- What a control shows. The driver list has places in setup.drivers, which change with the devices.
+		local function shownBy(control)
+			if control:GetAttribute("type") == "checkbox" then
+				return checked(control)
+			end
+			local value = valueOf(control)
+			if control.id == "driver" then
+				local driver = setup.drivers[tonumber(value)]
+				return driver and driver.backend .. "/" .. driver.device or ""
+			end
+			return value
+		end
+
+		-- What the user changed on a page since fill built it, by the controls' keys.
+		local function edits(document, page)
+			local changed = {}
+			for key, control in pairs(controlsOf(document, page)) do
+				if shownBy(control) ~= setup.built[page].values[key] then
+					changed[key] = {value = shownBy(control), own = control:GetAttribute("own")}
+				end
+			end
+			return changed
+		end
+
+		-- Builds a page, with the user's edits of it if there are any to keep; it stays as it is if it shows the same
+		-- already. Whether it built it.
+		local function fill(document, page, rml, kept)
+			if kept ~= nil and setup.built[page].rml == rml then
+				return false
+			end
+			document:GetElementById("page-" .. page).inner_rml = rml
+			local values = {}
+			local controls = controlsOf(document, page)
+			for key, control in pairs(controls) do
+				values[key] = shownBy(control)
+			end
+			setup.built[page] = {rml = rml, values = values}
+			for key, edit in pairs(kept or {}) do
+				local control, wanted = controls[key], edit.value
+				if key == "driver" then
+					wanted = nil
+					for index, driver in ipairs(setup.drivers) do
+						if driver.backend .. "/" .. driver.device == edit.value then
+							wanted = tostring(index)
+						end
+					end
+				elseif control ~= nil and control.tag_name == "select" and
+					not rml:find('<option value="' .. escape(wanted) .. '"', 1, true) then
+					wanted = nil -- the list lacks it now
+				end
+				if control ~= nil and wanted == true then
+					control:SetAttribute("checked", "")
+				elseif control ~= nil and wanted == false then
+					control:RemoveAttribute("checked")
+				elseif control ~= nil and wanted ~= nil then
+					control:SetAttribute("value", wanted)
+				end
+				if control ~= nil and edit.own ~= nil then
+					control:SetAttribute("own", edit.own)
+				end
+			end
+			return true
+		end
+
+		-- Reads the audio device and shows it. keep: with what the user changed and hasn't applied yet, except the old
+		-- device's settings when it is another one now.
+		local function showAudio(document, keep)
+			local before = setup.status
 			setup.status = gnubase.audio.get()
 			setup.audioPorts = gnubase.audio.ports()
-			setup.midiPorts = gnubase.midi.ports().ports
-			setup.remote = gnubase.quickControl.remote()
-			setup.learnOn = setup.remote.learn ~= nil
 			local device = setup.status.device
+			local old = keep and before.device or nil
+			local sameDevice = keep and (old and old.backend) == (device and device.backend) and
+				(old and old.id) == (device and device.id)
+			if not sameDevice or (before.failed == nil) ~= (setup.status.failed == nil) or
+				(before.lost == nil) ~= (setup.status.lost == nil) then
+				setup.devices = gnubase.audio.devices()
+			end
+			local system, ofDevice
+			if keep then
+				system = edits(document, "system")
+				ofDevice = sameDevice and edits(document, "device") or {}
+				if not sameDevice then
+					system = {driver = system.driver, ["multi-processing"] = system["multi-processing"],
+						prefetch = system.prefetch}
+				end
+			end
+			local touched = sameDevice and setup.driverTouched
+			if fill(document, "system", audioSystemPage(setup.devices, setup.status), system) then
+				setup.driverTouched = touched or (system ~= nil and system.driver ~= nil)
+			end
+			fill(document, "device", audioDevicePage(setup.status, setup.audioPorts), ofDevice)
 			local deviceItem = document:GetElementById("devices-device")
 			if device ~= nil then
 				deviceItem:SetAttribute("data-i18n-user", "")
@@ -647,11 +1121,43 @@
 				deviceItem:RemoveAttribute("data-i18n-user")
 				deviceItem.inner_rml = escape(gnubase.ui.translate{id="studioSetup.pageDevice"})
 			end
-			document:GetElementById("page-system").inner_rml = audioSystemPage(devices, setup.status)
-			document:GetElementById("page-device").inner_rml = audioDevicePage(setup.status, setup.audioPorts)
-			document:GetElementById("page-midi").inner_rml = midiPage(setup.midiPorts)
-			document:GetElementById("page-mpe").inner_rml = mpePage(setup.midiPorts)
-			document:GetElementById("page-remote").inner_rml = remotePage(setup.remote, setup.midiPorts)
+		end
+
+		-- Reads the video settings and shows them. keep: with what the user changed and hasn't applied yet.
+		local function showVideo(document, keep)
+			local kept = keep and edits(document, "video") or nil
+			setup.video = gnubase.video.get()
+			fill(document, "video", videoPage(setup.video), kept)
+		end
+
+		-- Shows the MIDI ports and which backend Windows uses, what midi.ports answered. keep: with what the user changed
+		-- and hasn't applied yet.
+		local function showMidi(document, listed, keep)
+			local ports = listed.ports
+			local kept = {}
+			for _, page in ipairs{"midi", "mpe", "remote", "global-remote"} do
+				kept[page] = keep and edits(document, page) or nil
+			end
+			-- setup.midiPorts changes along with the rows that point into it: MIDI Activity may arrive while the texts are
+			-- translated.
+			local midi = midiPage(ports, listed.windowsMidiServices) .. mpeOutputs(ports)
+			local mpe = mpePage(ports)
+			local remote = remotePage(setup.remote, ports, false)
+			local globalRemote = remotePage(setup.globalRemote, ports, true)
+			setup.midiPorts = ports
+			setup.midiServices = listed.windowsMidiServices
+			fill(document, "midi", midi, kept.midi)
+			fill(document, "mpe", mpe, kept.mpe)
+			fill(document, "remote", remote, kept.remote)
+			fill(document, "global-remote", globalRemote, kept["global-remote"])
+			if keep then
+				setup.generic.showPorts(document)
+				setup.mackie.showPorts(document)
+			else
+				setup.generic.load(document)
+				setup.mackie.load(document)
+				setup.joystick.load(document)
+			end
 			-- A page for each detected MPE input device, named after it, after the Note Expression Input page.
 			local list = document:GetElementById("studio-devices")
 			for _, item in ipairs(document:QuerySelectorAll(".devices-mpe-device")) do
@@ -666,32 +1172,136 @@
 					item.inner_rml = escape(port.mpeDevice)
 				end
 			end
-			setup.document = document
-			if not setup.subscribed then
-				setup.subscribed = true
-				gnubase.on("midi.activity", setup.activityArrived)
-				gnubase.midi.activityListen({on = true, listener = "studioSetup"})
-				gnubase.on("quickControl.remoteChanged", setup.remoteChanged)
-			end
-			report(document, {})
 		end
 
-		-- The remote setup changed, e.g. a control was learned or another client changed it: the rows and Learn follow
+		-- Whether the pages follow the devices and ports: in the settings window, while the category shows.
+		local function follows()
+			return setup.showing and setup.document ~= nil and setup.document:IsClassSet("embedded-dialog")
+		end
+
+		-- Runs work that reads the pages or builds them. Every call of the engine or gnubase.ui.translate hands out the
+		-- events that have arrived, so meanwhile the handlers only note in setup.missed what changed, and it is read once
+		-- the work is done, until nothing more has changed.
+		local function undisturbed(work)
+			if setup.busy then
+				return work()
+			end
+			setup.busy = true
+			local ok, problem = pcall(work)
+			while ok and next(setup.missed) ~= nil and follows() do
+				local missed = setup.missed
+				setup.missed = {}
+				ok, problem = pcall(function()
+					if missed.audio then
+						showAudio(setup.document, true)
+						report(setup.document, setup.errors)
+					end
+					if missed.video then
+						showVideo(setup.document, true)
+						report(setup.document, setup.errors)
+					end
+					if missed.midi then
+						local listed = gnubase.midi.ports()
+						if not same(listed.ports, setup.midiPorts) or listed.windowsMidiServices ~= setup.midiServices then
+							showMidi(setup.document, listed, true)
+						end
+					end
+				end)
+			end
+			setup.missed = {}
+			setup.busy = false
+			if not ok then
+				error(problem, 0)
+			end
+		end
+
+		function setup.genericRemoteChanged(event)
+			undisturbed(function() setup.generic.changed(event) end)
+		end
+
+		function setup.mackieControlChanged(event)
+			undisturbed(function() setup.mackie.changed(event) end)
+		end
+
+		function setup.joystickChanged(event)
+			undisturbed(function() setup.joystick.engineChanged(event) end)
+		end
+
+		-- The devices or ports changed, here or elsewhere: what is "audio" or "midi".
+		local function follow(what)
+			if follows() then
+				setup.missed[what] = true
+				undisturbed(function() end)
+			end
+		end
+
+		function setup.audioChanged()
+			follow("audio")
+		end
+
+		function setup.midiChanged()
+			follow("midi")
+		end
+
+		function setup.settingsChanged(event)
+			local values = event.data.values or {}
+			if values["video.settings"] ~= nil then
+				follow("video")
+			end
+		end
+
+		-- Reads everything from the engine and fills the pages.
+		function setup.load(document)
+			undisturbed(function()
+				setup.built = {}
+				showAudio(document, false)
+				showVideo(document, false)
+				setup.remote = gnubase.quickControl.remote()
+				setup.globalRemote = gnubase.quickControl.globalRemote()
+				setup.learnOn = setup.remote.learn ~= nil
+				setup.globalLearnOn = setup.globalRemote.learn ~= nil
+				showMidi(document, gnubase.midi.ports(), false)
+				setup.document = document
+				if not setup.subscribed then
+					setup.subscribed = true
+					gnubase.on("midi.activity", setup.activityArrived)
+					gnubase.midi.activityListen({on = true, listener = "studioSetup"})
+					gnubase.on("quickControl.remoteChanged", setup.remoteChanged)
+					gnubase.on("quickControl.globalRemoteChanged", setup.globalRemoteChanged)
+					gnubase.on("genericRemote.changed", setup.genericRemoteChanged)
+					gnubase.on("mackieControl.changed", setup.mackieControlChanged)
+					gnubase.on("joystick.changed", setup.joystickChanged)
+					gnubase.on("audio.changed", setup.audioChanged)
+					gnubase.on("audio.portsChanged", setup.audioChanged)
+					gnubase.on("midi.changed", setup.midiChanged)
+					gnubase.on("settings.changed", setup.settingsChanged)
+				end
+				report(document, {})
+			end)
+		end
+
+		-- A remote setup changed, e.g. a control was learned or another client changed it: the rows and Learn follow
 		-- what the engine has, while the MIDI Input and Pick-up Mode fields keep what the user changed in them.
-		function setup.remoteChanged(event)
-			setup.remote = event.data
-			setup.learnOn = setup.remote.learn ~= nil
+		local function remoteChanged(global, event)
+			if global then
+				setup.globalRemote = event.data
+				setup.globalLearnOn = event.data.learn ~= nil
+			else
+				setup.remote = event.data
+				setup.learnOn = event.data.learn ~= nil
+			end
 			local document = setup.document
 			if document == nil then
 				return
 			end
-			local body = document:GetElementById("remote-controls")
+			local base = remoteBase(global)
+			local body = document:GetElementById(base .. "-controls")
 			if body ~= nil then
-				body.inner_rml = remoteControlRows(setup.remote)
+				body.inner_rml = remoteControlRows(event.data, global)
 			end
-			local learn = document:GetElementById("remote-learn")
+			local learn = document:GetElementById(base .. "-learn")
 			if learn ~= nil then
-				if setup.learnOn then
+				if event.data.learn ~= nil then
 					learn:SetAttribute("checked", "")
 				else
 					learn:RemoveAttribute("checked")
@@ -699,33 +1309,52 @@
 			end
 		end
 
+		function setup.remoteChanged(event)
+			remoteChanged(false, event)
+		end
+
+		function setup.globalRemoteChanged(event)
+			remoteChanged(true, event)
+		end
+
 		-- Learn on: clicking a slot selects it and the next control change on the remote input assigns it there.
-		function setup.remoteSelect(document, slot)
-			local learn = document:GetElementById("remote-learn")
+		function setup.remoteSelect(document, global, slot)
+			local base = remoteBase(global)
+			local learn = document:GetElementById(base .. "-learn")
 			if learn == nil or not checked(learn) then
 				return
 			end
-			setup.learnOn = true
-			local ok, result = pcall(gnubase.quickControl.learnRemote, {slot = slot})
+			if global then
+				setup.globalLearnOn = true
+			else
+				setup.learnOn = true
+			end
+			local ok, result = pcall(remoteApi(global).learn, {slot = slot})
 			if ok then
-				setup.remote = result
-				setup.remoteChanged({data = result})
+				remoteChanged(global, {data = result})
 			else
 				report(document, {tostring(result)})
 			end
 		end
 
 		-- Learn on or off: off stops waiting for a control change.
-		function setup.remoteLearnChanged(document, element)
+		function setup.remoteLearnChanged(document, element, global)
 			if checked(element) then
-				setup.learnOn = true
+				if global then
+					setup.globalLearnOn = true
+				else
+					setup.learnOn = true
+				end
 				return
 			end
-			setup.learnOn = false
-			local ok, result = pcall(gnubase.quickControl.learnRemote, {})
+			if global then
+				setup.globalLearnOn = false
+			else
+				setup.learnOn = false
+			end
+			local ok, result = pcall(remoteApi(global).learn, {})
 			if ok then
-				setup.remote = result
-				setup.remoteChanged({data = result})
+				remoteChanged(global, {data = result})
 			else
 				report(document, {tostring(result)})
 			end
@@ -757,16 +1386,40 @@
 			end
 		end
 
-		-- The handler goes with the document: the next one that opens loads this script again.
-		function setup.close()
-			setup.document = nil
+		-- The settings window shows the category, or another one: then Learn ends, as it does with the dialog.
+		function setup.shown(document)
+			setup.showing = true
+			setup.load(document)
+		end
+
+		function setup.left()
+			setup.showing = false
 			if setup.learnOn then
 				pcall(gnubase.quickControl.learnRemote, {})
 				setup.learnOn = false
 			end
+			if setup.globalLearnOn then
+				pcall(gnubase.quickControl.learnGlobalRemote, {})
+				setup.globalLearnOn = false
+			end
+			setup.generic.stopLearning()
+		end
+
+		-- The handler goes with the document: the next one that opens loads this script again.
+		function setup.close()
+			setup.document = nil
+			setup.left()
 			if setup.subscribed then
+				gnubase.off("genericRemote.changed", setup.genericRemoteChanged)
+				gnubase.off("mackieControl.changed", setup.mackieControlChanged)
+				gnubase.off("joystick.changed", setup.joystickChanged)
 				gnubase.off("midi.activity", setup.activityArrived)
 				gnubase.off("quickControl.remoteChanged", setup.remoteChanged)
+				gnubase.off("quickControl.globalRemoteChanged", setup.globalRemoteChanged)
+				gnubase.off("audio.changed", setup.audioChanged)
+				gnubase.off("audio.portsChanged", setup.audioChanged)
+				gnubase.off("midi.changed", setup.midiChanged)
+				gnubase.off("settings.changed", setup.settingsChanged)
 				gnubase.midi.activityListen({on = false, listener = "studioSetup"})
 				setup.subscribed = false
 			end
@@ -777,6 +1430,30 @@
 			setup.mpeShown = portKey(setup.midiPorts[tonumber(index)])
 			for _, fields in ipairs(document:QuerySelectorAll(".mpe-port")) do
 				fields:SetClass("shown", fields:GetAttribute("index") == tostring(index))
+			end
+		end
+
+		-- Shows the selected MIDI output's MPE settings.
+		function setup.showMpeOutput(document, index)
+			setup.mpeOutputShown = portKey(setup.midiPorts[tonumber(index)])
+			for _, fields in ipairs(document:QuerySelectorAll(".mpe-output")) do
+				fields:SetClass("shown", fields:GetAttribute("index") == tostring(index))
+			end
+		end
+
+		-- Off uses no channels and no pitch range, and Upper Zone Channels is only for both zones. While the page is
+		-- built, the mode's select reports its value before they exist.
+		function setup.mpeOutputModeChanged(element)
+			local mode = element:GetAttribute("value")
+			local fields = element.parent_node.parent_node
+			for selector, enabled in pairs{["select.mpe-channels"] = mode ~= "off",
+				["select.mpe-upper-channels"] = mode == "both", ["input.mpe-pitch-range"] = mode ~= "off"} do
+				local control = fields:QuerySelector(selector)
+				if control ~= nil and enabled then
+					control:RemoveAttribute("disabled")
+				elseif control ~= nil then
+					control:SetAttribute("disabled", "")
+				end
 			end
 		end
 
@@ -838,7 +1515,8 @@
 				document:GetElementById("mpe-input"):SetAttribute("value", tostring(device))
 				setup.showMpeInput(document, device)
 			end
-			for _, name in ipairs{"system", "device", "midi", "mpe", "remote"} do
+			for _, name in ipairs{"system", "device", "midi", "mpe", "video", "remote", "global-remote",
+				"generic-remote", "mackie-control", "joystick"} do
 				document:GetElementById("page-" .. name):SetClass("shown", name == page)
 			end
 		end
@@ -952,6 +1630,40 @@
 				end
 			end
 
+			local prefetch = valueOf(document:GetElementById("prefetch"))
+			if prefetch ~= nil and prefetch ~= setup.status.prefetch.level then
+				call(errors, gnubase.settings.set, {key = "audio.prefetch", value = prefetch})
+			end
+
+			if setup.video ~= nil and document:GetElementById("video-offset") ~= nil then
+				local changes = {}
+				local offset = tonumber(valueOf(document:GetElementById("video-offset")))
+				if offset == nil or offset < -10000 or offset > 10000 then
+					errors[#errors + 1] = gnubase.ui.translate{id="studioSetup.videoOffsetInvalid"}
+				elseif offset ~= setup.video.offsetMs then
+					changes.offsetMs = offset
+				end
+				local colorSpace = valueOf(document:GetElementById("video-color-space"))
+				if colorSpace ~= setup.video.colorSpace then
+					changes.colorSpace = colorSpace
+				end
+				local filesColorSpace = valueOf(document:GetElementById("video-files-color-space"))
+				if filesColorSpace ~= setup.video.filesColorSpace then
+					changes.filesColorSpace = filesColorSpace
+				end
+				local position = valueOf(document:GetElementById("video-timecode-position"))
+				if position ~= setup.video.timecodePosition then
+					changes.timecodePosition = position
+				end
+				local showTimecode = checked(document:GetElementById("video-show-timecode"))
+				if showTimecode ~= setup.video.showTimecode then
+					changes.showTimecode = showTimecode
+				end
+				if next(changes) ~= nil then
+					call(errors, gnubase.video.set, changes)
+				end
+			end
+
 			for _, row in ipairs(rowsOf(document, "midi-ports")) do
 				local port = setup.midiPorts[tonumber(row.row:GetAttribute("index"))]
 				local inAllInputs = nil -- outputs don't belong to all MIDI inputs
@@ -991,20 +1703,64 @@
 					end
 				end
 			end
+			for _, fields in ipairs(document:QuerySelectorAll(".mpe-output")) do
+				local port = setup.midiPorts[tonumber(fields:GetAttribute("index"))]
+				local mpe = {mode = valueOf(fields:QuerySelector("select.mpe-mode"))}
+				local valid = true
+				-- Off, the other fields are disabled and stay as the engine has them.
+				if mpe.mode ~= "off" then
+					mpe.channels = math.tointeger(tonumber(valueOf(fields:QuerySelector("select.mpe-channels"))))
+					mpe.upperChannels = math.tointeger(tonumber(valueOf(fields:QuerySelector("select.mpe-upper-channels"))))
+					mpe.pitchRange = math.tointeger(tonumber(valueOf(fields:QuerySelector("input.mpe-pitch-range"))))
+					valid = mpe.pitchRange ~= nil and mpe.pitchRange >= 1 and mpe.pitchRange <= 96
+				end
+				local changed = false
+				for name, value in pairs(mpe) do
+					changed = changed or port.mpeOutput[name] ~= value
+				end
+				if not valid then
+					errors[#errors + 1] = gnubase.ui.translate{id="studioSetup.pitchRangeInvalid"}
+				elseif changed then
+					call(errors, gnubase.midi.setPort,
+						{backend = port.backend, id = port.id, input = false, mpeOutput = mpe})
+				end
+			end
 			local remoteInput = valueOf(document:GetElementById("remote-input")) or ""
+			local remoteOutput = valueOf(document:GetElementById("remote-output")) or ""
 			local remotePickup = checked(document:GetElementById("remote-pickup"))
 			if setup.remote ~= nil and
-				(remoteInput ~= setup.remote.input or remotePickup ~= setup.remote.pickup) then
-				call(errors, gnubase.quickControl.setRemote, {input = remoteInput, pickup = remotePickup})
+				(remoteInput ~= setup.remote.input or remoteOutput ~= setup.remote.output or
+					remotePickup ~= setup.remote.pickup) then
+				call(errors, gnubase.quickControl.setRemote,
+					{input = remoteInput, output = remoteOutput, pickup = remotePickup})
+			end
+			local globalRemoteInput = valueOf(document:GetElementById("global-remote-input")) or ""
+			local globalRemoteOutput = valueOf(document:GetElementById("global-remote-output")) or ""
+			local globalRemotePickup = checked(document:GetElementById("global-remote-pickup"))
+			if setup.globalRemote ~= nil and
+				(globalRemoteInput ~= setup.globalRemote.input or globalRemoteOutput ~= setup.globalRemote.output or
+					globalRemotePickup ~= setup.globalRemote.pickup) then
+				call(errors, gnubase.quickControl.setGlobalRemote,
+					{input = globalRemoteInput, output = globalRemoteOutput, pickup = globalRemotePickup})
+			end
+			setup.generic.apply(document, errors)
+			setup.mackie.apply(document, errors)
+			setup.joystick.apply(document, errors)
+			-- Last, as it replaces the ports that the pages show.
+			local services = document:GetElementById("windows-midi-services")
+			if services ~= nil and checked(services) ~= (setup.midiServices ~= "off") then
+				call(errors, gnubase.settings.set, {key = "midi.windowsMidiServices", value = checked(services)})
 			end
 			return errors
 		end
 
 		-- Apply: sends the changes and shows what the engine made of them.
 		function setup.applyAndLoad(document)
-			local errors = setup.apply(document)
-			setup.load(document)
-			report(document, errors)
+			undisturbed(function()
+				local errors = setup.apply(document)
+				setup.load(document)
+				report(document, errors)
+			end)
 		end
 
 		-- OK: sends the changes and closes, unless a command failed.
@@ -1019,10 +1775,12 @@
 		end
 
 		function setup.reset(document)
-			local errors = {}
-			call(errors, gnubase.audio.reset)
-			setup.load(document)
-			report(document, errors)
+			undisturbed(function()
+				local errors = {}
+				call(errors, gnubase.audio.reset)
+				setup.load(document)
+				report(document, errors)
+			end)
 		end
 
 		function setup.controlPanel(document)
@@ -1038,33 +1796,53 @@
 				row:QuerySelector("input.visible"):SetAttribute("checked", "")
 			end
 		end
+
+		-- For the Generic Remote page.
+		setup.widgets = {escape = escape, option = option, checkbox = checkbox, field = field, valueOf = valueOf,
+			checked = checked, portSelect = portSelect, call = call, report = report}
 	</script>
+	<script src="generic-remote.lua"/>
+	<script src="mackie-control.lua"/>
+	<script src="joystick.lua"/>
 </head>
-<body onload="StudioSetup.load(document)" onunload="StudioSetup.close()"
+<body id="studio-setup-document" data-i18n-help="help.dialog.studioSetup" onload="StudioSetup.load(document)"
+	onunload="StudioSetup.close()" oncategoryshown="StudioSetup.shown(document)" oncategoryleft="StudioSetup.left()"
+	onremotesetupopen="StudioSetup.generic.fileChosen(document, gnubase.genericRemote.import)"
+	onremotesetupsave="StudioSetup.generic.fileChosen(document, gnubase.genericRemote.export)"
 	data-i18n-document-title="studioSetup.title">
 	<dialog id="studio-setup">
 		<div class="dialog-titlebar" data-i18n="studioSetup.title">Studio Setup</div>
 		<div class="content">
-			<listview id="studio-devices" value="system" onchange="StudioSetup.show(document, element:GetAttribute('value'))">
+			<listview id="studio-devices" data-i18n-label="studioSetup.pages" value="system" onchange="StudioSetup.show(document, element:GetAttribute('value'))">
 				<listitem id="devices-system" value="system" class="selected" data-i18n="studioSetup.pageSystem">Audio System</listitem>
 				<listitem id="devices-device" value="device" data-i18n="studioSetup.pageDevice">Audio Device</listitem>
+				<listitem id="devices-video" value="video" data-i18n="studioSetup.pageVideo">Video Player</listitem>
 				<listitem id="devices-midi" value="midi" data-i18n="studioSetup.pageMidi">MIDI Port Setup</listitem>
 				<listitem id="devices-mpe" value="mpe" data-i18n="studioSetup.pageMpe">Note Expression Input</listitem>
 				<listitem id="devices-remote" value="remote" data-i18n="studioSetup.pageRemote">Track Quick Controls</listitem>
+				<listitem id="devices-global-remote" value="global-remote" data-i18n="studioSetup.pageGlobalRemote">Global Quick Controls</listitem>
+				<listitem id="devices-generic-remote" value="generic-remote" data-i18n="studioSetup.pageGenericRemote">Generic Remote</listitem>
+				<listitem id="devices-mackie-control" value="mackie-control" data-i18n="studioSetup.pageMackieControl">Mackie Control</listitem>
+				<listitem id="devices-joystick" value="joystick" data-i18n="studioSetup.pageJoystick">Joysticks</listitem>
 			</listview>
 			<div class="page shown" id="page-system"/>
 			<div class="page" id="page-device"/>
+			<div class="page" id="page-video"/>
 			<div class="page" id="page-midi"/>
 			<div class="page" id="page-mpe"/>
 			<div class="page" id="page-remote"/>
+			<div class="page" id="page-global-remote"/>
+			<div class="page" id="page-generic-remote"/>
+			<div class="page" id="page-mackie-control"/>
+			<div class="page" id="page-joystick"/>
 		</div>
 		<div class="row">
 			<div id="studio-setup-message"/>
 			<button id="reset-device" title="Opens the audio device again" data-i18n-title="studioSetup.resetTip"
 				onclick="StudioSetup.reset(document)" data-i18n="studioSetup.reset">Reset</button>
 			<button id="apply" onclick="StudioSetup.applyAndLoad(document)" data-i18n="studioSetup.apply">Apply</button>
-			<button id="cancel" result="cancel" data-i18n="common.cancel">Cancel</button>
-			<button id="ok" class="primary" onclick="StudioSetup.ok(document)" data-i18n="common.ok">OK</button>
+			<button id="cancel" class="dialog-only" result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button id="ok" class="primary dialog-only" onclick="StudioSetup.ok(document)" data-i18n="common.ok">OK</button>
 		</div>
 	</dialog>
 </body>

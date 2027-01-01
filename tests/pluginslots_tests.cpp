@@ -6,16 +6,23 @@
 #include "engine/dsp/delay.h"
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginmanager.h"
 #include "engine/plugins/pluginslot.h"
 #include "engine/plugins/slotinstances.h"
 #include "engine/processors/builtinplugin.h"
 #include "engine/time/tempomap.h"
 #include "platform/log.h"
 #include "platform/rt/workerpool.h"
+#include "plugin/remote/proxy.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
+#ifndef GNUBASE_NO_TEST_PLUGINS
+#include "pluginhost/testformat.h"
+#endif
+
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
@@ -25,10 +32,15 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -36,8 +48,13 @@
 #include <variant>
 #include <vector>
 
+#ifndef GNUBASE_PLUGINHOST
+#define GNUBASE_PLUGINHOST "gnubase-testpluginhost"
+#endif
+
 using namespace gnubase::engine;
 using Catch::Matchers::ContainsSubstring;
+using Catch::Matchers::StartsWith;
 using Catch::Matchers::WithinAbs;
 using gnubase::test::waitForPlugin;
 
@@ -58,16 +75,22 @@ namespace
 		return result.value;
 	}
 
-	// An audio track that monitors a sine of the peak level in dBFS on the device input, rendered offline.
-	ObjectId monitorSine(Client& client, double frequency, double dbfs)
+	// An offline device with a sine of the peak level in dBFS on its input.
+	void setSineDevice(Client& client, double frequency, double dbfs)
 	{
-		const ObjectId channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
-		run(client, "channel.set", {{"channel", channel}, {"monitor", true}});
 		run(client, "audio.setDevice",
 			{{"sampleRate", 48000.0}, {"captureSeconds", 60},
 				{"input",
 					{{"processor", "sine"},
 						{"parameters", {{"Frequency", frequency}, {"Level", std::pow(10.0, dbfs / 20.0)}}}}}});
+	}
+
+	// An audio track that monitors a sine of the peak level in dBFS on the device input, rendered offline.
+	ObjectId monitorSine(Client& client, double frequency, double dbfs)
+	{
+		const ObjectId channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+		run(client, "channel.set", {{"channel", channel}, {"monitor", true}});
+		setSineDevice(client, frequency, dbfs);
 		return channel;
 	}
 
@@ -103,14 +126,17 @@ namespace
 	class TestHost final : public gnubase::plugin::Host
 	{
 	public:
-		void requestRestart() override {}
-		void requestProcess() override {}
+		void requestRestart() override { ++restarts; }
+		void requestProcess() override { ++processRequests; }
 		void requestCallback() override {}
 		void* extension(std::string_view /*id*/) override { return nullptr; }
+
+		std::atomic<int> restarts{0};
+		std::atomic<int> processRequests{0};
 	};
 
 	// A plugin with parameters 0 to count - 1 that keeps the last value each got in a block; one that doesn't
-	// initialize, if asked. It has no audio ports. It plays flood parameter events out per block.
+	// initialize, if asked. It has no audio ports. It plays flood parameter events out per block, then those of played.
 	class CountingPlugin final : public gnubase::plugin::Plugin, public gnubase::plugin::Params
 	{
 	public:
@@ -124,7 +150,9 @@ namespace
 		std::array<gnubase::plugin::TransportSegment, 4> transport{}; // of the last block
 		uint32_t transportCount = 0;
 		std::atomic<uint32_t> flood{0};
-		uint16_t floodFlags = 0;                                                    // Event::Flags of the played events
+		uint16_t floodFlags = 0; // Event::Flags of the played events
+		std::vector<gnubase::plugin::Event> played;
+		std::vector<gnubase::plugin::Event> notes;                                  // the note-ons and note-offs it got
 		gnubase::plugin::ProcessMode mode = gnubase::plugin::ProcessMode::Prefetch; // of the last block
 
 		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
@@ -145,11 +173,18 @@ namespace
 					values[event.param] = event.value;
 					++changes;
 				}
-			gnubase::plugin::Event played;
-			played.type = gnubase::plugin::EventType::ParamValue;
-			played.flags = floodFlags;
+				else if (event.type == gnubase::plugin::EventType::NoteOn ||
+					event.type == gnubase::plugin::EventType::NoteOff)
+				{
+					notes.push_back(event);
+				}
+			gnubase::plugin::Event flooded;
+			flooded.type = gnubase::plugin::EventType::ParamValue;
+			flooded.flags = floodFlags;
 			for (uint32_t i = 0; i < flood; ++i)
-				process.eventsOut.push(played);
+				process.eventsOut.push(flooded);
+			for (const gnubase::plugin::Event& event : played)
+				process.eventsOut.push(event);
 			return gnubase::plugin::ProcessStatus::Continue;
 		}
 		void* extension(std::string_view id) override
@@ -192,6 +227,77 @@ namespace
 		bool m_initializes = true;
 	};
 
+	// A plugin without ports that reports the latency the test sets and says whether it is active.
+	class LatentPlugin final : public gnubase::plugin::Plugin, public gnubase::plugin::Latency
+	{
+	public:
+		explicit LatentPlugin(uint32_t latency) : reported(latency) { m_descriptor.id = "test:latent"; }
+
+		uint32_t reported = 0;
+		bool active = false;
+
+		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
+		bool init() override { return true; }
+		bool activate(double /*sampleRate*/, uint32_t /*minFrames*/, uint32_t /*maxFrames*/) override
+		{
+			active = true;
+			return true;
+		}
+		void deactivate() override { active = false; }
+		bool startProcessing() noexcept override { return true; }
+		void stopProcessing() noexcept override {}
+		void reset() noexcept override {}
+		gnubase::plugin::ProcessStatus process(const gnubase::plugin::Process& /*process*/) noexcept override
+		{
+			return gnubase::plugin::ProcessStatus::Continue;
+		}
+		void* extension(std::string_view id) override
+		{
+			return gnubase::plugin::provide<gnubase::plugin::Latency>(this, id);
+		}
+
+		uint32_t latency() const override { return reported; }
+
+	private:
+		gnubase::plugin::Descriptor m_descriptor;
+	};
+
+	// A plugin whose state is set by the test; saving it fails while there is none.
+	class StatePlugin final : public gnubase::plugin::Plugin, public gnubase::plugin::State
+	{
+	public:
+		std::optional<std::vector<uint8_t>> state;
+
+		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
+		bool init() override { return true; }
+		bool activate(double /*sampleRate*/, uint32_t /*minFrames*/, uint32_t /*maxFrames*/) override { return true; }
+		void deactivate() override {}
+		bool startProcessing() noexcept override { return true; }
+		void stopProcessing() noexcept override {}
+		void reset() noexcept override {}
+		gnubase::plugin::ProcessStatus process(const gnubase::plugin::Process& /*process*/) noexcept override
+		{
+			return gnubase::plugin::ProcessStatus::Continue;
+		}
+		void* extension(std::string_view id) override
+		{
+			return gnubase::plugin::provide<gnubase::plugin::State>(this, id);
+		}
+		bool saveState(std::vector<uint8_t>& data, gnubase::plugin::StateContext /*context*/) override
+		{
+			data = state.value_or(std::vector<uint8_t>());
+			return state.has_value();
+		}
+		bool loadState(const uint8_t* /*data*/, size_t /*size*/, gnubase::plugin::StateContext /*context*/) override
+		{
+			return true;
+		}
+
+	private:
+		gnubase::plugin::Descriptor m_descriptor{
+			"test:state", "test", "org.gnubase.test.state", "GNUbase State", "GNUbase", "1", {"audio-effect"}};
+	};
+
 	// A plugin with a fake editor that counts every Gui call it gets; once failProcess is set, its blocks fail.
 	class EditorPlugin final : public gnubase::plugin::Plugin, public gnubase::plugin::Gui
 	{
@@ -201,6 +307,11 @@ namespace
 		uint32_t destroys = 0;
 		bool failProcess = false;
 		bool created = false;
+		bool floatingOnly = false;
+		std::optional<gnubase::plugin::WindowApi> showsNothingOn;
+		std::vector<gnubase::plugin::WindowApi> createdOn;
+		std::string owner;
+		double scale = 0.0; // the last one it was given
 		uint32_t width = 640;
 		uint32_t height = 480;
 
@@ -220,16 +331,17 @@ namespace
 			return gnubase::plugin::provide<gnubase::plugin::Gui>(this, id);
 		}
 
-		bool guiIsApiSupported(gnubase::plugin::WindowApi /*api*/, bool /*floating*/) const override
+		bool guiIsApiSupported(gnubase::plugin::WindowApi /*api*/, bool floating) const override
 		{
 			++guiCalls;
-			return true;
+			return floating || !floatingOnly;
 		}
-		bool guiCreate(gnubase::plugin::WindowApi /*api*/, bool /*floating*/) override
+		bool guiCreate(gnubase::plugin::WindowApi api, bool /*floating*/) override
 		{
 			++guiCalls;
 			if (created)
 				return false;
+			createdOn.push_back(api);
 			created = true;
 			return true;
 		}
@@ -239,10 +351,11 @@ namespace
 			++destroys;
 			created = false;
 		}
-		bool guiSetScale(double scale) override
+		bool guiSetScale(double newScale) override
 		{
 			++guiCalls;
-			return created && scale > 0.0;
+			scale = newScale;
+			return created && newScale > 0.0;
 		}
 		bool guiSize(uint32_t& outWidth, uint32_t& outHeight) const override
 		{
@@ -281,15 +394,16 @@ namespace
 			++guiCalls;
 			return created;
 		}
-		bool guiSetTransient(const gnubase::plugin::WindowHandle& /*owner*/) override
+		bool guiSetTransient(const gnubase::plugin::WindowHandle& window) override
 		{
 			++guiCalls;
+			owner = window.exported;
 			return created;
 		}
 		bool guiShow() override
 		{
 			++guiCalls;
-			return created;
+			return created && (!showsNothingOn || createdOn.back() != *showsNothingOn);
 		}
 		bool guiHide() override
 		{
@@ -304,9 +418,12 @@ namespace
 	};
 
 	// Processes a stereo block of 128 frames of the samples.
-	void processBlock(plugins::PluginSlot& slot, std::vector<float>& left, std::vector<float>& right)
+	void processBlock(plugins::PluginSlot& slot, std::vector<float>& left, std::vector<float>& right,
+		const std::vector<graph::ProcessEvent>& events = {})
 	{
-		const graph::EventBuffer eventsIn(4);
+		graph::EventBuffer eventsIn(4);
+		for (const graph::ProcessEvent& event : events)
+			REQUIRE(eventsIn.add(event));
 		graph::EventBuffer eventsOut(4);
 		const graph::TransportBlock transport;
 		const std::array<float*, 2> audio{left.data(), right.data()};
@@ -593,6 +710,35 @@ TEST_CASE("bypassing a plugin with latency delays the input by as much, so the t
 	CHECK(largest < 1e-3f); // 0.23 where the undelayed input comes in
 }
 
+TEST_CASE("a plugin that reports a latency above the limit is not activated", "[unit]")
+{
+	// 2^32 - 128 and 2^32 - 1: with a block of 128 frames, the delayed input's ring would have a 32-bit length of 0
+	// and of 127. And one frame more than a plugin can have.
+	const uint32_t latency = GENERATE(0xffffff80U, 0xffffffffU, gnubase::plugin::g_maxPluginLatency + 1);
+	CAPTURE(latency);
+	auto created = std::make_unique<LatentPlugin>(latency);
+	LatentPlugin* plugin = created.get();
+	REQUIRE(created->init());
+	plugins::PluginSlot slot(std::move(created));
+	REQUIRE(!slot.activate(48000.0, 128));
+	CHECK(!plugin->active); // activated to ask for its latency, and deactivated again
+	CHECK(slot.latency() == 0);
+	CHECK(!slot.activeFor(48000.0, 128));
+
+	// It plays nothing meanwhile, like any plugin that isn't active.
+	std::vector<float> left(128, 0.5f);
+	std::vector<float> right(128, 0.5f);
+	processBlock(slot, left, right);
+	CHECK(left == std::vector<float>(128, 0.0f));
+
+	// Once it reports a latency that a plugin can have, it is activated with it.
+	plugin->reported = 64;
+	REQUIRE(slot.activate(48000.0, 128));
+	CHECK(plugin->active);
+	CHECK(slot.latency() == 64);
+	processBlock(slot, left, right);
+}
+
 TEST_CASE("a plugin sees which segments of a block record", "[unit]")
 {
 	auto made = std::make_unique<CountingPlugin>(0, true);
@@ -821,6 +967,46 @@ TEST_CASE("more parameter changes than a block has room for reach the plugin in 
 	CHECK(plugin.values[7] == 0.25);
 }
 
+TEST_CASE("a note whose plugin is restarted, or off at the note-off, ends once in its next block (#3168)", "[unit]")
+{
+	const bool offWhileInactive = GENERATE(false, true);
+	CAPTURE(offWhileInactive);
+	auto made = std::make_unique<CountingPlugin>(0, true);
+	CountingPlugin& plugin = *made;
+	plugins::PluginSlot slot(std::move(made));
+	REQUIRE(slot.activate(48000.0, 128));
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	graph::ProcessEvent on;
+	on.type = graph::ProcessEvent::Type::NoteOn;
+	on.channel = 3;
+	on.key = 60;
+	on.velocity = 0x8000;
+	graph::ProcessEvent off = on;
+	off.type = graph::ProcessEvent::Type::NoteOff;
+	graph::ProcessEvent ended = on;
+	ended.key = 64;
+	graph::ProcessEvent endedOff = off;
+	endedOff.key = 64;
+	processBlock(slot, left, right, {on, ended, endedOff});
+	REQUIRE(plugin.notes.size() == 3);
+	plugin.notes.clear();
+
+	// As when the plugin asks for a restart, e.g. as its latency changed with the note.
+	slot.deactivate();
+	if (offWhileInactive)
+		processBlock(slot, left, right, {off});
+	CHECK(plugin.notes.empty());
+	REQUIRE(slot.activate(48000.0, 128));
+	processBlock(slot, left, right);
+	processBlock(slot, left, right);
+	REQUIRE(plugin.notes.size() == 1); // not the note that had its note-off
+	CHECK(plugin.notes[0].type == gnubase::plugin::EventType::NoteOff);
+	CHECK(plugin.notes[0].channel == 3);
+	CHECK(plugin.notes[0].key == 60);
+	CHECK(plugin.notes[0].offset == 0);
+}
+
 TEST_CASE("a plugin's output parameter change keeps the DontRecord flag for the engine", "[unit]")
 {
 	gnubase::rt::MpmcQueue<plugins::ParameterChange> changes{8};
@@ -841,6 +1027,427 @@ TEST_CASE("a plugin's output parameter change keeps the DontRecord flag for the 
 	REQUIRE(changes.tryPop(change));
 	CHECK(change.kind == plugins::ParameterChange::Kind::Value);
 	CHECK(!change.record);
+}
+
+namespace
+{
+	// A plugin whose presets "short" and "long" each come with a parameter list of their own: "short" has the ids 0 to
+	// 299, "long" 1299 down to 100, and any other preset keeps the list. Every value of a parameter has its id before
+	// the decimal point, so the plugin sees a value that got to another parameter. Each block it plays what play asks
+	// for on parameter 200, which both lists have.
+	class PresetListPlugin final : public gnubase::plugin::Plugin,
+								   public gnubase::plugin::Params,
+								   public gnubase::plugin::Presets
+	{
+	public:
+		enum class Play : uint8_t
+		{
+			Nothing,
+			Begin,
+			Value,
+			End,
+			Gesture, // begin, value and end
+		};
+
+		static constexpr uint32_t g_played = 200;
+
+		std::atomic<Play> play{Play::Nothing};
+		std::atomic<uint16_t> playFlags{0}; // Event::Flags of the played events
+		std::atomic<size_t> blocks{0};
+		std::atomic<size_t> changes{0};
+		std::atomic<size_t> mixedUp{0};    // changes whose value is another parameter's
+		std::array<double, 1300> values{}; // audio thread: the last value each id got
+		std::function<void()> whileLoading;
+
+		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
+		bool init() override { return true; }
+		bool activate(double /*sampleRate*/, uint32_t /*minFrames*/, uint32_t /*maxFrames*/) override { return true; }
+		void deactivate() override {}
+		bool startProcessing() noexcept override { return true; }
+		void stopProcessing() noexcept override {}
+		void reset() noexcept override {}
+		gnubase::plugin::ProcessStatus process(const gnubase::plugin::Process& process) noexcept override
+		{
+			using gnubase::plugin::EventType;
+			for (const gnubase::plugin::Event& event : process.eventsIn)
+			{
+				if (event.type != EventType::ParamValue)
+					continue;
+				if (std::floor(event.value) != static_cast<double>(event.param))
+					++mixedUp;
+				if (event.param < values.size())
+					values[event.param] = event.value;
+				++changes;
+			}
+			const Play wanted = play;
+			const auto push = [this, &process](EventType type)
+			{
+				gnubase::plugin::Event event;
+				event.type = type;
+				event.param = g_played;
+				event.value = g_played;
+				event.flags = playFlags;
+				process.eventsOut.push(event);
+			};
+			if (wanted == Play::Begin || wanted == Play::Gesture)
+				push(EventType::ParamGestureBegin);
+			if (wanted == Play::Value || wanted == Play::Gesture)
+				push(EventType::ParamValue);
+			if (wanted == Play::End || wanted == Play::Gesture)
+				push(EventType::ParamGestureEnd);
+			++blocks;
+			return gnubase::plugin::ProcessStatus::Continue;
+		}
+		void* extension(std::string_view id) override
+		{
+			return gnubase::plugin::provide<gnubase::plugin::Params, gnubase::plugin::Presets>(this, id);
+		}
+
+		uint32_t paramCount() const override { return m_long ? 1200 : 300; }
+		bool paramInfo(uint32_t index, gnubase::plugin::ParamInfo& info) const override
+		{
+			if (index >= paramCount())
+				return false;
+			info.id = m_long ? 1299 - index : index;
+			info.name = "Parameter " + std::to_string(info.id);
+			info.maximum = 2000.0;
+			info.defaultValue = info.id + 0.125;
+			return true;
+		}
+		bool paramValue(uint32_t param, double& value) const override
+		{
+			value = param + 0.125;
+			return true;
+		}
+		bool paramValueToText(uint32_t /*param*/, double /*value*/, std::string& /*text*/) const override
+		{
+			return false;
+		}
+		bool paramTextToValue(uint32_t /*param*/, std::string_view /*text*/, double& /*value*/) const override
+		{
+			return false;
+		}
+		bool paramChangesInterpolated() const override { return false; }
+		void flushParams(
+			const gnubase::plugin::EventList& /*in*/, gnubase::plugin::EventList& /*out*/) noexcept override
+		{
+		}
+
+		std::vector<gnubase::plugin::PresetInfo> presets() override { return {}; }
+		bool loadPreset(const gnubase::plugin::PresetInfo& preset) override
+		{
+			if (preset.key == "short" || preset.key == "long")
+				m_long = preset.key == "long";
+			if (whileLoading)
+				whileLoading();
+			return true;
+		}
+
+	private:
+		gnubase::plugin::Descriptor m_descriptor{
+			"test:presetlist", "test", "org.gnubase.test.presetlist", "GNUbase Preset List", "GNUbase", "1", {}};
+		bool m_long = false; // main thread
+	};
+
+	gnubase::plugin::PresetInfo presetKey(const char* key)
+	{
+		gnubase::plugin::PresetInfo preset;
+		preset.name = key;
+		preset.key = key;
+		return preset;
+	}
+
+	// Values for the parameters 0 to 1299, each its id and the fraction.
+	std::map<uint32_t, double> idValues(double fraction)
+	{
+		std::map<uint32_t, double> values;
+		for (uint32_t id = 0; id < 1300; ++id)
+			values[id] = id + fraction;
+		return values;
+	}
+}
+
+TEST_CASE("a slot tells when its plugin's parameters may have other values than the events gave them", "[unit]")
+{
+	gnubase::rt::MpmcQueue<plugins::ParameterChange> changes{8};
+	auto made = std::make_unique<CountingPlugin>(2, true);
+	CountingPlugin& plugin = *made;
+	plugins::PluginSlot slot(std::move(made), 7, &changes);
+	REQUIRE(slot.activate(48000.0, 128));
+	uint64_t serial = slot.settingsSerial();
+	CHECK(serial != 0);
+	const auto changed = [&] { return std::exchange(serial, slot.settingsSerial()) != serial; };
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	const std::array<float*, 2> audio{left.data(), right.data()};
+	const auto process = [&](std::optional<double> value)
+	{
+		graph::EventBuffer in{4};
+		graph::EventBuffer out{4};
+		if (value)
+		{
+			graph::ProcessEvent event;
+			event.type = graph::ProcessEvent::Type::Parameter;
+			event.parameterValue = *value;
+			in.add(event);
+		}
+		slot.process({audio.data(), 2, 128, in, out, graph::TransportBlock{}});
+	};
+
+	// The plugin's own changes of a parameter without events, such as a meter's, don't count.
+	plugin.flood = 1;
+	process({});
+	plugins::ParameterChange change;
+	CHECK(changes.tryPop(change));
+	CHECK(!changed());
+	plugin.flood = 0;
+	process(0.5);
+	CHECK(!changed());
+	// It plays 0, not the value it got.
+	plugin.flood = 1;
+	process({});
+	CHECK(changes.tryPop(change));
+	CHECK(changed());
+	// A processor's report of the value it just got is no change of its own.
+	plugin.floodFlags = gnubase::plugin::Event::DontRecord;
+	process(0.0);
+	CHECK(!changes.tryPop(change));
+	CHECK(!changed());
+	plugin.floodFlags = 0;
+	process({});
+	CHECK(changes.tryPop(change)); // but one of its editor's knob is
+	CHECK(changed());
+	plugin.flood = 0;
+
+	slot.setParameters({{1, 0.25}});
+	CHECK(changed());
+	process({});
+	CHECK(changed());
+	slot.setParameters({{1, 0.25}});
+	process({});
+	CHECK(!changed());
+	// Asked again for its values: only if they are others.
+	slot.deactivate();
+	CHECK(slot.refreshParameters(gnubase::plugin::HostParams::Values));
+	CHECK(changed());
+	CHECK(slot.refreshParameters(gnubase::plugin::HostParams::Values));
+	CHECK(!changed());
+
+	auto listed = std::make_unique<PresetListPlugin>();
+	PresetListPlugin& list = *listed;
+	plugins::PluginSlot presets(std::move(listed), 7, &changes);
+	const uint64_t before = presets.settingsSerial();
+	CHECK(before != slot.settingsSerial());
+	uint64_t during = before;
+	list.whileLoading = [&] { during = presets.settingsSerial(); };
+	REQUIRE(presets.loadPreset(presetKey("same")));
+	CHECK(during == 0); // no modulator sends values that would replace the preset's
+	CHECK(presets.settingsSerial() != before);
+	CHECK(presets.settingsSerial() != 0);
+}
+
+TEST_CASE("a plugin's reports of the values it got are told apart from its own changes back to them", "[unit]")
+{
+	using Points = std::vector<std::pair<uint32_t, double>>; // offsets and values of parameter 0
+	gnubase::rt::MpmcQueue<plugins::ParameterChange> changes{8};
+	auto made = std::make_unique<CountingPlugin>(1, true);
+	CountingPlugin& plugin = *made;
+	plugins::PluginSlot slot(std::move(made), 7, &changes);
+	REQUIRE(slot.activate(48000.0, 128));
+	uint64_t serial = slot.settingsSerial();
+	const auto changed = [&] { return std::exchange(serial, slot.settingsSerial()) != serial; };
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	const std::array<float*, 2> audio{left.data(), right.data()};
+	// Plays a block with the events, in which the plugin reports the values, and returns what reached the queue.
+	const auto process = [&](const Points& events, const Points& reports)
+	{
+		graph::EventBuffer in{4};
+		graph::EventBuffer out{4};
+		for (const auto& [offset, value] : events)
+		{
+			graph::ProcessEvent event;
+			event.type = graph::ProcessEvent::Type::Parameter;
+			event.offset = offset;
+			event.parameterValue = value;
+			in.add(event);
+		}
+		plugin.played.clear();
+		for (const auto& [offset, value] : reports)
+		{
+			gnubase::plugin::Event event;
+			event.type = gnubase::plugin::EventType::ParamValue;
+			event.flags = gnubase::plugin::Event::DontRecord;
+			event.offset = offset;
+			event.value = value;
+			plugin.played.push_back(event);
+		}
+		slot.process({audio.data(), 2, 128, in, out, graph::TransportBlock{}});
+		std::vector<double> queued;
+		for (plugins::ParameterChange change; changes.tryPop(change);)
+			queued.push_back(change.value);
+		return queued;
+	};
+	using Values = std::vector<double>;
+
+	// The mod wheel, mapped to the parameter, goes up and back to the value that the event gave.
+	CHECK(process({{0, 0.0}}, {}).empty());
+	CHECK(process({}, {{0, 0.5}}) == Values{0.5});
+	CHECK(changed());
+	CHECK(process({}, {{0, 0.0}}) == Values{0.0});
+	CHECK(changed());
+	// Also within the event's block.
+	CHECK(process({{0, 0.0}}, {{10, 0.5}, {20, 0.0}}) == Values{0.5, 0.0});
+	CHECK(changed());
+	// A value told again is no change.
+	CHECK(process({}, {{0, 0.0}}).empty());
+	CHECK(!changed());
+
+	// A processor that tells every value it got in the block.
+	CHECK(process({{0, 0.25}, {64, 0.75}}, {{0, 0.25}, {64, 0.75}}).empty());
+	CHECK(!changed());
+	// All of them at the block's start, or one of them after a change of its own before the event.
+	CHECK(process({{0, 0.5}, {64, 0.25}, {100, 0.75}}, {{0, 0.5}, {0, 0.25}, {0, 0.75}}).empty());
+	CHECK(!changed());
+	CHECK(process({{0, 0.5}, {64, 0.25}, {100, 0.75}}, {{10, 1.0}, {64, 0.25}, {100, 0.75}}) == Values{1.0});
+	CHECK(changed());
+
+	// A value that was set replaces the one of the events.
+	slot.setParameters({{0, 0.5}});
+	CHECK(process({}, {{0, 0.5}}).empty());
+	CHECK(process({}, {{0, 0.75}}) == Values{0.75});
+}
+
+TEST_CASE("a plugin's change back to the value it had before a preset loaded reaches the document", "[unit]")
+{
+	gnubase::rt::MpmcQueue<plugins::ParameterChange> changes{8};
+	auto made = std::make_unique<PresetListPlugin>();
+	PresetListPlugin& plugin = *made;
+	plugins::PluginSlot slot(std::move(made), 7, &changes);
+	REQUIRE(slot.activate(48000.0, 128));
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	const std::array<float*, 2> audio{left.data(), right.data()};
+	graph::EventBuffer in{4};
+	graph::EventBuffer out{4};
+	graph::ProcessEvent event;
+	event.type = graph::ProcessEvent::Type::Parameter;
+	event.parameter = PresetListPlugin::g_played;
+	event.parameterValue = PresetListPlugin::g_played;
+	in.add(event);
+	plugin.playFlags = gnubase::plugin::Event::DontRecord;
+	plugin.play = PresetListPlugin::Play::Value;
+	slot.process({audio.data(), 2, 128, in, out, graph::TransportBlock{}});
+	plugins::ParameterChange change;
+	CHECK(!changes.tryPop(change));
+	REQUIRE(slot.loadPreset(presetKey("same")));
+	processBlock(slot, left, right);
+	CHECK(changes.tryPop(change));
+}
+
+TEST_CASE("presets load into a slot while the audio thread processes it", "[unit]")
+{
+	gnubase::rt::MpmcQueue<plugins::ParameterChange> queue{64};
+	auto made = std::make_unique<PresetListPlugin>();
+	PresetListPlugin& plugin = *made;
+	plugins::PluginSlot slot(std::move(made), 7, &queue);
+	REQUIRE(slot.activate(48000.0, 128));
+	plugin.play = PresetListPlugin::Play::Gesture;
+
+	// The audio thread processes without a pause and the command thread sets values all the while; this one, the
+	// plugin's main thread, loads presets that keep the parameter list or change it. The sanitizers report a table
+	// that is replaced or freed under the audio thread.
+	std::atomic<bool> stop{false};
+	size_t unknownGestures = 0;
+	std::thread audio(
+		[&slot, &stop, &queue, &unknownGestures]
+		{
+			std::vector<float> left(128);
+			std::vector<float> right(128);
+			plugins::ParameterChange change;
+			while (!stop)
+			{
+				processBlock(slot, left, right);
+				// Here, so that the queue is never full: a gesture whose begin it has no room for has no id.
+				while (queue.tryPop(change))
+					if (change.gesture == 0)
+						++unknownGestures;
+			}
+		});
+	std::thread command(
+		[&slot, &stop]
+		{
+			const std::array<std::map<uint32_t, double>, 2> values{idValues(0.25), idValues(0.5)};
+			for (size_t i = 0; !stop; ++i)
+			{
+				slot.setParameters(values[i % values.size()]);
+				static_cast<void>(slot.parameters());
+			}
+		});
+	const std::array<const char*, 4> presets{"same", "long", "same", "short"};
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+	size_t loads = 0;
+	bool loaded = true;
+	while ((loads < 400 || plugin.blocks < 400 || plugin.changes == 0) && std::chrono::steady_clock::now() < deadline)
+	{
+		loaded = slot.loadPreset(presetKey(presets[loads % presets.size()])) && loaded;
+		++loads;
+	}
+	stop = true;
+	audio.join();
+	command.join();
+	CHECK(loaded);
+	CHECK(loads >= 400);
+	CHECK(plugin.blocks >= 400);
+	CHECK(plugin.changes > 0);
+	CHECK(plugin.mixedUp == 0);
+	CHECK(unknownGestures == 0);
+
+	// The last list is the one that values go to.
+	REQUIRE(slot.loadPreset(presetKey("long")));
+	plugin.values.fill(0.0);
+	slot.setParameters(idValues(0.75));
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	for (int block = 0; block < 8; ++block)
+		processBlock(slot, left, right);
+	size_t arrived = 0;
+	for (size_t id = 0; id < plugin.values.size(); ++id)
+		if (plugin.values[id] == static_cast<double>(id) + 0.75)
+			++arrived;
+	CHECK(arrived == 1200);
+	CHECK(plugin.mixedUp == 0);
+}
+
+TEST_CASE("a gesture stays open while a preset loads into its plugin, and values that waited are dropped", "[unit]")
+{
+	gnubase::rt::MpmcQueue<plugins::ParameterChange> queue{8};
+	auto made = std::make_unique<PresetListPlugin>();
+	PresetListPlugin& plugin = *made;
+	plugins::PluginSlot slot(std::move(made), 7, &queue);
+	REQUIRE(slot.activate(48000.0, 128));
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	const auto played = [&](PresetListPlugin::Play play)
+	{
+		plugin.play = play;
+		processBlock(slot, left, right);
+		plugins::ParameterChange change;
+		REQUIRE(queue.tryPop(change));
+		return change.gesture;
+	};
+	const uint64_t gesture = played(PresetListPlugin::Play::Begin);
+	CHECK(gesture != 0);
+	for (const char* const preset : {"same", "long", "short"})
+	{
+		INFO("preset " << preset);
+		slot.setParameters(idValues(0.25)); // the preset's values replace these before a block has them
+		REQUIRE(slot.loadPreset(presetKey(preset)));
+		CHECK(played(PresetListPlugin::Play::Value) == gesture);
+		CHECK(plugin.changes == 0);
+	}
+	CHECK(played(PresetListPlugin::Play::End) == gesture);
+	CHECK(played(PresetListPlugin::Play::Value) == 0);
 }
 
 TEST_CASE(
@@ -970,6 +1577,58 @@ TEST_CASE("an audio plugin slot that names a built-in MIDI effect is unavailable
 	CHECK(slots.status(2) == "active");
 }
 
+TEST_CASE("the states saved for one caller stay as they are, and equal ones are kept once (#3055)", "[unit]")
+{
+	using Bytes = std::vector<uint8_t>;
+	plugins::HostManager jobs;
+	StatePlugin* made = nullptr;
+	plugins::SlotInstances slots(
+		jobs, [] {}, [](uint64_t /*generation*/) { return true; },
+		[&made](const std::string& /*plugin*/, uint32_t /*channels*/,
+			gnubase::plugin::Host& /*host*/) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{
+			auto plugin = std::make_unique<StatePlugin>();
+			made = plugin.get();
+			return plugin;
+		});
+	RenderSlot slot;
+	slot.id = 1;
+	slot.plugin = "test:state";
+	slots.update({{&slot, 2}}, 48000.0, 128);
+	jobs.run([] {}).get();
+	REQUIRE(made != nullptr);
+	// The plugin job thread has nothing to do between the saves, so the test can change the plugin there.
+	const auto save = [&](std::optional<Bytes> state)
+	{
+		made->state = std::move(state);
+		const plugins::SlotInstances::PendingStates pending = slots.saveStates();
+		REQUIRE(pending.wait(gnubase::test::g_waitTimeout));
+		return pending;
+	};
+	const auto stateOf = [](const plugins::SlotInstances::PendingStates& pending)
+	{
+		const plugins::SlotInstances::LiveStates states = pending.get();
+		return states.count(1) != 0 ? states.at(1).state : nullptr;
+	};
+
+	const plugins::SlotInstances::PendingStates none = save(std::nullopt);
+	const plugins::SlotInstances::PendingStates first = save(Bytes{1, 2, 3});
+	const plugins::SlotInstances::PendingStates same = save(Bytes{1, 2, 3});
+	const plugins::SlotInstances::PendingStates failed = save(std::nullopt);
+	const plugins::SlotInstances::PendingStates second = save(Bytes{4});
+	CHECK(stateOf(none) == nullptr);
+	REQUIRE(stateOf(first) != nullptr);
+	CHECK(*stateOf(first) == Bytes{1, 2, 3});
+	CHECK(stateOf(same) == stateOf(first)); // the same buffer: many renders of one command hold it
+	// A plugin that doesn't save has what it saved last by then, not what it saves later.
+	CHECK(stateOf(failed) == stateOf(first));
+	std::vector<uint64_t> outdated;
+	static_cast<void>(failed.get(&outdated));
+	CHECK(outdated == std::vector<uint64_t>{1});
+	REQUIRE(stateOf(second) != nullptr);
+	CHECK(*stateOf(second) == Bytes{4});
+}
+
 TEST_CASE("the slots' plugins get offline blocks while the engine renders offline, e.g. an export", "[unit]")
 {
 	plugins::HostManager jobs;
@@ -1003,6 +1662,109 @@ TEST_CASE("the slots' plugins get offline blocks while the engine renders offlin
 	slots.setProcessMode(gnubase::plugin::ProcessMode::Realtime);
 	processBlock(*processor, left, right);
 	CHECK(made->mode == gnubase::plugin::ProcessMode::Realtime);
+}
+
+#ifdef __linux__
+TEST_CASE("a slot's editor opens on Wayland while GNUbase names its window there, else on X11", "[unit]")
+{
+	using gnubase::plugin::WindowApi;
+	plugins::HostManager jobs;
+	EditorPlugin* made = nullptr;
+	plugins::SlotInstances slots(
+		jobs, [] {}, [](uint64_t /*generation*/) { return true; },
+		[&made](const std::string& /*plugin*/, uint32_t /*channels*/,
+			gnubase::plugin::Host& /*host*/) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{
+			auto plugin = std::make_unique<EditorPlugin>();
+			made = plugin.get();
+			return plugin;
+		});
+	RenderSlot slot;
+	slot.id = 1;
+	slot.plugin = "test:editor";
+	slots.update({{&slot, 2}}, 48000.0, 128);
+	jobs.run([] {}).get();
+	slots.update({{&slot, 2}}, 48000.0, 128); // in the graph now
+	REQUIRE(made != nullptr);
+	const auto opens = [&]
+	{
+		made->createdOn.clear();
+		plugins::SlotInstances::PendingEditor opening = slots.openEditor(1, false, 1.0);
+		plugins::SlotInstances::PendingEditor closing = slots.closeEditor(1);
+		CHECK(opening.result.get().ok);
+		CHECK(closing.result.get().changed);
+		return made->createdOn;
+	};
+
+	CHECK(opens() == std::vector{WindowApi::X11});
+	CHECK(made->owner.empty());
+	jobs.setEditorOwner("exported-7");
+	CHECK(opens() == std::vector{WindowApi::Wayland});
+	CHECK(made->owner == "exported-7");
+	// Such as one that says it can, but finds something missing.
+	made->showsNothingOn = WindowApi::Wayland;
+	CHECK(opens() == std::vector{WindowApi::Wayland, WindowApi::X11});
+}
+#endif
+
+TEST_CASE("plugin.setEditorScale scales a plugin's editors, the open ones at once", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	std::vector<EditorPlugin*> made; // on the plugin job thread, which waitForPlugin and settle wait for
+	engine.setRenderPluginFactory(
+		[&made](const std::string& /*plugin*/, uint32_t /*channels*/,
+			gnubase::plugin::Host& /*host*/) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{
+			auto plugin = std::make_unique<EditorPlugin>();
+			made.push_back(plugin.get());
+			return plugin;
+		});
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}});
+	const Json channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id");
+	const auto insert = [&](const char* plugin)
+	{
+		const Json slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", plugin}}).at("slot").at("id");
+		waitForPlugin(client, slot);
+		return slot;
+	};
+	const Json slot = insert("builtin:gainPan");
+	insert("builtin:gainPan");
+	const Json other = insert("builtin:eq");
+	REQUIRE(made.size() == 3);
+	const auto settle = [&] { engine.pluginHosts().run([] {}).get(); };
+	const auto open = [&](const Json& which, Json parameters = Json::object())
+	{
+		parameters["slot"] = which;
+		const Json job = run(client, "plugin.openEditor", std::move(parameters)).at("job");
+		REQUIRE(gnubase::test::waitForJob(client, job.at("id").get<uint64_t>()).at("state") == "done");
+	};
+
+	CHECK(run(client, "plugin.setEditorScale", {{"slot", slot}, {"scale", 1.5}}) ==
+		Json{{"plugin", "builtin:gainPan"}, {"scale", 1.5}});
+	const auto setting = [&] { return run(client, "settings.get", {{"key", "plugins.editorScale"}}).at("value"); };
+	CHECK(setting() == Json{{"builtin:gainPan", 1.5}});
+	settle();
+	CHECK(made[0]->scale == 0.0); // no editor is open
+	open(slot);
+	CHECK(made[0]->scale == 1.5);
+	open(other, {{"scale", 2.0}});
+	CHECK(made[2]->scale == 2.0); // another plugin has its own
+
+	// On top of the UI scale, and at once for an open editor.
+	run(client, "settings.set", {{"key", "ui.scale"}, {"value", 2.0}});
+	run(client, "plugin.setEditorScale", {{"slot", slot}, {"scale", 0.75}});
+	settle();
+	CHECK(made[0]->scale == 1.5);
+	CHECK(made[1]->scale == 0.0); // its editor isn't open
+	CHECK(made[2]->scale == 2.0);
+	run(client, "plugin.setEditorScale", {{"slot", slot}, {"scale", 1.0}});
+	settle();
+	CHECK(made[0]->scale == 2.0);
+	CHECK(setting() == Json::object());
+
+	CHECK(!client.call("plugin.setEditorScale", {{"slot", slot}, {"scale", 0.25}}).ok());
+	CHECK(!client.call("plugin.setEditorScale", {{"slot", 9999}, {"scale", 1.5}}).ok());
 }
 
 TEST_CASE("resizing a slot's editor updates its tracked size and requires an open editor", "[unit]")
@@ -1058,6 +1820,16 @@ TEST_CASE("resizing a slot's editor updates its tracked size and requires an ope
 	REQUIRE(closed.ok);
 	CHECK(closed.changed);
 
+	// A plugin that only has a floating editor opens that one.
+	made->floatingOnly = true;
+	plugins::SlotInstances::PendingEditor openingOther = slots.openEditor(1, false, 1.0);
+	plugins::SlotInstances::PendingEditor closingOther = slots.closeEditor(1);
+	jobs.run([] {}).get();
+	const plugins::SlotInstances::EditorResult other = openingOther.result.get();
+	CHECK(other.ok);
+	CHECK(other.floating);
+	CHECK(closingOther.result.get().changed);
+
 	const uint32_t callsAfterClose = made->guiCalls;
 	plugins::SlotInstances::PendingEditor refused = slots.resizeEditor(1, 800, 600);
 	jobs.run([] {}).get();
@@ -1078,6 +1850,88 @@ TEST_CASE("resizing a slot's editor updates its tracked size and requires an ope
 	const plugins::SlotInstances::EditorResult failed = failedResize.result.get();
 	CHECK(!failed.ok);
 	CHECK(failed.error == "the plugin failed");
+	CHECK(made->guiCalls == callsAfterFailure);
+}
+
+TEST_CASE("showing and hiding a slot's editor updates its tracked shown state", "[unit]")
+{
+	plugins::HostManager jobs;
+	EditorPlugin* made = nullptr;
+	plugins::SlotInstances slots(
+		jobs, [] {}, [](uint64_t /*generation*/) { return true; },
+		[&made](const std::string& /*plugin*/, uint32_t /*channels*/,
+			gnubase::plugin::Host& /*host*/) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{
+			auto plugin = std::make_unique<EditorPlugin>();
+			made = plugin.get();
+			return plugin;
+		});
+	RenderSlot slot;
+	slot.id = 1;
+	slot.plugin = "test:editor";
+	slots.update({{&slot, 2}}, 48000.0, 128);
+	jobs.run([] {}).get();
+	slots.update({{&slot, 2}}, 48000.0, 128); // in the graph now
+	REQUIRE(made != nullptr);
+	REQUIRE(slots.status(1) == "active");
+	plugins::SlotInstances::PendingEditor opening = slots.openEditor(1, false, 1.0);
+	jobs.run([] {}).get();
+	REQUIRE(opening.result.get().ok);
+	const uint32_t callsAfterOpen = made->guiCalls;
+
+	plugins::SlotInstances::PendingEditor hiding = slots.setEditorShown(1, false);
+	jobs.run([] {}).get();
+	const plugins::SlotInstances::EditorResult hidden = hiding.result.get();
+	REQUIRE(hidden.ok);
+	CHECK(hidden.changed);
+	CHECK(!hidden.shown);
+	CHECK(made->hides == 1);
+	CHECK(made->guiCalls == callsAfterOpen + 1);
+
+	// Hiding it again changes nothing and calls the plugin not at all.
+	plugins::SlotInstances::PendingEditor hidingAgain = slots.setEditorShown(1, false);
+	jobs.run([] {}).get();
+	const plugins::SlotInstances::EditorResult hiddenAgain = hidingAgain.result.get();
+	REQUIRE(hiddenAgain.ok);
+	CHECK(!hiddenAgain.changed);
+	CHECK(!hiddenAgain.shown);
+	CHECK(made->hides == 1);
+	CHECK(made->guiCalls == callsAfterOpen + 1);
+
+	plugins::SlotInstances::PendingEditor showing = slots.setEditorShown(1, true);
+	jobs.run([] {}).get();
+	const plugins::SlotInstances::EditorResult shown = showing.result.get();
+	REQUIRE(shown.ok);
+	CHECK(shown.changed);
+	CHECK(shown.shown);
+	CHECK(made->guiCalls == callsAfterOpen + 2);
+
+	plugins::SlotInstances::PendingEditor closing = slots.closeEditor(1);
+	jobs.run([] {}).get();
+	REQUIRE(closing.result.get().changed);
+	const uint32_t callsAfterClose = made->guiCalls;
+	plugins::SlotInstances::PendingEditor refused = slots.setEditorShown(1, true);
+	jobs.run([] {}).get();
+	const plugins::SlotInstances::EditorResult rejected = refused.result.get();
+	CHECK(!rejected.ok);
+	CHECK(rejected.error == "the slot's editor isn't open");
+	CHECK(made->guiCalls == callsAfterClose);
+
+	plugins::SlotInstances::PendingEditor reopening = slots.openEditor(1, false, 1.0);
+	jobs.run([] {}).get();
+	REQUIRE(reopening.result.get().ok);
+	made->failProcess = true;
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	const std::shared_ptr<plugins::PluginSlot> processor = slots.processor(1);
+	REQUIRE(processor != nullptr);
+	processBlock(*processor, left, right);
+	const uint32_t callsAfterFailure = made->guiCalls;
+	plugins::SlotInstances::PendingEditor failed = slots.setEditorShown(1, false);
+	jobs.run([] {}).get();
+	const plugins::SlotInstances::EditorResult error = failed.result.get();
+	CHECK(!error.ok);
+	CHECK(error.error == "the plugin failed");
 	CHECK(made->guiCalls == callsAfterFailure);
 }
 
@@ -1597,23 +2451,21 @@ namespace
 	constexpr size_t g_vst3LatencyFrames = 64;
 	constexpr size_t g_vst3RenderFrames = 1024;
 
-	void setPatientDeadlines(Engine& engine)
+	std::filesystem::path vst3LatencyPlugin()
 	{
-		gnubase::plugin::remote::Deadlines patient;
-		patient.realtimeMinimum = patient.offline;
-		patient.realtimeMaximum = patient.offline;
-		engine.pluginHosts().setDeadlines(patient);
+		return std::filesystem::path(GNUBASE_TEST_PLUGINS_DIR) / "vst3" / "gnubase-test-latency.vst3";
 	}
 
-	std::string scanVst3LatencyPlugin(Client& client)
+	// Scans a VST3 file with one plugin and returns the plugin's id.
+	std::string scanVst3Plugin(Client& client, const std::filesystem::path& path)
 	{
-		const std::string path =
-			(std::filesystem::path(GNUBASE_TEST_PLUGINS_DIR) / "vst3" / "gnubase-test-latency.vst3").u8string();
-		const Json started = run(client, "plugins.scan", {{"paths", Json::array({path})}, {"timeout", 30000}});
+		const Json started =
+			run(client, "plugins.scan", {{"paths", Json::array({path.u8string()})}, {"timeout", 30000}});
 		CHECK(started.at("started") == true);
 		const std::optional<Json> scanned = gnubase::test::waitForEvent(client, "plugins.scanned");
 		REQUIRE(scanned.has_value());
 		const Json result = scanned.value_or(Json::object());
+		INFO(result.dump());
 		REQUIRE(result.at("plugins").size() == 1);
 		const Json& plugins = result.at("plugins").at(0).at("plugins");
 		REQUIRE(plugins.size() == 1);
@@ -1622,16 +2474,17 @@ namespace
 
 	// Two monitored tracks with the same sine: with the plugin, one carries it through the scanned VST3 latency
 	// effect, which delays it by its reported latency; the graph compensates the other path by as much.
-	std::vector<float> renderVst3Latency(bool withPlugin, const char* mode, int threads)
+	std::vector<float> renderVst3Latency(
+		bool withPlugin, const char* mode, int threads, const std::filesystem::path& bundle = vst3LatencyPlugin())
 	{
 		Engine engine;
 		Client client(engine);
 		engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
-		setPatientDeadlines(engine);
+		gnubase::test::setPatientDeadlines(engine);
 		run(client, "pluginhost.setMode", {{"mode", mode}});
 		std::string plugin;
 		if (withPlugin)
-			plugin = scanVst3LatencyPlugin(client);
+			plugin = scanVst3Plugin(client, bundle);
 		run(client, "audio.setDevice",
 			{{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 1},
 				{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 1000.0}, {"Level", 0.5}}}}}});
@@ -1653,6 +2506,51 @@ namespace
 			.at("samples")
 			.get<std::vector<float>>();
 	}
+
+	// The effect's output against the same tracks' without it: silence for the latency, then the same samples.
+	void checkDelayed(const std::vector<float>& rendered, const std::vector<float>& plain)
+	{
+		REQUIRE(plain.size() == g_vst3RenderFrames);
+		REQUIRE(rendered.size() == plain.size());
+		for (size_t i = 0; i < g_vst3LatencyFrames; ++i)
+			CHECK(rendered[i] == 0.0f);
+		for (size_t i = g_vst3LatencyFrames; i < g_vst3RenderFrames; ++i)
+			CHECK(rendered[i] == plain[i - g_vst3LatencyFrames]);
+	}
+
+	// A name with letters beyond ASCII, the last in no Western code page: "Gerät 音".
+	constexpr const char* g_foreignName = "Ger\xC3\xA4t \xE9\x9F\xB3";
+
+	// Copies the VST3 latency effect's bundle and returns the copy's binary. On Windows and Linux the binary has the
+	// bundle's name, so it is renamed too; on macOS the bundle's Info.plist names it.
+	std::filesystem::path copyVst3Latency(const std::filesystem::path& bundle)
+	{
+		const std::filesystem::path source = vst3LatencyPlugin();
+		std::filesystem::create_directories(bundle.parent_path());
+		std::filesystem::copy(
+			source, bundle, std::filesystem::copy_options::recursive | std::filesystem::copy_options::copy_symlinks);
+#ifdef __APPLE__
+		return bundle / "Contents" / "MacOS" / source.stem();
+#else
+#ifdef _WIN32
+		const std::string extension = ".vst3";
+#else
+		const std::string extension = ".so";
+#endif
+		// Contents/<architecture>/<name>, the only architecture that the test plugins are built for
+		for (const auto& folder : std::filesystem::directory_iterator(bundle / "Contents"))
+		{
+			const std::filesystem::path original = folder.path() / (source.stem().string() + extension);
+			if (!std::filesystem::exists(original))
+				continue;
+			std::filesystem::path binary = folder.path() / bundle.stem();
+			binary += extension;
+			std::filesystem::rename(original, binary);
+			return binary;
+		}
+		throw std::logic_error("the test plugin has no binary");
+#endif
+	}
 }
 
 TEST_CASE("a scanned VST3 latency effect in an insert slot renders sample-exactly and latency-compensated in every "
@@ -1662,20 +2560,71 @@ TEST_CASE("a scanned VST3 latency effect in an insert slot renders sample-exactl
 	const std::vector<float> plain = renderVst3Latency(false, "shared", 1);
 	REQUIRE(plain.size() == g_vst3RenderFrames);
 	CHECK(std::any_of(plain.begin(), plain.end(), [](float sample) { return sample != 0.0f; }));
-	const auto check = [&plain](const std::vector<float>& rendered)
-	{
-		REQUIRE(rendered.size() == plain.size());
-		for (size_t i = 0; i < g_vst3LatencyFrames; ++i)
-			CHECK(rendered[i] == 0.0f);
-		for (size_t i = g_vst3LatencyFrames; i < g_vst3RenderFrames; ++i)
-			CHECK(rendered[i] == plain[i - g_vst3LatencyFrames]);
-	};
 	for (const char* mode : {"shared", "perVendor", "perPlugin", "perInstance"})
 	{
 		CAPTURE(mode);
-		check(renderVst3Latency(true, mode, 1));
+		checkDelayed(renderVst3Latency(true, mode, 1), plain);
 	}
-	check(renderVst3Latency(true, "perVendor", 8));
+	checkDelayed(renderVst3Latency(true, "perVendor", 8), plain);
+}
+
+TEST_CASE("a VST3 bundle scans, loads and plays from a path with letters beyond ASCII", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	const std::filesystem::path foreign = std::filesystem::u8path(g_foreignName);
+	std::filesystem::path bundle;
+	SECTION("in the name of a folder above it")
+	{
+		bundle = dir.path() / foreign / "latency.vst3";
+	}
+	SECTION("in its own name")
+	{
+		bundle = dir.path() / foreign;
+		bundle += ".vst3";
+	}
+	copyVst3Latency(bundle);
+	const std::vector<float> plain = renderVst3Latency(false, "shared", 1);
+	checkDelayed(renderVst3Latency(true, "shared", 1, bundle), plain);
+}
+
+TEST_CASE("the error of a VST3 bundle that doesn't load names its path in UTF-8", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	std::filesystem::path bundle = dir.path() / std::filesystem::u8path(g_foreignName);
+	bundle += ".vst3";
+	const std::filesystem::path binary = copyVst3Latency(bundle);
+	[[maybe_unused]] std::string windowsError = "LoadLibraryW failed";
+	SECTION("its binary is no library")
+	{
+		std::ofstream(binary, std::ios::binary | std::ios::trunc) << "no plugin";
+	}
+	SECTION("its binary is missing")
+	{
+		std::filesystem::remove(binary);
+	}
+	SECTION("its binary is a folder")
+	{
+		std::filesystem::remove(binary);
+		std::filesystem::create_directories(binary);
+		windowsError = "the bundle's binary is a folder";
+	}
+
+	// Loaded in a plugin host process, which turns off Windows' message about a broken library.
+	Engine engine;
+	Client client(engine);
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	run(client, "plugins.scan", {{"paths", Json::array({bundle.u8string()})}, {"timeout", 30000}});
+	const Json scanned = gnubase::test::waitForEvent(client, "plugins.scanned").value_or(Json());
+	REQUIRE(scanned.is_object());
+	REQUIRE(scanned.at("blocklisted").size() == 1);
+	const Json& reason = scanned.at("blocklisted").at(0).at("reason");
+	CHECK_NOTHROW(reason.dump()); // throws for text that isn't UTF-8
+	CHECK_THAT(reason.get<std::string>(), StartsWith("cannot load the VST3 module " + bundle.u8string() + ": "));
+#ifdef _WIN32
+	// The SDK words a failed load in two ways: Windows has no complete text for a file that is no library.
+	CHECK_THAT(reason.get<std::string>(), ContainsSubstring(windowsError));
+	CHECK_THAT(reason.get<std::string>(), ContainsSubstring(binary.u8string()));
+#endif
 }
 
 TEST_CASE("a scanned CLAP analyzer plugin is an effect that can be inserted and passes its audio through unchanged",
@@ -1684,7 +2633,7 @@ TEST_CASE("a scanned CLAP analyzer plugin is an effect that can be inserted and 
 	Engine engine;
 	Client client(engine);
 	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
-	setPatientDeadlines(engine);
+	gnubase::test::setPatientDeadlines(engine);
 	const std::string path =
 		(std::filesystem::path(GNUBASE_TEST_PLUGINS_DIR) / "clap" / "gnubase-test-analyzer.clap").u8string();
 	const Json started = run(client, "plugins.scan", {{"paths", Json::array({path})}, {"timeout", 30000}});
@@ -1740,5 +2689,952 @@ TEST_CASE("a scanned CLAP analyzer plugin is an effect that can be inserted and 
 			.get<std::vector<float>>();
 	REQUIRE(wet.size() == dry.size());
 	CHECK(wet == dry);
+}
+
+namespace
+{
+	// Inserts a plugin of the test plugin host into a slot, as if the engine had loaded it before.
+	Json insertHosted(Engine& engine, Client& client, ObjectId channel, const std::string& plugin)
+	{
+		engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+		// A block that is late on a busy machine isn't silence here.
+		engine.pluginHosts().setDeadlines(gnubase::plugin::remote::Deadlines{}.patient());
+		gnubase::plugin::Descriptor descriptor;
+		descriptor.id = plugin;
+		descriptor.format = "test";
+		descriptor.name = plugin;
+		descriptor.vendor = "GNUbase";
+		descriptor.features = {"audio-effect"};
+		engine.pluginManager().noteLoaded({plugin, "", "GNUbase"}, descriptor);
+		return insert(client, channel, plugin.c_str());
+	}
+
+	// Waits until the plugin's failure is reported, and returns the instance pluginhost.reload takes.
+	uint64_t failedInstance(Client& client, const std::string& plugin)
+	{
+		const std::optional<Json> failed = gnubase::test::waitForEvent(
+			client, "plugin.failed", [&plugin](const Json& data) { return data.at("plugin") == plugin; });
+		INFO("no plugin.failed for " << plugin);
+		REQUIRE(failed.has_value());
+		return failed ? failed->at("instance").get<uint64_t>() : 0;
+	}
+
+	// Reloads the instance and returns the name of the first event that tells how that went.
+	std::string reload(Client& client, uint64_t instance)
+	{
+		run(client, "pluginhost.reload", {{"instance", instance}});
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+		while (std::chrono::steady_clock::now() < deadline)
+		{
+			const std::optional<Message> message = client.wait(std::chrono::milliseconds(100));
+			const Event* const event = message ? std::get_if<Event>(&*message) : nullptr;
+			if (event != nullptr && (event->name == "plugin.recovered" || event->name == "plugin.reloadFailed") &&
+				event->data.at("instance") == instance)
+				return event->name;
+		}
+		return "no event";
+	}
+
+	// Kills the plugin's host process and waits until the plugin has failed.
+	void killHost(plugins::HostManager& hosts, const gnubase::plugin::remote::RemotePlugin& plugin)
+	{
+		REQUIRE(hosts.kill(plugin.host()->processId()));
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+		while (
+			plugin.failure() == gnubase::plugin::remote::Failure::None && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		REQUIRE(plugin.failure() != gnubase::plugin::remote::Failure::None);
+	}
+
+	// Reloads the instance without an engine; the error, or "" if it recovered.
+	std::string reload(plugins::HostManager& hosts, uint64_t instance)
+	{
+		REQUIRE(hosts.reloadInstance(instance).empty());
+		hosts.run([] {}).get();
+		const std::vector<plugins::PluginRecovery> recoveries = hosts.takeRecoveries();
+		REQUIRE(recoveries.size() == 1);
+		CHECK(recoveries[0].recovered == recoveries[0].error.empty());
+		return recoveries[0].error;
+	}
+
+	// How many plugin instances live in the host process.
+	size_t instancesIn(gnubase::plugin::remote::HostConnection& host)
+	{
+		namespace remote = gnubase::plugin::remote;
+		remote::Writer request;
+		request.u8(static_cast<uint8_t>(gnubase::plugin::StateContext::Project));
+		size_t instances = 0;
+		const uint32_t next = host.newInstance();
+		for (uint32_t id = 1; id < next; ++id)
+			instances +=
+				host.request(remote::Message::SaveState, id, request.data(), std::chrono::seconds(30)).ok ? 1 : 0;
+		return instances;
+	}
+
+	std::vector<uint8_t> savedState(gnubase::plugin::Plugin& plugin)
+	{
+		std::vector<uint8_t> state;
+		REQUIRE(gnubase::plugin::extension<gnubase::plugin::State>(plugin)->saveState(
+			state, gnubase::plugin::StateContext::Project));
+		return state;
+	}
+
+	// Compares without printing thousands of bytes when a check fails.
+	bool sameBytes(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b)
+	{
+		return a == b;
+	}
+
+	// A hosted test:lateparams in a slot that is active, for offline blocks.
+	struct LateParams
+	{
+		static plugins::HostManager::Options options()
+		{
+			plugins::HostManager::Options options;
+			options.executable = GNUBASE_PLUGINHOST;
+			options.deadlines.query = std::chrono::seconds(30);
+			return options;
+		}
+
+		// Deadlines that let a block the plugin holds return late after 100 ms, without the plugin failing as hung.
+		static plugins::HostManager::Options heldOptions()
+		{
+			plugins::HostManager::Options result = options();
+			result.deadlines.offline = std::chrono::milliseconds(100);
+			result.deadlines.hang = std::chrono::minutes(5);
+			return result;
+		}
+
+		LateParams() : LateParams(options()) {}
+
+		explicit LateParams(const plugins::HostManager::Options& chosen) : hosts(chosen)
+		{
+			auto created = hosts.create({"test:lateparams", "", "GNUbase"}, &host);
+			REQUIRE(created->init());
+			remote = created.get();
+			instance = hosts.instanceOf(*remote);
+			slot = std::make_unique<plugins::PluginSlot>(std::move(created));
+			slot->setProcessMode(gnubase::plugin::ProcessMode::Offline);
+			REQUIRE(slot->activate(48000.0, 128));
+		}
+
+		void block(const std::map<uint32_t, double>& values = {}) const
+		{
+			if (!values.empty())
+				slot->setParameters(values);
+			std::vector<float> left(128);
+			std::vector<float> right(128);
+			processBlock(*slot, left, right);
+		}
+
+		void flush(uint32_t param, double value) const
+		{
+			gnubase::plugin::EventList in(1);
+			gnubase::plugin::EventList out(1);
+			gnubase::plugin::Event event;
+			event.type = gnubase::plugin::EventType::ParamValue;
+			event.param = param;
+			event.value = value;
+			in.push(event);
+			remote->flushParams(in, out);
+		}
+
+		double value(uint32_t param) const
+		{
+			double value = -1.0;
+			remote->paramValue(param, value);
+			return value;
+		}
+
+		// The value of the parameter in the state the plugin saves now.
+		int saved(uint32_t param) const { return savedState(*remote).at(param - 1); }
+
+		// Saves the state on another thread, and returns once the plugin does so and waits for a block (Hold 1).
+		std::future<bool> holdSave()
+		{
+			std::future<bool> done = std::async(std::launch::async,
+				[this]
+				{
+					std::vector<uint8_t> state;
+					return remote->saveState(state, gnubase::plugin::StateContext::Project);
+				});
+			waitForHold();
+			return done;
+		}
+
+		// Waits until the plugin's main thread waits for a block. The answers to stops and starts tell, and they give
+		// the plugin no parameter values. It processes then.
+		void waitForHold() const
+		{
+			waitUntil(
+				[this]
+				{
+					remote->stopProcessing();
+					return remote->startProcessing() && host.processRequests > 0;
+				});
+		}
+
+		template <typename Condition> static void waitUntil(const Condition& condition)
+		{
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+			while (!condition() && std::chrono::steady_clock::now() < deadline)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			REQUIRE(condition());
+		}
+
+		TestHost host;
+		plugins::HostManager hosts;
+		std::unique_ptr<plugins::PluginSlot> slot;
+		gnubase::plugin::remote::RemotePlugin* remote = nullptr;
+		uint64_t instance = 0;
+	};
+
+	// The state of a test:manyparams in this process that got the values.
+	std::vector<uint8_t> manyParamsState(const std::map<uint32_t, double>& values)
+	{
+		TestHost host;
+		const std::unique_ptr<gnubase::plugin::Plugin> plugin =
+			gnubase::testformat::createTestPlugin("test:manyparams", host);
+		REQUIRE(plugin);
+		REQUIRE(plugin->init());
+		gnubase::plugin::EventList in(values.size(), 0, 0);
+		for (const auto& [id, value] : values)
+		{
+			gnubase::plugin::Event event;
+			event.type = gnubase::plugin::EventType::ParamValue;
+			event.param = id;
+			event.value = value;
+			in.push(event);
+		}
+		gnubase::plugin::EventList out(1);
+		gnubase::plugin::extension<gnubase::plugin::Params>(*plugin)->flushParams(in, out);
+		return savedState(*plugin);
+	}
+
+	// A value for each of test:manyparams' parameters but Stall.
+	std::map<uint32_t, double> manyValues()
+	{
+		std::map<uint32_t, double> values;
+		for (uint32_t id = 1; id <= 5000; ++id)
+			values[id] = id + 0.5;
+		return values;
+	}
+}
+
+TEST_CASE("a plugin that crashed in activate processes after a reload at another sample rate", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId channel = monitorSine(client, 500.0, -24.0);
+	run(client, "audio.setDevice", {{"sampleRate", 44100.0}, {"captureSeconds", 60}});
+	const Json slot = insertHosted(engine, client, channel, "test:activatecrash");
+	const uint64_t instance = failedInstance(client, "test:activatecrash");
+	waitForPlugin(client, slot, "failed");
+
+	// At the same sample rate it crashes again: it never recovered.
+	CHECK(reload(client, instance) == "plugin.reloadFailed");
+	waitForPlugin(client, slot, "failed");
+
+	// At 48 kHz it activates. Off and on again, the slot shows when it tried that with the failed plugin.
+	run(client, "plugin.set", {{"slot", slot}, {"active", false}});
+	waitForPlugin(client, slot, "inactive");
+	setSineDevice(client, 500.0, -24.0);
+	run(client, "plugin.set", {{"slot", slot}, {"active", true}});
+	waitForPlugin(client, slot, "failed");
+	CHECK(reload(client, instance) == "plugin.recovered");
+	waitForPlugin(client, slot);
+	CHECK(peakDb(client) > -30.0);
+	CHECK(status(client, slot) == "active");
+}
+
+TEST_CASE("a plugin that crashed in activate is not activated by a reload once its slot is off", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId channel = monitorSine(client, 500.0, -24.0);
+	run(client, "audio.setDevice", {{"sampleRate", 44100.0}, {"captureSeconds", 60}});
+	const Json slot = insertHosted(engine, client, channel, "test:activatecrash");
+	const uint64_t instance = failedInstance(client, "test:activatecrash");
+	waitForPlugin(client, slot, "failed");
+	run(client, "plugin.set", {{"slot", slot}, {"active", false}});
+	waitForPlugin(client, slot, "inactive");
+	CHECK(reload(client, instance) == "plugin.recovered"); // activated, it would crash
+	CHECK(status(client, slot) == "inactive");
+}
+
+TEST_CASE("a reload whose plugin refuses to activate fails and leaves no instance behind", "[integration]")
+{
+	plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	plugins::HostManager hosts(options);
+	TestHost host;
+	const auto plugin = hosts.create({"test:activatecrash", "", "GNUbase"}, &host);
+	REQUIRE(plugin->init());
+	const uint64_t instance = hosts.instanceOf(*plugin);
+	CHECK(!plugin->activate(96000.0, 1, 128));
+	CHECK(plugin->failure() == gnubase::plugin::remote::Failure::None);
+	killHost(hosts, *plugin);
+	const auto other = hosts.create({"test:gain", "", "GNUbase"}); // the reload shares its process
+	REQUIRE(other->init());
+
+	CHECK_THAT(reload(hosts, instance), ContainsSubstring("cannot be activated"));
+	CHECK(plugin->failure() != gnubase::plugin::remote::Failure::None);
+	CHECK(host.restarts == 0);
+	CHECK(instancesIn(*other->host()) == 1);
+
+	CHECK(!plugin->activate(48000.0, 1, 128)); // it has failed, but a reload activates it for this
+	CHECK(reload(hosts, instance).empty());
+	CHECK(plugin->host() == other->host());
+	CHECK(plugin->activeFor(48000.0, 128, gnubase::plugin::ProcessMode::Realtime));
+	CHECK(host.restarts == 1);
+}
+
+TEST_CASE("a slot goes on with the plugin its reload activated, without another activation", "[integration]")
+{
+	plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	plugins::HostManager hosts(options);
+	gnubase::plugin::remote::RemotePlugin* remote = nullptr;
+	plugins::SlotInstances slots(
+		hosts, [] {}, [](uint64_t /*generation*/) { return true; }, {},
+		[&hosts, &remote](const std::string& plugin, gnubase::plugin::Host& host)
+		{
+			auto created = hosts.loadHere({plugin, "", "GNUbase"}, &host);
+			remote = created.get();
+			return created;
+		});
+	RenderSlot slot;
+	slot.id = 1;
+	slot.plugin = "test:activatecrash";
+	// Updates the slot as audio.updatePlugins does, and returns the status its plugin has then.
+	const auto update = [&slots, &slot](double sampleRate)
+	{
+		slots.update({{&slot, 2}}, sampleRate, 128);
+		slots.retire(1);
+		LateParams::waitUntil([&slots] { return slots.status(1) != "loading"; });
+		return slots.status(1);
+	};
+	REQUIRE(update(44100.0) == "failed"); // it crashed in activate
+	REQUIRE(update(48000.0) == "failed"); // but its reload activates it for this
+	REQUIRE(remote != nullptr);
+	LateParams::waitUntil([&remote] { return remote->failure() != gnubase::plugin::remote::Failure::None; });
+	REQUIRE(reload(hosts, hosts.instanceOf(*remote)).empty());
+	REQUIRE(update(48000.0) == "active");
+	CHECK(savedState(*remote) == std::vector<uint8_t>{1});
+}
+
+namespace
+{
+	// Plays a note on a test:multioutput whose second output is on: it plays the main one's signal at a half.
+	void checkSecondOutput(plugins::PluginSlot& slot)
+	{
+		std::vector<float> left(128);
+		std::vector<float> right(128);
+		const std::array<float*, 2> audio{left.data(), right.data()};
+		graph::EventBuffer eventsIn(4);
+		graph::EventBuffer eventsOut(4);
+		const graph::TransportBlock transport;
+		graph::ProcessEvent note;
+		note.type = graph::ProcessEvent::Type::NoteOn;
+		note.key = 60;
+		note.velocity = 65535;
+		eventsIn.add(note);
+		const graph::ProcessContext context{audio.data(), 2, 128, eventsIn, eventsOut, transport};
+		slot.process(context);
+		slot.process(context); // it plays one block after its input
+		const float played = left.back();
+		CHECK(played != 0.0f);
+		slot.copyOutput(1, context);
+		CHECK(left.back() == played / 2.0f);
+	}
+}
+
+TEST_CASE("outputs switched on while a plugin has failed play once its slot goes on after a reload", "[integration]")
+{
+	plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	plugins::HostManager hosts(options);
+	auto created = hosts.create({"test:multioutput", "", "GNUbase"});
+	REQUIRE(created->init());
+	const gnubase::plugin::remote::RemotePlugin& remote = *created;
+	const uint64_t instance = hosts.instanceOf(remote);
+	plugins::PluginSlot slot(std::move(created));
+	slot.setProcessMode(gnubase::plugin::ProcessMode::Offline);
+	REQUIRE(slot.activate(48000.0, 128));
+	killHost(hosts, remote);
+	CHECK(slot.setOutputs({1}));
+	slot.deactivate();
+	CHECK(!slot.activate(48000.0, 128));
+	REQUIRE(reload(hosts, instance).empty());
+	REQUIRE(slot.activate(48000.0, 128));
+	checkSecondOutput(slot);
+}
+
+TEST_CASE("outputs whose switch crashed the plugin play once its slot goes on after a reload", "[integration]")
+{
+	plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	options.deadlines.query = std::chrono::seconds(30);
+	plugins::HostManager hosts(options);
+	auto created = hosts.create({"test:switchcrash", "", "GNUbase"});
+	REQUIRE(created->init());
+	gnubase::plugin::remote::RemotePlugin& remote = *created;
+	const uint64_t instance = hosts.instanceOf(remote);
+	plugins::PluginSlot slot(std::move(created));
+	slot.setProcessMode(gnubase::plugin::ProcessMode::Offline);
+	REQUIRE(!savedState(remote).empty()); // the reload comes back with this one, so it doesn't crash again
+	gnubase::plugin::EventList in(1, 0, 0);
+	gnubase::plugin::EventList out(1);
+	gnubase::plugin::Event event;
+	event.type = gnubase::plugin::EventType::ParamValue;
+	event.param = 1;
+	event.value = 1.0;
+	REQUIRE(in.push(event));
+	remote.flushParams(in, out);
+	CHECK(slot.setOutputs({1}));
+	CHECK(!slot.activate(48000.0, 128)); // switching the output on takes the host process down
+	LateParams::waitUntil([&remote] { return remote.failure() != gnubase::plugin::remote::Failure::None; });
+	REQUIRE(reload(hosts, instance).empty());
+	REQUIRE(slot.activate(48000.0, 128));
+	checkSecondOutput(slot);
+}
+
+TEST_CASE("a plugin that failed while its slot processed is no failure any more once reloaded with the slot off",
+	"[integration]")
+{
+	LateParams late;
+	late.block();
+	REQUIRE(!late.slot->failed());
+	killHost(late.hosts, *late.remote);
+	late.block();
+	CHECK(late.slot->failed());
+	late.slot->deactivate();
+	CHECK(late.slot->failed()); // the plugin has still failed
+	REQUIRE(reload(late.hosts, late.instance).empty());
+	CHECK(!late.slot->failed());
+}
+
+TEST_CASE("a plugin whose info the engine refuses stays uninitialized, without an instance", "[integration]")
+{
+	plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	plugins::HostManager hosts(options);
+	// More channels than an audio connection has, and counts that add up to 2 in 32 bits.
+	const char* id = GENERATE("test:toowide", "test:wrapports");
+	CAPTURE(id);
+	const auto plugin = hosts.create({id, "", "GNUbase"});
+	CHECK(!plugin->init());
+	CHECK(!plugin->init());
+	CHECK(instancesIn(*plugin->host()) == 0);
+}
+
+TEST_CASE("a hosted plugin whose channel counts wrap around once it is active is not activated", "[integration]")
+{
+	plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	plugins::HostManager hosts(options);
+	// Outputs of 2, 2 and 1 channels until it is activated, and of 0xffffffff, 2 and 4 then: 5 both times for whoever
+	// adds them in 32 bits, so the audio connection made for 5 channels would be written far past its end.
+	const auto plugin = hosts.create({"test:wrapactiveports", "", "GNUbase"});
+	REQUIRE(plugin->init());
+	REQUIRE(plugin->audioPortCount(false) == 3);
+	REQUIRE(!plugin->activate(48000.0, 1, 128));
+	CHECK(!plugin->host()->exited());
+	CHECK(instancesIn(*plugin->host()) == 1);
+}
+
+TEST_CASE(
+	"a hosted plugin that reports a latency above the limit is not activated until it reports less", "[integration]")
+{
+	plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	plugins::HostManager hosts(options);
+	auto created = hosts.create({"test:reportedlatency", "", "GNUbase"});
+	REQUIRE(created->init());
+	gnubase::plugin::remote::RemotePlugin* remote = created.get();
+	const auto report = [remote](double latency)
+	{
+		gnubase::plugin::EventList in(1);
+		gnubase::plugin::EventList out(1);
+		gnubase::plugin::Event event;
+		event.type = gnubase::plugin::EventType::ParamValue;
+		event.param = 1;
+		event.value = latency;
+		in.push(event);
+		remote->flushParams(in, out);
+	};
+	plugins::PluginSlot slot(std::move(created));
+	slot.setProcessMode(gnubase::plugin::ProcessMode::Offline);
+	// 2^32 - 128, so that the latency and a block of 128 frames are 0 in 32 bits, and one frame above the limit.
+	for (const double latency : {4294967168.0, static_cast<double>(gnubase::plugin::g_maxPluginLatency) + 1.0})
+	{
+		CAPTURE(latency);
+		report(latency);
+		REQUIRE(!slot.activate(48000.0, 128));
+		CHECK(slot.latency() == 0);
+		CHECK(!remote->host()->exited());
+	}
+
+	// The engine refused what the host process answered, and deactivated the instance there again: it activates as
+	// soon as the plugin reports a latency that one can have.
+	report(64.0);
+	REQUIRE(slot.activate(48000.0, 128));
+	CHECK(slot.latency() == 64);
+	std::vector<float> left(128, 0.5f);
+	std::vector<float> right(128, 0.25f);
+	processBlock(slot, left, right);
+	CHECK(left == std::vector<float>(128, 0.5f));
+	CHECK(right == std::vector<float>(128, 0.25f));
+}
+
+TEST_CASE("flushed values that a plugin's state lacks until it processes survive a move and a reload", "[integration]")
+{
+	LateParams late;
+	late.slot->deactivate();
+	late.flush(1, 11.0);
+	CHECK(savedState(*late.remote) == std::vector<uint8_t>{0, 0, 0, 0, 0, 0, 0, 0});
+	REQUIRE(late.hosts.setMode(plugins::HostingMode::PerInstance).get().empty());
+	late.flush(2, 22.0);
+	CHECK(savedState(*late.remote) == std::vector<uint8_t>{0, 0, 0, 0, 0, 0, 0, 0});
+	late.flush(3, 33.0); // after the state was saved, so the reload drops it
+	killHost(late.hosts, *late.remote);
+	CHECK(reload(late.hosts, late.instance).empty());
+	REQUIRE(late.slot->activate(48000.0, 128));
+	late.block();
+	CHECK(savedState(*late.remote) == std::vector<uint8_t>{11, 22, 0, 0, 0, 0, 0, 0});
+	CHECK(late.value(2) == 22.0);
+	CHECK(late.value(3) == 0.0);
+}
+
+TEST_CASE("a reload keeps a value that a block changed while the state was saved", "[integration]")
+{
+	LateParams late;
+	late.block({{1, 11.0}, {8, 1.0}});
+	late.remote->stopProcessing();
+	late.flush(1, 12.0); // waits in the plugin for its next block
+	REQUIRE(late.remote->startProcessing());
+	std::future<bool> saved = late.holdSave();
+	late.block({{1, 13.0}, {8, 1.0}}); // the plugin saves its state after this one
+	REQUIRE(saved.get());
+	killHost(late.hosts, *late.remote);
+	REQUIRE(reload(late.hosts, late.instance).empty());
+	CHECK(late.value(1) == 13.0);
+	late.block();
+	CHECK(late.saved(1) == 13);
+}
+
+TEST_CASE("values that reach a plugin with its stop survive a saved state and a reload", "[integration]")
+{
+	LateParams late;
+	late.flush(1, 11.0);
+	REQUIRE(late.remote->startProcessing());
+	REQUIRE(late.hosts.setMode(plugins::HostingMode::PerInstance).get().empty()); // now the value waits for a block
+	late.remote->stopProcessing();
+	CHECK(late.saved(1) == 0);
+	killHost(late.hosts, *late.remote);
+	REQUIRE(reload(late.hosts, late.instance).empty());
+	CHECK(late.value(1) == 11.0);
+	late.block();
+	CHECK(late.saved(1) == 11);
+}
+
+TEST_CASE("a flushed value doesn't replace a newer one from a block", "[integration]")
+{
+	LateParams late;
+	late.block({{1, 11.0}, {8, 1.0}});
+	std::future<bool> saved = late.holdSave();
+	late.remote->stopProcessing();
+	std::thread flush([&late] { late.flush(1, 12.0); }); // waits for the plugin's main thread, which saves the state
+	LateParams::waitUntil([&late] { return late.value(1) == 12.0; });
+	const bool started = late.remote->startProcessing();
+	late.block({{1, 13.0}, {8, 1.0}});
+	flush.join();
+	CHECK(started);
+	CHECK(saved.get());
+	CHECK(late.value(1) == 13.0);
+	late.block();
+	CHECK(late.value(1) == 13.0);
+	CHECK(late.saved(1) == 13);
+}
+
+TEST_CASE("a rescan that read an older value doesn't replace a flushed one", "[integration]")
+{
+	LateParams late;
+	late.block({{1, 11.0}, {8, 2.0}});
+	late.waitForHold(); // the rescan has read 11
+	late.remote->stopProcessing();
+	std::thread flush([&late] { late.flush(1, 12.0); });
+	LateParams::waitUntil([&late] { return late.value(1) == 12.0; });
+	const bool started = late.remote->startProcessing();
+	late.block(); // ends the rescan
+	late.remote->stopProcessing();
+	flush.join();
+	late.hosts.run([] {}).get();
+	CHECK(started);
+	CHECK(late.value(1) == 12.0);
+	CHECK(late.remote->startProcessing());
+	late.block();
+	CHECK(late.saved(1) == 12);
+}
+
+TEST_CASE("a block the host never got survives a state load that reports other values", "[integration]")
+{
+	LateParams late(LateParams::heldOptions());
+	// The plugin holds its first block until the test asks for a text of Hold, so the host's block ring fills: the
+	// third block's value never reaches the host and waits in the proxy.
+	late.block({{8, 3.0}});
+	const gnubase::test::TempDir dir;
+	const std::filesystem::path gate = dir.path() / "hold";
+	std::ofstream(gate).close();
+	const std::filesystem::path entered = dir.path() / "hold.entered";
+	std::vector<uint8_t> state(8, 0);
+	state[0] = 5;
+	const std::string name = gate.u8string();
+	state.insert(state.end(), name.begin(), name.end());
+	std::future<bool> loaded = std::async(std::launch::async, [&late, &state]
+		{ return late.remote->loadState(state.data(), state.size(), gnubase::plugin::StateContext::Project); });
+	LateParams::waitUntil(
+		[&entered]
+		{
+			std::error_code error;
+			return std::filesystem::exists(entered, error);
+		});
+	late.block({{1, 11.0}}); // queued behind the held block
+	late.block({{1, 12.0}}); // kept in the proxy: the host's block ring is full
+	std::filesystem::remove(gate);
+	REQUIRE(loaded.get());
+	CHECK(late.value(1) == 12.0);
+
+	// Once the plugin goes on, the kept value reaches it too.
+	std::string text;
+	REQUIRE(late.remote->paramValueToText(8, 3.5, text));
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+	int saved = 0;
+	while ((saved = late.saved(1)) != 12 && std::chrono::steady_clock::now() < deadline)
+		late.block();
+	CHECK(saved == 12);
+	CHECK(late.value(1) == 12.0);
+}
+
+TEST_CASE("a flushed value around a state load stays in the mirror and reaches the plugin", "[integration]")
+{
+	LateParams late;
+	const gnubase::test::TempDir dir;
+	const std::filesystem::path gate = dir.path() / "hold";
+	std::ofstream(gate).close();
+	const std::filesystem::path entered = dir.path() / "hold.entered";
+	std::vector<uint8_t> state(8, 0);
+	state[0] = 5;
+	const std::string name = gate.u8string();
+	state.insert(state.end(), name.begin(), name.end());
+	std::future<bool> loaded = std::async(std::launch::async, [&late, &state]
+		{ return late.remote->loadState(state.data(), state.size(), gnubase::plugin::StateContext::Project); });
+	LateParams::waitUntil(
+		[&entered]
+		{
+			std::error_code error;
+			return std::filesystem::exists(entered, error);
+		});
+	std::thread flush([&late] { late.flush(1, 12.0); });
+	LateParams::waitUntil([&late] { return late.value(1) == 12.0; });
+	std::filesystem::remove(gate);
+	REQUIRE(loaded.get());
+	flush.join();
+	CHECK(late.value(1) == 12.0);
+	late.block();
+	CHECK(late.saved(1) == 12);
+}
+
+TEST_CASE("values flushed while an inactive plugin moves reach its new instance", "[integration]")
+{
+	std::map<uint32_t, double> values;
+	for (uint32_t id = 1; id <= 1500; ++id)
+		values[id] = id + 0.5;
+	plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	plugins::HostManager hosts(options);
+	const auto plugin = hosts.create({"test:manyparams", "", "GNUbase"});
+	REQUIRE(plugin->init());
+	std::atomic<bool> done{false};
+	std::thread flush(
+		[&]
+		{
+			gnubase::plugin::EventList in(1);
+			gnubase::plugin::EventList out(1);
+			for (const auto& [id, value] : values)
+			{
+				gnubase::plugin::Event event;
+				event.type = gnubase::plugin::EventType::ParamValue;
+				event.param = id;
+				event.value = value;
+				in.clear();
+				in.push(event);
+				plugin->flushParams(in, out);
+			}
+			done = true;
+		});
+	std::vector<std::string> errors;
+	for (int move = 0; !done || move < 2; ++move)
+	{
+		const auto mode = move % 2 == 0 ? plugins::HostingMode::PerInstance : plugins::HostingMode::Shared;
+		for (std::string& error : hosts.setMode(mode).get())
+			errors.push_back(std::move(error));
+	}
+	flush.join();
+	CHECK(errors.empty());
+	CHECK(sameBytes(savedState(*plugin), manyParamsState(values)));
+}
+
+TEST_CASE("a move whose new instance loads its state too slowly fails without waiting for it",
+	"[integration][slow][realtime]")
+{
+	plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	options.deadlines.job = std::chrono::seconds(20); // far more than starting a host process takes
+	plugins::HostManager hosts(options);
+	auto created = hosts.create({"test:lateparams", "", "GNUbase"});
+	REQUIRE(created->init());
+	const gnubase::plugin::remote::RemotePlugin& remote = *created;
+	const auto before = remote.host();
+	plugins::PluginSlot slot(std::move(created));
+	// The state names a file: from when it exists, a new instance loads the state until the test removes it.
+	const gnubase::test::TempDir dir;
+	const std::filesystem::path gate = dir.path() / "hold";
+	const std::string name = gate.u8string();
+	std::vector<uint8_t> state(8);
+	state.insert(state.end(), name.begin(), name.end());
+	REQUIRE(slot.loadState(state));
+	REQUIRE(slot.activate(48000.0, 128));
+	std::ofstream(gate).close();
+	REQUIRE(std::filesystem::exists(gate));
+
+	const auto start = std::chrono::steady_clock::now();
+	const std::vector<std::string> errors = hosts.setMode(plugins::HostingMode::PerInstance).get();
+	const auto took = std::chrono::steady_clock::now() - start;
+	std::filesystem::remove(gate);
+	CHECK(errors.size() == 1);
+	CHECK(took >= options.deadlines.job);
+	CHECK(took < 2 * options.deadlines.job); // as long as it takes with another call that waits for the new instance
+	CHECK(remote.host() == before);
+	CHECK(remote.failure() == gnubase::plugin::remote::Failure::None);
+}
+
+TEST_CASE("values that wait for a late plugin survive its move while it processes", "[integration]")
+{
+	const std::map<uint32_t, double> values = manyValues();
+	std::map<uint32_t, double> all = values;
+	all[0] = 10000.0;
+	const std::vector<uint8_t> wanted = manyParamsState(all);
+	plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	options.deadlines.hang = std::chrono::minutes(1);
+	plugins::HostManager hosts(options);
+	auto created = hosts.create({"test:manyparams", "", "GNUbase"});
+	REQUIRE(created->init());
+	gnubase::plugin::remote::RemotePlugin& remote = *created;
+	plugins::PluginSlot slot(std::move(created));
+	REQUIRE(slot.activate(48000.0, 128));
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	slot.setParameters({{0, 10000.0}});
+	processBlock(slot, left, right); // holds the plugin's audio thread until the move has saved its state
+	slot.setParameters(all);
+	for (int block = 0; block < 12; ++block)
+		processBlock(slot, left, right);
+
+	// The values wait, in blocks the plugin hasn't processed or in the engine, while its state is saved. The audio
+	// thread goes on during the move.
+	std::atomic<bool> stop{false};
+	std::thread audio(
+		[&slot, &stop]
+		{
+			std::vector<float> threadLeft(128);
+			std::vector<float> threadRight(128);
+			while (!stop)
+				processBlock(slot, threadLeft, threadRight);
+		});
+	const std::vector<std::string> errors = hosts.setMode(plugins::HostingMode::PerInstance).get();
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+	bool arrived = false;
+	while (!arrived && remote.failure() == gnubase::plugin::remote::Failure::None &&
+		std::chrono::steady_clock::now() < deadline)
+	{
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		arrived = savedState(remote) == wanted;
+	}
+	stop = true;
+	audio.join();
+	CHECK(errors.empty());
+	CHECK(arrived);
+	CHECK(remote.failure() == gnubase::plugin::remote::Failure::None);
+}
+
+TEST_CASE("a state saved while a plugin is late, and a reload with it, lose none of the late values", "[integration]")
+{
+	std::map<uint32_t, double> all = manyValues();
+	all[0] = 10000.0;
+	const std::vector<uint8_t> wanted = manyParamsState(all);
+	plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	options.deadlines.hang = std::chrono::minutes(1);
+	plugins::HostManager hosts(options);
+	auto created = hosts.create({"test:manyparams", "", "GNUbase"});
+	REQUIRE(created->init());
+	gnubase::plugin::remote::RemotePlugin& remote = *created;
+	const uint64_t instance = hosts.instanceOf(remote);
+	plugins::PluginSlot slot(std::move(created));
+	REQUIRE(slot.activate(48000.0, 128));
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	slot.setParameters({{0, 10000.0}});
+	processBlock(slot, left, right); // holds the plugin's audio thread until the state is saved
+	slot.setParameters(all);
+	for (int block = 0; block < 12; ++block)
+		processBlock(slot, left, right);
+	CHECK(!sameBytes(savedState(remote), wanted));
+	killHost(hosts, remote);
+	REQUIRE(reload(hosts, instance).empty());
+	CHECK(sameBytes(savedState(remote), wanted));
+}
+
+TEST_CASE("a plugin that failed while its slot was off comes back active or stays off as the slot is", "[integration]")
+{
+	for (const bool active : {true, false})
+	{
+		INFO("active " << active);
+		Engine engine;
+		Client client(engine);
+		const ObjectId channel = monitorSine(client, 500.0, -24.0);
+		const Json slot = insertHosted(engine, client, channel, "test:gain");
+		waitForPlugin(client, slot);
+		run(client, "plugin.set", {{"slot", slot}, {"active", false}});
+		waitForPlugin(client, slot, "inactive");
+		REQUIRE(engine.pluginHosts().kill(engine.pluginHosts().hosts().at(0).process));
+		const uint64_t instance = failedInstance(client, "test:gain");
+		if (active)
+		{
+			run(client, "plugin.set", {{"slot", slot}, {"active", true}});
+			waitForPlugin(client, slot, "failed");
+		}
+		CHECK(reload(client, instance) == "plugin.recovered");
+		if (!active)
+		{
+			run(client, "audio.updatePlugins");
+			engine.pluginHosts().run([] {}).get(); // what the update would have started
+		}
+		waitForPlugin(client, slot, active ? "active" : "inactive");
+		CHECK(peakDb(client) > -30.0);
+	}
+}
+
+TEST_CASE("a reload without a saved state brings back more parameter values than a block has room for", "[integration]")
+{
+	const std::vector<uint8_t> wanted = manyParamsState(manyValues());
+	for (const auto& [active, saved] :
+		{std::pair{true, false}, std::pair{true, true}, std::pair{false, false}, std::pair{false, true}})
+	{
+		INFO("active " << active << ", saved " << saved);
+		Engine engine;
+		Client client(engine);
+		plugins::HostManager& hosts = engine.pluginHosts();
+		hosts.setExecutable(GNUBASE_PLUGINHOST);
+		TestHost host;
+		auto created = hosts.create({"test:manyparams", "", "GNUbase"}, &host);
+		REQUIRE(created->init());
+		gnubase::plugin::remote::RemotePlugin& remote = *created;
+		const uint64_t instance = hosts.instanceOf(remote);
+		plugins::PluginSlot slot(std::move(created));
+		slot.setProcessMode(gnubase::plugin::ProcessMode::Offline);
+		REQUIRE(slot.activate(48000.0, 128));
+		slot.setParameters(manyValues());
+		std::vector<float> left(128);
+		std::vector<float> right(128);
+		for (int block = 0; block < 12; ++block)
+			processBlock(slot, left, right);
+		REQUIRE(!slot.failed());
+
+		if (!active)
+			slot.deactivate();
+		REQUIRE(hosts.kill(remote.host()->processId()));
+		CHECK(failedInstance(client, "test:manyparams") == instance);
+		CHECK(reload(client, instance) == "plugin.recovered");
+		CHECK(host.restarts == 0); // an active one goes on, without a gap, and an inactive one stays so
+		if (saved)                 // a state saved before the first block has the values too
+			CHECK(sameBytes(savedState(remote), wanted));
+		CHECK(slot.activate(48000.0, 128));
+		for (int block = 0; block < 3; ++block)
+			processBlock(slot, left, right);
+		CHECK(!slot.failed());
+		CHECK(sameBytes(savedState(remote), wanted));
+		double last = 0.0;
+		CHECK(remote.paramValue(5000, last));
+		CHECK(last == 5000.5); // the engine's own copy too
+	}
+}
+
+TEST_CASE(
+	"more parameter values than a block has room for wait while a plugin is late, and none is lost", "[integration]")
+{
+	plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	options.deadlines.hang = std::chrono::minutes(1);
+	plugins::HostManager hosts(options);
+	auto created = hosts.create({"test:manyparams", "", "GNUbase"});
+	REQUIRE(created->init());
+	gnubase::plugin::remote::RemotePlugin& remote = *created;
+	plugins::PluginSlot slot(std::move(created));
+	REQUIRE(slot.activate(48000.0, 128));
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	// Two blocks fit between the processes: the values of those after them wait in the engine while the first is held,
+	// until a state is saved.
+	std::map<uint32_t, double> values = manyValues();
+	values[0] = 10000.0;
+	const std::vector<uint8_t> wanted = manyParamsState(values);
+	slot.setParameters({{0, 10000.0}});
+	processBlock(slot, left, right);
+	slot.setParameters(values);
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+	bool arrived = false;
+	while (!arrived && remote.failure() == gnubase::plugin::remote::Failure::None &&
+		std::chrono::steady_clock::now() < deadline)
+	{
+		for (int block = 0; block < 12; ++block)
+			processBlock(slot, left, right);
+		arrived = savedState(remote) == wanted;
+	}
+	CHECK(arrived);
+	CHECK(remote.failure() == gnubase::plugin::remote::Failure::None);
+}
+
+TEST_CASE("a state load that changes an unsorted parameter list keeps a waiting value with its own parameter",
+	"[integration]")
+{
+	plugins::HostManager hosts(LateParams::heldOptions());
+	TestHost host;
+	auto created = hosts.create({"test:reorder", "", "GNUbase"}, &host);
+	REQUIRE(created->init());
+	gnubase::plugin::remote::RemotePlugin& remote = *created;
+	plugins::PluginSlot slot(std::move(created));
+	slot.setProcessMode(gnubase::plugin::ProcessMode::Offline);
+	REQUIRE(slot.activate(48000.0, 128));
+	// A block longer than the offline deadline leaves its value for parameter 50 waiting in the proxy.
+	slot.setParameters({{50, 7.0}, {20, 1.0}});
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	processBlock(slot, left, right);
+	remote.deactivate();
+	// The load changes the list to 50, then 10, and reports its own values for them.
+	std::vector<uint8_t> state(2 * sizeof(double));
+	const double reported50 = 1.0;
+	const double reported10 = 2.0;
+	std::memcpy(state.data(), &reported50, sizeof(double));
+	std::memcpy(state.data() + sizeof(double), &reported10, sizeof(double));
+	REQUIRE(remote.loadState(state.data(), state.size(), gnubase::plugin::StateContext::Project));
+	double value = 0.0;
+	REQUIRE(remote.paramValue(50, value));
+	CHECK(value == 7.0);
+	REQUIRE(remote.paramValue(10, value));
+	CHECK(value == 2.0);
 }
 #endif

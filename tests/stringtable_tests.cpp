@@ -5,14 +5,18 @@
 #include "ui/stringtable.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_exception.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 using namespace gnubase;
 using Catch::Matchers::ContainsSubstring;
@@ -151,4 +155,62 @@ TEST_CASE("the shipped English string table provides common UI actions and count
 	CHECK(strings.plural("selection.tracks", 2) == "2 tracks selected");
 	strings.setPseudoLocalized(true);
 	CHECK(strings.text("common.cancel") == ui::pseudoLocalize("Cancel"));
+}
+
+TEST_CASE("a translation replaces the messages it has and leaves out those that don't fit (#172)", "[unit]")
+{
+	const Catalog catalog(
+		R"({"save":"Save","open":"Open {name}?","tracks":{"one":"{count} track","other":"{count} tracks"},
+		"close":"Close","quit":"Quit"})");
+	const auto translation = catalog.folder.path() / "de.json";
+	std::ofstream(translation, std::ios::binary) << R"({"open":"{name} öffnen?","save":"{what} speichern",
+		"tracks":{"one":"{count} Spur","other":"{count} Spuren"},"close":{"one":"a","other":"b"},"gone":"Weg","quit":7})";
+	ui::StringTable strings(catalog.file);
+	const std::vector<std::string> problems = strings.translate(translation);
+	CHECK(strings.text("open", {{"name", "Mix"}}) == "Mix öffnen?");
+	CHECK(strings.plural("tracks", 1) == "1 Spur");
+	CHECK(strings.plural("tracks", 0) == "0 Spuren");
+	CHECK(strings.text("save") == "Save"); // another argument
+	CHECK(strings.text("close") == "Close");
+	CHECK(strings.text("quit") == "Quit");
+	REQUIRE(problems.size() == 4);
+	CHECK_THAT(problems[0], ContainsSubstring("close"));
+	CHECK_THAT(problems[1], ContainsSubstring("gone"));
+
+	std::ofstream(translation, std::ios::binary) << "{";
+	CHECK_THROWS_WITH(strings.translate(translation), ContainsSubstring("de.json"));
+	CHECK(strings.text("open", {{"name", "Mix"}}) == "Mix öffnen?");
+}
+
+TEST_CASE("every translation shipped fits the English messages, in their order (#172)", "[unit]")
+{
+	const auto folder = std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings";
+	const std::vector<ui::Language> languages = ui::languages(folder);
+	REQUIRE(languages.size() >= 2);
+	CHECK(languages.front().id == "en");
+	CHECK(languages.front().name == "English");
+	const auto ids = [&folder](const std::string& language)
+	{
+		const auto messages = nlohmann::ordered_json::parse(test::readText(folder / (language + ".json")));
+		std::vector<std::string> found;
+		for (const auto& item : messages.items())
+			found.push_back(item.key());
+		return found;
+	};
+	const std::vector<std::string> english = ids("en");
+	for (size_t i = 1; i < languages.size(); ++i)
+	{
+		INFO(languages[i].id);
+		ui::StringTable strings(folder / "en.json");
+		CHECK(strings.translate(folder / (languages[i].id + ".json")) == std::vector<std::string>());
+		CHECK(strings.text("language.name") == languages[i].name);
+		// tools/translations.py puts them in the English order.
+		auto at = english.begin();
+		for (const std::string& id : ids(languages[i].id))
+		{
+			INFO(id);
+			at = std::find(at, english.end(), id);
+			REQUIRE(at != english.end());
+		}
+	}
 }

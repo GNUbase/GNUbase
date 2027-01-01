@@ -3,16 +3,25 @@
 // track.unfreeze. Both render with mixdown.export, from a point inside the channel's strip, before they change the
 // project, so a render is bit-identical to an export of the same range; then they change it in one undo step.
 #include "engine/document/renderinplace.h"
+#include "engine/audio/externalinstruments.h"
 #include "engine/audiofile/audiofile.h"
 #include "engine/document/channelformat.h"
+#include "engine/document/channelsettings.h"
 #include "engine/document/document.h"
+#include "engine/document/extensions.h"
+#include "engine/document/modulators.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/serialize.h"
+#include "engine/document/stripparameters.h"
 #include "engine/engine.h"
 #include "engine/jobs/jobs.h"
 #include "engine/media/backup.h"
+#include "engine/midi/devices.h"
 #include "engine/time/tempomap.h"
+#include "platform/files.h"
+#include "platform/log.h"
+
 #include <atomic>
 #include <set>
 
@@ -42,29 +51,6 @@ namespace gnubase::engine
 				throw CommandError(message);
 		}
 
-		class RenderProgress final : public JobContext
-		{
-		public:
-			RenderProgress(JobContext& job, size_t index, size_t count)
-				: m_job(job), m_index(static_cast<double>(index)), m_count(static_cast<double>(count))
-			{
-			}
-			bool cancelled() const override { return m_job.cancelled(); }
-			void progress(double fraction, const std::string& detail) override
-			{
-				m_job.progress((m_index + fraction) / m_count, detail);
-			}
-			Json command(std::string name, Json parameters) override
-			{
-				return m_job.command(std::move(name), std::move(parameters));
-			}
-
-		private:
-			JobContext& m_job;
-			double m_index;
-			double m_count;
-		};
-
 		// Where what plays on a channel starts and ends, in the project's samples: its events and notes, and on an
 		// instrument channel the notes of the MIDI channels that play it.
 		struct Span
@@ -80,13 +66,68 @@ namespace gnubase::engine
 			std::vector<ObjectId> events;
 		};
 
-		bool feedsInstrument(const RenderSnapshot& snapshot, const RenderChannel& channel, ObjectId instrument)
+		// Whether all that the channel plays goes to the instrument, by its output or a MIDI send.
+		bool playsInstrument(const RenderSnapshot& snapshot, const RenderChannel& channel, ObjectId instrument)
 		{
 			const bool output = channel.type == TrackType::Midi && channel.output.kind == RenderTarget::Kind::Channel &&
 				snapshot.channels.at(static_cast<size_t>(channel.output.index)).id == instrument;
 			return output ||
 				std::any_of(channel.midiSendOutputs.begin(), channel.midiSendOutputs.end(), [&](int target)
 					{ return target >= 0 && snapshot.channels.at(static_cast<size_t>(target)).id == instrument; });
+		}
+
+		// The same, or some of its drum sounds.
+		bool feedsInstrument(const RenderSnapshot& snapshot, const RenderChannel& channel, ObjectId instrument)
+		{
+			return playsInstrument(snapshot, channel, instrument) ||
+				std::any_of(channel.soundOutputs.begin(), channel.soundOutputs.end(),
+					[instrument](const std::string& output) { return instrumentSoundOutput(output) == instrument; });
+		}
+
+		// Where the MIDI parts that play end, by id. A part whose notes a negative track delay (#2930) holds at the
+		// project's start plays to the end of those, which can lie after its own end once moved (RenderPart::end).
+		std::map<ObjectId, time::Samples> partEnds(const RenderSnapshot& snapshot)
+		{
+			std::map<ObjectId, time::Samples> ends;
+			for (const RenderChannel& channel : snapshot.channels)
+				for (const RenderPart& part : channel.midiParts)
+					ends[part.id] = std::max(ends[part.id], part.end);
+			return ends;
+		}
+
+		// The tracks that play into a side-chain input of a channel's plugins (#3008), as a source, by a route or a
+		// send, or through other channels: a render of some of the channel's events still needs what they play.
+		// ponytail: one that also plays the channel's instrument isn't among them, as its parts are what is selected;
+		// its other parts don't reach the side-chain then.
+		std::set<ObjectId> keyTracks(const Project& project, const RenderSnapshot& snapshot, ObjectId channel)
+		{
+			std::set<ObjectId> keys; // the channels that play into one directly
+			const auto addSources = [&keys](const std::vector<SideChainSource>& sources)
+			{
+				for (const SideChainSource& source : sources)
+					keys.insert(source.channel);
+			};
+			const Channel& rendered = project.channels.at(channel);
+			addSources(rendered.instrumentSideChain);
+			for (const ObjectId slot : rendered.slots)
+				addSources(project.slots.at(slot).sideChain);
+			const auto into = [&project, channel](ObjectId destination)
+			{ return routedObject(project, destination) == channel && isSideChainDestination(project, destination); };
+			for (const auto& [id, other] : project.channels)
+				if (other.format != ChannelFormat::None &&
+					(into(other.output) ||
+						std::any_of(
+							other.directRouting.destinations.begin(), other.directRouting.destinations.end(), into) ||
+						std::any_of(other.sends.begin(), other.sends.end(),
+							[&into](const Send& send) { return send.on && into(send.destination); })))
+					keys.insert(id);
+			std::set<ObjectId> tracks;
+			for (const RenderChannel& from : snapshot.channels)
+				if (from.id != channel && !feedsInstrument(snapshot, from, channel) &&
+					std::any_of(keys.begin(), keys.end(),
+						[&project, &from](ObjectId key) { return routingLoops(project, key, from.id); }))
+					tracks.insert(from.track);
+			return tracks;
 		}
 
 		// Event and part boundaries, rather than note boundaries, define separate files and adjacent blocks.
@@ -99,8 +140,10 @@ namespace gnubase::engine
 				for (const auto& event : parameters.at("events"))
 					selected.insert(event.get<ObjectId>());
 			std::vector<EventRender> events;
+			// Everything plays with its track's delay (#2930), and from the project's start on.
 			const auto add = [&](ObjectId id, time::Samples start, time::Samples end)
 			{
+				start = std::max<time::Samples>(start, 0);
 				if (!selected.empty() && selected.count(id) == 0)
 					return;
 				if (parameters.contains("start"))
@@ -111,11 +154,17 @@ namespace gnubase::engine
 				if (end > start)
 					events.push_back({start, end, {id}});
 			};
-			std::set<ObjectId> inputs{track.id};
+			std::map<ObjectId, time::Samples> inputs; // the tracks whose parts play here, with their delays
+			// Where the parts end on their own tracks (partEnds): layers play them with delays of their own.
+			std::map<ObjectId, time::Samples> ends;
 			for (const auto& channel : snapshot.channels)
 			{
-				if (feedsInstrument(snapshot, channel, track.channel))
-					inputs.insert(channel.track);
+				if (channel.track == track.id || feedsInstrument(snapshot, channel, track.channel))
+					inputs[channel.track] = channel.delay;
+				for (const RenderPart& part : channel.midiParts)
+					if (const auto own = project.midiParts.find(part.id);
+						own != project.midiParts.end() && own->second.track == channel.track)
+						ends[part.id] = part.end;
 				if (channel.track != track.id)
 					continue;
 				for (const auto& event : channel.audioEvents)
@@ -131,12 +180,16 @@ namespace gnubase::engine
 			const auto parts = [&](const auto& collection)
 			{
 				for (const auto& [id, part] : collection)
-					if (inputs.count(part.track) != 0)
+					if (const auto input = inputs.find(part.track); input != inputs.end())
 					{
 						auto end = part.position;
 						end.value += part.length;
-						add(id, time::toSamples(part.position, project.tempo, project.sampleRate),
-							time::toSamples(end, project.tempo, project.sampleRate));
+						const time::Samples from =
+							time::toSamples(part.position, project.tempo, project.sampleRate) + input->second;
+						time::Samples to = time::toSamples(end, project.tempo, project.sampleRate) + input->second;
+						if (const auto played = ends.find(id); from < 0 && played != ends.end())
+							to = std::max(to, played->second);
+						add(id, from, to);
 					}
 			};
 			parts(project.audioParts);
@@ -165,19 +218,20 @@ namespace gnubase::engine
 		// (markSilent in rendersnapshot.cpp), which play into the rendered tracks. With a channel soloed, renders take
 		// what plays from the project compiled without solo, and render that project. The editors' solos (Solo
 		// Instrument's Project::soloNotes, Solo Editor's Project::soloParts) leave out notes and events of the live
-		// snapshot as well, so renders don't follow them either.
+		// snapshot as well, so renders don't follow them either, nor the editors' track loops.
 		struct WithoutSolo
 		{
-			std::optional<Json> project; // without solo; none if nothing is soloed
+			std::optional<Project> project; // without solo; none if nothing is soloed
 			std::unique_ptr<const RenderSnapshot> compiled;
 			const RenderSnapshot* snapshot = nullptr; // compiled, or the live one if nothing is soloed
 		};
 
-		WithoutSolo withoutSolo(const Project& project, const RenderSnapshot& live)
+		// changed: whether project isn't the one that live plays (playThroughInstruments).
+		WithoutSolo withoutSolo(const Project& project, const RenderSnapshot& live, bool changed = false)
 		{
 			WithoutSolo result;
 			result.snapshot = &live;
-			if (project.soloNotes.empty() && !project.soloParts &&
+			if (!changed && project.soloNotes.empty() && !project.soloParts && project.trackLoops.empty() &&
 				std::none_of(project.channels.begin(), project.channels.end(),
 					[](const auto& entry) { return entry.second.solo; }) &&
 				std::none_of(project.trackById.begin(), project.trackById.end(),
@@ -190,9 +244,32 @@ namespace gnubase::engine
 				entry.second.solo = false;
 			unsoloed.soloNotes.clear();
 			unsoloed.soloParts.reset();
+			unsoloed.trackLoops.clear();
 			result.compiled = compile(unsoloed, live.revision);
 			result.snapshot = result.compiled.get();
-			result.project = toJson(unsoloed);
+			result.project = std::move(unsoloed);
+			return result;
+		}
+
+		// What the render of one channel plays: the project, with what plays into its external instrument's hardware
+		// past its track (playThroughInstruments), and without solo.
+		struct RenderedProject
+		{
+			std::optional<Project> routed; // none if nothing does
+			std::optional<WithoutSolo> own;
+		};
+
+		RenderedProject renderedProject(const Project& project, const RenderSnapshot& live,
+			const std::vector<ObjectId>& channels, const HardwarePorts& ports)
+		{
+			RenderedProject result;
+			if (ports.instruments.empty())
+				return result;
+			Project routed = project;
+			if (!playThroughInstruments(routed, channels, ports))
+				return result;
+			result.own = withoutSolo(routed, live, true);
+			result.routed = std::move(routed);
 			return result;
 		}
 
@@ -201,12 +278,15 @@ namespace gnubase::engine
 			Span span;
 			const auto add = [&span](time::Samples start, time::Samples end)
 			{
+				if (end <= 0)
+					return; // a track delay moved it before the project's start, where it doesn't play
+				start = std::max<time::Samples>(start, 0);
 				span.start = std::min(span.start.value_or(start), start);
 				span.end = std::max(span.end, end);
 			};
 			for (const RenderChannel& candidate : snapshot.channels)
 			{
-				// MIDI tracks play an instrument through their output or a MIDI send: their notes count.
+				// MIDI tracks play an instrument through their output, a MIDI send or drum sounds: their notes count.
 				const bool own = candidate.id == channel;
 				if (!own && !feedsInstrument(snapshot, candidate, channel))
 					continue;
@@ -219,8 +299,16 @@ namespace gnubase::engine
 							event.start +
 								static_cast<time::Samples>(std::llround(static_cast<double>(event.length) * ratio)));
 					}
+				// Of a track that only plays drum sounds here, the notes of those.
+				const bool all = own || playsInstrument(snapshot, candidate, channel);
 				for (const RenderNote& note : candidate.notes)
-					add(note.start, note.end);
+					if (all ||
+						(note.output > 0 &&
+							instrumentSoundOutput(candidate.soundOutputs.at(note.output - 1)) == channel))
+						add(note.start, note.end);
+				if (candidate.layerFeed) // a layer's notes that play through its source's inserts or mute lane
+					for (const RenderNote& note : candidate.layerFeed->notes)
+						add(note.start, note.end);
 			}
 			return span;
 		}
@@ -231,8 +319,9 @@ namespace gnubase::engine
 			return processing == "completeSignalPath" || processing == "completeSignalPathMasterFx";
 		}
 
-		// The complete signal path of a channel (reference manual pp. 1472-1473): the group and effect channels it
-		// plays or sends into, and those that they play or send into, and the output bus its output ends in, or 0.
+		// The complete signal path of a channel (reference manual pp. 1472-1473): the channels it plays or sends into,
+		// direct routes, split outputs and plugins' side-chain inputs (#74) included, and those that they play or send
+		// into, and the output bus its output ends in, or 0.
 		struct SignalPath
 		{
 			std::set<ObjectId> channels;
@@ -245,7 +334,7 @@ namespace gnubase::engine
 			std::vector<ObjectId> pending{channel};
 			while (!pending.empty())
 			{
-				const ObjectId next = pending.back();
+				const ObjectId next = routedObject(project, pending.back());
 				const auto found = project.channels.find(next);
 				pending.pop_back();
 				for (const Bus& bus : project.busses)
@@ -254,15 +343,24 @@ namespace gnubase::engine
 				if (found == project.channels.end() || !path.channels.insert(found->first).second)
 					continue;
 				pending.push_back(found->second.output);
+				pending.insert(pending.end(), found->second.directRouting.destinations.begin(),
+					found->second.directRouting.destinations.end());
 				for (const Send& send : found->second.sends)
 					if (send.on)
 						pending.push_back(send.destination);
+				for (const ObjectId id : found->second.slots)
+				{
+					const Slot& slot = project.slots.at(id);
+					pending.push_back(slot.splitLeft);
+					pending.push_back(slot.splitRight);
+				}
 			}
 			path.channels.erase(channel);
 			ObjectId output = project.channels.at(channel).output;
 			for (size_t hop = 0; hop < project.channels.size() + project.busses.size(); ++hop)
 			{
-				if (const auto found = project.channels.find(output); found != project.channels.end())
+				if (const auto found = project.channels.find(routedObject(project, output));
+					found != project.channels.end())
 				{
 					output = found->second.output;
 					continue;
@@ -277,6 +375,153 @@ namespace gnubase::engine
 					[output](const Bus& bus) { return bus.id == output && bus.direction == BusDirection::Output; }))
 				path.bus = output;
 			return path;
+		}
+
+		// The hosted instruments whose side-chain input the audio of a channel goes into (#74), directly or through
+		// other channels.
+		std::set<ObjectId> instrumentsOnPath(const Project& project, ObjectId channel)
+		{
+			std::set<ObjectId> instruments;
+			const auto add = [&](ObjectId destination)
+			{
+				if (project.channels.count(destination) != 0 && isSideChainDestination(project, destination))
+					instruments.insert(destination);
+			};
+			std::set<std::pair<ObjectId, size_t>> automated; // the tracks' direct routing slots that a lane switches
+			for (const auto& [id, lane] : project.automation)
+				if (lane.target.type == AutomationTargetType::DirectRoute &&
+					readsAutomation(lane, project.automationSettings) && !lane.points.empty())
+					automated.insert({lane.track, lane.target.number});
+			for (const auto& [id, each] : project.channels)
+			{
+				for (const SideChainSource& source : each.instrumentSideChain)
+					if (routingLoops(project, source.channel, channel))
+						add(id);
+				if (!routingLoops(project, id, channel))
+					continue;
+				for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
+					if (((each.directRouting.actives >> slot) & 1) != 0 || automated.count({each.track, slot + 1}) != 0)
+						add(slot == 0 ? each.output : each.directRouting.destinations[slot - 1]);
+				for (const Send& send : each.sends)
+					if (send.on)
+						add(send.destination);
+			}
+			return instruments;
+		}
+
+		// What the complete signal path of a channel leaves out of other tracks.
+		struct LeftOut
+		{
+			// The tracks that play into the channel in no way, such as that of a plugin whose side-chain input it plays
+			// into (#74): their own events and parts.
+			std::set<ObjectId> silent;
+			// Those of them that play an instrument the channel's audio goes through: their parts are in the render, as
+			// an instrument may let the audio through only while a note plays (reference manual p. 996). And those
+			// whose notes restart a modulator of the channel or of what it plays into (#187).
+			std::set<ObjectId> notes;
+		};
+
+		LeftOut leftOut(const Project& project, ObjectId channel)
+		{
+			LeftOut result;
+			const std::set<ObjectId> instruments = instrumentsOnPath(project, channel);
+			for (const auto& [id, track] : project.trackById)
+			{
+				const ObjectId from = track.channel;
+				if (from == 0 || routingLoops(project, channel, from))
+					continue;
+				result.silent.insert(id);
+				if (std::any_of(instruments.begin(), instruments.end(),
+						[&project, from](ObjectId instrument) { return midiEventLoops(project, instrument, from); }))
+					result.notes.insert(id);
+			}
+			const std::set<ObjectId> path = signalPath(project, channel).channels;
+			for (const Modulator& modulator : project.modulators)
+				if (retriggeredByNotes(modulator) && result.silent.count(modulator.trigger) != 0 &&
+					(result.silent.count(modulator.track) == 0 || result.notes.count(modulator.track) != 0 ||
+						path.count(project.trackById.at(modulator.track).channel) != 0))
+					result.notes.insert(modulator.trigger);
+			return result;
+		}
+
+		// Solos a channel so that the output busses play only what it plays into them. Solo alone also keeps two kinds
+		// of channels heard on all of their outputs: those that play into it (through a send or a side-chain, say),
+		// which here play nowhere else, and those that it only keys as a side-chain source of an insert or that record
+		// from it without monitoring it, which here take nothing from it, so that they aren't heard. One that can
+		// monitor it passes it on, and so does a hosted instrument it is a source of, on its returns too. The returns
+		// of the channel's own instrument (#73) are channels of their own, which solo would keep heard with it: they
+		// are disconnected. What the other tracks play themselves is left out by leftOutTracks.
+		// An output bus's inserts keep their side-chain sources: solo doesn't keep those heard.
+		// ponytail: a slot's split output keeps both sides if one of them plays into the channel.
+		void isolate(Project& project, ObjectId channel)
+		{
+			for (auto& [id, other] : project.channels)
+				if (other.instrumentOutput.channel == channel)
+					other.instrumentOutput = {};
+			std::map<ObjectId, bool> known;
+			const auto leads = [&project, &known, channel](ObjectId from)
+			{
+				const auto [found, added] = known.try_emplace(from, false);
+				if (added)
+					found->second = from != 0 && routingLoops(project, channel, from);
+				return found->second;
+			};
+			std::set<ObjectId> path = signalPath(project, channel).channels;
+			path.merge(instrumentsOnPath(project, channel));
+			// Outputs go to a bus that nothing hears instead of nowhere: its format keeps the channel's panner, which
+			// post-fader side-chains come after. One per slot, as a slot that repeats another's destination is dropped.
+			std::map<std::pair<ChannelFormat, size_t>, ObjectId> unheard;
+			const auto divert = [&project, &unheard, &leads](ObjectId& destination, size_t slot)
+			{
+				if (destination == 0 || leads(destination))
+					return;
+				ChannelFormat format = ChannelFormat::Stereo;
+				if (const auto played = project.channels.find(routedObject(project, destination));
+					played != project.channels.end())
+					format = played->second.format;
+				for (const Bus& bus : project.busses)
+					if (bus.id == destination)
+						format = bus.format;
+				ObjectId& bus = unheard[{format, slot}];
+				if (bus == 0)
+				{
+					Bus added;
+					added.id = project.newId();
+					added.name = "Unheard";
+					added.format = format;
+					bus = added.id;
+					project.busses.push_back(std::move(added));
+				}
+				destination = bus;
+			};
+			for (auto& [id, slot] : project.slots)
+				if (slot.channel != channel && path.count(slot.channel) == 0 && !isBus(project, slot.channel) &&
+					!leads(slot.channel))
+					slot.clearSideChain();
+			for (auto& [id, other] : project.channels)
+			{
+				other.solo = id == channel;
+				other.soloDefeat = false;
+				if (id == channel || path.count(id) != 0)
+					continue;
+				if (!leads(id))
+				{
+					other.clearInstrumentSideChain();
+					if (!other.monitor && !other.recordEnable)
+						other.input = 0;
+				}
+				else if (other.format != ChannelFormat::None)
+				{
+					divert(other.output, 0);
+					for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
+						divert(other.directRouting.destinations[slot - 1], slot);
+					for (Send& send : other.sends)
+						if (!leads(send.destination))
+							send.destination = 0;
+				}
+			}
+			for (auto& [id, track] : project.trackById) // soloed folders
+				track.solo = false;
 		}
 
 		const Track& renderable(const Project& project, ObjectId id, bool allowRack = false)
@@ -300,6 +545,35 @@ namespace gnubase::engine
 			std::sort(sorted.begin(), sorted.end());
 			require(std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end(), "tracks names a track twice");
 			return ids;
+		}
+
+		// Freeze and unfreeze the instrument and its output returns together, whichever of them was selected.
+		std::vector<std::vector<ObjectId>> freezeGroups(const Project& project, const Json& parameters)
+		{
+			std::vector<std::vector<ObjectId>> groups;
+			std::set<ObjectId> owners;
+			for (const ObjectId id : trackList(parameters))
+			{
+				const Track& track = renderable(project, id, true);
+				const Channel& channel = project.channels.at(track.channel);
+				const ObjectId owner =
+					channel.instrumentOutput.channel == 0 ? channel.id : channel.instrumentOutput.channel;
+				if (!owners.insert(owner).second)
+					continue;
+				std::vector<ObjectId> group{project.channels.at(owner).track};
+				for (const auto& [returnId, output] : project.channels)
+					if (output.instrumentOutput.channel == owner)
+						group.push_back(output.track);
+				groups.push_back(std::move(group));
+			}
+			return groups;
+		}
+
+		// Where the slots begin that aren't in the file, so that the new track gets copies: dry has none in it, Channel
+		// Settings those before the fader.
+		size_t firstCopiedSlot(const Channel& channel, const std::string& processing)
+		{
+			return processing == "dry" ? 0 : std::min(channel.preFaderSlots, channel.slots.size());
 		}
 
 		// A file name from a track's name.
@@ -384,8 +658,177 @@ namespace gnubase::engine
 		return output != project.channels.end() && frozen(output->second.track);
 	}
 
+	ObjectId signalPathBus(const Project& project, ObjectId channel)
+	{
+		return project.channels.count(channel) == 0 ? channel : signalPath(project, channel).bus;
+	}
+
+	Json leftOutTracks(const Project& project, ObjectId channel)
+	{
+		if (project.channels.count(channel) == 0)
+			return Json::object();
+		const LeftOut left = leftOut(project, channel);
+		return {{"silentTracks", left.silent}, {"noteTracks", left.notes}};
+	}
+
+	Project completeSignalPath(Project project, ObjectId channel, bool masterFx)
+	{
+		// An output bus plays what it plays, with the solos there are.
+		if (project.channels.count(channel) != 0)
+			isolate(project, channel);
+		if (masterFx)
+			return project;
+		std::set<ObjectId> plain;
+		for (Bus& bus : project.busses)
+			if (bus.parent == 0 && bus.direction == BusDirection::Output)
+			{
+				plain.insert(bus.id);
+				bus.volume = 0.0;
+				bus.sections = ChannelSections{};
+				for (const ObjectId slot : bus.slots)
+					project.slots.erase(slot);
+				bus.slots.clear();
+			}
+		for (auto lane = project.automation.begin(); lane != project.automation.end();)
+			lane = plain.count(lane->second.bus) != 0 ? project.automation.erase(lane) : std::next(lane);
+		return project;
+	}
+
+	HardwarePorts hardwarePorts(const Json& externalInstruments, const Json& midiDevices)
+	{
+		HardwarePorts ports;
+		ports.devices = midi::deviceOutputs(midiDevices);
+		for (const auto& [name, instrument] : externalInstruments.items())
+			if (const auto port = ports.devices.find(instrument.value("midiDevice", std::string()));
+				port != ports.devices.end())
+				ports.instruments[name] = port->second;
+		return ports;
+	}
+
+	bool playThroughInstruments(
+		Project& project, const std::vector<ObjectId>& objects, const HardwarePorts& ports, const RenderSnapshot* live)
+	{
+		const auto quiet = [live](ObjectId channel)
+		{
+			return live != nullptr &&
+				std::any_of(live->channels.begin(), live->channels.end(),
+					[channel](const RenderChannel& each) { return each.id == channel && each.quiet; });
+		};
+		// Instruments that share a device: one sends it the notes, which the returns of all of them bring back.
+		std::map<std::string, ObjectId> instruments; // by port
+		std::map<ObjectId, std::string> own;         // the port of each
+		for (const auto& [id, channel] : project.channels)
+		{
+			const std::optional<std::string> name = externalInstrumentName(channel.instrument);
+			if (!name || !channel.instrumentActive || quiet(id))
+				continue;
+			const auto port = ports.instruments.find(*name);
+			const auto track = project.trackById.find(channel.track);
+			if (port == ports.instruments.end() ||
+				(track != project.trackById.end() && (track->second.frozen || !track->second.enabled)))
+				continue;
+			if (std::any_of(objects.begin(), objects.end(),
+					[&project, from = id](ObjectId object) { return routingLoops(project, object, from); }))
+			{
+				instruments.try_emplace(port->second, id);
+				own[id] = port->second;
+			}
+		}
+		if (instruments.empty())
+			return false;
+		bool changed = false;
+		const auto instrumentAt = [&instruments](const std::string& port) -> ObjectId
+		{
+			const auto found = instruments.find(port);
+			return found == instruments.end() ? 0 : found->second;
+		};
+		for (auto& [id, channel] : project.channels)
+		{
+			const auto track = project.trackById.find(channel.track);
+			const bool midiTrack = track != project.trackById.end() && track->second.type == TrackType::Midi;
+			if (quiet(id))
+				continue;
+			std::string port = channel.midiPort;
+			if (midiTrack && port.empty() && channel.output == 0)
+				if (const auto device = ports.devices.find(channel.device); device != ports.devices.end())
+					port = device->second;
+			if (const ObjectId instrument = midiTrack ? instrumentAt(port) : 0; instrument != 0)
+			{
+				channel.midiPort.clear();
+				channel.output = instrument;
+				changed = true;
+			}
+			for (midi::EffectSlot& send : channel.midiSends.slots)
+			{
+				ObjectId instrument = send.on && !channel.midiSends.bypass ? instrumentAt(send.port) : 0;
+				if (instrument == 0)
+					continue;
+				changed = true;
+				// A send to the port that the track plays to anyway merges with its output, as in playback: the compile
+				// takes one to the track's own instrument for that.
+				if (const auto played = own.find(id); played != own.end() && played->second == send.port)
+					instrument = id;
+				const bool merges = instrument == id || (midiTrack && instrument == channel.output);
+				send.port.clear();
+				// Where the instrument's audio reaches the sending track the send would close a loop, and the compile
+				// would play it on the track's own instrument.
+				send.on = merges || !midiEventLoops(project, id, instrument);
+				if (!send.on)
+					continue;
+				send.output = instrument;
+				send.followsMute = !midiTrack && !merges;
+			}
+		}
+		std::map<ObjectId, std::vector<size_t>> sounds; // that play to an instrument now, by map
+		for (auto& [id, map] : project.drumMaps)
+			for (size_t i = 0; i < map.sounds.size(); ++i)
+				if (const ObjectId instrument = instrumentAt(map.sounds.at(i).output); instrument != 0)
+				{
+					map.sounds.at(i).output = std::to_string(instrument);
+					sounds[id].push_back(i);
+					changed = true;
+				}
+		if (sounds.empty())
+			return changed;
+		// As with the sends, those of a track that the instrument's audio reaches are left out. Tracks share maps, so
+		// such a track gets a copy in which they are muted. Its id is the track's, which no map has: a new one would
+		// differ each time the render locks compare their input.
+		for (const ObjectId id : project.trackOrder())
+		{
+			Track& track = project.trackById.at(id);
+			const auto found = sounds.find(track.drumMap);
+			if (found == sounds.end())
+				continue;
+			const auto played = own.find(track.channel);
+			const ObjectId device = played != own.end() ? instrumentAt(played->second) : 0;
+			DrumMap map = project.drumMaps.at(track.drumMap);
+			std::map<ObjectId, bool> loops;
+			bool muted = false;
+			for (const size_t i : found->second)
+			{
+				DrumSound& sound = map.sounds.at(i);
+				const ObjectId instrument = instrumentSoundOutput(sound.output);
+				// To the device that the track's own instrument plays: the compile plays it there.
+				if (sound.mute || instrument == device)
+					continue;
+				const auto [loop, added] = loops.try_emplace(instrument, false);
+				if (added)
+					loop->second = midiEventLoops(project, track.channel, instrument);
+				sound.mute = loop->second;
+				muted = muted || sound.mute;
+			}
+			if (!muted)
+				continue;
+			map.id = id;
+			track.drumMap = id;
+			project.drumMaps[id] = std::move(map);
+		}
+		return changed;
+	}
+
 	struct ProjectModel::TrackRender
 	{
+		HardwarePorts ports; // as they are when the render starts
 		Json parameters;
 		bool freeze = false;
 		std::vector<ObjectId> tracks;
@@ -403,12 +846,31 @@ namespace gnubase::engine
 		// Range Tool Splits Partly Selected Events when the render started: Mute Source Events of a range cuts the
 		// events at its edges (range.set).
 		bool splitSourceEvents = false;
+		// The rendered tracks by their delay when the render started, which says where the events lie that play in the
+		// range, for Mute Source Events of it.
+		std::map<time::Samples, std::vector<ObjectId>> delays;
 		uint64_t job = 0;
+		// What the hosted inserts that the new tracks get (firstCopiedSlot) held at the command. A save while it
+		// renders replaces what the instances saved last.
+		plugins::SlotInstances::LiveStates states;
 		std::atomic<bool> ready{false};
 	};
 
-	Json ProjectModel::renderInput(const Project& project, const TrackRender& render)
+	Json ProjectModel::renderInput(const Project& edited, const TrackRender& render)
 	{
+		// What plays into the hardware of the rendered external instruments past their tracks is in the render too.
+		std::optional<Project> routed;
+		if (!render.ports.instruments.empty())
+		{
+			std::vector<ObjectId> channels;
+			for (const ObjectId id : render.tracks)
+				if (const auto track = edited.trackById.find(id); track != edited.trackById.end())
+					channels.push_back(track->second.channel);
+			routed = edited;
+			if (!playThroughInstruments(*routed, channels, render.ports))
+				routed.reset();
+		}
+		const Project& project = routed ? *routed : edited;
 		const auto snapshot = compile(project, 0);
 		const Json whole = toJson(project);
 		Json input = Json::object();
@@ -419,8 +881,13 @@ namespace gnubase::engine
 		for (const char* key : {"sampleRate", "tempo", "panLaw", "rootKey", "transpose", "autoFades"})
 			if (whole.contains(key))
 				input[key] = whole.at(key);
-		if (complete) // the output bus the complete signal path ends in, its fader with + Master FX
+		if (complete) // the output bus the complete signal path ends in, its settings with + Master FX
+		{
 			input["busses"] = whole.at("busses");
+			for (const Bus& bus : project.busses)
+				for (const ObjectId slot : bus.slots)
+					input["slots"].push_back(toJson(project.slots.at(slot)));
+		}
 		std::set<ObjectId> tracks;
 		std::map<ObjectId, std::set<size_t>> ranges;
 		for (size_t i = 0; i < render.tracks.size(); ++i)
@@ -431,9 +898,19 @@ namespace gnubase::engine
 			tracks.insert(track->first);
 			ranges[track->first].insert(i);
 			if (complete)
+			{
 				for (const ObjectId channel : signalPath(project, track->second.channel).channels)
 					tracks.insert(project.channels.at(channel).track);
-			// MIDI outputs and MIDI sends can feed a rendered instrument from another track.
+				// The tracks whose events or parts are in the render.
+				const LeftOut left = leftOut(project, track->second.channel);
+				for (const auto& [id, other] : project.trackById)
+					if (other.channel != 0 && (left.silent.count(id) == 0 || left.notes.count(id) != 0))
+					{
+						tracks.insert(id);
+						ranges[id].insert(i);
+					}
+			}
+			// MIDI outputs, MIDI sends and drum sounds can feed a rendered instrument from another track.
 			for (const auto& channel : snapshot->channels)
 			{
 				if (feedsInstrument(*snapshot, channel, track->second.channel))
@@ -448,20 +925,27 @@ namespace gnubase::engine
 		{
 			const Track& track = project.trackById.at(id);
 			Json value = toJson(track);
-			for (const char* key :
-				{"name", "color", "picture", "nameList", "groupEditing", "versions", "activeVersion", "eventType"})
+			for (const char* key : {"name", "color", "picture", "nameList", "groupEditing", "versions", "activeVersion",
+					 "eventType", "recordFolder"})
 				value.erase(key);
 			input["tracks"].push_back(value);
 			Json channel = toJson(project.channels.at(track.channel));
 			for (const char* key : {"notes", "listen", "solo", "soloDefeat", "monitor", "recordEnable", "input",
-					 "midiInput", "inputTransformer"})
+					 "inputChannel", "midiInput", "inputTransformer"})
 				channel.erase(key);
+			// What an instrument track sends to a port is silent while its mute is on.
+			const auto& sends = project.channels.at(track.channel).midiSends.slots;
+			const bool muteCounts =
+				std::any_of(sends.begin(), sends.end(), [](const midi::EffectSlot& send) { return send.followsMute; });
 			if (preFader && track.type != TrackType::Midi)
 			{
-				for (const char* key : {"volume", "sends", "mute"})
+				for (const char* key : {"volume", "sends"})
 					channel.erase(key);
+				if (!muteCounts)
+					channel.erase("mute");
 				if (!panned)
-					for (const char* key : {"pan", "panner", "panLeft", "panRight", "panBypass"})
+					for (const char* key :
+						{"pan", "panner", "panLeft", "panRight", "panBypass", "surround", "speakerStates", "converter"})
 						channel.erase(key);
 			}
 			if (render.freeze)
@@ -470,6 +954,11 @@ namespace gnubase::engine
 				channel.erase("strip");
 			}
 			input["channels"].push_back(channel);
+			// Detect changes to the set of returns even when the new return wasn't locked at the start.
+			if (render.freeze)
+				for (const auto& [returnId, played] : project.channels)
+					if (played.instrumentOutput.channel == track.channel)
+						input["outputs"].push_back({{"channel", returnId}, {"output", played.instrumentOutput.output}});
 			for (const ObjectId slot : project.channels.at(track.channel).slots)
 				input["slots"].push_back(toJson(project.slots.at(slot)));
 			for (const auto& [laneId, lane] : project.automation)
@@ -477,9 +966,10 @@ namespace gnubase::engine
 				{
 					const auto type = lane.target.type;
 					const bool pan = type == AutomationTargetType::Pan || type == AutomationTargetType::PanLeft ||
-						type == AutomationTargetType::PanRight;
-					const bool fader =
-						type == AutomationTargetType::Volume || type == AutomationTargetType::Mute || (pan && !panned);
+						type == AutomationTargetType::PanRight ||
+						(type == AutomationTargetType::Strip && isSurroundPan(lane.target.parameter));
+					const bool fader = type == AutomationTargetType::Volume ||
+						(type == AutomationTargetType::Mute && !muteCounts) || (pan && !panned);
 					if (!preFader || track.type == TrackType::Midi || !fader)
 						input["automation"].push_back(toJson(lane));
 				}
@@ -492,8 +982,9 @@ namespace gnubase::engine
 			maps.insert(project.trackById.at(id).drumMap);
 			articulations.insert(project.trackById.at(id).articulationMap);
 		}
+		// Tracks without a range are on the signal path only, which leaves out what they play themselves.
 		for (const auto& [id, part] : project.midiParts)
-			if (tracks.count(part.track) != 0 && part.pattern != 0)
+			if (ranges.count(part.track) != 0 && part.pattern != 0)
 				patterns.insert(part.pattern);
 		for (const auto& [key, ids] : std::vector<std::pair<std::string, std::set<ObjectId>>>{
 				 {"drumMaps", maps}, {"articulationMaps", articulations}, {"patterns", patterns}})
@@ -502,7 +993,7 @@ namespace gnubase::engine
 					input[key].push_back(item);
 		std::set<ObjectId> events;
 		for (const auto& channel : snapshot->channels)
-			if (tracks.count(channel.track) != 0)
+			if (ranges.count(channel.track) != 0)
 				for (const auto& event : channel.audioEvents)
 				{
 					const auto& media = snapshot->media.at(static_cast<size_t>(event.media));
@@ -525,14 +1016,23 @@ namespace gnubase::engine
 			input["clips"].push_back(toJson(project, clip));
 			input["media"].push_back(toJson(project.media.at(clip.media)));
 		}
+		std::map<ObjectId, time::Samples> delays; // by track
+		for (const auto& channel : snapshot->channels)
+			delays[channel.track] = channel.delay;
+		const std::map<ObjectId, time::Samples> ends = partEnds(*snapshot);
 		for (const auto& [id, part] : project.midiParts)
-			if (tracks.count(part.track) != 0)
+			if (ranges.count(part.track) != 0)
 			{
+				const time::Samples delay = delays[part.track];
 				const auto start =
-					time::rebase(part.position, time::TimeBase::Linear, project.tempo, project.sampleRate).value;
+					time::rebase(part.position, time::TimeBase::Linear, project.tempo, project.sampleRate).value +
+					delay;
 				auto finish = part.position;
 				finish.value += part.length;
-				const auto end = time::rebase(finish, time::TimeBase::Linear, project.tempo, project.sampleRate).value;
+				auto end =
+					time::rebase(finish, time::TimeBase::Linear, project.tempo, project.sampleRate).value + delay;
+				if (const auto played = ends.find(id); start < 0 && played != ends.end())
+					end = std::max(end, played->second);
 				for (const size_t i : ranges.at(part.track))
 					if (start < render.ends[i] && end > render.starts[i])
 					{
@@ -592,6 +1092,24 @@ namespace gnubase::engine
 		if (onTrack(change.audioEvents) || onTrack(change.audioParts) || onTrack(change.midiParts) ||
 			onTrack(change.automation))
 			return true;
+		// The same through the MIDI device of a rendered external instrument (playThroughInstruments). Any instrument's
+		// port counts, as the detailed comparison tells which ones the render plays.
+		const auto hardware = [&render](const std::string& port)
+		{
+			return !port.empty() &&
+				std::any_of(render.ports.instruments.begin(), render.ports.instruments.end(),
+					[&port](const auto& instrument) { return instrument.second == port; });
+		};
+		const auto onDevice = [&render, &hardware](const std::string& device)
+		{
+			const auto port = render.ports.devices.find(device);
+			return port != render.ports.devices.end() && hardware(port->second);
+		};
+		// A map's sounds and the map of a track can lead a track's notes there as well.
+		if (!change.drumMaps.empty() ||
+			std::any_of(change.tracks.begin(), change.tracks.end(), [](const auto& track)
+				{ return track.before && track.after && track.before->drumMap != track.after->drumMap; }))
+			return true;
 		for (const auto& slot : change.slots)
 			for (const auto* value : {&slot.before, &slot.after})
 				if (*value && render.inputObjects.count((*value)->channel) != 0)
@@ -601,10 +1119,12 @@ namespace gnubase::engine
 				if (*value)
 				{
 					if (render.inputObjects.count((*value)->track) != 0 ||
-						render.inputObjects.count((*value)->output) != 0)
+						render.inputObjects.count((*value)->output) != 0 ||
+						render.inputObjects.count((*value)->instrumentOutput.channel) != 0 ||
+						hardware((*value)->midiPort) || onDevice((*value)->device))
 						return true;
 					for (const auto& send : (*value)->midiSends.slots)
-						if (render.inputObjects.count(send.output) != 0)
+						if (render.inputObjects.count(send.output) != 0 || hardware(send.port))
 							return true;
 				}
 		return false;
@@ -667,10 +1187,13 @@ namespace gnubase::engine
 						for (size_t i = 0; i < work.size(); ++i)
 						{
 							job.checkCancelled();
-							RenderProgress progress(job, i, work.size());
-							Json file = work[i](progress).at("files").at(0);
-							written.push_back(file.at("path").get<std::string>());
-							render->files.push_back(std::move(file));
+							StepProgress progress(job, i, work.size());
+							Json result = work[i](progress);
+							for (Json& file : result.at("files"))
+							{
+								written.push_back(file.at("path").get<std::string>());
+								render->files.push_back(std::move(file));
+							}
 						}
 						job.checkCancelled();
 						if (!render->mixdown.empty())
@@ -680,6 +1203,7 @@ namespace gnubase::engine
 								createFreeFile(render->mixdown.parent_path(), render->mixdown.filename());
 							written.push_back(path.u8string());
 							Json mixed = mixFiles(parts, path, render->sampleFormat, render->sampleRate);
+							mixed["format"] = render->files.front().at("format"); // every part's
 							removeFiles(parts);
 							written = {path.u8string()};
 							render->files = {std::move(mixed)};
@@ -726,6 +1250,7 @@ namespace gnubase::engine
 		try
 		{
 			deleteUnfrozenFiles(true);
+			restoreFileNames();
 		}
 		catch (...) // NOLINT(bugprone-empty-catch): out of memory on shutdown leaves the files, nothing more
 		{
@@ -738,6 +1263,7 @@ namespace gnubase::engine
 		{ return track && track->frozen && track->frozen->path == path; };
 		const std::vector<HistoryStep>& steps = m_history.steps();
 		std::vector<UnfrozenFile> pending;
+		std::vector<fs::path> unused;
 		for (UnfrozenFile& file : m_unfrozenFiles)
 		{
 			// Its step can still be undone or redone: the file waits for it.
@@ -761,11 +1287,48 @@ namespace gnubase::engine
 				for (const HistoryStep& step : steps)
 					for (const ObjectChange<Track>& change : step.change.tracks)
 						used = used || frozenWith(change.before, file.path) || frozenWith(change.after, file.path);
-			std::error_code error;
 			if (file.done && !used)
-				fs::remove(fs::u8path(file.path), error); // a file that is gone already, or held open, stays so
+				unused.push_back(fs::u8path(file.path));
 		}
 		m_unfrozenFiles = std::move(pending);
+		if (unused.empty())
+			return;
+		// The project's file as last saved, another version of it or an auto save may still refer to them, and so may
+		// the project files next to the folder a file is in, of a project that was then saved in another folder.
+		std::set<fs::path> folders;
+		if (!projectFolder().empty())
+			folders.insert(projectFolder());
+		for (const fs::path& file : unused)
+		{
+			fs::path folder = file.parent_path().parent_path(); // of Freeze, or of freeze in "<name> media"
+			const std::string name = folder.filename().u8string();
+			const std::string extracted = " media";
+			if (name.size() > extracted.size() &&
+				name.compare(name.size() - extracted.size(), extracted.size(), extracted) == 0)
+				folder = folder.parent_path();
+			folders.insert(std::move(folder));
+		}
+		std::set<files::FileIdentity> referred;
+		try
+		{
+			std::set<fs::path> projectFiles;
+			for (const fs::path& folder : folders)
+				for (fs::path& file : projectFilesIn(folder))
+					projectFiles.insert(std::move(file));
+			std::error_code error;
+			if (const fs::path file = fs::u8path(m_file); !m_file.empty() && (fs::exists(file, error) || error))
+				projectFiles.insert(file); // whatever its extension is
+			referred = filesReferredBy({projectFiles.begin(), projectFiles.end()});
+		}
+		catch (const CommandError& error)
+		{
+			logging::warning("The freeze files of unfrozen tracks stay: {}", error.what());
+			return;
+		}
+		std::error_code error;
+		for (const fs::path& file : unused)
+			if (const auto identity = files::fileIdentity(file); identity && referred.count(*identity) == 0)
+				fs::remove(file, error); // a file that is held open stays
 	}
 
 	void ProjectModel::tieUnfrozenFiles(uint64_t step)
@@ -788,8 +1351,7 @@ namespace gnubase::engine
 		// without a file into the folder its recordings go to; without that folder there is none (#2001).
 		const auto freezeFolder = [this]
 		{
-			const fs::path folder = m_file.empty() ? unsavedMediaFolder(m_settingsDirectory)
-												   : fs::absolute(fs::u8path(m_file)).parent_path();
+			const fs::path folder = projectFolder().empty() ? unsavedMediaFolder(m_settingsDirectory) : projectFolder();
 			require(!folder.empty(), "there is no folder for the freeze files: save the project first");
 			return folder / "Freeze";
 		};
@@ -810,8 +1372,11 @@ namespace gnubase::engine
 				"buttons go off, and those of the MIDI tracks that play it, "
 				"and can't be turned on while it is frozen (see channel.set). The file skips the latency of the path "
 				"it replaces (up to inserts, or the instrument up to source), so the frozen track plays at the same "
-				"project positions as the unfrozen one. Renders as mixdown.export does, and is refused when it is, for "
-				"a frozen or disabled track and for one with nothing to play. One undo step. "
+				"project positions as the unfrozen one. Renders as mixdown.export does, in real time through external "
+				"effects and instruments, and is refused when it is, for "
+				"a frozen or disabled track or for one with nothing to play. For a hosted instrument with further "
+				"active outputs, the outputs are captured in one pass into one file per return as well as the "
+				"instrument's file. Selecting any of these tracks freezes the whole instrument. One undo step. "
 				"Notes routed through MIDI outputs and sends count for instrument tracks and rack returns. "
 				"includeInserts false (Include Inserts for Instrument Tracks, p. 992; default true) renders a track "
 				"instrument or rack return's instrument only, before its pre section and pre-fader slots, which then "
@@ -827,42 +1392,50 @@ namespace gnubase::engine
 			{
 				const Project& project = m_project;
 				const Json& parameters = context.parameters();
-				const std::vector<ObjectId> tracks = trackList(parameters);
+				const auto groups = freezeGroups(project, parameters);
 				const double seconds = parameters.value("tail", 30.0);
 				const bool inserts = parameters.value("includeInserts", true);
-				const WithoutSolo unsoloed = withoutSolo(project, m_snapshots.latest());
-				const RenderSnapshot& snapshot = *unsoloed.snapshot;
-				std::vector<Span> spans;
-				for (const ObjectId id : tracks)
-				{
-					const Track& track = renderable(project, id, true);
-					require(!track.frozen, track.name + " is frozen already");
-					require(track.enabled, track.name + " is disabled");
-					spans.push_back(spanOf(snapshot, track.channel));
-					require(spans.back().start.has_value(), track.name + " has nothing to freeze");
-				}
+				const WithoutSolo plain = withoutSolo(project, m_snapshots.latest());
 				const fs::path folder = freezeFolder();
 				auto render = std::make_shared<TrackRender>();
 				render->parameters = parameters;
 				render->freeze = true;
-				render->tracks = tracks;
-				for (size_t i = 0; i < tracks.size(); ++i)
+				render->ports =
+					hardwarePorts(engine.setting("audio.externalInstruments"), engine.setting("midi.devices"));
+				for (const std::vector<ObjectId>& group : groups)
 				{
-					const Track& track = project.trackById.at(tracks[i]);
-					render->starts.push_back(0);
-					render->ends.push_back(spans[i].end);
+					const Track& source = project.trackById.at(group.front());
+					const RenderedProject played =
+						renderedProject(project, m_snapshots.latest(), {source.channel}, render->ports);
+					const WithoutSolo& unsoloed = played.own ? *played.own : plain;
+					const Span span = spanOf(*unsoloed.snapshot, source.channel);
+					Json exports = Json::array();
+					std::vector<ObjectId> channels;
+					for (const ObjectId id : group)
+					{
+						const Track& track = project.trackById.at(id);
+						require(!track.frozen, track.name + " is frozen already");
+						require(track.enabled, track.name + " is disabled");
+						render->tracks.push_back(id);
+						render->starts.push_back(0);
+						render->ends.push_back(span.end);
+						channels.push_back(track.channel);
+						exports.push_back({{"channel", track.channel}, {"stem", fileNameOf(track)}});
+					}
+					require(span.start.has_value(), source.name + " has nothing to freeze");
 					render->work.push_back(engine.prepareMixdown(
-						{{"folder", folder.u8string()}, {"name", fileNameOf(track)}, {"channels", {track.channel}},
-							{"start", 0}, {"end", spans[i].end},
-							{"point", inserts || !hostsInstrument(track.type) ? "inserts" : "source"},
+						{{"folder", folder.u8string()}, {"channels", channels}, {"exports", std::move(exports)},
+							{"start", 0}, {"end", span.end},
+							{"point", inserts || !hostsInstrument(source.type) ? "inserts" : "source"},
 							{"tail", seconds}, {"sampleFormat", "float32"}},
-						unsoloed.project));
+						unsoloed.project ? &*unsoloed.project : nullptr));
 				}
 				return startTrackRender(engine, render, context);
 			});
 		addEdit(engine,
 			{"track.unfreeze", 1,
-				"Unfreezes frozen tracks: they play their events, instrument and plugin slots again. Their freeze "
+				"Unfreezes frozen tracks: they play their events, instrument and plugin slots again. Selecting any "
+				"output of a frozen instrument unfreezes all of its outputs as one step. Their freeze "
 				"files stay, so the step can be undone. deleteFiles true (Delete Freeze Files, reference manual "
 				"p. 993; default false) deletes them once the step can't be undone anymore: when it is dropped from "
 				"the history or the project is closed with it done, unless a track plays them then. One undo step. "
@@ -875,22 +1448,25 @@ namespace gnubase::engine
 			"Unfreeze",
 			[this](Project& project, CommandContext& context)
 			{
-				const std::vector<ObjectId> tracks = trackList(context.parameters());
-				for (const ObjectId id : tracks)
-				{
-					const Track& track = renderable(project, id, true);
-					require(track.frozen.has_value(), track.name + " isn't frozen");
-				}
+				const auto groups = freezeGroups(project, context.parameters());
+				for (const auto& group : groups)
+					for (const ObjectId id : group)
+					{
+						const Track& track = project.trackById.at(id);
+						require(track.frozen.has_value(), track.name + " isn't frozen");
+					}
 				Json result = Json::array();
-				for (const ObjectId id : tracks)
-				{
-					Track& track = project.trackById.at(id);
-					if (context.parameters().value("deleteFiles", false))
-						m_unfrozenFiles.push_back({track.frozen->path, 0, true}); // tied to the step that record makes
-					track.frozen.reset();
-					result.push_back(toJson(track));
-					context.emit("track.changed", {{"track", result.back()}});
-				}
+				const bool deleteFiles = context.parameters().value("deleteFiles", false);
+				for (const auto& group : groups)
+					for (const ObjectId id : group)
+					{
+						Track& track = project.trackById.at(id);
+						if (deleteFiles)
+							m_unfrozenFiles.push_back({track.frozen->path, 0, true}); // tied to the history step
+						track.frozen.reset();
+						result.push_back(toJson(track));
+						context.emit("track.changed", {{"track", result.back()}});
+					}
 				return Json{{"tracks", std::move(result)}};
 			});
 		const Json relinkEntry = {{"type", "object"}, {"additionalProperties", false},
@@ -966,8 +1542,10 @@ namespace gnubase::engine
 				"output. processing: dry renders what plays on the channel, before its pre section and plugin slots, "
 				"and the new track gets the channel's slots and their pre-/post-fader divider, strip, fader, pan and "
 				"sends; channelSettings (the "
-				"default) renders after the slots and the strip, before the fader, and the new track gets the fader, "
-				"pan and sends; completeSignalPath renders the output bus that the track's output ends in, through "
+				"default) renders after the pre-fader slots and the strip, before the fader, and the new track gets "
+				"copies of the post-fader slots, the fader, pan and sends; completeSignalPath renders the output bus "
+				"that "
+				"the track's output ends in, through "
 				"groups, as it plays the track alone (soloed), with its groups and effect channels, before the bus's "
 				"fader, in the bus's format, and the new track plays into that bus without settings; "
 				"completeSignalPathMasterFx renders it after the bus's fader too. sourceTracks: keep (the default), "
@@ -976,7 +1554,9 @@ namespace gnubase::engine
 				"trackVisibility.set does, which undo leaves; sourceEvents mute (default keep) mutes the events and "
 				"parts in events, or without events those the range from start to end reaches into on the tracks: "
 				"with the user setting editing.rangeToolSplitsPartlySelectedEvents cut at its edges, only what lies "
-				"in it (range.set), else whole (p. 1476). Renders as mixdown.export does, and is refused when it is, "
+				"in it (range.set), else whole (p. 1476). Renders as mixdown.export does, in real time through "
+				"external "
+				"effects and instruments, and is refused when it is, "
 				"for a disabled track, "
 				"with dry for a frozen track (its freeze file is already through the slots that dry copies), and "
 				"with the complete signal paths for a muted track or one whose output ends in no output bus. The "
@@ -995,8 +1575,9 @@ namespace gnubase::engine
 				"of the earliest range to the end of the latest into one file on one new track, named name and "
 				"(Rendered), or Mixdown (Rendered), below the first track; it needs several tracks that play "
 				"through one output, oneEvent and no dry processing. With channelSettings it renders after the "
-				"panners, without the faders and mutes, and the new track gets no settings: centred at 0 dB. The "
-				"tracks' panners must put out one format, the file's.",
+				"panners, without the faders and mutes, and the new track gets no settings: centred at 0 dB. It is "
+				"refused then for a track with an active plugin in a post-fader slot that isn't bypassed, as one new "
+				"track can't take the slots of several. The tracks' panners must put out one format, the file's.",
 				{{"type", "object"}, {"additionalProperties", false},
 					{"properties",
 						{{"tracks", ids}, {"events", {{"type", "array"}, {"items", integer}, {"minItems", 1}}},
@@ -1057,8 +1638,7 @@ namespace gnubase::engine
 							[id](const RenderChannel& candidate) { return candidate.track == id; });
 						if (channel == channels.end())
 							return ChannelFormat::None;
-						const ChannelFormat panned = pannerOutput(channel->panner);
-						return panned == ChannelFormat::None ? channel->format : panned;
+						return channelOutputFormat(*channel);
 					};
 					for (const ObjectId id : tracks)
 						require(completePath(parameters) || format(id) == format(tracks.front()),
@@ -1096,28 +1676,51 @@ namespace gnubase::engine
 					point = "source";
 				else if (mode == "channelSettings")
 					point = mixdown ? "panner" : "strip"; // one new track can't take several panners (pp. 279-280)
-				const WithoutSolo unsoloed = withoutSolo(project, m_snapshots.latest());
-				const RenderSnapshot& snapshot = *unsoloed.snapshot;
+				const WithoutSolo plain = withoutSolo(project, m_snapshots.latest());
+				const HardwarePorts ports =
+					hardwarePorts(engine.setting("audio.externalInstruments"), engine.setting("midi.devices"));
+				std::vector<RenderedProject> played; // by track
 				std::vector<std::vector<EventRender>> groups;
+				std::map<time::Samples, std::vector<ObjectId>> delays;
 				for (const ObjectId id : tracks)
 				{
 					const Track& track = renderable(project, id);
 					require(track.enabled, track.name + " is disabled");
+					// Not only once it has rendered: the job's end mutes the source's events or removes the track.
+					require(!track.lock ||
+							(parameters.value("sourceEvents", std::string("keep")) == "keep" &&
+								parameters.value("sourceTracks", std::string("keep")) != "remove"),
+						track.name + " is locked: unlock it to mute its events or remove it");
 					// A freeze file is already through the pre section and the slots that dry copies onto the new
 					// track.
 					require(mode != "dry" || !track.frozen, track.name + " is frozen: unfreeze it to render it dry");
 					require(!split || !track.frozen, track.name + " is frozen: unfreeze it to render events or parts");
+					// The file ends before the post-fader slots, and one new track can't take those of several.
+					const Channel& channel = project.channels.at(track.channel);
+					for (size_t s = channel.preFaderSlots; mixdown && !complete && s < channel.slots.size(); ++s)
+					{
+						const Slot& slot = project.slots.at(channel.slots[s]);
+						require(slot.bypass || !slot.active,
+							track.name + " has " + slot.name +
+								" in a post-fader slot, which a mixdown with channel settings leaves out: bypass it, "
+								"move it before the fader or render the complete signal path");
+					}
+					played.push_back(renderedProject(project, m_snapshots.latest(), {track.channel}, ports));
+					const RenderSnapshot& snapshot = played.back().own ? *played.back().own->snapshot : *plain.snapshot;
 					// The complete signal path goes through the mute; the render solos the track alone, so another
 					// track's solo doesn't silence it there.
 					const auto render = std::find_if(snapshot.channels.begin(), snapshot.channels.end(),
 						[&track](const RenderChannel& channel) { return channel.id == track.channel; });
 					require(!complete || render == snapshot.channels.end() || !render->muted,
 						track.name + " is muted: unmute it to render its complete signal path");
+					// From the project, as a frozen track's freeze file has the delay, but its RenderChannel none.
+					delays[delaySamples(project, channel)].push_back(id);
 					require(!complete || signalPath(project, track.channel).bus != 0,
 						track.name + " plays into no output bus: route it to one to render its complete signal path");
 					if (split)
 					{
-						groups.push_back(eventRenders(project, snapshot, track, parameters));
+						groups.push_back(eventRenders(
+							played.back().routed ? *played.back().routed : project, snapshot, track, parameters));
 						require(!groups.back().empty(), track.name + " has no events or parts in the render range");
 						continue;
 					}
@@ -1132,11 +1735,12 @@ namespace gnubase::engine
 				if (parameters.contains("folder"))
 					folder = fs::u8path(parameters.at("folder").get<std::string>());
 				else
-					folder =
-						m_file.empty() ? unsavedMediaFolder(m_settingsDirectory) : mediaFolderFor(fs::u8path(m_file));
+					folder = writeFolder();
 				require(!folder.empty(), "there is no folder to render into: save the project first");
 				auto render = std::make_shared<TrackRender>();
 				render->parameters = parameters;
+				render->ports = ports;
+				render->delays = std::move(delays);
 				render->splitSourceEvents = !parameters.contains("events") &&
 					parameters.value("sourceEvents", std::string("keep")) == "mute" &&
 					context.call("settings.get", {{"key", "editing.rangeToolSplitsPartlySelectedEvents"}})
@@ -1162,29 +1766,24 @@ namespace gnubase::engine
 					render->sampleRate = project.sampleRate;
 				}
 				// The complete signal path renders the output bus with the track soloed alone, so that its groups and
-				// effect channels play only what it plays into them; without + Master FX at 0 dB, before the bus's
-				// settings (pp. 1472-1473).
-				Json whole;
-				if (complete)
-				{
-					whole = toJson(project);
-					if (mode != "completeSignalPathMasterFx")
-						for (Json& bus : whole.at("busses"))
-							if (bus.at("parent") == 0)
-								bus["volume"] = 0.0;
-				}
+				// effect channels play only what it plays into them; without + Master FX at 0 dB and without its
+				// sections and inserts, before the bus's settings (pp. 1472-1473).
 				for (size_t i = 0; i < tracks.size(); ++i)
 				{
 					const Track& track = project.trackById.at(tracks[i]);
-					std::optional<Json> alone;
+					const Project& routed = played[i].routed ? *played[i].routed : project;
+					const WithoutSolo& unsoloed = played[i].own ? *played[i].own : plain;
+					std::optional<Project> alone;
+					Json left;
 					if (complete)
 					{
-						alone = whole;
-						for (Json& channel : alone->at("channels"))
-						{
-							channel["solo"] = channel.at("id") == track.channel;
-							channel["soloDefeat"] = false;
-						}
+						alone = completeSignalPath(unsoloed.project ? *unsoloed.project : routed, track.channel,
+							mode == "completeSignalPathMasterFx");
+						left = leftOutTracks(routed, track.channel);
+					}
+					else if (split) // the notes that restart its modulators, whatever parts are selected
+					{
+						left["noteTracks"] = leftOutTracks(routed, track.channel).at("noteTracks");
 					}
 					for (const auto& group : groups[i])
 					{
@@ -1200,9 +1799,28 @@ namespace gnubase::engine
 								mixdown ? std::string("float32")
 										: parameters.value("sampleFormat", std::string("float32"))}};
 						if (split)
+						{
 							request["renderEvents"] = group.events;
-						render->work.push_back(engine.prepareMixdown(request, complete ? alone : unsoloed.project));
+							request["keyTracks"] = keyTracks(routed, *unsoloed.snapshot, track.channel);
+						}
+						if (!left.is_null())
+							request.update(left);
+						const std::optional<Project>& rendered = complete ? alone : unsoloed.project;
+						render->work.push_back(engine.prepareMixdown(request, rendered ? &*rendered : nullptr));
 					}
+				}
+				// The new tracks' plugins are as they are now, not when the render is done.
+				if (!complete && !mixdown)
+				{
+					std::vector<ObjectId> slots;
+					for (const ObjectId id : tracks)
+					{
+						const Channel& channel = project.channels.at(project.trackById.at(id).channel);
+						const size_t first = firstCopiedSlot(channel, mode);
+						slots.insert(slots.end(), channel.slots.begin() + static_cast<std::ptrdiff_t>(first),
+							channel.slots.end());
+					}
+					render->states = liveStates(slots);
 				}
 				return startTrackRender(engine, render, context);
 			});
@@ -1255,6 +1873,7 @@ namespace gnubase::engine
 				require(!engine.jobCancelled(render->job), "render cancelled");
 				if (render->freeze)
 				{
+					require(files.size() == tracks.size(), "freeze did not render a file for every track");
 					Json result = Json::array();
 					for (size_t i = 0; i < tracks.size(); ++i)
 					{
@@ -1308,14 +1927,20 @@ namespace gnubase::engine
 						{"index",
 							std::distance(siblings.begin(), std::find(siblings.begin(), siblings.end(), source.id)) +
 								1}};
+					// The bus's or, of a mixdown, the panners' format, by name: several have as many channels.
 					if (complete || !render->mixdown.empty())
-						trackParameters["channels"] = mediaFile.at("channels");
+						trackParameters["format"] = files[i].at("format");
 					else
 						trackParameters["format"] = formatName(from.format);
 					// A complete signal path holds the groups and effect channels: it plays into the bus after them.
 					const ObjectId output = complete ? signalPath(project, from.id).bus : from.output;
 					if (output != 0)
+					{
 						trackParameters["output"] = output;
+						if (const uint32_t input = from.directRouting.sideChainInputs[0];
+							input != 0 && output == from.output)
+							trackParameters["outputSideChainInput"] = input;
+					}
 					const bool first = destinations.count(source.id) == 0;
 					if (first)
 					{
@@ -1354,22 +1979,35 @@ namespace gnubase::engine
 						channel.panLeft = from.panLeft;
 						channel.panRight = from.panRight;
 						channel.panBypass = from.panBypass;
+						channel.sections.surround = from.sections.surround;
+						channel.sections.speakers = from.sections.speakers;
 					}
 					std::vector<ObjectId> slots;
-					if (mode == "dry")
+					const bool dry = mode == "dry";
+					if (dry)
 					{
+						const SurroundPan surround = channel.sections.surround;
+						const SpeakerStates speakers = channel.sections.speakers;
 						channel.sections = from.sections;
-						channel.preFaderSlots = from.preFaderSlots;
-						for (const ObjectId id : from.slots)
+						channel.sections.surround = surround; // as the pan above
+						channel.sections.speakers = speakers;
+					}
+					const size_t firstSlot = firstCopiedSlot(from, mode);
+					if (!complete && render->mixdown.empty() && (dry || firstSlot < from.slots.size()))
+					{
+						channel.preFaderSlots = dry ? from.preFaderSlots : 0;
+						const std::vector<ObjectId> copied(
+							from.slots.begin() + static_cast<std::ptrdiff_t>(firstSlot), from.slots.end());
+						for (const ObjectId id : copied)
 						{
-							Slot slot = project.slots.at(id);
+							Slot slot = liveSlot(project, render->states, id);
 							slot.id = project.newId();
 							slot.channel = channel.id;
 							// The copied slot's split output stays off: it was routed to another channel (#638), and
 							// its side-chain connections are lost (#74).
 							slot.splitLeft = 0;
 							slot.splitRight = 0;
-							slot.sideChain.clear();
+							slot.clearSideChain();
 							channel.slots.push_back(slot.id);
 							slots.push_back(slot.id);
 							project.slots[slot.id] = std::move(slot);
@@ -1387,9 +2025,18 @@ namespace gnubase::engine
 				if (parameters.value("sourceEvents", std::string("keep")) == "mute" && parameters.contains("events"))
 					run("event.set", {{"events", parameters.at("events")}, {"mute", true}});
 				else if (parameters.value("sourceEvents", std::string("keep")) == "mute")
-					run("range.set",
-						{{"start", parameters.at("start")}, {"end", parameters.at("end")}, {"tracks", tracks},
-							{"mute", true}, {"whole", !render->splitSourceEvents}});
+					for (const auto& [delay, delayed] : render->delays)
+					{
+						// Where the events lie that play in the range: one from the project's start on has those too
+						// that a negative delay holds there.
+						const auto from = parameters.at("start").get<time::Samples>();
+						const time::Samples start = from == 0 ? 0 : std::max<time::Samples>(from - delay, 0);
+						const time::Samples end = parameters.at("end").get<time::Samples>() - delay;
+						if (end > start)
+							run("range.set",
+								{{"start", start}, {"end", end}, {"tracks", delayed}, {"mute", true},
+									{"whole", !render->splitSourceEvents}});
+					}
 				const std::string sources = parameters.value("sourceTracks", std::string("keep"));
 				if (parameters.value("hideSourceTracks", false) && sources != "remove")
 				{

@@ -72,8 +72,9 @@ namespace gnubase::ui
 		KeyEditor* keyEditor() { return m_keys.get(); }
 		// Runs when the drum editor's Map menu chooses Drum Map Setup (KeyEditor::setDrumMapSetup).
 		void setDrumMapSetup(std::function<void()> open);
-		// What the list editor's auditioning column (ListEditor), before the list editor shows, and the key editor's
-		// controller lanes' values (ControllerLanes) read the playback position from.
+		// What the list editor's auditioning column (ListEditor), before the list editor shows, the key editor's
+		// controller lanes' values (ControllerLanes) and the audio part editor's project cursor read the playback
+		// position from.
 		void setPlaybackPosition(std::function<int64_t()> read);
 		// How the list editor and the audio part editor run a UI command of their toolbars, such as edit.quantize of
 		// their Apply Quantize buttons: run(command, zone) runs it as a key command in the window and zone it is given
@@ -82,14 +83,35 @@ namespace gnubase::ui
 		{
 			m_commandRunner = std::move(run);
 		}
+		// How the audio part editor opens an event in the sample editor (AudioPartEditor), before the editor shows.
+		void setSampleEditorOpener(std::function<void(uint64_t)> open) { m_openSample = std::move(open); }
+		// Link Project and Lower Zone Editor Cursors (reference manual p. 89): on tells whether it is on, toggle
+		// switches it, changed runs when the editor's zoom or scroll moved the stretch shown, and shown runs after
+		// the editor shows its parts, so that the project window's stretch can be applied to them.
+		void setLinkCursors(std::function<bool()> on, std::function<void()> toggle, std::function<void()> changed,
+			std::function<void()> shown);
+		void refreshLinkCursors();
 		// The list editor, of an EditorPart::Editor while it shows the list editor.
 		ListEditor* listEditor() { return m_list.get(); }
 		// The audio part editor, of an EditorPart::Editor while it shows audio parts.
 		AudioPartEditor* audioPartEditor() { return m_audio.get(); }
 		// The pattern editor, of an EditorPart::Editor while it shows a pattern event.
 		PatternEditor* patternEditor() { return m_pattern.get(); }
+		// Edit > Delete with this editor focused (#3004): removes what is selected in its zone, a focus zone in it or
+		// null for the note display, the selected notes, controller events, list editor events or pattern steps. The
+		// audio part editor has nothing that it deletes.
+		void removeSelected(const Rml::Element* zone);
+		bool canRemove(const Rml::Element* zone) const;
 		// Activates the next or previous part of those shown, going round at the ends (reference manual p. 702).
 		void activatePart(bool next);
+		// MIDI > Repeat Loop (p. 1123): fills the active part up with the events of the editor's independent track
+		// loop (midi.repeatLoop), while that is on.
+		bool canRepeatLoop() const
+		{
+			return m_view.value("open", false) && m_view.value("trackLoop", false) &&
+				m_view.value("content", std::string("key")) != "audioPart";
+		}
+		void repeatLoop();
 		// Whether the element is in the editor's part of its window: the editor window's or the lower zone's.
 		bool owns(const Rml::Element* element) const;
 
@@ -119,7 +141,7 @@ namespace gnubase::ui
 		// Puts the rows into the Visibility tab: in place while it shows the same tracks with the same names, so that
 		// a double click whose first click changed the view still reaches the row it started on.
 		static void showVisibility(Rml::Element& list, const std::vector<VisibilityRow>& rows);
-		std::string chordName() const;
+		std::string chordText() const;
 		void voice(const std::string& key, const std::string& value);
 		std::string globalTracksRml() const;
 		void fillMenus();
@@ -146,6 +168,11 @@ namespace gnubase::ui
 		std::function<void()> m_drumMapSetup;
 		std::function<int64_t()> m_playbackPosition;
 		std::function<void(const std::string&, Rml::Element*)> m_commandRunner;
+		std::function<void(uint64_t)> m_openSample;
+		std::function<bool()> m_linkOn;
+		std::function<void()> m_linkToggle;
+		std::function<void()> m_linkChanged;
+		std::function<void()> m_linkShown;
 		engine::Json m_project = engine::Json::object();
 		uint64_t m_read = 0; // EngineBinding::handed() when m_project came
 		engine::Json m_view = engine::Json::object();

@@ -7,11 +7,14 @@
 
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/resampler.h"
-#include "engine/document/channelformat.h"
+#include "engine/document/clipframes.h"
 #include "engine/document/document.h"
+#include "engine/document/extensions.h"
+#include "engine/document/offlineprocessing.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/document/snap.h"
+#include "engine/document/warp.h"
 #include "engine/engine.h"
 #include "engine/media/backup.h"
 
@@ -171,32 +174,239 @@ namespace gnubase::engine
 			}
 		};
 
-		void processWarp(ClipWarp& warp, const ProcessRange& range, time::Samples length)
+		// How many frames the clip's warp plays a frame of audio for at a clip frame: the slope of map up to it.
+		double localSlope(const std::vector<dsp::WarpPoint>& map, double frame)
 		{
-			warp.gridStart = std::min(range.moveAnchor(warp.gridStart), std::max<time::Samples>(0, length - 1));
-			warp.beats.erase(std::remove_if(warp.beats.begin(), warp.beats.end(),
-								 [&](const BeatEdit& beat) { return range.contains(beat.frame); }),
-				warp.beats.end());
-			for (BeatEdit& beat : warp.beats)
-				beat.frame = range.moveAnchor(beat.frame);
-			warp.beats.erase(std::remove_if(warp.beats.begin(), warp.beats.end(), [&](const BeatEdit& beat)
-								 { return beat.frame <= warp.gridStart || beat.frame >= length; }),
-				warp.beats.end());
-			warp.markers.erase(std::remove_if(warp.markers.begin(), warp.markers.end(), [&](const WarpMarker& marker)
-								   { return range.contains(marker.position) || range.contains(marker.target); }),
-				warp.markers.end());
-			for (WarpMarker& marker : warp.markers)
+			const auto next = std::lower_bound(map.begin(), map.end(), frame,
+				[](const dsp::WarpPoint& point, double value) { return point.source < value; });
+			size_t index = static_cast<size_t>(next - map.begin());
+			if (index > 0)
+				--index;
+			index = std::min(index, map.size() - 2);
+			const dsp::WarpPoint& a = map[index];
+			const dsp::WarpPoint& b = map[index + 1];
+			return (b.target - a.target) / (b.source - a.source);
+		}
+
+		// How many frames the clip's warp plays a frame of audio for just after a clip frame: the slope of map at it.
+		double localSlopeAfter(const std::vector<dsp::WarpPoint>& map, double frame)
+		{
+			const auto next = std::upper_bound(map.begin(), map.end(), frame,
+				[](double value, const dsp::WarpPoint& point) { return value < point.source; });
+			size_t index = static_cast<size_t>(next - map.begin());
+			if (index > 0)
+				--index;
+			index = std::min(index, map.size() - 2);
+			const dsp::WarpPoint& a = map[index];
+			const dsp::WarpPoint& b = map[index + 1];
+			return (b.target - a.target) / (b.source - a.source);
+		}
+
+		// Markers sorted by position, with those outside the clip or not after the one before removed.
+		std::vector<WarpMarker> settledMarkers(std::vector<WarpMarker> markers, time::Samples length)
+		{
+			std::sort(markers.begin(), markers.end(), [](const WarpMarker& a, const WarpMarker& b)
+				{ return std::tie(a.position, a.target) < std::tie(b.position, b.target); });
+			std::vector<WarpMarker> kept;
+			WarpMarker before;
+			for (const WarpMarker& marker : markers)
 			{
-				marker.position = range.moveAnchor(marker.position);
-				marker.target = range.moveAnchor(marker.target);
+				if (marker.position <= 0 || marker.target <= 0 || marker.position >= length ||
+					marker.target >= length || marker.position <= before.position || marker.target <= before.target)
+					continue;
+				kept.push_back(marker);
+				before = marker;
 			}
-			warp.markers.erase(std::remove_if(warp.markers.begin(), warp.markers.end(),
-								   [&](const WarpMarker& marker)
-								   {
-									   return marker.position <= 0 || marker.target <= 0 || marker.position >= length ||
-										   marker.target >= length;
-								   }),
-				warp.markers.end());
+			return kept;
+		}
+
+		// Moves the definition grid's start and edited beats with the audio: in front of the edit they stay, behind it
+		// they move by the clip's change in length, and those inside replaced audio go, the grid start collapsing to
+		// the splice. Grid anchors are frames of what the clip's warp plays, not of the audio.
+		void moveGridAnchors(
+			ClipWarp& warp, double heardStart, double heardEnd, double delta, bool insertion, time::Samples length)
+		{
+			const auto moved = [&](double frame)
+			{
+				if (insertion)
+					return frame < heardStart ? frame : frame + delta;
+				if (frame < heardStart)
+					return frame;
+				if (frame < heardEnd)
+					return heardStart;
+				return frame + delta;
+			};
+			warp.gridStart = std::min<time::Samples>(
+				static_cast<time::Samples>(std::llround(moved(static_cast<double>(warp.gridStart)))),
+				std::max<time::Samples>(0, length - 1));
+			std::vector<BeatEdit> beats;
+			beats.reserve(warp.beats.size());
+			time::Samples previous = warp.gridStart;
+			for (const BeatEdit& edit : warp.beats)
+			{
+				const auto frame = static_cast<double>(edit.frame);
+				if (!insertion && frame >= heardStart && frame < heardEnd)
+					continue;
+				const auto next = static_cast<time::Samples>(std::llround(moved(frame)));
+				if (next > previous && next < length)
+				{
+					beats.push_back({edit.beat, next});
+					previous = next;
+				}
+			}
+			warp.beats = std::move(beats);
+		}
+
+		void processWarp(ClipWarp& warp, const ProcessRange& range, time::Samples oldLength, time::Samples length)
+		{
+			const std::vector<dsp::WarpPoint> old = clipWarpMap(warp, oldLength);
+			if (range.end == range.start)
+			{
+				// Insert Silence: markers at its start and end, as many frames apart in both, so the silence plays its
+				// own length and everything behind it moves by exactly that.
+				const auto start = static_cast<double>(range.start);
+				const double heardStart = dsp::warpTarget(old, start);
+				std::vector<WarpMarker> markers;
+				markers.reserve(warp.markers.size() + 2);
+				bool markerAtStart = false;
+				for (const WarpMarker& marker : warp.markers)
+				{
+					WarpMarker next = marker;
+					if (marker.position >= range.start)
+					{
+						next.position += range.inserted;
+						next.target += range.inserted;
+						markerAtStart = markerAtStart || marker.position == range.start;
+					}
+					markers.push_back(next);
+				}
+				const auto startTarget = static_cast<time::Samples>(std::llround(heardStart));
+				if (range.start > 0 && localSlope(old, start) != 1.0)
+					markers.push_back({range.start, startTarget});
+				if (localSlopeAfter(old, start) != 1.0 && !markerAtStart)
+					markers.push_back({range.start + range.inserted,
+						static_cast<time::Samples>(std::llround(heardStart + static_cast<double>(range.inserted)))});
+				warp.markers = settledMarkers(std::move(markers), length);
+				moveGridAnchors(warp, heardStart, heardStart, static_cast<double>(range.inserted), true, length);
+				warp.quantizeOrigin.reset();
+				warp.created.clear();
+				return;
+			}
+			const auto start = static_cast<double>(range.start);
+			const auto end = static_cast<double>(range.end);
+			const double heardStart = dsp::warpTarget(old, start);
+			const double heardEnd = dsp::warpTarget(old, end);
+			const time::Samples change = range.inserted - (range.end - range.start);
+			if (range.inserted == 0)
+			{
+				// Cut and Delete: markers in front stay, while markers behind move by the clip's change in length and
+				// keep their sections' stretch. Only the section between the splice and the first marker behind kept
+				// takes up the difference; if it would leave the real-time range, that marker goes and the next one,
+				// or the clip's end, is used. A marker at the splice keeps the audio in front playing as it did.
+				std::vector<WarpMarker> front;
+				std::vector<WarpMarker> behind;
+				bool markerAtStart = false;
+				for (const WarpMarker& marker : warp.markers)
+				{
+					if (marker.position <= range.start)
+					{
+						front.push_back(marker);
+						markerAtStart = markerAtStart || marker.position == range.start;
+					}
+					else if (marker.position >= range.end)
+					{
+						behind.push_back({static_cast<time::Samples>(marker.position + change),
+							static_cast<time::Samples>(marker.target + change)});
+					}
+				}
+				const dsp::StretchLimits limits = realtimeLimits(warp);
+				const double stretch = warp.stretch > 0.0 ? warp.stretch : 1.0;
+				std::vector<WarpMarker> keptBehind;
+				double tailSlope = 0.0;
+				bool hasTail = false;
+				if (range.start < length)
+				{
+					for (size_t i = 0; i < behind.size(); ++i)
+					{
+						const WarpMarker& marker = behind[i];
+						if (marker.position <= range.start || static_cast<double>(marker.target) <= heardStart ||
+							marker.position >= length || marker.target >= length)
+							continue;
+						const double slope = (static_cast<double>(marker.target) - heardStart) /
+							static_cast<double>(marker.position - range.start);
+						if (slope * stretch < limits.minRatio || slope * stretch > limits.maxRatio)
+							continue;
+						keptBehind.push_back(marker);
+						tailSlope = slope;
+						hasTail = true;
+						for (size_t j = i + 1; j < behind.size(); ++j)
+							if (behind[j].position > keptBehind.back().position &&
+								behind[j].target > keptBehind.back().target && behind[j].position < length &&
+								behind[j].target < length)
+								keptBehind.push_back(behind[j]);
+						break;
+					}
+					if (!hasTail)
+					{
+						// Even the clip's end would leave the range: the last section takes the difference.
+						tailSlope = (static_cast<double>(length) - heardStart) /
+							(static_cast<double>(length) - static_cast<double>(range.start));
+						hasTail = true;
+					}
+				}
+				std::vector<WarpMarker> markers = std::move(front);
+				if (!markerAtStart && range.start > 0 && hasTail && range.start < length && heardStart > 0.0 &&
+					heardStart < static_cast<double>(length) && std::abs(tailSlope - localSlope(old, start)) > 1e-12)
+					markers.push_back({range.start, static_cast<time::Samples>(std::llround(heardStart))});
+				markers.insert(markers.end(), keptBehind.begin(), keptBehind.end());
+				warp.markers = settledMarkers(std::move(markers), length);
+				moveGridAnchors(warp, heardStart, heardEnd, static_cast<double>(change), false, length);
+			}
+			else
+			{
+				// Paste: the pasted audio plays between two markers at the splice, and everything outside the splice
+				// keeps its timing unless the pasted section would leave the real-time range.
+				const double removedHeard = heardEnd - heardStart;
+				const auto delta = static_cast<double>(change);
+				const auto inserted = static_cast<double>(range.inserted);
+				const dsp::StretchLimits limits = realtimeLimits(warp);
+				const double stretch = warp.stretch > 0.0 ? warp.stretch : 1.0;
+				const double pastedHeard = std::clamp(
+					removedHeard + delta, limits.minRatio / stretch * inserted, limits.maxRatio / stretch * inserted);
+				const double slope = pastedHeard / inserted;
+				const double targetShift = pastedHeard - removedHeard;
+				const std::vector<WarpMarker> original = warp.markers;
+				std::vector<WarpMarker> markers;
+				markers.reserve(original.size() + 2);
+				WarpMarker before;
+				bool hasAtEnd = false;
+				for (const WarpMarker& marker : original)
+				{
+					const auto target = static_cast<double>(marker.target);
+					if (range.contains(marker.position) || (target >= heardStart && target < heardEnd))
+						continue;
+					WarpMarker next = marker;
+					if (marker.position >= range.end)
+					{
+						next.position += static_cast<time::Samples>(delta);
+						next.target = static_cast<time::Samples>(std::llround(target + targetShift));
+					}
+					if (next.position <= before.position || next.target <= before.target || next.position <= 0 ||
+						next.target <= 0 || next.position >= length || next.target >= length)
+						continue;
+					hasAtEnd = hasAtEnd || next.position == range.start + range.inserted;
+					markers.push_back(next);
+					before = next;
+				}
+				if (range.start > 0 && std::abs(localSlope(old, start) - slope) > 1e-12)
+					markers.push_back({range.start, static_cast<time::Samples>(std::llround(heardStart))});
+				if (range.start + range.inserted < length && !hasAtEnd &&
+					std::abs(localSlopeAfter(old, end) - slope) > 1e-12)
+					markers.push_back({range.start + range.inserted,
+						static_cast<time::Samples>(std::llround(heardStart + pastedHeard))});
+				warp.markers = settledMarkers(std::move(markers), length);
+				moveGridAnchors(warp, heardStart, heardEnd, delta, false, length);
+			}
 			warp.quantizeOrigin.reset();
 			warp.created.clear();
 		}
@@ -216,103 +426,14 @@ namespace gnubase::engine
 		{
 			time::Samples done = 0;
 			time::Samples total = 0;
+			double base = 0.0;
+			double span = 0.95;
 		};
 
-		// Bounded interleaved blocks, including short-read checks; the silent section needs no input file.
-		void writeSection(AudioFileWriter& writer, const MediaFile& media, time::Samples start, time::Samples end,
-			JobContext& job, ProcessProgress& progress, bool silence = false, const Json& draw = Json::object())
-		{
-			std::unique_ptr<AudioFileReader> reader;
-			if (!silence)
-			{
-				reader = AudioFileReader::open(media.path);
-				require(reader->info().channels == media.channels && reader->info().sampleRate == media.sampleRate,
-					"the audio file's format changed");
-				reader->seek(start);
-			}
-			constexpr size_t block = 65536;
-			std::vector<float> buffer(block * static_cast<size_t>(media.channels), 0.0F);
-			for (time::Samples at = start; at < end;)
-			{
-				job.checkCancelled();
-				const auto count = static_cast<size_t>(std::min<time::Samples>(block, end - at));
-				const size_t read = reader ? reader->read(buffer.data(), count) : count;
-				require(read != 0, "file ends before the requested range");
-				if (!draw.empty())
-					for (size_t frame = 0; frame < read; ++frame)
-						buffer[(frame * static_cast<size_t>(media.channels)) + draw.at("channel").get<size_t>()] =
-							draw.at("samples").at(static_cast<size_t>(at - start) + frame).get<float>();
-				writer.write(buffer.data(), read);
-				at += static_cast<time::Samples>(read);
-				progress.done += static_cast<time::Samples>(read);
-				job.progress(
-					0.95 * static_cast<double>(progress.done) / static_cast<double>(progress.total), media.path);
-			}
-		}
-
-		// Clipboard conversion is streamed on the job thread. Use the engine's default speaker arrangements;
-		// uncommon channel counts preserve matching channel indices and leave additional channels silent.
-		void writeClipboard(AudioFileWriter& writer, const MediaFile& media, const MediaFile& target, JobContext& job,
+		// Writes frames start to end of source into a new float WAV file in folder, for the audio clipboard.
+		MediaFile writeCopyFile(const MediaFile& source, time::Samples start, time::Samples end,
+			const std::filesystem::path& folder, JobContext& job, std::vector<std::string>& written,
 			ProcessProgress& progress)
-		{
-			if (media.sampleRate == target.sampleRate && media.channels == target.channels)
-			{
-				writeSection(writer, media, 0, media.length, job, progress);
-				return;
-			}
-			const auto reader = AudioFileReader::open(media.path);
-			require(reader->info().channels == media.channels && reader->info().sampleRate == media.sampleRate,
-				"the audio file's format changed");
-			constexpr size_t block = 65536;
-			const auto from = static_cast<size_t>(media.channels);
-			const auto to = static_cast<size_t>(target.channels);
-			std::vector<float> gains =
-				conversionGains(defaultFormat(media.channels), defaultFormat(target.channels), 1.0);
-			if (gains.empty())
-			{
-				gains.resize(from * to, 0.0F);
-				for (size_t channel = 0; channel < std::min(from, to); ++channel)
-					gains[(channel * from) + channel] = 1.0F;
-			}
-			Resampler resampler(media.sampleRate, target.sampleRate, media.channels, block);
-			std::vector<float> input(block * from);
-			std::vector<float> converted;
-			std::vector<float> mixed;
-			const auto write = [&]
-			{
-				job.checkCancelled();
-				const size_t frames = converted.size() / from;
-				mixed.assign(frames * to, 0.0F);
-				for (size_t out = 0; out < to; ++out)
-					for (size_t in = 0; in < from; ++in)
-						if (const float gain = gains[(out * from) + in]; gain != 0.0F)
-							for (size_t frame = 0; frame < frames; ++frame)
-								mixed[(frame * to) + out] += converted[(frame * from) + in] * gain;
-				if (frames != 0)
-					writer.write(mixed.data(), frames);
-				progress.done += static_cast<time::Samples>(frames);
-				job.progress(0.95 * static_cast<double>(progress.done) /
-						static_cast<double>(std::max<int64_t>(1, progress.total)),
-					media.path);
-				converted.clear();
-			};
-			for (time::Samples at = 0; at < media.length;)
-			{
-				job.checkCancelled();
-				const auto count = static_cast<size_t>(std::min<time::Samples>(block, media.length - at));
-				const size_t read = reader->read(input.data(), count);
-				require(read != 0, "file ends before the requested range");
-				resampler.process(input.data(), read, converted);
-				write();
-				at += static_cast<time::Samples>(read);
-			}
-			resampler.finish(converted);
-			write();
-		}
-
-		MediaFile writeProcessFile(const MediaFile& source, ProcessRange range, const MediaFile* paste,
-			const std::string& operation, const std::filesystem::path& folder, JobContext& job,
-			std::vector<std::string>& written, ProcessProgress& progress, const Json& draw = Json::object())
 		{
 			std::filesystem::create_directories(folder);
 			MediaFile output = source;
@@ -323,23 +444,26 @@ namespace gnubase::engine
 			options.sampleRate = source.sampleRate;
 			options.channels = source.channels;
 			const auto writer = AudioFileWriter::create(output.path, options);
-			if (operation == "copy")
+			const auto reader = AudioFileReader::open(source.path);
+			require(reader->info().channels == source.channels && reader->info().sampleRate == source.sampleRate,
+				"the audio file's format changed");
+			reader->seek(start);
+			constexpr size_t block = 65536;
+			std::vector<float> buffer(block * static_cast<size_t>(source.channels), 0.0F);
+			for (time::Samples at = start; at < end;)
 			{
-				writeSection(*writer, source, range.start, range.end, job, progress);
-				output.length = range.end - range.start;
+				job.checkCancelled();
+				const auto count = static_cast<size_t>(std::min<time::Samples>(block, end - at));
+				const size_t read = reader->read(buffer.data(), count);
+				require(read != 0, "file ends before the requested range");
+				writer->write(buffer.data(), read);
+				at += static_cast<time::Samples>(read);
+				progress.done += static_cast<time::Samples>(read);
+				const double fraction =
+					static_cast<double>(progress.done) / static_cast<double>(std::max<int64_t>(1, progress.total));
+				job.progress(progress.base + (progress.span * fraction), source.path);
 			}
-			else
-			{
-				writeSection(*writer, source, 0, range.start, job, progress);
-				if (operation == "draw")
-					writeSection(*writer, source, range.start, range.end, job, progress, false, draw);
-				else if (paste != nullptr)
-					writeClipboard(*writer, *paste, source, job, progress);
-				else if (range.inserted > 0)
-					writeSection(*writer, source, 0, range.inserted, job, progress, true);
-				writeSection(*writer, source, range.end, source.length, job, progress);
-				output.length = source.length - (range.end - range.start) + range.inserted;
-			}
+			output.length = end - start;
 			writer->close();
 			return output;
 		}
@@ -354,7 +478,7 @@ namespace gnubase::engine
 				{
 					if (affected(each))
 					{
-						require(!each.lock, "an affected audio event is locked");
+						require(!isLocked(project, each), "an affected audio event is locked");
 						require(!project.trackById.at(each.track).frozen, "an affected track is frozen");
 					}
 				});
@@ -375,153 +499,108 @@ namespace gnubase::engine
 			require(context.internal(), "only a Process job can apply its result");
 			require(context.call("project.revision").at("revision") == parameters.at("revision"),
 				"project changed meanwhile; process again");
-			AudioEvent& selected = project.audioEvents.at(parameters.at("event").get<ObjectId>());
+			const AudioEvent& selected = project.audioEvents.at(parameters.at("event").get<ObjectId>());
 			const ObjectId original = selected.clip;
 			const bool all = parameters.value("sharedCopies", std::string("all")) == "all";
 			checkProcess(project, selected, all);
-			Clip clip = project.clips.at(original);
-			ProcessRange range{parameters.at("start").get<time::Samples>(), parameters.at("end").get<time::Samples>(),
-				parameters.at("inserted").get<time::Samples>()};
+			const Clip old = project.clips.at(original);
+			const ObjectId sourceId = old.sourceMedia != 0 ? old.sourceMedia : old.media;
+			const MediaFile source = project.media.at(sourceId);
+			const time::Samples oldLength = project.media.at(old.media).length;
 			const Json& file = parameters.at("media");
 			MediaFile media{project.newId(), file.at("path").get<std::string>(), file.at("sampleRate").get<double>(),
-				file.at("channels").get<int>(), file.at("length").get<time::Samples>()};
-			if (parameters.at("operation") == "draw")
-				range = {media.length, media.length, 0}; // Sample replacement keeps every frame's position.
-			std::map<ObjectId, std::pair<time::Samples, time::Samples>> fadeEdges;
-			forEveryAudioEvent(project,
-				[&](const AudioEvent& event)
-				{
-					if (event.clip != original || (!all && event.id != selected.id))
-						return;
-					const EventSpan span = eventSpan(project, event);
-					const auto frame = [&](double samples)
-					{
-						return event.offset +
-							std::clamp<time::Samples>(
-								std::llround(eventFrames(project, event, samples)), 0, event.length);
-					};
-					fadeEdges[event.id] = {range.move(frame(static_cast<double>(event.fadeIn.length) * span.ratio)),
-						range.move(frame(eventSamples(project, event, static_cast<double>(event.length)) -
-							(static_cast<double>(event.fadeOut.length) * span.ratio)))};
-				});
+				file.at("channels").get<int>(), file.at("length").get<time::Samples>(), std::nullopt};
 			project.media[media.id] = media;
 			context.emit("media.added", {{"media", toJson(media)}});
-			clip.media = media.id;
-			if (parameters.at("operation") != "draw")
-				processWarp(clip.warp, range, media.length);
-			if (!all)
+			ObjectId pasteMedia = 0;
+			if (parameters.contains("pasteMedia"))
 			{
-				clip.id = project.newId();
-				selected.clip = clip.id;
-				for (ClipRegion& region : clip.regions)
-					region.id = project.newId();
+				const Json& pasted = parameters.at("pasteMedia");
+				const MediaFile added{project.newId(), pasted.at("path").get<std::string>(),
+					pasted.at("sampleRate").get<double>(), pasted.at("channels").get<int>(),
+					pasted.at("length").get<time::Samples>(), std::nullopt};
+				project.media[added.id] = added;
+				pasteMedia = added.id;
+				context.emit("media.added", {{"media", toJson(added)}});
 			}
-			for (ClipRegion& region : clip.regions)
+			std::vector<OfflineProcess> stack;
+			std::map<ObjectId, ObjectId> changedIds;
+			for (const Json& item : parameters.at("processes"))
 			{
-				region.start = range.move(region.start);
-				region.end = range.move(region.end);
-			}
-			clip.regions.erase(std::remove_if(clip.regions.begin(), clip.regions.end(),
-								   [](const ClipRegion& region) { return region.start >= region.end; }),
-				clip.regions.end());
-			std::sort(clip.regions.begin(), clip.regions.end(), [](const ClipRegion& a, const ClipRegion& b)
-				{ return std::tie(a.start, a.id) < std::tie(b.start, b.id); });
-			clip.hitpoints.erase(std::remove_if(clip.hitpoints.begin(), clip.hitpoints.end(), [&](const Hitpoint& point)
-									 { return point.position >= range.start && point.position < range.end; }),
-				clip.hitpoints.end());
-			for (Hitpoint& point : clip.hitpoints)
-				point.position =
-					point.position == range.start ? range.start + range.inserted : range.move(point.position);
-			const time::Samples oldLength = project.media.at(project.clips.at(original).media).length;
-			clip.fadeIn.length = range.move(clip.fadeIn.length);
-			clip.fadeOut.length = media.length - range.move(oldLength - clip.fadeOut.length);
-			if (clip.snapPoint.has_value())
-				clip.snapPoint = std::min(range.move(*clip.snapPoint), std::max<time::Samples>(0, media.length - 1));
-			project.clips[clip.id] = clip;
-			context.emit(all ? "clip.changed" : "clip.added", {{"clip", toJson(project, clip)}});
-			std::vector<ObjectId> removed;
-			forEveryEventAndPart(
-				project,
-				[&](AudioEvent& event, bool active)
+				OfflineProcess process = offlineProcessFromJson(item, 0);
+				if (pasteMedia != 0 && process.type == "paste")
 				{
-					if (event.clip != clip.id)
-						return;
-					const auto end = range.move(event.offset + event.length);
-					event.offset = range.move(event.offset);
-					event.length = end - event.offset;
-					if (event.length == 0)
-						removed.push_back(event.id);
-					const auto room = event.length > 0 ? fadeRoom(project, event) : 0;
-					if (parameters.at("operation") != "draw")
+					Json settings = Json::parse(process.settings);
+					if (settings.value("media", ObjectId{0}) == 0)
 					{
-						const auto [fadeInEnd, fadeOutStart] = fadeEdges.at(event.id);
-						const double ratio = project.sampleRate / media.sampleRate;
-						const auto played = [&](time::Samples frame)
-						{
-							return frame == end
-								? room
-								: std::llround(
-									  eventSamples(project, event, static_cast<double>(frame - event.offset)) / ratio);
-						};
-						event.fadeIn.length = std::clamp<time::Samples>(played(fadeInEnd), 0, room);
-						event.fadeOut.length =
-							std::clamp<time::Samples>(room - played(fadeOutStart), 0, room - event.fadeIn.length);
+						settings["media"] = pasteMedia;
+						process.settings = settings.dump();
 					}
-					event.crossfade.length = std::min(event.crossfade.length, room);
-					for (VolumePoint& point : event.volumeCurve)
-						point.position = std::min(range.move(point.position), media.length);
-					if (event.snapPoint)
-						event.snapPoint =
-							std::clamp(range.move(*event.snapPoint), event.offset, std::max(event.offset, end - 1));
-					event.quantizeOrigin.reset();
-					event.sliceOrigin.reset();
-					event.slicedFrom = 0;
-					require(eventSpan(project, event).end <= time::g_maxPosition,
-						"the edited event exceeds the project end");
-					if (active && event.length > 0)
-						context.emit("audioEvent.changed", {{"event", toJson(event)}});
-				},
-				[](const auto&, bool) {}, [](const auto&, bool) {});
-			for (const ObjectId id : removed)
-				if (project.audioEvents.count(id) != 0)
-					model.runEdit("event.remove", project, {{"events", {id}}}, context);
-			for (auto& [id, track] : project.trackById)
-			{
-				bool changed = false;
-				for (TrackVersion& version : track.versions)
-				{
-					for (const AudioEvent& event : version.audioEvents)
-						changed = changed || event.clip == clip.id;
-					version.audioEvents.erase(std::remove_if(version.audioEvents.begin(), version.audioEvents.end(),
-												  [](const AudioEvent& event) { return event.length == 0; }),
-						version.audioEvents.end());
 				}
-				if (changed)
-					context.emit("track.changed", {{"track", toJson(track)}});
+				const ObjectId oldId = process.id;
+				if (!all || process.id == 0)
+					process.id = project.newId();
+				if (oldId != 0)
+					changedIds[oldId] = process.id;
+				stack.push_back(std::move(process));
 			}
-			std::map<ObjectId, time::Samples> lengths;
-			forEveryAudioEvent(project,
-				[&](const AudioEvent& event)
+			require(!stack.empty(), "a sample editor edit needs its process");
+			const std::vector<ObjectId> oldMedia = offlineMediaIds(old.processes);
+			const std::vector<ObjectId> newMedia = offlineMediaIds(stack);
+			for (const ObjectId id : newMedia)
+				project.replacedMedia.erase(id);
+			for (const ObjectId id : oldMedia)
+				if (std::find(newMedia.begin(), newMedia.end(), id) == newMedia.end())
+					project.replacedMedia.insert(id);
+			OfflineMediaMap refs;
+			addOfflineMedia(refs, project, old.processes);
+			addOfflineMedia(refs, project, stack);
+			const OfflineFrames before(old.processes, source.length, source.sampleRate, &refs);
+			const bool draw = stack.back().type == "draw";
+			const OfflineProcess& edit = stack.back();
+			ProcessRange range;
+			const std::optional<double> editStart = before.resolve(edit.start);
+			const std::optional<double> editEnd = before.resolve(edit.end);
+			if (!editStart)
+				throw CommandError("the edited section is not in the clip anymore");
+			range.start = std::clamp<time::Samples>(std::llround(editStart.value()), 0, oldLength);
+			if (edit.type == "insertSilence")
+			{
+				range.end = range.start;
+				range.inserted = media.length - oldLength;
+			}
+			else
+			{
+				if (!editEnd)
+					throw CommandError("the edited section is not in the clip anymore");
+				range.end = std::clamp<time::Samples>(std::llround(editEnd.value()), range.start, oldLength);
+				if (edit.type == "paste")
+					range.inserted = media.length - oldLength + (range.end - range.start);
+				else if (draw)
+					range.inserted = range.end - range.start;
+				else
+					range.inserted = 0;
+			}
+			for (OfflineProcess& process : stack)
+				remapOfflinePositions(process, changedIds);
+			const FrameMove move{[range](time::Samples frame) { return range.move(frame); },
+				[range](time::Samples frame) { return range.moveAnchor(frame); },
+				[range](time::Samples frame) { return range.contains(frame); }};
+			const ObjectId clip = replaceClipMedia(project, model, context,
+				{original, all ? 0 : selected.id, media.id, draw ? nullptr : &move},
+				[&](Clip& changed)
 				{
-					if (event.clip == clip.id)
-						lengths[event.id] = fadeRoom(project, event);
+					if (!draw)
+						processWarp(changed.warp, range, oldLength, media.length);
+					// A new start or end of the file doesn't have the bounced one's fade.
+					if (range.start == 0)
+						changed.fadedIn = false;
+					if (range.end == oldLength)
+						changed.fadedOut = false;
+					changed.sourceMedia = sourceId;
+					changed.processes = stack;
 				});
-			forEveryEventAndPart(
-				project,
-				[&](AudioEvent& event, bool active)
-				{
-					const auto before = event.crossfade.outLength;
-					if (const auto from = lengths.find(event.crossfade.from); from != lengths.end())
-						event.crossfade.outLength = std::min(event.crossfade.outLength, from->second);
-					if (std::find(removed.begin(), removed.end(), event.crossfade.from) != removed.end())
-					{
-						event.crossfade = Crossfade();
-					}
-					if (active && before != event.crossfade.outLength)
-						context.emit("audioEvent.changed", {{"event", toJson(event)}});
-				},
-				[](const auto&, bool) {}, [](const auto&, bool) {});
-			return {{"clip", clip.id}, {"media", media.id}, {"length", media.length}};
+			return {{"clip", clip}, {"media", media.id}, {"length", media.length}};
 		}
 
 		void registerProcessCommands(ProjectModel& model, Engine& engine)
@@ -540,8 +619,8 @@ namespace gnubase::engine
 								 {"channels", integer}, {"length", integer}},
 					{"path", "sampleRate", "channels", "length"});
 			Json completion = properties;
-			completion.update(
-				{{"revision", integer}, {"inserted", integer}, {"media", mediaSchema}, {"clipboard", mediaSchema}});
+			completion.update({{"revision", integer}, {"inserted", integer}, {"media", mediaSchema},
+				{"clipboard", mediaSchema}, {"pasteMedia", mediaSchema}, {"processes", {{"type", "array"}}}});
 			const Json completionSchema =
 				objectSchema(completion, {"event", "operation", "start", "end", "revision", "inserted"});
 			const Json resultSchema =
@@ -574,7 +653,7 @@ namespace gnubase::engine
 						copied = std::make_shared<ProcessClipboard>();
 						const Json& file = parameters.at("clipboard");
 						copied->media = {0, file.at("path").get<std::string>(), file.at("sampleRate").get<double>(),
-							file.at("channels").get<int>(), file.at("length").get<time::Samples>()};
+							file.at("channels").get<int>(), file.at("length").get<time::Samples>(), std::nullopt};
 						copied->path = std::filesystem::u8path(copied->media.path);
 					}
 					Json result = parameters.at("operation") == "copy"
@@ -601,19 +680,30 @@ namespace gnubase::engine
 					"all copies, including inactive track versions. Sampler tracks and drum pads count as users too. "
 					"Without another user, omitting sharedCopies edits the clip in place and keeps its region ids. "
 					"Locked events/parts and frozen "
-					"tracks refuse edits. Grid points and warp anchors inside replaced audio are removed; surviving "
-					"anchors move with the samples and keep their beat numbers. Event fades follow played time "
-					"through the old and new warp. Paste converts to the target's "
+					"tracks refuse edits. Warp markers in front of the edit stay; a marker goes at the splice, at the "
+					"target where the edit's start is heard, when the stretch changes there. Markers behind move by "
+					"the clip's change in length in position and target and keep their sections' stretch; the section "
+					"between the splice and the next marker takes up the difference, and if that would leave the "
+					"real-time range, that marker is dropped for the next one or the clip's end, or the last section "
+					"takes the difference. The tempo stays; the grid start and edited beats in front of the edit "
+					"stay, those behind move by the change in length, and those inside replaced audio are removed, "
+					"the grid start collapsing to the splice. Insert Silence adds a marker at its start and one at "
+					"its end, as many frames apart in both, so the silence plays its own length and everything behind "
+					"it moves by that. Paste plays the pasted audio between markers at the splice, spanning the "
+					"replaced audio's heard length plus the clip's change in length, clamped to the real-time range, "
+					"with the last section taking the difference. Event fades follow played time through the old and "
+					"new warp. Paste converts to the "
+					"target's "
 					"sample rate and default speaker arrangement, using engine downmix gains and unity mono "
 					"duplication. "
-					"Unknown channel counts map by index with silent extra channels. Writes new "
-					"float WAV files in the media "
-					"folder (for a project without a file, the folder its recordings go to, refused without that "
-					"folder) as a cancellable job; returns job (its result: clip, media, length or "
-					"copied frames). One undo step "
-					"per edit; original files stay intact. Fails if the project changes during an "
-					"edit. Clipboard survives undo "
-					"and project changes. Not usable inside history.transaction.",
+					"Unknown channel counts map by index with silent extra channels. Each edit other than Copy adds a "
+					"process to the clip's offline processing stack (offline-processing.md) and renders the stack from "
+					"its source into new float WAV files in the media folder (for a project without a file, the folder "
+					"its recordings go to, refused without that folder) as a cancellable job; returns job (its result: "
+					"clip, media, length or copied frames). One undo step per edit; original files stay intact, and "
+					"removing the process brings the original audio back. A clip with an extension refuses the edits. "
+					"Fails if the project changes during an edit. Clipboard survives undo and project changes. Not "
+					"usable inside history.transaction.",
 					objectSchema(properties, {"event", "operation", "start", "end"}),
 					objectSchema({{"job", Jobs::schema()}}, {"job"}), false},
 				[&model, &engine, clipboard](CommandContext& context)
@@ -623,87 +713,168 @@ namespace gnubase::engine
 					const AudioEvent* event = eventOf(project, parameters.at("event").get<ObjectId>());
 					require(event != nullptr, "no audio event");
 					const Clip& clip = project.clips.at(event->clip);
-					const MediaFile source = project.media.at(clip.media);
+					const MediaFile played = project.media.at(clip.media);
 					const std::string operation = parameters.at("operation").get<std::string>();
 					const bool copy = operation == "copy";
 					ProcessRange range{
 						parameters.at("start").get<time::Samples>(), parameters.at("end").get<time::Samples>(), 0};
-					require(range.start < range.end && range.end <= source.length,
+					require(range.start < range.end && range.end <= played.length,
 						"range must lie within the clip, start before end");
 					if (operation == "draw")
 					{
 						require(
-							parameters.contains("channel") && parameters.at("channel").get<int64_t>() < source.channels,
+							parameters.contains("channel") && parameters.at("channel").get<int64_t>() < played.channels,
 							"draw requires a channel in the clip");
 						require(parameters.contains("samples") &&
 								parameters.at("samples").size() == static_cast<size_t>(range.end - range.start),
 							"draw sample count must match the range");
-						range.inserted = range.end - range.start;
 					}
 					else
 					{
 						require(!parameters.contains("samples") && !parameters.contains("channel"),
 							"samples and channel require draw");
 					}
-					if (!copy)
+					parameters["revision"] = context.call("project.revision").at("revision");
+					if (copy)
 					{
-						size_t copies = 0;
-						forEveryAudioEvent(
-							project, [&](const AudioEvent& each) { copies += each.clip == clip.id ? 1 : 0; });
-						forEverySamplerClip(project, [&](ObjectId id) { copies += id == clip.id ? 1 : 0; });
-						require(copies <= 1 || parameters.contains("sharedCopies"),
-							"choose sharedCopies: newVersion or all");
-						checkProcess(project, *event, parameters.value("sharedCopies", std::string("all")) == "all");
+						parameters["inserted"] = 0;
+						const std::filesystem::path folder = model.writeFolder();
+						require(!folder.empty(), "there is no folder for the processed audio: save the project first");
+						return engine.startJob("sampleEditor.process",
+							[source = played, range, folder = folder, parameters = std::move(parameters)](
+								JobContext& job) mutable
+							{
+								std::vector<std::string> written;
+								ProcessProgress progress{0, range.end - range.start};
+								try
+								{
+									job.progress(0.0, source.path);
+									job.checkCancelled();
+									parameters["clipboard"] = toJson(
+										writeCopyFile(source, range.start, range.end, folder, job, written, progress));
+									job.checkCancelled();
+									return job.command("sampleEditor.finishProcess", parameters);
+								}
+								catch (...)
+								{
+									removeFiles(written);
+									throw;
+								}
+							});
 					}
+					require(extensionOf(clip) == nullptr,
+						"the clip has an extension: remove it first (extension.remove) or make it permanent");
+					require(clipUsers(project, clip.id) <= 1 || parameters.contains("sharedCopies"),
+						"choose sharedCopies: newVersion or all");
+					checkProcess(project, *event, parameters.value("sharedCopies", std::string("all")) == "all");
 					const std::shared_ptr<ProcessClipboard> paste = operation == "paste" ? *clipboard : nullptr;
-					if (operation == "paste")
-					{
-						require(paste != nullptr, "the audio clipboard is empty");
-						range.inserted =
-							Resampler::outputLength(paste->media.length, paste->media.sampleRate, source.sampleRate);
-					}
+					require(operation != "paste" || paste != nullptr, "the audio clipboard is empty");
+					const MediaFile& source = project.media.at(clip.sourceMedia != 0 ? clip.sourceMedia : clip.media);
+					const OfflineMediaMap refs = offlineMedia(project, clip.processes);
+					const OfflineFrames frames(clip.processes, source.length, source.sampleRate, &refs);
+					OfflineProcess process;
+					process.type = operation;
 					if (operation == "insertSilence")
 					{
+						process.start = frames.toPosition(static_cast<double>(range.start));
+						process.end = process.start;
+						process.settings =
+							Json{{"length", range.end - range.start}, {"sampleRate", source.sampleRate}}.dump();
 						range.inserted = range.end - range.start;
 						range.end = range.start;
 					}
-					require(range.inserted <= time::g_maxPosition - (source.length - (range.end - range.start)),
+					else
+					{
+						process.start = frames.toPosition(static_cast<double>(range.start));
+						process.end = frames.toPosition(static_cast<double>(range.end));
+						if (operation == "draw")
+						{
+							std::vector<float> samples;
+							samples.reserve(static_cast<size_t>(range.end - range.start));
+							for (const Json& sample : parameters.at("samples"))
+								samples.push_back(sample.get<float>());
+							process.settings = Json{{"channel", parameters.at("channel").get<int64_t>()},
+								{"sampleRate", source.sampleRate}, {"length", static_cast<int64_t>(samples.size())},
+								{"samples",
+									encodeSampleData(
+										samples)}}.dump();
+						}
+						else if (operation == "paste")
+						{
+							process.settings = Json{{"media", 0}}.dump();
+							range.inserted = Resampler::outputLength(
+								paste->media.length, paste->media.sampleRate, source.sampleRate);
+						}
+						else
+						{
+							process.settings = "{}";
+						}
+					}
+					std::vector<OfflineProcess> stack = clip.processes;
+					stack.push_back(process);
+					OfflineMediaMap renderMedia = refs;
+					if (operation == "paste")
+						renderMedia[0] = paste->media;
+					require(OfflineFrames(stack, source.length, source.sampleRate, &renderMedia).length <=
+							time::g_maxPosition,
 						"the edited clip exceeds the maximum length");
 					parameters["start"] = range.start;
 					parameters["end"] = range.end;
 					parameters["inserted"] = range.inserted;
-					parameters["revision"] = context.call("project.revision").at("revision");
-					const auto folder = model.file().empty() ? unsavedMediaFolder(engine.settingsDirectory())
-															 : mediaFolderFor(std::filesystem::u8path(model.file()));
+					const std::filesystem::path folder = model.writeFolder();
 					require(!folder.empty(), "there is no folder for the processed audio: save the project first");
+					std::optional<OfflineRenderPrefix> prefix =
+						renderedPrefix(project, clip, stack, source, renderMedia);
 					return engine.startJob("sampleEditor.process",
-						[source = source, range, paste, operation = operation, folder = folder,
-							parameters = std::move(parameters)](JobContext& job) mutable
+						[&engine, source, played, stack = std::move(stack), folder = folder,
+							parameters = std::move(parameters), operation, range, paste,
+							renderMedia = std::move(renderMedia), prefix = std::move(prefix)](JobContext& job) mutable
 						{
-							std::vector<std::string> written;
-							time::Samples total = source.length - (range.end - range.start) + range.inserted;
-							if (operation == "copy")
-								total = range.end - range.start;
-							else if (operation == "cut")
-								total = source.length;
-							ProcessProgress progress{0, total};
+							std::vector<std::string> owned;
+							std::vector<std::string> rendered;
 							try
 							{
 								job.progress(0.0, source.path);
 								job.checkCancelled();
-								if (operation == "cut" || operation == "copy")
-									parameters["clipboard"] = toJson(writeProcessFile(
-										source, range, nullptr, "copy", folder, job, written, progress));
-								if (operation != "copy")
-									parameters["media"] = toJson(writeProcessFile(source, range,
-										paste ? &paste->media : nullptr, operation, folder, job, written, progress,
-										operation == "draw" ? parameters : Json::object()));
-								job.checkCancelled();
+								if (operation == "cut")
+								{
+									ProcessProgress progress{0, range.end - range.start};
+									progress.base = 0.0;
+									progress.span = 0.4;
+									parameters["clipboard"] = toJson(
+										writeCopyFile(played, range.start, range.end, folder, job, owned, progress));
+								}
+								if (operation == "paste")
+								{
+									std::filesystem::create_directories(folder);
+									const std::filesystem::path target = createFreeFile(folder, "Pasted Audio.wav");
+									std::error_code error;
+									std::filesystem::copy_file(paste->media.path, target,
+										std::filesystem::copy_options::overwrite_existing, error);
+									require(!error, "can't write the pasted audio: " + error.message());
+									owned.push_back(target.u8string());
+									MediaFile pasted = paste->media;
+									pasted.path = target.u8string();
+									renderMedia[0] = pasted;
+									parameters["pasteMedia"] =
+										Json{{"path", pasted.path}, {"sampleRate", pasted.sampleRate},
+											{"channels", pasted.channels}, {"length", pasted.length}};
+								}
+								const double base = operation == "cut" ? 0.4 : 0.0;
+								const double span = operation == "cut" ? 0.55 : 0.95;
+								const MediaFile output = renderProcesses(engine, job, source, stack, folder, rendered,
+									renderMedia, base, span, prefix ? &*prefix : nullptr);
+								parameters["media"] = toJson(output);
+								Json processes = Json::array();
+								for (const OfflineProcess& each : stack)
+									processes.push_back(toJson(each));
+								parameters["processes"] = std::move(processes);
 								return job.command("sampleEditor.finishProcess", parameters);
 							}
 							catch (...)
 							{
-								removeFiles(written);
+								removeFiles(owned);
+								removeFiles(rendered);
 								throw;
 							}
 						});

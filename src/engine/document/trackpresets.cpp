@@ -7,10 +7,14 @@
 
 #include "engine/audiofile/file.h"
 #include "engine/dawproject/dawproject.h"
+#include "engine/document/automationtrim.h"
 #include "engine/document/channelsettings.h"
 #include "engine/document/document.h"
 #include "engine/document/drumtrack.h"
+#include "engine/document/layered.h"
+#include "engine/document/modulators.h"
 #include "engine/document/projectmodel.h"
+#include "engine/document/renderinplace.h"
 #include "engine/document/samplertrack.h"
 #include "engine/document/serialize.h"
 #include "engine/document/trackversions.h"
@@ -172,9 +176,15 @@ namespace gnubase::engine
 					version = copyVersion(m_to, version, track.id);
 					// Real copies, as the active version's audio parts (copyEvents) and MIDI parts (copyPart) come in.
 					for (AudioPart& part : version.audioParts)
+					{
 						part.shared = 0;
+						part.group = group(part.group);
+					}
 					for (AudioEvent& event : version.audioEvents)
+					{
 						event.clip = clip(event.clip);
+						event.group = group(event.group);
+					}
 					for (MidiPart& part : version.midiParts)
 						copyPart(part);
 				}
@@ -230,11 +240,29 @@ namespace gnubase::engine
 					channel.input = bus(original.input, BusDirection::Input);
 					if (channel.input == 0)
 						channel.input = destination(original.input, false);
+					channel.inputChannel = singleInputChannel(m_to, channel);
 					channel.output = destination(original.output, false);
-					if (channel.output == 0 && original.output != 0 && channel.format != ChannelFormat::None)
-						channel.output = mainMix(m_to);
+					channel.directRouting.sideChainInputs[0] =
+						isSideChainDestination(m_to, channel.output) ? original.directRouting.sideChainInputs[0] : 0;
+					for (ObjectId& direct : channel.directRouting.destinations)
+						direct = destination(direct, false);
 					for (Send& send : channel.sends)
 						send.destination = destination(send.destination, true);
+					if (channel.format != ChannelFormat::None)
+					{
+						// The project's track of that name may host no plugin with a side-chain input (#74).
+						dropDestinations(channel, [this](ObjectId id) { return !isOutputDestination(m_to, id); });
+						if (channel.output == 0 && original.output != 0)
+							channel.output = mainMix(m_to);
+						if (!isSideChainDestination(m_to, channel.output))
+							channel.directRouting.sideChainInputs[0] = 0;
+						while (const std::optional<DirectRoutingRepeat> repeat = directRoutingRepeat(channel))
+							channel.directRouting.destinations[repeat->slot - 2] = 0;
+						for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
+							if (channel.directRouting.destinations[slot - 1] == 0)
+								channel.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
+						normalizeDirectRouting(channel.directRouting);
+					}
 					for (midi::EffectSlot& slot : channel.midiSends.slots)
 						slot.output = destination(slot.output, true);
 				}
@@ -246,6 +274,9 @@ namespace gnubase::engine
 
 			// The copy of each track copied, by its id in from.
 			const std::map<ObjectId, ObjectId>& copies() const { return m_copies; }
+
+			// The copy of each plugin slot copied, by its id in from.
+			const std::map<ObjectId, ObjectId>& slots() const { return m_slots; }
 
 			// The media files that were added, not the project's that the copies share.
 			const std::vector<ObjectId>& addedMedia() const { return m_addedMedia; }
@@ -264,6 +295,21 @@ namespace gnubase::engine
 					return 0;
 				Clip clip = original->second;
 				clip.media = media(clip.media);
+				if (clip.sourceMedia != 0)
+					clip.sourceMedia = media(clip.sourceMedia);
+				for (OfflineProcess& process : clip.processes)
+				{
+					if (process.type != "paste")
+						continue;
+					Json settings = Json::parse(process.settings, nullptr, false);
+					if (settings.is_discarded() || !settings.is_object() || !settings.contains("media"))
+						continue;
+					const ObjectId pasted = settings.value("media", ObjectId{0});
+					if (pasted == 0)
+						continue;
+					settings["media"] = m_from.media.count(pasted) != 0 ? media(pasted) : ObjectId{0};
+					process.settings = settings.dump();
+				}
 				for (const auto& [mine, other] : m_to.clips)
 					if (sameClip(clip, other))
 						return m_clips[id] = mine;
@@ -330,7 +376,9 @@ namespace gnubase::engine
 				}
 				// Routed in connect.
 				channel.input = original.input;
+				channel.inputChannel = original.inputChannel;
 				channel.output = original.output;
+				channel.directRouting.sideChainInputs[0] = original.directRouting.sideChainInputs[0];
 				channel.id = m_to.newId();
 				channel.track = track;
 				channel.sample = clip(original.sample, samplerPoolFolder); // a sampler's (#180), with the instrument
@@ -341,13 +389,16 @@ namespace gnubase::engine
 				channel.volume = std::min(channel.volume, m_to.maxVolume);
 				for (Send& send : channel.sends)
 					send.level = std::min(send.level, m_to.maxVolume);
+				for (CueSend& send : channel.cueSends)
+					send.level = std::min(send.level, m_to.maxVolume);
 				channel.monitor = false;
-				channel.recordEnable = false;
+				channel.recordEnable = channel.recordFollows = false;
 				channel.mute = false;
 				channel.solo = false;
 				channel.listen = false;
 				// The instrument's side-chain connections to the source project's channels stay there (#74).
-				channel.instrumentSideChain.clear();
+				channel.clearInstrumentSideChain();
+				channel.instrumentOutput = {};
 				if (m_options.settings)
 					for (const ObjectId id : original.slots)
 					{
@@ -358,7 +409,7 @@ namespace gnubase::engine
 						// side-chain connections to its channels (#74).
 						slot.splitLeft = 0;
 						slot.splitRight = 0;
-						slot.sideChain.clear();
+						slot.clearSideChain();
 						m_slots[id] = slot.id;
 						channel.slots.push_back(slot.id);
 						m_to.slots[slot.id] = std::move(slot);
@@ -378,6 +429,7 @@ namespace gnubase::engine
 						part.id = m_to.newId();
 						part.track = track;
 						part.shared = 0;
+						part.group = group(part.group);
 						parts[id] = part.id;
 						m_to.audioParts[part.id] = std::move(part);
 					}
@@ -400,6 +452,7 @@ namespace gnubase::engine
 					const auto part = parts.find(event.part);
 					event.part = part == parts.end() ? 0 : part->second;
 					event.clip = clip(event.clip);
+					event.group = group(event.group);
 					m_to.audioEvents[event.id] = event;
 				}
 				for (const auto& [id, original] : m_from.midiParts)
@@ -443,7 +496,8 @@ namespace gnubase::engine
 					{
 						AutomationPoint renumbered = point;
 						renumbered.id = m_to.newId();
-						if (lane.target.type == AutomationTargetType::Volume)
+						if (lane.target.type == AutomationTargetType::Volume ||
+							lane.target.type == AutomationTargetType::SendLevel)
 							renumbered.value = std::min(renumbered.value, m_to.maxVolume);
 						points[renumbered.id] = renumbered;
 					}
@@ -484,9 +538,21 @@ namespace gnubase::engine
 			void copyPart(MidiPart& part)
 			{
 				part.shared = 0;
+				part.group = group(part.group);
 				const auto pattern = m_patterns.find(part.pattern);
 				part.pattern = pattern == m_patterns.end() ? 0 : pattern->second;
 				renumber(m_to, part);
+			}
+
+			// The copies' own group for a group of the copied events and parts (#2908), on whichever of the tracks.
+			ObjectId group(ObjectId id)
+			{
+				if (id == 0)
+					return 0;
+				const auto [copy, added] = m_groups.try_emplace(id, 0);
+				if (added)
+					copy->second = m_to.newId();
+				return copy->second;
 			}
 
 			ObjectId media(ObjectId id)
@@ -573,6 +639,8 @@ namespace gnubase::engine
 					return copy->second;
 				if (const auto copy = m_busses.find(id); copy != m_busses.end())
 					return copy->second;
+				if (const auto copy = m_slots.find(id); copy != m_slots.end())
+					return copy->second;
 				const auto child = std::find_if(
 					m_from.busses.begin(), m_from.busses.end(), [id](const Bus& bus) { return bus.id == id; });
 				if (child != m_from.busses.end() && m_from.channels.count(child->parent) != 0)
@@ -610,6 +678,7 @@ namespace gnubase::engine
 			std::map<ObjectId, ObjectId> m_slots;
 			std::map<ObjectId, ObjectId> m_clips;
 			std::map<ObjectId, ObjectId> m_patterns;
+			std::map<ObjectId, ObjectId> m_groups;
 			std::map<ObjectId, ObjectId> m_media;
 			std::vector<ObjectId> m_addedMedia;
 		};
@@ -657,6 +726,18 @@ namespace gnubase::engine
 				copies.push_back(copy);
 			}
 			copier.connect();
+			const auto copyIn = [](const std::map<ObjectId, ObjectId>& made)
+			{
+				return [&made](ObjectId id) -> ObjectId
+				{
+					const auto copy = made.find(id);
+					return copy == made.end() ? 0 : copy->second;
+				};
+			};
+			copyLayered(from, to, copyIn(copier.copies()));
+			if (options.settings)
+				copyModulators(from, to, copyIn(copier.copies()), copyIn(copier.slots()));
+			to.instrumentNames.insert(from.instrumentNames.begin(), from.instrumentNames.end());
 			if (to.activeMarkerTrack == 0) // as a new marker track is
 				for (const ObjectId copy : copies)
 					if (to.trackById.at(copy).type == TrackType::Marker)
@@ -723,6 +804,12 @@ namespace gnubase::engine
 			file.busses.erase(std::remove_if(file.busses.begin(), file.busses.end(),
 								  [&project](const Bus& bus) { return project.channels.count(bus.parent) != 0; }),
 				file.busses.end());
+			// The inserts on the output busses (#2911) are no part of the tracks, as the busses' automation isn't.
+			for (Bus& bus : file.busses)
+			{
+				bus.slots.clear();
+				bus.preFaderSlots = g_maxSlots;
+			}
 			file.nextId = project.nextId;
 			const Copied copied = copyTracks(project, file, tracks, options, 0, 0);
 			if (skipped != nullptr)
@@ -899,7 +986,13 @@ namespace gnubase::engine
 					return true;
 				});
 			for (auto& [id, lane] : file.automation)
+			{
+				// The trim curve is kept apart from the points, so another position or a range would trim another
+				// part of the curve than the one it was written over: freeze it into the points first (#2485).
+				if (offset != 0 || range)
+					freezeLaneTrim(file, lane);
 				keepIf(lane.points, [&](AutomationPoint& point) { return keep(point.position); });
+			}
 		}
 
 		// The end of what the tracks hold, in samples from the project start: their events, parts, markers and
@@ -1067,9 +1160,14 @@ namespace gnubase::engine
 					project.slots.erase(slot);
 					keepIf(project.automation, [slot](const AutomationLane& lane)
 						{ return lane.target.type != AutomationTargetType::Plugin || lane.target.slot != slot; });
+					disconnectSideChain(project, inner, slot);
 				}
+				if (channel.instrument != old.instrument)
+					disconnectSideChain(project, inner, old.id);
 				channel.id = old.id;
 				channel.track = id;
+				if (lockedByFreeze(project, old)) // the freeze file has the track's
+					channel.delay = old.delay;
 				channel.mute = old.mute;
 				channel.solo = old.solo;
 				channel.listen = old.listen;
@@ -1081,9 +1179,15 @@ namespace gnubase::engine
 				project.channels[channel.id] = std::move(channel);
 				track.drumMap = source.drumMap;
 				track.articulationMap = source.articulationMap;
+				track.dynamicsMapping = source.dynamicsMapping;
 				// The copy's quick controls, which the copier moved to the inserts the track has now (p. 243).
 				track.quickControls = source.quickControls;
 				track.quickControlTracks = {};
+				// Its modulators, too.
+				keepIf(project.modulators, [id](const Modulator& modulator) { return modulator.track != id; });
+				for (Modulator& modulator : project.modulators)
+					if (modulator.track == copy)
+						modulator.track = id;
 			}
 			// Without automation, importing events or settings resets the track's (the note on Automation, p. 204).
 			if (options.automation || options.events || options.settings)
@@ -1103,11 +1207,14 @@ namespace gnubase::engine
 		// Gives a track the sound of a preset's track (reference manual pp. 238-240): its channel's sections, fader
 		// and pan, inserts, MIDI settings and instrument, and for MIDI and instrument tracks its color. Not its name,
 		// routing, sends, buttons or notes.
-		void applyPreset(const ProjectModel& model, Project& project, ObjectId id, const Project& preset,
+		bool applyPreset(const ProjectModel& model, Project& project, ObjectId id, const Project& preset,
 			ObjectId source, TrackCopier& copier, CommandContext& context)
 		{
 			Track& track = project.trackById.at(id);
 			const Track& original = preset.trackById.at(source);
+			const bool hadModulators = std::any_of(project.modulators.begin(), project.modulators.end(),
+				[id](const Modulator& modulator) { return modulator.track == id; });
+			keepIf(project.modulators, [id](const Modulator& modulator) { return modulator.track != id; });
 			if (track.type == TrackType::Midi || track.type == TrackType::Instrument)
 				track.color = original.color;
 			Channel& channel = project.channels.at(track.channel);
@@ -1130,6 +1237,8 @@ namespace gnubase::engine
 			if (preset.presetKeeps != "patch")
 				channel.midiChannel = sound.midiChannel;
 			channel.device = sound.device;
+			if (!lockedByFreeze(project, channel)) // else the freeze file has the track's
+				channel.delay = sound.delay;
 			channel.modifiers = sound.modifiers;
 			const Channel before = channel;
 			channel.midiInserts = sound.midiInserts;
@@ -1141,11 +1250,15 @@ namespace gnubase::engine
 			{
 				channel.sample = 0; // only the sampler plays one (#180), as with channel.set
 				channel.pads.clear();
+				channel.clearInstrumentSideChain();
+				disconnectSideChain(project, context, channel.id);
 			}
 			channel.instrument = sound.instrument;
 			channel.instrumentParameters = sound.instrumentParameters;
-			channel.settingsB = false; // the preset's settings are A
+			channel.instrumentState = sound.instrumentState; // a hosted instrument's (#73)
+			channel.settingsB = false;                       // the preset's settings are A
 			channel.otherParameters.reset();
+			channel.otherInstrumentState.reset();
 			if (sound.instrument == "sampler") // its sample, as copies take it (#1503)
 				channel.sample = copier.clip(sound.sample, samplerPoolFolder);
 			if (sound.instrument == "drumMachine") // the pads with their names and samples, as copies take them (#1361)
@@ -1183,6 +1296,7 @@ namespace gnubase::engine
 			context.emit("channel.changed", {{"channel", toJson(channel)}});
 			for (const ObjectId slot : channel.slots)
 				context.emit("plugin.added", {{"slot", model.describeSlot(project, slot)}});
+			return hadModulators;
 		}
 		const Channel& instrumentChannel(const Project& project, const Json& parameters)
 		{
@@ -1583,17 +1697,22 @@ namespace gnubase::engine
 				"replacing a preset of that name: of one track, or of several as a multi-track preset (p. 241), "
 				"which keeps them in the order of the track list, whatever the order of tracks. "
 				"Audio, instrument, MIDI, group and effect tracks have one: their channel's pre section, equalizer, "
-				"strip, fader, pan and inserts, their MIDI modifiers, inserts, sends, volume, pan, program, bank and "
-				"device, the MIDI channel (channel.set midiChannel), the instrument with its parameters "
+				"strip, fader, pan and inserts, their delay (which loading leaves on a track where a freeze locks it, "
+				"channel.set), MIDI modifiers, inserts, sends, volume, pan, program, bank and device, the MIDI channel "
+				"(channel.set midiChannel), the instrument with its parameters "
 				"and a drum machine's pads, the color, and the quick control assignments (quickControl.list, p. 243; "
-				"not those of other tracks' parameters). Presets are DAWproject files in the folder Track "
+				"not those of other tracks' parameters) and the modulators (modulator.list), which track.addFromPreset "
+				"adds. The folder of a layered instrument (layered.list) saves the "
+				"whole instrument: its folder, source and layers with their filters. Presets are DAWproject files in "
+				"the folder Track "
 				"Presets in the user settings' folder, with the media files of a sampler's and drum pads' samples in "
 				"them; a file that is missing is referred to where it was (missing). keep: of the MIDI tracks' MIDI "
 				"channel and "
 				"patch (program and bank) only the channel or only the patch (p. 238), the other left at its default, "
 				"which loading the preset leaves as the track has it; without it both. Refused without a MIDI track "
 				"among tracks. Changes nothing in the project. "
-				"Returns the preset's file and the media files that are missing.",
+				"Announces track.presetsChanged with name. Returns the preset's file and the media files that are "
+				"missing.",
 				objectSchema({{"tracks", idsSchema}, {"name", stringSchema},
 								 {"keep", {{"type", "string"}, {"enum", {"channel", "patch"}}}}},
 					{"tracks", "name"}),
@@ -1605,27 +1724,34 @@ namespace gnubase::engine
 				const std::string problem = fileNameProblem(name);
 				require(problem.empty(), problem);
 				const Project& project = model.project();
-				const std::vector<ObjectId> tracks = ids(parameters.at("tracks"));
+				std::vector<ObjectId> tracks = ids(parameters.at("tracks"));
 				for (const ObjectId id : tracks)
 				{
 					const auto track = project.trackById.find(id);
 					require(track != project.trackById.end(), "no track " + std::to_string(id));
-					require(presettable(track->second.type),
+					require(presettable(track->second.type) || isLayeredFolder(project, id),
 						std::string(trackTypeName(track->second.type)) +
-							" tracks have no track presets: audio, instrument, MIDI, group and effect tracks have");
+							" tracks have no track presets: audio, instrument, MIDI, group and effect tracks have, "
+							"and the folder of a layered instrument");
 				}
+				// A layered instrument's source comes along where it is outside the folder (#1854).
+				for (const LayeredInstrument& layered : project.layered)
+					if (std::count(tracks.begin(), tracks.end(), layered.folder) != 0 &&
+						std::count(tracks.begin(), tracks.end(), layered.source) == 0)
+						tracks.push_back(layered.source);
 				const std::string keep = parameters.value("keep", std::string());
 				require(keep.empty() || keep == "channel" || keep == "patch", "keep is channel or patch");
 				require(keep.empty() ||
 						std::any_of(tracks.begin(), tracks.end(),
 							[&project](ObjectId id) { return project.trackById.at(id).type == TrackType::Midi; }),
 					"keep is for MIDI tracks, and none of tracks is a MIDI track");
-				Project preset = tracksFile(project, tracks, {false, true, false});
+				Project preset = tracksFile(model.asSaved(), tracks, {false, true, false});
 				preset.presetKeeps = keep;
 				for (auto& [id, channel] : preset.channels)
 				{
 					channel.settingsB = false; // the settings it plays are the preset's A, for every preset command
 					channel.otherParameters.reset();
+					channel.otherInstrumentState.reset();
 					const auto track = preset.trackById.find(channel.track);
 					if (track == preset.trackById.end() || track->second.type != TrackType::Midi)
 						continue;
@@ -1641,6 +1767,7 @@ namespace gnubase::engine
 				}
 				const fs::path file = presetFile(engine, name);
 				Json missing = save(preset, file, true); // with the samples (#1503)
+				context.emit("track.presetsChanged", {{"name", name}});
 				return Json{{"file", file.u8string()}, {"missing", std::move(missing)}};
 			});
 		engine.registerCommand(
@@ -1690,19 +1817,72 @@ namespace gnubase::engine
 				}
 				return Json{{"presets", std::move(presets)}};
 			});
+		engine.registerCommand(
+			{"track.renamePreset", 1,
+				"Renames the user track preset name to newName, which no other preset may have. Changes no project or "
+				"history. Announces track.presetsChanged with newName as name.",
+				objectSchema({{"name", stringSchema}, {"newName", stringSchema}}, {"name", "newName"}),
+				objectSchema(Json::object()), false},
+			[&engine](CommandContext& context)
+			{
+				const auto name = context.parameters().at("name").get<std::string>();
+				const auto newName = context.parameters().at("newName").get<std::string>();
+				const std::string problem = pathNameProblem(name);
+				require(problem.empty(), problem);
+				std::error_code error;
+				const fs::path file = presetFile(engine, name);
+				require(fs::is_regular_file(file, error), "there is no track preset " + name);
+				const std::string targetProblem = fileNameProblem(newName);
+				require(targetProblem.empty(), targetProblem);
+				const fs::path renamed = presetFile(engine, newName);
+				if (name == newName)
+					return Json::object();
+				// Where the file system ignores letter case, a change of case only finds the preset itself.
+				require(!fs::exists(renamed, error) || fs::equivalent(file, renamed, error),
+					"there already is a track preset " + newName);
+				fs::rename(file, renamed, error);
+				require(!error, "cannot rename the track preset: " + error.message());
+				context.emit("track.presetsChanged", {{"name", newName}});
+				return Json::object();
+			});
+		engine.registerCommand(
+			{"track.removePreset", 1,
+				"Removes the user track preset name from the library. Changes no project or history. Announces "
+				"track.presetsChanged with name.",
+				objectSchema({{"name", stringSchema}}, {"name"}), objectSchema(Json::object()), false},
+			[&engine](CommandContext& context)
+			{
+				const auto name = context.parameters().at("name").get<std::string>();
+				const std::string problem = pathNameProblem(name);
+				require(problem.empty(), problem);
+				const fs::path file = presetFile(engine, name);
+				std::error_code error;
+				require(fs::is_regular_file(file, error), "there is no track preset " + name);
+				fs::remove(file, error);
+				require(!error, "cannot remove the track preset: " + error.message());
+				context.emit("track.presetsChanged", {{"name", name}});
+				return Json::object();
+			});
 		model.addEdit(engine,
 			{"track.loadPreset", 1,
 				"Gives tracks the sound of a track preset (Load Track Preset, reference manual pp. 239-243), in one "
 				"undo step: what track.savePreset keeps, not their names, routing, sends or buttons. Their inserts are "
-				"replaced by copies of the preset's, the automation of the plugins they had goes with them. The "
+				"replaced by copies of the preset's, the automation of the plugins they had goes with them, and their "
+				"modulators are replaced by copies of the preset's, with connections to the track's inserts and "
+				"parameters, a trigger track and side-chain sources that the preset has among its tracks remapped to "
+				"the tracks' copies; a side-chain source that would make a routing loop with the tracks' routing or "
+				"the preset's other side-chain sources is left out. The "
 				"tracks must be as many as the preset's, and of the same types in the same order: the first of tracks "
-				"gets the sound of the preset's top track, and so on. Faders above the project's fader top come down "
-				"to it. A sampler's sample and a drum machine's pads with their names and samples come along, their "
+				"gets the sound of the preset's top track, and so on. A preset with an instrument is refused for a "
+				"return that plays another instrument's output (instrument.setOutputActive). Faders above the "
+				"project's fader top come down "
+				"to it. A layered instrument's preset is refused: track.addFromPreset adds it. A sampler's sample and "
+				"a drum machine's pads with their names and samples come along, their "
 				"clips into the pool unless it has the same ones, their files shared with the project's that have the "
 				"same audio, and the lanes of a drum track's patterns take the "
-				"pads' names. Emits track.changed, channel.changed, plugin.removed, plugin.added, media.added, "
-				"poolFolder.added (a drum pad's clips go into the pool folder Drum Machine), clip.added and "
-				"pattern.changed.",
+				"pads' names. Emits track.changed, channel.changed, plugin.removed, plugin.added, modulators.changed, "
+				"media.added, poolFolder.added (a drum pad's clips go into the pool folder Drum Machine), clip.added "
+				"and pattern.changed.",
 				objectSchema({{"tracks", idsSchema}, {"name", stringSchema}}, {"tracks", "name"}), tracksResult, false},
 			"Load track preset",
 			[&model, &engine](Project& project, CommandContext& context)
@@ -1710,6 +1890,8 @@ namespace gnubase::engine
 				const Json& parameters = context.parameters();
 				const std::string name = parameters.at("name").get<std::string>();
 				const Project preset = loadPreset(engine, name);
+				require(preset.layered.empty(),
+					"the track preset " + name + " is a layered instrument: track.addFromPreset adds it");
 				const std::vector<ObjectId> sources = preset.trackOrder();
 				const std::vector<ObjectId> tracks = ids(parameters.at("tracks"));
 				require(tracks.size() == sources.size(),
@@ -1723,12 +1905,49 @@ namespace gnubase::engine
 					require(track->second.type == type,
 						"track " + std::to_string(tracks[i]) + " is not of the type " + trackTypeName(type) +
 							" that the preset has there: presets go to tracks of their types, in their order");
+					// A return that plays another instrument's output loads none, as with channel.set (#73).
+					const Track& source = preset.trackById.at(sources[i]);
+					require(source.channel == 0 || preset.channels.at(source.channel).instrument.empty() ||
+							project.channels.at(track->second.channel).instrumentOutput.channel == 0,
+						"channel " + std::to_string(track->second.channel) + " plays an output of another instrument");
 				}
 				// The clips the preset's sampler and drum pads play come into the pool, unless the project has them.
 				const ObjectId firstNew = project.nextId;
 				TrackCopier copier(preset, project, {}, 0, nullptr);
+				bool removedModulators = false;
 				for (size_t i = 0; i < tracks.size(); ++i)
-					applyPreset(model, project, tracks[i], preset, sources[i], copier, context);
+					removedModulators = applyPreset(model, project, tracks[i], preset, sources[i], copier, context) ||
+						removedModulators;
+				std::map<ObjectId, ObjectId> trackCopies;
+				std::map<ObjectId, ObjectId> slotCopies;
+				for (size_t i = 0; i < tracks.size(); ++i)
+				{
+					trackCopies[sources[i]] = tracks[i];
+					const Track& fromTrack = preset.trackById.at(sources[i]);
+					const Track& toTrack = project.trackById.at(tracks[i]);
+					if (fromTrack.channel == 0 || toTrack.channel == 0)
+						continue;
+					const Channel& fromChannel = preset.channels.at(fromTrack.channel);
+					const Channel& toChannel = project.channels.at(toTrack.channel);
+					if (fromChannel.slots.size() != toChannel.slots.size())
+						continue;
+					for (size_t slot = 0; slot < fromChannel.slots.size(); ++slot)
+						slotCopies[fromChannel.slots[slot]] = toChannel.slots[slot];
+				}
+				const bool copiedModulators = copyModulators(
+					preset, project,
+					[&trackCopies](ObjectId id) -> ObjectId
+					{
+						const auto found = trackCopies.find(id);
+						return found == trackCopies.end() ? ObjectId{0} : found->second;
+					},
+					[&slotCopies](ObjectId id) -> ObjectId
+					{
+						const auto found = slotCopies.find(id);
+						return found == slotCopies.end() ? ObjectId{0} : found->second;
+					});
+				if (removedModulators || copiedModulators)
+					context.emit("modulators.changed", {{"modulators", modulatorsJson(project)}});
 				for (const ObjectId media : copier.addedMedia())
 					context.emit("media.added", {{"media", toJson(project.media.at(media))}});
 				for (auto folder = project.poolFolders.lower_bound(firstNew); folder != project.poolFolders.end();
@@ -1767,8 +1986,9 @@ namespace gnubase::engine
 				"project. The project's sample rate, tempo, time signatures, fader top and busses come along so that "
 				"positions, volumes and routing mean the same. Child destinations follow exported parents. "
 				"copyMedia (default true) copies the media files into "
-				"the archive, otherwise it refers to them where they are; those that are missing it refers to where "
-				"they were (missing). Marker and ruler tracks can be exported; "
+				"the archive, otherwise it refers to them where they are, and they are no new files "
+				"(project.newFiles) any more; those that are missing it refers to where they were (missing). "
+				"Marker and ruler tracks can be exported; "
 				"tempo, signature, arranger, transpose, chord and VCA tracks not yet: listed, also inside a listed "
 				"folder, they are refused, otherwise they stay behind. Changes nothing in the project. Returns the "
 				"file, the tracks that stayed behind (skipped) and the media files that are missing.",
@@ -1782,8 +2002,11 @@ namespace gnubase::engine
 				const Json& parameters = context.parameters();
 				const fs::path file = fs::u8path(parameters.at("path").get<std::string>());
 				Json skipped;
-				Json missing = save(tracksFile(model.project(), ids(parameters.at("tracks")), {}, &skipped), file,
-					parameters.value("copyMedia", true));
+				const bool copyMedia = parameters.value("copyMedia", true);
+				const Project archive = tracksFile(model.asSaved(), ids(parameters.at("tracks")), {}, &skipped);
+				Json missing = save(archive, file, copyMedia);
+				if (!copyMedia)
+					model.keepUsedFiles(archive); // it refers to them where they are
 				return Json{
 					{"file", file.u8string()}, {"skipped", std::move(skipped)}, {"missing", std::move(missing)}};
 			});

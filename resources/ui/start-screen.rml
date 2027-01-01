@@ -160,7 +160,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="start.title">
+<body data-i18n-help="help.dialog.startScreen" data-i18n-document-title="start.title">
 	<dialog id="start-screen">
 		<div class="dialog-titlebar" data-i18n="start.title"/>
 		<div class="columns" id="start-columns"><!-- the lists of the Projects page, in hub.projectsPageOrder's order --></div>

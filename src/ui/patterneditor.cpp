@@ -4,10 +4,12 @@
 #include "engine/midi/chords.h"
 #include "engine/midi/quantizesettings.h"
 #include "ui/cursors.h"
+#include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
@@ -17,6 +19,7 @@
 #include <cmath>
 #include <iterator>
 #include <optional>
+#include <utility>
 
 namespace gnubase::ui
 {
@@ -24,24 +27,48 @@ namespace gnubase::ui
 
 	namespace
 	{
-		constexpr std::array<Rml::EventId, 5> g_events = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
-			Rml::EventId::Click, Rml::EventId::Dblclick, Rml::EventId::Keydown};
+		constexpr std::array<Rml::EventId, 6> g_events = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
+			Rml::EventId::Click, Rml::EventId::Dblclick, Rml::EventId::Keydown, Rml::EventId::Change};
 
 		constexpr std::array<std::pair<const char*, const char*>, 3> g_modes = {{
-			{"drum", "Drum"},
-			{"mono", "Mono"},
-			{"poly", "Poly"},
+			{"drum", "pattern.modeDrum"},
+			{"mono", "pattern.modeMono"},
+			{"poly", "pattern.modePoly"},
 		}};
 
 		constexpr std::array<std::pair<const char*, const char*>, 2> g_tools = {{
-			{"select", "Step Selection"},
-			{"draw", "Draw"},
+			{"select", "pattern.toolSelect"},
+			{"draw", "pattern.toolDraw"},
 		}};
 
 		constexpr std::array<std::pair<const char*, const char*>, 3> g_directions = {{
-			{"forward", "Forward"},
-			{"backward", "Backward"},
-			{"alternating", "Alternating"},
+			{"forward", "pattern.forward"},
+			{"backward", "pattern.backward"},
+			{"alternating", "pattern.alternating"},
+		}};
+
+		// The instruments of drum Randomization (p. 906), as pattern.generate names them and their text ids.
+		constexpr std::array<std::pair<const char*, const char*>, 8> g_instruments = {{
+			{"kick", "pattern.instrumentKick"},
+			{"snare", "pattern.instrumentSnare"},
+			{"lowTom", "pattern.instrumentLowTom"},
+			{"midTom", "pattern.instrumentMidTom"},
+			{"highTom", "pattern.instrumentHighTom"},
+			{"cymbal", "pattern.instrumentCymbal"},
+			{"openHiHat", "pattern.instrumentOpenHiHat"},
+			{"closedHiHat", "pattern.instrumentClosedHiHat"},
+		}};
+
+		// The predefined melodic shapes (pp. 908-909), as pattern.generate names them and their text ids.
+		constexpr std::array<std::pair<const char*, const char*>, 8> g_shapes = {{
+			{"up", "pattern.shapeUp"},
+			{"down", "pattern.shapeDown"},
+			{"upDown", "pattern.shapeUpDown"},
+			{"downUp", "pattern.shapeDownUp"},
+			{"zigzag", "pattern.shapeZigzag"},
+			{"steps", "pattern.shapeSteps"},
+			{"peak", "pattern.shapePeak"},
+			{"valley", "pattern.shapeValley"},
 		}};
 
 		constexpr std::array<int, 9> g_lengths = {4, 8, 12, 16, 24, 32, 48, 64, 128};
@@ -52,7 +79,7 @@ namespace gnubase::ui
 		struct Parameter
 		{
 			const char* name;
-			const char* label;
+			const char* labelId;
 			double low;
 			double high;
 			double fallback;
@@ -60,12 +87,12 @@ namespace gnubase::ui
 		};
 
 		constexpr std::array<Parameter, 6> g_parameters = {{
-			{"velocity", "Velocity", 1.0, 127.0, 100.0, true},
-			{"repeats", "Repeats", 1.0, 10.0, 1.0, true},
-			{"offset", "Offset", -0.5, 0.5, 0.0, false},
-			{"probability", "Probability", 0.0, 1.0, 1.0, false},
-			{"velocityVariance", "Velocity Variance", 0.0, 1.0, 0.0, false},
-			{"gate", "Gate", 0.01, 1.0, 1.0, false},
+			{"velocity", "pattern.velocity", 1.0, 127.0, 100.0, true},
+			{"repeats", "pattern.repeats", 1.0, 10.0, 1.0, true},
+			{"offset", "pattern.offset", -0.5, 0.5, 0.0, false},
+			{"probability", "pattern.probability", 0.0, 1.0, 1.0, false},
+			{"velocityVariance", "pattern.velocityVariance", 0.0, 1.0, 0.0, false},
+			{"gate", "pattern.gate", 0.01, 1.0, 1.0, false},
 		}};
 
 		// Melodic mode shows at least these pitches, C2 to C4.
@@ -119,7 +146,15 @@ namespace gnubase::ui
 			const std::string& label, bool checked = false)
 		{
 			return R"(<button class=")" + classes + (checked ? " checked" : "") + "\" " + attributes + R"( title=")" +
-				title + R"(">)" + encode(label) + "</button>";
+				encode(title) + R"(">)" + encode(label) + "</button>";
+		}
+
+		// A button whose text is user or engine data, such as a pattern or note value's name.
+		std::string userButton(const std::string& classes, const std::string& attributes, const std::string& title,
+			const std::string& label, bool checked = false)
+		{
+			return R"(<button class=")" + classes + (checked ? " checked" : "") + "\" " + attributes + R"( title=")" +
+				encode(title) + R"("><span data-i18n-user="">)" + encode(label) + "</span></button>";
 		}
 
 		Json newStep(int index)
@@ -127,25 +162,46 @@ namespace gnubase::ui
 			return {{"index", index}, {"length", 1}, {"velocity", 100}, {"repeats", 1}, {"offset", 0.0},
 				{"probability", 1.0}, {"velocityVariance", 0.0}, {"gate", 1.0}};
 		}
+
+		std::string inspectorRow(const std::string& label, const std::string& control)
+		{
+			return R"(<div class="inspector-row"><span class="inspector-label">)" + encode(label) + "</span>" +
+				control + "</div>";
+		}
+
+		std::string valueFieldControl(
+			const std::string& label, const std::string& setting, int value, int low, int high)
+		{
+			return R"(<valuefield pattern-setting=")" + setting + R"(" min=")" + std::to_string(low) + R"(" max=")" +
+				std::to_string(high) + R"(" step="1" decimals="0" value=")" + std::to_string(value) + R"(" title=")" +
+				encode(label) + R"("/>)";
+		}
+
+		std::string fieldRow(const std::string& label, const std::string& setting, int value, int low, int high)
+		{
+			return inspectorRow(label, valueFieldControl(label, setting, value, low, high));
+		}
 	}
 
-	PatternEditor::PatternEditor(EngineBinding& binding, Rml::Element& root, std::string view)
-		: m_binding(binding), m_root(root.GetObserverPtr()), m_name(std::move(view))
+	PatternEditor::PatternEditor(
+		EngineBinding& binding, const StringTable& strings, Rml::Element& root, std::string view)
+		: m_binding(binding), m_strings(strings), m_stepOwner(binding.stepOwner("pattern editor")),
+		  m_root(root.GetObserverPtr()), m_name(std::move(view))
 	{
 		// The menus go into the body, so that no zone clips them.
 		Rml::ElementDocument* document = root.GetOwnerDocument();
 		std::string lengths;
 		for (const int length : g_lengths)
 			lengths += R"(<menuitem type="toggle" length=")" + std::to_string(length) + R"(">)" +
-				std::to_string(length) + " Steps</menuitem>";
+				encode(m_strings.plural("pattern.steps", static_cast<uint64_t>(length))) + "</menuitem>";
 		std::string resolutions;
 		for (const char* resolution : g_resolutions)
-			resolutions += std::string(R"(<menuitem type="toggle" resolution=")") + resolution + R"(">)" + resolution +
-				"</menuitem>";
+			resolutions += std::string(R"(<menuitem type="toggle" resolution=")") + resolution +
+				R"(" data-i18n-user="">)" + resolution + "</menuitem>";
 		std::string directions;
-		for (const auto& [direction, label] : g_directions)
-			directions +=
-				std::string(R"(<menuitem type="toggle" direction=")") + direction + R"(">)" + label + "</menuitem>";
+		for (const auto& [direction, labelId] : g_directions)
+			directions += std::string(R"(<menuitem type="toggle" direction=")") + direction + R"(">)" +
+				encode(m_strings.text(labelId)) + "</menuitem>";
 		for (const std::string& rml :
 			{std::string(R"(<menu id="pattern-menu"/>)"), R"(<menu id="pattern-length-menu">)" + lengths + "</menu>",
 				R"(<menu id="pattern-resolution-menu">)" + resolutions + "</menu>",
@@ -451,6 +507,7 @@ namespace gnubase::ui
 				m_sent = nullptr;
 				if (m_gesture == Gesture::None)
 					load();
+				flushEuclidean();
 			});
 	}
 
@@ -490,6 +547,7 @@ namespace gnubase::ui
 				}
 				if (m_gesture == Gesture::None)
 					load();
+				flushEuclidean();
 			});
 	}
 
@@ -647,24 +705,30 @@ namespace gnubase::ui
 			if (event.GetId() == Rml::EventId::Keyup || event.GetCurrentElement() == m_keys.get())
 				break;
 			const auto key = static_cast<Rml::Input::KeyIdentifier>(event.GetParameter<int>("key_identifier", 0));
-			if ((key == Rml::Input::KI_DELETE || key == Rml::Input::KI_BACK) && !m_selection.empty() &&
-				m_pattern.is_object())
+			if ((key == Rml::Input::KI_DELETE || key == Rml::Input::KI_BACK) && canRemove())
 			{
-				if (!waiting())
-				{
-					for (const auto& [pitch, index] : std::set<std::pair<int, int>>(m_selection))
-						removeStep(pitch, index);
-					m_changed = false;
-					sendLanes("Delete steps");
-					refresh();
-				}
+				removeSelected();
 				event.StopPropagation();
 			}
 			break;
 		}
+		case Rml::EventId::Change:
+			change(event);
+			break;
 		default:
 			break;
 		}
+	}
+
+	void PatternEditor::removeSelected()
+	{
+		if (!canRemove() || waiting())
+			return;
+		for (const auto& [pitch, index] : std::set<std::pair<int, int>>(m_selection))
+			removeStep(pitch, index);
+		m_changed = false;
+		sendLanes("Delete steps");
+		refresh();
 	}
 
 	void PatternEditor::press(Rml::Event& event)
@@ -804,6 +868,29 @@ namespace gnubase::ui
 		}
 		if (!m_pattern.is_object())
 			return;
+		if (id == "pattern-inspector-toggle")
+		{
+			m_inspector = !m_inspector;
+			if (Rml::Element* root = m_root.get())
+				if (Rml::Element* inspector = root->QuerySelector(".pattern-inspector"))
+					inspector->SetClass("hidden", !m_inspector);
+			target.SetClass("checked", m_inspector);
+			return;
+		}
+		if (target.IsClassSet("section-header") && within(&target, "pattern-inspector", m_root.get()))
+		{
+			Rml::Element* section = target.GetParentNode();
+			if (section != nullptr)
+			{
+				section->SetClass("collapsed", !section->IsClassSet("collapsed"));
+				const std::string name = attribute(*section, "section");
+				if (section->IsClassSet("collapsed"))
+					m_collapsed.insert(name);
+				else
+					m_collapsed.erase(name);
+			}
+			return;
+		}
 		if (target.HasAttribute("pattern-mode"))
 		{
 			set({{"mode", attribute(target, "pattern-mode")}});
@@ -827,6 +914,10 @@ namespace gnubase::ui
 		{
 			// Until a mode switch's or a shorter Number of Steps' answer brings the lanes, nothing edits them: the
 			// copy would show, and send, what the engine won't have (#1532).
+		}
+		else if (target.HasAttribute("pattern-generator"))
+		{
+			generate(target);
 		}
 		else if (pitch && (target.IsClassSet("pattern-lane-mute") || target.IsClassSet("pattern-lane-solo")))
 		{
@@ -867,6 +958,429 @@ namespace gnubase::ui
 		{
 			doubleLength(id == "pattern-double-resolution");
 		}
+	}
+
+	void PatternEditor::change(Rml::Event& event)
+	{
+		Rml::Element* target = event.GetTargetElement();
+		if (target == nullptr)
+			return;
+		const std::string setting = attribute(*target, "pattern-setting");
+		if (setting.empty())
+			return;
+		const int gesture = event.GetParameter<int>("gesture", 0);
+		if (setting == "instrument")
+		{
+			if (const auto* list = rmlui_dynamic_cast<const Rml::ElementFormControlSelect*>(target))
+			{
+				const std::string chosen = Rml::String(list->GetValue());
+				if (!chosen.empty())
+					m_instrument = chosen;
+			}
+			return;
+		}
+		if (setting == "variation")
+		{
+			m_variation =
+				std::clamp<double>(event.GetParameter<float>("value", static_cast<float>(m_variation)), 0.0, 1.0);
+			return;
+		}
+		const int value = static_cast<int>(std::lround(event.GetParameter<float>("value", 0.0F)));
+		const auto show = [target](int set)
+		{
+			if (attribute(*target, "value") != std::to_string(set))
+				target->SetAttribute("value", std::to_string(set));
+		};
+		if (setting == "pulses")
+		{
+			const int set = std::clamp(value, 1, 128);
+			if (set != m_euclideanPulses)
+			{
+				m_euclideanPulses = set;
+				m_pendingPulses = set;
+				m_pendingRotation = 0;
+				m_pendingGesture = gesture;
+				flushEuclidean();
+			}
+			show(set);
+		}
+		else if (setting == "rotation")
+		{
+			const int set = std::clamp(value, 0, 127);
+			if (set != m_euclideanRotation)
+			{
+				const int delta = set - m_euclideanRotation;
+				m_euclideanRotation = set;
+				if (!m_pendingPulses.has_value())
+					m_pendingRotation += delta;
+				m_pendingGesture = gesture;
+				flushEuclidean();
+			}
+			show(set);
+		}
+		else if (setting == "drumDensity")
+		{
+			m_drumDensity = std::clamp(value, 0, 100);
+			show(m_drumDensity);
+		}
+		else if (setting == "shapeAmount")
+		{
+			m_shapeAmount = std::clamp(value, 1, 128);
+			show(m_shapeAmount);
+		}
+		else if (setting == "shapeSpread")
+		{
+			m_shapeSpread = std::clamp(value, 0, 24);
+			show(m_shapeSpread);
+		}
+		else if (setting == "ties")
+		{
+			m_ties = std::clamp(value, 0, 100);
+			show(m_ties);
+		}
+		else if (setting == "tieMin")
+		{
+			m_tieMin = std::clamp(value, 1, 128);
+			show(m_tieMin);
+		}
+		else if (setting == "tieMax")
+		{
+			m_tieMax = std::clamp(value, 1, 128);
+			show(m_tieMax);
+		}
+		else if (setting == "repeats")
+		{
+			m_repeats = std::clamp(value, 0, 100);
+			show(m_repeats);
+		}
+		else if (setting == "jumps")
+		{
+			m_jumps = std::clamp(value, 0, 24);
+			show(m_jumps);
+		}
+		else if (setting == "densityAmount")
+		{
+			m_densityAmount = std::clamp(value, -100, 100);
+			show(m_densityAmount);
+		}
+	}
+
+	int PatternEditor::basePitch() const
+	{
+		return lane(m_lane) != nullptr ? m_lane : 60;
+	}
+
+	void PatternEditor::generate(Rml::Element& target)
+	{
+		if (!m_pattern.is_object() || waiting())
+			return;
+		const std::string kind = attribute(target, "pattern-generator");
+		const std::string mode = m_pattern.at("mode").get<std::string>();
+		const bool hasLane = lane(m_lane) != nullptr;
+		const bool selection = !m_selection.empty();
+		Json parameters = {{"generator", kind}};
+		const auto addSelection = [&]()
+		{
+			if (!selection)
+				return;
+			parameters["selection"] = Json::array();
+			for (const auto& [pitch, index] : m_selection)
+				parameters["selection"].push_back({{"pitch", pitch}, {"index", index}});
+		};
+		if (kind == "every")
+		{
+			if (!hasLane)
+				return;
+			parameters["lane"] = m_lane;
+			parameters["every"] = std::stoi(attribute(target, "every"));
+		}
+		else if (kind == "euclidean")
+		{
+			if (!hasLane)
+				return;
+			parameters["lane"] = m_lane;
+			parameters["pulses"] = m_euclideanPulses;
+			parameters["rotation"] = m_euclideanRotation;
+		}
+		else if (kind == "nudge")
+		{
+			if (mode != "mono")
+			{
+				if (!hasLane && !selection)
+					return;
+				if (!selection && hasLane)
+					parameters["lane"] = m_lane;
+			}
+			parameters["direction"] = attribute(target, "direction");
+			parameters["by"] = 1;
+			addSelection();
+		}
+		else if (kind == "randomize")
+		{
+			if (mode == "drum")
+			{
+				if (!hasLane && !selection)
+					return;
+				if (!selection && hasLane)
+					parameters["lane"] = m_lane;
+				parameters["density"] = m_drumDensity / 100.0;
+				parameters["instrument"] = m_instrument;
+			}
+			else
+			{
+				parameters["ties"] = m_ties / 100.0;
+				parameters["tieMin"] = m_tieMin;
+				parameters["tieMax"] = m_tieMax;
+				parameters["repeats"] = m_repeats / 100.0;
+				parameters["jumps"] = m_jumps;
+				parameters["pitch"] = basePitch();
+			}
+			addSelection();
+		}
+		else if (kind == "shape")
+		{
+			parameters["shape"] = attribute(target, "shape");
+			parameters["stepAmount"] = m_shapeAmount;
+			parameters["pitchSpread"] = m_shapeSpread;
+			parameters["pitch"] = basePitch();
+			addSelection();
+		}
+		else if (kind == "voices")
+		{
+			parameters["action"] = attribute(target, "action");
+			addSelection();
+		}
+		else if (kind == "variation")
+		{
+			parameters["amount"] = m_variation;
+			addSelection();
+		}
+		else if (kind == "density")
+		{
+			parameters["density"] = m_densityAmount / 100.0;
+			addSelection();
+		}
+		else
+		{
+			return;
+		}
+		sendGenerator(std::move(parameters));
+	}
+
+	void PatternEditor::flushEuclidean()
+	{
+		if (waiting() || !m_pattern.is_object())
+			return;
+		if (lane(m_lane) == nullptr)
+		{
+			m_pendingPulses.reset();
+			m_pendingRotation = 0;
+			return;
+		}
+		const int gesture = std::exchange(m_pendingGesture, 0);
+		if (m_pendingPulses.has_value())
+		{
+			const int pulses = *m_pendingPulses;
+			m_pendingPulses.reset();
+			m_pendingRotation = 0;
+			sendGenerator(
+				{{"generator", "euclidean"}, {"lane", m_lane}, {"pulses", pulses}, {"rotation", m_euclideanRotation}},
+				gesture);
+			return;
+		}
+		if (m_pendingRotation != 0)
+		{
+			const int rotation = std::exchange(m_pendingRotation, 0);
+			sendGenerator({{"generator", "euclidean"}, {"lane", m_lane}, {"rotation", rotation}}, gesture);
+		}
+	}
+
+	void PatternEditor::sendGenerator(Json parameters, int gesture)
+	{
+		if (!m_pattern.is_object())
+			return;
+		parameters["pattern"] = m_pattern.at("id");
+		const Json sent = {{"pattern", m_pattern.at("id")}};
+		m_sent = sent;
+		m_answered = 0;
+		const bool transaction = gesture != 0;
+		const auto done = [this, alive = std::weak_ptr<bool>(m_alive), sent, transaction](const engine::Result& result)
+		{
+			if (alive.expired() || m_sent != sent)
+				return;
+			m_answered = m_binding.handed();
+			m_sent = nullptr;
+			if (result.ok())
+			{
+				const Json& payload = transaction ? result.value.at("results").at(0) : result.value;
+				m_sent = payload.at("pattern");
+				m_sent["pattern"] = m_sent.at("id");
+				m_sent.erase("id");
+				if (payload.contains("selection"))
+				{
+					m_selection.clear();
+					for (const Json& each : payload.at("selection"))
+						m_selection.emplace(each.at("pitch").get<int>(), each.at("index").get<int>());
+				}
+			}
+			if (m_gesture == Gesture::None)
+				load();
+			flushEuclidean();
+		};
+		if (transaction)
+		{
+			const Json step = {{"command", "pattern.generate"}, {"parameters", std::move(parameters)}};
+			m_binding.sendStep(
+				gesture, m_stepOwner + "euclidean", m_strings.text("pattern.generateSteps"), Json::array({step}), done);
+		}
+		else
+		{
+			m_binding.send("pattern.generate", std::move(parameters), done);
+		}
+		refresh();
+	}
+
+	void PatternEditor::updateInspector(Rml::Element& inspector) const
+	{
+		const auto field = [&inspector](const char* name, const std::string& value)
+		{
+			Rml::Element* element = inspector.QuerySelector(std::string("[pattern-setting=") + name + "]");
+			if (element != nullptr && attribute(*element, "value") != value)
+				element->SetAttribute("value", value);
+		};
+		field("pulses", std::to_string(m_euclideanPulses));
+		field("rotation", std::to_string(m_euclideanRotation));
+		field("drumDensity", std::to_string(m_drumDensity));
+		field("shapeAmount", std::to_string(m_shapeAmount));
+		field("shapeSpread", std::to_string(m_shapeSpread));
+		field("ties", std::to_string(m_ties));
+		field("tieMin", std::to_string(m_tieMin));
+		field("tieMax", std::to_string(m_tieMax));
+		field("repeats", std::to_string(m_repeats));
+		field("jumps", std::to_string(m_jumps));
+		field("densityAmount", std::to_string(m_densityAmount));
+		Rml::Element* instrument = inspector.QuerySelector("select[pattern-setting=instrument]");
+		if (instrument != nullptr)
+		{
+			widgets::Options options;
+			for (const auto& [name, labelId] : g_instruments)
+				options.emplace_back(name, m_strings.text(labelId));
+			widgets::fill(*instrument, options, m_instrument);
+		}
+	}
+
+	std::string PatternEditor::laneGeneratorRml() const
+	{
+		static constexpr std::array<std::pair<const char*, int>, 3> ordinals = {
+			{{"pattern.second", 2}, {"pattern.third", 3}, {"pattern.fourth", 4}}};
+		std::string every;
+		for (const auto& [labelId, value] : ordinals)
+		{
+			const std::string ordinal = m_strings.text(labelId);
+			every += button("", R"(pattern-generator="every" every=")" + std::to_string(value) + R"(")",
+				m_strings.text("pattern.addEveryTip", {{"ordinal", ordinal}}), ordinal);
+		}
+		std::string rml =
+			inspectorRow(m_strings.text("pattern.addEvery"), R"(<div class="inspector-buttons">)" + every + "</div>");
+		rml += inspectorRow(m_strings.text("pattern.nudge"),
+			R"(<div class="inspector-buttons">)" +
+				button("", R"(pattern-generator="nudge" direction="left")", m_strings.text("pattern.nudgeLeftTip"),
+					m_strings.text("pattern.left")) +
+				button("", R"(pattern-generator="nudge" direction="right")", m_strings.text("pattern.nudgeRightTip"),
+					m_strings.text("pattern.right")) +
+				"</div>");
+		rml += inspectorRow(m_strings.text("pattern.euclidean"),
+			button("", R"(pattern-generator="euclidean")", m_strings.text("pattern.euclidean"),
+				m_strings.text("pattern.euclidean")));
+		rml += fieldRow(m_strings.text("pattern.euclideanPulses"), "pulses", m_euclideanPulses, 1, 128);
+		rml += fieldRow(m_strings.text("pattern.euclideanRotation"), "rotation", m_euclideanRotation, 0, 127);
+		return rml;
+	}
+
+	std::string PatternEditor::inspectorRml() const
+	{
+		const std::string mode = m_pattern.at("mode").get<std::string>();
+		const auto section = [this](const std::string& name, const std::string& title, const std::string& body)
+		{
+			return R"(<div class="inspector-section)" + std::string(m_collapsed.count(name) != 0 ? " collapsed" : "") +
+				R"(" section=")" + name + R"("><button class="section-header" title=")" + encode(title) + R"(">)" +
+				encode(title) + R"(</button><div class="section-body">)" + body + "</div></div>";
+		};
+		std::string rml;
+		if (mode == "drum")
+		{
+			rml += section("laneGenerators", m_strings.text("pattern.generateSteps"), laneGeneratorRml());
+			std::string body = fieldRow(m_strings.text("pattern.density"), "drumDensity", m_drumDensity, 0, 100);
+			body += inspectorRow(m_strings.text("pattern.instrument"),
+				R"(<select pattern-setting="instrument" title=")" + encode(m_strings.text("pattern.instrument")) +
+					R"("/>)");
+			body += R"(<div class="inspector-buttons">)" +
+				button("", R"(pattern-generator="randomize")", m_strings.text("pattern.randomize"),
+					m_strings.text("pattern.randomize")) +
+				"</div>";
+			rml += section("drumRandomize", m_strings.text("pattern.randomization"), body);
+		}
+		else
+		{
+			// Shapes (pp. 908-909).
+			std::string shapes = fieldRow(m_strings.text("pattern.stepAmount"), "shapeAmount", m_shapeAmount, 1, 128);
+			shapes += fieldRow(m_strings.text("pattern.pitchSpread"), "shapeSpread", m_shapeSpread, 0, 24);
+			shapes += R"(<div class="inspector-buttons">)";
+			for (const auto& [name, labelId] : g_shapes)
+			{
+				const std::string label = m_strings.text(labelId);
+				shapes += button("", std::string(R"(pattern-generator="shape" shape=")") + name + "\"", label, label);
+			}
+			shapes += "</div>";
+			rml += section("shapes", m_strings.text("pattern.shapes"), shapes);
+
+			// Randomization (pp. 908-909, 918).
+			std::string randomization = fieldRow(m_strings.text("pattern.ties"), "ties", m_ties, 0, 100);
+			randomization += inspectorRow(m_strings.text("pattern.tieRange"),
+				valueFieldControl(m_strings.text("pattern.tieMin"), "tieMin", m_tieMin, 1, 128) +
+					valueFieldControl(m_strings.text("pattern.tieMax"), "tieMax", m_tieMax, 1, 128));
+			randomization += fieldRow(m_strings.text("pattern.repeats"), "repeats", m_repeats, 0, 100);
+			randomization += fieldRow(m_strings.text("pattern.jumps"), "jumps", m_jumps, 0, 24);
+			randomization += R"(<div class="inspector-buttons">)" +
+				button("", R"(pattern-generator="randomize")", m_strings.text("pattern.randomize"),
+					m_strings.text("pattern.randomize")) +
+				"</div>";
+			rml += section("melodicRandomize", m_strings.text("pattern.randomization"), randomization);
+
+			// Voices (p. 912), poly mode only.
+			if (mode == "poly")
+			{
+				const std::string voices = R"(<div class="inspector-buttons">)" +
+					button("", R"(pattern-generator="voices" action="add")", m_strings.text("pattern.addVoice"),
+						m_strings.text("pattern.addVoice")) +
+					button("", R"(pattern-generator="voices" action="remove")", m_strings.text("pattern.removeVoice"),
+						m_strings.text("pattern.removeVoice")) +
+					"</div>";
+				rml += section("voices", m_strings.text("pattern.voices"), voices);
+			}
+			// Variation (pp. 912, 923).
+			std::string variation = inspectorRow(m_strings.text("pattern.amount"),
+				R"(<slider pattern-setting="variation" min="0" max="1" step="0.05" value=")" +
+					widgets::format(static_cast<float>(m_variation)) + R"(" title=")" +
+					encode(m_strings.text("pattern.variation")) + R"("/>)");
+			variation += R"(<div class="inspector-buttons">)" +
+				button("", R"(pattern-generator="variation")", m_strings.text("pattern.variation"),
+					m_strings.text("pattern.vary")) +
+				"</div>";
+			rml += section("variation", m_strings.text("pattern.variation"), variation);
+			// Density (p. 912).
+			std::string density =
+				fieldRow(m_strings.text("pattern.amount"), "densityAmount", m_densityAmount, -100, 100);
+			density += R"(<div class="inspector-buttons">)" +
+				button("", R"(pattern-generator="density")", m_strings.text("pattern.density"),
+					m_strings.text("pattern.apply")) +
+				"</div>";
+			rml += section("density", m_strings.text("pattern.density"), density);
+			if (mode == "poly")
+				rml += section("laneGenerators", m_strings.text("pattern.laneControls"), laneGeneratorRml());
+		}
+		return R"(<div class="pattern-inspector)" + std::string(m_inspector ? "" : " hidden") + R"(">)" + rml +
+			"</div>";
 	}
 
 	void PatternEditor::choose(Rml::Element& item)
@@ -1001,54 +1515,75 @@ namespace gnubase::ui
 		std::string items;
 		for (const Json& each : m_project.value("patterns", Json::array()))
 			if (each.at("track") == track)
-				items += R"(<menuitem type="toggle" pattern-id=")" + std::to_string(each.at("id").get<uint64_t>()) +
-					R"(">)" + encode(each.at("name").get<std::string>()) + "</menuitem>";
-		items += R"(<menuseparator/><menuitem pattern-action="new">New Pattern</menuitem>)";
+				items += R"(<menuitem type="toggle" data-i18n-user="" pattern-id=")" +
+					std::to_string(each.at("id").get<uint64_t>()) + R"(">)" +
+					encode(each.at("name").get<std::string>()) + "</menuitem>";
+		items += R"(<menuseparator/><menuitem pattern-action="new">)" + encode(m_strings.text("pattern.newPattern")) +
+			"</menuitem>";
 		if (m_pattern.is_object())
-			items += R"(<menuitem pattern-action="duplicate">Duplicate Pattern</menuitem>)"
-					 R"(<menuitem pattern-action="remove">Remove Pattern</menuitem>)"
-					 R"(<menuitem pattern-action="convert">Convert Pattern Event to MIDI Part</menuitem>)";
-		std::string toolbar = R"(<div class="toolbar pattern-editor-toolbar">)" +
-			button("", R"(id="pattern-select" menu="pattern-menu")", "Pattern Management",
-				m_pattern.is_object() ? m_pattern.at("name").get<std::string>() : "No Pattern");
+			items += R"(<menuitem pattern-action="duplicate">)" + encode(m_strings.text("pattern.duplicatePattern")) +
+				R"(</menuitem><menuitem pattern-action="remove">)" + encode(m_strings.text("pattern.removePattern")) +
+				R"(</menuitem><menuitem pattern-action="convert">)" + encode(m_strings.text("pattern.convertPattern")) +
+				"</menuitem>";
+		const std::string managementTitle = m_strings.text("pattern.patternManagement");
+		std::string toolbar;
+		if (m_pattern.is_object())
+			toolbar += userButton("", R"(id="pattern-select" menu="pattern-menu")", managementTitle,
+				m_pattern.at("name").get<std::string>());
+		else
+			toolbar += button(
+				"", R"(id="pattern-select" menu="pattern-menu")", managementTitle, m_strings.text("pattern.noPattern"));
 		if (!m_pattern.is_object())
 		{
-			root->SetInnerRML(toolbar +
-				R"(</div><div class="pattern-editor-empty">The part plays no pattern.)"
-				R"(<button id="pattern-new-drum">New Drum Pattern</button>)"
-				R"(<button id="pattern-new-melodic">New Melodic Pattern</button></div>)");
+			m_inspectorMode.clear();
+			root->SetInnerRML(R"(<div class="toolbar pattern-editor-toolbar">)" + toolbar +
+				R"(</div><div class="pattern-editor-empty">)" + encode(m_strings.text("pattern.empty")) +
+				R"(<button id="pattern-new-drum">)" + encode(m_strings.text("pattern.newDrum")) +
+				R"(</button><button id="pattern-new-melodic">)" + encode(m_strings.text("pattern.newMelodic")) +
+				"</button></div>)");
 		}
 		else
 		{
 			const std::string mode = m_pattern.at("mode").get<std::string>();
 			toolbar += R"(<span class="separator"/>)";
-			for (const auto& [name, label] : g_modes)
+			for (const auto& [name, labelId] : g_modes)
+			{
+				const std::string label = m_strings.text(labelId);
 				toolbar += button("pattern-mode", std::string(R"(pattern-mode=")") + name + "\"",
-					std::string(label) + " Mode", label, mode == name);
+					m_strings.text("pattern.modeTip", {{"mode", label}}), label, mode == name);
+			}
 			toolbar += R"(<span class="separator"/>)";
-			for (const auto& [name, label] : g_tools)
+			for (const auto& [name, labelId] : g_tools)
+			{
+				const std::string label = m_strings.text(labelId);
 				toolbar += button(
 					"pattern-tool", std::string(R"(pattern-tool=")") + name + "\"", label, label, m_tool == name);
+			}
+			toolbar += button("", R"(id="pattern-inspector-toggle")", m_strings.text("pattern.inspectorTip"),
+				m_strings.text("pattern.inspector"), m_inspector);
 			std::string direction;
-			for (const auto& [name, label] : g_directions)
+			for (const auto& [name, labelId] : g_directions)
 				if (m_pattern.at("direction") == name)
-					direction = label;
+					direction = m_strings.text(labelId);
 			toolbar += R"(<span class="separator"/>)" +
-				button("", R"(id="pattern-length" menu="pattern-length-menu")", "Number of Steps",
-					std::to_string(m_pattern.at("length").get<int>()) + " Steps") +
-				button("", R"(id="pattern-resolution" menu="pattern-resolution-menu")", "Step Resolution",
-					m_pattern.at("resolution").get<std::string>()) +
-				button("", R"(id="pattern-direction" menu="pattern-direction-menu")", "Pattern Play Direction",
-					direction) +
-				button("", R"(id="pattern-double-length")", "Double Length of Pattern", "Double Length") +
+				button("", R"(id="pattern-length" menu="pattern-length-menu")", m_strings.text("pattern.numberOfSteps"),
+					m_strings.plural("pattern.steps", static_cast<uint64_t>(m_pattern.at("length").get<int>()))) +
+				userButton("", R"(id="pattern-resolution" menu="pattern-resolution-menu")",
+					m_strings.text("pattern.stepResolution"), m_pattern.at("resolution").get<std::string>()) +
+				button("", R"(id="pattern-direction" menu="pattern-direction-menu")",
+					m_strings.text("pattern.playDirection"), direction) +
+				button("", R"(id="pattern-double-length")", m_strings.text("pattern.doubleLengthTip"),
+					m_strings.text("pattern.doubleLength")) +
+				button("", R"(id="pattern-double-resolution")", m_strings.text("pattern.doubleResolutionTip"),
+					m_strings.text("pattern.doubleResolution")) +
+				button("", R"(id="pattern-tie")", m_strings.text("pattern.tieTip"), m_strings.text("pattern.tie")) +
 				button(
-					"", R"(id="pattern-double-resolution")", "Double Step Resolution of Pattern", "Double Resolution") +
-				button("", R"(id="pattern-tie")", "Tie Adjacent Steps", "Tie") +
-				button("", R"(id="pattern-split")", "Split Tied Steps", "Split");
+					"", R"(id="pattern-split")", m_strings.text("pattern.splitTip"), m_strings.text("pattern.split"));
 			if (mode == "drum")
-				toolbar += button("", R"(id="pattern-add-lane")", "Add Step Lane", "Add Lane") +
-					button("", R"(id="pattern-remove-lane")", "Remove Step Lane", "Remove Lane");
-			toolbar += "</div>";
+				toolbar += button("", R"(id="pattern-add-lane")", m_strings.text("pattern.addLaneTip"),
+							   m_strings.text("pattern.addLane")) +
+					button("", R"(id="pattern-remove-lane")", m_strings.text("pattern.removeLaneTip"),
+						m_strings.text("pattern.removeLane"));
 
 			std::string body = R"(<div class="pattern-editor-body">)";
 			for (const int pitch : rows())
@@ -1061,9 +1596,11 @@ namespace gnubase::ui
 					(engine::midi::pitchName(pitch).find('#') != std::string::npos ? " black" : "") + R"(" pitch=")" +
 					std::to_string(pitch) + R"("><div class="pattern-lane-controls">)";
 				if (found != nullptr)
-					body += button("pattern-lane-mute", "", "Mute", "M", found->value("mute", false)) +
-						button("pattern-lane-solo", "", "Solo", "S", found->value("solo", false));
-				body += R"(<span class="pattern-lane-name">)" + encode(name) +
+					body += button("pattern-lane-mute", "", m_strings.text("pattern.mute"),
+								m_strings.text("pattern.muteShort"), found->value("mute", false)) +
+						button("pattern-lane-solo", "", m_strings.text("pattern.solo"),
+							m_strings.text("pattern.soloShort"), found->value("solo", false));
+				body += R"(<span class="pattern-lane-name" data-i18n-user="">)" + encode(name) +
 					R"(</span></div><div class="pattern-lane-steps">)";
 				const int length = laneLength(pitch);
 				for (int index = 0; index < length; ++index)
@@ -1085,13 +1622,38 @@ namespace gnubase::ui
 			// The parameter lane (p. 928): the selected lane's steps' values of the parameter chosen.
 			std::string lane = R"(<div class="pattern-parameter-lane"><div class="toolbar pattern-parameters">)";
 			for (const Parameter& each : g_parameters)
-				lane += button("pattern-parameter", std::string(R"(parameter=")") + each.name + "\"", each.label,
-					each.label, m_parameter == each.name);
+			{
+				const std::string label = m_strings.text(each.labelId);
+				lane += button("pattern-parameter", std::string(R"(parameter=")") + each.name + "\"", label, label,
+					m_parameter == each.name);
+			}
 			lane += R"(</div><div class="pattern-bars"><div class="pattern-lane-controls"/>)"
 					R"(<div class="pattern-lane-steps">)";
 			lane += barsRml();
 			lane += "</div></div></div>";
-			root->SetInnerRML(toolbar + body + lane);
+			Rml::Element* inspector = root->QuerySelector(".pattern-inspector");
+			if (inspector == nullptr || m_inspectorMode != mode)
+			{
+				root->SetInnerRML(R"(<div class="toolbar pattern-editor-toolbar">)" + toolbar +
+					R"(</div><div class="pattern-editor-main">)" + inspectorRml() +
+					R"(<div class="pattern-editor-content">)" + body + lane + "</div></div>");
+				m_inspectorMode = mode;
+				inspector = root->QuerySelector(".pattern-inspector");
+			}
+			else
+			{
+				Rml::Element* bar = root->QuerySelector(".pattern-editor-toolbar");
+				if (bar != nullptr)
+					bar->SetInnerRML(toolbar);
+				Rml::Element* shown = root->QuerySelector(".pattern-editor-content");
+				if (shown != nullptr)
+					shown->SetInnerRML(body + lane);
+			}
+			if (inspector != nullptr)
+			{
+				inspector->SetClass("hidden", !m_inspector);
+				updateInspector(*inspector);
+			}
 		}
 		for (const Rml::ObserverPtr<Rml::Element>& observed : m_menus)
 		{

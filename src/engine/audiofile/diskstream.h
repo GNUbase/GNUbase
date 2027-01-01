@@ -74,6 +74,10 @@ namespace gnubase::engine
 		// True if reading the file failed; the stream then plays silence.
 		bool failed() const { return m_failed.load(std::memory_order_relaxed); }
 
+		// Any thread: whether read() played silence since the last call for frames that the file has by its header but
+		// that couldn't be read: reading failed, or ended early (#3195).
+		bool takeLost() { return m_lost.exchange(false, std::memory_order_relaxed); }
+
 	private:
 		friend class DiskStreamer;
 
@@ -82,7 +86,8 @@ namespace gnubase::engine
 			uint64_t generation = 0;
 			time::Samples start = 0;
 			size_t frames = 0;
-			bool last = false; // the file ends with this block
+			bool last = false;   // the file ends with this block
+			bool padded = false; // with silence for frames that the reader couldn't read (AudioFileReader::padded)
 			std::vector<float> samples;
 		};
 
@@ -91,6 +96,8 @@ namespace gnubase::engine
 		void reposition(time::Samples frame);
 		// Disk thread: the next frames at the output sample rate; fewer only at the end.
 		size_t decode(float* destination, size_t frames);
+		// Disk thread: the reader's next frames, noting if it ends before the length its file's header gives.
+		size_t readSource(float* destination, size_t frames);
 		// Audio thread: takes the next block of the current generation, dropping older ones.
 		bool nextBlock();
 		// Audio thread: hands a block back to the disk thread.
@@ -114,7 +121,9 @@ namespace gnubase::engine
 		std::atomic<uint64_t> m_takenGeneration{0}; // the generation whose old blocks the disk thread took back
 		std::atomic<uint64_t> m_dropouts{0};
 		std::atomic<bool> m_failed{false};
-		std::atomic<bool> m_filling{false}; // a disk thread is filling the stream: one at a time
+		std::atomic<bool> m_endedEarly{false}; // since the last seek
+		std::atomic<bool> m_lost{false};       // see takeLost
+		std::atomic<bool> m_filling{false};    // a disk thread is filling the stream: one at a time
 
 		// Audio thread only.
 		Block* m_current = nullptr;
@@ -128,6 +137,7 @@ namespace gnubase::engine
 		std::vector<Block*> m_spare; // blocks taken back after a seek
 		uint64_t m_fillGeneration = 0;
 		time::Samples m_fillPosition = 0;
+		time::Samples m_sourcePosition = 0; // the reader's
 		bool m_fillEnded = false;
 		std::unique_ptr<Resampler> m_resampler; // null at equal sample rates
 		std::vector<float> m_source;            // frames read from the file
@@ -156,9 +166,11 @@ namespace gnubase::engine
 		DiskStreamer(const DiskStreamer&) = delete;
 		DiskStreamer& operator=(const DiskStreamer&) = delete;
 
-		// Streams reader's file at sampleRate. Not on audio threads: it allocates the buffer.
-		std::shared_ptr<DiskStream> open(
-			std::unique_ptr<AudioFileReader> reader, double sampleRate, const DiskStreamSettings& settings = {});
+		// Streams reader's file at sampleRate from the frame start on. The stream is at start before a disk thread sees
+		// it: a seek after open would let one read from the file's beginning first, or not, by chance (#3145). Not on
+		// audio threads: it allocates the buffer.
+		std::shared_ptr<DiskStream> open(std::unique_ptr<AudioFileReader> reader, double sampleRate,
+			const DiskStreamSettings& settings = {}, time::Samples start = 0);
 
 		// Stops filling the stream; it lives on while someone holds it.
 		void close(const std::shared_ptr<DiskStream>& stream);

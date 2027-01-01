@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/plugins/pluginscanner.h"
 
+#include "engine/plugins/pluginbinary.h"
 #include "plugin/remote/hostconnection.h"
 
 #include <memory>
@@ -10,7 +11,8 @@ namespace gnubase::engine::plugins
 {
 	namespace remote = plugin::remote;
 
-	PluginScanner::PluginScanner(std::filesystem::path executable) : m_executable(std::move(executable))
+	PluginScanner::PluginScanner(std::filesystem::path executable, std::chrono::milliseconds launchTimeout)
+		: m_executable(std::move(executable)), m_launchTimeout(launchTimeout)
 	{
 	}
 
@@ -20,18 +22,20 @@ namespace gnubase::engine::plugins
 		if (stop != nullptr && stop->load(std::memory_order_acquire))
 			return {std::nullopt, "cancelled"};
 		remote::LaunchOptions options;
-		options.executable = m_executable;
 		options.logFile = "gnubase-plugin-scan.log";
 		options.scanPath = path;
+		options.timeout = m_launchTimeout;
 
+		const std::string bridge = bridgeFor(std::filesystem::u8path(path));
 		std::shared_ptr<remote::HostConnection> host;
 		try
 		{
+			options.executable = hostExecutable(m_executable, bridge);
 			host = remote::HostConnection::launch(options);
 		}
 		catch (const remote::LaunchError& error)
 		{
-			return {std::nullopt, error.what()};
+			return {std::nullopt, error.what(), true};
 		}
 
 		remote::Writer request;
@@ -56,6 +60,6 @@ namespace gnubase::engine::plugins
 		remote::ScanResult result;
 		if (!remote::readScanResult(reader, result))
 			return {std::nullopt, "the plugin host sent an invalid scan result"};
-		return {std::move(result), {}};
+		return {std::move(result), {}, false, !bridge.empty()};
 	}
 }

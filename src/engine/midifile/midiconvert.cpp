@@ -2,7 +2,12 @@
 #include "engine/midifile/midiconvert.h"
 
 #include "engine/midi/controllerlanes.h"
+#include "engine/midi/dynamics.h"
+#include "engine/midi/functions.h"
 #include "engine/midi/midivalues.h"
+#include "engine/midi/trackchannel.h"
+#include "engine/processors/midieffects.h"
+#include "platform/text.h"
 
 #include <algorithm>
 #include <array>
@@ -330,10 +335,193 @@ namespace gnubase::engine::midifile
 				return events;
 			}
 
+			static bool activeEffects(const midi::EffectRack& rack, bool inserts)
+			{
+				if (rack.bypass)
+					return false;
+				for (size_t number = inserts ? rack.divider : 0; number < rack.slots.size(); ++number)
+					if (rack.slots[number].on && processors::findMidiEffect(rack.slots[number].effect) != nullptr)
+						return true;
+				return false;
+			}
+
+			bool usesEffects(const engine::Track& track) const
+			{
+				if (!m_options.inserts && !m_options.sends)
+					return false;
+				const auto found = m_project.channels.find(track.channel);
+				if (found == m_project.channels.end())
+					return false;
+				const Channel& channel = found->second;
+				if (m_options.inserts &&
+					((!channel.modifiers.bypass && !(channel.modifiers == midi::Modifiers())) ||
+						activeEffects(channel.midiInserts, true)))
+					return true;
+				return m_options.sends && activeEffects(channel.midiSends, false);
+			}
+
+			// By how many samples the file has a track's events later, or earlier: its delay, if the option is on.
+			time::Samples delayOf(ObjectId track) const
+			{
+				const auto channel = m_project.channels.find(m_project.trackById.at(track).channel);
+				return m_options.delay && channel != m_project.channels.end() ? delaySamples(m_project, channel->second)
+																			  : 0;
+			}
+
+			// The end of the track's content in the range, as addPart records it, or later if a negative delay holds
+			// notes at the project's start.
+			Ticks contentEnd(const engine::Track& track) const
+			{
+				Ticks end = m_options.start;
+				for (const auto& [id, part] : m_project.midiParts)
+					if (part.track == track.id && !part.mute)
+					{
+						const time::Samples delay = delayOf(track.id);
+						const Ticks written = time::toTicks(part.position, m_project.tempo, m_project.sampleRate);
+						const Ticks writtenEnd =
+							time::toTicks(time::Position{part.position.base, part.position.value + part.length},
+								m_project.tempo, m_project.sampleRate);
+						const Ticks partStart = std::max<Ticks>(delayedTicks(m_project, written, delay), 0);
+						// A note held at the start plays for up to the part's length.
+						const Ticks partEnd = delayedTicks(m_project, writtenEnd, noteDelay(m_project, written, delay));
+						if (partEnd > m_options.start && partStart < m_options.end)
+							end = std::max(end, std::min(partEnd, m_options.end));
+					}
+				return end;
+			}
+
+			// The track's parts as playback plays them through its MIDI modifiers, inserts and sends, as midi.merge
+			// writes them.
+			std::vector<MidiPart> mergedParts(const engine::Track& track)
+			{
+				const Ticks endTick = contentEnd(track);
+				if (endTick <= m_options.start)
+					return {};
+				if (!m_working)
+					m_working.emplace(m_project);
+				Project& working = *m_working;
+				midi::MergeSettings settings;
+				settings.start = m_project.tempo.toSamples(m_options.start, m_project.sampleRate);
+				settings.end = m_project.tempo.toSamples(endTick, m_project.sampleRate) + 1;
+				settings.tracks = {track.id};
+				settings.includeInserts = m_options.inserts;
+				settings.includeSends = m_options.sends;
+				settings.includeDelay = m_options.delay;
+				const midi::PartChanges changes = midi::merge(working, settings);
+				std::vector<MidiPart> parts;
+				for (const ObjectId id : changes.addedParts)
+				{
+					MidiPart copy = working.midiParts.at(id);
+					const Ticks partStart = time::toTicks(copy.position, m_project.tempo, m_project.sampleRate);
+					if (partStart >= endTick)
+						continue;
+					copy.position = {time::TimeBase::Musical, partStart};
+					copy.length = endTick - partStart;
+					parts.push_back(std::move(copy));
+				}
+				return parts;
+			}
+
+			void addInspectorPatch(const engine::Track& track, Content& content) const
+			{
+				const auto found = m_project.channels.find(track.channel);
+				if (found == m_project.channels.end())
+					return;
+				const Channel& channel = found->second;
+				const std::optional<int> programNumber = channel.program;
+				if (!programNumber.has_value())
+					return;
+				Controller program;
+				program.type = ControllerType::Program;
+				program.number = static_cast<uint16_t>(programNumber.value());
+				const std::optional<int> bank = channel.bank;
+				program.value = bank.has_value() ? static_cast<uint32_t>(bank.value()) : g_noBank;
+				program.channel = static_cast<uint8_t>(channel.midiChannel.value_or(0));
+				addController(program, 0, content.events);
+			}
+
+			void addInspectorVolumePan(const engine::Track& track, Content& content) const
+			{
+				const auto found = m_project.channels.find(track.channel);
+				if (found == m_project.channels.end())
+					return;
+				const Channel& channel = found->second;
+				const auto channelBits = static_cast<uint8_t>(channel.midiChannel.value_or(0));
+				for (const auto& [number, value] : {std::pair{7, channel.midiVolume}, std::pair{10, channel.midiPan}})
+				{
+					if (!value.has_value())
+						continue;
+					Controller controller;
+					controller.type = ControllerType::Control;
+					controller.number = static_cast<uint16_t>(number);
+					controller.value = midi::controllerFromMidi1(static_cast<uint8_t>(value.value()));
+					controller.channel = channelBits;
+					addController(controller, 0, content.events);
+				}
+			}
+
+			void addAutomation(const engine::Track& track, Content& content) const
+			{
+				const std::optional<int> own = midi::trackMidiChannel(m_project, track.id);
+				for (const auto& [id, lane] : m_project.automation)
+				{
+					if (lane.track != track.id || !readsAutomation(lane, m_project.automationSettings) ||
+						lane.points.empty())
+						continue;
+					std::optional<ControllerType> type;
+					if (lane.target.type == AutomationTargetType::Controller)
+						type = ControllerType::Control;
+					else if (lane.target.type == AutomationTargetType::PitchBend)
+						type = ControllerType::PitchBend;
+					else if (lane.target.type == AutomationTargetType::ChannelPressure)
+						type = ControllerType::ChannelPressure;
+					else if (lane.target.type == AutomationTargetType::PolyPressure)
+						type = ControllerType::PolyPressure;
+					if (!type.has_value())
+						continue;
+					const auto tickOf = [this](const AutomationPoint* point)
+					{ return time::toTicks(point->position, m_project.tempo, m_project.sampleRate); };
+					std::vector<const AutomationPoint*> points;
+					points.reserve(lane.points.size());
+					for (const auto& [pointId, point] : lane.points)
+						points.push_back(&point);
+					std::stable_sort(points.begin(), points.end(),
+						[tickOf](const AutomationPoint* a, const AutomationPoint* b) { return tickOf(a) < tickOf(b); });
+					for (const AutomationPoint* point : points)
+					{
+						const Ticks at = tickOf(point);
+						if (!inRange(at))
+							continue;
+						Controller controller;
+						controller.type = type.value();
+						controller.number =
+							type.value() == ControllerType::Control || type.value() == ControllerType::PolyPressure
+							? lane.target.number
+							: 0;
+						controller.value = midi::controllerFromUnit(point->value);
+						controller.channel =
+							static_cast<uint8_t>(own.has_value() ? own.value() : static_cast<int>(lane.target.channel));
+						addController(controller, toFile(at), content.events);
+					}
+				}
+			}
+
 			Content trackContent(const engine::Track& track)
 			{
 				Content content;
 				content.events.push_back({Rank::Meta, metaText(0, g_metaTrackName, track.name)});
+				if (m_options.inspectorPatch)
+					addInspectorPatch(track, content);
+				if (m_options.inspectorVolumePan)
+					addInspectorVolumePan(track, content);
+				if (m_options.automation)
+					addAutomation(track, content);
+				if (usesEffects(track))
+				{
+					for (const MidiPart& part : mergedParts(track))
+						addPart(part, content);
+					return content;
+				}
 				std::vector<const MidiPart*> parts;
 				for (const auto& [id, part] : m_project.midiParts)
 					if (part.track == track.id)
@@ -343,11 +531,16 @@ namespace gnubase::engine::midifile
 				std::stable_sort(parts.begin(), parts.end(),
 					[&start](const MidiPart* a, const MidiPart* b) { return start(a) < start(b); });
 				for (const MidiPart* part : parts)
-					addPart(*part, content);
+				{
+					const std::optional<MidiPart> dynamics = midi::playedDynamics(m_project, *part);
+					addPart(dynamics.has_value() ? *dynamics : *part, content, delayOf(track.id));
+				}
 				return content;
 			}
 
-			void addPart(const MidiPart& part, Content& content)
+			// The part's events, later by delay samples (delayOf), as playback plays them: from the project's start on,
+			// notes with their length and controllers as startAtZero has them.
+			void addPart(const MidiPart& part, Content& content, time::Samples delay = 0)
 			{
 				// A muted part's events don't play (reference manual p. 276), so the file leaves them out.
 				if (part.mute)
@@ -356,8 +549,12 @@ namespace gnubase::engine::midifile
 				const Ticks partStart = time::toTicks(part.position, tempo, m_project.sampleRate);
 				const Ticks partEnd = time::toTicks(
 					time::Position{part.position.base, part.position.value + part.length}, tempo, m_project.sampleRate);
-				if (partEnd > m_options.start && partStart < m_options.end)
-					m_lastPartEnd = std::max(m_lastPartEnd, std::min(partEnd, m_options.end));
+				const auto endsAt = [this](Ticks from, Ticks to)
+				{
+					if (to > m_options.start && from < m_options.end)
+						m_lastPartEnd = std::max(m_lastPartEnd, std::min(to, m_options.end));
+				};
+				endsAt(delayedTicks(m_project, partStart, delay), delayedTicks(m_project, partEnd, delay));
 
 				std::vector<const Note*> notes;
 				notes.reserve(part.notes.size());
@@ -378,16 +575,26 @@ namespace gnubase::engine::midifile
 				{
 					// With its mute, play probability and velocity variance applied, as merge does (pp. 1171, 1173):
 					// what playback plays, which a file can't hold.
-					const Ticks at = partStart + note->position;
-					if (at >= partEnd || !inRange(at) || !midi::notePlays(*note, part.id))
+					const Ticks written = partStart + note->position;
+					const time::Samples by = noteDelay(m_project, written, delay);
+					const Ticks at =
+						std::max<Ticks>(delayedTicks(m_project, written, by), 0); // between samples, below 0
+					if (written >= partEnd || !inRange(at) || !midi::notePlays(*note, part.id))
 						continue;
-					const Ticks ends = std::min({at + note->length, partEnd, m_options.end});
+					const Ticks ends =
+						std::min(delayedTicks(m_project, std::min(written + note->length, partEnd), by), m_options.end);
+					if (delay < 0)
+						endsAt(at, ends); // a note held at the project's start can go on after its part
 					const int64_t on = toFile(at);
 					content.notes.push_back(
 						{on, std::max(toFile(ends), on + 1), static_cast<uint8_t>(note->channel & 0x0FU), note->pitch,
 							midi::noteOnVelocityToMidi1(midi::playedVelocity(*note, part.id)),
 							midi::velocityToMidi1(note->releaseVelocity)});
 					held.push_back({at, ends, note->pitch, static_cast<uint8_t>(note->channel & 0x0FU)});
+					// A note's syllable is a lyric event at its start (#1860), as the import reads one back.
+					if (const std::string typed = lyricTyped(note->lyric); !typed.empty())
+						content.events.push_back(
+							{Rank::Other, metaEvent(on, g_metaLyric, {typed.begin(), typed.end()})});
 				}
 				const auto heldAt = [&held](const Controller& controller, Ticks at)
 				{
@@ -408,18 +615,26 @@ namespace gnubase::engine::midifile
 				std::stable_sort(ordered.begin(), ordered.end(),
 					[](const Controller* a, const Controller* b) { return a->position < b->position; });
 				std::map<std::tuple<ControllerType, uint16_t, uint8_t>, std::pair<const Controller*, Ticks>> previous;
+				std::vector<Controller> played; // at project ticks, below 0 before the project's start
+				const auto plays = [&played](Controller controller, Ticks at)
+				{
+					controller.position = at;
+					played.push_back(std::move(controller));
+				};
+				const Ticks playedEnd = delayedTicks(m_project, partEnd, delay);
 				for (const Controller* controller : ordered)
 				{
 					// A muted event plays nothing (reference manual p. 276); it is no ramp's source either.
 					if (controller->muted)
 						continue;
-					const Ticks at = partStart + controller->position;
+					const Ticks written = partStart + controller->position;
+					const Ticks at = delayedTicks(m_project, written, delay);
 					if (canCurve(controller->type))
 					{
 						const auto key = std::make_tuple(controller->type, controller->number, controller->channel);
 						const auto found = previous.find(key);
 						if (found != previous.end() && controller->curve == ControllerCurve::Ramp &&
-							at > found->second.second && at < partEnd)
+							at > found->second.second && written < partEnd)
 						{
 							const Ticks fromAt = found->second.second;
 							const Controller& from = *found->second.first;
@@ -427,7 +642,8 @@ namespace gnubase::engine::midifile
 							uint32_t last = midi::curveMidi1Value(controller->type, from.value);
 							for (Ticks rampAt = fromAt + g_rampStep; rampAt < at; rampAt += g_rampStep)
 							{
-								if (rampAt >= partEnd || !inRange(rampAt) || !heldAt(*controller, rampAt))
+								const Ticks sent = std::max<Ticks>(rampAt, 0);
+								if (rampAt >= playedEnd || !inRange(sent) || !heldAt(*controller, sent))
 									continue;
 								Controller point = *controller;
 								point.value = midi::rampValue(from.value, controller->value,
@@ -436,15 +652,21 @@ namespace gnubase::engine::midifile
 								if (midi1 == last)
 									continue;
 								last = midi1;
-								addController(point, toFile(rampAt), content.events);
+								plays(std::move(point), rampAt);
 							}
 						}
 						previous[key] = {controller, at};
 					}
-					if (at >= partEnd || !inRange(at))
+					if (written >= partEnd || !inRange(std::max<Ticks>(at, 0)))
 						continue;
-					addController(*controller, toFile(at), content.events);
+					plays(*controller, at);
 				}
+				if (delay < 0)
+					midi::startAtZero(
+						played, [](auto& each) -> auto& { return each; },
+						[](const Controller&) { return uint64_t{0}; });
+				for (const Controller& controller : played)
+					addController(controller, toFile(controller.position), content.events);
 			}
 
 			static void addController(const Controller& controller, int64_t tick, std::vector<Ranked>& events)
@@ -494,6 +716,7 @@ namespace gnubase::engine::midifile
 					}
 					break;
 				case ControllerType::Articulation: // MIDI files have no articulations
+				case ControllerType::Dynamics:     // nor dynamics but as their track's mapping plays them (addPart)
 					break;
 				case ControllerType::Text: // ranked as the events around them, so that a type 0 file has them too
 					events.push_back({Rank::Other, metaEvent(tick, g_metaText, controller.data)});
@@ -516,58 +739,8 @@ namespace gnubase::engine::midifile
 			const Project& m_project;
 			const ExportOptions& m_options;
 			Ticks m_lastPartEnd = 0;
+			std::optional<Project> m_working; // a copy for midi.merge, when effects play
 		};
-
-		// The length of the UTF-8 sequence at bytes[at], or 0 where it isn't valid UTF-8: cut short, overlong, a
-		// surrogate or above U+10FFFF.
-		size_t utf8Length(const std::vector<uint8_t>& bytes, size_t at)
-		{
-			const uint8_t first = bytes[at];
-			if (first < 0x80)
-				return 1;
-			size_t length = 4;
-			uint32_t codePoint = first & 0x07U;
-			uint32_t smallest = 0x10000;
-			if ((first & 0xE0U) == 0xC0)
-			{
-				length = 2;
-				codePoint = first & 0x1FU;
-				smallest = 0x80;
-			}
-			else if ((first & 0xF0U) == 0xE0)
-			{
-				length = 3;
-				codePoint = first & 0x0FU;
-				smallest = 0x800;
-			}
-			else if ((first & 0xF8U) != 0xF0)
-			{
-				return 0;
-			}
-			if (length > bytes.size() - at)
-				return 0;
-			for (size_t i = 1; i < length; ++i)
-			{
-				const uint8_t next = bytes[at + i];
-				if ((next & 0xC0U) != 0x80)
-					return 0;
-				codePoint = (codePoint << 6) | (next & 0x3FU);
-			}
-			const bool surrogate = codePoint >= 0xD800 && codePoint <= 0xDFFF;
-			return codePoint < smallest || codePoint > 0x10FFFF || surrogate ? 0 : length;
-		}
-
-		bool isUtf8(const std::vector<uint8_t>& bytes)
-		{
-			for (size_t at = 0; at < bytes.size();)
-			{
-				const size_t length = utf8Length(bytes, at);
-				if (length == 0)
-					return false;
-				at += length;
-			}
-			return true;
-		}
 
 		// Appends a code point below U+10000.
 		void appendUtf8(std::string& text, uint32_t codePoint)
@@ -601,8 +774,8 @@ namespace gnubase::engine::midifile
 		// it is, anything else is read as Windows-1252, the superset of Latin-1 that most such files use.
 		std::string fileText(const std::vector<uint8_t>& bytes)
 		{
-			if (isUtf8(bytes))
-				return {bytes.begin(), bytes.end()};
+			if (std::string valid(bytes.begin(), bytes.end()); text::isUtf8(valid))
+				return valid;
 			std::string text;
 			text.reserve(bytes.size() * 2);
 			for (const uint8_t byte : bytes)

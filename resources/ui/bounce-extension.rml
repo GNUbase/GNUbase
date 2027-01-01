@@ -1,0 +1,46 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The question after an event with an extension was dragged to a track without it (reference manual pp. 705, 707,
+     docs/features/extensions.md): app::AppUi opens it. Yes makes the extension's edits permanent, No removes the
+     extension with them, and Escape leaves it to the event. -->
+<rml>
+<head>
+	<title>Extension</title>
+	<style>
+		dialog
+		{
+			width: 360dp;
+		}
+
+		.row
+		{
+			display: flex;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.message
+		{
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+</head>
+<body data-i18n-help="help.dialog.bounceExtension" data-i18n-document-title="extension.bounceTitle">
+	<dialog id="bounce-extension-dialog">
+		<div class="dialog-titlebar" data-i18n="extension.bounceTitle"/>
+		<div class="message" data-i18n="extension.bounceQuestion"/>
+		<div class="row buttons">
+			<button result="no" data-i18n="extension.bounceNo" data-i18n-help="help.dialog.bounceExtension.no"/>
+			<button class="primary" result="yes" data-i18n="extension.bounceYes" data-i18n-help="help.dialog.bounceExtension.yes"/>
+		</div>
+	</dialog>
+</body>
+</rml>

@@ -21,7 +21,11 @@ the project (#491).
   silence over one audio block, and back, so switching doesn't click; the mute button mutes through the fader's mute
   instead, gliding over 5 ms like mute automation, so that switching between the two is seamless. A soloed-out or
   disabled MIDI track's notes and controllers are left out of the snapshot, as a muted part's are, so they don't reach
-  its instrument. A muted MIDI track's play into its strip, whose mute drops them, and so do the events of the MIDI
+  its instrument. In the block in which it goes silent, its strip ends the notes and releases the pedals it holds on its
+  instrument or MIDI output port, as a mute does, and drops what still comes (`ChannelState::midiSilenced`), and
+  so do the strips of its MIDI sends to ports and to other instrument tracks ([midi-effects.md](midi-effects.md)); heard
+  again, the chase below sets the pedals to where its parts have them by then, or, if playback neither moved nor ran,
+  the strip presses them again. A muted MIDI track's play into its strip, whose mute drops them, and so do the events of the MIDI
   input it monitors: the reference manual (p. 466) only says that mute silences a channel, and a muted audio track
   doesn't pass its input either. Its mute ends the notes that sound and releases the pedals that hold notes, and
   unmuting sends the latest controllers, programs and pitch bends that the mute dropped, after the channel's values that
@@ -34,28 +38,31 @@ the project (#491).
   doesn't send its controller, pitch bend and channel pressure automation, its MIDI volume and pan (CC 7 and CC 10) and
   its program either: its automation is marked `silent` (`channelAutomation` in `src/engine/audio/automation.cpp`) and
   `AutomationPlayer` plays none of its MIDI lanes, so a muted or disabled MIDI track doesn't change the instrument that
-  other tracks play. Once it is heard again, its automation curves send their values at once, but its MIDI volume, pan
-  and program only what changed while it was silent (a new program with the MIDI volume and pan after it), so a program
-  change or CC 7 a part played before it went silent stays; if playback started, located, jumped or stopped somewhere
-  else meanwhile, or ran while it was soloed out or disabled, or the instrument changed, it sends them all, as a jump
-  does. A stop where playback ended moves nothing, as for the sequencer: the values stay as playback left them, also
-  those its parts played. A value changed and changed back while it was silent, e.g. by undo, didn't change: the player
-  compares with the lanes of the automation that the audio thread played last while the track was heard, and with
-  those of the automation it plays now and the newest, which it may still hear before the new one
-  (`AutomationPlayer::setAutomation`), so a value changed and muted before any block played the change, then set back,
-  doesn't go out either. A soloed-out or disabled track's parts weren't in the snapshot when playback moved or ran, so
-  once it is heard again they are chased as the jump would have with the chase settings: in that block its automation
-  raises `AutomationPlayer::heardAgain`, and the sequencer that chases the track at jumps (`MidiSequencer`: its
-  instrument's, or its own if it isn't routed to one) sends, after the channel's values, the latest controller event of
-  each kind before the position (stopped: up to and including the cursor) where that is the track's, or where it is of
-  a kind the channel's program, MIDI volume, pan or MIDI automation has just sent, whichever track it is on. A later
-  event of another track on the instrument keeps its value: one the channel didn't touch isn't sent again, one it
-  overrode comes back. A bank select (CC 0 or CC 32) chased that way brings its MIDI channel's latest
-  program if that comes after it, or after the earlier of the two when both are chased, whichever track has it, as a
-  jump sends them. After a move while only its mute button muted it, its parts played into the mute: the sequencer
-  chases only the kinds the channel sent, whichever track has the latest, and the strip sends the rest of what the mute
-  dropped. A later jump while only its button mutes it goes back to those kinds, where a stop keeps the full chase of a
-  soloed-out or disabled track. A routed track's own sequencer chases it into its strip in that block too
+  other tracks play. A MIDI track that one change unmutes (or enables, or solos) and moves to another destination is
+  heard again, chase included, on the new destination: its new automation and the new sequences play from the first
+  block of the new graph on, and a block of the graph from before keeps playing what it had
+  ([architecture.md](../architecture.md), "Audio processing"). Once it is heard again, its automation curves send their
+  values at once, but its MIDI volume, pan and program only what changed while it was silent (a new program with the
+  MIDI volume and pan after it), so a program change or CC 7 a part played before it went silent stays; if playback
+  started, located, jumped or stopped somewhere else meanwhile, or ran while it was soloed out or disabled, or the
+  instrument changed, it sends them all, as a jump does. A stop where playback ended moves nothing, as for the
+  sequencer: the values stay as playback left them, also those its parts played. A value changed and changed back while
+  it was silent, e.g. by undo, didn't change: the player compares with the lanes of the automation that the audio thread
+  played last while the track was heard, and with those of the automation it plays now and the newest, which it may
+  still hear before the new one (`AutomationPlayer::setAutomation`), so a value changed and muted before any block
+  played the change, then set back, doesn't go out either. A soloed-out or disabled track's parts weren't in the
+  snapshot when playback moved or ran, so once it is heard again they are chased as the jump would have with the chase
+  settings: in that block its automation raises `AutomationPlayer::heardAgain`, and the sequencer that chases the track
+  at jumps (`MidiSequencer`: its instrument's, or its own if it isn't routed to one) sends, after the channel's values,
+  the latest controller event of each kind before the position (stopped: up to and including the cursor) where that is
+  the track's, or where it is of a kind the channel's program, MIDI volume, pan or MIDI automation has just sent,
+  whichever track it is on. A later event of another track on the instrument keeps its value: one the channel didn't
+  touch isn't sent again, one it overrode comes back. A bank select (CC 0 or CC 32) chased that way brings its MIDI
+  channel's latest program if that comes after it, or after the earlier of the two when both are chased, whichever track
+  has it, as a jump sends them. After a move while only its mute button muted it, its parts played into the mute: the
+  sequencer chases only the kinds the channel sent, whichever track has the latest, and the strip sends the rest of what
+  the mute dropped. A later jump while only its button mutes it goes back to those kinds, where a stop keeps the full
+  chase of a soloed-out or disabled track. A routed track's own sequencer chases it into its strip in that block too
   (`MidiSequencer::stripChase`, with the same kinds), so the strip learns the pedals that the instrument's chase presses
   and, before it sends what waits, forgets what the mute kept of every kind of that chase and of the kinds the channel
   sent, so each goes out once, with the chased value. A track that isn't routed to an instrument has its own sequencer
@@ -78,19 +85,20 @@ the project (#491).
   beyond the project's ten is refused.
 - **Track heights and folded folders** (pp. 217, 225, #491): `trackLayout.get` and `trackLayout.set`
   (`src/engine/document/trackvisibility.cpp`) keep `Project::trackLayout`: `heights`, each track's height in dp before
-  vertical zoom (20 to 400), by track, and `folded`, the folded folder tracks. `heights` sets the given tracks' and
-  leaves the others; `folded` replaces the folded folders among the tracks that are there and keeps the fold states of
-  removed tracks, and refuses tracks that aren't folders. Like the track visibility they are settings, not undo steps,
-  and saved with the project in GNUbase's extra entry (`trackLayout` in `project.get`), empty for files from before;
-  tracks that are gone are left out of what `trackLayout.get` returns, though the project keeps their heights
-  and fold states for undo, which a set of heights and a set of folded folders both keep, so undo and redo emit
-  `trackLayout.changed` too when a track with a height or a fold state comes back or goes (#1131, #1258). Every change
-  emits `trackLayout.changed`, also when a track with a height or fold state is removed (#1258); a set that gives the
-  layout the project has changes nothing: no event, the project's revision stays and it doesn't count as modified
-  (`CommandContext::markUnchanged`). A height that isn't a number (a NaN from an in-process client) is refused like one
-  out of range: every number in a command's schema must be finite, bounded or not (#1258). A file's heights are brought
-  into the range, its heights of tracks that aren't in the project (the ones that were removed when it was saved) and
-  its folded tracks that aren't folders are left out, as are heights that aren't finite (#991, #1131).
+  vertical zoom (20 to 400), by track, and by bus for the rows of busses ([automation-tracks.md](automation-tracks.md)),
+  and `folded`, the folded folder tracks. `heights` sets the given tracks' and leaves the others; `folded` replaces the
+  folded folders among the tracks that are there and keeps the fold states of removed tracks, and refuses tracks that
+  aren't folders. Like the track visibility they are settings, not undo steps, and saved with the project in GNUbase's
+  extra entry (`trackLayout` in `project.get`), empty for files from before; tracks that are gone are left out of what
+  `trackLayout.get` returns, though the project keeps their heights and fold states for undo, which a set of heights and
+  a set of folded folders both keep, so undo and redo emit `trackLayout.changed` too when a track with a height or a
+  fold state comes back or goes (#1131, #1258). Every change emits `trackLayout.changed`, also when a track with a
+  height or fold state is removed (#1258); a set that gives the layout the project has changes nothing: no event, the
+  project's revision stays and it doesn't count as modified (`CommandContext::markUnchanged`). A height that isn't a
+  number (a NaN from an in-process client) is refused like one out of range: every number in a command's schema must be
+  finite, bounded or not (#1258). A file's heights are brought into the range, its heights of tracks that aren't in the
+  project (the ones that were removed when it was saved) and its folded tracks that aren't folders are left out, as are
+  heights that aren't finite (#991, #1131).
 - **DAWproject:** a channel's mute is its `Mute` parameter, solo its `solo` attribute, and a disabled track has
   `loaded="false"`; all three come back from `project.xml` without GNUbase's entry.
 
@@ -117,6 +125,7 @@ sends engine commands, so whatever another client changes shows at once.
         .track-controls > select.midi-channel[control=midiChannel]   MIDI tracks: value any or 0-15
         .track-controls > select.program[control=program]   MIDI tracks: value off or program:bank (midi-devices.md);
                                           instrument tracks: value none or a program's name
+        .track-controls > select.instrument[control=instrument]   instrument tracks: value an instrument's id or empty
         button.in-place-toolbar-toggle    MIDI and instrument rows, shown while .in-place: the in-place editor's
                                           toolbar triangle (in-place-editor.md)
         .track-keyboard               .in-place rows: the host of the in-place editor's keyboard, at the row's right
@@ -140,7 +149,7 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   both takes the room from the track list once the event display is at its minimum.
 - **Name and controls widths** (p. 191). The user setting `ui.trackWidths` has the track name's width for every track
   type (`name`, 20 to 400 dp) and each type's controls area width (`controls`, 0 to 800 dp). Defaults are 120 dp,
-  including the transpose track, except marker and ruler controls at 140 dp, tempo at 144 dp so its three controls fit
+  including the transpose track, except marker and ruler controls at 140 dp, tempo at 168 dp so its four controls fit
   on one line, and chord and arranger at 160 dp ([arranger.md](arranger.md)). A missing width uses the setting's default
   for that type, in both the track list and its settings dialog (#857). Widths outside the limits, such as those a later
   GNUbase widened them to, are held at the limits when the settings file is read. The name and controls area are as wide
@@ -155,19 +164,18 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   and the channel control keeps its style sheet's. The settings dialog's `#output-width` has it.
 - **Track colors** (#1314). Code gives a track's `.track-color` strip its color as `background-color` and, only
   while the track has one, the attribute `color`; the themes do the rest. An Alt-click on the row left of the name
-  opens the Choose Track Color pane for the track ([colors.md](colors.md)). The default theme, after the mockup
-  (`art/mockups/main-window.webp`), draws the strip as a 5 dp bar at the row's left edge, tints a folder's row in its
-  color and lights the selected row in its track's color with an outline in it: the strip stretches across the row, and
+  opens the Choose Track Color pane for the track ([colors.md](colors.md)). The themes
+  draw the strip as a short 4 dp bar at the row's left (#3365), tint a folder's row in its
+  color and light the selected row in its track's color with an outline in it: the strip stretches across the row, and
   a nine-patch skin in the row's color (`track-row-folder`, `track-row-selected`, and `track-row-folder-hover` and
   `track-row-selected-hover` under the mouse) lets the color through. A selected folder row takes the selected row's
   skin. The strip is positioned, so it paints over the row's background; the name, its field, the versions arrow and the
   controls are positioned too and come after it, so they paint over it, and the folder's toggle, which comes before it,
   is lifted with `z-index: 0.5`, below the `z-index: 1` RmlUi gives the controls' select boxes, so an open drop-down
   list lies above the toggle. No row is a stacking context of its own: one would keep a drop-down list in the controls
-  under the rows below it. A track without a color keeps the theme's selection. The default theme's names are medium
-  weight, its row buttons are compact at 20 × 18 dp, and Record Enable's icon is in the record color while it is off, on
-  audio tracks and on the chord track's Record Enable too. The other themes keep the 4 dp strip and the larger row
-  buttons.
+  under the rows below it. A track without a color keeps the theme's selection. Names are medium
+  weight, the row buttons are compact at 20 × 18 dp, and Record Enable's icon is in the record color while it is off, on
+  audio tracks and on the chord track's Record Enable too.
 - **Rows and lanes.** The event display has a lane per track that isn't hidden, each as high as its track
   (`EventDisplay::trackHeight`, `g_trackHeight` (40 dp) until set, 20 to 400 dp, times vertical zoom), and tells the
   track list when its lanes or view change (`onLayout`). The list sets each row's height from its lane and moves the
@@ -190,38 +198,53 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   ([midi-output.md](midi-output.md)), `program` (Programs, p. 195), the inspector's program selector
   ([midi-devices.md](midi-devices.md)), on instrument tracks `program` (Programs, p. 194) with No Program and the
   programs of the track's instrument by name, as `processor.list` lists them, which `instrument.loadProgram` loads
-  ([parameters.md](parameters.md)), and on MIDI and instrument tracks `editInPlace` (Edit In-Place, p. 194), which opens
-  and closes the track's in-place editor with `editor.inPlace` and is `.checked` once it is open
-  ([in-place-editor.md](in-place-editor.md)), and on audio, group and effect tracks `channelConfiguration` (Channel
-  Configuration, p. 209), which shows the channel's count and sends `channel.switchMonoStereo`, disabled on formats
-  other than mono and stereo ([multichannel-tracks.md](multichannel-tracks.md)). A click sends `channel.set`,
-  `automationLane.set` in one transaction, or `track.set`. A switch's click, and that of an automation lane's Read, goes
-  from what its button shows and shows what it sends at once (`.checked`, solo's `.defeated`), as the inspector's
-  toggles do, and doesn't wait for the project read after the command (#1852): the rows keep the button as clicked until
-  a read handed on after the command's answer is in, so a read from before it doesn't take the click back, and a second
-  quick click switches back. That read shows what the engine made of it, such as the other channels' solo after an
-  exclusive solo; a refused command, which no read follows, shows the engine's state again at once. Another project
-  (`project.reset`) drops the clicks. A click on a row's buttons (`keepselection`, [widgets.md](widgets.md)) leaves the
-  track selection as it is, so that the frame that shows it doesn't also lay out the inspector for another track, except
-  on Solo while the user setting `ui.selectOnSolo` (Select Channel/Track on Solo, p. 1600, off by default) is on, which
-  selects the track as a click on its row does. Folders show Group Editing (`groupEditing`,
-  [folder-tracks.md](folder-tracks.md)), and those without a group channel nothing else; the signature track shows Lock
-  (`signatureLock`, `track.set` `lock`) and Signature Track Options (`signatureOptions`,
-  [signature-track.md](signature-track.md)), a fixed set (p. 189) that the track controls settings dialog doesn't list
-  and keeps as `ui.trackControls` has it. The tempo track's controls are `tempoTrack`, Activate Tempo Track
-  (`project.set` `tempoTrackActive`), `currentTempo`, Current Tempo, a text field with the tempo at the project cursor,
-  following it during playback, that takes a tempo typed with Enter, and `tempoType`, Type of New Tempo Points, a
-  drop-down list for `editing.tempoType` ([tempo-track.md](tempo-track.md)); ruler tracks have `timeFormat`,
-  `timeOffsetOn`, `timeOffset` and `setTimeOffset` ([ruler-tracks.md](ruler-tracks.md)), marker tracks
-  `addPositionMarker`, `addCycleMarker`, `activateMarkerTrack`, `markerLocate`, `markerCycle` and `markerZoom`
-  ([markers.md](markers.md)). The defaults: mute, solo, record, monitor, read and write on audio tracks; mute, solo,
-  read and write on instrument, MIDI, group and effect tracks; mute, solo, read and group editing on folder tracks (one
-  with a group channel can add write and trim); all three on the tempo track; all four on ruler tracks; all six on
-  marker tracks. A track a freeze locks has Record Enable and Monitor disabled, also a MIDI track that plays into a
-  frozen instrument track (p. 220, [render-in-place.md](render-in-place.md)).
+  ([parameters.md](parameters.md)), `editInstrument` (Edit Instrument, p. 194), which opens the instrument's panel as
+  the instrument rack's button does ([instrument-rack.md](instrument-rack.md)) and is disabled without an instrument,
+  and `instrument` (Instrument, p. 194), a chooser of No Instrument and the instruments of the active collection that
+  the rack's selector offers (`ui::InstrumentChoices`), with the loaded one even if they don't have it, which sends
+  `channel.set` `instrument`; a frozen track has Instrument and Programs disabled; and on MIDI and instrument tracks
+  `editInPlace` (Edit In-Place, p. 194), which opens and closes the track's in-place editor with `editor.inPlace` and is
+  `.checked` once it is open ([in-place-editor.md](in-place-editor.md)), and on audio, group and effect tracks
+  `channelConfiguration` (Channel Configuration, p. 209), which shows the channel's count and sends
+  `channel.switchMonoStereo`, disabled on formats other than mono and stereo
+  ([multichannel-tracks.md](multichannel-tracks.md)). A click sends `channel.set`, `automationLane.set` in one
+  transaction, or `track.set`. A switch's click, and that of an automation lane's Read, goes from what its button shows
+  and shows what it sends at once (`.checked`, solo's `.defeated`), as the inspector's toggles do, and doesn't wait for
+  the project read after the command (#1852): the rows keep the button as clicked until a read handed on after the
+  command's answer is in, so a read from before it doesn't take the click back, and a second quick click switches back.
+  That read shows what the engine made of it, such as the other channels' solo after an exclusive solo; a refused
+  command, which no read follows, shows the engine's state again at once. Another project (`project.reset`) drops the
+  clicks. A click on a row's buttons (`keepselection`, [widgets.md](widgets.md)) leaves the track selection as it is, so
+  that the frame that shows it doesn't also lay out the inspector for another track, except on Solo while the user
+  setting `ui.selectOnSolo` (Select Channel/Track on Solo, p. 1600, off by default) is on, which selects the track as a
+  click on its row does. Folders show Group Editing (`groupEditing`, [folder-tracks.md](folder-tracks.md)), and those
+  without a group channel nothing else; the signature track shows Lock (`signatureLock`, `track.set` `lock`) and
+  Signature Track Options (`signatureOptions`, [signature-track.md](signature-track.md)), a fixed set (p. 189) that the
+  track controls settings dialog doesn't list and keeps as `ui.trackControls` has it. The tempo track's controls are
+  `tempoTrack`, Activate Tempo Track (`project.set` `tempoTrackActive`), `tempoLock`, Lock (`track.set` `lock`),
+  `currentTempo`, Current Tempo, a text field with the tempo at the project cursor, following it during playback, that
+  takes a tempo typed with Enter, `tempoType`, Type of New Tempo Points, a drop-down list for `editing.tempoType`, and
+  `tempoLowerLimit` and `tempoUpperLimit`, Visible Tempo Lower and Upper Limit (`tempo.setLimits`,
+  [tempo-track.md](tempo-track.md)); ruler tracks have `timeFormat`, `timeOffsetOn`, `timeOffset` and `setTimeOffset`
+  ([ruler-tracks.md](ruler-tracks.md)), video tracks `mute`, `lock`, `showThumbnails` (Show Thumbnails) and
+  `showFrameNumbers` (Show Frame Numbers, p. 166, [video.md](video.md)), and marker tracks `addPositionMarker`,
+  `addCycleMarker`, `activateMarkerTrack`, `markerLocate`, `markerCycle` and `markerZoom` ([markers.md](markers.md)).
+  The defaults: mute, solo, record, monitor, read and write on audio tracks; the same and latency compensation on
+  instrument and MIDI tracks, with Edit Instrument on instrument tracks; mute, solo, read and write on group and effect
+  tracks; mute, solo, read and group editing on folder tracks (one with a group channel can add write and trim); all
+  but the visible tempo limits on the tempo track; all four on ruler tracks; all six on marker tracks; mute, lock,
+  showThumbnails and showFrameNumbers on video tracks. A track a freeze locks has Record Enable and Monitor disabled,
+  also a MIDI track that plays into a frozen instrument track (p. 220, [render-in-place.md](render-in-place.md)).
+- **Lock** (pp. 171-180, 192). `lock` protects the events of audio, instrument and MIDI tracks from editing, and shows on
+  group and effect tracks too: a click sends `track.set` `lock`, `.checked` while on. The track controls settings dialog
+  offers it; it isn't a default ([track-lock.md](track-lock.md)).
+- **Latency compensation** (p. 193). `latencyCompensation` is the ASIO Latency Compensation switch of MIDI and
+  instrument tracks (`channel.set`'s `latencyCompensation`, `.checked` while on, `disabled` on tracks where it does not
+  apply): a click sends `channel.set` as the other switches do, and the track controls settings dialog offers it for
+  MIDI and instrument tracks, where it is among their default controls ([midi-recording.md](midi-recording.md)).
 - **Volume and Pan** (pp. 192–193). `volume` and `pan` are track controls of tracks with a channel: audio, instrument,
-  group, effect and folder tracks with a group channel use `channel.set` `volume` (dB, from -60 at the slider's left
-  end to the project's `maxVolume` on the right, 0.1 dB steps) and `pan` (-1 to 1, 0.01 steps); MIDI tracks use
+  group, effect and folder tracks with a group channel use `channel.set` `volume` (dB, from silence at the slider's left
+  end to the project's `maxVolume` on the right on the volume scale of [widgets.md](widgets.md), 0.1 dB steps) and `pan` (-1 to 1, 0.01 steps); MIDI tracks use
   `midiVolume` (0 to 127, 127 while none is set) and `midiPan` (0 to 127, 64 while none is set). The rows show the
   sliders `slider[control=volume]` and `slider[control=pan]`, compact and side by side
   (`resources/styles/tracklist.rcss`), and follow `channel.changed` directly, so a drag's latest value shows without a
@@ -229,6 +252,16 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   (`EngineBinding::sendStep`, description "Change Volume" or "Change Pan"); a refused step shows the engine's value
   again. The track controls settings dialog offers them as Volume and Pan, MIDI Pan on MIDI tracks, for each applicable
   type, and `ui.trackControls`' schema accepts them.
+- **Level meters** (pp. 341, 467, #2891). Every track with a channel has a narrow meter at its row's right edge
+  (`.track-meter`, `ui::TrackMeters`), a bar per channel for mono and stereo tracks and one with the loudest channel for
+  others, on the mixer's +3 dB digital scale with its color handles (`meter.colorHandles`), falling back by
+  `meter.fallback`. It shows what the channel's meter measures (`meter.get`), so a monitoring track shows its input
+  after its fader. A record-enabled audio track that doesn't monitor, by its button or `audio.autoMonitoring`, shows
+  what it records instead: the level of its input's meter, of the channel with each bar's number or the one it takes
+  (`inputChannel`). So does a monitoring track with direct monitoring on, as the device plays its input past the
+  channel. The clip mark over the bars (`.track-clip`) lights at 0 dBFS and stays until a click on it, which resets all
+  channels' maxima as in the mixer (`meter.reset` with `channels`). The meters are read once a frame through the UI's
+  one meter reader ([metering.md](metering.md)), only those of the rows in view.
 - **Selection** (pp. 218–219) is the list view's: a click selects a track, Ctrl-click adds or removes one,
   Shift-click selects a range, and Shift-click on a selected track deselects it (the list view's `shiftdeselects`,
   [widgets.md](widgets.md)). Up and Down step through the shown tracks, in the list and wherever the project window
@@ -240,6 +273,22 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   Navigation Commands for Selecting Tracks Only, off by default) says they only select tracks. A right click on a
   track that isn't selected selects it for the context menu. The selection is the UI's, not the project's
   (`TrackList::selection`), like the event display's.
+- **What the selection follows.**
+  - The mixers (p. 1600): while the user setting `ui.syncSelection` (Sync Selection in Project Window and Mixer, on by
+    default) is on, the channels selected in the lower zone's mixer and the mixer windows are the selected tracks', both
+    ways ([mixer-window.md](mixer-window.md), Selection).
+  - Added tracks (#2920): the tracks that the user adds in this window become the selection and scroll into view, opening
+    a folded folder they are in: with the add track dialog (all of Count), a double click, a track preset, Import Tracks,
+    or audio and MIDI files imported or dropped (all new tracks of one import). `TrackList::selectAdded` waits for the
+    project read that has them; a selection made meanwhile wins. The dialogs call it with
+    `gnubase.ui.selectAddedTracks`. An effect track added for a send leaves the selection on the channel whose send it
+    is, so that the inspector and the channel settings window stay with it. Tracks that MCP, Lua or another client adds, and those undo and redo bring back,
+    leave the selection alone.
+  - Events (p. 1596): while the user setting `ui.trackSelectionFollowsEvents` (Track Selection Follows Event Selection,
+    off by default) is on, selecting events or parts in the project window selects their tracks, also a click on one
+    that is already selected. Events just made (a double click, a copy, Paste) are selected before the project read that
+    has them: the tracks follow with that read, unless tracks are selected meanwhile. The event selection
+    never follows from this, and deselecting the events keeps the tracks.
 - **Renaming** (p. 214): a double click on a name, or `track.rename` (Alt+F2) for the first selected track, shows a
   text field with the name selected; Enter or leaving it sends `track.set` `name`, Escape keeps the name.
 - **Adding tracks** (p. 198): a double click in the empty part of the list, below the last track, adds a track like
@@ -248,7 +297,8 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   where the line shows: before the track in the upper half of a row, after it in the lower half, and into a folder,
   last, on the middle of the folder's row. The moves are `track.move` commands in one `history.transaction`, "Move
   Tracks", so one undo restores the order.
-- **Heights** (p. 217): dragging a row's lower edge (its last 4 dp) sets its track's height, with Ctrl (Cmd) every
+- **Heights** (p. 217): the mouse over a row's lower edge (its last 4 dp), or an automation track's, shows the vertical
+  resize cursor ([pointers.md](pointers.md), #3167), and dragging it sets its track's height, with Ctrl (Cmd) every
   track's: all the tracks of the project, as the manual says, also those inside folded folders and those the track
   visibility hides (#1131). Releasing the mouse sends the heights the drag changed with `trackLayout.set`, and nothing
   for a press that changed none or a drag that ends at the heights the engine has (also at the limit of 20 or 400 dp). A
@@ -265,14 +315,16 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   with one `trackLayout.set` when they changed: they are the project's, like the heights, and every set that changes
   something advances the project's revision, which makes it count as modified (#991). A set that fails, such as one
   that names a track another client removed before the list heard of it, changes nothing in the project, and the list
-  reads `trackLayout.get` again and shows what the project has (#1131). The list also hears of the fold states that
+  reads `trackLayout.get` again and shows what the project has (#1131). While a set of its own is on its way, the list
+  keeps its folders as they are: an event from before that set would take the later change back (#3191). The list also hears of the fold states that
   undo and redo bring back with a track (`trackLayout.changed`, #1131).
 - **Another project** (#491): the list follows `trackLayout.changed` and, on `project.reset` (`project.new`,
   `project.load`), takes the new project's heights and folded folders from `trackLayout.get` and drops the old ones,
   and the selection: the new project's tracks can have the old ones' ids.
 - **Track handling** (pp. 213, 219): Project > Remove Selected Tracks, Remove Empty Tracks, Duplicate Tracks, and in
   the context menu also Disable and Enable Selected Tracks (`track.removeSelected`, `track.removeEmpty`,
-  `track.duplicateSelected`, `track.disableSelected`, `track.enableSelected`), each one undo step: Remove Empty
+  `track.duplicateSelected`, `track.disableSelected`, `track.enableSelected`) and Set Record Folder
+  (`track.setRecordFolderSelected`, for the selected audio tracks, [recording.md](recording.md)), each one undo step: Remove Empty
   Tracks is the engine command `track.removeEmpty` (#630), which the menus and key commands run like any engine
   command, the others are UI commands that send a `history.transaction`.
   The engine finds the empty tracks in its current project, so a Lua script or MCP client gets the same result without
@@ -297,7 +349,8 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   user setting `ui.removeTracksWarning` (Display Warning before Deleting Non-Empty Tracks, on by default) off when
   Remove is chosen, which any client can turn on again with `settings.set`; Cancel leaves it on. A track that another
   client removes while the dialog is open is skipped, and the rest still goes; when none are left no step is made,
-  and while the dialog is open Remove Selected Tracks does nothing. Its `history.transaction` announces the final
+  and while the dialog is open Remove Selected Tracks only brings the project window to the front, when it is run in
+  another window. Its `history.transaction` announces the final
   active marker track once after all commands, only if it changed, regardless of the order in which a client removes
   the tracks (#983).
 - **Track presets** (pp. 199, 238-243): the context menu's Add Track from Preset, Save Track Preset and Load Track
@@ -366,10 +419,15 @@ controls the track list and the preview draw come from the string table ([locali
 (`trackControls.*`). `tests/tracklist_tests.cpp` audits the dialog with a saved preset, user preset names marked as user
 data and every track type in pseudo mode.
 
+The track list's rows, controls, automation rows, menus and meters take their text from the string table
+([localization.md](localization.md)): the track, version, preset, marker, chain, instrument, program, port, device and
+parameter names stay user data, and the undo step names come from `undo.*`. `tests/tracklist_tests.cpp` audits them in
+pseudo mode.
+
 ## Not yet
 
 The Show Lanes control and the lanes' headers ([comping.md](comping.md)), dividing the track list, track visibility
-agents and the track type filter, track presets, track pictures, the lock control, edit channel settings, the programs
+agents and the track type filter, track presets, track pictures, edit channel settings, the programs
 and presets of instrument plugins for Programs (#73, #72), the track height presets menu, snap track heights, the
 preferences dialog's page for `ui.removeTracksWarning` and `ui.upDownSelectsTracksOnly` (#162). Folders' group
 channels, data blocks and Move Selected Tracks to New Folder are in [folder-tracks.md](folder-tracks.md). The mixer's
@@ -385,11 +443,15 @@ events refresh the choices, without adding project reads on level changes. The c
 
 ## Checks
 
+- `tests/trackmeters_ui_tests.cpp`: a signal on the input moves the meter of the record-enabled track with monitoring
+  on and off and with direct monitoring, one without signal stays dark; a mono track's bar shows the channel it takes;
+  the clip mark stays until clicked; rows out of view have no reading.
 - `tests/document_tests.cpp`: which channels mute and solo silence, also through groups and from MIDI tracks to
   instruments, with undo; disabled tracks in the snapshot and which types refuse it; `track.duplicate` with a
   channel, events, automation, MIDI notes, a folder with its routing, undo and the marker track limit.
 - `tests/mixer_tests.cpp` renders muted and soloed tracks and the glide; `tests/sequencing_tests.cpp` plays a muted, a
-  disabled and a soloed MIDI track into an instrument, and checks that muted, soloed-out and disabled ones send it no
+  disabled and a soloed MIDI track into an instrument, that soloing another track or disabling one ends its notes and
+  pedals at once, there and on a MIDI output port (`tests/midioutput_tests.cpp`), and checks that muted, soloed-out and disabled ones send it no
   automation (controller, pitch bend and channel pressure), MIDI volume, pan or program, and that one heard again keeps
   its part's program and CC 7 and sends what changed meanwhile, each once, also while the transport stands, nothing for
   values changed back by undo, and after playback started, located or jumped meanwhile (also a cycle jump) the channel's
@@ -473,19 +535,30 @@ events refresh the choices, without adding project reads on level changes. The c
   back being folded in the list, also when the list took the engine's layout meanwhile; Write Automation on a track and
   its automation tracks enabled, writing, writing only plugin parameters, a click while it writes punching out and
   keeping write on, enabling it turning reading on for the track's existing lanes, and Write Automation left out of a
-  folder's default controls but addable to a folder with a group channel (#122); and the default theme's rows in their
+  folder's default controls but addable to a folder with a group channel (#122); and the rows in their
   tracks' colors (the golden image `track-list-rows`), at dp ratios 1 and 2, a row's MIDI Channel list open over the
   rows below it for the mouse, including a folder row's toggle under an open list, the hover skins on colored folder and
-  selected rows and a selected folder row's selected skin, the compact row buttons in the default theme, the strip back
-  to a bar when the selected track's color is removed, and the 4 dp strip in the other themes and the default theme's
-  look again after switching back. A Ctrl-click on the tempo track's controls area width resets it to the engine's
+  selected rows and a selected folder row's selected skin, the compact row buttons, the strip back
+  to a bar when the selected track's color is removed, and the same look in the other themes. A Ctrl-click on the tempo
+  track's controls area width resets it to the engine's
   default from `settings.list`, not a copy in the dialog. Trim Automation is opt-in, sends `track.set` `trimAutomation`,
   follows another client's change and is left out of folders without a group channel and of video tracks (#122).
 - `tests/tracklist_tests.cpp`: Select Channel/Track on Solo (`ui.selectOnSolo`) selects a track on a click on its S
   while the preference is on, and with it off a click on S leaves the selection as it is; `tests/preferences_tests.cpp`
   checks that it is a preference, off by default.
+- `tests/trackselection_ui_tests.cpp`: the track selection and the mixers' channel selection following each other, with
+  hidden tracks and channels, busses, the setting off and no project read; tracks added with the dialog, a double click
+  and dropped files selected and in view, and not those of another client or a redo; a folded folder opening; and the
+  track selection following the selected events only while its setting is on. `tests/trackpresets_tests.cpp`: the track
+  added from a preset is selected.
+- `tests/inspector_tests.cpp`: Edit Instrument, Instrument and Programs of instrument tracks, in the inspector and the
+  track list.
 - `tests/settings_tests.cpp`: track widths from a later GNUbase outside the limits are held at the limits when the
   settings file is read, and the held values are written back once the setting changes.
 - `tests/tracklist_tests.cpp`: Volume and Pan are offered by the track controls settings dialog for audio and MIDI
   tracks and not for marker tracks; the rows show the channels' values and another client's changes, and a drag edits
   the audio channel's volume and pan and the MIDI channel's midiVolume in one undo step each.
+- `tests/tracklist_tests.cpp`: ASIO Latency Compensation is offered by the track controls settings dialog for MIDI and
+  instrument tracks and not audio, switches `channel.set`'s `latencyCompensation` both ways, and is disabled where a
+  control layout lists it for a track it does not apply to; `tests/preferences_tests.cpp` checks the
+  `midi.latencyCompensationDefault` preference and `tests/inspector_tests.cpp` the inspector's button.

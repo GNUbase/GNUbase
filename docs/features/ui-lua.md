@@ -17,8 +17,16 @@ Lua reaches the engine only through the engine API, like every other client.
   into RmlUi's log, is replaced by GNUbase's again. Styling stays in RCSS: Lua sets classes and attributes, not style
   properties.
 - **The engine.** `gnubase.<area>.<name>` sends a command and waits for its result, so a long command, such as a
-  render, holds the UI until it is done. `gnubase.on` handlers get the engine's events in each step of the shell; a
-  handler that fails is logged.
+  render, holds the UI until it is done. `gnubase.on` handlers get the engine's events in each step of the shell, and
+  those that arrived meanwhile before a command returns; a handler that fails is logged. So a command that a control
+  sends from its `onchange` may rebuild the document with that control in it: the fork of RmlUi keeps elements whose
+  parent's `inner_rml` is replaced during an event until the next update. `RemoveChild` destroys the element at once,
+  so a handler has to replace `inner_rml` to remove the control whose event it handles. The one exception is a
+  drop-down (`<select>`), which a handler of its change event may also remove with `RemoveChild` when the event comes
+  from an option chosen with a click or a key, from its value set by code, or from closing its list without a choice.
+  When the event comes from the drop-down's own update, which selects an option after the options changed, or from
+  adding or removing an option, `RemoveChild` isn't safe. A handler that can't tell where the event comes from
+  replaces `inner_rml`.
 - **UI automation.** `gnubase.ui` has the MCP UI tools as functions (`app::addUiFunctions`, `src/app/uitools.h`):
   `ui_click` is `gnubase.ui.click`, with the tool's arguments as a table and its result as a table, a screenshot as the
   PNG file's bytes. Both come from one list of tools, and the arguments are checked against the same schemas, so Lua and
@@ -32,12 +40,21 @@ Lua reaches the engine only through the engine API, like every other client.
   keys, menu items and buttons (#669): a command that doesn't exist, parameters that aren't a table with keys (a list
   such as `{1, 2}`, or a string), parameters an engine command doesn't take or has of the wrong type, parameters for a
   UI command, and anything but `command` and `parameters` in its table raise a Lua error at the call, in users'
-  scripts too, and nothing runs. The app also adds `gnubase.ui.formatTimecode` and
+  scripts too, and nothing runs. The app also adds `gnubase.ui.openDialog`, which opens a `<dialog>` document
+  (`resources/ui/<name>.rml`) over the calling document, as `AppUi::openDialog` shows its dialogs, with the table's
+  other members as the document's attributes for its Lua, each a string, a number or a boolean:
+  `gnubase.ui.openDialog{name = "cue-value.rml", mode = "sends", slot = "1", all = "false"}` opens the cue value
+  dialog ([control-room.md](control-room.md)). The name is a file in resources/ui, not a path. The app also adds `gnubase.ui.formatTimecode` and
   `gnubase.ui.parseTimecode`, which the project setup dialog converts timecodes with
   ([project-setup.md](project-setup.md)), and `gnubase.ui.parseTime`, which the add track dialog reads a ruler track's
-  time offset with ([ruler-tracks.md](ruler-tracks.md)), and `gnubase.ui.projectSelection` and
+  time offset with ([ruler-tracks.md](ruler-tracks.md)), and `gnubase.ui.formatPosition` and
+  `gnubase.ui.parsePosition`, which the Export Audio Mixdown dialog shows and reads its range with
+  ([mixdown.md](mixdown.md)), and `gnubase.ui.projectSelection` and
   `gnubase.ui.selectInProject`, which read and set the project window's selection (`tracks` of the track list, `events`
-  of the event display, and `markers`, which it selects when no events are given) for the project rule editor ([project-rules.md](project-rules.md)), and `gnubase.ui.importMidi`, which the
+  of the event display, and `markers`, which it selects when no events are given) for the project rule editor
+  ([project-rules.md](project-rules.md)), and the first also the channels and busses selected in the mixers
+  (`channels`), for the Export Audio Mixdown dialog ([mixdown.md](mixdown.md)), `gnubase.ui.selectAddedTracks`, with
+  which the dialogs that add tracks select them ([track-list.md](track-list.md)), and `gnubase.ui.importMidi`, which the
   Import MIDI File dialog's Yes and No call with `newProject` to open the OS's file dialog for the MIDI file
   ([file-import.md](file-import.md)), and `gnubase.ui.openProject`, which opens a project file through the File menu's
   open path, asking about unsaved changes first ([project-files.md](project-files.md)) - the arranger editor's Open
@@ -45,6 +62,9 @@ Lua reaches the engine only through the engine API, like every other client.
   the UI thread the functions run at once;
   `gnubase.ui.wait` steps the shell between its checks. A step can't run inside a step (`Shell::step` throws), so
   waiting fails inside the UI's own event handlers, instead of handling events within one.
+- **Side-chain sources.** `gnubase.ui.sideChainSources{project, slot}` returns `channels`, the ids of the audio channels
+  that can be a side-chain source of the slot or hosted instrument, through `ui::routesTo`; the Side-Chain Routing panel
+  offers these ([plugin-slots.md](plugin-slots.md#side-chain-sources-74)).
 - **Lua UI tests.** Every `tests/lua/ui/*.lua` is a ctest test with the labels `ui` and `lua`. It runs in
   `test::UiApp`, the UI test harness ([ui-tests.md](ui-tests.md)), through the hidden Catch2 test case
   `[lua-ui]` (`tests/uiapp_tests.cpp`), which `GNUBASE_LUA_UI_TEST` tells which file, in the source folder. The file

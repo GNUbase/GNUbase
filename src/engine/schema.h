@@ -22,8 +22,9 @@ namespace gnubase::engine
 	// part of JSON Schema that commands use: type (one or a list), properties, required, additionalProperties (false,
 	// or a schema for the properties that properties doesn't name), items, enum, pattern, minLength, maxLength,
 	// minItems, maxItems, minimum, maximum, exclusiveMinimum and exclusiveMaximum (numbers, as in JSON Schema since
-	// draft 6; every number must be finite). uniqueBy names a property of an array's objects that no two of them may
-	// share (items without it are left to the items schema). minProperties is left to the command (needsOne). name is
+	// draft 6; every number must be finite). uniqueBy names a property, or a list of properties, of an array's objects
+	// that no two of them may share together (an item without the only property is left to the items schema; a missing
+	// string among several counts as empty). minProperties is left to the command (needsOne). name is
 	// where the value comes from in messages, such as "parameters.gain must be number". Lengths count characters, not
 	// bytes. A string longer than its maxLength limit is refused before its pattern is matched, and with a pattern that
 	// limit is at most g_patternMaxLength.

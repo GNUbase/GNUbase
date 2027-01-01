@@ -17,7 +17,7 @@ Layout and Mod+I show and hide ([docking.md](docking.md)). It follows the event 
   .info-empty                 "No Object Selected"
   .info-field[info-field=…]   a label and its control, a section of the set infoLine (section=…)
     span.info-color           the event's color, its own or else its track's, as background-color and in its
-                              attribute color, neither for the default color; only the default theme shows it
+                              attribute color, neither for the default color
                               (#1316, themes.md)
     textdisplay[field=name]   the name of a part, or of an audio event: its own, or its clip's while it has none
     textdisplay[field=start], [field=end], [field=length]   in the ruler's time format
@@ -25,6 +25,7 @@ Layout and Mod+I show and hide ([docking.md](docking.md)). It follows the event 
     textdisplay[field=pitch]  a note's pitch as a name (an in-place editor's notes, below)
     valuefield[field=volume]  audio events, in dB; .unavailable for parts
     button[field=invertPhase]                               audio events, checked while their phase is inverted
+    select[field=extension]                                 audio events' extension (extensions.md)
     button[field=mute], button[field=lock]                  toggle buttons
     valuefield[field=transpose]                             MIDI parts, -127 to 127; audio events, -24 to 24
     valuefield[field=velocity]                              MIDI parts, -127 to 127; .unavailable for others
@@ -81,6 +82,9 @@ Layout and Mod+I show and hide ([docking.md](docking.md)). It follows the event 
 - **Arranger events** (p. 405). The arranger events selected on the arranger track's lane show the same way, with the
   class `arranger`: name (labelled Name), start, end and length, edited with `arranger.set`
   ([arranger.md](arranger.md)).
+- **Chord and scale events** (pp. 1331, 1333, #3372). The chord or scale event selected on the chord track's lanes shows
+  the same way, with the class `chords`: its position, a chord event's `chord` and `voicing` and a scale event's
+  `scaleRoot` and `scaleType`, edited with `chord.set` ([chord-track.md](chord-track.md)).
 - **Automation points** (p. 881, [virgin-territory.md](virgin-territory.md)). When the event display's selected
   automation points changed last (`EventDisplay::selectedPoints`), the info line has the class `points` and shows the
   first one in time: its position (`field=start`, labelled Position), its value in the parameter's unit and Terminator,
@@ -88,6 +92,8 @@ Layout and Mod+I show and hide ([docking.md](docking.md)). It follows the event 
   `automationPoint.set`s, one per lane: position and value relative to the first one's, or with Ctrl+Enter the value
   typed for all, values kept in each parameter's range (`automationLane.targets`); Terminator goes to all, which ends
   the curve at each point up to the next one, a gap. Selecting events deselects the points, and the other way round.
+  While Trim is on, a volume lane's points are its trim curve's (p. 888): the value is a change in dB, and Terminator is
+  hidden ([automation-tracks.md](automation-tracks.md), #2485).
 - **An in-place editor's notes** (p. 1259, [in-place-editor.md](in-place-editor.md)). When an in-place editor's
   selection changed last, the info line has the class `notes` and shows its first selected note as that editor's own
   info line shows it ([key-editor.md](key-editor.md)): start, end and length in bars and beats, the pitch as a name such
@@ -127,17 +133,41 @@ no editor is displayed in the lower zone.
 ```
 .inspector                         contextmenu #inspector-setup
   span.inspector-color             the track's color as background-color and in its attribute color, neither for the
-                                   default color; only the default theme shows it (#1316, themes.md)
+                                   default color (#1316, themes.md)
   textdisplay.inspector-name       the track's name: a double click renames it (track.set name)
   .inspector-sections[sections=inspector]
-    [section=basics]               mute, solo, listen, record, monitor, freeze, timeBase, editInPlace (button[control]),
+    [section=basics]               mute, solo, read, write (.writing), listen, record, monitor, freeze, timeBase, lock,
+                                    editInPlace (button[control]),
                                    button.inspector-retrospective (MIDI and instrument tracks, its pop-up menu
-                                   #inspector-retrospective-menu); volume (dB), pan (-100 to 100)
+                                   #inspector-retrospective-menu); volume (dB), pan (-100 to 100), or on MIDI tracks
+                                   midiVolume and midiPan (0 to 127)
     [section=routing]              select[control=input] (audio tracks), select[control=output]; MIDI tracks:
                                    select[control=device], textdisplay[control=bank], select[control=program];
+                                   instrument tracks: select[control=instrument], button.inspector-edit-instrument,
+                                   select[control=program];
                                    MIDI and instrument tracks: select[control=inputTransformer]
-    [section=modifiers]            MIDI and instrument tracks: button[control=modifiers-bypass], valuefields and the
-                                   random generators' and ranges' select[control=modifiers-random-0-target] etc.
+    [section=devicePanel]          MIDI tracks with a device: a panel of it (select[device-panel=choose]),
+                                   button[device-panel=open] and .device-controls ([midi-devices.md](midi-devices.md))
+    [section=pre]                  audio channels, hidden by default: .strip-row of valuefield[param="pre.gain"],
+                                   button[param="pre.phase"], button[param="pre.lowCut.on"],
+                                   select[param="pre.lowCut.slope"], valuefield[param="pre.lowCut.frequency"] and the
+                                   high cut's on, slope and frequency, with the mixer's channel.set paths
+    [section=eq]                   audio channels, hidden by default: .strip-row of button[param="eq.bypass"] and a
+                                   row per band: button[param="eq.bands.1.on"], select[param="eq.bands.1.type"] on
+                                   bands 1 and 4, valuefield[param="eq.bands.1.frequency"], [param="eq.bands.1.gain"]
+                                   and [param="eq.bands.1.q"]
+    [section=strip]                audio channels, hidden by default: a .strip-row each for the gate, compressor,
+                                   tools, saturation and limiter: their on buttons, their fields
+                                   (strip.gate.threshold, strip.deEsser.reduction, strip.saturation.drive etc.) and the
+                                   last three's type lists (select[param="strip.tools.type"], strip.saturation.type,
+                                   strip.limiter.type); [strip-module] controls show with their type only
+    [section=surround]             audio channels with the surround panner, hidden by default: panner.inspector-panner,
+                                   the panner's miniature view with its speaker buttons; a double click opens the
+                                   panner's window ([surround.md](surround.md), p. 820)
+    [section=modifiers]            MIDI and instrument tracks: button[control=modifiers-bypass], button[control=
+                                   modifiers-applyTuning] and button[control=modifiers-useForAnalysis], valuefields
+                                   and the random generators' and ranges' select[control=modifiers-random-0-target]
+                                   etc.
     [section=midiInserts]          MIDI and instrument tracks: button[control=midiInserts-bypass],
                                    select[control=midiInserts-divider], .midi-divider[gap=0..4] (.at where the
                                    divider is) with .midi-divider-line, .midi-effect-slot[slot=0..3] (.empty, .off,
@@ -146,7 +176,7 @@ no editor is displayed in the lower zone.
                                    .midi-effect-panel with [control=midiInserts-0-parameter-rate] etc.
     [section=midiSends]            the same with midiSends-, button[control=midiSends-pre] and per slot
                                    select[control=midiSends-0-output]
-    [section=sends]                eight audio sends: .audio-send[send=1..8], select[control=send-1-destination],
+    [section=sends]                sixteen audio sends: .audio-send[send=1..16], select[control=send-1-destination],
                                    button[control=send-1-on], button[control=send-1-preFader] and
                                    valuefield[control=send-1-level]; context menu #inspector-send-menu
     [section=noteExpression]       MIDI and instrument tracks: button[control=noteExpression-bypass], a row per
@@ -155,6 +185,8 @@ no editor is displayed in the lower zone.
                                    and .expression-name (an asterisk before the used ones),
                                    select[control=noteExpression-input], button[control=noteExpression-learn],
                                    valuefield[control=noteExpression-max] and [control=noteExpression-min],
+                                   button[control=noteExpression-recordMidi], [control=noteExpression-overdub] and
+                                   [control=noteExpression-latchBuffer], button.inspector-latch-reset,
                                    button.inspector-expression-functions, which opens #inspector-expression-menu
                                    (.expression-used, .expression-all-visible, .expression-only-edited)
     [section=quickControls]        tracks with a channel (#195, [quick-controls.md](quick-controls.md)): a row per
@@ -170,17 +202,29 @@ no editor is displayed in the lower zone.
                                    .inspector-version-id, .inspector-version-indicator (.multiple on the section),
                                    .inspector-version[version] per version (.selected on the active one), and
                                    button.inspector-version-add, -duplicate and -remove
+    [section=layers]               instrument tracks and the tracks of a layered instrument (#1854,
+                                   [layered-instruments.md](layered-instruments.md)): .inspector-layers with an
+                                   .inspector-layer[layer=<track>] per layer: its name, button.inspector-layer-remove,
+                                   valuefield[control=layer-<track>-keyLow], -keyHigh, -velocityLow, -velocityHigh and
+                                   -transpose; button.inspector-layer-add, or button.inspector-layers-create for tracks
+                                   that aren't part of one
     [section=inserts]              audio tracks: .insert[slot=0..15] (.pre-fader, .post-fader, .empty, .bypassed,
                                    .inactive, .open with its control panel, .split with its split output on),
-                                   .insert-divider[gap=0..16] (.at at the divider's place), with
+                                   .insert-divider[gap=0..16] (.at at the divider's place, .drop where a dragged
+                                   insert lands), with
                                    button[control=inserts-0-bypass], button.insert-name,
                                    button[control=inserts-0-active], button.insert-edit,
                                    .insert-split with button[control=inserts-0-split] and
                                    select[control=inserts-0-split-left] and [control=inserts-0-split-right] (disabled
-                                   while the split is off), and .insert-panel with .insert-presets and .insert-ab at its
-                                   top and [control=inserts-0-parameter-0] etc.; a slot's context menu
-                                   #inspector-insert-menu (.insert-menu-select, .insert-menu-last-pre,
-                                   .insert-menu-remove), the preset menu #inspector-preset-menu with
+                                   while the split is off), and .insert-panel with .insert-preset-field,
+                                   .insert-presets,
+                                   .insert-step[step=-1|1], .insert-ab and .insert-ab-apply at its top and
+                                   [control=inserts-0-parameter-0] etc.; a right click on .section-header opens
+                                   #inspector-chain-menu (.insert-chain-save, .insert-chain-loads with
+                                   .insert-chain-load[preset-name], .insert-chain-removes with
+                                   .insert-chain-remove[preset-name]); a slot's context menu #inspector-insert-menu
+                                   (.insert-menu-select, .insert-menu-last-pre, .insert-menu-remove,
+                                   .insert-menu-copy, .insert-menu-paste), the preset menu #inspector-preset-menu with
                                    menuitem.insert-preset[preset-source][preset-name], .insert-preset-save and
                                    .insert-preset-delete with its .insert-preset-remove items, and the effect selector
                                    #inspector-effect-menu with input.insert-search, menuitem.no-effect (on a loaded
@@ -192,24 +236,42 @@ no editor is displayed in the lower zone.
   (`.collapsed`, view state), except an Alt-click on the Basics header, which opens the Choose Track Color pane
   ([colors.md](colors.md)). What a track doesn't have gets the class `unavailable` and doesn't show: the sections of
   tracks without a channel (marker and ruler tracks, folders without a group channel), record, monitor and input on
-  tracks other than audio tracks, inserts, volume and pan on MIDI tracks, which have no audio.
-- **Basics** (pp. 170–182): the channel's switches, fader and panner, sent with `channel.set` (`mute`, `solo`,
-  `listen`, `recordEnable`, `monitor`, `volume`, `pan`; S and L as in the mixer,
-  [solo-mute-listen.md](solo-mute-listen.md)), and Switch Time Base (pp. 179–181, 229) on audio, instrument, MIDI,
-  group, effect and VCA fader tracks, checked when linear (`track.set` `timeBase`, [time-base.md](time-base.md)).
-  Edit In-Place (p. 1259) on MIDI and instrument tracks opens and closes the track's in-place editor, checked while it
-  is open (`editor.inPlace`, [in-place-editor.md](in-place-editor.md)). Freeze Channel (pp. 220, 991–993) on audio and
-  instrument tracks opens the Freeze Channel Options dialog for the shown track — the active one, whatever else is
-  selected (p. 220) — or the Unfreeze Channel Options dialog while it is frozen, and is checked while the track is
-  frozen ([render-in-place.md](render-in-place.md)). Retrospective Recording on MIDI and instrument
-  tracks opens a pop-up menu (pp. 354-356): Insert as Linear Recording and Insert as Cycle Recording
-  (`midi.insertRetrospective`, `cycle`) and Empty Retrospective Record Buffer (`midi.clearRetrospective`) for the
-  track ([midi-recording.md](midi-recording.md)).
-  The volume goes up to the project's `maxVolume` (`project.set`). A drag, wheel turns or a held arrow key on the
-  volume or the pan are one undo step ([edit-history.md](edit-history.md), gestures), sent step by step so that they
-  are heard, one at a time; while they are on their way the fields keep their own values rather than the engine's
-  older ones (#716, [ui-engine-binding.md](ui-engine-binding.md)). Record Enable and Monitor are disabled while a
-  freeze locks them, on a frozen track or a MIDI track that plays into a frozen instrument track (p. 220,
+  tracks other than audio tracks, inserts, sends, the Pre, Equalizer, Strip and Surround Pan sections, and the audio
+  volume and pan on MIDI tracks, which have no audio.
+- **Read and Write Automation** (pp. 170–181) in Basics, on every track with a channel, are the track list's `read` and
+  `write` ([track-list.md](track-list.md), Controls): R switches every automation lane of the track in one undo step and
+  is disabled without lanes, W switches `track.set`'s `writeAutomation`, is `.writing` while a pass runs on one of the
+  track's lanes (`automation.writing`) and then punches out with a click.
+- **MIDI volume and pan** (p. 176): on MIDI tracks, Volume and Pan are the channel's `midiVolume` and `midiPan`
+  (`channel.set`), 0 to 127, showing 127 and 64 while none is set. A drag, wheel turns or a held arrow key is one undo
+  step.
+- **Instrument** (pp. 141, 194): on instrument tracks, Routing has the track's instrument, a drop-down list of No
+  Instrument and what the instrument rack's selector offers (`channel.set` `instrument`), `e` (Edit Instrument), which
+  opens the instrument's editor or panel as the rack does ([instrument-rack.md](instrument-rack.md)), and Program, the
+  instrument's programs (`instrument.loadProgram`), as the track list's Programs. Each choice is one undo step. On a
+  frozen track both lists are disabled.
+- **Basics** (pp. 170–182): the channel's switches, fader and panner, sent with `channel.set` (`mute`, `solo`, `listen`,
+  `recordEnable`, `monitor`, `volume`, `pan`; S and L as in the mixer, [solo-mute-listen.md](solo-mute-listen.md)), and
+  Switch Time Base (pp. 179–181, 229) on audio, instrument, MIDI, group, effect and VCA fader tracks, checked when
+  linear (`track.set` `timeBase`, [time-base.md](time-base.md)). Lock on audio, instrument, MIDI, group and effect tracks
+  protects the track's events from editing (`track.set` `lock`, [track-lock.md](track-lock.md)). Edit In-Place (p. 1259) on MIDI and instrument tracks
+  opens and closes the track's in-place editor, checked while it is open (`editor.inPlace`,
+  [in-place-editor.md](in-place-editor.md)). Extension on audio tracks is Select Extension
+  (pp. 706-707, [extensions.md](extensions.md)). Freeze Channel (pp. 220, 991–993) on audio and instrument tracks opens the
+  Freeze Channel Options dialog for the shown track — the active one, whatever else is selected (p. 220) — or the
+  Unfreeze Channel Options dialog while it is frozen, and is checked while the track is frozen
+  ([render-in-place.md](render-in-place.md)). ASIO Latency Compensation on MIDI and instrument tracks switches
+  `channel.set`'s `latencyCompensation`, checked while on and disabled on other tracks and while a freeze locks the
+  track ([midi-recording.md](midi-recording.md)). Retrospective Recording on MIDI and instrument tracks opens a pop-up
+  menu (pp. 354-356): Insert as Linear Recording and Insert as Cycle Recording (`midi.insertRetrospective`, `cycle`) and
+  Empty Retrospective Record Buffer (`midi.clearRetrospective`) for the track ([midi-recording.md](midi-recording.md)).
+  Delay (pp. 171-176, #2930) on audio, MIDI and instrument tracks is the track's delay in milliseconds, earlier if
+  negative (`channel.set` `delay`, [playback.md](playback.md)), disabled while a freeze locks the track.
+  The volume goes up to the project's `maxVolume` (`project.set`). A drag, wheel turns or a held arrow key on the volume,
+  the pan or the delay are one undo step ([edit-history.md](edit-history.md), gestures), sent step by step so that they
+  are heard, one at a time; while they are on their way the fields keep their own values rather than the engine's older ones (#716,
+  [ui-engine-binding.md](ui-engine-binding.md)). Record Enable and Monitor are disabled while a freeze locks them, on a
+  frozen track or a MIDI track that plays into a frozen instrument track (p. 220,
   [render-in-place.md](render-in-place.md)).
 - **Choices ahead of the engine** (#2230). Input and Output Routing, MIDI channel, device, bank and program, and the
   mute, record and monitor buttons send individual steps through `EngineBinding::sendStep`, keeping their chosen values
@@ -232,7 +294,7 @@ no editor is displayed in the lower zone.
   Transformer (pp. 1097, 1393, [midi-rules.md](midi-rules.md)): Off, Project or Track (`channel.set` `inputTransformer`
   `mode`) and, while it isn't off, Open Panel..., which opens the project input transformer or the track's and leaves
   the mode as it was.
-- **Audio Sends** (pp. 552-557, [routing.md](routing.md)): eight send slots on audio channels, with qualified group,
+- **Audio Sends** (pp. 552-557, [routing.md](routing.md)): sixteen send slots on audio channels, with qualified group,
   effect and child destinations that cannot feed back, On, Pre and level. The section starts collapsed. Its context menu
   moves a send to pre- or post-fader and opens Add Effect Track to Send for the selected tracks; the destination list
   offers the latter too. Level gestures are one undo step, keep their values while the engine answers and use cached
@@ -242,19 +304,27 @@ no editor is displayed in the lower zone.
   undo and no level-only project reads. Send level drags run at 1024x600 and 1024x684 with Basics and Routing collapsed,
   and must move the level. Constructing the project window's inspector and mixer and selecting a track must produce no
   RML parse errors.
+- **Channel strip** (pp. 473–489, [channel-strip.md](channel-strip.md)): the Pre, Equalizer and Strip sections of an
+  audio channel (audio, instrument, group and effect tracks and folders with a group channel), with the same settings,
+  ranges and choices as the mixer's sections. The controls have the mixer's `param` paths (`pre.lowCut.slope`,
+  `eq.bands.1.gain`, `strip.compressor.ratio` etc.) and send `channel.set` with `pre`, `eq` or `strip` objects, each
+  changing only what it gives: a value field's drag, wheel turns or held arrow key is one undo step, and a refused
+  change shows the engine's value again. The sections start hidden and are shown and hidden in Set up Sections, like the
+  mixer's. MIDI and VCA channels and tracks without a channel have no channel strip sections.
 - **MIDI Modifiers** (pp. 1099–1102, [midi-modifiers.md](midi-modifiers.md)): Bypass, Transpose, Velocity Shift,
   Velocity and Length Compression as numerator and denominator, Random 1 and 2 with their target and minimum and
-  maximum, and Range 1 and 2 with their mode and minimum and maximum, sent with `channel.set` `modifiers`. Each control
-  is named after what it changes: `modifiers-` and the key, then the index of a pair and the field of a generator or
-  range (`modifiers-velocityCompression-1`, `modifiers-range-0-minimum`). Random positions and lengths show in ticks of
-  480 to a quarter note, up to 480 either way; the other values as `channel.set` takes them. A drag, wheel turns or a
-  held arrow key on a value are one undo step, and a value the engine refuses, such as a minimum above the maximum,
-  shows as it is again.
+  maximum, Range 1 and 2 with their mode and minimum and maximum, and last Hermode Tuning's Apply Tuning and Use for
+  Analysis switches, sent with `channel.set` `modifiers`. Each control is named after what it changes: `modifiers-` and
+  the key, then the index of a pair and the field of a generator or range (`modifiers-velocityCompression-1`,
+  `modifiers-range-0-minimum`). Random positions and lengths show in ticks of 480 to a quarter note, up to 480 either
+  way; a range's fields show note names from C-2 to G8 for the pitch modes and numbers from 0 to 127 for the velocity
+  modes, and take either; the other values as `channel.set` takes them. A drag, wheel turns or a held arrow key on a
+  value are one undo step, and a value the engine refuses, such as a minimum above the maximum, shows as it is again.
 - **MIDI Inserts and MIDI Sends** (pp. 1104-1106, [midi-effects.md](midi-effects.md)): Bypass, the inserts' divider (the
   slots above it are recorded, marked at their side; a line between the slots that is dragged to another place, p. 1105,
   or chosen from a drop-down list; a drag ends without moving it when the inspector shows another track before it ends,
   also one without a channel), switched-off slots dimmed, and the sends' Pre/Post MIDI Modifiers and Inserts, and per
-  slot Activate, Select Effect Type (No Effect and the effects `midiEffect.list` lists), the sends' output (Track Output
+  slot Activate, Select Effect Type (No Effect and the active effects of `midiEffect.list`), the sends' output (Track Output
   or another instrument track or a visible MIDI output port) and the edit button, which opens and closes the effect's
   control panel below the slot: a drop-down list for each parameter with options, a value field for the others, sent
   with `channel.set` `midiInserts` and `midiSends`. An effect chosen is on and its control panel opens (p. 1105). A
@@ -268,7 +338,7 @@ no editor is displayed in the lower zone.
 - **Quick Controls** (pp. 1007-1010, [quick-controls.md](quick-controls.md)): a row per slot with the parameter assigned
   to it, chosen from the track's channel's parameters (`quickControl.assign`, No Parameter clears the slot), and its
   value: a drop-down list of the options for a stepped parameter, a value field for the others, sent with
-  `quickControl.set`, where a drag, wheel turns or a held arrow key are one undo step. A right click on the section
+  `parameter.set`, where a drag, wheel turns or a held arrow key are one undo step. A right click on the section
   header opens its context menu with the Presets submenu (the user's quick control presets to load, Save Preset...,
   Rename and Remove, p. 1011), Show Automated QC Assignments (pp. 1012-1013), Get Default QCs from Plug-in
   (`quickControl.loadDefaults`, p. 1010, disabled on a track that plays no instrument) and Remove All QC Assignments
@@ -278,8 +348,9 @@ no editor is displayed in the lower zone.
   parameters are read with `quickControl.list` and `parameter.list` whenever the track shown or the project read
   changes.
 - **Chords** (pp. 1338-1340, [chord-track.md](chord-track.md)): MIDI and instrument tracks' Follow Chord Track
-  (`chord.follow` `mode`), with Single Voice its voice and master, This Track's Voicings and Live Input, while the
-  project has a chord track.
+  (`chord.follow` `mode`), with Single Voice its voice and master, This Track's Voicings and Live Input, and audio
+  tracks' Follow Chord Track, which is Off or Single Voice with its voice, This Track's Voicings and master, while the
+  project has a chord track. The first mode chosen for a track opens the Follow Chord Track dialog.
 - **Chord Track** (pp. 1329, 1333-1335): the chord track's Adaptive Voicings, Automatic Scales, Acoustic Feedback,
   voicing library and subset, Octave Offset, the piano's Custom Voicing options and range, and Shift Chords
   (`chord.setTrack`).
@@ -295,6 +366,10 @@ no editor is displayed in the lower zone.
   on those tracks (`trackVersion.activate`), and New, Duplicate and Delete (`trackVersion.add`, `.duplicate` and
   `.remove`), which work on them too; the engine refuses a command that names a track without versions, so the others
   in the selection are left out. Delete only while there is a version to delete.
+- **Layered Instrument** (#1854, [layered-instruments.md](layered-instruments.md)): on a layered instrument's folder,
+  source and layers, a block per layer with its key and velocity range, transposition and MIDI channels
+  (`layered.setLayer`), Delete (`layered.removeLayer`) and Add Layer (`layered.addLayer`); on other instrument tracks
+  Create, which makes one of the selected tracks (`layered.create`).
 - **Inserts** (pp. 541–548, 563–564, #113, [plugin-slots.md](plugin-slots.md)): audio tracks' plugin slots, one row per
   slot, top to bottom, in the `ui::InsertRack` rack shared with the mixer strips and the channel settings window. A
   click on an empty slot's name opens the effect selector `#inspector-effect-menu`: its search field narrows the list to
@@ -302,30 +377,39 @@ no editor is displayed in the lower zone.
   `ui.effectFavorites`) or unmarks it, which the selector lists under Favorites above all the others. Only offered
   effects show: the built-in ones `processor.list` marks `offered` and the third-party ones `plugins.get` lists as
   effects that are not hidden and are in the active effect collection ([plugin-manager.md](plugin-manager.md));
-  `plugins.changed` takes them out of the open selector and brings them back. A click on an effect goes to the slot the
+  `plugins.changed` takes them out of the open selector and brings them back, and the search keeps its focus and text
+  meanwhile. A click on an effect goes to the slot the
   selector opened for: an empty row past the last plugin takes it at the end of the packed slot list (`plugin.insert`
   without an index, which the engine refuses past the last slot), and a loaded slot's effect is replaced as one undo
   step (`plugin.remove` and `plugin.insert` in one `history.transaction`); the selector of a loaded slot offers No
-  Effect at its top, which removes the slot's effect (`plugin.remove`). The new effect's control panel opens (p. 563). A
-  loaded slot's name or its edit button opens and closes its control panel below it: a drop-down list for each parameter
+  Effect at its top, which removes the slot's effect (`plugin.remove`). The new effect's own editor opens if it has one,
+  otherwise its control panel (p. 563). A loaded slot's name opens and closes its control panel below it; its edit
+  button opens and closes the plug-in's own editor, or the panel when it has none: a drop-down list for each parameter
   with options, a value field for the others, sent with `parameter.set` (a drag, wheel turns or a held arrow key on a
-  value are one undo step). Bypass and Activate per slot are `plugin.set` `bypass` and `active`; bypassed and
-  deactivated slots are dimmed. A slot's context menu `#inspector-insert-menu` selects an effect for the slot (the same
-  selector, with No Effect when it is loaded) or removes it (`plugin.remove`); on a parameter of the control panel it
-  also adds that parameter to the track's quick controls (p. 1009, [quick-controls.md](quick-controls.md)). A loaded
-  slot's split row (#638, [plugin-slots.md](plugin-slots.md)) has the Split switch and the L and R destination lists:
-  the switch sends `plugin.set` `split` with the two mono tracks the lists show (the first two of the offered ones while
-  the split was off) or `split: null` to turn it off, and a list sends `plugin.set` `split` for its side, keeping the
-  other; the lists are disabled while the split is off and offer the project's mono tracks except the slot's own channel
-  and the ones whose audio comes back to it, which would close a loop. At the top of a loaded slot's control panel, the
-  Preset Management pop-up (`.insert-presets`) lists its plugin presets and saves, loads and removes them through
+  value are one undo step); a slot holding a third-party effect shows the parameters `parameter.list` reports for it,
+  with the plugin's unit, once its plugin is ready and again after a preset load or A/B switch (p. 563). Bypass and
+  Activate per slot are `plugin.set` `bypass` and `active`; bypassed and deactivated slots are dimmed. A slot's context
+  menu `#inspector-insert-menu` selects an effect for the slot (the same selector, with No Effect when it is loaded) or
+  removes it (`plugin.remove`); on a parameter of the control panel it also adds that parameter to the track's quick
+  controls (p. 1009, [quick-controls.md](quick-controls.md)). A loaded slot's split row (#638,
+  [plugin-slots.md](plugin-slots.md)) has the Split switch and the L and R destination lists: the switch sends
+  `plugin.set` `split` with the two mono tracks the lists show (the first two of the offered ones while the split was
+  off) or `split: null` to turn it off, and a list sends `plugin.set` `split` with its side alone, which keeps the
+  other; the lists are disabled while the split is off and offer the project's mono tracks except the slot's own
+  channel and the ones whose audio comes back to it, which would close a loop. At the top of a loaded slot's control panel, the Preset
+  Management pop-up (`.insert-presets`) lists its plugin presets and saves, loads and removes them through
   `plugin.presets`, `plugin.loadPreset`, `plugin.savePreset` and `plugin.removePreset`
   ([plugin-slots.md](plugin-slots.md)), and the A/B settings switch (`.insert-ab`) shows the active bank (A or B) and
-  sends `plugin.compare` to switch, one undo step each (pp. 565–566).
+  sends `plugin.compare` to switch, one undo step each (pp. 565–566). Beside them are Load Previous and Load Next
+  Program and Apply Current Settings to A and B; the slot's context menu copies and pastes its settings, and the
+  section header's menu saves, loads and deletes FX chain presets ([plugin-slots.md](plugin-slots.md)). The field
+  above them opens the preset browser.
 - **Pre-/post-fader insert slots** (pp. 477, 544, [plugin-slots.md](plugin-slots.md)): the rack divides the channel's
   slots at `preFaderSlots` with a line (.insert-divider.at at the gap it is at). Dragging the divider, or a loaded
   pre-fader slot's context menu Set as Last Pre-Fader Slot (.insert-menu-last-pre, disabled on a post-fader slot), sends
   `channel.set` `preFaderSlots`, one undo step; rows above the divider are `.pre-fader`, those below it `.post-fader`.
+- **Moving and copying inserts** (pp. 546-547, [plugin-slots.md](plugin-slots.md)): a loaded slot's name is dragged to
+  another slot, with Alt to copy the effect.
 - **Notepad** (p. 168): the channel's notes. What is typed goes to the engine when the field loses the focus, also
   with Escape (`channel.set` `notes`, one undo step). When another track shows while the notepad or the name is being
   edited, the edit is taken first, for the track it started on. When another client replaces the project
@@ -356,12 +440,11 @@ no editor is displayed in the lower zone.
 
 The info line's other fields (offset, fades, snap point; audio events' global transpose and root key), hiding fields
 from its context menu, and its own modifier setting (Preferences, Editing - Tool Modifiers); the inspector's other
-sections (chords, articulations, equalizer, fader, cue sends, remote controls), send panners and their link to the
-channel panner, send automation (#108), the MIDI tracks' MIDI volume and pan, the folder track inspector's list of the
-tracks inside, the editor tab and the tempo and marker track inspectors, Expand Sections Exclusively, and the
-Channel zone's channel strip (#107). Record and monitor on instrument and MIDI tracks (pp. 173–176) wait for #97. Set
-up Sections for the inspector in a window of its own, where `#inspector-setup`, which is in the project window's
-document, doesn't open, waits for #517.
+sections (chords, articulations, the equalizer's curve display, fader, cue sends, remote controls), send panners and
+their link to the channel panner, send automation (#108), the folder track inspector's list of the tracks inside, the
+editor tab and the tempo and marker track inspectors, Expand Sections Exclusively, and the Channel zone's channel strip
+(#107). Set up Sections for the inspector in a window of its own, where `#inspector-setup`, which is in the project
+window's document, doesn't open, waits for #517.
 
 ## Checks
 
@@ -394,8 +477,9 @@ document, doesn't open, waits for #517.
   a name being typed when another track is selected and when another client loads a project, arrow keys in the notepad
   and the name, closing a section, hiding one in Set up Sections and opening it only from an empty area, and what a
   group and a marker track don't have; the info line's and the toolbar's setup panes, a hidden field staying hidden when
-  the selection shows again and Show All leaving an unavailable one out; the MIDI Modifiers section's bypass, values, a
-  fraction's denominator, a generator's target with positions in ticks, a range the engine refuses, changes from another
+  the selection shows again and Show All leaving an unavailable one out; the MIDI Modifiers section's bypass, Apply
+  Tuning and Use for Analysis, values, a fraction's denominator, a generator's target with positions in ticks, the
+  range fields' note names and numbers for pitch and velocity ranges, a range the engine refuses, changes from another
   client with undo, and an audio track without it; the MIDI Inserts and MIDI Sends sections' effect, a parameter from a
   drop-down list and from a value field, on, bypass, the divider from the list and dragged in one step, a drag dropped
   when the inspector shows another instrument track or a marker track, the control panel opened and closed, a send's
@@ -408,8 +492,14 @@ document, doesn't open, waits for #517.
   in the command log, leaves no undo step and shows the engine's value again. While a dragged note's last velocity step
   is out, another note selected in an in-place editor shows its own velocity and the dragged one the drag's; wheel turns
   on the velocity of one note, then of the next with the mouse still over the field, are two undo steps.
-- `tests/inserts_ui_tests.cpp`: the insert rack's effect control panel switches a slot between its A and B settings
-  with `plugin.compare`, shows the active bank on its A/B switch, keeps each bank's parameter values, and follows undo.
+- `tests/inspector_tests.cpp`: Read and Write Automation both ways, following another client and showing a write pass; a
+  MIDI track's volume and pan, edited, undone and following another client; and an instrument track's instrument and
+  program chosen, undone and following another client, its panel opened, and both lists disabled while it is frozen.
+- `tests/inserts_ui_tests.cpp`: the insert rack's effect control panel switches a slot between its A and B settings with
+  `plugin.compare`, shows the active bank on its A/B switch, keeps each bank's parameter values, and follows undo; a
+  slot holding a scanned third-party effect shows and edits its reported Gain through `parameter.set`, follows another
+  client's change and undo, names the parameter for Quick Controls in its context menu, and shows the value a loaded
+  preset brings.
 - `tests/rangeinfoline_ui_tests.cpp`: the info line of a selection range, its labels and fields and the others
   unavailable; Range Start, Range Length and Range End setting the range with no undo step, a start past the end and an
   end before the start changing nothing; Top Track and Bottom Track taking tracks in and out, not past the other edge;
@@ -441,3 +531,27 @@ are chosen and undone on both MIDI and instrument tracks.
 
 The word-label test in `tests/inspector_tests.cpp` measures the labels of the inspector's Learn, Bypass, Pre, Root and
 Fat toggles after a layout step and checks that each lies inside its button (#2492).
+
+The channel strip test in `tests/inspector_tests.cpp` shows the hidden Pre, Equalizer and Strip sections of an audio
+track in Set up Sections, reorders them there, and changes their switches, value fields and choices; it checks that a
+wheel gesture on an equalizer band's gain and a drag of a value field are each one undo step, that another client's
+changes and undo show again, and that the sections are unavailable on MIDI and VCA tracks.
+
+The Surround Pan test in `tests/inspector_tests.cpp` shows the section of an audio channel on a 5.1 output in Set up
+Sections, its miniature with the destination's speakers around the room and the source's handle, the speaker buttons'
+solo, mute and disable and Ctrl/Cmd-click soloing alone through `channel.set`, and the section unavailable on a MIDI
+track.
+
+The pseudo-mode audit in `tests/inspector_tests.cpp` opens the inspector on a track of every kind: an audio track that
+plays into a 5.1 output bus, has two versions and sends to an effect channel, a MIDI track, a layered instrument, and
+the chord, arranger and signature tracks. It shows every section in Set up Sections, expands each one, and checks that
+no visible text, tooltip, drop-down list's fixed entry or menu item is untranslated: the sections and their rows, the
+channel strip's bands and dynamics with their tooltips, the sends' rows, the note expression list, the quick controls,
+the arranger's lists, and the menus for the sends, the expression functions, retrospective recording and the quick
+controls. The audio track's Chords section shows, since the project has a chord track, and lists the two modes that an
+audio track follows in, Off and Single Voice (reference manual p. 1340), the MIDI track's the whole list.
+
+A second test checks the lists the inspector builds again as the project changes, which come after the document's own
+localize pass: the arranger's events and chain, the signature events, a layer's Delete, and the quick controls' Presets
+and targets menus. Each one's tooltip or menu item has text from the table, which in pseudo mode means it is translated
+and not empty.

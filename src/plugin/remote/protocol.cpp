@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "plugin/remote/protocol.h"
 
+#include "platform/log.h"
+#include "platform/text.h"
+
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <thread>
 
@@ -30,7 +34,7 @@ namespace gnubase::plugin::remote
 		void read(Reader& reader, AudioPortInfo& port)
 		{
 			port.id = reader.u32();
-			port.name = reader.string();
+			port.name = reader.text();
 			port.channelCount = reader.u32();
 			port.layout = static_cast<ChannelLayout>(std::min<uint8_t>(reader.u8(), 4));
 			port.speakers = reader.u64();
@@ -48,7 +52,7 @@ namespace gnubase::plugin::remote
 		void read(Reader& reader, NotePortInfo& port)
 		{
 			port.id = reader.u32();
-			port.name = reader.string();
+			port.name = reader.text();
 			port.dialects = reader.u32();
 			const uint8_t preferred = reader.u8();
 			port.preferred = static_cast<NotePortInfo::Dialect>(std::min<uint8_t>(preferred, 8));
@@ -71,9 +75,9 @@ namespace gnubase::plugin::remote
 		{
 			param.id = reader.u32();
 			param.flags = reader.u32();
-			param.name = reader.string();
-			param.module = reader.string();
-			param.unit = reader.string();
+			param.name = reader.text();
+			param.module = reader.text();
+			param.unit = reader.text();
 			param.minimum = reader.f64();
 			param.maximum = reader.f64();
 			param.defaultValue = reader.f64();
@@ -87,12 +91,24 @@ namespace gnubase::plugin::remote
 				writer.string(string);
 		}
 
-		std::vector<std::string> readStrings(Reader& reader)
+		std::vector<std::string> readTexts(Reader& reader)
 		{
 			std::vector<std::string> strings(reader.count(sizeof(uint32_t)));
 			for (std::string& string : strings)
-				string = reader.string();
+				string = reader.text();
 			return strings;
+		}
+
+		void read(Reader& reader, Descriptor& descriptor)
+		{
+			descriptor.id = reader.text();
+			descriptor.format = reader.text();
+			descriptor.formatId = reader.text();
+			descriptor.name = reader.text();
+			descriptor.vendor = reader.text();
+			descriptor.version = reader.text();
+			descriptor.features = readTexts(reader);
+			descriptor.doublePrecision = reader.u8() != 0;
 		}
 
 		// The bytes a record of PluginInfo takes at least: written with empty strings, so the size follows the layout.
@@ -103,12 +119,13 @@ namespace gnubase::plugin::remote
 			return writer.data().size();
 		}
 
-		uint32_t channelsOf(const std::vector<AudioPortInfo>& ports)
+		// Whether the ports have no more channels than an audio connection has room for: each of them, and all of them
+		// together.
+		bool fitConnection(const std::vector<AudioPortInfo>& ports)
 		{
-			uint32_t channels = 0;
-			for (const AudioPortInfo& port : ports)
-				channels += port.channelCount;
-			return channels;
+			return channelsOf(ports) <= g_maxPluginChannels &&
+				std::all_of(ports.begin(), ports.end(),
+					[](const AudioPortInfo& port) { return port.channelCount <= g_maxPluginChannels; });
 		}
 
 		// Bytes per control ring message, PartHeader included: a multiple of 8, so parts stay aligned.
@@ -127,7 +144,7 @@ namespace gnubase::plugin::remote
 	ipc::Config audioConfig(uint32_t inputChannels, uint32_t outputChannels, uint32_t maxFrames)
 	{
 		ipc::Config config;
-		config.maxChannels = std::clamp<uint32_t>(std::max(inputChannels, outputChannels), 1, 256);
+		config.maxChannels = std::clamp<uint32_t>(std::max(inputChannels, outputChannels), 1, g_maxPluginChannels);
 		config.maxFrames = std::clamp<uint32_t>(maxFrames, 1, 65536);
 		config.blockSlots = 2;
 		// Two blocks in flight, each with its info or result, transport segments and events, and its sysex events'
@@ -246,6 +263,11 @@ namespace gnubase::plugin::remote
 		return value;
 	}
 
+	std::string Reader::text(size_t maxBytes)
+	{
+		return gnubase::text::validUtf8(string(), maxBytes);
+	}
+
 	std::vector<uint8_t> Reader::bytes()
 	{
 		const uint32_t size = count(1);
@@ -258,12 +280,13 @@ namespace gnubase::plugin::remote
 	{
 		PluginInfo info;
 		info.descriptor = plugin.descriptor();
-		for (const std::string_view id : {AudioPorts::extensionId(), ConfigurableAudioPorts::extensionId(),
-				 AudioPortsActivation::extensionId(), NotePorts::extensionId(), NoteNames::extensionId(),
-				 Params::extensionId(), State::extensionId(), Presets::extensionId(), Latency::extensionId(),
-				 Tail::extensionId(), Render::extensionId(), KeySwitches::extensionId(), Voices::extensionId(),
-				 ContextMenu::extensionId(), RemoteControls::extensionId(), Gui::extensionId(),
-				 TrackInfoListener::extensionId(), LowLatency::extensionId()})
+		for (const std::string_view id :
+			{AudioPorts::extensionId(), ConfigurableAudioPorts::extensionId(), AudioPortsActivation::extensionId(),
+				NotePorts::extensionId(), NoteNames::extensionId(), Params::extensionId(), State::extensionId(),
+				Presets::extensionId(), Latency::extensionId(), Tail::extensionId(), Render::extensionId(),
+				KeySwitches::extensionId(), Voices::extensionId(), ContextMenu::extensionId(), MenuPopup::extensionId(),
+				RemoteControls::extensionId(), Gui::extensionId(), TrackInfoListener::extensionId(),
+				LowLatency::extensionId(), NoteExpressions::extensionId(), RandomAccess::extensionId()})
 		{
 			if (plugin.extension(id) != nullptr)
 				info.extensions.emplace_back(id);
@@ -336,6 +359,7 @@ namespace gnubase::plugin::remote
 		writer.string(descriptor.vendor);
 		writer.string(descriptor.version);
 		writeStrings(writer, descriptor.features);
+		writer.u8(descriptor.doublePrecision ? 1 : 0);
 		writeStrings(writer, info.extensions);
 		for (const std::vector<AudioPortInfo>* ports : {&info.inputs, &info.outputs})
 		{
@@ -370,14 +394,8 @@ namespace gnubase::plugin::remote
 	bool read(Reader& reader, PluginInfo& info)
 	{
 		Descriptor& descriptor = info.descriptor;
-		descriptor.id = reader.string();
-		descriptor.format = reader.string();
-		descriptor.formatId = reader.string();
-		descriptor.name = reader.string();
-		descriptor.vendor = reader.string();
-		descriptor.version = reader.string();
-		descriptor.features = readStrings(reader);
-		info.extensions = readStrings(reader);
+		read(reader, descriptor);
+		info.extensions = readTexts(reader);
 		for (std::vector<AudioPortInfo>* ports : {&info.inputs, &info.outputs})
 		{
 			static const size_t portSize = shortest<AudioPortInfo>();
@@ -417,7 +435,32 @@ namespace gnubase::plugin::remote
 		info.voices.voiceCapacity = reader.u32();
 		info.voices.flags = reader.u32();
 		info.lowLatency = reader.u8() != 0;
-		return reader.ok() && channelsOf(info.inputs) <= 256 && channelsOf(info.outputs) <= 256;
+		if (!reader.ok())
+			return false;
+		// What the engine sizes memory by. A host process is not trusted to have checked it: the numbers are the
+		// plugin's own, and a host that went wrong sends anything.
+		if (!fitConnection(info.inputs) || !fitConnection(info.outputs))
+		{
+			logging::warning(
+				"The plugin {} reports {} input and {} output channels, more than the {} a plugin can have",
+				descriptor.id, channelsOf(info.inputs), channelsOf(info.outputs), g_maxPluginChannels);
+			return false;
+		}
+		if (info.latency > g_maxPluginLatency)
+		{
+			logging::warning("The plugin {} reports a latency of {} samples, more than the {} a plugin can have",
+				descriptor.id, info.latency, g_maxPluginLatency);
+			return false;
+		}
+		return true;
+	}
+
+	uint64_t channelsOf(const std::vector<AudioPortInfo>& ports)
+	{
+		uint64_t channels = 0;
+		for (const AudioPortInfo& port : ports)
+			channels += port.channelCount; // 64 bits hold every sum of 32-bit counts
+		return channels;
 	}
 
 	void write(Writer& writer, const std::vector<AudioPortRequest>& requests)
@@ -479,11 +522,28 @@ namespace gnubase::plugin::remote
 		{
 			item.kind = static_cast<MenuItem::Kind>(std::min<uint8_t>(reader.u8(), 3));
 			item.action = reader.u32();
-			item.label = reader.string();
+			item.label = reader.text(g_maxMenuLabel);
 			item.enabled = reader.u8() != 0;
 			item.checked = reader.u8() != 0;
 		}
 		return reader.ok();
+	}
+
+	bool validMenu(const std::vector<MenuItem>& items)
+	{
+		if (items.size() > g_maxMenuItems)
+			return false;
+		size_t open = 0;
+		for (const MenuItem& item : items)
+		{
+			if (item.label.size() > g_maxMenuLabel || !text::isUtf8(item.label))
+				return false;
+			if (item.kind == MenuItem::Kind::BeginSubmenu)
+				++open;
+			else if (item.kind == MenuItem::Kind::EndSubmenu && open-- == 0)
+				return false;
+		}
+		return open == 0;
 	}
 
 	void write(Writer& writer, const TrackInfo& info)
@@ -514,10 +574,10 @@ namespace gnubase::plugin::remote
 
 	bool read(Reader& reader, PresetInfo& preset)
 	{
-		preset.name = reader.string();
+		preset.name = reader.text();
 		preset.location = reader.string();
 		preset.key = reader.string();
-		preset.category = reader.string();
+		preset.category = reader.text();
 		preset.flags = reader.u32();
 		return reader.ok();
 	}
@@ -547,8 +607,8 @@ namespace gnubase::plugin::remote
 		pages.resize(count);
 		for (RemoteControlsPage& page : pages)
 		{
-			page.section = reader.string();
-			page.name = reader.string();
+			page.section = reader.text();
+			page.name = reader.text();
 			page.pageId = reader.u32();
 			page.forPreset = reader.u8() != 0;
 			for (uint32_t& param : page.params)
@@ -560,6 +620,135 @@ namespace gnubase::plugin::remote
 			return false;
 		}
 		return true;
+	}
+
+	void write(Writer& writer, const AudioSource& source)
+	{
+		writer.string(source.id);
+		writer.string(source.name);
+		writer.string(source.path);
+		writer.f64(source.sampleRate);
+		writer.u32(source.channelCount);
+		writer.u64(source.frames);
+	}
+
+	bool read(Reader& reader, AudioSource& source)
+	{
+		source.id = reader.string();
+		source.name = reader.string();
+		source.path = reader.string();
+		source.sampleRate = reader.f64();
+		source.channelCount = reader.u32();
+		source.frames = reader.u64();
+		// Comparisons with a value that is no number are false.
+		return reader.ok() && source.sampleRate >= 1.0 && source.sampleRate <= 10'000'000.0 &&
+			source.channelCount >= 1 && source.channelCount <= 64;
+	}
+
+	void write(Writer& writer, const MusicalContent& content)
+	{
+		writer.u32(static_cast<uint32_t>(content.tempo.size()));
+		for (const MusicalTempoEntry& entry : content.tempo)
+		{
+			writer.f64(entry.seconds);
+			writer.f64(entry.quarters);
+		}
+		writer.u32(static_cast<uint32_t>(content.bars.size()));
+		for (const MusicalBarSignature& bar : content.bars)
+		{
+			writer.u32(static_cast<uint32_t>(bar.numerator));
+			writer.u32(static_cast<uint32_t>(bar.denominator));
+			writer.f64(bar.quarters);
+		}
+		writer.u32(static_cast<uint32_t>(content.keys.size()));
+		for (const MusicalKeySignature& key : content.keys)
+		{
+			writer.u32(static_cast<uint32_t>(key.root));
+			writer.raw(key.intervals.data(), key.intervals.size());
+			writer.f64(key.quarters);
+		}
+		writer.u32(static_cast<uint32_t>(content.chords.size()));
+		for (const MusicalChord& chord : content.chords)
+		{
+			writer.u32(static_cast<uint32_t>(chord.root));
+			writer.u32(static_cast<uint32_t>(chord.bass));
+			writer.raw(chord.intervals.data(), chord.intervals.size());
+			writer.string(chord.name);
+			writer.f64(chord.quarters);
+		}
+		writer.f64(content.concertPitch);
+		writer.f64(content.startSeconds);
+	}
+
+	bool read(Reader& reader, MusicalContent& content)
+	{
+		content = MusicalContent{};
+		uint32_t count = reader.count(2 * sizeof(double));
+		if (!reader.ok() || count > g_maxMusicalEntries)
+			return false;
+		content.tempo.resize(count);
+		for (MusicalTempoEntry& entry : content.tempo)
+		{
+			entry.seconds = reader.f64();
+			entry.quarters = reader.f64();
+		}
+		count = reader.count((2 * sizeof(uint32_t)) + sizeof(double));
+		if (!reader.ok() || count > g_maxMusicalEntries)
+			return false;
+		content.bars.resize(count);
+		for (MusicalBarSignature& bar : content.bars)
+		{
+			bar.numerator = static_cast<int32_t>(reader.u32());
+			bar.denominator = static_cast<int32_t>(reader.u32());
+			bar.quarters = reader.f64();
+		}
+		count = reader.count(sizeof(uint32_t) + 12 + sizeof(double));
+		if (!reader.ok() || count > g_maxMusicalEntries)
+			return false;
+		content.keys.resize(count);
+		for (MusicalKeySignature& key : content.keys)
+		{
+			key.root = static_cast<int32_t>(reader.u32());
+			if (!reader.raw(key.intervals.data(), key.intervals.size()))
+				return false;
+			key.quarters = reader.f64();
+		}
+		count = reader.count((2 * sizeof(uint32_t)) + 12 + sizeof(uint32_t) + sizeof(double));
+		if (!reader.ok() || count > g_maxMusicalEntries)
+			return false;
+		content.chords.resize(count);
+		for (MusicalChord& chord : content.chords)
+		{
+			chord.root = static_cast<int32_t>(reader.u32());
+			chord.bass = static_cast<int32_t>(reader.u32());
+			if (!reader.raw(chord.intervals.data(), chord.intervals.size()))
+				return false;
+			chord.name = reader.string();
+			chord.quarters = reader.f64();
+		}
+		content.concertPitch = static_cast<float>(reader.f64());
+		content.startSeconds = reader.f64();
+		return reader.ok() && content.concertPitch > 0.0f && std::isfinite(content.startSeconds);
+	}
+
+	void write(Writer& writer, const PlaybackRequest& request)
+	{
+		writer.u8(static_cast<uint8_t>(request.action));
+		writer.f64(request.position);
+		writer.f64(request.duration);
+		writer.u8(request.enable ? 1 : 0);
+	}
+
+	bool read(Reader& reader, PlaybackRequest& request)
+	{
+		const uint8_t action = reader.u8();
+		request.position = reader.f64();
+		request.duration = reader.f64();
+		request.enable = reader.u8() != 0;
+		if (!reader.ok() || action > static_cast<uint8_t>(PlaybackAction::EnableCycle))
+			return false;
+		request.action = static_cast<PlaybackAction>(action);
+		return std::isfinite(request.position) && std::isfinite(request.duration);
 	}
 
 	void write(Writer& writer, const WindowHandle& handle)
@@ -766,26 +955,19 @@ namespace gnubase::plugin::remote
 			writer.u32(static_cast<uint32_t>(descriptor.features.size()));
 			for (const std::string& feature : descriptor.features)
 				writer.string(feature);
+			writer.u8(descriptor.doublePrecision ? 1 : 0);
 		}
 	}
 
 	bool readScanResult(Reader& reader, ScanResult& result)
 	{
-		result.format = reader.string();
+		result.format = reader.text();
 		result.plugins.clear();
 		// Six strings and the feature count, each at least its length prefix.
 		const auto count = reader.count(7 * sizeof(uint32_t));
 		result.plugins.resize(count);
 		for (plugin::Descriptor& descriptor : result.plugins)
-		{
-			descriptor.id = reader.string();
-			descriptor.format = reader.string();
-			descriptor.formatId = reader.string();
-			descriptor.name = reader.string();
-			descriptor.vendor = reader.string();
-			descriptor.version = reader.string();
-			descriptor.features = readStrings(reader);
-		}
+			read(reader, descriptor);
 		return reader.ok();
 	}
 }

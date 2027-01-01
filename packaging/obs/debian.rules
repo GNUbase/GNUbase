@@ -1,0 +1,56 @@
+#!/usr/bin/make -f
+# SPDX-License-Identifier: GPL-3.0-or-later
+# OBS's Debian builds need a source tarball, and OBS has no service that makes one from obs_scm's archives (tar_scm
+# can't fetch Git LFS files). kuhbeat.dsc names a stub, kuhbeat-stub.tar.gz, and the build copies the real sources,
+# which OBS unpacks from the obscpio archives into its sources folder.
+OBS_SOURCES := /usr/src/packages/SOURCES
+DPKG_EXPORT_BUILDFLAGS = 1
+include /usr/share/dpkg/buildflags.mk
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+	cp -a $(firstword $(wildcard $(OBS_SOURCES)/kuhbeat-*/)). .
+	cp -a $(OBS_SOURCES)/vst3sdk/. ext/vst3sdk/
+	# On amd64 the 32-bit plugin host is built too, next to the native one (docs/features/plugin-bridges.md).
+	if [ "$$DEB_HOST_ARCH" = amd64 ]; then bridges="-DGNUBASE_BRIDGES=x86"; else bridges=""; fi; \
+	cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+		-DGNUBASE_WARNINGS_AS_ERRORS=OFF -DGNUBASE_TEST_PLUGINS=OFF $$bridges
+
+override_dh_auto_build:
+	if [ "$$DEB_HOST_ARCH" = amd64 ]; then \
+		cmake --build build --target gnubase gnubase-pluginhost gnubase-bridge-x86; \
+	else \
+		cmake --build build --target gnubase gnubase-pluginhost; \
+	fi
+
+# The 32-bit plugin host's libraries are the Recommends in debian.control, not hard dependencies: leave the x86
+# host out of the shlibs analysis on amd64.
+override_dh_shlibdeps:
+	if [ "$$DEB_HOST_ARCH" = amd64 ]; then 		dh_shlibdeps -X gnubase-pluginhost-x86; 	else 		dh_shlibdeps; 	fi
+
+# dwz only shrinks debug info, and it fails here: the program has too many DIEs for it and the 32-bit plugin host
+# has no debug info, which leaves too few files for its multifile mode.
+override_dh_dwz:
+
+override_dh_auto_test:
+	build/bin/gnubase --version
+	if [ "$$DEB_HOST_ARCH" = amd64 ]; then \
+		readelf -h build/bin/gnubase-pluginhost-x86 | grep -q 'Class:.*ELF32'; \
+	fi
+
+# The program finds its resources next to itself and starts the plugin host from its own folder.
+override_dh_auto_install:
+	install -Dm755 build/bin/gnubase debian/kuhbeat/usr/lib/kuhbeat/gnubase
+	install -Dm755 build/bin/gnubase-pluginhost debian/kuhbeat/usr/lib/kuhbeat/gnubase-pluginhost
+	if [ "$$DEB_HOST_ARCH" = amd64 ]; then \
+		install -Dm755 build/bin/gnubase-pluginhost-x86 debian/kuhbeat/usr/lib/kuhbeat/gnubase-pluginhost-x86; \
+	fi
+	cp -r resources debian/kuhbeat/usr/lib/kuhbeat/
+	install -d debian/kuhbeat/usr/bin
+	ln -s /usr/lib/kuhbeat/gnubase debian/kuhbeat/usr/bin/kuhbeat
+	install -Dm644 $(OBS_SOURCES)/kuhbeat.desktop debian/kuhbeat/usr/share/applications/kuhbeat.desktop
+	install -Dm644 packaging/obs/kuhbeat-mime.xml debian/kuhbeat/usr/share/mime/packages/kuhbeat.xml
+	install -Dm644 art/icon/programicon.png debian/kuhbeat/usr/share/pixmaps/kuhbeat.png
+	desktop-file-validate debian/kuhbeat/usr/share/applications/kuhbeat.desktop

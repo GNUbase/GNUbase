@@ -4,6 +4,7 @@
 #include "pluginhost/formats.h"
 
 #include <memory>
+#include <string>
 
 // The VST3 adapter (#68): loads .vst3 modules and adapts their audio module classes to the GNUbase plugin API, with
 // the format mapping of docs/plugin-api.md. The only code that talks to VST3 is in src/pluginhost/vst3.
@@ -15,4 +16,10 @@ namespace gnubase::pluginhost
 {
 	// The format "vst3".
 	std::unique_ptr<Format> makeVst3Format();
+
+#ifdef _WIN32
+	// The SDK's error about the module at a path (UTF-8), as UTF-8. The SDK puts the system's message behind the path
+	// in the ANSI code page, which is no valid UTF-8 where Windows' language has letters beyond ASCII.
+	std::string moduleErrorToUtf8(const std::string& error, const std::string& path, unsigned codePage);
+#endif
 }

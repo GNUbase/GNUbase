@@ -29,6 +29,7 @@ namespace Rml
 namespace gnubase::ui
 {
 	class KeyCommands;
+	class StringTable;
 
 	// Asks the docking system to arrange element's sections (Docking::arrangeSections) through the event
 	// g_sectionsAddedEvent, which bubbles to the document: for code that builds containers of sections or setup panes
@@ -36,16 +37,22 @@ namespace gnubase::ui
 	inline constexpr const char* g_sectionsAddedEvent = "sectionsadded";
 	void sectionsAdded(Rml::Element& element);
 
+	// The markup of a setup pane, a menu with this id, of the set's sections, for code that builds one (see setup=
+	// below): Save Preset with the presets, Show All, Reset All and the sections.
+	std::string setupPaneRml(const std::string& id, const std::string& set);
+
 	// What a docking window can show in a zone's tab group or in a window of its own, e.g. the mixer.
 	struct Panel
 	{
 		std::string id;     // e.g. "mixer"
-		std::string title;  // its tab's and its window's title
+		std::string title;  // the string-table id of its tab's and its window's title, e.g. "panel.mixer"
 		std::string window; // the docking window it docks in, e.g. "project"
 		std::string zone;   // its zone there, e.g. "lower"
 		// Fills the element the panel shows in, wherever it is shown; what it returns lives as long as the panel shows
 		// there. Optional.
 		std::function<std::shared_ptr<void>(Rml::Element& element)> create;
+		// Its tab starts hidden, until setTabHidden or open shows it: the layout remembers that it did.
+		bool hidden = false;
 	};
 
 	// A strip of a docking window that can dock at the window's top or bottom, or float in a window of its own (#1322),
@@ -55,7 +62,7 @@ namespace gnubase::ui
 	{
 		std::string id;     // the strip attribute's value, e.g. "transportBar"
 		std::string window; // the docking window it belongs to, e.g. "project"
-		std::string title;  // the floating window's title
+		std::string title;  // the string-table id of the floating window's title, e.g. "windowLayout.statusLine"
 		// Fills the strip's element in its window of its own; what it returns lives as long as the strip floats there.
 		// Optional: without it the strip can dock but not float.
 		std::function<std::shared_ptr<void>(Rml::Element& element)> create;
@@ -123,8 +130,8 @@ namespace gnubase::ui
 	public:
 		// panelWindow is the document for panels in windows of their own, with an element #panel-content; hiddenWindows
 		// opens those windows hidden, for tests.
-		Docking(engine::Engine& engine, EngineBinding& binding, Shell& shell, std::filesystem::path panelWindow,
-			bool hiddenWindows = false);
+		Docking(engine::Engine& engine, EngineBinding& binding, Shell& shell, const StringTable& strings,
+			std::filesystem::path panelWindow, bool hiddenWindows = false);
 		~Docking() override;
 		Docking(const Docking&) = delete;
 		Docking& operator=(const Docking&) = delete;
@@ -144,6 +151,10 @@ namespace gnubase::ui
 
 		// The UI commands that show and hide zones and strips and go through tabs, with the reference's keys.
 		void addKeyCommands(KeyCommands& keys);
+
+		// Hides the menu bars of all docking windows, and of those opened later, with the toggles that show them, as
+		// the OS's menu bar has the menus (macOS, reference manual p. 55).
+		void hideMenuBars();
 
 		// Gives the keyboard focus to the zone of the docking window as Tab does: to the control that had it last in
 		// the zone, or else its main control. False if the zone isn't shown.
@@ -227,6 +238,10 @@ namespace gnubase::ui
 		// which saves it also when no window moved.
 		std::optional<int> fittedWidth(const std::string& name) const;
 		void setFittedWidth(const std::string& name, int width);
+		// The page the window shows, kept in its ui.layout entry as page, so with workspaces too; empty if ui.layout
+		// has none. It goes to the engine as fittedWidth does.
+		std::string windowPage(const std::string& name) const;
+		void setWindowPage(const std::string& name, const std::string& page);
 		// The UI scale the window's bounds in ui.layout were saved at, kept in its entry as uiScale, for a window whose
 		// size follows the UI scale, such as the time display window (#2143). None if ui.layout has none. Like a
 		// fitted width, a scale set goes to the engine with the next save.
@@ -318,6 +333,9 @@ namespace gnubase::ui
 		std::string windowIn(Window& window) const; // the docking window shown there
 		std::vector<std::string> tabs(const std::string& window, const std::string& name) const; // in order
 		std::vector<std::string> shownTabs(const std::string& window, const std::string& name) const;
+		// Whether the panel's tab is hidden: the zone's list of hidden tabs says so, or it starts hidden and the user
+		// has not shown it.
+		bool tabHidden(const Panel& panel) const;
 		// The index of the zone's active tab in shown, its shownTabs: the one ui.layout names, or the first.
 		size_t activeTab(
 			const std::vector<std::string>& shown, const std::string& window, const std::string& name) const;
@@ -376,8 +394,10 @@ namespace gnubase::ui
 
 		EngineBinding& m_binding;
 		Shell& m_shell;
+		const StringTable& m_strings;
 		std::filesystem::path m_panelWindow;
 		bool m_hiddenWindows = false;
+		bool m_menuBarsHidden = false; // hideMenuBars
 		// g_documentReloadEvent, made once: the destructor removes listeners without allocating
 		Rml::String m_reloadEvent;
 		Rml::String m_closeEvent;            // g_dialogCloseEvent, made once, as m_reloadEvent
@@ -399,7 +419,7 @@ namespace gnubase::ui
 		std::map<std::string, StripShown> m_stripShown; // by strip
 		// The place each floating strip was docked at before, by window/strip, for closing its window.
 		std::map<std::string, std::string> m_stripDocked;
-		// The height each docked strip last had, in px, by window/strip, for a floating one's default window size.
+		// The height each docked strip last had, in dp, by window/strip, for a floating one's default window size.
 		std::map<std::string, float> m_stripHeights;
 		// The app's windows that ui.layout keeps, with whether each was open and where, as saveWindows last saw it.
 		struct AppWindow

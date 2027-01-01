@@ -6,6 +6,7 @@
 #include "engine/document/document.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/serialize.h"
+#include "engine/document/stripparameters.h"
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/processors/builtinplugin.h"
@@ -36,6 +37,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -95,6 +97,37 @@ namespace
 		std::unique_ptr<gnubase::plugin::Plugin> m_plugin;
 		std::shared_ptr<Modes> m_modes;
 		gnubase::plugin::ProcessMode m_mode = gnubase::plugin::ProcessMode::Realtime;
+	};
+
+	// A plugin that passes everything on to another one until it has processed blocks blocks, then fails every block
+	// as a plugin whose host process crashed or hung does.
+	class FailsAfter final : public gnubase::plugin::Plugin
+	{
+	public:
+		FailsAfter(std::unique_ptr<gnubase::plugin::Plugin> plugin, int blocks)
+			: m_plugin(std::move(plugin)), m_blocks(blocks)
+		{
+		}
+		const gnubase::plugin::Descriptor& descriptor() const override { return m_plugin->descriptor(); }
+		bool init() override { return m_plugin->init(); }
+		bool activate(double sampleRate, uint32_t minFrames, uint32_t maxFrames) override
+		{
+			return m_plugin->activate(sampleRate, minFrames, maxFrames);
+		}
+		void deactivate() override { m_plugin->deactivate(); }
+		bool startProcessing() noexcept override { return m_plugin->startProcessing(); }
+		void stopProcessing() noexcept override { m_plugin->stopProcessing(); }
+		void reset() noexcept override { (*m_plugin).reset(); }
+		gnubase::plugin::ProcessStatus process(const gnubase::plugin::Process& process) noexcept override
+		{
+			return m_blocks-- > 0 ? m_plugin->process(process) : gnubase::plugin::ProcessStatus::Error;
+		}
+		void* extension(std::string_view id) override { return m_plugin->extension(id); }
+		void onMainThread() override { m_plugin->onMainThread(); }
+
+	private:
+		std::unique_ptr<gnubase::plugin::Plugin> m_plugin;
+		int m_blocks;
 	};
 
 	Json run(Client& client, const std::string& command, Json parameters = Json::object())
@@ -280,6 +313,16 @@ namespace
 				{{"folder", folder.path().u8string()}, {"name", "mix"}, {"start", 0}, {"end", 40000},
 					{"sampleFormat", "float32"}, {"conflicts", "overwrite"}});
 			return samplesOf(result.at("files").at(0).at("path").get<std::string>());
+		}
+
+		// Whether the folder that the command writes its files into holds none: a mixdown's folder, freeze's Freeze
+		// folder next to the project, or the media folder's Audio for render in place.
+		bool leavesNoFile(const std::string& command) const
+		{
+			const fs::path written = command == "mixdown.export"
+				? folder.path()
+				: media.path() / (command == "track.freeze" ? "Freeze" : "Audio");
+			return !fs::exists(written) || fs::directory_iterator(written) == fs::directory_iterator();
 		}
 
 		size_t slotNodes()
@@ -1427,6 +1470,193 @@ TEST_CASE("render in place puts what a track plays on a new audio track", "[inte
 	}
 }
 
+TEST_CASE("render in place keeps the surround panner where the file lacks it (#188)", "[integration]")
+{
+	Session project;
+	const Session::Track mono = project.addTrack("Mono", 1);
+	const Json bus = run(project.client, "bus.add", {{"direction", "output"}, {"format", "5.1"}}).at("bus").at("id");
+	run(project.client, "channel.set",
+		{{"channel", mono.channel}, {"output", bus}, {"pan", -0.5}, {"surround", {{"front", -1.0}, {"lfe", 25.0}}},
+			{"speakerStates", {{"C", {{"solo", true}}}}}});
+	const Session::Track other = project.addTrack("Other", 1); // a mixdown needs several
+	run(project.client, "channel.set", {{"channel", other.channel}, {"output", bus}});
+	const Json lane = run(project.client, "automationLane.add",
+		{{"track", mono.track}, {"target", {{"type", "strip"}, {"parameter", StripParameter::SurroundFront}}}})
+						  .at("lane")
+						  .at("id");
+	const auto [processing, mixdown] = GENERATE(table<std::string, bool>(
+		{{"channelSettings", false}, {"dry", false}, {"channelSettings", true}, {"completeSignalPath", false}}));
+	CAPTURE(processing, mixdown);
+	const bool rendered = mixdown || processing == "completeSignalPath"; // the pan
+	const Json tracks = mixdown ? Json::array({mono.track, other.track}) : Json::array({mono.track});
+	// While it renders, what the file doesn't hold can change.
+	const Json finished = gnubase::test::whileHeld(project.engine, project.client, "track.renderInPlace",
+		{{"tracks", tracks}, {"processing", processing}, {"mixdown", mixdown}, {"tail", 0}},
+		[&](uint64_t)
+		{
+			const Json set = {{"channel", mono.channel}, {"surround", {{"front", -0.5}}},
+				{"speakerStates", {{"C", {{"solo", false}}}, {"L", {{"mute", true}}}}}};
+			const Json point = {{"lane", lane}, {"points", {{{"position", 0}, {"value", -0.5}}}}};
+			if (rendered)
+			{
+				CHECK_THAT(reject(project.client, "channel.set", set), ContainsSubstring("being rendered"));
+				CHECK_THAT(reject(project.client, "automationPoint.add", point), ContainsSubstring("being rendered"));
+			}
+			else
+			{
+				run(project.client, "channel.set", set);
+				run(project.client, "automationPoint.add", point);
+			}
+		});
+	INFO(finished.dump());
+	REQUIRE(finished.at("state") == "done");
+	const Json track = finished.at("result").at("tracks").at(0);
+	const Json state = run(project.client, "project.get");
+	for (const Json& channel : state.at("channels"))
+		if (channel.at("track") == track)
+		{
+			CHECK(channel.at("format") == (rendered ? "5.1" : "mono"));
+			CHECK(channel.at("pan") == (rendered ? 0.0 : -0.5));
+			CHECK(channel.at("surround").at("front") == (rendered ? 1.0 : -0.5));
+			CHECK(channel.at("surround").at("lfe") == (rendered ? 0.0 : 25.0));
+			CHECK(channel.at("speakerStates") ==
+				(rendered ? Json::object() : Json{{"L", {{"disabled", false}, {"mute", true}, {"solo", false}}}}));
+		}
+}
+
+TEST_CASE("a complete signal path and a mixdown give the new track the 3D or Ambisonics format of the bus (#188, #190)",
+	"[integration]")
+{
+	Session project;
+	const std::string format = GENERATE("7.1.4", "5.1.2", "1OA");
+	const auto [processing, mixdown] = GENERATE(table<std::string, bool>(
+		{{"completeSignalPath", false}, {"completeSignalPath", true}, {"channelSettings", true}}));
+	CAPTURE(format, processing, mixdown);
+	const Json bus = run(project.client, "bus.add", {{"direction", "output"}, {"format", format}}).at("bus").at("id");
+	const Session::Track one = project.addTrack("One", 1);
+	const Session::Track two = project.addTrack("Two");
+	for (const ObjectId channel : {one.channel, two.channel})
+		run(project.client, "channel.set", {{"channel", channel}, {"output", bus}});
+	run(project.client, "channel.set", {{"channel", one.channel}, {"pan", -0.5}, {"surround", {{"front", -0.5}}}});
+	gnubase::test::TempDir folder;
+	const auto played = [&]
+	{
+		const Json result = run(project.client, "mixdown.export",
+			{{"folder", folder.path().u8string()}, {"name", "bus"}, {"channels", {bus}}, {"start", 0}, {"end", 4000},
+				{"sampleFormat", "float32"}});
+		return samplesOf(result.at("files").at(0).at("path").get<std::string>());
+	};
+	const Json tracks = mixdown ? Json::array({one.track, two.track}) : Json::array({one.track});
+	if (!mixdown)
+		run(project.client, "track.set", {{"track", two.track}, {"enabled", false}});
+	const std::vector<float> before = played();
+
+	const Json result = run(project.client, "track.renderInPlace",
+		{{"tracks", tracks}, {"processing", processing}, {"mixdown", mixdown}, {"sourceTracks", "mute"}});
+	REQUIRE(result.at("tracks").size() == 1);
+	Json channel;
+	const Json state = run(project.client, "project.get");
+	for (const Json& each : state.at("channels"))
+		if (each.at("track") == result.at("tracks").at(0))
+			channel = each;
+	REQUIRE(channel.is_object());
+	CHECK(channel.at("format") == format);
+	CHECK(channel.at("output") == bus);
+	// Each channel of the file plays on its own speaker: the bus plays what it played.
+	const std::vector<float> after = played();
+	CHECK(std::any_of(after.begin(), after.end(), [](float sample) { return std::abs(sample) > 0.01F; }));
+	CHECK(nullTest(after, before) < 1e-6F);
+}
+
+TEST_CASE("render in place with channel settings keeps the post-fader slots on the new track (#3023)", "[integration]")
+{
+	Session project;
+	const Session::Track mono = project.addTrack("Mono", 1);
+	project.insertGain(mono.channel, -6.0);
+	run(project.client, "channel.set",
+		{{"channel", mono.channel}, {"preFaderSlots", 1}, {"volume", 6.0}, {"pan", -0.5}});
+	// A limiter behind the fader: before it, or without the fader's gain, it would play something else.
+	const ObjectId post =
+		run(project.client, "plugin.insert", {{"channel", mono.channel}, {"plugin", "builtin:limiter"}})
+			.at("slot")
+			.at("id")
+			.get<ObjectId>();
+	project.activate({mono.channel});
+	run(project.client, "parameter.set",
+		{{"channel", mono.channel}, {"target", {{"type", "plugin"}, {"slot", post}, {"parameter", 1}}},
+			{"value", -12.0}});
+	run(project.client, "audio.render", {{"frames", 4096}});
+	const std::vector<float> live = project.mainMix();
+	const auto channelOf = [&project](const Json& track)
+	{
+		const Json state = run(project.client, "project.get");
+		for (const Json& channel : state.at("channels"))
+			if (channel.at("track") == track)
+				return channel;
+		return Json();
+	};
+	const bool frozen = GENERATE(false, true);
+	CAPTURE(frozen);
+	if (frozen)
+		run(project.client, "track.freeze", {{"tracks", {mono.track}}, {"tail", 0}});
+
+	const Json rendered =
+		run(project.client, "track.renderInPlace", {{"tracks", {mono.track}}, {"sourceTracks", "mute"}})
+			.at("tracks")
+			.at(0);
+	const Json channel = channelOf(rendered);
+	REQUIRE(channel.is_object());
+	CHECK(channel.at("volume") == 6.0);
+	CHECK(channel.at("preFaderSlots") == 0);
+	REQUIRE(channel.at("slots").size() == 1);
+	CHECK(channel.at("slots").at(0) != post);
+	const Json copy = run(project.client, "plugin.get", {{"slot", channel.at("slots").at(0)}}).at("slot");
+	CHECK(copy.at("plugin") == "builtin:limiter");
+	CHECK(copy.at("preFader") == false);
+	project.activate({channel.at("id").get<ObjectId>()});
+	run(project.client, "audio.render", {{"frames", 4096}}); // the mute glides there
+	CHECK(nullTest(project.mainMix(), live) < 1e-6f);
+
+	// The copy is a plugin of its own, and undo takes it away.
+	run(project.client, "plugin.remove", {{"slot", channel.at("slots").at(0)}});
+	run(project.client, "audio.render", {{"frames", 4096}});
+	CHECK(nullTest(project.mainMix(), live) > 0.01f);
+	run(project.client, "history.undo");
+	run(project.client, "history.undo");
+	CHECK(run(project.client, "project.get").at("slots").size() == 2);
+}
+
+TEST_CASE("a mixdown with channel settings refuses post-fader slots that play (#3023)", "[integration]")
+{
+	Session project;
+	const Session::Track one = project.addTrack("One");
+	const Session::Track two = project.addTrack("Two");
+	run(project.client, "channel.set", {{"channel", two.channel}, {"preFaderSlots", 0}});
+	const ObjectId post = project.insertGain(two.channel, -6.0);
+	Json request = {{"tracks", {one.track, two.track}}, {"mixdown", true}};
+	CHECK_THAT(reject(project.client, "track.renderInPlace", request),
+		ContainsSubstring("Two has ") && ContainsSubstring("post-fader slot"));
+	CHECK(project.leavesNoFile("track.renderInPlace"));
+
+	SECTION("a bypassed one plays nothing")
+	{
+		run(project.client, "plugin.set", {{"slot", post}, {"bypass", true}});
+	}
+	SECTION("nor does a deactivated one")
+	{
+		run(project.client, "plugin.set", {{"slot", post}, {"active", false}});
+	}
+	SECTION("before the fader it is in the file")
+	{
+		run(project.client, "channel.set", {{"channel", two.channel}, {"preFaderSlots", 1}});
+	}
+	SECTION("the complete signal path has it")
+	{
+		request["processing"] = "completeSignalPath";
+	}
+	CHECK(run(project.client, "track.renderInPlace", request).at("tracks").size() == 1);
+}
+
 TEST_CASE("render in place separates events or combines adjacent blocks on one destination track", "[integration]")
 {
 	Session project;
@@ -1506,6 +1736,15 @@ TEST_CASE("render in place mutes the source events and hides the source tracks i
 	Session project;
 	const Session::Track source = project.addTrack("Ramp");
 	const Json event = run(project.client, "project.get").at("audioEvents").at(0).at("id");
+	// A locked track's events can't be muted (#2929), which it says before it renders.
+	run(project.client, "track.set", {{"track", source.track}, {"lock", true}});
+	for (const Json& options : {Json{{"events", {event}}, {"sourceEvents", "mute"}}, Json{{"sourceTracks", "remove"}}})
+	{
+		Json parameters = options;
+		parameters["tracks"] = {source.track};
+		CHECK_THAT(reject(project.client, "track.renderInPlace", parameters), ContainsSubstring("locked"));
+	}
+	run(project.client, "track.set", {{"track", source.track}, {"lock", false}});
 	CHECK_THAT(reject(project.client, "track.renderInPlace", {{"tracks", {source.track}}, {"sourceEvents", "mute"}}),
 		ContainsSubstring("events or a range"));
 	const Json rendered = run(project.client, "track.renderInPlace",
@@ -2015,7 +2254,8 @@ TEST_CASE("the complete signal path renders the groups and effect returns, + Mas
 	"[integration]")
 {
 	// Reference manual pp. 1472-1473, 1475-1476: the complete signal path holds the track's group and effect channels,
-	// as the main bus hears them from the track alone; + Master FX also the main bus's settings, its fader.
+	// as the main bus hears them from the track alone; + Master FX also the main bus's settings, its
+	// fader and pre gain here.
 	Session project;
 	const Session::Track mono = project.addTrack("Mono", 1);
 	const Session::Track other = project.addTrack("Other");
@@ -2035,15 +2275,15 @@ TEST_CASE("the complete signal path renders the groups and effect returns, + Mas
 		if (each.at("mainMix") == true)
 			bus = each.at("id").get<ObjectId>();
 	REQUIRE(bus != 0);
-	run(project.client, "bus.set", {{"bus", bus}, {"volume", -4.0}});
+	run(project.client, "bus.set", {{"bus", bus}, {"volume", -4.0}, {"pre", {{"gain", 3.0}}}});
 
 	// What the main bus plays of Mono alone, after its fader and before it.
 	run(project.client, "channel.set", {{"channel", other.channel}, {"mute", true}});
 	run(project.client, "audio.render", {{"frames", 4096}}); // the mute glides there
 	const std::vector<float> master = project.mainMix();
-	run(project.client, "bus.set", {{"bus", bus}, {"volume", 0.0}});
+	run(project.client, "bus.set", {{"bus", bus}, {"volume", 0.0}, {"pre", {{"gain", 0.0}}}});
 	const std::vector<float> unity = project.mainMix();
-	run(project.client, "bus.set", {{"bus", bus}, {"volume", -4.0}});
+	run(project.client, "bus.set", {{"bus", bus}, {"volume", -4.0}, {"pre", {{"gain", 3.0}}}});
 	run(project.client, "channel.set", {{"channel", other.channel}, {"mute", false}});
 	REQUIRE(firstDifference(master, unity) >= 0);
 	// The render solos Mono: Other, which the solo silences, is left out of it, and its plugin isn't made.
@@ -2241,7 +2481,7 @@ TEST_CASE("freezes and renders keep the events outside the parts an audio part e
 	REQUIRE(events.size() == 2);
 	const ObjectId part =
 		run(project.client, "event.toPart", {{"events", {events.at(0).at("id")}}}).at("events").at(0).get<ObjectId>();
-	const std::string render = GENERATE("freeze", "channelSettings", "dry", "separateEvents");
+	const std::string render = GENERATE("freeze", "channelSettings", "dry", "completeSignalPath", "separateEvents");
 	CAPTURE(render);
 	const auto rendered = [&]
 	{
@@ -2277,6 +2517,72 @@ TEST_CASE("freezes and renders keep the events outside the parts an audio part e
 		CHECK(peakOf(before[i]) > 0.01f);
 		CHECK(firstDifference(during[i], before[i]) == -1);
 	}
+}
+
+TEST_CASE("freezes and renders in place don't follow an editor's track loop (#719)", "[integration]")
+{
+	Session project;
+	const Session::Track synth = project.addSynth();
+	const std::string render = GENERATE("freeze", "channelSettings", "dry");
+	CAPTURE(render);
+	const auto rendered = [&]
+	{
+		if (render == "freeze")
+		{
+			const Json frozen = run(project.client, "track.freeze", {{"tracks", {synth.track}}, {"tail", 0}});
+			const std::vector<float> samples =
+				samplesOf(frozen.at("tracks").at(0).at("frozen").at("path").get<std::string>());
+			run(project.client, "track.unfreeze", {{"tracks", {synth.track}}});
+			return samples;
+		}
+		const Json result = run(
+			project.client, "track.renderInPlace", {{"tracks", {synth.track}}, {"tail", 0}, {"processing", render}});
+		const std::vector<float> samples = samplesOf(mediaPath(project, result.at("media").at(0)));
+		run(project.client, "history.undo");
+		return samples;
+	};
+	const std::vector<float> before = rendered();
+	CHECK(peakOf(before) > 0.01f);
+	const Json parts = run(project.client, "project.get").at("midiParts");
+	REQUIRE(parts.size() == 1);
+	run(project.client, "editor.open", {{"editor", "window"}, {"parts", {parts.at(0).at("id")}}});
+	run(project.client, "editor.set",
+		{{"editor", "window"}, {"trackLoop", true}, {"trackLoopStart", 0}, {"trackLoopEnd", 1720320 / 4}});
+	size_t playing = 0;
+	for (const RenderChannel& channel : project.engine.renderSnapshots().acquire().channels)
+		playing += channel.notes.size();
+	CHECK(playing > 3); // the live snapshot does
+	CHECK(firstDifference(rendered(), before) == -1);
+}
+
+TEST_CASE("Solo Editor plays a frozen track's file only while one of its parts is soloed", "[integration]")
+{
+	Session project;
+	project.addTrack("Soloed");
+	const Session::Track other = project.addTrack("Other");
+	std::vector<ObjectId> parts;
+	const Json before = run(project.client, "project.get");
+	for (const Json& event : before.at("audioEvents"))
+		parts.push_back(
+			run(project.client, "event.toPart", {{"events", {event.at("id")}}}).at("events").at(0).get<ObjectId>());
+	REQUIRE(parts.size() == 2);
+	run(project.client, "track.freeze", {{"tracks", {other.track}}, {"tail", 0}});
+	// The tracks whose events or freeze file play: the event that plays a freeze file has its track's id.
+	const auto playing = [&project]
+	{
+		std::vector<ObjectId> events;
+		for (const RenderChannel& channel : project.engine.renderSnapshots().acquire().channels)
+			for (const RenderAudioEvent& event : channel.audioEvents)
+				events.push_back(event.id);
+		return events;
+	};
+	REQUIRE(playing().size() == 2);
+	run(project.client, "editor.open", {{"editor", "window"}, {"parts", {parts.at(0)}}});
+	run(project.client, "editor.set", {{"editor", "window"}, {"soloEditor", true}});
+	CHECK(playing().size() == 1);
+	CHECK(playing().front() != other.track);
+	run(project.client, "editor.set", {{"editor", "window"}, {"parts", {parts.at(1)}}});
+	CHECK(playing() == std::vector<ObjectId>{other.track});
 }
 
 TEST_CASE("an instrument track without parts freezes and renders the notes a MIDI send plays into it (#2287)",
@@ -2660,6 +2966,114 @@ TEST_CASE("a private render fails if a live active plugin cannot be instantiated
 	CHECK(run(session.client, "track.renderLocks").at("locks").empty());
 }
 
+TEST_CASE("a private render fails, and leaves no file, when a plugin fails during it (#2754)", "[integration]")
+{
+	Session session;
+	const auto source = session.addTrack("Source");
+	session.insertGain(source.channel, -6);
+	session.engine.setRenderPluginFactory([](const std::string& plugin, uint32_t channels, gnubase::plugin::Host& host)
+		{ return std::make_unique<FailsAfter>(processors::BuiltinFactory(channels).create(plugin, host), 10); });
+	const Json history = run(session.client, "history.get");
+	const Json before = run(session.client, "project.get");
+	const std::string command =
+		GENERATE(std::string("mixdown.export"), std::string("track.freeze"), std::string("track.renderInPlace"));
+	Json parameters = {{"tracks", {source.track}}, {"tail", 0}};
+	if (command == "mixdown.export")
+		parameters = {{"folder", session.folder.path().u8string()}, {"name", "failed"}, {"start", 0}, {"end", 7000}};
+	// The error names the plugin and its channel, as when a plugin can't be made.
+	const std::string error = reject(session.client, command, parameters);
+	CHECK_THAT(error, ContainsSubstring("Gain and pan on Source"));
+	CHECK_THAT(error, ContainsSubstring("failed during the render"));
+	CHECK(session.leavesNoFile(command));
+	CHECK(run(session.client, "history.get") == history);
+	CHECK(run(session.client, "project.get") == before);
+	CHECK(run(session.client, "track.renderLocks").at("locks").empty());
+}
+
+TEST_CASE("a private render doesn't fail for a bypassed plugin that fails during it (#2754)", "[integration]")
+{
+	Session session;
+	const auto source = session.addTrack("Source");
+	const ObjectId slot = session.insertGain(source.channel, -6);
+	// A bypassed slot passes its input on, so the failed plugin leaves no gap in the file.
+	run(session.client, "plugin.set", {{"slot", slot}, {"bypass", true}});
+	session.engine.setRenderPluginFactory([](const std::string& plugin, uint32_t channels, gnubase::plugin::Host& host)
+		{ return std::make_unique<FailsAfter>(processors::BuiltinFactory(channels).create(plugin, host), 10); });
+	const Json result = run(session.client, "mixdown.export",
+		{{"folder", session.folder.path().u8string()}, {"name", "bypassed"}, {"start", 0}, {"end", 7000},
+			{"sampleFormat", "float32"}});
+	CHECK(peakOf(samplesOf(result.at("files").at(0).at("path").get<std::string>())) > 0.1f);
+}
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE(
+	"a private render fails, and leaves no file, when a plugin's host process crashes in it (#2754)", "[integration]")
+{
+	Session session;
+	session.engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const auto source = session.addTrack("Source");
+	const ObjectId slot =
+		run(session.client, "plugin.insert", {{"channel", source.channel}, {"plugin", "builtin:gainPan"}})
+			.at("slot")
+			.at("id")
+			.get<ObjectId>();
+	// Make the slot the test crash plugin, which runs in a plugin host process: save the project and load it back
+	// with the slot's plugin changed.
+	const std::string file = (session.media.path() / "project.dawproject").u8string();
+	run(session.client, "project.save", {{"path", file}, {"embedMedia", false}});
+	std::map<std::string, std::string> entries = gnubase::test::readZip(file);
+	Json extension = Json::parse(entries.at("gnubase.json"));
+	for (Json& item : extension.at("project").at("slots"))
+		if (item.at("id") == slot)
+			item["plugin"] = "test:crash";
+	entries["gnubase.json"] = extension.dump();
+	gnubase::test::writeZip(file, entries);
+	run(session.client, "project.load", {{"path", file}});
+	session.activate({source.channel});
+	// The render knows the parameters that the plugin reported, which the document learns from the engine.
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+	bool listed = false;
+	while (!listed && std::chrono::steady_clock::now() < deadline)
+	{
+		run(session.client, "audio.updatePlugins");
+		const Json parameters = run(session.client, "parameter.list", {{"channel", source.channel}});
+		for (const Json& parameter : parameters.at("parameters"))
+			listed = listed || parameter.value("name", std::string()) == "Crash";
+		if (!listed)
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	}
+	REQUIRE(listed);
+	// Its Crash parameter goes On at sample 3000, which crashes the host process in the render's block there. The
+	// live engine doesn't play, so the live plugin lives.
+	constexpr uint32_t crash = 1;
+	const ObjectId lane = run(session.client, "automationLane.add",
+		{{"track", source.track}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", crash}}}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	run(session.client, "automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", 0.0}, {"shape", "step"}},
+					{{"position", 3000}, {"value", 1.0}, {"shape", "step"}}}}});
+	const Json history = run(session.client, "history.get");
+	const Json before = run(session.client, "project.get");
+	const std::string command =
+		GENERATE(std::string("mixdown.export"), std::string("track.freeze"), std::string("track.renderInPlace"));
+	INFO(command);
+	Json parameters = {{"tracks", {source.track}}, {"tail", 0}};
+	if (command == "mixdown.export")
+		parameters = {{"folder", session.folder.path().u8string()}, {"name", "crashed"}, {"start", 0}, {"end", 7000}};
+	const std::string error = reject(session.client, command, parameters);
+	CHECK_THAT(error, ContainsSubstring("Gain and pan on Source"));
+	CHECK_THAT(error, ContainsSubstring("failed during the render"));
+	CHECK(session.leavesNoFile(command));
+	CHECK(run(session.client, "history.get") == history);
+	CHECK(run(session.client, "project.get") == before);
+	CHECK(run(session.client, "track.renderLocks").at("locks").empty());
+}
+#endif
+
 TEST_CASE("a private render waits for a live plugin that is still loading", "[integration]")
 {
 	Session session;
@@ -3035,4 +3449,33 @@ TEST_CASE("a real-time mixdown's plugins are activated and process in real-time 
 	CHECK(modes->activated == std::vector<gnubase::plugin::ProcessMode>{gnubase::plugin::ProcessMode::Realtime});
 	CHECK(modes->offlineBlocks.load() == 0);
 	CHECK(modes->realtimeBlocks.load() > 0);
+}
+
+TEST_CASE("render in place of a range leaves the tails of earlier events on the source track (#2860)", "[integration]")
+{
+	// The source track still plays those events, so their tails would be heard twice; a mixdown of the range has them.
+	Session project;
+	const auto source = project.addTrack("Mono", 1);
+	const Json slot = run(project.client, "plugin.insert", {{"channel", source.channel}, {"plugin", "builtin:delay"}})
+						  .at("slot")
+						  .at("id");
+	gnubase::test::waitForPlugin(project.client, slot);
+	const Json range = {{"start", 24500}, {"end", 25500}};
+	const auto peak = [](const std::vector<float>& samples)
+	{
+		return *std::max_element(
+			samples.begin(), samples.end(), [](float a, float b) { return std::abs(a) < std::abs(b); });
+	};
+	Json parameters = range;
+	parameters.update({{"folder", project.folder.path().u8string()}, {"name", "mix"}, {"channels", {source.channel}}});
+	const Json mixed = run(project.client, "mixdown.export", parameters);
+	CHECK(std::abs(peak(samplesOf(mixed.at("files").at(0).at("path").get<std::string>()))) > 0.001F);
+	parameters = range;
+	parameters["tracks"] = {source.track};
+	const Json media = run(project.client, "track.renderInPlace", parameters).at("media").at(0);
+	const Json state = run(project.client, "project.get");
+	const auto file = std::find_if(state.at("media").begin(), state.at("media").end(),
+		[&media](const Json& candidate) { return candidate.at("id") == media; });
+	REQUIRE(file != state.at("media").end());
+	CHECK(peak(samplesOf(file->at("path").get<std::string>())) == 0.0F);
 }

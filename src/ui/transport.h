@@ -67,6 +67,8 @@ namespace gnubase::ui
 	//   field="autoQuantize"         a button that switches the project's auto quantize (quantize.set autoQuantize,
 	//                                reference manual p. 353), checked while it is on (quantize.get, quantize.changed)
 	//   field="countIn"              a button that switches metronome.set countIn.enabled, following metronome.changed
+	//   field="constrainLatency"     a button that switches Constrain Delay Compensation (the user setting
+	//                                audio.constrainLatency, reference manual pp. 306, 994), checked while it is on
 	//   field="clickPattern"         the signature and click count at the cursor; opens the Click Pattern Editor
 	//   field="tap"                  Tap Tempo: clicks on it in time set the tempo (tempo.tap, by the user setting
 	//                                transport.tapTempoMode) once they stop for two seconds; meanwhile the tempo
@@ -93,8 +95,9 @@ namespace gnubase::ui
 
 	// The message that taps on Tap Tempo show (reference manual p. 1455): where the tempo they beat goes by the Tap
 	// Tempo Mode (transport.tapTempoMode), in the tempo mode, with or without a selection, playing or stopped, as
-	// tempo.tap applies it.
-	std::string tapTempoMessage(const std::string& mode, bool tempoTrackActive, bool selection, bool playing);
+	// tempo.tap applies it. Its text comes from the string table (transport.tapTempo*).
+	std::string tapTempoMessage(
+		const StringTable& strings, const std::string& mode, bool tempoTrackActive, bool selection, bool playing);
 
 	class TransportControls final : private Rml::EventListener
 	{
@@ -114,6 +117,9 @@ namespace gnubase::ui
 		void holdWith(RunCommand start) { m_start = std::move(start); }
 		// Ends what a button held runs, as the mouse button going up does, e.g. when the window loses the focus.
 		void releaseHeld() { release(); }
+
+		// A tap on Tap Tempo, as a click on field="tap" is one.
+		void tap();
 
 		// Starts editing a display as a double click does: left, right, position, length (by their time attribute,
 		// the primary one) or tempo or signature. False if the element has none that shows.
@@ -149,6 +155,8 @@ namespace gnubase::ui
 		void requestProject();
 		void requestQuantize();
 		void requestMetronome();
+		void followLink(const engine::Json& link); // link.get
+		void followSync(const engine::Json& sync); // sync.get
 		time::TimeSignature clickSignature() const;
 		std::vector<int> clickAccents(time::TimeSignature signature) const;
 		// The bar of the signature event in force at the cursor, when it has a click pattern of its own (reference
@@ -173,7 +181,6 @@ namespace gnubase::ui
 		void wheel(Rml::Element& element, float delta);
 		void wheelTempo();
 		void endTempoGesture(bool read = true);
-		void tap();
 		void endTap();
 		void followTapMode(const engine::Json& mode);
 		void followUserFrames(const engine::Json& rate); // transport.userFramesPerSecond
@@ -207,11 +214,12 @@ namespace gnubase::ui
 		bool m_displayRead = false;              // ui.timeDisplay was read or changed
 		engine::RequestId m_sentDisplay = 0;     // the newest change of it that was sent
 		engine::RequestId m_sentTransport = 0;   // the newest change of the transport that a wheel turn sent
+		engine::RequestId m_sentRoom = 0;        // the newest control room level change that was sent
 		const Rml::Element* m_wheelOn = nullptr; // the display the wheel turned last
 		std::chrono::steady_clock::time_point m_wheelAt;
 		double m_wheelRest = 0.0; // of its turns that didn't make a whole step yet
 		std::function<void(int)> m_sized;
-		int m_unanswered = 4; // of the first queries that onShown waits for
+		int m_unanswered = 6; // of the first queries that onShown waits for
 		bool m_projectRead = false;
 		std::function<void()> m_shown;
 		std::string m_holding; // the command of the button held
@@ -229,9 +237,17 @@ namespace gnubase::ui
 		std::chrono::steady_clock::time_point m_wheeled;
 		std::optional<Subscription> m_wheelPause;
 		bool m_tempoTrackActive = false;
-		bool m_autoQuantize = false; // quantize.get's autoQuantize
-		bool m_countIn = false;      // metronome.get's countIn.enabled
+		bool m_autoQuantize = false;          // quantize.get's autoQuantize
+		bool m_countIn = false;               // metronome.get's countIn.enabled
+		bool m_constrainLatency = false;      // audio.constrainLatency
+		bool m_constrainLatencyKnown = false; // from settings.changed, which the first read must not undo
+		bool m_externalSync = false;          // sync.get's sources.externalSync
+		std::string m_syncRate;               // and its status.frameRate, empty while playback isn't locked
+		bool m_link = false;                  // link.get's enabled
+		uint64_t m_linkPeers = 0;             // and its peers
 		engine::Json m_clickPatterns = engine::Json::array();
+		engine::Json m_room = engine::Json::object(); // controlRoom.get's state
+		bool m_showRoomVolume = true;                 // audio.controlRoomShowVolume
 		ClickPatternEditor m_clickEditor{m_binding, m_strings};
 		std::vector<double> m_taps;     // when Tap was clicked, by RmlUi's clock, in seconds
 		std::string m_tapMode = "auto"; // transport.tapTempoMode

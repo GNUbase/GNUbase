@@ -43,16 +43,18 @@ signature events ([signature-track.md](signature-track.md)) and the clips' warp 
 ## UI
 
 - **The time warp tool** (`Tool::TimeWarp`, `timeWarp`, `src/ui/eventtimewarp.cpp`): the toolbar button, toolbox and
-  context menu's Tools, or `tool.timeWarp`, choose it. A second click opens its modes (`#time-warp-toolbar-menu`);
-  the context menu's Tools > Time Warp Mode (`#time-warp-menu`) chooses them too: Warp Grid, Warp Grid (musical
-  events follow) and Free Warp (`EventDisplay::setWarpMode`), checked as chosen. The toolbar hides sections that no
-  longer fit in a narrow window. In the grid modes a drag sends `tempo.warp` on release, from the position pressed,
-  snapped, to the time released, with `follow` in the second mode. In Free Warp a press on an audio event inserts a
-  warp marker at the clip frame pressed that plays at the time released (`audioEvent.addWarpMarker`). The engine
-  maps the project sample positions through musical mode and existing markers, so the marker moves the audio
-  under the pointer even in an already warped event. It anchors a trimmed event's offset if inserting the marker
-  would otherwise change its mapping. This command returns the clip's id and warp, as `clip.addWarpMarker` does,
-  and is one undo step.
+  context menu's Tools, or `tool.timeWarp`, choose it. A second click opens its modes (`#time-warp-toolbar-menu`); the
+  context menu's Tools > Time Warp Mode (`#time-warp-menu`) chooses them too: Warp Grid, Warp Grid (musical events
+  follow) and Free Warp (`EventDisplay::setWarpMode`), checked as chosen. The toolbar hides sections that no longer fit
+  in a narrow window. In the grid modes a drag sends `tempo.warp` on release, from the position pressed, snapped, to the
+  time released, with `follow` in the second mode. In Free Warp a press on an audio event inserts a warp marker at the
+  clip frame pressed that plays at the time released (`audioEvent.addWarpMarker`). The engine maps the project sample
+  positions through musical mode and existing markers, so the marker moves the audio under the pointer even in an
+  already warped event. It anchors a trimmed event's offset if inserting the marker would otherwise change its mapping.
+  This command returns the clip's id and warp, as `clip.addWarpMarker` does, and is one undo step. The audio part editor
+  has the same tool (`ui::AudioPartEditor`): its Time Warp button and toolbox item, the button's modes menu
+  (`#ape-time-warp-menu-window` or `-lower`, the root's `warp-mode`) and the same drags on its display and events, with
+  Free Warp inserting warp markers on the editor's audio events.
 - **Project > Tempo Track > Process Tempo...** (`tempo.openProcessTempo`) opens `resources/ui/process-tempo.rml`: the
   locator range in seconds, New End Position `#pt-new-end` and New Length `#pt-new-length`, each following the other,
   and the Equivalent Tempo Scaling `#pt-scaling`; Process sends `tempo.process`.
@@ -73,8 +75,7 @@ signature events ([signature-track.md](signature-track.md)) and the clips' warp 
 
 The ruler's and the events' tempo flags while the time warp tool is chosen, the ruler switching to bars and beats,
 showing the warp while dragging and snapping the release to events; Free Warp snapping to hitpoints and magnetic
-markers; the Process Tempo and Process Bars buttons of the tempo track editor, the dialogs' bars and beats and other
-time formats; Write Definition to Audio Files.
+markers; the dialogs' bars and beats and other time formats; Write Definition to Audio Files.
 
 ## Tests
 
@@ -87,3 +88,5 @@ markers and trimmed events. `tests/timewarp_ui_tests.cpp`: the tool's toolbar bu
 and Free Warp drags on plain and warped clips, its modes in the context menu, the Process Tempo and Process Bars
 dialogs, and Audio > Advanced's Set Definition from Tempo and Copy and Paste Warp Markers.
 `tests/eventediting_tests.cpp`: Free Warp's drag on a stretched musical-mode event.
+`tests/audioparteditor_ui_tests.cpp`: the audio part editor's time warp tool, its modes menu, Warp Grid and Warp Grid
+(musical events follow) drags and Free Warp adding a warp marker on its event.

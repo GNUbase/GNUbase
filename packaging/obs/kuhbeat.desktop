@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Desktop Entry]
+Type=Application
+Name=Kuhbeat
+GenericName=Digital Audio Workstation
+Comment=Record, edit and mix audio and MIDI
+Exec=kuhbeat %f
+MimeType=application/x-dawproject;
+Icon=kuhbeat
+Terminal=false
+StartupWMClass=gnubase
+Categories=AudioVideo;Audio;Midi;Mixer;Sequencer;Recorder;
+Keywords=DAW;audio;MIDI;music;recording;

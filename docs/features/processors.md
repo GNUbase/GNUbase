@@ -6,8 +6,9 @@ GNUbase's own processors, which run inside the engine (#114).
 - The **mixing effects** are a parametric EQ (six bands, each a cookbook bell or shelf or a Butterworth low or high cut
   of 6 to 48 dB/oct), a gate, a compressor (soft knee, peak or RMS detection), a look-ahead limiter (1 ms of latency, no
   sample above its ceiling; sample peaks, not true peaks), a delay (time in ms or a note value at the tempo, feedback,
-  ping-pong, a loop that saturates softly above 0 dB), an algorithmic reverb (Schroeder/Freeverb combs and allpasses
-  with the decay as an RT60 time) and dither (TPDF to 8 to 24 bits, optional noise shaping). Their DSP lives in cores in
+  ping-pong, a loop that saturates softly above 0 dB, and a side-chain input that ducks the echoes while a signal
+  arrives on it, reference manual pp. 558-559), an algorithmic reverb (Schroeder/Freeverb combs and allpasses with the
+  decay as an RT60 time) and dither (TPDF to 8 to 24 bits, optional noise shaping). Their DSP lives in cores in
   `src/engine/dsp` that know nothing of graphs or plugins: prepared off the audio thread, then processing in place
   without allocating or locking, flushing tiny values in their feedback paths so nothing decays through subnormal
   numbers, and seeding their randomness, so they process the same way on every run (rule 6). They work sample by sample
@@ -18,7 +19,61 @@ GNUbase's own processors, which run inside the engine (#114).
   reverb lines by changing their length smoothly and reading between samples. Values set before the first block after a
   reset apply at once. `processors::Effect<Core>` runs a core as a processor, and the channel strip will use the cores
   directly.
-- **Built-in plugins:** `processors::BuiltinFactory` and `BuiltinPlugin` (`builtinplugin.h`) offer every built-in processor through the plugin API ([plugin-api.md](../plugin-api.md)), ids `builtin:<processor id>`: ports, parameters with sample-accurate changes and value names, state, latency and tail. Plugin slots host them like any other plugin, inside the engine. The MIDI effects are `builtin:` plugins too, with a note port in and out instead of audio ports, which the MIDI insert and send slots host ([midi-effects.md](midi-effects.md)).
+- The **modulation effects** (#3361, `src/engine/processors/modulation.h`): a chorus and a two-stage chorus, a
+  flanger, a phaser, a tremolo, a chopper, a vibrato and an auto pan. Chorus and two-stage chorus double the signal
+  with detuned, swept delays, with a sine or triangle waveform, stereo spread and Lo/Hi filters; in the two-stage
+  chorus the last stage outputs only its delayed signal. The flanger sweeps a comb and the phaser four all-pass
+  stages, both with feedback, an LFO or Manual sweep, Lo/Hi ranges (the flanger) and Lo/Hi filters; their effect
+  signal is scaled by sqrt(1 - feedback²), and their tails follow the feedback and the longest delay. Tremolo and
+  chopper modulate the level, the chopper alternating between the channels unless Mono is on; vibrato modulates pitch
+  with a swept delay and reports its base delay as latency, delaying the channels after the second by it too; auto pan
+  moves the stereo position with sine, triangle, square or random curves, Link making it a volume chop, with Phase,
+  Factor, Smooth and no panning on mono channels; the square wave's edges take 2 ms, and random one shot returns to its
+  first value at each period's end. The rate is free in Hz or synced to the tempo with straight, dotted and triplet
+  note values. Synced and playing, the phase comes from the project position through the transport's segments and
+  tempo map, so a render is the same wherever it starts and follows tempo changes and ramps; free while playing it
+  starts from the project position and counts on, so a changed rate doesn't jump. Modulation jumps smooth out over
+  g_smoothingSeconds, and the delay lines read with cubic interpolation. The Lo/Hi filters glide in octaves as the
+  equalizer's do. All except the chopper have a side-chain input, whose twice-smoothed envelope above the Threshold
+  replaces the LFO, and for auto pan moves the Width; without a side-chain it follows silence, letting its effect run
+  out. Each has factory presets (`builtinPrograms`). `tests/modulationeffects_tests.cpp` checks each effect's
+  behavior, the tempo sync through tempo changes, ramps and cycle jumps, the free rate at a project position, the
+  side-chain envelope, threshold and removal, the tails, presets, golden files of every effect (plain, tempo-synced
+  while playing from a position other than 0, and side-chained), the switches and cycle jumps without clicks, the
+  square edges, the gliding filters, feedback level, no dry signal in the two-stage chorus, insertion, automation,
+  saving with the project and loading a preset through the engine, and the same render with one and four processing
+  threads; `tests/effects_tests.cpp` runs them in its reset, determinism and block-size checks, and
+  `tests/rtcheck_tests.cpp` checks their real-time behavior.
+- The **drum chain** and the **voice chain** (#1873, `dsp::DrumChain` and `dsp::VoiceChain` in `src/engine/dsp/chains.h`)
+  have the usual processing for drums and for vocals in one effect each, for quick results without an insert chain. The
+  drum chain has a transient shaper (attack and sustain, whatever the level), a compressor, saturation, an equalizer
+  (low shelf, bell, high shelf) and a second compressor mixed with the signal (parallel compression), and a mix between
+  its input and all of that. The voice chain has a low cut, a de-esser (a high shelf that follows a compressor's
+  reduction of the high band), a compressor, the same equalizer, saturation, and sends to a short delay and then, with
+  its echoes, to a reverb; its tail is theirs. The compressors, equalizers, delay and reverb are the cores above; the
+  transient shaper, the saturation (tanh, not oversampled) and the de-esser are the chains' own. Every section has a
+  switch that fades it; one that is off costs nothing, a chain with all of them off passes the audio unchanged, and a
+  section that comes back starts anew. Neither chain adds latency. Each has four factory presets
+  (`processors::builtinPrograms`): Punchy Kit, Tight and Dry, Crushed Room and Warm Vintage for drums, Clear Lead, Warm
+  Ballad, Voice-over and Airy Backing for vocals. `plugin.presets` lists them and `plugin.loadPreset` loads them like
+  any plugin's, beside the user's own preset files ([plugin-slots.md](plugin-slots.md#presets-72)).
+  `tests/effectchains_tests.cpp` checks each section, the switches, the tail, golden files of a drum loop and a vocal
+  phrase through three presets each, the same render with one and four processing threads, and presets through the
+  engine; `tests/effects_tests.cpp` and `tests/rtcheck_tests.cpp` have both chains in their checks of every effect.
+- **Built-in plugins:** `processors::BuiltinFactory` and `BuiltinPlugin` (`builtinplugin.h`) offer every built-in
+  processor through the plugin API ([plugin-api.md](../plugin-api.md)), ids `builtin:<processor id>`: ports, parameters
+  with sample-accurate changes and value names, state, latency and tail. Plugin slots host them like any other plugin,
+  inside the engine. The MIDI effects are `builtin:` plugins too, with a note port in and out instead of audio ports,
+  which the MIDI insert and send slots host ([midi-effects.md](midi-effects.md)). Built-in effects with a side-chain
+  input (the compressor, the gate and the delay) report it after their main input as an optional port and switch it
+  with `AudioPortsActivation` between blocks; while it is on, its signal drives the detector of the compressor and the
+  gate, so the main signal gets the gain that gives, and ducks the delay's echoes while it is above the delay's
+  Threshold, so that they come back once it drops below it; off, which is the default, the detector of the compressor
+  and the gate follows the main input and the delay's echoes play. `processor.list` and `BuiltinInfo` give each
+  processor's `sideChainInputs` (#74). `tests/effects_tests.cpp` (`a side-chain input ducks the delay's echoes`) checks
+  the ducking, its threshold, its release and a reset; `tests/plugin_api_tests.cpp` that the
+  delay's port sits after its main input, and `tests/plugincommands_tests.cpp` (`the delay's echoes are ducked by its
+  side-chain signal`) that a source channel keys it through the engine.
 - **Drum machine:** the drum track's instrument (`processors::DrumMachine`, `drummachine.h`), 128 pads that play samples or percussion synths, with a global delay and reverb: [drum-track.md](drum-track.md).
 - **Sampler:** the sampler track's instrument (`processors::Sampler`, `sampler.h`), which plays a pool clip chromatically or in slices: [sampler-track.md](sampler-track.md).
 - **MIDI effects:** an arpeggiator, a chord generator and a transformer-style effect (`processors::MidiEffect`, `midieffects.h`) for the MIDI insert and send slots of MIDI and instrument tracks, listed by `midiEffect.list`: [midi-effects.md](midi-effects.md).

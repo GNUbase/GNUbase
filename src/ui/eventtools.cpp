@@ -20,6 +20,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -78,6 +79,7 @@ namespace gnubase::ui
 			{"range.audioSegmentEditing", "ctrl+shift"},
 			{"range.selectFullVertical", "alt+shift"},
 			{"select.setCursorPosition", "alt+shift"},
+			{"select.slipContent", "ctrl+alt"},
 			{"select.splitEvent", "alt"},
 			{"sizeObjects.disableSnapping", "ctrl"},
 			{"split.splitRepeated", "alt"},
@@ -137,6 +139,13 @@ namespace gnubase::ui
 			selectRange();
 			setRange(std::nullopt);
 		}
+		if (m_automationRange && tool != Tool::RangeSelection)
+		{
+			// And so do the points in a range of an automation track.
+			std::map<uint64_t, std::set<uint64_t>> points = pointsInRange();
+			setAutomationRange(std::nullopt);
+			selectPoints(std::move(points));
+		}
 		if (tool == Tool::RangeSelection && m_tool != tool)
 			select({});
 		m_tool = tool;
@@ -178,9 +187,13 @@ namespace gnubase::ui
 			m_toolColorListener();
 	}
 
-	void EventDisplay::colorClick(uint64_t event)
+	void EventDisplay::colorClick(const std::vector<uint64_t>& events)
 	{
-		const bool selected = std::binary_search(m_selection.begin(), m_selection.end(), event);
+		const std::vector<uint64_t> usable = withoutVideo(events);
+		if (usable.empty())
+			return;
+		const uint64_t event = usable.front();
+		const bool selected = std::includes(m_selection.begin(), m_selection.end(), usable.begin(), usable.end());
 		if (m_pressed == "alt" && m_project.is_object())
 		{
 			// The event's own color, or else its track's; a track with the default color has none to take.
@@ -203,14 +216,14 @@ namespace gnubase::ui
 		else if (m_pressed == "ctrl")
 		{
 			if (!selected)
-				select({event});
+				select(usable);
 			if (m_chooseColor)
 				m_chooseColor(m_lanes->GetAbsoluteLeft() + static_cast<float>(m_pressX * dpRatio()),
 					m_lanes->GetAbsoluteTop() + static_cast<float>(m_pressY * dpRatio()));
 		}
 		else if (const std::string color = toolColor(); !color.empty() && m_pressed.empty())
 		{
-			edit("event.set", {{"events", selected ? m_selection : std::vector<uint64_t>{event}}, {"color", color}});
+			edit("event.set", {{"events", selected ? withoutVideo(m_selection) : usable}, {"color", color}});
 		}
 	}
 
@@ -244,9 +257,9 @@ namespace gnubase::ui
 		showTools();
 	}
 
-	void EventDisplay::setSizingMovesContents(bool moves)
+	void EventDisplay::setSizing(SizingMode mode)
 	{
-		m_sizingMovesContents = moves;
+		m_sizing = mode;
 		showTools();
 	}
 
@@ -267,6 +280,7 @@ namespace gnubase::ui
 			return;
 		setPointer(*m_area, pointerAt(m_mouse->first, m_mouse->second, m_held));
 		showBendHandle();
+		showAutomationHandle();
 	}
 
 	void EventDisplay::showContextMenus()
@@ -296,6 +310,8 @@ namespace gnubase::ui
 		const std::optional<size_t> lane = visibleLaneAt(y);
 		m_pressTool = toolAt(y);
 		const Shown* shown = eventAt(x, y);
+		const FolderPart* part = shown == nullptr ? folderPartAt(x, y) : nullptr;
+		m_pressedPart = part == nullptr ? std::vector<uint64_t>() : part->events;
 		m_dragEvent = shown == nullptr ? 0 : shown->id;
 		switch (m_pressTool)
 		{
@@ -350,8 +366,8 @@ namespace gnubase::ui
 			// Shift and a click selects a take (reference manual p. 228).
 			if (m_pressed == "shift")
 			{
-				if (shown != nullptr)
-					select({shown->id});
+				if (shown != nullptr || part != nullptr)
+					select(pressedEvents());
 				return true;
 			}
 			m_drag = Drag::Comp;
@@ -407,7 +423,7 @@ namespace gnubase::ui
 		case Tool::Glue:
 		case Tool::Erase:
 		case Tool::Color:
-			if (shown != nullptr)
+			if (shown != nullptr || part != nullptr)
 				m_drag = Drag::Click;
 			return true;
 		case Tool::Line:
@@ -508,6 +524,11 @@ namespace gnubase::ui
 			m_events.begin(), m_events.end(), [this](const Shown& shown) { return shown.id == m_dragEvent; });
 		const bool onEvent = m_dragEvent != 0 && pressed != m_events.end();
 		const double pressTime = m_view.start + (m_pressX * m_view.scale);
+		if (!moved && !m_pressedPart.empty() && (m_drag == Drag::Click || m_pressTool == Tool::Mute))
+		{
+			folderPartClick(pressTime);
+			return;
+		}
 		const auto snappedSamples = [this](double seconds)
 		{ return time::toSamples(snapAt(seconds, std::nullopt), m_time.tempo, m_time.sampleRate); };
 		switch (m_drag)
@@ -526,7 +547,7 @@ namespace gnubase::ui
 					remember();
 					zoomAround(m_pressed == "alt" ? 2.0 : 0.5, pressTime, m_pressX);
 				}
-				else if (m_pressTool == Tool::Mute && onEvent)
+				else if (m_pressTool == Tool::Mute && onEvent && !pressed->video)
 				{
 					edit("event.set", {{"events", {pressed->id}}, {"mute", !pressed->mute}});
 				}
@@ -557,8 +578,15 @@ namespace gnubase::ui
 				if (m_laneTops[shown.lane + 1] > top && m_laneTops[shown.lane] < bottom && shown.end > from &&
 					shown.start < to)
 					touched.push_back(shown.id);
+			for (const FolderPart& part : m_folderParts)
+				if (m_laneTops[part.lane + 1] > top && m_laneTops[part.lane] < bottom && part.end > from &&
+					part.start < to)
+					touched.insert(touched.end(), part.events.begin(), part.events.end());
 			if (m_pressTool == Tool::Mute)
 			{
+				touched = withoutVideo(std::move(touched));
+				std::sort(touched.begin(), touched.end());
+				touched.erase(std::unique(touched.begin(), touched.end()), touched.end());
 				if (!touched.empty())
 					edit("event.set", {{"events", touched}, {"mute", true}});
 			}
@@ -695,7 +723,11 @@ namespace gnubase::ui
 			if (!moved)
 			{
 				if (onEvent)
-					edit("event.toFront", {{"events", {pressed->id}}});
+				{
+					const std::vector<uint64_t> events = withoutVideo({pressed->id});
+					if (!events.empty())
+						edit("event.toFront", {{"events", events}});
+				}
 				break;
 			}
 			if (!lane || m_laneTakes[*lane] < 0)
@@ -724,7 +756,7 @@ namespace gnubase::ui
 			const Shown& event = *pressed;
 			if (m_pressTool == Tool::Color)
 			{
-				colorClick(event.id);
+				colorClick({event.id});
 				break;
 			}
 			// The events after it on its track, in order.
@@ -751,8 +783,9 @@ namespace gnubase::ui
 			}
 			else if (m_pressTool == Tool::Glue)
 			{
-				// To the next event, or with Glue All Following Events to all that follow (reference manual p. 269).
-				if (later.empty())
+				// To the next event, or with Glue All Following Events to all that follow (reference manual p. 269);
+				// video events can't be glued (#198).
+				if (event.video || later.empty())
 					break;
 				std::vector<uint64_t> events = {event.id};
 				const size_t count = modifiers("glue.glueAllFollowing") ? later.size() : 1;
@@ -805,6 +838,11 @@ namespace gnubase::ui
 		{
 			start = shown->start;
 			end = shown->end;
+		}
+		else if (const FolderPart* part = folderPartAt(x, y))
+		{
+			start = part->start;
+			end = part->end;
 		}
 		else
 		{
@@ -888,6 +926,14 @@ namespace gnubase::ui
 		return order;
 	}
 
+	std::vector<uint64_t> EventDisplay::movableTracks() const
+	{
+		std::vector<uint64_t> order = shownTracks();
+		order.erase(
+			std::remove_if(order.begin(), order.end(), [this](uint64_t track) { return isBus(track); }), order.end());
+		return order;
+	}
+
 	std::vector<int64_t> EventDisplay::segmentBoundaries(const std::vector<uint64_t>& tracks) const
 	{
 		std::vector<int64_t> boundaries;
@@ -928,8 +974,9 @@ namespace gnubase::ui
 		RangeSelection range{to, to + (from.end - from.start), from.tracks};
 		if (m_laneTracks.empty())
 			return range;
-		// Down or up by as many tracks as the mouse, as far as there are tracks for all of its own (p. 291).
-		const std::vector<uint64_t> order = shownTracks();
+		// Down or up by as many tracks as the mouse, as far as there are tracks for all of its own (p. 291); with a
+		// bus's row it only moves across (#2761).
+		const std::vector<uint64_t> order = movableTracks();
 		const auto index = [&order](uint64_t track)
 		{ return static_cast<std::ptrdiff_t>(std::find(order.begin(), order.end(), track) - order.begin()); };
 		const auto trackAt = [this](double dpY)
@@ -942,7 +989,7 @@ namespace gnubase::ui
 			top = std::min(top, index(track));
 			bottom = std::max(bottom, index(track));
 		}
-		if (bottom >= size) // a track the lanes don't show
+		if (bottom >= size) // a track the lanes don't show, or a bus
 			return range;
 		const std::ptrdiff_t by = std::clamp(index(trackAt(y)) - index(trackAt(m_pressY)), -top, size - 1 - bottom);
 		for (uint64_t& track : range.tracks)
@@ -1047,8 +1094,8 @@ namespace gnubase::ui
 		if (range)
 			range->tracks = withEditGroupTracks(range->tracks);
 		m_range = std::move(range);
-		if (m_range && !m_selectedPoints.empty()) // as selecting events does, so that Delete edits the range
-			selectPoints({});
+		if (m_range && automationSelected()) // as selecting events does, so that Delete edits the range
+			deselectAutomation();
 		showRange();
 	}
 
@@ -1109,6 +1156,15 @@ namespace gnubase::ui
 		std::string ends;
 		std::string tracks;
 		bool visible = false;
+		const auto place = [this](int64_t from, int64_t to, size_t firstLane, size_t lastLane)
+		{
+			const double start = static_cast<double>(from) / m_time.sampleRate;
+			const double end = static_cast<double>(to) / m_time.sampleRate;
+			m_rangeElement->SetProperty(Rml::PropertyId::Left, dp((start - m_view.start) / m_view.scale));
+			m_rangeElement->SetProperty(Rml::PropertyId::Width, dp((end - start) / m_view.scale));
+			m_rangeElement->SetProperty(Rml::PropertyId::Top, dp(m_laneTops[firstLane] - m_view.top));
+			m_rangeElement->SetProperty(Rml::PropertyId::Height, dp(m_laneTops[lastLane + 1] - m_laneTops[firstLane]));
+		};
 		if (m_range)
 		{
 			const RangeSelection& range = *m_range;
@@ -1121,15 +1177,22 @@ namespace gnubase::ui
 				std::find(m_laneTracks.begin(), m_laneTracks.end(), range.tracks.empty() ? 0 : range.tracks.back());
 			if (first != m_laneTracks.end() && last != m_laneTracks.end())
 			{
-				const double start = static_cast<double>(range.start) / m_time.sampleRate;
-				const double end = static_cast<double>(range.end) / m_time.sampleRate;
-				m_rangeElement->SetProperty(Rml::PropertyId::Left, dp((start - m_view.start) / m_view.scale));
-				m_rangeElement->SetProperty(Rml::PropertyId::Width, dp((end - start) / m_view.scale));
-				const double height = m_laneTops[static_cast<size_t>(last - m_laneTracks.begin()) + 1] -
-					m_laneTops[static_cast<size_t>(first - m_laneTracks.begin())];
-				const double top = m_laneTops[static_cast<size_t>(first - m_laneTracks.begin())] - m_view.top;
-				m_rangeElement->SetProperty(Rml::PropertyId::Top, dp(top));
-				m_rangeElement->SetProperty(Rml::PropertyId::Height, dp(height));
+				place(range.start, range.end, static_cast<size_t>(first - m_laneTracks.begin()),
+					static_cast<size_t>(last - m_laneTracks.begin()));
+				visible = true;
+			}
+		}
+		std::string automation;
+		if (m_automationRange)
+		{
+			const AutomationRange& range = *m_automationRange;
+			automation =
+				std::to_string(range.lane) + " " + std::to_string(range.start) + " " + std::to_string(range.end);
+			const auto shown = std::find(m_laneAutomation.begin(), m_laneAutomation.end(), range.lane);
+			if (shown != m_laneAutomation.end())
+			{
+				const auto lane = static_cast<size_t>(shown - m_laneAutomation.begin());
+				place(range.start, range.end, lane, lane);
 				visible = true;
 			}
 		}
@@ -1138,6 +1201,7 @@ namespace gnubase::ui
 		m_rangeVolume->SetClass("shown", visible && rangeHasAudio());
 		m_root->SetAttribute("range", ends);
 		m_root->SetAttribute("range-tracks", tracks);
+		m_root->SetAttribute("automation-range", automation);
 		sendSelection();
 	}
 

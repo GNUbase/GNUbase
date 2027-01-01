@@ -5,6 +5,7 @@
 #include "ui/clickpatterneditor.h"
 #include "ui/enginebinding.h"
 #include "ui/eventdisplay.h"
+#include "ui/extensionchoices.h"
 #include "ui/markers.h"
 #include "ui/timeformat.h"
 #include "ui/widgetutils.h"
@@ -39,8 +40,9 @@ namespace gnubase::ui
 	// Fills an element with the info line of the event display's selected events and parts: the first one's name,
 	// start, end and length in the ruler's time format (<textdisplay field="start">), an audio event's volume
 	// (<valuefield field="volume">) and whether its phase is inverted (button[field=invertPhase]), and mute and lock
-	// (toggle buttons), a MIDI part's or an audio event's transpose
-	// (with what the project root key adds, rootKeyTranspose, in brackets), a MIDI part's velocity, the root key
+	// (toggle buttons), an audio event's extension (<select field="extension">, #185), a MIDI part's or an audio
+	// event's transpose (with what the project root key adds, rootKeyTranspose, in brackets), a MIDI part's velocity,
+	// the root key
 	// (<select field="rootKey">) and Global Transpose (a toggle button, checked for Independent) of a MIDI part, an
 	// audio event or an audio part's events, from event.get. The element has the class empty without a selection and
 	// multiple with more than one selected. Edits go to every selected event or part as one undo step
@@ -49,15 +51,18 @@ namespace gnubase::ui
 	// changed last (class markers): the first one's description, position and, for a cycle marker, end and length,
 	// which marker.set edits the same way. With followArranger it shows the arranger events selected on the arranger
 	// track's lane so too (class arranger, p. 405): the first one's name, start, end and length, which arranger.set
-	// edits. When the selection of an in-place editor changed last (class notes), it shows the first of its selected
-	// notes as that editor's own info line does (p. 1259): start, end and length in bars and beats, the pitch as a
-	// name, the velocities 0-127 and the channel 1-16, which note.set edits the same way, relative to the first note or
-	// with Ctrl (Cmd)+Enter the same value for all, the channel set for all. When the display's selected automation
-	// points changed last (class points), it shows the first one in time: its position, value and Terminator (p. 881),
-	// which automationPoint.set edits the same way. When the display's selection range changed last (class range), it
-	// shows the range (pp. 287-288): Range Start, Range End and Range Length in the ruler's time format and its Top
-	// Track and Bottom Track (<select field="topTrack">), which set the range (EventDisplay::setRange). Use it on the
-	// UI thread; the display and the binding must outlive it.
+	// edits. With followChords it shows the chord or scale event selected on the chord track's lanes (class chords):
+	// its position, a chord event's chord, as the chord editor's text input takes it, and own voicing (p. 1333), which
+	// only the first chord's field edits with Adaptive Voicings, and a scale event's root note and type (p. 1331),
+	// which chord.set edits. When the selection of an in-place editor changed last (class notes), it shows the first of
+	// its selected notes as that editor's own info line does (p. 1259): start, end and length in bars and beats, the
+	// pitch as a name, the velocities 0-127 and the channel 1-16, which note.set edits the same way, relative to the
+	// first note or with Ctrl (Cmd)+Enter the same value for all, the channel set for all. When the display's selected
+	// automation points changed last (class points), it shows the first one in time: its position, value and Terminator
+	// (p. 881), which automationPoint.set edits the same way. When the display's selection range changed last (class
+	// range), it shows the range (pp. 287-288): Range Start, Range End and Range Length in the ruler's time format and
+	// its Top Track and Bottom Track (<select field="topTrack">), which set the range (EventDisplay::setRange). Use it
+	// on the UI thread; the display and the binding must outlive it.
 
 	class InfoLine final : private Rml::EventListener
 	{
@@ -78,12 +83,21 @@ namespace gnubase::ui
 		{
 			m_arrangerSource = std::move(selection);
 		}
+		// The ids of the chord or scale events selected on the chord track's lanes, which update asks for.
+		void followChords(std::function<std::vector<uint64_t>()> selection) { m_chordSource = std::move(selection); }
 		// The selected time signature events, by bar, which update asks for (reference manual pp. 163, 321): the first
 		// one in the project shows its signature and the click pattern it clicks, which a click opens the Click
 		// Pattern Editor on.
 		void followSignatures(std::function<std::vector<int64_t>()> selection)
 		{
 			m_signatureSource = std::move(selection);
+		}
+
+		// What a choice in the Extension field runs (pp. 703-705): with a plugin's id, "" for No Extension or
+		// g_permanentExtension for Make Extension Permanent.
+		void setExtension(std::function<void(const std::string& choice)> choose)
+		{
+			m_chooseExtension = std::move(choose);
 		}
 
 	private:
@@ -110,6 +124,7 @@ namespace gnubase::ui
 			double value = 0.0;
 			bool terminator = false;
 			bool linear = false;       // its track's time base
+			bool trim = false;         // of its lane's trim curve
 			double minimum = -1.0e300; // its parameter's range, from automationLane.targets
 			double maximum = 1.0e300;
 		};
@@ -138,9 +153,22 @@ namespace gnubase::ui
 		// Shows the selection's values in the fields; changes the fields send meanwhile are no edits.
 		void show();
 		void showFields();
+		void showExtension(uint64_t event);
 		// Edits the selected events; gesture is the value field's (ValueControl), 0 for others.
 		void edit(const std::string& field, const std::string& text, float number, int gesture = 0);
+		// What m_markers are: markers, or items that show and are edited in the markers' fields.
+		enum class Items : uint8_t
+		{
+			Markers,
+			Arranger, // arranger events, as cycle markers on the arranger track
+			Chords,   // chord or scale events, as position markers on the chord track
+		};
 		void showMarkers();
+		// The first selected chord or scale event's own fields, and an edit of the event; the event as the display's
+		// project has it, and whether it is a scale event.
+		void showChord();
+		void editChord(const std::string& field, const std::string& text, float number, int gesture);
+		std::pair<engine::Json, bool> chordEvent() const;
 		void editMarkers(const std::string& field, const std::string& text);
 		void showPoints();
 		// Edits the selected automation points: position and value relative to the first one's, or with Ctrl+Enter the
@@ -228,13 +256,14 @@ namespace gnubase::ui
 		Subscription m_reset; // project.reset
 		std::function<std::vector<uint64_t>()> m_markerSource;
 		std::vector<uint64_t> m_markerSelection; // shown
-		bool m_showsMarkers = false;             // the markers' selection changed last, or the arranger events'
+		bool m_showsMarkers = false;             // the markers' selection changed last, or m_items'
 		std::function<std::vector<uint64_t>()> m_arrangerSource;
 		std::vector<uint64_t> m_arrangerSelection; // shown
-		bool m_arranger = false;                   // m_markers are the selected arranger events
-		std::vector<MarkerItem> m_markers; // the selected ones in timeline order, the first one first; arranger events
-										   // as cycle markers on the arranger track
-		Subscription m_editors;            // editor.changed
+		std::function<std::vector<uint64_t>()> m_chordSource;
+		std::vector<uint64_t> m_chordSelection; // shown
+		Items m_items = Items::Markers;         // what m_markers are
+		std::vector<MarkerItem> m_markers;      // the selected ones in timeline order, the first one first
+		Subscription m_editors;                 // editor.changed
 		std::map<std::string, engine::Json> m_viewSelections;    // each open in-place editor's selection seen
 		std::map<std::string, std::string> m_viewFormats;        // each open in-place editor's timeFormat seen
 		std::string m_noteView;                                  // the editor whose notes show
@@ -252,5 +281,7 @@ namespace gnubase::ui
 		bool m_showsSignatures = false;                         // the time signature events' selection changed last
 		ClickPatternEditor m_clickEditor{m_binding, m_strings}; // on the event shown's own pattern
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+		std::function<void(const std::string& choice)> m_chooseExtension;
+		ExtensionChoices m_extensions{m_binding, [this] { m_loads = 0; }}; // update shows them
 	};
 }

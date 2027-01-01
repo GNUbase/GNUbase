@@ -8,6 +8,7 @@
 #include "plugin/extensions.h"
 #include "plugin/plugin.h"
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -42,18 +43,21 @@ namespace gnubase::engine::processors
 		~HostTempoMap() = default;
 	};
 
-	// One built-in processor behind the plugin API: a main audio input (none for instruments) and output with the
-	// same channels, the processor's parameters with sample-accurate changes, notes, its latency and tail, and the
-	// parameter values as its state. A built-in MIDI effect (midiEffects()) has no audio ports but a note port in and
-	// out that take notes and MIDI 2.0, so that controllers, pitch bend and pressure pass at full resolution.
+	// One built-in processor behind the plugin API: a main audio input (none for instruments), its side-chain inputs
+	// (BuiltinInfo::sideChainInputs) and an output with the same channels, the processor's parameters with
+	// sample-accurate changes, notes, its latency and tail, and the parameter values as its state. A built-in MIDI
+	// effect (midiEffects()) has no audio ports but a note port in and out that take notes and MIDI 2.0, so that
+	// controllers, pitch bend and pressure pass at full resolution.
 	class BuiltinPlugin final : public plugin::Plugin,
 								public plugin::AudioPorts,
+								public plugin::AudioPortsActivation,
 								public plugin::NotePorts,
 								public plugin::Params,
 								public plugin::State,
 								public plugin::Latency,
 								public plugin::Tail,
 								public plugin::KeySwitches,
+								public plugin::NoteExpressions,
 								public plugin::Presets
 	{
 	public:
@@ -76,6 +80,12 @@ namespace gnubase::engine::processors
 		// AudioPorts
 		uint32_t audioPortCount(bool input) const override;
 		bool audioPortInfo(bool input, uint32_t index, plugin::AudioPortInfo& info) const override;
+
+		// AudioPortsActivation: the side-chain inputs, which start off and switch between blocks. Only plugins with
+		// side-chain inputs offer the extension.
+		bool audioPortsActivatableWhileProcessing() const override { return true; }
+		bool setAudioPortActive(bool input, uint32_t index, bool active) override;
+		bool setAudioPortActiveWhileProcessing(bool input, uint32_t index, bool active) noexcept override;
 
 		// NotePorts: MIDI effects only.
 		uint32_t notePortCount(bool input) const override;
@@ -110,6 +120,10 @@ namespace gnubase::engine::processors
 		// they play like any other note. The others have no such extension.
 		std::vector<plugin::KeySwitch> keySwitches() override;
 
+		// NoteExpressions: the test synth's only: a common Pressure and one of its own, for tests of plugin note
+		// expressions (#1516). The others have no such extension.
+		std::vector<plugin::NoteExpressionInfo> noteExpressions(uint32_t port, uint32_t channel) override;
+
 		// Presets: the processor's programs (builtinPrograms), factory presets inside the plugin with their index as
 		// key. Loading one sets every parameter to the program's value or its default. Only for processors with
 		// programs.
@@ -117,6 +131,8 @@ namespace gnubase::engine::processors
 		bool loadPreset(const plugin::PresetInfo& preset) override;
 
 	private:
+		static constexpr uint32_t g_maxSideChainInputs = 8;
+		uint32_t mainInputCount() const noexcept { return m_info.instrument ? 0U : 1U; }
 		int indexOf(uint32_t param) const;
 		void setValue(uint32_t param, double value) noexcept;
 		void applyPending() noexcept;
@@ -130,7 +146,8 @@ namespace gnubase::engine::processors
 		bool m_noteEffect; // a MIDI effect
 		const HostTempoMap* m_tempoMap = nullptr;
 		uint32_t m_channels;
-		uint32_t m_maxFrames = 0; // from activate
+		uint32_t m_maxFrames = 0;                                   // from activate
+		std::array<bool, g_maxSideChainInputs> m_sideChainActive{}; // per side-chain input: the host switched it on
 		plugin::Descriptor m_descriptor;
 		std::shared_ptr<graph::Processor> m_processor;
 		std::vector<std::atomic<double>> m_values; // written while processing, read by paramValue on the main thread

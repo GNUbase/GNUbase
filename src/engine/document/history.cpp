@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/document/history.h"
 
+#include "engine/processors/builtin.h"
 #include "platform/log.h"
 
 #include <algorithm>
 #include <iterator>
+#include <map>
+#include <memory>
+#include <set>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 
 namespace gnubase::engine
@@ -15,20 +20,22 @@ namespace gnubase::engine
 		bool operator==(const ProjectSettings& a, const ProjectSettings& b)
 		{
 			return std::tie(a.name, a.sampleRate, a.tempo, a.tempoTrackActive, a.otherTempo, a.signatures, a.autoFades,
-					   a.panLaw, a.maxVolume, a.colors, a.setup, a.busses, a.tracks, a.activeMarkerTrack, a.arranger,
-					   a.rootKey, a.transpose, a.chords, a.chordPads, a.inputTransformer) ==
+					   a.panLaw, a.maxVolume, a.colors, a.setup, a.busses, a.cueMixes, a.tracks, a.activeMarkerTrack,
+					   a.arranger, a.rootKey, a.transpose, a.chords, a.chordPads, a.inputTransformer, a.layered,
+					   a.modulators, a.adm) ==
 				std::tie(b.name, b.sampleRate, b.tempo, b.tempoTrackActive, b.otherTempo, b.signatures, b.autoFades,
-					b.panLaw, b.maxVolume, b.colors, b.setup, b.busses, b.tracks, b.activeMarkerTrack, b.arranger,
-					b.rootKey, b.transpose, b.chords, b.chordPads, b.inputTransformer);
+					b.panLaw, b.maxVolume, b.colors, b.setup, b.busses, b.cueMixes, b.tracks, b.activeMarkerTrack,
+					b.arranger, b.rootKey, b.transpose, b.chords, b.chordPads, b.inputTransformer, b.layered,
+					b.modulators, b.adm);
 		}
 
 		ProjectSettings settings(const Project& project)
 		{
 			ProjectSettings result{project.name, project.sampleRate, project.tempo, project.tempoTrackActive,
 				project.otherTempo, project.signatures, project.autoFades, project.panLaw, project.maxVolume,
-				project.colors, project.setup, project.busses, project.tracks, project.activeMarkerTrack,
-				project.arranger, project.rootKey, project.transpose, project.chords, project.chordPads,
-				project.inputTransformer};
+				project.colors, project.setup, project.busses, project.cueMixes, project.tracks,
+				project.activeMarkerTrack, project.arranger, project.rootKey, project.transpose, project.chords,
+				project.chordPads, project.inputTransformer, project.layered, project.modulators, project.adm};
 			// A display choice and the step input position must survive replaying other settings, also while merging or
 			// joining history steps.
 			result.setup.timeFormat.clear();
@@ -94,6 +101,131 @@ namespace gnubase::engine
 			}
 		}
 
+		using ParameterValues = std::map<uint32_t, double>;
+
+		// Gives values what changed from one map to the other, and leaves the rest.
+		void applyValues(ParameterValues& values, const ParameterValues& from, const ParameterValues& to)
+		{
+			for (const auto& [id, value] : to)
+				if (const auto old = from.find(id); old == from.end() || old->second != value)
+					values[id] = value;
+			for (const auto& [id, value] : from)
+				if (to.count(id) == 0)
+					values.erase(id);
+		}
+
+		// As applyObjects, for what hosts a plugin (a slot, or a channel with its instrument): a step that didn't
+		// change the plugin's settings leaves those the project has now, and one that set values changes only these.
+		// The commands that replace the settings (plugin.compare, preset loads) store what the running plugin had
+		// before (ProjectModel::keepLiveSettings), which an older step doesn't know (#2986). Redoing one of those
+		// (liveSettings) gives the settings it stored, also where it left them as they were (plugin.applyCompare).
+		// Returns the ids of liveSettings whose plugin goes on with the settings it has, so that what it reported stays
+		// too. replaced gets the ids whose plugin is made anew, which then has its state's values.
+		template <typename T> std::set<ObjectId> applyPlugins(std::map<ObjectId, T>& objects,
+			const std::vector<ObjectChange<T>>& changes, const std::set<ObjectId>& liveSettings, Direction direction,
+			std::string T::* plugin, std::shared_ptr<const std::vector<uint8_t>> T::* state,
+			ParameterValues T::* parameters, std::set<ObjectId>& replaced)
+		{
+			std::set<ObjectId> running;
+			std::vector<ObjectChange<T>> kept = changes;
+			for (ObjectChange<T>& change : kept)
+			{
+				T* const before = change.before ? &*change.before : nullptr;
+				T* const after = change.after ? &*change.after : nullptr;
+				const auto now = objects.find(change.id);
+				if (before == nullptr || after == nullptr || now == objects.end() ||
+					before->*plugin != after->*plugin || before->*state != after->*state)
+				{
+					replaced.insert(change.id);
+					continue;
+				}
+				const bool live = liveSettings.count(change.id) != 0;
+				if (live && direction == Direction::Redo)
+				{
+					if (now->second.*state == after->*state && now->second.*parameters == after->*parameters)
+						running.insert(change.id);
+					else if (now->second.*state != after->*state)
+						replaced.insert(change.id);
+					continue;
+				}
+				if (live && before->*parameters == after->*parameters)
+					running.insert(change.id);
+				T& target = direction == Direction::Redo ? *after : *before;
+				const T& source = direction == Direction::Redo ? *before : *after;
+				ParameterValues values = now->second.*parameters;
+				applyValues(values, source.*parameters, target.*parameters);
+				target.*state = now->second.*state;
+				target.*parameters = std::move(values);
+			}
+			applyObjects(objects, kept, direction);
+			return running;
+		}
+
+		// The values set for the plugin of a slot, or for the instrument a channel hosts, unless it is built in and has
+		// the parameter: playback takes such a value from the slot itself. Null for none.
+		ParameterValues* hostedValues(Project& project, ObjectId id, uint32_t parameter)
+		{
+			if (const auto slot = project.slots.find(id); slot != project.slots.end())
+			{
+				const processors::BuiltinInfo* const info = processors::findBuiltinPlugin(slot->second.plugin);
+				const bool builtin = info != nullptr && processors::findParameter(*info, parameter) != nullptr;
+				return builtin ? nullptr : &slot->second.parameters;
+			}
+			const auto channel = project.channels.find(id);
+			return channel != project.channels.end() && processors::findBuiltin(channel->second.instrument) == nullptr
+				? &channel->second.instrumentParameters
+				: nullptr;
+		}
+
+		// What the plugins reported of their parameters. A plugin that goes on running gets only the values that the
+		// step changed, as values set for it: the ones before may be its own, such as a preset's, which it wouldn't get
+		// otherwise (#3029). What it changed itself since stays.
+		void applyReported(Project& project, const ProjectChange& change, Direction direction,
+			const std::set<ObjectId>& running, const std::set<ObjectId>& replaced)
+		{
+			// By id: some plugins have thousands of parameters, and record does this for each step of a drag.
+			const auto values = [](const std::vector<PluginParameter>& parameters)
+			{
+				std::unordered_map<uint32_t, std::pair<double, bool>> result;
+				for (const PluginParameter& parameter : parameters)
+					result.try_emplace(parameter.id, parameter.value, parameter.fromPlugin);
+				return result;
+			};
+			for (const ObjectChange<std::vector<PluginParameter>>& each : change.pluginParameters)
+			{
+				if (running.count(each.id) != 0)
+					continue;
+				const auto now = project.pluginParameters.find(each.id);
+				if (!each.before || !each.after || now == project.pluginParameters.end() ||
+					replaced.count(each.id) != 0)
+				{
+					applyObjects(project.pluginParameters, {each}, direction);
+					continue;
+				}
+				std::vector<PluginParameter> source = each.before.value_or(std::vector<PluginParameter>());
+				std::vector<PluginParameter> target = each.after.value_or(std::vector<PluginParameter>());
+				if (direction == Direction::Undo)
+					source.swap(target);
+				if (change.liveSettings.count(each.id) != 0)
+					source = now->second; // a step that stored all settings gives back all of them
+				const auto sourceValues = values(source);
+				const auto targetValues = values(target);
+				for (PluginParameter& parameter : now->second)
+				{
+					const auto from = sourceValues.find(parameter.id);
+					const auto to = targetValues.find(parameter.id);
+					if (from == sourceValues.end() || to == targetValues.end() || from->second == to->second)
+						continue;
+					std::tie(parameter.value, parameter.fromPlugin) = to->second;
+					if (ParameterValues* const set = hostedValues(project, each.id, parameter.id))
+					{
+						(*set)[parameter.id] = parameter.value;
+						parameter.fromPlugin = false;
+					}
+				}
+			}
+		}
+
 		// A part without its notes and controllers.
 		std::optional<MidiPart> properties(const MidiPart* part)
 		{
@@ -117,6 +249,8 @@ namespace gnubase::engine
 			copy.pattern = part->pattern;
 			copy.patternOffset = part->patternOffset;
 			copy.fromHitpoints = part->fromHitpoints;
+			copy.fromPitchSegments = part->fromPitchSegments;
+			copy.group = part->group;
 			return copy;
 		}
 
@@ -128,6 +262,7 @@ namespace gnubase::engine
 			AutomationLane copy;
 			copy.id = lane->id;
 			copy.track = lane->track;
+			copy.bus = lane->bus;
 			copy.target = lane->target;
 			copy.read = lane->read;
 			copy.write = lane->write;
@@ -141,8 +276,8 @@ namespace gnubase::engine
 	{
 		return !settingsBefore && !timeFormatBefore && tracks.empty() && channels.empty() && slots.empty() &&
 			pluginParameters.empty() && media.empty() && clips.empty() && poolFolders.empty() && audioEvents.empty() &&
-			audioParts.empty() && midiParts.empty() && markers.empty() && automation.empty() && linkGroups.empty() &&
-			drumMaps.empty() && articulationMaps.empty() && patterns.empty();
+			audioParts.empty() && midiParts.empty() && markers.empty() && videoEvents.empty() && automation.empty() &&
+			linkGroups.empty() && drumMaps.empty() && articulationMaps.empty() && patterns.empty();
 	}
 
 	ProjectChange difference(const Project& before, const Project& after)
@@ -175,6 +310,7 @@ namespace gnubase::engine
 		change.audioEvents = differences(before.audioEvents, after.audioEvents);
 		change.audioParts = differences(before.audioParts, after.audioParts);
 		change.markers = differences(before.markers, after.markers);
+		change.videoEvents = differences(before.videoEvents, after.videoEvents);
 		change.linkGroups = differences(before.linkGroups, after.linkGroups);
 		change.drumMaps = differences(before.drumMaps, after.drumMaps);
 		change.articulationMaps = differences(before.articulationMaps, after.articulationMaps);
@@ -187,9 +323,11 @@ namespace gnubase::engine
 				const MidiPart& from = old != nullptr ? *old : empty;
 				const MidiPart& to = now != nullptr ? *now : empty;
 				MidiPartChange part{id, properties(old), properties(now), differences(from.notes, to.notes),
-					differences(from.controllers, to.controllers)};
+					differences(from.controllers, to.controllers), differences(from.hiddenNotes, to.hiddenNotes),
+					differences(from.hiddenControllers, to.hiddenControllers)};
 				const bool propertiesChanged = old == nullptr || now == nullptr || !sameProperties(*old, *now);
-				if (propertiesChanged || !part.notes.empty() || !part.controllers.empty())
+				if (propertiesChanged || !part.notes.empty() || !part.controllers.empty() ||
+					!part.hiddenNotes.empty() || !part.hiddenControllers.empty())
 					change.midiParts.push_back(std::move(part));
 			});
 
@@ -206,6 +344,19 @@ namespace gnubase::engine
 					change.automation.push_back(std::move(lane));
 			});
 		return change;
+	}
+
+	void markLiveSettings(ProjectChange& change, ObjectId id, const Project& before, const Project& after)
+	{
+		const auto changed = [id](const auto& changes)
+		{ return std::any_of(changes.begin(), changes.end(), [id](const auto& each) { return each.id == id; }); };
+		if (!changed(change.slots) && !changed(change.channels))
+			return;
+		change.liveSettings.insert(id);
+		const auto old = before.pluginParameters.find(id);
+		const auto now = after.pluginParameters.find(id);
+		if (old != before.pluginParameters.end() && now != after.pluginParameters.end() && old->second == now->second)
+			change.pluginParameters.push_back({id, old->second, now->second});
 	}
 
 	void apply(Project& project, const ProjectChange& change, Direction direction)
@@ -234,6 +385,7 @@ namespace gnubase::engine
 			setup.timeFormat = project.setup.timeFormat;
 			project.setup = std::move(setup);
 			project.busses = target.busses;
+			project.cueMixes = target.cueMixes;
 			project.tracks = target.tracks;
 			project.activeMarkerTrack = target.activeMarkerTrack;
 			project.arranger = target.arranger;
@@ -244,17 +396,24 @@ namespace gnubase::engine
 			project.chordPads = target.chordPads;
 			project.chordPads.stepPosition = stepPosition;
 			project.inputTransformer = target.inputTransformer;
+			project.layered = target.layered;
+			project.modulators = target.modulators;
+			project.adm = target.adm;
 		}
 		applyObjects(project.trackById, change.tracks, direction);
-		applyObjects(project.channels, change.channels, direction);
-		applyObjects(project.slots, change.slots, direction);
-		applyObjects(project.pluginParameters, change.pluginParameters, direction);
+		std::set<ObjectId> replaced;
+		std::set<ObjectId> running = applyPlugins(project.channels, change.channels, change.liveSettings, direction,
+			&Channel::instrument, &Channel::instrumentState, &Channel::instrumentParameters, replaced);
+		running.merge(applyPlugins(project.slots, change.slots, change.liveSettings, direction, &Slot::plugin,
+			&Slot::state, &Slot::parameters, replaced));
+		applyReported(project, change, direction, running, replaced);
 		applyObjects(project.media, change.media, direction);
 		applyObjects(project.clips, change.clips, direction);
 		applyObjects(project.poolFolders, change.poolFolders, direction);
 		applyObjects(project.audioEvents, change.audioEvents, direction);
 		applyObjects(project.audioParts, change.audioParts, direction);
 		applyObjects(project.markers, change.markers, direction);
+		applyObjects(project.videoEvents, change.videoEvents, direction);
 		applyObjects(project.linkGroups, change.linkGroups, direction);
 		applyObjects(project.drumMaps, change.drumMaps, direction);
 		applyObjects(project.articulationMaps, change.articulationMaps, direction);
@@ -285,8 +444,12 @@ namespace gnubase::engine
 			part.pattern = target->pattern;
 			part.patternOffset = target->patternOffset;
 			part.fromHitpoints = target->fromHitpoints;
+			part.fromPitchSegments = target->fromPitchSegments;
+			part.group = target->group;
 			applyObjects(part.notes, partChange.notes, direction);
 			applyObjects(part.controllers, partChange.controllers, direction);
+			applyObjects(part.hiddenNotes, partChange.hiddenNotes, direction);
+			applyObjects(part.hiddenControllers, partChange.hiddenControllers, direction);
 		}
 		for (const AutomationLaneChange& laneChange : change.automation)
 		{
@@ -300,6 +463,7 @@ namespace gnubase::engine
 			AutomationLane& lane = project.automation[laneChange.id];
 			lane.id = target->id;
 			lane.track = target->track;
+			lane.bus = target->bus;
 			lane.target = target->target;
 			lane.read = target->read;
 			lane.write = target->write;
@@ -388,8 +552,9 @@ namespace gnubase::engine
 		// marker or another object, so no mixer parameter change.
 		if (!change.tracks.empty() || !change.media.empty() || !change.clips.empty() || !change.poolFolders.empty() ||
 			!change.audioEvents.empty() || !change.audioParts.empty() || !change.midiParts.empty() ||
-			!change.markers.empty() || !change.automation.empty() || !change.linkGroups.empty() ||
-			!change.drumMaps.empty() || !change.articulationMaps.empty() || !change.patterns.empty())
+			!change.markers.empty() || !change.videoEvents.empty() || !change.automation.empty() ||
+			!change.linkGroups.empty() || !change.drumMaps.empty() || !change.articulationMaps.empty() ||
+			!change.patterns.empty())
 			return false;
 		if (!change.channels.empty() || !change.slots.empty())
 			return true; // volume, pan, routing, the pre section, EQ, the strip, sends and inserts
@@ -400,6 +565,8 @@ namespace gnubase::engine
 			ProjectSettings after = *change.settingsAfter;
 			before.busses.clear();
 			after.busses.clear();
+			before.cueMixes.clear();
+			after.cueMixes.clear();
 			return before == after;
 		}
 		return false;
@@ -410,8 +577,9 @@ namespace gnubase::engine
 		if (change.channels.size() != 1 || change.settingsBefore || change.timeFormatBefore ||
 			change.stepPositionBefore || !change.tracks.empty() || !change.slots.empty() ||
 			!change.audioEvents.empty() || !change.audioParts.empty() || !change.midiParts.empty() ||
-			!change.markers.empty() || !change.automation.empty() || !change.linkGroups.empty() ||
-			!change.drumMaps.empty() || !change.articulationMaps.empty() || !change.patterns.empty())
+			!change.markers.empty() || !change.videoEvents.empty() || !change.automation.empty() ||
+			!change.linkGroups.empty() || !change.drumMaps.empty() || !change.articulationMaps.empty() ||
+			!change.patterns.empty())
 			return 0;
 		// Loading a sample into a project without a sampler pool folder adds the folder, which is no other change.
 		for (const ObjectChange<PoolFolder>& each : change.poolFolders)

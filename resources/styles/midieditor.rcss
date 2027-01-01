@@ -29,6 +29,29 @@
 	flex: 1 1 0;
 }
 
+/* Show Part Borders: the audio part editor has a button of its own, the pattern editor no borders. */
+#editor-part-borders.hidden
+{
+	display: none;
+}
+
+/* The independent track loop in the key, drum and list editors' rulers (reference manual pp. 1142, 1243,
+   docs/features/midi-editors.md): a bar along the ruler's upper edge, which code places in percent of the ruler and
+   shows while the loop is on and in sight. The themes color it apart from the project's cycle. */
+.ruler-track-loop
+{
+	display: none;
+	position: absolute;
+	top: 0;
+	height: 5dp;
+	pointer-events: none;
+}
+
+.ruler-track-loop.shown
+{
+	display: block;
+}
+
 .editor-global-tracks
 {
 	flex-shrink: 0;
@@ -98,4 +121,10 @@
 	display: block;
 	margin-bottom: 2dp;
 	text-align: left;
+}
+
+/* The toolbars' Loop Start Time and Loop End Time (reference manual p. 1225): wide enough for a timecode. */
+.track-loop-time
+{
+	width: 110dp;
 }

@@ -3,10 +3,14 @@
 
 #include "engine/document/document.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace gnubase::engine
@@ -21,9 +25,10 @@ namespace gnubase::engine::midi
 	// What a controller lane shows: a property of the notes, or the controller events of a type. The controller
 	// types have controller.add's names. articulations is the Articulations lane (#1112, reference manual p. 1287):
 	// the directions and the notes' attributes of the track's articulation map, which controller.line doesn't draw.
-	inline constexpr std::array<const char*, 12> g_laneTypes = {"velocity", "offVelocity", "probability",
+	// Nor does it draw the events of the sysEx and dynamics lanes (#737, p. 1158), which have no value.
+	inline constexpr std::array<const char*, 14> g_laneTypes = {"velocity", "offVelocity", "probability",
 		"velocityVariance", "controller", "pitchBend", "channelPressure", "polyPressure", "program", "articulations",
-		"registered", "assignable"};
+		"registered", "assignable", "sysEx", "dynamics"};
 
 	bool isLaneType(const std::string& type);
 	// Whether the lane shows a property of the notes rather than controller events.
@@ -42,6 +47,35 @@ namespace gnubase::engine::midi
 	double pitchbendSemitones(const PitchbendGrid& grid, double value);
 	double pitchbendValueAtSemitone(const PitchbendGrid& grid, double semitones);
 	double pitchbendSnap(const PitchbendGrid& grid, double value);
+
+	// Nothing plays before the project's start: controllers that a negative track delay (#2930) moved there, to
+	// positions below 0, go out at the start, of each kind only the last, as at a jump, so that those of up to two
+	// seconds don't fill a block's event buffer. The parameter numbers (CC 96 to 101) and data entries (CC 6 and 38)
+	// all go out, as they only mean something in their order, and so do the events without a channel, such as SysEx.
+	// controllerOf gives an event's controller (of a const one too), kindOf what else tells its kind besides the type,
+	// number and channel.
+	template <typename Event, typename ControllerOf, typename KindOf>
+	void startAtZero(std::vector<Event>& events, ControllerOf controllerOf, KindOf kindOf)
+	{
+		std::stable_sort(events.begin(), events.end(), [&controllerOf](const Event& a, const Event& b)
+			{ return controllerOf(a).position < controllerOf(b).position; });
+		std::set<std::tuple<ControllerType, uint16_t, uint8_t, uint64_t>> sent;
+		std::vector<Event> kept; // from the last to the first
+		for (auto each = events.rbegin(); each != events.rend(); ++each)
+		{
+			auto& controller = controllerOf(*each);
+			const bool parameter = controller.type == ControllerType::Control &&
+				(controller.number == 6 || controller.number == 38 ||
+					(controller.number >= 96 && controller.number <= 101));
+			if (controller.position < 0 && hasChannel(controller.type) && !parameter &&
+				!sent.insert({controller.type, controller.number, controller.channel, kindOf(*each)}).second)
+				continue;
+			controller.position = std::max<int64_t>(controller.position, 0);
+			kept.push_back(std::move(*each));
+		}
+		std::reverse(kept.begin(), kept.end());
+		events = std::move(kept);
+	}
 
 	// Ramps between controller events (reference manual pp. 1181-1182): an event's value at MIDI 1.0's resolution,
 	// 0-127, a pitch bend's 0-16383, or a registered or assignable controller's 14 bits; and the value of a ramp from

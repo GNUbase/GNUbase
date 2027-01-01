@@ -1,7 +1,7 @@
 # Screen readers on Linux
 
 Findings of the screen reader spike (#60, [accessibility.md](accessibility.md)): how Orca can read and drive GNUbase's
-UI on Linux. Nothing here is implemented yet.
+UI on Linux. The tree is there, the adapter is not ([accessibility.md](accessibility.md#the-accessibility-tree)).
 
 ## The OS's side
 

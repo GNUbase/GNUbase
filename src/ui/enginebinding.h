@@ -28,6 +28,17 @@ namespace gnubase::ui
 {
 	class EngineBinding;
 
+	// The channel that an output or a send to an object reaches (engine::routedObject): a slot's own channel, or
+	// the object itself.
+	engine::Json routedObject(const engine::Json& project, const engine::Json& destination);
+
+	// The format of a channel's output destination (an output bus or a group or effect channel), or none.
+	std::optional<engine::ChannelFormat> destinationFormatOf(const engine::Json& project, const engine::Json& channel);
+
+	// The panner a channel's routing gives it (engine::pannerFor): none for mono into mono, a channel wider than
+	// stereo, nor without a destination.
+	engine::Panner pannerOf(const engine::Json& project, const engine::Json& channel);
+
 	// Whether a history.changed announces a change that is all in events of these names: the engine names the events
 	// of a command's step ("events"), and a view that follows them itself, or shows nothing that they change, needn't
 	// read the project again, e.g. for each step of a fader drag (#1881). False for undo, redo and the history's other
@@ -93,18 +104,20 @@ namespace gnubase::ui
 		std::map<uint64_t, engine::Json> m_channels; // as the last channel.changed of each brought it
 	};
 
-	// The project reads of the views that read the whole project (project.get) after a change (#625, #378): the MIDI
-	// editors, the event display, the marker lines and the markers window ask after every change, and those that ask
-	// while the binding hands on the same answer or event share one project.get. One asked later, while that read is
-	// out, gets the next one, sent once it is answered, as what it asked for may have changed after the read went
-	// out. Use it on the UI thread; the binding must outlive it.
+	// The project reads of the views that read the whole project (project.get) after a change (#625, #378, #1880):
+	// those that ask while the binding hands on the same answer or event share one project.get. One asked later, while
+	// that read is out, gets the next one, sent once it is answered, as what it asked for may have changed after the
+	// read went out. So does one asked after the binding sent a command that may change the project
+	// (EngineBinding::changesSent), whose change the read out doesn't have. Use it on the UI thread. The binding has
+	// the one that its views share (EngineBinding::projectReads); it must outlive any other.
 	class ProjectReads
 	{
 	public:
 		explicit ProjectReads(EngineBinding& binding) : m_binding(binding) {}
 
 		// Calls done with project.get's result once a read answers that was sent while the binding handed on what it
-		// hands on now (EngineBinding::handed), or later.
+		// hands on now (EngineBinding::handed) and after every command sent so far that may change the project, or
+		// later.
 		void read(std::function<void(const engine::Result&)> done);
 
 	private:
@@ -112,7 +125,8 @@ namespace gnubase::ui
 
 		EngineBinding& m_binding;
 		bool m_loading = false;
-		uint64_t m_sentAt = 0; // EngineBinding::handed() when the read out was sent
+		uint64_t m_sentAt = 0;        // EngineBinding::handed() when the read out was sent
+		uint64_t m_changesBefore = 0; // EngineBinding::changesSent() then
 		std::vector<std::function<void(const engine::Result&)>> m_current; // waiting for the read out
 		std::vector<std::function<void(const engine::Result&)>> m_next;    // for the next one
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);      // for answers that come after it went
@@ -138,6 +152,11 @@ namespace gnubase::ui
 		uint64_t m_id = 0;
 	};
 
+	// The step of a change of a quick control's parameter, a slot as quickControl.list and quickControl.globalList
+	// return it, to a number or the text of an option: a parameter.set, which the binding lets go of and counts from
+	// the playing value as every other control's. None for a slot without a parameter.
+	engine::Json quickControlStep(const engine::Json& slot, const engine::Json& value);
+
 	// The UI's connection to the engine, used on the UI thread only. It goes through an engine client named "ui",
 	// so the UI can do nothing that MCP and Lua can't, and its commands show in the command log (engine.commandLog).
 	class EngineBinding
@@ -150,11 +169,24 @@ namespace gnubase::ui
 		// window then (Shell::requestRender).
 		explicit EngineBinding(
 			engine::Engine& engine, std::function<void()> woken = {}, std::function<void()> handled = {});
+		~EngineBinding();
+		EngineBinding(const EngineBinding&) = delete;
+		EngineBinding& operator=(const EngineBinding&) = delete;
+		EngineBinding(EngineBinding&&) = delete;
+		EngineBinding& operator=(EngineBinding&&) = delete;
 
 		// Sends a command. done runs in update() with its result; without done, a failure is logged. A command that
 		// isn't a query sends the steps that wait (sendStep) first, so that it comes after them, as the user did them.
-		// Returns its request id, which its events carry.
+		// Returns its request id, which its events carry. A change of what automation can write (channel.set, bus.set
+		// and parameter.set, also in a history.transaction) is a click or a choice, whose control is let go at once:
+		// it goes with released, so that no write pass waits for the control (#2873).
 		engine::RequestId send(std::string command, engine::Json parameters = engine::Json::object(),
+			std::function<void(const engine::Result&)> done = {});
+
+		// Sends a command, like send, but not the steps that wait first: for state that isn't the project, such as
+		// transport.setSelection, which the UI keeps current while a drag's steps wait, and which no undo step or
+		// project change depends on, or editor.inPlace without tracks, which only lists the open in-place editors.
+		engine::RequestId sendState(std::string command, engine::Json parameters = engine::Json::object(),
 			std::function<void(const engine::Result&)> done = {});
 
 		// Sends a command, like send, for a view that asks again and again, e.g. once a second: done's run doesn't
@@ -196,9 +228,36 @@ namespace gnubase::ui
 		// engine took is in starts what the record keeps afresh (#1550). merge, unless empty, names the merge key
 		// instead of what, for steps whose record what is shared by things that undo apart, such as the info line's
 		// fields for each selection of events.
+		// The engine takes the control for held until the gesture ends (gestureEnded); a step without a gesture lets go
+		// at once. The first step of a gesture carries the values that automation plays for what it changes, which the
+		// controls show, as from: linked channels then move by as much as the control did, not from its static value.
 		void sendStep(int gesture, const std::string& what, std::string description, engine::Json commands,
 			std::function<void(const engine::Result&)> done = {}, const engine::Json& shown = nullptr,
 			const std::string& merge = {});
+
+		// A gesture has ended: the controls that its steps moved are let go (automation.release), after the steps and
+		// in their undo step, so that a write pass punches out in Touch mode and writes again after a jump (#2873).
+		// Nothing if the gesture's steps changed nothing that automation can write.
+		void endGesture(int gesture);
+		// A value widget's gesture has ended, also as the widget goes: endGesture of every binding, as no two widgets'
+		// gestures have the same number.
+		static void gestureEnded(int gesture);
+
+		// The channel or bus JSON to take a key's value from to show it (#2874): what the automation plays at the
+		// project cursor, if it moves controls of that key (the engine's automation.values), else channel itself, with
+		// the static value. The key is a top one of project.get's channel, e.g. "volume" or "eq". Valid until the next
+		// update().
+		const engine::Json& playing(const engine::Json& channel, const std::string& key) const;
+		// What the automation plays for one parameter of a channel, by its target as parameter.list names it.
+		std::optional<double> playing(uint64_t channel, const engine::Json& target) const;
+		// A quick control slot as quickControl.list and quickControl.globalList return it, with the value and text that
+		// the automation plays for its parameter, on whichever track that is, in place of the static ones (#2985).
+		engine::Json playingSlot(engine::Json slot) const;
+		// Whether the automation.values handed on now changed what automation plays on the channel of one of the slots.
+		bool movedSlots(const engine::Json& slots) const;
+		// The keys of a channel or bus whose playing values changed with the automation.values handed on now, or came
+		// or went; "values" among them if any target's did.
+		const std::set<std::string>& moved(uint64_t channel) const;
 
 		// Whether steps of what (sendStep) are in flight or waiting. Until they aren't, the engine's values for what
 		// are older than the control that sent them, so a view leaves the control as it is (#716); the engine's
@@ -208,6 +267,10 @@ namespace gnubase::ui
 		// How many results and events update() has handed on, counting the one being handed on: a view that shows
 		// what an answer said later, rather than in its handler, keeps this with it to ask ahead().
 		uint64_t handed() const { return m_handed; }
+
+		// How many commands that may change the project the binding has sent, all but queries and sendState's: a
+		// project read sent before one of them doesn't have its change (ProjectReads).
+		uint64_t changesSent() const { return m_changesSent; }
 
 		// Whether the control that sends the steps of what is ahead of the engine's answer that update() handed on as
 		// handed() returned read: a step of it is on its way, or the engine announced the last one that it took after
@@ -244,6 +307,9 @@ namespace gnubase::ui
 		// what a user script ran through the UI is in the script's undo step (docs/features/scripts.md). Returns false
 		// if they are still out after the timeout.
 		bool settle(std::chrono::milliseconds timeout);
+
+		// The project reads that this binding's views share.
+		ProjectReads& projectReads() { return m_projectReads; }
 
 		// Calls handler in update() with every event of that name while the subscription exists.
 		[[nodiscard]] Subscription on(std::string event, std::function<void(const engine::Event&)> handler);
@@ -331,6 +397,19 @@ namespace gnubase::ui
 			engine::Json shown; // sendStep's, merged
 		};
 
+		// The controls of a gesture that goes on, by what its steps change: what lets them go.
+		struct Touched
+		{
+			std::string what;
+			std::string merge;
+			std::string description;
+			engine::Json release; // the automation.release command, or null if automation can write none of them
+		};
+
+		void takeAutomation(const engine::Json& values);
+		// Gives a channel.set or parameter.set, or each one of a transaction, the values that automation plays for the
+		// parameters it changes as from; returns whether any plays.
+		bool countFromPlaying(const std::string& command, engine::Json& parameters) const;
 		Subscription follow(std::function<void()> read);
 		void end(uint64_t id) noexcept;
 		// Each returns whether handlers took the message.
@@ -351,17 +430,22 @@ namespace gnubase::ui
 
 		std::atomic<bool> m_woken{false}; // woken was called and update() hasn't run since
 		engine::Client m_client;
+		ProjectReads m_projectReads{*this};
 		std::function<void()> m_handled;
 		std::map<engine::RequestId, Waiting> m_waiting; // commands sent, until their results arrive
 		std::map<uint64_t, Handler> m_handlers;
 		std::map<uint64_t, Waiting> m_resultHandlers; // onResult's, by subscription
 		std::map<uint64_t, std::function<void()>> m_watches;
-		std::map<std::string, Steps> m_steps;     // sendStep's, by what they change; update() erases drained entries
-		std::set<std::string> m_queries;          // the engine's commands that only read
-		size_t m_awaited = 0;                     // queries sent with sendAwaited and not answered yet
-		std::deque<std::function<void()>> m_held; // afterAwaited's, in order
-		bool m_runningHeld = false;               // runHeld runs one
+		std::map<std::string, Steps> m_steps; // sendStep's, by what they change; update() erases drained entries
+		std::map<int, std::vector<Touched>> m_touched;     // by gesture
+		std::map<uint64_t, engine::Json> m_automated;      // automation.values' items, by channel or bus
+		std::map<uint64_t, std::set<std::string>> m_moved; // moved()'s
+		std::set<std::string> m_queries;                   // the engine's commands that only read
+		size_t m_awaited = 0;                              // queries sent with sendAwaited and not answered yet
+		std::deque<std::function<void()>> m_held;          // afterAwaited's, in order
+		bool m_runningHeld = false;                        // runHeld runs one
 		uint64_t m_handed = 0;
+		uint64_t m_changesSent = 0;
 		uint64_t m_projectRead = 0; // m_handed when the last successful project.get's answer was handed on
 		uint64_t m_owners = 0;      // stepOwner's
 		uint64_t m_nextId = 1;

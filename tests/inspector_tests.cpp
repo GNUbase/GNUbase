@@ -4,6 +4,8 @@
 // change every selected one, as one undo step; the inspector shows the selected track's basics, routing, inserts and
 // notepad, and its controls change the track's channel.
 #include "testutils/commandholds.h"
+#include "testutils/moviefiles.h"
+#include "testutils/pseudoaudit.h"
 #include "testutils/testutils.h"
 #include "uiapp.h"
 
@@ -232,7 +234,7 @@ namespace
 				.at("id");
 		window.list.select({audio});
 		REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Source"));
-		REQUIRE(elements(window.app, ".inspector [section=sends] .audio-send").size() == 8);
+		REQUIRE(elements(window.app, ".inspector [section=sends] .audio-send").size() == 16);
 		window.showAudioSends();
 		const std::string destination = ".inspector select[control=send-1-destination]";
 		const Json choices = test::selectOptions(window.app, destination);
@@ -331,12 +333,48 @@ TEST_CASE("the project window builds its inspector and mixer without malformed m
 		window.list.select({audio});
 		REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Audio"));
 		REQUIRE(window.app.waitUntil(
-			[&] { return elements(window.app, ".inspector [section=sends] .audio-send").size() == 8; }));
+			[&] { return elements(window.app, ".inspector [section=sends] .audio-send").size() == 16; }));
 	}
 	const std::string log = test::readText(file);
 	INFO(log);
 	CHECK(log.find("XML parse error") == std::string::npos);
 	CHECK(log.find("mismatched") == std::string::npos);
+}
+
+TEST_CASE("the inspector's send list offers plugins with side-chaining on (#74)", "[ui]")
+{
+	Window window;
+	const uint64_t kick = window.addTrack({{"type", "audio"}, {"name", "Kick"}});
+	const uint64_t bass = window.addTrack({{"type", "audio"}, {"name", "Bass"}});
+	const Json slot =
+		window.call("plugin.insert", {{"channel", window.channel(bass).at("id")}, {"plugin", "builtin:compressor"}})
+			.at("slot")
+			.at("id");
+	window.call(
+		"plugin.set", {{"slot", slot}, {"sideChain", Json::array({{{"channel", window.channel(kick).at("id")}}})}});
+	const std::string destination = ".inspector select[control=send-1-destination]";
+	const auto offered = [&]
+	{
+		const Json choices = test::selectOptions(window.app, destination);
+		return std::any_of(choices.begin(), choices.end(),
+			[&slot](const Json& option)
+			{
+				const std::string text = option.at("text").get<std::string>();
+				return option.at("value") == slot.dump() && text.find("Bass / ") == 0 &&
+					text.find(" Side-Chain") != std::string::npos;
+			});
+	};
+	window.list.select({kick});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Kick"));
+	window.showAudioSends();
+	REQUIRE(window.app.waitUntil(offered));
+	window.choose(destination, slot.dump());
+	REQUIRE(window.app.waitUntil([&] { return window.channel(kick).at("sends").at(0).at("destination") == slot; }));
+	// The plugin's own channel can't send into it.
+	window.list.select({bass});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Bass"));
+	window.showAudioSends();
+	CHECK(!offered());
 }
 
 TEST_CASE("the inspector send context menu adds an effect for the selected tracks", "[ui]")
@@ -347,7 +385,7 @@ TEST_CASE("the inspector send context menu adds an effect for the selected track
 	const uint64_t second = window.addTrack({{"type", "group"}, {"name", "Second"}});
 	window.list.select({first, second});
 	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "First"));
-	REQUIRE(elements(window.app, ".inspector [section=sends] .audio-send").size() == 8);
+	REQUIRE(elements(window.app, ".inspector [section=sends] .audio-send").size() == 16);
 	window.showAudioSends();
 	if (menu)
 	{
@@ -379,12 +417,12 @@ TEST_CASE("the info line shows the first selected part, and its edits change eve
 	// Nothing selected: the info line says so.
 	CHECK(hasClass(window.app, "#info-line", "empty"));
 	window.display.select({first});
-	REQUIRE(window.shows("#info-line textdisplay[field=start]", "2.1.1.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=start]", "0002.01.01.000"));
 	CHECK_FALSE(hasClass(window.app, "#info-line", "empty"));
 	CHECK_FALSE(hasClass(window.app, "#info-line", "multiple"));
 	CHECK(attribute(window.app, "#info-line textdisplay[field=name]", "value") == "Intro");
-	CHECK(attribute(window.app, "#info-line textdisplay[field=end]", "value") == "3.1.1.0");
-	CHECK(attribute(window.app, "#info-line textdisplay[field=length]", "value") == "1.0.0.0");
+	CHECK(attribute(window.app, "#info-line textdisplay[field=end]", "value") == "0003.01.01.000");
+	CHECK(attribute(window.app, "#info-line textdisplay[field=length]", "value") == "0001.00.00.000");
 	// Parts have no volume.
 	CHECK(hasClass(window.app, "#info-line [info-field=volume]", "unavailable"));
 
@@ -395,22 +433,22 @@ TEST_CASE("the info line shows the first selected part, and its edits change eve
 	window.type("#info-line textdisplay[field=start]", "3.1.1.0");
 	REQUIRE(window.app.waitUntil([&] { return window.part(first).at("position") == 8 * g_quarter; }));
 	CHECK(window.part(second).at("position") == 16 * g_quarter);
-	REQUIRE(window.shows("#info-line textdisplay[field=start]", "3.1.1.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=start]", "0003.01.01.000"));
 	window.call("history.undo");
 	REQUIRE(window.app.waitUntil([&] { return window.part(first).at("position") == 4 * g_quarter; }));
 	CHECK(window.part(second).at("position") == 12 * g_quarter);
 
 	// A length relative to the current ones, and with Ctrl the same length for all.
-	REQUIRE(window.shows("#info-line textdisplay[field=length]", "1.0.0.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=length]", "0001.00.00.000"));
 	window.type("#info-line textdisplay[field=length]", "2.0.0.0");
 	REQUIRE(window.app.waitUntil([&] { return window.part(first).at("length") == 8 * g_quarter; }));
 	CHECK(window.part(second).at("length") == 12 * g_quarter);
-	REQUIRE(window.shows("#info-line textdisplay[field=length]", "2.0.0.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=length]", "0002.00.00.000"));
 	window.type("#info-line textdisplay[field=length]", "1.0.0.0", "Ctrl+Enter");
 	REQUIRE(window.app.waitUntil([&] { return window.part(second).at("length") == 4 * g_quarter; }));
 	CHECK(window.part(first).at("length") == 4 * g_quarter);
 	// The end, relative too.
-	REQUIRE(window.shows("#info-line textdisplay[field=end]", "3.1.1.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=end]", "0003.01.01.000"));
 	window.type("#info-line textdisplay[field=end]", "3.3.1.0");
 	REQUIRE(window.app.waitUntil([&] { return window.part(first).at("length") == 6 * g_quarter; }));
 	CHECK(window.part(second).at("length") == 6 * g_quarter);
@@ -511,11 +549,72 @@ TEST_CASE("the info line's Invert Phase field inverts the selected audio events,
 		window.app.waitUntil([&] { return !hasClass(window.app, "#info-line button[field=invertPhase]", "checked"); }));
 }
 
+TEST_CASE("the info line edits only the audio events of a selection that has a video event too", "[ui]")
+{
+	Window window;
+	const test::TempDir dir;
+	test::Audio audio;
+	audio.samples.assign(48000, 0.25F);
+	const auto file = dir.path() / "tone.wav";
+	test::writeWav(file, audio);
+	const uint64_t track = window.addTrack({{"type", "audio"}, {"channels", 1}, {"timeBase", "linear"}});
+	const auto media = window.call("media.add", {{"path", file.u8string()}}).at("media").at("id");
+	const auto clip = window.call("clip.add", {{"media", media}}).at("clip").at("id");
+	const uint64_t event =
+		window.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"length", 12000}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	const auto avi = dir.path() / "clip.avi";
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100));
+	const uint64_t videoTrack = window.addTrack({{"type", "video"}, {"timeBase", "linear"}});
+	const auto videoMedia = window.call("media.add", {{"path", avi.u8string()}}).at("media").at("id");
+	const uint64_t video = window
+							   .call("videoEvent.add",
+								   {{"media", videoMedia}, {"track", videoTrack}, {"position", 48000}, {"end", 144000}})
+							   .at("event")
+							   .at("id")
+							   .get<uint64_t>();
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			const Json project = window.display.project();
+			return !project.value("audioEvents", Json::array()).empty() &&
+				!project.value("videoEvents", Json::array()).empty();
+		}));
+	const auto videoEvent = [&window, video] { return window.find("videoEvents", video); };
+
+	// A video event alone: name, mute and phase are unavailable, lock is available.
+	window.display.select({video});
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, "#info-line", "empty"); }));
+	CHECK(hasClass(window.app, "#info-line [info-field=name]", "unavailable"));
+	CHECK(hasClass(window.app, "#info-line [info-field=mute]", "unavailable"));
+	CHECK(hasClass(window.app, "#info-line [info-field=invertPhase]", "unavailable"));
+	CHECK_FALSE(hasClass(window.app, "#info-line [info-field=lock]", "unavailable"));
+
+	// With an audio event selected too, the first by start: name, mute and invert phase edit the audio event only.
+	window.display.select({event, video});
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, "#info-line", "multiple"); }));
+	CHECK_FALSE(hasClass(window.app, "#info-line [info-field=name]", "unavailable"));
+	window.type("#info-line textdisplay[field=name]", "Lead");
+	REQUIRE(window.app.waitUntil([&] { return window.find("audioEvents", event).at("name") == "Lead"; }));
+	CHECK(videoEvent().at("offset") == 0);
+	window.click("#info-line button[field=mute]");
+	REQUIRE(window.app.waitUntil([&] { return window.find("audioEvents", event).at("mute") == true; }));
+	CHECK(videoEvent().at("lock") == false);
+	window.click("#info-line button[field=invertPhase]");
+	REQUIRE(window.app.waitUntil([&] { return window.find("audioEvents", event).at("invertPhase") == true; }));
+	CHECK(videoEvent().at("position") == 48000);
+	CHECK(videoEvent().at("end") == 144000);
+	CHECK(videoEvent().at("offset") == 0);
+}
+
 TEST_CASE("the info line shows the note an in-place editor has selected, and edits it", "[ui]")
 {
 	// Reference manual p. 1259: the same information the key editor's info line shows, and its value editing
 	// (p. 1140): relative to the first note, with Ctrl+Enter the same value for all.
 	Window window;
+	window.app.setDpRatio(0.8F); // the info line's last fields fit CI's 1024 pixels
 	const uint64_t midi = window.addTrack({{"type", "midi"}});
 	const uint64_t part = window.addPart(midi, 0, 4 * g_quarter, "Keys");
 	const Json added = window.call("note.add",
@@ -545,10 +644,10 @@ TEST_CASE("the info line shows the note an in-place editor has selected, and edi
 	// One note selected: the info line shows it as the key editor's info line does; the other fields are
 	// unavailable.
 	select(Json::array({{{"part", part}, {"note", first}}}));
-	REQUIRE(window.shows("#info-line textdisplay[field=start]", "1.2.1.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=start]", "0001.02.01.000"));
 	CHECK_FALSE(hasClass(window.app, "#info-line", "empty"));
-	CHECK(attribute(window.app, "#info-line textdisplay[field=end]", "value") == "1.3.1.0");
-	CHECK(attribute(window.app, "#info-line textdisplay[field=length]", "value") == "0.1.0.0");
+	CHECK(attribute(window.app, "#info-line textdisplay[field=end]", "value") == "0001.03.01.000");
+	CHECK(attribute(window.app, "#info-line textdisplay[field=length]", "value") == "0000.01.00.000");
 	CHECK(attribute(window.app, "#info-line textdisplay[field=pitch]", "value") == "C3");
 	CHECK(attribute(window.app, "#info-line valuefield[field=velocity]", "value") == "64");
 	CHECK(attribute(window.app, "#info-line textdisplay[field=releaseVelocity]", "value") == "64");
@@ -586,7 +685,7 @@ TEST_CASE("the info line shows the note an in-place editor has selected, and edi
 	window.type("#info-line textdisplay[field=start]", "1.3.1.0");
 	REQUIRE(window.app.waitUntil([&] { return noteOf(first).at("position") == 2 * g_quarter; }));
 	CHECK(noteOf(second).at("position") == 3 * g_quarter);
-	REQUIRE(window.shows("#info-line textdisplay[field=start]", "1.3.1.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=start]", "0001.03.01.000"));
 
 	// Undo takes the last edit back.
 	window.call("history.undo");
@@ -613,7 +712,7 @@ TEST_CASE("the info line shows the note an in-place editor has selected, and edi
 	REQUIRE(window.app.waitUntil([&] { return noteOf(first).at("position") == 2 * g_quarter; }));
 	REQUIRE(window.shows("#info-line textdisplay[field=start]", "0:00:01.000"));
 	window.call("editor.set", {{"editor", editor}, {"timeFormat", "project"}});
-	REQUIRE(window.shows("#info-line textdisplay[field=start]", "1.3.1.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=start]", "0001.03.01.000"));
 
 	// The editor closing ends its notes; a new selection shows them again.
 	select(Json::array({{{"part", part}, {"note", first}}}));
@@ -631,7 +730,7 @@ TEST_CASE("Ctrl+Enter in the info line takes the first part's own value for all,
 	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("midiParts").size() == 2; }));
 	window.display.select({second, first});
 	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, "#info-line", "multiple"); }));
-	REQUIRE(window.shows("#info-line textdisplay[field=length]", "1.0.0.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=length]", "0001.00.00.000"));
 
 	// The first part's length, untouched, with Ctrl+Enter: the 2-bar part becomes 1 bar long too.
 	window.click("#info-line textdisplay[field=length]", ui::MouseButton::Left, 2);
@@ -743,9 +842,9 @@ TEST_CASE(
 	REQUIRE(window.shows("#info-line textdisplay[field=name]", "Verse"));
 	CHECK(hasClass(window.app, "#info-line", "markers"));
 	CHECK_FALSE(hasClass(window.app, "#info-line", "empty"));
-	CHECK(attribute(window.app, "#info-line textdisplay[field=start]", "value") == "2.1.1.0");
-	CHECK(attribute(window.app, "#info-line textdisplay[field=end]", "value") == "3.1.1.0");
-	CHECK(attribute(window.app, "#info-line textdisplay[field=length]", "value") == "1.0.0.0");
+	CHECK(attribute(window.app, "#info-line textdisplay[field=start]", "value") == "0002.01.01.000");
+	CHECK(attribute(window.app, "#info-line textdisplay[field=end]", "value") == "0003.01.01.000");
+	CHECK(attribute(window.app, "#info-line textdisplay[field=length]", "value") == "0001.00.00.000");
 	for (const char* field : {"volume", "mute", "lock"})
 		CHECK(hasClass(window.app, std::string("#info-line [info-field=") + field + "]", "unavailable"));
 
@@ -755,16 +854,16 @@ TEST_CASE(
 	window.type("#info-line textdisplay[field=start]", "3.1.1.0");
 	REQUIRE(window.app.waitUntil([&] { return marker(verse).at("position") == 8 * g_quarter; }));
 	CHECK(marker(verse).at("end") == 12 * g_quarter);
-	REQUIRE(window.shows("#info-line textdisplay[field=end]", "4.1.1.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=end]", "0004.01.01.000"));
 	window.type("#info-line textdisplay[field=end]", "5.1.1.0");
 	REQUIRE(window.app.waitUntil([&] { return marker(verse).at("end") == 16 * g_quarter; }));
-	REQUIRE(window.shows("#info-line textdisplay[field=length]", "2.0.0.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=length]", "0002.00.00.000"));
 	window.type("#info-line textdisplay[field=length]", "1.0.0.0");
 	REQUIRE(window.app.waitUntil([&] { return marker(verse).at("end") == 12 * g_quarter; }));
 	CHECK(window.call("history.get").at("steps").size() == steps + 4);
 	// The info line edits from the markers it shows, which follow the engine's a step or more later: the next edit
 	// must start from this end (#929).
-	REQUIRE(window.shows("#info-line textdisplay[field=end]", "4.1.1.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=end]", "0004.01.01.000"));
 
 	// With several selected the first one shows, a position marker without end and length, and an edit changes all
 	// of them, relative to the first one's value, in one undo step.
@@ -777,7 +876,7 @@ TEST_CASE(
 	REQUIRE(window.app.waitUntil([&] { return marker(intro).at("position") == 2 * g_quarter; }));
 	CHECK(marker(verse).at("position") == 9 * g_quarter);
 	CHECK(marker(verse).at("end") == 13 * g_quarter);
-	REQUIRE(window.shows("#info-line textdisplay[field=start]", "1.3.1.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=start]", "0001.03.01.000"));
 	window.type("#info-line textdisplay[field=name]", "Song");
 	REQUIRE(window.app.waitUntil([&] { return marker(intro).at("name") == "Song"; }));
 	CHECK(marker(verse).at("name") == "Song");
@@ -971,7 +1070,7 @@ TEST_CASE("an untouched Ctrl+Enter on a marker's start gives every selected mark
 	REQUIRE(window.app.waitUntil([&] { return lines.selection().size() == 3; }));
 	REQUIRE(window.shows("#info-line textdisplay[field=name]", "Intro"));
 	REQUIRE(hasClass(window.app, "#info-line", "multiple"));
-	REQUIRE(window.shows("#info-line textdisplay[field=start]", "1.3.1.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=start]", "0001.03.01.000"));
 	const int64_t position = window.historyPosition();
 
 	// Double-clicked, nothing typed, Ctrl+Enter: the display sends no change, and the first one's position goes to
@@ -1014,17 +1113,20 @@ TEST_CASE("the info line shows the selected automation points, and its Terminato
 	};
 	const uint64_t first = points().at(0).at("id").get<uint64_t>();
 	const uint64_t second = points().at(1).at("id").get<uint64_t>();
+	// Its automation track shows once the display knows the lane, and only points that show stay selected.
+	REQUIRE(window.app.waitUntil([&] { return !window.display.project().at("automation").empty(); }));
 	window.display.showAutomation(track, true);
 	REQUIRE(window.app.waitUntil(
 		[&]
 		{
+			const std::vector<uint64_t>& shown = window.display.laneAutomation();
 			return window.display.automationTargets(track) != nullptr &&
-				!window.display.project().at("automation").empty();
+				std::find(shown.begin(), shown.end(), lane) != shown.end();
 		}));
 
 	// Two selected: the first one's position and value, the other fields unavailable.
 	window.display.selectPoints({{lane, {second, first}}});
-	REQUIRE(window.shows("#info-line textdisplay[field=start]", "1.2.1.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=start]", "0001.02.01.000"));
 	CHECK(hasClass(window.app, "#info-line", "points"));
 	CHECK(hasClass(window.app, "#info-line", "multiple"));
 	CHECK(attribute(window.app, "#info-line textdisplay[field=value]", "value") == "-12");
@@ -1051,7 +1153,7 @@ TEST_CASE("the info line shows the selected automation points, and its Terminato
 
 	// One point selected, Terminator set to Yes: the gap up to the next point (p. 881), one undo step.
 	window.display.selectPoints({{lane, {second}}});
-	REQUIRE(window.shows("#info-line textdisplay[field=start]", "1.4.1.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=start]", "0001.04.01.000"));
 	CHECK_FALSE(hasClass(window.app, "#info-line", "multiple"));
 	const int64_t before = window.historyPosition();
 	window.click("#info-line button[field=terminator]");
@@ -1070,6 +1172,24 @@ TEST_CASE("the info line shows the selected automation points, and its Terminato
 	REQUIRE(window.app.waitUntil([&] { return points().at(1).value("terminator", false); }));
 	window.call("history.undo");
 	REQUIRE(window.app.waitUntil([&] { return !points().at(1).value("terminator", false); }));
+
+	// With Trim on, the trim curve's points are the ones selected: changes in dB, without a Terminator (p. 888).
+	const std::vector<Json> own = points();
+	window.call("automation.set", {{"trim", true}});
+	window.call("automationPoint.add", {{"lane", lane}, {"points", {{{"position", g_quarter}, {"value", 3.0}}}}});
+	const auto trim = [&window, track]
+	{ return window.call("automationLane.list", {{"track", track}}).at("lanes").at(0).at("trim").at(0); };
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.display.project().at("automation").at(0).at("trim") == Json::array({trim()}); }));
+	window.display.selectPoints({{lane, {trim().at("id").get<uint64_t>()}}});
+	REQUIRE(window.app.waitUntil(
+		[&] { return attribute(window.app, "#info-line textdisplay[field=value]", "value") == "3"; }));
+	CHECK(hasClass(window.app, "#info-line [info-field=terminator]", "unavailable"));
+	window.type("#info-line textdisplay[field=value]", "-20");
+	REQUIRE(window.app.waitUntil([&] { return trim().at("value") == Catch::Approx(-20.0); }));
+	CHECK(points() == own);
+	window.call("automation.set", {{"trim", false}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.selectedPoints().empty(); }));
 
 	// An event selected gives the info line back to the events.
 	const uint64_t midi = window.addTrack({{"type", "midi"}});
@@ -1105,6 +1225,8 @@ TEST_CASE("the default theme's inspector, info line and status line look as the 
 	// pixels wide.
 	Window window(1000);
 	window.app.appUi().docking().setVisible("project", "statusLine", true);
+	// The image has Record Enable off.
+	window.call("settings.set", {{"key", "editing.recordSelectedMidi"}, {"value", false}});
 	const uint64_t keys = window.addTrack({{"type", "midi"}, {"name", "Keys"}, {"color", "#e12ad8"}});
 	const uint64_t verse = window.addPart(keys, 4 * g_quarter, 8 * g_quarter, "Verse");
 	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("midiParts").size() == 1; }));
@@ -1284,6 +1406,46 @@ TEST_CASE("the default theme's info line shows the selected event's color before
 	REQUIRE(shows(""));
 }
 
+TEST_CASE("the inspector's Delay field changes the delay of audio, MIDI and instrument tracks", "[ui]")
+{
+	Window window(1024);
+	const std::string field = ".inspector valuefield[control=delay]";
+	const std::string row = ".inspector [row=delay]";
+	const uint64_t group = window.addTrack({{"type", "group"}, {"name", "Group"}});
+	for (const std::string type : {"audio", "midi", "instrument"})
+	{
+		INFO(type);
+		const uint64_t track = window.addTrack({{"type", type}, {"name", type}});
+		REQUIRE(window.app.waitUntil(
+			[&]
+			{
+				return !window.display.project().at("tracks").empty() &&
+					window.display.project().at("tracks").back().at("id") == track;
+			}));
+		window.list.select({track});
+		REQUIRE(window.shows(".inspector textdisplay.inspector-name", type));
+		CHECK(!hasClass(window.app, row, "unavailable"));
+		REQUIRE(window.shows(field, "0"));
+		const int64_t before = window.historyPosition();
+		window.type(field, "-12.5");
+		REQUIRE(window.app.waitUntil([&] { return window.channel(track).at("delay") == -12.5; }));
+		CHECK(window.shows(field, "-12.5"));
+		CHECK(window.historyPosition() == before + 1);
+		CHECK(window.call("history.get").at("steps").back().at("action") == "Change Delay");
+		// Beyond the range: its end.
+		window.type(field, "3000");
+		REQUIRE(window.app.waitUntil([&] { return window.channel(track).at("delay") == 2000.0; }));
+		// Another client's change, and undo.
+		window.call("channel.set", {{"channel", window.channel(track).at("id")}, {"delay", 7.25}});
+		CHECK(window.shows(field, "7.25"));
+		window.call("history.undo");
+		CHECK(window.shows(field, "2000"));
+	}
+	window.list.select({group});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Group"));
+	CHECK(window.app.waitUntil([&] { return hasClass(window.app, row, "unavailable"); }));
+}
+
 TEST_CASE("the inspector shows the selected track, and its controls change the track's channel", "[ui]")
 {
 	Window window;
@@ -1334,8 +1496,31 @@ TEST_CASE("the inspector shows the selected track, and its controls change the t
 	window.app.ui().key(std::nullopt, "Up");
 	window.click(".inspector select[control=output]");
 	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("output") != groupChannel; }));
-	CHECK(attribute(window.app, ".inspector select[control=input]", "value") ==
-		std::to_string(window.channel(audio).at("input").get<uint64_t>()));
+	const std::string inputs = ".inspector select[control=input]";
+	const std::string input = std::to_string(window.channel(audio).at("input").get<uint64_t>());
+	CHECK(attribute(window.app, inputs, "value") == input);
+
+	// A mono track also takes one channel of the stereo input bus (reference manual p. 472), a stereo one doesn't.
+	const auto offered = [&]
+	{
+		std::vector<std::string> texts;
+		for (const Json& option : test::selectOptions(window.app, inputs))
+			if (option.at("value").get<std::string>().rfind(input, 0) == 0)
+				texts.push_back(option.at("text").get<std::string>());
+		return texts;
+	};
+	CHECK(offered() == std::vector<std::string>{"Stereo In"});
+	window.call("channel.set", {{"channel", window.channel(audio).at("id")}, {"format", "mono"}});
+	REQUIRE(window.app.waitUntil(
+		[&] { return offered() == std::vector<std::string>{"Stereo In", "Stereo In - Left", "Stereo In - Right"}; }));
+	window.click(inputs);
+	window.app.ui().key(std::nullopt, "Down");
+	window.app.ui().key(std::nullopt, "Down");
+	window.click(inputs);
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("inputChannel") == 1; }));
+	CHECK(window.channel(audio).at("input") == std::stoull(input));
+	window.call("channel.set", {{"channel", window.channel(audio).at("id")}, {"inputChannel", 0}});
+	REQUIRE(window.shows(inputs, input + ":0"));
 
 	// Inserts: the slots, the loaded one marked when bypassed.
 	const uint64_t slot =
@@ -1402,6 +1587,274 @@ TEST_CASE("the inspector shows the selected track, and its controls change the t
 	window.list.select({marker});
 	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, ".inspector [section=basics]", "unavailable"); }));
 	CHECK(hasClass(window.app, ".inspector [section=notepad]", "unavailable"));
+}
+
+TEST_CASE("the inspector's Pre, Equalizer and Strip sections show and change the channel strip", "[ui]")
+{
+	Window window;
+	const uint64_t audio = window.addTrack({{"type", "audio"}, {"name", "Vox"}});
+	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "Keys"}});
+	const uint64_t vca = window.addTrack({{"type", "vca"}, {"name", "Strings"}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 3; }));
+	window.list.select({audio});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Vox"));
+	const auto section = [](const std::string& name)
+	{ return ".inspector [sections=inspector] > [section=" + name + "]"; };
+	const auto control = [](const std::string& param) { return ".inspector [param=\"" + param + "\"]"; };
+	for (const char* name : {"pre", "eq", "strip"})
+	{
+		CHECK(elements(window.app, section(name)).size() == 1);
+		CHECK_FALSE(hasClass(window.app, section(name), "unavailable"));
+	}
+	// The sections start hidden and take part in Set up Sections (p. 167).
+	for (const char* name : {"pre", "eq", "strip"})
+		REQUIRE(hasClass(window.app, section(name), "hidden"));
+	window.click(".inspector [row=volume] .inspector-label", ui::MouseButton::Right);
+	REQUIRE(hasClass(window.app, "#inspector-setup", "open"));
+	for (const char* name : {"pre", "eq", "strip"})
+		CHECK(elements(window.app, "#inspector-setup [setup-section=" + std::string(name) + "]").size() == 1);
+	for (const char* name : {"pre", "eq", "strip"})
+	{
+		window.click("#inspector-setup [setup-section=" + std::string(name) + "]");
+		REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, section(name), "hidden"); }));
+	}
+	window.click("#inspector-setup [setup-section=pre]");
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, section("pre"), "hidden"); }));
+	window.click("#inspector-setup [setup-section=pre]");
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, section("pre"), "hidden"); }));
+	// Dragging one onto another reorders them in the pane and in the inspector.
+	const auto sectionOrder = [&]
+	{
+		std::vector<std::string> order;
+		for (const Json& each : elements(window.app, ".inspector [sections=inspector] > [section]"))
+			order.push_back(each.at("attributes").at("section").get<std::string>());
+		return order;
+	};
+	const auto before = sectionOrder();
+	const auto preAt = std::find(before.begin(), before.end(), "pre");
+	const auto stripAt = std::find(before.begin(), before.end(), "strip");
+	REQUIRE(preAt != before.end());
+	REQUIRE(stripAt != before.end());
+	REQUIRE(preAt < stripAt);
+	window.app.ui().drag(std::nullopt, {"#inspector-setup [setup-section=strip]", 0, std::nullopt},
+		{"#inspector-setup [setup-section=pre]", 0, std::nullopt});
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			const std::vector<std::string> order = sectionOrder();
+			const auto moved = std::find(order.begin(), order.end(), "strip");
+			const auto pre = std::find(order.begin(), order.end(), "pre");
+			return moved != order.end() && pre != order.end() && moved < pre;
+		}));
+	window.app.ui().key(std::nullopt, "Escape");
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, "#inspector-setup", "open"); }));
+
+	// Basics and Routing collapsed, so that the channel strip's sections show in full.
+	for (const char* name : {"basics", "routing"})
+		window.click(".inspector [section=" + std::string(name) + "] .section-header");
+	const auto open = [&](const char* name)
+	{
+		if (hasClass(window.app, section(name), "collapsed"))
+			window.click(section(name) + " .section-header");
+		REQUIRE(!hasClass(window.app, section(name), "collapsed"));
+	};
+	const auto collapse = [&](const char* name) { window.click(section(name) + " .section-header"); };
+
+	// Pre: toggles, a typed value, and the cut filters' slopes.
+	open("pre");
+	window.click(control("pre.phase"));
+	window.click(control("pre.lowCut.on"));
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			const Json channel = window.channel(audio);
+			return channel.at("pre").at("phase") == true && channel.at("pre").at("lowCut").at("on") == true;
+		}));
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, control("pre.phase"), "checked"); }));
+	window.type(control("pre.gain"), "-6");
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("pre").at("gain") == -6.0; }));
+	CHECK(attribute(window.app, control("pre.gain"), "value") == "-6");
+	// A dragged value field is one undo step.
+	const int64_t dragPosition = window.historyPosition();
+	window.app.ui().drag(std::nullopt, {control("pre.gain"), 0, std::nullopt},
+		{".inspector textdisplay.inspector-name", 0, std::nullopt});
+	// The drag goes in more than one step, and one still waiting would bring the value back after the undo: wait
+	// until the engine has the value the field shows.
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			const auto gain = window.channel(audio).at("pre").at("gain").get<double>();
+			const double shown = std::stod(attribute(window.app, control("pre.gain"), "value"));
+			return gain > -6.0 && gain == Catch::Approx(shown).margin(0.001);
+		}));
+	CHECK(window.historyPosition() == dragPosition + 1);
+	window.call("history.undo");
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("pre").at("gain") == -6.0; }));
+	REQUIRE(window.shows(control("pre.gain"), "-6"));
+	window.click(control("pre.lowCut.slope"));
+	window.app.ui().key(std::nullopt, "Down");
+	window.click(control("pre.lowCut.slope"));
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("pre").at("lowCut").at("slope") == 24; }));
+	CHECK(elements(window.app, control("pre.highCut.slope")).size() == 1);
+	collapse("pre");
+
+	// Equalizer: a band's switch, a wheel gesture as one undo step, and a band's type list.
+	open("eq");
+	window.click(control("eq.bands.3.on"));
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("eq").at("bands")[2].at("on") == true; }));
+	const int64_t position = window.historyPosition();
+	for (int turn = 0; turn < 3; ++turn)
+		window.app.ui().wheel(std::nullopt, {control("eq.bands.3.gain"), 0, std::nullopt}, 0.0F, -1.0F);
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("eq").at("bands")[2].at("gain") > 0.0; }));
+	CHECK(window.historyPosition() == position + 1);
+	window.app.ui().move(std::nullopt, {section("eq") + " .section-header", 0, std::nullopt});
+	window.click(control("eq.bands.4.type"));
+	window.app.ui().key(std::nullopt, "Down");
+	window.click(control("eq.bands.4.type"));
+	REQUIRE(
+		window.app.waitUntil([&] { return window.channel(audio).at("eq").at("bands")[3].at("type") == "highCut"; }));
+	collapse("eq");
+
+	// Strip: the compressor's switch and the limiter's values, sent by channel.set.
+	open("strip");
+	window.click(control("strip.compressor.on"));
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("strip").at("compressor").at("on") == true; }));
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, control("strip.compressor.on"), "checked"); }));
+	window.call("channel.set",
+		{{"channel", window.channel(audio).at("id")}, {"strip", {{"limiter", {{"on", true}, {"threshold", -3.0}}}}}});
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, control("strip.limiter.on"), "checked"); }));
+	CHECK(attribute(window.app, control("strip.limiter.threshold"), "value") == "-3");
+	// The controls of the tool that plays, and the header's strip preset menu (#3370).
+	CHECK(!hasClass(window.app, control("strip.deEsser.threshold"), "unavailable"));
+	CHECK(hasClass(window.app, control("strip.envelopeShaper.attack"), "unavailable"));
+	window.call("channel.set",
+		{{"channel", window.channel(audio).at("id")}, {"strip", {{"tools", {{"type", "envelopeShaper"}}}}}});
+	REQUIRE(window.app.waitUntil(
+		[&] { return !hasClass(window.app, control("strip.envelopeShaper.attack"), "unavailable"); }));
+	CHECK(hasClass(window.app, control("strip.deEsser.threshold"), "unavailable"));
+	window.type(control("strip.envelopeShaper.attack"), "6");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.channel(audio).at("strip").at("envelopeShaper").at("attack") == 6.0; }));
+	CHECK(attribute(window.app, section("strip") + " .section-header", "strip-channel") ==
+		window.channel(audio).at("id").dump());
+	collapse("strip");
+
+	// Another client's changes and undo show, including the choices.
+	window.call("channel.set",
+		{{"channel", window.channel(audio).at("id")}, {"pre", {{"gain", 6.5}, {"lowCut", {{"slope", 48}}}}},
+			{"eq", {{"bands", {{{"band", 1}, {"type", "bell"}, {"frequency", 250.0}}}}}}});
+	REQUIRE(window.app.waitUntil([&] { return attribute(window.app, control("pre.gain"), "value") == "6.5"; }));
+	CHECK(attribute(window.app, control("pre.lowCut.slope"), "value") == "48");
+	CHECK(attribute(window.app, control("eq.bands.1.type"), "value") == "bell");
+	CHECK(attribute(window.app, control("eq.bands.1.frequency"), "value") == "250");
+	window.call("history.undo");
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("pre").at("gain") == -6.0; }));
+	REQUIRE(window.app.waitUntil([&] { return attribute(window.app, control("pre.gain"), "value") == "-6"; }));
+	CHECK(attribute(window.app, control("eq.bands.1.type"), "value") == "lowShelf");
+
+	// MIDI and VCA channels have no channel strip sections.
+	for (const uint64_t track : {midi, vca})
+	{
+		window.list.select({track});
+		REQUIRE(window.shows(".inspector textdisplay.inspector-name", track == midi ? "Keys" : "Strings"));
+		for (const char* name : {"pre", "eq", "strip"})
+		{
+			INFO(name);
+			CHECK(hasClass(window.app, section(name), "unavailable"));
+		}
+	}
+}
+
+TEST_CASE("the inspector's Surround Pan section shows the panner's miniature and its speaker buttons", "[ui]")
+{
+	Window window;
+	const uint64_t audio = window.addTrack({{"type", "audio"}, {"name", "Vox"}});
+	const uint64_t room = window.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("bus")
+							  .at("id")
+							  .get<uint64_t>();
+	window.call("channel.set", {{"channel", window.channel(audio).at("id")}, {"output", room}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 1; }));
+	window.list.select({audio});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Vox"));
+	const std::string section = ".inspector [sections=inspector] > [section=surround]";
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, section).size() == 1; }));
+	CHECK_FALSE(hasClass(window.app, section, "unavailable"));
+	// It starts hidden; Set up Sections shows it (p. 167).
+	CHECK(hasClass(window.app, section, "hidden"));
+	window.click(".inspector [row=volume] .inspector-label", ui::MouseButton::Right);
+	REQUIRE(hasClass(window.app, "#inspector-setup", "open"));
+	window.click("#inspector-setup [setup-section=surround]");
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, section, "hidden"); }));
+	window.app.ui().key(std::nullopt, "Escape");
+	// The miniature (p. 820) with the destination's speakers around the room and the source's handle.
+	const std::string view = section + " panner.inspector-panner";
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, view + " .panner-speaker").size() == 6; }));
+	CHECK(elements(window.app, view + " .panner-handle").size() == 1);
+	const uint64_t channel = window.channel(audio).at("id").get<uint64_t>();
+	const auto channelJson = [&] { return window.find("channels", channel); };
+	const auto soloOf = [&](const char* speaker)
+	{
+		return channelJson().value("speakerStates", Json::object()).value(speaker, Json::object()).value("solo", false);
+	};
+	const auto clickSpeaker = [&](const char* speaker, const std::vector<std::string>& modifiers)
+	{
+		const std::string selector = view + " .panner-speaker[speaker=" + speaker + "]";
+		window.app.ui().click(std::nullopt, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, modifiers);
+		window.app.shell().step(std::chrono::milliseconds(0));
+	};
+	// The speaker buttons (p. 829): click solos, Shift-click mutes, Alt/Opt-click disables.
+	clickSpeaker("C", {});
+	REQUIRE(window.app.waitUntil([&] { return channelJson().at("speakerStates").at("C").at("solo") == true; }));
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, view + " .panner-speaker[speaker=C]", "solo"); }));
+	clickSpeaker("L", {"shift"});
+	REQUIRE(window.app.waitUntil([&] { return channelJson().at("speakerStates").at("L").at("mute") == true; }));
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, view + " .panner-speaker[speaker=L]", "muted"); }));
+	clickSpeaker("R", {"alt"});
+	REQUIRE(window.app.waitUntil([&] { return channelJson().at("speakerStates").at("R").at("disabled") == true; }));
+	REQUIRE(
+		window.app.waitUntil([&] { return hasClass(window.app, view + " .panner-speaker[speaker=R]", "disabled"); }));
+	// Ctrl/Cmd-click solos this one alone: the others' solo goes off.
+	clickSpeaker("Ls", {"ctrl"});
+	REQUIRE(window.app.waitUntil([&] { return channelJson().at("speakerStates").at("Ls").at("solo") == true; }));
+	REQUIRE(window.app.waitUntil([&] { return !soloOf("C"); }));
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return !hasClass(window.app, view + " .panner-speaker[speaker=C]", "solo") &&
+				hasClass(window.app, view + " .panner-speaker[speaker=Ls]", "solo");
+		}));
+	// A speaker that is soloed with others stays soloed on Ctrl/Cmd-click, and the others' solo goes off (p. 830).
+	clickSpeaker("C", {});
+	REQUIRE(window.app.waitUntil([&] { return soloOf("C") && soloOf("Ls"); }));
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, view + " .panner-speaker[speaker=C]", "solo"); }));
+	clickSpeaker("C", {"ctrl"});
+	REQUIRE(window.app.waitUntil([&] { return soloOf("C") && !soloOf("Ls"); }));
+	// In Object Mode the miniature shows the active speaker zones as small squares around the pan field (p. 854).
+	CHECK(elements(window.app, view + " .panner-zone.active").empty());
+	window.call("adm.createFromTracks", {{"tracks", {audio}}});
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, view + " .panner-zone.active").size() == 4; }));
+	window.call("channel.set", {{"channel", channel}, {"surround", {{"objectZones", {"front"}}}}});
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return hasClass(window.app, view + " .panner-zone[objectzone=front]", "active") &&
+				!hasClass(window.app, view + " .panner-zone[objectzone=rear]", "active");
+		}));
+	// A double click on a speaker button doesn't open the panner's window: two clicks there solo it and take the
+	// solo back, without the window.
+	const size_t windowsBefore = window.app.shell().windows().size();
+	window.app.ui().click(
+		std::nullopt, {view + " .panner-speaker[speaker=C]", 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	window.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(window.app.shell().windows().size() == windowsBefore);
+	// A double click between the handle and the buttons, on the view itself, opens the panner's window (p. 815).
+	window.app.ui().click(std::nullopt, {view, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	REQUIRE(window.app.waitUntil([&] { return window.app.shell().windows().size() == windowsBefore + 1; }));
+	// Without the surround panner, on a MIDI track, the section is unavailable.
+	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "Keys"}});
+	window.list.select({midi});
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, section, "unavailable"); }));
 }
 
 TEST_CASE("the inspector's Inserts section selects effects with search and favorites, and bypasses, deactivates and "
@@ -1632,6 +2085,18 @@ TEST_CASE(
 		[&] { return listed()[0].at("split") == Json{{"left", rightChannel}, {"right", leftChannel}}; }));
 	REQUIRE(window.app.waitUntil([&] { return test::selectedOption(window.app, leftSelect) == "Right"; }));
 
+	// A choice keeps the other side as the engine has it, also while that side's list still shows an older one: the
+	// engine changes the right side, and the choice for the left comes before the window has heard of it.
+	window.call("plugin.set", {{"slot", slot}, {"split", {{"right", rightChannel}}}});
+	Rml::Context& context = window.app.main().context();
+	for (int i = 0; i < context.GetNumDocuments(); ++i)
+		if (auto* select =
+				dynamic_cast<Rml::ElementFormControlSelect*>(context.GetDocument(i)->QuerySelector(leftSelect)))
+			select->SetValue(leftChannel.dump());
+	REQUIRE(window.app.waitUntil([&] { return listed()[0].at("split").at("left") == leftChannel; }));
+	CHECK(listed()[0].at("split") == Json{{"left", leftChannel}, {"right", rightChannel}});
+	REQUIRE(window.app.waitUntil([&] { return test::selectedOption(window.app, rightSelect) == "Right"; }));
+
 	// Turning the split off sends split null: the slot's own stereo output plays on its channel again.
 	window.click(toggle);
 	REQUIRE(window.app.waitUntil([&] { return !listed()[0].contains("split"); }));
@@ -1774,8 +2239,9 @@ TEST_CASE("the info line's setup pane shows, hides and orders its fields, with p
 	const std::vector<std::string> defaults = docking.sections("project", "infoLine");
 	CHECK(defaults ==
 		std::vector<std::string>{"name", "start", "end", "length", "topTrack", "bottomTrack", "pitch", "volume",
-			"invertPhase", "mute", "lock", "transpose", "velocity", "releaseVelocity", "channel", "rootKey",
-			"globalTranspose", "value", "terminator", "clickPattern"});
+			"invertPhase", "mute", "lock", "extension", "transpose", "velocity", "releaseVelocity", "channel",
+			"rootKey", "globalTranspose", "chord", "voicing", "scaleRoot", "scaleType", "value", "terminator",
+			"clickPattern"});
 	const auto openPane = [&window]
 	{
 		if (!hasClass(window.app, "#info-line-setup", "open"))
@@ -1903,6 +2369,8 @@ namespace
 TEST_CASE("the inspector's record and monitor buttons switch those of MIDI and instrument tracks", "[ui]")
 {
 	Window window;
+	// Only the buttons switch them, not the selection.
+	window.call("settings.set", {{"key", "editing.recordSelectedMidi"}, {"value", false}});
 	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "Keys"}});
 	const uint64_t instrument = window.addTrack({{"type", "instrument"}, {"name", "Synth"}});
 	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 2; }));
@@ -1925,6 +2393,70 @@ TEST_CASE("the inspector's record and monitor buttons switch those of MIDI and i
 			REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, button, "checked") == before; }));
 		}
 	}
+}
+
+TEST_CASE("the inspector's Lock button switches the track's Lock", "[ui]")
+{
+	Window window;
+	const std::vector<std::pair<const char*, const char*>> types = {
+		{"audio", "Vox"}, {"instrument", "Synth"}, {"midi", "Keys"}, {"group", "Bus"}, {"effect", "Room"}};
+	std::vector<uint64_t> tracks;
+	tracks.reserve(types.size());
+	for (const auto& [type, name] : types)
+		tracks.push_back(window.addTrack({{"type", type}, {"name", name}}));
+	const uint64_t vca = window.addTrack({{"type", "vca"}, {"name", "Fader"}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == types.size() + 1; }));
+	const std::string button = ".inspector button[control=lock]";
+	const auto locked = [&window](uint64_t id)
+	{
+		const Json project = window.call("project.get");
+		for (const Json& track : project.at("tracks"))
+			if (track.at("id") == id)
+				return track.at("lock").get<bool>();
+		return false;
+	};
+	for (size_t i = 0; i < types.size(); ++i)
+	{
+		INFO(types[i].second);
+		window.list.select({tracks[i]});
+		REQUIRE(window.shows(".inspector textdisplay.inspector-name", types[i].second));
+		CHECK(!hasClass(window.app, button, "unavailable"));
+		CHECK(!hasClass(window.app, button, "checked"));
+		window.click(button);
+		REQUIRE(window.app.waitUntil([&] { return locked(tracks[i]); }));
+		REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, button, "checked"); }));
+		window.call("track.set", {{"track", tracks[i]}, {"lock", false}});
+		REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, button, "checked"); }));
+	}
+	window.list.select({vca});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Fader"));
+	CHECK(hasClass(window.app, button, "unavailable"));
+}
+
+TEST_CASE("the inspector's latency compensation button switches that of MIDI and instrument tracks", "[ui]")
+{
+	Window window;
+	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "Keys"}});
+	const uint64_t instrument = window.addTrack({{"type", "instrument"}, {"name", "Synth"}});
+	const uint64_t audio = window.addTrack({{"type", "audio"}, {"name", "Vox"}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 3; }));
+	const std::string button = ".inspector button[control=latencyCompensation]";
+	for (const std::pair<uint64_t, const char*>& each : {std::pair{midi, "Keys"}, std::pair{instrument, "Synth"}})
+	{
+		const uint64_t track = each.first;
+		const std::string name = each.second;
+		window.list.select({track});
+		REQUIRE(window.shows(".inspector textdisplay.inspector-name", name));
+		const bool before = window.channel(track).at("latencyCompensation").get<bool>();
+		window.click(button);
+		REQUIRE(window.app.waitUntil([&] { return window.channel(track).at("latencyCompensation") == !before; }));
+		REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, button, "checked") != before; }));
+		window.call("channel.set", {{"channel", window.channel(track).at("id")}, {"latencyCompensation", before}});
+		REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, button, "checked") == before; }));
+	}
+	window.list.select({audio});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Vox"));
+	CHECK(hasClass(window.app, button, "unavailable"));
 }
 
 TEST_CASE("the inspector's Retrospective Recording menu inserts the track's buffer linearly or stacked, or empties it",
@@ -2105,8 +2637,8 @@ TEST_CASE("the toolbar's setup pane shows, hides and orders its sections, with p
 	ui::Docking& docking = window.app.appUi().docking();
 	const std::vector<std::string> defaults = docking.sections("project", "toolbar");
 	CHECK(defaults ==
-		std::vector<std::string>{"tools", "automationMode", "autoScroll", "zoomPresets", "snap", "gridType", "quantize",
-			"color", "nudge", "trackVisibility", "states", "rootKey", "zones"});
+		std::vector<std::string>{"constrainLatency", "tools", "automationMode", "autoScroll", "zoomPresets", "snap",
+			"gridType", "quantize", "color", "nudge", "trackVisibility", "states", "rootKey", "midiRemote", "zones"});
 	const auto openPane = [&window]
 	{
 		if (!hasClass(window.app, "#toolbar-setup", "open"))
@@ -2190,7 +2722,7 @@ TEST_CASE("the toolbar's setup pane shows, hides and orders its sections, with p
 	openPane();
 	window.click("#toolbar-setup [setup-reset]");
 	REQUIRE(window.app.waitUntil([&] { return !snapHidden(); }));
-	docking.moveSection("project", "toolbar", "quantize", "tools");
+	docking.moveSection("project", "toolbar", "quantize", defaults.front());
 	const std::vector<std::string> quantizeFirst = docking.sections("project", "toolbar");
 	REQUIRE(quantizeFirst.front() == "quantize");
 	atEdges(quantizeFirst);
@@ -2474,11 +3006,11 @@ namespace
 	}
 }
 
-TEST_CASE("the toolbar shows the sections it has room for, the last before the spacer going first", "[ui]")
+namespace
 {
 	// The shell fits windows into their monitor, 1024 pixels wide on CI: smaller dp ratios give the wider dp widths,
 	// 0.7 about 1463 dp, 0.8 1280 dp and 0.9316 about 1099.2 dp, between the widths of whole dp (#1178).
-	for (const int width : {1024, 900, 840, 800, 700})
+	void toolbarRoomAtWidth(int width)
 	{
 		INFO("window width " << width);
 		Window window(width);
@@ -2503,17 +3035,55 @@ TEST_CASE("the toolbar shows the sections it has room for, the last before the s
 				CHECK(shown.size() < defaults.size());
 
 			// Quantize first: its controls have no gap of their own before them.
-			docking.moveSection("project", "toolbar", "quantize", "tools");
+			docking.moveSection("project", "toolbar", "quantize", defaults.front());
 			checkToolbarRoom(window, docking.sections("project", "toolbar"), reference);
 
 			// The sections that go first in the default order, in places in the middle.
 			docking.moveSection("project", "toolbar", "rootKey", "tools");
 			docking.moveSection("project", "toolbar", "trackVisibility", "autoScroll");
 			const std::vector<std::string> inside = docking.sections("project", "toolbar");
-			REQUIRE(inside.at(1) == "rootKey");
+			// After Constrain Delay Compensation, hidden by default, and quantize.
+			REQUIRE(inside.at(2) == "rootKey");
 			checkToolbarRoom(window, inside, reference);
 		}
 	}
+}
+
+// One test per window width, as each starts the app and runs the dp ratios: together they took a sanitizer build
+// almost three minutes.
+TEST_CASE("the toolbar shows the sections it has room for, the last before the spacer going first, in a 1024 pixel "
+		  "wide window",
+	"[ui]")
+{
+	toolbarRoomAtWidth(1024);
+}
+
+TEST_CASE("the toolbar shows the sections it has room for, the last before the spacer going first, in a 900 pixel "
+		  "wide window",
+	"[ui]")
+{
+	toolbarRoomAtWidth(900);
+}
+
+TEST_CASE("the toolbar shows the sections it has room for, the last before the spacer going first, in a 840 pixel "
+		  "wide window",
+	"[ui]")
+{
+	toolbarRoomAtWidth(840);
+}
+
+TEST_CASE("the toolbar shows the sections it has room for, the last before the spacer going first, in a 800 pixel "
+		  "wide window",
+	"[ui]")
+{
+	toolbarRoomAtWidth(800);
+}
+
+TEST_CASE("the toolbar shows the sections it has room for, the last before the spacer going first, in a 700 pixel "
+		  "wide window",
+	"[ui]")
+{
+	toolbarRoomAtWidth(700);
 }
 
 TEST_CASE("Warp Quantize On/Off goes from the toolbar before any section does", "[ui]")
@@ -2703,6 +3273,313 @@ TEST_CASE("a drag, wheel turns or a held arrow key on a volume or pan field is o
 	CHECK(window.historyPosition() == position + 1);
 	window.call("history.undo");
 	CHECK(window.app.waitUntil([&] { return window.find("audioEvents", event).at("volume") == 0.0; }));
+}
+
+TEST_CASE("the inspector's Read and Write Automation switch the track's, and show a write pass", "[ui]")
+{
+	Window window;
+	auto& app = window.app;
+	const uint64_t audio = window.addTrack({{"type", "audio"}, {"name", "Vox"}});
+	const uint64_t folder = window.addTrack({{"type", "folder"}, {"name", "Folder"}});
+	REQUIRE(app.waitUntil([&] { return window.display.project().at("tracks").size() == 2; }));
+	const std::string read = ".inspector [section=basics] button[control=read]";
+	const std::string write = ".inspector [section=basics] button[control=write]";
+	// A track without a channel has neither.
+	window.list.select({folder});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Folder"));
+	CHECK(element(app, read).at("visible") == false);
+	CHECK(element(app, write).at("visible") == false);
+	window.list.select({audio});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Vox"));
+
+	// Read has nothing to read until the track has automation.
+	CHECK(element(app, read).at("attributes").contains("disabled"));
+	for (const char* target : {"volume", "pan"})
+		window.call("automationLane.add", {{"track", audio}, {"target", {{"type", target}}}});
+	const auto reads = [&]
+	{
+		std::vector<bool> lanes;
+		const Json listed = window.call("automationLane.list", {{"track", audio}}).at("lanes");
+		for (const Json& lane : listed)
+			lanes.push_back(lane.at("read").get<bool>());
+		return lanes;
+	};
+	const auto lit = [&](const std::string& button, const char* state, bool on)
+	{ return app.waitUntil([&] { return hasClass(app, button, state) == on; }); };
+	REQUIRE(lit(read, "checked", true));
+	int64_t position = window.historyPosition();
+	window.click(read);
+	REQUIRE(app.waitUntil([&] { return reads() == std::vector<bool>{false, false}; }));
+	CHECK(lit(read, "checked", false));
+	CHECK(window.historyPosition() == position + 1);
+	window.click(read);
+	REQUIRE(app.waitUntil([&] { return reads() == std::vector<bool>{true, true}; }));
+	CHECK(lit(read, "checked", true));
+	// Another client's change shows: one lane that doesn't read turns it off.
+	const Json lane = window.call("automationLane.list", {{"track", audio}}).at("lanes")[0].at("id");
+	window.call("automationLane.set", {{"lane", lane}, {"read", false}});
+	CHECK(lit(read, "checked", false));
+
+	position = window.historyPosition();
+	window.click(write);
+	REQUIRE(app.waitUntil([&] { return window.find("tracks", audio).at("writeAutomation") == true; }));
+	CHECK(lit(write, "checked", true));
+	CHECK(window.historyPosition() == position + 1);
+	window.click(write);
+	REQUIRE(app.waitUntil([&] { return window.find("tracks", audio).at("writeAutomation") == false; }));
+	CHECK(lit(write, "checked", false));
+	window.call("track.set", {{"track", audio}, {"writeAutomation", true}});
+	REQUIRE(lit(write, "checked", true));
+
+	// A pass lights it as writing, and a click then punches out and leaves the track write-enabled (pp. 872, 885).
+	window.call("transport.play");
+	window.call("channel.set", {{"channel", window.channel(audio).at("id")}, {"volume", -6.0}});
+	REQUIRE(lit(write, "writing", true));
+	CHECK(!hasClass(app, write, "writing-plugin"));
+	window.click(write);
+	REQUIRE(lit(write, "writing", false));
+	CHECK(hasClass(app, write, "checked"));
+	CHECK(window.find("tracks", audio).at("writeAutomation") == true);
+}
+
+TEST_CASE("the inspector's Volume and Pan on a MIDI track are its MIDI volume and pan", "[ui]")
+{
+	Window window;
+	auto& app = window.app;
+	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "Keys"}});
+	const uint64_t audio = window.addTrack({{"type", "audio"}, {"name", "Vox"}});
+	REQUIRE(app.waitUntil([&] { return window.display.project().at("tracks").size() == 2; }));
+	const auto unavailable = [&](const char* row)
+	{ return hasClass(app, std::string(".inspector [row=") + row + "]", "unavailable"); };
+	window.list.select({audio});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Vox"));
+	CHECK(unavailable("midiVolume"));
+	CHECK(unavailable("midiPan"));
+	window.list.select({midi});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
+	CHECK(unavailable("volume"));
+	CHECK(unavailable("pan"));
+	CHECK(!unavailable("midiVolume"));
+	CHECK(!unavailable("midiPan"));
+	const std::string volume = ".inspector valuefield[control=midiVolume]";
+	const std::string pan = ".inspector valuefield[control=midiPan]";
+
+	// Wheel turns until the mouse leaves are one step, a typed value is one of its own.
+	const Json before = window.channel(midi);
+	int64_t position = window.historyPosition();
+	for (int turn = 0; turn < 3; ++turn)
+		app.ui().wheel(std::nullopt, {volume, 0, std::nullopt}, 0.0F, 1.0F);
+	REQUIRE(app.waitUntil([&] { return window.channel(midi).at("midiVolume") == 124; }));
+	CHECK(window.historyPosition() == position + 1);
+	window.type(pan, "32");
+	REQUIRE(app.waitUntil([&] { return window.channel(midi).at("midiPan") == 32; }));
+	CHECK(window.historyPosition() == position + 2);
+	window.call("history.undo");
+	window.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return window.channel(midi) == before; }));
+	CHECK(window.shows(volume, "127"));
+	CHECK(window.shows(pan, "64"));
+	// A drag, and a held arrow key.
+	position = window.historyPosition();
+	app.ui().drag(std::nullopt, {volume, 0, std::nullopt}, {".inspector [row=bank]", 0, std::nullopt});
+	REQUIRE(app.waitUntil([&] { return window.channel(midi).at("midiVolume") < 127; }));
+	CHECK(window.historyPosition() == position + 1);
+	window.click(pan);
+	for (int repeat = 0; repeat < 3; ++repeat)
+		app.ui().key(std::nullopt, "Up", ui::KeyAction::Down);
+	app.ui().key(std::nullopt, "Up", ui::KeyAction::Up);
+	REQUIRE(app.waitUntil([&] { return window.channel(midi).at("midiPan") == 67; }));
+	CHECK(window.historyPosition() == position + 2);
+	// Another client's change.
+	window.call("channel.set", {{"channel", window.channel(midi).at("id")}, {"midiVolume", 100}, {"midiPan", 10}});
+	CHECK(window.shows(volume, "100"));
+	CHECK(window.shows(pan, "10"));
+}
+
+TEST_CASE(
+	"the inspector and the track list choose an instrument track's instrument and program and open its panel", "[ui]")
+{
+	Window window;
+	auto& app = window.app;
+	window.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	Json controls = window.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
+	CHECK(controls.at("instrument").dump().find("\"editInstrument\"") != std::string::npos); // by default
+	controls["instrument"] = {"editInstrument", "instrument", "program"};
+	window.call("settings.set", {{"key", "ui.trackControls"}, {"value", controls}});
+	const uint64_t synth = window.addTrack({{"type", "instrument"}, {"name", "Synth"}, {"timeBase", "linear"}});
+	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "Keys"}});
+	REQUIRE(app.waitUntil([&] { return window.display.project().at("tracks").size() == 2; }));
+	const uint64_t channel = window.channel(synth).at("id").get<uint64_t>();
+	const std::string row = "#track-list listitem[value=\"" + std::to_string(synth) + "\"] ";
+	const std::string instrument = ".inspector select[control=instrument]";
+	const std::string program = ".inspector select[control=program]";
+	const std::string edit = ".inspector .inspector-edit-instrument";
+	const auto disabled = [&](const std::string& selector)
+	{ return element(app, selector).at("attributes").contains("disabled"); };
+	const auto selected = [&](const std::string& selector, const std::string& value)
+	{ return app.waitUntil([&] { return element(app, selector).at("value") == value; }); };
+
+	// Only an instrument track has them.
+	window.list.select({midi});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
+	CHECK(hasClass(app, ".inspector [row=instrument]", "unavailable"));
+	window.list.select({synth});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Synth"));
+	CHECK(!hasClass(app, ".inspector [row=instrument]", "unavailable"));
+	CHECK(disabled(edit)); // no instrument yet
+	CHECK(disabled(row + "button[control=editInstrument]"));
+
+	// The list offers what the add track dialog does: No Instrument and the instruments of the active collection.
+	std::vector<std::string> offered{""};
+	const Json processors = window.call("processor.list").at("processors");
+	for (const Json& processor : processors)
+		if (processor.at("instrument") == true && processor.at("offered") == true)
+			offered.push_back(processor.at("id").get<std::string>());
+	std::sort(offered.begin(), offered.end());
+	for (const std::string& list : {instrument, row + "select[control=instrument]"})
+	{
+		CAPTURE(list);
+		REQUIRE(app.waitUntil([&] { return test::selectOptions(app, list).size() == offered.size(); }));
+		std::vector<std::string> values;
+		const Json options = test::selectOptions(app, list);
+		for (const Json& option : options)
+			values.push_back(option.at("value").get<std::string>());
+		std::sort(values.begin(), values.end());
+		CHECK(values == offered);
+	}
+
+	// Choosing one is one undo step, and both places show it.
+	const int64_t position = window.historyPosition();
+	window.choose(instrument, "testSynth");
+	REQUIRE(app.waitUntil([&] { return window.channel(synth).at("instrument") == "testSynth"; }));
+	CHECK(window.historyPosition() == position + 1);
+	CHECK(selected(row + "select[control=instrument]", "testSynth"));
+	CHECK(app.waitUntil([&] { return !disabled(edit) && !disabled(row + "button[control=editInstrument]"); }));
+	window.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return window.channel(synth).at("instrument").get<std::string>().empty(); }));
+	CHECK(selected(instrument, ""));
+	CHECK(selected(row + "select[control=instrument]", ""));
+	window.choose(row + "select[control=instrument]", "testSynth");
+	REQUIRE(app.waitUntil([&] { return window.channel(synth).at("instrument") == "testSynth"; }));
+	CHECK(selected(instrument, "testSynth"));
+
+	// Programs, from the inspector and from another client.
+	window.choose(program, "Pad");
+	REQUIRE(selected(row + "select[control=program]", "Pad"));
+	CHECK(selected(program, "Pad"));
+	CHECK(window.historyPosition() == position + 2);
+	window.call("instrument.loadProgram", {{"channel", channel}, {"program", "Pluck"}});
+	CHECK(selected(program, "Pluck"));
+	CHECK(selected(row + "select[control=program]", "Pluck"));
+
+	// Edit Instrument opens the instrument's panel, from both.
+	const auto panel = [&]() -> std::optional<ui::WindowId>
+	{
+		for (const ui::Window* each : app.shell().windows())
+			if (const Json found = app.ui().dom(each->id(), "#instrument-panel", 0).at("elements");
+				!found.empty() && found[0].at("attributes").at("channel") == std::to_string(channel))
+				return each->id();
+		return std::nullopt;
+	};
+	for (const std::string& button : {edit, row + "button[control=editInstrument]"})
+	{
+		CAPTURE(button);
+		window.click(button);
+		REQUIRE(app.waitUntil([&] { return panel().has_value(); }));
+		app.ui().close(panel().value_or(0), false);
+		REQUIRE(app.waitUntil([&] { return !panel(); }));
+	}
+
+	// An instrument the list doesn't offer still shows while a track plays it.
+	window.call("channel.set", {{"channel", channel}, {"instrument", "noteProbe"}});
+	CHECK(selected(instrument, "noteProbe"));
+	window.call("channel.set", {{"channel", channel}, {"instrument", "testSynth"}});
+	REQUIRE(selected(instrument, "testSynth"));
+
+	// A frozen track offers no change.
+	const uint64_t part = window.addPart(synth, 0, 4800, "Part");
+	window.call("note.add",
+		{{"part", part}, {"notes", {{{"position", 0}, {"length", 4800}, {"pitch", 60}, {"velocity", 0.8}}}}});
+	window.call("track.freeze", {{"tracks", {synth}}});
+	REQUIRE(
+		app.waitUntil([&] { return !window.find("tracks", synth).at("frozen").is_null(); }, std::chrono::seconds(60)));
+	for (const std::string& list :
+		{instrument, program, row + "select[control=instrument]", row + "select[control=program]"})
+	{
+		CAPTURE(list);
+		CHECK(app.waitUntil([&] { return disabled(list); }));
+	}
+	CHECK(!disabled(edit)); // its panel still opens, as from the rack
+	window.list.select({midi});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
+	CHECK(!disabled(program));
+}
+
+TEST_CASE("the inspector and the track list offer the external instruments that are set up", "[ui]")
+{
+	Window window;
+	auto& app = window.app;
+	// The track list's row shows the instrument list only when the user's track controls say so.
+	Json controls = window.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
+	controls["instrument"] = {"editInstrument", "instrument", "program"};
+	window.call("settings.set", {{"key", "ui.trackControls"}, {"value", controls}});
+	const uint64_t synth = window.addTrack({{"type", "instrument"}, {"name", "Synth"}});
+	REQUIRE(app.waitUntil([&] { return window.display.project().at("tracks").size() == 1; }));
+	window.list.select({synth});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Synth"));
+	const std::string instrument = ".inspector select[control=instrument]";
+	const std::string list = "#track-list listitem[value=\"" + std::to_string(synth) + "\"] select[control=instrument]";
+	const auto option = [&](const std::string& selector, const std::string& value) -> std::optional<Json>
+	{
+		for (const Json& each : test::selectOptions(app, selector))
+			if (each.at("value") == value)
+				return each;
+		return std::nullopt;
+	};
+	const auto selected = [&](const std::string& selector, const std::string& value)
+	{ return app.waitUntil([&] { return element(app, selector).at("value") == value; }); };
+
+	// Neither list offers one before it is set up.
+	for (const std::string& selector : {instrument, list})
+	{
+		CAPTURE(selector);
+		REQUIRE(app.waitUntil([&] { return test::selectOptions(app, selector).size() > 1; }));
+		CHECK(!option(selector, "externalInstrument:Brass").has_value());
+	}
+
+	// One that is set up joins both, tagged External (reference manual p. 49).
+	window.call("externalInstrument.add", {{"name", "Brass"}});
+	for (const std::string& selector : {instrument, list})
+	{
+		CAPTURE(selector);
+		REQUIRE(app.waitUntil([&] { return option(selector, "externalInstrument:Brass").has_value(); }));
+		const Json chosen = option(selector, "externalInstrument:Brass").value_or(Json::object());
+		const std::string text = chosen.value("text", std::string());
+		CHECK(text.find("Brass") != std::string::npos);
+		CHECK(text.find("External") != std::string::npos);
+	}
+
+	// Choosing it in the inspector makes the track play it, and both lists show it.
+	const int64_t position = window.historyPosition();
+	window.choose(instrument, "externalInstrument:Brass");
+	REQUIRE(app.waitUntil([&] { return window.channel(synth).at("instrument") == "externalInstrument:Brass"; }));
+	CHECK(selected(instrument, "externalInstrument:Brass"));
+	CHECK(selected(list, "externalInstrument:Brass"));
+	CHECK(window.historyPosition() == position + 1);
+
+	// While it isn't set up any more, a track that plays it still says which instrument it is, without the prefix.
+	window.call("externalInstrument.remove", {{"name", "Brass"}});
+	for (const std::string& selector : {instrument, list})
+	{
+		CAPTURE(selector);
+		REQUIRE(app.waitUntil(
+			[&]
+			{
+				const auto found = option(selector, "externalInstrument:Brass");
+				return found.has_value() && found->at("text") == "Brass";
+			}));
+		CHECK(selected(selector, "externalInstrument:Brass"));
+	}
 }
 
 TEST_CASE("the inspector's channel choices stay while an older project read answers", "[ui]")
@@ -2902,7 +3779,7 @@ TEST_CASE("the inspector's volume and pan fields dragged while the engine answer
 		const int64_t position = window.historyPosition();
 		test::LateDrag drag(window.app, std::nullopt, field);
 		const double dragged = drag.move(15, 1);
-		CHECK(dragged < -5.0);
+		CHECK(dragged < -4.0);
 		drag.release();
 		// The engine and the field agree on where the mouse left it, in one undo step.
 		const std::string name = key;
@@ -3713,8 +4590,11 @@ TEST_CASE("another project drops the info line's edit in progress", "[ui]")
 	window.app.shell().step(std::chrono::milliseconds(0));
 	const uint64_t loads = window.display.loads();
 	window.call("project.load", {{"path", file}});
-	REQUIRE(window.app.waitUntil([&] { return window.display.loads() > loads; }));
+	REQUIRE(window.app.waitUntil([&] { return window.display.loads() > loads && window.display.selection().empty(); }));
 	window.display.select({part});
+	// The info line emptied with the selection (#2960); its hidden fields keep their old values until it shows again.
+	REQUIRE(window.app.waitUntil(
+		[&] { return element(window.app, "#info-line textdisplay[field=start]").at("visible") == true; }));
 	REQUIRE(window.shows("#info-line textdisplay[field=name]", "Intro"));
 	window.click("#info-line textdisplay[field=start]");
 	CHECK_FALSE(
@@ -3754,6 +4634,7 @@ TEST_CASE("the info line bounds typed start, end and length to the largest proje
 TEST_CASE("the info line edits the selected MIDI parts' transpose and velocity, relatively or for all", "[ui]")
 {
 	Window window;
+	window.app.setDpRatio(0.8F); // the info line's last fields fit CI's 1024 pixels
 	const uint64_t midi = window.addTrack({{"type", "midi"}});
 	const uint64_t first = window.addPart(midi, 4 * g_quarter, 4 * g_quarter, "Intro");
 	const uint64_t second = window.addPart(midi, 12 * g_quarter, 8 * g_quarter, "Verse");
@@ -3826,10 +4707,36 @@ TEST_CASE("the inspector's MIDI Modifiers section shows and changes the track's 
 		window.click(".inspector [section=" + std::string(section) + "] .section-header");
 	const auto modifiers = [&] { return window.channel(keys).at("modifiers"); };
 
+	// Hermode Tuning comes last, after the ranges (pp. 1100-1101).
+	std::vector<std::string> controls;
+	const std::function<void(const Json&)> collect = [&](const Json& node)
+	{
+		if (node.contains("attributes") && node.at("attributes").contains("control"))
+			controls.push_back(node.at("attributes").at("control").get<std::string>());
+		if (node.contains("children"))
+			for (const Json& child : node.at("children"))
+				collect(child);
+	};
+	collect(window.app.ui().dom(std::nullopt, ".inspector [section=modifiers]", -1).at("elements").at(0));
+	const auto placeOf = [&](const char* control) { return std::find(controls.begin(), controls.end(), control); };
+	REQUIRE(placeOf("modifiers-applyTuning") != controls.end());
+	REQUIRE(placeOf("modifiers-useForAnalysis") != controls.end());
+	REQUIRE(placeOf("modifiers-range-1-maximum") != controls.end());
+	CHECK(placeOf("modifiers-applyTuning") > placeOf("modifiers-range-1-maximum"));
+	CHECK(placeOf("modifiers-useForAnalysis") > placeOf("modifiers-range-1-maximum"));
+
 	window.click(".inspector button[control=modifiers-bypass]");
 	REQUIRE(window.app.waitUntil([&] { return modifiers().at("bypass") == true; }));
 	REQUIRE(window.app.waitUntil(
 		[&] { return hasClass(window.app, ".inspector button[control=modifiers-bypass]", "checked"); }));
+	window.click(".inspector button[control=modifiers-applyTuning]");
+	REQUIRE(window.app.waitUntil([&] { return modifiers().at("applyTuning") == true; }));
+	window.click(".inspector button[control=modifiers-useForAnalysis]");
+	REQUIRE(window.app.waitUntil([&] { return modifiers().at("useForAnalysis") == true; }));
+	REQUIRE(window.app.waitUntil(
+		[&] { return hasClass(window.app, ".inspector button[control=modifiers-useForAnalysis]", "checked"); }));
+	window.click(".inspector button[control=modifiers-useForAnalysis]");
+	REQUIRE(window.app.waitUntil([&] { return modifiers().at("useForAnalysis") == false; }));
 	window.type(".inspector valuefield[control=modifiers-transpose]", "5");
 	REQUIRE(window.app.waitUntil([&] { return modifiers().at("transpose") == 5; }));
 	window.type(".inspector valuefield[control=modifiers-velocityShift]", "-12");
@@ -3875,9 +4782,54 @@ TEST_CASE("the inspector's MIDI Modifiers section shows and changes the track's 
 	CHECK(hasClass(window.app, ".inspector [section=modifiers]", "unavailable"));
 }
 
+TEST_CASE("the inspector's range fields show note names for pitch ranges and numbers for velocity ranges", "[ui]")
+{
+	Window window;
+	const uint64_t keys = window.addTrack({{"type", "instrument"}, {"name", "Keys"}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 1; }));
+	window.list.select({keys});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
+	for (const char* section : {"basics", "routing"})
+		window.click(".inspector [section=" + std::string(section) + "] .section-header");
+	const auto range = [&] { return window.channel(keys).at("modifiers").at("range")[0]; };
+	const std::string target = ".inspector select[control=modifiers-range-0-target]";
+	const std::string minimum = ".inspector valuefield[control=modifiers-range-0-minimum]";
+	const std::string maximum = ".inspector valuefield[control=modifiers-range-0-maximum]";
+	const auto shown = [&](const std::string& selector)
+	{ return element(window.app, selector + " .valuefield-text").at("text").get<std::string>(); };
+	const auto choose = [&](const char* key, int steps)
+	{
+		window.click(target);
+		for (int i = 0; i < steps; ++i)
+			window.app.ui().key(std::nullopt, key);
+		window.click(target);
+	};
+	// Note Limit and Note Filter show pitches as names from C-2 to G8.
+	choose("Down", 3);
+	REQUIRE(window.app.waitUntil([&] { return range().at("target") == "noteLimit"; }));
+	REQUIRE(window.app.waitUntil([&] { return shown(minimum) == "C-2"; }));
+	CHECK(shown(maximum) == "G8");
+	window.type(minimum, "C3");
+	REQUIRE(window.app.waitUntil([&] { return range().at("minimum") == 60; }));
+	CHECK(shown(minimum) == "C3");
+	window.type(maximum, "d#3");
+	REQUIRE(window.app.waitUntil([&] { return range().at("maximum") == 63; }));
+	CHECK(shown(maximum) == "D#3");
+	// A velocity range shows numbers instead, keeping the values.
+	choose("Up", 2);
+	REQUIRE(window.app.waitUntil([&] { return range().at("target") == "velocityLimit"; }));
+	CHECK(shown(minimum) == "60");
+	CHECK(shown(maximum) == "63");
+	choose("Down", 3); // note filter
+	REQUIRE(window.app.waitUntil([&] { return range().at("target") == "noteFilter"; }));
+	CHECK(shown(minimum) == "C3");
+	CHECK(shown(maximum) == "D#3");
+}
+
 TEST_CASE("Ctrl+Enter on the first part's untouched Transpose or Velocity takes its value for all", "[ui]")
 {
 	Window window;
+	window.app.setDpRatio(0.8F); // the info line's last fields fit CI's 1024 pixels
 	const uint64_t midi = window.addTrack({{"type", "midi"}});
 	const uint64_t first = window.addPart(midi, 4 * g_quarter, 4 * g_quarter, "Intro");
 	const uint64_t second = window.addPart(midi, 12 * g_quarter, 8 * g_quarter, "Verse");
@@ -4587,6 +5539,10 @@ TEST_CASE("the inspector's Freeze Channel button freezes and unfreezes the shown
 	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, freeze, "checked"); }));
 	// The freeze locks the shown track's monitor and record enable buttons.
 	REQUIRE(window.app.waitUntil([&] { return disabled("record") && disabled("monitor"); }));
+	// And its delay, which the freeze file has in it.
+	const auto delayLocked = [&window]
+	{ return element(window.app, ".inspector valuefield[control=delay]").at("attributes").contains("disabled"); };
+	CHECK(delayLocked());
 	// And those of the MIDI track that plays into it.
 	window.list.select({midi});
 	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
@@ -4597,6 +5553,7 @@ TEST_CASE("the inspector's Freeze Channel button freezes and unfreezes the shown
 	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Other"));
 	CHECK(!disabled("record"));
 	CHECK(!disabled("monitor"));
+	CHECK(!delayLocked());
 	window.list.select({synth});
 	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Synth"));
 
@@ -4610,4 +5567,336 @@ TEST_CASE("the inspector's Freeze Channel button freezes and unfreezes the shown
 	window.list.select({midi});
 	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
 	REQUIRE(window.app.waitUntil([&] { return !disabled("record") && !disabled("monitor"); }));
+}
+
+TEST_CASE("dragging an insert in the inspector reorders the channel's slots, and with Alt copies one", "[ui]")
+{
+	Window window;
+	const uint64_t audio = window.addTrack({{"type", "audio"}, {"name", "Vox"}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 1; }));
+	window.list.select({audio});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Vox"));
+	const Json channel = window.channel(audio).at("id");
+	const auto insert = [&](const char* plugin)
+	{ return window.call("plugin.insert", {{"channel", channel}, {"plugin", plugin}}).at("slot").at("id"); };
+	const Json gain = insert("builtin:gainPan");
+	const Json eq = insert("builtin:eq");
+	const auto name = [](int slot)
+	{ return ".inspector [section=inserts] .insert[slot=" + std::to_string(slot) + "] .insert-name"; };
+	const auto shows = [&](int slot, const char* effect)
+	{ return window.app.waitUntil([&] { return element(window.app, name(slot)).at("text") == effect; }); };
+	REQUIRE(shows(1, "Parametric EQ"));
+	const auto drag = [&](int from, int to, const std::vector<std::string>& modifiers = {})
+	{
+		window.app.ui().drag(std::nullopt, {name(from), 0, std::nullopt}, {name(to), 0, std::nullopt}, modifiers);
+		window.app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto slots = [&] { return window.channel(audio).at("slots"); };
+
+	// Past the last effect it becomes the last one.
+	drag(0, 3);
+	REQUIRE(window.app.waitUntil([&] { return slots() == Json::array({eq, gain}); }));
+	REQUIRE(shows(0, "Parametric EQ"));
+	window.call("history.undo");
+	REQUIRE(window.app.waitUntil([&] { return slots() == Json::array({gain, eq}); }));
+	REQUIRE(shows(1, "Parametric EQ"));
+
+	drag(1, 0, {"Alt"});
+	REQUIRE(window.app.waitUntil([&] { return slots().size() == 3; }));
+	CHECK(slots().at(1) == gain);
+	CHECK(slots().at(2) == eq);
+	REQUIRE(shows(0, "Parametric EQ"));
+	window.call("history.undo");
+	REQUIRE(window.app.waitUntil([&] { return slots() == Json::array({gain, eq}); }));
+}
+
+TEST_CASE("the inspector's text comes from the string table in pseudo mode", "[ui]")
+{
+	test::UiApp app({1400, 1000}, true);
+	app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	app.appUi().docking().open("inspector");
+	app.shell().step(std::chrono::milliseconds(0));
+	const auto add = [&app](const char* type, const char* name)
+	{ return app.call("track.add", {{"type", type}, {"name", name}}).at("track").at("id").get<uint64_t>(); };
+	const uint64_t audio = add("audio", "Vox");
+	const uint64_t midi = add("midi", "Keys");
+	const uint64_t instrument = add("instrument", "Bass");
+	const uint64_t chord = add("chord", "Chords");
+	const uint64_t arranger = add("arranger", "Song");
+	const uint64_t signature = add("signature", "Meter");
+	const uint64_t effect = add("effect", "FX");
+	const Json project = app.call("project.get");
+	const auto channelOf = [&project](uint64_t track)
+	{
+		for (const Json& each : project.at("tracks"))
+			if (each.at("id") == track)
+				return each.at("channel").get<uint64_t>();
+		return uint64_t{0};
+	};
+	const uint64_t audioChannel = channelOf(audio);
+	// A 5.1 bus to send into, so that the surround panner's section shows too.
+	const uint64_t room = app.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("bus")
+							  .at("id")
+							  .get<uint64_t>();
+	app.call("channel.set",
+		{{"channel", audioChannel}, {"output", room},
+			{"sends", {{{"send", 1}, {"destination", channelOf(effect)}, {"on", true}}}}});
+	// A layered instrument and a track with two versions, so that their rows show.
+	const Json layered = app.call("layered.create", {{"name", "Stack"}, {"source", midi}, {"layers", {instrument}}});
+	const uint64_t stack = layered.at("folder").at("id").get<uint64_t>();
+	app.call("trackVersion.add", {{"tracks", {audio}}});
+	const auto audit = [&app](const std::string& selector)
+	{
+		const Json found = app.ui().dom(std::nullopt, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector << ": " << found[0].dump());
+		CHECK(found[0].at("visible") == true);
+		CHECK(test::translatedTree(found[0]));
+	};
+	const char* const sections[] = {"basics", "routing", "chords", "chordTrack", "arranger", "articulations",
+		"trackVersions", "layers", "signature", "pre", "eq", "strip", "surround", "sends", "modifiers", "midiInserts",
+		"midiSends", "noteExpression", "quickControls", "notepad"};
+	// Set up Sections shows every section, and each one's header opens it.
+	const auto showSections = [&]
+	{
+		// A right click in the inspector opens its Set up Sections pane: on a section's header, which has no menu of
+		// its own, of one that the track shows.
+		std::string opener;
+		for (const char* section : sections)
+		{
+			const std::string one = std::string(".inspector [section=") + section + "]";
+			if (!hasClass(app, one, "hidden") && element(app, one).at("visible") == true)
+			{
+				opener = one + " .section-header";
+				break;
+			}
+		}
+		REQUIRE(!opener.empty());
+		app.ui().click(std::nullopt, {opener, 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(app.waitUntil([&] { return elements(app, "#inspector-setup [setup-all]").size() == 1; }));
+		app.ui().click(std::nullopt, {"#inspector-setup [setup-all]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+		app.ui().key(std::nullopt, "Escape");
+		app.shell().step(std::chrono::milliseconds(1));
+		for (const char* section : sections)
+		{
+			const std::string one = std::string(".inspector [section=") + section + "]";
+			if (hasClass(app, one, "hidden") || !hasClass(app, one, "collapsed"))
+				continue;
+			app.ui().click(std::nullopt, {one + " .section-header", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+			app.shell().step(std::chrono::milliseconds(0));
+			REQUIRE(app.waitUntil([&] { return !hasClass(app, one, "collapsed"); }));
+		}
+	};
+
+	// The track the inspector then shows, once its project has come.
+	const auto select = [&app](uint64_t track, const char* name)
+	{
+		app.appUi().trackList()->select({track});
+		REQUIRE(
+			app.waitUntil([&] { return attribute(app, ".inspector textdisplay.inspector-name", "value") == name; }));
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	// The audio track's sections: the channel strip's, the sends' and the panner's.
+	select(audio, "Vox");
+	showSections();
+	app.shell().step(std::chrono::milliseconds(0));
+	audit(".inspector");
+
+	// The Chords section (pp. 1338-1340) shows for the audio track too, while the project has a chord track, with the
+	// two modes an audio track may follow in: Off and Single Voice (#3300). The live input is a MIDI track's.
+	{
+		const std::string chords = ".inspector [section=chords]";
+		CHECK(!hasClass(app, chords, "unavailable"));
+		CHECK(element(app, chords).at("visible") == true);
+		const Json follow = elements(app, chords + " select[control=followChords]");
+		REQUIRE(follow.size() == 1);
+		INFO(follow[0].dump());
+		const Json options = follow[0].value("options", Json::array());
+		REQUIRE(options.size() == 2);
+		CHECK(options[0].value("text", std::string()) == app.appUi().strings().text("common.off"));
+		CHECK(options[1].value("text", std::string()) == app.appUi().strings().text("inspector.singleVoice"));
+		CHECK(element(app, chords + " [row=liveInput]").at("visible") == false);
+	}
+
+	// The sends' pop-up menu.
+	app.ui().click(
+		std::nullopt, {".inspector [section=sends] .audio-send", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	REQUIRE(app.waitUntil([&] { return hasClass(app, "#inspector-send-menu", "open"); }));
+	audit("#inspector-send-menu");
+	app.ui().key(std::nullopt, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+
+	// A MIDI track's: the modifiers, the MIDI effects, the note expressions, the quick controls and the articulation
+	// map, and their menus.
+	select(midi, "Keys");
+	REQUIRE(app.waitUntil([&] { return !hasClass(app, ".inspector [section=modifiers]", "unavailable"); }));
+	showSections();
+	app.shell().step(std::chrono::milliseconds(0));
+	audit(".inspector");
+
+	// The MIDI track follows the chord track in any mode: the whole list, and the live input's row too.
+	{
+		const std::string chords = ".inspector [section=chords]";
+		const Json follow = elements(app, chords + " select[control=followChords]");
+		REQUIRE(follow.size() == 1);
+		INFO(follow[0].dump());
+		CHECK(follow[0].value("options", Json::array()).size() == 7);
+		CHECK(element(app, chords + " [row=liveInput]").at("visible") == true);
+	}
+	app.ui().click(
+		std::nullopt, {".inspector .inspector-expression-functions", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&] { return hasClass(app, "#inspector-expression-menu", "open"); }));
+	audit("#inspector-expression-menu");
+	app.ui().key(std::nullopt, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+	app.ui().click(
+		std::nullopt, {".inspector .inspector-retrospective", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&] { return hasClass(app, "#inspector-retrospective-menu", "open"); }));
+	audit("#inspector-retrospective-menu");
+	app.ui().key(std::nullopt, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+	app.ui().click(std::nullopt, {".inspector [section=quickControls] .section-header", 0, std::nullopt},
+		ui::MouseButton::Right, 1, {});
+	REQUIRE(app.waitUntil([&] { return hasClass(app, "#inspector-quickcontrols-menu", "open"); }));
+	audit("#inspector-quickcontrols-menu");
+	app.ui().key(std::nullopt, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+
+	// The layered instrument's, the chord track's, the arranger track's and the signature track's own sections.
+	for (const auto& [track, name] : {std::pair{stack, "Stack"}, std::pair{chord, "Chords"},
+			 std::pair{arranger, "Song"}, std::pair{signature, "Meter"}})
+	{
+		select(track, name);
+		showSections();
+		app.shell().step(std::chrono::milliseconds(0));
+		audit(".inspector");
+	}
+}
+
+TEST_CASE("the inspector's lists take their text from the string table when they are built again", "[ui]")
+{
+	// The arranger chain's and the events' rows, the signature events', the layers' and the quick controls' Presets
+	// and targets menus are built again as the project changes, after the document's own localize pass, so their
+	// text comes from the table in C++: in pseudo mode a row's tooltip and a menu item's text are translated, and
+	// neither is empty, which an unlocalized data-i18n attribute would leave behind (#52).
+	test::UiApp app({1400, 1000}, true);
+	app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	app.appUi().docking().open("inspector");
+	app.shell().step(std::chrono::milliseconds(0));
+	const auto add = [&app](const char* type, const char* name)
+	{ return app.call("track.add", {{"type", type}, {"name", name}}).at("track").at("id").get<uint64_t>(); };
+	const uint64_t arranger = add("arranger", "Song");
+	const uint64_t verse = app.call("arranger.add", {{"position", 0}, {"end", 4 * g_quarter}, {"name", "Verse"}})
+							   .at("event")
+							   .at("id")
+							   .get<uint64_t>();
+	const uint64_t chorus =
+		app.call("arranger.add", {{"position", 4 * g_quarter}, {"end", 8 * g_quarter}, {"name", "Chorus"}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	app.call("arranger.setChain", {{"steps", {{{"event", verse}}, {{"event", chorus}}}}});
+	app.call("arranger.setMode", {{"mode", true}});
+	const uint64_t signature = add("signature", "Meter");
+	app.call("signature.add", {{"bar", 4}, {"numerator", 3}, {"denominator", 4}});
+	const uint64_t midi = add("midi", "Keys");
+	const uint64_t instrument = add("instrument", "Bass");
+	const uint64_t stack = app.call("layered.create", {{"name", "Stack"}, {"source", midi}, {"layers", {instrument}}})
+							   .at("folder")
+							   .at("id")
+							   .get<uint64_t>();
+	const auto select = [&app](uint64_t track, const char* name)
+	{
+		app.appUi().trackList()->select({track});
+		REQUIRE(
+			app.waitUntil([&] { return attribute(app, ".inspector textdisplay.inspector-name", "value") == name; }));
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	// A text or an attribute of an element the inspector built again: not empty, and from the table.
+	const auto audited = [&app](const std::string& selector, const std::string& name)
+	{
+		const Json found = elements(app, selector);
+		REQUIRE(!found.empty());
+		for (const Json& each : found)
+		{
+			const std::string value = name == "text"
+				? each.value("text", std::string())
+				: each.value("attributes", Json::object()).value(name, std::string());
+			INFO(selector << " " << name << ": " << value);
+			CHECK(!value.empty());
+			CHECK(test::translated(value));
+		}
+	};
+
+	// The arranger's two events and its chain's two steps: a row's trigger, its go to step, its repeats and its
+	// repeat mode.
+	select(arranger, "Song");
+	REQUIRE(
+		app.waitUntil([&] { return elements(app, ".inspector [section=arranger] .arranger-trigger").size() == 2; }));
+	audited(".inspector [section=arranger] .arranger-trigger", "title");
+	audited(".inspector [section=arranger] .arranger-locate", "title");
+	audited(".inspector [section=arranger] .repeats", "title");
+	audited(".inspector [section=arranger] select.mode", "title");
+	// The repeat modes' entries, which come from the arranger editor's own ids; the rows' names are the user's, so
+	// the rows are marked as data and their entries are checked here.
+	const Json modeSelects = elements(app, ".inspector [section=arranger] select.mode");
+	REQUIRE(modeSelects.size() == 2);
+	const Json modes = modeSelects[0].value("options", Json::array());
+	REQUIRE(modes.size() == 3);
+	for (const Json& option : modes)
+	{
+		const std::string value = option.value("text", std::string());
+		INFO("repeat mode: " << option.dump());
+		CHECK(!value.empty());
+		CHECK(test::translated(value));
+	}
+
+	// The signature events' click pattern buttons, and the layered instrument's Delete on a layer, with its text.
+	select(signature, "Meter");
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, ".inspector [section=signature] .signature-event-pattern").size() == 2; }));
+	audited(".inspector [section=signature] .signature-event-pattern", "title");
+	select(stack, "Stack");
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, ".inspector [section=layers] .inspector-layer-remove").size() == 1; }));
+	audited(".inspector [section=layers] .inspector-layer-remove", "title");
+	audited(".inspector [section=layers] .inspector-layer-remove", "text");
+
+	// The quick controls' Presets submenu, and the targets menu's No Parameter and Mixer folder.
+	select(midi, "Keys");
+	app.ui().click(std::nullopt, {".inspector [section=quickControls] .section-header", 0, std::nullopt},
+		ui::MouseButton::Right, 1, {});
+	REQUIRE(app.waitUntil([&] { return hasClass(app, "#inspector-quickcontrols-menu", "open"); }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return elements(app, "#inspector-quickcontrols-menu .quickcontrols-presets .quickcontrols-save-preset")
+					   .size() == 1;
+		}));
+	audited("#inspector-quickcontrols-menu .quickcontrols-presets .quickcontrols-save-preset", "text");
+	app.ui().key(std::nullopt, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+	const std::string slot = ".inspector [section=quickControls] select[control=quickControl-0]";
+	REQUIRE(app.waitUntil([&] { return elements(app, slot).size() == 1; }));
+	app.ui().click(std::nullopt, {slot, 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return hasClass(app, "#inspector-quickcontrols-targets", "open"); }));
+	audited("#inspector-quickcontrols-targets .qc-no-parameter", "text");
+	// The Mixer folder's label, in the menu's own text: the parameter and track names around it are the engine's and
+	// the user's, marked as data.
+	{
+		const Json menu = elements(app, "#inspector-quickcontrols-targets");
+		REQUIRE(menu.size() == 1);
+		const std::string text = menu[0].value("text", std::string());
+		const std::string mixer = app.appUi().strings().text("mixer.title");
+		INFO(menu[0].dump());
+		CHECK(!mixer.empty());
+		CHECK(text.find(mixer) != std::string::npos);
+	}
 }

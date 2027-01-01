@@ -29,14 +29,14 @@ project or undo.
 | Time Warp (`timeWarp`) | Free Warp: a warp marker on the audio event there | Warp Grid: the musical position pressed plays where it is released; Free Warp: a warp marker moved there ([time-warp.md](time-warp.md)) | | pp. 1465-1467 |
 | Color (`color`) | Gives the event the tool's color, or the selection if the event is in it; Alt takes the event's color; Ctrl/Cmd opens the Choose Event Color pane for it ([colors.md](colors.md)) | | | pp. 114-115 |
 
-- **Modes.** The object selection tool sizes normally or with sizing moves contents (`setSizingMovesContents`);
-  sizing applies time stretch waits for time stretching (M11). The line tool has the modes line, parabola, sine,
+- **Modes.** The object selection tool sizes normally, with sizing moves contents or with sizing applies time stretch
+  (`setSizing`, [parts-and-events.md](parts-and-events.md)). The line tool has the modes line, parabola, sine,
   triangle and square (`setLineMode`, the root's attribute `line-mode`); it draws on automation tracks
   ([automation-tracks.md](automation-tracks.md)), as do the object selection, draw and erase tools there, and does
-  nothing on parts and events. The play tool has the modes play and
-  scrub (`setPlayMode`, the root's attribute `play-mode`). The time warp tool has the modes Warp Grid, Warp Grid
-  (musical events follow) and Free Warp (`setWarpMode`, the root's attribute `warp-mode`: `warpGrid`,
-  `warpGridFollow`, `freeWarp`).
+  nothing on parts and events. The range selection tool selects a range of one automation track there. The play tool
+  has the modes play and scrub (`setPlayMode`, the root's attribute `play-mode`). The time warp tool has the modes
+  Warp Grid, Warp Grid (musical events follow) and Free Warp (`setWarpMode`, the root's attribute `warp-mode`:
+  `warpGrid`, `warpGridFollow`, `freeWarp`).
 - **Draw** makes MIDI parts on MIDI and instrument tracks and audio parts on audio tracks
   ([audio-parts.md](audio-parts.md)). A drag's ends snap.
 - **Play** auditions the pressed audio track from where it presses until the mouse is released, past its channel and
@@ -75,6 +75,8 @@ project or undo.
   `ui.zoomToolHorizontalOnly` is on (Zoom Tool Standard Mode: Horizontal Zooming Only, pp. 101, 1602; default on, on
   the Preferences dialog's Editing - Zoom page). Off, it zooms the track heights too, so that the tracks it spans fill
   the lanes' height, scrolled to its top, in one step of the zoom history. The display follows `settings.changed`.
+  The audio part editor's Zoom tool follows the same setting for its lanes
+  ([audio-part-editor.md](audio-part-editor.md)).
 
 ## Tool modifiers
 
@@ -88,6 +90,7 @@ default. A modifier applies when exactly its keys are held. The display reads th
 | `dragDrop.constraintDirection` | Ctrl | A drag of events goes only across or only up and down, whichever way the mouse went further |
 | `dragDrop.copy` | Alt | A drag of events copies them |
 | `dragDrop.sharedCopy` | Alt+Shift | A drag of MIDI parts makes shared copies |
+| `select.slipContent` | Ctrl+Alt | A drag of events slips their content under their borders ([parts-and-events.md](parts-and-events.md), p. 273) |
 | `select.splitEvent` | Alt | A click with the object selection tool splits the event |
 | `select.setCursorPosition` | Alt+Shift | A click with the object selection tool moves the project cursor there |
 | `sizeObjects.disableSnapping` | Ctrl | Resizing at an event's lower corner doesn't snap |
@@ -97,7 +100,8 @@ default. A modifier applies when exactly its keys are held. The display reads th
 | `range.selectFullVertical` | Alt+Shift | A range takes every track |
 | `range.audioSegmentEditing` | Ctrl+Shift | With the range tool, a click or drag encompasses whole audio segments, and dragging a range's start or end moves it to a segment's start or end |
 
-The reference's other modifiers belong to features that come later (slip contents, time warp, trim, the info line).
+The reference's other modifiers belong to features that come later (slipping a selection range's content, time warp,
+trim, the info line).
 
 ## Toolbar and keys
 
@@ -119,7 +123,8 @@ toolbar, around at the ends) and `tool.combineSelectionTools` Alt+Shift+1.
 A tool chosen with one of these commands, by its key or from Lua's `gnubase.ui.command`, shows its name for a
 moment over the event display (p. 1602): `#tool-notification`, a `<notification>` ([widgets.md](widgets.md)), also
 "Combine Selection Tools On" or "Off". The user setting `ui.toolSwitchNotification` (default on) switches it off.
-The toolbar's buttons and the toolbox show none.
+The toolbar's buttons and the toolbox show none. The audio part editor's zone binds the same tool keys, F9 and F10
+and Alt+Shift+1 for its own tools ([audio-part-editor.md](audio-part-editor.md)).
 
 ## Toolbox and context menu
 
@@ -147,7 +152,8 @@ setting, and the widget library opens the one the keys ask for ([widgets.md](wid
 
 The key editor (and with it the drum editor), the audio part editor and the sample editor have toolboxes of their own,
 `#key-editor-toolbox`, `#ape-toolbox` and `#se-toolbox`, with their toolbars' tools; a right click in each display opens
-the toolbox by the same setting. `ui::Toolbox` (`src/ui/toolbox.h`) builds the menu and follows the setting for all of
+the toolbox by the same setting, and the key editor's other right click its note context menu
+([key-editor.md](key-editor.md)). `ui::Toolbox` (`src/ui/toolbox.h`) builds the menu and follows the setting for all of
 them ([key-editor.md](key-editor.md), [audio-part-editor.md](audio-part-editor.md),
 [sample-editor.md](sample-editor.md)).
 
@@ -160,7 +166,7 @@ RmlUi's `cursor` property; the pointers are SVG files in `resources/cursors` ([s
 | `pointer` | Where | Pointer |
 |---|---|---|
 | `objectSelection`, `comp`, `color` | The object selection, comp and color tools | The OS's arrow |
-| `resize` | The object selection tool at an event's lower left or right corner (the lower half of its lane), where a drag resizes it (6 dp, on events wider than 18 dp), except the repeat handle, and except with Ctrl or Shift held unless they are a tool modifier (they add to the selection then); the rest of the edge acts on the event's middle | `resize` |
+| `resize` | The object selection tool at an event's lower left or right corner (the lower half of its lane), where a drag resizes it (6 dp, on events wider than 18 dp), except the repeat handle, and except with Ctrl or Shift held unless they are a tool modifier (they add to the selection then); the rest of the edge acts on the event's middle. Also elsewhere on an event with the tool modifier Slip Event Content held, where a drag moves its content across | `resize` |
 | `repeat` | The object selection tool over the repeat handle in the middle of an event's right border, on lanes at least 80 dp high, or with Alt at the last selected event's lower right corner, where a drag repeats the selection ([parts-and-events.md](parts-and-events.md), p. 271) | The OS's pointing hand |
 | `copy` | The object selection tool on an event with the copy tool modifier (Alt) held, where a press drags it and the drag copies it (p. 270); where Alt is also Split Event's, the copy pointer wins over the split one, as a press drags. Also inside a selection range on one of its tracks with Alt, where a press drags its contents and the drag copies them (p. 291) | `copy`, an arrow with a plus |
 | `split` | The object selection tool on an event with the tool modifier Split Event held and the copy modifier not, e.g. remapped, where a click splits it (p. 268) | `tool-split` |

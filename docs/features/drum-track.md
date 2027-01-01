@@ -70,7 +70,8 @@ How it plays:
   noise comes from a generator of its own, seeded by the pad, so every render is the same (rule 6).
 - Samples are read between frames (linear) at the sample's own rate whatever the project's, unchanged at no tuning.
   They load as a sampler's do (#1122): the sample loader reads them on its own thread, a pad plays its sample before,
-  or nothing, until it is read, and offline renders wait for them ([sampler-track.md](sampler-track.md)).
+  or nothing, until it is read, and offline renders wait for them and fail naming a sample that couldn't be read
+  (#3222, [sampler-track.md](sampler-track.md)).
 - The 2432 pad parameters are more than the 1024 events of a block, so the automation player has lanes only for the
   pad parameters that have automation and for the global ones. The others reach the drum machine with its samples
   (`DrumMachine::setPadValues`, a lock-free snapshot), whenever the channel's values change. Events for a pad
@@ -110,12 +111,13 @@ a hint and Add Drum Track (`#drum-add-track`, p. 146), which opens the Add Track
   input transformer, MIDI modifiers and MIDI effects would make of the note (#1614). The note ends where the button
   goes up, also outside the panel, when the mouse leaves the window, and when the panel goes, as the key editor's
   keyboard's does. It opens on the third group, with the kick.
-- **Pad tools**, in the toolbar too: the selected pad's name (`#drum-pad-name`, Rename Pad when Enter is pressed or the
-  field loses the focus), Set Color (`#drum-pad-color`, a drop-down list of No Color and the project's color set, the 16
-  colors of the factory set in a new project, [colors.md](colors.md), and a color the set doesn't have, from a track
-  preset of another project or a set edited since, as an option of its own named by its code), Load (`#drum-load`, a
-  file dialog, then `drum.loadPad` with `path`), Copy, Cut, Paste (`drum.copyPad`) and Reset (`drum.resetPad`). A file
-  dropped on a pad loads onto that pad, elsewhere on the panel onto the selected one.
+- **Pad tools**, in the toolbar too: the selected pad's name (`#drum-pad-name`, Rename Pad when Enter is pressed, which
+  leaves the field, or it loses the focus; Escape leaves it without a new name), Set Color (`#drum-pad-color`, a
+  drop-down list of No Color and the project's color set, the 16 colors of the factory set in a new project,
+  [colors.md](colors.md), and a color the set doesn't have, from a track preset of another project or a set edited
+  since, as an option of its own named by its code), Load (`#drum-load`, a file dialog, then `drum.loadPad` with
+  `path`), Copy, Cut, Paste (`drum.copyPad`) and Reset (`drum.resetPad`). A file dropped on a pad loads onto that pad,
+  elsewhere on the panel onto the selected one.
 - **Page**: the Instrument page has a control per parameter of the selected pad (`[parameter]`,
   `#drum-parameter-<id>`), the Delay and Reverb pages the global ones: a toggle, a drop-down list or a value field,
   each gesture one undo step (`parameter.set` through `EngineBinding::sendStep`).
@@ -152,4 +154,5 @@ allocating; `tests/drummachine_ui_tests.cpp` drives the panel (following the sel
 own, groups, pages, controls, playing a pad with a click and ending its note outside the panel, outside its window and
 with the panel, a color outside the set, saving and loading track presets, renaming, coloring, copying (a synth pad's
 copy shown by the sound it was copied from), cutting, pasting, resetting and dropping a file on a pad) and the Add Track
-dialog's Drum page, from the Project menu's command and from the empty panel.
+dialog's Drum page, from the Project menu's command and from the empty panel. It also audits the panel, its editing
+pages and the empty state in pseudo mode.

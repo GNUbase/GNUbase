@@ -10,6 +10,7 @@
 #include "engine/engine.h"
 #include "platform/hosttime.h"
 #include "platform/midi/dummyport.h"
+#include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/canvas.h"
 #include "ui/docking.h"
@@ -27,6 +28,7 @@
 #include <SDL3/SDL.h>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
@@ -57,6 +59,13 @@ namespace
 	{
 		explicit Fixture(std::vector<std::unique_ptr<midi::Backend>> backends = midi::makeBackends())
 			: app({1200, 800}, std::move(backends))
+		{
+			init();
+		}
+
+		explicit Fixture(bool pseudoLocalized) : app({1200, 800}, pseudoLocalized) { init(); }
+
+		void init()
 		{
 			display = &app.appUi().showProject();
 			test::Audio sine;
@@ -300,6 +309,33 @@ TEST_CASE("the sampler panel shows the selected sampler track and sets its param
 	// A loop mode shows the loop.
 	f.set("Loop mode", 1.0);
 	REQUIRE(f.app.waitUntil([&] { return !f.has(".sampler-loop", "off"); }));
+}
+
+TEST_CASE("the sampler panel's controls follow the automation", "[ui]")
+{
+	Fixture f;
+	const Json lane = f.app
+						  .call("automationLane.add",
+							  {{"track", f.track}, {"target", {{"type", "instrument"}, {"parameter", f.id("Glide")}}}})
+						  .at("lane")
+						  .at("id");
+	const double value = f.parameter("Glide");
+	f.app.call("automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", value}, {"shape", "step"}},
+					{{"position", 1920}, {"value", value + 1.0}, {"shape", "step"}}}}});
+	f.open();
+	const std::string control = f.control("Glide");
+	const auto shows = [&](double expected)
+	{
+		return f.app.waitUntil(
+			[&] { return std::abs(test::controlValue(f.app, std::nullopt, control) - expected) < 1e-3; });
+	};
+	CHECK(shows(value));
+	f.app.call("transport.locate", {{"position", 96000}});
+	CHECK(shows(value + 1.0));
+	CHECK(f.parameter("Glide") == value);
 }
 
 TEST_CASE("Quality and Turntable are disabled while Warp is on", "[ui]")
@@ -1089,11 +1125,10 @@ TEST_CASE("the sampler panel's Undo and Redo move only its own settings steps", 
 	REQUIRE(f.app.waitUntil([&] { return enabled("#sampler-undo"); }));
 }
 
-TEST_CASE("the sampler panel's envelope editors add, move, and remove nodes and set the sustain node", "[ui]")
+TEST_CASE("the sampler panel's envelope editors add and move nodes", "[ui]")
 {
-	// Reference manual pp. 722-727 (#1122): a double-click on the curve adds a node, a drag moves it and the nodes
-	// after it, the graph's context menu makes it the sustain node and a double-click on a node takes it away (but not
-	// the sustain node), each one undo step through sampler.envelope.
+	// Reference manual pp. 722-727 (#1122): a double-click on the curve adds a node, and a drag moves it and the nodes
+	// after it, each one undo step through sampler.envelope.
 	Fixture f;
 	f.app.setDpRatio(1.0F);
 	f.open();
@@ -1157,6 +1192,23 @@ TEST_CASE("the sampler panel's envelope editors add, move, and remove nodes and 
 	CHECK(f.parameter("Pitch envelope node 3 time") > 0.95);
 	CHECK(steps() == before + 3);
 	REQUIRE(f.app.waitUntil([&] { return std::abs(attribute(2, "time") - (0.55 * span)) < 0.03; }));
+}
+
+TEST_CASE("the sampler panel's envelope editors set and remove nodes and drag the amp envelope's sustain node", "[ui]")
+{
+	// Reference manual pp. 722-727 (#1122): the graph's context menu makes a node the sustain node, a double-click on
+	// a node takes it away (but not the sustain node), each one undo step through sampler.envelope, and a drag of the
+	// amp envelope's sustain node moves the Decay and the Sustain.
+	Fixture f;
+	f.app.setDpRatio(1.0F);
+	f.open();
+	Json nodes = Json::array();
+	for (const auto& [time, level] : {std::pair{0.0, 0.0}, {0.0, 1.0}, {0.61875, 0.25}, {1.01875, 0.5}})
+		nodes.push_back({{"time", time}, {"level", level}});
+	f.app.call("sampler.envelope", {{"track", f.track}, {"envelope", "pitch"}, {"nodes", nodes}, {"sustain", 1}});
+	f.click("#sampler-envelope-toggle-pitch");
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".sampler-node-dot").size() == 4; }));
+	const auto steps = [&] { return f.app.call("history.get").at("steps").size(); };
 
 	// A right click on a node opens the graph's context menu, whose Set Sustain Node makes it the sustain node.
 	const auto setSustain = [&](int index)
@@ -1292,6 +1344,42 @@ TEST_CASE("the sampler panel's envelope editors select nodes, move them together
 	type("#sampler-envelope-level-pitch", "50");
 	REQUIRE(f.app.waitUntil([&] { return node(3, "level") > 0.45; }));
 	CHECK_THAT(node(3, "level"), WithinAbs(0.5, 0.002));
+}
+
+TEST_CASE("the sampler panel's envelope editors select with the keyboard, delete nodes and copy, paste and invert them",
+	"[ui]")
+{
+	// Reference manual pp. 725-727 (#1122): Mod+A selects all the nodes and the arrow keys step from one to the next,
+	// Delete takes the selected nodes away (the sustain node and the first node stay, and with Fixed Mode off the nodes
+	// after close the gap), and the context menu copies, pastes and inverts the selected nodes' levels.
+	Fixture f;
+	f.app.setDpRatio(1.0F);
+	f.open();
+	Json nodes = Json::array();
+	for (const auto& [time, level] : {std::pair{0.0, 0.0}, {0.1, 1.0}, {0.5, 0.5}, {0.75, 0.5}, {0.8, 0.2}})
+		nodes.push_back({{"time", time}, {"level", level}});
+	f.app.call("sampler.envelope", {{"track", f.track}, {"envelope", "pitch"}, {"nodes", nodes}, {"sustain", 1}});
+	f.click("#sampler-envelope-toggle-pitch");
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".sampler-node-dot").size() == 5; }));
+	const Json graph = f.box("#sampler-envelope-plot-pitch");
+	const auto at = [&](double time, double level)
+	{
+		return ui::Point{static_cast<int>(graph.at("x").get<double>() + (graph.at("width").get<double>() * time)),
+			static_cast<int>(graph.at("y").get<double>() + (graph.at("height").get<double>() * (1.0 - level)))};
+	};
+	const auto dot = [](int index) { return of(".sampler-node-dot[node=\"" + std::to_string(index) + "\"]"); };
+	const auto selected = [&]
+	{
+		std::vector<int> result;
+		for (const Json& each : f.elements(".sampler-node.selected .sampler-node-dot"))
+			result.push_back(std::stoi(each.at("attributes").value("node", "-1")));
+		return result;
+	};
+	const auto node = [&](int index, const char* what)
+	{ return f.parameter("Pitch envelope node " + std::to_string(index) + " " + what); };
+	using Nodes = std::vector<int>;
+	// Fixed Mode is on for the delete below, which turns it off to close the gap.
+	f.click("#sampler-envelope-fixed-pitch");
 
 	// Mod+A selects all the nodes, the arrow keys step from one to the next.
 	f.app.ui().click(std::nullopt, {"", 0, at(0.9, 0.9)}, ui::MouseButton::Left, 1, {});
@@ -1338,25 +1426,27 @@ TEST_CASE("the sampler panel's envelope editors select nodes, move them together
 
 namespace
 {
-	// The pitch envelope's graph open in the sampler panel with nodes at 0, 0.1 (the sustain node), 0.3, 0.5 and 0.7 s,
-	// and what the envelope editors' tests read and click: where a time and level are, a node's dot, the nodes
-	// selected, a node's values and the graph's context menu.
+	// The pitch envelope's graph open in the sampler panel with five nodes at 0, 0.1 (the sustain node), 0.3, 0.5
+	// and 0.7 s by default, and what the envelope editors' tests read and click: where a time and level are, a node's
+	// dot, the nodes selected, a node's values and the graph's context menu.
 	struct EnvelopeRig
 	{
 		Fixture f;
 		Json graph;
 
-		EnvelopeRig()
+		explicit EnvelopeRig(const std::vector<std::pair<double, double>>& points = {{0.0, 0.0}, {0.1, 1.0}, {0.3, 0.6},
+								 {0.5, 0.4}, {0.7, 0.2}},
+			int sustain = 1)
 		{
 			f.app.setDpRatio(1.0F);
 			f.open();
 			Json nodes = Json::array();
-			for (const auto& [time, level] : {std::pair{0.0, 0.0}, {0.1, 1.0}, {0.3, 0.6}, {0.5, 0.4}, {0.7, 0.2}})
+			for (const auto& [time, level] : points)
 				nodes.push_back({{"time", time}, {"level", level}});
-			f.app.call(
-				"sampler.envelope", {{"track", f.track}, {"envelope", "pitch"}, {"nodes", nodes}, {"sustain", 1}});
+			f.app.call("sampler.envelope",
+				{{"track", f.track}, {"envelope", "pitch"}, {"nodes", nodes}, {"sustain", sustain}});
 			f.click("#sampler-envelope-toggle-pitch");
-			REQUIRE(f.app.waitUntil([&] { return f.elements(".sampler-node-dot").size() == 5; }));
+			REQUIRE(f.app.waitUntil([&] { return f.elements(".sampler-node-dot").size() == points.size(); }));
 			graph = f.box("#sampler-envelope-plot-pitch");
 		}
 
@@ -1423,17 +1513,12 @@ TEST_CASE("a drag of several selected envelope nodes keeps them selected when th
 	REQUIRE(f.app.waitUntil([&] { return rig.selected() == std::vector<int>{3}; }));
 }
 
-TEST_CASE("the sampler panel's envelope editors replace, duplicate, reverse and delete nodes and paste before the "
-		  "sustain node",
-	"[ui]")
+TEST_CASE("the sampler panel's envelope editors replace nodes", "[ui]")
 {
 	// Reference manual pp. 725-727 (#1122): Replace stretches or compresses the copied nodes to the time range of the
-	// selection, Duplicate puts the nodes after themselves, Reverse Times refuses when unselected nodes would change
-	// places, Delete with Fixed Mode on leaves the nodes after it where they are, and a paste before the sustain node
-	// leaves it on its node.
+	// selection.
 	EnvelopeRig rig;
 	auto& f = rig.f;
-	using Nodes = std::vector<int>;
 	const auto count = [&] { return f.parameter("Pitch envelope node count"); };
 
 	// Replace with a clipboard longer than the selection: nodes 2 to 4 (0.4 s long) go into 2 and 3 (0.2 s).
@@ -1460,9 +1545,16 @@ TEST_CASE("the sampler panel's envelope editors replace, duplicate, reverse and 
 	CHECK_THAT(rig.node(2, "level"), WithinAbs(0.4, 0.001));
 	CHECK_THAT(rig.node(5, "time"), WithinAbs(0.7, 0.001));
 	CHECK_THAT(rig.node(5, "level"), WithinAbs(0.2, 0.001));
+}
 
-	// Reverse Times refuses when node 4, which isn't selected, would change places with node 3; with the nodes 3 and 4
-	// it swaps their levels.
+TEST_CASE("the sampler panel's envelope editors reverse times", "[ui]")
+{
+	// Reference manual pp. 725-727 (#1122): Reverse Times refuses when unselected nodes would change places; with the
+	// nodes 3 and 4 it swaps their levels.
+	EnvelopeRig rig({{0.0, 0.0}, {0.1, 1.0}, {0.3, 0.4}, {0.4, 0.4}, {0.5, 0.2}, {0.7, 0.2}});
+	auto& f = rig.f;
+
+	// Reverse Times refuses when node 4, which isn't selected, would change places with node 3.
 	rig.select({2, 3, 5});
 	rig.menu(EnvelopeRig::dot(2), "reverse");
 	CHECK_THAT(rig.node(3, "time"), WithinAbs(0.4, 0.001));
@@ -1473,8 +1565,20 @@ TEST_CASE("the sampler panel's envelope editors replace, duplicate, reverse and 
 	CHECK_THAT(rig.node(3, "time"), WithinAbs(0.4, 0.001));
 	CHECK_THAT(rig.node(4, "level"), WithinAbs(0.4, 0.001));
 	CHECK_THAT(rig.node(4, "time"), WithinAbs(0.5, 0.001));
+}
+
+TEST_CASE("the sampler panel's envelope editors duplicate and delete nodes and paste before the sustain node", "[ui]")
+{
+	// Reference manual pp. 725-727 (#1122): Duplicate puts the nodes after themselves (with Fixed Mode on, the nodes
+	// it covers go), Delete with Fixed Mode on leaves the nodes after it where they are, and a paste before the
+	// sustain node leaves it on its node.
+	EnvelopeRig rig({{0.0, 0.0}, {0.1, 1.0}, {0.3, 0.4}, {0.4, 0.2}, {0.5, 0.4}, {0.7, 0.2}});
+	auto& f = rig.f;
+	using Nodes = std::vector<int>;
+	const auto count = [&] { return f.parameter("Pitch envelope node count"); };
 
 	// Duplicate (with Fixed Mode on, the nodes it covers go): nodes 3 and 4 again, right after themselves.
+	rig.select({3, 4});
 	f.click("#sampler-envelope-fixed-pitch");
 	rig.menu(EnvelopeRig::dot(3), "duplicate");
 	REQUIRE(f.app.waitUntil([&] { return count() == 7.0; }));
@@ -2159,7 +2263,10 @@ TEST_CASE("an audio event dragged from the event display onto the panel in a win
 		static_cast<int>(std::lround(target.at("y").get<double>() + (target.at("height").get<double>() / 2)))};
 	const ui::Point to =
 		pixelsIn(f.app.shell(), panel->id(), panel->pixelSize(), at, project, f.app.main().pixelSize());
-	f.app.ui().drag(project, {"", 0, from}, {"", 0, to});
+	if (GENERATE(false, true))
+		f.app.dragAcross(project, {"", 0, from}, panel->id(), at); // native Wayland
+	else
+		f.app.ui().drag(project, {"", 0, from}, {"", 0, to});
 	REQUIRE(f.app.waitUntil([&] { return f.samplerChannel().at("sample") == clip; }));
 	CHECK_THAT(f.parameter("Start"), WithinAbs(0.25, 1e-9));
 	CHECK_THAT(f.parameter("End"), WithinAbs(0.75, 1e-9));
@@ -2246,7 +2353,10 @@ TEST_CASE("Drag MIDI Phrase to Project drops from the panel in a window of its o
 	const ui::Point from{
 		static_cast<int>(std::lround(button.at("x").get<double>() + (button.at("width").get<double>() / 2))),
 		static_cast<int>(std::lround(button.at("y").get<double>() + (button.at("height").get<double>() / 2)))};
-	f.app.ui().drag(panel->id(), {"", 0, from}, {"", 0, to});
+	if (GENERATE(false, true))
+		f.app.dragAcross(panel->id(), {"", 0, from}, project, inProject); // native Wayland
+	else
+		f.app.ui().drag(panel->id(), {"", 0, from}, {"", 0, to});
 	Json parts;
 	REQUIRE(f.app.waitUntil(
 		[&]
@@ -2323,4 +2433,33 @@ TEST_CASE("manual slicing adds, moves and removes slice markers in the display",
 	f.app.call("sampler.slices", {{"track", f.track}, {"markers", {0.5}}});
 	REQUIRE(f.app.waitUntil([&] { return f.parameter("Slice marker count") == 1.0; }));
 	CHECK(f.has(".sampler-slice[slice=\"0\"]", "off"));
+}
+
+TEST_CASE("the sampler panel and its envelope menu have no untranslated text in pseudo mode", "[ui]")
+{
+	Fixture f(true);
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = f.app.ui().dom(std::nullopt, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector << ": " << found.dump());
+		CHECK(found.at(0).at("visible") == true);
+		CHECK(test::translatedTree(found.at(0)));
+	};
+	f.open();
+	audit("#sampler-panel");
+	f.select(f.audio);
+	REQUIRE(f.app.waitUntil([&] { return f.has("#sampler-panel", "empty"); }));
+	audit("#sampler-panel");
+	f.select(f.track);
+	REQUIRE(f.app.waitUntil([&] { return !f.has("#sampler-panel", "empty"); }));
+	f.click("#sampler-envelope-toggle-pitch");
+	REQUIRE(f.app.waitUntil([&] { return !f.has("#sampler-envelope-pitch", "off"); }));
+	audit("#sampler-envelope-pitch");
+	f.app.ui().click(std::nullopt, of("#sampler-envelope-plot-pitch"), ui::MouseButton::Right, 1, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".sampler-envelope-menu", "open"); }));
+	audit(".sampler-envelope-menu");
+	f.app.ui().key(std::nullopt, "Escape");
+	f.app.shell().step(std::chrono::milliseconds(0));
 }

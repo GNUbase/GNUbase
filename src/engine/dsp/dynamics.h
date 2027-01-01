@@ -27,10 +27,15 @@ namespace gnubase::engine::dsp
 		void prepare(double sampleRate, uint32_t maxFrames);
 		void reset() noexcept;
 		void setParameter(uint32_t id, double value) noexcept;
-		void process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept;
+		// With a side-chain input, the gate opens and closes by its level and the audio passes at the gain it gives.
+		void process(float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom = 0,
+			const float* const* sideChain = nullptr, int sideChainChannels = 0) noexcept;
 
 		// The gain applied to the last sample, linear: for tests and meters.
 		double gain() const { return m_gain; }
+		// The lowest gain that the last process call applied from its frame measureFrom on, linear: for the gain
+		// reduction meters.
+		double lowestGain() const { return m_lowestGain; }
 
 	private:
 		void update() noexcept;
@@ -49,6 +54,7 @@ namespace gnubase::engine::dsp
 		uint64_t m_holdFrames = 0;
 
 		double m_gain = 0.0; // starts closed
+		double m_lowestGain = 1.0;
 		uint64_t m_holding = 0;
 	};
 
@@ -81,10 +87,15 @@ namespace gnubase::engine::dsp
 		void prepare(double sampleRate, uint32_t maxFrames);
 		void reset() noexcept;
 		void setParameter(uint32_t id, double value) noexcept;
-		void process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept;
+		// With a side-chain input, the detector follows its level and the audio gets the gain that gives.
+		void process(float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom = 0,
+			const float* const* sideChain = nullptr, int sideChainChannels = 0) noexcept;
 
 		// The gain reduction applied to the last sample, in dB (0 or less): for tests and meters.
 		double gainReduction() const { return m_reduction; }
+		// The strongest that the last process call applied from its frame measureFrom on, in dB (0 or less), without
+		// the makeup gain: for the gain reduction meters.
+		double strongestReduction() const { return m_strongestReduction; }
 
 	private:
 		void update() noexcept;
@@ -104,8 +115,9 @@ namespace gnubase::engine::dsp
 
 		double m_meanSquare = 0.0;
 		double m_reduction = 0.0; // dB
-		Smoothed m_makeup;        // dB
-		bool m_fresh = true;      // nothing processed since the last reset: parameters apply at once
+		double m_strongestReduction = 0.0;
+		Smoothed m_makeup;   // dB
+		bool m_fresh = true; // nothing processed since the last reset: parameters apply at once
 	};
 
 	// A look-ahead peak limiter: no sample leaves it above the ceiling. It delays the signal by 1 ms and lowers the
@@ -126,6 +138,10 @@ namespace gnubase::engine::dsp
 			Input,   // dB, 0 to 24: gain before limiting
 			Ceiling, // dB, -30 to 0: the highest output level
 			Release, // ms, 1 to 1000
+			Mix,     // %, 0 to 100: the share of the limited signal; the rest is the input, without the input gain
+			// 0 or 1: peaks bend before they are limited. The gain lets them pass up to 3.5 dB over the ceiling, and
+			// the cubic x - 4/27 x^3, which is flat at that height, brings them down to it.
+			SoftClip,
 		};
 
 		static constexpr double g_lookaheadSeconds = 0.001;
@@ -133,10 +149,11 @@ namespace gnubase::engine::dsp
 		void prepare(double sampleRate, uint32_t maxFrames);
 		void reset() noexcept;
 		void setParameter(uint32_t id, double value) noexcept;
-		void process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept;
-		// Bypassed, it only delays: the output skips the gain and the clamp, but the detector and its gain keep
-		// running, so when the bypass ends during a loud passage the gain is ready from the first frame and nothing
-		// is hard-clipped. Its delay stays, so it can be switched on and off while it plays.
+		void process(
+			float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom = 0) noexcept;
+		// Bypassed, it only delays: the output skips the input gain, the gain and the clamp, but the detector and its
+		// gain keep running, so when the bypass ends during a loud passage the gain is ready from the first frame and
+		// nothing is hard-clipped. Its delay stays, so it can be switched on and off while it plays.
 		void setBypass(bool bypass) noexcept { m_bypass = bypass; }
 
 		// The delay in samples, from prepare on.
@@ -144,6 +161,8 @@ namespace gnubase::engine::dsp
 		// The gain computed for the last frame, before the final clamp: for tests and meters. While bypassed it is
 		// not applied to the output, but it keeps following the input.
 		double gain() const { return m_gain; }
+		// The lowest of the last process call from its frame measureFrom on: for the gain reduction meters.
+		double lowestGain() const { return m_lowestGain; }
 
 	private:
 		void update() noexcept;
@@ -153,6 +172,8 @@ namespace gnubase::engine::dsp
 		double m_ceilingDb = -0.3;
 		double m_releaseMs = 50.0;
 		Smoothed m_input{1.0}; // linear
+		Smoothed m_mix{1.0};
+		Smoothed m_softClip{0.0};
 		double m_ceiling = 1.0;
 		double m_release = 0.0;
 
@@ -160,9 +181,10 @@ namespace gnubase::engine::dsp
 		uint32_t m_window = 1;    // L + 1
 		uint32_t m_position = 0;  // where the delay lines are read and written next
 
-		std::vector<float> m_delay;    // g_maxChannels lines of L samples
-		std::vector<double> m_average; // the last L + 1 released gains, at frame % (L + 1)
-		double m_sum = 0.0;            // their sum
+		std::vector<float> m_delay;        // g_maxChannels lines of L samples, without the input gain
+		std::vector<float> m_delayedInput; // the input gain of each of their frames
+		std::vector<double> m_average;     // the last L + 1 released gains, at frame % (L + 1)
+		double m_sum = 0.0;                // their sum
 		// The sliding minimum of the required gains over L + 1 samples: a ring of candidates, increasing from front
 		// to back, each with the sample index it leaves the window at. Expired candidates leave before a new one
 		// comes in, so the ring never holds more than L + 1.
@@ -173,6 +195,7 @@ namespace gnubase::engine::dsp
 		uint64_t m_frame = 0;
 		double m_released = 1.0;
 		double m_gain = 1.0;
+		double m_lowestGain = 1.0;
 		bool m_fresh = true; // nothing processed since the last reset: parameters apply at once
 		bool m_bypass = false;
 	};

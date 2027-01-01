@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -110,6 +111,9 @@ namespace gnubase::test
 
 	// The whole file, or an empty string if it cannot be read.
 	std::string readText(const std::filesystem::path& file);
+
+	// Decodes base64, as MCP clients do for an image's data. Throws std::invalid_argument for other characters.
+	std::vector<uint8_t> fromBase64(const std::string& text);
 
 	// Waits up to timeout until this process no longer has the file open; whether it got there. Linux looks through
 	// /proc/self/fd, macOS asks each descriptor in /dev/fd for its path, and Windows opens the file without sharing,

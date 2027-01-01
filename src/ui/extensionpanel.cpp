@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/extensionpanel.h"
+
+#include "platform/log.h"
+
+#include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/Event.h>
+#include <RmlUi/Core/StringUtilities.h>
+
+#include <exception>
+#include <utility>
+
+namespace gnubase::ui
+{
+	using engine::Json;
+
+	namespace
+	{
+		constexpr int g_offDesktop = -32000; // left of and above every monitor
+
+		Json areaJson(const Rect& area)
+		{
+			return {{"x", area.x}, {"y", area.y}, {"width", area.width}, {"height", area.height}};
+		}
+	}
+
+	ExtensionPanel::ExtensionPanel(EngineBinding& binding, const StringTable& strings, Rml::Element& root,
+		std::function<std::optional<Rect>(Rml::Element& element)> area)
+		: m_binding(binding), m_strings(strings), m_root(root.GetObserverPtr()), m_area(std::move(area))
+	{
+		root.SetClass("extension-panel", true);
+		const auto text = [this](const char* id) { return Rml::StringUtilities::EncodeRml(m_strings.text(id)); };
+		root.SetInnerRML(
+			R"(<div class="extension-toolbar" data-i18n-help="help.extensionPanel" help-link="extensions.md">)"
+			R"(<span class="extension-name" data-i18n-user=""/>)"
+			R"(<button type="toggle" control="addEvent">)" +
+			text("extension.addEvent") + R"(</button><button type="toggle" control="removeEvent">)" +
+			text("extension.removeEvent") +
+			R"(</button><button control="separateWindow"/></div>)"
+			R"(<div class="extension-area"><div class="extension-message"/></div>)");
+		root.AddEventListener(Rml::EventId::Click, this);
+		root.AddEventListener(Rml::EventId::Change, this);
+		m_subscriptions.push_back(m_binding.on("extension.editorOpened",
+			[this](const engine::Event& event)
+			{
+				if (!m_open || event.data.at("clip") != m_shown.clip)
+					return;
+				if (!m_separate)
+					m_docks = event.data.at("docked").get<bool>();
+				render();
+			}));
+		m_subscriptions.push_back(m_binding.on("extension.editorClosed",
+			[this](const engine::Event& event)
+			{
+				if (m_open && event.data.at("clip") == m_shown.clip)
+					failed(m_shown.clip);
+			}));
+		m_subscriptions.push_back(
+			m_binding.on("job.finished", [this](const engine::Event& event) { jobEnded(event.data.at("job")); }));
+		render();
+	}
+
+	ExtensionPanel::~ExtensionPanel()
+	{
+		if (m_open)
+		{
+			try
+			{
+				m_binding.send("extension.closeEditor", {{"clip", m_shown.clip}});
+			}
+			catch (const std::exception& error)
+			{
+				logging::warning("Closing the extension's editor failed: {}", error.what());
+			}
+		}
+		if (Rml::Element* root = m_root.get())
+		{
+			root->RemoveEventListener(Rml::EventId::Click, this);
+			root->RemoveEventListener(Rml::EventId::Change, this);
+		}
+	}
+
+	Rml::Element* ExtensionPanel::element(const char* selector) const
+	{
+		Rml::Element* root = m_root.get();
+		return root != nullptr ? root->QuerySelector(selector) : nullptr;
+	}
+
+	void ExtensionPanel::update(const SelectedExtension& selected)
+	{
+		Rml::Element* place = element(".extension-area");
+		if (place == nullptr)
+			return;
+		if (selected.clip == 0)
+			m_dismissed = false;
+		const std::optional<Rect> area = m_area(*place);
+		const bool same = selected.clip == m_shown.clip && selected.plugin == m_shown.plugin;
+		const bool moved = same && selected.event != m_shown.event;
+		if (selected.clip != 0 && area && (!same || (moved && m_open) || (!m_open && !m_dismissed)))
+			open(selected, *area);
+		place->SetClass("covered", docked() && !area);
+		if (!docked())
+			return;
+		// Something shows in front of the panel, or the panel is hidden: the editor waits off the desktop, since
+		// hiding it would make some plugins build their view anew.
+		std::optional<Rect> wanted = area;
+		if (!wanted && m_placed)
+			wanted = Rect{g_offDesktop, g_offDesktop, m_placed->width, m_placed->height};
+		if (!wanted || wanted == m_placed)
+			return;
+		m_placed = wanted;
+		m_binding.send("extension.placeEditor", {{"clip", m_shown.clip}, {"area", areaJson(*wanted)}});
+	}
+
+	void ExtensionPanel::open(const SelectedExtension& selected, const Rect& area)
+	{
+		if (m_open && selected.clip != m_shown.clip)
+			m_binding.send("extension.closeEditor", {{"clip", m_shown.clip}});
+		m_shown = selected;
+		m_open = true;
+		m_dismissed = false;
+		m_job = 0;
+		m_placed.reset(); // an editor that was open already isn't there yet
+		Json parameters = m_shown.event != 0 ? Json{{"event", m_shown.event}} : Json{{"clip", m_shown.clip}};
+		if (!m_separate)
+			parameters["area"] = areaJson(area);
+		m_binding.send("extension.openEditor", std::move(parameters),
+			[this, clip = m_shown.clip, event = m_shown.event, alive = std::weak_ptr<bool>(m_alive)](
+				const engine::Result& result)
+			{
+				if (alive.expired() || clip != m_shown.clip || event != m_shown.event)
+					return;
+				if (!result.ok())
+				{
+					failed(clip);
+					return;
+				}
+				m_job = result.value.at("job").at("id").get<uint64_t>();
+				// The job may have ended before its command's result came.
+				m_binding.send("job.get", {{"job", m_job}},
+					[this, alive](const engine::Result& state)
+					{
+						if (!alive.expired() && state.ok())
+							jobEnded(state.value.at("job"));
+					});
+			});
+		render();
+	}
+
+	void ExtensionPanel::jobEnded(const Json& job)
+	{
+		if (m_job == 0 || job.at("id") != m_job || job.at("state") == "running")
+			return;
+		m_job = 0;
+		// An editor can close before it opened, as when the extension is removed: no event tells of that.
+		if (job.at("state") != "done" || job.at("result").at("open") != true)
+			failed(m_shown.clip);
+	}
+
+	void ExtensionPanel::failed(uint64_t clip)
+	{
+		if (clip != m_shown.clip)
+			return;
+		m_open = false;
+		m_dismissed = true;
+		m_separate = false; // the next one is in the panel again
+		render();
+	}
+
+	void ExtensionPanel::render()
+	{
+		const bool window = m_separate || !m_docks;
+		if (Rml::Element* name = element(".extension-name"))
+			name->SetInnerRML(Rml::StringUtilities::EncodeRml(m_shown.name));
+		const auto flag = [](Rml::Element* button, const char* attribute, bool on)
+		{
+			if (button == nullptr || button->HasAttribute(attribute) == on)
+				return;
+			if (on)
+				button->SetAttribute(attribute, "");
+			else
+				button->RemoveAttribute(attribute);
+		};
+		flag(element("button[control=addEvent]"), "checked", m_mode == Mode::Add);
+		flag(element("button[control=addEvent]"), "disabled", m_shown.plugin.empty());
+		flag(element("button[control=removeEvent]"), "checked", m_mode == Mode::Remove);
+		if (Rml::Element* button = element("button[control=separateWindow]"))
+		{
+			button->SetInnerRML(Rml::StringUtilities::EncodeRml(
+				m_strings.text(window ? "extension.openInLowerZone" : "extension.openInSeparateWindow")));
+			flag(button, "disabled", !m_open || !m_docks);
+		}
+		if (Rml::Element* message = element(".extension-message"))
+			message->SetInnerRML(docked() ? Rml::String()
+										  : Rml::StringUtilities::EncodeRml(m_strings.text(
+												m_open ? "extension.inWindow" : "extension.selectEvent")));
+	}
+
+	void ExtensionPanel::ProcessEvent(Rml::Event& event)
+	{
+		const Rml::Element* target = event.GetTargetElement();
+		if (target == nullptr)
+			return;
+		if (event == Rml::EventId::Click)
+		{
+			const Rml::Element* button = target->GetTagName() == "button" ? target : target->Closest("button");
+			if (button == nullptr || button->GetAttribute<Rml::String>("control", "") != "separateWindow" || !m_open ||
+				!m_docks)
+				return;
+			m_separate = !m_separate;
+			m_placed.reset(); // the next step puts it back into the panel
+			if (m_separate)
+				m_binding.send("extension.placeEditor", {{"clip", m_shown.clip}});
+			render();
+			return;
+		}
+		const auto control = target->GetAttribute<Rml::String>("control", "");
+		if (control != "addEvent" && control != "removeEvent")
+			return;
+		const Mode mode = control == "addEvent" ? Mode::Add : Mode::Remove;
+		if (event.GetParameter<bool>("value", false))
+			m_mode = mode;
+		else if (m_mode == mode)
+			m_mode = Mode::None;
+		render();
+	}
+}

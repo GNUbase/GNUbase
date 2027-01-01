@@ -20,15 +20,14 @@ so every document in the app and in UI tests has them.
 
 - `<button>` is clicked with the mouse, or with Space or Enter while it has the focus. With the `disabled` attribute it
   gets `:disabled`, takes no focus, and clicks pass through it. `button.primary`, `button.icon-only` and the small track
-  buttons `button.toggle` (`.mute`, `.solo`, `.record`, `.monitor`) are looks from the theme. Buttons outside dialogs
-  are for the mouse, as in the reference (reference manual pp. 295-311): those in a `.toolbar` (the project window's,
-  the mixer's, the pool's, the markers window's, the on-screen keyboard's and the panel windows'), in the transport
-  controls (`.transport`), in the track list, the inspector's track buttons, the mixer's channels, a zone's Close
-  button, the ruler's format button, the info line's buttons (Mute, Lock), the chord pads' toolbars and panes (Mute
-  Section, Latch Pads), the drum sound list's Mute and the pattern lanes' Mute and Solo. A click focuses them, but Tab
-  skips them and Space, Enter and NumEnter go on to the key commands, so Space still starts and stops playback after a
-  click on Cycle, Snap or a track's Mute or Solo (#456, #653, #2016). Setup panes (`.setup-pane`), also those of a
-  toolbar or the transport controls, keep Tab, Space and Enter for their buttons.
+  buttons `button.toggle` (`.mute`, `.solo`, `.record`, `.monitor`) are looks from the theme. Buttons in docking
+  windows (`<body class="docking">`) and panel windows, which stay open beside the project such as the markers window
+  or the arranger editor (`<body class="panel-window">`), are for the mouse, as in the reference (reference manual pp.
+  295-311): a click focuses them, but Tab skips them and Space, Enter and NumEnter go on to the key commands, so Space
+  still starts and stops playback after a click on Cycle, a track's Mute or an insert's Bypass (#456, #653, #2016,
+  #2961). It is one rule in `resources/styles/base.rcss`, so a new panel's buttons need nothing, and a new window's
+  document only its body's class. Dialogs, which are documents of their own without these classes, and setup panes
+  (`.setup-pane`) keep Tab, Space and Enter for their buttons.
 - `<button type="toggle">` is a toggle button: a click turns it on or off. Its state is the `checked` attribute, as
   for check boxes, shown by the state class `.checked`; it sends `change` with the new state as a bool, so
   `data-checked="muted"` binds it.
@@ -44,16 +43,34 @@ Widgets with a number share their behaviour (reference manual p. 1598, "Editing 
 - **Drag** up or to the right for more: a knob or a value field changes over its whole range in 200 dp of mouse
   movement, from wherever it was grabbed (the reference's "Linear" knob mode); a fader's cap and a slider's thumb
   follow the mouse.
-- **Fine adjust.** With Shift held, drags, wheel turns and arrow keys change the value ten times more finely.
+- **Fine adjust.** With Shift held, drags, wheel turns and arrow keys change the value ten times more finely. macOS
+  turns Shift and the wheel into a wheel across, which counts as the wheel then (`ui/wheel.h`).
 - **Wheel and keys.** One wheel line or arrow key (Up and Right for more) changes it by a step. Over a widget the wheel
   turns it rather than scrolling what's around it. The widgets take the focus when clicked, and with Tab.
-- **Reset.** Ctrl-click (Cmd-click on macOS) sets the default, which may lie outside `min` and `max`, as a send knob's
-  default send level below -60 dB does ([routing.md](routing.md)). A value outside them shows at the nearer end, and a
-  drag, the wheel or a key changes it from there.
+- **Reset.** Ctrl-click (Cmd-click on macOS) sets the default, which may lie outside `min` and `max`. A value outside
+  them shows at the nearer end, and a drag, the wheel or a key changes it from there.
+- **Volume scale** (#2916). With `scale="volume"`, for volume faders and send levels in dB with `min="-144"`, the
+  travel isn't linear in dB (`widgets::volumePosition`): the bottom is silence, -60 dB is at 3 % of the travel, -24 dB
+  at 25 %, -12 dB at 42 %, -6 dB at 55 %, 0 dB at 75 % and the maximum at the top, with straight lines between, so that
+  a drag is finest around 0 dB. The wheel and the arrow keys still step in dB, except that one step goes from -60 dB to
+  silence and back. The mixers' faders and send knobs, the track list's volume slider and the inspector's volume and
+  send level fields have it.
+- **Reading and typing values** (#2919, reference manual pp. 465-466). With a `unit` or `decimals` (2) attribute, a
+  widget's tooltip shows its value after its title, "Gain: 3.0 dB", while the mouse rests on it and as long as the user
+  changes it, by drag, wheel or keyboard ([Tooltips](#tooltips)); a value set by someone else shows there too. The unit
+  `pan` reads L50, C and R50, `ratio` 4.0:1, `note` reads a MIDI key as a note name from C-2 to G8 and takes names or
+  numbers, any other follows the number; silence on the volume scale reads -inf. A
+  double click on a knob types the value into a text field over it, as in a value field: Enter or leaving the field
+  takes it, clamped to the range, Escape keeps the old one. A pan takes L50, R50 and C, a volume or send level -inf for
+  silence. Code that has text for a widget from elsewhere, as the volume under a mixer's fader does, hands it on with
+  `widgets::NumberWidget::enter`.
 - **Gestures.** `change` also sends `gesture`, an integer: the changes of one drag, of wheel turns until the mouse
   leaves the widget, of an arrow key until it is released, and a typed value each have one, and the next gesture of any
   widget has a higher one. Documents make a gesture one undo step with it (`EngineBinding::sendStep`,
-  [edit-history.md](edit-history.md)).
+  [edit-history.md](edit-history.md)). When it ends, also as the widget goes, `EngineBinding::gestureEnded` hears of it
+  and lets go of the controls it moved (#2873), and the widget sends the event `gestureend` with the `gesture`, for
+  documents in Lua (`ongestureend`). The wheel has no release and the mouse may rest on the widget, so half a second
+  after the last turn it lets go in the same way; further turns there still belong to the gesture.
 - **Values set during a drag.** While it is dragged, a widget shows the drag's value. A `value` that a document or a
   data binding sets meanwhile, such as the engine's answer to an earlier step of the drag, doesn't move it, and the
   drag goes on from where the mouse put it; when the drag ends, the widget shows the last value set during it, unless
@@ -64,7 +81,9 @@ Widgets with a number share their behaviour (reference manual p. 1598, "Editing 
 
 The widgets:
 
-- `<knob>`: the theme's `.knob` with its `.knob-pointer` turned from -135 to 135 degrees.
+- `<knob>`: the theme's `.knob` with its `.knob-pointer` turned from -135 to 135 degrees, and between them a
+  `<knob-arc>`, which draws the value in its `color` over the skin's ring (#3365): from the default for a pan, from 0 on
+  a scale with a middle, such as a gain's, else from the least value.
 - `<fader>`: vertical, the `.fader` track with its `.fader-cap`.
 - `<slider>`: horizontal, `.slider-track` filled up to the `.slider-thumb` (`.slider-fill`).
 - `<valuefield>`: the value as text, with `decimals` (2) and a `unit`, drawn like a display. A double click, or Enter
@@ -90,8 +109,7 @@ playback. The transport controls use it for positions ([transport-bar.md](transp
 Code places the parts from the value (the pointer's rotation, the cap's and the thumb's position, the fill's width),
 which is geometry from data; the shared style sheet lays out the rest. Value fields parse and print numbers in the C
 locale, "-6.5", whatever the system's. Not yet: the reference's other knob and slider modes (circular, jump, ramp),
-value fields that step on clicks, non-linear scales such as a fader's dB law, and the touch and release events that
-automation writing will need.
+value fields that step on clicks, and the touch and release events that automation writing will need.
 
 ## Meters
 
@@ -126,6 +144,7 @@ attributes, through a data model or directly.
 - A click on an item is a click on that item, for the document to handle, and closes the menu. Escape and a click
   outside close it too. A `disabled` item gets `:disabled` and ignores clicks; `type="toggle"` makes an item checkable,
   as for buttons.
+- A menu is as wide as its longest label and its widest keys, with a gap between them (#3164).
 - A `<menu>` inside an item is its submenu, shown beside the item while the mouse is over it (pure RCSS:
   `menuitem:hover > menu`); a click on that item keeps the menu open. Once laid out, a submenu moves right of its
   item, its first item level with it, or left of the item where only that side has room, and then inside the window
@@ -142,10 +161,19 @@ attributes, through a data model or directly.
   focused item's submenu (with the state class `.open`) and focuses its first item, unless all its items are disabled;
   Left closes the submenu and goes back to its item. A submenu that keys opened closes when the mouse goes to another
   item of its menu or moves within one, and with its menu. Escape closes the innermost submenu that keys opened and,
-  with none open, every open menu. A menu that closes with the focus in it gives the focus to its item, if it is a
-  submenu, or else back to the element that had it when the menu opened (a text field or list that keeps its keys and
-  its focus zone), or to its document if that is gone, hidden, disabled, or the title that opened the menu, whose Space
-  and Enter would open it again. In a menu that scrolls, the keys scroll the item they focus into view (#1933).
+  with none open, every open menu. In a menu that scrolls, the keys scroll the item they focus into view (#1933).
+- The focus after a menu: a menu that closes with the focus in it gives the focus to its item, if it is a submenu, or
+  else back to the element that had it before the menu opened (a text field or list that keeps its keys and its focus
+  zone). A press on a title or button with a `menu` attribute takes the focus before the click opens the menu, so the
+  menu gives it back to the element that had it before the press (#3048), also when a click on the button closes the
+  menu, and when the press or the mouse goes from one menu's title to another's. If that element is gone, hidden or
+  disabled, the focus goes to the nearest element around it that is still there and takes it, so that its focus zone
+  keeps the keys, and at last to the document; never to a button with a menu, whose Space and Enter would open the menu
+  again. What took the focus meanwhile keeps it: the element that a click elsewhere hit, the one that the item's
+  command focused, or a dialog that opens during the item's click. When such a dialog closes, the menu gives the focus
+  back then, unless something else took it; with another modal dialog still open, that one has the focus, and the menu
+  waits until it closes too. A dialog that an item opens later, after a file dialog or an answer from the engine, isn't
+  covered. A docking zone that the item's command hid gives the focus to the main zone ([docking.md](docking.md)).
 - `<menubar>` holds the titles of menus: elements with a `menu` attribute, usually buttons. While one title's menu is
   open, the mouse over another title opens that one's menu instead; in a title's menu (and its submenus) Right and
   Left open the next and previous title's menu where they don't go into or out of a submenu, with its first item
@@ -159,25 +187,36 @@ attributes, through a data model or directly.
   manager's shortcut used: the window system calls `ui::cancelMenuBarAlt` when the window moves, resizes or changes
   its state while Alt is held, as for Alt and a mouse drag that moves it. A shortcut that leaves the window as it is,
   such as xmonad's Alt+Space (X11 reports its focus grab, which SDL ignores) or any on Wayland (the compositor sends
-  no key), still opens the menu (#574). On macOS Alt does nothing, since the system menu bar takes the keys there.
+  no key), still opens the menu (#574). On macOS Alt does nothing, since the menus are in the system menu
+  bar there ([main-menu.md](main-menu.md)).
 
 ## Tooltips
 
+A text that a style sheet cuts off with an ellipsis (`text-overflow: ellipsis`) where it doesn't fit has a tooltip with
+all of it: alone, or after the element's title, "Quick Control 1: Ch 1 Oscillator 1 Cutoff". A drop-down list's selected
+text is such a text in the shared style sheet, as are the inspector's labels (#3169, #3170).
+
 An element's `title` attribute is its tooltip: when the mouse has rested 0.6 seconds over the element, or over one
 inside it without a title of its own, the document's `<tooltip>` shows the text 20 dp under the mouse, where it rests
-then and not where it entered the element, inside the window, with the state class `.shown`. It goes when the mouse
-moves to an element without a title or leaves the window, and on a click, a key or the wheel. The tooltip goes with its
-element: no tooltip comes when the element is removed while the mouse rests on it, and a shown one goes when its element
-is removed, as when a list under the mouse is rendered anew, or kept elsewhere instead of destroyed. A new element with
-a title in the removed one's place, under the resting mouse, gets its tooltip after the usual rest, without another
-mouse move; if it has the same title as a shown tooltip, the tooltip stays as it is, without hiding and showing again
-(#1121). When the mouse moves from the element onto a part of an ancestor that no other element covers (the gap between
-a toolbar's buttons), the tooltip goes and, if that ancestor has a title, its tooltip comes after the rest, though RmlUi
-sends no Mouseover there; the same happens when the element under the resting mouse is removed or kept elsewhere. The
-tooltip looks at the element under the mouse itself, and treats an element that has lost its `:hover` like one that is
-gone. An element whose Mouseover a listener stops gets no `:hover` from RmlUi, so no tooltip either, and costs no
-updates while the mouse rests on it; nothing in the app stops it. Every document gets its tooltip element when it loads,
-and the plugin keeps it for the mouse moves, which don't search the document; it lets the mouse through.
+then and not where it entered the element, inside the window, with the state class `.shown`. A control that runs a key
+command shows the keys bound to it at the end of the tooltip, or the trailing exclamation mark when it has none
+([key-commands.md](key-commands.md)). It goes when the mouse moves to an element without a title or leaves the window,
+and on a click, a key or the wheel. A widget with a number (`widgets::NumberWidget`) shows its value after the title,
+kept up to date: its tooltip stays on a click and the wheel, shows at once when the user changes the value, stays
+through a drag wherever the mouse goes, and shows under the widget when the keyboard changes it, until a second after
+the key is up, also while the key is held at the end of the range (#2919). The tooltip goes with its
+element: no tooltip comes when the element is removed while the mouse rests on it, and a shown one goes when its
+element is removed, as when a list under the mouse is rendered anew, or kept elsewhere instead of destroyed. A new
+element with a title in the removed one's place, under the resting mouse, gets its tooltip after the usual rest, without
+another mouse move; if it has the same title as a shown
+tooltip, the tooltip stays as it is, without hiding and showing again (#1121). When the mouse moves from the element
+onto a part of an ancestor that no other element covers (the gap between a toolbar's buttons), the tooltip goes and, if
+that ancestor has a title, its tooltip comes after the rest, though RmlUi sends no Mouseover there; the same happens
+when the element under the resting mouse is removed or kept elsewhere. The tooltip looks at the element under the mouse
+itself, and treats an element that has lost its `:hover` like one that is gone. An element whose Mouseover a listener
+stops gets no `:hover` from RmlUi, so no tooltip either, and costs no updates while the mouse rests on it; nothing in
+the app stops it. Every document gets its tooltip element when it loads, and the plugin keeps it for the mouse moves,
+which don't search the document; it lets the mouse through.
 
 ## Notifications
 
@@ -274,20 +313,51 @@ code sets a color, since there the color is the user's data: `background-color` 
 allow (`tests/stylerules_tests.cpp` lists the files that may). Dialogs put the
 picker next to their OK and Cancel buttons. Not yet: the reference's context menu to copy, paste and reset colors.
 
+## Equalizer display
+
+`<eqdisplay>` (`src/ui/eqdisplay.h`, #2922) shows what a channel's equalizer does to the sound (reference manual
+p. 480): the frequency from 20 Hz to 20 kHz on a logarithmic axis, the gain from -30 to 30 dB, and over a grid at 0 dB,
+100 Hz, 1 kHz and 10 kHz the summed response of the equalizer's bands and the pre section's low and high cut that are
+on. Code gives it the settings with `setSections`; the response is `engine::eqResponse`, from the coefficients the
+engine filters with at the project's sample rate. A bypassed equalizer doesn't count in that curve (`<curve
+class="line">`): what it would do is a second one, `line bypassed`, and its points are `.bypassed`. Each band that is on
+has a point, `.eq-point` with its `band` number; a cut's stays at 0 dB. The cuts of the pre section have none.
+
+- A click where no point is turns on the band nearest in frequency that is off, there; with all four on it does
+  nothing.
+- A drag moves a point's frequency and gain, with Ctrl (Cmd on macOS) only the gain, with Alt only the frequency, and
+  with Shift up and down the Q-factor.
+- A double click on a point turns its band off.
+
+Each change shows at once and sends `change` with `band` (1 to 4), those of `on`, `frequency`, `gain` and `q` that
+changed, and `gesture`, the same for a press and its drag, which is so one undo step. As a dragged knob, the dragged
+band shows the mouse's settings until the mouse lets go. With the attribute `labels` the axes have labels.
+
 ## Fade display
 
-`<fadedisplay>` shows a fade's curve (reference manual pp. 386, 390), from its attributes as `audioEvent.setFades`
-takes a fade: `shape`, `interpolation`, and `points` as `position:gain` pairs separated by spaces, a fade out's
-(`fade="out"`) backwards. A press on a point grabs it, elsewhere it adds a point there; a drag moves it between its
-neighbours, and a release outside the display removes it. Each change sets `points` and sends `change` with them as
-`value`. A `disabled` attribute makes it take no edits, as the crossfade editor's Equal Power mode has it. With
+`<fadedisplay>` shows a fade's curve (reference manual pp. 386, 390), from its attributes as `audioEvent.setFades` takes
+a fade: `shape`, `interpolation`, and `points` as `position:gain` pairs separated by spaces, a fade out's (`fade="out"`)
+backwards. A press on a point grabs it, elsewhere it adds a point there; a drag moves it between its neighbours, and a
+release outside the display removes it. Each change sets `points` and sends `change` with them as `value`; the release
+sends `gestureend` as well when the points differ from those at the press, so a click on a point without a movement
+sends nothing. A `disabled` attribute makes it take no edits, as the crossfade editor's Equal Power mode has it. With
 `splice` (a fraction between 0 and 1), the crossfade's splice point, the curve and the faded waveform stretch around it
 as the engine plays them, and a dashed `<curve class="splice">` marks it (pp. 390-392). The curve and the points'
 handles are `<curve>` elements over it (classes `line` and `handles`), which the themes style as they style the
 automation curves, so the widget needs no colors of its own. Behind them, `peaks` (`low:high` pairs of the fade's
 stretch, as `media.peaks` gives columns) is drawn by two `<waveform>` elements: `unfaded`, as it is, which the shared
 style sheet makes lighter, and `faded`, as the fade plays it (p. 386). The fade dialog and the crossfade editor use it
-([fades.md](fades.md)).
+([fades.md](fades.md)), and the offline processing window's Fade In and Fade Out panels.
+
+`<envelopedisplay>` shows the Envelope process's curve (reference manual p. 589): `points` as `position:volume:curve`
+triples separated by spaces, a position from 0 to 1 across the display, the volume in dB from -144 to 20 on the event
+volume line's scale (silence at the bottom, 0 dB in the middle, +6 dB at the top), and the curve bend, with
+`interpolation` (`spline`, `dampedSpline` or `linear`, the default) as the engine plays them. A press grabs a point or
+adds one, a drag moves it within its neighbours and the volume range, and a release outside removes it, unless it is the
+only point. Each change sets `points` and sends `change` with them as `value`; the release sends `gestureend` as well
+when the points differ from those at the press, so a click on a point without a movement sends nothing. The curve and
+the points' handles are `<curve>` elements over it (classes `line` and `handles`). The Envelope panel of the offline
+processing window uses it ([offline-processing.md](offline-processing.md)).
 
 `<crossfadedisplay>` shows both events of a crossfade in one display (reference manual pp. 389-393): behind everything
 a `<div class="area">` shades the crossfade area, then for each event (`out` and `in`) a `unfaded` and a `faded`
@@ -328,7 +398,12 @@ and Left move between the open menus, also from a submenu, skipping a disabled t
 menu, closing a context menu, and closes it, leaving the focus out of the closed menu (not on macOS, nor with another
 key, a click, a mouse button going up or the wheel, nor when SDL releases Alt as the window loses the keyboard or
 presses it as the window gets it, nor when the window moves or resizes meanwhile, nor for AltGr, nor behind a
-modal dialog; `tests/menubaralt_tests.cpp`). A right click with each modifier key opens the
+modal dialog; `tests/menubaralt_tests.cpp`). A closed menu gives the focus back to the text field that had it before
+the press on its button, closed by an item, Escape, the button or a press on another menu's button, along the menu bar,
+from a submenu and after a press let go elsewhere; to what is around the field when that is gone or disabled; not when
+a click elsewhere or an item's listener moved the focus; and after the dialog that an item opened closed, by a button,
+Enter or Escape, modal or not, with another dialog over it or not (#3048). A
+right click with each modifier key opens the
 `modifiercontextmenu`, and the `contextmenu` where an element has no other. Tooltips show after a rest, a shown one
 stays when its element is rendered anew with the same title, and they go with the mouse. Notifications show for their
 duration, again when set again. Dialogs open in the middle, move by their title bar, and close with Enter, Escape and

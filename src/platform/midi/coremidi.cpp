@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "platform/midi/coremidi.h"
 
+#include "platform/midi/ump.h"
+
 #include <CoreMIDI/CoreMIDI.h>
 #include <mach/mach_time.h>
 
@@ -94,31 +96,29 @@ namespace gnubase::midi
 				SInt32 protocol = 0;
 				MIDIObjectGetIntegerProperty(ref, kMIDIPropertyProtocolID, &protocol);
 				endpoints.push_back({ref,
-					{std::to_string(id), name.empty() ? std::to_string(id) : name, input,
-						protocol == kMIDIProtocol_2_0}});
+					{std::to_string(id), name.empty() ? std::to_string(id) : name, input, protocol == kMIDIProtocol_2_0,
+						std::to_string(ref)}});
 			}
 			return endpoints;
 		}
 
-		MIDIEndpointRef find(const std::string& id, bool input)
+		Endpoint find(const std::string& id, bool input)
 		{
 			for (const Endpoint& endpoint : list(input))
 				if (endpoint.info.id == id)
-					return endpoint.ref;
+					return endpoint;
 			throw std::runtime_error(std::string(input ? "no MIDI input " : "no MIDI output ") + id);
 		}
-
-		// Words in a Universal MIDI Packet, by message type.
-		constexpr std::array<UInt32, 16> g_packetWords{1, 1, 1, 2, 2, 4, 1, 1, 2, 2, 2, 3, 3, 4, 4, 4};
 
 		class CoreMidiInput : public Input
 		{
 		public:
-			CoreMidiInput(MIDIClientRef client, MIDIEndpointRef source, Receiver receiver)
+			CoreMidiInput(MIDIClientRef client, MIDIEndpointRef source, bool midi2, Receiver receiver)
 				: m_receiver(std::move(receiver))
 			{
-				OSStatus result = MIDIInputPortCreateWithProtocol(client, CFSTR("GNUbase input"), kMIDIProtocol_1_0,
-					&m_port, ^(const MIDIEventList* list, void* /*refCon*/) {
+				OSStatus result = MIDIInputPortCreateWithProtocol(client, CFSTR("GNUbase input"),
+					midi2 ? kMIDIProtocol_2_0 : kMIDIProtocol_1_0, &m_port,
+					^(const MIDIEventList* list, void* /*refCon*/) {
 					  received(*list);
 					});
 				if (result != noErr)
@@ -138,36 +138,22 @@ namespace gnubase::midi
 			CoreMidiInput& operator=(const CoreMidiInput&) = delete;
 
 		private:
-			// CoreMIDI's thread. In the MIDI 1.0 protocol, channel messages are type 2 and system messages type 1;
-			// SysEx (type 3) isn't carried.
+			// CoreMIDI's thread. Channel messages are type 2 (MIDI 1.0) or type 4 (MIDI 2.0), system messages type 1.
 			void received(const MIDIEventList& list) const
 			{
 				const MIDIEventPacket* packet = list.packet;
 				for (UInt32 p = 0; p < list.numPackets; ++p, packet = MIDIEventPacketNext(packet))
 				{
 					const HostTime time = fromMach(packet->timeStamp);
-					for (UInt32 w = 0; w < packet->wordCount; w += g_packetWords[packet->words[w] >> 28U])
-					{
-						const UInt32 word = packet->words[w];
-						const UInt32 type = word >> 28U;
-						if (type != 1 && type != 2)
-							continue;
-						audio::MidiMessage message;
-						message.bytes = {static_cast<uint8_t>(word >> 16U), static_cast<uint8_t>((word >> 8U) & 0x7fU),
-							static_cast<uint8_t>(word & 0x7fU)};
-						const int size = messageSize(message.bytes[0]);
-						if (size == 0)
-							continue;
-						message.size = static_cast<uint8_t>(size);
-						for (size_t i = message.size; i < message.bytes.size(); ++i)
-							message.bytes[i] = 0;
-						m_receiver(message, time);
-					}
+					readPackets(packet->words, packet->wordCount, m_sysex,
+						[this, time](uint8_t /*group*/, const audio::MidiMessage& message)
+						{ m_receiver(message, time); });
 				}
 			}
 
 			MIDIPortRef m_port = 0;
 			Receiver m_receiver;
+			mutable std::array<SysexInput, 16> m_sysex; // the SysEx the packets assemble to, per group
 		};
 
 		// CoreMIDI schedules what is sent for later.
@@ -189,6 +175,20 @@ namespace gnubase::midi
 			void send(const audio::MidiMessage& message, HostTime time) override
 			{
 				const uint8_t status = message.bytes[0];
+				if (status == 0xf0) // a SysEx goes out as data packets (UMP type 3), at the same time as the others
+				{
+					std::array<uint32_t, 16> words{};
+					const size_t packets = sysex7Packets(message, 0, words.data(), words.size() / 2);
+					if (packets == 0)
+						return;
+					// One packet holds 64 words, enough for a SysEx's.
+					MIDIEventList list{};
+					MIDIEventListAdd(&list, sizeof(list), MIDIEventListInit(&list, kMIDIProtocol_1_0), toMach(time),
+						static_cast<UInt32>(packets * 2), words.data());
+					MIDISendEventList(m_port, m_destination, &list);
+					m_last = std::max(m_last, time);
+					return;
+				}
 				if (messageSize(status) == 0)
 					return;
 				const UInt32 word = ((status >= 0xf0 ? 1U : 2U) << 28U) | (UInt32{status} << 16U) |
@@ -197,11 +197,22 @@ namespace gnubase::midi
 				MIDIEventListAdd(
 					&list, sizeof(list), MIDIEventListInit(&list, kMIDIProtocol_1_0), toMach(time), 1, &word);
 				MIDISendEventList(m_port, m_destination, &list);
+				m_last = std::max(m_last, time);
+			}
+
+			// CoreMIDI doesn't tell when it has sent a message: the last one is out a moment after it was due.
+			void flush(HostTime until) override
+			{
+				constexpr HostTime moment = 10000000;
+				const HostTime wait = std::min(until, m_last + moment) - hostTime();
+				if (wait > 0)
+					std::this_thread::sleep_for(std::chrono::nanoseconds(wait));
 			}
 
 		private:
 			MIDIPortRef m_port = 0;
 			MIDIEndpointRef m_destination = 0;
+			HostTime m_last = 0; // when the last message is due
 		};
 
 		class CoreMidiBackend;
@@ -327,13 +338,14 @@ namespace gnubase::midi
 			std::unique_ptr<Input> openInput(const std::string& id, Receiver receiver) override
 			{
 				const MIDIClientRef client = watch();
-				return std::make_unique<CoreMidiInput>(client, find(id, true), std::move(receiver));
+				const Endpoint endpoint = find(id, true);
+				return std::make_unique<CoreMidiInput>(client, endpoint.ref, endpoint.info.midi2, std::move(receiver));
 			}
 
 			std::unique_ptr<Output> openOutput(const std::string& id) override
 			{
 				const MIDIClientRef client = watch();
-				return std::make_unique<CoreMidiOutput>(client, find(id, false));
+				return std::make_unique<CoreMidiOutput>(client, find(id, false).ref);
 			}
 
 			void changed() const { portsChanged(); }

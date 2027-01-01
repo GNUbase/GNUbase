@@ -14,15 +14,18 @@ are by attributes, which `TransportControls` follows:
 
 | Section | Controls | What they run or show |
 |---|---|---|
+| Constrain Delay Compensation | Constrain Delay Compensation (pp. 306, 994), hidden by default | the user setting `audio.constrainLatency`, checked while it is on ([latency-and-monitoring.md](latency-and-monitoring.md)) |
 | MIDI Auto Quantize | Automatic MIDI Record Quantize (p. 353), hidden by default | `quantize.set` `autoQuantize`, checked while `quantize.get` says it is on; it follows `quantize.changed` and a new project ([quantize.md](quantize.md)) |
 | Locators | Go to Left/Right Locator Position, the left and right locator | `transport.locate` to `leftLocator` and `rightLocator`; `transport.set` `left`, `right` |
 | Locator Range Duration | Locators to Selection, the range's length | `edit.locatorsToSelection` (the event display's selection); `transport.set` `right` |
-| Punch Points | Punch In, Punch Out | `transport.toggle` `punchIn`, `punchOut` |
+| Punch Points | Punch In, Punch In Position, Lock Punch Points to Locators, Punch Out Position, Punch Out (p. 296) | `transport.toggle` `punchIn`, `punchOut`, `lockPunchToLocators`; `transport.set` `punchInPosition`, `punchOutPosition`. The position fields show only while the lock is off |
 | Transport Controls | Go to Previous Marker/Zero, Go to Next Marker/Project End, Rewind, Forward, Cycle, Stop, Start, Record | `locate.previousMarker`, `locate.nextMarker`, `wind.rewind`, `wind.forward`, `transport.toggle` `cycle`, `transport.stop`, `transport.play`, `transport.toggle` `record` |
 | Time Displays | primary and secondary time format menus and displays, Exchange Time Formats | the project cursor; `transport.locate`; `time.exchangeFormats` |
 | Pre-roll & Post-roll | Activate Pre-roll, Pre-roll Amount, Activate Post-roll, Post-roll Amount (p. 318), hidden by default | `transport.toggle` `preRoll`, `postRoll`; `transport.set` `preRollAmount`, `postRollAmount` |
 | Tempo & Time Signature | Activate Tempo Track, tempo, Tap Tempo, Tap Tempo Mode, time signature | `project.set` `tempoTrackActive`, `tempo`, `signature`; `tempo.set`; `tempo.tap`, `transport.tapTempoMode` ([tempo-track.md](tempo-track.md)) |
 | Click & Count-in | Activate Metronome Click, Activate Count-in, Open Metronome Setup | `transport.toggle` `metronome`; `metronome.set` `countIn.enabled`; `window.metronomeSetup` ([metronome.md](metronome.md)) |
+| External Sync | Activate External Sync, its status, Open Synchronization Setup (p. 310), hidden by default | `sync.set` `sources.externalSync`; `window.syncSetup` ([sync.md](sync.md)) |
+| Ableton Link | the switch with the number of peers, hidden by default | `link.set` `enabled` ([link.md](link.md)) |
 | Click Pattern | optional signature and click-count field at the cursor | opens the compact pattern editor; `metronome.setPattern` and the pattern library ([metronome.md](metronome.md)) |
 
 The sections keep the width of their controls, and are centred in the strip, not packed to its left (#1322). Equal side
@@ -53,14 +56,22 @@ sections fit 1280 dp, a 1920-pixel display at 150 % (#1450).
 - **Transport menu**: the Start Mode items (Start from Project Cursor Position, Start from Cycle Start, Start from
   Selection and Start from Selection or Cycle Start) are `transport.set` `startMode`; their radio check follows
   `transport.get` and `transport.changed`, and Start from Selection without a selection is refused, leaving the mode as
-  it was. The Play Project Range items (`transport.playProjectRange` with `fromSelectionStart`, `fromSelectionEnd`,
-  `untilSelectionStart`, `untilSelectionEnd`, `selection`, `loopSelection`, `selectionSolo` and `loopSelectionSolo`) act
-  on the project window's selection, which the event display sends to the engine as `transport.setSelection` when its
-  range, selected events or their tracks change ([playback.md](playback.md)); without a selection they are disabled and
-  the command is refused. They start at the selection's bounds or two seconds before them, stop at the selection start
-  or end at its exact sample, loop the selection by setting the locators and cycle, and the solo variants solo the
-  selection's tracks while playing and restore the previous solo state when playback stops. The selection pre-roll and
-  post-roll items (p. 303) are not there yet.
+  it was. Return to Start Position on Stop below them is `transport.toggle` `returnToStart`, checked while it is on
+  (#2886). Video Follows Editing is `transport.toggle` `videoFollowsEditing`, checked while it is on
+  ([video.md](video.md)). Go to Project End is `transport.locate` to `projectEnd`. Set Project Cursor Position has
+  Locate Selection Start and End (`locate.selectionStart`, `locate.selectionEnd`: `transport.locate` to `selectionStart`
+  and `selectionEnd`), disabled without a selection, and Locate Next and Previous Event (`locate.nextEvent`,
+  `locate.previousEvent`: `event.locateNext` and `event.locatePrevious` with the track list's selected tracks), which go
+  to the next or previous start or end of an event or part on those tracks, stay where they are without one, and are
+  disabled without a selected track. The Play Project Range items (`transport.playProjectRange` with
+  `fromSelectionStart`, `fromSelectionEnd`, `untilSelectionStart`, `untilSelectionEnd`, `selection`, `loopSelection`,
+  `selectionSolo` and `loopSelectionSolo`) act on the project window's selection, which the event display sends to the
+  engine as `transport.setSelection` when its range, selected events or their tracks change
+  ([playback.md](playback.md)); without a selection, or with only a range of no length, they are disabled, and the
+  command is refused without a selection, for the last four also while it has no length. They start at the selection's
+  bounds or two seconds before them, stop at the selection start or end at its exact sample, loop the selection by
+  setting the locators and cycle, and the solo variants solo the selection's tracks while playing and restore the
+  previous solo state when playback stops. The selection pre-roll and post-roll items (p. 303) are not there yet.
 - **Winding** (pp. 297, 300): Rewind and Forward, and Fast Rewind and Fast Forward on the keys, move the cursor by a
   step at once (1 second, 4 for the fast ones), as a click or a key pressed and released does, and while their button
   or key stays down wind on after 0.3 seconds at four steps a second until it goes up (`ui::Winding`, which sends
@@ -102,6 +113,12 @@ sections fit 1280 dp, a 1920-pixel display at 150 % (#1450).
   stops there, and timecode hours past 2147483647 aren't a position (#457). The event display, info line and marker
   window use the same bound when they turn typed or dragged times into positions. Typing the position a display shows
   locates to it: onto the display's tick when the cursor was between ticks, and back to it during playback.
+- **Punch points** (p. 319). By default they are locked to the locators. Unlocked, the two position fields show and
+  take positions as the locators' do, and the project window's ruler has a handle at each, which dragging moves,
+  snapped to the grid while snap is on (`transport.set` `punchInPosition`, `punchOutPosition`). The handles show
+  whether or not Punch In and Punch Out are on.
+- **The locators** also show in the project window's ruler, where the mouse sets them and switches cycle mode
+  ([event-display.md](event-display.md)).
 - **The locator range** shows the length from the left to the right locator: in bars and beats counted from zero,
   "1.1.0.0" for a bar and a beat, in the other formats as a time (`ui::formatLength`). A length typed moves the right
   locator.
@@ -129,7 +146,12 @@ sections fit 1280 dp, a 1920-pixel display at 150 % (#1450).
 
 The transport bar's sections are the docking system's set of sections `transport` ([docking.md](docking.md)): MIDI Auto
 Quantize (hidden by default), Left Divider, Locators, Locator Range Duration, Punch Points, Transport Controls, Time
-Displays, Tempo & Time Signature, Right Divider and Click & Count-in; the panel's are the same without the dividers. A
+Displays, Tempo & Time Signature, Right Divider, External Sync and Ableton Link (both hidden by default) and Click &
+Count-in; the panel's are the same without the dividers. After them comes the control room's level, which shows only
+while the control room is enabled and the user setting `audio.controlRoomShowVolume` (Show Control Room Volume in
+Transport Panel, p. 1624) is on: its value field shows the control room's level and sets it with `controlRoom.set`,
+Ctrl-click sets the reference level, and a drag's steps are heard at once and saved when it ends
+([control-room.md](control-room.md)). A
 right click on the transport bar opens its setup pane (the reference's Set up Transport Bar, p. 306), with Dock at Top,
 Dock at Bottom and Float in Window above it (#1322), then a toggle button per section that shows or hides it, Show All,
 Reset All and presets ([docking.md](docking.md)); on Tap Tempo it opens the Tap Tempo Mode menu instead. The bar is a
@@ -137,6 +159,15 @@ movable strip ([docking.md](docking.md)): it can dock at the project window's to
 own, where it keeps its sections and its controls work the same. The transport panel is a docking window of its own,
 `transportPanel`, with the same pane for its own sections (Set up Transport Panel, p. 295). Both are kept in
 `ui.layout`, under `windows`, `project` and `transportPanel`, `sections`, `transport`.
+
+Both can be found in the Transport menu (#3161): Transport Bar, checked while the bar shows, and Transport Panel, with
+their keys. The bar shows by default; a saved layout that hides it keeps hiding it.
+
+Bars and beats have a fixed number of digits, padded with zeros, so that no digit moves while the transport runs
+(#3162): four for the bar, two for the beat and the sixteenth, three for the ticks, `0004.03.03.003`. Lengths, such as
+the locator range, are padded the same way, `0001.02.00.000`, and so is every other position and length display (the
+info line, the editors, the markers). A bar before bar 1 has its minus in a digit's place (`-003.01.01.000`), and one
+over 9999 takes the digits it needs. Typed positions need no zeros: `3.2` is bar 3, beat 2. Ruler labels aren't padded.
 
 ## Windows
 
@@ -190,6 +221,8 @@ The reference's defaults (p. 1570–1572). The engine's commands are in the defa
 | Num* | `transport.toggle` `record` | Record |
 | C | `transport.toggle` `metronome` | Activate Metronome |
 | I, O | `transport.toggle` `punchIn`, `punchOut` | Activate Punch In, Activate Punch Out |
+| Alt+Space, Mod+Alt+Space | `transport.playProjectRange` `selection`, `selectionSolo` | Play Selection Range, Play Selection Solo |
+| Alt+P, Alt+Shift+P | `transport.playProjectRange` `loopSelection`, `loopSelectionSolo` | Loop Selection, Loop Selection Solo |
 
 The UI's own, which `AppUi` adds:
 
@@ -204,20 +237,21 @@ The UI's own, which `AppUi` adds:
 | Shift+P | `enter.position` | Enter Project Cursor Position |
 | Shift+D | `enter.length` | Enter Locator Range Duration |
 | Shift+T, Shift+C | `enter.tempo`, `enter.signature` | Enter Tempo, Enter Time Signature |
-| P (in the project window) | `edit.locatorsToSelection` | Locators to Selection |
+| L | `locate.selectionStart` | Locate Selection Start |
+| N, B | `locate.nextEvent`, `locate.previousEvent` | Locate Next/Previous Event |
+| P (in the project window) | `edit.locatorsToSelection` | Locators to Selection: around the selection range, or else the selected events |
 
 Nudge Cursor Left and Right move the cursor by a step of the grid (`snap.set` `grid`) at the cursor, as the event
 nudge commands move events ([snap.md](snap.md)), never before the project start; they run while the project window
-shows. `locate.previousMarker`, `locate.nextMarker`, `window.timeDisplay` and the time display window's commands have
+shows. `locate.selectionEnd`, `locate.previousMarker`, `locate.nextMarker`, `window.timeDisplay` and the time display window's commands have
 no keys. The enter commands edit the display
 in the transport bar; while it is hidden, they open the transport panel and edit it there, instead of the reference's
 transport pop-up window.
 
 ## Not yet
 
-The sections that come with their features: the record modes (#96, #97), retrospective record, the punch positions apart
-from the locators (p. 319) and the Transport menu's Pre-roll & Post-roll items that play around the selection (p. 303),
-external sync, the markers section (#91), input and output activity and the audio performance meter. Also: the time
+The sections that come with their features: the record modes (#96, #97), retrospective record, and the Transport menu's Pre-roll & Post-roll items that play around the selection (p. 303),
+the markers section (#91), input and output activity and the audio performance meter. Also: the time
 display window's transparency (a studio setup page, p. 313).
 
 ## Checks
@@ -231,9 +265,16 @@ and from the largest position, `project.set` `tempo` and `signature` with undo a
 modes with the selection present and missing, pre-roll and refusal, Play Project Range starting and stopping at the
 selection bounds also over cycle and tempo changes, the solo variants restoring the previous solo state without an undo
 step, and a play stop position stopping at its exact sample.
+It also checks the selection targets of `transport.locate`, `transport.toggle` `returnToStart`, and
+`event.locateNext` and `event.locatePrevious` through several tracks' events, without a further one and past the largest
+position. `tests/locators_ui_tests.cpp` runs the Transport menu's locate items, Go to Project End and Return to Start
+Position on Stop, their keys and those of Play and Loop Selection, also without a selection, with a range of no length
+and without a selected track, and Locators to Selection with a selection range and with events beside a range of no
+length.
 `tests/timeformat_tests.cpp`: positions typed in every format read back as the engine converts them, partial and invalid
 text, timecode hours past 2147483647, lengths in bars and beats across a tempo change, and the time context from
-`project.get`. `tests/transportbar_tests.cpp` drives the app's UI (`test::UiApp`, [ui-tests.md](ui-tests.md)): every
+`project.get`. `tests/punchpoints_ui_tests.cpp` checks the lock switch and the position fields in the transport bar and panel and the
+ruler's handles. `tests/transportbar_tests.cpp` drives the app's UI (`test::UiApp`, [ui-tests.md](ui-tests.md)): every
 button of the transport bar, all its controls inside a 1024-pixel window at a dp ratio of 0.8, a new transport panel as
 wide as its sections, a window too narrow for the transport bar hiding its last sections whole, the Left and Right
 Divider keeping the sections outside them, and the panel without dividers, the switches following another client's
@@ -255,7 +296,9 @@ typed back into the primary display during playback; Show Beat Count Only and th
 opened again; the time display window's bounds scaled from the UI scale they were saved at, when it opens after a
 restart and when another layout places it open; the Start Mode menu items and their state, and the Play Project Range
 menu items from the selected events with their positions, locators, transport state, solo state and stopping position,
-also without a selection; and the setup panes of the transport bar and the panel, each with its own sections, and Show
+also without a selection; the control room's level showing in the bar and the panel while it is enabled and the setting
+is on, set by typing and Ctrl-click and hidden with the setting or when the control room is disabled; and the setup
+panes of the transport bar and the panel, each with its own sections, and Show
 All. A button or menu item with a command that doesn't exist, parameters it doesn't take or
 parameters that aren't JSON makes `TransportControls` throw; without a check, only the last. `tests/mainmenu_tests.cpp`
 opens the transport panel and the time display window from a copy of the resources with a control that is refused: the

@@ -3,8 +3,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace gnubase::engine::graph
@@ -55,6 +57,21 @@ namespace gnubase::engine::graph
 									   // one; 0 jumps. Processors that don't glide take the new value at once.
 		const uint8_t* data = nullptr; // SysEx; valid during the block
 		uint32_t size = 0;
+		// A NoteOn's MIDI 2.0 note-on attribute (#1862): the orchestral articulation profile's classification (0x10
+		// to 0x1F) and its 16-bit attribute data; 0 for none. bits 15-12 subclass, 11-8 variation, 7-6 direction, 3
+		// reset round robin, 2-0 string assignment.
+		uint8_t attributeType = 0;
+		uint16_t attributeData = 0;
+		// Which MIDI send of another track the event comes from on its way to an instrument track (MidiSendTap), 0 for
+		// none; and for a note-off or a pedal's release, whether it only ends what that send holds there, as its track
+		// went silent or is heard again: the instrument leaves it out while anything else holds the note or the pedal
+		// (InstrumentChannel::followHolds).
+		uint32_t send = 0;
+		bool endsSendOnly = false;
+		bool keySwitch = false; // notes: a sound slot's key switch (#175), which the track's MIDI inserts leave alone
+		// Played into a track by midi.inject, or into a layer by its source, not by MIDI thru: the thru filter leaves
+		// it alone (MidiSequence::thruFilter).
+		bool injected = false;
 	};
 
 	// Whether an event is a registered or assignable controller as one event (ProcessEvent::ControllerKind). The
@@ -67,7 +84,7 @@ namespace gnubase::engine::graph
 	}
 
 	// Whether a controller is a pedal that holds notes: sustain (64), sostenuto (66) or hold 2 (69).
-	inline bool holdsNotes(uint8_t controller)
+	constexpr bool holdsNotes(uint8_t controller)
 	{
 		return controller == 64 || controller == 66 || controller == 69;
 	}
@@ -176,6 +193,26 @@ namespace gnubase::engine::graph
 			m_after = 0;
 		}
 
+		// Sets the MIDI send that all the events come from (ProcessEvent::send). heardAgain: its track is heard again
+		// at the block's start, where the pedals chased as up end only what the send holds (endsSendOnly).
+		void comesFrom(uint32_t send, bool heardAgain) noexcept
+		{
+			for (size_t i = 0; i < m_size; ++i)
+			{
+				ProcessEvent& event = m_events[i];
+				event.send = send;
+				if (heardAgain && event.offset == 0 && event.type == ProcessEvent::Type::Controller && endsNotes(event))
+					event.endsSendOnly = true;
+			}
+		}
+
+		// Moves all the events later by frames.
+		void delay(uint32_t frames) noexcept
+		{
+			for (size_t i = 0; i < m_size; ++i)
+				m_events[i].offset += frames;
+		}
+
 		size_t size() const { return m_size; }
 		bool empty() const { return m_size == 0; }
 		size_t capacity() const { return m_events.size(); }
@@ -230,5 +267,50 @@ namespace gnubase::engine::graph
 		std::vector<ProcessEvent> m_events; // sized to the capacity; the first m_size are in use
 		size_t m_size = 0;
 		size_t m_after = 0; // the current source's next event goes after this many, or 0
+	};
+
+	// The bytes of system exclusive messages on their way from one thread to another (#2829): a ring in which each
+	// message's bytes are contiguous. The writer passes the pointer that write returns, and written() after it, on
+	// with the event, through a queue that publishes them; the reader releases the bytes up to there when it is done
+	// with them. Memory is allocated in the constructor only.
+	class SysexRing
+	{
+	public:
+		// Holds capacity bytes, of messages of at most maxMessage bytes.
+		SysexRing(size_t capacity, size_t maxMessage)
+			: m_bytes(capacity + maxMessage), m_capacity(capacity), m_maxMessage(maxMessage)
+		{
+		}
+
+		// Writer: copies a message in. Returns its bytes there, or nullptr, copying nothing, if it is longer than
+		// maxMessage or the ring has no room for it.
+		const uint8_t* write(const uint8_t* data, size_t size) noexcept
+		{
+			// The acquire makes the reader's last look at the bytes happen before they are overwritten.
+			const uint64_t used = m_written - m_released.load(std::memory_order_acquire);
+			if (size > m_maxMessage || size > m_capacity - used)
+				return nullptr;
+			// A message that starts before the ring's end runs on past it, into the maxMessage bytes there, and the
+			// bytes it would have wrapped around to stay unused. So whether a message fits doesn't depend on where
+			// the ring stands, and two messages never meet there: the ring never holds two that cross its end.
+			uint8_t* const to = m_bytes.data() + (m_written % m_capacity);
+			if (size > 0)
+				std::memcpy(to, data, size);
+			m_written += size;
+			return to;
+		}
+
+		// Writer: the bytes written so far, which is where the last message ends.
+		uint64_t written() const noexcept { return m_written; }
+
+		// Reader: is done with all bytes before end, a value of written().
+		void release(uint64_t end) noexcept { m_released.store(end, std::memory_order_release); }
+
+	private:
+		std::vector<uint8_t> m_bytes;
+		size_t m_capacity;
+		size_t m_maxMessage;
+		uint64_t m_written = 0; // the writer's
+		std::atomic<uint64_t> m_released{0};
 	};
 }

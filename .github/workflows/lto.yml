@@ -39,15 +39,13 @@ jobs:
           git -C ext/vst3sdk submodule update --init base cmake pluginterfaces public.sdk
 
       - name: Fetch test data and fonts
-        run: git lfs pull --include "tests/data/**,tests/golden/**,resources/fonts/**"
+        run: git lfs pull --include "tests/data/**,tests/golden/**,resources/fonts/**,resources/icon/**,resources/hrtf/**"
 
       # ci.yml's package list, so that the two can't drift apart.
       - name: Install packages (Linux)
         timeout-minutes: 15
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends $(yq '.env.LINUX_PACKAGES' .github/workflows/ci.yml)
+        run: tools/ci-apt-install.sh $(yq '.env.LINUX_PACKAGES' .github/workflows/ci.yml)
 
       - name: Configure
         run: cmake --preset ${{ matrix.preset }}
@@ -100,7 +98,7 @@ jobs:
       - name: Test
         env:
           GNUBASE_REQUIRE_GPU: 1
-        run: ctest --preset ${{ matrix.preset }} -C Release --parallel 4
+        run: ctest --preset ${{ matrix.preset }} -C Release --parallel 4 -LE benchmark
 
       - name: Upload test output
         if: failure()

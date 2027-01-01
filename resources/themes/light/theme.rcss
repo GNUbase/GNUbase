@@ -5,8 +5,8 @@
 {
 	body
 	{
-		background-color: #eef1f5;
-		color: #17202d;
+		background-color: #ccd2db;
+		color: #1b2130;
 		font-family: Inter;
 		font-size: 13dp;
 	}
@@ -23,7 +23,7 @@
 	.text-small
 	{
 		font-size: 11dp;
-		color: #566273;
+		color: #535d70;
 	}
 	.text-label
 	{
@@ -41,11 +41,11 @@
 	}
 	.text-muted
 	{
-		color: #566273;
+		color: #535d70;
 	}
 	.text-accent
 	{
-		color: #0969da;
+		color: #077a92;
 	}
 	.counter
 	{
@@ -53,15 +53,15 @@
 	}
 	svg.icon
 	{
-		image-color: #17202d;
+		image-color: #1b2130;
 	}
 	svg.icon.accent
 	{
-		image-color: #0969da;
+		image-color: #077a92;
 	}
 	svg.icon.muted
 	{
-		image-color: #566273;
+		image-color: #535d70;
 	}
 	svg.icon.danger
 	{
@@ -69,36 +69,32 @@
 	}
 	svg.icon.warning
 	{
-		image-color: #9a6500;
+		image-color: #946000;
 	}
 	.dialog, dialog
 	{
-		decorator: svg-ninepatch(dialog.svg, 6 6 6 6);
+		decorator: svg-ninepatch(dialog.svg, 9 9 9 9);
 	}
 	.dialog-titlebar
 	{
-		decorator: svg-ninepatch(dialog-titlebar.svg, 6 6 6 6);
+		decorator: svg-ninepatch(dialog-titlebar.svg, 9 9 2 9);
 		font-weight: 600;
 	}
 	.panel
 	{
-		decorator: svg-ninepatch(panel.svg, 6 6 6 6);
+		decorator: svg-ninepatch(panel.svg, 9 9 9 9);
 	}
 	.panel-header
 	{
 		decorator: svg-ninepatch(panel-header.svg, 6 6 6 6);
-		color: #566273;
+		color: #535d70;
 		font-size: 12dp;
-	}
-	.toolbar
-	{
-		decorator: svg-ninepatch(toolbar.svg, 6 6 6 6);
 	}
 	.display, valuefield
 	{
 		decorator: svg-ninepatch(display.svg, 6 6 6 6);
 		font-family: JetBrains Mono;
-		color: #17202d;
+		color: #1b2130;
 	}
 	.tooltip, tooltip
 	{
@@ -119,11 +115,11 @@
 	}
 	menuitem:disabled
 	{
-		color: #566273;
+		color: #535d70;
 	}
 	menuitem.checked
 	{
-		color: #0969da;
+		color: #077a92;
 	}
 	.menu-separator, menuseparator
 	{
@@ -141,21 +137,50 @@
 	{
 		decorator: svg-ninepatch(list-item-selected.svg, 6 6 6 6);
 	}
+	listitem.drop-before
+	{
+		border-top-color: #077a92;
+	}
+	listitem.drop-after
+	{
+		border-bottom-color: #077a92;
+	}
+	listitem.drop-into
+	{
+		background-color: #90c0cd;
+	}
+	.remote-cell.drop-target
+	{
+		background-color: #b3d2dc;
+	}
+	.search-match
+	{
+		background-color: #9cc6d2;
+	}
+	#settings-results .result-place
+	{
+		color: #535d70;
+		font-size: 11dp;
+	}
 	.arranger-row.current
 	{
 		decorator: svg-ninepatch(list-item-selected.svg, 6 6 6 6);
 	}
 	.arranger-row.selected
 	{
-		background-color: #c2daf6;
+		background-color: #b3d2dc;
 	}
 	.inspector-row.quick-control.selected
 	{
-		background-color: #c2daf6;
+		background-color: #b3d2dc;
+	}
+	.remote-inspector-section.selected, .remote-switch.selected
+	{
+		background-color: #b3d2dc;
 	}
 	listview thead td.sorted
 	{
-		color: #0969da;
+		color: #077a92;
 	}
 	listview thead td .sort-arrow
 	{
@@ -163,39 +188,16 @@
 	}
 	th
 	{
-		border-bottom-color: #b9c1cc;
+		border-bottom-color: #b6bfcc;
 	}
 	tfoot td
 	{
-		border-top-color: #b9c1cc;
-	}
-	tabset tabs
-	{
-		decorator: svg-ninepatch(tabbar.svg, 6 6 6 6);
-	}
-	tabset tab
-	{
-		decorator: svg-ninepatch(tab-normal.svg, 6 6 6 6);
-		color: #566273;
-	}
-	tabset tab:hover
-	{
-		decorator: svg-ninepatch(tab-hover.svg, 6 6 6 6);
-		color: #17202d;
-	}
-	tabset tab:selected
-	{
-		decorator: svg-ninepatch(tab-active.svg, 6 6 6 6);
-		color: #17202d;
-	}
-	[tabbar=bottom] tabset tab:selected
-	{
-		decorator: svg-ninepatch(tab-active-bottom.svg, 6 6 6 6);
+		border-top-color: #b6bfcc;
 	}
 	button
 	{
 		decorator: svg-ninepatch(button-normal.svg, 6 6 6 6);
-		color: #17202d;
+		color: #1b2130;
 	}
 	button:hover
 	{
@@ -212,7 +214,7 @@
 	button.suspended
 	{
 		decorator: svg-ninepatch(button-normal.svg, 6 6 6 6);
-		color: #9a6500;
+		color: #946000;
 	}
 	button.tapping
 	{
@@ -221,7 +223,7 @@
 	button:disabled
 	{
 		decorator: svg-ninepatch(button-disabled.svg, 6 6 6 6);
-		color: #566273;
+		color: #535d70;
 	}
 	button.primary
 	{
@@ -238,11 +240,11 @@
 	}
 	button svg.icon
 	{
-		image-color: #17202d;
+		image-color: #1b2130;
 	}
 	button:disabled svg.icon
 	{
-		image-color: #566273;
+		image-color: #535d70;
 	}
 	button.primary svg.icon
 	{
@@ -251,102 +253,106 @@
 	button.toggle
 	{
 		decorator: svg-ninepatch(toggle-off.svg, 6 6 6 6);
-		color: #566273;
+		color: #535d70;
 		font-size: 11dp;
 		font-weight: 600;
+	}
+	button.toggle:not(.checked) svg.icon
+	{
+		image-color: #535d70;
 	}
 	button.toggle:hover
 	{
 		decorator: svg-ninepatch(toggle-hover.svg, 6 6 6 6);
-		color: #17202d;
+		color: #1b2130;
 	}
 	button.toggle.checked
 	{
 		decorator: svg-ninepatch(toggle-on.svg, 6 6 6 6);
-		color: #17202d;
+		color: #1b2130;
 	}
 	button.toggle.mute.checked
 	{
 		decorator: svg-ninepatch(toggle-mute.svg, 6 6 6 6);
-		color: #17202d;
+		color: #ffffff;
 	}
 	button.toggle.solo.checked
 	{
 		decorator: svg-ninepatch(toggle-solo.svg, 6 6 6 6);
-		color: #17202d;
+		color: #ffffff;
 	}
 	button.toggle.record.checked
 	{
 		decorator: svg-ninepatch(toggle-record.svg, 6 6 6 6);
-		color: #17202d;
+		color: #ffffff;
 	}
 	button.toggle.monitor.checked
 	{
 		decorator: svg-ninepatch(toggle-monitor.svg, 6 6 6 6);
-		color: #17202d;
+		color: #ffffff;
 	}
 	button.toggle.listen.checked
 	{
 		decorator: svg-ninepatch(toggle-monitor.svg, 6 6 6 6);
-		color: #17202d;
+		color: #ffffff;
 	}
 	button.toggle.checked:not(:disabled) svg.icon
 	{
-		image-color: #17202d;
+		image-color: #1b2130;
 	}
 	button.toggle.record.checked:not(:disabled) svg.icon
 	{
-		image-color: #17202d;
+		image-color: #ffffff;
 	}
 	button.toggle.monitor.checked:not(:disabled) svg.icon
 	{
-		image-color: #17202d;
+		image-color: #ffffff;
 	}
 	button.toggle.solo.defeated
 	{
 		decorator: svg-ninepatch(toggle-hover.svg, 6 6 6 6);
-		color: #0969da;
+		color: #077a92;
 	}
 	button.toggle.write.checked, button.toggle.automation-write.checked
 	{
 		decorator: svg-ninepatch(toggle-record.svg, 6 6 6 6);
-		color: #17202d;
+		color: #ffffff;
 	}
 	button.toggle.write.checked svg.icon, button.toggle.automation-write.checked svg.icon
 	{
-		image-color: #17202d;
+		image-color: #ffffff;
 	}
 	button.toggle.write.writing, button.toggle.automation-write.writing
 	{
 		decorator: svg-ninepatch(toggle-mute.svg, 6 6 6 6);
-		color: #17202d;
+		color: #ffffff;
 	}
 	button.toggle.write.writing svg.icon, button.toggle.automation-write.writing svg.icon
 	{
-		image-color: #17202d;
+		image-color: #ffffff;
 	}
 	button.toggle.write.writing-plugin
 	{
 		decorator: svg-ninepatch(toggle-off.svg, 6 6 6 6);
-		color: #9a6500;
+		color: #946000;
 	}
 	button.toggle.write.writing-plugin svg.icon
 	{
-		image-color: #9a6500;
+		image-color: #946000;
 	}
 	button.toggle.trim.checked
 	{
 		decorator: svg-ninepatch(toggle-mute.svg, 6 6 6 6);
-		color: #17202d;
+		color: #ffffff;
 	}
 	button.toggle.trim.checked svg.icon
 	{
-		image-color: #17202d;
+		image-color: #ffffff;
 	}
 	input.text, input.password, textarea
 	{
 		decorator: svg-ninepatch(field-normal.svg, 6 6 6 6);
-		color: #17202d;
+		color: #1b2130;
 	}
 	input.text:focus, input.password:focus, textarea:focus
 	{
@@ -355,17 +361,17 @@
 	input.text:disabled, input.password:disabled, textarea:disabled
 	{
 		decorator: svg-ninepatch(field-disabled.svg, 6 6 6 6);
-		color: #566273;
+		color: #535d70;
 	}
 	input.text selection, input.password selection, textarea selection
 	{
-		background-color: #8cb8ed;
-		color: #17202d;
+		background-color: #8dc1cd;
+		color: #1b2130;
 	}
 	select
 	{
 		decorator: svg-ninepatch(dropdown-normal.svg, 6 6 6 6);
-		color: #17202d;
+		color: #1b2130;
 	}
 	select:hover
 	{
@@ -375,10 +381,14 @@
 	{
 		decorator: svg-ninepatch(dropdown-open.svg, 6 6 6 6);
 	}
+	select.unsupported
+	{
+		color: #946000;
+	}
 	select:disabled
 	{
 		decorator: svg-ninepatch(field-disabled.svg, 6 6 6 6);
-		color: #566273;
+		color: #535d70;
 	}
 	select selectarrow, .dropdown-arrow
 	{
@@ -410,11 +420,11 @@
 	}
 	input.range slidertrack, progress, .slider-track
 	{
-		decorator: svg-ninepatch(slider-track.svg, 1 1 1 1);
+		decorator: svg-ninepatch(slider-track.svg, 3 3 3 3);
 	}
 	input.range sliderprogress, progress fill, .slider-fill
 	{
-		decorator: svg-ninepatch(slider-fill.svg, 1 1 1 1);
+		decorator: svg-ninepatch(slider-fill.svg, 3 3 3 3);
 	}
 	input.range sliderbar, .slider-thumb
 	{
@@ -422,35 +432,43 @@
 	}
 	scrollbarvertical slidertrack
 	{
-		decorator: svg-ninepatch(scrollbar-track-vertical.svg, 3 3 3 3);
+		decorator: svg-ninepatch(scrollbar-track-vertical.svg, 5 4 5 4);
 	}
 	scrollbarvertical sliderbar
 	{
-		decorator: svg-ninepatch(scrollbar-thumb-vertical.svg, 2 2 2 2);
+		decorator: svg-ninepatch(scrollbar-thumb-vertical.svg, 6 4 6 4);
 	}
 	scrollbarvertical sliderbar:hover, scrollbarvertical sliderbar:active
 	{
-		decorator: svg-ninepatch(scrollbar-thumb-vertical-hover.svg, 2 2 2 2);
+		decorator: svg-ninepatch(scrollbar-thumb-vertical-hover.svg, 6 4 6 4);
 	}
 	scrollbarhorizontal slidertrack
 	{
-		decorator: svg-ninepatch(scrollbar-track-horizontal.svg, 3 3 3 3);
+		decorator: svg-ninepatch(scrollbar-track-horizontal.svg, 4 5 4 5);
 	}
 	scrollbarhorizontal sliderbar
 	{
-		decorator: svg-ninepatch(scrollbar-thumb-horizontal.svg, 2 2 2 2);
+		decorator: svg-ninepatch(scrollbar-thumb-horizontal.svg, 4 6 4 6);
 	}
 	scrollbarhorizontal sliderbar:hover, scrollbarhorizontal sliderbar:active
 	{
-		decorator: svg-ninepatch(scrollbar-thumb-horizontal-hover.svg, 2 2 2 2);
+		decorator: svg-ninepatch(scrollbar-thumb-horizontal-hover.svg, 4 6 4 6);
 	}
 	scrollbarcorner
 	{
-		background-color: #f4f6f8;
+		background-color: #d7dce4;
 	}
 	.knob
 	{
 		decorator: svg(knob-base.svg);
+	}
+	knob-arc
+	{
+		color: #077a92;
+	}
+	knob:disabled knob-arc
+	{
+		color: #535d70;
 	}
 	.knob-pointer
 	{
@@ -458,7 +476,7 @@
 	}
 	.fader
 	{
-		decorator: svg-ninepatch(fader-track.svg, 2 2 2 2);
+		decorator: svg-ninepatch(fader-track.svg, 4 2 4 2);
 	}
 	.fader-cap
 	{
@@ -466,7 +484,7 @@
 	}
 	.meter
 	{
-		decorator: svg-ninepatch(meter-background.svg, 1 1 1 1);
+		decorator: svg-ninepatch(meter-background.svg, 3 3 3 3);
 	}
 	.meter-fill
 	{
@@ -482,11 +500,11 @@
 	}
 	.meter-handle
 	{
-		background-color: #566273;
+		background-color: #535d70;
 	}
 	.meter-handle.selected
 	{
-		background-color: #0969da;
+		background-color: #077a92;
 	}
 	.tree-toggle
 	{
@@ -511,7 +529,7 @@
 	.color-swatch.replacement
 	{
 		border-width: 2dp;
-		border-color: #17202d;
+		border-color: #1b2130;
 	}
 	.splitter-grip-vertical
 	{
@@ -523,105 +541,113 @@
 	}
 	event-lanes
 	{
-		color: #a4c7f0;
-		stroke-color: #0969da;
+		color: #a5ced8;
+		stroke-color: #077a92;
 		stroke-width: 1dp;
 	}
 	waveform
 	{
-		color: #0969da;
+		color: #077a92;
 	}
 	event-names
 	{
-		color: #17202d;
+		color: #1b2130;
 		font-size: 11dp;
+		font-weight: 500;
+		stroke-color: #eceff4b3;
 	}
 	part-contents
 	{
-		color: #17202d;
-		stroke-color: #566273;
+		color: #1b2130;
+		stroke-color: #535d70;
 		stroke-width: 1dp;
 	}
 	curve
 	{
-		stroke-color: #6554c0;
+		stroke-color: #8a35c4;
 		stroke-width: 2dp;
 	}
 	fadedisplay[disabled] curve
 	{
-		color: #566273;
-		stroke-color: #566273;
+		color: #535d70;
+		stroke-color: #535d70;
 	}
 	crossfadedisplay .area
 	{
-		background-color: #d3e4f8;
+		background-color: #c3dae2;
 	}
 	crossfadedisplay waveform.in
 	{
-		color: #0f488c;
+		color: #105266;
 	}
 	ruler
 	{
-		color: #566273;
-		stroke-color: #b9c1cc;
+		color: #535d70;
+		stroke-color: #b6bfcc;
 		stroke-width: 1dp;
 		font-size: 11dp;
 	}
 	.event-display
 	{
-		background-color: #eef1f5;
+		background-color: #ccd2db;
 	}
 	.event-display event-lanes.events, .event-display event-lanes.muted-events, .event-display event-lanes.selected-events, .event-display event-lanes.folder-data, .event-display .marker-events, .event-display fade-lines
 	{
-		event-inset: 0dp;
+		event-inset: 2dp;
 	}
 	.event-display event-lanes.events
 	{
-		own-fill-opacity: 1;
-		own-color-tint: none;
+		color: #077a9273;
+		stroke-color: #054f5f;
+		own-fill-opacity: 0.45;
+		own-color-tint: #00000059;
+	}
+	.event-display event-lanes.events, .event-display event-lanes.muted-events, .event-display event-lanes.selected-events, .event-display event-names
+	{
+		event-radius: 3dp;
 	}
 	.event-display .waveforms waveform
 	{
-		own-color-tint: none;
-		event-inset: 0dp;
+		own-color-tint: #00000059;
+		event-inset: 2dp;
 	}
 	.event-display event-names, .event-display part-contents
 	{
-		event-inset: 0dp;
+		event-inset: 2dp;
 	}
 	.event-display event-names.muted-events
 	{
-		color: #9199a4;
+		color: #89909e;
 	}
 	.event-display part-contents.muted-events
 	{
-		color: #9199a4;
-		stroke-color: #9199a4;
+		color: #89909e;
+		stroke-color: #89909e;
 	}
 	.event-display .overview
 	{
-		background-color: #ffffff;
+		background-color: #eceff4;
 	}
 	.event-display .overview event-lanes
 	{
-		color: #90bcee;
+		color: #85bac8;
 		stroke-color: transparent;
 	}
 	.event-display .overview-view
 	{
 		border-width: 1dp;
-		border-color: #0969da;
-		background-color: #0969da26;
+		border-color: #077a92;
+		background-color: #077a9226;
 	}
 	.event-display event-lanes.muted-events
 	{
-		color: #d5d8dc;
-		stroke-color: #a2aab4;
+		color: #c6cad3;
+		stroke-color: #9098a6;
 	}
 	.event-display event-lanes.selected-events
 	{
-		color: #5094e4;
-		stroke-color: #17202d;
+		color: #1b213029;
+		stroke-color: #1b2130;
 	}
 	.event-display.highlight-selected-borders event-lanes.selected-events
 	{
@@ -630,196 +656,248 @@
 	}
 	.event-display fade-lines
 	{
-		color: #17202d;
-		stroke-color: #17202d;
+		color: #1b2130;
+		stroke-color: #1b2130;
 		stroke-width: 1dp;
 	}
 	.event-display event-lanes.folder-data
 	{
-		color: #b5d2f4;
+		color: #a7ccd7;
 		stroke-color: transparent;
 	}
 	.event-display ruler
 	{
-		background-color: #ffffff;
+		background-color: #eceff4;
 	}
-	.event-display .project-cursor
+	.event-display .project-cursor, .se-cursor, .se-overview-cursor, .list-editor .project-cursor, .key-editor .project-cursor, .audio-part-editor .project-cursor
 	{
-		background-color: #17202d;
+		background-color: #1b2130;
+	}
+	.event-display .punch-handle
+	{
+		background-color: #c92d42;
+	}
+	.event-display .locator-range
+	{
+		background-color: #535d7059;
+	}
+	.event-display .locator-area
+	{
+		background-color: #535d701f;
+	}
+	.event-display .locator-handle
+	{
+		border-color: #535d70;
+	}
+	.event-display .locator-range.cycle
+	{
+		background-color: #077a9259;
+	}
+	.event-display .locator-area.cycle
+	{
+		background-color: #077a921f;
+	}
+	.event-display .locator-handle.cycle
+	{
+		border-color: #077a92;
+	}
+	.event-display .locator-range.reversed
+	{
+		background-color: #b7996259;
+	}
+	.event-display .locator-area.reversed
+	{
+		background-color: #b799621f;
+	}
+	.event-display .locator-handle.reversed
+	{
+		border-color: #b79962;
+	}
+	.event-display .locator-range.cycle.reversed
+	{
+		background-color: #94600059;
+	}
+	.event-display .locator-area.cycle.reversed
+	{
+		background-color: #9460001f;
+	}
+	.event-display .locator-handle.cycle.reversed
+	{
+		border-color: #946000;
 	}
 	.event-display .step-input-cursor, .event-display .step-input-handle
 	{
-		background-color: #0969da;
+		background-color: #077a92;
 	}
 	.event-display .cross-hair-vertical, .event-display .cross-hair-horizontal
 	{
-		background-color: #a2aab4;
+		background-color: #9098a6;
 	}
 	.event-display .cutting-position
 	{
-		background-color: #0969da;
+		background-color: #077a92;
 	}
 	.event-display .hitpoint-line, .event-display .hitpoint-handle
 	{
-		background-color: #0969da;
+		background-color: #077a92;
 	}
 	.event-display event-lanes.grid-lines
 	{
-		color: #c8cdd4;
+		color: #aeb5c0;
 		stroke-color: transparent;
 	}
 	.event-display event-lanes.grid-accents.accent-1
 	{
-		color: #747f8d;
+		color: #6b7485;
 		stroke-color: transparent;
 	}
 	.event-display event-lanes.grid-accents.accent-2
 	{
-		color: #9aa2ae;
+		color: #8992a0;
 		stroke-color: transparent;
 	}
 	.event-display event-lanes.grid-accents.accent-3
 	{
-		color: #aeb5be;
+		color: #99a1ae;
 		stroke-color: transparent;
 	}
 	.event-display event-lanes.grid-accents.accent-4
 	{
-		color: #bcc2ca;
+		color: #a4abb8;
 		stroke-color: transparent;
 	}
 	.event-display event-lanes.snap-points
 	{
-		color: #6554c0;
+		color: #8a35c4;
 		stroke-color: transparent;
 	}
 	.event-display .marker-lines
 	{
-		stroke-color: #aaa2da;
+		stroke-color: #ab84d0;
 		stroke-width: 1dp;
 	}
 	.event-display .marker-events
 	{
-		color: #6554c040;
-		stroke-color: #6554c0;
+		color: #8a35c440;
+		stroke-color: #8a35c4;
 		stroke-width: 1dp;
 	}
 	.event-display .marker-label
 	{
-		color: #566273;
+		color: #535d70;
 		font-size: 11dp;
 	}
 	.event-display .marker-label.active
 	{
-		color: #17202d;
+		color: #1b2130;
 	}
 	.event-display .marker-label.selected
 	{
-		color: #eef1f5;
-		background-color: #6554c0;
+		color: #ffffff;
+		background-color: #8a35c4;
 	}
 	.tempo-curve .tempo-line
 	{
-		stroke-color: #0969da;
+		stroke-color: #077a92;
 		stroke-width: 2dp;
 	}
 	.tempo-curve.inactive .tempo-line
 	{
-		stroke-color: #566273;
+		stroke-color: #535d70;
 	}
 	.tempo-curve .tempo-line.fixed-tempo
 	{
-		stroke-color: #0969da;
+		stroke-color: #077a92;
 	}
 	.tempo-curve .tempo-point
 	{
-		background-color: #0969da;
+		background-color: #077a92;
 	}
 	.tempo-curve.inactive .tempo-point
 	{
-		background-color: #566273;
+		background-color: #535d70;
 	}
 	.tempo-curve .tempo-point.selected
 	{
-		background-color: #17202d;
+		background-color: #1b2130;
 	}
 	.tempo-editor .tempo-scale-label
 	{
-		color: #566273;
+		color: #535d70;
 		font-size: 11dp;
 	}
 	.tempo-editor .tool-rectangle
 	{
 		border-width: 1dp;
-		border-color: #0969da;
-		background-color: #0969da1a;
+		border-color: #077a92;
+		background-color: #077a921a;
 	}
 	.signature-row .signature-event
 	{
-		color: #17202d;
+		color: #1b2130;
 		font-size: 11dp;
 		border-left-width: 1dp;
-		border-left-color: #6554c0;
+		border-left-color: #8a35c4;
 	}
 	.signature-row .signature-event.selected
 	{
-		color: #eef1f5;
-		background-color: #6554c0;
+		color: #ffffff;
+		background-color: #8a35c4;
 	}
 	.signature-row .click
 	{
-		background-color: #6554c0;
+		background-color: #8a35c4;
 	}
 	.signature-row .click.accent-0
 	{
-		background-color: #566273;
+		background-color: #535d70;
 	}
 	.signature-row .click-pattern-open
 	{
-		color: #6554c0;
+		color: #8a35c4;
 	}
 	.signature-row .click-pattern-open:hover
 	{
-		color: #17202d;
+		color: #1b2130;
 	}
 	.signature-row .signature-bar
 	{
 		border-left-width: 1dp;
-		border-left-color: #b9c1cc;
+		border-left-color: #b6bfcc;
 	}
 	.transpose-row .transpose-event
 	{
-		color: #17202d;
+		color: #1b2130;
 		font-size: 11dp;
 		border-left-width: 1dp;
-		border-left-color: #0969da;
+		border-left-color: #077a92;
 	}
 	.chord-row .chord-event
 	{
-		color: #17202d;
+		color: #1b2130;
 		font-size: 11dp;
 		border-left-width: 1dp;
-		border-left-color: #6554c0;
+		border-left-color: #8a35c4;
 	}
 	.chord-row .chord-event.detected
 	{
 		border-right-width: 3dp;
-		border-right-color: #9a6500;
+		border-right-color: #946000;
 	}
 	.scale-row .scale-event
 	{
-		color: #566273;
+		color: #535d70;
 		font-size: 11dp;
 		border-left-width: 1dp;
-		border-left-color: #0969da;
+		border-left-color: #077a92;
 	}
 	.arranger-lane-row .arranger-lane-event
 	{
-		color: #17202d;
+		color: #1b2130;
 		font-size: 11dp;
-		background-color: #0969da40;
+		background-color: #077a9240;
 		border-width: 1dp;
-		border-color: #0969da;
+		border-color: #077a92;
 	}
 	.arranger-lane-row .arranger-lane-event.drawing
 	{
@@ -827,51 +905,51 @@
 	}
 	.arranger-lane-row .arranger-lane-event.selected
 	{
-		background-color: #6554c080;
-		border-color: #17202d;
+		background-color: #8a35c480;
+		border-color: #1b2130;
 	}
 	.chord-pad
 	{
-		color: #17202d;
-		background-color: #f7f9fc;
+		color: #1b2130;
+		background-color: #fafbfd;
 		border-width: 1dp;
-		border-color: #b9c1cc;
-		border-radius: 3dp;
+		border-color: #b6bfcc;
+		border-radius: 4dp;
 	}
 	.chord-pad.unassigned
 	{
-		color: #566273;
-		background-color: #ffffff;
+		color: #535d70;
+		background-color: #eceff4;
 	}
 	.chord-pad .chord-pad-degree, .chord-pad .chord-pad-key
 	{
-		color: #566273;
+		color: #535d70;
 		font-size: 11dp;
 	}
 	.chord-pad.reference
 	{
-		border-color: #9a6500;
+		border-color: #946000;
 	}
 	.chord-pad .chord-pad-reference
 	{
-		background-color: #9a6500;
+		background-color: #946000;
 	}
 	.chord-pad.selected
 	{
-		border-color: #17202d;
+		border-color: #1b2130;
 	}
 	.chord-pad.locked .chord-pad-key
 	{
-		color: #6554c0;
+		color: #8a35c4;
 	}
 	.chord-pad .chord-pad-adaptive
 	{
-		background-color: #0969da;
+		background-color: #077a92;
 		border-radius: 999dp;
 	}
 	.chord-pad.triggered
 	{
-		background-color: #8cb8ed;
+		background-color: #8dc1cd;
 	}
 	.chord-pad.listening
 	{
@@ -879,15 +957,15 @@
 	}
 	.chord-pad.drop-target
 	{
-		border-color: #157f5b;
+		border-color: #137a56;
 	}
 	.chord-pad.level-0
 	{
-		border-bottom-color: #157f5b;
+		border-bottom-color: #137a56;
 	}
 	.chord-pad.level-1
 	{
-		border-bottom-color: #9a6500;
+		border-bottom-color: #946000;
 	}
 	.chord-pad.level-2
 	{
@@ -895,54 +973,54 @@
 	}
 	.chord-pad .chord-pad-voicing
 	{
-		color: #566273;
+		color: #535d70;
 		font-size: 11dp;
 	}
 	.chord-pad .chord-pad-progress
 	{
-		background-color: #0969da;
+		background-color: #077a92;
 	}
 	.chord-pad.black-key
 	{
-		background-color: #f2f4f8;
+		background-color: #dee2e9;
 	}
 	.chord-pads-key.white
 	{
-		background-color: #17202d;
+		background-color: #fafbfd;
 		border-width: 1dp;
-		border-color: #b9c1cc;
+		border-color: #b6bfcc;
 	}
 	.chord-pads-key.black
 	{
-		background-color: #eef1f5;
+		background-color: #1b2130;
 	}
 	.chord-pads-key.remote
 	{
-		background-color: #104484;
+		background-color: #80bac8;
 	}
 	.chord-pads-key.black.remote
 	{
-		background-color: #659fe5;
+		background-color: #0f566b;
 	}
 	.chord-pads-key.section, .chord-pads-key.black.section
 	{
-		background-color: #c0a46e;
+		background-color: #ad9363;
 	}
 	.chord-pads-key.modifier, .chord-pads-key.black.modifier
 	{
-		background-color: #157f5b;
+		background-color: #137a56;
 	}
 	.chord-pads-key.hover, .chord-pads-key.black.hover
 	{
-		background-color: #9a6500;
+		background-color: #946000;
 	}
 	.chord-pads-key.played, .chord-pads-key.black.played
 	{
-		background-color: #6554c0;
+		background-color: #8a35c4;
 	}
 	.chord-proximity-reference
 	{
-		color: #0969da;
+		color: #077a92;
 	}
 	.chord-suggestion.recent .chord-suggestion-chord
 	{
@@ -950,17 +1028,17 @@
 	}
 	.chord-suggestion
 	{
-		color: #17202d;
+		color: #1b2130;
 		border-left-width: 2dp;
-		border-left-color: #b9c1cc;
+		border-left-color: #b6bfcc;
 	}
 	.chord-suggestion.level-0
 	{
-		border-left-color: #157f5b;
+		border-left-color: #137a56;
 	}
 	.chord-suggestion.level-1
 	{
-		border-left-color: #9a6500;
+		border-left-color: #946000;
 	}
 	.chord-suggestion.level-2
 	{
@@ -968,56 +1046,56 @@
 	}
 	.chord-suggestion.in-key
 	{
-		border-left-color: #0969da;
+		border-left-color: #077a92;
 	}
 	.chord-suggestion .chord-suggestion-degree, .chord-pads-hint
 	{
-		color: #566273;
+		color: #535d70;
 		font-size: 11dp;
 	}
 	.event-display .range-selection
 	{
 		border-width: 1dp;
-		border-color: #17202d;
-		background-color: #17202d33;
+		border-color: #1b2130;
+		background-color: #1b213033;
 	}
 	.event-display .range-selection .range-volume
 	{
-		background-color: #0969da;
+		background-color: #077a92;
 	}
 	.event-display .tool-rectangle
 	{
 		border-width: 1dp;
-		border-color: #0969da;
-		background-color: #0969da1a;
+		border-color: #077a92;
+		background-color: #077a921a;
 	}
 	.list-editor-rows .tool-rectangle
 	{
 		border-width: 1dp;
-		border-color: #0969da;
-		background-color: #0969da1a;
+		border-color: #077a92;
+		background-color: #077a921a;
 	}
 	.list-editor-rows .list-editor-trim-line
 	{
 		height: 1dp;
-		background-color: #0969da;
+		background-color: #077a92;
 	}
 	.track-list
 	{
-		background-color: #ffffff;
+		background-color: #eceff4;
 	}
 	.track-list listitem
 	{
 		border-bottom-width: 1dp;
-		border-bottom-color: #b9c1cc;
+		border-bottom-color: #b6bfcc;
 	}
 	.track-list listitem.disabled
 	{
-		color: #566273;
+		color: #535d70;
 	}
 	.track-list listitem.frozen
 	{
-		color: #566273;
+		color: #535d70;
 	}
 	.track-list listitem.rendering .track-name
 	{
@@ -1025,7 +1103,11 @@
 	}
 	.track-list .drop-line
 	{
-		background-color: #0969da;
+		background-color: #077a92;
+	}
+	.track-list .track-controls select.marker-menu
+	{
+		font-size: 11dp;
 	}
 	.track-list .track-controls input.current-tempo, .track-list .track-controls select.tempo-type
 	{
@@ -1033,120 +1115,282 @@
 	}
 	.track-list .automation-rows
 	{
-		background-color: #f6f8fa;
+		background-color: #dce0e8;
 	}
 	.track-list .automation-row
 	{
 		border-top-width: 1dp;
-		border-top-color: #b9c1cc;
+		border-top-color: #b6bfcc;
 	}
 	.track-list .automation-row.selected
 	{
 		decorator: svg-ninepatch(list-item-selected.svg, 6 6 6 6);
 	}
+	.track-list .automation-row.writing
+	{
+		background-color: #c92d4240;
+	}
+	.event-display .automation-lane.writing
+	{
+		background-color: #c92d4226;
+	}
+	.event-display .automation-lane.writing .automation-curve, .event-display .automation-lane.writing .trim-curve
+	{
+		stroke-color: #c92d42;
+	}
 	.event-display .automation-lane
 	{
-		background-color: #ffffff80;
+		background-color: #eceff480;
 		border-top-width: 1dp;
-		border-top-color: #b9c1cc;
+		border-top-color: #b6bfcc;
 	}
 	.event-display .automation-curve
 	{
-		color: #17202d;
-		stroke-color: #6554c0;
+		color: #1b2130;
+		stroke-color: #8a35c4;
 	}
 	.event-display .automation-lane.trimmed .automation-curve
 	{
-		stroke-color: #6554c066;
+		stroke-color: #8a35c466;
 	}
 	.event-display .trimmed-curve
 	{
-		stroke-color: #6554c0;
+		stroke-color: #8a35c4;
 	}
 	.event-display .automation-lane.off .automation-curve
 	{
-		color: #566273;
-		stroke-color: #566273;
+		color: #535d70;
+		stroke-color: #535d70;
 	}
 	.event-display .automation-lane.off .trimmed-curve
 	{
-		stroke-color: #566273;
+		stroke-color: #535d70;
 	}
 	.event-display .automation-lane.off.trimmed .automation-curve
 	{
-		stroke-color: #56627366;
+		stroke-color: #535d7066;
+	}
+	.event-display .trim-curve
+	{
+		color: #1b2130;
+		stroke-color: #946000;
+	}
+	.event-display .automation-lane.off .trim-curve
+	{
+		color: #535d70;
+		stroke-color: #535d70;
 	}
 	.event-display .static-value
 	{
-		stroke-color: #17202d;
+		stroke-color: #1b2130;
 		stroke-width: 1dp;
 	}
 	.event-display .combined-curve
 	{
-		stroke-color: #0969da;
+		stroke-color: #077a92;
 		stroke-width: 1dp;
 	}
 	.event-display .automation-editor
 	{
 		border-width: 1dp;
-		border-color: #6554c0;
-		background-color: #6554c01a;
+		border-color: #8a35c4;
+		background-color: #8a35c41a;
+	}
+	.event-display .automation-scale
+	{
+		background-color: #8a35c4;
 	}
 	.event-display .volume-curve-editor
 	{
 		border-width: 1dp;
-		border-color: #6554c0;
-		background-color: #6554c01a;
+		border-color: #8a35c4;
+		background-color: #8a35c41a;
 	}
 	.mixer-channel
 	{
 		border-right-width: 1dp;
-		border-right-color: #b9c1cc;
+		border-right-color: #b6bfcc;
 	}
 	.mixer-channel.selected
 	{
-		background-color: #d1e2f7;
-		border-right-color: #0969da;
+		background-color: #d3e6ec;
+		border-right-color: #077a92;
 	}
 	.mixer-drop-line
 	{
-		background-color: #157f5b;
+		background-color: #137a56;
 	}
 	.mixer-channel-name.colored
 	{
 		color: #ffffff;
-		border-radius: 3dp;
+		border-radius: 4dp;
 	}
 	.mixer-channel-name.colored.bright
 	{
 		color: #000000;
 	}
-	.mixer-clip
+	.mixer-clip, .track-clip
 	{
-		background-color: #b9c1cc;
+		background-color: #b6bfcc;
 	}
-	.mixer-clip.clipped
+	.mixer-clip.clipped, .track-clip.clipped
 	{
 		background-color: #c92d42;
 	}
-	.mixer-meter-scale span, .meter-display .meter-scale span
+	.mixer-reduction
+	{
+		background-color: #ccd2db;
+	}
+	.mixer-reduction-bar
+	{
+		background-color: #946000;
+	}
+	modulator-graph
+	{
+		background-color: #ffffff;
+		border-radius: 4dp;
+	}
+	modulator-graph curve
+	{
+		stroke-color: #077a92;
+	}
+	modulator-graph .modulator-node
+	{
+		background-color: #8a35c4;
+		border-color: #1b2130;
+		border-radius: 3dp;
+	}
+	modulator-graph .modulator-node:hover
+	{
+		background-color: #1b2130;
+	}
+	eqdisplay
+	{
+		background-color: #ccd2db;
+		border-radius: 4dp;
+	}
+	eqdisplay curve.grid
+	{
+		stroke-color: #b6bfcc;
+		stroke-width: 1dp;
+	}
+	eqdisplay curve.line
+	{
+		stroke-color: #077a92;
+	}
+	eqdisplay curve.bypassed
+	{
+		stroke-color: #535d70;
+		stroke-width: 1dp;
+	}
+	eqdisplay .eq-point
+	{
+		color: #ffffff;
+		background-color: #8a35c4;
+		border-radius: 6dp;
+		font-size: 9dp;
+	}
+	eqdisplay .eq-point:hover
+	{
+		background-color: #1b2130;
+	}
+	eqdisplay .eq-point.bypassed
+	{
+		background-color: #535d70;
+	}
+	eqdisplay .eq-frequency, eqdisplay .eq-gain
+	{
+		color: #535d70;
+		font-size: 8dp;
+	}
+	panner
+	{
+		background-color: #ccd2db;
+		border-radius: 4dp;
+	}
+	panner curve.panner-room
+	{
+		stroke-color: #b6bfcc;
+		stroke-width: 1dp;
+	}
+	panner curve.panner-overview-lines
+	{
+		stroke-color: #535d70;
+		stroke-width: 1dp;
+	}
+	panner .panner-handle
+	{
+		background-color: #077a92;
+	}
+	panner .panner-side.left
+	{
+		background-color: #946000;
+	}
+	panner .panner-side.right
+	{
+		background-color: #c92d42;
+	}
+	panner .panner-effective
+	{
+		background-color: #535d70;
+	}
+	panner .panner-speaker
+	{
+		color: #1b2130;
+		background-color: #fafbfd;
+		border-width: 1dp;
+		border-color: #b6bfcc;
+		border-radius: 4dp;
+		font-size: 8dp;
+	}
+	panner .panner-speaker.solo
+	{
+		color: #ffffff;
+		background-color: #077a92;
+		border-color: #077a92;
+	}
+	panner .panner-speaker.muted
+	{
+		color: #ffffff;
+		background-color: #946000;
+		border-color: #946000;
+	}
+	panner .panner-speaker.disabled
+	{
+		color: #535d70;
+		background-color: #fafbfd;
+		border-color: #b6bfcc;
+		opacity: .6;
+	}
+	panner .panner-zone
+	{
+		background-color: #fafbfd;
+		border-color: #b6bfcc;
+		border-radius: 4dp;
+	}
+	panner .panner-zone.active
+	{
+		background-color: #077a92;
+		border-color: #077a92;
+	}
+	.mixer-fader-scale span, .mixer-meter-scale span, .meter-display .meter-scale span
 	{
 		font-size: 8dp;
 	}
 	.midi-editor .editor-part, .in-place-editor .editor-part
 	{
-		color: #566273;
+		color: #535d70;
 		border-width: 1dp;
-		border-color: #b9c1cc;
-		background-color: #fbfcfe;
+		border-color: #b6bfcc;
+		background-color: #f3f5f8;
 	}
 	.midi-editor .editor-part.editable, .in-place-editor .editor-part.editable
 	{
-		color: #17202d;
+		color: #1b2130;
 	}
 	.midi-editor .editor-part.active, .in-place-editor .editor-part.active, .editor-visibility-track.active
 	{
-		color: #0969da;
+		color: #077a92;
 	}
 	.editor-visibility-check
 	{
@@ -1162,116 +1406,204 @@
 	}
 	.editor-visibility-track.unavailable
 	{
-		color: #566273;
+		color: #535d70;
 	}
 	.key-editor-key
 	{
-		background-color: #f0f3f6;
-		color: #17202d;
+		background-color: #fafbfd;
+		color: #1b2130;
 		border-bottom-width: 1px;
-		border-bottom-color: #566273;
+		border-bottom-color: #535d70;
 		font-size: 8dp;
 	}
 	.key-editor-key.black
 	{
-		background-color: #17202d;
-		color: #eef1f5;
-		border-bottom-color: #17202d;
+		background-color: #1b2130;
+		color: #fafbfd;
+		border-bottom-color: #1b2130;
 	}
 	.key-editor-key.mouse-pitch
 	{
-		background-color: #88b5e9;
+		background-color: #8dc1cd;
 	}
 	.key-editor-key.black.mouse-pitch
 	{
-		background-color: #11417b;
+		background-color: #12495c;
 	}
 	.key-editor-key.selected
 	{
-		background-color: #0969da;
+		background-color: #077a92;
 	}
 	.key-editor-key.black.selected
 	{
-		background-color: #0969da;
-		border-bottom-color: #0969da;
+		background-color: #077a92;
+		border-bottom-color: #077a92;
 	}
 	.key-editor-grid
 	{
-		background-color: #ffffff;
+		background-color: #eceff4;
 	}
 	.key-editor-row
 	{
 		border-bottom-width: 1px;
-		border-bottom-color: #dce0e6;
+		border-bottom-color: #d1d7e0;
 	}
 	.key-editor-row.black
 	{
-		background-color: #f6f8fa;
+		background-color: #dce0e8;
 	}
 	.key-note
 	{
-		background-color: #68a3e8;
+		background-color: #68aebd;
 		border-width: 1px;
-		border-color: #0969da;
+		border-color: #077a92;
+	}
+	.key-note.other-part
+	{
+		background-color: #bec3cc;
+		border-color: #535d70;
 	}
 	.key-note.selected
 	{
-		background-color: #6554c0;
-		border-color: #17202d;
+		background-color: #8a35c4;
+		border-color: #1b2130;
 	}
 	.key-note.inactive
 	{
-		background-color: #ccd0d5;
-		border-color: #566273;
+		background-color: #bec3cc;
+		border-color: #535d70;
 	}
 	.key-note.drawing
 	{
-		background-color: #0969da66;
+		background-color: #077a9266;
 	}
 	.key-note.muted
 	{
-		background-color: #9ea6b1;
-		border-color: #566273;
+		background-color: #9ea4af;
+		border-color: #535d70;
 	}
 	.key-note.muted.selected
 	{
-		background-color: #5b5d8e;
+		background-color: #664f8d;
+	}
+	.key-note-lyric
+	{
+		color: #1b2130;
+		font-size: 8dp;
 	}
 	.key-editor-velocity
 	{
-		color: #17202d;
+		color: #1b2130;
 		font-size: 8dp;
 	}
 	.key-editor-grid .tool-rectangle
 	{
 		border-width: 1dp;
-		border-color: #0969da;
-		background-color: #0969da1a;
+		border-color: #077a92;
+		background-color: #077a921a;
 	}
 	.key-editor-grid .key-editor-range
 	{
 		border-width: 1dp;
-		border-color: #0969da;
-		background-color: #0969da1a;
+		border-color: #077a92;
+		background-color: #077a921a;
 	}
 	.key-editor-trim-line
 	{
 		height: 1dp;
-		background-color: #0969da;
+		background-color: #077a92;
 	}
 	.key-editor-step-cursor
 	{
-		background-color: #0969da;
+		background-color: #077a92;
 	}
 	.key-editor-marker-line, .lane-marker-line
 	{
 		width: 1dp;
-		background-color: #aaa2da;
+		background-color: #ab84d0;
+	}
+	.editor-grid .grid-bars
+	{
+		color: #9097a5;
+		stroke-color: transparent;
+	}
+	.editor-grid .grid-beats
+	{
+		color: #bbc0ca;
+		stroke-color: transparent;
+	}
+	.editor-grid .grid-steps
+	{
+		color: #d4d8df;
+		stroke-color: transparent;
+	}
+	.editor-grid .grid-accents.accent-1
+	{
+		color: #5b6477;
+		stroke-color: transparent;
+	}
+	.editor-grid .grid-accents.accent-2
+	{
+		color: #6a7384;
+		stroke-color: transparent;
+	}
+	.editor-grid .grid-accents.accent-3
+	{
+		color: #798291;
+		stroke-color: transparent;
+	}
+	.editor-grid .grid-accents.accent-4
+	{
+		color: #89909e;
+		stroke-color: transparent;
+	}
+	.key-editor-ruler ruler
+	{
+		background-color: #eceff4;
+	}
+	.ruler-locator
+	{
+		background-color: #535d70;
+	}
+	.ruler-locator.cycle
+	{
+		background-color: #077a92;
+	}
+	.ruler-locator.reversed
+	{
+		background-color: #c92d42;
+	}
+	.ruler-locator-range, .key-editor-locators
+	{
+		background-color: #535d7040;
+	}
+	.ruler-locator-range.cycle, .key-editor-locators.cycle
+	{
+		background-color: #077a924d;
+	}
+	.ruler-locator-range.reversed, .key-editor-locators.reversed
+	{
+		background-color: #c92d424d;
+	}
+	.part-border
+	{
+		color: #ffffff;
+		background-color: #077a92;
+		font-size: 8dp;
+	}
+	.part-border-line
+	{
+		width: 1dp;
+		background-color: #077a92;
+	}
+	.part-outside
+	{
+		background-color: #ccd2db99;
 	}
 	.key-expression-step
 	{
 		height: 1px;
-		background-color: #17202d;
+		background-color: #1b2130;
 	}
 	.key-expression-type
 	{
@@ -1279,35 +1611,35 @@
 	}
 	.key-expression-editor
 	{
-		background-color: #f7f9fc;
+		background-color: #fafbfd;
 		border-width: 1px;
-		border-color: #0969da;
+		border-color: #077a92;
 	}
 	.key-expression-editor .key-expression-step
 	{
-		background-color: #6554c0;
+		background-color: #8a35c4;
 	}
 	.in-place-editor
 	{
-		background-color: #eef1f5;
+		background-color: #ccd2db;
 		border-bottom-width: 1px;
-		border-bottom-color: #b9c1cc;
+		border-bottom-color: #b6bfcc;
 	}
 	.key-editor-key.drum-sound
 	{
-		background-color: #f7f9fc;
-		color: #17202d;
+		background-color: #fafbfd;
+		color: #1b2130;
 		font-size: 10dp;
 	}
 	.key-editor-key.drum-sound.selected
 	{
-		background-color: #0969da;
-		color: #eef1f5;
+		background-color: #077a92;
+		color: #ffffff;
 	}
 	.key-editor-key.drum-sound.drop-target
 	{
-		background-color: #6554c0;
-		color: #eef1f5;
+		background-color: #8a35c4;
+		color: #ffffff;
 	}
 	.drum-sound-mute
 	{
@@ -1327,68 +1659,74 @@
 	}
 	.controller-lane-area
 	{
-		background-color: #ffffff;
+		background-color: #eceff4;
 		border-bottom-width: 1px;
-		border-bottom-color: #b9c1cc;
+		border-bottom-color: #b6bfcc;
 	}
 	.controller-bar, .controller-step, .controller-ramp
 	{
-		background-color: #68a3e8;
+		background-color: #68aebd;
 	}
 	.controller-bar.selected, .controller-step.selected, .controller-ramp.selected
 	{
-		background-color: #6554c0;
+		background-color: #8a35c4;
 	}
 	.controller-bar.inactive, .controller-step.inactive, .controller-ramp.inactive
 	{
-		background-color: #ccd0d5;
+		background-color: #bec3cc;
+	}
+	.controller-step.symbol
+	{
+		font-size: 8dp;
+		border-left-width: 1px;
+		border-left-color: #b6bfcc;
 	}
 	.controller-curve-handle
 	{
-		background-color: #6554c0;
-		border-color: #17202d;
+		background-color: #8a35c4;
+		border-color: #1b2130;
 	}
 	.controller-step.muted
 	{
-		background-color: #9ea6b1;
+		background-color: #9ea4af;
 	}
 	.controller-step.muted.selected
 	{
-		background-color: #5b5d8e;
+		background-color: #664f8d;
 	}
 	.controller-step.muted.inactive
 	{
-		background-color: #ebecee;
+		background-color: #dadde4;
 	}
 	.controller-lane[lane-kind=probability] .controller-bar, .controller-lane[lane-kind=velocityVariance] .controller-bar
 	{
 		background-color: transparent;
-		decorator: repeating-linear-gradient(to top, #68a3e8 0dp, #68a3e8 3dp, #68a3e800 3dp, #68a3e800 5dp);
+		decorator: repeating-linear-gradient(to top, #68aebd 0dp, #68aebd 3dp, #68aebd00 3dp, #68aebd00 5dp);
 	}
 	.controller-lane[lane-kind=probability] .controller-bar.selected, .controller-lane[lane-kind=velocityVariance] .controller-bar.selected
 	{
 		background-color: transparent;
-		decorator: repeating-linear-gradient(to top, #6554c0 0dp, #6554c0 3dp, #6554c000 3dp, #6554c000 5dp);
+		decorator: repeating-linear-gradient(to top, #8a35c4 0dp, #8a35c4 3dp, #8a35c400 3dp, #8a35c400 5dp);
 	}
 	.controller-lane[lane-kind=probability] .controller-bar.inactive, .controller-lane[lane-kind=velocityVariance] .controller-bar.inactive
 	{
 		background-color: transparent;
-		decorator: repeating-linear-gradient(to top, #ccd0d5 0dp, #ccd0d5 3dp, #ccd0d500 3dp, #ccd0d500 5dp);
+		decorator: repeating-linear-gradient(to top, #bec3cc 0dp, #bec3cc 3dp, #bec3cc00 3dp, #bec3cc00 5dp);
 	}
 	.articulation-name
 	{
-		color: #566273;
+		color: #535d70;
 		font-size: 8dp;
 	}
 	.articulation-row.sound-slots
 	{
 		border-bottom-width: 1px;
-		border-bottom-color: #b9c1cc;
+		border-bottom-color: #b6bfcc;
 	}
 	.sound-slot
 	{
-		background-color: #f7f9fc;
-		color: #17202d;
+		background-color: #fafbfd;
+		color: #1b2130;
 		font-size: 8dp;
 	}
 	.articulation-row.collapsed .articulation-item
@@ -1397,61 +1735,61 @@
 	}
 	.sound-slot.light
 	{
-		color: #17202d;
+		color: #1b2130;
 	}
 	.sound-slot.dark
 	{
-		color: #eef1f5;
+		color: #fafbfd;
 	}
 	.articulation-item.direction
 	{
-		background-color: #b0cef2;
+		background-color: #b1d4dd;
 	}
 	.articulation-item.attribute
 	{
-		background-color: #68a3e8;
+		background-color: #68aebd;
 	}
 	.articulation-item.reset
 	{
-		background-color: #566273;
+		background-color: #535d70;
 	}
 	.articulation-item.muted
 	{
-		background-color: #9ea6b1;
+		background-color: #9ea4af;
 	}
 	.articulation-item.selected
 	{
-		background-color: #6554c0;
+		background-color: #8a35c4;
 	}
 	.articulation-item.inactive
 	{
-		background-color: #ccd0d5;
+		background-color: #bec3cc;
 	}
 	.articulation-item.muted.selected
 	{
-		background-color: #5b5d8e;
+		background-color: #664f8d;
 	}
 	.articulation-item.muted.inactive
 	{
-		background-color: #ebecee;
+		background-color: #dadde4;
 	}
 	.controller-lane-frame
 	{
 		border-width: 2dp;
-		border-color: #0969da;
+		border-color: #077a92;
 	}
 	.semitone-line
 	{
 		height: 1px;
-		background-color: #dce0e6;
+		background-color: #d1d7e0;
 	}
 	.semitone-line.zero
 	{
-		background-color: #979da5;
+		background-color: #9197a2;
 	}
 	.semitone-label
 	{
-		color: #566273;
+		color: #535d70;
 		font-size: 8dp;
 	}
 	.poly-pressure-pitch
@@ -1464,257 +1802,322 @@
 	}
 	.pitchbend-control.on
 	{
-		background-color: #0969da;
-		color: #eef1f5;
+		background-color: #077a92;
+		color: #ffffff;
 	}
 	.controller-range
 	{
 		border-width: 1px;
-		border-color: #0969da;
-		background-color: #0969da1a;
+		border-color: #077a92;
+		background-color: #077a921a;
 	}
 	.controller-event-editor
 	{
 		border-width: 1px;
-		border-color: #6554c0;
+		border-color: #8a35c4;
 	}
 	.smart-handle
 	{
-		background-color: #6554c0;
+		background-color: #8a35c4;
 	}
 	#audio-part-editor-window .ape-rectangle, #audio-part-editor-lower .ape-rectangle
 	{
 		border-width: 1dp;
-		border-color: #0969da;
-		background-color: #0969da1a;
+		border-color: #077a92;
+		background-color: #077a921a;
 	}
 	.ape-display
 	{
-		background-color: #ffffff;
+		background-color: #eceff4;
+	}
+	.ape-display fade-lines
+	{
+		color: #1b2130;
+		stroke-color: #1b2130;
+		stroke-width: 1dp;
+	}
+	.ape-display .ape-range
+	{
+		border-width: 1dp;
+		border-color: #1b2130;
+		background-color: #1b213033;
 	}
 	.ape-lane
 	{
 		border-bottom-width: 1px;
-		border-bottom-color: #dce0e6;
+		border-bottom-color: #d1d7e0;
 	}
 	.ape-event
 	{
-		background-color: #b0cef2;
+		background-color: #b1d4dd;
 		border-width: 1px;
-		border-color: #0969da;
+		border-color: #077a92;
 	}
 	.ape-event.selected
 	{
-		background-color: #aea6de;
-		border-color: #17202d;
+		background-color: #c298e0;
+		border-color: #1b2130;
 	}
 	.ape-event.muted, .ape-event.inactive, .ape-event.outside, .audio-part-editor.part-borders .ape-event.other-part
 	{
-		background-color: #ccd0d5;
-		border-color: #566273;
+		background-color: #bec3cc;
+		border-color: #535d70;
 	}
 	.ape-part-border
 	{
-		color: #0969da;
+		color: #077a92;
 		border-left-width: 2dp;
-		border-left-color: #0969da;
+		border-left-color: #077a92;
 	}
 	.ape-part-border[edge=end]
 	{
 		border-left-width: 0dp;
 		border-right-width: 2dp;
-		border-right-color: #0969da;
+		border-right-color: #077a92;
 	}
 	.audio-part-editor .editor-part
 	{
-		color: #566273;
+		color: #535d70;
 		border-width: 1dp;
-		border-color: #b9c1cc;
-		background-color: #fbfcfe;
+		border-color: #b6bfcc;
+		background-color: #f3f5f8;
 	}
 	.audio-part-editor .editor-part.editable
 	{
-		color: #17202d;
+		color: #1b2130;
 	}
 	.audio-part-editor .editor-part.active
 	{
-		color: #0969da;
+		color: #077a92;
 	}
 	.se-overview, .se-display
 	{
-		background-color: #ffffff;
+		background-color: #eceff4;
 	}
 	.se-overview-event
 	{
-		background-color: #17202d1a;
+		background-color: #1b21301a;
 	}
 	.se-overview-selection, .se-selection, .sampler-selection
 	{
-		background-color: #17202d33;
+		background-color: #1b213033;
 	}
 	.se-overview-view
 	{
 		border-width: 1dp;
-		border-color: #0969da;
+		border-color: #077a92;
 	}
 	.se-overview-snap, .se-snap-point
 	{
-		background-color: #6554c0;
+		background-color: #8a35c4;
 	}
 	.se-half-axis
 	{
-		background-color: #56627366;
+		background-color: #535d7066;
 	}
 	.se-draw-stroke, .se-volume-curve
 	{
-		color: #6554c0;
-		stroke-color: #6554c0;
+		color: #8a35c4;
+		stroke-color: #8a35c4;
 		stroke-width: 2dp;
 	}
 	.se-outside
 	{
-		background-color: #eef1f599;
+		background-color: #ccd2db99;
 	}
 	.se-region-shown
 	{
 		border-width: 1dp;
-		border-color: #6554c0;
-		background-color: #6554c01a;
+		border-color: #8a35c4;
+		background-color: #8a35c41a;
 	}
 	.se-region.selected
 	{
-		background-color: #9dc3f0;
+		background-color: #90c0cd;
 	}
 	.se-region-handle
 	{
-		border-color: #6554c0;
+		border-color: #8a35c4;
 	}
 	.se-hitpoint-line, .se-hitpoint-handle
 	{
-		background-color: #0969da;
+		background-color: #077a92;
 	}
 	.se-hitpoint.locked .se-hitpoint-handle
 	{
-		background-color: #6554c0;
+		background-color: #8a35c4;
 	}
 	.se-hitpoint.disabled .se-hitpoint-line, .se-hitpoint.disabled .se-hitpoint-handle
 	{
-		background-color: #56627366;
+		background-color: #535d7066;
 	}
 	.se-warp-marker-line, .se-warp-marker-handle
 	{
-		background-color: #6554c0;
+		background-color: #8a35c4;
+	}
+	.se-pitch-segment
+	{
+		border-width: 1dp;
+		border-color: #077a92;
+		background-color: #a7ccd7;
+	}
+	.se-pitch-segment.edited
+	{
+		background-color: #63a9b9;
+	}
+	.se-pitch-segment.selected
+	{
+		border-width: 2dp;
+		border-color: #1b2130;
+	}
+	.se-pitch-segment.dragged
+	{
+		background-color: #077a92;
+	}
+	.se-pitch-resize
+	{
+		background-color: #8a35c4;
+	}
+	.se-pitch-split
+	{
+		background-color: #1b2130;
+	}
+	.se-pitch-glue
+	{
+		background-color: #077a92;
+	}
+	.se-pitch-tilt
+	{
+		background-color: #077a92;
+	}
+	.se-pitch-range
+	{
+		background-color: #8a35c4;
+	}
+	.se-pitch-anchor
+	{
+		background-color: #1b2130;
+	}
+	.se-pitch-name
+	{
+		color: #1b2130;
+	}
+	.se-pitch-curve
+	{
+		color: #8a35c4;
+		stroke-color: #8a35c4;
+		stroke-width: 2dp;
 	}
 	.sampler-display
 	{
-		background-color: #ffffff;
+		background-color: #eceff4;
 	}
 	.sampler-outside
 	{
-		background-color: #eef1f599;
+		background-color: #ccd2db99;
 	}
 	.sampler-loop
 	{
-		background-color: #6554c01a;
+		background-color: #8a35c41a;
 	}
 	.sampler-marker-line, .sampler-marker-flag
 	{
-		background-color: #0969da;
+		background-color: #077a92;
 	}
 	.sampler-marker.loop .sampler-marker-line, .sampler-marker.loop .sampler-marker-flag
 	{
-		background-color: #6554c0;
+		background-color: #8a35c4;
 	}
 	.sampler-marker.dragged .sampler-marker-line, .sampler-marker.dragged .sampler-marker-flag
 	{
-		background-color: #17202d;
+		background-color: #1b2130;
 	}
 	.sampler-slice-line
 	{
-		background-color: #566273;
+		background-color: #535d70;
 	}
 	.sampler-slice.dragged .sampler-slice-line
 	{
-		background-color: #17202d;
+		background-color: #1b2130;
 	}
 	.sampler-envelope-graph
 	{
-		background-color: #ffffff;
+		background-color: #eceff4;
 	}
 	.sampler-node-stem
 	{
-		background-color: #566273;
+		background-color: #535d70;
 	}
 	.sampler-node-dot
 	{
-		background-color: #0969da;
+		background-color: #077a92;
 		border-width: 1dp;
-		border-color: #ffffff;
+		border-color: #eceff4;
 	}
 	.sampler-node.sustain .sampler-node-dot
 	{
-		background-color: #6554c0;
+		background-color: #8a35c4;
 	}
 	.sampler-node.selected .sampler-node-dot
 	{
-		border-color: #17202d;
+		border-color: #1b2130;
 	}
 	.sampler-node.focused .sampler-node-dot, .sampler-node.dragged .sampler-node-dot
 	{
-		background-color: #17202d;
+		background-color: #1b2130;
 	}
 	.sampler-node-rect
 	{
-		background-color: #17202d33;
+		background-color: #1b213033;
 		border-width: 1px;
-		border-color: #17202d;
+		border-color: #1b2130;
 	}
 	.sampler-bar:hover, .sampler-bar.dragged
 	{
-		background-color: #0969da80;
+		background-color: #077a9280;
 	}
 	.sampler-bar.loop:hover, .sampler-bar.loop.dragged
 	{
-		background-color: #6554c080;
+		background-color: #8a35c480;
 	}
 	.sampler-section-title, .sampler-label
 	{
-		color: #566273;
+		color: #535d70;
 		font-size: 11dp;
 	}
 	.sampler-key
 	{
-		background-color: #17202d;
+		background-color: #1b2130;
 		border-right-width: 1px;
-		border-right-color: #b9c1cc;
+		border-right-color: #b6bfcc;
 	}
 	.sampler-key.black
 	{
-		background-color: #eef1f5;
+		background-color: #ccd2db;
 	}
 	.sampler-key.outside
 	{
-		background-color: #566273;
+		background-color: #535d70;
 	}
 	.sampler-key.black.outside
 	{
-		background-color: #b1b8c1;
+		background-color: #9ca3b0;
 	}
 	.sampler-key.root
 	{
-		background-color: #0969da;
+		background-color: #077a92;
 	}
 	.sampler-handle
 	{
-		background-color: #566273;
+		background-color: #535d70;
 	}
 	.sampler-handle.root
 	{
-		background-color: #0969da;
+		background-color: #077a92;
 	}
 	.sampler-handle.dragged
 	{
-		background-color: #17202d;
+		background-color: #1b2130;
 	}
 	.sampler-message.error
 	{
@@ -1722,231 +2125,334 @@
 	}
 	.event-indicator
 	{
-		background-color: #566273;
+		background-color: #535d70;
 		border-radius: 999dp;
 	}
 	.event-indicator.lit
 	{
-		background-color: #0969da;
+		background-color: #077a92;
 	}
 	.drum-pad
 	{
-		color: #566273;
-		background-color: #ffffff;
-		border-color: #b9c1cc;
-		border-radius: 3dp;
+		color: #535d70;
+		background-color: #eceff4;
+		border-color: #b6bfcc;
+		border-radius: 4dp;
 	}
 	.drum-pad.assigned
 	{
-		color: #17202d;
-		background-color: #f7f9fc;
+		color: #1b2130;
+		background-color: #fafbfd;
 	}
 	.drum-pad.selected
 	{
-		border-color: #0969da;
+		border-color: #077a92;
 	}
 	.drum-pad.muted, .drum-pad.soloed-out
 	{
-		color: #566273;
-		background-color: #eef1f5;
+		color: #535d70;
+		background-color: #ccd2db;
 	}
 	.drum-pad.soloed
 	{
-		border-color: #6554c0;
+		border-color: #8a35c4;
 	}
 	.drum-pad-note, .drum-label
 	{
-		color: #566273;
+		color: #535d70;
 		font-size: 11dp;
 	}
 	.drum-group.selected, .drum-page-tab.selected
 	{
-		color: #0969da;
+		color: #077a92;
 	}
 	.drum-message.error
 	{
 		color: #c92d42;
 	}
+	.modulators-message.error
+	{
+		color: #c92d42;
+	}
+	.room-panel-speaker
+	{
+		color: #535d70;
+		background-color: #eceff4;
+		font-size: 11dp;
+	}
+	.room-panel-message.error
+	{
+		color: #c92d42;
+	}
+	.midi-remote-info-line
+	{
+		background-color: #eceff4;
+		border-color: #b6bfcc;
+	}
+	.midi-controller-name, .midi-field-description, .midi-field-value
+	{
+		color: #1b2130;
+	}
+	.midi-field-label, .midi-overview-title, .midi-empty
+	{
+		color: #535d70;
+	}
+	.midi-incoming svg.icon
+	{
+		image-color: #535d70;
+	}
+	.midi-incoming.active svg.icon
+	{
+		image-color: #077a92;
+	}
+	.midi-surface-canvas
+	{
+		background-color: #ccd2db;
+	}
+	.midi-control
+	{
+		color: #535d70;
+		background-color: #eceff4;
+		border-color: #b6bfcc;
+		border-radius: 4dp;
+	}
+	.midi-control.mapped
+	{
+		color: #1b2130;
+		background-color: #fafbfd;
+	}
+	.midi-control .midi-control-function
+	{
+		color: #535d70;
+	}
+	.midi-control .midi-control-place
+	{
+		color: #535d70;
+	}
+	.midi-remote-panel.rectangles .midi-control
+	{
+		border-color: #946000;
+	}
+	.midi-control.touched
+	{
+		border-color: #077a92;
+	}
+	.midi-control.hovered
+	{
+		border-color: #8a35c4;
+	}
+	.midi-control.shape-circular
+	{
+		border-radius: 999dp;
+	}
+	.midi-controller-editor-grid
+	{
+		background-color: #ccd2db;
+		decorator: repeating-linear-gradient(to right, #b6bfcc 0, #b6bfcc 1px, transparent 1px, transparent 36dp), repeating-linear-gradient(to bottom, #b6bfcc 0, #b6bfcc 1px, transparent 1px, transparent 36dp);
+	}
+	.midi-overview-item
+	{
+		color: #1b2130;
+		background-color: #eceff4;
+		border-color: #b6bfcc;
+		border-radius: 4dp;
+	}
+	.midi-overview-item.selected
+	{
+		background-color: #fafbfd;
+		border-color: #077a92;
+	}
+	.midi-overview-status
+	{
+		color: #535d70;
+	}
+	.midi-overview-status.connected
+	{
+		color: #137a56;
+	}
 	.ds-display, .sa-graph
 	{
-		background-color: #ffffff;
+		background-color: #eceff4;
 	}
 	.ds-section
 	{
-		background-color: #68a3e8;
+		background-color: #68aebd;
 	}
 	.ds-peak
 	{
-		background-color: #17202d;
+		background-color: #1b2130;
 	}
 	.ds-handle
 	{
-		background-color: #6554c0;
+		background-color: #8a35c4;
+	}
+	.td-beat-line
+	{
+		background-color: #077a92;
+	}
+	.td-beat:hover .td-beat-line, .td-beat.kept .td-beat-line
+	{
+		background-color: #8a35c4;
 	}
 	.sa-bar
 	{
-		background-color: #0969da;
+		background-color: #077a92;
 	}
 	.sa-graph.all .sa-bar.channel-1
 	{
-		background-color: #bb2d8f;
+		background-color: #d42bb0;
 	}
 	.sa-graph.all .sa-bar.channel-2
 	{
-		background-color: #087fa4;
+		background-color: #0a9fbd;
 	}
 	.sa-graph.all .sa-bar.channel-3
 	{
-		background-color: #6f42c1;
+		background-color: #7d45d6;
 	}
 	.sa-graph.all .sa-bar.channel-4
 	{
-		background-color: #008f83;
+		background-color: #0a9c8c;
 	}
 	.sa-graph.all .sa-bar.channel-5
 	{
-		background-color: #a86f00;
+		background-color: #d08a00;
 	}
 	.sa-graph.all .sa-bar.channel-6
 	{
-		background-color: #c83d52;
+		background-color: #dd4257;
 	}
 	.sa-graph.all .sa-bar.channel-7
 	{
-		background-color: #7048c8;
+		background-color: #6a48d0;
 	}
 	.sa-graph.all .sa-bar.channel-8
 	{
-		background-color: #276fd3;
+		background-color: #2f7be0;
 	}
 	.sa-bar.reference
 	{
-		background-color: #6554c0;
+		background-color: #8a35c4;
 	}
 	.sa-graph.all .sa-bar.reference
 	{
-		background-color: #17202d;
+		background-color: #1b2130;
 	}
 	.st-header, .st-name
 	{
-		color: #566273;
+		color: #535d70;
 	}
 	.pattern-editor-body, .pattern-bars
 	{
-		background-color: #ffffff;
+		background-color: #eceff4;
 	}
 	.pattern-step
 	{
-		background-color: #dce0e6;
+		background-color: #d1d7e0;
 	}
 	.pattern-step.beat
 	{
-		background-color: #b9c1cc;
+		background-color: #b6bfcc;
 	}
 	.pattern-step.on
 	{
-		background-color: #0969da;
+		background-color: #077a92;
 	}
 	.pattern-step.tied
 	{
-		background-color: #78aceb;
+		background-color: #6eafbe;
 	}
 	.pattern-step.selected
 	{
-		background-color: #6554c0;
+		background-color: #8a35c4;
 	}
 	.pattern-lane.selected .pattern-lane-name
 	{
-		color: #0969da;
+		color: #077a92;
 	}
 	.pattern-bar
 	{
-		background-color: #0969da;
+		background-color: #077a92;
 	}
 	.list-editor-header
 	{
-		color: #566273;
+		color: #535d70;
 		border-bottom-width: 1px;
-		border-bottom-color: #b9c1cc;
+		border-bottom-color: #b6bfcc;
 	}
 	.list-editor-rows .list-row
 	{
 		border-bottom-width: 1px;
-		border-bottom-color: #dce0e6;
+		border-bottom-color: #d1d7e0;
 	}
 	.list-editor-body
 	{
-		background-color: #ffffff;
+		background-color: #eceff4;
+	}
+	.ruler-track-loop
+	{
+		background-color: #8a35c480;
 	}
 	.list-row.selected
 	{
-		background-color: #c2daf6;
+		background-color: #b3d2dc;
 	}
 	.list-row.inactive
 	{
-		color: #566273;
+		color: #535d70;
 	}
 	.list-event
 	{
-		background-color: #68a3e8;
+		background-color: #68aebd;
 		border-width: 1px;
-		border-color: #0969da;
+		border-color: #077a92;
 	}
 	.list-row.selected .list-event
 	{
-		background-color: #6554c0;
-		border-color: #17202d;
+		background-color: #8a35c4;
+		border-color: #1b2130;
 	}
 	.list-row.muted .list-event
 	{
-		background-color: #9ea6b1;
-		border-color: #566273;
+		background-color: #9ea4af;
+		border-color: #535d70;
 	}
 	.list-row.muted.selected .list-event
 	{
-		background-color: #5b5d8e;
+		background-color: #664f8d;
 	}
 	.list-value
 	{
-		background-color: #0969da;
+		background-color: #077a92;
 	}
 	.list-row.selected .list-value
 	{
-		background-color: #6554c0;
-	}
-	.docking [zone]
-	{
-		background-color: #f6f8fa;
-	}
-	.docking .zone-frame
-	{
-		border-width: 2dp;
-		border-color: #0969da;
+		background-color: #8a35c4;
 	}
 	.docking .strip
 	{
-		background-color: #ffffff;
+		background-color: #ccd2db;
 	}
 	.docking .strip-grip
 	{
-		background-color: #b9c1cc;
+		background-color: #b6bfcc;
 	}
 	.docking .strip-grip:hover
 	{
-		background-color: #566273;
+		background-color: #535d70;
 	}
 	.docking .strip-drop
 	{
-		background-color: #0969da;
+		background-color: #077a92;
 	}
 	.status-line .status-field
 	{
-		color: #566273;
+		color: #535d70;
 		font-size: 11dp;
 	}
-	.status-line .mismatch, #silent-device
+	.status-line .mismatch, #silent-device, #missing-input
 	{
-		color: #9a6500;
+		color: #946000;
 	}
 	#lost-device
 	{
@@ -1962,122 +2468,158 @@
 	}
 	.info-line.multiple .info-field
 	{
-		color: #0969da;
+		color: #077a92;
 	}
 	.info-line .info-label, .inspector-label
 	{
-		color: #566273;
+		color: #535d70;
 	}
 	.insert.bypassed, .insert.inactive
 	{
-		color: #566273;
+		color: #535d70;
 	}
 	.insert.empty .insert-name
 	{
-		color: #566273;
+		color: #535d70;
 	}
 	.insert.post-fader
 	{
-		color: #566273;
+		color: #535d70;
+	}
+	.insert.not-loaded .insert-name, .instrument-entry.not-loaded .instrument-type
+	{
+		color: #946000;
 	}
 	.insert-divider.at .insert-divider-line
 	{
-		background-color: #0969da;
+		background-color: #077a92;
+	}
+	.insert-divider.drop .insert-divider-line
+	{
+		background-color: #137a56;
 	}
 	menuitem svg.effect-favorite
 	{
-		color: #566273;
+		color: #535d70;
 	}
 	menuitem.favorite svg.effect-favorite
 	{
-		color: #0969da;
+		color: #077a92;
 	}
 	.inspector .midi-effect-slot.off select
 	{
-		color: #566273;
+		color: #535d70;
 	}
 	.inspector .midi-effect-slot.recorded
 	{
-		border-left-color: #0969da;
+		border-left-color: #077a92;
 	}
 	.inspector .midi-divider.at .midi-divider-line
 	{
-		background-color: #0969da;
+		background-color: #077a92;
 	}
 	.pool-message.error
 	{
 		color: #c92d42;
 	}
+	.media-list span.detail, .media-list span.col, .media-columns
+	{
+		color: #535d70;
+	}
+	.media-list listitem.folder.scanned span.name
+	{
+		color: #077a92;
+	}
+	.media-message.error
+	{
+		color: #c92d42;
+	}
+	.media-rack .media-selection
+	{
+		border-width: 1dp;
+		border-color: #1b2130;
+		background-color: #1b213033;
+	}
 	.history tr.undone, .history tr.undone input.text
 	{
-		color: #566273;
+		color: #535d70;
 	}
 	.history .history-separator
 	{
-		background-color: #0969da;
+		background-color: #077a92;
 	}
 	.mixer-history-line
 	{
-		background-color: #0969da;
+		background-color: #077a92;
 	}
 	.transport-divider
 	{
-		background-color: #b9c1cc;
+		background-color: #b6bfcc;
 	}
 	.quantize-display
 	{
-		background-color: #ffffff;
+		background-color: #eceff4;
 	}
 	.quantize-line
 	{
-		background-color: #0969da;
+		background-color: #077a92;
 	}
 	.quantize-catch
 	{
-		background-color: #0969da33;
+		background-color: #077a9233;
 	}
 	.onscreen-keyboard .white-key
 	{
-		background-color: #17202d;
-		color: #eef1f5;
-		border-color: #b9c1cc;
+		background-color: #fafbfd;
+		color: #1b2130;
+		border-color: #b6bfcc;
 	}
 	.onscreen-keyboard .black-key
 	{
-		background-color: #eef1f5;
-		color: #566273;
-		border-color: #b9c1cc;
+		background-color: #1b2130;
+		color: #b7bac0;
+		border-color: #b6bfcc;
 	}
 	.onscreen-keyboard .white-key.pressed, .onscreen-keyboard .black-key.pressed
 	{
-		background-color: #0969da;
+		background-color: #077a92;
 	}
 	.onscreen-keyboard .keyboard-wheel
 	{
-		background-color: #eef1f5;
-		border-color: #b9c1cc;
+		background-color: #ccd2db;
+		border-color: #b6bfcc;
 		border-width: 1dp;
 	}
 	.onscreen-keyboard .keyboard-wheel-value
 	{
-		background-color: #0969da;
+		background-color: #077a92;
 	}
 	menubar
 	{
-		background-color: #ffffff;
+		background-color: #eceff4;
 	}
 	menubar button
 	{
 		decorator: none;
-		color: #17202d;
+		color: #1b2130;
 	}
 	menubar button:hover
 	{
 		decorator: svg-ninepatch(menu-item-hover.svg, 6 6 6 6);
 	}
+	.transport textdisplay[time]:not([time=position]), .track-list .track-controls textdisplay.time-offset, .list-row .list-cell[field=start], .list-row .list-cell[field=end], .list-row .list-cell[field=length]
+	{
+		font-size: 11dp;
+	}
 	menuitem .menu-keys
 	{
-		color: #566273;
+		color: #535d70;
+	}
+	.name-tag
+	{
+		color: #535d70;
+		border-color: #b6bfcc;
+		font-size: 10dp;
 	}
 	menuitem > .menu-arrow
 	{
@@ -2234,143 +2776,167 @@
 	}
 	menubar
 	{
+		background-color: #ccd2db;
 	}
 	.toolbar
 	{
-		decorator: svg-ninepatch(toolbar.svg, 6 6 6 6);
+		decorator: none;
+		background-color: #ccd2db;
+	}
+	.docking [zone] .toolbar
+	{
+		background-color: transparent;
 	}
 	.toolbar:not(.transport) button:not(.toggle):not(.primary), .transport .transport-section button:not(.toggle):not(.primary)
 	{
-		decorator: svg-ninepatch(button-normal.svg, 6 6 6 6);
-		color: #17202d;
+		decorator: none;
+		background-color: transparent;
+		border-radius: 5dp;
+		color: #535d70;
 	}
 	.toolbar:not(.transport) button:not(.toggle):not(.primary) svg.icon, .transport .transport-section button:not(.toggle):not(.primary) svg.icon
 	{
-		image-color: #17202d;
+		image-color: #535d70;
 	}
 	.toolbar:not(.transport) button[menu]:not(.toggle):not(.primary), .transport .transport-section button[menu]:not(.toggle):not(.primary)
 	{
-		decorator: svg-ninepatch(dropdown-button-normal.svg, 6 6 6 6);
+		decorator: svg-ninepatch(dropdown-button-normal.svg, 6 20 6 6);
+		color: #1b2130;
+		text-align: left;
+		padding-right: 22dp;
 	}
 	.toolbar:not(.transport) button.icon-only[menu]:not(.toggle):not(.primary), .transport .transport-section button.icon-only[menu]:not(.toggle):not(.primary)
 	{
+		decorator: none;
+		padding-right: 0;
+		text-align: center;
 	}
 	.toolbar:not(.transport) button:not(.toggle):not(.primary):hover, .transport .transport-section button:not(.toggle):not(.primary):hover
 	{
-		decorator: svg-ninepatch(button-hover.svg, 6 6 6 6);
+		decorator: none;
+		background-color: #d8e9ee;
+		color: #1b2130;
 	}
 	.toolbar:not(.transport) button:not(.toggle):not(.primary):hover svg.icon, .transport .transport-section button:not(.toggle):not(.primary):hover svg.icon
 	{
-		image-color: #17202d;
+		image-color: #1b2130;
 	}
 	.toolbar:not(.transport) button[menu]:not(.toggle):not(.primary):hover, .transport .transport-section button[menu]:not(.toggle):not(.primary):hover
 	{
-		decorator: svg-ninepatch(dropdown-button-hover.svg, 6 6 6 6);
+		decorator: svg-ninepatch(dropdown-button-hover.svg, 6 20 6 6);
 	}
 	.toolbar:not(.transport) button.icon-only[menu]:not(.toggle):not(.primary):hover, .transport .transport-section button.icon-only[menu]:not(.toggle):not(.primary):hover
 	{
+		decorator: none;
 	}
 	.toolbar:not(.transport) button:not(.toggle):not(.primary):active, .transport .transport-section button:not(.toggle):not(.primary):active
 	{
-		decorator: svg-ninepatch(button-pressed.svg, 6 6 6 6);
+		decorator: none;
+		background-color: #9dbdc9;
 	}
 	.toolbar:not(.transport) button[menu]:not(.toggle):not(.primary):active, .transport .transport-section button[menu]:not(.toggle):not(.primary):active
 	{
-		decorator: svg-ninepatch(dropdown-button-pressed.svg, 6 6 6 6);
+		decorator: svg-ninepatch(dropdown-button-pressed.svg, 6 20 6 6);
 	}
 	.toolbar:not(.transport) button.checked[menu]:not(.toggle):not(.primary), .transport .transport-section button.checked[menu]:not(.toggle):not(.primary)
 	{
-		decorator: svg-ninepatch(button-checked.svg, 6 6 6 6);
+		decorator: none;
 	}
 	.toolbar:not(.transport) button.checked:not(.toggle):not(.primary), .transport .transport-section button.checked:not(.toggle):not(.primary)
 	{
-		decorator: svg-ninepatch(button-checked.svg, 6 6 6 6);
+		decorator: none;
+		background-color: #077a922e;
+		color: #077a92;
 	}
 	.toolbar:not(.transport) button.checked:not(.toggle):not(.primary) svg.icon, .transport .transport-section button.checked:not(.toggle):not(.primary) svg.icon
 	{
-		image-color: #17202d;
+		image-color: #077a92;
 	}
 	.toolbar:not(.transport) button.suspended:not(.toggle):not(.primary), .transport .transport-section button.suspended:not(.toggle):not(.primary)
 	{
-		decorator: svg-ninepatch(button-normal.svg, 6 6 6 6);
-		color: #9a6500;
+		decorator: none;
+		background-color: transparent;
+		color: #946000;
 	}
 	.toolbar:not(.transport) button.tapping:not(.toggle):not(.primary), .transport .transport-section button.tapping:not(.toggle):not(.primary)
 	{
-		decorator: svg-ninepatch(button-pressed.svg, 6 6 6 6);
+		decorator: none;
+		background-color: #9dbdc9;
 	}
 	.toolbar:not(.transport) button:not(.toggle):not(.primary):disabled, .transport .transport-section button:not(.toggle):not(.primary):disabled
 	{
-		decorator: svg-ninepatch(button-disabled.svg, 6 6 6 6);
-		color: #566273;
+		decorator: none;
+		background-color: transparent;
+		color: #989fab;
 	}
 	.toolbar:not(.transport) button:not(.toggle):not(.primary):disabled svg.icon, .transport .transport-section button:not(.toggle):not(.primary):disabled svg.icon
 	{
-		image-color: #566273;
+		image-color: #989fab;
 	}
 	.toolbar:not(.transport) button[menu]:not(.toggle):not(.primary):disabled, .transport .transport-section button[menu]:not(.toggle):not(.primary):disabled
 	{
-		decorator: svg-ninepatch(dropdown-button-disabled.svg, 6 6 6 6);
-		color: #566273;
+		decorator: svg-ninepatch(dropdown-button-disabled.svg, 6 20 6 6);
+		color: #989fab;
 	}
 	.toolbar:not(.transport) button.icon-only[menu]:not(.toggle):not(.primary):active, .transport .transport-section button.icon-only[menu]:not(.toggle):not(.primary):active
 	{
+		decorator: none;
 	}
 	.toolbar:not(.transport) button.icon-only[menu]:not(.toggle):not(.primary):disabled, .transport .transport-section button.icon-only[menu]:not(.toggle):not(.primary):disabled
 	{
+		decorator: none;
 	}
 	.transport #start svg.icon
 	{
-		image-color: #17202d;
+		image-color: #077a92;
 	}
 	.transport button#start.checked
 	{
-		decorator: svg-ninepatch(button-checked.svg, 6 6 6 6);
+		decorator: none;
+		background-color: #077a92;
 	}
 	.transport #start.checked svg.icon
 	{
-		image-color: #17202d;
+		image-color: #ffffff;
 	}
 	.transport #record svg.icon
 	{
-		image-color: #17202d;
+		image-color: #c92d42;
 	}
 	.transport button#record.checked
 	{
-		decorator: svg-ninepatch(button-checked.svg, 6 6 6 6);
+		decorator: none;
+		background-color: #c92d42;
 	}
 	.transport #record.checked svg.icon
 	{
-		image-color: #17202d;
+		image-color: #ffffff;
 	}
 	.transport button#record.waiting
 	{
-		decorator: svg-ninepatch(button-pressed.svg, 6 6 6 6);
+		decorator: none;
+		background-color: #c92d4240;
 	}
 	.transport .primary-time
 	{
-	}
-	tabset tabs
-	{
-		decorator: svg-ninepatch(tabbar.svg, 6 6 6 6);
+		color: #1b2130;
+		font-weight: 600;
+		font-size: 15dp;
 	}
 	tabset tab
 	{
-		decorator: svg-ninepatch(tab-normal.svg, 6 6 6 6);
-		color: #566273;
+		decorator: none;
+		color: #535d70;
 	}
 	tabset tab:hover
 	{
 		decorator: svg-ninepatch(tab-hover.svg, 6 6 6 6);
-		color: #17202d;
+		color: #1b2130;
 	}
 	tabset tab:selected
 	{
 		decorator: svg-ninepatch(tab-active.svg, 6 6 6 6);
-		color: #17202d;
-	}
-	[tabbar=bottom] tabset tab
-	{
+		color: #1b2130;
 	}
 	[tabbar=bottom] tabset tab:selected
 	{
@@ -2378,211 +2944,293 @@
 	}
 	.docking [zone]
 	{
+		decorator: svg-ninepatch(panel.svg, 9 9 9 9);
+		background-color: transparent;
+		border-radius: 8dp;
 	}
 	.docking .zone-frame
 	{
+		border-width: 1dp;
+		border-color: #077a9259;
+		border-radius: 8dp;
 	}
 	.event-display
 	{
+		background-color: #eceff4;
 	}
 	.track-list
 	{
+		background-color: #f3f5f8;
 	}
 	.track-list listitem
 	{
+		decorator: svg-ninepatch(track-row-normal.svg, 6 6 8 6);
+		border-bottom-width: 0;
 	}
 	.track-list listitem:hover
 	{
+		decorator: svg-ninepatch(track-row-hover.svg, 6 6 8 6);
 	}
 	.track-list listitem.selected
 	{
+		decorator: svg-ninepatch(list-item-selected.svg, 6 6 6 6);
 	}
 	.track-list .track-color
 	{
+		border-radius: 2dp;
 	}
 	.track-list .track-name, .track-list .track-name-field, .track-list .track-versions-toggle, .track-list .track-controls
 	{
+		position: relative;
 	}
 	.track-list listitem > .tree-toggle
 	{
+		position: relative;
+		z-index: 0.5;
+	}
+	.track-list .automation-toggle, .track-list .track-versions-toggle
+	{
+		decorator: none;
+	}
+	.track-list .automation-toggle:hover, .track-list .track-versions-toggle:hover
+	{
+		decorator: svg-ninepatch(toggle-hover.svg, 6 6 6 6);
+	}
+	.track-list .automation-toggle svg.icon, .track-list .track-versions-toggle svg.icon
+	{
+		image-color: #535d70;
 	}
 	.track-list .track-name
 	{
+		font-weight: 500;
 	}
 	.track-list .track-controls button
 	{
+		width: 20dp;
+		height: 18dp;
 	}
 	.track-list listitem[type=folder]:not(.colorized) .track-color[color]
 	{
+		left: 0;
+		top: 0;
+		bottom: 2dp;
+		width: auto;
+		right: 0;
+		border-radius: 5dp;
+		decorator: svg-ninepatch(track-row-folder.svg, 5 5 5 11);
 	}
 	.track-list listitem.selected[type] .track-color[color]
 	{
+		left: 0;
+		top: 0;
+		bottom: 2dp;
+		width: auto;
+		right: 0;
+		border-radius: 5dp;
+		decorator: svg-ninepatch(track-row-selected.svg, 6 6 6 11);
 	}
 	.track-list listitem[type=folder]:not(.colorized):hover .track-color[color]
 	{
+		decorator: svg-ninepatch(track-row-folder-hover.svg, 5 5 5 11);
 	}
 	.track-list listitem.selected[type]:hover .track-color[color]
 	{
+		decorator: svg-ninepatch(track-row-selected-hover.svg, 6 6 6 11);
 	}
 	.track-list .track-controls button[control=record]:not(.checked) svg.icon
 	{
+		image-color: #c92d42;
 	}
 	.track-list .track-controls button[control=chordRecord]:not(.checked) svg.icon
 	{
+		image-color: #c92d42;
 	}
 	.inspector-header .inspector-color[color]
 	{
+		display: block;
+		border-radius: 4dp;
 	}
 	.inspector-header textdisplay
 	{
+		decorator: none;
+		font-family: Inter;
+		font-size: 15dp;
+		font-weight: 600;
+	}
+	.inspector-section
+	{
+		background-color: #f2f4f8;
+		border-radius: 5dp;
 	}
 	.inspector-section button.section-header
 	{
-		decorator: svg-ninepatch(disclosure-open.svg, 6 6 6 6);
-		color: #17202d;
+		decorator: svg-ninepatch(disclosure-open.svg, 6 6 6 20);
+		background-color: #fafbfd;
+		border-radius: 5dp;
+		color: #1b2130;
+		font-weight: 600;
+		padding-left: 22dp;
 	}
 	.inspector-section.collapsed button.section-header
 	{
-		decorator: svg-ninepatch(disclosure-closed.svg, 6 6 6 6);
+		decorator: svg-ninepatch(disclosure-closed.svg, 6 6 6 20);
 	}
 	.inspector-section button.section-header:hover
 	{
-		decorator: svg-ninepatch(button-hover.svg, 6 6 6 6);
+		background-color: #d3e6ec;
 	}
 	.inspector-section button.section-header:active
 	{
-		decorator: svg-ninepatch(button-pressed.svg, 6 6 6 6);
+		background-color: #9dbdc9;
 	}
 	.mixer-channel
 	{
+		decorator: svg-ninepatch(strip.svg, 6 7 6 7);
+		border-right-width: 0;
 	}
 	.mixer-channel-name
 	{
+		font-weight: 600;
+		font-size: 11dp;
+	}
+	[channel-width=3] .mixer-channel-name, [channel-width=4] .mixer-channel-name, [channel-width=5] .mixer-channel-name
+	{
+		font-size: 12dp;
 	}
 	.mixer-channel.selected
 	{
+		decorator: svg-ninepatch(strip-selected.svg, 6 7 6 7);
+		background-color: transparent;
 	}
 	.mixer-channel button.mixer-edit
 	{
+		decorator: svg-ninepatch(toggle-off.svg, 6 6 6 6);
+		color: #535d70;
 	}
 	.mixer-channel button.mixer-edit:hover
 	{
+		decorator: svg-ninepatch(toggle-hover.svg, 6 6 6 6);
+		color: #1b2130;
 	}
 	.mixer-channel button.mixer-edit:active
 	{
+		decorator: svg-ninepatch(button-pressed.svg, 6 6 6 6);
 	}
-	.mixer-meter-scale span
+	.mixer-fader-scale span, .mixer-meter-scale span
 	{
+		color: #535d70;
 	}
 	.info-line .info-field textdisplay
 	{
+		decorator: none;
+		font-family: Inter;
 	}
 	.info-line .info-color[color]
 	{
+		display: block;
+		border-radius: 4dp;
 	}
 	.info-line textdisplay[field=name]
 	{
+		min-width: 104dp;
 	}
 	.info-line .info-field, .status-line .status-field
 	{
+		margin-right: 6dp;
 	}
 	.info-line .info-field:not(.unavailable):not(.hidden) ~ .info-field, .status-line .status-field:not(.hidden) ~ .status-field
 	{
+		border-left-width: 1dp;
+		border-left-color: #b6bfcc;
+		padding-left: 6dp;
 	}
 	.transport .display
 	{
+		decorator: none;
 	}
 	.transport .transport-section valuefield
 	{
-		decorator: svg-ninepatch(display.svg, 6 6 6 6);
+		decorator: none;
 	}
 	.toolbar:not(.transport) button:not(.toggle):not(.primary):focus-visible, .transport .transport-section button:not(.toggle):not(.primary):focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-normal.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
 	}
 	.toolbar:not(.transport) button[menu]:not(.toggle):not(.primary):focus-visible, .transport .transport-section button[menu]:not(.toggle):not(.primary):focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(dropdown-button-normal.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(dropdown-button-normal.svg, 6 20 6 6);
 	}
 	.toolbar:not(.transport) button.icon-only[menu]:not(.toggle):not(.primary):focus-visible, .transport .transport-section button.icon-only[menu]:not(.toggle):not(.primary):focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(dropdown-button-normal.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
 	}
 	.toolbar:not(.transport) button:not(.toggle):not(.primary):hover:focus-visible, .transport .transport-section button:not(.toggle):not(.primary):hover:focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-hover.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
 	}
 	.toolbar:not(.transport) button[menu]:not(.toggle):not(.primary):hover:focus-visible, .transport .transport-section button[menu]:not(.toggle):not(.primary):hover:focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(dropdown-button-hover.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(dropdown-button-hover.svg, 6 20 6 6);
 	}
 	.toolbar:not(.transport) button.icon-only[menu]:not(.toggle):not(.primary):hover:focus-visible, .transport .transport-section button.icon-only[menu]:not(.toggle):not(.primary):hover:focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(dropdown-button-hover.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
 	}
 	.toolbar:not(.transport) button:not(.toggle):not(.primary):active:focus-visible, .transport .transport-section button:not(.toggle):not(.primary):active:focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-pressed.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
 	}
 	.toolbar:not(.transport) button[menu]:not(.toggle):not(.primary):active:focus-visible, .transport .transport-section button[menu]:not(.toggle):not(.primary):active:focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(dropdown-button-pressed.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(dropdown-button-pressed.svg, 6 20 6 6);
 	}
 	.toolbar:not(.transport) button.checked[menu]:not(.toggle):not(.primary):focus-visible, .transport .transport-section button.checked[menu]:not(.toggle):not(.primary):focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-checked.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
 	}
 	.toolbar:not(.transport) button.checked:not(.toggle):not(.primary):focus-visible, .transport .transport-section button.checked:not(.toggle):not(.primary):focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-checked.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
 	}
 	.toolbar:not(.transport) button.suspended:not(.toggle):not(.primary):focus-visible, .transport .transport-section button.suspended:not(.toggle):not(.primary):focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-normal.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
 	}
 	.toolbar:not(.transport) button.tapping:not(.toggle):not(.primary):focus-visible, .transport .transport-section button.tapping:not(.toggle):not(.primary):focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-pressed.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
 	}
 	.toolbar:not(.transport) button.icon-only[menu]:not(.toggle):not(.primary):active:focus-visible, .transport .transport-section button.icon-only[menu]:not(.toggle):not(.primary):active:focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(dropdown-button-pressed.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
 	}
 	.transport button#start.checked:focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-checked.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
 	}
 	.transport button#record.checked:focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-checked.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
 	}
 	.transport button#record.waiting:focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-pressed.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
 	}
 	.inspector-section button.section-header:focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(disclosure-open.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(disclosure-open.svg, 6 6 6 20);
 	}
 	.inspector-section.collapsed button.section-header:focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(disclosure-closed.svg, 6 6 6 6);
-	}
-	.inspector-section button.section-header:hover:focus-visible
-	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-hover.svg, 6 6 6 6);
-	}
-	.inspector-section button.section-header:active:focus-visible
-	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-pressed.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(disclosure-closed.svg, 6 6 6 20);
 	}
 	.mixer-channel button.mixer-edit:focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-normal.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(toggle-off.svg, 6 6 6 6);
 	}
 	.mixer-channel button.mixer-edit:hover:focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-hover.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(toggle-hover.svg, 6 6 6 6);
 	}
 	.mixer-channel button.mixer-edit:active:focus-visible
 	{
@@ -2590,6 +3238,6 @@
 	}
 	.transport .transport-section valuefield:focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(display.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
 	}
 }

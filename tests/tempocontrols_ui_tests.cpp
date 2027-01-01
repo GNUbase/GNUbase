@@ -12,6 +12,7 @@
 #include "ui/eventdisplay.h"
 #include "ui/fonts.h"
 #include "ui/keycommands.h"
+#include "ui/pseudolocale.h"
 #include "ui/rmlui.h"
 #include "ui/shell.h"
 #include "ui/stringtable.h"
@@ -258,24 +259,35 @@ TEST_CASE("Current Tempo is the tempo at the cursor and changes the tempo event 
 
 TEST_CASE("the Tap Tempo message says where the tapped tempo goes", "[unit]")
 {
+	ui::StringTable strings{std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json"};
 	// Automatic (reference manual p. 1458): the project tempo in fixed tempo mode, else the selection, the playback
 	// start while playing or the cursor.
-	CHECK(ui::tapTempoMessage("auto", false, true, true) == "Tap Tempo: sets the project tempo");
-	CHECK(ui::tapTempoMessage("auto", true, true, true) == "Tap Tempo: inserts a tempo event at the selection start");
-	CHECK(ui::tapTempoMessage("auto", true, false, true) ==
-		"Tap Tempo: inserts a tempo event at the last playback start position");
-	CHECK(ui::tapTempoMessage("auto", true, false, false) == "Tap Tempo: inserts a tempo event at the cursor position");
-	CHECK(ui::tapTempoMessage("selection", false, true, false) ==
+	CHECK(ui::tapTempoMessage(strings, "auto", false, true, true) == "Tap Tempo: sets the project tempo");
+	CHECK(ui::tapTempoMessage(strings, "auto", true, true, true) ==
 		"Tap Tempo: inserts a tempo event at the selection start");
-	CHECK(
-		ui::tapTempoMessage("selection", true, false, true) == "Tap Tempo: inserts no tempo event without a selection");
-	CHECK(ui::tapTempoMessage("playbackStart", true, true, false) ==
+	CHECK(ui::tapTempoMessage(strings, "auto", true, false, true) ==
 		"Tap Tempo: inserts a tempo event at the last playback start position");
-	CHECK(
-		ui::tapTempoMessage("cursor", false, true, true) == "Tap Tempo: inserts a tempo event at the cursor position");
-	CHECK(ui::tapTempoMessage("project", true, true, true) == "Tap Tempo: changes the first tempo event");
-	CHECK(ui::tapTempoMessage("project", false, false, false) == "Tap Tempo: sets the project tempo");
-	CHECK(ui::tapTempoMessage("display", true, true, true) == "Tap Tempo: displays the tempo only");
+	CHECK(ui::tapTempoMessage(strings, "auto", true, false, false) ==
+		"Tap Tempo: inserts a tempo event at the cursor position");
+	CHECK(ui::tapTempoMessage(strings, "selection", false, true, false) ==
+		"Tap Tempo: inserts a tempo event at the selection start");
+	CHECK(ui::tapTempoMessage(strings, "selection", true, false, true) ==
+		"Tap Tempo: inserts no tempo event without a selection");
+	CHECK(ui::tapTempoMessage(strings, "playbackStart", true, true, false) ==
+		"Tap Tempo: inserts a tempo event at the last playback start position");
+	CHECK(ui::tapTempoMessage(strings, "cursor", false, true, true) ==
+		"Tap Tempo: inserts a tempo event at the cursor position");
+	CHECK(ui::tapTempoMessage(strings, "project", true, true, true) == "Tap Tempo: changes the first tempo event");
+	CHECK(ui::tapTempoMessage(strings, "project", false, false, false) == "Tap Tempo: sets the project tempo");
+	CHECK(ui::tapTempoMessage(strings, "display", true, true, true) == "Tap Tempo: displays the tempo only");
+
+	// In pseudo mode the whole message comes from the string table, where the tempo goes included: the template is
+	// pseudo-localized before its argument is substituted, so the argument keeps its own brackets.
+	strings.setPseudoLocalized(true);
+	const std::string message = ui::tapTempoMessage(strings, "auto", false, true, true);
+	std::string expected = ui::pseudoLocalize("Tap Tempo: {what}");
+	expected.replace(expected.find("{what}"), 6, ui::pseudoLocalize("sets the project tempo"));
+	CHECK(message == expected);
 }
 
 TEST_CASE("the tempo curve shows the fixed tempo as a line over the inactive tempo track", "[unit]")
@@ -377,6 +389,22 @@ TEST_CASE("the transport bar's tempo field is the tempo at the cursor in tempo t
 	type(app, "#transport-bar #tempo", "95");
 	REQUIRE(app.waitUntil([&app] { return app.call("project.get").at("fixedTempo") == 95.0; }));
 	CHECK(app.call("project.get").at("tempoTrack")[1].at("bpm") == 90.0);
+
+	// A tempo a locked tempo track refuses doesn't stay in the field. The mode switches last, so that the field
+	// showing its tempo means that the bar has read every change before.
+	const auto track = app.call("track.add", {{"type", "tempo"}}).at("track").at("id").get<uint64_t>();
+	app.call("track.set", {{"track", track}, {"lock", true}});
+	app.call("project.set", {{"tempoTrackActive", true}});
+	REQUIRE(app.waitUntil([&app] { return attributeOf(app, "#transport-bar #tempo", "value") == "90"; }));
+	// The clicks that open the field read the project too: that answer is in before the tempo is typed.
+	app.ui().click(std::nullopt, {"#transport-bar #tempo", 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	app.call("project.get");
+	app.shell().step(milliseconds(0));
+	app.ui().key(std::nullopt, "Mod+A");
+	app.ui().text(std::nullopt, "80");
+	app.ui().key(std::nullopt, "Enter");
+	REQUIRE(app.waitUntil([&app] { return attributeOf(app, "#transport-bar #tempo", "value") == "90"; }));
+	CHECK(tempo(app)[1].at("bpm") == 90.0);
 }
 
 TEST_CASE("the Tap Tempo Mode menu shows the mode the user setting has", "[ui]")
@@ -473,7 +501,7 @@ TEST_CASE("the tempo track's Current Tempo and Type of New Tempo Points in the t
 		return found.empty() ? std::string() : found[0].value("value", std::string());
 	};
 	REQUIRE(app.waitUntil([&value] { return value() == "120.000"; }));
-	CHECK(elements(app, row + " button[control]").size() == 1); // Activate Tempo Track
+	CHECK(elements(app, row + " button[control]").size() == 2); // Activate Tempo Track and Lock
 	REQUIRE(elements(app, row + " select.tempo-type").size() == 1);
 
 	// In fixed tempo mode it is the fixed tempo, which it changes; what isn't a tempo goes.

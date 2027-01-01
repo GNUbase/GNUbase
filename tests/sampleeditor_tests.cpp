@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The sample editor's engine side (#140, docs/features/sample-editor.md): the sampleEditor.* view with its selection
 // range, and the regions of clips. tests/sampleeditor_ui_tests.cpp drives the editor in the app.
+#include "engine/dsp/warp.h"
 #include "engine/engine.h"
 #include "testutils/heldjob.h"
 #include "testutils/tempfolder.h"
@@ -15,6 +16,8 @@
 #include <iterator>
 #include <map>
 #include <string>
+#include <tuple>
+#include <vector>
 
 using Catch::Matchers::ContainsSubstring;
 using namespace gnubase;
@@ -43,12 +46,15 @@ namespace
 			return result.error;
 		}
 
-		// A linear audio track with an event at one second playing frames 1000 to 5000 of a 9600-frame file.
-		Fixture(const std::string& path = "take.wav", int channels = 1)
+		// A linear audio track with an event at one second playing frames 1000 to 5000 of a file (9600 frames by
+		// default).
+		Fixture(const std::string& path = "take.wav", int channels = 1, const std::filesystem::path& settings = {},
+			int64_t length = 9600)
+			: engine(gnubase::audio::makeBackends(), settings)
 		{
 			track = call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<int64_t>();
 			const Json media =
-				call("media.add", {{"path", path}, {"sampleRate", 48000}, {"channels", channels}, {"length", 9600}})
+				call("media.add", {{"path", path}, {"sampleRate", 48000}, {"channels", channels}, {"length", length}})
 					.at("media");
 			clip = call("clip.add", {{"media", media.at("id")}}).at("clip").at("id").get<int64_t>();
 			event = call("audioEvent.add",
@@ -292,6 +298,31 @@ namespace
 		const Json clip = objectWithId(project.at("clips"), event.at("clip"));
 		return test::readWav(objectWithId(project.at("media"), clip.at("media")).at("path").get<std::string>());
 	}
+
+	test::Audio silentAudio(int64_t frames)
+	{
+		test::Audio audio;
+		audio.samples.assign(static_cast<size_t>(frames), 0.0F);
+		return audio;
+	}
+
+	std::vector<engine::dsp::WarpPoint> warpPoints(const Json& markers, int64_t length)
+	{
+		std::vector<engine::dsp::WarpPoint> points{{0.0, 0.0}};
+		for (const Json& marker : markers)
+			points.push_back({marker.at("position").get<double>(), marker.at("target").get<double>()});
+		points.push_back({static_cast<double>(length), static_cast<double>(length)});
+		return points;
+	}
+
+	std::vector<double> sectionStretches(const Json& markers, int64_t length)
+	{
+		const std::vector<engine::dsp::WarpPoint> points = warpPoints(markers, length);
+		std::vector<double> stretches;
+		for (size_t i = 1; i < points.size(); ++i)
+			stretches.push_back((points[i].target - points[i - 1].target) / (points[i].source - points[i - 1].source));
+		return stretches;
+	}
 }
 
 TEST_CASE("sample editor Process edits samples and lengths with one undo step", "[integration]")
@@ -496,6 +527,7 @@ TEST_CASE("sample editor Process keeps ranges ordered, fades valid and progress 
 		{{"event", f.event},
 			{"points", Json::array({{{"position", 1500}, {"volume", -6}}, {{"position", 4500}, {"volume", -3}}})}});
 	f.call("event.setSnapPoint", {{"events", {f.event}}, {"position", 48000 + 3500}});
+	f.call("clip.set", {{"clip", f.clip}, {"snapPoint", 4000}});
 	std::vector<Json> progress;
 	const Json job = test::whileHeld(
 		f.engine, f.client, "sampleEditor.process",
@@ -510,6 +542,7 @@ TEST_CASE("sample editor Process keeps ranges ordered, fades valid and progress 
 	CHECK(event.at("fadeOut").at("length") == 1500);
 	CHECK(event.at("volumeCurve").at(1).at("position") == 3500);
 	CHECK(event.at("snapPoint") == 3500);
+	CHECK(objectWithId(project.at("clips"), f.clip).at("snapPoint") == 3000); // the cut 1000 frames before it
 	const Json regions = objectWithId(project.at("clips"), f.clip).at("regions");
 	CHECK(regions.at(0).at("name") == "First id");
 	CHECK(regions.at(1).at("name") == "Second id");
@@ -545,9 +578,10 @@ TEST_CASE("sample editor Process moves definition and warp anchors while keeping
 				}
 				const Json warp = objectWithId(after.at("clips"), f.clip).at("warp");
 				CHECK(warp.at("musical") == musical);
+				const bool insert = operation == "insertSilence";
+				const bool replaced = operation == "cut" || operation == "delete";
 				CHECK(warp.at("tempo") == 120);
 				CHECK(warp.at("gridStart") == 500);
-				const bool insert = operation == "insertSilence";
 				int shift = -1000;
 				if (insert)
 					shift = 1000;
@@ -562,7 +596,21 @@ TEST_CASE("sample editor Process moves definition and warp anchors while keeping
 				Json markers = Json::array({{{"position", 1000}, {"target", 1200}}});
 				if (insert)
 					markers.push_back({{"position", 3500}, {"target", 3700}});
-				markers.push_back({{"position", 4000 + shift}, {"target", 4300 + shift}});
+				if (withMarkers && operation == "paste")
+				{
+					markers.push_back({{"position", 2000}, {"target", 2200}});
+					markers.push_back({{"position", 2300}, {"target", 2533}});
+					markers.push_back({{"position", 3300}, {"target", 3600}});
+				}
+				else if (withMarkers && replaced)
+				{
+					markers.push_back({{"position", 2000}, {"target", 2200}});
+					markers.push_back({{"position", 3000}, {"target", 3300}});
+				}
+				else
+				{
+					markers.push_back({{"position", 4000 + shift}, {"target", 4300 + shift}});
+				}
 				CHECK(warp.at("markers") == (withMarkers ? markers : Json::array()));
 				const Json event = objectWithId(after.at("audioEvents"), f.event);
 				CHECK(event.at("position") == g_second);
@@ -577,6 +625,103 @@ TEST_CASE("sample editor Process moves definition and warp anchors while keeping
 				f.call("history.redo");
 				CHECK(f.call("project.get") == after);
 			}
+}
+
+TEST_CASE("sample editor Process leaves a warp marker in front of the edit where it plays", "[integration]")
+{
+	for (const std::string operation : {"insertSilence", "paste", "cut", "delete"})
+	{
+		CAPTURE(operation);
+		const test::TempDir dir;
+		const auto path = dir.path() / "source.wav";
+		test::writeWav(path, processAudio());
+		Fixture f(path.u8string());
+		f.call("project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
+		f.call("clip.addWarpMarker", {{"clip", f.clip}, {"position", 1000}, {"target", 2500}});
+		if (operation == "paste")
+			process(f, "copy", 7000, 7300);
+		const Json before = f.call("project.get");
+		process(f, operation, 2000, 4000, "all");
+		const Json warp = objectWithId(f.call("project.get").at("clips"), f.clip).at("warp");
+		CHECK(warp.at("markers").at(0) == Json{{"position", 1000}, {"target", 2500}});
+		if (operation == "insertSilence" || operation == "paste")
+			CHECK(warp.at("markers") ==
+				Json::array({{{"position", 1000}, {"target", 2500}}, {{"position", 2000}, {"target", 3326}},
+					{{"position", operation == "insertSilence" ? 4000 : 2300},
+						{"target", operation == "insertSilence" ? 5326 : 3401}}}));
+		else
+			CHECK(warp.at("markers") ==
+				Json::array({{{"position", 1000}, {"target", 2500}}, {{"position", 2000}, {"target", 3326}}}));
+		f.call("history.undo");
+		CHECK(f.call("project.get") == before);
+	}
+}
+
+TEST_CASE("sample editor Process leaves a definition grid in front of the edit where it is heard", "[integration]")
+{
+	for (const bool musical : {false, true})
+		for (const std::string operation : {"insertSilence", "paste", "cut", "delete"})
+		{
+			CAPTURE(musical, operation);
+			const test::TempDir dir;
+			const auto path = dir.path() / "source.wav";
+			test::writeWav(path, processAudio());
+			Fixture f(path.u8string());
+			f.call("project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
+			f.call("clip.addWarpMarker", {{"clip", f.clip}, {"position", 1000}, {"target", 2500}});
+			f.call("clip.addWarpMarker", {{"clip", f.clip}, {"position", 3000}, {"target", 4000}});
+			f.call("clip.setWarp", {{"clip", f.clip}, {"gridStart", 2000}, {"tempo", 120}, {"musical", musical}});
+			f.call("clip.adjustGrid", {{"clip", f.clip}, {"mode", "beat"}, {"beat", 1}, {"frame", 2500}});
+			f.call("clip.adjustGrid", {{"clip", f.clip}, {"mode", "beat"}, {"beat", 2}, {"frame", 3000}});
+			if (operation == "paste")
+				process(f, "copy", 7000, 7300);
+			const Json before = f.call("project.get");
+			process(f, operation, 2000, 4000, "all");
+			const Json warp = objectWithId(f.call("project.get").at("clips"), f.clip).at("warp");
+			CHECK(warp.at("tempo") == 120);
+			CHECK(warp.at("gridStart") == 2000);
+			CHECK(warp.at("beats") == Json::array({{{"beat", 1}, {"frame", 2500}}, {{"beat", 2}, {"frame", 3000}}}));
+			f.call("history.undo");
+			CHECK(f.call("project.get") == before);
+		}
+}
+
+TEST_CASE("sample editor Process keeps a regular definition grid and the timing in front of an edit", "[integration]")
+{
+	struct Edit
+	{
+		const char* operation;
+		int64_t start;
+		int64_t end;
+	};
+	for (const Edit& edit :
+		{Edit{"delete", 96000, 192000}, Edit{"insertSilence", 48000, 96000}, Edit{"delete", 57600, 105600}})
+	{
+		CAPTURE(edit.operation, edit.start, edit.end);
+		const test::TempDir dir;
+		const auto path = dir.path() / "ten seconds.wav";
+		test::writeWav(path, silentAudio(480000));
+		Fixture f(path.u8string(), 1, {}, 480000);
+		f.call("project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
+		f.call("project.set", {{"tempo", 120.0}});
+		f.call("clip.setWarp", {{"clip", f.clip}, {"gridStart", 0}, {"tempo", 120}, {"musical", true}});
+		f.call("audioEvent.set", {{"event", f.event}, {"offset", edit.start - 24000}, {"length", 24000}});
+		const Json before = f.call("project.get");
+		REQUIRE(objectWithId(before.at("audioEvents"), f.event).at("playedLength") == 24000);
+		process(f, edit.operation, edit.start, edit.end, "all");
+		const Json project = f.call("project.get");
+		const Json warp = objectWithId(project.at("clips"), f.clip).at("warp");
+		CHECK(warp.at("musical") == true);
+		CHECK(warp.at("tempo") == 120);
+		CHECK(warp.at("gridStart") == 0);
+		CHECK(warp.at("beats").empty());
+		CHECK(warp.at("markers").empty());
+		const Json event = objectWithId(project.at("audioEvents"), f.event);
+		CHECK(event.at("offset") == edit.start - 24000);
+		CHECK(event.at("playedLength") == 24000);
+		f.call("history.undo");
+		CHECK(f.call("project.get") == before);
+	}
 }
 
 TEST_CASE("sample editor Process maps event fades through musical timing", "[integration]")
@@ -692,6 +837,9 @@ TEST_CASE("sample editor Draw preserves warped clips and edited grids", "[integr
 		const Json clip = objectWithId(after.at("clips"), f.clip);
 		Json expectedClip = objectWithId(before.at("clips"), f.clip);
 		expectedClip["media"] = clip.at("media");
+		expectedClip["sourceMedia"] = clip.at("sourceMedia");
+		expectedClip["processes"] = clip.at("processes");
+		CHECK(clip.at("processes").size() == 1);
 		CHECK(clip == expectedClip);
 		expected.samples.at(2000) = -0.5F;
 		expected.samples.at(2001) = 0.25F;
@@ -729,7 +877,7 @@ TEST_CASE("sample editor Process keeps warped crossfades within played fade room
 	CHECK(f.call("project.get") == before);
 }
 
-TEST_CASE("sample editor Process drops removed grid starts and warp targets without invalid anchors", "[integration]")
+TEST_CASE("sample editor Process moves warp anchors and grids by where the edits are heard", "[integration]")
 {
 	const test::TempDir dir;
 	const auto path = dir.path() / "source.wav";
@@ -744,15 +892,20 @@ TEST_CASE("sample editor Process drops removed grid starts and warp targets with
 	const Json before = f.call("project.get");
 	process(f, "delete", 2000, 3000, "all");
 	Json warp = objectWithId(f.call("project.get").at("clips"), f.clip).at("warp");
-	CHECK(warp.at("gridStart") == 2000);
-	CHECK(warp.at("beats") == Json::array({{{"beat", 2}, {"frame", 4000}}}));
-	CHECK(warp.at("markers") == Json::array({{{"position", 2000}, {"target", 3000}}}));
+	CHECK(warp.at("tempo") == 120);
+	CHECK(warp.at("gridStart") == 2500);
+	CHECK(warp.at("beats") == Json::array({{{"beat", 1}, {"frame", 3000}}, {{"beat", 2}, {"frame", 4000}}}));
+	CHECK(warp.at("markers") ==
+		Json::array({{{"position", 1000}, {"target", 2500}}, {{"position", 2000}, {"target", 3250}}}));
 	f.call("history.undo");
 	CHECK(f.call("project.get") == before);
 	process(f, "insertSilence", 2500, 3000, "all");
 	warp = objectWithId(f.call("project.get").at("clips"), f.clip).at("warp");
-	CHECK(warp.at("gridStart") == 3000);
-	CHECK(warp.at("markers").at(0).at("target") == 3000);
+	CHECK(warp.at("gridStart") == 2500);
+	CHECK(warp.at("beats") == Json::array({{{"beat", 1}, {"frame", 3000}}, {{"beat", 2}, {"frame", 5500}}}));
+	CHECK(warp.at("markers") ==
+		Json::array({{{"position", 1000}, {"target", 2500}}, {{"position", 2500}, {"target", 3625}},
+			{{"position", 3000}, {"target", 4125}}, {{"position", 3500}, {"target", 4500}}}));
 	f.call("history.undo");
 	process(f, "delete", 0, 9600, "all");
 	const Json empty = f.call("project.get");
@@ -761,6 +914,276 @@ TEST_CASE("sample editor Process drops removed grid starts and warp targets with
 	CHECK(warp.at("gridStart") == 0);
 	CHECK(warp.at("beats").empty());
 	CHECK(warp.at("markers").empty());
+}
+
+TEST_CASE("sample editor Process keeps definition beats on their audio behind a Delete", "[integration]")
+{
+	const test::TempDir dir;
+	const auto path = dir.path() / "ten seconds.wav";
+	test::writeWav(path, silentAudio(480000));
+	Fixture f(path.u8string(), 1, {}, 480000);
+	f.call("project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
+	f.call("clip.setWarp", {{"clip", f.clip}, {"gridStart", 0}, {"tempo", 120}});
+	f.call("clip.adjustGrid", {{"clip", f.clip}, {"mode", "beat"}, {"beat", 1}, {"frame", 336000}});
+	f.call("clip.adjustGrid", {{"clip", f.clip}, {"mode", "beat"}, {"beat", 2}, {"frame", 432000}});
+	f.call("clip.addWarpMarker", {{"clip", f.clip}, {"position", 192000}, {"target", 288000}});
+	const Json before = f.call("project.get");
+	const Json beforeWarp = objectWithId(before.at("clips"), f.clip).at("warp");
+	process(f, "delete", 48000, 144000, "all");
+	const Json project = f.call("project.get");
+	const Json warp = objectWithId(project.at("clips"), f.clip).at("warp");
+	CHECK(warp.at("tempo") == 120);
+	CHECK(warp.at("gridStart") == 0);
+	CHECK(warp.at("markers") ==
+		Json::array({{{"position", 48000}, {"target", 72000}}, {{"position", 96000}, {"target", 192000}}}));
+	CHECK(warp.at("beats") == Json::array({{{"beat", 1}, {"frame", 240000}}, {{"beat", 2}, {"frame", 336000}}}));
+	const auto oldPoints = warpPoints(beforeWarp.at("markers"), 480000);
+	const auto newPoints = warpPoints(warp.at("markers"), 384000);
+	for (const Json& beat : beforeWarp.at("beats"))
+	{
+		const int number = beat.at("beat").get<int>();
+		const double oldFrame = beat.at("frame").get<double>();
+		const double audio = engine::dsp::warpSource(oldPoints, oldFrame);
+		const double heard = engine::dsp::warpTarget(newPoints, audio >= 144000 ? audio - 96000 : audio);
+		bool found = false;
+		for (const Json& moved : warp.at("beats"))
+			if (moved.at("beat").get<int>() == number)
+			{
+				found = true;
+				CHECK(std::abs(moved.at("frame").get<double>() - heard) <= 0.5);
+			}
+		CHECK(found);
+	}
+}
+
+TEST_CASE("sample editor Process keeps audio in front of a Delete where it plays", "[integration]")
+{
+	const test::TempDir dir;
+	const auto path = dir.path() / "ten seconds.wav";
+	test::writeWav(path, silentAudio(480000));
+	Fixture f(path.u8string(), 1, {}, 480000);
+	f.call("project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
+	f.call("clip.addWarpMarker", {{"clip", f.clip}, {"position", 192000}, {"target", 288000}});
+	const Json before = f.call("project.get");
+	const Json beforeWarp = objectWithId(before.at("clips"), f.clip).at("warp");
+	process(f, "delete", 384000, 432000, "all");
+	const Json warp = objectWithId(f.call("project.get").at("clips"), f.clip).at("warp");
+	CHECK(warp.at("markers") ==
+		Json::array({{{"position", 192000}, {"target", 288000}}, {{"position", 384000}, {"target", 416000}}}));
+	const auto stretches = sectionStretches(warp.at("markers"), 432000);
+	REQUIRE(stretches.size() == 3);
+	for (const double stretch : stretches)
+	{
+		CHECK(stretch >= 0.25);
+		CHECK(stretch <= 4.0);
+	}
+	CHECK(std::abs(stretches.at(2) - (1.0 / 3.0)) < 1e-9);
+	const auto oldPoints = warpPoints(beforeWarp.at("markers"), 480000);
+	const auto newPoints = warpPoints(warp.at("markers"), 432000);
+	const double heard = engine::dsp::warpTarget(oldPoints, 379200.0);
+	CHECK(std::abs(heard - 412800.0) < 1.0);
+	CHECK(std::abs(engine::dsp::warpTarget(newPoints, 379200.0) - heard) < 0.5);
+	f.call("history.undo");
+	CHECK(f.call("project.get") == before);
+}
+
+TEST_CASE("sample editor Process keeps the last section of a Delete within the real-time range", "[integration]")
+{
+	const test::TempDir dir;
+	const auto path = dir.path() / "long.wav";
+	test::writeWav(path, silentAudio(105000));
+	Fixture f(path.u8string(), 1, {}, 105000);
+	f.call("project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
+	f.call("clip.addWarpMarker", {{"clip", f.clip}, {"position", 50000}, {"target", 75000}});
+	f.call("clip.addWarpMarker", {{"clip", f.clip}, {"position", 100000}, {"target", 100000}});
+	const Json before = f.call("project.get");
+	process(f, "delete", 0, 50000, "all");
+	const Json warp = objectWithId(f.call("project.get").at("clips"), f.clip).at("warp");
+	CHECK(warp.at("markers") == Json::array({{{"position", 50000}, {"target", 50000}}}));
+	const auto stretches = sectionStretches(warp.at("markers"), 55000);
+	REQUIRE(stretches.size() == 2);
+	for (const double stretch : stretches)
+		CHECK(std::abs(stretch - 1.0) < 1e-9);
+	const auto newPoints = warpPoints(warp.at("markers"), 55000);
+	CHECK(std::abs(engine::dsp::warpTarget(newPoints, 50500.0) - 50500.0) < 0.5);
+	f.call("history.undo");
+	CHECK(f.call("project.get") == before);
+}
+
+TEST_CASE("sample editor Process Paste keeps the tempo when the pasted section matches the audio", "[integration]")
+{
+	const test::TempDir dir;
+	const auto path = dir.path() / "five seconds.wav";
+	test::writeWav(path, silentAudio(240000));
+	Fixture f(path.u8string(), 1, {}, 240000);
+	f.call("project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
+	f.call("clip.setWarp", {{"clip", f.clip}, {"gridStart", 0}, {"tempo", 120.0}});
+	f.call("clip.addWarpMarker", {{"clip", f.clip}, {"position", 48000}, {"target", 96000}});
+	process(f, "copy", 0, 48000);
+	const Json before = f.call("project.get");
+	const Json beforeWarp = objectWithId(before.at("clips"), f.clip).at("warp");
+	process(f, "paste", 48000, 96000, "all");
+	const Json warp = objectWithId(f.call("project.get").at("clips"), f.clip).at("warp");
+	CHECK(warp.at("tempo") == 120.0);
+	CHECK(warp.at("gridStart") == 0);
+	CHECK(warp.at("markers") == Json::array({{{"position", 48000}, {"target", 96000}}}));
+	const auto oldPoints = warpPoints(beforeWarp.at("markers"), 240000);
+	const auto newPoints = warpPoints(warp.at("markers"), 240000);
+	CHECK(std::abs(engine::dsp::warpTarget(newPoints, 200000.0) - engine::dsp::warpTarget(oldPoints, 200000.0)) < 0.5);
+	f.call("history.undo");
+	CHECK(f.call("project.get") == before);
+}
+
+TEST_CASE(
+	"sample editor Process Insert Silence keeps every section's stretch and moves the audio behind", "[integration]")
+{
+	{
+		const test::TempDir dir;
+		const auto path = dir.path() / "source.wav";
+		test::writeWav(path, processAudio());
+		for (const int64_t silence : {3400, 4000})
+		{
+			CAPTURE(silence);
+			Fixture f(path.u8string());
+			f.call("project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
+			f.call("clip.setWarp", {{"clip", f.clip}, {"gridStart", 0}, {"tempo", 480}});
+			f.call("clip.addWarpMarker", {{"clip", f.clip}, {"position", 1000}, {"target", 2500}});
+			const Json before = f.call("project.get");
+			const Json beforeWarp = objectWithId(before.at("clips"), f.clip).at("warp");
+			process(f, "insertSilence", 500, 500 + silence, "all");
+			const Json warp = objectWithId(f.call("project.get").at("clips"), f.clip).at("warp");
+			CHECK(warp.at("markers") ==
+				Json::array(
+					{{{"position", 500}, {"target", 1250}}, {{"position", 500 + silence}, {"target", 1250 + silence}},
+						{{"position", 1000 + silence}, {"target", 2500 + silence}}}));
+			const auto stretches = sectionStretches(warp.at("markers"), 9600 + silence);
+			REQUIRE(stretches.size() == 4);
+			const std::vector<double> expected{2.5, 1.0, 2.5, 7100.0 / 8600.0};
+			for (size_t i = 0; i < expected.size(); ++i)
+				CHECK(std::abs(stretches.at(i) - expected.at(i)) < 1e-9);
+			const auto oldPoints = warpPoints(beforeWarp.at("markers"), 9600);
+			const auto newPoints = warpPoints(warp.at("markers"), 9600 + silence);
+			CHECK(
+				std::abs(engine::dsp::warpTarget(newPoints, 300.0) - engine::dsp::warpTarget(oldPoints, 300.0)) < 0.5);
+			CHECK(warp.at("tempo") == 480);
+			CHECK(warp.at("gridStart") == 0);
+			CHECK(warp.at("beats").empty());
+			f.call("history.undo");
+			CHECK(f.call("project.get") == before);
+		}
+	}
+	{
+		const test::TempDir dir;
+		const auto path = dir.path() / "loop.wav";
+		test::writeWav(path, silentAudio(96000));
+		Fixture f(path.u8string(), 1, {}, 96000);
+		f.call("project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
+		f.call("clip.setWarp", {{"clip", f.clip}, {"gridStart", 0}, {"tempo", 240}});
+		f.call("clip.addWarpMarker", {{"clip", f.clip}, {"position", 48000}, {"target", 62400}});
+		const Json before = f.call("project.get");
+		const Json beforeWarp = objectWithId(before.at("clips"), f.clip).at("warp");
+		process(f, "insertSilence", 12000, 96000, "all");
+		const Json warp = objectWithId(f.call("project.get").at("clips"), f.clip).at("warp");
+		CHECK(warp.at("markers") ==
+			Json::array({{{"position", 12000}, {"target", 15600}}, {{"position", 96000}, {"target", 99600}},
+				{{"position", 132000}, {"target", 146400}}}));
+		const auto stretches = sectionStretches(warp.at("markers"), 180000);
+		REQUIRE(stretches.size() == 4);
+		const std::vector<double> expected{1.3, 1.0, 1.3, 0.7};
+		for (size_t i = 0; i < expected.size(); ++i)
+			CHECK(std::abs(stretches.at(i) - expected.at(i)) < 1e-9);
+		const auto oldPoints = warpPoints(beforeWarp.at("markers"), 96000);
+		const auto newPoints = warpPoints(warp.at("markers"), 180000);
+		CHECK(std::abs(engine::dsp::warpTarget(newPoints, 6000.0) - engine::dsp::warpTarget(oldPoints, 6000.0)) < 0.5);
+		const double behind = engine::dsp::warpTarget(oldPoints, 60000.0);
+		CHECK(std::abs(engine::dsp::warpTarget(newPoints, 60000.0 + 84000.0) - (behind + 84000.0)) < 0.5);
+		CHECK(warp.at("tempo") == 240);
+		CHECK(warp.at("gridStart") == 0);
+		CHECK(warp.at("beats").empty());
+		f.call("history.undo");
+		CHECK(f.call("project.get") == before);
+	}
+}
+
+TEST_CASE("sample editor Process Paste keeps the sections outside a long paste and their timing", "[integration]")
+{
+	const test::TempDir dir;
+	const auto path = dir.path() / "loop.wav";
+	const auto longPath = dir.path() / "long.wav";
+	test::writeWav(path, silentAudio(96000));
+	test::writeWav(longPath, silentAudio(192000));
+	Fixture f(path.u8string(), 1, {}, 96000);
+	f.call("project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
+	f.call("clip.addWarpMarker", {{"clip", f.clip}, {"position", 48000}, {"target", 62400}});
+	const Json media =
+		f.call("media.add", {{"path", longPath.u8string()}, {"sampleRate", 48000}, {"channels", 1}, {"length", 192000}})
+			.at("media")
+			.at("id");
+	const Json clip = f.call("clip.add", {{"media", media}}).at("clip").at("id");
+	const Json event =
+		f.call("audioEvent.add", {{"track", f.track}, {"clip", clip}, {"position", 96000}}).at("event").at("id");
+	const Json copy =
+		f.call("sampleEditor.process", {{"event", event}, {"operation", "copy"}, {"start", 0}, {"end", 192000}})
+			.at("job");
+	REQUIRE(test::waitForJob(f.client, copy.at("id").get<uint64_t>()).at("state") == "done");
+	const Json before = f.call("project.get");
+	const Json beforeWarp = objectWithId(before.at("clips"), f.clip).at("warp");
+	process(f, "paste", 24000, 28800, "all");
+	const Json warp = objectWithId(f.call("project.get").at("clips"), f.clip).at("warp");
+	CHECK(warp.at("markers") ==
+		Json::array({{{"position", 24000}, {"target", 31200}}, {{"position", 216000}, {"target", 224640}},
+			{{"position", 235200}, {"target", 249600}}}));
+	const auto stretches = sectionStretches(warp.at("markers"), 283200);
+	REQUIRE(stretches.size() == 4);
+	const std::vector<double> expected{1.3, 193440.0 / 192000.0, 1.3, 0.7};
+	for (size_t i = 0; i < expected.size(); ++i)
+		CHECK(std::abs(stretches.at(i) - expected.at(i)) < 1e-9);
+	const auto oldPoints = warpPoints(beforeWarp.at("markers"), 96000);
+	const auto newPoints = warpPoints(warp.at("markers"), 283200);
+	CHECK(std::abs(engine::dsp::warpTarget(newPoints, 12000.0) - engine::dsp::warpTarget(oldPoints, 12000.0)) < 0.5);
+	const double behind = engine::dsp::warpTarget(oldPoints, 60000.0);
+	CHECK(std::abs(engine::dsp::warpTarget(newPoints, 60000.0 + 187200.0) - (behind + 187200.0)) < 0.5);
+	f.call("history.undo");
+	CHECK(f.call("project.get") == before);
+}
+
+TEST_CASE("sample editor Process Paste clamps the pasted section to the real-time range", "[integration]")
+{
+	const test::TempDir dir;
+	const auto path = dir.path() / "source.wav";
+	const auto shortPath = dir.path() / "short.wav";
+	test::writeWav(path, silentAudio(100000));
+	test::writeWav(shortPath, silentAudio(100));
+	Fixture f(path.u8string(), 1, {}, 100000);
+	f.call("project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
+	f.call("clip.addWarpMarker", {{"clip", f.clip}, {"position", 20000}, {"target", 40000}});
+	const Json media =
+		f.call("media.add", {{"path", shortPath.u8string()}, {"sampleRate", 48000}, {"channels", 1}, {"length", 100}})
+			.at("media")
+			.at("id");
+	const Json clip = f.call("clip.add", {{"media", media}}).at("clip").at("id");
+	const Json event =
+		f.call("audioEvent.add", {{"track", f.track}, {"clip", clip}, {"position", 96000}}).at("event").at("id");
+	const Json copy =
+		f.call("sampleEditor.process", {{"event", event}, {"operation", "copy"}, {"start", 0}, {"end", 100}}).at("job");
+	REQUIRE(test::waitForJob(f.client, copy.at("id").get<uint64_t>()).at("state") == "done");
+	const Json before = f.call("project.get");
+	const Json beforeWarp = objectWithId(before.at("clips"), f.clip).at("warp");
+	process(f, "paste", 10000, 12000, "all");
+	const Json warp = objectWithId(f.call("project.get").at("clips"), f.clip).at("warp");
+	CHECK(warp.at("markers") ==
+		Json::array({{{"position", 10000}, {"target", 20000}}, {{"position", 10100}, {"target", 20400}},
+			{{"position", 18100}, {"target", 36400}}}));
+	const auto stretches = sectionStretches(warp.at("markers"), 98100);
+	REQUIRE(stretches.size() == 4);
+	const std::vector<double> expected{2.0, 4.0, 2.0, 61700.0 / 80000.0};
+	for (size_t i = 0; i < expected.size(); ++i)
+		CHECK(std::abs(stretches.at(i) - expected.at(i)) < 1e-9);
+	const auto oldPoints = warpPoints(beforeWarp.at("markers"), 100000);
+	const auto newPoints = warpPoints(warp.at("markers"), 98100);
+	CHECK(std::abs(engine::dsp::warpTarget(newPoints, 5000.0) - engine::dsp::warpTarget(oldPoints, 5000.0)) < 0.5);
+	f.call("history.undo");
+	CHECK(f.call("project.get") == before);
 }
 
 TEST_CASE("sample editor Process failures preserve the clipboard and clean their files", "[integration]")
@@ -974,4 +1397,93 @@ TEST_CASE("sample editor Draw replaces one channel without moving clip metadata"
 	parameters["channel"] = 0;
 	parameters["samples"] = {0.0};
 	CHECK_THAT(f.fails("sampleEditor.process", parameters), ContainsSubstring("sample count"));
+}
+
+TEST_CASE("a saved project leaves out the files that sample editor edits replaced (#2831)", "[integration]")
+{
+	const test::TempDir dir;
+	const auto source = dir.path() / "source.wav";
+	test::writeWav(source, processAudio());
+	const auto spare = dir.path() / "spare.wav";
+	test::writeWav(spare, processAudio());
+	Fixture f(source.u8string());
+	// A file in the pool that no clip ever used stays.
+	f.call("media.add", {{"path", spare.u8string()}});
+	const std::string song = (dir.path() / "song.dawproject").u8string();
+	f.call("project.save", {{"path", song}});
+
+	process(f, "delete", 2000, 3000, "all");
+	process(f, "delete", 2000, 3000, "all");
+	process(f, "insertSilence", 100, 200, "all");
+	const Json before = f.call("project.get");
+	const test::Audio edited = eventAudio(f);
+	f.call("project.save");
+
+	// The file has the clip's source, the rendering the edits make and the spare one: none of the renderings in
+	// between.
+	const auto savedAudio = [&song]
+	{
+		size_t files = 0;
+		for (const auto& [name, bytes] : readZip(song))
+			files += name.rfind("audio/", 0) == 0 ? 1 : 0;
+		return files;
+	};
+	CHECK(savedAudio() == 3);
+	const Json gnubase = Json::parse(readZip(song).at("gnubase.json"));
+	CHECK(gnubase.at("media").size() == 3);
+	CHECK(gnubase.at("project").at("media").size() == 3);
+
+	// The session keeps them all, so undo brings back what was there, and saving then keeps that again.
+	CHECK(f.call("project.get").at("media") == before.at("media"));
+	f.call("history.undo");
+	f.call("history.undo");
+	f.call("history.undo");
+	CHECK(test::compareAudio(eventAudio(f), processAudio(), 0.0F).equal);
+	f.call("project.save");
+	CHECK(savedAudio() == 2);
+	f.call("history.redo");
+	f.call("history.redo");
+	f.call("history.redo");
+	CHECK(test::compareAudio(eventAudio(f), edited, 0.0F).equal);
+	f.call("project.save");
+	CHECK(savedAudio() == 3);
+
+	f.call("project.load", {{"path", song}});
+	CHECK(f.call("project.get").at("media").size() == 3);
+	CHECK(test::compareAudio(eventAudio(f), edited, 0.0F).equal);
+}
+
+TEST_CASE("the first save copies no file that a sample editor edit replaced (#2831)", "[integration]")
+{
+	const test::TempDir dir;
+	const auto source = dir.path() / "source.wav";
+	test::writeWav(source, processAudio());
+	// A project without a file writes its edits into the settings folder's Recordings, which the first save copies.
+	Fixture f(source.u8string(), 1, dir.path() / "settings");
+	process(f, "delete", 2000, 3000, "all");
+	process(f, "delete", 2000, 3000, "all");
+	const test::Audio edited = eventAudio(f);
+	const Json saved = f.call("project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
+	REQUIRE(saved.at("job").is_object());
+	CHECK(test::waitForJob(f.client, saved.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	const auto copied = [&dir]
+	{
+		size_t files = 0; // the audio files, not the peak files beside them
+		for (const auto& entry : std::filesystem::directory_iterator(dir.path() / "Audio"))
+			files += entry.path().extension() == ".wav" ? 1 : 0;
+		return files;
+	};
+	CHECK(copied() == 1);
+	CHECK(test::compareAudio(eventAudio(f), edited, 0.0F).equal);
+
+	// Undoing the copy's new paths and the last edit brings back the edit in between, still in Recordings, which the
+	// next save copies too.
+	f.call("history.undo");
+	f.call("history.undo");
+	CHECK(eventAudio(f).frames() == 8600);
+	const Json again = f.call("project.save");
+	REQUIRE(again.at("job").is_object());
+	CHECK(test::waitForJob(f.client, again.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	CHECK(copied() == 2);
+	CHECK(eventAudio(f).frames() == 8600);
 }

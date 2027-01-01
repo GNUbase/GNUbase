@@ -27,7 +27,7 @@ namespace gnubase::ui
 	StatusLine::StatusLine(EngineBinding& binding, const StringTable& strings, Rml::Element& root)
 		: m_binding(binding), m_strings(strings), m_recordFormat(field(root, "record-format")),
 		  m_lostDevice(field(root, "lost-device")), m_silentDevice(field(root, "silent-device")),
-		  m_recordTime(field(root, "record-time")),
+		  m_missingInput(field(root, "missing-input")), m_recordTime(field(root, "record-time")),
 		  m_changed(binding.on("audio.changed", [this](const engine::Event& event) { show(event.data); }))
 	{
 		binding.send("audio.get", engine::Json::object(),
@@ -94,8 +94,10 @@ namespace gnubase::ui
 			const bool floating = depth.rfind("float", 0) == 0;
 			const std::string bits = m_strings.text(
 				floating ? "statusLine.bitsFloat" : "statusLine.bits", {{"bits", depth.substr(floating ? 5 : 3)}});
-			m_recordFormat->SetInnerRML(Rml::StringUtilities::EncodeRml(
-				m_strings.text("statusLine.recordFormat", {{"rate", rate.data()}, {"depth", bits}})));
+			const std::string shown = Rml::StringUtilities::EncodeRml(
+				m_strings.text("statusLine.recordFormat", {{"rate", rate.data()}, {"depth", bits}}));
+			if (m_recordFormat->GetInnerRML() != shown)
+				m_recordFormat->SetInnerRML(shown);
 			const engine::Json& device = status.at("device");
 			m_recordFormat->SetClass("mismatch", !device.is_null() && device.value("sampleRateMismatch", false));
 		}
@@ -115,20 +117,25 @@ namespace gnubase::ui
 				m_lostDevice->SetAttribute("title", title);
 			}
 		}
-		if (m_silentDevice)
+		// What is wrong with the device that plays, and why as the title.
+		const auto showProblem = [this, &device = status.at("device")](
+									 Rml::ObserverPtr<Rml::Element>& shown, const char* reason, const char* text)
 		{
-			// A device that runs, but plays silence, e.g. as another client holds its driver at another rate (#422).
-			const engine::Json& device = status.at("device");
-			const bool silent = !device.is_null() && device.at("silenceReason").is_string();
-			m_silentDevice->SetClass("hidden", !silent);
-			if (silent)
-			{
-				std::string name = device.value("name", std::string());
-				if (name.empty())
-					name = device.value("id", std::string());
-				m_silentDevice->SetInnerRML(localizedRml(m_strings, "statusLine.deviceSilent", {{"name", name}}));
-				m_silentDevice->SetAttribute("title", device.at("silenceReason").get<std::string>());
-			}
-		}
+			if (!shown)
+				return;
+			const bool problem = !device.is_null() && device.at(reason).is_string();
+			shown->SetClass("hidden", !problem);
+			if (!problem)
+				return;
+			std::string name = device.value("name", std::string());
+			if (name.empty())
+				name = device.value("id", std::string());
+			shown->SetInnerRML(localizedRml(m_strings, text, {{"name", name}}));
+			shown->SetAttribute("title", device.at(reason).get<std::string>());
+		};
+		// It runs, but plays silence, e.g. as another client holds its driver at another rate (#422).
+		showProblem(m_silentDevice, "silenceReason", "statusLine.deviceSilent");
+		// Its input couldn't be opened, e.g. as another application holds it (#2935).
+		showProblem(m_missingInput, "missingInputReason", "statusLine.missingInput");
 	}
 }

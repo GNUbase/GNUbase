@@ -25,7 +25,9 @@
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -853,6 +855,30 @@ TEST_CASE("every warp mode stretches the sample at its pitch, and formants shift
 	CHECK(difference(0.0, 12.0) <= 1e-6f); // Music has no formant settings: as it is
 }
 
+TEST_CASE("every warp mode stretches a sample of a few milliseconds", "[unit]")
+{
+	// #3188: stretching so little audio read past a buffer in Music mode and gave silence in the other modes.
+	for (int mode = 0; mode < 5; ++mode)
+		for (const int64_t frames : {200, 4096})
+		{
+			CAPTURE(mode, frames);
+			processors::WarpStyle style;
+			style.mode = mode;
+			style.ratio = frames < 1000 ? 0.8 : 8.0;
+			Sample tone;
+			for (int64_t i = 0; i < frames; ++i)
+				tone.left.push_back(
+					static_cast<float>(0.5 * std::cos(2.0 * g_pi * 440.0 * static_cast<double>(i) / g_sampleRate)));
+			const std::shared_ptr<const Sample> stretched = processors::stretchedSample(tone, style);
+			CHECK(stretched->frames() == std::llround(static_cast<double>(frames) * style.ratio));
+			float peak = 0.0f;
+			for (const float value : stretched->left)
+				peak = std::max(peak, std::abs(value));
+			CHECK(peak > 0.1f);
+			CHECK(peak < 1.5f);
+		}
+}
+
 TEST_CASE("the warp loader stretches a sample once for each warp style", "[unit]")
 {
 	// A new mode or formant is a new stretch of the same sample at the same ratio (#1122).
@@ -1257,6 +1283,72 @@ TEST_CASE("the sampler frees the sample it played once a hot swap is through", "
 	CHECK(played.expired());
 }
 
+TEST_CASE("the sampler plays a whole block with the modulations it started with (#3290)", "[unit]")
+{
+	// Two sets of modulations: a pitch envelope held at its top or at its bottom, and other slice markers.
+	const auto modulations = [](double level)
+	{
+		return std::map<uint32_t, double>{
+			{processors::envelopeNodeCount(processors::PitchEnvelope), 2.0},
+			{processors::envelopeNodeTime(processors::PitchEnvelope, 0), 0.0},
+			{processors::envelopeNodeLevel(processors::PitchEnvelope, 0), level},
+			{processors::envelopeNodeTime(processors::PitchEnvelope, 1), 1.0},
+			{processors::envelopeNodeLevel(processors::PitchEnvelope, 1), level},
+			{processors::g_samplerSliceMarkerCount, 1.0},
+			{processors::samplerSliceMarker(0), 0.5 + (0.25 * level)},
+		};
+	};
+	const auto up = modulations(1.0);
+	const auto flat = modulations(0.0);
+	constexpr uint32_t frames = 512;
+	Sampler sampler;
+	sampler.setSample(ramp(8000));
+	Bench bench(sampler, frames);
+	bench.add(parameter(0, Sampler::PlaybackMode, 1.0));
+	bench.add(parameter(0, Sampler::SliceMode, 2.0)); // Manual
+	bench.add(parameter(0, Sampler::PitchEnvAmount, 12.0));
+	// Plays the first slice afresh in a block of many stretches. The notes between them start nothing, as they are
+	// above the slices, but look the markers up.
+	const auto play = [&bench]
+	{
+		ProcessEvent soundOff;
+		soundOff.type = ProcessEvent::Type::Controller;
+		soundOff.key = 120;
+		bench.add(soundOff);
+		bench.add(note(0, true, 60));
+		for (uint32_t offset = 4; offset < frames; offset += 4)
+			bench.add(note(offset, true, 100));
+		return bench.left(1);
+	};
+	sampler.setModulationValues(up);
+	const std::vector<float> playedUp = play();
+	sampler.setModulationValues(flat);
+	const std::vector<float> playedFlat = play();
+	REQUIRE(playedUp != playedFlat);
+
+	// The command thread publishes one after the other while the blocks run. A stretch that took the newest would mix
+	// them, and let the ones the block still uses be freed, which the sanitizers report.
+	std::atomic<bool> stop{false};
+	std::thread publisher(
+		[&]
+		{
+			while (!stop)
+			{
+				sampler.setModulationValues(up);
+				sampler.setModulationValues(flat);
+			}
+		});
+	const gnubase::test::StopAndJoin join(stop, publisher);
+	int mixed = 0;
+	for (int block = 0; block < 200; ++block)
+	{
+		const std::vector<float> played = play();
+		if (played != playedUp && played != playedFlat)
+			++mixed;
+	}
+	CHECK(mixed == 0);
+}
+
 TEST_CASE("sharedSample reads a file once while something uses its sample", "[unit]")
 {
 	const gnubase::test::TempDir folder;
@@ -1273,6 +1365,80 @@ TEST_CASE("sharedSample reads a file once while something uses its sample", "[un
 	first.reset();
 	CHECK(kept.expired());
 	CHECK(processors::sharedSample((folder.path() / "missing.wav").u8string())->frames() == 0);
+}
+
+TEST_CASE("sharedSample reads a file again after a failed read when it is good again (#3222)", "[unit]")
+{
+	const gnubase::test::TempDir folder;
+	gnubase::test::Audio audio;
+	audio.channels = 1;
+	audio.samples.assign(4800, 0.5f);
+	const std::filesystem::path file = folder.path() / "sample.wav";
+	gnubase::test::writeWav(file, audio);
+	const auto bytes = [&file]
+	{
+		std::ifstream stream(file, std::ios::binary);
+		return std::vector<char>(std::istreambuf_iterator<char>(stream), {});
+	};
+	const std::vector<char> good = bytes();
+	REQUIRE(good.size() > 10);
+	const std::filesystem::file_time_type written = std::filesystem::last_write_time(file);
+	{
+		const std::vector<char> damaged(good.size(), 0);
+		std::ofstream stream(file, std::ios::binary | std::ios::trunc);
+		stream.write(damaged.data(), static_cast<std::streamsize>(damaged.size()));
+	}
+	std::filesystem::last_write_time(file, written);
+	const std::shared_ptr<const Sample> broken = processors::sharedSample(file.u8string());
+	REQUIRE(broken->status == processors::SampleStatus::Unreadable);
+	{
+		std::ofstream stream(file, std::ios::binary | std::ios::trunc);
+		stream.write(good.data(), static_cast<std::streamsize>(good.size()));
+	}
+	std::filesystem::last_write_time(file, written);
+	const std::shared_ptr<const Sample> loaded = processors::sharedSample(file.u8string());
+	CHECK(loaded != broken);
+	CHECK(loaded->status == processors::SampleStatus::Loaded);
+	CHECK(loaded->frames() == 4800);
+}
+
+TEST_CASE("a sample tells whether its file is loaded, missing or can't be read (#3222)", "[unit]")
+{
+	const gnubase::test::TempDir folder;
+	gnubase::test::Audio audio;
+	audio.channels = 1;
+	audio.samples.assign(4800, 0.5f);
+	const std::filesystem::path good = folder.path() / "good.wav";
+	gnubase::test::writeWav(good, audio);
+	const std::shared_ptr<const Sample> loaded = processors::sharedSample(good.u8string());
+	REQUIRE(loaded->frames() == 4800);
+	CHECK(loaded->status == processors::SampleStatus::Loaded);
+
+	const std::shared_ptr<const Sample> missing = processors::sharedSample((folder.path() / "missing.wav").u8string());
+	CHECK(missing->frames() == 0);
+	CHECK(missing->status == processors::SampleStatus::Missing);
+
+	const std::filesystem::path damaged = folder.path() / "damaged.wav";
+	gnubase::test::writeWav(damaged, audio);
+	std::filesystem::resize_file(damaged, 10);
+	const std::shared_ptr<const Sample> broken = processors::sharedSample(damaged.u8string());
+	CHECK(broken->status == processors::SampleStatus::Unreadable);
+
+	const std::filesystem::path early = folder.path() / "early.flac";
+	WriteOptions options;
+	options.format = AudioFormat::Flac;
+	options.sampleFormat = SampleFormat::Int16;
+	options.channels = 1;
+	options.sampleRate = 48000.0;
+	{
+		const std::unique_ptr<AudioFileWriter> writer = AudioFileWriter::create(early.u8string(), options);
+		writer->write(audio.samples.data(), audio.samples.size());
+		writer->close();
+	}
+	std::filesystem::resize_file(early, std::filesystem::file_size(early) / 2);
+	const std::shared_ptr<const Sample> cut = processors::sharedSample(early.u8string());
+	CHECK(cut->status == processors::SampleStatus::Unreadable);
+	CHECK(cut->frames() < 4800);
 }
 
 TEST_CASE("the sample loader reads each file once on a thread of its own", "[unit]")
@@ -1371,9 +1537,11 @@ TEST_CASE("a read that throws leaves the sample loader running with an empty sam
 	const std::shared_ptr<const Sample> bad = loader.sample("bad.wav");
 	REQUIRE(bad != nullptr);
 	CHECK(bad->frames() == 0);
+	CHECK(bad->status == processors::SampleStatus::Unreadable);
 	const std::shared_ptr<const Sample> good = loader.sample("good.wav");
 	REQUIRE(good != nullptr);
 	CHECK(good->frames() == 8);
+	CHECK(good->status == processors::SampleStatus::Loaded);
 }
 
 TEST_CASE("a file asked for again while its callback runs, after it was let go, is read again", "[unit]")

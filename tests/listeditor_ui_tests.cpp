@@ -8,9 +8,11 @@
 #include "engine/midi/midivalues.h"
 #include "engine/time/tempomap.h"
 #include "testutils/commandholds.h"
+#include "testutils/pseudoaudit.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
+#include "ui/pseudolocale.h"
 #include "ui/timeformat.h"
 #include "uiapp.h"
 
@@ -60,7 +62,8 @@ namespace
 	// the list editor through Open List Editor.
 	struct Fixture
 	{
-		Fixture() : display(app.appUi().showProject())
+		// The app, in pseudo mode for the audit of the editor's text.
+		explicit Fixture(bool pseudo = false) : app({1400, 800}, pseudo), display(app.appUi().showProject())
 		{
 			track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
 			part = app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", g_bar}, {"name", "Keys"}})
@@ -287,7 +290,7 @@ namespace
 			return top - box(first).at("y").get<double>();
 		}
 
-		test::UiApp app{{1400, 800}};
+		test::UiApp app;
 		ui::EventDisplay& display;
 		std::optional<ui::WindowId> window;
 		uint64_t track = 0;
@@ -301,7 +304,7 @@ namespace
 TEST_CASE("Open List Editor lists every event of the selected parts in playback order with its values", "[ui]")
 {
 	Fixture f;
-	CHECK(f.app.keys().keysFor("editor.openList").size() == 1);
+	CHECK(f.app.keys().keysFor("editor.openList").empty()); // Mod+G groups events (#2908)
 	CHECK(
 		f.app.ui().dom(std::nullopt, "#midi-menu menuitem[command=\"editor.openList\"]", 0).at("elements").size() == 1);
 	CHECK(f.view().at("content") == "list");
@@ -311,9 +314,9 @@ TEST_CASE("Open List Editor lists every event of the selected parts in playback 
 			"note", "controller", "note", "program", "pitchBend", "channelPressure", "polyPressure", "sysEx"});
 	const std::string note = row("note", f.low);
 	CHECK(f.elements(note + " .list-type").at(0).value("text", "") == "Note");
-	CHECK(f.cell(note, "start") == "1.1.1.0");
-	CHECK(f.cell(note, "end") == "1.2.1.0");
-	CHECK(f.cell(note, "length") == "0.1.0.0");
+	CHECK(f.cell(note, "start") == "0001.01.01.000");
+	CHECK(f.cell(note, "end") == "0001.02.01.000");
+	CHECK(f.cell(note, "length") == "0000.01.00.000");
 	CHECK(f.cell(note, "subtype") == "C3");
 	CHECK(f.cell(note, "value") == "64");
 	CHECK(f.cell(note, "secondary") == "64");
@@ -584,6 +587,15 @@ TEST_CASE("the MIDI SysEx Editor edits a SysEx message, imports and exports it",
 	CHECK(field("decimal") == "65");
 	CHECK(field("binary") == "1000001");
 
+	// The display has the focus when the dialog opens, so two hexadecimal digits typed in the message itself replace
+	// the selected byte (p. 1258), as the fields do; half a byte changes nothing.
+	f.app.ui().key(f.window, "4");
+	CHECK(bytes() == Bytes{"F0", "41", "10", "F7"});
+	f.app.ui().key(f.window, "2");
+	CHECK(bytes() == Bytes{"F0", "42", "10", "F7"});
+	CHECK(field("hex") == "42");
+	CHECK(field("ascii") == "B");
+
 	// A value typed into a field changes the byte and the other fields; one that isn't a byte of 0-127 changes
 	// nothing.
 	typeInto("decimal", "66");
@@ -597,6 +609,67 @@ TEST_CASE("the MIDI SysEx Editor edits a SysEx message, imports and exports it",
 	typeInto("binary", "1111111");
 	CHECK(field("hex") == "7F");
 	typeInto("hex", "G");
+	CHECK(bytes() == Bytes{"F0", "7F", "10", "F7"});
+
+	// A byte typed in the main display replaces the selected byte (p. 1258): two hexadecimal digits, the fields
+	// following it; half a byte, a key that isn't hexadecimal, the F7 and a value above 127 change nothing.
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "4");
+	CHECK(bytes() == Bytes{"F0", "7F", "10", "F7"});
+	f.app.ui().key(f.window, "2");
+	CHECK(bytes() == Bytes{"F0", "42", "10", "F7"});
+	CHECK(field("hex") == "42");
+	CHECK(field("ascii") == "B");
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "G");
+	CHECK(bytes() == Bytes{"F0", "42", "10", "F7"});
+	f.app.ui().key(f.window, "8");
+	f.app.ui().key(f.window, "0");
+	CHECK(bytes() == Bytes{"F0", "42", "10", "F7"});
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "Num3");
+	f.app.ui().key(f.window, "Num0");
+	CHECK(bytes() == Bytes{"F0", "30", "10", "F7"});
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "4");
+	f.click(of(byte(3)));
+	CHECK(bytes() == Bytes{"F0", "30", "10", "F7"});
+	f.click(of(byte(4)));
+	f.app.ui().key(f.window, "4");
+	CHECK(bytes() == Bytes{"F0", "30", "10", "F7"});
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "4");
+	f.app.ui().key(f.window, "a");
+	CHECK(bytes() == Bytes{"F0", "4A", "10", "F7"});
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "7");
+	f.app.ui().key(f.window, "f");
+	CHECK(bytes() == Bytes{"F0", "7F", "10", "F7"});
+
+	// A click in the display clears a half byte, including one that selects nothing: an address, the F0 and the empty
+	// area below the lines.
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "4");
+	typeInto("decimal", "10");
+	f.click(of("#sysex-editor-bytes .sysex-address"));
+	f.app.ui().key(f.window, "2");
+	CHECK(bytes() == Bytes{"F0", "0A", "10", "F7"});
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "4");
+	f.click(of(byte(1)));
+	f.app.ui().key(f.window, "2");
+	CHECK(bytes() == Bytes{"F0", "0A", "10", "F7"});
+	const Json shown = f.box("#sysex-editor-bytes");
+	const int emptyX = static_cast<int>(shown.at("x").get<double>() + (shown.at("width").get<double>() / 2));
+	const int emptyY = static_cast<int>(shown.at("y").get<double>() + shown.at("height").get<double>() - 5);
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "4");
+	f.click(ui::Target{"", 0, ui::Point{emptyX, emptyY}});
+	f.app.ui().key(f.window, "2");
+	CHECK(bytes() == Bytes{"F0", "0A", "10", "F7"});
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "7");
+	f.app.ui().key(f.window, "F");
 	CHECK(bytes() == Bytes{"F0", "7F", "10", "F7"});
 
 	// Insert adds a byte before the selected one, also before the F7, Delete removes the selected byte; the F0 can't be
@@ -919,7 +992,7 @@ TEST_CASE("the ruler time format menu sets the times the ruler, the columns and 
 	CHECK(f.elements(".list-editor-header .list-event-lane").at(0).value("text", "") == "");
 	CHECK(f.elements(".list-editor-header .list-ruler-format").at(0).at("attributes").value("title", "") ==
 		"Ruler Time Format");
-	CHECK(f.cell(row("note", f.low), "start") == "1.1.1.0");
+	CHECK(f.cell(row("note", f.low), "start") == "0001.01.01.000");
 	CHECK(f.elements("#list-ruler-format-menu menuitem[list-format=barsBeats]")
 			.at(0)
 			.at("attributes")
@@ -959,7 +1032,7 @@ TEST_CASE("the ruler time format menu sets the times the ruler, the columns and 
 	// The engine API sets the format too; "project" follows the project's primary time format again (p. 69).
 	f.app.call("editor.set", {{"editor", "window"}, {"timeFormat", "project"}});
 	REQUIRE(f.app.waitUntil([&] { return ruler().value("format", "") == "barsBeats"; }));
-	REQUIRE(f.app.waitUntil([&] { return f.cell(row("note", f.high), "start") == "1.4.1.0"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.cell(row("note", f.high), "start") == "0001.04.01.000"; }));
 	f.app.call("project.setTimeFormat", {{"timeFormat", "samples"}});
 	REQUIRE(f.app.waitUntil([&] { return ruler().value("format", "") == "samples"; }));
 	REQUIRE(f.app.waitUntil([&] { return f.cell(row("note", f.high), "start") == "72000"; })); // 1.5 s at 48000 Hz
@@ -1471,6 +1544,8 @@ TEST_CASE("a move of an unselected event with a Focus filter on released outside
 TEST_CASE("a press anywhere in the window ends a gesture whose mouseup never came, without its effect", "[ui]")
 {
 	Fixture f;
+	f.app.setDpRatio(0.8F); // a wide event display in CI's 1024 pixels
+	f.app.shell().step(std::chrono::milliseconds(0));
 	const int outside = f.middle(".midi-editor-toolbar");
 	const ui::Point grip = f.grip(f.low);
 	const int spare = f.spare();
@@ -1676,6 +1751,27 @@ TEST_CASE("Delete and Backspace delete the selected events, but not while a valu
 	f.app.ui().key(f.window, "Backspace");
 	REQUIRE(f.app.waitUntil([&] { return f.event("controllers", f.events[5]).is_null(); }));
 	CHECK(f.app.waitUntil([&] { return f.types().size() == 5; }));
+}
+
+TEST_CASE("the editor window's Edit > Delete deletes the list editor's selected events", "[ui]")
+{
+	// #3004: not the part, which is selected in the project window.
+	Fixture f;
+	f.app.appUi().docking().setVisible("editorWindow", "menuBar", true);
+	const std::string item = "#edit-menu menuitem[command=\"edit.delete\"]";
+	const auto disabled = [&] { return f.elements(item).at(0).at("attributes").contains("disabled"); };
+	f.click(of(row("note", f.low) + " .list-type"));
+	f.click(of(row("controller", f.events[0]) + " .list-type"), 1, {"shift"});
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("controllerSelection").size() == 1; }));
+	REQUIRE(f.app.waitUntil([&] { return !disabled(); }));
+	const size_t before = f.steps();
+	const size_t parts = f.app.call("project.get").at("midiParts").size();
+	f.click(of("#menu-bar button[menu=edit-menu]"));
+	f.click(of(item));
+	REQUIRE(f.app.waitUntil([&] { return f.types().size() == 6; }));
+	CHECK(f.steps() == before + 1);
+	CHECK(f.app.call("project.get").at("midiParts").size() == parts);
+	CHECK(f.app.waitUntil([&] { return disabled(); }));
 }
 
 TEST_CASE("Alt and a drag in the event display copy the selected events", "[ui]")
@@ -2133,6 +2229,54 @@ TEST_CASE("the auditioning column points at the event at the cursor, locates to 
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("transport.get").at("playing") == false; }));
 }
 
+TEST_CASE("the event display shows the project cursor on the ruler's axis, also zoomed and while playing", "[ui]")
+{
+	// #2833, reference manual p. 1245.
+	Fixture f;
+	const ui::TimeContext time = ui::projectTime(f.app.call("project.get"));
+	const auto locate = [&](int64_t ticks)
+	{ f.app.call("transport.locate", {{"position", time.tempo.toSamples(ticks, time.sampleRate)}}); };
+	const std::string line = ".list-cursor-row .project-cursor";
+	const std::string lane = ".list-filler .list-event-lane";
+	// Where the line lies, as a share of the event display's width, whose box is the ruler's time axis.
+	const auto share = [&]
+	{
+		const Json shown = f.box(lane);
+		return (f.box(line).at("x").get<double>() - shown.at("x").get<double>()) / shown.at("width").get<double>();
+	};
+	const auto at = [&](double expected)
+	{ return f.elements(line).at(0).at("visible") == true && std::abs(share() - expected) < 0.005; };
+
+	const Json ruler = f.box(".list-editor-header ruler.list-ruler");
+	CHECK(ruler.at("x").get<double>() == f.box(lane).at("x").get<double>());
+	CHECK(ruler.at("width").get<double>() == f.box(lane).at("width").get<double>());
+	REQUIRE(f.app.waitUntil([&] { return at(0.0); }));
+	locate(g_quarter);
+	REQUIRE(f.app.waitUntil([&] { return at(0.25); }));
+
+	// Zoomed in by 2 around three quarters of the width, the display shows 1.5 to 3.5 quarters: the cursor at a quarter
+	// is off it, the one at 2.5 quarters in the middle.
+	f.tool("zoom");
+	f.click(f.at(lane, 0.75));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(line).at(0).at("visible") == false; }));
+	locate((2 * g_quarter) + (g_quarter / 2));
+	REQUIRE(f.app.waitUntil([&] { return at(0.5); }));
+	// Scrolling takes it along: a tenth of the stretch per line.
+	f.app.ui().wheel(f.window, f.at(lane, 0.5), 0.0F, -1.0F, {"shift"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return at(0.6); }));
+
+	// It follows playback, over the whole range again.
+	f.click(f.at(lane, 0.5), 1, {"alt"});
+	locate(0);
+	REQUIRE(f.app.waitUntil([&] { return at(0.0); }));
+	f.app.call("audio.setDevice", {{"blockSize", 256}}); // the dummy device
+	f.app.call("audio.start");
+	f.app.call("transport.play");
+	REQUIRE(f.app.waitUntil([&] { return share() > 0.05; }));
+	f.app.call("transport.stop");
+}
+
 namespace
 {
 	// #2138: a gesture's undo step has one name, whether it reaches one part, one command on its own, or two, a
@@ -2474,16 +2618,18 @@ TEST_CASE("the list editor's toolbar nudges the selected events by a step of the
 	// Nudges in a row each go a step on, also before the rows show the one before.
 	f.click(of("#list-nudge-commands button[list-nudge=right]"));
 	f.click(of("#list-nudge-commands button[list-nudge=right]"));
-	REQUIRE(f.app.waitUntil([&] { return f.cell(low, "start") == "1.3.1.0"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.cell(low, "start") == "0001.03.01.000"; }));
 	f.click(of("#list-nudge-commands button[list-nudge=left]"));
-	REQUIRE(f.app.waitUntil([&] { return f.cell(low, "start") == "1.2.1.0"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.cell(low, "start") == "0001.02.01.000"; }));
 	f.click(of("#list-nudge-commands button[list-nudge=startLeft]"));
-	REQUIRE(f.app.waitUntil([&] { return f.cell(low, "start") == "1.1.1.0" && f.cell(low, "length") == "0.2.0.0"; }));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.cell(low, "start") == "0001.01.01.000" && f.cell(low, "length") == "0000.02.00.000"; }));
 	f.click(of("#list-nudge-commands button[list-nudge=endRight]"));
-	REQUIRE(f.app.waitUntil([&] { return f.cell(low, "length") == "0.3.0.0"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.cell(low, "length") == "0000.03.00.000"; }));
 	// Nudge Start at the part's start keeps the start at 0 and the end where it is (p. 1246): only the start moves.
 	f.click(of("#list-nudge-commands button[list-nudge=startLeft]"));
-	REQUIRE(f.app.waitUntil([&] { return f.cell(low, "start") == "1.1.1.0" && f.cell(low, "length") == "0.3.0.0"; }));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.cell(low, "start") == "0001.01.01.000" && f.cell(low, "length") == "0000.03.00.000"; }));
 	CHECK(f.event("notes", f.low).at("length") == 3 * g_quarter);
 	// A controller event moves too, and Nudge Start and Nudge End leave it alone, as it has no length.
 	f.click(of(controller + " .list-type"));
@@ -2494,7 +2640,7 @@ TEST_CASE("the list editor's toolbar nudges the selected events by a step of the
 			return selection.size() == 1 && selection.at(0).value("controller", uint64_t{0}) == f.events[0];
 		}));
 	f.click(of("#list-nudge-commands button[list-nudge=right]"));
-	REQUIRE(f.app.waitUntil([&] { return f.cell(controller, "start") == "1.2.1.0"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.cell(controller, "start") == "0001.02.01.000"; }));
 	f.click(of("#list-nudge-commands button[list-nudge=endRight]"));
 	CHECK(f.event("controllers", f.events[0]).at("position") == g_quarter);
 }
@@ -2570,6 +2716,8 @@ TEST_CASE("the list editor's toolbar quantizes the selected notes and chooses th
 TEST_CASE("the list editor's event display snaps to the project's snap settings while snap is on", "[ui]")
 {
 	Fixture f;
+	f.app.setDpRatio(0.8F); // a wide event display in CI's 1024 pixels
+	f.app.shell().step(std::chrono::milliseconds(0));
 	// A two-bar part, so that the event display shows two bars and a drag of half its width is a bar.
 	f.app.call("midiPart.set", {{"part", f.part}, {"length", 2 * g_bar}});
 	REQUIRE(f.app.waitUntil(
@@ -2627,4 +2775,165 @@ TEST_CASE("the list editor's event display snaps to the project's snap settings 
 	f.app.ui().drag(f.window, Fixture::point(lowX, lowY), Fixture::point(lowX - (3 * quarter), lowY));
 	f.app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(f.app.waitUntil([&] { return f.event("notes", f.low).at("position") == g_quarter; }));
+}
+
+TEST_CASE("Independent Track Loop from the list editor's toolbar and ruler, and Repeat Loop", "[ui]")
+{
+	// #719, reference manual pp. 1123, 1142, 1246, 1250.
+	Fixture f;
+	const auto status = [&](const std::string& field)
+	{ return f.elements(".list-editor-status .status-field[status=" + field + "]").at(0).value("text", ""); };
+	const auto value = [&](const std::string& field)
+	{ return f.elements("[loop-field=" + field + "]").at(0).at("attributes").value("value", ""); };
+	const auto loop = [&]
+	{
+		const Json view = f.view();
+		return std::make_pair(view.at("trackLoopStart").get<int64_t>(), view.at("trackLoopEnd").get<int64_t>());
+	};
+	using Range = std::pair<int64_t, int64_t>;
+	const auto disabled = [&]
+	{
+		return f.elements("#midi-menu menuitem[command=\"editor.repeatLoop\"]")
+			.at(0)
+			.at("attributes")
+			.contains("disabled");
+	};
+	f.app.call("editor.set", {{"editor", "window"}, {"showStatusLine", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".list-editor-status").at(0).at("visible").get<bool>(); }));
+	CHECK(status("loopStart").empty());
+	CHECK(f.elements(".ruler-track-loop.shown").empty());
+
+	// The button turns the loop on, on the active part's range at first; the status line and the ruler show it.
+	f.click(of("[setting=trackLoop]"));
+	REQUIRE(f.app.waitUntil([&] { return f.has("[setting=trackLoop]", "checked"); }));
+	CHECK(loop() == Range{0, g_bar});
+	CHECK(value("trackLoopStart") == f.cell(row("note", f.low), "start"));
+	CHECK(status("loopStart") == value("trackLoopStart"));
+	CHECK(status("loopEnd") == value("trackLoopEnd"));
+	CHECK(f.elements(".ruler-track-loop.shown").size() == 1);
+
+	// Ctrl and a click in the ruler set the start, Alt and a click the end.
+	const Json view = f.box(".list-editor-header .list-ruler");
+	const double quarters = f.elements(".list-editor-header .list-ruler").at(0).at("attributes").at("end").is_string()
+		? std::stod(f.elements(".list-editor-header .list-ruler").at(0).at("attributes").at("end").get<std::string>())
+		: 4.0;
+	f.click(f.at(".list-editor-header .list-ruler", 1.0 / quarters), 1, {"ctrl"});
+	REQUIRE(f.app.waitUntil([&] { return loop() == Range{g_quarter, g_bar}; }));
+	f.click(f.at(".list-editor-header .list-ruler", 2.0 / quarters), 1, {"alt"});
+	REQUIRE(f.app.waitUntil([&] { return loop() == Range{g_quarter, 2 * g_quarter}; }));
+	REQUIRE(f.app.waitUntil([&] { return status("loopStart") == f.cell(row("note", f.high), "start"); }));
+	// The status line had the start before the end came: only the bar's width shows that the editor has both.
+	const double quarterWidth = view.at("width").get<double>() / quarters;
+	REQUIRE(f.app.waitUntil(
+		[&] { return std::abs(f.box(".ruler-track-loop").at("width").get<double>() - quarterWidth) < 2.0; }));
+
+	// The fields take times, in the ruler's format.
+	f.app.call("editor.set", {{"editor", "window"}, {"timeFormat", "samples"}});
+	REQUIRE(f.app.waitUntil([&] { return value("trackLoopEnd") == "48000"; }));
+	f.type("[loop-field=trackLoopEnd]", "36000");
+	REQUIRE(f.app.waitUntil([&] { return loop() == Range{g_quarter, 3 * g_quarter / 2}; }));
+
+	// MIDI > Repeat Loop fills the part up: the second quarter's note, cut at the loop's end, comes six times.
+	REQUIRE(f.app.waitUntil([&] { return !disabled() && status("loopEnd") == "36000"; })); // the editor has it too
+	f.app.keys().run("editor.repeatLoop", Json::object(), *f.app.shell().find(f.app.appUi().editorWindowId()), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return f.notes() == 7; }));
+	CHECK(f.event("notes", f.high).at("length") == g_quarter / 2);
+	f.app.call("history.undo");
+	CHECK(f.notes() == 2);
+
+	// The key editor has the button and the fields too, in a section the user adds (p. 1142), and turning the loop off
+	// empties the status line.
+	f.app.call("editor.set", {{"editor", "window"}, {"content", "key"}});
+	const std::string button = ".key-editor-toolbar [setting=trackLoop]";
+	f.app.appUi().docking().setSectionHidden("editorWindow", "keyEditorToolbar", "trackLoop", false);
+	REQUIRE(f.app.waitUntil([&] { return f.has(button, "checked"); }));
+	CHECK(f.elements(".key-editor-toolbar [loop-field=trackLoopStart]").size() == 1);
+	f.click(of(button));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("trackLoop") == false; }));
+	REQUIRE(f.app.waitUntil([&] { return disabled(); }));
+	f.app.call("editor.set", {{"editor", "window"}, {"content", "list"}});
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(".list-editor-status").empty() && status("loopStart").empty(); }));
+}
+
+TEST_CASE("the list editor's toolbar, columns and menus have no untranslated text in pseudo mode", "[ui]")
+{
+	Fixture f(true);
+	// Hidden elements still have their text and tooltips audited: the filters bar and the status line are hidden until
+	// the window layout shows them, and a menu's items show one at a time.
+	const auto reveal = [](Json& node, auto&& self) -> void
+	{
+		if (!node.is_object())
+			return;
+		if (node.contains("visible"))
+			node["visible"] = true;
+		if (const auto children = node.find("children"); children != node.end())
+			for (Json& child : *children)
+				self(child, self);
+	};
+	const auto audit = [&f, &reveal](const std::string& selector)
+	{
+		const Json found = f.app.ui().dom(f.window, selector, 16).at("elements");
+		REQUIRE(found.size() == 1);
+		Json shown = found.at(0);
+		reveal(shown, reveal);
+		INFO(selector << ": " << shown.dump());
+		CHECK(test::translatedTree(shown));
+	};
+	audit(".list-editor-toolbar");
+	audit(".list-editor-filters");
+	audit(".list-editor-status");
+	audit(".list-editor-header");
+	for (const char* menu : {"#list-insert-type-menu", "#list-length-menu", "#list-focus-menu",
+			 "#list-event-colors-menu", "#list-layout-menu", "#list-ruler-format-menu", "#list-nudge-settings-menu",
+			 "#list-snap-type-menu", "#list-solo-menu"})
+	{
+		INFO(menu);
+		audit(menu);
+	}
+	// The toolbar buttons show what their menus chose, from the table.
+	const auto text = [&f](const std::string& selector)
+	{ return f.elements(selector).empty() ? std::string() : f.elements(selector).at(0).value("text", std::string()); };
+	CHECK(text("#list-insert-type") == ui::pseudoLocalize("Note"));
+	CHECK(text("#list-length-quantize") == ui::pseudoLocalize("Quantize Link"));
+	CHECK(text("#list-snap-type") == ui::pseudoLocalize("Grid"));
+	CHECK(text("#list-event-colors") == ui::pseudoLocalize("Velocity"));
+	CHECK(text("#list-nudge-settings") == ui::pseudoLocalize("Nudge Settings"));
+}
+
+TEST_CASE("a filter's tooltip names its event type as plain text, so that its ampersand stays one", "[ui]")
+{
+	// A type's name from the table in the filters bar's tooltip: the pseudo audit can't show an ampersand, which a
+	// translation has, so the catalog takes a name that has one.
+	const test::TempDir folder;
+	const std::filesystem::path resources = folder.path() / "resources";
+	std::filesystem::copy(GNUBASE_RESOURCES_DIR, resources, std::filesystem::copy_options::recursive);
+	const std::filesystem::path catalog = resources / "strings" / "en.json";
+	std::string table = test::readText(catalog);
+	const std::string note = R"("listEditor.type.note": "Note")";
+	REQUIRE(table.find(note) != std::string::npos);
+	table.replace(table.find(note), note.size(), R"("listEditor.type.note": "Note & Rest")");
+	std::ofstream(catalog, std::ios::binary) << table;
+
+	test::UiApp app({1400, 800}, resources);
+	auto& display = app.appUi().showProject();
+	const uint64_t track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t part =
+		app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", g_bar}, {"name", "Keys"}})
+			.at("part")
+			.at("id")
+			.get<uint64_t>();
+	REQUIRE(app.waitUntil([&] { return display.project().at("midiParts").size() == 1; }));
+	display.select({part});
+	app.shell().step(std::chrono::milliseconds(0));
+	app.keys().run("editor.openList", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.appUi().editorWindow() != nullptr; }));
+	const ui::WindowId window = app.appUi().editorWindowId();
+	const auto filter = [&app, window]
+	{
+		const Json found = app.ui().dom(window, ".list-filter[event-type=note]", 0).at("elements");
+		return found.empty() ? Json() : found.at(0);
+	};
+	REQUIRE(app.waitUntil([&] { return filter().is_object(); }));
+	CHECK(filter().at("attributes").value("title", "") == "Hide Note & Rest");
+	CHECK(filter().value("text", "") == "Note & Rest");
 }

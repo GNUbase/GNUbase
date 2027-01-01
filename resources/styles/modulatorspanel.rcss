@@ -1,0 +1,242 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The Modulators tab (ui/modulatorspanel.h, docs/features/modulators.md): the toolbar with Keep track, Activate Track,
+   Read and Write Automation, Bypass All Modulators of Track, Remove All Modulators of Track, the window button and the
+   preset name field, and the row of the track's 8 modulator slots. A modulator's control panel is .single, one slot
+   without the track's tools. .modulation is the connections section of a control panel (ui/modulationconnections.h),
+   whose .modulation-body shows with .open. An empty slot shows the modulator types as tiles; a filled one its header
+   (bypass, name, Functions), its waveform display, its parameters, its side-chain routing if its type takes one, and its
+   connections. The themes color them and the toolbar's message .error; the preset name field shows with .shown. The
+   waveform display's own colors are still the themes' to give (#3365). */
+
+.modulators
+{
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	overflow: hidden;
+}
+
+.modulators-toolbar
+{
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 4dp;
+	padding: 2dp 4dp;
+}
+
+.modulators.single .track-tool
+{
+	display: none;
+}
+
+.modulators.single .modulator-slot
+{
+	max-width: 100%;
+}
+
+.modulator-save-preset
+{
+	display: none;
+	align-items: center;
+	gap: 4dp;
+}
+
+.modulator-save-preset.shown
+{
+	display: flex;
+}
+
+.modulators-message
+{
+	flex-shrink: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	padding: 0 4dp;
+}
+
+.modulators-slots
+{
+	display: flex;
+	flex: 1 1 0;
+	min-height: 0;
+	gap: 4dp;
+	padding: 4dp;
+	overflow: auto;
+}
+
+.modulator-slot
+{
+	display: flex;
+	flex: 1 1 0;
+	min-width: 180dp;
+	max-width: 320dp;
+}
+
+.modulator-empty
+{
+	display: flex;
+	flex-wrap: wrap;
+	align-content: flex-start;
+	gap: 2dp;
+	width: 100%;
+}
+
+.modulator-tile
+{
+	padding: 2dp 6dp;
+}
+
+.modulator
+{
+	display: flex;
+	flex-direction: column;
+	gap: 4dp;
+	width: 100%;
+	overflow: auto;
+}
+
+.modulator-header
+{
+	display: flex;
+	align-items: center;
+	gap: 4dp;
+}
+
+.modulator-name
+{
+	flex: 1 1 0;
+	min-width: 0;
+}
+
+/* The waveform display of a modulator (ui/modulatorgraph.h): what it plays over one cycle, its curve drawn over it,
+   and a node for each step of a Step Modulator and for each of a Shaper's envelope nodes, which the graphical editors
+   drag. */
+modulator-graph
+{
+	display: block;
+	flex-shrink: 0;
+	position: relative;
+	height: 48dp;
+	overflow: hidden;
+	drag: drag;
+	cursor: pointer;
+}
+
+modulator-graph curve
+{
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
+modulator-graph .modulator-node
+{
+	position: absolute;
+	width: 6dp;
+	height: 6dp;
+	box-sizing: border-box;
+	border-width: 1dp;
+	margin-left: -3dp;
+	margin-top: -3dp;
+	cursor: move;
+}
+
+.modulator-parameters
+{
+	display: flex;
+	flex-direction: column;
+	gap: 2dp;
+}
+
+.modulator-parameter
+{
+	display: flex;
+	align-items: center;
+	gap: 4dp;
+}
+
+.parameter-name
+{
+	flex: 1 1 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.modulator-sidechain
+{
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 4dp;
+}
+
+.sidechain-source
+{
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4dp;
+	width: 100%;
+}
+
+.modulator-connections
+{
+	display: flex;
+	flex-direction: column;
+	gap: 2dp;
+}
+
+.modulator-connection, .modulation-row, .modulation-tools, .modulation-add
+{
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4dp;
+}
+
+.sidechain-meter
+{
+	height: 32dp; /* the level's fill grows upwards */
+}
+
+.modulation
+{
+	padding: 4dp;
+}
+
+.modulation-body
+{
+	display: none;
+	flex-direction: column;
+	gap: 4dp;
+	padding: 4dp 0;
+}
+
+.modulation.open .modulation-body
+{
+	display: flex;
+}
+
+.modulation-add select
+{
+	flex: 1 1 160dp;
+}
+
+.connection-target
+{
+	flex: 1 1 60dp;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.modulator-add-connection
+{
+	align-self: flex-start;
+}

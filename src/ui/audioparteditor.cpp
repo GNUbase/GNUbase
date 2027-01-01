@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/audioparteditor.h"
 
+#include "engine/audio/fades.h"
 #include "engine/document/serialize.h"
 #include "engine/midi/quantizesettings.h"
 #include "platform/log.h"
 #include "ui/colormenu.h"
+#include "ui/docking.h"
 #include "ui/localization.h"
+#include "ui/presetdialog.h"
 #include "ui/quantizepanel.h"
+#include "ui/stringtable.h"
 #include "ui/timeformat.h"
 #include "ui/toolbox.h"
+#include "ui/trackloop.h"
+#include "ui/volumecurve.h"
+#include "ui/wheel.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
 
@@ -22,8 +29,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <filesystem>
 #include <limits>
 #include <map>
+#include <string_view>
 #include <tuple>
 #include <utility>
 
@@ -33,35 +42,64 @@ namespace gnubase::ui
 
 	namespace
 	{
-		constexpr double g_laneHeight = 48.0;   // dp, each lane of the part display
+		constexpr double g_laneHeight = 48.0;   // dp, each lane of the part display before vertical zoom
 		constexpr double g_dragThreshold = 3.0; // dp the mouse moves before a press becomes a drag
+		constexpr double g_borderRoom = 0.25;   // of the parts' range, beyond them on each side with Show Part Borders
+		constexpr double g_verticalZoomStep = 1.25; // lane heights per vertical zoom step (p. 101)
+		constexpr double g_minLaneZoom = 0.25;
+		constexpr double g_maxLaneZoom = 8.0;
 
-		constexpr std::array<std::pair<AudioPartTool, const char*>, 8> g_tools = {{
+		constexpr std::array<std::pair<AudioPartTool, const char*>, 12> g_tools = {{
 			{AudioPartTool::ObjectSelection, "objectSelection"},
+			{AudioPartTool::RangeSelection, "rangeSelection"},
+			{AudioPartTool::Draw, "draw"},
 			{AudioPartTool::Erase, "erase"},
 			{AudioPartTool::Split, "split"},
 			{AudioPartTool::Glue, "glue"},
 			{AudioPartTool::Mute, "mute"},
 			{AudioPartTool::Zoom, "zoom"},
-			{AudioPartTool::Play, "play"},
+			{AudioPartTool::Comp, "comp"},
 			{AudioPartTool::Scrub, "scrub"},
+			{AudioPartTool::TimeWarp, "timeWarp"},
+			{AudioPartTool::Play, "play"},
 		}};
-		constexpr std::array<const char*, 8> g_toolTitles = {
-			"Object Selection", "Erase", "Split", "Glue", "Mute", "Zoom", "Play", "Scrub"};
-		constexpr std::array<const char*, 8> g_toolLabels = {
-			"Select", "Erase", "Split", "Glue", "Mute", "Zoom", "Play", "Scrub"};
-		constexpr std::array<const char*, 8> g_toolIcons = {
-			"tool-pointer", "tool-erase", "tool-split", "tool-glue", "tool-mute", "tool-zoom", "tool-audition", ""};
-		constexpr std::array<std::pair<const char*, const char*>, 6> g_nudges = {
-			{{"startLeft", "Nudge Start Left"}, {"startRight", "Nudge Start Right"}, {"left", "Move Left"},
-				{"right", "Move Right"}, {"endLeft", "Nudge End Left"}, {"endRight", "Nudge End Right"}}};
-		constexpr std::array<const char*, 6> g_nudgeLabels = {
-			"Start &lt;", "Start &gt;", "&lt;", "&gt;", "End &lt;", "End &gt;"};
-		constexpr std::array<std::pair<const char*, const char*>, 17> g_nudgeSteps = {{{"bar", "Bar"}, {"beat", "Beat"},
-			{"quantize", "Use Quantize"}, {"1ms", "1 ms"}, {"10ms", "10 ms"}, {"100ms", "100 ms"},
-			{"1000ms", "1000 ms"}, {"subframe", "Subframe"}, {"quarterFrame", "1/4 Frame"}, {"halfFrame", "1/2 Frame"},
-			{"frame", "1 Frame"}, {"twoFrames", "2 Frames"}, {"second", "1 Second"}, {"1sample", "1 Sample"},
-			{"10samples", "10 Samples"}, {"100samples", "100 Samples"}, {"44100samples", "44100 Samples"}}};
+		// The tools' titles and the labels that the toolbar's buttons show, with the table ids of both.
+		constexpr std::array<const char*, 12> g_toolTitleIds = {"toolbar.objectSelection", "toolbar.rangeSelection",
+			"toolbar.draw", "toolbar.erase", "toolbar.split", "toolbar.glue", "toolbar.mute", "toolbar.zoom",
+			"toolbar.comp", "playMode.scrub", "toolbar.timeWarp", "playMode.play"};
+		constexpr std::array<const char*, 12> g_toolLabelIds = {"menu.edit.select", "menu.edit.range", "toolbar.draw",
+			"toolbar.erase", "toolbar.split", "toolbar.glue", "toolbar.mute", "toolbar.zoom", "toolbar.comp",
+			"playMode.scrub", "toolbar.timeWarp", "playMode.play"};
+		constexpr std::array<const char*, 12> g_toolIcons = {"tool-pointer", "tool-range", "tool-draw", "tool-erase",
+			"tool-split", "tool-glue", "tool-mute", "tool-zoom", "tool-comp", "", "tool-timewarp", "tool-audition"};
+		constexpr std::array<const char*, 3> g_warpModes = {"warpGrid", "warpGridFollow", "freeWarp"};
+
+		double gain(double db)
+		{
+			return std::pow(10.0, db / 20.0);
+		}
+		struct Nudge
+		{
+			const char* action;
+			const char* title;
+			const char* command;
+		};
+		constexpr std::array<Nudge, 6> g_nudges = {{{"startLeft", "toolbar.nudgeStartLeft", "edit.nudgeStartLeft"},
+			{"startRight", "toolbar.nudgeStartRight", "edit.nudgeStartRight"},
+			{"left", "toolbar.moveLeft", "edit.nudgeLeft"}, {"right", "toolbar.moveRight", "edit.nudgeRight"},
+			{"endLeft", "toolbar.nudgeEndLeft", "edit.nudgeEndLeft"},
+			{"endRight", "toolbar.nudgeEndRight", "edit.nudgeEndRight"}}};
+		constexpr std::array<const char*, 6> g_nudgeLabelIds = {"audioPartEditor.nudgeStartLeft",
+			"audioPartEditor.nudgeStartRight", "audioPartEditor.nudgeLeft", "audioPartEditor.nudgeRight",
+			"audioPartEditor.nudgeEndLeft", "audioPartEditor.nudgeEndRight"};
+		constexpr std::array<std::pair<const char*, const char*>, 17> g_nudgeSteps = {{{"bar", "gridType.bar"},
+			{"beat", "gridType.beat"}, {"quantize", "gridType.quantize"}, {"1ms", "nudgeStep.ms1"},
+			{"10ms", "nudgeStep.ms10"}, {"100ms", "nudgeStep.ms100"}, {"1000ms", "nudgeStep.ms1000"},
+			{"subframe", "gridType.subframe"}, {"quarterFrame", "gridType.quarterFrame"},
+			{"halfFrame", "gridType.halfFrame"}, {"frame", "gridType.frame"}, {"twoFrames", "gridType.twoFrames"},
+			{"second", "gridType.second"}, {"1sample", "gridType.1sample"}, {"10samples", "gridType.10samples"},
+			{"100samples", "gridType.100samples"}, {"44100samples", "gridType.44100samples"}}};
+
 		// The Snap Type menu's items (p. 696), as snap.set's type names them.
 		constexpr std::array<const char*, 8> g_snapTypeItems = {{
 			R"(<menuitem ape-snap-type="grid" data-i18n="snapType.grid">Grid</menuitem>)",
@@ -75,7 +113,7 @@ namespace gnubase::ui
 			R"(Events + Grid + Cursor</menuitem>)",
 		}};
 		// The Grid Type menu's items (pp. 107-108), as snap.set's grid type names them.
-		constexpr std::array<std::pair<const char*, const char*>, 18> g_gridTypeItems = {{
+		constexpr std::array<std::pair<std::string_view, const char*>, 18> g_gridTypeItems = {{
 			{"bar", R"(<menuitem ape-grid-type="bar" data-i18n="gridType.bar">Bar</menuitem>)"},
 			{"beat", R"(<menuitem ape-grid-type="beat" data-i18n="gridType.beat">Beat</menuitem>)"},
 			{"quantize", R"(<menuitem ape-grid-type="quantize" data-i18n="gridType.quantize">Use Quantize</menuitem>)"},
@@ -106,9 +144,9 @@ namespace gnubase::ui
 		// also outside the window, where no element gets a mouseup. A gesture's mouseup in the window comes from the
 		// document (listen()), also for a press that didn't move, which makes no drag.
 		// The body's scroll comes up to the root too: it changes where the mouse is on the display.
-		constexpr std::array<Rml::EventId, 7> g_events = {Rml::EventId::Mousedown, Rml::EventId::Click,
-			Rml::EventId::Dblclick, Rml::EventId::Drag, Rml::EventId::Dragend, Rml::EventId::Scroll,
-			Rml::EventId::Mousescroll};
+		constexpr std::array<Rml::EventId, 8> g_events = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
+			Rml::EventId::Click, Rml::EventId::Dblclick, Rml::EventId::Drag, Rml::EventId::Dragend,
+			Rml::EventId::Scroll, Rml::EventId::Mousescroll};
 
 		std::string attribute(const Rml::Element& element, const char* name)
 		{
@@ -127,6 +165,13 @@ namespace gnubase::ui
 				if (element->HasAttribute(name))
 					return element;
 			return nullptr;
+		}
+
+		Rml::Element* closestTag(Rml::Element* element, const std::string& tag)
+		{
+			while (element != nullptr && element->GetTagName() != tag)
+				element = element->GetParentNode();
+			return element;
 		}
 
 		void setClass(Rml::Element* element, const char* name, bool set)
@@ -180,67 +225,134 @@ namespace gnubase::ui
 	}
 
 	AudioPartEditor::AudioPartEditor(EngineBinding& binding, const StringTable& strings, Rml::Element& root,
-		std::string view, std::function<void(const std::string&, Rml::Element*)> runCommand)
-		: m_binding(binding), m_strings(strings), m_userFrames(binding,
-													  [this](int)
-													  {
-														  if (!m_view.empty())
-															  render();
-													  }),
-		  m_root(root.GetObserverPtr()), m_name(std::move(view)), m_runCommand(std::move(runCommand))
+		std::string view, std::function<void(const std::string&, Rml::Element*)> runCommand,
+		std::function<void(uint64_t)> openSample)
+		: m_binding(binding), m_strings(strings), m_curveSteps(binding.stepOwner("audio part editor") + "curve"),
+		  m_userFrames(binding,
+			  [this](int)
+			  {
+				  if (!m_view.empty())
+					  render();
+			  }),
+		  m_root(root.GetObserverPtr()), m_name(std::move(view)), m_runCommand(std::move(runCommand)),
+		  m_openSample(std::move(openSample)), m_autoScroll(binding, g_editorAutoScrollKey,
+												   [this]
+												   {
+													   showAutoScroll();
+													   followCursor();
+												   })
 	{
 		root.SetId("audio-part-editor-" + m_name);
 		root.SetAttribute("focuszone", "audioPartEditor"); // the nudge key commands act on the focused one
 		root.SetAttribute("sizing", m_sizingMode);
+		// The toolbar's, the info line's and the menus' text comes from the string table: what is built here is
+		// looked up as it is built, and the markup below carries the ids of its own text in data-i18n and
+		// data-i18n-title attributes, which ui::localize translates once it is in place.
+		const auto text = [this](const char* id) { return Rml::StringUtilities::EncodeRml(m_strings.text(id)); };
 		std::string tools;
 		for (size_t i = 0; i < g_tools.size(); ++i)
 			tools += std::string(R"(<button class="ape-tool" ape-tool=")") + g_tools[i].second + R"(" title=")" +
-				g_toolTitles[i] + R"(">)" + g_toolLabels[i] + "</button>";
+				text(g_toolTitleIds[i]) + R"(">)" + text(g_toolLabelIds[i]) + "</button>";
 		std::string info;
 		std::string nudges;
 		for (size_t i = 0; i < g_nudges.size(); ++i)
-			nudges += std::string(R"(<button class="ape-nudge" ape-nudge=")") + g_nudges[i].first + R"(" title=")" +
-				g_nudges[i].second + R"(">)" + g_nudgeLabels[i] + "</button>";
-		for (const auto& [field, label] : std::vector<std::pair<const char*, const char*>>{
-				 {"start", "Start"}, {"end", "End"}, {"length", "Length"}, {"volume", "Volume"}})
-			info += std::string(R"(<div class="info-field" info-field=")") + field + R"("><span class="info-label">)" +
-				label + R"(</span><textdisplay class="display" field=")" + field + R"("/></div>)";
+			nudges += std::string(R"(<button class="ape-nudge" ape-nudge=")") + g_nudges[i].action + R"(" command=")" +
+				g_nudges[i].command + R"(" title=")" + text(g_nudges[i].title) + R"(">)" + text(g_nudgeLabelIds[i]) +
+				"</button>";
+		for (const auto& [field, label] : std::vector<std::pair<const char*, const char*>>{{"start", "infoLine.start"},
+				 {"end", "infoLine.end"}, {"length", "infoLine.length"}, {"volume", "infoLine.volume"}})
+			info += std::string(R"(<div class="info-field" info-field=")") + field + R"(" section=")" + field +
+				R"(" label=")" + text(label) + R"("><span class="info-label">)" + text(label) +
+				R"(</span><textdisplay class="display" field=")" + field + R"(" data-i18n-user=""/></div>)";
+		// The toolbar's and the info line's sections, which their setup panes show, hide and order (p. 1575): sets of
+		// this editor's own (docs/features/docking.md). The info line's switch stays on the right. A hidden section
+		// starts hidden in its setup pane (default="hidden").
+		const auto section = [&text](
+								 const char* id, const char* labelId, const std::string& content, bool hidden = false)
+		{
+			return std::string(R"(<div class="toolbar-section" section=")") + id + R"(" label=")" + text(labelId) +
+				(hidden ? R"(" default="hidden">)" : R"(">)") + content + "</div>";
+		};
 		root.SetInnerRML(
-			R"(<div class="toolbar audio-part-editor-toolbar">)"
-			R"(<button class="ape-solo icon-only" ape-solo="" title="Solo Editor"><svg class="icon" src="../icons/track-solo.svg"/></button>)"
-			R"(<button class="ape-solo-mode icon-only" title="Solo Editor Mode">)"
-			R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)" +
-			tools +
-			R"(<button class="ape-colors" disabled="" title="Select Color for Selected Events">Color</button>)"
-			R"(<button class="ape-nudge-settings" title="Nudge Settings">Nudge Settings</button>)"
-			R"(<button class="ape-nudge-toggle" title="Show Nudge Buttons">...</button>)"
-			R"(<button class="ape-snap icon-only" ape-snap="on" title="Snap On/Off"><svg class="icon" src="../icons/general-snap.svg"/></button>)"
-			R"(<button class="ape-snap-zero icon-only" ape-snap="zeroCrossing" title="Snap to Zero Crossing">)"
-			R"(<svg class="icon" src="../icons/general-zero-crossing.svg"/></button>)"
-			R"(<button class="ape-snap-type" data-i18n-title="toolbar.snapType" data-i18n="snapType.grid">Grid</button>)"
-			R"(<button class="ape-grid-type" data-i18n-title="toolbar.gridType" data-i18n="gridType.bar">Bar</button>)"
-			R"(<button class="ape-part-borders-toggle" title="Show Part Borders">Part Borders</button>)"
-			R"(<div class="ape-quantize toolbar-quantize"/>)"
-			R"(<button class="ape-audition icon-only" ape-audition="" title="Audition"><svg class="icon" src="../icons/tool-audition.svg"/></button>)"
-			R"(<slider class="ape-audition-volume" title="Audition Volume" min="-40" max="0" default="0" step="0.5" value="0"/>)"
-			R"(<div class="spacer"/><button class="ape-info-toggle" checked="" title="Show/Hide Info">Info</button>)"
+			R"(<div class="toolbar audio-part-editor-toolbar" data-i18n-help="help.audioPartEditor.toolbar" sections="audioPartEditorToolbar" )"
+			R"(contextmenu="ape-toolbar-setup-)" +
+			m_name + R"(">)" +
+			section("solo", "keyEditor.soloEditor",
+				R"(<button class="ape-solo icon-only" ape-solo="" title="Solo Editor" data-i18n-title="keyEditor.soloEditor"><svg class="icon" src="../icons/track-solo.svg"/></button>)"
+				R"(<button class="ape-solo-mode icon-only" title="Solo Editor Mode" data-i18n-title="keyEditor.soloEditorMode">)"
+				R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)") +
+			section("autoScroll", "toolbar.autoScroll",
+				(m_name == "lower"
+						? std::string(
+							  R"(<button class="ape-link-cursors icon-only" ape-link-cursors="" )"
+							  R"(command="edit.linkProjectCursors" )"
+							  R"(title="Link Project and Lower Zone Editor Cursors" data-i18n-title="keyEditor.linkCursors">)"
+							  R"(<svg class="icon" src="../icons/general-link.svg"/></button>)")
+						: std::string()) +
+					R"(<button class="ape-auto-scroll" ape-auto-scroll="on" command="view.autoScroll" title="Auto-Scroll" data-i18n-title="toolbar.autoScroll" data-i18n="toolbar.autoScroll">)"
+					R"(Auto-Scroll</button>)"
+					R"(<button class="ape-auto-scroll-settings icon-only" title="Select Auto-Scroll Settings" data-i18n-title="toolbar.autoScrollSettings">)"
+					R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)") +
+			section("zoomPresets", "toolbar.section.zoomPresets",
+				R"(<button class="ape-zoom-presets icon-only" title="Horizontal Zoom Presets" )"
+				R"(data-i18n-title="toolbar.zoomPresets">)"
+				R"(<svg class="icon" src="../icons/tool-zoom.svg"/></button>)") +
+			section("tools", "toolbar.section.tools",
+				R"(<button class="ape-combine-selection icon-only" ape-combine-selection="" title="Combine Selection Tools" data-i18n-title="toolbar.combineTools"><svg class="icon" src="../icons/tool-combine-selection.svg"/></button>)" +
+					tools) +
+			section("color", "toolbar.color",
+				R"(<button class="ape-colors" disabled="" title="Select Color for Selected Events" data-i18n-title="audioPartEditor.selectColor" data-i18n="toolbar.color">Color</button>)") +
+			section("nudge", "toolbar.section.nudge",
+				R"(<button class="ape-nudge-settings" title="Nudge Settings" data-i18n-title="toolbar.nudgeSettings" data-i18n="toolbar.nudgeSettings">Nudge Settings</button>)"
+				R"(<button class="ape-nudge-toggle" title="Show Nudge Buttons" data-i18n-title="toolbar.showNudgeButtons">...</button>)") +
+			section("snap", "toolbar.section.snap",
+				R"(<button class="ape-snap icon-only" ape-snap="on" command="edit.snap" title="Snap On/Off" data-i18n-title="toolbar.snap">)"
+				R"(<svg class="icon" src="../icons/general-snap.svg"/></button>)"
+				R"(<button class="ape-snap-zero icon-only" ape-snap="zeroCrossing" title="Snap to Zero Crossing" data-i18n-title="toolbar.snapZeroCrossing">)"
+				R"(<svg class="icon" src="../icons/general-zero-crossing.svg"/></button>)"
+				R"(<button class="ape-snap-type" data-i18n-title="toolbar.snapType" data-i18n="snapType.grid">Grid</button>)"
+				R"(<button class="ape-grid-type" data-i18n-title="toolbar.gridType" data-i18n="gridType.bar">Bar</button>)") +
+			section("partBorders", "audioPartEditor.partBordersTip",
+				R"(<button class="ape-part-borders-toggle" title="Show Part Borders" data-i18n-title="audioPartEditor.partBordersTip" data-i18n="audioPartEditor.partBorders">Part Borders</button>)") +
+			section("quantize", "toolbar.section.quantize", R"(<div class="ape-quantize toolbar-quantize"/>)") +
+			// Hidden at first (p. 1142): the toolbar's context menu shows it, leaving small windows two rows.
+			section("trackLoop", "trackLoop.independent", trackLoopControls(), true) +
+			section("audition", "editor.audition",
+				R"(<button class="ape-audition icon-only" ape-audition="" title="Audition" data-i18n-title="editor.audition"><svg class="icon" src="../icons/tool-audition.svg"/></button>)"
+				R"(<button class="ape-audition-loop icon-only" ape-audition-loop="" title="Audition Loop" data-i18n-title="editor.auditionLoop"><svg class="icon" src="../icons/transport-loop.svg"/></button>)"
+				R"(<slider class="ape-audition-volume" title="Audition Volume" data-i18n-title="editor.auditionVolume" min="-40" max="0" default="0" step="0.5" value="0"/>)") +
+			R"(<div class="spacer"/><button class="ape-info-toggle" checked="" title="Show/Hide Info" data-i18n-title="audioPartEditor.showInfoTip" data-i18n="audioPartEditor.info">Info</button>)"
 			R"(</div><div class="toolbar ape-nudge-buttons hidden">)" +
 			nudges + R"(</div>)" +
-			R"(<div class="info-line ape-info empty"><span class="info-empty">No Object Selected</span>)" + info +
+			R"(<div class="info-line ape-info empty" data-i18n-help="help.audioPartEditor.infoLine" sections="audioPartEditorInfoLine" contextmenu="ape-info-setup-)" +
+			m_name + R"("><span class="info-empty" data-i18n="keyEditor.noObjectSelected">No Object Selected</span>)" +
+			info +
 			R"(</div><div class="editor-parts"/><div class="ape-timeline"><ruler class="ape-ruler"/>)"
+			R"(<div class="ape-track-loop"><div class="ruler-track-loop"/></div>)"
 			R"(<div class="ape-part-borders"><div class="ape-part-border" edge="start"/>)"
 			R"(<div class="ape-part-border" edge="end"/></div>)"
-			R"(<button class="ape-ruler-format ruler-format icon-only" title="Ruler Time Format">)"
+			R"(<button class="ape-ruler-format ruler-format icon-only" title="Ruler Time Format" data-i18n-title="toolbar.rulerFormat">)"
 			R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
 			R"(<div class="ape-body"><div class="ape-display"><div class="ape-lanes"/>)"
-			R"(<div class="ape-events"/><div class="ape-waveforms"/><div class="ape-rectangle"/></div></div>)");
+			R"(<div class="ape-events"/><div class="ape-waveforms"/><div class="ape-range"/>)"
+			R"(<fade-lines class="ape-volume"/><div class="project-cursor off"/>)"
+			R"(<div class="ape-rectangle"/></div></div>)"
+			R"(<notification id="ape-refused" class="ape-refused edit-refused tool-notification tooltip" duration="4"/>)");
 		localize(root, m_strings);
+		if (Rml::Element* refusal = root.QuerySelector("#ape-refused"))
+			m_refusal = refusal->GetObserverPtr();
+		Rml::ElementList toolbarSections;
+		root.QuerySelectorAll(toolbarSections, ".toolbar-section");
+		for (Rml::Element* toolbarSection : toolbarSections)
+			toolbarSection->SetAttribute("help",
+				m_strings.text(
+					std::string("help.audioPartEditor.") + toolbarSection->GetAttribute<Rml::String>("section", "")));
 		// The toolbar's Quantize section (p. 697): Apply Quantize, Quantize Presets, Soft Quantize, Warp Quantize
 		// and Open Quantize Panel, which ui::QuantizePanel fills, with ids of its own in this document. Apply Quantize
 		// quantizes what the editor's zone says (the editor's selected events).
 		if (Rml::Element* quantize = root.QuerySelector(".ape-quantize"))
 			m_quantizePanel = std::make_unique<QuantizePanel>(
-				m_binding, *quantize, QuantizePanel::Layout::Toolbar,
+				m_binding, m_strings, *quantize, QuantizePanel::Layout::Toolbar,
 				[this](const std::string& command)
 				{
 					if (m_runCommand)
@@ -249,11 +361,13 @@ namespace gnubase::ui
 				std::function<void(const std::string&, engine::Json)>(), std::function<void(int)>(), "ape-quantize");
 		if (Rml::Element* waves = root.QuerySelector(".ape-waveforms"))
 			m_waveforms = std::make_unique<EventWaveforms>(m_binding, *waves);
+		if (Rml::Element* volume = root.QuerySelector(".ape-volume"))
+			m_volumeElement = volume->GetObserverPtr();
 		std::vector<ToolboxItem> toolboxItems;
 		toolboxItems.reserve(g_tools.size());
 		for (size_t i = 0; i < g_tools.size(); ++i)
-			toolboxItems.push_back({g_tools[i].second, g_toolTitles[i], g_toolIcons[i],
-				g_toolIcons[i][0] == '\0' ? std::string(g_toolLabels[i]) : std::string()});
+			toolboxItems.push_back({g_tools[i].second, m_strings.text(g_toolTitleIds[i]), g_toolIcons[i],
+				g_toolIcons[i][0] == '\0' ? m_strings.text(g_toolLabelIds[i]) : std::string()});
 		if (Rml::Element* display = root.QuerySelector(".ape-display"))
 			m_toolbox = std::make_unique<Toolbox>(m_binding, *display, "ape-toolbox", "ape-tool", toolboxItems,
 				[this](const std::string& name)
@@ -271,18 +385,31 @@ namespace gnubase::ui
 			const Rml::ElementPtr holder = document->CreateElement("div");
 			holder->SetInnerRML(R"(<menu id=")" + menuId +
 				R"(">)"
-				R"(<menuitem ape-format="barsBeats">Bars+Beats</menuitem>)"
-				R"(<menuitem ape-format="seconds">Seconds</menuitem>)"
-				R"(<menuitem ape-format="timecode">Timecode</menuitem>)"
-				R"(<menuitem ape-format="samples">Samples</menuitem>)"
-				R"(<menuitem ape-format="userFrames">fps (User)</menuitem></menu>)");
+				R"(<menuitem ape-format="barsBeats" data-i18n="timeFormat.barsBeats">Bars+Beats</menuitem>)"
+				R"(<menuitem ape-format="seconds" data-i18n="timeFormat.seconds">Seconds</menuitem>)"
+				R"(<menuitem ape-format="timecode" data-i18n="timeFormat.timecode">Timecode</menuitem>)"
+				R"(<menuitem ape-format="samples" data-i18n="timeFormat.samples">Samples</menuitem>)"
+				R"(<menuitem ape-format="userFrames" data-i18n="timeFormat.userFrames">fps (User)</menuitem>)"
+				R"(</menu>)");
+			localize(*holder, m_strings);
 			Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 			menu->AddEventListener(Rml::EventId::Click, this);
 			m_formatMenu = menu->GetObserverPtr();
 			root.QuerySelector(".ape-ruler-format")->SetAttribute("menu", menuId);
 			root.QuerySelector(".ape-ruler")->SetAttribute("contextmenu", menuId);
+			root.QuerySelector(".ape-part-borders")->SetAttribute("contextmenu", menuId); // the markers over it
 			document->AddEventListener(Rml::EventId::Resize, this);
 			m_document = document->GetObserverPtr();
+			holder->SetInnerRML(setupPaneRml("ape-toolbar-setup-" + m_name, "audioPartEditorToolbar") +
+				setupPaneRml("ape-info-setup-" + m_name, "audioPartEditorInfoLine"));
+			sectionsAdded(root);
+			while (holder->HasChildNodes())
+			{
+				Rml::Element* pane = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
+				localize(*pane, m_strings);
+				m_setupPanes.push_back(pane->GetObserverPtr());
+				sectionsAdded(*pane);
+			}
 		}
 		m_projectChanged.emplace(m_binding.on("project.changed",
 			[this](const engine::Event& event)
@@ -298,8 +425,34 @@ namespace gnubase::ui
 		makeNudgeMenu();
 		makeSnapMenus();
 		makeSoloMenu();
+		makeWarpMenu();
+		makeAutoScrollMenu();
+		makeZoomPresetsMenu();
 		makeSizingMenu();
 		makeColorMenu();
+		setWarpMode(WarpMode::Grid);
+		m_settingsSubscription.emplace(m_binding.on("settings.changed",
+			[this](const engine::Event& event)
+			{
+				const Json& values = event.data.at("values");
+				if (const auto presets = values.find("ui.zoomPresets"); presets != values.end())
+				{
+					m_zoomPresets = *presets;
+					m_zoomPresetsKnown = true;
+					showZoomPresets();
+				}
+				if (const auto zoom = values.find("ui.zoomToolHorizontalOnly");
+					zoom != values.end() && zoom->is_boolean())
+					setZoomToolHorizontalOnly(zoom->get<bool>());
+			}));
+		requestZoomPresets();
+		m_binding.send("settings.get", {{"key", "ui.zoomToolHorizontalOnly"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok() && !m_zoomHorizontalOnlyKnown &&
+					result.value.at("value").is_boolean())
+					setZoomToolHorizontalOnly(result.value.at("value").get<bool>());
+			});
 		for (const bool nudge : {false, true})
 			m_gridSubscriptions.push_back(m_binding.on(nudge ? "nudge.changed" : "snap.changed",
 				[this, nudge](const engine::Event& event)
@@ -354,6 +507,10 @@ namespace gnubase::ui
 			if (Rml::Element* parent = menu->GetParentNode())
 				parent->RemoveChild(menu);
 		}
+		for (const Rml::ObserverPtr<Rml::Element>& each : m_setupPanes)
+			if (Rml::Element* pane = each.get())
+				if (Rml::Element* parent = pane->GetParentNode())
+					parent->RemoveChild(pane);
 		if (Rml::Element* menu = m_nudgeMenu.get())
 		{
 			menu->RemoveEventListener(Rml::EventId::Click, this);
@@ -372,6 +529,30 @@ namespace gnubase::ui
 			menu->RemoveEventListener(Rml::EventId::Click, this);
 			if (Rml::Element* parent = menu->GetParentNode())
 				parent->RemoveChild(menu);
+		}
+		if (Rml::Element* menu = m_warpMenu.get())
+		{
+			menu->RemoveEventListener(Rml::EventId::Click, this);
+			if (Rml::Element* parent = menu->GetParentNode())
+				parent->RemoveChild(menu);
+		}
+		if (Rml::Element* menu = m_autoScrollMenu.get())
+		{
+			menu->RemoveEventListener(Rml::EventId::Click, this);
+			if (Rml::Element* parent = menu->GetParentNode())
+				parent->RemoveChild(menu);
+		}
+		if (Rml::Element* menu = m_zoomPresetsMenu.get())
+		{
+			menu->RemoveEventListener(Rml::EventId::Click, this);
+			if (Rml::Element* parent = menu->GetParentNode())
+				parent->RemoveChild(menu);
+		}
+		if (Rml::Element* dialog = m_zoomPresetDialog.get())
+		{
+			dialog->RemoveEventListener(Rml::EventId::Click, this);
+			if (Rml::ElementDocument* document = dialog->GetOwnerDocument())
+				document->Close();
 		}
 		if (Rml::Element* menu = m_sizingMenu.get())
 		{
@@ -393,8 +574,20 @@ namespace gnubase::ui
 
 	void AudioPartEditor::setTool(AudioPartTool tool)
 	{
-		if (tool != m_tool && rectangleGesture())
+		m_bendShown = {0, std::nullopt};
+		if (tool != m_tool &&
+			(rectangleGesture() || m_gesture == Gesture::Range || m_gesture == Gesture::Curve ||
+				m_gesture == Gesture::Comp || m_gesture == Gesture::TimeWarp))
 			cancel();
+		// Switching from a range to another tool selects the events in it (reference manual p. 286).
+		if (m_range && tool != AudioPartTool::RangeSelection)
+		{
+			selectRange();
+			m_range.reset();
+			renderRange();
+		}
+		if (tool == AudioPartTool::RangeSelection && m_tool != tool)
+			select({});
 		m_tool = tool;
 		Rml::Element* root = m_root.get();
 		if (root == nullptr)
@@ -411,10 +604,61 @@ namespace gnubase::ui
 				else
 					button->RemoveAttribute("menu");
 			}
+			else if (attribute(*button, "ape-tool") == "timeWarp")
+			{
+				if (tool == AudioPartTool::TimeWarp && m_warpMenu)
+					button->SetAttribute("menu", m_warpMenu->GetId());
+				else
+					button->RemoveAttribute("menu");
+			}
 		}
 		root->SetAttribute("tool", audioPartToolName(tool));
 		if (m_toolbox)
 			m_toolbox->check(audioPartToolName(tool));
+	}
+
+	void AudioPartEditor::setWarpMode(WarpMode mode)
+	{
+		m_warpMode = mode;
+		const std::string chosen = g_warpModes.at(static_cast<size_t>(m_warpMode));
+		if (Rml::Element* root = m_root.get())
+			root->SetAttribute("warp-mode", chosen);
+		if (const Rml::Element* menu = m_warpMenu.get())
+			for (int i = 0; i < menu->GetNumChildren(); ++i)
+			{
+				Rml::Element* item = menu->GetChild(i);
+				if (item->HasAttribute("ape-warp-mode"))
+					setChecked(item, attribute(*item, "ape-warp-mode") == chosen);
+			}
+	}
+
+	void AudioPartEditor::chooseTool(const std::string& name)
+	{
+		if (name == "next" || name == "previous")
+		{
+			size_t at = 0;
+			for (size_t i = 0; i < g_tools.size(); ++i)
+				if (g_tools[i].first == m_tool)
+					at = i;
+			const size_t count = g_tools.size();
+			setTool(g_tools[(at + (name == "next" ? 1 : count - 1)) % count].first);
+		}
+		else if (const std::optional<AudioPartTool> tool = audioPartToolFromName(name))
+		{
+			setTool(*tool);
+		}
+	}
+
+	void AudioPartEditor::toggleCombineSelection()
+	{
+		m_combine = !m_combine;
+		if (!m_combine && m_tool == AudioPartTool::ObjectSelection && m_range)
+		{
+			selectRange();
+			m_range.reset();
+			renderRange();
+		}
+		setClass(m_root ? m_root->QuerySelector(".ape-combine-selection") : nullptr, "checked", m_combine);
 	}
 
 	void AudioPartEditor::show(const Json& project, const Json& view, uint64_t read)
@@ -445,6 +689,7 @@ namespace gnubase::ui
 			m_nudgeSnap = engine::snapSettingsFrom(
 				project.value("snap", Json::object()), m_nudgeSnap.value_or(engine::SnapSettings{}));
 		m_view = view;
+		m_read = read;
 		m_events.clear();
 		m_parts.clear();
 		m_waves.clear();
@@ -454,14 +699,22 @@ namespace gnubase::ui
 		if (selectionIsCurrent)
 			m_selection.clear();
 		if (!m_project.contains("tracks") || !m_view.contains("parts"))
+		{
+			m_range.reset();
+			m_curveEvent = 0;
+			placeCursor();
+			renderRange();
 			return;
+		}
 		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
 		std::map<uint64_t, bool> linear;
 		std::map<uint64_t, std::string> colors;
+		std::map<uint64_t, bool> locked; // by its Lock, which locks all its events (reference manual p. 276)
 		for (const Json& track : m_project.at("tracks"))
 		{
 			const uint64_t id = track.at("id").get<uint64_t>();
 			linear[id] = track.value("timeBase", std::string("musical")) == "linear";
+			locked[id] = track.value("lock", false);
 			const Json color = track.value("color", Json());
 			colors[id] = color.is_string() ? color.get<std::string>() : std::string{};
 		}
@@ -495,8 +748,9 @@ namespace gnubase::ui
 			const auto position = part.at("position").get<int64_t>();
 			const double start = seconds(position, track);
 			const double end = seconds(position + part.at("length").get<int64_t>(), track);
-			m_parts[part.at("id").get<uint64_t>()] = {
-				start, end, track, std::find(editable.begin(), editable.end(), part.at("id")) != editable.end()};
+			m_parts[part.at("id").get<uint64_t>()] = {start, end, track,
+				std::find(editable.begin(), editable.end(), part.at("id")) != editable.end(),
+				part.value("lock", false) || locked[track]};
 			baseFrom = first ? start : std::min(baseFrom, start);
 			baseTo = first ? end : std::max(baseTo, end);
 			first = false;
@@ -562,20 +816,28 @@ namespace gnubase::ui
 			const Event event{audio.at("id").get<uint64_t>(), part->first, track, start, start + length, from, to,
 				std::max(audio.value("lane", 0), 0), audio.value("volume", 0.0), audio.value("mute", false),
 				part->second.editable, outside, clipId, audio.at("offset").get<int64_t>(),
-				audio.at("length").get<int64_t>(), rate, audio.value("lock", false),
+				audio.at("length").get<int64_t>(), rate, audio.value("lock", false) || locked[track],
 				color.is_string() ? color.get<std::string>() : colors[track], eventPosition,
-				file->second->at("length").get<double>(), warp->second, definitionTempo, snapPointAt};
+				file->second->at("length").get<double>(), warp->second, definitionTempo, snapPointAt,
+				engine::volumeCurveFromJson(audio.value("volumeCurve", Json::array())), waveRate};
 			m_events.push_back(event);
 			m_waves.push_back({event.id, static_cast<size_t>(event.lane), {from, to - from}, file->first, waveRate,
 				file->second->at("channels").get<int>(),
 				audio.at("offset").get<int64_t>() + static_cast<int64_t>(std::llround((from - start) * waveRate))});
 		}
-		const double minView = time.tempo.toSeconds(time::g_ticksPerQuarter / 4);
-		m_zoom.setRange(baseFrom, baseTo, minView);
+		m_minView = time.tempo.toSeconds(time::g_ticksPerQuarter / 4);
+		m_partsRange = {baseFrom, baseTo};
+		setRange();
 		updateMove();
 		if (selectionIsCurrent)
 			for (const Json& id : m_view.value("eventSelection", Json::array()))
 				m_selection.push_back(id.get<uint64_t>());
+		if (m_curveSelected != 0 &&
+			std::find(m_selection.begin(), m_selection.end(), m_curveSelected) == m_selection.end())
+		{
+			m_curveSelected = 0;
+			m_curvePoints.clear();
+		}
 		if (m_waveforms)
 			m_waveforms->setEvents(m_waves);
 		// The display needs its width for the waveforms' scale: lay it out once if it hasn't been yet.
@@ -586,6 +848,18 @@ namespace gnubase::ui
 			m_root->GetOwnerDocument()->UpdateDocument();
 		}
 		render();
+		// The project window is where the user works: showing another part, or a part moved or lengthened, doesn't
+		// move its view. It takes the project window's stretch instead, as far as the parts allow.
+		if (m_shown && !m_parts.empty())
+			m_shown();
+	}
+
+	void AudioPartEditor::setRange()
+	{
+		// With Show Part Borders, room beyond the parts, so that their borders can be dragged to lengthen them.
+		const auto [from, to] = m_partsRange;
+		const double room = m_partBorders ? (to - from) * g_borderRoom : 0.0;
+		m_zoom.setRange(std::max(0.0, from - room), to + room, m_minView);
 	}
 
 	bool AudioPartEditor::moving() const
@@ -696,8 +970,8 @@ namespace gnubase::ui
 		const double range = m_zoom.length();
 		element.SetProperty(Rml::PropertyId::Left, percent((start - m_zoom.from()) / range * 100.0));
 		element.SetProperty(Rml::PropertyId::Width, percent((end - start) / range * 100.0));
-		element.SetProperty(Rml::PropertyId::Top, dp(lane * g_laneHeight));
-		element.SetProperty(Rml::PropertyId::Height, dp(g_laneHeight));
+		element.SetProperty(Rml::PropertyId::Top, dp(lane * laneHeight()));
+		element.SetProperty(Rml::PropertyId::Height, dp(laneHeight()));
 	}
 
 	// The parts by track, a row per track in the editor's order: each part at its time, .active and .editable as
@@ -762,6 +1036,7 @@ namespace gnubase::ui
 				if (const Event* found = eventOf(events->GetChild(i)))
 					place(*events->GetChild(i), found->shownStart, found->shownEnd, found->lane);
 		renderRuler();
+		placeCursor();
 		Rml::Element* display = root->QuerySelector(".ape-display");
 		if (m_waveforms && display != nullptr)
 		{
@@ -771,15 +1046,17 @@ namespace gnubase::ui
 				const int count = lanes();
 				std::vector<double> tops;
 				for (int lane = 0; lane <= count; ++lane)
-					tops.push_back(lane * g_laneHeight);
+					tops.push_back(lane * laneHeight());
 				m_waveforms->show(
-					{m_zoom.from(), m_zoom.length() / width, 0.0, tops, width, count * g_laneHeight, dpRatio()});
+					{m_zoom.from(), m_zoom.length() / width, 0.0, tops, width, count * laneHeight(), dpRatio()});
 			}
 		}
 		moveAgain(true);
 		if (resizing())
 			resizeAgain();
 		renderRectangle();
+		renderRange();
+		renderVolumes();
 		if (Rml::Context* context = root->GetContext())
 			context->RequestNextUpdate(0);
 	}
@@ -789,13 +1066,65 @@ namespace gnubase::ui
 		if (!m_zoom.showRange(at, fraction, length))
 			return false;
 		placeRange();
+		if (!m_linking && m_viewChanged)
+			m_viewChanged();
 		return true;
+	}
+
+	void AudioPartEditor::setLinkedRange(double start, double length)
+	{
+		if (!(length > 0.0))
+			return;
+		const bool linking = m_linking;
+		m_linking = true;
+		showRange(start, 0.0, length);
+		m_linking = linking;
+	}
+
+	void AudioPartEditor::setLinkCursors(std::function<bool()> on, std::function<void()> toggle,
+		std::function<void()> changed, std::function<void()> shown)
+	{
+		m_linkOn = std::move(on);
+		m_linkToggle = std::move(toggle);
+		m_viewChanged = std::move(changed);
+		m_shown = std::move(shown);
+		showLinkCursors();
+	}
+
+	void AudioPartEditor::showLinkCursors()
+	{
+		Rml::Element* button = m_root ? m_root->QuerySelector(".ape-link-cursors") : nullptr;
+		if (button == nullptr)
+			return;
+		setClass(button, "checked", m_linkOn && m_linkOn());
+	}
+
+	double AudioPartEditor::laneHeight() const
+	{
+		return g_laneHeight * m_laneZoom;
+	}
+
+	double AudioPartEditor::lanesScroll() const
+	{
+		Rml::Element* body = m_root ? m_root->QuerySelector(".ape-body") : nullptr;
+		return body != nullptr ? static_cast<double>(body->GetScrollTop()) : 0.0;
+	}
+
+	void AudioPartEditor::setLanesScroll(double top)
+	{
+		if (Rml::Element* body = m_root ? m_root->QuerySelector(".ape-body") : nullptr)
+			body->SetScrollTop(static_cast<float>(top));
+	}
+
+	AudioPartEditor::ZoomState AudioPartEditor::zoomState() const
+	{
+		return {m_zoom.from(), m_zoom.length(), m_laneZoom, lanesScroll()};
 	}
 
 	// A zoom: one step of the zoom history, which scrolling isn't (as the project window's, p. 101).
 	void AudioPartEditor::zoomStep(double at, double fraction, double length)
 	{
-		const std::pair<double, double> before{m_zoom.from(), m_zoom.length()};
+		const ZoomState before = zoomState();
 		if (!showRange(at, fraction, length))
 			return;
 		m_zoomUndo.push_back(before);
@@ -807,12 +1136,38 @@ namespace gnubase::ui
 		zoomStep(at, fraction, m_zoom.length() * factor);
 	}
 
+	void AudioPartEditor::zoomVertically(double factor)
+	{
+		const double next = std::clamp(m_laneZoom * factor, g_minLaneZoom, g_maxLaneZoom);
+		if (next == m_laneZoom)
+			return;
+		m_zoomUndo.push_back(zoomState());
+		m_zoomRedo.clear();
+		m_laneZoom = next;
+		render();
+	}
+
+	void AudioPartEditor::setZoomToolHorizontalOnly(bool horizontalOnly)
+	{
+		m_zoomHorizontalOnly = horizontalOnly;
+		m_zoomHorizontalOnlyKnown = true;
+	}
+
 	std::optional<std::string> AudioPartEditor::zoomAction(const std::string& command)
 	{
 		// The Zoom category's key commands (p. 1573), which the project window has too.
 		for (const char* action : {"in", "out", "full", "undo", "redo"})
 			if (command == std::string("zoom.") + action)
 				return action;
+		return std::nullopt;
+	}
+
+	std::optional<std::string> AudioPartEditor::zoomVerticalAction(const std::string& command)
+	{
+		if (command == "zoom.inVertically")
+			return "inVertically";
+		if (command == "zoom.outVertically")
+			return "outVertically";
 		return std::nullopt;
 	}
 
@@ -825,8 +1180,8 @@ namespace gnubase::ui
 		return !m_view.empty();
 	}
 
-	// Zoom In and Out around the middle of what shows (the editor has no cursor of its own), Zoom Full, and Undo and
-	// Redo Zoom through the zoom history.
+	// Zoom In and Out around the middle of what shows (the editor has no cursor of its own), Zoom Full, Zoom In and Out
+	// Vertically, and Undo and Redo Zoom through the zoom history.
 	void AudioPartEditor::zoom(const std::string& action)
 	{
 		if (!canZoom(action))
@@ -835,15 +1190,22 @@ namespace gnubase::ui
 		{
 			auto& from = action == "undo" ? m_zoomUndo : m_zoomRedo;
 			auto& to = action == "undo" ? m_zoomRedo : m_zoomUndo;
-			const std::pair<double, double> now{m_zoom.from(), m_zoom.length()};
-			const std::pair<double, double> shown = from.back();
+			const ZoomState now = zoomState();
+			const ZoomState shown = from.back();
 			from.pop_back();
 			to.push_back(now);
-			showRange(shown.first, 0.0, shown.second);
+			m_laneZoom = shown.laneZoom;
+			showRange(shown.from, 0.0, shown.length);
+			render();
+			setLanesScroll(shown.scrollTop);
 		}
 		else if (action == "full")
 		{
 			zoomStep(m_zoom.from(), 0.0, std::numeric_limits<double>::max()); // clamped to the whole range
+		}
+		else if (action == "inVertically" || action == "outVertically")
+		{
+			zoomVertically(action == "inVertically" ? g_verticalZoomStep : 1.0 / g_verticalZoomStep);
 		}
 		else
 		{
@@ -858,17 +1220,21 @@ namespace gnubase::ui
 		const Rml::Element* ruler = root != nullptr ? root->QuerySelector(".ape-ruler") : nullptr;
 		const Rml::Element* target = event.GetTargetElement();
 		const bool overDisplay = display != nullptr && inside(target, display);
-		const bool overRuler = ruler != nullptr && inside(target, ruler);
+		// Show Part Borders' markers lie over the ruler and count as it.
+		const bool overRuler = ruler != nullptr && (inside(target, ruler) || target->IsClassSet("ape-part-border"));
 		const bool control = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
 		const bool shift = event.GetParameter("shift_key", 0) != 0;
 		// The plain wheel scrolls the lanes vertically.
 		if ((!overDisplay && !overRuler) || (!control && !shift) || display == nullptr)
 			return;
-		const auto lines = event.GetParameter("wheel_delta_y", 0.0F);
-		// Some systems turn the wheel with Shift into one across.
-		const float turned = lines != 0.0F || !shift ? lines : event.GetParameter("wheel_delta_x", 0.0F);
+		const float turned = wheelLines(event);
 		const double length = m_zoom.length();
-		if (control)
+		if (control && shift)
+		{
+			// The lanes' heights, as Ctrl (Cmd) - Shift and the wheel do in the project window (p. 101).
+			zoomVertically(std::pow(g_verticalZoomStep, -turned));
+		}
+		else if (control)
 		{
 			// Around the time under the mouse.
 			const Rml::Vector2f origin = display->GetAbsoluteOffset(Rml::BoxArea::Padding);
@@ -903,7 +1269,7 @@ namespace gnubase::ui
 				place(*laneList->GetChild(lane), m_zoom.from(), m_zoom.to(), lane);
 		Rml::Element* display = root->QuerySelector(".ape-display");
 		if (display != nullptr)
-			display->SetProperty(Rml::PropertyId::Height, dp(count * g_laneHeight));
+			display->SetProperty(Rml::PropertyId::Height, dp(count * laneHeight()));
 
 		Rml::Element* events = root->QuerySelector(".ape-events");
 		if (events != nullptr)
@@ -942,23 +1308,28 @@ namespace gnubase::ui
 			const double width = display->GetClientWidth() / dpRatio();
 			std::vector<double> tops;
 			for (int lane = 0; lane <= count; ++lane)
-				tops.push_back(lane * g_laneHeight);
+				tops.push_back(lane * laneHeight());
 			if (width > 0.0)
 				m_waveforms->show(
-					{m_zoom.from(), m_zoom.length() / width, 0.0, tops, width, count * g_laneHeight, dpRatio()});
+					{m_zoom.from(), m_zoom.length() / width, 0.0, tops, width, count * laneHeight(), dpRatio()});
 		}
-		renderInfo();
 		renderRuler();
+		placeCursor();
 		Rml::ElementList eventElements;
 		root->QuerySelectorAll(eventElements, ".ape-event");
 		for (Rml::Element* element : eventElements)
 			setClass(element, "narrow", element->GetBox().GetSize(Rml::BoxArea::Border).x < 18.0F * dpRatio());
-		renderNudge();
 		renderSolo();
+		showAutoScroll();
+		showTrackLoop(*root, m_view, projectTime(m_project, m_userFrames.framesPerSecond()), rulerFormat());
+		showLinkCursors();
 		renderColors();
 		resizeAgain();
 		renderResize();
 		renderRectangle();
+		renderRange();
+		renderVolumes();
+		setClass(root->QuerySelector(".ape-combine-selection"), "checked", m_combine);
 		if (Rml::Context* context = root->GetContext())
 			context->RequestNextUpdate(0);
 	}
@@ -1027,7 +1398,7 @@ namespace gnubase::ui
 		button->SetId("ape-select-color-" + m_name);
 		button->SetAttribute("menu", palette->GetId());
 		m_colorMenu = std::make_unique<ColorMenu>(
-			m_binding, *button, *palette, [this]() -> const Json& { return m_project; },
+			m_binding, m_strings, *button, *palette, [this]() -> const Json& { return m_project; },
 			[this]
 			{
 				std::vector<uint64_t> ids;
@@ -1053,20 +1424,51 @@ namespace gnubase::ui
 	}
 
 	// The info line (p. 698): the first selected event's start, end and length in the ruler's format and volume in dB;
-	// .multiple with several events selected.
+	// .multiple with several events selected. A selection range shows its Range Start, Range End and Range Length
+	// instead (p. 286), which reading them changes (pp. 287-288); the volume is unavailable then.
 	void AudioPartEditor::renderInfo()
 	{
 		Rml::Element* line = m_root.get()->QuerySelector(".ape-info");
 		if (line == nullptr)
 			return;
+		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
+		const TimeFormat format = rulerFormat();
+		const auto label = [this, line](const char* field, const char* id)
+		{
+			if (Rml::Element* shown = line->QuerySelector(std::string("[info-field=") + field + "] .info-label"))
+			{
+				const std::string text = Rml::StringUtilities::EncodeRml(m_strings.text(id));
+				if (shown->GetInnerRML() != text)
+					shown->SetInnerRML(text);
+			}
+		};
+		if (m_range)
+		{
+			setClass(line, "empty", false);
+			setClass(line, "multiple", false);
+			const std::map<std::string, std::string> texts = {{"start", formatTime(format, m_range->start, time)},
+				{"end", formatTime(format, m_range->end, time)},
+				{"length", formatLength(format, m_range->start, m_range->end, time)}};
+			for (const auto& [field, text] : texts)
+				if (Rml::Element* display = line->QuerySelector("textdisplay[field=" + field + "]");
+					display != nullptr && attribute(*display, "value") != text)
+					display->SetAttribute("value", text);
+			label("start", "infoLine.rangeStart");
+			label("end", "infoLine.rangeEnd");
+			label("length", "infoLine.rangeLength");
+			setClass(line->QuerySelector("[info-field=volume]"), "unavailable", true);
+			return;
+		}
+		label("start", "infoLine.start");
+		label("end", "infoLine.end");
+		label("length", "infoLine.length");
+		setClass(line->QuerySelector("[info-field=volume]"), "unavailable", false);
 		const std::vector<const Event*> events = selectedEvents();
 		setClass(line, "empty", events.empty());
 		setClass(line, "multiple", events.size() > 1);
 		if (events.empty())
 			return;
 		const Event& first = *events.front();
-		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
-		const TimeFormat format = rulerFormat();
 		const std::map<std::string, std::string> texts = {{"start", formatTime(format, first.start, time)},
 			{"end", formatTime(format, first.end, time)},
 			{"length", formatLength(format, first.start, first.end, time)},
@@ -1124,6 +1526,32 @@ namespace gnubase::ui
 		return {{std::min(x0, x1), std::min(y0, y1)}, {std::max(x0, x1), std::max(y0, y1)}};
 	}
 
+	std::pair<Rml::Vector2f, Rml::Vector2f> AudioPartEditor::compBounds() const
+	{
+		Rml::Element* root = m_root.get();
+		Rml::Element* display = root != nullptr ? root->QuerySelector(".ape-display") : nullptr;
+		Rml::Element* body = root != nullptr ? root->QuerySelector(".ape-body") : nullptr;
+		if (display == nullptr || body == nullptr)
+			return {};
+		const Rml::Vector2f origin = display->GetAbsoluteOffset(Rml::BoxArea::Padding);
+		const Rml::Vector2f size = display->GetBox().GetSize(Rml::BoxArea::Padding);
+		const Rml::Vector2f client = body->GetAbsoluteOffset(Rml::BoxArea::Padding);
+		const Rml::Vector2f from(std::max(origin.x, client.x), std::max(origin.y, client.y));
+		const Rml::Vector2f to(std::max(from.x, std::min(origin.x + size.x, client.x + body->GetClientWidth())),
+			std::max(from.y, std::min(origin.y + size.y, client.y + body->GetClientHeight())));
+		const double pressed = snap(m_compStart);
+		const double now = snap(at(m_draggedTo).first);
+		const double rangeStart = std::min(pressed, now);
+		const double rangeEnd = std::max(pressed, now);
+		const float x0 = origin.x + (static_cast<float>((rangeStart - m_zoom.from()) / m_zoom.length()) * size.x);
+		const float x1 = origin.x + (static_cast<float>((rangeEnd - m_zoom.from()) / m_zoom.length()) * size.x);
+		const float ratio = dpRatio();
+		const float y0 = origin.y + (static_cast<float>(m_compLane) * static_cast<float>(laneHeight()) * ratio);
+		const float y1 = y0 + (static_cast<float>(laneHeight()) * ratio);
+		return {{std::clamp(x0, from.x, to.x), std::clamp(y0, from.y, to.y)},
+			{std::clamp(x1, from.x, to.x), std::clamp(y1, from.y, to.y)}};
+	}
+
 	void AudioPartEditor::renderRectangle()
 	{
 		Rml::Element* root = m_root.get();
@@ -1131,16 +1559,580 @@ namespace gnubase::ui
 		Rml::Element* rectangle = display != nullptr ? display->QuerySelector(".ape-rectangle") : nullptr;
 		if (rectangle == nullptr)
 			return;
-		const bool shown = rectangleGesture() && m_dragged;
+		const bool comp = m_gesture == Gesture::Comp;
+		const bool shown = (rectangleGesture() || comp) && m_dragged;
 		setClass(rectangle, "shown", shown);
 		if (!shown)
 			return;
-		const auto [from, to] = rectangleBounds();
+		const auto [from, to] = comp ? compBounds() : rectangleBounds();
 		const Rml::Vector2f origin = display->GetAbsoluteOffset(Rml::BoxArea::Padding);
 		rectangle->SetProperty(Rml::PropertyId::Left, dp((from.x - origin.x) / dpRatio()));
 		rectangle->SetProperty(Rml::PropertyId::Top, dp((from.y - origin.y) / dpRatio()));
 		rectangle->SetProperty(Rml::PropertyId::Width, dp((to.x - from.x) / dpRatio()));
 		rectangle->SetProperty(Rml::PropertyId::Height, dp((to.y - from.y) / dpRatio()));
+	}
+
+	void AudioPartEditor::renderRange()
+	{
+		Rml::Element* range = m_root ? m_root->QuerySelector(".ape-range") : nullptr;
+		if (range != nullptr)
+		{
+			const bool shown = m_range.has_value() && !m_parts.empty();
+			setClass(range, "shown", shown);
+			if (shown)
+			{
+				const Range& r = *m_range;
+				const double top = r.topLane * laneHeight();
+				const double bottom = (r.bottomLane + 1) * laneHeight();
+				range->SetProperty(Rml::PropertyId::Left, percent((r.start - m_zoom.from()) / m_zoom.length() * 100.0));
+				range->SetProperty(Rml::PropertyId::Width, percent((r.end - r.start) / m_zoom.length() * 100.0));
+				range->SetProperty(Rml::PropertyId::Top, dp(top));
+				range->SetProperty(Rml::PropertyId::Height, dp(bottom - top));
+			}
+		}
+		renderInfo();
+		renderNudge();
+	}
+
+	std::pair<double, double> AudioPartEditor::displayPoint(Rml::Vector2f mouse) const
+	{
+		Rml::Element* display = m_root ? m_root->QuerySelector(".ape-display") : nullptr;
+		if (display == nullptr)
+			return {0.0, 0.0};
+		const Rml::Vector2f origin = display->GetAbsoluteOffset(Rml::BoxArea::Padding);
+		const double ratio = dpRatio() > 0.0F ? dpRatio() : 1.0;
+		return {(mouse.x - origin.x) / ratio, (mouse.y - origin.y) / ratio};
+	}
+
+	double AudioPartEditor::displayWidthDp() const
+	{
+		Rml::Element* display = m_root ? m_root->QuerySelector(".ape-display") : nullptr;
+		if (display == nullptr)
+			return 0.0;
+		const double ratio = dpRatio() > 0.0F ? dpRatio() : 1.0;
+		return display->GetBox().GetSize(Rml::BoxArea::Padding).x / ratio;
+	}
+
+	bool AudioPartEditor::upperHalf(int lane, Rml::Vector2f mouse) const
+	{
+		const double y = displayPoint(mouse).second;
+		const double top = lane * laneHeight();
+		return y >= top && y < top + (laneHeight() / 2.0);
+	}
+
+	void AudioPartEditor::startRange(Rml::Event& event)
+	{
+		m_pressed.reset();
+		m_pressedMouse = {event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
+		m_draggedTo = m_pressedMouse;
+		m_dragged = false;
+		m_rangePress = std::max(0.0, snap(at(event).first));
+		m_rangeLane = std::clamp(at(event).second, 0, std::max(0, lanes() - 1));
+		m_range = Range{m_rangePress, m_rangePress, m_rangeLane, m_rangeLane};
+		m_gesture = Gesture::Range;
+		if (!m_selection.empty())
+			select({});
+		renderRange();
+	}
+
+	void AudioPartEditor::updateRange(Rml::Vector2f mouse)
+	{
+		if (!m_range)
+			return;
+		const auto [seconds, lane] = at(mouse);
+		const double end = std::max(0.0, snap(seconds));
+		const int atLane = std::clamp(lane, 0, std::max(0, lanes() - 1));
+		m_range->start = std::min(m_rangePress, end);
+		m_range->end = std::max(m_rangePress, end);
+		m_range->topLane = std::min(m_rangeLane, atLane);
+		m_range->bottomLane = std::max(m_rangeLane, atLane);
+	}
+
+	void AudioPartEditor::finishRange(const Rml::Event& event)
+	{
+		m_draggedTo = {event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
+		updateRange(m_draggedTo);
+		listen(false);
+		m_gesture = Gesture::None;
+		renderRange();
+	}
+
+	std::map<uint64_t, std::pair<int64_t, int64_t>> AudioPartEditor::rangedSelection() const
+	{
+		std::map<uint64_t, std::pair<int64_t, int64_t>> sections;
+		if (!m_range || m_range->end <= m_range->start)
+			return sections;
+		for (const Event& each : m_events)
+		{
+			if (!each.editable || each.lane < m_range->topLane || each.lane > m_range->bottomLane)
+				continue;
+			const double from = std::max(each.shownStart, m_range->start);
+			const double to = std::min(each.shownEnd, m_range->end);
+			if (!(to > from))
+				continue;
+			const auto first = static_cast<double>(each.offset);
+			const double last = first + static_cast<double>(each.length);
+			const auto frame = [&](double seconds)
+			{
+				return static_cast<int64_t>(
+					std::llround(std::clamp(clipFrameAt(each, seconds - each.start), first, last)));
+			};
+			const int64_t start = from <= each.shownStart ? each.offset : frame(from);
+			const int64_t end = to >= each.shownEnd ? each.offset + each.length : frame(to);
+			if (end > start)
+				sections[each.id] = {start, end};
+		}
+		return sections;
+	}
+
+	// The editable events on the range's lanes that it touches; a click's range of no length takes the events at it.
+	void AudioPartEditor::selectRange()
+	{
+		if (!m_range)
+			return;
+		const Range range = *m_range;
+		std::vector<uint64_t> ids;
+		for (const Event& each : m_events)
+		{
+			if (!each.editable || each.lane < range.topLane || each.lane > range.bottomLane)
+				continue;
+			const bool hit = range.end > range.start ? each.shownEnd > range.start && each.shownStart < range.end
+													 : each.shownStart <= range.start && range.start < each.shownEnd;
+			if (hit)
+				ids.push_back(each.id);
+		}
+		select(std::move(ids));
+	}
+
+	void AudioPartEditor::renderVolumes()
+	{
+		auto* lines = dynamic_cast<FadeLines*>(m_volumeElement.get());
+		Rml::Element* root = m_root.get();
+		const Rml::Element* display = root != nullptr ? root->QuerySelector(".ape-display") : nullptr;
+		if (lines == nullptr || display == nullptr)
+			return;
+		const double width = displayWidthDp();
+		if (!(width > 0.0) || m_parts.empty())
+		{
+			lines->setLanes({});
+			if (m_waveforms)
+				m_waveforms->setVolumes({});
+			return;
+		}
+		lines->SetAttribute("start", m_zoom.from());
+		lines->SetAttribute("scale", m_zoom.length() / width);
+		const int count = lanes();
+		std::vector<FadeLines::Lane> fadeLanes;
+		fadeLanes.reserve(static_cast<size_t>(count));
+		for (int lane = 0; lane < count; ++lane)
+			fadeLanes.push_back({static_cast<float>(laneHeight()), {}, {}, {}, {}});
+		std::map<uint64_t, VolumeLine> volumes;
+		for (const Event& event : m_events)
+		{
+			if (!(event.timeRate > 0.0) || event.lane < 0 || event.lane >= count)
+				continue;
+			const bool dragging = m_gesture == Gesture::Curve && m_curveEvent == event.id;
+			const std::vector<engine::VolumePoint>& curve = dragging ? m_curvePreview : event.volumeCurve;
+			if (curve.empty() && event.volume == 0.0 && !dragging)
+				continue;
+			VolumeLine line;
+			line.start = event.shownStart;
+			line.end = event.shownEnd;
+			line.rate = event.timeRate;
+			line.offset =
+				event.offset + static_cast<int64_t>(std::llround((event.shownStart - event.start) * event.timeRate));
+			line.gain = gain(event.volume);
+			line.points = engine::gainPoints(curve);
+			line.handles = selected(event);
+			if (line.handles)
+			{
+				line.selected = selectedCurvePoints(event.id, curve);
+				if (dragging && m_curveBend)
+					line.bend = m_curveBend;
+				else if (m_bendShown.first == event.id)
+					line.bend = m_bendShown.second;
+			}
+			fadeLanes.at(static_cast<size_t>(event.lane)).volumes.push_back(line);
+			volumes[event.id] = std::move(line);
+		}
+		lines->setLanes(std::move(fadeLanes));
+		if (m_waveforms)
+			m_waveforms->setVolumes(std::move(volumes));
+	}
+
+	VolumeCurveEvent AudioPartEditor::curveEvent(const Event& event)
+	{
+		return VolumeCurveEvent{
+			event.start, event.shownStart, event.shownEnd, event.offset, event.length, event.timeRate, event.volume};
+	}
+
+	VolumeCurvePlace AudioPartEditor::curvePlace(const Event& event) const
+	{
+		const double width = displayWidthDp();
+		return VolumeCurvePlace{event.lane * laneHeight(), (event.lane + 1) * laneHeight(), m_zoom.from(),
+			width > 0.0 ? m_zoom.length() / width : 0.0};
+	}
+
+	void AudioPartEditor::curveDown(const Event& pressed, bool ctrl, bool shift)
+	{
+		const VolumeCurvePlace place = curvePlace(pressed);
+		if (!(place.secondsPerDp > 0.0) || !(pressed.timeRate > 0.0))
+			return;
+		const VolumeCurveEvent wire = curveEvent(pressed);
+		if (!selected(pressed))
+			select({pressed.id});
+		m_curveEvent = pressed.id;
+		m_curveShift = shift;
+		m_curveBase = pressed.volumeCurve;
+		m_curvePreview = m_curveBase;
+		m_curvePressDp = displayPoint(m_pressedMouse);
+		m_drawnCurve.clear();
+		m_curvePoint = ctrl ? std::nullopt
+							: volumeCurvePointAt(wire, place, m_curveBase, m_curvePressDp.first, m_curvePressDp.second);
+		m_curveBend =
+			ctrl || m_curvePoint ? std::nullopt : bendAt(pressed, m_curvePressDp.first, m_curvePressDp.second);
+		if (ctrl)
+		{
+			m_drawnCurve.emplace_back(m_curvePressDp);
+			m_curvePreview = volumeCurveDrawn(wire, place, m_curveBase, m_drawnCurve);
+		}
+		else if (!m_curvePoint && !m_curveBend)
+		{
+			m_curvePreview.push_back(volumeCurveNewPoint(wire, place, m_curvePressDp.first, m_curvePressDp.second));
+			std::stable_sort(m_curvePreview.begin(), m_curvePreview.end(),
+				[](const engine::VolumePoint& a, const engine::VolumePoint& b) { return a.position < b.position; });
+		}
+		m_gesture = Gesture::Curve;
+		renderVolumes();
+	}
+
+	void AudioPartEditor::curveMove(Rml::Vector2f mouse)
+	{
+		if (m_curveEvent == 0 || m_gesture != Gesture::Curve)
+			return;
+		const auto found = std::find_if(
+			m_events.begin(), m_events.end(), [this](const Event& each) { return each.id == m_curveEvent; });
+		if (found == m_events.end() || !found->editable || !(found->timeRate > 0.0))
+			return;
+		const Event& event = *found;
+		const VolumeCurvePlace place = curvePlace(event);
+		if (!(place.secondsPerDp > 0.0))
+			return;
+		const VolumeCurveEvent wire = curveEvent(event);
+		const auto point = displayPoint(mouse);
+		if (m_curveBend)
+		{
+			// Up bends the line between the points upwards, down downwards: half the lane's height for half the bend
+			// (reference manual p. 400).
+			const double dy = point.second - m_curvePressDp.second;
+			const double height = place.bottom - place.top;
+			m_curvePreview = m_curveBase;
+			if (*m_curveBend + 1 < m_curvePreview.size())
+			{
+				engine::VolumePoint& start = m_curvePreview[*m_curveBend];
+				const double falls = m_curvePreview[*m_curveBend + 1].volume < start.volume ? -1.0 : 1.0;
+				start.curve = std::clamp(start.curve - (height > 0.0 ? falls * 2.0 * dy / height : 0.0), -1.0, 1.0);
+			}
+			renderVolumes();
+			return;
+		}
+		if (!m_drawnCurve.empty())
+		{
+			volumeCurveDrawTo(m_drawnCurve, wire, place, point.first, point.second, false);
+			m_curvePreview = volumeCurveDrawn(wire, place, m_curveBase, m_drawnCurve);
+		}
+		else
+		{
+			const double dx = point.first - m_curvePressDp.first;
+			const double dy = point.second - m_curvePressDp.second;
+			m_curvePreview = m_curveBase;
+			if (m_curvePoint && *m_curvePoint < m_curvePreview.size())
+				m_curvePreview[*m_curvePoint] = volumeCurveMovedPoint(wire, place, m_curveBase[*m_curvePoint], dx, dy);
+			else
+				m_curvePreview.push_back(
+					volumeCurveNewPoint(wire, place, m_curvePressDp.first + dx, m_curvePressDp.second + dy));
+			std::stable_sort(m_curvePreview.begin(), m_curvePreview.end(),
+				[](const engine::VolumePoint& a, const engine::VolumePoint& b) { return a.position < b.position; });
+		}
+		renderVolumes();
+	}
+
+	void AudioPartEditor::curveUp(Rml::Vector2f mouse)
+	{
+		const uint64_t id = m_curveEvent;
+		if (id == 0)
+			return;
+		const auto found =
+			std::find_if(m_events.begin(), m_events.end(), [id](const Event& each) { return each.id == id; });
+		std::vector<engine::VolumePoint> curve = m_curvePreview;
+		if (found != m_events.end() && found->editable && found->timeRate > 0.0)
+		{
+			const VolumeCurvePlace place = curvePlace(*found);
+			if (place.secondsPerDp > 0.0)
+			{
+				const VolumeCurveEvent wire = curveEvent(*found);
+				const auto point = displayPoint(mouse);
+				if (!m_drawnCurve.empty())
+				{
+					volumeCurveDrawTo(m_drawnCurve, wire, place, point.first, point.second, true);
+					curve = volumeCurveDrawn(wire, place, m_curveBase, m_drawnCurve);
+				}
+				else if (m_dragged)
+				{
+					curveMove(mouse);
+					curve = m_curvePreview;
+				}
+				else
+				{
+					curve = m_curvePoint || m_curveBend ? m_curveBase : m_curvePreview;
+				}
+			}
+		}
+		const bool changed = curve != m_curveBase;
+		// A click on a point selects it, with Shift adds it to the selected ones or takes it out again (p. 400).
+		if (!changed && m_curvePoint && *m_curvePoint < m_curveBase.size() && found != m_events.end())
+		{
+			const engine::VolumePoint& clicked = m_curveBase[*m_curvePoint];
+			if (m_curveSelected != id || !m_curveShift)
+				m_curvePoints.clear();
+			m_curveSelected = id;
+			if (const auto at = std::find(m_curvePoints.begin(), m_curvePoints.end(), clicked);
+				at != m_curvePoints.end())
+				m_curvePoints.erase(at);
+			else
+				m_curvePoints.push_back(clicked);
+		}
+		m_curveEvent = 0;
+		m_curvePreview.clear();
+		m_curveBase.clear();
+		m_curvePoint.reset();
+		m_curveBend.reset();
+		m_curveShift = false;
+		m_drawnCurve.clear();
+		if (changed)
+			edit(m_strings.text("undo.changeVolumeCurve"),
+				Json::array({{{"command", "audioEvent.setVolumeCurve"},
+					{"parameters", {{"event", id}, {"points", engine::toJson(curve)}}}}}));
+		renderVolumes();
+	}
+
+	std::vector<size_t> AudioPartEditor::selectedCurvePoints(
+		uint64_t event, const std::vector<engine::VolumePoint>& curve) const
+	{
+		std::vector<size_t> points;
+		if (event != m_curveSelected || std::find(m_selection.begin(), m_selection.end(), event) == m_selection.end())
+			return points;
+		for (size_t i = 0; i < curve.size(); ++i)
+			if (std::find(m_curvePoints.begin(), m_curvePoints.end(), curve[i]) != m_curvePoints.end())
+				points.push_back(i);
+		return points;
+	}
+
+	std::optional<size_t> AudioPartEditor::bendAt(const Event& event, double x, std::optional<double> y) const
+	{
+		if (!(event.timeRate > 0.0) || !selected(event))
+			return std::nullopt;
+		const VolumeCurveEvent wire = curveEvent(event);
+		const VolumeCurvePlace place = curvePlace(event);
+		if (!(place.secondsPerDp > 0.0))
+			return std::nullopt;
+		const std::vector<engine::VolumePoint>& curve = event.volumeCurve;
+		const auto seconds = [&wire](double position)
+		{ return wire.start + ((position - static_cast<double>(wire.offset)) / wire.timeRate); };
+		const auto dp = [&place](double at) { return (at - place.viewStart) / place.secondsPerDp; };
+		for (size_t i = 0; i + 1 < curve.size(); ++i)
+		{
+			const double left = seconds(static_cast<double>(curve[i].position));
+			const double right = seconds(static_cast<double>(curve[i + 1].position));
+			if (left < wire.shownStart || right > wire.shownEnd || x <= dp(left) || x >= dp(right))
+				continue;
+			if (curve[i].volume == curve[i + 1].volume)
+				return std::nullopt; // a level line has nothing to bend
+			if (!y)
+				return i;
+			const double middle = static_cast<double>(curve[i].position + curve[i + 1].position) / 2.0;
+			const double fraction = std::clamp(
+				gain(event.volume) * engine::curveGain(engine::gainPoints(curve), middle) / g_volumeLineTop, 0.0, 1.0);
+			const double height = place.bottom - place.top;
+			if (std::abs(x - dp(seconds(middle))) <= g_curvePointReach &&
+				std::abs(*y - (place.bottom - (fraction * height))) <= g_curvePointReach)
+				return i;
+			return std::nullopt;
+		}
+		return std::nullopt;
+	}
+
+	void AudioPartEditor::showBendHandle(Rml::Vector2f mouse)
+	{
+		std::pair<uint64_t, std::optional<size_t>> bend{0, std::nullopt};
+		if (m_root)
+		{
+			const auto [seconds, lane] = at(mouse);
+			const auto point = displayPoint(mouse);
+			for (const Event& event : m_events)
+				if (selected(event) && event.lane == lane && event.shownStart <= seconds && seconds <= event.shownEnd)
+					if (const auto found = bendAt(event, point.first, std::nullopt))
+					{
+						bend = {event.id, found};
+						break;
+					}
+		}
+		if (bend == m_bendShown)
+			return;
+		m_bendShown = bend;
+		renderVolumes();
+	}
+
+	std::vector<engine::VolumePoint> AudioPartEditor::sentCurve(
+		uint64_t event, const std::vector<engine::VolumePoint>& read) const
+	{
+		const std::string key = std::to_string(event);
+		const Json* record = m_binding.shown(m_curveSteps, m_read);
+		return record != nullptr && record->contains(key) ? engine::volumeCurveFromJson(record->at(key)) : read;
+	}
+
+	void AudioPartEditor::sendCurve(uint64_t event, const std::vector<engine::VolumePoint>& curve)
+	{
+		const Json points = engine::toJson(curve);
+		m_binding.sendStep(0, m_curveSteps, m_strings.text("undo.changeVolumeCurve"),
+			Json::array(
+				{{{"command", "audioEvent.setVolumeCurve"}, {"parameters", {{"event", event}, {"points", points}}}}}),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && !result.ok())
+					showRefusal(result.error);
+			},
+			{{std::to_string(event), points}});
+	}
+
+	bool AudioPartEditor::nudgeCurvePoints(const engine::SnapGrid& grid, engine::GridType type, int direction)
+	{
+		if (m_curveSelected == 0)
+			return false;
+		const auto found = std::find_if(
+			m_events.begin(), m_events.end(), [this](const Event& each) { return each.id == m_curveSelected; });
+		if (found == m_events.end())
+		{
+			m_curvePoints.clear();
+			m_curveSelected = 0;
+			return false;
+		}
+		const Event& event = *found;
+		std::vector<engine::VolumePoint> curve = sentCurve(event.id, event.volumeCurve);
+		const std::vector<size_t> points = selectedCurvePoints(event.id, curve);
+		if (points.empty())
+			return false;
+		if (!(event.timeRate > 0.0))
+			return true;
+		// A step of the nudge grid at the first selected point, as events nudge by one at the selection's start
+		// (reference manual pp. 258, 400), in the event's clip frames.
+		const int64_t from = samples(
+			event.start + (static_cast<double>(curve[points.front()].position - event.offset) / event.timeRate));
+		const time::Position step = engine::gridStep(type, grid, from);
+		const int64_t to = step.base == time::TimeBase::Linear
+			? from + (direction * step.value)
+			: grid.tempo.toSamples(
+				  grid.tempo.toTicks(from, grid.sampleRate) + (direction * step.value), grid.sampleRate);
+		// The selected points stop together, with the first and last inside the event, as events do.
+		const int64_t frames =
+			std::clamp<int64_t>(std::llround(static_cast<double>(to - from) / grid.sampleRate * event.timeRate),
+				std::min<int64_t>(0, event.offset - curve[points.front()].position),
+				std::max<int64_t>(0, event.offset + event.length - curve[points.back()].position));
+		if (frames == 0)
+			return true;
+		m_curvePoints.clear();
+		for (const size_t i : points)
+		{
+			curve[i].position += frames;
+			m_curvePoints.push_back(curve[i]); // they stay selected for the next nudge
+		}
+		std::stable_sort(curve.begin(), curve.end(),
+			[](const engine::VolumePoint& a, const engine::VolumePoint& b) { return a.position < b.position; });
+		sendCurve(event.id, curve);
+		return true;
+	}
+
+	bool AudioPartEditor::canRemove() const
+	{
+		if (m_curveSelected == 0)
+			return false;
+		const auto found = std::find_if(
+			m_events.begin(), m_events.end(), [this](const Event& each) { return each.id == m_curveSelected; });
+		return found != m_events.end() &&
+			!selectedCurvePoints(found->id, sentCurve(found->id, found->volumeCurve)).empty();
+	}
+
+	void AudioPartEditor::removeSelected()
+	{
+		if (m_curveSelected == 0)
+			return;
+		const auto found = std::find_if(
+			m_events.begin(), m_events.end(), [this](const Event& each) { return each.id == m_curveSelected; });
+		if (found == m_events.end())
+			return;
+		const uint64_t id = found->id;
+		const std::vector<engine::VolumePoint> sent = sentCurve(id, found->volumeCurve);
+		const std::vector<size_t> points = selectedCurvePoints(id, sent);
+		if (points.empty())
+			return;
+		std::vector<engine::VolumePoint> curve;
+		for (size_t i = 0; i < sent.size(); ++i)
+			if (!std::binary_search(points.begin(), points.end(), i))
+				curve.push_back(sent[i]);
+		m_curvePoints.clear();
+		sendCurve(id, curve);
+	}
+
+	// The comp tool's release (p. 228): a click brings the take to the front; a drag comps the pressed lane's range
+	// in the pressed event's part (or the active part), snapped to the project's grid.
+	void AudioPartEditor::compUp(Rml::Vector2f mouse, bool moved)
+	{
+		if (!moved)
+		{
+			if (m_pressed)
+				edit(m_strings.text("undo.toFront"),
+					Json::array({{{"command", "event.toFront"}, {"parameters", {{"events", {m_pressed->id}}}}}}));
+			return;
+		}
+		const double released = at(mouse).first;
+		const int64_t start = samples(std::max(0.0, snap(std::min(m_compStart, released))));
+		const int64_t end = samples(std::max(0.0, snap(std::max(m_compStart, released))));
+		if (end <= start)
+			return;
+		const uint64_t id = m_pressed ? m_pressed->part : m_view.value("activePart", uint64_t{0});
+		const auto part = m_parts.find(id);
+		if (part == m_parts.end() || !part->second.editable)
+			return;
+		edit(m_strings.text("undo.comp"),
+			Json::array({{{"command", "event.comp"},
+				{"parameters",
+					{{"track", part->second.track}, {"part", id}, {"lane", m_compLane}, {"start", start},
+						{"end", end}}}}}));
+	}
+
+	// The time warp tool's release (pp. 1465-1466): Warp Grid makes the musical position the press snapped to play
+	// where the mouse is released; Free Warp inserts a warp marker at the audio under the press that plays there.
+	void AudioPartEditor::timeWarpUp(Rml::Vector2f mouse, bool moved)
+	{
+		const double released = at(mouse).first;
+		if (m_warpMode == WarpMode::Free)
+		{
+			if (!m_pressed)
+				return;
+			edit(m_strings.text("undo.insertWarpMarker"),
+				Json::array({{{"command", "audioEvent.addWarpMarker"},
+					{"parameters",
+						{{"event", m_pressed->id}, {"position", samples(m_warpPress)}, {"to", samples(released)}}}}}));
+			return;
+		}
+		if (!moved)
+			return; // a click warps nothing
+		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
+		edit(m_strings.text("undo.timeWarp"),
+			Json::array({{{"command", "tempo.warp"},
+				{"parameters",
+					{{"position", time.tempo.toTicks(snap(m_warpPress))}, {"to", samples(released)},
+						{"follow", m_warpMode == WarpMode::GridFollow}}}}}));
 	}
 
 	void AudioPartEditor::releaseZoomRectangle(Rml::Event& event)
@@ -1159,8 +2151,44 @@ namespace gnubase::ui
 		}
 		const double start = at(from).first;
 		const double end = at(to).first;
+		const ZoomState before = zoomState();
+		const double oldLaneZoom = m_laneZoom;
+		const double ratio = dpRatio() > 0.0F ? dpRatio() : 1.0;
+		Rml::Element* root = m_root.get();
+		Rml::Element* display = root != nullptr ? root->QuerySelector(".ape-display") : nullptr;
+		Rml::Element* body = root != nullptr ? root->QuerySelector(".ape-body") : nullptr;
+		// With Zoom Tool Standard Mode: Horizontal Zooming Only off, the lanes it spans fill the body's height,
+		// scrolled to its top (p. 101), also while they keep the height they have.
+		const bool vertical = !m_zoomHorizontalOnly && body != nullptr && display != nullptr && to.y > from.y &&
+			body->GetClientHeight() > 0.0F;
+		double laneZoom = oldLaneZoom;
+		double topDp = 0.0;
+		if (vertical)
+		{
+			laneZoom =
+				std::clamp(oldLaneZoom * (body->GetClientHeight() / (to.y - from.y)), g_minLaneZoom, g_maxLaneZoom);
+			topDp = (from.y - display->GetAbsoluteOffset(Rml::BoxArea::Padding).y) / ratio;
+		}
+		bool changed = false;
 		if (end > start)
-			zoomStep(start, 0.0, end - start);
+			changed = showRange(start, 0.0, end - start);
+		if (laneZoom != oldLaneZoom)
+		{
+			changed = true;
+			m_laneZoom = laneZoom;
+			render();
+		}
+		if (vertical)
+		{
+			setLanesScroll(topDp * (laneZoom / oldLaneZoom) * ratio);
+			if (lanesScroll() != before.scrollTop)
+				changed = true;
+		}
+		if (changed)
+		{
+			m_zoomUndo.push_back(before);
+			m_zoomRedo.clear();
+		}
 	}
 
 	void AudioPartEditor::releaseRectangle(Rml::Event& event)
@@ -1181,7 +2209,7 @@ namespace gnubase::ui
 				const uint64_t id = m_pressed->id;
 				for (const Event& each : m_events)
 					if (each.id == id && each.editable)
-						edit("Mute",
+						edit(m_strings.text("undo.mute"),
 							Json::array({{{"command", "event.set"},
 								{"parameters", {{"events", {each.id}}, {"mute", !each.mute}}}}}));
 			}
@@ -1208,7 +2236,7 @@ namespace gnubase::ui
 		if (mute)
 		{
 			if (!ids.empty())
-				edit("Mute",
+				edit(m_strings.text("undo.mute"),
 					Json::array({{{"command", "event.set"}, {"parameters", {{"events", ids}, {"mute", true}}}}}));
 		}
 		else
@@ -1355,8 +2383,10 @@ namespace gnubase::ui
 		const Rml::ElementPtr holder = document->CreateElement("div");
 		holder->SetInnerRML(R"(<menu id="ape-sizing-)" + m_name +
 			R"(">)"
-			R"(<menuitem ape-sizing="normal" checked="">Normal Sizing</menuitem>)"
-			R"(<menuitem ape-sizing="moveContents">Sizing Moves Contents</menuitem></menu>)");
+			R"(<menuitem ape-sizing="normal" checked="" data-i18n="objectSelection.normal">Normal Sizing</menuitem>)"
+			R"(<menuitem ape-sizing="moveContents" data-i18n="objectSelection.moveContents">)"
+			R"(Sizing Moves Contents</menuitem></menu>)");
+		localize(*holder, m_strings);
 		Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 		menu->AddEventListener(Rml::EventId::Click, this);
 		m_sizingMenu = menu->GetObserverPtr();
@@ -1371,19 +2401,24 @@ namespace gnubase::ui
 		const std::string id = "ape-nudge-settings-" + m_name;
 		std::string contents = R"(<menu id=")" + id +
 			R"(">)"
-			R"(<menuitem ape-nudge-link="grid">Link to Grid</menuitem>)"
-			R"(<menuitem ape-nudge-link="primary">Link to Primary Time Format</menuitem><menuseparator/>)";
+			R"(<menuitem ape-nudge-link="grid" data-i18n="nudge.linkGrid">Link to Grid</menuitem>)"
+			R"(<menuitem ape-nudge-link="primary" data-i18n="nudge.linkPrimaryTimeFormat">)"
+			R"(Link to Primary Time Format</menuitem><menuseparator/>)";
 		for (const auto& [format, label] :
-			std::vector<std::pair<const char*, const char*>>{{"barsBeats", "Bars+Beats"}, {"seconds", "Seconds"},
-				{"timecode", "Timecode"}, {"samples", "Samples"}, {"userFrames", "fps (User)"}})
-			contents += std::string(R"(<menuitem ape-nudge-format=")") + format + R"(">)" + label + "</menuitem>";
+			std::vector<std::pair<const char*, const char*>>{{"barsBeats", "timeFormat.barsBeats"},
+				{"seconds", "timeFormat.seconds"}, {"timecode", "timeFormat.timecode"},
+				{"samples", "timeFormat.samples"}, {"userFrames", "timeFormat.userFrames"}})
+			contents += std::string(R"(<menuitem ape-nudge-format=")") + format + R"(">)" +
+				Rml::StringUtilities::EncodeRml(m_strings.text(label)) + "</menuitem>";
 		contents += "<menuseparator/>";
 		for (const auto& [step, label] : g_nudgeSteps)
-			contents += std::string(R"(<menuitem ape-nudge-grid=")") + step + R"(">)" + label + "</menuitem>";
+			contents += std::string(R"(<menuitem ape-nudge-grid=")") + step + R"(">)" +
+				Rml::StringUtilities::EncodeRml(m_strings.text(label)) + "</menuitem>";
 		const Rml::ElementPtr holder = document->CreateElement("div");
 		holder->SetInnerRML(contents + "</menu>");
 		Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 		menu->AddEventListener(Rml::EventId::Click, this);
+		localize(*menu, m_strings);
 		m_nudgeMenu = menu->GetObserverPtr();
 		root->QuerySelector(".ape-nudge-settings")->SetAttribute("menu", id);
 	}
@@ -1398,8 +2433,11 @@ namespace gnubase::ui
 		const Rml::ElementPtr holder = document->CreateElement("div");
 		holder->SetInnerRML(R"(<menu id=")" + id +
 			R"(">)"
-			R"(<menuitem ape-solo-mode="allParts" checked="">Solo All Parts</menuitem>)"
-			R"(<menuitem ape-solo-mode="editingMode">Solo follows 'Part Editing Mode'</menuitem></menu>)");
+			R"(<menuitem ape-solo-mode="allParts" checked="" data-i18n="keyEditor.soloAllParts">)"
+			R"(Solo All Parts</menuitem>)"
+			R"(<menuitem ape-solo-mode="editingMode" data-i18n="keyEditor.soloFollowsMode">)"
+			R"(Solo follows 'Part Editing Mode'</menuitem></menu>)");
+		localize(*holder, m_strings);
 		Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 		menu->AddEventListener(Rml::EventId::Click, this);
 		m_soloMenu = menu->GetObserverPtr();
@@ -1420,6 +2458,26 @@ namespace gnubase::ui
 				else
 					item->RemoveAttribute("checked");
 			}
+	}
+
+	void AudioPartEditor::makeWarpMenu()
+	{
+		const Rml::Element* root = m_root.get();
+		Rml::ElementDocument* document = root != nullptr ? root->GetOwnerDocument() : nullptr;
+		if (document == nullptr)
+			return;
+		const std::string id = "ape-time-warp-menu-" + m_name;
+		const Rml::ElementPtr holder = document->CreateElement("div");
+		holder->SetInnerRML(R"(<menu id=")" + id +
+			R"(">)"
+			R"(<menuitem ape-warp-mode="warpGrid" data-i18n="warpMode.warpGrid" checked="">Warp Grid</menuitem>)"
+			R"(<menuitem ape-warp-mode="warpGridFollow" data-i18n="warpMode.warpGridFollow">)"
+			R"(Warp Grid (musical events follow)</menuitem>)"
+			R"(<menuitem ape-warp-mode="freeWarp" data-i18n="warpMode.freeWarp">Free Warp</menuitem></menu>)");
+		Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
+		menu->AddEventListener(Rml::EventId::Click, this);
+		localize(*menu, m_strings);
+		m_warpMenu = menu->GetObserverPtr();
 	}
 
 	void AudioPartEditor::makeSnapMenus()
@@ -1541,9 +2599,318 @@ namespace gnubase::ui
 					{"format", engine::gridFormatName(m_gridMenuFormat.value_or(m_nudgeSnap->format))}});
 	}
 
+	void AudioPartEditor::setPlaybackPosition(std::function<int64_t()> read)
+	{
+		m_playbackPosition = std::move(read);
+		m_position.reset();
+		if (m_playing && m_playbackPosition && m_root)
+			m_position = m_binding.watch<int64_t>(
+				m_root.get(), m_playbackPosition, [this](const int64_t& sample) { moveCursor(sample); });
+	}
+
 	void AudioPartEditor::followTransport(const Json& status)
 	{
-		m_cursor = status.value("position", int64_t{0});
+		m_playing = status.value("playing", false);
+		moveCursor(status.value("position", int64_t{0}));
+		if (!m_playing || !m_playbackPosition)
+			m_position.reset();
+		else if (!m_position && m_root)
+			m_position = m_binding.watch<int64_t>(
+				m_root.get(), m_playbackPosition, [this](const int64_t& sample) { moveCursor(sample); });
+		if (!m_playing && std::exchange(m_autoScrollSuspended, false))
+			showAutoScroll();
+	}
+
+	void AudioPartEditor::moveCursor(int64_t sample)
+	{
+		m_cursor = sample;
+		placeCursor();
+		followCursor();
+	}
+
+	void AudioPartEditor::placeCursor()
+	{
+		Rml::Element* cursor = m_root ? m_root->QuerySelector(".ape-display .project-cursor") : nullptr;
+		if (cursor == nullptr)
+			return;
+		if (m_parts.empty() || m_project.empty() || !m_project.contains("sampleRate"))
+		{
+			setClass(cursor, "off", true);
+			return;
+		}
+		const double seconds = static_cast<double>(m_cursor) / m_project.at("sampleRate").get<double>();
+		const double at = (seconds - m_zoom.from()) / m_zoom.length();
+		setClass(cursor, "off", at < 0.0 || at > 1.0);
+		cursor->SetProperty(Rml::PropertyId::Left, percent(at * 100.0));
+	}
+
+	void AudioPartEditor::followCursor()
+	{
+		if (m_parts.empty() || !m_autoScroll.on() || m_autoScrollSuspended || !m_playing)
+			return;
+		if (m_project.empty() || !m_project.contains("sampleRate"))
+			return;
+		const double cursor = static_cast<double>(m_cursor) / m_project.at("sampleRate").get<double>();
+		const double length = m_zoom.length();
+		if (m_autoScroll.mode() == AutoScrollMode::Stationary)
+			showRange(cursor, 0.5, length);
+		else if (cursor < m_zoom.from() || cursor >= m_zoom.to())
+			showRange(cursor, 0.0, length);
+	}
+
+	void AudioPartEditor::suspendAutoScroll()
+	{
+		if (!m_autoScroll.on() || !m_autoScroll.suspendWhenEditing() || !m_playing)
+			return;
+		m_autoScrollSuspended = true;
+		showAutoScroll();
+	}
+
+	void AudioPartEditor::toggleAutoScroll()
+	{
+		m_autoScroll.setOn(std::exchange(m_autoScrollSuspended, false) || !m_autoScroll.on());
+		showAutoScroll();
+		followCursor();
+	}
+
+	void AudioPartEditor::chooseAutoScroll(const std::string& choice)
+	{
+		if (choice == "on")
+		{
+			toggleAutoScroll();
+			return;
+		}
+		if (choice == "suspend")
+			m_autoScroll.setSuspendWhenEditing(!m_autoScroll.suspendWhenEditing());
+		else
+			m_autoScroll.setMode(choice == "stationary" ? AutoScrollMode::Stationary : AutoScrollMode::Page);
+		showAutoScroll();
+		followCursor();
+	}
+
+	void AudioPartEditor::showAutoScroll()
+	{
+		if (!m_root)
+			return;
+		setClass(m_root->QuerySelector(".ape-auto-scroll"), "checked", m_autoScroll.on());
+		setClass(m_root->QuerySelector(".ape-auto-scroll"), "suspended", m_autoScrollSuspended);
+		Rml::ElementDocument* document = m_root->GetOwnerDocument();
+		const Rml::Element* menu =
+			document != nullptr ? document->GetElementById("ape-auto-scroll-menu-" + m_name) : nullptr;
+		if (menu == nullptr)
+			return;
+		const std::string mode = m_autoScroll.mode() == AutoScrollMode::Stationary ? "stationary" : "page";
+		for (int i = 0; i < menu->GetNumChildren(); ++i)
+		{
+			Rml::Element* item = menu->GetChild(i);
+			if (!item->HasAttribute("ape-auto-scroll"))
+				continue;
+			const std::string name = attribute(*item, "ape-auto-scroll");
+			setChecked(item, name == "suspend" ? m_autoScroll.suspendWhenEditing() : name == mode);
+		}
+	}
+
+	void AudioPartEditor::makeAutoScrollMenu()
+	{
+		Rml::Element* root = m_root.get();
+		Rml::ElementDocument* document = root != nullptr ? root->GetOwnerDocument() : nullptr;
+		if (document == nullptr)
+			return;
+		const std::string id = "ape-auto-scroll-menu-" + m_name;
+		const Rml::ElementPtr holder = document->CreateElement("div");
+		holder->SetInnerRML(R"(<menu id=")" + id +
+			R"(">)"
+			R"(<menuitem ape-auto-scroll="page" data-i18n="autoScroll.page">Page Scroll</menuitem>)"
+			R"(<menuitem ape-auto-scroll="stationary" data-i18n="autoScroll.stationaryCursor">)"
+			R"(Stationary Cursor</menuitem><menuseparator/>)"
+			R"(<menuitem ape-auto-scroll="suspend" data-i18n="autoScroll.suspendWhenEditing">)"
+			R"(Suspend Auto-Scroll when Editing</menuitem></menu>)");
+		Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
+		menu->AddEventListener(Rml::EventId::Click, this);
+		localize(*menu, m_strings);
+		m_autoScrollMenu = menu->GetObserverPtr();
+		if (Rml::Element* button = root->QuerySelector(".ape-auto-scroll-settings"))
+			button->SetAttribute("menu", id);
+	}
+
+	void AudioPartEditor::makeZoomPresetsMenu()
+	{
+		Rml::Element* root = m_root.get();
+		Rml::ElementDocument* document = root != nullptr ? root->GetOwnerDocument() : nullptr;
+		if (document == nullptr)
+			return;
+		const std::string id = "ape-zoom-presets-menu-" + m_name;
+		const Rml::ElementPtr holder = document->CreateElement("div");
+		holder->SetInnerRML(R"(<menu id=")" + id +
+			R"(" data-i18n-help="help.audioPartEditor.zoomPresetsMenu">)"
+			R"(<menuitem ape-zoom-action="full" data-i18n="zoomPresets.full"/>)"
+			R"(<menuseparator/>)"
+			R"(<menuitem ape-zoom-action="add" data-i18n="zoomPresets.add"/>)"
+			R"(<menuitem ape-zoom-action="organize" data-i18n="zoomPresets.organize"/></menu>)");
+		Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
+		menu->AddEventListener(Rml::EventId::Click, this);
+		localize(*menu, m_strings);
+		m_zoomPresetsMenu = menu->GetObserverPtr();
+		if (Rml::Element* button = root->QuerySelector(".ape-zoom-presets"))
+			button->SetAttribute("menu", id);
+	}
+
+	void AudioPartEditor::requestZoomPresets()
+	{
+		m_binding.send("settings.get", {{"key", "ui.zoomPresets"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok() || m_zoomPresetsKnown)
+					return;
+				m_zoomPresets = result.value.at("value");
+				m_zoomPresetsKnown = true;
+				showZoomPresets();
+			});
+	}
+
+	void AudioPartEditor::showZoomPresets()
+	{
+		Rml::Element* menu = m_zoomPresetsMenu.get();
+		if (menu == nullptr)
+			return;
+		for (int i = menu->GetNumChildren() - 1; i >= 0; --i)
+			if (Rml::Element* child = menu->GetChild(i); child != nullptr && child->HasAttribute("ape-zoom-preset"))
+				menu->RemoveChild(child);
+		Rml::Element* full = nullptr;
+		for (int i = 0; i < menu->GetNumChildren() && full == nullptr; ++i)
+			if (Rml::Element* child = menu->GetChild(i); attribute(*child, "ape-zoom-action") == "full")
+				full = child;
+		Rml::ElementDocument* document = menu->GetOwnerDocument();
+		if (full == nullptr || document == nullptr)
+			return;
+		for (const Json& preset : m_zoomPresets)
+		{
+			const auto name = preset.at("name").get<std::string>();
+			Rml::ElementPtr item = document->CreateElement("menuitem");
+			item->SetAttribute("ape-zoom-preset", name);
+			item->SetAttribute("data-i18n-user", "");
+			item->SetInnerRML(Rml::StringUtilities::EncodeRml(name));
+			menu->InsertBefore(std::move(item), full);
+		}
+	}
+
+	bool AudioPartEditor::applyZoomPreset(const std::string& name)
+	{
+		const auto preset = std::find_if(
+			m_zoomPresets.begin(), m_zoomPresets.end(), [&name](const Json& each) { return each.at("name") == name; });
+		if (preset == m_zoomPresets.end())
+			return false;
+		zoomStep(m_zoom.from(), 0.0, preset->at("seconds").get<double>());
+		return true;
+	}
+
+	void AudioPartEditor::addZoomPreset(const std::string& name)
+	{
+		const double seconds = m_zoom.length();
+		Json presets = Json::array();
+		for (const Json& preset : m_zoomPresets)
+			if (preset.at("name") != name)
+				presets.push_back(preset);
+		presets.push_back({{"name", name}, {"seconds", seconds}});
+		m_zoomPresets = std::move(presets);
+		m_zoomPresetsKnown = true;
+		m_binding.send("zoom.savePreset", {{"name", name}, {"seconds", seconds}});
+		showZoomPresets();
+	}
+
+	void AudioPartEditor::openZoomPresetDialog(const char* file)
+	{
+		if (m_zoomPresetDialog)
+			return;
+		const Rml::Element* root = m_root.get();
+		const Rml::ElementDocument* owner = root != nullptr ? root->GetOwnerDocument() : nullptr;
+		Rml::Context* context = root != nullptr ? root->GetContext() : nullptr;
+		if (owner == nullptr || context == nullptr)
+			return;
+		const std::string path =
+			std::filesystem::u8path(owner->GetSourceURL()).replace_filename(file).generic_u8string();
+		Rml::ElementDocument* dialog = context->LoadDocument(path);
+		if (dialog == nullptr)
+		{
+			logging::warning("The audio part editor can't open the dialog {}", path);
+			return;
+		}
+		if (Rml::Element* list = dialog->GetElementById("zoom-presets-list"))
+		{
+			m_organizedPresets = m_zoomPresets;
+			list->SetInnerRML(presetdialog::rows(m_organizedPresets, m_strings.text("common.delete")));
+		}
+		dialog->AddEventListener(Rml::EventId::Click, this);
+		dialog->Show(Rml::ModalFlag::Modal);
+		m_zoomPresetDialog = dialog->GetObserverPtr();
+	}
+
+	void AudioPartEditor::showRefusal(const std::string& error)
+	{
+		logging::warning("An edit in the audio part editor failed: {}", error);
+		if (Rml::Element* refusal = m_refusal.get())
+			refusal->SetAttribute("text", error);
+	}
+
+	void AudioPartEditor::zoomPresetMenuClick(Rml::Element& target)
+	{
+		if (target.HasAttribute("ape-zoom-preset"))
+		{
+			applyZoomPreset(attribute(target, "ape-zoom-preset"));
+			return;
+		}
+		const std::string action = attribute(target, "ape-zoom-action");
+		if (action == "full")
+			zoom("full");
+		else if (action == "add")
+			openZoomPresetDialog("zoom-preset.rml");
+		else if (action == "organize")
+			openZoomPresetDialog("zoom-presets.rml");
+	}
+
+	void AudioPartEditor::zoomPresetDialogClick(Rml::Event& event)
+	{
+		Rml::Element* dialog = event.GetCurrentElement();
+		Rml::Element* target = event.GetTargetElement();
+		if (presetdialog::resultOf(target) != "ok")
+		{
+			// A row's Delete button marks the row deleted, for the dialog's style sheet to hide it.
+			if (const Rml::Element* button = closestTag(target, "button"))
+				if (Rml::Element* row = button->GetParentNode(); row != nullptr && row->IsClassSet("preset"))
+					row->SetClass("deleted", true);
+			return;
+		}
+		if (Rml::Element* name = dialog != nullptr ? dialog->GetElementById("zoom-preset-name") : nullptr)
+		{
+			if (const std::string text = presetdialog::valueOf(name); !text.empty())
+				addZoomPreset(text);
+		}
+		else if (Rml::Element* list = dialog != nullptr ? dialog->GetElementById("zoom-presets-list") : nullptr)
+		{
+			// The presets that weren't deleted, renamed as typed, from the presets the dialog listed. One command
+			// applies them to the settings file together: a swap or a chain works, and a refusal changes nothing.
+			presetdialog::Changes changes = presetdialog::read(*list, m_organizedPresets);
+			if (!changes.any())
+				return;
+			m_zoomPresets = std::move(changes.presets);
+			m_zoomPresetsKnown = true;
+			showZoomPresets();
+			Json removeJson = Json::array();
+			for (const std::string& presetName : changes.removed)
+				removeJson.push_back(presetName);
+			Json renameJson = Json::object();
+			for (const auto& [from, to] : changes.renamed)
+				renameJson[from] = to;
+			m_binding.send("zoom.applyPresets", {{"remove", std::move(removeJson)}, {"rename", std::move(renameJson)}},
+				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+				{
+					if (alive.expired() || result.ok())
+						return;
+					showRefusal(result.error);
+					m_zoomPresetsKnown = false;
+					requestZoomPresets();
+				});
+		}
 	}
 
 	engine::GridFormat AudioPartEditor::nudgeFormat() const
@@ -1657,18 +3024,25 @@ namespace gnubase::ui
 		}
 	}
 
-	bool AudioPartEditor::canNudge() const
+	bool AudioPartEditor::canNudge(const std::string& action) const
 	{
+		if (m_range)
+			return true;
+		if (action == "topUp" || action == "topDown" || action == "bottomUp" || action == "bottomDown")
+			return false;
 		const std::vector<const Event*> events = selectedEvents();
 		return std::any_of(events.begin(), events.end(), [](const Event* each) { return each->editable; });
 	}
 
 	std::optional<std::string> AudioPartEditor::nudgeAction(const std::string& command)
 	{
-		// The Nudge category's key commands (p. 1567), each with the toolbar button of the same name.
-		static constexpr std::array<std::pair<const char*, const char*>, 6> commands = {
+		// The Nudge category's key commands (p. 1567), each with the toolbar button of the same name. The top and
+		// bottom nudges of the selection range (p. 289) have no button.
+		static constexpr std::array<std::pair<const char*, const char*>, 10> commands = {
 			{{"edit.nudgeStartLeft", "startLeft"}, {"edit.nudgeStartRight", "startRight"}, {"edit.nudgeLeft", "left"},
-				{"edit.nudgeRight", "right"}, {"edit.nudgeEndLeft", "endLeft"}, {"edit.nudgeEndRight", "endRight"}}};
+				{"edit.nudgeRight", "right"}, {"edit.nudgeEndLeft", "endLeft"}, {"edit.nudgeEndRight", "endRight"},
+				{"edit.nudgeTopUp", "topUp"}, {"edit.nudgeTopDown", "topDown"}, {"edit.nudgeBottomUp", "bottomUp"},
+				{"edit.nudgeBottomDown", "bottomDown"}}};
 		for (const auto& [id, action] : commands)
 			if (command == id)
 				return action;
@@ -1680,15 +3054,29 @@ namespace gnubase::ui
 		setClass(m_root ? m_root->QuerySelector(".ape-audition") : nullptr, "checked", m_auditioning);
 	}
 
-	// The Audition button (p. 700): the section from the first to the last selected event, on every track that has a
-	// selected event; with no event selected, from the project cursor to the end of the active part. A second click
-	// ends it, and so does the engine at the section's end (audition.changed), which unchecks the button.
+	// The Audition button (p. 700): the selection range if there is one, on the tracks of the events on its lanes;
+	// else the section from the first to the last selected event, on every track that has a selected event; else
+	// from the project cursor to the end of the active part. A second click ends it, and so does the engine at the
+	// section's end (audition.changed), which unchecks the button.
 	void AudioPartEditor::audition()
 	{
 		if (m_auditioning)
 		{
 			m_binding.send("audition.stop");
 			return;
+		}
+		if (m_range && m_range->end > m_range->start)
+		{
+			std::vector<uint64_t> tracks;
+			for (const Event& each : m_events)
+				if (each.lane >= m_range->topLane && each.lane <= m_range->bottomLane &&
+					std::find(tracks.begin(), tracks.end(), each.track) == tracks.end())
+					tracks.push_back(each.track);
+			if (!tracks.empty())
+			{
+				startAudition(tracks, samples(m_range->start), samples(m_range->end));
+				return;
+			}
 		}
 		const std::vector<const Event*> events = selectedEvents();
 		if (!events.empty())
@@ -1725,6 +3113,8 @@ namespace gnubase::ui
 		m_auditionTrack = tracks.front(); // the result names the first of several
 		renderAudition();
 		Json parameters = {{"position", position}, {"end", end}};
+		if (m_auditionLoop)
+			parameters["loop"] = true;
 		if (tracks.size() == 1)
 			parameters["track"] = tracks.front();
 		else
@@ -1746,13 +3136,6 @@ namespace gnubase::ui
 	{
 		if (!m_nudge || !m_nudgeSnap)
 			return;
-		const std::vector<const Event*> events = selectedEvents();
-		Json ids = Json::array();
-		for (const Event* each : events)
-			if (each->editable)
-				ids.push_back(each->id);
-		if (ids.empty())
-			return;
 		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
 		engine::SnapGrid grid;
 		grid.tempo = time.tempo;
@@ -1765,6 +3148,70 @@ namespace gnubase::ui
 		const engine::GridType type = m_nudge->source == engine::NudgeGridSource::SnapGrid
 			? m_nudgeSnap->grid()
 			: m_nudge->grids.at(static_cast<size_t>(nudgeFormat()));
+		// With the Range Selection tool's range, the nudges move it and its edges, and the top and bottom nudges
+		// take a lane in or out, without its contents (reference manual pp. 288-290); the range adds no undo step.
+		if (m_range)
+		{
+			Range range = *m_range;
+			if (action == "topUp" || action == "topDown" || action == "bottomUp" || action == "bottomDown")
+			{
+				const int most = std::max(0, lanes() - 1);
+				if (action == "topUp")
+					range.topLane = std::max(0, range.topLane - 1);
+				else if (action == "topDown")
+					range.topLane = std::min(range.bottomLane, range.topLane + 1);
+				else if (action == "bottomUp")
+					range.bottomLane = std::max(range.topLane, range.bottomLane - 1);
+				else
+					range.bottomLane = std::min(most, range.bottomLane + 1);
+			}
+			else
+			{
+				const bool left = action == "left" || action == "startLeft" || action == "endLeft";
+				const bool move = action == "left" || action == "right";
+				const bool end = action == "endLeft" || action == "endRight";
+				const time::Position step = engine::gridStep(type, grid, samples(end ? range.end : range.start));
+				if (step.value != 0)
+				{
+					const auto moved = [&](double at)
+					{
+						if (step.base == time::TimeBase::Musical)
+							return time.tempo.toSeconds(
+								std::max<int64_t>(0, time.tempo.toTicks(at) + (left ? -step.value : step.value)));
+						return static_cast<double>(
+								   std::max<int64_t>(0, samples(at) + (left ? -step.value : step.value))) /
+							time.sampleRate;
+					};
+					if (move)
+					{
+						const double length = range.end - range.start;
+						range.start = moved(range.start);
+						range.end = range.start + length;
+					}
+					else if (end)
+					{
+						range.end = std::max(moved(range.end), range.start);
+					}
+					else
+					{
+						range.start = std::min(moved(range.start), range.end);
+					}
+				}
+			}
+			m_range = range;
+			renderRange();
+			return;
+		}
+		if (action == "left" || action == "right")
+			if (nudgeCurvePoints(grid, type, action == "left" ? -1 : 1))
+				return;
+		const std::vector<const Event*> events = selectedEvents();
+		Json ids = Json::array();
+		for (const Event* each : events)
+			if (each->editable)
+				ids.push_back(each->id);
+		if (ids.empty())
+			return;
 		time::Position step = engine::gridStep(type, grid, samples(events.front()->start));
 		const bool left = action == "left" || action == "startLeft" || action == "endLeft";
 		const bool move = action == "left" || action == "right";
@@ -1784,7 +3231,8 @@ namespace gnubase::ui
 			parameters["mode"] = m_sizingMode;
 			parameters["zeroCrossing"] = zeroCrossing();
 		}
-		edit("Nudge", Json::array({{{"command", move ? "event.move" : "event.resize"}, {"parameters", parameters}}}));
+		edit(m_strings.text("undo.nudge"),
+			Json::array({{{"command", move ? "event.move" : "event.resize"}, {"parameters", parameters}}}));
 	}
 
 	// The ruler shares the display's seconds and width, including when a scrollbar takes room from the lanes. Only
@@ -1827,7 +3275,30 @@ namespace gnubase::ui
 			borders->SetProperty(Rml::PropertyId::Left, dp(left / dpRatio()));
 			borders->SetProperty(Rml::PropertyId::Right, dp(right / dpRatio()));
 		}
+		if (Rml::Element* loop = root->QuerySelector(".ape-track-loop"))
+		{
+			loop->SetProperty(Rml::PropertyId::Left, dp(left / dpRatio()));
+			loop->SetProperty(Rml::PropertyId::Right, dp(right / dpRatio()));
+		}
 		renderPartBorders();
+		renderTrackLoop();
+	}
+
+	// The independent track loop in the ruler (reference manual pp. 697, 1142): a bar along its upper edge, as far as
+	// it lies in the stretch shown, which the theme colors apart from the project's locators.
+	void AudioPartEditor::renderTrackLoop()
+	{
+		Rml::Element* loop = m_root ? m_root->QuerySelector(".ruler-track-loop") : nullptr;
+		if (loop == nullptr)
+			return;
+		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
+		const double start = time.tempo.toSeconds(m_view.value("trackLoopStart", int64_t{0}));
+		const double end = time.tempo.toSeconds(m_view.value("trackLoopEnd", int64_t{0}));
+		const double left = std::clamp((start - m_zoom.from()) / m_zoom.length(), 0.0, 1.0);
+		const double right = std::clamp((end - m_zoom.from()) / m_zoom.length(), 0.0, 1.0);
+		setClass(loop, "shown", m_view.value("trackLoop", false) && right > left);
+		loop->SetProperty(Rml::PropertyId::Left, percent(left * 100.0));
+		loop->SetProperty(Rml::PropertyId::Width, percent((right - left) * 100.0));
 	}
 
 	// Show Part Borders (p. 695): the other parts' events grayed out (the .part-borders class, with each event's
@@ -1848,16 +3319,35 @@ namespace gnubase::ui
 					name = each.at("name").get<std::string>();
 		for (const char* edge : {"start", "end"})
 		{
+			const bool start = edge[0] == 's';
 			Rml::Element* border = root->QuerySelector(std::string(".ape-part-border[edge=") + edge + "]");
 			if (border == nullptr)
 				continue;
 			double at = 0.0;
 			if (part != m_parts.end())
-				at = edge[0] == 's' ? part->second.start : part->second.end;
+				at = start ? part->second.start : part->second.end;
+			// The dragged one stays in view: at the display's edge while the mouse is beyond it.
+			if (m_dragged && m_draggedPart == active && m_gesture == (start ? Gesture::PartStart : Gesture::PartEnd))
+				at = std::clamp(partEdgeAt(m_draggedTo), m_zoom.from(), m_zoom.to());
 			setClass(border, "hidden", part == m_parts.end() || at < m_zoom.from() || at > m_zoom.to());
 			border->SetInnerRML(Rml::StringUtilities::EncodeRml(name));
 			border->SetProperty(Rml::PropertyId::Left, percent((at - m_zoom.from()) / m_zoom.length() * 100.0));
 		}
+	}
+
+	bool AudioPartEditor::draggingBorder() const
+	{
+		return m_gesture == Gesture::PartStart || m_gesture == Gesture::PartEnd;
+	}
+
+	// Where the dragged part border goes for the mouse, snapped, not past the part's other edge.
+	double AudioPartEditor::partEdgeAt(Rml::Vector2f mouse) const
+	{
+		const double to = std::max(0.0, snap(at(mouse).first - m_resizeGrab, m_partEdge));
+		const auto part = m_parts.find(m_draggedPart);
+		if (part == m_parts.end())
+			return to;
+		return m_gesture == Gesture::PartStart ? std::min(to, part->second.end) : std::max(to, part->second.start);
 	}
 
 	const AudioPartEditor::Event* AudioPartEditor::eventOf(Rml::Element* element) const
@@ -1909,7 +3399,7 @@ namespace gnubase::ui
 		const float width = std::max(display->GetBox().GetSize(Rml::BoxArea::Padding).x, 1.0F);
 		const double x = (mouse.x - origin.x) / width;
 		const double y = (mouse.y - origin.y) / dpRatio();
-		return {m_zoom.from() + (x * m_zoom.length()), std::max(0, static_cast<int>(std::floor(y / g_laneHeight)))};
+		return {m_zoom.from() + (x * m_zoom.length()), std::max(0, static_cast<int>(std::floor(y / laneHeight())))};
 	}
 
 	bool AudioPartEditor::zeroCrossing() const
@@ -1941,7 +3431,8 @@ namespace gnubase::ui
 		target.range = std::llround(time.sampleRate / 10.0); // as snap.position's default
 		for (const Event& event : m_events)
 		{
-			if (selected(event) || event.outside)
+			// The selected events move in a move or resize; a part border's drag leaves them where they are.
+			if ((selected(event) && !draggingBorder()) || event.outside)
 				continue;
 			target.magnets.push_back(samples(event.shownStart));
 			target.magnets.push_back(samples(event.shownEnd));
@@ -1968,6 +3459,12 @@ namespace gnubase::ui
 	void AudioPartEditor::select(std::vector<uint64_t> events)
 	{
 		m_selection = std::move(events);
+		if (m_curveSelected != 0 &&
+			std::find(m_selection.begin(), m_selection.end(), m_curveSelected) == m_selection.end())
+		{
+			m_curveSelected = 0;
+			m_curvePoints.clear();
+		}
 		render(); // at once; editor.changed confirms it
 		++m_selecting;
 		m_binding.send("editor.set", {{"editor", m_name}, {"eventSelection", m_selection}},
@@ -1990,15 +3487,48 @@ namespace gnubase::ui
 			m_binding.send("history.transaction", {{"description", description}, {"commands", std::move(commands)}});
 	}
 
-	// Edits on the info line go to every selected event, by as much as the first one's value changes.
+	// Edits on the info line go to every selected event, by as much as the first one's value changes. With a range,
+	// they change its start, end or length instead (reference manual pp. 287-288), as the project window's info line
+	// does; a start past the end or an end before the start is refused and the range stays as it was.
 	void AudioPartEditor::editInfo(const std::string& field, const std::string& text)
 	{
+		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
+		const TimeFormat format = rulerFormat();
+		if (m_range)
+		{
+			if (field != "start" && field != "end" && field != "length")
+				return;
+			Range range = *m_range;
+			if (field == "length")
+			{
+				const std::optional<double> length = parseLength(format, text, range.start, time);
+				if (!length)
+					return;
+				range.end = range.start + std::max(0.0, *length);
+			}
+			else
+			{
+				const std::optional<double> seconds = parseTime(format, text, time);
+				if (!seconds)
+				{
+					renderRange();
+					return;
+				}
+				if (field == "start" ? *seconds < 0.0 || *seconds > range.end : *seconds < range.start)
+				{
+					renderRange();
+					return;
+				}
+				(field == "start" ? range.start : range.end) = *seconds;
+			}
+			m_range = range;
+			renderRange();
+			return;
+		}
 		const std::vector<const Event*> events = selectedEvents();
 		if (events.empty())
 			return;
 		const Event& first = *events.front();
-		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
-		const TimeFormat format = rulerFormat();
 		Json ids = Json::array();
 		for (const Event* each : events)
 			ids.push_back(each->id);
@@ -2014,7 +3544,7 @@ namespace gnubase::ui
 					{"parameters",
 						{{"event", each->id},
 							{"volume", std::clamp(each->volume + typed - first.volume, -144.0, 6.0)}}}});
-			edit("Change volume", std::move(commands));
+			edit(m_strings.text("undo.changeVolume"), std::move(commands));
 			return;
 		}
 		std::optional<double> seconds;
@@ -2030,11 +3560,11 @@ namespace gnubase::ui
 		if (!seconds)
 			return;
 		if (field == "start")
-			edit("Move",
+			edit(m_strings.text("undo.move"),
 				Json::array({{{"command", "event.move"},
 					{"parameters", {{"events", ids}, {"delta", samples(*seconds) - samples(first.start)}}}}}));
 		else
-			edit("Resize",
+			edit(m_strings.text("undo.resize"),
 				Json::array({{{"command", "event.resize"},
 					{"parameters",
 						{{"events", ids}, {"edge", "end"}, {"delta", samples(*seconds) - samples(first.end)}}}}}));
@@ -2042,6 +3572,11 @@ namespace gnubase::ui
 
 	void AudioPartEditor::ProcessEvent(Rml::Event& event)
 	{
+		if (event.GetId() == Rml::EventId::Click && event.GetCurrentElement() == m_zoomPresetDialog.get())
+		{
+			zoomPresetDialogClick(event);
+			return;
+		}
 		const Rml::Element* target = event.GetTargetElement();
 		if (target == nullptr || m_view.empty())
 			return;
@@ -2076,6 +3611,10 @@ namespace gnubase::ui
 					renderRectangle();
 				}
 			}
+			else if (m_tool == AudioPartTool::Draw && m_gesture == Gesture::None)
+			{
+				showBendHandle({event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)});
+			}
 			break;
 		case Rml::EventId::Mouseout:
 			if (rectangleGesture() && target == m_document.get())
@@ -2097,6 +3636,11 @@ namespace gnubase::ui
 			doubleClick(event);
 			break;
 		case Rml::EventId::Click:
+			if (event.GetCurrentElement() == m_zoomPresetsMenu.get())
+			{
+				zoomPresetMenuClick(*event.GetTargetElement());
+				break;
+			}
 			if (target->HasAttribute("ape-sizing"))
 			{
 				const std::string mode = attribute(*target, "ape-sizing");
@@ -2139,18 +3683,47 @@ namespace gnubase::ui
 			{
 				audition();
 			}
+			else if (Rml::Element* loop = withAttribute(event.GetTargetElement(), "ape-audition-loop", m_root.get()))
+			{
+				m_auditionLoop = !m_auditionLoop;
+				setClass(loop, "checked", m_auditionLoop);
+			}
+			if (withAttribute(event.GetTargetElement(), "ape-link-cursors", m_root.get()) != nullptr)
+			{
+				// Independent Track Loop rules out Link Project and Lower Zone Editor Cursors (pp. 694, 697).
+				if (!m_view.value("trackLoop", false) && m_linkToggle)
+					m_linkToggle();
+			}
+			if (const Rml::Element* button = withAttribute(event.GetTargetElement(), "setting", m_root.get());
+				button != nullptr && attribute(*button, "setting") == "trackLoop")
+				m_binding.send("editor.set", {{"editor", m_name}, {"trackLoop", !m_view.value("trackLoop", false)}});
 			if (event.GetCurrentElement() == m_nudgeMenu.get())
 				nudgeSetting(*event.GetTargetElement());
 			if (event.GetCurrentElement() == m_snapTypeMenu.get() || event.GetCurrentElement() == m_gridTypeMenu.get())
 				snapSetting(*event.GetTargetElement());
+			if (withAttribute(event.GetTargetElement(), "ape-combine-selection", m_root.get()) != nullptr)
+				toggleCombineSelection();
 			if (withAttribute(event.GetTargetElement(), "ape-solo", m_root.get()) != nullptr)
 				m_binding.send("editor.set", {{"editor", m_name}, {"soloEditor", !m_view.value("soloEditor", false)}});
 			if (event.GetCurrentElement() == m_soloMenu.get() && target->HasAttribute("ape-solo-mode"))
 				m_binding.send(
 					"editor.set", {{"editor", m_name}, {"soloEditorMode", attribute(*target, "ape-solo-mode")}});
+			if (event.GetCurrentElement() == m_warpMenu.get() && target->HasAttribute("ape-warp-mode"))
+				for (size_t i = 0; i < g_warpModes.size(); ++i)
+					if (attribute(*target, "ape-warp-mode") == g_warpModes[i])
+					{
+						setWarpMode(static_cast<WarpMode>(i));
+						setTool(AudioPartTool::TimeWarp);
+					}
+			if (event.GetCurrentElement() == m_autoScrollMenu.get() && target->HasAttribute("ape-auto-scroll"))
+				chooseAutoScroll(attribute(*target, "ape-auto-scroll"));
+			else if (const Rml::Element* scroll =
+						 withAttribute(event.GetTargetElement(), "ape-auto-scroll", m_root.get()))
+				chooseAutoScroll(attribute(*scroll, "ape-auto-scroll"));
 			if (target->IsClassSet("ape-part-borders-toggle"))
 			{
 				m_partBorders = !m_partBorders;
+				setRange();
 				render();
 			}
 			if (target->IsClassSet("ape-info-toggle"))
@@ -2179,6 +3752,18 @@ namespace gnubase::ui
 		case Rml::EventId::Change:
 			if (target->IsClassSet("ape-audition-volume")) // decibels, 0 at the top
 				m_auditionLevel = std::pow(10.0, event.GetParameter<float>("value", 0.0F) / 20.0);
+			if (target->HasAttribute("loop-field"))
+			{
+				if (std::optional<Json> loop =
+						typedTrackLoop(attribute(*target, "loop-field"), event.GetParameter<Rml::String>("value", ""),
+							projectTime(m_project, m_userFrames.framesPerSecond()), rulerFormat()))
+				{
+					Json parameters = std::move(*loop);
+					parameters["editor"] = m_name;
+					m_binding.send("editor.set", std::move(parameters));
+				}
+				break;
+			}
 			if (target->HasAttribute("field"))
 				editInfo(attribute(*target, "field"), event.GetParameter<Rml::String>("value", ""));
 			break;
@@ -2197,7 +3782,9 @@ namespace gnubase::ui
 			wheel(event);
 			break;
 		case Rml::EventId::Keydown:
-			if ((resizing() || rectangleGesture()) && event.GetParameter("key_identifier", 0) == Rml::Input::KI_ESCAPE)
+			if ((resizing() || rectangleGesture() || draggingBorder() || m_gesture == Gesture::Range ||
+					m_gesture == Gesture::Curve || m_gesture == Gesture::Comp || m_gesture == Gesture::TimeWarp) &&
+				event.GetParameter("key_identifier", 0) == Rml::Input::KI_ESCAPE)
 			{
 				cancel();
 				render();
@@ -2228,15 +3815,32 @@ namespace gnubase::ui
 		listen(false);
 		const Gesture gesture = std::exchange(m_gesture, Gesture::None);
 		const bool rectangle = gesture == Gesture::SelectRectangle || gesture == Gesture::MuteRectangle ||
-			gesture == Gesture::ZoomRectangle;
+			gesture == Gesture::ZoomRectangle || gesture == Gesture::Comp;
 		renderRectangle();
 		m_rectangleBase.clear();
 		const bool sized = gesture == Gesture::ResizeStart || gesture == Gesture::ResizeEnd;
 		if (sized || m_resizeCommitted)
 			clearResize();
+		if (gesture == Gesture::Range)
+		{
+			m_range.reset();
+			renderRange();
+		}
+		if (gesture == Gesture::Curve)
+		{
+			m_curveEvent = 0;
+			m_curvePreview.clear();
+			m_curveBase.clear();
+			m_curvePoint.reset();
+			m_curveBend.reset();
+			m_drawnCurve.clear();
+			renderVolumes();
+		}
 		if (gesture == Gesture::Audition)
 			m_binding.send("audition.stop");
-		return rectangle || sized || gesture == Gesture::Move || gesture == Gesture::MoveVertical;
+		return rectangle || sized || gesture == Gesture::Move || gesture == Gesture::MoveVertical ||
+			gesture == Gesture::PartStart || gesture == Gesture::PartEnd || gesture == Gesture::Range ||
+			gesture == Gesture::Curve;
 	}
 
 	void AudioPartEditor::listen(bool document)
@@ -2269,6 +3873,17 @@ namespace gnubase::ui
 		Rml::Element* target = event.GetTargetElement();
 		if (Rml::Element* ruler = root->QuerySelector(".ape-ruler"); ruler != nullptr && inside(target, ruler))
 		{
+			// While the independent track loop is on, Ctrl (Cmd) and a click set its start and Alt (Opt) and a click
+			// its end (reference manual p. 1142), snapped as the display's positions are.
+			const bool setsStart = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+			if (m_view.value("trackLoop", false) && (setsStart || event.GetParameter("alt_key", 0) != 0))
+			{
+				const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
+				const int64_t ticks = std::max<int64_t>(0, time.tempo.toTicks(std::max(0.0, snap(at(event).first))));
+				m_binding.send(
+					"editor.set", {{"editor", m_name}, {setsStart ? "trackLoopStart" : "trackLoopEnd", ticks}});
+				return;
+			}
 			// A drag down in the ruler's lower half zooms in, up zooms out, around where it started, which stays under
 			// the mouse as it goes across (#719, p. 101). The upper half is for the locators.
 			const float y = event.GetParameter("mouse_y", 0.0F);
@@ -2283,11 +3898,37 @@ namespace gnubase::ui
 				m_zoom.from() + (((event.GetParameter("mouse_x", 0.0F) - m_zoomLeft) / m_zoomWidth) * m_zoom.length());
 			m_zoomPressY = y;
 			m_zoomLength = m_zoom.length();
-			m_zoomBefore = {m_zoom.from(), m_zoom.length()};
+			m_zoomBefore = zoomState();
+			return;
+		}
+		// Show Part Borders' markers move the active part's start or end (p. 702).
+		if (const Rml::Element* border = withAttribute(target, "edge", root);
+			border != nullptr && border->IsClassSet("ape-part-border"))
+		{
+			const uint64_t active = m_view.value("activePart", uint64_t{0});
+			const auto part = m_parts.find(active);
+			if (part == m_parts.end() || !part->second.editable || part->second.locked)
+				return;
+			const bool start = attribute(*border, "edge") == "start";
+			m_pressed.reset();
+			m_pressedMouse = {event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
+			m_dragged = false;
+			m_gesture = start ? Gesture::PartStart : Gesture::PartEnd;
+			m_draggedPart = active;
+			m_partEdge = start ? part->second.start : part->second.end;
+			m_resizeGrab = at(event).first - m_partEdge;
 			return;
 		}
 		if (!inside(target, root->QuerySelector(".ape-display")))
 			return;
+		suspendAutoScroll();
+		const Rml::Vector2f pressMouse{event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
+		if (m_tool == AudioPartTool::RangeSelection ||
+			(m_tool == AudioPartTool::ObjectSelection && m_combine && upperHalf(at(event).second, pressMouse)))
+		{
+			startRange(event);
+			return;
+		}
 		if (m_tool == AudioPartTool::Zoom)
 		{
 			// The zoom tool zooms in by 2 around the click, with Alt (Opt) out, or to the time of a rectangle dragged
@@ -2332,6 +3973,11 @@ namespace gnubase::ui
 		switch (m_tool)
 		{
 		case AudioPartTool::ObjectSelection:
+			if (m_range)
+			{
+				m_range.reset();
+				renderRange();
+			}
 			if (pressed == nullptr)
 			{
 				if (!inactive)
@@ -2367,10 +4013,17 @@ namespace gnubase::ui
 			if (!ctrl && !selected(*pressed))
 				select({pressed->id});
 			return;
+		case AudioPartTool::RangeSelection:
+			startRange(event);
+			return;
+		case AudioPartTool::Draw:
+			if (pressed != nullptr)
+				curveDown(*pressed, ctrl, shift);
+			return;
 		case AudioPartTool::Erase:
 			if (pressed != nullptr)
-				edit(
-					"Erase", Json::array({{{"command", "event.remove"}, {"parameters", {{"events", {pressed->id}}}}}}));
+				edit(m_strings.text("undo.erase"),
+					Json::array({{{"command", "event.remove"}, {"parameters", {{"events", {pressed->id}}}}}}));
 			return;
 		case AudioPartTool::Split:
 		{
@@ -2386,7 +4039,7 @@ namespace gnubase::ui
 			}
 			const double cut = snap(seconds);
 			if (cut > pressed->start && cut < pressed->end)
-				edit("Split",
+				edit(m_strings.text("undo.split"),
 					Json::array({{{"command", "event.split"},
 						{"parameters",
 							{{"events", ids}, {"positions", {samples(cut)}}, {"zeroCrossing", zeroCrossing()}}}}}));
@@ -2401,13 +4054,28 @@ namespace gnubase::ui
 			const auto next = std::find_if(m_events.begin(), m_events.end(),
 				[&](const Event& each) { return each.lane == pressed->lane && continues(*pressed, each); });
 			if (next != m_events.end())
-				edit("Glue",
+				edit(m_strings.text("undo.glue"),
 					Json::array({{{"command", "event.glue"}, {"parameters", {{"events", {pressed->id, next->id}}}}}}));
 			return;
 		}
 		case AudioPartTool::Mute:
 			if (!inactive)
 				startRectangle(true, false);
+			return;
+		case AudioPartTool::Comp:
+		{
+			// A click brings the take to the front; a drag on a lane comps the range (p. 228).
+			m_compLane = std::clamp(at(event).second, 0, std::max(0, lanes() - 1));
+			m_compStart = seconds;
+			m_draggedTo = m_pressedMouse;
+			m_gesture = Gesture::Comp;
+			return;
+		}
+		case AudioPartTool::TimeWarp:
+			// The drag warps: the musical position pressed plays where the mouse is released, or a warp marker
+			// moves there (pp. 1465-1466).
+			m_warpPress = seconds;
+			m_gesture = Gesture::TimeWarp;
 			return;
 		case AudioPartTool::Zoom:
 			return; // handled above
@@ -2445,6 +4113,29 @@ namespace gnubase::ui
 	{
 		if (m_gesture == Gesture::None)
 			return;
+		if (m_gesture == Gesture::Range)
+		{
+			m_draggedTo = {event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
+			m_dragged = dragged(event);
+			updateRange(m_draggedTo);
+			renderRange();
+			return;
+		}
+		if (m_gesture == Gesture::Curve)
+		{
+			m_draggedTo = {event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
+			m_dragged = dragged(event);
+			curveMove(m_draggedTo);
+			return;
+		}
+		if (m_gesture == Gesture::Comp || m_gesture == Gesture::TimeWarp)
+		{
+			m_draggedTo = {event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
+			m_dragged = dragged(event);
+			if (m_gesture == Gesture::Comp)
+				renderRectangle();
+			return;
+		}
 		if (m_gesture == Gesture::Zoom)
 		{
 			const double down = (event.GetParameter("mouse_y", 0.0F) - m_zoomPressY) / dpRatio();
@@ -2458,6 +4149,15 @@ namespace gnubase::ui
 			if (m_tool == AudioPartTool::Scrub)
 				m_binding.send("audition.scrub",
 					{{"track", m_auditioned}, {"position", std::max<int64_t>(0, samples(at(event).first))}});
+			return;
+		}
+		if (draggingBorder())
+		{
+			if (dragged(event))
+			{
+				m_draggedTo = {event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
+				renderPartBorders();
+			}
 			return;
 		}
 		if (!dragged(event) || !m_pressed)
@@ -2498,6 +4198,20 @@ namespace gnubase::ui
 
 	void AudioPartEditor::release(Rml::Event& event)
 	{
+		if (m_gesture == Gesture::Range)
+		{
+			finishRange(event);
+			return;
+		}
+		if (m_gesture == Gesture::Curve)
+		{
+			const Rml::Vector2f mouse{event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
+			curveUp(mouse);
+			listen(false);
+			m_gesture = Gesture::None;
+			renderVolumes();
+			return;
+		}
 		if (m_gesture == Gesture::ZoomRectangle)
 		{
 			releaseZoomRectangle(event);
@@ -2506,6 +4220,25 @@ namespace gnubase::ui
 		if (rectangleGesture())
 		{
 			releaseRectangle(event);
+			return;
+		}
+		if (draggingBorder())
+		{
+			if (dragged(event))
+			{
+				const double to =
+					partEdgeAt({event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)});
+				const int64_t delta = samples(to) - samples(m_partEdge);
+				if (delta != 0)
+					edit(m_strings.text("undo.resize"),
+						Json::array({{{"command", "event.resize"},
+							{"parameters",
+								{{"events", {m_draggedPart}},
+									{"edge", m_gesture == Gesture::PartStart ? "start" : "end"}, {"delta", delta}}}}}));
+			}
+			listen(false);
+			m_gesture = Gesture::None;
+			renderPartBorders();
 			return;
 		}
 		if (resizing())
@@ -2518,7 +4251,8 @@ namespace gnubase::ui
 			if (commit)
 			{
 				m_resizeCommitted = true;
-				edit("Resize", Json::array({{{"command", "event.resize"}, {"parameters", parameters}}}));
+				edit(m_strings.text("undo.resize"),
+					Json::array({{{"command", "event.resize"}, {"parameters", parameters}}}));
 			}
 			else
 			{
@@ -2527,12 +4261,26 @@ namespace gnubase::ui
 			}
 			return;
 		}
+		if (m_gesture == Gesture::Comp || m_gesture == Gesture::TimeWarp)
+		{
+			const Rml::Vector2f mouse{event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
+			const bool moved = dragged(event);
+			const bool comp = m_gesture == Gesture::Comp;
+			listen(false);
+			m_gesture = Gesture::None;
+			if (comp)
+				compUp(mouse, moved);
+			else
+				timeWarpUp(mouse, moved);
+			renderRectangle();
+			return;
+		}
 		listen(false);
 		const Gesture gesture = std::exchange(m_gesture, Gesture::None);
 		if (gesture == Gesture::Zoom)
 		{
 			// The drag in the ruler is one step of the zoom history.
-			if (m_zoomBefore != std::pair<double, double>{m_zoom.from(), m_zoom.length()})
+			if (m_zoomBefore.from != m_zoom.from() || m_zoomBefore.length != m_zoom.length())
 			{
 				m_zoomUndo.push_back(m_zoomBefore);
 				m_zoomRedo.clear();
@@ -2589,7 +4337,7 @@ namespace gnubase::ui
 			commands.push_back({{"command", "event.move"}, {"parameters", {{"events", ids}, {"delta", samples(dt)}}}});
 		for (auto& [to, events] : lanes)
 			commands.push_back({{"command", "event.set"}, {"parameters", {{"events", events}, {"lane", to}}}});
-		edit("Move", std::move(commands));
+		edit(m_strings.text("undo.move"), std::move(commands));
 	}
 
 	// With the object selection tool, a double click on an event opens it in the sample editor.
@@ -2601,7 +4349,12 @@ namespace gnubase::ui
 			handle != nullptr && handle->IsClassSet("ape-resize-handle"))
 			return;
 		cancel(); // the second press's move
-		if (const Event* pressed = eventOf(event.GetTargetElement()); pressed != nullptr)
+		const Event* pressed = eventOf(event.GetTargetElement());
+		if (pressed == nullptr)
+			return;
+		if (m_openSample)
+			m_openSample(pressed->id);
+		else
 			m_binding.send("sampleEditor.open", {{"event", pressed->id}});
 	}
 }

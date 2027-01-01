@@ -3,6 +3,12 @@
 
 #include "engine/audio/audition.h"
 #include "engine/audio/automation.h"
+#include "engine/audio/controlroom.h"
+#include "engine/audio/externaleffects.h"
+#include "engine/audio/externalinstruments.h"
+#include "engine/audio/hardwarerender.h"
+#include "engine/audio/headtracking.h"
+#include "engine/audio/linksync.h"
 #include "engine/audio/meters.h"
 #include "engine/audio/midiports.h"
 #include "engine/audio/miditap.h"
@@ -15,10 +21,12 @@
 #include "engine/audio/syncoutput.h"
 #include "engine/audio/transport.h"
 #include "engine/audio/warploader.h"
+#include "engine/automationstamp.h"
 #include "engine/controllerautomation.h"
 #include "engine/graph/graph.h"
 #include "engine/jobs/jobs.h"
 #include "engine/metronome/metronome.h"
+#include "engine/midi/mackiecontrol.h"
 #include "engine/plugins/slotinstances.h"
 #include "engine/processors/midieffects.h"
 #include "engine/processors/sampler.h"
@@ -111,13 +119,24 @@ namespace gnubase::engine
 		// Command thread: audition a draft in place of the normal click; nullopt restores the project settings.
 		void auditionClick(std::optional<metronome::MetronomeSettings> settings);
 		bool clickAuditioning() const { return m_clickAudition; }
-		// compileProject renders project, which the live snapshot needn't be (track.renderInPlace's complete signal
-		// path).
-		Jobs::Work mixdownWork(const Json& parameters, const Json& project, bool compileProject = false,
+		// project is project.get's, for names. compiled renders that project, whose JSON project then is, instead of
+		// the live snapshot (track.renderInPlace's complete signal path).
+		Jobs::Work mixdownWork(const Json& parameters, const Json& project, const Project* compiled = nullptr,
 			std::shared_ptr<MixdownFiles> batch = {});
+		// The work of mixdown.export and of an export queue's entry: a render per cycle marker or arranger chain, and
+		// with the complete signal path per channel, one after the other. project is project.get's, and document a
+		// copy of the live one, which the first export that needs it makes for those after it.
+		Jobs::Work exportWork(const Json& settings, const Json& project, std::shared_ptr<const Project>& document,
+			const std::shared_ptr<MixdownFiles>& batch = {});
 
 		// Command thread: the user setting audio.stopAfterPunchOut, for the transport.
 		void setStopAfterPunchOut(bool stop);
+		// Command thread: the synchronization setup, for its user setting.
+		SyncOutput& syncSetup() { return m_sync; }
+		// Head tracking, for its user settings and the decoder.
+		HeadTracking& headTracking() { return m_headTracking; }
+		// Command thread: Ableton Link, for its user settings and tests.
+		LinkSync& link() { return m_link; }
 		// The user setting meter.resetOnStart.
 		void setMeterResetOnStart(bool reset) { m_meterResetOnStart.store(reset, std::memory_order_relaxed); }
 		// The user settings meter.measureLoudness and meter.holdOnStop.
@@ -143,6 +162,23 @@ namespace gnubase::engine
 		// Command thread: the MIDI input port (key backend/in/id) whose control changes go to the quick controls'
 		// remote control, or "" for none (#195).
 		void setQuickControlRemoteInput(const std::string& key) { m_midi.setRemoteControlInput(key); }
+		// Command thread: the same for the global (VST) quick controls' remote control.
+		void setQuickControlGlobalRemoteInput(const std::string& key) { m_midi.setGlobalRemoteControlInput(key); }
+		// Command thread: the MIDI input port whose channel messages go to the generic remote (#194), or "" for none.
+		void setGenericRemoteInput(const std::string& key) { m_midi.setGenericRemoteInput(key); }
+		// Command thread: the MIDI input ports whose channel messages go to the Mackie Control devices
+		// (mackieControl.remoteInput, #194), in the devices' order, "" for none.
+		void setMackieControlInputs(const std::vector<std::string>& keys) { m_midi.setMackieControlInputs(keys); }
+		// Command thread: the same for the controller surfaces (controllerSurface.remoteInput, #193).
+		void setControllerSurfaceInputs(const std::vector<std::string>& keys)
+		{
+			m_midi.setControllerSurfaceInputs(keys);
+		}
+		// Command thread: when the cue thread posts mackieControl.refresh for those devices' displays.
+		void setRemoteDisplay(midi::RemoteDisplay display)
+		{
+			m_remoteDisplay.store(display, std::memory_order_relaxed);
+		}
 		// Any thread: reads the samplers' samples asked for from now on with read (SampleLoader::setRead).
 		void setSampleReader(SampleLoader::Read read);
 		// Any thread: stretches the samplers' warped samples asked for from now on with stretch
@@ -161,18 +197,50 @@ namespace gnubase::engine
 		// Any thread: how long an offline render waits for the samplers' samples before it logs a warning and waits
 		// again (30 s), 20 rounds at most before it fails.
 		void setOfflineSampleWait(std::chrono::milliseconds wait) { m_offlineSampleWait = wait; }
+		// Any thread: how long an offline render waits before each block for the disk streams before it fails (30 s).
+		void setOfflineStreamWait(std::chrono::milliseconds wait) { m_offlineStreamWait = wait; }
+		// For tests: opens the files that tracks, auditions and private renders stream with open instead of
+		// AudioFileReader::open. Call it while no command runs.
+		void setOpenFile(Playback::OpenFile open);
 		// Any thread: calls hook on the cue thread that a device start starts, when the thread first runs, before
 		// anything else it does (Engine::setCueStartHook). The thread gets a copy: a new hook applies from the next
 		// start on.
 		void setCueStartHook(std::function<void()> hook);
 		// Any thread: calls hook in transport.locate between its exact cue and sending it (Engine::setLocateCuedHook).
 		void setLocateCuedHook(std::function<void()> hook);
+		// Command thread: the next graph build runs while a block of this many frames, at most the block size, is in
+		// flight on the graph from before, on the dummy device while it is stopped (Engine::renderAcrossNextGraph).
+		void renderAcrossNextGraph(uint64_t frames) { m_acrossFrames = frames; }
+		// For tests: how many graphs the audio engine has built so far.
+		uint64_t graphBuilds() const { return m_graphBuilds.load(std::memory_order_relaxed); }
+		// Command thread: blocks wait for a prefetch thread as long as it takes, and audio.render processes chains
+		// ahead on threads too, as a running device does (Engine::waitForPrefetch).
+		void waitForPrefetch(bool wait)
+		{
+			m_waitForPrefetch = wait;
+			m_prefetch->setPatient(wait);
+		}
 		// Command thread: calls hook after every transport command ran, with that command's context and name and the
 		// transport's status before and after it. The document uses it to punch running automation write passes out
 		// when playback stops or jumps (reference manual p. 885).
 		using TransportHook = std::function<void(
 			CommandContext& context, const std::string& command, const Json& before, const Json& status)>;
 		void setTransportHook(TransportHook hook) { m_transportHook = std::move(hook); }
+		// Command thread: whether the transport records, or counts in to a recording.
+		bool records() const
+		{
+			// In a cycle that punches in again the recording stays open while it is punched out.
+			const TransportSettings& settings = m_transport.settings();
+			return m_transport.recording() || m_transport.countingIn() || m_transport.recordingNow() ||
+				(m_transport.playing() && settings.cycle && settings.punchIn);
+		}
+		// Command thread: the live project, which renders that play something else of it copy. Not the JSON of
+		// project.get, which lacks what isn't in the file.
+		void setProject(std::function<const Project&()> project) { m_project = std::move(project); }
+		// Before a device starts: whether any automation plays, for the cue thread to post automation.syncValues.
+		void setPlaysAutomation(std::function<bool()> plays) { m_playsAutomation = std::move(plays); }
+		void setWaitsForFaderWrites(std::function<bool()> waits) { m_waitsForFaderWrites = std::move(waits); }
+		FaderWritePosition faderWritePosition(ObjectId channel, const Json& transport);
 		// Temporarily solos the tracks of a selection for Play Selection Solo and restores the solo state when playback
 		// stops: the project document's, wired in Engine.
 		using SelectionSolo = std::function<void(CommandContext& context, const std::vector<ObjectId>& tracks)>;
@@ -182,24 +250,47 @@ namespace gnubase::engine
 			m_selectionSoloRestore = std::move(restore);
 		}
 
-		// Command thread, after a command changed the user settings audio.portSettings (audioPorts) or
-		// midi.portSettings (midiPorts): emits the audio ports as audio.portsChanged, and the MIDI ports follow their
-		// settings (MidiPorts::applySettings).
-		void portSettingsChanged(CommandContext& context, bool audioPorts, bool midiPorts);
+		// Command thread, after a command changed the user settings audio.portSettings (audioPorts),
+		// midi.portSettings (midiPorts) or midi.windowsMidiServices (midiBackends): emits the audio ports as
+		// audio.portsChanged, and the MIDI ports follow their settings (MidiPorts::applySettings) or are listed again
+		// from the backends used now (MidiPorts::backendsChanged).
+		void portSettingsChanged(CommandContext& context, bool audioPorts, bool midiPorts, bool midiBackends);
+
+		// Command thread: the transport's state that a project file keeps (#2881), and the state of a project that was
+		// opened, which sync() gives the transport.
+		TransportState transportState() const;
+		void restoreTransport(const TransportState& state) { m_restoredTransport = state; }
+		// Command thread, after the synchronization setup's settings changed (sync.set, a restart): a record that
+		// waits for the timecode to lock is off when MMC master no longer waits for it.
+		void syncSettingsChanged();
+		// Command thread: the transport's status if sync() moved it since the last call, for another project, tempo or
+		// sample rate, or its modes changed with the user settings, for the caller to announce with transport.changed;
+		// else null.
+		Json takeTransportMove();
+		// Command thread: the start mode, return to start and the record modes follow the user settings transport.*,
+		// which transport.set and transport.toggle change, so that they outlive a restart (#2881).
+		void applyTransportModes();
 
 		// Any thread but the audio thread, without waiting: the project cursor (Transport::position).
 		time::Samples position() const { return m_transport.position(); }
+		// The same: whether the transport plays, counts in to a recording or records (Transport::rolling).
+		bool transportRunning() const { return m_transport.rolling(); }
 
 		// Command thread: opens the device again at a new project sample rate if it supports it, and compiles a new
 		// graph if the project or the automatic monitoring mode changed since the last one.
 		void sync();
 
 		// Command thread: the project's preview (reference manual pp. 132-133). renderPreview renders the main mix
-		// offline for seconds seconds from start samples, or from a middle section of the project without one, and
-		// fails without a device, a stereo main mix or audio to play. playPreview plays samples at sampleRate, named as
-		// file, on the device's first two outputs, replacing what played; stopPreview stops it; previewPlaying and
-		// previewFile say whether one plays and which. The preview belongs to the hub, not to the open project.
+		// offline for seconds seconds from start samples, or from a middle section of the project without one, on the
+		// timeline also in arranger mode, and fails without a device, a stereo main mix or audio to play. previewWork
+		// is the work of a job that renders it in real time through the external effects and instruments on the way, or
+		// empty without any: it returns the path of its file, which goes with the work; project is the project's JSON.
+		// With waiting the command thread runs it, so the device has to play by its own clock. playPreview
+		// plays samples at sampleRate, named as file, on the device's first two outputs, replacing what played;
+		// stopPreview stops it; previewPlaying and previewFile say whether one plays and which. The preview belongs to
+		// the hub, not to the open project.
 		PreviewAudio renderPreview(double seconds, std::optional<time::Samples> start);
+		Jobs::Work previewWork(double seconds, std::optional<time::Samples> start, const Json& project, bool waiting);
 		void playPreview(std::vector<float> samples, int channels, double sampleRate, std::string file);
 		void stopPreview();
 		bool previewPlaying() const { return m_preview.playing(); }
@@ -212,8 +303,18 @@ namespace gnubase::engine
 		plugins::ParameterText slotParameterValueToText(ObjectId slot, uint32_t parameter, double value) const;
 		plugins::ParameterNumber slotParameterTextToValue(
 			ObjectId slot, uint32_t parameter, const std::string& text) const;
+		// Command thread: the slot plugin's audio output ports, empty while it isn't made.
+		std::vector<plugin::AudioPortInfo> slotOutputs(ObjectId slot) const;
+		std::vector<plugin::AudioPortInfo> slotSideChainInputs(ObjectId slot) const;
 		// Command thread: the slot plugin's remote control pages, empty for no plugin or without the extension.
 		std::vector<plugin::RemoteControlsPage> slotRemoteControls(ObjectId slot) const;
+		// Command thread: the key switches of the preset the slot's plugin has loaded, asked now; empty while the slot
+		// doesn't run this plugin or without the extension.
+		std::vector<plugin::KeySwitch> slotKeySwitches(ObjectId slot, const std::string& plugin) const;
+		// Command thread: the note expressions of a note input port and channel of the slot's plugin, asked now;
+		// empty while the slot doesn't run this plugin or without the NoteExpressions extension (#1516).
+		std::vector<plugin::NoteExpressionInfo> slotNoteExpressions(
+			ObjectId slot, const std::string& plugin, uint32_t port, uint32_t channel) const;
 		// Command thread: a plugin's cached preset list, and whether discovery is still running. The first request
 		// starts a background job.
 		struct PluginPresetList
@@ -225,11 +326,26 @@ namespace gnubase::engine
 		// Command thread: starts loading on the slot's current plugin instance on the plugin job thread.
 		plugins::SlotInstances::PendingLoad loadSlot(ObjectId slot, std::function<bool(plugins::PluginSlot&)> action);
 		// Command thread: starts saving the slot's plugin state on the plugin job thread.
-		plugins::SlotInstances::PendingSave saveSlotState(ObjectId slot, plugin::StateContext context);
-		// Command thread: starts opening, closing or resizing the slot's plugin editor on the plugin job thread.
-		plugins::SlotInstances::PendingEditor openSlotEditor(ObjectId slot, bool floating, double scale);
+		plugins::SlotInstances::PendingSave saveSlotState(
+			ObjectId slot, plugin::StateContext context, const std::map<uint32_t, double>& own = {});
+		// Command thread: starts fetching what the hosted plugins of these slots, or of all, hold now (#2937).
+		plugins::SlotInstances::PendingStates saveSlotStates(const std::optional<std::vector<ObjectId>>& slots) const;
+		// Called on the command thread when a slot's plugin marked its state as changed.
+		void setPluginStateChanged(std::function<void()> changed) { m_pluginStateChanged = std::move(changed); }
+		// Command thread: starts opening, closing, showing, hiding or resizing the slot's plugin editor on the plugin
+		// job thread.
+		plugins::SlotInstances::PendingEditor openSlotEditor(
+			ObjectId slot, bool floating, double scale, bool allowWindowResize);
+		// Command thread: starts giving the open editors of the slots with this plugin another scale on the plugin job
+		// thread.
+		void setSlotEditorScale(const std::string& plugin, double scale);
 		plugins::SlotInstances::PendingEditor closeSlotEditor(ObjectId slot);
+		plugins::SlotInstances::PendingEditor setSlotEditorShown(ObjectId slot, bool shown);
 		plugins::SlotInstances::PendingEditor resizeSlotEditor(ObjectId slot, uint32_t width, uint32_t height);
+		// Command thread: starts taking a picture of the slot's plugin editor on the plugin job thread.
+		std::future<plugins::SlotInstances::EditorCapture> captureSlotEditor(ObjectId slot) const;
+		// Command thread: empties the latch buffer of a MIDI or instrument channel (MidiSequencer::resetLatchBuffer).
+		void resetLatchBuffer(ObjectId channel);
 		// Command thread: identifies the slot's current plugin instance.
 		uint64_t slotGeneration(ObjectId slot) const;
 		// Command thread: the editor changes since the last call, e.g. a plugin that closed, resized, hid or showed its
@@ -237,9 +353,20 @@ namespace gnubase::engine
 		std::vector<plugins::SlotInstances::EditorEvent> takeSlotEditorEvents();
 		// Command thread: the slot's plugin has this state now, so it needn't be made again.
 		void adoptSlotState(ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state);
+		// Gives a slot's plugin the state back that it had before the last load. Only on the command thread.
+		void restoreSlotState(ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> before);
 		// Command thread: what the channel.latency command reports for a slot's plugin: its latency in samples and
 		// whether latency constraining turned it off (off) or switched it to its low-latency mode (lowLatency).
 		Json slotLatency(ObjectId slot) const;
+		// Command thread: the load of the slot's plugin and its peak since the last reset, for plugin.performance; none
+		// while the graph has no such plugin or latency constraining turned it off.
+		std::optional<Json> slotLoad(ObjectId slot) const;
+		// Command thread: a scan found plugins that were not known, starts or is done; makes those that slots wait for,
+		// or announces that they are loading again or weren't found.
+		void pluginsFound();
+		// Command thread: the plugins of the slots that couldn't be loaded, as plugin.problems reports them but for the
+		// names, and whether the engine tried all plugins (settled).
+		Json pluginProblems();
 		// Command thread: describes a slot for the plugin.changed that audio.updatePlugins and the device commands emit
 		// when the status of its plugin changed (ProjectModel::describeSlot).
 		void setSlotDescriber(std::function<Json(ObjectId slot)> describe) { m_describeSlot = std::move(describe); }
@@ -250,7 +377,10 @@ namespace gnubase::engine
 		// Command thread: where the peaks of recordings in progress go (Recorder::setPeakCache).
 		void setPeakCache(peaks::PeakCache* peaks) { m_recorder.setPeakCache(peaks); }
 		// Command thread: the recording in progress, for recording.get.
-		Json recordingState() const { return m_recorder.state(); }
+		Json recordingState() const;
+		// Command thread, once the transport no longer records: waits until the recording's input has come in and the
+		// recorder has posted its recording.add, or false if that takes too long.
+		bool finishRecording();
 
 		// Command thread: the controller data that record-enabled tracks that write automation received from their
 		// MIDI input since the last call, oldest first (reference manual pp. 1183-1185). The audio thread queues it
@@ -258,9 +388,10 @@ namespace gnubase::engine
 		// (automation.writeInput).
 		std::vector<ControllerAutomationInput> takeControllerAutomationInput();
 		// Command thread or cue thread: the parameter changes the slots' plugins made themselves since the last call,
-		// one automation.pluginChanges parameter object per gesture or run of changes without one, in the order they
-		// happened. The command thread drains it before a stop or jump punches the write passes out, so changes that
-		// played just before join the pass that command ends (#70).
+		// automation.pluginChanges parameter objects, one per slot for each of the first gesture sessions and the rest
+		// in the last one, each parameter's changes in the order they happened. The command thread drains it before a
+		// stop or jump punches the write passes out, so changes that played just before join the pass that command ends
+		// (#70).
 		std::vector<Json> takePluginChanges();
 
 		// Audio thread.
@@ -284,21 +415,26 @@ namespace gnubase::engine
 			std::vector<int> ports;          // the device channel each channel of the bus uses, or -1
 			bool mainMix = false;            // all active hardware destinations of the main mix follow Listen dim
 			std::vector<float> monitorGains; // main-mix-format monitoring audio to this hardware slot's format
+			// While lanes play the bus's direct routing switches: how far this slot's is on in the block, frame by
+			// frame, in the control's channel (BusStrip::tapSwitches).
+			std::shared_ptr<PreFaderTap> switches;
+			int control = 0;
 		};
 
 		// A channel of the audio the graph feeds a track's input, which the recorder records (Recorder::g_graphChannels
 		// of them, after the device's inputs).
 		struct GraphFeed
 		{
-			int node = 0;
+			int node = -1; // -1: silence
 			int channel = 0;
 		};
 
 		// A track's input that the graph feeds (reference manual pp. 472-473): the channel or output bus it records.
 		struct RecordSource
 		{
-			ObjectId channel = 0;     // the channel of the track that records it
-			int node = -1;            // the node of the channel or bus whose audio it records
+			ObjectId channel = 0;     // the channel of the track that records it, 0 if none is armed any longer
+			ObjectId source = 0;      // the channel or bus whose audio it records
+			int node = -1;            // its node, or -1 once it is gone
 			int base = -1;            // the first of Recorder::g_graphChannels it takes, or -1 if there was no room
 			int channels = 0;         // how many of them it takes
 			bool deviceInput = false; // input bus feeds already arrived through the device latency
@@ -314,23 +450,17 @@ namespace gnubase::engine
 			std::shared_ptr<metronome::Metronome> departedClick;    // or the MIDI click
 			std::vector<std::shared_ptr<MidiSequencer>> staying;    // the MIDI tracks still routed to the instrument
 			std::vector<std::shared_ptr<MidiSendTap>> stayingSends; // the other tracks' MIDI sends still playing there
-			// The notes the staying tracks' strips let through, in their order (InstrumentChannel::PassedNotes).
+			// The notes that arrived from the staying tracks, in their order (InstrumentChannel::PassedNotes).
 			std::vector<InstrumentChannel::PassedNotes> passed;
 			std::shared_ptr<SoundTap> departedSound;              // or a drum sound that played there and goes
 			std::vector<std::shared_ptr<SoundTap>> stayingSounds; // the drum sounds still playing there
+			InstrumentChannel::PassedNotes delivered = nullptr;   // notes delivered by the departing MIDI route
 		};
 
 		// What the audio thread runs: the graph and its links to the device, and the releases to do before its first
 		// block, then each sequencer's instrument channel (MidiSequencer::playOn). A program carries the releases of
 		// the programs before it until the audio thread started one of them, as it may skip programs that follow each
 		// other quickly.
-		// A track's input transformer and the rules it applies; no processor for none.
-		struct InputTransform
-		{
-			std::shared_ptr<processors::InputTransformerProcessor> processor;
-			std::vector<midi::LogicalRules> rules;
-		};
-
 		// A MIDI channel or the MIDI click on a MIDI output port (Program::midiOutputs, Program::portReleases).
 		struct PortOutput
 		{
@@ -341,7 +471,23 @@ namespace gnubase::engine
 			// index.
 			std::shared_ptr<const SoundPortEvents> sounds;
 			uint32_t output = 0;
-			bool send = false; // sends and the click end only notes they started on this port
+			bool send = false;                    // sends and the click end only notes they started on this port
+			std::shared_ptr<midi::MpeOutput> mpe; // the slot's MPE zone
+		};
+
+		// What the outputs of a port leave there (ControlReset): the port's, across graphs, the sequencers that play
+		// to it, whose MIDI input may hold a pedal, and which of Program::midiOutputs are its. A program has it for
+		// every slot, by slot, also without outputs: a port that nothing plays to any more still gets its MPE zone's
+		// setup and the note-offs that had no room before.
+		struct PortControls
+		{
+			int slot = 0;
+			std::shared_ptr<ControlReset> reset;
+			std::vector<std::shared_ptr<MidiSequencer>> sources;
+			std::shared_ptr<midi::MpeOutput> mpe; // the slot's MPE zone
+			// The audio thread's: what its outputs and the resets play into the zone in a block.
+			std::shared_ptr<std::vector<midi::MpeOutput::Source>> mpeSources;
+			std::vector<size_t> outputs;
 		};
 
 		struct Program
@@ -353,9 +499,13 @@ namespace gnubase::engine
 			}
 
 			graph::CompiledGraph graph;
+			std::map<ObjectId, uint32_t> faderDelays;
 			std::vector<BusLink> inputs;
 			std::vector<BusLink> outputs;
+			std::vector<ExternalEffect*> externalSlots; // the external effects in the graph's slots, in node order
+			std::vector<ExternalInstrument*> externalInstruments; // the external instruments the tracks play
 			time::TempoMap tempo{120.0};                  // the project's, for the tempo in each transport block
+			time::SignatureMap signatures;                // the project's, for Ableton Link's bars
 			std::shared_ptr<const ArrangerPlan> arranger; // what arranger mode plays
 			double sampleRate = 48000.0;                  // the project's: transport positions are in its samples
 			time::FrameRate frameRate = time::g_fps25;    // the project's, and its start time, for MIDI timecode
@@ -370,41 +520,57 @@ namespace gnubase::engine
 			// Per chord pads player, per sequencer: 1 if it plays that player's notes (#1089).
 			std::array<std::vector<uint8_t>, ChordPadKeys::g_maxPlayers> padThru;
 			ChordPadKeys chordPadKeys; // what MIDI inputs' notes on the chord pads' remote keys play
-			// Per sequencer, its input transformer, which changes its input after the MIDI thru.
-			std::vector<InputTransform> inputTransformers;
 			// Per sequencer, the track whose MIDI input's controllers go to an automation track while it records and
 			// writes automation, and which controllers (CC Automation Setup, reference manual p. 1184).
 			struct ControllerInput
 			{
 				ObjectId track = 0;
 				std::bitset<128> controllers;
+				bool latencyCompensation = false;
 			};
 			std::vector<ControllerInput> controllerInput;
-			MidiTap::Instruments instruments;                       // for midi.capture
+			MidiTap::Instruments instruments;
+			// Channels whose chains run ahead on the prefetch threads (#3209): the audio thread must not touch their
+			// sequencers or instruments, which the prefetch threads process.
+			std::set<ObjectId> aheadChannels;
+			// The sequencers the audio thread may read after the graph for MIDI recording: those of tracks that
+			// don't run ahead, as only they can record input; the same for midi.capture, with each instrument's
+			// played events, from its prefetched chain or its own buffer.
+			MidiTap::Sequencers recordingSequencers;
+			MidiTap::Played capturedInstruments;
 			std::vector<std::shared_ptr<ChannelState>> midiStates;  // the strips' held notes and deferred controllers
 			std::vector<std::shared_ptr<MidiSendTap>> midiSendTaps; // instrument sends' held notes
 			std::vector<std::shared_ptr<SoundTap>> soundTaps;       // drum sounds' held notes on other instruments
 			// The MIDI channels that play to a MIDI output port: their node, the port's slot and the notes they hold
 			// there (MidiPorts::send), in the order of the channels.
 			std::vector<PortOutput> midiOutputs;
+			std::vector<PortControls> portControls;
 			// The channels that left a port, whose notes there end before the first block (MidiPorts::release).
 			std::vector<PortOutput> portReleases;
 			std::vector<int> mainPorts; // the first active main-mix hardware slot, for metering
+			int mainNode = -1;          // the main mix's bus, or -1, which an export's private engine meters
 			std::vector<float> monitorBuffer;
 			std::vector<float*> monitorAudio;
-			std::vector<int> monitorPorts; // consecutive channels in monitorAudio, in the main bus's format
-			int mainOutput = -1;           // the main mix's index in outputs, or -1
-			bool stereoMain = false;       // the main mix is a stereo output bus, the only one the test signal plays on
-			int listenNode = -1;           // the listen bus (graph::NodeKind::ListenBus), or -1
-			bool listening = false;        // a channel listens; the listen bus may also have channels gliding out
+			std::vector<int> monitorPorts;     // consecutive channels in monitorAudio, in the main bus's format
+			std::vector<float> auditionBuffer; // auditions and previews, in the main bus's format
+			std::vector<float*> auditionAudio;
+			int mainOutput = -1;     // the main mix's index in outputs, or -1
+			bool stereoMain = false; // the main mix is a stereo output bus, the only one the test signal plays on
+			int listenNode = -1;     // the listen bus (graph::NodeKind::ListenBus), or -1
+			bool listening = false;  // a channel listens; the listen bus may also have channels gliding out
 			ListenGains listen;
+			std::unique_ptr<const ControlRoomRouting> controlRoom; // while the control room is enabled
+			bool metersMix = false; // the control room plays the main mix or its ports: meter its node, not mainPorts
 			// The audio the graph feeds the tracks that record a channel or an output bus, per slot of the recorder's
 			// graph channels (Recorder::g_graphChannels), which the audio thread hands it every block.
 			std::vector<GraphFeed> recordSources;
 			std::bitset<g_graphChannels> recordInputs;
 			// The path latency of each graph feed, to read it at the right frame when recordings follow the graph's
-			// latency (#71); zero for device-input feeds and while adjustRecordLatency is off.
+			// latency (#71), an input bus's own on a device-input feed; zero while adjustRecordLatency is off.
 			std::array<uint32_t, g_graphChannels> recordLatencies{};
+			// The longest latency among the input busses of all audio tracks, record-enabled or not, so that arming
+			// doesn't move a running recording; zero while adjustRecordLatency is off (Recorder::process).
+			uint32_t recordInputDelay = 0;
 		};
 
 		// A channel that left a port, waiting for the audio thread to start a program that releases its notes there.
@@ -428,9 +594,42 @@ namespace gnubase::engine
 			uint64_t generation = 0;                 // the first program that has it
 			std::shared_ptr<SoundTap> departedSound; // or the drum sound of source's channel that left it
 			uint32_t soundOutput = 0;                // the sound output the departed drum sound played on
+			InstrumentChannel::PassedNotes delivered =
+				nullptr; // shared with the last graph that has the departing route
 		};
 
-		Json mixdown(const Json& parameters, const Json& project, JobContext* job, MixdownFiles* batch = nullptr);
+		// One of an export's renders: mixdownWork's parameters, what its files' results name their range with, and what
+		// it plays instead of the live project: an arranger chain, or a channel's complete signal path, or 0.
+		struct MixdownRender
+		{
+			Json request;
+			Json range;
+			ObjectId chain = 0;
+			ObjectId alone = 0;
+			bool masterFx = false;
+		};
+		// document is the live project's copy (copyFor in mixdown.cpp), or null for settings that don't need it.
+		std::vector<MixdownRender> mixdownRenders(
+			const Json& settings, const Json& project, const Project* document) const;
+		struct MixdownStart;
+		// Command thread: checks a render's parameters against the live engine and returns them with the defaults and
+		// what the file's chunks take from the project.
+		Json mixdownRequest(const Json& parameters, const Json& project) const;
+		// Command thread: takes what renders of the channels in snapshot need from the live engine.
+		std::shared_ptr<const MixdownStart> mixdownStart(
+			const RenderSnapshot& snapshot, const Json& request, const Json& project);
+		// The job's thread: renders snapshot with a private engine into the files that request asks for.
+		static Json renderMixdown(const MixdownStart& start, const Json& request, RenderSnapshot snapshot,
+			MixdownFiles* batch, JobContext& job);
+		// The files that exist already where the renders would write theirs.
+		std::vector<std::string> takenFiles(const std::vector<MixdownRender>& renders) const;
+		// What an export with settings does with its files once they are written (After Export): on the job's thread,
+		// given its result, to which it adds what it made. Checks settings.
+		static std::function<void(JobContext& job, Json& result)> afterExport(
+			const Json& settings, const Json& project, CommandContext& context);
+		// started is called before the block that the range starts in, after what plays before the range.
+		Json mixdown(const Json& parameters, const Json& project, JobContext* job, MixdownFiles* batch = nullptr,
+			const std::function<void()>& started = {});
 		void rebuild(bool takeOverDelayLines = true);
 		// audio.setDevice with these parameters: opens the device, starts it if asked or if the one it replaces ran,
 		// falls back to the backend's default device (audio.fallbackDevice default) or the dummy device and saves the
@@ -448,11 +647,15 @@ namespace gnubase::engine
 		// loseIfStartFails is false: then it stays open and stopped and the start's DeviceError is thrown. While a
 		// device is lost, opens it instead of the fallback that plays. True if the status changed.
 		bool reset(bool loseIfStartFails = true);
+		// Ends recording while no device runs, as the one that recorded or its input is gone: it would go on from
+		// another input, or as silence, over what is there (#2952).
+		void endRecording();
 		// audio.reconnect: while a fallback plays, only once the lost device is listed as available again, so that
 		// tries don't interrupt the fallback, or every g_uncertainReconnectInterval while it is listed as unavailable
 		// by a backend that doesn't know whether it is there. A listed device that still fails is tried less often,
-		// up to every g_uncertainReconnectInterval, until the backend's list changes (#467). True if the status
-		// changed.
+		// up to every g_uncertainReconnectInterval, until the backend's list changes (#467). None while the fallback
+		// records, waits to, counts in or will punch in, or while recorded input is still on its way (#3019). True if
+		// the status changed.
 		bool reconnect();
 		// Whether the lost device is available again, as far as its backend's device list says: Maybe if it is listed
 		// as unavailable by a backend whose list doesn't say whether it is there (Backend::listsPresence).
@@ -465,7 +668,14 @@ namespace gnubase::engine
 		// listing: what the list says, to notice when it changes.
 		Listed lostDeviceListed(Json& listing) const;
 		// Opens the fallback device for the lost device (audio.fallbackDevice) and starts it if the lost one ran.
-		void failOver();
+		// input: the inputIdentity of the fallback that played until now, if one did; opening another one ends
+		// recording.
+		void failOver(const std::optional<std::string>& input);
+		// Tells the open device from another one, also from one with the same id but another input or none.
+		std::string deviceIdentity() const;
+		// Tells the open device's input from another device's: a recording goes on across a reset only if it stays the
+		// same (#2952).
+		std::string inputIdentity() const;
 		// Starts trying to open the lost device again, every g_reconnectInterval, with audio.reconnect: one try at a
 		// time, so that tries don't queue up behind a long command and reset the device again once it is back.
 		void waitForDevice();
@@ -476,6 +686,11 @@ namespace gnubase::engine
 		bool updateLatency(const Json& parameters); // audio.updateLatency; true if anything changed
 		// The MIDI channels of the program that play to MIDI output ports, and the releases of those that left one.
 		void attachPorts(const RenderSnapshot& snapshot, Program& program, uint64_t generation);
+		// Audio thread, after the graph: what it played to the MIDI output ports, with the pedals, modulation and
+		// pitch bend that a jump or a stop leaves stuck there put back to rest (ControlReset).
+		// hardware: the render that has its MIDI ports now, or null.
+		void sendToPorts(const Program& program, const graph::TransportBlock& transport, HostTime portTime,
+			double sampleRate, const HardwareRender* hardware) noexcept;
 		std::string midiOutputPort(const RenderChannel& channel) const;
 		// Command thread: the stable event output index of a drum sound's output (RenderChannel::soundOutputs): a
 		// MIDI output port's slot plus one, or g_instrumentOutputBase plus an instrument output's index, which the
@@ -502,6 +717,7 @@ namespace gnubase::engine
 		// Command thread, while no block runs: the next measurement starts from nothing.
 		void clearPerformance();
 		void publishPerformance(const PerformanceData& data);
+		Json performanceHistory(const Json& parameters) const;
 		audio::DummyDevice& requireDummy();
 		void registerTransportCommands(Engine& engine);
 		void registerArrangerCommands(Engine& engine); // arranger.goToStep and arranger.trigger (#167)
@@ -509,10 +725,14 @@ namespace gnubase::engine
 		// jump mode lets it take over at the next jump point. Returns whether it applied at once (while stopped or
 		// with the jump mode none), not queued for a jump point.
 		bool arrange(const ArrangerState& state);
-		void registerAnalysisCommands(Engine& engine); // analysiscommands.cpp
-		void registerMeterCommands(Engine& engine);    // metercommands.cpp
-		void registerMixdownCommands(Engine& engine);  // mixdown.cpp
-		void registerQueueCommands(Engine& engine);    // exportqueue.cpp
+		void registerAnalysisCommands(Engine& engine);    // analysiscommands.cpp
+		void registerMeterCommands(Engine& engine);       // metercommands.cpp
+		void registerMixdownCommands(Engine& engine);     // mixdown.cpp
+		void registerVideoExportCommands(Engine& engine); // videoexport.cpp (#198)
+		void registerQueueCommands(Engine& engine);       // exportqueue.cpp
+		void registerAdmCommands(Engine& engine);         // admexport.cpp
+		// adm.export's work: exportWork's renders of the bed and the objects, then one file of them.
+		Jobs::Work admWork(const Json& parameters, const Json& project);
 		void registerMidiTapCommands(Engine& engine);  // miditap.cpp
 		void registerAuditionCommands(Engine& engine); // audition.cpp
 		// Any thread but the audio thread: has the command thread end an audition whose end the audio thread reached
@@ -524,12 +744,30 @@ namespace gnubase::engine
 		void locate(const Json& parameters);
 		void sent(bool accepted);                              // after a transport request
 		bool syncTransport(CommandContext* context = nullptr); // Transport::sync; whether anything changed
-		void play(time::Samples from = -1, time::Samples stopAt = -1);
+		// Returns linkStart's time. Renders play with it too, so it leaves the peers alone.
+		HostTime play(time::Samples from = -1, time::Samples stopAt = -1);
+		// As the user or a peer asked: Ableton Link's peers start and stop too.
+		void startPlayback(time::Samples from = -1, time::Samples stopAt = -1);
+		void stop();
+		// Off punches out; on while a recording runs starts it again with the record mode Re-Record.
 		void record(bool on);
-		// Cues where a recording from stop starts playback and returns its count-in (length 0 for none).
-		graph::CountIn cueCountIn();
-		// The count-in of a recording whose playback starts at from (length 0 for none).
-		graph::CountIn countInAt(time::Samples from) const;
+		// Command thread: throws the CommandError that refuses an MMC command the machine control output didn't
+		// take, naming the output.
+		void refuseMmcSend(const std::string& command) const;
+		// Where a recording from stop starts by the setting recordStart, or -1 for where playback would.
+		time::Samples recordFrom() const;
+		// When playback sent now has to start for Ableton Link's peers (LinkSync::startAt), from position, after a
+		// count-in that lasts counted; 0 for at once.
+		HostTime linkStart(time::Samples position, HostTime counted = 0) const;
+		// Records from stop, from from or where play would start, or starts the count-in again. Returns when playback
+		// starts, 0 for at once.
+		HostTime sendRecord(const graph::CountIn& countIn, time::Samples from = -1);
+		// Cues where a recording from stop starts playback, less the pre-roll before from or where play would start,
+		// and returns its count-in (length 0 for none).
+		graph::CountIn cueCountIn(time::Samples from = -1);
+		// The count-in of a recording whose playback starts at first, with the pre-roll before from (length 0 for
+		// none).
+		graph::CountIn countInAt(time::Samples first, time::Samples from = -1) const;
 		// The count-in again from where playback now starts, for one that runs: the cue thread cues there.
 		void restartCountIn();
 		// New transport settings; a count-in that runs starts again if they move where playback starts.
@@ -538,6 +776,13 @@ namespace gnubase::engine
 		// where playback starts (start, the pre-roll's start), in the signature and tempo where recording starts.
 		graph::CountIn countInFrom(time::Samples start, time::Samples recordStart) const;
 		Json transportStatus() const;
+		// Keeps the transport's positions at their musical places in a new tempo map or sample rate (Transport::retime)
+		// that the program of that generation brings to the audio thread, or none for 0.
+		void retimeTransport(uint64_t program);
+		// Gives the transport the state of a project that was opened (restoreTransport).
+		void placeTransport(const TransportState& state);
+		// Keeps the modes that transport.set or transport.toggle changed in the user settings.
+		void rememberTransportModes(CommandContext& context);
 		Json arrangerStatus() const; // transport.get's arranger: step, repeat and the event playing
 		time::Samples projectEnd() const;
 		// Command thread, while the device stands: processes frames frames offline, as fast as possible, calling
@@ -545,7 +790,7 @@ namespace gnubase::engine
 		// processed here, with silent inputs.
 		void render(uint64_t frames, const std::function<void(uint32_t)>& rendered = {});
 		void cue(time::Samples position, bool playing, time::Samples window, bool wait, time::Samples enter = -1,
-			time::Samples playsOn = -1, bool starting = false);
+			time::Samples playsOn = -1, bool starting = false, bool timecode = false);
 		// Command thread, before it cues a start from stop exactly, a play or a recording, and sends the request:
 		// from then on, until the audio thread has applied that request, the cue thread cues there too, as for a
 		// playing transport that starts there, and not where the cursor is.
@@ -563,14 +808,28 @@ namespace gnubase::engine
 		// What the chord pads' remote keys did since the last call, as chordPads.remoteInput takes it; null for
 		// nothing. Only one thread at a time: the cue thread, or the command thread while it doesn't run.
 		Json padEvents();
-		// The control changes the quick controls' remote control input received since the last call, as
-		// quickControl.remoteInput takes them; null for none. Only one thread at a time, like padEvents.
-		Json quickControlRemoteEvents();
-		// [cue thread] Sends what the slots' plugins changed themselves to the command thread, which applies it
-		// (automation.pluginChanges), one command per gesture or run of changes without one.
+		// What the remote control inputs received since the last call: the control changes of the quick controls'
+		// inputs, as quickControl.remoteInput takes them, and the channel messages of the generic remote's input
+		// (#194), as genericRemote.remoteInput takes them, and of the Mackie Control devices' inputs, as
+		// mackieControl.remoteInput takes them; null for none. Only one thread at a time, like padEvents.
+		struct RemoteEvents
+		{
+			Json controlChanges;
+			Json messages;
+			Json mackie;
+			Json surfaces; // of the controller surfaces' inputs, as controllerSurface.remoteInput takes them
+		};
+		RemoteEvents remoteControlEvents();
+		// [cue thread] Has the command thread apply what the slots' plugins changed themselves
+		// (automation.takePluginChanges), unless it is still to do so: a plugin that changes faster than the command
+		// thread applies it can't fill its queue (#3172). The changes wait here and not in the queue, so that a stop or
+		// jump queued before finds them.
 		void postPluginChanges();
+		// Moves what the audio thread queued to m_waitingChanges. Under m_pluginChangesMutex.
+		void collectPluginChanges();
 		void startDevice();
 		void stopDevice();
+		void prepareRecorder(); // for the device, while it stands; ends a recording
 		// Gives MIDI and instrument channels their sequencers and instruments, and notes the MIDI tracks that left an
 		// instrument track for the program of the generation.
 		void attachMidi(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation);
@@ -582,6 +841,18 @@ namespace gnubase::engine
 		void updateWarps();
 		// Whether a sampler still waits for its sample's stretch (#1122).
 		bool warpsPending() const;
+		// A render job's private engine: opens its audio files with open on threads of their own, so that the job can
+		// be cancelled, and fails as when a read hangs (setOfflineStreamWait), while a disk doesn't answer (#3195).
+		void openInRenderJob(Playback::OpenFile open);
+		// Runs work, which may hang on a disk, on a thread of its own and waits for it as openInRenderJob says: false
+		// if it takes too long. The thread then ends by itself, so work mustn't refer to anything that may go.
+		bool waitForDisk(std::function<void()> work);
+		// A render job's private engine: notes which of the files it plays are missing before it starts. It plays them
+		// as silence and names them in the job's result.
+		void findMissingFiles();
+		// After a block of an offline render: fails it if the block has silence where an audio file couldn't be opened
+		// or read, or ended early, unless the file was missing from the start.
+		void requirePlayed();
 		// Waits until the sample loader has read every file the samplers wait for, at most timeout, and hands them
 		// over (updateSamples); returns the files not read in time.
 		std::set<std::string> waitForSamples(std::chrono::milliseconds timeout);
@@ -589,7 +860,7 @@ namespace gnubase::engine
 		void postSampleUpdate();
 		void postWarpUpdate();
 		// The releases for a new program: those pending that the audio thread hasn't done yet.
-		std::vector<Release> releases();
+		std::vector<Release> releases(const graph::CompiledGraph& graph);
 		// A send's node that glides out of the destination the send left: its gain slot (ChannelState::sends).
 		struct GoingSend
 		{
@@ -603,9 +874,13 @@ namespace gnubase::engine
 		// Puts every channel's processor into a channel strip with the channel's fader and automation, and the
 		// plugins of its slots into slot strips that get their automation; after attachSlots.
 		void attachStrips(const RenderSnapshot& snapshot, graph::GraphDesc& desc, const std::vector<GoingSend>& going);
+		// Tells the strips how late the audio is where their automation applies (AutomationDelays), from the path
+		// latencies of the graph compiled from desc (#71); before it plays.
+		void delayAutomation(const RenderSnapshot& snapshot, const graph::GraphDesc& desc, Program& program) const;
+		void followFaderWrites(const graph::TransportBlock& transport) noexcept;
 		// Adds the metronome's node, always, with its audio and MIDI routing, and compiles what it plays
 		// when that changed.
-		void attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation);
+		int attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation);
 		const metronome::MetronomeSettings& clickSettings(const RenderSnapshot& snapshot) const;
 		void configureClick(const RenderSnapshot& snapshot);
 		// Brings the slots' plugins in line with the snapshot and gives the slot nodes those that are ready. Instrument
@@ -619,8 +894,70 @@ namespace gnubase::engine
 		// noDevice when the device closed or opened. Without a context, as for a failed command, every client gets it
 		// at once.
 		void announceSlots(CommandContext* context);
+		// Emits plugin.sideChainInputsChanged if the slots' plugins with several side-chain inputs aren't those of the
+		// last call, or have others (#74). announceSlots calls it.
+		void announceSideChainInputs(CommandContext* context);
+		// Emits plugin.problemsChanged if other plugins couldn't be loaded than at the last call, or if the engine has
+		// tried all plugins now. announceSlots calls it.
+		void announceProblems(CommandContext* context);
+		// External effects (#1867, externaleffects.cpp).
+		void registerExternalEffectCommands(Engine& engine);
+		Json externalEffects() const; // externalEffect.list
+		// External instruments (#1867, externalinstruments.cpp).
+		void registerExternalInstrumentCommands(Engine& engine);
+		Json externalInstruments() const; // externalInstrument.list
+		// The open device's input and output latency, in frames.
+		uint32_t deviceRoundTrip() const;
+		// How the slot plugin's external effect meets the open device; none for another plugin, for an effect that
+		// isn't set up, or in a private render that doesn't play through the hardware (m_hardware).
+		std::shared_ptr<const ExternalEffectSetup> externalSetup(const std::string& plugin) const;
+		// The same for an external instrument: its return channels and latency; none for another plugin, for one that
+		// isn't set up, or in a private render that doesn't play through the hardware (m_hardware).
+		std::shared_ptr<const ExternalInstrumentSetup> externalInstrumentSetup(const std::string& plugin) const;
+		// Command thread: the slots of the external effects and instruments that play in the snapshot (mixdown.cpp).
+		std::set<ObjectId> externalHardware(const RenderSnapshot& snapshot) const;
+		// Command thread: fails if rendering one of objects from point needs an external effect or instrument while the
+		// device can't play it. project, its JSON, names the slot (mixdown.cpp).
+		void requireHardware(const RenderSnapshot& snapshot, const Json& project, const std::vector<ObjectId>& objects,
+			const std::string& point) const;
+		// Command thread: the project, with what plays into the MIDI devices of the external instruments that a render
+		// of channels holds as the render plays it (playThroughInstruments), or null if nothing does (mixdown.cpp).
+		std::shared_ptr<const Project> throughInstruments(const std::vector<ObjectId>& channels) const;
+		// Command thread: what a preview renders; fails where renderPreview does.
+		struct PreviewRange
+		{
+			ObjectId bus = 0;
+			time::Samples from = 0;
+			time::Samples length = 0;
+		};
+		PreviewRange previewRange(double seconds, std::optional<time::Samples> start) const;
+		// Command thread: whether a render can play through external hardware now: the device runs, or it is the dummy
+		// device, which audio.render drives.
+		bool playsHardware() const { return m_device != nullptr && (m_device->running() || m_dummy != nullptr); }
+		// Command thread: the open device and MIDI ports for the renders through external hardware that start now.
+		HardwareRender::Setup hardwareSetup(const RenderSnapshot& snapshot);
+		// A render job's thread: gives the external hardware to the render, once another render or a delay measurement
+		// is done with it, and takes it back. The live engine's external hardware is silent meanwhile.
+		void connectHardware(const std::shared_ptr<HardwareRender>& render, const JobContext& job);
+		void disconnectHardware(const HardwareRender& render);
+		// Command thread: ends the render through external hardware that runs, while the device stands or for a reason
+		// that leaves it running.
+		void abortHardware();
+		void failHardware(const char* reason);
+		// Command thread, before an offline block: waits for the render through external hardware, which can't be late
+		// then.
+		void waitForHardware(uint32_t frames);
+		// Audio thread, after the graph: the render through external hardware takes and plays its part of the block.
+		void processHardware(HardwareRender& render, const audio::DeviceBlock& block, HostTime portTime) noexcept;
+		// The external effects in the graph's slot nodes, with their gains, after attachSlots.
+		std::vector<ExternalEffect*> externalSlots(const graph::GraphDesc& desc) const;
+		// The external instruments the instrument tracks play, with their gains, after attachMidi.
+		std::vector<ExternalInstrument*> externalInstrumentSlots() const;
+		// Audio thread, after the graph: the external effects' sends, or the click of a delay measurement.
+		void processExternalSends(const audio::DeviceBlock& block, const Program& program) noexcept;
+		void abortMeasurement(); // while the device stands
 		// The node that plays what a channel plays in the graph rebuild describes: its source node if it has plugin
-		// slots (graph::describe), else its own; -1 for none.
+		// slots (graph::describe), else its own; for a VCA fader its meter's node; -1 for none.
 		int sourceNode(ObjectId channel) const;
 		AutoMonitoring autoMonitoring() const; // the user setting
 		ListenGains listenGains() const;       // the user settings
@@ -639,7 +976,7 @@ namespace gnubase::engine
 		void routeDirectly(const RenderSnapshot& snapshot, const std::vector<std::vector<int>>& ports);
 		void stopMonitoringDirectly();
 		// Audio thread: the master meter and the loudness meter on the main mix's device channels.
-		void meterMainMix(const audio::DeviceBlock& block, const std::vector<int>& ports, bool playing) noexcept;
+		void meterMainMix(const audio::DeviceBlock& block, const Program& program, bool playing) noexcept;
 		// Audio thread: adds the test signal to the main mix's device channels while audio.testSignal has it on and the
 		// main mix is stereo.
 		void playTestSignal(const audio::DeviceBlock& block, const std::vector<int>& ports, bool stereo) noexcept;
@@ -653,10 +990,15 @@ namespace gnubase::engine
 			const audio::DeviceBlock& block, const Program& program, const graph::TransportBlock& transport) noexcept;
 		// Command thread: tells the recorder what the next recording records, if that changed.
 		void updateRecorder();
+		// What MIDI thru leaves out: midi.thruFilter's types, with midi.recordFilter's channels and controllers.
+		MidiFilter thruFilter() const;
 		// Command thread: the tracks' inputs that the graph feeds, in the order the recorder's graph channels carry
 		// them (reference manual pp. 472-473).
 		bool processedInput(const RenderSnapshot& snapshot, int index) const;
+		// While a recording runs, the feeds it started with stay on their graph channels (#2998).
 		std::vector<RecordSource> recordSources(const RenderSnapshot& snapshot) const;
+		// Whether audio is recorded now, or what was recorded is still on its way to the recorder.
+		bool recordsAudio() const { return m_transport.recordingNow() || m_recorder.sending(); }
 
 		rt::SnapshotPublisher<RenderSnapshot>& m_snapshots;
 		uint64_t m_revision = 0;
@@ -667,6 +1009,8 @@ namespace gnubase::engine
 		MeterPosition m_meterPosition = MeterPosition::PostPanner;     // the graph's meter.position
 		bool m_eqQuick = false;                                        // the graph's audio.eqTransition
 		bool m_treatMutedAudioLikeDeleted = true; // the playlists' editing.treatMutedAudioLikeDeleted
+		MidiFilter m_thruFilter;                  // the sequences' MidiSequence::thruFilter
+		bool m_recordEnableThru = true;           // and midi.recordEnableThru, for their thruOff
 		// The graph's latency constraining (the user settings audio.constrainLatency and
 		// audio.constrainLatencyThreshold, reference manual p. 994): while on, the insert slots of channels on a live
 		// path whose plugins report more latency than the threshold are turned off or switched to their low-latency
@@ -728,7 +1072,8 @@ namespace gnubase::engine
 
 		// Latency compensation and monitoring (docs/features/latency-and-monitoring.md), set with the device.
 		int64_t m_recordShift = 0;
-		// Adjust for Record Latency (reference manual p. 20): whether recordings add the main mix's path latency.
+		// Adjust for Record Latency (reference manual p. 20): whether recordings add the main mix's path latency
+		// and make up for an input bus's own.
 		bool m_adjustRecordLatency = true;
 		// The main mix's path latency of the last compiled graph, in frames.
 		uint32_t m_recordLatency = 0;
@@ -738,6 +1083,11 @@ namespace gnubase::engine
 		// The device's output latency in frames, for MIDI output, which goes out that far ahead. Written by the
 		// command thread with the record offset, read by the audio thread in each block.
 		std::atomic<uint32_t> m_outputLatency{0};
+		// The same for its input latency, for following linear timecode, which came in that long ago.
+		std::atomic<uint32_t> m_inputLatency{0};
+		// The latency MIDI recording compensates for: the device's output latency plus the main mix's path latency.
+		// Written by the command thread, read by the audio thread.
+		std::atomic<int64_t> m_midiLatency{0};
 		PlayedPositions m_played; // audio thread; for any record offset
 		bool m_directMonitoring = false;
 		std::string m_silenceReason;                   // the device's, as audio.changed last announced it
@@ -750,6 +1100,8 @@ namespace gnubase::engine
 		std::array<const float*, g_graphChannels> m_recordGraph{};
 		Recorder m_recorder;                              // records the record-enabled audio tracks
 		RecordSetup m_recordSetup;                        // what it was told last
+		std::vector<RecordSource> m_recordSources;        // what the latest program feeds it
+		bool m_recordSourcesHeld = false;                 // ... made while a recording ran: rebuilt after it
 		std::function<RecordSetup()> m_describeRecording; // setRecordSetup
 		Playback m_playback;                              // before m_programs: their track players use it
 		Audition m_audition;
@@ -769,11 +1121,16 @@ namespace gnubase::engine
 			// The processor the instrument channel plays: a built-in instrument, or a plugin instrument's slot (#73).
 			// When it changes, e.g. a plugin becomes ready, the channel is made again.
 			std::shared_ptr<graph::Processor> playing;
+			// A return that plays a further output of another channel's plugin: that plugin's slot, and the port.
+			std::shared_ptr<plugins::PluginSlot> outputOf;
+			uint32_t outputPort = 0;
 			// A sampler or drum machine, which loads its samples when they change.
 			std::shared_ptr<processors::SamplePlayer> player;
 			std::vector<std::string> samples; // the media files it is to play, by slot (RenderChannel::samples)
 			// The media files whose samples it has: until samples are read, the ones before or none.
 			std::vector<std::string> loaded;
+			// For each loaded sample, whether it is loaded, missing or couldn't be read.
+			std::vector<processors::SampleStatus> states;
 		};
 		std::map<ObjectId, std::shared_ptr<MidiSequencer>> m_sequencers; // per MIDI and instrument channel
 		// Per MIDI and instrument channel with an input transformer.
@@ -783,6 +1140,23 @@ namespace gnubase::engine
 		uint64_t m_opened = 0;                        // the project of the instruments (RenderSnapshot::opened)
 		std::map<ObjectId, std::shared_ptr<ChannelState>> m_channelStates; // per channel
 		std::mutex m_channelStatesMutex; // the command thread changes m_channelStates with it, readMeters reads with it
+		// Update Display (reference manual p. 1486): the private engine of the export whose levels the meters show in
+		// place of the live ones, and the maxima that exports left, which count until meter.reset.
+		struct ExportMeters
+		{
+			std::mutex mutex; // of all of it: the export's job, the command thread and the meters' reader use it
+			AudioEngine* renderer = nullptr;
+			bool main = false;   // it plays the main mix
+			uint64_t opened = 0; // m_opened
+			std::map<ObjectId, LevelReading> maxima;
+			LevelReading mainMaxima;
+			std::array<float, g_maxMeterChannels> truePeakHold{};
+			MeterFrame frame; // what readMeters reads of renderer
+		};
+		ExportMeters m_exportMeters;
+		// Command thread, as playback starts: with meter.resetOnStart the main mix's maxima that exports left go too.
+		void resetExportMaximaOnStart(); // metercommands.cpp
+		class ShownExport;
 		// The channels that mixdown.export renders from a point inside their strip while it renders, and where their
 		// audio goes; attachStrips taps their strips.
 		struct RenderTap
@@ -795,14 +1169,19 @@ namespace gnubase::engine
 		// By MIDI channel and output slot, the notes of the channels the newest program plays to MIDI output ports,
 		// and those of the channels that left a port, until the audio thread started a program that releases them.
 		std::map<std::tuple<ObjectId, size_t, int>, std::shared_ptr<MidiPorts::HeldNotes>> m_portNotes;
+		std::map<int, std::shared_ptr<ControlReset>> m_portControls; // by output slot, kept: slots never change
+		graph::EventBuffer m_portEvents{graph::g_maxEventsPerBlock}; // audio thread: for sendToPorts
 		std::vector<PendingPortRelease> m_portReleases;
-		struct PortSend
+		// The MIDI sends that pass a strip of their own: those to MIDI output ports, and MIDI tracks' to other
+		// instrument tracks.
+		struct StripSend
 		{
 			int node = -1;
-			std::string port;
+			std::string port;                    // empty: to an instrument track
 			std::shared_ptr<ChannelState> state; // the send's MIDI mute, independent of the track's main output
 		};
-		std::map<std::pair<ObjectId, size_t>, PortSend> m_portSends;
+		std::map<std::pair<ObjectId, size_t>, StripSend> m_stripSends;
+		uint32_t m_sendSerial = 0; // the last MidiSendTap::id given
 		// The newest program's MIDI and instrument tracks whose drum sounds play on outputs of their own, by channel.
 		std::map<ObjectId, std::shared_ptr<SoundPortEvents>> m_soundPorts;
 		// The stable event output indices of the drum sound outputs that name an instrument, by their text: a MIDI
@@ -833,14 +1212,68 @@ namespace gnubase::engine
 		// The instrument the MIDI click plays on (0 for none) and its channel, as the last rebuild connected it.
 		ObjectId m_clickInstrument = 0;
 		std::shared_ptr<InstrumentChannel> m_clickChannel;
-		int m_clickNode = -1; // the metronome's graph node in the newest program
+		int m_clickNode = -1; // the metronome's node in the newest graph; the audio thread reads the click bus node of
+							  // the program that plays (ControlRoomRouting::clickNode), never this one
 		// The output ports of the installed MIDI devices that have one, by name (midi.devices), as the newest program
 		// plays to them.
 		std::map<std::string, std::string> m_deviceOutputs;
 		std::map<std::string, std::string> deviceOutputs() const;
+		Json m_externalEffects = Json::object(); // the user setting audio.externalEffects, as the newest program has it
+		Json m_externalInstruments =
+			Json::object();               // the user setting audio.externalInstruments, as the newest program has it
+		uint32_t m_externalRoundTrip = 0; // deviceRoundTrip, as the newest program's external hardware has it
+		// A delay measurement that runs (externalEffect.measureDelay): the audio thread lets go of it once it is done,
+		// and the command thread frees it with the next one.
+		std::shared_ptr<DelayMeasurement> m_measurementOwner;
+		std::atomic<DelayMeasurement*> m_measurement{nullptr};
+		// The render that plays through the external hardware, for the audio thread, which lets go of it once it is
+		// finished. Render jobs, the command thread and offline blocks take the mutex, never an audio thread.
+		struct HardwareAccess
+		{
+			std::mutex mutex;
+			uint64_t device = 0;  // counts the devices, and their latencies
+			bool running = false; // an audio thread may process
+			std::shared_ptr<HardwareRender> owner;
+			std::atomic<HardwareRender*> render{nullptr};
+		};
+		HardwareAccess m_hardwareAccess;
+		// Of a private render's engine that plays through external hardware: its connection to the live engine.
+		std::shared_ptr<HardwareRender> m_hardware;
+		AudioEngine* m_hardwareEngine = nullptr;
+
+		// Anticipative processing (#1866, #3209, prefetching.cpp): the setting audio.prefetch the threads run with, the
+		// chains of channels, groups, effect channels and busses and, in the newest graph, how many of them may run
+		// ahead, and the slots whose editors were open then, which keep their chains from it.
+		std::optional<graph::PrefetchLevel> prefetchLevel() const; // none: off
+		uint32_t prefetchFrames(graph::PrefetchLevel level) const; // its lead on the device
+		void applyPrefetch(bool running);                          // also starts and ends the threads
+		void stopPrefetching(); // once the audio thread has stopped, which kept its graph and voices for them
+		std::set<ObjectId> queuedChains() const; // the channels whose chains hold frames, or may until the next graph
+		void attachPrefetch(const RenderSnapshot& snapshot, graph::GraphDesc& desc, const std::set<ObjectId>& queued);
+		Json prefetchStatus() const;
+		std::shared_ptr<graph::PrefetchStream> m_prefetch = std::make_shared<graph::PrefetchStream>();
+		std::optional<graph::PrefetchLevel> m_prefetchLevel;
+		// The rings a chain's other outputs go to, by role, source object, destination object and side-chain port,
+		// and node identity: a send's number, also for the node that glides out of the send it replaces, or a
+		// side-chain send's place among the channel's sends to that destination and port, past the sends' numbers.
+		using RingKey = std::tuple<uint32_t, ObjectId, ObjectId, int, uint64_t>;
+		struct KeptChain
+		{
+			std::shared_ptr<graph::PrefetchChain> chain;
+			std::map<RingKey, std::shared_ptr<graph::PrefetchRing>> rings;
+			std::shared_ptr<graph::MeterSink> meters; // what ran ahead measured, kept with the chain
+			std::shared_ptr<ChannelState> meterState; // whose meters they are
+			bool ahead = false;                       // the newest graph lets it run ahead
+		};
+		std::map<ObjectId, KeptChain> m_prefetchChains;
+		size_t m_prefetchedChannels = 0;
+		std::set<uint64_t> m_prefetchEditors;
+		bool m_waitForPrefetch = false;                            // waitForPrefetch
+		std::unique_ptr<graph::PrefetchThreads> m_prefetchThreads; // while the device runs
 
 		std::unique_ptr<rt::SnapshotPublisher<Program>> m_programs;
 		uint64_t m_generation = 0;          // the newest program's
+		rt::BlockGenerations m_blocks;      // the graphs a block may still run, as the newest build found them
 		std::atomic<uint64_t> m_started{0}; // the newest program the audio thread started
 		uint64_t m_running = 0;             // audio thread: the program it runs
 		std::atomic<bool> m_deviceRunning{false};
@@ -855,10 +1288,24 @@ namespace gnubase::engine
 		// when the first gesture begins after none runs.
 		uint64_t m_pluginGestureSession = 0;
 		size_t m_openPluginGestures = 0;
+		// What the plugins changed and no command took yet, in the order it happened, each with the gesture session it
+		// belongs to (0 for a change no gesture is open during), and where each parameter's last one is.
+		struct WaitingChange
+		{
+			plugins::ParameterChange change;
+			uint64_t session = 0;
+		};
+		std::vector<WaitingChange> m_waitingChanges;
+		std::map<std::pair<uint64_t, uint32_t>, size_t> m_lastWaiting;
 		std::atomic<bool> m_updatingPlugins{false}; // an audio.updatePlugins it posted hasn't run yet
+		std::function<void()> m_pluginStateChanged;
 		std::function<Json(ObjectId)> m_describeSlot;
-		std::map<ObjectId, std::string> m_slotStatuses; // as announced last
-		bool m_slotsHadDevice = false;                  // whether a device was open when they were announced last
+		std::map<ObjectId, std::string> m_slotStatuses;                 // as announced last
+		std::map<ObjectId, std::vector<std::string>> m_sideChainInputs; // their names, as announced last
+		bool m_slotsHadDevice = false;   // whether a device was open when they were announced last
+		Json m_problems = Json::array(); // pluginProblems' plugins as announced last
+		bool m_scanningPlugins = false;  // whether a plugin scan ran at the last pluginsFound
+		bool m_problemsSettled = false;  // what clients know: false since pluginProblems wasn't settled at some time
 		// Cached plugin presets, by plugin id and its file's modification time and size; command thread only.
 		struct PluginPresetKey
 		{
@@ -877,10 +1324,22 @@ namespace gnubase::engine
 		};
 		std::map<PluginPresetKey, PluginPresetEntry> m_pluginPresets;
 		void startPresetDiscovery(const PluginPresetKey& key);
-		std::map<ObjectId, int> m_sourceNodes; // rebuild: per channel
-		Transport m_transport;                 // advanced by the audio thread
+		std::map<ObjectId, int> m_sourceNodes;   // rebuild: per channel, VCA fader and bus with slots
+		std::map<ObjectId, int> m_busFaderNodes; // rebuild: per bus with post-fader slots, the node with its strip
+		Transport m_transport;                   // advanced by the audio thread
+		time::TempoMap m_transportTempo{120.0};  // what its positions are in, with the sample rate; command thread
+		double m_transportRate = 0.0;            // 0 before the first sync
+		std::optional<TransportState> m_restoredTransport;
+		bool m_transportMoved = false; // takeTransportMove
+		// A record asked for while MMC master waits for the timecode (p. 1513): it starts when playback locks.
+		bool m_recordWhenLocked = false;
+		// While the project's preview renders: playback is linear, also in arranger mode (#2948). Set on the command
+		// thread only while the device is stopped, so that no block runs meanwhile.
+		bool m_linear = false;
 		MidiPorts m_midi;
 		SyncOutput m_sync; // MIDI clock and timecode to the ports
+		LinkSync m_link;
+		bool m_offline = false; // render() makes the blocks, which don't follow Link; set only while the device stands
 		// The block's events from all MIDI inputs: MIDI thru (MidiTap::thru), the recorder.
 		graph::EventBuffer m_midiInput;
 		PortInputs m_portInputs;           // and from the single ports that tracks play
@@ -923,9 +1382,15 @@ namespace gnubase::engine
 		double m_testSignalPhase = 0.0;
 		// The hub's project preview (reference manual pp. 132-133), which plays without opening the project.
 		Preview m_preview;
+		ControlRoom m_controlRoom{m_settings};
+		HeadTracking m_headTracking{m_settings};
 		rt::TripleBuffer<PerformanceData> m_performance;
 		std::atomic<bool> m_resetPerformance{false};
-		std::atomic<bool> m_midiReset{false}; // manual reset requested by the command thread
+		PerformanceHistory m_performanceHistory; // written like m_meter
+		uint64_t m_overloadsSeen = 0;            // like m_meter: the device's overloads() that m_performanceHistory has
+		uint64_t m_prefetchDropoutsSeen = 0;     // and m_prefetch's dropouts() that the two have
+		std::atomic<bool> m_midiReset{false};    // manual reset requested by the command thread
+		std::atomic<midi::RemoteDisplay> m_remoteDisplay{midi::RemoteDisplay::Off};
 		std::atomic<bool> m_midiResetOnStop{false};
 		uint64_t m_midiStopRequests = 0;      // audio thread: the transport's stops seen last
 		bool m_midiWasPlaying = false;        // audio thread: playing or counting in in the preceding block
@@ -985,7 +1450,21 @@ namespace gnubase::engine
 		std::function<void()> m_cueStartHook;
 		std::mutex m_locateCuedHookMutex; // guards m_locateCuedHook
 		std::function<void()> m_locateCuedHook;
-		TransportHook m_transportHook;      // setTransportHook
+		TransportHook m_transportHook;             // setTransportHook
+		std::function<const Project&()> m_project; // setProject
+		std::function<bool()> m_playsAutomation;   // setPlaysAutomation
+		std::function<bool()> m_waitsForFaderWrites;
+		struct FaderClock
+		{
+			int64_t start = -1;
+			TransportStamp end;
+		};
+		FaderClock m_faderClock; // written only as blocks run
+		rt::TripleBuffer<FaderClock> m_faderClockForWrites;
+		uint64_t m_acrossFrames = 0; // renderAcrossNextGraph
+		std::atomic<uint64_t> m_graphBuilds{0};
+		// Its block calls this after it took its program; set while no other thread processes.
+		std::function<void()> m_programTaken;
 		SelectionSolo m_selectionSoloBegin; // setSelectionSolo
 		std::function<void(CommandContext&)> m_selectionSoloRestore;
 		// The project window's current selection, for the selection start modes and Play Project Range; -1 without one.
@@ -1000,6 +1479,9 @@ namespace gnubase::engine
 
 		// A round of an offline render's wait for the samplers' samples (setOfflineSampleWait).
 		std::atomic<std::chrono::milliseconds> m_offlineSampleWait{std::chrono::seconds(30)};
+		std::atomic<std::chrono::milliseconds> m_offlineStreamWait{std::chrono::seconds(30)}; // setOfflineStreamWait
+		std::set<std::string> m_missingFiles; // a render job's: those of its audio files that were missing at its start
+		Playback::OpenFile m_openFile = &AudioFileReader::open; // for private renders
 
 		// Reads the samplers' samples (#1122). Last, so that it stops first: it posts audio.updateSamples.
 		std::atomic<bool> m_updatingSamples{false}; // an audio.updateSamples it posted hasn't started yet

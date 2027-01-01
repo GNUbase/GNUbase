@@ -453,7 +453,8 @@ namespace gnubase::engine::settings
 			{"profile.list", 1,
 				"The profiles (reference manual pp. 1579-1583): named sets of the user settings, of the files "
 				"settings.json (preferences, key commands, global workspaces and the other user settings) and "
-				"quantize-presets.json and mixdown-format-presets.json of the settings folder. The active profile's "
+				"quantize-presets.json, mixdown-format-presets.json and mixdown-naming-schemes.json of the settings "
+				"folder. The active profile's "
 				"files are in the settings folder, "
 				"the others' in its folder profiles/<name>. Returns the profiles by name, sorted, with active "
 				"true for the active one, its name, next, the one that becomes active when GNUbase starts again "

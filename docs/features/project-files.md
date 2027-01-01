@@ -11,8 +11,13 @@ saved, opened or started: `project.revision` has `modified`. The commands are in
 and `projectfiles.cpp` (the rest); none of them is an undo step.
 
 - **New.** `project.new` starts an empty project with the default busses, or with `template` a copy of that project
-  template. Either way it has no file until it is saved, and the undo history is cleared. A template name must be a
-  file name, as for `project.saveTemplate`, so that only templates in `Project Templates` open.
+  template. Either way it has no file until it is saved, and the undo history is cleared. With `folder` it is made in
+  that project folder (#2924), which is created if it isn't there: `project.location` has it as `folder` and its
+  `Audio` as `mediaFolder` from the start, so recordings, imports, conversions, renders and freeze files go into it
+  before the first save. Without it they go into a folder of the user's until then ([backup.md](backup.md)). A template
+  name must be a
+  file name, as for `project.saveTemplate`, so that only templates in `Project Templates` open. A template that can't be
+  loaded as it was saved opens with warnings, as a project file does (below).
 - **Open.** `project.load` opens a DAWproject file. Media files embedded in it are extracted next to it, into
   `<name> media`. A file that is there already with the entry's size and CRC-32 stays as it is, write time included,
   so that opening the project again doesn't write over files that are playing; one with other content stays too, as a
@@ -21,6 +26,60 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   its CRC-32 isn't read again while it keeps its size and write time (#1827): the CRC-32s are kept in memory, so the
   first load after a start reads the files once more. `media.cleanup` lists and removes the numbered files and others
   that nothing uses any more ([pool.md](pool.md)).
+  Nothing is extracted outside that folder (#3277): an embedded file's name must be a plain relative path, so one that
+  is empty, starts with `..` or has a root is refused as "unsafe media path", a root directory without a drive
+  included (`/Users/x` or `\Users\x`, which Windows doesn't count as absolute and would put on the folder's drive).
+  Before anything is looked at or written, `Importer::resolvedPath` also checks that the normalized target is inside
+  the media folder (`isInside`). This holds for the files `project.xml` names, where the load fails, and for the media
+  files, freeze files and track pictures GNUbase's entry names, where the project opens from its `project.xml` with a
+  warning, as for any other damage to that entry (`embedded files with a rooted path are never extracted outside the
+  media folder` in `tests/dawproject_tests.cpp`).
+- **Media in the project file or beside it** (#2882). `project.save` and `project.saveNewVersion` copy the media files,
+  freeze files and track pictures into the file (`audio/`, `freeze/` and `pictures/` in it), or with `embedMedia` false
+  refer to them where they are: relative to the file if they are in its folder, so that the folder can move, else by
+  their absolute path (External in the pool). The File menu saves without them, as the reference does, whose
+  self-contained copy is Back up Project: a save then writes only the project, however much audio it has, and opening
+  it extracts nothing. The user setting `project.embedMedia` (Copy Audio into Project Files, General page, off) has the
+  File menu copy them, for a single file that another DAWproject application opens. `project.save` itself copies them
+  unless told otherwise. A file with its media in it opens as before; saved without them, it refers to those that the
+  load extracted into `<name> media`.
+  The first save without them refers to the recordings in the user's folder until its job has copied them into the
+  project folder. That job then has `project.saveCopies` write the file once more, as it was saved but referring to the
+  copies, also when another project was opened meanwhile, unless the file was saved again or changed since; and if
+  nothing else changed, the project counts as saved.
+  As versions and auto saves refer to the same files, `media.cleanup` and the deletion of an unfrozen track's freeze
+  files keep what the project's file, a project file in the project folder or an auto save in its `Auto Saves` refers to
+  (`filesReferredBy`). The deletion also keeps what those in the folder that the freeze file belongs to refer to, such
+  as the original's after Save As into another folder.
+- **A failed save keeps the old file.** The project is written into `<file>.saving` next to it, flushed to the disk and
+  only then renamed over the file (`files::replaceDurably`, which `files::writeAtomically` uses too), so that a power
+  loss or a system crash leaves the old project or the new one (#3287). If writing, closing or flushing fails, as on a
+  full disk or a network drive, the save fails and the project stays modified. Tempo track files and ADM exports are
+  replaced the same way. Mixdowns and the export queue flush all of their files before they replace the first, and a
+  video export flushes each file before it replaces the old one.
+- **The transport** (#2881). Every save, also auto saves, backups and templates, writes the project cursor, the
+  locators, cycle, the punch points and their lock, punch in and out, and the pre-roll and post-roll with their amounts
+  into GNUbase's entry (`transport` in `gnubase.json`): the positions in ticks, the amounts in seconds. Opening a
+  project gives them to the transport; a new project and a file without them start at the defaults. Changing them is no
+  undo step and doesn't make the project count as modified, as playing alone moves the cursor
+  ([playback.md](playback.md)).
+- **Title** (#2932). `project.titleChanged` announces the project's `name`, as `project.location` gives it, and whether
+  it has unsaved changes (`modified`) whenever one of them changed, whichever command did it.
+- **What couldn't be loaded** (#2955). `project.load` returns `warnings`: values it repaired and data it left out, each
+  with the reason; `project.reset` and, until the project is saved, `project.location` have them too. If GNUbase's own
+  data (`gnubase.json`) is there but can't be used, the project comes from `project.xml`, which lacks what only GNUbase
+  knows, and one warning says why: a value was refused, the entry is damaged or of an unknown format, or its checksum
+  of `project.xml` doesn't match, since another application changed the file. A file without `gnubase.json`, as other
+  applications write them, has no such warning. The first save over such a file, by whichever command, copies it to
+  `<name> original.dawproject` next to it first (`original` in `project.save`'s result; `Song original-2` if that is
+  there) and fails without the copy (`ProjectModel::keepUnreadFile`), so nothing is lost. A save as another file and
+  Save New Version leave the file alone, and Close Project makes no preview for it.
+- **Hosted plugins.** Whatever writes the project to a file, auto saves, new versions, templates, backups and exported
+  tracks included, asks the plugins for their state first (`ProjectModel::asSaved`, #2937; how is in
+  [plugin-slots.md](plugin-slots.md#what-a-plugin-changes-by-itself-2937)). A plugin that says its state changed makes
+  the project `modified`, and so due for an auto save, without advancing its revision. If a plugin doesn't tell its
+  state in time, the file has the last one the engine knows, the result lists the slot (`outdatedPlugins`), and the
+  project stays `modified` and due for an auto save.
 - **Save, Save As.** `project.save` with `path` saves the project as that file, which is then its file; without `path`
   it saves to the project's file and fails for a project that has none. The engine saves under the path as it is,
   without adding `.dawproject`, so that a script or MCP client gets the file it named; Save As in the UI adds the
@@ -28,8 +87,12 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   into the file (#1567), so that a save over the file that had the last copy of its audio leaves only that path:
   `project.save`, `project.saveNewVersion`, `track.export` and `track.savePreset` list such files (`missing`), and a
   frozen track's freeze file that is missing after them (#1736). The UI's Save, Save As, Save New Version, Export
-  Selected Tracks and the track preset dialog's Save say so (#1614, #1736). One that the file system can't say is
-  there, such as in a folder without permission, isn't missing: the save fails. Projects may be saved on
+  Selected Tracks and the track preset dialog's Save say so (#1614, #1736). A save without the media lists them only
+  if it replaces a file that had copies of media, since only that loses any. One that the file system can't say is
+  there, such as in a folder without permission, isn't missing: the save fails. A media file that a sample editor edit
+  or offline processing replaced on a clip and that no clip uses any more is left out of every saved file, and of the
+  first save's and backups' copies (#2831): only undo brings it back. It stays in the open project's pool until the
+  project closes, and the file itself stays on the disk. Projects may be saved on
   several threads at once, as backup jobs run beside each other and beside a save ([backup.md](backup.md)), each writing
   its own file without a lock: the ZIP entries have no time stamps (miniz is built with `MINIZ_NO_TIME`), since miniz
   takes them from `localtime()`, whose result is one static struct outside Windows. Their date and time fields hold
@@ -53,7 +116,43 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   file systems fold other letters too (`übung-05` is `Übung-05` there) and macOS also takes the ways Unicode can write
   an accented letter for one name. Such versions don't count for the next number, but they aren't overwritten either:
   Save New Version goes on to the next number while the file system says that number's file exists.
-- **Revert.** `project.revert` opens the project's file again, which discards every change since it was saved.
+- **Revert.** `project.revert` opens the project's file again, which discards every change since it was saved. The
+  audio files recorded or created since then stay, unless `deleteNewFiles` is true: it removes them from the disk, with
+  their peak files, and returns them (`deleted`, and `failed` for those that couldn't be removed). Nothing undoes that.
+  With `files`, which the app fills with the files its question named, it removes only those of them that are still new,
+  so that a render that finishes while the question is open stays. As with every other way to close a project without
+  saving it, files that renaming their clips renamed since the save get their saved names back, and while an export, a
+  render or a backup reads them, another job writes files or a recording runs, the project can't close
+  ([pool.md](pool.md)).
+- **New files** (reference manual p. 135). `project.newFiles` lists them: the files in the folders `Audio` and `Freeze`
+  of the project folder that GNUbase wrote (recordings, renders, freeze files, and the copies that conversions and
+  imports make) and that came into the project since it was last saved or opened. Each recorded step adds what it brings
+  in, so a take that was undone, or left the undo history, stays listed. A file that something else made, or that was
+  there before the save, such as an original that the user put into `Audio` or a mixdown exported before the save, is
+  never listed: `AudioFileWriter` and the copies note what they write (`noteWrittenFile`), and each save and open makes
+  those notes older ones (`ageWrittenFiles`). An older note counts only for a step that the engine posted itself, which
+  brings in what a job or the recorder wrote: a recording or render that runs during a save, a file completed while the
+  save runs, and the files that a job wrote before a save and brings in after it are all listed. A file that such a step
+  uses where it is, as `audioFile.import` and `media.locate` can, has its older note dropped. An export made after the
+  save and imported from where it is does count. Nor is a file listed that the saved project uses (also a missing one,
+  whose name a new file may take), one that a template or a track archive (`track.export` with `copyMedia` false) saved
+  since refers to, or one outside those folders, such as a render into a chosen folder. The same holds for the files
+  that an OMF or an AAF file exported since refers to where they are (`omfFile.export` and `aafFile.export` with
+  `embedMedia` and `copyMedia` false; what they embed, copy or rewrite are other files), and for what the new projects
+  of `arranger.flatten` with `embedMedia` false play, freeze files included ([omf.md](omf.md), [aaf.md](aaf.md),
+  [arranger.md](arranger.md)). The engine keeps the list in memory, from each save and open. A project without a file
+  has new files if it was made in a project folder.
+- **Close** (reference manual pp. 132-133). `project.close` discards unsaved changes, as `project.new` does, and leaves
+  an empty project without a file, which stands for no project open. With `deleteNewFiles`, and `files` for those the
+  user saw, it deletes the project's new files, as `project.revert` does. It stops a playing project preview and the test
+  signal. With the user setting `project.createPreviewWhenClosing`, a project with a file and no unsaved changes first
+  gets a new preview and is saved (`previewSaved`). Only Close Project does that: opening another project, New Project
+  and Quit make no preview. A project with unsaved changes isn't written, so that the changes the user discards don't
+  end up in its file, and neither is one without a file, or one that misses a media file, freeze file or track picture
+  it uses, whose embedded copy saving would drop, or one whose file has GNUbase data that couldn't be read; the file
+  keeps its media in it or refers to them, as it did. A preview that can't be made, such as of a project without audio,
+  doesn't keep the project open. One through external hardware plays in real time and the command waits for it, at most
+  30 seconds, so closing takes those seconds longer (p. 133); it needs a running device.
 - **Recent projects.** Every file saved (not auto saved) or opened becomes the first of the recent projects, at most 10,
   kept in `recent-projects.json` in the settings folder ([settings.md](settings.md)), so they are the user's, not the
   project's, and several GNUbase processes add to the list without losing each other's entries (`Store::modify`).
@@ -99,10 +198,15 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   project's file, which Save As renames.
 - **Project previews** (reference manual pp. 122, 132-133). `project.createPreview` renders a 5-second stereo mixdown of
   the main mix from a middle section of the project (from the start for a project shorter than that) offline through the
-  audio engine, skipping the main mix's path latency (plugin slots, strip look-ahead and the longest path into it) as a
-  mixdown export does, so its first frame is the preview start's sample, and keeps it for the next save; it needs the
-  device at the project's sample rate, a stereo output bus as the main mix and audio to play, and it is refused while
-  recording or counting in, as a mixdown is. It is not an undo step but counts as a change, as the project file changes.
+  audio engine, on the timeline also in arranger mode, skipping the main mix's path latency (plugin slots, strip
+  look-ahead and the longest path into it) as a mixdown export does, so its first frame is the preview start's sample,
+  and keeps it for the next save; it needs the device at the project's sample rate, a stereo output bus as the main mix
+  and audio to play, and it is refused while recording or counting in. With an external effect that isn't bypassed or an
+  active external instrument on the way to the main mix it renders in real time through them (p. 133), as a job
+  `project.createPreview` whose progress the window shows with Cancel; its end gives the project the preview with the
+  internal command `project.finishPreview`, unless another project was opened meanwhile
+  ([external-hardware.md](external-hardware.md)). It is not an undo step but counts as a change, as the project file
+  changes.
   `project.removePreview` takes it away, and `project.save` and `project.saveNewVersion` write what is there: a GNUbase
   entry `gnubase-preview` in the container (a fixed header with the sample rate, the channels and the frames, then
   interleaved 32-bit float samples), which other DAWproject applications ignore. `project.load` and `project.revert`
@@ -118,8 +222,8 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   `previewStart`) and counts as a change, as the project file changes, but it isn't an undo step;
   `project.createPreview` then renders from it instead of from a middle section, and `project.preview` reports it as
   `start`, null without one. Create when Closing Projects toggles the user setting `project.createPreviewWhenClosing`:
-  it creates a preview each time a project closes and saves it with the project file (pp. 132-133), but projects can't
-  be closed yet, so it has no effect.
+  with it, Close Project creates a preview and saves it with the project file, only for a project without unsaved
+  changes; opening another project, New Project and Quit make none (see Close above).
 - **Auto save.** `project.autoSave` saves a copy of a project that changed since it was last saved or auto saved into
   the folder `Auto Saves` of its project folder as `<name>-01.bak`, `<name>-02.bak` and so on, up to the user setting
   `project.autoSaveFiles` (5), after which the oldest is overwritten. The name is the one versions take: `Song` for
@@ -164,7 +268,7 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   saves copies of the project file (pp. 134, 1608), and going on as the project file next to `Auto Saves` would
   overwrite that file on Save with what may be an older copy that the user only wanted to look at. A `.bak` elsewhere
   isn't an auto save and opens as the project's file.
-- **Project folder.** The folder of the project's file. GNUbase puts the media folder `Audio` ([backup.md](backup.md))
+- **Project folder.** The folder of the project's file, or the one a project without a file was made in. GNUbase puts the media folder `Audio` ([backup.md](backup.md))
   and `Auto Saves` into it; the other folders of the reference (Edits, Images) come with their features. Track
   pictures go into the project's media folder, as freeze files do ([mixer-window.md](mixer-window.md)).
 
@@ -177,12 +281,13 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 |---|---|---|---|
 | New Project | `file.new` | Mod+N | opens the start screen |
 | Open... | `file.open` | Mod+O | an open dialog for a DAWproject file, then `project.load` |
-| Save | `file.save` | Mod+S | `project.save`, or Save As for a project without a file |
+| Save | `file.save` | Mod+S | `project.save`, or Save As for a project without a file. Like Save As and Save New Version it refers to the media instead of copying them into the file, unless `project.embedMedia` is on |
 | Save As... | `file.saveAs` | Mod+Shift+S | a save dialog, then `project.save` with the path (`.dawproject` added unless the name ends with it, in any case: `Song v1.2` is saved as `Song v1.2.dawproject`, `Mix.DAWPROJECT` as it is; dots and spaces at the end of the name go first, as Windows drops them and the dialogs of Linux return a name as typed: `Song.` and `Song.dawproject.` as `Song.dawproject`). A name of nothing but dots and spaces is `Untitled.dawproject`. A name that Windows keeps for a device, such as `NUL`, is saved as the user chose it: with the extension it is a file like any other on Linux, macOS and Windows 11. If the file saved to isn't the one the dialog named and is there, GNUbase asks before it replaces it (`replace-file.rml`, #798), as the dialogs of Linux ask about the name as typed: `Song.` or `Song` next to `Song.dawproject` |
 | Back up Project... | `file.backup` | | a folder dialog, then the Back up Project Options dialog, then `project.backup` into it ([backup.md](backup.md)) |
 | Save as Template... | `file.saveTemplate` | | the Save as Template dialog (`save-template.rml`) for the name, then `project.saveTemplate` |
 | Save New Version | `file.saveNewVersion` | Mod+Alt+S | `project.saveNewVersion`, or Save As for a project without a file |
-| Revert | `file.revert` | | `project.revert`; disabled while the project has no file |
+| Close Project | `file.close` | Mod+W | `project.close`, then the start screen in the main window, unless Open Hub When Closing Projects (the user setting `hub.openWhenClosingProjects`) is off |
+| Revert | `file.revert` | | `project.revert`, after asking about new files; disabled while the project has no file |
 | Quit | `file.quit` | Mod+Q | quits GNUbase |
 
 - **Recent Projects submenu.** File > Recent Projects (`#recent-projects-menu`) lists the recent projects that still
@@ -190,10 +295,39 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   ([main-menu.md](main-menu.md)). Choosing one opens it through the same unsaved changes question and load path as File
   > Open and the start screen (`ui::RecentProjectsMenu`). It follows saves, opens, new projects and projects forgotten
   elsewhere.
-- **Unsaved changes.** Opening a project (Open, the start screen), creating one, reverting and quitting first ask
-  `project.revision`; if the project is modified, the dialog `discard-changes.rml` asks whether to discard the changes,
-  and only Discard goes on. A question that waited for another dialog to close asks `project.revision` again once it
-  opens, so it never asks about changes that are gone: if the project was saved meanwhile, the question closes
+- **Window titles** (#2932). The main window's title is the project's name and Kuhbeat, `Song - Kuhbeat`, with `*` after
+  the name while the project has unsaved changes; every other window has its own title and then the project's,
+  `Mixer - Song*`. `ProjectFiles` follows `project.titleChanged` and gives the shell what makes a window's title of its
+  own (`Shell::setTitles`, the texts `window.mainTitle` and `window.title`), also for windows opened later. `ui_windows`
+  lists the titles.
+- **Project files from outside** (#2931, reference manual p. 131). `gnubase Song.dawproject` opens the project as
+  `--project` does, so that Open with and a double click in a file manager can start GNUbase with it; a second file is
+  refused. The Linux packages' desktop entry takes a file and has the MIME type `application/x-dawproject` for
+  `*.dawproject` ([packaging/obs](../../packaging/obs/README.md)). A `.dawproject` file dropped anywhere on the main
+  window opens as File > Open's file does, with the unsaved changes question; the first of several does, and other
+  files dropped with it aren't imported. It closes the start screen; while another project dialog is open, nothing
+  happens.
+- **New files on Revert.** After the unsaved changes question, `file.revert` asks `project.newFiles`. If there are
+  any, the dialog `revert-files.rml` names them and asks: Delete and Keep both revert, with and without
+  `deleteNewFiles`; Cancel or Escape leaves the project and the files as they are. Without new files it reverts at once.
+  A project made in a folder and never saved leaves its recordings there when it goes, by Close, Open, New Project or
+  Quit: once the user discarded its changes, the same dialog names them under Unsaved Changes. Delete closes the
+  project with `project.close`'s `deleteNewFiles` first, Keep leaves them, Cancel keeps the project open. Files that
+  couldn't be deleted show in an error, and Open, New Project or Quit goes on once it is closed.
+- **Load warnings.** Whichever client opens a project or a template, the warnings of `project.reset` show in the main window in the
+  dialog `load-warnings.rml`, and those of a project given on the command line as the UI starts (`project.location`).
+- **While recording** (#3289). Whatever asks about unsaved changes ends a running recording first and waits for its takes
+  (`recording.finish`, [recording.md](recording.md)), so that the question is about them too; after Cancel the project is
+  open with the take, and the transport stands. With Lock Record on, an error says that recording is locked, and nothing
+  closes. If the recording failed or lost input, the message about it is read first, and one that couldn't be ended in
+  time says that its files stay in the record folder. A signal ends the recording too, locked or not, so that the auto
+  save has the take. A backup that is to open itself is refused meanwhile, also when no file was renamed since the
+  project was saved: it would replace the project and drop the running take, as neither the recording nor its takes
+  advance the revision that `project.load` checks. The backup stays unopened and says why (#3323).
+- **Unsaved changes.** Opening a project (Open, the start screen), creating one, closing, reverting and quitting first
+  ask `project.revision`; if the project is modified, the dialog `discard-changes.rml` asks whether to discard the
+  changes, and only Discard goes on. A question that waited for another dialog to close asks `project.revision` again
+  once it opens, so it never asks about changes that are gone: if the project was saved meanwhile, the question closes
   unanswered and the command runs at once (#985). Quitting asks the same however it is asked for: File > Quit, the main
   window's close button or Alt+F4, and the OS's quit request (the macOS app menu's and the Dock's Quit), which
   `Shell::onQuitRequest` hands to `ProjectFiles` instead of quitting at once. A project dialog that is open then, such
@@ -253,15 +387,21 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   (`bus.savePreset`), and `project.new` starts the project over with it, so that it stays unchanged and creating a
   project doesn't ask to save it; the busses of the project `project.new` replaces are the last used bus
   configuration, which new empty projects take without a Default preset.
+- **Open Last Project on Startup** (p. 1609). With the user setting `project.openLastProjectOnStartup` on (General
+  page, [preferences.md](preferences.md)), the app at its start opens the most recent of `project.recent` instead of the
+  start screen, when started without a project on the command line and the project's file is still there. Without a
+  recent project, or when its file is gone, the start screen shows as before. File > New Project, Open and the start
+  screen's actions don't use the setting.
 - **Project location** (reference manual pp. 120, 122, 124). Create and Create Empty Project ask for the project's
   folder in a folder dialog (Select Project Folder) and make it, unless the user setting `hub.useDefaultLocation` is on:
   then the project goes into `hub.projectFolderName`, or `Untitled` without one, in `hub.defaultLocation` without
-  asking (a Default Location left empty asks too). Cancel goes back to the start screen and creates nothing. The engine
-  doesn't keep the folder, since a project without a file has none (its recordings go where those of every untitled
-  project go): the UI remembers it until the next `project.reset`, and Save and Save As propose a file named after it
-  in it, `Song/Song.dawproject`. A project made otherwise, such as with `project.new` through MCP or Lua, has no folder
-  until it is saved, and Save proposes `Untitled.dawproject` as before. Scripts save it where they want with
-  `project.save`'s `path`.
+  asking (a Default Location left empty asks too). Cancel goes back to the start screen and creates nothing. The folder
+  goes to `project.new` as `folder`, and Save and Save As propose a file named after it in it, `Song/Song.dawproject`.
+  Saved elsewhere, the project takes its media along, as the first save's copies. A project made without `folder`, such
+  as through MCP or Lua, has none until it is saved, and Save proposes `Untitled.dawproject`. Scripts save it where they want with
+  `project.save`'s `path`. With the user setting `project.runSetupOnCreateNewProject` on (General page, p. 128),
+  creating a project in the start screen opens the Project Setup dialog for it ([project-setup.md](project-setup.md));
+  Cancel leaves the new project as it is.
 - **Sorting Options and templates.** Each list of the start screen has its Sorting Options select at its foot, after
   its buttons so that Tab still goes from a list to its buttons: Name and Last Opened for the recent projects, Name and
   Date Modified for the others, which set `hub.sorting` and sort the list at once. The templates' column also has the
@@ -274,20 +414,23 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   Folder Name, Display File Paths and Template Descriptions (`hub.showFilePaths`: the projects show their file and the
   templates their description under their name) and Show Project Location on Projects' Page (`hub.showProjectLocation`:
   the start screen shows the three Project Location fields too, and what they hold becomes the settings as it closes,
-  before it creates the project), and under Projects and User Locations the lists of the Projects page in one list:
-  Recent Projects, Project Templates and each user location of `hub.userLocations`, in the order `hub.projectsPageOrder`
-  gives. Add User Location... asks for a folder in a folder dialog and adds it at the end, unless it is in the list
-  already, and selects it, Remove User Location takes the selected user location away, and Move Up and Move Down move
-  the selected row, which reorders the lists on the Projects page (pp. 124-125). OK sets them, `hub.projectsPageOrder`
-  and `hub.userLocations` in the rows' order, Cancel keeps them; either opens the start screen again, whose columns then
-  come in that order. Show Web Content has nothing to show, and Open Hub When Closing Projects waits for Close.
+  before it creates the project) and Open Hub When Closing Projects (`hub.openWhenClosingProjects`, on by default: Close
+  Project opens the start screen, p. 125), and under Projects and User Locations the lists of the Projects page in one
+  list: Recent Projects, Project Templates and each user location of `hub.userLocations`, in the order
+  `hub.projectsPageOrder` gives. Add User Location... asks for a folder in a folder dialog and adds it at the end,
+  unless it is in the list already, and selects it, Remove User Location takes the selected user location away, and
+  Move Up and Move Down move the selected row, which reorders the lists on the Projects page (pp. 124-125). OK sets
+  them, `hub.projectsPageOrder` and `hub.userLocations` in the rows' order, Cancel keeps them; either opens the start
+  screen again, whose columns then come in that order. Its title, headings, labels, buttons and fixed list names come
+  from the string table (`hub.*`, `start.*` and `common.*`), as do the titles of its Browse... and Add User Location...
+  folder dialogs ([localization.md](localization.md)); user locations stay user data in the list. Show Web Content has
+  nothing to show.
 - **The Project menu's Project Preview items** (reference manual pp. 132-133). Create sends `project.createPreview` and
-  stays enabled whether or not Create when Closing Projects is on, since projects can't be closed yet; Set Preview Start
-  to Cursor sends `project.setPreviewStart` without a position; Remove sends `project.removePreview` and is disabled
+  stays enabled whether or not Create when Closing Projects is on; Set Preview Start to Cursor
+  sends `project.setPreviewStart` without a position; Remove sends `project.removePreview` and is disabled
   while the open project has no preview (`available` in `project.preview`), which the UI follows through
   `project.previewChanged` and `project.reset` too. Create when Closing Projects is a toggle that sets the user setting
-  `project.createPreviewWhenClosing` and shows its state from `settings.changed`, so MCP and Lua change it the same way;
-  it has no effect until projects can be closed.
+  `project.createPreviewWhenClosing` and shows its state from `settings.changed`, so MCP and Lua change it the same way.
 - **File dialogs** are the OS's (`Shell::showFileDialog`). UI tests switch them off (`Shell::showOsFileDialogs`) and
   answer them with `Shell::answerFileDialog`; MCP's `ui_file_dialog` and Lua's `gnubase.ui.file_dialog` list the
   dialogs that wait and answer one the same way ([ui-automation.md](ui-automation.md)). MCP's `ui_close` and Lua's
@@ -310,7 +453,8 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   panel's own window, don't keep it away. If another project dialog, such as the start screen, is open, the error shows
   at the next failure instead. The other File menu commands that read or write files use the dialog too: File > Export >
   Selected Tracks shows the engine's refusal in it, and under the title Export Selected Tracks
-  (`ProjectFiles::showNotice`) the tracks an export that worked left out ([track-presets.md](track-presets.md)).
+  (`ProjectFiles::showNotice`) the tracks an export that worked left out, `notices.exportTracksLeftOut`, and the media
+  files that are missing, `notices.missingMediaFiles`, their names as user data ([track-presets.md](track-presets.md)).
 - **One dialog at a time.** The project dialogs open one at a time, and one that comes while another is open waits
   for it and opens once it closed or went with its window, in the order they came (#485): the unsaved changes question
   of a project opened through File > Open's key in a panel's own window, MCP or Lua while the start screen or Save as
@@ -337,14 +481,18 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   objects of the project drops its answer when a `project.reset` came while it was open (`AppUi::chooseProjectFile`:
   track picture, Export Selected Tracks, pattern presets, Save Drum Map, Export Articulation Map, the sampler's Import
   Audio File and the drum machine's Load Sample, #1648); Import Tracks reads the selected track when the file is chosen.
+- **Nothing stays selected** when a new or loaded project replaces it (`project.reset`, #2960): ids start at 1 in every
+  project, so Delete would act on whatever has the selected ids in the new one. Every view with a selection drops its
+  own, as the track list does: events, parts, the selection range and curve and automation points, markers in the
+  project and markers windows, arranger, tempo and time signature events, also in the tempo track editor, the mixers'
+  channels with the anchor of a Shift-click, the pool's clips and folders, and the chord pads. A mixer's locked channels
+  are the new project's.
 
 ## Not yet
 
 The reference's hub beyond the start screen, its project location, user locations, the Projects page's lists' order and
-sorting, template descriptions and categories, web content and Open Hub When Closing Projects; what Create when Closing
-Projects does, the creation and saving of a preview when a project closes, together with Close; asking whether to keep
-audio recorded since the last save on Revert; Close and several open projects with Activate Project; the time of the
-last edit in auto save names; Run Setup on Create New Project and Open Last Project on Startup.
+sorting, template descriptions and categories, and web content; several open projects with Activate Project; the time of
+the last edit in auto save names.
 
 Quit requests (#615): what the OS does with the question's window (the Dock's Quit with the main window minimized, a
 Linux session's logout) is not checked. The tests minimize the window and read SDL's window flags on Windows and macOS
@@ -357,8 +505,11 @@ the question opens once, in the window where it was asked.
 `modified`, save new version numbering (also next to versions in other case, also where only the file system folds it,
 as for `übung-01` next to `Übung`, and of a file saved under a name with a dot), revert, auto save rotation, opening
 auto saves (also of untitled projects and of projects whose file is gone, and under paths in other case or with `.`),
-the project file they were made of, and where their media and next auto saves go, each untitled project's series of auto
-saves, also after a restart and next to a series in other case, which goes once its project is saved as a file, the
+the project file they were made of, and where their media and next auto saves go, the new files that
+revert lists, keeps and deletes, files whose GNUbase data can't be read (the warning, also from a template, the copy that a save
+keeps and the dialog), `project.close` with and without the preview setting, Close Project
+and the new files question in the app's UI, each untitled project's series of auto saves, also after
+a restart and next to a series in other case, which goes once its project is saved as a file, the
 untitled auto saves older than a week deleted and the younger ones kept, the engine's own auto saves once the interval
 passed and failing ones with their events and log entries, also when the reason or only the file changes
 (`Engine::advanceClock` moves the clock forward and returns once its tick ran, so no test waits), recent projects across
@@ -375,7 +526,8 @@ window it was asked in went, and of a device name where it can be a file, not on
 each through file dialogs, Open and Revert with the unsaved changes dialog, Save asking for a file after Open of an auto
 save and proposing the project file it was made of, quitting through the main window's close button and the OS's quit
 request with and without unsaved changes, a signal (SIGINT and SIGTERM) quitting without the question after auto saving
-unsaved changes and without touching the project file, SDL's close and quit requests for the last window and more
+unsaved changes and without touching the project file, all of these and Close Project during a recording, also a locked,
+a failed and a lossy one, SDL's close and quit requests for the last window and more
 requests while the question is open asking one question (the same document stays open) that Cancel and Discard answer, a
 question asked in a panel's own window that closes with it leaving the next quit request to ask again, the start
 screen's buttons and double clicks, creating a project in the folder a dialog chose or in the default location and Save
@@ -383,17 +535,18 @@ proposing it there, an error for a project folder that can't be made, the Hub Se
 Project Location fields, hidden until Show Project Location is on, setting the hub's settings, the Hub Settings' user
 locations added, moved and removed and their projects opened, renamed and deleted from the start screen (with
 `project.inLocations`, `project.renameFile` and `project.deleteFile` on their own), the Hub Settings moving the lists of
-the Projects page and the start screen showing them in that order (with `hub.projectsPageOrder` on its own), Save as
-Template's description and category, the start screen's Sorting Options and template category filter sorting and
-filtering its lists, a user location's too, with the selected row kept on its file, and keeping them in `hub.sorting`
-and `hub.templateCategory`, the templates' descriptions under Display File Paths and Template Descriptions (with
-`project.templates`' `description`, `category` and `modified` on their own), the start screen's Audio Driver select
-choosing the device of `audio.setDevice` and remembering it and its Control Panel button being disabled for a driver
-without one, its Play Test Signal switching the test signal on and off, the Output Level meter showing it, closing the
-start screen switching it off and the button disabled without a stereo main mix (`tests/audio_tests.cpp` renders the
-signal of `audio.testSignal` on its own), its Select Stereo Output changing the main mix's ports of the open project as
-an undo step and, without a project open, of the project new empty projects take and of the Default output preset,
-offering no pair with a hidden port and the ports' Show As names, disabled without a stereo main mix (with
+the Projects page and the start screen showing them in that order (with `hub.projectsPageOrder` on its own), the Hub
+Settings pseudo-mode audit with a recent project, a template, a user location and both folder dialogs' translated
+titles, Save as Template's description and category, the start screen's Sorting Options and template category filter
+sorting and filtering its lists, a user location's too, with the selected row kept on its file, and keeping them in
+`hub.sorting` and `hub.templateCategory`, the templates' descriptions under Display File Paths and Template Descriptions
+(with `project.templates`' `description`, `category` and `modified` on their own), the start screen's Audio Driver
+select choosing the device of `audio.setDevice` and remembering it and its Control Panel button being disabled for a
+driver without one, its Play Test Signal switching the test signal on and off, the Output Level meter showing it,
+closing the start screen switching it off and the button disabled without a stereo main mix (`tests/audio_tests.cpp`
+renders the signal of `audio.testSignal` on its own), its Select Stereo Output changing the main mix's ports of the open
+project as an undo step and, without a project open, of the project new empty projects take and of the Default output
+preset, offering no pair with a hidden port and the ports' Show As names, disabled without a stereo main mix (with
 `audio.ports`' `mainMix` on its own), the recent projects' Play Project Preview playing a preview without opening the
 project, disabled without one, and closing the start screen stopping it, the Project menu's Project Preview items
 creating and removing a preview, setting its start to the cursor, Remove disabled without one and Create enabled while
@@ -422,5 +575,20 @@ opens, new projects and projects forgotten elsewhere (`tests/mainmenu_tests.cpp`
 `ui_file_dialog` and `ui_close`, `tests/lua/ui/dialog.lua` the unsaved changes question through `gnubase.ui.close`, and
 `tests/widgets_tests.cpp` `ui::closeDialog`. `tests/clock_tests.cpp` checks the clock's ticks and `advance` on their
 own.
+
+`tests/projectfolder_tests.cpp` covers projects saved without their media (the file's size, moving the folder with
+frozen tracks and a picture, the first save's copies with an edit, another save and another project while they are made,
+the files that other versions refer to) and projects made in a folder (recording and importing into it, saving in and
+outside it, closing with and without deleting the new files). `tests/transportstate_tests.cpp` covers the transport's
+state in project files, and `tests/projectfiles_tests.cpp` in the UI `project.embedMedia`, the question about a
+discarded project's files, the windows' titles and dropped project files; `tests/app_tests.cpp` the file argument.
+
+`tests/projectreset_ui_tests.cpp` opens projects whose objects have the same ids and checks that nothing stays selected
+and that Delete changes nothing.
+
+`tests/projectfiles_tests.cpp` covers startup with `project.openLastProjectOnStartup`: the start screen by default,
+the most recent project opening without it when the setting is on, and the start screen again when its file is gone or
+there is no recent project. `tests/preferences_tests.cpp` checks that the preference is off by default, that it is
+saved in the settings file, and that the General page shows and changes it.
 
 Project object ids stay within Lua's positive integer range. A load refuses ids at or above 9223372036854775807, or a next-id counter above it, with a clear error; the last signed integer is reserved for that counter. Allocation also refuses to pass that limit, so a project cannot create ids that scripts would receive as negative values.

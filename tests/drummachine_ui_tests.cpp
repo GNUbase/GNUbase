@@ -8,6 +8,7 @@
 #include "uiapp.h"
 
 #include "engine/engine.h"
+#include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/docking.h"
 #include "ui/enginebinding.h"
@@ -47,7 +48,7 @@ namespace
 	// A project with a drum track and an audio track, the project window shown.
 	struct Fixture
 	{
-		Fixture()
+		explicit Fixture(bool pseudoLocalized = false) : app({1200, 800}, pseudoLocalized)
 		{
 			app.appUi().showProject();
 			test::Audio tick;
@@ -138,7 +139,7 @@ namespace
 
 		test::TempDir folder;
 		std::filesystem::path file = folder.path() / "tick.wav";
-		test::UiApp app{{1200, 800}};
+		test::UiApp app;
 		uint64_t audio = 0;
 		uint64_t track = 0;
 		uint64_t channel = 0;
@@ -248,6 +249,42 @@ TEST_CASE("the drum machine panel shows another track's own value while a turned
 	CHECK(value() == turned);
 }
 
+TEST_CASE("the drum machine panel's controls and pads follow the automation", "[ui]")
+{
+	Fixture f;
+	const auto automate = [&](uint32_t parameter, double before, double after)
+	{
+		const Json lane = f.app
+							  .call("automationLane.add",
+								  {{"track", f.track}, {"target", {{"type", "instrument"}, {"parameter", parameter}}}})
+							  .at("lane")
+							  .at("id");
+		f.app.call("automationPoint.add",
+			{{"lane", lane},
+				{"points",
+					{{{"position", 0}, {"value", before}, {"shape", "step"}},
+						{{"position", 1920}, {"value", after}, {"shape", "step"}}}}});
+	};
+	automate((36 * g_padStride) + g_level, -6.0, -12.0);
+	automate((36 * g_padStride) + g_mute, 0.0, 1.0);
+	f.open();
+	const std::string level = "#drum-parameter-" + std::to_string((36 * g_padStride) + g_level);
+	const auto shows = [&](double value, bool muted)
+	{
+		return f.app.waitUntil(
+			[&]
+			{
+				return std::abs(test::controlValue(f.app, std::nullopt, level) - value) < 1e-3 &&
+					f.has(Fixture::pad(36), "muted") == muted;
+			});
+	};
+	CHECK(shows(-6.0, false));
+	f.app.call("transport.locate", {{"position", 96000}});
+	CHECK(shows(-12.0, true));
+	f.app.call("transport.locate", {{"position", 0}});
+	CHECK(shows(-6.0, false));
+}
+
 TEST_CASE("the drum machine panel renames, copies, cuts, pastes, resets and loads pads", "[ui]")
 {
 	Fixture f;
@@ -262,6 +299,24 @@ TEST_CASE("the drum machine panel renames, copies, cuts, pastes, resets and load
 	REQUIRE(f.app.waitUntil([&] { return f.padName(37) == "Rim"; }));
 	REQUIRE(f.app.waitUntil(
 		[&] { return f.elements(Fixture::pad(37) + " .drum-pad-name").at(0).value("text", "") == "Rim"; }));
+
+	// Enter left the field, so Space starts and stops playback instead of typing, and Escape leaves it without a new
+	// name (#2963).
+	const auto spacePlays = [&]
+	{
+		for (const bool playing : {true, false})
+		{
+			f.app.ui().key(std::nullopt, "Space");
+			REQUIRE(f.app.waitUntil([&] { return f.app.call("transport.get").at("playing") == playing; }));
+		}
+	};
+	spacePlays();
+	f.click("#drum-pad-name");
+	f.app.ui().text(std::nullopt, "Shot");
+	f.app.ui().key(std::nullopt, "Escape");
+	CHECK(f.elements("#drum-pad-name").at(0).at("attributes").at("value") == "Rim");
+	spacePlays();
+	CHECK(f.padName(37) == "Rim");
 
 	// Set Color: the project's colors, the first after No Color; the pad shows it in its strip.
 	const std::string first = f.app.call("project.get").at("colors").at(0).at("color").get<std::string>();
@@ -481,4 +536,28 @@ TEST_CASE("Add Drum Track opens the add track dialog on its Drum page", "[ui]")
 	CHECK(f.elements("#track-types").at(0).at("attributes").at("value") == "drum");
 	f.click("#add-track-confirm");
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("project.get").at("tracks").size() == 4; }));
+}
+
+TEST_CASE("the drum machine panel has no untranslated text in pseudo mode", "[ui]")
+{
+	Fixture f(true);
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = f.app.ui().dom(std::nullopt, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector << ": " << found.dump());
+		CHECK(found.at(0).at("visible") == true);
+		CHECK(test::translatedTree(found.at(0)));
+	};
+	f.open();
+	audit("#drum-machine");
+	for (const char* page : {"delay", "reverb"})
+	{
+		f.click(std::string(".drum-page-tab[page=") + page + "]");
+		REQUIRE(f.app.waitUntil([&] { return !f.elements("#drum-page-content .drum-control").empty(); }));
+		audit("#drum-page-content");
+	}
+	f.select(f.audio);
+	REQUIRE(f.app.waitUntil([&] { return f.has("#drum-machine", "empty"); }));
+	audit("#drum-machine");
 }

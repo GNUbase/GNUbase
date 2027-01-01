@@ -5,19 +5,23 @@
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/chords.h"
 #include "engine/midi/controllerlanes.h"
+#include "engine/midi/dynamics.h"
 #include "engine/midi/midivalues.h"
 #include "engine/midi/quantizesettings.h"
 #include "platform/log.h"
 #include "ui/keyeditor.h"
+#include "ui/localization.h"
+#include "ui/presetdialog.h"
 #include "ui/stringtable.h"
 #include "ui/timeformat.h"
+#include "ui/wheel.h"
+#include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <RmlUi/Core/Event.h>
-#include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
@@ -40,42 +44,36 @@ namespace gnubase::ui
 		constexpr int64_t g_bendCenter = 8192;
 
 		// The lanes' types as the menus list them (p. 1158), the controller events' first; controllers come after.
-		constexpr std::array<std::pair<const char*, const char*>, 9> g_types = {{
-			{"velocity", "Velocity"},
-			{"pitchBend", "Pitchbend"},
-			{"channelPressure", "Aftertouch"},
-			{"polyPressure", "Poly Pressure"},
-			{"program", "Program Change"},
-			{"probability", "Play Probability"},
-			{"velocityVariance", "Velocity Variance"},
-			{"offVelocity", "Off Velocity"},
-			{"articulations", "Articulations"},
+		constexpr std::array<std::pair<const char*, const char*>, 11> g_types = {{
+			{"velocity", "controllerLane.type.velocity"},
+			{"pitchBend", "controllerLane.type.pitchbend"},
+			{"channelPressure", "controllerLane.type.aftertouch"},
+			{"polyPressure", "controllerLane.type.polyPressure"},
+			{"program", "controllerLane.type.programChange"},
+			{"sysEx", "controllerLane.type.sysEx"},
+			{"probability", "controllerLane.type.playProbability"},
+			{"velocityVariance", "controllerLane.type.velocityVariance"},
+			{"offVelocity", "controllerLane.type.offVelocity"},
+			{"articulations", "controllerLane.type.articulations"},
+			{"dynamics", "controllerLane.type.dynamics"},
 		}};
-
-		// Controllers the menus list by name; the Continuous Controllers submenu has all those the MIDI Controller
-		// Setup doesn't hide.
-		constexpr std::array<std::pair<int, const char*>, 5> g_namedControllers = {{
-			{1, "Modulation"},
-			{7, "Volume"},
-			{10, "Pan"},
-			{11, "Expression"},
-			{64, "Sustain"},
-		}};
-
-		// The registered controllers MIDI defines, by number (#177).
-		constexpr std::array<const char*, 7> g_registeredNames = {"Pitch Bend Sensitivity", "Fine Tuning",
-			"Coarse Tuning", "Tuning Program Change", "Tuning Bank Select", "Modulation Depth Range",
-			"MPE Configuration"};
 
 		// The registered (RPN) and assignable (NRPN) controllers' lane types, as their menus are titled (p. 1165).
 		constexpr std::array<std::pair<const char*, const char*>, 2> g_parameterKinds = {{
-			{"registered", "Registered Controllers"},
-			{"assignable", "Assignable Controllers"},
+			{"registered", "controllerLane.registered"},
+			{"assignable", "controllerLane.assignable"},
 		}};
 
 		bool isNoteLane(const std::string& type)
 		{
 			return type == "velocity" || type == "offVelocity" || type == "probability" || type == "velocityVariance";
+		}
+
+		// Whether a lane of the type shows events that have no value, only what they are, as blocks as high as the
+		// lane (#737): SysEx messages and dynamics symbols.
+		bool isSymbolLane(const std::string& type)
+		{
+			return type == "sysEx" || type == "dynamics";
 		}
 
 		// Whether a lane of the type shows the controller events of one number: a controller, a pitch, an RPN or
@@ -85,33 +83,33 @@ namespace gnubase::ui
 			return type == "controller" || type == "polyPressure" || type == "registered" || type == "assignable";
 		}
 
-		std::string laneName(const std::string& type, int number)
+		// The name of a lane's type and number, with the names of the MIDI device whose track the lanes show (#1870).
+		std::string laneName(const std::string& type, int number, const ControllerNames& names,
+			const std::string& device, const StringTable& strings)
 		{
 			if (type == "articulation")
-				return "Articulation";
-			if (type == "sysEx")
-				return "SysEx";
-			if (type == "registered" || type == "assignable")
-			{
-				std::string text = (type == "registered" ? "RPN " : "NRPN ") + std::to_string(number / 128) + "/" +
-					std::to_string(number % 128);
-				if (type == "registered" && number >= 0 && static_cast<size_t>(number) < g_registeredNames.size())
-					return std::string(g_registeredNames.at(static_cast<size_t>(number))) + " (" + text + ")";
-				return text;
-			}
-			if (type == "controller")
-			{
-				for (const auto& [each, name] : g_namedControllers)
-					if (each == number)
-						return std::string(name) + " (CC " + std::to_string(number) + ")";
-				return "CC " + std::to_string(number);
-			}
+				return strings.text("controllerLane.articulation");
+			if (type == "registered" || type == "assignable" || type == "controller")
+				return names.label(type, number, device);
 			if (type == "polyPressure")
-				return "Poly Pressure " + engine::midi::pitchName(number);
-			for (const auto& [each, name] : g_types)
+				return strings.text("controllerLane.polyPressure", {{"pitch", engine::midi::pitchName(number)}});
+			for (const auto& [each, id] : g_types)
 				if (type == each)
-					return name;
+					return strings.text(id);
 			return type;
+		}
+
+		// The same in RML: a controller's or a pitch's name is the user's data, which a translation leaves as it is.
+		std::string laneNameRml(const std::string& type, int number, const ControllerNames& names,
+			const std::string& device, const StringTable& strings)
+		{
+			if (type == "polyPressure")
+				return localizedRml(
+					strings, "controllerLane.polyPressure", {{"pitch", engine::midi::pitchName(number)}});
+			if (type == "registered" || type == "assignable" || type == "controller")
+				return R"(<span data-i18n-user="">)" +
+					Rml::StringUtilities::EncodeRml(names.label(type, number, device)) + "</span>";
+			return Rml::StringUtilities::EncodeRml(laneName(type, number, names, device, strings));
 		}
 
 		std::string attribute(const Rml::Element& element, const char* name)
@@ -138,17 +136,18 @@ namespace gnubase::ui
 			return {static_cast<float>(value), Rml::Unit::PERCENT};
 		}
 
-		// The first child of every lane's area: the layer of the key editor's marker lines (#2727), which placeMarkers
-		// fills.
+		// The layer of the key editor's marker lines (#2727) in every lane's area, after the grid's lines, which
+		// placeMarkers fills.
 		constexpr const char* g_markerLines = R"(<div class="lane-marker-lines"/>)";
 
-		// How many of the area's first children are overlays that no item of the lane is: the marker lines' layer and
-		// the pitch bend lane's semitones grid.
+		// How many of the area's first children are overlays that no item of the lane is: the layers of the marker
+		// lines and of the grid's lines, and the pitch bend lane's semitones grid.
 		int overlays(const Rml::Element& area)
 		{
 			int count = 0;
 			while (count < area.GetNumChildren() &&
 				(area.GetChild(count)->IsClassSet("lane-marker-lines") ||
+					area.GetChild(count)->IsClassSet("editor-grid") ||
 					area.GetChild(count)->IsClassSet("semitone-grid")))
 				++count;
 			return count;
@@ -180,8 +179,9 @@ namespace gnubase::ui
 
 		// The events the lanes' root hears, also on the header host in the track list's row (setHeaderHost), whose
 		// headers' presses and menus are the lanes' too.
-		constexpr std::array<Rml::EventId, 7> g_laneEvents = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
-			Rml::EventId::Click, Rml::EventId::Dblclick, Rml::EventId::Keydown, Rml::EventId::Blur, Rml::EventId::Drag};
+		constexpr std::array<Rml::EventId, 8> g_laneEvents = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
+			Rml::EventId::Click, Rml::EventId::Dblclick, Rml::EventId::Focus, Rml::EventId::Blur, Rml::EventId::Drag,
+			Rml::EventId::Mousescroll};
 
 		int64_t ticksOf(const Json& track, int64_t value, const TimeContext& time)
 		{
@@ -191,56 +191,60 @@ namespace gnubase::ui
 		}
 
 		// A lane type's items for a menu: the types, named controllers and every controller by sixteen, but those the
-		// MIDI Controller Setup hides, and the registered and assignable controllers it shows (p. 1165).
-		std::string typeItems(const std::bitset<128>& hidden, const Json& parameters)
+		// MIDI Controller Setup hides, and the registered and assignable controllers it shows (p. 1165). A controller's
+		// name is the user's data, which a translation leaves as it is.
+		std::string typeItems(const std::bitset<128>& hidden, const Json& parameters, const ControllerNames& names,
+			const std::string& device, const StringTable& strings)
 		{
 			std::string rml;
 			// The rhombus before an item's name shows while the controller has events (markEvents, p. 1161).
 			const std::string mark = R"(<svg class="icon lane-events" src="../icons/general-rhombus.svg"/>)";
-			const auto item = [&mark](const std::string& type, int number, const std::string& text)
+			const auto item = [&mark](const std::string& type, int number, const std::string& content, bool user)
 			{
-				return R"(<menuitem lane-type=")" + type + R"(" lane-number=")" + std::to_string(number) + R"(">)" +
-					mark + Rml::StringUtilities::EncodeRml(text) + "</menuitem>";
+				return R"(<menuitem lane-type=")" + type + R"(" lane-number=")" + std::to_string(number) + R"(")" +
+					(user ? R"( data-i18n-user="")" : std::string()) + ">" + mark + content + "</menuitem>";
 			};
-			for (const auto& [type, name] : g_types)
-				rml += item(type, 0, name);
+			for (const auto& [type, id] : g_types)
+				rml += item(type, 0, Rml::StringUtilities::EncodeRml(strings.text(id)), false);
 			rml += "<menuseparator/>";
-			for (const auto& [number, name] : g_namedControllers)
-				if (!hidden.test(static_cast<size_t>(number)))
-					rml += item("controller", number, laneName("controller", number));
+			// The controllers that have a name, the standard one or one of the user's (#1870).
+			for (int number = 0; number < 128; ++number)
+				if (!hidden.test(static_cast<size_t>(number)) && !names.name("controller", number, device).empty())
+					rml += item("controller", number, laneNameRml("controller", number, names, device, strings), true);
 			if (!hidden.all())
 			{
-				rml += "<menuitem>" + mark + "Continuous Controllers<menu>";
+				rml += "<menuitem>" + mark +
+					Rml::StringUtilities::EncodeRml(strings.text("controllerLane.continuousControllers")) + "<menu>";
 				for (int group = 0; group < 128; group += 16)
 				{
 					std::string items;
 					for (int number = group; number < group + 16; ++number)
 						if (!hidden.test(static_cast<size_t>(number)))
-							items += item("controller", number, laneName("controller", number));
+							items += item(
+								"controller", number, laneNameRml("controller", number, names, device, strings), true);
 					if (!items.empty())
 						rml.append("<menuitem>")
 							.append(mark)
-							.append("CC ")
-							.append(std::to_string(group))
-							.append("-")
-							.append(std::to_string(group + 15))
+							.append(localizedRml(strings, "controllerLane.ccRange",
+								{{"first", std::to_string(group)}, {"last", std::to_string(group + 15)}}))
 							.append("<menu>")
 							.append(items)
 							.append("</menu></menuitem>");
 				}
 				rml += "</menu></menuitem>";
 			}
-			for (const auto& [type, title] : g_parameterKinds)
+			for (const auto& [type, titleId] : g_parameterKinds)
 			{
 				std::string items;
 				for (const Json& number : parameters.value(type, Json::array()))
-					items += item(type, number.get<int>(), laneName(type, number.get<int>()));
+					items += item(
+						type, number.get<int>(), laneNameRml(type, number.get<int>(), names, device, strings), true);
 				if (!items.empty())
 					rml.append(R"(<menuitem lane-kinds=")")
 						.append(type)
 						.append(R"(">)")
 						.append(mark)
-						.append(title)
+						.append(Rml::StringUtilities::EncodeRml(strings.text(titleId)))
 						.append("<menu>")
 						.append(items)
 						.append("</menu></menuitem>");
@@ -248,16 +252,20 @@ namespace gnubase::ui
 			return rml;
 		}
 
-		std::string actionItem(const char* action, const char* text)
+		// With a command, the item shows its keys (ui/mainmenu.h, key-command).
+		std::string actionItem(
+			const StringTable& strings, const char* action, const char* textId, const char* command = nullptr)
 		{
-			return std::string(R"(<menuitem lane-action=")") + action + R"(">)" + text + "</menuitem>";
+			return std::string(R"(<menuitem lane-action=")") + action +
+				(command != nullptr ? std::string(R"(" key-command=")") + command : std::string()) + R"(">)" +
+				Rml::StringUtilities::EncodeRml(strings.text(textId)) + "</menuitem>";
 		}
 
 		// The controls on the Articulations lane (pp. 1287-1288): their action, title and icon.
 		constexpr std::array<std::tuple<const char*, const char*, const char*>, 3> g_articulationControls = {{
-			{"collapseGroups", "Collapse All Groups", "lane-collapse-groups.svg"},
-			{"expandGroups", "Expand All Groups", "lane-expand-groups.svg"},
-			{"soundSlots", "Show/Hide Sound Slots Lane", "lane-sound-slots.svg"},
+			{"collapseGroups", "controllerLane.collapseGroups", "lane-collapse-groups.svg"},
+			{"expandGroups", "controllerLane.expandGroups", "lane-expand-groups.svg"},
+			{"soundSlots", "controllerLane.soundSlots", "lane-sound-slots.svg"},
 		}};
 
 		// The controller value of an event as a lane shows it, 0 to 1: a program change's program.
@@ -266,6 +274,17 @@ namespace gnubase::ui
 			if (event.at("type") == "program")
 				return event.at("number").get<double>() / 127.0;
 			return event.value("value", 0.0);
+		}
+
+		// What an event on a lane of events without a value shows: a SysEx message's bytes or a dynamics symbol.
+		std::string eventText(const Json& event)
+		{
+			if (event.at("type") == "dynamics")
+				return event.at("dynamics").get<std::string>();
+			std::string text;
+			for (const int byte : event.at("data").get<std::vector<int>>())
+				text += Rml::CreateString(text.empty() ? "%02X" : " %02X", byte);
+			return text;
 		}
 
 		double noteValue(const Json& note, const std::string& type)
@@ -321,9 +340,9 @@ namespace gnubase::ui
 		}
 	}
 
-	std::string laneDisplayName(const std::string& type, int number)
+	std::string ControllerLanes::displayName(const std::string& type, int number) const
 	{
-		return laneName(type, number);
+		return laneName(type, number, m_names, m_device, m_strings);
 	}
 
 	int64_t controllerValueMidi1(double value)
@@ -355,7 +374,7 @@ namespace gnubase::ui
 	{
 		if (!item.ramp)
 			return 0;
-		return item.bend == 0.0 ? 1 : 16;
+		return item.bend == 0.0 && !item.dragged ? 1 : 16;
 	}
 
 	double ControllerLanes::rampAt(const Item& item, double share)
@@ -366,16 +385,29 @@ namespace gnubase::ui
 
 	ControllerLanes::ControllerLanes(
 		EngineBinding& binding, const StringTable& strings, Rml::Element& root, std::string view)
-		: m_binding(binding), m_strings(strings), m_root(root.GetObserverPtr()), m_name(std::move(view)),
-		  m_menuSuffix(menuIdSuffix(m_name))
+		: m_binding(binding), m_strings(strings), m_names(binding,
+													  [this]
+													  {
+														  refreshMenus();
+														  render();
+													  }),
+		  m_root(root.GetObserverPtr()), m_name(std::move(view)), m_menuSuffix(menuIdSuffix(m_name))
 	{
-		root.SetInnerRML(R"(<div class="controller-lanes-divider"/><div class="controller-lane-list"/>)"
-						 R"(<div class="controller-lanes-footer">)"
-						 R"(<button id="controller-lane-create" menu="controller-create-menu)" +
-			m_menuSuffix +
-			R"(" title="Create Controller Lane">+</button>)"
-			R"(<button id="controller-lane-setup" menu="controller-setup-menu)" +
-			m_menuSuffix + R"(" title="Controller Lane Setup">Setup</button></div>)");
+		// A focus zone in the key editor's: the key editor's Cut, Copy, Paste and Delete keys and the menu bars'
+		// items, which run in it while a lane has the keyboard focus, tell the lane from the note display
+		// (KeyEditor::cutSelected).
+		root.SetAttribute("focuszone", "controllerLanes");
+		root.SetInnerRML(std::string(R"(<div class="controller-lanes-divider"/><div class="controller-lane-list"/>)"
+									 R"(<div class="controller-lanes-footer">)") +
+			R"(<button id="controller-lane-create" menu="controller-create-menu)" + m_menuSuffix + R"(" title=")" +
+			Rml::StringUtilities::EncodeRml(m_strings.text("controllerLane.create")) + R"(">+</button>)" +
+			R"(<button id="controller-lane-setup" menu="controller-setup-menu)" + m_menuSuffix + R"(" title=")" +
+			Rml::StringUtilities::EncodeRml(m_strings.text("controllerLane.setup")) + R"(">)" +
+			Rml::StringUtilities::EncodeRml(m_strings.text("controllerLane.setupShort")) + "</button></div>" +
+			// The project cursor over the lanes, which the in-place editor's lie under the project window's.
+			(m_name.rfind("inPlace:", 0) == 0
+					? std::string()
+					: R"(<div class="controller-lanes-cursor"><div class="project-cursor off"/></div>)"));
 		Rml::ElementDocument* document = root.GetOwnerDocument();
 		for (const auto& [id, items] : menus())
 		{
@@ -415,10 +447,16 @@ namespace gnubase::ui
 		// moves without transport.changed.
 		const auto follow = [this](const Json& status)
 		{
-			m_cursor = status.at("position").get<int64_t>();
-			m_playing = status.at("playing").get<bool>();
+			const int64_t moved = status.at("position").get<int64_t>();
+			const bool playing = status.at("playing").get<bool>();
+			const bool cursorMoved = moved != m_cursor || playing != m_playing;
+			m_cursor = moved;
+			m_playing = playing;
 			showValues();
+			placeCursor();
 			followPlayback();
+			if (cursorMoved && m_cursorChanged)
+				m_cursorChanged();
 		};
 		m_subscriptions.push_back(
 			m_binding.on("transport.changed", [follow](const engine::Event& event) { follow(event.data); }));
@@ -456,35 +494,57 @@ namespace gnubase::ui
 				m_newControllerEvents = result.value.at("value").get<std::string>();
 				render();
 			});
+		m_subscriptions.push_back(m_binding.on("project.reset",
+			[this](const engine::Event&)
+			{
+				if (auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_eventDialog.get());
+					dialog != nullptr && dialog->GetParentNode() != nullptr)
+					dialog->Close();
+				m_eventDialog.reset();
+			}));
 	}
 
-	std::array<std::pair<const char*, std::string>, 6> ControllerLanes::menus() const
+	std::array<std::pair<const char*, std::string>, 7> ControllerLanes::menus() const
 	{
+		std::string symbols; // the loudest on top, as Up and the wheel go
+		for (size_t symbol = engine::g_dynamicsSymbols; symbol-- > 0;)
+			symbols.append(R"(<menuitem lane-dynamics=")")
+				.append(std::to_string(symbol))
+				.append(R"(" data-i18n-user="">)")
+				.append(engine::midi::dynamicsName(symbol))
+				.append("</menuitem>");
 		return {{
 			{"controller-lane-menu",
-				typeItems(m_hidden, m_parameterControllers) + "<menuseparator/>" +
-					actionItem("selectAll", "Select All Events on Lane") + actionItem("remove", "Remove This Lane") +
-					"<menuseparator/>" + actionItem("applyProbability", "Apply MIDI Play Probability") +
-					actionItem("resetProbability", "Reset MIDI Play Probability") +
-					actionItem("applyVariance", "Apply MIDI Velocity Variance") +
-					actionItem("resetVariance", "Reset MIDI Velocity Variance")},
+				typeItems(m_hidden, m_parameterControllers, m_names, m_device, m_strings) + "<menuseparator/>" +
+					actionItem(m_strings, "selectAll", "controllerLane.selectAll") +
+					actionItem(m_strings, "remove", "controllerLane.removeLane") + "<menuseparator/>" +
+					actionItem(m_strings, "applyProbability", "controllerLane.applyProbability") +
+					actionItem(m_strings, "resetProbability", "controllerLane.resetProbability") +
+					actionItem(m_strings, "applyVariance", "controllerLane.applyVariance") +
+					actionItem(m_strings, "resetVariance", "controllerLane.resetVariance")},
 			{"controller-create-menu",
-				typeItems(m_hidden, m_parameterControllers) + "<menuseparator/>" +
-					actionItem("showUsed", "Show Used Controllers") +
-					actionItem("velocityOnly", "Show Velocity Lane Only") +
-					actionItem("toggle", "Show/Hide Controller Lanes")},
+				typeItems(m_hidden, m_parameterControllers, m_names, m_device, m_strings) + "<menuseparator/>" +
+					actionItem(m_strings, "showUsed", "controllerLane.showUsed") +
+					actionItem(m_strings, "velocityOnly", "controllerLane.velocityOnly") +
+					actionItem(m_strings, "toggle", "controllerLane.toggleLanes")},
 			{"controller-setup-menu", ""},
 			// What a right click below a lane's name opens (pp. 1160, 1261): the lanes to add, this one to remove, and
 			// Cut, Copy, Paste and Paste at Origin for the selected controller events (p. 1160).
 			{"controller-lane-context-menu",
-				typeItems(m_hidden, m_parameterControllers) + "<menuseparator/>" +
-					actionItem("remove", "Remove This Lane") + "<menuseparator/>" + actionItem("cut", "Cut") +
-					actionItem("copy", "Copy") + actionItem("paste", "Paste") +
-					actionItem("pasteAtOrigin", "Paste at Origin")},
+				typeItems(m_hidden, m_parameterControllers, m_names, m_device, m_strings) + "<menuseparator/>" +
+					actionItem(m_strings, "remove", "controllerLane.removeLane") + "<menuseparator/>" +
+					actionItem(m_strings, "cut", "menu.edit.cut", "keyEditor.cut") +
+					actionItem(m_strings, "copy", "menu.edit.copy", "keyEditor.copy") +
+					actionItem(m_strings, "paste", "menu.edit.paste", "keyEditor.paste") +
+					actionItem(m_strings, "pasteAtOrigin", "menu.edit.pasteAtOrigin")},
 			// The event pop-up menu of a direction on the Articulations lane (p. 1290), Reset checked on a reset.
-			{"controller-articulation-menu", R"(<menuitem type="toggle" lane-action="reset">Reset</menuitem>)"},
+			{"controller-articulation-menu",
+				R"(<menuitem type="toggle" lane-action="reset">)" +
+					Rml::StringUtilities::EncodeRml(m_strings.text("controllerLane.reset")) + "</menuitem>"},
 			// A poly pressure lane's pitch menu (p. 1180), which render fills.
 			{"controller-pitch-menu", ""},
+			// The symbols of a dynamics event's triangle (p. 1177).
+			{"controller-dynamics-menu", symbols},
 		}};
 	}
 
@@ -503,8 +563,13 @@ namespace gnubase::ui
 			m_position = m_binding.watch<int64_t>(m_root.get(), m_playbackPosition,
 				[this](const int64_t& sample)
 				{
+					if (m_cursor == sample)
+						return;
 					m_cursor = sample;
 					showValues();
+					placeCursor();
+					if (m_cursorChanged)
+						m_cursorChanged();
 				});
 	}
 
@@ -522,6 +587,11 @@ namespace gnubase::ui
 		}
 		if (parameters != values.end())
 			m_parameterControllers = *parameters;
+		refreshMenus();
+	}
+
+	void ControllerLanes::refreshMenus()
+	{
 		// The setup and pitch menus, which render fills, stay.
 		const auto items = menus();
 		for (size_t i = 0; i < items.size() && i < m_menus.size(); ++i)
@@ -626,6 +696,7 @@ namespace gnubase::ui
 		const Json& project, const Json& view, int64_t from, int64_t to, const std::vector<bool>& shown)
 	{
 		const bool opened = m_view.empty();
+		const std::vector<Lane> before = m_lanes;
 		m_view = view;
 		m_from = from;
 		m_to = std::max(to, from + 1);
@@ -663,7 +734,8 @@ namespace gnubase::ui
 					m_parts.push_back({found->first, ticksOf(track, position, time),
 						ticksOf(track, position + part.at("length").get<int64_t>(), time),
 						editable.count(found->first) != 0, part, track.value("articulationMap", uint64_t{0}),
-						track.at("id").get<uint64_t>(), track.value("pitchbendGrid", Json::object())});
+						track.at("id").get<uint64_t>(), track.value("pitchbendGrid", Json::object()),
+						track.value("dynamicsMapping", Json::object()).value("active", false)});
 					if (!shown.empty())
 					{
 						Json& notes = m_parts.back().json.at("notes");
@@ -696,13 +768,34 @@ namespace gnubase::ui
 			if (m_gridTrack == 0 && !m_parts.empty())
 				m_gridTrack = m_parts.front().track;
 			m_pitchbendGrid = Json::object();
+			m_dynamicsActive = false;
 			for (const Part& part : m_parts)
 				if (part.track == m_gridTrack)
 				{
 					m_pitchbendGrid = part.grid;
+					m_dynamicsActive = part.dynamics;
 					break;
 				}
+			// The names of that track's MIDI device (#1870).
+			if (std::string device = ControllerNames::deviceOf(project, m_gridTrack); device != m_device)
+			{
+				m_device = std::move(device);
+				refreshMenus();
+			}
 		}
+		// The lane with the keys keeps them when other lanes come or go, or it changes its type, except to a note
+		// lane's, whose keys are the notes'.
+		if (m_keyLane && m_lanes.size() != before.size())
+		{
+			const Lane keys = *m_keyLane < before.size() ? before[*m_keyLane] : Lane{};
+			const auto found = std::find_if(m_lanes.begin(), m_lanes.end(),
+				[&keys](const Lane& lane) { return lane.type == keys.type && lane.number == keys.number; });
+			m_keyLane.reset();
+			if (found != m_lanes.end())
+				m_keyLane = static_cast<size_t>(found - m_lanes.begin());
+		}
+		if (m_keyLane && (*m_keyLane >= m_lanes.size() || isNoteLane(m_lanes[*m_keyLane].type)))
+			m_keyLane.reset();
 		// The controller event editor (p. 1187) stays only while its lane still has selected events in its range.
 		if (m_editor && !editorValid())
 			m_editor.reset();
@@ -815,6 +908,11 @@ namespace gnubase::ui
 					std::string(), event.value("muted", false)};
 				item.ramp = !item.muted && event.value("curve", std::string("step")) == "ramp";
 				item.bend = event.value("bend", 0.0);
+				if (isSymbolLane(lane.type))
+				{
+					item.value = 1.0; // as high as the lane
+					item.text = eventText(event);
+				}
 				events.push_back(std::move(item));
 			}
 			std::stable_sort(
@@ -890,7 +988,7 @@ namespace gnubase::ui
 			header += R"(" menu="controller-lane-menu)";
 			header += m_menuSuffix;
 			header += R"(">)";
-			header += Rml::StringUtilities::EncodeRml(laneName(lane.type, lane.number));
+			header += laneNameRml(lane.type, lane.number, m_names, m_device, m_strings);
 			header += "</button>";
 			// The value at the project cursor below the menu (p. 1166), which showValues fills.
 			if (lane.type != "articulations")
@@ -898,27 +996,43 @@ namespace gnubase::ui
 			// A poly pressure lane's pitch, whose menu shows another one (p. 1180).
 			if (lane.type == "polyPressure")
 				header += R"(<button class="poly-pressure-pitch" lane-menu=")" + index +
-					R"(" menu="controller-pitch-menu)" + m_menuSuffix + R"(">)" + engine::midi::pitchName(lane.number) +
-					"</button>";
+					R"(" menu="controller-pitch-menu)" + m_menuSuffix + R"(" data-i18n-user="">)" +
+					Rml::StringUtilities::EncodeRml(engine::midi::pitchName(lane.number)) + "</button>";
 			// The pitchbend lane's controls beside its name (pp. 1174-1175): Snap Pitchbend Events and Set up Grid.
 			if (lane.type == "pitchBend")
 			{
 				header += R"(<div class="pitchbend-controls"><button class="pitchbend-control)";
 				if (m_pitchbendGrid.value("snap", false))
 					header += " on";
-				header +=
-					R"(" lane-action="snapPitchbend" title="Snap Pitchbend Events">Snap</button>)"
-					R"(<button class="pitchbend-control" lane-action="setupGrid" title="Set up Grid">Grid</button>)"
-					R"(</div>)";
+				header += R"(" lane-action="snapPitchbend" title=")" +
+					Rml::StringUtilities::EncodeRml(m_strings.text("controllerLane.snapEvents")) + R"(">)" +
+					Rml::StringUtilities::EncodeRml(m_strings.text("controllerLane.snap")) +
+					R"(</button><button class="pitchbend-control" lane-action="setupGrid" title=")" +
+					Rml::StringUtilities::EncodeRml(m_strings.text("controllerLane.gridSetup")) + R"(">)" +
+					Rml::StringUtilities::EncodeRml(m_strings.text("controllerLane.grid")) + R"(</button></div>)";
+			}
+			// The Dynamics lane's: whether the track's dynamics mapping plays its symbols, and its setup (p. 1178).
+			if (lane.type == "dynamics")
+			{
+				header += R"(<div class="pitchbend-controls"><button class="pitchbend-control)";
+				if (m_dynamicsActive)
+					header += " on";
+				header += R"(" lane-action="mapDynamics" title=")" +
+					Rml::StringUtilities::EncodeRml(m_strings.text("controllerLane.dynamicsMapTitle")) + R"(">)" +
+					Rml::StringUtilities::EncodeRml(m_strings.text("controllerLane.dynamicsMap")) +
+					R"(</button><button class="pitchbend-control" lane-action="setupDynamics" title=")" +
+					Rml::StringUtilities::EncodeRml(m_strings.text("controllerLane.dynamicsSetupTitle")) + R"(">)" +
+					Rml::StringUtilities::EncodeRml(m_strings.text("controllerLane.dynamicsSetup")) +
+					R"(</button></div>)";
 			}
 			rml += R"(<div class="controller-lane" lane=")";
 			rml += index;
 			rml += R"(" lane-kind=")";
 			rml += lane.type;
 			rml += R"(">)";
-			// The Articulations lane's header and area in a row of their own, under the lane's frame (#1688)
-			if (lane.type == "articulations")
-				rml += R"(<div class="controller-lane-row">)";
+			// The lane's header and area in a row of their own, under the frame the themes draw while the lane has the
+			// keyboard focus, over the lane without taking room (#1688, #2866).
+			rml += R"(<div class="controller-lane-row">)";
 			if (lane.type == "articulations")
 			{
 				// The articulations' names beside their rows, under the lane's name beside the sound slots lane; a
@@ -930,7 +1044,8 @@ namespace gnubase::ui
 					for (const Json& articulation : map->at("articulations"))
 					{
 						const int group = articulation.at("group").get<int>();
-						const std::string attributes = R"(" articulation-group=")" + std::to_string(group) + R"(">)";
+						const std::string attributes =
+							R"(" articulation-group=")" + std::to_string(group) + R"(" data-i18n-user="">)";
 						if (collapsed.count(group) == 0)
 							header += R"(<div class="articulation-name" articulation-type=")" +
 								articulation.at("type").get<std::string>() + attributes +
@@ -945,16 +1060,17 @@ namespace gnubase::ui
 				// Collapse All Groups, Expand All Groups and Show/Hide Sound Slots Lane (pp. 1287-1288), under the
 				// names.
 				header += R"(<div class="articulation-controls">)";
-				for (const auto& [action, title, icon] : g_articulationControls)
+				for (const auto& [action, titleId, icon] : g_articulationControls)
 					header += std::string(R"(<button class="articulation-control" lane-action=")") + action +
-						R"(" title=")" + title + R"("><svg class="icon" src="../icons/)" + icon + R"("/></button>)";
+						R"(" title=")" + Rml::StringUtilities::EncodeRml(m_strings.text(titleId)) +
+						R"("><svg class="icon" src="../icons/)" + icon + R"("/></button>)";
 				header += "</div></div>";
 				rml += header;
 				headers += header;
-				rml += R"(<div class="controller-lane-area" lane=")" + index + R"(">)" + g_markerLines;
+				rml +=
+					R"(<div class="controller-lane-area" lane=")" + index + R"(">)" + g_editorGridRml + g_markerLines;
 				m_items.emplace_back();
 				rml += articulationArea(m_items.back());
-				// The frame the themes draw while the lane has the keyboard focus, over the lane without taking room
 				rml += R"(</div></div><div class="controller-lane-frame"/></div>)";
 				continue;
 			}
@@ -964,6 +1080,7 @@ namespace gnubase::ui
 			rml += R"(<div class="controller-lane-area" lane=")";
 			rml += index;
 			rml += R"(">)";
+			rml += g_editorGridRml;
 			rml += g_markerLines;
 			// The semitones grid the track shows (pp. 1174-1175): a line at each semitone of its range, with the value
 			// beside it, under the steps; code places the lines in percent of the area's height in placeItems.
@@ -982,11 +1099,40 @@ namespace gnubase::ui
 				rml += "</div>";
 			}
 			m_items.push_back(items(lane));
+			// The ramp whose handle is being dragged shows the bend the drag gives it so far (p. 1182).
+			if (m_bendPreview && m_pressed && i == m_lane)
+				for (Item& item : m_items.back())
+					if (item.part == m_pressed->part && item.id == m_pressed->id)
+					{
+						item.bend = *m_bendPreview;
+						item.dragged = true;
+					}
+			// An event without a value shows what it is, and in its upper left corner a triangle that opens the symbols
+			// (p. 1177), for SysEx the MIDI SysEx Editor.
+			const auto symbolContent = [&](const Item& item) -> std::string
+			{
+				if (!isSymbolLane(lane.type))
+					return "/>";
+				const bool dynamics = lane.type == "dynamics";
+				const std::string menu = R"(menu="controller-dynamics-menu)" + m_menuSuffix + R"(")";
+				return (dynamics && item.editable ? " context" + menu : std::string()) + ">" +
+					(item.editable
+							? R"(<svg class="icon articulation-menu-arrow" src="../icons/general-arrow-down.svg" )" +
+								(dynamics ? menu
+										  : R"(title=")" +
+											Rml::StringUtilities::EncodeRml(
+												m_strings.text("controllerLane.sysExEditor")) +
+											R"(")") +
+								"/>"
+							: std::string()) +
+					item.text + "</div>";
+			};
 			for (const Item& item : m_items.back())
 				rml += std::string(R"(<div class=")") + (notes ? "controller-bar" : "controller-step") +
-					(item.selected ? " selected" : "") + (item.editable ? "" : " inactive") +
-					(item.muted ? " muted" : "") + R"(" part=")" + std::to_string(item.part) +
-					(notes ? R"(" note=")" : R"(" controller=")") + std::to_string(item.id) + R"("/>)";
+					(isSymbolLane(lane.type) ? " symbol" : "") + (item.selected ? " selected" : "") +
+					(item.editable ? "" : " inactive") + (item.muted ? " muted" : "") + R"(" part=")" +
+					std::to_string(item.part) + (notes ? R"(" note=")" : R"(" controller=")") +
+					std::to_string(item.id) + R"(")" + symbolContent(item);
 			// The line of a ramp between two controller events (pp. 1181-1182), over the steps.
 			for (const Item& item : m_items.back())
 				for (int segment = 0; segment < rampSegments(item); ++segment)
@@ -1011,7 +1157,7 @@ namespace gnubase::ui
 				   R"(<div class="smart-handle corner-top" smart="scaleVertical"/>)"
 				   R"(<div class="smart-handle corner-right" smart="tiltRight"/>)"
 				   R"(</div>)";
-			rml += "</div></div>";
+			rml += R"(</div></div><div class="controller-lane-frame"/></div>)";
 		}
 		Rml::Element* list = root->QuerySelector(".controller-lane-list");
 		if (list != nullptr && rml != m_rml)
@@ -1045,14 +1191,15 @@ namespace gnubase::ui
 						pitches.insert(event.value("number", 0));
 			std::string items;
 			for (const int pitch : pitches)
-				items += R"(<menuitem lane-pitch=")" + std::to_string(pitch) + R"(">)" +
-					engine::midi::pitchName(pitch) + "</menuitem>";
+				items += R"(<menuitem lane-pitch=")" + std::to_string(pitch) + R"(" data-i18n-user="">)" +
+					Rml::StringUtilities::EncodeRml(engine::midi::pitchName(pitch)) + "</menuitem>";
 			menu->SetInnerRML(items);
 		}
 		if (m_gesture != Gesture::Divider)
 			placeDivider(m_view.value("lanesHeight", 0));
 
-		// The setup menu: the presets, Add Preset, Organize Presets, and a submenu that removes one.
+		// The setup menu: the presets, Add Preset, Organize Presets, and a submenu that removes one. A preset's name is
+		// the user's.
 		if (Rml::Element* menu = m_menus.size() > 2 ? m_menus[2].get() : nullptr)
 		{
 			std::string presets;
@@ -1062,34 +1209,38 @@ namespace gnubase::ui
 				const std::string name = Rml::StringUtilities::EncodeRml(preset.value("name", std::string()));
 				presets.append(R"(<menuitem lane-preset=")")
 					.append(name)
-					.append(R"(">)")
+					.append(R"(" data-i18n-user="">)")
 					.append(name)
 					.append("</menuitem>");
 				removes.append(R"(<menuitem remove-preset=")")
 					.append(name)
-					.append(R"(">)")
+					.append(R"(" data-i18n-user="">)")
 					.append(name)
 					.append("</menuitem>");
 			}
 			std::string curveItems;
-			for (const auto& [value, label] : {std::pair{"step", "Step"}, std::pair{"ramp", "Ramp"}})
+			for (const auto& [value, id] :
+				{std::pair{"step", "controllerLane.step"}, std::pair{"ramp", "controllerLane.ramp"}})
 			{
 				curveItems.append(R"(<menuitem type="toggle" lane-curve=")")
 					.append(value)
 					.append(m_newControllerEvents == value ? R"(" checked>)" : R"(">)")
-					.append(label)
+					.append(Rml::StringUtilities::EncodeRml(m_strings.text(id)))
 					.append("</menuitem>");
 			}
 			const std::string items = presets + (presets.empty() ? "" : "<menuseparator/>") +
-				actionItem("addPreset", "Add Preset...") +
-				(removes.empty() ? "" : actionItem("organizePresets", "Organize Presets...")) +
-				R"(<menuitem id="controller-new-events" lane-curve-menu="1">Type of New Controller Events<menu>)" +
-				curveItems + "</menu></menuitem>" +
-				R"(<menuitem id="controller-available" onclick="gnubase.ui.command{command = 'midi.controllerSetup'}">)"
-				"Set up Available Controllers...</menuitem>" +
+				actionItem(m_strings, "addPreset", "controllerLane.addPreset") +
+				(removes.empty() ? "" : actionItem(m_strings, "organizePresets", "controllerLane.organizePresets")) +
+				R"(<menuitem id="controller-new-events" lane-curve-menu="1">)" +
+				Rml::StringUtilities::EncodeRml(m_strings.text("controllerLane.newEvents")) + "<menu>" + curveItems +
+				"</menu></menuitem>" +
+				R"(<menuitem id="controller-available" onclick="gnubase.ui.command{command = 'midi.controllerSetup'}">)" +
+				Rml::StringUtilities::EncodeRml(m_strings.text("controllerLane.setupControllers")) + "</menuitem>" +
+				actionItem(m_strings, "setupDynamics", "controllerLane.setupDynamics") +
 				(removes.empty() ? ""
-								 : R"(<menuitem id="controller-remove-preset">Remove Preset<menu>)" + removes +
-							"</menu></menuitem>");
+								 : R"(<menuitem id="controller-remove-preset">)" +
+							Rml::StringUtilities::EncodeRml(m_strings.text("controllerLane.removePreset")) + "<menu>" +
+							removes + "</menu></menuitem>");
 			if (menu->GetInnerRML() != items)
 				menu->SetInnerRML(items);
 		}
@@ -1150,6 +1301,8 @@ namespace gnubase::ui
 			return {};
 		const std::string& type = m_lanes.at(lane).type;
 		const double value = found->value;
+		if (isSymbolLane(type))
+			return type == "dynamics" ? found->text : std::string(); // a SysEx message doesn't last
 		if (type == "probability" || type == "velocityVariance")
 			return std::to_string(std::lround(fieldValue(type, value) * 100.0)) + "%";
 		if (type == "velocity" || type == "offVelocity" || type == "program")
@@ -1175,7 +1328,7 @@ namespace gnubase::ui
 				const size_t lane = idAttribute(*shown->GetParentNode(), "lane");
 				const std::string text = lane < m_lanes.size() && lane < m_items.size() ? valueAt(lane, cursor) : "";
 				if (shown->GetInnerRML() != text)
-					shown->SetInnerRML(text);
+					widgets::showText(*shown, text);
 			}
 		}
 	}
@@ -1188,6 +1341,7 @@ namespace gnubase::ui
 			return;
 		// .sized lifts the stylesheet's maximum height; .lanes-sized on the editor lets the list take the room it asks
 		// for.
+		m_placed = height;
 		setClass(list, "sized", height > 0);
 		setClass(root->GetParentNode(), "lanes-sized", height > 0);
 		if (height > 0)
@@ -1212,12 +1366,24 @@ namespace gnubase::ui
 		placeItems();
 	}
 
-	// The marker lines across a lane (#2727): a line in the area's layer for each of m_markers, in percent of its width
-	// as the items are.
+	void ControllerLanes::placeCursor()
+	{
+		Rml::Element* cursor = m_root ? m_root->QuerySelector(".project-cursor") : nullptr;
+		if (cursor == nullptr)
+			return;
+		const double at = axisFraction(static_cast<double>(cursorTicks()), m_from, m_to, m_tempo);
+		setClass(cursor, "off", at < 0.0 || at > 1.0);
+		cursor->SetProperty(Rml::PropertyId::Left, percent(at * 100.0));
+	}
+
+	// The marker lines across a lane, after the grid's lines there (#2727, #2895): a line in the area's layer for each
+	// of m_markers, in percent of its width as the items are.
 	void ControllerLanes::placeMarkers(Rml::Element& area) const
 	{
-		Rml::Element* layer = area.GetNumChildren() > 0 ? area.GetChild(0) : nullptr;
-		if (layer == nullptr || !layer->IsClassSet("lane-marker-lines"))
+		if (Rml::Element* grid = area.QuerySelector(".editor-grid"))
+			placeEditorGrid(*grid, m_gridLines, m_from, m_to, m_tempo);
+		Rml::Element* layer = area.QuerySelector(".lane-marker-lines");
+		if (layer == nullptr)
 			return;
 		const auto wanted = static_cast<int>(m_markers.size());
 		while (layer->GetNumChildren() < wanted)
@@ -1239,6 +1405,7 @@ namespace gnubase::ui
 
 	void ControllerLanes::placeItems()
 	{
+		placeCursor();
 		Rml::Element* list = m_root.get() != nullptr ? m_root.get()->QuerySelector(".controller-lane-list") : nullptr;
 		const auto at = [this](int64_t ticks)
 		{ return axisFraction(static_cast<double>(ticks), m_from, m_to, m_tempo); };
@@ -1412,13 +1579,12 @@ namespace gnubase::ui
 	{
 		if (off)
 			return std::llround(ticks);
-		const auto step = static_cast<double>(grid());
-		return std::llround(std::round(ticks / step) * step);
+		return nearestGridLine(m_time.signatures, ticks, grid());
 	}
 
-	int64_t ControllerLanes::cell(double ticks, int64_t step)
+	int64_t ControllerLanes::cell(double ticks, int64_t step) const
 	{
-		return std::llround(std::floor(ticks / static_cast<double>(step)) * static_cast<double>(step));
+		return gridLineBefore(m_time.signatures, ticks, step);
 	}
 
 	int64_t ControllerLanes::lengthQuantize() const
@@ -1527,6 +1693,7 @@ namespace gnubase::ui
 			if (const Rml::Element* button = withAttribute(target, "lane-menu", m_root.get()))
 			{
 				m_menuLane = static_cast<size_t>(std::stoul(attribute(*button, "lane-menu")));
+				focusLane(m_menuLane);
 			}
 			else if (event.GetParameter("button", 0) == 1)
 			{
@@ -1535,17 +1702,30 @@ namespace gnubase::ui
 				// Articulations lane it opens the direction's event pop-up menu (p. 1290).
 				if (const Rml::Element* lane = withAttribute(target, "lane", m_root.get()))
 					m_menuLane = static_cast<size_t>(std::stoul(attribute(*lane, "lane")));
-				const bool articulations =
-					m_menuLane && *m_menuLane < m_lanes.size() && m_lanes[*m_menuLane].type == "articulations";
-				directionMenu(articulations ? withAttribute(target, "controller", m_root.get()) : nullptr);
+				const bool symbols = m_menuLane && *m_menuLane < m_lanes.size() &&
+					(m_lanes[*m_menuLane].type == "articulations" || m_lanes[*m_menuLane].type == "dynamics");
+				directionMenu(symbols ? withAttribute(target, "controller", m_root.get()) : nullptr);
 			}
 			else if (event.GetParameter("button", 0) == 0)
 			{
-				// The arrow in a direction's upper left corner opens its event pop-up menu (p. 1290), whose button it
-				// is: the press neither selects nor edits.
+				// First, as a pressed button in a lane's header brings the keyboard focus into the lanes too.
+				if (const Rml::Element* lane = withAttribute(target, "lane", m_root.get()))
+					focusLane(static_cast<size_t>(std::stoul(attribute(*lane, "lane"))));
+				else
+					focusLane(std::nullopt);
+				// The arrow in a direction's or dynamics event's upper left corner opens its event pop-up menu (pp.
+				// 1177, 1290), whose button it is: the press neither selects nor edits. A SysEx event's opens its
+				// editor.
 				if (target->IsClassSet("articulation-menu-arrow"))
 				{
-					directionMenu(target->GetParentNode());
+					const Rml::Element& owner = *target->GetParentNode();
+					directionMenu(&owner);
+					if (const std::optional<size_t> lane = laneAt(target); lane && m_lanes[*lane].type == "sysEx")
+						for (const Item& each : items(m_lanes[*lane]))
+							if (each.part == idAttribute(owner, "part") && each.id == idAttribute(owner, "controller"))
+								openEventDialog("sysex-editor.rml",
+									{{"part", std::to_string(each.part)}, {"controller", std::to_string(each.id)},
+										{"data", each.text}});
 					break;
 				}
 				// The controls on the Articulations lane (pp. 1287-1288), and on a pitchbend lane Snap Pitchbend
@@ -1557,6 +1737,11 @@ namespace gnubase::ui
 						toggleSnap();
 					else if (controlAction == "setupGrid")
 						openGridDialog();
+					else if (controlAction == "setupDynamics")
+						openDynamicsSetup();
+					else if (controlAction == "mapDynamics" && m_gridTrack != 0)
+						m_binding.send("track.set",
+							{{"track", m_gridTrack}, {"dynamicsMapping", {{"active", !m_dynamicsActive}}}});
 					else
 						articulationControl(controlAction);
 					break;
@@ -1572,31 +1757,19 @@ namespace gnubase::ui
 					setCollapsedGroups(groups);
 					break;
 				}
-				m_keyLane.reset();
 				press(event);
-				showKeyLane();
 			}
 			break;
+		case Rml::EventId::Focus:
 		case Rml::EventId::Blur:
-			// The lanes' root lost the keyboard focus: Delete and Backspace go on to the key commands again.
-			if (target == m_root.get() && m_keyLane)
+			// The lane keeps the keys for when the lanes' root gets the keyboard focus back, as from a menu, whose
+			// items act on it (KeyEditor::cutSelected). RmlUi changes the focus only after both events.
+			if (target == m_root.get())
 			{
-				m_keyLane.reset();
+				m_focused = event.GetId() == Rml::EventId::Focus;
 				showKeyLane();
 			}
 			break;
-		case Rml::EventId::Keydown:
-		{
-			// Delete or Backspace while the Articulations lane has the keyboard focus (pressArticulation).
-			const auto key = static_cast<Rml::Input::KeyIdentifier>(event.GetParameter<int>("key_identifier", 0));
-			if ((key == Rml::Input::KI_DELETE || key == Rml::Input::KI_BACK) && target == m_root.get() && m_keyLane &&
-				*m_keyLane < m_lanes.size() && m_lanes[*m_keyLane].type == "articulations")
-			{
-				deleteArticulations();
-				event.StopPropagation();
-			}
-			break;
-		}
 		case Rml::EventId::Dblclick:
 			if (const Rml::Element* handle = withAttribute(target, "curve-handle", m_root.get()))
 			{
@@ -1604,22 +1777,28 @@ namespace gnubase::ui
 				const uint64_t part = idAttribute(*handle, "part");
 				const uint64_t controller = idAttribute(*handle, "controller");
 				const std::string curve = attribute(*handle, "curve") == "ramp" ? "step" : "ramp";
-				edit("Change controllers",
+				edit(m_strings.text("undo.changeControllers"),
 					Json::array({{{"command", "controller.set"},
 						{"parameters",
 							{{"part", part},
 								{"controllers", Json::array({{{"id", controller}, {"curve", curve}}})}}}}}));
 			}
 			break;
-		case Rml::EventId::Mousemove:
-			drag(event);
+		case Rml::EventId::Mousescroll:
+			// The wheel over a dynamics event goes through the list of symbols (p. 1178), and doesn't scroll the lanes.
+			if (const std::optional<Item> dynamics = dynamicsAt(target))
+				if (const float lines = wheelLines(event); lines != 0.0F)
+				{
+					moveDynamics(*dynamics, lines < 0.0F ? 1 : -1);
+					event.StopPropagation();
+				}
 			break;
+		// Only the divider and a ramp's handle have `drag` (controllerlanes.rcss): their drag events bubble to the
+		// lanes' root also while the mouse is outside the lanes, where no mousemove reaches it. The same point twice,
+		// as within the lanes, changes nothing.
+		case Rml::EventId::Mousemove:
 		case Rml::EventId::Drag:
-			// The drag events bubble from the pressed element also while the mouse is outside the lanes, where no
-			// mousemove reaches them; only the line tool's modifier keys read them, and the same point twice, as
-			// within the lanes, changes nothing.
-			if (m_gesture == Gesture::Line || m_gesture == Gesture::Divider)
-				drag(event);
+			drag(event);
 			break;
 		case Rml::EventId::Mouseup:
 			if (event.GetParameter("button", 0) == 0)
@@ -1655,6 +1834,17 @@ namespace gnubase::ui
 				lanes[*m_menuLane].number = std::stoi(attribute(item, "lane-pitch"));
 				setLanes(lanes);
 			}
+			return;
+		}
+		// The symbol chosen for a dynamics event (p. 1177), which the other selected ones move along with.
+		if (item.HasAttribute("lane-dynamics") && m_menuDirection)
+		{
+			const auto [part, controller] = *m_menuDirection;
+			for (const Item& each : items({"dynamics", 0}))
+				if (each.part == part && each.id == controller)
+					moveDynamics(each,
+						std::stoi(attribute(item, "lane-dynamics")) -
+							static_cast<int>(engine::midi::dynamicsFromName(each.text).value_or(0)));
 			return;
 		}
 		if (item.HasAttribute("lane-preset"))
@@ -1698,16 +1888,19 @@ namespace gnubase::ui
 		{
 			openPresetDialog(action == "addPreset" ? "controller-lane-preset.rml" : "zoom-presets.rml");
 		}
+		else if (action == "setupDynamics")
+		{
+			openDynamicsSetup();
+		}
 		else if (action == "showUsed")
 		{
-			// Every lane that has controller events, after the lanes shown (p. 1162). SysEx, directions (#175) and
-			// text, lyrics and SMF events (#719) have no controller lane.
+			// Every lane that has controller events, after the lanes shown (p. 1162). Directions (#175) and text,
+			// lyrics and SMF events (#719) have no controller lane.
 			for (const Part& part : m_parts)
 				for (const Json& event : part.json.at("controllers"))
 				{
 					const std::string type = event.at("type").get<std::string>();
-					if (type == "sysEx" || type == "articulation" || type == "text" || type == "lyrics" ||
-						type == "smf")
+					if (type == "articulation" || type == "text" || type == "lyrics" || type == "smf")
 						continue;
 					const Lane lane{type, lanePerNumber(type) ? event.value("number", 0) : 0};
 					if (std::none_of(lanes.begin(), lanes.end(),
@@ -1725,7 +1918,7 @@ namespace gnubase::ui
 					if (event.at("id") == direction)
 					{
 						const Json change = {{"id", event.at("id")}, {"reset", !event.value("reset", false)}};
-						edit("Reset",
+						edit(m_strings.text("undo.reset"),
 							Json::array({{{"command", "controller.set"},
 								{"parameters", {{"part", part->at("id")}, {"controllers", Json::array({change})}}}}}));
 					}
@@ -1743,31 +1936,17 @@ namespace gnubase::ui
 				json.push_back(laneSpec(each));
 			setView({{"lanes", json}});
 		}
-		else if (action == "cut" || action == "copy")
+		else if (action == "cut")
 		{
-			// Cut and Copy of the context menu (p. 1160): the selected controller events of every part go on the
-			// lane clipboard in one command, so that a paste brings back all of them. Copy changes nothing in the
-			// project, so it goes on its own; cut is one undo step however many parts.
-			std::map<uint64_t, Json> perPart;
-			for (const auto& [part, controller] : m_controllerSelection)
-				perPart[part].push_back(controller);
-			Json copies = Json::array();
-			for (const auto& [part, controllers] : perPart)
-				copies.push_back({{"part", part}, {"controllers", controllers}});
-			if (copies.empty())
-				return;
-			const std::string command = std::string("controller.") + action;
-			const Json parameters = {{"copies", std::move(copies)}};
-			if (action == "copy")
-				m_binding.send(command, parameters);
-			else
-				edit("Cut", Json::array({{{"command", command}, {"parameters", parameters}}}));
+			cutSelected();
+		}
+		else if (action == "copy")
+		{
+			copySelected();
 		}
 		else if (action == "paste" || action == "pasteAtOrigin")
 		{
-			// Paste and Paste at Origin on the lane the menu opened for (p. 1160): at the project cursor, in the
-			// part there, or where the clipboard's events were. The engine names the undo step Paste.
-			m_binding.send("controller.paste", {{"lane", laneSpec(lane)}, {"origin", action == "pasteAtOrigin"}});
+			pasteOn(lane, action == "pasteAtOrigin");
 		}
 		else if (action == "selectAll")
 		{
@@ -1812,34 +1991,129 @@ namespace gnubase::ui
 						{{"command", "note.set"}, {"parameters", {{"part", part.id}, {"notes", changes}}}});
 				}
 			}
-			edit(action.rfind("apply", 0) == 0 ? "Apply note modifiers" : "Change notes", std::move(commands));
+			edit(m_strings.text(action.rfind("apply", 0) == 0 ? "undo.applyNoteModifiers" : "undo.changeNotes"),
+				std::move(commands));
 		}
+	}
+
+	const ControllerLanes::Lane* ControllerLanes::keyLane() const
+	{
+		if (!m_keyLane || *m_keyLane >= m_lanes.size())
+			return nullptr;
+		const Lane& lane = m_lanes[*m_keyLane];
+		return isNoteLane(lane.type) ? nullptr : &lane;
+	}
+
+	const ControllerLanes::Lane* ControllerLanes::pasteLane() const
+	{
+		const Lane* lane = keyLane();
+		return lane == nullptr || lane->type == "articulations" ? nullptr : lane;
+	}
+
+	// Cut and Copy (p. 1160): the selected controller events of every part go on the lane clipboard in one command, so
+	// that a paste brings back all of them. Copy changes nothing in the project, so it goes on its own; cut is one
+	// undo step however many parts.
+	Json ControllerLanes::selectedCopies() const
+	{
+		std::map<uint64_t, Json> perPart;
+		for (const auto& [part, controller] : m_controllerSelection)
+			perPart[part].push_back(controller);
+		Json copies = Json::array();
+		for (const auto& [part, controllers] : perPart)
+			copies.push_back({{"part", part}, {"controllers", controllers}});
+		return copies;
+	}
+
+	void ControllerLanes::cutSelected()
+	{
+		if (hasSelection())
+			edit(m_strings.text("undo.cut"),
+				Json::array({{{"command", "controller.cut"}, {"parameters", {{"copies", selectedCopies()}}}}}));
+	}
+
+	void ControllerLanes::copySelected()
+	{
+		if (hasSelection())
+			m_binding.send("controller.copy", {{"copies", selectedCopies()}});
+	}
+
+	bool ControllerLanes::canRemove() const
+	{
+		return controllerLaneFocused() ? hasSelection() : laneFocused() && !articulationRemovals().empty();
+	}
+
+	void ControllerLanes::removeSelected()
+	{
+		if (!laneFocused())
+			return;
+		Json commands = Json::array();
+		if (controllerLaneFocused())
+			for (const Json& each : selectedCopies())
+				commands.push_back({{"command", "controller.remove"}, {"parameters", each}});
+		else
+			commands = articulationRemovals();
+		const bool changesNotes = std::any_of(
+			commands.begin(), commands.end(), [](const Json& each) { return each.at("command") == "note.set"; });
+		edit(m_strings.text(changesNotes ? "undo.changeNotes" : "undo.removeControllers"), std::move(commands));
+	}
+
+	void ControllerLanes::paste()
+	{
+		if (const Lane* lane = pasteLane(); lane != nullptr && canPaste())
+			pasteOn(*lane, false);
+	}
+
+	// Paste and Paste at Origin on a lane (p. 1160): at the project cursor, in the part there, or where the clipboard's
+	// events were. Only into the part the editor edits at the cursor: without one the engine would take another
+	// track's. The engine names the undo step Paste.
+	void ControllerLanes::pasteOn(const Lane& lane, bool origin)
+	{
+		if (const Part* part = partAt(cursorTicks()))
+			m_binding.send("controller.paste", {{"part", part->id}, {"lane", laneSpec(lane)}, {"origin", origin}});
+	}
+
+	Rml::ElementDocument* ControllerLanes::loadDialog(const char* file) const
+	{
+		const Rml::Element* root = m_root.get();
+		if (root == nullptr || root->GetContext() == nullptr)
+			return nullptr;
+		const std::string path =
+			std::filesystem::u8path(root->GetOwnerDocument()->GetSourceURL()).replace_filename(file).generic_u8string();
+		Rml::ElementDocument* dialog = root->GetContext()->LoadDocument(path);
+		if (dialog == nullptr)
+			logging::warning("The controller lanes can't open the dialog {}", path);
+		return dialog;
+	}
+
+	void ControllerLanes::openEventDialog(
+		const char* file, const std::vector<std::pair<std::string, std::string>>& attributes)
+	{
+		Rml::ElementDocument* dialog = loadDialog(file);
+		if (dialog == nullptr)
+			return;
+		for (const auto& [name, value] : attributes)
+			dialog->SetAttribute(name, value);
+		dialog->Show(Rml::ModalFlag::Modal);
+		m_eventDialog = dialog->GetObserverPtr();
+	}
+
+	void ControllerLanes::openDynamicsSetup()
+	{
+		if (m_gridTrack != 0)
+			openEventDialog("dynamics-mapping.rml", {{"track", std::to_string(m_gridTrack)}});
 	}
 
 	// Add Preset (p. 1166): the dialog names the lanes shown as a preset. Organize Presets (#737): the dialog the
 	// zoom presets share, a row per preset with its name to edit and a button that deletes it.
 	void ControllerLanes::openPresetDialog(const char* file)
 	{
-		const Rml::Element* root = m_root.get();
-		if (m_dialog || root == nullptr || root->GetContext() == nullptr)
-			return;
-		const std::string path =
-			std::filesystem::u8path(root->GetOwnerDocument()->GetSourceURL()).replace_filename(file).generic_u8string();
-		Rml::ElementDocument* dialog = root->GetContext()->LoadDocument(path);
+		Rml::ElementDocument* dialog = m_dialog ? nullptr : loadDialog(file);
 		if (dialog == nullptr)
-		{
-			logging::warning("The controller lanes can't open the dialog {}", path);
 			return;
-		}
 		if (Rml::Element* list = dialog->GetElementById("zoom-presets-list"))
 		{
 			m_organized = m_presets;
-			std::string rows;
-			for (size_t i = 0; i < m_organized.size(); ++i)
-				rows += R"(<div class="preset" index=")" + std::to_string(i) + R"("><input type="text" value=")" +
-					Rml::StringUtilities::EncodeRml(m_organized[i].value("name", std::string())) + R"("/><button>)" +
-					Rml::StringUtilities::EncodeRml(m_strings.text("common.delete")) + "</button></div>";
-			list->SetInnerRML(rows);
+			list->SetInnerRML(presetdialog::rows(m_organized, m_strings.text("common.delete")));
 		}
 		dialog->AddEventListener(Rml::EventId::Click, this);
 		dialog->Show(Rml::ModalFlag::Modal);
@@ -1860,18 +2134,10 @@ namespace gnubase::ui
 	// fields with track.set (dialogEvent).
 	void ControllerLanes::openGridDialog()
 	{
-		const Rml::Element* root = m_root.get();
-		if (m_dialog || root == nullptr || root->GetContext() == nullptr || m_gridTrack == 0)
-			return;
-		const std::string path = std::filesystem::u8path(root->GetOwnerDocument()->GetSourceURL())
-									 .replace_filename("pitchbend-grid-settings.rml")
-									 .generic_u8string();
-		Rml::ElementDocument* dialog = root->GetContext()->LoadDocument(path);
+		Rml::ElementDocument* dialog =
+			m_dialog || m_gridTrack == 0 ? nullptr : loadDialog("pitchbend-grid-settings.rml");
 		if (dialog == nullptr)
-		{
-			logging::warning("The controller lanes can't open the dialog {}", path);
 			return;
-		}
 		const engine::PitchbendGrid grid = gridOf(m_pitchbendGrid);
 		if (Rml::Element* show = dialog->GetElementById("grid-show"))
 		{
@@ -1944,9 +2210,8 @@ namespace gnubase::ui
 					continue;
 				Json preset = m_organized[static_cast<size_t>(index)];
 				oldNames.push_back(preset.value("name", std::string()));
-				if (auto* name = dynamic_cast<Rml::ElementFormControl*>(row->QuerySelector("input"));
-					name != nullptr && !name->GetValue().empty())
-					preset["name"] = name->GetValue();
+				if (const std::string text = presetdialog::valueOf(row->QuerySelector("input")); !text.empty())
+					preset["name"] = text;
 				presets.push_back(std::move(preset));
 			}
 			// Names stay unique, as the setup menu finds presets by name: a row renamed to a name another kept
@@ -2007,6 +2272,7 @@ namespace gnubase::ui
 		if (m_gesture == Gesture::Divider)
 			placeDivider(m_view.value("lanesHeight", 0)); // back to the height the view has
 		m_gesture = Gesture::None;
+		showBend(std::nullopt);
 	}
 
 	void ControllerLanes::listen(bool on)
@@ -2069,7 +2335,8 @@ namespace gnubase::ui
 			return;
 		m_lane = *lane;
 		m_pressedAt = at(event, m_lane);
-		m_snapOff = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+		m_ctrl = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+		m_snapOff = m_ctrl == (!m_snaps || m_snaps());
 		const bool shift = event.GetParameter("shift_key", 0) != 0;
 		const Lane& shown = m_lanes[m_lane];
 		if (shown.type == "articulations")
@@ -2138,29 +2405,36 @@ namespace gnubase::ui
 				return;
 			}
 			Item& pressed = *m_pressed;
-			if (!notes && (shift || m_snapOff || !pressed.selected))
+			if (!notes && (shift || m_ctrl || !pressed.selected))
 			{
 				// A click selects the event, Shift or Ctrl (Cmd) and a click adds or removes it.
 				Json selection = Json::array();
-				if (shift || m_snapOff)
+				if (shift || m_ctrl)
 					for (const Json& each : m_view.value("controllerSelection", Json::array()))
 						if (each.at("part") != pressed.part || each.at("controller") != pressed.id)
 							selection.push_back(each);
-				if (!(shift || m_snapOff) || !pressed.selected)
+				if (!(shift || m_ctrl) || !pressed.selected)
 					selection.push_back({{"part", pressed.part}, {"controller", pressed.id}});
 				setView({{"controllerSelection", selection}});
-				if (shift || m_snapOff)
+				if (shift || m_ctrl)
 					return;
 				pressed.selected = true;
 			}
+			if (isSymbolLane(shown.type))
+				return; // no value to drag
 			m_gesture = Gesture::Value;
 			feedback(m_pressed, pressed.value);
+		}
+		else if (isSymbolLane(shown.type) && m_tool != "erase")
+		{
+			if (m_tool == "draw")
+				addSymbol(shown);
 		}
 		else if (m_tool == "draw" || (m_tool == "line" && m_lineMode == "paint"))
 		{
 			m_gesture = Gesture::Paint;
 			m_editExisting =
-				m_tool == "draw" && shown.type == "polyPressure" && m_snapOff && event.GetParameter("alt_key", 0) != 0;
+				m_tool == "draw" && shown.type == "polyPressure" && m_ctrl && event.GetParameter("alt_key", 0) != 0;
 			m_painted.emplace_back(std::llround(m_pressedAt.first), m_pressedAt.second);
 			feedback(m_pressed, m_pressedAt.second);
 		}
@@ -2177,7 +2451,7 @@ namespace gnubase::ui
 		}
 		else if (m_tool == "erase" && m_pressed && !notes)
 		{
-			edit("Erase",
+			edit(m_strings.text("undo.erase"),
 				Json::array({{{"command", "controller.remove"},
 					{"parameters", {{"part", m_pressed->part}, {"controllers", Json::array({m_pressed->id})}}}}}));
 		}
@@ -2195,6 +2469,11 @@ namespace gnubase::ui
 
 	int ControllerLanes::maxHeight() const
 	{
+		return std::clamp(room(), 1, g_maxLanesHeight);
+	}
+
+	int ControllerLanes::room() const
+	{
 		Rml::Element* root = m_root.get();
 		Rml::Element* editor = root != nullptr ? root->GetParentNode() : nullptr;
 		Rml::Element* list = root != nullptr ? root->QuerySelector(".controller-lane-list") : nullptr;
@@ -2210,7 +2489,25 @@ namespace gnubase::ui
 			(body->GetAbsoluteOffset(Rml::BoxArea::Margin).y - editor->GetAbsoluteOffset(Rml::BoxArea::Content).y);
 		rest -= root->GetBox().GetSize(Rml::BoxArea::Margin).y - list->GetBox().GetSize(Rml::BoxArea::Border).y;
 		const float ratio = context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0F;
-		return std::clamp(static_cast<int>(std::floor(rest / ratio)) - g_minNoteDisplay, 1, g_maxLanesHeight);
+		return static_cast<int>(std::floor(rest / ratio)) - g_minNoteDisplay;
+	}
+
+	bool ControllerLanes::fit()
+	{
+		// The divider's minimum for the note display holds for the drag, and after it while the editor has room for
+		// that and the footer; in a lower editor the list keeps 1 dp, as a drag there does (maxHeight), and the note
+		// display gives way gradually. Not in the in-place editor, whose lanes keep their track's lane.
+		const Rml::Element* root = m_root.get();
+		const int asked = m_view.value("lanesHeight", 0);
+		if (root == nullptr || asked <= 0 || m_gesture == Gesture::Divider || root->IsClassSet("lanes-hidden") ||
+			root->Closest(".in-place-editor") != nullptr)
+			return false;
+		const int available = room();
+		const int height = std::min(asked, std::max(available, 1));
+		if (height == m_placed)
+			return false;
+		placeDivider(height);
+		return true;
 	}
 
 	void ControllerLanes::drag(Rml::Event& event)
@@ -2218,6 +2515,10 @@ namespace gnubase::ui
 		if (m_gesture == Gesture::Divider)
 		{
 			placeDivider(dividerHeight(event));
+		}
+		else if (m_gesture == Gesture::Bend)
+		{
+			showBend(bentBy(at(event, m_lane).second));
 		}
 		else if (m_gesture == Gesture::Value && m_pressed)
 		{
@@ -2307,8 +2608,9 @@ namespace gnubase::ui
 	{
 		std::optional<Item> nearest;
 		const int64_t from = cell(ticks, grid());
+		const int64_t to = nextGridLine(m_time.signatures, from, grid());
 		for (const Item& item : items(lane))
-			if (item.editable && item.start >= from && item.start < from + grid() &&
+			if (item.editable && item.start >= from && item.start < to &&
 				(!nearest ||
 					std::abs(static_cast<double>(item.start) - ticks) <
 						std::abs(static_cast<double>(nearest->start) - ticks)))
@@ -2350,11 +2652,18 @@ namespace gnubase::ui
 		const Gesture gesture = std::exchange(m_gesture, Gesture::None);
 		if (gesture == Gesture::Divider)
 		{
-			setView({{"lanesHeight", dividerHeight(event)}});
+			// Keep the dragged height until the view brings it back: the draw of this step runs fit, which would
+			// else find the old height and flash the lanes back to it.
+			const int height = dividerHeight(event);
+			m_view["lanesHeight"] = height;
+			setView({{"lanesHeight", height}});
 			return;
 		}
 		if (gesture == Gesture::None || m_lane >= m_lanes.size())
+		{
+			m_bendPreview.reset(); // its lane is gone
 			return;
+		}
 		const std::pair<double, double> end = at(event, m_lane);
 		if (gesture == Gesture::Value)
 		{
@@ -2393,11 +2702,10 @@ namespace gnubase::ui
 	// The curve's middle moves by as much as the mouse went since the press, so a press off the handle's center that
 	// is released in place changes nothing. Its distance from the straight line, as a share of the ramp's travel, up
 	// positive, gives the bend. A ramp whose two values are equal has no travel to bend.
-	void ControllerLanes::finishBend(size_t lane, double value)
+	std::optional<double> ControllerLanes::bentBy(double value) const
 	{
-		if (!m_pressed || lane >= m_lanes.size() || m_pressed->value == m_pressed->rampValue ||
-			value == m_pressedAt.second)
-			return;
+		if (!m_pressed || m_pressed->value == m_pressed->rampValue || value == m_pressedAt.second)
+			return std::nullopt;
 		const double travel = std::abs(m_pressed->value - m_pressed->rampValue);
 		const double middle = rampAt(*m_pressed, 0.5) + (value - m_pressedAt.second);
 		double bend = engine::midi::rampBend((middle - ((m_pressed->value + m_pressed->rampValue) / 2.0)) / travel);
@@ -2405,12 +2713,60 @@ namespace gnubase::ui
 		if (std::abs(bend) < 0.04)
 			bend = 0.0;
 		if (std::abs(bend - m_pressed->bend) < 0.01)
+			return std::nullopt;
+		return bend;
+	}
+
+	// Draws the pressed ramp with the bend, without one as the project has it. It adds what pieces its line lacks and
+	// takes no element away, unlike a render: the element under the mouse gone, its mouseup would be lost.
+	void ControllerLanes::showBend(std::optional<double> bend)
+	{
+		if (bend == m_bendPreview)
 			return;
-		edit("Change controllers",
+		m_bendPreview = bend;
+		Rml::Element* area = m_root.get() != nullptr
+			? m_root.get()->QuerySelector(".controller-lane-area[lane=\"" + std::to_string(m_lane) + "\"]")
+			: nullptr;
+		if (area == nullptr || m_lane >= m_items.size() || !m_pressed)
+			return;
+		// The area's children after its overlays: a step per item, then the lines of the ramps.
+		int child = overlays(*area) + static_cast<int>(m_items[m_lane].size());
+		for (Item& item : m_items[m_lane])
+		{
+			if (item.part != m_pressed->part || item.id != m_pressed->id)
+			{
+				child += rampSegments(item);
+				continue;
+			}
+			const Rml::Element* line = area->GetChild(child);
+			if (line != nullptr && rampSegments(item) == 1)
+			{
+				for (int piece = 1; piece < 16; ++piece)
+					area->InsertBefore(line->Clone(), line->GetNextSibling());
+				m_rml.clear(); // the next render builds the lanes anew
+			}
+			item.bend = bend.value_or(m_pressed->bend);
+			item.dragged = true;
+			placeItems();
+			return;
+		}
+	}
+
+	void ControllerLanes::finishBend(size_t lane, double value)
+	{
+		const std::optional<double> bend = lane < m_lanes.size() ? bentBy(value) : std::nullopt;
+		if (!bend || !m_pressed)
+		{
+			showBend(std::nullopt);
+			return;
+		}
+		// The preview's elements stay until the project brings the bend back.
+		m_bendPreview.reset();
+		edit(m_strings.text("undo.changeControllers"),
 			Json::array({{{"command", "controller.set"},
 				{"parameters",
 					{{"part", m_pressed->part},
-						{"controllers", Json::array({{{"id", m_pressed->id}, {"bend", bend}}})}}}}}));
+						{"controllers", Json::array({{{"id", m_pressed->id}, {"bend", *bend}}})}}}}}));
 	}
 
 	// A drag of a value moves the pressed item's value, and with a selected one the values of all selected ones
@@ -2432,7 +2788,8 @@ namespace gnubase::ui
 		for (auto& [part, items] : changes)
 			commands.push_back({{"command", isNoteLane(shown.type) ? "note.set" : "controller.set"},
 				{"parameters", {{"part", part}, {isNoteLane(shown.type) ? "notes" : "controllers", items}}}});
-		edit(isNoteLane(shown.type) ? "Change notes" : "Change controllers", std::move(commands));
+		edit(m_strings.text(isNoteLane(shown.type) ? "undo.changeNotes" : "undo.changeControllers"),
+			std::move(commands));
 	}
 
 	// Painting (p. 1180): on a note lane the notes from the first point to the last take the value painted nearest
@@ -2465,7 +2822,7 @@ namespace gnubase::ui
 		{
 			// The cells of the quantize grid painted over, at least the one clicked.
 			const int64_t from = cell(static_cast<double>(m_painted.front().first), grid());
-			const int64_t to = std::max(m_painted.back().first, from + grid() - 1);
+			const int64_t to = std::max(m_painted.back().first, nextGridLine(m_time.signatures, from, grid()) - 1);
 			std::map<uint64_t, Json> changes;
 			for (const Item& item : items(shown))
 				if (item.editable &&
@@ -2474,7 +2831,7 @@ namespace gnubase::ui
 					changes[item.part].push_back(noteChange(shown, item.id, valueAt(item.start)));
 			for (auto& [part, items] : changes)
 				commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part}, {"notes", items}}}});
-			edit("Change notes", std::move(commands));
+			edit(m_strings.text("undo.changeNotes"), std::move(commands));
 			return;
 		}
 		if (m_editExisting)
@@ -2486,7 +2843,7 @@ namespace gnubase::ui
 			for (auto& [part, items] : changes)
 				commands.push_back(
 					{{"command", "controller.set"}, {"parameters", {{"part", part}, {"controllers", items}}}});
-			edit("Change controllers", std::move(commands));
+			edit(m_strings.text("undo.changeControllers"), std::move(commands));
 			return;
 		}
 		// The part where the paint started, wherever it ended.
@@ -2504,7 +2861,7 @@ namespace gnubase::ui
 		{
 			const int64_t step = lengthQuantize();
 			for (int64_t at = cell(static_cast<double>(m_painted.front().first), step); at <= m_painted.back().first;
-				at += step)
+				at = nextGridLine(m_time.signatures, at, step))
 				events[at] = valueAt(std::max(at, m_painted.front().first));
 		}
 		for (auto event = events.begin(); event != events.end();)
@@ -2533,7 +2890,7 @@ namespace gnubase::ui
 		}
 		commands.push_back(
 			{{"command", "controller.add"}, {"parameters", {{"part", part->id}, {"controllers", added}}}});
-		edit("Add controllers", std::move(commands));
+		edit(m_strings.text("undo.addControllers"), std::move(commands));
 	}
 
 	// The line tool (p. 1186): controller.line in its mode from where the drag started to where it ended, in the
@@ -2597,7 +2954,7 @@ namespace gnubase::ui
 				parameters["notes"] = notes;
 		}
 		commands.push_back({{"command", "controller.line"}, {"parameters", std::move(parameters)}});
-		edit("Draw controller line", std::move(commands));
+		edit(m_strings.text("undo.drawControllerLine"), std::move(commands));
 	}
 
 	// A drag from beside the events drew the selection rectangle (p. 1187): the lane's editable events inside it
@@ -2619,9 +2976,15 @@ namespace gnubase::ui
 		if (rect->from == rect->to && rect->valueFrom == rect->valueTo)
 		{
 			// A click beside the events, which deselects them; with the mute tool it changes and selects nothing.
-			if (!snapOff && m_tool == "objectSelection")
+			if (!m_ctrl && m_tool == "objectSelection")
 				setView({{"controllerSelection", Json::array()}});
 			return;
+		}
+		// On a lane of events without a value the rectangle takes what starts between its sides, whatever its height.
+		if (isSymbolLane(m_lanes[lane].type))
+		{
+			rect->valueFrom = 0.0;
+			rect->valueTo = 1.0;
 		}
 		// The edges snap to the quantize grid, as the line tool's do.
 		rect->from = snap(static_cast<double>(rect->from), snapOff);
@@ -2644,7 +3007,7 @@ namespace gnubase::ui
 				item.value <= rect->valueTo)
 				selection.push_back({{"part", item.part}, {"controller", item.id}});
 		setView({{"controllerSelection", selection}});
-		if (!selection.empty())
+		if (!selection.empty() && !isSymbolLane(m_lanes[lane].type)) // p. 1187
 			openEditor(lane, *rect);
 	}
 
@@ -2667,7 +3030,7 @@ namespace gnubase::ui
 		// Only the lane matters here, not the selection: the view's selection may be on its way while the editor
 		// opens, and a stale change must not close it.
 		return m_editor && m_editor->first < m_lanes.size() && !isNoteLane(m_lanes[m_editor->first].type) &&
-			m_lanes[m_editor->first].type != "articulations";
+			m_lanes[m_editor->first].type != "articulations" && !isSymbolLane(m_lanes[m_editor->first].type);
 	}
 
 	// A drag of one of the controller event editor's smart controls (p. 1187) sends controller.transform for the
@@ -2715,7 +3078,7 @@ namespace gnubase::ui
 					{{"part", part}, {"controllers", ids}, {"mode", m_smart}, {"from", from}, {"to", to},
 						{"delta", delta}, {"center", center}}}});
 		}
-		edit("Edit controller events", std::move(commands));
+		edit(m_strings.text("undo.editControllerEvents"), std::move(commands));
 		if (moves)
 		{
 			// The range moves with the drag as its edges would: Compress Left its start, Compress Right its end,
@@ -2937,17 +3300,13 @@ namespace gnubase::ui
 		const Json* map = laneMap();
 		if (map == nullptr)
 			return;
-		// The lane takes the keyboard focus, for Delete and Backspace: its elements can go with the next render.
-		m_keyLane = m_lane;
-		if (Rml::Element* root = m_root.get())
-			root->Focus();
 		// An articulation's item, or its row; a collapsed group's row has none of its own.
 		const Rml::Element* row = withAttribute(target, "articulation-row", m_root.get());
 		const Rml::Element* item =
 			row != nullptr && (row->HasAttribute("controller") || row->HasAttribute("note")) ? row : nullptr;
 		if (m_tool == "objectSelection")
 		{
-			selectArticulation(item, event.GetParameter("shift_key", 0) != 0 || m_snapOff);
+			selectArticulation(item, event.GetParameter("shift_key", 0) != 0 || m_ctrl);
 			return;
 		}
 		if (m_tool == "mute")
@@ -2973,7 +3332,7 @@ namespace gnubase::ui
 				return;
 			if (direction)
 			{
-				edit("Remove Articulation",
+				edit(m_strings.text("undo.removeArticulation"),
 					Json::array({{{"command", "controller.remove"},
 						{"parameters", {{"part", part}, {"controllers", Json::array({id})}}}}}));
 				return;
@@ -2984,7 +3343,7 @@ namespace gnubase::ui
 					auto names = note.value("articulations", std::vector<std::string>());
 					names.erase(std::remove(names.begin(), names.end(), name), names.end());
 					const Json change = {{"id", id}, {"articulations", names}};
-					edit("Remove Articulation",
+					edit(m_strings.text("undo.removeArticulation"),
 						Json::array({{{"command", "note.set"},
 							{"parameters", {{"part", part}, {"notes", Json::array({change})}}}}}));
 				}
@@ -3009,7 +3368,7 @@ namespace gnubase::ui
 					return;
 				const Json added = {
 					{"position", position - part->start}, {"type", "articulation"}, {"articulation", name}};
-				edit("Add Articulation",
+				edit(m_strings.text("undo.addArticulation"),
 					Json::array({{{"command", "controller.add"},
 						{"parameters", {{"part", part->id}, {"controllers", Json::array({added})}}}}}));
 			}
@@ -3046,7 +3405,7 @@ namespace gnubase::ui
 		Json commands = Json::array();
 		for (auto& [part, items] : changes)
 			commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part}, {"notes", items}}}});
-		edit("Change notes", std::move(commands));
+		edit(m_strings.text("undo.changeNotes"), std::move(commands));
 	}
 
 	// The object selection tool on the lane (p. 1289): a click selects the direction pressed, or the note of the
@@ -3115,6 +3474,74 @@ namespace gnubase::ui
 		setView({{"selection", notes}, {"controllerSelection", controllers}});
 	}
 
+	// Adding dynamics (p. 1177): mf, whose triangle then chooses another symbol. A SysEx event starts empty, as the
+	// list editor's do. Nothing where one starts already.
+	void ControllerLanes::addSymbol(const Lane& lane)
+	{
+		const int64_t position = snap(m_pressedAt.first, m_snapOff);
+		const Part* part = partAt(position);
+		if (part == nullptr)
+			return;
+		const std::vector<Item> events = items(lane);
+		if (std::any_of(events.begin(), events.end(),
+				[&](const Item& each) { return each.part == part->id && each.start == position; }))
+			return;
+		Json added = {{"position", position - part->start}, {"type", lane.type}};
+		if (lane.type == "dynamics")
+			added["dynamics"] = "mf";
+		else
+			added["data"] = {0xF0, 0xF7};
+		edit(m_strings.text("undo.addControllers"),
+			Json::array({{{"command", "controller.add"},
+				{"parameters", {{"part", part->id}, {"controllers", Json::array({added})}}}}}));
+	}
+
+	// Relative to the symbols the engine has, not to those shown: quick turns of the wheel and the OS's key repeats
+	// come faster than the project read that shows the last step, as in KeyEditor::transpose (#2109).
+	void ControllerLanes::moveDynamics(const Item& pressed, int steps)
+	{
+		std::map<uint64_t, Json> changes;
+		for (const Item& each : items({"dynamics", 0}))
+		{
+			if (!each.editable ||
+				(pressed.selected ? !each.selected : each.part != pressed.part || each.id != pressed.id))
+				continue;
+			changes[each.part].push_back({{"id", each.id}, {"dynamicsSteps", steps}});
+		}
+		Json commands = Json::array();
+		for (auto& [part, events] : changes)
+			commands.push_back(
+				{{"command", "controller.set"}, {"parameters", {{"part", part}, {"controllers", events}}}});
+		edit(m_strings.text("undo.changeControllers"), std::move(commands));
+	}
+
+	bool ControllerLanes::stepDynamics(int steps)
+	{
+		const Lane* lane = keyLane();
+		if (lane == nullptr || lane->type != "dynamics")
+			return false;
+		for (const Item& each : items(*lane))
+			if (each.selected && each.editable)
+			{
+				moveDynamics(each, steps);
+				break;
+			}
+		return true;
+	}
+
+	std::optional<ControllerLanes::Item> ControllerLanes::dynamicsAt(Rml::Element* element) const
+	{
+		const std::optional<size_t> lane = laneAt(element);
+		const Rml::Element* event = withAttribute(element, "controller", m_root.get());
+		if (!lane || event == nullptr || m_lanes[*lane].type != "dynamics")
+			return std::nullopt;
+		for (const Item& each : items(m_lanes[*lane]))
+			if (each.editable && each.part == idAttribute(*event, "part") &&
+				each.id == idAttribute(*event, "controller"))
+				return each;
+		return std::nullopt;
+	}
+
 	// The mute tool on a controller lane (#2454, p. 1255): toggles the mute of the events named, the events of several
 	// parts in one undo step named as controller.set's, as the list editor's mute tool does.
 	void ControllerLanes::muteControllers(const std::vector<Item>& targets)
@@ -3127,7 +3554,7 @@ namespace gnubase::ui
 		for (auto& [part, items] : changes)
 			commands.push_back(
 				{{"command", "controller.set"}, {"parameters", {{"part", part}, {"controllers", items}}}});
-		edit("Change controllers", std::move(commands));
+		edit(m_strings.text("undo.changeControllers"), std::move(commands));
 	}
 
 	// The mute tool on the lane (#1684, p. 1289): a click on a direction or an attribute mutes it, or unmutes it.
@@ -3146,7 +3573,7 @@ namespace gnubase::ui
 				{
 					const bool mutes = !event.value("muted", false);
 					const Json change = {{"id", id}, {"muted", mutes}};
-					edit(mutes ? "Mute Articulation" : "Unmute Articulation",
+					edit(m_strings.text(mutes ? "undo.muteArticulation" : "undo.unmuteArticulation"),
 						Json::array({{{"command", "controller.set"},
 							{"parameters", {{"part", part.id}, {"controllers", Json::array({change})}}}}}));
 				}
@@ -3168,7 +3595,7 @@ namespace gnubase::ui
 				else
 					muted.erase(was);
 				const Json change = {{"id", id}, {"mutedArticulations", muted}};
-				edit(mutes ? "Mute Articulation" : "Unmute Articulation",
+				edit(m_strings.text(mutes ? "undo.muteArticulation" : "undo.unmuteArticulation"),
 					Json::array({{{"command", "note.set"},
 						{"parameters", {{"part", part.id}, {"notes", Json::array({change})}}}}}));
 			}
@@ -3222,6 +3649,19 @@ namespace gnubase::ui
 		}
 	}
 
+	void ControllerLanes::focusLane(std::optional<size_t> lane)
+	{
+		// The note lanes' keys are the notes', as in the note display.
+		m_keyLane = lane && *lane < m_lanes.size() && !isNoteLane(m_lanes[*lane].type) ? lane : std::nullopt;
+		if (Rml::Element* root = m_root.get(); root != nullptr && m_keyLane)
+		{
+			// The root, as the lane's elements can go with the next render.
+			root->Focus();
+			m_focused = true; // no Focus event comes when an element in the root had the focus
+		}
+		showKeyLane();
+	}
+
 	void ControllerLanes::showKeyLane()
 	{
 		const Rml::Element* list =
@@ -3229,18 +3669,18 @@ namespace gnubase::ui
 		for (int i = 0; list != nullptr && i < list->GetNumChildren(); ++i)
 		{
 			Rml::Element* lane = list->GetChild(i);
-			const bool focused = m_keyLane && *m_keyLane == static_cast<size_t>(i);
+			const bool focused = m_focused && m_keyLane && *m_keyLane == static_cast<size_t>(i);
 			if (lane->IsClassSet("focused") != focused)
 				lane->SetClass("focused", focused);
 		}
 	}
 
-	void ControllerLanes::deleteArticulations()
+	Json ControllerLanes::articulationRemovals() const
 	{
+		Json commands = Json::array();
 		const Json* map = laneMap();
 		if (map == nullptr)
-			return;
-		Json commands = Json::array();
+			return commands;
 		std::map<uint64_t, Json> directions;
 		for (const Item& item : items({"articulations", 0}))
 			if (item.selected && item.editable)
@@ -3268,7 +3708,6 @@ namespace gnubase::ui
 			if (!changes.empty())
 				commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part.id}, {"notes", changes}}}});
 		}
-		const bool changesNotes = commands.size() > directions.size();
-		edit(changesNotes ? "Change notes" : "Remove controllers", std::move(commands));
+		return commands;
 	}
 }

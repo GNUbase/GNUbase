@@ -3,6 +3,7 @@
 
 #include "engine/document/document.h"
 #include "engine/schema.h"
+#include "plugin/extensions.h"
 
 #include <cstdint>
 #include <optional>
@@ -33,6 +34,8 @@ namespace gnubase::engine
 	std::vector<int> parentChannelsFromJson(const Json& json);
 	const char* fadeShapeName(FadeShape shape);
 	std::optional<FadeShape> fadeShapeFromName(const std::string& name);
+	const char* fadeInterpolationName(FadeInterpolation interpolation);
+	std::optional<FadeInterpolation> fadeInterpolationFromName(const std::string& name);
 	const char* crossfadeModeName(CrossfadeMode mode);
 	std::optional<CrossfadeMode> crossfadeModeFromName(const std::string& name);
 
@@ -95,11 +98,30 @@ namespace gnubase::engine
 	void changeHardwareRouting(Bus& bus, const Json& json);
 	Json toJson(const Track& track);
 	Json toJson(const Channel& channel);
+	// Which side-chain input of a plugin a send's or direct route's JSON names (#74), 0 without one or for one no
+	// plugin has.
+	uint32_t sideChainInputFromJson(const Json& route);
+	// A channel's directRouting object, with these switches on (bit 0 for slot 1).
+	Json directRoutingJson(const Channel& channel, uint8_t actives);
 	Json toJson(const Send& send);
 	void readSendPanning(Send& send, const Json& json);
-	// A channel's strip sections as its pre, eq and strip objects, and back: sectionsFromJson changes what the JSON
-	// has and throws std::invalid_argument for values out of range.
-	Json toJson(const ChannelSections& sections);
+	// The surround panner's settings of a send or cue send: its eleven panner fields (front to sourceSize), as
+	// channel.set's surround objects have them, and back; readPannerSurround changes the fields the JSON has and throws
+	// std::invalid_argument for values out of range.
+	Json pannerSurroundToJson(const SurroundPan& settings);
+	void readPannerSurround(const Json& json, SurroundPan& settings, const std::string& name);
+	// A panner's speaker states (p. 829) as channel.set's speakerStates, without the speakers that have none, and back;
+	// readSpeakerStates changes the flags the JSON has and throws std::invalid_argument for an unknown speaker.
+	Json speakerStatesToJson(const SpeakerStates& states);
+	void readSpeakerStates(const Json& json, SpeakerStates& states, const std::string& name);
+	Json toJson(const CueMix& cue);
+	// After the first `count` sends came from a file: files from before sixteen sends (#1864) have eight or fewer. When
+	// all of those have their panner linked to the channel's, the others are linked too, so that the Link button of
+	// the sends stays lit.
+	void linkSendPannersLikeTheFile(std::array<Send, g_maxSends>& sends, size_t count);
+	// A channel's strip sections as its pre, eq, strip and surround objects (a bus's without surround), and back:
+	// sectionsFromJson changes what the JSON has and throws std::invalid_argument for values out of range.
+	Json toJson(const ChannelSections& sections, bool bus = false);
 	ChannelSections sectionsFromJson(const Json& json, const ChannelSections& fallback = {});
 	// A MIDI or instrument channel's MIDI modifiers, and back: modifiersFromJson changes what the JSON has and throws
 	// std::invalid_argument for values out of range.
@@ -126,6 +148,11 @@ namespace gnubase::engine
 	// std::invalid_argument for a slot they wouldn't make.
 	Slot readSlot(const Json& item);
 	Json toJson(const MediaFile& media);
+	// A position in frames that may be between two of them: a whole number where it is one.
+	Json frameJson(double frame);
+	// A clip's offline process (#141) with its settings as an object, and back.
+	Json toJson(const OfflineProcess& process);
+	OfflineProcess offlineProcessFromJson(const Json& json, time::Samples sourceLength);
 	Json toJson(const ClipRegion& region);
 	Json toJson(const Project& project, const Clip& clip);
 	Json toJson(const ClipWarp& warp);
@@ -134,6 +161,11 @@ namespace gnubase::engine
 	Json toJson(const AudioEvent& event);
 	Json toJson(const AudioPart& part);
 	Json toJson(const Note& note);
+	// A note's lyrics (#1860) as {text, hyphen, extender, language, phonemes}, the defaults left out, and back: name
+	// names it in errors. Throws std::invalid_argument for values of a wrong type or longer than 256 bytes.
+	Json toJson(const NoteLyric& lyric);
+	NoteLyric lyricFromJson(const Json& json, const std::string& name);
+	Json lyricSchema();
 	// A note's expression points (Note::expressions) from [{type, position, value}], sorted by position; name names
 	// them in errors. Throws std::invalid_argument for unknown types, negative positions, positions past longest (the
 	// longest project, longestProjectTicks, so that the note's start plus one can't overflow: #1831) and values out of
@@ -141,14 +173,23 @@ namespace gnubase::engine
 	// values; loading's cutAtLongest cuts the positions then.
 	std::vector<ExpressionPoint> expressionsFromJson(
 		const Json& json, const std::string& name, time::Ticks longest, bool loading = false);
+	// The schema of a note's expression type: a common or MIDI expression's name, or plugin<id> for a plugin's own
+	// expression (#1516).
+	Json expressionTypeSchema();
 	// The schema of a note's expressions in commands.
 	Json expressionsSchema();
+	// A plugin's own note expression as plugin.noteExpressions and the document's metadata carry it (#1516): its id,
+	// type, name, shortName, unit, minimum, maximum, default, stepCount and the bipolar, oneShot and absolute flags.
+	Json noteExpressionJson(const plugin::NoteExpressionInfo& info);
+	plugin::NoteExpressionInfo noteExpressionFromJson(const Json& json);
+	Json noteExpressionSchema();
 	Json toJson(const Controller& controller);
 	// A controller's type and the values the type uses, without checking them; the others are zero. Its id and
 	// position are left to the caller.
 	Controller controllerFromJson(const Json& json);
 	Json toJson(const MidiPart& part);
 	Json toJson(const Marker& marker);
+	Json toJson(const VideoEvent& videoEvent);
 	const char* automationTargetTypeName(AutomationTargetType type);
 	std::optional<AutomationTargetType> automationTargetTypeFromName(const std::string& name);
 	// Whether json is a parameter id: a whole number from 0 to UINT32_MAX.
@@ -181,10 +222,10 @@ namespace gnubase::engine
 	// vca}; linkGroupFromJson leaves what the JSON doesn't have.
 	Json toJson(const LinkGroup& group);
 	LinkGroup linkGroupFromJson(const Json& json, const LinkGroup& fallback = {});
-	// {id, name, sounds: [{pitch, name, snap, mute, iNote, oNote, channel (null: Any), output}], order}. The sound's
-	// pitch is its index. drumSoundFromJson leaves what the JSON doesn't have and throws std::invalid_argument, naming
-	// the field, for a value a sound can't have; drumMapFromJson does too, also for an order that isn't each pitch
-	// once.
+	// {id, name, sounds: [{pitch, name, snap, mute, iNote, oNote, channel (null: Any), output, displayNote, notehead,
+	// voice, instrumentType, technique}], order}. The sound's pitch is its index. drumSoundFromJson leaves what the
+	// JSON doesn't have and throws std::invalid_argument, naming the field, for a value a sound can't have;
+	// drumMapFromJson does too, also for an order that isn't each pitch once.
 	Json toJson(const DrumMap& map);
 	DrumSound drumSoundFromJson(const Json& json, DrumSound sound);
 	DrumMap drumMapFromJson(const Json& json, DrumMap map);
@@ -192,6 +233,12 @@ namespace gnubase::engine
 	// tempo map can't have.
 	Json toJson(const time::TempoMap& tempo);
 	time::TempoMap tempoFromJson(const Json& points);
+
+	// The visible tempo limits as project.get and tempo.limitsChanged report them and the project file keeps them
+	// (tempo.cpp): lower and upper in BPM, null for one that follows the tempo events. setTempoLimits changes those
+	// that limits has, and throws std::invalid_argument for limits that tempo.setLimits refuses.
+	Json tempoLimitsJson(const Project& project);
+	void setTempoLimits(Project& project, const Json& limits);
 
 	// The arranger (#167) as arranger.get describes it, arranger.changed announces it and the project file keeps it:
 	// the arranger track (0 for none); its events in timeline order, positions in the track's time base and start
@@ -206,12 +253,17 @@ namespace gnubase::engine
 	// The whole project, with the tracks from top to bottom. The id counter is left out: undo doesn't restore it,
 	// so that ids stay unique.
 	Json toJson(const Project& project);
+	// The transport's state, which only saveDawProject writes into the project's JSON; values that are missing are the
+	// defaults.
+	Json toJson(const TransportState& state);
+	TransportState transportStateFrom(const Json& json);
 
 	// The inverse of toJson(const Project&). Ids continue at nextId if the JSON has it, or else after the highest
 	// id. Throws std::exception for JSON that isn't such a project, and std::invalid_argument for automation that
-	// the automation commands wouldn't make: on no track or a track it doesn't fit, with target numbers out of
-	// range, or with points whose position, value or curve isn't a finite number in its range. Direct routing slots
-	// that repeat an earlier slot's destination are dropped, keeping the first; if warnings is given, each repair
-	// is appended there.
+	// the automation commands wouldn't make: on no track or bus, with an unknown target, or with points whose
+	// position, value or curve isn't a finite number in its range. A lane for a target that its track lacks, or for a
+	// send or direct routing slot whose number is out of range, is left out (#2954). Direct routing slots that repeat
+	// an earlier slot's destination are dropped, keeping the first, and levels beyond the faders' range come to its
+	// end (#2956). If warnings is given, each repair is appended there.
 	Project projectFromJson(const Json& json, std::vector<std::string>* warnings = nullptr);
 }

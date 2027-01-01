@@ -150,8 +150,8 @@ namespace
 		const auto note = [&part](ObjectId id, Ticks position, Ticks length, uint8_t pitch, uint16_t velocity,
 							  uint16_t release, uint8_t channel)
 		{
-			part.notes[id] =
-				Note{id, position, length, pitch, velocity, channel, release, {}, 1.0, 0.0, -1, false, {}, {}, {}};
+			part.notes[id] = Note{
+				id, position, length, pitch, velocity, channel, release, {}, 1.0, 0.0, -1, false, {}, {}, {}, 0, {}};
 		};
 		note(10, 0, g_quarter, 60, midi::velocityFromMidi1(100), midi::velocityFromMidi1(30), 0);
 		note(11, g_quarter / 2, g_quarter / 2, 64, midi::velocityFromMidi1(80), g_defaultReleaseVelocity, 1);
@@ -159,7 +159,10 @@ namespace
 		note(12, 3 * g_quarter, 2 * g_quarter, 67, 0x0100, g_defaultReleaseVelocity, 0);
 		const auto controller = [&part](ObjectId id, Ticks position, ControllerType type, uint8_t number,
 									uint32_t value, uint8_t channel, Bytes data = {})
-		{ part.controllers[id] = Controller{id, position, type, number, value, channel, std::move(data), {}}; };
+		{
+			part.controllers[id] =
+				Controller{id, position, type, number, value, channel, std::move(data), {}, {}, {}, {}, {}};
+		};
 		controller(20, 0, ControllerType::Program, 5, 130, 0);
 		controller(21, 0, ControllerType::Control, 7, midi::controllerFromMidi1(90), 0);
 		controller(22, g_quarter, ControllerType::PitchBend, 0, midi::pitchBendFromMidi1(0x2100), 1);
@@ -736,7 +739,7 @@ TEST_CASE("MIDI file export interpolates ramps of poly pressure and parameter co
 	Project project = midiProject();
 	MidiPart& part = addPart(project, 5, 0, 8 * g_quarter);
 	part.notes[7] = Note{7, 0, 2 * g_quarter, 60, midi::velocityFromMidi1(100), 0, g_defaultReleaseVelocity, {}, 1.0,
-		0.0, -1, false, {}, {}, {}};
+		0.0, -1, false, {}, {}, {}, 0, {}};
 	Controller pressure;
 	pressure.id = 1;
 	pressure.position = 0;
@@ -811,12 +814,12 @@ TEST_CASE("MIDI file export leaves poly pressure ramp values in the gap between 
 	Project project = midiProject();
 	MidiPart& part = addPart(project, 5, 0, 8 * g_quarter);
 	part.notes[1] = Note{1, 0, g_quarter / 2, 60, midi::velocityFromMidi1(100), 0, g_defaultReleaseVelocity, {}, 1.0,
-		0.0, -1, false, {}, {}, {}};
+		0.0, -1, false, {}, {}, {}, 0, {}};
 	part.notes[2] = Note{2, 2 * g_quarter, g_quarter / 2, 60, midi::velocityFromMidi1(100), 0, g_defaultReleaseVelocity,
-		{}, 1.0, 0.0, -1, false, {}, {}, {}};
-	Controller from{3, 0, ControllerType::PolyPressure, 60, midi::controllerFromMidi1(0), 0, {}, {}};
+		{}, 1.0, 0.0, -1, false, {}, {}, {}, 0, {}};
+	Controller from{3, 0, ControllerType::PolyPressure, 60, midi::controllerFromMidi1(0), 0, {}, {}, {}, {}, {}, {}};
 	Controller to{4, (2 * g_quarter) + (g_quarter / 4), ControllerType::PolyPressure, 60,
-		midi::controllerFromMidi1(127), 0, {}, {}, false, ControllerCurve::Ramp};
+		midi::controllerFromMidi1(127), 0, {}, {}, false, ControllerCurve::Ramp, {}, {}};
 	part.controllers = {{from.id, from}, {to.id, to}};
 	const midifile::Import imported =
 		midifile::importFile(midifile::read(midifile::write(midifile::exportProject(project, {}))));
@@ -932,7 +935,7 @@ TEST_CASE("MIDI file export rescales positions far into the project exactly", "[
 	constexpr Ticks far = Ticks{1} << 34; // quarter notes: far * g_quarter * 480 doesn't fit 64 bits
 	MidiPart& part = addPart(project, 3, far * g_quarter, g_quarter);
 	part.notes[4] = Note{4, 0, g_quarter / 2, 60, midi::velocityFromMidi1(100), 0, g_defaultReleaseVelocity, {}, 1.0,
-		0.0, -1, false, {}, {}, {}};
+		0.0, -1, false, {}, {}, {}, 0, {}};
 	const midifile::File file = midifile::exportProject(project, {});
 	REQUIRE(file.tracks.size() == 2);
 	std::vector<int64_t> noteTicks;
@@ -951,7 +954,7 @@ TEST_CASE("MIDI file export ends a note where the next one of its pitch and chan
 						  MidiPart& part, ObjectId id, Ticks position, Ticks length, uint8_t pitch, uint8_t channel)
 	{
 		part.notes[id] = Note{id, position, length, pitch, velocity, channel, g_defaultReleaseVelocity, {}, 1.0, 0.0,
-			-1, false, {}, {}, {}};
+			-1, false, {}, {}, {}, 0, {}};
 	};
 	MidiPart& first = addPart(project, 3, 0, 8 * g_quarter);
 	note(first, 10, 0, 2 * g_quarter, 60, 0);                     // B inside it: ends where B starts
@@ -992,7 +995,7 @@ TEST_CASE("MIDI file export writes what the notes' play probability and velocity
 	MidiPart& part = addPart(project, 3, 0, 8 * g_quarter);
 	for (ObjectId id = 1; id <= 32; ++id)
 		part.notes[id] = Note{id, static_cast<Ticks>(id - 1) * g_quarter / 4, g_quarter / 8, 60,
-			midi::velocityFromMidi1(100), 0, g_defaultReleaseVelocity, {}, 0.5, -0.5, -1, false, {}, {}, {}};
+			midi::velocityFromMidi1(100), 0, g_defaultReleaseVelocity, {}, 0.5, -0.5, -1, false, {}, {}, {}, 0, {}};
 	std::vector<std::pair<int64_t, int>> expected;
 	for (const auto& [id, note] : part.notes)
 		if (midi::probabilityPlays(note, part.id))
@@ -1020,13 +1023,13 @@ TEST_CASE("MIDI file export leaves out muted parts, muted notes and muted contro
 	const uint16_t velocity = midi::velocityFromMidi1(100);
 	const auto note = [velocity](MidiPart& part, ObjectId id, Ticks position, uint8_t pitch, bool mute)
 	{
-		part.notes[id] = Note{
-			id, position, g_quarter, pitch, velocity, 0, g_defaultReleaseVelocity, {}, 1.0, 0.0, -1, mute, {}, {}, {}};
+		part.notes[id] = Note{id, position, g_quarter, pitch, velocity, 0, g_defaultReleaseVelocity, {}, 1.0, 0.0, -1,
+			mute, {}, {}, {}, 0, {}};
 	};
 	const auto controller = [](MidiPart& part, ObjectId id, Ticks position, uint16_t number, bool muted)
 	{
-		part.controllers[id] =
-			Controller{id, position, ControllerType::Control, number, midi::controllerFromMidi1(90), 0, {}, {}, muted};
+		part.controllers[id] = Controller{
+			id, position, ControllerType::Control, number, midi::controllerFromMidi1(90), 0, {}, {}, muted, {}, {}, {}};
 	};
 	MidiPart& played = addPart(project, 3, 0, 4 * g_quarter);
 	note(played, 10, 0, 60, false);
@@ -1348,6 +1351,104 @@ TEST_CASE("midiFile commands reject what they can't do", "[integration]")
 	writeBytes(notMidi, {'h', 'e', 'l', 'l', 'o'});
 	CHECK_THAT(reject(client, "midiFile.import", {{"path", utf8(notMidi)}}), ContainsSubstring("not a MIDI file"));
 	CHECK(run(client, "project.get").at("tracks").size() == 1); // nothing imported
+}
+
+TEST_CASE(
+	"midiFile.export writes inspector patch, volume and pan and automation, and round-trips them", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine;
+	Client client(engine);
+	const Json added = run(client, "track.add", {{"type", "midi"}, {"name", "Keys"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set",
+		{{"channel", channel}, {"program", 5}, {"bank", 130}, {"midiVolume", 90}, {"midiPan", 64}, {"midiChannel", 2}});
+	const ObjectId part = run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * g_quarter}})
+							  .at("part")
+							  .at("id")
+							  .get<ObjectId>();
+	run(client, "note.add",
+		{{"part", part}, {"notes", {{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}}}}});
+	const ObjectId lane = run(client, "automationLane.add",
+		{{"track", track}, {"target", {{"type", "controller"}, {"number", 1}, {"channel", 2}}}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	run(client, "automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", 0.25}, {"shape", "step"}},
+					{{"position", g_quarter}, {"value", 0.5}, {"shape", "step"}}}}});
+
+	const auto controls = [](const midifile::File& file)
+	{
+		std::vector<std::tuple<int64_t, int, int, int>> found;
+		for (const midifile::Event& event : file.tracks.back().events)
+		{
+			if (!event.status || ((event.status & 0xF0) != 0xB0 && (event.status & 0xF0) != 0xC0))
+				continue;
+			found.emplace_back(event.tick, event.status, event.data1, event.data2);
+		}
+		return found;
+	};
+	const std::filesystem::path path = dir.path() / "options.mid";
+	run(client, "midiFile.export", {{"path", utf8(path)}});
+	CHECK(controls(midifile::load(utf8(path))).empty());
+	run(client, "midiFile.export",
+		{{"path", utf8(path)}, {"inspectorPatch", true}, {"inspectorVolumePan", true}, {"automation", true}});
+	const midifile::File options = midifile::load(utf8(path));
+	CHECK(controls(options) ==
+		std::vector<std::tuple<int64_t, int, int, int>>{{0, 0xB2, 0, 1}, {0, 0xB2, 32, 2}, {0, 0xC2, 5, 0},
+			{0, 0xB2, 7, 90}, {0, 0xB2, 10, 64}, {0, 0xB2, 1, 32}, {480, 0xB2, 1, 64}});
+
+	// Imported without extracting the settings and exported again with the options off, the events come back.
+	run(client, "project.new");
+	run(client, "midiFile.import",
+		{{"path", utf8(path)}, {"extractPatch", false}, {"extractVolumePan", false}, {"markers", false}});
+	const std::filesystem::path again = dir.path() / "again.mid";
+	run(client, "midiFile.export", {{"path", utf8(again)}});
+	CHECK(controls(midifile::load(utf8(again))) == controls(options));
+}
+
+TEST_CASE("midiFile.export applies MIDI modifiers, inserts and sends when their options are on", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine;
+	Client client(engine);
+	const Json added = run(client, "track.add", {{"type", "midi"}, {"name", "Keys"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set",
+		{{"channel", channel}, {"modifiers", {{"transpose", 2}, {"velocityShift", 10}}},
+			{"midiInserts", {{"slots", {{{"effect", "transformer"}, {"parameters", {{"value", 5}}}}}}}},
+			{"midiSends", {{"slots", {{{"effect", "transformer"}, {"parameters", {{"value", 7}}}}}}}}});
+	const ObjectId part = run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * g_quarter}})
+							  .at("part")
+							  .at("id")
+							  .get<ObjectId>();
+	run(client, "note.add",
+		{{"part", part}, {"notes", {{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}}}}});
+	const auto notes = [&client, &dir](const char* name, const Json& options)
+	{
+		const std::filesystem::path path = dir.path() / name;
+		Json parameters = options;
+		parameters["path"] = utf8(path);
+		run(client, "midiFile.export", parameters);
+		const midifile::File file = midifile::load(utf8(path));
+		std::vector<std::pair<int, int>> found;
+		for (const midifile::Event& event : file.tracks.back().events)
+			if ((event.status & 0xF0) == 0x90)
+				found.emplace_back(event.data1, event.data2);
+		std::sort(found.begin(), found.end());
+		return found;
+	};
+	const std::vector<std::pair<int, int>> plain = {{60, 64}};
+	CHECK(notes("off.mid", Json::object()) == plain);
+	CHECK(notes("inserts.mid", Json{{"inserts", true}}) == std::vector<std::pair<int, int>>{{67, 74}});
+	CHECK(notes("sends.mid", Json{{"sends", true}}) == std::vector<std::pair<int, int>>{{60, 64}, {67, 64}});
+	CHECK(notes("both.mid", Json{{"inserts", true}, {"sends", true}}) ==
+		std::vector<std::pair<int, int>>{{67, 74}, {74, 74}});
 }
 
 TEST_CASE("MIDI marker files preserve an empty active marker track on a round trip", "[integration]")

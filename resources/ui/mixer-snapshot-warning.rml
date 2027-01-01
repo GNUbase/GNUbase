@@ -29,7 +29,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="snapshot.warningTitle">
+<body data-i18n-help="help.dialog.mixerSnapshotWarning" data-i18n-document-title="snapshot.warningTitle">
 	<dialog id="mixer-snapshot-warning-dialog">
 		<div class="dialog-titlebar" data-i18n="snapshot.warningTitle"/>
 		<div class="row" data-i18n="snapshot.warning"/>

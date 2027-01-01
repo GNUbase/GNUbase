@@ -1,50 +1,152 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- A MIDI device's panels (docs/features/midi-devices.md, reference manual pp. 1115-1117): the MIDI device manager's
-     Open Device opens it with the device's name (gnubase.ui.openDevicePanel). It shows one of the device's panels
-     (midi.devices) at a time, each control as a knob, a fader or a switch at its default value, and every move of a
-     control sends its value to the device's output (midiDevice.sendControl). It follows settings.changed. -->
+<!-- A MIDI device's panels (docs/features/midi-devices.md, reference manual pp. 1115-1117), in a window of its own:
+     the MIDI device manager's Open Device and the Device Panel sections' Open Device Panels open it with the device's
+     name (gnubase.ui.openDevicePanel) and, from a section, the panel the section shows. It shows one of the device's
+     panels (midi.devices) at a time, each control at
+     its place on the panel when the panel places it (its x), and at the value it has (midiDevice.panelValues), and
+     every move of a control sends its value to the device's output (midiDevice.sendControl). A node's panels are
+     those of every node that shares its parameters (sameAs), one panel for all of them, and each of those views sends
+     on its own channel: the window's node list shows them, and a subpanel shows the panel for the node that it names
+     (MIDI Devices pp. 19-20). A background object's
+     color is user data: background-color from Lua (tests/stylerules_tests.cpp). It follows settings.changed and
+     midiDevice.controlChanged. New Panel, Edit Panel and Remove Panel change the device's panels (midiDevice.set);
+     the first two open the Edit Panel window (midi-panel-editor.rml, gnubase.ui.openPanelEditor). Edit Device opens
+     the Device Structure window (midi-device-structure.rml, gnubase.ui.openDeviceStructure). The snapshots of the
+     device's values are recalled, stored and removed in the first row (midiDevice.recallSnapshot, storeSnapshot);
+     a snapshot in a folder lists as "Folder / Name", and a path typed for its name ("Folder/Name") puts it in one. -->
 <rml>
 <head>
 	<title>Device Panel</title>
 	<style>
-		dialog
+		body
 		{
-			min-width: 320dp;
+			position: absolute;
+			left: 0;
+			top: 0;
+			right: 0;
+			bottom: 0;
+		}
+
+		#midi-device-panel
+		{
+			position: absolute;
+			left: 0;
+			top: 0;
+			right: 0;
+			bottom: 0;
+			display: flex;
+			flex-direction: column;
 		}
 
 		.row
 		{
 			display: flex;
+			flex-shrink: 0;
 			margin: 8dp 12dp 0 12dp;
 		}
 
-		#device-controls
+		#midi-device-panel .device-controls
 		{
-			flex-wrap: wrap;
+			flex: 1 1 0;
+			align-content: flex-start;
+			min-height: 0;
+			overflow: auto;
+			margin: 8dp 12dp 0 12dp;
 		}
 
-		.device-control
+		#device-panel-title
+		{
+			margin-right: 12dp;
+			align-self: center;
+		}
+
+		#device-node-choice
+		{
+			margin-right: 6dp;
+		}
+
+		.row button
+		{
+			margin-right: 6dp;
+		}
+
+		#snapshots
 		{
 			display: flex;
-			flex-direction: column;
-			align-items: center;
-			margin: 0 6dp 8dp 0;
-			width: 72dp;
+			flex: 1 1 0;
+			justify-content: flex-end;
+		}
+
+		#snapshots select, #snapshots input.text
+		{
+			width: 110dp;
+			margin-right: 6dp;
+		}
+
+		#snapshots button:last-child
+		{
+			margin-right: 0;
 		}
 
 		#device-panel-message
 		{
 			flex: 1;
+			margin-bottom: 8dp;
 		}
 	</style>
+	<script src="midi-snapshots.lua"/>
 	<script>
 		DevicePanel = {}
-		-- The shown panel's controls, by the index in their control attribute.
-		local controls = {}
+		-- The objects on the shown panel, the panels that its subpanels embed included: the panel each belongs to
+		-- and its control, by the index in its control attribute.
+		local objects = {}
 		local shown = nil
+		-- The node whose panels the window lists, "" for the device itself, and the position of the shown panel in
+		-- the list, kept for when its name is gone (renamed by the Edit Panel window).
+		local nodePath = ""
+		local shownIndex = 1
+		-- While the window rebuilds its lists, whose selections aren't the user's.
+		local loading = false
+		-- While the controls are set, whose changes aren't the user's.
+		local filling = false
+		-- The size an object of each kind gets when the panel doesn't place it, in dp.
+		local defaultSize = {knob = {56, 88}, fader = {32, 152}, dataEntry = {72, 56}, switch = {32, 56},
+			label = {96, 20}}
 
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		-- The pictures that the panels have as their background (MIDI Devices p. 12), by the name each has in the
+		-- folder they are kept in, with the path that shows it; nil until they are read.
+		local pictures = nil
+		local function loadPictures()
+			pictures = {}
+			local ok, listed = pcall(gnubase.midiDevice.bitmaps, {})
+			if not ok then
+				return
+			end
+			for _, each in ipairs(listed.bitmaps or {}) do
+				pictures[each.file] = (listed.folder ~= "" and listed.folder .. "/" or "") .. each.file
+			end
+		end
+
+		-- The picture that a panel has as its background, behind its objects and across the whole panel. A picture
+		-- that the folder no longer has is left out, so that the panel shows an empty background.
+		local function bitmapRml(panel)
+			local file = panel ~= nil and panel.bitmap or nil
+			if file == nil or file == "" then
+				return ""
+			end
+			-- Read them again for a name that the last read didn't have: a picture comes into the folder with an
+			-- Import Bitmap in the Edit Panel window, which this window follows when the panel takes it.
+			if pictures == nil or pictures[file] == nil then
+				loadPictures()
+			end
+			if pictures[file] == nil then
+				return ""
+			end
+			return '<img class="device-panel-bitmap" src="' .. escape(pictures[file]) .. '"/>'
 		end
 
 		local function report(document, message, user)
@@ -58,47 +160,360 @@
 			end
 		end
 
-		local function panels(document)
-			local device = gnubase.settings.get{key = "midi.devices"}.value[document:GetAttribute("device")]
-			return device ~= nil and device.panels or {}
+		-- The snapshot whose values the device has, its folder and name, until a control moves, the values that the
+		-- controls got with it (midiDevice.panelValues) by the view that an event names, and the device it belongs to.
+		local snapshot, snapshotFolder, snapshotValues, snapshotDevice = "", "", {}, nil
+
+		local function deviceOf(document)
+			return gnubase.settings.get{key = "midi.devices"}.value[document:GetAttribute("device")] or {banks = {}}
 		end
 
-		-- The panel at index in the device's panels, else the one chosen: its controls at their defaults.
-		function DevicePanel.show(document, index)
-			local list = panels(document)
-			local select = document:GetElementById("device-panels")
-			local panel = list[index or tonumber(select and select:GetAttribute("value") or "1") or 1] or list[1]
-			shown = panel and panel.name
-			controls = panel and panel.controls or {}
-			local items = {}
-			for i, control in ipairs(controls) do
-				local min, max = control.min or 0, control.max or 127
-				local value = control.default or min
-				local widget
-				if control.kind == "switch" then
-					widget = '<input type="checkbox" class="checkbox" control="' .. i .. '"' ..
-						(value == max and " checked" or "") .. ' onchange="DevicePanel.switch(document, event)"/>'
-				else
-					widget = "<" .. (control.kind or "knob") .. ' control="' .. i .. '" min="' .. min .. '" max="' ..
-						max .. '" step="1" value="' .. value .. '" default="' .. value ..
-						'" onchange="DevicePanel.change(document, event)"/>'
+		local function panels(document)
+			return deviceOf(document).panels or {}
+		end
+
+		-- The nodes that share a node's parameters: the one whose they are, and the ones that have them, which are
+		-- the reference's identical channels (MIDI Devices p. 19).
+		local function sharedNodes(device, path)
+			-- The node whose parameters they are: the path itself unless it has another's.
+			local base = path
+			for _, node in ipairs(device.nodes or {}) do
+				if node.path == path and node.sameAs ~= nil then
+					base = node.sameAs
 				end
-				items[i] = '<div class="device-control"><span data-i18n-user="">' .. escape(control.name) ..
-					"</span>" .. widget .. '<span class="device-value" control="' .. i .. '">' .. value ..
-					"</span></div>"
 			end
-			document:GetElementById("device-controls").inner_rml = table.concat(items)
+			local group = {[base] = true}
+			for _, node in ipairs(device.nodes or {}) do
+				if node.sameAs == base then
+					group[node.path] = true
+				end
+			end
+			return group
+		end
+
+		-- The panels that the node chosen has, in the device's order: its own, and those of the nodes that share its
+		-- parameters, which one panel serves for all of them.
+		local function nodePanels(document)
+			local list = {}
+			local group = nodePath ~= "" and sharedNodes(deviceOf(document), nodePath) or {}
+			for _, panel in ipairs(panels(document)) do
+				if (panel.node or "") == nodePath or (panel.node ~= nil and group[panel.node] == true) then
+					list[#list + 1] = panel
+				end
+			end
+			return list
+		end
+
+		-- The controls with the range and default of the parameter that they are assigned to, if any, as the node
+		-- shownFor sees the panel. The node of a control is the one it names, which is the node of its panel for the
+		-- parameter that the Edit Panel window assigns there and so the node that the panel is shown for here; a
+		-- control without a node of its own is one of the device's, as it was before panels had views.
+		local function resolved(device, panel, shownFor, list)
+			local nodes = {}
+			for _, node in ipairs(device.nodes or {}) do
+				nodes[node.path] = node
+			end
+			local own = panel.node or ""
+			for _, control in ipairs(list) do
+				local path = control.node or ""
+				if control.node ~= nil and control.node == own then
+					path = shownFor
+				end
+				local node = control.parameter and nodes[path] or {}
+				node = nodes[node.sameAs] or node
+				for _, parameter in ipairs(node.parameters or {}) do
+					if parameter.name == control.parameter then
+						control.min, control.max, control.default = parameter.min, parameter.max, parameter.default
+					end
+				end
+			end
+			return list
+		end
+
+		-- The device's panel by its name, nil when it doesn't have it.
+		local function panelByName(device, name)
+			for _, panel in ipairs(device.panels or {}) do
+				if panel.name == name then
+					return panel
+				end
+			end
+			return nil
+		end
+
+		-- The values that the engine has, as one node's view of the panels has them, by panel and control: those of
+		-- the node chosen, and of each node that a subpanel of the panel shown shows a panel of another node for.
+		-- Kept until the window shows or follows the device again.
+		local views = {}
+		local function viewValues(document, node)
+			if views[node] == nil then
+				local parameters = {device = document:GetAttribute("device")}
+				if node ~= "" then
+					parameters.node = node
+				end
+				local ok, result = pcall(gnubase.midiDevice.panelValues, parameters)
+				views[node] = ok and result.panels or {}
+			end
+			return views[node]
+		end
+
+		-- The values of a panel as the node whose view it is shows it.
+		local function valuesOf(document, panelName, shownFor)
+			return viewValues(document, shownFor or nodePath)[panelName] or {}
+		end
+
+		-- An object of a panel as RML: at its place and its size when the panel places it (its x, and the offset of
+		-- the panels it is embedded in), its widget at the value that it has in values, or only its name for a label.
+		-- A background gets the panel's size when it has none of its own.
+		local function controlRml(document, panel, index, control, values, offsetX, offsetY)
+			local kind = control.kind or "knob"
+			local min, max = control.min or 0, control.max or 127
+			local value = values[control.name] or control.default or min
+			local style, class = "", "device-control"
+			if control.x ~= nil then
+				class = class .. " placed"
+				local size = defaultSize[kind] or defaultSize.knob
+				local w = control.width or (kind == "background" and (panel.width or 352) or size[1])
+				local h = control.height or (kind == "background" and (panel.height or 352) or size[2])
+				style = string.format(' style="left:%ddp;top:%ddp;width:%ddp;height:%ddp"',
+					(offsetX or 0) + control.x, (offsetY or 0) + (control.y or 0), w, h)
+			end
+			if kind == "background" then
+				return '<div class="' .. class .. ' device-background" control="' .. index .. '"' .. style .. '/>'
+			end
+			local widget
+			if kind == "label" then
+				widget = nil
+			elseif kind == "switch" then
+				widget = '<input type="checkbox" class="checkbox device-widget" control="' .. index .. '"' ..
+					(value == max and " checked" or "") .. ' onchange="DevicePanel.switch(document, event)"/>'
+			else
+				widget = "<" .. (kind == "dataEntry" and "valuefield" or kind) ..
+					' class="device-widget" control="' .. index .. '" min="' .. min .. '" max="' .. max ..
+					'" step="1" decimals="0" value="' .. value .. '" default="' .. (control.default or min) ..
+					'" onchange="DevicePanel.change(document, event)"/>'
+			end
+			return '<div class="' .. class .. (widget == nil and " device-label" or "") .. '" control="' .. index ..
+				'"' .. style .. '><span class="device-control-name" data-i18n-user="">' ..
+				escape(control.name) .. "</span>" .. (widget == nil and "" or widget ..
+				'<span class="device-value" control="' .. index .. '">' .. value .. "</span>") .. "</div>"
+		end
+
+		-- A panel's objects as RML, and every object's panel and control in objects, by the index in its control
+		-- attribute. A subpanel is the panel that it embeds, its objects at the subpanel's place plus their own;
+		-- path holds the panels on the way down, so that a setting that loops can't here. device is the device's
+		-- setting, read once for the whole panel.
+		local function objectsRml(document, device, panel, path, offsetX, offsetY, shownFor)
+			local items = {}
+			offsetX, offsetY = offsetX or 0, offsetY or 0
+			-- The node whose view of the panel this level is: the one that the panel's own view has, unless the
+			-- panel that embeds it shows it for a node that shares its node's parameters.
+			shownFor = shownFor or panel.node or ""
+			local values = valuesOf(document, panel.name, shownFor)
+			for _, control in ipairs(resolved(device, panel, shownFor, panel.controls)) do
+				local kind = control.kind or "knob"
+				local embedded = kind == "subpanel" and not path[control.panel or ""] and
+					panelByName(device, control.panel or "") or nil
+				if embedded ~= nil then
+					local inner = {}
+					for name in pairs(path) do
+						inner[name] = true
+					end
+					inner[embedded.name] = true
+					items[#items + 1] = objectsRml(document, device, embedded, inner,
+						offsetX + (control.x or 0), offsetY + (control.y or 0), control.node or embedded.node)
+				elseif kind ~= "subpanel" then
+					local index = #objects + 1
+					objects[index] = {panel = panel.name, control = control, node = shownFor}
+					items[#items + 1] = controlRml(document, panel, index, control, values, offsetX, offsetY)
+				end
+			end
+			return table.concat(items)
+		end
+
+		-- The device has the values of the snapshot with the folder and name now, or of none (""), which can't be
+		-- removed.
+		local function setSnapshot(document, folder, name)
+			snapshot, snapshotFolder = name, folder
+			-- The values that the controls got with it, by the view that an event names: without a node, each panel as
+			-- its own node shows it, and then each node that shares another one's parameters, whose panels have a view
+			-- of their own that its events name (MIDI Devices p. 19). Every panel is there, also one that the window
+			-- doesn't show, as an event names its view just the same.
+			snapshotValues = {}
+			if name ~= "" then
+				views = {}
+				snapshotValues[""] = viewValues(document, "")
+				local device = deviceOf(document)
+				for _, node in ipairs(device.nodes or {}) do
+					local shared = false
+					for member in pairs(sharedNodes(device, node.path)) do
+						shared = shared or member ~= node.path
+					end
+					if shared then
+						snapshotValues[node.path] = viewValues(document, node.path)
+					end
+				end
+			end
+			local remove = document:GetElementById("remove-snapshot")
+			if name ~= "" then
+				remove:RemoveAttribute("disabled")
+			else
+				remove:SetAttribute("disabled", "")
+			end
+		end
+
+		-- No Snapshot, the first option. The options stay, as one of them may be the one just chosen.
+		local function forgetSnapshot(document)
+			setSnapshot(document, "", "")
+			filling = true
+			Element.As.ElementFormControlSelect(document:GetElementById("device-snapshots")).selection = 1
+			filling = false
+		end
+
+		local function showSnapshots(document)
+			if snapshotDevice ~= document:GetAttribute("device") then -- the window shows another device now
+				snapshotDevice = document:GetAttribute("device")
+				setSnapshot(document, "", "")
+			end
+			local list = deviceOf(document).snapshots or {}
+			-- Sorted by folder, keeping the stored order within one; an option's value stays the index in snapshots.
+			local order = {}
+			for i = 1, #list do
+				order[i] = i
+			end
+			table.sort(order, function(a, b)
+				local left, right = list[a].folder or "", list[b].folder or ""
+				if left ~= right then
+					return left < right
+				end
+				return a < b
+			end)
+			local options = {'<option value="0">' .. escape(gnubase.ui.translate{id="devicePanel.noSnapshot"}) ..
+				"</option>"}
+			local selection = 1
+			for position, i in ipairs(order) do
+				local each = list[i]
+				local text = each.name
+				if each.folder ~= nil and each.folder ~= "" then
+					text = each.folder .. " / " .. text
+				end
+				options[position + 1] = '<option value="' .. i .. '" data-i18n-user="">' .. escape(text) .. "</option>"
+				if each.name == snapshot and (each.folder or "") == snapshotFolder then
+					selection = position + 1
+				end
+			end
+			if selection == 1 then
+				setSnapshot(document, "", "")
+			end
+			local select = Element.As.ElementFormControlSelect(document:GetElementById("device-snapshots"))
+			filling = true
+			select:RemoveAll() -- inner_rml adds to a list's options
+			select.inner_rml = table.concat(options)
+			-- This takes the options into the list now. In the next update, its change event would recall the snapshot.
+			select.selection = selection
+			filling = false
+		end
+
+		-- The panel at index in the chosen node's panels, else the one chosen: its controls at the values they have.
+		function DevicePanel.show(document, index)
+			local device = deviceOf(document)
+			local list = nodePanels(document)
+			local select = document:GetElementById("device-panels")
+			index = index or tonumber(select and select:GetAttribute("value") or "1") or 1
+			index = list[index] and index or 1
+			local panel = list[index]
+			shownIndex = index
+			shown = panel and panel.name
+			objects = {}
+			for _, id in ipairs({"edit-panel", "remove-panel"}) do
+				local button = document:GetElementById(id)
+				if panel ~= nil then
+					button:RemoveAttribute("disabled")
+				else
+					button:SetAttribute("disabled", "")
+				end
+			end
+			views = {}
+			-- The area the panel's objects are placed on: the panel's own size when it has one; a panel without
+			-- a size flows its controls that have no place, as before.
+			local body = document:GetElementById("device-controls")
+			local area, close = '<div class="device-panel-area">', "</div>"
+			if panel ~= nil and panel.width ~= nil and panel.height ~= nil then
+				area = string.format('<div class="device-panel-area sized" style="width:%ddp;height:%ddp">', panel.width,
+					panel.height)
+			end
+			filling = true
+			body.inner_rml = area .. bitmapRml(panel) ..
+				(panel ~= nil and objectsRml(document, device, panel, {[panel.name] = true}, 0, 0, nodePath) or
+					"") .. close
+			-- A background's color is user data (tests/stylerules_tests.cpp).
+			for i, object in ipairs(objects) do
+				local control = object.control
+				if (control.kind or "knob") == "background" and control.color ~= nil and control.color ~= "" then
+					local element = body:QuerySelector('.device-background[control="' .. i .. '"]')
+					if element ~= nil then
+						element.style["background-color"] = control.color
+					end
+				end
+			end
+			filling = false
+		end
+
+		-- The nodes the device has, and whether one of them is the node chosen.
+		local function nodePaths(document)
+			local paths = {[""] = true}
+			for _, node in ipairs(deviceOf(document).nodes or {}) do
+				paths[node.path] = true
+			end
+			return paths
 		end
 
 		function DevicePanel.load(document)
+			loading = true
+			local deviceName = document:GetAttribute("device")
 			document:GetElementById("device-panel-title").inner_rml =
-				'<span data-i18n-user="">' .. escape(document:GetAttribute("device")) .. "</span>"
+				'<span data-i18n-user="">' .. escape(deviceName) .. "</span>"
+			-- A panel that another window asked for is shown, on the node it belongs to.
+			local requested = tostring(document:GetAttribute("panel") or "")
+			if requested ~= "" then
+				document:SetAttribute("panel", "")
+				for _, panel in ipairs(panels(document)) do
+					if panel.name == requested then
+						shown = panel.name
+						shownIndex = 1
+						nodePath = panel.node or ""
+					end
+				end
+			end
+			local paths = nodePaths(document)
+			if not paths[nodePath] then
+				nodePath = ""
+			end
+			local nodeOptions = {}
+			nodeOptions[1] = '<option value=""' .. (nodePath == "" and " selected" or "") ..
+				' data-i18n-user="">' .. escape(deviceName) .. "</option>"
+			local position = 1
+			for _, node in ipairs(deviceOf(document).nodes or {}) do
+				if node.path ~= "" then
+					position = position + 1
+					nodeOptions[position] = '<option value="' .. escape(node.path) .. '"' ..
+						(nodePath == node.path and " selected" or "") .. ' data-i18n-user="">' ..
+						escape(node.path) .. "</option>"
+				end
+			end
+			document:GetElementById("device-node-choice").inner_rml = '<select id="device-node-select" title="' ..
+				escape(gnubase.ui.translate{id="devicePanel.node"}) ..
+				'" onchange="DevicePanel.nodeChanged(document)">' .. table.concat(nodeOptions) .. "</select>"
 			local options = {}
-			local index = 1
-			for i, panel in ipairs(panels(document)) do
-				options[i] = '<option value="' .. i .. '"' .. (panel.name == shown and " selected" or "") ..
-					' data-i18n-user="">' .. escape(panel.name) .. "</option>"
+			local list = nodePanels(document)
+			local index = nil
+			for i, panel in ipairs(list) do
 				index = panel.name == shown and i or index
+			end
+			-- When the shown name is gone, keep the position rather than going back to the first panel.
+			index = index or math.max(1, math.min(shownIndex, #list))
+			for i, panel in ipairs(list) do
+				options[i] = '<option value="' .. i .. '"' .. (i == index and " selected" or "") ..
+					' data-i18n-user="">' .. escape(panel.name) .. "</option>"
 			end
 			document:GetElementById("device-panel-choice").inner_rml = #options == 0 and
 				gnubase.ui.translate{id="devicePanel.noPanels"} or
@@ -106,13 +521,20 @@
 				escape(gnubase.ui.translate{id="devicePanel.panel"}) ..
 				'" onchange="DevicePanel.show(document)">' .. table.concat(options) .. "</select>"
 			DevicePanel.show(document, index)
+			showSnapshots(document)
+			loading = false
 		end
 
-		local function send(document, index, value)
-			local control = controls[index]
-			document:QuerySelector('.device-value[control="' .. index .. '"]').inner_rml = tostring(value)
-			local ok, result = pcall(gnubase.midiDevice.sendControl, {device = document:GetAttribute("device"),
-				panel = shown, control = control.name, value = value})
+		function DevicePanel.nodeChanged(document)
+			if loading then
+				return
+			end
+			nodePath = tostring(document:GetElementById("device-node-select"):GetAttribute("value") or "")
+			shownIndex = 1
+			DevicePanel.load(document)
+		end
+
+		local function reportSent(document, ok, result)
 			if not ok then
 				report(document, result, true)
 			elseif not result.sent then
@@ -122,25 +544,211 @@
 			end
 		end
 
+		-- The object at index at the value that the engine has.
+		local function showValue(document, index, value)
+			local control = objects[index] and objects[index].control
+			local text = document:QuerySelector('.device-value[control="' .. index .. '"]')
+			if control == nil or text == nil or value == nil or text.inner_rml == tostring(value) then
+				return
+			end
+			local widget = document:QuerySelector('.device-widget[control="' .. index .. '"]')
+			text.inner_rml = tostring(value)
+			filling = true
+			if control.kind ~= "switch" then
+				widget:SetAttribute("value", tostring(value))
+			elseif value == (control.max or 127) then
+				widget:SetAttribute("checked", "")
+			else
+				widget:RemoveAttribute("checked")
+			end
+			filling = false
+		end
+
+		-- The object at index sending its value: a control of the panel shown, or of the panel that a subpanel of
+		-- it embeds, on that panel.
+		local function send(document, index, value)
+			local object = objects[index]
+			if filling or object == nil then
+				return
+			end
+			local control = object.control
+			document:QuerySelector('.device-value[control="' .. index .. '"]').inner_rml = tostring(value)
+			-- The node whose view of the panel it is, which a shared panel sends on, sends and keeps the value of.
+			local ok, result = pcall(gnubase.midiDevice.sendControl, {device = document:GetAttribute("device"),
+				panel = object.panel, control = control.name, value = value, node = object.node or ""})
+			reportSent(document, ok, result)
+			if not ok then -- such as a formula that refuses the value
+				views = {}
+				showValue(document, index, valuesOf(document, object.panel, object.node)[control.name])
+			end
+		end
+
 		function DevicePanel.change(document, event)
+			-- The text field in a value field being typed into sends changes too, before the value field's own.
+			if event.target_element ~= event.current_element then
+				return
+			end
 			send(document, tonumber(event.current_element:GetAttribute("control")),
 				math.floor(tonumber(event.parameters.value) + 0.5))
 		end
 
 		function DevicePanel.switch(document, event)
 			local index = tonumber(event.current_element:GetAttribute("control"))
-			local control = controls[index]
-			send(document, index, event.current_element:HasAttribute("checked") and (control.max or 127) or
-				(control.min or 0))
+			local control = objects[index] and objects[index].control
+			if control ~= nil then
+				send(document, index, event.current_element:HasAttribute("checked") and (control.max or 127) or
+					(control.min or 0))
+			end
+		end
+
+		-- Writes the device's panels, reporting why it failed.
+		local function write(document, list)
+			local ok, result = pcall(gnubase.midiDevice.set,
+				{name = document:GetAttribute("device"), banks = deviceOf(document).banks, panels = list})
+			if not ok then
+				report(document, result, true)
+			end
+			return ok
+		end
+
+		-- New Panel: a panel without controls, with a name not taken yet, which the Edit Panel window opens on.
+		function DevicePanel.new(document)
+			local list = panels(document)
+			local taken = {}
+			for _, panel in ipairs(list) do
+				taken[panel.name] = true
+			end
+			local base = gnubase.ui.translate{id="devicePanel.newPanelName"}
+			local name, number = base, 1
+			while taken[name] do
+				number = number + 1
+				name = base .. " " .. number
+			end
+			local panel = {name = name, width = 352, height = 352, controls = {}}
+			if nodePath ~= "" then
+				panel.node = nodePath
+			end
+			list[#list + 1] = panel
+			shown = name
+			if write(document, list) then
+				gnubase.ui.openPanelEditor{device = document:GetAttribute("device"), panel = name}
+			end
+		end
+
+		function DevicePanel.edit(document)
+			if shown ~= nil then
+				gnubase.ui.openPanelEditor{device = document:GetAttribute("device"), panel = shown}
+			end
+		end
+
+		function DevicePanel.remove(document)
+			local list = {}
+			for _, panel in ipairs(panels(document)) do
+				if panel.name ~= shown then
+					list[#list + 1] = panel
+				end
+			end
+			if shown ~= nil then
+				write(document, list)
+			end
+		end
+
+		function DevicePanel.structure(document)
+			gnubase.ui.openDeviceStructure{device = document:GetAttribute("device")}
+		end
+
+		-- The snapshot chosen: its values go to the controls (midiDevice.controlChanged) and the device.
+		function DevicePanel.recall(document)
+			if filling then
+				return
+			end
+			local index = tonumber(document:GetElementById("device-snapshots"):GetAttribute("value"))
+			local chosen = (deviceOf(document).snapshots or {})[index]
+			if chosen == nil then -- No Snapshot
+				setSnapshot(document, "", "")
+				return
+			end
+			snapshot = "" -- the last one's values go, whose events may come before this returns
+			local parameters = {device = document:GetAttribute("device"), name = chosen.name}
+			if chosen.folder ~= nil and chosen.folder ~= "" then
+				parameters.folder = chosen.folder
+			end
+			local ok, result = pcall(gnubase.midiDevice.recallSnapshot, parameters)
+			if ok then
+				setSnapshot(document, chosen.folder or "", chosen.name)
+			else
+				forgetSnapshot(document) -- so that it can be chosen again
+			end
+			reportSent(document, ok, result)
+		end
+
+		-- The plus button: a snapshot with the name typed, or numbered in its folder.
+		function DevicePanel.store(document)
+			local device = deviceOf(document)
+			local field = document:GetElementById("snapshot-name")
+			local typed = tostring(field:GetAttribute("value") or "")
+			local folder, name = MidiSnapshots.name(typed, device.snapshots,
+				gnubase.ui.translate{id="devicePanel.snapshot"})
+			local parameters = {device = document:GetAttribute("device"), name = name}
+			if folder ~= "" then
+				parameters.folder = folder
+			end
+			local ok, result = pcall(gnubase.midiDevice.storeSnapshot, parameters)
+			report(document, ok and "" or result, not ok)
+			if ok then
+				setSnapshot(document, folder, name)
+				field:SetAttribute("value", "")
+				showSnapshots(document)
+			end
+		end
+
+		-- The minus button: the snapshot chosen goes.
+		function DevicePanel.removeSnapshot(document)
+			local index = tonumber(document:GetElementById("device-snapshots"):GetAttribute("value"))
+			local device = deviceOf(document)
+			if (device.snapshots or {})[index] == nil then
+				return
+			end
+			table.remove(device.snapshots, index)
+			local ok, result = pcall(gnubase.midiDevice.set,
+				{name = document:GetAttribute("device"), banks = device.banks, snapshots = device.snapshots})
+			report(document, ok and "" or result, not ok)
 		end
 
 		function DevicePanel.open(document)
 			DevicePanel.document = document
 			gnubase.on("settings.changed", DevicePanel.follow)
+			gnubase.on("midiDevice.controlChanged", DevicePanel.moved)
+		end
+
+		-- A control moved here or in a Device Panel section, or by another client: the engine's value now, as this
+		-- window may have sent newer ones since.
+		function DevicePanel.moved(event)
+			local document, moved = DevicePanel.document, event.data
+			if document == nil or moved.device ~= document:GetAttribute("device") then
+				return
+			end
+			views = {}
+			-- The view that changed, which an event of the panel's own node's view doesn't name.
+			local node = moved.node or ""
+			local value = valuesOf(document, moved.panel, node)[moved.control]
+			-- Recalling a snapshot sends the event too, with the values that it gave the controls in that view.
+			if snapshot ~= "" and value ~= ((snapshotValues[node] or {})[moved.panel] or {})[moved.control] then
+				forgetSnapshot(document)
+			end
+			for i, object in ipairs(objects) do
+				-- The view that changed is the event's node, or the panel's own when it has none.
+				if object.panel == moved.panel and object.control.name == moved.control and
+					(moved.node == nil or (object.node or "") == moved.node) then
+					showValue(document, i, valuesOf(document, object.panel, object.node)[moved.control])
+				end
+			end
 		end
 
 		function DevicePanel.follow(event)
 			if DevicePanel.document ~= nil and event.data.values["midi.devices"] ~= nil then
+				-- The panels' pictures as they are now: an Import Bitmap in the Edit Panel window came in with them.
+				pictures = nil
 				DevicePanel.load(DevicePanel.document)
 			end
 		end
@@ -148,19 +756,40 @@
 		function DevicePanel.close()
 			DevicePanel.document = nil
 			gnubase.off("settings.changed", DevicePanel.follow)
+			gnubase.off("midiDevice.controlChanged", DevicePanel.moved)
 		end
 	</script>
 </head>
-<body onload="DevicePanel.open(document)" onshow="DevicePanel.load(document)" onunload="DevicePanel.close()"
+<body class="panel-window" data-i18n-help="help.dialog.midiDevicePanel" onload="DevicePanel.open(document)" onshow="DevicePanel.load(document)" onunload="DevicePanel.close()"
 	data-i18n-document-title="devicePanel.title">
-	<dialog id="midi-device-panel">
-		<div class="dialog-titlebar" id="device-panel-title" data-i18n="devicePanel.device">Device</div>
-		<div class="row" id="device-panel-choice"/>
-		<div class="row" id="device-controls"/>
-		<div class="row buttons">
-			<div id="device-panel-message"/>
-			<button id="device-panel-close" class="primary" result="ok" data-i18n="common.close">Close</button>
+	<div id="midi-device-panel">
+		<div class="row">
+			<span id="device-panel-title" data-i18n="devicePanel.device">Device</span>
+			<span id="device-node-choice"/>
+			<span id="device-panel-choice"/>
+			<div id="snapshots">
+				<select id="device-snapshots" title="Snapshots" data-i18n-title="devicePanel.snapshots"
+					onchange="DevicePanel.recall(document)"/>
+				<input type="text" class="text" id="snapshot-name" data-i18n-user="" title="Snapshot Name (Folder/Name)"
+					data-i18n-title="devicePanel.snapshotName"/>
+				<button id="store-snapshot" title="Store Snapshot" data-i18n-title="devicePanel.storeSnapshot"
+					onclick="DevicePanel.store(document)">+</button>
+				<button id="remove-snapshot" title="Remove Snapshot" data-i18n-title="devicePanel.removeSnapshot"
+					onclick="DevicePanel.removeSnapshot(document)">-</button>
+			</div>
 		</div>
-	</dialog>
+		<div class="device-controls" id="device-controls"/>
+		<div class="row">
+			<button id="new-panel" onclick="DevicePanel.new(document)" data-i18n="devicePanel.newPanel">New Panel</button>
+			<button id="edit-panel" onclick="DevicePanel.edit(document)" data-i18n="devicePanel.editPanel">Edit Panel</button>
+			<button id="remove-panel" onclick="DevicePanel.remove(document)"
+				data-i18n="devicePanel.removePanel">Remove Panel</button>
+			<button id="edit-device" onclick="DevicePanel.structure(document)"
+				data-i18n="devicePanel.editDevice">Edit Device</button>
+		</div>
+		<div class="row">
+			<div id="device-panel-message"/>
+		</div>
+	</div>
 </body>
 </rml>

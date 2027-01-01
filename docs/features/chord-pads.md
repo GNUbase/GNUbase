@@ -184,7 +184,8 @@ chord track's music theory ([chord-track.md](chord-track.md)).
   that moving it a bar on can't overflow.
 - **Pads onto tracks** (p. 1370): `chordPads.toTrack` puts a pad's chord on the chord track, or its voicing in a MIDI
   part a bar long on a MIDI or instrument track.
-- **The chord assistant** (pp. 1372-1375): `chordPads.assistant` with `kind` `list` suggests at most 24 chords after a
+- **The chord assistant** (pp. 1372-1375; the chord track's chord editor has it too, [chord-track.md](chord-track.md),
+  with a key, `rootKey`, and the chord after the suggested one, `next`): `chordPads.assistant` with `kind` `list` suggests at most 24 chords after a
   reference chord (major, minor, diminished, 7, maj7 and m7 on every root). Each has a level by how many of its notes
   are outside the scale of the loaded preset on the root key: 0 common (green), 1 adventurous (orange), 2 far (red).
   They come by level, the common ones first; of one level, `cadence` orders them by how strongly they follow (a fifth
@@ -274,7 +275,7 @@ a remote start above the end, goes back to the one the pads have.
   (`.level-0` to `.level-2`), with an Algorithm menu, or the Circle of Fifths (outer and inner rings, the key's chords
   `.in-key`) with a Major/Minor menu, or the Proximity assistant: rows by distance (`.chord-proximity-row`), the
   farthest at the top, above the reference (`.chord-proximity-reference`). On the List page a Cadence Type menu goes
-  with Cadence. A press auditions a chord; a double click assigns it to the first unassigned pad,
+  with Cadence and a number field, how many notes the chords share, with Common Notes. A press auditions a chord; a double click assigns it to the first unassigned pad,
   and dropped on a pad it goes onto that one (pp. 1357-1359), whose frame is green while the chord is over it (the
   drop location, `.drop-target`, p. 1354); a context click assigns it to the first unassigned pad (p. 1375), and the
   last three auditioned show in bold (`.recent`). Only the answer to the latest question is drawn: one that arrives
@@ -340,7 +341,8 @@ the engine is held (#1851), Latch, Lock and Mute clicked twice while the engine 
 opened while it listens (#1896), the section keys on the keyboard, Number of Pads, Start Note apart from the remote
 range and Number of Rows, and Import from MIDI Loop with why a loop without 3 to 5 voices was refused, gone once the
 pattern changes through the engine and with another project; a pad dropped onto an instrument track's lane and onto the
-chord track; and the step input cursor in the event display.
+chord track; and the step input cursor in the event display. It also audits the pads, every settings pane, the chord
+assistant and the chord editor in pseudo mode.
 
 ## Not yet
 

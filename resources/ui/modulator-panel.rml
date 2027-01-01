@@ -1,0 +1,22 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- A modulator's control panel (docs/features/modulators.md, reference manual pp. 1068-1069): ui::ModulatorsPanel fills
+     #modulator-panel-content with the modulator. app::AppUi opens it with Open in Separate Window and Open Destination. -->
+<rml>
+<head>
+	<title>Modulator</title>
+	<style>
+		body, #modulator-panel-content
+		{
+			position: absolute;
+			left: 0;
+			top: 0;
+			right: 0;
+			bottom: 0;
+		}
+	</style>
+</head>
+<body class="panel-window" id="modulator-panel" data-i18n-help="help.dialog.modulatorPanel"
+	data-i18n-document-title="modulatorPanel.title">
+	<div id="modulator-panel-content"/>
+</body>
+</rml>

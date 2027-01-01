@@ -37,6 +37,10 @@ message as `data` into one (p. 1258).
 ```
 .list-editor[tool=objectSelection|draw|erase|trim|mute|zoom]   .no-filters, .no-status-line, .no-value-display: hidden
   .toolbar.list-editor-toolbar
+    #list-solo                      Solo Editor, .checked while on; #list-solo-mode, its menu #list-solo-menu
+                                    (menuitem[solo-mode=allParts|editingMode])
+    #list-record                    Record in Editor (midi-recording.md), .checked while on
+    #list-retrospective             Insert MIDI Retrospective Recording in Editor (midi-recording.md)
     button.list-tool[list-tool]     the tools; .checked for the current one
     #list-insert-type               Insert Event Type, menu #list-insert-type-menu (menuitem[insert-type])
     #list-length-quantize           Length Quantize, menu #list-length-menu, the view's lengthQuantize
@@ -60,7 +64,7 @@ message as `data` into one (p. 1258).
     #list-layout                    Set up Window Layout, menu #list-layout-menu
                                     (menuitem[layout=showFilters|showStatusLine|showValueDisplay], [checked]
                                     while it shows)
-  .status-line.list-editor-status   the status line: span.status-field[status=mouse|chord]
+  .status-line.list-editor-status   the status line: span.status-field[status=mouse|chord|loopStart|loopEnd]
   .toolbar.list-editor-filters
     #list-focus                     the Focus menu #list-focus-menu (menuitem[focus=none|type|subtype|channel], the
                                     User Presets submenu #list-focus-presets-menu (menuitem[focus-preset], [checked]
@@ -70,19 +74,22 @@ message as `data` into one (p. 1258).
                                     end the stretch the event display shows, in quarter notes, its format the view's
                                     timeFormat; button.list-ruler-format at its right end, menu
                                     #list-ruler-format-menu (menuitem[list-format], [checked] for the current one),
-                                    which a right click in the ruler (its contextmenu) opens too
-  .list-editor-body                 scrolls vertically
-    .list-editor-rows               a .list-row[part][note|controller][type] per event shown (.selected, .inactive
-                                    outside the part editing mode, .muted for a muted note or direction, .at-cursor
-                                    for the auditioning column's arrow):
-                                    span.list-audition with svg.list-audition-arrow, span.list-type,
-                                    textdisplay.list-cell[field=start|
-                                    end|length|subtype|value|secondary|channel|attributes] (disabled where the type
-                                    has no such value), .list-event-lane with the .list-event (.list-event[color]
-                                    in the event colors' color), .list-value-lane with the .list-value bar; and
-                                    .tool-rectangle (.shown while it is dragged), the selection rectangle, and
-                                    .list-editor-trim-line (.shown while it is dragged), the trim tool's line
-    .list-row.list-filler           the empty rest of the event display, where drawing can start
+                                    which a right click in the ruler (its contextmenu) opens too; with Show Part
+                                    Borders the part's flags in the ruler's upper half (midi-editors.md)
+  .list-editor-events               holds the body and the cursor row over it
+    .list-editor-body                 scrolls vertically
+      .list-editor-rows               a .list-row[part][note|controller][type] per event shown (.selected, .inactive
+                                      outside the part editing mode, .muted for a muted note or direction, .at-cursor
+                                      for the auditioning column's arrow):
+                                      span.list-audition with svg.list-audition-arrow, span.list-type,
+                                      textdisplay.list-cell[field=start|
+                                      end|length|subtype|value|secondary|channel|attributes] (disabled where the type
+                                      has no such value), .list-event-lane with the .list-event (.list-event[color]
+                                      in the event colors' color), .list-value-lane with the .list-value bar; and
+                                      .tool-rectangle (.shown while it is dragged), the selection rectangle, and
+                                      .list-editor-trim-line (.shown while it is dragged), the trim tool's line
+      .list-row.list-filler           the empty rest of the event display, where drawing can start
+    .list-row.list-cursor-row         over the body: in its event display div.project-cursor, the project cursor
 ```
 
 Code places the events in percent of the event display, which fits the stretch it shows into its width, and sets the
@@ -102,6 +109,7 @@ value bars' width; `listeditor.rcss` lays the columns out and the themes color t
 | Articulation | | | | | the direction's name, with (Reset) for a reset |
 | Text, Lyrics | | | | | the text |
 | SMF | meta type 0-127 | | | | the bytes in hexadecimal |
+| Dynamics | | | | | the symbol, `pppp` to `ffff` ([controller-lanes.md](controller-lanes.md)) |
 
 Start, end and length are in the ruler's time format (below), and are typed in it; end and length only for notes. The
 channel is 1-16, SysEx, directions (Articulation, [articulation-maps.md](articulation-maps.md)) and the meta events have
@@ -127,18 +135,24 @@ doesn't have (#1580).
 - **MIDI SysEx Editor** (p. 1258, `resources/ui/sysex-editor.rml`). A click on a SysEx event's Attributes column opens
   it, modal, on a copy of the message: eight bytes in hexadecimal a line, after the line's address, with the selected
   byte in hexadecimal, ASCII, decimal and binary fields beside them, where a value typed for it, 0-127, changes it as it
-  is typed; the binary field shows all eight bits of the F7, the ASCII field a space as the byte 20. The F0 and the F7
-  stay: the F0 can't be selected, the F7 only so that Insert adds a byte (00) before it; Insert adds one before the
-  selected byte, Delete removes the selected byte. Import reads the first message of a .syx file into the editor, or,
-  from a file without one, keeps the bytes and shows why; Export writes the editor's message into one
-  (`ui.chooseSysexFile` shows the file dialog, then `app::AppUi` gives the editor's document the file in its attribute
-  `file` and the event `sysexopen` or `sysexsave`). OK sets the event's data (`controller.set`, one undo step), Cancel
-  drops the changes. A new or opened project closes it (`project.reset`), as it holds the old project's ids.
+  is typed, and two hexadecimal digits typed in the message replace the selected byte too (a half-typed byte, a key that
+  isn't hexadecimal, the F0 and F7 and a value above 127 change nothing, and a click in the message clears a half byte);
+  the binary field shows all eight bits of the F7, the ASCII field a space as the byte 20. The F0 and the F7 stay: the
+  F0 can't be selected, the F7 only so that Insert adds a byte (00) before it; Insert adds one before the selected byte,
+  Delete removes the selected byte. Import reads the first message of a .syx file into the editor, or, from a file
+  without one, keeps the bytes and shows why; Export writes the editor's message into one (`ui.chooseSysexFile` shows
+  the file dialog, then `app::AppUi` gives the editor's document the file in its attribute `file` and the event
+  `sysexopen` or `sysexsave`). OK sets the event's data (`controller.set`, one undo step), Cancel drops the changes. A
+  new or opened project closes it (`project.reset`), as it holds the old project's ids.
 - **Auditioning column** (p. 1251, #719). Its arrow points at the last event shown that starts at the project cursor or
   before it, also while playing: the list editor follows `transport.changed` and, while playing, the playback position
   (`Engine::playbackPosition`, which `app::AppUi` hands the editors), and moves the arrow only when it points at
   another row. A click there moves the cursor to the event's start (`transport.locate`), a double click also starts or
   stops playback (`transport.toggle`); neither selects, draws or erases.
+- **Project cursor** (p. 1245, #2833). A line over the event display at the project cursor, on the ruler's time axis,
+  also while playing: the list editor places it as it moves the arrow, and as a zoom or scroll changes the stretch
+  shown, outside which it is away. It lies over the body in the rows' columns (div.list-row.list-cursor-row with
+  div.project-cursor, .off outside the stretch), and the mouse passes through it. It is view state: no engine state.
 - **Filters bar** (pp. 1250, 1254). A click on a type hides or shows it; with Ctrl (Cmd) it shows that type alone, and
   a second time all of them. The Focus menu shows only events of the first selected event's type (Event Types), also of
   its pitch, controller or parameter number (Event Types and Subtype), or of its channel (Event Channels); SysEx and
@@ -146,8 +160,8 @@ doesn't have (#1580).
   user's rule editor presets (midiRules.presets, the ones midiRules.savePreset saved in the settings folder); applying
   one shows only the events its filters find, which the editor asks again with midi.findByRules as the events change,
   and the Focus button then names the preset; a preset removed or renamed while it is applied clears the filter, as
-  No Focus does. Its Setup opens the rule editor (rule-editor.rml) for the editor's parts
-  and its selected notes, as MIDI > Rule Editor does, to create and save those presets (pp. 1250-1251).
+  No Focus does. Its Setup runs MIDI > Rule Editor (`midi.ruleEditor`) for the editor's
+  selected notes, or without any the parts it edits, to create and save those presets (pp. 1250-1251).
 - **Event display** (pp. 1252, 1254-1255). Object Selection: a click selects as in the list, a drag moves the selected
   events by as far as the event dragged went, snapped to the quantize grid; with Alt (Opt) held at the press it copies
   them there instead, each with all its values, in one undo step; a drag at a note's end (its last 6 dp) gives the
@@ -159,8 +173,8 @@ doesn't have (#1580).
   deselects, one on a row's empty lane selects its event. Draw: a click draws an event of the Insert Event Type at the
   snapped position into the editable part there, the active one first: a note on C3 of the length quantize's length (a
   drag a multiple of it) with the insert velocity, a controller event 1 (modulation) or poly pressure on C3 at 64,
-  aftertouch at 64, pitch bend in the middle, program 0, an empty SysEx message, text and lyrics without text, an SMF
-  event of meta type 127 (sequencer-specific) without bytes. Erase: a click deletes the event, also
+  aftertouch at 64, pitch bend in the middle, program 0, an empty SysEx message, text and lyrics without text, a
+  mezzo forte, an SMF event of meta type 127 (sequencer-specific) without bytes. Erase: a click deletes the event, also
   on its row. Mute (p. 1255, #719): a click on an event mutes it, or unmutes a muted one, as does a click on a row's
   empty lane, and a drag from off the events draws the rectangle that toggles the mute of each event it encloses (as the
   object selection tool's selects them), the events of several parts in one undo step; it selects nothing. Notes have
@@ -174,8 +188,17 @@ doesn't have (#1580).
   notes of several parts in one undo step. A click on an event without a length, or without a drag off the events,
   changes nothing; it selects nothing.
 - **Delete and Backspace** (pp. 1255, 1258) delete the selected events, those of several parts in one undo step, while
-  the list, the event display or the value display has the keyboard focus, as a press there gives it: the list editor
-  takes them before the key commands. While a value is typed they edit its text.
+  anything in the list editor has the keyboard focus, also a button of its toolbar after a click: the list editor takes
+  them before the key commands. While a value is typed they edit its text. Edit > Delete of the menu bars deletes them
+  too (#3004).
+- **Key commands** (pp. 1137-1138, 1141, #2896, #2897). The list editor's element is the focus zone `listEditor`: Edit >
+  Select's commands and Mod+A, Mod+Shift+A and Mod+Alt+I select the events of the editable parts that the list shows,
+  Left and Right the previous or next one, scrolled to and with Acoustic Feedback on (the view's `acousticFeedback`)
+  played while the key is held, with Shift added to the selection; Mod+D (Duplicate) and Mod+K (Repeat) put copies of
+  the selected events behind them, and the six nudge keys nudge them as the toolbar's buttons do.
+  [key-commands.md](key-commands.md) lists them.
+- **Solo Editor** (p. 1191, #2901): `#list-solo` and its mode menu `#list-solo-menu` at the toolbar's start
+  ([midi-editors.md](midi-editors.md)).
 - **Ruler, zoom and scrolling** (pp. 101, 1243, #719). The ruler over the event display shows its stretch in the view's
   ruler time format (#2345, pp. 1132, 69): `editor.set timeFormat`, `project` to follow the project's primary time
   format, else one of bars and beats, seconds, timecode, samples or user frames, in the project's signatures, bar
@@ -230,7 +253,7 @@ doesn't have (#1580).
 - **Snap** (p. 1247, #719). Snap On/Off and the Snap Type menu change the project's snap settings (`snap.set`), which
   the project window's toolbar shows too. While snap is on, the event display's mouse snaps as the project window's
   does (`engine::snap`): to the grid of the snap format in use, or to the other events' edges and the project cursor
-  when the type has them; while it is off, the mouse keeps snapping to the quantize grid, as the key editor's does.
+  when the type has them; while it is off, the mouse keeps snapping to the quantize grid.
 - **Quantize** (p. 1247, #719, docs/features/quantize.md). The section is a `ui::QuantizePanel` of its own ids in the
   editor's document: Apply Quantize runs `edit.quantize` in the editor's window, so that it quantizes the selected
   notes of the editor's view, or every note of its editable parts when none is selected, through `quantize.apply`;
@@ -246,18 +269,15 @@ doesn't have (#1580).
   the ruler, unsnapped, in the ruler's time format; and Current Chord Display, the chord that the notes of
   the editor's parts sounding at the project cursor make (`engine::midi::recognizeChord`, as the inspector's Chord
   Type), empty where they make none, also while playing. It works only while it shows.
-- **Open List Editor** (`editor.openList`, Mod+G in the project window and MIDI > Open List Editor, p. 1243) opens the
+- **Open List Editor** (`editor.openList`, MIDI > Open List Editor, p. 1243) opens the
   selected MIDI parts in the editor window's list editor. Open in Lower Zone and Open in Separate Window keep the
   content.
 
 ## Not yet
 
-The setup panes of the toolbar and the info line (p. 1575), which only the project window and the key, drum and in-place
-editors have so far ([docking.md](docking.md)); typing a byte into the MIDI SysEx Editor's main display, which takes it
-in its hexadecimal field instead; the project cursor in the event display (p. 1245); key commands other than Delete
-and Backspace, such as zooming with H and G; the zoom tool's rectangle and the zoom history; the status line's Track
-Loop Start/End, as there is no independent track loop yet; windows of their own for the key and list editors, which
-share the editor window.
+The setup panes of the toolbar and the info line (p. 1575), which the project window and the other editors have
+([docking.md](docking.md)); zooming with H and G; the zoom tool's rectangle and the zoom history; windows of their own
+for the key and list editors, which share the editor window.
 
 ## Checks
 
@@ -286,59 +306,61 @@ share the editor window.
   menu and their subtype and value typed; text and SMF events listed with their text, meta type and bytes, without
   channel and value bar, their text, bytes and meta type typed, and a lyrics event drawn and hidden by the filters bar;
   typing values for two selected notes keeps their distance, with Ctrl sets the same value, a pitch typed as a name, a
-  start that sorts the list again and a pitch bend; the filters hiding a type,
-  Ctrl showing one type and all again, and the Focus menu's subtype and channel; the Focus menu's User Presets listing a
-  preset saved with `midiRules.savePreset`, applying it so that only the events its filters find show, a new event it
-  finds showing as the project changes, a removed preset clearing the filter so that all events show and the Focus
-  button reads No Focus, No Focus showing all again, the Focus button naming the preset and its item
-  checked, and its Setup opening the rule editor for the editor's parts; the draw tool drawing a controller
-  event and a note, the erase tool, moving a note in the event display and a drag in the value display; a move, a draw
-  and a value display drag released outside the list editor and past the window's edge, each with its effect, a value
-  drag released over another document of the window, also a move with a Focus filter on, and ones whose mouseup never
-  comes, ended by the next press without it, also a press over another document of the window, and a value display
-  drag whose release was lost ended as the mouse leaves the window; a touch pan over the type column scrolling
-  the list; a draw dragged in the event display being a multiple of the length quantize's length; a typed end, length,
-  channel and release velocity, a value with spaces around it, a pitch name in lower case and a velocity of 0 that stays
-  1; the Insert Velocity and Length Quantize controls and the note the draw tool then draws; a typed value for notes of
-  two parts in one undo step; a value display drag across two rows in one undo step that builds no time context while it
-  goes on; a Shift-click's selection staying while the view of the click before it comes in, and a press whose selection
-  the engine refuses showing the view's selection again; a move of two selected events that would take one before its
-  part's start moving nothing, and one that moves both; the erase tool erasing in the event display; Focus on Event
-  Channels with a SysEx event selected; the selection rectangle in the event display selecting the events it encloses, a
-  second one replacing the selection, Shift adding to it and Ctrl (Cmd) toggling within it, one released past the
-  window's edge selecting there too, and a click without one deselecting in the empty rest of the display and selecting
-  on a row's empty lane; the mute tool's pointer, a click muting and unmuting a note and muting a direction and a
-  controller event in one undo step each, its rectangle toggling the notes and the direction it encloses in one undo
-  step without selecting, leaving the muted controller event outside it, a click on a row's empty lane unmuting its note
-  and one in the empty rest of the display changing nothing; the trim tool's pointer, a click cutting off a note's end
-  and with Alt (Opt) its start, a drag across rows cutting each note where its line passes the row and with Ctrl (Cmd) a
-  vertical one, the notes in one undo step, and clicks on a controller event and off the events changing nothing; Delete
-  deleting a selected note and controller event in one undo step, and Backspace a SysEx message, but not while a value
-  is typed; the MIDI SysEx Editor showing a message's bytes and the selected byte in its four fields, a value typed into
-  each, a space into the ASCII field, one it refuses, the F7's eight bits, Insert, Delete, the F0 and the F7 kept,
-  Export and Import of a .syx file, an Import of a file without a message keeping the bytes, OK setting the message in
-  one undo step and Cancel changing nothing, the list's Attributes cell of a SysEx event taking no typing, and a new
-  project closing the editor opened in the lower zone; Alt and a drag copying a selected note and controller event in
-  one undo step; a drag at a note's end resizing both selected notes in one undo step; typed values, a value display
-  drag, a move, a copy and Delete keeping their undo names over notes, controller events and both, of one part and of
-  two, and a resize over notes; a program change's bank typed where it has none, for two selected ones keeping their
-  distance, held at 16383, and typed empty taking both away in one undo step; a click without a drag at the end of a
-  note off the grid, and an Alt-click and a click on the SysEx message off it, changing nothing; the auditioning
-  column's arrow at the event at or before the cursor, a click there locating to an event, a double click starting and
-  stopping playback, and the arrow following the playback position; the ruler over the event display showing its
-  stretch, the zoom tool zooming in around a click and with Alt out, no further than the parts' range, Ctrl and the
-  wheel zooming around the mouse, Shift and the wheel scrolling as far as the parts' end, a drag in the ruler's lower
-  half zooming in and out around where it started and one in its upper half not, zooming in at the least stretch keeping
-  it in place, the stretch keeping its length inside the parts' range as a part shortens and the whole range following a
-  part that grows, and the draw tool drawing in the stretch shown; the toolbar's Nudge Settings menu setting the links,
-  the own time format and the step of the format the nudge grid follows through `nudge.set`, showing an engine change
-  again, the points beside it showing the six buttons, and the buttons moving and resizing the selected note and moving
-  the selected controller event by a step of the nudge grid; the toolbar's Snap On/Off and Snap Type menu setting
-  `snap.set`, the button showing the type and the menu checking it, and an engine change showing again; and the
-  toolbar's Quantize section applying `quantize.apply` to the selected note, its Quantize Presets menu choosing a preset
-  and Soft Quantize On/Off setting `soft`; Nudge Start at the part's start keeping the note's end; and while snap is on,
-  a move drag and a resize drag in the event display landing on a bar of the snap grid and, with Snap Type Events, on
-  another event's start.
-
+  start that sorts the list again and a pitch bend; the filters hiding a type, Ctrl showing one type and all again, and
+  the Focus menu's subtype and channel; the Focus menu's User Presets listing a preset saved with
+  `midiRules.savePreset`, applying it so that only the events its filters find show, a new event it finds showing as the
+  project changes, a removed preset clearing the filter so that all events show and the Focus button reads No Focus, No
+  Focus showing all again, the Focus button naming the preset and its item checked, and its Setup opening the rule
+  editor for the editor's parts; the draw tool drawing a controller event and a note, the erase tool, moving a note in
+  the event display and a drag in the value display; a move, a draw and a value display drag released outside the list
+  editor and past the window's edge, each with its effect, a value drag released over another document of the window,
+  also a move with a Focus filter on, and ones whose mouseup never comes, ended by the next press without it, also a
+  press over another document of the window, and a value display drag whose release was lost ended as the mouse leaves
+  the window; a touch pan over the type column scrolling the list; a draw dragged in the event display being a multiple
+  of the length quantize's length; a typed end, length, channel and release velocity, a value with spaces around it, a
+  pitch name in lower case and a velocity of 0 that stays 1; the Insert Velocity and Length Quantize controls and the
+  note the draw tool then draws; a typed value for notes of two parts in one undo step; a value display drag across two
+  rows in one undo step that builds no time context while it goes on; a Shift-click's selection staying while the view
+  of the click before it comes in, and a press whose selection the engine refuses showing the view's selection again; a
+  move of two selected events that would take one before its part's start moving nothing, and one that moves both; the
+  erase tool erasing in the event display; Focus on Event Channels with a SysEx event selected; the selection rectangle
+  in the event display selecting the events it encloses, a second one replacing the selection, Shift adding to it and
+  Ctrl (Cmd) toggling within it, one released past the window's edge selecting there too, and a click without one
+  deselecting in the empty rest of the display and selecting on a row's empty lane; the mute tool's pointer, a click
+  muting and unmuting a note and muting a direction and a controller event in one undo step each, its rectangle toggling
+  the notes and the direction it encloses in one undo step without selecting, leaving the muted controller event outside
+  it, a click on a row's empty lane unmuting its note and one in the empty rest of the display changing nothing; the
+  trim tool's pointer, a click cutting off a note's end and with Alt (Opt) its start, a drag across rows cutting each
+  note where its line passes the row and with Ctrl (Cmd) a vertical one, the notes in one undo step, and clicks on a
+  controller event and off the events changing nothing; Delete deleting a selected note and controller event in one undo
+  step, and Backspace a SysEx message, but not while a value is typed; the MIDI SysEx Editor showing a message's bytes
+  and the selected byte in its four fields, a value typed into each, two hexadecimal digits typed in the message
+  replacing the selected byte and half a byte, a key that isn't hexadecimal, the F7 and a value above 127 changing
+  nothing, and a click in the message clearing a half byte, a space into the ASCII field, one it refuses, the F7's eight
+  bits, Insert, Delete, the F0 and the F7 kept, Export and Import of a .syx file, an Import of a file without a message
+  keeping the bytes, OK setting the message in one undo step and Cancel changing nothing, the list's Attributes cell of
+  a SysEx event taking no typing, and a new project closing the editor opened in the lower zone; Alt and a drag copying
+  a selected note and controller event in one undo step; a drag at a note's end resizing both selected notes in one undo
+  step; typed values, a value display drag, a move, a copy and Delete keeping their undo names over notes, controller
+  events and both, of one part and of two, and a resize over notes; a program change's bank typed where it has none, for
+  two selected ones keeping their distance, held at 16383, and typed empty taking both away in one undo step; a click
+  without a drag at the end of a note off the grid, and an Alt-click and a click on the SysEx message off it, changing
+  nothing; the auditioning column's arrow at the event at or before the cursor, a click there locating to an event, a
+  double click starting and stopping playback, and the arrow following the playback position; the project cursor over
+  the event display on the ruler's axis, moving with `transport.locate`, a zoom, a scroll and playback; the ruler over
+  the event display showing its stretch, the zoom tool zooming in around a click and with Alt out, no further than the
+  parts' range, Ctrl and the wheel zooming around the mouse, Shift and the wheel scrolling as far as the parts' end, a
+  drag in the ruler's lower half zooming in and out around where it started and one in its upper half not, zooming in at
+  the least stretch keeping it in place, the stretch keeping its length inside the parts' range as a part shortens and
+  the whole range following a part that grows, and the draw tool drawing in the stretch shown; the toolbar's Nudge
+  Settings menu setting the links, the own time format and the step of the format the nudge grid follows through
+  `nudge.set`, showing an engine change again, the points beside it showing the six buttons, and the buttons moving and
+  resizing the selected note and moving the selected controller event by a step of the nudge grid; the toolbar's Snap
+  On/Off and Snap Type menu setting `snap.set`, the button showing the type and the menu checking it, and an engine
+  change showing again; and the toolbar's Quantize section applying `quantize.apply` to the selected note, its Quantize
+  Presets menu choosing a preset and Soft Quantize On/Off setting `soft`; Nudge Start at the part's start keeping the
+  note's end; and while snap is on, a move drag and a resize drag in the event display landing on a bar of the snap grid
+  and, with Snap Type Events, on another event's start.
 - `tests/listeditor_ui_tests.cpp` also checks the ruler and columns showing user frames at
-  `transport.userFramesPerSecond`, both the default 30 and 24 fps.
+  `transport.userFramesPerSecond`, both the default 30 and 24 fps, and audits the editor's toolbar, filters bar, status
+  line, columns and every menu in pseudo mode (docs/features/localization.md).

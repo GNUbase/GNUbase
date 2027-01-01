@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "engine/dsp/stripmodules.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace gnubase::engine::dsp
+{
+	namespace
+	{
+		constexpr double g_highest = 20000.0; // Hz, where the saturation's high cut is off
+
+		// The tube's working point: how far its curve is moved off its middle, which makes it lopsided.
+		constexpr double g_bias = 0.35;
+
+		double follow(double state, double target, double coefficient) noexcept
+		{
+			return target + ((state - target) * coefficient);
+		}
+
+		bool isOn(double value)
+		{
+			return clampParameter(value, 0.0, 1.0, true) != 0.0;
+		}
+
+		// 0 at 0 with a slope of 1, as tanh, but bent more on one side.
+		double tube(double x) noexcept
+		{
+			const double middle = std::tanh(g_bias);
+			return (std::tanh(x + g_bias) - middle) / (1.0 - (middle * middle));
+		}
+	}
+
+	// ---- StripDeEsser ----
+
+	void StripDeEsser::prepare(double sampleRate, uint32_t /*maxFrames*/)
+	{
+		m_sampleRate = sampleRate;
+		m_solo.setTime(g_smoothingSeconds, sampleRate);
+		m_diff.setTime(g_smoothingSeconds, sampleRate);
+		update();
+		reset();
+	}
+
+	void StripDeEsser::reset() noexcept
+	{
+		m_highPassStates.fill(BiquadState{});
+		m_lowPassStates.fill(BiquadState{});
+		m_bellStates.fill(BiquadState{});
+		m_bell = Biquad{};
+		m_level = 0.0;
+		m_reduction = 0.0;
+		m_solo.finish();
+		m_diff.finish();
+		m_frame = 0;
+		m_fresh = true;
+	}
+
+	void StripDeEsser::setParameter(uint32_t id, double value) noexcept
+	{
+		switch (id)
+		{
+		case Threshold:
+			m_thresholdDb = clampParameter(value, -50.0, 0.0);
+			return;
+		case Reduction:
+			m_share = clampParameter(value, 0.0, 100.0) / 100.0;
+			return;
+		case AutoThreshold:
+			m_auto = isOn(value);
+			return;
+		case Solo:
+			m_solo.set(isOn(value) ? 1.0 : 0.0, !m_fresh);
+			return;
+		case Diff:
+			m_diff.set(isOn(value) ? 1.0 : 0.0, !m_fresh);
+			return;
+		case Release:
+			m_releaseMs = clampParameter(value, 1.0, 1000.0);
+			break;
+		case Low:
+			m_low = clampParameter(value, 100.0, 20000.0);
+			break;
+		case High:
+			m_high = clampParameter(value, 100.0, 20000.0);
+			break;
+		default:
+			return;
+		}
+		update();
+	}
+
+	void StripDeEsser::update() noexcept
+	{
+		m_attack = smoothingCoefficient(0.001, m_sampleRate);
+		m_release = smoothingCoefficient(m_releaseMs / 1000.0, m_sampleRate);
+		m_levelFall = smoothingCoefficient(0.3, m_sampleRate);
+		// A band of a third of an octave at least, also with its edges the wrong way round.
+		const double high = std::max(m_high, m_low * std::cbrt(2.0));
+		m_center = std::sqrt(m_low * high);
+		m_q = m_center / (high - m_low);
+		// Both filters are Butterworth, and as far from the middle as each other.
+		m_bandGain = 1.0 + ((m_low / high) * (m_low / high));
+		m_highPass = Biquad::highPass(m_sampleRate, m_low, std::sqrt(0.5));
+		m_lowPass = Biquad::lowPass(m_sampleRate, high, std::sqrt(0.5));
+	}
+
+	void StripDeEsser::process(
+		float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom) noexcept
+	{
+		const int count = std::min(channels, g_maxChannels);
+		m_fresh = m_fresh && begin == end;
+		m_strongestReduction = 0.0;
+		std::array<double, g_maxChannels> band{};
+		for (uint32_t i = begin; i < end; ++i, ++m_frame)
+		{
+			double peak = 0.0;
+			double bandPeak = 0.0;
+			for (int c = 0; c < count; ++c)
+			{
+				const auto channel = static_cast<size_t>(c);
+				const double x = audio[c][i];
+				BiquadState& highPass = m_highPassStates[channel];
+				BiquadState& lowPass = m_lowPassStates[channel];
+				band[channel] = lowPass.process(m_lowPass, highPass.process(m_highPass, x));
+				highPass.flush();
+				lowPass.flush();
+				peak = std::max(peak, std::abs(x));
+				bandPeak = std::max(bandPeak, std::abs(band[channel]));
+			}
+			m_level = std::max(peak, flushDenormal(m_level * m_levelFall));
+			const double level = gainToDb(m_level);
+			const double threshold = m_auto ? level - g_autoDistance : m_thresholdDb;
+			double target = 0.0;
+			if (const double over = gainToDb(bandPeak * m_bandGain) - threshold;
+				over > 0.0 && (!m_auto || level >= g_autoQuietest))
+				target = std::max(-over * m_share, -g_most);
+			m_reduction = flushDenormal(follow(m_reduction, target, target < m_reduction ? m_attack : m_release));
+			if (i >= measureFrom)
+				m_strongestReduction = std::min(m_strongestReduction, m_reduction);
+			if (m_frame % g_designInterval == 0)
+				m_bell = Biquad::peaking(m_sampleRate, m_center, m_q, m_reduction);
+			const double solo = m_solo.next();
+			const double diff = m_diff.next();
+			for (int c = 0; c < count; ++c)
+			{
+				const auto channel = static_cast<size_t>(c);
+				const double x = audio[c][i];
+				double y = m_bellStates[channel].process(m_bell, x);
+				m_bellStates[channel].flush();
+				if (diff != 0.0)
+					y += diff * (x - y - y);
+				if (solo != 0.0)
+					y += solo * (band[channel] - y);
+				audio[c][i] = flushDenormal(static_cast<float>(y));
+			}
+		}
+	}
+
+	// ---- StripSaturation ----
+
+	StripSaturation::StripSaturation()
+	{
+		for (int band = 0; band < Equalizer::g_bands; ++band)
+			m_filters.setParameter(Equalizer::parameter(band, Equalizer::On), 0.0);
+		m_filters.setParameter(Equalizer::parameter(1, Equalizer::Type), static_cast<double>(FilterType::LowShelf));
+		m_filters.setParameter(Equalizer::parameter(1, Equalizer::Frequency), 100.0);
+		m_filters.setParameter(Equalizer::parameter(1, Equalizer::Q), 0.71);
+		m_filters.setParameter(Equalizer::parameter(1, Equalizer::Gain), 0.0);
+		m_filters.setParameter(Equalizer::parameter(1, Equalizer::On), 1.0);
+	}
+
+	void StripSaturation::prepare(double sampleRate, uint32_t maxFrames)
+	{
+		for (Smoothed* value : {&m_drive, &m_gain, &m_tubeShare, &m_dualShare})
+			value->setTime(g_smoothingSeconds, sampleRate);
+		m_blockCoefficient = smoothingCoefficient(1.0 / (2.0 * g_pi * 5.0), sampleRate); // 5 Hz
+		m_filters.prepare(sampleRate, maxFrames);
+		reset();
+	}
+
+	void StripSaturation::reset() noexcept
+	{
+		for (Smoothed* value : {&m_drive, &m_gain, &m_tubeShare, &m_dualShare})
+			value->finish();
+		m_blockIn.fill(0.0);
+		m_blockOut.fill(0.0);
+		m_filters.reset();
+		m_fresh = true;
+	}
+
+	void StripSaturation::setParameter(uint32_t id, double value) noexcept
+	{
+		switch (id)
+		{
+		case Tube:
+			m_tube = isOn(value);
+			break;
+		case Drive:
+			m_driveDb = clampParameter(value, 0.0, 24.0);
+			break;
+		case Low:
+			m_filters.setParameter(Equalizer::parameter(1, Equalizer::Gain), clampParameter(value, -12.0, 12.0));
+			return;
+		case High:
+		{
+			const double frequency = clampParameter(value, 1000.0, g_highest);
+			m_filters.setParameter(Equalizer::parameter(Equalizer::g_bands - 1, Equalizer::Frequency), frequency);
+			m_filters.setParameter(
+				Equalizer::parameter(Equalizer::g_bands - 1, Equalizer::On), frequency < g_highest ? 1.0 : 0.0);
+			return;
+		}
+		case Dual:
+			m_dual = isOn(value);
+			break;
+		case AutoGain:
+			m_autoGain = isOn(value);
+			break;
+		case Output:
+			m_outputDb = clampParameter(value, -24.0, 24.0);
+			break;
+		default:
+			return;
+		}
+		update();
+	}
+
+	void StripSaturation::update() noexcept
+	{
+		m_drive.set(m_driveDb, !m_fresh);
+		m_gain.set(m_outputDb - (m_autoGain && !m_tube ? m_driveDb / 2.0 : 0.0), !m_fresh);
+		m_tubeShare.set(m_tube ? 1.0 : 0.0, !m_fresh);
+		m_dualShare.set(m_dual ? 1.0 : 0.0, !m_fresh);
+	}
+
+	void StripSaturation::process(
+		float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom) noexcept
+	{
+		const int count = std::min(channels, g_maxChannels);
+		m_fresh = m_fresh && begin == end;
+		double drive = dbToGain(m_drive.value());
+		double half = std::sqrt(drive); // each of two machines' share of the drive
+		double gain = dbToGain(m_gain.value());
+		double highestIn = 0.0;
+		double highestOut = 0.0;
+		for (uint32_t i = begin; i < end; ++i)
+		{
+			if (!m_drive.settled())
+			{
+				drive = dbToGain(m_drive.next());
+				half = std::sqrt(drive);
+			}
+			if (!m_gain.settled())
+				gain = dbToGain(m_gain.next());
+			const double tubeShare = m_tubeShare.next();
+			const double dualShare = m_dualShare.next();
+			for (int c = 0; c < count; ++c)
+			{
+				const auto channel = static_cast<size_t>(c);
+				const double in = audio[c][i] * drive;
+				double out = 0.0;
+				if (tubeShare != 1.0)
+				{
+					if (dualShare != 1.0)
+						out = std::tanh(in);
+					if (dualShare != 0.0)
+						out += dualShare * (std::tanh(half * std::tanh(audio[c][i] * half)) - out);
+				}
+				if (tubeShare != 0.0)
+				{
+					const double bent = tube(in);
+					const double blocked = bent - m_blockIn[channel] + (m_blockCoefficient * m_blockOut[channel]);
+					m_blockIn[channel] = bent;
+					m_blockOut[channel] = flushDenormal(blocked);
+					out += tubeShare * (blocked - out);
+				}
+				if (i >= measureFrom)
+				{
+					highestIn = std::max(highestIn, std::abs(in));
+					highestOut = std::max(highestOut, std::abs(out));
+				}
+				audio[c][i] = flushDenormal(static_cast<float>(out * gain));
+			}
+		}
+		m_filters.process(audio, count, begin, end);
+		m_reduction = highestIn > 0.0 ? std::min(gainToDb(highestOut / highestIn), 0.0) : 0.0;
+	}
+}

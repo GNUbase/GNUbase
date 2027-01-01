@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "pluginhost/vst3/hostobjects.h"
 
+#include "pluginterfaces/gui/iplugview.h"
+#include "pluginterfaces/gui/iplugviewcontentscalesupport.h"
+#include "pluginterfaces/vst/ivstmidimapping2.h"
+#include "pluginterfaces/vst/ivstparameterfunctionname.h"
 #include "public.sdk/source/vst/utility/stringconvert.h"
 
 #include <algorithm>
@@ -220,12 +224,35 @@ namespace gnubase::pluginhost::vst3
 			return vst::kInvalidArgument;
 		if (vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IPlugInterfaceSupport::iid))
 			return m_interfaceSupport.queryInterface(interfaceId, obj);
+#ifdef __linux__
+		if (vst::FUnknownPrivate::iidEqual(interfaceId, vst::IWaylandHost::iid))
+			return m_waylandHost.queryInterface(interfaceId, obj);
+#endif
 		return vst::Vst::HostApplication::queryInterface(interfaceId, obj);
 	}
 
 	vst::tresult PLUGIN_API HostApplication::getName(vst::Vst::String128 name)
 	{
 		return vst::Vst::StringConvert::convert("GNUbase", name) ? vst::kResultOk : vst::kInternalError;
+	}
+
+	vst::tresult PLUGIN_API HostApplication::createInstance(vst::TUID classId, vst::TUID interfaceId, void** obj)
+	{
+#ifdef __linux__
+		if (obj != nullptr && vst::FUnknownPrivate::iidEqual(classId, vst::IWaylandHost::iid))
+			return m_waylandHost.queryInterface(interfaceId, obj);
+#endif
+		return vst::Vst::HostApplication::createInstance(classId, interfaceId, obj);
+	}
+
+	bool HostApplication::waylandConnected() const
+	{
+#ifdef __linux__
+		return m_waylandHost.connected() ||
+			(m_moduleApplication != nullptr && m_moduleApplication->m_waylandHost.connected());
+#else
+		return false;
+#endif
 	}
 
 	vst::tresult PLUGIN_API HostApplication::InterfaceSupport::isPlugInterfaceSupported(const vst::TUID interfaceId)
@@ -236,8 +263,13 @@ namespace gnubase::pluginhost::vst3
 			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IConnectionPoint::iid) ||
 			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IUnitInfo::iid) ||
 			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IMidiMapping::iid) ||
+			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IMidiMapping2::iid) ||
 			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IKeyswitchController::iid) ||
-			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IProcessContextRequirements::iid);
+			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::INoteExpressionController::iid) ||
+			vst::FUnknownPrivate::iidEqual(interfaceId, vst::IPlugView::iid) ||
+			vst::FUnknownPrivate::iidEqual(interfaceId, vst::IPlugViewContentScaleSupport::iid) ||
+			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IProcessContextRequirements::iid) ||
+			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IParameterFunctionName::iid);
 		return supported ? vst::kResultTrue : vst::kResultFalse;
 	}
 }

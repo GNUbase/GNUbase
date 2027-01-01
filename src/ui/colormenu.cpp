@@ -3,6 +3,7 @@
 
 #include "engine/engine.h"
 #include "ui/eventdisplay.h"
+#include "ui/stringtable.h"
 #include "ui/tracklist.h"
 #include "ui/widgets.h"
 
@@ -21,8 +22,8 @@ namespace gnubase::ui
 	using engine::Json;
 
 	ColorMenu::ColorMenu(std::function<EventDisplay*()> display, std::function<TrackList*()> tracks,
-		EngineBinding& binding, Rml::Element& document)
-		: m_display(std::move(display)), m_tracks(std::move(tracks)), m_binding(binding),
+		EngineBinding& binding, const StringTable& strings, Rml::Element& document)
+		: m_display(std::move(display)), m_tracks(std::move(tracks)), m_binding(binding), m_strings(strings),
 		  m_document(document.GetObserverPtr())
 	{
 		// Alt-clicks on the track list and the inspector, after the press that closes open menus.
@@ -55,9 +56,9 @@ namespace gnubase::ui
 		showToolColor();
 	}
 
-	ColorMenu::ColorMenu(EngineBinding& binding, Rml::Element& button, Rml::Element& menu,
+	ColorMenu::ColorMenu(EngineBinding& binding, const StringTable& strings, Rml::Element& button, Rml::Element& menu,
 		std::function<const Json&()> project, std::function<std::vector<uint64_t>()> events)
-		: m_binding(binding), m_button(button.GetObserverPtr()), m_menu(menu.GetObserverPtr()),
+		: m_binding(binding), m_strings(strings), m_button(button.GetObserverPtr()), m_menu(menu.GetObserverPtr()),
 		  m_projectProvider(std::move(project)), m_eventSelection(std::move(events))
 	{
 		button.AddEventListener(Rml::EventId::Mousedown, this);
@@ -135,9 +136,12 @@ namespace gnubase::ui
 			project = &m_projectProvider();
 		if (!m_menu || project == nullptr)
 			return;
-		const bool events = m_eventSelection || (m_track == 0 && display != nullptr && !display->selection().empty());
+		const bool events = m_eventSelection ||
+			(m_track == 0 && display != nullptr && !display->withoutVideo(display->selection()).empty());
 		std::string rml = std::string(R"(<menuitem color="">)") +
-			(events ? "Set Event Color to Track" : "Set Track Color to Default") + "</menuitem><menuseparator/>";
+			Rml::StringUtilities::EncodeRml(
+				m_strings.text(events ? "colorMenu.setEventToTrack" : "colorMenu.setTrackToDefault")) +
+			"</menuitem><menuseparator/>";
 		std::vector<std::string> colors;
 		if (project->is_object())
 			for (const Json& color : project->value("colors", Json::array()))
@@ -175,7 +179,8 @@ namespace gnubase::ui
 		if (display == nullptr || tracks == nullptr)
 			return;
 		const Json value = color.empty() ? Json(nullptr) : Json(color);
-		if (const std::vector<uint64_t>& events = display->selection(); m_track == 0 && !events.empty())
+		const std::vector<uint64_t> events = display->withoutVideo(display->selection());
+		if (m_track == 0 && !events.empty())
 		{
 			m_binding.send("event.set", {{"events", events}, {"color", value}});
 			return;
@@ -184,8 +189,8 @@ namespace gnubase::ui
 		for (const uint64_t track : m_track != 0 ? std::vector<uint64_t>{m_track} : tracks->selection())
 			commands.push_back({{"command", "track.set"}, {"parameters", {{"track", track}, {"color", value}}}});
 		if (!commands.empty())
-			m_binding.send(
-				"history.transaction", {{"description", "Colorize Tracks"}, {"commands", std::move(commands)}});
+			m_binding.send("history.transaction",
+				{{"description", display->strings().text("undo.colorizeTracks")}, {"commands", std::move(commands)}});
 	}
 
 	uint64_t ColorMenu::trackAt(Rml::Event& event) const

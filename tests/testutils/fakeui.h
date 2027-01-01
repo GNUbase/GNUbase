@@ -10,7 +10,9 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <utility>
@@ -19,13 +21,21 @@
 // A window system and a renderer without an OS or a GPU, for testing the UI shell (ui/shell.h) with any monitors.
 namespace gnubase::test
 {
-	// Monitors and windows in memory. Window coordinates are points, as on macOS: a window's pixel size is its size
-	// times the scale of the monitor it is on (the one it overlaps most). Like a real window system, changes made
-	// through the WindowSystem interface or by the test queue the events the OS would send.
+	// What window coordinates are: points, as on macOS and Wayland, where a window's pixel size is its size times the
+	// scale of the monitor it is on (the one it overlaps most), or pixels, as on Windows and X11.
+	enum class Coordinates : uint8_t
+	{
+		Points,
+		Pixels,
+	};
+
+	// Monitors and windows in memory. A test gives each monitor its whole scale; displays() has its content scale,
+	// which is 1 where coordinates are points, as SDL's. Like a real window system, changes made through the
+	// WindowSystem interface or by the test queue the events the OS would send.
 	class FakeWindowSystem final : public ui::WindowSystem
 	{
 	public:
-		explicit FakeWindowSystem(std::vector<ui::Display> displays);
+		explicit FakeWindowSystem(std::vector<ui::Display> displays, Coordinates coordinates = Coordinates::Points);
 
 		// Connects, disconnects or changes monitors; queues DisplaysChanged, and ScaleChanged and Resized for the
 		// windows whose monitor scale changed.
@@ -59,7 +69,7 @@ namespace gnubase::test
 		ui::WindowId focused() const { return m_focused; }
 
 		// Whether one of the window's text fields has the focus, so the OS's text input would be on.
-		bool textInputActive(ui::WindowId window) const;
+		bool textInputActive(ui::WindowId window) const override;
 
 		// The file dialogs shown so far, by id, and answering one as the user would: choosing files, cancelling
 		// (no files) or failing (an error).
@@ -74,13 +84,36 @@ namespace gnubase::test
 		std::vector<ui::Display> displays() const override
 		{
 			++m_displaysAsked;
-			return m_displays;
+			std::vector<ui::Display> displays = m_displays;
+			if (m_coordinates == Coordinates::Points)
+				for (ui::Display& display : displays)
+					display.scale = 1.0F;
+			return displays;
 		}
 		ui::WindowId createWindow(const ui::WindowSpec& spec) override;
 		void destroyWindow(ui::WindowId window) override;
+		void setTitle(ui::WindowId window, const std::string& title) override
+		{
+			m_windows.at(window).spec.title = title;
+		}
 		ui::Rect bounds(ui::WindowId window) const override { return m_windows.at(window).bounds; }
 		void setBounds(ui::WindowId window, const ui::Rect& bounds) override;
+		bool windowPositionsKnown() const override { return m_windowPositionsKnown; }
+		// Says whether the fake window system knows where its windows are, as native Wayland doesn't.
+		void setWindowPositionsKnown(bool known) { m_windowPositionsKnown = known; }
+		// Takes a drag if setDrags said so; tests push its events themselves.
+		bool beginDrag(ui::WindowId window, const std::string& payload) override
+		{
+			if (m_drags)
+				m_begunDrags.emplace_back(window, payload);
+			return m_drags;
+		}
+		void setDrags(bool drags) { m_drags = drags; }
+		const std::vector<std::pair<ui::WindowId, std::string>>& begunDrags() const { return m_begunDrags; }
 		void raise(ui::WindowId window) override;
+		bool covered(ui::WindowId window, const ui::Rect& area) const override;
+		// The layer of the plugin editors' frames is the real window system's, which Windows tells: the fake has none.
+		ui::FrameLayerState frameLayer(ui::WindowId /*window*/) const override { return {}; }
 		ui::Size pixelSize(ui::WindowId window) const override;
 		float scale(ui::WindowId window) const override { return m_windows.at(window).scale; }
 		void setInputTarget(ui::WindowId window, Rml::Context* context) override;
@@ -90,7 +123,15 @@ namespace gnubase::test
 		void setCursor(const ui::Cursor& cursor) override { m_cursor = cursor; }
 		void showFileDialog(uint64_t id, const ui::FileDialog& dialog) override { m_dialogs[id] = dialog; }
 		void setMenuBarShown(ui::WindowId /*window*/, bool /*shown*/) override {}
+		bool hasSystemMenuBar() const override { return false; }
+		void setSystemMenuBar(const ui::SystemMenuBar& /*menuBar*/) override {}
+		ui::WindowId focusedWindow() const override { return m_focused; }
 		std::string keyLabel(Rml::Input::KeyIdentifier /*position*/) const override { return {}; }
+		void onWaiting(std::function<void()> handler) override { m_waiting = std::move(handler); }
+		// Has the next nextEvent run loop before it looks for an event, as an event loop of the OS's own inside it,
+		// e.g. while a menu of the macOS menu bar is open. loop calls frame, onWaiting's handler, as the OS's timer
+		// would.
+		void loopInside(std::function<void(const std::function<void()>& frame)> loop) { m_loop = std::move(loop); }
 		std::optional<ui::WindowEvent> nextEvent(std::optional<std::chrono::milliseconds> timeout) override;
 		void wake() override;
 
@@ -129,6 +170,7 @@ namespace gnubase::test
 		void move(ui::WindowId window, const ui::Rect& bounds);
 
 		std::vector<ui::Display> m_displays;
+		Coordinates m_coordinates;
 		std::map<ui::WindowId, FakeWindow> m_windows;
 		std::vector<ui::WindowId> m_stack; // from back to front
 		ui::WindowId m_focused = 0;
@@ -140,8 +182,13 @@ namespace gnubase::test
 		std::atomic<int> m_wakes{0};
 		std::atomic<int> m_pendingWakes{0};
 		bool m_boundsLater = false;
+		bool m_windowPositionsKnown = true;
+		bool m_drags = false;
+		std::vector<std::pair<ui::WindowId, std::string>> m_begunDrags;
 		std::map<ui::WindowId, ui::Rect> m_laterBounds; // asked for while m_boundsLater
 		mutable int m_displaysAsked = 0;
+		std::function<void()> m_waiting;
+		std::function<void(const std::function<void()>&)> m_loop;
 	};
 
 	// Draws nothing; counts what it was asked to do. Captures are blank images at the window's pixel size.
@@ -195,7 +242,10 @@ namespace gnubase::test
 	// The fake window system, the null renderer, RmlUi and the shell, made and destroyed in the app's order.
 	struct FakeUi
 	{
-		explicit FakeUi(std::vector<ui::Display> displays) : windows(std::move(displays)), renderer(windows) {}
+		explicit FakeUi(std::vector<ui::Display> displays, Coordinates coordinates = Coordinates::Points)
+			: windows(std::move(displays), coordinates), renderer(windows)
+		{
+		}
 
 		FakeWindowSystem windows;
 		NullRenderer renderer;

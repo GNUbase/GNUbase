@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/audio/downmix.h"
 #include "engine/audio/heardagain.h"
+#include "engine/audio/hrtf.h"
 #include "engine/audio/meters.h"
+#include "engine/audio/modulation.h"
 #include "engine/audio/stripsections.h"
+#include "engine/audio/transporthistory.h"
 #include "engine/audio/transportjumps.h"
 #include "engine/document/rendersnapshot.h"
+#include "engine/document/stripparameters.h"
 #include "engine/graph/graph.h"
 #include "engine/graph/processor.h"
 #include "platform/rt/snapshotpublisher.h"
@@ -26,6 +31,7 @@
 // block, at their sample offsets, and the channel's fader and source processor play them.
 namespace gnubase::engine
 {
+	class HeadTracking;
 	class InstrumentChannel;
 	class MidiSequencer;
 
@@ -33,13 +39,17 @@ namespace gnubase::engine
 	// along curves in straight pieces of this length (and along straight ramps exactly), instrument parameters get
 	// their value at each of these frames, and MIDI controllers get theirs where their MIDI 1.0 value changes.
 	inline constexpr uint32_t g_automationInterval = 64;
-	// Send level, On and pre/post events travel with the fader's events, below the strip's parameter ids.
+	// Send level, On and pre/post events and the direct routing switches travel with the fader's events, below the
+	// strip's parameter ids.
 	inline constexpr uint32_t g_sendEvents = 128;
-	inline constexpr size_t g_sendControls = 3 * g_maxSends;
+	inline constexpr size_t g_directRouteControls = 3 * g_maxSends; // the first of the switches' controls, per slot
+	inline constexpr size_t g_sendControls = g_directRouteControls + g_maxDirectRoutes;
 
 	// From 0 to 1 as x goes from 0 to 1, bent by curve (-1 to 1): how a curve segment of automation ramps (see
 	// AutomationShape::Curve). (1 - e^(-kx)) / (1 - e^(-k)) with k = 6 * curve.
 	double automationBend(double x, double curve);
+	// The curve, from -1 to 1, whose automationBend(0.5, curve) is middle, or the strongest bend towards it.
+	double automationCurveAt(double middle);
 
 	// How long the fader glides to a new static value, e.g. when the volume is set during playback, so it doesn't
 	// click: 5 ms.
@@ -95,8 +105,8 @@ namespace gnubase::engine
 		bool hostedInstrument = false;
 
 		bool operator==(const PlayedLane& other) const;
-		// Whether its target glides along ramps, frame by frame: the fader's parameters and the pre gain. The others
-		// get the value of every g_automationInterval frame.
+		// Whether its target glides along ramps, frame by frame: the fader's parameters, the surround panner's and the
+		// pre gain. The others get the value of every g_automationInterval frame.
 		bool glides() const;
 	};
 
@@ -114,6 +124,8 @@ namespace gnubase::engine
 		// The revision of the automation that first had its instrument, lanes and silent as they are, set by
 		// AutomationPlayer::setAutomation: automation that changes only quiet sends no value again.
 		uint64_t content = 0;
+		// The generation of the first graph that plays it (graph::TransportBlock::generation).
+		uint64_t generation = 0;
 		std::bitset<g_sendControls> readingSends;
 		std::string instrument; // a new instrument gets every value again
 		std::vector<PlayedLane> lanes;
@@ -128,11 +140,16 @@ namespace gnubase::engine
 		// A MIDI track that its mute button mutes (RenderChannel::muted): its instrument leaves it out of its chase in
 		// the blocks that play this automation (AutomationPlayer::buttonMuted). The mute lane's static value has it.
 		bool buttonMuted = false;
+		// The track's modulators and the lanes they move, and what plays them, kept from the automation before
+		// (AutomationPlayer::setAutomation): none until a channel has modulators.
+		ModulationPlan modulation;
+		std::shared_ptr<ModulationPlayer> modulator;
 
 		bool sameContent(const ChannelAutomation& other) const
 		{
 			return instrument == other.instrument && lanes == other.lanes && readingSends == other.readingSends &&
-				silent == other.silent && quiet == other.quiet && buttonMuted == other.buttonMuted;
+				silent == other.silent && quiet == other.quiet && buttonMuted == other.buttonMuted &&
+				modulation == other.modulation;
 		}
 	};
 
@@ -142,13 +159,35 @@ namespace gnubase::engine
 	// curves. maxVolume is the project's, in dB.
 	std::unique_ptr<ChannelAutomation> channelAutomation(const RenderChannel& channel, double maxVolume);
 
-	// The instrument parameters that a channel's automation lanes target. A drum machine's pads (#182) have lanes for
-	// these alone; their other values come with its samples (processors::DrumMachine::setPadValues).
+	// What an input or output bus's automation plays (#2339): a lane for its volume, for each parameter of its strip's
+	// sections and for each direct routing switch (#108), with the bus's settings as static values and the points of
+	// its lanes, and one for each parameter of the plugins in its slots (#2911), which have static values only.
+	// maxVolume is the project's, in dB.
+	std::unique_ptr<ChannelAutomation> busAutomation(const RenderBus& bus, double maxVolume);
+
+	// The instrument parameters that a channel's automation lanes and modulators target. A drum machine's pads (#182)
+	// have lanes for these alone; their other values come with its samples (processors::DrumMachine::setPadValues).
 	std::set<uint32_t> automatedInstrumentParameters(const RenderChannel& channel);
 
 	// The value of a curve at a project position (see AutomationLane): before the first point its value, after the
 	// last one its value, and where several points share a position the last one's.
 	double automationValue(const std::vector<RenderAutomationPoint>& points, int64_t position);
+
+	// How many frames after the transport the audio that a channel's automation applies to arrives where the automation
+	// is applied (#71): the path latency up to the processor that takes the lane's events.
+	struct AutomationDelays
+	{
+		uint32_t frames = 0; // of the block, for which the others are looked up; needed while any of them isn't 0
+		uint32_t pre = 0;    // the strip's pre section
+		uint32_t strip = 0;  // its other sections
+		uint32_t fader = 0;  // the fader, the panner, the mute and the sends
+		std::array<uint32_t, g_maxSlots> slots{}; // the plugins in the slots, by the slot's index in the program
+		uint32_t instrument = 0; // the instrument's input, also for the MIDI events its track plays into it
+
+		// The delay of a lane, on a plugin lane that of the slot at index slot.
+		uint32_t of(const PlayedLane& lane, size_t slot) const noexcept;
+		bool operator==(const AutomationDelays& other) const noexcept; // but for frames
+	};
 
 	// Turns a channel's automation into events, block by block. While stopped, every parameter takes its value at
 	// the cursor; while playing, each segment of the transport block plays its part of the curves: steps at their
@@ -161,8 +200,14 @@ namespace gnubase::engine
 	public:
 		AutomationPlayer();
 
-		// Command thread: what to play from the next block on. Gives it the next revision.
-		void setAutomation(std::unique_ptr<ChannelAutomation> automation);
+		// The phases that reach a late instrument input, after play() has added the current block to the history.
+		graph::TransportBlock instrumentTransport(const graph::TransportBlock& transport, uint32_t delay,
+			uint32_t frames, double sampleRate,
+			std::array<graph::TransportSegment, TransportHistory::g_capacity>& segments) const noexcept;
+
+		// Command thread: what to play from the next block of its graph on (ChannelAutomation::generation). Gives it
+		// the next revision. blocks: the graphs a block may still run, which keep theirs.
+		void setAutomation(std::unique_ptr<ChannelAutomation> automation, rt::BlockGenerations blocks = {});
 
 		// Command thread: the automation last set.
 		const ChannelAutomation& latest() const { return m_automation.latest(); }
@@ -176,9 +221,12 @@ namespace gnubase::engine
 		// Audio thread, after play: how the track is heard again in this block.
 		HeardAgain heardNow() const noexcept { return m_heardAgain->load(std::memory_order_relaxed); }
 		// Audio thread, after play: whether the automation of this block is a soloed-out or disabled track's
-		// (ChannelAutomation::quiet). It can come a block before or after the graph whose strips are silent.
+		// (ChannelAutomation::quiet). It can differ for a block from the graph's silent strips.
 		bool quietNow() const noexcept { return m_quiet; }
-		bool readsSend(size_t control) const noexcept { return m_readingSends[control]; }
+		bool readsSend(size_t control) const noexcept
+		{
+			return (m_readingSends.load(std::memory_order_relaxed) >> control & 1U) != 0;
+		}
 		// Command thread: a flag that play sets in every block to whether the automation it plays mutes a MIDI track by
 		// its button (ChannelAutomation::buttonMuted). The instrument that chases the track (ChaseTrack::buttonMuted),
 		// which runs after it in the block, leaves the track out of its chase while it is set: a mute button change
@@ -200,15 +248,44 @@ namespace gnubase::engine
 		// kept after the values set again and before the new ones.
 		// chaseSendLevels: a newly attached tap needs all send controls again, without resending other parameters or
 		// MIDI.
+		// keepsControls: Never Reset Chased Controllers, with which a stop resets no control that a lane would set
+		// again.
+		// delays: a lane whose audio arrives late plays where the transport was that many frames before, so that it
+		// stays with the audio across starts, locates, cycle jumps and stops. A value set by hand isn't late.
 		void play(const graph::TransportBlock& transport, const std::vector<const void*>& processors,
 			const std::vector<ObjectId>& slots, graph::EventBuffer& source, graph::EventBuffer& fader,
 			graph::EventBuffer& plugins, uint32_t smoothing = 0, graph::EventBuffer* sentAgain = nullptr,
-			ObjectId midiOutput = 0, bool chaseSendLevels = false) noexcept;
+			ObjectId midiOutput = 0, bool chaseSendLevels = false, const AutomationDelays& delays = {},
+			bool keepsControls = false) noexcept;
+		// Audio thread, after play with the same events and before the source renders: the track's modulators move
+		// the values of the parameters they are connected to, except the followers that take the track's own audio,
+		// which run in modulateLate, after the source. processors: those of play (ModulationPlayer::process).
+		// sideChain, sideChainCount: the node's side-chain input buses, which arrive with the block. The events for
+		// the source (source) go to it, which takes them in this block.
+		void modulate(const graph::TransportBlock& transport, const graph::AudioBus* sideChain, int sideChainCount,
+			uint32_t frames, double sampleRate, const std::vector<ObjectId>& slots,
+			const std::vector<const graph::Processor*>& processors, graph::EventBuffer& source,
+			graph::EventBuffer& fader, graph::EventBuffer& plugins) noexcept;
+		// Audio thread, after the source rendered, together with what a follower that takes the track's own audio
+		// (audio, audioChannels) moves: its targets behind the source get their events in this block, those on the
+		// source go to `source` with the next block, their offsets inside it. sourceEvents: the block's source
+		// events, which the late targets are moved around (the source has taken them already).
+		void modulateLate(const graph::TransportBlock& transport, const float* const* audio, int audioChannels,
+			const graph::AudioBus* sideChain, int sideChainCount, uint32_t frames, double sampleRate,
+			const std::vector<ObjectId>& slots, const std::vector<const graph::Processor*>& processors,
+			const graph::EventBuffer& sourceEvents, graph::EventBuffer& source, graph::EventBuffer& fader,
+			graph::EventBuffer& plugins) noexcept;
+		// Audio thread, before a block's play: a MIDI reset in it put the pedals, modulation and pitch bend to rest,
+		// which a stop's or a locate's values in that block don't undo.
+		void midiReset() noexcept { m_midiReset.store(true, std::memory_order_release); }
 
 	private:
-		rt::SnapshotPublisher<ChannelAutomation> m_automation;
-		std::bitset<g_sendControls> m_readingSends; // audio thread, from the automation actually playing
-		uint64_t m_revision = 0;                    // command thread: the last revision given
+		rt::GenerationPublisher<ChannelAutomation> m_automation;
+		// From the automation actually playing, a bit per control. A prefetch thread may play it (#1866).
+		static_assert(g_sendControls <= 64);
+		std::atomic<uint64_t> m_readingSends{0};
+		bool m_fresh = true;     // audio thread: the last block played was the first one
+		uint64_t m_revision = 0; // command thread: the last revision given
 		// Command thread: the program lanes and the MIDI lanes, with their revisions, of the automation that isn't
 		// silent and that the audio thread may have played last while the track was heard (m_heardPlayed), or may still
 		// play: the one it plays now and the newest. A lane set back to one that all of them have while the track is
@@ -226,8 +303,9 @@ namespace gnubase::engine
 		std::shared_ptr<std::atomic<bool>> m_buttonMuted = std::make_shared<std::atomic<bool>>(false);
 
 		// Audio thread.
-		uint64_t m_played = 0; // the revision played last
-		bool m_quiet = false;  // the quiet of the automation played last
+		uint64_t m_played = 0;                // the revision played last
+		bool m_quiet = false;                 // the quiet of the automation played last
+		std::atomic<bool> m_midiReset{false}; // see midiReset; a prefetch thread may play the automation
 		// The revision played last while not silent; 0 when playback moved, or ran while the track was soloed out or
 		// disabled, or the processors changed while silent, so that the program and MIDI lanes all go out again once
 		// it is heard.
@@ -241,16 +319,92 @@ namespace gnubase::engine
 		std::array<const void*, g_maxSlots + 1> m_processors{};
 		size_t m_processorCount = 0;
 		TransportJumps m_jumps; // as the sequencer finds them, so that both chase where playback lands
+		TransportHistory m_history;
+		AutomationDelays m_delays;   // the last block's: a lane whose delay changed gets its value again
+		bool m_chaseDelayed = false; // a block without frames took new automation, which late lanes couldn't play
 	};
 
+	// The format converter as a graph plays it (#188, reference manual pp. 834-835): the gains of its downmix,
+	// gains[(to * inputs) + from], and the filters of its LFE low-pass and its phase shift. Worked out off the audio
+	// thread, when the graph is built.
+	struct ConverterMatrix
+	{
+		std::vector<float> gains;
+		size_t inputs = 0;
+		size_t outputs = 0;
+		ChannelFormat from = ChannelFormat::None; // the channel's format, which the filters' states are laid out by
+		double sampleRate = 48000.0;              // what the filters were built for
+		downmix::Filters filters;
+	};
+
+	// A format converter's gains on their way from one graph's to the next (#188, p. 834): a level, a solo or a
+	// mute that changes builds a graph with other gains, which glide in over g_faderSmoothing so that they don't
+	// jump at a block's edge, as the Control Room's monitors glide theirs. The channel's state keeps it as a
+	// shared_ptr, as it keeps its filters' states, so that a graph that still plays has its own while the change
+	// builds the next one: its number of gains (its cells, its inputs times its outputs) is fixed when it is made,
+	// and the audio thread only writes into it, with std::copy, so it never allocates.
+	struct ConverterGains
+	{
+		std::vector<float> played; // where the glide starts, the gains of the graph before it
+		std::vector<float> to;     // and the ones it glides to
+		uint32_t length = 0;       // the glide's length in frames, 0 while it isn't gliding
+		uint32_t done = 0;
+	};
+
+	// Off the audio thread: keeps the gains a converter glides while one that plays has as many cells as the
+	// matrix, so that a change of the settings glides, and makes a new one otherwise, which starts at the matrix,
+	// so that the graph that still plays keeps its own.
+	void prepareConverterGains(std::shared_ptr<ConverterGains>& gains, const std::vector<float>& matrix);
+
 	// How a channel's fader pans, fixed for one graph: the panner its routing gives it (pannerFor), a stereo
-	// channel's panner, pan bypass and the project's pan law.
+	// channel's panner, pan bypass, the project's pan law and what the panner puts out.
 	struct Panning
 	{
 		Panner panner = Panner::None;
 		StereoPanner stereo = StereoPanner::Balance;
 		bool bypass = false;
 		PanLaw law = PanLaw::Minus3;
+		ChannelFormat output = ChannelFormat::None; // the panner's output if it is wider (RenderChannel::panned)
+		// For Panner::Decoder: the gains of decoding the channel's Ambisonics components into its output's speakers,
+		// gains[to * components + from], computed with the graph off the audio thread (ambisonicsGains).
+		std::shared_ptr<const std::vector<float>> decodeGains;
+		// For Panner::Decoder in Headphones mode on a stereo destination: the built-in HRTF filters for the channel's
+		// Ambisonics order, computed with the graph off the audio thread, and the delay lines of this graph.
+		std::shared_ptr<const BinauralFilters> binaural;
+		std::shared_ptr<BinauralState> binauralState;
+		// The head tracking orientation that the decoder turns the sound field by while decoderHeadTracking is on.
+		const HeadTracking* headTracking = nullptr;
+		SpeakerStates speakers =
+			{};                  // the panner window's solo, mute and disable of the destination's speakers (p. 829)
+		bool objectMode = false; // the channel is an ADM object's source track (p. 853)
+		// For Panner::Converter: the downmix and the filters of the channel's format converter, and their states, which
+		// outlive the graphs as the Control Room's do, and the gains it glides from one graph's to the next.
+		std::shared_ptr<const ConverterMatrix> converter;
+		std::shared_ptr<downmix::FilterStates> converterState;
+		std::shared_ptr<ConverterGains> converterGains;
+	};
+
+	// The channel fader writes these values for linked send panners: pan, panLeft, panRight and the surround panner's
+	// settings.
+	inline constexpr size_t g_pannerPositionChannels = 3 + g_pannerFieldCount;
+
+	// The ramps of a send's or cue send's panner: pan, panLeft, panRight and the surround panner's settings, kept
+	// across graph rebuilds so that changes glide over g_faderSmoothing.
+	struct PannerRamps
+	{
+		std::array<ParameterRamp, 3> pan;
+		std::array<ParameterRamp, g_pannerFieldCount> surround;
+		// The destination speakers' states that the gains were last worked out for, and the gains themselves: a
+		// change of the states comes with the graph that it builds, and glides there over g_faderSmoothing frames
+		// (reference manual p. 829), so both are kept across rebuilds as the channel's fader keeps them.
+		SpeakerStates states;
+		bool statesPrimed = false;
+		SurroundGains gains{};
+		SurroundGains gainStart{};
+		SurroundGains gainTarget{};
+		uint32_t gainRampLength = 0;
+		uint32_t gainRampDone = 0;
+		bool gainsPrimed = false;
 	};
 
 	class PreFaderTap;
@@ -267,8 +421,9 @@ namespace gnubase::engine
 	// A channel's fader: a linear gain, then its panner. A mono channel on a stereo destination is placed with the
 	// pan law and becomes stereo; a stereo channel has a balance as in the built-in gainPan (the side panned away from
 	// is lowered, the center is unity gain) or the combined panner, which places its left and its right channel each
-	// with the pan law. Bypassed, mono plays at the center and stereo hard left and right. Every value glides along
-	// ramps sample by sample, so automation ramps have no steps.
+	// with the pan law. On wider and Ambisonics destinations the surround panner places mono and stereo channels in the
+	// destination's format (surroundGains). Bypassed, mono plays at the center and stereo hard left and right. Every
+	// value glides along ramps sample by sample, so automation ramps have no steps.
 	class ChannelFader
 	{
 	public:
@@ -287,6 +442,9 @@ namespace gnubase::engine
 		// stereo output after them. muted's tap, if any, is scaled by the mute alone, frame by frame as the channel
 		// is, as far as muted says; unpanned, if any, by the gain and the mute, without the panner; panned, if any,
 		// with the panner's output channels, gets the audio through the panner alone, without the gain and the mute.
+		// Off the audio thread: prepares the low-pass filter that generates the decoder's LFE signal.
+		void prepare(double sampleRate) noexcept;
+
 		void process(const graph::ProcessContext& context, const Panning& panning, const MutedTap& muted = {},
 			PreFaderTap* unpanned = nullptr, PreFaderTap* panned = nullptr, PreFaderTap* positions = nullptr) noexcept;
 
@@ -300,7 +458,59 @@ namespace gnubase::engine
 		Ramp m_pan;
 		Ramp m_panLeft;
 		Ramp m_panRight;
-		Ramp m_audible; // 1 - mute
+		Ramp m_audible;                                       // 1 - mute
+		std::array<Ramp, g_surroundFields.size()> m_surround; // the panner's and decoder's settings (g_stripEvents)
+		uint8_t m_objectZones = g_objectZonesAll;             // the Object Mode's settings (p. 854), from g_stripEvents
+		bool m_speakerSnap = false;
+		double m_objectSize = 0.0;
+		// The destination speakers' states that the gains were last worked out for: while Object Mode is on and when
+		// they change, the gains glide over g_faderSmoothing frames (reference manual pp. 829, 854).
+		SpeakerStates m_states;
+		bool m_statesPrimed = false;
+		SurroundGains m_gains{};
+		SurroundGains m_gainStart{};
+		SurroundGains m_gainTarget{};
+		uint32_t m_gainRampLength = 0;
+		uint32_t m_gainRampDone = 0;
+		bool m_gainsPrimed = false;
+		uint32_t m_smoothing = 0;
+		double m_sampleRate = 0.0;
+		// The decoder's LFE low-pass, a two-pole Butterworth at 80 Hz over the sum of the non-LFE channels.
+		float m_lfeB0 = 0.0f;
+		float m_lfeB1 = 0.0f;
+		float m_lfeB2 = 0.0f;
+		float m_lfeA1 = 0.0f;
+		float m_lfeA2 = 0.0f;
+		float m_lfeZ1 = 0.0f;
+		float m_lfeZ2 = 0.0f;
+		// The decoder's Front Focus matrix and the settings it was last worked out for, gliding from m_focusFrom to
+		// m_focusTo. Worked out only when a focus setting changes, off the frame loop.
+		RotationGains m_focusFrom{};
+		RotationGains m_focusTo{};
+		uint32_t m_focusDone = 0;
+		uint32_t m_focusLength = 0;
+		uint32_t m_focusRamp = 0;
+		bool m_focusDirty = false;
+		double m_focusAzimuth = 0.0;
+		double m_focusElevation = 0.0;
+		double m_focusSize = 90.0;
+		double m_focusOffFocus = -6.0;
+		double m_focusFollowHead = 0.0;
+		double m_focusHeadYaw = 0.0;
+		double m_focusHeadPitch = 0.0;
+		double m_focusHeadRoll = 0.0;
+		// The decoder's rotation matrix and the head tracking orientation it was last worked out for, identity before
+		// the first turn, gliding from m_rotationFrom to m_rotationTo as the focus matrix does.
+		RotationGains m_rotationFrom{};
+		RotationGains m_rotationTo{};
+		uint32_t m_rotationDone = 0;
+		uint32_t m_rotationLength = 0;
+		uint32_t m_rotationRamp = 0;
+		bool m_rotationDirty = false;
+		bool m_rotationUsed = false;
+		double m_trackingYaw = 0.0;
+		double m_trackingPitch = 0.0;
+		double m_trackingRoll = 0.0;
 	};
 
 	// A note per MIDI channel and pitch, as channel * 128 + pitch.
@@ -384,12 +594,13 @@ namespace gnubase::engine
 		std::array<ParameterRamp, g_sendControls> sendLevels;
 		StripSections sections;
 		std::shared_ptr<ChannelFader> fader = std::make_shared<ChannelFader>();
-		// An input or output bus's fader, as a linear gain: the bus node's BusStrip glides along it, and it keeps
-		// across graph rebuilds, so a bus.set volume while playing ramps instead of jumping. It starts at unity gain
-		// (0 dB), so a bus's first graph doesn't fade in from silence.
-		ParameterRamp busVolume{1.0, 1.0, 1.0, 0, 0};
-		ChannelSections busSections; // audio thread: the settings the last bus graph took over
-		bool busSectionsSet = false;
+		// Command thread: the binaural decoder's delay lines of the last graph that had any, handed to a new graph
+		// when the filters have the same components and taps so that the convolution goes on without a gap.
+		std::shared_ptr<BinauralState> binauralState;
+		// Audio thread: an input or output bus's fader, as a linear gain. The bus node's BusStrip glides along it, and
+		// it keeps across graph rebuilds, so a bus.set volume while playing ramps instead of jumping. -1 before the
+		// bus's first block, which takes the volume at once (#2950).
+		ParameterRamp busVolume{-1.0, -1.0, -1.0, 0, 0};
 		// Command thread: once processing is used in this project, keep graph capture even after defaults return,
 		// so a recording keeps the same feed while gain ramps and filter tails finish.
 		bool busGraphCapture = false;
@@ -405,6 +616,15 @@ namespace gnubase::engine
 		// Audio thread: the fader's automation events of the block, from a channel's source node to its fader node
 		// when plugin slots are between them; the source node always runs first.
 		graph::EventBuffer faderEvents{graph::g_maxEventsPerBlock};
+		// Audio thread: what the channel's instrument played, carried with the audio from a chain that runs ahead
+		// for midi.capture (#3209). No room before the channel's first such graph.
+		graph::EventBuffer prefetchedPlayed;
+		// Audio thread: the modulation events for the source (the instrument's own parameters) that a follower
+		// hearing its own track made in the last block. The modulators that don't take the track's own audio run
+		// before the source and their events for it go with this block; only such a follower's come with the next
+		// one (ChannelStrip::process), a fixed delay of one block, which the device's block size fixes for the graph.
+
+		graph::EventBuffer modulatedSource{graph::g_maxEventsPerBlock};
 		// Audio thread: the automation events of the block for the plugins in the slots, from the source node to the
 		// slot nodes (SlotStrip), keyed by the slot's index in the program that plays.
 		graph::EventBuffer pluginEvents{graph::g_maxEventsPerBlock};
@@ -423,6 +643,11 @@ namespace gnubase::engine
 		// sostenuto, hold 2) on each MIDI channel, which a mute releases where it is down (above 0 in MIDI 1.0) and
 		// unmuting sets again, also a continuous pedal's half pedal; and what the mute dropped, which unmuting sends.
 		bool midiMuted = false;
+		// Audio thread, MIDI tracks: whether the last block silenced the track because it is soloed out or disabled
+		// (AutomationPlayer::quietNow), which its strip does as a mute, and per pedal the MIDI channels where that
+		// released it: chased when the track is heard again after playback moved or ran.
+		bool midiSilenced = false;
+		std::array<uint16_t, 3> midiQuietPedals{};
 		std::array<bool, g_midiNotes> midiHeld{};
 		graph::EventBuffer midiRoutedHeld{g_midiNotes}; // notes on ports, retaining their output for mute's note-offs
 		std::array<std::array<uint32_t, 3>, 16> midiPedals{};
@@ -441,31 +666,48 @@ namespace gnubase::engine
 		// Whether the channel's strip processed a block, written by the audio thread: a send that gets a destination
 		// after that glides in from silence (AudioEngine::attachStrips).
 		std::atomic<bool> played{false};
+		// The channel's format converter's filters' states (#188), across graph rebuilds, as its binaural ones, and the
+		// gains it glides from one graph's to the next, which the graph that plays keeps as its own.
+		std::shared_ptr<downmix::FilterStates> converter;
+		std::shared_ptr<ConverterGains> converterGains;
 		// Two gains per send number, so that a send that moves to another destination glides out of the old one while
 		// it glides into the new one. gain: the send node's gain after the last block (SendStrip), -1 before the
 		// first, written by the audio thread; the command thread keeps a node that went on gliding out while it is
-		// above 0. destination and preFader: the command thread's, what the node of the last graph had, 0 if none.
+		// above 0. destination, sideChainInput and preFader: the command thread's, what the node of the last graph had,
+		// 0 if none.
 		struct SendGain
 		{
 			std::atomic<float> gain{-1.0f};
 			ObjectId destination = 0;
+			uint32_t sideChainInput = 0; // and which of the destination's side-chain inputs, when it is a plugin (#74)
 			bool preFader = false;
 			bool on = false;     // audio thread: whether the last processed block's send was switched on
 			bool preTap = false; // audio thread: the last audible tap, retained while this destination fades out
 			bool quiet = false;  // audio thread: the last block's solo/disable gate for the unattenuated pre tap
 		};
 		std::array<std::array<SendGain, 2>, g_maxSends> sends;
+		struct CueGain
+		{
+			std::atomic<float> gain{-1.0f}; // audio thread: the send's gain after the last block, -1 before the first
+			PannerRamps panners;            // audio thread only, across graph rebuilds
+			// The cue send's format converter's filters' states and gains (#188), across graph rebuilds, as the
+			// channel's.
+			std::shared_ptr<downmix::FilterStates> converter;
+			std::shared_ptr<ConverterGains> converterGains;
+		};
+		std::array<CueGain, g_maxCueMixes> cueSends;
 		struct SendPan
 		{
-			RenderSend settings;                // command thread only; each graph copies its settings
-			std::array<ParameterRamp, 3> ramps; // audio thread only, across graph rebuilds
+			RenderSend settings; // command thread only; each graph copies its settings
+			PannerRamps ramps;   // audio thread only, across graph rebuilds
 		};
 		std::array<std::array<SendPan, 2>, g_maxSends> sendPanners;
 		uint64_t sendsProject = 0; // the command thread's: the project of the destinations (RenderSnapshot::opened)
 		// The gains of the side-chain sources (#74) of the slots on this channel, by the slot's index times
 		// g_maxSideChainSources plus the source's index in the slot; the hosted instrument slot uses the index
-		// g_maxSlots.
-		std::array<SendGain, (g_maxSlots + 1) * g_maxSideChainSources> sideChainSends;
+		// g_maxSlots. A modulator's side-chain sources (#187) come after those, by the modulator's place among the
+		// channel's times g_maxSideChainSources plus the source's index.
+		std::array<SendGain, (g_maxSlots + 1 + g_maxModulators) * g_maxSideChainSources> sideChainSends;
 	};
 
 	// A channel's audio before its fader, after the strip's sections, for its pre-fader sends: the channel's strip
@@ -491,12 +733,14 @@ namespace gnubase::engine
 
 	// Where mixdown.export's point takes a channel's audio from inside its strip (docs/features/render-in-place.md):
 	// what its source plays, before the pre section and the plugin slots; after the slots, before the strip's other
-	// sections; after those, before the fader; or after the panner, without the fader and the mute.
+	// sections; after those, before the fader; after the fader and the mute, before the panner; or after the panner,
+	// without the fader and the mute.
 	enum class RenderPoint : uint8_t
 	{
 		Source,
 		Inserts,
 		Strip,
+		Fader,
 		Panner,
 	};
 
@@ -517,6 +761,9 @@ namespace gnubase::engine
 		WhileRecording,     // while the transport records
 		TapeMachine,        // while it stands or records, not while it only plays
 	};
+
+	// The mode that a value of the user setting audio.autoMonitoring names.
+	AutoMonitoring autoMonitoringFromName(const std::string& name);
 
 	// The user setting meter.position: where the channel meters measure (reference manual p. 467).
 	enum class MeterPosition : uint8_t
@@ -559,11 +806,12 @@ namespace gnubase::engine
 	public:
 		// lookAhead: the strip's limiter is on or its automation plays, so its look-ahead counts in the latency (see
 		// StripSections). slots: the processors of the channel's slot nodes, top to bottom, none while a plugin isn't
-		// ready; only compared, so that new plugins get every automation value. slotIds: the slots' ids in the same
-		// order, those of this strip's program, whose SlotStrips have their index in it.
+		// ready, so that new plugins get every automation value and modulators follow what a plugin changes itself
+		// (graph::Processor::settingsSerial). slotIds: the slots' ids in the same order, those of this strip's
+		// program, whose SlotStrips have their index in it.
 		ChannelStrip(std::shared_ptr<ChannelState> state, std::shared_ptr<graph::Processor> source,
 			Panning panning = {}, std::optional<Monitoring> monitoring = std::nullopt, bool silent = false,
-			StripPart part = StripPart::Whole, bool lookAhead = false, std::vector<const void*> slots = {},
+			StripPart part = StripPart::Whole, bool lookAhead = false, std::vector<const graph::Processor*> slots = {},
 			std::vector<ObjectId> slotIds = {});
 
 		void process(const graph::ProcessContext& context) noexcept override;
@@ -600,6 +848,8 @@ namespace gnubase::engine
 		{
 			m_render = std::move(tap);
 			m_renderPoint = point;
+			if (m_render && point == RenderPoint::Fader)
+				tapPostFader(m_render->channels());
 		}
 		// Command thread, before the graph compiles: where the strip measures the channel's meter; channels: the
 		// channel's own, which PostFader measures.
@@ -613,8 +863,8 @@ namespace gnubase::engine
 		// chases the track with the others. It learns from it which pedals are down; where the track is muted at the
 		// position playback lands, by its button or its mute lane, its mute keeps the values for unmuting.
 		void chaseFrom(std::shared_ptr<const graph::EventBuffer> chased) { m_chased = std::move(chased); }
-		// Command thread, before the graph compiles, MIDI tracks: the kinds of controller events its channel sends
-		// again when it is heard again after playback moved while it was silent (channelChaseKinds, as
+		// Command thread, before the graph compiles, MIDI and instrument tracks: the kinds of controller events its
+		// channel sends again when it is heard again after playback moved while it was silent (channelChaseKinds, as
 		// chaseKindEvent), and the sequencer whose chase settings the one that chases the track has. In that block,
 		// that sequencer chases those kinds after the channel's values, so the strip forgets what its mute dropped of
 		// those it chases (AutomationPlayer::heardAgain).
@@ -623,19 +873,36 @@ namespace gnubase::engine
 			m_channelKinds = std::move(kinds);
 			m_chaser = std::move(chaser);
 		}
+		// Command thread, once the graph compiled and before it plays, on the strip that runs the source: how late the
+		// channel's audio is where its automation applies (AutomationDelays, whose frames each block sets).
+		void delayAutomation(const AutomationDelays& delays);
+		// Audio thread, at a chain's restart in the device's block, after it is claimed: a MIDI reset's, which a
+		// prefetch thread may have taken on a block that was thrown away (#3209).
+		void resetMidi() noexcept override;
+		// Command thread, after prepare: what the sections before the fader add to latency.
+		uint32_t sectionsLatency() const;
+		bool readyAhead(const graph::TransportBlock& transport) const noexcept override
+		{
+			return !m_source || m_source->readyAhead(transport);
+		}
+		// The graph brings the aligned clip audio on a separate input, independent of the monitor gain.
+		void mixesClips(bool enabled) { m_mixesClips = enabled; }
 		// Command thread, before the graph compiles, MIDI tracks: the project the strip's track is in
 		// (RenderSnapshot::opened). The first strip of another project on the channel's state forgets what the old
 		// track's mute kept and releases the pedals it had down (ChannelState::midiProject).
 		void playsProject(uint64_t opened) { m_project = opened; }
 		// Command thread, before the graph compiles: the strip runs a MIDI track's source, whose mute mutes the
 		// track's events (muteMidi). It gets room for the values that the automation sends again in a block, which
-		// only such a strip reads. output is this graph's destination channel (0 for none), so automation received
-		// before the graph can't consume a reroute before its destination can receive the values.
+		// only such a strip reads. output is this graph's destination channel (0 for none), so that the values go
+		// out again with a new destination, also where the automation is unchanged.
 		void playsMidiTrack(ObjectId output = 0)
 		{
 			m_midiOutput = output;
 			m_sentAgain = graph::EventBuffer(graph::g_maxEventsPerBlock);
 		}
+		// Command thread, before the graph compiles, on the strip of a MIDI track's send to another instrument track:
+		// the send's ProcessEvent::send. Silencing the track ends what the send holds there, not what others do.
+		void playsSend(uint32_t send) { m_send = send; }
 		// Command thread, before the graph compiles: the instrument channel of an instrument track or standalone
 		// return, if it is the strip's source, whose note-ons and controllers light the channel's MIDI activity
 		// (ChannelState::midiActivity).
@@ -660,19 +927,23 @@ namespace gnubase::engine
 		void muteMidi(graph::EventBuffer& out, const graph::TransportBlock& transport) noexcept;
 		// A MIDI track's meter: the velocity of the loudest note that sounds, frame by frame, 127 as 1.
 		void meterMidi(const graph::ProcessContext& context) noexcept;
-		// The MIDI activity of what the instrument played in the block (ChannelState::midiActivity).
-		void noteMidiActivity(const graph::EventBuffer& played, uint32_t frames) noexcept;
+		// The MIDI activity of what the instrument played in the block (ChannelState::midiActivity). With meters, a
+		// block that runs ahead: the value goes there to publish when the block plays (#3209).
+		void noteMidiActivity(const graph::EventBuffer& played, uint32_t frames, MeterPublication* meters) noexcept;
 		std::shared_ptr<ChannelState> m_state;
 		std::shared_ptr<const InstrumentChannel> m_instrument; // see playsInstrument
 		std::shared_ptr<graph::Processor> m_source;
 		Panning m_panning;
 		std::optional<Monitoring> m_monitoring;
+		bool m_mixesClips = false;
+		std::unique_ptr<std::array<graph::TransportSegment, TransportHistory::g_capacity>> m_instrumentSegments;
 		bool m_silent = false;
 		StripPart m_part = StripPart::Whole;
 		bool m_lookAhead = false;
-		std::vector<const void*> m_processors; // the source and the slots' plugins
-		std::vector<ObjectId> m_slots;         // the slots' ids
-		uint32_t m_smoothing = 0;              // g_faderSmoothing in frames
+		std::vector<const graph::Processor*> m_plugins; // the source and the slots' plugins
+		std::vector<const void*> m_processors;          // the same, for AutomationPlayer::play
+		std::vector<ObjectId> m_slots;                  // the slots' ids
+		uint32_t m_smoothing = 0;                       // g_faderSmoothing in frames
 		double m_sampleRate = 48000.0;
 		graph::EventBuffer m_sourceEvents;
 		graph::EventBuffer m_faderEvents;
@@ -680,6 +951,7 @@ namespace gnubase::engine
 		// The events of m_sourceEvents that the automation sent again in this block (AutomationPlayer::play), which a
 		// MIDI track's mute lets go before what it kept; no room on other strips (playsMidiTrack).
 		graph::EventBuffer m_sentAgain;
+		AutomationDelays m_delays;          // see delayAutomation
 		std::shared_ptr<PreFaderTap> m_tap; // or none, without pre-fader sends
 		std::shared_ptr<PreFaderTap> m_sendLevels;
 		bool m_chaseSendLevels = false;        // a new tap's first nonempty block chases only send lanes
@@ -694,6 +966,7 @@ namespace gnubase::engine
 		std::shared_ptr<const MidiSequencer> m_chaser;
 		uint64_t m_project = 0;                        // see playsProject
 		ObjectId m_midiOutput = 0;                     // this graph's MIDI destination (playsMidiTrack)
+		uint32_t m_send = 0;                           // see playsSend
 		std::vector<float> m_midiLevel;                // a block of meterMidi's levels, on a MIDI track's strip
 		std::shared_ptr<SoundPortEvents> m_soundPorts; // see playsSoundPorts
 	};
@@ -723,7 +996,7 @@ namespace gnubase::engine
 		void pan(RenderSend settings, Panning panning, std::shared_ptr<PreFaderTap> positions)
 		{
 			m_settings = settings;
-			m_panning = panning;
+			m_panning = std::move(panning);
 			m_positions = settings.linkPan ? std::move(positions) : nullptr;
 		}
 		void process(const graph::ProcessContext& context) noexcept override;
@@ -749,6 +1022,59 @@ namespace gnubase::engine
 		std::shared_ptr<PreFaderTap> m_controls;
 		bool m_audible = true;
 		bool m_fading = false;
+	};
+
+	// The processor of an automated direct routing destination (graph::NodeKind::DirectRoute, reference manual
+	// p. 493): the channel's or the output bus's output, which is its input, scaled by the slot's switch, which the
+	// source or bus strip writes into the controls.
+	class DirectRouteSwitch : public graph::Processor
+	{
+	public:
+		DirectRouteSwitch(std::shared_ptr<PreFaderTap> controls, size_t slot)
+			: m_controls(std::move(controls)), m_control(static_cast<int>(g_directRouteControls + slot))
+		{
+		}
+		void process(const graph::ProcessContext& context) noexcept override
+		{
+			const float* on = m_controls->channel(m_control);
+			for (int c = 0; c < context.channels; ++c)
+				for (uint32_t frame = 0; frame < context.frames; ++frame)
+					context.audio[c][frame] *= on[frame];
+		}
+
+	private:
+		std::shared_ptr<PreFaderTap> m_controls;
+		int m_control = 0;
+	};
+
+	// The processor of a cue send node (#1865, graph::NodeKind::CueSend): its tap is immediately before or after the
+	// fader, before the channel panner and post-fader inserts. It scales it by the cue send's gain, gliding from the
+	// gain of the last block, which the channel's state keeps across graphs by cue slot, and pans it for its cue mix's
+	// format, or converts it into that one where the channel is wider than the cue mix (#188, p. 831).
+	class CueSendStrip : public graph::Processor
+	{
+	public:
+		CueSendStrip(std::shared_ptr<ChannelState> state, size_t slot, float gain, std::shared_ptr<PreFaderTap> tap,
+			Panner panner, PanLaw law, double pan, SurroundPan surround, ChannelFormat output, SpeakerStates speakers,
+			std::shared_ptr<const ConverterMatrix> converter = nullptr);
+
+		void process(const graph::ProcessContext& context) noexcept override;
+
+	protected:
+		void prepare(double sampleRate, uint32_t maxFrames) override;
+
+	private:
+		std::shared_ptr<ChannelState> m_state;
+		size_t m_slot = 0;
+		float m_gain = 0.0f;
+		std::shared_ptr<PreFaderTap> m_tap;
+		Panning m_panning;
+		double m_pan = 0.0;
+		SurroundPan m_surround;
+		uint32_t m_smoothing = 0;
+		// The cue send's format converter, where it takes the place of its panner (#188), and the filters' states.
+		std::shared_ptr<const ConverterMatrix> m_converter;
+		std::shared_ptr<downmix::FilterStates> m_converterState;
 	};
 
 	// The processor of a side-chain source's node (#74, graph::NodeKind::Send): a source after the channel's fader
@@ -781,7 +1107,7 @@ namespace gnubase::engine
 
 		void process(const graph::ProcessContext& context) noexcept override
 		{
-			m_state->meter.process(context.audio, context.channels, context.frames, m_sampleRate);
+			m_state->meter.process(context.audio, context.channels, context.frames, m_sampleRate, context.meters);
 		}
 
 	protected:
@@ -792,38 +1118,65 @@ namespace gnubase::engine
 		double m_sampleRate = 48000.0;
 	};
 
-	// An input or output bus's sections, fader and meter (#636). Settings belong to this graph; the DSP and ramps
-	// stay in ChannelState. Only changed values are sent on its first block, so another graph doesn't restart them.
+	// An input or output bus's sections, fader and meter (#636). The DSP, its ramps and the automation that plays the
+	// sections' settings and lanes (busAutomation, #2339) stay in ChannelState, so another graph doesn't restart them.
 	// The meter measures after the pre section with MeterPosition::Input, else after the fader: a bus has no panner.
+	// lookAhead: the limiter's look-ahead counts in the bus's latency, while it is on or a lane could turn it on.
+	// An output bus with plugin slots (#2911) has two of them, as a channel has two ChannelStrips: StripPart::Source,
+	// with the slots, plays the automation and runs the pre section; StripPart::Fader the rest.
 	class BusStrip : public graph::Processor
 	{
 	public:
-		BusStrip(std::shared_ptr<ChannelState> state, double volume, const ChannelSections& sections = {},
-			MeterPosition meterPosition = MeterPosition::PostPanner);
+		BusStrip(std::shared_ptr<ChannelState> state, bool lookAhead = false,
+			MeterPosition meterPosition = MeterPosition::PostPanner, StripPart part = StripPart::Whole,
+			std::vector<const void*> plugins = {}, std::vector<ObjectId> slots = {});
 		void process(const graph::ProcessContext& context) noexcept override;
-		uint32_t latency() const override { return m_state->sections.latency(m_values.limiter.on); }
+		uint32_t latency() const override
+		{
+			return m_part == StripPart::Source ? 0 : m_state->sections.latency(m_lookAhead);
+		}
+		// Command thread, once the graph compiled and before it plays: how late the audio reaches the bus's
+		// sections, slots and direct routing switches, by which their automation follows the transport.
+		void delayAutomation(const AutomationDelays& delays) { m_delays = delays; }
+		// The bus's node measures after the post-fader slots instead (MeterStrip).
+		void leaveMeter() { m_metered = false; }
+		// Command thread, before the graph compiles: where the bus writes its direct routing switches in every block,
+		// for the gates of its destinations (DirectRouteSwitch), which run after it. Not for StripPart::Fader, which
+		// plays no automation.
+		const std::shared_ptr<PreFaderTap>& tapSwitches()
+		{
+			if (!m_switches)
+				m_switches = std::make_shared<PreFaderTap>(static_cast<int>(g_sendControls));
+			return m_switches;
+		}
 
 	protected:
 		void prepare(double sampleRate, uint32_t maxFrames) override;
 
 	private:
 		std::shared_ptr<ChannelState> m_state;
-		double m_volume = 0.0; // dB
-		ChannelSections m_values;
+		bool m_lookAhead = false;
+		AutomationDelays m_delays; // see delayAutomation
 		MeterPosition m_meterPosition = MeterPosition::PostPanner;
-		graph::EventBuffer m_settings; // compiled off the audio thread, pre gain as a linear gain
-		graph::EventBuffer m_changes;  // the changed values, played once by this graph
+		StripPart m_part = StripPart::Whole;
+		bool m_metered = true;
+		graph::EventBuffer m_sourceEvents;     // the automation's events for a source, which a bus has none of
+		std::vector<const void*> m_processors; // no source, then the slots' plugins, for the automation (ChannelStrip)
+		std::vector<ObjectId> m_slots;
 		double m_sampleRate = 48000.0;
 		uint32_t m_smoothing = 0;
-		bool m_set = false;
+		std::shared_ptr<PreFaderTap> m_switches; // see tapSwitches; none without automated switches
+		bool m_chaseSwitches = true;             // until the first block, whose tap needs the switches' values
 	};
 
 	// The processor of a channel's listen node (graph::NodeKind::Listen): it glides the channel's output over a block
-	// from the gain of the last block to 1 while the channel listens, to 0 once it stopped.
+	// from the gain of the last block to 1 while the channel listens, to 0 once it stopped. With a tap (listenMode
+	// pfl), it reads the channel's pre-fader tap instead of the channel's output, which the graph connects by events.
 	class ListenStrip : public graph::Processor
 	{
 	public:
-		ListenStrip(std::shared_ptr<ChannelState> state, bool listens) : m_state(std::move(state)), m_listens(listens)
+		ListenStrip(std::shared_ptr<ChannelState> state, bool listens, std::shared_ptr<PreFaderTap> tap = nullptr)
+			: m_state(std::move(state)), m_listens(listens), m_tap(std::move(tap))
 		{
 		}
 
@@ -832,10 +1185,11 @@ namespace gnubase::engine
 	private:
 		std::shared_ptr<ChannelState> m_state;
 		bool m_listens = false;
+		std::shared_ptr<PreFaderTap> m_tap;
 	};
 
-	// The processor of a plugin slot node on a channel (graph::NodeKind::PluginSlot): the slot's plugin, with the
-	// automation events that the channel's source node played for it in this block added to its events.
+	// The processor of a plugin slot node (graph::NodeKind::PluginSlot): the slot's plugin, with the
+	// automation events that the channel's or bus's source node played for it in this block added to its events.
 	class SlotStrip : public graph::Processor
 	{
 	public:

@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Audio Connections (#108), driven through the app's automation API.
+#include "engine/engine.h"
+#include "engine/plugins/pluginmanager.h"
+#ifndef GNUBASE_NO_TEST_PLUGINS
+#include "pluginhost/testformat.h"
+#endif
 #include "ui/mixer.h"
 #include "uiapp.h"
 
@@ -8,7 +13,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -54,7 +61,7 @@ namespace
 	void open(test::UiApp& app)
 	{
 		app.appUi().showProject();
-		app.ui().key(std::nullopt, "F4");
+		app.keys().run("dialog.audioConnections", Json::object(), app.main(), nullptr);
 		REQUIRE(app.waitUntil([&app] { return elements(app, "#audio-connections").size() == 1; }));
 		app.shell().step(std::chrono::milliseconds(0));
 	}
@@ -126,7 +133,7 @@ TEST_CASE("Audio Connections adds, renames and removes busses and sets the Main 
 	click(app, "#connections-close");
 	REQUIRE(app.waitUntil([&app] { return elements(app, "#audio-connections").empty(); }));
 	// Reopening subscribes once and keeps showing changes from another client.
-	app.ui().key(std::nullopt, "F4");
+	app.keys().run("dialog.audioConnections", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&app] { return elements(app, "#audio-connections").size() == 1; }));
 	app.call("bus.add", {{"direction", "input"}});
 	REQUIRE(app.waitUntil([&app] { return elements(app, ".connection-bus").size() == 2; }));
@@ -171,6 +178,149 @@ TEST_CASE("Audio Connections maps speaker ports and follows missing, hidden and 
 	REQUIRE(app.waitUntil([&app] { return elements(app, ".connection-bus").size() == 2; }));
 }
 
+TEST_CASE("Audio Connections lists cue mixes with the busses in the device port menu", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	app.call("audio.setDevice", {{"outputChannels", 4}});
+	open(app);
+	click(app, "#connections-outputs");
+	const std::string port = ".connection-bus .bus-port[speaker='1']";
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, port) == "Output 1 [Stereo Out]"; }));
+	const Json ports = Json::array({"Output 1", "Output 3"});
+	app.call("cue.add", {{"name", "Vocals"}, {"ports", ports}});
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, port) == "Output 1 [Stereo Out] [Vocals]"; }));
+	app.call("cue.set", {{"slot", 1}, {"name", "Drums"}});
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, port) == "Output 1 [Stereo Out] [Drums]"; }));
+	for (int cue = 2; cue <= 4; ++cue)
+		app.call("cue.add", {{"ports", ports}});
+	REQUIRE(
+		app.waitUntil([&] { return test::selectedOption(app, port) == "Output 1 [Stereo Out] [Drums] [Cue 2] (+2)"; }));
+	for (int cue = 1; cue <= 4; ++cue)
+		app.call("cue.remove", {{"slot", cue}});
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, port) == "Output 1 [Stereo Out]"; }));
+}
+
+TEST_CASE("Audio Connections adds, names, formats, connects and removes cue mixes on the Control Room page", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	app.call("audio.setDevice", {{"outputChannels", 6}});
+	open(app);
+	click(app, "#connections-cues");
+	settle(app);
+	const auto cues = [&app] { return app.call("project.get").at("cueMixes"); };
+	const auto cueRow = [](int slot) { return ".connection-cue[cue='" + std::to_string(slot) + "']"; };
+	const auto rows = [&app] { return elements(app, ".connection-cue").size(); };
+	CHECK(elements(app, ".connection-bus").empty());
+	CHECK(elements(app, "#connections-add")[0].at("visible") == false);
+	CHECK(elements(app, "#connections-remove-selected")[0].at("visible") == false);
+	click(app, "#connections-add-cue");
+	REQUIRE(app.waitUntil([&] { return rows() == 1; }));
+	CHECK(cues()[0].at("format") == "stereo");
+	CHECK(cues()[0].at("ports").empty()); // laying out the port lists doesn't connect it
+
+	type(app, cueRow(1) + " .bus-name", "Singer <1>");
+	app.ui().key(std::nullopt, "Return");
+	REQUIRE(app.waitUntil([&] { return cues()[0].at("name") == "Singer <1>"; }));
+	settle(app);
+	choose(app, cueRow(1) + " .bus-port[speaker='2']", "Output 4");
+	REQUIRE(app.waitUntil([&] { return cues()[0].at("ports") == Json::array({"", "Output 4"}); }));
+	settle(app);
+	choose(app, cueRow(1) + " .bus-port[speaker='1']", "Output 3");
+	REQUIRE(app.waitUntil([&] { return cues()[0].at("ports") == Json::array({"Output 3", "Output 4"}); }));
+	settle(app);
+	CHECK(test::selectedOption(app, cueRow(1) + " .bus-port[speaker='1']") == "Output 3 [Singer <1>]");
+	choose(app, cueRow(1) + " .cue-format", "mono");
+	REQUIRE(app.waitUntil([&] { return cues()[0].at("format") == "mono"; }));
+	CHECK(cues()[0].at("ports").empty());
+	REQUIRE(app.waitUntil([&] { return elements(app, cueRow(1) + " .bus-port").size() == 1; }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return elements(app, cueRow(1) + " .bus-port").size() == 2; }));
+
+	// Up to eight; another client's cue mixes show too.
+	for (int cue = 2; cue <= 7; ++cue)
+		app.call("cue.add");
+	REQUIRE(app.waitUntil([&] { return rows() == 7; }));
+	click(app, "#connections-add-cue");
+	REQUIRE(app.waitUntil([&] { return rows() == 8; }));
+	CHECK(elements(app, "#connections-add-cue")[0].at("attributes").contains("disabled"));
+	click(app, "#connections-collapse");
+	settle(app);
+	CHECK(elements(app, ".connection-cue.collapsed").size() == 8);
+	click(app, cueRow(1) + " .bus-remove");
+	REQUIRE(app.waitUntil([&] { return rows() == 7; }));
+	CHECK(cues()[0].at("slot") == 2);
+	CHECK(!elements(app, "#connections-add-cue")[0].at("attributes").contains("disabled"));
+	click(app, "#connections-outputs");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-bus").size() == 1; }));
+	CHECK(elements(app, "#connections-add-cue")[0].at("visible") == false);
+}
+
+TEST_CASE("Audio Connections stores, applies and removes presets of the control room's channels", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	app.call("audio.setDevice", {{"outputChannels", 6}});
+	open(app);
+	click(app, "#connections-cues");
+	settle(app);
+	const auto room = [&app] { return app.call("controlRoom.get"); };
+	const auto presets = [&app] { return app.call("controlRoom.presets").at("presets"); };
+	CHECK(elements(app, "#room-preset").size() == 1);
+	CHECK(test::selectedOption(app, "#room-preset") == "Select Preset");
+	CHECK(elements(app, "#room-preset-remove")[0].at("attributes").contains("disabled"));
+
+	// A monitor on outputs 3 and 4, stored as a preset.
+	app.call("controlRoom.addChannel", {{"type", "monitor"}, {"ports", {"Output 3", "Output 4"}}});
+	app.call("controlRoom.set", {{"enabled", true}});
+	REQUIRE(app.waitUntil([&] { return !elements(app, ".connection-room[room='monitor1']").empty(); }));
+	type(app, "#room-preset-name", "Studio <A>");
+	click(app, "#room-preset-save");
+	REQUIRE(app.waitUntil([&app] { return test::selectedOption(app, "#room-preset") == "Studio <A>"; }));
+	CHECK(!elements(app, "#room-preset-remove")[0].at("attributes").contains("disabled"));
+	CHECK(presets().size() == 1);
+
+	// Another monitor position, stored as a second preset.
+	app.call("controlRoom.setChannel", {{"type", "monitor"}, {"number", 1}, {"ports", {"Output 5", "Output 6"}}});
+	REQUIRE(
+		app.waitUntil([&] { return room().at("monitors")[0].at("ports") == Json::array({"Output 5", "Output 6"}); }));
+	type(app, "#room-preset-name", "Studio B");
+	click(app, "#room-preset-save");
+	REQUIRE(app.waitUntil([&app] { return test::selectedOption(app, "#room-preset") == "Studio B"; }));
+	CHECK(presets().size() == 2);
+
+	// Choosing the first one brings its ports back, and the page shows them.
+	choose(app, "#room-preset", "Studio <A>");
+	REQUIRE(
+		app.waitUntil([&] { return room().at("monitors")[0].at("ports") == Json::array({"Output 3", "Output 4"}); }));
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json port = elements(app, ".connection-room[room='monitor1'] .bus-port[speaker='1']");
+			return !port.empty() &&
+				test::selectedOption(app, ".connection-room[room='monitor1'] .bus-port[speaker='1']") ==
+				"Output 3 [Monitor 1]";
+		}));
+
+	// Apply keeps applying the selected preset; Remove deletes it and clears the selection.
+	app.call("controlRoom.setChannel", {{"type", "monitor"}, {"number", 1}, {"ports", {"Output 1", "Output 2"}}});
+	REQUIRE(
+		app.waitUntil([&] { return room().at("monitors")[0].at("ports") == Json::array({"Output 1", "Output 2"}); }));
+	click(app, "#room-preset-apply");
+	REQUIRE(
+		app.waitUntil([&] { return room().at("monitors")[0].at("ports") == Json::array({"Output 3", "Output 4"}); }));
+	click(app, "#room-preset-remove");
+	REQUIRE(app.waitUntil([&app] { return test::selectedOption(app, "#room-preset") == "Select Preset"; }));
+	CHECK(elements(app, "#room-preset-remove")[0].at("attributes").contains("disabled"));
+	CHECK(presets().size() == 1);
+	CHECK(presets()[0].at("name") == "Studio B");
+
+	// Another client's presets show too, and the row is the Control Room page's only.
+	app.call("controlRoom.savePreset", {{"name", "Studio C"}});
+	REQUIRE(app.waitUntil([&app] { return test::selectOptions(app, "#room-preset").size() == 3; }));
+	click(app, "#connections-outputs");
+	REQUIRE(app.waitUntil([&app] { return elements(app, ".connection-bus").size() == 1; }));
+	CHECK(elements(app, "#room-preset")[0].at("visible") == false);
+}
+
 TEST_CASE("Audio Connections saves, applies and removes bus presets for each direction", "[ui]")
 {
 	test::UiApp app({1000, 700});
@@ -212,8 +362,7 @@ TEST_CASE("Audio Connections expands busses, reports errors and follows external
 				command.at("command") == "ui.refreshConnections";
 		}));
 	app.appUi().showProject();
-	click(app, "#menu-bar button[menu=studio-menu]");
-	click(app, "menuitem[command='window.audioConnections']");
+	app.keys().run("dialog.audioConnections", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&app] { return elements(app, "#audio-connections").size() == 1; }));
 	click(app, "#connections-collapse");
 	CHECK(elements(app, ".bus-port[speaker='1']")[0].at("visible") == true);
@@ -238,7 +387,7 @@ TEST_CASE("Audio Connections expands busses, reports errors and follows external
 		}));
 	// Bringing the existing dialog forward leaves a partially typed preset name alone.
 	type(app, "#bus-preset-name", "Unfinished");
-	app.keys().run("window.audioConnections", Json::object(), app.main(), nullptr);
+	app.keys().run("dialog.audioConnections", Json::object(), app.main(), nullptr);
 	CHECK(elements(app, "#audio-connections").size() == 1);
 	CHECK(elements(app, "#bus-preset-name")[0].at("value") == "Unfinished");
 }
@@ -317,6 +466,101 @@ TEST_CASE("Audio Connections Group Effect adds tracks and follows routing withou
 	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-group").size() == 1; }));
 	CHECK(app.call("project.get").at("tracks").size() == 2);
 }
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("Audio Connections Group/Effect lists offer each side-chain input of a plugin", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	app.engine().setRenderPluginFactory([](const std::string& plugin, uint32_t /*channels*/, plugin::Host& host)
+		{ return testformat::createTestPlugin(plugin, host); });
+	const auto registerPlugin = [&](const std::string& name, const std::string& display, const char* feature)
+	{
+		plugin::Descriptor descriptor;
+		descriptor.id = "test:" + name;
+		descriptor.format = "test";
+		descriptor.formatId = "org.gnubase.test." + name;
+		descriptor.name = display;
+		descriptor.vendor = "GNUbase";
+		descriptor.version = "1";
+		descriptor.features = {feature};
+		app.engine().pluginManager().noteLoaded({descriptor.id, "", "GNUbase"}, descriptor);
+	};
+	registerPlugin("twosidechains", "Ducker", "audio-effect");
+	registerPlugin("twosidechaininstrument", "Ducker Instrument", "instrument");
+	app.appUi().showProject();
+	const Json bass = app.call("track.add", {{"type", "audio"}, {"name", "Bass"}});
+	const Json group = app.call("track.add", {{"type", "group"}, {"name", "Group"}});
+	const Json keys = app.call("track.add", {{"type", "instrument"}, {"name", "Keys"}});
+	const uint64_t bassChannel = bass.at("channel").at("id").get<uint64_t>();
+	const uint64_t groupChannel = group.at("channel").at("id").get<uint64_t>();
+	const uint64_t keysChannel = keys.at("channel").at("id").get<uint64_t>();
+	app.call("channel.set", {{"channel", keysChannel}, {"instrument", "test:twosidechaininstrument"}});
+	const uint64_t slot = app.call("plugin.insert", {{"channel", bassChannel}, {"plugin", "test:twosidechains"}})
+							  .at("slot")
+							  .at("id")
+							  .get<uint64_t>();
+	open(app);
+	click(app, "#connections-groups");
+	const std::string row = groupRow(group.at("channel").at("id"));
+	const std::string selector = row + " .group-output";
+	REQUIRE(app.waitUntil([&] { return elements(app, row).size() == 1; }));
+	const auto optionText = [&](const std::string& value) -> std::string
+	{
+		for (const Json& option : test::selectOptions(app, selector))
+			if (option.at("value") == value)
+				return option.at("text").get<std::string>();
+		return {};
+	};
+	const auto selectedValue = [&]() -> std::string
+	{
+		for (const Json& option : test::selectOptions(app, selector))
+			if (option.at("selected").get<bool>())
+				return option.at("value").get<std::string>();
+		return {};
+	};
+	const std::string first = std::to_string(slot);
+	const std::string second = first + ":1";
+	const std::string keysFirst = std::to_string(keysChannel);
+	const std::string keysSecond = keysFirst + ":1";
+	// Not before the plugin's side-chain switch is on.
+	CHECK(optionText(first).empty());
+	CHECK(optionText(second).empty());
+	// An insert's side-chain switch offers each of its two inputs, and takes them away again.
+	app.call("plugin.set", {{"slot", slot}, {"sideChainEnabled", true}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return optionText(first) == "Bass / Ducker Side-Chain: Side-chain In" &&
+				optionText(second) == "Bass / Ducker Side-Chain: Second Side-chain";
+		},
+		std::chrono::seconds(30)));
+	app.call("plugin.set", {{"slot", slot}, {"sideChainEnabled", false}});
+	REQUIRE(app.waitUntil([&] { return optionText(first).empty() && optionText(second).empty(); }));
+	app.call("plugin.set", {{"slot", slot}, {"sideChainEnabled", true}});
+	REQUIRE(app.waitUntil([&] { return !optionText(second).empty(); }));
+	// Picking the second input routes the group there, and shows the selected entry.
+	choose(app, selector, second);
+	REQUIRE(app.waitUntil(
+		[&] { return channel(app, group.at("channel").at("id")).value("outputSideChainInput", 0U) == 1; }));
+	CHECK(channel(app, group.at("channel").at("id")).at("output") == slot);
+	CHECK(selectedValue() == second);
+	// Another client's changes show, both of the input and of the side-chain switch of a hosted instrument.
+	app.call("channel.set", {{"channel", groupChannel}, {"output", slot}, {"outputSideChainInput", 0}});
+	REQUIRE(app.waitUntil([&] { return selectedValue() == first; }));
+	app.call("channel.set", {{"channel", groupChannel}, {"output", slot}, {"outputSideChainInput", 1}});
+	REQUIRE(app.waitUntil([&] { return selectedValue() == second; }));
+	app.call("instrument.setSideChain", {{"channel", keysChannel}, {"sideChainEnabled", true}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return optionText(keysFirst) == "Keys Side-Chain: Side-chain In" &&
+				optionText(keysSecond) == "Keys Side-Chain: Second Side-chain";
+		},
+		std::chrono::seconds(30)));
+	app.call("instrument.setSideChain", {{"channel", keysChannel}, {"sideChainEnabled", false}});
+	REQUIRE(app.waitUntil([&] { return optionText(keysFirst).empty() && optionText(keysSecond).empty(); }));
+}
+#endif
 
 TEST_CASE("Audio Connections creates mapped child busses and refuses duplicate parent channels", "[ui]")
 {
@@ -532,4 +776,495 @@ TEST_CASE("child routing choices follow parent edges and qualify destinations", 
 	project = run("project.get", Json::object());
 	const auto feedback = ui::outputChoices(project, "group", group.get<uint64_t>());
 	CHECK(owns(feedback, sub) == feedback.end());
+}
+
+TEST_CASE("Audio Connections sets up, connects, measures and removes external effects", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	app.call("audio.setDevice", {{"inputChannels", 4}, {"outputChannels", 4}});
+	open(app);
+	click(app, "#connections-external");
+	settle(app);
+	CHECK(elements(app, "#connections-add")[0].at("visible") == false);
+	const auto effects = [&app] { return app.call("externalEffect.list").at("effects"); };
+
+	click(app, "#connections-add-external");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#add-bus.external").size() == 1; }));
+	CHECK(elements(app, "#add-bus-title")[0].at("text") == "Add External Effect");
+	const Json document = elements(app, "[data-i18n-help='help.dialog.addBus']");
+	REQUIRE(document.size() == 1);
+	CHECK(document[0].at("attributes").at("help").get<std::string>().find("hardware effect") != std::string::npos);
+	click(app, "#bus-create"); // it needs a name
+	CHECK(!elements(app, "#add-bus-message")[0].at("text").get<std::string>().empty());
+	type(app, "#bus-name", "Tank & <spring>");
+	choose(app, "#bus-format", "mono");
+	click(app, "#bus-create");
+	REQUIRE(app.waitUntil([&] { return effects().size() == 1; }));
+	CHECK(effects()[0].at("name") == "Tank & <spring>");
+	CHECK(effects()[0].at("sendPorts") == Json::array({""}));
+	CHECK(effects()[0].at("returnPorts") == Json({"", ""}));
+
+	const std::string row = ".connection-external[value=external1]";
+	REQUIRE(app.waitUntil([&] { return elements(app, row).size() == 1; }));
+	settle(app);
+	CHECK(elements(app, row + " .external-name")[0].at("text") == "Tank & <spring>");
+	// Sends play on outputs, returns come from inputs.
+	choose(app, row + " .bus-port[side=sendPorts][speaker='1']", "Output 3");
+	REQUIRE(app.waitUntil([&] { return effects()[0].at("sendPorts") == Json::array({"Output 3"}); }));
+	settle(app);
+	choose(app, row + " .bus-port[side=returnPorts][speaker='2']", "Input 4");
+	REQUIRE(app.waitUntil([&] { return effects()[0].at("returnPorts") == Json({"", "Input 4"}); }));
+	settle(app);
+
+	// The value fields, also when another client changes them.
+	const auto field = [&row](const char* name) { return row + " valuefield[field=" + name + "]"; };
+	app.ui().click(std::nullopt, {field("delay"), 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	app.ui().key(std::nullopt, "Mod+A");
+	app.ui().text(std::nullopt, "2.5");
+	app.ui().key(std::nullopt, "Return");
+	REQUIRE(app.waitUntil([&] { return effects()[0].at("delay") == 2.5; }));
+	const auto shows = [&](const char* name, const std::string& text)
+	{ return elements(app, field(name) + " .valuefield-text")[0].at("text") == text; };
+	REQUIRE(app.waitUntil([&] { return shows("delay", "2.50 ms"); }));
+	CHECK(elements(app, "#connections-message")[0].value("text", "").empty()); // nothing was refused
+	app.call("externalEffect.set", {{"name", "Tank & <spring>"}, {"returnGain", -6.0}});
+	REQUIRE(app.waitUntil([&] { return shows("returnGain", "-6.00 dB"); }));
+	settle(app);
+
+	// A drag sends its last value once, as each command writes the settings file, and neither it nor another client's
+	// change reads the project. The other pages leave them alone.
+	REQUIRE(!app.lua()
+			.run(R"lua(
+		externalCalls = {}
+		for _, command in ipairs({{"project", "get"}, {"externalEffect", "set"}, {"audio", "ports"}}) do
+			local group, name = gnubase[command[1]], command[2]
+			local run = group[name]
+			externalCalls[name] = 0
+			group[name] = function(...)
+				externalCalls[name] = externalCalls[name] + 1
+				return run(...)
+			end
+		end
+		local settingsGet = gnubase.settings.get
+		midiDeviceReads = 0
+		gnubase.settings.get = function(parameters, ...)
+			if parameters and parameters.key == "midi.devices" then midiDeviceReads = midiDeviceReads + 1 end
+			return settingsGet(parameters, ...)
+		end
+	)lua",
+				"count the page's commands")
+			.has_value());
+	app.ui().drag(std::nullopt, {field("sendGain"), 0, std::nullopt}, {"#connections-external", 0, std::nullopt});
+	const std::string dragged = elements(app, field("sendGain") + " .valuefield-text")[0].at("text").get<std::string>();
+	CHECK(std::stod(dragged) > 0.0);
+	REQUIRE(
+		app.waitUntil([&] { return std::abs(effects()[0].at("sendGain").get<double>() - std::stod(dragged)) < 0.01; }));
+	settle(app);
+	CHECK(shows("sendGain", dragged));
+	CHECK(!app.lua().run("assert(externalCalls.set == 1, externalCalls.set)", "one command per drag").has_value());
+	CHECK(!app.lua().run("assert(midiDeviceReads == 0, midiDeviceReads)", "no MIDI device reads").has_value());
+	app.call("externalEffect.set", {{"name", "Tank & <spring>"}, {"sendGain", 0.0}});
+	REQUIRE(app.waitUntil([&] { return shows("sendGain", "0.00 dB"); }));
+	CHECK(!app.lua().run("assert(externalCalls.get == 0, externalCalls.get)", "no project reads").has_value());
+	CHECK(!app.lua().run("assert(midiDeviceReads == 0, midiDeviceReads)", "no MIDI device reads").has_value());
+	click(app, "#connections-inputs");
+	settle(app);
+	REQUIRE(!app.lua().run("externalCalls.get, externalCalls.ports = 0, 0", "count again").has_value());
+	app.call("externalEffect.set", {{"name", "Tank & <spring>"}, {"sendGain", 1.0}});
+	settle(app);
+	CHECK(!app.lua()
+			.run("assert(externalCalls.get == 0 and externalCalls.ports == 0)", "no refresh of another page")
+			.has_value());
+	click(app, "#connections-external");
+	REQUIRE(app.waitUntil([&] { return shows("sendGain", "1.00 dB"); }));
+	settle(app);
+
+	// Measure Delay says why it failed: at once, and at the end of its job, as nothing comes back here.
+	const auto message = [&app] { return elements(app, "#connections-message")[0].value("text", std::string()); };
+	click(app, row + " .external-measure");
+	CHECK(message().find("isn't running") != std::string::npos);
+	app.call("audio.start");
+	settle(app);
+	click(app, row + " .external-measure");
+	CHECK(message() == "Measuring the delay of Tank & <spring>...");
+	REQUIRE(app.waitUntil([&] { return message().find("no signal came back") != std::string::npos; }));
+	app.call("audio.stop");
+	settle(app);
+	// The loopback brings the click back, without a delay of its own, and nothing is left to tell.
+	app.call("audio.setDevice",
+		{{"blockSize", 64}, {"inputChannels", 4}, {"outputChannels", 4}, {"inputLatency", 100}, {"outputLatency", 156},
+			{"loopback", true}});
+	app.call("externalEffect.set", {{"name", "Tank & <spring>"}, {"returnPorts", {"", "Input 3"}}});
+	app.call("audio.start");
+	settle(app);
+	click(app, row + " .external-measure");
+	REQUIRE(app.waitUntil([&] { return effects()[0].at("delay") == 0.0 && shows("delay", "0.00 ms"); }));
+	REQUIRE(app.waitUntil([&] { return message().empty(); }));
+	app.call("audio.stop");
+	settle(app);
+
+	// Backspace in a value field leaves the effect alone, on its row it removes it.
+	click(app, field("sendGain"));
+	app.ui().key(std::nullopt, "Backspace");
+	settle(app);
+	CHECK(effects().size() == 1);
+	click(app, row + " .external-name");
+	app.ui().key(std::nullopt, "Backspace");
+	REQUIRE(app.waitUntil([&] { return elements(app, row).empty(); }));
+	CHECK(effects().empty());
+}
+
+TEST_CASE(
+	"Audio Connections associates an external effect with a MIDI device and Measure Delay opens its window", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	app.call("audio.setDevice",
+		{{"blockSize", 64}, {"inputChannels", 4}, {"outputChannels", 4}, {"inputLatency", 100}, {"outputLatency", 156},
+			{"loopback", true}});
+	app.call("midiDevice.install", {{"name", "Synth"}});
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	open(app);
+	click(app, "#connections-external");
+	settle(app);
+	const auto effects = [&app] { return app.call("externalEffect.list").at("effects"); };
+
+	// Add External Effect offers the installed devices by name.
+	click(app, "#connections-add-external");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#add-bus.external").size() == 1; }));
+	const Json choices = test::selectOptions(app, "#bus-midi-device");
+	REQUIRE(choices.size() == 3);
+	CHECK(choices[0].at("value") == "");
+	CHECK(choices[0].at("text") == "None");
+	CHECK(choices[1].at("value") == "Rack");
+	CHECK(choices[2].at("value") == "Synth");
+	type(app, "#bus-name", "Tank");
+	choose(app, "#bus-midi-device", "Rack");
+	click(app, "#bus-create");
+	REQUIRE(app.waitUntil([&] { return effects().size() == 1; }));
+	CHECK(effects()[0].at("midiDevice") == "Rack");
+
+	// The page's row changes the association and shows a device that is no longer installed.
+	const std::string row = ".connection-external[value=external1]";
+	const std::string device = row + " select.external-midi-device";
+	REQUIRE(app.waitUntil([&] { return elements(app, device).size() == 1; }));
+	settle(app);
+	CHECK(test::selectedOption(app, device) == "Rack");
+	choose(app, device, "Synth");
+	REQUIRE(app.waitUntil([&] { return effects()[0].at("midiDevice") == "Synth"; }));
+	settle(app);
+	app.call("midiDevice.remove", {{"name", "Synth"}});
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, device) == "Synth (not installed)"; }));
+	CHECK(effects()[0].at("midiDevice") == "Synth");
+	choose(app, device, "");
+	REQUIRE(app.waitUntil([&] { return effects()[0].at("midiDevice").get<std::string>().empty(); }));
+	settle(app);
+	choose(app, device, "Rack");
+	REQUIRE(app.waitUntil([&] { return effects()[0].at("midiDevice") == "Rack"; }));
+	settle(app);
+	// Another client's new device appears in the selector.
+	app.call("midiDevice.install", {{"name", "Desk"}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json list = test::selectOptions(app, device);
+			return std::any_of(
+				list.begin(), list.end(), [](const Json& option) { return option.at("value") == "Desk"; });
+		}));
+	app.call("midiDevice.remove", {{"name", "Desk"}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json list = test::selectOptions(app, device);
+			return std::none_of(
+				list.begin(), list.end(), [](const Json& option) { return option.at("value") == "Desk"; });
+		}));
+
+	// Measure Delay opens the associated MIDI device's window, unless that device isn't installed.
+	app.call("externalEffect.set", {{"name", "Tank"}, {"sendPorts", {"Output 3"}}, {"returnPorts", {"Input 3"}}});
+	app.call("audio.start");
+	settle(app);
+	const auto message = [&app] { return elements(app, "#connections-message")[0].value("text", std::string()); };
+	app.call("midiDevice.remove", {{"name", "Rack"}});
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, device) == "Rack (not installed)"; }));
+	settle(app);
+	click(app, row + " .external-measure");
+	REQUIRE(app.waitUntil([&] { return message().empty(); }));
+	settle(app);
+	CHECK(app.shell().find(app.appUi().devicePanelWindow()) == nullptr);
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, device) == "Rack"; }));
+	settle(app);
+	click(app, row + " .external-measure");
+	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().devicePanelWindow()) != nullptr; }));
+	const ui::WindowId panel = app.appUi().devicePanelWindow();
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json title = app.ui().dom(panel, "#device-panel-title", 0).at("elements");
+			return title.size() == 1 && title[0].at("text") == "Rack";
+		}));
+	app.call("audio.stop");
+	settle(app);
+}
+
+TEST_CASE("Audio Connections keeps external effects as favorites and recalls them", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	const auto listed = [&app](const char* list) { return app.call("externalEffect.list").at(list); };
+	app.call("externalEffect.add", {{"name", "Multi 100%"}, {"delay", 4.0}});
+	app.call("externalEffect.add", {{"name", "Plate"}});
+	open(app);
+	click(app, "#connections-external");
+	settle(app);
+	const auto choice = [&](const std::string& item)
+	{
+		click(app, "#connections-favorites");
+		REQUIRE(app.waitUntil([&] { return elements(app, "#connections-favorites-menu.open").size() == 1; }));
+		click(app, item);
+		settle(app);
+	};
+	choice("#external-favorite-add"); // nothing is selected
+	CHECK(listed("favorites").empty());
+	CHECK(!elements(app, "#connections-message")[0].at("text").get<std::string>().empty());
+	click(app, "[external='Multi 100%'] .external-name");
+	choice("#external-favorite-add");
+	REQUIRE(listed("favorites").size() == 1);
+	CHECK(listed("favorites")[0].at("name") == "Multi 100%");
+
+	// Recalling it sets it up again.
+	click(app, "[external='Multi 100%'] .bus-remove");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-external").size() == 1; }));
+	REQUIRE(elements(app, ".external-favorite").size() == 1);
+	CHECK(elements(app, ".external-favorite")[0].at("text") == "Multi 100%");
+	choice(".external-favorite");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-external").size() == 2; }));
+	CHECK(listed("effects")[0].at("delay") == 4.0);
+
+	click(app, "#connections-favorites");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#connections-favorites-menu.open").size() == 1; }));
+	app.ui().move(std::nullopt, {"#external-favorites-remove", 0, std::nullopt});
+	click(app, ".external-favorite-remove");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".external-favorite").empty(); }));
+	CHECK(listed("favorites").empty());
+	CHECK(listed("effects").size() == 2);
+}
+
+TEST_CASE("Audio Connections shows an external effect the project misses and connects it", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	open(app);
+	click(app, "#connections-external");
+	settle(app);
+	app.call("externalEffect.add", {{"name", "Plate"}});
+	const Json channel = app.call("track.add", {{"type", "audio"}}).at("channel").at("id");
+	app.call("plugin.insert", {{"channel", channel}, {"plugin", "external:Plate"}});
+	app.call("externalEffect.remove", {{"name", "Plate"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-external.missing").size() == 1; }));
+	settle(app);
+	CHECK(elements(app, ".missing .external-name")[0].at("text") == "Plate (Missing)");
+	app.ui().click(std::nullopt, {".missing .external-name", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, "#connections-connect-external");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#add-bus.external").size() == 1; }));
+	CHECK(elements(app, "#bus-name")[0].at("value") == "Plate");
+	CHECK(elements(app, "#bus-name")[0].at("attributes").contains("disabled"));
+	click(app, "#bus-create");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-external:not(.missing)").size() == 1; }));
+	CHECK(elements(app, ".connection-external.missing").empty());
+	CHECK(app.call("externalEffect.list").at("missing").empty());
+
+	// A missing one goes with the last slot that uses it.
+	app.call("externalEffect.remove", {{"name", "Plate"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-external.missing").size() == 1; }));
+	app.call("plugin.remove", {{"slot", app.call("plugin.list", {{"channel", channel}}).at("slots")[0].at("id")}});
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-external").empty(); }));
+}
+
+TEST_CASE("Audio Connections sets up, edits, connects and removes external instruments", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	app.call("audio.setDevice", {{"inputChannels", 4}, {"outputChannels", 4}});
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	open(app);
+	click(app, "#connections-external-instruments");
+	settle(app);
+	// The controls of the other pages are gone.
+	CHECK(elements(app, "#connections-add")[0].at("visible") == false);
+	CHECK(elements(app, "#connections-add-external")[0].at("visible") == false);
+	CHECK(elements(app, "#connections-favorites")[0].at("visible") == false);
+	const auto instruments = [&app] { return app.call("externalInstrument.list").at("instruments"); };
+
+	click(app, "#connections-add-instrument");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#add-bus.instrument").size() == 1; }));
+	CHECK(elements(app, "#add-bus-title")[0].at("text") == "Add External Instrument");
+	const Json document = elements(app, "[data-i18n-help='help.dialog.addBus']");
+	REQUIRE(document.size() == 1);
+	CHECK(document[0].at("attributes").at("help").get<std::string>().find("hardware instrument") != std::string::npos);
+	// An instrument has returns only, so there is no send to configure.
+	CHECK(elements(app, "#bus-format")[0].at("visible") == false);
+	click(app, "#bus-create"); // it needs a name
+	CHECK(!elements(app, "#add-bus-message")[0].at("text").get<std::string>().empty());
+	type(app, "#bus-name", "Lead & <brass>");
+	choose(app, "#bus-return-format", "mono");
+	choose(app, "#bus-midi-device", "Rack");
+	click(app, "#bus-create");
+	REQUIRE(app.waitUntil([&] { return instruments().size() == 1; }));
+	CHECK(instruments()[0].at("name") == "Lead & <brass>");
+	CHECK(instruments()[0].at("returnPorts") == Json::array({""}));
+	CHECK(instruments()[0].at("delay") == 0.0);
+	CHECK(instruments()[0].at("midiDevice") == "Rack");
+
+	const std::string row = ".connection-instrument[value=instrument1]";
+	REQUIRE(app.waitUntil([&] { return elements(app, row).size() == 1; }));
+	settle(app);
+	CHECK(elements(app, row + " .instrument-name")[0].at("text") == "Lead & <brass>");
+	// Returns come in on the device's inputs.
+	choose(app, row + " .bus-port[side=returnPorts][speaker='1']", "Input 3");
+	REQUIRE(app.waitUntil([&] { return instruments()[0].at("returnPorts") == Json::array({"Input 3"}); }));
+	settle(app);
+
+	// The value fields, also when another client changes them.
+	const auto field = [&row](const char* name) { return row + " valuefield[field=" + name + "]"; };
+	app.ui().click(std::nullopt, {field("delay"), 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	app.ui().key(std::nullopt, "Mod+A");
+	app.ui().text(std::nullopt, "2.5");
+	app.ui().key(std::nullopt, "Return");
+	REQUIRE(app.waitUntil([&] { return instruments()[0].at("delay") == 2.5; }));
+	const auto shows = [&](const char* name, const std::string& text)
+	{ return elements(app, field(name) + " .valuefield-text")[0].at("text") == text; };
+	REQUIRE(app.waitUntil([&] { return shows("delay", "2.50 ms"); }));
+	CHECK(elements(app, "#connections-message")[0].value("text", "").empty()); // nothing was refused
+	app.call("externalInstrument.set", {{"name", "Lead & <brass>"}, {"returnGain", -6.0}});
+	REQUIRE(app.waitUntil([&] { return shows("returnGain", "-6.00 dB"); }));
+	settle(app);
+
+	// A drag sends its last value once, as each command writes the settings file, and neither it nor another
+	// client's change reads the project.
+	REQUIRE(!app.lua()
+			.run(R"lua(
+		projectReads, settingReads = 0, 0
+		local projectGet = gnubase.project.get
+		gnubase.project.get = function(...)
+			projectReads = projectReads + 1
+			return projectGet(...)
+		end
+		local settingsGet = gnubase.settings.get
+		gnubase.settings.get = function(parameters, ...)
+			if parameters == nil or parameters.key ~= "midi.devices" then settingReads = settingReads + 1 end
+			return settingsGet(parameters, ...)
+		end
+	)lua",
+				"count the page's reads")
+			.has_value());
+	app.ui().drag(
+		std::nullopt, {field("returnGain"), 0, std::nullopt}, {"#connections-external-instruments", 0, std::nullopt});
+	const std::string dragged =
+		elements(app, field("returnGain") + " .valuefield-text")[0].at("text").get<std::string>();
+	REQUIRE(app.waitUntil(
+		[&] { return std::abs(instruments()[0].at("returnGain").get<double>() - std::stod(dragged)) < 0.01; }));
+	settle(app);
+	CHECK(shows("returnGain", dragged));
+	CHECK(!app.lua().run("assert(projectReads == 0, projectReads)", "no project reads").has_value());
+	CHECK(!app.lua().run("assert(settingReads == 0, settingReads)", "no settings reads").has_value());
+	app.call("externalInstrument.set", {{"name", "Lead & <brass>"}, {"returnGain", 0.0}});
+	REQUIRE(app.waitUntil([&] { return shows("returnGain", "0.00 dB"); }));
+
+	// Backspace in a value field leaves the instrument alone, on its row it removes it.
+	click(app, field("delay"));
+	app.ui().key(std::nullopt, "Backspace");
+	settle(app);
+	CHECK(instruments().size() == 1);
+	click(app, row + " .instrument-name");
+	app.ui().key(std::nullopt, "Backspace");
+	REQUIRE(app.waitUntil([&] { return elements(app, row).empty(); }));
+	CHECK(instruments().empty());
+}
+
+TEST_CASE("Audio Connections shows an external instrument the project misses and connects it", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	open(app);
+	click(app, "#connections-external-instruments");
+	settle(app);
+	app.call("externalInstrument.add", {{"name", "Lead"}});
+	const Json channel = app.call("track.add", {{"type", "instrument"}}).at("channel").at("id");
+	app.call("channel.set", {{"channel", channel}, {"instrument", "externalInstrument:Lead"}});
+	app.call("externalInstrument.remove", {{"name", "Lead"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-instrument.missing").size() == 1; }));
+	settle(app);
+	CHECK(elements(app, ".missing .instrument-name")[0].at("text") == "Lead (Missing)");
+	app.ui().click(std::nullopt, {".missing .instrument-name", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, "#connections-connect-instrument");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#add-bus.instrument").size() == 1; }));
+	CHECK(elements(app, "#bus-name")[0].at("value") == "Lead");
+	CHECK(elements(app, "#bus-name")[0].at("attributes").contains("disabled"));
+	click(app, "#bus-create");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-instrument:not(.missing)").size() == 1; }));
+	CHECK(elements(app, ".connection-instrument.missing").empty());
+	CHECK(app.call("externalInstrument.list").at("missing").empty());
+
+	// A missing one goes with the last track that plays it.
+	app.call("externalInstrument.remove", {{"name", "Lead"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-instrument.missing").size() == 1; }));
+	app.call("channel.set", {{"channel", channel}, {"instrument", ""}});
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-instrument").empty(); }));
+}
+
+TEST_CASE("Audio Connections keeps a drag in a value field while the dialog refreshes in full", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	app.call("audio.setDevice", {{"inputChannels", 4}, {"outputChannels", 4}});
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const Json audio = app.call("track.add", {{"type", "audio"}, {"name", "Guitar"}});
+	open(app);
+	app.call("externalEffect.add", {{"name", "Tank"}});
+	app.call("externalInstrument.add", {{"name", "Horn"}});
+
+	// A renamed track changes, which refreshes the whole dialog: the rows of both hardware pages stay as they are, so
+	// a drag that runs doesn't end in its value field or in an open drop-down.
+	int renames = 0;
+	const auto rename = [&]
+	{
+		app.call("track.set", {{"track", audio.at("track").at("id")}, {"name", "Guitar " + std::to_string(++renames)}});
+		settle(app);
+	};
+	const auto text = [&](const std::string& selector)
+	{ return elements(app, selector + " .valuefield-text")[0].at("text").get<std::string>(); };
+	const auto centre = [&](const std::string& selector)
+	{
+		const Json box = elements(app, selector)[0].at("box");
+		return ui::Point{box.at("x").get<int>() + (box.at("width").get<int>() / 2),
+			box.at("y").get<int>() + (box.at("height").get<int>() / 2)};
+	};
+	const auto keepsDrag = [&](const std::string& page, const std::string& field, const std::function<Json()>& entry)
+	{
+		CAPTURE(page);
+		click(app, page);
+		settle(app);
+		REQUIRE(app.waitUntil([&] { return elements(app, field).size() == 1; }));
+		// A value field drags vertically: up goes up.
+		const ui::Point at = centre(field);
+		app.ui().press(std::nullopt, {field, 0, std::nullopt}, ui::MouseButton::Left);
+		app.ui().move(std::nullopt, {"", 0, ui::Point{at.x, at.y - 12}});
+		const std::string started = text(field);
+		CHECK(started != "0.00 dB"); // the drag moved the value
+		rename();
+		CHECK(elements(app, field).size() == 1); // the row stayed, so the drag goes on
+		app.ui().move(std::nullopt, {"", 0, ui::Point{at.x, at.y - 24}});
+		const std::string dragged = text(field);
+		CHECK(dragged != started);
+		CHECK(dragged != "0.00 dB");
+		app.ui().release(std::nullopt, {"", 0, ui::Point{at.x, at.y - 24}}, ui::MouseButton::Left);
+		REQUIRE(app.waitUntil(
+			[&] { return std::abs(entry().at("returnGain").get<double>() - std::stod(dragged)) < 0.01; }));
+		settle(app);
+		CHECK(text(field) == dragged);
+	};
+	keepsDrag("#connections-external", ".connection-external[value=external1] valuefield[field=returnGain]",
+		[&] { return app.call("externalEffect.list").at("effects")[0]; });
+	keepsDrag("#connections-external-instruments",
+		".connection-instrument[value=instrument1] valuefield[field=returnGain]",
+		[&] { return app.call("externalInstrument.list").at("instruments")[0]; });
 }

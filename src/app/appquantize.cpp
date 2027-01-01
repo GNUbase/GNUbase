@@ -3,6 +3,7 @@
 // Edit menu's quantize commands.
 #include "app/appui.h"
 #include "platform/log.h"
+#include "ui/stringtable.h"
 
 #include <RmlUi/Core/Element.h>
 
@@ -25,25 +26,25 @@ namespace gnubase::app
 		{
 			const char* id;
 			const char* command; // the engine's
-			const char* step;    // the undo step of several parts' notes
+			const char* step;    // the string-table id of the undo step of several parts' notes
 			const char* description;
 			const char* keys;
 		};
 
 		constexpr std::array<QuantizeCommand, 5> g_quantizeCommands{{
-			{"edit.quantize", "quantize.apply", "Quantize",
+			{"edit.quantize", "quantize.apply", "undo.quantize",
 				"Quantizes the starts of the selected MIDI notes or parts, or audio events or parts, to the quantize "
 				"grid.",
 				"Q"},
-			{"edit.resetQuantize", "quantize.reset", "Reset quantize",
+			{"edit.resetQuantize", "quantize.reset", "undo.resetQuantize",
 				"Puts the selected MIDI notes or parts, or audio events or parts, back to their timing before "
 				"quantizing.",
 				nullptr},
-			{"edit.quantizeLengths", "quantize.lengths", "Quantize lengths",
+			{"edit.quantizeLengths", "quantize.lengths", "undo.quantizeLengths",
 				"Sets the lengths of the selected MIDI notes or parts to the length quantize value.", nullptr},
-			{"edit.quantizeEnds", "quantize.ends", "Quantize ends",
+			{"edit.quantizeEnds", "quantize.ends", "undo.quantizeEnds",
 				"Quantizes the ends of the selected MIDI notes or parts to the quantize grid.", nullptr},
-			{"edit.freezeQuantize", "quantize.freeze", "Freeze quantize",
+			{"edit.freezeQuantize", "quantize.freeze", "undo.freezeQuantize",
 				"Makes the quantized timing of the selected MIDI notes or parts permanent.", nullptr},
 		}};
 	}
@@ -51,10 +52,10 @@ namespace gnubase::app
 	void AppUi::addQuantize()
 	{
 		// The quantize panel (pp. 372-378), a window of its own there: the right zone, or a window of its own here.
-		m_docking.add({"quantize", "Quantize", "project", "right", [this](Rml::Element& element)
+		m_docking.add({"quantize", "panel.quantize", "project", "right", [this](Rml::Element& element)
 			{
 				auto panel = std::make_shared<ui::QuantizePanel>(
-					m_binding, element, ui::QuantizePanel::Layout::Panel,
+					m_binding, m_strings, element, ui::QuantizePanel::Layout::Panel,
 					[this](const std::string& command)
 					{
 						ui::Window* window = m_docking.windowOf("quantize");
@@ -66,16 +67,23 @@ namespace gnubase::app
 					{
 						// Auto Apply: what Quantize takes, a value field's drag as one undo step.
 						ui::Window* window = m_docking.windowOf("quantize");
-						quantize("quantize.apply", "Quantize",
+						quantize("quantize.apply", "undo.quantize",
 							quantizeTarget(window != nullptr ? *window : m_main, nullptr),
 							gesture != 0 ? "quantize auto apply " + std::to_string(gesture) : std::string());
 					});
-				panel->showHitpointTracks(hitpointTracks());
 				m_quantizePanel = panel;
+				refreshHitpointTracks();
 				return panel;
 			}});
-		m_keys.add({"window.quantizePanel", "Opens the quantize panel.",
-			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("quantize"); }});
+		m_keys.add(
+			{"window.quantizePanel", "Opens the quantize panel.", [this](ui::Window& window, Rml::Element* /*zone*/)
+				{
+					m_docking.open("quantize");
+					// From another window, such as the editor window (#2899), the project window with the panel comes
+					// to the front, as open raises a window of the panel's own.
+					if (m_docking.windowOf("quantize") == nullptr && window.id() != m_main.id())
+						m_shell.raise(m_main.id());
+				}});
 
 		for (const QuantizeCommand& each : g_quantizeCommands)
 		{
@@ -191,16 +199,17 @@ namespace gnubase::app
 
 	AppUi::QuantizeTarget AppUi::quantizeTarget(ui::Window& window, Rml::Element* zone) const
 	{
-		// A key editor's own zone (#679) and the audio part editor's (#146) count as the zone they lie in: the editor
-		// window, the lower zone or an in-place editor.
-		if (zone != nullptr &&
-			(zone->GetAttribute<Rml::String>("focuszone", "") == "keyEditor" ||
-				zone->GetAttribute<Rml::String>("focuszone", "") == "audioPartEditor"))
+		// A key editor's own zone (#679), its controller lanes' (#2866), the list editor's (#2896) and the audio part
+		// editor's (#146) count as the
+		// zone they lie in: the editor window, the lower zone or an in-place editor.
+		const auto inEditor = [](const Rml::Element& element)
 		{
+			const auto name = element.GetAttribute<Rml::String>("focuszone", "");
+			return name.empty() || name == "keyEditor" || name == "controllerLanes" || name == "listEditor" ||
+				name == "audioPartEditor";
+		};
+		while (zone != nullptr && inEditor(*zone))
 			zone = zone->GetParentNode();
-			while (zone != nullptr && !zone->HasAttribute("focuszone"))
-				zone = zone->GetParentNode();
-		}
 		// An editor's selected notes, or with selected ones required none, every note of the parts it edits. The audio
 		// part editor's parts have no notes: its selected events (#146).
 		const auto ofView = [](const Json& view, bool selected)
@@ -251,11 +260,16 @@ namespace gnubase::app
 		if (zone != nullptr && zone->GetAttribute<Rml::String>("focuszone", "") == "lower" &&
 			m_docking.showing("editor"))
 			return ofEditor("lower", false);
-		// From no zone (the quantize panel, Lua, MCP): an open editor's selected notes first.
+		// From no zone (the quantize panel, Lua, MCP): an open editor's selected notes first, the lower zone's only
+		// while its tab shows.
 		if (zone == nullptr)
 			for (const char* editor : {"window", "lower"})
+			{
+				if (std::string(editor) == "lower" && !m_docking.showing("editor"))
+					continue;
 				if (QuantizeTarget target = ofEditor(editor, true); !target.parts.empty() || !target.events.empty())
 					return target;
+			}
 		QuantizeTarget target;
 		for (const uint64_t part : selected("midiParts"))
 			target.parts.emplace_back(part, std::vector<uint64_t>());
@@ -282,8 +296,40 @@ namespace gnubase::app
 		return target;
 	}
 
+	std::optional<std::pair<std::string, std::vector<uint64_t>>> AppUi::audioEditorSelection() const
+	{
+		for (const char* editor : {"window", "lower"})
+		{
+			if (std::string(editor) == "lower" && !m_docking.showing("editor"))
+				continue;
+			const auto found = m_editorViews.find(editor);
+			if (found == m_editorViews.end() || !found->value("open", false) ||
+				found->value("content", std::string()) != "audioPart")
+				continue;
+			std::vector<uint64_t> events;
+			for (const Json& event : found->value("eventSelection", Json::array()))
+				events.push_back(event.get<uint64_t>());
+			if (!events.empty())
+				return std::make_pair(std::string(editor), std::move(events));
+		}
+		return std::nullopt;
+	}
+
+	void AppUi::followQuantizeSelection()
+	{
+		// The panel's Hitpoint Tracks and cutting positions follow the audio part editor's selection too, as they do
+		// the project window's; only when its selection changed, not for every change of every editor.
+		const auto selection = audioEditorSelection();
+		if (selection == m_audioEditorSelection)
+			return;
+		m_audioEditorSelection = selection;
+		refreshHitpointTracks();
+	}
+
 	std::vector<uint64_t> AppUi::selectedAudioEvents() const
 	{
+		if (const auto editor = audioEditorSelection())
+			return editor->second;
 		std::vector<uint64_t> events = selected("audioEvents");
 		const std::vector<uint64_t> parts = selected("audioParts");
 		if (!m_eventDisplay || parts.empty())
@@ -294,6 +340,15 @@ namespace gnubase::app
 				if (std::find(parts.begin(), parts.end(), event.value("part", uint64_t{0})) != parts.end())
 					events.push_back(event.at("id").get<uint64_t>());
 		return events;
+	}
+
+	void AppUi::refreshHitpointTracks()
+	{
+		const Json tracks = hitpointTracks();
+		if (const std::shared_ptr<ui::QuantizePanel> panel = m_quantizePanel.lock())
+			panel->showHitpointTracks(tracks);
+		if (const std::shared_ptr<FloatingToolbar> floating = m_floatingToolbar.lock(); floating && floating->quantize)
+			floating->quantize->showHitpointTracks(tracks);
 	}
 
 	Json AppUi::hitpointTracks() const
@@ -329,8 +384,10 @@ namespace gnubase::app
 
 	void AppUi::quantizeAudioTracks(const std::string& command, Json parameters)
 	{
-		const std::vector<uint64_t> parts = selected("audioParts");
-		const std::vector<uint64_t> events = selectedAudioEvents();
+		const auto editorSelection = audioEditorSelection();
+		const std::string editor = editorSelection ? editorSelection->first : std::string();
+		const std::vector<uint64_t> parts = editor.empty() ? selected("audioParts") : std::vector<uint64_t>{};
+		const std::vector<uint64_t> events = editorSelection ? editorSelection->second : selectedAudioEvents();
 		// The cutting positions (p. 378): where Slice would cut the selected events, shown in the project window.
 		if (command == "quantize.slicePositions")
 		{
@@ -361,20 +418,28 @@ namespace gnubase::app
 			return;
 		}
 		// Every slice is selected, so that Quantize and Crossfade go on with all of them (p. 371). Selected parts stay
-		// selected for the slices in them, which the project window shows only as the parts' waveforms.
+		// selected for the slices in them, which the project window shows only as the parts' waveforms. In an audio
+		// part editor, its selection becomes every slice instead.
 		m_binding.send(command, std::move(parameters),
-			[this, parts](const engine::Result& result)
+			[this, parts, editor](const engine::Result& result)
 			{
 				if (!result.ok())
 				{
 					logging::warning("Slicing audio events failed: {}", result.error);
 					return;
 				}
+				std::vector<uint64_t> slices;
+				for (const Json& event : result.value.at("events"))
+					slices.push_back(event.get<uint64_t>());
+				if (!editor.empty())
+				{
+					m_binding.send("editor.set", {{"editor", editor}, {"eventSelection", slices}});
+					return;
+				}
 				if (!m_eventDisplay)
 					return;
 				std::vector<uint64_t> selection = parts;
-				for (const Json& event : result.value.at("events"))
-					selection.push_back(event.get<uint64_t>());
+				selection.insert(selection.end(), slices.begin(), slices.end());
 				m_eventDisplay->select(std::move(selection));
 			});
 	}
@@ -423,15 +488,15 @@ namespace gnubase::app
 		}
 		// Refused, as Quantize on a selection range with Warp Quantize off is (#1668), it is logged as a refused
 		// Slice is.
-		const auto refused = [step](const engine::Result& result)
+		const auto refused = [this, step](const engine::Result& result)
 		{
 			if (!result.ok())
-				logging::warning("{} failed: {}", step, result.error);
+				logging::warning("{} failed: {}", m_strings.text(step), result.error);
 		};
 		if (commands.size() == 1 && merge.empty())
 			m_binding.send(command, commands[0].at("parameters"), refused);
 		else
 			m_binding.send("history.transaction",
-				{{"description", step}, {"commands", std::move(commands)}, {"merge", merge}}, refused);
+				{{"description", m_strings.text(step)}, {"commands", std::move(commands)}, {"merge", merge}}, refused);
 	}
 }

@@ -10,6 +10,7 @@
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
@@ -147,9 +148,15 @@ namespace
 		// is connected or not, and the backend doesn't list presence.
 		std::atomic<bool> asioLike{false};
 		std::atomic<bool> failedOpen{false};
-		std::atomic<bool> unnamed{false}; // fake-1 has no name, as with a driver that reports none
-		std::atomic<bool> silent{false};  // fake-1 plays silence, as a driver whose clock another client holds
-		std::atomic<int> failOpens{0};    // the next opens that fail, as a transient driver error
+		std::atomic<bool> unnamed{false};   // fake-1 has no name, as with a driver that reports none
+		std::atomic<bool> silent{false};    // fake-1 plays silence, as a driver whose clock another client holds
+		std::atomic<int> failOpens{0};      // the next opens that fail, as a transient driver error
+		std::atomic<int> opens{0};          // how often a device was opened, or tried to
+		std::atomic<bool> inputHeld{false}; // fake-1 opens without its inputs, as another application holds them
+		std::atomic<bool> second{false};    // fake-2 is connected, and the default device
+		std::atomic<bool> sharedId{false};  // both devices call themselves "default", as one that follows the default
+		std::atomic<bool> sharedMic{false}; // both devices record from the same microphone
+		std::atomic<uint32_t> latency{0};   // more input latency than the blocks'
 	};
 
 	DeviceInfo fakeInfo(const FakeDriver& driver)
@@ -174,19 +181,37 @@ namespace
 	class FakeDevice : public DummyDevice
 	{
 	public:
-		FakeDevice(const DeviceFormat& format, int clockSource, FakeDriver& driver)
-			: DummyDevice(format, 0), m_clockSource(clockSource), m_driver(driver)
+		FakeDevice(const DeviceFormat& format, int clockSource, FakeDriver& driver, std::string id)
+			: DummyDevice(format, 0), m_clockSource(clockSource), m_driver(driver), m_id(std::move(id))
 		{
 		}
 
 		DeviceInfo info() const override
 		{
 			DeviceInfo info = fakeInfo(m_driver);
+			info.id = m_driver.sharedId ? "default" : m_id;
 			info.clockSource = m_clockSource;
+			if (format().inputChannels == 0)
+				info.inputs.clear();
 			return info;
 		}
 
-		DeviceLatency latency() const override { return {format().blockSize, 2 * format().blockSize}; }
+		std::string missingInputReason() const override
+		{
+			return format().inputChannels == 0 ? "Mic: another application uses it" : "";
+		}
+
+		std::string inputId() const override
+		{
+			if (format().inputChannels == 0)
+				return {};
+			return m_driver.sharedMic ? "Mic" : m_id;
+		}
+
+		DeviceLatency latency() const override
+		{
+			return {format().blockSize + m_driver.latency, 2 * format().blockSize};
+		}
 		void openControlPanel() override { ++m_driver.controlPanels; }
 		std::string silenceReason() const override { return m_driver.silent ? "the clock is held elsewhere" : ""; }
 
@@ -200,10 +225,12 @@ namespace
 	private:
 		int m_clockSource;
 		FakeDriver& m_driver;
+		std::string m_id;
 	};
 
 	// A backend with one device, fake-1, whose driver can change its preferred block size and ask for a reset; it is
-	// listed as unavailable while it isn't connected. It also lists fake-2, whose hardware isn't connected.
+	// listed as unavailable while it isn't connected. It also lists fake-2, whose hardware isn't connected unless
+	// FakeDriver::second says so.
 	class FakeBackend : public Backend
 	{
 	public:
@@ -211,7 +238,7 @@ namespace
 
 		std::string name() const override { return "fake"; }
 		bool listsPresence() const override { return !m_driver->asioLike; }
-		std::string defaultDevice() override { return "fake-1"; }
+		std::string defaultDevice() override { return m_driver->second ? "fake-2" : "fake-1"; }
 
 		std::vector<DeviceInfo> devices() override
 		{
@@ -221,21 +248,24 @@ namespace
 			DeviceInfo unplugged;
 			unplugged.id = "fake-2";
 			unplugged.name = "Unplugged interface";
-			unplugged.unavailableReason = "not connected";
+			if (!m_driver->second)
+				unplugged.unavailableReason = "not connected";
 			return {first, unplugged};
 		}
 
 		std::unique_ptr<Device> open(const DeviceConfig& config) override
 		{
 			const DeviceInfo info = fakeInfo(*m_driver);
-			if (!config.device.empty() && config.device != info.id)
-				throw DeviceError("no device " + config.device);
+			const std::string id = config.device.empty() ? defaultDevice() : config.device;
+			++m_driver->opens;
+			if (id != info.id && (id != "fake-2" || !m_driver->second))
+				throw DeviceError("no device " + id);
 			if (m_driver->failOpens > 0)
 			{
 				--m_driver->failOpens;
 				throw DeviceError("fake-1 is temporarily unavailable");
 			}
-			if (!m_driver->connected)
+			if (!m_driver->connected && id == info.id)
 			{
 				m_driver->failedOpen = true;
 				throw DeviceError("fake-1 is not connected");
@@ -249,6 +279,8 @@ namespace
 					info.sampleRates.end() ||
 				std::find(info.blockSizes.begin(), info.blockSizes.end(), format.blockSize) == info.blockSizes.end())
 				throw DeviceError("the fake interface doesn't run at that sample rate or block size");
+			if (m_driver->inputHeld)
+				format.inputChannels = 0;
 			int clockSource = 0;
 			if (!config.clockSource.empty())
 			{
@@ -257,7 +289,7 @@ namespace
 					throw DeviceError("no clock source " + config.clockSource);
 				clockSource = static_cast<int>(found - info.clockSources.begin());
 			}
-			auto device = std::make_unique<FakeDevice>(format, clockSource, *m_driver);
+			auto device = std::make_unique<FakeDevice>(format, clockSource, *m_driver, id);
 			m_driver->device = device.get();
 			m_driver->failedOpen = false;
 			return device;
@@ -273,6 +305,19 @@ namespace
 		backends.push_back(std::make_unique<FakeBackend>(driver));
 		backends.push_back(std::make_unique<DummyBackend>());
 		return backends;
+	}
+
+	// Whether the condition comes true in time.
+	bool comes(const std::function<bool()>& condition)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
+		while (!condition())
+		{
+			if (std::chrono::steady_clock::now() > deadline)
+				return false;
+			std::this_thread::sleep_for(std::chrono::milliseconds(20));
+		}
+		return true;
 	}
 
 	// A project whose output depends on routing: the input through an audio track and a group to the output, and a
@@ -336,7 +381,7 @@ TEST_CASE("the dummy device delivers injected MIDI at its frame and captures MID
 	REQUIRE(captured.size() == 3);
 	CHECK(captured[0].position == 5);
 	CHECK(captured[1].position == 70);
-	CHECK(captured[2].message.bytes == std::array<uint8_t, 3>{0x90, 64, 1});
+	CHECK(captured[2].message.bytes == std::array<uint8_t, MidiMessage::g_maxBytes>{0x90, 64, 1});
 }
 
 TEST_CASE("the dummy device keeps what fits in its capture and counts the rest", "[unit]")
@@ -1339,6 +1384,224 @@ TEST_CASE("a device lost while the project's sample rate changes returns at the 
 	CHECK(device.at("sampleRate") == 44100.0);
 	CHECK(device.at("sampleRateMismatch") == false);
 	CHECK(device.at("silenceReason").is_null()); // it plays (#422)
+}
+
+TEST_CASE("a device whose input can't be opened plays without it and says why until a reset opens it (#2935)",
+	"[integration]")
+{
+	const auto driver = std::make_shared<FakeDriver>();
+	driver->inputHeld = true;
+	Engine engine(fakeBackends(driver));
+	Client client(engine);
+	run(client, "audio.setDevice", {{"backend", "fake"}, {"start", true}});
+	Json status = run(client, "audio.get");
+	CHECK(status.at("running") == true);
+	CHECK(status.at("device").at("backend") == "fake");
+	CHECK(status.at("device").at("inputChannels") == 0);
+	CHECK(status.at("device").at("missingInputReason") == "Mic: another application uses it");
+
+	driver->inputHeld = false;
+	status = run(client, "audio.reset");
+	CHECK(status.at("running") == true);
+	CHECK(status.at("device").at("inputChannels") == 2);
+	CHECK(status.at("device").at("missingInputReason").is_null());
+
+	// A reset that loses the input ends a recording, as losing the device does: it would go on with silence (#2952).
+	run(client, "transport.record");
+	run(client, "audio.reset");
+	CHECK(run(client, "transport.get").at("recording") == true);
+	driver->inputHeld = true;
+	run(client, "audio.reset");
+	CHECK(waitForEvent(client, "transport.changed",
+		[](const Json& data) { return data.at("recording") == false && data.at("playing") == true; }));
+	run(client, "audio.stop");
+}
+
+TEST_CASE(
+	"a recording ends when the default device moves to another input, and playback goes on (#2952)", "[integration]")
+{
+	const auto driver = std::make_shared<FakeDriver>();
+	driver->sharedId = GENERATE(false, true);
+	driver->sharedMic = GENERATE(false, true); // only the output changes
+	INFO("shared id " << driver->sharedId << ", shared microphone " << driver->sharedMic);
+	Engine engine(fakeBackends(driver));
+	Client client(engine);
+	run(client, "audio.setDevice", {{"backend", "fake"}, {"start", true}});
+	run(client, "transport.record");
+	run(client, "audio.reset"); // the same input opens again: recording goes on
+	CHECK(run(client, "transport.get").at("recording") == true);
+
+	driver->second = true;
+	const Json status = run(client, "audio.reset");
+	CHECK(status.at("lost").is_null());
+	CHECK(status.at("running") == true);
+	CHECK(status.at("device").at("id") == (driver->sharedId ? "default" : "fake-2"));
+	const Json transport = run(client, "transport.get");
+	CHECK(transport.at("recording") == driver->sharedMic.load());
+	CHECK(transport.at("playing") == true);
+	if (!driver->sharedMic)
+		CHECK(waitForEvent(client, "transport.changed",
+			[](const Json& data) { return data.at("recording") == false && data.at("playing") == true; }));
+	run(client, "audio.stop");
+}
+
+TEST_CASE("a recording on the fallback device ends when its input changes or the lost device returns (#2952)",
+	"[integration]")
+{
+	const auto driver = std::make_shared<FakeDriver>();
+	driver->second = true;
+	driver->sharedId = true; // so the engine finds the lost device only when the test resets
+	driver->sharedMic = GENERATE(false, true);
+	INFO("shared microphone " << driver->sharedMic);
+	Engine engine(fakeBackends(driver));
+	Client client(engine);
+	run(client, "settings.set", {{"key", "audio.fallbackDevice"}, {"value", "default"}});
+	run(client, "audio.setDevice", {{"backend", "fake"}, {"device", "fake-1"}, {"start", true}});
+	driver->connected = false;
+	const Json status = run(client, "audio.reset");
+	REQUIRE(status.at("device").at("backend") == "fake");
+	REQUIRE(status.at("lost").is_object());
+	run(client, "transport.record");
+
+	driver->connected = true;
+	SECTION("the lost device returns")
+	{
+		CHECK(run(client, "audio.reset").at("lost").is_null());
+	}
+	SECTION("the fallback, which follows the default, moves to another device")
+	{
+		driver->second = false;
+		driver->failOpens = 1; // the lost device still doesn't open
+		CHECK(run(client, "audio.reset").at("lost").is_object());
+	}
+	const Json transport = run(client, "transport.get");
+	CHECK(transport.at("recording") == driver->sharedMic.load());
+	CHECK(transport.at("playing") == true);
+	run(client, "audio.stop");
+}
+
+TEST_CASE("tries to open a lost device leave a recording on the fallback alone, and go on after it (#3019)",
+	"[integration][slow]")
+{
+	const auto driver = std::make_shared<FakeDriver>();
+	const bool opens = GENERATE(false, true); // it opens but doesn't start, or doesn't open
+	const std::string records = GENERATE(as<std::string>{}, "recording", "counting in", "waiting",
+		"punched out until the next lap", "playing before the punch in");
+	CAPTURE(opens, records);
+	Engine engine(fakeBackends(driver));
+	Client client(engine);
+	run(client, "settings.set", {{"key", "audio.fallbackDevice"}, {"value", "dummy"}});
+	run(client, "audio.setDevice", {{"backend", "fake"}, {"start", true}});
+	if (records == "counting in")
+		run(client, "metronome.set", {{"countIn", {{"enabled", true}, {"bars", 16}}}});
+	else if (records == "punched out until the next lap")
+		run(client, "transport.set",
+			{{"lockPunchToLocators", false}, {"cycle", true}, {"left", 0}, {"right", 48000 * 3600}, {"punchIn", true},
+				{"punchInPosition", 0}, {"punchOut", true}, {"punchOutPosition", 4800}});
+	else if (records != "recording") // for a punch in far away
+		run(client, "transport.set",
+			{{"lockPunchToLocators", false}, {"punchIn", true}, {"punchInPosition", 48000 * 3600}});
+	(opens ? driver->failStart : driver->busy) = true; // listed as available all along
+	run(client, "audio.reset");
+	REQUIRE(run(client, "audio.get").at("device").at("backend") == "dummy");
+	run(client, records == "playing before the punch in" ? "transport.play" : "transport.record");
+	const int tries = driver->opens;
+	if (records == "punched out until the next lap")
+		REQUIRE(comes([&] { return run(client, "transport.get").at("recording") == false; }));
+	const Json before = run(client, "transport.get");
+	REQUIRE(before.at("playing") == true);
+	REQUIRE(before.at("countingIn") == (records == "counting in"));
+	REQUIRE(before.at("recordWaiting") == (records == "waiting"));
+	REQUIRE(before.at("recording") == (records == "recording" || records == "counting in"));
+
+	// The device's position starts over at 0 whenever the fallback opens again. It gets past the 3 seconds that are
+	// the most between two tries, and a try asked for does nothing either.
+	const int64_t from = run(client, "audio.get").at("position").get<int64_t>();
+	CHECK(comes(
+		[&]
+		{
+			run(client, "audio.reconnect");
+			return run(client, "audio.get").at("position").get<int64_t>() > from + (7 * 48000 / 2);
+		}));
+	CHECK(driver->opens == tries);
+	const Json during = run(client, "transport.get");
+	for (const char* key : {"recording", "countingIn", "recordWaiting", "playing"})
+		CHECK(during.at(key) == before.at(key));
+
+	// Once it ends, tries go on, and a device that works again returns.
+	run(client, "transport.stop");
+	CHECK(comes([&] { return driver->opens > tries; }));
+	CHECK(run(client, "audio.get").at("lost").is_object());
+	driver->busy = driver->failStart = false;
+	CHECK(comes([&] { return run(client, "audio.get").at("lost").is_null(); }));
+	CHECK(run(client, "audio.get").at("device").at("backend") == "fake");
+	run(client, "audio.stop");
+}
+
+TEST_CASE(
+	"a lost device returns once the last input of a recording on the fallback has come in (#3019)", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	const auto driver = std::make_shared<FakeDriver>();
+	driver->second = true;
+	driver->latency = 24000; // half a second, longer than the take
+	Engine engine(fakeBackends(driver));
+	Client client(engine);
+	run(client, "settings.set", {{"key", "audio.fallbackDevice"}, {"value", "default"}});
+	run(client, "audio.setDevice", {{"backend", "fake"}, {"device", "fake-1"}, {"start", true}});
+	run(client, "project.save", {{"path", (dir.path() / "take.dawproject").u8string()}});
+	const Json track = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	run(client, "channel.set", {{"channel", track.at("channel").at("id")}, {"recordEnable", true}});
+	run(client, "transport.set", {{"returnToStart", false}});
+	driver->connected = false;
+	REQUIRE(run(client, "audio.reset").at("device").at("id") == "fake-2");
+	run(client, "transport.record");
+	driver->connected = true; // listed again
+	REQUIRE(comes([&] { return run(client, "transport.get").at("position").get<int64_t>() > 4800; }));
+	run(client, "transport.stop");
+	CHECK(comes([&] { return run(client, "audio.reconnect").at("lost").is_null(); }));
+
+	REQUIRE(waitForEvent(client, "recording.added"));
+	const Json events = run(client, "project.get").at("audioEvents");
+	REQUIRE(events.size() == 1);
+	CHECK(events.at(0).at("position") == 0);
+	CHECK(events.at(0).at("length") == run(client, "transport.get").at("position"));
+	run(client, "audio.stop");
+}
+
+TEST_CASE("losing the fallback device ends a recording on it too (#2952)", "[integration]")
+{
+	const auto driver = std::make_shared<FakeDriver>();
+	driver->second = true;
+	Engine engine(fakeBackends(driver));
+	Client client(engine);
+	run(client, "settings.set", {{"key", "audio.fallbackDevice"}, {"value", "default"}});
+	run(client, "audio.setDevice", {{"backend", "fake"}, {"device", "fake-1"}, {"start", true}});
+	driver->connected = false;
+	REQUIRE(run(client, "audio.reset").at("device").at("id") == "fake-2");
+	run(client, "transport.record");
+	run(client, "audio.reset"); // the same fallback opens again: recording goes on
+	REQUIRE(run(client, "audio.get").at("device").at("id") == "fake-2");
+	CHECK(run(client, "transport.get").at("recording") == true);
+
+	SECTION("another fallback takes over")
+	{
+		driver->second = false;
+		CHECK(run(client, "audio.reset").at("device").at("backend") == "dummy");
+	}
+	SECTION("the fallback comes back without its inputs")
+	{
+		driver->inputHeld = true;
+		CHECK(run(client, "audio.reset").at("device").at("inputChannels") == 0);
+	}
+	SECTION("no fallback takes over")
+	{
+		run(client, "settings.set", {{"key", "audio.fallbackDevice"}, {"value", "none"}});
+		CHECK(run(client, "audio.reset").at("device").is_null());
+	}
+	CHECK(waitForEvent(client, "transport.changed",
+		[](const Json& data) { return data.at("recording") == false && data.at("playing") == true; }));
+	run(client, "audio.stop");
 }
 
 TEST_CASE("a device that starts or stops playing silence sends audio.changed with its reason", "[integration]")

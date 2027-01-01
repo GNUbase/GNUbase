@@ -13,14 +13,18 @@ elements, and mouse and keyboard input. [mcp.md](../mcp.md#ui-tools) is the guid
   it uses by value, since it may still run after the caller gave up. When the shell quits, work it hasn't run yet is
   dropped, and whoever waits for it gets an error at once.
 - **Drawing.** Other posted work draws every window, but automation's draws only what it asks for (#745): reads
-  (`ui_windows`, `ui_dom`, `ui_screenshot`, `ui_wait`) draw no window, since a screenshot draws offscreen, and input
+  (`ui_windows`, `ui_dom`, `ui_accessibility`, `ui_screenshot`, `ui_wait`) draw no window, since a screenshot draws offscreen, and input
   draws the window it goes to, as the window system's input does. What the input then changes elsewhere draws as it
   does for the user's: engine results and events, other posted work and file dialog answers draw every window. So a
   test can read a window through MCP and check that it stays idle.
-- **MCP tools.** `app::addUiTools` adds `ui_windows`, `ui_dom`, `ui_screenshot`, `ui_wait`, `ui_move`, `ui_click`,
+- **MCP tools.** `app::addUiTools` adds `ui_windows`, `ui_dom`, `ui_accessibility` and `ui_accessibility_action`, a
+  screen reader's view of a window and what it can do ([accessibility.md](accessibility.md#the-accessibility-tree)),
+  `ui_screenshot`, `ui_wait`, `ui_move`, `ui_click`,
   `ui_drag`, `ui_drop`, `ui_wheel`, `ui_key`, `ui_text`, `ui_close`, which asks to close a window or to quit as the
   OS does, `ui_window`, which activates, minimizes or restores a window as the Windows dialog does
   ([workspaces.md](workspaces.md)) or takes its keyboard focus away (`deactivate`, `KeyPress::focusLost`, #2143),
+  `ui_menu_bar`, which lists the menus in macOS's system menu bar and chooses an item, since no selector reaches them
+  there ([main-menu.md](main-menu.md), #443),
   and `ui_file_dialog`, which answers file dialogs (`Shell::answerFileDialog`), to the MCP server; the windowed app
   serves them with `--mcp-http`, next to the engine's tools and `script_run`. Headless GNUbase has no UI and no UI tools. A screenshot comes back as MCP image content, a PNG: a tool returns the
   PNG as `Json::binary`, which `mcp::Server` sends as an image. PNG encoding runs on the server's thread.
@@ -70,7 +74,12 @@ elements, and mouse and keyboard input. [mcp.md](../mcp.md#ui-tools) is the guid
   (`ui::dropFiles`: a `filedrop` event with the files, their count and the point), e.g. audio files on the event display
   to import them. Clicks, presses, moves, drags and wheel turns can hold modifiers, e.g. Shift for a fine drag. Keys are
   pressed and released with modifiers; they don't type text, which `ui_text` sends as text input, as the OS's text input
-  does after a key press. A key that no element uses runs its key command, as the user's does
+  does after a key press. The app gets text only while the window's text input is on, which it is while a text field has
+  the focus, so `ui_text` fails while it is off and types nothing, naming the element with the focus: a test can't pass
+  by typing into an element that a user can't type into (#2863). The characters aren't checked: a test can send control
+  characters that a keyboard never sends as text. `ui_text` asks the window system (`WindowSystem::textInputActive`),
+  which in the app, and in UI tests with SDL windows, is SDL's own state; tests with the fake window system have it from
+  the same RmlUi text input handler calls. A key that no element uses runs its key command, as the user's does
   ([key-commands.md](key-commands.md)). Each input tool answers with the element under the mouse or with the focus, so a
   client sees what it hit. After each input, outside the shell's steps, the shell's input handler runs
   (`Shell::inputHandled`): the app updates its main menu's items there, so the DOM that `ui_dom` reads next shows what

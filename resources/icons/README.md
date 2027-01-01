@@ -18,6 +18,7 @@ Documents show an icon with `<svg src="…/icons/transport-play.svg"/>`. It is r
 - `transport-metronome.svg` — Toggle the metronome.
 - `transport-tempo-track.svg` — Activate the tempo track (a tempo curve).
 - `transport-tap-tempo.svg` — Tap the tempo.
+- `transport-constrain-latency.svg` — Constrain delay compensation (a clock held between two bars).
 - `tool-pointer.svg` — Select and move objects.
 - `tool-range.svg` — Select a time range.
 - `tool-combine-selection.svg` — Combine the object and range selection tools.
@@ -46,6 +47,9 @@ Documents show an icon with `<svg src="…/icons/transport-play.svg"/>`. It is r
 - `track-group.svg` — Group tracks into one bus.
 - `track-effect.svg` — Effect track (`fx`).
 - `track-marker.svg` — Marker track.
+- `part-stretched.svg` — An audio event or part that plays time-stretched (a waveform), in its upper right corner.
+- `part-extension.svg` — An audio event whose clip has an extension (a plug), in its upper right corner.
+- `part-grouped.svg` — An event or part grouped with others (two events in brackets), in its upper right corner.
 - `part-independent.svg` — A part excluded from global transpose (an anchor), in its upper right corner.
 - `lane-collapse-groups.svg` — Collapse all groups of the Articulations lane.
 - `lane-expand-groups.svg` — Expand all groups of the Articulations lane.
@@ -64,6 +68,7 @@ Documents show an icon with `<svg src="…/icons/transport-play.svg"/>`. It is r
 - `general-close.svg` — Close the current item or window.
 - `general-settings.svg` — Open settings.
 - `general-search.svg` — Search.
+- `general-shuffle.svg` — Shuffle the results into a random order.
 - `general-menu.svg` — Open the menu.
 - `general-more.svg` — Show more actions, and the project template category More.
 - `template-recording.svg` — The project template category Recording (a microphone).

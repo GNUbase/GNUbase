@@ -1,0 +1,262 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The panner's window (#188, docs/features/surround.md, reference manual pp. 815-821): ui::PannerPanel fills
+     #panner with the channel's panner — the room from the top (#panner-top) and from the rear (#panner-rear, shown
+     with the extended display), the movement restriction, overview, orbit, counter shot and radius controls, the
+     knobs for the pan and the panner's settings, Reset Parameters and Bypass Effect, and the speaker buttons around
+     the pan areas. The app opens the window with a double click on a miniature view in the mixer, the channel
+     settings window or the inspector (p. 815), or on a send's or cue send's in the mixer, whose panner it then shows
+     and names. -->
+<rml>
+<head>
+	<title>Surround Panner</title>
+	<style>
+		body
+		{
+			position: absolute;
+			left: 0;
+			top: 0;
+			right: 0;
+			bottom: 0;
+		}
+
+		#panner
+		{
+			position: absolute;
+			left: 0;
+			top: 0;
+			right: 0;
+			bottom: 0;
+			display: flex;
+			flex-direction: column;
+		}
+
+		.panner-views
+		{
+			flex: 1;
+			display: flex;
+			flex-direction: row;
+			min-height: 0;
+		}
+
+		.panner-view
+		{
+			flex: 1;
+			position: relative;
+			margin: 8dp;
+		}
+
+		#panner-rear
+		{
+			display: none;
+		}
+
+		#panner.extended #panner-rear
+		{
+			display: block;
+		}
+
+		#panner.no-panner .panner-views,
+		#panner.no-panner .panner-controls
+		{
+			display: none;
+		}
+
+		/* A send's or cue send's panner: its track and number over the views, and no bypass, which only channels have. */
+		.panner-source
+		{
+			display: none;
+			flex: none;
+			flex-direction: row;
+			gap: 6dp;
+			padding: 8dp 8dp 0 8dp;
+			white-space: nowrap;
+			overflow: hidden;
+		}
+
+		#panner.send .panner-source
+		{
+			display: flex;
+		}
+
+		#panner.no-panner .panner-source, #panner:not(.linked) .panner-linked, #panner.send #panner-bypass
+		{
+			display: none;
+		}
+
+		.panner-controls
+		{
+			flex: none;
+			display: flex;
+			flex-direction: column;
+			gap: 4dp;
+			padding: 4dp 8dp 8dp 8dp;
+		}
+
+		.panner-row
+		{
+			display: flex;
+			flex-direction: row;
+			align-items: center;
+			gap: 4dp;
+		}
+
+		.panner-row .label
+		{
+			width: 90dp;
+		}
+
+		.panner-parameters
+		{
+			display: flex;
+			flex-wrap: wrap;
+			align-content: flex-start;
+		}
+
+		.panner-parameter
+		{
+			display: flex;
+			flex: none;
+			flex-direction: column;
+			align-items: center;
+			width: 25%;
+			min-width: 0;
+		}
+
+		.panner-parameter .label
+		{
+			width: 100%;
+			overflow: hidden;
+			white-space: nowrap;
+			text-align: center;
+			text-overflow: ellipsis;
+		}
+
+		.panner-parameter.extended-only
+		{
+			display: none;
+		}
+
+		#panner.extended .panner-parameter.extended-only
+		{
+			display: flex;
+		}
+
+		.panner-object
+		{
+			display: none;
+			flex-direction: column;
+			gap: 4dp;
+		}
+
+		#panner.object-mode .panner-object
+		{
+			display: flex;
+		}
+
+		.panner-parameter knob
+		{
+			width: 32dp;
+			height: 32dp;
+		}
+	</style>
+</head>
+<body data-i18n-help="help.pannerWindow" help-link="surround.md" data-i18n-document-title="panner.title">
+	<div id="panner">
+		<div class="panner-source">
+			<span id="panner-track" data-i18n-user=""/>
+			<span id="panner-send"/>
+			<span class="panner-linked" data-i18n="panner.linked"/>
+		</div>
+		<div class="panner-views">
+			<panner id="panner-top" class="panner-view"/>
+			<panner id="panner-rear" class="panner-view" view="rear"/>
+		</div>
+		<div class="panner-controls">
+			<div class="panner-row">
+				<button type="toggle" class="toggle text panner-restriction" restriction="none" data-i18n="panner.standard" data-i18n-title="panner.standardTip">Standard</button>
+				<button type="toggle" class="toggle text panner-restriction" restriction="horizontal" data-i18n="panner.horizontal" data-i18n-title="panner.horizontalTip">H</button>
+				<button type="toggle" class="toggle text panner-restriction" restriction="vertical" data-i18n="panner.vertical" data-i18n-title="panner.verticalTip">V</button>
+				<button type="toggle" class="toggle text panner-restriction" restriction="diagonal" data-i18n="panner.diagonal" data-i18n-title="panner.diagonalTip">/</button>
+				<button type="toggle" class="toggle text panner-restriction" restriction="antidiagonal" data-i18n="panner.antidiagonal" data-i18n-title="panner.antidiagonalTip">\\</button>
+				<button type="toggle" class="toggle text" control="overview" data-i18n="panner.overview" data-i18n-title="panner.overviewTip">Overview</button>
+				<button type="toggle" class="toggle text" control="extended" checked="checked" data-i18n="panner.extended" data-i18n-title="panner.extendedTip">Extended</button>
+			</div>
+			<div class="panner-row">
+				<span class="label" data-i18n="panner.orbit"/>
+				<knob id="panner-orbit" min="-180" max="180" default="0" step="1" unit="°" decimals="0" data-i18n-title="panner.orbitTip"/>
+				<button id="panner-counter-shot" class="text" data-i18n="panner.counterShot" data-i18n-title="panner.counterShotTip">Counter Shot</button>
+				<span class="label" data-i18n="panner.radius"/>
+				<knob id="panner-radius" min="0" max="100" default="100" step="1" unit="%" decimals="0" data-i18n-title="panner.radiusTip"/>
+			</div>
+			<div class="panner-parameters">
+				<div class="panner-parameter">
+					<span class="label" data-i18n="panner.pan"/>
+					<knob id="panner-pan" param="pan" min="-1" max="1" default="0" step="0.01" unit="pan" decimals="0" data-i18n-title="panner.pan"/>
+				</div>
+				<div class="panner-parameter">
+					<span class="label" data-i18n="panner.front"/>
+					<knob id="panner-front" param="surround.front" min="-1" max="1" default="1" step="0.01" data-i18n-title="panner.front"/>
+				</div>
+				<div class="panner-parameter extended-only">
+					<span class="label" data-i18n="panner.height"/>
+					<knob id="panner-height" param="surround.height" min="-1" max="1" default="0" step="0.01" data-i18n-title="panner.height"/>
+				</div>
+				<div class="panner-parameter">
+					<span class="label" data-i18n="panner.width"/>
+					<knob id="panner-width" param="surround.width" min="0" max="100" default="100" step="0.5" unit="%" decimals="1" data-i18n-title="panner.width"/>
+				</div>
+				<div class="panner-parameter">
+					<span class="label" data-i18n="panner.rotation"/>
+					<knob id="panner-rotation" param="surround.rotation" min="-180" max="180" default="0" step="1.8" unit="°" decimals="1" data-i18n-title="panner.rotation"/>
+				</div>
+				<div class="panner-parameter">
+					<span class="label" data-i18n="panner.centerDistribution"/>
+					<knob id="panner-centerDistribution" param="surround.centerDistribution" min="0" max="100" default="0" step="0.5" unit="%" decimals="1" data-i18n-title="panner.centerDistribution"/>
+				</div>
+				<div class="panner-parameter">
+					<span class="label" data-i18n="panner.frontDivergence"/>
+					<knob id="panner-frontDivergence" param="surround.frontDivergence" min="0" max="100" default="0" step="0.5" unit="%" decimals="1" data-i18n-title="panner.frontDivergence"/>
+				</div>
+				<div class="panner-parameter">
+					<span class="label" data-i18n="panner.sideDivergence"/>
+					<knob id="panner-sideDivergence" param="surround.sideDivergence" min="0" max="100" default="0" step="0.5" unit="%" decimals="1" data-i18n-title="panner.sideDivergence"/>
+				</div>
+				<div class="panner-parameter">
+					<span class="label" data-i18n="panner.rearDivergence"/>
+					<knob id="panner-rearDivergence" param="surround.rearDivergence" min="0" max="100" default="0" step="0.5" unit="%" decimals="1" data-i18n-title="panner.rearDivergence"/>
+				</div>
+				<div class="panner-parameter extended-only">
+					<span class="label" data-i18n="panner.heightDivergence"/>
+					<knob id="panner-heightDivergence" param="surround.heightDivergence" min="0" max="100" default="0" step="0.5" unit="%" decimals="1" data-i18n-title="panner.heightDivergence"/>
+				</div>
+				<div class="panner-parameter">
+					<span class="label" data-i18n="panner.lfe"/>
+					<knob id="panner-lfe" param="surround.lfe" min="0" max="100" default="0" step="0.5" unit="%" decimals="1" data-i18n-title="panner.lfe"/>
+				</div>
+				<div class="panner-parameter">
+					<span class="label" data-i18n="panner.sourceSize"/>
+					<knob id="panner-sourceSize" param="surround.sourceSize" min="0" max="100" default="0" step="0.5" unit="%" decimals="1" data-i18n-title="panner.sourceSize"/>
+				</div>
+			</div>
+			<div class="panner-object">
+				<div class="panner-row">
+					<span class="label" data-i18n="panner.objectZones" data-i18n-title="panner.objectZonesTip"/>
+					<button type="toggle" class="toggle text panner-zone-toggle" objectzone="front" checked="checked" data-i18n="panner.zoneFront" data-i18n-title="panner.zoneFrontTip">Front</button>
+					<button type="toggle" class="toggle text panner-zone-toggle" objectzone="rear" checked="checked" data-i18n="panner.zoneRear" data-i18n-title="panner.zoneRearTip">Rear</button>
+					<button type="toggle" class="toggle text panner-zone-toggle" objectzone="left" checked="checked" data-i18n="panner.zoneLeft" data-i18n-title="panner.zoneLeftTip">Left</button>
+					<button type="toggle" class="toggle text panner-zone-toggle" objectzone="right" checked="checked" data-i18n="panner.zoneRight" data-i18n-title="panner.zoneRightTip">Right</button>
+				</div>
+				<div class="panner-row">
+					<button id="panner-speaker-snap" type="toggle" class="toggle text" param="surround.speakerSnap" data-i18n="panner.speakerSnap" data-i18n-title="panner.speakerSnapTip">Speaker Snap</button>
+					<span class="label" data-i18n="panner.objectSize" data-i18n-title="panner.objectSizeTip"/>
+					<knob id="panner-objectSize" param="surround.objectSize" min="0" max="100" default="0" step="0.5" unit="%" decimals="1" data-i18n-title="panner.objectSizeTip"/>
+				</div>
+			</div>
+			<div class="panner-row">
+				<button id="panner-reset" class="text" data-i18n="panner.reset" data-i18n-title="panner.resetTip">Reset</button>
+				<button id="panner-bypass" type="toggle" class="toggle text" param="panBypass" data-i18n="panner.bypass" data-i18n-title="panner.bypassTip">Bypass</button>
+			</div>
+		</div>
+	</div>
+</body>
+</rml>

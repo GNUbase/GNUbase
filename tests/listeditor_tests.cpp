@@ -146,6 +146,25 @@ TEST_CASE(
 		ContainsSubstring("showValueDisplay"));
 }
 
+TEST_CASE("Show Part Borders is on in the key and drum editors at first and off in the list editor", "[unit]")
+{
+	// #2900, reference manual p. 1143: view state of each editor, one for the key and drum editors, one for the list's.
+	Fixture f;
+	const auto shows = [&](const char* content)
+	{ return f.call("editor.set", {{"editor", "window"}, {"content", content}}).at("showPartBorders").get<bool>(); };
+	f.call("editor.open", {{"editor", "window"}, {"parts", {f.part}}});
+	const Json history = f.call("history.get");
+	CHECK(shows("key"));
+	CHECK_FALSE(shows("list"));
+	CHECK(f.call("editor.set", {{"editor", "window"}, {"showPartBorders", true}}).at("showPartBorders") == true);
+	CHECK(shows("drum"));
+	CHECK(f.call("editor.set", {{"editor", "window"}, {"showPartBorders", false}}).at("showPartBorders") == false);
+	CHECK_FALSE(shows("key"));
+	CHECK(shows("list"));
+	CHECK(f.call("editor.get", {{"editor", "lower"}}).at("showPartBorders") == true);
+	CHECK(f.call("history.get") == history);
+}
+
 TEST_CASE("controller events of every type can be muted, and a muted one plays nothing", "[unit]")
 {
 	// The list editor's mute tool mutes any event (reference manual p. 1255), not only notes and directions.

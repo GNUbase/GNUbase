@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Checks that every tracked file has the GNUbase license header in its first three lines, which leaves room for a
 # shebang or an XML declaration: SPDX-License-Identifier: GPL-3.0-or-later (CLAUDE.md, "Code conventions").
-# Exempt: submodules, Git LFS files, Markdown, JSON (no comments), golden text files (compared as they are),
-# .gitmodules (written by Git) and license texts.
+# Exempt: submodules, Git LFS files, Markdown, JSON and Debian .dsc files and changelogs (no comments), golden text
+# files (compared as they are), .gitmodules (written by Git) and license texts.
 # Usage: tools/check-spdx.sh
 # Prints the files without the header. Exit status: 0 every file has it, 1 some don't, 2 error.
 set -u
@@ -22,6 +22,7 @@ awk -v lfs="$tmp/lfs" 'BEGIN { while ((getline line < lfs) > 0) skip[line] } !($
 	while IFS= read -r file; do
 		case "$file" in
 		*.md | *.json | tests/golden/*.txt | .gitmodules) continue ;;
+		*.dsc | */debian.changelog) continue ;; # Debian formats without comments
 		LICENSE | LICENSE.* | */LICENSE | */LICENSE.* | LICENSES/* | */LICENSES/*) continue ;;
 		COPYING | COPYING.* | */COPYING | */COPYING.* | OFL.txt | */OFL.txt) continue ;;
 		esac

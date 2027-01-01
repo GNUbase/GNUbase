@@ -207,6 +207,10 @@ namespace gnubase::ui
 			{"C", "transport.toggle", {{"setting", "metronome"}}},
 			{"I", "transport.toggle", {{"setting", "punchIn"}}},
 			{"O", "transport.toggle", {{"setting", "punchOut"}}},
+			{"Alt+Space", "transport.playProjectRange", {{"action", "selection"}}},
+			{"Mod+Alt+Space", "transport.playProjectRange", {{"action", "selectionSolo"}}},
+			{"Alt+P", "transport.playProjectRange", {{"action", "loopSelection"}}},
+			{"Alt+Shift+P", "transport.playProjectRange", {{"action", "loopSelectionSolo"}}},
 			// Num- and Num+ (Rewind, Forward) wind while held: the app binds its own commands to them.
 			{"Shift+N", "marker.locateNext"},
 			{"Shift+B", "marker.locatePrevious"},
@@ -361,7 +365,7 @@ namespace gnubase::ui
 			for (const std::string& zone : zones)
 				for (const KeyPress& keys : custom.keys)
 				{
-					Bound bound{zone, keys, custom.command, custom.parameters};
+					Bound bound{zone, keys, custom.command, custom.parameters, true};
 					const auto same = std::find_if(m_effective.begin(), m_effective.end(),
 						[&bound](const Bound& other) { return other.zone == bound.zone && other.keys == bound.keys; });
 					if (same != m_effective.end())
@@ -413,13 +417,19 @@ namespace gnubase::ui
 			add(binding.command, binding.parameters, about);
 		}
 		// Commands with parameters that no default key runs, for the user to give keys to: Trigger Arranger Event 1 to
-		// 9 in the arranger area (p. 411), Lock Record and Unlock Record in the transport area (p. 356, #645).
+		// 9 in the arranger area (p. 411), Lock Record and Unlock Record in the transport area (p. 356, #645), and the
+		// automation write modes Touch, Auto-Latch and Cross-Over in the automation area (p. 885, #2877).
 		if (const auto trigger = m_engineCommands.find("arranger.trigger"); trigger != m_engineCommands.end())
 			for (int number = 1; number <= 9; ++number)
 				add(trigger->first, Json{{"number", number}}, trigger->second.description);
 		if (const auto set = m_engineCommands.find("transport.set"); set != m_engineCommands.end())
 			for (const bool locked : {true, false})
 				add(set->first, Json{{"lockRecord", locked}}, set->second.description);
+		if (const auto set = m_engineCommands.find("automation.set"); set != m_engineCommands.end())
+			for (const auto& [mode, description] : {std::pair{"touch", "Sets the automation write mode to Touch."},
+					 std::pair{"latch", "Sets the automation write mode to Auto-Latch."},
+					 std::pair{"crossover", "Sets the automation write mode to Cross-Over."}})
+				add(set->first, Json{{"writeMode", mode}}, description);
 		std::stable_sort(found.begin(), found.end(), [](const Json& a, const Json& b)
 			{ return a.at("command").get<std::string>() < b.at("command").get<std::string>(); });
 		return found;
@@ -450,6 +460,15 @@ namespace gnubase::ui
 		return found;
 	}
 
+	std::string KeyCommands::description(const std::string& command) const
+	{
+		if (const auto ui = m_uiCommands.find(command); ui != m_uiCommands.end())
+			return ui->second.description;
+		if (const auto engine = m_engineCommands.find(command); engine != m_engineCommands.end())
+			return engine->second.description;
+		return {};
+	}
+
 	std::vector<std::string> KeyCommands::keysFor(const std::string& command, const Json& parameters) const
 	{
 		std::vector<std::string> names;
@@ -461,6 +480,112 @@ namespace gnubase::ui
 					names.push_back(std::move(name));
 			}
 		return names;
+	}
+
+	std::optional<KeyPress> KeyCommands::keyFor(const std::string& command, const Json& parameters) const
+	{
+		const auto found = std::find_if(m_effective.begin(), m_effective.end(),
+			[&](const Bound& bound) { return bound.command == command && bound.parameters == parameters; });
+		return found == m_effective.end() ? std::nullopt : std::optional(found->keys);
+	}
+
+	std::string impliedCommand(const Rml::Element& element)
+	{
+		const auto attribute = [&element](const char* name) { return element.GetAttribute<Rml::String>(name, ""); };
+		if (const std::string tool = attribute("tool"); !tool.empty())
+			return "tool." + tool;
+		if (const std::string nudge = attribute("nudge"); !nudge.empty())
+			return nudge;
+		if (const std::string control = attribute("control"); !control.empty())
+		{
+			if (control == "editInPlace")
+				return "editor.editInPlace";
+			if (control == "tempoTrack")
+				return "tempo.toggleTrack";
+			return {};
+		}
+		if (const std::string time = attribute("time"); !time.empty())
+		{
+			if (time == "left")
+				return "enter.leftLocator";
+			if (time == "right")
+				return "enter.rightLocator";
+			if (time == "position")
+				return "enter.position";
+			if (time == "length")
+				return "enter.length";
+			return {};
+		}
+		if (const std::string field = attribute("field"); !field.empty())
+		{
+			if (field == "tempo")
+				return "enter.tempo";
+			if (field == "signature")
+				return "enter.signature";
+			if (field == "tempoTrack")
+				return "tempo.toggleTrack";
+			return {};
+		}
+		if (const std::string toggle = attribute("toggle"); !toggle.empty())
+		{
+			if (toggle == "channel")
+				return "window.channelZone";
+			if (toggle == "left")
+				return "window.leftZone";
+			if (toggle == "right")
+				return "window.rightZone";
+			if (toggle == "lower")
+				return "window.lowerZone";
+			if (toggle == "infoLine")
+				return "window.infoLine";
+			if (toggle == "overviewLine")
+				return "window.overviewLine";
+			if (toggle == "statusLine")
+				return "window.statusLine";
+			if (toggle == "transportBar")
+				return "window.transportBar";
+			if (toggle == "toolbar")
+				return "window.toolbar";
+			if (toggle == "menuBar")
+				return "window.menuBar";
+		}
+		return {};
+	}
+
+	std::string KeyCommands::tooltipText(const Rml::Element& element, const std::string& title) const
+	{
+		if (title.empty())
+			return title;
+		const auto attribute = [&element](const char* name) { return element.GetAttribute<Rml::String>(name, ""); };
+		std::string command;
+		Json parameters = Json::object();
+		if (const std::string explicitCommand = attribute("command"); !explicitCommand.empty())
+		{
+			const std::string text = attribute("parameters");
+			const Json parsed = Json::parse(text.empty() ? "{}" : text, nullptr, false);
+			if (!parsed.is_object())
+				return title;
+			command = explicitCommand;
+			parameters = parsed;
+		}
+		else
+		{
+			command = impliedCommand(element);
+		}
+		if (command.empty() ||
+			(m_engineCommands.count(command) == 0 && m_uiCommands.count(command) == 0 && !isMacro(command)))
+			return title;
+		const std::vector<std::string> keys = keysFor(command, parameters);
+		if (keys.empty())
+			return title + "!";
+		std::string text = title + " (";
+		for (size_t index = 0; index < keys.size(); ++index)
+		{
+			if (index != 0)
+				text += ", ";
+			text += keys[index];
+		}
+		return text + ")";
 	}
 
 	std::optional<std::pair<KeyCommands::Bound, Rml::Element*>> KeyCommands::find(
@@ -493,9 +618,13 @@ namespace gnubase::ui
 			if (std::optional<Bound> found = bound(zone))
 				return std::make_pair(std::move(*found), element);
 		}
-		if (std::optional<Bound> everywhere = bound({}))
-			return std::make_pair(std::move(*everywhere), innermost);
-		return std::nullopt;
+		std::optional<Bound> everywhere = bound({});
+		if (!everywhere)
+			return std::nullopt;
+		const auto out = m_keptOut.find(everywhere->command);
+		if (!everywhere->custom && out != m_keptOut.end() && out->second(window, focus))
+			return std::nullopt;
+		return std::make_pair(std::move(*everywhere), innermost);
 	}
 
 	bool KeyCommands::press(Window& window, const KeyPress& keys)
@@ -619,6 +748,14 @@ namespace gnubase::ui
 		if (m_engineCommands.count(command) == 0 && m_uiCommands.count(command) == 0)
 			throw std::invalid_argument("there is no command " + command);
 		m_enabled[command] = std::move(enabled);
+	}
+
+	void KeyCommands::keepDefaultKeysOut(
+		const std::string& command, std::function<bool(const Window& window, const Rml::Element* focus)> out)
+	{
+		if (m_engineCommands.count(command) == 0 && m_uiCommands.count(command) == 0)
+			throw std::invalid_argument("there is no command " + command);
+		m_keptOut[command] = std::move(out);
 	}
 
 	bool KeyCommands::canRun(const std::string& command, Window& window, Rml::Element* zone) const

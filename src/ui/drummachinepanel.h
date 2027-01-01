@@ -4,6 +4,7 @@
 #include "engine/engine.h"
 #include "ui/enginebinding.h"
 #include "ui/rmlui.h"
+#include "ui/stringtable.h"
 
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
@@ -42,7 +43,7 @@ namespace gnubase::ui
 		// loadSample asks for a file to load onto a pad of a drum track; addTrack adds one (Add Drum Track, the
 		// button of the empty panel); preset opens the track preset dialog for the drum track, mode "load" or "save"
 		// (Load Track Preset and preset management, reference manual pp. 939-940).
-		DrumMachinePanel(EngineBinding& binding, Rml::Element& element,
+		DrumMachinePanel(EngineBinding& binding, const StringTable& strings, Rml::Element& element,
 			std::function<void(uint64_t track, int pad)> loadSample = {}, std::function<void()> addTrack = {},
 			std::function<void(uint64_t track, const std::string& mode)> preset = {});
 		~DrumMachinePanel() override;
@@ -81,6 +82,7 @@ namespace gnubase::ui
 		void show();
 		void set(uint32_t id, double value, int gesture);
 		void showMessage(const std::string& text);
+		void showError(const char* id, const std::string& error);
 		double value(uint32_t id) const;
 		std::string padName(int pad) const;
 		void sound(int pad);
@@ -89,6 +91,7 @@ namespace gnubase::ui
 		Rml::Element* find(const std::string& id) const;
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		std::function<void(uint64_t track, int pad)> m_loadSample;
 		std::function<void()> m_addTrack;
 		std::function<void(uint64_t track, const std::string& mode)> m_preset;
@@ -97,12 +100,15 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_document; // the root's, which hears where the mouse button goes up
 		std::vector<Parameter> m_padParameters;    // pad 0's, from processor.list
 		std::vector<Parameter> m_globalParameters; // the drum machine's own
-		std::map<uint32_t, double> m_values;       // the channel's
-		std::map<int, std::string> m_names;        // the pads' names (drum.setPad), else their clips'
-		std::map<int, int> m_sounds;               // the notes whose General MIDI sounds copies go by (DrumPad::sound)
-		std::map<int, std::string> m_colors;       // the pads' colors, "#rrggbb"
+		// Reads m_values from m_channel, with what the automation plays now (automation.values).
+		void readValues();
+		std::map<uint32_t, double> m_values; // the channel's
+		std::map<int, std::string> m_names;  // the pads' names (drum.setPad), else their clips'
+		std::map<int, int> m_sounds;         // the notes whose General MIDI sounds copies go by (DrumPad::sound)
+		std::map<int, std::string> m_colors; // the pads' colors, "#rrggbb"
 		std::vector<std::pair<std::string, std::string>> m_colorSet; // No Color and the project's color set (Set Color)
-		std::vector<std::string> m_padNames; // without these: the General MIDI sounds', from processor.list
+		std::vector<std::string> m_padNames;           // without these: the General MIDI sounds', from processor.list
+		std::optional<Subscription> m_automationPlays; // automation.values
 		uint64_t m_track = 0;
 		std::optional<std::pair<uint64_t, int>> m_sounding; // the channel and pad that a click plays
 		uint64_t m_selected = 0;                            // the track update showed last, a drum track or not

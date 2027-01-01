@@ -28,6 +28,7 @@
 #include <unistd.h>
 #endif
 #include "devicecontract.h"
+#include "engine/audiofile/audiofile.h"
 #include "engine/document/document.h"
 #include "engine/engine.h"
 #include "platform/hosttime.h"
@@ -55,6 +56,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <variant>
 #include <vector>
 
 using namespace gnubase::audio;
@@ -196,6 +198,7 @@ void checkDeviceContract(Backend& backend, bool openFirst)
 		CHECK(format.blockSize > 0);
 		CHECK(info.inputs.size() == static_cast<size_t>(format.inputChannels));
 		CHECK(info.outputs.size() == static_cast<size_t>(format.outputChannels));
+		CHECK(device->inputId().empty() == info.inputs.empty());
 		CHECK(contains(info.sampleRates, format.sampleRate));
 		CHECK(contains(info.blockSizes, format.blockSize));
 		CHECK(info.clockSource >= (info.clockSources.empty() ? -1 : 0));
@@ -231,6 +234,9 @@ void checkDeviceContract(Backend& backend, bool openFirst)
 		for (size_t i = 0; i < info.clockSources.size(); ++i)
 			CHECK(backend.open(config(listed.id, format.sampleRate, 0, info.clockSources[i]))->info().clockSource ==
 				static_cast<int>(i));
+		if (info.clockSource >= 0) // as it was: the device keeps the one selected last
+			backend.open(
+				config(listed.id, format.sampleRate, 0, info.clockSources[static_cast<size_t>(info.clockSource)]));
 		CHECK_THROWS_AS(backend.open(config(listed.id, 0.0, 0, "no such clock")), DeviceError);
 	}
 }
@@ -252,6 +258,28 @@ namespace
 	{
 		return result.at(kind).at("id").get<gnubase::engine::ObjectId>();
 	}
+
+	// Waits for the event name, such as recording.added, which the engine announces once a recording is in the
+	// project; null after 10 s. A recording.failed event gives its reason in failure.
+	Json waitFor(Client& client, const std::string& name, std::string& failure)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		while (std::chrono::steady_clock::now() < deadline)
+		{
+			const std::optional<gnubase::engine::Message> message = client.wait(std::chrono::milliseconds(50));
+			const auto* event = message ? std::get_if<gnubase::engine::Event>(&*message) : nullptr;
+			if (event == nullptr)
+				continue;
+			if (event->name == "recording.failed")
+			{
+				failure = event->data.at("reason").get<std::string>();
+				return nullptr;
+			}
+			if (event->name == name)
+				return event->data;
+		}
+		return nullptr;
+	}
 }
 
 int64_t checkRoundTrip(std::vector<std::unique_ptr<Backend>> backends, const Loopback& loopback)
@@ -263,16 +291,18 @@ int64_t checkRoundTrip(std::vector<std::unique_ptr<Backend>> backends, const Loo
 	INFO("backend " << backend << ", device \"" << loopback.device.value("device", std::string()) << "\", output "
 					<< loopback.output << " into input " << loopback.input);
 
+	const gnubase::test::TempDir dir;
 	gnubase::engine::Engine engine(std::move(backends));
 	Client client(engine);
-	Json parameters = loopback.device;
-	parameters["captureSeconds"] = 4; // the input, recorded where it played
-	const Json device = run(client, "audio.setDevice", parameters).at("device");
+	const Json device = run(client, "audio.setDevice", loopback.device).at("device");
 	REQUIRE(loopback.output < device.at("outputChannels").get<int>());
 	REQUIRE(loopback.input < device.at("inputChannels").get<int>());
 
-	// A mono track plays the burst on a bus of the output alone. No track monitors, so nothing feeds back.
-	const gnubase::test::TempDir dir;
+	// The project records into its own folder, in 32-bit float files, which hold the input exactly.
+	run(client, "project.set", {{"recordBitDepth", "float32"}});
+	run(client, "project.save", {{"path", (dir.path() / "roundtrip.dawproject").u8string()}});
+
+	// A mono track plays the burst on a bus of the output alone.
 	gnubase::test::Audio noise;
 	noise.sampleRate = static_cast<int>(run(client, "project.get").at("sampleRate").get<double>());
 	uint32_t state = 367; // the same noise on every platform: a linear congruential generator, from -0.5 to 0.5
@@ -281,17 +311,32 @@ int64_t checkRoundTrip(std::vector<std::unique_ptr<Backend>> backends, const Loo
 		state = (state * 1664525U) + 1013904223U;
 		noise.samples.push_back((static_cast<float>(state >> 8U) / 16777216.0f) - 0.5f);
 	}
-	const std::filesystem::path file = dir.path() / "noise.wav";
-	gnubase::test::writeWav(file, noise);
-	const Json port = run(client, "audio.ports").at("outputs").at(static_cast<size_t>(loopback.output)).at("name");
+	const std::filesystem::path noisePath = dir.path() / "noise.wav";
+	gnubase::test::writeWav(noisePath, noise);
+	const Json ports = run(client, "audio.ports");
+	const Json port = ports.at("outputs").at(static_cast<size_t>(loopback.output)).at("name");
 	const gnubase::engine::ObjectId bus = idOf(
 		run(client, "bus.add", {{"direction", "output"}, {"format", "mono"}, {"ports", Json::array({port})}}), "bus");
 	const Json track = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 1}});
 	run(client, "channel.set", {{"channel", track.at("channel").at("id")}, {"input", 0}, {"output", bus}});
-	const gnubase::engine::ObjectId media = idOf(run(client, "media.add", {{"path", file.u8string()}}), "media");
+	const gnubase::engine::ObjectId media = idOf(run(client, "media.add", {{"path", noisePath.u8string()}}), "media");
 	run(client, "audioEvent.add",
 		{{"track", idOf(track, "track")}, {"clip", idOf(run(client, "clip.add", {{"media", media}}), "clip")},
 			{"position", start}, {"offset", 0}, {"length", burst}});
+
+	// A mono track on a bus of the loopback's input records the input. It plays into a bus on no device port, so
+	// that the monitoring of a record-enabled track can't feed the loopback back into its output.
+	const Json inputPort = ports.at("inputs").at(static_cast<size_t>(loopback.input)).at("name");
+	const gnubase::engine::ObjectId inputBus =
+		idOf(run(client, "bus.add", {{"direction", "input"}, {"format", "mono"}, {"ports", Json::array({inputPort})}}),
+			"bus");
+	const gnubase::engine::ObjectId silent = idOf(
+		run(client, "bus.add", {{"direction", "output"}, {"format", "mono"}, {"ports", Json::array({std::string()})}}),
+		"bus");
+	const Json recorder = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 1}});
+	const gnubase::engine::ObjectId recordedTrack = idOf(recorder, "track");
+	run(client, "channel.set",
+		{{"channel", idOf(recorder, "channel")}, {"input", inputBus}, {"output", silent}, {"recordEnable", true}});
 
 	// Recorded in real time, once the device runs and knows its latency.
 	run(client, "audio.start");
@@ -309,12 +354,46 @@ int64_t checkRoundTrip(std::vector<std::unique_ptr<Backend>> backends, const Loo
 		std::this_thread::sleep_for(std::chrono::milliseconds(20));
 	}
 	run(client, "transport.stop");
+	std::string failure;
+	const Json added = waitFor(client, "recording.added", failure);
+	INFO("recording failed: " << failure);
+	REQUIRE(failure.empty());
+	REQUIRE(added.is_object());
 	const Json stopped = run(client, "audio.stop").at("device");
-	const std::vector<float> recorded = run(client, "audio.captureInput",
-		{{"channel", loopback.input}, {"start", start - window}, {"frames", burst + (2 * window)}})
-											.at("samples")
-											.get<std::vector<float>>();
-	REQUIRE(recorded.size() == static_cast<size_t>(burst + (2 * window)));
+
+	// The take lands on the track as one event: its file holds what the input brought, and the event plays it where
+	// the playhead was.
+	const Json project = run(client, "project.get");
+	std::vector<Json> events;
+	for (const Json& each : project.at("audioEvents"))
+		if (each.at("track") == recordedTrack)
+			events.push_back(each);
+	REQUIRE(events.size() == 1);
+	const Json& event = events[0];
+	CHECK(added.at("events") == Json::array({event.at("id")}));
+	std::string path;
+	for (const Json& clip : project.at("clips"))
+		if (clip.at("id") == event.at("clip"))
+			for (const Json& each : project.at("media"))
+				if (each.at("id") == clip.at("media"))
+					path = each.at("path").get<std::string>();
+	REQUIRE(!path.empty());
+	const auto reader = gnubase::engine::AudioFileReader::open(path);
+	REQUIRE(reader->info().channels >= 1);
+	std::vector<float> samples(static_cast<size_t>(reader->info().frames * reader->info().channels));
+	samples.resize(reader->read(samples.data(), static_cast<size_t>(reader->info().frames)) *
+		static_cast<size_t>(reader->info().channels));
+	std::vector<float> recordedSamples;
+	for (size_t i = 0; i < samples.size(); i += static_cast<size_t>(reader->info().channels))
+		recordedSamples.push_back(samples[i]);
+	const int64_t eventStart = event.at("position").get<int64_t>() - event.at("offset").get<int64_t>();
+	std::vector<float> recorded(static_cast<size_t>(burst + (2 * window)), 0.0f);
+	for (int64_t i = 0; i < burst + (2 * window); ++i)
+	{
+		const int64_t frame = start - window + i - eventStart;
+		if (frame >= 0 && frame < static_cast<int64_t>(recordedSamples.size()))
+			recorded[static_cast<size_t>(i)] = recordedSamples[static_cast<size_t>(frame)];
+	}
 
 	// The burst is where the recording correlates best with it.
 	int64_t offset = 0;
@@ -647,6 +726,34 @@ TEST_CASE("the WASAPI backends list their devices and refuse unknown ones", "[un
 	}
 }
 
+// CI has no endpoints, so open stands in for the streams: its input fails to initialize.
+TEST_CASE("the default WASAPI device opens with its output alone while its input can't be opened (#2935)", "[unit]")
+{
+	bool inputFails = true;
+	bool outputFails = false;
+	std::vector<std::string> missing; // the reasons given to the opens that succeeded
+	const auto open = [&](bool input, const std::string& reason) -> std::unique_ptr<Device>
+	{
+		if (outputFails)
+			throw DeviceError("no output");
+		if (input && inputFails)
+			throw DeviceError("Mic: another application uses it");
+		missing.push_back(reason);
+		DeviceFormat format;
+		format.inputChannels = input ? 2 : 0;
+		return std::make_unique<DummyDevice>(format, 0);
+	};
+	CHECK(openWithInput(true, open)->format().inputChannels == 0);
+	CHECK(missing == std::vector<std::string>{"Mic: another application uses it"});
+	// A pair of endpoints that the user chose needs both.
+	CHECK_THROWS_WITH(openWithInput(false, open), "Mic: another application uses it");
+	inputFails = false; // the next open, such as a reset's, has the input again
+	CHECK(openWithInput(true, open)->format().inputChannels == 2);
+	CHECK(missing.back().empty());
+	outputFails = true;
+	CHECK_THROWS_WITH(openWithInput(true, open), "no output");
+}
+
 // The thread can't be driven without an endpoint that fails, so this checks its decision (#431).
 TEST_CASE("a WASAPI endpoint that hangs counts as a dropout, a stream that fails doesn't", "[unit]")
 {
@@ -668,7 +775,7 @@ TEST_CASE("the CoreAudio backend lists its devices and refuses unknown ones", "[
 		CHECK(!device.sampleRates.empty());
 		CHECK(std::is_sorted(device.sampleRates.begin(), device.sampleRates.end()));
 		CHECK(!device.blockSizes.empty());
-		CHECK(device.clockSources.empty());
+		CHECK(device.clockSource < static_cast<int>(device.clockSources.size()));
 	}
 	CHECK_THROWS_AS(backend->open(config("no such device")), DeviceError);
 }

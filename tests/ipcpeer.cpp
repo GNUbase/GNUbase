@@ -123,7 +123,8 @@ int main(int argc, char** argv)
 	{
 		const std::string_view mode = argv[2];
 		if (mode == "engine")
-			return engine(std::filesystem::u8path(argv[0]), std::filesystem::u8path(argv[1]));
+			return engine(platform::currentExecutablePath(),
+				std::filesystem::u8path(platform::commandLineArguments(argc, argv).at(0)));
 		if (mode == "print")
 		{
 			std::fputs("to stdout\n", stdout);

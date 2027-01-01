@@ -7,19 +7,34 @@
 #include "engine/engine.h"
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/midivalues.h"
+#include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginmanager.h"
 #include "engine/time/tempomap.h"
 #include "platform/audio/device.h"
+#include "platform/hosttime.h"
 #include "platform/midi/dummyport.h"
+#include "plugin/extensions.h"
+#include "plugin/plugin.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
+#ifndef GNUBASE_NO_TEST_PLUGINS
+#include "pluginhost/testformat.h"
+#endif
+
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -121,6 +136,113 @@ namespace
 		REQUIRE(found != channel.notes.end());
 		return *found;
 	}
+
+	// Orchestral: Arco and Pizzicato are attributes of the group Articulation. Arco's slot sends the orchestral
+	// profile's normal sustain (0x10, subclass 0); Pizzicato's sends pizzicato (0x11, subclass 0xA) and the key
+	// switch C#0 for MIDI 1.0 outputs.
+	Json attributeSettings()
+	{
+		return {{"name", "Orchestral"}, {"groups", {"Articulation"}},
+			{"articulations",
+				{{{"name", "Arco"}, {"type", "attribute"}, {"group", 0}},
+					{{"name", "Pizzicato"}, {"type", "attribute"}, {"group", 0}}}},
+			{"slots",
+				{{{"name", "Arco"}, {"articulations", {"Arco"}},
+					 {"outputs", {{{"status", "attribute"}, {"data1", 0x10}, {"data2", 0}}}}},
+					{{"name", "Pizzicato"}, {"articulations", {"Pizzicato"}},
+						{"outputs",
+							{{{"status", "attribute"}, {"data1", 0x11}, {"data2", 0xA000}},
+								{{"status", "note"}, {"data1", 25}, {"data2", 100}}}}}}}};
+	}
+
+	struct CapturedNote
+	{
+		std::array<plugin::Event, 64> events{};
+		std::atomic<size_t> count{0};
+	};
+
+	// A test instrument that keeps the NoteOn events the engine sends it.
+	class AttributeCapturePlugin final : public plugin::Plugin, public plugin::AudioPorts
+	{
+	public:
+		explicit AttributeCapturePlugin(std::shared_ptr<CapturedNote> captured) : m_captured(std::move(captured))
+		{
+			m_descriptor.id = "test:attributeCapture";
+			m_descriptor.format = "test";
+			m_descriptor.formatId = "org.gnubase.test.attributecapture";
+			m_descriptor.name = "Attribute capture";
+			m_descriptor.vendor = "GNUbase";
+			m_descriptor.version = "1";
+			m_descriptor.features = {"instrument"};
+		}
+
+		const plugin::Descriptor& descriptor() const override { return m_descriptor; }
+		bool init() override { return true; }
+		bool activate(double /*sampleRate*/, uint32_t /*minFrames*/, uint32_t /*maxFrames*/) override { return true; }
+		void deactivate() override {}
+		bool startProcessing() noexcept override { return true; }
+		void stopProcessing() noexcept override {}
+		void reset() noexcept override {}
+		plugin::ProcessStatus process(const plugin::Process& process) noexcept override
+		{
+			for (const plugin::Event& event : process.eventsIn)
+				if (event.type == plugin::EventType::NoteOn)
+				{
+					const size_t at = m_captured->count.fetch_add(1, std::memory_order_relaxed);
+					if (at < m_captured->events.size())
+						m_captured->events[at] = event;
+				}
+			for (uint32_t port = 0; port < process.audioOutputCount; ++port)
+				for (uint32_t channel = 0; channel < process.audioOutputs[port].channelCount; ++channel)
+					std::fill(process.audioOutputs[port].channels[channel],
+						process.audioOutputs[port].channels[channel] + process.frames, 0.0f);
+			return plugin::ProcessStatus::Continue;
+		}
+		void* extension(std::string_view id) override { return plugin::provide<plugin::AudioPorts>(this, id); }
+		uint32_t audioPortCount(bool input) const override { return input ? 0 : 1; }
+		bool audioPortInfo(bool input, uint32_t index, plugin::AudioPortInfo& info) const override
+		{
+			if (input || index != 0)
+				return false;
+			info = plugin::AudioPortInfo{};
+			info.id = 0;
+			info.name = "Output";
+			info.channelCount = 2;
+			info.layout = plugin::ChannelLayout::Stereo;
+			info.flags = plugin::AudioPortInfo::Main;
+			return true;
+		}
+
+	private:
+		plugin::Descriptor m_descriptor;
+		std::shared_ptr<CapturedNote> m_captured;
+	};
+
+	void registerCapturePlugin(engine::Engine& engine)
+	{
+		plugin::Descriptor descriptor;
+		descriptor.id = "test:attributeCapture";
+		descriptor.format = "test";
+		descriptor.formatId = "org.gnubase.test.attributecapture";
+		descriptor.name = "Attribute capture";
+		descriptor.vendor = "GNUbase";
+		descriptor.version = "1";
+		descriptor.features = {"instrument"};
+		engine.pluginManager().noteLoaded({"test:attributeCapture", "", "GNUbase"}, descriptor);
+	}
+
+	Json waitForEvent(engine::Client& client, const std::string& name)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		while (std::chrono::steady_clock::now() < deadline)
+		{
+			const std::optional<engine::Message> next = client.wait(std::chrono::milliseconds(50));
+			const auto* event = next ? std::get_if<engine::Event>(&*next) : nullptr;
+			if (event != nullptr && event->name == name)
+				return event->data;
+		}
+		return nullptr;
+	}
 }
 
 TEST_CASE("articulation maps are added, copied, changed and removed", "[unit]")
@@ -201,6 +323,306 @@ TEST_CASE("articulation maps are added, copied, changed and removed", "[unit]")
 	CHECK_THAT(f.fails("track.set", {{"track", audio}, {"articulationMap", id}}), ContainsSubstring("MIDI"));
 	CHECK_THAT(f.fails("track.set", {{"track", f.track}, {"articulationMap", 999}}),
 		ContainsSubstring("no articulation map 999"));
+}
+
+TEST_CASE("articulation maps have MIDI 2.0 attribute outputs and old maps load unchanged", "[integration]")
+{
+	Fixture f;
+	const test::TempDir dir;
+	const std::string file = (dir.path() / "orchestral.dawproject").u8string();
+	const Json oldMap = f.call("articulationMap.add", stringsSettings()).at("map");
+	const Json map = f.call("articulationMap.add", attributeSettings()).at("map");
+	const auto id = map.at("id").get<uint64_t>();
+	CHECK(map.at("slots").at(1).at("outputs").at(0) ==
+		Json{{"status", "attribute"}, {"data1", 17}, {"data2", 40960}, {"off", false}});
+	CHECK(map.at("slots").at(1).at("outputs").at(1) ==
+		Json{{"status", "note"}, {"data1", 25}, {"data2", 100}, {"off", false}});
+
+	for (const Json& outputs : {Json{{{"status", "attribute"}, {"data1", 15}, {"data2", 0}}},
+			 Json{{{"status", "attribute"}, {"data1", 32}, {"data2", 0}}},
+			 Json{{{"status", "attribute"}, {"data1", 17}, {"data2", 65536}}},
+			 Json{{{"status", "attribute"}, {"data1", 17}, {"data2", 0}, {"off", true}}},
+			 Json{{{"status", "attribute"}, {"data1", 17}, {"data2", 0}},
+				 {{"status", "attribute"}, {"data1", 18}, {"data2", 0}}}})
+		CHECK(!f.client
+				.call("articulationMap.set", {{"map", id}, {"slots", {{{"name", "Pizzicato"}, {"outputs", outputs}}}}})
+				.ok());
+
+	f.call("project.save", {{"path", file}});
+	f.call("project.new");
+	f.call("project.load", {{"path", file}});
+	const Json loaded = f.call("project.get");
+	CHECK(loaded.at("articulationMaps") == Json::array({oldMap, map}));
+	// The old map's outputs have no attribute and load as they were saved.
+	CHECK(loaded.at("articulationMaps").at(0) == oldMap);
+	CHECK(loaded.at("articulationMaps").at(1) == map);
+}
+
+TEST_CASE("a note's articulation sends its slot's MIDI 2.0 attribute to a plugin and key switches to MIDI 1.0",
+	"[integration]")
+{
+	engine::Engine engine(audio::makeBackends());
+	engine::Client client(engine);
+	auto run = [&client](const std::string& command, Json parameters = Json::object())
+	{
+		const engine::Result result = client.call(command, std::move(parameters));
+		INFO(command << " failed: " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	};
+	auto capture = std::make_shared<CapturedNote>();
+	engine.setRenderPluginFactory(
+		[capture](
+			const std::string& plugin, uint32_t /*channels*/, plugin::Host& /*host*/) -> std::unique_ptr<plugin::Plugin>
+		{
+			if (plugin == "test:attributeCapture")
+				return std::make_unique<AttributeCapturePlugin>(capture);
+			return nullptr;
+		});
+	registerCapturePlugin(engine);
+	run("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	const Json added = run("track.add", {{"type", "instrument"}});
+	const auto track = added.at("track").at("id").get<uint64_t>();
+	const auto channel = added.at("channel").at("id").get<uint64_t>();
+	run("channel.set", {{"channel", channel}, {"instrument", "test:attributeCapture"}});
+	const auto map = run("articulationMap.add", attributeSettings()).at("map").at("id");
+	run("track.set", {{"track", track}, {"articulationMap", map}});
+	const auto part =
+		run("midiPart.add", {{"track", track}, {"position", 0}, {"length", g_bar}}).at("part").at("id").get<uint64_t>();
+	run("note.add",
+		{{"part", part},
+			{"notes",
+				{{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5},
+					{"articulations", {"Pizzicato"}}}}}});
+	run("audio.updatePlugins");
+	engine.pluginHosts().run([] {}).get();
+	run("audio.updatePlugins");
+	run("transport.play");
+	run("audio.render", {{"frames", 256}});
+	const size_t count = std::min<size_t>(capture->count.load(), capture->events.size());
+	bool note = false;
+	bool keySwitch = false;
+	for (size_t i = 0; i < count; ++i)
+	{
+		const plugin::Event& event = capture->events[i];
+		if (event.key == 60)
+		{
+			note = true;
+			CHECK(plugin::noteAttributeType(event) == 0x11);
+			CHECK(plugin::noteAttributeData(event) == 0xA000);
+		}
+		if (event.key == 25)
+			keySwitch = true;
+	}
+	CHECK(note);
+	CHECK(keySwitch);
+
+	// MIDI 1.0 outputs get the map's key switch instead: the note probe captures it as a note.
+	engine::Engine midi1(audio::makeBackends());
+	engine::Client midi1Client(midi1);
+	auto call1 = [&midi1Client](const std::string& command, Json parameters = Json::object())
+	{
+		const engine::Result result = midi1Client.call(command, std::move(parameters));
+		INFO(command << " failed: " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	};
+	call1("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	const Json midiAdded = call1("track.add", {{"type", "instrument"}});
+	const auto midiTrack = midiAdded.at("track").at("id").get<uint64_t>();
+	const auto midiChannel = midiAdded.at("channel").at("id").get<uint64_t>();
+	call1("channel.set", {{"channel", midiChannel}, {"instrument", "noteProbe"}});
+	const auto midiMap = call1("articulationMap.add", attributeSettings()).at("map").at("id");
+	call1("track.set", {{"track", midiTrack}, {"articulationMap", midiMap}});
+	const auto midiPart = call1("midiPart.add", {{"track", midiTrack}, {"position", 0}, {"length", g_bar}})
+							  .at("part")
+							  .at("id")
+							  .get<uint64_t>();
+	call1("note.add",
+		{{"part", midiPart},
+			{"notes",
+				{{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5},
+					{"articulations", {"Pizzicato"}}}}}});
+	call1("audio.updatePlugins");
+	call1("midi.capture", {{"start", true}});
+	call1("transport.play");
+	call1("audio.render", {{"frames", 512}});
+	std::vector<int> notesPlayed;
+	const Json captureJson = call1("midi.capture");
+	for (const Json& captured : captureJson.at("captured"))
+	{
+		const std::vector<int> bytes = captured.at("bytes").get<std::vector<int>>();
+		if ((bytes.at(0) & 0xF0) == 0x90)
+			notesPlayed.push_back(bytes.at(1));
+	}
+	CHECK(std::find(notesPlayed.begin(), notesPlayed.end(), 25) != notesPlayed.end());
+	CHECK(std::find(notesPlayed.begin(), notesPlayed.end(), 60) != notesPlayed.end());
+}
+
+TEST_CASE("recording incoming MIDI 2.0 articulation attributes sets the notes' articulations", "[integration]")
+{
+	engine::Engine engine(audio::makeBackends());
+	engine::Client client(engine);
+	auto run = [&client](const std::string& command, Json parameters = Json::object())
+	{
+		const engine::Result result = client.call(command, std::move(parameters));
+		INFO(command << " failed: " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	};
+	auto reject = [&client](const std::string& command, Json parameters)
+	{
+		const engine::Result result = client.call(command, std::move(parameters));
+		INFO(command << " succeeded: " << result.value.dump());
+		REQUIRE(!result.ok());
+		return result.error;
+	};
+	run("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	const Json added = run("track.add", {{"type", "instrument"}});
+	const auto track = added.at("track").at("id").get<uint64_t>();
+	const auto channel = added.at("channel").at("id").get<uint64_t>();
+	run("channel.set", {{"channel", channel}, {"instrument", "noteProbe"}, {"recordEnable", true}});
+	const auto map = run("articulationMap.add", attributeSettings()).at("map").at("id");
+	run("track.set", {{"track", track}, {"articulationMap", map}});
+	// A note-on's attribute is the orchestral profile's classification 16-31 with 16-bit data; only on a note-on.
+	CHECK_THAT(
+		reject("midi.inject",
+			{{"channel", channel},
+				{"messages",
+					{{{"position", 0}, {"bytes", {0x90, 60, 100}}, {"attribute", {{"type", 15}, {"data", 0}}}}}}}),
+		ContainsSubstring("attribute.type"));
+	CHECK_THAT(reject("midi.inject",
+				   {{"channel", channel},
+					   {"messages",
+						   {{{"position", 0}, {"bytes", {0x80, 60, 0}}, {"attribute", {{"type", 17}, {"data", 0}}}}}}}),
+		ContainsSubstring("note-on"));
+	run("transport.record");
+	run("midi.inject",
+		{{"channel", channel},
+			{"messages",
+				{{{"position", 1000}, {"bytes", {0x90, 60, 100}}, {"attribute", {{"type", 17}, {"data", 40960}}}},
+					{{"position", 3000}, {"bytes", {0x80, 60, 0}}}}}});
+	run("audio.render", {{"frames", 4000}});
+	run("transport.stop");
+	run("audio.render", {{"frames", 640}});
+	const Json recorded = waitForEvent(client, "recording.added");
+	REQUIRE(recorded.is_object());
+	const Json midiParts = run("project.get").at("midiParts");
+	REQUIRE(midiParts.size() == 1);
+	REQUIRE(midiParts.at(0).at("notes").size() == 1);
+	const Json& note = midiParts.at(0).at("notes").at(0);
+	CHECK(note.at("articulations") == Json{"Pizzicato"});
+	CHECK(!note.contains("midi2Attribute"));
+}
+
+TEST_CASE("a MIDI 2.0 input port records a note's articulation attribute and selects its slot", "[integration]")
+{
+	auto dummy = std::make_unique<midi::DummyBackend>();
+	midi::DummyBackend& backend = *dummy;
+	backend.addLoopback("Keys", true);
+	std::vector<std::unique_ptr<midi::Backend>> midiBackends;
+	midiBackends.push_back(std::move(dummy));
+	engine::Engine engine(audio::makeBackends(), {}, std::move(midiBackends));
+	engine::Client client(engine);
+	auto run = [&client](const std::string& command, Json parameters = Json::object())
+	{
+		const engine::Result result = client.call(command, std::move(parameters));
+		INFO(command << " failed: " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	};
+	run("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	const Json added = run("track.add", {{"type", "instrument"}});
+	const auto track = added.at("track").at("id").get<uint64_t>();
+	const auto channel = added.at("channel").at("id").get<uint64_t>();
+	run("channel.set", {{"channel", channel}, {"instrument", "noteProbe"}, {"recordEnable", true}});
+	const auto map = run("articulationMap.add", attributeSettings()).at("map").at("id");
+	run("track.set", {{"track", track}, {"articulationMap", map}});
+	const Json ports = run("midi.ports").at("ports");
+	REQUIRE(!ports.empty());
+	CHECK(ports.at(0).at("midi2") == true);
+	run("audio.render", {{"frames", 64}}); // the new graph
+	const auto keys = backend.openOutput("Keys");
+	constexpr HostTime second = 1000000000;
+	audio::MidiMessage on;
+	on.size = 3;
+	on.bytes = {0x90, 60, 100};
+	on.attributeType = 0x11; // Pizzicato, subclass 0xA
+	on.attributeData = 0xA000;
+	audio::MidiMessage off = on;
+	off.bytes = {0x80, 60, 0};
+	off.attributeType = 0;
+	off.attributeData = 0;
+	run("transport.record");
+	run("audio.render", {{"frames", 64}});
+	keys->send(on, gnubase::hostTime() - second); // the next block's first frame
+	run("audio.render", {{"frames", 640}});
+	keys->send(off, gnubase::hostTime() - second);
+	run("audio.render", {{"frames", 640}});
+	run("transport.stop");
+	run("audio.render", {{"frames", 640}});
+	const Json recorded = waitForEvent(client, "recording.added");
+	REQUIRE(recorded.is_object());
+	const Json midiParts = run("project.get").at("midiParts");
+	REQUIRE(midiParts.size() == 1);
+	REQUIRE(midiParts.at(0).at("notes").size() == 1);
+	const Json& note = midiParts.at(0).at("notes").at(0);
+	CHECK(note.at("articulations") == Json{"Pizzicato"});
+	CHECK(!note.contains("midi2Attribute"));
+}
+
+TEST_CASE("live monitoring selects the sound slot whose attribute a note-on carries", "[integration]")
+{
+	engine::Engine engine(audio::makeBackends(), {}, std::vector<std::unique_ptr<midi::Backend>>());
+	engine::Client client(engine);
+	auto run = [&client](const std::string& command, Json parameters = Json::object())
+	{
+		const engine::Result result = client.call(command, std::move(parameters));
+		INFO(command << " failed: " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	};
+	run("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const Json added = run("track.add", {{"type", "instrument"}});
+	const auto track = added.at("track").at("id");
+	const auto channel = added.at("channel").at("id");
+	run("channel.set", {{"channel", channel}, {"instrument", "noteProbe"}, {"monitor", true}});
+	const Json map = run("articulationMap.add",
+		{{"name", "Orchestral"}, {"groups", {"Articulation"}},
+			{"articulations",
+				{{{"name", "Arco"}, {"type", "attribute"}, {"group", 0}},
+					{{"name", "Pizzicato"}, {"type", "attribute"}, {"group", 0}}}},
+			{"slots",
+				{{{"name", "Arco"}, {"articulations", {"Arco"}},
+					 {"outputs", {{{"status", "attribute"}, {"data1", 0x10}, {"data2", 0}}}}},
+					{{"name", "Pizzicato"}, {"articulations", {"Pizzicato"}}, {"transpose", 12}, {"channel", 2},
+						{"velocity", 50},
+						{"outputs", {{{"status", "attribute"}, {"data1", 0x11}, {"data2", 0xA000}}}}}}}})
+						 .at("map")
+						 .at("id");
+	run("track.set", {{"track", track}, {"articulationMap", map}});
+	run("audio.render", {{"frames", 64}}); // the new graph
+	run("midi.capture", {{"start", true}});
+	const auto play = [&](Json messages)
+	{
+		run("midi.inject", {{"channel", channel}, {"messages", std::move(messages)}});
+		run("audio.render", {{"frames", 64}});
+		std::vector<std::vector<int>> played;
+		const Json capture = run("midi.capture");
+		for (const Json& captured : capture.at("captured"))
+			played.push_back(captured.at("bytes").get<std::vector<int>>());
+		return played;
+	};
+	// Pizzicato's attribute selects its slot: an octave up, half the velocity and on channel 3.
+	CHECK(play({{{"position", 0}, {"bytes", {0x90, 60, 100}}, {"attribute", {{"type", 17}, {"data", 40960}}}},
+			  {{"position", 32}, {"bytes", {0x80, 60, 0}}}}) ==
+		std::vector<std::vector<int>>{{0x92, 72, 50}, {0x82, 72, 0}});
+	// An attribute no slot sends plays as a plain note, as in a recording, and doesn't keep another slot.
+	CHECK(play({{{"position", 0}, {"bytes", {0x90, 62, 100}}, {"attribute", {{"type", 18}, {"data", 0}}}},
+			  {{"position", 32}, {"bytes", {0x80, 62, 0}}}}) ==
+		std::vector<std::vector<int>>{{0x90, 62, 100}, {0x80, 62, 0}});
+	CHECK(play({{{"position", 0}, {"bytes", {0x90, 64, 100}}}, {{"position", 32}, {"bytes", {0x80, 64, 0}}}}) ==
+		std::vector<std::vector<int>>{{0x90, 64, 100}, {0x80, 64, 0}});
 }
 
 TEST_CASE("directions are articulation controller events and attributes are the notes' articulations", "[unit]")
@@ -470,6 +892,54 @@ TEST_CASE(
 	CHECK_THAT(f.fails("articulationMap.add", {{"keySwitches", unplayed}}), ContainsSubstring("no key switches"));
 }
 
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("Import Key Switches takes those of the preset a plugin instrument has loaded", "[integration]")
+{
+	const bool hosted = GENERATE(false, true);
+	CAPTURE(hosted);
+	Fixture f;
+	if (hosted)
+		f.engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	else
+		f.engine.setRenderPluginFactory(
+			[](const std::string& plugin, uint32_t /*channels*/, gnubase::plugin::Host& host)
+			{ return gnubase::testformat::createTestPlugin(plugin, host); });
+	gnubase::plugin::Descriptor descriptor;
+	descriptor.id = "test:synth";
+	descriptor.format = "test";
+	descriptor.formatId = "org.gnubase.test.synth";
+	descriptor.name = "GNUbase Test Synth";
+	descriptor.vendor = "GNUbase";
+	descriptor.features = {"instrument"};
+	f.engine.pluginManager().noteLoaded({"test:synth", "", "GNUbase"}, descriptor);
+	const Json channel = f.trackJson().at("channel");
+	f.call("channel.set", {{"channel", channel}, {"instrument", "test:synth"}});
+	// No plugin runs without a device.
+	CHECK_THAT(f.fails("articulationMap.add", {{"keySwitches", f.track}}), ContainsSubstring("no key switches"));
+	f.call("audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}});
+	f.engine.pluginHosts().run([] {}).get(); // the plugin is made on the job thread
+
+	const auto imported = [&f](const Json& track)
+	{
+		const Json map = f.call("articulationMap.add", {{"keySwitches", track}}).at("map");
+		std::vector<std::pair<std::string, int>> slots;
+		for (const Json& slot : map.at("slots"))
+			slots.emplace_back(slot.at("name").get<std::string>(), slot.at("trigger").get<int>());
+		return slots;
+	};
+	using Slots = std::vector<std::pair<std::string, int>>;
+	CHECK(imported(f.track) == Slots{{"Legato", 24}, {"Tremolo", 25}});
+
+	// The preset changed after the plugin was made: its key switches count now, also for a MIDI track playing it.
+	const Json loading = f.call("plugin.loadPreset", {{"slot", channel}, {"name", "Soft"}, {"key", "soft"}});
+	REQUIRE(gnubase::test::waitForJob(f.client, loading.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	const Slots pizzicato{{"Pizzicato", 26}};
+	CHECK(imported(f.track) == pizzicato);
+	const Json midi = f.call("track.add", {{"type", "midi"}, {"output", channel}}).at("track").at("id");
+	CHECK(imported(midi) == pizzicato);
+}
+#endif
+
 TEST_CASE("articulation maps, the tracks' maps and the articulations are saved and loaded", "[integration]")
 {
 	Fixture f;
@@ -738,6 +1208,56 @@ TEST_CASE("renaming or removing an articulation does so in the parts of the trac
 	CHECK(partNamed(otherPart).at("controllers").size() == 1);
 	f.call("history.undo");
 	CHECK(partNamed(f.part) == before);
+}
+
+TEST_CASE("renaming or removing an articulation does so in what a part hides before its start", "[unit]")
+{
+	// #2958.
+	Fixture f;
+	const auto id = f.strings();
+	f.call("controller.add",
+		{{"part", f.part},
+			{"controllers", {{{"position", 0}, {"type", "articulation"}, {"articulation", "Pizzicato"}}}}});
+	f.call("note.add",
+		{{"part", f.part},
+			{"notes",
+				{{{"position", 0}, {"length", 60}, {"pitch", 60}, {"velocity", 0.5},
+					{"articulations", {"Staccato"}}}}}});
+	const auto size = [&f](int64_t ticks)
+	{ f.call("event.resize", {{"events", {f.part}}, {"edge", "start"}, {"ticks", ticks}}); };
+	const auto part = [&f]
+	{
+		const Json project = f.call("project.get");
+		REQUIRE(project.at("midiParts").size() == 1);
+		return project.at("midiParts").at(0);
+	};
+	size(120);
+	const Json sized = part();
+	REQUIRE(sized.at("hiddenNotes").size() == 1);
+	REQUIRE(sized.at("hiddenControllers").size() == 1);
+
+	Json settings = stringsSettings();
+	settings["articulations"][1]["name"] = "Pizz";
+	settings["articulations"][2]["name"] = "Stacc";
+	settings["slots"][1]["articulations"] = {"Pizz"};
+	settings["slots"][2]["articulations"] = {"Stacc"};
+	settings["slots"][3]["articulations"] = {"Pizz", "Stacc"};
+	settings["map"] = id;
+	f.call("articulationMap.set", settings);
+	size(-120);
+	CHECK(part().at("controllers").at(0).at("articulation") == "Pizz");
+	CHECK(part().at("notes").at(0).at("articulations") == Json{"Stacc"});
+	f.call("history.undo");
+	f.call("history.undo"); // with the map, in one step
+	CHECK(part() == sized);
+
+	f.call("articulationMap.set",
+		{{"map", id}, {"articulations", {stringsSettings().at("articulations").at(0)}},
+			{"slots", {stringsSettings().at("slots").at(0)}}});
+	size(-120);
+	CHECK(part().at("controllers").empty());
+	REQUIRE(part().at("notes").size() == 1);
+	CHECK(!part().at("notes").at(0).contains("articulations"));
 }
 
 TEST_CASE("renaming or removing an articulation does so in shared copies and other track versions", "[unit]")

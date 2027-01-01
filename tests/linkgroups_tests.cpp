@@ -355,6 +355,76 @@ TEST_CASE("channel.set and parameter.set pass a fader and pan move on alike", "[
 	CHECK(to.volume == 12.0);
 }
 
+TEST_CASE("linked faders and send levels keep their offsets through silence", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId a = add(client, "audio");
+	const ObjectId b = add(client, "audio");
+	run(client, "cue.add");
+	const bool parameter = GENERATE(false, true);
+	const std::string level = GENERATE("volume", "send", "cue");
+	if (level == "cue" && parameter)
+		return; // parameter.set has no cue sends
+	CAPTURE(parameter, level);
+	if (level != "cue")
+		run(client, "linkGroup.add", {{"channels", {a, b}}, {"volume", true}, {"sends", true}});
+	const auto levelOf = [&](ObjectId channel)
+	{
+		const Json json = channelJson(client, channel);
+		if (level == "volume")
+			return json.at("volume").get<double>();
+		return json.at(level == "send" ? "sends" : "cueSends").at(0).at("level").get<double>();
+	};
+	const auto set = [&](ObjectId channel, double value, Json more = Json::object())
+	{
+		more["channel"] = channel;
+		if (level == "cue" && channel == a)
+			more["quickLink"] = Json::array({b}); // which no group links
+		if (parameter)
+		{
+			more["target"] = level == "volume" ? Json{{"type", "volume"}} : Json{{"type", "sendLevel"}, {"number", 1}};
+			more["value"] = value;
+		}
+		else if (level == "volume")
+		{
+			more["volume"] = value;
+		}
+		else if (level == "send")
+		{
+			more["sends"] = Json::array({Json{{"send", 1}, {"level", value}}});
+		}
+		else
+		{
+			more["cueSends"] = Json::array({Json{{"cue", 1}, {"level", value}}});
+		}
+		run(client, parameter ? "parameter.set" : "channel.set", std::move(more));
+	};
+
+	// Down to silence and back, at once and in steps: silence counts as -60 dB, the lowest step of the faders.
+	set(b, -10.0, {{"linked", false}});
+	set(a, g_minChannelVolume);
+	CHECK(levelOf(b) == -70.0);
+	set(a, 0.0);
+	CHECK(levelOf(b) == -10.0);
+	for (const double value : {-30.0, -60.0, -100.0, g_minChannelVolume, -80.0, -60.0, -20.0, 0.0})
+		set(a, value);
+	CHECK(levelOf(b) == -10.0);
+
+	// A step out of silence isn't a move of 84 dB.
+	set(a, g_minChannelVolume);
+	set(b, -20.0, {{"linked", false}});
+	set(a, -60.0);
+	CHECK(levelOf(b) == -20.0);
+	set(a, -59.0);
+	CHECK(levelOf(b) == -19.0);
+
+	// With absolute the linked ones take silence as it is, also from -60 dB.
+	set(a, -60.0, {{"absolute", true}});
+	set(a, g_minChannelVolume, {{"absolute", true}});
+	CHECK(levelOf(b) == g_minChannelVolume);
+}
+
 TEST_CASE("VCA faders control one link group each, pass their buttons on and never control themselves", "[unit]")
 {
 	Engine engine;
@@ -865,6 +935,7 @@ TEST_CASE("linked equalizer, dynamics and send changes go on by as much as they 
 	CHECK(sendOf(a).at("level") == -3.0);
 	CHECK(sendOf(b).at("level") == -9.0); // -6 + (-3 - 0)
 	CHECK(sendOf(b).at("on") == false);
+	run(client, "channel.set", {{"channel", b}, {"sends", {{{"send", 1}, {"level", -100.0}}}}, {"linked", false}});
 	setSend(a, Json{{"level", -200.0}});
 	CHECK(sendOf(b).at("level") == g_minChannelVolume); // stopped at the bottom
 
@@ -887,8 +958,11 @@ TEST_CASE("linked channels take a send panner's settings as given, except on a s
 	groupOf(run(client, "linkGroup.add", {{"channels", {a, b}}}));
 	const auto send = [&client](ObjectId channel, int number)
 	{ return channelJson(client, channel).at("sends").at(number - 1); };
-	const auto set = [&client](ObjectId channel, const Json& fields, bool linked = true)
-	{ run(client, "channel.set", {{"channel", channel}, {"sends", {fields}}, {"linked", linked}}); };
+	const auto set = [&client](ObjectId channel, const Json& fields, bool linked = true, bool absolute = false)
+	{
+		run(client, "channel.set",
+			{{"channel", channel}, {"sends", {fields}}, {"linked", linked}, {"absolute", absolute}});
+	};
 
 	// Send 2 of b follows b's pan, a's does not.
 	set(b, {{"send", 2}, {"linkPan", true}}, false);
@@ -897,6 +971,15 @@ TEST_CASE("linked channels take a send panner's settings as given, except on a s
 	CHECK(send(b, 1).at("panLeft") == -0.5);
 	CHECK(send(b, 1).at("panRight") == 0.25);
 	CHECK(send(b, 1).at("pan") == 0.5);
+	const Json muted = {{"solo", false}, {"mute", true}, {"disabled", false}};
+	set(a, {{"send", 1}, {"speakerStates", {{"Ls", {{"mute", true}}}}}});
+	CHECK(send(b, 1).at("speakerStates") == Json{{"Ls", muted}});
+	set(a, {{"send", 2}, {"speakerStates", {{"Ls", {{"mute", true}}}}}});
+	CHECK(!send(b, 2).contains("speakerStates"));
+	// With absolute, a linked send takes the whole state, not only the flags given.
+	set(b, {{"send", 1}, {"speakerStates", {{"C", {{"disabled", true}}}}}}, false);
+	set(a, {{"send", 1}, {"speakerStates", {{"Ls", {{"solo", true}, {"mute", false}}}}}}, true, true);
+	CHECK(send(b, 1).at("speakerStates") == Json{{"Ls", {{"solo", true}, {"mute", false}, {"disabled", false}}}});
 
 	// A send that follows its channel's pan keeps its settings, and takes the link switch.
 	set(a, {{"send", 2}, {"pan", -0.75}});
@@ -1060,6 +1143,45 @@ TEST_CASE("quickLink also passes on the pre section, the combined panner and the
 	CHECK(channelJson(client, c).at("mute") == true);
 	CHECK(channelJson(client, d).at("mute") == true);
 	CHECK(channelJson(client, b).at("mute") == false);
+}
+
+TEST_CASE("quickLink passes the cue sends on, which no group links (Q-Link, p. 461)", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId a = add(client, "audio");
+	const ObjectId b = add(client, "audio");
+	const ObjectId m = add(client, "midi");
+	run(client, "cue.add");
+	run(client, "cue.add");
+	const auto change = [&](ObjectId channel, Json send, Json more = Json::object())
+	{
+		more["channel"] = channel;
+		more["cueSends"] = Json::array({std::move(send)});
+		run(client, "channel.set", std::move(more));
+	};
+	const auto cue = [&](ObjectId channel, size_t slot)
+	{ return channelJson(client, channel).at("cueSends").at(slot - 1); };
+	change(b, {{"cue", 2}, {"level", -10.0}, {"pan", 0.5}});
+
+	// Levels and pans by as much as they moved, stopping at their ends, the switches as they are, in one undo step.
+	change(a, {{"cue", 2}, {"on", true}, {"level", -4.0}, {"pan", 0.75}, {"preFader", true}}, {{"quickLink", {b, m}}});
+	CHECK(cue(b, 2) == Json{{"cue", 2}, {"on", true}, {"level", -14.0}, {"pan", 1.0}, {"preFader", true}});
+	CHECK(cue(b, 1) == cue(a, 1));
+	run(client, "history.undo");
+	CHECK(cue(b, 2) == Json{{"cue", 2}, {"on", false}, {"level", -10.0}, {"pan", 0.5}, {"preFader", false}});
+	// Only what the command gives goes on; with absolute as given.
+	change(a, {{"cue", 2}, {"level", -3.0}}, {{"quickLink", {b}}, {"absolute", true}});
+	CHECK(cue(b, 2) == Json{{"cue", 2}, {"on", false}, {"level", -3.0}, {"pan", 0.5}, {"preFader", false}});
+	// Surround settings and speaker states go on as given.
+	change(a, {{"cue", 2}, {"surround", {{"front", -1.0}}}, {"speakerStates", {{"Ls", {{"mute", true}}}}}},
+		{{"quickLink", {b}}});
+	CHECK(cue(b, 2).at("surround").at("front") == -1.0);
+	CHECK(cue(b, 2).at("speakerStates") == Json{{"Ls", {{"solo", false}, {"mute", true}, {"disabled", false}}}});
+	// A group doesn't link them.
+	run(client, "linkGroup.add", {{"channels", {a, b}}, {"sends", true}});
+	change(a, {{"cue", 2}, {"level", 0.0}});
+	CHECK(cue(b, 2).at("level") == -3.0);
 }
 
 TEST_CASE("a link group with a VCA fader links only the sends and the routing (p. 458)", "[unit]")

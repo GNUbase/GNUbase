@@ -75,7 +75,8 @@ TEST_CASE("a mixer snapshot recalls the channels' and busses' settings in one un
 	const ObjectId output = f.call("project.get").at("busses").at(1).at("id").get<ObjectId>();
 	REQUIRE(f.find("busses", output).at("direction") == "output");
 	f.call("channel.set",
-		{{"channel", audio}, {"volume", -6.0}, {"pan", -0.5}, {"preFaderSlots", 1}, {"pre", {{"gain", 3.0}}},
+		{{"channel", audio}, {"volume", -6.0}, {"pan", -0.5}, {"speakerStates", {{"C", {{"solo", true}}}}},
+			{"preFaderSlots", 1}, {"pre", {{"gain", 3.0}}},
 			{"eq", {{"bands", {{{"band", 1}, {"on", true}, {"gain", 4.0}}}}}},
 			{"sends", {{{"send", 1}, {"destination", effect}, {"on", true}, {"level", -10.0}}}}});
 	f.call("plugin.insert", {{"channel", audio}, {"plugin", "builtin:eq"}});
@@ -105,8 +106,9 @@ TEST_CASE("a mixer snapshot recalls the channels' and busses' settings in one un
 	// Everything changes after the save.
 	const ObjectId audioSlot = f.call("plugin.list", {{"channel", audio}}).at("slots").at(0).at("id").get<ObjectId>();
 	f.call("channel.set",
-		{{"channel", audio}, {"volume", 0.0}, {"pan", 0.5}, {"preFaderSlots", 0}, {"pre", {{"gain", 0.0}}},
-			{"eq", {{"bands", {{{"band", 1}, {"gain", -4.0}}}}}}, {"sends", {{{"send", 1}, {"level", 0.0}}}}});
+		{{"channel", audio}, {"volume", 0.0}, {"pan", 0.5}, {"speakerStates", {{"C", {{"solo", false}}}}},
+			{"preFaderSlots", 0}, {"pre", {{"gain", 0.0}}}, {"eq", {{"bands", {{{"band", 1}, {"gain", -4.0}}}}}},
+			{"sends", {{{"send", 1}, {"level", 0.0}}}}});
 	f.call("plugin.insert", {{"channel", audio}, {"plugin", "builtin:limiter"}});
 	f.call("plugin.insert", {{"channel", effect}, {"plugin", "builtin:gainPan"}});
 	f.call("channel.set", {{"channel", vca}, {"volume", 0.0}});
@@ -117,6 +119,7 @@ TEST_CASE("a mixer snapshot recalls the channels' and busses' settings in one un
 	Json channel = f.find("channels", audio);
 	CHECK(channel.at("volume") == -6.0);
 	CHECK(channel.at("pan") == -0.5);
+	CHECK(channel.at("speakerStates").at("C").at("solo") == true);
 	CHECK(channel.at("preFaderSlots") == 1);
 	CHECK(channel.at("pre").at("gain") == 3.0);
 	CHECK(channel.at("eq").at("bands").at(0).at("gain") == 4.0);
@@ -151,11 +154,15 @@ TEST_CASE("the recall settings and the selected channels limit what a snapshot r
 	const ObjectId first = f.channel("audio");
 	const ObjectId second = f.channel("audio");
 	for (const ObjectId id : {first, second})
-		f.call("channel.set", {{"channel", id}, {"volume", -6.0}, {"pan", -0.5}, {"pre", {{"gain", 3.0}}}});
+		f.call("channel.set",
+			{{"channel", id}, {"volume", -6.0}, {"pan", -0.5}, {"surround", {{"front", -0.5}, {"lfe", 25.0}}},
+				{"speakerStates", {{"C", {{"solo", true}}}}}, {"pre", {{"gain", 3.0}}}});
 	f.call("plugin.insert", {{"channel", first}, {"plugin", "builtin:eq"}});
 	f.call("mixer.saveSnapshot");
 	for (const ObjectId id : {first, second})
-		f.call("channel.set", {{"channel", id}, {"volume", 0.0}, {"pan", 0.5}, {"pre", {{"gain", 0.0}}}});
+		f.call("channel.set",
+			{{"channel", id}, {"volume", 0.0}, {"pan", 0.5}, {"surround", {{"front", 0.5}, {"lfe", 0.0}}},
+				{"speakerStates", {{"C", {{"solo", false}}}}}, {"pre", {{"gain", 0.0}}}});
 	f.call("plugin.insert", {{"channel", first}, {"plugin", "builtin:limiter"}});
 
 	// Only the volume, and only of the first channel.
@@ -165,6 +172,9 @@ TEST_CASE("the recall settings and the selected channels limit what a snapshot r
 				{"pan", false}, {"channels", {first}}}) == Json{{"channels", {first}}, {"automation", Json::array()}});
 	CHECK(f.find("channels", first).at("volume") == -6.0);
 	CHECK(f.find("channels", first).at("pan") == 0.5);
+	CHECK(f.find("channels", first).at("surround").at("front") == 0.5); // part of the pan
+	CHECK(f.find("channels", first).at("surround").at("lfe") == 0.0);
+	CHECK(f.find("channels", first).at("speakerStates") == Json::object());
 	CHECK(f.find("channels", first).at("pre").at("gain") == 0.0);
 	CHECK(f.plugins(first) == std::vector<std::string>{"builtin:eq", "builtin:limiter"});
 	CHECK(f.find("channels", second).at("volume") == 0.0);
@@ -176,6 +186,9 @@ TEST_CASE("the recall settings and the selected channels limit what a snapshot r
 	{
 		CHECK(f.find("channels", id).at("volume") == 0.0);
 		CHECK(f.find("channels", id).at("pan") == -0.5);
+		CHECK(f.find("channels", id).at("surround").at("front") == -0.5);
+		CHECK(f.find("channels", id).at("surround").at("lfe") == 25.0);
+		CHECK(f.find("channels", id).at("speakerStates").at("C").at("solo") == true);
 		CHECK(f.find("channels", id).at("pre").at("gain") == 3.0);
 	}
 	CHECK(f.plugins(first) == std::vector<std::string>{"builtin:eq", "builtin:limiter"});
@@ -190,6 +203,34 @@ TEST_CASE("the recall settings and the selected channels limit what a snapshot r
 	CHECK(std::count(recalled.begin(), recalled.end(), Json(later)) == 0);
 	CHECK(f.find("channels", later).at("volume") == -20.0);
 	CHECK(f.plugins(first) == std::vector<std::string>{"builtin:eq"});
+}
+
+TEST_CASE("a mixer snapshot recalls the strip's modules, unless the strip is left out", "[unit]")
+{
+	Fixture f;
+	const ObjectId channel = f.channel("audio");
+	const auto strip = [&f, channel] { return f.find("channels", channel).at("strip"); };
+	f.call("channel.set",
+		{{"channel", channel},
+			{"strip",
+				{{"tools", {{"on", true}, {"type", "envelopeShaper"}}}, {"deEsser", {{"reduction", 70.0}}},
+					{"envelopeShaper", {{"attack", 7.0}}}, {"saturation", {{"on", true}, {"type", "tube"}}},
+					{"limiter", {{"type", "maximizer"}}}, {"maximizer", {{"optimize", 5.0}}}}}});
+	const Json saved = strip();
+	f.call("mixer.saveSnapshot");
+	f.call("channel.set",
+		{{"channel", channel},
+			{"strip",
+				{{"tools", {{"on", false}, {"type", "deEsser"}}}, {"deEsser", {{"reduction", 20.0}}},
+					{"envelopeShaper", {{"attack", -7.0}}}, {"saturation", {{"on", false}, {"type", "tape"}}},
+					{"limiter", {{"type", "brickwall"}}}, {"maximizer", {{"optimize", 9.0}}}}}});
+	const Json changed = strip();
+	REQUIRE(changed != saved);
+
+	f.call("mixer.recallSnapshot", {{"snapshot", 1}, {"strip", false}});
+	CHECK(strip() == changed);
+	f.call("mixer.recallSnapshot", {{"snapshot", 1}, {"strip", true}});
+	CHECK(strip() == saved);
 }
 
 TEST_CASE("mixer snapshots are named, updated, at most ten and saved with the project", "[unit]")

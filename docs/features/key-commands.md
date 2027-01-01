@@ -23,6 +23,15 @@ it up in `app::AppUi`.
   them, in the order they were bound, for menus (#54) and tooltips; `run` runs a command as a key would, for a menu
   item. `enableWhen(command, enabled)` says when a command can run and `canRun` asks, so that the main menu disables
   its items ([main-menu.md](main-menu.md)); keys run their commands either way.
+- **Tooltips.** The tooltip of a control that runs a command shows the keys bound to it at the end of the label, in
+  parentheses as `ui::keyName` writes them and as menu items show them, with all keys separated by ", ", e.g.
+  "Object Selection (1)" or "Snap On/Off (J)"; a command without a key ends in the exclamation mark of the reference
+  manual (p. 1554), e.g. "Comp!". The element's `title` attribute stays its label from the string table: the tooltip
+  adds the suffix as it shows and updates while shown when the user's key commands or macros change
+  (`KeyCommands::tooltipText`). Controls whose command the UI knows are the transport bar and panel commands and
+  their editable positions, tempo and signature, the project window's tools, nudge, snap, auto-scroll, zone toggles and
+  other command buttons, the track controls Edit In-Place and Activate Tempo Track, and the editor toolbars' nudge,
+  snap, transpose and quantize buttons whose clicks run a key command (not the list editor's own nudges).
 - **Writing keys.** `ui::parseKeys` reads `Space`, `Mod+Z`, `Shift+Alt+F5` or `Ctrl+Num+`, in any case: letters,
   digits, F1 to F24, the named keys (Enter, Escape, Tab, Backspace, Delete, Insert, Home, End, PageUp, PageDown, the
   arrows Up, Down, Left, Right, Space), the punctuation keys `. , - +`, `Alt` on its own (with Alt held, as the
@@ -42,7 +51,7 @@ it up in `app::AppUi`.
   uses a key stops its propagation: a text field keeps the keys typed into it, and also the arrow keys without
   modifiers that it can't use at its first or last line or character, which RmlUi lets through to move the focus
   (`nav`): where they move it nowhere, `KeyCommands::press` runs no command for them. A focused button is clicked by
-  Space and Enter (not a toolbar or transport button, [widgets.md](widgets.md)), a focused knob, fader or slider turns
+  Space and Enter (only in dialogs and setup panes, [widgets.md](widgets.md)), a focused knob, fader or slider turns
   with the arrow keys, menus and dialogs keep their keys, Tab moves the focus: between the zones of a docking window
   (the key commands `focus.next` and `focus.previous`, which the docking system runs from its keydown before RmlUi moves
   the focus, [docking.md](docking.md)), and between controls in text fields and dialogs. A key command runs only for a
@@ -56,6 +65,9 @@ it up in `app::AppUi`.
   in the zones around it, then among the bindings for everywhere: the arrow keys can select events in the project
   window and move notes in an editor (the reference's Navigate commands). A UI command gets the zone element its
   binding was found in, or for a binding for everywhere the innermost zone, so it knows which editor to zoom.
+- **Plugin editors.** A plug-in editor's keys go to the plug-in host process while its window has the focus. Keys the
+  editor didn't handle reach the app as `plugin.editorKey` events and run the key commands they are bound to as if the
+  project window had the focus ([plugin-editor-keys.md](plugin-editor-keys.md)).
 - **What doesn't run.** Nothing runs while a modal document has the focus, so typing into a dialog never edits the
   project. Lock keys (Caps Lock, Num Lock, Scroll Lock) don't change what a key does. A key held down runs its command
   once; the OS's key repeats (`KeyPress::repeat`) don't run it again, so holding Space doesn't start and stop playback
@@ -86,17 +98,26 @@ The reference's defaults for the commands GNUbase has so far (`ui::defaultKeyMap
 | Mod+Num1, Mod+Num2 | `transport.set` left, right to the cursor | Set Left/Right Locator to Project Cursor Position |
 | Num/, Num* | `transport.toggle` cycle, record | Cycle, Record |
 | C, I, O | `transport.toggle` metronome, punchIn, punchOut | Activate Metronome, Punch In, Punch Out |
+| Alt+Space, Mod+Alt+Space | `transport.playProjectRange` selection, selectionSolo | Play Selection Range, Play Selection Solo |
+| Alt+P, Alt+Shift+P | `transport.playProjectRange` loopSelection, loopSelectionSolo | Loop Selection, Loop Selection Solo |
+| L | `locate.selectionStart` (the app's) | Locate Selection Start ([transport-bar.md](transport-bar.md)) |
+| N, B | `locate.nextEvent`, `locate.previousEvent` (the app's) | Locate Next/Previous Event |
 | Shift+N, Shift+B | `marker.locateNext`, `marker.locatePrevious` | Locate Next/Previous Marker |
 | Shift+1 to Shift+9, Num3 to Num9 | `marker.locate` with the number | To Marker 1 to 9 |
 | Mod+1 to Mod+9, Mod+Num3 to Mod+Num9 | `marker.put` with the number | Set Marker 1 to 9 |
 | Shift+Num1 to Shift+Num9 | `marker.setLocators` with the number | Recall Cycle Marker 1 to 9 |
 | Insert | `marker.add` | Insert Marker |
 | Mod+M | `window.markers` (the app's) | Open Markers |
+| Shift+Space | `transport.tapTempo` (the app's) | Tap Tempo ([tempo-track.md](tempo-track.md)) |
 | Mod+T | `window.tempoTrack` (the app's) | Open Tempo Track Editor ([tempo-track.md](tempo-track.md)) |
+| F7 | `window.offlineProcessing` (the app's) | Open/Close Offline Processing window ([offline-processing.md](offline-processing.md)) |
+| F8 | `window.videoPlayer` (the app's) | Open/Close Video Player ([video.md](video.md)) |
 | Mod+Z | `history.undo` | Undo |
 | Mod+Shift+Z | `history.redo` | Redo |
 
-The user's own keys go over these ([below](#the-users-key-commands-and-macros)).
+The user's own keys go over these, and over a zone's below only in that zone
+([below](#the-users-key-commands-and-macros)): a key of the user's that counts everywhere loses to a default of the zone
+it is pressed in.
 
 UI commands are added after the key map, so their keys are bound where the app adds them. The project window's
 (`app::AppUi`, [event-display.md](event-display.md)), in the zone `project`:
@@ -106,15 +127,18 @@ UI commands are added after the key map, so their keys are bound where the app a
 | H, G | `zoom.in`, `zoom.out` | Zoom In, Zoom Out |
 | Shift+H, Shift+G | `zoom.inVertically`, `zoom.outVertically` | Zoom In/Out Vertically |
 | Shift+F | `zoom.full` | Zoom Full |
-| F | `view.autoScroll` | Auto-Scroll On/Off |
-| Delete, Backspace | `edit.delete` | Delete |
+| Alt+S | `zoom.toSelection` | Zoom to Selection |
+| F | `view.autoScroll`, in a focused key, drum, audio part or tempo track editor its own | Auto-Scroll On/Off |
+| Delete, Backspace | `edit.delete` | Delete; from the Edit menu with an editor focused what is selected there (#3004) |
 | Shift+M, Shift+U | `edit.mute`, `edit.unmute` | Mute Events, Unmute Events |
 | Mod+Shift+L, Mod+Shift+U | `edit.lock`, `edit.unlock` | Lock, Unlock |
+| Mod+G, Mod+U | `edit.group`, `edit.ungroup` | Group, Ungroup ([parts-and-events.md](parts-and-events.md)) |
 | Alt+X | `edit.splitAtCursor` | Split At Cursor |
 | Mod+D | `edit.duplicate` | Duplicate |
 | Mod+K | `edit.repeat` | Repeat |
 | Q | `edit.quantize` (the app's, everywhere) | Quantize ([quantize.md](quantize.md)) |
 | Mod+L | `edit.moveStartToCursor` | Move Event Start/Range Start to Cursor |
+| U | `edit.toFront` | Move Events to Front ([comping.md](comping.md)) |
 | Mod+Left, Mod+Right | `edit.nudgeLeft`, `edit.nudgeRight` | Nudge Left, Right |
 | Alt+Left, Alt+Shift+Right | `edit.nudgeStartLeft`, `edit.nudgeStartRight` | Nudge Start Left, Right |
 | Alt+Shift+Left, Alt+Right | `edit.nudgeEndLeft`, `edit.nudgeEndRight` | Nudge End Left, Right |
@@ -125,8 +149,8 @@ UI commands are added after the key map, so their keys are bound where the app a
 | Left, Right | `edit.selectPrevious`, `edit.selectNext` | Navigate Left, Right |
 | Up, Down | `track.selectPrevious`, `track.selectNext`, and the first event on the track while an event is selected, unless `ui.upDownSelectsTracksOnly` ([track-list.md](track-list.md)) | Navigate Up, Down |
 | Alt+F2 | `track.rename` | Rename Track |
+| M, S, R, W | `track.muteSelected`, `track.soloSelected`, `track.recordEnableSelected`, `track.writeSelected` | Mute, Solo, Record Enable, Write: the selected tracks (below) |
 | Mod+E, Return | `editor.openClose` | Open/Close Editor ([midi-editors.md](midi-editors.md)) |
-| Mod+G | `editor.openList` | Open List Editor ([list-editor.md](list-editor.md)) |
 | Mod+Shift+I | `editor.editInPlace` | Edit In-Place ([in-place-editor.md](in-place-editor.md)) |
 | Mod+X, Mod+C, Mod+V | `edit.cut`, `edit.copy`, `edit.paste` | Cut, Copy, Paste ([range-editing.md](range-editing.md)) |
 | Mod+Shift+X, Shift+Backspace, Mod+Shift+V | `edit.cutTime`, `edit.deleteTime`, `edit.pasteTime` | Cut Time, Delete Time, Paste Time |
@@ -138,8 +162,16 @@ UI commands are added after the key map, so their keys are bound where the app a
 | J | `edit.snap` | Snap On/Off ([snap.md](snap.md)) |
 | 1 to 9 | `tool.objectSelection`, `tool.rangeSelection`, `tool.split`, `tool.glue`, `tool.erase`, `tool.zoom`, `tool.mute`, `tool.draw`, `tool.play` | Object Selection Tool to Play Tool ([tools.md](tools.md)) |
 | F9, F10 | `tool.previous`, `tool.next` | Select Previous/Next Tool |
-| Alt+Shift+1 | `tool.combineSelectionTools` | Combine Selection Tools |
+| Alt+Shift+1 | `tool.combineSelectionTools` | Combine Selection Tools (the project window and the audio part editor, p. 253) |
 | Alt+N, Alt+B | `locate.nextHitpoint`, `locate.previousHitpoint` | Locate to Next/Previous Hitpoint ([hitpoints.md](hitpoints.md)) |
+
+M, S, R and W switch the selected tracks as their buttons do ([track-list.md](track-list.md), #2889), and
+`track.monitorSelected`, which has no default key, switches their Monitor: all on if one of them is off, otherwise all
+off, in one undo step (`ui::TrackList::toggleSelected`). Tracks without the switch are left out, and frozen ones for
+Record Enable and Monitor; the chord and transpose tracks switch their own Mute, the chord track also its Record Enable.
+W differs from the button in one case: while a track writes, a click on its button punches out and Write stays on
+(pp. 872, 885), but the key turns Write off.
+An editor zone that binds one of these keys keeps it.
 
 The other edit commands ([parts-and-events.md](parts-and-events.md)) have no default keys in the reference. The
 transport controls' commands (F2, the enter commands, Exchange Time Formats, P for Locators to Selection) are in
@@ -148,27 +180,70 @@ transport controls' commands (F2, the enter commands, Exchange Time Formats, P f
 Activate Next Part and Activate Previous Part (`editor.activateNextPart` and `editor.activatePreviousPart`, p. 702)
 have no default keys: bound by the user, they cycle the parts the focused editor shows, going round at the ends
 ([midi-editors.md](midi-editors.md)).
+Link Project and Lower Zone Editor Cursors (`edit.linkProjectCursors`, p. 89) has no default key either: in the Edit
+category, it links the lower zone's key, drum or audio part editor with the project window
+([key-editor.md](key-editor.md)).
 
 The audio part editor is the focus zone `audioPartEditor` ([audio-part-editor.md](audio-part-editor.md)): the Nudge
-commands (`edit.nudgeLeft` and the five others) and Snap On/Off have their keys there too, and the nudge commands act on
-the editor's selected events instead of the project window's. The Zoom category's `zoom.in`, `zoom.out`, `zoom.full`,
-`zoom.undo` and `zoom.redo` act on the editor's time axis and its own zoom history there. A command bound everywhere
-that asks which editor, such as `edit.quantize`, looks past this zone to the zone around it (`AppUi::quantizeTarget`),
-as for the key editor below.
+commands (`edit.nudgeLeft` and the five others), Snap On/Off and Auto-Scroll have their keys there too, and the nudge
+commands act on the editor's selected events instead of the project window's. The Zoom category's `zoom.in`,
+`zoom.out`, `zoom.inVertically`, `zoom.outVertically`, `zoom.full`, `zoom.undo` and `zoom.redo` act on the editor's
+time axis, its lanes' heights and its own zoom history there. A command bound everywhere that asks which editor, such
+as `edit.quantize`, looks past this zone to the zone around it (`AppUi::quantizeTarget`), as for the key editor below.
+
+The sample editor is the focus zone `sampleEditor` ([sample-editor.md](sample-editor.md)): the same five zoom commands
+(`zoom.in`, `zoom.out`, `zoom.full`, `zoom.undo` and `zoom.redo`), with H, G and Shift+F, act on its waveform display
+and its own zoom history there.
+
+The tempo track editor is the focus zone `tempoEditor` ([tempo-track.md](tempo-track.md), #3374): `zoom.in`, `zoom.out`
+and `zoom.full` act on its time axis there, `zoom.undo` and `zoom.redo` do nothing, as it has no zoom history, and
+Auto-Scroll (`view.autoScroll`, F) is the editor's own.
+
+The list editor is the focus zone `listEditor` ([list-editor.md](list-editor.md), #2896).
+
+In a focused MIDI editor these project window commands act on the editor's events, by their keys and from the Edit
+menus of both windows, and leave the project window's events, zoom and tool alone (`AppUi::editorCommand`). Their keys
+are bound in the zones `keyEditor` and `listEditor` too, since the editor window has no `project` zone around them:
+
+| Commands | Key, drum and in-place editor | List editor |
+|---|---|---|
+| `edit.selectAll`, `edit.selectNone`, `edit.invertSelection` | The notes of the editable parts (p. 1138, #2896) | The events of the editable parts that the list shows |
+| `edit.selectInLoop`, `edit.selectFromStartToCursor`, `edit.selectFromCursorToEnd`, `edit.selectUnderCursor` | What lies at least partly between the locators, begins before the project cursor, ends after it, or lies at it | The same |
+| Left, Right | The previous or next note (`keyEditor.stepLeft`, `keyEditor.stepRight`, below), played with Acoustic Feedback while the key is held (p. 1137) | The previous or next event (`edit.selectPrevious`, `edit.selectNext`), a note played likewise |
+| Shift+Left, Shift+Right | `keyEditor.extendLeft`, `keyEditor.extendRight`: add it to the selection | The same |
+| `edit.duplicate`, `edit.repeat` | Copies of the selected notes behind them as one unit, once or as often as the Repeat Events dialog says, in one undo step (p. 1141, #2897); the copies are selected | The same with the selected events |
+| `edit.nudgeLeft`, `edit.nudgeRight` | Move the selected notes by a step of the nudge grid | The same, and the four nudges of a note's start and end |
+| `edit.delete` | Deletes the selected notes, or with a controller lane focused that lane's selected events (`MidiEditor::removeSelected`, #3004) | Deletes the selected events |
+| `zoom.in`, `zoom.out`, `zoom.full`, `zoom.undo`, `zoom.redo` | The editor's time axis, with its own zoom history (p. 1133, #2898); an in-place editor's is the project window's, which they zoom | The project window's |
+| 1 to 8, F9, F10 (`tool.*`) | The editor's tool (pp. 1192-1193, #2898); one it doesn't have, such as the play tool, changes nothing | The project window's |
+| `edit.snap` | The key or drum editor's own Snap (p. 1141, #2898); in an in-place editor the project window's, which it follows (p. 1261) | The project's Snap, which the list editor's button shows |
+
+The key editor has no nudges of a note's start and end yet: their keys do nothing there.
 
 The key editor's element is the focus zone `keyEditor` ([key-editor.md](key-editor.md), #679), in the editor window,
 the lower zone and the in-place editors: a command bound there acts on the editor whose zone it was pressed in. A
 command bound everywhere that asks which editor, such as `edit.quantize` and the MIDI functions, gets the `keyEditor`
 zone and looks past it (`AppUi::quantizeTarget`) to the zone around it: the editor window's, the lower zone or the
-in-place editor's.
+in-place editor's. While the key editor has the focus, Edit > Cut and Copy act on its selected notes as Edit > Mute
+and Unmute do, and Edit > Paste inserts its lane clipboard at the project cursor; the note context menu and the
+controller lanes' show their items' keys in `.menu-keys` elements.
+
+The controller lanes' element in it is the focus zone `controllerLanes` ([controller-lanes.md](controller-lanes.md),
+#2866), where Cut, Copy, Paste and Delete have their keys too: while a lane of controller events has the keyboard focus,
+they and the Edit menu's items act on that lane. For every other command it counts as the key editor's zone.
 
 | Keys | Command | Reference |
 |---|---|---|
 | Up, Down | `keyEditor.transposeUp`, `keyEditor.transposeDown` | Transpose by a semitone (p. 1214) |
 | Shift+Up, Shift+Down | `keyEditor.transposeOctaveUp`, `keyEditor.transposeOctaveDown` | Transpose by an octave |
-| Delete, Backspace | `keyEditor.delete` | Delete |
-| Right, Left | `keyEditor.stepRight`, `keyEditor.stepLeft` | Step input: the step input cursor a step on or back, or the held chord a step longer or shorter; with step input off the next or previous event (`edit.selectNext`, `edit.selectPrevious`) (p. 1220) |
+| Delete, Backspace | `keyEditor.delete` | Delete the selected notes; with a controller lane focused the selected controller events, with the Articulations lane focused its selected directions and attributes (pp. 1214, 1289, [controller-lanes.md](controller-lanes.md), #3004) |
+| Mod+X, Mod+C, Mod+V | `keyEditor.cut`, `keyEditor.copy`, `keyEditor.paste` | Cut, Copy, Paste the selected notes: Cut and Copy put them on the lane clipboard, Paste inserts them at the project cursor; Cut and Paste are one undo step each (pp. 1133, 1156, 1189, [key-editor.md](key-editor.md), #2850). With a controller lane focused the selected controller events, pasted on that lane (pp. 1160, 1180, [controller-lanes.md](controller-lanes.md), #2866) |
+| Right, Left | `keyEditor.stepRight`, `keyEditor.stepLeft` | Step input: the step input cursor a step on or back, or the held chord a step longer or shorter; with step input off the next or previous note (pp. 1137, 1220) |
 | Shift+M, Shift+U | `edit.mute`, `edit.unmute` | Mute, Unmute: the selected notes, dimmed, the notes of several parts in one undo step (pp. 1139, 1243, [key-editor.md](key-editor.md)) |
+
+The pool is the focus zone `pool` ([pool.md](pool.md), #2885), in the lower zone or a window of its own. There Delete
+and Backspace (`edit.delete`) remove its selected clips and folders, never the project's events; the lower zone has the
+same keys, so that they also do with the focus on the pool's tab.
 
 The sampler panel is the focus zone `sampler` ([sampler-track.md](sampler-track.md), #1122), which a press in its
 display gives the focus, in the lower zone or a window of its own; there the project window's zoom keys zoom its
@@ -181,31 +256,61 @@ display (p. 717):
 | Shift+F | `samplerPanel.zoomFull` | Zoom Full |
 
 The UI command `file.quit` (Quit, in the main menu's File menu) has Mod+Q, everywhere, and `window.onScreenKeyboard`
-(Show/Hide On-Screen Keyboard, [onscreen-keyboard.md](onscreen-keyboard.md)) Alt+K. Commands that come with their
+(Show/Hide On-Screen Keyboard, [onscreen-keyboard.md](onscreen-keyboard.md)) Alt+K. These have their keys everywhere
+too (#2934, pp. 1561-1573), so that a key the user gave another command goes over them, and a key of the user's for one
+of them works in every window:
+
+| Keys | Command | Reference |
+|---|---|---|
+| T | `project.addTrack` | Add Track ([add-track.md](add-track.md)) |
+| Shift+Delete | `track.removeSelected` | Remove Selected Tracks ([track-list.md](track-list.md)) |
+| Shift+S | `window.projectSetup` | Project Setup ([project-setup.md](project-setup.md)) |
+| F11 | `window.instrumentRack` | the instrument rack |
+| Mod+Shift+C | `window.chordPads` | Show/Hide Chord Pads ([chord-pads.md](chord-pads.md)) |
+| Mod+Num0 | `window.addWorkspace` | New workspace ([workspaces.md](workspaces.md)) |
+| Alt+U | `window.updateWorkspace` | Update Workspace |
+
+Shift+Delete removes the selected tracks in the project window, in the mixer, also in the lower zone, and in every other
+window but those below. It asks first for tracks that aren't empty; the question is in the project window, which comes to
+the front when the key was pressed in another one. The default key doesn't run the command where something else is
+selected and deleted (`KeyCommands::keepDefaultKeysOut`): anywhere in the editor window, the sample editor, the tempo
+track editor, the arranger editor and the settings window ([settings-window.md](settings-window.md)), in the lower
+zone's editor, the pool, the chord pads and the sampler, also in windows of their own, and in the in-place editor. It does nothing there, except that text fields, the list editor, the
+pattern editor with a step selected, the tempo track editor and the sampler's envelopes take it as Delete. A Shift+Delete
+that the user gave a command, this one too, isn't kept out anywhere.
+
+Read and Write for All Tracks (`automation.readAll`, `automation.writeAll`), the write modes (`automation.set` with
+`writeMode`), punching out (`automation.punchOut`) and Automation Follows Events (`automation.followsEvents`,
+[automation-panel.md](automation-panel.md)) have no default keys (#2877). Commands that come with their
 tickets bring their keys, such as the mixer's F3 and Alt+F3 ([mixer-window.md](mixer-window.md)), cycle, record and the
 rest of the reference's tables.
 
 ## Checks
 
-`tests/keycommands_tests.cpp`: keys read and written per platform (`Mod` as Cmd on macOS, Ctrl elsewhere; every key
-name reads back as written); the default key map passes the engine's schemas on every platform and binds no keys twice
-in a zone; UI commands, replacing bindings and refusing unknown commands, bad parameters and unknown keys; `check`
-refusing a typo in a command, parameters an engine command doesn't take or of the wrong type, and parameters for a UI
-command. In the app's
-UI (`test::UiApp`, [ui-tests.md](ui-tests.md)), keys pressed through `ui::Automation` start, stop and locate the
-transport and undo through the UI's client; the same keys run different commands in a project zone, an editor zone
-inside a lower zone, an element of the lower zone and outside any zone; lock keys don't count; a key from SDL's own
-event queue runs its command; and text fields, also their arrow keys at the ends, a focused button, a focused knob and
-a modal dialog keep their keys, while Space and NumEnter after a click on a button of a toolbar, the transport
-controls, the track list, the inspector or a mixer channel run their key commands and a setup pane's button keeps
-Space (`tests/transportbar_tests.cpp`).
+`tests/keycommands_tests.cpp`: the keys of #2934 bound to their commands and to no other in the app, running them in the
+project window and not in a text field; the user's own Shift+Delete on another command, and an own key for Remove
+Selected Tracks in the mixer window; Shift+Delete in the mixer window raising the project window with its question, and
+in the chord pads, the pool, the arranger editor and the settings window (in the key, drum and in-place editor:
+`tests/midieditorkeys_ui_tests.cpp`) removing no track unless the user bound it; keys read and written per platform
+(`Mod` as Cmd on macOS, Ctrl elsewhere; every key name reads back as written); the default key map passes the engine's
+schemas on every platform and binds no keys twice in a zone; UI commands, replacing bindings and refusing unknown
+commands, bad parameters and unknown keys; `check` refusing a typo in a command, parameters an engine command doesn't
+take or of the wrong type, and parameters for a UI command. In the app's UI (`test::UiApp`, [ui-tests.md](ui-tests.md)),
+keys pressed through `ui::Automation` start, stop and locate the transport and undo through the UI's client; the same
+keys run different commands in a project zone, an editor zone inside a lower zone, an element of the lower zone and
+outside any zone; lock keys don't count; a key from SDL's own event queue runs its command; and text fields, also their
+arrow keys at the ends, a focused button, a focused knob and a modal dialog keep their keys, while Space and NumEnter
+after a click on a button of a docking window or a panel window run their key commands and the buttons of setup panes
+and dialogs keep Space (`tests/transportbar_tests.cpp`).
 
 `tests/keycommandsdialog_tests.cpp` checks the user's key commands and macros, their presets and files (including an
 import whose `format` or `version` has the wrong type), and the dialog below: its confirmations before Remove Key
 Command and Defaults, Clear All also clearing the assignments of commands the dialog doesn't list, renaming a macro by
 double-clicking it and pressing Return, File > Export > Key Command Assignments, the messages of an export or import
-that fails, a confirmation's Cancel and Escape leaving no question behind for the next one, and the tool modifiers
-asking before one action takes another's keys, from Assign and from the list.
+that fails, a confirmation's Cancel and Escape leaving no question behind for the next one, the tool modifiers
+asking before one action takes another's keys, from Assign and from the list, and tooltips showing a control
+command's keys as menus do, all of them or the exclamation mark when it has none, also after the user's key commands
+change.
 
 ## The user's key commands and macros
 
@@ -250,12 +355,15 @@ user settings ([settings.md](settings.md)), so MCP and Lua change them with `set
 
 ## The dialog
 
-The UI command `window.keyCommands` opens `resources/ui/key-commands.rml`, modal (Edit > Key Commands...). Its Lua gets
+Edit > Key Commands... (`window.keyCommands`) shows `resources/ui/key-commands.rml` in the settings window
+([settings-window.md](settings-window.md)), where changes apply at once; `dialog.keyCommands` opens it as a modal
+dialog. Its Lua gets
 the commands with their default keys from `gnubase.ui.keyCommands()` (`KeyCommands::commands`: the UI's commands, the
 engine's that change something and run without parameters, the default bindings' commands with their parameters, and
 Trigger Arranger Event 1 to 9, `arranger.trigger` with `number`, without default keys ([arranger.md](arranger.md)),
 Lock Record and Unlock Record, `transport.set` with `lockRecord` true and false, likewise
-([recording.md](recording.md)), and Save Mixer Snapshot, `mixer.saveSnapshot`, and Recall Snapshot 1 to 10, the UI
+([recording.md](recording.md)), the automation write modes, `automation.set` with `writeMode`, likewise, and Save Mixer
+Snapshot, `mixer.saveSnapshot`, and Recall Snapshot 1 to 10, the UI
 commands `mixer.recallSnapshot1` to `mixer.recallSnapshot10`, likewise ([mixer-snapshots.md](mixer-snapshots.md)); not
 those that need one of their parameters though none is required, such as `chordPads.trigger` and `marker.locate`, whose
 schema says so with `minProperties`, `engine::needsOne`) and writes keys with `gnubase.ui.keyName`, which takes `keys`
@@ -290,5 +398,5 @@ the `name` the platform shows (none for a modifier on its own).
   Delete, and Import... and Export... (the file dialogs; Export applies first). Choosing a preset puts its key commands
   and macros into the dialog, for Apply or OK.
 
-Not yet: keys in tooltips; a frame around the focused zone. While the on-screen keyboard shows, it takes most keys
+Not yet: a frame around the focused zone. While the on-screen keyboard shows, it takes most keys
 ([onscreen-keyboard.md](onscreen-keyboard.md)).

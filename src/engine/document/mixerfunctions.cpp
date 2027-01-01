@@ -73,7 +73,7 @@ namespace gnubase::engine
 		// One channel's settings as mixer.saveChannels writes them: the fader, the pan, the pre section, the
 		// equalizer, the strip modules, the sends and the inserts with their plugins' settings, and its track's name
 		// to read. Not the input/output routing (reference manual p. 463), the buttons, the notes or the MIDI parts.
-		SnapshotChannel capture(const Project& project, ObjectId id)
+		SnapshotChannel capture(const Project& project, const plugins::SlotInstances::LiveStates& states, ObjectId id)
 		{
 			const Channel& channel = audioChannel(project, id);
 			SnapshotChannel saved;
@@ -87,13 +87,14 @@ namespace gnubase::engine
 			saved.sections = channel.sections;
 			saved.sends = channel.sends;
 			for (const ObjectId slot : channel.slots)
-				saved.slots.push_back(project.slots.at(slot));
+				saved.slots.push_back(liveSlot(project, states, slot));
 			saved.preFaderSlots = channel.preFaderSlots;
 			return saved;
 		}
 
-		// The name of a channel's track, which the file keeps with each send's destination id: ids are per project and
-		// another project reuses them, so alone they don't say where a send goes there (reference manual p. 463).
+		// The name of a channel's track, which the file keeps with each send's destination id, with the plugin for one
+		// to a slot's side-chain input (#74): ids are per project and another project reuses them, so alone they don't
+		// say where a send goes there (reference manual p. 463).
 		std::string channelName(const Project& project, const Channel& channel)
 		{
 			const auto track = project.trackById.find(channel.track);
@@ -102,6 +103,8 @@ namespace gnubase::engine
 
 		std::string destinationName(const Project& project, ObjectId destination)
 		{
+			if (const auto slot = project.slots.find(destination); slot != project.slots.end())
+				return channelName(project, project.channels.at(slot->second.channel)) + " / " + slot->second.plugin;
 			const auto channel = project.channels.find(destination);
 			return channel != project.channels.end() ? channelName(project, channel->second) : std::string();
 		}
@@ -176,8 +179,10 @@ namespace gnubase::engine
 						name + " send " + std::to_string(s + 1) + " level"),
 					sends[s].value("preFader", false)};
 				readSendPanning(settings.sends[s], sends[s]);
+				settings.sends[s].sideChainInput = sideChainInputFromJson(sends[s]);
 				saved.sendNames[s] = sends[s].value("destinationName", std::string());
 			}
+			linkSendPannersLikeTheFile(settings.sends, sends.size());
 			const Json slots = entry.value("slots", Json::array());
 			for (const Json& slot : slots)
 				settings.slots.push_back(readSlot(slot));
@@ -241,8 +246,8 @@ namespace gnubase::engine
 		}
 
 		// A loaded send's destination, resolved by the name it had when saved, since ids are per project and another
-		// project reuses them (reference manual p. 463): the saved id only while the channel with that id still has
-		// that name, otherwise the first channel of that name in track order this one may send to, otherwise none.
+		// project reuses them (reference manual p. 463): the saved id only while the channel or slot with that id still
+		// has that name, otherwise the first channel of that name in track order this one may send to, otherwise none.
 		// Checked once every loaded channel has its saved sends, so that the order of the loads doesn't matter.
 		void resolveSendDestinations(Project& project, ObjectId id, const std::array<std::string, g_maxSends>& names)
 		{
@@ -252,8 +257,9 @@ namespace gnubase::engine
 				if (send.destination == 0)
 					continue;
 				ObjectId found = 0;
-				const auto same = project.channels.find(send.destination);
-				if (same != project.channels.end() && channelName(project, same->second) == names[s])
+				const bool there =
+					project.channels.count(send.destination) != 0 || project.slots.count(send.destination) != 0;
+				if (there && destinationName(project, send.destination) == names[s])
 					found = send.destination;
 				else
 					for (const ObjectId track : project.trackOrder())
@@ -267,7 +273,9 @@ namespace gnubase::engine
 						}
 					}
 				send.destination =
-					found != 0 && isSendDestination(project, found) && !routingLoops(project, id, found) ? found : 0;
+					found != 0 && isRouteDestination(project, found) && !routingLoops(project, id, found) ? found : 0;
+				if (!isSideChainDestination(project, send.destination))
+					send.sideChainInput = 0;
 			}
 		}
 
@@ -303,6 +311,9 @@ namespace gnubase::engine
 			if (channel.format != ChannelFormat::None) // VCA faders have no pan
 			{
 				channel.pan = 0.0;
+				channel.sections.surround = {};  // the rest of the position in the room
+				channel.sections.speakers = {};  // and the speakers' solo, mute and disable
+				channel.sections.converter = {}; // the panner's stand-in's settings, which go with it
 				if (channel.panner == StereoPanner::Combined)
 				{
 					channel.panLeft = 0.0;
@@ -313,7 +324,7 @@ namespace gnubase::engine
 				context.emit("channel.changed", {{"channel", toJson(channel)}});
 		}
 
-		// Reset Mixer Channels on one bus: its fader at 0 dB and its equalizer to its defaults.
+		// Reset Mixer Channels on one bus: its fader at 0 dB, its equalizer to its defaults and its inserts gone.
 		void resetBus(Project& project, CommandContext& context, ObjectId id)
 		{
 			const auto found = std::find_if(
@@ -325,7 +336,12 @@ namespace gnubase::engine
 			bus.volume = 0.0;
 			bus.sections.eq = ChannelSections{}.eq;
 			bus.sections.eqBypass = false;
-			if (!(bus.sections == before.sections))
+			if (insertChain(project, id))
+				replaceSlots(project, context, id, {});
+			bus.preFaderSlots = g_maxSlots;
+			if (bus.slots != before.slots || bus.preFaderSlots != before.preFaderSlots)
+				context.emit("bus.changed", {{"bus", toJson(bus)}});
+			else if (!(bus.sections == before.sections))
 				context.emit("bus.sections.changed", {{"bus", toJson(bus)}});
 			else if (!(bus.volume == before.volume))
 				context.emit("bus.volume.changed", {{"bus", toJson(bus)}});
@@ -344,12 +360,16 @@ namespace gnubase::engine
 			{"mixer.resetChannels", 1,
 				"Reset Mixer Channels (reference manual p. 462): resets the equalizer, the insert and the send effect "
 				"settings of channels (ids of channels and busses), the solo and mute buttons off, the volume fader at "
-				"0 dB and the pan at the center, where they have them: MIDI channels have no fader or pan, VCA faders "
-				"no pan, and busses no buttons, pan, sends or inserts. The equalizer's bands and bypass go to their "
-				"defaults, an audio channel's insert slots go with their plugins' automation, its sends go off, and a "
+				"0 dB, the pan at the center and the surround panner and its speakers at their defaults, where they "
+				"have them: MIDI "
+				"channels have no fader or pan, VCA faders no pan, child busses no inserts, and busses no buttons, pan "
+				"or "
+				"sends. The equalizer's bands and bypass go to their defaults, an audio channel's or top-level bus's "
+				"insert slots go with their plugins' automation, its sends go off, and a "
 				"MIDI channel's MIDI inserts and sends go to their defaults. The pre section and the strip modules "
 				"stay, and so does the routing. Without channels, every channel and bus of the project is reset. One "
-				"undo step. Emits channel.changed, bus.volume.changed, bus.sections.changed, automationLane.removed "
+				"undo step. Emits channel.changed, bus.changed, bus.volume.changed, bus.sections.changed, "
+				"automationLane.removed "
 				"and plugin.removed. Returns the channels and busses reset.",
 				{{"type", "object"}, {"properties", {{"channels", idsSchema}}}, {"additionalProperties", false}},
 				channelsResult, false},
@@ -403,9 +423,16 @@ namespace gnubase::engine
 				const auto channels = uniqueIds(context.parameters().at("channels"));
 				for (const ObjectId id : channels)
 					audioChannel(project, id); // refused before anything is written
+				std::vector<ObjectId> slots;
+				for (const ObjectId id : channels)
+				{
+					const Channel& channel = project.channels.at(id);
+					slots.insert(slots.end(), channel.slots.begin(), channel.slots.end());
+				}
+				const plugins::SlotInstances::LiveStates states = model.liveStates(slots);
 				Json list = Json::array();
 				for (const ObjectId id : channels)
-					list.push_back(savedJson(project, capture(project, id)));
+					list.push_back(savedJson(project, capture(project, states, id)));
 				const std::string path = context.parameters().at("path").get<std::string>();
 				const Json file = {{"format", g_fileFormat}, {"version", g_fileVersion}, {"channels", std::move(list)}};
 				try
@@ -440,7 +467,8 @@ namespace gnubase::engine
 				"sends and inserts, which are replaced by copies of the saved slots, the automation of the plugins "
 				"they had going with them. A send's destination resolves by the name it had when saved, since ids are "
 				"per "
-				"project: the saved id only while that channel still has the name, otherwise a channel of the name the "
+				"project: the saved id only while that channel, or the plugin a side-chain send goes to, still has "
+				"the name, otherwise a channel of the name the "
 				"channel may send to, otherwise none. The input/output routing stays as it is (p. 463). One undo step. "
 				"Emits channel.changed, automationLane.removed, plugin.removed and plugin.added. Returns the channels "
 				"loaded.",

@@ -25,7 +25,7 @@ when no MIDI keyboard is at hand.
   and the lower row and comma play nothing; the piano keyboard has the wider range (p. 333). Both play several notes
   at once, with the mouse and the computer keys: the page says the piano keyboard enters notes in more than one voice,
   but p. 332 enters polyphonic parts by pressing several keys at once, in either mode, so the computer keyboard
-  doesn't cut a held note short. Its button is in the window's toolbar and so for the mouse: after a click on it,
+  doesn't cut a held note short. Its button is for the mouse: after a click on it,
   Space still starts and stops playback ([widgets.md](widgets.md)).
 - **Pitch bend and modulation.** Dragging the key the mouse holds left or right bends the pitch, up or down changes the
   modulation (p. 333), from where the key was pressed: 128 dp to the whole range either way, pitch bend messages

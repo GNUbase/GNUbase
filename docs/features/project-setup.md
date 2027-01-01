@@ -22,6 +22,10 @@ so MCP and Lua scripts can do all it does.
     ([track-presets.md](track-presets.md)). `barOffset`: added to the bar numbers shown, -9999 to 9999.
   - `timeFormat`: the primary time format (p. 69): `barsBeats` (the default), `seconds`, `timecode`, `samples` or
     `userFrames`.
+  - `hmtType` and `hmtDepth`: Hermode tuning's type for MIDI notes (MIDI only, pp. 130, 1103): `none` (the default),
+    `reference` (pure 3/5), `classic` (pure 3/5 equalized), `popJazz` (3/5/7) or `baroque` (3/5 adaptive), and its
+    overall degree of retuning, 0 to 100 percent (the default 100). [midi-modifiers.md](midi-modifiers.md) describes
+    what the tracks with Apply Tuning and Use for Analysis do with them.
 - They are saved in the project file's GNUbase entry (`gnubase.json` in the DAWproject container, as `toJson(Project)`
   writes it); files from before have the defaults. Undo and redo restore them with the other project settings
   (`ProjectSettings` in `history.h`) and announce them with `project.changed`.
@@ -63,14 +67,24 @@ so MCP and Lua scripts can do all it does.
 
 ## The dialog
 
-- **Opening it.** The UI command `window.projectSetup` opens it, modal, in the window it runs in
-  (`app::AppUi::openProjectSetup`): Project > Project Setup... and a click on the status line's record format (p. 71)
-  run it. The manual names no key for it, so it has none. As for the studio setup dialog, there is one: running the
-  command while it is open brings it to the front.
+- **Opening it.** Project > Project Setup..., Shift+S and a click on the status line's record format (p. 71)
+  (`window.projectSetup`) show it in the settings window ([settings-window.md](settings-window.md)), where changes apply
+  at once; the UI command `dialog.projectSetup`, without a default key, opens it as a dialog, modal, in the window it
+  runs in. As for the studio setup dialog, there is one: running the
+  command while it is open brings it and the window it is in to the front. With the user setting
+  `project.runSetupOnCreateNewProject` on (the General page of the preferences, p. 128), it opens after the user
+  creates a new project in the start screen: Create Empty Project, Create with a template, and File > New Project's
+  start screen. Opening an existing project, startup, and internal project creation that is not the user creating a new
+  project don't open it; Cancel leaves the new project as it is.
 - **What it shows.** The reference's sections: Project Duration (Start, Length, as timecodes at the project's frame
   rate), Project Frame Rate, Project Time Displays (Time Format, Bar Offset), Record File Format (Sample Rate, Conform
-  Audio Files, Bit Depth, Record File Type) and Other Project Settings (Stereo Pan Law, Volume Max). A value the lists
-  don't have, such as a sample rate set through the engine, is added to its list.
+  Audio Files, Bit Depth, Record File Type), Other Project Settings (Stereo Pan Law, Volume Max) and Hermode Tuning
+  (HMT Type (MIDI only), HMT Depth (MIDI only); its whole number from 0 to 100 keeps the dialog open with the message
+  otherwise). A value the lists don't have, such as a sample rate set through the engine, is added to its list. The
+  Sample Rate drop-down marks a selected rate that the current audio device doesn't
+  support in another color (p. 129), through the state class `unsupported` when the device is internally clocked; a
+  device that is externally clocked accepts mismatches and marks none, and no device marks none either. The mark follows
+  the selection as it changes.
 - **OK and Cancel.** OK sends only what changed, with `project.set`, as one `history.transaction` named Project
   Setup; Cancel and Escape drop it. Timecodes are read at the frame rate chosen in the dialog; a Start or Length that
   isn't a timecode, a Bar Offset that isn't a whole number and what the engine refuses (for example FLAC at 32 bit
@@ -86,6 +100,12 @@ so MCP and Lua scripts can do all it does.
   their rate and can be conformed later with the pool's Conform Files; if the dialog's step is undone while it runs, the
   project is no longer at the rate the files were converted to, so the job changes nothing and removes its files,
   and a redo brings back the rate alone. Off, the files keep their rate.
+- **Get Frame Rate from Video** (p. 1529, [video.md](video.md)): the button beside the Project Frame Rate list asks
+  `video.frameRateFromVideo` for the upper video track's first video file's rate, picks it in the list and relabels
+  Start and Length at that rate, keeping their times. OK then sends the new rate and any typed Start or Length with
+  `project.set` as one undo step, also in the settings window, which applies it at once; Cancel drops it. Without a
+  video event, or with a variable-rate video, the engine's message shows in `#project-setup-message` and the frame rate
+  stays as it was.
 - **Timecodes in Lua.** The dialog's Lua formats and reads timecodes with `gnubase.ui.formatTimecode{seconds,
   frameRate}` (returns `text`) and `gnubase.ui.parseTimecode{text, frameRate}` (returns `seconds`, or nothing for text
   that isn't a timecode), which `app::AppUi` adds to the UI's Lua next to `gnubase.ui.command`, so it converts exactly
@@ -93,33 +113,41 @@ so MCP and Lua scripts can do all it does.
 
 ## Not yet
 
-- The reference's Get Frame Rate From Video, Time Offset for the other formats, Author and Company, Hermode tuning,
-  the project location with Show in Explorer, the "Run Setup on Create New Project" preference, and sample rates the
-  audio device doesn't support shown in another color.
+- The reference's Time Offset for the other formats, Author and Company, and the project location with Show in
+  Explorer.
 
 ## Tests
 
 `tests/projectsetup_tests.cpp`: the sample rate schema advertises both bounds; the settings are set, announced, read by
 the audio engine, undone and saved and loaded with the project; combinations recording can't write and values out of
-range are refused; the time displays follow the frame rate, start time and bar offset. In the app, the dialog shows the
-defaults and OK sends a changed bit depth, frame rate, start, length, bar offset, pan law and maximum volume as one undo
-step; Cancel drops a change and an unreadable length keeps it open with the message; a new sample rate keeps the dialog
-open on an unsaved project with media, and conforms a saved project's audio file with the pool's job, which the pool
-shows, undone in one step, and doesn't with Conform Audio Files off; an unsaved project whose only file at another rate
-is missing, whether a clip uses it or not, the others at the new rate, takes the new rate without asking for a save; the
-status line shows a new record bit depth, follows undo and opens the dialog with a click; Project > Project Setup...
-opens it, and Escape closes it without a change.
+range, an HMT Type the engine doesn't know and an HMT Depth outside 0 to 100 are refused; the time displays follow the
+frame rate, start time and bar offset. In the app, the dialog shows the defaults and OK sends a changed bit depth, frame
+rate, start, length, bar offset, pan law, maximum volume, HMT Type and HMT Depth as one undo step; Cancel drops a change
+and an unreadable length or an HMT Depth outside 0 to 100 keeps it open with the message; a new sample rate keeps the
+dialog open on an unsaved project with media, and conforms a saved project's audio file with the pool's job, which the
+pool shows, undone in one step, and doesn't with Conform Audio Files off; an unsaved project whose only file at another
+rate is missing, whether a clip uses it or not, the others at the new rate, takes the new rate without asking for a
+save; the status line shows a new record bit depth, follows undo and opens the dialog with a click; Project > Project
+Setup... opens it, and Escape closes it without a change; the Sample Rate drop-down marks the selected rate with
+`unsupported` when the dummy device doesn't support it, follows the selection, and marks nothing while the device is
+externally clocked; Get Frame Rate from Video reports a project without a video event and the engine's refusal messages
+without ids or command names, adopts a video's rate, relabels the start and length, keeps a typed start and length
+through the button and the frame rate list, applies the rate in one undo step on OK and drops it on Cancel, and
+`video.frameRateFromVideo` reports the rate without changing the project (`tests/videotrack_tests.cpp`).
+`tests/projectfiles_tests.cpp`: Run Setup on Create New Project is off by default and opens no dialog, on it opens
+Project Setup for a Create Empty Project and a template, Cancel leaves the new project in place, and `project.new`
+through the engine API or opening an existing project doesn't open it. `tests/preferences_tests.cpp`: the setting is a
+preference, off by default and saved in the settings file, and the General page shows and changes it.
 `tests/dawproject_tests.cpp`: `project.load` clamps rates below and above the bounds, reports each repair and preserves
 the GNUbase-only data through another save and load; a linear marker at one second keeps its time at both bounds,
 non-positive rates keep sample counts, and tiny rates saturate linear positions and ruler offsets safely while zero
 stays zero and cycle markers keep a sample of length. Rates within the bounds, including the bounds themselves, and
-already repaired files load without warnings.
-`tests/timeformat_tests.cpp`: the ruler's marks counting from the start time and bar offset, the negative-bar round
-trip, and `readTimeContext` leaving the context as it was for a project it can't read. `tests/markers_ui_tests.cpp`:
-cycle marker lengths with a start time, and the markers window in the project's time format.
-`tests/eventdisplay_tests.cpp`: the ruler following the project's time format, and opening a project with the ruler
-format it was saved with; Zoom Full and the overview line with the project's length. `tests/snap_tests.cpp`: the
-seconds and frame grids counting from the start time, also through `snap.position`. `tests/transportbar_tests.cpp`:
-the primary format menu and Exchange Time Formats setting the project's time format, and the displays following it,
-also by undo and redo. `tests/uiapp_tests.cpp`: a format picked in the ruler's menu with Ctrl sets the project's time
-format, without it doesn't.
+already repaired files load without warnings. `tests/timeformat_tests.cpp`: the ruler's marks counting from the start
+time and bar offset, the negative-bar round trip, and `readTimeContext` leaving the context as it was for a project it
+can't read. `tests/markers_ui_tests.cpp`: cycle marker lengths with a start time, and the markers window in the
+project's time format. `tests/eventdisplay_tests.cpp`: the ruler following the project's time format, and opening a
+project with the ruler format it was saved with; Zoom Full and the overview line with the project's length.
+`tests/snap_tests.cpp`: the seconds and frame grids counting from the start time, also through `snap.position`.
+`tests/transportbar_tests.cpp`: the primary format menu and Exchange Time Formats setting the project's time format, and
+the displays following it, also by undo and redo. `tests/uiapp_tests.cpp`: a format picked in the ruler's menu with Ctrl
+sets the project's time format, without it doesn't.

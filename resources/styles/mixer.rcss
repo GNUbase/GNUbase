@@ -21,7 +21,26 @@
 
 .mixer-toolbar button
 {
-	margin-right: 4dp;
+	flex-shrink: 0;
+	margin-right: 2dp; /* so that all of them fit the default window */
+	white-space: nowrap;
+}
+
+/* Link, Edit, the zoom buttons and the menus: as wide as their words, narrower in a window without the room. */
+.mixer-toolbar button:not(.toggle):not(.icon-only)
+{
+	flex-shrink: 1;
+	min-width: 28dp;
+	padding-left: 6dp;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* Sus, Abs and Q-Link are words, not one-letter toggles. */
+.mixer-toolbar button.toggle[link-selected]
+{
+	width: auto;
+	padding: 2dp 6dp;
 }
 
 menu input.mixer-find-search
@@ -159,17 +178,28 @@ menu input.mixer-find-search
 	align-items: center;
 	flex-shrink: 0;
 	height: 20dp;
+	margin-bottom: 4dp;
 }
 
+/* The name, a textdisplay: a double click edits it in place. */
 .mixer-channel-name
 {
+	display: block;
 	flex: 1 1 0;
 	min-width: 0;
 	height: 20dp;
+	padding: 0;
 	overflow: hidden;
 	white-space: nowrap;
+	text-overflow: ellipsis;
 	text-align: center;
 	cursor: pointer; /* a drag reorders the channels, under a hand (reference manual p. 496) */
+}
+
+.mixer-channel-name input.text
+{
+	text-align: center;
+	nav: none; /* the arrow keys stay in the text */
 }
 
 .mixer-top button.freeze
@@ -247,6 +277,57 @@ menu input.mixer-find-search
 	margin-bottom: 4dp;
 }
 
+/* Sixteen sends (#1864) don't fit in a strip: the Sends section stays at most as tall as eight sends were, so that
+   the fader keeps its room, gives way to it in a short window, down to a few sends, and scrolls inside. */
+.mixer-sends
+{
+	flex-shrink: 1;
+	max-height: 432dp;
+	overflow-y: auto;
+}
+
+/* Only the strips that have sends: the others leave the section empty and it takes no height. */
+.mixer-sends.filled
+{
+	min-height: 100dp;
+}
+
+/* The Cue Sends section has room for four cue sends on two lines, as in a strip of the default width, or for all eight
+   on one line, and scrolls to the others. */
+/* Room for the Bypass row and four cue sends, or for eight of them on one line in a wide strip. */
+.mixer-cue-sends
+{
+	max-height: 220dp;
+	overflow-y: auto;
+}
+
+/* The name stays beside the switch, also next to the scrollbar, and in a narrow strip the other controls go below them
+   together. The sizes leave a dp of slack, since at some UI scales the strip's border, in whole pixels, takes more than
+   its dp. */
+.mixer-cue-name
+{
+	flex: 1 1 34dp;
+	min-width: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+[channel-width=1] .mixer-cue-name
+{
+	flex-basis: 14dp;
+}
+
+/* Pre, the level and the pan, smaller than in the other sections so that they fit on one line: 56dp, and one more so
+   that rounding doesn't wrap the pan. */
+.mixer-cue-controls
+{
+	display: flex;
+	flex: 0 1 57dp;
+	flex-wrap: wrap;
+	align-items: center;
+}
+
 .mixer-row
 {
 	display: flex;
@@ -257,20 +338,89 @@ menu input.mixer-find-search
 
 .mixer-section knob, .mixer-pan
 {
-	width: 22dp;
-	height: 22dp;
-	margin: 1dp;
+	width: 24dp;
+	height: 24dp;
+	margin: 0;
+}
+
+/* Wide strips have room for wider meters. */
+[channel-width=3] .mixer-meter meter, [channel-width=4] .mixer-meter meter, [channel-width=5] .mixer-meter meter
+{
+	width: 8dp;
 }
 
 .mixer-section valuefield
 {
 	width: 100%;
 	height: 18dp;
+	padding: 1dp 6dp;
+}
+
+/* In a short window the Equalizer section gives way to the sections around it, down to its curve and a band, and
+   scrolls inside, as the Sends section does; the Strip section down to about three of its modules. */
+.mixer-eq.filled, .mixer-strip.filled
+{
+	flex-shrink: 1;
+	min-height: 120dp;
+	overflow-y: auto;
+}
+
+/* The equalizer's curve, larger in the channel settings window (reference manual p. 480). */
+.mixer-eq eqdisplay
+{
+	flex-shrink: 0;
+	height: 48dp;
+	margin-top: 2dp;
+}
+
+.channel-settings .mixer-eq eqdisplay
+{
+	height: 120dp;
+}
+
+/* How much a strip module reduces the level: a bar under its controls that code moves in from the left. */
+.mixer-reduction
+{
+	position: relative;
+	overflow: hidden;
+	clip: always;
+	flex: 1 0 100%;
+	height: 4dp;
+	margin: 1dp 0;
+}
+
+.mixer-reduction-bar
+{
+	position: absolute;
+	left: -100%;
+	top: 0;
+	width: 100%;
+	height: 100%;
 }
 
 .mixer-section button.toggle
 {
 	margin: 1dp;
+}
+
+/* The strip modules' switches are words, not one-letter toggles (#3365). */
+.mixer-section button.toggle[param="strip.gate.on"], .mixer-section button.toggle[param="strip.compressor.on"],
+.mixer-section button.toggle[param="strip.limiter.on"]
+{
+	width: auto;
+	padding: 2dp 5dp;
+}
+
+.mixer-section .mixer-cue-controls knob
+{
+	width: 18dp;
+	height: 18dp;
+	margin: 0;
+}
+
+.mixer-section .mixer-cue-controls button.toggle
+{
+	margin: 0;
 }
 
 /* A send's destination, a cut's slope and an EQ band's type take what their row leaves. */
@@ -281,10 +431,23 @@ menu input.mixer-find-search
 	height: 18dp;
 }
 
+/* The selected text in the middle of the lower field. */
+.mixer-section select selectvalue
+{
+	height: 18dp;
+	padding-top: 1dp;
+}
+
+.mixer-section select selectarrow
+{
+	margin-top: 5dp;
+}
+
 /* The Quick Controls section's header, which opens its view menu (reference manual pp. 495-496), and its slots: the
    parameter a slot is assigned and, in the separate view, its value below it, since the strip is narrow. The
-   combined view puts destination and value side by side on one row. */
-.mixer-quick-controls-header
+   combined view puts destination and value side by side on one row. The Inserts section's header opens the FX chain
+   preset menu (p. 478), the Strip section's the strip preset menu (p. 488). */
+.mixer-quick-controls-header, .mixer-inserts-header, .mixer-strip-header
 {
 	flex: none;
 	padding: 1dp 0;
@@ -328,9 +491,23 @@ menu input.mixer-find-search
 	padding-left: 4dp;
 }
 
-.mixer-inserts .insert-panel .insert-presets
+/* A strip is narrow: the pop-up takes a line, the program and A/B buttons the next, and in a strip of the default
+   width the apply button a third one. */
+.mixer-inserts .insert-panel .insert-panel-controls
 {
-	flex: 1 1 0;
+	flex-wrap: wrap;
+	gap: 2dp;
+}
+
+.mixer-inserts .insert-panel .insert-step
+{
+	width: 16dp;
+}
+
+.mixer-inserts .insert-panel .insert-presets, .mixer-inserts .insert-panel .insert-measure,
+.mixer-inserts .insert-panel .insert-sidechain-enabled, .mixer-inserts .insert-panel .insert-sidechain-routing
+{
+	flex: 1 1 100%;
 	min-width: 0;
 	overflow: hidden;
 	white-space: nowrap;
@@ -339,7 +516,10 @@ menu input.mixer-find-search
 
 .mixer-inserts .insert-panel .inspector-label
 {
+	flex: none;
 	width: 100%;
+	max-width: none;
+	margin-right: 0;
 }
 
 .mixer-quick-control
@@ -400,7 +580,7 @@ menu input.mixer-find-search
 	margin-bottom: 4dp;
 }
 
-.mixer-pan-side, .mixer-channel.combined .mixer-pan
+.mixer-pan-side, .mixer-pan-front, .mixer-channel.combined .mixer-pan
 {
 	display: none;
 }
@@ -408,6 +588,19 @@ menu input.mixer-find-search
 .mixer-channel.combined .mixer-pan-side
 {
 	display: inline-block;
+}
+
+/* On a destination wider than stereo: the surround panner's position, left to right and rear to front, whatever panner
+   a stereo channel has elsewhere. */
+.mixer-channel.surround .mixer-pan, .mixer-channel.surround .mixer-pan-front
+{
+	display: inline-block;
+}
+
+.mixer-channel.surround .mixer-pan-side, .mixer-channel:not(.surround) .mixer-surround,
+.mixer-channel:not(.decoder) .mixer-decoder
+{
+	display: none;
 }
 
 /* A channel whose routing gives it no panner (mono into mono): its place stays, so the faders line up. */
@@ -479,6 +672,7 @@ menu input.mixer-find-search
 
 .mixer-level fader
 {
+	flex-shrink: 0;
 	height: auto;
 }
 
@@ -492,10 +686,28 @@ menu input.mixer-find-search
 	cursor: pointer;
 }
 
+/* A surround channel's bars give way in a strip that has no room for them, not the fader and the scales (#3365). */
 .mixer-meter
 {
 	display: flex;
+	flex-shrink: 1;
+	min-width: 0;
 	margin-left: 2dp;
+}
+
+/* The fader's marks, whose middles code places where the cap's middle is at their levels: from half a cap under the
+   fader's top to half a cap over its bottom, as the cap's travel. The narrowest strips have no room for them. */
+.mixer-fader-scale
+{
+	position: relative;
+	flex-shrink: 0;
+	width: 13dp;
+	margin: 7dp 0;
+}
+
+[channel-width=1] .mixer-fader-scale
+{
+	display: none;
 }
 
 /* The channel meters' scale (+3 dB digital, reference manual pp. 467-468): its marks, whose middles code places at
@@ -503,11 +715,12 @@ menu input.mixer-find-search
 .mixer-meter-scale
 {
 	position: relative;
-	width: 14dp;
+	flex-shrink: 0;
+	width: 13dp;
 	margin-left: 2dp;
 }
 
-.mixer-meter-scale span
+.mixer-fader-scale span, .mixer-meter-scale span
 {
 	position: absolute;
 	right: 0;
@@ -518,6 +731,8 @@ menu input.mixer-find-search
 
 .mixer-meter meter
 {
+	flex: 0 1 auto;
+	min-width: 1dp;
 	width: 5dp;
 	height: auto;
 	margin-left: 1dp;
@@ -530,11 +745,22 @@ menu input.mixer-find-search
 	justify-content: space-between;
 	width: 100%;
 	margin-top: 4dp;
+	padding: 0 2dp;
+	box-sizing: border-box;
 }
 
 .mixer-peak
 {
 	cursor: pointer;
+}
+
+/* The fader's volume, which a double click types, takes the room its text needs. */
+.mixer-volume
+{
+	min-width: 32dp;
+	height: auto;
+	padding: 0;
+	text-align: left;
 }
 
 /* The Channel Latency section (reference manual p. 498): the channel's total latency under the fader section's
@@ -687,8 +913,14 @@ menu input.mixer-find-search
 .settings-name
 {
 	min-width: 120dp;
-	padding: 0 8dp;
-	white-space: nowrap;
+	padding: 4dp 8dp;
+	text-align: left;
+}
+
+.settings-name input.text
+{
+	text-align: left;
+	nav: none;
 }
 
 .channel-settings .mixer-channel
@@ -698,6 +930,12 @@ menu input.mixer-find-search
 	flex-wrap: wrap;
 	align-items: flex-start;
 	width: auto;
+}
+
+/* An effect's open control panel can be taller than the window. */
+.channel-settings .mixer-channels
+{
+	overflow-y: auto;
 }
 
 .channel-settings .mixer-channel-name

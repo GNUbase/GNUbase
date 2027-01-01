@@ -8,32 +8,45 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
 ## In the engine
 
 - **Sends** (pp. 552–557). Every audio channel (audio, instrument, group and effect channels, folders' group
-  channels) has eight sends, `Channel::sends` in `src/engine/document/document.h`, in `project.get` as its `sends`
-  array; MIDI channels have none (an empty array). Each has a `destination` (a group or effect channel, 0 for none),
-  `on`, a `level` in dB from -144 (silence) to the project's maximum volume, and `preFader`. A send starts off, at
-  0 dB, after the fader and without a destination, as in the reference, where a send is switched on after choosing
-  its destination (p. 555).
-- **`channel.set` `sends`** changes them: a list of objects, each with its `send` number (1 to 8) and only what it
+  channels) has sixteen sends (the reference manual has eight, p. 542; GNUbase has sixteen, #1864), `Channel::sends` in
+  `src/engine/document/document.h`, in `project.get` as its `sends` array; MIDI channels have none
+  (an empty array). Each has a `destination` (a group or effect channel, 0 for none), `on`, a `level` in dB
+  from -144 (silence) to the project's maximum volume, and `preFader`. A send starts off, at 0 dB, after the fader
+  and without a destination, as in the reference, where a send is switched on after choosing its destination
+  (p. 555). Projects from before sixteen sends have eight: they load unchanged, the new sends empty.
+- **`channel.set` `sends`** changes them: a list of objects, each with its `send` number (1 to 16) and only what it
   changes, like the equalizer's bands. The level stops at its ends, like the fader; a lower maximum volume
   (`project.set` `maxVolume`) brings send levels above it down in the same undo step. Every change is an undo step.
 - **Send panners** (pp. 556–557). Each send has pan (-1 to 1, center 0), panner (balance or combined), panLeft and
-  panRight (-1 to 1, initially -1 and 1) and linkPan (initially false). channel.set sends changes these fields. A linked
-  send follows the channel pan values and stereo panner mode, including its pan automation and bypass; its own settings
-  are retained for unlinking. Setting pan, panLeft, panRight or panner while the send remains linked fails with a clear
-  error: unlink first. A link group that links the sends passes a send's pan, panLeft and panRight on by as much as they
-  moved, stopping at -1 and 1, or with `absolute` as they are now (p. 460), and its panner and linkPan as they are (a
-  send that follows its channel's pan, as the command leaves it, takes no pan edit and keeps its settings); the send's
-  level, On and position keep going on as before ([link-groups.md](link-groups.md)). Send pan edits never change the dry
-  channel. Native projects, frozen channel state and mixer snapshots preserve the settings; standard XML exports
-  normalized send Pan with the effective channel pan when linked, centered when that panner is bypassed. XML imports
-  send Pan unlinked, or centered if absent; link state and combined left/right settings stay in the native entry. The
-  Audio preferences page exposes Activate Link Panners for New Tracks (audio.linkSendPanners, initially false): it
-  defaults all eight links of new audio, instrument, group and effect tracks without changing existing tracks. Older
-  native files without send pan fields load post-fader sends linked, retaining their channel pan, and pre-fader sends
-  unlinked.
+  panRight (-1 to 1, initially -1 and 1) and linkPan (initially false). A send whose destination is wider than stereo
+  has the surround panner instead of the stereo one: its left-right position is the send's `pan`, and its own `surround`
+  object holds the other settings (front, height, width, rotation, centerDistribution, the divergences, lfe and
+  sourceSize) as a channel's does ([surround.md](surround.md)); a send starts at the front center, which places a mono
+  send on C and a stereo one on L and R. channel.set sends changes these fields; project.get leaves `surround` out
+  while they are their defaults. Its `speakerStates` solo, mute and disable the destination's speakers (p. 829). A
+  linked send follows the channel's pan values, stereo panner mode, surround settings, speaker states and bypass,
+  including their automation; its own settings, including its surround settings, are retained for unlinking. Setting
+  pan, panLeft, panRight, panner, surround or speakerStates while the send remains linked fails with a clear error:
+  unlink first. A link group that links the sends passes a send's pan, panLeft and panRight on by as much as they
+  moved, stopping at -1 and 1, or with `absolute` as they are now (p. 460), and its panner, linkPan, surround settings
+  and speaker states as they are (a send that follows its channel's pan, as the command leaves it, takes no pan edit
+  and keeps its settings);
+  the send's level, On and position keep going on as before ([link-groups.md](link-groups.md)). Send pan edits never
+  change the dry channel. Native projects, frozen channel state and mixer snapshots preserve the settings; standard XML
+  exports normalized send Pan with the effective channel pan when linked, centered when that panner is bypassed. XML
+  imports send Pan unlinked, or centered if absent; link state and combined left/right settings stay in the native
+  entry. The Audio preferences page exposes Activate Link Panners for New Tracks (audio.linkSendPanners, initially
+  false): it defaults all sixteen links of new audio, instrument, group and effect tracks without changing existing
+  tracks. Older native files without send pan fields load post-fader sends linked, retaining their channel pan, and
+  pre-fader sends unlinked.
 - **Outputs to effect channels.** A channel's output can be an output bus, a group channel or an effect channel
   (`channel.set` `output`), so an effect channel can play into another one, as in the reference (p. 553); DAWproject
   files keep such outputs.
+- **Side-chain inputs** (#74, pp. 559, 996–997). An output, a direct routing slot and a send can also go to a plugin's
+  side-chain input: the `destination` is the plugin's slot id, or for a hosted plugin instrument its channel's id, and
+  `sideChainInput` (`outputSideChainInput` for the output) chooses one of several inputs, the first by default. With
+  its output there, a channel plays completely through the plugin and isn't heard dry
+  ([plugin-slots.md](plugin-slots.md#routes-to-a-side-chain-input-74)).
 - **Direct routing** (pp. 492–494). Every audio channel (audio, instrument, group and effect channels, folders' group
   channels) has eight direct routing slots after the fader, panner and post-fader slots, `Channel::directRouting` in
   `src/engine/document/document.h`, in `project.get` as `directRouting`: `summing` and `routes`, eight
@@ -83,12 +96,22 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   channel that would come back to the track is refused with "would make a loop", as for outputs and sends; a command
   that changes an input and an output is checked as it leaves both. A project read from a file drops an input that
   isn't one of those or would close a loop.
+- **One channel of an input bus** (p. 472, #2912). A mono audio track can take a single channel of a stereo or surround
+  input bus, such as the microphone in the right input of "Stereo In": `channel.set` and `track.add` `inputChannel`,
+  counted from 0 in the bus's `speakers`, or null for the whole bus. The track then records and monitors that channel
+  only, after the bus's sections and fader, also with direct monitoring. With the whole bus a mono track monitors its
+  downmix and records its first channel. An `input` without an `inputChannel` takes the whole bus, as do a track that
+  stops being mono, a linked channel that can't take the channel and a bus preset whose bus at that place doesn't have
+  it; removing the bus clears both. In the graph the bus's edge to the track maps that channel alone
+  (`GraphDesc::channelMaps`). The input lists of the inspector, the mixer and the add track dialog offer a mono track
+  each channel by name after its bus, "Stereo In - Left"; Shift in the mixer's list gives the selected tracks one after
+  the other the single channels that follow, or the busses after a bus.
 - **Group Track and Effect Track to Selected Tracks** (pp. 546, 554). `track.add` with `tracks` for a group track
   routes those tracks' outputs to the new group channel; for an effect track, each of them sends to the new effect
   channel with the send given by `send` (Add Effect Track to Send, p. 553), or else its first send without a
   destination, switched on, after the fader, at the user setting `audio.defaultSendLevel`. All in one undo step.
   Tracks that can't be routed are left out, as the reference routes those that can: tracks without an audio channel
-  (MIDI, marker and ruler tracks, VCA tracks, folders without a group channel) and, without `send`, tracks whose eight
+  (MIDI, marker and ruler tracks, VCA tracks, folders without a group channel) and, without `send`, tracks whose sixteen
   sends all have a destination. A selected folder stands for its group channel, not for the tracks inside it, which
   are routed only when they are selected themselves. Tracks whose routing would close a loop are left out too, such
   as the group channel of the project's Group or FX folder that the new track goes into.
@@ -100,10 +123,13 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
 - **Mute Pre-Send when Mute** (p. 1623). With the user setting `audio.mutePreSends` (off by default), muting a
   channel also mutes its pre-fader sends, with its mute button or its mute automation.
 - **Feedback prevention.** Neither an output, a send nor an input may lead back to its channel through other outputs,
-  sends and inputs, on or off (`routingLoops` in `document.h`): `channel.set` refuses them with "would make a loop", so
-  the processing graph never has a cycle, however groups nest, effect channels send on to others and audio tracks
-  record channels. Projects read from a file drop sends whose destination isn't a group or effect channel or would
-  close a loop, and inputs that can't be one or would close a loop.
+  sends and inputs, on or off (`routingLoops` in `document.h`), nor through the MIDI that a channel sends to another
+  instrument, whose audio can go into a side-chain input: `channel.set` refuses them with "would make a loop", so the
+  processing graph never has a cycle, however groups nest, effect channels send on to others and audio tracks record
+  channels. Projects read from a file drop sends whose destination isn't a group or effect channel or would close a
+  loop, and inputs that can't be one or would close a loop. An input child bus takes its audio from its parent, which
+  counts in these loops too: a plugin on an input bus can't take a track that records the bus's child as its side-chain
+  source.
 - **Removing** a destination's track, or turning a folder's group channel off, clears the destination of the sends
   to it, which keep their other settings. Duplicating a folder sends the copies of the tracks inside to the copies of
   the group channels they sent to, as their outputs do.
@@ -111,7 +137,23 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   channel the channels that send to it ([solo-mute-listen.md](solo-mute-listen.md)).
 - **DAWproject** has sends: each send with a destination is a `Send` in its channel's `Sends`, with `destination`,
   `type` `pre` or `post`, a `Volume` as a linear gain and `Enable`. A project read from `project.xml` alone gets its
-  first eight sends as sends 1 to 8, in order; GNUbase's extra entry keeps their numbers.
+  first sixteen sends as sends 1 to 16, in order; GNUbase's extra entry keeps their numbers.
+
+- **Automating destination switches** (p. 493). Every audio channel has the automation parameters `directRoute`,
+  `number` 1 to 8, one per slot: 0 off, 1 on, stepped. `parameter.set` switches as `channel.set` `directRouting` does
+  (a slot needs a destination; without Summing Mode, switching one on switches the others off) and goes on to
+  `quickLink` channels and routing link groups. The switches always latch. Playback opens and closes each slot by its
+  own lane, whatever Summing Mode says: lanes that have two slots on at once play both. A lane of a slot without a
+  destination plays nothing. The lanes stay in GNUbase's entry of the project file. A top-level output bus has the same
+  eight switches for its hardware slots: lanes of its own with the target `directRoute` (`automationLane.add` with
+  `bus`), which the project window shows in the bus's row and `automationLane.targets` lists.
+- **Recording destination switches.** While playback runs, `channel.set` and `parameter.set` write the switch into the
+  lanes of every channel it goes on to, while the lane or the track writes. While lanes play, the stored state isn't
+  what is heard, so the slots the command names are written whether or not they changed, and without Summing Mode every
+  configured slot is written: one click records both halves of a switch. A lane without points first gets the state
+  before the switch at the project's start (with initial values), so the switch plays back where it was made. `bus.set`
+  `directRouting` writes an output bus's switches in the same way, while the lane or the bus writes. A click
+  holds no control, so a locate or a cycle jump ends the pass and the next click writes again.
 
 ## In the audio graph
 
@@ -120,11 +162,13 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   carries its path latency. Pre-fader sends tap after the strip sections, before volume and mute. Post-fader sends tap
   immediately after volume and mute, before the channel panner and post-fader inserts (reference manual p. 556). This
   changes older projects with post-fader inserts: those inserts no longer feed their sends. The dry path is unchanged.
-  Each send applies its own panner and gain; linked panners read the channel pan values from a separate buffer written
-  by the fader every block, without re-sending automation or instrument events. Mono panning produces stereo; stereo
-  offers balance or combined panning. Other formats await the surround panner (#188). Conversion into the destination
-  format occurs when the destination sums its inputs, in fixed node order. Independent pan changes glide over 5 ms,
-  retaining their ramps across graph rebuilds.
+  Each send applies its own panner and gain; linked panners read the channel pan and surround values from a separate
+  buffer written by the fader every block, without re-sending automation or instrument events. Mono panning produces
+  stereo; stereo offers balance or combined panning; a mono or stereo send into a wider destination has the surround
+  panner, whose node puts out the destination's format, so the destination adds it directly. Sends whose formats differ
+  without the surround panner are converted when the destination sums its inputs, in fixed node order. Independent pan
+  and surround changes glide over 5 ms, retaining their ramps across graph rebuilds; cue send pan and surround changes
+  glide the same way.
 - **Gains.** `SendStrip` scales the audio by the send's gain from the render snapshot (0 while it is off), gliding from
   the gain of the last block over one block, so switching a send on or changing its level doesn't click; the channel's
   state keeps the gain across graph rebuilds. Each send number has two gains there, so that a send that gets another
@@ -149,6 +193,16 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   slot adds no edge. The processing order puts destinations after the channel, and every configured destination, active
   or not, counts in loop prevention as outputs and sends do. Direct monitoring on the device is used only while the
   main output is the single active destination.
+- **Switched direct routing.** While a channel has a reading `directRoute` lane with points, each of its configured
+  destinations gets a node of its own (`NodeKind::DirectRoute`) between the channel and the destination, active or not,
+  and `DirectRouteSwitch` scales it by the slot's curve, which the source strip writes into the send controls, so
+  switching needs no graph rebuild and glides over 5 ms. The node of a route to a plugin's side-chain input connects to
+  that input, as a route without lanes does. Such a channel is not monitored directly on the device. A
+  channel without these lanes connects only its active destinations, as above. An output bus with a reading lane gets a
+  node per configured hardware slot, slot 1 included, that its bus strip's switches scale in the same way. Listen,
+  audition and the test signal follow the switches frame by frame, the main meters measure the first slot that is on at
+  a block's end, and tracks that play into the bus aren't monitored directly. A mixdown takes the bus's audio before
+  its hardware slots, so the switches don't change it.
 - **Real time.** The tap is made and sized when the graph compiles; the audio thread only copies and scales samples.
 - **Recording a channel or an output bus** (pp. 472–473). An audio track whose input is another channel or an output bus
   gets that one's node, after its fader and panner, as one more audio input of the track's first node, so the source's
@@ -164,27 +218,28 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
 
 ## In the mixer
 
-The Sends section's Panning button switches between levels and send panners. Link switches all eight panners together;
+The Sends section's Panning button switches between levels and send panners. Link switches all sixteen panners together;
 each send also has its own link button. Linked pan controls display the channel settings and stay disabled until
 unlinked. Ctrl/Cmd-click centers an unlinked balance panner; combined left/right controls reset to -1 and 1, preserving
 the full stereo spread. The controls use the engine API and cached channel events; pan gestures do not reread the
-project.
+project. A send whose destination gives it the surround panner has a miniature of the room below them, which opens the
+panner's window ([surround.md](surround.md)).
 
 The mixer's strips have a Sends section (`.mixer-sends`, docking set `channel`, hidden by default and shown with Set
-up Window Layout), with a row per send: its on switch, its destination (a drop-down list of No Destination and the
-other group and effect channels, without those whose audio comes back to the channel, which the engine would refuse as
-a loop: `ui::routesTo`), Pre for a pre-fader send and a knob for its level, whose drag is one undo step
-(#716). They send `channel.set` and show the engine's values after every undo step, as the strip's other sections do
-([channel-strip.md](channel-strip.md)). Ctrl-click on a send's knob sets the default send level, also one below the
-knob's range, so it gives a send the level `track.add` gives it. The knob goes from -60 dB to the project's maximum
-volume, as the fader does, whatever the default send level is, so a drag changes the level as fast; a knob whose send
-is below -60 dB stands at its lowest level, and a drag or the wheel takes it on from there. The destination list
-ends with Add Effect Track to Send (p. 554), which opens the add track dialog's effect page for that send, as in the
-channel settings window ([channel-settings.md](channel-settings.md)). Output lists in the inspector and the add track
-dialog offer effect channels too; the inspector's leaves out the channels that would close a loop, as the destination
-lists do. The Routing section's Input list offers an audio track an input bus, an output bus or a group or effect
-channel, and leaves out those whose audio would come back to the track (`ui::routesTo`), so that the engine never
-refuses a choice the list makes; the inspector's Input Routing is the same list.
+up Window Layout), with a row per send (sixteen, #1864; the section is at most 432 dp tall, as tall as eight sends
+were, and gives way to the fader in a short window down to 100 dp, scrolling inside): its on switch, its destination
+(a drop-down list of No Destination and the other group and effect channels, without those whose audio comes back to
+the channel, which the engine would refuse as a loop: `ui::routesTo`), Pre for a pre-fader send and a knob for its
+level, whose drag is one undo step (#716). They send `channel.set` and show the engine's values after every undo step,
+as the strip's other sections do ([channel-strip.md](channel-strip.md)). Ctrl-click on a send's knob sets the default
+send level, so it gives a send the level `track.add` gives it. The knob goes from silence to the project's maximum
+volume on the faders' volume scale ([widgets.md](widgets.md)).
+The destination list ends with Add Effect Track to Send (p. 554), which opens the add track dialog's effect page for
+that send, as in the channel settings window ([channel-settings.md](channel-settings.md)). Output lists in the
+inspector and the add track dialog offer effect channels too; the inspector's leaves out the channels that would close
+a loop, as the destination lists do. The Routing section's Input list offers an audio track an input bus, an output
+bus or a group or effect channel, and leaves out those whose audio would come back to the track (`ui::routesTo`), so
+that the engine never refuses a choice the list makes; the inspector's Input Routing is the same list.
 
 Right-clicking a send row or any of its controls opens its slot menu in the lower-zone mixer, docked or in a window of
 its own, separate mixer windows and channel settings. Move to Pre-Fader or Move to Post-Fader names the position that
@@ -207,6 +262,12 @@ The floating panel keeps that setup when channels are added, its document reload
 the same engine commands and open Add Effect Track to Send in the floating window. Layout edits change user settings and
 add no project undo steps. See [docking.md](docking.md).
 
+The output, direct routing and send destination lists also offer the plugins with side-chaining on, as "Track / Plugin
+Side-Chain", or "Track Side-Chain" for a hosted instrument (`ui::addSideChainChoices`): those with Side-Chaining
+switched on, and those with a side-chain source or a route already, as in the reference, where side-chaining is
+activated on the plugin first (p. 559). A loaded plugin with several side-chain inputs has an entry for each, "Track /
+Plugin Side-Chain: Input". Those on channels whose audio would come back are left out.
+
 Routing lists in the mixers, inspector, track controls, Add Track and Audio Connections place children immediately after
 their parent and name them as Parent / Child (p. 813). Output, input and send choices follow child-parent edges when
 excluding loops, including off sends and recording inputs. A child can remain a valid input when its downstream parent
@@ -218,7 +279,7 @@ The track list's context menu has Group Track to Selected Tracks and Effect Trac
 and its Add Track passes the selected tracks as `tracks`. The group and effect pages have Add to Project 'Group' or
 'FX' Folder (`projectFolder`).
 
-The inspector's Sends section offers the eight audio sends on audio, instrument, group and effect channels and folders
+The inspector's Sends section offers the sixteen audio sends on audio, instrument, group and effect channels and folders
 with a group channel. Each slot has a qualified destination list, On, Pre and a level field. The lists exclude feedback
 through outputs, off sends and recording inputs, using the cached project. Level gestures are one undo step and keep
 their displayed value while the engine answers; level-only edits add no project reads. Ctrl/Cmd-click uses the current
@@ -231,7 +292,8 @@ shown with Set up Window Layout, also in the Channel Settings window), with eigh
 slot and a destination list with the channel's output choices, without the channels whose audio comes back
 (`ui::routesTo`) and without the destinations another slot of the same channel already uses, slot 1 mirroring the
 channel's `output`. The section's context menu has Summing Mode, which lets several slots play together. Each control
-sends `channel.set` `directRouting` and follows the engine's values after undo steps and other clients' changes; slot
+sends `channel.set` `directRouting` and follows the engine's values after undo steps and other clients' changes, and
+the slot buttons what the switches' automation lanes play at the cursor (#3018, [automation.md](automation.md)); slot
 1's destination is also the Routing section's output. With several channels selected, a slot's destination list or
 activation button changed with Shift+Alt held (also picking the destination the list already shows) and Summing Mode in
 the section's menu go on to the other selected channels (`quickLink`, one undo step), and to a link group's channels
@@ -248,20 +310,21 @@ mapping. Device changes refresh the choices. Bus level-only changes read no addi
 
 ## Audio Connections
 
-Studio > Audio Connections and F4 open the Audio Connections dialog (`resources/ui/audio-connections.rml`,
-`window.audioConnections`). Its Inputs and Outputs pages show the busses of that direction, their names, formats, audio
+Studio > Audio Connections and F4 (`window.audioConnections`) show the Audio Connections dialog
+(`resources/ui/audio-connections.rml`) in the settings window ([settings-window.md](settings-window.md));
+`dialog.audioConnections` opens it as a modal dialog. Its Inputs and Outputs pages show the busses of that direction, their names, formats, audio
 device and per-channel device ports (pp. 35–44, 52–53). Add Bus opens the Add Input Bus or Add Output Bus dialog: its
 Configuration list comes from `bus.add`'s schema, and an empty Name uses the engine's default name. A bus name is
 committed with Return; Remove removes that bus and its children; Main Mix chooses the default output bus. Each edit uses
 the corresponding `bus.*` command and takes its usual undo step. There is one connections dialog and one Add Bus dialog,
 including across windows; opening either again brings it to the front.
 
-A port list shows visible device ports using their Show As names and up to three bus assignments in brackets, then the
-number of further assignments. Not Connected disconnects one channel. A current hidden or missing port remains visible
-as Hidden or Missing, and editing another channel keeps that assignment. Editing a bus on automatic ports first resolves
-its other channels to device names, so they keep their connections. Child busses show their inherited ports with
-disabled controls. Each bus expands or collapses, and Expand All and Collapse All change every bus. A collapsed bus
-keeps its first port visible (p. 36).
+A port list shows visible device ports using their Show As names and up to three assignments in brackets, busses first
+and then cue mixes, then the number of further assignments. Not Connected disconnects one channel. A current hidden or
+missing port remains visible as Hidden or Missing, and editing another channel keeps that assignment. Editing a bus on
+automatic ports first resolves its other channels to device names, so they keep their connections. Child busses show
+their inherited ports with disabled controls. Each bus expands or collapses, and Expand All and Collapse All change
+every bus. A collapsed bus keeps its first port visible (p. 36).
 
 Presets lists the standard, hardware and user presets of the page's direction. Choosing one applies it in one undo step;
 Apply Preset reapplies the selected preset after later edits. Save Preset saves the current configuration under the
@@ -273,9 +336,11 @@ The Group/Effect page (pp. 36–37, 44) lists group and effect tracks with their
 Group and Add Effect open the existing Add Track dialog on their respective pages. Return commits a name with
 `track.set`; Remove uses `track.remove`. The output lists reuse the mixer's routing helpers, offering output busses,
 group, effect and folder channels, and leaving out every destination that would close a loop, including through sends
-that are off or an audio track recording an output bus. Track and routing events update the page. A cached routing
-signature ignores changes confined to levels, pan, switches and processing, so channel faders, send levels and bus
-faders cause no whole-project reads here.
+that are off or an audio track recording an output bus. They also offer the plugins with side-chaining on, with an
+entry for each side-chain input of a loaded plugin, and follow `plugin.changed`, `plugin.sideChainInputsChanged` and
+the side-chain switch of a hosted instrument. Track and routing events update the page. A cached routing signature
+ignores changes confined to levels, pan and processing, so channel faders, send levels and bus faders cause no
+whole-project reads here.
 
 Add Child Bus on a surround input/output bus or group/effect channel opens Add Bus with that parent (pp. 43, 811–813).
 Configuration offers smaller formats; each child channel chooses a parent channel, starting with the parent's first
@@ -284,6 +349,11 @@ group/effect children appear below their parent with their mapped channel number
 renames a child with `bus.set`; Remove removes it with `bus.remove`, with undo restoring its users. The parent's toggle
 and Expand All/Collapse All show or hide group/effect children. Duplicate parent channels are refused without changing
 the project. A project reset closes Add Bus.
+
+The Control Room page (p. 40) lists the cue mixes with their names, formats and device ports, using the port lists of the
+other pages; it is described in [control-room.md](control-room.md). The External Effects page (pp. 46-51) sets up the
+hardware effects of this computer and the External Instruments page (pp. 48-51) its hardware instruments; both are
+described in [external-hardware.md](external-hardware.md).
 
 The input and output lists support Ctrl/Cmd-click to toggle a bus and Shift-click to select a range (p. 52). Editing a
 selected name with Return uses `bus.rename` for several selected busses: numbers or capital letters increment from the
@@ -298,10 +368,10 @@ are one transaction and one undo step. The connection and Add Bus styles are sco
 
 The dialog's text comes from the string table (`audioConnections.*`, `common.*`, `bus.*` and `format.*`), keeping bus,
 track, device, port and preset names as user data with the fixed choices beside them audited in pseudo mode;
-`tests/localizeddialogs_ui_tests.cpp` audits all three pages, a user preset, hidden and missing ports, child busses and
+`tests/localizeddialogs_ui_tests.cpp` audits all six pages, a user preset, hidden and missing ports, child busses and
 the context menu.
 
-Audio sends expose sendLevel (dB), sendOn (0 off, 1 on) and sendPreFader (0 post, 1 pre), each with number 1-8, in
+Audio sends expose sendLevel (dB), sendOn (0 off, 1 on) and sendPreFader (0 post, 1 pre), each with number 1-16, in
 parameter.list and the automation parameter chooser's Sends group. On and pre/post lanes are stepped curves. On
 transitions and pre/post crossfades run over 5 ms to avoid clicks, starting at the point's sample without rebuilding the
 graph. Pre/post playback mixes the two unpanned taps with the ramp's complementary weights. Pre-fader taps stay before
@@ -320,14 +390,37 @@ audio taps and the control buffer are prepared even before automation is enabled
 graph immediately. A replacement tap chases only send controls, including while stopped and on flat curves; an unchanged
 instrument keeps its program and MIDI controllers.
 
+## Missing Ports
+
+A project whose busses name ports that the audio device doesn't have is silent on them (pp. 41, 132,
+[busses.md](busses.md)). When a project opens or is created, or another audio device opens, and `audio.ports` lists
+missing ports, the Missing Ports dialog opens (`resources/ui/missing-ports.rml`, #2918, `AppUi::showMissingPorts`): a
+row per missing port with its direction, its name and the busses and cue mixes that use it, and a list of the device's
+visible ports of that direction. OK sends `bus.remapPorts` with the ports chosen, one undo step per direction; those
+left at Keep as Missing keep their names, and Cancel keeps all of them. It opens once per project and device, not after
+bus edits. It doesn't open while the device has no port to offer or a fallback stands in for a lost or failed device,
+whose ports may come back; it opens once that device is back or the user keeps the fallback as the device. Over the
+start screen it waits until that is left with the open project kept, also by cancelling what was chosen there. A start
+screen that is about to open counts too: the one Close Project opens, and the one that Rename, Delete and Hub Settings
+lead back to, unless their window closes with them. So does a project that opens in place of a discarded one whose new
+files are deleted first, and one dropped on the start screen.
+
 ## Not yet
 
-Automating destination switches on channels and output busses (p. 493), bulk direct routing of output busses (their
-destinations are hardware ports), live automated send-control readback and control-release punch-out. External devices
-(#1867) and Control Room (#191) are outside the first release and belong to milestone M19.
+Bulk direct routing of output busses (their destinations are hardware ports). External
+instruments (#1867; for external effects see `external-hardware.md`) and Control Room (#191) are outside the first
+release and belong to milestone M19.
 
 ## Checks
 
+- `tests/busautomation_tests.cpp` (switch automation of output busses): the targets, lanes switching between two pairs
+  of ports and back after a locate, the set slots without reading, saving and loading, the refused busses and slots, a
+  switch recorded with `bus.set` in both lanes and played back where it was made, its lanes copied and pasted onto its
+  own and another output bus, and the test signal and the main meter following them.
+- `tests/routing_tests.cpp` (switch automation): the `directRoute` targets, `parameter.set` switching as `channel.set`
+  and refusing a slot without a destination, save and load, sample-accurate switching at block sizes 64 and 127 with the
+  graph's switch nodes, and write passes from `channel.set` and `parameter.set` for a channel and its `quickLink`
+  channel that keep the switch after the button is released.
 - `tests/routing_tests.cpp`: send On/pre-post target discovery, stepped points, bounds, native persistence, Touch, Auto-
   Latch and Cross-Over recording via parameter and channel edits, and sample-accurate playback at block sizes 64 and
   127; one-block send-off fades and solo-out/restore fades on pre/post sends for all three send lane kinds.
@@ -359,8 +452,14 @@ destinations are hardware ports), live automated send-control readback and contr
   group and effect channels, playing and stopped, with zero or stale ramps and with all insert slots occupied; replacing
   a tap on an unchanged instrument preserves its program and static MIDI volume/pan.
 
-- `tests/automationtracks_tests.cpp`: the parameter selector includes all eight sends and selects Send 8 level at
+- `tests/automationtracks_tests.cpp`: the parameter selector includes all sixteen sends and selects Send 16 level at
   1024x600 and 1024x684 in Debug and Release.
+
+- `tests/routing_tests.cpp` (#1864): all sixteen sends, each to its own effect channel at its own level, are heard
+  at those levels pre- and post-fader and render bit-identically on 1, 2 and 4 threads; send 16 is automated and the
+  numbers 0 and 17 are refused. `tests/dawproject_tests.cpp` round-trips sends 1, 9 and 16 through the entry and
+  through `project.xml` alone, and loads an entry that has eight sends. `tests/mixerwindow_tests.cpp`: the send
+  menus of send 16 in the mixer, the lower zone and channel settings.
 
 - `tests/routing_tests.cpp`: send-level parameter discovery and validation, native save/load, pre/post-fader automation
   with and without inserts at two block sizes, independent sends, unread lanes, virgin territory, Off, locate chase,
@@ -368,30 +467,42 @@ destinations are hardware ports), live automated send-control readback and contr
   Volume automation on XML-only load.
 
 - `tests/mixerwindow_tests.cpp`: send-slot menus on the lower-zone mixer, separate mixer and channel settings at
-  1024x600 and 1024x684, including the eighth send, explicit pre/post positions after another client's change, undo,
+  1024x600 and 1024x684, including send 16, explicit pre/post positions after another client's change, undo,
   effect creation in the source window, preserving other sends and channels, cancelling a removed source or a menu from
   the previous project with reused ids, listener cleanup on closing a window, and no malformed RML. These mouse-driven
   cases run in Debug and Release.
 - `tests/mixerwindow_tests.cpp` also hosts a mixer without document scripts or menu declarations, operates the send menu
   and checks its removal with the component, at 1024x600 and 1024x684 in Debug and Release.
 - `tests/mixerwindow_tests.cpp` covers the lower-zone mixer's floating panel in the send-menu cases, including the
-  eighth send and the source-window effect dialog. Its section setup test covers Show All, Reset All, keyboard reorder,
-  saving and recalling a preset, new channels, live reload, redocking and saved layout, with separate F3 layout
-  unchanged. The tests use 1024x600 and 1024x684 in Debug and Release.
+  sixteenth send and the source-window effect dialog. Its section setup test covers Show All, Reset All, keyboard
+  reorder, saving and recalling a preset, new channels, live reload, redocking and saved layout, with separate F3
+  layout unchanged. The tests use 1024x600 and 1024x684 in Debug and Release.
 - `tests/inspector_tests.cpp`: audio sends, child destination labels and feedback exclusion, On and pre/post edits with
   undo, the configured default send level, delayed level gestures with no project reads, selected-track effect creation
   and the section unavailable on MIDI tracks.
+- `tests/missingports_ui_tests.cpp`: a project with a studio's port names opens Missing Ports, re-routing plays on the
+  chosen output with an undo step per direction, Cancel keeps the names and only another project or device asks again,
+  no dialog for ports the device has or busses without names, none under the start screen, while the device is lost or
+  while a fallback plays, also one the UI hears of only after it asked, but once the start screen's choice is cancelled
+  or fails or the fallback is kept, none before Close Project's start screen or behind its Rename and Hub Settings, but
+  once these go with their window, and its text from the string table.
+- One channel of an input bus: `tests/monitoring_tests.cpp` (heard through the graph and directly, undone, saved,
+  refused where it doesn't apply, bus presets and removal, `track.add` and Q-Link), `tests/trackpresets_tests.cpp`
+  (`track.import` onto a stereo and a mono bus), `tests/recording_tests.cpp` (the file, from the device's port and after
+  the bus's sections) and the lists in `tests/inspector_tests.cpp`, `tests/mixerwindow_tests.cpp` and
+  `tests/addtrack_tests.cpp`.
 - `tests/audioconnections_ui_tests.cpp`: opening with F4 and the Studio menu without changing the busses; adding and
   renaming an output bus, Main Mix, removing a bus, undo and reopening; editing speaker ports, resolving automatic
   ports, keeping hidden and missing assignments, following renamed ports and showing child ports as inherited; saving,
   applying, undoing and removing presets, with input and output configurations kept separate; keeping the refresh helper
   out of the key-command list; expanding and collapsing busses while the first port stays visible, reporting command
   errors and following presets saved by another client. The Group/Effect page's Add Track dialogs, names, removal and
-  loop-safe output lists, including off sends and recording from output busses; no project reads for channel, send or
-  bus levels; mapped child creation, invalid mappings, project reset and removing selected parents with their children;
+  loop-safe output lists, including off sends and recording from output busses, and each side-chain input of a loaded
+  plugin, its switch and another client's change; no project reads for channel, send or bus levels; mapped child
+  creation, invalid mappings, project reset and removing selected parents with their children;
   range and toggle selection, numbered and lettered bulk names, context-menu and Backspace removal, and consecutive or
   repeated port assignment, each with undo. `tests/localizeddialogs_ui_tests.cpp` audits the dialog in pseudo mode on
-  its three pages, with assigned, hidden and missing ports, a user preset, child busses, the context menu and an engine
+  its five pages, with assigned, hidden and missing ports, a user preset, child busses, the context menu and an engine
   error.
 - `tests/audioconnections_ui_tests.cpp` also checks group/effect child creation and mapping, qualified choices, child
   rename, collapse, removal and undo, Add Track choices, and input/output feedback through group and hardware children.
@@ -433,8 +544,8 @@ destinations are hardware ports), live automated send-control readback and contr
 - `tests/dawproject_tests.cpp` saves and loads sends, and reads them and outputs into effect channels from `project.xml`
   alone, including normalized independent and linked send Pan and pan bypass.
 - `tests/mixerwindow_tests.cpp`: the Sends section picks a destination, switches a send on and before the fader,
-  turns its level with the wheel, gives it the default send level with Ctrl-click, above +6 dB and below -60 dB too,
-  where the knob still starts at -60 dB, and shows another client's change; the destination lists leave out the
+  turns its level with the wheel, gives it the default send level with Ctrl-click, above +6 dB and silence too,
+  and shows another client's change; the destination lists leave out the
   channels whose audio comes back, through sends and outputs, also after another client's change to another strip's
   channel; the Routing section's input list takes an output bus as the track's input, and follows the loops as the
   track's output changes.
@@ -455,5 +566,7 @@ destinations are hardware ports), live automated send-control readback and contr
   selection, for one and two selected channels, in one undo step. `tests/channelsettings_tests.cpp`: the section in the
   Channel Settings window switching a slot.
 - `tests/linkgroups_tests.cpp`: send panner settings going on to a linked channel, the pans by as much as they moved,
-  stopping at 1, or as they are with `absolute`, a linked send panner keeping its settings until the command unlinks it,
-  one undo step and `linked` false.
+  stopping at 1, or as they are with `absolute`, the whole speaker states with `absolute`, a linked send panner keeping
+  its settings until the command unlinks it, one undo step and `linked` false. `tests/routing_tests.cpp`: a send's
+  surround panner on a 5.1 destination placing a mono send at C, Ls and L as its pan and front change, saved, loaded and
+  refused out of range, and `sendPannerFor`'s choices for room destinations and Ambisonics.

@@ -8,11 +8,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
 #include <limits>
 #include <map>
 #include <optional>
 #include <set>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 #include <tuple>
 #include <utility>
@@ -21,6 +23,10 @@ namespace gnubase::engine
 {
 	namespace
 	{
+		// How far a stretched event's stream reads on past its end, in its file's frames: for the few up to the next
+		// piece of its split (joinPieces), and the audio that converting the sample rate needs after them.
+		constexpr time::Samples g_warpTail = 256;
+
 		// The entry playing at position, or null.
 		const PlaylistEntry* entryAt(const PlaylistLayer& layer, time::Samples position)
 		{
@@ -72,6 +78,127 @@ namespace gnubase::engine
 			// behind it but plays nothing, so front() leaves a silent gap where it is in front.
 			bool muted = false;
 		};
+
+		// Where an event ends in the project's samples, by its length, whatever its audio part cuts off it.
+		time::Samples uncutEnd(const Placed& placed)
+		{
+			return placed.event->start + scaled(placed.event->length + placed.event->cutEnd, placed.ratio);
+		}
+
+		// Whether an event plays a media file of its own, through a stretcher of its own (RenderMedia::warp).
+		bool stretched(const Placed& placed)
+		{
+			return !placed.media->warp.empty();
+		}
+
+		// The clip frames an event starts at and ends before, whatever its audio part cuts off its end.
+		std::pair<time::Samples, time::Samples> clipFrames(const Placed& placed)
+		{
+			if (stretched(placed))
+				return {
+					std::llround(placed.media->warp.front().source), std::llround(placed.media->warp.back().source)};
+			const RenderAudioEvent& event = *placed.event;
+			return {event.offset, event.offset + event.length + event.cutEnd};
+		}
+
+		// The pieces of a split play as the event they were cut from (#2965). They continue each other in the clip, but
+		// a split is at a whole project sample and at a whole clip frame: of a clip at a lower sample rate than the
+		// project's, the piece before the split ends up to a clip frame before or after the one that goes on, and at
+		// any other rate the clip's frame at the split rounds to a sample off. So each piece ends where the next one
+		// starts, and goes on from the frame the one before it stops at, up to where the whole event ended. A piece
+		// that is stretched or transposed plays through a stretcher of its own, from its own start: there only the gap
+		// closes, as the piece before plays on up to the next one (g_warpTail). events are sorted by start.
+		void joinPieces(std::vector<Placed>& events)
+		{
+			// The events so far by their file and the clip frame they end before, and the first piece of each one's
+			// event, which the others are measured from, so that the rounding doesn't add up.
+			std::multimap<std::pair<std::string_view, time::Samples>, size_t> ends;
+			std::vector<size_t> whole(events.size());
+			for (size_t i = 0; i < events.size(); ++i)
+			{
+				Placed& piece = events[i];
+				const RenderAudioEvent& event = *piece.event;
+				const std::string_view path = piece.media->path;
+				const auto [first, last] = clipFrames(piece);
+				whole[i] = i;
+				// Of several events that end there, such as takes of one file on top of each other, the one at the
+				// piece's place in the stack, and one that plays the file as the piece does.
+				const auto likeness = [&piece](const Placed& before)
+				{ return std::pair(before.event->front == piece.event->front, stretched(before) == stretched(piece)); };
+				std::optional<size_t> found;
+				const auto [from, to] = ends.equal_range({path, first});
+				for (auto each = from; each != to && event.cutStart == 0; ++each)
+				{
+					const Placed& before = events[each->second];
+					// What a stretched piece plays is rounded to whole frames of its own, so it can end a sample
+					// off at any sample rate.
+					double room = 0.0;
+					if (stretched(before) || stretched(piece))
+						room = std::max(1.0, piece.ratio);
+					else if (piece.ratio > 1.0)
+						room = piece.ratio;
+					const auto meets = [&piece, room](time::Samples end)
+					{ return static_cast<double>(std::abs(piece.start - end)) <= room; };
+					// By its own length, and where an audio part split with it cuts it.
+					const time::Samples end = uncutEnd(before);
+					if (before.event->start < piece.start && meets(end) &&
+						meets(std::min(end, before.event->partEnd)) &&
+						(!found || likeness(events[*found]) < likeness(before)))
+						found = each->second;
+				}
+				if (found)
+				{
+					Placed& before = events[*found];
+					before.end = piece.start;
+					if (!stretched(before) && !stretched(piece))
+					{
+						whole[i] = whole[*found];
+						const Placed& start = events[whole[i]];
+						piece.frame = start.frame + (piece.start - start.start);
+						piece.end = std::max(piece.start + 1,
+							std::min(start.start + scaled(last - start.event->offset, piece.ratio), event.partEnd));
+					}
+				}
+				ends.insert({{path, last}, i});
+			}
+		}
+
+		// A track's events where they play, with the pieces of a split joined.
+		std::vector<Placed> placedEvents(
+			const RenderSnapshot& snapshot, const RenderChannel& channel, bool treatMutedLikeDeleted)
+		{
+			std::vector<Placed> events;
+			bool join = true;
+			for (const RenderAudioEvent& event : channel.audioEvents)
+			{
+				if (event.media < 0 || static_cast<size_t>(event.media) >= snapshot.media.size())
+					continue;
+				// A muted event is skipped when it is treated as deleted; else it stays in the stack, covering what
+				// lies behind it while playing nothing (front() leaves a silent gap where it is in front).
+				if (event.muted && treatMutedLikeDeleted)
+					continue;
+				Placed placed;
+				placed.event = &event;
+				placed.muted = event.muted;
+				placed.media = &snapshot.media[static_cast<size_t>(event.media)];
+				placed.ratio = snapshot.sampleRate / placed.media->sampleRate;
+				placed.start = event.start;
+				placed.end = std::min(uncutEnd(placed), event.partEnd);
+				placed.frame = scaled(event.offset, placed.ratio);
+				if (event.place)
+				{
+					placed.start = event.place->start;
+					placed.end = event.place->end;
+					placed.frame = event.place->frame;
+					join = false; // they are joined already
+				}
+				if (placed.end > placed.start)
+					events.push_back(placed);
+			}
+			if (join)
+				joinPieces(events);
+			return events;
+		}
 
 		// Where two events play together: out fades out and in fades in. Fades that only apply where an event plays
 		// behind the other one come with the transition; the others are the events' own.
@@ -271,7 +398,7 @@ namespace gnubase::engine
 		}
 
 		// Fades of the events' own, or else auto fades: an auto fade only goes where an event has no fade of its own
-		// at that end, never on top of one.
+		// at that end and its file has none there (RenderAudioEvent::fadedIn), never on top of one.
 		void fades(std::vector<Placed>& events, const AutoFades& settings, time::Samples autoLength)
 		{
 			for (Placed& placed : events)
@@ -280,14 +407,14 @@ namespace gnubase::engine
 				if (!placed.fadeIn)
 				{
 					placed.fadeIn = ownFade(placed, false);
-					if (!placed.fadeIn && settings.fadeIn)
+					if (!placed.fadeIn && settings.fadeIn && !placed.event->fadedIn)
 						placed.fadeIn = GainRamp{placed.start, placed.start + std::min(length, autoLength),
 							shapedFade(settings.fadeInShape), false};
 				}
 				if (!placed.fadeOut)
 				{
 					placed.fadeOut = ownFade(placed, true);
-					if (!placed.fadeOut && settings.fadeOut)
+					if (!placed.fadeOut && settings.fadeOut && !placed.event->fadedOut)
 						placed.fadeOut = GainRamp{placed.end - std::min(length, autoLength), placed.end,
 							shapedFade(settings.fadeOutShape), true};
 				}
@@ -539,29 +666,20 @@ namespace gnubase::engine
 				[&](const GainRamp& ramp) { return ramp.start < position + frames && ramp.end > position; });
 	}
 
+	std::map<ObjectId, RenderPlace> eventPlaces(
+		const RenderSnapshot& snapshot, const RenderChannel& channel, bool treatMutedLikeDeleted)
+	{
+		std::map<ObjectId, RenderPlace> places;
+		for (const Placed& placed : placedEvents(snapshot, channel, treatMutedLikeDeleted))
+			places[placed.event->id] = {placed.start, placed.end, placed.frame};
+		return places;
+	}
+
 	Playlist makePlaylist(const RenderSnapshot& snapshot, const RenderChannel& channel, bool treatMutedLikeDeleted)
 	{
-		std::vector<Placed> events;
-		for (const RenderAudioEvent& event : channel.audioEvents)
-		{
-			if (event.media < 0 || static_cast<size_t>(event.media) >= snapshot.media.size())
-				continue;
-			// A muted event is skipped when it is treated as deleted; else it stays in the stack, covering what lies
-			// behind it while playing nothing (front() leaves a silent gap where it is in front).
-			if (event.muted && treatMutedLikeDeleted)
-				continue;
-			Placed placed;
-			placed.event = &event;
-			placed.muted = event.muted;
-			placed.media = &snapshot.media[static_cast<size_t>(event.media)];
-			placed.ratio = snapshot.sampleRate / placed.media->sampleRate;
-			placed.start = event.start;
-			placed.end = event.start + scaled(event.length, placed.ratio);
-			placed.frame = scaled(event.offset, placed.ratio);
-			if (placed.end > placed.start)
-				events.push_back(placed);
-		}
-		std::sort(events.begin(), events.end(),
+		std::vector<Placed> events = placedEvents(snapshot, channel, treatMutedLikeDeleted);
+		// Not std::sort: GCC 15 falsely reports its swap of two events without fades as reading uninitialized memory.
+		std::stable_sort(events.begin(), events.end(),
 			[](const Placed& a, const Placed& b)
 			{
 				return std::tie(a.event->front, a.event->rank, a.event->id) <
@@ -616,7 +734,17 @@ namespace gnubase::engine
 	{
 	}
 
-	Playback::~Playback() = default;
+	Playback::~Playback()
+	{
+		if (m_abandonReads && m_streamer)
+			std::thread([streamer = std::move(m_streamer)]() mutable { streamer.reset(); }).detach();
+	}
+
+	void Playback::setOpenFile(OpenFile open)
+	{
+		const std::scoped_lock lock(m_mutex);
+		m_openFile = std::move(open);
+	}
 
 	void Playback::setTracks(std::vector<Track> tracks, std::map<ObjectId, std::string> mediaPaths, double sampleRate,
 		std::map<ObjectId, Warp> warps)
@@ -774,50 +902,70 @@ namespace gnubase::engine
 	void Playback::place(Voice& voice, time::Samples frame)
 	{
 		voice.stream->seek(frame);
+		waitAt(voice, frame);
+	}
+
+	void Playback::waitAt(Voice& voice, time::Samples frame)
+	{
 		voice.cueFrame.store(frame, std::memory_order_relaxed);
 		voice.state.store(waitingAfter(++voice.cues), std::memory_order_release);
 	}
 
-	std::shared_ptr<Playback::Voice> Playback::open(ObjectId channel, ObjectId media, time::Samples frame)
+	std::shared_ptr<Playback::Voice> Playback::open(const Track& track, ObjectId media, time::Samples frame)
 	{
 		const auto path = m_mediaPaths.find(media);
-		if (path == m_mediaPaths.end() || m_unreadable.count(media) != 0)
+		if (!track.source && path == m_mediaPaths.end())
 			return nullptr;
+		if (m_unreadable.count(media) != 0)
+		{
+			m_unopened.insert(media);
+			return nullptr;
+		}
 		std::unique_ptr<AudioFileReader> reader;
 		try
 		{
-			reader = AudioFileReader::open(path->second);
+			reader = track.source ? track.source() : m_openFile(path->second);
 			if (const auto warp = m_warps.find(media); warp != m_warps.end())
-				reader = std::make_unique<dsp::WarpReader>(
-					std::move(reader), warp->second.map, warp->second.preset, warp->second.pitch);
+				reader = std::make_unique<dsp::WarpReader>(std::move(reader), warp->second.map, warp->second.algorithm,
+					warp->second.pitch, g_warpTail, warp->second.formants, warp->second.gains);
 		}
 		catch (const AudioFileError&)
 		{
 			m_unreadable.insert(media); // plays as silence
+			m_unopened.insert(media);
 			return nullptr;
 		}
 		catch (const std::invalid_argument&) // a file the stretcher can't take
 		{
 			m_unreadable.insert(media);
+			m_unopened.insert(media);
 			return nullptr;
 		}
 		if (!m_streamer)
 			m_streamer = std::make_unique<DiskStreamer>();
 		auto voice = std::make_shared<Voice>();
-		voice->channel = channel;
+		voice->channel = track.channel;
 		voice->media = media;
-		voice->stream = m_streamer->open(std::move(reader), m_sampleRate, m_streamSettings);
-		place(*voice, frame);
+		voice->stream = m_streamer->open(std::move(reader), m_sampleRate, m_streamSettings, frame);
+		waitAt(*voice, frame);
 		return voice;
 	}
 
 	void Playback::retire(const std::shared_ptr<Voice>& voice)
 	{
 		m_retiredDropouts += voice->stream->dropouts();
+		if (voice->stream->takeLost())
+			m_lostFiles.insert(fileOf(voice->media));
 		m_streamer->close(voice->stream); // the audio thread may still read it until the next table
 	}
 
-	void Playback::cue(const Cue& cue)
+	void Playback::setReadAhead(std::map<ObjectId, ReadAhead> channels)
+	{
+		const std::scoped_lock lock(m_mutex);
+		m_readAhead = std::move(channels);
+	}
+
+	void Playback::cue(const Cue& everyTrack)
 	{
 		const std::scoped_lock lock(m_mutex);
 		const uint64_t now = m_block.load(std::memory_order_acquire);
@@ -871,15 +1019,65 @@ namespace gnubase::engine
 					mine.push_back(i);
 			// A voice the audio thread is reading from stays where it is: while playing, and for an exact cue while
 			// playback plays on elsewhere until it goes there (playsOn).
-			const bool playsOn = !cue.playing && cue.playsOn >= 0;
+			const Playlist& playlist = *track.playlist;
+			const bool playsOn = !everyTrack.playing && everyTrack.playsOn >= 0;
 			std::vector<bool> reading(m_voices.size(), false);
 			for (const size_t i : mine)
-				reading[i] = (cue.playing || playsOn) && states[i].started && states[i].lastBlock + 2 > now;
+				reading[i] = (everyTrack.playing || playsOn) && states[i].started && states[i].lastBlock + 2 > now;
+
+			// A track that reads ahead of the audio thread (#1866) is cued from where it has got to: what it has read
+			// past needs no voice any more. It goes no further than the voices are there, so the entry it stops at gets
+			// one exactly there, and the voice it reads on from stays, however long it has waited for the audio thread.
+			Cue cue = everyTrack;
+			time::Samples readsAt = everyTrack.playing ? everyTrack.position : everyTrack.playsOn;
+			if (const auto source = m_readAhead.find(track.channel); source != m_readAhead.end() &&
+				(everyTrack.playing || playsOn) && (cue.arranger == nullptr || !cue.arranger->plays()))
+			{
+				const time::Samples got = source->second.position();
+				// Its voices read on from there, or from a block further while it is still processing that block: one
+				// for each entry, the one read last. Those of earlier entries that play the same part of the clip may
+				// have ended at the same frame.
+				const time::Samples read = got + source->second.block;
+				std::vector<bool> given(m_voices.size(), false);
+				for (size_t l = 0; got >= 0 && l < playlist.layers.size(); ++l)
+				{
+					const PlaylistLayer& layer = playlist.layers[l];
+					auto entry = std::upper_bound(layer.begin(), layer.end(), got,
+						[](time::Samples at, const PlaylistEntry& e) { return at < e.end; });
+					for (; entry != layer.end() && entry->start <= read; ++entry)
+					{
+						const auto readsOn = [&](size_t i)
+						{
+							const time::Samples at = entry->start + (states[i].next - entry->frame);
+							return states[i].started && !given[i] && m_voices[i]->media == entry->media &&
+								((at == got && entry->start <= got) || (at == read && read < entry->end));
+						};
+						size_t last = m_voices.size();
+						for (const size_t i : mine)
+							if (readsOn(i) && (last == m_voices.size() || states[i].lastBlock > states[last].lastBlock))
+								last = i;
+						if (last == m_voices.size())
+							continue;
+						given[last] = true;
+						reading[last] = true;
+					}
+				}
+				if (got > readsAt && got - readsAt <= source->second.most)
+				{
+					Cue from = everyTrack;
+					from.position = readsAt;
+					readsAt = ahead(from, got - readsAt); // along the path: past a jump it has got to
+					if (cue.playing)
+					{
+						cue.position = readsAt;
+						cue.starting = true;
+					}
+				}
+			}
 			std::vector<bool> taken = reading;
 			std::vector<bool> claimed(m_voices.size(), false); // has one of the entries at the cursor
 
 			std::vector<Point> unmet;
-			const Playlist& playlist = *track.playlist;
 			const auto slack = static_cast<time::Samples>(m_sampleRate / 10.0);
 			// Keeps a free voice that waits at the point, unread since its cue, if there is one.
 			const auto keepWaiting = [&](const Point& point)
@@ -901,13 +1099,19 @@ namespace gnubase::engine
 			// yet, as where a locate still waits for the audio thread: the exact cue gets others.
 			if (playsOn)
 			{
-				for (const PlaylistLayer& layer : playlist.layers)
+				const auto keepAt = [&](time::Samples position)
 				{
-					if (const PlaylistEntry* at = entryAt(layer, cue.playsOn))
-						keepWaiting({at->media, at->frame + (cue.playsOn - at->start)});
-				}
+					for (const PlaylistLayer& layer : playlist.layers)
+					{
+						if (const PlaylistEntry* at = entryAt(layer, position))
+							keepWaiting({at->media, at->frame + (position - at->start)});
+					}
+				};
+				keepAt(cue.playsOn);
+				if (readsAt != cue.playsOn)
+					keepAt(readsAt);
 				Cue onward = cue;
-				onward.position = cue.playsOn;
+				onward.position = readsAt;
 				onward.playing = true;
 				onward.window = std::max(cue.window, 5 * slack);
 				onward.enter = -1;
@@ -934,6 +1138,9 @@ namespace gnubase::engine
 								return false;
 							if (cue.starting && !reading[i])
 								return (states[i].started ? states[i].next : states[i].cueFrame) == frame;
+							// One read before and left, as a short cycle leaves one at each jump, waits nowhere.
+							if (states[i].started && !reading[i])
+								return false;
 							const time::Samples next = reading[i] ? states[i].next : states[i].cueFrame;
 							return std::abs(next - frame) <= 2 * slack;
 						});
@@ -942,7 +1149,7 @@ namespace gnubase::engine
 						claimed[*near] = true;
 						taken[*near] = true;
 						for (const size_t i : mine)
-							if (!taken[i] && m_voices[i]->media == at->media &&
+							if (!taken[i] && !states[i].started && m_voices[i]->media == at->media &&
 								std::abs(states[i].cueFrame - frame) <= 2 * slack)
 								taken[i] = true; // keep the voice waiting there
 						continue;
@@ -1011,7 +1218,7 @@ namespace gnubase::engine
 				free = claimFree(false, point.media);
 				if (free == mine.end() && mine.size() >= m_voicesPerTrack)
 					continue; // every voice is busy; the point gets one in a later cue
-				std::shared_ptr<Voice> voice = open(track.channel, point.media, point.frame);
+				std::shared_ptr<Voice> voice = open(track, point.media, point.frame);
 				if (!voice)
 				{
 					if (free != mine.end())
@@ -1066,6 +1273,53 @@ namespace gnubase::engine
 		}
 	}
 
+	std::set<std::string> Playback::unbuffered() const
+	{
+		const std::scoped_lock lock(m_mutex);
+		std::set<std::string> files;
+		for (const auto& voice : m_voices)
+		{
+			if (voice->stream->full() || voice->stream->failed())
+				continue;
+			files.insert(fileOf(voice->media));
+		}
+		return files;
+	}
+
+	std::string Playback::fileOf(ObjectId media) const
+	{
+		const auto path = m_mediaPaths.find(media);
+		return path != m_mediaPaths.end() ? path->second : "the audio CD"; // the only other source
+	}
+
+	std::set<std::string> Playback::takeSilenced()
+	{
+		const std::scoped_lock lock(m_mutex);
+		std::set<std::string> files = std::exchange(m_lostFiles, {});
+		// A cue wants voices while the transport stands still, too, when nothing is missed.
+		const uint64_t missed = m_missedFrames.load(std::memory_order_relaxed);
+		if (std::exchange(m_missedBefore, missed) != missed)
+			for (const ObjectId media : m_unopened)
+				files.insert(fileOf(media));
+		m_unopened.clear();
+		for (const auto& voice : m_voices)
+			if (voice->stream->takeLost())
+				files.insert(fileOf(voice->media));
+		return files;
+	}
+
+	std::set<std::string> Playback::files() const
+	{
+		const std::scoped_lock lock(m_mutex);
+		std::set<std::string> files;
+		for (const Track& track : m_tracks)
+			for (const PlaylistLayer& layer : track.playlist->layers)
+				for (const PlaylistEntry& entry : layer)
+					if (const auto path = m_mediaPaths.find(entry.media); path != m_mediaPaths.end())
+						files.insert(path->second);
+		return files;
+	}
+
 	double Playback::diskLoad() const
 	{
 		const std::scoped_lock lock(m_mutex);
@@ -1091,14 +1345,17 @@ namespace gnubase::engine
 		return total;
 	}
 
-	void Playback::beginBlock() noexcept
+	void Playback::beginBlock(bool renew) noexcept
 	{
 		m_block.fetch_add(1, std::memory_order_acq_rel);
-		m_table = &m_tables.acquire();
+		if (renew)
+			m_table = &m_tables.acquire();
 	}
 
-	void Playback::endBlock() noexcept
+	void Playback::endBlock(bool keep) noexcept
 	{
+		if (keep)
+			return;
 		m_tables.release();
 		m_table = nullptr;
 	}
@@ -1156,6 +1413,31 @@ namespace gnubase::engine
 			return nullptr;
 		lead = soonestNext - frame;
 		return soonest;
+	}
+
+	bool Playback::canRead(
+		ObjectId channel, ObjectId media, time::Samples first, time::Samples last, size_t others) const noexcept
+	{
+		if (m_table == nullptr)
+			return false;
+		const auto& voices = m_table->voices;
+		auto voice = std::lower_bound(voices.begin(), voices.end(), channel,
+			[](const std::shared_ptr<Voice>& v, ObjectId id) { return v->channel < id; });
+		size_t found = 0;
+		for (; voice != voices.end() && (*voice)->channel == channel && found <= others; ++voice)
+		{
+			const Voice& v = **voice;
+			if (v.media != media)
+				continue;
+			const uint64_t state = v.state.load(std::memory_order_acquire);
+			if (state == g_cueing || (isWaiting(state) && !v.stream->ready()))
+				continue;
+			const time::Samples next = (isWaiting(state) ? v.cueFrame : v.next).load(std::memory_order_relaxed);
+			// Reading ahead must not outrun the disk: half the buffer stays for the audio thread's own pace.
+			if (next >= first && next <= last && v.stream->load() <= 0.5)
+				++found;
+		}
+		return found > others;
 	}
 
 	bool Playback::startReading(Voice& voice, uint64_t seen, time::Samples next) const noexcept
@@ -1264,6 +1546,48 @@ namespace gnubase::engine
 				}
 			}
 		}
+	}
+
+	bool TrackPlayer::readyAhead(const graph::TransportBlock& transport) const noexcept
+	{
+		// Calls visit(entry, frame, before) for each entry in the block, with the clip's frame it plays from and how
+		// long after the segment's start, until it returns false.
+		const auto all = [&](const auto& visit)
+		{
+			for (size_t s = 0; s < transport.segmentCount; ++s)
+			{
+				const time::Samples begin = transport.segments[s].position;
+				const time::Samples end = begin + transport.segments[s].frames;
+				for (const PlaylistLayer& layer : m_playlist->layers)
+				{
+					auto entry = std::upper_bound(layer.begin(), layer.end(), begin,
+						[](time::Samples at, const PlaylistEntry& e) { return at < e.end; });
+					for (; entry != layer.end() && entry->start < end; ++entry)
+					{
+						const time::Samples start = std::max(begin, entry->start);
+						if (!visit(*entry, entry->frame + (start - entry->start), start - begin))
+							return false;
+					}
+				}
+			}
+			return true;
+		};
+		return all(
+			[&](const PlaylistEntry& entry, time::Samples frame, time::Samples before)
+			{
+				// Entries that play the clip from the same frame need a voice each. One that begins in the block may
+				// read on from the voice of an entry before it, which isn't there yet.
+				size_t others = 0;
+				all(
+					[&](const PlaylistEntry& other, time::Samples otherFrame, time::Samples /*before*/)
+					{
+						if (&other == &entry)
+							return false;
+						others += other.media == entry.media && otherFrame == frame ? 1 : 0;
+						return true;
+					});
+				return m_playback.canRead(m_channel, entry.media, frame - before, frame, others);
+			});
 	}
 
 	void TrackPlayer::play(const PlaylistEntry& entry, size_t layer, time::Samples position, time::Samples frames,

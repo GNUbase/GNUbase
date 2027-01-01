@@ -10,10 +10,12 @@
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/time/tempomap.h"
+#include "platform/hosttime.h"
 #include "platform/midi/dummyport.h"
 #include "ui/automation.h"
 #include "ui/enginebinding.h"
 #include "ui/eventdisplay.h"
+#include "ui/pseudolocale.h"
 #include "ui/rmlui.h"
 #include "ui/themes.h"
 #include "ui/tracklist.h"
@@ -200,7 +202,7 @@ TEST_CASE("the track list shows a row per track, and its controls change the tra
 	// own (markertrack_ui_tests.cpp). Audio and group tracks also have the Channel Configuration button (#169), and
 	// tracks with a channel have Write Automation by default (#122).
 	CHECK(elements(tracks.app, row(audio) + " button[control]").size() == 7);
-	CHECK(elements(tracks.app, row(instrument) + " button[control]").size() == 6);
+	CHECK(elements(tracks.app, row(instrument) + " button[control]").size() == 8);
 	CHECK(elements(tracks.app, row(audio) + " button.write").size() == 1);
 	CHECK(elements(tracks.app, row(instrument) + " button.record").size() == 1);
 	CHECK(elements(tracks.app, row(group) + " button.mute").size() == 1);
@@ -1123,6 +1125,17 @@ TEST_CASE("folders fold in the list and the event display; the menus duplicate, 
 	menu(full, "track.enableSelected");
 	REQUIRE(tracks.app.waitUntil([&] { return tracks.track(full).at("enabled") == true; }));
 
+	// Set Record Folder (reference manual p. 343, #3373): in the OS's folder dialog, for the selected audio tracks.
+	const test::TempDir takes;
+	menu(full, "track.setRecordFolderSelected");
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.app.shell().fileDialogs().size() == 1; }));
+	CHECK(tracks.app.shell().fileDialogs().begin()->second.kind == ui::FileDialogKind::Folder);
+	CHECK(tracks.app.shell().answerFileDialog(tracks.app.shell().fileDialogs().begin()->first, {takes.path()}));
+	REQUIRE(tracks.app.waitUntil([&]
+		{ return std::filesystem::u8path(tracks.track(full).at("recordFolder").get<std::string>()) == takes.path(); }));
+	tracks.app.call("history.undo");
+	CHECK(tracks.track(full).at("recordFolder") == "");
+
 	// Remove Empty Tracks leaves the tracks with events, and removes the empty track and with it the folder it leaves
 	// empty; Remove Selected Tracks removes the selection, in one undo step.
 	menu(full, "track.removeEmpty");
@@ -1943,7 +1956,7 @@ TEST_CASE("the track controls settings dialog chooses and orders each track type
 	tracks.click("#visible-controls > [value=read]");
 	tracks.click("#controls-remove");
 	tracks.click("#controls-reset");
-	CHECK(elements(tracks.app, "#visible-controls > listitem").size() == 6);
+	CHECK(elements(tracks.app, "#visible-controls > listitem").size() == 7);
 	tracks.click("#controls-ok");
 	REQUIRE(tracks.app.waitUntil([&] { return !open(); }));
 
@@ -1953,7 +1966,8 @@ TEST_CASE("the track controls settings dialog chooses and orders each track type
 			return controls(audio) ==
 				std::vector<std::string>{"mute", "solo", "record", "read", "write", "timeBase", "channelConfiguration"};
 		}));
-	CHECK(controls(midi) == std::vector<std::string>{"mute", "solo", "record", "monitor", "read", "write"});
+	CHECK(controls(midi) ==
+		std::vector<std::string>{"mute", "solo", "record", "monitor", "read", "write", "latencyCompensation"});
 	CHECK(signatureControls() == 2);
 	CHECK(tracks.app.call("settings.get", {{"key", "ui.trackControls"}}).at("value").at("audio") ==
 		Json{"mute", "solo", "record", "read", "write", "timeBase", "channelConfiguration"});
@@ -1996,6 +2010,51 @@ TEST_CASE("group and effect tracks can show Switch Time Base in the track list",
 	}
 }
 
+TEST_CASE("the track list can show a Lock that protects the track's events", "[ui]")
+{
+	Tracks tracks;
+	const std::vector<std::pair<const char*, uint64_t>> added = {{"audio", tracks.add({{"type", "audio"}})},
+		{"instrument", tracks.add({{"type", "instrument"}})}, {"midi", tracks.add({{"type", "midi"}})},
+		{"group", tracks.add({{"type", "group"}})}, {"effect", tracks.add({{"type", "effect"}})}};
+	tracks.rows(added.size());
+	const uint64_t midi = added[2].second;
+	const Json part = tracks.app.call("midiPart.add", {{"track", midi}, {"position", 0}, {"length", 4 * g_quarter}})
+						  .at("part")
+						  .at("id");
+
+	// The track controls settings dialog offers it (reference manual pp. 171-180); it doesn't show by default.
+	const auto open = [&tracks] { return !elements(tracks.app, "#track-controls-dialog").empty(); };
+	tracks.click("#track-controls-settings");
+	REQUIRE(tracks.app.waitUntil(open));
+	for (const auto& [type, track] : added)
+	{
+		INFO(type);
+		CHECK(elements(tracks.app, row(track) + " button[control=lock]").empty());
+		tracks.click(std::string("#controls-types > [value=") + type + "]");
+		tracks.click("#hidden-controls > [value=lock]");
+		tracks.click("#controls-add");
+		CHECK(elements(tracks.app, "#visible-controls > [value=lock]").size() == 1);
+	}
+	tracks.click("#controls-ok");
+	REQUIRE(tracks.app.waitUntil([&] { return !open(); }));
+
+	for (const auto& [type, track] : added)
+	{
+		INFO(type);
+		const std::string button = row(track) + " button[control=lock]";
+		REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, button).size() == 1; }));
+		tracks.click(button);
+		REQUIRE(tracks.app.waitUntil([&, id = track] { return tracks.track(id).at("lock") == true; }));
+		REQUIRE(tracks.app.waitUntil([&] { return !elements(tracks.app, button + ".checked").empty(); }));
+	}
+	// Its events show the lock icon (p. 276).
+	const std::string mark = ".part-mark.locked[part=" + part.dump() + "]";
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, mark).size() == 1; }));
+	tracks.click(row(midi) + " button[control=lock]");
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.track(midi).at("lock") == false; }));
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, mark).empty(); }));
+}
+
 TEST_CASE("the track controls settings dialog offers MIDI Channel for MIDI tracks only", "[ui]")
 {
 	Tracks tracks;
@@ -2018,6 +2077,60 @@ TEST_CASE("the track controls settings dialog offers MIDI Channel for MIDI track
 		tracks.app.call("settings.get", {{"key", "ui.trackControls"}}).at("value").at("midi").back() == "midiChannel");
 	CHECK(tracks.app.waitUntil(
 		[&] { return elements(tracks.app, row(midi) + " select[control=midiChannel]").size() == 1; }));
+}
+
+TEST_CASE("the track list shows ASIO Latency Compensation on MIDI and instrument tracks", "[ui]")
+{
+	Tracks tracks;
+	const uint64_t midi = tracks.add({{"type", "midi"}});
+	const uint64_t instrument = tracks.add({{"type", "instrument"}});
+	const uint64_t audio = tracks.add({{"type", "audio"}});
+	tracks.rows(3);
+	CHECK(tracks.channel(midi).at("latencyCompensation") == true);
+	CHECK(tracks.channel(instrument).at("latencyCompensation") == true);
+	CHECK(tracks.channel(audio).at("latencyCompensation") == false);
+
+	// The track controls settings dialog offers it for MIDI and instrument tracks only (reference manual p. 193).
+	const auto open = [&tracks] { return !elements(tracks.app, "#track-controls-dialog").empty(); };
+	tracks.click("#track-controls-settings");
+	REQUIRE(tracks.app.waitUntil(open));
+	CHECK(elements(tracks.app, "#hidden-controls > [value=latencyCompensation]").empty()); // audio
+	for (const char* type : {"midi", "instrument"})
+	{
+		INFO(type);
+		tracks.click(std::string("#controls-types > [value=") + type + "]");
+		CHECK(elements(tracks.app, "#hidden-controls > [value=latencyCompensation]").empty());
+		CHECK(elements(tracks.app, "#visible-controls > [value=latencyCompensation]").size() == 1);
+	}
+	tracks.click("#controls-ok");
+	REQUIRE(tracks.app.waitUntil([&] { return !open(); }));
+
+	for (const uint64_t track : {midi, instrument})
+	{
+		INFO(tracks.track(track).at("type"));
+		REQUIRE(tracks.app.waitUntil(
+			[&] { return elements(tracks.app, row(track) + " button.latencyCompensation").size() == 1; }));
+		REQUIRE(tracks.app.waitUntil(
+			[&] { return !elements(tracks.app, row(track) + " button.latencyCompensation.checked").empty(); }));
+	}
+	CHECK(elements(tracks.app, row(audio) + " button.latencyCompensation").empty());
+
+	tracks.click(row(midi) + " button.latencyCompensation");
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.channel(midi).at("latencyCompensation") == false; }));
+	REQUIRE(tracks.app.waitUntil(
+		[&] { return elements(tracks.app, row(midi) + " button.latencyCompensation.checked").empty(); }));
+	tracks.click(row(midi) + " button.latencyCompensation");
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.channel(midi).at("latencyCompensation") == true; }));
+	REQUIRE(tracks.app.waitUntil(
+		[&] { return !elements(tracks.app, row(midi) + " button.latencyCompensation.checked").empty(); }));
+
+	// Where it does not apply, such as when a control layout lists it for audio tracks, it is disabled.
+	Json controls = tracks.app.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
+	controls["audio"].push_back("latencyCompensation");
+	tracks.app.call("settings.set", {{"key", "ui.trackControls"}, {"value", controls}});
+	REQUIRE(tracks.app.waitUntil(
+		[&] { return elements(tracks.app, row(audio) + " button.latencyCompensation").size() == 1; }));
+	CHECK(elements(tracks.app, row(audio) + " button.latencyCompensation[disabled]").size() == 1);
 }
 
 TEST_CASE("the track controls settings dialog offers Programs for MIDI and instrument tracks", "[ui]")
@@ -2172,17 +2285,21 @@ TEST_CASE("the track list's Volume and Pan sliders edit the channels in one undo
 		return history.at("steps").at(history.at("position").get<size_t>() - 1).at("action");
 	};
 
-	// Volume: a drag to the left end is -60 dB and one undo step.
+	// Volume: a drag to the left end is silence and one undo step.
 	int64_t before = position();
 	drag(audio, "volume", -400);
-	REQUIRE(tracks.app.waitUntil(
-		[&] { return std::abs(tracks.channel(audio).at("volume").get<double>() + 60.0) < 0.001; }));
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.channel(audio).at("volume") == -144.0; }));
 	REQUIRE(tracks.app.waitUntil([&] { return position() == before + 1; }));
 	CHECK(lastAction() == "Change Volume");
 	tracks.app.call("history.undo");
 	REQUIRE(
 		tracks.app.waitUntil([&] { return std::abs(tracks.channel(audio).at("volume").get<double>() + 6.0) < 0.001; }));
 	REQUIRE(tracks.app.waitUntil([&] { return std::abs(sliderValue(audio, "volume") + 6.0) < 0.001; }));
+	// The slider has the mixer faders' scale: -6 dB is at 0.55.
+	const std::string slider = row(audio) + " slider[control=volume]";
+	CHECK(std::abs((tracks.box(slider + " .slider-fill").at("width").get<double>() /
+					   tracks.box(slider + " .slider-track").at("width").get<double>()) -
+			  0.55) < 0.03);
 
 	// Pan: a drag to the right end is 1, one undo step.
 	before = position();
@@ -2218,9 +2335,9 @@ TEST_CASE("the track controls settings dialog keeps the tempo track's controls a
 	};
 	const auto setting = [&tracks]
 	{ return tracks.app.call("settings.get", {{"key", "ui.trackControls"}}).at("value").value("tempo", Json()); };
-	const std::vector<std::string> all{"tempoTrack", "currentTempo", "tempoType"};
+	const std::vector<std::string> all{"tempoTrack", "tempoLock", "currentTempo", "tempoType"};
 	REQUIRE(tracks.app.waitUntil([&] { return controls(tempo) == all; }));
-	// By default the three fit on one line of the tempo track's controls area (reference manual p. 162).
+	// By default the four fit on one line of the tempo track's controls area (reference manual p. 162).
 	const Json button = tracks.box(row(tempo) + " [control=tempoTrack]");
 	const Json type = tracks.box(row(tempo) + " select.tempo-type");
 	CHECK(type.at("y").get<int>() < button.at("y").get<int>() + button.at("height").get<int>());
@@ -2247,9 +2364,9 @@ TEST_CASE("the track controls settings dialog keeps the tempo track's controls a
 	tracks.click("#controls-remove");
 	tracks.click("#controls-ok");
 	REQUIRE(tracks.app.waitUntil([&] { return !open(); }));
-	CHECK(setting() == Json{"tempoTrack", "currentTempo"});
+	CHECK(setting() == Json{"tempoTrack", "tempoLock", "currentTempo"});
 	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, row(tempo) + " select.tempo-type").empty(); }));
-	CHECK(controls(tempo) == std::vector<std::string>{"tempoTrack", "currentTempo"});
+	CHECK(controls(tempo) == std::vector<std::string>{"tempoTrack", "tempoLock", "currentTempo"});
 }
 
 TEST_CASE("the divider beside the track list sizes it, and the width comes back after a restart", "[ui]")
@@ -2346,11 +2463,11 @@ TEST_CASE("the divider beside the track list sizes it, and the width comes back 
 	REQUIRE(app.waitUntil([&] { return width("#track-list") == 600; }));
 	const ui::Rect bounds = app.shell().bounds(app.main().id());
 	app.shell().setBounds(app.main().id(), {bounds.x, bounds.y, 500, bounds.height});
-	REQUIRE(app.waitUntil([&] { return width("#main-zone") == 500; }));
+	REQUIRE(app.waitUntil([&] { return width("#main-zone") == 500 - (2 * 4); })); // 4 dp to either side
 	app.shell().step(std::chrono::milliseconds(0));
-	follows(500 - width("splitter[for=trackList]") - 72);
+	follows(500 - (2 * 4) - width("splitter[for=trackList]") - 72);
 	app.shell().setBounds(app.main().id(), bounds);
-	REQUIRE(app.waitUntil([&] { return width("#main-zone") == 1000; }));
+	REQUIRE(app.waitUntil([&] { return width("#main-zone") == 1000 - (2 * 4); }));
 	app.shell().step(std::chrono::milliseconds(0));
 	follows(600);
 
@@ -2462,11 +2579,11 @@ TEST_CASE("the track name width and each track type's controls area width come f
 	CHECK(value("#controls-area-width") == "48");
 	// Ctrl-click sets the type's default from the engine's setting defaults.
 	tracks.click("#controls-types > [value=tempo]");
-	CHECK(value("#controls-area-width") == "144");
+	CHECK(value("#controls-area-width") == "168");
 	type("#controls-area-width", "100");
 	CHECK(value("#controls-area-width") == "100");
 	tracks.click("#controls-area-width", {"ctrl"});
-	CHECK(value("#controls-area-width") == "144");
+	CHECK(value("#controls-area-width") == "168");
 	tracks.click("#controls-types > [value=audio]");
 	// Out of range, it is held at the field's limits; Ctrl-click sets the default.
 	type("#track-name-width", "5000");
@@ -2517,12 +2634,12 @@ TEST_CASE("missing track widths use each type's default and keep tempo controls 
 	const uint64_t chord = tracks.add({{"type", "chord"}});
 	const uint64_t transpose = tracks.add({{"type", "transpose"}});
 	tracks.rows(4);
-	CHECK(tracks.box(row(tempo) + " .track-controls").at("width") == 144);
+	CHECK(tracks.box(row(tempo) + " .track-controls").at("width") == 168);
 	CHECK(tracks.box(row(marker) + " .track-controls").at("width") == 140);
 	CHECK(tracks.box(row(chord) + " .track-controls").at("width") == 160);
 	CHECK(tracks.box(row(transpose) + " .track-controls").at("width") == 120);
 	const Json controls = elements(tracks.app, row(tempo) + " .track-controls > [control]");
-	REQUIRE(controls.size() == 3);
+	REQUIRE(controls.size() == 4);
 	std::set<int> tops;
 	for (const Json& control : controls)
 		tops.insert(control.at("box").at("y").get<int>());
@@ -2530,8 +2647,8 @@ TEST_CASE("missing track widths use each type's default and keep tempo controls 
 	tracks.click("#track-controls-settings");
 	REQUIRE(tracks.app.waitUntil([&] { return !elements(tracks.app, "#track-controls-dialog").empty(); }));
 	tracks.click("#controls-types > [value=tempo]");
-	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").at("value") == "144");
-	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").value("default", "") == "144");
+	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").at("value") == "168");
+	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").value("default", "") == "168");
 	// Ctrl-click sets the engine's default, not a copy in the dialog.
 	tracks.click("#controls-area-width", {}, 2);
 	tracks.app.ui().key(std::nullopt, "Mod+A");
@@ -2540,12 +2657,12 @@ TEST_CASE("missing track widths use each type's default and keep tempo controls 
 	tracks.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").at("value") == "80");
 	tracks.click("#controls-area-width", {"ctrl"});
-	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").at("value") == "144");
+	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").at("value") == "168");
 	tracks.click("#controls-reset");
-	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").at("value") == "144");
+	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").at("value") == "168");
 	tracks.click("#controls-ok");
 	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, "#track-controls-dialog").empty(); }));
-	CHECK(tracks.box(row(tempo) + " .track-controls").at("width") == 144);
+	CHECK(tracks.box(row(tempo) + " .track-controls").at("width") == 168);
 	// An explicit width still wins over the default, including zero.
 	tracks.app.call(
 		"settings.set", {{"key", "ui.trackWidths"}, {"value", {{"name", 90}, {"controls", {{"tempo", 0}}}}}});
@@ -2592,6 +2709,43 @@ TEST_CASE("a size set before a window is attached isn't stored as a zone's", "[u
 	REQUIRE(app.waitUntil([&] { return elements(app, "#track-list").at(0).at("box").at("width") == 333; }));
 	app.shell().step(std::chrono::milliseconds(0));
 	CHECK(docking.layout().at("windows").at("project").at("sizes").at("trackList") == 333.0);
+}
+
+TEST_CASE("the context menu cleans up the selected tracks' lanes and makes tracks of them", "[ui]")
+{
+	Tracks tracks;
+	const uint64_t midi = tracks.add({{"type", "midi"}, {"name", "Bass"}});
+	const auto part = [&tracks, midi](int lane, bool mute)
+	{
+		const Json id =
+			tracks.app.call("midiPart.add", {{"track", midi}, {"position", 0}, {"length", 1920 * 896}, {"lane", lane}})
+				.at("part")
+				.at("id");
+		tracks.app.call("event.set", {{"events", {id}}, {"mute", mute}});
+		return id.get<uint64_t>();
+	};
+	part(0, true);
+	const uint64_t played = part(1, false);
+	const uint64_t too = part(3, false);
+	tracks.rows(1);
+	tracks.rightClick(midi);
+	tracks.menuOpen();
+	tracks.choose("track.cleanUpLanesSelected");
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.app.call("project.get").at("midiParts").size() == 2; }));
+	CHECK(tracks.find("midiParts", played).at("lane") == 0);
+	CHECK(tracks.find("midiParts", too).at("lane") == 1);
+
+	tracks.rightClick(midi);
+	tracks.menuOpen();
+	tracks.choose("track.createFromLanesSelected");
+	tracks.rows(3);
+	const std::vector<uint64_t> order = tracks.order();
+	CHECK(order.front() == midi);
+	CHECK(tracks.track(order.at(1)).at("name") == "Bass Lane 1");
+	CHECK(tracks.find("midiParts", played).at("track") == order.at(1));
+	CHECK(tracks.find("midiParts", too).at("track") == order.at(2));
+	tracks.app.call("history.undo");
+	tracks.rows(1);
 }
 
 TEST_CASE("folder tracks: new folders for the selected tracks, group channels and data blocks", "[ui]")
@@ -3088,16 +3242,16 @@ TEST_CASE("The render dialog's Tail Mode, File Path and Mix down to One Audio Fi
 	CHECK(elements(tracks.app, "#render-settings-dialog").empty());
 }
 
-TEST_CASE(
-	"the default theme draws the rows in their tracks' colors: a strip, the selected row lit and outlined, folders "
-	"tinted",
+TEST_CASE("the themes draw the rows in their tracks' colors: a strip, the selected row lit and outlined, folders "
+		  "tinted",
 	"[ui]")
 {
-	// #1314, the mockup's track list (art/mockups/main-window.webp): the color strip a bar at the row's left edge, the
+	// #1314, #3365: the color strip a short bar at the row's left, the
 	// selected row lit in its track's color with an outline in it, and folder rows tinted in the folder's color, all
 	// from the .track-color strip that code gives the track's color; a track without a color keeps the theme's
-	// selection. The other themes keep the 4 dp strip and their own selection.
+	// selection. Every theme draws them alike.
 	test::UiApp app({1000, 680});
+	app.call("settings.set", {{"key", "editing.recordSelectedMidi"}, {"value", false}}); // the colors, not Record
 	app.appUi().showProject();
 	app.setDpRatio(1.0F);
 	const auto add = [&app](const Json& parameters)
@@ -3133,7 +3287,7 @@ TEST_CASE(
 	// The selected row and the folder's: the color over the whole row, under the name and the controls.
 	CHECK(std::abs(width(row(lead) + " .track-color") - width(row(lead))) <= 1.0);
 	CHECK(std::abs(width(row(folder) + " .track-color") - width(row(folder))) <= 1.0);
-	// The other rows: a bar at the left edge, a track without a color none.
+	// The other rows: a bar at the left, a track without a color none.
 	const double strip = width(row(drums) + " .track-color");
 	CHECK(strip >= 4.0);
 	CHECK(strip <= 8.0);
@@ -3164,7 +3318,7 @@ TEST_CASE(
 		const auto begin = window.pixels.begin() + (((static_cast<std::ptrdiff_t>(line) * window.width) + x) * 4);
 		rows.pixels.insert(rows.pixels.end(), begin, begin + (static_cast<std::ptrdiff_t>(w) * 4));
 	}
-	test::UiApp::checkGolden("track-list-rows", rows);
+	test::UiApp::checkGolden("track-list-rows", rows, 300); // 140 pixels beside the meters on lavapipe
 
 	// The colored rows' skins, a selected folder row where the selected skin wins, and the hover skins.
 	const auto findElement = [&app](const std::string& selector) -> Rml::Element*
@@ -3215,9 +3369,9 @@ TEST_CASE(
 	settle();
 
 	// A drop-down list in a row's controls opens over the rows below it: no row keeps it under the next ones, for the
-	// eye or the mouse.
+	// eye or the mouse. It goes first so it opens at the controls' column, over the folder toggles below.
 	Json controls = app.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
-	controls["midi"].push_back("midiChannel");
+	controls["midi"].insert(controls["midi"].begin(), "midiChannel");
 	app.call("settings.set", {{"key", "ui.trackControls"}, {"value", controls}});
 	const std::string channel = row(drums) + " select[control=midiChannel]";
 	REQUIRE(app.waitUntil([&] { return app.ui().dom(std::nullopt, channel, 0).at("elements").size() == 1; }));
@@ -3332,8 +3486,7 @@ TEST_CASE(
 	select->CancelSelectBox();
 	settle();
 
-	// Every theme: the 4 dp strip on every row, also the selected one and the folder's; and back to the default
-	// theme's. The default theme's row buttons are compact, the others' as before.
+	// Every theme draws the rows alike (#3365).
 	std::vector<std::string> themes = test::themes(GNUBASE_RESOURCES_DIR);
 	themes.emplace_back(ui::g_defaultTheme);
 	for (const std::string& theme : themes)
@@ -3342,10 +3495,10 @@ TEST_CASE(
 		app.call("settings.set", {{"key", "ui.theme"}, {"value", theme}});
 		REQUIRE(app.waitUntil([&app, &theme] { return app.shell().theme() == theme; }));
 		settle();
-		const bool flat = theme == ui::g_defaultTheme;
-		CHECK(std::abs(width(row(lead) + " .track-color") - (flat ? width(row(lead)) : 4.0)) <= 1.0);
-		CHECK(std::abs(width(row(folder) + " .track-color") - (flat ? width(row(folder)) : 4.0)) <= 1.0);
-		CHECK(box(row(drums) + " button.mute").at("width").get<double>() == (flat ? 20.0 : 22.0));
+		CHECK(std::abs(width(row(drums) + " .track-color") - strip) <= 1.0);
+		CHECK(std::abs(width(row(lead) + " .track-color") - width(row(lead))) <= 1.0);
+		CHECK(std::abs(width(row(folder) + " .track-color") - width(row(folder))) <= 1.0);
+		CHECK(box(row(drums) + " button.mute").at("width").get<double>() == 20.0);
 		CHECK(box(row(drums) + " button.mute").at("height").get<double>() == 18.0);
 	}
 
@@ -3379,6 +3532,21 @@ TEST_CASE("the signature track's Lock in the track list locks its time signature
 	REQUIRE(tracks.app.waitUntil([&] { return !elements(tracks.app, lock + ".checked").empty(); }));
 	tracks.click(lock);
 	REQUIRE(tracks.app.waitUntil([&] { return !tracks.track(signature).value("lock", true); }));
+}
+
+TEST_CASE("the tempo track's Lock in the track list locks its tempo events", "[ui]")
+{
+	Tracks tracks;
+	const uint64_t tempo = tracks.add({{"type", "tempo"}});
+	tracks.rows(1);
+	const std::string lock = row(tempo) + " button[control=tempoLock]";
+	REQUIRE(elements(tracks.app, lock).size() == 1);
+	tracks.click(lock);
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.track(tempo).value("lock", false); }));
+	CHECK(!engine::Client(tracks.app.engine()).call("tempo.add", {{"position", 3840}, {"bpm", 90.0}}).ok());
+	REQUIRE(tracks.app.waitUntil([&] { return !elements(tracks.app, lock + ".checked").empty(); }));
+	tracks.click(lock);
+	REQUIRE(tracks.app.waitUntil([&] { return !tracks.track(tempo).value("lock", true); }));
 }
 
 TEST_CASE("the signature track's options in the track list open the Process Bars dialog", "[ui]")
@@ -3442,6 +3610,8 @@ TEST_CASE("the track list chooses MIDI output ports and devices with Shift+Alt r
 	Json controls = app.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
 	controls["midi"] = {"output", "program"};
 	app.call("settings.set", {{"key", "ui.trackControls"}, {"value", controls}});
+	// The channels are compared whole: the selection isn't to record-enable them.
+	app.call("settings.set", {{"key", "editing.recordSelectedMidi"}, {"value", false}});
 	const std::string output = row(first) + " select[control=output]";
 	const auto shows = [&](const std::string& value)
 	{
@@ -3651,6 +3821,48 @@ TEST_CASE("Write Automation on tracks and automation tracks shows whether it is 
 	CHECK(has(laneWrite, "checked"));
 }
 
+// #2461: the automation track turns red while it is written, and its delta indicator shows how far the new value is
+// from the previously automated one (reference manual p. 872).
+TEST_CASE("an automation track that is written turns red and shows the delta to the previous curve", "[ui]")
+{
+	Tracks tracks;
+	auto& app = tracks.app;
+	const uint64_t audio = tracks.add({{"type", "audio"}});
+	tracks.rows(1);
+	const auto channel = tracks.channel(audio).at("id");
+	const Json lane = app.call("automationLane.add", {{"track", audio}, {"target", {{"type", "volume"}}}});
+	app.call("automationPoint.add",
+		{{"lane", lane.at("lane").at("id")}, {"points", {{{"position", 0}, {"value", -6.0}, {"shape", "step"}}}}});
+	app.call("track.set", {{"track", audio}, {"writeAutomation", true}});
+	tracks.click(row(audio) + " .automation-toggle");
+	const std::string automationRow = row(audio) + " .automation-row";
+	const std::string delta = automationRow + " .automation-delta";
+	const auto has = [&app](const std::string& selector, const char* state)
+	{
+		const Json found = elements(app, selector);
+		return found.size() == 1 && hasClass(found.at(0), state);
+	};
+	REQUIRE(app.waitUntil([&] { return elements(app, delta).size() == 1; }));
+	CHECK(!has(automationRow, "writing"));
+	CHECK(has(delta, "hidden"));
+
+	app.call("transport.play");
+	app.call("channel.set", {{"channel", channel}, {"volume", -3.0}});
+	REQUIRE(app.waitUntil([&] { return has(automationRow, "writing"); }));
+	REQUIRE(app.waitUntil([&] { return !has(delta, "hidden"); }));
+	CHECK(elements(app, delta).at(0).value("text", "") == "+3.0 dB");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".event-display .automation-lane.writing").size() == 1; }));
+
+	// The deviation follows the value written.
+	app.call("channel.set", {{"channel", channel}, {"volume", -9.0}});
+	REQUIRE(app.waitUntil([&] { return elements(app, delta).at(0).value("text", "") == "-3.0 dB"; }));
+
+	// Stopped, the track is no longer red, and the indicator is gone.
+	app.call("transport.stop");
+	REQUIRE(app.waitUntil([&] { return !has(automationRow, "writing") && has(delta, "hidden"); }));
+	CHECK(elements(app, ".event-display .automation-lane.writing").empty());
+}
+
 // #122: enabling Write Automation turns reading on for the track's existing lanes (reference manual p. 871), in one
 // undo step.
 TEST_CASE("Write Automation enables reading for the track's existing lanes", "[ui]")
@@ -3823,6 +4035,157 @@ TEST_CASE("Select Channel/Track on Solo selects the track on a click on Solo onl
 	tracks.app.shell().step(std::chrono::milliseconds(0));
 	tracks.click(row(a) + " button.solo");
 	CHECK(tracks.list.selection() == std::vector<uint64_t>{b});
+}
+
+TEST_CASE(
+	"a new instrument track plays its MIDI input at once, and record enable moves with the selection (#2887)", "[ui]")
+{
+	auto dummy = std::make_unique<midi::DummyBackend>();
+	dummy->addLoopback("Keys");
+	midi::DummyBackend& ports = *dummy;
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(dummy));
+	Tracks tracks(std::move(backends));
+	auto& app = tracks.app;
+	app.call("audio.setDevice", {{"backend", "dummy"}, {"blockSize", 64}, {"captureSeconds", 1}, {"start", false}});
+	app.call("midi.ports"); // opens the inputs
+	const auto addInstrument = [&]
+	{
+		const size_t before = tracks.order().size();
+		tracks.click("#add-track");
+		REQUIRE(app.waitUntil([&] { return !elements(app, "#add-track-dialog").empty(); }));
+		tracks.click("#type-instrument");
+		tracks.click("#add-track-confirm");
+		REQUIRE(app.waitUntil([&] { return tracks.order().size() == before + 1; }));
+		uint64_t added = 0;
+		const Json project = app.call("project.get");
+		for (const Json& track : project.at("tracks"))
+			added = std::max(added, track.at("id").get<uint64_t>());
+		return added;
+	};
+	const auto armed = [&](uint64_t track) { return tracks.channel(track).at("recordEnable").get<bool>(); };
+	const uint64_t first = addInstrument();
+	REQUIRE(app.waitUntil([&] { return armed(first); }));
+
+	// Without any other click the key played on a MIDI port sounds.
+	app.call("channel.set", {{"channel", tracks.track(first).at("channel")}, {"instrument", "noteProbe"}});
+	app.call("audio.render", {{"frames", 64}});
+	app.call("midi.capture", {{"start", true}});
+	audio::MidiMessage on;
+	on.size = 3;
+	on.bytes = {0x90, 60, 100};
+	ports.openOutput("Keys")->send(on, hostTime() - 1000000000);
+	app.call("audio.render", {{"frames", 128}});
+	const Json captured = app.call("midi.capture").at("captured");
+	CHECK(std::any_of(captured.begin(), captured.end(),
+		[](const Json& each) { return each.at("bytes").at(0) == 0x90 && each.at("bytes").at(1) == 60; }));
+
+	// Another one takes it over, also in its button, and so does a click or an arrow key.
+	const uint64_t second = addInstrument();
+	REQUIRE(app.waitUntil([&] { return armed(second) && !armed(first); }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return hasClass(elements(app, row(second) + " button.record").at(0), "checked") &&
+				!hasClass(elements(app, row(first) + " button.record").at(0), "checked");
+		}));
+	tracks.click(row(first) + " .track-name");
+	REQUIRE(app.waitUntil([&] { return armed(first) && !armed(second); }));
+	app.ui().key(std::nullopt, "Down");
+	REQUIRE(app.waitUntil([&] { return armed(second) && !armed(first); }));
+
+	// Its button switches it off, and off it stays.
+	REQUIRE(app.waitUntil([&] { return hasClass(elements(app, row(second) + " button.record").at(0), "checked"); }));
+	tracks.click(row(second) + " button.record");
+	REQUIRE(app.waitUntil([&] { return !armed(second); }));
+	REQUIRE(app.waitUntil([&] { return !hasClass(elements(app, row(second) + " button.record").at(0), "checked"); }));
+
+	// Without the preference a selection changes nothing.
+	app.call("settings.set", {{"key", "editing.recordSelectedMidi"}, {"value", false}});
+	tracks.click(row(first) + " .track-name");
+	REQUIRE(app.waitUntil([&] { return tracks.list.selection() == std::vector<uint64_t>{first}; }));
+	app.shell().step(std::chrono::milliseconds(0)); // sends the selection, before the calls below
+	CHECK(!armed(first));
+	CHECK(!armed(second));
+}
+
+TEST_CASE("M, S, R and W switch the selected tracks (#2889)", "[ui]")
+{
+	Tracks tracks;
+	auto& app = tracks.app;
+	app.call("settings.set", {{"key", "editing.recordSelectedMidi"}, {"value", false}});
+	const uint64_t audio = tracks.add({{"type", "audio"}});
+	const uint64_t instrument = tracks.add({{"type", "instrument"}});
+	const uint64_t group = tracks.add({{"type", "group"}});
+	const uint64_t folder = tracks.add({{"type", "folder"}});
+	const uint64_t marker = tracks.add({{"type", "marker"}});
+	tracks.rows(5);
+	const auto channelHas = [&](uint64_t track, const char* key) { return tracks.channel(track).at(key).get<bool>(); };
+	const auto writes = [&](uint64_t track) { return tracks.track(track).at("writeAutomation").get<bool>(); };
+	// The command goes out with the key, before what the test asks the engine next.
+	const auto press = [&](const char* key) { app.ui().key(std::nullopt, key); };
+	tracks.click(row(audio) + " .track-name");
+
+	// One track: as its buttons.
+	press("M");
+	CHECK(channelHas(audio, "mute"));
+	CHECK(!channelHas(instrument, "mute"));
+	REQUIRE(app.waitUntil([&] { return hasClass(elements(app, row(audio) + " button.mute").at(0), "checked"); }));
+	press("S");
+	CHECK(channelHas(audio, "solo"));
+	press("R");
+	CHECK(channelHas(audio, "recordEnable"));
+	press("W");
+	CHECK(writes(audio));
+	press("M");
+	press("S");
+	press("R");
+	press("W");
+	CHECK(!channelHas(audio, "mute"));
+	CHECK(!channelHas(audio, "solo"));
+	CHECK(!channelHas(audio, "recordEnable"));
+	CHECK(!writes(audio));
+
+	// Several, of which one is on: all on in one undo step, then all off. Tracks without the switch are left out.
+	app.call("channel.set", {{"channel", tracks.track(group).at("channel")}, {"mute", true}});
+	tracks.list.select({audio, instrument, group, folder, marker});
+	const auto steps = app.call("history.get").at("position").get<int>();
+	press("M");
+	for (const uint64_t track : {audio, instrument, group})
+		CHECK(channelHas(track, "mute"));
+	CHECK(tracks.track(folder).at("mute") == true);
+	CHECK(app.call("history.get").at("position") == steps + 1);
+	press("M");
+	for (const uint64_t track : {audio, instrument, group})
+		CHECK(!channelHas(track, "mute"));
+	CHECK(tracks.track(folder).at("mute") == false);
+	press("R");
+	CHECK(channelHas(audio, "recordEnable"));
+	CHECK(channelHas(instrument, "recordEnable"));
+	CHECK(!channelHas(group, "recordEnable"));
+	press("S");
+	CHECK(channelHas(group, "solo"));
+	CHECK(tracks.track(folder).at("solo") == true);
+	press("W");
+	CHECK(writes(instrument));
+	CHECK(writes(group));
+
+	// Monitor has no key; it runs by name, as scripts and macros run it.
+	REQUIRE(!app.lua().run("gnubase.ui.command{command = 'track.monitorSelected'}", "monitor").has_value());
+	REQUIRE(app.waitUntil([&] { return channelHas(audio, "monitor") && channelHas(instrument, "monitor"); }));
+
+	// Typing a name doesn't switch anything.
+	tracks.list.select({audio});
+	app.ui().key(std::nullopt, "Alt+F2");
+	app.ui().text(std::nullopt, "m");
+	press("M");
+	CHECK(!channelHas(audio, "mute"));
+	press("Escape");
+
+	// Without a selection they do nothing.
+	tracks.list.select({});
+	press("M");
+	CHECK(!channelHas(audio, "mute"));
 }
 
 // #2726, reference manual p. 221: a folder without a group channel has Mute and Solo of its own.
@@ -4076,7 +4439,7 @@ TEST_CASE("the track controls settings dialog resets everything and saves preset
 	CHECK(slim.at("groups") == Json({{"audio", Json::array({Json::array({"record", "read"})})}}));
 	CHECK(slim.at("widths").at("name") == 130);
 	CHECK(slim.at("widths").at("controls").at("audio") == 60);
-	CHECK(slim.at("controls").at("tempo") == Json{"tempoTrack", "currentTempo", "tempoType"});
+	CHECK(slim.at("controls").at("tempo") == Json{"tempoTrack", "tempoLock", "currentTempo", "tempoType"});
 	CHECK(elements(tracks.app, "#controls-preset").at(0).at("options").at(1).at("selected") == true);
 
 	// Reset All restores the default controls, groups and widths of every type, also the global name width.
@@ -4117,7 +4480,7 @@ TEST_CASE("the track controls settings dialog resets everything and saves preset
 	odd.choosePreset(1);
 	CHECK(odd.values("#visible-controls") == Strings{"mute", "solo"});
 	tracks.click("#controls-types > [value=tempo]");
-	odd.select({"tempoTrack", "currentTempo", "tempoType"});
+	odd.select({"tempoTrack", "tempoLock", "currentTempo", "tempoType"});
 	tracks.click("#controls-remove");
 	CHECK(odd.values("#visible-controls").empty());
 	odd.name("None");
@@ -4143,7 +4506,7 @@ TEST_CASE("the track controls settings dialog has no untranslated text in pseudo
 		{"group", Json::array({"mute", "solo", "read", "write", "timeBase", "channelConfiguration"})},
 		{"effect", Json::array({"mute", "solo", "read", "write", "timeBase", "channelConfiguration"})},
 		{"folder", Json::array({"mute", "solo", "read", "write", "groupEditing"})},
-		{"tempo", Json::array({"tempoTrack", "currentTempo", "tempoType"})},
+		{"tempo", Json::array({"tempoTrack", "tempoLock", "currentTempo", "tempoType"})},
 		{"marker",
 			Json::array({"addPositionMarker", "addCycleMarker", "activateMarkerTrack", "markerLocate", "markerCycle",
 				"markerZoom"})},
@@ -4343,4 +4706,190 @@ TEST_CASE("the MIDI tracks' Output Group and Channel Width sets the width of the
 	CHECK(again.value("#output-width") == "142");
 	again.ok();
 	CHECK(tracks.app.call("settings.get", {{"key", "ui.trackWidths"}}).at("value").at("output") == 142);
+}
+
+TEST_CASE("the track list has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1200, 900}, true);
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const Json controls = {{"audio",
+							   Json::array({"mute", "solo", "record", "monitor", "read", "write", "trim", "timeBase",
+								   "lock", "volume", "pan", "channelConfiguration", "latencyCompensation"})},
+		{"instrument",
+			Json::array({"mute", "solo", "record", "monitor", "read", "write", "timeBase", "lock", "volume", "pan",
+				"program", "editInstrument", "instrument", "editInPlace", "latencyCompensation"})},
+		{"midi",
+			Json::array({"mute", "solo", "record", "monitor", "read", "write", "timeBase", "lock", "volume", "pan",
+				"midiChannel", "output", "program", "editInPlace", "latencyCompensation"})},
+		{"folder", Json::array({"mute", "solo", "read", "write", "timeBase", "lock", "volume", "pan", "groupEditing"})},
+		{"tempo",
+			Json::array(
+				{"tempoTrack", "tempoLock", "currentTempo", "tempoType", "tempoLowerLimit", "tempoUpperLimit"})},
+		{"marker",
+			Json::array({"addPositionMarker", "addCycleMarker", "activateMarkerTrack", "markerLocate", "markerCycle",
+				"markerZoom"})},
+		{"ruler", Json::array({"timeFormat", "timeOffsetOn", "timeOffset", "setTimeOffset"})},
+		{"chord",
+			Json::array(
+				{"chordRecord", "chordMute", "chordAudition", "resolveDisplayConflicts", "showScales", "timeBase"})},
+		{"transpose", Json::array({"transposeMute", "keepInOctave", "transposeLock", "timeBase"})},
+		{"arranger",
+			Json::array(
+				{"arrangerChain", "arrangerItem", "arrangerRepeat", "arrangerMode", "arrangerEditor", "timeBase"})},
+		{"signature", Json::array({"signatureLock", "signatureOptions"})}};
+	app.call("settings.set", {{"key", "ui.trackControls"}, {"value", controls}});
+	app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	app.shell().step(std::chrono::milliseconds(0));
+
+	const auto add = [&app](const Json& parameters) { return app.call("track.add", parameters); };
+	const Json audioAdded = add({{"type", "audio"}, {"name", "Guitar"}});
+	const uint64_t audio = audioAdded.at("track").at("id").get<uint64_t>();
+	const uint64_t audioChannel = audioAdded.at("channel").at("id").get<uint64_t>();
+	const uint64_t instrument = add({{"type", "instrument"}, {"name", "Keys"}, {"instrument", "testSynth"}})
+									.at("track")
+									.at("id")
+									.get<uint64_t>();
+	const Json midiAdded = add({{"type", "midi"}, {"name", "Bass"}});
+	const uint64_t midi = midiAdded.at("track").at("id").get<uint64_t>();
+	app.call("channel.set", {{"channel", midiAdded.at("channel").at("id")}, {"midiPort", "ghost/out/X"}});
+	app.call("channel.set", {{"channel", midiAdded.at("channel").at("id")}, {"device", "Gone"}});
+	const Json otherMidi = add({{"type", "midi"}, {"name", "Jack"}});
+	const uint64_t secondMidi = otherMidi.at("track").at("id").get<uint64_t>();
+	app.call("channel.set", {{"channel", otherMidi.at("channel").at("id")}, {"device", "Rack"}});
+	app.call("channel.set", {{"channel", otherMidi.at("channel").at("id")}, {"program", 3}});
+	add({{"type", "folder"}, {"name", "Group"}, {"groupChannel", true}});
+	add({{"type", "tempo"}});
+	const uint64_t marker = add({{"type", "marker"}}).at("track").at("id").get<uint64_t>();
+	app.call("marker.add", {{"track", marker}, {"position", 0}, {"name", "Intro"}});
+	const uint64_t ruler = add({{"type", "ruler"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t signature = add({{"type", "signature"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t chord = add({{"type", "chord"}}).at("track").at("id").get<uint64_t>();
+	add({{"type", "transpose"}});
+	const uint64_t arranger = add({{"type", "arranger"}}).at("track").at("id").get<uint64_t>();
+	app.call("arranger.add", {{"position", 0}, {"end", 4 * g_quarter}});
+	app.call("arranger.addChain", {{"name", "Short"}});
+	app.call("trackVersion.add", {{"tracks", Json::array({audio})}});
+	const Json slot =
+		app.call("plugin.insert", {{"channel", audioChannel}, {"plugin", "builtin:gainPan"}}).at("slot").at("id");
+	app.call(
+		"automationLane.add", {{"track", audio}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}}}});
+	REQUIRE(app.waitUntil([&] { return elements(app, "#track-list listitem").size() == 12; }));
+	app.appUi().trackList()->select({audio});
+	app.keys().run("track.toggleAutomationSelected", Json::object(), app.main(), nullptr);
+	app.shell().step(std::chrono::milliseconds(0));
+
+	const auto selectOptions = [&app](const std::string& selector)
+	{
+		const Json found = elements(app, selector);
+		return found.empty() ? Json::array() : found.at(0).value("options", Json::array());
+	};
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return !elements(app, row(audio) + " .automation-row").empty() &&
+				selectOptions(row(instrument) + " select[control=program]").size() == 3 &&
+				selectOptions(row(signature) + " select[control=signatureOptions]").size() == 7 &&
+				selectOptions(row(ruler) + " select[control=timeFormat]").size() == 5 &&
+				selectOptions(row(marker) + " select[control=markerLocate]").size() == 2 &&
+				selectOptions(row(chord) + " select[control=chordAudition]").size() >= 2 &&
+				selectOptions(row(arranger) + " select[control=arrangerChain]").size() >= 2 &&
+				selectOptions(row(midi) + " select[control=output]").size() >= 4;
+		}));
+	app.shell().step(std::chrono::milliseconds(0));
+
+	const auto audit = [&app](const std::string& selector)
+	{
+		const Json found = app.ui().dom(std::nullopt, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector << ": " << found.dump());
+		CHECK(found.at(0).at("visible") == true);
+		CHECK(test::translatedTree(found.at(0)));
+	};
+	audit("#track-list");
+
+	// The options with names beside fixed entries: the names are user data, the fixed entries translated.
+	const auto option = [&app](const std::string& selector, const std::string& value) -> Json
+	{
+		const Json found = elements(app, selector);
+		if (found.empty())
+			return {};
+		for (const Json& each : found.at(0).value("options", Json::array()))
+			if (each.at("value") == value)
+				return each;
+		return {};
+	};
+	const std::string output = row(midi) + " select[control=output]";
+	CHECK(option(output, "0").value("text", std::string()) == ui::pseudoLocalize("Not Connected"));
+	CHECK(option(output, "ghost/out/X").value("userData", false));
+	CHECK(option(output, "device:Rack").value("userData", false));
+	CHECK(option(output, "device:Gone").value("userData", false));
+	CHECK(option(output, "device:Rack").value("text", std::string()) ==
+		app.appUi().strings().text("trackList.outputDevice", {{"name", "Rack"}}));
+	CHECK(option(output, "device:Gone").value("text", std::string()) ==
+		app.appUi().strings().text("trackList.outputNotInstalled", {{"name", "Gone"}}));
+	CHECK(option(output, "ghost/out/X").value("text", std::string()) ==
+		app.appUi().strings().text("trackList.outputUnavailable", {{"name", "ghost/out/X"}}));
+	CHECK(test::selectedOption(app, row(instrument) + " select[control=program]") == ui::pseudoLocalize("No Program"));
+	CHECK(test::selectedOption(app, row(secondMidi) + " select[control=program]") ==
+		app.appUi().strings().text("midiDevices.program", {{"program", "4"}}));
+	CHECK(test::selectedOption(app, row(signature) + " select[control=signatureOptions]") ==
+		ui::pseudoLocalize("Options"));
+
+	// The Switch Presets menu without and with a user preset.
+	const auto click = [&app](const std::string& selector)
+	{
+		app.ui().click(std::nullopt, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	click("#switch-track-presets");
+	REQUIRE(app.waitUntil([&] { return !elements(app, "#track-presets-menu menuitem[disabled]").empty(); }));
+	audit("#track-presets-menu");
+	CHECK(elements(app, "#track-presets-menu menuitem[disabled]").at(0).value("text", std::string()) ==
+		ui::pseudoLocalize("No Presets"));
+	app.ui().key(std::nullopt, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+	app.call("settings.set", {{"key", "ui.trackControlPresets"}, {"value", {{"Mine", Json::object()}}}});
+	app.shell().step(std::chrono::milliseconds(0));
+	click("#switch-track-presets");
+	REQUIRE(app.waitUntil([&] { return !elements(app, "#track-presets-menu menuitem[preset=Mine]").empty(); }));
+	audit("#track-presets-menu");
+	CHECK(elements(app, "#track-presets-menu menuitem[preset=Mine]").at(0).at("attributes").contains("data-i18n-user"));
+	app.ui().key(std::nullopt, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+
+	// The automation parameter selector, with its user parameter name and the plugin's group in its own span.
+	click(row(audio) + " .automation-parameter");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, "#automation-parameter-menu");
+			return !found.empty() && found.at(0).at("visible").get<bool>();
+		}));
+	audit("#automation-parameter-menu");
+	const Json search = elements(app, "#automation-parameter-menu .automation-search");
+	REQUIRE(search.size() == 1);
+	CHECK(search.at(0).at("attributes").value("placeholder", std::string()) == ui::pseudoLocalize("Search"));
+	CHECK(!elements(app, "#automation-parameter-menu menuitem[automation-function=onlyPlugin]").empty());
+	app.ui().key(std::nullopt, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+
+	// The undo steps the track list names itself.
+	const auto lastAction = [&app]
+	{
+		const Json history = app.call("history.get");
+		return history.at("steps").at(history.at("position").get<size_t>() - 1).at("action").get<std::string>();
+	};
+	for (const auto& [action, text] :
+		{std::pair{"track.muteSelected", "Mute Tracks"}, std::pair{"track.soloSelected", "Solo Tracks"},
+			std::pair{"track.recordEnableSelected", "Record Enable Tracks"},
+			std::pair{"track.monitorSelected", "Monitor Tracks"},
+			std::pair{"track.writeSelected", "Write Automation of Tracks"}})
+	{
+		INFO(action);
+		const int64_t before = app.call("history.get").at("position").get<int64_t>();
+		app.keys().run(action, Json::object(), app.main(), nullptr);
+		REQUIRE(app.waitUntil([&] { return app.call("history.get").at("position").get<int64_t>() == before + 1; }));
+		CHECK(lastAction() == ui::pseudoLocalize(text));
+	}
 }

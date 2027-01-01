@@ -17,6 +17,7 @@
 #include "engine/midi/controllerlanes.h"
 #include "engine/midi/drummaps.h"
 #include "engine/midi/quantizesettings.h"
+#include "engine/midi/trackloop.h"
 
 #include <algorithm>
 #include <array>
@@ -51,9 +52,14 @@ namespace gnubase::engine
 			uint64_t project = 0; // the project it belongs to (ProjectModel::openedRevision)
 			std::vector<ObjectId> parts;
 			// Whether editor.changed last announced it open, and its parts: parts keeps removed ones, and an in-place
-			// editor stays open with its removed track, as they come back with an undo.
+			// editor stays open with its removed track, as they come back with an undo. announcedEventSelection is
+			// the audio part editor's selection as last announced, so that removing one of its events announces the
+			// view too.
 			bool announcedOpen = false;
 			std::vector<ObjectId> announced;
+			std::vector<ObjectId> announcedEventSelection;
+			uint64_t announcedNames = 0;       // Project::noteNamesRevision: the sounds a view's soundsInUse comes from
+			uint64_t announcedExpressions = 0; // Project::noteExpressionsRevision: the instrument's own expressions
 			ObjectId activePart = 0;
 			std::string editingMode = "allParts";
 			bool keepContents = false;
@@ -81,10 +87,16 @@ namespace gnubase::engine
 			bool reverseSounds = false;
 			std::string visibleSounds = "all";
 			bool soloInstrument = false;
-			// The audio part editor's Solo Editor and its mode (p. 693): allParts, or editingMode to follow the
-			// part editing mode.
+			// Solo Editor and its mode (pp. 693, 1191), not of the pattern editor: allParts, or editingMode to follow
+			// the part editing mode.
 			bool soloEditor = false;
 			std::string soloEditorMode = "allParts";
+			bool recordInEditor = false; // Record in Editor (p. 1191), of the MIDI editors but the pattern editor
+			// Independent Track Loop (pp. 1142, 1246), of the key, drum and list editor: its start and end in project
+			// ticks, none yet while both are 0.
+			bool trackLoop = false;
+			time::Ticks trackLoopStart = 0;
+			time::Ticks trackLoopEnd = 0;
 			bool showNoteLength = false;
 			std::string gridType = "quantize"; // the drum editor's grid (p. 1227): quantize, zoom (Adapt to Zoom), or
 											   // drumMap: the sounds' snap
@@ -97,6 +109,7 @@ namespace gnubase::engine
 			std::set<int> collapsedGroups;
 			bool autoSelectControllers = false;
 			bool acousticFeedback = false;        // Acoustic Feedback (pp. 1192, 1259)
+			bool snap = true;                     // the key and drum editor's Snap (p. 1141)
 			bool indicateTranspositions = false;  // Indicate Transpositions (pp. 419, 1260)
 			std::string eventColors = "velocity"; // the Event Colors menu (pp. 1133-1134), as eventColorsSchema
 			// The list editor's Set up Window Layout (pp. 1244, 1249-1250): its filters bar, value display and status
@@ -107,6 +120,9 @@ namespace gnubase::engine
 			// The ruler's time format (pp. 1132, 69): "project" follows the project's primary time format, else one
 			// of g_rulerTimeFormats.
 			std::string timeFormat = "project";
+			// Show Part Borders (#2900, p. 1143): the key and drum editors' state, and the list editor's.
+			bool partBorders = true;
+			bool listPartBorders = false;
 			int lanesHeight = 0; // the lane list's height in dp that the divider set (p. 1158), 0: the stylesheet's
 			std::vector<std::pair<ObjectId, ObjectId>> controllerSelection; // each a part and a controller event of it
 			// The attributes selected of selected notes on the Articulations lane (#1688, p. 1289), by part and note;
@@ -119,6 +135,9 @@ namespace gnubase::engine
 			bool showExpression = false;
 			bool expressionDoubleClick = false;
 			std::string expressionType = "tuning";
+			// The expression editor's One-Shot Mode and Horizontal Snap controls (p. 1309).
+			bool expressionOneShot = false;
+			bool expressionHorizontalSnap = false;
 		};
 
 		using Views = std::map<std::string, EditorView>;
@@ -359,27 +378,26 @@ namespace gnubase::engine
 			return view;
 		}
 
-		// Show Drum Sounds in Use by Instrument (#1493, p. 1234): the pitches of the track's drum sounds whose pads its
-		// instrument plays, the built-in drum machine of a drum track or of the instrument track a MIDI track plays to,
-		// through the track's drum map's O-notes; null for an instrument that can't tell.
+		// Show Drum Sounds in Use by Instrument (#1493, p. 1234): the pitches of the track's drum sounds that its
+		// instrument plays (instrumentSounds), through the track's drum map's O-notes; null for an instrument that
+		// can't tell.
 		Json soundsInUse(const Project& project, ObjectId track)
 		{
-			const Channel* drums = playedDrums(project, track);
-			if (drums == nullptr)
+			const std::optional<InstrumentSounds> instrument = instrumentSounds(project, track);
+			if (!instrument)
 				return nullptr;
-			const std::vector<int> pads = playingDrumPads(*drums);
 			const DrumMap* map = midi::drumMapOf(project, track);
 			Json pitches = Json::array();
 			for (int pitch = 0; pitch < g_drumSounds; ++pitch)
-				if (std::binary_search(pads.begin(), pads.end(),
-						map != nullptr ? int{map->sounds.at(static_cast<size_t>(pitch)).oNote} : pitch))
+				if (instrument->names.count(
+						map != nullptr ? int{map->sounds.at(static_cast<size_t>(pitch)).oNote} : pitch) != 0)
 					pitches.push_back(pitch);
 			return pitches;
 		}
 
 		// The names of the track's drum sounds by pitch (p. 1239), as the editors show them: its drum map's, else by
-		// its name list, General MIDI's with GM Default, with the pads' names (#1838) those of the pads that play
-		// something on the drum machine it plays, or with the device's the patch names of the MIDI device it plays
+		// its name list, General MIDI's with GM Default, with the pads' names (#1838) those of the sounds of the
+		// instrument it plays (instrumentSounds), or with the device's the patch names of the MIDI device it plays
 		// through; null for none.
 		Json soundNames(const Project& project, ObjectId track, CommandContext& context)
 		{
@@ -389,15 +407,13 @@ namespace gnubase::engine
 			{
 				const auto found = project.trackById.find(track);
 				const std::string list = found == project.trackById.end() ? "none" : found->second.nameList;
-				const Channel* drums = list == "pads" ? playedDrums(project, track) : nullptr;
-				if (drums != nullptr)
+				if (const auto instrument = list == "pads" ? instrumentSounds(project, track) : std::nullopt)
 				{
 					Json names = Json::array();
 					for (int pitch = 0; pitch < g_drumSounds; ++pitch)
 						names.push_back("");
-					for (const int pad : playingDrumPads(*drums))
-						if (pad < g_drumSounds)
-							names[static_cast<size_t>(pad)] = drumPadName(project, *drums, pad);
+					for (const auto& [pitch, name] : instrument->names)
+						names.at(static_cast<size_t>(pitch)) = name;
 					return names;
 				}
 				if (list == "device" && found != project.trackById.end())
@@ -476,6 +492,36 @@ namespace gnubase::engine
 			return parts;
 		}
 
+		// The note expressions the instruments of the view's tracks list of their own (#1516): what the key editor's
+		// Parameter Selection and expression lanes can choose besides the common and MIDI kinds, in track order.
+		Json pluginExpressions(const Project& project, const EditorView& view)
+		{
+			Json list = Json::array();
+			std::set<uint32_t> seen;
+			for (const ObjectId partId : view.parts)
+			{
+				const auto part = project.midiParts.find(partId);
+				if (part == project.midiParts.end())
+					continue;
+				const auto track = project.trackById.find(part->second.track);
+				if (track == project.trackById.end())
+					continue;
+				auto channel = project.channels.find(track->second.channel);
+				if (channel != project.channels.end() && channel->second.format == ChannelFormat::None)
+					channel = project.channels.find(channel->second.output);
+				if (channel == project.channels.end() || channel->second.instrument.empty())
+					continue;
+				const auto found = project.instrumentNoteExpressions.find(channel->first);
+				if (found == project.instrumentNoteExpressions.end() ||
+					found->second.plugin != channel->second.instrument)
+					continue;
+				for (const plugin::NoteExpressionInfo& each : found->second.expressions)
+					if (each.id >= plugin::g_firstPluginExpression && seen.insert(each.id).second)
+						list.push_back(noteExpressionJson(each));
+			}
+			return list;
+		}
+
 		Json viewJson(
 			const Project& project, const std::string& editor, const EditorView& view, CommandContext& context)
 		{
@@ -512,16 +558,22 @@ namespace gnubase::engine
 				{"visibleSounds", view.visibleSounds}, {"soundsInUse", soundsInUse(project, activeTrack)},
 				{"soundNames", soundNames(project, activeTrack, context)}, {"soloInstrument", view.soloInstrument},
 				{"soloEditor", view.soloEditor}, {"soloEditorMode", view.soloEditorMode},
+				{"recordInEditor", view.recordInEditor}, {"trackLoop", view.trackLoop},
+				{"trackLoopStart", view.trackLoopStart}, {"trackLoopEnd", view.trackLoopEnd},
 				{"showNoteLength", view.showNoteLength}, {"gridType", view.gridType}, {"lanes", lanes},
 				{"showLanes", view.showLanes}, {"soundSlotsLane", view.soundSlotsLane},
 				{"collapsedGroups", view.collapsedGroups}, {"autoSelectControllers", view.autoSelectControllers},
 				{"controllerSelection", controllerSelection}, {"eventSelection", view.eventSelection},
 				{"showExpression", view.showExpression}, {"expressionDoubleClick", view.expressionDoubleClick},
-				{"expressionType", view.expressionType}, {"acousticFeedback", view.acousticFeedback},
-				{"eventColors", view.eventColors}, {"indicateTranspositions", view.indicateTranspositions},
+				{"expressionType", view.expressionType}, {"expressionOneShot", view.expressionOneShot},
+				{"expressionHorizontalSnap", view.expressionHorizontalSnap},
+				{"noteExpressions", pluginExpressions(project, view)}, {"acousticFeedback", view.acousticFeedback},
+				{"snap", view.snap}, {"eventColors", view.eventColors},
+				{"indicateTranspositions", view.indicateTranspositions},
 				{"transpositions", transpositions(project, view)}, {"showFilters", view.showFilters},
 				{"showValueDisplay", view.showValueDisplay}, {"showStatusLine", view.showStatusLine},
-				{"timeFormat", view.timeFormat}, {"lanesHeight", view.lanesHeight}};
+				{"timeFormat", view.timeFormat}, {"lanesHeight", view.lanesHeight},
+				{"showPartBorders", view.content == "list" ? view.listPartBorders : view.partBorders}};
 		}
 
 		// The controller events in the ranges of the selected notes, from a note's start to its end (p. 1188).
@@ -602,16 +654,18 @@ namespace gnubase::engine
 			return notes;
 		}
 
-		// Solo Editor (p. 693): the audio parts of the open audio part editors that have it on, with the parts that
-		// the editor shows or, in its editing mode, the editable ones; none (not an empty list) while no editor
-		// soloes. Like soloNotes, the stored view rules out the others before current() copies one.
-		std::optional<std::vector<ObjectId>> soloParts(const Views& views, const ProjectModel& model)
+		// Solo Editor (pp. 693, 1191): the parts of the open editors that have it on, those that the editor shows or,
+		// in its editing mode, the editable ones; none (not an empty list) while no editor soloes. The pattern editor
+		// has no such button and soloes nothing. Suspended (editor.suspend), the MIDI editors don't. Like soloNotes,
+		// the stored view rules out the others before current() copies one.
+		std::optional<std::vector<ObjectId>> soloParts(const Views& views, const ProjectModel& model, bool suspended)
 		{
 			std::optional<std::vector<ObjectId>> parts;
+			const auto soloes = [suspended](const EditorView& view)
+			{ return view.open && view.soloEditor && view.content != "pattern" && (!suspended || showsAudio(view)); };
 			for (const auto& [name, stored] : views)
-				if (stored.open && stored.content == "audioPart" && stored.soloEditor)
-					if (const EditorView view = current(views, model, name);
-						view.open && view.content == "audioPart" && view.soloEditor)
+				if (soloes(stored))
+					if (const EditorView view = current(views, model, name); soloes(view))
 					{
 						const std::vector<ObjectId> soloed =
 							view.soloEditorMode == "allParts" ? view.parts : editableParts(model.project(), view);
@@ -625,6 +679,84 @@ namespace gnubase::engine
 				parts->erase(std::unique(parts->begin(), parts->end()), parts->end());
 			}
 			return parts;
+		}
+
+		// The loops of the open editors that have Independent Track Loop on: they stop with the button or the editor
+		// (p. 701).
+		std::vector<TrackLoop> trackLoops(const Views& views, const ProjectModel& model)
+		{
+			std::vector<TrackLoop> loops;
+			const auto looping = [](const EditorView& view)
+			{ return view.open && view.trackLoop && view.content != "pattern"; };
+			for (const auto& [name, stored] : views)
+				if (looping(stored))
+					if (const EditorView view = current(views, model, name); looping(view))
+						loops.push_back({view.parts, view.trackLoopStart, view.trackLoopEnd});
+			return loops;
+		}
+
+		// Record in Editor (pp. 349-350, 1191): the active MIDI parts of the open editors that have it on, the editor
+		// window's first, then the lower zone's; none while they are suspended (editor.suspend).
+		std::vector<ObjectId> recordParts(const Views& views, const ProjectModel& model, bool suspended)
+		{
+			std::vector<ObjectId> parts;
+			if (suspended)
+				return parts;
+			const auto records = [](const EditorView& view)
+			{ return view.open && view.recordInEditor && view.content != "pattern" && !showsAudio(view); };
+			for (auto stored = views.rbegin(); stored != views.rend(); ++stored) // inPlace:, lower, window by name
+				if (records(stored->second))
+					if (const EditorView view = current(views, model, stored->first);
+						records(view) && view.activePart != 0)
+						parts.push_back(view.activePart);
+			return parts;
+		}
+
+		// editor.set's trackLoop, trackLoopStart and trackLoopEnd: a loop that is turned on before it has a range gets
+		// the active part's, and a start given alone at or after the end moves the end along, as an end at or before
+		// the start does the start.
+		void setTrackLoop(const Project& project, const Json& parameters, EditorView& view)
+		{
+			view.trackLoop = parameters.value("trackLoop", view.trackLoop);
+			const bool start = parameters.contains("trackLoopStart");
+			const bool end = parameters.contains("trackLoopEnd");
+			const time::Ticks length = view.trackLoopEnd - view.trackLoopStart;
+			if (start)
+				view.trackLoopStart = parameters.at("trackLoopStart").get<time::Ticks>();
+			if (end)
+				view.trackLoopEnd = parameters.at("trackLoopEnd").get<time::Ticks>();
+			if (start != end && view.trackLoopEnd <= view.trackLoopStart)
+			{
+				if (start)
+					view.trackLoopEnd = view.trackLoopStart + std::max(length, time::Ticks{time::g_ticksPerQuarter});
+				else
+					view.trackLoopStart = std::max<time::Ticks>(
+						0, view.trackLoopEnd - std::max(length, time::Ticks{time::g_ticksPerQuarter}));
+			}
+			if (view.trackLoop && view.trackLoopEnd == view.trackLoopStart)
+			{
+				std::optional<time::Position> position;
+				int64_t partLength = 0;
+				if (const auto part = project.midiParts.find(view.activePart); part != project.midiParts.end())
+				{
+					position = part->second.position;
+					partLength = part->second.length;
+				}
+				else if (const auto audio = project.audioParts.find(view.activePart); audio != project.audioParts.end())
+				{
+					position = audio->second.position;
+					partLength = audio->second.length;
+				}
+				if (position)
+				{
+					view.trackLoopStart = time::toTicks(*position, project.tempo, project.sampleRate);
+					view.trackLoopEnd = time::toTicks(time::Position{position->base, position->value + partLength},
+						project.tempo, project.sampleRate);
+				}
+			}
+			require(
+				!(start || end || view.trackLoop) || view.trackLoopEnd - view.trackLoopStart >= midi::g_minTrackLoop,
+				"the track loop must be at least " + std::to_string(midi::g_minTrackLoop) + " ticks long");
 		}
 
 		// The tracks whose in-place editors are open, in the track list's order.
@@ -648,8 +780,8 @@ namespace gnubase::engine
 			return std::find(items.begin(), items.end(), item) != items.end();
 		}
 
-		// The Visibility tab can't show a track hidden in the project window, or a track or folder that holds locked
-		// events or parts (p. 1151).
+		// The Visibility tab can't show a track hidden in the project window, or a track or folder that is locked or
+		// holds locked tracks, events or parts (p. 1151). A group or effect track has no events to lock.
 		void requireShowable(const Project& project, ObjectId track, const std::vector<ObjectId>& hidden)
 		{
 			const std::string name = "track " + std::to_string(track);
@@ -668,6 +800,9 @@ namespace gnubase::engine
 				return std::any_of(items.begin(), items.end(),
 					[&inside](const auto& item) { return item.second.lock && inside(item.second.track); });
 			};
+			require(std::none_of(project.trackById.begin(), project.trackById.end(), [&inside](const auto& entry)
+						{ return entry.second.lock && hasVersions(entry.second.type) && inside(entry.first); }),
+				name + " is locked or holds a locked track");
 			require(!locked(project.midiParts) && !locked(project.audioParts) && !locked(project.audioEvents),
 				name + " holds locked events or parts");
 		}
@@ -802,11 +937,14 @@ namespace gnubase::engine
 	{
 		auto views = std::make_shared<Views>();
 		auto live = std::make_shared<LiveInput>();
+		auto suspended = std::make_shared<bool>(false); // editor.suspend
 		model.setSoloNotesSource([views, &model] { return soloNotes(*views, model); });
-		model.setSoloPartsSource([views, &model] { return soloParts(*views, model); });
+		model.setSoloPartsSource([views, suspended, &model] { return soloParts(*views, model, *suspended); });
+		model.setTrackLoopsSource([views, &model] { return trackLoops(*views, model); });
+		model.setRecordPartsSource([views, suspended, &model] { return recordParts(*views, model, *suspended); });
 		// A change of the project that changes an open editor's parts (removes or adds them, brings them back or
-		// orders them anew) or closes it, as a new project does, announces the editor's view, so that clients that
-		// follow events learn of it (#625).
+		// orders them anew) or closes it, as a new project does, or the keys a plugin instrument names, announces the
+		// editor's view, so that clients that follow events learn of it (#625).
 		model.setChangeFollower(
 			[views, &model](CommandContext& context)
 			{
@@ -815,12 +953,19 @@ namespace gnubase::engine
 					if (!stored.open)
 						continue;
 					const EditorView view = current(*views, model, editor);
-					if (view.open == stored.announcedOpen && view.parts == stored.announced)
+					const uint64_t names = model.project().noteNamesRevision;
+					const uint64_t expressions = model.project().noteExpressionsRevision;
+					if (view.open == stored.announcedOpen && view.parts == stored.announced &&
+						view.eventSelection == stored.announcedEventSelection && names == stored.announcedNames &&
+						expressions == stored.announcedExpressions)
 						continue;
 					if (stored.project != model.openedRevision())
 						stored = view; // another project
 					stored.announcedOpen = view.open;
 					stored.announced = view.parts;
+					stored.announcedEventSelection = view.eventSelection;
+					stored.announcedNames = names;
+					stored.announcedExpressions = expressions;
 					context.emit("editor.changed", viewJson(model.project(), editor, view, context));
 				}
 			});
@@ -843,7 +988,7 @@ namespace gnubase::engine
 		timeFormats.insert(timeFormats.end(), g_rulerTimeFormats.begin(), g_rulerTimeFormats.end());
 		const Json timeFormatSchema = {{"type", "string"}, {"enum", std::move(timeFormats)}};
 		const Json lanesHeightSchema = {{"type", "integer"}, {"minimum", 0}, {"maximum", 4000}};
-		const Json expressionTypeSchema = {{"type", "string"}, {"enum", g_pointExpressionNames}};
+		const Json expressionType = expressionTypeSchema();
 		const Json selectionSchema = {{"type", "array"},
 			{"items",
 				{{"type", "object"}, {"additionalProperties", false}, {"required", {"part", "note"}},
@@ -871,6 +1016,7 @@ namespace gnubase::engine
 		const Json rangeSchema = {{"type", {"object", "null"}},
 			{"properties", {{"start", idSchema}, {"end", idSchema}}}, {"required", {"start", "end"}},
 			{"additionalProperties", false}};
+		const Json loopSchema = {{"type", "integer"}, {"minimum", 0}, {"maximum", int64_t{1} << 48}};
 		const Json soloModeSchema = {{"type", "string"}, {"enum", {"allParts", "editingMode"}}};
 		const Json keyEditorSchema = {{"content", contentSchema}, {"controllerSelection", controllerSelectionSchema},
 			{"eventSelection", idsSchema}, {"selection", selectionSchema}, {"range", rangeSchema},
@@ -880,11 +1026,15 @@ namespace gnubase::engine
 			{"lanes", lanesSchema}, {"showLanes", boolean}, {"soundSlotsLane", boolean},
 			{"collapsedGroups", groupsSchema}, {"autoSelectControllers", boolean}, {"pitchVisibility", boolean},
 			{"reverseSounds", boolean}, {"visibleSounds", visibleSoundsSchema}, {"soloInstrument", boolean},
-			{"soloEditor", boolean}, {"soloEditorMode", soloModeSchema}, {"showNoteLength", boolean},
-			{"gridType", gridTypeSchema}, {"showExpression", boolean}, {"expressionDoubleClick", boolean},
-			{"expressionType", expressionTypeSchema}, {"acousticFeedback", boolean}, {"eventColors", eventColorsSchema},
-			{"indicateTranspositions", boolean}, {"showFilters", boolean}, {"showValueDisplay", boolean},
-			{"showStatusLine", boolean}, {"timeFormat", timeFormatSchema}, {"lanesHeight", lanesHeightSchema}};
+			{"soloEditor", boolean}, {"soloEditorMode", soloModeSchema}, {"recordInEditor", boolean},
+			{"trackLoop", boolean}, {"trackLoopStart", loopSchema}, {"trackLoopEnd", loopSchema},
+			{"showNoteLength", boolean}, {"gridType", gridTypeSchema}, {"showExpression", boolean},
+			{"expressionDoubleClick", boolean}, {"expressionType", expressionType}, {"expressionOneShot", boolean},
+			{"expressionHorizontalSnap", boolean},
+			{"noteExpressions", {{"type", "array"}, {"items", noteExpressionSchema()}}}, {"acousticFeedback", boolean},
+			{"snap", boolean}, {"eventColors", eventColorsSchema}, {"indicateTranspositions", boolean},
+			{"showFilters", boolean}, {"showValueDisplay", boolean}, {"showStatusLine", boolean},
+			{"timeFormat", timeFormatSchema}, {"lanesHeight", lanesHeightSchema}, {"showPartBorders", boolean}};
 		Json viewSchema = {{"type", "object"},
 			{"properties",
 				{{"editor", editorSchema}, {"open", {{"type", "boolean"}}}, {"parts", idsSchema},
@@ -895,11 +1045,13 @@ namespace gnubase::engine
 					"globalTracks", "selection", "range", "stepInput", "midiInput", "stepPosition", "moveInsert",
 					"recordPitch", "recordVelocity", "recordReleaseVelocity", "keepNotes", "insertVelocity",
 					"lengthQuantize", "content", "pitchVisibility", "reverseSounds", "visibleSounds", "soundsInUse",
-					"soundNames", "soloInstrument", "soloEditor", "soloEditorMode", "showNoteLength", "gridType",
-					"lanes", "showLanes", "soundSlotsLane", "collapsedGroups", "autoSelectControllers",
-					"controllerSelection", "eventSelection", "showExpression", "expressionDoubleClick",
-					"expressionType", "acousticFeedback", "eventColors", "indicateTranspositions", "transpositions",
-					"showFilters", "showValueDisplay", "showStatusLine", "timeFormat", "lanesHeight"}}};
+					"soundNames", "soloInstrument", "soloEditor", "soloEditorMode", "recordInEditor", "trackLoop",
+					"trackLoopStart", "trackLoopEnd", "showNoteLength", "gridType", "lanes", "showLanes",
+					"soundSlotsLane", "collapsedGroups", "autoSelectControllers", "controllerSelection",
+					"eventSelection", "showExpression", "expressionDoubleClick", "expressionType", "expressionOneShot",
+					"expressionHorizontalSnap", "noteExpressions", "acousticFeedback", "snap", "eventColors",
+					"indicateTranspositions", "transpositions", "showFilters", "showValueDisplay", "showStatusLine",
+					"timeFormat", "lanesHeight", "showPartBorders"}}};
 		viewSchema["properties"].update(keyEditorSchema);
 		viewSchema["properties"]["soundsInUse"] = {{"type", {"array", "null"}}, {"items", idSchema}};
 		const Json integer = {{"type", "integer"}};
@@ -937,12 +1089,14 @@ namespace gnubase::engine
 			"editor's: pitchVisibility (Pitch Visibility On/Off) applies its options reverseSounds, the drum sound "
 			"list from the bottom, and visibleSounds, all, withEvents for only the sounds that the parts have notes "
 			"of, or inUse for only soundsInUse (pp. 1223-1224, 1234): the pitches of the active track's drum sounds "
-			"(through its drum map's O-notes) whose pads its instrument plays, the built-in drum machine of a drum "
-			"track (drum.create) or of the instrument track a MIDI track plays to, null for an instrument that can't "
-			"tell; with inUse the selection leaves out the notes of the sounds it hides. soundNames: the names of the "
+			"(through its drum map's O-notes) that its instrument plays, its own or the one a MIDI track plays to: "
+			"the built-in drum machine's pads that play something or the keys a plugin instrument names, null for an "
+			"instrument that can't tell; with inUse the selection leaves out the notes of the sounds it hides. "
+			"soundNames: the names of the "
 			"active track's drum sounds by pitch (p. 1239), its drum map's, else by its name list (track.set "
-			"nameList), General MIDI's with gm, with pads the names of the pads that play something on the drum "
-			"machine it plays, with device the patch names of the MIDI device the track plays through, by program "
+			"nameList), General MIDI's with gm, with pads the names of the drum machine's pads that play "
+			"something or of the keys a plugin instrument names, with device the patch names of the MIDI device the "
+			"track plays through, by program "
 			"from the bank its MIDI channel is assigned else all banks, empty strings for the other pitches, else "
 			"null; the editors show them. "
 			"soloInstrument (Solo Instrument, "
@@ -957,14 +1111,28 @@ namespace gnubase::engine
 			"controllerSelection, the "
 			"list editor's selected controller events, each {part, controller}, of the editable parts. Audio parts "
 			"show in the audio part editor (content audioPart, pp. 692-702), whose eventSelection is the selected "
-			"audio events of the editable parts, and whose soloEditor (Solo Editor, p. 693) plays, of the audio "
-			"tracks, "
-			"only the events of its parts while it is open: all parts it shows with soloEditorMode allParts, the "
-			"editable ones with editingMode. The controller lanes' (pp. "
+			"audio events of the editable parts. soloEditor (Solo Editor, pp. 693, 1191) plays only the editor's "
+			"parts while it is open, through their tracks, without changing the tracks' solo states: all parts it "
+			"shows with soloEditorMode allParts, the editable ones with editingMode; the audio part editor's leaves "
+			"MIDI playing, several editors solo their parts together, and the pattern editor soloes nothing. "
+			"recordInEditor "
+			"(Record in Editor, pp. 349-350, 1191), of the key, drum and list editor: while the editor is open, a "
+			"recording of the active part's track with the MIDI record mode merge or replace (transport.set) goes into "
+			"the active part, which grows to hold it (recording.add's part); of several editors with parts of one "
+			"track the editor window's counts, then the lower zone's. trackLoop "
+			"(Independent Track Loop, pp. 697, 700-701, 1142), of the key, drum, list and audio part editor: while the "
+			"editor is open, the events that its parts have (MIDI notes and controller events, or audio events) from "
+			"trackLoopStart to trackLoopEnd, project ticks, play again and again from there on, up to the project's "
+			"length, whatever playback does on other tracks, and start anew with each cycle of the project; its parts' "
+			"events after the loop don't play. Turned on without a range it takes the active part's, and a start or "
+			"end "
+			"given alone that passes the other moves it along. The "
+			"controller lanes' (pp. "
 			"1157-1188): lanes, from the top, each {type, number}: velocity, offVelocity, probability or "
 			"velocityVariance (the notes' play probability and velocity variance), or the controller events of a "
 			"type: controller (number is the controller), pitchBend, channelPressure, polyPressure (number is the "
-			"pitch), program, registered or assignable (number is the RPN or NRPN, 0-16383), or articulations "
+			"pitch), program, registered or assignable (number is the RPN or NRPN, 0-16383), sysEx, dynamics (the "
+			"dynamics symbols, pp. 1177-1179), or articulations "
 			"(the directions and attributes of the track's articulation map, "
 			"articulationMap.add, pp. 1287-1289); showLanes, whether the controller display shows them; "
 			"soundSlotsLane, whether the Articulations lane shows its sound slots lane, and collapsedGroups, the "
@@ -974,9 +1142,17 @@ namespace gnubase::engine
 			"expression (pp. 1303-1313): showExpression shows the notes' expression over them, expressionDoubleClick "
 			"makes a double click on a note open the expression editor instead of deleting it, and expressionType is "
 			"the expression it edits: volume, pan, tuning, vibrato, expression, brightness, pressure, pitchBend, "
-			"aftertouch, polyPressure or a MIDI controller, cc0 to cc127. "
+			"aftertouch, polyPressure, a MIDI controller cc0 to cc127, or plugin<id> for a plugin's own expression "
+			"that noteExpressions lists. noteExpressions lists the own expressions of the instruments of the view's "
+			"tracks, with their names and ranges (#1516). expressionOneShot turns One-Shot Mode on (p. 1309): a click "
+			"with the draw tool sets a fixed value at the note's start instead of drawing a curve, and it is always on "
+			"for an expression that the plugin marks one-shot only. expressionHorizontalSnap turns Horizontal Snap on "
+			"(p. 1309): horizontal edits of points snap to the editor's grid. "
 			"acousticFeedback: the editor plays a note while it is moved or drawn, and a note whose velocity the "
-			"velocity lane edits (pp. 1192, 1259). eventColors, the events' colors (pp. 1133-1134): velocity (the "
+			"velocity lane edits (pp. 1192, 1259). snap (p. 1141, on at first): editing notes and controller events "
+			"in the key and drum editor snaps to their grid; it is the editor's own, not the project window's "
+			"(snap.set), which the in-place editors follow instead (p. 1261). "
+			"eventColors, the events' colors (pp. 1133-1134): velocity (the "
 			"default), pitch or channel, the color the user setting ui.eventColors gives each note's velocity range, "
 			"pitch class or channel; part, their part's color, its own or else its track's; gridMatch, the color "
 			"the user setting ui.eventColors gives the note's grid position, the cell within its bar when it starts on "
@@ -995,10 +1171,14 @@ namespace gnubase::engine
 			"and takes, such as the list editor's Start, End and Length columns and its status line's Mouse Time "
 			"Position (pp. 1250-1251) and the key editor's info line (p. 1199), are in it. lanesHeight is the "
 			"controller lanes' list's height in dp that a drag of the divider between the note display and the "
-			"lanes sets (p. 1158), 0 (the default) for the UI's own. View state: no "
+			"lanes sets (p. 1158), 0 (the default) for the UI's own. showPartBorders (Show Part Borders, p. 1143) "
+			"shows "
+			"the active part's start and end, which a drag moves (event.resize), and dims the time outside it: on at "
+			"first in the key and drum editors, which share it, and off in the list editor. View state: no "
 			"undo steps, not saved, and a new or loaded project closes the editors. An edit, undo or redo that "
-			"changes an open editor's parts (removes, adds, brings back or reorders them) or closes it, and a "
-			"project that closes it, emit editor.changed with its view.";
+			"changes an open editor's parts (removes, adds, brings back or reorders them) or takes an event of the "
+			"audio part editor's selection away, or closes it, and a project that closes it, emit editor.changed with "
+			"its view.";
 		const auto editorOnly = [&](Json properties = Json::object())
 		{
 			properties["editor"] = editorSchema;
@@ -1015,6 +1195,9 @@ namespace gnubase::engine
 			dropUneditable(model.project(), stored);
 			stored.announcedOpen = stored.open;
 			stored.announced = ordered(model.project(), stored.parts);
+			stored.announcedEventSelection = stored.eventSelection;
+			stored.announcedNames = model.project().noteNamesRevision;
+			stored.announcedExpressions = model.project().noteExpressionsRevision;
 			Json result = viewJson(model.project(), editor, stored, context);
 			if (takesInput(stored) && !took)
 				live->editor = editor;
@@ -1084,7 +1267,8 @@ namespace gnubase::engine
 				"parts replaces its parts. Then the Visibility tab's changes: exclusive hides every track first, "
 				"showTracks shows every MIDI part of these tracks (all tracks in a folder), in the audio part editor "
 				"(content audioPart, also one given with it) every audio part, and activates the last; tracks hidden "
-				"in the project window (trackVisibility.set) and tracks or folders that hold locked events or parts "
+				"in the project window (trackVisibility.set) and tracks or folders that are locked or hold locked "
+				"events or parts "
 				"can't show, and a folder leaves out its hidden tracks. "
 				"hideTracks hides theirs; at least one part stays. activeTrack activates the track's first part shown, "
 				"activePart a part shown. editingMode (an in-place editor's allParts or activePart), keepContents and "
@@ -1109,15 +1293,17 @@ namespace gnubase::engine
 					{"keepNotes", boolean}, {"insertVelocity", {{"type", "number"}}},
 					{"lengthQuantize", {{"type", "string"}}}, {"content", contentSchema}, {"pitchVisibility", boolean},
 					{"reverseSounds", boolean}, {"visibleSounds", visibleSoundsSchema}, {"soloInstrument", boolean},
-					{"soloEditor", boolean}, {"soloEditorMode", soloModeSchema}, {"showNoteLength", boolean},
-					{"gridType", gridTypeSchema}, {"lanes", lanesSchema}, {"showLanes", boolean},
-					{"soundSlotsLane", boolean}, {"collapsedGroups", groupsSchema}, {"autoSelectControllers", boolean},
-					{"controllerSelection", controllerSelectionSchema}, {"eventSelection", idsSchema},
-					{"showExpression", boolean}, {"expressionDoubleClick", boolean},
-					{"expressionType", expressionTypeSchema}, {"acousticFeedback", boolean},
+					{"soloEditor", boolean}, {"soloEditorMode", soloModeSchema}, {"recordInEditor", boolean},
+					{"trackLoop", boolean}, {"trackLoopStart", loopSchema}, {"trackLoopEnd", loopSchema},
+					{"showNoteLength", boolean}, {"gridType", gridTypeSchema}, {"lanes", lanesSchema},
+					{"showLanes", boolean}, {"soundSlotsLane", boolean}, {"collapsedGroups", groupsSchema},
+					{"autoSelectControllers", boolean}, {"controllerSelection", controllerSelectionSchema},
+					{"eventSelection", idsSchema}, {"showExpression", boolean}, {"expressionDoubleClick", boolean},
+					{"expressionType", expressionType}, {"expressionOneShot", boolean},
+					{"expressionHorizontalSnap", boolean}, {"acousticFeedback", boolean}, {"snap", boolean},
 					{"eventColors", eventColorsSchema}, {"indicateTranspositions", boolean}, {"showFilters", boolean},
 					{"showValueDisplay", boolean}, {"showStatusLine", boolean}, {"timeFormat", timeFormatSchema},
-					{"lanesHeight", lanesHeightSchema}}),
+					{"lanesHeight", lanesHeightSchema}, {"showPartBorders", boolean}}),
 				viewSchema, false},
 			[views, &model, store](CommandContext& context)
 			{
@@ -1324,12 +1510,23 @@ namespace gnubase::engine
 				view.soloInstrument = parameters.value("soloInstrument", view.soloInstrument);
 				view.soloEditor = parameters.value("soloEditor", view.soloEditor);
 				view.soloEditorMode = parameters.value("soloEditorMode", view.soloEditorMode);
+				view.recordInEditor = parameters.value("recordInEditor", view.recordInEditor);
+				setTrackLoop(project, parameters, view);
 				view.showNoteLength = parameters.value("showNoteLength", view.showNoteLength);
 				view.gridType = parameters.value("gridType", view.gridType);
 				view.showExpression = parameters.value("showExpression", view.showExpression);
 				view.expressionDoubleClick = parameters.value("expressionDoubleClick", view.expressionDoubleClick);
-				view.expressionType = parameters.value("expressionType", view.expressionType);
+				view.expressionOneShot = parameters.value("expressionOneShot", view.expressionOneShot);
+				view.expressionHorizontalSnap =
+					parameters.value("expressionHorizontalSnap", view.expressionHorizontalSnap);
+				if (parameters.contains("expressionType"))
+				{
+					const std::string type = parameters.at("expressionType").get<std::string>();
+					require(expressionFromName(type).has_value(), "expressionType must be an expression's name");
+					view.expressionType = type;
+				}
 				view.acousticFeedback = parameters.value("acousticFeedback", view.acousticFeedback);
+				view.snap = parameters.value("snap", view.snap);
 				view.eventColors = parameters.value("eventColors", view.eventColors);
 				view.indicateTranspositions = parameters.value("indicateTranspositions", view.indicateTranspositions);
 				view.showFilters = parameters.value("showFilters", view.showFilters);
@@ -1337,6 +1534,8 @@ namespace gnubase::engine
 				view.showStatusLine = parameters.value("showStatusLine", view.showStatusLine);
 				view.timeFormat = parameters.value("timeFormat", view.timeFormat);
 				view.lanesHeight = parameters.value("lanesHeight", view.lanesHeight);
+				bool& borders = view.content == "list" ? view.listPartBorders : view.partBorders;
+				borders = parameters.value("showPartBorders", borders);
 				const bool autoSelectTurnsOn = parameters.value("autoSelectControllers", view.autoSelectControllers) &&
 					!view.autoSelectControllers;
 				if (parameters.contains("autoSelectControllers"))
@@ -1347,6 +1546,25 @@ namespace gnubase::engine
 					view.controllerSelection = controllersOfNotes(project, view);
 				}
 				return store(editor, view, context);
+			});
+
+		engine.registerCommand(
+			{"editor.suspend", 1,
+				"Whether Solo Editor and Record in Editor (editor.set soloEditor and recordInEditor) of the key, drum "
+				"and "
+				"list editors are suspended, not at first: with the user setting editing.soloRecordFollowFocus the UI "
+				"suspends them while the project window has the keyboard focus outside its lower zone and the in-place "
+				"editors ('Edit Solo'/'Record in MIDI Editors' Follow Focus, reference manual p. 1595). The views keep "
+				"the settings; the audio part editor "
+				"goes on soloing, and a recording that runs keeps the part it started with.",
+				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["suspended"],
+					"properties": {"suspended": {"type": "boolean"}}})"),
+				Json::object(), false},
+			[suspended, &model](CommandContext& context)
+			{
+				*suspended = context.parameters().at("suspended").get<bool>();
+				model.updateSoloNotes();
+				return Json::object();
 			});
 
 		engine.registerCommand(

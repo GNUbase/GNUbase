@@ -2,12 +2,17 @@
 #include "ui/chordpads.h"
 
 #include "platform/log.h"
+#include "ui/chordassistant.h"
 #include "ui/cursors.h"
+#include "ui/localization.h"
+#include "ui/rmlui.h"
+#include "ui/wheel.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
@@ -15,6 +20,8 @@
 #include <algorithm>
 #include <array>
 #include <functional>
+#include <initializer_list>
+#include <set>
 #include <utility>
 
 namespace gnubase::ui
@@ -43,13 +50,17 @@ namespace gnubase::ui
 			return degree == 1 || degree == 3 || degree == 6 || degree == 8 || degree == 10;
 		}
 
-		constexpr std::array<const char*, 12> g_noteNames = {
-			"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
-
-		// A MIDI note's name, middle C (60) is C3.
-		std::string noteName(int note)
+		std::string noteName(const StringTable& strings, int note)
 		{
-			return std::string(g_noteNames.at(static_cast<size_t>(note % 12))) + std::to_string((note / 12) - 2);
+			return strings.text(chordassistant::noteNameId(note % 12)) + std::to_string((note / 12) - 2);
+		}
+
+		widgets::Options noteNames(const StringTable& strings)
+		{
+			widgets::Options options;
+			for (int key = 0; key < 12; ++key)
+				options.emplace_back(std::to_string(key), strings.text(chordassistant::noteNameId(key)));
+			return options;
 		}
 
 		std::string encode(const std::string& text)
@@ -68,6 +79,19 @@ namespace gnubase::ui
 			const std::string rml = encode(text);
 			if (element != nullptr && element->GetInnerRML() != rml)
 				element->SetInnerRML(rml);
+		}
+
+		void setRml(Rml::Element* element, const std::string& rml)
+		{
+			if (element != nullptr && element->GetInnerRML() != rml)
+				element->SetInnerRML(rml);
+		}
+
+		bool builtInPreset(const std::string& value)
+		{
+			static constexpr std::array<const char*, 7> names = {
+				"major", "minor", "dorian", "phrygian", "lydian", "mixolydian", "locrian"};
+			return std::find(names.begin(), names.end(), value) != names.end();
 		}
 
 		// The checked attribute gives toggles the state class .checked.
@@ -117,25 +141,28 @@ namespace gnubase::ui
 			return false;
 		}
 
-		std::string button(const char* action, const char* title, const char* text, bool toggle = false)
+		std::string button(const StringTable& strings, const char* action, const char* titleId, const char* textId,
+			bool toggle = false)
 		{
 			return std::string(R"(<button action=")") + action + R"(" id="chord-pads-)" + action + '"' +
-				(toggle ? R"( type="toggle")" : "") + R"( title=")" + title + R"(">)" + text + "</button>";
+				(toggle ? R"( type="toggle")" : "") + R"( title=")" + encode(strings.text(titleId)) + R"(">)" +
+				encode(strings.text(textId)) + "</button>";
 		}
 
-		std::string number(const char* setting, const char* title, int min, int max)
+		std::string number(const StringTable& strings, const char* setting, const char* titleId, int min, int max)
 		{
 			return std::string(R"(<valuefield id="chord-pads-)") + setting + R"(" setting=")" + setting + R"(" min=")" +
 				std::to_string(min) + R"(" max=")" + std::to_string(max) + R"(" step="1" decimals="0" title=")" +
-				title + R"("/>)";
+				encode(strings.text(titleId)) + R"("/>)";
 		}
 
 		// MIDI Learn of a chordPads.listen learn target (reference manual pp. 1386-1389), lit while it listens. Not a
 		// toggle: the panel lights it at the click (#1851).
-		std::string learnButton(const std::string& target, const std::string& title)
+		std::string learnButton(const StringTable& strings, const std::string& target, const std::string& title)
 		{
 			return R"(<button action="learn" learn=")" + target + R"(" id="chord-pads-learn-)" + target +
-				R"(" title="MIDI Learn: )" + title + R"(">Learn</button>)";
+				R"(" title=")" + encode(strings.text("chordPads.midiLearn", {{"title", title}})) + R"(">)" +
+				encode(strings.text("chordPads.learn")) + "</button>";
 		}
 
 		// What MIDI Learn can listen for (chordPads.listen learn).
@@ -144,40 +171,46 @@ namespace gnubase::ui
 			"transposeAllPads", "sectionKeys", "subsectionKeys", "playerKeys"};
 
 		// The chord modifiers' remote keys (reference manual p. 1387), as value fields, each with its MIDI Learn.
-		std::string modifierKeys()
+		std::string modifierKeys(const StringTable& strings)
 		{
-			static const std::array<const char*, 6> titles = {"Previous Voicing", "Next Voicing", "Fewer Tensions",
-				"More Tensions", "Transpose Down", "Transpose Up"};
+			static const std::array<const char*, 6> titleIds = {"chordPads.previousVoicingTip",
+				"chordPads.nextVoicingTip", "chordPads.fewerTensionsTip", "chordPads.moreTensionsTip",
+				"chordPads.transposeDownTip", "chordPads.transposeUpTip"};
 			std::string rml;
 			for (size_t i = 0; i < g_modifierKeyNames.size(); ++i)
+			{
+				const std::string title = strings.text(titleIds.at(i));
 				rml += std::string(R"(<valuefield id="chord-pads-modifier-)") + g_modifierKeyNames.at(i) +
 					R"(" modifier=")" + g_modifierKeyNames.at(i) +
-					R"(" min="0" max="127" step="1" decimals="0" title=")" + titles.at(i) + R"("/>)" +
-					learnButton(g_modifierKeyNames.at(i), titles.at(i));
+					R"(" min="0" max="127" step="1" decimals="0" title=")" + encode(title) + R"("/>)" +
+					learnButton(strings, g_modifierKeyNames.at(i), title);
+			}
 			return rml;
 		}
 
 		// The Player Remote Control tab's keys (reference manual p. 1389) and the sections player mode's settings
 		// (pp. 1381-1385): five value fields of a setting of five, or three for the player keys.
-		std::string fiveKeys(const char* setting, const char* title, int count, int min, int max)
+		std::string fiveKeys(
+			const StringTable& strings, const char* setting, const char* titleId, int count, int min, int max)
 		{
 			std::string rml;
 			for (int i = 0; i < count; ++i)
 				rml += std::string(R"(<valuefield class="chord-pads-five" five=")") + setting + R"(" index=")" +
 					std::to_string(i) + R"(" id="chord-pads-)" + setting + "-" + std::to_string(i) + R"(" min=")" +
 					std::to_string(min) + R"(" max=")" + std::to_string(max) + R"(" step="1" decimals="0" title=")" +
-					title + " " + std::to_string(i + 1) + R"("/>)";
+					encode(strings.text(titleId, {{"number", std::to_string(i + 1)}})) + R"("/>)";
 			return rml;
 		}
 
 		// Which section each subsection plays, moved by its offset (p. 1384).
-		std::string subsectionSections()
+		std::string subsectionSections(const StringTable& strings)
 		{
 			std::string rml;
 			for (int i = 0; i < 5; ++i)
 				rml += R"(<select class="chord-pads-five" five="subsectionSections" index=")" + std::to_string(i) +
-					R"(" id="chord-pads-subsectionSections-)" + std::to_string(i) + R"(" title="Subsection )" +
-					std::to_string(i + 1) + R"( Assigned To"/>)";
+					R"(" id="chord-pads-subsectionSections-)" + std::to_string(i) + R"(" title=")" +
+					encode(strings.text("chordPads.subsectionAssigned", {{"number", std::to_string(i + 1)}})) +
+					R"("/>)";
 			return rml;
 		}
 
@@ -187,69 +220,73 @@ namespace gnubase::ui
 			return R"(<div id="chord-pads-keyboard" class="chord-pads-keyboard"/>)";
 		}
 
-		widgets::Options rootKeys()
+		widgets::Options translatedOptions(
+			const StringTable& strings, std::initializer_list<std::pair<const char*, const char*>> entries)
 		{
 			widgets::Options options;
-			for (int key = 0; key < 12; ++key)
-				options.emplace_back(std::to_string(key), g_noteNames.at(static_cast<size_t>(key)));
+			for (const auto& [value, id] : entries)
+				options.emplace_back(value, strings.text(id));
 			return options;
 		}
 
-		const widgets::Options& presets()
+		widgets::Options presets(const StringTable& strings)
 		{
-			static const widgets::Options options = {{"major", "Major (Ionian)"}, {"minor", "Natural Minor (Aeolian)"},
-				{"dorian", "Dorian"}, {"phrygian", "Phrygian"}, {"lydian", "Lydian"}, {"mixolydian", "Mixolydian"},
-				{"locrian", "Locrian"}};
-			return options;
+			return translatedOptions(strings,
+				{{"major", "chordPads.presetMajor"}, {"minor", "chordPads.presetMinor"},
+					{"dorian", "chordPads.presetDorian"}, {"phrygian", "chordPads.presetPhrygian"},
+					{"lydian", "chordPads.presetLydian"}, {"mixolydian", "chordPads.presetMixolydian"},
+					{"locrian", "chordPads.presetLocrian"}});
 		}
 
-		const widgets::Options& loads()
+		widgets::Options loads(const StringTable& strings)
 		{
-			static const widgets::Options options = {{"chordsAndPlayers", "Load Chords & Players"},
-				{"chords", "Load Chords Only"}, {"players", "Load Players Only"}};
-			return options;
+			return translatedOptions(strings,
+				{{"chordsAndPlayers", "chordPads.loadChordsAndPlayers"}, {"chords", "chordPads.loadChords"},
+					{"players", "chordPads.loadPlayers"}});
 		}
 
-		const widgets::Options& overlaps()
+		widgets::Options overlaps(const StringTable& strings)
 		{
-			static const widgets::Options options = {
-				{"holdFirst", "Hold First"}, {"legato", "Legato"}, {"stopFirst", "Stop First"}};
-			return options;
+			return translatedOptions(strings,
+				{{"holdFirst", "chordPads.holdFirst"}, {"legato", "chordPads.legato"},
+					{"stopFirst", "chordPads.stopFirst"}});
 		}
 
-		const widgets::Options& libraries()
+		widgets::Options libraries(const StringTable& strings)
 		{
-			static const widgets::Options options = {
-				{"basic", "Basic Player"}, {"piano", "Piano Player"}, {"guitar", "Guitar Player"}};
-			return options;
+			return translatedOptions(strings,
+				{{"basic", "chordPads.basicPlayer"}, {"piano", "chordPads.pianoPlayer"},
+					{"guitar", "chordPads.guitarPlayer"}});
 		}
 
-		const widgets::Options& styles(const std::string& library)
+		widgets::Options styles(const StringTable& strings, const std::string& library)
 		{
-			static const widgets::Options piano = {{"triads", "Triads"}, {"triadsMaj9", "Triads Maj9"},
-				{"triadsMaj9Min9", "Triads Maj9 Min9"}, {"fourNote", "Four Note"}, {"fourNoteOpen", "Four Note Open"},
-				{"fiveNote", "Five Note"}};
-			static const widgets::Options guitar = {{"triads", "Triads"}, {"fourNote", "Four Note"},
-				{"threeString", "Three String"}, {"modernJazz", "Modern Jazz"}};
-			static const widgets::Options none;
 			if (library == "piano")
-				return piano;
-			return library == "guitar" ? guitar : none;
+				return translatedOptions(strings,
+					{{"triads", "chordPads.triads"}, {"triadsMaj9", "chordPads.triadsMaj9"},
+						{"triadsMaj9Min9", "chordPads.triadsMaj9Min9"}, {"fourNote", "chordPads.fourNote"},
+						{"fourNoteOpen", "chordPads.fourNoteOpen"}, {"fiveNote", "chordPads.fiveNote"}});
+			if (library == "guitar")
+				return translatedOptions(strings,
+					{{"triads", "chordPads.triads"}, {"fourNote", "chordPads.fourNote"},
+						{"threeString", "chordPads.threeString"}, {"modernJazz", "chordPads.modernJazz"}});
+			return {};
 		}
 
-		const widgets::Options& symbols(bool withNone)
+		widgets::Options symbols(const StringTable& strings, bool withNone)
 		{
-			static const widgets::Options primary = {
-				{"noteName", "Note Name"}, {"roman", "Roman Numerals"}, {"nashville", "Nashville Number System"}};
-			static const widgets::Options secondary = {{"none", "None"}, {"noteName", "Note Name"},
-				{"roman", "Roman Numerals"}, {"nashville", "Nashville Number System"}};
-			return withNone ? secondary : primary;
+			if (withNone)
+				return translatedOptions(strings,
+					{{"none", "chordPads.none"}, {"noteName", "chordPads.noteName"}, {"roman", "chordPads.roman"},
+						{"nashville", "chordPads.nashville"}});
+			return translatedOptions(strings,
+				{{"noteName", "chordPads.noteName"}, {"roman", "chordPads.roman"},
+					{"nashville", "chordPads.nashville"}});
 		}
 
-		const widgets::Options& layouts()
+		widgets::Options layouts(const StringTable& strings)
 		{
-			static const widgets::Options options = {{"keyboard", "Keyboard"}, {"grid", "Grid"}};
-			return options;
+			return translatedOptions(strings, {{"keyboard", "chordPads.keyboard"}, {"grid", "chordPads.grid"}});
 		}
 
 		// A pad's chord symbol of a display type (reference manual p. 1390).
@@ -262,172 +299,184 @@ namespace gnubase::ui
 			return type == "none" ? std::string() : pad.value("spelled", pad.value("chord", std::string()));
 		}
 
+		engine::midi::ChordSymbol chordOf(const Json& pad)
+		{
+			return engine::midi::parseChord(pad.at("chord").get<std::string>()).value_or(engine::midi::ChordSymbol());
+		}
+
 		std::string signedNumber(int value)
 		{
 			return value > 0 ? "+" + std::to_string(value) : std::to_string(value);
 		}
-
-		// The chord editor's buttons (reference manual pp. 1321, 1357): root, type, tensions and bass.
-		constexpr std::array<std::pair<const char*, const char*>, 6> g_chordTypes = {
-			{{"maj", "Maj"}, {"min", "Min"}, {"dim", "Dim"}, {"aug", "Aug"}, {"sus2", "Sus2"}, {"sus4", "Sus4"}}};
-		constexpr std::array<const char*, 10> g_tensions = {
-			"6", "7", "maj7", "9", "11", "13", "b9", "#9", "#11", "b13"};
-
-		std::string editorButton(const char* part, const std::string& value, const std::string& label, bool on)
-		{
-			return std::string(R"(<button class="chord-editor-button chord-editor-)") + part +
-				R"(" type="toggle" part=")" + part + R"(" value=")" + encode(value) + '"' +
-				(on ? R"( checked="")" : "") + ">" + encode(label) + "</button>";
-		}
-
-		const widgets::Options& cadenceTypes()
-		{
-			static const widgets::Options options = {
-				{"all", "All Functions"}, {"tonic", "Tonic"}, {"subdominant", "Subdominant"}, {"dominant", "Dominant"}};
-			return options;
-		}
-
-		const widgets::Options& algorithms()
-		{
-			static const widgets::Options options = {{"cadence", "Cadence"}, {"commonNotes", "Common Notes"}};
-			return options;
-		}
-
-		const widgets::Options& modes()
-		{
-			static const widgets::Options options = {{"major", "Major"}, {"minor", "Minor"}};
-			return options;
-		}
-
-		std::string chordButton(const Json& entry, const std::string& extraClass)
-		{
-			const std::string chord = entry.at("chord").get<std::string>();
-			return R"(<button class="chord-suggestion )" + extraClass + R"(" chord=")" + encode(chord) +
-				R"("><span class="chord-suggestion-chord">)" + encode(chord) +
-				R"(</span><span class="chord-suggestion-degree">)" + encode(entry.value("degree", std::string())) +
-				"</span></button>";
-		}
 	}
 
-	ChordPadsPanel::ChordPadsPanel(EngineBinding& binding, Rml::Element& element, DropTarget dropOn,
-		Selection selectedEvents, ImportLoop importLoop)
-		: m_binding(binding), m_dropOn(std::move(dropOn)), m_selectedEvents(std::move(selectedEvents)),
-		  m_importLoop(std::move(importLoop)), m_root(element.GetObserverPtr())
+	ChordPadsPanel::ChordPadsPanel(EngineBinding& binding, const StringTable& strings, Rml::Element& element,
+		DropTarget dropOn, Selection selectedEvents, ImportLoop importLoop)
+		: m_binding(binding), m_strings(strings), m_dropOn(std::move(dropOn)),
+		  m_selectedEvents(std::move(selectedEvents)), m_importLoop(std::move(importLoop)),
+		  m_root(element.GetObserverPtr())
 	{
-		element.SetInnerRML(R"(<div class="chord-pads"><div class="chord-pads-toolbar">)" +
-			button("outputMode", "Chord Pad Output Mode", "Output") + button("stepInput", "Step Input", "Step") +
-			button("moveInsert", "Move Insert Mode", "Insert") + R"(<select id="chord-pads-root" title="Root Key"/>)" +
-			button("transposePads", "Transpose Pads", "Transpose Pads", true) +
-			button("flats", "Enh. Shift: Flats", "b") +
-			R"(<select id="chord-pads-preset" title="Chord Pads Presets"/>)"
-			R"(<select id="chord-pads-load" title="Load Preset Settings"/>)" +
-			button("loadPreset", "Load Preset", "Load") + button("previousPreset", "Previous Preset", "&lt;") +
-			button("nextPreset", "Next Preset", "&gt;") + button("savePreset", "Save Preset", "Save") +
-			R"(<input type="text" id="chord-pads-preset-name" class="chord-pads-field" title="Preset Name"/>)" +
-			button("fromChordTrack", "Assign from Chord Track", "From Chord Track") +
-			button("snapPlayback", "Snap Playback to Musical Grid", "Snap") +
-			number("velocity", "Velocity on Mouse Click", 1, 127) + button("remote", "Pad Remote Control", "Remote") +
-			number("remoteStart", "Pads Remote Range Start", 0, 127) +
-			number("remoteEnd", "Pads Remote Range End", 0, 127) +
-			button("assistant", "Show/Hide Editor/Assistant", "Assistant", true) +
-			R"(<button pane="player" id="chord-pads-pane-player-button" type="toggle" title="Player Settings">)"
-			R"(Player</button><button pane="mode" id="chord-pads-pane-mode-button" type="toggle" )"
-			R"(title="Player Mode Settings">Mode</button><button pane="remote" id="chord-pads-pane-remote-button" )"
-			R"(type="toggle" title="Chord Pads Remote Settings">Remote Settings</button><button pane="playerRemote" )"
-			R"(id="chord-pads-pane-playerRemote-button" type="toggle" title="Player Remote Control">Player Remote)"
-			R"(</button><button pane="display" )"
-			R"(id="chord-pads-pane-display-button" type="toggle" title="Pad Display Settings">Display</button>)" +
-			R"(</div><div class="chord-pads-toolbar chord-pads-extended">)" + button("selectAll", "Select All", "All") +
-			button("edit", "Open Chord Editor", "Edit") + button("remove", "Remove Assignment", "Remove") +
-			button("transposeDown", "Transpose Down", "-1") + button("transposeUp", "Transpose Up", "+1") +
-			button("fewerTensions", "Fewer Tensions", "Fewer") + button("moreTensions", "More Tensions", "More") +
-			button("previousVoicing", "Previous Voicing", "&lt;") + button("nextVoicing", "Next Voicing", "&gt;") +
-			button("lock", "Lock", "Lock") + button("adaptive", "Adaptive Voicing", "Adaptive") +
-			button("reference", "Adaptive Voicing Reference", "Reference") +
-			button("assignMidi", "Assign from MIDI Input", "MIDI") + // lit by the panel at the click, as Learn (#1851)
-			R"(<input type="text" id="chord-pads-field" class="chord-pads-field" title="Chord"/>)"
+		const auto title = [this](const char* id) { return encode(m_strings.text(id)); };
+		const auto paneButton = [this](const char* pane, const char* titleId, const char* textId)
+		{
+			return std::string(R"(<button pane=")") + pane + R"(" id="chord-pads-pane-)" + pane +
+				R"(-button" type="toggle" title=")" + encode(m_strings.text(titleId)) + R"(">)" +
+				encode(m_strings.text(textId)) + "</button>";
+		};
+		std::string muteButtons;
+		for (int i = 0; i < 5; ++i)
+			muteButtons += R"(<button action="muteSection" index=")" + std::to_string(i) + R"(" id="chord-pads-mute-)" +
+				std::to_string(i) + R"(" title=")" +
+				encode(m_strings.text("chordPads.muteSectionTip", {{"number", std::to_string(i + 1)}})) + R"(">)" +
+				encode(m_strings.text("chordPads.muteShort", {{"number", std::to_string(i + 1)}})) + "</button>";
+		const std::string panelRml = R"(<div class="chord-pads"><div class="chord-pads-toolbar">)" +
+			button(m_strings, "outputMode", "chordPads.outputModeTip", "chordPads.outputMode") +
+			button(m_strings, "stepInput", "chordPads.stepInputTip", "chordPads.stepInput") +
+			button(m_strings, "moveInsert", "chordPads.moveInsertTip", "chordPads.moveInsert") +
+			R"(<select id="chord-pads-root" title=")" + title("chordPads.rootKey") + R"("/>)" +
+			button(m_strings, "transposePads", "chordPads.transposePadsTip", "chordPads.transposePads", true) +
+			button(m_strings, "flats", "chordPads.flatsTip", "chordPads.flats") +
+			R"(<select id="chord-pads-preset" title=")" + title("chordPads.presets") + R"("/>)" +
+			R"(<select id="chord-pads-load" title=")" + title("chordPads.loadPresetTip") + R"("/>)" +
+			button(m_strings, "loadPreset", "chordPads.loadPresetTitle", "chordPads.loadPreset") +
+			button(m_strings, "previousPreset", "chordPads.previousPreset", "chordPads.previousVoicing") +
+			button(m_strings, "nextPreset", "chordPads.nextPreset", "chordPads.nextVoicing") +
+			button(m_strings, "savePreset", "chordPads.savePresetTitle", "chordPads.savePreset") +
+			R"(<input type="text" id="chord-pads-preset-name" class="chord-pads-field" title=")" +
+			title("chordPads.presetName") + R"("/>)" +
+			button(m_strings, "fromChordTrack", "chordPads.fromChordTrackTip", "chordPads.fromChordTrack") +
+			button(m_strings, "snapPlayback", "chordPads.snapPlaybackTip", "chordPads.snapPlayback") +
+			number(m_strings, "velocity", "chordPads.velocityTip", 1, 127) +
+			button(m_strings, "remote", "chordPads.remoteTip", "chordPads.remote") +
+			number(m_strings, "remoteStart", "chordPads.remoteStart", 0, 127) +
+			number(m_strings, "remoteEnd", "chordPads.remoteEnd", 0, 127) +
+			button(m_strings, "assistant", "chordPads.assistantTip", "chordPads.assistant", true) +
+			paneButton("player", "chordPads.panePlayerTip", "chordPads.panePlayer") +
+			paneButton("mode", "chordPads.paneModeTip", "chordPads.paneMode") +
+			paneButton("remote", "chordPads.paneRemoteTip", "chordPads.paneRemote") +
+			paneButton("playerRemote", "chordPads.panePlayerRemoteTip", "chordPads.panePlayerRemote") +
+			paneButton("display", "chordPads.paneDisplayTip", "chordPads.paneDisplay") +
+			R"(</div><div class="chord-pads-toolbar chord-pads-extended">)" +
+			button(m_strings, "selectAll", "chordPads.selectAllTip", "chordPads.selectAll") +
+			button(m_strings, "edit", "chordPads.editTip", "chordPads.edit") +
+			button(m_strings, "remove", "chordPads.removeTip", "chordPads.remove") +
+			button(m_strings, "transposeDown", "chordPads.transposeDownTip", "chordPads.transposeDown") +
+			button(m_strings, "transposeUp", "chordPads.transposeUpTip", "chordPads.transposeUp") +
+			button(m_strings, "fewerTensions", "chordPads.fewerTensionsTip", "chordPads.fewerTensions") +
+			button(m_strings, "moreTensions", "chordPads.moreTensionsTip", "chordPads.moreTensions") +
+			button(m_strings, "previousVoicing", "chordPads.previousVoicingTip", "chordPads.previousVoicing") +
+			button(m_strings, "nextVoicing", "chordPads.nextVoicingTip", "chordPads.nextVoicing") +
+			button(m_strings, "lock", "chordPads.lockTip", "chordPads.lock") +
+			button(m_strings, "adaptive", "chordPads.adaptiveTip", "chordPads.adaptive") +
+			button(m_strings, "reference", "chordPads.referenceTip", "chordPads.reference") +
+			// lit by the panel at the click, as Learn (#1851)
+			button(m_strings, "assignMidi", "chordPads.assignMidiTip", "chordPads.assignMidi") +
+			R"(<input type="text" id="chord-pads-field" class="chord-pads-field" title=")" + title("chordPads.chord") +
+			R"("/>)" +
 			R"(</div><div id="chord-pads-pane-player" class="chord-pads-toolbar chord-pads-pane hidden">)"
-			R"(<select id="chord-pads-player" title="Select Player"/><select id="chord-pads-library" )"
-			R"(title="Player Type"/>)" +
-			button("addPlayer", "Add Player", "Add") +
-			R"(<input type="text" id="chord-pads-player-name" title="Rename Selected Player"/>)" +
-			button("removePlayer", "Delete Selected Player", "Delete") +
-			R"(<select id="chord-pads-style" title="Chord Voicing Style"/>)" +
-			number("octaveOffset", "Octave Offset", -3, 3) + R"(<select id="chord-pads-player-track" title="Track"/>)" +
+			R"(<select id="chord-pads-player" title=")" +
+			title("chordPads.selectPlayer") + R"("/><select id="chord-pads-library" title=")" +
+			title("chordPads.playerType") + R"("/>)" +
+			button(m_strings, "addPlayer", "chordPads.addPlayerTip", "chordPads.addPlayer") +
+			R"(<input type="text" id="chord-pads-player-name" title=")" + title("chordPads.playerNameTip") + R"("/>)" +
+			button(m_strings, "removePlayer", "chordPads.removePlayerTip", "chordPads.removePlayer") +
+			R"(<select id="chord-pads-style" title=")" + title("chordPads.style") + R"("/>)" +
+			number(m_strings, "octaveOffset", "chordPads.octaveOffset", -3, 3) +
+			R"(<select id="chord-pads-player-track" title=")" + title("chordPads.track") + R"("/>)" +
 			R"(</div><div id="chord-pads-pane-mode" class="chord-pads-toolbar chord-pads-pane hidden">)"
-			R"(<select id="chord-pads-playerMode" title="Player Mode"/><select id="chord-pads-patternPreset" )"
-			R"(title="Pattern Preset"/>)" +
-			button("patternFromPart", "Use the Selected MIDI Part as the Pattern", "From Part") +
-			button("importLoop", "Import from MIDI Loop", "Import Loop") +
-			button("velocityFromKeyboard", "Velocity from MIDI Keyboard", "Keyboard Velocity") +
-			R"(<span id="chord-pads-pattern-info" class="chord-pads-hint"/>)"
-			R"(<select id="chord-pads-overlaps" title="Overlaps"/>)" +
-			button("filterNotes", "Filter Notes From MIDI Thru", "Filter Notes") +
+			R"(<select id="chord-pads-playerMode" title=")" +
+			title("chordPads.playerMode") + R"("/><select id="chord-pads-patternPreset" title=")" +
+			title("chordPads.patternPreset") + R"("/>)" +
+			button(m_strings, "patternFromPart", "chordPads.patternFromPartTip", "chordPads.patternFromPart") +
+			button(m_strings, "importLoop", "chordPads.importLoopTip", "chordPads.importLoop") +
+			button(m_strings, "velocityFromKeyboard", "chordPads.velocityFromKeyboardTip",
+				"chordPads.velocityFromKeyboard") +
+			R"(<span id="chord-pads-pattern-info" class="chord-pads-hint"/>)" +
+			R"(<select id="chord-pads-overlaps" title=")" + title("chordPads.overlaps") + R"("/>)" +
+			button(m_strings, "filterNotes", "chordPads.filterNotesTip", "chordPads.filterNotes") +
 			R"(</div><div id="chord-pads-pane-remote" class="chord-pads-toolbar chord-pads-pane hidden">)"
-			R"(<select id="chord-pads-remotePort" title="MIDI Input"/>)" +
-			button("latch", "Latch Chords", "Latch") + learnButton("range", "Pads Remote Range") +
-			button("modifiers", "Activate Chord Modifiers", "Modifiers") + modifierKeys() +
-			R"(<select id="chord-pads-controlSource-0" control="0" title="Modify All Pad Voicings"/>)" +
-			learnButton("modifyAllVoicings", "Modify All Pad Voicings") +
-			R"(<select id="chord-pads-controlSource-1" control="1" title="Modify All Pad Tensions"/>)" +
-			learnButton("modifyAllTensions", "Modify All Pad Tensions") +
-			R"(<select id="chord-pads-controlSource-2" control="2" title="Transpose All Pads"/>)" +
-			learnButton("transposeAllPads", "Transpose All Pads") +
-			fiveKeys("controlNumbers", "Controller Number", 3, 0, 127) +
+			R"(<select id="chord-pads-remotePort" title=")" +
+			title("chordPads.remotePort") + R"("/>)" +
+			button(m_strings, "latch", "chordPads.latchTip", "chordPads.latch") +
+			learnButton(m_strings, "range", m_strings.text("chordPads.padsRemoteRange")) +
+			button(m_strings, "modifiers", "chordPads.modifiersTip", "chordPads.modifiers") + modifierKeys(m_strings) +
+			R"(<select id="chord-pads-controlSource-0" control="0" title=")" + title("chordPads.modifyAllVoicings") +
+			R"("/>)" + learnButton(m_strings, "modifyAllVoicings", m_strings.text("chordPads.modifyAllVoicings")) +
+			R"(<select id="chord-pads-controlSource-1" control="1" title=")" + title("chordPads.modifyAllTensions") +
+			R"("/>)" + learnButton(m_strings, "modifyAllTensions", m_strings.text("chordPads.modifyAllTensions")) +
+			R"(<select id="chord-pads-controlSource-2" control="2" title=")" + title("chordPads.transposeAllPads") +
+			R"("/>)" + learnButton(m_strings, "transposeAllPads", m_strings.text("chordPads.transposeAllPads")) +
+			fiveKeys(m_strings, "controlNumbers", "chordPads.controllerNumber", 3, 0, 127) +
 			R"(</div><div id="chord-pads-pane-playerRemote" class="chord-pads-toolbar chord-pads-pane hidden">)"
-			R"(<select id="chord-pads-sectionPlay" title="Play Mode"/>)" +
-			button("latchPads", "Latch Chord Pads", "Latch Pads") +
-			button("spread", "Chord Note Distribution: Spread", "Spread") +
-			fiveKeys("sectionKeys", "Section", 5, -1, 127) + learnButton("sectionKeys", "Sections") +
-			fiveKeys("subsectionKeys", "Subsection", 5, -1, 127) + learnButton("subsectionKeys", "Subsections") +
-			fiveKeys("subsectionOffsets", "Subsection Offset", 5, -48, 48) + subsectionSections() +
-			R"(<button action="muteSection" index="0" id="chord-pads-mute-0" title="Mute Section 1">M1)"
-			R"(</button><button action="muteSection" index="1" id="chord-pads-mute-1" )"
-			R"(title="Mute Section 2">M2</button><button action="muteSection" index="2" id="chord-pads-mute-2" )"
-			R"(title="Mute Section 3">M3</button><button action="muteSection" index="3" )"
-			R"(id="chord-pads-mute-3" title="Mute Section 4">M4</button><button action="muteSection" )"
-			R"(index="4" id="chord-pads-mute-4" title="Mute Section 5">M5</button>)" +
-			fiveKeys("playerKeys", "Select/Mute Player Key", 3, -1, 127) +
-			learnButton("playerKeys", "Select/Mute Player") +
+			R"(<select id="chord-pads-sectionPlay" title=")" +
+			title("chordPads.sectionPlay") + R"("/>)" +
+			button(m_strings, "latchPads", "chordPads.latchPadsTip", "chordPads.latchPads") +
+			button(m_strings, "spread", "chordPads.spreadTip", "chordPads.spread") +
+			fiveKeys(m_strings, "sectionKeys", "chordPads.sectionNumber", 5, -1, 127) +
+			learnButton(m_strings, "sectionKeys", m_strings.text("chordPads.sections")) +
+			fiveKeys(m_strings, "subsectionKeys", "chordPads.subsectionNumber", 5, -1, 127) +
+			learnButton(m_strings, "subsectionKeys", m_strings.text("chordPads.subsections")) +
+			fiveKeys(m_strings, "subsectionOffsets", "chordPads.subsectionOffsetNumber", 5, -48, 48) +
+			subsectionSections(m_strings) + muteButtons +
+			fiveKeys(m_strings, "playerKeys", "chordPads.playerKey", 3, -1, 127) +
+			learnButton(m_strings, "playerKeys", m_strings.text("chordPads.selectPlayerKey")) +
 			R"(</div><div id="chord-pads-pane-display" class="chord-pads-toolbar chord-pads-pane hidden">)"
-			R"(<select id="chord-pads-primary" title="Primary Type"/><select id="chord-pads-secondary" )"
-			R"(title="Secondary Type"/><select id="chord-pads-layout" title="Pad Layout"/>)"
-			R"(<valuefield id="chord-pads-padCount" setting="padCount" min="1" max="32" step="1" decimals="0" )"
-			R"(title="Number of Pads"/><valuefield id="chord-pads-startNote" display="startNote" min="0" )"
-			R"(max="127" step="1" decimals="0" title="Start Note"/>)"
-			R"(<valuefield id="chord-pads-rows" display="rows" min="1" max="32" step="1" decimals="0" )"
-			R"(title="Number of Rows"/>)"
-			R"(<valuefield id="chord-pads-columns" display="columns" min="1" max="16" step="1" decimals="0" )"
-			R"(title="Number of Columns"/>)" +
-			button("listColors", "Show List Assistant Colors", "Colors", true) +
-			button("voicingIndicators", "Show Voicing Indicators", "Voicings", true) +
-			button("patternProgress", "Show Pattern Play Progress", "Progress", true) +
+			R"(<select id="chord-pads-primary" title=")" +
+			title("chordPads.primary") + R"("/><select id="chord-pads-secondary" title=")" +
+			title("chordPads.secondary") + R"("/><select id="chord-pads-layout" title=")" + title("chordPads.layout") +
+			R"("/>)" +
+			R"(<valuefield id="chord-pads-padCount" setting="padCount" min="1" max="32" step="1" decimals="0" title=")" +
+			title("chordPads.padCount") + R"("/>)" +
+			R"(<valuefield id="chord-pads-startNote" display="startNote" min="0" max="127" step="1" decimals="0" )"
+			R"(title=")" +
+			title("chordPads.startNote") + R"("/>)" +
+			R"(<valuefield id="chord-pads-rows" display="rows" min="1" max="32" step="1" decimals="0" title=")" +
+			title("chordPads.rows") + R"("/>)" +
+			R"(<valuefield id="chord-pads-columns" display="columns" min="1" max="16" step="1" decimals="0" title=")" +
+			title("chordPads.columns") + R"("/>)" +
+			button(m_strings, "listColors", "chordPads.listColorsTip", "chordPads.listColors", true) +
+			button(
+				m_strings, "voicingIndicators", "chordPads.voicingIndicatorsTip", "chordPads.voicingIndicators", true) +
+			button(m_strings, "patternProgress", "chordPads.patternProgressTip", "chordPads.patternProgress", true) +
 			R"(</div><div class="chord-pads-body"><div id="chord-pads-pads" class="chord-pads-pads"/>)"
 			R"(<div id="chord-pads-assistant-pane" class="chord-pads-assistant hidden"><div class="chord-pads-toolbar">)"
-			R"(<button id="chord-pads-page-list" page="list" type="toggle" title="List">List</button>)"
-			R"(<button id="chord-pads-page-circle" page="circle" type="toggle" title="Circle of Fifths">)"
-			R"(Circle of Fifths</button><button id="chord-pads-page-proximity" page="proximity" type="toggle" )"
-			R"(title="Proximity">Proximity</button><button id="chord-pads-page-editor" page="editor" type="toggle" )"
-			R"(title="Chord Editor">Editor</button><select id="chord-pads-algorithm" title="Algorithm"/>)"
-			R"(<select id="chord-pads-cadenceType" title="Cadence Type"/>)"
-			R"(<select id="chord-pads-mode" title="Major/Minor"/></div>)"
+			R"(<button id="chord-pads-page-list" page="list" type="toggle" title=")" +
+			title("chordPads.pageList") + R"(">)" + encode(m_strings.text("chordPads.pageList")) +
+			R"(</button><button id="chord-pads-page-circle" page="circle" type="toggle" title=")" +
+			title("chordPads.pageCircle") + R"(">)" + encode(m_strings.text("chordPads.pageCircle")) +
+			R"(</button><button id="chord-pads-page-proximity" page="proximity" type="toggle" title=")" +
+			title("chordPads.pageProximity") + R"(">)" + encode(m_strings.text("chordPads.pageProximity")) +
+			R"(</button><button id="chord-pads-page-editor" page="editor" type="toggle" title=")" +
+			title("chordPads.pageEditorTip") + R"(">)" + encode(m_strings.text("chordPads.pageEditor")) +
+			R"(</button><select id="chord-pads-algorithm" title=")" + title("chordPads.algorithm") +
+			R"("/><select id="chord-pads-cadenceType" title=")" + title("chordPads.cadenceType") + R"("/>)" +
+			chordassistant::commonNotesRml(m_strings, "chord-pads-commonNotes") +
+			R"(<select id="chord-pads-mode" title=")" + title("chordPads.mode") +
+			R"("/></div>)"
 			R"(<div id="chord-pads-suggestions" class="chord-pads-suggestions"/></div></div>)" +
-			keyboard() + "</div>");
-		widgets::fill(*find("chord-pads-overlaps"), overlaps(), "holdFirst");
+			keyboard() + "</div>";
+		element.SetInnerRML(panelRml);
+		widgets::fill(*find("chord-pads-overlaps"), overlaps(m_strings), "holdFirst");
 		widgets::fill(*find("chord-pads-playerMode"),
-			{{"plainChords", "Plain Chords"}, {"pattern", "Pattern"}, {"sections", "Sections"}}, "plainChords");
+			translatedOptions(m_strings,
+				{{"plainChords", "chordPads.plainChords"}, {"pattern", "chordPads.pattern"},
+					{"sections", "chordPads.sections"}}),
+			"plainChords");
 		widgets::fill(*find("chord-pads-sectionPlay"),
-			{{"sections", "Sections"}, {"chordPads", "Chord Pads"}, {"combination", "Combination"}}, "sections");
-		widgets::fill(*find("chord-pads-library"), libraries(), "basic");
-		widgets::fill(*find("chord-pads-primary"), symbols(false), "noteName");
-		widgets::fill(*find("chord-pads-secondary"), symbols(true), "roman");
-		widgets::fill(*find("chord-pads-layout"), layouts(), "keyboard");
-		widgets::fill(*find("chord-pads-root"), rootKeys(), "0");
-		widgets::fill(*find("chord-pads-preset"), presets(), "major");
-		widgets::fill(*find("chord-pads-load"), loads(), "chordsAndPlayers");
-		widgets::fill(*find("chord-pads-algorithm"), algorithms(), "cadence");
-		widgets::fill(*find("chord-pads-cadenceType"), cadenceTypes(), "all");
-		widgets::fill(*find("chord-pads-mode"), modes(), "major");
+			translatedOptions(m_strings,
+				{{"sections", "chordPads.sections"}, {"chordPads", "chordPads.chordPads"},
+					{"combination", "chordPads.combination"}}),
+			"sections");
+		widgets::fill(*find("chord-pads-library"), libraries(m_strings), "basic");
+		widgets::fill(*find("chord-pads-primary"), symbols(m_strings, false), "noteName");
+		widgets::fill(*find("chord-pads-secondary"), symbols(m_strings, true), "roman");
+		widgets::fill(*find("chord-pads-layout"), layouts(m_strings), "keyboard");
+		widgets::fill(*find("chord-pads-root"), noteNames(m_strings), "0");
+		widgets::fill(*find("chord-pads-preset"), presets(m_strings), "major");
+		widgets::fill(*find("chord-pads-load"), loads(m_strings), "chordsAndPlayers");
+		widgets::fill(*find("chord-pads-algorithm"), chordassistant::algorithms(m_strings), "cadence");
+		widgets::fill(*find("chord-pads-cadenceType"), chordassistant::cadenceTypes(m_strings), "all");
+		widgets::fill(*find("chord-pads-mode"), chordassistant::modes(m_strings), "major");
 		for (const Rml::EventId id : g_events)
 			element.AddEventListener(id, this);
 		if (Rml::ElementDocument* document = element.GetOwnerDocument(); document != nullptr)
@@ -500,6 +549,7 @@ namespace gnubase::ui
 			[this](const engine::Event&)
 			{
 				m_patternError.clear(); // another project's pattern (#1571)
+				m_selection.clear();    // and its pads (#2960)
 				request();
 			}));
 		request();
@@ -641,15 +691,19 @@ namespace gnubase::ui
 		const auto count = static_cast<int>(items.size());
 		if (list->GetNumChildren() != count)
 		{
+			const auto title = [this](const char* id) { return encode(m_strings.text(id)); };
 			std::string rml;
 			for (int i = 0; i < count; ++i)
 				rml += R"(<div class="chord-pad" pad=")" + std::to_string(i) +
-					R"("><span class="chord-pad-chord"/><span class="chord-pad-degree"/>)"
-					R"(<span class="chord-pad-key"/><div class="chord-pad-indicators">)"
-					R"(<div class="chord-pad-reference" title="Adaptive Voicing Reference"/>)"
-					R"(<div class="chord-pad-adaptive" title="Adaptive Voicing"/>)"
+					R"("><span class="chord-pad-chord" data-i18n-user=""/><span class="chord-pad-degree" data-i18n-user=""/>)"
+					R"(<span class="chord-pad-key" data-i18n-user=""/><div class="chord-pad-indicators">)"
+					R"(<div class="chord-pad-reference" title=")" +
+					title("chordPads.referenceTip") + R"("/>)" + R"(<div class="chord-pad-adaptive" title=")" +
+					title("chordPads.adaptiveTip") +
+					R"("/>)"
 					R"(<svg class="icon chord-pad-lock" src="../icons/general-lock.svg"/></div>)"
-					R"(<span class="chord-pad-voicing" title="Voicing"/><div class="chord-pad-progress"/></div>)";
+					R"(<span class="chord-pad-voicing" title=")" +
+					title("chordPads.voicing") + R"("/><div class="chord-pad-progress"/></div>)";
 			list->SetInnerRML(rml);
 		}
 		for (auto it = m_selection.begin(); it != m_selection.end();)
@@ -664,7 +718,8 @@ namespace gnubase::ui
 			setText(element->GetChild(0), symbol(pad, m_display.value("primary", std::string("noteName"))));
 			setText(element->GetChild(1), symbol(pad, m_display.value("secondary", std::string("roman"))));
 			setText(element->GetChild(4), chord.empty() ? std::string() : signedNumber(pad.at("voicing").get<int>()));
-			setText(element->GetChild(2), pad.at("key").is_number() ? noteName(pad.at("key").get<int>()) : "");
+			setText(
+				element->GetChild(2), pad.at("key").is_number() ? noteName(m_strings, pad.at("key").get<int>()) : "");
 			setClass(element, "unassigned", chord.empty());
 			setClass(element, "locked", pad.at("locked").get<bool>());
 			setClass(element, "adaptive", pad.at("adaptive").get<bool>());
@@ -677,14 +732,19 @@ namespace gnubase::ui
 			setValue(find(std::string("chord-pads-") + setting), pads.at(setting).get<int>());
 		for (const char* name : g_modifierKeyNames)
 			setValue(find(std::string("chord-pads-modifier-") + name), pads.at("modifierKeys").at(name).get<int>());
-		widgets::fill(*find("chord-pads-overlaps"), overlaps(), pads.at("overlaps").get<std::string>());
+		widgets::fill(*find("chord-pads-overlaps"), overlaps(m_strings), pads.at("overlaps").get<std::string>());
 		// The Player Mode settings (pp. 1378-1380): the pattern player's pattern and velocities.
 		const std::string mode = pads.at("mode").get<std::string>();
 		widgets::fill(*find("chord-pads-playerMode"),
-			{{"plainChords", "Plain Chords"}, {"pattern", "Pattern"}, {"sections", "Sections"}}, mode);
+			translatedOptions(m_strings,
+				{{"plainChords", "chordPads.plainChords"}, {"pattern", "chordPads.pattern"},
+					{"sections", "chordPads.sections"}}),
+			mode);
 		// The sections player mode and the Player Remote Control tab (pp. 1381-1385, 1389).
 		widgets::fill(*find("chord-pads-sectionPlay"),
-			{{"sections", "Sections"}, {"chordPads", "Chord Pads"}, {"combination", "Combination"}},
+			translatedOptions(m_strings,
+				{{"sections", "chordPads.sections"}, {"chordPads", "chordPads.chordPads"},
+					{"combination", "chordPads.combination"}}),
 			pads.at("sectionPlay").get<std::string>());
 		for (const char* setting : {"latchPads", "spread"})
 			setChecked(find(std::string("chord-pads-") + setting), toggled(setting, pads.at(setting).get<bool>()));
@@ -696,8 +756,9 @@ namespace gnubase::ui
 		for (size_t i = 0; i < 3; ++i)
 			if (Rml::Element* select = find("chord-pads-controlSource-" + std::to_string(i)))
 				widgets::fill(*select,
-					{{"none", "No Modifier"}, {"aftertouch", "Aftertouch"}, {"pitchBend", "Pitchbend"},
-						{"controller", "Controller"}},
+					translatedOptions(m_strings,
+						{{"none", "chordPads.noModifier"}, {"aftertouch", "chordPads.aftertouch"},
+							{"pitchBend", "chordPads.pitchbend"}, {"controller", "chordPads.controller"}}),
 					pads.at("controlSources").at(i).get<std::string>());
 		for (const char* setting : {"controlNumbers"})
 			for (size_t i = 0; i < pads.at(setting).size(); ++i)
@@ -708,25 +769,33 @@ namespace gnubase::ui
 			setChecked(find("chord-pads-mute-" + std::to_string(i)),
 				toggled("mute-" + std::to_string(i), pads.at("mutedSections").at(i).get<bool>()));
 			if (Rml::Element* select = find("chord-pads-subsectionSections-" + std::to_string(i)))
-				widgets::fill(*select,
-					{{"0", "Section 1"}, {"1", "Section 2"}, {"2", "Section 3"}, {"3", "Section 4"},
-						{"4", "Section 5"}},
-					std::to_string(pads.at("subsectionSections").at(i).get<int>()));
+			{
+				widgets::Options sectionOptions;
+				for (int section = 0; section < 5; ++section)
+					sectionOptions.emplace_back(std::to_string(section),
+						m_strings.text("chordPads.sectionNumber", {{"number", std::to_string(section + 1)}}));
+				widgets::fill(*select, sectionOptions, std::to_string(pads.at("subsectionSections").at(i).get<int>()));
+			}
 		}
 		const Json& pattern = pads.at("pattern");
 		const std::string patternName = pattern.at("name").get<std::string>();
 		widgets::fill(*find("chord-pads-patternPreset"),
-			{{"", "Pattern Preset"}, {"arpeggioUp", "Arpeggio Up"}, {"arpeggioDown", "Arpeggio Down"},
-				{"brokenChord", "Broken Chord"}, {"eighths", "Eighths"}},
+			translatedOptions(m_strings,
+				{{"", "chordPads.patternPreset"}, {"arpeggioUp", "chordPads.arpeggioUp"},
+					{"arpeggioDown", "chordPads.arpeggioDown"}, {"brokenChord", "chordPads.brokenChord"},
+					{"eighths", "chordPads.eighths"}}),
 			"");
 		setChecked(find("chord-pads-velocityFromKeyboard"),
 			toggled("velocityFromKeyboard", pads.at("velocityFromKeyboard").get<bool>()));
-		std::string patternInfo = pattern.at("length").get<int64_t>() > 0
-			? patternName + " (" + std::to_string(pattern.at("voices").get<int>()) + " voices)"
-			: std::string("No pattern");
 		if (!m_patternError.empty())
-			patternInfo = "Pattern not changed: " + m_patternError;
-		setText(find("chord-pads-pattern-info"), patternInfo);
+			setRml(find("chord-pads-pattern-info"),
+				localizedRml(m_strings, "chordPads.patternFailed", {{"error", m_patternError}}));
+		else if (pattern.at("length").get<int64_t>() > 0)
+			setRml(find("chord-pads-pattern-info"),
+				localizedRml(m_strings, "chordPads.patternVoices",
+					static_cast<uint64_t>(pattern.at("voices").get<int>()), {{"name", patternName}}));
+		else
+			setText(find("chord-pads-pattern-info"), m_strings.text("chordPads.noPattern"));
 		for (const char* id : {"chord-pads-patternPreset", "chord-pads-patternFromPart", "chord-pads-importLoop",
 				 "chord-pads-velocityFromKeyboard", "chord-pads-pattern-info"})
 			setClass(find(id), "hidden", mode != "pattern");
@@ -739,13 +808,14 @@ namespace gnubase::ui
 			playerOptions.emplace_back(std::to_string(i), players[i].at("name").get<std::string>());
 		const int player = pads.at("player").get<int>();
 		widgets::fill(*find("chord-pads-player"), playerOptions, std::to_string(player));
+		widgets::markUserOptions(*find("chord-pads-player"));
 		const Json& selectedPlayer = players.at(static_cast<size_t>(player));
 		const std::string library = selectedPlayer.at("library").get<std::string>();
 		if (Rml::Element* name = find("chord-pads-player-name");
 			name != nullptr && (name->GetContext() == nullptr || name->GetContext()->GetFocusElement() != name))
 			name->SetAttribute("value", selectedPlayer.at("name").get<std::string>());
 		const std::string style = selectedPlayer.at("style").get<std::string>();
-		const widgets::Options& libraryStyles = styles(library);
+		const widgets::Options libraryStyles = styles(m_strings, library);
 		widgets::fill(*find("chord-pads-style"), libraryStyles,
 			style.empty() && !libraryStyles.empty() ? libraryStyles.front().first : style);
 		setClass(find("chord-pads-style"), "hidden", library == "basic");
@@ -754,13 +824,15 @@ namespace gnubase::ui
 		showPlayerTrack();
 		showDisplay();
 		showKeyboard();
-		widgets::fill(*find("chord-pads-root"), rootKeys(), std::to_string(pads.at("rootKey").get<int>()));
-		widgets::Options presetOptions = presets();
+		widgets::fill(*find("chord-pads-root"), noteNames(m_strings), std::to_string(pads.at("rootKey").get<int>()));
+		widgets::Options presetOptions = presets(m_strings);
 		for (const Json& name : m_presets)
 			if (std::none_of(presetOptions.begin(), presetOptions.end(),
 					[&name](const auto& option) { return option.first == name.get<std::string>(); }))
 				presetOptions.emplace_back(name.get<std::string>(), name.get<std::string>());
 		widgets::fill(*find("chord-pads-preset"), presetOptions, pads.at("preset").get<std::string>());
+		widgets::markUserOptions(
+			find("chord-pads-preset"), [](const std::string& value) { return !builtInPreset(value); });
 		showSelection();
 		if (Rml::Context* context = list->GetContext())
 			context->RequestNextUpdate(0);
@@ -809,6 +881,7 @@ namespace gnubase::ui
 		{
 			setClass(find("chord-pads-algorithm"), "hidden", true);
 			setClass(find("chord-pads-cadenceType"), "hidden", true);
+			setClass(find("chord-pads-commonNotes"), "hidden", true);
 			setClass(find("chord-pads-mode"), "hidden", true);
 			showEditor();
 			return;
@@ -816,6 +889,7 @@ namespace gnubase::ui
 		setClass(find("chord-pads-algorithm"), "hidden", m_page != "list");
 		const auto algorithm = find("chord-pads-algorithm")->GetAttribute<Rml::String>("value", "cadence");
 		setClass(find("chord-pads-cadenceType"), "hidden", m_page != "list" || algorithm != "cadence");
+		setClass(find("chord-pads-commonNotes"), "hidden", m_page != "list" || algorithm != "commonNotes");
 		setClass(find("chord-pads-mode"), "hidden", m_page != "circle");
 		Json parameters = {{"kind", m_page}};
 		if (m_page == "list" || m_page == "proximity")
@@ -829,7 +903,8 @@ namespace gnubase::ui
 			if (chord.empty())
 			{
 				if (Rml::Element* suggestions = find("chord-pads-suggestions"))
-					suggestions->SetInnerRML(R"(<span class="chord-pads-hint">Select a pad with a chord</span>)");
+					suggestions->SetInnerRML(R"(<span class="chord-pads-hint">)" +
+						encode(m_strings.text("chordPads.selectPadWithChord")) + "</span>");
 				return;
 			}
 			parameters["chord"] = chord;
@@ -839,6 +914,8 @@ namespace gnubase::ui
 				if (algorithm == "cadence")
 					parameters["cadenceType"] =
 						find("chord-pads-cadenceType")->GetAttribute<Rml::String>("value", "all");
+				else
+					parameters["commonNotes"] = find("chord-pads-commonNotes")->GetAttribute<int>("value", 2);
 			}
 		}
 		else
@@ -855,36 +932,7 @@ namespace gnubase::ui
 					alive.expired() || !result.ok() || m_asked != asked ? nullptr : find("chord-pads-suggestions");
 				if (suggestions == nullptr)
 					return;
-				std::string rml;
-				if (page == "proximity")
-				{
-					// The Proximity assistant (p. 1374): rows by distance, the farthest at the top, and the reference
-					// at the bottom in the middle.
-					std::map<int, std::string, std::greater<>> rows;
-					for (const Json& entry : result.value.at("suggestions"))
-						rows[entry.at("distance").get<int>()] +=
-							chordButton(entry, "level-" + std::to_string(entry.at("level").get<int>()));
-					for (const auto& [distance, row] : rows)
-						rml += R"(<div class="chord-proximity-row" distance=")" + std::to_string(distance) + R"(">)" +
-							row + "</div>";
-					rml += R"(<div class="chord-proximity-reference">)" + encode(reference) + "</div>";
-				}
-				else if (result.value.contains("suggestions"))
-				{
-					for (const Json& entry : result.value.at("suggestions"))
-						rml += chordButton(entry, "level-" + std::to_string(entry.at("level").get<int>()));
-				}
-				else
-				{
-					for (const char* ring : {"outer", "inner"})
-					{
-						rml += std::string(R"(<div class="chord-circle-)") + ring + R"(">)";
-						for (const Json& entry : result.value.at(ring))
-							rml += chordButton(entry, entry.at("degree").get<std::string>().empty() ? "" : "in-key");
-						rml += "</div>";
-					}
-				}
-				suggestions->SetInnerRML(rml);
+				suggestions->SetInnerRML(chordassistant::pageRml(page, result.value, reference));
 				showRecent();
 				if (Rml::Context* context = suggestions->GetContext())
 					context->RequestNextUpdate(0);
@@ -896,12 +944,7 @@ namespace gnubase::ui
 		Rml::Element* suggestions = find("chord-pads-suggestions");
 		if (suggestions == nullptr)
 			return;
-		Rml::ElementList buttons;
-		suggestions->GetElementsByClassName(buttons, "chord-suggestion");
-		for (Rml::Element* button : buttons)
-			setClass(button, "recent",
-				std::find(m_recent.begin(), m_recent.end(), button->GetAttribute<Rml::String>("chord", "")) !=
-					m_recent.end());
+		chordassistant::showRecent(*suggestions, m_recent);
 	}
 
 	std::vector<int> ChordPadsPanel::selected() const
@@ -943,10 +986,7 @@ namespace gnubase::ui
 				m_auditioned = suggestion->GetAttribute<Rml::String>("chord", "");
 				send("chordPads.trigger", {{"chord", m_auditioned}});
 				// The last three chords auditioned show in bold (pp. 1374-1375).
-				m_recent.erase(std::remove(m_recent.begin(), m_recent.end(), m_auditioned), m_recent.end());
-				m_recent.insert(m_recent.begin(), m_auditioned);
-				if (m_recent.size() > 3)
-					m_recent.resize(3);
+				chordassistant::clicked(m_recent, m_auditioned);
 				showRecent();
 			}
 			else if (const Rml::Element* part = withAttribute(target, "part"))
@@ -1177,7 +1217,7 @@ namespace gnubase::ui
 	{
 		if (pad < 0)
 			return;
-		const auto delta = event.GetParameter<float>("wheel_delta_y", 0.0F);
+		const float delta = wheelLines(event);
 		if (delta == 0.0F)
 			return;
 		const int up = delta < 0.0F ? 1 : -1; // the wheel turned away from the user
@@ -1354,7 +1394,8 @@ namespace gnubase::ui
 				if (!skipLocked || !items[static_cast<size_t>(pad)].at("locked").get<bool>())
 					commands.push_back({{"command", "chordPads.setPad"}, {"parameters", {{"pad", pad}, {state, on}}}});
 			if (!commands.empty())
-				toggle(name, "history.transaction", {{"description", "Change chord pads"}, {"commands", commands}}, on);
+				toggle(name, "history.transaction",
+					{{"description", m_strings.text("undo.changeChordPads")}, {"commands", commands}}, on);
 		}
 		else if (first >= 0 && name == "reference")
 		{
@@ -1387,6 +1428,11 @@ namespace gnubase::ui
 			{
 				send("chordPads.setPlayer", {{"name", name}});
 			}
+			return;
+		}
+		if (id == "chord-pads-commonNotes")
+		{
+			showAssistant();
 			return;
 		}
 		if (target.GetTagName() == "valuefield" && target.HasAttribute("five"))
@@ -1604,9 +1650,11 @@ namespace gnubase::ui
 			return;
 		const std::string layout = m_display.value("layout", std::string("keyboard"));
 		const int columns = std::clamp(m_display.value("columns", 6), 1, 16);
-		widgets::fill(*find("chord-pads-primary"), symbols(false), m_display.value("primary", std::string("noteName")));
-		widgets::fill(*find("chord-pads-secondary"), symbols(true), m_display.value("secondary", std::string("roman")));
-		widgets::fill(*find("chord-pads-layout"), layouts(), layout);
+		widgets::fill(*find("chord-pads-primary"), symbols(m_strings, false),
+			m_display.value("primary", std::string("noteName")));
+		widgets::fill(*find("chord-pads-secondary"), symbols(m_strings, true),
+			m_display.value("secondary", std::string("roman")));
+		widgets::fill(*find("chord-pads-layout"), layouts(m_strings), layout);
 		setValue(find("chord-pads-columns"), columns);
 		setClass(find("chord-pads-columns"), "hidden", layout != "grid");
 		// Number of Pads and Start Note in the keyboard layout, Number of Rows in the grid (p. 1391).
@@ -1826,31 +1874,11 @@ namespace gnubase::ui
 		const int first = m_selection.empty() ? -1 : *m_selection.begin();
 		if (first < 0 || first >= static_cast<int>(pads.size()))
 		{
-			suggestions->SetInnerRML(R"(<span class="chord-pads-hint">Select a pad</span>)");
+			suggestions->SetInnerRML(
+				R"(<span class="chord-pads-hint">)" + encode(m_strings.text("chordPads.selectPad")) + "</span>");
 			return;
 		}
-		const Json& symbol = pads[static_cast<size_t>(first)].at("symbol");
-		const int chordRoot = symbol.at("root").get<int>();
-		const auto type = symbol.at("type").get<std::string>();
-		const auto tensions = symbol.at("tensions").get<std::vector<std::string>>();
-		const int bass = symbol.at("bass").get<int>();
-		std::string rml = R"(<div class="chord-editor-row">)";
-		for (int key = 0; key < 12; ++key)
-			rml +=
-				editorButton("root", std::to_string(key), g_noteNames.at(static_cast<size_t>(key)), key == chordRoot);
-		rml += R"(</div><div class="chord-editor-row">)";
-		for (const auto& [name, label] : g_chordTypes)
-			rml += editorButton("type", name, label, chordRoot >= 0 && type == name);
-		rml += R"(</div><div class="chord-editor-row">)";
-		for (const char* tension : g_tensions)
-			rml += editorButton(
-				"tension", tension, tension, std::find(tensions.begin(), tensions.end(), tension) != tensions.end());
-		rml +=
-			R"(</div><div class="chord-editor-row">)" + editorButton("bass", "-1", "Root", chordRoot >= 0 && bass < 0);
-		for (int key = 0; key < 12; ++key)
-			rml += editorButton(
-				"bass", std::to_string(key), "/" + std::string(g_noteNames.at(static_cast<size_t>(key))), key == bass);
-		suggestions->SetInnerRML(rml + "</div>");
+		suggestions->SetInnerRML(chordassistant::editorRml(m_strings, chordOf(pads[static_cast<size_t>(first)])));
 		if (Rml::Context* context = suggestions->GetContext())
 			context->RequestNextUpdate(0);
 	}
@@ -1864,34 +1892,11 @@ namespace gnubase::ui
 		if (first < 0 || first >= static_cast<int>(pads.size()) ||
 			pads[static_cast<size_t>(first)].at("locked").get<bool>())
 			return;
-		Json symbol = pads[static_cast<size_t>(first)].at("symbol");
-		const auto part = button.GetAttribute<Rml::String>("part", "");
-		const auto value = button.GetAttribute<Rml::String>("value", "");
-		if (part == "root")
-		{
-			symbol["root"] = std::stoi(value);
-		}
-		else if (part == "type")
-		{
-			symbol["type"] = value;
-		}
-		else if (part == "bass")
-		{
-			symbol["bass"] = std::stoi(value);
-		}
-		else if (part == "tension")
-		{
-			std::vector<std::string> tensions = symbol.at("tensions").get<std::vector<std::string>>();
-			const auto found = std::find(tensions.begin(), tensions.end(), value);
-			if (found == tensions.end())
-				tensions.push_back(value);
-			else
-				tensions.erase(found);
-			symbol["tensions"] = tensions;
-		}
-		if (symbol.at("root").get<int>() < 0)
+		const engine::midi::ChordSymbol chord =
+			chordassistant::pressed(chordOf(pads[static_cast<size_t>(first)]), button);
+		if (chord.root < 0)
 			return; // a root first
-		send("chordPads.assign", {{"assignments", {{{"pad", first}, {"symbol", symbol}}}}});
+		send("chordPads.assign", {{"assignments", {{{"pad", first}, {"chord", engine::midi::chordName(chord)}}}}});
 		m_auditionPad = first;
 		send("chordPads.trigger", {{"pad", first}});
 	}
@@ -1904,7 +1909,7 @@ namespace gnubase::ui
 			{
 				if (alive.expired() || !result.ok())
 					return;
-				m_tracks = {{"0", "No Track"}};
+				m_tracks = {{"0", m_strings.text("chordPads.noTrack")}};
 				for (const Json& track : result.value.at("tracks"))
 					if (track.at("type") == "midi" || track.at("type") == "instrument")
 						m_tracks.emplace_back(
@@ -1920,11 +1925,19 @@ namespace gnubase::ui
 			return;
 		const Json& player = m_pads.at("players").at(static_cast<size_t>(m_pads.at("player").get<int>()));
 		const std::string track = std::to_string(player.at("track").get<uint64_t>());
-		widgets::Options options = m_tracks.empty() ? widgets::Options{{"0", "No Track"}} : m_tracks;
+		widgets::Options options =
+			m_tracks.empty() ? widgets::Options{{"0", m_strings.text("chordPads.noTrack")}} : m_tracks;
 		if (std::none_of(
 				options.begin(), options.end(), [&track](const auto& option) { return option.first == track; }))
-			options.emplace_back(track, "Track " + track);
+			options.emplace_back(track, m_strings.text("chordPads.trackNumber", {{"number", track}}));
 		widgets::fill(*select, options, track);
+		widgets::markUserOptions(select,
+			[this](const std::string& value)
+			{
+				return value != "0" &&
+					std::any_of(m_tracks.begin(), m_tracks.end(),
+						[&value](const auto& option) { return option.first == value; });
+			});
 	}
 
 	void ChordPadsPanel::requestPorts()
@@ -1935,13 +1948,14 @@ namespace gnubase::ui
 				Rml::Element* select = alive.expired() || !result.ok() ? nullptr : find("chord-pads-remotePort");
 				if (select == nullptr || !m_pads.contains("pads"))
 					return;
-				widgets::Options options{{"", "All MIDI Inputs"}};
+				widgets::Options options{{"", m_strings.text("chordPads.allMidiInputs")}};
 				for (const Json& port : result.value.at("ports"))
 					if (port.at("input").get<bool>() && port.at("visible").get<bool>())
 						options.emplace_back(
 							port.at("backend").get<std::string>() + "/in/" + port.at("id").get<std::string>(),
 							port.at("showAs").get<std::string>());
 				widgets::fill(*select, options, m_pads.at("remotePort").get<std::string>());
+				widgets::markUserOptions(*select);
 			});
 	}
 

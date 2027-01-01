@@ -106,6 +106,11 @@ namespace gnubase::time
 		return position.base == TimeBase::Musical ? position.value : tempo.toTicks(position.value, sampleRate);
 	}
 
+	// The musical position that a sample stands for: of the ticks that the map takes to that sample, one on the
+	// coarsest grid, from a quarter note down to a 128th of one with every tuplet between that divides it, else the
+	// nearest. So a position set on a bar line in samples stays exactly on it when the tempo changes. Any thread.
+	Ticks gridTicks(Samples sample, const TempoMap& tempo, double sampleRate);
+
 	// The same point in time in another time base, as when a track switches its time base.
 	inline Position rebase(const Position& position, TimeBase base, const TempoMap& tempo, double sampleRate)
 	{

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <system_error>
@@ -106,36 +107,6 @@ namespace gnubase::engine
 		m_files.clear();
 	}
 
-	namespace
-	{
-		class QueueProgress : public JobContext
-		{
-		public:
-			QueueProgress(JobContext& parent, size_t index, size_t count, const std::string& name)
-				: m_parent(parent), m_index(index), m_count(count),
-				  m_prefix("Job " + std::to_string(index + 1) + "/" + std::to_string(count) + " (" +
-					  std::to_string(count - index - 1) + " remaining) - " + name + ": ")
-			{
-			}
-			bool cancelled() const override { return m_parent.cancelled(); }
-			void progress(double fraction, const std::string& detail) override
-			{
-				m_parent.progress(
-					(static_cast<double>(m_index) + fraction) / static_cast<double>(m_count), m_prefix + detail);
-			}
-			Json command(std::string name, Json parameters) override
-			{
-				return m_parent.command(std::move(name), std::move(parameters));
-			}
-
-		private:
-			JobContext& m_parent;
-			size_t m_index;
-			size_t m_count;
-			std::string m_prefix;
-		};
-	}
-
 	void AudioEngine::registerQueueCommands(Engine& engine)
 	{
 		engine.registerCommand(
@@ -143,14 +114,23 @@ namespace gnubase::engine
 				"Starts the project's saved export queue as one cancellable job (reference manual pp. 1490-1494). "
 				"Validates every entry before starting and captures the starting project audio and definitions. "
 				"Ranges preserve their time after project sample rate changes; output rates stay as saved. Entries "
-				"render serially as mixdown.export does, each skipping its path's latency. job.progress reports equal "
+				"render serially as mixdown.export does, each skipping its path's latency. Their files follow the open "
+				"editors' soloEditor and soloInstrument (editor.set) as they are when the queue's export starts, not "
+				"when an entry was added. job.progress reports equal "
 				"shares per entry and detail with position, remaining "
 				"entries, output name and render phase/channel. The completed result is {entries:[{index,files}]}, "
 				"with zero-based starting indices and mixdown.export file results. Cancellation or failure cleans "
 				"the whole queue's staging and unique reservations without clearing the saved definitions. Existing "
 				"overwrite files stay until final publication, which completes without further cancellation checks. "
-				"No changes to musical undo, project revision, live graph or transport. An empty queue is refused.",
-				CommandInfo{}.parameters,
+				"Then each entry's afterExport runs, in order: insertToPool and createAudioTrack add an undo step for "
+				"each entry that has them, and its result also has their ids (media, clips, and tracks and events), or "
+				"with createNewProject project, the new project's file. Nothing else changes the project, its undo "
+				"steps or revision, the live graph or the transport. An empty queue is refused, and so is one with "
+				"entries whose conflicts are ask if a file of theirs exists already, unless conflicts says "
+				"what to do with them (see mixdown.conflicts): unique adds a number to a name that is taken, overwrite "
+				"replaces the file.",
+				Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {"conflicts":
+					{"type": "string", "enum": ["unique", "overwrite"]}}})"),
 				{{"type", "object"}, {"properties", {{"job", Jobs::schema()}}}, {"required", {"job"}}}, false},
 			[this, &engine](CommandContext& context)
 			{
@@ -160,13 +140,17 @@ namespace gnubase::engine
 				const Json project = context.call("project.get");
 				const double rate = project.at("sampleRate").get<double>();
 				const auto files = std::make_shared<MixdownFiles>();
+				std::shared_ptr<const Project> document; // the entries share it
 				std::vector<Jobs::Work> work;
+				std::vector<std::function<void(JobContext&, Json&)>> after;
 				std::vector<std::string> names;
 				for (const Json& entry : entries)
 				{
 					Json settings = entry.at("settings");
 					for (const char* key : {"start", "end"})
 					{
+						if (!settings.contains(key))
+							continue; // cycle markers or arranger chains
 						const double position =
 							settings.at(key).get<double>() * rate / entry.at("projectSampleRate").get<double>();
 						if (!std::isfinite(position) || position > static_cast<double>(time::g_maxPosition))
@@ -174,10 +158,13 @@ namespace gnubase::engine
 						settings[key] = std::llround(position);
 					}
 					names.push_back(settings.at("name").get<std::string>());
-					work.push_back(mixdownWork(settings, project, false, files));
+					if (settings.at("conflicts") == "ask")
+						settings["conflicts"] = context.parameters().value("conflicts", std::string("ask"));
+					work.push_back(exportWork(settings, project, document, files));
+					after.push_back(afterExport(settings, project, context));
 				}
 				return engine.startJob("mixdown.queueExport",
-					[work = std::move(work), names = std::move(names), files](JobContext& job)
+					[work = std::move(work), after = std::move(after), names = std::move(names), files](JobContext& job)
 					{
 						try
 						{
@@ -185,13 +172,17 @@ namespace gnubase::engine
 							for (size_t i = 0; i < work.size(); ++i)
 							{
 								job.checkCancelled();
-								QueueProgress progress(job, i, work.size(), names[i]);
+								SerialProgress progress(job, i, work.size(),
+									"Job " + std::to_string(i + 1) + "/" + std::to_string(work.size()) + " (" +
+										std::to_string(work.size() - i - 1) + " remaining) - " + names[i] + ": ");
 								progress.progress(0.0, "Starting");
 								Json result = work[i](progress);
 								results.push_back({{"index", i}, {"files", std::move(result.at("files"))}});
 								progress.progress(1.0, "Completed");
 							}
 							files->publish(job);
+							for (size_t i = 0; i < after.size(); ++i)
+								after[i](job, results[i]);
 							return Json{{"entries", std::move(results)}};
 						}
 						catch (...)

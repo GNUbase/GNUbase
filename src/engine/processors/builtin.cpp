@@ -5,11 +5,13 @@
 #include "engine/engine.h"
 #include "engine/midi/drummaps.h"
 #include "engine/plugins/pluginmanager.h"
+#include "engine/processors/ambisonics.h"
 #include "engine/processors/drummachine.h"
 #include "engine/processors/effects.h"
 #include "engine/processors/gainpan.h"
 #include "engine/processors/generators.h"
 #include "engine/processors/midieffects.h"
+#include "engine/processors/modulation.h"
 #include "engine/processors/sampler.h"
 #include "engine/processors/testsynth.h"
 
@@ -259,6 +261,80 @@ namespace gnubase::engine::processors
 			return parameters;
 		}
 
+		// The parameters of the sections both chains have (#1873), from the ids on: a compressor's, in the ranges of
+		// the compressor's own, and the equalizer's low shelf, bell and high shelf.
+		std::vector<ParameterInfo> chainCompressor(uint32_t id, const std::string& prefix, double threshold,
+			double ratio, double attack, double release, double makeup)
+		{
+			return {number(id, prefix + "threshold", -60.0, 0.0, threshold, "dB"),
+				number(id + 1, prefix + "ratio", 1.0, 20.0, ratio),
+				number(id + 2, prefix + "attack", 0.1, 100.0, attack, "ms"),
+				number(id + 3, prefix + "release", 10.0, 2000.0, release, "ms"),
+				number(id + 4, prefix + "makeup", 0.0, 24.0, makeup, "dB")};
+		}
+
+		std::vector<ParameterInfo> chainEqualizer(uint32_t id)
+		{
+			return {number(id, "Low frequency", 20.0, 20000.0, 100.0, "Hz"),
+				number(id + 1, "Low gain", -24.0, 24.0, 0.0, "dB"),
+				number(id + 2, "Mid frequency", 20.0, 20000.0, 500.0, "Hz"),
+				number(id + 3, "Mid gain", -24.0, 24.0, 0.0, "dB"), number(id + 4, "Mid Q", 0.1, 12.0, 1.0),
+				number(id + 5, "High frequency", 20.0, 20000.0, 8000.0, "Hz"),
+				number(id + 6, "High gain", -24.0, 24.0, 0.0, "dB")};
+		}
+
+		std::vector<ParameterInfo> joined(const std::vector<std::vector<ParameterInfo>>& lists)
+		{
+			std::vector<ParameterInfo> parameters;
+			for (const std::vector<ParameterInfo>& list : lists)
+				parameters.insert(parameters.end(), list.begin(), list.end());
+			return parameters;
+		}
+
+		std::vector<ParameterInfo> drumChainParameters()
+		{
+			using Chain = dsp::DrumChain;
+			return joined({{number(Chain::Mix, "Mix", 0.0, 100.0, 100.0, "%"),
+							   number(Chain::Output, "Output", -24.0, 24.0, 0.0, "dB"),
+							   onOff(Chain::TransientOn, "Transient shaper", true),
+							   number(Chain::TransientAttack, "Transient attack", -100.0, 100.0, 0.0, "%"),
+							   number(Chain::TransientSustain, "Transient sustain", -100.0, 100.0, 0.0, "%"),
+							   onOff(Chain::CompressorOn, "Compressor", true)},
+				chainCompressor(Chain::CompressorThreshold, "Compressor ", -18.0, 3.0, 15.0, 120.0, 0.0),
+				{onOff(Chain::SaturationOn, "Saturation", true),
+					number(Chain::SaturationDrive, "Saturation drive", 0.0, 24.0, 3.0, "dB"),
+					onOff(Chain::EqOn, "Equalizer", true)},
+				chainEqualizer(Chain::LowFrequency),
+				{onOff(Chain::ParallelOn, "Parallel compressor", true),
+					number(Chain::ParallelMix, "Parallel mix", 0.0, 100.0, 20.0, "%")},
+				chainCompressor(Chain::ParallelThreshold, "Parallel ", -36.0, 10.0, 1.0, 80.0, 12.0)});
+		}
+
+		std::vector<ParameterInfo> voiceChainParameters()
+		{
+			using Chain = dsp::VoiceChain;
+			return joined(
+				{{number(Chain::Output, "Output", -24.0, 24.0, 0.0, "dB"), onOff(Chain::LowCutOn, "Low cut", true),
+					 number(Chain::LowCutFrequency, "Low cut frequency", 20.0, 20000.0, 80.0, "Hz"),
+					 onOff(Chain::DeEsserOn, "De-esser", true),
+					 number(Chain::DeEsserFrequency, "De-esser frequency", 1000.0, 16000.0, 6000.0, "Hz"),
+					 number(Chain::DeEsserThreshold, "De-esser threshold", -60.0, 0.0, -30.0, "dB"),
+					 number(Chain::DeEsserRatio, "De-esser ratio", 1.0, 20.0, 4.0),
+					 onOff(Chain::CompressorOn, "Compressor", true)},
+					chainCompressor(Chain::CompressorThreshold, "Compressor ", -22.0, 3.0, 8.0, 120.0, 0.0),
+					{onOff(Chain::EqOn, "Equalizer", true)}, chainEqualizer(Chain::LowFrequency),
+					{onOff(Chain::SaturationOn, "Saturation", true),
+						number(Chain::SaturationDrive, "Saturation drive", 0.0, 24.0, 2.0, "dB"),
+						onOff(Chain::DelayOn, "Delay", true),
+						number(Chain::DelayTime, "Delay time", 1.0, 1000.0, 120.0, "ms"),
+						number(Chain::DelayFeedback, "Delay feedback", 0.0, 90.0, 15.0, "%"),
+						number(Chain::DelayLevel, "Delay level", -60.0, 0.0, -24.0, "dB"),
+						onOff(Chain::ReverbOn, "Reverb", true),
+						number(Chain::ReverbDecay, "Reverb decay", 0.1, 5.0, 1.2, "s"),
+						number(Chain::ReverbPredelay, "Reverb predelay", 0.0, 200.0, 20.0, "ms"),
+						number(Chain::ReverbLevel, "Reverb level", -60.0, 0.0, -20.0, "dB")}});
+		}
+
 		template <typename T> std::function<std::shared_ptr<graph::Processor>()> make()
 		{
 			return [] { return std::make_shared<T>(); };
@@ -268,8 +344,43 @@ namespace gnubase::engine::processors
 		const std::vector<Builtin>& registry()
 		{
 			static const std::vector<Builtin> builtins = {
+				{{"ambisonicsConverter", "Ambisonics Converter",
+					 "Converts an Ambisonics channel between FuMa and AmbiX (reference manual p. 869). It takes "
+					 "channels with 4, 9 or 16 audio channels for the first to third orders; the fourth order, "
+					 "which has no FuMa channels, and other channel counts pass unchanged.",
+					 false,
+					 {choice(AmbisonicsConverter::Direction, "Direction", {"FuMa to AmbiX", "AmbiX to FuMa"}, 0.0)}},
+					make<AmbisonicsConverter>()},
+				{{"ambisonicsRotator", "Ambisonics Rotator",
+					 "Turns the sound field of an Ambisonics channel as it is heard with the head turned by yaw (to "
+					 "the right), pitch (up) and roll (to the right shoulder). It takes every channel with 4, 9, 16 "
+					 "or 25 audio channels for Ambisonics, so it also turns quadro, LRCS, LRC+LFE, LRS+LFE, 5.0.4 "
+					 "and 7.0.2; those with other numbers pass unchanged.",
+					 false,
+					 {number(AmbisonicsRotator::Yaw, "Yaw", -180.0, 180.0, 0.0, "°"),
+						 number(AmbisonicsRotator::Pitch, "Pitch", -180.0, 180.0, 0.0, "°"),
+						 number(AmbisonicsRotator::Roll, "Roll", -180.0, 180.0, 0.0, "°")}},
+					make<AmbisonicsRotator>()},
+				{{"autoPan", "Auto pan",
+					 "Moves the sound between the left and right stereo channels with a sine, triangle, square or "
+					 "random waveform, synced to the tempo; Link turns it into a volume chop. Its side-chain input "
+					 "moves its Width by the envelope of its signal above the threshold.",
+					 false, modulation::autoPanParameters(), 1},
+					make<modulation::AutoPanEffect>()},
+				{{"chopper", "Chopper",
+					 "Chops the signal's level with a sine, triangle or square waveform, or alternating between the "
+					 "channels unless Mono is on, synced to the tempo or at its own speed.",
+					 false, modulation::chopperParameters()},
+					make<modulation::ChopperEffect>()},
+				{{"chorus", "Chorus",
+					 "A single-stage chorus that doubles the signal with a slightly detuned, delayed copy, with a "
+					 "sine or triangle sweep in Hz or synced to the tempo, stereo width and Lo/Hi filters. Its "
+					 "side-chain input drives the sweep by the envelope of its signal above the threshold.",
+					 false, modulation::chorusParameters(), 1},
+					make<modulation::ChorusEffect>()},
 				{{"compressor", "Compressor",
-					 "A compressor with a soft knee, peak or RMS detection and makeup gain. Channels are linked.",
+					 "A compressor with a soft knee, peak or RMS detection and makeup gain. Channels are linked. "
+					 "Its side-chain input drives the detection when the side-chain is on.",
 					 false,
 					 {number(dsp::Compressor::Threshold, "Threshold", -60.0, 0.0, -20.0, "dB"),
 						 number(dsp::Compressor::Ratio, "Ratio", 1.0, 20.0, 4.0),
@@ -277,17 +388,21 @@ namespace gnubase::engine::processors
 						 number(dsp::Compressor::Attack, "Attack", 0.1, 100.0, 10.0, "ms"),
 						 number(dsp::Compressor::Release, "Release", 10.0, 2000.0, 100.0, "ms"),
 						 number(dsp::Compressor::Makeup, "Makeup", 0.0, 24.0, 0.0, "dB"),
-						 choice(dsp::Compressor::Detection, "Detection", {"Peak", "RMS"}, 0.0)}},
+						 choice(dsp::Compressor::Detection, "Detection", {"Peak", "RMS"}, 0.0)},
+					 1},
 					make<Compressor>()},
 				{{"delay", "Delay",
-					 "A stereo delay with feedback, its time in ms or synced to the tempo, and ping-pong echoes.",
+					 "A stereo delay with feedback, its time in ms or synced to the tempo, and ping-pong echoes. Its "
+					 "side-chain input ducks the echoes while a signal arrives on it above the threshold.",
 					 false,
 					 {number(dsp::Delay::Time, "Time", 1.0, 5000.0, 500.0, "ms"),
 						 onOff(dsp::Delay::Sync, "Sync", false),
 						 choice(dsp::Delay::Note, "Note", noteNames(), dsp::Delay::g_defaultNote),
 						 number(dsp::Delay::Feedback, "Feedback", 0.0, 100.0, 30.0, "%"),
 						 number(dsp::Delay::Mix, "Mix", 0.0, 100.0, 30.0, "%"),
-						 onOff(dsp::Delay::PingPong, "Ping-pong", false)}},
+						 onOff(dsp::Delay::PingPong, "Ping-pong", false),
+						 number(dsp::Delay::Threshold, "Threshold", -80.0, 0.0, -40.0, "dB")},
+					 1},
 					make<Delay>()},
 				{{"dither", "Dither",
 					 "Reduces the word length to 8 to 24 bits with TPDF dither and optional noise shaping.", false,
@@ -295,6 +410,11 @@ namespace gnubase::engine::processors
 						 choice(
 							 dsp::Dither::NoiseShaping, "Noise shaping", {"Off", "First order", "Second order"}, 0.0)}},
 					make<Dither>()},
+				{{"drumChain", "Drum chain",
+					 "The usual processing for drums in one effect: a transient shaper, a compressor, saturation, an "
+					 "equalizer and parallel compression, each with a switch, and a mix with the input. With presets.",
+					 false, drumChainParameters()},
+					make<DrumChain>()},
 				{{"drumMachine", "Drum machine",
 					 "The drum track's instrument: 128 pads, one per MIDI note, each playing a sample or a "
 					 "percussion synth (kick, snare, hi-hat, tom, clap, cymbal, cowbell) with its own level, pan, "
@@ -307,17 +427,27 @@ namespace gnubase::engine::processors
 					 "Six bands, each a bell, low or high shelf, or low or high cut with a slope of 6 to 48 dB/oct.",
 					 false, equalizerParameters()},
 					make<Equalizer>()},
+				{{"flanger", "Flanger",
+					 "A classic flanger with feedback, a sine or triangle sweep in Hz or synced to the tempo, "
+					 "manual sweep, a sweep from Lo range to Hi range and Lo/Hi filters. Its side-chain input "
+					 "drives the sweep by the envelope of its signal above the threshold.",
+					 false, modulation::flangerParameters(), 1},
+					make<modulation::FlangerEffect>()},
 				{{"gainPan", "Gain and pan",
 					 "Gain in dB and, on stereo channels, balance with unity gain in the center.", false,
 					 {number(GainPan::Gain, "Gain", -96.0, 12.0, 0.0, "dB"),
 						 number(GainPan::Pan, "Pan", -1.0, 1.0, 0.0)}},
 					make<GainPan>()},
-				{{"gate", "Gate", "A noise gate with range, attack, hold and release. Channels are linked.", false,
+				{{"gate", "Gate",
+					 "A noise gate with range, attack, hold and release. Channels are linked. Its side-chain "
+					 "input drives the detection when the side-chain is on.",
+					 false,
 					 {number(dsp::Gate::Threshold, "Threshold", -80.0, 0.0, -40.0, "dB"),
 						 number(dsp::Gate::Range, "Range", -80.0, 0.0, -80.0, "dB"),
 						 number(dsp::Gate::Attack, "Attack", 0.01, 100.0, 0.1, "ms"),
 						 number(dsp::Gate::Hold, "Hold", 0.0, 2000.0, 20.0, "ms"),
-						 number(dsp::Gate::Release, "Release", 1.0, 4000.0, 100.0, "ms")}},
+						 number(dsp::Gate::Release, "Release", 1.0, 4000.0, 100.0, "ms")},
+					 1},
 					make<Gate>()},
 				{{"impulse", "Impulse generator", "Single samples at the level, repeating at the interval.", false,
 					 {number(Impulse::Interval, "Interval", 0.001, 10.0, 1.0, "s"),
@@ -337,6 +467,12 @@ namespace gnubase::engine::processors
 					 "the sum of their pitches (channel 1).",
 					 true, {}},
 					make<NoteProbe>()},
+				{{"phaser", "Phaser",
+					 "A swooshing phaser of four all-pass stages with feedback, a sine sweep in Hz or synced to the "
+					 "tempo, manual sweep, stereo spatial spread and Lo/Hi filters. Its side-chain input drives the "
+					 "sweep by the envelope of its signal above the threshold.",
+					 false, modulation::phaserParameters(), 1},
+					make<modulation::PhaserEffect>()},
 				{{"positionProbe", "Position probe",
 					 "Each frame's project position in samples while playing, -1 while stopped. For tests.", false, {}},
 					make<PositionProbe>()},
@@ -366,6 +502,30 @@ namespace gnubase::engine::processors
 						 number(TestSynth::Attack, "Attack", 0.0, 10.0, 0.005, "s"),
 						 number(TestSynth::Release, "Release", 0.0, 10.0, 0.05, "s")}},
 					make<TestSynth>()},
+				{{"tremolo", "Tremolo",
+					 "Amplitude modulation with a sine wave in Hz or synced to the tempo, stereo spatial spread and "
+					 "an output gain. Its side-chain input drives the modulation by the envelope of its signal "
+					 "above the threshold.",
+					 false, modulation::tremoloParameters(), 1},
+					make<modulation::TremoloEffect>()},
+				{{"twoStageChorus", "Two-stage chorus",
+					 "A two-stage chorus: two independent, cascaded chorus stages that double the signal with "
+					 "detuned copies, swept by a sine or triangle in Hz or synced to the tempo. Its side-chain "
+					 "input drives the sweep by the envelope of its signal above the threshold.",
+					 false, modulation::twoStageChorusParameters(), 1},
+					make<modulation::TwoStageChorusEffect>()},
+				{{"vibrato", "Vibrato",
+					 "Pitch modulation by a modulated delay, with a sine wave in Hz or synced to the tempo and "
+					 "stereo spatial spread. Its side-chain input drives the modulation by the envelope of its "
+					 "signal above the threshold.",
+					 false, modulation::vibratoParameters(), 1},
+					make<modulation::VibratoEffect>()},
+				{{"voiceChain", "Voice chain",
+					 "The usual processing for vocals in one effect: a low cut, a de-esser, a compressor, an "
+					 "equalizer, saturation, and sends to a short delay and a reverb, each with a switch. With "
+					 "presets.",
+					 false, voiceChainParameters()},
+					make<VoiceChain>()},
 			};
 			return builtins;
 		}
@@ -427,7 +587,8 @@ namespace gnubase::engine::processors
 					{"maximum", parameter.maximum}, {"default", parameter.defaultValue}, {"unit", parameter.unit},
 					{"stepped", parameter.stepped}, {"options", parameter.options}});
 			return {{"id", info.id}, {"name", info.name}, {"description", info.description},
-				{"instrument", info.instrument}, {"parameters", std::move(parameters)}};
+				{"instrument", info.instrument}, {"sideChainInputs", info.sideChainInputs},
+				{"parameters", std::move(parameters)}};
 		}
 	}
 
@@ -446,10 +607,58 @@ namespace gnubase::engine::processors
 	const std::vector<ProgramInfo>& builtinPrograms(const std::string& id)
 	{
 		static const std::vector<ProgramInfo> none;
+		if (const std::vector<ProgramInfo>* programs = modulation::modulationPrograms(id))
+			return *programs;
 		static const std::vector<ProgramInfo> testSynth = {
 			{"Pluck", {{TestSynth::Attack, 0.001}, {TestSynth::Release, 0.2}}},
 			{"Pad", {{TestSynth::Level, 0.2}, {TestSynth::Attack, 1.0}, {TestSynth::Release, 3.0}}}};
-		return id == "testSynth" ? testSynth : none;
+		using Drums = dsp::DrumChain;
+		static const std::vector<ProgramInfo> drumChain = {
+			{"Punchy Kit",
+				{{Drums::TransientAttack, 45.0}, {Drums::TransientSustain, -15.0}, {Drums::CompressorThreshold, -20.0},
+					{Drums::CompressorRatio, 4.0}, {Drums::CompressorAttack, 25.0}, {Drums::CompressorMakeup, 3.0},
+					{Drums::LowFrequency, 70.0}, {Drums::LowGain, 3.0}, {Drums::MidFrequency, 400.0},
+					{Drums::MidGain, -3.0}, {Drums::HighGain, 2.5}}},
+			{"Tight and Dry",
+				{{Drums::TransientAttack, 20.0}, {Drums::TransientSustain, -70.0}, {Drums::CompressorRatio, 2.0},
+					{Drums::SaturationDrive, 1.0}, {Drums::MidFrequency, 300.0}, {Drums::MidGain, -2.0},
+					{Drums::ParallelOn, 0.0}}},
+			{"Crushed Room",
+				{{Drums::Output, -3.0}, {Drums::TransientSustain, 60.0}, {Drums::SaturationDrive, 9.0},
+					{Drums::ParallelMix, 55.0}, {Drums::ParallelThreshold, -45.0}, {Drums::ParallelRatio, 20.0},
+					{Drums::ParallelRelease, 50.0}, {Drums::ParallelMakeup, 18.0}}},
+			{"Warm Vintage",
+				{{Drums::TransientAttack, -20.0}, {Drums::CompressorThreshold, -24.0}, {Drums::CompressorAttack, 5.0},
+					{Drums::CompressorRelease, 250.0}, {Drums::CompressorMakeup, 2.0}, {Drums::SaturationDrive, 8.0},
+					{Drums::LowGain, 2.0}, {Drums::HighFrequency, 7000.0}, {Drums::HighGain, -4.0}}}};
+		using Vocals = dsp::VoiceChain;
+		static const std::vector<ProgramInfo> voiceChain = {
+			{"Clear Lead",
+				{{Vocals::LowCutFrequency, 100.0}, {Vocals::CompressorThreshold, -24.0},
+					{Vocals::CompressorMakeup, 4.0}, {Vocals::LowGain, -1.5}, {Vocals::MidFrequency, 3000.0},
+					{Vocals::MidGain, 2.0}, {Vocals::HighFrequency, 10000.0}, {Vocals::HighGain, 3.0}}},
+			{"Warm Ballad",
+				{{Vocals::CompressorRatio, 2.0}, {Vocals::CompressorAttack, 20.0}, {Vocals::CompressorRelease, 300.0},
+					{Vocals::CompressorMakeup, 2.0}, {Vocals::LowFrequency, 200.0}, {Vocals::LowGain, 2.0},
+					{Vocals::HighGain, -1.0}, {Vocals::SaturationDrive, 5.0}, {Vocals::DelayTime, 350.0},
+					{Vocals::DelayFeedback, 25.0}, {Vocals::ReverbDecay, 2.5}, {Vocals::ReverbLevel, -14.0}}},
+			{"Voice-over",
+				{{Vocals::LowCutFrequency, 70.0}, {Vocals::DeEsserThreshold, -36.0},
+					{Vocals::CompressorThreshold, -30.0}, {Vocals::CompressorRatio, 5.0},
+					{Vocals::CompressorAttack, 3.0}, {Vocals::CompressorMakeup, 8.0}, {Vocals::LowFrequency, 120.0},
+					{Vocals::LowGain, 2.0}, {Vocals::DelayOn, 0.0}, {Vocals::ReverbOn, 0.0}}},
+			{"Airy Backing",
+				{{Vocals::LowCutFrequency, 200.0}, {Vocals::DeEsserThreshold, -38.0}, {Vocals::DeEsserRatio, 8.0},
+					{Vocals::CompressorRatio, 6.0}, {Vocals::CompressorMakeup, 5.0}, {Vocals::HighFrequency, 9000.0},
+					{Vocals::HighGain, 5.0}, {Vocals::DelayLevel, -18.0}, {Vocals::ReverbDecay, 1.8},
+					{Vocals::ReverbLevel, -12.0}}}};
+		if (id == "testSynth")
+			return testSynth;
+		if (id == "drumChain")
+			return drumChain;
+		if (id == "voiceChain")
+			return voiceChain;
+		return none;
 	}
 
 	std::shared_ptr<graph::Processor> createBuiltin(const std::string& id)
@@ -556,13 +765,15 @@ namespace gnubase::engine::processors
 	{
 		engine.registerCommand(
 			{"processor.list", 1,
-				"Every built-in processor: its id, name, description, whether it is an instrument, and its parameters "
-				"with their ids, ranges, defaults and units. A stepped parameter takes whole numbers only; its "
-				"options, if any, name its values from the minimum on. The drum machine's has padNames too: the "
+				"Every built-in processor: its id, name, description, whether it is an instrument, how many side-chain "
+				"inputs it has (sideChainInputs), and its parameters with their ids, ranges, defaults and units. A "
+				"stepped parameter takes whole numbers only; its options, if any, name its values from the minimum on. "
+				"The drum machine's has padNames too: the "
 				"name of each pad, by note, that has neither a name of its own nor a sample, the General MIDI "
 				"sound's of its note (empty outside them); a pad's sound (a copy's) names it by another note's. "
 				"Each has its programs, which instrument.loadProgram loads: a name and the values it gives some "
-				"parameters, the others staying at their defaults (only the test synth has any so far). Each also "
+				"parameters, the others staying at their defaults (the test synth, the drum and the voice chain have "
+				"some; the chains' are factory presets for plugin.presets and plugin.loadPreset). Each also "
 				"has offered: whether the plugin selectors offer the plugin, that is it is neither hidden "
 				"(plugins.setHidden) nor outside its kind's active collection (plugins.collectionActivate). The "
 				"list itself stays complete: the drum machine and sampler panels, the instruments' Programs and "
@@ -599,18 +810,23 @@ namespace gnubase::engine::processors
 			{"midiEffect.list", 1,
 				"Every built-in MIDI effect for the MIDI insert and send slots of MIDI and instrument tracks "
 				"(channel.set midiInserts and midiSends): its id, name, description and parameters, as processor.list "
-				"has them, each with the key it goes by in a slot's parameters.",
+				"has them, each with the key it goes by in a slot's parameters, and active, whether the selectors "
+				"offer "
+				"it (system.setComponentActive).",
 				CommandInfo{}.parameters,
 				Json::parse(R"({"type": "object", "properties": {"effects": {"type": "array"}},
 					"required": ["effects"]})"),
 				true},
-			[](CommandContext&)
+			[](CommandContext& context)
 			{
+				const Json inactive =
+					context.call("settings.get", {{"key", "plugins.inactiveMidiEffects"}}).at("value");
 				Json list = Json::array();
 				for (const BuiltinInfo& info : midiEffects())
 				{
 					Json effect = toJson(info);
 					effect.erase("instrument");
+					effect["active"] = std::find(inactive.begin(), inactive.end(), info.id) == inactive.end();
 					for (size_t i = 0; i < info.parameters.size(); ++i)
 						effect["parameters"][i]["key"] = parameterKey(info.parameters[i]);
 					list.push_back(std::move(effect));

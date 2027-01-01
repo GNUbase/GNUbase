@@ -7,7 +7,7 @@
 # check reports on a function's first line (below). It needs a compile database, not a build: it configures one
 # in build/tidy, again when a CMake file is newer than it. CI checks more (every line of every file that includes a
 # changed header), so CI has the last word. On Linux, and so in WSL, it also compiles those files whole, with Clang
-# and -Werror from the same compile database, as CI's asan-ubsan, tsan and clang-tidy jobs build them, and with GCC in
+# and -Werror from the same compile database, as CI's asan-ubsan and tsan jobs build them, and with GCC in
 # Release as CI's linux-x64-gcc job does (build/tidy-gcc).
 # Usage: tools/tidy-changed.sh [base]    base: where the branch starts from (default origin/main)
 # Linux uses a clang-tidy 22 on the PATH (CONTRIBUTING.md). CI's clang-tidy runs on Linux, where libstdc++ and the
@@ -198,7 +198,7 @@ status=$?
 [ $status -ne 0 ] && [ $status -ne 123 ] && exit 2
 result=$((status == 0 ? 0 : 1))
 
-# CI also builds with Clang and -Werror in its sanitizer and clang-tidy jobs, which reports warnings that neither
+# CI also builds with Clang and -Werror in its sanitizer jobs, which reports warnings that neither
 # clang-tidy's line filter nor MSVC shows (an unused lambda capture, #1455), and with GCC 13 in Release, whose
 # optimizer warns where Clang doesn't (-Werror=array-bounds, say). So on Linux (CLANG_TIDY or not) the same files are
 # compiled whole, as CI builds them: with Clang from the compile database in build/tidy (Debug, as the sanitizer jobs

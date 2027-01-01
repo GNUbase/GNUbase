@@ -30,6 +30,8 @@ test.case("the event display's preferences are settings like any other (#1313)",
 	test.equal(gnubase.settings.get{key = "ui.partDataMode"}.value, "lines")
 	gnubase.settings.set{key = "ui.partDataMode", value = "off"}
 	test.equal(gnubase.settings.get{key = "ui.partDataMode"}.value, "off")
+	gnubase.settings.set{key = "ui.partDataMode", value = "scores"}
+	test.equal(gnubase.settings.get{key = "ui.partDataMode"}.value, "scores")
 	test.raises(function() gnubase.settings.set{key = "ui.eventOpacity", value = 120} end,
 		"ui.eventOpacity must be at most 100")
 	gnubase.settings.set{key = "ui.controllerBrightness", value = 70}

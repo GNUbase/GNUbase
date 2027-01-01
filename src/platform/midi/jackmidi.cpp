@@ -3,6 +3,7 @@
 
 #include "platform/jacklibrary.h"
 #include "platform/log.h"
+#include "platform/midi/sysex.h"
 #include "platform/rt/mpmcqueue.h"
 #include "platform/rt/realtime.h"
 
@@ -17,6 +18,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -27,6 +29,15 @@ namespace gnubase::midi
 	{
 		constexpr size_t g_maxPorts = 256;       // open at once, per direction
 		constexpr size_t g_queueCapacity = 1024; // messages an output holds until they are due
+
+		// Whether a port of PipeWire's JACK layer is one of the ALSA sequencer's, which the ALSA backend lists too: a
+		// port of the bridge node that PipeWire's session manager makes for the sequencer, or of another one, whose
+		// name gets a number. By default nothing else in the JACK API tells where a port comes from.
+		bool isAlsaBridgePort(const std::string& name)
+		{
+			constexpr std::string_view bridge = "Midi-Bridge";
+			return name.rfind(bridge, 0) == 0 && name.find_first_of(":-", bridge.size()) == bridge.size();
+		}
 
 		struct Scheduled
 		{
@@ -45,6 +56,9 @@ namespace gnubase::midi
 			std::unique_ptr<rt::MpmcQueue<Scheduled>> queue; // an output's
 			Scheduled pending;                               // an output's next message, not due yet
 			bool hasPending = false;
+			std::atomic<int> unsent{0}; // an output's messages in queue and pending
+			// An input's SysEx assembly: JACK may split one SysEx over several events of a cycle.
+			SysexStream sysex;
 		};
 
 		// GNUbase's client "gnubase-midi" (or "gnubase-midi-01" and so on, if the name is taken) and its ports. It is
@@ -52,7 +66,9 @@ namespace gnubase::midi
 		class Session
 		{
 		public:
-			explicit Session(const JackLibrary& jack) : m_jack(jack), m_inputs(g_maxPorts), m_outputs(g_maxPorts)
+			// number: the backend's sessions so far. A port of the same name in another session is another connection.
+			Session(const JackLibrary& jack, int number)
+				: m_jack(jack), m_number(std::to_string(number)), m_inputs(g_maxPorts), m_outputs(g_maxPorts)
 			{
 				m_client = jack.clientOpen("gnubase-midi", JackNoStartServer, nullptr);
 				if (m_client == nullptr)
@@ -79,7 +95,8 @@ namespace gnubase::midi
 			// True once after ports were registered or unregistered, or the server went away.
 			bool takeChange() { return m_changed.exchange(false); }
 
-			// Other clients' MIDI outputs are GNUbase's inputs, their inputs its outputs.
+			// Other clients' MIDI outputs are GNUbase's inputs, their inputs its outputs. Under PipeWire without the
+			// ALSA sequencer's ports, or a key press on a keyboard would arrive through both backends (#2942).
 			std::vector<PortInfo> ports() const
 			{
 				std::vector<PortInfo> result;
@@ -88,8 +105,11 @@ namespace gnubase::midi
 					const char** names = m_jack.getPorts(
 						m_client, nullptr, JACK_DEFAULT_MIDI_TYPE, input ? JackPortIsOutput : JackPortIsInput);
 					for (size_t i = 0; names != nullptr && names[i] != nullptr; ++i)
-						if (std::string(names[i]).rfind(m_prefix, 0) != 0)
-							result.push_back({names[i], names[i], input, false});
+					{
+						const std::string name = names[i];
+						if (name.rfind(m_prefix, 0) != 0 && !(m_jack.pipeWire && isAlsaBridgePort(name)))
+							result.push_back({name, name, input, false, m_number});
+					}
 					if (names != nullptr)
 						m_jack.free(static_cast<void*>(names));
 				}
@@ -122,6 +142,7 @@ namespace gnubase::midi
 				{
 					slot.queue = std::make_unique<rt::MpmcQueue<Scheduled>>(g_queueCapacity);
 					slot.hasPending = false;
+					slot.unsent = 0;
 				}
 				const auto index = static_cast<size_t>(vacant - slots.begin());
 				std::atomic<size_t>& used = input ? m_inputsUsed : m_outputsUsed;
@@ -146,7 +167,26 @@ namespace gnubase::midi
 			}
 
 			// Not on the process thread. Dropped if the output holds too many messages that aren't due yet.
-			void send(size_t index, const Scheduled& scheduled) { m_outputs[index].queue->tryPush(scheduled); }
+			void send(size_t index, const Scheduled& scheduled)
+			{
+				Slot& slot = m_outputs[index];
+				++slot.unsent; // first, as the process thread may take the message at once
+				if (!slot.queue->tryPush(scheduled))
+					--slot.unsent;
+			}
+
+			// Waits until the process thread has written the output's messages and the server has passed them on: an
+			// asynchronous server hands a cycle's output to its hardware in the next one.
+			void flush(size_t index, HostTime until) const
+			{
+				const auto wait = [this, until](const auto& done)
+				{
+					while (!done() && !m_shutdown && hostTime() < until)
+						std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				};
+				wait([&slot = m_outputs[index]] { return slot.unsent == 0; });
+				wait([this, written = m_cycles.load()] { return m_cycles - written >= 2; });
+			}
 
 		private:
 			void close(Slot& slot)
@@ -174,6 +214,7 @@ namespace gnubase::midi
 			void process(uint32_t frames) noexcept
 			{
 				const rt::ScopedRealtimeContext realtime;
+				++m_cycles;
 				const JackLibrary::Cycle cycle = m_jack.cycle(m_client);
 				const HostTime start = cycle.start;
 				const double rate = m_jack.getSampleRate(m_client);
@@ -205,20 +246,37 @@ namespace gnubase::midi
 				}
 			}
 
-			void receive(const Slot& slot, uint32_t frames, HostTime previous, HostTime start) const
+			void receive(Slot& slot, uint32_t frames, HostTime previous, HostTime start) const
 			{
 				void* buffer = m_jack.portGetBuffer(slot.port, frames);
 				const uint32_t count = m_jack.midiGetEventCount(buffer);
 				for (uint32_t i = 0; i < count; ++i)
 				{
 					jack_midi_event_t event{};
-					if (m_jack.midiEventGet(&event, buffer, i) != 0 || event.size == 0 ||
-						static_cast<size_t>(messageSize(event.buffer[0])) != event.size)
-						continue; // SysEx and broken messages
+					if (m_jack.midiEventGet(&event, buffer, i) != 0 || event.size == 0)
+						continue;
+					const HostTime at = previous + ((start - previous) * event.time / frames);
+					const uint8_t first = event.buffer[0];
+					if (slot.sysex.open()) // a SysEx is being assembled
+					{
+						if (first == 0xF0 || (first >= 0x80 && first < 0xF7))
+							slot.sysex.abort(); // a new F0 begins one, another status byte ends it: the incomplete one
+												// is dropped, and the event is handled as usual below
+						// The F7 continues the SysEx; a real-time message (F8 and up) passes through and leaves it
+						// open.
+					}
+					if (first == 0xF0 || first == 0xF7 || (slot.sysex.open() && first < 0x80))
+					{
+						slot.sysex.take(event.buffer, event.size,
+							[&slot, at](const audio::MidiMessage& message) { slot.receiver(message, at); });
+						continue;
+					}
+					if (static_cast<size_t>(messageSize(first)) != event.size)
+						continue; // a broken message
 					audio::MidiMessage message;
 					message.size = static_cast<uint8_t>(event.size);
 					std::copy_n(event.buffer, event.size, message.bytes.begin());
-					slot.receiver(message, previous + ((start - previous) * event.time / frames));
+					slot.receiver(message, at);
 				}
 			}
 
@@ -237,6 +295,7 @@ namespace gnubase::midi
 					last = std::max(last, offset > 0.0 ? static_cast<uint32_t>(offset) : 0U);
 					m_jack.midiEventWrite(buffer, last, slot.pending.message.bytes.data(), slot.pending.message.size);
 					slot.hasPending = false;
+					--slot.unsent;
 				}
 			}
 
@@ -257,6 +316,7 @@ namespace gnubase::midi
 			const JackLibrary& m_jack;
 			jack_client_t* m_client = nullptr;
 			std::string m_prefix; // of the client's port names
+			std::string m_number;
 			std::mutex m_mutex;   // guards opening and closing
 			int m_registered = 0; // ports so far, for their names
 			std::vector<Slot> m_inputs;
@@ -264,6 +324,7 @@ namespace gnubase::midi
 			std::atomic<size_t> m_inputsUsed{0}; // slots the process thread looks at
 			std::atomic<size_t> m_outputsUsed{0};
 			HostTime m_lastStart = 0; // process thread
+			std::atomic<uint32_t> m_cycles{0};
 			std::atomic<bool> m_changed{false};
 			std::atomic<bool> m_shutdown{false};
 		};
@@ -297,9 +358,11 @@ namespace gnubase::midi
 
 			void send(const audio::MidiMessage& message, HostTime time) override
 			{
-				if (messageSize(message.bytes[0]) != 0)
+				if (message.bytes[0] == 0xf0 || messageSize(message.bytes[0]) != 0)
 					m_session->send(m_slot, {message, time});
 			}
+
+			void flush(HostTime until) override { m_session->flush(m_slot, until); }
 
 		private:
 			std::shared_ptr<Session> m_session;
@@ -368,7 +431,7 @@ namespace gnubase::midi
 				m_session.reset();
 				try
 				{
-					m_session = std::make_shared<Session>(JackLibrary::get(m_library));
+					m_session = std::make_shared<Session>(JackLibrary::get(m_library), ++m_sessions);
 				}
 				catch (const std::exception& error)
 				{
@@ -401,8 +464,9 @@ namespace gnubase::midi
 			}
 
 			std::string m_library;
-			std::mutex m_mutex; // guards m_session
+			std::mutex m_mutex; // guards m_session and m_sessions
 			std::shared_ptr<Session> m_session;
+			int m_sessions = 0; // so far
 			std::atomic<bool> m_watching{true};
 			std::thread m_watcher;
 		};

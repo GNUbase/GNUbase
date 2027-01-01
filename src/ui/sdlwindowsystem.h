@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "platform/minimizednotice.h"
 #include "ui/windowsystem.h"
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct SDL_Cursor;
+struct SDL_Surface; // NOLINT(readability-identifier-naming): SDL's name
 struct SDL_Window;
 union SDL_Event;
 
@@ -33,26 +37,50 @@ namespace gnubase::ui
 
 		std::vector<Display> displays() const override;
 		WindowId createWindow(const WindowSpec& spec) override;
+		// Every window created from now on shows the PNG file as its icon. Not for Windows, where SDL gives every
+		// window the executable's icon, in the sizes Windows asks for. False, with a warning in the log, if it can't be
+		// read.
+		bool loadIcon(const std::filesystem::path& file);
 		void destroyWindow(WindowId window) override;
+		void setTitle(WindowId window, const std::string& title) override;
 		Rect bounds(WindowId window) const override;
 		void setBounds(WindowId window, const Rect& bounds) override;
+		bool windowPositionsKnown() const override;
+		// Overrides what windowPositionsKnown reports, for tests to check native Wayland's fallback on a driver that
+		// has window positions.
+		void setWindowPositionsKnown(bool known) { m_windowPositionsKnown = known; }
+		bool beginDrag(WindowId window, const std::string& payload) override;
+		// Starts drags instead of SDL (SDL_StartTextDrag), for tests on a driver that has none; empty for SDL again.
+		// They send the drag's SDL events themselves, with g_dragType as a drop's source.
+		void setDragStarter(std::function<bool(WindowId, const std::string&)> start) { m_startDrag = std::move(start); }
+		static constexpr const char* g_dragType = "application/x-gnubase-drag"; // the payload's MIME type
 		void raise(WindowId window) override;
 		void minimize(WindowId window) override;
 		void restore(WindowId window) override;
 		bool maximized(WindowId window) const override;
 		void setMaximized(WindowId window, bool maximized) override;
+		bool covered(WindowId window, const Rect& area) const override;
+		FrameLayerState frameLayer(WindowId window) const override;
 		Size pixelSize(WindowId window) const override;
 		float scale(WindowId window) const override;
 		void setInputTarget(WindowId window, Rml::Context* context) override;
 		Rml::TextInputHandler* textInputHandler(WindowId window) override;
+		bool textInputActive(WindowId window) const override;
 		std::string clipboardText() const override;
 		void setClipboardText(const std::string& text) override;
 		void setCursor(const Cursor& cursor) override;
 		void showFileDialog(uint64_t id, const FileDialog& dialog) override;
 		void setMenuBarShown(WindowId window, bool shown) override;
+		bool hasSystemMenuBar() const override;
+		void setSystemMenuBar(const SystemMenuBar& menuBar) override;
+		WindowId focusedWindow() const override;
+		std::string exportedHandle(WindowId window) const override;
 		std::string keyLabel(Rml::Input::KeyIdentifier position) const override;
+		void onWaiting(std::function<void()> handler) override { m_onWaiting = std::move(handler); }
 		std::optional<WindowEvent> nextEvent(std::optional<std::chrono::milliseconds> timeout) override;
 		void wake() override;
+		// For the timers that run in the OS's own event loops: runs onWaiting's handler if nextEvent waits.
+		void waitInside();
 
 		// The SDL window, for the renderer; null if there is none.
 		static SDL_Window* sdlWindow(WindowId window);
@@ -85,11 +113,40 @@ namespace gnubase::ui
 
 		std::optional<WindowEvent> translate(SDL_Event& event);
 
+		// A window of the layer of the plugin editors' frames, which follows the active application and GNUbase being
+		// minimized (#69), and what the layer did with it.
+		struct LayerWindow
+		{
+			bool topmost = false;
+			bool putAway = false;   // put away because every window GNUbase shows is minimized
+			bool hidItself = false; // and it was showing then, so it shows again once one is restored
+		};
+		// Puts a window into the layer, and installs what Windows tells it, once.
+		void addLayerWindow(WindowId window);
+		// What the active application and GNUbase's minimized state make of the layer windows, as the plugin host
+		// processes keep their frames (pluginhost/editorframes.cpp). Runs when Windows tells of a change.
+		void followLayerWindows();
+		// Whether every window of GNUbase's that it shows is minimized, the layer's left out and the one an event named
+		// as it said.
+		bool windowsMinimized() const;
+		std::map<WindowId, LayerWindow> m_layerWindows;
+		uint32_t m_layerEvent = 0; // the SDL event type that Windows' notifications push
+#ifdef _WIN32
+		void* m_foregroundHook = nullptr; // the WinEvent hooks while a layer window is open
+		void* m_minimizeHook = nullptr;
+#endif
+
 		struct DestroyCursor
 		{
 			void operator()(SDL_Cursor* cursor) const;
 		};
 
+		struct DestroySurface
+		{
+			void operator()(SDL_Surface* surface) const;
+		};
+
+		std::unique_ptr<SDL_Surface, DestroySurface> m_icon; // or null: the windows show the OS's
 		std::map<WindowId, Rml::Context*> m_inputTargets;
 		std::map<WindowId, std::unique_ptr<SdlTextInput>> m_textInputs;
 		std::map<WindowId, Drop> m_drops;
@@ -101,5 +158,16 @@ namespace gnubase::ui
 		uint64_t m_keyboardGainedAt = 0; // when, in SDL's nanoseconds
 		WindowId m_altHeldOnGaining = 0; // the window whose Alt was held as it got the keyboard, until Alt is released
 		std::set<WindowId> m_leftHeld;   // the windows whose left mouse button went down and not up yet
+		bool m_windowPositionsKnown = true;
+		std::function<bool(WindowId, const std::string&)> m_startDrag;
+		std::shared_ptr<void> m_systemMenuBar; // the OS's menu bar with GNUbase's menus while it is held (macOS)
+		WindowId m_dragSource = 0;             // the window beginDrag's drag started in, until it ends
+		std::function<void()> m_onWaiting;
+		bool m_waitingForEvent = false;        // SDL waits for an event now, for nextEvent
+		bool m_waitedInside = false;           // m_onWaiting ran since nextEvent last returned
+		std::shared_ptr<void> m_trackingTimer; // calls waitInside while AppKit tracks a menu or a window (macOS)
+#ifdef __APPLE__
+		platform::MinimizedNotice m_minimizedNotice; // for the plugin hosts, which hide their frames with the windows
+#endif
 	};
 }

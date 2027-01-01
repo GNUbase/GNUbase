@@ -155,7 +155,7 @@
 		end
 	</script>
 </head>
-<body onload="WorkspacesOrganizer.load(document)" onunload="WorkspacesOrganizer.close()"
+<body data-i18n-help="help.dialog.workspaces" onload="WorkspacesOrganizer.load(document)" onunload="WorkspacesOrganizer.close()"
 	data-i18n-document-title="workspaces.title">
 	<dialog id="workspaces-dialog">
 		<div class="dialog-titlebar" data-i18n="workspaces.title"/>

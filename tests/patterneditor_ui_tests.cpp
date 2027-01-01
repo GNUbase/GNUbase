@@ -3,11 +3,17 @@
 // drive it: the step lanes of a pattern event's pattern, the draw and step selection tools, the lane controls, the
 // parameter lane, the toolbar's settings and pattern management. tests/patterns_tests.cpp checks the engine's side.
 #include "engine/time/tempomap.h"
+#include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
 #include "ui/midieditor.h"
 #include "ui/patterneditor.h"
+#include "ui/tracklist.h"
 #include "uiapp.h"
+
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementDocument.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -40,7 +46,7 @@ namespace
 	// An instrument track with a one-bar pattern event of a new drum pattern, open in the editor window.
 	struct Fixture
 	{
-		Fixture()
+		explicit Fixture(bool pseudoLocalized = false) : app({1200, 800}, pseudoLocalized)
 		{
 			track = app.call("track.add", {{"type", "instrument"}}).at("track").at("id").get<uint64_t>();
 			pattern = app.call("pattern.add", {{"track", track}}).at("pattern").at("id").get<uint64_t>();
@@ -138,7 +144,7 @@ namespace
 						std::lround(box.at("y").get<double>() + (box.at("height").get<double>() * down)))}};
 		}
 
-		test::UiApp app{{1200, 800}};
+		test::UiApp app;
 		std::optional<ui::WindowId> window;
 		uint64_t track = 0;
 		uint64_t pattern = 0;
@@ -665,6 +671,24 @@ TEST_CASE("the step selection tool selects and deletes steps, and the edit funct
 	f.app.ui().key(f.window, "Delete");
 	f.app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(f.app.waitUntil([&] { return f.steps(42) == std::vector<int>{0}; }));
+	// With no step selected any more, Shift+Delete does nothing, not even to the project's selected track (#2934).
+	f.app.appUi().showProject();
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().trackList() != nullptr; }));
+	f.app.appUi().trackList()->select({f.track});
+	f.app.ui().key(f.window, "Shift+Delete");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.app.ui().dom(std::nullopt, "#remove-tracks-dialog", 0).at("elements").empty());
+	CHECK(f.steps(42) == std::vector<int>{0});
+	// So does Edit > Delete, with a step selected (#3004).
+	ui::Window* window = f.app.shell().find(f.app.appUi().editorWindowId());
+	REQUIRE(window != nullptr);
+	f.click(of(cell(42, 0)));
+	CHECK(f.app.keys().canRun("edit.delete", *window, nullptr));
+	f.app.keys().run("edit.delete", Json::object(), *window, nullptr);
+	REQUIRE(f.app.waitUntil([&] { return f.steps(42).empty(); }));
+	CHECK(!f.app.keys().canRun("edit.delete", *window, nullptr));
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(42, 0), "on"); }));
 	// A double click adds a step (p. 924).
 	f.click(of(cell(42, 5)), 2);
 	REQUIRE(f.app.waitUntil([&] { return f.steps(42) == std::vector<int>{0, 5}; }));
@@ -810,4 +834,295 @@ TEST_CASE("the draw tool, and the step selection tool with Alt, show the pencil 
 	};
 	CHECK(alt(ui::KeyAction::Down) == "tool-draw");
 	CHECK(alt(ui::KeyAction::Up).empty());
+}
+
+TEST_CASE("the inspector's generators fill, nudge and generate steps, with undo", "[ui]")
+{
+	Fixture f;
+	// The inspector (pp. 905-912) is shown; the toolbar button hides it again.
+	CHECK(f.elements(".pattern-inspector .inspector-section[section=laneGenerators]").size() == 1);
+	CHECK(f.has("#pattern-inspector-toggle", "checked"));
+	f.click(of("#pattern-inspector-toggle"));
+	CHECK(f.elements(".pattern-inspector.hidden").size() == 1);
+	CHECK_FALSE(f.has("#pattern-inspector-toggle", "checked"));
+	f.click(of("#pattern-inspector-toggle"));
+	CHECK(f.elements(".pattern-inspector.hidden").empty());
+	CHECK(f.has("#pattern-inspector-toggle", "checked"));
+	// A section header closes and opens its section.
+	f.click(of(".pattern-inspector [section=laneGenerators] .section-header"));
+	CHECK(f.has(".pattern-inspector [section=laneGenerators]", "collapsed"));
+	f.click(of(".pattern-inspector [section=laneGenerators] .section-header"));
+	CHECK_FALSE(f.has(".pattern-inspector [section=laneGenerators]", "collapsed"));
+
+	const auto totalSteps = [&]()
+	{
+		size_t count = 0;
+		const Json json = f.patternJson();
+		for (const Json& lane : json.at("lanes"))
+			count += lane.at("steps").size();
+		return count;
+	};
+	const auto type = [&](const std::string& selector, const std::string& text)
+	{
+		f.click(of(selector), 2);
+		f.app.ui().key(f.window, "Mod+A");
+		f.app.ui().text(f.window, text);
+		f.app.ui().key(f.window, "Enter");
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	// Select lane 38, add every 2nd step, nudge it left and undo.
+	f.click(of(".pattern-lane[pitch=\"38\"] .pattern-lane-name"));
+	REQUIRE(f.has(".pattern-lane[pitch=\"38\"]", "selected"));
+	f.click(of(".pattern-inspector [pattern-generator=every][every=\"2\"]"));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == std::vector<int>{0, 2, 4, 6, 8, 10, 12, 14}; }));
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(38, 2), "on"); }));
+	f.click(of(".pattern-inspector [pattern-generator=nudge][direction=left]"));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == std::vector<int>{1, 3, 5, 7, 9, 11, 13, 15}; }));
+	f.settle(); // the undo brings back what the editor showed before: without this, the next settle() passes at once
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == std::vector<int>{0, 2, 4, 6, 8, 10, 12, 14}; }));
+	f.settle();
+
+	// Euclidean: 4 pulses, then rotation 2 moves them.
+	f.click(of(".pattern-inspector [pattern-generator=euclidean]"));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == std::vector<int>{0, 4, 8, 12}; }));
+	f.settle();
+	type(".pattern-inspector valuefield[pattern-setting=rotation]", "2");
+	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == std::vector<int>{2, 6, 10, 14}; }));
+	f.settle();
+
+	// Drum Randomization: density 100 fills lane 42.
+	f.click(of(".pattern-lane[pitch=\"42\"] .pattern-lane-name"));
+	type(".pattern-inspector valuefield[pattern-setting=drumDensity]", "100");
+	f.click(of(".pattern-inspector [pattern-generator=randomize]"));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(42).size() == 16; }));
+	f.settle();
+
+	// Melodic mode: Shapes, Randomization, Voices, Variation and Density.
+	f.click(of(".pattern-mode[pattern-mode=poly]"));
+	REQUIRE(f.app.waitUntil([&] { return f.patternJson().at("mode") == "poly"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".pattern-inspector [pattern-generator=shape]").size() == 8; }));
+	type(".pattern-inspector valuefield[pattern-setting=shapeAmount]", "4");
+	f.click(of(".pattern-inspector [pattern-generator=shape][shape=up]"));
+	REQUIRE(f.app.waitUntil([&] { return f.patternJson().at("lanes").size() == 4; }));
+	CHECK(f.lane(60).at("steps").at(0).at("index") == 0);
+	CHECK(f.lane(66).at("steps").at(0).at("index") == 3);
+	f.settle();
+
+	// Randomization with Ties 0 fills the pattern with single steps.
+	f.click(of(".pattern-inspector [pattern-generator=randomize]"));
+	REQUIRE(f.app.waitUntil([&] { return totalSteps() == 16; }));
+	f.settle();
+	// Voices: Add Voice adds a third above each step, Remove Highest Voice takes it away.
+	f.click(of(".pattern-inspector [pattern-generator=voices][action=add]"));
+	REQUIRE(f.app.waitUntil([&] { return totalSteps() == 32; }));
+	f.settle();
+	f.click(of(".pattern-inspector [pattern-generator=voices][action=remove]"));
+	REQUIRE(f.app.waitUntil([&] { return totalSteps() == 16; }));
+	f.settle();
+	// Variation changes pitches; undo restores them.
+	const Json beforeVariation = f.patternJson();
+	f.click(of(".pattern-inspector [pattern-generator=variation]"));
+	REQUIRE(f.app.waitUntil([&] { return f.patternJson() != beforeVariation; }));
+	f.settle();
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.patternJson() == beforeVariation; }));
+	f.settle();
+	// Density -100 removes all steps; undo restores them.
+	type(".pattern-inspector valuefield[pattern-setting=densityAmount]", "-100");
+	f.click(of(".pattern-inspector [pattern-generator=density]"));
+	REQUIRE(f.app.waitUntil([&] { return totalSteps() == 0; }));
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return totalSteps() == 16; }));
+}
+
+TEST_CASE("Euclidean Rotation rotates a drawn lane, and one wheel gesture is one undo step", "[ui]")
+{
+	// Reference manual pp. 905, 911, docs/features/pattern-editor.md.
+	Fixture f;
+	Json lanes = f.patternJson().at("lanes");
+	for (Json& lane : lanes)
+		if (lane.at("pitch") == 38)
+			lane["steps"] = {
+				{{"index", 1}, {"velocity", 90}}, {{"index", 5}, {"velocity", 80}}, {{"index", 9}, {"velocity", 70}}};
+	f.app.call("pattern.set", {{"pattern", f.pattern}, {"lanes", lanes}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(38, 1), "on"); }));
+	f.settle();
+	f.click(of(".pattern-lane[pitch=\"38\"] .pattern-lane-name"));
+	const auto type = [&](const std::string& selector, const std::string& text)
+	{
+		f.click(of(selector), 2);
+		f.app.ui().key(f.window, "Mod+A");
+		f.app.ui().text(f.window, text);
+		f.app.ui().key(f.window, "Enter");
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto velocity = [&](int index)
+	{
+		const Json lane = f.lane(38);
+		for (const Json& step : lane.at("steps"))
+			if (step.at("index") == index)
+				return step.at("velocity").get<int>();
+		return -1;
+	};
+	// Rotation on the drawn lane rotates its steps and keeps their velocities; one undo puts them back.
+	type(".pattern-inspector valuefield[pattern-setting=rotation]", "2");
+	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == std::vector<int>{3, 7, 11}; }));
+	CHECK(velocity(3) == 90);
+	CHECK(velocity(7) == 80);
+	CHECK(velocity(11) == 70);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == std::vector<int>{1, 5, 9}; }));
+	f.settle();
+	// Several wheel notches before the answer go afterwards, as one undo step.
+	const std::string field = ".pattern-inspector valuefield[pattern-setting=rotation]";
+	const int before = std::stoi(f.elements(field).at(0).at("attributes").at("value").get<std::string>());
+	const int position = f.app.call("history.get").at("position").get<int>();
+	f.app.ui().wheel(f.window, of(field), 0.0F, -1.0F);
+	f.app.ui().wheel(f.window, of(field), 0.0F, -1.0F);
+	f.app.ui().wheel(f.window, of(field), 0.0F, -1.0F);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const int after = std::stoi(f.elements(field).at(0).at("attributes").at("value").get<std::string>());
+	REQUIRE(after != before);
+	const int delta = after - before;
+	std::vector<int> expected;
+	for (const int index : {1, 5, 9})
+		expected.push_back((((index + delta) % 16) + 16) % 16);
+	std::sort(expected.begin(), expected.end());
+	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == expected; }));
+	f.settle();
+	CHECK(f.app.call("history.get").at("position").get<int>() == position + 1);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == std::vector<int>{1, 5, 9}; }));
+}
+
+TEST_CASE("the inspector keeps its scroll position while the generators answer", "[ui]")
+{
+	Fixture f;
+	f.app.call("pattern.set",
+		{{"pattern", f.pattern}, {"mode", "poly"}, {"lanes", {{{"pitch", 60}, {"steps", {{{"index", 0}}}}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(60, 0), "on"); }));
+	f.settle();
+	ui::Window* window = f.app.shell().find(f.app.appUi().editorWindowId());
+	REQUIRE(window != nullptr);
+	Rml::Element* inspector = window->context().GetDocument(0)->QuerySelector(".pattern-inspector");
+	REQUIRE(inspector != nullptr);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	inspector->SetScrollTop(10000.0F);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const float scrolled = inspector->GetScrollTop();
+	REQUIRE(scrolled > 0.0F);
+	f.click(of(".pattern-inspector [pattern-generator=nudge][direction=left]"));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(60) == std::vector<int>{15}; }));
+	f.settle();
+	CHECK(window->context().GetDocument(0)->QuerySelector(".pattern-inspector") == inspector);
+	CHECK(inspector->GetScrollTop() == scrolled);
+	f.click(of(".pattern-inspector [pattern-generator=nudge][direction=left]"));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(60) == std::vector<int>{14}; }));
+	f.settle();
+	CHECK(inspector->GetScrollTop() == scrolled);
+}
+
+TEST_CASE("the inspector's generators act on the selected steps across lanes and keep the selection", "[ui]")
+{
+	// Reference manual p. 923, docs/features/pattern-editor.md.
+	Fixture f;
+	f.app.call("pattern.set",
+		{{"pattern", f.pattern}, {"mode", "poly"},
+			{"lanes",
+				{{{"pitch", 60}, {"steps", {{{"index", 0}, {"velocity", 90}}, {{"index", 4}, {"velocity", 80}}}}},
+					{{"pitch", 64},
+						{"steps", {{{"index", 0}, {"velocity", 70}}, {{"index", 8}, {"velocity", 60}}}}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(60, 0), "on") && f.has(cell(64, 8), "on"); }));
+	f.settle();
+	f.click(of(".pattern-tool[pattern-tool=select]"));
+	f.click(of(cell(60, 0)));
+	f.click(of(cell(64, 8)), 1, {"shift"});
+	REQUIRE(f.has(cell(60, 0), "selected"));
+	REQUIRE(f.has(cell(64, 8), "selected"));
+	// Nudge Left twice moves the selected steps on both lanes both times; the unselected stay.
+	f.click(of(".pattern-inspector [pattern-generator=nudge][direction=left]"));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(60) == std::vector<int>{4, 15}; }));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(64) == std::vector<int>{0, 7}; }));
+	f.settle();
+	REQUIRE(f.has(cell(60, 15), "selected"));
+	REQUIRE(f.has(cell(64, 7), "selected"));
+	CHECK_FALSE(f.has(cell(60, 4), "selected"));
+	CHECK_FALSE(f.has(cell(64, 0), "selected"));
+	f.click(of(".pattern-inspector [pattern-generator=nudge][direction=left]"));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(60) == std::vector<int>{4, 14}; }));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(64) == std::vector<int>{0, 6}; }));
+	f.settle();
+	REQUIRE(f.has(cell(60, 14), "selected"));
+	REQUIRE(f.has(cell(64, 6), "selected"));
+	// Randomize with the selection keeps the unselected steps and lanes; its answer keeps the selection.
+	const auto type = [&](const std::string& selector, const std::string& text)
+	{
+		f.click(of(selector), 2);
+		f.app.ui().key(f.window, "Mod+A");
+		f.app.ui().text(f.window, text);
+		f.app.ui().key(f.window, "Enter");
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+	type(".pattern-inspector valuefield[pattern-setting=jumps]", "0");
+	f.click(of(".pattern-inspector [pattern-generator=randomize]"));
+	// Both selected steps land on the selected lane's pitch, 64, and the unselected steps stay.
+	REQUIRE(f.app.waitUntil([&] { return f.steps(60) == std::vector<int>{4}; }));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(64) == std::vector<int>{0, 6, 14}; }));
+	f.settle();
+	CHECK(f.elements(".pattern-step.selected").size() == 2);
+	// Density -100 removes the selected steps only.
+	type(".pattern-inspector valuefield[pattern-setting=densityAmount]", "-100");
+	f.click(of(".pattern-inspector [pattern-generator=density]"));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(60) == std::vector<int>{4}; }));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(64) == std::vector<int>{0}; }));
+	f.settle();
+	CHECK(f.elements(".pattern-step.selected").empty());
+}
+
+TEST_CASE(
+	"a generator's answer comes before a step drawn right after it, and field changes while it is out follow", "[ui]")
+{
+	Fixture f;
+	// Add Every 2nd on lane 36, and a click on lane 38 before the answer: the click waits for the answer.
+	f.click(of(".pattern-lane[pitch=\"36\"] .pattern-lane-name"));
+	f.app.ui().click(
+		f.window, of(".pattern-inspector [pattern-generator=every][every=\"2\"]"), ui::MouseButton::Left, 1, {});
+	f.app.ui().click(f.window, of(cell(38, 4)), ui::MouseButton::Left, 1, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(36) == std::vector<int>{0, 2, 4, 6, 8, 10, 12, 14}; }));
+	f.settle();
+	CHECK(f.steps(38).empty());
+
+	// A change of Pulses while Euclidean is out goes afterwards.
+	f.click(of(".pattern-inspector [pattern-generator=euclidean]"));
+	f.app.ui().wheel(f.window, of(".pattern-inspector valuefield[pattern-setting=pulses]"), 0.0F, -1.0F);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(36) == std::vector<int>{0, 3, 6, 9, 12}; }));
+}
+
+TEST_CASE("the pattern editor, its menus and its parameter lane have no untranslated text in pseudo mode", "[ui]")
+{
+	Fixture f(true);
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = f.app.ui().dom(f.window, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector << ": " << found.dump());
+		CHECK(found.at(0).at("visible") == true);
+		CHECK(test::translatedTree(found.at(0)));
+	};
+	audit(".pattern-editor");
+	for (const auto& [button, menu] :
+		{std::pair{"#pattern-select", "#pattern-menu"}, std::pair{"#pattern-length", "#pattern-length-menu"},
+			std::pair{"#pattern-resolution", "#pattern-resolution-menu"},
+			std::pair{"#pattern-direction", "#pattern-direction-menu"}})
+	{
+		f.click(of(button));
+		f.app.shell().step(std::chrono::milliseconds(0));
+		audit(menu);
+		f.app.ui().key(f.window, "Escape");
+		f.app.shell().step(std::chrono::milliseconds(0));
+	}
 }

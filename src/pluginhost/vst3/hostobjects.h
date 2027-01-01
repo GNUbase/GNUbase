@@ -17,6 +17,9 @@
 #include "pluginterfaces/vst/ivstpluginterfacesupport.h"
 #include "pluginterfaces/vst/ivstunits.h"
 #include "public.sdk/source/vst/hosting/hostclasses.h"
+#ifdef __linux__
+#include "pluginhost/vst3/wayland.h"
+#endif
 
 #include <cstddef>
 #include <cstdint>
@@ -146,6 +149,13 @@ namespace gnubase::pluginhost::vst3
 		~ComponentHandlerListener() = default;
 	};
 
+	// The target of a plugin's entry in the host's menu, and the tag it is called with.
+	struct MenuTarget
+	{
+		vst::IPtr<vst::Vst::IContextMenuTarget> target;
+		vst::int32 tag = 0;
+	};
+
 	// The host's side of a controller: edits, restarts, the dirty state, program list changes and the host's context
 	// menu for the editor.
 	class ComponentHandler final
@@ -174,9 +184,26 @@ namespace gnubase::pluginhost::vst3
 		vst::Vst::IContextMenu* PLUGIN_API createContextMenu(
 			vst::IPlugView* plugView, const vst::Vst::ParamID* paramID) override;
 
+		// [main] GNUbase's popup with a plugin's own entries, null while the host has none. The handler holds the
+		// targets of the open popup, whose items' actions are indices into them, until it closes, since the plugin
+		// releases its menu right after IContextMenu::popup.
+		void setHostMenuPopup(plugin::HostMenuPopup* popup) { m_hostMenuPopup = popup; }
+		bool canPopUpMenu() const { return m_hostMenuPopup != nullptr; }
+		bool popUpMenu(uint32_t param, const std::vector<plugin::MenuItem>& items, std::vector<MenuTarget> targets,
+			vst::UCoord x, vst::UCoord y);
+		// [main] The popup closed: calls the chosen entry's target and lets go of all of them.
+		void menuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept;
+		// [main] Lets go of the open popup's targets, so that a later choice is ignored: when another popup replaced
+		// it, before the plugin terminates, and before the editor removes its view (Editor), as a target may be called
+		// only while that exists.
+		void dropMenu() noexcept;
+
 	private:
 		ComponentHandlerListener& m_listener;
 		plugin::HostContextMenu* m_hostContextMenu = nullptr;
+		plugin::HostMenuPopup* m_hostMenuPopup = nullptr;
+		uint32_t m_popup = 0; // the open popup; 0: none
+		std::vector<MenuTarget> m_popupTargets;
 		std::thread::id m_mainThread = std::this_thread::get_id();
 	};
 
@@ -185,8 +212,21 @@ namespace gnubase::pluginhost::vst3
 	class HostApplication final : public vst::Vst::HostApplication
 	{
 	public:
+		// module: the one that the plugin's module got, for the one of a plugin.
+		explicit HostApplication([[maybe_unused]] const HostApplication* module = nullptr)
+#ifdef __linux__
+			: m_moduleApplication(module)
+#endif
+		{
+		}
+
 		vst::tresult PLUGIN_API queryInterface(const vst::TUID interfaceId, void** obj) override;
 		vst::tresult PLUGIN_API getName(vst::Vst::String128 name) override;
+		// The SDK's messages and attribute lists, and IWaylandHost on Linux.
+		vst::tresult PLUGIN_API createInstance(vst::TUID classId, vst::TUID interfaceId, void** obj) override;
+
+		// Whether the plugin or its module has a connection to the Wayland compositor from here, not from a frame.
+		bool waylandConnected() const;
 
 	private:
 		// Answers IPlugInterfaceSupport with the plug-in interfaces the adapter queries and calls.
@@ -198,5 +238,9 @@ namespace gnubase::pluginhost::vst3
 		};
 
 		InterfaceSupport m_interfaceSupport;
+#ifdef __linux__
+		WaylandHost m_waylandHost;
+		const HostApplication* m_moduleApplication;
+#endif
 	};
 }

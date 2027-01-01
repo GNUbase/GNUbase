@@ -3,6 +3,7 @@
 
 #include "engine/engine.h"
 #include "engine/plugins/pluginmanager.h"
+#include "platform/midi/port.h"
 
 #include <miniz.h>
 
@@ -39,18 +40,23 @@ namespace
 	// Tests never scan the machine's installed plugin folders: the switch makes pluginFolders leave out the OS's
 	// standard folders and CLAP_PATH on every platform, so a scan without paths sees only the folders the test sets in
 	// plugins.folders and the caller names, not what the user has installed.
-	struct IsolatedPluginFolders
+	// Nor do their engines use the machine's MIDI ports: every engine with an open input is a port of the ALSA
+	// sequencer to the others, so tests running at the same time sent each other midi.changed, which redraws every
+	// window and refills the inspector. The backends' own tests make their backend themselves.
+	struct Isolated
 	{
-		IsolatedPluginFolders() noexcept
+		Isolated() noexcept
 		{
+			for (const char* const name :
+				{gnubase::engine::plugins::g_noStandardPluginFoldersVariable, gnubase::midi::g_noSystemMidiVariable})
 #ifdef _WIN32
-			_putenv_s(gnubase::engine::plugins::g_noStandardPluginFoldersVariable, "1");
+				_putenv_s(name, "1");
 #else
-			setenv(gnubase::engine::plugins::g_noStandardPluginFoldersVariable, "1", 1);
+				setenv(name, "1", 1);
 #endif
 		}
 	};
-	const IsolatedPluginFolders g_isolatedPluginFolders;
+	const Isolated g_isolated;
 }
 
 namespace gnubase::test
@@ -463,6 +469,30 @@ namespace gnubase::test
 		mz_zip_writer_end(&zip);
 		if (!written)
 			throw std::runtime_error("cannot write " + path);
+	}
+
+	std::vector<uint8_t> fromBase64(const std::string& text)
+	{
+		const std::string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+		std::vector<uint8_t> bytes;
+		uint32_t bits = 0;
+		uint32_t count = 0;
+		for (const char c : text)
+		{
+			if (c == '=')
+				break;
+			const size_t value = alphabet.find(c);
+			if (value == std::string::npos)
+				throw std::invalid_argument(std::string("not base64: ") + c);
+			bits = (bits << 6U) | static_cast<uint32_t>(value);
+			count += 6;
+			if (count >= 8)
+			{
+				count -= 8;
+				bytes.push_back(static_cast<uint8_t>(bits >> count));
+			}
+		}
+		return bytes;
 	}
 
 	std::optional<nlohmann::json> waitForEvent(engine::Client& client, const std::string& name,

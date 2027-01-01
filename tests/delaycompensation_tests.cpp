@@ -5,6 +5,8 @@
 // the latency of their paths so their files line up with the project timeline.
 #include "engine/audiofile/audiofile.h"
 #include "engine/dawproject/dawproject.h"
+#include "engine/document/serialize.h"
+#include "engine/document/stripparameters.h"
 #include "engine/engine.h"
 #include "engine/graph/graph.h"
 #include "engine/plugins/pluginmanager.h"
@@ -12,6 +14,7 @@
 #include "engine/processors/builtinplugin.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
+#include "testutils/ticks.h"
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
 #include "plugin/extensions.h"
@@ -19,10 +22,12 @@
 #endif
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
@@ -154,6 +159,68 @@ namespace
 	}
 }
 
+namespace
+{
+	// Two monitored tracks with the same sine, one through the limiter, play into the main mix or a group channel.
+	// With insert, a bypassed effect comes on what they play into while the audio plays, its only one, and goes again.
+	std::vector<float> renderAcrossInsert(int threads, bool group, bool insert)
+	{
+		constexpr int64_t block = 64;
+		Engine engine;
+		Client client(engine);
+		run(client, "audio.setDevice",
+			{{"sampleRate", 48000.0}, {"blockSize", block}, {"captureSeconds", 1},
+				{"input", {{"processor", "sine"}, {"parameters", {{"Level", 0.5}}}}}});
+		const ObjectId first = addMonitoredTrack(client);
+		const ObjectId second = addMonitoredTrack(client);
+		insertLimiter(client, second);
+		ObjectId owner = 0;
+		if (group)
+		{
+			owner = run(client, "track.add", {{"type", "group"}}).at("channel").at("id").get<ObjectId>();
+			for (const ObjectId channel : {first, second})
+				run(client, "channel.set", {{"channel", channel}, {"output", owner}});
+		}
+		else
+		{
+			owner = run(client, "project.get").at("channels").at(0).at("output").get<ObjectId>();
+		}
+		run(client, "audio.setProcessing", {{"threads", threads}});
+		run(client, "audio.render", {{"frames", 8 * block}});
+		ObjectId slot = 0;
+		if (insert)
+		{
+			slot = run(client, "plugin.insert", {{"channel", owner}, {"plugin", "builtin:gainPan"}})
+					   .at("slot")
+					   .at("id")
+					   .get<ObjectId>();
+			run(client, "plugin.set", {{"slot", slot}, {"bypass", true}});
+			gnubase::test::waitForPlugin(client, slot);
+		}
+		run(client, "audio.render", {{"frames", 8 * block}});
+		if (insert)
+			run(client, "plugin.remove", {{"slot", slot}});
+		run(client, "audio.render", {{"frames", 8 * block}});
+		return run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 24 * block}})
+			.at("samples")
+			.get<std::vector<float>>();
+	}
+}
+
+TEST_CASE(
+	"the first insert on an output bus or a group channel, added and removed while playing, keeps the delay lines",
+	"[integration]")
+{
+	for (const bool group : {false, true})
+		for (const int threads : {1, 8})
+		{
+			CAPTURE(group, threads);
+			const std::vector<float> reference = renderAcrossInsert(threads, group, false);
+			REQUIRE(!silent(reference, reference.size() / 3, reference.size()));
+			CHECK(renderAcrossInsert(threads, group, true) == reference);
+		}
+}
+
 TEST_CASE("a plugin's latency on one path is compensated where the paths merge", "[integration]")
 {
 	for (const Route route : {Route::Direct, Route::Group, Route::Effect, Route::EffectPre})
@@ -187,6 +254,101 @@ TEST_CASE("a graph rebuilt while playing keeps the compensated path's delay line
 		// The unrelated send doesn't change the mix, and the delayed path doesn't drop out for its delay length.
 		for (size_t frame = 0; frame < reference.size(); ++frame)
 			CHECK(rebuilt[frame] == reference[frame]);
+	}
+}
+
+namespace
+{
+	// How the delayed track reaches the main mix.
+	enum class Delayed : uint8_t
+	{
+		Output, // by its output
+		Group,  // through a group channel
+		Send,   // by its output and a post-fader send to an effect channel
+		Routes, // by its output and a direct route to a group channel
+	};
+
+	// Two monitored tracks with the same sine, the second one through the limiter, so the first is delayed. With
+	// change, bypassed post-fader inserts are added, moved and removed on the first while the audio plays.
+	std::vector<float> renderAcrossPostFaderInserts(int threads, Delayed path, bool change)
+	{
+		constexpr int64_t block = 64;
+		constexpr int64_t blocks = 4; // between two changes: longer than the limiter's look-ahead
+		Engine engine;
+		Client client(engine);
+		run(client, "audio.setDevice",
+			{{"sampleRate", 48000.0}, {"blockSize", block}, {"captureSeconds", 1},
+				{"input", {{"processor", "sine"}, {"parameters", {{"Level", 0.5}}}}}});
+		const ObjectId track = addMonitoredTrack(client);
+		const ObjectId late = addMonitoredTrack(client);
+		run(client, "channel.set", {{"channel", track}, {"preFaderSlots", 0}});
+		insertLimiter(client, late);
+		if (path != Delayed::Output)
+		{
+			const ObjectId other = run(client, "track.add", {{"type", path == Delayed::Send ? "effect" : "group"}})
+									   .at("channel")
+									   .at("id")
+									   .get<ObjectId>();
+			if (path == Delayed::Send)
+				run(client, "channel.set",
+					{{"channel", track},
+						{"sends", Json::array({{{"send", 1}, {"destination", other}, {"on", true}, {"level", 0.0}}})}});
+			else if (path == Delayed::Routes)
+				run(client, "channel.set",
+					{{"channel", track},
+						{"directRouting",
+							{{"summing", true},
+								{"routes", Json::array({{{"slot", 2}, {"destination", other}, {"active", true}}})}}}});
+			else
+				run(client, "channel.set", {{"channel", track}, {"output", other}});
+			if (path != Delayed::Output)
+				run(client, "channel.set", {{"channel", late}, {"output", other}});
+		}
+		run(client, "audio.setProcessing", {{"threads", threads}});
+
+		std::array<ObjectId, 2> slots{};
+		const auto play = [&] { run(client, "audio.render", {{"frames", blocks * block}}); };
+		play();
+		for (ObjectId& slot : slots)
+		{
+			if (change)
+			{
+				slot = run(client, "plugin.insert", {{"channel", track}, {"plugin", "builtin:gainPan"}})
+						   .at("slot")
+						   .at("id")
+						   .get<ObjectId>();
+				run(client, "plugin.set", {{"slot", slot}, {"bypass", true}});
+				gnubase::test::waitForPlugin(client, slot);
+				CHECK(run(client, "plugin.get", {{"slot", slot}}).at("slot").at("preFader") == false);
+			}
+			play();
+		}
+		if (change)
+			run(client, "plugin.move", {{"slot", slots[0]}, {"index", 1}});
+		play();
+		for (const ObjectId slot : slots)
+		{
+			if (change)
+				run(client, "plugin.remove", {{"slot", slot}});
+			play();
+		}
+		return run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 6 * blocks * block}})
+			.at("samples")
+			.get<std::vector<float>>();
+	}
+}
+
+TEST_CASE("post-fader inserts changed on a delayed track while playing change no sample", "[integration]")
+{
+	for (const Delayed path : {Delayed::Output, Delayed::Group, Delayed::Send, Delayed::Routes})
+	{
+		const std::vector<float> reference = renderAcrossPostFaderInserts(1, path, false);
+		REQUIRE(!silent(reference, reference.size() / 2, reference.size()));
+		for (const int threads : {1, 8})
+		{
+			CAPTURE(static_cast<int>(path), threads);
+			CHECK(renderAcrossPostFaderInserts(threads, path, true) == reference);
+		}
 	}
 }
 
@@ -241,6 +403,78 @@ TEST_CASE("a plugin's latency on the main mix delays the other output busses as 
 				plain[output][static_cast<size_t>(frame - g_limiterLatency)]);
 	}
 	CHECK(renderTwoOutputs(true, 8) == compensated);
+}
+
+namespace
+{
+	// The main mix is late by a limiter on its track, so the spare output bus is delayed to it. With change, bypassed
+	// inserts are added, swapped and removed on the spare bus while the audio plays. Returns the spare bus's output.
+	std::vector<float> renderAcrossSpareInserts(int threads, int preFaderSlots, bool change)
+	{
+		constexpr int64_t block = 64;
+		constexpr int64_t blocks = 4; // between two changes: longer than the limiter's look-ahead
+		Engine engine;
+		Client client(engine);
+		run(client, "audio.setDevice",
+			{{"sampleRate", 48000.0}, {"blockSize", block}, {"inputChannels", 2}, {"outputChannels", 4},
+				{"captureSeconds", 1}, {"input", {{"processor", "sine"}, {"parameters", {{"Level", 0.5}}}}}});
+		const ObjectId spare = run(client, "bus.add",
+			{{"direction", "output"}, {"format", "stereo"}, {"ports", Json::array({"Output 3", "Output 4"})}})
+								   .at("bus")
+								   .at("id")
+								   .get<ObjectId>();
+		run(client, "bus.set", {{"bus", spare}, {"preFaderSlots", preFaderSlots}});
+		const ObjectId main = addMonitoredTrack(client);
+		const ObjectId other = addMonitoredTrack(client);
+		run(client, "channel.set", {{"channel", other}, {"output", spare}});
+		insertLimiter(client, main);
+		run(client, "audio.setProcessing", {{"threads", threads}});
+
+		const auto insert = [&]
+		{
+			const ObjectId slot = run(client, "plugin.insert", {{"channel", spare}, {"plugin", "builtin:gainPan"}})
+									  .at("slot")
+									  .at("id")
+									  .get<ObjectId>();
+			run(client, "plugin.set", {{"slot", slot}, {"bypass", true}});
+			gnubase::test::waitForPlugin(client, slot);
+			return slot;
+		};
+		const auto play = [&] { run(client, "audio.render", {{"frames", blocks * block}}); };
+		std::array<ObjectId, 2> slots{};
+		play();
+		if (change)
+			slots[0] = insert();
+		play();
+		if (change)
+			slots[1] = insert();
+		play();
+		if (change)
+			run(client, "plugin.move", {{"slot", slots[0]}, {"index", 1}});
+		play();
+		for (const ObjectId slot : slots)
+		{
+			if (change)
+				run(client, "plugin.remove", {{"slot", slot}});
+			play();
+		}
+		return run(client, "audio.capture", {{"channel", 2}, {"start", 0}, {"frames", 6 * blocks * block}})
+			.at("samples")
+			.get<std::vector<float>>();
+	}
+}
+
+TEST_CASE("inserts changed while playing on an output bus that waits for a later one leave no gap", "[integration]")
+{
+	for (const int preFaderSlots : {16, 1})
+		for (const int threads : {1, 8})
+		{
+			CAPTURE(preFaderSlots, threads);
+			const std::vector<float> reference = renderAcrossSpareInserts(threads, preFaderSlots, false);
+			CHECK(silent(reference, 0, g_limiterLatency)); // the spare bus waits for the main mix
+			REQUIRE(!silent(reference, reference.size() / 2, reference.size()));
+			CHECK(renderAcrossSpareInserts(threads, preFaderSlots, true) == reference);
+		}
 }
 
 namespace
@@ -395,6 +629,8 @@ TEST_CASE("a slot's reported latency aligns parallel paths and a changed latency
 	CHECK(slot->latency() == initialLatency);
 	CHECK(compiled.pathLatency(1) == initialLatency);
 	CHECK(compiled.pathLatency(2) == initialLatency);
+	CHECK(compiled.inputLatency(1) == 0);
+	CHECK(compiled.inputLatency(2) == initialLatency);
 	CHECK(host.latencyChanges == 1); // reported while the graph activated it
 	for (uint32_t start = 0; start < 3 * block; start += block)
 	{
@@ -438,6 +674,23 @@ namespace
 	constexpr int64_t g_eventStart = 1000;
 	constexpr int64_t g_eventLength = 6000;
 
+	// test:latency's state with its Latency (parameter 1) set to samples, as TestPlugin::saveState writes it.
+	std::string latencyState(uint32_t samples)
+	{
+		std::vector<uint8_t> bytes;
+		const auto append = [&bytes](auto value)
+		{
+			const size_t at = bytes.size();
+			bytes.resize(at + sizeof(value));
+			std::memcpy(bytes.data() + at, &value, sizeof(value));
+		};
+		append(uint32_t{0x50544247}); // "GBTP"
+		append(uint32_t{1});
+		append(uint32_t{1});
+		append(static_cast<double>(samples));
+		return toBase64(bytes);
+	}
+
 	Json with(Json base, const Json& extra)
 	{
 		base.update(extra);
@@ -477,7 +730,7 @@ namespace
 			engine.setRenderPluginFactory(
 				[](const std::string& plugin, uint32_t channels, plugin::Host& host) -> std::unique_ptr<plugin::Plugin>
 				{
-					if (plugin == "test:latency")
+					if (plugin == "test:latency" || plugin == "test:sidechaininstrument")
 						return testformat::createTestPlugin(plugin, host);
 					return processors::BuiltinFactory(channels).create(plugin, host);
 				});
@@ -519,21 +772,49 @@ namespace
 			return track;
 		}
 
+		Track addSideChainInstrument(ObjectId source)
+		{
+			run(client, "channel.set", {{"channel", source}, {"output", 0}});
+			plugin::Descriptor descriptor;
+			descriptor.id = "test:sidechaininstrument";
+			descriptor.format = "test";
+			descriptor.formatId = "org.gnubase.test.sidechaininstrument";
+			descriptor.name = "GNUbase Test Side-chain Instrument";
+			descriptor.vendor = "GNUbase";
+			descriptor.version = "1";
+			descriptor.features = {"instrument"};
+			engine.pluginManager().noteLoaded({descriptor.id, "", "GNUbase"}, descriptor);
+			const Json added = run(client, "track.add", {{"type", "instrument"}, {"timeBase", "linear"}});
+			const Track track{added.at("track").at("id").get<ObjectId>(), added.at("channel").at("id").get<ObjectId>()};
+			run(client, "channel.set", {{"channel", track.channel}, {"instrument", descriptor.id}});
+			run(client, "audio.updatePlugins");
+			run(client, "instrument.setSideChain",
+				{{"channel", track.channel}, {"sideChain", {{{"input", 0}, {"channel", source}, {"level", 0.0}}}}});
+			gnubase::test::waitForInstrument(client, track.channel);
+			return track;
+		}
+
 		// Puts test:latency in a slot of channel, as plugin.insert takes built-ins only: saves, changes the slot's
 		// plugin in the project's GNUbase entry, loads it back and waits until it plays.
-		ObjectId addLatency(ObjectId channel)
+		ObjectId addLatency(ObjectId channel, int index = 0, uint32_t latency = g_testLatency)
 		{
-			const ObjectId slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:gainPan"}})
-									  .at("slot")
-									  .at("id")
-									  .get<ObjectId>();
+			const ObjectId slot =
+				run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:gainPan"}, {"index", index}})
+					.at("slot")
+					.at("id")
+					.get<ObjectId>();
 			const std::string saved = (dir.path() / "latency-source.dawproject").u8string();
 			run(client, "project.save", {{"path", saved}, {"embedMedia", false}});
 			std::map<std::string, std::string> entries = gnubase::test::readZip(saved);
 			Json extension = Json::parse(entries.at("gnubase.json"));
 			for (Json& item : extension.at("project").at("slots"))
 				if (item.at("id") == slot)
+				{
 					item["plugin"] = "test:latency";
+					item["parameters"] = Json::array({{{"parameter", 1}, {"value", latency}}});
+					if (latency != g_testLatency)
+						item["state"] = latencyState(latency);
+				}
 			entries["gnubase.json"] = extension.dump();
 			const std::string loaded = (dir.path() / "latency.dawproject").u8string();
 			gnubase::test::writeZip(loaded, entries);
@@ -610,6 +891,247 @@ TEST_CASE("mixdown exports skip the plugin latency of their paths", "[integratio
 	checkSame(project.exported(with(range, {{"channels", {b.channel}}}), "latencyB"), referenceB);
 }
 
+TEST_CASE("clips on a track with a late internal input line up in playback and export", "[integration]")
+{
+	const bool bus = GENERATE(false, true);
+	CAPTURE(bus);
+	RenderSession project;
+	Client& client = project.client;
+	project.addTrack("Parallel");
+	const RenderSession::Track clips = project.addTrack("Clips");
+	const Json range = {{"start", g_eventStart}, {"end", g_eventStart + g_eventLength}};
+	const auto expected = project.exported(range, "before");
+	REQUIRE(!silent(expected, 0, expected.size()));
+
+	const ObjectId source = (bus ? run(client, "bus.add", {{"direction", "output"}, {"format", "stereo"}}).at("bus")
+								 : run(client, "track.add", {{"type", "group"}}).at("channel"))
+								.at("id")
+								.get<ObjectId>();
+	project.addLatency(source);
+	run(client, "channel.set", {{"channel", clips.channel}, {"input", source}});
+	run(client, "transport.play");
+	constexpr int64_t rebuildAt = 2048;
+	constexpr int64_t end = g_eventStart + g_eventLength + g_testLatency;
+	run(client, "audio.render", {{"frames", rebuildAt}});
+	// This rebuild must carry the samples already waiting on the clip path over to the new graph.
+	run(client, "track.add", {{"type", "group"}});
+	run(client, "audio.render", {{"frames", end - rebuildAt}});
+	const auto captured = run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", end}})
+							  .at("samples")
+							  .get<std::vector<float>>();
+	std::vector<float> left(static_cast<size_t>(end), 0.0f);
+	for (int64_t frame = 0; frame < g_eventLength; ++frame)
+		left[static_cast<size_t>(g_eventStart + g_testLatency + frame)] = expected[static_cast<size_t>(frame * 2)];
+	checkSame(captured, left);
+	run(client, "transport.stop");
+	checkSame(project.exported(range, "late"), expected);
+}
+
+TEST_CASE("clips on a track with a modulator's late side-chain line up with the other tracks", "[integration]")
+{
+	RenderSession project;
+	Client& client = project.client;
+	const RenderSession::Track source = project.addTrack("Side-chain source");
+	const RenderSession::Track clips = project.addTrack("Clips");
+	constexpr uint32_t latency = 2048;
+	project.addLatency(source.channel, 0, latency);
+	CHECK(run(client, "channel.latency", {{"channels", {source.channel}}}).at("channels").at(0).at("total") == latency);
+	const ObjectId modulator = run(client, "modulator.add",
+		{{"track", clips.track}, {"type", "envelopeFollower"},
+			{"parameters", {{"attack", 0.01}, {"release", 0.01}, {"gain", 1.0}}}})
+								   .at("modulator")
+								   .at("id")
+								   .get<ObjectId>();
+	const Json range = {{"start", g_eventStart}, {"end", g_eventStart + g_eventLength}};
+	const std::vector<float> expected = project.exported(range, "withoutSideChain");
+	REQUIRE(!silent(expected, 0, expected.size()));
+	run(client, "modulator.set",
+		{{"modulator", modulator}, {"sideChain", {{{"channel", source.channel}, {"level", 0.0}}}}});
+	checkSame(project.exported(range, "withSideChain"), expected);
+}
+
+TEST_CASE("an instrument's MIDI plays in time with its late side-chain", "[integration]")
+{
+	const int route = GENERATE(0, 1, 2); // its own part, a routed MIDI track, or a MIDI send
+	CAPTURE(route);
+	RenderSession project;
+	Client& client = project.client;
+	const auto source = project.addTrack("Side-chain source");
+	const auto destination = project.addSideChainInstrument(source.channel);
+	const ObjectId track = destination.track;
+	const ObjectId channel = destination.channel;
+	const Json lane =
+		run(client, "automationLane.add", {{"track", track}, {"target", {{"type", "instrument"}, {"parameter", 1}}}})
+			.at("lane")
+			.at("id");
+	run(client, "automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", 1.0}}}}});
+	ObjectId midiTrack = track;
+	if (route != 0)
+	{
+		const Json added = run(client, "track.add", {{"type", "midi"}, {"timeBase", "linear"}});
+		midiTrack = added.at("track").at("id").get<ObjectId>();
+		const Json midiChannel = added.at("channel").at("id");
+		if (route == 1)
+			run(client, "channel.set", {{"channel", midiChannel}, {"output", channel}});
+		else
+			run(client, "channel.set",
+				{{"channel", midiChannel},
+					{"midiSends", {{"pre", true}, {"slots", {{{"effect", "transformer"}, {"output", channel}}}}}}});
+	}
+	const Json part =
+		run(client, "midiPart.add", {{"track", midiTrack}, {"position", 0}, {"length", 12000}}).at("part").at("id");
+	run(client, "note.add",
+		{{"part", part},
+			{"notes",
+				{{{"position", gnubase::test::ticks(1400)}, {"length", gnubase::test::ticks(900)}, {"pitch", 60},
+					{"velocity", 0.5}}}}});
+	run(client, "controller.add",
+		{{"part", part}, {"controllers", {{{"position", 0}, {"number", 64}, {"value", 1.0}}}}});
+	const Json range = {{"start", g_eventStart}, {"end", 3000}};
+	const auto expected = project.exported(range, "beforeLatency");
+	REQUIRE(silent(expected, 0, 800));
+	REQUIRE(!silent(expected, 800, 2600));
+	REQUIRE(silent(expected, 2600, expected.size()));
+	project.addLatency(source.channel);
+
+	const auto pedals = [&]
+	{
+		std::vector<int> values;
+		const Json capture = run(client, "midi.capture");
+		REQUIRE(capture.at("dropped") == 0);
+		for (const Json& message : capture.at("captured"))
+			if (const auto bytes = message.at("bytes").get<std::vector<int>>();
+				message.at("channel") == channel && bytes.at(0) == 0xB0 && bytes.at(1) == 64)
+				values.push_back(bytes.at(2));
+		return values;
+	};
+	run(client, "midi.capture", {{"start", true}});
+	run(client, "transport.locate", {{"position", 1000}}); // chase the pedal already held there
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", g_testLatency}});
+	CHECK(pedals().empty());
+	run(client, "track.add", {{"type", "audio"}}); // keep the queued chase across an unrelated graph rebuild
+	run(client, "audio.render", {{"frames", g_testLatency}});
+	CHECK(pedals() == std::vector<int>{127});
+	run(client, "transport.stop");
+	checkSame(project.exported(range, "sideChainLatency"), expected);
+}
+
+TEST_CASE("rerouting a MIDI track ends notes whose note-offs are still in the delay", "[integration]")
+{
+	const bool stays = GENERATE(false, true);
+	CAPTURE(stays);
+	RenderSession project;
+	Client& client = project.client;
+	const auto source = project.addTrack("Side-chain source");
+	const auto instrument = project.addSideChainInstrument(source.channel);
+	const auto routeNote = [&](int64_t start, int64_t end)
+	{
+		const Json added = run(client, "track.add", {{"type", "midi"}, {"timeBase", "linear"}});
+		const Json track = added.at("track").at("id");
+		const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+		run(client, "channel.set", {{"channel", channel}, {"output", instrument.channel}});
+		const Json part =
+			run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 12000}}).at("part").at("id");
+		run(client, "note.add",
+			{{"part", part},
+				{"notes",
+					{{{"position", gnubase::test::ticks(start)}, {"length", gnubase::test::ticks(end - start)},
+						{"pitch", 60}, {"velocity", 0.5}}}}});
+		return channel;
+	};
+	constexpr int64_t noteEnd = 2300;
+	const ObjectId departing = routeNote(1400, noteEnd);
+	if (stays)
+		routeNote(1450, noteEnd + 25);
+	project.addLatency(source.channel);
+
+	const auto notes = [&]
+	{
+		std::vector<int> statuses;
+		const Json capture = run(client, "midi.capture");
+		REQUIRE(capture.at("dropped") == 0);
+		for (const Json& message : capture.at("captured"))
+			if (const auto bytes = message.at("bytes").get<std::vector<int>>();
+				message.at("channel") == instrument.channel && (bytes.at(0) == 0x90 || bytes.at(0) == 0x80) &&
+				bytes.at(1) == 60)
+				statuses.push_back(bytes.at(0));
+		return statuses;
+	};
+	constexpr int64_t rerouteAt = noteEnd + 32;
+	run(client, "midi.capture", {{"start", true}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", rerouteAt}});
+	REQUIRE(notes() == std::vector<int>(stays ? 2 : 1, 0x90));
+	run(client, "channel.set", {{"channel", departing}, {"output", 0}});
+	run(client, "audio.render", {{"frames", 16}});
+	CHECK(run(client, "transport.get").at("playing") == true);
+	if (!stays)
+	{
+		CHECK(notes() == std::vector<int>{0x80});
+		return;
+	}
+	CHECK(notes().empty()); // the staying track still holds the note at the instrument
+	run(client, "audio.render", {{"frames", g_testLatency}});
+	CHECK(notes() == std::vector<int>{0x80});
+}
+
+TEST_CASE("a late instrument forgets routed notes at its stop and keeps notes played afterwards", "[integration]")
+{
+	RenderSession project;
+	Client& client = project.client;
+	const auto source = project.addTrack("Side-chain source");
+	const auto instrument = project.addSideChainInstrument(source.channel);
+	const auto route = [&]
+	{
+		const auto channel = run(client, "track.add", {{"type", "midi"}}).at("channel").at("id").get<ObjectId>();
+		run(client, "channel.set", {{"channel", channel}, {"output", instrument.channel}});
+		return channel;
+	};
+	const ObjectId staying = route();
+	const ObjectId leaving = route();
+	project.addLatency(source.channel);
+
+	const auto press = [&](ObjectId channel, int64_t frame, int pitch)
+	{
+		run(client, "midi.inject",
+			{{"channel", channel}, {"messages", {{{"position", frame}, {"bytes", {0x90, pitch, 100}}}}}});
+	};
+	const auto notes = [&]
+	{
+		std::vector<std::pair<int, int>> messages;
+		const Json capture = run(client, "midi.capture");
+		REQUIRE(capture.at("dropped") == 0);
+		for (const Json& message : capture.at("captured"))
+			if (const auto bytes = message.at("bytes").get<std::vector<int>>();
+				message.at("channel") == instrument.channel && (bytes.at(0) == 0x90 || bytes.at(0) == 0x80))
+				messages.emplace_back(bytes.at(0), bytes.at(1));
+		std::sort(messages.begin(), messages.end());
+		return messages;
+	};
+	using Notes = std::vector<std::pair<int, int>>;
+	run(client, "midi.capture", {{"start", true}});
+	press(staying, 0, 64);
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 128}});
+	REQUIRE(notes() == Notes{{0x90, 64}});
+
+	run(client, "transport.stop");
+	press(staying, 128, 67); // reaches the instrument in its first stopped block
+	run(client, "audio.render", {{"frames", 64}});
+	CHECK(notes().empty()); // the instrument is still playing the old block
+	run(client, "audio.render", {{"frames", 64}});
+	REQUIRE(notes() == Notes{{0x80, 64}, {0x90, 67}});
+
+	press(leaving, 256, 64);
+	press(leaving, 256, 67);
+	run(client, "audio.render", {{"frames", 128}});
+	REQUIRE(notes() == Notes{{0x90, 64}, {0x90, 67}});
+	run(client, "channel.set", {{"channel", leaving}, {"output", 0}});
+	run(client, "audio.render", {{"frames", 64}});
+	CHECK(notes() == Notes{{0x80, 64}}); // 67 is still held by the staying track
+}
+
 TEST_CASE("the project preview skips the main mix's plugin latency", "[integration]")
 {
 	RenderSession project;
@@ -633,7 +1155,7 @@ TEST_CASE("render points skip the latency of their path", "[integration]")
 		{{"channel", a.channel}, {"strip", {{"limiter", {{"on", true}, {"threshold", 0.0}}}}}});
 	const Json range = {{"start", g_eventStart}, {"end", g_eventStart + 2000}};
 	const std::vector<float> expected = ramp(2000);
-	for (const char* point : {"source", "inserts", "strip", "panner", "output"})
+	for (const char* point : {"source", "inserts", "strip", "fader", "panner", "output"})
 	{
 		CAPTURE(point);
 		const std::vector<float> actual = project.exported(
@@ -671,5 +1193,157 @@ TEST_CASE("freezing a track with plugin latency keeps the mix aligned", "[integr
 			length = track.at("frozen").at("length").get<int64_t>();
 	CHECK(length == g_eventStart + g_eventLength);
 	checkSame(project.exported(range, "after"), before);
+}
+
+namespace
+{
+	// Points at sample positions, from which each segment goes on in shape.
+	struct Point
+	{
+		int64_t position = 0;
+		double value = 0.0;
+		const char* shape = "linear";
+	};
+
+	// A lane of owner, a track or a bus.
+	void automate(Client& client, ObjectId owner, const Json& target, const std::vector<Point>& points,
+		const char* kind = "track")
+	{
+		const ObjectId lane =
+			run(client, "automationLane.add", {{kind, owner}, {"target", target}}).at("lane").at("id").get<ObjectId>();
+		Json list = Json::array();
+		for (const Point& point : points)
+			list.push_back(
+				{{"position", gnubase::test::ticks(point.position)}, {"value", point.value}, {"shape", point.shape}});
+		run(client, "automationPoint.add", {{"lane", lane}, {"points", list}});
+	}
+}
+
+TEST_CASE("modulation stays with the audio behind plugins with latency", "[integration]")
+{
+	// As the test of automation below: the mix with latency in front of what modulators move is the mix without.
+	RenderSession project;
+	Client& client = project.client;
+	const RenderSession::Track a = project.addTrack("A");
+	project.addTrack("B");
+	const Json groupTrack = run(client, "track.add", {{"type", "group"}});
+	const Json effectTrack = run(client, "track.add", {{"type", "effect"}});
+	const auto channelOf = [](const Json& added) { return added.at("channel").at("id").get<ObjectId>(); };
+	const auto trackOf = [](const Json& added) { return added.at("track").at("id").get<ObjectId>(); };
+	run(client, "channel.set",
+		{{"channel", a.channel}, {"output", channelOf(groupTrack)},
+			{"sends",
+				Json::array({{{"send", 1}, {"destination", channelOf(effectTrack)}, {"on", true}, {"level", -6.0}}})}});
+	const ObjectId gain = run(client, "plugin.insert", {{"channel", a.channel}, {"plugin", "builtin:gainPan"}})
+							  .at("slot")
+							  .at("id")
+							  .get<ObjectId>();
+	gnubase::test::waitForPlugin(client, gain);
+
+	// Notes 700 samples apart retrigger a ramp.
+	const ObjectId notes = trackOf(run(client, "track.add", {{"type", "midi"}, {"timeBase", "linear"}}));
+	const Json part = run(client, "midiPart.add", {{"track", notes}, {"position", 0}, {"length", 12000}}).at("part");
+	Json list = Json::array();
+	for (int64_t at = 1125; at < 7000; at += 700)
+		list.push_back({{"position", gnubase::test::ticks(at)}, {"length", 1000}, {"pitch", 60}, {"velocity", 0.5}});
+	run(client, "note.add", {{"part", part.at("id")}, {"notes", list}});
+	const auto modulate = [&client](ObjectId track, const Json& parameters, const std::vector<Json>& targets)
+	{
+		const Json modulator =
+			run(client, "modulator.add", {{"track", track}, {"type", "lfo"}, {"parameters", parameters}})
+				.at("modulator")
+				.at("id");
+		for (const Json& target : targets)
+			run(client, "modulator.connect", {{"modulator", modulator}, {"target", target}, {"depth", -0.4}});
+		return modulator;
+	};
+	const Json pulse = {{"retriggerMode", 1}, {"waveform", 3}, {"shape", 0.5}, {"note", 21}}; // 3000 samples
+	const Json ramp = {{"retriggerMode", 2}, {"waveform", 4}, {"shape", 0.0}, {"note", 21}};
+	modulate(a.track, pulse,
+		{{{"type", "volume"}}, {{"type", "strip"}, {"parameter", uint32_t{StripParameter::PreGain}}},
+			{{"type", "plugin"}, {"slot", gain}, {"parameter", 0}}});
+	const Json retriggered = modulate(a.track, ramp, {{{"type", "sendLevel"}, {"number", 1}}, {{"type", "pan"}}});
+	run(client, "modulator.set", {{"modulator", retriggered}, {"trigger", notes}});
+	modulate(trackOf(groupTrack), pulse, {{{"type", "volume"}}});
+
+	const Json whole = {{"start", 0}, {"end", g_eventStart + g_eventLength}};
+	const std::vector<float> expected = project.exported(whole, "whole");
+	REQUIRE(!silent(expected, 5800, 6200));
+
+	// Not a number of the modulators' steps.
+	for (const ObjectId channel : {a.channel, channelOf(groupTrack), channelOf(effectTrack)})
+		project.addLatency(channel);
+	run(client, "channel.set", {{"channel", a.channel}, {"strip", {{"limiter", {{"on", true}, {"threshold", 0.0}}}}}});
+	for (const int threads : {1, 8})
+	{
+		CAPTURE(threads);
+		run(client, "audio.setProcessing", {{"threads", threads}});
+		checkSame(project.exported(whole, "wholeLate"), expected);
+	}
+}
+
+TEST_CASE("automation stays with the audio behind plugins with latency", "[integration]")
+{
+	// Null tests with the latency reporter on parallel paths (reference manual p. 994): the mix with latency in front
+	// of everything that plays automation is the mix without.
+	RenderSession project;
+	Client& client = project.client;
+	const RenderSession::Track a = project.addTrack("A");
+	project.addTrack("B");
+	const Json groupTrack = run(client, "track.add", {{"type", "group"}});
+	const Json effectTrack = run(client, "track.add", {{"type", "effect"}});
+	const auto channelOf = [](const Json& added) { return added.at("channel").at("id").get<ObjectId>(); };
+	const auto trackOf = [](const Json& added) { return added.at("track").at("id").get<ObjectId>(); };
+	run(client, "channel.set",
+		{{"channel", a.channel}, {"output", channelOf(groupTrack)},
+			{"sends",
+				Json::array({{{"send", 1}, {"destination", channelOf(effectTrack)}, {"on", true}, {"level", -6.0}}})}});
+	const ObjectId gain = run(client, "plugin.insert", {{"channel", a.channel}, {"plugin", "builtin:gainPan"}})
+							  .at("slot")
+							  .at("id")
+							  .get<ObjectId>();
+	gnubase::test::waitForPlugin(client, gain);
+
+	automate(client, a.track, {{"type", "volume"}}, {{1500, 0.0}, {3000, -20.0, "step"}, {3500, -3.0}, {5000, 0.0}});
+	automate(client, a.track, {{"type", "pan"}}, {{1200, -1.0}, {4000, 1.0}});
+	automate(client, a.track, {{"type", "mute"}}, {{0, 0.0, "step"}, {2000, 1.0, "step"}, {2700, 0.0, "step"}});
+	automate(
+		client, a.track, {{"type", "sendLevel"}, {"number", 1}}, {{1000, -30.0}, {2500, 0.0, "step"}, {4100, -12.0}});
+	automate(client, a.track, {{"type", "strip"}, {"parameter", uint32_t{StripParameter::PreGain}}},
+		{{1000, -6.0}, {2000, 0.0}});
+	automate(client, a.track, {{"type", "strip"}, {"parameter", uint32_t{StripParameter::CompressorOn}}},
+		{{0, 0.0, "step"}, {3700, 1.0, "step"}});
+	automate(client, a.track, {{"type", "plugin"}, {"slot", gain}, {"parameter", 0}},
+		{{0, 0.0, "step"}, {1775, -9.0, "step"}, {3325, 0.0, "step"}});
+	automate(client, trackOf(groupTrack), {{"type", "volume"}}, {{1100, -12.0}, {4500, 0.0}});
+	automate(client, trackOf(effectTrack), {{"type", "volume"}}, {{0, -6.0, "step"}, {2225, 0.0, "step"}});
+	ObjectId mainOutput = 0;
+	const Json content = run(client, "project.get");
+	for (const Json& bus : content.at("busses"))
+		if (bus.at("direction") == "output")
+			mainOutput = bus.at("id").get<ObjectId>();
+	automate(client, mainOutput, {{"type", "strip"}, {"parameter", uint32_t{StripParameter::PreGain}}},
+		{{1300, -9.0}, {2900, 0.0, "step"}, {4300, -4.0, "step"}}, "bus");
+
+	const Json whole = {{"start", 0}, {"end", g_eventStart + g_eventLength}};
+	const Json inside = {{"start", 2345}, {"end", 5000}}; // starts within ramps
+	const std::vector<float> expectedWhole = project.exported(whole, "whole");
+	const std::vector<float> expectedInside = project.exported(inside, "inside");
+	REQUIRE(!silent(expectedWhole, 5800, 6200));
+
+	// Three times the reporter's 64 samples and the limiter's 48, so not a number of blocks: before the track's
+	// automated plugin, and on the group and the effect channel.
+	for (const ObjectId channel : {a.channel, channelOf(groupTrack), channelOf(effectTrack)})
+		project.addLatency(channel);
+	run(client, "channel.set", {{"channel", a.channel}, {"strip", {{"limiter", {{"on", true}, {"threshold", 0.0}}}}}});
+	const Json latency = run(client, "channel.latency", {{"channels", {a.channel}}});
+	REQUIRE(latency.at("channels").at(0).at("total") == g_testLatency + g_limiterLatency);
+	for (const int threads : {1, 8})
+	{
+		CAPTURE(threads);
+		run(client, "audio.setProcessing", {{"threads", threads}});
+		checkSame(project.exported(whole, "wholeLate"), expectedWhole);
+		checkSame(project.exported(inside, "insideLate"), expectedInside);
+	}
 }
 #endif

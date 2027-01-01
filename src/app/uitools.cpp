@@ -170,15 +170,34 @@ namespace gnubase::app
 		const Json focusResult = object({{"focus", {{"type", {"object", "null"}}}}}, {"focus"});
 
 		tools.push_back({"ui_windows",
-			"Lists GNUbase's open windows: each window's id, whether it's the main window, its size in pixels, its dp "
+			"Lists GNUbase's open windows: each window's id, whether it's the main window, its title, its size in "
+			"pixels, its dp "
 			"ratio (pixels per density-independent pixel: its monitor's scale times the UI scale) and its documents "
 			"(title, source file, whether visible and modal) and heldButtons, the mouse buttons (left, right, middle) "
 			"that ui_click's action down holds there and that haven't gone up yet, and cursor, the mouse pointer the "
-			"UI shows as its style sheets name it (empty for the OS's arrow). Coordinates in the other ui_ tools are "
-			"in the window's pixels, as in its screenshots.",
+			"UI shows as its style sheets name it (empty for the OS's arrow). Tool windows of GNUbase's own, such as "
+			"the plugin editor's header, are left out: they go with what they are glued to. Coordinates in the other "
+			"ui_ tools are in the window's pixels, as in its screenshots.",
 			object(Json::object()),
 			object({{"windows", {{"type", "array"}}}, {"cursor", {{"type", "string"}}}}, {"windows", "cursor"}), true,
 			run([](ui::Automation& ui, const Json& /*arguments*/) { return ui.windows(); })});
+
+		const Json spread =
+			object({{"median", {{"type", "number"}}}, {"p95", {{"type", "number"}}}, {"max", {{"type", "number"}}}},
+				{"median", "p95", "max"});
+		tools.push_back({"ui_frames",
+			"How long the UI's frames take: count, the frames drawn since GNUbase started or since the last call with "
+			"clear, and of the last 600 the median, the 95th percentile and the maximum in milliseconds. period is the "
+			"time from one frame to the next, idle time included; frame is the work of one, which input (events and "
+			"their listeners), tasks (the engine's events and values), update (style and layout) and draw (with the "
+			"wait for the display's vsync) add up to. A frame draws every window that changed.",
+			object({{"clear",
+				{{"type", "boolean"}, {"description", "Forget the frames after reading them, to measure anew."}}}}),
+			object({{"count", {{"type", "integer"}}}, {"period", spread}, {"frame", spread}, {"input", spread},
+					   {"tasks", spread}, {"update", spread}, {"draw", spread}},
+				{"count", "period", "frame", "input", "tasks", "update", "draw"}),
+			false,
+			run([](ui::Automation& ui, const Json& arguments) { return ui.frames(arguments.value("clear", false)); })});
 
 		tools.push_back({"ui_dom",
 			"Reads a window's DOM (RmlUi documents): its documents, or with selector the elements that the CSS "
@@ -198,6 +217,31 @@ namespace gnubase::app
 				{
 					return ui.dom(
 						windowOf(arguments), arguments.value("selector", std::string()), arguments.value("depth", -1));
+				})});
+
+		tools.push_back({"ui_accessibility",
+			"Reads what a screen reader gets of a window: a tree of its controls and texts, each with an id, a role "
+			"(window, dialog, button, toggleButton, checkBox, radioButton, comboBox, textField, slider, valueField, "
+			"list, listItem, table, row, tab, menuBar, menu, menuItem, status or text), a name, optionally a "
+			"description, a value, number with minimum and maximum, checked, expanded, selected, disabled, focusable, "
+			"focused and modal, its box in the window's pixels and its children. Shorter than ui_dom, and it says what "
+			"each control is and is called. While a modal dialog shows, it has only what that holds.",
+			object({{"window", windowProperty()}}), object({{"window", {{"type", "object"}}}}, {"window"}), true,
+			run([](ui::Automation& ui, const Json& arguments) { return ui.accessibility(windowOf(arguments)); })});
+
+		tools.push_back({"ui_accessibility_action",
+			"Does to a node of ui_accessibility, by its id, what a screen reader can: press clicks it, focus gives it "
+			"the keyboard focus and scrolls it into view, increment and decrement step a slider or a value field as "
+			"the Up and Down keys do. Fails for a node that is gone, disabled or can't do that.",
+			object({{"window", windowProperty()}, {"id", {{"type", "integer"}, {"minimum", 1}}},
+					   {"action", {{"type", "string"}, {"enum", {"press", "focus", "increment", "decrement"}}}}},
+				{"id", "action"}),
+			object(Json::object()), false,
+			run(
+				[](ui::Automation& ui, const Json& arguments)
+				{
+					return ui.act(windowOf(arguments), arguments.at("id").get<uint64_t>(),
+						arguments.at("action").get<std::string>());
 				})});
 
 		tools.push_back({"ui_screenshot",
@@ -357,8 +401,9 @@ namespace gnubase::app
 				})});
 
 		tools.push_back({"ui_text",
-			"Types text into the element with the keyboard focus, e.g. a text field that ui_click focused. Returns "
-			"that element.",
+			"Types text into the text field with the keyboard focus, e.g. one that ui_click focused, and returns it. "
+			"Fails, typing nothing, while the window's text input is off, e.g. while no text field has the focus: the "
+			"user's typing never arrives then.",
 			object({{"window", windowProperty()}, {"text", {{"type", "string"}}}}, {"text"}), focusResult, false,
 			run([](ui::Automation& ui, const Json& arguments)
 				{ return ui.text(windowOf(arguments), arguments.at("text").get<std::string>()); })});
@@ -387,6 +432,20 @@ namespace gnubase::app
 			object(Json::object()), false,
 			run([](ui::Automation& ui, const Json& arguments)
 				{ return ui.arrange(windowOf(arguments), arguments.at("action").get<std::string>()); })});
+
+		tools.push_back({"ui_menu_bar",
+			"On macOS, where the menus are in the system menu bar and not in the windows: lists its menus with their "
+			"items, each with its text, key, whether it's enabled and checked, and its submenu's items; an empty "
+			"object is a separator. With item, chooses that item as the user would, e.g. [\"Studio\", \"Studio "
+			"Setup...\"]; it runs in the UI's next step, in the window with the keyboard focus: use ui_wait for what "
+			"it "
+			"opens. Elsewhere it fails, as ui_click opens the menus in the windows.",
+			object({{"item",
+				{{"type", "array"}, {"items", {{"type", "string"}}},
+					{"description", "The texts from the menu to the item in it."}}}}),
+			object({{"menus", {{"type", "array"}}}}, {"menus"}), false,
+			run([](ui::Automation& ui, const Json& arguments)
+				{ return ui.menuBar(arguments.value("item", std::vector<std::string>())); })});
 
 		tools.push_back({"ui_file_dialog",
 			"Lists the file dialogs that wait for an answer, e.g. after File > Open: each with its id, kind (open, "

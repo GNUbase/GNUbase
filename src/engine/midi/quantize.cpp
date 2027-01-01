@@ -241,7 +241,8 @@ namespace gnubase::engine::midi
 		const NoteTiming original = originalOf(note, Moved::ByPosition);
 		const NoteTiming from = settings.soft ? timingOf(note) : original;
 		NoteTiming result = timingOf(note);
-		result.position = from.position;
+		// The original may lie before the part's start, where a split or sizing moved it since (#2957).
+		result.position = std::max<time::Ticks>(from.position, 0);
 		result.velocity = from.velocity;
 		const std::optional<GridPosition> moved = target(grid, part.start + from.position);
 		// The randomizing comes after the check, so notes near the part's edges are quantized like the others.
@@ -297,8 +298,11 @@ namespace gnubase::engine::midi
 		if (!stillQuantized(note, Moved::ByPosition))
 			return false;
 		const NoteTiming original = originalOf(note, Moved::ByPosition);
-		note.position = original.position;
-		note.length = original.length;
+		// A note played before where its part starts since, as after a split at the beat it was quantized to, starts
+		// with the part and ends where it did: the part plays nothing before its start (#2957).
+		note.position = std::max<time::Ticks>(original.position, 0);
+		note.length =
+			original.position >= 0 ? original.length : std::max<time::Ticks>(original.length + original.position, 1);
 		note.velocity = original.velocity;
 		note.origin.reset();
 		return true;

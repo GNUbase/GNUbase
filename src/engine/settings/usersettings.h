@@ -35,9 +35,19 @@ namespace gnubase::engine::settings
 	inline constexpr Key<std::string> g_audioBroadcastReference{"audio.broadcastReference"};
 	inline constexpr Key<std::string> g_audioWaveOver4GB{"audio.waveOver4GB"};
 	inline constexpr Key<bool> g_audioMutePreSends{"audio.mutePreSends"};
+	inline constexpr Key<bool> g_audioControlRoomExclusiveMonitorPorts{"audio.controlRoomExclusiveMonitorPorts"};
+	inline constexpr Key<bool> g_audioControlRoomPhonesPreview{"audio.controlRoomPhonesPreview"};
 	// An editing preference the audio engine reads to build the playlists (makePlaylist).
 	inline constexpr Key<bool> g_editingTreatMutedAudioLikeDeleted{"editing.treatMutedAudioLikeDeleted"};
+	inline constexpr Key<std::string> g_editingOnProcessingSharedClips{"editing.onProcessingSharedClips"};
+	inline constexpr Key<Json> g_editingOfflineProcessingFavorites{"editing.offlineProcessingFavorites"};
+	inline constexpr Key<bool> g_editingAutomationFollowsEvents{"editing.automationFollowsEvents"};
+	inline constexpr Key<std::string> g_editingAutomationWriteMode{"editing.automationWriteMode"};
 	inline constexpr Key<int64_t> g_editingMaxUndoSteps{"editing.maxUndoSteps"};
+	inline constexpr Key<bool> g_linkEnabled{"link.enabled"};
+	inline constexpr Key<bool> g_linkStartStopSync{"link.startStopSync"};
+	inline constexpr Key<std::string> g_headTrackingDevice{"headTracking.device"};
+	inline constexpr Key<int64_t> g_headTrackingPort{"headTracking.port"};
 	inline constexpr Key<bool> g_meterHoldOnStop{"meter.holdOnStop"};
 	inline constexpr Key<bool> g_meterMeasureLoudness{"meter.measureLoudness"};
 	inline constexpr Key<std::string> g_meterPosition{"meter.position"};
@@ -45,6 +55,7 @@ namespace gnubase::engine::settings
 	inline constexpr Key<bool> g_meterRmsAes17{"meter.rmsAes17"};
 	inline constexpr Key<int64_t> g_meterRmsResolution{"meter.rmsResolution"};
 	inline constexpr Key<int64_t> g_audioBlockSize{"audio.blockSize"};
+	inline constexpr Key<std::string> g_audioPrefetch{"audio.prefetch"};
 	inline constexpr Key<bool> g_audioConstrainLatency{"audio.constrainLatency"};
 	inline constexpr Key<double> g_audioConstrainLatencyThreshold{"audio.constrainLatencyThreshold"};
 	inline constexpr Key<bool> g_midiChaseNotes{"midi.chaseNotes"};
@@ -52,8 +63,14 @@ namespace gnubase::engine::settings
 	inline constexpr Key<bool> g_midiChasePrograms{"midi.chasePrograms"};
 	inline constexpr Key<bool> g_midiChasePitchBend{"midi.chasePitchBend"};
 	inline constexpr Key<bool> g_midiChaseBeyondParts{"midi.chaseBeyondParts"};
+	inline constexpr Key<bool> g_midiLatencyCompensationDefault{"midi.latencyCompensationDefault"};
+	inline constexpr Key<bool> g_midiNeverResetChasedControllers{"midi.neverResetChasedControllers"};
 	inline constexpr Key<std::string> g_midiNewControllerEvents{"midi.newControllerEvents"};
 	inline constexpr Key<double> g_midiRecordCatchRange{"midi.recordCatchRange"};
+	inline constexpr Key<bool> g_midiRecordEnableThru{"midi.recordEnableThru"};
+	inline constexpr Key<bool> g_transportReturnToStart{"transport.returnToStart"};
+
+	inline constexpr Key<bool> g_transportVideoFollowsEditing{"transport.videoFollowsEditing"};
 	inline constexpr Key<bool> g_midiResetOnStop{"midi.resetOnStop"};
 	inline constexpr Key<bool> g_midiSnapPartsToBars{"midi.snapPartsToBars"};
 	inline constexpr Key<int64_t> g_midiRetrospectiveEvents{"midi.retrospectiveEvents"};

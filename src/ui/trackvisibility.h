@@ -22,17 +22,19 @@ namespace Rml
 // Track visibility (#166): what the project window's track list hides. docs/features/track-visibility.md describes it.
 namespace gnubase::ui
 {
+	class StringTable;
+
 	// The project window's Track Visibility Configurations and the Visibility tab's Track page (reference manual pp.
 	// 58, 80-82), clients of trackVisibility.get and trackVisibility.set like any other. The document's button
 	// #track-visibility-configurations shows the active configuration, with an asterisk while the tracks differ from
 	// it, and opens #track-visibility-configurations-menu: Add, Update, Rename and Delete Configuration, then the
 	// configurations, a click on one applies it. Add and Rename ask for the name in visibility-configuration.rml, next
 	// to the document: OK there with a name that trackVisibility.set would refuse keeps the dialog open with the
-	// reason (#906). Use it on the UI thread; the binding must outlive it.
+	// reason (#906). Use it on the UI thread; the binding and the table must outlive it.
 	class TrackVisibility final : private Rml::EventListener
 	{
 	public:
-		TrackVisibility(EngineBinding& binding, Rml::ElementDocument& document);
+		TrackVisibility(EngineBinding& binding, Rml::ElementDocument& document, const StringTable& strings);
 		~TrackVisibility() override;
 		TrackVisibility(const TrackVisibility&) = delete;
 		TrackVisibility& operator=(const TrackVisibility&) = delete;
@@ -65,6 +67,7 @@ namespace gnubase::ui
 		engine::Json current(const engine::Json& ids) const;
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		Rml::ObserverPtr<Rml::Element> m_document;
 		Rml::ObserverPtr<Rml::Element> m_button; // #track-visibility-configurations
 		Rml::ObserverPtr<Rml::Element> m_menu;   // its menu

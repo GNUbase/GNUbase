@@ -9,7 +9,8 @@
 
 namespace gnubase::test
 {
-	FakeWindowSystem::FakeWindowSystem(std::vector<ui::Display> displays) : m_displays(std::move(displays))
+	FakeWindowSystem::FakeWindowSystem(std::vector<ui::Display> displays, Coordinates coordinates)
+		: m_displays(std::move(displays)), m_coordinates(coordinates)
 	{
 	}
 
@@ -90,6 +91,22 @@ namespace gnubase::test
 			focusFrontmost();
 	}
 
+	bool FakeWindowSystem::covered(ui::WindowId window, const ui::Rect& area) const
+	{
+		if (m_windows.at(window).minimized)
+			return true;
+		const auto own = std::find(m_stack.begin(), m_stack.end(), window);
+		return own != m_stack.end() &&
+			std::any_of(own + 1, m_stack.end(),
+				[&](ui::WindowId other)
+				{
+					const FakeWindow& front = m_windows.at(other);
+					const ui::Rect& bounds = front.bounds;
+					return !front.minimized && bounds.x < area.x + area.width && area.x < bounds.x + bounds.width &&
+						bounds.y < area.y + area.height && area.y < bounds.y + bounds.height;
+				});
+	}
+
 	void FakeWindowSystem::setMaximized(ui::WindowId window, bool maximized)
 	{
 		FakeWindow& fake = m_windows.at(window);
@@ -141,6 +158,8 @@ namespace gnubase::test
 	ui::Size FakeWindowSystem::pixelSize(ui::WindowId window) const
 	{
 		const FakeWindow& fake = m_windows.at(window);
+		if (m_coordinates == Coordinates::Pixels)
+			return fake.bounds.size();
 		return {static_cast<int>(std::lround(static_cast<float>(fake.bounds.width) * fake.scale)),
 			static_cast<int>(std::lround(static_cast<float>(fake.bounds.height) * fake.scale))};
 	}
@@ -184,6 +203,8 @@ namespace gnubase::test
 
 	std::optional<ui::WindowEvent> FakeWindowSystem::nextEvent(std::optional<std::chrono::milliseconds> /*timeout*/)
 	{
+		if (const auto loop = std::exchange(m_loop, nullptr))
+			loop(m_waiting);
 		if (m_pendingWakes > 0)
 		{
 			--m_pendingWakes;

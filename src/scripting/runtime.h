@@ -37,6 +37,7 @@ namespace gnubase::scripting
 	// - gnubase.waitFor(name, seconds): takes the next event with that name, waiting up to seconds (default 10);
 	//   nil on timeout.
 	// - gnubase.events(): takes every event that arrived and hasn't been taken.
+	// - gnubase.null: an empty place in a list parameter, where nil would leave a hole.
 	// - gnubase.test: the test framework (testing.lua). The test cases a script registers run when it ends; their
 	//   report is printed, and if one fails, the script fails. So no command area may be called test.
 	// print writes to the output given to the constructor. Use a runtime on one thread, never an audio thread.
@@ -64,10 +65,10 @@ namespace gnubase::scripting
 		int newEnvironment();
 
 		// Stops every later outermost run with an error once its Lua code has run longer than the limit. Time spent in
-		// engine commands counts too, but only Lua code is interrupted. Zero, the default, means no limit. If given,
-		// keepRunning is asked first when a run is late, on the thread that runs it, and when it returns true the run
-		// goes on for another limit; once it returns false, every later check of that run fails without asking, also
-		// after code that catches the error. It must not throw.
+		// engine commands counts too, but only Lua code and gnubase.waitFor are interrupted. Zero, the default, means
+		// no limit. If given, keepRunning is asked first when a run is late, on the thread that runs it, and when it
+		// returns true the run goes on for another limit; once it returns false, every later check of that run fails
+		// without asking, also after code that catches the error. It must not throw.
 		void setTimeLimit(std::chrono::milliseconds limit, std::function<bool()> keepRunning = {})
 		{
 			m_timeLimit = limit;
@@ -113,6 +114,10 @@ namespace gnubase::scripting
 		static int waitFor(lua_State* state);
 		static int events(lua_State* state);
 		static void stopWhenLate(lua_State* state, lua_Debug* debug);
+		// Whether the run that goes on has a time limit.
+		bool limited() const { return m_limited && m_depth > 0; }
+		// Raises the time limit's error in state, a thread of the run that goes on, if the run is late and stops.
+		void checkTimeLimit(lua_State* state);
 
 		std::optional<std::string> execute(std::string_view code, const std::string& luaChunkName, int environment);
 		void openLibraries(Trust trust);

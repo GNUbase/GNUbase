@@ -18,6 +18,9 @@ namespace gnubase::engine::midi
 	// The parameter events of the MIDI effects' automation for the track's sequencer: g_effectEvents, plus the slot
 	// (0 to 3 the inserts, 4 to 7 the sends) times 256, plus the parameter's id.
 	inline constexpr uint32_t g_effectEvents = 0x4D450000;
+	// On a layered instrument's layer (#1854): the slots from here on are the inserts of the layer's source, which play
+	// the source's parts on their way to the layer (RenderChannel::layerFeed).
+	inline constexpr uint8_t g_feedSlots = 8;
 
 	struct EffectSlot
 	{
@@ -26,6 +29,9 @@ namespace gnubase::engine::midi
 		std::vector<double> parameters; // the effect's parameter values, by parameter id
 		uint64_t output = 0; // sends only: the instrument track's channel its effect plays to; 0: the track's output
 		std::string port;    // sends only: a MIDI output port instead of output, or empty
+		// In a render's copy of the project only, an instrument track's send that plays to output in place of a port
+		// (playThroughInstruments): the track's mute silences it, as it does a send to a port.
+		bool followsMute = false;
 	};
 
 	// The MIDI inserts or the MIDI sends of a track.
@@ -39,8 +45,8 @@ namespace gnubase::engine::midi
 
 	inline bool operator==(const EffectSlot& a, const EffectSlot& b)
 	{
-		return std::tie(a.effect, a.on, a.parameters, a.output, a.port) ==
-			std::tie(b.effect, b.on, b.parameters, b.output, b.port);
+		return std::tie(a.effect, a.on, a.parameters, a.output, a.port, a.followsMute) ==
+			std::tie(b.effect, b.on, b.parameters, b.output, b.port, b.followsMute);
 	}
 
 	inline bool operator==(const EffectRack& a, const EffectRack& b)

@@ -29,14 +29,15 @@ if [ "${1:-}" = --wsl ]; then
 	source=$2 repository=$3 commit=$4
 	shift 4
 	mirror=$HOME/gnubase-ci/$(basename "$source")
-	export GIT_LFS_SKIP_SMUDGE=1 # as in CI: only the test audio and the fonts come from Git LFS
+	# As in CI: only the test data, the golden files, the fonts and the program icon come from Git LFS.
+	export GIT_LFS_SKIP_SMUDGE=1
 	mkdir -p "$source/build/ci-local"
 	if ! { { [ -d "$mirror/.git" ] || git clone -q --no-checkout "$repository" "$mirror"; } && cd "$mirror" &&
 		git fetch -q --no-tags "$repository" "$commit" && git checkout -q --force --detach FETCH_HEAD &&
 		git submodule sync -q && git submodule update -q --init --recursive &&
 		git submodule update -q --init --checkout ext/vst3sdk &&
 		git -C ext/vst3sdk submodule update -q --init base cmake pluginterfaces public.sdk &&
-		git lfs pull --include "tests/data/**,tests/golden/**,resources/fonts/**"; } > "$source/build/ci-local/wsl.log" 2>&1; then
+		git lfs pull --include "tests/data/**,tests/golden/**,resources/fonts/**,resources/icon/**,resources/hrtf/**"; } > "$source/build/ci-local/wsl.log" 2>&1; then
 		echo "Preparing the clone in WSL failed, see build/ci-local/wsl.log"
 		exit 1
 	fi
@@ -86,9 +87,9 @@ fi
 # its own, and the log says so.
 runTests()
 {
-	ctest --test-dir "$1" -C "$2" --output-on-failure --timeout 300 --no-tests=error -j 4 && return
+	ctest --test-dir "$1" -C "$2" --output-on-failure --timeout 300 --no-tests=error -j 4 -LE benchmark && return
 	echo "=== Running the failed tests again, one at a time"
-	ctest --test-dir "$1" -C "$2" --output-on-failure --timeout 300 --rerun-failed
+	ctest --test-dir "$1" -C "$2" --output-on-failure --timeout 300 -LE benchmark --rerun-failed
 }
 
 # Windows builds without a compiler launcher: sccache was slower than plain MSVC on a local machine, even with every
@@ -154,12 +155,12 @@ job()
 			cmake --build "build/$1" --target gnubase-tests && runTests "build/$1" Debug
 		;;
 	clang-tidy)
-		# Unlike CI, which builds every file, the build here is incremental: a pass of a file it didn't rebuild can
-		# still be reused later, for example after switching back to a branch. So it drops passes unused for 30 days.
-		cmake --preset linux-clang -B build/clang-tidy -DGNUBASE_CLANG_TIDY=ON \
-			-DGNUBASE_CLANG_TIDY_CACHE="$root/build/clang-tidy-cache" "${ccache[@]}" &&
-			cmake --build build/clang-tidy &&
-			{ [ ! -d build/clang-tidy-cache ] || find build/clang-tidy-cache -type f -mtime +30 -delete; }
+		# All of CI's shards in one. Unlike CI, which keeps only the passes of its last run, this drops those unused
+		# for 30 days: they can be reused after switching back to a branch.
+		cmake --preset linux-clang -B build/clang-tidy -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+			-DCMAKE_CONFIGURATION_TYPES=Debug &&
+			bash tools/clang-tidy-shard.sh build/clang-tidy build/clang-tidy-cache &&
+			find build/clang-tidy-cache -type f -mtime +30 -delete
 		;;
 	*)
 		echo "Unknown job $1" >&2
@@ -246,7 +247,7 @@ if git submodule status --recursive | grep -q '^+' || git submodule status | gre
 	git submodule update -q --init --recursive && git submodule update -q --init --checkout ext/vst3sdk &&
 		git -C ext/vst3sdk submodule update -q --init base cmake pluginterfaces public.sdk || exit 2
 fi
-git lfs pull --include "tests/data/**,tests/golden/**,resources/fonts/**" || exit 2
+git lfs pull --include "tests/data/**,tests/golden/**,resources/fonts/**,resources/icon/**,resources/hrtf/**" || exit 2
 # The Windows jobs build the working tree, so only a clean one marks HEAD as passed.
 clean=false
 [ -z "$(git status --porcelain --untracked-files=no)" ] && clean=true

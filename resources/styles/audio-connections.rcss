@@ -5,10 +5,16 @@
 }
 
 #audio-connections .connections-row, #audio-connections .bus-heading, #audio-connections .bus-speaker,
-#audio-connections .connection-group, #add-bus .connections-row
+#audio-connections .connection-group, #audio-connections .external-values, #add-bus .connections-row
 {
 	display: flex;
 	align-items: center;
+}
+
+#audio-connections .connections-row, #audio-connections .bus-heading, #audio-connections .connection-group,
+#audio-connections .external-values, #add-bus .connections-row
+{
+	column-gap: 6dp;
 }
 
 #audio-connections .connections-row, #add-bus .connections-row
@@ -16,13 +22,8 @@
 	margin: 8dp 12dp 0dp 12dp;
 }
 
-#audio-connections .connections-row > * + *, #audio-connections .bus-heading > * + *,
-#audio-connections .connection-group > * + *, #add-bus .connections-row > * + *
-{
-	margin-left: 6dp;
-}
-
-#audio-connections .connections-row .spacer, #audio-connections .bus-device, #add-bus .spacer
+#audio-connections .connections-row .spacer, #audio-connections .bus-heading .spacer, #audio-connections .bus-device,
+#add-bus .spacer
 {
 	flex: 1;
 	min-width: 0dp;
@@ -31,6 +32,16 @@
 #audio-connections #bus-preset
 {
 	width: 200dp;
+}
+
+#audio-connections #room-preset
+{
+	width: 200dp;
+}
+
+#audio-connections #room-preset-name
+{
+	width: 220dp;
 }
 
 #audio-connections #bus-preset-name
@@ -62,7 +73,8 @@
 	width: 220dp;
 }
 
-#audio-connections .bus-format, #audio-connections .bus-columns > span:nth-child(2)
+#audio-connections .bus-format, #audio-connections .cue-format,
+#audio-connections .bus-columns > span:nth-child(2)
 {
 	width: 80dp;
 }
@@ -77,6 +89,21 @@
 	width: 190dp;
 }
 
+#audio-connections .external-values
+{
+	margin: 4dp 0dp 0dp 30dp;
+}
+
+#audio-connections .external-values > valuefield
+{
+	width: 90dp;
+}
+
+#audio-connections .external-midi-device
+{
+	width: 240dp;
+}
+
 #audio-connections .bus-port
 {
 	width: 360dp;
@@ -87,7 +114,7 @@
 	margin-left: 24dp;
 }
 
-#audio-connections .collapsed .bus-speaker + .bus-speaker
+#audio-connections .collapsed .bus-speaker + .bus-speaker, #audio-connections .collapsed .external-values
 {
 	display: none;
 }
@@ -107,14 +134,37 @@
 	width: 230dp;
 }
 
-#audio-connections .group-only, #audio-connections.groups .io-only
+#audio-connections .group-only, #audio-connections .cue-only, #audio-connections .external-only,
+#audio-connections .instrument-only,
+#audio-connections.groups .io-only, #audio-connections.cues .io-only, #audio-connections.external .io-only,
+#audio-connections.instruments .io-only,
+#add-bus .external-only, #add-bus .instrument-only, #add-bus.external .bus-only, #add-bus.instrument .bus-only,
+#add-bus.instrument #bus-format
 {
 	display: none;
 }
 
-#audio-connections.groups .group-only
+#audio-connections.groups .group-only, #audio-connections.cues .cue-only,
+#audio-connections.external .external-only, #add-bus.external span.external-only,
+#audio-connections.instruments .instrument-only, #add-bus.instrument span.instrument-only
 {
 	display: block;
+}
+
+/* A row of the Control Room page's presets stays a row: its controls side by side. */
+#audio-connections .connections-row.cue-only
+{
+	display: none;
+}
+
+#audio-connections.cues .connections-row.cue-only
+{
+	display: flex;
+}
+
+#add-bus.external .connections-row.external-only, #add-bus.instrument .connections-row.instrument-only
+{
+	display: flex;
 }
 
 #add-bus #child-mapping
@@ -136,4 +186,17 @@
 #audio-connections .child-channels
 {
 	flex: 1;
+}
+
+/* In the settings window (docs/features/settings-window.md) the list takes the room there is. */
+.embedded-dialog #audio-connections
+{
+	width: 100%;
+}
+
+.embedded-dialog #audio-connections #connection-busses
+{
+	flex: 1 1 0;
+	height: auto;
+	min-height: 0;
 }

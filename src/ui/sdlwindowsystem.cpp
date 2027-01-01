@@ -2,6 +2,10 @@
 #include "ui/sdlwindowsystem.h"
 
 #include "platform/log.h"
+#ifdef __APPLE__
+#include "ui/macmenubar.h"
+#include "ui/macwindows.h"
+#endif
 #include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
@@ -16,6 +20,7 @@
 #include <csignal>
 #include <map>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -26,6 +31,11 @@
 #include <windows.h>
 
 #include <commctrl.h>
+#include <dwmapi.h>
+#include <tlhelp32.h>
+#elif defined(__APPLE__)
+#include <CoreFoundation/CoreFoundation.h>
+#include <unistd.h>
 #endif
 
 namespace gnubase::ui
@@ -51,6 +61,101 @@ namespace gnubase::ui
 #endif
 			g_signalQuit = 1;
 		}
+
+#ifdef _WIN32
+		HWND nativeWindow(SDL_Window* window)
+		{
+			return static_cast<HWND>(
+				SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+		}
+
+		// ---- The layer of the plugin editors' frames (WindowSpec::frameLayer, #69) ----
+		//
+		// A header over a frame is no window of GNUbase's to place: it has no owner that takes it along and nothing
+		// raises it, so it follows what the plugin hosts do with their frames (pluginhost/editorframes.cpp). Windows
+		// tells of the application that becomes the active one and of GNUbase's windows being minimized with
+		// notifications, which arrive on the UI thread while SDL waits for events: they only push the event that
+		// followLayerWindows takes the layer's state with.
+		HWND g_foreground = nullptr;         // the active window, of any process, as the notification last heard
+		HWND g_minimizedWindow = nullptr;    // the window the last minimize notification named,
+		bool g_minimizedWindowState = false; // and whether it was minimized or restored
+		bool g_minimizedHeard = false;
+		uint32_t g_layerEvent = 0; // the SDL event type the notifications push
+
+		void pushLayerEvent()
+		{
+			if (g_layerEvent == 0)
+				return;
+			SDL_Event event{};
+			event.type = g_layerEvent;
+			if (!SDL_PushEvent(&event))
+				logging::debug("Cannot hand a window's change to the UI: {}", SDL_GetError());
+		}
+
+		void CALLBACK foregroundChanged(HWINEVENTHOOK /*hook*/, DWORD /*event*/, HWND window, LONG /*object*/,
+			LONG /*child*/, DWORD /*thread*/, DWORD /*time*/)
+		{
+			if (window == nullptr)
+				return;
+			g_foreground = window;
+			pushLayerEvent();
+		}
+
+		void CALLBACK minimizeChanged(HWINEVENTHOOK /*hook*/, DWORD event, HWND window, LONG object, LONG /*child*/,
+			DWORD /*thread*/, DWORD /*time*/)
+		{
+			if (window == nullptr || object != OBJID_WINDOW)
+				return;
+			g_minimizedWindow = window;
+			g_minimizedWindowState = event == EVENT_SYSTEM_MINIMIZESTART;
+			g_minimizedHeard = true;
+			pushLayerEvent();
+		}
+
+		// Whether the process is this one or one it started, which the plugin host processes are: their frames are
+		// GNUbase's, as far as the header over one of them goes.
+		bool startedHere(DWORD process)
+		{
+			if (process == GetCurrentProcessId())
+				return true;
+			const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+			if (snapshot == INVALID_HANDLE_VALUE)
+				return false;
+			PROCESSENTRY32W entry{};
+			entry.dwSize = sizeof(entry);
+			bool child = false;
+			if (Process32FirstW(snapshot, &entry) != FALSE)
+			{
+				do
+				{
+					if (entry.th32ProcessID != process)
+						continue;
+					child = entry.th32ParentProcessID == GetCurrentProcessId();
+					break;
+				} while (Process32NextW(snapshot, &entry) != FALSE);
+			}
+			CloseHandle(snapshot);
+			return child;
+		}
+
+		// Whether GNUbase or one of its plugin hosts has the active window.
+		bool applicationActive()
+		{
+			const HWND active = g_foreground != nullptr ? g_foreground : GetForegroundWindow();
+			if (active == nullptr)
+				return false;
+			DWORD process = 0;
+			GetWindowThreadProcessId(active, &process);
+			return process != 0 && startedHere(process);
+		}
+
+		bool topmost(HWND window)
+		{
+			return (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+		}
+
+		constexpr UINT g_keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+#endif
 
 		void installSignalHandlers()
 		{
@@ -191,6 +296,14 @@ namespace gnubase::ui
 			return density > 0.0F ? density : 1.0F;
 		}
 
+		// A mouse position in SDL's window coordinates, in the window's pixels: rounded down, as Wayland's positions
+		// have fractions, so that one just left of or above the window stays outside it.
+		Point pixelsOf(SDL_Window* window, float x, float y)
+		{
+			const float density = pixelDensity(window);
+			return {static_cast<int>(std::floor(x * density)), static_cast<int>(std::floor(y * density))};
+		}
+
 		// What an SDL event means to the shell; empty for events it doesn't care about.
 		std::optional<WindowEventKind> kindOf(Uint32 type)
 		{
@@ -265,8 +378,13 @@ namespace gnubase::ui
 		void OnDestroy(Rml::TextInputContext* input) override
 		{
 			m_ime.OnDestroy(input);
-			if (input == m_active)
-				m_active = nullptr;
+			if (input != m_active)
+				return;
+			// The focused field's widget went without a blur: its document closed, or the field stopped being a text
+			// field. One that changed into another kind of text field, e.g. a password field, has a new widget that
+			// gets no focus event, so the text input stays off until the field loses the focus and gets it again.
+			m_active = nullptr;
+			SDL_StopTextInput(m_window);
 		}
 
 		// The IME's text while the user composes it, e.g. kana before they become kanji.
@@ -279,29 +397,65 @@ namespace gnubase::ui
 	};
 
 	SdlWindowSystem::SdlWindowSystem()
+#ifdef __APPLE__
+		: m_minimizedNotice(static_cast<uint32_t>(getpid()))
+#endif
 	{
 		// The UI handles SIGINT and SIGTERM itself, rather than SDL turning them into a quit request that asks about
 		// unsaved changes.
 		SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
 		// On Windows, mouse pointers with pictures for several scales show the one for the monitor's scale.
 		SDL_SetHint(SDL_HINT_MOUSE_DPI_SCALE_CURSORS, "1");
+		// The click that gives a window the keyboard focus also acts on what is under it. SDL throws it away by
+		// default.
+		SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
 		if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
 			throw sdlError("SDL cannot start its video subsystem");
+		m_windowPositionsKnown = std::string(driver()) != "wayland";
 		installSignalHandlers();
 		m_dialogEvent = SDL_RegisterEvents(1);
 		m_wakeEvent = SDL_RegisterEvents(1);
 		m_menuBarEvent = SDL_RegisterEvents(1);
+		m_layerEvent = SDL_RegisterEvents(1);
+#ifdef _WIN32
+		g_layerEvent = m_layerEvent;
+#endif
+#ifdef __APPLE__
+		// AppKit runs the main run loop in this mode (NSEventTrackingRunLoopMode) while a menu is open or the user
+		// moves or resizes a window, and SDL never does: the timer costs nothing otherwise.
+		CFRunLoopTimerContext context{0, this, nullptr, nullptr, nullptr};
+		CFRunLoopTimerRef timer = CFRunLoopTimerCreate(
+			nullptr, CFAbsoluteTimeGetCurrent(), 1.0 / 60.0, 0, 0, [](CFRunLoopTimerRef /*timer*/, void* self)
+			{ static_cast<SdlWindowSystem*>(self)->waitInside(); }, &context);
+		CFRunLoopAddTimer(CFRunLoopGetMain(), timer, CFSTR("NSEventTrackingRunLoopMode"));
+		m_trackingTimer = std::shared_ptr<void>(timer,
+			[](CFRunLoopTimerRef added)
+			{
+				CFRunLoopTimerInvalidate(added);
+				CFRelease(added);
+			});
+#endif
 	}
 
 	SdlWindowSystem::~SdlWindowSystem()
 	{
 		restoreSignalHandlers();
+#ifdef _WIN32
+		if (m_foregroundHook != nullptr)
+			UnhookWinEvent(static_cast<HWINEVENTHOOK>(m_foregroundHook));
+		if (m_minimizeHook != nullptr)
+			UnhookWinEvent(static_cast<HWINEVENTHOOK>(m_minimizeHook));
+		g_layerEvent = 0;
+#endif
 		// Dialog results that nobody took.
 		SDL_Event event;
 		while (m_dialogEvent != 0 && SDL_PeepEvents(&event, 1, SDL_GETEVENT, m_dialogEvent, m_dialogEvent) == 1)
 			const std::unique_ptr<DialogResult> unused(static_cast<DialogResult*>(event.user.data1));
+		m_trackingTimer.reset();
+		m_systemMenuBar.reset();
 		SDL_SetCursor(SDL_GetDefaultCursor());
 		m_cursors.clear();
+		m_icon.reset();
 		SDL_QuitSubSystem(SDL_INIT_VIDEO);
 	}
 
@@ -309,6 +463,23 @@ namespace gnubase::ui
 	{
 		const char* name = SDL_GetCurrentVideoDriver();
 		return name != nullptr ? name : "";
+	}
+
+	bool SdlWindowSystem::windowPositionsKnown() const
+	{
+		return m_windowPositionsKnown;
+	}
+
+	bool SdlWindowSystem::beginDrag(WindowId window, const std::string& payload)
+	{
+		if (!(m_startDrag ? m_startDrag(window, payload)
+						  : SDL_StartTextDrag(sdlWindow(window), g_dragType, payload.c_str())))
+		{
+			logging::debug("SDL cannot start a drag: {}", SDL_GetError());
+			return false;
+		}
+		m_dragSource = window;
+		return true;
 	}
 
 	bool SdlWindowSystem::hasAltGr()
@@ -346,6 +517,19 @@ namespace gnubase::ui
 		return SDL_ShowMessageBox(&box, &chosen) ? chosen : -1;
 	}
 
+	void SdlWindowSystem::DestroySurface::operator()(SDL_Surface* surface) const
+	{
+		SDL_DestroySurface(surface);
+	}
+
+	bool SdlWindowSystem::loadIcon(const std::filesystem::path& file)
+	{
+		m_icon.reset(SDL_LoadPNG(file.u8string().c_str()));
+		if (m_icon == nullptr)
+			logging::warning("Cannot load the program icon {}: {}", file.u8string(), SDL_GetError());
+		return m_icon != nullptr;
+	}
+
 	std::vector<Display> SdlWindowSystem::displays() const
 	{
 		std::vector<Display> result;
@@ -375,6 +559,43 @@ namespace gnubase::ui
 		return result;
 	}
 
+#ifdef _WIN32
+	namespace
+	{
+		constexpr UINT_PTR g_waitTimer = 0x4D20; // a timer of GNUbase's windows, beside SDL's
+
+		// While the user moves or resizes a window or has its system menu open, DefWindowProc runs a message loop of
+		// its own, which still sends the window its timers. SDL's expose events for that come to event watches, but SDL
+		// holds a lock while it runs them, which another thread's SDL_PushEvent (wake) then waits for.
+		LRESULT CALLBACK waitingProc(
+			HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR windows)
+		{
+			switch (message)
+			{
+			case WM_ENTERSIZEMOVE:
+			case WM_ENTERMENULOOP:
+				SetTimer(hwnd, g_waitTimer, USER_TIMER_MINIMUM, nullptr);
+				break;
+			case WM_EXITSIZEMOVE:
+			case WM_EXITMENULOOP:
+				KillTimer(hwnd, g_waitTimer);
+				break;
+			case WM_TIMER:
+				if (wParam != g_waitTimer)
+					break;
+				reinterpret_cast<SdlWindowSystem*>(windows)->waitInside(); // which may destroy the window
+				return 0;
+			case WM_NCDESTROY:
+				RemoveWindowSubclass(hwnd, waitingProc, id);
+				break;
+			default:
+				break;
+			}
+			return DefSubclassProc(hwnd, message, wParam, lParam);
+		}
+	}
+#endif
+
 	WindowId SdlWindowSystem::createWindow(const WindowSpec& spec)
 	{
 		const Rect bounds = spec.bounds.value_or(Rect{0, 0, spec.size.width, spec.size.height});
@@ -390,12 +611,26 @@ namespace gnubase::ui
 		SDL_SetBooleanProperty(properties, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
 		SDL_SetBooleanProperty(properties, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
 		SDL_SetBooleanProperty(properties, SDL_PROP_WINDOW_CREATE_HIDDEN_BOOLEAN, spec.hidden);
+		if (spec.borderless)
+			SDL_SetBooleanProperty(properties, SDL_PROP_WINDOW_CREATE_BORDERLESS_BOOLEAN, true);
+		if (spec.utility)
+			SDL_SetBooleanProperty(properties, SDL_PROP_WINDOW_CREATE_UTILITY_BOOLEAN, true);
+		if (!spec.focusable)
+			SDL_SetBooleanProperty(properties, SDL_PROP_WINDOW_CREATE_FOCUSABLE_BOOLEAN, false);
 		SDL_Window* window = SDL_CreateWindowWithProperties(properties);
 		SDL_DestroyProperties(properties);
 		if (window == nullptr)
 			throw sdlError("SDL cannot open a window");
 		const WindowId id = SDL_GetWindowID(window);
 		m_textInputs[id] = std::make_unique<SdlTextInput>(window);
+#ifdef _WIN32
+		if (HWND hwnd = nativeWindow(window); hwnd != nullptr)
+			SetWindowSubclass(hwnd, waitingProc, 0, reinterpret_cast<DWORD_PTR>(this));
+#endif
+		if (m_icon != nullptr && !SDL_SetWindowIcon(window, m_icon.get()))
+			logging::debug("SDL cannot set a window's icon: {}", SDL_GetError());
+		if (spec.frameLayer)
+			addLayerWindow(id);
 		return id;
 	}
 
@@ -429,6 +664,109 @@ namespace gnubase::ui
 
 	namespace
 	{
+		// The scancode's key identifier for a key that types no character, whatever the layout.
+		Rml::Input::KeyIdentifier specialKey(SDL_Scancode code)
+		{
+			using namespace Rml::Input;
+			if (code >= SDL_SCANCODE_F1 && code <= SDL_SCANCODE_F12)
+				return static_cast<KeyIdentifier>(KI_F1 + (code - SDL_SCANCODE_F1));
+			if (code >= SDL_SCANCODE_F13 && code <= SDL_SCANCODE_F24)
+				return static_cast<KeyIdentifier>(KI_F13 + (code - SDL_SCANCODE_F13));
+			switch (code)
+			{
+			case SDL_SCANCODE_KP_0:
+				return KI_NUMPAD0;
+			case SDL_SCANCODE_KP_1:
+				return KI_NUMPAD1;
+			case SDL_SCANCODE_KP_2:
+				return KI_NUMPAD2;
+			case SDL_SCANCODE_KP_3:
+				return KI_NUMPAD3;
+			case SDL_SCANCODE_KP_4:
+				return KI_NUMPAD4;
+			case SDL_SCANCODE_KP_5:
+				return KI_NUMPAD5;
+			case SDL_SCANCODE_KP_6:
+				return KI_NUMPAD6;
+			case SDL_SCANCODE_KP_7:
+				return KI_NUMPAD7;
+			case SDL_SCANCODE_KP_8:
+				return KI_NUMPAD8;
+			case SDL_SCANCODE_KP_9:
+				return KI_NUMPAD9;
+			case SDL_SCANCODE_ESCAPE:
+				return KI_ESCAPE;
+			case SDL_SCANCODE_SPACE:
+				return KI_SPACE;
+			case SDL_SCANCODE_TAB:
+				return KI_TAB;
+			case SDL_SCANCODE_RETURN:
+				return KI_RETURN;
+			case SDL_SCANCODE_BACKSPACE:
+				return KI_BACK;
+			case SDL_SCANCODE_DELETE:
+				return KI_DELETE;
+			case SDL_SCANCODE_INSERT:
+				return KI_INSERT;
+			case SDL_SCANCODE_HOME:
+				return KI_HOME;
+			case SDL_SCANCODE_END:
+				return KI_END;
+			case SDL_SCANCODE_PAGEUP:
+				return KI_PRIOR;
+			case SDL_SCANCODE_PAGEDOWN:
+				return KI_NEXT;
+			case SDL_SCANCODE_UP:
+				return KI_UP;
+			case SDL_SCANCODE_DOWN:
+				return KI_DOWN;
+			case SDL_SCANCODE_LEFT:
+				return KI_LEFT;
+			case SDL_SCANCODE_RIGHT:
+				return KI_RIGHT;
+			case SDL_SCANCODE_LSHIFT:
+				return KI_LSHIFT;
+			case SDL_SCANCODE_RSHIFT:
+				return KI_RSHIFT;
+			case SDL_SCANCODE_LCTRL:
+				return KI_LCONTROL;
+			case SDL_SCANCODE_RCTRL:
+				return KI_RCONTROL;
+			case SDL_SCANCODE_LALT:
+				return KI_LMENU;
+			case SDL_SCANCODE_RALT:
+				return KI_RMENU;
+			case SDL_SCANCODE_LGUI:
+				return KI_LMETA;
+			case SDL_SCANCODE_RGUI:
+				return KI_RMETA;
+			case SDL_SCANCODE_CAPSLOCK:
+				return KI_CAPITAL;
+			case SDL_SCANCODE_PAUSE:
+				return KI_PAUSE;
+			case SDL_SCANCODE_SCROLLLOCK:
+				return KI_SCROLL;
+			case SDL_SCANCODE_NUMLOCKCLEAR:
+				return KI_NUMLOCK;
+			case SDL_SCANCODE_KP_ENTER:
+				return KI_NUMPADENTER;
+			case SDL_SCANCODE_KP_DIVIDE:
+				return KI_DIVIDE;
+			case SDL_SCANCODE_KP_MULTIPLY:
+				return KI_MULTIPLY;
+			case SDL_SCANCODE_KP_MINUS:
+				return KI_SUBTRACT;
+			case SDL_SCANCODE_KP_PLUS:
+				return KI_ADD;
+			case SDL_SCANCODE_KP_PERIOD:
+				return KI_DECIMAL;
+			case SDL_SCANCODE_KP_EQUALS:
+				return KI_OEM_NEC_EQUAL;
+			default:
+				return KI_UNKNOWN;
+			}
+		}
+
 		// SDL's scancodes name the physical keys after a US keyboard's, as RmlUi's key identifiers: every key, so
 		// that a layout's letter at another place, such as a French layout's M at the semicolon's, keeps that place.
 		// KI_UNKNOWN only for keys that neither knows.
@@ -468,8 +806,8 @@ namespace gnubase::ui
 				return KI_OEM_7;
 			case SDL_SCANCODE_NONUSBACKSLASH:
 				return KI_OEM_102;
-			default: // the keys that type no character have a key code of their own, whatever the layout
-				return RmlSDL::ConvertKey(static_cast<int>(static_cast<SDL_Keycode>(code) | SDLK_SCANCODE_MASK));
+			default:
+				return specialKey(code);
 			}
 		}
 
@@ -484,6 +822,61 @@ namespace gnubase::ui
 				return SDL_SCANCODE_0;
 			return position == KI_OEM_COMMA ? SDL_SCANCODE_COMMA : SDL_SCANCODE_UNKNOWN;
 		}
+
+		// The key identifier a character types, or KI_UNKNOWN for one that has none of its own: control characters
+		// have none, as Ctrl+M arrives as 13 but is the M key.
+		Rml::Input::KeyIdentifier characterKey(uint32_t character)
+		{
+			using namespace Rml::Input;
+			if (character >= 'a' && character <= 'z')
+				return static_cast<KeyIdentifier>(KI_A + (character - 'a'));
+			if (character >= 'A' && character <= 'Z')
+				return static_cast<KeyIdentifier>(KI_A + (character - 'A'));
+			if (character >= '0' && character <= '9')
+				return static_cast<KeyIdentifier>(KI_0 + (character - '0'));
+			switch (character)
+			{
+			case ' ':
+				return KI_SPACE;
+			case '.':
+				return KI_OEM_PERIOD;
+			case ',':
+				return KI_OEM_COMMA;
+			case '-':
+				return KI_OEM_MINUS;
+			case '+':
+			case '=':
+				return KI_OEM_PLUS;
+			default:
+				return KI_UNKNOWN;
+			}
+		}
+
+		bool keypadScancode(SDL_Scancode code)
+		{
+			const int value = static_cast<int>(code);
+			if (value >= SDL_SCANCODE_KP_DIVIDE && value <= SDL_SCANCODE_KP_PERIOD)
+				return true;
+			if (value >= SDL_SCANCODE_KP_LEFTPAREN && value <= SDL_SCANCODE_KP_HEXADECIMAL)
+				return true;
+			return code == SDL_SCANCODE_KP_EQUALS || code == SDL_SCANCODE_KP_COMMA ||
+				code == SDL_SCANCODE_KP_EQUALSAS400 || code == SDL_SCANCODE_KP_00 || code == SDL_SCANCODE_KP_000;
+		}
+	}
+
+	KeyPress editorKeyPress(uint32_t scancode, uint32_t character, int modifiers, bool repeat)
+	{
+		using namespace Rml::Input;
+		KeyPress keys;
+		const auto code = static_cast<SDL_Scancode>(scancode);
+		keys.position = positionOf(code);
+		// A keypad key stays the keypad key whatever character it types, since NumLock makes the digits type theirs.
+		keys.key = !keypadScancode(code) && character != 0 ? characterKey(character) : KI_UNKNOWN;
+		if (keys.key == KI_UNKNOWN)
+			keys.key = keys.position;
+		keys.modifiers = modifiers & (KM_CTRL | KM_ALT | KM_SHIFT | KM_META);
+		keys.repeat = repeat;
+		return keys;
 	}
 
 	std::string SdlWindowSystem::keyLabel(Rml::Input::KeyIdentifier position) const
@@ -499,8 +892,7 @@ namespace gnubase::ui
 	{
 #ifdef _WIN32
 		// Show Menu Bar in the title bar's context menu, the system menu (reference manual p. 55).
-		auto* hwnd = static_cast<HWND>(SDL_GetPointerProperty(
-			SDL_GetWindowProperties(sdlWindow(window)), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+		HWND hwnd = nativeWindow(sdlWindow(window));
 		HMENU menu = hwnd != nullptr ? GetSystemMenu(hwnd, FALSE) : nullptr;
 		if (menu == nullptr)
 			return;
@@ -514,10 +906,42 @@ namespace gnubase::ui
 #endif
 	}
 
+	bool SdlWindowSystem::hasSystemMenuBar() const
+	{
+		return std::string(driver()) == "cocoa";
+	}
+
+	void SdlWindowSystem::setSystemMenuBar([[maybe_unused]] const SystemMenuBar& menuBar)
+	{
+#ifdef __APPLE__
+		m_systemMenuBar.reset(); // before the next takes over
+		if (hasSystemMenuBar())
+			m_systemMenuBar = showMacMenuBar(menuBar);
+#endif
+	}
+
+	WindowId SdlWindowSystem::focusedWindow() const
+	{
+		SDL_Window* window = SDL_GetKeyboardFocus();
+		return window != nullptr ? SDL_GetWindowID(window) : 0;
+	}
+
+	std::string SdlWindowSystem::exportedHandle(WindowId window) const
+	{
+		SDL_Window* const known = SDL_GetWindowFromID(window);
+		if (known == nullptr)
+			return {};
+		return SDL_GetStringProperty(
+			SDL_GetWindowProperties(known), SDL_PROP_WINDOW_WAYLAND_XDG_TOPLEVEL_EXPORT_HANDLE_STRING, "");
+	}
+
 	void SdlWindowSystem::destroyWindow(WindowId window)
 	{
 		m_inputTargets.erase(window);
 		m_drops.erase(window);
+		m_layerWindows.erase(window);
+		if (m_dragSource == window)
+			m_dragSource = 0; // SDL no longer tells of its end
 		SDL_DestroyWindow(sdlWindow(window));
 		m_textInputs.erase(window);
 	}
@@ -525,6 +949,12 @@ namespace gnubase::ui
 	SDL_Window* SdlWindowSystem::sdlWindow(WindowId window)
 	{
 		return SDL_GetWindowFromID(window);
+	}
+
+	void SdlWindowSystem::setTitle(WindowId window, const std::string& title)
+	{
+		if (SDL_Window* sdl = sdlWindow(window); sdl != nullptr && !SDL_SetWindowTitle(sdl, title.c_str()))
+			logging::warning("SDL cannot set a window's title: {}", SDL_GetError());
 	}
 
 	Rect SdlWindowSystem::bounds(WindowId window) const
@@ -571,14 +1001,212 @@ namespace gnubase::ui
 			logging::warning("SDL cannot maximize or restore a window: {}", SDL_GetError());
 	}
 
+	bool SdlWindowSystem::covered(WindowId window, [[maybe_unused]] const Rect& area) const
+	{
+		SDL_Window* sdl = sdlWindow(window);
+		const bool minimized = sdl == nullptr || (SDL_GetWindowFlags(sdl) & SDL_WINDOW_MINIMIZED) != 0;
+#ifdef _WIN32
+		if (minimized)
+			return true;
+		struct Search
+		{
+			HWND own = nullptr;
+			RECT area = {};
+			std::set<HWND> others;
+			bool covered = false;
+		} search;
+		search.own = nativeWindow(sdl);
+		search.area = {area.x, area.y, area.x + area.width, area.y + area.height};
+		int count = 0;
+		SDL_Window** windows = SDL_GetWindows(&count);
+		for (int i = 0; i < count; ++i)
+		{
+			// Hidden windows, as the UI tests', are only in front of each other.
+			const SDL_WindowFlags flags = SDL_GetWindowFlags(windows[i]);
+			if ((flags & SDL_WINDOW_MINIMIZED) == 0 && ((flags ^ SDL_GetWindowFlags(sdl)) & SDL_WINDOW_HIDDEN) == 0)
+				search.others.insert(nativeWindow(windows[i]));
+		}
+		SDL_free(windows);
+		// From the front to the back, until the window itself.
+		EnumWindows(
+			[](HWND each, LPARAM parameter) -> BOOL
+			{
+				auto& search = *reinterpret_cast<Search*>(parameter);
+				if (each == search.own)
+					return FALSE;
+				if (search.others.count(each) == 0)
+					return TRUE;
+				// Without the invisible borders, which overlap a window beside it.
+				RECT bounds = {};
+				if (FAILED(DwmGetWindowAttribute(each, DWMWA_EXTENDED_FRAME_BOUNDS, &bounds, sizeof(bounds))))
+					GetWindowRect(each, &bounds);
+				RECT common = {};
+				search.covered = IntersectRect(&common, &bounds, &search.area) != FALSE;
+				return search.covered ? FALSE : TRUE;
+			},
+			reinterpret_cast<LPARAM>(&search));
+		return search.covered;
+#elif defined(__APPLE__)
+		return minimized ||
+			macWindowCovered(
+				SDL_GetPointerProperty(SDL_GetWindowProperties(sdl), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr),
+				area);
+#else
+		return minimized;
+#endif
+	}
+
+	FrameLayerState SdlWindowSystem::frameLayer(WindowId window) const
+	{
+		FrameLayerState state;
+		const auto found = m_layerWindows.find(window);
+		if (found == m_layerWindows.end())
+			return state;
+		state.topmost = found->second.topmost;
+		state.putAway = found->second.putAway;
+		return state;
+	}
+
+	// Puts a new window into the layer of the plugin editors' frames, with what Windows tells of the active
+	// application and of GNUbase's windows being minimized. Nothing elsewhere: the header shows over Windows' frames.
+	void SdlWindowSystem::addLayerWindow(WindowId window)
+	{
+		m_layerWindows[window] = LayerWindow{};
+#ifdef _WIN32
+		if (m_foregroundHook == nullptr)
+		{
+			g_foreground = GetForegroundWindow();
+			m_foregroundHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr,
+				foregroundChanged, 0, 0, WINEVENT_OUTOFCONTEXT);
+		}
+		if (m_minimizeHook == nullptr)
+			m_minimizeHook = SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, nullptr,
+				minimizeChanged, 0, 0, WINEVENT_OUTOFCONTEXT);
+#endif
+		followLayerWindows();
+	}
+
+	// Whether every window of GNUbase's that it shows is minimized, the layer's left out: the one a notification named
+	// counts as it said, since Windows sends it before or after the change. A window GNUbase doesn't show is none of
+	// them, as the hosts count only the engine's visible windows (pluginhost/editorframes.cpp).
+	bool SdlWindowSystem::windowsMinimized() const
+	{
+		int count = 0;
+		SDL_Window** windows = SDL_GetWindows(&count);
+		bool any = false;
+		bool open = false;
+		for (int i = 0; i < count; ++i)
+		{
+			const WindowId id = SDL_GetWindowID(windows[i]);
+			if (m_layerWindows.count(id) != 0)
+				continue;
+			const SDL_WindowFlags flags = SDL_GetWindowFlags(windows[i]);
+			const bool showing = (flags & SDL_WINDOW_HIDDEN) == 0;
+#ifdef _WIN32
+			const HWND window = nativeWindow(windows[i]);
+			bool minimized = (flags & SDL_WINDOW_MINIMIZED) != 0 || (window != nullptr && IsIconic(window) != FALSE);
+			if (g_minimizedHeard && window != nullptr && window == g_minimizedWindow)
+				minimized = g_minimizedWindowState;
+			if (!showing && !minimized)
+				continue;
+			any = true;
+			open = open || !minimized;
+#else
+			if (!showing && (flags & SDL_WINDOW_MINIMIZED) == 0)
+				continue;
+			any = true;
+			open = open || (flags & SDL_WINDOW_MINIMIZED) == 0;
+#endif
+		}
+		SDL_free(static_cast<void*>(windows));
+		return any && !open;
+	}
+
+	// Keeps the layer windows with the plugin editors' frames, as the hosts keep those (pluginhost/editorframes.cpp):
+	// topmost while GNUbase or one of its plugin hosts is the active application, otherwise right behind the active
+	// one's window, and put away while every window GNUbase shows is minimized. A window that was hidden before shows
+	// again as it was.
+	void SdlWindowSystem::followLayerWindows()
+	{
+		if (m_layerWindows.empty())
+			return;
+		const bool minimized = windowsMinimized();
+#ifdef _WIN32
+		const bool active = applicationActive();
+		const HWND activeWindow = g_foreground;
+#endif
+		for (auto& [id, state] : m_layerWindows)
+		{
+			SDL_Window* sdl = sdlWindow(id);
+			if (sdl == nullptr)
+				continue;
+#ifdef _WIN32
+			state.topmost = active;
+			if (HWND window = nativeWindow(sdl); window != nullptr)
+			{
+				if (active)
+				{
+					if (!topmost(window))
+						SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, g_keep);
+				}
+				else
+				{
+					if (topmost(window))
+						SetWindowPos(window, HWND_NOTOPMOST, 0, 0, 0, 0, g_keep);
+					// Behind the active application's window, which Windows puts in front of this application's.
+					if (activeWindow != nullptr && activeWindow != window)
+						SetWindowPos(window, activeWindow, 0, 0, 0, 0, g_keep);
+				}
+			}
+#endif
+			if (minimized != state.putAway)
+			{
+				state.putAway = minimized;
+				const bool showing = (SDL_GetWindowFlags(sdl) & SDL_WINDOW_HIDDEN) == 0;
+				if (minimized && showing)
+				{
+					SDL_HideWindow(sdl);
+					state.hidItself = true;
+				}
+				else if (!minimized && state.hidItself)
+				{
+					SDL_ShowWindow(sdl);
+					state.hidItself = false;
+				}
+			}
+		}
+	}
+
 	void SdlWindowSystem::raise(WindowId window)
 	{
 		SDL_Window* sdl = sdlWindow(window);
 		if (sdl == nullptr)
 			return;
+		const SDL_WindowFlags flags = SDL_GetWindowFlags(sdl);
 		// Only a minimized one: restoring a maximized window would make it smaller.
-		if ((SDL_GetWindowFlags(sdl) & SDL_WINDOW_MINIMIZED) != 0 && !SDL_RestoreWindow(sdl))
+		if ((flags & SDL_WINDOW_MINIMIZED) != 0 && !SDL_RestoreWindow(sdl))
 			logging::warning("SDL cannot restore a window: {}", SDL_GetError());
+#ifdef _WIN32
+		// SDL doesn't raise a hidden window, as the UI tests', but covered() reads the order they are in too.
+		if ((flags & SDL_WINDOW_HIDDEN) != 0)
+		{
+			if (HWND hwnd = nativeWindow(sdl); hwnd != nullptr)
+			{
+				// Behind another program's foreground window, HWND_TOP doesn't put this one in front of it, so put
+				// our other hidden windows directly behind this one instead: their order is what covered() reads.
+				int count = 0;
+				SDL_Window** windows = SDL_GetWindows(&count);
+				for (int i = 0; i < count; ++i)
+				{
+					if (windows[i] == sdl || (SDL_GetWindowFlags(windows[i]) & SDL_WINDOW_HIDDEN) == 0)
+						continue;
+					if (HWND other = nativeWindow(windows[i]); other != nullptr)
+						SetWindowPos(other, hwnd, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+				}
+				SDL_free(static_cast<void*>(windows));
+			}
+		}
+#endif
 		SDL_RaiseWindow(sdl);
 	}
 
@@ -607,6 +1235,11 @@ namespace gnubase::ui
 	{
 		const auto it = m_textInputs.find(window);
 		return it == m_textInputs.end() ? nullptr : it->second.get();
+	}
+
+	bool SdlWindowSystem::textInputActive(WindowId window) const
+	{
+		return SDL_TextInputActive(sdlWindow(window));
 	}
 
 	std::string SdlWindowSystem::clipboardText() const
@@ -712,20 +1345,39 @@ namespace gnubase::ui
 					std::clamp<std::chrono::milliseconds::rep>(left.count(), 0, checkSignal.count()));
 			}
 			SDL_Event event;
-			if (!SDL_WaitEventTimeout(&event, wait))
+			m_waitedInside = false;
+			m_waitingForEvent = true;
+			const bool arrived = SDL_WaitEventTimeout(&event, wait);
+			m_waitingForEvent = false;
+			if (!arrived)
 			{
 				if (g_signalQuit != 0)
 				{
 					g_signalQuit = 0;
 					return WindowEvent{WindowEventKind::SignalQuit};
 				}
+				if (m_waitedInside) // what the handler did may need the caller before the timeout
+					return WindowEvent{WindowEventKind::Wake};
 				if (timeout && Clock::now() >= deadline)
 					return std::nullopt;
 				continue;
 			}
 			if (std::optional<WindowEvent> translated = translate(event))
 				return translated;
+			if (m_waitedInside)
+				return WindowEvent{WindowEventKind::Wake};
 		}
+	}
+
+	void SdlWindowSystem::waitInside()
+	{
+		if (!m_waitingForEvent || !m_onWaiting)
+			return;
+		m_waitingForEvent = false; // the handler doesn't run inside itself
+		m_waitedInside = true;
+		SDL_FlushEvent(m_wakeEvent); // they pile up as long as the loop runs, and the handler does what they are for
+		m_onWaiting();
+		m_waitingForEvent = true;
 	}
 
 	void SdlWindowSystem::wake()
@@ -739,8 +1391,20 @@ namespace gnubase::ui
 
 	std::optional<WindowEvent> SdlWindowSystem::translate(SDL_Event& event)
 	{
+#ifdef __APPLE__
+		if (event.type == SDL_EVENT_WINDOW_MINIMIZED || event.type == SDL_EVENT_WINDOW_RESTORED ||
+			event.type == SDL_EVENT_WINDOW_MAXIMIZED || event.type == SDL_EVENT_WINDOW_SHOWN ||
+			event.type == SDL_EVENT_WINDOW_HIDDEN || event.type == SDL_EVENT_WINDOW_DESTROYED)
+			m_minimizedNotice.set(windowsMinimized());
+#endif
 		if (event.type == m_wakeEvent && m_wakeEvent != 0)
 			return WindowEvent{WindowEventKind::Wake};
+		if (event.type == m_layerEvent && m_layerEvent != 0)
+		{
+			// The active application or GNUbase's minimized state changed: the layer windows follow.
+			followLayerWindows();
+			return std::nullopt;
+		}
 		if (event.type == m_menuBarEvent && m_menuBarEvent != 0)
 			return WindowEvent{WindowEventKind::MenuBarToggled, event.user.windowID};
 		if (event.type == m_dialogEvent)
@@ -752,6 +1416,11 @@ namespace gnubase::ui
 			closed.error = std::move(result->error);
 			return closed;
 		}
+		// Joystick events wake the shell so that the joysticks are read in its next step.
+		if (event.type == SDL_EVENT_JOYSTICK_AXIS_MOTION || event.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN ||
+			event.type == SDL_EVENT_JOYSTICK_BUTTON_UP || event.type == SDL_EVENT_JOYSTICK_ADDED ||
+			event.type == SDL_EVENT_JOYSTICK_REMOVED)
+			return WindowEvent{WindowEventKind::Wake};
 
 		SDL_Window* window = SDL_GetWindowFromEvent(&event);
 		const WindowId id = window != nullptr ? SDL_GetWindowID(window) : 0;
@@ -774,12 +1443,29 @@ namespace gnubase::ui
 			if (event.type == SDL_EVENT_DROP_FILE && event.drop.data != nullptr)
 				drop.files.push_back(std::filesystem::u8path(event.drop.data));
 			if (window != nullptr)
-			{
-				const float density = pixelDensity(window);
-				drop.position = {static_cast<int>(event.drop.x * density), static_cast<int>(event.drop.y * density)};
-			}
-			return std::nullopt;
+				drop.position = pixelsOf(window, event.drop.x, event.drop.y);
+			if (event.type != SDL_EVENT_DROP_POSITION || m_dragSource == 0)
+				return std::nullopt;
+			WindowEvent moved{WindowEventKind::DragMoved, id};
+			moved.position = drop.position;
+			moved.modifiers = RmlSDL::GetKeyModifierState();
+			return moved;
 		}
+		case SDL_EVENT_DROP_TEXT:
+		{
+			if (window == nullptr || event.drop.source == nullptr || event.drop.data == nullptr ||
+				std::string(event.drop.source) != g_dragType)
+				return std::nullopt; // another application's text
+			WindowEvent dropped{WindowEventKind::DragDropped, id};
+			dropped.position = pixelsOf(window, event.drop.x, event.drop.y);
+			dropped.payload = event.drop.data;
+			dropped.modifiers = RmlSDL::GetKeyModifierState();
+			return dropped;
+		}
+		case SDL_EVENT_DRAG_FINISHED:
+			m_dragSource = 0;
+			m_leftHeld.erase(id);
+			return WindowEvent{WindowEventKind::DragEnded, id};
 		case SDL_EVENT_DROP_COMPLETE:
 		{
 			const auto drop = m_drops.find(id);
@@ -814,6 +1500,11 @@ namespace gnubase::ui
 			const auto target = m_inputTargets.find(id);
 			if (target == m_inputTargets.end())
 				return std::nullopt;
+			// The window system took the mouse over for a drag: SDL lets the button go, but the drag goes on.
+			if (id == m_dragSource &&
+				(event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE ||
+					(event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT)))
+				return std::nullopt;
 			// A hidden window has no mouse to lose: the OS may still say so, e.g. for UI tests' windows, which would
 			// take the hover from what the tests point at.
 			if (event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE && (SDL_GetWindowFlags(window) & SDL_WINDOW_HIDDEN) != 0)
@@ -838,6 +1529,13 @@ namespace gnubase::ui
 				m_altHeldOnGaining = 0;
 				return std::nullopt;
 			}
+			// A button goes down where the event says, not where the mouse was seen last: macOS sends no motion for a
+			// click on a window that stays behind another, and a drag must not start from the old position.
+			if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN)
+			{
+				const Point at = pixelsOf(window, event.button.x, event.button.y);
+				target->second->ProcessMouseMove(at.x, at.y, RmlSDL::GetKeyModifierState());
+			}
 			if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT)
 				m_leftHeld.insert(id);
 			else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT)
@@ -846,12 +1544,21 @@ namespace gnubase::ui
 			// e.g. after Alt+Tab: the context's drag ends here instead of following the mouse without a button
 			// (#1191). The mouse leaves first, so that the button going up clicks nothing.
 			WindowEvent input{WindowEventKind::Input, id};
-			if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && m_leftHeld.erase(id) != 0)
+			if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && id != m_dragSource && m_leftHeld.erase(id) != 0)
 			{
 				target->second->ProcessMouseLeave();
 				target->second->ProcessMouseButtonUp(0, RmlSDL::GetKeyModifierState());
 				input.buttonUp = 0;
 			}
+			if (event.type == SDL_EVENT_MOUSE_MOTION && (event.motion.state & SDL_BUTTON_LMASK) != 0)
+			{
+				const Point at = pixelsOf(window, event.motion.x, event.motion.y);
+				const Size size = pixelSize(id);
+				if (at.x < 0 || at.y < 0 || at.x >= size.width || at.y >= size.height)
+					input.draggedOut = at;
+			}
+			if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN)
+				input.buttonDown = RmlSDL::ConvertMouseButton(event.button.button);
 			if (event.type == SDL_EVENT_MOUSE_BUTTON_UP)
 				input.buttonUp = RmlSDL::ConvertMouseButton(event.button.button);
 			const bool unused = RmlSDL::InputEventHandler(target->second, window, event);

@@ -13,12 +13,19 @@ holds named rules, as the MIDI rules have one ([midi-rules.md](midi-rules.md)).
     event's own, or else its clip's) and the color name (the name the project's colors give the element's color, a
     part's or event's own or else its track's) with equal, unequal, contains and contains not, case sensitive; the
     position and length with the numeric conditions of the MIDI rules (tracks have neither, so they never match); and a
-    property with is set or is not set: is muted (a track's channel, a part, an event), is selected and parent is
-    selected (by the ids the command is given as `selected`: the project window's selection of tracks, parts, events and
-    markers), is empty (tracks without events, parts or markers, folders without tracks, parts without notes,
-    controllers or events), is hidden (track visibility), has track version (tracks with more than one version,
-    pp. 1434-1435, which the track version indicator marks, p. 232), follows chord track and is disabled. Brackets
+    property with is set or is not set: is muted (a track's channel or a folder's own mute, a part, an event), is
+    selected and parent is selected (by the ids the command is given as `selected`: the project window's selection of
+    tracks, parts, events and markers), is empty (tracks without events, parts or markers, folders without tracks,
+    parts without notes, controllers or events), is hidden (track visibility), has track version (tracks with more
+    than one version, pp. 1434-1435, which the track version indicator marks, p. 232), follows chord track and is
+    disabled. Brackets
     and and/or work as in the MIDI rules, through the same reader (`midi::evaluateLines`).
+  - **Position conditions and time bases** are the MIDI rules' (#3375, reference manual p. 1436): a position tests
+    inside or outside a bar range (parameters 1 and 2 as offsets into the element's own bar), before or beyond the
+    cursor, inside or outside the locators, inside the track loop of the part's track, exactly where the cycle starts and
+    ends, or inside the cycle marker the command names (`marker`, the project window's selected one); a length tests the
+    numeric conditions, converting from where the element starts, so a tempo change in between counts. A position or a length line names its time base (`timeBase`: `ticks`, `seconds`, `samples` or
+    `frames`), which `midi::matchesTime` reads with the project's tempo, signatures, sample rate and frame rate.
   - **Functions:** delete, transform, select and deselect. Select and deselect change nothing: the UI selects what was
     found, or deselects everything.
   - **Action lines** change, in order: position and length (add, subtract, multiply by, divide by, round by, random,
@@ -28,8 +35,9 @@ holds named rules, as the MIDI rules have one ([midi-rules.md](midi-rules.md)).
     (replace, append, prepend, generate name: text and a number counting up from parameter 2 over the elements that are
     renamed, so locked parts and events take none, replace search string, erase before, erase after, erase the first or
     last character; a renamed audio event gets a name of its own), track operations (mute, solo, record, monitor: on,
-    off or toggle; time domain: musical, linear or toggle; a marker track's markers that move too take their positions
-    in its new time domain) and color (a project color's name or `#rrggbb`, the next or previous project color).
+    off or toggle, mute and solo of a folder without a group channel with its own buttons; time domain: musical,
+    linear or toggle; a marker track's markers that move too take their positions in its new time domain) and color (a
+    project color's name or `#rrggbb`, the next or previous project color).
   - **Pre and post commands:** up to four key commands each ([key-commands.md](key-commands.md)), engine or UI
     commands with parameters, kept with the rules and their presets. The UI runs them before and after the rules.
   - JSON (`toJson`, `projectRulesFromJson`, `projectRulesSchema`): `{filters: [{open, target, condition, parameter1,
@@ -71,9 +79,8 @@ to the rules as `selected`.
 ## Not yet
 
 Selecting parts or audio events together with markers, as long as the project window selects one or the other;
-automation tracks and points, arranger, transpose, tempo, signature and chord events and video; the conditions that
-need the transport or a bar range (inside bar range, cursor, cycle, track loop, selected marker) and time bases other
-than ticks; the properties Inside NoteExp and Is valid VST 3; the actions Trim, Move to Cursor, Folder, Read, Write,
+automation tracks and points, arranger, transpose, tempo, signature and chord events and video; the properties Inside
+NoteExp and Is valid VST 3; the actions Trim, Move to Cursor, Folder, Read, Write,
 EQ, inserts and sends bypass, insert and send slots, Lanes Active, Hide Track, Connect Input and Output and the volume
 operations; Output Name; Project > Project Rule Editor > Apply Preset and key commands for presets; a presets browser
 with folders, search and Show User Presets Location; dragging commands between the pre and post lists and a command
@@ -82,8 +89,10 @@ browser.
 ## Checks
 
 `tests/projectrules_tests.cpp`: every factory preset round-tripping through JSON with pre and post commands, and the
-rules JSON refuses (brackets nesting too deep among it), which the commands' descriptions name; `project.findByRules` on
-every filter target, brackets, properties and the selection; `project.applyRules` moving, resizing, renaming and
+rules JSON refuses (brackets nesting too deep among it, a condition that needs the transport on a length, a time base
+on a name), which the commands' descriptions name; `project.findByRules` on every filter target, brackets, properties and
+the selection, the positions in seconds, samples and frames, the bar ranges, before and beyond the cursor, inside and
+outside the locators and inside the cycle marker the command names; `project.applyRules` moving, resizing, renaming and
 coloring parts and markers, track names, mute, solo, time domain and colors, delete with folders, locked parts, audio
 parts that hold locked events (kept in place and as long, their unlocked events deleted and moved alone), locked
 audio parts keeping their events and the active marker track last, generated names without gaps, new random values

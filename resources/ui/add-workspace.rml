@@ -55,25 +55,25 @@
 		end
 	</script>
 </head>
-<body data-i18n-document-title="addWorkspace.title">
+<body data-i18n-help="help.dialog.addWorkspace" data-i18n-document-title="addWorkspace.title">
 	<dialog id="add-workspace-dialog">
 		<div class="dialog-titlebar" data-i18n="addWorkspace.title"/>
 		<div class="row">
 			<label for="workspace-name" data-i18n="common.name"/>
-			<input type="text" id="workspace-name" autofocus="autofocus"/>
+			<input type="text" id="workspace-name" autofocus="autofocus" data-i18n-title="common.name" data-i18n-help="help.dialog.addWorkspace.name"/>
 		</div>
 		<div class="row">
-			<input type="radio" id="workspace-global" name="workspace-type" value="global" checked=""/>
+			<input type="radio" id="workspace-global" name="workspace-type" value="global" checked="" data-i18n-title="addWorkspace.global" data-i18n-help="help.dialog.addWorkspace.global"/>
 			<label for="workspace-global" data-i18n="addWorkspace.global"/>
 		</div>
 		<div class="row">
-			<input type="radio" id="workspace-project" name="workspace-type" value="project"/>
+			<input type="radio" id="workspace-project" name="workspace-type" value="project" data-i18n-title="addWorkspace.project" data-i18n-help="help.dialog.addWorkspace.project"/>
 			<label for="workspace-project" data-i18n="addWorkspace.project"/>
 		</div>
 		<div class="row" id="workspace-error" data-i18n-user=""/>
 		<div class="row buttons">
-			<button result="cancel" data-i18n="common.cancel"/>
-			<button id="workspace-ok" class="primary" onclick="AddWorkspace.ok(document)" data-i18n="common.ok"/>
+			<button result="cancel" data-i18n="common.cancel" data-i18n-help="help.dialog.addWorkspace.cancel"/>
+			<button id="workspace-ok" class="primary" onclick="AddWorkspace.ok(document)" data-i18n="common.ok" data-i18n-help="help.dialog.addWorkspace.ok"/>
 		</div>
 	</dialog>
 </body>

@@ -8,23 +8,26 @@ inserting silence, and global copy. The engine's commands are in `src/engine/doc
 
 ## Engine commands
 
-A range is `start` to `end` in project samples, by default the locators, on `tracks` (ids, by default every track). A
-folder track among them brings the tracks inside it, nested ones too, as its folded lane shows their events as data
-blocks and editing them edits what they stand for (p. 251). An `end` past 2^48 samples, the largest project position,
-means up to it, so that a client can send the largest integer for "to the end". Each command is one undo step and
-changes nothing if it fails; `range.copy` changes nothing in the project at all.
+A range is `start` to `end` in project samples, by default the locators, on `tracks` (ids, by default every track and
+every input and output bus, whose id brings its automation only, #2761). A folder track among them brings the tracks
+inside it, nested ones too, as its folded lane shows their events as data blocks and editing them edits what they stand
+for (p. 251). An `end` past 2^48 samples, the largest project position, means up to it, so that a client can send the
+largest integer for "to the end". Each command is one undo step and changes nothing if it fails; `range.copy` changes
+nothing in the project at all.
 
 | Command | What it does | Reference |
 |---|---|---|
 | `range.split` | Splits the events and parts at the range's edges (at its start for a range of no length) | p. 293 |
 | `range.crop` | Cuts the events and parts that cross an edge to the range; those inside or outside stay | pp. 293-294 |
+| `range.cutHead`, `range.cutTail` | Deletes everything before or after a `position`, by default the project cursor: on `tracks`, or of `events` (ids) only | p. 269 |
+| `range.fill` | Fills the range with copies of the range clipboard, the last one cut at its end | p. 273 |
 | `range.delete` | Deletes what is in the range, markers too; `time` (Delete Time) closes the gap | pp. 292, 425 |
 | `range.insertSilence` | Moves what lies after the range's start, cut there, on by the range's length | pp. 292-293 |
 | `range.copy` | Copies the range to the range clipboard; without a range everything between the locators (Global Copy); with `events` those events and parts whole | p. 292 |
 | `range.cut` | `range.copy`, then `range.delete`; `time` (Cut Time) closes the gap; with `events` it copies and removes those | pp. 292, 425 |
 | `range.paste` | Pastes the clipboard at `position` (default the cursor) or `positionTicks`, with `origin` (Paste at Origin) at the copied range's start, or with `relative` (Paste Relative to Cursor) as far from the cursor as it was when copied; `time` (Paste Time) first makes room; `selectedTrack` and `snap` paste events as Paste does | pp. 270, 292 |
 | `range.move` | Moves what is in the range to `position` or `positionTicks`, on the same tracks or from `track` on, without the clipboard; `copy` leaves it and pastes a copy | pp. 291, 432 |
-| `range.set` | Splits at the range's edges and mutes or unmutes (`mute`) what is in it, as `event.set` does; locked events only when they lie wholly in it. `whole` splits nothing and sets every event the range reaches into, for Mute Source Events of a range ([render-in-place.md](render-in-place.md)) | pp. 277, 293, 1476 |
+| `range.set` | Splits at the range's edges and mutes or unmutes (`mute`) what is in it, as `event.set` does; locked events only when they lie wholly in it. `whole` splits nothing and sets every event the range reaches into, for Mute Source Events of a range ([render-in-place.md](render-in-place.md)). What is on a locked track stays as it is; a range that reaches nothing else is refused ([track-lock.md](track-lock.md)) | pp. 277, 293, 1476 |
 
 - **Cuts at the edges.** Events and parts that cross an edge are split there first, as `event.split` splits them, so
   only what lies in the range is affected (p. 291). A MIDI part's notes across an edge stay in the part they start in,
@@ -40,30 +43,41 @@ changes nothing if it fails; `range.copy` changes nothing in the project at all.
   lies after it. Later range features, such as dragging a range's contents or ranges in the editors, use the same rule.
 - **Time.** Closing a gap and making room move what follows by the range's length: in ticks on musical tracks, so that
   it moves exactly by beats, in samples on linear ones.
+- **Video events** (#198) on a range's video tracks are cut, moved, deleted, copied and pasted with the events, in
+  samples: `range.split`, `range.crop`, `range.delete`, Delete Time, `range.insertSilence`, `range.copy`, `range.cut`,
+  Cut Time, `range.paste`, Paste Time, `range.move`, `range.fill`, `range.cutHead` and `range.cutTail` take them along,
+  and the clipboard keeps their media, `offset` and lock; a pasted copy is unlocked with a new id. A split starts the
+  piece after it at the frame nearest the cut, so a cut in a frame's second half starts that piece with the next
+  frame. `range.set` (Mute and Invert Phase on a range) leaves video events as they are and doesn't split them, since
+  they can't be muted or phase-inverted.
 - **Automation.** The automation lanes of the range's tracks are edited with their events, and the curve outside the
   range stays as it was: points are added at the edges with the curve's values there (p. 288 does this for controller
   curves). Deleting the range removes its points and holds the value the curve arrives at the start with up to the end;
   Delete Time joins that value and the one after the range at the start. Inserting silence holds the value at the start
   over the silence. A copy keeps the points in the range with the curve's values at both edges, and pasting it replaces
   the curve where it lands, on the destination track's lane of the same parameter; a track without such a lane gets
-  none. A lane without points played the parameter's static value, and still does around the paste: terminators start
-  gaps up to it and after it (p. 881), unless virgin territory makes them gaps anyway. A point shaped as a curve keeps
-  its bend over what remains of its segment. Like events and parts, points are in the range where they show, in samples:
-  on a musical track a point in the sample an edge lies in, before the edge's tick, is where the edge is, so that a
-  point on the downbeat of a part that starts in the range's start sample goes with the part, and one on the downbeat of
-  a part that starts in the end sample stays with that part, also when Delete Time moves it back; inserting silence
-  there moves it later with the part. A terminator stays where its tick is: an edge on it would fill the gap it starts.
-  Delete Time closes the gap by the range's length in ticks, as the events after it move, so the points after the range
-  stay with their events. With the end edge on a point in its sample, that length puts the point, and the part on its
-  downbeat, up to half a sample before the start tick, half a sample at the end's tempo: at a slower tempo at the start
-  that can be more than a sample there. A point that stays before the range but lies after where the curve after it goes
-  on, a terminator just before the start tick or a point in the sample before the range's, moves onto that joint, ahead
-  of the curve that goes on there, so that no gap swallows what comes after the range and nothing passes what stays.
-  Events don't move onto the joint: one that lands there can pass an event that stays just before the range in ticks.
-  From sample 0, tick 0, or with a faster tempo at the end from a sample just after it, the length would put such a
-  part, its point or an event of an audio part cut in that sample before tick 0: there everything after the range,
-  events, points and transpose events, moves back by less, by the ticks that put the first of it on tick 0, and keeps
-  its distances in ticks.
+  none. A bus's automation is edited like a track's, and always lands on the bus it came from, also when a paste or a
+  move puts the tracks' onto other tracks. A lane without points played the parameter's static value, and still does
+  around the paste: terminators start gaps up to it and after it (p. 881), unless virgin territory makes them gaps
+  anyway. On volume, send level and pre gain lanes an edge gets the value the gain plays there, not the dB halfway along
+  a ramp, and a bent segment that an edge cuts keeps its bend as it plays over what remains of it, on both sides, each
+  part with its share of the `curve`; a copy or a move out of a bent segment keeps its bend over the part of it that
+  goes into the copy or moves (#3065). Like events and parts, points are in the range where they show, in
+  samples: on a musical track a point in the sample an edge lies in, before the edge's tick, is where the edge is, so
+  that a point on the downbeat of a part that starts in the range's start sample goes with the part, and one on the
+  downbeat of a part that starts in the end sample stays with that part, also when Delete Time moves it back; inserting
+  silence there moves it later with the part. A terminator stays where its tick is: an edge on it would fill the gap it
+  starts. Delete Time closes the gap by the range's length in ticks, as the events after it move, so the points after
+  the range stay with their events. With the end edge on a point in its sample, that length puts the point, and the part
+  on its downbeat, up to half a sample before the start tick, half a sample at the end's tempo: at a slower tempo at the
+  start that can be more than a sample there. A point that stays before the range but lies after where the curve after
+  it goes on, a terminator just before the start tick or a point in the sample before the range's, moves onto that
+  joint, ahead of the curve that goes on there, so that no gap swallows what comes after the range and nothing passes
+  what stays. Events don't move onto the joint: one that lands there can pass an event that stays just before the range
+  in ticks. From sample 0, tick 0, or with a faster tempo at the end from a sample just after it, the length would put
+  such a part, its point or an event of an audio part cut in that sample before tick 0: there everything after the
+  range, events, points and transpose events, moves back by less, by the ticks that put the first of it on tick 0, and
+  keeps its distances in ticks.
 - **MIDI controllers.** A range edit that cuts a MIDI part starts the piece after each cut with the value each
   controller curve has there, so that the curves outside the range stay as they were (p. 288): for each control change
   number and channel, pitch bend, channel pressure and poly pressure pitch, the value of the curve's last event before
@@ -93,6 +107,18 @@ changes nothing if it fails; `range.copy` changes nothing in the project at all.
   finds no track there, or one of a type that can't take what was copied from it, goes onto the track it came from.
   With `snap` a clipboard of events lands so that the snap point of its first audio event (not one in a part), or that
   event's start, lies at the position; a range's copy pastes at its start as without it.
+- **Cut Head and Cut Tail** (#2909). `range.cutHead` deletes from the project start to `position` and
+  `range.cutTail` from there on, on tracks as `range.delete` does it: what crosses the position is cut to what is left,
+  the markers there go, and the automation outside keeps its curve; after a tail the value the curve arrives with holds.
+  The manual leaves open which tracks "everything" is on: a selection range's tracks, and without a range every
+  track. With `events` they take those events and parts only, without automation and markers. Locked events stay as
+  they are, also among the named ones. Both return the events left of those they take; a head's cut events have new
+  ids, as with `range.crop`.
+- **Fill Range from Clipboard** (#2909). `range.fill` pastes copy after copy as `range.paste` does, over what is there,
+  onto the tracks they came from or from `track` or `selectedTrack` on down. Where the clipboard has an event on a
+  musical track, the copies follow each other in ticks. The copied range's edges in ticks lie up to half a sample off the
+  bar they were set on, so a length and a start within that of a multiple of a quarter's 96th are taken as that: copies
+  of a bar stay on the bars however many there are. The last copy's events, parts and automation end at the range's end.
 - **Markers.** Without `time`, `range.delete` and `range.cut` take the range out of the markers on the marker tracks
   in the range as out of events (p. 425, #1190): the markers in it go, and a cycle marker across an edge is shortened,
   or split in two, the piece after the range keeping its id and number ([markers.md](markers.md)).
@@ -157,6 +183,9 @@ With a selection range ([tools.md](tools.md)) the edit commands work on it, and 
 | `edit.insertSilence` | Mod+Shift+E | Inserts silence |
 | `edit.splitRange`, `edit.cropRange` | Shift+X, none | Splits or crops at the range |
 | `edit.globalCopy` | none | Copies everything between the locators |
+| `edit.fillRange` | none | Fills the range with copies of the clipboard, from its first track on down (`range.fill`) |
+| `edit.cutHead`, `edit.cutTail` | none | Deletes everything left or right of the range on its tracks; without a range what is left or right of the cursor: of the selected events, or without any, as Split at Cursor cuts, everything |
+| `edit.leftSelectionSideToCursor`, `edit.rightSelectionSideToCursor` | none | Moves the range's start or end to the cursor; past the other side it becomes that one, as dragging it does (pp. 255, 288) |
 | `edit.duplicate` | Mod+D | Copies the range's contents to its end (`range.move` with `copy`), where the range goes, so that the next one follows (p. 291) |
 | `edit.nudgeLeft`, `edit.nudgeRight` | Mod+Left, Mod+Right | Move the range by a grid step, its contents stay (p. 290) |
 | `edit.nudgeStartLeft`, `edit.nudgeStartRight`, `edit.nudgeEndLeft`, `edit.nudgeEndRight` | Alt+Left, Alt+Shift+Right, Alt+Shift+Left, Alt+Right | Move its start or end by a grid step, the start never past the end (p. 289) |
@@ -183,7 +212,8 @@ puts the range back at the next press.
 
 The main menu's Edit menu has Cut, Copy and Paste, its Functions submenu Paste at Origin and Paste Relative to Cursor
 (p. 270), and the Range submenu
-Global Copy, Cut Time, Delete Time, Paste Time, Split, Crop and Insert Silence. Menus and keys disable the commands that
+Global Copy, Cut Time, Delete Time, Paste Time, Split, Crop, Cut Head, Cut Tail, Insert Silence and Fill Range from
+Clipboard; the Select submenu has Left and Right Selection Side to Cursor. Menus and keys disable the commands that
 only edit the range while there is none, the top and bottom nudges too, and Paste, Paste Time and Paste at Origin until
 something is copied (`rangeClipboard.changed`, since the project opened), Paste Relative to Cursor too. Without a
 range, Cut and Copy take the selected events, and can't run while none is selected.
@@ -210,6 +240,12 @@ the range or move it to the next or previous hitpoint or audio segment (p. 286).
 
 ## Checks
 
+- `tests/automation_tests.cpp`, range edits on gain lanes and bent curves (#3065): `automation.delete` in a range on a
+  send level and a pre gain lane puts the value the gain plays there at the edges, with the played curve outside the
+  range as it was; on a volume lane with a bent segment both sides keep their bends as they played, also with Delete
+  Time; a copy and paste of a send level lane keeps the curve outside the pasted range and the pasted range plays what
+  played where it was copied from; a moved range keeps its bent segment; and `range.insertSilence` keeps the bent
+  segments outside the silence.
 - `tests/eventedit_tests.cpp`, the range tests: splitting at both edges and at a range of no length with a locked
   event; deleting with the gap kept and closed, on a linear audio track with pan automation and a musical MIDI track
   with controller automation, and undo; inserting silence; cropping, with and without splitting notes; copying (no
@@ -254,6 +290,12 @@ the range or move it to the next or previous hitpoint or audio segment (p. 286).
   point alone keeping the next part and the point on its downbeat together on the next bar; from sample 1 with a faster
   tempo at the end, the part and its point landing on tick 0 where the length would put them before it; and with a
   faster tempo at the end past a point just before the range's start sample, which moves onto the joint.
+- `tests/eventedit_tests.cpp`, Cut Head, Cut Tail and Fill Range (#2909): both cuts on a range's tracks with automation
+  and markers, at the cursor on every track, with a locked event, and of named events only, and a tail with virgin
+  territory and on a bus; filling a range with the last copy cut, its automation too, a range shorter than the
+  clipboard, other tracks and the errors; and 36 copies of a bar on the bars at a tempo whose bars lie between samples,
+  copied as an event and as a range. `tests/eventediting_tests.cpp` runs the commands in the event display,
+  `tests/uiapp_tests.cpp` from the Edit menu.
 - `tests/eventedit_tests.cpp`, landing at a tick (#1785): `range.move`, its copy and `range.paste` at `positionTicks` of
   a bar, a part on another bar landing on that tick at every bar, also where the bar's sample puts it off the tick, and
   a linear part in that tick's sample, a part in a range that starts before it moved by the ticks from the range's start

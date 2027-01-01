@@ -4,6 +4,7 @@
 #include "engine/schema.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <string>
 
 // The pseudo-localization audit of UI tests (docs/features/localization.md): with the string table in pseudo mode, a
@@ -11,13 +12,16 @@
 namespace gnubase::test
 {
 	// Whether visible text, or a tooltip, came from the string table: no ASCII letters, and pseudo-localized text in
-	// its brackets.
+	// its brackets, which a value field's number may come before, with its unit in them.
 	inline bool translated(const std::string& text)
 	{
 		const bool hasLetters = std::any_of(
 			text.begin(), text.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); });
 		const bool hasUnicode = std::any_of(text.begin(), text.end(), [](unsigned char c) { return c >= 128; });
-		return !hasLetters && (!hasUnicode || (text.front() == '[' && text.back() == ']'));
+		if (!hasUnicode)
+			return !hasLetters;
+		const size_t start = text.find_first_not_of("+-.0123456789 ");
+		return !hasLetters && start != std::string::npos && text[start] == '[' && text.back() == ']';
 	}
 
 	// Whether a node of ui::Automation::dom and what it holds are translated: its text, its tooltip, a drop-down list's

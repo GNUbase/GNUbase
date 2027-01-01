@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The project setup dialog (#78, docs/features/project-setup.md, reference manual pp. 128-130): the project's start
      time and length, frame rate, time format and bar offset, sample rate, record bit depth and file type, pan law and
-     maximum volume. app::AppUi opens it (the UI command window.projectSetup). Its Lua reads the project when the
-     dialog loads and on OK sends what changed with project.set in a history.transaction, then starts media.conform's
+     maximum volume. app::AppUi shows it in the settings window (window.projectSetup), where every change applies at
+     once, or opens it as a dialog (dialog.projectSetup, docs/features/settings-window.md). Its Lua reads the project
+     when the dialog loads and on OK sends what changed with project.set in a history.transaction, then starts media.conform's
      job when the sample rate changes and Conform Audio Files is on, its undo step joining the dialog's; Cancel drops
      it. -->
 <rml>
@@ -11,7 +12,7 @@
 	<style>
 		dialog
 		{
-			width: 720dp;
+			width: 760dp;
 		}
 
 		.content
@@ -50,6 +51,11 @@
 		.field select, .field input.text
 		{
 			width: 170dp;
+		}
+
+		.field button
+		{
+			width: 190dp;
 		}
 
 		.row
@@ -119,6 +125,13 @@
 			{"6", gnubase.ui.translate{id="projectSetup.maxVolume6"}},
 			{"12", gnubase.ui.translate{id="projectSetup.maxVolume12"}}
 		}
+		local hmtTypes = {
+			{"none", gnubase.ui.translate{id="projectSetup.hmtNone"}},
+			{"reference", gnubase.ui.translate{id="projectSetup.hmtReference"}},
+			{"classic", gnubase.ui.translate{id="projectSetup.hmtClassic"}},
+			{"popJazz", gnubase.ui.translate{id="projectSetup.hmtPopJazz"}},
+			{"baroque", gnubase.ui.translate{id="projectSetup.hmtBaroque"}}
+		}
 
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
@@ -142,7 +155,7 @@
 
 		-- A select of choices with current selected; current is added when the choices lack it, so that the select
 		-- never falls back to another value the user didn't choose.
-		local function dropDown(id, choices, current)
+		local function dropDown(id, choices, current, onChange)
 			local found = false
 			for _, choice in ipairs(choices) do
 				found = found or choice[1] == current
@@ -155,7 +168,8 @@
 				options[#options + 1] = '<option value="' .. escape(choice[1]) .. '"' ..
 					(choice[1] == current and " selected" or "") .. ">" .. escape(choice[2]) .. "</option>"
 			end
-			return '<select id="' .. id .. '">' .. table.concat(options) .. "</select>"
+			local handler = onChange ~= nil and ' onchange="' .. onChange .. '"' or ""
+			return '<select id="' .. id .. '"' .. handler .. ">" .. table.concat(options) .. "</select>"
 		end
 
 		-- A form control's value: the value attribute that RmlUi keeps up to date.
@@ -168,12 +182,81 @@
 			return gnubase.ui.formatTimecode{seconds = seconds, frameRate = frameRate}.text
 		end
 
+		-- Whether the current audio device supports a sample rate. Without a device or with an externally clocked one,
+		-- any rate is accepted (reference manual p. 129).
+		local function rateSupported(rate)
+			if setup.deviceRates == nil then
+				return true
+			end
+			for _, supported in ipairs(setup.deviceRates) do
+				if math.abs(supported - rate) < 0.5 then
+					return true
+				end
+			end
+			return false
+		end
+
+		-- Marks the selected sample rate in the drop-down when the audio device doesn't support it (p. 129).
+		function setup.rateChanged(document)
+			local select = document:GetElementById("setup-sample-rate")
+			if select == nil then
+				return
+			end
+			local rate = tonumber(select:GetAttribute("value"))
+			select:SetClass("unsupported", rate ~= nil and not rateSupported(rate))
+		end
+
+		-- A new frame rate keeps the start and length times: their timecode labels follow the rate (p. 1529). Only the
+		-- fields show a typed time; setup.start and setup.length keep the project's own times at the new rate, so that
+		-- changes() still sees a typed field. shown and typed remember what each field last showed and the time it was
+		-- typed at, so that neither an unedited nor a typed field drifts when the rate changes several times.
+		function setup.frameRateChanged(document)
+			local frameRate = valueOf(document, "setup-frame-rate")
+			if frameRate == setup.frameRate then
+				return
+			end
+			for _, entry in ipairs{{"setup-start", "start", "startTime"}, {"setup-length", "length", "length"}} do
+				local id = entry[1]
+				local field = document:GetElementById(id)
+				if field ~= nil then
+					local projectLabel = timecode(setup.project[entry[3]], frameRate)
+					setup[entry[2]] = projectLabel
+					local typed = valueOf(document, id)
+					local seconds = typed == setup.shown[id] and setup.typed[id] or nil
+					if seconds == nil and typed == setup.shown[id] then
+						setup.typed[id] = nil
+						field:SetAttribute("value", projectLabel)
+						setup.shown[id] = projectLabel
+					else
+						if seconds == nil then
+							seconds = gnubase.ui.parseTimecode{text = typed, frameRate = setup.frameRate}.seconds
+						end
+						if seconds ~= nil then
+							setup.typed[id] = seconds
+							local label = timecode(seconds, frameRate)
+							field:SetAttribute("value", label)
+							setup.shown[id] = label
+						end
+					end
+				end
+			end
+			setup.frameRate = frameRate
+		end
+
 		-- Reads the project and fills the dialog.
 		function setup.load(document)
 			local project = gnubase.project.get()
 			setup.project = project
+			setup.frameRate = project.frameRate
 			setup.start = timecode(project.startTime, project.frameRate)
 			setup.length = timecode(project.length, project.frameRate)
+			setup.shown = {["setup-start"] = setup.start, ["setup-length"] = setup.length}
+			setup.typed = {}
+			local device = gnubase.audio.get().device
+			setup.deviceRates = nil
+			if device ~= nil and not device.externallyClocked and type(device.sampleRates) == "table" then
+				setup.deviceRates = device.sampleRates
+			end
 			local rates = {}
 			for _, rate in ipairs(sampleRates) do
 				rates[#rates + 1] = {numberText(rate),
@@ -185,7 +268,11 @@
 				field(gnubase.ui.translate{id="projectSetup.length"}, text("setup-length", setup.length)) ..
 				section(gnubase.ui.translate{id="projectSetup.projectFrameRate"}) ..
 				field(gnubase.ui.translate{id="projectSetup.frameRate"},
-					dropDown("setup-frame-rate", frameRates, project.frameRate)) ..
+					dropDown("setup-frame-rate", frameRates, project.frameRate,
+						"ProjectSetup.frameRateChanged(document)")) ..
+				field("", '<button id="setup-get-frame-rate" onclick="ProjectSetup.getFrameRateFromVideo(document)" ' ..
+					'help="' .. escape(gnubase.ui.translate{id="help.projectSetup.getFrameRateFromVideo"}) .. '">' ..
+					escape(gnubase.ui.translate{id="projectSetup.getFrameRateFromVideo"}) .. "</button>") ..
 				section(gnubase.ui.translate{id="projectSetup.projectTimeDisplays"}) ..
 				field(gnubase.ui.translate{id="projectSetup.timeFormat"},
 					dropDown("setup-time-format", timeFormats, project.timeFormat)) ..
@@ -194,7 +281,8 @@
 			document:GetElementById("setup-right").inner_rml =
 				section(gnubase.ui.translate{id="projectSetup.recordFileFormat"}) ..
 				field(gnubase.ui.translate{id="projectSetup.sampleRate"},
-					dropDown("setup-sample-rate", rates, numberText(project.sampleRate))) ..
+					dropDown("setup-sample-rate", rates, numberText(project.sampleRate),
+						"ProjectSetup.rateChanged(document)")) ..
 				field(gnubase.ui.translate{id="projectSetup.conformAudioFiles"},
 					'<input type="checkbox" id="setup-conform" checked/>') ..
 				field(gnubase.ui.translate{id="projectSetup.bitDepth"},
@@ -205,7 +293,68 @@
 				field(gnubase.ui.translate{id="projectSetup.panLaw"},
 					dropDown("setup-pan-law", panLaws, project.panLaw)) ..
 				field(gnubase.ui.translate{id="projectSetup.volumeMax"},
-					dropDown("setup-max-volume", maxVolumes, numberText(project.maxVolume)))
+					dropDown("setup-max-volume", maxVolumes, numberText(project.maxVolume))) ..
+				section(gnubase.ui.translate{id="projectSetup.hermodeTuning"}) ..
+				field(gnubase.ui.translate{id="projectSetup.hmtType"},
+					dropDown("setup-hmt-type", hmtTypes, project.hmtType)) ..
+				field(gnubase.ui.translate{id="projectSetup.hmtDepth"},
+					text("setup-hmt-depth", numberText(project.hmtDepth)))
+			setup.rateChanged(document)
+		end
+
+		-- What the controls show for a project, by id.
+		local function shownValues(project)
+			return {
+				["setup-start"] = timecode(project.startTime, project.frameRate),
+				["setup-length"] = timecode(project.length, project.frameRate),
+				["setup-frame-rate"] = project.frameRate,
+				["setup-time-format"] = project.timeFormat,
+				["setup-bar-offset"] = numberText(project.barOffset),
+				["setup-sample-rate"] = numberText(project.sampleRate),
+				["setup-bit-depth"] = project.recordBitDepth,
+				["setup-file-type"] = project.recordFileType,
+				["setup-pan-law"] = project.panLaw,
+				["setup-max-volume"] = numberText(project.maxVolume),
+				["setup-hmt-type"] = project.hmtType,
+				["setup-hmt-depth"] = numberText(project.hmtDepth)
+			}
+		end
+
+		-- In the settings window: the project changed, here or elsewhere. The controls whose settings changed show them;
+		-- the others stay as they are, with what is being typed.
+		function setup.follow()
+			local document = setup.document
+			if document == nil or not document:IsClassSet("embedded-dialog") then
+				return
+			end
+			local project = gnubase.project.get()
+			local before, now = shownValues(setup.project), shownValues(project)
+			setup.project = project
+			setup.frameRate = project.frameRate
+			setup.start, setup.length = now["setup-start"], now["setup-length"]
+			for id, value in pairs(now) do
+				if value ~= before[id] then
+					if value ~= valueOf(document, id) then
+						document:GetElementById(id):SetAttribute("value", value)
+						if valueOf(document, id) ~= value then
+							setup.load(document) -- a value its list lacks
+							return
+						end
+					end
+					if setup.shown[id] ~= nil then
+						setup.shown[id] = value
+						setup.typed[id] = nil
+					end
+				end
+			end
+			setup.rateChanged(document)
+		end
+
+		function setup.open(document)
+			setup.document = document
+			setup.load(document)
+			gnubase.on("project.changed", setup.follow)
+			gnubase.on("project.reset", setup.reset)
 		end
 
 		-- What changed, as project.set's parameters, and the errors of fields that can't be read.
@@ -215,7 +364,7 @@
 			local errors = {}
 			for _, entry in ipairs{{"setup-frame-rate", "frameRate"}, {"setup-time-format", "timeFormat"},
 				{"setup-bit-depth", "recordBitDepth"}, {"setup-file-type", "recordFileType"},
-				{"setup-pan-law", "panLaw"}} do
+				{"setup-pan-law", "panLaw"}, {"setup-hmt-type", "hmtType"}} do
 				local value = valueOf(document, entry[1])
 				if value ~= project[entry[2]] then
 					changed[entry[2]] = value
@@ -227,15 +376,25 @@
 					changed[entry[2]] = value
 				end
 			end
+			local hmtDepth = tonumber(valueOf(document, "setup-hmt-depth"))
+			if hmtDepth == nil or hmtDepth < 0 or hmtDepth > 100 or hmtDepth ~= math.floor(hmtDepth) then
+				errors[#errors + 1] = gnubase.ui.translate{id="projectSetup.hmtDepthInvalid"}
+			elseif hmtDepth ~= project.hmtDepth then
+				changed.hmtDepth = math.tointeger(hmtDepth) or hmtDepth
+			end
 			-- Timecodes at the frame rate chosen; unchanged text keeps the time it showed.
 			local frameRate = valueOf(document, "setup-frame-rate")
 			local startLabel = gnubase.ui.translate{id="projectSetup.start"}
 			local lengthLabel = gnubase.ui.translate{id="projectSetup.length"}
 			for _, entry in ipairs{{"setup-start", "startTime", startLabel, setup.start},
 				{"setup-length", "length", lengthLabel, setup.length}} do
-				local typed = valueOf(document, entry[1])
+				local typedId = entry[1]
+				local typed = valueOf(document, typedId)
 				if typed ~= entry[4] then
-					local seconds = gnubase.ui.parseTimecode{text = typed, frameRate = frameRate}.seconds
+					local seconds = typed == setup.shown[typedId] and setup.typed[typedId] or nil
+					if seconds == nil then
+						seconds = gnubase.ui.parseTimecode{text = typed, frameRate = frameRate}.seconds
+					end
 					if seconds == nil then
 						errors[#errors + 1] = gnubase.ui.translate{id="projectSetup.timecodeInvalid",
 							arguments={field = entry[3], example = entry[4]}}
@@ -268,20 +427,20 @@
 			return false
 		end
 
-		-- OK: sends what changed as one undo step and closes, unless that failed. Reference manual p. 128: audio files
+		-- Sends what changed as one undo step. Returns the errors. Reference manual p. 128: audio files
 		-- must be converted to a new sample rate to play back properly. That runs as the pool's Conform Files job, so
 		-- the pool opens and shows how it goes; its undo step joins this one (a merge key) unless something else was
 		-- done meanwhile.
-		function setup.ok(document)
+		local function apply(document)
 			local changed, errors = changes(document)
 			local conform = changed.sampleRate ~= nil and
 				document:GetElementById("setup-conform"):HasAttribute("checked") and otherRates(changed.sampleRate)
-			if conform and gnubase.project.location().file == nil then
+			if conform and gnubase.project.location().mediaFolder == nil then
 				errors[#errors + 1] = gnubase.ui.translate{id="projectSetup.saveFirst"}
 			end
 			if #errors == 0 and next(changed) ~= nil then
 				local merge = "Project Setup " .. gnubase.project.revision().revision
-				local ok, problem = pcall(gnubase.history.transaction, {description = "Project Setup", merge = merge,
+				local ok, problem = pcall(gnubase.history.transaction, {description = gnubase.ui.translate{id="undo.dialog.projectSetup"}, merge = merge,
 					commands = {{command = "project.set", parameters = changed}}})
 				if not ok then
 					errors[#errors + 1] = tostring(problem)
@@ -289,15 +448,64 @@
 					gnubase.ui.command{command = "media.conform", parameters = {merge = merge}}
 				end
 			end
+			return errors
+		end
+
+		local function report(document, errors)
+			document:GetElementById("project-setup-message").inner_rml = escape(table.concat(errors, "; "))
+		end
+
+		-- Get Frame Rate from Video (p. 1529): sets the frame rate to the upper video track's first video file's.
+		function setup.getFrameRateFromVideo(document)
+			local ok, result = pcall(gnubase.video.frameRateFromVideo, {})
+			if not ok then
+				report(document, {tostring(result)})
+				return
+			end
+			document:GetElementById("setup-frame-rate"):SetAttribute("value", result.frameRate)
+			setup.frameRateChanged(document)
+			report(document, {})
+			if document:IsClassSet("embedded-dialog") then
+				setup.applyChanges(document)
+			end
+		end
+
+		-- OK: sends the changes and closes, unless that failed.
+		function setup.ok(document)
+			local errors = apply(document)
 			if #errors == 0 then
 				document:Close()
 			else
-				document:GetElementById("project-setup-message").inner_rml = escape(table.concat(errors, "; "))
+				report(document, errors)
+			end
+		end
+
+		-- In the settings window: a change is sent at once.
+		function setup.applyChanges(document)
+			report(document, apply(document))
+		end
+
+		-- Another project: nothing chosen or typed for the old one, such as a value it refused, goes into it.
+		function setup.reset()
+			if setup.document ~= nil and setup.document:IsClassSet("embedded-dialog") then
+				setup.load(setup.document)
+				report(setup.document, {})
+			end
+		end
+
+		function setup.close(document)
+			gnubase.off("project.changed", setup.follow)
+			gnubase.off("project.reset", setup.reset)
+			setup.document = nil
+			if document:IsClassSet("embedded-dialog") then
+				apply(document) -- text typed last
 			end
 		end
 	</script>
 </head>
-<body onload="ProjectSetup.load(document)" data-i18n-document-title="projectSetup.title">
+<body data-i18n-help="help.dialog.projectSetup" onload="ProjectSetup.open(document)"
+	onunload="ProjectSetup.close(document)" onapplychanges="ProjectSetup.applyChanges(document)"
+	data-i18n-document-title="projectSetup.title">
 	<dialog id="project-setup">
 		<div class="dialog-titlebar" data-i18n="projectSetup.title">Project Setup</div>
 		<div class="content">
@@ -306,8 +514,8 @@
 		</div>
 		<div class="row">
 			<div id="project-setup-message"/>
-			<button id="setup-cancel" result="cancel" data-i18n="common.cancel">Cancel</button>
-			<button id="setup-ok" class="primary" onclick="ProjectSetup.ok(document)" data-i18n="common.ok">OK</button>
+			<button id="setup-cancel" class="dialog-only" result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button id="setup-ok" class="primary dialog-only" onclick="ProjectSetup.ok(document)" data-i18n="common.ok">OK</button>
 		</div>
 	</dialog>
 </body>

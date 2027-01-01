@@ -1,0 +1,28 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Builds main's head: the sources with their submodules and Git LFS files (fonts, program icon). -->
+<services>
+  <service name="obs_scm">
+    <param name="scm">git</param>
+    <param name="url">https://github.com/GNUbase/GNUbase.git</param>
+    <param name="revision">main</param>
+    <param name="filename">kuhbeat</param>
+    <param name="versionformat">0.1.0+git%cd.%h</param>
+    <param name="submodules">enable</param>
+    <param name="lfs">enable</param>
+  </service>
+  <!-- Before the next service, whose .obsinfo it would read too. -->
+  <service name="set_version"/>
+  <!-- ext/vst3sdk is "update = none" in .gitmodules, so the service above leaves it out: its pinned commit, with the
+       parts of the SDK the build uses. -->
+  <service name="obs_scm">
+    <param name="scm">git</param>
+    <param name="url">https://github.com/GNUbase/vst3sdk.git</param>
+    <param name="revision">3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96</param>
+    <param name="filename">vst3sdk</param>
+    <param name="without-version">enable</param>
+    <param name="submodules">enable</param>
+    <param name="exclude">doc</param>
+    <param name="exclude">tutorials</param>
+    <param name="exclude">vstgui4</param>
+  </service>
+</services>

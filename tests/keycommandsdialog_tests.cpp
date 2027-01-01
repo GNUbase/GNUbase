@@ -129,7 +129,7 @@ namespace
 
 	void openDialog(test::UiApp& app)
 	{
-		app.keys().run("window.keyCommands", Json::object(), app.main(), nullptr);
+		app.keys().run("dialog.keyCommands", Json::object(), app.main(), nullptr);
 		REQUIRE(app.waitUntil([&app] { return open(app); }));
 		app.shell().step(std::chrono::milliseconds(0));
 	}
@@ -175,6 +175,23 @@ namespace
 	std::string shown(const std::string& keys)
 	{
 		return ui::keyName(ui::parseKeys(keys));
+	}
+
+	void hover(test::UiApp& app, const std::string& selector)
+	{
+		app.ui().move(std::nullopt, {selector, 0, std::nullopt});
+	}
+
+	// Whether the document's tooltip shows the text.
+	bool tooltipShows(test::UiApp& app, const std::string& text)
+	{
+		return app.waitUntil(
+			[&app, &text]
+			{
+				const Json found = elements(app, "tooltip");
+				return found.size() == 1 && found[0].value("visible", false) &&
+					found[0].value("text", std::string()) == text;
+			});
 	}
 
 	// Presses keys into the dialog's key field, which assigns them to the selected command.
@@ -373,7 +390,8 @@ TEST_CASE("the user's key commands and macros take effect in the app and the Edi
 	const auto menuKeys = [&app]
 	{
 		Strings shown;
-		for (const Json& found : elements(app, "#transport-menu > menuitem[command=\"transport.toggle\"] .menu-keys"))
+		for (const Json& found :
+			elements(app, "#transport-menu > menuitem[command=\"transport.toggle\"]:not([parameters]) .menu-keys"))
 			shown.push_back(found.value("text", std::string()));
 		return shown;
 	};
@@ -399,6 +417,73 @@ TEST_CASE("the user's key commands and macros take effect in the app and the Edi
 	app.restart();
 	CHECK(app.keys().keysFor("transport.toggle") == Strings{"F11"});
 	CHECK_NOTHROW(app.keys().check("macro.Play", Json::object()));
+}
+
+TEST_CASE("tooltips show the keys bound to their control's command and follow assignments", "[ui]")
+{
+	test::UiApp app({1000, 760});
+	app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "transportBar", true);
+	app.shell().step(std::chrono::milliseconds(0));
+
+	const auto menuKeys = [&app]() -> Json
+	{
+		const Json found = elements(app, "#transport-menu > menuitem[command=\"transport.play\"] .menu-keys");
+		return found.size() == 1 ? found[0].value("text", std::string()) : Json();
+	};
+	CHECK(menuKeys() == "NumEnter");
+
+	// Menus and tooltips show all the keys of a command, the same way, as the platform writes them.
+	hover(app, "#start");
+	REQUIRE(tooltipShows(app, "Start (NumEnter)"));
+	hover(app, "#toolbar button[tool=objectSelection]");
+	REQUIRE(tooltipShows(app, "Object Selection (1)"));
+	hover(app, "#snap");
+	REQUIRE(tooltipShows(app, "Snap On/Off (J)"));
+	CHECK(element(app, "#snap").value("attributes", Json::object()).value("title", std::string()) == "Snap On/Off");
+
+	// A command without a key shows the reference's trailing exclamation mark (reference manual p. 1554).
+	hover(app, "#toolbar button[tool=comp]");
+	REQUIRE(tooltipShows(app, "Comp!"));
+
+	// A track control whose command the UI knows shows its key too.
+	Json controls = app.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
+	controls["midi"].push_back("editInPlace");
+	app.call("settings.set", {{"key", "ui.trackControls"}, {"value", controls}});
+	app.call("track.add", {{"type", "midi"}});
+	REQUIRE(app.waitUntil(
+		[&app] { return elements(app, "#track-list .track-controls button[control=editInPlace]").size() == 1; }));
+	hover(app, "#track-list .track-controls button[control=editInPlace]");
+	REQUIRE(tooltipShows(app, "Edit In-Place (" + shown("Mod+Shift+I") + ")"));
+
+	// The tooltip follows the user's key commands: all keys show, and a command with none shows the exclamation mark.
+	hover(app, "#snap");
+	REQUIRE(tooltipShows(app, "Snap On/Off (J)"));
+	app.call("settings.set",
+		{{"values",
+			{{"ui.keyCommands",
+				Json::array({{{"command", "edit.snap"}, {"keys", {"F5", "Mod+Alt+J"}}},
+					{{"command", "tool.objectSelection"}, {"keys", Json::array()}},
+					{{"command", "transport.play"}, {"keys", {"F7", "Mod+Alt+P"}}}})}}}});
+	REQUIRE(app.waitUntil([&app] { return app.keys().keysFor("edit.snap").size() == 2; }));
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json found = elements(app, "tooltip");
+			return found.size() == 1 && found[0].value("visible", false) &&
+				found[0].value("text", std::string()) == "Snap On/Off (F5, " + shown("Mod+Alt+J") + ")";
+		}));
+	REQUIRE(app.waitUntil([&menuKeys] { return menuKeys() == "F7, " + shown("Mod+Alt+P"); }));
+	hover(app, "#start");
+	REQUIRE(tooltipShows(app, "Start (F7, " + shown("Mod+Alt+P") + ")"));
+	hover(app, "#toolbar button[tool=objectSelection]");
+	REQUIRE(tooltipShows(app, "Object Selection!"));
+
+	app.call("settings.set",
+		{{"values", {{"ui.keyCommands", Json::array({{{"command", "edit.snap"}, {"keys", Json::array()}}})}}}});
+	REQUIRE(app.waitUntil([&app] { return app.keys().keysFor("edit.snap").empty(); }));
+	hover(app, "#snap");
+	REQUIRE(tooltipShows(app, "Snap On/Off!"));
 }
 
 TEST_CASE("the key commands dialog finds, assigns, removes and resets keys", "[ui]")
@@ -700,6 +785,38 @@ TEST_CASE("File > Export > Key Command Assignments writes an HTML list of every 
 		CHECK(entry.size() == 3);
 }
 
+TEST_CASE("the exported assignments list takes its text from the string table", "[ui]")
+{
+	// The document's title, heading and column heads are messages of the table, so a translation and pseudo mode
+	// reach them (#52).
+	test::UiApp app({1000, 760}, true);
+	app.appUi().showProject();
+	app.shell().showOsFileDialogs(false);
+	const test::TempDir dir;
+	const std::filesystem::path written = dir.path() / "assignments.html";
+	app.keys().run("keyCommands.exportAssignments", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&app] { return !app.shell().fileDialogs().empty(); }));
+	app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {written});
+	REQUIRE(app.waitUntil([&written] { return std::filesystem::exists(written); }));
+
+	const std::optional<std::string> html = files::readFile(written);
+	REQUIRE(html.has_value());
+	const std::string content = html.value_or(std::string());
+	const ui::StringTable& strings = app.appUi().strings();
+	for (const char* id : {"keyCommands.assignmentsTitle", "keyCommands.assignmentsCategory",
+			 "keyCommands.assignmentsCommand", "keyCommands.assignmentsKey"})
+	{
+		INFO(id);
+		CHECK(strings.contains(id));
+		CHECK_THAT(content, ContainsSubstring(strings.text(id)));
+	}
+	// In pseudo mode the English words are gone, so the document's text came from the table and not from its code.
+	CHECK_THAT(content, !ContainsSubstring("<h1>Key Command Assignments</h1>"));
+	CHECK_THAT(content, !ContainsSubstring("<th>Category</th>"));
+	CHECK_THAT(content, !ContainsSubstring("<th>Command</th>"));
+	CHECK_THAT(content, !ContainsSubstring("<th>Key</th>"));
+}
+
 TEST_CASE("a key commands file or assignments list that can't be written or read tells the user why", "[ui]")
 {
 	test::UiApp app({1000, 760});
@@ -734,8 +851,9 @@ TEST_CASE("a key commands file or assignments list that can't be written or read
 	answer(blocker / "assignments");
 	REQUIRE(app.waitUntil([&app] { return !elements(app, "#project-error-dialog").empty(); }));
 	CHECK(text(app, "#project-error-title") == "Export Key Command Assignments");
+	// The message is the write's own error, which says what went wrong, not a sentence of the UI's around it.
 	const std::string error = text(app, "#project-error-message");
-	CHECK_THAT(error, ContainsSubstring("Can't write the key command assignments"));
+	CHECK_THAT(error, !ContainsSubstring("Can't write"));
 	// A path is in the error once, not twice (the error from the file system already carries it).
 	const std::string name = blocker.u8string();
 	const auto first = error.find(name);
@@ -980,7 +1098,7 @@ TEST_CASE("tool modifiers ask before an action takes another's keys, from Assign
 	// the Drag & Drop tool (ui/eventtools.cpp); the modifier list's choices are None, Ctrl, Alt, Shift, Ctrl-Alt,
 	// Ctrl-Shift, Alt-Shift, Ctrl-Alt-Shift, in that order.
 	test::UiApp app({1000, 760});
-	app.keys().run("window.preferences", Json::object(), app.main(), nullptr);
+	app.keys().run("dialog.preferences", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&app] { return !elements(app, "#preferences").empty(); }));
 	app.shell().step(std::chrono::milliseconds(0));
 	click(app, "#pages-editing-tool-modifiers");

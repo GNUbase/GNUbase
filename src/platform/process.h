@@ -20,12 +20,24 @@ namespace gnubase::platform
 	// The running program's file, e.g. to find the programs installed next to it.
 	std::filesystem::path currentExecutablePath();
 
+	// main's arguments after the program name, as UTF-8 like every path in GNUbase. On Windows main's argv has them
+	// in the legacy code page, which can't hold every file name, so they are read again from the UTF-16 command line.
+	std::vector<std::string> commandLineArguments(int argc, char** argv);
+
 	// Linux: has the kernel kill this process when its parent `parentId` ends (PR_SET_PDEATHSIG), if that is still
 	// its parent. A plugin host calls it through Connection::open. The kernel goes by the thread that started the
 	// process, not by the whole parent process, so start plugin hosts from a thread that lives as long as they do.
 	// Does nothing elsewhere: on Windows a ChildProcess belongs to a job that ends it with GNUbase, and macOS has no
 	// such signal, so plugin hosts check the engine's process when a wait times out (ProcessWatch).
 	void endWithParent(uint32_t parentId) noexcept;
+
+	// Windows: turns off the system's messages about serious errors, such as "Bad Image" for a file that is no library,
+	// for this process. The call that failed then returns its error at once; with the message it waits until somebody
+	// presses OK. Off for the process, whose threads and children take it over, and also for the calling thread, whose
+	// own error mode holds when a plugin changes the process's. A program that loads plugins calls it first, on the
+	// thread that loads them. Crashes are reported as before (platform/crashhandler.h). Does nothing elsewhere: no
+	// other system shows such messages.
+	void disableErrorDialogs() noexcept;
 
 	// Watches a process this one did not start, such as a plugin host watching the engine, to notice that it is gone.
 	// Holds the process on Windows, so its id cannot be reused meanwhile; on POSIX the parent is watched through

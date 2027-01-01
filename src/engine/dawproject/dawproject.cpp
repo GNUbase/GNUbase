@@ -4,7 +4,9 @@
 
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/file.h"
+#include "engine/dawproject/noteexpressions.h"
 #include "engine/document/automationtrim.h"
+#include "engine/document/layered.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/renderinplace.h"
 #include "engine/document/rendersnapshot.h"
@@ -14,6 +16,7 @@
 #include "engine/media/backup.h"
 #include "engine/processors/builtin.h"
 #include "platform/files.h"
+#include "platform/log.h"
 
 #include <miniz.h>
 #include <pugixml.hpp>
@@ -74,6 +77,7 @@ namespace gnubase::engine
 			case ControllerType::Text:
 			case ControllerType::Lyrics:
 			case ControllerType::Smf:
+			case ControllerType::Dynamics:
 				return nullptr;
 			}
 			return nullptr;
@@ -98,7 +102,7 @@ namespace gnubase::engine
 			return target.type != AutomationTargetType::Instrument && target.type != AutomationTargetType::Plugin &&
 				target.type != AutomationTargetType::Strip && target.type != AutomationTargetType::PanLeft &&
 				target.type != AutomationTargetType::PanRight && target.type != AutomationTargetType::MidiEffect &&
-				target.type != AutomationTargetType::SendPreFader;
+				target.type != AutomationTargetType::SendPreFader && target.type != AutomationTargetType::DirectRoute;
 		}
 
 		// The built-in effect a slot's plugin id names, or nullptr.
@@ -148,7 +152,7 @@ namespace gnubase::engine
 		}
 
 		// The extension of a plugin's state file: the format's own preset file (#72).
-		const char* stateExtension(std::string_view format)
+		const char* stateExtension(std::string_view format, const std::vector<uint8_t>& state)
 		{
 			if (format == "vst3")
 				return ".vstpreset";
@@ -157,7 +161,11 @@ namespace gnubase::engine
 			if (format == "au")
 				return ".aupreset";
 			if (format == "fst")
-				return ".fxp";
+			{
+				// The file says after eight bytes whether it has a bank of programs or one program.
+				const std::string kind = state.size() < 12 ? "" : std::string(state.begin() + 8, state.begin() + 12);
+				return kind == "FBCh" || kind == "FxBk" ? ".fxb" : ".fxp";
+			}
 			return ".state";
 		}
 
@@ -255,6 +263,19 @@ namespace gnubase::engine
 			return bytes;
 		}
 
+		// Moves a finished temporary file over the one at path, which a failure leaves as it was.
+		void moveOver(const std::string& temporary, const std::string& path)
+		{
+			try
+			{
+				files::replaceDurably(pathOf(temporary), pathOf(path));
+			}
+			catch (const std::system_error& error)
+			{
+				throw DawProjectError("can't save " + path + ": " + error.code().message());
+			}
+		}
+
 		class ZipWriter
 		{
 		public:
@@ -292,9 +313,8 @@ namespace gnubase::engine
 				const bool done = mz_zip_writer_finalize_archive(&m_zip) != MZ_FALSE;
 				mz_zip_writer_end(&m_zip);
 				m_open = false;
-				if (!done || std::fflush(m_file.get()) != 0)
+				if (!detail::closeFile(m_file) || !done)
 					throw DawProjectError("can't complete " + m_path);
-				m_file.reset();
 			}
 
 		private:
@@ -388,6 +408,19 @@ namespace gnubase::engine
 				std::string text(static_cast<const char*>(data), size);
 				mz_free(data);
 				return text;
+			}
+
+			// Whether an entry is in the folder.
+			bool containsFolder(const std::string& folder)
+			{
+				for (mz_uint i = 0; i < mz_zip_reader_get_num_files(&m_zip); ++i)
+				{
+					mz_zip_archive_file_stat stat{};
+					if (mz_zip_reader_file_stat(&m_zip, i, &stat) != MZ_FALSE &&
+						std::string_view(std::data(stat.m_filename)).substr(0, folder.size() + 1) == folder + "/")
+						return true;
+				}
+				return false;
 			}
 
 			// Whether target has the entry's content already: its size and CRC-32. Extracting over such a file would
@@ -735,8 +768,11 @@ namespace gnubase::engine
 				// a track preset with a missing file can still be saved (#1567). One that the file system can't say is
 				// there, such as in a folder without permission, is embedded, and reading it fails the save (#1614).
 				std::set<std::string> taken;
+				const std::set<ObjectId> superseded = project.supersededMedia();
 				for (const auto& [id, media] : project.media)
 				{
+					if (superseded.count(id) != 0)
+						continue; // only undo brings it back: the file leaves it out (#2831)
 					std::error_code error;
 					if (embed && !std::filesystem::exists(pathOf(media.path), error) && !error)
 					{
@@ -816,6 +852,7 @@ namespace gnubase::engine
 					channel.append_attribute("id") = xmlId("o", bus->id).c_str();
 					channel.append_attribute("role") = "master";
 					channel.append_attribute("audioChannels") = channelCount(bus->format);
+					writeSlots(channel, {}, bus->slots);
 				}
 
 				pugi::xml_node arrangement = root.append_child("Arrangement");
@@ -874,6 +911,13 @@ namespace gnubase::engine
 				return xmlId("o", bus->parent != 0 ? bus->parent : bus->id);
 			}
 
+			// Whether project.xml can name a destination: DAWproject routes to channels only, so a route to a plugin's
+			// side-chain input (#74) is in GNUbase's entry alone.
+			bool hasDestination(ObjectId destination) const
+			{
+				return destination != 0 && !isSideChainDestination(m_project, destination);
+			}
+
 			void writeTrack(pugi::xml_node parent, const Track& track)
 			{
 				// Markers go into the arrangement, the tempo into the transport and the tempo automation, the
@@ -882,7 +926,7 @@ namespace gnubase::engine
 				if (track.type == TrackType::Marker || track.type == TrackType::Ruler ||
 					track.type == TrackType::Tempo || track.type == TrackType::Signature ||
 					track.type == TrackType::Arranger || track.type == TrackType::Transpose ||
-					track.type == TrackType::Chord)
+					track.type == TrackType::Chord || track.type == TrackType::Video)
 					return;
 				pugi::xml_node node = parent.append_child("Track");
 				node.append_attribute("id") = xmlId("t", track.id).c_str();
@@ -899,7 +943,7 @@ namespace gnubase::engine
 					element.append_attribute("role") = role(track.type);
 					element.append_attribute("audioChannels") = channelCount(channel.format);
 					// A MIDI track's output is an instrument, which DAWproject's audio routing can't describe.
-					if (channel.format != ChannelFormat::None && channel.output != 0)
+					if (channel.format != ChannelFormat::None && hasDestination(channel.output))
 						element.append_attribute("destination") = destination(channel.output).c_str();
 					if (channel.solo)
 						element.append_attribute("solo") = true;
@@ -948,7 +992,7 @@ namespace gnubase::engine
 				for (size_t s = 0; s < channel.sends.size(); ++s)
 				{
 					const Send& send = channel.sends[s];
-					if (send.destination == 0)
+					if (!hasDestination(send.destination))
 						continue;
 					if (!sends)
 						sends = channelNode.append_child("Sends");
@@ -1000,7 +1044,9 @@ namespace gnubase::engine
 						device.append_attribute("id") = xmlId("di", channel.id).c_str();
 						device.append_attribute("name") = channel.instrument.c_str();
 						device.append_attribute("deviceID") = deviceId.c_str();
-						device.append_attribute("deviceName") = channel.instrument.c_str();
+						const auto name = m_project.instrumentNames.find(channel.instrument);
+						device.append_attribute("deviceName") =
+							(name != m_project.instrumentNames.end() ? name->second : channel.instrument).c_str();
 						device.append_attribute("deviceRole") = "instrument";
 						device.append_attribute("loaded") = channel.instrumentActive;
 						pugi::xml_node enabled = device.append_child("Enabled");
@@ -1009,13 +1055,20 @@ namespace gnubase::engine
 						enabled.append_attribute("value") = true;
 						if (channel.instrumentState && !channel.instrumentState->empty())
 						{
-							const std::string path = "plugins/" + std::to_string(channel.id) + stateExtension(format);
+							const std::string path = "plugins/" + std::to_string(channel.id) +
+								stateExtension(format, *channel.instrumentState);
 							device.append_child("State").append_attribute("path") = path.c_str();
 							m_stateFiles[path] = channel.instrumentState;
 						}
 					}
 				}
-				for (const ObjectId id : channel.slots)
+				writeSlots(channelNode, devices, channel.slots);
+			}
+
+			// The insert slots of a channel or an output bus, into devices or else a new Devices element.
+			void writeSlots(pugi::xml_node channelNode, pugi::xml_node devices, const std::vector<ObjectId>& slots)
+			{
+				for (const ObjectId id : slots)
 				{
 					const Slot& slot = m_project.slots.at(id);
 					const char* element = deviceElement(slot.plugin);
@@ -1062,7 +1115,8 @@ namespace gnubase::engine
 					enabled.append_attribute("value") = !slot.bypass;
 					if (slot.state && !slot.state->empty())
 					{
-						const std::string path = "plugins/" + std::to_string(slot.id) + stateExtension(format);
+						const std::string path =
+							"plugins/" + std::to_string(slot.id) + stateExtension(format, *slot.state);
 						device.append_child("State").append_attribute("path") = path.c_str();
 						m_stateFiles[path] = slot.state;
 					}
@@ -1084,7 +1138,8 @@ namespace gnubase::engine
 				for (const auto& [id, lane] : m_project.automation)
 					if (lane.track == track.id && exportable(lane.target) &&
 						(!isSendAutomation(lane.target.type) ||
-							m_project.channels.at(track.channel).sends[lane.target.number - 1].destination != 0))
+							hasDestination(
+								m_project.channels.at(track.channel).sends[lane.target.number - 1].destination)))
 						automation.push_back(&lane);
 				if (!events && automation.empty())
 					return;
@@ -1170,6 +1225,7 @@ namespace gnubase::engine
 				case AutomationTargetType::PanLeft:
 				case AutomationTargetType::PanRight:
 				case AutomationTargetType::SendPreFader:
+				case AutomationTargetType::DirectRoute:
 				case AutomationTargetType::MidiEffect:
 					break;
 				}
@@ -1322,7 +1378,7 @@ namespace gnubase::engine
 				}
 			}
 
-			// An event's start and end in seconds, and its clip's sample rate.
+			// An event's start and end in seconds, where its clip's warp has it end, and its clip's sample rate.
 			struct Seconds
 			{
 				double start = 0.0;
@@ -1334,10 +1390,9 @@ namespace gnubase::engine
 			{
 				Seconds result;
 				result.rate = m_project.media.at(m_project.clips.at(event.clip).media).sampleRate;
-				result.start =
-					static_cast<double>(time::toSamples(event.position, m_project.tempo, m_project.sampleRate)) /
-					m_project.sampleRate;
-				result.end = result.start + (static_cast<double>(event.length) / result.rate);
+				const EventSpan span = eventSpan(m_project, event);
+				result.start = static_cast<double>(span.start) / m_project.sampleRate;
+				result.end = static_cast<double>(span.end) / m_project.sampleRate;
 				return result;
 			}
 
@@ -1380,7 +1435,8 @@ namespace gnubase::engine
 				element.append_attribute("name") = part.name.c_str();
 				if (!part.color.empty())
 					element.append_attribute("color") = part.color.c_str();
-				// Notes alone, or a lane each for the notes and every controller.
+				// Notes alone, or a lane each for the notes and every controller. What is hidden before the part's
+				// start isn't exported: only GNUbase's entry keeps it (#2958).
 				pugi::xml_node content = element;
 				if (!part.controllers.empty())
 				{
@@ -1398,6 +1454,7 @@ namespace gnubase::engine
 					noteNode.append_attribute("key") = note.pitch;
 					noteNode.append_attribute("vel") = note.velocity / g_maxVelocity;
 					noteNode.append_attribute("rel") = note.releaseVelocity / g_maxVelocity;
+					writeNoteExpressions(noteNode, note, xmlId("x", part.id) + "-" + std::to_string(id));
 				}
 				// A lane of points per expression, channel and controller or key. Program changes with banks and SysEx
 				// have no DAWproject expression; the extension entry keeps them.
@@ -1537,6 +1594,9 @@ namespace gnubase::engine
 				}
 			}
 
+			// Whether the ramps in the notes' expression had more steps than are read.
+			bool leftOutRampSteps() const { return std::max(m_rampPoints, m_hiddenRampPoints) > g_maxRampPoints; }
+
 			// Where a media file named in project.xml is now: extracted, or where it was referenced.
 			std::string resolvedPath(const std::string& xmlPath, bool external)
 			{
@@ -1552,14 +1612,20 @@ namespace gnubase::engine
 				}
 				else
 				{
-					// Only plain relative paths inside the file: nothing may be extracted outside the media folder.
+					// Only plain relative paths inside the file: nothing may be extracted outside the media folder. A
+					// path with a root directory is none, with or without a drive: on Windows "/Users/x" is not
+					// absolute and has no root name, and a folder with it appended is that path on the folder's drive.
 					const std::filesystem::path inside = pathOf(xmlPath).lexically_normal();
-					if (inside.empty() || inside.is_absolute() || inside.has_root_name() ||
-						*inside.begin() == std::filesystem::path(".."))
+					if (inside.empty() || inside.has_root_path() || *inside.begin() == std::filesystem::path(".."))
 						throw DawProjectError("unsafe media path in the file: " + xmlPath);
 					if (m_mediaFolder.empty()) // not extracted: the entry's name in the file
 						return m_resolved[xmlPath] = inside.u8string();
-					target = freeTarget(m_mediaFolder / inside, xmlPath);
+					// And whatever a name is made of, what it leads to is in the media folder, or nothing is looked at
+					// or written there.
+					const std::filesystem::path wanted = m_mediaFolder / inside;
+					if (!isInside(wanted.u8string(), m_mediaFolder))
+						throw DawProjectError("unsafe media path in the file: " + xmlPath);
+					target = freeTarget(wanted, xmlPath);
 					std::error_code error;
 					std::filesystem::create_directories(target.parent_path(), error);
 					if (!std::filesystem::exists(target, error))
@@ -1654,6 +1720,7 @@ namespace gnubase::engine
 						: Bus{m_project.newId(), "", BusDirection::Output, ChannelFormat::Stereo, {}, 0, {}, false};
 					bus.name = node.attribute("name").as_string("Stereo Out");
 					bus.format = importedFormat(audioChannels);
+					readSlots(channelNode.child("Devices"), bus.id, bus.slots);
 					if (m_firstMaster)
 						mainOutput() = bus;
 					else
@@ -1785,39 +1852,47 @@ namespace gnubase::engine
 				return std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
 			}
 
-			// A channel's devices into its slots: built-in ones, which another application may have kept, with their
+			// A channel's devices: its hosted instrument and its slots.
+			void readDevices(pugi::xml_node devices, Channel& channel, TrackType type)
+			{
+				// A hosted plugin instrument (#73): its id and state file, which other applications keep in the
+				// channel's Devices with the instrument role. Only a track that plays instruments takes it; elsewhere
+				// it is ignored, like any instrument of another format.
+				for (const pugi::xml_node device : devices.children())
+				{
+					const std::string deviceId = device.attribute("deviceID").as_string("");
+					if (deviceId.empty() || !hostsInstrument(type) || !channel.instrument.empty() ||
+						std::string_view(device.attribute("deviceRole").as_string("")) != "instrument")
+						continue;
+					const std::string_view element = device.name();
+					const char* prefix = element == "BuiltinDevice" ? nullptr : pluginPrefix(element);
+					if (prefix == nullptr)
+						continue;
+					channel.instrument = std::string(prefix) + deviceId;
+					if (const std::string name = device.attribute("deviceName").as_string(""); !name.empty())
+						m_project.instrumentNames[channel.instrument] = name;
+					if (const std::shared_ptr<const std::vector<uint8_t>> state = readState(device))
+						channel.instrumentState = state;
+				}
+				readSlots(devices, channel.id, channel.slots);
+			}
+
+			// The effects of a channel or a master channel into the slots of the channel or bus owner: built-in ones,
+			// which another application may have kept, with their
 			// parameters as far as the plugin has them and within their ranges, and plugins of other formats with
 			// their state. A plugin this build doesn't have stays too, so that saving the project again keeps its
 			// state (#72).
-			void readDevices(pugi::xml_node devices, Channel& channel, TrackType type)
+			void readSlots(pugi::xml_node devices, ObjectId owner, std::vector<ObjectId>& slots)
 			{
 				for (const pugi::xml_node device : devices.children())
 				{
 					const std::string_view element = device.name();
 					const std::string deviceId = device.attribute("deviceID").as_string("");
-					if (deviceId.empty() || channel.slots.size() >= g_maxSlots)
+					if (deviceId.empty() || slots.size() >= g_maxSlots)
 						continue;
-					// A channel's Devices of an instrument or a note effect of another application aren't slots;
-					// instruments of other formats come later (#73).
+					// A channel's Devices of an instrument or a note effect of another application aren't slots.
 					const std::string_view role = device.attribute("deviceRole").as_string("");
-					if (role == "instrument")
-					{
-						// A hosted plugin instrument (#73): its id and state file, which other applications keep in
-						// the channel's Devices with the instrument role. Only a track that plays instruments takes
-						// it; elsewhere it is ignored, like any instrument of another format.
-						if (hostsInstrument(type))
-						{
-							const char* prefix = element == "BuiltinDevice" ? nullptr : pluginPrefix(element);
-							if (prefix != nullptr && channel.instrument.empty())
-							{
-								channel.instrument = std::string(prefix) + deviceId;
-								if (const std::shared_ptr<const std::vector<uint8_t>> state = readState(device))
-									channel.instrumentState = state;
-							}
-						}
-						continue;
-					}
-					if (role == "noteFX")
+					if (role == "instrument" || role == "noteFX")
 						continue;
 					Slot slot;
 					const processors::BuiltinInfo* info = nullptr;
@@ -1836,7 +1911,7 @@ namespace gnubase::engine
 						slot.plugin = std::string(prefix) + deviceId;
 					}
 					slot.id = m_project.newId();
-					slot.channel = channel.id;
+					slot.channel = owner;
 					slot.name = info != nullptr ? info->name : device.attribute("deviceName").as_string("");
 					if (slot.name.empty())
 						slot.name = slot.plugin;
@@ -1857,12 +1932,12 @@ namespace gnubase::engine
 						}
 					if (const std::shared_ptr<const std::vector<uint8_t>> state = readState(device))
 						slot.state = state;
-					channel.slots.push_back(slot.id);
+					slots.push_back(slot.id);
 					m_project.slots[slot.id] = std::move(slot);
 				}
 			}
 
-			// The first eight sends, whose destinations are found once every channel is there.
+			// The first sixteen sends, whose destinations are found once every channel is there.
 			void readSends(pugi::xml_node sends, Channel& channel)
 			{
 				size_t index = 0;
@@ -2055,6 +2130,7 @@ namespace gnubase::engine
 					case AutomationTargetType::Strip:
 					case AutomationTargetType::SendOn:
 					case AutomationTargetType::SendPreFader:
+					case AutomationTargetType::DirectRoute:
 					case AutomationTargetType::Mute:
 					case AutomationTargetType::Controller:
 					case AutomationTargetType::PitchBend:
@@ -2199,22 +2275,42 @@ namespace gnubase::engine
 				double startSeconds = 0.0; // the clip's start on the timeline
 			};
 
-			time::Ticks partTicks(const MidiPart& part, const ClipTiming& timing, double time) const
+			// None for a time that isn't finite: such notes and points are left out.
+			std::optional<time::Ticks> partTicks(const MidiPart& part, const ClipTiming& timing, double time) const
 			{
-				if (!timing.seconds)
-					return fromBeats(time - timing.playStart);
-				return m_project.tempo.toTicks(timing.startSeconds + time - timing.playStart) - part.position.value;
+				double ticks = (time - timing.playStart) * static_cast<double>(time::g_ticksPerQuarter);
+				if (timing.seconds)
+					ticks = m_project.tempo.toTicksExact(timing.startSeconds + time - timing.playStart) -
+						static_cast<double>(part.position.value);
+				if (!std::isfinite(ticks))
+					return std::nullopt;
+				return std::llround(std::clamp(ticks, -g_farthestTicks, g_farthestTicks));
+			}
+
+			// Whether a note or point starts before its clip's playStart: it doesn't play, and the part hides it
+			// (#2958). Up to a thousandth of a beat before is the file's rounding, and starts with the part.
+			static bool startsBefore(time::Ticks& position)
+			{
+				if (position < -time::g_ticksPerQuarter / 1000)
+					return true;
+				position = std::max<time::Ticks>(position, 0);
+				return false;
 			}
 
 			void readNotes(const pugi::xml_node& notes, MidiPart& part, const ClipTiming& timing)
 			{
 				for (const pugi::xml_node element : notes.children("Note"))
 				{
+					const auto position = partTicks(part, timing, element.attribute("time").as_double());
+					if (!position)
+						continue;
 					Note note;
 					note.id = m_project.newId();
-					note.position =
-						std::max<time::Ticks>(0, partTicks(part, timing, element.attribute("time").as_double()));
-					note.length = std::max<time::Ticks>(1, fromBeats(element.attribute("duration").as_double()));
+					note.position = *position;
+					const double start =
+						static_cast<double>(part.position.value) + static_cast<double>(note.position); // in ticks
+					note.length = std::max<time::Ticks>(1,
+						ticksAfter(m_project.tempo, start, element.attribute("duration").as_double(), timing.seconds));
 					note.pitch = static_cast<uint8_t>(std::clamp(element.attribute("key").as_int(60), 0, 127));
 					note.channel = static_cast<uint8_t>(std::clamp(element.attribute("channel").as_int(0), 0, 15));
 					const double velocity = std::clamp(element.attribute("vel").as_double(0.8), 0.0, 1.0);
@@ -2222,7 +2318,10 @@ namespace gnubase::engine
 					const double release = std::clamp(
 						element.attribute("rel").as_double(g_defaultReleaseVelocity / g_maxVelocity), 0.0, 1.0);
 					note.releaseVelocity = static_cast<uint16_t>(std::lround(release * g_maxVelocity));
-					part.notes[note.id] = note;
+					const bool hidden = startsBefore(note.position);
+					note.expressions = readNoteExpressions(element, note, m_project.tempo, start, timing.seconds,
+						hidden ? m_hiddenRampPoints : m_rampPoints);
+					(hidden ? part.hiddenNotes : part.notes)[note.id] = note;
 				}
 			}
 
@@ -2238,16 +2337,19 @@ namespace gnubase::engine
 				const int channel = std::clamp(target.attribute("channel").as_int(0), 0, 15);
 				for (const pugi::xml_node point : points.children("RealPoint"))
 				{
+					const auto position = partTicks(part, timing, point.attribute("time").as_double());
+					if (!position)
+						continue;
 					Controller controller;
 					controller.id = m_project.newId();
 					controller.type = type;
-					controller.position =
-						std::max<time::Ticks>(0, partTicks(part, timing, point.attribute("time").as_double()));
+					controller.position = *position;
 					controller.number = static_cast<uint8_t>(usesNumber(type) ? number : 0);
 					controller.channel = static_cast<uint8_t>(channel);
 					const double value = std::clamp(point.attribute("value").as_double(0.0), 0.0, 1.0);
 					controller.value = static_cast<uint32_t>(std::llround(value * g_maxControllerValue));
-					part.controllers[controller.id] = controller;
+					(startsBefore(controller.position) ? part.hiddenControllers : part.controllers)[controller.id] =
+						controller;
 				}
 			}
 
@@ -2292,8 +2394,10 @@ namespace gnubase::engine
 				}
 				media.channels = std::clamp(media.channels, 1, g_maxAudioChannels);
 				m_project.media[media.id] = media;
-				const Clip clip{
-					m_project.newId(), pathOf(xmlPath).stem().u8string(), media.id, {}, {}, 0, {}, {}, {}, {}, {}};
+				Clip clip;
+				clip.id = m_project.newId();
+				clip.name = pathOf(xmlPath).stem().u8string();
+				clip.media = media.id;
 				m_project.clips[clip.id] = clip;
 				return m_clips[xmlPath] = clip.id;
 			}
@@ -2373,9 +2477,8 @@ namespace gnubase::engine
 
 			// A Warps element's points (time in its timeUnit from the content's start, contentTime in seconds of the
 			// audio) as the warp of a clip of the event's own: in beats musical mode, whose definition puts the beats
-			// where the points do, in seconds free warp markers. Points that GNUbase's warp can't play, such as
-			// markers beyond the real-time range, leave the event unwarped.
-			// ponytail: in seconds the clip's ends stay put, so a warp that stretches the whole clip doesn't fit.
+			// where the points do, in seconds a stretch and free warp markers (secondsFromWarps). Points that GNUbase's
+			// warp can't play, such as sections beyond the real-time range, leave the event unwarped.
 			void readWarps(const pugi::xml_node& warps, AudioEvent& event, const WarpsClip& where)
 			{
 				if (std::string(warps.attribute("contentTimeUnit").as_string("seconds")) != "seconds")
@@ -2422,31 +2525,15 @@ namespace gnubase::engine
 					!beatsFromWarps(
 						clip.warp, frameAt, points.front().target, dsp::warpTarget(points, 0.0), rate, media.length))
 					return;
-				if (!beats)
-				{
-					// The first point's audio stays where it is; the others' play as far after it as their time says.
-					const double shift = frameAt(points.front().target) - (points.front().target * rate);
-					for (const dsp::WarpPoint& point : withoutStraightPoints(points))
-					{
-						const WarpMarker marker{
-							std::llround(point.source * rate), std::llround((point.target * rate) + shift)};
-						if (marker.position > 0 && marker.position < media.length)
-							clip.warp.markers.push_back(marker);
-					}
-					try
-					{
-						checkMarkers(clip.warp, media.length, {});
-					}
-					catch (const CommandError&)
-					{
-						return;
-					}
-				}
+				if (!beats && !secondsFromWarps(clip.warp, points, rate, media.length))
+					return;
+				event.offset = offset;
+				event.length = length;
+				if (!warped(clip)) // the points play the audio as it is
+					return;
 				m_project.clips[clip.id] = clip;
 				m_warpedCopies[shared].push_back(clip.id);
 				event.clip = clip.id;
-				event.offset = offset;
-				event.length = length;
 			}
 
 			// readWarps gives each warped event a copy of its file's clip: events whose copies warp alike share one,
@@ -2486,6 +2573,66 @@ namespace gnubase::engine
 					for (const auto& entry : into)
 						m_project.clips.erase(entry.first);
 				}
+			}
+
+			// Points in seconds as a warp: on a straight line a stretch alone (#2975), else free warp markers, which
+			// keep the audio of the first point and the clip's ends where they are. Where the ends don't stay, as when
+			// the audio up to the clip's end is stretched, or the markers would leave the real-time range, the markers
+			// come with the stretch from the first point to the last. false if neither plays within the range.
+			static bool secondsFromWarps(
+				ClipWarp& warp, const std::vector<dsp::WarpPoint>& points, double rate, time::Samples length)
+			{
+				const auto frames = static_cast<double>(length);
+				// Only what lies within the audio.
+				const double from = std::max(points.front().source, 0.0);
+				const double to = std::min(points.back().source, frames / rate);
+				if (to <= from)
+					return false;
+				std::vector<dsp::WarpPoint> inside{{from, dsp::warpTarget(points, from)}};
+				for (const dsp::WarpPoint& point : points)
+					if (point.source > from && point.source < to)
+						inside.push_back(point);
+				inside.push_back({to, dsp::warpTarget(points, to)});
+				inside = withoutStraightPoints(inside);
+				const double start = inside.front().target;
+				// Rounded, so that events stretched alike get the same one from times that aren't quite.
+				const double overall = std::round((inside.back().target - start) / (to - from) * 1e9) / 1e9;
+				if (overall < dsp::g_minRealtimeRatio || overall > dsp::g_maxRealtimeRatio)
+					return false;
+				if (inside.size() == 2)
+				{
+					warp.stretch = overall;
+					return true;
+				}
+				for (const double stretch : {1.0, overall})
+				{
+					warp.stretch = stretch;
+					warp.markers.clear();
+					bool fits = true;
+					for (const dsp::WarpPoint& point : inside)
+					{
+						const double position = point.source * rate;
+						const double target = (from + ((point.target - start) / stretch)) * rate;
+						if (position < 0.5 || position > frames - 0.5) // the clip's ends stay put
+							fits = fits && std::abs(target - position) <= 1.0;
+						else if (target > 0.0 && target < frames)
+							warp.markers.push_back({std::llround(position), std::llround(target)});
+						else
+							fits = false;
+					}
+					if (!fits)
+						continue;
+					try
+					{
+						checkMarkers(warp, length, {});
+						return true;
+					}
+					catch (const CommandError&)
+					{
+						continue;
+					}
+				}
+				return false;
 			}
 
 			// Musical mode with a definition whose beat 0 is the content's first whole beat within the audio, its tempo
@@ -2582,6 +2729,8 @@ namespace gnubase::engine
 			std::map<std::string, std::pair<ObjectId, AutomationTarget>> m_sendParameters;
 			std::map<std::string, std::string> m_resolved; // media path in project.xml -> path on disk
 			std::set<files::FileIdentity> m_extracted;     // the files this load extracted, for freeTarget
+			size_t m_rampPoints = 0;                       // readNoteExpressions' count
+			size_t m_hiddenRampPoints = 0;                 // and that of hidden notes, which take none from the others
 		};
 	}
 
@@ -2590,15 +2739,28 @@ namespace gnubase::engine
 	{
 		const std::filesystem::path fileFolder =
 			std::filesystem::absolute(pathOf(path)).parent_path().lexically_normal();
-		Exporter exporter(project, options.embedMedia, fileFolder);
+		// Other applications don't know layers: the layers' tracks hold copies of the source's parts in project.xml.
+		std::optional<Project> layered;
+		if (!project.layered.empty())
+			layered = withLayerParts(project);
+		Exporter exporter(layered ? *layered : project, options.embedMedia, fileFolder);
 		const std::string xml = exporter.projectXml();
 		Json document = toJson(project);
 		document["nextId"] = project.nextId;
 		document["snap"] = toJson(project.snap, true); // with a newer build's grid types
 		document["nudge"] = toJson(project.nudge);
+		if (project.transport)
+			document["transport"] = toJson(*project.transport);
+		if (!project.instrumentNames.empty())
+			document["instrumentNames"] = project.instrumentNames;
 		Json media = Json::object();
 		for (const auto& [id, mediaPath] : exporter.mediaPaths())
 			media[std::to_string(id)] = mediaPath;
+		// The project lists the same media files as the file has paths for.
+		Json& listed = document["media"];
+		for (auto item = listed.begin(); item != listed.end();)
+			item =
+				exporter.mediaPaths().count(item->at("id").get<ObjectId>()) != 0 ? std::next(item) : listed.erase(item);
 		// Frozen tracks' freeze files go with the media files: into the file, or else referred to relative to the file
 		// if they are in its folder, so that they move with it. Files from before "frozen" have only the paths in the
 		// project. One that isn't there to embed is referred to by its absolute path: a relative one could name an
@@ -2711,6 +2873,7 @@ namespace gnubase::engine
 				zip.add(entry, bytes.data(), bytes.size(), false);
 			}
 			zip.finish();
+			moveOver(temporary, path);
 		}
 		catch (...)
 		{
@@ -2718,14 +2881,6 @@ namespace gnubase::engine
 			std::error_code ignored;
 			std::filesystem::remove(pathOf(temporary), ignored);
 			throw;
-		}
-		std::error_code error;
-		std::filesystem::rename(pathOf(temporary), pathOf(path), error);
-		if (error)
-		{
-			std::error_code ignored;
-			std::filesystem::remove(pathOf(temporary), ignored);
-			throw DawProjectError("can't save " + path + ": " + error.message());
 		}
 		std::vector<std::string> missing = exporter.missing();
 		missing.insert(missing.end(), missingFreezes.begin(), missingFreezes.end());
@@ -2767,8 +2922,14 @@ namespace gnubase::engine
 		return zip.contains(g_previewEntry);
 	}
 
-	Project loadDawProject(
-		const std::string& path, const std::string& mediaFolder, bool extractMedia, std::vector<std::string>* warnings)
+	bool dawProjectEmbedsMedia(const std::string& path)
+	{
+		ZipReader zip(path);
+		return zip.containsFolder("audio") || zip.containsFolder("freeze") || zip.containsFolder("pictures");
+	}
+
+	Project loadDawProject(const std::string& path, const std::string& mediaFolder, bool extractMedia,
+		std::vector<std::string>* warnings, bool* unread)
 	{
 		ZipReader zip(path);
 		const std::string xml = zip.text("project.xml");
@@ -2784,13 +2945,43 @@ namespace gnubase::engine
 			extractMedia ? pathOf(mediaFolder) : std::filesystem::path());
 		Project fromXml = importer.load(root);
 		cutAtLongest(fromXml);
+		const auto warn = [&](const std::string& warning)
+		{
+			logging::warning("{}: {}", path, warning);
+			if (warnings != nullptr)
+				warnings->push_back(warning);
+		};
+		const auto warnOfRamps = [&]
+		{
+			if (importer.leftOutRampSteps())
+				warn("The ramps in the notes' expression have more than " + std::to_string(g_maxRampPoints) +
+					" steps. The rest was left out, and the values hold up to the ramps' ends there.");
+		};
 		if (!zip.contains(g_extensionEntry))
+		{
+			warnOfRamps();
 			return fromXml;
+		}
+		const size_t warned = warnings != nullptr ? warnings->size() : 0;
+		// project.xml still describes the project, without what only GNUbase's data has.
+		const auto fallBack = [&](const std::string& reason)
+		{
+			if (warnings != nullptr)
+				warnings->resize(warned); // repairs of the data that isn't used
+			warn(reason + " The project was opened from its project.xml, without what only GNUbase's data has.");
+			warnOfRamps();
+			if (unread != nullptr)
+				*unread = true;
+			return std::move(fromXml);
+		};
 		try
 		{
 			Json extension = Json::parse(zip.text(g_extensionEntry));
-			if (extension.value("format", 0) != g_extensionFormat || extension.value("projectXml", "") != checksum(xml))
-				return fromXml;
+			if (const Json format = extension.value("format", Json(0)); format != g_extensionFormat)
+				return fallBack("GNUbase's data in the file has the format " + format.dump() +
+					", which this version doesn't know.");
+			if (extension.value("projectXml", "") != checksum(xml))
+				return fallBack("Another application changed the file since GNUbase saved it.");
 			Json& native = extension.at("project");
 			const double sampleRate = native.at("sampleRate").get<double>();
 			const double repairedRate = std::clamp(sampleRate, g_lowestSampleRate, g_highestSampleRate);
@@ -2847,9 +3038,9 @@ namespace gnubase::engine
 			// fallback.
 			throw;
 		}
-		catch (const std::exception&)
+		catch (const std::exception& error)
 		{
-			return fromXml; // a damaged extension entry: project.xml still describes the project
+			return fallBack(std::string("GNUbase's data in the file can't be read: ") + error.what() + ".");
 		}
 	}
 
@@ -2874,26 +3065,21 @@ namespace gnubase::engine
 		// Written next to the file and then moved over it, as saveDawProject does, so a failed export leaves the
 		// earlier file as it was (#771).
 		const std::string temporary = path + ".saving";
-		std::string failure;
+		detail::File out = detail::openFile(temporary, "wb");
+		if (!out)
+			throw DawProjectError("can't write " + path + ": " + detail::lastError());
+		try
 		{
-			const detail::File out = detail::openFile(temporary, "wb");
-			if (!out)
+			if (std::fwrite(text.data(), 1, text.size(), out.get()) != text.size() || !detail::closeFile(out))
 				throw DawProjectError("can't write " + path + ": " + detail::lastError());
-			if (std::fwrite(text.data(), 1, text.size(), out.get()) != text.size() || std::fflush(out.get()) != 0)
-				failure = detail::lastError();
+			moveOver(temporary, path);
 		}
-		if (failure.empty())
+		catch (...)
 		{
-			std::error_code error;
-			std::filesystem::rename(pathOf(temporary), pathOf(path), error);
-			if (error)
-				failure = error.message();
-		}
-		if (!failure.empty())
-		{
+			out.reset(); // Windows doesn't remove an open file
 			std::error_code ignored;
 			std::filesystem::remove(pathOf(temporary), ignored);
-			throw DawProjectError("can't write " + path + ": " + failure);
+			throw;
 		}
 	}
 
