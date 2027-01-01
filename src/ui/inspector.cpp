@@ -335,13 +335,6 @@ namespace gnubase::ui
 			rml += row("lengthCompression", strings.text("inspector.lengthCompression"),
 				integerField("lengthCompression-0", 1, 16, 1, strings.text("inspector.numerator")) +
 					integerField("lengthCompression-1", 1, 16, 1, strings.text("inspector.denominator")));
-			rml += R"(<div class="inspector-list-title">)" +
-				Rml::StringUtilities::EncodeRml(strings.text("inspector.hermodeTuning")) + "</div>";
-			rml +=
-				R"(<div class="inspector-buttons">)"
-				R"(<button type="toggle" class="toggle text" control="modifiers-applyTuning" data-i18n="inspector.applyTuning"/>)"
-				R"(<button type="toggle" class="toggle text" control="modifiers-useForAnalysis" data-i18n="inspector.useForAnalysis"/>)"
-				R"(</div>)";
 			for (const char* kind : {"random", "range"})
 				for (int i = 0; i < 2; ++i)
 				{
@@ -363,6 +356,13 @@ namespace gnubase::ui
 							integerField(
 								name + "-maximum", low, 127, random ? 0 : 127, strings.text("inspector.maximum")));
 				}
+			rml += R"(<div class="inspector-list-title">)" +
+				Rml::StringUtilities::EncodeRml(strings.text("inspector.hermodeTuning")) + "</div>";
+			rml +=
+				R"(<div class="inspector-buttons">)"
+				R"(<button type="toggle" class="toggle text" control="modifiers-applyTuning" data-i18n="inspector.applyTuning"/>)"
+				R"(<button type="toggle" class="toggle text" control="modifiers-useForAnalysis" data-i18n="inspector.useForAnalysis"/>)"
+				R"(</div>)";
 			return rml + "</div>";
 		}
 

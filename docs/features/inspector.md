@@ -307,10 +307,10 @@ no editor is displayed in the lower zone.
   change shows the engine's value again. The sections start hidden and are shown and hidden in Set up Sections, like the
   mixer's. MIDI and VCA channels and tracks without a channel have no channel strip sections.
 - **MIDI Modifiers** (pp. 1099–1102, [midi-modifiers.md](midi-modifiers.md)): Bypass, Transpose, Velocity Shift,
-  Velocity and Length Compression as numerator and denominator, Hermode Tuning's Apply Tuning and Use for Analysis
-  switches, Random 1 and 2 with their target and minimum and maximum, and Range 1 and 2 with their mode and minimum and
-  maximum, sent with `channel.set` `modifiers`. Each control is named after what it changes: `modifiers-` and the key,
-  then the index of a pair and the field of a generator or range (`modifiers-velocityCompression-1`,
+  Velocity and Length Compression as numerator and denominator, Random 1 and 2 with their target and minimum and
+  maximum, Range 1 and 2 with their mode and minimum and maximum, and last Hermode Tuning's Apply Tuning and Use for
+  Analysis switches, sent with `channel.set` `modifiers`. Each control is named after what it changes: `modifiers-` and
+  the key, then the index of a pair and the field of a generator or range (`modifiers-velocityCompression-1`,
   `modifiers-range-0-minimum`). Random positions and lengths show in ticks of 480 to a quarter note, up to 480 either
   way; a range's fields show note names from C-2 to G8 for the pitch modes and numbers from 0 to 127 for the velocity
   modes, and take either; the other values as `channel.set` takes them. A drag, wheel turns or a held arrow key on a

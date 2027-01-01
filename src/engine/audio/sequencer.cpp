@@ -640,6 +640,7 @@ namespace gnubase::engine
 	{
 		m_inputTo.fill(static_cast<uint16_t>(g_notes));
 		m_liveHermode.fill(std::numeric_limits<double>::quiet_NaN());
+		m_liveHermodeLast.fill(std::numeric_limits<double>::quiet_NaN());
 		for (graph::EventBuffer& held : m_routedEffectHeld)
 			held = graph::EventBuffer(g_notes);
 	}
@@ -958,6 +959,10 @@ namespace gnubase::engine
 		m_inputEnds.fill(false);
 		m_inputEnding = false;
 		m_liveHermode.fill(std::numeric_limits<double>::quiet_NaN());
+		m_liveHermodeOwn.fill(0.0);
+		m_liveHermodeLast.fill(std::numeric_limits<double>::quiet_NaN());
+		m_liveTuningDirty.fill(false);
+		m_liveTuningDirtyCount = 0;
 		m_liveHermodePrevious.fill(0.0);
 		m_inputDown.fill(false);
 		m_inputKeys.fill(0);
@@ -1755,6 +1760,10 @@ namespace gnubase::engine
 		{
 			m_inputHeld.fill(false);
 			m_liveHermode.fill(std::numeric_limits<double>::quiet_NaN());
+			m_liveHermodeOwn.fill(0.0);
+			m_liveHermodeLast.fill(std::numeric_limits<double>::quiet_NaN());
+			m_liveTuningDirty.fill(false);
+			m_liveTuningDirtyCount = 0;
 			for (size_t i = 0; i < g_notes; ++i)
 				if (m_routedLive[i] && !noteOff(static_cast<uint16_t>(g_notes + i), 0, out))
 				{
@@ -1795,8 +1804,48 @@ namespace gnubase::engine
 				if (std::exchange(m_inputEnds[index], false) && m_inputHeld[index])
 					endInput(index, 0, out);
 		}
+		uint32_t hermodeOffset = 0;
+		bool hermodeHaveOffset = false;
+		bool hermodePending = false;
+		const uint32_t tuningId = plugin::expressionId(plugin::NoteExpression::Tuning);
+		const auto flushHermode = [&]()
+		{
+			if (!hermodeHaveOffset)
+				return;
+			if (hermodePending)
+			{
+				liveHermode(sequence, hermodeOffset, out);
+				hermodePending = false;
+			}
+			for (size_t k = 0; k < m_liveTuningDirtyCount; ++k)
+			{
+				const uint16_t key = m_liveTuningDirtyKeys[k];
+				m_liveTuningDirty[key] = false;
+				const double offsetCents = std::isnan(m_liveHermode[key]) ? 0.0 : m_liveHermode[key];
+				const double total = m_liveHermodeOwn[key] + offsetCents / 100.0;
+				if (!std::isnan(m_liveHermodeLast[key]) && m_liveHermodeLast[key] == total)
+					continue;
+				m_liveHermodeLast[key] = total;
+				graph::ProcessEvent event;
+				event.type = graph::ProcessEvent::Type::NoteExpression;
+				event.offset = hermodeOffset;
+				event.channel = static_cast<uint8_t>(key / 128);
+				event.key = static_cast<uint8_t>(key % 128);
+				event.parameter = tuningId;
+				event.parameterValue = total;
+				event.output = m_liveTuningOutput[key];
+				out.add(event);
+			}
+			m_liveTuningDirtyCount = 0;
+		};
 		for (graph::ProcessEvent event : m_input)
 		{
+			if (!hermodeHaveOffset || event.offset != hermodeOffset)
+			{
+				flushHermode();
+				hermodeOffset = event.offset;
+				hermodeHaveOffset = true;
+			}
 			// The bypass leaves out the input's expression where it plays; the track still records it.
 			if (sequence.expressionBypass && event.type == graph::ProcessEvent::Type::NoteExpression)
 				continue;
@@ -1834,6 +1883,26 @@ namespace gnubase::engine
 					event.parameter, event.parameterValue, event.channel, event.key, event.offset);
 				event.output = output;
 			}
+			if (event.type == graph::ProcessEvent::Type::NoteExpression && event.parameter == tuningId)
+			{
+				const size_t index = ((event.channel % 16) * 128) + (event.key % 128);
+				m_liveHermodeOwn[index] = event.parameterValue;
+				if (liveHermodeActive(sequence))
+				{
+					if (!m_liveTuningDirty[index])
+					{
+						m_liveTuningDirty[index] = true;
+						if (m_liveTuningDirtyCount < m_liveTuningDirtyKeys.size())
+							m_liveTuningDirtyKeys[m_liveTuningDirtyCount++] = static_cast<uint16_t>(index);
+					}
+					m_liveTuningOutput[index] = event.output;
+					if (graph::endsNotes(event))
+						m_playedInput.addEnd(event);
+					else
+						m_playedInput.add(event);
+					continue;
+				}
+			}
 			out.add(event);
 			if (graph::endsNotes(event))
 				m_playedInput.addEnd(event);
@@ -1843,11 +1912,23 @@ namespace gnubase::engine
 			if (event.type != graph::ProcessEvent::Type::NoteOn && event.type != graph::ProcessEvent::Type::NoteOff)
 				continue;
 			const size_t index = ((event.channel % 16) * 128) + (event.key % 128);
-			m_inputHeld[index] = event.type == graph::ProcessEvent::Type::NoteOn;
-			if (event.type == graph::ProcessEvent::Type::NoteOff)
+			if (event.type == graph::ProcessEvent::Type::NoteOn)
+			{
+				m_inputHeld[index] = true;
 				m_liveHermode[index] = std::numeric_limits<double>::quiet_NaN();
-			liveHermode(sequence, event.offset, out);
+				m_liveHermodeOwn[index] = 0.0;
+				m_liveHermodeLast[index] = std::numeric_limits<double>::quiet_NaN();
+				hermodePending = true;
+			}
+			else
+			{
+				m_inputHeld[index] = false;
+				m_liveHermode[index] = std::numeric_limits<double>::quiet_NaN();
+				m_liveHermodeOwn[index] = 0.0;
+				m_liveHermodeLast[index] = std::numeric_limits<double>::quiet_NaN();
+			}
 		}
+		flushHermode();
 		out.nextSource();
 		m_heldLive = m_live->held();
 		for (const MidiSequence::LiveSource& source : sequence.liveSources)
@@ -2298,44 +2379,70 @@ namespace gnubase::engine
 		return true;
 	}
 
+	bool MidiSequencer::liveHermodeActive(const MidiSequence& sequence) const noexcept
+	{
+		return sequence.hmtType != midi::HmtType::None && sequence.hmtDepth > 0 && !sequence.modifiers.bypass &&
+			sequence.modifiers.applyTuning && sequence.modifiers.useForAnalysis;
+	}
+
 	void MidiSequencer::liveHermode(const MidiSequence& sequence, uint32_t offset, graph::EventBuffer& out) noexcept
 	{
-		if (sequence.hmtType == midi::HmtType::None || sequence.hmtDepth <= 0 || sequence.modifiers.bypass ||
-			!sequence.modifiers.applyTuning || !sequence.modifiers.useForAnalysis)
+		if (!liveHermodeActive(sequence))
 			return;
-		std::array<midi::HmtNote, midi::g_hmtMaxNotes> notes{};
-		std::array<uint16_t, midi::g_hmtMaxNotes> indices{};
+		std::array<midi::HmtNote, 12> notes{};
+		std::array<int, 12> classes{};
 		size_t count = 0;
-		for (size_t index = 0; index < g_notes && count < notes.size(); ++index)
+		uint16_t present = 0;
+		for (size_t index = 0; index < g_notes; ++index)
 			if (m_inputHeld[index])
 			{
-				notes[count] = {static_cast<int>(index % 128), true, true};
-				indices[count] = static_cast<uint16_t>(index);
+				const int pitchClass = static_cast<int>((index % 128) % 12);
+				if ((present & (1u << pitchClass)) != 0)
+					continue;
+				present = static_cast<uint16_t>(present | (1u << pitchClass));
+				classes[static_cast<size_t>(count)] = pitchClass;
+				notes[count] = {60 + pitchClass, true, true};
 				++count;
 			}
 		if (count == 0)
 			return;
-		std::array<double, midi::g_hmtMaxNotes> cents{};
+		std::array<double, 12> cents{};
 		midi::hermodeOffsets(notes.data(), count, sequence.hmtType, sequence.hmtDepth,
 			sequence.hmtType == midi::HmtType::Baroque ? m_liveHermodePrevious.data() : nullptr, cents.data());
 		if (sequence.hmtType == midi::HmtType::Baroque)
-			for (size_t i = 0; i < count; ++i)
-				m_liveHermodePrevious[static_cast<size_t>(notes[i].pitch)] = cents[i];
-		const uint32_t tuning = plugin::expressionId(plugin::NoteExpression::Tuning);
-		for (size_t i = 0; i < count; ++i)
 		{
-			const uint16_t index = indices[i];
-			const bool fresh = std::isnan(m_liveHermode[index]);
-			if (!fresh && m_liveHermode[index] == cents[i])
+			const double depth = static_cast<double>(std::clamp(sequence.hmtDepth, 0, midi::g_hmtMaxDepth)) / 100.0;
+			for (size_t i = 0; i < count; ++i)
+			{
+				const double raw = cents[i] / depth;
+				for (int pitch = classes[i]; pitch < 128; pitch += 12)
+					m_liveHermodePrevious[static_cast<size_t>(pitch)] = raw;
+			}
+		}
+		std::array<double, 12> byClass{};
+		for (size_t i = 0; i < count; ++i)
+			byClass.at(static_cast<size_t>(classes[i])) = cents[i];
+		const uint32_t tuning = plugin::expressionId(plugin::NoteExpression::Tuning);
+		for (size_t index = 0; index < g_notes; ++index)
+		{
+			if (!m_inputHeld[index])
 				continue;
-			m_liveHermode[index] = cents[i];
+			const double centsNow = byClass.at(static_cast<size_t>((index % 128) % 12));
+			const bool fresh = std::isnan(m_liveHermode[index]);
+			if (!fresh && m_liveHermode[index] == centsNow)
+				continue;
+			m_liveHermode[index] = centsNow;
+			const double total = m_liveHermodeOwn[index] + centsNow / 100.0;
+			if (!std::isnan(m_liveHermodeLast[index]) && m_liveHermodeLast[index] == total)
+				continue;
+			m_liveHermodeLast[index] = total;
 			graph::ProcessEvent event;
 			event.type = graph::ProcessEvent::Type::NoteExpression;
 			event.offset = offset;
 			event.channel = static_cast<uint8_t>(index / 128);
 			event.key = static_cast<uint8_t>(index % 128);
 			event.parameter = tuning;
-			event.parameterValue = cents[i] / 100.0;
+			event.parameterValue = total;
 			out.add(event);
 		}
 	}
@@ -2831,6 +2938,8 @@ namespace gnubase::engine
 		{
 			m_inputHeld[index] = false;
 			m_liveHermode[index] = std::numeric_limits<double>::quiet_NaN();
+			m_liveHermodeOwn[index] = 0.0;
+			m_liveHermodeLast[index] = std::numeric_limits<double>::quiet_NaN();
 			return;
 		}
 		// No room: still held, it ends in the next block, as endAll's notes do (#870).

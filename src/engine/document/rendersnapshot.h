@@ -512,8 +512,10 @@ namespace gnubase::engine
 		bool muted = false;
 		bool listen = false; // also plays on the monitoring bus, after its fader (graph::NodeKind::ListenBus)
 		AutoFades autoFades; // audio tracks: their own settings or the project's
-		std::vector<RenderAudioEvent> audioEvents;    // sorted by start
-		std::vector<RenderNote> notes;                // sorted by start, key switches first, then pitch
+		std::vector<RenderAudioEvent> audioEvents; // sorted by start
+		std::vector<RenderNote> notes;             // sorted by start, key switches first, then pitch
+		// A MIDI channel that solo silences, its notes when Hermode tuning analyzes them (#3375): they don't play.
+		std::vector<RenderNote> analysisNotes;
 		std::vector<RenderController> controllers;    // sorted by position
 		std::vector<RenderExpression> expressions;    // the notes' points that lie within them, sorted by position
 		std::vector<RenderPart> midiParts;            // sorted by start

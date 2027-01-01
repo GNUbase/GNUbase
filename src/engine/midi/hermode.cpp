@@ -3,12 +3,16 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace gnubase::engine::midi
 {
 	namespace
 	{
-		// A pure 3/5 interval's distance from 12-tone equal temperament, in cents, and how strongly it counts.
+		constexpr int g_pitchClasses = 12;
+
+		// A pure interval's distance from 12-tone equal temperament, in cents, from a lower note to a higher one a
+		// number of semitones away, and how strongly it counts.
 		struct Interval
 		{
 			double cents = 0.0;
@@ -16,13 +20,60 @@ namespace gnubase::engine::midi
 			bool tuned = false;
 		};
 
-		Interval intervalOf(int semitones, HmtType type) noexcept
+		int pitchClassOf(int pitch) noexcept
 		{
-			const int pitchClass = ((semitones % 12) + 12) % 12;
-			switch (pitchClass)
+			return ((pitch % g_pitchClasses) + g_pitchClasses) % g_pitchClasses;
+		}
+
+		// The roots whose natural seventh, 7/4, sounds in the harmony: a dominant seventh, or a seventh without a
+		// third above its root (a seventh that sounds alone).
+		uint16_t activeSevenths(HmtType type, uint16_t present) noexcept
+		{
+			if (type != HmtType::PopJazz)
+				return 0;
+			uint16_t roots = 0;
+			for (int root = 0; root < g_pitchClasses; ++root)
 			{
-			case 0:
+				if ((present & (1u << root)) == 0)
+					continue;
+				if ((present & (1u << ((root + 10) % g_pitchClasses))) == 0)
+					continue;
+				const bool major = (present & (1u << ((root + 4) % g_pitchClasses))) != 0;
+				const bool minor = (present & (1u << ((root + 3) % g_pitchClasses))) != 0;
+				if (major || !minor)
+					roots = static_cast<uint16_t>(roots | (1u << root));
+			}
+			return roots;
+		}
+
+		// The interval from pitch class from to to, in cents as the offset of to relative to from.
+		Interval intervalBetween(HmtType type, int from, int to, uint16_t roots) noexcept
+		{
+			const int distance = ((to - from) % g_pitchClasses + g_pitchClasses) % g_pitchClasses;
+			if (distance == 0)
 				return {0.0, 1.0, true};
+			// In a dominant seventh, the fifth and the natural seventh don't also make a minor third: no pure seventh
+			// allows it.
+			if (type == HmtType::PopJazz && (distance == 3 || distance == 9))
+				for (int root = 0; root < g_pitchClasses; ++root)
+					if ((roots & (1u << root)) != 0)
+					{
+						const int fifth = (root + 7) % g_pitchClasses;
+						const int seventh = (root + 10) % g_pitchClasses;
+						if ((from == fifth && to == seventh) || (from == seventh && to == fifth))
+							return {};
+					}
+			if (distance == 10 || distance == 2)
+			{
+				if (type != HmtType::PopJazz)
+					return {};
+				const int root = distance == 10 ? from : to;
+				if ((roots & (1u << root)) == 0)
+					return {};
+				return {distance == 10 ? -31.174 : 31.174, 0.6, true};
+			}
+			switch (distance)
+			{
 			case 7: // perfect fifth, 3/2
 				return {1.955, 1.0, true};
 			case 5: // perfect fourth, 4/3
@@ -35,12 +86,6 @@ namespace gnubase::engine::midi
 				return {15.641, 1.0, true};
 			case 9: // major sixth, 5/3
 				return {-15.641, 1.0, true};
-			case 10: // natural seventh, 7/4, in the 3/5/7 mode
-				return {type == HmtType::PopJazz ? -31.174 : 0.0, type == HmtType::PopJazz ? 0.6 : 0.0,
-					type == HmtType::PopJazz};
-			case 2: // its inversion, 8/7
-				return {type == HmtType::PopJazz ? 31.174 : 0.0, type == HmtType::PopJazz ? 0.6 : 0.0,
-					type == HmtType::PopJazz};
 			default:
 				return {};
 			}
@@ -57,7 +102,7 @@ namespace gnubase::engine::midi
 				return 1e-6;
 			case HmtType::Classic:
 			case HmtType::PopJazz:
-				return 0.05;
+				return 0.001;
 			case HmtType::Baroque:
 				return 0.3;
 			}
@@ -69,25 +114,42 @@ namespace gnubase::engine::midi
 			return std::clamp(cents, -g_hmtMaxCents, g_hmtMaxCents);
 		}
 
-		// The offset of an upper note relative to a lower one for a pure interval, or whether it counts.
-		struct Pair
+		// Solves matrix * solution = rhs in place by Gaussian elimination with partial pivoting, at most 12 rows.
+		void solveLinear(double matrix[g_pitchClasses][g_pitchClasses], double rhs[g_pitchClasses], int count,
+			double solution[g_pitchClasses]) noexcept
 		{
-			size_t lower = 0;
-			size_t upper = 0;
-			double deviation = 0.0;
-			double weight = 0.0;
-		};
-
-		Pair makePair(size_t a, size_t b, int pitchA, int pitchB, HmtType type) noexcept
-		{
-			Pair pair;
-			pair.lower = pitchA <= pitchB ? a : b;
-			pair.upper = pitchA <= pitchB ? b : a;
-			const int d = std::abs(pitchB - pitchA);
-			const Interval interval = intervalOf(d, type);
-			pair.deviation = interval.cents;
-			pair.weight = interval.weight;
-			return pair;
+			for (int column = 0; column < count; ++column)
+			{
+				int pivot = column;
+				for (int row = column + 1; row < count; ++row)
+					if (std::abs(matrix[row][column]) > std::abs(matrix[pivot][column]))
+						pivot = row;
+				if (pivot != column)
+				{
+					for (int k = column; k < count; ++k)
+						std::swap(matrix[pivot][k], matrix[column][k]);
+					std::swap(rhs[pivot], rhs[column]);
+				}
+				const double diagonal = matrix[column][column];
+				if (std::abs(diagonal) < 1e-18)
+					continue;
+				for (int row = column + 1; row < count; ++row)
+				{
+					const double factor = matrix[row][column] / diagonal;
+					if (factor == 0.0)
+						continue;
+					rhs[row] -= factor * rhs[column];
+					for (int k = column; k < count; ++k)
+						matrix[row][k] -= factor * matrix[column][k];
+				}
+			}
+			for (int row = count - 1; row >= 0; --row)
+			{
+				double sum = rhs[row];
+				for (int k = row + 1; k < count; ++k)
+					sum -= matrix[row][k] * solution[k];
+				solution[row] = std::abs(matrix[row][row]) > 1e-18 ? sum / matrix[row][row] : 0.0;
+			}
 		}
 	}
 
@@ -107,82 +169,110 @@ namespace gnubase::engine::midi
 	void hermodeOffsets(const HmtNote* notes, size_t count, HmtType type, int depthPercent,
 		const double* previousByPitch, double* offsets) noexcept
 	{
-		for (size_t i = 0; i < count && i < g_hmtMaxNotes; ++i)
+		for (size_t i = 0; i < count; ++i)
 			offsets[i] = 0.0;
 		if (type == HmtType::None || depthPercent <= 0 || count == 0)
 			return;
-		count = std::min(count, g_hmtMaxNotes);
 		const double depth = static_cast<double>(std::clamp(depthPercent, 0, g_hmtMaxDepth)) / 100.0;
 		const double anchor = anchorWeight(type);
 
-		std::array<size_t, g_hmtMaxNotes> analysisIndex{};
-		size_t analysisCount = 0;
+		uint16_t analysisMask = 0;
+		std::array<bool, g_pitchClasses> locked{};
+		std::array<double, g_pitchClasses> previousSum{};
+		std::array<int, g_pitchClasses> previousCount{};
 		for (size_t i = 0; i < count; ++i)
-			if (notes[i].analysis)
-				analysisIndex[analysisCount++] = i;
-		if (analysisCount == 0)
+		{
+			if (!notes[i].analysis)
+				continue;
+			const int pitchClass = pitchClassOf(notes[i].pitch);
+			analysisMask = static_cast<uint16_t>(analysisMask | (1u << pitchClass));
+			if (!notes[i].tuned)
+				locked[static_cast<size_t>(pitchClass)] = true;
+			if (previousByPitch != nullptr)
+			{
+				const int pitch = std::clamp(notes[i].pitch, 0, 127);
+				previousSum.at(static_cast<size_t>(pitchClass)) += previousByPitch[pitch];
+				++previousCount.at(static_cast<size_t>(pitchClass));
+			}
+		}
+		if (analysisMask == 0)
 			return;
 
-		// Analysis notes that also apply tuning move; those that only analyze stay at 0 as the reference.
-		std::array<double, g_hmtMaxNotes> solved{};
-		std::array<bool, g_hmtMaxNotes> locked{};
-		for (size_t k = 0; k < analysisCount; ++k)
+		const uint16_t roots = activeSevenths(type, analysisMask);
+		std::array<int, g_pitchClasses> variableOf{};
+		variableOf.fill(-1);
+		int variables = 0;
+		for (int pitchClass = 0; pitchClass < g_pitchClasses; ++pitchClass)
+			if ((analysisMask & (1u << pitchClass)) != 0 && !locked.at(static_cast<size_t>(pitchClass)))
+				variableOf.at(static_cast<size_t>(pitchClass)) = variables++;
+
+		double matrix[g_pitchClasses][g_pitchClasses] = {};
+		double rhs[g_pitchClasses] = {};
+		for (int pitchClass = 0; pitchClass < g_pitchClasses; ++pitchClass)
 		{
-			const size_t i = analysisIndex[k];
-			locked[i] = !notes[i].tuned;
-			if (!locked[i] && type == HmtType::Baroque && previousByPitch != nullptr)
-				solved[i] = clampCents(previousByPitch[static_cast<size_t>(std::clamp(notes[i].pitch, 0, 127))]);
+			const int variable = variableOf.at(static_cast<size_t>(pitchClass));
+			if (variable < 0)
+				continue;
+			double target = 0.0;
+			if (type == HmtType::Baroque && previousByPitch != nullptr &&
+				previousCount.at(static_cast<size_t>(pitchClass)) > 0)
+				target = previousSum.at(static_cast<size_t>(pitchClass)) /
+					static_cast<double>(previousCount.at(static_cast<size_t>(pitchClass)));
+			matrix[variable][variable] += anchor;
+			rhs[variable] += anchor * target;
 		}
 
-		// Pairs of analysis notes constrain each other's offsets to pure intervals.
-		std::array<Pair, g_hmtMaxNotes*(g_hmtMaxNotes - 1) / 2> pairs{};
-		size_t pairCount = 0;
-		for (size_t a = 0; a < analysisCount; ++a)
-			for (size_t b = a + 1; b < analysisCount; ++b)
+		for (int lower = 0; lower < g_pitchClasses; ++lower)
+		{
+			if ((analysisMask & (1u << lower)) == 0)
+				continue;
+			for (int upper = lower + 1; upper < g_pitchClasses; ++upper)
 			{
-				const Pair pair = makePair(analysisIndex[a], analysisIndex[b], notes[analysisIndex[a]].pitch,
-					notes[analysisIndex[b]].pitch, type);
-				if (pair.weight > 0.0)
-					pairs[pairCount++] = pair;
-			}
-
-		for (int iteration = 0; iteration < 64; ++iteration)
-			for (size_t k = 0; k < analysisCount; ++k)
-			{
-				const size_t i = analysisIndex[k];
-				if (locked[i])
+				if ((analysisMask & (1u << upper)) == 0)
 					continue;
-				const int pitch = std::clamp(notes[i].pitch, 0, 127);
-				const double previous = type == HmtType::Baroque && previousByPitch != nullptr
-					? previousByPitch[static_cast<size_t>(pitch)]
-					: 0.0;
-				double numerator = anchor * previous;
-				double denominator = anchor;
-				for (size_t p = 0; p < pairCount; ++p)
+				const Interval interval = intervalBetween(type, lower, upper, roots);
+				if (interval.weight <= 0.0)
+					continue;
+				const int lowerVariable = variableOf.at(static_cast<size_t>(lower));
+				const int upperVariable = variableOf.at(static_cast<size_t>(upper));
+				const double weight = interval.weight;
+				const double deviation = interval.cents;
+				if (lowerVariable >= 0 && upperVariable >= 0)
 				{
-					const Pair& pair = pairs[p];
-					if (pair.lower == i)
-					{
-						// solved[upper] - solved[lower] = deviation
-						numerator += pair.weight * (solved[pair.upper] - pair.deviation);
-						denominator += pair.weight;
-					}
-					else if (pair.upper == i)
-					{
-						numerator += pair.weight * (solved[pair.lower] + pair.deviation);
-						denominator += pair.weight;
-					}
+					matrix[lowerVariable][lowerVariable] += weight;
+					matrix[upperVariable][upperVariable] += weight;
+					matrix[lowerVariable][upperVariable] -= weight;
+					matrix[upperVariable][lowerVariable] -= weight;
+					rhs[lowerVariable] -= weight * deviation;
+					rhs[upperVariable] += weight * deviation;
 				}
-				if (denominator > 0.0)
-					solved[i] = clampCents(numerator / denominator);
+				else if (lowerVariable < 0 && upperVariable >= 0)
+				{
+					matrix[upperVariable][upperVariable] += weight;
+					rhs[upperVariable] += weight * deviation;
+				}
+				else if (lowerVariable >= 0 && upperVariable < 0)
+				{
+					matrix[lowerVariable][lowerVariable] += weight;
+					rhs[lowerVariable] -= weight * deviation;
+				}
 			}
-
-		for (size_t k = 0; k < analysisCount; ++k)
-		{
-			const size_t i = analysisIndex[k];
-			if (notes[i].tuned)
-				offsets[i] = clampCents(solved[i]) * depth;
 		}
+
+		double solution[g_pitchClasses] = {};
+		solveLinear(matrix, rhs, variables, solution);
+		std::array<double, g_pitchClasses> classOffset{};
+		for (int pitchClass = 0; pitchClass < g_pitchClasses; ++pitchClass)
+		{
+			if ((analysisMask & (1u << pitchClass)) == 0)
+				continue;
+			const int variable = variableOf.at(static_cast<size_t>(pitchClass));
+			classOffset.at(static_cast<size_t>(pitchClass)) = variable < 0 ? 0.0 : clampCents(solution[variable]);
+		}
+
+		for (size_t i = 0; i < count; ++i)
+			if (notes[i].analysis && notes[i].tuned)
+				offsets[i] = classOffset.at(static_cast<size_t>(pitchClassOf(notes[i].pitch))) * depth;
 
 		// Tuned notes that aren't analyzed follow the analyzed notes, taking intervals to them where they can.
 		for (size_t i = 0; i < count; ++i)
@@ -190,22 +280,22 @@ namespace gnubase::engine::midi
 			if (notes[i].analysis || !notes[i].tuned)
 				continue;
 			const int pitch = std::clamp(notes[i].pitch, 0, 127);
-			const double previous = type == HmtType::Baroque && previousByPitch != nullptr
-				? previousByPitch[static_cast<size_t>(pitch)]
-				: 0.0;
+			const int tunedClass = pitchClassOf(pitch);
+			const uint16_t present = static_cast<uint16_t>(analysisMask | (1u << tunedClass));
+			const uint16_t tunedRoots = activeSevenths(type, present);
+			double previous = 0.0;
+			if (type == HmtType::Baroque && previousByPitch != nullptr)
+				previous = previousByPitch[pitch];
 			double numerator = anchor * previous;
 			double denominator = anchor;
-			for (size_t k = 0; k < analysisCount; ++k)
+			for (int analysisClass = 0; analysisClass < g_pitchClasses; ++analysisClass)
 			{
-				const size_t j = analysisIndex[k];
-				const int otherPitch = std::clamp(notes[j].pitch, 0, 127);
-				const bool mineHigher = pitch >= otherPitch;
-				const int d = std::abs(pitch - otherPitch);
-				const Interval interval = intervalOf(d, type);
+				if ((analysisMask & (1u << analysisClass)) == 0)
+					continue;
+				const Interval interval = intervalBetween(type, analysisClass, tunedClass, tunedRoots);
 				if (!interval.tuned || interval.weight <= 0.0)
 					continue;
-				const double other = locked[j] ? 0.0 : clampCents(solved[j]);
-				const double target = mineHigher ? other + interval.cents : other - interval.cents;
+				const double target = classOffset.at(static_cast<size_t>(analysisClass)) + interval.cents;
 				numerator += interval.weight * target;
 				denominator += interval.weight;
 			}

@@ -4632,6 +4632,24 @@ TEST_CASE("the inspector's MIDI Modifiers section shows and changes the track's 
 		window.click(".inspector [section=" + std::string(section) + "] .section-header");
 	const auto modifiers = [&] { return window.channel(keys).at("modifiers"); };
 
+	// Hermode Tuning comes last, after the ranges (pp. 1100-1101).
+	std::vector<std::string> controls;
+	const std::function<void(const Json&)> collect = [&](const Json& node)
+	{
+		if (node.contains("attributes") && node.at("attributes").contains("control"))
+			controls.push_back(node.at("attributes").at("control").get<std::string>());
+		if (node.contains("children"))
+			for (const Json& child : node.at("children"))
+				collect(child);
+	};
+	collect(window.app.ui().dom(std::nullopt, ".inspector [section=modifiers]", -1).at("elements").at(0));
+	const auto placeOf = [&](const char* control) { return std::find(controls.begin(), controls.end(), control); };
+	REQUIRE(placeOf("modifiers-applyTuning") != controls.end());
+	REQUIRE(placeOf("modifiers-useForAnalysis") != controls.end());
+	REQUIRE(placeOf("modifiers-range-1-maximum") != controls.end());
+	CHECK(placeOf("modifiers-applyTuning") > placeOf("modifiers-range-1-maximum"));
+	CHECK(placeOf("modifiers-useForAnalysis") > placeOf("modifiers-range-1-maximum"));
+
 	window.click(".inspector button[control=modifiers-bypass]");
 	REQUIRE(window.app.waitUntil([&] { return modifiers().at("bypass") == true; }));
 	REQUIRE(window.app.waitUntil(

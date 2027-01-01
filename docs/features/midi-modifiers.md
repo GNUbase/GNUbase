@@ -11,16 +11,42 @@ Settings of a MIDI or instrument track that change how its notes play, not the n
 - **Hermode tuning** (pp. 1101–1103): `applyTuning` retunes the notes this track plays and `useForAnalysis` makes its
   notes the harmony the retuning follows; both are `channel.set` `modifiers` switches, on when `true`, and the track's
   bypass turns both off. `project.get`'s `hmtType` and `hmtDepth` ([project-setup.md](project-setup.md)) choose the mode
-  and the overall degree of retuning (0 to 100 percent, default 100). At each change of the sounding harmony, the notes
-  of tracks with Use for Analysis that sound then (at most 32) are tuned towards pure fifths and major and minor thirds:
-  `reference` keeps them pure, `classic` equalizes them a little towards 12-tone equal temperament, `popJazz` adds
-  natural sevenths and `baroque` adapts from the offsets of the harmony heard before. Each note stays within 50 cents of
-  equal temperament, and `hmtDepth` scales the offsets. Analysis notes whose track has no Apply Tuning stay at 0 cents
-  and give the others their reference; a note that applies tuning without being analyzed follows the analyzed notes. The
-  retuning reaches instruments as each note's Tuning note expression at its start and whenever the harmony changes it,
-  so notes stay where they are in the project, the editors and `project.get`. Notes played into a track live are retuned
-  on a track that has both switches, from its held notes; cross-track live analysis isn't in yet.
-- **Freeze MIDI Modifiers** (pp. 1103–1104, #737): `midi.freezeModifiers` (`midi::freezeModifiers`) writes what the parts of MIDI and instrument tracks play into the parts, as Merge MIDI in Loop writes it with Include Inserts ([midi-functions.md](midi-functions.md)), and sets back what played it, one undo step: the track's delay ([playback.md](playback.md), #3101) to 0, the modifiers to their defaults, the inserts below the divider to off, and the program and bank to none, which become a program change at the start of the first part that plays unless that part plays one there on the same channel; the parts' transpose and velocity to 0; and the notes' play probability and velocity variance (pp. 1171, 1173), of which the notes that play on the first pass stay. So the parts sound the same, except in a few cases: the inserts are frozen with their slots' values, not their automation, and MIDI sends with Pre get the frozen notes from then on instead of the unmodified ones; on a track that follows the chord track, a note can play another pitch where no stored pitch makes the chord there play the old one; and what a track delay adds (below). The parts keep their root keys and Global Transpose settings, except one whose notes then don't fit 0 to 127, which becomes Independent; pattern events become ordinary parts and shared copies leave their copies, as the random values differ by part. Muted parts are frozen too, as the manual applies the settings to the events on the track, and stay muted. Bypassed modifiers and inserts, the MIDI sends and parts without anything to freeze stay as they are, and so do events that don't play: those outside their part, the notes of the drum map's muted sounds, and with inserts the muted ones. A controller ramp stays one, but the inserts play its values, so with them it becomes the steps that playback sends. A controller that quantizing moved along with a note still goes back with it by Reset Quantize. A frozen track (`track.freeze`) is refused. MIDI > Freeze MIDI Modifiers (`midi.freezeModifiersSelected`) freezes the selected tracks.
+  and the overall degree of retuning (0 to 100 percent, default 100). Octaves are pure, so the offsets are solved
+  directly for the pitch classes that sound, for any number of notes. When a note starts, the notes of tracks with Use
+  for Analysis that sound then are tuned towards pure fifths and major and minor thirds, and those that still sound
+  keep their offsets when a note ends: `reference` keeps them pure with the chord centered on equal temperament (their
+  offsets sum to 0) when no analysis note stays at 0, `classic` equalizes them a little towards 12-tone equal
+  temperament, `popJazz` also tunes the natural seventh of a dominant seventh (or of a seventh without a third) and
+  leaves out the minor third between that chord's fifth and seventh, and `baroque` adapts from the offsets of the
+  harmony heard before, before the depth scales them. Each note stays within 50 cents of equal temperament, and
+  `hmtDepth` scales the offsets. Analysis notes whose track has no Apply Tuning stay at 0 cents and give the others
+  their reference; a note that applies tuning without being analyzed follows the analyzed notes. Tracks that another
+  track's solo silences still contribute their notes to the analysis, unless they are muted or disabled. The retuning
+  reaches instruments as each note's Tuning note expression, added to the tuning the note has of its own (drawn or
+  played), at its start and whenever a note that starts changes the harmony, so notes stay where they are in the
+  project, the editors and `project.get`. Notes played into a track live are retuned on a track that has both switches,
+  once per offset after all its note-ons, from its held notes and added to their own tuning; cross-track live analysis
+  isn't in yet.
+- **Freeze MIDI Modifiers** (pp. 1103–1104, #737): `midi.freezeModifiers` (`midi::freezeModifiers`) writes what the
+  parts of MIDI and instrument tracks play into the parts, as Merge MIDI in Loop writes it with Include Inserts
+  ([midi-functions.md](midi-functions.md)), and sets back what played it, one undo step: the track's delay
+  ([playback.md](playback.md), #3101) to 0, the modifiers to their defaults, the inserts below the divider to off, and
+  the program and bank to none, which become a program change at the start of the first part that plays unless that part
+  plays one there on the same channel; the parts' transpose and velocity to 0; and the notes' play probability and
+  velocity variance (pp. 1171, 1173), of which the notes that play on the first pass stay. So the parts sound the same,
+  except in a few cases: the inserts are frozen with their slots' values, not their automation, and MIDI sends with Pre
+  get the frozen notes from then on instead of the unmodified ones; on a track that follows the chord track, a note can
+  play another pitch where no stored pitch makes the chord there play the old one; and what a track delay adds (below).
+  The parts keep their root keys and Global Transpose settings, except one whose notes then don't fit 0 to 127, which
+  becomes Independent; pattern events become ordinary parts and shared copies leave their copies, as the random values
+  differ by part. Muted parts are frozen too, as the manual applies the settings to the events on the track, and stay
+  muted. Hermode tuning's Apply Tuning and Use for Analysis stay on and aren't counted as something to freeze. Bypassed
+  modifiers and inserts, the MIDI sends and parts without anything to freeze stay as they are, and so do events that
+  don't play: those outside their part, the notes of the drum map's muted sounds, and with inserts the muted ones. A
+  controller ramp stays one, but the inserts play its values, so with them it becomes the steps that playback sends. A
+  controller that quantizing moved along with a note still goes back with it by Reset Quantize. A frozen track
+  (`track.freeze`) is refused. MIDI > Freeze MIDI Modifiers (`midi.freezeModifiersSelected`) freezes the selected
+  tracks.
   - **The track's delay** (p. 1104, #3101) goes into the notes and controllers, through the tempo map, before the inserts play them, as in playback: they lie where they played, at any tempo. A part moves along with its events, so what the delay moves past its old edges still plays and nothing beyond its end starts to; for the user this shows as a part off the grid by the delay. A part doesn't move to before the project's start: notes that a negative delay holds there are written there with their length and in the order they played, and of the controllers the last of each kind (`midi::startAtZero`). The part gets longer where such notes, or what the inserts play, would end past it. A controller ramp from before the project's start, and poly pressure's ramps, become the steps playback sends. A layer's own delay stays, as it plays its layered instrument's source's notes.
   - **What can sound different** with a delay: on a track that follows the chord track, a note that the delay carries across a chord change, as the chord there may have no pitch that plays as before. Near the project's start: notes that a negative delay holds there all play with the last direction and dynamics event held there, also those that came before it; where notes of one pitch or controllers of one kind from several parts are held there by a negative delay, their order across the parts isn't kept, and a layer with a positive delay of its own plays them later by it. The chord track's acoustic feedback on the track loses the delay.
 - **In the app** (pp. 1099–1102, 1107): the inspector's MIDI Modifiers section shows a MIDI or instrument track's
@@ -31,7 +57,8 @@ Settings of a MIDI or instrument track that change how its notes play, not the n
 ## Not yet
 
 Link groups passing the modifiers on; cross-track live analysis of Hermode tuning; Hermode tuning's VST 2 fallback,
-which retunes every plain MIDI instrument on each keystroke (p. 1103).
+which retunes every plain MIDI instrument on each keystroke (p. 1103); Render in Place not analyzing the tracks its
+render leaves out of the project, so a rendered track's Hermode tuning can differ from playback.
 
 ## Checks
 
@@ -61,10 +88,13 @@ controllers, ramps, poly pressure and expressions in the render snapshot and the
 of two parts and at the project's start; through modifiers and an arpeggiator; notes of one pitch held at the project's
 start, and what an arpeggiator plays from a note held there, a release phase cut at the part's end and notes between two
 samples; a muted note's length across a tempo change; a layer's delay; and Reset Quantize after it.
-`tests/midimodifiers_tests.cpp` also checks Hermode tuning: the offsets of pure fifths, thirds and natural sevenths, the
-modes, depth, limits, analysis-only and apply-only notes and Baroque's previous harmony; a project where a track
-analyzes and another applies tuning, in the render snapshot as Tuning expression points, also when both apply tuning,
-with depth, bypass, undo and saving; and notes played into a track live, retuned with their pitch bends.
+`tests/midimodifiers_tests.cpp` also checks Hermode tuning: the offsets of pure fifths, thirds and natural sevenths,
+the modes, depth, limits, analysis-only and apply-only notes, Baroque's previous harmony, Pop Jazz's dominant, minor
+seventh and sixth chords, Reference's centered, order-independent offsets and more than 32 notes; a project where a
+track analyzes and another applies tuning, in the render snapshot as Tuning expression points, also when both apply
+tuning, with depth, bypass, undo, saving, a note's own tuning added, held notes unchanged when one ends, and
+solo-silenced analyzed tracks; and notes played into a track live, retuned with their pitch bends, their own tuning
+added, and held notes unchanged when one is released.
 `tests/midifunctions_ui_tests.cpp`: MIDI > Freeze MIDI Modifiers on the selected track.
 `tests/articulationmaps_tests.cpp`: the sends before the modifiers get the sound slots' key switches and controllers.
 `tests/midi_tests.cpp`: a held live note that a second note-on ends in a full block, at the start of the next one.
