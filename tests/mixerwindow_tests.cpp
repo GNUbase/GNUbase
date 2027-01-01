@@ -3688,6 +3688,42 @@ TEST_CASE("a send's destination list leaves out the channels whose audio would c
 	CHECK(options(guitar.channel) == std::vector<std::string>{"0", id(drums), id(bus), id(reverb), "add"});
 }
 
+TEST_CASE("the lists of a channel whose decoder takes a head-locked source leave the source out (#190)", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	// The channel that decodes takes Music's post-fader audio as its head-locked signal (pp. 861, 865), so Music's
+	// audio comes back from it: routing the decoder into Music would close a loop, which the engine refuses.
+	const Added music = addTrack(app, "group", "Music");
+	const Json added = app.call("track.add", {{"type", "group"}, {"name", "Ambi"}, {"format", "1OA"}});
+	const Added decoded{added.at("track").at("id").get<uint64_t>(), added.at("channel").at("id").get<uint64_t>()};
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 4; }));
+	const auto values = [&](const char* param)
+	{
+		std::vector<std::string> offered;
+		const std::string selector = strip(decoded.channel) + " [param=\"" + param + "\"]";
+		if (auto* list = dynamic_cast<Rml::ElementFormControlSelect*>(findElement(app, window, selector)))
+			for (int option = 0; option < list->GetNumOptions(); ++option)
+				offered.push_back(list->GetOption(option)->GetAttribute<Rml::String>("value", ""));
+		return offered;
+	};
+	const auto offersMusic = [&](const char* param)
+	{
+		const std::vector<std::string> offered = values(param);
+		return std::find(offered.begin(), offered.end(), std::to_string(music.channel)) != offered.end();
+	};
+	showSection(app, window, decoded.channel, "routing");
+	showSection(app, window, decoded.channel, "sends");
+	// Music plays nowhere of its own, so the decoder can play into it until it is the head-locked signal's source.
+	REQUIRE(app.waitUntil([&] { return offersMusic("output") && offersMusic("sends.1.destination"); }));
+	app.call("channel.set", {{"channel", decoded.channel}, {"decoderSideChain", music.channel}});
+	REQUIRE(app.waitUntil([&] { return channelJson(app, decoded.channel).at("decoderSideChain") == music.channel; }));
+	// The other strips' lists follow without a full project read.
+	REQUIRE(app.waitUntil([&] { return !offersMusic("output"); }));
+	CHECK(!offersMusic("sends.1.destination"));
+}
+
 TEST_CASE("the mixer's output and send lists offer plugins with side-chaining on", "[ui]")
 {
 	test::UiApp app({1200, 900});

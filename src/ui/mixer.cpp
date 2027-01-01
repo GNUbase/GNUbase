@@ -1257,9 +1257,11 @@ namespace gnubase::ui
 					if (bus.at("id") == next && bus.at("direction") == "output" && bus.at("parent") != 0)
 						pending.push_back(bus.at("parent").get<uint64_t>());
 			// The channels that record next's audio play after it, as its output and sends do, and so do the returns
-			// that play further outputs of its instrument (#73).
+			// that play further outputs of its instrument (#73) and an Ambisonics channel whose decoder takes it as
+			// the head-locked signal (#190).
 			for (const Json& recording : *channels)
 				if (recording.at("input") == next || takesFrom(recording, "instrumentSideChain", next) ||
+					recording.value("decoderSideChain", 0) == next ||
 					(recording.contains("instrumentOutput") && recording.at("instrumentOutput").at("channel") == next))
 					pending.push_back(recording.at("id").get<uint64_t>());
 			// So do the channels of the plugins with a side-chain source on it, or that it is routed to (#74).
@@ -1608,13 +1610,16 @@ namespace gnubase::ui
 							Json before;
 							if (const Json* channel = takeChannel(m_project, each, &before))
 							{
-								// A new input changes the lists of the strips that record from a channel too.
+								// A new input changes the lists of the strips that record from a channel too, and a new
+								// head-locked source the lists of the channels that play into the decoder (#190).
 								rerouted = rerouted || routing(before) != routing(*channel) ||
 									before.value("input", Json()) != channel->value("input", Json()) ||
 									before.value("instrumentSideChain", Json()) !=
 										channel->value("instrumentSideChain", Json()) ||
 									before.value("instrumentSideChainEnabled", Json()) !=
 										channel->value("instrumentSideChainEnabled", Json()) ||
+									before.value("decoderSideChain", Json()) !=
+										channel->value("decoderSideChain", Json()) ||
 									before.value("format", Json()) != channel->value("format", Json());
 								const uint64_t id = channel->at("id").get<uint64_t>();
 								channels.insert(id);
