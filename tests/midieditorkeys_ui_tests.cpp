@@ -17,6 +17,7 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementDocument.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -1049,7 +1050,15 @@ TEST_CASE("with Follow Focus the MIDI editors' solo and recording pause while th
 				last = entry.at("parameters").at("suspended");
 		return last;
 	};
-	const auto project = [&] { f.click(of("#track-list")); };
+	// The track list takes the focus, as a press in it gives it.
+	const auto project = [&]
+	{
+		Rml::Context& context = f.shownWindow().context();
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			if (Rml::Element* list = context.GetDocument(i)->QuerySelector(".track-list listview"); list != nullptr)
+				REQUIRE(list->Focus());
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
 	project();
 	CHECK(suspended().is_null()); // off, as by default
 	f.app.call("settings.set", {{"key", "editing.soloRecordFollowFocus"}, {"value", true}});
