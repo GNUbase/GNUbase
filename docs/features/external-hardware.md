@@ -106,6 +106,18 @@ reference manual pp. 45–53, 563, 998). One view for each piece of hardware com
   ([sync.md](sync.md)). A clock that the project played until the render took over gets its Stop first, as a receiver
   takes the render's Song Position Pointer only while it stands. Once the render ended, was cancelled or its device
   stopped, the destinations get Stop and the live engine starts afresh, from where it plays.
+- **MIDI tracks that play into an external instrument's MIDI device** themselves (p. 50), past its track, are in every
+  render that holds the instrument, as what plays any other instrument is: exports, render in place and freeze play
+  them to the device as the instrument's track plays its own notes, and those of the MIDI sends and drum sounds that
+  play to its port too. Render in place and freeze go to the end of their notes too, and lock them while they render.
+  An export follows the solo state, and solo silences such a MIDI track when only the instrument's track is soloed, as
+  it does in playback; render in place and freeze don't follow it. Two external instruments on one MIDI device get
+  the notes once, and each has its return.
+- **The project preview** (p. 133, [project-files.md](project-files.md)) plays in real time through the external effects
+  and instruments on the way to the main mix, as an export does: `project.createPreview` then starts a job, which can
+  be cancelled and whose progress the window shows, and the project gets the preview when it is done. Close Project
+  with Create when Closing Projects waits for it, at most 30 seconds, and only while the device runs; without the
+  preview it closes all the same.
 
 ## In the engine
 
@@ -122,6 +134,11 @@ earlier, which is the latency it reports.
 instrument, and the audio engine attaches that node to the MIDI output port of the instrument's MIDI device
 (`midiOutputPort`), so the port gets the notes, controllers and program changes at their frames' times. The plugin
 itself outputs the device's return inputs with its return gain, and reports the setup's latency.
+
+`playThroughInstruments` (`src/engine/document/renderinplace.h`) makes a render's copy of the project in which a MIDI
+track, MIDI send or drum sound that plays to an external instrument's port plays to the instrument's track instead, whose
+events go to the same port. So the routing rules, ranges and locks of render in place hold for it without a case of its
+own.
 
 `HardwareRender` (`src/engine/audio/hardwarerender.h`) connects a render's private engine to the live one. The render
 runs behind the device by up to a second, its buffer: once the device has brought a block's inputs, the job renders that
@@ -142,12 +159,6 @@ for the render instead, so tests don't depend on how fast either is.
 
 ## Not yet
 
-- The project preview through the hardware: it is made with the device stopped, so it is refused if it would lack an
-  external effect that isn't bypassed or an active external instrument. The reference creates the preview in real time
-  then (p. 133).
-- MIDI tracks that play into an external instrument's MIDI device themselves (p. 50) aren't part of any render, neither
-  of the instrument track's nor of an export of the whole mix: renders play only what is routed to the instrument track,
-  so the files lack those notes.
 - The parameter window of an external instrument (pp. 49–50), with Activate, Delay and Return Gain: Edit opens the
   instrument's panel, which has no parameters, so its delay and return gain are set in its page of the Audio
   Connections.
@@ -171,7 +182,7 @@ that stops, an export that waits for a measurement, and the measurement refused 
 in the settings, favorites and measuring event; the commands, the user setting and a project whose effect isn't set up;
 exports sample by sample, also of a later range, while the project plays through the same effect, through two effects
 after one another, cancelled, with a dropout, the device closed or a new latency meanwhile and two at once; freezes and
-renders in place; those that don't need the effect; the refused previews, and exports with a device that stands, and one
+renders in place; those that don't need the effect; a preview cancelled, and those that don't need the effect; exports with a device that stands, and one
 with a device that runs by its own clock; and favorites. `tests/inserts_ui_tests.cpp`: the insert effect selector
 listing external effects, also as favorites, and inserting one; the control panel's values, a drag, Measure Delay with
 its errors, and an effect that isn't set up. `tests/audioconnections_ui_tests.cpp`: the External Effects page, its MIDI
@@ -184,8 +195,11 @@ and an instrument the project misses with Connect External Instrument, which goe
 `tests/externalinstruments_tests.cpp`: the track's MIDI arriving at the MIDI device's output port, the return sample by
 sample in line with another track, delay, return gain and a new device latency while in use; the settings, the user
 setting on another engine and a project whose instrument isn't set up; an export with the instrument's return and MIDI,
-one with two instruments whose notes arrive in time order, a freeze, a cancelled export that ends its note, and the
-refused preview; an instrument's settings kept as a favorite, recalled over its settings and when it isn't set up, and
+one with two instruments whose notes arrive in time order, a freeze, a cancelled export that ends its note, a preview,
+one whose project was closed meanwhile, and the one that Close Project waits for; the notes that MIDI tracks play into
+the instrument's device by a port, a device and a MIDI send, each once, in exports of the mix, of the track and of its
+complete signal path, in render in place and in a freeze, which go to their end and lock them, and not with the
+instrument's track soloed; an instrument's settings kept as a favorite, recalled over its settings and when it isn't set up, and
 the favorite in another engine; and an export's MIDI clock and MTC to a destination that the hardware plays through,
 across a tempo change, with the project playing elsewhere meanwhile and the live engine's clock off the port, and the
 Stop of a cancelled export and of one whose device stops. `tests/addtrack_tests.cpp`: the Instrument list offering the

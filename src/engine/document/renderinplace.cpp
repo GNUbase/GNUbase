@@ -242,8 +242,8 @@ namespace gnubase::engine
 			return result;
 		}
 
-		// What the render of one channel plays: the project, with what plays into its external instrument's hardware past
-		// its track (playThroughInstruments), and without solo.
+		// What the render of one channel plays: the project, with what plays into its external instrument's hardware
+		// past its track (playThroughInstruments), and without solo.
 		struct RenderedProject
 		{
 			std::optional<Project> routed; // none if nothing does
@@ -691,8 +691,8 @@ namespace gnubase::engine
 		return ports;
 	}
 
-	bool playThroughInstruments(Project& project, const std::vector<ObjectId>& objects, const HardwarePorts& ports,
-		const RenderSnapshot* live)
+	bool playThroughInstruments(
+		Project& project, const std::vector<ObjectId>& objects, const HardwarePorts& ports, const RenderSnapshot* live)
 	{
 		const auto quiet = [live](ObjectId channel)
 		{
@@ -1617,8 +1617,7 @@ namespace gnubase::engine
 								"move it before the fader or render the complete signal path");
 					}
 					played.push_back(renderedProject(project, m_snapshots.latest(), {track.channel}, ports));
-					const RenderSnapshot& snapshot =
-						played.back().own ? *played.back().own->snapshot : *plain.snapshot;
+					const RenderSnapshot& snapshot = played.back().own ? *played.back().own->snapshot : *plain.snapshot;
 					// The complete signal path goes through the mute; the render solos the track alone, so another
 					// track's solo doesn't silence it there.
 					const auto render = std::find_if(snapshot.channels.begin(), snapshot.channels.end(),

@@ -40,7 +40,7 @@ namespace gnubase::engine
 		constexpr const char* g_trackPresets = "Track Presets";  // in the settings folder, with their samples
 		constexpr const char* g_recentKey = "project.recent";
 		constexpr size_t g_recentCount = 10;
-		constexpr double g_previewSeconds = 5.0;                         // a project preview's (reference manual p. 132)
+		constexpr double g_previewSeconds = 5.0;                        // a project preview's (reference manual p. 132)
 		constexpr auto g_closingPreviewWait = std::chrono::seconds(30); // how long project.close waits for one
 
 		void require(bool condition, const std::string& message)
@@ -74,8 +74,7 @@ namespace gnubase::engine
 			void missingFile(const std::string& /*path*/) override {}
 
 		private:
-			std::chrono::steady_clock::time_point m_deadline =
-				std::chrono::steady_clock::now() + g_closingPreviewWait;
+			std::chrono::steady_clock::time_point m_deadline = std::chrono::steady_clock::now() + g_closingPreviewWait;
 		};
 
 		// The preview that a render through external hardware wrote.

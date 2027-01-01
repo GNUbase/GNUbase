@@ -277,8 +277,8 @@ namespace gnubase::engine
 
 		// Command thread: the project's preview (reference manual pp. 132-133). renderPreview renders the main mix
 		// offline for seconds seconds from start samples, or from a middle section of the project without one, on the
-		// timeline also in arranger mode, and fails without a device, a stereo main mix or audio to play. previewWork is
-		// the work of a job that renders it in real time through the external effects and instruments on the way, or
+		// timeline also in arranger mode, and fails without a device, a stereo main mix or audio to play. previewWork
+		// is the work of a job that renders it in real time through the external effects and instruments on the way, or
 		// empty without any: it returns the path of its file, which goes with the work; project is the project's JSON.
 		// With waiting the command thread runs it, so the device has to play by its own clock. playPreview
 		// plays samples at sampleRate, named as file, on the device's first two outputs, replacing what played;
@@ -912,8 +912,8 @@ namespace gnubase::engine
 		// device can't play it. project, its JSON, names the slot (mixdown.cpp).
 		void requireHardware(const RenderSnapshot& snapshot, const Json& project, const std::vector<ObjectId>& objects,
 			const std::string& point) const;
-		// Command thread: the project, with what plays into the MIDI devices of the external instruments that a render of
-		// channels holds as the render plays it (playThroughInstruments), or null if nothing does. document: project
+		// Command thread: the project, with what plays into the MIDI devices of the external instruments that a render
+		// of channels holds as the render plays it (playThroughInstruments), or null if nothing does. document: project
 		// parsed already, or null (mixdown.cpp).
 		std::shared_ptr<const Project> throughInstruments(const Json& project, const std::vector<ObjectId>& channels,
 			const std::shared_ptr<const Project>& document) const;

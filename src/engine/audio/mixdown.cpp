@@ -1847,8 +1847,7 @@ namespace gnubase::engine
 		const std::vector<ObjectId>& channels, const std::shared_ptr<const Project>& document) const
 	{
 		const RenderSnapshot& live = m_snapshots.latest();
-		if (std::none_of(live.channels.begin(), live.channels.end(),
-				[](const RenderChannel& channel)
+		if (std::none_of(live.channels.begin(), live.channels.end(), [](const RenderChannel& channel)
 				{ return channel.instrumentSlot && externalInstrumentName(channel.instrumentSlot->plugin); }))
 			return nullptr;
 		Project routed = document ? *document : parsedProject(project, live);
@@ -1869,9 +1868,9 @@ namespace gnubase::engine
 			"the preview plays through external hardware in real time: start the device");
 		const auto folder = std::make_shared<RenderFolder>("preview");
 		return [folder,
-				   work = mixdownWork({{"folder", folder->path()}, {"name", "preview"}, {"channels", {range.bus}},
-										  {"start", range.from}, {"end", range.from + range.length},
-										  {"sampleFormat", "float32"}},
+				   work = mixdownWork(
+					   {{"folder", folder->path()}, {"name", "preview"}, {"channels", {range.bus}},
+						   {"start", range.from}, {"end", range.from + range.length}, {"sampleFormat", "float32"}},
 					   project)](JobContext& job) { return Json{{"path", work(job).at("files").at(0).at("path")}}; };
 	}
 
@@ -2253,8 +2252,8 @@ namespace gnubase::engine
 		const RenderSnapshot& live = m_snapshots.latest();
 		for (MixdownRender& render : renders)
 			render.request = mixdownRequest(render.request, project);
-		// What plays into the MIDI devices of the external instruments on the way is in the files too: in the renders of
-		// whole channels here, and in those of a complete signal path in the job.
+		// What plays into the MIDI devices of the external instruments on the way is in the files too: in the renders
+		// of whole channels here, and in those of a complete signal path in the job.
 		const HardwarePorts ports =
 			hardwarePorts(m_settings.value("audio.externalInstruments"), m_settings.value("midi.devices"));
 		std::shared_ptr<const Project> routed;

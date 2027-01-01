@@ -620,8 +620,8 @@ namespace gnubase::engine
 
 		// The project's preview (reference manual pp. 132-133): project.createPreview renders it through the audio
 		// engine, offline, or in real time as a job's work where external hardware is on the way (AudioEngine::
-		// previewWork, empty for none; waiting: the command thread runs it), project.save writes it into the project file and project.playPreview plays one from a file
-		// without opening its project. The audio engine wires these.
+		// previewWork, empty for none; waiting: the command thread runs it), project.save writes it into the project
+		// file and project.playPreview plays one from a file without opening its project. The audio engine wires these.
 		struct PreviewPlayback
 		{
 			std::function<void(std::vector<float> samples, int channels, double sampleRate, std::string file)> play;

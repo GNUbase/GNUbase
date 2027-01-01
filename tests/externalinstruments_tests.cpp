@@ -463,8 +463,7 @@ TEST_CASE(
 	CHECK(run(client, "externalInstrument.list").at("instruments").at(0).at("midiDevice").get<std::string>().empty());
 }
 
-TEST_CASE(
-	"exports, freezes and previews play an external instrument and have its return", "[integration]")
+TEST_CASE("exports, freezes and previews play an external instrument and have its return", "[integration]")
 {
 	Rig rig;
 	Client& client = rig.client;
@@ -642,7 +641,7 @@ TEST_CASE("renders of an external instrument hold what MIDI tracks play into its
 	addMidiTrack(67, {{"output", instrument}});           // through the instrument's track
 	addMidiTrack(68,
 		{{"midiPort", "dummy/out/Second"},
-			{"midiSends", {{"slots", {{{"effect", "transformer"}, {"port", "dummy/out/Synth"}}}}}}});
+			{"midiSends", {{"slots", {{{"effect", "transformer"}, {"output", "dummy/out/Synth"}}}}}}});
 
 	// How often Synth got the note-on of each pitch from 60 to 68, once the last note ended there.
 	const auto notes = [&rig]
@@ -692,12 +691,15 @@ TEST_CASE("renders of an external instrument hold what MIDI tracks play into its
 		run(client, "history.undo");
 		waitForInstrument(client, instrument);
 	}
-	const Json frozen = rig.drive(run(client, "track.freeze", {{"tracks", {track}}, {"tail", 0}}).at("job"));
-	CHECK(frozen.at("result").at("tracks").at(0).at("frozen").at("length") == 10000);
+	rig.drive(run(client, "track.freeze", {{"tracks", {track}}, {"tail", 0}}).at("job"));
 	CHECK(notes() == all);
+	const Json project = run(client, "project.get");
+	for (const Json& each : project.at("tracks"))
+		if (each.at("id") == track)
+			CHECK(each.at("frozen").at("length") == 10000);
 
 	// The project itself still plays to the devices it names.
-	for (const Json& channel : run(client, "project.get").at("channels"))
+	for (const Json& channel : project.at("channels"))
 		if (channel.at("id") == toPort)
 			CHECK(channel.at("midiPort") == "dummy/out/Synth");
 }
