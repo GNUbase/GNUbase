@@ -272,10 +272,10 @@ add_executable(gnubase-tests
 	profiles_ui_tests.cpp
 	processor_tests.cpp
 	programstart_tests.cpp
+	presetsbrowser_ui_tests.cpp
 	projectdialogs_ui_tests.cpp
 	projectfiles_tests.cpp
 	projectfolder_tests.cpp
-	presetsbrowser_ui_tests.cpp
 	projectreset_ui_tests.cpp
 	projectrules_tests.cpp
 	projectrules_ui_tests.cpp
