@@ -307,6 +307,9 @@ TEST_CASE("the converter's panel changes its settings, one undo step per click",
 	REQUIRE(app.waitUntil([&] { return converterJson(app, chosen.channel).at("gain").get<double>() != 0.0; }));
 	CHECK(converterJson(app, chosen.channel).at("gain").get<double>() == Approx(dragged).margin(0.01));
 	CHECK(history() == before + 1);
+	// The step is the one the string table names (#52, docs/features/localization.md).
+	CHECK(app.call("history.get").at("steps").back().at("action").get<std::string>() ==
+		app.appUi().strings().text("undo.changeFormatConverter"));
 
 	// Reset Parameters (p. 835) is Alt/Opt-click, one undo step that puts every setting back to its default.
 	before = history();
