@@ -664,18 +664,18 @@ TEST_CASE("the chord editor defines chords with its buttons and the Chord Assist
 	CHECK(window.app.waitUntil([&] { return window.events()[1].at("chord") == "F"; }));
 	CHECK(window.app.waitUntil([&] { return window.hasClass(f, "recent"); }));
 
-	// Common Notes asks how many: Am shares two notes with C, F one.
-	const std::string am = "#chord-editor-content .chord-suggestion[chord=Am]";
+	// Common Notes asks how many: Gm shares two notes with the Cm7 before the event, F one.
+	const std::string gm = "#chord-editor-content .chord-suggestion[chord=Gm]";
 	const std::string common = "#chord-editor-commonNotes";
 	CHECK(window.hasClass(common, "hidden"));
 	window.choose("#chord-editor-algorithm", "Down");
 	REQUIRE(window.app.waitUntil([&] { return !window.hasClass(common, "hidden") && window.elements(f).empty(); }));
-	CHECK(window.elements(am).size() == 1);
+	CHECK(window.elements(gm).size() == 1);
 	window.click(common, 2);
 	window.type("1");
-	CHECK(window.app.waitUntil([&] { return window.elements(f).size() == 1 && window.elements(am).empty(); }));
+	CHECK(window.app.waitUntil([&] { return window.elements(f).size() == 1 && window.elements(gm).empty(); }));
 	window.choose("#chord-editor-algorithm", "Up");
-	REQUIRE(window.app.waitUntil([&] { return window.hasClass(common, "hidden") && window.elements(am).size() == 1; }));
+	REQUIRE(window.app.waitUntil([&] { return window.hasClass(common, "hidden") && window.elements(gm).size() == 1; }));
 
 	// Between two chords, the List assistant can suggest what leads to the next one too.
 	window.call("chord.set", {{"events", {{{"event", first}, {"chord", "C"}}}}});
