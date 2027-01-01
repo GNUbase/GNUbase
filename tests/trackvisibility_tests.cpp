@@ -1066,7 +1066,7 @@ TEST_CASE(
 	// A position marker has the same position and end: it counts as one sample long, so its track shows when the
 	// cursor sits exactly on it, where a jump to a marker leaves it, and when a locator does.
 	const auto rate = f.call("project.get").at("sampleRate").get<double>();
-	const int64_t left = static_cast<int64_t>(rate * 50);
+	const auto left = static_cast<int64_t>(rate * 50);
 	const auto pointMarker = [&f](int64_t position)
 	{
 		const uint64_t track =
