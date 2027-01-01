@@ -212,12 +212,15 @@ namespace gnubase::engine
 		// Renders what the event plays of its clip, warped as it plays and with the clip's fades where playback puts
 		// them (warpedClipEdges), into a 32-bit float WAV file.
 		AudioFileInfo renderWarped(const MediaFile& media, const Clip& clip, std::vector<dsp::WarpPoint> map,
-			const dsp::StretchAlgorithm& algorithm, const std::vector<dsp::PitchPoint>& pitch, const fs::path& path)
+			const dsp::StretchAlgorithm& algorithm, const std::vector<dsp::PitchPoint>& pitch,
+			const std::vector<dsp::FormantPoint>& formants, const std::vector<dsp::GainPoint>& gains,
+			const fs::path& path)
 		{
 			const WarpedClipEdges edges = warpedClipEdges(clip, media.length, map);
 			const GainRamp fadeIn{edges.start, edges.fadeInEnd, clip.fadeIn, false};
 			const GainRamp fadeOut{edges.fadeOutStart, edges.end, clip.fadeOut, true};
-			dsp::WarpReader reader(AudioFileReader::open(media.path), std::move(map), algorithm, pitch);
+			dsp::WarpReader reader(
+				AudioFileReader::open(media.path), std::move(map), algorithm, pitch, 0, formants, gains);
 			const AudioFileInfo& info = reader.info();
 			fs::create_directories(path.parent_path());
 			WriteOptions options;
@@ -1359,8 +1362,10 @@ namespace gnubase::engine
 						});
 					try
 					{
-						const AudioFileInfo info = renderWarped(
-							mediaOf(project, source), source, map, algorithm, withPitchEdits(played, map, {}), path);
+						const MediaFile& sourceMedia = mediaOf(project, source);
+						const AudioFileInfo info = renderWarped(sourceMedia, source, map, algorithm,
+							withPitchEdits(played, map, {}), withFormantEdits(played, map),
+							withGainEdits(played, map, sourceMedia.sampleRate), path);
 						file = {project.newId(), path.u8string(), info.sampleRate, info.channels, info.frames,
 							std::nullopt};
 					}

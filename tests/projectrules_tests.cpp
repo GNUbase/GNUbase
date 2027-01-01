@@ -220,6 +220,18 @@ TEST_CASE("project rules as JSON: factory presets round-trip, and wrong rules ar
 	CHECK_THAT(
 		refused(rules({filter("property", "propertyIsSet", "isPurple")}, "select")), ContainsSubstring("no property"));
 	CHECK_THAT(refused(rules({filter("position", "less", "x")}, "select")), ContainsSubstring("must be a number"));
+	// The conditions that need the transport are for positions, and the time base for positions and lengths.
+	CHECK_THAT(refused(rules({filter("length", "insideCycle", 0)}, "select")), ContainsSubstring("no condition"));
+	Json inSeconds = filter("position", "equal", 0.5);
+	inSeconds["timeBase"] = "seconds";
+	const ProjectRules timed = projectRulesFromJson(rules({inSeconds}, "select"));
+	REQUIRE(timed.filters.size() == 1);
+	CHECK(timed.filters[0].timeBase == midi::LogicalTimeBase::Seconds);
+	CHECK(toJson(timed).at("filters").at(0).at("timeBase") == "seconds");
+	Json nameInSeconds = filter("name", "equal", "x");
+	nameInSeconds["timeBase"] = "seconds";
+	CHECK_THAT(refused(rules({nameInSeconds}, "select")),
+		ContainsSubstring("time base is for the position and the length only"));
 	Json open = filter("containerType", "equal", "part");
 	open["open"] = 1;
 	CHECK_THAT(refused(rules({open}, "select")), ContainsSubstring("not closed"));
@@ -329,6 +341,141 @@ TEST_CASE("project.findByRules finds tracks, parts and events", "[integration]")
 	CHECK_THAT(reject(f.client, "project.findByRules", {{"preset", "Nope"}}),
 		ContainsSubstring("no project rule preset Nope"));
 	CHECK_THAT(reject(f.client, "project.findByRules", Json::object()), ContainsSubstring("rules or preset"));
+}
+
+TEST_CASE("project rules read positions by the transport and in other time bases", "[integration]")
+{
+	// 120 BPM at 48 kHz: a quarter note (480 ticks) is half a second, 24000 samples and 12.5 frames. The parts are at
+	// a quarter note and at two, and the cycle marker runs from the first to the second.
+	Fixture f;
+	using Ids = std::vector<ObjectId>;
+	const auto found = [&f](const Json& line, Json extra = Json::object())
+	{
+		extra["rules"] = rules({filter("containerType", "equal", "part"), line}, "select");
+		return f.find(extra).at("events").get<Ids>();
+	};
+	const auto inBase = [](const char* condition, double p1, double p2, const char* base)
+	{
+		Json line = filter("position", condition, p1, p2);
+		line["timeBase"] = base;
+		return line;
+	};
+
+	SECTION("a time base other than ticks")
+	{
+		CHECK(found(inBase("equal", 0.5, 0, "seconds")) == Ids{f.full});
+		CHECK(found(inBase("equal", 24000, 0, "samples")) == Ids{f.full});
+		CHECK(found(inBase("equal", 12.5, 0, "frames")) == Ids{f.full});
+		CHECK(found(inBase("insideRange", 0.4, 0.6, "seconds")) == Ids{f.full});
+		CHECK(found(inBase("insideRange", 0.6, 0.7, "seconds")).empty());
+		// Lengths are read in the base too: the parts are a quarter note long.
+		Json length = filter("length", "equal", 0.5);
+		length["timeBase"] = "seconds";
+		CHECK(found(length) == Ids{f.full, f.empty});
+	}
+
+	SECTION("bar ranges")
+	{
+		// 4/4: the parts are on the second and third beats of the first bar, at 480 and 960 ticks into it.
+		CHECK(found(filter("position", "insideBarRange", 480, 480)) == Ids{f.full});
+		CHECK(found(filter("position", "insideBarRange", 960, 960)) == Ids{f.empty});
+		CHECK(found(filter("position", "outsideBarRange", 480, 480)) == Ids{f.empty});
+	}
+
+	SECTION("the cursor")
+	{
+		run(f.client, "transport.locate", {{"position", 24000}});
+		CHECK(found(filter("position", "beforeCursor", 0)).empty());
+		CHECK(found(filter("position", "beyondCursor", 0)) == Ids{f.empty});
+	}
+
+	SECTION("the locators")
+	{
+		run(f.client, "transport.set", {{"left", 24000}, {"right", 48000}});
+		CHECK(found(filter("position", "insideCycle", 0)) == Ids{f.full});
+		CHECK(found(filter("position", "outsideCycle", 0)) == Ids{f.empty});
+		CHECK(found(filter("position", "exactlyMatchingCycle", 0)) == Ids{f.full});
+	}
+
+	SECTION("the cycle marker the command names")
+	{
+		CHECK(found(filter("position", "insideSelectedMarker", 0)).empty());
+		const Json withMarker = filter("position", "insideSelectedMarker", 0);
+		CHECK(found(withMarker, {{"marker", f.marker}}) == Ids{f.full});
+		// Only a cycle marker has a zone.
+		const ObjectId position = run(
+			f.client, "marker.add", {{"type", "position"}, {"track", f.markers}, {"position", 0}, {"name", "Start"}})
+									  .at("marker")
+									  .at("id")
+									  .get<ObjectId>();
+		CHECK(found(withMarker, {{"marker", position}}).empty());
+	}
+
+	SECTION("a tempo that puts the positions between samples")
+	{
+		// 137 BPM at 48 kHz: a quarter note is 21021.8978 samples, so the part at 480 lies at 21021.898, which the
+		// cursor, the locators and the marker that sit there round to 21022, as TempoMap::toSamples does; the part's
+		// end, at 960, is at 42043.796, which is 42044.
+		run(f.client, "project.set", {{"tempo", 137.0}});
+		run(f.client, "transport.locate", {{"position", 21022}});
+		CHECK(found(filter("position", "beforeCursor", 0)).empty());
+		CHECK(found(filter("position", "beyondCursor", 0)) == Ids{f.empty});
+		run(f.client, "transport.set", {{"left", 21022}, {"right", 42044}});
+		CHECK(found(filter("position", "insideCycle", 0)) == Ids{f.full});
+		CHECK(found(filter("position", "outsideCycle", 0)) == Ids{f.empty});
+		CHECK(found(filter("position", "exactlyMatchingCycle", 0)) == Ids{f.full});
+		CHECK(found(filter("position", "insideSelectedMarker", 0), {{"marker", f.marker}}) == Ids{f.full});
+	}
+
+	SECTION("an audio event between the grid's lines keeps its exact position")
+	{
+		// A track in linear time: its event at 24001 samples lies 6.695 ticks of 480 to a quarter note in, which
+		// rounding the position to a tick would move a sample back, to 24000.
+		const ObjectId linear = f.add({{"type", "audio"}, {"timeBase", "linear"}, {"name", "Linear"}});
+		const Json media = run(f.client, "media.add",
+			{{"path", "offGrid.wav"}, {"sampleRate", 48000}, {"channels", 1}, {"length", 480000}})
+							   .at("media");
+		const ObjectId clip =
+			run(f.client, "clip.add", {{"media", media.at("id")}}).at("clip").at("id").get<ObjectId>();
+		const ObjectId event =
+			run(f.client, "audioEvent.add", {{"track", linear}, {"clip", clip}, {"position", 24001}, {"length", 24000}})
+				.at("event")
+				.at("id")
+				.get<ObjectId>();
+		const auto events = [&f](const Json& line)
+		{
+			return f
+				.find({{"rules",
+					rules({filter("mediaType", "equal", "audio"), filter("containerType", "equal", "event"), line},
+						"select")}})
+				.at("events")
+				.get<Ids>();
+		};
+		CHECK(events(inBase("equal", 24001, 0, "samples")) == Ids{event});
+		CHECK(events(inBase("equal", 24000, 0, "samples")).empty());
+		// In ticks the position is the whole tick, as the rule editor shows it: the event is 480 ticks into the first
+		// bar, a fifth of a tick in.
+		CHECK(events(filter("position", "insideBarRange", 480, 480)) == Ids{event});
+	}
+
+	SECTION("a length converts from where the element starts")
+	{
+		// The tempo stays 120 BPM for a bar and is 60 BPM from there on: the part at 1920, a bar in, starts at 2 s
+		// and its quarter note lasts a second there, while a quarter note of its own lasts half a second. Converting
+		// the length alone would count from the project's start.
+		run(f.client, "project.set", {{"tempoTrackActive", true}});
+		run(f.client, "tempo.add", {{"position", 4 * g_beatTicks}, {"bpm", 60.0}, {"ramp", false}});
+		const ObjectId later = f.part(4, "Later");
+		Json seconds = filter("length", "equal", 1.0);
+		seconds["timeBase"] = "seconds";
+		CHECK(found(seconds) == Ids{later});
+		Json half = filter("length", "equal", 0.5);
+		half["timeBase"] = "seconds";
+		CHECK(found(half) == Ids{f.full, f.empty});
+		Json samples = filter("length", "equal", 48000);
+		samples["timeBase"] = "samples";
+		CHECK(found(samples) == Ids{later});
+	}
 }
 
 TEST_CASE("project.applyRules transforms and deletes in one undo step", "[integration]")

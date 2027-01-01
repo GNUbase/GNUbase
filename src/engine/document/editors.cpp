@@ -135,6 +135,9 @@ namespace gnubase::engine
 			bool showExpression = false;
 			bool expressionDoubleClick = false;
 			std::string expressionType = "tuning";
+			// The expression editor's One-Shot Mode and Horizontal Snap controls (p. 1309).
+			bool expressionOneShot = false;
+			bool expressionHorizontalSnap = false;
 		};
 
 		using Views = std::map<std::string, EditorView>;
@@ -562,8 +565,10 @@ namespace gnubase::engine
 				{"collapsedGroups", view.collapsedGroups}, {"autoSelectControllers", view.autoSelectControllers},
 				{"controllerSelection", controllerSelection}, {"eventSelection", view.eventSelection},
 				{"showExpression", view.showExpression}, {"expressionDoubleClick", view.expressionDoubleClick},
-				{"expressionType", view.expressionType}, {"noteExpressions", pluginExpressions(project, view)},
-				{"acousticFeedback", view.acousticFeedback}, {"snap", view.snap}, {"eventColors", view.eventColors},
+				{"expressionType", view.expressionType}, {"expressionOneShot", view.expressionOneShot},
+				{"expressionHorizontalSnap", view.expressionHorizontalSnap},
+				{"noteExpressions", pluginExpressions(project, view)}, {"acousticFeedback", view.acousticFeedback},
+				{"snap", view.snap}, {"eventColors", view.eventColors},
 				{"indicateTranspositions", view.indicateTranspositions},
 				{"transpositions", transpositions(project, view)}, {"showFilters", view.showFilters},
 				{"showValueDisplay", view.showValueDisplay}, {"showStatusLine", view.showStatusLine},
@@ -1009,7 +1014,8 @@ namespace gnubase::engine
 			{"soloEditor", boolean}, {"soloEditorMode", soloModeSchema}, {"recordInEditor", boolean},
 			{"trackLoop", boolean}, {"trackLoopStart", loopSchema}, {"trackLoopEnd", loopSchema},
 			{"showNoteLength", boolean}, {"gridType", gridTypeSchema}, {"showExpression", boolean},
-			{"expressionDoubleClick", boolean}, {"expressionType", expressionType},
+			{"expressionDoubleClick", boolean}, {"expressionType", expressionType}, {"expressionOneShot", boolean},
+			{"expressionHorizontalSnap", boolean},
 			{"noteExpressions", {{"type", "array"}, {"items", noteExpressionSchema()}}}, {"acousticFeedback", boolean},
 			{"snap", boolean}, {"eventColors", eventColorsSchema}, {"indicateTranspositions", boolean},
 			{"showFilters", boolean}, {"showValueDisplay", boolean}, {"showStatusLine", boolean},
@@ -1027,10 +1033,10 @@ namespace gnubase::engine
 					"soundNames", "soloInstrument", "soloEditor", "soloEditorMode", "recordInEditor", "trackLoop",
 					"trackLoopStart", "trackLoopEnd", "showNoteLength", "gridType", "lanes", "showLanes",
 					"soundSlotsLane", "collapsedGroups", "autoSelectControllers", "controllerSelection",
-					"eventSelection", "showExpression", "expressionDoubleClick", "expressionType", "noteExpressions",
-					"acousticFeedback", "snap", "eventColors", "indicateTranspositions", "transpositions",
-					"showFilters", "showValueDisplay", "showStatusLine", "timeFormat", "lanesHeight",
-					"showPartBorders"}}};
+					"eventSelection", "showExpression", "expressionDoubleClick", "expressionType", "expressionOneShot",
+					"expressionHorizontalSnap", "noteExpressions", "acousticFeedback", "snap", "eventColors",
+					"indicateTranspositions", "transpositions", "showFilters", "showValueDisplay", "showStatusLine",
+					"timeFormat", "lanesHeight", "showPartBorders"}}};
 		viewSchema["properties"].update(keyEditorSchema);
 		viewSchema["properties"]["soundsInUse"] = {{"type", {"array", "null"}}, {"items", idSchema}};
 		const Json integer = {{"type", "integer"}};
@@ -1121,7 +1127,10 @@ namespace gnubase::engine
 			"the expression it edits: volume, pan, tuning, vibrato, expression, brightness, pressure, pitchBend, "
 			"aftertouch, polyPressure, a MIDI controller cc0 to cc127, or plugin<id> for a plugin's own expression "
 			"that noteExpressions lists. noteExpressions lists the own expressions of the instruments of the view's "
-			"tracks, with their names and ranges (#1516). "
+			"tracks, with their names and ranges (#1516). expressionOneShot turns One-Shot Mode on (p. 1309): a click "
+			"with the draw tool sets a fixed value at the note's start instead of drawing a curve, and it is always on "
+			"for an expression that the plugin marks one-shot only. expressionHorizontalSnap turns Horizontal Snap on "
+			"(p. 1309): horizontal edits of points snap to the editor's grid. "
 			"acousticFeedback: the editor plays a note while it is moved or drawn, and a note whose velocity the "
 			"velocity lane edits (pp. 1192, 1259). snap (p. 1141, on at first): editing notes and controller events "
 			"in the key and drum editor snaps to their grid; it is the editor's own, not the project window's "
@@ -1273,7 +1282,8 @@ namespace gnubase::engine
 					{"showLanes", boolean}, {"soundSlotsLane", boolean}, {"collapsedGroups", groupsSchema},
 					{"autoSelectControllers", boolean}, {"controllerSelection", controllerSelectionSchema},
 					{"eventSelection", idsSchema}, {"showExpression", boolean}, {"expressionDoubleClick", boolean},
-					{"expressionType", expressionType}, {"acousticFeedback", boolean}, {"snap", boolean},
+					{"expressionType", expressionType}, {"expressionOneShot", boolean},
+					{"expressionHorizontalSnap", boolean}, {"acousticFeedback", boolean}, {"snap", boolean},
 					{"eventColors", eventColorsSchema}, {"indicateTranspositions", boolean}, {"showFilters", boolean},
 					{"showValueDisplay", boolean}, {"showStatusLine", boolean}, {"timeFormat", timeFormatSchema},
 					{"lanesHeight", lanesHeightSchema}, {"showPartBorders", boolean}}),
@@ -1489,6 +1499,9 @@ namespace gnubase::engine
 				view.gridType = parameters.value("gridType", view.gridType);
 				view.showExpression = parameters.value("showExpression", view.showExpression);
 				view.expressionDoubleClick = parameters.value("expressionDoubleClick", view.expressionDoubleClick);
+				view.expressionOneShot = parameters.value("expressionOneShot", view.expressionOneShot);
+				view.expressionHorizontalSnap =
+					parameters.value("expressionHorizontalSnap", view.expressionHorizontalSnap);
 				if (parameters.contains("expressionType"))
 				{
 					const std::string type = parameters.at("expressionType").get<std::string>();
