@@ -235,11 +235,6 @@ namespace gnubase::ui
 			keys.emplace_back("Mod+Num" + std::to_string(number), "marker.put", Json{{"number", number}});
 		for (int number = 1; number <= 9; ++number)
 			keys.emplace_back("Shift+Num" + std::to_string(number), "marker.setLocators", Json{{"number", number}});
-		// The key commands for the first eight track visibility configurations (reference manual pp. 455-457):
-		// Move Configuration to Position moves a configuration into their reach.
-		for (int position = 1; position <= 8; ++position)
-			keys.emplace_back("Mod+Alt+" + std::to_string(position), "trackVisibility.set",
-				Json{{"configurationPosition", position}});
 		return keys;
 	}
 
@@ -435,6 +430,11 @@ namespace gnubase::ui
 					 std::pair{"latch", "Sets the automation write mode to Auto-Latch."},
 					 std::pair{"crossover", "Sets the automation write mode to Cross-Over."}})
 				add(set->first, Json{{"writeMode", mode}}, description);
+		// The configurations at the first eight positions (p. 455) have no keys of their own: Mod+Alt with a digit
+		// types a character on many keyboards, so the user gives them some.
+		if (const auto set = m_engineCommands.find("trackVisibility.set"); set != m_engineCommands.end())
+			for (int position = 1; position <= 8; ++position)
+				add(set->first, Json{{"configurationPosition", position}}, set->second.description);
 		std::stable_sort(found.begin(), found.end(), [](const Json& a, const Json& b)
 			{ return a.at("command").get<std::string>() < b.at("command").get<std::string>(); });
 		return found;

@@ -318,6 +318,12 @@ TEST_CASE("the key commands list every command a key can run with its default ke
 	// Lock Record and Unlock Record (p. 356) too (#645).
 	CHECK(entryOf(commands, "transport.set", {{"lockRecord", true}}).at("keys") == Json::array());
 	CHECK(entryOf(commands, "transport.set", {{"lockRecord", false}}).at("keys") == Json::array());
+	// The track visibility configurations at the first eight positions have none either (p. 455): Mod+Alt with a digit
+	// types a character on many keyboards.
+	for (int position = 1; position <= 8; ++position)
+		CHECK(entryOf(commands, "trackVisibility.set", {{"configurationPosition", position}}).at("keys") ==
+			Json::array());
+	CHECK(entryOf(commands, "trackVisibility.set", {{"configurationPosition", 9}}).is_null());
 	// Save Mixer Snapshot runs without parameters and is listed without keys (pp. 451-453). Recall Snapshot 1 to 10
 	// are UI commands of the app (mixer.recallSnapshot1 to mixer.recallSnapshot10), which ask before deleting plug-in
 	// automation, so the engine's mixer.recallSnapshot with a number isn't listed here.
