@@ -82,8 +82,9 @@ namespace gnubase::ui
 		void onWaiting(std::function<void()> handler) override { m_onWaiting = std::move(handler); }
 		std::optional<WindowEvent> nextEvent(std::optional<std::chrono::milliseconds> timeout) override;
 		void wake() override;
-		// The display server is gone: the next event is DisplayLost, once. From any thread; on Linux the watch of the
-		// server's connection (ui/displaywatch.h) calls it.
+		// The display server is gone: the next event is DisplayLost, once, and no others but Wake follow, as nothing
+		// asks SDL for events any more. From any thread; on Linux the watch of the server's connection
+		// (ui/displaywatch.h) calls it.
 		void displayLost();
 		// On Linux, runs rescue on a thread of its own if the windows still exist this long after the display server
 		// went away, since the UI thread may wait for the server forever in the graphics driver. Call it once a window
@@ -125,10 +126,13 @@ namespace gnubase::ui
 #ifdef __linux__
 		// Watches the connection to the display server that SDL's windows use, from the first window on.
 		void watchDisplay(SDL_Window* window);
-		std::unique_ptr<DisplayWatch> m_displayWatch; // or null, as with the offscreen driver
 #endif
 		std::atomic<bool> m_displayLost = false;
 		bool m_displayLostTold = false; // nextEvent has returned DisplayLost
+#ifdef __linux__
+		std::unique_ptr<DisplayWatch> m_displayWatch; // or null, as with the offscreen driver; it calls displayLost
+		std::atomic<bool> m_watchingDisplay = false;  // m_displayWatch is there, for other threads
+#endif
 
 		// A window of the layer of the plugin editors' frames, which follows the active application and GNUbase being
 		// minimized (#69), and what the layer did with it.

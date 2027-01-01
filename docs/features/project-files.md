@@ -345,9 +345,9 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   it, so Kuhbeat does what it does on SIGTERM. A thread watches the connection's socket (`ui/displaywatch.h`), which
   the server's end closes, and the window system sends `WindowEventKind::DisplayLost`; the shell draws no more from then
   on. SDL's Wayland driver sends its own quit request then, which would ask the unsaved changes question in a window
-  that nobody sees: the window system drops it. Xlib would end the process at its next call, before anything is saved,
-  so it gets an exit handler that returns (`XSetIOErrorExitHandler`, libX11 1.7 or newer; with an older one unsaved
-  changes are lost on X11). A graphics driver may wait for the server forever in the middle of a frame, as NVIDIA's does
+  that nobody sees: the window system drops it, and asks SDL for no more events. Xlib would end the process at its next
+  call, before anything is saved, so it gets handlers that return (`XSetIOErrorHandler` and `XSetIOErrorExitHandler`,
+  the latter from libX11 1.7 on; with an older one unsaved changes are lost on X11). A graphics driver may wait for the server forever in the middle of a frame, as NVIDIA's does
   on Wayland: if the windows still exist 5 seconds later, the watch's thread ends the recording and auto saves through
   the engine API itself and ends the process (`quitWithoutUi` in `app/windowed.cpp`), with exit code 1. A plugin host's
   own connection is another one: a host that ends with the server leaves its plugins' last known states to the auto save

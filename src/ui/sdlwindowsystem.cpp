@@ -26,6 +26,7 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 
 #ifdef _WIN32
@@ -438,9 +439,6 @@ namespace gnubase::ui
 
 	SdlWindowSystem::~SdlWindowSystem()
 	{
-#ifdef __linux__
-		m_displayWatch.reset(); // it sends SDL an event
-#endif
 		restoreSignalHandlers();
 #ifdef _WIN32
 		if (m_foregroundHook != nullptr)
@@ -669,8 +667,16 @@ namespace gnubase::ui
 			constexpr const char* library = "libX11.so.6";
 			if (auto* socketOf = loadedFunction<int(void*)>(library, "XConnectionNumber"))
 				connection = socketOf(x11);
-			// Xlib ends the process when the server is gone, before anything is saved, unless this handler returns:
-			// Xlib's calls then fail or do nothing. libX11 has it since 1.7.
+			// Xlib ends the process when the server is gone, before anything is saved, unless these handlers return:
+			// Xlib's calls then fail or do nothing. libX11 has the second one since 1.7.
+			using ErrorHandler = int(void* display);
+			if (auto* setErrorHandler = loadedFunction<ErrorHandler*(ErrorHandler*)>(library, "XSetIOErrorHandler"))
+				setErrorHandler(
+					[](void* /*display*/)
+					{
+						logging::warning("The connection to the X server is broken");
+						return 0;
+					});
 			using ExitHandler = void(void* display, void* data);
 			if (auto* setExitHandler =
 					loadedFunction<void(void*, ExitHandler*, void*)>(library, "XSetIOErrorExitHandler"))
@@ -681,6 +687,7 @@ namespace gnubase::ui
 		try
 		{
 			m_displayWatch = std::make_unique<DisplayWatch>(connection, [this] { displayLost(); });
+			m_watchingDisplay = true;
 		}
 		catch (const std::system_error& error)
 		{
@@ -691,9 +698,9 @@ namespace gnubase::ui
 
 	void SdlWindowSystem::displayLost()
 	{
+		// nextEvent sees it within checkSignal.
 		if (!m_displayLost.exchange(true))
 			logging::warning("The display server is gone");
-		wake();
 	}
 
 	void SdlWindowSystem::rescueFromLostDisplay(
@@ -1402,6 +1409,14 @@ namespace gnubase::ui
 				m_displayLostTold = true;
 				return WindowEvent{WindowEventKind::DisplayLost};
 			}
+			if (m_displayLost)
+			{
+				// SDL has nothing to tell any more, and would return at once: the shell looks for posted work instead.
+				if (timeout && *timeout <= std::chrono::milliseconds(0))
+					return std::nullopt;
+				std::this_thread::sleep_for(std::chrono::milliseconds(10));
+				return WindowEvent{WindowEventKind::Wake};
+			}
 			if (g_signalQuit != 0)
 			{
 				g_signalQuit = 0;
@@ -1453,6 +1468,14 @@ namespace gnubase::ui
 
 	void SdlWindowSystem::wake()
 	{
+#ifdef __linux__
+		// SDL's X11 driver wakes its own wait through a second connection, whose loss ends the process: SDL doesn't
+		// tell which, for the handlers in watchDisplay.
+		if (m_watchingDisplay && m_displayWatch->lost())
+			displayLost();
+#endif
+		if (m_displayLost)
+			return; // nextEvent doesn't wait
 		// SDL's event queue takes events from any thread.
 		SDL_Event event{};
 		event.type = m_wakeEvent;
@@ -1490,11 +1513,11 @@ namespace gnubase::ui
 #ifdef __linux__
 		// SDL's Wayland driver asks to quit when the compositor is gone, and may notice it before the watch.
 		if (event.type == SDL_EVENT_QUIT && m_displayWatch != nullptr && m_displayWatch->lost())
-			displayLost();
+		{
+			displayLost(); // it quits without a question, which nobody would see
+			return std::nullopt;
+		}
 #endif
-		if (event.type == SDL_EVENT_QUIT && m_displayLost)
-			return std::nullopt; // DisplayLost quits, without a question that nobody would see
-
 		SDL_Window* window = SDL_GetWindowFromEvent(&event);
 		const WindowId id = window != nullptr ? SDL_GetWindowID(window) : 0;
 		switch (event.type)
