@@ -194,9 +194,11 @@ namespace gnubase::engine
 			return changed;
 		}
 
-		// The tracks with audio events, audio parts or MIDI parts that play in [from, to), in project samples, and the
-		// folders around them: what Show Tracks with Data shows (reference manual pp. 67-68). A folder shows with the
-		// tracks inside it that have data, since a hidden folder hides them.
+		// The tracks with audio events, audio parts, MIDI parts, video events or markers that play in [from, to), in
+		// project samples, and the folders around them: what Show Tracks with Data shows (reference manual pp. 67-68). A
+		// folder shows with the tracks inside it that have data, since a hidden folder hides them. The tracks that hold
+		// the project's own events — the chord, tempo, signature, transpose and arranger ones — count as without data:
+		// every track follows them, and counting them would hide them whenever the range holds none of their events.
 		std::set<ObjectId> tracksWithData(const Project& project, time::Samples from, time::Samples to)
 		{
 			std::set<ObjectId> found;
@@ -218,6 +220,10 @@ namespace gnubase::engine
 			for (const auto& [id, part] : project.midiParts)
 				add(part.track, samples(part.position),
 					samples({part.position.base, part.position.value + part.length}));
+			for (const auto& [id, event] : project.videoEvents)
+				add(event.track, samples(event.position), samples(event.end));
+			for (const auto& [id, marker] : project.markers)
+				add(marker.track, samples(marker.position), samples(marker.end));
 			std::set<ObjectId> all = found;
 			for (const ObjectId track : found)
 				for (auto up = project.trackById.find(track); up != project.trackById.end();
@@ -556,10 +562,11 @@ namespace gnubase::engine
 		model.addEdit(engine,
 			{"trackVisibility.showTracksWithData", 1,
 				"Show Tracks with Data (reference manual pp. 67-68): a track visibility agent that makes the track "
-				"list show only the tracks with audio events, audio parts or MIDI parts, and the folders around "
-				"them, and hides the other tracks. range: all (default), cursor (the events or parts at the project "
-				"cursor) or locators (those between the left and right locators). Tracks of other kinds, such as "
-				"marker or tempo tracks, hold none of these and hide too. A visibility change as trackVisibility.set "
+				"list show only the tracks with audio events, audio parts, MIDI parts, video events or markers, and "
+				"the folders around them, and hides the other tracks. range: all (default), cursor (the events, parts "
+				"or markers at the project cursor) or locators (those between the left and right locators). Tracks of "
+				"other kinds, such as chord, tempo, signature, transpose or arranger tracks, hold the project's own "
+				"events rather than their own and hide too. A visibility change as trackVisibility.set "
 				"makes one, for Undo Visibility Change; emits trackVisibility.changed, and mixer.changed for the "
 				"mixers that follow. A visibility the project has already changes nothing: no event, and the project "
 				"doesn't count as modified.",

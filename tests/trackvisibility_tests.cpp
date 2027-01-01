@@ -3,6 +3,7 @@
 // (trackVisibility.get, trackVisibility.set), the visibility configurations, and the mixers that follow it.
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "testutils/moviefiles.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -1026,9 +1027,11 @@ TEST_CASE("Undo and Redo Visibility Change take the track list back and forward"
 	CHECK(undone == 10);
 }
 
-// Show Tracks with Data (reference manual pp. 67-68): the track visibility agent that shows the tracks with events or
-// parts in a range, the folders around them, and hides the other tracks. Each is a visibility change.
-TEST_CASE("the tracks with data agent shows the tracks with events or parts and hides the others", "[unit]")
+// Show Tracks with Data (reference manual pp. 67-68): the track visibility agent that shows the tracks with events,
+// parts, video events or markers in a range, the folders around them, and hides the other tracks. Each is a visibility
+// change.
+TEST_CASE("the tracks with data agent shows the tracks with events, parts, video events or markers and hides the others",
+	"[unit]")
 {
 	Fixture f;
 	constexpr int64_t bar = 4 * int64_t{1720320}; // ticks
@@ -1051,30 +1054,41 @@ TEST_CASE("the tracks with data agent shows the tracks with events or parts and 
 	f.call("audioEvent.add", {{"track", earlyAudio}, {"clip", clip}, {"position", 0}, {"length", 48000}});
 	f.call("audioPart.add", {{"track", lateAudio}, {"position", 100 * bar}, {"length", bar}});
 	f.call("audioPart.add", {{"track", inside}, {"position", 0}, {"length", bar}});
+	// A video event counts like an event (a film of 4 s from the project's start), and a marker like one.
+	const test::TempDir films;
+	const auto movie = films.path() / "clip.avi";
+	test::writeBytes(movie, test::makeAvi(320, 240, 1, 25, 100)); // 4 s at 25 fps
+	const Json film = f.call("media.add", {{"path", movie.u8string()}}).at("media").at("id");
+	const uint64_t video = f.track("video").first;
+	f.call("videoEvent.add", {{"media", film}, {"track", video}, {"position", 0}});
+	f.call("marker.add", {{"type", "cycle"}, {"track", marker}, {"position", 0}, {"end", bar}});
 	const auto hides = [](const Json& hidden, uint64_t track)
 	{ return std::find(hidden.begin(), hidden.end(), Json(track)) != hidden.end(); };
 
-	// With data anywhere: the tracks with events or parts and the folder around one of them; the empty track, the
-	// marker track and the folder without data hide.
+	// With data anywhere: the tracks with events, parts, video events or markers and the folder around one of them; the
+	// empty track and the folder without data hide.
 	Json hidden = f.call("trackVisibility.showTracksWithData").at("hidden");
 	CHECK(!hides(hidden, early));
 	CHECK(!hides(hidden, late));
 	CHECK(!hides(hidden, earlyAudio));
 	CHECK(!hides(hidden, lateAudio));
+	CHECK(!hides(hidden, video));
+	CHECK(!hides(hidden, marker));
 	CHECK(!hides(hidden, inside));
 	CHECK(!hides(hidden, folder));
 	CHECK(hides(hidden, empty));
-	CHECK(hides(hidden, marker));
 	// The track list and the event display leave them out, and the mixers that follow hide their channels.
 	CHECK(f.hidden() == hidden);
 
-	// At the cursor, at the project's start: the early part and event only.
+	// At the cursor, at the project's start: the early part, the event, the film and the marker only.
 	f.call("transport.locate", {{"position", 0}});
 	hidden = f.call("trackVisibility.showTracksWithData", {{"range", "cursor"}}).at("hidden");
 	CHECK(!hides(hidden, early));
 	CHECK(hides(hidden, late));
 	CHECK(!hides(hidden, earlyAudio));
 	CHECK(hides(hidden, lateAudio));
+	CHECK(!hides(hidden, video));
+	CHECK(!hides(hidden, marker));
 
 	// Between the locators, well after the first bar and around bar 101 at any common tempo: the late part only.
 	const auto rate = f.call("project.get").at("sampleRate").get<double>();
@@ -1084,6 +1098,8 @@ TEST_CASE("the tracks with data agent shows the tracks with events or parts and 
 	CHECK(!hides(hidden, late));
 	CHECK(hides(hidden, earlyAudio));
 	CHECK(!hides(hidden, lateAudio));
+	CHECK(hides(hidden, video));
+	CHECK(hides(hidden, marker));
 
 	// Each is a visibility change: Undo Visibility Change goes back to the cursor's range, then to every track.
 	hidden = f.call("trackVisibility.undoVisibility").at("hidden");
