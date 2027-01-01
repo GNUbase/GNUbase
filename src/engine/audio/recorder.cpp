@@ -167,36 +167,6 @@ namespace gnubase::engine
 		return options;
 	}
 
-	MidiRecordFilter MidiRecordFilter::fromJson(const Json& json)
-	{
-		MidiRecordFilter filter;
-		for (const Json& type : json.value("types", Json::array()))
-		{
-			const auto index = static_cast<size_t>(
-				std::find(g_midiFilterTypes.begin(), g_midiFilterTypes.end(), type.get<std::string>()) -
-				g_midiFilterTypes.begin());
-			if (index == 0)
-				filter.types.set(static_cast<size_t>(EventType::NoteOn)).set(static_cast<size_t>(EventType::NoteOff));
-			else if (index < g_midiFilterTypes.size())
-				filter.types.set(index + 1);
-		}
-		for (const Json& channel : json.value("channels", Json::array()))
-			if (const int number = channel.get<int>(); number >= 1 && number <= 16)
-				filter.channels.set(static_cast<size_t>(number - 1));
-		for (const Json& controller : json.value("controllers", Json::array()))
-			if (const int number = controller.get<int>(); number >= 0 && number < 128)
-				filter.controllers.set(static_cast<size_t>(number));
-		return filter;
-	}
-
-	bool MidiRecordFilter::records(const graph::ProcessEvent& event) const
-	{
-		// Note expression is no MIDI message type: only its channel filters it.
-		const auto type = static_cast<size_t>(event.type);
-		return (type >= types.size() || !types.test(type)) && !channels.test(event.channel % 16U) &&
-			(event.type != EventType::Controller || !controllers.test(event.key % 128U));
-	}
-
 	void MidiTakeBuilder::add(time::Samples position, const graph::ProcessEvent& event)
 	{
 		m_last = std::max(m_last, position);
@@ -1232,7 +1202,7 @@ namespace gnubase::engine
 				// A reset is no MIDI input: the filter doesn't leave it out.
 				if (builder != m_midiBuilders.end() &&
 					(input.event.parameter == MidiSequencer::g_latchReset ||
-						m_midiCurrent.midiFilter.records(input.event)))
+						m_midiCurrent.midiFilter.passes(input.event)))
 					builder->second.overdub(position, input.event);
 				continue;
 			}
@@ -1252,7 +1222,7 @@ namespace gnubase::engine
 			if (chordsOnly)
 				if (const auto kept = m_retrospective.find(input.channel); kept != m_retrospective.end())
 					kept->second.recorded = kept->second.events.size();
-			if (builder != m_midiBuilders.end() && !toAutomation && m_midiCurrent.midiFilter.records(input.event))
+			if (builder != m_midiBuilders.end() && !toAutomation && m_midiCurrent.midiFilter.passes(input.event))
 				builder->second.add(position, input.event);
 		}
 		m_midiChanged = true;
@@ -1290,7 +1260,7 @@ namespace gnubase::engine
 		for (const auto& [channel, values] : m_latched)
 			if (const auto builder = m_midiBuilders.find(channel); builder != m_midiBuilders.end())
 				for (const auto& entry : values)
-					if (m_midiCurrent.midiFilter.records(entry.second))
+					if (m_midiCurrent.midiFilter.passes(entry.second))
 						builder->second.overdub(
 							chunk.position + latencyShift(channel, chunk.midiLatency), entry.second);
 	}
@@ -1312,7 +1282,7 @@ namespace gnubase::engine
 					kept != buffer.events.end(); ++kept)
 					if (kept->deviceFrame < start &&
 						kept->deviceFrame + static_cast<uint64_t>(m_midiCurrent.catchFrames) >= start &&
-						m_midiCurrent.midiFilter.records(kept->event))
+						m_midiCurrent.midiFilter.passes(kept->event))
 						// Controllers that go to an automation track are caught too: the audio thread only queues
 						// them while the transport records, so the part keeps the input from before the start.
 						m_midiBuilders[track.channel].add(
@@ -1356,6 +1326,8 @@ namespace gnubase::engine
 				{"controllers", builder.controllers()}});
 			if (track.chordsOnly)
 				tracks.back()["chordsOnly"] = true;
+			else if (track.part != 0 && m_midiCurrent.midiMode != MidiRecordMode::NewParts)
+				tracks.back()["part"] = track.part;
 		}
 		m_midiBuilders.clear();
 		if (tracks.empty())

@@ -147,6 +147,9 @@
 
 		-- An instrument's format as a tag beside its name; processor.list's have none, they are built in.
 		local function formatTag(plugin)
+			if plugin.external then
+				return ' <span class="name-tag">' .. escape(gnubase.ui.translate{id="plugin.external"}) .. "</span>"
+			end
 			local name = plugin.format and plugin.format:upper() or gnubase.ui.translate{id="plugin.builtIn"}
 			return ' <span class="name-tag">' .. escape(name) .. "</span>"
 		end
@@ -350,6 +353,11 @@
 						end
 					end
 				end
+			end
+			-- The hardware instruments this computer has set up (reference manual p. 49).
+			for _, external in ipairs(gnubase.externalInstrument.list().instruments) do
+				dialog.instruments[#dialog.instruments + 1] = {id = "externalInstrument:" .. external.name,
+					name = external.name, external = true}
 			end
 			-- Group Track, Effect Track and VCA Track to Selected Tracks open the page with the tracks to route or link.
 			dialog.forType = document:GetAttribute("type")

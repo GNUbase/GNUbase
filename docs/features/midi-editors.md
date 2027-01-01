@@ -15,7 +15,7 @@ modified and aren't saved, and a new or loaded project closes the editors.
 
 | Command | What it does | Reference |
 |---|---|---|
-| `editor.get` | The view: `open`, `parts`, `activePart`, `activeTrack`, `editingMode`, `editable`, `keepContents`, `globalTracks`, `content` (`key`, `list` ([list-editor.md](list-editor.md)), `drum` ([drum-editor.md](drum-editor.md)), `pattern` ([pattern-editor.md](pattern-editor.md)) or `audioPart`), the key editor's selection and step and MIDI input ([key-editor.md](key-editor.md)), `controllerSelection`, the selected controller events of the list editor and the controller lanes ([controller-lanes.md](controller-lanes.md)), the audio part editor's `eventSelection` ([audio-part-editor.md](audio-part-editor.md)), `soloEditor` and `soloEditorMode` (below), and `timeFormat`, the editor's ruler time format (below) | |
+| `editor.get` | The view: `open`, `parts`, `activePart`, `activeTrack`, `editingMode`, `editable`, `keepContents`, `globalTracks`, `content` (`key`, `list` ([list-editor.md](list-editor.md)), `drum` ([drum-editor.md](drum-editor.md)), `pattern` ([pattern-editor.md](pattern-editor.md)) or `audioPart`), the key editor's selection and step and MIDI input ([key-editor.md](key-editor.md)), `controllerSelection`, the selected controller events of the list editor and the controller lanes ([controller-lanes.md](controller-lanes.md)), the audio part editor's `eventSelection` ([audio-part-editor.md](audio-part-editor.md)), `soloEditor` and `soloEditorMode` (below), `recordInEditor` (Record in Editor, [midi-recording.md](midi-recording.md)), and `timeFormat`, the editor's ruler time format (below) | |
 | `editor.open` | Opens the editor with MIDI parts or audio parts, such as those selected in the project window; `activePart`, by default the first | pp. 692, 1189 |
 | `editor.set` | Changes an open editor's parts and active part or track, and any editor's editing mode, Keep Editor Contents, global tracks and ruler time format | pp. 1142-1156 |
 | `editor.close` | Closes it: no parts, Keep Editor Contents off | p. 1153 |
@@ -143,6 +143,12 @@ sends `editor.*` commands.
   holds locked events or parts) is `.unavailable`: its check only hides what it still shows, and Shift or a double click do nothing.
   While the view isn't open, such as the project window's Visibility tab before the lower zone's editor opens, the tab
   is `.closed` and its checks are disabled, as `editor.set` couldn't change the parts.
+- **Text from the string table** (#52). The toolbar's buttons and their tooltips, the Part Editing Mode menu's options,
+  the Activate Part for Editing menu and its search field's placeholder, the Chord Editing section with the names of its
+  chord types and voicings, the Global Tracks section and the in-place editor's multiple part controls take their text
+  from the table (`midiEditor.*`, `inPlaceEditor.*` and `help.midiEditor.*`). Parts' and tracks' names, which the active
+  part's button, both menus, the global tracks and the Visibility tab show, stay as the user wrote them: they sit in
+  `data-i18n-user` spans or on elements marked so, which an audit of the text skips.
 - **Windows and zones** (`app::AppUi`). The editor window (`resources/ui/editor.rml`, docking window `editorWindow`)
   opens and closes as the view `window` does, whichever client opens it; its left zone has the Visibility tab
   (`editorVisibility`) and the Inspector with the Global Tracks section (`editorInspector`). The view `lower` shows the
@@ -185,11 +191,13 @@ sends `editor.*` commands.
   list editor (#719). From the editor window's own MIDI menu they show its parts in that editor, with the active part and
   the selection as they are (`editor.set` `content`, #2899). They are disabled without such parts.
 - **Independent Track Loop** in the toolbar of the key, drum and list editor (not the in-place editor's; the key and
-  drum editors' section is hidden until the toolbar's context menu adds it, p. 1142): the button, and Loop Start Time and Loop End Time, which show and take times in the editor's ruler format (`src/ui/trackloop.h`).
-  In the list editor's ruler a bar (`.ruler-track-loop`) shows the loop, Ctrl (Cmd) and a click set its start and Alt
-  (Opt) and a click its end, snapped, and its status line has Track Loop Start/End while it is on (p. 1250).
-  MIDI > Repeat Loop (`editor.repeatLoop`) fills the active part up with the focused editor's loop, and is enabled while
-  that is on.
+  drum editors' section is hidden until the toolbar's context menu adds it, p. 1142): the button, and Loop Start Time
+  and Loop End Time, which show and take times in the editor's ruler format (`src/ui/trackloop.h`). In the ruler of all
+  three editors a bar (`.ruler-track-loop`) shows the loop, Ctrl (Cmd) and a click there set its start and Alt (Opt) and
+  a click its end, snapped, and the key and drum editors hide the project's locators while the loop is on (p. 1142); the
+  key and drum editors' status line has its Track Loop Start and Track Loop End while it is on (pp. 1142, 1230,
+  [key-editor.md](key-editor.md)), and the list editor's (p. 1250). MIDI > Repeat Loop (`editor.repeatLoop`) fills the
+  active part up with the focused editor's loop, and is enabled while that is on.
 - **Edit > Delete** in an editor removes what is selected in it (`MidiEditor::removeSelected`, #3004): notes, controller
   events, the list editor's events or the pattern editor's steps, in the editor window from anywhere in it, never what
   the project window has selected. The audio part editor has no Delete, so the item is disabled there.
@@ -205,8 +213,7 @@ Visibility tab's checks with the check box skins.
 
 The list editor's setup panes of the toolbar and the info line (p. 1575), which the other editors have
 ([docking.md](docking.md)); the event colors Voice and Scale/Chords, and the list editor's, the Part Editing
-Mode's effect on a selection rectangle, the independent track loop in the key and drum editors'
-rulers and status lines and for audio parts, the global tracks' events and
+Mode's effect on a selection rectangle, the independent track loop for audio parts, the global tracks' events and
 editing them, Find Tracks, track visibility configurations and agents, the Track Display and its settings, selecting
 tracks in the Visibility tab, the preference Editor Content Follows Event Selection, Open Editor Commands open Editors
 in a Window/in Lower Zone (p. 1603: the Audio and MIDI menus' open commands, such as Mod+E, which here is Open/Close
@@ -217,7 +224,9 @@ Editor), and saving the global track setup with the project.
 - Independent Track Loop: `tests/trackloop_tests.cpp` checks the view's range, what a looped part plays beside another
   part of its track, the project's end, the cycle, what each repeat starts with, the order of events at one position,
   release phases at the loop's end, and Repeat Loop with its undo and Reset Quantize after it;
-  `tests/listeditor_ui_tests.cpp` drives the button, the fields, the ruler, the status line and the menu.
+  `tests/listeditor_ui_tests.cpp` drives the button, the fields, the ruler, the status line and the menu, and
+  `tests/editortimeline_ui_tests.cpp` the key and drum editors' ruler with the loop's bar and the clicks that set it, and
+  their status line with it in the editor window and the lower zone, where it gives way in a low one.
 - Solo Editor: `tests/sequencing_tests.cpp` renders a song offline with it on and off, in both modes and for the key,
   drum and list editor, and switches it while notes are held; `tests/renderinplace_tests.cpp` with a frozen track;
   `tests/audioparteditor_tests.cpp` with audio and MIDI parts; `tests/midieditorkeys_ui_tests.cpp` presses the buttons.
@@ -246,4 +255,6 @@ Editor), and saving the global track setup with the project.
   it stays empty until there is one; behind the Mixer it stays closed; Open in Lower Zone keeps the editor window's
   parts; a new project leaves it empty (#625). Return and a double click on a part open it in the lower zone's editor,
   which takes the keyboard focus, Return an audio part too, and in the editor window with Double-click opens Editor in a
-  Window, which leaves the focus in the main zone.
+  Window, which leaves the focus in the main zone. A pseudo-mode audit of the toolbar, both menus with the search
+  field's placeholder, the chord editing section with a recognized chord, the Global Tracks section and the Visibility
+  tab's rows finds no untranslated text, and the parts' and tracks' names stay user data in the menus.

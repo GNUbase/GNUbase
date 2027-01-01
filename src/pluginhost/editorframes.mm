@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The frames on macOS (docs/features/plugin-editor-windows.md): panels that float in front of GNUbase's windows while
-// GNUbase is the active application, and that take keys without making the host process the active one.
+// GNUbase is the active application, and that take keys without making the host process the active one. A key that the
+// editor's views don't use travels up the responder chain to the panel, which gives it to GNUbase.
 #include "pluginhost/editorframes.h"
 
+#include "pluginhost/keyusages.h"
+
 #include <algorithm>
+#include <map>
 #include <memory>
 #include <string>
 #include <unistd.h>
@@ -11,6 +15,7 @@
 #include <vector>
 
 #import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
 
 using gnubase::plugin::WindowApi;
 using gnubase::plugin::WindowHandle;
@@ -24,12 +29,23 @@ namespace
 
 @interface GNUbaseEditorPanel : NSPanel
 @property(nonatomic) BOOL offscreen; // no monitor shows it, and AppKit doesn't move it onto one
+@property(nonatomic, copy) void (^onKey)(NSEvent* event); // a key that no view uses
 @end
 
 @implementation GNUbaseEditorPanel
 - (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen*)screen
 {
 	return self.offscreen ? frame : [super constrainFrameRect:frame toScreen:screen];
+}
+
+- (void)keyDown:(NSEvent*)event
+{
+	self.onKey(event);
+}
+
+- (void)keyUp:(NSEvent*)event
+{
+	self.onKey(event);
 }
 
 // AppKit gives the click that gives a window the keys only to a view that accepts it, which few plugins' views do. A
@@ -86,6 +102,9 @@ namespace
 			if (NSString* const text = [NSString stringWithUTF8String:title.c_str()]; text != nil)
 				m_panel.title = text;
 			m_delegate.frame = this;
+			m_panel.onKey = ^(NSEvent* event) {
+			  key(event);
+			};
 			m_panel.delegate = m_delegate;
 			if (g_visible)
 				[m_panel center];
@@ -98,6 +117,8 @@ namespace
 		{
 			g_frames.erase(std::remove(g_frames.begin(), g_frames.end(), this), g_frames.end());
 			m_delegate.frame = nullptr;
+			m_panel.onKey = ^(NSEvent*) {
+			};
 			m_panel.delegate = nil;
 			[m_panel orderOut:nil];
 			[m_panel close];
@@ -201,6 +222,45 @@ namespace
 
 		void closedByUser() { m_listener.frameClosed(); }
 
+		// A key that the editor has no use for.
+		void key(NSEvent* event)
+		{
+			gnubase::plugin::KeyEvent key;
+			const bool iso = KBGetLayoutType(LMGetKbdType()) == kKeyboardISO;
+			key.scancode = gnubase::pluginhost::usageOfMacKeyCode(event.keyCode, iso);
+			if (key.scancode == 0)
+				return;
+			key.down = event.type == NSEventTypeKeyDown;
+			if (!key.down && m_held.erase(key.scancode) == 0)
+				return; // GNUbase didn't get the press
+			// The character on the key, whatever the modifiers make of it: key commands are bound to that. Keys such as
+			// the arrows and F1 have control characters or ones of AppKit's own, which are none.
+			NSString* const characters = [event charactersByApplyingModifiers:0];
+			const unichar character = characters.length == 1 ? [characters characterAtIndex:0] : 0;
+			if (character >= 0x20 && character != 0x7F && character < 0xD800)
+				key.character = character;
+			const auto held = [event, &key](NSEventModifierFlags flag, uint32_t modifier)
+			{
+				if ((event.modifierFlags & flag) != 0)
+					key.modifiers |= modifier;
+			};
+			held(NSEventModifierFlagShift, gnubase::plugin::KeyEvent::Shift);
+			held(NSEventModifierFlagControl, gnubase::plugin::KeyEvent::Control);
+			held(NSEventModifierFlagOption, gnubase::plugin::KeyEvent::Alt);
+			held(NSEventModifierFlagCommand, gnubase::plugin::KeyEvent::Command);
+			key.repeat = key.down && event.ARepeat;
+			if (key.down)
+				m_held[key.scancode] = key.character;
+			m_listener.frameKey(key);
+		}
+
+		// Another window gets the keys from now on, their releases too.
+		void releaseKeys()
+		{
+			while (!m_held.empty())
+				release(m_held.begin()->first);
+		}
+
 		void resizedByUser()
 		{
 			const NSSize content = m_panel.contentView.frame.size;
@@ -219,12 +279,23 @@ namespace
 		}
 
 	private:
+		void release(uint32_t scancode)
+		{
+			gnubase::plugin::KeyEvent key;
+			key.scancode = scancode;
+			key.character = m_held[scancode];
+			key.down = false;
+			m_held.erase(scancode);
+			m_listener.frameKey(key);
+		}
+
 		static constexpr NSWindowStyleMask g_style =
 			NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskNonactivatingPanel;
 
 		EditorFrameListener& m_listener;
 		GNUbaseEditorPanelDelegate* m_delegate;
 		GNUbaseEditorPanel* m_panel;
+		std::map<uint32_t, uint32_t> m_held; // the keys GNUbase got, which are down: characters by scancode
 		bool m_shown = false;
 		bool m_setting = false; // the size changes by a call, not by the user
 	};
@@ -261,6 +332,11 @@ namespace
 }
 
 @implementation GNUbaseEditorPanelDelegate
+- (void)windowDidResignKey:(NSNotification*)__unused notification
+{
+	if (self.frame != nullptr)
+		self.frame->releaseKeys();
+}
 - (BOOL)windowShouldClose:(NSWindow*)__unused sender
 {
 	if (self.frame != nullptr)
@@ -317,7 +393,11 @@ namespace gnubase::pluginhost
 															dequeue:YES];
 				if (event == nil)
 					break;
-				[NSApp sendEvent:event];
+				// The application tells no window of a key's release while Command is down.
+				if (event.type == NSEventTypeKeyUp && (event.modifierFlags & NSEventModifierFlagCommand) != 0)
+					[event.window sendEvent:event];
+				else
+					[NSApp sendEvent:event];
 			}
 			[NSApp updateWindows];
 			serve();

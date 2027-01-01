@@ -4,6 +4,7 @@
 // change every selected one, as one undo step; the inspector shows the selected track's basics, routing, inserts and
 // notepad, and its controls change the track's channel.
 #include "testutils/commandholds.h"
+#include "testutils/moviefiles.h"
 #include "testutils/pseudoaudit.h"
 #include "testutils/testutils.h"
 #include "uiapp.h"
@@ -546,6 +547,66 @@ TEST_CASE("the info line's Invert Phase field inverts the selected audio events,
 	REQUIRE(window.app.waitUntil([&] { return window.find("audioEvents", first).at("invertPhase") == false; }));
 	REQUIRE(
 		window.app.waitUntil([&] { return !hasClass(window.app, "#info-line button[field=invertPhase]", "checked"); }));
+}
+
+TEST_CASE("the info line edits only the audio events of a selection that has a video event too", "[ui]")
+{
+	Window window;
+	const test::TempDir dir;
+	test::Audio audio;
+	audio.samples.assign(48000, 0.25F);
+	const auto file = dir.path() / "tone.wav";
+	test::writeWav(file, audio);
+	const uint64_t track = window.addTrack({{"type", "audio"}, {"channels", 1}, {"timeBase", "linear"}});
+	const auto media = window.call("media.add", {{"path", file.u8string()}}).at("media").at("id");
+	const auto clip = window.call("clip.add", {{"media", media}}).at("clip").at("id");
+	const uint64_t event =
+		window.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"length", 12000}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	const auto avi = dir.path() / "clip.avi";
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100));
+	const uint64_t videoTrack = window.addTrack({{"type", "video"}, {"timeBase", "linear"}});
+	const auto videoMedia = window.call("media.add", {{"path", avi.u8string()}}).at("media").at("id");
+	const uint64_t video = window
+							   .call("videoEvent.add",
+								   {{"media", videoMedia}, {"track", videoTrack}, {"position", 48000}, {"end", 144000}})
+							   .at("event")
+							   .at("id")
+							   .get<uint64_t>();
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			const Json project = window.display.project();
+			return !project.value("audioEvents", Json::array()).empty() &&
+				!project.value("videoEvents", Json::array()).empty();
+		}));
+	const auto videoEvent = [&window, video] { return window.find("videoEvents", video); };
+
+	// A video event alone: name, mute and phase are unavailable, lock is available.
+	window.display.select({video});
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, "#info-line", "empty"); }));
+	CHECK(hasClass(window.app, "#info-line [info-field=name]", "unavailable"));
+	CHECK(hasClass(window.app, "#info-line [info-field=mute]", "unavailable"));
+	CHECK(hasClass(window.app, "#info-line [info-field=invertPhase]", "unavailable"));
+	CHECK_FALSE(hasClass(window.app, "#info-line [info-field=lock]", "unavailable"));
+
+	// With an audio event selected too, the first by start: name, mute and invert phase edit the audio event only.
+	window.display.select({event, video});
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, "#info-line", "multiple"); }));
+	CHECK_FALSE(hasClass(window.app, "#info-line [info-field=name]", "unavailable"));
+	window.type("#info-line textdisplay[field=name]", "Lead");
+	REQUIRE(window.app.waitUntil([&] { return window.find("audioEvents", event).at("name") == "Lead"; }));
+	CHECK(videoEvent().at("offset") == 0);
+	window.click("#info-line button[field=mute]");
+	REQUIRE(window.app.waitUntil([&] { return window.find("audioEvents", event).at("mute") == true; }));
+	CHECK(videoEvent().at("lock") == false);
+	window.click("#info-line button[field=invertPhase]");
+	REQUIRE(window.app.waitUntil([&] { return window.find("audioEvents", event).at("invertPhase") == true; }));
+	CHECK(videoEvent().at("position") == 48000);
+	CHECK(videoEvent().at("end") == 144000);
+	CHECK(videoEvent().at("offset") == 0);
 }
 
 TEST_CASE("the info line shows the note an in-place editor has selected, and edits it", "[ui]")
@@ -2563,7 +2624,7 @@ TEST_CASE("the toolbar's setup pane shows, hides and orders its sections, with p
 	const std::vector<std::string> defaults = docking.sections("project", "toolbar");
 	CHECK(defaults ==
 		std::vector<std::string>{"constrainLatency", "tools", "automationMode", "autoScroll", "zoomPresets", "snap",
-			"gridType", "quantize", "color", "nudge", "trackVisibility", "states", "rootKey", "zones"});
+			"gridType", "quantize", "color", "nudge", "trackVisibility", "states", "rootKey", "midiRemote", "zones"});
 	const auto openPane = [&window]
 	{
 		if (!hasClass(window.app, "#toolbar-setup", "open"))
@@ -3438,6 +3499,73 @@ TEST_CASE(
 	window.list.select({midi});
 	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
 	CHECK(!disabled(program));
+}
+
+TEST_CASE("the inspector and the track list offer the external instruments that are set up", "[ui]")
+{
+	Window window;
+	auto& app = window.app;
+	// The track list's row shows the instrument list only when the user's track controls say so.
+	Json controls = window.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
+	controls["instrument"] = {"editInstrument", "instrument", "program"};
+	window.call("settings.set", {{"key", "ui.trackControls"}, {"value", controls}});
+	const uint64_t synth = window.addTrack({{"type", "instrument"}, {"name", "Synth"}});
+	REQUIRE(app.waitUntil([&] { return window.display.project().at("tracks").size() == 1; }));
+	window.list.select({synth});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Synth"));
+	const std::string instrument = ".inspector select[control=instrument]";
+	const std::string list = "#track-list listitem[value=\"" + std::to_string(synth) + "\"] select[control=instrument]";
+	const auto option = [&](const std::string& selector, const std::string& value) -> std::optional<Json>
+	{
+		for (const Json& each : test::selectOptions(app, selector))
+			if (each.at("value") == value)
+				return each;
+		return std::nullopt;
+	};
+	const auto selected = [&](const std::string& selector, const std::string& value)
+	{ return app.waitUntil([&] { return element(app, selector).at("value") == value; }); };
+
+	// Neither list offers one before it is set up.
+	for (const std::string& selector : {instrument, list})
+	{
+		CAPTURE(selector);
+		REQUIRE(app.waitUntil([&] { return test::selectOptions(app, selector).size() > 1; }));
+		CHECK(!option(selector, "externalInstrument:Brass").has_value());
+	}
+
+	// One that is set up joins both, tagged External (reference manual p. 49).
+	window.call("externalInstrument.add", {{"name", "Brass"}});
+	for (const std::string& selector : {instrument, list})
+	{
+		CAPTURE(selector);
+		REQUIRE(app.waitUntil([&] { return option(selector, "externalInstrument:Brass").has_value(); }));
+		const Json chosen = option(selector, "externalInstrument:Brass").value_or(Json::object());
+		const std::string text = chosen.value("text", std::string());
+		CHECK(text.find("Brass") != std::string::npos);
+		CHECK(text.find("External") != std::string::npos);
+	}
+
+	// Choosing it in the inspector makes the track play it, and both lists show it.
+	const int64_t position = window.historyPosition();
+	window.choose(instrument, "externalInstrument:Brass");
+	REQUIRE(app.waitUntil([&] { return window.channel(synth).at("instrument") == "externalInstrument:Brass"; }));
+	CHECK(selected(instrument, "externalInstrument:Brass"));
+	CHECK(selected(list, "externalInstrument:Brass"));
+	CHECK(window.historyPosition() == position + 1);
+
+	// While it isn't set up any more, a track that plays it still says which instrument it is, without the prefix.
+	window.call("externalInstrument.remove", {{"name", "Brass"}});
+	for (const std::string& selector : {instrument, list})
+	{
+		CAPTURE(selector);
+		REQUIRE(app.waitUntil(
+			[&]
+			{
+				const auto found = option(selector, "externalInstrument:Brass");
+				return found.has_value() && found->at("text") == "Brass";
+			}));
+		CHECK(selected(selector, "externalInstrument:Brass"));
+	}
 }
 
 TEST_CASE("the inspector's channel choices stay while an older project read answers", "[ui]")

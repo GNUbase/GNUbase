@@ -1,0 +1,84 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The plugin editor's header (resources/ui/plugin-editor-header.rml, docs/features/plugin-editor-windows.md): a slim
+   window glued over the plugin editor's frame, whose height is the toolbar's 32 dp. */
+#plugin-editor-header
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+}
+
+#plugin-editor-header .toolbar
+{
+	width: 100%;
+	height: 32dp;
+	gap: 2dp;
+}
+
+#plugin-editor-header .toolbar button
+{
+	min-width: 0;
+	height: 22dp;
+	padding: 2dp 8dp;
+	white-space: nowrap;
+}
+
+#plugin-editor-header .plugin-header-preset
+{
+	max-width: 180dp;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+#plugin-editor-header .hidden
+{
+	display: none;
+}
+
+#plugin-editor-header #plugin-header-message
+{
+	flex: 1 1 auto;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+/* The Preset Management menu's Save Preset dialog (resources/ui/plugin-preset-save.rml). */
+#plugin-preset-save-dialog
+{
+	width: 300dp;
+}
+
+#plugin-preset-save-dialog .row
+{
+	display: flex;
+	align-items: center;
+	margin: 8dp 12dp 0 12dp;
+}
+
+#plugin-preset-save-dialog .row label
+{
+	margin-right: 8dp;
+}
+
+#plugin-preset-save-dialog #plugin-preset-save-name
+{
+	flex: 1;
+}
+
+#plugin-preset-save-dialog .buttons
+{
+	justify-content: flex-end;
+}
+
+#plugin-preset-save-dialog .buttons button
+{
+	margin-left: 6dp;
+}
+
+#plugin-preset-save-dialog #plugin-preset-save-message
+{
+	margin: 6dp 12dp 0 12dp;
+}

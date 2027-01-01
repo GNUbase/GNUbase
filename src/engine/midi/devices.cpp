@@ -2,8 +2,10 @@
 #include "engine/midi/devices.h"
 
 #include "engine/document/document.h"
+#include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/midi/controllernames.h"
+#include "engine/midi/devicebitmaps.h"
 #include "engine/midi/deviceparameters.h"
 
 #include <pugixml.hpp>
@@ -12,11 +14,14 @@
 #include <array>
 #include <charconv>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
 #include <iomanip>
 #include <iterator>
+#include <map>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -99,8 +104,10 @@ namespace gnubase::engine::midi
 
 		// Device panels (reference manual pp. 1115-1117, MIDI Devices pp. 10-12): each a name, the MIDI channel it
 		// sends on (1 to 16, 1 if left out), its size in dp (width and height, the general size 352 by 352 when left
-		// out), the node it belongs to (node, its path; empty for the device itself) and its controls in their
-		// z-order, the first at the back. Each control a name, a kind (knob, the
+		// out), the node it belongs to (node, its path; empty for the device itself), the picture that is its
+		// background (MIDI Devices p. 12: bitmap, its name in the pictures' folder, with bitmapName, the name of the
+		// file it came from) and its controls in their z-order, the first at the back. Each control a name, a kind
+		// (knob, the
 		// default, fader, dataEntry, switch, label or background), where it is on the panel (x, y, width and height
 		// in dp, at the kind's own size when the size is left out; a control without a place is laid out in the
 		// panel's flow of controls) and, unless it is a label, a background or a subpanel, the MIDI
@@ -125,12 +132,18 @@ namespace gnubase::engine::midi
 						{"node", {{"type", "string"}}}, {"x", place}, {"y", place}, {"width", place}, {"height", place},
 						{"color", {{"type", "string"}, {"pattern", "^#[0-9a-fA-F]{6}$"}, {"maxLength", 7}}}}},
 				{"required", {"name"}}, {"additionalProperties", false}};
+			// A panel's background picture (MIDI Devices p. 12): the name the picture has in their folder, which
+			// midiDevice.importBitmap returns and midiDevice.bitmaps lists, and the name of the file it came from,
+			// which the windows show. Neither is a path, and a picture that the folder no longer has shows as an
+			// empty background.
 			const Json panel = {{"type", "object"},
 				{"properties",
 					{{"name", {{"type", "string"}}}, {"node", {{"type", "string"}}},
 						{"channel", {{"type", "integer"}, {"minimum", 1}, {"maximum", 16}}},
 						{"width", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4096}}},
 						{"height", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4096}}},
+						{"bitmap", {{"type", "string"}, {"minLength", 1}, {"maxLength", 255}}},
+						{"bitmapName", {{"type", "string"}, {"maxLength", 255}}},
 						{"controls", {{"type", "array"}, {"items", control}}}}},
 				{"required", {"name", "controls"}}, {"additionalProperties", false}};
 			return {{"type", "array"}, {"items", panel}};
@@ -162,6 +175,22 @@ namespace gnubase::engine::midi
 				const auto name = panel.at("name").get<std::string>();
 				if (!names.insert(name).second)
 					throw CommandError(std::string(deviceName).append(" has two panels ").append(name));
+				// The picture is one of the folder's, named as midiDevice.importBitmap returns it, and its name is
+				// the file it came from, which only a panel with a picture has.
+				if (const auto bitmap = panel.find("bitmap");
+					bitmap != panel.end() && !isBitmapFileName(bitmap->get<std::string>()))
+					throw CommandError(std::string("the panel ")
+							.append(name)
+							.append(" of ")
+							.append(deviceName)
+							.append(" names a picture that isn't a plain file name: ")
+							.append(bitmap->get<std::string>()));
+				if (panel.contains("bitmapName") && !panel.contains("bitmap"))
+					throw CommandError(std::string("the panel ")
+							.append(name)
+							.append(" of ")
+							.append(deviceName)
+							.append(" has a picture's name but no picture"));
 				std::set<std::string> controls;
 				for (const Json& control : panel.at("controls"))
 				{
@@ -399,7 +428,7 @@ namespace gnubase::engine::midi
 			}
 		}
 
-		std::string writeSetup(const Json& devices)
+		std::string writeSetup(const Json& devices, const std::filesystem::path& bitmapFolder)
 		{
 			pugi::xml_document document;
 			pugi::xml_node root = document.append_child("MidiDevices");
@@ -454,10 +483,32 @@ namespace gnubase::engine::midi
 					for (const char* key : {"width", "height"})
 						if (panel.contains(key))
 							panelNode.append_attribute(key) = panel.at(key).get<int>();
+					// The picture that is the panel's background (MIDI Devices p. 12), by its name in the pictures'
+					// folder, and the name of the file it came from.
+					for (const char* key : {"bitmap", "bitmapName"})
+						if (panel.contains(key))
+							panelNode.append_attribute(key) = panel.at(key).get<std::string>().c_str();
 					for (const Json& control : panel.at("controls"))
 						writeAttributes(panelNode.append_child("Control"), control);
 				}
 				writeStructure(node, device);
+			}
+			// The pictures that the panels use as their background (MIDI Devices p. 12), each once, as its bytes in
+			// base64, so that a setup file carries them to another computer. One that the folder doesn't have is
+			// left out: its panel shows an empty background there anyway.
+			std::set<std::string> pictures;
+			for (const auto& [name, device] : devices.items())
+				for (const Json& panel : device.value("panels", Json::array()))
+					if (const auto bitmap = panel.find("bitmap"); bitmap != panel.end())
+						pictures.insert(bitmap->get<std::string>());
+			for (const std::string& file : pictures)
+			{
+				const std::optional<std::vector<uint8_t>> bytes = readBitmap(bitmapFolder, file);
+				if (!bytes.has_value())
+					continue;
+				pugi::xml_node picture = root.append_child("Bitmap");
+				picture.append_attribute("file") = file.c_str();
+				picture.text().set(toBase64(*bytes).c_str());
 			}
 			std::ostringstream text;
 			document.save(text, "\t", pugi::format_default, pugi::encoding_utf8);
@@ -554,8 +605,16 @@ namespace gnubase::engine::midi
 			}
 		}
 
-		// The devices of a setup file, in its order, as midiDevice.set takes them: {name, banks, bankAssignment}.
-		Json readSetup(const std::string& path)
+		// A setup file's devices, as midiDevice.set takes them, and the pictures that their panels use.
+		struct Setup
+		{
+			Json devices;
+			std::map<std::string, std::vector<uint8_t>> pictures; // by their name in the pictures' folder
+		};
+
+		// The devices of a setup file, in its order, as midiDevice.set takes them: {name, banks, bankAssignment},
+		// with the pictures that the panels of those devices use as their background (MIDI Devices p. 12).
+		Setup readSetup(const std::string& path)
 		{
 			std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
 			if (!in)
@@ -568,6 +627,27 @@ namespace gnubase::engine::midi
 				throw CommandError(path + " isn't a MIDI device setup");
 			Json devices = Json::array();
 			Json byName = Json::object();
+			// The pictures, each checked as midiDevice.importBitmap checks one before it copies it in.
+			std::map<std::string, std::vector<uint8_t>> pictures;
+			for (const pugi::xml_node picture : root.children("Bitmap"))
+			{
+				const std::string file = picture.attribute("file").value();
+				if (!isBitmapFileName(file))
+					throw CommandError("a picture of the setup isn't named by a plain file name: " + file);
+				const std::optional<std::vector<uint8_t>> bytes = fromBase64(picture.text().get());
+				if (!bytes.has_value())
+					throw CommandError("the picture " + file + " of the setup isn't base64");
+				const std::optional<Picture> read = readPicture(*bytes);
+				if (!read.has_value())
+					throw CommandError("the picture " + file +
+						" of the setup isn't a PNG or BMP picture that "
+						"Kuhbeat reads, or is too large");
+				if (pictureFileName(*bytes, *read) != file)
+					throw CommandError("the picture " + file +
+						" of the setup doesn't have the name that its bytes "
+						"give it");
+				pictures.emplace(file, *bytes);
+			}
 			for (const pugi::xml_node node : root.children("Device"))
 			{
 				const std::string name = node.attribute("name").value();
@@ -620,7 +700,7 @@ namespace gnubase::engine::midi
 				{
 					Json panel = {{"name", panelNode.attribute("name").value()}, {"controls", Json::array()}};
 					const std::string of = " of panel " + panel.at("name").get<std::string>() + " of " + name;
-					readStrings(panel, panelNode, {"node"});
+					readStrings(panel, panelNode, {"node", "bitmap", "bitmapName"});
 					readNumber(panel, "channel", panelNode.attribute("channel"), "the channel" + of);
 					for (const char* key : {"width", "height"})
 						readNumber(panel, key, panelNode.attribute(key), std::string("the ") + key + of);
@@ -655,7 +735,7 @@ namespace gnubase::engine::midi
 				checkPanels(device, name);
 				checkDeviceParameters(device, name);
 			}
-			return devices;
+			return {std::move(devices), std::move(pictures)};
 		}
 	}
 
@@ -845,13 +925,16 @@ namespace gnubase::engine::midi
 				"Export Setup (reference manual p. 1110): writes every installed MIDI device, with its banks, patches, "
 				"Bank Assignment, panels, structure and snapshots, into a MIDI device setup file at path, XML that "
 				"midiDevice.readSetup and "
-				"midiDevice.import read.",
+				"midiDevice.import read. The pictures that the panels use as their background go into it too, each "
+				"once, "
+				"as its bytes in base64 (MIDI Devices p. 12).",
 				pathSchema, Json::object(), true, false, true},
-			[](CommandContext& context)
+			[&engine](CommandContext& context)
 			{
 				const std::string path = context.parameters().at("path").get<std::string>();
+				const std::filesystem::path folder = bitmapsDirectory(engine.settingsDirectory());
 				std::ofstream out(std::filesystem::u8path(path), std::ios::binary | std::ios::trunc);
-				out << writeSetup(context.call("settings.get", {{"key", "midi.devices"}}).at("value"));
+				out << writeSetup(context.call("settings.get", {{"key", "midi.devices"}}).at("value"), folder);
 				out.close();
 				if (!out)
 					throw CommandError("can't write " + path);
@@ -861,31 +944,49 @@ namespace gnubase::engine::midi
 			{"midiDevice.readSetup", 1,
 				"Reads a MIDI device setup file (midiDevice.export) at path and returns its devices in the file's "
 				"order, as midiDevice.set takes them, without installing any: for the choice of devices that Import "
-				"Setup offers (reference manual p. 1115).",
+				"Setup offers (reference manual p. 1115). Its pictures are read and checked too, but nothing is "
+				"written.",
 				pathSchema, devicesResult, true},
 			[](CommandContext& context)
-			{ return Json{{"devices", readSetup(context.parameters().at("path").get<std::string>())}}; });
+			{ return Json{{"devices", readSetup(context.parameters().at("path").get<std::string>()).devices}}; });
 		Json importSchema = pathSchema;
 		importSchema["properties"]["devices"] = {{"type", "array"}, {"items", {{"type", "string"}}}};
 		engine.registerCommand(
 			{"midiDevice.import", 1,
 				"Import Setup (reference manual p. 1115): installs MIDI devices from a setup file at path "
 				"(midiDevice.export), those named in devices or else all of them. A name that is already installed "
-				"or that the file doesn't have installs none. Returns the devices installed.",
+				"or that the file doesn't have installs none. The pictures that the panels of the devices it "
+				"installs use as their background go into the pictures' folder, after those checks, each under the "
+				"name that its bytes have (MIDI Devices p. 12), and the pictures of the devices that it doesn't "
+				"install stay out. Returns the devices installed.",
 				importSchema, devicesResult, false},
 			[&engine](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
-				const Json read = readSetup(parameters.at("path").get<std::string>());
-				Json chosen = parameters.contains("devices") ? Json::array() : read;
+				Setup read = readSetup(parameters.at("path").get<std::string>());
+				Json chosen = parameters.contains("devices") ? Json::array() : read.devices;
 				for (const Json& name : parameters.value("devices", Json::array()))
 				{
-					const auto found = std::find_if(
-						read.begin(), read.end(), [&name](const Json& each) { return each.at("name") == name; });
-					if (found == read.end())
+					const auto found = std::find_if(read.devices.begin(), read.devices.end(),
+						[&name](const Json& each) { return each.at("name") == name; });
+					if (found == read.devices.end())
 						throw CommandError("the setup has no MIDI device " + name.get<std::string>());
 					chosen.push_back(*found);
 				}
+				// The pictures that the panels of the chosen devices use, of those that the setup brings.
+				std::set<std::string> used;
+				for (const Json& each : chosen)
+					for (const Json& panel : each.value("panels", Json::array()))
+						if (const auto bitmap = panel.find("bitmap"); bitmap != panel.end())
+							used.insert(bitmap->get<std::string>());
+				// Their pictures go into the pictures' folder, each under the name that its bytes have, unless the
+				// folder has it already (MIDI Devices p. 12). The folder is asked for before any device is
+				// installed, so that a setup whose pictures can't be kept installs none of its devices.
+				const std::filesystem::path folder = bitmapsDirectory(engine.settingsDirectory());
+				const bool storesPictures = std::any_of(used.begin(), used.end(),
+					[&read](const std::string& file) { return read.pictures.count(file) > 0; });
+				if (storesPictures && (folder.empty() || engine.settingsDirectory().empty()))
+					throw CommandError("there is no settings folder to keep the pictures of the setup in");
 				engine.modifySetting(context, "midi.devices",
 					[&chosen](const Json& value)
 					{
@@ -900,6 +1001,13 @@ namespace gnubase::engine::midi
 						}
 						return changed;
 					});
+				for (const std::string& file : used)
+				{
+					const auto picture = read.pictures.find(file);
+					if (picture == read.pictures.end())
+						continue; // the folder keeps it already, or the setup never had it
+					storeBitmap(folder, file, picture->second);
+				}
 				return Json{{"devices", std::move(chosen)}};
 			});
 		engine.registerCommand({"midiDevice.remove", 1,
@@ -919,6 +1027,97 @@ namespace gnubase::engine::midi
 						return changed;
 					});
 				return Json::object();
+			});
+		// The pictures that the panels use as their background (MIDI Devices p. 12): they live in a folder beside the
+		// user settings, each under the name that its bytes have, so that a panel points at a name and not at a file
+		// where the user had it.
+		const Json pictureResult = {{"type", "object"},
+			{"properties", {{"file", {{"type", "string"}}}, {"name", {{"type", "string"}}}}},
+			{"required", {"file", "name"}}};
+		engine.registerCommand(
+			{"midiDevice.importBitmap", 1,
+				"Imports a picture for the background of a device panel (MIDI Devices p. 12): copies the PNG or BMP at "
+				"path into the pictures' folder beside the user settings, under the name that its bytes have, and "
+				"returns file, that name, which the panel's bitmap takes, and name, the file's own name, which its "
+				"bitmapName takes. The same picture is kept once, and no picture overwrites another. A file that "
+				"Kuhbeat doesn't read as a picture, that is larger than 4 MiB or whose side is beyond 8192 pixels is "
+				"refused, and nothing is copied.",
+				pathSchema, pictureResult, false},
+			[&engine](CommandContext& context)
+			{
+				const std::string path = context.parameters().at("path").get<std::string>();
+				if (engine.settingsDirectory().empty())
+					throw CommandError("there is no settings folder to keep the pictures of the MIDI device panels in");
+				std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
+				if (!in)
+					throw CommandError("can't read " + path);
+				const std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+				if (bytes.size() > g_maxBitmapBytes)
+					throw CommandError(path + " is larger than a panel's picture may be, 4 MiB");
+				const std::optional<Picture> picture = readPicture(bytes);
+				if (!picture.has_value())
+					throw CommandError(path +
+						" isn't a PNG or BMP picture that Kuhbeat reads, or has a side beyond "
+						"8192 pixels");
+				const std::string file = pictureFileName(bytes, *picture);
+				storeBitmap(bitmapsDirectory(engine.settingsDirectory()), file, bytes);
+				return Json{{"file", file}, {"name", std::filesystem::u8path(path).filename().u8string()}};
+			});
+		const Json bitmapsResult = {{"type", "object"},
+			{"properties",
+				{{"folder", {{"type", "string"}}}, {"bitmaps", {{"type", "array"}, {"items", pictureResult}}}}},
+			{"required", {"folder", "bitmaps"}}};
+		engine.registerCommand(
+			{"midiDevice.bitmaps", 1,
+				"The pictures that device panels use as their background (MIDI Devices p. 12): folder, the folder "
+				"they are in, and bitmaps, sorted by name, each a picture's file, its name in that folder, and name, "
+				"the name that a panel of device shows it by (of any device when device is left out), which is the "
+				"file's own name for a picture that no panel uses. A picture that the folder no longer has isn't "
+				"listed, and its panel shows an empty background. So isn't a file of another name, which "
+				"midiDevice.importBitmap didn't put there.",
+				{{"type", "object"}, {"properties", {{"device", {{"type", "string"}}}}},
+					{"additionalProperties", false}},
+				bitmapsResult, true},
+			[&engine](CommandContext& context)
+			{
+				if (engine.settingsDirectory().empty())
+					return Json{{"folder", ""}, {"bitmaps", Json::array()}};
+				const std::filesystem::path folder = bitmapsDirectory(engine.settingsDirectory());
+				// The names that the panels show their pictures by: of the first panel that uses one.
+				std::map<std::string, std::string> shown;
+				const Json devices = context.call("settings.get", {{"key", "midi.devices"}}).at("value");
+				const auto wanted = context.parameters().value("device", std::string());
+				for (const auto& [device, each] : devices.items())
+				{
+					if (!wanted.empty() && device != wanted)
+						continue;
+					for (const Json& panel : each.value("panels", Json::array()))
+					{
+						const auto bitmap = panel.find("bitmap");
+						if (bitmap == panel.end())
+							continue;
+						const std::string name = panel.value("bitmapName", std::string());
+						if (!name.empty())
+							shown.emplace(bitmap->get<std::string>(), name);
+					}
+				}
+				Json bitmaps = Json::array();
+				std::error_code error;
+				for (std::filesystem::directory_iterator each(folder, error), end; !error && each != end;
+					each.increment(error))
+				{
+					const std::string file = each->path().filename().u8string();
+					// By their names: midiDevice.importBitmap and midiDevice.import checked the pictures that they
+					// wrote, and a file that the user put there is left out without being read.
+					if (!isPictureFileName(file))
+						continue;
+					const auto name = shown.find(file);
+					bitmaps.push_back({{"file", file}, {"name", name == shown.end() ? file : name->second}});
+				}
+				std::sort(bitmaps.begin(), bitmaps.end(), [](const Json& first, const Json& second)
+					{ return first.at("file").get<std::string>() < second.at("file").get<std::string>(); });
+				// The folder with / between its parts, which every client joins a picture's name to.
+				return Json{{"folder", folder.generic_u8string()}, {"bitmaps", std::move(bitmaps)}};
 			});
 	}
 }

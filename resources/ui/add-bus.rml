@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- Add Input/Output Bus (#108, reference manual pp. 42-43) and, with the direction external, Add External Effect (#1867,
-     pp. 46-47), for a new effect or the missing one that name gives. The command schema supplies the formats. -->
+     pp. 46-47) or with the direction instrument, Add External Instrument (pp. 48-50), for a new device or the missing
+     one that name gives. The command schema supplies the formats. -->
 <rml>
 <head>
 	<title>Add Bus</title>
@@ -70,12 +71,15 @@
 			end
 			document:GetElementById("bus-format").inner_rml = table.concat(options)
 			dialog.external = tostring(document:GetAttribute("direction")) == "external"
+			dialog.instrument = tostring(document:GetAttribute("direction")) == "instrument"
 			document:GetElementById("add-bus"):SetClass("external", dialog.external)
-			if dialog.external then
-				document:SetAttribute("help", gnubase.ui.translate{id="help.dialog.addExternalEffect"})
+			document:GetElementById("add-bus"):SetClass("instrument", dialog.instrument)
+			if dialog.external or dialog.instrument then
+				document:SetAttribute("help", gnubase.ui.translate{
+					id = dialog.external and "help.dialog.addExternalEffect" or "help.dialog.addExternalInstrument"})
 				document:GetElementById("bus-return-format").inner_rml = table.concat(options)
-				document:GetElementById("add-bus-title").inner_rml =
-					escape(gnubase.ui.translate{id="bus.addExternalEffectTitle"})
+				document:GetElementById("add-bus-title").inner_rml = escape(gnubase.ui.translate{
+					id = dialog.external and "bus.addExternalEffectTitle" or "bus.addExternalInstrumentTitle"})
 				local devices = gnubase.settings.get{key = "midi.devices"}.value or {}
 				local names = {}
 				for device in pairs(devices) do names[#names + 1] = device end
@@ -128,16 +132,23 @@
 		end
 		function dialog.create(document)
 			local function value(id) return tostring(document:GetElementById(id):GetAttribute("value") or "") end
-			if dialog.external then
-				-- The Device Port column of the External Effects page connects them.
+			if dialog.external or dialog.instrument then
+				-- The rows of the External Effects or External Instruments page connect the ports.
 				local function unconnected(format)
 					local ports = {}
 					for index = 1, counts[format] or 2 do ports[index] = "" end
 					return ports
 				end
-				local ok, result = pcall(gnubase.externalEffect.add, {name = value("bus-name"),
-					sendPorts = unconnected(value("bus-format")), returnPorts = unconnected(value("bus-return-format")),
-					midiDevice = value("bus-midi-device")})
+				local midiDevice = value("bus-midi-device")
+				local ok, result
+				if dialog.external then
+					ok, result = pcall(gnubase.externalEffect.add, {name = value("bus-name"),
+						sendPorts = unconnected(value("bus-format")),
+						returnPorts = unconnected(value("bus-return-format")), midiDevice = midiDevice})
+				else
+					ok, result = pcall(gnubase.externalInstrument.add, {name = value("bus-name"),
+						returnPorts = unconnected(value("bus-return-format")), midiDevice = midiDevice})
+				end
 				if ok then document:Close() else document:GetElementById("add-bus-message").inner_rml = escape(result) end
 				return
 			end
@@ -162,9 +173,9 @@
 		<div class="connections-row"><span class="bus-only" data-i18n="bus.configuration"/>
 			<span class="external-only" data-i18n="bus.sendConfiguration"/>
 			<select id="bus-format" onchange="AddBus.mapping(document)"/></div>
-		<div class="connections-row external-only"><span data-i18n="bus.returnConfiguration"/>
+		<div class="connections-row external-only instrument-only"><span data-i18n="bus.returnConfiguration"/>
 			<select id="bus-return-format"/></div>
-		<div class="connections-row external-only"><span data-i18n="bus.midiDevice"/>
+		<div class="connections-row external-only instrument-only"><span data-i18n="bus.midiDevice"/>
 			<select id="bus-midi-device"/></div>
 		<div class="connections-row"><span data-i18n="common.name"/><input type="text" id="bus-name"/></div>
 		<div id="child-mapping"/>

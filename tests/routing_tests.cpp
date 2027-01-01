@@ -515,6 +515,54 @@ TEST_CASE("a send's surround panner change while playing glides", "[integration]
 	CHECK(most < 0.05); // the sine's steepest is 0.029; a jump from its peak would be 0.5
 }
 
+TEST_CASE("a send's speaker states glide its panner's gains", "[integration][send-panners]")
+{
+	const auto checkGlided = [](const std::vector<float>& samples)
+	{
+		double most = 0.0;
+		double peak = 0.0;
+		for (size_t i = 0; i < samples.size(); ++i)
+		{
+			peak = std::max(peak, static_cast<double>(std::abs(samples[i])));
+			if (i > 0)
+				most = std::max(most, static_cast<double>(std::abs(samples[i] - samples[i - 1])));
+		}
+		INFO("peak " << peak << " step " << most);
+		CHECK(peak > 0.1);
+		CHECK(most < 0.05); // the sine's steepest is 0.029; a gain that jumped would step by 0.5
+	};
+	const auto capture = [](SurroundSend& mixer, int channel, int64_t start, int64_t frames)
+	{
+		return run(mixer.client, "audio.capture", {{"channel", channel}, {"start", start}, {"frames", frames}})
+			.at("samples")
+			.get<std::vector<float>>();
+	};
+	const auto setSend = [](SurroundSend& mixer, Json settings)
+	{ mixer.set({{"sends", Json::array({std::move(settings)})}}); };
+	{
+		// A send's own speaker states, muted while the send plays (p. 829).
+		SurroundSend mixer(false);
+		setSend(mixer, {{"send", 1}, {"pan", -1.0}, {"surround", {{"front", -1.0}}}});
+		run(mixer.client, "transport.play");
+		mixer.render(4800);
+		checkLevels(mixer.levels(), {0.0, 0.0, 0.0, 0.0, 1.0, 0.0}); // Ls
+		setSend(mixer, {{"send", 1}, {"speakerStates", {{"Ls", {{"mute", true}}}}}});
+		mixer.render(4800);
+		checkGlided(capture(mixer, 6, 4700, 3000));
+		checkLevels(mixer.levels(7000), {0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+	}
+	{
+		// A linked send takes its channel's change, and glides there too.
+		SurroundSend mixer(true);
+		run(mixer.client, "transport.play");
+		mixer.render(4800);
+		checkLevels(mixer.levels(), {0.0, 0.0, 0.0, 0.0, 1.0, 0.0}); // Ls, the channel's left rear
+		mixer.set({{"speakerStates", {{"Ls", {{"mute", true}}}}}});
+		mixer.render(4800);
+		checkGlided(capture(mixer, 6, 4700, 3000));
+	}
+}
+
 TEST_CASE("send schemas take only the surround panner fields", "[unit]")
 {
 	const Engine engine;
@@ -1174,6 +1222,70 @@ TEST_CASE("an audio track's input takes output busses, group and effect channels
 	CHECK(std::find(order.begin(), order.end(), static_cast<int>(groupNode)) <
 		std::find(order.begin(), order.end(), static_cast<int>(trackNode)));
 	CHECK(order.size() == count);
+}
+
+TEST_CASE("routingReach holds what routingLoops says for every channel and bus", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	// Every kind of edge the walk follows: sends, direct routes, an input from an output bus, a bus with a child, an
+	// insert whose side-chain source is a group, and the MIDI sends of an instrument track.
+	const Json busses = run(client, "project.get").at("busses");
+	const ObjectId out = busses[1].at("id").get<ObjectId>();
+	const ObjectId spare = run(client, "bus.add", {{"direction", "output"}, {"name", "Surround"}, {"format", "5.1"}})
+							   .at("bus")
+							   .at("id")
+							   .get<ObjectId>();
+	run(client, "bus.add", {{"parent", spare}, {"name", "Pair"}, {"format", "stereo"}});
+	const ObjectId audio = channelOf(run(client, "track.add", {{"type", "audio"}}));
+	const ObjectId group = channelOf(run(client, "track.add", {{"type", "group"}}));
+	const ObjectId other = channelOf(run(client, "track.add", {{"type", "group"}}));
+	const ObjectId effect = channelOf(run(client, "track.add", {{"type", "effect"}, {"format", "5.1"}}));
+	const ObjectId host = channelOf(run(client, "track.add", {{"type", "instrument"}}));
+	const ObjectId player = channelOf(run(client, "track.add", {{"type", "instrument"}}));
+	run(client, "channel.set", {{"channel", host}, {"instrument", "testSynth"}});
+	run(client, "channel.set", {{"channel", player}, {"instrument", "testSynth"}});
+	const ObjectId slot = run(client, "plugin.insert", {{"channel", host}, {"plugin", "builtin:gainPan"}})
+							  .at("slot")
+							  .at("id")
+							  .get<ObjectId>();
+	const Json route = {{"routes", {{{"slot", 2}, {"destination", spare}}}}};
+	run(client, "channel.set", {{"channel", audio}, {"output", 0}, {"input", spare}});
+	run(client, "channel.set", {{"channel", group}, {"output", slot}});
+	run(client, "channel.set", sends(group, {{{"send", 1}, {"destination", other}}}));
+	run(client, "channel.set", {{"channel", other}, {"output", effect}, {"directRouting", route}});
+	run(client, "channel.set", {{"channel", effect}, {"output", spare}});
+	run(client, "channel.set",
+		{{"channel", host}, {"output", out},
+			{"midiSends", {{"slots", Json::array({{{"effect", "transformer"}, {"output", player}}})}}}});
+
+	// The group reaches the host's insert's side-chain input, which its events leave alone: the player plays the host's
+	// MIDI and takes the group's audio as a send's destination, as channel.set does.
+	const Project project = projectFromJson(run(client, "project.get"));
+	REQUIRE(!routingLoops(project, player, group));
+	CHECK(routingReach(project, player).upstream.count(group) == 0);
+	// The group's audio does reach the host itself, at that input.
+	CHECK(routingLoops(project, host, group));
+	CHECK(routingReach(project, host).upstream.count(group) == 1);
+
+	// Both of a channel's or a bus's sets hold what routingLoops says of every other one.
+	std::vector<ObjectId> objects;
+	objects.reserve(project.channels.size() + project.busses.size());
+	for (const auto& each : project.channels)
+		objects.push_back(each.first);
+	for (const Bus& bus : project.busses)
+		objects.push_back(bus.id);
+	REQUIRE(objects.size() > 8);
+	for (const ObjectId id : objects)
+	{
+		const RoutingReach reach = routingReach(project, id);
+		for (const ObjectId object : objects)
+		{
+			INFO(id << " and " << object);
+			CHECK((reach.downstream.count(object) != 0) == routingLoops(project, object, id));
+			CHECK((reach.upstream.count(object) != 0) == routingLoops(project, id, object));
+		}
+	}
 }
 
 TEST_CASE("an audio track that monitors a group channel plays what the group plays", "[integration]")
