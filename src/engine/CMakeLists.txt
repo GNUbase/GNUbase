@@ -514,6 +514,7 @@ add_library(gnubase-engine STATIC
 	processors/gainpan.cpp processors/gainpan.h
 	processors/generators.cpp processors/generators.h
 	processors/midieffects.cpp processors/midieffects.h
+	processors/modulation.cpp processors/modulation.h
 	processors/sampler.cpp processors/sampler.h
 	processors/testsynth.cpp processors/testsynth.h
 	rulepresets.h
