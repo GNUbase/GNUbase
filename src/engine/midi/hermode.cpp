@@ -39,7 +39,7 @@ namespace gnubase::engine::midi
 				const int seventh = (root + 10) % g_pitchClasses;
 				if ((present & (1u << seventh)) == 0)
 					continue;
-				const uint16_t pair = static_cast<uint16_t>((1u << root) | (1u << seventh));
+				const auto pair = static_cast<uint16_t>((1u << root) | (1u << seventh));
 				const bool major = (present & (1u << ((root + 4) % g_pitchClasses))) != 0;
 				if (major || present == pair)
 					roots = static_cast<uint16_t>(roots | (1u << root));
