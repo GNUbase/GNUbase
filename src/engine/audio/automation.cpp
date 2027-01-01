@@ -2564,9 +2564,12 @@ namespace gnubase::engine
 		// runs before every send node and direct routing switch, including when inserts separate it from the fader;
 		// a new tap chases the send controls (tapSendLevels).
 		playControls(*m_state, m_faderEvents, m_sendLevels.get(), context.frames);
+		// Only a channel with neither an instrument nor a MIDI track has nothing to ask for its activity, so it is
+		// the only one that stores false: a MIDI track stores what it plays below, and a meter read between a false
+		// here and that value would show the light off.
 		if (m_instrument)
 			noteMidiActivity(m_instrument->played(), context.frames, context.meters);
-		else
+		else if (context.channels != 0)
 			m_state->midiActivity.store(false, std::memory_order_relaxed);
 		if (context.channels == 0)
 		{
