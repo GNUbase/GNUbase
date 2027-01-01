@@ -2012,6 +2012,53 @@ TEST_CASE("separate and block renders keep the parts feeding an instrument throu
 		CHECK(firstDifference(actual[i], expected[i]) == -1);
 }
 
+TEST_CASE("a render of an Ambisonics track's events keeps the head-locked source (#190)", "[integration]")
+{
+	Session project;
+	// The channel that decodes takes Music's post-fader audio as its head-locked signal (pp. 861, 865): a render of
+	// some of its events carries it, as head-tracking.md says, and not only the sources of its plugins' side-chains.
+	// The complete signal path plays the track alone, so Music plays there only if the render keeps it.
+	const Json room = run(project.client, "bus.add", {{"direction", "output"}, {"format", "5.1"}, {"name", "Room"}})
+						  .at("bus")
+						  .at("id");
+	const Session::Track music = project.addTrack("Music", 1);
+	run(project.client, "channel.set", {{"channel", music.channel}, {"output", 0}});
+	const Json added = run(
+		project.client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"format", "1OA"}, {"name", "Ambi"}});
+	const Session::Track ambi{added.at("track").at("id").get<ObjectId>(), added.at("channel").at("id").get<ObjectId>()};
+	run(project.client, "channel.set", {{"channel", ambi.channel}, {"output", room}});
+	run(project.client, "audioEvent.add", {{"track", ambi.track}, {"clip", project.clip}, {"position", 1000}});
+	ObjectId event = 0;
+	const Json state = run(project.client, "project.get");
+	for (const Json& each : state.at("audioEvents"))
+		if (each.at("track") == ambi.track)
+			event = each.at("id").get<ObjectId>();
+	REQUIRE(event != 0);
+	run(project.client, "channel.set", {{"channel", ambi.channel}, {"decoderSideChain", music.channel}});
+	// The event's file as rendered, with the head-locked source and without it.
+	const auto rendered = [&]
+	{
+		const Json result = run(project.client, "track.renderInPlace",
+			{{"tracks", {ambi.track}}, {"events", {event}}, {"processing", "completeSignalPath"}, {"tail", 0}});
+		REQUIRE(result.at("media").size() == 1);
+		const Json rendered = run(project.client, "project.get");
+		std::string path;
+		for (const Json& media : rendered.at("media"))
+			if (media.at("id") == result.at("media").at(0))
+				path = media.at("path").get<std::string>();
+		REQUIRE(!path.empty());
+		return samplesOf(path);
+	};
+	const std::vector<float> locked = rendered();
+	run(project.client, "history.undo");
+	run(project.client, "channel.set", {{"channel", ambi.channel}, {"decoderSideChain", 0}});
+	const std::vector<float> alone = rendered();
+	// The head-locked ramp plays in the first where the decode of the event's own file is all the second holds.
+	REQUIRE(locked.size() == alone.size());
+	CHECK(peakOf(locked) > 0.1f);
+	CHECK(nullTest(locked, alone) > 0.1f);
+}
+
 TEST_CASE("separate renders exclude later events from their tail and remove each source once", "[integration]")
 {
 	Session project;

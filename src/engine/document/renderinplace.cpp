@@ -85,7 +85,8 @@ namespace gnubase::engine
 		}
 
 		// The tracks that play into a side-chain input of a channel's plugins (#3008), as a source, by a route or a
-		// send, or through other channels: a render of some of the channel's events still needs what they play.
+		// send, or through other channels, and the head-locked source of its Ambisonics decoder (pp. 861, 865): a
+		// render of some of the channel's events still needs what they play.
 		// ponytail: one that also plays the channel's instrument isn't among them, as its parts are what is selected;
 		// its other parts don't reach the side-chain then.
 		std::set<ObjectId> keyTracks(const Project& project, const RenderSnapshot& snapshot, ObjectId channel)
@@ -100,6 +101,8 @@ namespace gnubase::engine
 			addSources(rendered.instrumentSideChain);
 			for (const ObjectId slot : rendered.slots)
 				addSources(project.slots.at(slot).sideChain);
+			if (rendered.decoderSideChain != 0)
+				keys.insert(rendered.decoderSideChain);
 			const auto into = [&project, channel](ObjectId destination)
 			{ return routedObject(project, destination) == channel && isSideChainDestination(project, destination); };
 			for (const auto& [id, other] : project.channels)
