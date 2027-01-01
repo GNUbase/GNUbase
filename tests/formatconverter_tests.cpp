@@ -594,6 +594,52 @@ TEST_CASE("a cue send of a wide channel converts its own audio into its cue mix"
 	}
 }
 
+TEST_CASE("a cue send's level lane plays through the converter of a wider channel's cue mix", "[integration]")
+{
+	// The level and the converter meet in the cue send's node (#1865, #188): the lane's -6 dB goes on first, then
+	// the cue send's own converter takes the panner's place, its downmix 6 dB down (reference manual pp. 831, 888).
+	ConstantProject project(4);
+	const ObjectId channel = project.addTrack("5.1", {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f});
+	run(project.client, "cue.add", {{"format", "stereo"}, {"ports", {"Output 3", "Output 4"}}});
+	run(project.client, "channel.set",
+		{{"channel", channel},
+			{"cueSends", Json::array({{{"cue", 1}, {"on", true}, {"level", 0.0}, {"converter", {{"gain", -6.0}}}}})}});
+	// The lane that plays the cue send's level.
+	const Json listed = run(project.client, "project.get").at("tracks"); // the temporary must outlive the loop
+	ObjectId track = 0;
+	for (const Json& each : listed)
+		if (each.at("channel").get<ObjectId>() == channel)
+			track = each.at("id").get<ObjectId>();
+	REQUIRE(track != 0);
+	const ObjectId lane = run(
+		project.client, "automationLane.add", {{"track", track}, {"target", {{"type", "cueSendLevel"}, {"number", 1}}}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	run(project.client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", -6.0}, {"shape", "step"}}}}});
+	const std::vector<std::vector<float>> captured = project.playing(1000, 4);
+	// The downmix the cue send's converter gives, taken down by the lane's level.
+	FormatConverter converter;
+	converter.globalGain = -6.0;
+	const std::vector<float> downmix = formatConverterGains(
+		ChannelFormat::Surround51, ChannelFormat::Stereo, converter, panGains(PanLaw::Minus3, 0.0).first);
+	const std::vector<Speaker>& sources = speakers(ChannelFormat::Surround51);
+	const std::vector<float> levels{0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f};
+	const auto level = static_cast<float>(std::pow(10.0, -6.0 / 20.0));
+	std::vector<float> sides(2, 0.0f);
+	for (size_t to = 0; to < 2; ++to)
+		for (size_t c = 0; c < sources.size(); ++c)
+			sides[to] += levels[c] * downmix[(to * sources.size()) + c] * level;
+	// The graph before the cue send had its converter still at the gains without its own, so the first frames glide
+	// to the converted ones over g_faderSmoothing, as a change while playing does (#188).
+	for (size_t frame = 256; frame < 1000; ++frame)
+	{
+		CHECK(captured[2][frame] == Approx(sides[0]).margin(1e-5));
+		CHECK(captured[3][frame] == Approx(sides[1]).margin(1e-5));
+	}
+}
+
 TEST_CASE("an ADM bed keeps its own speakers where the converter takes the panner's place", "[integration]")
 {
 	// A 7.1.2 bed on a stereo main mix keeps its ten channels in the file (p. 843): the bed plays from before its

@@ -76,7 +76,8 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   out the destination's format and the channel's other speakers are silent, and the graph adds it without converting.
   A stereo channel into a mono destination keeps its panner (p. 831), and sends keep the graph's conversion. A cue
   send of a channel wider than its cue mix gets the converter of its own (p. 831): it plays after the cue send's gain,
-  from the channel's format into the cue mix's, with its own filters' states. `formatConverterGains` folds with
+  the level its level lane plays where that reads, from the channel's format into the cue mix's, with its own filters'
+  states. `formatConverterGains` folds with
   `conversionGains` and scales by the settings, so a project that changes none of them folds as the tables did, gain for
   gain. What does change is that the channel's output is now as wide as its destination, where the graph converted at
   the destination's own node before: so a 5.1 track on a stereo bus has a stereo PostPanner meter, gives its post-fader

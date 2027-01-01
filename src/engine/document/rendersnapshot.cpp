@@ -2546,8 +2546,7 @@ namespace gnubase::engine
 				render.cueSends.push_back({static_cast<int>(slot), bus,
 					send.on && !sourceChannel.cueSendsBypass ? static_cast<float>(volumeGain(send.level)) : 0.0f,
 					volumeGain(send.level), send.on && !sourceChannel.cueSendsBypass, send.preFader, send.pan,
-					panner == Panner::Decoder ? Panner::None : panner, send.surround, send.speakers,
-					send.converter});
+					panner == Panner::Decoder ? Panner::None : panner, send.surround, send.speakers, send.converter});
 			}
 			// A slot's split output's destinations, as the indices of their channels, now that every channel is
 			// indexed; a destination that went is 0 and the split is off.

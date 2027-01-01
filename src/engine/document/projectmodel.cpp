@@ -9337,11 +9337,11 @@ namespace gnubase::engine
 							 {"linkPan", booleanSchema}, {"panner", enumSchema({"balance", "combined"})},
 							 {"surround", pannerSurroundSchema}, {"speakerStates", speakersSchema}},
 				{"send"}));
-		const Json cueSendsSchema = arraySchema(objectSchema(
-			{{"cue", integerSchema}, {"on", booleanSchema}, {"level", numberSchema}, {"pan", numberSchema},
-				{"preFader", booleanSchema}, {"surround", pannerSurroundSchema}, {"speakerStates", speakersSchema},
-				{"converter", converterSchema}},
-			{"cue"}));
+		const Json cueSendsSchema = arraySchema(
+			objectSchema({{"cue", integerSchema}, {"on", booleanSchema}, {"level", numberSchema}, {"pan", numberSchema},
+							 {"preFader", booleanSchema}, {"surround", pannerSurroundSchema},
+							 {"speakerStates", speakersSchema}, {"converter", converterSchema}},
+				{"cue"}));
 		const Json hardwareRouting = objectSchema({{"summing", booleanSchema},
 			{"routes",
 				arraySchema(objectSchema({{"slot", {{"type", "integer"}, {"minimum", 1}, {"maximum", 8}}},
