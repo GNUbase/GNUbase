@@ -3288,14 +3288,19 @@ splitter.column .splitter-grip-horizontal
 .docking [tabbar=bottom] > tabset > tabs
 {
 	flex-wrap: nowrap;
-	padding: 2dp 6dp 2dp 36dp;
+	height: 24dp;
+	min-height: 24dp;
+	padding: 1dp 6dp 1dp 36dp;
 }
 
-/* The lower zone is low: its tabs stay on one line and shorten their names. */
+/* The lower zone is low: its tabs are a little lower than elsewhere, which leaves its editors the height, stay on one
+   line and shorten their names. */
 .docking [tabbar=bottom] > tabset > tabs > tab
 {
 	flex-shrink: 1;
 	min-width: 0;
+	height: 22dp;
+	padding-top: 3dp;
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
@@ -3304,8 +3309,8 @@ splitter.column .splitter-grip-horizontal
 {
 	position: absolute;
 	left: 6dp;
-	bottom: 2dp;
-	height: 24dp;
+	bottom: 1dp;
+	height: 22dp;
 	z-index: 1;
 }
 

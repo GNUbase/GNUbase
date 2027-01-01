@@ -246,6 +246,13 @@ namespace gnubase::ui
 			encode(strings.text("modulators.modulator")) + "<menu/></menuitem></menu>");
 		m_item = item->GetObserverPtr();
 		item->AddEventListener(Rml::EventId::Click, this);
+		Rml::Element* pick = menu.AppendChild(menu.GetOwnerDocument()->CreateElement("menuitem"));
+		pick->SetClass("pick-mapping", true);
+		pick->SetClass("hidden", true);
+		pick->SetAttribute("help", strings.text("help.mappingAssistant.pick"));
+		pick->SetInnerRML(encode(strings.text("mappingAssistant.pick")));
+		m_pick = pick->GetObserverPtr();
+		pick->AddEventListener(Rml::EventId::Click, this);
 		m_binding.send("modulator.types", Json::object(),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
@@ -260,17 +267,22 @@ namespace gnubase::ui
 	{
 		if (m_item)
 			m_item->RemoveEventListener(Rml::EventId::Click, this);
+		if (m_pick)
+			m_pick->RemoveEventListener(Rml::EventId::Click, this);
 	}
 
 	void ModulatorMenu::show(uint64_t track, const std::string& trackName, const Json& target)
 	{
 		if (!m_item)
 			return;
-		const bool offered = track != 0 && target.is_object() && modulationDestination(target);
-		m_track = offered ? track : 0; // an answer that comes after the menu was for another thing fills nothing
+		const bool parameter = track != 0 && target.is_object();
+		const bool offered = parameter && modulationDestination(target);
+		m_track = parameter ? track : 0; // an answer that comes after the menu was for another thing fills nothing
 		m_target = target;
 		m_modulators = Json();
 		m_item->SetClass("hidden", !offered);
+		if (m_pick)
+			m_pick->SetClass("hidden", !parameter);
 		if (!offered)
 			return;
 		if (Rml::Element* label = m_item->QuerySelector(".assign-modulator-label"))
@@ -332,7 +344,9 @@ namespace gnubase::ui
 			target == nullptr || target->GetTagName() == "menuitem" ? target : target->Closest("menuitem");
 		if (item == nullptr || m_track == 0 || !m_target.is_object())
 			return;
-		if (const auto type = item->GetAttribute<Rml::String>("assign-type", ""); !type.empty())
+		if (item == m_pick.get())
+			m_binding.send("controllerSurface.pick", {{"track", m_track}, {"target", m_target}});
+		else if (const auto type = item->GetAttribute<Rml::String>("assign-type", ""); !type.empty())
 			m_binding.send("modulator.add",
 				{{"track", m_track}, {"type", type},
 					{"connections", Json::array({{{"target", m_target}, {"depth", 1.0}}})}});

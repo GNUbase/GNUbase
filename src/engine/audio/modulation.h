@@ -217,4 +217,14 @@ namespace gnubase::engine
 
 	// The quarter notes a value of the Note parameters lasts.
 	double modulatorNoteLength(double note);
+
+	// The waveform displays' points per modulator (reference manual pp. 1053-1054).
+	inline constexpr size_t g_modulatorWaveformPoints = 64;
+
+	// What a modulator plays over one cycle of its speed, as that many values from 0 to 1 that the waveform displays
+	// draw (reference manual pp. 1053-1054): a Step Modulator's whole sequence of steps, four cycles of Random's
+	// speed, and the same value for what doesn't move within a cycle, such as a Macro Knob's. Computed on the command
+	// thread from the modulator's settings, without what only playback has: an Envelope Follower's envelope, a
+	// retrigger that notes cause, and Random's drift, which keeps the values of its last cycles.
+	std::vector<double> modulatorWaveform(const Modulator& modulator, size_t points = g_modulatorWaveformPoints);
 }

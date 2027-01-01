@@ -236,12 +236,17 @@ TEST_CASE("a VST3 plugin's editor is created, attached, sized and closed through
 	uint32_t width = 7;
 	uint32_t height = 9;
 
-	// VST3 editors are embedded; Wayland's need a connection to the host's compositor.
+	// VST3 editors are embedded; those on Wayland only on Linux.
 	CHECK(gui.guiIsApiSupported(plugin::WindowApi::Win32, false));
 	CHECK(gui.guiIsApiSupported(plugin::WindowApi::Cocoa, false));
 	CHECK(gui.guiIsApiSupported(plugin::WindowApi::X11, false));
 	CHECK(!gui.guiIsApiSupported(plugin::WindowApi::Win32, true));
+#ifdef __linux__
+	CHECK(gui.guiIsApiSupported(plugin::WindowApi::Wayland, false));
+#else
 	CHECK(!gui.guiIsApiSupported(plugin::WindowApi::Wayland, false));
+#endif
+	CHECK(!gui.guiIsApiSupported(plugin::WindowApi::Wayland, true));
 	CHECK(viewLog(*fixture.plugin) == "view;"); // one view for all questions and for guiCreate
 
 	// Nothing works before the editor is created.
@@ -408,6 +413,24 @@ TEST_CASE("a VST3 editor's size requests reach the host and size the view in the
 		CHECK(sizeOf(gui) == Size{400, 300});
 	}
 }
+
+#ifdef __linux__
+TEST_CASE("a VST3 view that shows nothing on Wayland isn't attached there, but on X11", "[integration]")
+{
+	EditorFixture fixture;
+	plugin::Gui& gui = *fixture.gui;
+	setParam(*fixture.plugin, ViewWayland, static_cast<double>(WaylandNothing) / WaylandAnimated);
+	REQUIRE(gui.guiCreate(plugin::WindowApi::Wayland, false));
+	CHECK(!gui.guiSetParent({plugin::WindowApi::Wayland, 1234, {}}));
+	CHECK(!gui.guiShow());
+	// It says that all went well, with a window and without one.
+	CHECK(contains(viewLog(*fixture.plugin), "attach=WaylandSurfaceID:1234;attach=WaylandSurfaceID:0;removed;"));
+	gui.guiDestroy(); // as the engine does before it tries X11
+	REQUIRE(gui.guiCreate(plugin::WindowApi::X11, false));
+	CHECK(gui.guiSetParent({plugin::WindowApi::X11, 5, {}}));
+	CHECK(gui.guiShow());
+}
+#endif
 
 TEST_CASE("a VST3 editor can't change its size in a host without editor windows", "[integration]")
 {

@@ -21,6 +21,21 @@
 			<key>version</key>
 			<integer>66051</integer>
 		</dict>
+		<!-- Only the synth has this one: hosts skip a unit without a subtype. -->
+		<dict>
+			<key>type</key>
+			<string>@auType@</string>
+			<key>subtype</key>
+			<string>@auMpeSubtype@</string>
+			<key>manufacturer</key>
+			<string>GNUt</string>
+			<key>name</key>
+			<string>GNUbase: GNUbase Test @auName@ MPE</string>
+			<key>factoryFunction</key>
+			<string>gnubaseTestAuFactory</string>
+			<key>version</key>
+			<integer>66051</integer>
+		</dict>
 	</array>
 	<key>CFBundleExecutable</key>
 	<string>gnubase-test-@name@</string>

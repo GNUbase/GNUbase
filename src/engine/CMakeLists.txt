@@ -315,6 +315,7 @@ add_library(gnubase-engine STATIC
 	audio/ltcreader.cpp audio/ltcreader.h
 	audio/metercommands.cpp
 	audio/meters.cpp audio/meters.h
+	audio/midifilter.cpp audio/midifilter.h
 	audio/midiports.cpp audio/midiports.h
 	audio/midiportsdevices.cpp
 	audio/miditap.cpp audio/miditap.h
@@ -390,6 +391,7 @@ add_library(gnubase-engine STATIC
 	document/offlineprocessing.cpp document/offlineprocessing.h
 	document/omfcommands.cpp document/omfcommands.h
 	document/parameters.cpp
+	document/performancecommands.cpp document/performancecommands.h
 	document/pitchsegments.cpp document/pitchsegments.h
 	document/pool.cpp
 	document/poolfiles.cpp

@@ -45,7 +45,8 @@ namespace gnubase::ui
 	{
 		// On the row, so that a right click on what lies over the ruler opens the menu too.
 		row.SetAttribute("contextmenu", formatMenu);
-		row.SetInnerRML(R"(<ruler/><div class="ruler-locators"><div class="ruler-locator-range off"/>)"
+		row.SetInnerRML(R"(<ruler/><div class="ruler-track-loop"/><div class="ruler-locators">)"
+						R"(<div class="ruler-locator-range off"/>)"
 						R"(<div class="ruler-locator" edge="left"/><div class="ruler-locator" edge="right"/></div>)"
 						R"(<button class="ruler-format icon-only" menu=")" +
 			formatMenu +
@@ -103,6 +104,14 @@ namespace gnubase::ui
 			setText(*ruler, "end", Rml::CreateString("%.17g", static_cast<double>(m_to) / quarter));
 		}
 		placeLocators();
+		placeLoop();
+	}
+
+	void EditorRuler::showTrackLoop(bool on, int64_t start, int64_t end)
+	{
+		m_loop = on;
+		m_loopRange = {start, end};
+		placeLoop();
 	}
 
 	void EditorRuler::follow(const engine::Json& status)
@@ -144,6 +153,26 @@ namespace gnubase::ui
 		}
 		if (m_handlers.moved)
 			m_handlers.moved();
+	}
+
+	// The loop's bar along the ruler's upper edge, in percent of the stretch shown, as far as it lies in it; the
+	// locators give way to it while the loop is on (p. 1142, docs/features/midi-editors.md).
+	void EditorRuler::placeLoop()
+	{
+		Rml::Element* row = m_row.get();
+		Rml::Element* loop = row != nullptr ? row->QuerySelector(".ruler-track-loop") : nullptr;
+		if (loop == nullptr)
+			return;
+		const auto at = [this](int64_t ticks)
+		{ return std::clamp(axisFraction(static_cast<double>(ticks), m_from, m_to, nullptr), 0.0, 1.0); };
+		const auto percent = [](double value) { return Rml::Property(static_cast<float>(value), Rml::Unit::PERCENT); };
+		const double left = at(m_loopRange.first);
+		const double right = at(m_loopRange.second);
+		loop->SetClass("shown", m_loop && right > left);
+		loop->SetProperty(Rml::PropertyId::Left, percent(left * 100.0));
+		loop->SetProperty(Rml::PropertyId::Width, percent((right - left) * 100.0));
+		if (Rml::Element* locators = row->QuerySelector(".ruler-locators"))
+			locators->SetClass("track-loop", m_loop);
 	}
 
 	double EditorRuler::fractionAt(const Rml::Event& event) const
@@ -212,12 +241,23 @@ namespace gnubase::ui
 			m_row->GetAbsoluteOffset(Rml::BoxArea::Border).y + (m_row->GetBox().GetSize(Rml::BoxArea::Border).y / 2.0F);
 		const bool setsLeft = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
 		const bool setsRight = event.GetParameter("alt_key", 0) != 0;
+		// While the independent track loop is on, Ctrl (Cmd) and a click set its start, Alt (Opt) and a click its end
+		// (p. 1142), wherever in the ruler they come.
+		if (m_loop && (setsLeft || setsRight))
+		{
+			if (m_handlers.trackLoop)
+				m_handlers.trackLoop(setsLeft, std::max<int64_t>(m_handlers.snap(m_pressedAt), 0));
+			return;
+		}
 		if (!onRange && !onLocator && m_pressedY >= middle)
 		{
 			m_gesture = Gesture::Zoom;
 			m_binding.send("transport.locate", {{"position", position}});
+			return;
 		}
-		else if (setsLeft || setsRight)
+		if (m_loop)
+			return; // the loop hides the locators: its upper half drags neither them nor the range
+		if (setsLeft || setsRight)
 		{
 			engine::Json changes = engine::Json::object();
 			if (setsLeft)
@@ -225,15 +265,12 @@ namespace gnubase::ui
 			if (setsRight)
 				changes["right"] = position;
 			setTransport(std::move(changes));
+			return;
 		}
-		else if (onLocator)
-		{
+		if (onLocator)
 			m_gesture = target->GetAttribute<Rml::String>("edge", "") == "left" ? Gesture::Left : Gesture::Right;
-		}
 		else
-		{
 			m_gesture = onRange ? Gesture::Move : Gesture::Define;
-		}
 	}
 
 	void EditorRuler::drag(const Rml::Event& event)

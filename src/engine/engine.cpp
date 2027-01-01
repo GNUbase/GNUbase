@@ -5,6 +5,7 @@
 #include "engine/document/channelformat.h"
 #include "engine/document/extensions.h"
 #include "engine/document/joystick.h"
+#include "engine/document/performancecommands.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/jobs/jobs.h"
@@ -251,6 +252,7 @@ namespace gnubase::engine
 		midi::registerControllerNameCommands(*this);
 		m_project->setSlotStatus([this](ObjectId slot) { return m_audio->slotStatus(slot); });
 		m_project->setPluginProblems([this] { return m_audio->pluginProblems(); });
+		registerPluginPerformanceCommands(*m_project, *this, [this](ObjectId slot) { return m_audio->slotLoad(slot); });
 		m_project->setSlotLatency([this](ObjectId slot) { return m_audio->slotLatency(slot); });
 		m_project->setSlotParameterText({[this](ObjectId slot, uint32_t parameter, double value)
 			{
@@ -286,8 +288,9 @@ namespace gnubase::engine
 			{ m_audio->restoreSlotState(slot, std::move(before)); },
 			[this](const std::optional<std::vector<ObjectId>>& slots) { return m_audio->saveSlotStates(slots); }});
 		m_audio->setPluginStateChanged([this] { m_project->pluginStateChanged(); });
-		m_project->setSlotEditors({[this](ObjectId slot, bool floating, std::optional<double> scale)
-			{ return m_audio->openSlotEditor(slot, floating, scale); },
+		m_project->setSlotEditors({[this](ObjectId slot, bool floating, std::optional<double> scale,
+									   bool allowWindowResize)
+			{ return m_audio->openSlotEditor(slot, floating, scale, allowWindowResize); },
 			[this](ObjectId slot) { return m_audio->closeSlotEditor(slot); }, [this](ObjectId slot, bool shown)
 			{ return m_audio->setSlotEditorShown(slot, shown); }, [this](ObjectId slot, uint32_t width, uint32_t height)
 			{ return m_audio->resizeSlotEditor(slot, width, height); },
@@ -388,6 +391,13 @@ namespace gnubase::engine
 							if (project.ccAutomation.recordDestination(static_cast<uint8_t>(controller)) ==
 								CcRecordDestination::AutomationTrack)
 								midi.controllersToAutomation.set(controller);
+					const auto edited = std::find_if(project.recordParts.begin(), project.recordParts.end(),
+						[&project, id](ObjectId part)
+						{
+							const auto found = project.midiParts.find(part);
+							return found != project.midiParts.end() && found->second.track == id;
+						});
+					midi.part = edited != project.recordParts.end() ? *edited : 0;
 					setup.midiTracks.push_back(midi);
 				}
 			}
@@ -938,6 +948,14 @@ namespace gnubase::engine
 					context.emit("plugin.editorKey",
 						{{"slot", event.slot}, {"scancode", event.scancode}, {"character", event.character},
 							{"modifiers", event.modifiers}, {"down", event.down}, {"repeat", event.repeat}});
+					break;
+				case plugins::SlotInstances::EditorEvent::Kind::Frame:
+					context.emit("plugin.editorFrame",
+						{{"slot", event.slot}, {"x", event.x}, {"y", event.y}, {"width", event.width},
+							{"height", event.height}});
+					break;
+				case plugins::SlotInstances::EditorEvent::Kind::Pressed:
+					context.emit("plugin.editorPressed", {{"slot", event.slot}});
 					break;
 				}
 			}

@@ -180,7 +180,12 @@
 			end
 			local hosted = instrument == nil
 			if hosted then
-				instrument = {name = instrumentId}
+				-- An external instrument is no plugin that plugins.get lists: its name is the part of its id after the
+				-- prefix, also while it isn't set up any more (reference manual pp. 49, 51).
+				local prefix = "externalInstrument:"
+				local name = instrumentId
+				if instrumentId:sub(1, #prefix) == prefix then name = instrumentId:sub(#prefix + 1) end
+				instrument = {name = name}
 				for _, plugin in ipairs(gnubase.plugins.get().plugins) do
 					if plugin.id == instrumentId then instrument = plugin; break end
 				end
@@ -287,6 +292,11 @@
 				call(st, gnubase.modulator.connect,
 					{modulator = tonumber(element:GetAttribute("assign-modulator")), target = target, depth = 1})
 			end
+		end
+		function panels.pickMapping(document)
+			local st = state(document)
+			if not st or st.parameterMenu == nil then return end
+			call(st, gnubase.controllerSurface.pick, {track = st.track, target = st.parameterMenu.target})
 		end
 		function panels.assignQuickControl(document, slot)
 			local st = state(document)
@@ -538,6 +548,8 @@
 			<menuitem class="assign-modulator-add" submenu="types"><span data-i18n="modulators.addModulator"/><menu/></menuitem>
 			<menuitem class="assign-modulator-existing" submenu="modulators"><span data-i18n="modulators.modulator"/><menu/></menuitem>
 		</menu></menuitem>
+		<menuitem class="pick-mapping" data-i18n="mappingAssistant.pick" data-i18n-help="help.mappingAssistant.pick"
+			onclick="InstrumentPanels.pickMapping(document)"/>
 	</menu>
 	<menu id="instrument-settings-menu">
 		<menuitem id="instrument-preset-menu-load" data-i18n="instrumentPanel.loadPreset"

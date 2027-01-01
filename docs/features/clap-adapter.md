@@ -62,7 +62,7 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
   separators and submenus; titles and other kinds the wrapper cannot represent are refused through the builder's
   `supports`), render, track info and editors.
 - **Editors (`clap.gui` as the wrapper's `Gui`):** floating editors for Win32, Cocoa, X11 and Wayland, and embedded ones
-  for the first three, which the host process has frame windows for so far
+  for the first three: CLAP has no embedded editors on Wayland
   ([plugin-editor-windows.md](plugin-editor-windows.md)). `can_resize`, `adjust_size`, `set_size` and `set_parent` are
   embedded-only in CLAP (`!floating`), so for a floating editor the adapter does not call them and `guiCanResize`,
   `guiAdjustSize`, `guiSetSize` and `guiSetParent` return false; `get_resize_hints` is never asked. Create and destroy,
@@ -111,7 +111,7 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
 
 ## Not yet
 
-Embedded editors on Wayland, resize hints through the wrapper and Wayland transient handles wait for #69. Also not mapped: `audio-ports-config` (a plugin's list of whole port configurations;
+Resize hints through the wrapper wait for #69, and Wayland transient handles for a field in `clap_window_t`. Also not mapped: `audio-ports-config` (a plugin's list of whole port configurations;
 layouts are requested through `configurable-audio-ports` only) and the thread pool ([plugin-api.md](../plugin-api.md),
 open questions). The engine's plugin slots do not implement `HostContextMenu` and `HostMenuPopup` yet, so a plugin in a
 project is not offered the host's context menu; the way there through a host process exists (#2741). The engine's remote
