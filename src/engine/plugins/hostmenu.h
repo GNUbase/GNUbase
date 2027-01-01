@@ -23,11 +23,11 @@ namespace gnubase::engine::plugins::hostmenu
 	inline constexpr uint32_t g_addQuickControl = 4;
 	inline constexpr uint32_t g_quickControlSlot = 100; // plus the slot, 0 to 7
 
-	inline constexpr uint32_t quickControlSlotAction(uint32_t slot)
+	constexpr uint32_t quickControlSlotAction(uint32_t slot)
 	{
 		return g_quickControlSlot + slot;
 	}
-	inline constexpr bool isQuickControlSlotAction(uint32_t action)
+	constexpr bool isQuickControlSlotAction(uint32_t action)
 	{
 		return action >= g_quickControlSlot && action < g_quickControlSlot + 8;
 	}

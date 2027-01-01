@@ -29,7 +29,6 @@
 #endif
 
 using namespace gnubase::engine;
-using Catch::Matchers::ContainsSubstring;
 using gnubase::test::waitForPlugin;
 
 namespace
@@ -40,6 +39,13 @@ namespace
 		INFO(command << " failed: " << result.error);
 		REQUIRE(result.ok());
 		return result.value;
+	}
+
+	Json required(std::optional<Json> value, const char* what)
+	{
+		if (!value)
+			throw std::runtime_error(std::string("no ") + what);
+		return std::move(*value);
 	}
 
 	template <typename Condition>
@@ -67,7 +73,7 @@ namespace
 			if (each.at("target").at("type") == "plugin" && each.at("target").at("slot") == slot &&
 				each.at("target").at("parameter") == parameter)
 				return each;
-		return Json();
+		return {};
 	}
 
 	std::optional<Json> laneOf(Client& client, ObjectId slot, uint32_t parameter)
@@ -136,7 +142,7 @@ TEST_CASE("the host's plugin menu and its entries work in every hosting mode", "
 	uint32_t askSequence = 0;
 	const auto ask = [&](int action)
 	{
-		const double value = action + 10.0 * static_cast<double>(++askSequence);
+		const double value = action + (10.0 * static_cast<double>(++askSequence));
 		run(client, "parameter.set", {{"channel", channel}, {"target", pluginTarget(slot, 1)}, {"value", value}});
 	};
 	const auto resultText = [&]
@@ -227,22 +233,22 @@ TEST_CASE("the host's plugin menu and its entries work in every hosting mode", "
 			}));
 
 		ask(6);
-		const std::optional<Json> editorOpen = gnubase::test::waitForEvent(
-			client, "remoteControlEditor.open", [slot](const Json& data) { return data.at("slot") == slot; });
-		REQUIRE(editorOpen.has_value());
+		const Json editorOpen = required(gnubase::test::waitForEvent(client, "remoteControlEditor.open",
+											 [slot](const Json& data) { return data.at("slot") == slot; }),
+			"editorOpen");
 
 		// The plugin pops GNUbase's menu up at the click.
 		ask(7);
-		const std::optional<Json> hostMenu = gnubase::test::waitForEvent(
-			client, "plugin.hostMenu", [slot](const Json& data) { return data.at("slot") == slot; });
-		REQUIRE(hostMenu.has_value());
-		CHECK(hostMenu->at("slot") == slot);
-		CHECK(hostMenu->at("parameter") == 3);
-		CHECK(hostMenu->at("x") == 12);
-		CHECK(hostMenu->at("y") == 34);
-		const uint32_t hostPopup = popupOf(*hostMenu);
+		const Json hostMenu = required(gnubase::test::waitForEvent(client, "plugin.hostMenu",
+										   [slot](const Json& data) { return data.at("slot") == slot; }),
+			"hostMenu");
+		CHECK(hostMenu.at("slot") == slot);
+		CHECK(hostMenu.at("parameter") == 3);
+		CHECK(hostMenu.at("x") == 12);
+		CHECK(hostMenu.at("y") == 34);
+		const uint32_t hostPopup = popupOf(hostMenu);
 		REQUIRE(hostPopup != 0);
-		const Json& hostItems = hostMenu->at("items");
+		const Json& hostItems = hostMenu.at("items");
 		REQUIRE(hostItems.size() == 16);
 		for (const Json& item : hostItems)
 			CHECK(item.at("plugin") == false);
@@ -276,20 +282,21 @@ TEST_CASE("the host's plugin menu and its entries work in every hosting mode", "
 		CHECK(hostItems.back().at("kind") == "endSubmenu");
 
 		run(client, "plugin.hostMenuClose", {{"slot", slot}, {"popup", hostPopup}});
-		const std::optional<Json> closedHost = gnubase::test::waitForEvent(client, "plugin.hostMenuClosed",
-			[slot, hostPopup](const Json& data) { return data.at("slot") == slot && popupOf(data) == hostPopup; });
-		REQUIRE(closedHost.has_value());
-		CHECK(closedHost->at("chosen") == false);
-		CHECK(closedHost->at("action") == 0);
+		const Json closedHost =
+			required(gnubase::test::waitForEvent(client, "plugin.hostMenuClosed", [slot, hostPopup](const Json& data)
+						 { return data.at("slot") == slot && popupOf(data) == hostPopup; }),
+				"closedHost");
+		CHECK(closedHost.at("chosen") == false);
+		CHECK(closedHost.at("action") == 0);
 
 		// The plugin pops up GNUbase's menu with entries of its own below.
 		ask(8);
-		const std::optional<Json> withOwn = gnubase::test::waitForEvent(client, "plugin.hostMenu",
-			[slot](const Json& data) { return data.at("slot") == slot && data.at("items").size() == 22; });
-		REQUIRE(withOwn.has_value());
-		const uint32_t ownPopup = popupOf(*withOwn);
+		const Json withOwn = required(gnubase::test::waitForEvent(client, "plugin.hostMenu", [slot](const Json& data)
+										  { return data.at("slot") == slot && data.at("items").size() == 22; }),
+			"withOwn");
+		const uint32_t ownPopup = popupOf(withOwn);
 		REQUIRE(ownPopup != 0);
-		const Json& ownItems = withOwn->at("items");
+		const Json& ownItems = withOwn.at("items");
 		const Json* ownOne = itemWith(ownItems, "label", "Own One");
 		REQUIRE(ownOne != nullptr);
 		CHECK(ownOne->at("plugin") == true);
@@ -311,34 +318,36 @@ TEST_CASE("the host's plugin menu and its entries work in every hosting mode", "
 		const Json chosen = run(
 			client, "plugin.hostMenuChoose", {{"slot", slot}, {"popup", ownPopup}, {"plugin", true}, {"action", 5}});
 		CHECK(chosen.at("chosen") == true);
-		const std::optional<Json> closedOwn = gnubase::test::waitForEvent(client, "plugin.hostMenuClosed",
-			[slot, ownPopup](const Json& data) { return data.at("slot") == slot && popupOf(data) == ownPopup; });
-		REQUIRE(closedOwn.has_value());
-		CHECK(closedOwn->at("chosen") == true);
-		CHECK(closedOwn->at("action") == 5);
+		const Json closedOwn =
+			required(gnubase::test::waitForEvent(client, "plugin.hostMenuClosed", [slot, ownPopup](const Json& data)
+						 { return data.at("slot") == slot && popupOf(data) == ownPopup; }),
+				"closedOwn");
+		CHECK(closedOwn.at("chosen") == true);
+		CHECK(closedOwn.at("action") == 5);
 		waitResult("p" + std::to_string(ownPopup) + " c1 a5");
 
 		// An entry the plugin didn't enable closes the popup without a choice, and so does one that isn't offered.
 		ask(8);
-		const std::optional<Json> secondOwn = gnubase::test::waitForEvent(client, "plugin.hostMenu",
-			[slot](const Json& data) { return data.at("slot") == slot && data.at("items").size() == 22; });
-		REQUIRE(secondOwn.has_value());
-		const uint32_t secondPopup = popupOf(*secondOwn);
+		const Json secondOwn = required(gnubase::test::waitForEvent(client, "plugin.hostMenu", [slot](const Json& data)
+											{ return data.at("slot") == slot && data.at("items").size() == 22; }),
+			"secondOwn");
+		const uint32_t secondPopup = popupOf(secondOwn);
 		const Json refused = run(
 			client, "plugin.hostMenuChoose", {{"slot", slot}, {"popup", secondPopup}, {"plugin", true}, {"action", 6}});
 		CHECK(refused.at("chosen") == false);
-		const std::optional<Json> closedRefused = gnubase::test::waitForEvent(client, "plugin.hostMenuClosed",
-			[slot, secondPopup](const Json& data) { return data.at("slot") == slot && popupOf(data) == secondPopup; });
-		REQUIRE(closedRefused.has_value());
-		CHECK(closedRefused->at("chosen") == false);
-		CHECK(closedRefused->at("action") == 0);
+		const Json closedRefused =
+			required(gnubase::test::waitForEvent(client, "plugin.hostMenuClosed", [slot, secondPopup](const Json& data)
+						 { return data.at("slot") == slot && popupOf(data) == secondPopup; }),
+				"closedRefused");
+		CHECK(closedRefused.at("chosen") == false);
+		CHECK(closedRefused.at("action") == 0);
 
 		// GNUbase runs its own entry itself, then tells the plugin that the popup closed without a choice.
 		ask(8);
-		const std::optional<Json> thirdOwn = gnubase::test::waitForEvent(client, "plugin.hostMenu",
-			[slot](const Json& data) { return data.at("slot") == slot && data.at("items").size() == 22; });
-		REQUIRE(thirdOwn.has_value());
-		const uint32_t thirdPopup = popupOf(*thirdOwn);
+		const Json thirdOwn = required(gnubase::test::waitForEvent(client, "plugin.hostMenu", [slot](const Json& data)
+										   { return data.at("slot") == slot && data.at("items").size() == 22; }),
+			"thirdOwn");
+		const uint32_t thirdPopup = popupOf(thirdOwn);
 		run(client, "quickControl.clear", {{"track", track}});
 		const Json hostChosen = run(client, "plugin.hostMenuChoose",
 			{{"slot", slot}, {"popup", thirdPopup}, {"plugin", false},
@@ -350,11 +359,12 @@ TEST_CASE("the host's plugin menu and its entries work in every hosting mode", "
 				const auto control = quickControl(client, track, 0);
 				return control && control->at("target") == pluginTarget(slot, 3);
 			}));
-		const std::optional<Json> closedChosen = gnubase::test::waitForEvent(client, "plugin.hostMenuClosed",
-			[slot, thirdPopup](const Json& data) { return data.at("slot") == slot && popupOf(data) == thirdPopup; });
-		REQUIRE(closedChosen.has_value());
-		CHECK(closedChosen->at("chosen") == false);
-		CHECK(closedChosen->at("action") == 0);
+		const Json closedChosen =
+			required(gnubase::test::waitForEvent(client, "plugin.hostMenuClosed", [slot, thirdPopup](const Json& data)
+						 { return data.at("slot") == slot && popupOf(data) == thirdPopup; }),
+				"closedChosen");
+		CHECK(closedChosen.at("chosen") == false);
+		CHECK(closedChosen.at("action") == 0);
 		waitResult("p" + std::to_string(thirdPopup) + " c0 a0");
 
 		// Choosing an entry of a popup that isn't open is refused.
@@ -372,26 +382,27 @@ TEST_CASE("the host's plugin menu and its entries work in every hosting mode", "
 			}).has_value());
 		REQUIRE(gnubase::test::waitForJob(client, openJob).at("state") == "done");
 		ask(8);
-		const std::optional<Json> editorPopup = gnubase::test::waitForEvent(client, "plugin.hostMenu",
-			[slot](const Json& data) { return data.at("slot") == slot && data.at("items").size() == 22; });
-		REQUIRE(editorPopup.has_value());
-		const uint32_t editorPopupId = popupOf(*editorPopup);
+		const Json editorPopup =
+			required(gnubase::test::waitForEvent(client, "plugin.hostMenu",
+						 [slot](const Json& data) { return data.at("slot") == slot && data.at("items").size() == 22; }),
+				"editorPopup");
+		const uint32_t editorPopupId = popupOf(editorPopup);
 		const Json closeEditor = run(client, "plugin.closeEditor", {{"slot", slot}});
-		const std::optional<Json> closedWithEditor =
+		const Json closedWithEditor = required(
 			gnubase::test::waitForEvent(client, "plugin.hostMenuClosed", [slot, editorPopupId](const Json& data)
-				{ return data.at("slot") == slot && popupOf(data) == editorPopupId; });
-		REQUIRE(closedWithEditor.has_value());
-		CHECK(closedWithEditor->at("chosen") == false);
+				{ return data.at("slot") == slot && popupOf(data) == editorPopupId; }),
+			"closedWithEditor");
+		CHECK(closedWithEditor.at("chosen") == false);
 		REQUIRE(
 			gnubase::test::waitForJob(client, closeEditor.at("job").at("id").get<uint64_t>()).at("state") == "done");
 	}
 
 	// A popup whose plugin fails closes too.
 	ask(8);
-	const std::optional<Json> failing = gnubase::test::waitForEvent(client, "plugin.hostMenu",
-		[slot](const Json& data) { return data.at("slot") == slot && data.at("items").size() == 22; });
-	REQUIRE(failing.has_value());
-	const uint32_t failingPopup = popupOf(*failing);
+	const Json failing = required(gnubase::test::waitForEvent(client, "plugin.hostMenu", [slot](const Json& data)
+									  { return data.at("slot") == slot && data.at("items").size() == 22; }),
+		"failing");
+	const uint32_t failingPopup = popupOf(failing);
 	const Json hosts = run(client, "pluginhost.get");
 	uint32_t process = 0;
 	for (const Json& host : hosts.at("hosts"))
@@ -406,9 +417,10 @@ TEST_CASE("the host's plugin menu and its entries work in every hosting mode", "
 		{
 			return data.at("plugin") == "test:hostmenu";
 		}).has_value());
-	const std::optional<Json> closedWithFailure = gnubase::test::waitForEvent(client, "plugin.hostMenuClosed",
-		[slot, failingPopup](const Json& data) { return data.at("slot") == slot && popupOf(data) == failingPopup; });
-	REQUIRE(closedWithFailure.has_value());
-	CHECK(closedWithFailure->at("chosen") == false);
+	const Json closedWithFailure =
+		required(gnubase::test::waitForEvent(client, "plugin.hostMenuClosed", [slot, failingPopup](const Json& data)
+					 { return data.at("slot") == slot && popupOf(data) == failingPopup; }),
+			"closedWithFailure");
+	CHECK(closedWithFailure.at("chosen") == false);
 }
 #endif

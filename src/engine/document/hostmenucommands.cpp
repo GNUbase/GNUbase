@@ -102,7 +102,7 @@ namespace gnubase::engine
 				}();
 				if (laneId != 0)
 				{
-					AutomationLane lane = project.automation.at(laneId);
+					const AutomationLane lane = project.automation.at(laneId);
 					const bool current = read ? lane.read : lane.write;
 					context.call("automationLane.set", {{"lane", laneId}, {read ? "read" : "write", !current}});
 				}

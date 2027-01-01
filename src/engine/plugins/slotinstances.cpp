@@ -876,7 +876,7 @@ namespace gnubase::engine::plugins
 				return false;
 			return hostmenu::hostItems(*data, instance->slot, param, name, hasParameter, items);
 		}
-		bool hostMenuParameterName(Instance& instance, uint32_t param, std::string& name) const
+		static bool hostMenuParameterName(Instance& instance, uint32_t param, std::string& name)
 		{
 			const std::shared_ptr<PluginSlot> processor = instance.currentProcessor();
 			if (!processor || processor->failed())
