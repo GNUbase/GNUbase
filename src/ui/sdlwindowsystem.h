@@ -3,11 +3,14 @@
 
 #include "ui/windowsystem.h"
 
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -20,6 +23,7 @@ union SDL_Event;
 
 namespace gnubase::ui
 {
+	class DisplayWatch;
 	class SdlTextInput;
 
 	// The WindowSystem of the app: SDL3's video subsystem, started while the object lives. Like SDL's video, only
@@ -78,6 +82,13 @@ namespace gnubase::ui
 		void onWaiting(std::function<void()> handler) override { m_onWaiting = std::move(handler); }
 		std::optional<WindowEvent> nextEvent(std::optional<std::chrono::milliseconds> timeout) override;
 		void wake() override;
+		// The display server is gone: the next event is DisplayLost, once. From any thread; on Linux the watch of the
+		// server's connection (ui/displaywatch.h) calls it.
+		void displayLost();
+		// On Linux, runs rescue on a thread of its own if the windows still exist this long after the display server
+		// went away, since the UI thread may wait for the server forever in the graphics driver. Call it once a window
+		// is open. Elsewhere it does nothing.
+		void rescueFromLostDisplay(std::chrono::milliseconds grace, std::function<void()> rescue);
 		// For the timers that run in the OS's own event loops: runs onWaiting's handler if nextEvent waits.
 		void waitInside();
 
@@ -111,6 +122,13 @@ namespace gnubase::ui
 		};
 
 		std::optional<WindowEvent> translate(SDL_Event& event);
+#ifdef __linux__
+		// Watches the connection to the display server that SDL's windows use, from the first window on.
+		void watchDisplay(SDL_Window* window);
+		std::unique_ptr<DisplayWatch> m_displayWatch; // or null, as with the offscreen driver
+#endif
+		std::atomic<bool> m_displayLost = false;
+		bool m_displayLostTold = false; // nextEvent has returned DisplayLost
 
 		// A window of the layer of the plugin editors' frames, which follows the active application and GNUbase being
 		// minimized (#69), and what the layer did with it.

@@ -624,6 +624,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	gnubase_target_defaults(gnubase-testcompositor)
 	pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
 	target_sources(gnubase-tests PRIVATE
+		displaylost_tests.cpp
+		testutils/environment.h
+		testutils/xvfb.cpp
+		testutils/xvfb.h
 		wayland/kwin.cpp
 		wayland_tests.cpp)
 	if(GNUBASE_TEST_PLUGINS)

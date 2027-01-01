@@ -415,6 +415,9 @@ namespace gnubase::ui
 		case WindowEventKind::Quit:
 			requestQuit();
 			return;
+		case WindowEventKind::DisplayLost:
+			m_displayLost = true;
+			[[fallthrough]];
 		case WindowEventKind::SignalQuit:
 			if (m_signalQuit)
 			{
@@ -594,7 +597,7 @@ namespace gnubase::ui
 	void Shell::draw(Window& window)
 	{
 		update(window);
-		if (!m_renderer.present(window.m_id, *window.m_context))
+		if (!m_displayLost && !m_renderer.present(window.m_id, *window.m_context))
 			logging::warning("Window {} couldn't be drawn", window.m_id);
 		++window.m_frames;
 		window.m_renderRequested = false;

@@ -2,6 +2,9 @@
 #include "ui/sdlwindowsystem.h"
 
 #include "platform/log.h"
+#ifdef __linux__
+#include "ui/displaywatch.h"
+#endif
 #ifdef __APPLE__
 #include "ui/macmenubar.h"
 #endif
@@ -22,6 +25,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <utility>
 
 #ifdef _WIN32
@@ -434,6 +438,9 @@ namespace gnubase::ui
 
 	SdlWindowSystem::~SdlWindowSystem()
 	{
+#ifdef __linux__
+		m_displayWatch.reset(); // it sends SDL an event
+#endif
 		restoreSignalHandlers();
 #ifdef _WIN32
 		if (m_foregroundHook != nullptr)
@@ -626,7 +633,76 @@ namespace gnubase::ui
 			logging::debug("SDL cannot set a window's icon: {}", SDL_GetError());
 		if (spec.frameLayer)
 			addLayerWindow(id);
+#ifdef __linux__
+		if (m_displayWatch == nullptr)
+			watchDisplay(window);
+#endif
 		return id;
+	}
+
+#ifdef __linux__
+	namespace
+	{
+		// A function of a library that SDL's video driver has loaded; null if it isn't there.
+		template <typename Function> Function* loadedFunction(const char* library, const char* name)
+		{
+			SDL_SharedObject* object = SDL_LoadObject(library);
+			if (object == nullptr)
+				return nullptr;
+			auto* function = reinterpret_cast<Function*>(SDL_LoadFunction(object, name));
+			SDL_UnloadObject(object); // SDL holds it as long as its video runs
+			return function;
+		}
+	}
+
+	void SdlWindowSystem::watchDisplay(SDL_Window* window)
+	{
+		const SDL_PropertiesID properties = SDL_GetWindowProperties(window);
+		int connection = -1;
+		if (void* wayland = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr))
+		{
+			if (auto* socketOf = loadedFunction<int(void*)>("libwayland-client.so.0", "wl_display_get_fd"))
+				connection = socketOf(wayland);
+		}
+		else if (void* x11 = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr))
+		{
+			constexpr const char* library = "libX11.so.6";
+			if (auto* socketOf = loadedFunction<int(void*)>(library, "XConnectionNumber"))
+				connection = socketOf(x11);
+			// Xlib ends the process when the server is gone, before anything is saved, unless this handler returns:
+			// Xlib's calls then fail or do nothing. libX11 has it since 1.7.
+			using ExitHandler = void(void* display, void* data);
+			if (auto* setExitHandler =
+					loadedFunction<void(void*, ExitHandler*, void*)>(library, "XSetIOErrorExitHandler"))
+				setExitHandler(x11, [](void* /*display*/, void* /*data*/) {}, nullptr);
+		}
+		if (connection < 0)
+			return;
+		try
+		{
+			m_displayWatch = std::make_unique<DisplayWatch>(connection, [this] { displayLost(); });
+		}
+		catch (const std::system_error& error)
+		{
+			logging::warning("{}", error.what());
+		}
+	}
+#endif
+
+	void SdlWindowSystem::displayLost()
+	{
+		if (!m_displayLost.exchange(true))
+			logging::warning("The display server is gone");
+		wake();
+	}
+
+	void SdlWindowSystem::rescueFromLostDisplay(
+		[[maybe_unused]] std::chrono::milliseconds grace, [[maybe_unused]] std::function<void()> rescue)
+	{
+#ifdef __linux__
+		if (m_displayWatch != nullptr)
+			m_displayWatch->setRescue(grace, std::move(rescue));
+#endif
 	}
 
 #ifdef _WIN32
@@ -1321,6 +1397,11 @@ namespace gnubase::ui
 		constexpr auto checkSignal = std::chrono::milliseconds(100);
 		for (;;)
 		{
+			if (m_displayLost && !m_displayLostTold)
+			{
+				m_displayLostTold = true;
+				return WindowEvent{WindowEventKind::DisplayLost};
+			}
 			if (g_signalQuit != 0)
 			{
 				g_signalQuit = 0;
@@ -1405,6 +1486,14 @@ namespace gnubase::ui
 			event.type == SDL_EVENT_JOYSTICK_BUTTON_UP || event.type == SDL_EVENT_JOYSTICK_ADDED ||
 			event.type == SDL_EVENT_JOYSTICK_REMOVED)
 			return WindowEvent{WindowEventKind::Wake};
+
+#ifdef __linux__
+		// SDL's Wayland driver asks to quit when the compositor is gone, and may notice it before the watch.
+		if (event.type == SDL_EVENT_QUIT && m_displayWatch != nullptr && m_displayWatch->lost())
+			displayLost();
+#endif
+		if (event.type == SDL_EVENT_QUIT && m_displayLost)
+			return std::nullopt; // DisplayLost quits, without a question that nobody would see
 
 		SDL_Window* window = SDL_GetWindowFromEvent(&event);
 		const WindowId id = window != nullptr ? SDL_GetWindowID(window) : 0;

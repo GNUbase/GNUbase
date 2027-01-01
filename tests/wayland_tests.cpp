@@ -2,6 +2,7 @@
 // Drags between GNUbase's windows on native Wayland, where no window knows where it is: SDL's Wayland driver and the
 // window system's drag-and-drop against a compositor of the tests' own (wayland/compositor.h), without a screen, and
 // against KDE's (wayland/kwin.h) where it is installed.
+#include "testutils/environment.h"
 #include "testutils/fakeui.h"
 #include "testutils/testutils.h"
 #include "ui/rmlui.h"
@@ -21,7 +22,6 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <chrono>
-#include <cstdlib>
 #include <memory>
 #include <optional>
 #include <string>
@@ -32,33 +32,6 @@ using std::chrono::milliseconds;
 
 namespace
 {
-	// An environment variable for as long as a test runs.
-	class Environment
-	{
-	public:
-		Environment(const char* name, const std::string& value) : m_name(name)
-		{
-			if (const char* before = std::getenv(name))
-				m_before = before;
-			setenv(name, value.c_str(), 1);
-		}
-		~Environment()
-		{
-			if (m_before)
-				setenv(m_name, m_before->c_str(), 1);
-			else
-				unsetenv(m_name);
-		}
-		Environment(const Environment&) = delete;
-		Environment& operator=(const Environment&) = delete;
-		Environment(Environment&&) = delete;
-		Environment& operator=(Environment&&) = delete;
-
-	private:
-		const char* m_name;
-		std::optional<std::string> m_before;
-	};
-
 	// SDL's Wayland driver, whatever the machine has a display for.
 	struct Hints
 	{
@@ -146,8 +119,8 @@ namespace
 		std::optional<Rml::Vector2f> dropped; // where it ended in the target window
 
 		test::TempDir dir;
-		Environment runtimeDirectory{"XDG_RUNTIME_DIR", dir.path().string()};
-		Environment display{"WAYLAND_DISPLAY", test::Compositor::g_socket};
+		test::Environment runtimeDirectory{"XDG_RUNTIME_DIR", dir.path().string()};
+		test::Environment display{"WAYLAND_DISPLAY", test::Compositor::g_socket};
 		test::Compositor compositor;
 		Hints hints;
 		ui::SdlWindowSystem windows;
@@ -295,12 +268,12 @@ TEST_CASE(
 		SKIP("KWin isn't installed");
 	const test::TempDir runtime;
 	const test::TempDir settings;
-	const Environment runtimeDirectory{"XDG_RUNTIME_DIR", runtime.path().string()};
-	const Environment configuration{"XDG_CONFIG_HOME", settings.path().string()};
-	const Environment cache{"XDG_CACHE_HOME", settings.path().string()};
-	const Environment bus{"DBUS_SESSION_BUS_ADDRESS", "unix:path=" + (runtime.path() / "no-bus").string()};
-	const Environment madeUpInput{"KWIN_WAYLAND_NO_PERMISSION_CHECKS", "1"};
-	const Environment display{"WAYLAND_DISPLAY", test::Kwin::g_socket};
+	const test::Environment runtimeDirectory{"XDG_RUNTIME_DIR", runtime.path().string()};
+	const test::Environment configuration{"XDG_CONFIG_HOME", settings.path().string()};
+	const test::Environment cache{"XDG_CACHE_HOME", settings.path().string()};
+	const test::Environment bus{"DBUS_SESSION_BUS_ADDRESS", "unix:path=" + (runtime.path() / "no-bus").string()};
+	const test::Environment madeUpInput{"KWIN_WAYLAND_NO_PERMISSION_CHECKS", "1"};
+	const test::Environment display{"WAYLAND_DISPLAY", test::Kwin::g_socket};
 	// The project window at the top left and the pool's to the right of it, with the desktop below them.
 	const ui::Point poolCorner{920, 0};
 	test::Kwin kwin(1900, 1000, {{"Pool", poolCorner.x, poolCorner.y}, {"Kuhbeat", 0, 0}});

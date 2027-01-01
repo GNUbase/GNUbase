@@ -17,6 +17,7 @@
 #include "ui/shell.h"
 
 #include <chrono>
+#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <memory>
@@ -55,6 +56,33 @@ namespace gnubase::app
 				options.settingsMode = SafeSettings::Disable;
 			else if (preferences == 2)
 				options.settingsMode = SafeSettings::Delete;
+		}
+
+		// How long the UI has to quit by itself once the display server is gone.
+		constexpr std::chrono::seconds g_quitWithoutDisplay{5};
+
+		// Ends the process in place of a UI that doesn't quit although its display server is gone (#3408), since it
+		// waits for the server in the graphics driver: saves what ProjectFiles::quitOnSignal saves, past the UI.
+		void quitWithoutUi(engine::Engine& engine)
+		{
+			logging::warning("The UI doesn't answer without its display server: quitting without it");
+			try
+			{
+				// As long as they need: a large project, or a disk that is slow. The UI may have sent them too, and a
+				// second auto save of the same changes does nothing.
+				constexpr std::chrono::minutes patience{5};
+				engine::Client client(engine, "display-lost");
+				client.call("recording.finish", {{"confirmed", true}}, patience);
+				if (const engine::Result saved = client.call("project.autoSave", engine::Json::object(), patience);
+					!saved.ok())
+					logging::error("Cannot auto save: {}", saved.error);
+			}
+			catch (const std::exception& error)
+			{
+				logging::error("Cannot auto save: {}", error.what());
+			}
+			logging::flush();
+			std::_Exit(g_exitError);
 		}
 
 		// The UI couldn't be shown: says why, for the exit code g_exitSetup.
@@ -113,6 +141,7 @@ namespace gnubase::app
 		{
 			return cannotShow(err, error);
 		}
+		appUi->windows().rescueFromLostDisplay(g_quitWithoutDisplay, [&engine] { quitWithoutUi(engine); });
 		const scripting::ControllerScripts controllers(engine);
 		ui::Shell& shell = appUi->shell();
 		if (g_liveReload)
