@@ -47,6 +47,11 @@ namespace gnubase::engine
 			LimiterOn = 70,
 			LimiterThreshold = 71,
 			LimiterRelease = 72,
+			LimiterType = 73, // from here on to MaximizerSoftClip and from ToolsOn on: see g_stripFields
+			MaximizerOptimize = 74,
+			MaximizerMix = 75,
+			MaximizerOutput = 76,
+			MaximizerSoftClip = 77,
 			// The surround panner's (SurroundPan), in the order of g_surroundFields.
 			SurroundFront = 80,
 			SurroundHeight = 81,
@@ -83,6 +88,29 @@ namespace gnubase::engine
 			// The gain of the head-locked signal in the decoder's side-chain (pp. 861, 865), after the Object Mode's
 			// so that the ids before it keep theirs.
 			DecoderHeadLock = 110,
+			// The strip's tools: the de-esser and the envelope shaper.
+			ToolsOn = 120,
+			ToolsType = 121,
+			DeEsserThreshold = 122,
+			DeEsserReduction = 123,
+			DeEsserAuto = 124,
+			DeEsserRelease = 125,
+			DeEsserLow = 126,
+			DeEsserHigh = 127,
+			DeEsserSolo = 128,
+			DeEsserDiff = 129,
+			ShaperAttack = 130,
+			ShaperLength = 131,
+			ShaperRelease = 132,
+			ShaperOutput = 133,
+			SaturationOn = 140,
+			SaturationType = 141,
+			SaturationDrive = 142,
+			SaturationLow = 143,
+			SaturationHigh = 144,
+			SaturationDual = 145,
+			SaturationAutoGain = 146,
+			SaturationOutput = 147,
 		};
 
 		// The id of an EQ band's (1 to 4) parameter.
@@ -98,8 +126,8 @@ namespace gnubase::engine
 		static_cast<size_t>(StripParameter::DecoderFlipLeftRight - StripParameter::SurroundFront);
 
 	// Every section parameter of an audio channel, in the order the mixer shows them: the pre section, the equalizer,
-	// then the gate, the compressor and the limiter, then the surround panner, which busses don't have. Each one's id
-	// is its ParameterInfo::id. A band type's values are bell, shelf and cut.
+	// then the gate, the compressor, the tools, the saturation and the limiter, then the surround panner, which busses
+	// don't have. Each one's id is its ParameterInfo::id. A band type's values are bell, shelf and cut.
 	const std::vector<processors::ParameterInfo>& stripParameters();
 
 	// The parameter with an id, or null.
@@ -114,7 +142,7 @@ namespace gnubase::engine
 	// Whether a parameter is the surround panner's or the Ambisonics decoder's, which the fader applies.
 	inline bool isSurroundPan(uint32_t id)
 	{
-		return id >= StripParameter::SurroundFront;
+		return id >= StripParameter::SurroundFront && id <= StripParameter::ObjectSize;
 	}
 
 	// Whether a parameter is the Ambisonics decoder's, which decodes an Ambisonics channel into a speaker destination.
@@ -196,8 +224,57 @@ namespace gnubase::engine
 		return g_surroundFields.size();
 	}
 
-	// The channel.set key a parameter's section is under: pre, eq, strip (the gate, compressor and limiter) or
-	// surround.
+	// The settings in StripModules by their places in channel.set's strip: the module's object and the key in it. A
+	// parameter with the choices Off and On is a boolean there, one with others has a name for each in choices.
+	struct StripField
+	{
+		StripParameter::Id id;
+		const char* module;
+		const char* key;
+		double StripModules::* member;
+		std::array<const char*, 2> choices{};
+	};
+	inline constexpr std::array<StripField, 27> g_stripFields = {{
+		{StripParameter::ToolsOn, "tools", "on", &StripModules::toolsOn, {}},
+		{StripParameter::ToolsType, "tools", "type", &StripModules::toolsType, {"deEsser", "envelopeShaper"}},
+		{StripParameter::DeEsserThreshold, "deEsser", "threshold", &StripModules::deEsserThreshold, {}},
+		{StripParameter::DeEsserReduction, "deEsser", "reduction", &StripModules::deEsserReduction, {}},
+		{StripParameter::DeEsserAuto, "deEsser", "autoThreshold", &StripModules::deEsserAuto, {}},
+		{StripParameter::DeEsserRelease, "deEsser", "release", &StripModules::deEsserRelease, {}},
+		{StripParameter::DeEsserLow, "deEsser", "lowFrequency", &StripModules::deEsserLow, {}},
+		{StripParameter::DeEsserHigh, "deEsser", "highFrequency", &StripModules::deEsserHigh, {}},
+		{StripParameter::DeEsserSolo, "deEsser", "solo", &StripModules::deEsserSolo, {}},
+		{StripParameter::DeEsserDiff, "deEsser", "diff", &StripModules::deEsserDiff, {}},
+		{StripParameter::ShaperAttack, "envelopeShaper", "attack", &StripModules::shaperAttack, {}},
+		{StripParameter::ShaperLength, "envelopeShaper", "attackLength", &StripModules::shaperLength, {}},
+		{StripParameter::ShaperRelease, "envelopeShaper", "release", &StripModules::shaperRelease, {}},
+		{StripParameter::ShaperOutput, "envelopeShaper", "output", &StripModules::shaperOutput, {}},
+		{StripParameter::SaturationOn, "saturation", "on", &StripModules::saturationOn, {}},
+		{StripParameter::SaturationType, "saturation", "type", &StripModules::saturationType, {"tape", "tube"}},
+		{StripParameter::SaturationDrive, "saturation", "drive", &StripModules::saturationDrive, {}},
+		{StripParameter::SaturationLow, "saturation", "lowFilter", &StripModules::saturationLow, {}},
+		{StripParameter::SaturationHigh, "saturation", "highFilter", &StripModules::saturationHigh, {}},
+		{StripParameter::SaturationDual, "saturation", "dual", &StripModules::saturationDual, {}},
+		{StripParameter::SaturationAutoGain, "saturation", "autoGain", &StripModules::saturationAutoGain, {}},
+		{StripParameter::SaturationOutput, "saturation", "output", &StripModules::saturationOutput, {}},
+		{StripParameter::LimiterType, "limiter", "type", &StripModules::limiterType, {"brickwall", "maximizer"}},
+		{StripParameter::MaximizerOptimize, "maximizer", "optimize", &StripModules::maximizerOptimize, {}},
+		{StripParameter::MaximizerMix, "maximizer", "mix", &StripModules::maximizerMix, {}},
+		{StripParameter::MaximizerOutput, "maximizer", "output", &StripModules::maximizerOutput, {}},
+		{StripParameter::MaximizerSoftClip, "maximizer", "softClip", &StripModules::maximizerSoftClip, {}},
+	}};
+
+	// The field of a parameter id, or null.
+	inline const StripField* findStripField(uint32_t id)
+	{
+		for (const StripField& field : g_stripFields)
+			if (static_cast<uint32_t>(field.id) == id)
+				return &field;
+		return nullptr;
+	}
+
+	// The channel.set key a parameter's section is under: pre, eq, strip (the gate, compressor, tools, saturation and
+	// limiter) or surround.
 	inline const char* stripKey(uint32_t id)
 	{
 		if (isPreSection(id))

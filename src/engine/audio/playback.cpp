@@ -926,8 +926,8 @@ namespace gnubase::engine
 		{
 			reader = track.source ? track.source() : m_openFile(path->second);
 			if (const auto warp = m_warps.find(media); warp != m_warps.end())
-				reader = std::make_unique<dsp::WarpReader>(
-					std::move(reader), warp->second.map, warp->second.algorithm, warp->second.pitch, g_warpTail);
+				reader = std::make_unique<dsp::WarpReader>(std::move(reader), warp->second.map, warp->second.algorithm,
+					warp->second.pitch, g_warpTail, warp->second.formants, warp->second.gains);
 		}
 		catch (const AudioFileError&)
 		{

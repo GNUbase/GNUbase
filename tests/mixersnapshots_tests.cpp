@@ -205,6 +205,34 @@ TEST_CASE("the recall settings and the selected channels limit what a snapshot r
 	CHECK(f.plugins(first) == std::vector<std::string>{"builtin:eq"});
 }
 
+TEST_CASE("a mixer snapshot recalls the strip's modules, unless the strip is left out", "[unit]")
+{
+	Fixture f;
+	const ObjectId channel = f.channel("audio");
+	const auto strip = [&f, channel] { return f.find("channels", channel).at("strip"); };
+	f.call("channel.set",
+		{{"channel", channel},
+			{"strip",
+				{{"tools", {{"on", true}, {"type", "envelopeShaper"}}}, {"deEsser", {{"reduction", 70.0}}},
+					{"envelopeShaper", {{"attack", 7.0}}}, {"saturation", {{"on", true}, {"type", "tube"}}},
+					{"limiter", {{"type", "maximizer"}}}, {"maximizer", {{"optimize", 5.0}}}}}});
+	const Json saved = strip();
+	f.call("mixer.saveSnapshot");
+	f.call("channel.set",
+		{{"channel", channel},
+			{"strip",
+				{{"tools", {{"on", false}, {"type", "deEsser"}}}, {"deEsser", {{"reduction", 20.0}}},
+					{"envelopeShaper", {{"attack", -7.0}}}, {"saturation", {{"on", false}, {"type", "tape"}}},
+					{"limiter", {{"type", "brickwall"}}}, {"maximizer", {{"optimize", 9.0}}}}}});
+	const Json changed = strip();
+	REQUIRE(changed != saved);
+
+	f.call("mixer.recallSnapshot", {{"snapshot", 1}, {"strip", false}});
+	CHECK(strip() == changed);
+	f.call("mixer.recallSnapshot", {{"snapshot", 1}, {"strip", true}});
+	CHECK(strip() == saved);
+}
+
 TEST_CASE("mixer snapshots are named, updated, at most ten and saved with the project", "[unit]")
 {
 	Fixture f;

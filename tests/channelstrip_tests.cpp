@@ -222,7 +222,8 @@ TEST_CASE("channel.set changes the strip's sections, checks them, undoes them an
 	CHECK(changed.at("pre").at("lowCut") == Json({{"on", true}, {"frequency", 20.0}, {"slope", 24}}));
 	CHECK(changed.at("eq").at("bands")[3].at("type") == "highCut");
 	CHECK(changed.at("eq").at("bands")[3].at("frequency") == 8000.0);
-	CHECK(changed.at("strip").at("limiter") == Json({{"on", true}, {"threshold", -3.0}, {"release", 50.0}}));
+	CHECK(changed.at("strip").at("limiter") ==
+		Json({{"on", true}, {"type", "brickwall"}, {"threshold", -3.0}, {"release", 50.0}}));
 	const Json before = run(strip.client, "project.get");
 
 	const auto refused = [&strip](Json parameters, const std::string& reason)
@@ -717,7 +718,9 @@ TEST_CASE("meter.get tells by how much the strip's gate, compressor and limiter 
 		REQUIRE(channels.size() == 1);
 		return channels[0].at("gainReduction");
 	};
-	CHECK(reductions() == Json{{"gate", nullptr}, {"compressor", nullptr}, {"limiter", nullptr}});
+	CHECK(reductions() ==
+		Json{{"gate", nullptr}, {"compressor", nullptr}, {"limiter", nullptr}, {"tools", nullptr},
+			{"saturation", nullptr}});
 
 	// Below the compressor's threshold and the limiter's, and above the gate's, they pass the signal on.
 	strip.set({{"strip",
@@ -764,7 +767,7 @@ TEST_CASE("the decoder adds the head-locked signal of its side-chain input to it
 		const auto decodeGains = std::make_shared<const std::vector<float>>(
 			conversionGains(ChannelFormat::Ambisonics1, ChannelFormat::Surround51, 1.0));
 		const Panning panning{Panner::Decoder, StereoPanner::Balance, false, PanLaw::Minus3, ChannelFormat::Surround51,
-			decodeGains, {}, {}, nullptr, SpeakerStates{}, false, static_cast<int>(g_decoderSideChainInput)};
+			decodeGains, {}, {}, nullptr, SpeakerStates{}, false, static_cast<int>(g_decoderSideChainInput), {}, {}, {}};
 		ChannelStrip strip(state, nullptr, panning, std::nullopt, false, StripPart::Whole, false);
 		strip.prepareFor(48000.0, frames);
 		std::array<std::array<float, frames>, 6> audio{};

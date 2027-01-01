@@ -27,9 +27,9 @@ namespace gnubase::engine
 				static_cast<uint32_t>(options.size() - 1), std::move(options)};
 		}
 
-		ParameterInfo onOff(uint32_t id, std::string name)
+		ParameterInfo onOff(uint32_t id, std::string name, double defaultValue = 0.0)
 		{
-			return choice(id, std::move(name), 0.0, {"Off", "On"});
+			return choice(id, std::move(name), defaultValue, {"Off", "On"});
 		}
 
 		ParameterInfo slope(uint32_t id, std::string name)
@@ -73,10 +73,40 @@ namespace gnubase::engine
 					number(P::CompressorRatio, "Compressor Ratio", 1.0, 20.0, compressor.ratio),
 					number(P::CompressorAttack, "Compressor Attack", 0.1, 100.0, compressor.attack, "ms"),
 					number(P::CompressorRelease, "Compressor Release", 10.0, 2000.0, compressor.release, "ms"),
-					number(P::CompressorMakeup, "Compressor Makeup", 0.0, 24.0, compressor.makeup, "dB"),
-					onOff(P::LimiterOn, "Limiter"),
+					number(P::CompressorMakeup, "Compressor Makeup", 0.0, 24.0, compressor.makeup, "dB")});
+			const StripModules& modules = defaults.modules;
+			list.insert(list.end(),
+				{onOff(P::ToolsOn, "Tools"),
+					choice(P::ToolsType, "Tools Type", modules.toolsType, {"De-Esser", "Envelope Shaper"}),
+					number(P::DeEsserThreshold, "De-Esser Threshold", -50.0, 0.0, modules.deEsserThreshold, "dB"),
+					number(P::DeEsserReduction, "De-Esser Reduction", 0.0, 100.0, modules.deEsserReduction, "%"),
+					onOff(P::DeEsserAuto, "De-Esser Auto Threshold", modules.deEsserAuto),
+					number(P::DeEsserRelease, "De-Esser Release", 1.0, 1000.0, modules.deEsserRelease, "ms"),
+					number(P::DeEsserLow, "De-Esser Low Frequency", 100.0, 20000.0, modules.deEsserLow, "Hz"),
+					number(P::DeEsserHigh, "De-Esser High Frequency", 100.0, 20000.0, modules.deEsserHigh, "Hz"),
+					onOff(P::DeEsserSolo, "De-Esser Solo"), onOff(P::DeEsserDiff, "De-Esser Diff"),
+					number(P::ShaperAttack, "Envelope Shaper Attack", -20.0, 20.0, modules.shaperAttack, "dB"),
+					number(P::ShaperLength, "Envelope Shaper Attack Length", 5.0, 200.0, modules.shaperLength, "ms"),
+					number(P::ShaperRelease, "Envelope Shaper Release", -20.0, 20.0, modules.shaperRelease, "dB"),
+					number(P::ShaperOutput, "Envelope Shaper Output", -24.0, 24.0, modules.shaperOutput, "dB")});
+			list.insert(list.end(),
+				{onOff(P::SaturationOn, "Saturation"),
+					choice(P::SaturationType, "Saturation Type", modules.saturationType, {"Tape", "Tube"}),
+					number(P::SaturationDrive, "Saturation Drive", 0.0, 24.0, modules.saturationDrive, "dB"),
+					number(P::SaturationLow, "Saturation Low Filter", -12.0, 12.0, modules.saturationLow, "dB"),
+					number(P::SaturationHigh, "Saturation High Filter", 1000.0, 20000.0, modules.saturationHigh, "Hz"),
+					onOff(P::SaturationDual, "Saturation Dual"),
+					onOff(P::SaturationAutoGain, "Saturation Auto Gain", modules.saturationAutoGain),
+					number(P::SaturationOutput, "Saturation Output", -24.0, 24.0, modules.saturationOutput, "dB")});
+			list.insert(list.end(),
+				{onOff(P::LimiterOn, "Limiter"),
 					number(P::LimiterThreshold, "Limiter Threshold", -30.0, 0.0, limiter.threshold, "dB"),
-					number(P::LimiterRelease, "Limiter Release", 1.0, 1000.0, limiter.release, "ms")});
+					number(P::LimiterRelease, "Limiter Release", 1.0, 1000.0, limiter.release, "ms"),
+					choice(P::LimiterType, "Limiter Type", modules.limiterType, {"Brickwall Limiter", "Maximizer"}),
+					number(P::MaximizerOptimize, "Maximizer Optimize", 0.0, 24.0, modules.maximizerOptimize, "dB"),
+					number(P::MaximizerMix, "Maximizer Mix", 0.0, 100.0, modules.maximizerMix, "%"),
+					number(P::MaximizerOutput, "Maximizer Output", -30.0, 0.0, modules.maximizerOutput, "dB"),
+					onOff(P::MaximizerSoftClip, "Maximizer Soft Clip")});
 			// The names are the reference's (pp. 816-817, 819-820, 857).
 			const auto percent = [](P::Id id, const char* name, double defaultValue = 0.0)
 			{ return number(id, name, 0.0, 100.0, defaultValue, "%"); };
@@ -216,6 +246,8 @@ namespace gnubase::engine
 			const SurroundField* field = findSurroundField(id);
 			return field != nullptr ? sections.surround.*field->member : 0.0;
 		}
+		if (const StripField* field = findStripField(id))
+			return sections.modules.*field->member;
 		switch (id)
 		{
 		case P::PreGain:
@@ -294,6 +326,11 @@ namespace gnubase::engine
 		{
 			if (const SurroundField* field = findSurroundField(id))
 				sections.surround.*field->member = value;
+			return;
+		}
+		if (const StripField* field = findStripField(id))
+		{
+			sections.modules.*field->member = value;
 			return;
 		}
 		switch (id)
