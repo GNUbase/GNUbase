@@ -333,6 +333,7 @@ add_executable(gnubase-tests
 	tempocontrols_ui_tests.cpp
 	tempoaccuracy_tests.cpp
 	tempodetection_tests.cpp
+	tempoeditor_ui_tests.cpp
 	tempotrack_ui_tests.cpp
 	testing_tests.cpp
 	testrun_tempfolder.cpp

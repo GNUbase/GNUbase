@@ -75,8 +75,7 @@ signature events ([signature-track.md](signature-track.md)) and the clips' warp 
 
 The ruler's and the events' tempo flags while the time warp tool is chosen, the ruler switching to bars and beats,
 showing the warp while dragging and snapping the release to events; Free Warp snapping to hitpoints and magnetic
-markers; the Process Tempo and Process Bars buttons of the tempo track editor, the dialogs' bars and beats and other
-time formats; Write Definition to Audio Files.
+markers; the dialogs' bars and beats and other time formats; Write Definition to Audio Files.
 
 ## Tests
 

@@ -451,15 +451,15 @@ tabset tabs
 {
 	display: flex;
 	height: 28dp;
-	padding: 2dp 4dp 0 4dp;
+	padding: 2dp 6dp;
 	box-sizing: border-box;
 }
 
 tabset tab
 {
 	display: block;
-	height: 26dp;
-	padding: 5dp 12dp 0 12dp;
+	height: 24dp;
+	padding: 4dp 12dp 0 12dp;
 	box-sizing: border-box;
 	margin-right: 2dp;
 }
@@ -572,7 +572,7 @@ tabset tab
 .dropdown-arrow { display: inline-block; width: 12dp; height: 8dp; }
 .knob, .knob-pointer { display: block; width: 40dp; height: 40dp; }
 .fader { display: block; width: 12dp; }
-.fader-cap { display: block; width: 22dp; height: 12dp; }
+.fader-cap { display: block; width: 24dp; height: 14dp; }
 .meter { display: block; width: 12dp; }
 .meter-fill { display: block; width: 12dp; }
 .meter-peak { display: block; width: 12dp; height: 4dp; }
@@ -608,7 +608,7 @@ knob
 	height: 40dp;
 }
 
-knob .knob, knob .knob-pointer
+knob .knob, knob knob-arc, knob .knob-pointer
 {
 	position: absolute;
 	left: 0;
@@ -666,15 +666,15 @@ fader .fader-travel
 	position: absolute;
 	left: 0;
 	right: 0;
-	top: 6dp;
-	bottom: 6dp;
+	top: 7dp;
+	bottom: 7dp;
 }
 
 fader .fader-cap
 {
 	position: absolute;
-	left: 1dp;
-	margin-top: -6dp;
+	left: 0;
+	margin-top: -7dp;
 }
 
 slider
@@ -2286,9 +2286,9 @@ meter .meter-peak
 .track-list .track-color
 {
 	position: absolute;
-	left: 0;
-	top: 0;
-	bottom: 0;
+	left: 2dp;
+	top: 4dp;
+	bottom: 6dp;
 	width: 4dp;
 }
 
@@ -2406,6 +2406,18 @@ meter .meter-peak
 	margin-left: 2dp;
 }
 
+/* The selected text in the middle of the lower field (#3365). */
+.track-list .track-controls select selectvalue
+{
+	height: 18dp;
+	padding-top: 1dp;
+}
+
+.track-list .track-controls select selectarrow
+{
+	margin-top: 5dp;
+}
+
 .track-list .track-controls textdisplay
 {
 	min-width: 0;
@@ -2442,10 +2454,23 @@ meter .meter-peak
 {
 	width: 44dp;
 	padding: 0 2dp;
+	text-align: center;
+}
+
+/* Their names fill them, so they have no arrow (#3365). */
+.track-list .track-controls select.marker-menu selectarrow
+{
+	display: none;
+}
+
+.track-list .track-controls select.marker-menu selectvalue
+{
+	margin-right: 0;
+	padding: 1dp 0 0 0;
 }
 
 /* Lists of a few short words: as much of the word as there is room for, without an ellipsis in its place. */
-.track-list .track-controls select.marker-menu selectvalue, .track-list .track-controls select.midi-channel selectvalue,
+.track-list .track-controls select.midi-channel selectvalue,
 .track-list .track-controls select.signature-options selectvalue, .track-list .track-controls select.tempo-type selectvalue
 {
 	margin-right: 20dp;
@@ -3118,6 +3143,13 @@ splitter.column .splitter-grip-horizontal
 	display: flex;
 	flex: 1 1 0;
 	min-height: 0;
+	padding: 0 4dp 4dp 4dp;
+}
+
+/* A zone's toolbars start where the zone does, its margin in the window taken off their padding. */
+.docking [zone] .toolbar
+{
+	padding: 0 2dp;
 }
 
 .docking .zone-column
@@ -3171,17 +3203,10 @@ splitter.column .splitter-grip-horizontal
 	height: 24dp;
 }
 
-/* A line sets a strip apart from the zones (#3163): on its lower side above them, on its upper side below them. */
+/* The zones are panels of their own, so strips need no line beside them, only room (#3163, #3365). */
 .docking .strip, .docking .toolbar
 {
 	box-sizing: border-box;
-	border-bottom-width: 1dp;
-}
-
-.docking .zones ~ .strip, .docking .zones ~ .toolbar
-{
-	border-top-width: 1dp;
-	border-bottom-width: 0;
 }
 
 /* A movable strip's grip in its left padding, which a drag moves the strip by, and the drop indicator at the window's
@@ -3261,15 +3286,24 @@ splitter.column .splitter-grip-horizontal
 
 .docking [tabbar=bottom] > tabset > tabs
 {
-	padding: 0 4dp 2dp 32dp;
+	height: 24dp;
+	min-height: 24dp;
+	padding: 1dp 6dp 1dp 36dp;
+}
+
+/* A little lower than tabs elsewhere: the editors above them need the height in a low window. */
+.docking [tabbar=bottom] > tabset > tabs tab
+{
+	height: 22dp;
+	padding-top: 3dp;
 }
 
 .docking [tabbar=bottom] > .zone-close
 {
 	position: absolute;
-	left: 4dp;
-	bottom: 2dp;
-	height: 24dp;
+	left: 6dp;
+	bottom: 1dp;
+	height: 22dp;
 	z-index: 1;
 }
 
@@ -3332,7 +3366,7 @@ splitter.column .splitter-grip-horizontal
 	margin-left: 4dp;
 }
 
-/* The selected event's color swatch before its name (#1316), which only the default theme shows. */
+/* The selected event's color swatch before its name (#1316), which the themes show for an event with a color. */
 .info-color
 {
 	display: none;
@@ -3414,7 +3448,7 @@ splitter.column .splitter-grip-horizontal
 	min-width: 24dp;
 }
 
-/* The track's color swatch before its name (#1316), which only the default theme shows. */
+/* The track's color swatch before its name (#1316), which the themes show for a track with a color. */
 .inspector-color
 {
 	display: none;
@@ -3440,13 +3474,13 @@ splitter.column .splitter-grip-horizontal
 {
 	display: block;
 	width: 100%;
-	margin-top: 4dp;
+	margin-top: 6dp;
 	text-align: left;
 }
 
 .section-body
 {
-	padding: 4dp 0;
+	padding: 6dp 3dp 6dp 6dp;
 }
 
 .inspector-buttons
@@ -3465,7 +3499,7 @@ splitter.column .splitter-grip-horizontal
 {
 	display: flex;
 	align-items: center;
-	margin-bottom: 2dp;
+	margin-bottom: 4dp;
 }
 
 /* The labels' column grows to 88 dp in every row that has the room, so that it is the same in all of them; a longer label
@@ -4306,6 +4340,7 @@ menuitem svg.effect-favorite
 {
 	width: 64dp;
 	height: 18dp;
+	padding: 1dp 6dp;
 }
 
 .meter-display .meter-buttons

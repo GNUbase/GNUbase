@@ -451,6 +451,7 @@ TEST_CASE("the dialogs' controls describe themselves instead of sharing their di
 		"delete-template.rml",
 		"discard-changes.rml",
 		"empty-trash.rml",
+		"follow-chord-track.rml",
 		"freeze-options.rml",
 		"insert-preset.rml",
 		"insert-signature.rml",

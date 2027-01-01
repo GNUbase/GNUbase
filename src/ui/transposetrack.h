@@ -62,12 +62,14 @@ namespace gnubase::ui
 	// showing it as an .arranger-lane-event.drawing while the button is down (a click draws from the grid line at or
 	// before it to the next bar line), a drag moves one, both snapped as the display's drags snap with the other
 	// arranger events' edges as magnets too, and the field, as wide as the event, renames one (an empty name keeps the
-	// old one). A click selects an arranger event (.selected), with Ctrl (Cmd) adds or removes it, and a press beside
-	// the events clears the selection; a drag of an edge (.arranger-lane-edge) resizes the event, snapped as a move
-	// is, and a drag of a selected one moves all selected (#2076). An edit the engine refuses says why, as the
-	// display's own edits do (EventDisplay::showRefusal). The row follows the project as the display reads it, and the
-	// track's own events (transpose.changed, chord.changed, arranger.changed), and the display's view. Use it on the UI
-	// thread; the display and the binding must outlive it.
+	// old one). A click selects a chord, scale or arranger event (.selected), with Ctrl (Cmd) adds or removes an
+	// arranger event, and a press beside the events clears the selection; a drag of an edge (.arranger-lane-edge)
+	// resizes the event, snapped as a move is, and a drag of a selected one moves all selected (#2076). With the chord
+	// track's Resolve Display Conflicts, a chord event whose name would lie over another's goes below it, as far as the
+	// lane is high enough. An edit the engine refuses says why, as the display's own edits do
+	// (EventDisplay::showRefusal). The row follows the project as the display reads it, and the track's own events
+	// (transpose.changed, chord.changed, arranger.changed), and the display's view. Use it on the UI thread; the
+	// display and the binding must outlive it.
 	class GlobalEventLane final : private Rml::EventListener
 	{
 	public:
@@ -81,12 +83,17 @@ namespace gnubase::ui
 		Rml::Element* element() const { return m_element.get(); }
 		// Opens an event for editing.
 		void edit(uint64_t event);
-		// The arranger events selected, in the order they were; the info line shows them (p. 405).
+		// The arranger events selected, in the order they were, or the chord or scale event; the info line shows them
+		// (pp. 405, 1331, 1333).
 		const std::vector<uint64_t>& selection() const { return m_selection; }
 		void deselect();
-		// Removes the arranger events selected (Delete); whether there were any.
+		// Selects a chord or scale event, as a click does.
+		void select(uint64_t event);
+		// Adds an undefined chord event at the bar after the last chord event's and selects it (Add Chord, p. 1321).
+		void addNext();
+		// Removes the events selected (Delete); whether there were any.
 		bool removeSelected();
-		// Told when a click selects arranger events, so that the other selections go (AppUi).
+		// Told when events are selected here, so that the other selections go (AppUi).
 		void onSelect(std::function<void()> handler) { m_onSelect = std::move(handler); }
 		// Told of arranger events dropped outside the lane's window, such as on the arranger editor's chain list in a
 		// window of its own: their ids as g_arrangerDrop has them and where the mouse is, in the lane's window's
@@ -139,6 +146,11 @@ namespace gnubase::ui
 		void read(const engine::Json& section);
 		void show();
 		void place();
+		// Places the chord events' names one below the other where they would overlap (Resolve Display Conflicts,
+		// p. 166), in a row of the given height, dp.
+		void stack(double height);
+		// Adds an event at a position in the track's time base and selects it; edits opens it for typing.
+		void add(int64_t position, bool edits);
 		// Whether the display shows the track's lane, and the scale lane Show Scales.
 		bool shownOnLane() const;
 		void press(Rml::Event& event);
@@ -187,12 +199,13 @@ namespace gnubase::ui
 		uint64_t m_track = 0;  // the transpose or chord track, 0 without one
 		bool m_linear = false;
 		bool m_showScales = false; // the chord track's Show Scales
+		bool m_stacks = false;     // and its Resolve Display Conflicts
 		bool m_audition = false;   // a press auditions the event
 		bool m_auditioning = false;
 		std::vector<Event> m_list;
 		std::optional<std::pair<uint64_t, float>> m_drag; // the event pressed and where, in pixels
 		Edge m_edge = Edge::None;                         // the arranger event's edge pressed
-		std::vector<uint64_t> m_selection;                // the arranger events selected
+		std::vector<uint64_t> m_selection;                // the arranger, chord or scale events selected
 		std::function<void()> m_onSelect;
 		std::function<bool(const std::string&, float, float)> m_dropElsewhere;
 		std::optional<Moved> m_moved;                           // what a drag moves

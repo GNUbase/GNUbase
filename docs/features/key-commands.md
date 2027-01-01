@@ -108,6 +108,7 @@ The reference's defaults for the commands GNUbase has so far (`ui::defaultKeyMap
 | Shift+Num1 to Shift+Num9 | `marker.setLocators` with the number | Recall Cycle Marker 1 to 9 |
 | Insert | `marker.add` | Insert Marker |
 | Mod+M | `window.markers` (the app's) | Open Markers |
+| Shift+Space | `transport.tapTempo` (the app's) | Tap Tempo ([tempo-track.md](tempo-track.md)) |
 | Mod+T | `window.tempoTrack` (the app's) | Open Tempo Track Editor ([tempo-track.md](tempo-track.md)) |
 | F7 | `window.offlineProcessing` (the app's) | Open/Close Offline Processing window ([offline-processing.md](offline-processing.md)) |
 | F8 | `window.videoPlayer` (the app's) | Open/Close Video Player ([video.md](video.md)) |
@@ -127,7 +128,7 @@ UI commands are added after the key map, so their keys are bound where the app a
 | Shift+H, Shift+G | `zoom.inVertically`, `zoom.outVertically` | Zoom In/Out Vertically |
 | Shift+F | `zoom.full` | Zoom Full |
 | Alt+S | `zoom.toSelection` | Zoom to Selection |
-| F | `view.autoScroll`, in a focused key, drum or audio part editor its own | Auto-Scroll On/Off |
+| F | `view.autoScroll`, in a focused key, drum, audio part or tempo track editor its own | Auto-Scroll On/Off |
 | Delete, Backspace | `edit.delete` | Delete; from the Edit menu with an editor focused what is selected there (#3004) |
 | Shift+M, Shift+U | `edit.mute`, `edit.unmute` | Mute Events, Unmute Events |
 | Mod+Shift+L, Mod+Shift+U | `edit.lock`, `edit.unlock` | Lock, Unlock |
@@ -193,6 +194,10 @@ as `edit.quantize`, looks past this zone to the zone around it (`AppUi::quantize
 The sample editor is the focus zone `sampleEditor` ([sample-editor.md](sample-editor.md)): the same five zoom commands
 (`zoom.in`, `zoom.out`, `zoom.full`, `zoom.undo` and `zoom.redo`), with H, G and Shift+F, act on its waveform display
 and its own zoom history there.
+
+The tempo track editor is the focus zone `tempoEditor` ([tempo-track.md](tempo-track.md), #3374): `zoom.in`, `zoom.out`
+and `zoom.full` act on its time axis there, `zoom.undo` and `zoom.redo` do nothing, as it has no zoom history, and
+Auto-Scroll (`view.autoScroll`, F) is the editor's own.
 
 The list editor is the focus zone `listEditor` ([list-editor.md](list-editor.md), #2896).
 

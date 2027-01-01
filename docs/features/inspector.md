@@ -17,7 +17,7 @@ Layout and Mod+I show and hide ([docking.md](docking.md)). It follows the event 
   .info-empty                 "No Object Selected"
   .info-field[info-field=…]   a label and its control, a section of the set infoLine (section=…)
     span.info-color           the event's color, its own or else its track's, as background-color and in its
-                              attribute color, neither for the default color; only the default theme shows it
+                              attribute color, neither for the default color
                               (#1316, themes.md)
     textdisplay[field=name]   the name of a part, or of an audio event: its own, or its clip's while it has none
     textdisplay[field=start], [field=end], [field=length]   in the ruler's time format
@@ -82,6 +82,9 @@ Layout and Mod+I show and hide ([docking.md](docking.md)). It follows the event 
 - **Arranger events** (p. 405). The arranger events selected on the arranger track's lane show the same way, with the
   class `arranger`: name (labelled Name), start, end and length, edited with `arranger.set`
   ([arranger.md](arranger.md)).
+- **Chord and scale events** (pp. 1331, 1333, #3372). The chord or scale event selected on the chord track's lanes shows
+  the same way, with the class `chords`: its position, a chord event's `chord` and `voicing` and a scale event's
+  `scaleRoot` and `scaleType`, edited with `chord.set` ([chord-track.md](chord-track.md)).
 - **Automation points** (p. 881, [virgin-territory.md](virgin-territory.md)). When the event display's selected
   automation points changed last (`EventDisplay::selectedPoints`), the info line has the class `points` and shows the
   first one in time: its position (`field=start`, labelled Position), its value in the parameter's unit and Terminator,
@@ -130,7 +133,7 @@ no editor is displayed in the lower zone.
 ```
 .inspector                         contextmenu #inspector-setup
   span.inspector-color             the track's color as background-color and in its attribute color, neither for the
-                                   default color; only the default theme shows it (#1316, themes.md)
+                                   default color (#1316, themes.md)
   textdisplay.inspector-name       the track's name: a double click renames it (track.set name)
   .inspector-sections[sections=inspector]
     [section=basics]               mute, solo, read, write (.writing), listen, record, monitor, freeze, timeBase, lock,
@@ -347,7 +350,7 @@ no editor is displayed in the lower zone.
 - **Chords** (pp. 1338-1340, [chord-track.md](chord-track.md)): MIDI and instrument tracks' Follow Chord Track
   (`chord.follow` `mode`), with Single Voice its voice and master, This Track's Voicings and Live Input, and audio
   tracks' Follow Chord Track, which is Off or Single Voice with its voice, This Track's Voicings and master, while the
-  project has a chord track.
+  project has a chord track. The first mode chosen for a track opens the Follow Chord Track dialog.
 - **Chord Track** (pp. 1329, 1333-1335): the chord track's Adaptive Voicings, Automatic Scales, Acoustic Feedback,
   voicing library and subset, Octave Offset, the piano's Custom Voicing options and range, and Shift Chords
   (`chord.setTrack`).

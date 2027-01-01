@@ -257,6 +257,26 @@ namespace
 					static_cast<int>(std::lround(top + (std::clamp(y, 0.0, 0.999) * height)))}};
 		}
 
+		// Whether the expression editor shows these points of a tuning curve, for a note this long in ticks: each step
+		// starts at its point's position, at its value. The display lags the engine.
+		bool showsExpression(const Json& points, int64_t length)
+		{
+			const Json steps = elements(".key-expression-area .key-expression-step");
+			const Json area = box(".key-expression-area");
+			return std::equal(steps.begin(), steps.end(), points.begin(), points.end(),
+				[&area, length](const Json& step, const Json& point)
+				{
+					const double time =
+						static_cast<double>(point.at("position").get<int64_t>()) / static_cast<double>(length);
+					const double level = std::clamp((point.at("value").get<double>() + 48.0) / 96.0, 0.0, 1.0);
+					const double x = area.at("x").get<double>() + (time * area.at("width").get<double>());
+					const double y = area.at("y").get<double>() + ((1.0 - level) * area.at("height").get<double>());
+					const Json& shown = step.at("box");
+					return std::abs(shown.at("x").get<double>() - x) <= 3.0 &&
+						std::abs(shown.at("y").get<double>() - y) <= 3.0;
+				});
+		}
+
 		double dpRatio()
 		{
 			const ui::Window* shown = app.shell().find(window.value_or(0));
@@ -4354,18 +4374,18 @@ TEST_CASE("the lower zone's key editor at its default size gives the note displa
 	"[ui]")
 {
 	// The lower zone at its default 240 dp, with the Velocity lane and the footer below the note display: the lanes
-	// give way first, down to their footer, and their list scrolls (#1775). The window is 1024 x 768 pixels, as large
-	// as CI's Linux screen lets it be: at a dp ratio of 1 the toolbar is two rows, the note display, under the ruler's
-	// 20 dp (#2883), is higher than the lanes, and in a lower zone of 400 dp the lanes keep their whole height; at 1.5,
-	// 683 x 512 dp, the toolbar has three rows and leaves less than the note display's 40% and the lanes, so the
-	// lanes are down to their footer. There it would wrap to a fourth row, and at 2, 512 x 384 dp, to five, but it
+	// give way first, down to their footer, and their list scrolls (#1775). The window is 1024 x 720 pixels, as high
+	// as CI's Windows screen lets it be: at a dp ratio of 1 the toolbar is two rows, the note display, under the
+	// ruler's 20 dp (#2883), is higher than the lanes, and in a lower zone of 400 dp the lanes keep their whole height;
+	// at 1.5, 683 x 480 dp, the toolbar has three rows and leaves less than the note display's 40% and the lanes, so
+	// the lanes are down to their footer. There it would wrap to a fourth row, and at 2, 512 x 360 dp, to five, but it
 	// stays at three, hiding the items that don't fit (#2169), so the editor keeps the lanes' footer and part of the
 	// note display.
 	for (const float ratio : {1.0F, 1.5F, 2.0F})
 	{
 		INFO("dp ratio " << ratio);
 		const auto px = [ratio](double dp) { return dp * ratio; };
-		Fixture f({1024, 768});
+		Fixture f({1024, 720});
 		f.app.call("editor.close", {{"editor", "window"}});
 		REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() == nullptr; }));
 		f.app.setDpRatio(ratio);
@@ -5744,30 +5764,10 @@ TEST_CASE("the expression editor's border smart controls transform the curve", "
 	f.app.shell().step(std::chrono::milliseconds(0));
 	const auto setPoints = [&](Json points)
 	{
-		std::vector<double> values;
-		for (const Json& point : points)
-			values.push_back(point.at("value").get<double>());
+		const Json set = points;
 		f.app.call("note.set",
 			{{"part", f.part}, {"notes", Json::array({{{"id", ids[0]}, {"expressions", std::move(points)}}})}});
-		// The editor shows the project read of the change: every step at its point's value.
-		REQUIRE(f.app.waitUntil(
-			[&]
-			{
-				const Json steps = f.elements(".key-expression-area .key-expression-step");
-				if (steps.size() != values.size())
-					return false;
-				const Json area = f.box(".key-expression-area");
-				const double top = area.at("y").get<double>();
-				const double height = area.at("height").get<double>();
-				std::vector<double> expected;
-				for (const double value : values)
-				{
-					const double fraction = std::clamp((value + 48.0) / 96.0, 0.0, 1.0);
-					expected.push_back(top + ((1.0 - fraction) * height));
-				}
-				return std::equal(steps.begin(), steps.end(), expected.begin(), [](const Json& step, double y)
-					{ return std::abs(step.at("box").at("y").get<double>() - y) <= 3.0; });
-			}));
+		REQUIRE(f.app.waitUntil([&] { return f.showsExpression(set, 2 * g_quarter); }));
 	};
 	const auto points = [&] { return f.note(ids[0]).value("expressions", Json::array()); };
 	const auto close = [](double value, double expected, double tolerance = 2.0)
@@ -5868,30 +5868,10 @@ TEST_CASE("the expression editor takes a point at the border before the smart co
 	f.app.shell().step(std::chrono::milliseconds(0));
 	const auto setPoints = [&](Json points)
 	{
-		std::vector<double> values;
-		for (const Json& point : points)
-			values.push_back(point.at("value").get<double>());
+		const Json set = points;
 		f.app.call("note.set",
 			{{"part", f.part}, {"notes", Json::array({{{"id", ids[0]}, {"expressions", std::move(points)}}})}});
-		// The editor shows the project read of the change: every step at its point's value.
-		REQUIRE(f.app.waitUntil(
-			[&]
-			{
-				const Json steps = f.elements(".key-expression-area .key-expression-step");
-				if (steps.size() != values.size())
-					return false;
-				const Json area = f.box(".key-expression-area");
-				const double top = area.at("y").get<double>();
-				const double height = area.at("height").get<double>();
-				std::vector<double> expected;
-				for (const double value : values)
-				{
-					const double fraction = std::clamp((value + 48.0) / 96.0, 0.0, 1.0);
-					expected.push_back(top + ((1.0 - fraction) * height));
-				}
-				return std::equal(steps.begin(), steps.end(), expected.begin(), [](const Json& step, double y)
-					{ return std::abs(step.at("box").at("y").get<double>() - y) <= 3.0; });
-			}));
+		REQUIRE(f.app.waitUntil([&] { return f.showsExpression(set, 2 * g_quarter); }));
 	};
 	const auto points = [&] { return f.note(ids[0]).value("expressions", Json::array()); };
 	const auto valueAt = [&](size_t i) { return points().at(i).at("value").get<double>(); };

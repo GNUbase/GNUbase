@@ -80,8 +80,9 @@ jobs:
     # and built for 46 min, so its tests hit the old 60 min limit twice. A pull request's run saves no cache, so a rerun
     # starts as cold and is cancelled again. In Dec 2026 such builds took 45 to 76 min and the tests 25 to 42, so runs
     # hit a 120 min limit. One slow runner was at build step 1043 of 1550 after 112 min: a rerun helps there, not this
-    # limit.
-    timeout-minutes: 180
+    # limit. In Jan 2027 a build without any cache took 114 min and was cancelled at 180 with 46 of 8507 tests to go:
+    # two pushes' caches don't fit into the 10 GB, so main's Windows cache can be evicted until the next one is saved.
+    timeout-minutes: 240
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     permissions:
