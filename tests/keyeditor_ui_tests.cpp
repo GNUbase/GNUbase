@@ -5759,12 +5759,14 @@ TEST_CASE("the expression editor's border smart controls transform the curve", "
 				const Json area = f.box(".key-expression-area");
 				const double top = area.at("y").get<double>();
 				const double height = area.at("height").get<double>();
-				for (size_t i = 0; i < values.size(); ++i)
+				size_t i = 0;
+				for (const double value : values)
 				{
-					const double fraction = std::clamp((values.at(i) + 48.0) / 96.0, 0.0, 1.0);
+					const double fraction = std::clamp((value + 48.0) / 96.0, 0.0, 1.0);
 					const double y = top + ((1.0 - fraction) * height);
 					if (std::abs(steps.at(i).at("box").at("y").get<double>() - y) > 3.0)
 						return false;
+					++i;
 				}
 				return true;
 			}));
@@ -5883,12 +5885,14 @@ TEST_CASE("the expression editor takes a point at the border before the smart co
 				const Json area = f.box(".key-expression-area");
 				const double top = area.at("y").get<double>();
 				const double height = area.at("height").get<double>();
-				for (size_t i = 0; i < values.size(); ++i)
+				size_t i = 0;
+				for (const double value : values)
 				{
-					const double fraction = std::clamp((values.at(i) + 48.0) / 96.0, 0.0, 1.0);
+					const double fraction = std::clamp((value + 48.0) / 96.0, 0.0, 1.0);
 					const double y = top + ((1.0 - fraction) * height);
 					if (std::abs(steps.at(i).at("box").at("y").get<double>() - y) > 3.0)
 						return false;
+					++i;
 				}
 				return true;
 			}));
