@@ -1,0 +1,12 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The plugin editor's host menu (resources/ui/plugin-host-menu.rml, docs/plugin-api.md, #2741): a menu in a borderless
+   window of its own, sized to the menu that opens in it. */
+body.plugin-host-menu
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	overflow: hidden;
+}

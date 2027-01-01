@@ -693,6 +693,20 @@ namespace gnubase::engine
 			std::function<std::future<plugins::SlotInstances::EditorCapture>(ObjectId slot)> capture;
 		};
 		void setSlotEditors(SlotEditors editors) { m_slotEditors = std::move(editors); }
+		// Tells the slot's plugin that its menu popup closed, chosen with that action of the plugin's or not. The
+		// engine always wires it (AudioEngine::slotHostMenuClosed).
+		void setHostMenuClosed(std::function<void(ObjectId slot, uint32_t popup, bool chosen, uint32_t action)> closed)
+		{
+			m_hostMenuClosed = std::move(closed);
+		}
+		// The engine announces a popup that a plugin opened; its entries are in the event's data. Only on the command
+		// thread.
+		void noteHostMenuOpened(ObjectId slot, uint32_t popup, bool hasParameter, uint32_t parameter,
+			std::vector<uint32_t> pluginActions, bool pluginPopup);
+		void noteHostMenuClosed(ObjectId slot, uint32_t popup);
+		// The project's revision, which counts every change, also of the plugins' reported parameters
+		// (plugin.revision).
+		uint64_t revision() const { return m_revision; }
 		// Called in track.add, channel.set and instrument.createRack, also inside history.transaction, for each
 		// channel that a different built-in instrument was loaded into, after the command's own changes and in its
 		// undo step: the default sound preset (instrument.setDefaultPreset, reference manual p. 988). Not when another
@@ -837,6 +851,7 @@ namespace gnubase::engine
 		std::atomic<bool> m_playsAutomation{false};
 		void registerQuickControlCommands(Engine& engine);   // parameters.cpp: quickControl.* (#195)
 		void registerSlotCommands(Engine& engine);           // slotcommands.cpp: plugin.*
+		void registerHostMenuCommands(Engine& engine);       // hostmenucommands.cpp: plugin.hostMenu*
 		void registerNoteExpressionCommands(Engine& engine); // slotcommands.cpp: plugin.noteExpressions (#1516)
 		void registerSlotEditorCommands(Engine& engine); // slotcommands.cpp: the plugin.* commands of plugin editors
 		void registerEventEditCommands(Engine& engine);  // eventedits.cpp: event.*, parts and events (#85)
@@ -1271,6 +1286,16 @@ namespace gnubase::engine
 		std::function<Json(ObjectId slot)> m_slotLatency;
 		SlotPresets m_slotPresets;
 		SlotEditors m_slotEditors;
+		struct HostMenuPopup
+		{
+			uint32_t popup = 0;
+			bool hasParameter = false;
+			uint32_t parameter = 0;
+			bool pluginPopup = false;         // HostMenuPopup::popUpHostMenu, which hears when it closes
+			std::set<uint32_t> pluginActions; // the plugin's enabled entries in it
+		};
+		std::function<void(ObjectId slot, uint32_t popup, bool chosen, uint32_t action)> m_hostMenuClosed;
+		std::map<ObjectId, HostMenuPopup> m_hostMenus; // the open popup of each slot, by slot
 		// Per slot, when its last plugin.openEditor or plugin.closeEditor job is done, so the next one announces after
 		// it.
 		std::map<ObjectId, std::shared_future<void>> m_editorJobs;

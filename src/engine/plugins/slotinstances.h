@@ -2,7 +2,9 @@
 #pragma once
 
 #include "engine/document/rendersnapshot.h"
+#include "engine/plugins/hostmenu.h"
 #include "engine/plugins/pluginslot.h"
+#include "engine/schema.h"
 #include "plugin/extensions.h"
 
 #include <atomic>
@@ -323,6 +325,26 @@ namespace gnubase::engine::plugins
 		// [command thread] Closes the editors of slots whose plugin failed or changed host instance since it opened,
 		// and returns the editor changes since the last call, also those of slots removed or replaced by update.
 		std::vector<EditorEvent> takeEditorEvents();
+
+		// The engine's own answers for a plugin's menu (HostContextMenu, HostMenuPopup): what the menu needs of the
+		// project, given on the command thread, while a plugin asks on its own thread.
+		void setHostMenuData(std::shared_ptr<const hostmenu::Snapshot> snapshot);
+		void setHostMenuAction(std::function<void(uint64_t slot, uint32_t parameter, uint32_t action)> action);
+		// A menu event for the engine to announce on the command thread: a popup that opened, or one that closed.
+		struct HostMenuEvent
+		{
+			bool open = false;
+			uint64_t slot = 0;
+			uint32_t popup = 0;
+			Json data; // the event's data, as plugin.hostMenu or plugin.hostMenuClosed emits it
+			std::vector<uint32_t> pluginActions; // an open popup's enabled plugin entries
+			bool pluginPopup = false;            // opened with HostMenuPopup::popUpHostMenu, which hears when it closes
+		};
+		// [command thread] The events since the last call, including closing popups whose plugin failed, changed
+		// instance or lost its editor since.
+		std::vector<HostMenuEvent> takeHostMenuEvents();
+		// [command thread] Reports to the plugin that its popup closed, chosen with that plugin action or not.
+		void hostMenuClosed(uint64_t slot, uint32_t popup, bool chosen, uint32_t action);
 		// [command thread] The slots whose plugin editor is open.
 		std::set<uint64_t> openEditors() const;
 		// [command thread] Whether update would make a plugin that wasn't known when its slot first wanted it.

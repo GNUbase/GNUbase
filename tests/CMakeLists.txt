@@ -149,6 +149,7 @@ add_executable(gnubase-tests
 	historypanel_tests.cpp
 	hitpoints_tests.cpp
 	hitpoints_ui_tests.cpp
+	hostmenu_tests.cpp
 	inplaceeditor_tests.cpp
 	inplaceeditor_ui_tests.cpp
 	infoline_ui_tests.cpp

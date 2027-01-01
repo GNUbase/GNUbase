@@ -3287,4 +3287,157 @@ TEST_CASE("the plugin editor's header names the preset another client loads", "[
 	app.call("plugin.loadPreset", {{"slot", slotId}, {"source", "plugin"}, {"name", "Unity"}});
 	REQUIRE(app.waitUntil([&] { return named("Unity"); }, std::chrono::seconds(30)));
 }
+
+namespace
+{
+	std::optional<ui::WindowId> pluginHostMenuWindow(test::UiApp& app)
+	{
+		for (const ui::Window* window : app.shell().windows())
+		{
+			Rml::Context& context = window->context();
+			for (int index = 0; index < context.GetNumDocuments(); ++index)
+				if (context.GetDocument(index)->GetId() == "plugin-host-menu-window")
+					return window->id();
+		}
+		return std::nullopt;
+	}
+
+	void askHostMenu(test::UiApp& app, uint64_t channel, uint64_t slot, double value)
+	{
+		app.call("parameter.set",
+			{{"channel", channel}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 1}}},
+				{"value", value}});
+	}
+
+	bool hasHostParameter(test::UiApp& app, uint64_t channel, uint64_t slot, uint32_t parameter)
+	{
+		const Json list = app.call("parameter.list", {{"channel", channel}}).at("parameters");
+		return std::any_of(list.begin(), list.end(),
+			[&](const Json& each)
+			{
+				const Json& target = each.at("target");
+				return target.value("type", std::string()) == "plugin" && target.value("slot", uint64_t{0}) == slot &&
+					target.value("parameter", uint32_t{0}) == parameter;
+			});
+	}
+}
+
+TEST_CASE("a plugin's host menu pops up at the click over its editor and runs its entries", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const std::filesystem::path pluginFile = dir.path() / "hostmenu.test";
+	std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
+	app.call("plugins.scan", {{"paths", Json::array({pluginFile.u8string()})}, {"timeout", 30000}});
+	waitForTestPlugin(app, "test:hostmenu");
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const uint64_t slotId = app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "test:hostmenu"}})
+								.at("slot")
+								.at("id")
+								.get<uint64_t>();
+	REQUIRE(
+		app.waitUntil([&] { return app.call("plugin.get", {{"slot", slotId}}).at("slot").at("status") == "active"; },
+			std::chrono::seconds(30)));
+	REQUIRE(app.waitUntil([&] { return hasHostParameter(app, guitar.channel, slotId, 3); }, std::chrono::seconds(30)));
+	const Json editor = waitEditorOpen(app, slotId);
+	REQUIRE(editor.contains("frame"));
+	const Json frame = editor.at("frame");
+	const int editorWidth = editor.at("width").get<int>();
+	const int editorHeight = editor.at("height").get<int>();
+	// Off, its parameter changes reach it on its main thread through a flush.
+	app.call("plugin.set", {{"slot", slotId}, {"active", false}});
+	REQUIRE(
+		app.waitUntil([&] { return app.call("plugin.get", {{"slot", slotId}}).at("slot").at("status") == "inactive"; },
+			std::chrono::seconds(30)));
+
+	askHostMenu(app, guitar.channel, slotId, 8);
+	REQUIRE(app.waitUntil([&] { return pluginHostMenuWindow(app).has_value(); }, std::chrono::seconds(30)));
+	const ui::WindowId popup = pluginHostMenuWindow(app).value_or(0);
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return elements(app, popup, "#plugin-host-menu.open").size() == 1; }));
+	REQUIRE(elements(app, popup, "#plugin-host-menu menuitem[host-menu-action=\"1\"]").size() == 1);
+	REQUIRE(elements(app, popup, "#plugin-host-menu menuitem[host-menu-action=\"5\"][host-menu-plugin]").size() == 1);
+	// It opens at the click, in the editor's pixels, over its frame's content.
+	const int border = std::max(0, (frame.at("width").get<int>() - editorWidth) / 2);
+	const ui::Rect bounds = app.shell().bounds(popup);
+	CHECK(bounds.x == frame.at("x").get<int>() + border + 56);
+	CHECK(bounds.y == frame.at("y").get<int>() + frame.at("height").get<int>() - editorHeight - border + 78);
+
+	// One of GNUbase's entries runs itself: Add "Gain" to Quick Controls.
+	click(app, popup, "#plugin-host-menu menuitem[host-menu-action=\"4\"]");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json slots = app.call("quickControl.list", {{"track", guitar.track}}).at("quickControls");
+			const Json& target = slots.at(0).at("target");
+			return target.is_object() && target.value("type", std::string()) == "plugin" &&
+				target.value("slot", uint64_t{0}) == slotId && target.value("parameter", uint32_t{0}) == 3;
+		},
+		std::chrono::seconds(30)));
+	REQUIRE(app.waitUntil([&] { return !pluginHostMenuWindow(app).has_value(); }));
+
+	// One of the plugin's own entries reaches it, with its action.
+	askHostMenu(app, guitar.channel, slotId, 18);
+	REQUIRE(app.waitUntil([&] { return pluginHostMenuWindow(app).has_value(); }, std::chrono::seconds(30)));
+	const ui::WindowId second = pluginHostMenuWindow(app).value_or(0);
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return elements(app, second, "#plugin-host-menu.open menuitem[host-menu-action=\"5\"][host-menu-plugin]")
+					   .size() == 1;
+		}));
+	click(app, second, "#plugin-host-menu menuitem[host-menu-action=\"5\"][host-menu-plugin]");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json got = app.call("parameter.get",
+				{{"channel", guitar.channel}, {"target", {{"type", "plugin"}, {"slot", slotId}, {"parameter", 2}}}});
+			return got.contains("parameter") &&
+				got.at("parameter").value("text", std::string()).find("c1 a5") != std::string::npos;
+		},
+		std::chrono::seconds(30)));
+	REQUIRE(app.waitUntil([&] { return !pluginHostMenuWindow(app).has_value(); }));
+}
+
+TEST_CASE("a plugin's host menu has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1280, 800}, true);
+	app.setDpRatio(1.0F);
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const std::filesystem::path pluginFile = dir.path() / "hostmenu.test";
+	std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
+	app.call("plugins.scan", {{"paths", Json::array({pluginFile.u8string()})}, {"timeout", 30000}});
+	waitForTestPlugin(app, "test:hostmenu");
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const uint64_t slotId = app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "test:hostmenu"}})
+								.at("slot")
+								.at("id")
+								.get<uint64_t>();
+	REQUIRE(
+		app.waitUntil([&] { return app.call("plugin.get", {{"slot", slotId}}).at("slot").at("status") == "active"; },
+			std::chrono::seconds(30)));
+	REQUIRE(app.waitUntil([&] { return hasHostParameter(app, guitar.channel, slotId, 3); }, std::chrono::seconds(30)));
+	app.call("plugin.set", {{"slot", slotId}, {"active", false}});
+	REQUIRE(
+		app.waitUntil([&] { return app.call("plugin.get", {{"slot", slotId}}).at("slot").at("status") == "inactive"; },
+			std::chrono::seconds(30)));
+	askHostMenu(app, guitar.channel, slotId, 8);
+	REQUIRE(app.waitUntil([&] { return pluginHostMenuWindow(app).has_value(); }, std::chrono::seconds(30)));
+	const ui::WindowId popup = pluginHostMenuWindow(app).value_or(0);
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, popup, "#plugin-host-menu.open menuitem[host-menu-action=\"4\"]").size() == 1; }));
+	const Json found = app.ui().dom(popup, "#plugin-host-menu", 32).at("elements");
+	REQUIRE(found.size() == 1);
+	INFO(found.dump());
+	CHECK(test::translatedTree(found[0]));
+	click(app, popup, "#plugin-host-menu menuitem[host-menu-action=\"4\"]");
+	REQUIRE(app.waitUntil([&] { return !pluginHostMenuWindow(app).has_value(); }));
+}
 #endif

@@ -25,6 +25,7 @@
 #include "engine/midi/remotecontroleditor.h"
 #include "engine/peaks/peakcache.h"
 #include "engine/plugins/hostmanager.h"
+#include "engine/plugins/hostmenu.h"
 #include "engine/plugins/pluginmanager.h"
 #include "engine/plugins/systemcomponents.h"
 #include "engine/processors/builtin.h"
@@ -309,6 +310,8 @@ namespace gnubase::engine
 			[this](const TransportState& state) { m_audio->restoreTransport(state); });
 		m_audio->setSlotDescriber(
 			[this](ObjectId slot) { return m_project->describeSlot(m_project->project(), slot); });
+		m_project->setHostMenuClosed([this](ObjectId slot, uint32_t popup, bool chosen, uint32_t action)
+			{ m_audio->slotHostMenuClosed(slot, popup, chosen, action); });
 		// The controllers that record-enabled tracks that write automation received from their MIDI input, for
 		// automation.writeInput to write onto their automation tracks (reference manual p. 1184).
 		m_project->setControllerAutomationInput([this] { return m_audio->takeControllerAutomationInput(); });
@@ -926,6 +929,12 @@ namespace gnubase::engine
 				throw CommandError(problem);
 			Json value = command->handler(context);
 			m_audio->sync(); // a changed project gets a new processing graph
+			if (m_hostMenuRevision != m_project->revision())
+			{
+				m_hostMenuRevision = m_project->revision();
+				m_audio->setSlotHostMenuData(
+					std::make_shared<plugins::hostmenu::Snapshot>(plugins::hostmenu::snapshot(m_project->project())));
+			}
 			if (Json transport = m_audio->takeTransportMove(); !transport.is_null())
 			{
 				followCycle(transport); // another project's cycle, or the same one at another tempo or sample rate
@@ -962,6 +971,29 @@ namespace gnubase::engine
 				case plugins::SlotInstances::EditorEvent::Kind::Pressed:
 					context.emit("plugin.editorPressed", {{"slot", event.slot}});
 					break;
+				}
+			}
+			for (const plugins::SlotInstances::HostMenuEvent& event : m_audio->takeSlotHostMenuEvents())
+			{
+				if (event.open)
+				{
+					const Json parameter = event.data.value("parameter", Json());
+					const bool hasParameter = parameter.is_number_unsigned();
+					m_project->noteHostMenuOpened(event.slot, event.popup, hasParameter,
+						hasParameter ? parameter.get<uint32_t>() : plugin::g_noParam, event.pluginActions,
+						event.pluginPopup);
+					context.emit("plugin.hostMenu", event.data);
+				}
+				else
+				{
+					m_project->noteHostMenuClosed(event.slot, event.popup);
+					Json data = event.data;
+					if (!data.contains("chosen"))
+					{
+						data["chosen"] = false;
+						data["action"] = 0;
+					}
+					context.emit("plugin.hostMenuClosed", std::move(data));
 				}
 			}
 			m_project->extensionEditors().announceClosed(context);

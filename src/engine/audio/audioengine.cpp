@@ -2401,6 +2401,30 @@ namespace gnubase::engine
 		return m_slots ? m_slots->takeEditorEvents() : std::vector<plugins::SlotInstances::EditorEvent>{};
 	}
 
+	void AudioEngine::setSlotHostMenuData(std::shared_ptr<const plugins::hostmenu::Snapshot> snapshot)
+	{
+		if (m_slots)
+			m_slots->setHostMenuData(std::move(snapshot));
+	}
+
+	void AudioEngine::setSlotHostMenuAction(
+		std::function<void(uint64_t slot, uint32_t parameter, uint32_t action)> action)
+	{
+		if (m_slots)
+			m_slots->setHostMenuAction(std::move(action));
+	}
+
+	std::vector<plugins::SlotInstances::HostMenuEvent> AudioEngine::takeSlotHostMenuEvents()
+	{
+		return m_slots ? m_slots->takeHostMenuEvents() : std::vector<plugins::SlotInstances::HostMenuEvent>{};
+	}
+
+	void AudioEngine::slotHostMenuClosed(ObjectId slot, uint32_t popup, bool chosen, uint32_t action)
+	{
+		if (m_slots)
+			m_slots->hostMenuClosed(slot, popup, chosen, action);
+	}
+
 	void AudioEngine::adoptSlotState(ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state)
 	{
 		if (m_slots)
@@ -5753,6 +5777,11 @@ namespace gnubase::engine
 			{ return m_started.load(std::memory_order_acquire) >= generation || !m_deviceRunning; },
 			plugins::SlotInstances::Factory{}, remoteFactory(), &m_parameterChanges,
 			[this](const std::string& plugin) { return m_engine->pluginManager().ref(plugin).has_value(); });
+		m_slots->setHostMenuAction(
+			[this](uint64_t slot, uint32_t parameter, uint32_t action)
+			{
+				m_engine->post("plugin.hostMenuAction", {{"slot", slot}, {"parameter", parameter}, {"action", action}});
+			});
 		// A failed command's events go nowhere: if it closed the device or opened it again before it failed, clients
 		// still learn the status it left.
 		const auto announcingFailure = [this](const std::function<void()>& change)

@@ -31,6 +31,7 @@
 #include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
 #include <RmlUi/Lua.h>
+#include <SDL3/SDL_mouse.h>
 #include <lauxlib.h>
 #include <lua.h>
 
@@ -55,6 +56,88 @@ namespace gnubase::app
 {
 	namespace
 	{
+		// A click on an entry of a plugin host menu: reports the entry's action and whether it is the plugin's own.
+		class HostMenuListener final : public Rml::EventListener
+		{
+		public:
+			explicit HostMenuListener(std::function<void(bool, uint32_t)> chosen) : m_chosen(std::move(chosen)) {}
+			HostMenuListener(const HostMenuListener&) = delete;
+			HostMenuListener& operator=(const HostMenuListener&) = delete;
+			HostMenuListener(HostMenuListener&&) = delete;
+			HostMenuListener& operator=(HostMenuListener&&) = delete;
+			~HostMenuListener() override = default;
+
+			void ProcessEvent(Rml::Event& event) override
+			{
+				if (event.GetId() != Rml::EventId::Click)
+					return;
+				Rml::Element* target = event.GetTargetElement();
+				Rml::Element* item = target == nullptr
+					? nullptr
+					: (target->GetTagName() == "menuitem" ? target : target->Closest("menuitem"));
+				if (item == nullptr || item->HasAttribute("disabled") || !item->HasAttribute("host-menu-action"))
+					return;
+				m_chosen(item->HasAttribute("host-menu-plugin"),
+					static_cast<uint32_t>(item->GetAttribute<int>("host-menu-action", 0)));
+			}
+
+		private:
+			std::function<void(bool, uint32_t)> m_chosen;
+		};
+
+		std::string hostMenuLabelRml(const ui::StringTable& strings, const engine::Json& item)
+		{
+			if (const auto id = item.find("string"); id != item.end() && id->is_string())
+			{
+				ui::StringTable::Arguments arguments;
+				if (const auto found = item.find("arguments"); found != item.end() && found->is_object())
+					for (const auto& [name, value] : found->items())
+						if (value.is_string())
+							arguments[name] = value.get<std::string>();
+				return ui::localizedRml(strings, id->get<std::string>(), arguments);
+			}
+			return R"(<span data-i18n-user="">)" + Rml::StringUtilities::EncodeRml(item.value("label", std::string())) +
+				"</span>";
+		}
+
+		std::string hostMenuItemsRml(const ui::StringTable& strings, const engine::Json& items, size_t& index)
+		{
+			std::string rml;
+			while (index < items.size())
+			{
+				const engine::Json& item = items.at(index++);
+				const std::string kind = item.value("kind", std::string("entry"));
+				if (kind == "endSubmenu")
+					break;
+				if (kind == "separator")
+				{
+					rml += "<menuseparator/>";
+					continue;
+				}
+				const bool enabled = item.value("enabled", true);
+				if (kind == "beginSubmenu")
+				{
+					rml += R"(<menuitem class="plugin-host-submenu")" + std::string(enabled ? "" : R"( disabled="")") +
+						">" + hostMenuLabelRml(strings, item) + "<menu>";
+					rml += hostMenuItemsRml(strings, items, index);
+					rml += "</menu></menuitem>";
+					continue;
+				}
+				if (kind != "entry")
+					continue;
+				rml += "<menuitem";
+				if (item.value("checked", false))
+					rml += R"( class="checked")";
+				rml += R"( host-menu-action=")" + std::to_string(item.value("action", uint32_t{0})) + "\"";
+				if (item.value("plugin", false))
+					rml += R"( host-menu-plugin="")";
+				if (!enabled)
+					rml += R"( disabled="")";
+				rml += ">" + hostMenuLabelRml(strings, item) + "</menuitem>";
+			}
+			return rml;
+		}
+
 		// Listens to a dialog's end: the button with the result runs run, Cancel and Escape nothing.
 		class DialogAnswer final : public Rml::EventListener
 		{
@@ -1143,6 +1226,145 @@ namespace gnubase::app
 			m_binding.send("plugin.setEditorShown", {{"slot", slot}, {"shown", true}}, [](const engine::Result&) {});
 	}
 
+	void AppUi::showPluginHostMenu(const engine::Json& data)
+	{
+		if (m_pluginHostMenu)
+			closePluginHostMenu(true);
+		const uint64_t slot = data.at("slot").get<uint64_t>();
+		const auto popup = static_cast<uint32_t>(data.at("popup").get<uint64_t>());
+		const int localX = data.at("x").get<int>();
+		const int localY = data.at("y").get<int>();
+		int pointX = localX;
+		int pointY = localY;
+		bool placed = false;
+		if (const auto found = m_pluginEditorHeaders.find(slot); found != m_pluginEditorHeaders.end() &&
+			found->second.frame && found->second.width > 0 && found->second.height > 0)
+		{
+			const ui::Rect& frame = *found->second.frame;
+			const int border = std::max(0, (frame.width - found->second.width) / 2);
+			pointX = frame.x + border + localX;
+			pointY = frame.y + frame.height - found->second.height - border + localY;
+			placed = true;
+		}
+		if (!placed)
+		{
+			float mouseX = 0.0F;
+			float mouseY = 0.0F;
+			if (SDL_GetGlobalMouseState(&mouseX, &mouseY))
+			{
+				pointX = static_cast<int>(std::lround(mouseX));
+				pointY = static_cast<int>(std::lround(mouseY));
+			}
+			else
+			{
+				const ui::Rect main = m_shell.bounds(m_main.id());
+				pointX = main.x + main.width / 2;
+				pointY = main.y + main.height / 2;
+			}
+		}
+		const std::vector<ui::Display> displays = m_shell.displays();
+		const ui::Display* display = ui::displayOf(ui::Rect{pointX, pointY, 1, 1}, displays);
+		const float scale = (display != nullptr ? display->scale : 1.0F) * m_shell.uiScale();
+		ui::WindowSpec spec;
+		spec.title = m_strings.text("inserts.remoteControlEditor");
+		spec.bounds = ui::Rect{pointX, pointY, std::max(1, static_cast<int>(std::lround(360.0F * scale))),
+			std::max(1, static_cast<int>(std::lround(420.0F * scale)))};
+		spec.place = false;
+		spec.borderless = true;
+		spec.utility = true;
+		spec.focusable = false;
+		spec.frameLayer = true;
+		spec.hidden = m_hidden;
+		ui::Window& window = m_shell.open(spec);
+		const ui::WindowId windowId = window.id();
+		Rml::ElementDocument* document =
+			window.context().LoadDocument((m_resources / "ui" / "plugin-host-menu.rml").generic_u8string());
+		Rml::Element* menu = document != nullptr ? document->GetElementById("plugin-host-menu") : nullptr;
+		if (document == nullptr || menu == nullptr)
+		{
+			if (document != nullptr)
+				document->Close();
+			m_shell.close(windowId);
+			return;
+		}
+		size_t index = 0;
+		menu->SetInnerRML(hostMenuItemsRml(m_strings, data.at("items"), index));
+		auto listener = std::make_unique<HostMenuListener>(
+			[this, slot, popup, windowId](bool plugin, uint32_t action)
+			{
+				m_shell.post(
+					[this, slot, popup, plugin, action, windowId]
+					{
+						if (!m_pluginHostMenu || m_pluginHostMenu->window != windowId ||
+							m_pluginHostMenu->slot != slot || m_pluginHostMenu->popup != popup)
+							return;
+						m_binding.send("plugin.hostMenuChoose",
+							{{"slot", slot}, {"popup", popup}, {"plugin", plugin}, {"action", action}},
+							[](const engine::Result&) {});
+						closePluginHostMenu(false);
+					});
+			});
+		menu->AddEventListener(Rml::EventId::Click, listener.get());
+		document->Show();
+		ui::openMenu(*menu, Rml::Vector2f(0.0F, 0.0F));
+		document->UpdateDocument();
+		const Rml::Vector2f menuSize = menu->GetBox().GetSize(Rml::BoxArea::Border);
+		float submenuWidth = 0.0F;
+		Rml::ElementList submenus;
+		menu->QuerySelectorAll(submenus, "menuitem > menu");
+		if (!submenus.empty())
+		{
+			for (Rml::Element* submenu : submenus)
+				submenu->SetClass("open", true);
+			document->UpdateDocument();
+			for (Rml::Element* submenu : submenus)
+				if (submenu->IsVisible())
+					submenuWidth = std::max(submenuWidth, submenu->GetBox().GetSize(Rml::BoxArea::Border).x);
+			for (Rml::Element* submenu : submenus)
+				submenu->SetClass("open", false);
+			document->UpdateDocument();
+			const float dp = window.dpRatio();
+			submenuWidth = std::min(submenuWidth, 400.0F * dp);
+			if (submenuWidth < 60.0F * dp)
+				submenuWidth = 220.0F * dp;
+		}
+		int width = static_cast<int>(std::ceil(menuSize.x + submenuWidth));
+		int height = static_cast<int>(std::ceil(menuSize.y));
+		int x = pointX;
+		int y = pointY;
+		if (display != nullptr)
+		{
+			const ui::Rect& usable = display->usable;
+			width = std::min(width, std::max(1, usable.width));
+			height = std::min(height, std::max(1, usable.height));
+			x = std::clamp(x, usable.x, usable.x + std::max(0, usable.width - width));
+			y = std::clamp(y, usable.y, usable.y + std::max(0, usable.height - height));
+		}
+		m_shell.setBounds(windowId, ui::Rect{x, y, std::max(1, width), std::max(1, height)}, false);
+		document->UpdateDocument();
+		ui::openMenu(*menu, Rml::Vector2f(0.0F, 0.0F));
+		m_pluginHostMenu = std::make_unique<HostMenuState>();
+		m_pluginHostMenu->window = windowId;
+		m_pluginHostMenu->slot = slot;
+		m_pluginHostMenu->popup = popup;
+		m_pluginHostMenu->menu = menu->GetObserverPtr();
+		m_pluginHostMenu->listener = std::move(listener);
+	}
+
+	void AppUi::closePluginHostMenu(bool informEngine)
+	{
+		if (!m_pluginHostMenu)
+			return;
+		const std::unique_ptr<HostMenuState> state = std::move(m_pluginHostMenu);
+		if (state->menu && state->listener)
+			state->menu->RemoveEventListener(Rml::EventId::Click, state->listener.get());
+		if (state->window != 0 && m_shell.find(state->window) != nullptr)
+			m_shell.close(state->window);
+		if (informEngine)
+			m_binding.send(
+				"plugin.hostMenuClose", {{"slot", state->slot}, {"popup", state->popup}}, [](const engine::Result&) {});
+	}
+
 	ui::Rect AppUi::pluginEditorHeaderBounds(const ui::Rect& frame) const
 	{
 		const std::vector<ui::Display> displays = m_shell.displays();
@@ -1383,6 +1605,7 @@ namespace gnubase::app
 						  for (const ui::WindowId header : headers)
 							  if (m_shell.find(header) != nullptr)
 								  m_shell.close(header);
+						  closePluginHostMenu(false);
 					  });
 				  showMissingFiles();
 				  showMissingPorts();
@@ -1405,6 +1628,8 @@ namespace gnubase::app
 				  header.floating = data.value("floating", false);
 				  header.shown = data.value("shown", true);
 				  header.frame = editorFrameOf(data);
+				  header.width = data.value("width", 0);
+				  header.height = data.value("height", 0);
 				  m_shell.post([this, slot] { updatePluginEditorHeader(slot); });
 			  })),
 		  m_pluginEditorClosed(m_binding.on("plugin.editorClosed",
@@ -1453,10 +1678,49 @@ namespace gnubase::app
 			  [this](const engine::Event&)
 			  {
 				  // Not under the input that reached the header, whose document a press in a menu closes.
-				  m_shell.post([this] { closePluginEditorHeaderMenus(0); });
+				  m_shell.post(
+					  [this]
+					  {
+						  closePluginEditorHeaderMenus(0);
+						  closePluginHostMenu(true);
+					  });
 			  })),
 		  m_pluginEditorKey(
 			  m_binding.on("plugin.editorKey", [this](const engine::Event& event) { editorKey(event.data); })),
+		  m_pluginEditorResized(m_binding.on("plugin.editorResized",
+			  [this](const engine::Event& event)
+			  {
+				  const uint64_t slot = event.data.at("slot").get<uint64_t>();
+				  if (const auto found = m_pluginEditorHeaders.find(slot); found != m_pluginEditorHeaders.end())
+				  {
+					  found->second.width = event.data.value("width", 0);
+					  found->second.height = event.data.value("height", 0);
+				  }
+			  })),
+		  m_pluginHostMenuOpened(m_binding.on("plugin.hostMenu",
+			  [this](const engine::Event& event)
+			  {
+				  const engine::Json data = event.data;
+				  m_shell.post([this, data] { showPluginHostMenu(data); });
+			  })),
+		  m_pluginHostMenuClosed(m_binding.on("plugin.hostMenuClosed",
+			  [this](const engine::Event& event)
+			  {
+				  const uint64_t slot = event.data.at("slot").get<uint64_t>();
+				  const auto popup = static_cast<uint32_t>(event.data.at("popup").get<uint64_t>());
+				  m_shell.post(
+					  [this, slot, popup]
+					  {
+						  if (m_pluginHostMenu && m_pluginHostMenu->slot == slot && m_pluginHostMenu->popup == popup)
+							  closePluginHostMenu(false);
+					  });
+			  })),
+		  m_remoteControlEditorOpen(m_binding.on("remoteControlEditor.open",
+			  [this](const engine::Event& event)
+			  {
+				  const uint64_t slot = event.data.at("slot").get<uint64_t>();
+				  m_shell.post([this, slot] { openRemoteControlEditor(slot); });
+			  })),
 		  m_editInstrumentJobFinished(m_binding.on(
 			  "job.finished", [this](const engine::Event& event) { editorJobEnded(event.data.at("job")); })),
 		  m_audioChangedEvent(
@@ -3309,9 +3573,38 @@ namespace gnubase::app
 				}
 				return changed;
 			});
+		// A host menu popup whose menu closed (a click outside it within its window) tells the engine and closes its
+		// window.
+		m_shell.afterUpdate(
+			[this](ui::Window& window)
+			{
+				if (m_pluginHostMenu && m_pluginHostMenu->window == window.id())
+				{
+					Rml::Element* menu = m_pluginHostMenu->menu.get();
+					if (menu == nullptr || !menu->IsClassSet("open"))
+					{
+						const uint64_t slot = m_pluginHostMenu->slot;
+						const uint32_t popup = m_pluginHostMenu->popup;
+						m_shell.post(
+							[this, slot, popup]
+							{
+								if (m_pluginHostMenu && m_pluginHostMenu->slot == slot &&
+									m_pluginHostMenu->popup == popup)
+									closePluginHostMenu(true);
+							});
+					}
+				}
+				return false;
+			});
 		// A press in another window of GNUbase's, or in an editor's frame, which its host process reports: it closes
 		// the menus the headers have open, as a click outside them would (#69).
-		m_shell.onInput([this](ui::Window& window) { closePluginEditorHeaderMenus(window.id()); });
+		m_shell.onInput(
+			[this](ui::Window& window)
+			{
+				closePluginEditorHeaderMenus(window.id());
+				if (m_pluginHostMenu && m_pluginHostMenu->window != window.id())
+					closePluginHostMenu(true);
+			});
 		// The MIDI editors render before their layout and keep their width when their window or zone resizes: their
 		// expression lines follow the width the update of their own window gave them (#1671), not the box another
 		// window's update finds before theirs is laid out again (#1768). The in-place editors' setTimeRange does so as

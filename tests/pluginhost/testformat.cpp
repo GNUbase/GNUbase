@@ -10,6 +10,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -726,6 +727,167 @@ namespace gnubase::testformat
 		std::unique_ptr<testplugins::TestPlugin> createMenuAsker(testplugins::Host& host)
 		{
 			return std::make_unique<MenuAsker>(host);
+		}
+
+		// test:hostmenu, only in this format: asks its host's parameter menu (HostContextMenu and HostMenuPopup) for
+		// Gain (id 3) on its main thread, once Ask (id 1) is set: 1 populates it, 2 and 3 toggle read and write
+		// automation, 4 adds Gain to the next empty quick control, 5 to quick control 3, 6 opens the Remote Control
+		// Editor, 7 pops GNUbase's own menu up and 8 its menu with the plugin's own entries. Result (id 2) says in its
+		// text what came of those and of the last popup closing.
+		class HostMenuPlugin final : public testplugins::TestPlugin
+		{
+		public:
+			explicit HostMenuPlugin(testplugins::Host& host)
+				: TestPlugin({askParam(), resultParam(), gainParam()}), m_host(host)
+			{
+			}
+
+			void onMainThread() override
+			{
+				const int value = m_ask.exchange(0);
+				const int ask = value >= 10 ? value % 10 : value;
+				if (ask <= 0)
+					return;
+				switch (ask)
+				{
+				case 1:
+				{
+					testplugins::HostMenuItem items[32];
+					const uint32_t count = m_host.hostMenuPopulate(3, items, 32);
+					m_populateCount = count;
+					uint32_t disabled = 0;
+					uint32_t checked = 0;
+					uint32_t entries = 0;
+					for (uint32_t i = 0; i < std::min<uint32_t>(count, 32); ++i)
+					{
+						if (items[i].kind == 0)
+							++entries;
+						if (!items[i].enabled)
+							++disabled;
+						if (items[i].checked)
+							++checked;
+					}
+					m_populateEntries = entries;
+					m_populateDisabled = disabled;
+					m_populateChecked = checked;
+					m_lastPerform = m_host.hostMenuCanPopup() ? 1u : 0u;
+					break;
+				}
+				case 2:
+					perform(1);
+					break;
+				case 3:
+					perform(2);
+					break;
+				case 4:
+					perform(4);
+					break;
+				case 5:
+					perform(102);
+					break;
+				case 6:
+					perform(3);
+					break;
+				case 7:
+					m_lastPopup = m_host.hostMenuPopup(3, 12, 34) ? 1u : 0u;
+					break;
+				case 8:
+					m_lastPopupWith = m_host.hostMenuPopUpWith(3, 56, 78);
+					break;
+				default:
+					break;
+				}
+			}
+
+			void hostMenuClosed(uint32_t popup, bool chosen, uint32_t action) override
+			{
+				++m_closedCount;
+				m_closedPopup = popup;
+				m_closedChosen = chosen ? 1u : 0u;
+				m_closedAction = action;
+				m_host.requestInfoRescan(); // its text changed
+			}
+
+			bool valueToText(uint32_t id, double value, char* text, size_t size) const override
+			{
+				if (id != 2)
+					return TestPlugin::valueToText(id, value, text, size);
+				const int written = std::snprintf(text, size,
+					"populate %u/%u/%u/%u; popup %u/%u; perform %u/%u; closed %u p%u c%u a%u", m_populateCount.load(),
+					m_populateEntries.load(), m_populateDisabled.load(), m_populateChecked.load(), m_lastPopup.load(),
+					m_lastPopupWith.load(), m_lastPerform.load(), m_lastAction.load(), m_closedCount.load(),
+					m_closedPopup.load(), m_closedChosen.load(), m_closedAction.load());
+				return written >= 0 && static_cast<size_t>(written) < size;
+			}
+
+		protected:
+			void paramChanged(uint32_t id, double value) override
+			{
+				if (id != 1 || value <= 0.0)
+					return;
+				m_ask = static_cast<int>(value);
+				m_host.requestCallback();
+			}
+
+		private:
+			void perform(uint32_t action)
+			{
+				m_lastPerform = m_host.hostMenuPerform(3, action) ? 1u : 0u;
+				m_lastAction = action;
+			}
+
+			static testplugins::ParamInfo askParam()
+			{
+				testplugins::ParamInfo info;
+				info.id = 1;
+				info.name = "Ask";
+				info.maxValue = 10000.0;
+				info.stepped = true;
+				return info;
+			}
+			static testplugins::ParamInfo resultParam()
+			{
+				testplugins::ParamInfo info;
+				info.id = 2;
+				info.name = "Result";
+				info.maxValue = 1000000.0;
+				return info;
+			}
+			static testplugins::ParamInfo gainParam()
+			{
+				testplugins::ParamInfo info;
+				info.id = 3;
+				info.name = "Gain";
+				info.defaultValue = 0.5;
+				return info;
+			}
+
+			testplugins::Host& m_host;
+			std::atomic<int> m_ask{0};
+			std::atomic<uint32_t> m_populateCount{0};
+			std::atomic<uint32_t> m_populateEntries{0};
+			std::atomic<uint32_t> m_populateDisabled{0};
+			std::atomic<uint32_t> m_populateChecked{0};
+			std::atomic<uint32_t> m_lastPopup{0};
+			std::atomic<uint32_t> m_lastPopupWith{0};
+			std::atomic<uint32_t> m_lastPerform{0};
+			std::atomic<uint32_t> m_lastAction{0};
+			std::atomic<uint32_t> m_closedCount{0};
+			std::atomic<uint32_t> m_closedPopup{0};
+			std::atomic<uint32_t> m_closedChosen{0};
+			std::atomic<uint32_t> m_closedAction{0};
+		};
+
+		const testplugins::Descriptor& hostMenuDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{
+				"org.gnubase.test.hostmenu", "GNUbase Test Host Menu", "Asks its host's menu for a parameter", false};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createHostMenuPlugin(testplugins::Host& host)
+		{
+			return std::make_unique<HostMenuPlugin>(host);
 		}
 
 		// test:latencyinstrument and test:plaininstrument, only in this format: instruments that play a steady tone
@@ -1618,6 +1780,7 @@ namespace gnubase::testformat
 			Entry{"touch", touchDescriptor, createTouch},
 			Entry{"editor", editorDescriptor, createEditorRequests},
 			Entry{"menu", menuDescriptor, createMenuAsker},
+			Entry{"hostmenu", hostMenuDescriptor, createHostMenuPlugin},
 			Entry{"latencyinstrument", latencyInstrumentDescriptor, createLatencyInstrument},
 			Entry{"plaininstrument", plainInstrumentDescriptor, createPlainInstrument},
 			Entry{"slownote", slowNoteDescriptor, createSlowNote},
@@ -2182,11 +2345,13 @@ namespace gnubase::testformat
 				return true;
 			}
 
-			// MenuPopup: its entries in a popup would be those of its ContextMenu.
-			void hostMenuClosed(uint32_t /*popup*/, bool chosen, uint32_t action) noexcept override
+			// MenuPopup: tells the test plugin, and for a plugin with a ContextMenu runs the chosen entry there.
+			void hostMenuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept override
 			{
+				if (m_core)
+					m_core->hostMenuClosed(popup, chosen, action);
 				if (chosen)
-					performContextMenuAction(g_noParam, action);
+					static_cast<void>(performContextMenuAction(g_noParam, action));
 			}
 
 			// RemoteControls: one page of the plugin's first parameters, as an editor offers them to a hardware
@@ -2767,6 +2932,52 @@ namespace gnubase::testformat
 			{
 				auto* menu = plugin::extension<HostContextMenu>(m_host);
 				return menu != nullptr && menu->performHostContextMenuAction(g_noParam, action);
+			}
+			uint32_t hostMenuPopulate(uint32_t parameter, testplugins::HostMenuItem* items, uint32_t count) override
+			{
+				auto* menu = plugin::extension<HostContextMenu>(m_host);
+				if (menu == nullptr)
+					return 0;
+				std::vector<plugin::MenuItem> list;
+				if (!menu->populateHostContextMenu(parameter, list))
+					return 0;
+				for (size_t i = 0; i < list.size() && i < count; ++i)
+				{
+					testplugins::HostMenuItem& item = items[i];
+					item.kind = static_cast<uint8_t>(list[i].kind);
+					item.action = list[i].action;
+					item.enabled = list[i].enabled;
+					item.checked = list[i].checked;
+				}
+				return static_cast<uint32_t>(list.size());
+			}
+			bool hostMenuCanPopup() override
+			{
+				auto* menu = plugin::extension<HostContextMenu>(m_host);
+				return menu != nullptr && menu->hostContextMenuCanPopup();
+			}
+			bool hostMenuPopup(uint32_t parameter, int32_t x, int32_t y) override
+			{
+				auto* menu = plugin::extension<HostContextMenu>(m_host);
+				return menu != nullptr && menu->hostContextMenuPopup(parameter, x, y);
+			}
+			uint32_t hostMenuPopUpWith(uint32_t parameter, int32_t x, int32_t y) override
+			{
+				auto* popup = plugin::extension<HostMenuPopup>(m_host);
+				if (popup == nullptr)
+					return 0;
+				const std::vector<plugin::MenuItem> items{{plugin::MenuItem::Kind::Entry, 5, "Own One", true, false},
+					{plugin::MenuItem::Kind::Separator, 0, "", true, false},
+					{plugin::MenuItem::Kind::Entry, 6, "Own Off", false, false},
+					{plugin::MenuItem::Kind::BeginSubmenu, 0, "Own More", true, false},
+					{plugin::MenuItem::Kind::Entry, 7, "Own Two", true, false},
+					{plugin::MenuItem::Kind::EndSubmenu, 0, "", true, false}};
+				return popup->popUpHostMenu(parameter, items, x, y);
+			}
+			bool hostMenuPerform(uint32_t parameter, uint32_t action) override
+			{
+				auto* menu = plugin::extension<HostContextMenu>(m_host);
+				return menu != nullptr && menu->performHostContextMenuAction(parameter, action);
 			}
 			void floodAnswers() override
 			{

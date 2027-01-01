@@ -380,7 +380,9 @@ A plugin that asks for GNUbase's menu wants the answer at once, so these calls a
 - In the engine, the plugin control thread only puts the question aside; `RemotePlugin::refresh` answers it on the host manager's job thread before anything else, and leaves out questions that are over and those of an instance that was replaced. The host's main thread sends nothing while it waits, so any later message of its process shows that the question is over (`HostConnection::waitsFor`). Outside a request, e.g. after a click in the plugin's editor, no such message may follow, so a question is also over once the time it carries (a second at most, whatever the host process says) has passed since it arrived in the engine. The plugin's wait begins a moment earlier, when it sends the question: one that is answered within that moment before the end still reaches the engine's menu, though the plugin has given up. A question that a plugin asks while that thread waits for the plugin's host process, e.g. in its `init`, therefore goes unanswered, and so does one whose host process has died.
 - The entries from a host process are checked: at most 1024, labels made valid UTF-8 of at most 1024 bytes like all of a plugin's texts (see above), and every submenu that begins ends (`validMenu`, which also has the host process refuse a menu with other labels before it is sent). A question larger than such a menu is dropped (`g_maxQuestion`).
 - No side waits while the menu is open. `hostMenuClosed` goes to the host process without waiting for a reply, only for room on the connection, and does nothing once the plugin has failed. The stub passes it on only for the instance's open popup, and a choice only if it is one of the entries the plugin offered and enabled, so a popup from before a move or a reload reaches no plugin. A popup without entries of the plugin replaces the open one there too, and closing the editor drops it.
-- If the plugin gives up while the engine opens a popup, or in the moment before (see above), the popup is open though the plugin doesn't know it, and choosing one of the plugin's entries in it reaches nobody. Closing it is up to the engine's side of the menu, which is still to come (#2741).
+- The engine's side closes a popup when its editor closes, or the plugin fails, changes instance or leaves its slot, and
+  announces `plugin.hostMenuClosed` for it; a choice for one of the plugin's entries in a popup the plugin no longer
+  has open reaches nobody.
 
 ### The plugin block record
 
@@ -569,9 +571,9 @@ Each step comes with its tests first.
    `KeySwitches`, `ConfigurableAudioPorts`, `AudioPortsActivation`, `Voices`, `ContextMenu`, `RemoteControls`, `Gui`,
    `TrackInfoListener`, `LowLatency`, `NoteExpressions`, `RandomAccess` and `MenuPopup` follow; the extension-id
    coverage test checks every plugin extension except `RandomAccess`, which only plugins with ARA have, while `HostGui`
-   waits for editors (#69), and the engine's side of
-   `HostContextMenu` and `HostMenuPopup` for the parameter menu it shows (#2741)). Tests run a built-in plugin through proxy
-   and stub in one process and compare its output with the direct path, bit for bit.
+   waits for editors (#69); the engine's plugin slots answer `HostContextMenu` and `HostMenuPopup` with GNUbase's
+   parameter menu (#2741)). Tests run a built-in plugin through proxy and stub in one process and compare its output
+   with the direct path, bit for bit.
 4. **New: plugin slots in the document and graph:** insert, instrument and MIDI effect slots in the document model and DAWproject, the plugin slot node (`graph::Processor` hosting a `plugin::Plugin`), sleeping on silence, bypass with crossfade, activation. Tested with built-in plugins.
 5. **Built-in plugins (#114):** the existing built-in processors behind the API (`processors::BuiltinFactory`), then the mixing set. Still open: `LowLatency` for the limiter's look-ahead.
 6. **Plugin host process (#64)** with the stub, hosting modes and the plugin control thread; **test plugins (#63)**.

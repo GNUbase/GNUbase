@@ -1,0 +1,11 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- A plugin editor's host menu (docs/plugin-api.md, #2741): GNUbase's entries for a parameter with the plugin's own
+     below, in a window of its own at the click. AppUi::showPluginHostMenu fills the menu and opens it. -->
+<rml>
+<head>
+	<title>Plugin Menu</title>
+</head>
+<body class="plugin-host-menu" id="plugin-host-menu-window">
+	<menu id="plugin-host-menu"/>
+</body>
+</rml>

@@ -342,6 +342,14 @@ namespace gnubase::engine
 		// Command thread: the editor changes since the last call, e.g. a plugin that closed, resized, hid or showed its
 		// editor, or a slot whose plugin was removed, replaced, failed or reloaded.
 		std::vector<plugins::SlotInstances::EditorEvent> takeSlotEditorEvents();
+		// Command thread: the plugin menu's view of the project, and what its entries do.
+		void setSlotHostMenuData(std::shared_ptr<const plugins::hostmenu::Snapshot> snapshot);
+		void setSlotHostMenuAction(std::function<void(uint64_t slot, uint32_t parameter, uint32_t action)> action);
+		// Command thread: the menu events since the last call, e.g. a popup that a plugin asked for or one that closed.
+		std::vector<plugins::SlotInstances::HostMenuEvent> takeSlotHostMenuEvents();
+		// Command thread: tells the slot's plugin that its popup closed, chosen with that action of the plugin's or
+		// not.
+		void slotHostMenuClosed(ObjectId slot, uint32_t popup, bool chosen, uint32_t action);
 		// Command thread: the slot's plugin has this state now, so it needn't be made again.
 		void adoptSlotState(ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state);
 		// Gives a slot's plugin the state back that it had before the last load. Only on the command thread.
