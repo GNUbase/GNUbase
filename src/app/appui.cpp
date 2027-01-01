@@ -4013,6 +4013,29 @@ namespace gnubase::app
 		return controls;
 	}
 
+	void AppUi::attachMixerTransport(ui::Mixer& mixer, Rml::Element& root, ui::WindowId window)
+	{
+		Rml::Element* transport = root.QuerySelector(".mixer-transport");
+		if (transport == nullptr)
+			return;
+		auto controls = std::make_unique<ui::TransportControls>(
+			m_engine, m_binding, m_strings, *transport,
+			[this, window](const std::string& command, const engine::Json& parameters)
+			{
+				if (ui::Window* found = m_shell.find(window))
+					m_keys.run(command, parameters, *found, nullptr);
+			},
+			[this](const std::string& command) { m_keys.release(command); },
+			[this](const std::string& command, const engine::Json& parameters) { m_keys.check(command, parameters); });
+		controls->holdWith(
+			[this, window](const std::string& command, const engine::Json& parameters)
+			{
+				if (ui::Window* found = m_shell.find(window))
+					m_keys.start(command, parameters, *found, nullptr);
+			});
+		mixer.setTransport(std::move(controls));
+	}
+
 	void AppUi::toggle(TransportWindow& shown, const char* name, const char* file, const char* titleId, ui::Size size)
 	{
 		if (const ui::Window* window = shown.shown(m_shell))
@@ -4996,6 +5019,7 @@ namespace gnubase::app
 					ui::MixerKind::LowerZone, mixerActions());
 				m_lowerMixer = mixer;
 				syncNewMixer(*mixer);
+				attachMixerTransport(*mixer, element, m_main.id());
 				return mixer;
 			}});
 		m_keys.add({"window.lowerZoneMixer",
@@ -6086,6 +6110,7 @@ namespace gnubase::app
 			shown.mixer = std::make_unique<ui::Mixer>(m_binding, m_strings, m_meters, m_docking, *sections,
 				"window" + std::to_string(number), ui::MixerKind::Window, mixerActions());
 			syncNewMixer(*shown.mixer);
+			attachMixerTransport(*shown.mixer, *sections, shown.window);
 		};
 		fill(*document);
 		// Live reload loads the document again: the mixer and the menu are made again in the new one.

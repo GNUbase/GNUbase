@@ -38,6 +38,7 @@ namespace gnubase::ui
 	class Mixer;
 	class MixerLink;
 	class StringTable;
+	class TransportControls;
 
 	// A channel as the mixer shows it, from project.get: an input bus, a track's channel or an output bus.
 	struct MixerChannel
@@ -281,6 +282,9 @@ namespace gnubase::ui
 		bool follows() const { return m_follows; }
 		// Recall Snapshot x (reference manual p. 452) as the mixer's toolbar recalls it, with its selected channels.
 		void recallSnapshot(int number);
+		// Drives the toolbar's transport buttons (reference manual p. 417) from the transport, the project's tempo and
+		// signature and the time formats as the project window's transport bar does (TransportControls).
+		void setTransport(std::unique_ptr<TransportControls> transport);
 
 	private:
 		void ProcessEvent(Rml::Event& event) override;
@@ -679,6 +683,7 @@ namespace gnubase::ui
 		// Each metered channel's wave bars of the last frames, per side: fractions of the meter's scale.
 		std::map<uint64_t, std::vector<std::vector<float>>> m_bridgeWaves;
 
+		std::unique_ptr<TransportControls> m_transport;
 		std::vector<Subscription> m_subscriptions;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it went
 		bool m_routeAll = false;       // Shift+Alt at the input event, before a routing drop-down emits its change

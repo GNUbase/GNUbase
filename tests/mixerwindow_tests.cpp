@@ -8018,6 +8018,58 @@ TEST_CASE("the Channel Overview and Meter Bridge have no untranslated text in ps
 	audit("#mixer-meter-bridge-menu");
 }
 
+// The toolbar's transport buttons (reference manual p. 417): they run the transport as the project window's transport
+// bar does, and show the transport's state.
+TEST_CASE("the mixer toolbar's transport buttons drive the transport and show its states", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	addTrack(app, "audio", "A");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 3; }));
+	const std::string buttons = ".mixer-toolbar .mixer-transport ";
+	for (const char* name : {"#mixer-previous-marker", "#mixer-next-marker", "#mixer-rewind", "#mixer-forward",
+			 "#mixer-cycle", "#mixer-stop", "#mixer-start", "#mixer-record"})
+	{
+		INFO(name);
+		REQUIRE(elements(app, window, buttons + name).size() == 1);
+	}
+
+	// Rewind and forward move the cursor by a second; the markers walk to the next and previous one.
+	app.call("marker.add", {{"position", 2 * time::g_ticksPerQuarter}});
+	click(app, window, buttons + "#mixer-next-marker");
+	REQUIRE(app.waitUntil([&] { return app.call("transport.get").at("position") == 48000; }));
+	click(app, window, buttons + "#mixer-rewind");
+	REQUIRE(app.waitUntil([&] { return app.call("transport.get").at("position") == 0; }));
+	click(app, window, buttons + "#mixer-forward");
+	REQUIRE(app.waitUntil([&] { return app.call("transport.get").at("position") == 48000; }));
+	click(app, window, buttons + "#mixer-previous-marker");
+	REQUIRE(app.waitUntil([&] { return app.call("transport.get").at("position") == 0; }));
+
+	// Cycle, Start, Record and Stop switch the transport and show its state, as another client changes it too.
+	click(app, window, buttons + "#mixer-cycle");
+	REQUIRE(app.waitUntil([&] { return app.call("transport.get").at("cycle") == true; }));
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, buttons + "#mixer-cycle").at("attributes").contains("checked"); }));
+	app.call("transport.set", {{"cycle", false}});
+	REQUIRE(app.waitUntil(
+		[&] { return !element(app, window, buttons + "#mixer-cycle").at("attributes").contains("checked"); }));
+	click(app, window, buttons + "#mixer-start");
+	REQUIRE(app.waitUntil([&] { return app.call("transport.get").at("playing") == true; }));
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, buttons + "#mixer-start").at("attributes").contains("checked"); }));
+	click(app, window, buttons + "#mixer-record");
+	REQUIRE(app.waitUntil([&] { return app.call("transport.get").at("recording") == true; }));
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, buttons + "#mixer-record").at("attributes").contains("checked"); }));
+	click(app, window, buttons + "#mixer-record");
+	REQUIRE(app.waitUntil([&] { return app.call("transport.get").at("recording") == false; }));
+	click(app, window, buttons + "#mixer-stop");
+	REQUIRE(app.waitUntil([&] { return app.call("transport.get").at("playing") == false; }));
+	REQUIRE(app.waitUntil(
+		[&] { return !element(app, window, buttons + "#mixer-start").at("attributes").contains("checked"); }));
+}
+
 // The Functions menu's After Fader Listen Mode (reference manual p. 432): checked while listening channels are heard
 // after their faders and panners, the control room's listenMode afl, and off for pfl.
 TEST_CASE("the mixer's Functions menu switches After Fader Listen Mode and follows the control room", "[ui]")

@@ -15,6 +15,7 @@
 #include "ui/metercolors.h"
 #include "ui/pannerview.h"
 #include "ui/stringtable.h"
+#include "ui/transport.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
 
@@ -1357,6 +1358,28 @@ namespace gnubase::ui
 				t("mixer.quickLinkTip") + R"(">)" + t("mixer.quickLink") + "</button>";
 			// The snapshots (reference manual pp. 444, 451-454).
 			rml += MixerSnapshots::toolbarRml(m_strings);
+			// The transport buttons (reference manual p. 417): TransportControls drives them as it does the project
+			// window's transport bar.
+			rml += R"(<div class="toolbar-section mixer-transport">)";
+			rml += R"(<button id="mixer-previous-marker" class="icon-only" command="locate.previousMarker" title=")" +
+				t("transport.previousMarker") +
+				R"("><svg class="icon" src="../icons/transport-to-start.svg"/></button>)" +
+				R"(<button id="mixer-next-marker" class="icon-only" command="locate.nextMarker" title=")" +
+				t("transport.nextMarker") + R"("><svg class="icon" src="../icons/transport-to-end.svg"/></button>)" +
+				R"(<button id="mixer-rewind" class="icon-only" command="wind.rewind" hold="" title=")" +
+				t("transport.rewind") + R"("><svg class="icon" src="../icons/transport-rewind.svg"/></button>)" +
+				R"(<button id="mixer-forward" class="icon-only" command="wind.forward" hold="" title=")" +
+				t("transport.forward") + R"("><svg class="icon" src="../icons/transport-forward.svg"/></button>)" +
+				R"(<button id="mixer-cycle" class="icon-only" command="transport.toggle" )"
+				R"(parameters='{"setting": "cycle"}' state="cycle" title=")" +
+				t("transport.cycle") + R"("><svg class="icon" src="../icons/transport-loop.svg"/></button>)" +
+				R"(<button id="mixer-stop" class="icon-only" command="transport.stop" title=")" + t("transport.stop") +
+				R"("><svg class="icon" src="../icons/transport-stop.svg"/></button>)" +
+				R"(<button id="mixer-start" class="icon-only" command="transport.play" state="playing" title=")" +
+				t("transport.start") + R"("><svg class="icon" src="../icons/transport-play.svg"/></button>)" +
+				R"(<button id="mixer-record" class="icon-only" command="transport.toggle" )"
+				R"(parameters='{"setting": "record"}' state="recording" waiting="recordWaiting" title=")" +
+				t("transport.record") + R"("><svg class="icon" src="../icons/transport-record.svg"/></button></div>)";
 		}
 		rml += R"(<div class="spacer"/>)";
 		if (settings)
@@ -1910,6 +1933,11 @@ namespace gnubase::ui
 				if (Rml::Element* parent = element->GetParentNode())
 					parent->RemoveChild(element);
 			}
+	}
+
+	void Mixer::setTransport(std::unique_ptr<TransportControls> transport)
+	{
+		m_transport = std::move(transport);
 	}
 
 	void Mixer::showVisibility(Rml::Element& element)

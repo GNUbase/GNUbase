@@ -93,6 +93,8 @@ values.
                              position changed mixer parameters
     #mixer-save-snapshot     Save Mixer Snapshot, and #mixer-snapshot-functions with its menu #mixer-snapshot-menu
                              (mixer-snapshots.md)
+    .toolbar-section.mixer-transport   the transport buttons (p. 417): #mixer-previous-marker, #mixer-next-marker,
+                             #mixer-rewind, #mixer-forward, #mixer-cycle, #mixer-stop, #mixer-start, #mixer-record
     button[zoom]             the zoom palette: width-, width+, height-, height+, disabled at the ends
     #mixer-channel-count     Set Number of Channels, a value field between width- and width+
     #mixer-functions         Functions Menu, menu #mixer-functions-menu
@@ -265,15 +267,21 @@ matches nothing before that.
   `audio.eqTransition` and are checked as it says: there the strips' cut filters and equalizers take their changes at
   once instead of gliding ([channel-strip.md](channel-strip.md)). Control Room Cue Channels (p. 462), a submenu per cue
   mix (`#mixer-cue-channels-menu`) that switches its cue channel on and off and asks for its level or click pan in the
-  cue value dialog ([control-room.md](control-room.md)). Direct Routing: Summing Mode (pp. 492, 494), a toggle
-  that sets Summing Mode for every selected audio channel and output bus with direct routing in one undo step, enabled
-  while one is selected and checked while all of them sum ([routing.md](routing.md)). Save Selected Channels and Load
-  Selected Channels open the file dialog in the mixer's window and then send `mixer.saveChannels` or
-  `mixer.loadChannels` with the selected channels in the mixer's order, disabled while no such channel is selected;
-  Reset Mixer Channels sends `mixer.resetChannels` with the selected channels, or without any when none is selected;
-  Link Mixer Windows (p. 462) sends `mixer.set` `linked` and is checked while the window is linked, and is not in the
-  lower zone's menu. Global Meter Settings has the items of a meter's context menu (Hold Peaks, Hold Forever, the meter
-  position and Reset Meters, p. 467), which follow the meter settings in both menus.
+  cue value dialog ([control-room.md](control-room.md)). Direct Routing: Summing Mode (pp. 492, 494), a toggle that sets
+  Summing Mode for every selected audio channel and output bus with direct routing in one undo step, enabled while one
+  is selected and checked while all of them sum ([routing.md](routing.md)). After Fader Listen Mode (p. 432) sets the
+  control room's `listenMode` with `controlRoom.set`, checked while it is `afl` and off for `pfl`, and follows
+  `controlRoom.changed` ([control-room.md](control-room.md)). Save Selected Channels and Load Selected Channels open the
+  file dialog in the mixer's window and then send `mixer.saveChannels` or `mixer.loadChannels` with the selected
+  channels in the mixer's order, disabled while no such channel is selected; Reset Mixer Channels sends
+  `mixer.resetChannels` with the selected channels, or without any when none is selected; Link Mixer Windows (p. 462)
+  sends `mixer.set` `linked` and is checked while the window is linked, and is not in the lower zone's menu. Global
+  Meter Settings has the items of a meter's context menu (Hold Peaks, Hold Forever, the meter position and Reset Meters,
+  p. 467), which follow the meter settings in both menus.
+- **Transport buttons** (p. 417): the toolbar's Go to Previous Marker/Zero, Go to Next Marker/Project End, Rewind,
+  Forward, Activate Cycle, Stop, Start and Transport Record run the transport commands through `ui::TransportControls`
+  and show the cycle, playing and recording states, in the mixer windows and the lower zone
+  ([transport-bar.md](transport-bar.md)).
 - **Channel Overview and Meter Bridge** (p. 439): the mixer windows have both above the fader section, hidden by
   default; Set up Window Layout shows and hides them, and `ui.layout` keeps them with the window's strips
   (`windows.<window>.strips.channelOverview` and `strips.meterBridge`). The lower zone's mixer and the channel
@@ -402,9 +410,8 @@ below their -60 dB end to silence: the UI keeps each bar's level and lowers it b
 
 ## Not yet
 
-Channel visibility configurations, the transport buttons of the toolbar (the state buttons: solo-mute-listen.md); the
-track pictures browser and pictures in the track list; and the Functions menu's other items (pp. 461-462): Link
-Sections to Configurations and After Fader Listen Mode. The windows' places are kept in `ui.layout` and workspaces
+Channel visibility configurations and the Functions menu's Link Sections to Configurations, which needs them; and the
+track pictures browser and pictures in the track list. The windows' places are kept in `ui.layout` and workspaces
 ([workspaces.md](workspaces.md)).
 
 ## Checks
@@ -538,6 +545,9 @@ Sections to Configurations and After Fader Listen Mode. The windows' places are 
   with the strip meters' levels and peaks, switches to Wave from its context menu or from `mixer.meterBridgeType`
   set by another client, follows the menu's checks, and comes back shown after the window closes and opens again;
   both panels are in the mixer windows only and have no untranslated text in pseudo mode.
+- `tests/mixerwindow_tests.cpp`: the mixer window's toolbar transport buttons go to the markers, rewind and forward,
+  cycle, start, record and stop, and show the transport's state also when another client changes it; the Functions
+  menu's After Fader Listen Mode sets the control room's `listenMode` and follows it.
 - `tests/mixerwindow_tests.cpp`: the window's toolbar, its audio, MIDI, VCA and bus strips with every section shown, its
   menus and pop-up menus, and its Visibility, Zones, History and Snapshots tabs are audited in pseudo mode, with
   channel, track, bus, group, snapshot and parameter names as user data and fixed options still checked.

@@ -407,6 +407,8 @@ namespace gnubase::app
 
 		// Fills an element with the transport controls (resources/ui/transport.rml) and drives them.
 		std::unique_ptr<ui::TransportControls> transportControls(Rml::Element& root, ui::Window& window, bool fill);
+		// Drives a mixer's toolbar transport buttons (ui/mixer.h) as the window's transport controls.
+		void attachMixerTransport(ui::Mixer& mixer, Rml::Element& root, ui::WindowId window);
 		// The controls of a transport window's document, made again when live reload loads the document again;
 		// false if they don't fit it: the window closes when it opens, and after a live reload it stays open without
 		// controls. fitTransportPanel makes the panel follow its sections.
