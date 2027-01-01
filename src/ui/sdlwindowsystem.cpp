@@ -4,6 +4,7 @@
 #include "platform/log.h"
 #ifdef __APPLE__
 #include "ui/macmenubar.h"
+#include "ui/macwindows.h"
 #endif
 #include "ui/widgets.h"
 
@@ -921,6 +922,15 @@ namespace gnubase::ui
 		return window != nullptr ? SDL_GetWindowID(window) : 0;
 	}
 
+	std::string SdlWindowSystem::exportedHandle(WindowId window) const
+	{
+		SDL_Window* const known = SDL_GetWindowFromID(window);
+		if (known == nullptr)
+			return {};
+		return SDL_GetStringProperty(
+			SDL_GetWindowProperties(known), SDL_PROP_WINDOW_WAYLAND_XDG_TOPLEVEL_EXPORT_HANDLE_STRING, "");
+	}
+
 	void SdlWindowSystem::destroyWindow(WindowId window)
 	{
 		m_inputTargets.erase(window);
@@ -1032,6 +1042,11 @@ namespace gnubase::ui
 			},
 			reinterpret_cast<LPARAM>(&search));
 		return search.covered;
+#elif defined(__APPLE__)
+		return minimized ||
+			macWindowCovered(
+				SDL_GetPointerProperty(SDL_GetWindowProperties(sdl), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr),
+				area);
 #else
 		return minimized;
 #endif

@@ -1124,6 +1124,8 @@ namespace gnubase::engine
 					item["surround"] = pannerSurroundToJson(send.surround);
 				if (!(send.speakers == SpeakerStates{}))
 					item["speakerStates"] = speakerStatesToJson(send.speakers);
+				if (!(send.converter == FormatConverter{}))
+					item["converter"] = formatConverterToJson(send.converter);
 				cueSends.push_back(std::move(item));
 			}
 		}
@@ -1315,6 +1317,8 @@ namespace gnubase::engine
 			result["fadedIn"] = true;
 		if (clip.fadedOut)
 			result["fadedOut"] = true;
+		if (clip.pitchBypass)
+			result["pitchBypass"] = true;
 		if (!clip.pitchSegments.empty())
 		{
 			Json& segments = result["pitchSegments"] = Json::array();
@@ -1654,6 +1658,8 @@ namespace gnubase::engine
 			{"controllers", toJsonArray(part.controllers)}};
 		if (part.fromHitpoints)
 			json["fromHitpoints"] = true;
+		if (part.fromPitchSegments)
+			json["fromPitchSegments"] = true;
 		if (!part.hiddenNotes.empty())
 			json["hiddenNotes"] = toJsonArray(part.hiddenNotes);
 		if (!part.hiddenControllers.empty())
@@ -2891,6 +2897,37 @@ namespace gnubase::engine
 			value = checkedNumber(json.at(key), minimum, maximum, name + "." + key);
 		}
 
+		// One setting of a strip module's object (g_stripFields).
+		void read(const Json& json, const StripField& field, StripModules& modules)
+		{
+			const processors::ParameterInfo* info = findStripParameter(field.id);
+			if (info == nullptr || !json.contains(field.key))
+				return;
+			const std::string module = std::string("strip.") + field.module;
+			double& value = modules.*field.member;
+			if (field.choices.front() != nullptr)
+			{
+				const Json& given = json.at(field.key);
+				if (given == field.choices[0])
+					value = 0.0;
+				else if (given == field.choices[1])
+					value = 1.0;
+				else
+					throw std::invalid_argument(
+						module + "." + field.key + " must be " + field.choices[0] + " or " + field.choices[1]);
+			}
+			else if (info->stepped)
+			{
+				bool on = value >= 0.5;
+				read(json, field.key, on, module);
+				value = on ? 1.0 : 0.0;
+			}
+			else
+			{
+				read(json, field.key, value, info->minimum, info->maximum, module);
+			}
+		}
+
 		void read(const Json& json, const char* key, CutFilter& filter, double minimum, const std::string& name)
 		{
 			const std::string what = name + "." + key;
@@ -3106,6 +3143,18 @@ namespace gnubase::engine
 							{"makeup", compressor.makeup}}},
 					{"limiter",
 						{{"on", limiter.on}, {"threshold", limiter.threshold}, {"release", limiter.release}}}}}};
+		for (const StripField& field : g_stripFields)
+		{
+			const double value = sections.modules.*field.member;
+			const processors::ParameterInfo* info = findStripParameter(field.id);
+			Json& given = json["strip"][field.module][field.key];
+			if (field.choices.front() != nullptr)
+				given = field.choices.at(value >= 0.5 ? 1 : 0);
+			else if (info != nullptr && info->stepped)
+				given = value >= 0.5;
+			else
+				given = value;
+		}
 		if (!bus)
 		{
 			for (const SurroundField& field : g_surroundFields)
@@ -3121,6 +3170,7 @@ namespace gnubase::engine
 			json["surround"]["speakerSnap"] = sections.surround.speakerSnap;
 			json["surround"]["objectSize"] = sections.surround.objectSize;
 			json["speakerStates"] = speakerStatesToJson(sections.speakers);
+			json["converter"] = formatConverterToJson(sections.converter);
 		}
 		return json;
 	}
@@ -3397,6 +3447,8 @@ namespace gnubase::engine
 		read(limiter, "on", l.on, "strip.limiter");
 		read(limiter, "threshold", l.threshold, -30.0, 0.0, "strip.limiter");
 		read(limiter, "release", l.release, 1.0, 1000.0, "strip.limiter");
+		for (const StripField& field : g_stripFields)
+			read(section(strip, field.module, std::string("strip.") + field.module), field, sections.modules);
 		const Json surround = section(json, "surround", "surround");
 		for (const SurroundField& field : g_surroundFields)
 			if (const processors::ParameterInfo* info = findStripParameter(static_cast<uint32_t>(field.id)))
@@ -3448,6 +3500,8 @@ namespace gnubase::engine
 		}
 		read(surround, "objectSize", sections.surround.objectSize, 0.0, 100.0, "surround");
 		readSpeakerStates(section(json, "speakerStates", "speakerStates"), sections.speakers, "speakerStates");
+		if (json.contains("converter"))
+			sections.converter = formatConverterFromJson(json.at("converter"), sections.converter, "converter");
 		return sections;
 	}
 
@@ -3972,6 +4026,9 @@ namespace gnubase::engine
 				if (send.contains("speakerStates"))
 					readSpeakerStates(send.at("speakerStates"), parsed.speakers,
 						name + " cue send " + std::to_string(cue) + " speakerStates");
+				if (send.contains("converter"))
+					parsed.converter = formatConverterFromJson(send.at("converter"), parsed.converter,
+						name + " cue send " + std::to_string(cue) + " converter");
 			}
 		}
 
@@ -4677,7 +4734,8 @@ namespace gnubase::engine
 				item.value("folder", ObjectId{0}), snapPoint, std::move(regions), std::move(hitpoints), hitpointFilter,
 				clipWarpFromJson(item.value("warp", Json::object())), 0, std::vector<OfflineProcess>(),
 				item.value("trash", false), item.value("fadedIn", false), item.value("fadedOut", false),
-				pitchSegmentsFromJson(item.value("pitchSegments", Json::array()), length)};
+				pitchSegmentsFromJson(item.value("pitchSegments", Json::array()), length),
+				item.value("pitchBypass", false)};
 			readOfflineProcessing(project, project.clips.at(id), item, length, warnings);
 		}
 		// A sampler or a drum pad whose clip isn't in the pool plays nothing.
@@ -4811,6 +4869,7 @@ namespace gnubase::engine
 			part.pattern = item.value("pattern", ObjectId{0});                // files from before #181 have none
 			part.patternOffset = item.value("patternOffset", time::Ticks{0}); // nor from before #1040
 			part.fromHitpoints = item.value("fromHitpoints", false);
+			part.fromPitchSegments = item.value("fromPitchSegments", false);
 			const auto readNotes = [&part](const Json& from, std::map<ObjectId, Note>& into)
 			{
 				for (const Json& n : from)

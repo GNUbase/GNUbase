@@ -229,6 +229,7 @@ namespace gnubase::engine
 		std::vector<AudioEvent> audioEvents; // with those of the audio parts
 		std::vector<AudioPart> audioParts;
 		std::vector<MidiPart> midiParts;
+		std::vector<VideoEvent> videoEvents;    // on video tracks (#198)
 		std::vector<AutomationLane> automation; // the points in the range, with the curve's values at its edges
 		// Each copied track's lane, counted from the first of the copied lanes, and its place in it, 0 for the lane's
 		// own track and from 1 the tracks of a folded folder's lane (#1978).
@@ -335,9 +336,10 @@ namespace gnubase::engine
 		// copies.
 		static void addControl(Engine& engine, CommandInfo info, std::function<Json(CommandContext& context)> handler);
 		// The merge key of the undo steps that the remote controls' input makes (#2936): the same for the calls of one
-		// movement, a new one after a pause. Only on the command thread, for each call that changed something or turned
-		// a control by less than a step.
-		std::string remoteMovement(const Json& parameters);
+		// movement, a new one after a pause. joinsRunning keeps the movement that ran before, for a call that only
+		// lets go of controls, which then joins the step of the drag that wrote them. Only on the command thread, for
+		// each call that changed something or turned a control by less than a step.
+		std::string remoteMovement(const Json& parameters, bool joinsRunning = false);
 		// Runs a command registered with addEdit as part of the command running: on its project, with its events
 		// going out with that command's and its changes in that command's undo step. Checks parameter and result
 		// schemas and synchronizes shared parts before returning, so the next edit sees their current contents.
@@ -389,6 +391,11 @@ namespace gnubase::engine
 		{
 			m_trackLoopsSource = std::move(source);
 		}
+		// The same for Project::recordParts, the editors' Record in Editor.
+		void setRecordPartsSource(std::function<std::vector<ObjectId>()> source)
+		{
+			m_recordPartsSource = std::move(source);
+		}
 		// Project::cycle, from the transport: the project cycle's start and end, or none while it is off. A loop that
 		// plays starts anew with it, so a render snapshot is published then. Only on the command thread.
 		void setCycle(std::optional<std::pair<time::Samples, time::Samples>> cycle);
@@ -400,10 +407,10 @@ namespace gnubase::engine
 		}
 		// Whether the transport records: recording.followSelection waits for the recording's end.
 		void setRecords(std::function<bool()> records) { m_records = std::move(records); }
-		// Sets Project::soloNotes, Project::soloParts and Project::trackLoops from their sources, for the editor views
-		// when they change: Solo Instrument, Solo Editor and Independent Track Loop change what plays, not the project,
-		// so it publishes a render snapshot but leaves the project as saved and auto saved as it was. Only on the
-		// command thread.
+		// Sets Project::soloNotes, Project::soloParts, Project::trackLoops and Project::recordParts from their sources,
+		// for the editor views when they change: Solo Instrument, Solo Editor and Independent Track Loop change what
+		// plays, and Record in Editor what records, not the project, so it publishes a render snapshot but leaves the
+		// project as saved and auto saved as it was. Only on the command thread.
 		void updateSoloNotes();
 		// Sets Project::workspaces, for the workspace commands (#163), which aren't edits either: the project file
 		// saves the project workspaces and the active one, so a change advances the revision as setQuantizePreset's
@@ -1276,6 +1283,7 @@ namespace gnubase::engine
 		std::function<std::vector<std::pair<ObjectId, ObjectId>>()> m_soloNotesSource;
 		std::function<std::optional<std::vector<ObjectId>>()> m_soloPartsSource;
 		std::function<std::vector<TrackLoop>()> m_trackLoopsSource;
+		std::function<std::vector<ObjectId>()> m_recordPartsSource;
 		std::optional<std::pair<time::Samples, time::Samples>> m_cycle; // setCycle's, also for the next project
 		// The channels' solo states before Play Selection Solo or Loop Selection Solo, while it runs; empty otherwise.
 		std::map<ObjectId, bool> m_selectionSoloBefore;

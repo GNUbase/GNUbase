@@ -23,6 +23,7 @@ namespace gnubase::engine::midi::mackie
 {
 	inline constexpr size_t g_strips = 8;      // one device's channel strips; together the devices form one surface
 	inline constexpr size_t g_maxDevices = 8;  // a main unit and its extenders
+	inline constexpr int g_masterFader = -1;   // the master fader's key in Surface::written, a strip's is its number
 	inline constexpr int g_faderRange = 16383; // the faders' 14-bit range
 	inline constexpr double g_meterModeHold = 600.0; // ms: the device ignores its display after a meter mode change
 
@@ -125,6 +126,20 @@ namespace gnubase::engine::midi::mackie
 		double time = 0.0;
 	};
 
+	// A control that a held fader wrote with held, which its release lets go of: a channel's target, or a bus's
+	// volume (the master fader's). The release finds it again when the strip shows another channel or parameter by
+	// then, as a bank shift, SHIFT and a channel type, a mode or page change or FLIP makes it (p. 894).
+	struct FaderWrite
+	{
+		ObjectId channel = 0; // the channel, 0 for the master fader's bus
+		ObjectId bus = 0;
+		AutomationTarget target;
+	};
+	inline bool operator==(const FaderWrite& a, const FaderWrite& b)
+	{
+		return a.channel == b.channel && a.bus == b.bus && a.target == b.target;
+	}
+
 	struct Device
 	{
 		int id = 0;
@@ -161,8 +176,17 @@ namespace gnubase::engine::midi::mackie
 		bool shift = false;             // the SHIFT button is held
 		Mode mode = Mode::Pan;
 		int page = 0;
-		int item = 0;                 // the send slot, insert slot, strip module or instrument the mode shows
-		std::set<int> pushed;         // Eq: the V-pots pushed to their second parameter
+		int item = 0;         // the send slot, insert slot, strip module or instrument the mode shows
+		std::set<int> pushed; // Eq: the V-pots pushed to their second parameter
+		// The faders that are held now (their touch messages, notes 104 to 111), by strip on the surface, and the
+		// master fader's, whose touch is note 112: what they write is held while they are, and the release punches
+		// the write pass out (p. 894).
+		std::set<int> touched;
+		bool masterTouched = false;
+		// What each of them wrote with held, by strip on the surface, and the master fader's as g_masterFader: its
+		// release lets go of these and of nothing else, so that a strip that shows another channel or parameter by
+		// then doesn't punch out a pass that isn't its own (p. 894).
+		std::map<int, std::vector<FaderWrite>> written;
 		bool flip = false;            // the faders and the V-pots have switched their functions
 		bool values = false;          // NAME/VALUE: the display shows the values instead of the names
 		bool timecode = false;        // SMPTE/BEATS: the time display shows timecode
@@ -185,8 +209,15 @@ namespace gnubase::engine::midi::mackie
 
 		size_t width() const { return g_strips * devices.size(); }
 		void setMode(Mode to);
-		// Lets go of the held buttons: a device that went away while one was held never tells that it was released.
+		// Lets go of the held buttons and of the held faders, whose device went away while they were held and so
+		// never tells that they were released: a strip that nobody holds doesn't count as held, so that a jump
+		// doesn't block its lane.
 		void releaseButtons();
+		// What the held faders wrote, which a caller lets go of when their device went away for good
+		// (mackieControl.remove and mackieControl.set): the surface forgets it then, so that a touch or a release
+		// that comes later lets go of nothing. A device that only lost its input port keeps it, and the next touch
+		// or release of its strips lets go of it.
+		std::vector<FaderWrite> takeWritten();
 	};
 
 	// The channels that the channel set moves over, in the track list's order: the tracks that have a channel, of the

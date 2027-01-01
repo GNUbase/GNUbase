@@ -109,7 +109,8 @@ values.
                                    button[control=freeze] (Freeze Channel, .checked while the track is frozen)
       .mixer-picture[section=picture]   Pictures, hidden by default
       .mixer-routing[section=routing]   Routing (mixers only): select[param=input] (audio tracks), select[param=output], hidden by default
-      .mixer-pre, .mixer-eq, .mixer-strip   Pre, Equalizer and Strip (audio channels), hidden by default (channel-strip.md)
+      .mixer-pre, .mixer-eq, .mixer-strip   Pre, Equalizer and Strip (audio channels), hidden by default (channel-strip.md);
+                                        .mixer-strip-header, contextmenu #mixer-chain-menu (strip presets)
       .mixer-inserts[section=inserts]   Inserts (audio channels, top-level busses), hidden by default (insert rack)
                                         (.insert rows, plugin-slots.md) below .mixer-inserts-header,
                                         contextmenu #mixer-chain-menu (FX chain presets)

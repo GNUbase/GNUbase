@@ -968,7 +968,7 @@ namespace gnubase::ui
 		}
 		if (Rml::Element* area = document.GetElementById("signature-area"))
 		{
-			m_signatures = std::make_unique<SignatureRow>(binding, *area);
+			m_signatures = std::make_unique<SignatureRow>(binding, m_strings, *area);
 			m_signatures->setTool([this] { return m_tool; });
 			// A move or a signature the engine refuses says why, as in the project window (#729).
 			m_signatures->onRefusal([this](const std::string& error) { refused(error); });

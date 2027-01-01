@@ -40,10 +40,12 @@ namespace gnubase::ui
 	{
 	public:
 		// openFolder opens the controllers folder with the OS; separateWindow opens the panel in a window of its own;
-		// openAdd opens the Add MIDI Controller Surface dialog.
+		// openAdd opens the Add MIDI Controller Surface dialog; openAssistant opens the MIDI Remote Mapping Assistant
+		// on a surface, with one of its controls chosen unless its name is empty.
 		MidiRemotePanel(EngineBinding& binding, ProjectReads& reads, const StringTable& strings, Rml::Element& root,
 			const KeyCommands& keys, std::function<void(const std::string& folder)> openFolder,
-			std::function<void()> separateWindow, std::function<void()> openAdd);
+			std::function<void()> separateWindow, std::function<void()> openAdd,
+			std::function<void(const std::string& surface, const std::string& control)> openAssistant);
 		~MidiRemotePanel() override;
 		MidiRemotePanel(const MidiRemotePanel&) = delete;
 		MidiRemotePanel& operator=(const MidiRemotePanel&) = delete;
@@ -52,6 +54,8 @@ namespace gnubase::ui
 
 		// Shows a surface in the MIDI Controller Surface Editor, or opens the surface of another id.
 		void editSurface(const std::string& id);
+		// The id of the surface that the tab shows, empty for none.
+		const std::string& selectedSurface() const { return m_selected; }
 
 	private:
 		struct Channel
@@ -94,8 +98,6 @@ namespace gnubase::ui
 		void ensureParameters(uint64_t channel);
 		const engine::Json* surface() const;
 		const engine::Json* selectedControl() const;
-		static const engine::Json* pageOf(const engine::Json& shown);
-		static const engine::Json* mappingOf(const engine::Json& shown, const std::string& control);
 		std::string describeMapping(const engine::Json* mapping);
 		std::string parameterName(const engine::Json& target);
 		void requestParameterText(const engine::Json* mapping, std::function<void(const std::string&)> done);
@@ -129,9 +131,10 @@ namespace gnubase::ui
 		void zoomFull();
 		void touch(const engine::Json& data);
 		void hover(Rml::Element* target);
+		// A right click: which control the context menu is for, and whether the user mapped it.
+		void showControlMenu(const Rml::Element* target);
 		void markTouched(const std::string& surfaceId, const std::string& control);
 		Rml::Element* find(const char* selector) const;
-		double dpRatio() const;
 
 		EngineBinding& m_binding;
 		ProjectReads& m_reads;
@@ -140,9 +143,12 @@ namespace gnubase::ui
 		std::function<void(const std::string& folder)> m_openFolder;
 		std::function<void()> m_separateWindow;
 		std::function<void()> m_openAdd;
+		std::function<void(const std::string& surface, const std::string& control)> m_openAssistant;
 		Rml::ObserverPtr<Rml::Element> m_root;
 		Rml::ObserverPtr<Rml::Element> m_document;
 		Rml::ObserverPtr<Rml::Element> m_setupPane;
+		Rml::ObserverPtr<Rml::Element> m_controlMenu; // a control's context menu, with Remove Mapping
+		std::string m_menuControl;                    // the control that it is for
 		engine::Json m_list = {{"folder", ""}, {"running", false}, {"scripts", engine::Json::array()},
 			{"surfaces", engine::Json::array()}};
 		std::string m_selected;

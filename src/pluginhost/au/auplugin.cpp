@@ -2,6 +2,7 @@
 #include "pluginhost/au/auplugin.h"
 
 #include "platform/log.h"
+#include "pluginhost/au/aulayout.h"
 #include "pluginhost/au/cfutil.h"
 
 #include <CoreMIDI/CoreMIDI.h>
@@ -9,12 +10,16 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <iterator>
+#include <numeric>
 
 namespace gnubase::pluginhost::au
 {
@@ -23,6 +28,11 @@ namespace gnubase::pluginhost::au
 		constexpr double g_defaultSampleRate = 48000.0;
 		constexpr uint32_t g_maxChannels = 64;
 		constexpr Float32 g_listenInterval = 0.02F; // seconds between the listener's calls
+		// The bypass is a property of a unit and no parameter, so it has no id of its own: 'byps'. A unit's parameter
+		// with the same id wins.
+		constexpr uint32_t g_bypassParam = 0x62797073;
+		// GNUbase's entry in the state, as the unit's own doesn't say whether it is bypassed.
+		const CFStringRef g_bypassKey = CFSTR("gnubase-bypass");
 
 		const char* unitOf(AudioUnitParameterUnit unit)
 		{
@@ -101,6 +111,34 @@ namespace gnubase::pluginhost::au
 				CFNumberGetValue(number, kCFNumberSInt32Type, &code);
 			return code;
 		}
+
+		// Adds the .aupreset files that a domain (the user's home folder or the root) has for a unit, by the
+		// convention that Apple documents: Library/Audio/Presets/<vendor>/<name>. Subfolders are categories.
+		void addPresetFiles(std::vector<plugin::PresetInfo>& presets, const std::filesystem::path& domain,
+			const plugin::Descriptor& unit, uint32_t flags)
+		{
+			const std::filesystem::path folder = domain / "Library/Audio/Presets" /
+				std::filesystem::u8path(unit.vendor) / std::filesystem::u8path(unit.name);
+			const size_t first = presets.size();
+			std::error_code error;
+			for (std::filesystem::recursive_directory_iterator file(folder, error), end; !error && file != end;
+				file.increment(error))
+			{
+				std::error_code unknown;
+				if (file->path().extension() != ".aupreset" || !file->is_regular_file(unknown))
+					continue;
+				plugin::PresetInfo info;
+				info.name = file->path().stem().u8string();
+				info.location = file->path().u8string();
+				info.category = file->path().parent_path().lexically_relative(folder).u8string();
+				if (info.category == ".")
+					info.category.clear();
+				info.flags = flags;
+				presets.push_back(std::move(info));
+			}
+			std::sort(presets.begin() + static_cast<std::ptrdiff_t>(first), presets.end(),
+				[](const plugin::PresetInfo& a, const plugin::PresetInfo& b) { return a.location < b.location; });
+		}
 	}
 
 	template <typename T>
@@ -118,6 +156,19 @@ namespace gnubase::pluginhost::au
 	bool AuPlugin::setProperty(AudioUnitPropertyID id, const T& value, AudioUnitScope scope, uint32_t element)
 	{
 		return AudioUnitSetProperty(m_unit, id, scope, element, &value, sizeof(T)) == noErr;
+	}
+
+	template <typename T>
+	std::vector<T> AuPlugin::propertyList(AudioUnitPropertyID id, AudioUnitScope scope, uint32_t element) const
+	{
+		UInt32 size = 0;
+		if (AudioUnitGetPropertyInfo(m_unit, id, scope, element, &size, nullptr) != noErr)
+			return {};
+		std::vector<T> list(size / sizeof(T));
+		if (list.empty() || AudioUnitGetProperty(m_unit, id, scope, element, list.data(), &size) != noErr)
+			return {};
+		list.resize(std::min(list.size(), size / sizeof(T)));
+		return list;
 	}
 
 	// ---- Making the plugin ----
@@ -145,6 +196,8 @@ namespace gnubase::pluginhost::au
 		m_hostParams = plugin::extension<plugin::HostParams>(m_host);
 		m_hostLatency = plugin::extension<plugin::HostLatency>(m_host);
 		m_hostTail = plugin::extension<plugin::HostTail>(m_host);
+		m_hostAudioPorts = plugin::extension<plugin::HostAudioPorts>(m_host);
+		m_hostTrackInfo = plugin::extension<plugin::HostTrackInfo>(m_host);
 		if (const OSStatus status = AudioComponentInstanceNew(m_component, &m_unit);
 			status != noErr || m_unit == nullptr)
 		{
@@ -159,6 +212,10 @@ namespace gnubase::pluginhost::au
 		const OSType type = m_description.componentType;
 		m_takesMidi = type == kAudioUnitType_MusicDevice || type == kAudioUnitType_MusicEffect ||
 			type == kAudioUnitType_MIDIProcessor;
+		UInt32 mpe = 0;
+		m_mpe = m_takesMidi && property(kAudioUnitProperty_SupportsMPE, mpe, kAudioUnitScope_Global, 0) && mpe != 0;
+		if (m_mpe)
+			m_converter = NoteConverter(plugin::NotePortInfo::MidiMpe);
 		CFArrayRef outputs = nullptr;
 		if (property(kAudioUnitProperty_MIDIOutputCallbackInfo, outputs, kAudioUnitScope_Global, 0) &&
 			outputs != nullptr)
@@ -168,6 +225,7 @@ namespace gnubase::pluginhost::au
 			m_sendsMidi = CFArrayGetCount(outputs) > 0 &&
 				setProperty(kAudioUnitProperty_MIDIOutputCallback, callback, kAudioUnitScope_Global, 0);
 		}
+		trackInfoChanged();
 		listen();
 		m_editor.connect(m_unit, m_host);
 		return true;
@@ -175,15 +233,10 @@ namespace gnubase::pluginhost::au
 
 	bool AuPlugin::supportsChannels(uint32_t inputs, uint32_t outputs) const
 	{
-		UInt32 size = 0;
-		if (AudioUnitGetPropertyInfo(
-				m_unit, kAudioUnitProperty_SupportedNumChannels, kAudioUnitScope_Global, 0, &size, nullptr) != noErr ||
-			size < sizeof(AUChannelInfo))
+		const std::vector<AUChannelInfo> supported =
+			propertyList<AUChannelInfo>(kAudioUnitProperty_SupportedNumChannels, kAudioUnitScope_Global, 0);
+		if (supported.empty())
 			return m_inputs.empty() || inputs == outputs; // what an effect that says nothing supports
-		std::vector<AUChannelInfo> supported(size / sizeof(AUChannelInfo));
-		if (AudioUnitGetProperty(m_unit, kAudioUnitProperty_SupportedNumChannels, kAudioUnitScope_Global, 0,
-				supported.data(), &size) != noErr)
-			return false;
 		// -1: any number, and the same one for both if both have it. -1 and -2: any numbers. Below: up to that many.
 		const auto fits = [](SInt16 says, uint32_t channels)
 		{
@@ -230,6 +283,8 @@ namespace gnubase::pluginhost::au
 			for (Port& port : *ports)
 			{
 				port.buffers.resize(bufferListBytes(port.info.channelCount));
+				port.order.resize(port.info.channelCount);
+				std::iota(port.order.begin(), port.order.end(), 0U);
 				if (port.info.channelCount == 1)
 					port.info.layout = plugin::ChannelLayout::Mono;
 				else if (port.info.channelCount == 2)
@@ -260,19 +315,49 @@ namespace gnubase::pluginhost::au
 		}
 	}
 
+	// Gives an element the format and the layout of a port, which then has them.
+	bool AuPlugin::configure(bool input, uint32_t element, const plugin::AudioPortInfo& info)
+	{
+		if (!setFormat(input, element, info.channelCount, m_sampleRate))
+			return false;
+		Port& port = (input ? m_inputs : m_outputs)[element];
+		port.info = info;
+		port.buffers.resize(bufferListBytes(info.channelCount));
+		port.order.resize(info.channelCount);
+		std::iota(port.order.begin(), port.order.end(), 0U);
+		return setLayout(input, element);
+	}
+
+	// Tells the unit a surround port's speakers. A unit that lists no layouts takes the channels as they are.
+	bool AuPlugin::setLayout(bool input, uint32_t element)
+	{
+		Port& port = (input ? m_inputs : m_outputs)[element];
+		const AudioUnitScope scope = input ? kAudioUnitScope_Input : kAudioUnitScope_Output;
+		if (port.info.layout != plugin::ChannelLayout::Surround)
+			return true;
+		const std::vector<AudioChannelLayoutTag> tags =
+			propertyList<AudioChannelLayoutTag>(kAudioUnitProperty_SupportedChannelLayoutTags, scope, element);
+		for (const AudioChannelLayoutTag tag : tags)
+		{
+			std::vector<uint32_t> order = channelOrder(labelsOf(tag), port.info.speakers);
+			AudioChannelLayout layout{};
+			layout.mChannelLayoutTag = tag;
+			if (order.empty() || !setProperty(kAudioUnitProperty_AudioChannelLayout, layout, scope, element))
+				continue;
+			port.order = std::move(order);
+			return true;
+		}
+		if (std::find(tags.begin(), tags.end(), AudioChannelLayoutTag{kAudioChannelLayoutTag_UseChannelDescriptions}) ==
+			tags.end())
+			return tags.empty();
+		const std::vector<std::byte> layout = describeSpeakers(port.info.speakers);
+		return AudioUnitSetProperty(m_unit, kAudioUnitProperty_AudioChannelLayout, scope, element, layout.data(),
+				   static_cast<UInt32>(layout.size())) == noErr;
+	}
+
 	std::vector<AudioUnitParameterID> AuPlugin::parameterList() const
 	{
-		UInt32 size = 0;
-		if (AudioUnitGetPropertyInfo(
-				m_unit, kAudioUnitProperty_ParameterList, kAudioUnitScope_Global, 0, &size, nullptr) != noErr)
-			return {};
-		std::vector<AudioUnitParameterID> ids(size / sizeof(AudioUnitParameterID));
-		if (ids.empty() ||
-			AudioUnitGetProperty(
-				m_unit, kAudioUnitProperty_ParameterList, kAudioUnitScope_Global, 0, ids.data(), &size) != noErr)
-			return {};
-		ids.resize(size / sizeof(AudioUnitParameterID));
-		return ids;
+		return propertyList<AudioUnitParameterID>(kAudioUnitProperty_ParameterList, kAudioUnitScope_Global, 0);
 	}
 
 	void AuPlugin::readParams()
@@ -283,9 +368,43 @@ namespace gnubase::pluginhost::au
 		m_listedParams = parameterList();
 		for (const AudioUnitParameterID id : m_listedParams)
 			readParam(id);
+		readBypass();
 		for (Param& param : m_params)
 			m_paramIds.emplace_back(param.info.id, &param);
 		std::sort(m_paramIds.begin(), m_paramIds.end());
+	}
+
+	// A unit's bypass as the last parameter. It isn't automatable: properties are for the main thread, so while the
+	// unit plays it changes there, soon after its event.
+	void AuPlugin::readBypass()
+	{
+		UInt32 size = 0;
+		Boolean writable = FALSE;
+		UInt32 bypassed = 0;
+		if (AudioUnitGetPropertyInfo(
+				m_unit, kAudioUnitProperty_BypassEffect, kAudioUnitScope_Global, 0, &size, &writable) != noErr ||
+			writable == FALSE || !property(kAudioUnitProperty_BypassEffect, bypassed, kAudioUnitScope_Global, 0) ||
+			std::any_of(
+				m_params.begin(), m_params.end(), [](const Param& param) { return param.info.id == g_bypassParam; }))
+			return;
+		if (!m_bypassWaits)
+			m_bypass = bypassed != 0;
+		plugin::ParamInfo& info = m_params.emplace_back().info;
+		info.id = g_bypassParam;
+		info.name = "Bypass";
+		info.stepCount = 1;
+		info.flags = plugin::ParamInfo::Bypass | plugin::ParamInfo::Stepped;
+	}
+
+	void AuPlugin::applyBypass()
+	{
+		if (!m_bypassWaits.exchange(false, std::memory_order_acq_rel))
+			return;
+		const UInt32 wanted = m_bypass ? 1 : 0;
+		UInt32 current = 0;
+		if (!property(kAudioUnitProperty_BypassEffect, current, kAudioUnitScope_Global, 0) ||
+			(current != 0) != (wanted != 0))
+			setProperty(kAudioUnitProperty_BypassEffect, wanted, kAudioUnitScope_Global, 0);
 	}
 
 	void AuPlugin::readParam(AudioUnitParameterID id)
@@ -359,13 +478,15 @@ namespace gnubase::pluginhost::au
 				 kAudioUnitEvent_BeginParameterChangeGesture, kAudioUnitEvent_EndParameterChangeGesture})
 			for (const Param& param : m_params)
 			{
+				if ((param.info.flags & plugin::ParamInfo::Bypass) != 0)
+					continue; // a property, below
 				event.mEventType = type;
 				event.mArgument.mParameter = {m_unit, param.info.id, kAudioUnitScope_Global, 0};
 				AUEventListenerAddEventType(m_listener, this, &event);
 			}
 		event.mEventType = kAudioUnitEvent_PropertyChange;
 		for (const AudioUnitPropertyID id : {kAudioUnitProperty_Latency, kAudioUnitProperty_TailTime,
-				 kAudioUnitProperty_ParameterList, kAudioUnitProperty_PresentPreset})
+				 kAudioUnitProperty_ParameterList, kAudioUnitProperty_PresentPreset, kAudioUnitProperty_BypassEffect})
 		{
 			event.mArgument.mProperty = {m_unit, id, kAudioUnitScope_Global, 0};
 			AUEventListenerAddEventType(m_listener, this, &event);
@@ -395,10 +516,15 @@ namespace gnubase::pluginhost::au
 			return;
 		}
 		edit.param = event->mArgument.mParameter.mParameterID;
-		if (!plugin.m_edits.tryPush(edit))
-			logging::warning("Edits of the Audio Unit {} are lost", plugin.m_descriptor.formatId);
-		if (plugin.m_hostParams != nullptr)
-			plugin.m_hostParams->requestParamFlush();
+		plugin.report(edit);
+	}
+
+	void AuPlugin::report(const Edit& edit)
+	{
+		if (!m_edits.tryPush(edit))
+			logging::warning("Edits of the Audio Unit {} are lost", m_descriptor.formatId);
+		if (m_hostParams != nullptr)
+			m_hostParams->requestParamFlush();
 	}
 
 	void AuPlugin::propertyChanged(AudioUnitPropertyID id)
@@ -425,6 +551,16 @@ namespace gnubase::pluginhost::au
 			else if (parameterList() != m_listedParams) // as for the latency
 				m_host.requestRestart();
 			return;
+		case kAudioUnitProperty_BypassEffect:
+		{
+			UInt32 bypassed = 0;
+			if (findParam(g_bypassParam) == nullptr || m_bypassWaits ||
+				!property(id, bypassed, kAudioUnitScope_Global, 0) || (bypassed != 0) == m_bypass)
+				return; // GNUbase's own change
+			m_bypass = bypassed != 0;
+			report({plugin::EventType::ParamValue, g_bypassParam, bypassed != 0 ? 1.0 : 0.0});
+			return;
+		}
 		default: // another preset
 			if (m_hostParams != nullptr)
 				m_hostParams->rescanParams(plugin::HostParams::Values);
@@ -456,6 +592,8 @@ namespace gnubase::pluginhost::au
 			if (m_hostParams != nullptr)
 				m_hostParams->rescanParams(plugin::HostParams::All);
 		}
+		if (!m_offline)
+			applyBypass();
 		tellView();
 	}
 
@@ -465,8 +603,8 @@ namespace gnubase::pluginhost::au
 			return m_editor.available() ? static_cast<plugin::Gui*>(&m_editor) : nullptr;
 		if (id == plugin::NotePorts::extensionId() && !m_takesMidi && !m_sendsMidi)
 			return nullptr;
-		return plugin::provide<plugin::AudioPorts, plugin::NotePorts, plugin::Params, plugin::State, plugin::Presets,
-			plugin::Latency, plugin::Tail>(this, id);
+		return plugin::provide<plugin::AudioPorts, plugin::ConfigurableAudioPorts, plugin::NotePorts, plugin::Params,
+			plugin::State, plugin::Presets, plugin::Latency, plugin::Tail, plugin::TrackInfoListener>(this, id);
 	}
 
 	// ---- Ports ----
@@ -487,6 +625,57 @@ namespace gnubase::pluginhost::au
 		return true;
 	}
 
+	bool AuPlugin::applyAudioPortRequests(const std::vector<plugin::AudioPortRequest>& requests)
+	{
+		if (m_active || m_unit == nullptr)
+			return false;
+		using Ports = std::array<std::vector<plugin::AudioPortInfo>, 2>; // outputs, inputs
+		Ports before;
+		for (const bool input : {false, true})
+			for (uint32_t i = 0; i < audioPortCount(input); ++i)
+				audioPortInfo(input, i, before.at(input ? 1 : 0).emplace_back());
+		Ports wanted = before;
+		for (const plugin::AudioPortRequest& request : requests)
+		{
+			std::vector<plugin::AudioPortInfo>& ports = wanted.at(request.input ? 1 : 0);
+			const size_t speakers = std::bitset<64>(request.speakers).count();
+			const bool known = (request.layout == plugin::ChannelLayout::Mono && request.channelCount == 1) ||
+				(request.layout == plugin::ChannelLayout::Stereo && request.channelCount == 2) ||
+				(request.layout == plugin::ChannelLayout::Surround && speakers > 0 && request.channelCount == speakers);
+			if (request.index >= ports.size() || !known)
+				return false;
+			ports[request.index].channelCount = request.channelCount;
+			ports[request.index].layout = request.layout;
+			ports[request.index].speakers = request.layout == plugin::ChannelLayout::Surround ? request.speakers : 0;
+		}
+		const auto channels = [](const std::vector<plugin::AudioPortInfo>& ports)
+		{ return ports.empty() ? 0 : ports.front().channelCount; };
+		if (!supportsChannels(channels(wanted[1]), channels(wanted[0])))
+			return false;
+		const auto apply = [this](const Ports& ports)
+		{
+			bool applied = true;
+			for (const bool input : {true, false})
+				for (uint32_t i = 0; i < audioPortCount(input); ++i)
+				{
+					const plugin::AudioPortInfo& info = ports.at(input ? 1 : 0)[i];
+					const plugin::AudioPortInfo& current = (input ? m_inputs : m_outputs)[i].info;
+					if (info.channelCount != current.channelCount || info.layout != current.layout ||
+						info.speakers != current.speakers)
+						applied = configure(input, i, info) && applied;
+				}
+			return applied;
+		};
+		if (!apply(wanted))
+		{
+			apply(before); // all or nothing
+			return false;
+		}
+		if (m_hostAudioPorts != nullptr)
+			m_hostAudioPorts->rescanAudioPorts();
+		return true;
+	}
+
 	bool AuPlugin::notePortInfo(bool input, uint32_t index, plugin::NotePortInfo& info) const
 	{
 		if (index >= notePortCount(input))
@@ -495,6 +684,11 @@ namespace gnubase::pluginhost::au
 		info.name = input ? "MIDI In" : "MIDI Out";
 		info.dialects = plugin::NotePortInfo::Midi;
 		info.preferred = plugin::NotePortInfo::Midi;
+		if (input && m_mpe)
+		{
+			info.dialects |= plugin::NotePortInfo::MidiMpe;
+			info.preferred = plugin::NotePortInfo::MidiMpe;
+		}
 		return true;
 	}
 
@@ -517,9 +711,14 @@ namespace gnubase::pluginhost::au
 
 	bool AuPlugin::paramValue(uint32_t param, double& value) const
 	{
+		const Param* const found = findParam(param);
+		if (found != nullptr && (found->info.flags & plugin::ParamInfo::Bypass) != 0)
+		{
+			value = m_bypass ? 1.0 : 0.0;
+			return true;
+		}
 		AudioUnitParameterValue current = 0.0F;
-		if (findParam(param) == nullptr ||
-			AudioUnitGetParameter(m_unit, param, kAudioUnitScope_Global, 0, &current) != noErr)
+		if (found == nullptr || AudioUnitGetParameter(m_unit, param, kAudioUnitScope_Global, 0, &current) != noErr)
 			return false;
 		value = current;
 		return true;
@@ -609,6 +808,16 @@ namespace gnubase::pluginhost::au
 		if (param == nullptr || (param->info.flags & plugin::ParamInfo::ReadOnly) != 0)
 			return;
 		const double value = std::clamp(event.value, param->info.minimum, param->info.maximum);
+		if ((param->info.flags & plugin::ParamInfo::Bypass) != 0)
+		{
+			m_bypass = value >= 0.5;
+			m_bypassWaits.store(true, std::memory_order_release);
+			if (m_offline) // no real-time thread, and a render doesn't depend on when the main thread gets to it
+				applyBypass();
+			else
+				m_host.requestCallback();
+			return;
+		}
 		AudioUnitSetParameter(
 			m_unit, event.param, kAudioUnitScope_Global, 0, static_cast<AudioUnitParameterValue>(value), 0);
 		if (m_editor.open() && !param->changed.exchange(true, std::memory_order_acq_rel))
@@ -670,11 +879,13 @@ namespace gnubase::pluginhost::au
 					logging::error("The Audio Unit {} does not take {} Hz", m_descriptor.formatId, sampleRate);
 					return false;
 				}
+				setLayout(input, i); // some units forget it with the format
 				ports[i].samples.assign(size_t{maxFrames} * ports[i].info.channelCount, 0.0F);
 				if (const AURenderCallbackStruct callback{pullInput, this}; input)
 					setProperty(kAudioUnitProperty_SetRenderCallback, callback, kAudioUnitScope_Input, i);
 			}
 		}
+		applyBypass();
 		setProperty(kAudioUnitProperty_MaximumFramesPerSlice, UInt32{maxFrames}, kAudioUnitScope_Global, 0);
 		setProperty(kAudioUnitProperty_OfflineRender, UInt32{m_offline ? 1U : 0U}, kAudioUnitScope_Global, 0);
 		if (const OSStatus status = AudioUnitInitialize(m_unit); status != noErr)
@@ -789,8 +1000,9 @@ namespace gnubase::pluginhost::au
 	void AuPlugin::renderOutput(const plugin::Process& process, uint32_t element, const AudioTimeStamp& time) noexcept
 	{
 		Port& port = m_outputs[element];
-		const auto target = [&](uint32_t channel)
+		const auto target = [&](uint32_t unitChannel)
 		{
+			const uint32_t channel = port.order[unitChannel];
 			if (element < process.audioOutputCount && channel < process.audioOutputs[element].channelCount)
 				return process.audioOutputs[element].channels[channel] + m_start;
 			return port.samples.data() + (size_t{channel} * m_maxFrames);
@@ -842,10 +1054,11 @@ namespace gnubase::pluginhost::au
 				return kAudioUnitErr_InvalidParameter;
 			auto* const samples = static_cast<float*>(buffer.mData);
 			uint32_t copied = 0;
-			if (known && element < process.audioInputCount && channel < process.audioInputs[element].channelCount)
+			if (const uint32_t from = known ? port.order[channel] : 0;
+				known && element < process.audioInputCount && from < process.audioInputs[element].channelCount)
 			{
 				copied = available;
-				std::copy_n(process.audioInputs[element].channels[channel] + plugin.m_start + offset, copied, samples);
+				std::copy_n(process.audioInputs[element].channels[from] + plugin.m_start + offset, copied, samples);
 			}
 			std::fill(samples + copied, samples + frames, 0.0F);
 		}
@@ -957,14 +1170,32 @@ namespace gnubase::pluginhost::au
 		return noErr;
 	}
 
+	void AuPlugin::trackInfoChanged()
+	{
+		plugin::TrackInfo track;
+		if (m_hostTrackInfo == nullptr || !m_hostTrackInfo->trackInfo(track))
+			return;
+		if (const Cf<CFStringRef> name = toCf(track.name))
+			setProperty(kAudioUnitProperty_ContextName, CFStringRef{name.get()}, kAudioUnitScope_Global, 0);
+	}
+
 	// ---- State and presets ----
 
-	bool AuPlugin::saveState(std::vector<uint8_t>& data, plugin::StateContext /*context*/)
+	bool AuPlugin::saveState(std::vector<uint8_t>& data, plugin::StateContext context)
 	{
 		CFPropertyListRef state = nullptr;
 		if (!property(kAudioUnitProperty_ClassInfo, state, kAudioUnitScope_Global, 0) || state == nullptr)
 			return false;
-		const Cf<CFPropertyListRef> owner(state);
+		Cf<CFPropertyListRef> owner(state);
+		// A preset is about the unit's sound, not about whether it is bypassed.
+		if (m_bypass && context != plugin::StateContext::Preset && CFGetTypeID(state) == CFDictionaryGetTypeID())
+		{
+			const CFMutableDictionaryRef bypassed =
+				CFDictionaryCreateMutableCopy(nullptr, 0, static_cast<CFDictionaryRef>(state));
+			CFDictionarySetValue(bypassed, g_bypassKey, kCFBooleanTrue);
+			state = bypassed;
+			owner.reset(state);
+		}
 		const Cf<CFDataRef> xml(CFPropertyListCreateData(nullptr, state, kCFPropertyListXMLFormat_v1_0, 0, nullptr));
 		if (!xml)
 			return false;
@@ -973,7 +1204,7 @@ namespace gnubase::pluginhost::au
 		return true;
 	}
 
-	bool AuPlugin::loadState(const uint8_t* data, size_t size, plugin::StateContext /*context*/)
+	bool AuPlugin::loadState(const uint8_t* data, size_t size, plugin::StateContext context)
 	{
 		if (data == nullptr || size == 0)
 			return false;
@@ -992,6 +1223,12 @@ namespace gnubase::pluginhost::au
 		CFPropertyListRef value = state.get();
 		if (!setProperty(kAudioUnitProperty_ClassInfo, value, kAudioUnitScope_Global, 0))
 			return false;
+		if (context != plugin::StateContext::Preset && findParam(g_bypassParam) != nullptr)
+		{
+			m_bypass = CFDictionaryGetValue(dictionary, g_bypassKey) == kCFBooleanTrue;
+			m_bypassWaits = true;
+			applyBypass();
+		}
 		for (Param& param : m_params)
 			param.changed = true;
 		tellView();
@@ -1002,10 +1239,9 @@ namespace gnubase::pluginhost::au
 	{
 		std::vector<plugin::PresetInfo> presets;
 		CFArrayRef list = nullptr;
-		if (!property(kAudioUnitProperty_FactoryPresets, list, kAudioUnitScope_Global, 0) || list == nullptr)
-			return presets;
+		property(kAudioUnitProperty_FactoryPresets, list, kAudioUnitScope_Global, 0);
 		const Cf<CFArrayRef> owner(list);
-		for (CFIndex i = 0; i < CFArrayGetCount(list); ++i)
+		for (CFIndex i = 0; list != nullptr && i < CFArrayGetCount(list); ++i)
 		{
 			const auto* const preset = static_cast<const AUPreset*>(CFArrayGetValueAtIndex(list, i));
 			plugin::PresetInfo info;
@@ -1014,11 +1250,24 @@ namespace gnubase::pluginhost::au
 			info.flags = plugin::PresetInfo::Factory;
 			presets.push_back(std::move(info));
 		}
+		if (const char* const home = std::getenv("HOME"); home != nullptr)
+			addPresetFiles(presets, std::filesystem::u8path(home), m_descriptor, plugin::PresetInfo::User);
+		addPresetFiles(presets, "/", m_descriptor, plugin::PresetInfo::Factory);
 		return presets;
 	}
 
 	bool AuPlugin::loadPreset(const plugin::PresetInfo& preset)
 	{
+		if (!preset.location.empty())
+		{
+			std::ifstream file(std::filesystem::u8path(preset.location), std::ios::binary);
+			const std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+			if (!loadState(bytes.data(), bytes.size(), plugin::StateContext::Preset))
+				return false;
+			if (m_hostParams != nullptr)
+				m_hostParams->rescanParams(plugin::HostParams::Values);
+			return true;
+		}
 		const std::vector<plugin::PresetInfo> all = presets();
 		const auto found =
 			std::find_if(all.begin(), all.end(), [&preset](const auto& each) { return each.key == preset.key; });

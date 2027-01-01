@@ -232,9 +232,10 @@ namespace gnubase::ui
 		virtual bool maximized(WindowId window) const = 0;
 		virtual void setMaximized(WindowId window, bool maximized) = 0;
 
-		// Whether an area of the desktop that lies over the window can't be seen: the window is minimized, or another
-		// of GNUbase's windows is in front of it there. For what other processes show over a window, such as a docked
-		// plugin editor. Only Windows tells which window is in front; elsewhere only a minimized one counts.
+		// Whether an area of the desktop that lies over the window can't be seen: the window is minimized, another of
+		// GNUbase's windows is in front of it there, or on macOS the window is on a space that doesn't show. For what
+		// other processes show over a window, such as a docked plugin editor. Only Windows and macOS tell which window
+		// is in front; elsewhere only a minimized one counts.
 		virtual bool covered(WindowId window, const Rect& area) const = 0;
 
 		// What the layer of the plugin editors' frames did with the window (WindowSpec::frameLayer): Windows tells when
@@ -285,6 +286,9 @@ namespace gnubase::ui
 		virtual void setSystemMenuBar(const SystemMenuBar& menuBar) = 0;
 		// The window with the keyboard focus, or 0.
 		virtual WindowId focusedWindow() const = 0;
+		// The handle by which windows of other processes can name this one, to stay in front of it: only on native
+		// Wayland (xdg-foreign), and empty until the compositor has given it. Elsewhere they find it themselves.
+		virtual std::string exportedHandle(WindowId /*window*/) const { return {}; }
 
 		// What the keyboard layout has at a physical key's place (KeyPress::position), as its label: "Z" on a US
 		// layout, "Y" on a German one. Empty if the window system doesn't know.

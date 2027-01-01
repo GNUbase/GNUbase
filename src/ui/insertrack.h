@@ -34,7 +34,8 @@ namespace Rml
 // pop-up, the previous and next program buttons and the A/B settings switch and apply buttons at its top; an external
 // effect's has Measure Delay, its delay and its gains (#1867, docs/features/external-hardware.md). A loaded
 // slot's name is dragged to another slot under the same root to move the effect there, with Alt to copy it (#2914). The
-// Inserts header in the rack's container gets the FX chain preset menu. The effect selector
+// Inserts header in the rack's container gets the FX chain preset menu, which has the strip presets on the header of a
+// Strip section. The effect selector
 // #<prefix>-effect-menu, preset menu #<prefix>-preset-menu, slot context menu #<prefix>-insert-menu and FX chain menu
 // #<prefix>-chain-menu are in the document's body. Use it on the UI thread; the binding, the strings and the root must
 // outlive it.
@@ -54,6 +55,9 @@ namespace gnubase::ui
 		InsertRack& operator=(const InsertRack&) = delete;
 		InsertRack(InsertRack&&) = delete;
 		InsertRack& operator=(InsertRack&&) = delete;
+
+		// Gives the header of a channel's or a bus's Strip section the strip preset menu (#3370).
+		void setStripPresets(Rml::Element& header, uint64_t channel);
 
 		// The body rows of a sixteen-slot rack, each with the slot context menu set.
 		std::string rowsRml() const;
@@ -115,11 +119,11 @@ namespace gnubase::ui
 		std::string hostedSlotsKey(const engine::Json& channel) const;
 		std::vector<const engine::Json*> parametersOf(
 			uint64_t channel, uint64_t slot, const engine::Json* builtinPlugin) const;
-		void openChainMenu(uint64_t channel);
+		void openChainMenu(uint64_t channel, bool strip);
 		void fillChainMenu();
 		void chainMenuClick(Rml::Element& target);
 		// Names a preset of slot's plugin, which asDefault also makes its default preset, or, with a channel, an FX
-		// chain preset of that channel's inserts.
+		// chain preset of that channel's inserts or a strip preset of its channel strip, as m_chainStrip says.
 		void openPresetDialog(uint64_t slot, uint64_t chainChannel = 0, bool asDefault = false);
 		// The document next to the rack's one, not shown yet, or null. The strings title, unless null, names it.
 		Rml::ElementDocument* loadDialog(const char* file, const char* title);
@@ -186,6 +190,8 @@ namespace gnubase::ui
 		engine::Json m_chainPresets = engine::Json::array();
 		uint64_t m_chainChannel = 0;
 		uint64_t m_chainDialogChannel = 0;
+		bool m_chainStrip = false; // the chain menu has the strip presets, not the FX chain presets
+		bool m_chainDialogStrip = false;
 		std::function<void()> m_showAgain;
 		std::function<void(uint64_t slot)> m_openRemoteControlEditor;
 		engine::Json m_processors = engine::Json::array();

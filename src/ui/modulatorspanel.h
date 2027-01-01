@@ -74,11 +74,15 @@ namespace gnubase::ui
 		// Whether a field inside the slots has the focus: while it does, show updates the values in place instead of
 		// rebuilding the slots, so that the field keeps the focus.
 		bool fieldFocused() const;
+		// Whether a graph of the slots is in the middle of a press and its drag, which the slots must not take away.
+		bool graphChanging() const;
 		void fillTracks(const engine::Json& project);
 		// Reads parameter.list of the shown track's channel, only when the track or its plugins changed (its key of
 		// slots and plugins, as the insert rack's).
 		void fillDestinations(const engine::Json& project);
 		void fillSelects(const engine::Json& modulators);
+		// The graphs that show what each modulator plays and change a Step Modulator's levels and a Shaper's nodes.
+		void fillGraphs();
 		void updateValues(const engine::Json& modulators);
 		void updateToolbar(const engine::Json& modulators);
 		void action(Rml::Element& target, const Rml::Event& event);

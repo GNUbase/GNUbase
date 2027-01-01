@@ -391,6 +391,13 @@ namespace gnubase::engine
 							if (project.ccAutomation.recordDestination(static_cast<uint8_t>(controller)) ==
 								CcRecordDestination::AutomationTrack)
 								midi.controllersToAutomation.set(controller);
+					const auto edited = std::find_if(project.recordParts.begin(), project.recordParts.end(),
+						[&project, id](ObjectId part)
+						{
+							const auto found = project.midiParts.find(part);
+							return found != project.midiParts.end() && found->second.track == id;
+						});
+					midi.part = edited != project.recordParts.end() ? *edited : 0;
 					setup.midiTracks.push_back(midi);
 				}
 			}
@@ -706,6 +713,11 @@ namespace gnubase::engine
 	int64_t Engine::playbackPosition() const
 	{
 		return m_audio->position();
+	}
+
+	bool Engine::transportRunning() const
+	{
+		return m_audio->transportRunning();
 	}
 
 	void Engine::setSampleReader(std::function<std::shared_ptr<const processors::Sample>(const std::string& path)> read)

@@ -2234,6 +2234,9 @@ TEST_CASE("the panner window's knobs, Reset and Bypass change the panner's setti
 		{ return channelJson(app, channel).at("surround").at("lfe").get<double>() == Approx(dragged).margin(0.001); }));
 	CHECK(value("lfe") == Approx(dragged).margin(0.001));
 	CHECK(history() == beforeDrag + 1);
+	// The step is the one the string table names (#52, docs/features/localization.md).
+	CHECK(app.call("history.get").at("steps").back().at("action").get<std::string>() ==
+		app.appUi().strings().text("undo.panInSurround"));
 
 	// Alt/Opt-click on Reset Parameters puts every setting back to its default in one undo step (p. 816).
 	const int64_t beforeReset = history();
@@ -7442,6 +7445,57 @@ TEST_CASE("a cue send's pan is off where a mono channel plays into a mono cue mi
 	CHECK(!disabled(1));
 	app.call("cue.set", {{"slot", 2}, {"format", "stereo"}});
 	REQUIRE(app.waitUntil([&] { return !disabled(2); }));
+}
+
+TEST_CASE("a channel wider than its destination has no panner controls until its converter has a panel", "[ui]")
+{
+	test::UiApp app({1024, 684});
+	app.appUi().showProject();
+	// A 5.1 track on the stereo main mix: its format converter stands in for its panner (#188, p. 831), and has no
+	// panel of its own yet, so the strip shows no panner controls and its sends to a stereo mix no pan.
+	const uint64_t channel = app.call("track.add", {{"type", "audio"}, {"name", "Wide"}, {"format", "5.1"}})
+								 .at("channel")
+								 .at("id")
+								 .get<uint64_t>();
+	const uint64_t stereo = app.call("track.add", {{"type", "effect"}, {"name", "Stereo"}, {"format", "stereo"}})
+								.at("channel")
+								.at("id")
+								.get<uint64_t>();
+	const uint64_t room = app.call("track.add", {{"type", "group"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("channel")
+							  .at("id")
+							  .get<uint64_t>();
+	app.call("cue.add", {{"format", "stereo"}});
+	app.call("channel.set",
+		{{"channel", channel}, {"sends", {{{"send", 1}, {"destination", stereo}, {"on", true}, {"linkPan", false}}}}});
+	const Window window = openMixer(app, 1);
+	const auto noPanner = [&] { return has(element(app, window, strip(channel)), "no-panner"); };
+	const auto disabled = [&](const char* param)
+	{
+		return element(app, window, strip(channel) + " [param=\"" + param + "\"]")
+			.at("attributes")
+			.contains("disabled");
+	};
+	REQUIRE(app.waitUntil([&] { return elements(app, window, strip(channel)).size() == 1; }));
+	showSection(app, window, channel, "sends");
+	showSection(app, window, channel, "cueSends");
+	REQUIRE(
+		app.waitUntil([&] { return elements(app, window, strip(channel) + " [param=\"sends.1.pan\"]").size() == 1; }));
+	CHECK(noPanner());
+	CHECK(disabled("sends.1.pan"));
+	CHECK(disabled("cueSends.1.pan"));
+
+	// A channel that is no longer wider than its destination has its panner controls back: on the 5.1 group it gets
+	// the surround panner, and its send into a 5.1 mix its pan. Only the converter stands in for a panner without
+	// controls, which is why a 5.1 channel into a 5.1 mix has none either: it plays through unchanged, unpanned.
+	const uint64_t hall = app.call("track.add", {{"type", "effect"}, {"name", "Hall"}, {"format", "5.1"}})
+							  .at("channel")
+							  .at("id")
+							  .get<uint64_t>();
+	app.call("channel.set", {{"channel", channel}, {"output", room}});
+	app.call("channel.set", {{"channel", channel}, {"sends", {{{"send", 1}, {"destination", hall}}}}});
+	app.call("channel.set", {{"channel", channel}, {"format", "stereo"}});
+	REQUIRE(app.waitUntil([&] { return !noPanner() && !disabled("sends.1.pan") && !disabled("cueSends.1.pan"); }));
 }
 
 TEST_CASE("a send into a surround channel has the surround panner's miniature and window", "[ui]")

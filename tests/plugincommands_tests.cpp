@@ -9,6 +9,7 @@
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
 #include "engine/processors/gainpan.h"
+#include "engine/processors/modulation.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
@@ -318,6 +319,19 @@ TEST_CASE("plugin.setAllowWindowResize keeps the setting per plugin", "[unit]")
 	CHECK(setting() == Json{{"builtin:gainPan", true}});
 	CHECK_THAT(
 		reject(client, "plugin.setAllowWindowResize", {{"slot", 9999}, {"allow", true}}), ContainsSubstring("9999"));
+}
+
+TEST_CASE("plugin.setEditorOwner names the window that the plugins' editors stay in front of", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	CHECK(engine.pluginHosts().editorOwner().empty());
+	CHECK(run(client, "plugin.setEditorOwner", {{"window", "exported-7"}}) == Json{{"window", "exported-7"}});
+	CHECK(engine.pluginHosts().editorOwner() == "exported-7");
+	run(client, "plugin.setEditorOwner", {{"window", ""}});
+	CHECK(engine.pluginHosts().editorOwner().empty());
+	CHECK_THAT(
+		reject(client, "plugin.setEditorOwner", {{"window", std::string(1025, 'x')}}), ContainsSubstring("window"));
 }
 
 TEST_CASE("the parameters of a slot's plugin are a channel's parameters", "[unit]")
@@ -1484,6 +1498,35 @@ TEST_CASE("a built-in effect's side-chain input takes its signal from another ch
 
 		run(client, "plugin.set", {{"slot", slot}, {"sideChainEnabled", false}});
 		CHECK(exportedPeak("gate-off") < 1e-4);
+	}
+
+	SECTION("the tremolo's modulation follows its side-chain signal")
+	{
+		// Reference manual pp. 558: the side-chain bypasses the LFO and modulates by its envelope.
+		const TestTrack source = addConstant("tremolo-source", 0.5f, 14400);
+		const TestTrack destination = addConstant("tremolo-destination", 0.5f, 14400);
+		run(client, "channel.set", {{"channel", source.channel}, {"output", 0}});
+		const ObjectId slot = insert(client, destination.channel, "builtin:tremolo");
+		gnubase::test::waitForPlugin(client, slot);
+		setParameter(destination.channel, slot, processors::modulation::Tremolo::Rate, 1.0);
+		setParameter(destination.channel, slot, processors::modulation::Tremolo::Depth, 100.0);
+		setParameter(destination.channel, slot, processors::modulation::Tremolo::Threshold, -40.0);
+
+		const float free = exportedPeak("tremolo-free", 14400);
+		CHECK(free > 0.45);
+		CHECK(free < 0.53);
+
+		run(client, "plugin.set",
+			{{"slot", slot},
+				{"sideChain", Json::array({{{"input", 0}, {"channel", source.channel}, {"level", 0.0}}})}});
+		const float driven = exportedPeak("tremolo-sidechain", 14400);
+		CHECK(driven > 0.23);
+		CHECK(driven < 0.27);
+
+		run(client, "plugin.set", {{"slot", slot}, {"sideChainEnabled", false}});
+		const float restored = exportedPeak("tremolo-off", 14400);
+		CHECK(restored > 0.45);
+		CHECK(restored < 0.53);
 	}
 
 	SECTION("the delay's echoes are ducked by its side-chain signal")
