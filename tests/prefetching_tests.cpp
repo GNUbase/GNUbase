@@ -452,6 +452,12 @@ TEST_CASE("audio.get tells the prefetch level, its latency and how many tracks r
 	run(song.client, "history.undo");
 	CHECK(song.prefetch().at("channels") == 1);
 
+	// A cue send's level lane is like a send's: the cue send reads the curve from the track's source node too.
+	song.automate(track, {{"type", "cueSendLevel"}, {"number", 1}}, {{0, -6.0}});
+	CHECK(song.prefetch().at("channels") == 0);
+	run(song.client, "history.undo");
+	CHECK(song.prefetch().at("channels") == 1);
+
 	run(song.client, "settings.set", {{"key", "meter.position"}, {"value", "input"}});
 	CHECK(song.prefetch().at("channels") == 0);
 	run(song.client, "settings.reset", {{"key", "meter.position"}});

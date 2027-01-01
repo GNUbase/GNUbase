@@ -55,9 +55,9 @@ namespace gnubase::engine
 
 		// Whether a channel's own settings let it, its strip and its sends run ahead of the device: no input that is
 		// heard, no MIDI input from a device, no channel or output bus that plays into it, which its clips are lined
-		// up with, no modulator, whose sources may be live, no automation of its sends or direct routes, no drum sound
-		// that plays to a MIDI output port, whose events the audio thread reads after the graph, and no decoder that
-		// follows the head.
+		// up with, no modulator, whose sources may be live, no automation of its sends, cue sends or direct routes,
+		// no drum sound that plays to a MIDI output port, whose events the audio thread reads after the graph, and no
+		// decoder that follows the head.
 		bool runsAhead(const RenderChannel& channel)
 		{
 			const bool chainable = channel.type == TrackType::Audio || channel.type == TrackType::Instrument ||
@@ -72,6 +72,7 @@ namespace gnubase::engine
 					[](const RenderAutomationLane& lane)
 					{
 						return isSendAutomation(lane.target.type) ||
+							lane.target.type == AutomationTargetType::CueSendLevel ||
 							lane.target.type == AutomationTargetType::DirectRoute;
 					});
 		}
