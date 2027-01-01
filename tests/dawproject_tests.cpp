@@ -31,6 +31,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -111,8 +112,7 @@ namespace
 		for (const Json& each : project.at("channels"))
 			if (each.at("id") == channel)
 				return each.at("decoderSideChain").get<ObjectId>();
-		FAIL("no channel " << channel);
-		return 0;
+		throw std::runtime_error("no channel " + std::to_string(channel));
 	}
 
 	std::string utf8(const std::filesystem::path& path)
@@ -2939,6 +2939,8 @@ TEST_CASE("a project file keeps no head-locked source that is gone, has no audio
 		idOf(run(client, "track.add", {{"type", "group"}, {"name", "Inner"}, {"format", "1OA"}}), "channel");
 	const ObjectId music = idOf(run(client, "track.add", {{"type", "audio"}, {"name", "Music"}}), "channel");
 	const ObjectId midi = idOf(run(client, "track.add", {{"type", "midi"}}), "channel");
+	// Inner receives the channel that decodes, so sending Inner into its decoder's side-chain would make a loop.
+	run(client, "channel.set", {{"channel", inner}, {"output", room}});
 	run(client, "channel.set", {{"channel", group}, {"output", inner}});
 	run(client, "channel.set", {{"channel", group}, {"decoderSideChain", music}});
 	run(client, "project.save", {{"path", file}});
