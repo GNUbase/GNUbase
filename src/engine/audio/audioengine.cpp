@@ -1240,6 +1240,8 @@ namespace gnubase::engine
 				m_settings.value("audio.externalEffects") != m_externalEffects ||
 				m_settings.value("audio.externalInstruments") != m_externalInstruments ||
 				m_settings.get(settings::g_editingTreatMutedAudioLikeDeleted) != m_treatMutedAudioLikeDeleted ||
+				!(thruFilter() == m_thruFilter) ||
+				m_settings.get(settings::g_midiRecordEnableThru) != m_recordEnableThru ||
 				constrainLatency() != m_constrainLatency || constrainThreshold() != m_constrainThreshold ||
 				(prefetching != hadPrefetch) ||
 				(prefetching && m_slots && m_slots->openEditors() != m_prefetchEditors) ||
@@ -1339,6 +1341,13 @@ namespace gnubase::engine
 		return std::exchange(m_transportMoved, false) ? transportStatus() : Json();
 	}
 
+	MidiFilter AudioEngine::thruFilter() const
+	{
+		MidiFilter filter = MidiFilter::fromJson(m_settings.value("midi.recordFilter"));
+		filter.types = MidiFilter::fromJson(m_settings.value("midi.thruFilter")).types;
+		return filter;
+	}
+
 	void AudioEngine::updateRecorder()
 	{
 		if (!m_device)
@@ -1370,7 +1379,7 @@ namespace gnubase::engine
 				setup.punchOut = out;
 			}
 		}
-		setup.midiFilter = MidiRecordFilter::fromJson(m_settings.value("midi.recordFilter"));
+		setup.midiFilter = MidiFilter::fromJson(m_settings.value("midi.recordFilter"));
 		setup.snapToBars = m_settings.get(settings::g_midiSnapPartsToBars);
 		setup.catchFrames = std::llround(
 			std::clamp(m_settings.get(settings::g_midiRecordCatchRange), 0.0, 1000.0) * deviceRate / 1000.0);
@@ -1585,6 +1594,8 @@ namespace gnubase::engine
 		m_meterPosition = meterPosition();
 		m_eqQuick = eqQuick();
 		m_treatMutedAudioLikeDeleted = m_settings.get(settings::g_editingTreatMutedAudioLikeDeleted);
+		m_thruFilter = thruFilter();
+		m_recordEnableThru = m_settings.get(settings::g_midiRecordEnableThru);
 		m_constrainLatency = constrainLatency();
 		m_constrainThreshold = constrainThreshold();
 		const audio::DeviceFormat& format = m_device->format();
@@ -1646,7 +1657,7 @@ namespace gnubase::engine
 		{
 			paths[media.id] = media.path;
 			if (!media.warp.empty())
-				warps[media.id] = {media.warp, media.algorithm, media.pitch};
+				warps[media.id] = {media.warp, media.algorithm, media.pitch, media.formants, media.gains};
 		}
 		m_mediaPaths = paths;
 		m_auditionTracks.clear();
@@ -2667,6 +2678,10 @@ namespace gnubase::engine
 			sequence->articulations = channel.articulations;
 			sequence->drumInput = channel.drumInput;
 			sequence->inputChannel = channel.inputChannel;
+			// Only a track with MIDI thru has something to leave out.
+			if (channel.monitor || channel.recordEnable)
+				sequence->thruFilter = m_thruFilter;
+			sequence->thruOff = !m_recordEnableThru && channel.recordEnable && !channel.monitor;
 			sequence->expressionBypass = channel.expressionBypass;
 			sequence->expressionInputs = channel.expressionInputs;
 			sequence->expressesMidi = channel.expressesMidi;
@@ -3395,9 +3410,31 @@ namespace gnubase::engine
 			}
 			if (!binauralState)
 				state->binauralState.reset();
+			// The format converter, where it takes the place of the channel's panner (#188, p. 835): its downmix and
+			// the filters of its LFE low-pass and phase shift, built here and nowhere near the audio thread.
+			std::shared_ptr<const ConverterMatrix> converter;
+			if (channel.panner == Panner::Converter && channel.panned != ChannelFormat::None)
+			{
+				auto matrix = std::make_shared<ConverterMatrix>();
+				matrix->inputs = static_cast<size_t>(std::max(channelCount(channel.format), 0));
+				matrix->outputs = static_cast<size_t>(std::max(channelCount(channel.panned), 0));
+				matrix->from = channel.format;
+				matrix->sampleRate = snapshot.sampleRate;
+				matrix->gains = formatConverterGains(
+					channel.format, channel.panned, channel.converter, panGains(snapshot.panLaw, 0.0).first);
+				matrix->filters.build(channel.format, snapshot.sampleRate, channel.converter.lfeLowPass,
+					channel.converter.ltRt && channel.converter.ltRtPhaseShift &&
+						ltRtConversion(channel.format, channel.panned));
+				converter = std::move(matrix);
+				if (!state->converter)
+					state->converter = std::make_shared<downmix::FilterStates>();
+				// The gains it glides from the last graph's, sized here so that the audio thread never allocates them.
+				prepareConverterGains(state->converterGains, converter->gains);
+			}
 			const Panning panning{channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw,
 				channel.panned, decodeGains, binaural, binauralState, &m_headTracking, channel.sections.speakers,
-				channel.objectMode};
+				channel.objectMode, converter, converter != nullptr ? state->converter : nullptr,
+				converter != nullptr ? state->converterGains : nullptr};
 			// The limiter's look-ahead counts while it is on or its automation could turn it on.
 			const bool lookAhead = channel.sections.limiter.on ||
 				std::any_of(channel.automation.begin(), channel.automation.end(),
@@ -3528,8 +3565,8 @@ namespace gnubase::engine
 				strip->pan(saved,
 					{saved.panner, saved.linkPan ? channel.stereoPanner : saved.stereo,
 						saved.linkPan && channel.panBypass, snapshot.panLaw,
-						saved.panner == Panner::Surround ? target : ChannelFormat::None, {}, {}, {}, {},
-						saved.speakers},
+						saved.panner == Panner::Surround ? target : ChannelFormat::None, {}, {}, {}, {}, saved.speakers,
+						false, nullptr, nullptr, nullptr},
 					positions);
 				desc.nodes[sendNode++].processor = std::move(strip);
 			};
@@ -3593,9 +3630,34 @@ namespace gnubase::engine
 				if (sendNode >= desc.nodes.size())
 					break;
 				const ChannelFormat target = snapshot.busses[static_cast<size_t>(cue.destination)].format;
+				// The cue send's format converter, where the channel is wider than its cue mix (#188, p. 831): its
+				// downmix and the filters of its LFE low-pass and phase shift, built here and not on the audio thread.
+				std::shared_ptr<const ConverterMatrix> cueConverter;
+				if (cue.panner == Panner::Converter && target != ChannelFormat::None)
+				{
+					auto matrix = std::make_shared<ConverterMatrix>();
+					matrix->inputs = static_cast<size_t>(std::max(channelCount(channel.format), 0));
+					matrix->outputs = static_cast<size_t>(std::max(channelCount(target), 0));
+					matrix->from = channel.format;
+					matrix->sampleRate = snapshot.sampleRate;
+					matrix->gains = formatConverterGains(
+						channel.format, target, cue.converter, panGains(snapshot.panLaw, 0.0).first);
+					matrix->filters.build(channel.format, snapshot.sampleRate, cue.converter.lfeLowPass,
+						cue.converter.ltRt && cue.converter.ltRtPhaseShift && ltRtConversion(channel.format, target));
+					cueConverter = std::move(matrix);
+				}
+				auto& cueState = state->cueSends[static_cast<size_t>(cue.slot)];
+				if (cueConverter != nullptr)
+				{
+					if (!cueState.converter)
+						cueState.converter = std::make_shared<downmix::FilterStates>();
+					// The gains it glides from the last graph's, sized here so that the audio thread never
+					// allocates them.
+					prepareConverterGains(cueState.converterGains, cueConverter->gains);
+				}
 				desc.nodes[sendNode++].processor = std::make_shared<CueSendStrip>(state, static_cast<size_t>(cue.slot),
 					cue.gain, cue.preFader ? tap : post, cue.panner, snapshot.panLaw, cue.pan, cue.surround,
-					cue.panner == Panner::Surround ? target : ChannelFormat::None, cue.speakers);
+					cue.panner == Panner::Surround ? target : ChannelFormat::None, cue.speakers, cueConverter);
 			}
 			// A side-chain source's node (#74), after the channel's sends, as graph::describe puts it: from the source
 			// channel, whichever channel the slot is on. Its gain glides from the last graph's when it is the same

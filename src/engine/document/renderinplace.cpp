@@ -945,7 +945,7 @@ namespace gnubase::engine
 					channel.erase("mute");
 				if (!panned)
 					for (const char* key :
-						{"pan", "panner", "panLeft", "panRight", "panBypass", "surround", "speakerStates"})
+						{"pan", "panner", "panLeft", "panRight", "panBypass", "surround", "speakerStates", "converter"})
 						channel.erase(key);
 			}
 			if (render.freeze)

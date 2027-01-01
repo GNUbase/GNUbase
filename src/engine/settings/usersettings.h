@@ -67,6 +67,7 @@ namespace gnubase::engine::settings
 	inline constexpr Key<bool> g_midiNeverResetChasedControllers{"midi.neverResetChasedControllers"};
 	inline constexpr Key<std::string> g_midiNewControllerEvents{"midi.newControllerEvents"};
 	inline constexpr Key<double> g_midiRecordCatchRange{"midi.recordCatchRange"};
+	inline constexpr Key<bool> g_midiRecordEnableThru{"midi.recordEnableThru"};
 	inline constexpr Key<bool> g_transportReturnToStart{"transport.returnToStart"};
 
 	inline constexpr Key<bool> g_transportVideoFollowsEditing{"transport.videoFollowsEditing"};

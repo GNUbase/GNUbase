@@ -1,0 +1,277 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The MIDI Remote Mapping Assistant (docs/features/controller-surfaces.md, reference manual pp. 1022, 1033-1038), in
+     a window of its own, which window.mappingAssistant opens (ui/mappingassistant.h). At the top the control and the
+     function chosen for the next mapping, each with its learn mode's bypass, and Apply and Reset Mapping; then the
+     controller surface with its zoom controls, the mapping page with its list of mappings, and the configuration of the
+     mapping selected there. #mapping-functions on the right is the functions browser, which #mapping-browser shows and
+     hides. -->
+<rml>
+<head>
+	<title>MIDI Remote Mapping Assistant</title>
+	<style>
+		body
+		{
+			position: absolute;
+			left: 0;
+			top: 0;
+			right: 0;
+			bottom: 0;
+		}
+
+		.hidden
+		{
+			display: none;
+		}
+
+		#mapping-assistant
+		{
+			position: absolute;
+			left: 0;
+			top: 0;
+			right: 0;
+			bottom: 0;
+			display: flex;
+		}
+
+		.mapping-main
+		{
+			display: flex;
+			flex-direction: column;
+			flex: 1 1 0;
+			min-width: 0;
+		}
+
+		.mapping-row
+		{
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: 6dp;
+			padding: 4dp 6dp;
+			flex-shrink: 0;
+		}
+
+		.mapping-choice
+		{
+			display: flex;
+			align-items: center;
+			gap: 6dp;
+			flex: 1 1 200dp;
+			min-width: 0;
+		}
+
+		.mapping-chosen
+		{
+			flex: 1 1 0;
+			min-width: 0;
+			overflow: hidden;
+			white-space: nowrap;
+			text-overflow: ellipsis;
+		}
+
+		#mapping-message
+		{
+			flex-shrink: 0;
+			padding: 0 6dp 4dp 6dp;
+		}
+
+		#mapping-surface
+		{
+			flex: 1 1 0;
+			min-height: 60dp;
+			overflow: hidden;
+		}
+
+		#mapping-surface-name
+		{
+			flex: 1 1 0;
+			min-width: 0;
+			overflow: hidden;
+			white-space: nowrap;
+			text-overflow: ellipsis;
+		}
+
+		.mapping-row select
+		{
+			width: 160dp;
+		}
+
+		.mapping-mappings
+		{
+			display: flex;
+			flex: 1 1 0;
+			min-height: 0;
+		}
+
+		#mapping-list
+		{
+			flex: 1 1 0;
+			min-width: 0;
+			height: 100%;
+			box-sizing: border-box;
+		}
+
+		#mapping-list td
+		{
+			overflow: hidden;
+			white-space: nowrap;
+			text-overflow: ellipsis;
+		}
+
+		#mapping-list .column-control
+		{
+			width: 25%;
+		}
+
+		#mapping-list .column-function
+		{
+			width: 35%;
+		}
+
+		#mapping-list .column-type
+		{
+			width: 22%;
+		}
+
+		.mapping-details
+		{
+			width: 230dp;
+			flex-shrink: 0;
+			overflow-y: auto;
+			padding: 4dp 6dp;
+		}
+
+		.mapping-field
+		{
+			display: flex;
+			align-items: center;
+			gap: 4dp;
+			min-height: 24dp;
+		}
+
+		.mapping-field label
+		{
+			flex: 0 0 84dp;
+		}
+
+		.mapping-field select, .mapping-field valuefield
+		{
+			flex: 1 1 0;
+			min-width: 0;
+		}
+
+		.mapping-details button
+		{
+			margin-top: 4dp;
+		}
+
+		#mapping-functions
+		{
+			display: flex;
+			flex-direction: column;
+			width: 300dp;
+			flex-shrink: 0;
+		}
+
+		#mapping-functions.hidden
+		{
+			display: none;
+		}
+
+		#mapping-search
+		{
+			flex: 1 1 0;
+			min-width: 0;
+		}
+
+		#mapping-function-list
+		{
+			flex: 1 1 0;
+			min-height: 0;
+		}
+	</style>
+</head>
+<body data-i18n-help="help.mappingAssistant.window" data-i18n-document-title="mappingAssistant.title" help-link="controller-surfaces.md">
+	<div id="mapping-assistant">
+		<div class="mapping-main">
+			<div class="mapping-row">
+				<div class="mapping-choice" data-i18n-help="help.mappingAssistant.control">
+					<label data-i18n="mappingAssistant.control"/>
+					<span id="mapping-control" class="mapping-chosen" data-i18n-user=""/>
+					<button id="mapping-bypass-control" class="toggle text" type="toggle" data-i18n="mappingAssistant.bypass"
+						data-i18n-title="mappingAssistant.bypassControl" data-i18n-help="help.mappingAssistant.bypassControl"/>
+				</div>
+				<div class="mapping-choice" data-i18n-help="help.mappingAssistant.function">
+					<label data-i18n="mappingAssistant.function"/>
+					<span id="mapping-function" class="mapping-chosen" data-i18n-user=""/>
+					<button id="mapping-bypass-function" class="toggle text" type="toggle" data-i18n="mappingAssistant.bypass"
+						data-i18n-title="mappingAssistant.bypassFunction" data-i18n-help="help.mappingAssistant.bypassFunction"/>
+				</div>
+				<button id="mapping-apply" class="primary" disabled data-i18n="mappingAssistant.apply"
+					data-i18n-help="help.mappingAssistant.apply"/>
+				<button id="mapping-reset" disabled data-i18n="mappingAssistant.reset"
+					data-i18n-help="help.mappingAssistant.reset"/>
+				<button id="mapping-browser" class="toggle text" type="toggle" checked data-i18n="mappingAssistant.browser"
+					data-i18n-title="mappingAssistant.showBrowser" data-i18n-help="help.mappingAssistant.browser"/>
+			</div>
+			<div id="mapping-message" class="text-small" data-i18n-user=""/>
+			<div id="mapping-surface" data-i18n-help="help.mappingAssistant.surface">
+				<div class="midi-surface-canvas hidden"/>
+				<div id="mapping-empty" class="midi-empty" data-i18n="midiRemote.noSurfaces"/>
+			</div>
+			<div class="mapping-row">
+				<span id="mapping-surface-name" class="text-label" data-i18n-user=""/>
+				<button id="mapping-zoom-out" data-i18n-title="midiRemote.zoomOut" data-i18n-help="help.midiRemote.zoom">-</button>
+				<button id="mapping-zoom-in" data-i18n-title="midiRemote.zoomIn" data-i18n-help="help.midiRemote.zoom">+</button>
+				<button id="mapping-zoom-fit" data-i18n-title="midiRemote.zoomFit" data-i18n="midiRemote.fitShort" data-i18n-help="help.midiRemote.zoom"/>
+			</div>
+			<div class="mapping-row" data-i18n-help="help.mappingAssistant.page">
+				<label data-i18n="midiRemote.mappingPage"/>
+				<select id="mapping-page" data-i18n-title="midiRemote.mappingPage"/>
+				<button id="mapping-page-settings" menu="mapping-page-menu" class="icon-only"
+					data-i18n-title="mappingAssistant.pageSettings"><svg class="icon" src="../icons/general-settings.svg"/></button>
+				<button id="mapping-page-add" class="icon-only" data-i18n-title="mappingAssistant.addPage"><svg class="icon" src="../icons/general-add.svg"/></button>
+			</div>
+			<div class="mapping-mappings">
+				<listview id="mapping-list" data-i18n-help="help.mappingAssistant.list">
+					<table>
+						<thead>
+							<tr id="mapping-head"/>
+						</thead>
+						<tbody id="mapping-rows"/>
+					</table>
+				</listview>
+				<div class="mapping-details" data-i18n-help="help.mappingAssistant.configuration">
+					<div id="mapping-configuration-none" data-i18n="mappingAssistant.noMapping"/>
+					<div id="mapping-configuration" class="hidden">
+						<div class="mapping-field"><label data-i18n="mappingAssistant.control"/><span id="mapping-configured-control" class="mapping-chosen" data-i18n-user=""/></div>
+						<div class="mapping-field"><label data-i18n="mappingAssistant.function"/><span id="mapping-configured-function" class="mapping-chosen" data-i18n-user=""/></div>
+						<div id="mapping-parameter-configuration">
+							<div class="mapping-field" data-i18n-help="help.mappingAssistant.mode"><label data-i18n="mappingAssistant.mode"/><select id="mapping-mode"/></div>
+							<div class="mapping-field" data-i18n-help="help.mappingAssistant.focus"><label data-i18n="mappingAssistant.focus"/><select id="mapping-focus"/></div>
+							<div class="mapping-field" data-i18n-help="help.mappingAssistant.range"><label data-i18n="mappingAssistant.minimum"/><valuefield id="mapping-minimum" min="0" max="100" default="0" step="1" decimals="1" unit="%" value="0"/></div>
+							<div class="mapping-field" data-i18n-help="help.mappingAssistant.range"><label data-i18n="mappingAssistant.maximum"/><valuefield id="mapping-maximum" min="0" max="100" default="100" step="1" decimals="1" unit="%" value="100"/></div>
+							<button id="mapping-invert" data-i18n="mappingAssistant.invert" data-i18n-help="help.mappingAssistant.invert"/>
+						</div>
+						<button id="mapping-remove" data-i18n="mappingAssistant.remove" data-i18n-help="help.mappingAssistant.remove"/>
+					</div>
+				</div>
+			</div>
+		</div>
+		<div id="mapping-functions" class="panel" data-i18n-help="help.mappingAssistant.functions">
+			<div class="mapping-row">
+				<input type="text" id="mapping-search" data-i18n-title="mappingAssistant.search"/>
+				<button id="mapping-search-reset" class="icon-only" data-i18n-title="mappingAssistant.resetFilter"><svg class="icon" src="../icons/general-close.svg"/></button>
+				<button id="mapping-expand" class="icon-only" data-i18n-title="keyCommands.expandAll"><svg class="icon" src="../icons/general-add.svg"/></button>
+				<button id="mapping-collapse" class="icon-only" data-i18n-title="keyCommands.collapseAll"><svg class="icon" src="../icons/general-remove.svg"/></button>
+			</div>
+			<listview id="mapping-function-list"/>
+		</div>
+	</div>
+	<menu id="mapping-page-menu">
+		<menuitem id="mapping-page-delete" data-i18n="mappingAssistant.deletePage"/>
+		<menuitem id="mapping-page-rename" data-i18n="mappingAssistant.renamePage"/>
+		<menuitem id="mapping-page-duplicate" data-i18n="mappingAssistant.duplicatePage"/>
+	</menu>
+</body>
+</rml>

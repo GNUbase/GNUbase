@@ -38,6 +38,29 @@ namespace gnubase::engine::dsp
 		}
 	};
 
+	// A point of a formant map (#183): from the target frame on, the formant envelope is shifted by semitones, on top
+	// of the algorithm's own formant shift. The reader starts over at a point that doesn't glide.
+	struct FormantPoint
+	{
+		double target = 0.0;
+		double semitones = 0.0;
+
+		bool operator==(const FormantPoint& other) const
+		{
+			return target == other.target && semitones == other.semitones;
+		}
+	};
+
+	// A point of a gain map (#183): the linear gain at the target frame, interpolated between points; before the
+	// first it is the first's and after the last the last's.
+	struct GainPoint
+	{
+		double target = 0.0;
+		double gain = 1.0;
+
+		bool operator==(const GainPoint& other) const { return target == other.target && gain == other.gain; }
+	};
+
 	// The target of a source frame, and the source frame at a target: linear between points, the end segments' slopes
 	// beyond them.
 	double warpTarget(const std::vector<WarpPoint>& map, double source);
@@ -59,7 +82,8 @@ namespace gnubase::engine::dsp
 	public:
 		// Throws std::invalid_argument for a map with fewer than two points or a file the stretcher can't take.
 		WarpReader(std::unique_ptr<AudioFileReader> source, std::vector<WarpPoint> map,
-			const StretchAlgorithm& algorithm, const std::vector<PitchPoint>& pitch = {}, time::Samples tail = 0);
+			const StretchAlgorithm& algorithm, const std::vector<PitchPoint>& pitch = {}, time::Samples tail = 0,
+			const std::vector<FormantPoint>& formants = {}, const std::vector<GainPoint>& gains = {});
 		~WarpReader() override;
 		WarpReader(const WarpReader&) = delete;
 		WarpReader& operator=(const WarpReader&) = delete;
@@ -79,6 +103,8 @@ namespace gnubase::engine::dsp
 		size_t pull(float* buffer, size_t frames);
 		// Fades frames output frames at buffer in over the run that the last restart ended, as far as the fade goes.
 		void fadeIn(float* buffer, size_t frames);
+		// Applies the gain map to the frames of buffer, starting at target frame first.
+		void applyGain(float* buffer, size_t frames, time::Samples first) const;
 		// The ratio of a segment of the map.
 		double ratio(size_t segment) const;
 
@@ -92,6 +118,9 @@ namespace gnubase::engine::dsp
 		};
 		std::vector<Shift> m_pitch; // the pitch map
 		size_t m_nextPitch = 0;     // its next point after the pitch set
+		double m_baseFormant = 0.0; // the algorithm's own formant shift
+		std::vector<FormantPoint> m_formants;
+		std::vector<GainPoint> m_gains;
 		std::unique_ptr<TimeStretcher> m_stretcher;
 		std::vector<float> m_interleaved;
 		std::vector<std::vector<float>> m_planar;
