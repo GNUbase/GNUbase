@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-#include "engine/document/channelformat.h"
-#include "engine/document/surroundpan.h"
-#include "engine/time/tempomap.h"
+#include "engine/document/document.h"
 
 #include <string>
 #include <vector>
@@ -45,6 +43,7 @@ namespace gnubase::engine::adm
 		std::string programme;
 		Bed bed;
 		std::vector<Object> objects;
+		AdmTrimDownmix trimDownmix;
 		double sampleRate = 48000.0;
 		int bits = 24;
 		time::Samples frames = 0;

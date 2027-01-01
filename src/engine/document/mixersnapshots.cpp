@@ -114,6 +114,7 @@ namespace gnubase::engine
 				to.gate = from.gate;
 				to.compressor = from.compressor;
 				to.limiter = from.limiter;
+				to.modules = from.modules;
 			}
 		}
 

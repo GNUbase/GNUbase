@@ -394,6 +394,17 @@ namespace gnubase::engine
 	{
 		std::array<ParameterRamp, 3> pan;
 		std::array<ParameterRamp, g_pannerFieldCount> surround;
+		// The destination speakers' states that the gains were last worked out for, and the gains themselves: a
+		// change of the states comes with the graph that it builds, and glides there over g_faderSmoothing frames
+		// (reference manual p. 829), so both are kept across rebuilds as the channel's fader keeps them.
+		SpeakerStates states;
+		bool statesPrimed = false;
+		SurroundGains gains{};
+		SurroundGains gainStart{};
+		SurroundGains gainTarget{};
+		uint32_t gainRampLength = 0;
+		uint32_t gainRampDone = 0;
+		bool gainsPrimed = false;
 	};
 
 	class PreFaderTap;
@@ -452,7 +463,10 @@ namespace gnubase::engine
 		uint8_t m_objectZones = g_objectZonesAll;             // the Object Mode's settings (p. 854), from g_stripEvents
 		bool m_speakerSnap = false;
 		double m_objectSize = 0.0;
-		// While Object Mode is on, changes to the surround gains glide over g_faderSmoothing frames.
+		// The destination speakers' states that the gains were last worked out for: while Object Mode is on and when
+		// they change, the gains glide over g_faderSmoothing frames (reference manual pp. 829, 854).
+		SpeakerStates m_states;
+		bool m_statesPrimed = false;
 		SurroundGains m_gains{};
 		SurroundGains m_gainStart{};
 		SurroundGains m_gainTarget{};
@@ -913,8 +927,9 @@ namespace gnubase::engine
 		void muteMidi(graph::EventBuffer& out, const graph::TransportBlock& transport) noexcept;
 		// A MIDI track's meter: the velocity of the loudest note that sounds, frame by frame, 127 as 1.
 		void meterMidi(const graph::ProcessContext& context) noexcept;
-		// The MIDI activity of what the instrument played in the block (ChannelState::midiActivity).
-		void noteMidiActivity(const graph::EventBuffer& played, uint32_t frames) noexcept;
+		// The MIDI activity of what the instrument played in the block (ChannelState::midiActivity). With meters, a
+		// block that runs ahead: the value goes there to publish when the block plays (#3209).
+		void noteMidiActivity(const graph::EventBuffer& played, uint32_t frames, MeterPublication* meters) noexcept;
 		std::shared_ptr<ChannelState> m_state;
 		std::shared_ptr<const InstrumentChannel> m_instrument; // see playsInstrument
 		std::shared_ptr<graph::Processor> m_source;
@@ -1092,7 +1107,7 @@ namespace gnubase::engine
 
 		void process(const graph::ProcessContext& context) noexcept override
 		{
-			m_state->meter.process(context.audio, context.channels, context.frames, m_sampleRate);
+			m_state->meter.process(context.audio, context.channels, context.frames, m_sampleRate, context.meters);
 		}
 
 	protected:

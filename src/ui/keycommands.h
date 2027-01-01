@@ -123,6 +123,9 @@ namespace gnubase::ui
 		// What the command does: the description of the UI's or the engine's command, empty for one it doesn't know.
 		std::string description(const std::string& command) const;
 
+		// Whether the command is one of the engine's, not of the UI's own.
+		bool isEngineCommand(const std::string& command) const { return m_engineCommands.count(command) != 0; }
+
 		// The keys bound to the command with these parameters, in every zone, as the platform writes them, e.g. for a
 		// menu item.
 		std::vector<std::string> keysFor(

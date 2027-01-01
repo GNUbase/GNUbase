@@ -71,33 +71,43 @@ namespace
 		return {0, -1, ProcessMode::Realtime, nullptr, 0, nullptr, 0, in, out, nullptr, 0};
 	}
 
-	// Processes a plugin with one stereo input and output, the way the engine's plugin slot will.
+	// Processes a plugin with one or more stereo inputs and a stereo output, the way the engine's plugin slot will,
+	// a side-chain input holding what fill() puts into it.
 	class Runner
 	{
 	public:
 		explicit Runner(Plugin& plugin, uint32_t inputs = 1)
-			: m_plugin(plugin), m_in(size_t{2} * g_frames), m_out(size_t{2} * g_frames), m_inputs(inputs)
+			: m_plugin(plugin), m_in(size_t{2} * g_frames * inputs), m_out(size_t{2} * g_frames), m_inputs(inputs)
 		{
-			for (uint32_t c = 0; c < 2; ++c)
-			{
+			for (uint32_t c = 0; c < 2 * inputs; ++c)
 				m_inPointers.push_back(m_in.data() + (static_cast<size_t>(c) * g_frames));
+			for (uint32_t c = 0; c < 2; ++c)
 				m_outPointers.push_back(m_out.data() + (static_cast<size_t>(c) * g_frames));
-			}
 			m_transport.transport.flags = Transport::Playing | Transport::TempoValid;
 		}
 
-		void fill(float value) { std::fill(m_in.begin(), m_in.end(), value); }
+		// Fills one input, the main one unless input says otherwise.
+		void fill(float value, uint32_t input = 0)
+		{
+			for (uint32_t c = 0; c < 2; ++c)
+			{
+				float* const channel = m_inPointers[(2 * input) + c];
+				std::fill(channel, channel + g_frames, value);
+			}
+		}
 		void add(const Event& event) { REQUIRE(m_events.push(event)); }
 
 		// One block; returns the output, channel after channel.
 		std::vector<float> process(ProcessStatus expected = ProcessStatus::Continue)
 		{
-			const AudioBuffer input{m_inPointers.data(), 2, 0};
+			std::vector<AudioBuffer> inputs(m_inputs);
+			for (uint32_t input = 0; input < m_inputs; ++input)
+				inputs[input] = {m_inPointers.data() + (static_cast<size_t>(input) * 2), 2, 0};
 			AudioBuffer output{m_outPointers.data(), 2, 0};
 			Process process = blockWith(m_events, m_eventsOut);
 			process.frames = g_frames;
 			process.steadyTime = m_steadyTime;
-			process.audioInputs = &input;
+			process.audioInputs = inputs.data();
 			process.audioInputCount = m_inputs;
 			process.audioOutputs = &output;
 			process.audioOutputCount = 1;
@@ -246,8 +256,11 @@ TEST_CASE("a built-in effect's side-chain input is a port its plugin switches an
 	CHECK(extension<AudioPorts>(*gain)->audioPortCount(true) == 1);
 	CHECK(extension<AudioPortsActivation>(*gain) == nullptr);
 
-	// The compressor and the gate each have a side-chain input after their main input.
-	for (const char* id : {"builtin:compressor", "builtin:gate"})
+	// The compressor, the delay, the gate and the modulation effects with one (not the chopper) each have a
+	// side-chain input after their main input.
+	for (const char* id :
+		{"builtin:autoPan", "builtin:chorus", "builtin:compressor", "builtin:delay", "builtin:flanger", "builtin:gate",
+			"builtin:phaser", "builtin:tremolo", "builtin:twoStageChorus", "builtin:vibrato"})
 	{
 		const std::unique_ptr<Plugin> plugin = factory.create(id, host);
 		REQUIRE(plugin);
@@ -936,7 +949,7 @@ TEST_CASE("the mixing effects are built-in plugins with their latency, tail and 
 		CHECK_THAT(static_cast<double>(extension<Tail>(*reverb)->tail()), WithinAbs(3.02 * g_sampleRate, 1.0));
 
 		const std::unique_ptr<Plugin> delay = createActive(factory, "builtin:delay", host);
-		Runner runner(*delay);
+		Runner runner(*delay, 2); // its side-chain input
 		runner.add(paramValue(0, engine::dsp::Delay::Feedback, 100.0));
 		runner.process();
 		CHECK(extension<Tail>(*delay)->tail() == g_infiniteTail);
@@ -983,7 +996,7 @@ TEST_CASE("the mixing effects are built-in plugins with their latency, tail and 
 	{
 		using engine::dsp::Delay;
 		const std::unique_ptr<Plugin> plugin = createActive(factory, "builtin:delay", host);
-		Runner runner(*plugin);
+		Runner runner(*plugin, 2); // its side-chain input, which stays silent here
 		const std::shared_ptr<engine::graph::Processor> processor = engine::processors::createBuiltin("delay");
 		processor->prepareFor(g_sampleRate, g_frames);
 		std::vector<float> samples(size_t{2} * g_frames);

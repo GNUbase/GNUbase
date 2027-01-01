@@ -68,6 +68,8 @@ namespace gnubase::engine
 		std::vector<dsp::WarpPoint> warp;
 		dsp::StretchAlgorithm algorithm;
 		std::vector<dsp::PitchPoint> pitch;
+		std::vector<dsp::FormantPoint> formants;
+		std::vector<dsp::GainPoint> gains;
 	};
 
 	// A clip of the project: its media file (an id of RenderSnapshot::media) and its fades, for auditioning it on its
@@ -138,6 +140,8 @@ namespace gnubase::engine
 		time::Samples partEnd = std::numeric_limits<time::Samples>::max();
 		// In event.bounce's render, which has only the events bounced: where it plays among all of its track's.
 		std::optional<RenderPlace> place = std::nullopt;
+		// A repeat of an editor's Independent Track Loop (#146): it doesn't make the project any longer.
+		bool repeated = false;
 	};
 
 	struct RenderNoteRoll

@@ -178,6 +178,10 @@
 	{
 		background-color: #2e4246;
 	}
+	.remote-inspector-section.selected, .remote-switch.selected
+	{
+		background-color: #2e4246;
+	}
 	listview thead td.sorted
 	{
 		color: #5ea7b3;

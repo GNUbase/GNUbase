@@ -120,6 +120,8 @@ TEST_CASE("the info line and its setup pane have no untranslated text in pseudo 
 			.get<uint64_t>();
 	const auto showsEvents = [&window]
 	{ return !window.hasClass("#info-line", "empty") && !window.hasClass("#info-line", "markers"); };
+	// The display drops a selected part that its project doesn't have yet.
+	REQUIRE(window.app.waitUntil([&window] { return window.display.project().at("midiParts").size() == 1; }));
 	window.display.select({part});
 	REQUIRE(window.app.waitUntil(showsEvents));
 	window.audit("#info-line");

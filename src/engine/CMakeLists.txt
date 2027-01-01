@@ -316,6 +316,7 @@ add_library(gnubase-engine STATIC
 	audio/ltcreader.cpp audio/ltcreader.h
 	audio/metercommands.cpp
 	audio/meters.cpp audio/meters.h
+	audio/midifilter.cpp audio/midifilter.h
 	audio/midiports.cpp audio/midiports.h
 	audio/midiportsdevices.cpp
 	audio/miditap.cpp audio/miditap.h
@@ -392,6 +393,7 @@ add_library(gnubase-engine STATIC
 	document/offlineprocessing.cpp document/offlineprocessing.h
 	document/omfcommands.cpp document/omfcommands.h
 	document/parameters.cpp
+	document/performancecommands.cpp document/performancecommands.h
 	document/pitchsegments.cpp document/pitchsegments.h
 	document/pool.cpp
 	document/poolfiles.cpp
@@ -408,6 +410,7 @@ add_library(gnubase-engine STATIC
 	document/signature.cpp
 	document/snap.cpp document/snap.h
 	document/stripparameters.cpp document/stripparameters.h
+	document/strippresets.cpp document/strippresets.h
 	document/surroundpan.cpp document/surroundpan.h
 	document/tempo.cpp
 	document/timewarp.cpp document/timewarp.h
@@ -431,6 +434,7 @@ add_library(gnubase-engine STATIC
 	dsp/equalizer.cpp dsp/equalizer.h
 	dsp/reverb.cpp dsp/reverb.h
 	dsp/spectralstretch.cpp dsp/spectralstretch.h
+	dsp/stripmodules.cpp dsp/stripmodules.h
 	dsp/timestretch.cpp dsp/timestretch.h
 	dsp/warp.cpp dsp/warp.h
 	engine.cpp engine.h
@@ -457,6 +461,7 @@ add_library(gnubase-engine STATIC
 	midi/controllerlanes.cpp midi/controllerlanes.h
 	midi/controllernames.cpp midi/controllernames.h
 	midi/controllersurfaces.cpp midi/controllersurfaces.h
+	midi/devicebitmaps.cpp midi/devicebitmaps.h
 	midi/deviceparameters.cpp midi/deviceparameters.h
 	midi/devices.cpp midi/devices.h
 	midi/drummaps.cpp midi/drummaps.h
@@ -483,6 +488,7 @@ add_library(gnubase-engine STATIC
 	midi/quantizecommands.cpp midi/quantizecommands.h
 	midi/quantizesettings.cpp midi/quantizesettings.h
 	midi/remotecontroleditor.cpp midi/remotecontroleditor.h
+	midi/ruleposition.cpp midi/ruleposition.h
 	midi/trackchannel.h
 	midi/trackloop.cpp midi/trackloop.h
 	midifile/midiconvert.cpp midifile/midiconvert.h
@@ -508,6 +514,7 @@ add_library(gnubase-engine STATIC
 	processors/gainpan.cpp processors/gainpan.h
 	processors/generators.cpp processors/generators.h
 	processors/midieffects.cpp processors/midieffects.h
+	processors/modulation.cpp processors/modulation.h
 	processors/sampler.cpp processors/sampler.h
 	processors/testsynth.cpp processors/testsynth.h
 	rulepresets.h

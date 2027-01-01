@@ -447,6 +447,7 @@ TEST_CASE("an embedded editor opens in an X11 frame window of its host process",
 	// The window manager keeps it in front of GNUbase's window and doesn't give it the focus when it shows.
 	CHECK(f.x.transientFor(frame) == f.engineWindow);
 	CHECK(f.x.values(frame, "_NET_WM_USER_TIME") == std::vector<unsigned long>{0});
+	CHECK(f.x.values(frame, "_NET_WM_STATE") == std::vector<unsigned long>{f.x.atom("_NET_WM_STATE_SKIP_TASKBAR")});
 	CHECK(f.x.values(frame, "WM_PROTOCOLS") == std::vector<unsigned long>{f.x.atom("WM_DELETE_WINDOW")});
 	// Tests' frames don't show on a monitor, whatever a window manager would do with them.
 	const auto state = f.x.state(frame);
@@ -797,6 +798,22 @@ TEST_CASE("a CLAP editor opens embedded in an X11 frame window", "[integration]"
 	CHECK(f.x.shows(frame));
 	CHECK(f.x.size(frame) == f.editorSize());
 	CHECK(f.x.transientFor(frame) == f.engineWindow);
+	f.gui->guiDestroy();
+	CHECK(f.x.state(frame) == nullptr);
+}
+
+TEST_CASE("an LV2 editor opens embedded in an X11 frame window", "[integration]")
+{
+	Fixture f("lv2:urn:gnubase:test:effect", GNUBASE_LV2_ADAPTERTEST);
+	REQUIRE(f.gui->guiIsApiSupported(plugin::WindowApi::X11, false));
+	const Window frame = f.open();
+	CHECK(f.x.shows(frame));
+	CHECK(eventually([&] { return f.x.size(frame) == Size(320, 200); }));
+	CHECK(f.x.transientFor(frame) == f.engineWindow);
+	REQUIRE(f.gui->guiHide());
+	CHECK(eventually([&] { return !f.x.shows(frame); }));
+	REQUIRE(f.gui->guiShow());
+	CHECK(eventually([&] { return f.x.shows(frame); }));
 	f.gui->guiDestroy();
 	CHECK(f.x.state(frame) == nullptr);
 }

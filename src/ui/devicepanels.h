@@ -93,6 +93,12 @@ namespace gnubase::ui
 		// By value: the panel is one of those that panels holds, which a subpanel adds to.
 		void collectPanels(const engine::Json& device, ShownPanel panel, std::vector<ShownPanel>& panels,
 			std::vector<std::string>& path);
+		// The pictures that the panels have as their background (MIDI Devices p. 12): asked again when the devices'
+		// panels change, as a picture comes in with them.
+		void readPictures();
+		// The picture that a panel has as its background, as RML, behind its objects; nothing for a panel without
+		// one, or whose picture the folder no longer has.
+		std::string bitmapRml(const engine::Json& panel) const;
 		void fill(Section& section);
 		void fillValues(const Section& section);
 		void fillAll(const std::string& device = {}); // of every device when empty
@@ -108,6 +114,9 @@ namespace gnubase::ui
 		// midiDevice.panelValues by device and by the node whose view of the panels it is (empty for each panel's own
 		// node), for the views that a section shows.
 		std::map<std::string, std::map<std::string, engine::Json>> m_values;
+		// The pictures that the panels have as their background, by the name each has in the folder they are kept
+		// in (MIDI Devices p. 12), with the path that shows it.
+		std::map<std::string, std::string> m_pictures;
 		bool m_devicesKnown = false;
 		bool m_shownKnown = false;
 		bool m_filling = false; // while setting values, whose changes aren't the user's

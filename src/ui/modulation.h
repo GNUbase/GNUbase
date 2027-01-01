@@ -68,9 +68,10 @@ namespace gnubase::ui
 		Subscription m_touched; // automation.touched
 	};
 
-	// The item Assign to Modulator: <track name> of a parameter's context menu (p. 1072): Add Modulator with the types,
-	// which adds one that is connected to the parameter, and Modulator with those the track has. It appends itself to
-	// the menu; use it on the UI thread, and the binding and the strings must outlive it.
+	// The items that every parameter's context menu has: Assign to Modulator: <track name> (p. 1072), with Add
+	// Modulator and its types, which adds one that is connected to the parameter, and Modulator with those the track
+	// has, and Pick for MIDI Remote Mapping (p. 1022), which sends controllerSurface.pick. It appends them to the menu;
+	// use it on the UI thread, and the binding and the strings must outlive it.
 	class ModulatorMenu final : private Rml::EventListener
 	{
 	public:
@@ -82,7 +83,7 @@ namespace gnubase::ui
 		ModulatorMenu& operator=(ModulatorMenu&&) = delete;
 
 		// Before the menu opens, or as it does: the parameter that was clicked, on the track's channel, or null for
-		// something else, which hides the item.
+		// something else, which hides the items. A parameter that no modulator can move has only the second one.
 		void show(uint64_t track, const std::string& trackName, const engine::Json& target);
 
 	private:
@@ -92,6 +93,7 @@ namespace gnubase::ui
 		EngineBinding& m_binding;
 		const StringTable& m_strings;
 		Rml::ObserverPtr<Rml::Element> m_item;
+		Rml::ObserverPtr<Rml::Element> m_pick; // Pick for MIDI Remote Mapping
 		uint64_t m_track = 0;
 		engine::Json m_target;
 		engine::Json m_types = engine::Json::array();

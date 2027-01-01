@@ -24,11 +24,53 @@ namespace gnubase::ui
 
 	namespace
 	{
-		// The Part Editing Mode pane's options (reference manual pp. 1142-1143), as editor.set names them.
+		// The Part Editing Mode pane's options (reference manual pp. 1142-1143), as editor.set names them, with the ids
+		// of their text in the table (#52).
 		constexpr std::array<std::pair<const char*, const char*>, 3> g_editingModes = {{
-			{"allParts", "All Parts"},
-			{"activePart", "Active Part"},
-			{"activeTrack", "All Parts on Active Track"},
+			{"allParts", "midiEditor.allParts"},
+			{"activePart", "midiEditor.activePart"},
+			{"activeTrack", "midiEditor.allPartsOnActiveTrack"},
+		}};
+
+		// A chord type of the Chord Editing section (p. 1216): the engine's name of it, as note.voicing takes it, and
+		// the ids of the button's symbol and of its name in words (#52).
+		struct ChordText
+		{
+			const char* name;
+			const char* symbolId;
+			const char* tipId;
+		};
+
+		constexpr std::array<ChordText, 12> g_chordTexts = {{
+			{"major", "midiEditor.chordMajor", "midiEditor.chordMajorTip"},
+			{"minor", "midiEditor.chordMinor", "midiEditor.chordMinorTip"},
+			{"diminished", "midiEditor.chordDiminished", "midiEditor.chordDiminishedTip"},
+			{"augmented", "midiEditor.chordAugmented", "midiEditor.chordAugmentedTip"},
+			{"sus2", "midiEditor.chordSus2", "midiEditor.chordSus2Tip"},
+			{"sus4", "midiEditor.chordSus4", "midiEditor.chordSus4Tip"},
+			{"major7", "midiEditor.chordMajor7", "midiEditor.chordMajor7Tip"},
+			{"minor7", "midiEditor.chordMinor7", "midiEditor.chordMinor7Tip"},
+			{"dominant7", "midiEditor.chordDominant7", "midiEditor.chordDominant7Tip"},
+			{"halfDiminished7", "midiEditor.chordHalfDiminished7", "midiEditor.chordHalfDiminished7Tip"},
+			{"diminished7", "midiEditor.chordDiminished7", "midiEditor.chordDiminished7Tip"},
+			{"minorMajor7", "midiEditor.chordMinorMajor7", "midiEditor.chordMinorMajor7Tip"},
+		}};
+
+		const ChordText* chordTypeText(const std::string& name)
+		{
+			for (const ChordText& text : g_chordTexts)
+				if (name == text.name)
+					return &text;
+			return nullptr;
+		}
+
+		// The chord editing's voicing buttons (p. 1216): the name note.voicing takes, and the id of its text (#52).
+		constexpr std::array<std::pair<const char*, const char*>, 5> g_voicings = {{
+			{"invertUp", "midiEditor.voicingInvertUp"},
+			{"invertDown", "midiEditor.voicingInvertDown"},
+			{"drop2", "midiEditor.voicingDrop2"},
+			{"drop3", "midiEditor.voicingDrop3"},
+			{"drop24", "midiEditor.voicingDrop24"},
 		}};
 
 		constexpr std::array<Rml::EventId, 2> g_events = {Rml::EventId::Click, Rml::EventId::Dblclick};
@@ -36,6 +78,13 @@ namespace gnubase::ui
 		std::string encode(const std::string& text)
 		{
 			return Rml::StringUtilities::EncodeRml(text);
+		}
+
+		// Text that the user wrote, such as a part's or a track's name: marked as user data, which the audit of the
+		// text skips, as it asks for the table's text only (#52).
+		std::string userText(const std::string& text)
+		{
+			return R"(<span data-i18n-user="">)" + encode(text) + "</span>";
 		}
 
 		std::string attribute(const Rml::Element& element, const char* name)
@@ -98,20 +147,29 @@ namespace gnubase::ui
 		if (m_part == EditorPart::Editor)
 		{
 			// The toolbar (reference manual pp. 1142-1153, 1194-1196). Its menus go into the body, so that no zone
-			// clips them.
+			// clips them. Its text comes from the table (#52), also the buttons' tooltips.
 			const bool window = m_name == "window";
-			root.SetInnerRML(R"(<div class="midi-editor" editor=")" + m_name +
+			const auto text = [this](const char* id) { return encode(m_strings.text(id)); };
+			root.SetInnerRML(std::string(R"(<div class="midi-editor" editor=")") + m_name +
 				R"("><div class="toolbar midi-editor-toolbar" data-i18n-help="help.midiEditor.toolbar">)"
-				R"x(<button id="editor-keep-contents" title="Keep Editor Contents (Don't follow Project window event )x"
-				R"x(selection)">Keep Editor Contents</button>)x"
-				R"(<button id="editor-editing-mode" menu="editor-editing-mode-menu" title="Part Editing Mode">)"
-				R"(Part Editing Mode</button>)"
-				R"(<button id="editor-active-part" menu="editor-active-part-menu" title="Activate Part for Editing"/>)"
-				R"(<button id="editor-part-borders" title="Show Part Borders">Part Borders</button>)"
+				R"(<button id="editor-keep-contents" title=")" +
+				text("midiEditor.keepContentsTip") + R"(">)" + text("midiEditor.keepContents") +
+				R"(</button>)"
+				R"(<button id="editor-editing-mode" menu="editor-editing-mode-menu" title=")" +
+				text("midiEditor.editingMode") + R"(">)" + text("midiEditor.editingMode") +
+				R"(</button>)"
+				R"(<button id="editor-active-part" menu="editor-active-part-menu" title=")" +
+				text("midiEditor.activePartTip") +
+				R"("/>)"
+				R"(<button id="editor-part-borders" title=")" +
+				text("midiEditor.partBordersTip") + R"(">)" + text("midiEditor.partBorders") +
+				R"(</button>)"
 				R"(<div class="spacer"/>)" +
-				(window ? R"(<button id="editor-move" title="Open in Lower Zone">Open in Lower Zone</button>)"
-						: R"(<button id="editor-move" title="Open in Separate Window">Open in Separate Window</button>)") +
-				R"(</div>)" + (window ? R"(<div class="editor-global-tracks"/>)" : "") + R"(</div>)");
+				(window ? R"(<button id="editor-move" title=")" + text("midiEditor.openInLowerZone") + R"(">)" +
+							text("midiEditor.openInLowerZone")
+						: R"(<button id="editor-move" title=")" + text("midiEditor.openInWindow") + R"(">)" +
+							text("midiEditor.openInWindow")) +
+				R"(</button></div>)" + (window ? R"(<div class="editor-global-tracks"/>)" : "") + R"(</div>)");
 			localize(root, m_strings); // the toolbar's help text (#1869)
 			showContent();
 			Rml::ElementDocument* document = root.GetOwnerDocument();
@@ -140,23 +198,32 @@ namespace gnubase::ui
 			// 4-note chord buttons, Inversions and Drop Notes. The editor window's inspector (GlobalTracks) has the
 			// Global Tracks section above it (pp. 1144-1146); the lower zone editor doesn't (p. 1144), so the
 			// project window's left zone's Editor tab (EditorInspector, pp. 77, 1200) has only this one.
+			const auto text = [this](const char* id) { return encode(m_strings.text(id)); };
 			std::string chords;
 			for (const engine::midi::ChordType& type : engine::midi::chordTypes())
+			{
+				// A type that the table doesn't name yet keeps its button, with the engine's name and suffix where the
+				// symbol and the tooltip go, so that the missing text shows instead of the button quietly going.
+				const ChordText* found = chordTypeText(type.name);
+				const std::string suffix = type.suffix;
+				const std::string engine = type.name + (suffix.empty() ? std::string() : " (" + suffix + ")");
 				chords += std::string(R"(<button class="editor-chord" chord=")") + type.name + R"(" title=")" +
-					type.name + R"(">)" + (type.suffix[0] == 0 ? "Maj" : type.suffix) + "</button>";
+					(found != nullptr ? text(found->tipId) : encode(engine)) + R"(">)" +
+					(found != nullptr ? text(found->symbolId) : encode(engine)) + "</button>";
+			}
 			std::string voicings;
-			for (const auto& [voicing, label] : std::vector<std::pair<const char*, const char*>>{
-					 {"invertUp", "Inversion Up"}, {"invertDown", "Inversion Down"}, {"drop2", "Drop 2"},
-					 {"drop3", "Drop 3"}, {"drop24", "Drop 2 + 4"}})
-				voicings += std::string(R"(<button class="editor-voicing" voicing=")") + voicing + R"(">)" + label +
-					"</button>";
+			for (const auto& [voicing, labelId] : g_voicings)
+				voicings += std::string(R"(<button class="editor-voicing" voicing=")") + voicing + R"(">)" +
+					text(labelId) + "</button>";
 			const std::string chordEditing =
-				R"(<div class="editor-chord-editing" data-i18n-help="help.midiEditor.chordEditing"><div class="section-header">Chord Editing</div>)"
-				R"(<div class="editor-chord-type display"/><div class="editor-chords">)" +
-				chords + R"(</div><div class="editor-voicings">)" + voicings + "</div></div>";
+				R"(<div class="editor-chord-editing" data-i18n-help="help.midiEditor.chordEditing"><div class="section-header">)" +
+				text("midiEditor.chordEditing") +
+				R"(</div><div class="editor-chord-type display"/><div class="editor-chords">)" + chords +
+				R"(</div><div class="editor-voicings">)" + voicings + "</div></div>";
 			root.SetInnerRML(m_part == EditorPart::GlobalTracks
-					? R"(<div class="editor-global-tracks-section" data-i18n-help="help.midiEditor.globalTracks"><div class="section-header">Global )"
-					  R"(Tracks</div><div class="editor-global-track-list"/></div>)" +
+					? std::string(
+						  R"(<div class="editor-global-tracks-section" data-i18n-help="help.midiEditor.globalTracks"><div class="section-header">)") +
+						text("midiEditor.globalTracks") + R"(</div><div class="editor-global-track-list"/></div>)" +
 						chordEditing
 					: chordEditing);
 			localize(root, m_strings); // the sections' help texts (#1869)
@@ -383,7 +450,8 @@ namespace gnubase::ui
 			for (const Json& part : projectParts())
 				if (part.at("id") == m_view.at("activePart"))
 					active = part.at("name").get<std::string>();
-			setInner(root->QuerySelector("#editor-active-part"), encode(active.empty() ? "No Part" : active));
+			setInner(root->QuerySelector("#editor-active-part"),
+				active.empty() ? encode(m_strings.text("midiEditor.noPart")) : userText(active));
 			setInner(root->QuerySelector(".editor-global-tracks"), globalTracksRml());
 			showContent();
 			if (m_keys)
@@ -416,7 +484,7 @@ namespace gnubase::ui
 			const bool shows = m_part == EditorPart::GlobalTracks || (content == "key" && !m_view.at("parts").empty());
 			if (Rml::Element* section = root->QuerySelector(".editor-chord-editing"))
 				section->SetClass("empty", !shows);
-			setInner(root->QuerySelector(".editor-chord-type"), shows ? encode(chordName()) : "");
+			setInner(root->QuerySelector(".editor-chord-type"), shows ? chordText() : "");
 		}
 		if (Rml::Context* context = root->GetContext())
 			context->RequestNextUpdate(0);
@@ -516,8 +584,9 @@ namespace gnubase::ui
 			m_keys->setDrumMapSetup(m_drumMapSetup);
 	}
 
-	// The chord the selected notes make, as the Chord Editing section's Chord Type field shows it (p. 1216).
-	std::string MidiEditor::chordName() const
+	// The chord the selected notes make, as the Chord Editing section's Chord Type field shows it (p. 1216): the
+	// chord's name, which is data, No Chord from the table while they make none, and nothing without a selection.
+	std::string MidiEditor::chordText() const
 	{
 		std::vector<int> pitches;
 		for (const Json& selected : m_view.value("selection", Json::array()))
@@ -529,7 +598,7 @@ namespace gnubase::ui
 		if (pitches.empty())
 			return "";
 		const std::optional<engine::midi::Chord> chord = engine::midi::recognizeChord(pitches);
-		return chord ? chord->name() : "No Chord";
+		return chord ? userText(chord->name()) : encode(m_strings.text("midiEditor.noChord"));
 	}
 
 	// A chord type or voicing button: note.voicing on the selected notes of each part, in one undo step.
@@ -563,7 +632,7 @@ namespace gnubase::ui
 				type != "marker" && type != "transpose")
 				continue;
 			const auto trackId = track.at("id").get<uint64_t>();
-			const std::string name = encode(track.at("name").get<std::string>());
+			const std::string name = userText(track.at("name").get<std::string>());
 			if (m_part == EditorPart::GlobalTracks)
 				rml += R"(<button class="editor-global-toggle)" +
 					std::string(contains(shown, trackId) ? " checked" : "") + R"(" track=")" + idText(trackId) +
@@ -660,8 +729,8 @@ namespace gnubase::ui
 				R"(" level=")" + std::to_string(row.level) + R"(">)";
 			rml += R"(<span class="tree-indent"/><span class="tree-toggle"/>)";
 			rml += R"(<button class="editor-visibility-check)" + (row.state.empty() ? "" : " " + row.state) + '"' +
-				(row.disabled ? R"( disabled="")" : "") + R"(/><span class="editor-visibility-name">)" +
-				encode(row.name) + "</span></div>";
+				(row.disabled ? R"( disabled="")" : "") + R"(/><span class="editor-visibility-name" )" +
+				R"(data-i18n-user="">)" + encode(row.name) + "</span></div>";
 		}
 		list.SetInnerRML(rml);
 		// The indents, sized from the levels: folders nest without a limit, which no rule per level covers.
@@ -679,15 +748,17 @@ namespace gnubase::ui
 		if (Rml::Element* menu = m_menus.at(0).get())
 		{
 			std::string rml;
-			for (const auto& [mode, label] : g_editingModes)
+			for (const auto& [mode, labelId] : g_editingModes)
 				rml += std::string(R"(<menuitem type="toggle" editing-mode=")") + mode + '"' +
-					(m_view.at("editingMode") == mode ? R"( checked="")" : "") + ">" + label + "</menuitem>";
+					(m_view.at("editingMode") == mode ? R"( checked="")" : "") + ">" + encode(m_strings.text(labelId)) +
+					"</menuitem>";
 			setInner(menu, rml);
 		}
 		if (Rml::Element* menu = m_menus.at(1).get())
 		{
 			// Under the name of each track, its parts by position (pp. 701, 1143), with a search field above them.
-			std::string rml = R"(<input type="text" class="editor-part-search" placeholder="Search"/>)";
+			std::string rml = std::string(R"(<input type="text" class="editor-part-search" placeholder=")") +
+				encode(m_strings.text("midiEditor.searchParts")) + R"("/>)";
 			uint64_t last = 0;
 			const Json parts = projectParts();
 			for (const Json& id : m_view.at("parts"))
@@ -698,14 +769,15 @@ namespace gnubase::ui
 						if (owner != last)
 						{
 							const Json* found = track(owner);
-							rml += R"(<menuitem class="editor-menu-track" disabled="">)" +
+							rml += R"(<menuitem class="editor-menu-track" disabled="" data-i18n-user="">)" +
 								encode(found != nullptr ? found->at("name").get<std::string>() : "") + "</menuitem>";
 							last = owner;
 						}
 						const std::string name = part.at("name").get<std::string>();
-						rml += R"(<menuitem type="toggle" active-part=")" + id.dump() + R"(" part-name=")" +
-							encode(name) + '"' + (id == m_view.at("activePart") ? R"( checked="")" : "") + ">" +
-							encode(name) + "</menuitem>";
+						rml += R"(<menuitem type="toggle" data-i18n-user="" active-part=")" + id.dump() +
+							R"(" part-name=")" + encode(name) + '"' +
+							(id == m_view.at("activePart") ? R"( checked="")" : "") + ">" + encode(name) +
+							"</menuitem>";
 					}
 			setInner(menu, rml);
 		}
@@ -784,12 +856,15 @@ namespace gnubase::ui
 			m_list->eraseSelected();
 		else if (m_pattern)
 			m_pattern->removeSelected();
+		else if (m_audio)
+			m_audio->removeSelected();
 	}
 
 	bool MidiEditor::canRemove(const Rml::Element* zone) const
 	{
 		return m_keys ? m_keys->canRemove(zone)
-					  : (m_list && m_list->canErase()) || (m_pattern && m_pattern->canRemove());
+					  : (m_list && m_list->canErase()) || (m_pattern && m_pattern->canRemove()) ||
+				(m_audio && m_audio->canRemove());
 	}
 
 	bool MidiEditor::owns(const Rml::Element* element) const

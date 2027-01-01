@@ -607,6 +607,106 @@ TEST_CASE("a side-chain input drives the compressor's and gate's detection", "[u
 	}
 }
 
+TEST_CASE("a side-chain input ducks the delay's echoes", "[unit]")
+{
+	// Reference manual pp. 558-559: while a signal arrives on the side-chain input, the effect doesn't play, so a
+	// ducking delay is only heard in the gaps. Above the threshold the repeats are silenced, below it they reappear.
+	using dsp::Delay;
+	const uint32_t frames = 4800; // 100 ms
+	const uint32_t loud = 2880;   // 60 ms of a loud side-chain, long enough for the duck to be all the way down
+	const size_t total = size_t{2} * frames;
+	std::vector<float> main(total, 0.1f);
+	std::vector<float> sideChain(total, 0.0f);
+	float* const channels[] = {main.data(), main.data() + frames};
+	const float* const sideChannels[] = {sideChain.data(), sideChain.data() + frames};
+
+	// A delay that plays nothing but its echoes: a constant input, mixed away completely, so its echoes are a constant
+	// level once the delay's time has passed.
+	const auto prepare = [&](Delay& delay)
+	{
+		delay.prepare(g_sampleRate, frames);
+		delay.setParameter(Delay::Time, 10.0);
+		delay.setParameter(Delay::Sync, 0.0);
+		delay.setParameter(Delay::Feedback, 0.0);
+		delay.setParameter(Delay::Mix, 100.0);
+		delay.setParameter(Delay::PingPong, 0.0);
+	};
+	// The processor works in place: every block starts from the input again, as blocks of a stream do.
+	const auto run = [&](Delay& delay, uint32_t begin, uint32_t end, bool routed)
+	{
+		std::fill(main.begin(), main.end(), 0.1f);
+		delay.process(channels, 2, begin, end, 0, routed ? sideChannels : nullptr, routed ? 2 : 0);
+	};
+	// How much of the echoes is left after this many frames of a duck that releases.
+	const auto released = [](uint32_t count)
+	{ return 1.0 - std::exp(-(static_cast<double>(count) / g_sampleRate) / Delay::g_duckRiseSeconds); };
+
+	SECTION("a loud side-chain silences the echoes, and they come back when it stops")
+	{
+		Delay delay;
+		prepare(delay);
+		run(delay, 0, 480, false); // the line is still empty
+		CHECK(main[479] == 0.0f);
+		run(delay, 480, frames, false);
+		CHECK_THAT(main[frames - 1], WithinRel(0.1, 1e-6)); // the echo of the constant input
+
+		// Above the threshold they fall away within a few milliseconds of a side-chain that stays loud.
+		std::fill(sideChain.begin(), sideChain.begin() + loud, 0.5f); // -6 dB
+		run(delay, 0, loud, true);
+		CHECK_THAT(main[loud - 1], WithinAbs(0.0, 1e-4));
+
+		// Below it again, they return as slowly as the duck releases.
+		std::fill(sideChain.begin(), sideChain.end(), 0.0f);
+		run(delay, loud, frames, true); // 40 ms of them
+		CHECK_THAT(main[frames - 1], WithinRel(0.1 * released(frames - loud), 0.01));
+	}
+
+	SECTION("the threshold sets which side-chain levels duck the echoes")
+	{
+		// -20 dB, above the default -40 dB and below a threshold of -10 dB.
+		std::fill(sideChain.begin(), sideChain.end(), 0.1f);
+		Delay delay;
+		prepare(delay);
+		run(delay, 0, frames, true);
+		CHECK_THAT(main[frames - 1], WithinAbs(0.0, 1e-4));
+
+		Delay higher;
+		prepare(higher);
+		higher.setParameter(Delay::Threshold, -10.0);
+		run(higher, 0, frames, true);
+		CHECK_THAT(main[frames - 1], WithinRel(0.1, 1e-6));
+	}
+
+	SECTION("a side-chain signal below the threshold leaves the echoes alone")
+	{
+		Delay delay;
+		prepare(delay);
+		std::fill(sideChain.begin(), sideChain.end(), 0.001f); // -60 dB
+		run(delay, 0, frames, true);
+		CHECK_THAT(main[frames - 1], WithinRel(0.1, 1e-6));
+	}
+
+	SECTION("without a side-chain input the echoes play, and a reset starts the ducking anew")
+	{
+		Delay delay;
+		prepare(delay);
+		std::fill(sideChain.begin(), sideChain.end(), 0.5f);
+		run(delay, 0, loud, true);
+		run(delay, loud, frames, true);
+		CHECK_THAT(main[frames - 1], WithinAbs(0.0, 1e-4));
+
+		// The port is switched off: the echoes return, at the pace their duck releases.
+		run(delay, 0, frames, false);
+		CHECK_THAT(main[frames - 1], WithinRel(0.1 * released(frames), 0.01));
+
+		// A reset starts them at once instead of ramping them up.
+		delay.reset();
+		run(delay, 0, 480, false);
+		run(delay, 480, frames, false);
+		CHECK_THAT(main[frames - 1], WithinRel(0.1, 1e-6));
+	}
+}
+
 TEST_CASE("the limiter never exceeds its ceiling and reports its look-ahead as latency", "[unit]")
 {
 	using dsp::Limiter;
@@ -1011,8 +1111,8 @@ TEST_CASE("every built-in processor is deterministic, and its defaults are the o
 TEST_CASE("every effect forgets its past on reset", "[unit]")
 {
 	using namespace gnubase::engine::processors;
-	for (const char* id :
-		{"compressor", "delay", "dither", "drumChain", "eq", "gate", "limiter", "reverb", "voiceChain"})
+	for (const char* id : {"autoPan", "chopper", "chorus", "compressor", "delay", "dither", "drumChain", "eq",
+			 "flanger", "gate", "limiter", "phaser", "reverb", "tremolo", "twoStageChorus", "vibrato", "voiceChain"})
 	{
 		INFO(id);
 		const std::shared_ptr<Processor> processor = createBuiltin(id);
@@ -1401,8 +1501,8 @@ TEST_CASE("the mixing effects sound the same at every block size", "[unit]")
 	// the signal into blocks changes nothing, bit for bit. (A tempo that changes during playback is the exception: it
 	// reaches the delay once per block.)
 	using namespace gnubase::engine::processors;
-	for (const char* id :
-		{"compressor", "delay", "dither", "drumChain", "eq", "gate", "limiter", "reverb", "voiceChain"})
+	for (const char* id : {"autoPan", "chopper", "chorus", "compressor", "delay", "dither", "drumChain", "eq",
+			 "flanger", "gate", "limiter", "phaser", "reverb", "tremolo", "twoStageChorus", "vibrato", "voiceChain"})
 	{
 		const auto info = std::find_if(
 			builtins().begin(), builtins().end(), [id](const BuiltinInfo& candidate) { return candidate.id == id; });

@@ -317,6 +317,40 @@ TEST_CASE("groups, effect channels and busses that run ahead leave the output bi
 	CHECK(renderGroups(level, threads, cycle) == reference);
 }
 
+namespace
+{
+	// Renders frames of a track with an insert and a compressor into a group with an insert, and returns the meters
+	// of the track's channel and the group's.
+	Json renderMeters(const char* level, int64_t frames)
+	{
+		Song song;
+		const auto [track, channel] = song.addTrack({0}, 0, 200000);
+		song.insert(channel, "builtin:gainPan");
+		run(song.client, "channel.set",
+			{{"channel", channel}, {"strip", {{"compressor", {{"on", true}, {"threshold", -40.0}}}}}});
+		const ObjectId group = idOf(run(song.client, "track.add", {{"type", "group"}}), "channel");
+		song.insert(group, "builtin:eq");
+		run(song.client, "channel.set", {{"channel", channel}, {"output", group}});
+		song.setLevel(level);
+		song.engine.waitForPrefetch(true);
+		run(song.client, "transport.play");
+		run(song.client, "audio.render", {{"frames", frames}});
+		return run(song.client, "meter.get", {{"channels", {channel, group}}});
+	}
+}
+
+TEST_CASE("meters measure what plays rather than what runs ahead", "[integration]")
+{
+	const Json reference = renderMeters("off", 30080);
+	const Json& strip = reference.at("channels").at(0);
+	REQUIRE(!strip.at("peak").at(0).is_null());
+	CHECK(strip.at("peak").at(0).get<double>() > -40.0);
+	REQUIRE(!strip.at("gainReduction").at("compressor").is_null());
+	CHECK(strip.at("gainReduction").at("compressor").get<double>() > 0.0);
+	const Json ahead = renderMeters("extra", 30080);
+	CHECK(ahead.at("channels") == reference.at("channels"));
+}
+
 TEST_CASE(
 	"groups, effect channels and busses stay in the device's block while live input reaches them", "[integration]")
 {

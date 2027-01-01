@@ -3,9 +3,10 @@
    Read and Write Automation, Bypass All Modulators of Track, Remove All Modulators of Track, the window button and the
    preset name field, and the row of the track's 8 modulator slots. A modulator's control panel is .single, one slot
    without the track's tools. .modulation is the connections section of a control panel (ui/modulationconnections.h),
-   whose .modulation-body shows with .open. An empty slot shows the modulator types as tiles; a filled one its header (bypass, name,
-   Functions), its parameters, its side-chain routing if its type takes one, and its connections. The themes color
-   them, and the toolbar's message .error; the preset name field shows with .shown. */
+   whose .modulation-body shows with .open. An empty slot shows the modulator types as tiles; a filled one its header
+   (bypass, name, Functions), its waveform display, its parameters, its side-chain routing if its type takes one, and its
+   connections. The themes color them and the toolbar's message .error; the preset name field shows with .shown. The
+   waveform display's own colors are still the themes' to give (#3365). */
 
 .modulators
 {
@@ -107,6 +108,42 @@
 {
 	flex: 1 1 0;
 	min-width: 0;
+}
+
+/* The waveform display of a modulator (ui/modulatorgraph.h): what it plays over one cycle, its curve drawn over it,
+   and a node for each step of a Step Modulator and for each of a Shaper's envelope nodes, which the graphical editors
+   drag. */
+modulator-graph
+{
+	display: block;
+	flex-shrink: 0;
+	position: relative;
+	height: 48dp;
+	overflow: hidden;
+	drag: drag;
+	cursor: pointer;
+}
+
+modulator-graph curve
+{
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
+modulator-graph .modulator-node
+{
+	position: absolute;
+	width: 6dp;
+	height: 6dp;
+	box-sizing: border-box;
+	border-width: 1dp;
+	margin-left: -3dp;
+	margin-top: -3dp;
+	cursor: move;
 }
 
 .modulator-parameters

@@ -329,8 +329,8 @@ menu input.mixer-find-search
 }
 
 /* In a short window the Equalizer section gives way to the sections around it, down to its curve and a band, and
-   scrolls inside, as the Sends section does. */
-.mixer-eq.filled
+   scrolls inside, as the Sends section does; the Strip section down to about three of its modules. */
+.mixer-eq.filled, .mixer-strip.filled
 {
 	flex-shrink: 1;
 	min-height: 120dp;
@@ -398,8 +398,8 @@ menu input.mixer-find-search
 /* The Quick Controls section's header, which opens its view menu (reference manual pp. 495-496), and its slots: the
    parameter a slot is assigned and, in the separate view, its value below it, since the strip is narrow. The
    combined view puts destination and value side by side on one row. The Inserts section's header opens the FX chain
-   preset menu (p. 478). */
-.mixer-quick-controls-header, .mixer-inserts-header
+   preset menu (p. 478), the Strip section's the strip preset menu (p. 488). */
+.mixer-quick-controls-header, .mixer-inserts-header, .mixer-strip-header
 {
 	flex: none;
 	padding: 1dp 0;
