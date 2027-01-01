@@ -1391,7 +1391,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".controller-range", {"border-width": f"{widths['hairline']}px", "border-color": c["accent"],
                                "background-color": c["accent"] + "1a"}),
         (".controller-event-editor", {"border-width": f"{widths['hairline']}px", "border-color": c["accent2"]}),
-        (".smart-handle", {"background-color": c["accent2"]}),
+        # The handles at the corners and the middle in full, those along the borders softly until the mouse is there
+        (".smart-handle", {"background-color": c["accent2"] + "59"}),
+        (".smart-handle.corner-left, .smart-handle.corner-top, .smart-handle.corner-right, .smart-handle:hover",
+         {"background-color": c["accent2"]}),
         # The audio part editor (docs/features/audio-part-editor.md): lines between the lanes, the events, selected
         # ones in the second accent, and muted ones, those outside the part editing mode and those their part hides
         # entirely dimmed

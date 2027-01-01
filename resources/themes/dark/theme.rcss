@@ -1857,6 +1857,10 @@
 	}
 	.smart-handle
 	{
+		background-color: #a07be059;
+	}
+	.smart-handle.corner-left, .smart-handle.corner-top, .smart-handle.corner-right, .smart-handle:hover
+	{
 		background-color: #a07be0;
 	}
 	#audio-part-editor-window .ape-rectangle, #audio-part-editor-lower .ape-rectangle
