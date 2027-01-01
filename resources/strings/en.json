@@ -6944,6 +6944,7 @@
 	"pluginHeader.copySettings": "Copy Plug-in Settings",
 	"pluginHeader.pasteSettings": "Paste Plug-in Settings",
 	"pluginHeader.sideChainToggle": "Activate/Deactivate Side-Chaining",
+	"pluginHeader.scaling": "User Interface Scaling",
 	"pluginHeader.allowResize": "Allow Window to be Resized",
 	"pluginHeader.genericEditor": "Switch to Generic Editor",
 	"pluginHeader.functions": "Functions",
