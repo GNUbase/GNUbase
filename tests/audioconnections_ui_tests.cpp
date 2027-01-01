@@ -1091,7 +1091,6 @@ TEST_CASE("Audio Connections sets up, edits, connects and removes external instr
 	// The controls of the other pages are gone.
 	CHECK(elements(app, "#connections-add")[0].at("visible") == false);
 	CHECK(elements(app, "#connections-add-external")[0].at("visible") == false);
-	CHECK(elements(app, "#connections-favorites")[0].at("visible") == false);
 	const auto instruments = [&app] { return app.call("externalInstrument.list").at("instruments"); };
 
 	click(app, "#connections-add-instrument");
@@ -1100,17 +1099,30 @@ TEST_CASE("Audio Connections sets up, edits, connects and removes external instr
 	const Json document = elements(app, "[data-i18n-help='help.dialog.addBus']");
 	REQUIRE(document.size() == 1);
 	CHECK(document[0].at("attributes").at("help").get<std::string>().find("hardware instrument") != std::string::npos);
-	// An instrument has returns only, so there is no send to configure.
+	// An instrument has returns only, mono and stereo ones, so there is no send to configure.
 	CHECK(elements(app, "#bus-format")[0].at("visible") == false);
+	CHECK(elements(app, "#bus-return-format")[0].at("visible") == false);
+	const auto enter = [&app](const std::string& field, const std::string& text)
+	{
+		app.ui().click(std::nullopt, {field, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+		app.ui().key(std::nullopt, "Mod+A");
+		app.ui().text(std::nullopt, text);
+		app.ui().key(std::nullopt, "Return");
+	};
 	click(app, "#bus-create"); // it needs a name
 	CHECK(!elements(app, "#add-bus-message")[0].at("text").get<std::string>().empty());
 	type(app, "#bus-name", "Lead & <brass>");
-	choose(app, "#bus-return-format", "mono");
 	choose(app, "#bus-midi-device", "Rack");
+	enter("#bus-stereo-returns", "0");
+	click(app, "#bus-create");
+	CHECK(elements(app, "#add-bus-message")[0].at("text") == "An external instrument needs at least one return.");
+	CHECK(instruments().empty());
+	enter("#bus-mono-returns", "1");
 	click(app, "#bus-create");
 	REQUIRE(app.waitUntil([&] { return instruments().size() == 1; }));
 	CHECK(instruments()[0].at("name") == "Lead & <brass>");
 	CHECK(instruments()[0].at("returnPorts") == Json::array({""}));
+	CHECK(instruments()[0].at("furtherReturns").empty());
 	CHECK(instruments()[0].at("delay") == 0.0);
 	CHECK(instruments()[0].at("midiDevice") == "Rack");
 
@@ -1178,6 +1190,81 @@ TEST_CASE("Audio Connections sets up, edits, connects and removes external instr
 	app.ui().key(std::nullopt, "Backspace");
 	REQUIRE(app.waitUntil([&] { return elements(app, row).empty(); }));
 	CHECK(instruments().empty());
+}
+
+TEST_CASE("Audio Connections connects each return of an external instrument and keeps instruments as favorites", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	app.call("audio.setDevice", {{"inputChannels", 4}, {"outputChannels", 4}});
+	app.call("externalEffect.add", {{"name", "Plate"}});
+	app.call("externalEffect.saveFavorite", {{"name", "Plate"}});
+	open(app);
+	click(app, "#connections-external-instruments");
+	settle(app);
+	const auto listed = [&app](const char* list) { return app.call("externalInstrument.list").at(list); };
+
+	click(app, "#connections-add-instrument");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#add-bus.instrument").size() == 1; }));
+	type(app, "#bus-name", "Brass");
+	app.ui().click(std::nullopt, {"#bus-mono-returns", 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	app.ui().key(std::nullopt, "Mod+A");
+	app.ui().text(std::nullopt, "2");
+	app.ui().key(std::nullopt, "Return");
+	click(app, "#bus-create");
+	REQUIRE(app.waitUntil([&] { return listed("instruments").size() == 1; }));
+	CHECK(listed("instruments")[0].at("returnPorts") == Json({"", ""}));
+	CHECK(listed("instruments")[0].at("furtherReturns") == Json::array({Json::array({""}), Json::array({""})}));
+
+	const std::string row = ".connection-instrument[value=instrument1]";
+	REQUIRE(app.waitUntil([&] { return elements(app, row + " .bus-port").size() == 4; }));
+	settle(app);
+	const Json labels = elements(app, row + " .bus-speaker > span");
+	REQUIRE(labels.size() == 4);
+	CHECK(labels[1].at("text") == "Return 1, Channel 2");
+	CHECK(labels[3].at("text") == "Return 3, Channel 1");
+	choose(app, row + " .bus-port[return='0'][speaker='2']", "Input 2");
+	REQUIRE(app.waitUntil([&] { return listed("instruments")[0].at("returnPorts") == Json({"", "Input 2"}); }));
+	settle(app);
+	choose(app, row + " .bus-port[return='2'][speaker='1']", "Input 4");
+	const Json connected = Json::array({Json::array({""}), Json::array({"Input 4"})});
+	REQUIRE(app.waitUntil([&] { return listed("instruments")[0].at("furtherReturns") == connected; }));
+	settle(app);
+
+	// The Favorites menu is the instruments' here: it has none yet, also not the effects'.
+	const auto openFavorites = [&]
+	{
+		click(app, "#connections-favorites");
+		REQUIRE(app.waitUntil([&] { return elements(app, "#connections-favorites-menu.open").size() == 1; }));
+	};
+	CHECK(elements(app, ".external-favorite").empty());
+	openFavorites();
+	CHECK(elements(app, "#external-favorite-add")[0].at("text") == "Add Selected Instrument to Favorites");
+	click(app, "#external-favorite-add"); // nothing is selected
+	settle(app);
+	CHECK(listed("favorites").empty());
+	CHECK(elements(app, "#connections-message")[0].at("text") == "Select an external instrument in the list first.");
+	click(app, row + " .instrument-name");
+	openFavorites();
+	click(app, "#external-favorite-add");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".external-favorite").size() == 1; }));
+	CHECK(listed("favorites")[0].at("furtherReturns") == connected);
+
+	// Recalling it sets the instrument up again with all its returns.
+	click(app, row + " .bus-remove");
+	REQUIRE(app.waitUntil([&] { return elements(app, row).empty(); }));
+	settle(app);
+	openFavorites();
+	click(app, ".external-favorite");
+	REQUIRE(app.waitUntil([&] { return elements(app, row + " .bus-port").size() == 4; }));
+	CHECK(listed("instruments")[0].at("furtherReturns") == connected);
+	settle(app);
+	openFavorites();
+	app.ui().move(std::nullopt, {"#external-favorites-remove", 0, std::nullopt});
+	click(app, ".external-favorite-remove");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".external-favorite").empty(); }));
+	CHECK(listed("favorites").empty());
+	CHECK(listed("instruments").size() == 1);
+	CHECK(app.call("externalEffect.list").at("favorites").size() == 1);
 }
 
 TEST_CASE("Audio Connections shows an external instrument the project misses and connects it", "[ui]")
