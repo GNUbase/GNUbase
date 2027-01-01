@@ -289,6 +289,9 @@ namespace gnubase::engine::plugins
 		// [command thread] Starts docking the slot's open editor over an area, or without one making it a window of
 		// its own again, on the plugin job thread. Nothing happens if it can't.
 		void dockEditor(uint64_t slot, const std::optional<plugin::EditorArea>& area);
+		// [command thread] Starts giving the open editors of the slots with this plugin another scale on the plugin job
+		// thread. An editor that takes none stays as it is; the frame of the others follows their new size.
+		void setEditorScale(const std::string& plugin, double scale);
 		PendingEditor closeEditor(uint64_t slot);
 		PendingEditor setEditorShown(uint64_t slot, bool shown);
 		PendingEditor resizeEditor(uint64_t slot, uint32_t width, uint32_t height);

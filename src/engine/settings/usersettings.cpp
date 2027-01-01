@@ -1717,6 +1717,12 @@ namespace gnubase::engine::settings
 					"(plugin.setAllowWindowResize, the reference manual's Allow Window to be Resized, pp. 565, 988). "
 					"Restored when GNUbase starts.",
 					Json{{"type", "object"}, {"additionalProperties", {{"type", "boolean"}}}}, Json::object()},
+				{"plugins.editorScale",
+					"The User Interface Scaling of the plugins' editors (reference manual p. 565), by plugin id: the "
+					"factor on top of ui.scale that plugin.setEditorScale sets. A plugin it leaves out has 1.",
+					Json{{"type", "object"},
+						{"additionalProperties", {{"type", "number"}, {"minimum", 0.5}, {"maximum", 4}}}},
+					Json::object()},
 				{"plugins.hidden",
 					"The plug-ins the plugin manager window hides from all collections (reference manual p. 1005), "
 					"by id: they stay out of the selectors (plugins.setHidden).",
@@ -2129,7 +2135,7 @@ namespace gnubase::engine::settings
 					"suspendWhenEditing, Suspend Auto-Scroll when Editing. What it leaves out is off.",
 					autoScrollSchema(), Json::object()},
 				{"ui.editorAutoScroll",
-					"The key, drum and audio part editors' auto-scroll (pp. 316, 1192, 1224), as "
+					"The key, drum, audio part and tempo track editors' auto-scroll (pp. 316, 1192, 1224, 1448), as "
 					"ui.autoScroll.",
 					autoScrollSchema(), Json::object()},
 				{"ui.automationPanel",
@@ -2231,7 +2237,8 @@ namespace gnubase::engine::settings
 					"channelConfiguration (audio, group and effect tracks: Channel "
 					"Configuration, which switches the channel between mono and stereo, "
 					"channel.switchMonoStereo), on the tempo track tempoTrack (Activate Tempo "
-					"Track), tempoLock (Lock), currentTempo (Current Tempo) and tempoType (Type of New Tempo Points), "
+					"Track), tempoLock (Lock), currentTempo (Current Tempo), tempoType (Type of New Tempo Points), "
+					"tempoLowerLimit and tempoUpperLimit (Visible Tempo Lower and Upper Limit, p. 162), "
 					"for marker tracks "
 					"addPositionMarker (Add Position Marker), addCycleMarker (Add Cycle Marker), activateMarkerTrack "
 					"(Activate Track) and the menus markerLocate (Locate), markerCycle (Cycle) and markerZoom (Zoom), "
@@ -2240,7 +2247,8 @@ namespace gnubase::engine::settings
 					"to Project Cursor Position), and for the transpose track transposeMute (Mute Transpose Events), "
 					"keepInOctave (Keep Transpose in Octave Range) and transposeLock (Lock), for the chord track "
 					"chordRecord (Record Enable), chordMute (Mute Chord Track), chordAudition (Select Track for "
-					"Auditioning) and showScales (Show Scales), for video tracks showThumbnails (Show Thumbnails) and "
+					"Auditioning), resolveDisplayConflicts (Resolve Display Conflicts) and showScales (Show Scales), "
+					"for video tracks showThumbnails (Show Thumbnails) and "
 					"showFrameNumbers (Show "
 					"Frame Numbers, reference manual p. 166), and for the arranger track arrangerChain (Select Active "
 					"Arranger Chain), arrangerItem (Current Item), arrangerRepeat (Current Repeat, such as 2/4), "
@@ -2258,9 +2266,10 @@ namespace gnubase::engine::settings
 										{"enum",
 											{"mute", "solo", "record", "monitor", "read", "write", "trim", "volume",
 												"pan", "timeBase", "lock", "midiChannel", "output", "tempoTrack",
-												"tempoLock", "currentTempo", "tempoType", "timeFormat", "timeOffsetOn",
-												"timeOffset", "setTimeOffset", "transposeMute", "keepInOctave",
-												"transposeLock", "chordRecord", "chordMute", "chordAudition",
+												"tempoLock", "currentTempo", "tempoType", "tempoLowerLimit",
+												"tempoUpperLimit", "timeFormat", "timeOffsetOn", "timeOffset",
+												"setTimeOffset", "transposeMute", "keepInOctave", "transposeLock",
+												"chordRecord", "chordMute", "chordAudition", "resolveDisplayConflicts",
 												"showScales", "addPositionMarker", "addCycleMarker",
 												"activateMarkerTrack", "markerLocate", "markerCycle", "markerZoom",
 												"groupEditing", "signatureLock", "signatureOptions", "arrangerChain",
@@ -2283,7 +2292,9 @@ namespace gnubase::engine::settings
 						{"tempo", {"tempoTrack", "tempoLock", "currentTempo", "tempoType"}},
 						{"signature", {"signatureLock", "signatureOptions"}},
 						{"transpose", {"transposeMute", "keepInOctave", "timeBase", "transposeLock"}},
-						{"chord", {"chordRecord", "chordMute", "showScales", "timeBase", "chordAudition"}},
+						{"chord",
+							{"chordRecord", "chordMute", "resolveDisplayConflicts", "showScales", "timeBase",
+								"chordAudition"}},
 						{"arranger",
 							{"arrangerMode", "timeBase", "arrangerChain", "arrangerItem", "arrangerRepeat",
 								"arrangerEditor"}},

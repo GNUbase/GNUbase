@@ -879,6 +879,7 @@ TEST_CASE("the inspector's generators fill, nudge and generate steps, with undo"
 	REQUIRE(f.app.waitUntil([&] { return f.has(cell(38, 2), "on"); }));
 	f.click(of(".pattern-inspector [pattern-generator=nudge][direction=left]"));
 	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == std::vector<int>{1, 3, 5, 7, 9, 11, 13, 15}; }));
+	f.settle(); // the undo brings back what the editor showed before: without this, the next settle() passes at once
 	f.app.call("history.undo");
 	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == std::vector<int>{0, 2, 4, 6, 8, 10, 12, 14}; }));
 	f.settle();

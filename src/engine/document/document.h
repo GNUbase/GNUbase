@@ -2012,6 +2012,9 @@ namespace gnubase::engine
 		// chords detected there, the most likely first; none for other events.
 		ObjectId audioEvent = 0;
 		std::vector<std::string> detected;
+		// A chord event's own voicing (p. 1333): the inversion of its voicing in the chord track's library, -12 to 12.
+		// With Adaptive Voicings only the first chord's counts, as the others take the inversion nearest to theirs.
+		int voicing = 0;
 	};
 
 	// The harmony a track's notes were played in when it began to follow the chord track (reference manual p. 1341):
@@ -2020,6 +2023,7 @@ namespace gnubase::engine
 	{
 		time::Ticks position = 0;
 		std::string chord;
+		int voicing = 0; // the chord event's own (ChordEvent::voicing)
 	};
 
 	// How a track follows the chord track (reference manual p. 1340): a mode of midi::followModeNames(), and the
@@ -2067,6 +2071,7 @@ namespace gnubase::engine
 		bool recordEnable = false;              // recorded MIDI notes become chord events
 		ObjectId audition = 0;                  // Select Track for Auditioning: a MIDI or instrument track, or 0
 		bool acousticFeedback = false;          // the chord events play on the audition track
+		bool resolveDisplayConflicts = false;   // the lane stacks chord events whose names would overlap
 	};
 
 	// A chord pad (#174, reference manual pp. 1352-1353): its chord's name (midi::chordName), empty while unassigned;
@@ -2741,6 +2746,8 @@ namespace gnubase::engine
 		double length = 600.0;                // in seconds
 		int barOffset = 0;                    // added to the bar numbers shown
 		std::string timeFormat = "barsBeats"; // the primary time format: one of g_rulerTimeFormats
+		std::string hmtType = "none";         // Hermode tuning's type: one of midi::g_hmtTypes
+		int hmtDepth = 100;                   // Hermode tuning's depth, 0 to 100 percent
 	};
 
 	// The longest a project can be, in seconds: 24 hours, which its start time stays under too (reference manual
@@ -3073,6 +3080,10 @@ namespace gnubase::engine
 		SnapSettings snap;
 		// The nudge grid (#2206): the snap grid the nudge commands use, a setting of its own, not part of undo.
 		NudgeSettings nudge;
+		// Visible Tempo Lower and Upper Limit (reference manual pp. 162-163): the tempos in BPM that the tempo curve
+		// shows, each none for one that follows the tempo events. A display choice, not part of undo.
+		std::optional<double> tempoLowerLimit;
+		std::optional<double> tempoUpperLimit;
 		// The color last given to events or parts, for editing.autoTrackColor's lastApplied: not part of undo or the
 		// file, and kept when another project is opened or a new one made (reference manual p. 1621).
 		std::string lastAppliedColor;
@@ -3430,9 +3441,10 @@ namespace gnubase::engine
 	// Equality compares every member; the undo history uses it to find what a command changed.
 	inline bool operator==(const ProjectSetup& a, const ProjectSetup& b)
 	{
-		return std::tie(
-				   a.recordFileType, a.recordBitDepth, a.frameRate, a.startTime, a.length, a.barOffset, a.timeFormat) ==
-			std::tie(b.recordFileType, b.recordBitDepth, b.frameRate, b.startTime, b.length, b.barOffset, b.timeFormat);
+		return std::tie(a.recordFileType, a.recordBitDepth, a.frameRate, a.startTime, a.length, a.barOffset,
+				   a.timeFormat, a.hmtType, a.hmtDepth) ==
+			std::tie(b.recordFileType, b.recordBitDepth, b.frameRate, b.startTime, b.length, b.barOffset, b.timeFormat,
+				b.hmtType, b.hmtDepth);
 	}
 
 	inline bool operator==(const Bus& a, const Bus& b)
@@ -3729,13 +3741,13 @@ namespace gnubase::engine
 
 	inline bool operator==(const ChordEvent& a, const ChordEvent& b)
 	{
-		return std::tie(a.id, a.position, a.text, a.audioEvent, a.detected) ==
-			std::tie(b.id, b.position, b.text, b.audioEvent, b.detected);
+		return std::tie(a.id, a.position, a.text, a.audioEvent, a.detected, a.voicing) ==
+			std::tie(b.id, b.position, b.text, b.audioEvent, b.detected, b.voicing);
 	}
 
 	inline bool operator==(const ChordSource& a, const ChordSource& b)
 	{
-		return std::tie(a.position, a.chord) == std::tie(b.position, b.chord);
+		return std::tie(a.position, a.chord, a.voicing) == std::tie(b.position, b.chord, b.voicing);
 	}
 
 	inline bool operator==(const ChordFollow& a, const ChordFollow& b)
@@ -3754,9 +3766,11 @@ namespace gnubase::engine
 	inline bool operator==(const ChordTrack& a, const ChordTrack& b)
 	{
 		return std::tie(a.events, a.scales, a.octaveOffset, a.adaptiveVoicings, a.automaticScales, a.follow, a.voicing,
-				   a.shiftChords, a.mute, a.showScales, a.recordEnable, a.audition, a.acousticFeedback) ==
+				   a.shiftChords, a.mute, a.showScales, a.recordEnable, a.audition, a.acousticFeedback,
+				   a.resolveDisplayConflicts) ==
 			std::tie(b.events, b.scales, b.octaveOffset, b.adaptiveVoicings, b.automaticScales, b.follow, b.voicing,
-				b.shiftChords, b.mute, b.showScales, b.recordEnable, b.audition, b.acousticFeedback);
+				b.shiftChords, b.mute, b.showScales, b.recordEnable, b.audition, b.acousticFeedback,
+				b.resolveDisplayConflicts);
 	}
 
 	inline bool operator==(const ChordPad& a, const ChordPad& b)
