@@ -674,7 +674,8 @@ namespace gnubase::ui
 		}
 		else if (current == m_filter.get())
 		{
-			// Ctrl-click clears the track type filter (reference manual p. 68), Cmd-click on macOS as the editors' keys.
+			// Ctrl-click clears the track type filter (reference manual p. 68), Cmd-click on macOS as the editors'
+			// keys.
 			if (event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0)
 				m_binding.send("trackVisibility.set", {{"hiddenTypes", Json::array()}});
 		}

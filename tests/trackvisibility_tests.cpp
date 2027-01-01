@@ -1030,7 +1030,8 @@ TEST_CASE("Undo and Redo Visibility Change take the track list back and forward"
 // Show Tracks with Data (reference manual pp. 67-68): the track visibility agent that shows the tracks with events,
 // parts, video events or markers in a range, the folders around them, and hides the other tracks. Each is a visibility
 // change.
-TEST_CASE("the tracks with data agent shows the tracks with events, parts, video events or markers and hides the others",
+TEST_CASE(
+	"the tracks with data agent shows the tracks with events, parts, video events or markers and hides the others",
 	"[unit]")
 {
 	Fixture f;

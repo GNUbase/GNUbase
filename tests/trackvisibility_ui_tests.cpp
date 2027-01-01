@@ -283,8 +283,8 @@ TEST_CASE("the Track page keeps working after a hidden track is removed", "[ui]"
 		[gone = bass.track](engine::CommandContext& context)
 		{
 			context.emit("trackVisibility.changed",
-				{{"hidden", {gone}}, {"hiddenTypes", Json::array()}, {"sync", ""},
-					{"configurations", Json::array()}, {"configuration", ""}, {"modified", false}});
+				{{"hidden", {gone}}, {"hiddenTypes", Json::array()}, {"sync", ""}, {"configurations", Json::array()},
+					{"configuration", ""}, {"modified", false}});
 			return Json::object();
 		});
 	app.call("trackVisibility.set", {{"hidden", Json::array()}});
@@ -519,9 +519,11 @@ TEST_CASE("the track type filter above the track list hides the types it uncheck
 	CHECK(has(app, std::nullopt, "#track-type-filter-menu menuitem[track-type=instrument]", "checked"));
 	CHECK(has(app, std::nullopt, "#track-type-filter-menu menuitem[track-type=midi]", "checked"));
 	const auto itemText = [&app](const std::string& type)
-	{ return elements(app, std::nullopt, "#track-type-filter-menu menuitem[track-type=" + type + "]")
-			  .at(0)
-			  .value("text", ""); };
+	{
+		return elements(app, std::nullopt, "#track-type-filter-menu menuitem[track-type=" + type + "]")
+			.at(0)
+			.value("text", "");
+	};
 	CHECK(itemText("audio") == "Audio");
 	CHECK(itemText("instrument") == "Instrument");
 	CHECK(itemText("midi") == "MIDI");
@@ -650,14 +652,11 @@ TEST_CASE("a moved configuration is applied by the key command of its position",
 	app.call("settings.set",
 		{{"key", "ui.keyCommands"},
 			{"value",
-				{{{"command", "trackVisibility.set"},
-					 {"parameters", {{"configurationPosition", 1}}},
+				{{{"command", "trackVisibility.set"}, {"parameters", {{"configurationPosition", 1}}},
 					 {"keys", {"Mod+Alt+1"}}},
-					{{"command", "trackVisibility.set"},
-						{"parameters", {{"configurationPosition", 2}}},
+					{{"command", "trackVisibility.set"}, {"parameters", {{"configurationPosition", 2}}},
 						{"keys", {"Mod+Alt+2"}}},
-					{{"command", "trackVisibility.set"},
-						{"parameters", {{"configurationPosition", 3}}},
+					{{"command", "trackVisibility.set"}, {"parameters", {{"configurationPosition", 3}}},
 						{"keys", {"Mod+Alt+3"}}}}}});
 	app.shell().step(std::chrono::milliseconds(0));
 	app.ui().key(std::nullopt, "Mod+Alt+1");

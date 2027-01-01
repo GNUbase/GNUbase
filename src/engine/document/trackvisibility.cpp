@@ -195,10 +195,11 @@ namespace gnubase::engine
 		}
 
 		// The tracks with audio events, audio parts, MIDI parts, video events or markers that play in [from, to), in
-		// project samples, and the folders around them: what Show Tracks with Data shows (reference manual pp. 67-68). A
-		// folder shows with the tracks inside it that have data, since a hidden folder hides them. The tracks that hold
-		// the project's own events — the chord, tempo, signature, transpose and arranger ones — count as without data:
-		// every track follows them, and counting them would hide them whenever the range holds none of their events.
+		// project samples, and the folders around them: what Show Tracks with Data shows (reference manual pp. 67-68).
+		// A folder shows with the tracks inside it that have data, since a hidden folder hides them. The tracks that
+		// hold the project's own events — the chord, tempo, signature, transpose and arranger ones — count as without
+		// data: every track follows them, and counting them would hide them whenever the range holds none of their
+		// events.
 		std::set<ObjectId> tracksWithData(const Project& project, time::Samples from, time::Samples to)
 		{
 			std::set<ObjectId> found;
