@@ -191,9 +191,9 @@ namespace gnubase::scripting
 			lua_setfield(state, -2, "request");
 		}
 
-		// Calls the handlers registered with gnubase.on for the event's name and for "*". called, if given, is set
-		// before the first one runs.
-		void dispatch(lua_State* state, const engine::Event& event, bool* called = nullptr)
+		// Calls the handlers registered with gnubase.on for the event's name and for "*". called is set before the
+		// first one runs.
+		void dispatch(lua_State* state, const engine::Event& event, bool& called)
 		{
 			lua_getfield(state, LUA_REGISTRYINDEX, g_handlersKey);
 			for (const std::string& name : {event.name, std::string("*")})
@@ -203,8 +203,7 @@ namespace gnubase::scripting
 					const auto count = static_cast<lua_Integer>(lua_rawlen(state, -1));
 					for (lua_Integer i = 1; i <= count; ++i)
 					{
-						if (called != nullptr)
-							*called = true;
+						called = true;
 						lua_rawgeti(state, -1, i);
 						pushEvent(state, event);
 						lua_call(state, 1, 0); // errors in handlers stop the script, like any other error
@@ -666,9 +665,8 @@ namespace gnubase::scripting
 				runtime.m_client.wait(std::max(std::chrono::duration_cast<std::chrono::milliseconds>(until - now), {}));
 			if (message && std::holds_alternative<engine::Event>(*message))
 			{
-				const auto& arrived = std::get<engine::Event>(*message);
-				runtime.m_events.push_back(arrived);
-				dispatch(state, arrived);
+				runtime.arrived(std::get<engine::Event>(*message));
+				runtime.takeEvents(state);
 			}
 		}
 	}
@@ -688,17 +686,35 @@ namespace gnubase::scripting
 		return 1;
 	}
 
+	void Runtime::arrived(const engine::Event& event)
+	{
+		m_events.push_back(event);
+		if (m_events.size() > g_maxQueuedEvents)
+			m_events.pop_front();
+		m_undispatched.push_back(event);
+	}
+
 	void Runtime::takeEvents(lua_State* state)
 	{
-		while (std::optional<engine::Message> message = m_client.poll())
+		for (;;)
 		{
-			if (!std::holds_alternative<engine::Event>(*message))
-				continue;
-			const auto& event = std::get<engine::Event>(*message);
-			m_events.push_back(event);
-			if (m_events.size() > g_maxQueuedEvents)
-				m_events.pop_front();
-			dispatch(state, event, &m_handledEvents);
+			while (const std::optional<engine::Message> message = m_client.poll())
+				if (const auto* event = std::get_if<engine::Event>(&*message))
+					arrived(*event);
+			// A handler that runs, and calls a command or a function in its middle, still goes on with what its event
+			// said: handling a newer one now would let it overwrite that one's state with its own, older one.
+			if (m_dispatching || m_undispatched.empty())
+				return;
+			const engine::Event event = std::move(m_undispatched.front());
+			m_undispatched.pop_front();
+			struct End
+			{
+				bool& dispatching;
+				~End() { dispatching = false; } // also when a handler fails: Lua's errors are C++ exceptions here
+			};
+			const End end{m_dispatching};
+			m_dispatching = true;
+			dispatch(state, event, m_handledEvents);
 		}
 	}
 }

@@ -32,7 +32,9 @@ namespace gnubase::scripting
 	// - gnubase.<area>.<name>(parameters): every engine command, e.g. gnubase.track.add{type = "audio"} for
 	//   track.add. Returns the result as a table, or raises an error with the reason.
 	// - gnubase.on(name, handler): calls handler(event) for every event with that name ("*" for all) while the
-	//   script runs commands or waits. An event is a table with name, data and request.
+	//   script runs commands or waits. An event is a table with name, data and request. The handlers get the events
+	//   one after the other: one that arrives while a handler runs, also during a command or a wait of its own, has
+	//   its turn once the handlers of the event before it are done.
 	// - gnubase.off(name, handler): unsubscribes a handler gnubase.on registered for that name.
 	// - gnubase.waitFor(name, seconds): takes the next event with that name, waiting up to seconds (default 10);
 	//   nil on timeout.
@@ -123,11 +125,15 @@ namespace gnubase::scripting
 		void openLibraries(Trust trust);
 		void bindCommands(const engine::Engine& engine);
 		void loadTestFramework();
+		// Takes the events that arrived and calls their handlers, unless a handler runs: then they wait for it.
 		void takeEvents(lua_State* state);
+		void arrived(const engine::Event& event);
 
 		engine::Client m_client;
 		std::ostream& m_output;
 		std::deque<engine::Event> m_events;                 // arrived, not taken yet
+		std::deque<engine::Event> m_undispatched;           // arrived, their gnubase.on handlers not called yet
+		bool m_dispatching = false;                         // gnubase.on handlers run
 		bool m_handledEvents = false;                       // a gnubase.on handler ran in dispatchEvents
 		std::vector<std::unique_ptr<Function>> m_functions; // added with addFunction; Lua holds pointers to them
 		std::map<std::string, engine::Json> m_parameters;   // the commands' parameter schemas, by name

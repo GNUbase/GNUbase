@@ -3247,6 +3247,42 @@ TEST_CASE("the plugin editor's header grows for a menu and gets its own bounds b
 	CHECK(app.shell().bounds(again).height == normal.height);
 }
 
+TEST_CASE("the plugin editor's header shows the newer of two changes that arrive together", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const std::filesystem::path pluginFile = dir.path() / "gain.test";
+	std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
+	app.call("plugins.scan", {{"paths", Json::array({pluginFile.u8string()})}, {"timeout", 30000}});
+	waitForGainPlugin(app);
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const uint64_t slotId = app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "test:gain"}})
+								.at("slot")
+								.at("id")
+								.get<uint64_t>();
+	REQUIRE(
+		app.waitUntil([&] { return app.call("plugin.get", {{"slot", slotId}}).at("slot").at("status") == "active"; },
+			std::chrono::seconds(30)));
+	waitEditorOpen(app, slotId);
+	REQUIRE(app.waitUntil([&] { return pluginEditorHeader(app).has_value(); }, std::chrono::seconds(30)));
+	const ui::WindowId header = requirePluginEditorHeader(app);
+	REQUIRE(app.waitUntil([&] { return headerText(app, header, "#plugin-header-ab") == "A"; }));
+
+	// The window takes no step between the two changes, as when a busy machine draws slowly: the switch to B is there
+	// while the header still handles the change before it, whose slot has the A settings.
+	engine::Client client(app.engine());
+	app.call("plugin.set", {{"slot", slotId}, {"bypass", true}});
+	const Json compare = app.call("plugin.compare", {{"slot", slotId}}).at("job");
+	REQUIRE(test::waitForJob(client, compare.at("id").get<uint64_t>()).at("state") == "done");
+	REQUIRE(app.call("plugin.get", {{"slot", slotId}}).at("slot").at("settingsB") == true);
+	REQUIRE(app.waitUntil([&] { return headerText(app, header, "#plugin-header-ab") == "B"; }));
+	REQUIRE(app.waitUntil([&] { return headerText(app, header, "#plugin-header-ab-apply") == "B\u2192A"; }));
+	CHECK(element(app, header, "#plugin-header-bypass").at("attributes").contains("checked"));
+}
+
 TEST_CASE("the plugin editor's header names the preset another client loads", "[ui]")
 {
 	test::UiApp app({1280, 800});

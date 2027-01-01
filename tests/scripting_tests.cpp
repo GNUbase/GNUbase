@@ -363,6 +363,73 @@ TEST_CASE("Lua calls functions that C++ adds next to the commands, and takes eve
 	CHECK(handled);
 }
 
+TEST_CASE("an event waits until the handlers of the one before it are done", "[unit]")
+{
+	// A handler that calls a command or a function in its middle, as documents do for a text, goes on with what its
+	// event said: a newer event handled meanwhile would be overwritten with that, for good.
+	Engine engine;
+	registerTestCommands(engine);
+	std::ostringstream output;
+	Runtime lua(engine, Trust::Trusted, output);
+	lua.addFunction("fake.text", [](const Json& parameters) { return parameters; });
+	run(lua, R"(
+		steps, shown, second = {}, nil, {}
+		function first(event)
+			local value = event.data.value
+			steps[#steps + 1] = "begin " .. value
+			gnubase.fake.echo{value = value}
+			shown = gnubase.fake.text{value = value}.value
+			steps[#steps + 1] = "end " .. value
+		end
+		gnubase.on("fake.changed", first)
+		gnubase.on("fake.changed", function(event) second[#second + 1] = event.data.value end)
+	)");
+	REQUIRE(gnubase::engine::Client(engine).call("fake.emit", {{"value", 1}}).ok());
+	REQUIRE(gnubase::engine::Client(engine).call("fake.emit", {{"value", 2}}).ok());
+	bool handled = false;
+	CHECK_FALSE(lua.dispatchEvents(&handled).has_value());
+	CHECK(handled);
+	run(lua, R"(
+		assert(table.concat(steps, ", ") == "begin 1, end 1, begin 2, end 2", table.concat(steps, ", "))
+		assert(shown == 2, shown)
+		assert(table.concat(second, ", ") == "1, 2", table.concat(second, ", "))
+		gnubase.off("fake.changed", first)
+		gnubase.events()
+	)");
+
+	// So do the events of a command that the handler sends, which it can wait for all the same. Every handler has
+	// them before the script's own command returns.
+	run(lua, R"(
+		local seen = {}
+		second = {}
+		local function sends(event)
+			seen[#seen + 1] = event.data.value
+			if event.data.value == 1 then
+				gnubase.fake.emit{value = 2}
+				assert(gnubase.waitFor("fake.changed", 0).data.value == 1)
+				assert(gnubase.waitFor("fake.changed", 0).data.value == 2)
+				assert(#seen == 1)
+			end
+		end
+		gnubase.on("fake.changed", sends)
+		gnubase.fake.emit{value = 1}
+		assert(table.concat(seen, ", ") == "1, 2", table.concat(seen, ", "))
+		assert(table.concat(second, ", ") == "1, 2", table.concat(second, ", "))
+		gnubase.off("fake.changed", sends)
+	)");
+
+	// A handler that fails keeps none of the later events from theirs.
+	run(lua, R"(
+		second = {}
+		gnubase.on("fake.changed", function(event) if event.data.value == 1 then error("broken handler") end end)
+	)");
+	REQUIRE(gnubase::engine::Client(engine).call("fake.emit", {{"value", 1}}).ok());
+	REQUIRE(gnubase::engine::Client(engine).call("fake.emit", {{"value", 2}}).ok());
+	CHECK_THAT(lua.dispatchEvents().value_or(""), ContainsSubstring("broken handler"));
+	CHECK_FALSE(lua.dispatchEvents().has_value());
+	run(lua, R"(assert(table.concat(second, ", ") == "1, 2", table.concat(second, ", ")))");
+}
+
 TEST_CASE("a run inside a run leaves the test cases to the outermost one", "[unit]")
 {
 	// As when a Lua UI test runs a user script, which the UI runs in the same runtime (#209).

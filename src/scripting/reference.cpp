@@ -29,7 +29,8 @@ print(version, ok, problem)
 ## Events
 
 - `gnubase.on(name, handler)`: calls `handler(event)` for every event with that name, or `"*"` for all, while the
-  script runs commands or waits.
+  script runs commands or waits. Handlers get the events one after the other: an event that arrives while a handler
+  runs, also during a command of its own, waits until the handlers of the event before it are done.
 - `gnubase.off(name, handler)`: unsubscribes a handler that `gnubase.on` registered for that name, such as a UI
   document's when it closes; the handlers of an event being dispatched still get it.
 - `gnubase.waitFor(name, seconds)`: takes the next event with that name, waiting up to `seconds` (default 10);
