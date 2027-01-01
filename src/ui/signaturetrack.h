@@ -46,7 +46,7 @@ namespace gnubase::ui
 	class SignatureRow final : private Rml::EventListener
 	{
 	public:
-		SignatureRow(EngineBinding& binding, Rml::Element& parent);
+		SignatureRow(EngineBinding& binding, const StringTable& strings, Rml::Element& parent);
 		~SignatureRow() override;
 		SignatureRow(const SignatureRow&) = delete;
 		SignatureRow& operator=(const SignatureRow&) = delete;
@@ -92,6 +92,7 @@ namespace gnubase::ui
 		int64_t nearestBar(double seconds) const;
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		Rml::ObserverPtr<Rml::Element> m_element;
 		Rml::Element* m_events = nullptr;           // a .signature-event per event
 		Rml::ElementFormControl* m_field = nullptr; // .shown while an event is edited

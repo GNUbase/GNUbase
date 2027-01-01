@@ -23,6 +23,7 @@
 namespace gnubase::ui
 {
 	class RmlUi;
+	class StringTable;
 
 	// What a <panner> shows: the destination's format and the channel's state in the panner.
 	struct PannerState

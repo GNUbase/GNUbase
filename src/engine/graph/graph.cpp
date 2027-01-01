@@ -404,7 +404,8 @@ namespace gnubase::engine::graph
 				if (cue.destination < 0 || cue.destination >= static_cast<int>(snapshot.busses.size()))
 					continue;
 				const ChannelFormat format = cue.panner == Panner::Mono ? ChannelFormat::Stereo : channel.format;
-				const ChannelFormat cueOutput = cue.panner == Panner::Surround
+				// A cue send with the surround panner or the format converter puts out its cue mix's format.
+				const ChannelFormat cueOutput = cue.panner == Panner::Surround || cue.panner == Panner::Converter
 					? snapshot.busses[static_cast<size_t>(cue.destination)].format
 					: ChannelFormat::None;
 				const int node = static_cast<int>(graph.nodes.size());

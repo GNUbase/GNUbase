@@ -22,7 +22,7 @@ saved, and a new project closes the editors.
 | `acousticFeedback` | Acoustic Feedback: the editor plays a note while it is moved, at the pitch it is dragged to, a note while it is drawn, and a note whose velocity the velocity lane edits, at the velocity a value drag sets or the draw tool paints (controller-lanes.md), until the mouse is released, on the active track's instrument as a key of the keyboard does (off by default) | pp. 1192, 1259 |
 | `snap` | Snap: gestures in the note display snap to its grid; the key and drum editor's own, on at first | p. 1141 |
 | `indicateTranspositions`, `transpositions` | Indicate Transpositions: the note display shows each note at the pitch it plays, its part's own transpose, the root key's step and the transpose track's added as playback adds them (transpose.md). While it is on, `transpositions` gives each MIDI part the view shows as `{part, steps}`, each step `{position, semitones}` in project ticks from the part's start and where a transpose event changes it, and nothing while it is off. A note drawn gets the pitch that plays at the row under the mouse, a move changes a note's pitch by the rows dragged, and its preview and Acoustic Feedback show the transposition where it lands; the drum editor shows the notes' own pitches | pp. 419, 1260 |
-| `showExpression`, `expressionDoubleClick`, `expressionType` | Show Note Expression Data, Double-Click Opens Note Expression Editor and the expression the expression editor edits ([note-expression.md](note-expression.md)) | pp. 1303, 1308-1309 |
+| `showExpression`, `expressionDoubleClick`, `expressionType`, `expressionOneShot`, `expressionHorizontalSnap` | Show Note Expression Data, Double-Click Opens Note Expression Editor, the expression the expression editor edits, its One-Shot Mode and Horizontal Snap, the last two off by default ([note-expression.md](note-expression.md)) | pp. 1303, 1308-1309 |
 
 `editor.set` changes them; `editor.get` and `editor.changed` report them.
 
@@ -166,10 +166,12 @@ the edits of several parts go in one `history.transaction`.
                                       trim tool's line, .shown while dragged or, the range, while it exists
                                       with Show Note Expression Data a .key-expression-step per point in a .key-note
                                       (steps narrower than a pixel joined; the lines take no mouse events);
-      .key-expression-editor          the expression editor (.off while closed): button.key-expression-type (Parameter
-                                      Selection, menu #key-expression-menu) and .key-expression-area with the
-                                      selected notes' .key-expression-step, which take no mouse events either
-                                      (note-expression.md)
+      .key-expression-editor          the expression editor (.off while closed): .key-expression-controls with
+                                      button.key-expression-type (Parameter Selection, menu #key-expression-menu) and
+                                      button.key-input[setting=expressionOneShot|expressionHorizontalSnap], then
+                                      .key-expression-area with the selected notes' .key-expression-step (.selected
+                                      for selected points), .tool-rectangle for its selection rectangle, which take no
+                                      mouse events either (note-expression.md)
   .key-editor-hscroll               the horizontal scrollbar under the note display: scrollbarhorizontal with a
                                       .key-editor-hscroll-track (slidertrack) and a .key-editor-hscroll-thumb
                                       (sliderbar); start and end, the ticks shown; .off while the whole range shows or

@@ -30,6 +30,7 @@
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -37,6 +38,7 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -1824,6 +1826,149 @@ TEST_CASE("a save that refers to missing media files instead of having them in i
 	CHECK_THAT(message, ContainsSubstring("gone.wav"));
 	CHECK_THAT(message, ContainsSubstring("media and freeze files"));
 	CHECK(fs::is_regular_file(dir.path() / "Song.dawproject"));
+	click(app, "#project-error-dialog button[result=ok]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#project-error-dialog"); }));
+}
+
+TEST_CASE("the missing media notice takes its text from the string table", "[ui]")
+{
+	// #52, docs/features/localization.md: the notice names the files that a save left out as user data in a span of
+	// its own, while its words come from notices.missingMediaFiles, which a translation and pseudo mode reach.
+	test::UiApp app({900, 640}, true);
+	app.appUi().showProject();
+	app.call("settings.set", {{"key", "project.embedMedia"}, {"value", true}});
+	const test::TempDir dir;
+	const fs::path gone = dir.path() / "gone.wav";
+	app.call("media.add", {{"path", utf8(gone)}, {"sampleRate", 48000.0}, {"channels", 2}, {"length", 10}});
+	app.call("project.save", {{"path", utf8(dir.path() / "Song.dawproject")}});
+	fileMenu(app, "file.save");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#project-error-dialog"); }));
+	const Json title = elements(app, "#project-error-title");
+	REQUIRE(title.size() == 1);
+	INFO(title.dump());
+	CHECK(test::translated(title.at(0).value("text", "")));
+	// The message is the table's, with the missing file's name as it is in a span of its own.
+	const Json message = app.ui().dom(std::nullopt, "#project-error-message", 4).at("elements");
+	REQUIRE(message.size() == 1);
+	INFO(message.dump());
+	std::string plain;
+	std::string named;
+	for (const Json& child : message.at(0).value("children", Json::array()))
+	{
+		if (!child.contains("tag"))
+		{
+			plain += child.value("text", "");
+			continue;
+		}
+		CHECK(child.value("attributes", Json::object()).contains("data-i18n-user"));
+		for (const Json& inside : child.value("children", Json::array()))
+			named += inside.value("text", "");
+	}
+	CHECK(test::translated(plain));
+	CHECK(named.find("gone.wav") != std::string::npos);
+	click(app, "#project-error-dialog button[result=ok]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#project-error-dialog"); }));
+}
+
+TEST_CASE("the notice after exporting tracks takes its text from the string table", "[ui]")
+{
+	// #52, docs/features/localization.md: under the title notices.exportTracks, the notice names the tracks the export
+	// left out (notices.exportTracksLeftOut, a form for one track and another for several) and the media files that are
+	// missing (notices.missingMediaFiles), their names as user data in spans of their own, while its words come from
+	// the table.
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const std::string gone = utf8(dir.path() / "gone.wav");
+	// A folder with a track that can't be exported yet (a VCA track) and an audio track that plays a missing file.
+	const ObjectId folder =
+		app.call("track.add", {{"type", "folder"}, {"name", "Band"}}).at("track").at("id").get<ObjectId>();
+	app.call("track.add", {{"type", "vca"}, {"name", "Faders"}, {"parent", folder}});
+	const ObjectId drums = app.call("track.add", {{"type", "audio"}, {"name", "Drums"}, {"parent", folder}})
+							   .at("track")
+							   .at("id")
+							   .get<ObjectId>();
+	const Json media =
+		app.call("media.add", {{"path", gone}, {"sampleRate", 48000.0}, {"channels", 2}, {"length", 10}});
+	const Json clip = app.call("clip.add", {{"media", media.at("media").at("id")}});
+	app.call("audioEvent.add",
+		{{"track", drums}, {"clip", clip.at("clip").at("id")}, {"position", 0}, {"offset", 0}, {"length", 10}});
+	const gnubase::ui::StringTable& strings = app.appUi().strings();
+
+	// The notice's words with the names taken out, as the table has them for that many tracks left out. RML drops the
+	// whitespace at the end of a text run next to a span, so that the words there have no space before the punctuation
+	// that follows a name.
+	const auto wordsOf = [&strings](uint64_t tracks)
+	{
+		std::string words = strings.plural("notices.exportTracksLeftOut", tracks, {{"tracks", ""}}) + " " +
+			strings.text("notices.missingMediaFiles", {{"files", ""}});
+		for (const std::string& mark : {std::string(" ,"), std::string(" :"), std::string(" .")})
+			for (size_t at = words.find(mark); at != std::string::npos; at = words.find(mark))
+				words.erase(at, 1);
+		return words;
+	};
+	// The words outside the user data spans, and what those spans hold.
+	const auto notice = [&app]()
+	{
+		const Json message = app.ui().dom(std::nullopt, "#project-error-message", 4).at("elements");
+		REQUIRE(message.size() == 1);
+		std::string words;
+		std::vector<std::string> user;
+		for (const Json& child : message.at(0).value("children", Json::array()))
+		{
+			if (!child.contains("tag"))
+			{
+				words += child.value("text", "");
+				continue;
+			}
+			CHECK(child.value("attributes", Json::object()).contains("data-i18n-user"));
+			std::string held;
+			for (const Json& inside : child.value("children", Json::array()))
+				held += inside.value("text", "");
+			user.push_back(held);
+		}
+		return std::make_pair(words, user);
+	};
+	// The track list shows new tracks once their events came: select the folder until it took the selection.
+	const auto selectFolder = [&app, folder]
+	{
+		REQUIRE(app.waitUntil(
+			[&app, folder]
+			{
+				app.appUi().trackList()->select({folder});
+				return app.appUi().trackList()->selection() == std::vector<ObjectId>{folder};
+			}));
+	};
+	const auto exportFolder = [&app, &selectFolder, &dir](const char* name)
+	{
+		selectFolder();
+		app.keys().run("file.exportTracks", Json::object(), app.main(), nullptr);
+		answer(app, {dir.path() / name});
+		REQUIRE(app.waitUntil([&app] { return shown(app, "#project-error-dialog"); }));
+		CHECK(test::translated(elements(app, "#project-error-title").at(0).value("text", "")));
+	};
+
+	// One track left out: the message for a single track.
+	exportFolder("band.dawproject");
+	const auto [oneWords, oneUser] = notice();
+	INFO(oneWords);
+	CHECK(oneWords == wordsOf(1));
+	REQUIRE(oneUser.size() == 2);
+	CHECK(oneUser[0] == "Faders");
+	CHECK_THAT(oneUser[1], ContainsSubstring("gone.wav"));
+	click(app, "#project-error-dialog button[result=ok]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#project-error-dialog"); }));
+
+	// Another track left out: the message for several tracks.
+	app.call("track.add", {{"type", "vca"}, {"name", "Players"}, {"parent", folder}});
+	exportFolder("band-again.dawproject");
+	const auto [severalWords, severalUser] = notice();
+	INFO(severalWords);
+	CHECK(severalWords == wordsOf(2));
+	CHECK(oneWords != severalWords);
+	REQUIRE(severalUser.size() == 2);
+	CHECK(severalUser[0] == "Faders, Players");
+	CHECK_THAT(severalUser[1], ContainsSubstring("gone.wav"));
 	click(app, "#project-error-dialog button[result=ok]");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "#project-error-dialog"); }));
 }
@@ -3746,7 +3891,10 @@ TEST_CASE("Hub Settings adds, removes and moves user locations, and the start sc
 	const auto locations = [&rows]
 	{
 		std::vector<std::string> found = rows();
-		found.erase(found.begin(), found.begin() + 2); // the two fixed lists: Project Templates, Recent Projects
+		// Without the two fixed lists, Project Templates and Recent Projects; none are there until the dialog shows
+		// them.
+		found.erase(
+			found.begin(), std::next(found.begin(), static_cast<std::ptrdiff_t>(std::min<size_t>(found.size(), 2))));
 		return found;
 	};
 	const auto rightClick = [&app](const std::string& selector)
@@ -4317,6 +4465,26 @@ TEST_CASE("the Project menu's Project Preview items create, start, remove and to
 	open();
 	CHECK(!disabled(app, create));
 	CHECK(!checked(toggle));
+	close();
+
+	// Through external hardware it is made in real time: its progress shows, with Cancel. Nothing drives the device
+	// here.
+	app.call("externalEffect.add", {{"name", "Tank"}});
+	const Json channel = app.call("project.get").at("channels").at(0).at("id");
+	app.call("plugin.insert", {{"channel", channel}, {"plugin", "external:Tank"}});
+	open();
+	click(app, create);
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#render-progress-dialog"); }));
+	click(app, "#render-progress-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json jobs = app.call("job.list").at("jobs");
+			return !jobs.empty() && jobs.back().at("kind") == "project.createPreview" &&
+				jobs.back().at("state") == "cancelled";
+		}));
+	CHECK(app.waitUntil([&app] { return !shown(app, "#render-progress-dialog"); }));
+	CHECK(app.call("project.preview").at("available") == false);
 }
 
 TEST_CASE(

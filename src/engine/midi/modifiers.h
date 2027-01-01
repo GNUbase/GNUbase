@@ -56,6 +56,8 @@ namespace gnubase::engine::midi
 		std::array<int, 2> lengthCompression = {1, 1};
 		std::array<RandomModifier, 2> random = {};
 		std::array<RangeModifier, 2> range = {};
+		bool applyTuning = false;    // Hermode tuning: the notes this track plays are retuned
+		bool useForAnalysis = false; // Hermode tuning: its notes are the harmony the retuning follows
 	};
 
 	inline bool operator==(const RandomModifier& a, const RandomModifier& b)
@@ -71,9 +73,9 @@ namespace gnubase::engine::midi
 	inline bool operator==(const Modifiers& a, const Modifiers& b)
 	{
 		return std::tie(a.bypass, a.transpose, a.velocityShift, a.velocityCompression, a.lengthCompression, a.random,
-				   a.range) ==
-			std::tie(
-				b.bypass, b.transpose, b.velocityShift, b.velocityCompression, b.lengthCompression, b.random, b.range);
+				   a.range, a.applyTuning, a.useForAnalysis) ==
+			std::tie(b.bypass, b.transpose, b.velocityShift, b.velocityCompression, b.lengthCompression, b.random,
+				b.range, b.applyTuning, b.useForAnalysis);
 	}
 
 	// Random positions and lengths go up to a quarter note either way, in ticks.

@@ -24,12 +24,11 @@ namespace gnubase::ui
 			   R"(data-i18n-title="trackLoop.endTime"/>)";
 	}
 
-	void showTrackLoop(Rml::Element& root, const Json& view, const Json& project, const TimeContext& time)
+	void showTrackLoop(Rml::Element& root, const Json& view, const TimeContext& time, TimeFormat format)
 	{
 		const bool on = view.value("trackLoop", false);
 		if (Rml::Element* button = root.QuerySelector("[setting=trackLoop]"); button != nullptr)
 			button->SetClass("checked", on);
-		const TimeFormat format = editorTimeFormat(view, project);
 		for (const auto& [field, status] :
 			{std::pair{"trackLoopStart", "loopStart"}, std::pair{"trackLoopEnd", "loopEnd"}})
 		{
@@ -44,13 +43,23 @@ namespace gnubase::ui
 		}
 	}
 
-	std::optional<Json> typedTrackLoop(const std::string& field, const std::string& typed, const Json& view,
-		const Json& project, const TimeContext& time)
+	void showTrackLoop(Rml::Element& root, const Json& view, const Json& project, const TimeContext& time)
 	{
-		const std::optional<double> seconds =
-			parseTime(editorTimeFormat(view, project), Rml::StringUtilities::StripWhitespace(typed), time);
+		showTrackLoop(root, view, time, editorTimeFormat(view, project));
+	}
+
+	std::optional<Json> typedTrackLoop(
+		const std::string& field, const std::string& typed, const TimeContext& time, TimeFormat format)
+	{
+		const std::optional<double> seconds = parseTime(format, Rml::StringUtilities::StripWhitespace(typed), time);
 		if (!seconds)
 			return std::nullopt;
 		return Json{{field, std::max<int64_t>(0, time.tempo.toTicks(*seconds))}};
+	}
+
+	std::optional<Json> typedTrackLoop(const std::string& field, const std::string& typed, const Json& view,
+		const Json& project, const TimeContext& time)
+	{
+		return typedTrackLoop(field, typed, time, editorTimeFormat(view, project));
 	}
 }

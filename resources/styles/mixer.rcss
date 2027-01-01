@@ -21,7 +21,26 @@
 
 .mixer-toolbar button
 {
+	flex-shrink: 0;
 	margin-right: 2dp; /* so that all of them fit the default window */
+	white-space: nowrap;
+}
+
+/* Link, Edit, the zoom buttons and the menus: as wide as their words, narrower in a window without the room. */
+.mixer-toolbar button:not(.toggle):not(.icon-only)
+{
+	flex-shrink: 1;
+	min-width: 28dp;
+	padding-left: 6dp;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* Sus, Abs and Q-Link are words, not one-letter toggles. */
+.mixer-toolbar button.toggle[link-selected]
+{
+	width: auto;
+	padding: 2dp 6dp;
 }
 
 menu input.mixer-find-search
@@ -159,6 +178,7 @@ menu input.mixer-find-search
 	align-items: center;
 	flex-shrink: 0;
 	height: 20dp;
+	margin-bottom: 4dp;
 }
 
 /* The name, a textdisplay: a double click edits it in place. */
@@ -171,6 +191,7 @@ menu input.mixer-find-search
 	padding: 0;
 	overflow: hidden;
 	white-space: nowrap;
+	text-overflow: ellipsis;
 	text-align: center;
 	cursor: pointer; /* a drag reorders the channels, under a hand (reference manual p. 496) */
 }
@@ -317,15 +338,22 @@ menu input.mixer-find-search
 
 .mixer-section knob, .mixer-pan
 {
-	width: 22dp;
-	height: 22dp;
-	margin: 1dp;
+	width: 24dp;
+	height: 24dp;
+	margin: 0;
+}
+
+/* Wide strips have room for wider meters. */
+[channel-width=3] .mixer-meter meter, [channel-width=4] .mixer-meter meter, [channel-width=5] .mixer-meter meter
+{
+	width: 8dp;
 }
 
 .mixer-section valuefield
 {
 	width: 100%;
 	height: 18dp;
+	padding: 1dp 6dp;
 }
 
 /* In a short window the Equalizer section gives way to the sections around it, down to its curve and a band, and
@@ -375,6 +403,14 @@ menu input.mixer-find-search
 	margin: 1dp;
 }
 
+/* The strip modules' switches are words, not one-letter toggles (#3365). */
+.mixer-section button.toggle[param="strip.gate.on"], .mixer-section button.toggle[param="strip.compressor.on"],
+.mixer-section button.toggle[param="strip.limiter.on"]
+{
+	width: auto;
+	padding: 2dp 5dp;
+}
+
 .mixer-section .mixer-cue-controls knob
 {
 	width: 18dp;
@@ -399,6 +435,18 @@ menu input.mixer-find-search
 .mixer-strip select
 {
 	min-width: 60dp;
+}
+
+/* The selected text in the middle of the lower field. */
+.mixer-section select selectvalue
+{
+	height: 18dp;
+	padding-top: 1dp;
+}
+
+.mixer-section select selectarrow
+{
+	margin-top: 5dp;
 }
 
 /* The Quick Controls section's header, which opens its view menu (reference manual pp. 495-496), and its slots: the
@@ -630,6 +678,7 @@ menu input.mixer-find-search
 
 .mixer-level fader
 {
+	flex-shrink: 0;
 	height: auto;
 }
 
@@ -643,9 +692,12 @@ menu input.mixer-find-search
 	cursor: pointer;
 }
 
+/* A surround channel's bars give way in a strip that has no room for them, not the fader and the scales (#3365). */
 .mixer-meter
 {
 	display: flex;
+	flex-shrink: 1;
+	min-width: 0;
 	margin-left: 2dp;
 }
 
@@ -654,8 +706,9 @@ menu input.mixer-find-search
 .mixer-fader-scale
 {
 	position: relative;
-	width: 14dp;
-	margin: 6dp 0;
+	flex-shrink: 0;
+	width: 13dp;
+	margin: 7dp 0;
 }
 
 [channel-width=1] .mixer-fader-scale
@@ -668,7 +721,8 @@ menu input.mixer-find-search
 .mixer-meter-scale
 {
 	position: relative;
-	width: 14dp;
+	flex-shrink: 0;
+	width: 13dp;
 	margin-left: 2dp;
 }
 
@@ -683,6 +737,8 @@ menu input.mixer-find-search
 
 .mixer-meter meter
 {
+	flex: 0 1 auto;
+	min-width: 1dp;
 	width: 5dp;
 	height: auto;
 	margin-left: 1dp;
@@ -695,6 +751,8 @@ menu input.mixer-find-search
 	justify-content: space-between;
 	width: 100%;
 	margin-top: 4dp;
+	padding: 0 2dp;
+	box-sizing: border-box;
 }
 
 .mixer-peak
