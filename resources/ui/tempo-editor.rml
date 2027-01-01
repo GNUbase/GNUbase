@@ -141,6 +141,7 @@
 			right: 0;
 			height: 20dp;
 			overflow: hidden;
+			clip: always; /* RmlUi clips only content that overflows in flow, not the absolute parts */
 		}
 
 		#tempo-curve-area
@@ -151,6 +152,7 @@
 			right: 0;
 			bottom: 0;
 			overflow: hidden;
+			clip: always;
 		}
 
 		.tool-rectangle

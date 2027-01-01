@@ -21,6 +21,7 @@
 #include <chrono>
 #include <cmath>
 #include <iomanip>
+#include <iterator>
 #include <map>
 #include <sstream>
 #include <stdexcept>
@@ -460,6 +461,12 @@ namespace gnubase::ui
 			high = count == 0 ? point.bpm : std::max(high, point.bpm);
 			++count;
 		}
+		// The box is in dp, so it is placed again once the curve is laid out with another height.
+		if (count < 2)
+			m_heightWatch.reset();
+		else if (!m_heightWatch)
+			m_heightWatch =
+				m_binding.watch<double>(m_element.get(), [this] { return height(); }, [this](double) { place(); });
 		// Not while a rectangle still selects.
 		const double whole = height();
 		const bool open = count >= 2 && whole > 0.0 && (!m_drag || m_drag->onEvent || m_drag->smart);
@@ -471,7 +478,7 @@ namespace gnubase::ui
 		{ return whole * std::clamp((upper - bpm) / (upper - lower), 0.0, 1.0); };
 		const auto x = [this](int64_t position) { return (m_tempo.tempo.toSeconds(position) - m_start) / m_scale; };
 		const double top = std::max(0.0, y(high) - g_boxMargin);
-		const double left = x(first) - g_boxMargin;
+		const double left = std::max(x(0), x(first) - g_boxMargin); // nothing shows before the project start
 		m_editor->SetProperty(Rml::PropertyId::Left, dp(left));
 		m_editor->SetProperty(Rml::PropertyId::Top, dp(top));
 		m_editor->SetProperty(Rml::PropertyId::Width, dp(x(last) + g_boxMargin - left));
@@ -974,8 +981,11 @@ namespace gnubase::ui
 				});
 		}
 		for (const Rml::EventId id : {Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Keydown,
-				 Rml::EventId::Resize, Rml::EventId::Mousedown, Rml::EventId::Mousescroll})
+				 Rml::EventId::Mousedown, Rml::EventId::Mousescroll})
 			document.AddEventListener(id, this, id == Rml::EventId::Mousedown); // the curve ends its presses
+		// The window's resize event comes before the layout, so the width laid out is watched.
+		m_subscriptions.push_back(
+			m_binding.watch<double>(&document, [this] { return areaWidth(); }, [this](double) { place(); }));
 		// Not after a step that changed only channels or a bus's volume, which it doesn't show (#1881).
 		for (const char* event : {"history.changed", "project.reset"})
 			m_subscriptions.push_back(m_binding.on(event,
@@ -1033,7 +1043,7 @@ namespace gnubase::ui
 		m_signatures.reset();
 		if (Rml::Element* document = m_document.get())
 			for (const Rml::EventId id : {Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Keydown,
-					 Rml::EventId::Resize, Rml::EventId::Mousedown, Rml::EventId::Mousescroll})
+					 Rml::EventId::Mousedown, Rml::EventId::Mousescroll})
 				document->RemoveEventListener(id, this, id == Rml::EventId::Mousedown);
 	}
 
@@ -1216,18 +1226,22 @@ namespace gnubase::ui
 		place();
 	}
 
+	double TempoEditor::areaWidth() const
+	{
+		Rml::Element* area = m_document ? m_document->GetElementById("tempo-curve-area") : nullptr;
+		const Rml::Context* context = area != nullptr ? area->GetContext() : nullptr;
+		return context == nullptr ? 0.0 : area->GetClientWidth() / context->GetDensityIndependentPixelRatio();
+	}
+
 	void TempoEditor::place()
 	{
 		Rml::Element* document = m_document.get();
-		Rml::Element* area = document != nullptr ? document->GetElementById("tempo-curve-area") : nullptr;
-		if (area == nullptr || !m_curve)
+		if (document == nullptr || !m_curve)
 			return;
-		const Rml::Context* context = area->GetContext();
-		const float ratio = context == nullptr ? 1.0F : context->GetDensityIndependentPixelRatio();
 		// The whole project or the stretch zoomed to, with a little room either side.
 		const ProjectTempo& tempo = m_curve->tempo();
 		m_zoom.setRange(0.0, tempo.length, g_minZoom);
-		const double width = std::max(1.0, (area->GetClientWidth() / ratio) - (2.0 * g_editorEdge));
+		const double width = std::max(1.0, areaWidth() - (2.0 * g_editorEdge));
 		const double scale = m_zoom.length() / width;
 		const double start = m_zoom.from() - (g_editorEdge * scale);
 		m_viewStart = start;
@@ -1394,12 +1408,23 @@ namespace gnubase::ui
 		m_recording->at = m_cursor;
 		m_recording->waiting = true;
 		const time::Ticks position = time.tempo.toTicks(static_cast<double>(m_cursor) / time.sampleRate);
-		// Jumps, so that the tempo of what has played stays.
+		// A jump, so that the tempo of what has played stays. It would end a ramp that the cursor is in, whose type is
+		// the event's after it, so the ramp goes to its tempo a tick before the jump.
+		Json commands = Json::array();
+		const auto addEvent = [&commands](time::Ticks at, double tempo, bool ramp)
+		{
+			commands.push_back(
+				{{"command", "tempo.add"}, {"parameters", {{"position", at}, {"bpm", tempo}, {"ramp", ramp}}}});
+		};
+		const std::vector<time::TempoPoint>& points = time.tempo.points();
+		const auto next = std::find_if(points.begin(), points.end(),
+			[position](const time::TempoPoint& point) { return point.position >= position; });
+		if (next != points.begin() && next != points.end() && next->ramp && std::prev(next)->position < position - 1)
+			addEvent(position - 1, time.tempo.bpmAt(position - 1), true);
+		addEvent(position, bpm, false);
 		m_binding.send("history.transaction",
 			{{"description", m_strings.text("undo.recordTempo")}, {"merge", m_recording->key},
-				{"commands",
-					{{{"command", "tempo.add"},
-						{"parameters", {{"position", position}, {"bpm", bpm}, {"ramp", false}}}}}}},
+				{"commands", std::move(commands)}},
 			[this, alive = std::weak_ptr<bool>(m_alive), key = m_recording->key](const engine::Result& result)
 			{
 				if (alive.expired())
@@ -1575,11 +1600,6 @@ namespace gnubase::ui
 		const Rml::Element* target = event.GetTargetElement();
 		if (target == nullptr || !m_curve)
 			return;
-		if (event == Rml::EventId::Resize)
-		{
-			place();
-			return;
-		}
 		if (event == Rml::EventId::Mousescroll)
 		{
 			wheel(event);

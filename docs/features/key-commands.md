@@ -195,6 +195,10 @@ The sample editor is the focus zone `sampleEditor` ([sample-editor.md](sample-ed
 (`zoom.in`, `zoom.out`, `zoom.full`, `zoom.undo` and `zoom.redo`), with H, G and Shift+F, act on its waveform display
 and its own zoom history there.
 
+The tempo track editor is the focus zone `tempoEditor` ([tempo-track.md](tempo-track.md), #3374): `zoom.in`, `zoom.out`
+and `zoom.full` act on its time axis there, `zoom.undo` and `zoom.redo` do nothing, as it has no zoom history, and
+Auto-Scroll (`view.autoScroll`, F) is the editor's own.
+
 The list editor is the focus zone `listEditor` ([list-editor.md](list-editor.md), #2896).
 
 In a focused MIDI editor these project window commands act on the editor's events, by their keys and from the Edit

@@ -159,7 +159,8 @@ The tempo track, its tempo events and ramps, the project tempo modes and tap tem
     Start Recording (`#tempo-record`) needs tempo track mode. While the project plays, the slider then raises the tempo
     to the right and lowers it to the left, up to half of the tempo that it had at the start. Each change goes on the
     tempo track as a jump at the cursor, 50 ms apart at least, so that what has played keeps its tempo; the tempo events
-    there stay. A recording is one undo step, "Record Tempo" (`history.transaction` with a `merge` key). It ends with
+    there stay. While the cursor is in a ramp, an event with the ramp's tempo a tick before the jump keeps the ramp up
+    to there. A recording is one undo step, "Record Tempo" (`history.transaction` with a `merge` key). It ends with
     the button, the playback or the panel.
   - **Process Tempo** and **Process Bars**, which open their dialogs ([time-warp.md](time-warp.md)) in the editor's
     window.
@@ -203,10 +204,11 @@ tracks are added and removed during playback, Insert Tempo Event at Cursor with 
 can't take, and Select All Events. `tests/transportbar_tests.cpp`: a drag and a wheel gesture on the tempo field, in
 fixed tempo mode and in tempo track mode, each one undo step.
 
-`tests/tempoeditor_ui_tests.cpp` (#3374): the visible tempos with limits, every smart control of the tempo event editor,
+`tests/tempoeditor_ui_tests.cpp` (#3374): the visible tempos with limits, every smart control of the tempo event editor, also on the lane with the first event selected,
 a drag's preview and a refused one, the tempo track editor's zoom tool, wheel and zoom keys, auto-scroll by page during
-playback with its settings and suspended by an edit, the limits' fields in the editor and in the track list, the Process
-Tempo and Process Bars buttons, a tempo recording as one undo step, and Shift and Space tapping the tempo.
+playback with its settings and suspended by an edit, and with Stationary Cursor, events left of the view taking no presses, the
+tempo event editor and the curve after the recording panel or the window changed their size, the limits' fields in the editor and in the track list, the Process
+Tempo and Process Bars buttons, a tempo recording as one undo step, also inside a ramp, and Shift and Space tapping the tempo.
 `tests/tempo_tests.cpp` has `tempo.setLimits`, saved and without an undo step.
 
 `tests/mcp_tests.cpp` checks that file exports are not read-only tools and that a file-writing query without required

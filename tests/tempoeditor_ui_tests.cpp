@@ -109,6 +109,27 @@ namespace
 			app.ui().key(window, "Enter");
 		}
 
+		// Plays on the dummy device from a time in seconds.
+		void play(double from = 0.0)
+		{
+			const int64_t start = std::llround(from * 48000.0);
+			app.call("audio.setDevice", {{"blockSize", 256}});
+			app.call("audio.start");
+			app.call("transport.locate", {{"position", start}});
+			app.call("transport.play");
+			wait([this, start] { return app.call("transport.get").at("position").get<int64_t>() > start; });
+		}
+
+		// Drags the tempo recording panel's slider to a fraction of its width.
+		void dragSlider(double to)
+		{
+			Rml::Element& slider = element("#tempo-record-slider");
+			Rml::Element& thumb = element("#tempo-record-slider .slider-thumb");
+			const double y = slider.GetAbsoluteTop() + (slider.GetOffsetHeight() / 2.0);
+			app.ui().drag(window, at(thumb.GetAbsoluteLeft() + (thumb.GetOffsetWidth() / 2.0), y),
+				at(slider.GetAbsoluteLeft() + (to * slider.GetOffsetWidth()), y));
+		}
+
 		Json tempoTrack() { return app.call("project.get").at("tempoTrack"); }
 
 		test::UiApp app{{1000, 600}};
@@ -261,6 +282,73 @@ TEST_CASE("the tempo event editor's smart controls change the selected tempo eve
 	CHECK(level[2] > level[1]);
 }
 
+TEST_CASE(
+	"on the tempo track's lane the smart controls of a selection with the first tempo event can be reached", "[ui]")
+{
+	test::UiApp app{{1000, 600}};
+	app.appUi().showProject();
+	app.call("track.add", {{"type", "tempo"}});
+	app.call("project.set", {{"tempoTrackActive", true}});
+	app.call("snap.set", {{"on", false}});
+	app.call("tempo.add", {{"position", 4 * g_quarter}, {"bpm", 100.0}, {"ramp", false}});
+	app.call("tempo.add", {{"position", 8 * g_quarter}, {"bpm", 140.0}, {"ramp", false}});
+	ui::TempoCurve& curve = app.appUi().tempoLane()->curve();
+	REQUIRE(app.waitUntil([&curve]
+		{ return curve.tempo().tempoTrack.points().size() == 3 && curve.element()->GetOffsetHeight() > 0.0F; }));
+	curve.selectAll();
+	app.shell().step(milliseconds(0));
+	REQUIRE(curve.element()->QuerySelector(".controller-event-editor")->IsClassSet("open"));
+	Rml::Element* handle = curve.element()->QuerySelector(".smart-handle[smart=tiltLeft]");
+	REQUIRE(handle != nullptr);
+	CHECK(handle->GetAbsoluteLeft() >= curve.element()->GetAbsoluteLeft() - 0.5F);
+	const double x = handle->GetAbsoluteLeft() + (handle->GetOffsetWidth() / 2.0);
+	const double y = handle->GetAbsoluteTop() + (handle->GetOffsetHeight() / 2.0);
+	app.ui().drag(std::nullopt, Fixture::at(x, y), Fixture::at(x, y + 10.0), {});
+	const auto track = [&app] { return app.call("project.get").at("tempoTrack"); };
+	REQUIRE(app.waitUntil([&track] { return track()[0].at("bpm") < 120.0; }));
+	const double down = 120.0 - track()[0].at("bpm").get<double>();
+	checkNear(bpms(track()), {100.0 - (down / 2.0), 140.0}, 0.01);
+	CHECK(quarters(track()) == std::vector<double>{4.0, 8.0});
+}
+
+TEST_CASE("the tempo event editor and the curve follow the size that the tempo track editor is laid out with", "[ui]")
+{
+	Fixture f({{4, 100.0}, {8, 140.0}});
+	f.editor().curve()->setSelection({4 * g_quarter, 8 * g_quarter});
+	f.app.shell().step(milliseconds(0));
+	REQUIRE(f.element(".controller-event-editor").IsClassSet("open"));
+	Rml::Element& area = f.element("#tempo-curve-area");
+	// The box is as far above the fastest event as before.
+	const auto above = [&f]
+	{
+		Rml::Element& fastest = f.element(".tempo-point:nth-child(3)");
+		return fastest.GetAbsoluteTop() + (fastest.GetOffsetHeight() / 2.0F) -
+			f.element(".controller-event-editor").GetAbsoluteTop();
+	};
+	const float distance = above();
+	const float height = area.GetClientHeight();
+	CHECK(distance > 0.0F);
+	f.click("#tempo-recording-open");
+	f.wait([&] { return area.GetClientHeight() < height && std::abs(above() - distance) < 1.0F; });
+	f.click("#tempo-recording-open");
+	f.wait([&] { return area.GetClientHeight() == height && std::abs(above() - distance) < 1.0F; });
+
+	// The whole project still fills a wider or narrower window, but for 8 dp either side.
+	const float width = area.GetClientWidth();
+	ui::Rect bounds = f.app.shell().bounds(f.window);
+	bounds.width -= 100;
+	f.app.shell().setBounds(f.window, bounds);
+	const double seconds = f.editor().curve()->tempo().tempo.toSeconds(8 * g_quarter);
+	f.wait(
+		[&]
+		{
+			Rml::Element& event = f.element(".tempo-point:nth-child(3)");
+			const double x = event.GetAbsoluteLeft() + (event.GetOffsetWidth() / 2.0) - area.GetAbsoluteLeft();
+			return area.GetClientWidth() < width &&
+				std::abs(x - (8.0 + (seconds / 20.0 * (area.GetClientWidth() - 16.0)))) < 1.0;
+		});
+}
+
 TEST_CASE("a drag on the tempo curve shows where the events go, and a refused one puts them back", "[ui]")
 {
 	Fixture f({{8, 100.0}});
@@ -325,6 +413,72 @@ TEST_CASE("the tempo track editor zooms with its zoom tool, the wheel and the zo
 	CHECK(quarters(f.tempoTrack())[0] == Approx(10.0).margin(0.2)); // 5 s
 }
 
+TEST_CASE("events left of the tempo track editor's view take no presses beside it", "[ui]")
+{
+	Fixture f;
+	f.app.call("project.set", {{"length", 200.0}});
+	f.wait([&f] { return f.editor().shown() == std::pair{0.0, 200.0}; });
+	f.app.ui().key(f.window, "H");
+	f.app.ui().wheel(f.window, f.inArea(0.5, 0.5), 0.0F, 2.0F);
+	f.app.shell().step(milliseconds(0));
+	const auto [from, to] = f.editor().shown();
+	REQUIRE(from > 10.0);
+	// The last bar line, each 2 s, that is 16 dp or more left of the stretch shown, which starts 8 dp into the area.
+	Rml::Element& area = f.element("#tempo-curve-area");
+	const double scale = (to - from) / (area.GetClientWidth() - 16.0);
+	const auto bar = static_cast<int64_t>(std::floor((from - (16.0 * scale)) / 2.0));
+	f.app.call("tempo.add", {{"position", bar * 4 * g_quarter}, {"bpm", 120.0}, {"ramp", false}});
+	f.app.call("signature.add", {{"bar", bar}, {"numerator", 3}, {"denominator", 4}});
+	const std::string signature = ".signature-event[bar=" + std::to_string(bar) + "]";
+	f.wait(
+		[&]
+		{
+			return f.editor().curve()->tempo().tempoTrack.points().size() == 2 &&
+				!f.app.ui().dom(f.window, signature, 0).at("elements").empty();
+		});
+	REQUIRE(f.editor().shown() == std::pair{from, to});
+
+	Rml::Element& point = f.element(".tempo-point:nth-child(2)");
+	const double x = point.GetAbsoluteLeft() + (point.GetOffsetWidth() / 2.0);
+	REQUIRE(x < area.GetAbsoluteLeft());
+	REQUIRE(x > 0.0);
+	f.app.ui().click(f.window, Fixture::at(x, point.GetAbsoluteTop() + (point.GetOffsetHeight() / 2.0)),
+		ui::MouseButton::Left, 1, {});
+	CHECK(f.editor().curve()->selection().empty());
+
+	Rml::Element& change = f.element(signature);
+	const double left = change.GetAbsoluteLeft() + 2.0;
+	REQUIRE(left < area.GetAbsoluteLeft());
+	REQUIRE(left > 0.0);
+	f.app.ui().click(f.window, Fixture::at(left, change.GetAbsoluteTop() + (change.GetOffsetHeight() / 2.0)),
+		ui::MouseButton::Left, 1, {});
+	CHECK(f.editor().signatures()->selection().empty());
+}
+
+TEST_CASE("with Stationary Cursor the tempo track editor's view moves under the project cursor", "[ui]")
+{
+	Fixture f;
+	f.app.call("project.set", {{"length", 3600.0}}); // playback doesn't get to its end
+	f.wait([&f] { return f.editor().curve()->tempo().length == 3600.0; });
+	f.click("#tempo-auto-scroll");
+	f.click("#tempo-auto-scroll-settings");
+	f.click("[tempo-auto-scroll=stationary]");
+	for (int i = 0; i < 16; ++i)
+		f.app.ui().key(f.window, "H");
+	REQUIRE(f.editor().shown() == std::pair{0.0, 0.5});
+	f.play();
+	// The cursor stays in the middle while the view moves on.
+	double from = 0.0;
+	for (int i = 0; i < 3; ++i)
+	{
+		f.wait([&] { return f.editor().shown().first > from; });
+		from = f.editor().shown().first;
+		Rml::Element& area = f.element("#tempo-curve-area");
+		CHECK(f.element("#tempo-cursor").GetAbsoluteLeft() - area.GetAbsoluteLeft() ==
+			Approx(area.GetClientWidth() / 2.0).margin(3.0));
+	}
+}
+
 TEST_CASE("the tempo track editor's auto-scroll keeps the project cursor in view", "[ui]")
 {
 	Fixture f;
@@ -356,9 +510,7 @@ TEST_CASE("the tempo track editor's auto-scroll keeps the project cursor in view
 	for (int i = 0; i < 16; ++i)
 		f.app.ui().key(f.window, "H");
 	CHECK(f.editor().shown() == std::pair{0.0, 0.5});
-	f.app.call("audio.setDevice", {{"blockSize", 256}}); // the dummy device
-	f.app.call("audio.start");
-	f.app.call("transport.play");
+	f.play();
 	f.wait([&f] { return f.editor().shown().first > 0.0; });
 
 	// An edit suspends it until the project stops.
@@ -462,10 +614,7 @@ TEST_CASE("the tempo recording panel records the slider's tempo changes while th
 	CHECK(!f.element("#tempo-recording").IsClassSet("hidden"));
 	CHECK(f.element("#tempo-record-slider").HasAttribute("disabled"));
 
-	f.app.call("audio.setDevice", {{"blockSize", 256}}); // the dummy device
-	f.app.call("audio.start");
-	f.app.call("transport.play");
-	f.wait([&f] { return f.app.call("transport.get").at("position").get<int64_t>() > 0; });
+	f.play();
 	f.click("#tempo-record");
 	CHECK(f.element("#tempo-record").IsClassSet("checked"));
 	CHECK(!f.element("#tempo-record-slider").HasAttribute("disabled"));
@@ -473,18 +622,10 @@ TEST_CASE("the tempo recording panel records the slider's tempo changes while th
 	CHECK(f.tempoTrack().size() == 1); // nothing until the slider moves
 
 	// To the right the tempo goes up, to the left down.
-	const auto drag = [&f](double to)
-	{
-		Rml::Element& slider = f.element("#tempo-record-slider");
-		Rml::Element& thumb = f.element("#tempo-record-slider .slider-thumb");
-		const double y = slider.GetAbsoluteTop() + (slider.GetOffsetHeight() / 2.0);
-		f.app.ui().drag(f.window, Fixture::at(thumb.GetAbsoluteLeft() + (thumb.GetOffsetWidth() / 2.0), y),
-			Fixture::at(slider.GetAbsoluteLeft() + (to * slider.GetOffsetWidth()), y));
-	};
-	drag(1.0);
+	f.dragSlider(1.0);
 	f.wait([&f] { return f.tempoTrack().back().at("bpm") == 180.0; });
 	const size_t faster = f.tempoTrack().size();
-	drag(0.0);
+	f.dragSlider(0.0);
 	f.wait([&f] { return f.tempoTrack().back().at("bpm") == 60.0; });
 	const Json recorded = f.tempoTrack();
 	CHECK(recorded.size() > faster);
@@ -509,6 +650,61 @@ TEST_CASE("the tempo recording panel records the slider's tempo changes while th
 	f.wait([&f] { return f.element("#tempo-record").HasAttribute("disabled"); });
 	f.click("#tempo-record");
 	CHECK(!f.element("#tempo-record").IsClassSet("checked"));
+}
+
+TEST_CASE("a tempo recording inside a ramp leaves the ramp as it is up to the cursor", "[ui]")
+{
+	Fixture f;
+	f.app.call("project.set", {{"length", 3600.0}});
+	f.app.call("tempo.add", {{"position", 0}, {"bpm", 60.0}, {"ramp", false}});
+	f.app.call("tempo.add", {{"position", 400 * g_quarter}, {"bpm", 180.0}, {"ramp", true}}); // for 220 s
+	const Json before = f.tempoTrack();
+	f.wait(
+		[&f]
+		{
+			const ui::ProjectTempo& tempo = f.editor().curve()->tempo();
+			return tempo.length == 3600.0 && tempo.tempoTrack.points().size() == 2 &&
+				tempo.tempoTrack.points()[0].bpm == 60.0;
+		});
+	f.click("#tempo-recording-open");
+	f.play(60.0);
+	f.click("#tempo-record");
+	f.dragSlider(1.0);
+	const double target = std::stod(f.element("#tempo-record-value").GetInnerRML());
+	CHECK(target > 100.0);
+	const auto last = [](const Json& track) { return track[track.size() - 2].at("bpm").get<double>(); };
+	f.wait([&] { return last(f.tempoTrack()) == Approx(target).margin(0.0005); });
+	f.click("#tempo-record");
+
+	// Each jump has an event with the ramp's tempo a tick before it, which the ramp goes to.
+	const Json after = f.tempoTrack();
+	REQUIRE(after.size() >= 4);
+	CHECK(after.size() % 2 == 0);
+	CHECK(after.front() == before.front());
+	CHECK(after.back() == before.back());
+	for (size_t i = 1; i + 2 < after.size(); i += 2)
+	{
+		CHECK(after[i].at("ramp") == true);
+		CHECK(after[i + 1].at("ramp") == false);
+		CHECK(after[i + 1].at("position") == after[i].at("position").get<int64_t>() + 1);
+	}
+	// What has played keeps its time, and its tempo.
+	const auto map = [](const Json& track)
+	{
+		std::vector<time::TempoPoint> points;
+		for (const Json& event : track)
+			points.push_back(
+				{event.at("position").get<int64_t>(), event.at("bpm").get<double>(), event.at("ramp").get<bool>()});
+		return time::TempoMap(points);
+	};
+	const auto jump = after[2].at("position").get<int64_t>();
+	const double seconds = map(before).toSeconds(jump);
+	CHECK(seconds >= 60.0);
+	CHECK(map(after).toSeconds(jump) == Approx(seconds).margin(0.0001));
+	CHECK(map(after).toSeconds(jump / 2) == Approx(map(before).toSeconds(jump / 2)).margin(0.0001));
+	CHECK(map(after).bpmAt(jump - 1) == Approx(map(before).bpmAt(jump - 1)).margin(0.001));
+	f.app.call("history.undo");
+	CHECK(f.tempoTrack() == before);
 }
 
 TEST_CASE("Shift and Space tap the tempo as the Tap Tempo button does", "[ui]")

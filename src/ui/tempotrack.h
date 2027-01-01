@@ -198,7 +198,8 @@ namespace gnubase::ui
 		Curve* m_fixed = nullptr;
 		Rml::Element* m_points = nullptr;
 		Rml::Element* m_rectangle = nullptr;
-		Rml::Element* m_editor = nullptr; // the tempo event editor's box
+		Rml::Element* m_editor = nullptr;          // the tempo event editor's box
+		std::optional<Subscription> m_heightWatch; // while it has events to go around
 		ProjectTempo m_tempo;
 		// Where a drag takes the events (dragged), until the project's tempo is read again or the engine refuses it.
 		std::optional<std::vector<time::TempoPoint>> m_preview;
@@ -252,7 +253,8 @@ namespace gnubase::ui
 	// [tempo-auto-scroll] its settings. Buttons with the attribute dialog open that dialog (onDialog).
 	// #tempo-recording-open shows and hides the tempo recording panel #tempo-recording (p. 1453): #tempo-record starts
 	// and stops recording, and while the project plays #tempo-record-slider then raises or lowers the tempo, whose
-	// changes go on the tempo track as jumps at the cursor (tempo.add), one undo step per recording.
+	// changes go on the tempo track as jumps at the cursor (tempo.add), one undo step per recording. In a ramp an event
+	// a tick before each jump keeps the ramp up to there.
 	// #tempo-curve-area holds the tempo curve, of the whole project or the stretch zoomed to, and the project cursor
 	// #tempo-cursor, #tempo-ruler a bars and beats ruler over it and #tempo-scale the tempos, as .tempo-scale-label
 	// elements. The wheel scrolls it, and with Ctrl (Cmd) zooms around the mouse. The info line shows the first
@@ -301,7 +303,8 @@ namespace gnubase::ui
 		void requestProject();
 		void followTransport(const engine::Json& status); // the cursor, also while playing (#831)
 		void show();
-		bool showCurrentTempo(); // #current-tempo; whether its text changed
+		bool showCurrentTempo();  // #current-tempo; whether its text changed
+		double areaWidth() const; // dp
 		void place();
 		void placeCursor();
 		void followCursor();      // auto-scroll
