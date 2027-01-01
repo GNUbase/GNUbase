@@ -342,16 +342,17 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   file, and quits (`Shell::onSignalQuit`, `ProjectFiles::quitOnSignal`; SDL's signal handlers are off, the window system
   handles them).
 - **Lost display server (Linux, #3408).** When the Wayland compositor or the X server goes away, every window goes with
-  it, so Kuhbeat does what it does on SIGTERM. A thread watches the connection's socket (`ui/displaywatch.h`), which
-  the server's end closes, and the window system sends `WindowEventKind::DisplayLost`; the shell draws no more from then
-  on. SDL's Wayland driver sends its own quit request then, which would ask the unsaved changes question in a window
-  that nobody sees: the window system drops it, and asks SDL for no more events. Xlib would end the process at its next
-  call, before anything is saved, so it gets handlers that return (`XSetIOErrorHandler` and `XSetIOErrorExitHandler`,
-  the latter from libX11 1.7 on; with an older one unsaved changes are lost on X11). A graphics driver may wait for the server forever in the middle of a frame, as NVIDIA's does
-  on Wayland: if the windows still exist 5 seconds later, the watch's thread ends the recording and auto saves through
-  the engine API itself and ends the process (`quitWithoutUi` in `app/windowed.cpp`), with exit code 1. A plugin host's
-  own connection is another one: a host that ends with the server leaves its plugins' last known states to the auto save
-  ([plugin-recovery.md](plugin-recovery.md)). `--headless` has no display server.
+  it, so Kuhbeat does what it does on SIGTERM: it auto saves unsaved changes and quits. A thread watches the connection's
+  socket (`ui/displaywatch.h`), which the server's end closes, and the window system sends `WindowEventKind::DisplayLost`.
+  From then on the shell draws nothing, and the window system asks SDL for no more events. SDL's Wayland driver sends a
+  quit request of its own, which would ask the unsaved changes question in a window that nobody sees; it is dropped.
+  The UI can't always do it: a graphics driver may wait for the server forever in the middle of a frame, as NVIDIA's
+  does on Wayland, and Xlib ends the process at its next call, before anything is saved. So the UI thread stops there
+  (`XSetIOErrorHandler`), and if the process still runs 5 seconds after the loss, the watch's thread ends the recording
+  and auto saves through the engine API itself (`quitWithoutUi` in `app/windowed.cpp`). Either way the process ends
+  without closing its windows, as what is left of them may crash or wait for the server. A plugin host that goes with
+  the server leaves its plugins' last known states to the auto save ([plugin-recovery.md](plugin-recovery.md)).
+  `--headless` has no display server.
 - **Start screen.** `start-screen.rml`, the minimal version of the reference's hub: the templates with Create, Create
   Empty Project, the recent projects that are still there with Open, and Open Other..., which asks for a file. A double
   click on a row, or Enter while its list has the focus, does what the list's button does. File > New Project opens it,

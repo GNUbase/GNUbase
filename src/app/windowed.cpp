@@ -61,28 +61,29 @@ namespace gnubase::app
 		// How long the UI has to quit by itself once the display server is gone.
 		constexpr std::chrono::seconds g_quitWithoutDisplay{5};
 
-		// Ends the process in place of a UI that doesn't quit although its display server is gone (#3408), since it
-		// waits for the server in the graphics driver: saves what ProjectFiles::quitOnSignal saves, past the UI.
+		// Ends the process without ending the UI, whose windows went with the display server (#3408): what is left of
+		// them may crash or wait forever for the server.
+		[[noreturn]] void endWithoutUi(engine::Client& client, int exitCode)
+		{
+			client.call("audio.stop"); // also ends the notes that external instruments play
+			logging::flush();
+			std::_Exit(exitCode);
+		}
+
+		// Saves what ProjectFiles::quitOnSignal saves and ends the process, in place of a UI that doesn't although its
+		// display server is gone.
 		void quitWithoutUi(engine::Engine& engine)
 		{
 			logging::warning("The UI doesn't answer without its display server: quitting without it");
-			try
-			{
-				// As long as they need: a large project, or a disk that is slow. The UI may have sent them too, and a
-				// second auto save of the same changes does nothing.
-				constexpr std::chrono::minutes patience{5};
-				engine::Client client(engine, "display-lost");
-				client.call("recording.finish", {{"confirmed", true}}, patience);
-				if (const engine::Result saved = client.call("project.autoSave", engine::Json::object(), patience);
-					!saved.ok())
-					logging::error("Cannot auto save: {}", saved.error);
-			}
-			catch (const std::exception& error)
-			{
-				logging::error("Cannot auto save: {}", error.what());
-			}
-			logging::flush();
-			std::_Exit(g_exitError);
+			// As long as they need: a large project, or a disk that is slow. The UI may have sent them too, and a
+			// second auto save of the same changes does nothing.
+			constexpr std::chrono::minutes patience{5};
+			engine::Client client(engine, "display-lost");
+			client.call("recording.finish", {{"confirmed", true}}, patience);
+			if (const engine::Result saved = client.call("project.autoSave", engine::Json::object(), patience);
+				!saved.ok())
+				logging::error("Cannot auto save: {}", saved.error);
+			endWithoutUi(client, g_exitOk);
 		}
 
 		// The UI couldn't be shown: says why, for the exit code g_exitSetup.
@@ -164,6 +165,12 @@ namespace gnubase::app
 		}
 		logging::info("UI on SDL's {} video driver, drawing through SDL_GPU {}", ui::SdlWindowSystem::driver(),
 			appUi->renderer().driver());
-		return shell.run();
+		const int exitCode = shell.run();
+		if (appUi->windows().isDisplayLost())
+		{
+			engine::Client client(engine, "display-lost");
+			endWithoutUi(client, exitCode);
+		}
+		return exitCode;
 	}
 }

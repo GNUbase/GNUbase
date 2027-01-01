@@ -456,12 +456,6 @@ namespace gnubase::ui
 		SDL_SetCursor(SDL_GetDefaultCursor());
 		m_cursors.clear();
 		m_icon.reset();
-#ifdef __linux__
-		// SDL's X11 driver would close its second connection (see wake), which ends the process when it is broken,
-		// before the engine has ended. The process ends soon anyway.
-		if (m_displayLost && std::string(driver()) == "x11")
-			return;
-#endif
 		SDL_QuitSubSystem(SDL_INIT_VIDEO);
 	}
 
@@ -657,6 +651,19 @@ namespace gnubase::ui
 			SDL_UnloadObject(object); // SDL holds it as long as its video runs
 			return function;
 		}
+
+		constexpr const char* g_xlib = "libX11.so.6";
+		std::thread::id g_uiThread; // for xlibError: Xlib hands its handler no data
+
+		// Xlib calls it on the thread that used a broken connection, and ends the process once it returns. Going on
+		// isn't safe either (XSetIOErrorExitHandler): SDL's calls then overrun Xlib's buffers.
+		int xlibError(void* /*display*/)
+		{
+			logging::warning("The connection to the X server is broken");
+			if (std::this_thread::get_id() == g_uiThread)
+				std::this_thread::sleep_for(std::chrono::hours(1)); // until the rescue has ended the process
+			return 0;
+		}
 	}
 
 	void SdlWindowSystem::watchDisplay(SDL_Window* window)
@@ -670,23 +677,8 @@ namespace gnubase::ui
 		}
 		else if (void* x11 = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr))
 		{
-			constexpr const char* library = "libX11.so.6";
-			if (auto* socketOf = loadedFunction<int(void*)>(library, "XConnectionNumber"))
+			if (auto* socketOf = loadedFunction<int(void*)>(g_xlib, "XConnectionNumber"))
 				connection = socketOf(x11);
-			// Xlib ends the process when the server is gone, before anything is saved, unless these handlers return:
-			// Xlib's calls then fail or do nothing. libX11 has the second one since 1.7.
-			using ErrorHandler = int(void* display);
-			if (auto* setErrorHandler = loadedFunction<ErrorHandler*(ErrorHandler*)>(library, "XSetIOErrorHandler"))
-				setErrorHandler(
-					[](void* /*display*/)
-					{
-						logging::warning("The connection to the X server is broken");
-						return 0;
-					});
-			using ExitHandler = void(void* display, void* data);
-			if (auto* setExitHandler =
-					loadedFunction<void(void*, ExitHandler*, void*)>(library, "XSetIOErrorExitHandler"))
-				setExitHandler(x11, [](void* /*display*/, void* /*data*/) {}, nullptr);
 		}
 		if (connection < 0)
 			return;
@@ -713,8 +705,15 @@ namespace gnubase::ui
 		[[maybe_unused]] std::chrono::milliseconds grace, [[maybe_unused]] std::function<void()> rescue)
 	{
 #ifdef __linux__
-		if (m_displayWatch != nullptr)
-			m_displayWatch->setRescue(grace, std::move(rescue));
+		if (m_displayWatch == nullptr)
+			return;
+		m_displayWatch->setRescue(grace, std::move(rescue));
+		if (std::string(driver()) != "x11")
+			return;
+		using ErrorHandler = int(void* display);
+		g_uiThread = std::this_thread::get_id();
+		if (auto* setErrorHandler = loadedFunction<ErrorHandler*(ErrorHandler*)>(g_xlib, "XSetIOErrorHandler"))
+			setErrorHandler(xlibError);
 #endif
 	}
 
@@ -1475,8 +1474,7 @@ namespace gnubase::ui
 	void SdlWindowSystem::wake()
 	{
 #ifdef __linux__
-		// SDL's X11 driver wakes its own wait through a second connection, whose loss ends the process: SDL doesn't
-		// tell which, for the handlers in watchDisplay.
+		// SDL's X11 driver wakes its own wait through Xlib, which ends the process when the server is gone.
 		if (m_watchingDisplay && m_displayWatch->lost())
 			displayLost();
 #endif

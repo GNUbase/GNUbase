@@ -80,6 +80,7 @@ namespace gnubase::ui
 	Shell::~Shell()
 	{
 		m_windows.onWaiting({});
+		m_displayLost = false; // no window outlives the shell
 		quit();
 	}
 
@@ -343,8 +344,9 @@ namespace gnubase::ui
 
 	void Shell::quit()
 	{
-		// The main window last, since it was opened first.
-		while (!m_open.empty())
+		// The main window last, since it was opened first. Without the display server they are gone already, and what
+		// is left of them may not survive being closed.
+		while (!m_displayLost && !m_open.empty())
 			close(std::prev(m_open.end())->first);
 		m_running = false;
 		// Nothing runs posted work any more: drop it, so that threads waiting for it learn so at once.

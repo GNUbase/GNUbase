@@ -205,7 +205,8 @@ namespace gnubase::ui
 		// Steps until the shell quits, sleeping while no window needs drawing. Returns the exit code, 0.
 		int run();
 
-		// Closes every window and ends run(). Work posted but not run yet is dropped.
+		// Closes every window, unless the display server is gone and took them along (DisplayLost), and ends run().
+		// Work posted but not run yet is dropped.
 		void quit();
 		bool running() const { return m_running; }
 
@@ -365,7 +366,7 @@ namespace gnubase::ui
 		std::string m_theme;
 		std::function<std::string(const std::string& own, bool main)> m_composeTitle;
 		bool m_running = true;
-		bool m_displayLost = false; // drawing could wait forever for the server that is gone
+		bool m_displayLost = false; // drawing or closing a window could wait forever for the server that is gone
 		bool m_stepping = false;
 		std::exception_ptr m_frameFailed; // what frame threw, for the step around it
 		struct OpenFileDialog

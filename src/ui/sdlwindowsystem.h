@@ -86,9 +86,11 @@ namespace gnubase::ui
 		// asks SDL for events any more. From any thread; on Linux the watch of the server's connection
 		// (ui/displaywatch.h) calls it.
 		void displayLost();
+		bool isDisplayLost() const { return m_displayLost; }
 		// On Linux, runs rescue on a thread of its own if the windows still exist this long after the display server
-		// went away, since the UI thread may wait for the server forever in the graphics driver. Call it once a window
-		// is open. Elsewhere it does nothing.
+		// went away: the UI thread may wait for the server forever in the graphics driver, and with X11 it stops at its
+		// next call of Xlib, which would end the process instead. rescue must end the process. Call it once a window is
+		// open. Elsewhere it does nothing.
 		void rescueFromLostDisplay(std::chrono::milliseconds grace, std::function<void()> rescue);
 		// For the timers that run in the OS's own event loops: runs onWaiting's handler if nextEvent waits.
 		void waitInside();
