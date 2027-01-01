@@ -432,8 +432,10 @@ no editor is displayed in the lower zone.
 
 The info line's other fields (offset, fades, snap point; audio events' global transpose and root key), hiding fields
 from its context menu, and its own modifier setting (Preferences, Editing - Tool Modifiers); the inspector's other
-sections (chords, articulations, the equalizer's curve display, fader, cue sends, remote controls), send panners and
-their link to the channel panner, send automation (#108), the folder track inspector's list of the tracks inside, the
+sections (chords, articulations, the equalizer's curve display, fader, cue sends, remote controls), the Channel Panner
+submenu on the Surround Pan section's miniature, which the manual names there too (p. 831) and which the mixer's
+miniature has alone yet ([surround.md](surround.md)), send panners and their link to the channel panner, send
+automation (#108), the folder track inspector's list of the tracks inside, the
 editor tab and the tempo and marker track inspectors, Expand Sections Exclusively, and the Channel zone's channel strip
 (#107). Set up Sections for the inspector in a window of its own, where `#inspector-setup`, which is in the project
 window's document, doesn't open, waits for #517.
