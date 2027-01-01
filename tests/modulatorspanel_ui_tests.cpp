@@ -202,16 +202,19 @@ namespace
 		{
 			openFunctions();
 			click("#modulator-functions-menu menuitem[action=openPanel]");
-			std::optional<ui::WindowId> panel;
+			ui::WindowId panel = 0;
 			REQUIRE(wait(
 				[&]
 				{
 					for (const ui::Window* each : app.shell().windows())
 						if (!app.ui().dom(each->id(), "#modulator-panel", 0).at("elements").empty())
+						{
 							panel = each->id();
-					return panel.has_value();
+							return true;
+						}
+					return false;
 				}));
-			return *panel;
+			return panel;
 		}
 
 		bool panelHas(ui::WindowId panel, const std::string& selector)
@@ -978,7 +981,7 @@ TEST_CASE("a control panel's toolbar ends inside its window, also with pseudo-lo
 	size_t shown = 0;
 	for (const Json& button : window.panelElements(panel, "#modulator-panel .modulators-toolbar button"))
 	{
-		if (button.value("visible", false) == false)
+		if (!button.value("visible", false))
 			continue;
 		INFO(button.value("id", std::string()) << " ends at " << right(button) << " dp in a window of " << width);
 		CHECK(right(button) <= width);
