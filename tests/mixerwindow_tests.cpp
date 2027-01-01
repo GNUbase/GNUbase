@@ -7491,9 +7491,9 @@ TEST_CASE("a channel wider than its destination has no panner controls until its
 	// A channel that is no longer wider than its destination has its panner controls back: on the 5.1 group it
 	// gets the surround panner, and its send into a 5.1 mix its pan.
 	const uint64_t hall = app.call("track.add", {{"type", "effect"}, {"name", "Hall"}, {"format", "5.1"}})
-						  .at("channel")
-						  .at("id")
-						  .get<uint64_t>();
+							  .at("channel")
+							  .at("id")
+							  .get<uint64_t>();
 	app.call("channel.set", {{"channel", channel}, {"sends", {{{"send", 1}, {"destination", hall}}}}});
 	app.call("channel.set", {{"channel", channel}, {"format", "stereo"}});
 	REQUIRE(app.waitUntil([&] { return !noPanner() && !disabled("sends.1.pan") && !disabled("cueSends.1.pan"); }));
