@@ -198,10 +198,11 @@ namespace gnubase::engine::graph
 		m_working.fetch_add(1, std::memory_order_seq_cst);
 		const bool worked = !m_paused.load(std::memory_order_seq_cst) && m_graph != nullptr && m_graph->prefetchChain();
 		if (worked && thread < m_busy.size())
-			m_busy[thread].fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-										 std::chrono::steady_clock::now() - start)
-											 .count()),
-				std::memory_order_relaxed);
+		{
+			const auto busy =
+				std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start);
+			m_busy[thread].fetch_add(static_cast<uint64_t>(busy.count()), std::memory_order_relaxed);
+		}
 		m_working.fetch_sub(1, std::memory_order_seq_cst);
 		return worked;
 	}

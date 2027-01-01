@@ -546,6 +546,52 @@ TEST_CASE("plugin.performance reports the load of each plugin with its track", "
 	CHECK(entry(slot).at("load").get<double>() > 0.0); // the average goes on
 }
 
+TEST_CASE("audio.performance counts what was silent as it wasn't processed ahead in time", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	engine.setRenderPluginFactory([](const std::string& plugin, uint32_t /*channels*/,
+									  gnubase::plugin::Host& /*host*/) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{ return std::make_unique<BusyPlugin>(plugin); });
+	gnubase::plugin::Descriptor descriptor;
+	descriptor.id = "test:busyeffect";
+	descriptor.format = "test";
+	descriptor.name = "Busy Effect";
+	descriptor.vendor = "GNUbase";
+	descriptor.features = {"audio-effect"};
+	engine.pluginManager().noteLoaded({descriptor.id, "", descriptor.vendor}, descriptor);
+	// The plugin takes a millisecond for a block of two thirds of one, so its thread is always late.
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 32}, {"captureSeconds", 1}});
+	run(client, "settings.set", {{"key", "audio.prefetch"}, {"value", "low"}});
+	const Json channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id");
+	const Json slot =
+		run(client, "plugin.insert", {{"channel", channel}, {"plugin", descriptor.id}}).at("slot").at("id");
+	gnubase::test::waitForPlugin(client, slot);
+	REQUIRE(run(client, "audio.get").at("prefetch").at("channels") == 1);
+	const auto dropouts = [&client] { return run(client, "audio.performance").at("prefetchDropouts").get<uint64_t>(); };
+	CHECK(dropouts() == 0);
+	run(client, "transport.play");
+	run(client, "audio.start");
+	const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+	while (dropouts() == 0 && std::chrono::steady_clock::now() < end)
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+	run(client, "audio.stop");
+	const uint64_t counted = dropouts();
+	CHECK(counted > 0);
+	CHECK(run(client, "audio.get").at("prefetch").at("dropouts") == counted);
+	uint64_t inSlices = 0;
+	const Json history = run(client, "audio.performanceHistory");
+	for (const Json& slice : history.at("slices"))
+		inSlices += slice.at("prefetchDropouts").get<uint64_t>();
+	CHECK(inSlices <= counted); // the last slice isn't full yet
+
+	// A reset starts over, and the next measurement doesn't get the old ones again.
+	CHECK(run(client, "audio.resetPerformance").at("prefetchDropouts") == counted);
+	CHECK(dropouts() == 0);
+	run(client, "audio.render", {{"frames", 320}});
+	CHECK(dropouts() == 0);
+}
+
 TEST_CASE("plugin.performance leaves out plugins that don't process, and a reset reaches them too", "[integration]")
 {
 	Engine engine;

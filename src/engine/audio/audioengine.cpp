@@ -5969,8 +5969,9 @@ namespace gnubase::engine
 				"average": {"type": "number"}, "jitter": {"type": "number"}, "maxJitter": {"type": "number"},
 				"diskLoad": {"type": "number"}, "diskDropouts": {"type": "integer"}, "blockSize": {"type": "integer"},
 				"deadline": {"type": "number"}},
-				"required": ["load", "average", "peak", "overloads", "deviceOverloads", "cycles", "threads", "prefetchLoad",
-					"prefetchThreads", "prefetchDropouts", "jitter", "maxJitter", "diskLoad", "diskDropouts", "blockSize", "deadline"]})");
+				"required": ["load", "average", "peak", "overloads", "deviceOverloads", "cycles", "threads", "jitter",
+					"maxJitter", "prefetchLoad", "prefetchThreads", "prefetchDropouts", "diskLoad", "diskDropouts",
+					"blockSize", "deadline"]})");
 		engine.registerCommand(
 			{"audio.performance", 1,
 				"Performance data for the performance monitor. Loads are the share of a block's duration spent "
