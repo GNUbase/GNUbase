@@ -656,7 +656,7 @@ TEST_CASE("a sound slot dialog changes the map it was opened for, and says why w
 				.at("map")
 				.at("id")
 				.get<uint64_t>();
-		REQUIRE(f.app.waitUntil([&shows, wanted] { return shows(wanted); }));
+		REQUIRE(f.app.waitUntil([&shows, &wanted] { return shows(wanted); }));
 		return id;
 	};
 	// Selects a map in the list, so that the setup shows it again.
@@ -670,7 +670,7 @@ TEST_CASE("a sound slot dialog changes the map it was opened for, and says why w
 			if (listed.empty() || listed.at(0).value("text", std::string()) != wanted)
 				continue;
 			f.click("#articulation-maps listitem[value=\"" + value + "\"]");
-			REQUIRE(f.app.waitUntil([&shows, wanted] { return shows(wanted); }));
+			REQUIRE(f.app.waitUntil([&shows, &wanted] { return shows(wanted); }));
 			return;
 		}
 		FAIL("no map " << wanted << " in the list");
