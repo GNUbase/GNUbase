@@ -74,13 +74,14 @@ namespace gnubase::engine
 					number(P::GateFilterQ, "Gate Filter Q", 0.1, 12.0, defaults.modules.gateFilterQ),
 					onOff(P::GateListen, "Gate Listen"), onOff(P::GateSideChain, "Gate Side-Chain"),
 					onOff(P::CompressorOn, "Compressor"),
-					choice(P::CompressorType, "Compressor Type", defaults.modules.compressorType,
-						{"Standard Compressor", "Tube Compressor", "Vintage Compressor"}),
 					number(P::CompressorThreshold, "Compressor Threshold", -60.0, 0.0, compressor.threshold, "dB"),
 					number(P::CompressorRatio, "Compressor Ratio", 1.0, 20.0, compressor.ratio),
 					number(P::CompressorAttack, "Compressor Attack", 0.1, 100.0, compressor.attack, "ms"),
 					number(P::CompressorRelease, "Compressor Release", 10.0, 2000.0, compressor.release, "ms"),
 					number(P::CompressorMakeup, "Compressor Makeup", 0.0, 24.0, compressor.makeup, "dB"),
+					// after the others, so that a controller's V-pots keep theirs
+					choice(P::CompressorType, "Compressor Type", defaults.modules.compressorType,
+						{"Standard Compressor", "Tube Compressor", "Vintage Compressor"}),
 					onOff(P::CompressorAutoRelease, "Compressor Auto Release"),
 					onOff(P::CompressorAutoMakeup, "Compressor Auto Makeup"),
 					onOff(P::CompressorSideChain, "Compressor Side-Chain")});
