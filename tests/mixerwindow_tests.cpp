@@ -1042,6 +1042,8 @@ TEST_CASE("a surround channel's meters give way in a wide strip, not its fader a
 	app.appUi().showProject();
 	app.setDpRatio(1.0F);
 	app.appUi().docking().open("mixer");
+	// Before the format converter that makes the channel as narrow as the stereo main mix (#188).
+	app.call("settings.set", {{"key", "meter.position"}, {"value", "postFader"}});
 	const uint64_t channel = app.call("track.add", {{"type", "audio"}, {"name", "Surround"}, {"format", "5.1"}})
 								 .at("channel")
 								 .at("id")
