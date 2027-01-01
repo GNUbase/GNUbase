@@ -757,7 +757,7 @@
 			if added ~= nil and added ~= selected then
 				selected = added
 				picked = {articulation = 1, slot = 1, output = 1}
-			elseif #values > 0 and selected ~= values[1] then
+			elseif #values > 0 then
 				local shown = false
 				for _, index in ipairs(values) do
 					shown = shown or index == selected
