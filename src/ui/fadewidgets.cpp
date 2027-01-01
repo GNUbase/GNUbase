@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <locale>
 #include <optional>
 #include <sstream>
@@ -89,7 +90,6 @@ namespace gnubase::ui
 
 		// The range of the Envelope process's volumes (reference manual p. 589).
 		constexpr double g_envelopeMinVolume = -144.0;
-		constexpr double g_envelopeMaxVolume = 20.0;
 		constexpr size_t g_maxEnvelopePoints = 256;
 
 		struct EnvelopePoint
@@ -122,7 +122,7 @@ namespace gnubase::ui
 		{
 			std::ostringstream out;
 			out.imbue(std::locale::classic());
-			out.precision(9);
+			out.precision(std::numeric_limits<double>::max_digits10);
 			for (const EnvelopePoint& point : points)
 				out << (out.tellp() > 0 ? " " : "") << point.position << ':' << point.volume << ':' << point.curve;
 			return out.str();
@@ -311,8 +311,8 @@ namespace gnubase::ui
 			}
 
 		private:
-			static constexpr std::array<Rml::EventId, 3> g_events = {
-				Rml::EventId::Mousedown, Rml::EventId::Drag, Rml::EventId::Dragend};
+			static constexpr std::array<Rml::EventId, 4> g_events = {
+				Rml::EventId::Mousedown, Rml::EventId::Drag, Rml::EventId::Mouseup, Rml::EventId::Dragend};
 
 			void showPeaks()
 			{
@@ -435,13 +435,9 @@ namespace gnubase::ui
 				{
 					move(event);
 				}
-				else if (event == Rml::EventId::Dragend && m_grabbed)
+				else if ((event == Rml::EventId::Mouseup || event == Rml::EventId::Dragend) && m_grabbed)
 				{
-					move(event);
-					m_fade = playing();
-					m_grabbed.reset();
-					m_outside = false;
-					show();
+					commit();
 				}
 			}
 
@@ -453,6 +449,7 @@ namespace gnubase::ui
 				const Rml::Vector2f size = GetBox().GetSize(Rml::BoxArea::Content);
 				const float radius =
 					g_grabRadius * (GetContext() != nullptr ? GetContext()->GetDensityIndependentPixelRatio() : 1.0F);
+				m_pressedPoints = formatPoints(m_fade.points);
 				m_grabbed.reset();
 				m_outside = false;
 				for (size_t i = 0; i < m_fade.points.size(); ++i)
@@ -475,7 +472,7 @@ namespace gnubase::ui
 					}
 				}
 				if (m_grabbed)
-					change();
+					show();
 			}
 
 			// Moves the grabbed point to the mouse, between its neighbours.
@@ -490,17 +487,24 @@ namespace gnubase::ui
 				points[index] = {
 					std::clamp(curvePosition(at).position, low, std::max(low, high)), std::clamp(at.gain, 0.0, 1.0)};
 				m_outside = !inside;
-				change();
+				show();
 			}
 
-			// Shows the points as they play now and tells the document.
-			void change()
+			// Takes the points the mouse made, and tells the document when they differ from those at the press.
+			void commit()
 			{
-				const std::string value = formatPoints(playing().points);
+				if (!m_grabbed)
+					return;
+				m_fade = playing();
+				m_grabbed.reset();
+				m_outside = false;
+				const std::string value = formatPoints(m_fade.points);
+				show();
+				if (value == m_pressedPoints)
+					return;
 				m_changing = true;
 				SetAttribute("points", value);
 				m_changing = false;
-				show();
 				Rml::Dictionary parameters;
 				parameters["value"] = value;
 				DispatchEvent(Rml::EventId::Change, parameters);
@@ -513,6 +517,7 @@ namespace gnubase::ui
 			Curve* m_line = nullptr;
 			Curve* m_handles = nullptr;
 			engine::Fade m_fade;
+			std::string m_pressedPoints;     // the points at the press
 			std::optional<double> m_splice;  // where the curve is halfway, from the splice attribute
 			std::optional<size_t> m_grabbed; // the point the mouse holds
 			bool m_outside = false;          // the mouse holding it is outside the display: it is removed there
@@ -564,18 +569,16 @@ namespace gnubase::ui
 			}
 
 		private:
-			static constexpr std::array<Rml::EventId, 3> g_events = {
-				Rml::EventId::Mousedown, Rml::EventId::Drag, Rml::EventId::Dragend};
+			static constexpr std::array<Rml::EventId, 4> g_events = {
+				Rml::EventId::Mousedown, Rml::EventId::Drag, Rml::EventId::Mouseup, Rml::EventId::Dragend};
 
-			static double volumeAt(double y)
-			{
-				return g_envelopeMinVolume + ((g_envelopeMaxVolume - g_envelopeMinVolume) * std::clamp(y, 0.0, 1.0));
-			}
+			// On the event volume line's scale: 0 dB in the middle, silence at the bottom, g_volumeLineTop at the top.
+			static double volumeAt(double y) { return engine::volumeDb(std::clamp(y, 0.0, 1.0) * g_volumeLineTop); }
 
 			static double yAt(double volume)
 			{
-				return (std::clamp(volume, g_envelopeMinVolume, g_envelopeMaxVolume) - g_envelopeMinVolume) /
-					(g_envelopeMaxVolume - g_envelopeMinVolume);
+				const double gain = volume <= g_envelopeMinVolume ? 0.0 : std::pow(10.0, volume / 20.0);
+				return std::clamp(gain / g_volumeLineTop, 0.0, 1.0);
 			}
 
 			void read()
@@ -583,8 +586,8 @@ namespace gnubase::ui
 				m_points =
 					parseEnvelopePoints(GetAttribute<Rml::String>("points", "")).value_or(std::vector<EnvelopePoint>{});
 				m_interpolation =
-					engine::fadeInterpolationFromName(GetAttribute<Rml::String>("interpolation", "spline"))
-						.value_or(engine::FadeInterpolation::Spline);
+					engine::fadeInterpolationFromName(GetAttribute<Rml::String>("interpolation", "linear"))
+						.value_or(engine::FadeInterpolation::Linear);
 				m_grabbed.reset();
 			}
 
@@ -656,13 +659,9 @@ namespace gnubase::ui
 				{
 					move(event);
 				}
-				else if (event == Rml::EventId::Dragend && m_grabbed)
+				else if ((event == Rml::EventId::Mouseup || event == Rml::EventId::Dragend) && m_grabbed)
 				{
-					move(event);
-					m_points = playing();
-					m_grabbed.reset();
-					m_outside = false;
-					show();
+					commit();
 				}
 			}
 
@@ -674,6 +673,7 @@ namespace gnubase::ui
 				const Rml::Vector2f size = GetBox().GetSize(Rml::BoxArea::Content);
 				const float radius =
 					g_grabRadius * (GetContext() != nullptr ? GetContext()->GetDensityIndependentPixelRatio() : 1.0F);
+				m_pressedPoints = formatEnvelopePoints(m_points);
 				m_grabbed.reset();
 				m_outside = false;
 				for (size_t i = 0; i < m_points.size(); ++i)
@@ -689,7 +689,7 @@ namespace gnubase::ui
 					m_grabbed = static_cast<size_t>(next - m_points.begin());
 				}
 				if (m_grabbed)
-					change();
+					show();
 			}
 
 			// Moves the grabbed point to the mouse, between its neighbours.
@@ -703,17 +703,24 @@ namespace gnubase::ui
 				m_points[index].position = std::clamp(at.position, low, high);
 				m_points[index].volume = at.volume;
 				m_outside = !inside;
-				change();
+				show();
 			}
 
-			// Shows the points as they play now and tells the document.
-			void change()
+			// Takes the points the mouse made, and tells the document when they differ from those at the press.
+			void commit()
 			{
-				const std::string value = formatEnvelopePoints(playing());
+				if (!m_grabbed)
+					return;
+				m_points = playing();
+				m_grabbed.reset();
+				m_outside = false;
+				const std::string value = formatEnvelopePoints(m_points);
+				show();
+				if (value == m_pressedPoints)
+					return;
 				m_changing = true;
 				SetAttribute("points", value);
 				m_changing = false;
-				show();
 				Rml::Dictionary parameters;
 				parameters["value"] = value;
 				DispatchEvent(Rml::EventId::Change, parameters);
@@ -723,7 +730,8 @@ namespace gnubase::ui
 			Curve* m_line = nullptr;
 			Curve* m_handles = nullptr;
 			std::vector<EnvelopePoint> m_points;
-			engine::FadeInterpolation m_interpolation = engine::FadeInterpolation::Spline;
+			engine::FadeInterpolation m_interpolation = engine::FadeInterpolation::Linear;
+			std::string m_pressedPoints;     // the points at the press
 			std::optional<size_t> m_grabbed; // the point the mouse holds
 			bool m_outside = false;          // the mouse holding it is outside the display: it is removed there
 			bool m_changing = false;         // the widget sets its own points attribute

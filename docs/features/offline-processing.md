@@ -162,12 +162,11 @@ The Presets menus of the Fade In, Fade Out and Envelope panels (reference manual
 the settings folder, like the fade dialog's presets ([fades.md](fades.md#presets)): file `offline-process-presets.json`,
 so they come back when Kuhbeat starts again. `clip.processPresets` lists them, each with `name`, `factory` (false: they
 are all the user's), `type` (`fade` for Fade In and Fade Out, `envelope` for Envelope) and `settings`;
-`clip.saveProcessPreset` adds or replaces one with `name`, `type` and `settings`; `clip.removeProcessPreset` removes
-one by `name`, and they emit
-`clip.processPresetsChanged` with their names. A fade preset's settings are a fade curve (`shape`, and `points` and
-`interpolation` when drawn with points); an envelope preset's are `points` with positions from 0 to 1 across the
-section, volumes in dB and curve bends, and `interpolation`. Applying a preset fits it to the section shown.
-
+`clip.saveProcessPreset` adds or replaces one with `name`, `type` and `settings`, replacing only a preset of that type
+and name; `clip.removeProcessPreset` removes the one with `name` and `type`, so a fade and an envelope preset may share
+a name. They emit `clip.processPresetsChanged` with their names. A fade preset's settings are a fade curve (`shape`, and
+`points` and `interpolation` when drawn with points); an envelope preset's are `points` with positions from 0 to 1
+across the section, volumes in dB and curve bends, and `interpolation`. Applying a preset fits it to the section shown.
 ## In the UI
 
 Audio > Processes (#2867) applies the processes above except `envelope`, Audio > Remove Processing takes every process
@@ -251,16 +250,20 @@ the one that changed to the document.
   are always applied at once. Reset takes the default values, Delete removes the selected processes. Time Stretch shows
   the length and tempo of the audio it gets from the processes before it.
 - **Curve editors** (reference manual pp. 589-590): Fade In and Fade Out show a fade display, a Curve Shape list and a
-  Curve Type list (Spline, Damped Spline, Linear), and Envelope an envelope display with a curve point per point of its
-  volume envelope and the same Curve Types. A click on a display adds a point, a drag moves it and a drag outside
-  removes it; changing the fade's shape drops its points. An envelope's points lie between its section's start and end.
-  The Presets menu (Preset, a name typed into the field, Save Preset and Remove Preset) saves the curve shown and
-  applies a saved one; changing a curve clears the chosen preset.
+Curve Type list (Spline, Damped Spline, Linear), and Envelope an envelope display with a curve point per point of its
+volume envelope and the same Curve Types, its volumes on the event volume line's scale (0 dB in the middle). A click on
+a display adds a point, a drag moves it and a drag outside removes it; the window applies the curve when the drag ends,
+if it changed, so a click on a point without moving changes nothing; changing the fade's shape drops its points. An
+envelope's points lie between its section's start and end, kept from 0 to 1 in the panel and placed in each section's
+frames when several clips or events are selected. Without `interpolation` an envelope plays and shows as Linear; only a
+new one starts as Spline. The Presets menu (Preset, a name typed into the field, Save Preset and Remove Preset) saves
+the curve shown and applies a saved one; changing a curve clears the chosen preset.
 - **Audition** (`#offline-audition`, `#offline-audition-loop`, `#offline-audition-volume`, reference manual pp. 578-579)
   plays the selected audio as it plays now, from the start of the selected section to its end, with `audition.start`,
   and stops it with `audition.stop`, or when the selection changes or the window closes. Audition Loop repeats the
   section until Audition is clicked again, and Audition Volume sets the level, also while it plays
-  (`audition.setLevel`). The button follows `audition.changed`.
+  (`audition.setLevel`). The button is on only while `audition.changed` says that an audition of the window's clip
+  plays.
 - **The context menu** cuts, copies and pastes processes with their settings, also to other audio, saves them as a
   favorite, deletes them, one or all, and makes the processing permanent. An envelope's points keep their distance from
   the start of the section; those behind the clip's end go to it.
@@ -321,6 +324,7 @@ the one that changed to the document.
   the engine takes them as the `plugin` process's `tail` setting and `clip.addProcess`'s `extend`.
 - Auditioning only the processes from the top of the process list up to the selected one: Audition plays the clip as it
   plays now, with all its processes (reference manual p. 579).
+- Alt/Opt-clicking Audition to leave the selected process out (reference manual p. 579).
 - The waveform behind the fade and envelope displays (reference manual pp. 589-590).
 - Time Stretch's Define Bars and Range sections with Use Locators (reference manual pp. 596-597).
 
@@ -341,8 +345,11 @@ among them, its keys, several clips at once and one undo step for them, the ques
 preference, a setting changed while it renders, the linked fields of Time Stretch and Resample, also on several sections
 of a clip and with two stretches, and favorites and batches with banks, unavailable plug-ins, renaming and deleting
 them, and the refusal of a sample editor edit. It also drives the fade curve editor with points, Curve Type and presets,
-the Envelope process's curve display and its points, Curve Type, Reset and presets, and Audition with loop, volume, stop
-and closing the window. `tests/localizeddialogs_ui_tests.cpp` audits the text of the dialog and the window.
+the Envelope process's curve display and its points, Curve Type, Reset and presets, an envelope added and changed on
+several events of different lengths and places, one without an interpolation staying linear, a point inside inserted
+silence keeping its place, one undo step for a drag in a display whose click on a point changes nothing, and Audition
+with loop, volume, stop, another clip's audition and closing the window. `tests/localizeddialogs_ui_tests.cpp` audits
+the text of the dialog and the window.
 
 `tests/offlineprocessing_tests.cpp` checks the engine: every built-in process; the ones that change the length with
 events, fades, volume curves, regions, hitpoints, warp and the definition grid following and going back, sections that
@@ -368,5 +375,6 @@ tail with `extend`. It also checks the favorites commands: saving single process
 renaming and removing them, refusing a 37th, an empty name, a bad bank or process type, the sample editor's edits,
 saving a plug-in that isn't installed, and the On Processing Shared Clips preference. It checks the fade process's
 curves drawn with points and their interpolation, the Envelope process's `spline` and `dampedSpline` curve types, and
-the offline process curve presets, kept in the settings folder and coming back when Kuhbeat starts again.
+the offline process curve presets of both kinds, told apart by type and name, kept in the settings folder and coming
+back when Kuhbeat starts again.
 

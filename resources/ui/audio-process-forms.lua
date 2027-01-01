@@ -153,8 +153,11 @@ local function normalizePoints(points, range)
 	if span <= 0 then span = 1 end
 	local normalized = {}
 	for index, point in ipairs(points or {}) do
-		normalized[index] = {position = ((point.position or 0) - from) / span, volume = point.volume or 0,
-			curve = point.curve or 0}
+		local copy = copyTable(point)
+		copy.position = ((point.position or 0) - from) / span
+		copy.volume = point.volume or 0
+		copy.curve = point.curve or 0
+		normalized[index] = copy
 	end
 	return normalized
 end
@@ -165,17 +168,29 @@ local function denormalizePoints(points, range)
 	if span <= 0 then span = 1 end
 	local absolute = {}
 	for index, point in ipairs(points or {}) do
-		absolute[index] = {position = from + ((point.position or 0) * span), volume = point.volume or 0,
-			curve = point.curve or 0}
+		local copy = copyTable(point)
+		local position = from + ((point.position or 0) * span)
+		local nearest = math.floor(position + 0.5)
+		if math.abs(position - nearest) < 1e-6 then position = nearest end
+		copy.position = position
+		copy.volume = point.volume or 0
+		copy.curve = point.curve or 0
+		absolute[index] = copy
 	end
 	return absolute
 end
 
-local function defaultPoints(range)
-	local from = range and range.from or 0
-	local to = range and range.to or 1
-	if to <= from then to = from + 1 end
-	return {{position = from, volume = 0, curve = 0}, {position = to, volume = 0, curve = 0}}
+-- The settings with an envelope's normalized points placed across a section from from to to.
+function forms.placedSettings(settings, from, to)
+	if settings == nil or settings.points == nil then return settings end
+	local placed = {}
+	for key, value in pairs(settings) do placed[key] = value end
+	placed.points = denormalizePoints(settings.points, {from = from, to = to})
+	return placed
+end
+
+local function defaultPoints()
+	return {{position = 0, volume = 0, curve = 0}, {position = 1, volume = 0, curve = 0}}
 end
 
 local function fadePointsValue(curve)
@@ -186,9 +201,9 @@ local function fadePointsValue(curve)
 	return table.concat(parts, " ")
 end
 
-local function envelopePointsValue(curve, range)
+local function envelopePointsValue(curve)
 	local parts = {}
-	for _, point in ipairs(normalizePoints(curve.points, range)) do
+	for _, point in ipairs(curve.points or {}) do
 		parts[#parts + 1] = string.format("%.17g:%.17g:%.17g", point.position, point.volume, point.curve or 0)
 	end
 	return table.concat(parts, " ")
@@ -202,36 +217,42 @@ local function parseFadePoints(text)
 	return #points > 0 and points or nil
 end
 
-local function parseEnvelopePoints(text, range)
+-- The display's normalized envelope points, with each point that stayed where it was keeping its positionSilence.
+local function parseEnvelopePoints(text, previous)
 	local points = {}
 	for position, volume, bend in tostring(text or ""):gmatch("([^%s:]+):([^%s:]+):([^%s:]+)") do
 		points[#points + 1] = {position = tonumber(position), volume = tonumber(volume),
 			curve = tonumber(bend) or 0}
 	end
-	return denormalizePoints(points, range)
+	local used = {}
+	for _, point in ipairs(points) do
+		for index, old in ipairs(previous or {}) do
+			if not used[index] and old.positionSilence ~= nil and
+				math.abs((old.position or 0) - (point.position or 0)) <= 1e-7 then
+				point.positionSilence = copyTable(old.positionSilence)
+				used[index] = true
+				break
+			end
+		end
+	end
+	return points
 end
 
--- The curve shown for a field with last: its saved shape, or default; an envelope's normalized points across range.
+-- The curve shown for a field with last: its saved shape, or default; an envelope's points normalized from 0 to 1.
 local function curveShown(kind, last, range)
 	if kind == "fade" then
 		if last == nil then return {shape = "linear", interpolation = "spline"} end
 		local curve = copyTable(last)
 		curve.shape = curve.shape or "linear"
 		curve.interpolation = curve.interpolation or "spline"
-		if curve.points ~= nil then curve.points = copyTable(curve.points) end
 		return curve
 	end
-	if last == nil then return {interpolation = "spline", points = defaultPoints(range)} end
+	if last == nil then return {interpolation = "spline", points = defaultPoints()} end
 	local curve = copyTable(last)
-	curve.interpolation = curve.interpolation or "spline"
-	if curve.normalized then
-		curve.points = denormalizePoints(curve.points, range)
-		curve.normalized = nil
-	elseif curve.points == nil or #curve.points == 0 then
-		curve.points = defaultPoints(range)
-	else
-		curve.points = copyTable(curve.points)
-	end
+	curve.interpolation = curve.interpolation or "linear"
+	if not curve.normalized then curve.points = normalizePoints(curve.points, range) end
+	if curve.points == nil or #curve.points == 0 then curve.points = defaultPoints() end
+	curve.normalized = nil
 	return curve
 end
 
@@ -292,8 +313,8 @@ local function curveControl(form, field)
 		parts[#parts + 1] = '<div class="curve-controls"><select id="' .. base .. '-interpolation" onchange="' ..
 			handler .. '">' .. table.concat(interpolations) .. "</select></div>"
 		parts[#parts + 1] = '<envelopedisplay id="' .. base .. '-display" interpolation="' ..
-			forms.escape(curve.interpolation or "spline") .. '" points="' ..
-			forms.escape(envelopePointsValue(curve, form.range)) .. '" onchange="' .. handler .. '"/>'
+			forms.escape(curve.interpolation or "linear") .. '" points="' ..
+			forms.escape(envelopePointsValue(curve)) .. '" onchange="' .. handler .. '"/>'
 	end
 	parts[#parts + 1] = '<div class="curve-presets"><span id="' .. base ..
 		'-preset-field">' .. presetSelect(form, field, "") .. '</span><input type="text" id="' .. base ..
@@ -327,8 +348,8 @@ function Form:showCurve(field)
 		display:SetAttribute("interpolation", curve.interpolation or "spline")
 		display:SetAttribute("points", fadePointsValue(curve))
 	else
-		display:SetAttribute("interpolation", curve.interpolation or "spline")
-		display:SetAttribute("points", envelopePointsValue(curve, self.range))
+		display:SetAttribute("interpolation", curve.interpolation or "linear")
+		display:SetAttribute("points", envelopePointsValue(curve))
 	end
 end
 
@@ -435,7 +456,6 @@ function Form:remember()
 	for _, field in ipairs(self.list) do
 		local value = copyTable(self.shown[field.id])
 		if field.curve == "envelope" and type(value) == "table" then
-			value.points = normalizePoints(value.points, self.range)
 			value.normalized = true
 		end
 		kept[field.id] = value
@@ -546,7 +566,7 @@ function forms.shown(process, settings)
 					interpolation = settings.interpolation or "spline",
 					points = settings.points and copyTable(settings.points) or nil}
 			else
-				shown[field.id] = {interpolation = settings.interpolation or "spline",
+				shown[field.id] = {interpolation = settings.interpolation or "linear",
 					points = copyTable(settings.points or {})}
 			end
 		elseif not field.show and not field.start then
@@ -576,7 +596,7 @@ function forms.curveChanged(prefix, fieldId, event)
 		if field.curve == "fade" then
 			curve.points = parseFadePoints(text)
 		else
-			curve.points = parseEnvelopePoints(text, form.range)
+			curve.points = parseEnvelopePoints(text, curve.points)
 		end
 		changed = true
 		form:clearPreset(field)
@@ -590,7 +610,8 @@ function forms.curveChanged(prefix, fieldId, event)
 			form:clearPreset(field)
 		end
 	elseif id == base .. "-interpolation" then
-		local interpolation = tostring(target:GetAttribute("value") or "spline")
+		local interpolation = tostring(target:GetAttribute("value") or
+			(field.curve == "fade" and "spline" or "linear"))
 		if interpolation ~= curve.interpolation then
 			curve.interpolation = interpolation
 			changed = true
@@ -602,12 +623,12 @@ function forms.curveChanged(prefix, fieldId, event)
 		local entry = presetBy(name, field.curve)
 		if entry ~= nil then
 			local applied = copyTable(entry.settings or {})
-			applied.interpolation = applied.interpolation or "spline"
 			if field.curve == "fade" then
 				applied.shape = applied.shape or "linear"
-				if applied.points ~= nil then applied.points = copyTable(applied.points) end
+				applied.interpolation = applied.interpolation or "spline"
 			else
-				applied.points = denormalizePoints(applied.points or {}, form.range)
+				applied.interpolation = applied.interpolation or "linear"
+				applied.points = normalizePoints(applied.points or {})
 			end
 			form.shown[fieldId] = applied
 			form:setCurveError(field, "")
@@ -635,7 +656,7 @@ function forms.curveSavePreset(prefix, fieldId)
 			settings.interpolation = curve.interpolation or "spline"
 		end
 	else
-		settings = {points = normalizePoints(curve.points, form.range), interpolation = curve.interpolation or "spline"}
+		settings = {points = copyTable(curve.points or {}), interpolation = curve.interpolation or "linear"}
 	end
 	local ok, result = pcall(gnubase.clip.saveProcessPreset, {name = name, type = field.curve, settings = settings})
 	if not ok then
@@ -655,7 +676,7 @@ function forms.curveRemovePreset(prefix, fieldId)
 	local select = form.document:GetElementById(prefix .. fieldId .. "-preset")
 	local name = select and tostring(select:GetAttribute("value") or "") or ""
 	if name == "" then return end
-	local ok, failure = pcall(gnubase.clip.removeProcessPreset, {name = name})
+	local ok, failure = pcall(gnubase.clip.removeProcessPreset, {name = name, type = field.curve})
 	if not ok then
 		form:setCurveError(field, tostring(failure))
 		return

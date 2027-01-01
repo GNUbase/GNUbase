@@ -231,7 +231,11 @@
 			local command, parameters = gnubase.clip.removeProcess, {all = true}
 			if dialog.process ~= "remove" then
 				command = gnubase.clip.addProcess
-				parameters = {type = dialog.process, settings = dialog.settings, start = section.offset,
+				local settings = dialog.settings
+				if dialog.process == "envelope" then
+					settings = forms.placedSettings(settings, section.offset, section.finish)
+				end
+				parameters = {type = dialog.process, settings = settings, start = section.offset,
 					["end"] = section.finish}
 			end
 			if section.event then

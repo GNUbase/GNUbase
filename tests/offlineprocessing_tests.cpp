@@ -2603,15 +2603,18 @@ TEST_CASE("offline processing favorites are saved globally on banks, renamed and
 TEST_CASE("offline process curve presets are the user's, kept in the settings folder", "[integration]")
 {
 	const test::TempDir dir;
-	const Json fade = {{"name", "Soft fade"}, {"type", "fade"},
+	const Json fade = {{"name", "Soft"}, {"type", "fade"},
 		{"settings",
 			{{"shape", "sCurve"}, {"points", {{{"position", 0.5}, {"gain", 0.25}}}}, {"interpolation", "linear"}}}};
-	const Json envelope = {{"name", "Dip"}, {"type", "envelope"},
+	const Json envelope = {{"name", "Soft"}, {"type", "envelope"},
 		{"settings",
 			{{"points",
 				 {{{"position", 0.25}, {"volume", -6.0}, {"curve", 0.0}},
 					 {{"position", 0.75}, {"volume", -144.0}, {"curve", 0.0}}}},
 				{"interpolation", "dampedSpline"}}}};
+	const Json changed = {{"name", "Soft"}, {"type", "envelope"},
+		{"settings",
+			{{"points", {{{"position", 0.5}, {"volume", -12.0}, {"curve", 0.5}}}}, {"interpolation", "linear"}}}};
 	{
 		gnubase::engine::Engine engine(gnubase::audio::makeBackends(), dir.path());
 		gnubase::engine::Client client{engine};
@@ -2628,14 +2631,29 @@ TEST_CASE("offline process curve presets are the user's, kept in the settings fo
 		INFO(saved.error);
 		REQUIRE(saved.ok());
 		CHECK(saved.value.at("preset") ==
-			Json{{"name", "Soft fade"}, {"factory", false}, {"type", "fade"}, {"settings", fade.at("settings")}});
-		CHECK(call("clip.saveProcessPreset", envelope).ok());
+			Json{{"name", "Soft"}, {"factory", false}, {"type", "fade"}, {"settings", fade.at("settings")}});
+		const gnubase::engine::Result savedEnvelope = call("clip.saveProcessPreset", envelope);
+		INFO(savedEnvelope.error);
+		REQUIRE(savedEnvelope.ok());
+		// A fade and an envelope of the same name stay apart, in the order they were saved.
+		CHECK(savedEnvelope.value.at("preset") ==
+			Json{{"name", "Soft"}, {"factory", false}, {"type", "envelope"}, {"settings", envelope.at("settings")}});
+		CHECK(call("clip.processPresets").value.at("presets") ==
+			Json::array({saved.value.at("preset"), savedEnvelope.value.at("preset")}));
+		// Saving an envelope of that name replaces only the envelope.
+		REQUIRE(call("clip.saveProcessPreset", changed).ok());
 		CHECK(call("clip.processPresets").value.at("presets") ==
 			Json::array({saved.value.at("preset"),
-				{{"name", "Dip"}, {"factory", false}, {"type", "envelope"}, {"settings", envelope.at("settings")}}}));
-		CHECK(call("clip.removeProcessPreset", {{"name", "Soft fade"}}).ok());
-		CHECK_THAT(reject("clip.removeProcessPreset", {{"name", "Soft fade"}}),
+				{{"name", "Soft"}, {"factory", false}, {"type", "envelope"}, {"settings", changed.at("settings")}}}));
+		// Removing the envelope leaves the fade.
+		CHECK(call("clip.removeProcessPreset", {{"name", "Soft"}, {"type", "envelope"}}).ok());
+		CHECK(call("clip.processPresets").value.at("presets") == Json::array({saved.value.at("preset")}));
+		CHECK_THAT(reject("clip.removeProcessPreset", {{"name", "Soft"}, {"type", "envelope"}}),
 			ContainsSubstring("no offline process preset"));
+		CHECK_THAT(reject("clip.removeProcessPreset", {{"name", "Soft"}}), ContainsSubstring("type"));
+		CHECK(call(
+			"clip.saveProcessPreset", {{"name", "Dip"}, {"type", "envelope"}, {"settings", envelope.at("settings")}})
+				.ok());
 		CHECK_THAT(reject("clip.saveProcessPreset", {{"name", ""}, {"type", "fade"}, {"settings", Json::object()}}),
 			ContainsSubstring("name"));
 		CHECK_THAT(reject("clip.saveProcessPreset", {{"name", "X"}, {"type", "gain"}, {"settings", Json::object()}}),
@@ -2651,8 +2669,8 @@ TEST_CASE("offline process curve presets are the user's, kept in the settings fo
 	const gnubase::engine::Result listed = client.call("clip.processPresets");
 	REQUIRE(listed.ok());
 	CHECK(listed.value.at("presets") ==
-		Json::array(
-			{{{"name", "Dip"}, {"factory", false}, {"type", "envelope"}, {"settings", envelope.at("settings")}}}));
+		Json::array({Json{{"name", "Soft"}, {"factory", false}, {"type", "fade"}, {"settings", fade.at("settings")}},
+			{{"name", "Dip"}, {"factory", false}, {"type", "envelope"}, {"settings", envelope.at("settings")}}}));
 }
 
 TEST_CASE("On Processing Shared Clips is an editing preference with three choices", "[integration]")

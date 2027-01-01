@@ -2575,7 +2575,8 @@ namespace gnubase::engine
 					}
 					return rules;
 				},
-				"preset"},
+				"preset", [](const ProcessPreset& preset)
+				{ return preset.rules.at("type").get<std::string>() + "\n" + preset.name; }},
 			engine.settingsDirectory());
 		const Json preset = objectSchema({{"name", {{"type", "string"}}}, {"factory", {{"type", "boolean"}}},
 											 {"type", {{"type", "string"}}}, {"settings", {{"type", "object"}}}},
@@ -2610,16 +2611,16 @@ namespace gnubase::engine
 		engine.registerCommand(
 			{"clip.saveProcessPreset", 1,
 				"Saves the curve of an offline process panel's preset (reference manual pp. 589-590) as the preset "
-				"named name, replacing the one of that name. type is fade (settings: shape, points and "
-				"interpolation, as a fadeIn process has them) or envelope (settings: points with positions from 0 to "
-				"1 across the section, volumes in dB and curve bends, and interpolation). Emits "
+				"named name of type type, replacing the one of that type and name. type is fade (settings: shape, "
+				"points and interpolation, as a fadeIn process has them) or envelope (settings: points with positions "
+				"from 0 to 1 across the section, volumes in dB and curve bends, and interpolation). Emits "
 				"clip.processPresetsChanged with the presets' names. Returns the preset.",
 				objectSchema(
 					{{"name", {{"type", "string"}}}, {"type", {{"type", "string"}, {"enum", {"fade", "envelope"}}}},
 						{"settings", {{"type", "object"}}}},
 					{"name", "type", "settings"}),
 				objectSchema({{"preset", preset}}, {"preset"}), false},
-			[presets, listedPresets](CommandContext& context)
+			[presets](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				const std::string name = parameters.at("name").get<std::string>();
@@ -2635,20 +2636,22 @@ namespace gnubase::engine
 				}
 				presets->save(ProcessPreset{name, {{"type", type}, {"settings", settings}}});
 				presets->announce(context);
-				const Json listed = listedPresets();
-				for (const Json& item : listed.at("presets"))
-					if (item.at("name") == name)
-						return Json{{"preset", item}};
-				throw CommandError("the preset " + name + " was not saved");
+				return Json{{"preset", {{"name", name}, {"factory", false}, {"type", type}, {"settings", settings}}}};
 			});
 		engine.registerCommand(
 			{"clip.removeProcessPreset", 1,
-				"Removes the offline process curve preset named name (reference manual pp. 589-590). Emits "
-				"clip.processPresetsChanged with the presets' names.",
-				objectSchema({{"name", {{"type", "string"}}}}, {"name"}), objectSchema({}), false},
+				"Removes the offline process curve preset named name of type type (reference manual pp. 589-590), "
+				"leaving a preset of the other type with that name. Emits clip.processPresetsChanged with the "
+				"presets' names.",
+				objectSchema(
+					{{"name", {{"type", "string"}}}, {"type", {{"type", "string"}, {"enum", {"fade", "envelope"}}}}},
+					{"name", "type"}),
+				objectSchema({}), false},
 			[presets](CommandContext& context)
 			{
-				presets->remove(context.parameters().at("name").get<std::string>());
+				const Json& parameters = context.parameters();
+				presets->remove(ProcessPreset{parameters.at("name").get<std::string>(),
+					{{"type", parameters.at("type").get<std::string>()}, {"settings", Json::object()}}});
 				presets->announce(context);
 				return Json::object();
 			});

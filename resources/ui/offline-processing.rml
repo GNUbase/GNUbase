@@ -428,6 +428,15 @@
 			return source
 		end
 
+		-- The form's settings as the clip has them: an envelope's points back in its section's source frames.
+		local function formSettingsKey(form)
+			local settings = form:settings()
+			if form.process == "envelope" and form.range ~= nil then
+				settings = forms.placedSettings(settings, form.range.from, form.range.to)
+			end
+			return keyOf(settings)
+		end
+
 		-- Shows the settings of the process that is being added, or of the one selected in the list. Settings that
 		-- are the ones shown already stay as they are, with the field being edited.
 		local function showPanel()
@@ -437,7 +446,7 @@
 			local source = not window.adding and row and sourceOf(row) or window.sources[1]
 			local key = window.adding and "add " .. process or (row and row.value .. " " .. keyOf(row.process.settings)) or ""
 			if window.form and row and window.panelRow == row.value and window.panelShown and
-				keyOf(window.form:settings()) == keyOf(row.process.settings) then
+				formSettingsKey(window.form) == keyOf(row.process.settings) then
 				window.panelShown = key
 			end
 			-- A setting changed and not applied yet stays when the process changes meanwhile, as when what was applied
@@ -586,11 +595,17 @@
 		end
 
 		-- The settings of a process copied, with an envelope's points from the start of its section, for a section from
-		-- start in a clip that is length frames long. Points behind the clip's end go to it.
-		local function placedSettings(process, sampleRate, start, length)
-			if process.type ~= "envelope" or process.sampleRate == nil or process.settings.points == nil then
-				return process.settings
+		-- start to finish in a clip that is length frames long. Points behind the clip's end go to it.
+		local function placedSettings(process, sampleRate, start, length, finish)
+			if process.type ~= "envelope" or process.settings.points == nil then return process.settings end
+			if process.normalized then
+				local settings = forms.placedSettings(process.settings, start, finish)
+				for _, point in ipairs(settings.points) do
+					point.position = math.max(0, math.min(length, point.position))
+				end
+				return settings
 			end
+			if process.sampleRate == nil then return process.settings end
 			local settings = copy(process.settings)
 			settings.points = {}
 			for index, point in ipairs(process.settings.points) do
@@ -610,7 +625,7 @@
 					steps[#steps + 1] = function()
 						local start, finish, length = place(section)
 						return gnubase.clip.addProcess, change(section, {type = process.type,
-							settings = placedSettings(process, section.sampleRate, start, length),
+							settings = placedSettings(process, section.sampleRate, start, length, finish),
 							start = start, ["end"] = finish})
 					end
 				end
@@ -619,8 +634,9 @@
 		end
 
 		-- A step for each process of the rows with these values, the last of a clip first, so that removing one leaves
-		-- the places of the others as they are. more has what clip.setProcess changes, or is nil for clip.removeProcess.
-		local function processSteps(values, versions, more)
+		-- the places of the others as they are. more has what clip.setProcess changes, or is nil for clip.removeProcess;
+		-- placeEnvelope says that its envelope's points are normalized to the section and go in each one's frames.
+		local function processSteps(values, versions, more, placeEnvelope)
 			local steps, wanted, rows = {}, {}, {}
 			for _, value in ipairs(values) do wanted[window.renamed[value] or value] = true end
 			for _, row in ipairs(window.rows) do
@@ -638,6 +654,10 @@
 						if process == nil then return end
 						local parameters = more and copy(more) or {}
 						parameters.process = process.id
+						if placeEnvelope and parameters.settings ~= nil and process.type == "envelope" then
+							parameters.settings =
+								forms.placedSettings(parameters.settings, process.start, process["end"])
+						end
 						return more and gnubase.clip.setProcess or gnubase.clip.removeProcess, change(section, parameters)
 					end
 				end
@@ -981,9 +1001,11 @@
 			proceed()
 		end
 
-		local function applyAdded(process, settings)
+		local function applyAdded(process, settings, normalized)
 			element("list"):SetAttribute("value", "")
-			enqueue(function(versions) return addSteps({{type = process, settings = settings}}, versions) end, nil, process)
+			enqueue(function(versions)
+				return addSteps({{type = process, settings = settings, normalized = normalized}}, versions)
+			end, nil, process)
 		end
 
 		-- Add Process: at once for a process without settings or with Auto Apply, else once Apply is clicked.
@@ -999,15 +1021,17 @@
 			if form == nil or window.asking then return end
 			local settings = form:settings()
 			if #form.list > 0 then form:remember() end
+			local normalized = form.process == "envelope"
 			window.dirty = false
 			if window.adding then
 				window.adding = nil
-				applyAdded(form.process, settings)
+				applyAdded(form.process, settings, normalized)
 			else
 				local rows = selectedRows()
 				if #rows ~= 1 then return end
-				enqueue(function(versions) return processSteps({rows[1].value}, versions, {settings = settings}) end,
-					"set " .. rows[1].value)
+				enqueue(function(versions)
+					return processSteps({rows[1].value}, versions, {settings = settings}, normalized)
+				end, "set " .. rows[1].value)
 			end
 			queueRefresh()
 		end
@@ -1267,12 +1291,8 @@
 
 		function window.auditionChanged(event)
 			local data = event ~= nil and event.data or {}
-			if data.mode == "play" then
-				window.auditioning = window.auditioning or
-					(window.auditionClip ~= nil and data.clip == window.auditionClip)
-			else
-				window.auditioning = false
-			end
+			local source = window.sources and window.sources[1]
+			window.auditioning = data.mode == "play" and source ~= nil and data.clip == source.clip
 			if window.document ~= nil then
 				element("audition"):SetClass("checked", window.auditioning)
 			end
