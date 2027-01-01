@@ -397,8 +397,9 @@ if(APPLE)
 	target_sources(gnubase-tests PRIVATE
 		coreaudiosettings_tests.cpp
 		macmenubar_tests.mm
+		macwindows_tests.mm
 		windowloops_macos_tests.mm)
-	set_source_files_properties(macmenubar_tests.mm windowloops_macos_tests.mm
+	set_source_files_properties(macmenubar_tests.mm macwindows_tests.mm windowloops_macos_tests.mm
 		PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 	target_link_libraries(gnubase-tests PRIVATE
 		"-framework Cocoa" "-framework CoreAudio" "-framework CoreFoundation")
