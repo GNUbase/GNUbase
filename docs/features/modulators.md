@@ -185,10 +185,11 @@ Under the graph sit the tools of the two editors (pp. 1053-1055). Snap to Grid, 
 twelfths of the range and puts a node that a double click adds on one of the Shaper's grid lines; a node that is dragged
 still goes in between them. A Step Modulator's Reverse turns the order of the steps around, and Shift Left and Shift
 Right move the pattern by one step, the first around to the last and the last around to the first. A Shaper's Grid
-Resolution is the number of vertical lines over its envelope, 0 for none, and its curve type buttons (ADSR, Ramp Down,
-Ramp Up, Ducker, Swell, Sweep, Bowl and Flat) put that shape into the envelope as nodes, which its nodes and segments
-shape further. Each of these is one `modulator.set` and one undo step. The panel's modulators share Snap to Grid and the
-Grid Resolution, as the manual's waveform displays share their time frame; they stay in the panel, not in the project.
+Resolution is the number of vertical lines over its envelope, 3 at first and 0 for none, and its curve type buttons
+(ADSR, Ramp Down, Ramp Up, Ducker, Swell, Sweep, Bowl and Flat) put that shape into the envelope as nodes, which its
+nodes and segments shape further. Each of these is one `modulator.set` and one undo step. The panel's modulators share
+Snap to Grid and the Grid Resolution, as the manual's waveform displays share their time frame; they stay in the panel,
+not in the project.
 
 A Shaper's nodes are dragged, a double click adds one or, on a node, deletes it, a drag on the curve bends the segment
 there, Shift makes a drag finer, Ctrl/Cmd keeps it to the time axis and Alt to the level axis (pp. 1055-1056). A segment
