@@ -1761,7 +1761,7 @@ TEST_CASE("the Ambisonics decoder's parameters are listed where it decodes", "[i
 	const std::vector<std::string> decoder = names(trackParameters);
 	CHECK(std::count(decoder.begin(), decoder.end(), std::string("Rear-Front Pan")) == 1);
 	CHECK(std::count(decoder.begin(), decoder.end(), std::string("Flip L/R")) == 0);
-	// The Head-Lock gain's id 110 is the decoder's, like the switch before it: a channel without a decoder has no
+	// The Head-Lock gain's id 113 is the decoder's, like the switch before it: a channel without a decoder has no
 	// such setting.
 	CHECK(std::count(decoder.begin(), decoder.end(), std::string("Head-Lock")) == 0);
 
