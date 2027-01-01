@@ -4,6 +4,8 @@
 // editor's directions and attributes (#1112), driven with ui::Automation as MCP's UI tools drive them.
 // tests/articulationmaps_tests.cpp checks the maps in the engine.
 #include "engine/time/tempomap.h"
+#include "platform/hosttime.h"
+#include "platform/midi/dummyport.h"
 #include "testutils/pseudoaudit.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
@@ -20,6 +22,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -32,7 +35,8 @@ namespace
 	// The project window with the inspector, showing an instrument track.
 	struct Fixture
 	{
-		Fixture() : display(app.appUi().showProject())
+		explicit Fixture(std::vector<std::unique_ptr<midi::Backend>> midiBackends = midi::makeBackends())
+			: app({1024, 768}, std::move(midiBackends)), display(app.appUi().showProject())
 		{
 			app.setDpRatio(1.0F);
 			app.appUi().docking().open("inspector");
@@ -69,6 +73,32 @@ namespace
 			app.ui().text(std::nullopt, value);
 			app.ui().key(std::nullopt, "Enter");
 			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		// Types into a text field of a dialog without pressing Enter, which clicks the dialog's OK button.
+		void type(const std::string& selector, const std::string& value)
+		{
+			click(selector);
+			app.ui().key(std::nullopt, "Mod+A");
+			app.ui().text(std::nullopt, value);
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		// The mouse moves over an element, which shows the submenu of a menu item (p. 1272).
+		void move(const std::string& selector)
+		{
+			REQUIRE(app.waitUntil([&] { return shown(selector); }));
+			app.ui().move(std::nullopt, {selector, 0, std::nullopt});
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		// Clicks an item of the Sound Slot Actions menu (p. 1272), of the Remote Trigger submenu too.
+		void action(const std::string& item, const std::string& submenu = {})
+		{
+			click("#articulation-slot-actions");
+			if (!submenu.empty())
+				move(submenu);
+			click(item);
 		}
 
 		Json maps() { return app.call("project.get").at("articulationMaps"); }
@@ -120,10 +150,12 @@ TEST_CASE("the articulation map setup adds and edits maps, and the inspector ass
 	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-maps-dialog"); }));
 	f.app.shell().step(std::chrono::milliseconds(0)); // its Lua fills it when it shows
 
-	// Add Map, renamed in its name field.
+	// Add Map asks for the map's name in its dialog (p. 1267), which adds it.
 	f.click("#articulation-map-add");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-add-map-dialog"); }));
+	f.type("#articulation-add-map-name", "Strings");
+	f.click("#articulation-add-map-ok");
 	REQUIRE(f.app.waitUntil([&f] { return f.maps().size() == 1; }));
-	f.write("#articulation-map input[kind=map][key=name]", "Strings");
 	REQUIRE(f.app.waitUntil([&f] { return f.maps().at(0).at("name") == "Strings"; }));
 
 	// An articulation and a sound slot with it, triggered by key 37 and switching with the key switch 24.
@@ -131,7 +163,7 @@ TEST_CASE("the articulation map setup adds and edits maps, and the inspector ass
 	REQUIRE(f.app.waitUntil([&f] { return f.maps().at(0).at("articulations").size() == 1; }));
 	f.write("#articulation-map input[kind=articulation][key=name]", "Pizzicato");
 	REQUIRE(f.app.waitUntil([&f] { return f.maps().at(0).at("articulations").at(0).at("name") == "Pizzicato"; }));
-	f.click("#articulation-slot-add");
+	f.action("menuitem#articulation-slot-add");
 	REQUIRE(f.app.waitUntil([&f] { return f.maps().at(0).at("slots").size() == 1; }));
 	f.write("#articulation-map input[kind=slot][key=articulations]", "Pizzicato");
 	f.write("#articulation-map input[kind=slot][key=trigger]", "37");
@@ -409,18 +441,80 @@ TEST_CASE("Add Map with Import Key Switches makes the track's instrument's key s
 
 	f.click("#articulation-map-import-key-switches");
 	f.click("#articulation-map-add");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-add-map-dialog"); }));
+	f.click("#articulation-add-map-ok");
 	REQUIRE(f.app.waitUntil([&f] { return f.maps().size() == 1; }));
 	const Json map = f.maps().at(0);
 	REQUIRE(map.at("slots").size() == 2);
 	CHECK(map.at("slots").at(0).at("name") == "Sustain");
 	CHECK(map.at("slots").at(1).at("name") == "Staccato");
 	CHECK(map.at("slots").at(1).at("trigger") == 1);
+	// The name the dialog showed came with it.
+	CHECK(map.at("name") == "New Map");
 
 	// Unchecked, Add Map adds an empty map.
 	f.click("#articulation-map-import-key-switches");
 	f.click("#articulation-map-add");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-add-map-dialog"); }));
+	f.click("#articulation-add-map-ok");
 	REQUIRE(f.app.waitUntil([&f] { return f.maps().size() == 2; }));
 	CHECK(f.maps().at(1).at("slots").empty());
+}
+
+TEST_CASE("the sound slot actions rename a slot and reset its color", "[ui]")
+{
+	// #3381, reference manual p. 1273: Rename asks for the picked slot's new name, and Reset Color gives it the
+	// default color again, which is none of its own.
+	Fixture f;
+	f.app.call("articulationMap.add",
+		{{"name", "Strings"},
+			{"slots",
+				{{{"name", "Arco"}, {"color", "#2040a0"}, {"trigger", 36}},
+					{{"name", "Pizzicato"}, {"color", "#c04020"}}}}});
+	f.app.keys().run("midi.articulationMapSetup", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-maps-dialog"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const auto slot = [&f](size_t index) { return f.maps().at(0).at("slots").at(index); };
+	const auto field = [&f](const std::string& selector)
+	{
+		const Json found = f.elements(selector);
+		return found.empty() ? std::string() : found.at(0).at("attributes").value("value", std::string());
+	};
+
+	f.click("input[name=articulation-pick-slot][index=\"1\"]");
+	f.action("menuitem#articulation-slot-reset-color");
+	REQUIRE(f.app.waitUntil([&slot] { return slot(0).at("color") == ""; }));
+	CHECK(slot(1).at("color") == "#c04020");
+
+	// Rename shows the picked slot's name; OK renames it, and its row shows the new name.
+	f.action("menuitem#articulation-slot-rename");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-slot-name-dialog"); }));
+	REQUIRE(f.app.waitUntil([&field] { return field("#articulation-slot-name") == "Arco"; }));
+	f.type("#articulation-slot-name", "Arco Long");
+	f.click("#articulation-slot-name-ok");
+	REQUIRE(f.app.waitUntil([&slot] { return slot(0).at("name") == "Arco Long"; }));
+	REQUIRE(f.app.waitUntil(
+		[&f]
+		{
+			const Json row = f.elements("#articulation-slots input[kind=slot][index=\"1\"][key=name]");
+			return !row.empty() && row.at(0).at("attributes").value("value", std::string()) == "Arco Long";
+		}));
+
+	// A name that is empty or only spaces isn't taken: the dialog says what is missing and keeps the name.
+	f.action("menuitem#articulation-slot-rename");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-slot-name-dialog"); }));
+	f.type("#articulation-slot-name", "  ");
+	f.click("#articulation-slot-name-ok");
+	REQUIRE(f.app.waitUntil(
+		[&f]
+		{
+			const Json message = f.elements("#articulation-slot-name-message");
+			return !message.empty() && !message.at(0).value("text", std::string()).empty();
+		}));
+	CHECK(f.shown("#articulation-slot-name-dialog"));
+	CHECK(slot(0).at("name") == "Arco Long");
+	f.click("#articulation-slot-name-cancel");
+	REQUIRE(f.app.waitUntil([&f] { return !f.shown("#articulation-slot-name-dialog"); }));
 }
 
 namespace
@@ -988,7 +1082,7 @@ TEST_CASE("the articulation map setup filters its maps, combines articulations a
 	// The articulation combinations (pp. 1275-1276): Legato checked makes an add-on slot of it; the search shows
 	// the articulations with one of its terms.
 	f.click("#articulation-combinations input[articulation=Legato]");
-	f.click("#articulation-slot-add-on");
+	f.action("menuitem#articulation-slot-add-on");
 	REQUIRE(f.app.waitUntil([&slots] { return slots().size() == 3; }));
 	CHECK(slots().at(2).at("name") == "Legato");
 	CHECK(slots().at(2).at("articulations") == Json{"Legato"});
@@ -1009,27 +1103,98 @@ TEST_CASE("the articulation map setup filters its maps, combines articulations a
 
 	// The sound slot actions (p. 1273): Move Up and Down, Copy, Paste and Cut.
 	f.click("input[name=articulation-pick-slot][index=\"2\"]");
-	f.click("#articulation-slot-up");
+	f.action("menuitem#articulation-slot-up");
 	REQUIRE(f.app.waitUntil([&names] { return names() == Names{"Pizzicato", "Arco", "Legato"}; }));
-	f.click("#articulation-slot-down");
+	f.action("menuitem#articulation-slot-down");
 	REQUIRE(f.app.waitUntil([&names] { return names() == Names{"Arco", "Pizzicato", "Legato"}; }));
-	f.click("#articulation-slot-copy");
-	f.click("#articulation-slot-paste");
+	f.action("menuitem#articulation-slot-copy");
+	f.action("menuitem#articulation-slot-paste");
 	REQUIRE(f.app.waitUntil([&names] { return names() == Names{"Arco", "Pizzicato", "Pizzicato", "Legato"}; }));
-	f.click("#articulation-slot-cut");
+	f.action("menuitem#articulation-slot-cut");
 	REQUIRE(f.app.waitUntil([&names] { return names() == Names{"Arco", "Pizzicato", "Legato"}; }));
 
-	// The remote triggers: Transpose Up of the picked slot, Reassign All, Transpose All and Remove All.
+	// The remote triggers: Transpose Up of the picked slot, Reassign All in its dialog, Transpose All in its dialog,
+	// of all maps, and Remove All (#3381, p. 1274).
 	f.click("input[name=articulation-pick-slot][index=\"1\"]");
-	f.click("#articulation-trigger-up");
+	f.action("menuitem#articulation-trigger-up", "menuitem#articulation-slot-remote-trigger");
 	REQUIRE(f.app.waitUntil([&triggers] { return triggers() == std::vector<int>{37, 37, -1}; }));
-	f.write("#articulation-reassign-start", "60");
-	f.click("#articulation-triggers-reassign");
+	f.action("menuitem#articulation-triggers-reassign", "menuitem#articulation-slot-remote-trigger");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-reassign-dialog"); }));
+	f.type("#articulation-reassign-start", "60");
+	f.click("#articulation-reassign-ok");
 	REQUIRE(f.app.waitUntil([&triggers] { return triggers() == std::vector<int>{60, 61, 62}; }));
-	f.click("#articulation-triggers-transpose"); // by 12 semitones
+	f.action("menuitem#articulation-triggers-transpose", "menuitem#articulation-slot-remote-trigger");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-transpose-dialog"); }));
+	f.click("#articulation-transpose-ok"); // by 12 semitones
 	REQUIRE(f.app.waitUntil([&triggers] { return triggers() == std::vector<int>{72, 73, 74}; }));
-	f.click("#articulation-triggers-remove");
+	f.action("menuitem#articulation-triggers-remove", "menuitem#articulation-slot-remote-trigger");
 	REQUIRE(f.app.waitUntil([&triggers] { return triggers() == std::vector<int>{-1, -1, -1}; }));
+}
+
+TEST_CASE("a key switch or program change from the MIDI keyboard becomes the picked slot's remote trigger", "[ui]")
+{
+	// #3381, reference manual pp. 1269, 1271: a click into the Trigger column of a sound slot has the next key switch
+	// that the MIDI inputs send become its trigger, a program change for a map that triggers by those.
+	auto backend = std::make_unique<midi::DummyBackend>();
+	backend->addLoopback("Keys");
+	midi::DummyBackend& dummy = *backend;
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(backend));
+	Fixture f(std::move(backends));
+	f.app.call("articulationMap.add",
+		{{"name", "Strings"}, {"slots", {{{"name", "Arco"}, {"trigger", 36}}, {{"name", "Pizzicato"}}}}});
+	f.app.keys().run("midi.articulationMapSetup", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-maps-dialog"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const auto triggers = [&f]
+	{
+		std::vector<int> found;
+		for (const Json& slot : f.maps().at(0).at("slots"))
+			found.push_back(slot.at("trigger").is_null() ? -1 : slot.at("trigger").get<int>());
+		return found;
+	};
+	// Sends a message to the input and has its run of midi.activity carry it, the engine's own or the test's.
+	const std::unique_ptr<midi::Output> keys = dummy.openOutput("Keys");
+	const auto send = [&](const std::vector<uint8_t>& bytes)
+	{
+		audio::MidiMessage message;
+		message.size = static_cast<uint8_t>(bytes.size());
+		std::copy(bytes.begin(), bytes.end(), message.bytes.begin());
+		keys->send(message, hostTime() - 1000000000);
+		return f.app.waitUntil(
+			[&]
+			{
+				if (f.app.call("audio.get").at("running").get<bool>())
+					return true; // the engine runs midi.activity itself
+				f.app.call("audio.render", {{"frames", 128}});
+				return !f.app.call("midi.activity").at("received").empty();
+			});
+	};
+
+	// The picked slot's trigger field listens, and the key that comes sets its trigger.
+	f.click("input[name=articulation-pick-slot][index=\"2\"]");
+	f.click("#articulation-slots input[kind=slot][index=\"2\"][key=trigger]");
+	REQUIRE(send({0x90, 60, 100}));
+	REQUIRE(f.app.waitUntil([&triggers] { return triggers() == std::vector<int>{36, 60}; }));
+	// A note-off is no key switch: the field that listens next around the first sets nothing.
+	f.click("#articulation-slots input[kind=slot][index=\"1\"][key=trigger]");
+	REQUIRE(send({0x80, 60, 0}));
+	for (int i = 0; i < 3; ++i)
+		f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(triggers() == std::vector<int>{36, 60});
+
+	// A map that triggers by program changes takes theirs, and a key sets nothing then.
+	f.click("input[name=articulation-pick-slot][index=\"2\"]");
+	f.app.call("articulationMap.set", {{"map", f.maps().at(0).at("id")}, {"remoteTrigger", "programChange"}});
+	REQUIRE(f.app.waitUntil([&f] { return f.maps().at(0).at("remoteTrigger") == "programChange"; }));
+	f.click("#articulation-slots input[kind=slot][index=\"1\"][key=trigger]");
+	REQUIRE(send({0xC0, 5}));
+	REQUIRE(f.app.waitUntil([&triggers] { return triggers() == std::vector<int>{5, 60}; }));
+	f.click("#articulation-slots input[kind=slot][index=\"2\"][key=trigger]");
+	REQUIRE(send({0x90, 62, 100}));
+	for (int i = 0; i < 3; ++i)
+		f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(triggers() == std::vector<int>{5, 60});
 }
 
 TEST_CASE("the articulation map setup edits attribute outputs with their type and data", "[ui]")
@@ -1185,46 +1350,51 @@ TEST_CASE("the articulation map setup's slot actions send what they say, and its
 	// As Default refused for an add-on slot keeps it picked; Duplicate leaves the trigger out and picks the copy;
 	// As Default moves the picked slot to the top.
 	pickSlot(3);
-	f.click("#articulation-slot-default");
+	f.action("menuitem#articulation-slot-default");
 	REQUIRE(f.app.waitUntil([&f] { return f.message().find("default") != std::string::npos; }));
 	CHECK(names() == Names{"Arco", "Pizzicato", "Legato"});
 	CHECK(picked(3));
 	pickSlot(2);
-	f.click("#articulation-slot-duplicate");
+	f.action("menuitem#articulation-slot-duplicate");
 	REQUIRE(f.app.waitUntil([&names] { return names() == Names{"Arco", "Pizzicato", "Pizzicato", "Legato"}; }));
 	CHECK(triggers() == Triggers{36, 37, -1, 38});
 	CHECK(picked(3));
-	f.click("#articulation-slot-default");
+	f.action("menuitem#articulation-slot-default");
 	REQUIRE(f.app.waitUntil([&triggers] { return triggers() == Triggers{-1, 36, 37, 38}; }));
 	CHECK(picked(1));
 
 	// The clipboard keeps the slot as it was copied: an output mapping added after Copy doesn't paste (#1667).
 	pickSlot(3);
-	f.click("#articulation-slot-copy");
+	f.action("menuitem#articulation-slot-copy");
 	f.click("#articulation-output-add");
 	REQUIRE(f.app.waitUntil([&slots] { return slots().at(2).at("outputs").size() == 2; }));
-	f.click("#articulation-slot-paste");
+	f.action("menuitem#articulation-slot-paste");
 	REQUIRE(f.app.waitUntil([&slots] { return slots().size() == 5; }));
 	CHECK(slots().at(3).at("outputs").size() == 1);
 	CHECK(triggers() == Triggers{-1, 36, 37, 37, 38});
 
 	// Transpose Down of the picked slot.
 	pickSlot(2);
-	f.click("#articulation-trigger-down");
+	f.action("menuitem#articulation-trigger-down", "menuitem#articulation-slot-remote-trigger");
 	REQUIRE(f.app.waitUntil([&triggers] { return triggers() == Triggers{-1, 35, 37, 37, 38}; }));
 
-	// Reassign All on the white keys from 59 with Skip First Slot: the first slot keeps none.
-	f.write("#articulation-reassign-start", "59");
+	// Reassign All in its dialog (p. 1274) on the white keys from 59 with Skip First Slot: the first slot keeps
+	// none.
+	f.action("menuitem#articulation-triggers-reassign", "menuitem#articulation-slot-remote-trigger");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-reassign-dialog"); }));
+	f.type("#articulation-reassign-start", "59");
 	nextOption("#articulation-reassign-keys");
 	f.click("#articulation-reassign-skip");
-	f.click("#articulation-triggers-reassign");
+	f.click("#articulation-reassign-ok");
 	REQUIRE(f.app.waitUntil([&triggers] { return triggers() == Triggers{-1, 59, 60, 62, 64}; }));
 
-	// Transpose All by an octave, of all maps.
-	f.write("#articulation-transpose-by", "1");
+	// Transpose All by an octave in its dialog (p. 1274), of all maps.
+	f.action("menuitem#articulation-triggers-transpose", "menuitem#articulation-slot-remote-trigger");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-transpose-dialog"); }));
+	f.type("#articulation-transpose-by", "1");
 	nextOption("#articulation-transpose-unit");
 	f.click("#articulation-transpose-all");
-	f.click("#articulation-triggers-transpose");
+	f.click("#articulation-transpose-ok");
 	REQUIRE(f.app.waitUntil([&triggers] { return triggers() == Triggers{-1, 71, 72, 74, 76}; }));
 	CHECK(triggers(1) == Triggers{52});
 	CHECK(f.maps().at(1).at("id") == brass.at("id"));

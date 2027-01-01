@@ -141,6 +141,7 @@
 		local track = nil
 		local used = {} -- the ids of the maps the project's tracks use
 		local clipboard = nil -- a cut or copied slot
+		local learning = nil -- the slot whose trigger the next key or program change the inputs send sets
 
 		local function escape(text)
 			return (tostring(text):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;"))
@@ -151,6 +152,16 @@
 				index .. '" key="' .. key .. '" value="' .. escape(value) ..
 				'" onchange="ArticulationMaps.change(document, event)"' ..
 				' onblur="ArticulationMaps.change(document, event)"/>'
+		end
+
+		-- The Remote Trigger column takes a key switch or a program change from the MIDI keyboard too: clicking the
+		-- field has the next one that the inputs send become that slot's trigger (pp. 1269, 1271).
+		local function triggerField(index, value)
+			return '<input type="text" class="text number" kind="slot" index="' .. index ..
+				'" key="trigger" value="' .. escape(value) ..
+				'" onchange="ArticulationMaps.change(document, event)"' ..
+				' onblur="ArticulationMaps.triggerBlur(document, event)"' ..
+				' onfocus="ArticulationMaps.learn(document, ' .. index .. ')"/>'
 		end
 
 		local function dropDown(kind, index, key, choices, value, class)
@@ -173,6 +184,9 @@
 		end
 
 		local function message(document, text)
+			if document == nil then
+				return -- closed while a dialog of its own runs a change
+			end
 			if text == nil or text == "" then
 				document:GetElementById("articulation-maps-message").inner_rml = ""
 			else
@@ -300,7 +314,7 @@
 				rml[#rml + 1] = '<div class="map-row">' .. pick("slot", index) ..
 					field("slot", index, "name", each.name) ..
 					field("slot", index, "articulations", table.concat(each.articulations, ", "), "wide") ..
-					field("slot", index, "trigger", each.trigger or "", "number") ..
+					triggerField(index, each.trigger or "") ..
 					(each.addOn and ('<span class="add-on">' ..
 						escape(gnubase.ui.translate{id="articulationMaps.addOn"}) .. "</span>") or "") .. "</div>"
 			end
@@ -420,14 +434,27 @@
 			return project
 		end
 
-		-- Runs an engine command; a refusal shows its message. Returns whether it ran.
-		local function run(document, call)
+		-- Runs an engine command; a refusal shows its message, unless the quiet caller shows it in its own dialog.
+		-- Returns whether it ran, and why not.
+		local function run(document, call, quiet)
 			busy = true
 			local ok, failure = pcall(call)
 			busy = false
-			message(document, ok and "" or failure)
+			if not quiet then
+				message(document, ok and "" or failure)
+			end
 			reload()
-			return ok
+			return ok, failure
+		end
+
+		-- What the Add Map, Rename, Transpose All and Reassign All dialogs run when OK (pp. 1267, 1273-1274): they
+		-- change the map shown and answer whether the engine took the change, and why not, which they show.
+		local function applied(call)
+			local ok, failure = run(nil, call, true)
+			if dialog.document ~= nil then
+				dialog.show(dialog.document)
+			end
+			return ok, failure
 		end
 
 		-- A change from elsewhere: an import, an undo, MCP or Lua. A map that comes is selected.
@@ -462,6 +489,87 @@
 			return run(document, function() gnubase.articulationMap.set(changes) end)
 		end
 
+		-- Assigning a trigger from the MIDI keyboard (pp. 1269, 1271): a click into a slot's Remote Trigger field has
+		-- the next key switch, or program change, that the MIDI inputs send become that slot's trigger.
+		local function stopLearning()
+			if learning == nil then
+				return
+			end
+			learning = nil
+			gnubase.midi.activityListen{on = false, listener = "articulationMapSetup"}
+		end
+
+		function dialog.learn(document, index)
+			local map = current()
+			stopLearning()
+			if map == nil or map.slots[index] == nil then
+				return
+			end
+			learning = index
+			gnubase.midi.activityListen{on = true, listener = "articulationMapSetup"}
+			message(document, gnubase.ui.translate{
+				id = map.remoteTrigger == "programChange" and "articulationMaps.learnProgramChange" or
+					"articulationMaps.learnKeySwitch", arguments = {name = map.slots[index].name}})
+		end
+
+		-- Leaving the field ends it, and takes what was typed as the other fields do.
+		function dialog.triggerBlur(document, event)
+			stopLearning()
+			dialog.change(document, event)
+		end
+
+		-- What the slot's trigger field shows now. The rows render anew only once the field that listens loses the
+		-- focus, so that its blur takes nothing of a row that went.
+		local function showTrigger(document, index)
+			local map = current()
+			if document == nil or map == nil or map.slots[index] == nil then
+				return
+			end
+			local trigger = map.slots[index].trigger
+			for _, element in ipairs(document:GetElementById("articulation-slots"):QuerySelectorAll("input")) do
+				if element:GetAttribute("kind") == "slot" and tonumber(element:GetAttribute("index")) == index and
+					element:GetAttribute("key") == "trigger" then
+					element:SetAttribute("value", trigger == nil and "" or tostring(trigger))
+				end
+			end
+		end
+
+		-- The first key switch or program change that the inputs send, as the map's remote trigger mode says.
+		local function listen(event)
+			local map = learning ~= nil and current() or nil
+			if map == nil then
+				stopLearning()
+				return
+			end
+			local programChange = map.remoteTrigger == "programChange"
+			local value = nil
+			for _, received in ipairs(type(event.data.received) == "table" and event.data.received or {}) do
+				local bytes = type(received.bytes) == "table" and received.bytes or {}
+				local status = tonumber(bytes[1]) or 0
+				local data1, data2 = tonumber(bytes[2]), tonumber(bytes[3]) or 0
+				if data1 ~= nil and programChange and status >= 0xC0 and status <= 0xCF then
+					value = data1
+				elseif data1 ~= nil and not programChange and status >= 0x90 and status <= 0x9F and data2 > 0 then
+					value = data1
+				end
+				if value ~= nil then
+					break
+				end
+			end
+			if value == nil then
+				return
+			end
+			local index = learning
+			stopLearning()
+			local slots = slotsOf(map)
+			if slots[index] ~= nil and slots[index].trigger ~= value then
+				slots[index].trigger = value
+				set(dialog.document, {slots = slots})
+			end
+			message(dialog.document, "")
+			showTrigger(dialog.document, index)
+		end
+
 		-- The tracks' events change the maps that are used (#1667).
 		local events = {"articulationMap.added", "articulationMap.changed", "articulationMap.removed", "project.reset",
 			"track.added", "track.changed", "track.removed"}
@@ -473,6 +581,8 @@
 				for _, name in ipairs(events) do
 					gnubase.on(name, follow)
 				end
+				-- The keys and program changes that a trigger field listens for (pp. 1269, 1271).
+				gnubase.on("midi.activity", listen)
 			end
 			track = tonumber(document:GetAttribute("track") or "")
 			-- The track's map first.
@@ -492,10 +602,12 @@
 
 		-- The handlers go with the document: the next one that opens loads this script again.
 		function dialog.close()
+			stopLearning()
 			dialog.document = nil
 			for _, name in ipairs(events) do
 				gnubase.off(name, follow)
 			end
+			gnubase.off("midi.activity", listen)
 			dialog.subscribed = false
 		end
 
@@ -645,6 +757,10 @@
 				return
 			end
 			local element = event.target_element
+			-- A trigger typed into the field ends listening for one from the MIDI keyboard (pp. 1269, 1271).
+			if element:GetAttribute("key") == "trigger" then
+				stopLearning()
+			end
 			local kind = element:GetAttribute("kind")
 			local index = tonumber(element:GetAttribute("index")) or 0
 			local key = element:GetAttribute("key")
@@ -687,13 +803,33 @@
 			end
 		end
 
+		-- Add Map asks for the new map's name in its dialog (p. 1267), which calls addNamed; Duplicate Map copies the
+		-- map shown right away (p. 1267).
+		function dialog.addMap(document)
+			gnubase.ui.openDialog{name = "articulation-add-map.rml"}
+		end
+
+		function dialog.addNamed(name)
+			local parameters = {name = name}
+			-- Import Key Switches, which the setup's check box says, of the track's instrument (p. 1284).
+			if track ~= nil and dialog.document ~= nil and
+				dialog.document:GetElementById("articulation-map-import-key-switches"):HasAttribute("checked") then
+				parameters.keySwitches = track
+			end
+			local ok, failure = applied(function() gnubase.articulationMap.add(parameters) end)
+			if ok then
+				selected = #maps
+				if dialog.document ~= nil then
+					dialog.show(dialog.document)
+				end
+			end
+			return ok, failure
+		end
+
 		function dialog.add(document, copy)
 			local parameters = {}
 			if copy and current() ~= nil then
 				parameters.copy = current().id
-			elseif not copy and track ~= nil and
-				document:GetElementById("articulation-map-import-key-switches"):HasAttribute("checked") then
-				parameters.keySwitches = track
 			end
 			if run(document, function() gnubase.articulationMap.add(parameters) end) then
 				selected = #maps
@@ -930,28 +1066,86 @@
 			end)
 		end
 
-		local function number(document, id)
-			return math.tointeger(tonumber(document:GetElementById(id):GetAttribute("value") or "")) or 0
-		end
-
-		-- Remote Trigger > Transpose All, Reassign All and Remove All (pp. 1273-1275).
+		-- Remote Trigger > Remove All (p. 1273): no slot of the map has a trigger.
 		function dialog.remoteTriggers(document, action)
 			local map = current()
 			if map == nil then
 				return
 			end
-			local parameters = {map = map.id, action = action}
-			if action == "transpose" then
-				local by = number(document, "articulation-transpose-by")
-				local unit = document:GetElementById("articulation-transpose-unit"):GetAttribute("value")
-				parameters.semitones = unit == "octaves" and by * 12 or by
-				parameters.allMaps = document:GetElementById("articulation-transpose-all"):HasAttribute("checked")
-			elseif action == "reassign" then
-				parameters.start = number(document, "articulation-reassign-start")
-				parameters.keys = document:GetElementById("articulation-reassign-keys"):GetAttribute("value") or "all"
-				parameters.skipFirst = document:GetElementById("articulation-reassign-skip"):HasAttribute("checked")
+			run(document, function() gnubase.articulationMap.remoteTriggers{map = map.id, action = action} end)
+			dialog.show(document)
+		end
+
+		-- Remote Trigger > Transpose All and Reassign All open the dialogs of p. 1274 for the map shown. Their OK
+		-- calls transposeTriggers and reassignTriggers, which answer whether the engine took the change and why not.
+		function dialog.transposeAll(document)
+			local map = current()
+			if map ~= nil then
+				gnubase.ui.openDialog{name = "articulation-transpose-all.rml", map = map.id}
 			end
-			run(document, function() gnubase.articulationMap.remoteTriggers(parameters) end)
+		end
+
+		function dialog.reassignAll(document)
+			local map = current()
+			if map ~= nil then
+				gnubase.ui.openDialog{name = "articulation-reassign-all.rml", map = map.id}
+			end
+		end
+
+		function dialog.transposeTriggers(semitones, allMaps)
+			local map = current()
+			if map == nil then
+				return false
+			end
+			return applied(function()
+				gnubase.articulationMap.remoteTriggers{map = map.id, action = "transpose", semitones = semitones,
+					allMaps = allMaps}
+			end)
+		end
+
+		function dialog.reassignTriggers(start, keys, skipFirst)
+			local map = current()
+			if map == nil then
+				return false
+			end
+			return applied(function()
+				gnubase.articulationMap.remoteTriggers{map = map.id, action = "reassign", start = start, keys = keys,
+					skipFirst = skipFirst}
+			end)
+		end
+
+		-- Rename (p. 1273) asks for the picked slot's new name in its dialog, which calls setSlotName.
+		function dialog.renameSlot(document)
+			local map = current()
+			local slot = map ~= nil and map.slots[picked.slot] or nil
+			if slot ~= nil then
+				gnubase.ui.openDialog{name = "articulation-slot-name.rml", slot = picked.slot, name = slot.name}
+			end
+		end
+
+		function dialog.setSlotName(index, name)
+			local map = current()
+			if map == nil or map.slots[index] == nil then
+				return false
+			end
+			return applied(function()
+				local slots = slotsOf(map)
+				slots[index].name = name
+				gnubase.articulationMap.set{map = map.id, slots = slots}
+			end)
+		end
+
+		-- Reset Color (p. 1273): the picked slot's color back to the default one, which is none of its own.
+		function dialog.resetColor(document)
+			local map = current()
+			if map == nil or map.slots[picked.slot] == nil then
+				return
+			end
+			run(document, function()
+				local slots = slotsOf(map)
+				slots[picked.slot].color = ""
+				gnubase.articulationMap.set{map = map.id, slots = slots}
+			end)
 			dialog.show(document)
 		end
 
@@ -1028,68 +1222,8 @@
 					Trigger</div>
 				<div id="articulation-slots"/>
 				<div class="map-row">
-					<button id="articulation-slot-add" onclick="ArticulationMaps.addSlot(document, false)"
-						data-i18n="articulationMaps.addSlot">Add Sound Slot</button>
-					<button id="articulation-slot-add-on" onclick="ArticulationMaps.addSlot(document, true)"
-						data-i18n="articulationMaps.addSlotAddOn">Add Sound Slot (Add-on)</button>
-					<button id="articulation-slot-duplicate" onclick="ArticulationMaps.duplicateSlot(document)"
-						data-i18n="articulationMaps.duplicate">Duplicate</button>
-					<button id="articulation-slot-remove" onclick="ArticulationMaps.removeSlot(document)"
-						data-i18n="articulationMaps.removeSlot">Remove Sound Slot</button>
-				</div>
-				<div class="map-row">
-					<button id="articulation-slot-up" onclick="ArticulationMaps.moveSlot(document, -1)"
-						data-i18n="articulationMaps.moveUp">Move Up</button>
-					<button id="articulation-slot-down" onclick="ArticulationMaps.moveSlot(document, 1)"
-						data-i18n="articulationMaps.moveDown">Move Down</button>
-					<button id="articulation-slot-default" onclick="ArticulationMaps.defaultSlot(document)"
-						data-i18n="articulationMaps.asDefault">As Default</button>
-					<button id="articulation-slot-cut" onclick="ArticulationMaps.copySlot(document, true)"
-						data-i18n="articulationMaps.cut">Cut</button>
-					<button id="articulation-slot-copy" onclick="ArticulationMaps.copySlot(document, false)"
-						data-i18n="articulationMaps.copy">Copy</button>
-					<button id="articulation-slot-paste" onclick="ArticulationMaps.pasteSlot(document)"
-						data-i18n="articulationMaps.paste">Paste</button>
-				</div>
-				<div class="map-row">
-					<span class="label" data-i18n="articulationMaps.remoteTrigger">Remote Trigger</span>
-					<button id="articulation-trigger-up" onclick="ArticulationMaps.transposeTrigger(document, 1)"
-						data-i18n="articulationMaps.transposeUp">Transpose Up</button>
-					<button id="articulation-trigger-down" onclick="ArticulationMaps.transposeTrigger(document, -1)"
-						data-i18n="articulationMaps.transposeDown">Transpose Down</button>
-					<button id="articulation-triggers-remove"
-						onclick="ArticulationMaps.remoteTriggers(document, 'remove')"
-						data-i18n="articulationMaps.removeAll">Remove All</button>
-				</div>
-				<div class="map-row">
-					<span class="label" data-i18n="articulationMaps.transposeAllBy">Transpose All by</span>
-					<input type="text" class="text number" id="articulation-transpose-by" value="12"/>
-					<select id="articulation-transpose-unit">
-						<option value="semitones" selected="selected"
-							data-i18n="articulationMaps.semitones">Semitones</option>
-						<option value="octaves" data-i18n="articulationMaps.octaves">Octaves</option>
-					</select>
-					<input type="checkbox" id="articulation-transpose-all"/>
-					<label for="articulation-transpose-all" data-i18n="articulationMaps.allMapsInProject">All Maps in
-						Project</label>
-					<button id="articulation-triggers-transpose"
-						onclick="ArticulationMaps.remoteTriggers(document, 'transpose')"
-						data-i18n="articulationMaps.transposeAll">Transpose All</button>
-				</div>
-				<div class="map-row">
-					<span class="label" data-i18n="articulationMaps.reassignAllFrom">Reassign All from</span>
-					<input type="text" class="text number" id="articulation-reassign-start" value="24"/>
-					<select id="articulation-reassign-keys">
-						<option value="all" selected="selected" data-i18n="articulationMaps.allKeys">All Keys</option>
-						<option value="white" data-i18n="articulationMaps.whiteKeys">White Keys</option>
-						<option value="black" data-i18n="articulationMaps.blackKeys">Black Keys</option>
-					</select>
-					<input type="checkbox" id="articulation-reassign-skip"/>
-					<label for="articulation-reassign-skip" data-i18n="articulationMaps.skipFirstSlot">Skip First
-						Slot</label>
-					<button id="articulation-triggers-reassign"
-						onclick="ArticulationMaps.remoteTriggers(document, 'reassign')"
-						data-i18n="articulationMaps.reassignAll">Reassign All</button>
+					<button id="articulation-slot-actions" menu="articulation-slot-actions-menu"
+						data-i18n="articulationMaps.slotActions">Sound Slot Actions</button>
 				</div>
 				<div class="map-heading" data-i18n="articulationMaps.combinations">Articulation Combinations</div>
 				<input type="text" class="text wide" id="articulation-combination-search"
@@ -1115,7 +1249,7 @@
 			</div>
 		</div>
 		<div class="row">
-			<button id="articulation-map-add" onclick="ArticulationMaps.add(document, false)"
+			<button id="articulation-map-add" onclick="ArticulationMaps.addMap(document)"
 				data-i18n="articulationMaps.addMap">Add Map</button>
 			<span id="articulation-key-switches">
 				<input type="checkbox" id="articulation-map-import-key-switches"/>
@@ -1133,6 +1267,50 @@
 			<div class="spacer" id="articulation-maps-message"/>
 			<button id="articulation-maps-close" result="cancel" data-i18n="common.close">Close</button>
 		</div>
+		<menu id="articulation-slot-actions-menu">
+			<menuitem id="articulation-slot-add" onclick="ArticulationMaps.addSlot(document, false)"
+				data-i18n="common.add">Add</menuitem>
+			<menuitem id="articulation-slot-add-on" onclick="ArticulationMaps.addSlot(document, true)"
+				data-i18n="articulationMaps.addAddOn">Add (Add-on)</menuitem>
+			<menuitem id="articulation-slot-duplicate" onclick="ArticulationMaps.duplicateSlot(document)"
+				data-i18n="articulationMaps.duplicate">Duplicate</menuitem>
+			<menuitem id="articulation-slot-default" onclick="ArticulationMaps.defaultSlot(document)"
+				data-i18n="articulationMaps.asDefault">As Default</menuitem>
+			<menuitem id="articulation-slot-rename" onclick="ArticulationMaps.renameSlot(document)"
+				data-i18n="common.rename">Rename</menuitem>
+			<menuitem id="articulation-slot-remote-trigger" submenu="remote-trigger">
+				<span data-i18n="articulationMaps.remoteTrigger">Remote Trigger</span>
+				<menu>
+					<menuitem id="articulation-trigger-up" onclick="ArticulationMaps.transposeTrigger(document, 1)"
+						data-i18n="articulationMaps.transposeUp">Transpose Up</menuitem>
+					<menuitem id="articulation-trigger-down" onclick="ArticulationMaps.transposeTrigger(document, -1)"
+						data-i18n="articulationMaps.transposeDown">Transpose Down</menuitem>
+					<menuitem id="articulation-triggers-transpose"
+						onclick="ArticulationMaps.transposeAll(document, event)"
+						data-i18n="articulationMaps.transposeAllMenu">Transpose All...</menuitem>
+					<menuitem id="articulation-triggers-reassign"
+						onclick="ArticulationMaps.reassignAll(document, event)"
+						data-i18n="articulationMaps.reassignAllMenu">Reassign All...</menuitem>
+					<menuitem id="articulation-triggers-remove"
+						onclick="ArticulationMaps.remoteTriggers(document, 'remove')"
+						data-i18n="articulationMaps.removeAll">Remove All</menuitem>
+				</menu>
+			</menuitem>
+			<menuitem id="articulation-slot-reset-color" onclick="ArticulationMaps.resetColor(document)"
+				data-i18n="articulationMaps.resetColor">Reset Color</menuitem>
+			<menuitem id="articulation-slot-up" onclick="ArticulationMaps.moveSlot(document, -1)"
+				data-i18n="articulationMaps.moveUp">Move Up</menuitem>
+			<menuitem id="articulation-slot-down" onclick="ArticulationMaps.moveSlot(document, 1)"
+				data-i18n="articulationMaps.moveDown">Move Down</menuitem>
+			<menuitem id="articulation-slot-cut" onclick="ArticulationMaps.copySlot(document, true)"
+				data-i18n="articulationMaps.cut">Cut</menuitem>
+			<menuitem id="articulation-slot-copy" onclick="ArticulationMaps.copySlot(document, false)"
+				data-i18n="articulationMaps.copy">Copy</menuitem>
+			<menuitem id="articulation-slot-paste" onclick="ArticulationMaps.pasteSlot(document)"
+				data-i18n="articulationMaps.paste">Paste</menuitem>
+			<menuitem id="articulation-slot-remove" onclick="ArticulationMaps.removeSlot(document)"
+				data-i18n="common.delete">Delete</menuitem>
+		</menu>
 	</dialog>
 </body>
 </rml>

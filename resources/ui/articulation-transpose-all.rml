@@ -1,0 +1,106 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Transpose All Remote Triggers (reference manual p. 1274, docs/features/articulation-maps.md): the articulation map
+     setup's Sound Slot Actions > Remote Trigger > Transpose All opens it for the map in its attribute map, and OK calls
+     that setup's ArticulationMaps.transposeTriggers with the semitones the field and the unit give, and whether all maps
+     of the project move too. What the engine refuses shows in the dialog, which stays open then. -->
+<rml>
+<head>
+	<title>Transpose All Remote Triggers</title>
+	<style>
+		dialog
+		{
+			width: 380dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.row > span
+		{
+			flex: 1;
+			margin-right: 8dp;
+		}
+
+		#articulation-transpose-by
+		{
+			width: 60dp;
+			margin-right: 4dp;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+
+		#articulation-transpose-message
+		{
+			flex: 1;
+		}
+	</style>
+	<script>
+		TransposeAllRemoteTriggers = {}
+		local dialog = TransposeAllRemoteTriggers
+
+		local function escape(text)
+			return (tostring(text):gsub("[&<>\"]", {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function showMessage(document, text)
+			document:GetElementById("articulation-transpose-message").inner_rml =
+				'<span data-i18n-user="">' .. escape(text) .. "</span>"
+		end
+
+		-- OK: the triggers of the map move by what the field says, in semitones or in octaves, of the map shown or of
+		-- every map of the project (p. 1274).
+		function dialog.ok(document)
+			local by = math.tointeger(tonumber(
+				document:GetElementById("articulation-transpose-by"):GetAttribute("value") or "")) or 0
+			local unit = document:GetElementById("articulation-transpose-unit"):GetAttribute("value")
+			local allMaps = document:GetElementById("articulation-transpose-all"):HasAttribute("checked")
+			local ok, failure = ArticulationMaps.transposeTriggers(unit == "octaves" and by * 12 or by, allMaps)
+			if ok then
+				document:Close()
+			else
+				showMessage(document, failure)
+			end
+		end
+	</script>
+</head>
+<body data-i18n-help="help.dialog.articulationTransposeAll"
+	data-i18n-document-title="articulationMaps.transposeAllTitle">
+	<dialog id="articulation-transpose-dialog">
+		<div class="dialog-titlebar" data-i18n="articulationMaps.transposeAllTitle">Transpose All Remote Triggers</div>
+		<div class="row">
+			<span data-i18n="articulationMaps.transposeBy">Transpose by</span>
+			<input type="text" class="text number" id="articulation-transpose-by" value="12"
+				data-i18n-title="articulationMaps.transposeByTip" data-i18n-help="help.dialog.articulationTransposeAll.by"/>
+			<select id="articulation-transpose-unit" data-i18n-help="help.dialog.articulationTransposeAll.unit">
+				<option value="semitones" selected="selected" data-i18n="articulationMaps.semitones">Semitones</option>
+				<option value="octaves" data-i18n="articulationMaps.octaves">Octaves</option>
+			</select>
+		</div>
+		<div class="row">
+			<input type="checkbox" id="articulation-transpose-all"/>
+			<label for="articulation-transpose-all" data-i18n="articulationMaps.allMapsInProject">All Maps in
+				Project</label>
+		</div>
+		<div class="row buttons">
+			<div id="articulation-transpose-message"/>
+			<button id="articulation-transpose-cancel" result="cancel" data-i18n="common.cancel"
+				data-i18n-help="help.dialog.articulationTransposeAll.cancel">Cancel</button>
+			<button id="articulation-transpose-ok" class="primary"
+				onclick="TransposeAllRemoteTriggers.ok(document)" data-i18n="common.ok"
+				data-i18n-help="help.dialog.articulationTransposeAll.ok">OK</button>
+		</div>
+	</dialog>
+</body>
+</rml>

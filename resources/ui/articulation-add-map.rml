@@ -1,0 +1,100 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Add Map (reference manual p. 1267, docs/features/articulation-maps.md): the articulation map setup's Add Map opens
+     it, and OK adds a new map with the name typed by calling that setup's ArticulationMaps.addNamed, which imports the
+     track's instrument's key switches too while the setup's Import Key Switches is on (p. 1284). A name is needed, and
+     what the engine refuses shows in the dialog, which stays open then. -->
+<rml>
+<head>
+	<title>Add Map</title>
+	<style>
+		dialog
+		{
+			width: 380dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.row > span
+		{
+			margin-right: 8dp;
+		}
+
+		#articulation-add-map-name
+		{
+			flex: 1;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+
+		#articulation-add-map-message
+		{
+			flex: 1;
+		}
+	</style>
+	<script>
+		AddArticulationMap = {}
+		local dialog = AddArticulationMap
+
+		local function escape(text)
+			return (tostring(text):gsub("[&<>\"]", {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function showMessage(document, text)
+			document:GetElementById("articulation-add-map-message").inner_rml =
+				'<span data-i18n-user="">' .. escape(text) .. "</span>"
+		end
+
+		-- The new map's name, which the user types over the one that a new map has.
+		function dialog.load(document)
+			document:GetElementById("articulation-add-map-name"):SetAttribute("value",
+				gnubase.ui.translate{id = "articulationMaps.newMapName"})
+		end
+
+		function dialog.ok(document)
+			local name = document:GetElementById("articulation-add-map-name"):GetAttribute("value") or ""
+			name = name:match("^%s*(.-)%s*$") or ""
+			if name == "" then
+				showMessage(document, gnubase.ui.translate{id = "articulationMaps.nameRequired"})
+				return
+			end
+			local ok, failure = ArticulationMaps.addNamed(name)
+			if ok then
+				document:Close()
+			else
+				showMessage(document, failure)
+			end
+		end
+	</script>
+</head>
+<body data-i18n-help="help.dialog.articulationAddMap" data-i18n-document-title="articulationMaps.addMap"
+	onshow="AddArticulationMap.load(document)">
+	<dialog id="articulation-add-map-dialog">
+		<div class="dialog-titlebar" data-i18n="articulationMaps.addMap">Add Map</div>
+		<div class="row">
+			<span data-i18n="common.name">Name</span>
+			<input type="text" class="text" id="articulation-add-map-name" autofocus="autofocus"
+				data-i18n-help="help.dialog.articulationAddMap.name"/>
+		</div>
+		<div class="row buttons">
+			<div id="articulation-add-map-message"/>
+			<button id="articulation-add-map-cancel" result="cancel" data-i18n="common.cancel"
+				data-i18n-help="help.dialog.articulationAddMap.cancel">Cancel</button>
+			<button id="articulation-add-map-ok" class="primary" onclick="AddArticulationMap.ok(document)"
+				data-i18n="common.ok" data-i18n-help="help.dialog.articulationAddMap.ok">OK</button>
+		</div>
+	</dialog>
+</body>
+</rml>

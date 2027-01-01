@@ -1,0 +1,98 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Rename Sound Slot (reference manual p. 1273, docs/features/articulation-maps.md): the articulation map setup's Sound
+     Slot Actions > Rename opens it for the picked slot, which is in its attributes slot and name, and OK calls that
+     setup's ArticulationMaps.setSlotName with the name typed. What the engine refuses shows in the dialog, which stays
+     open then. -->
+<rml>
+<head>
+	<title>Rename Sound Slot</title>
+	<style>
+		dialog
+		{
+			width: 340dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.row > span
+		{
+			margin-right: 8dp;
+		}
+
+		#articulation-slot-name
+		{
+			flex: 1;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+
+		#articulation-slot-name-message
+		{
+			flex: 1;
+		}
+	</style>
+	<script>
+		RenameSoundSlot = {}
+		local dialog = RenameSoundSlot
+
+		local function escape(text)
+			return (tostring(text):gsub("[&<>\"]", {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		function dialog.load(document)
+			document:GetElementById("articulation-slot-name"):SetAttribute("value",
+				document:GetAttribute("name") or "")
+		end
+
+		function dialog.ok(document)
+			local index = math.tointeger(tonumber(document:GetAttribute("slot") or "")) or 1
+			local name = document:GetElementById("articulation-slot-name"):GetAttribute("value") or ""
+			name = name:match("^%s*(.-)%s*$") or ""
+			if name == "" then
+				document:GetElementById("articulation-slot-name-message").inner_rml =
+					'<span data-i18n-user="">' .. escape(gnubase.ui.translate{id = "articulationMaps.nameRequired"}) ..
+					"</span>"
+				return
+			end
+			local ok, failure = ArticulationMaps.setSlotName(index, name)
+			if ok then
+				document:Close()
+			else
+				document:GetElementById("articulation-slot-name-message").inner_rml =
+					'<span data-i18n-user="">' .. escape(failure) .. "</span>"
+			end
+		end
+	</script>
+</head>
+<body data-i18n-help="help.dialog.articulationSlotName" data-i18n-document-title="articulationMaps.renameSlotTitle"
+	onshow="RenameSoundSlot.load(document)">
+	<dialog id="articulation-slot-name-dialog">
+		<div class="dialog-titlebar" data-i18n="articulationMaps.renameSlotTitle">Rename Sound Slot</div>
+		<div class="row">
+			<span data-i18n="common.name">Name</span>
+			<input type="text" class="text" id="articulation-slot-name" autofocus="autofocus"
+				data-i18n-help="help.dialog.articulationSlotName.name"/>
+		</div>
+		<div class="row buttons">
+			<div id="articulation-slot-name-message"/>
+			<button id="articulation-slot-name-cancel" result="cancel" data-i18n="common.cancel"
+				data-i18n-help="help.dialog.articulationSlotName.cancel">Cancel</button>
+			<button id="articulation-slot-name-ok" class="primary" onclick="RenameSoundSlot.ok(document)"
+				data-i18n="common.ok" data-i18n-help="help.dialog.articulationSlotName.ok">OK</button>
+		</div>
+	</dialog>
+</body>
+</rml>

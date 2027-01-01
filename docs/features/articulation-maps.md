@@ -186,8 +186,10 @@ removed).
   Map, Duplicate Map, Remove Map, Import Map and Export Map (the OS's file dialogs through
   `gnubase.ui.importArticulationMap` and `gnubase.ui.exportArticulationMap`; Export Map offers the map's name as the
   file name, with the characters file names can't have replaced, `engine::safeFileName`), and Assign to Track for the
-  selected MIDI or instrument track. With that track, Import Key Switches beside Add Map, checked, makes Add Map import
-  the track's key switches (p. 1285, the reference's Add Map dialog has it). On the right the selected map: its name,
+  selected MIDI or instrument track. Add Map asks for the new map's name in its dialog (p. 1267,
+  `resources/ui/articulation-add-map.rml`), which adds it on OK and says what is missing when the name is empty; with a
+  track, Import Key Switches beside Add Map, checked, makes it import the track's key switches too (p. 1285). On the
+  right the selected map: its name,
   Remote Trigger (Key Switch or Program Change) and latch; its groups; its articulations with their type and group; its
   sound slots with their articulations (names separated by commas) and remote trigger; the output mapping (status note,
   controller, program or attribute; data 1 and data 2; on or off events, which an attribute output doesn't show, its
@@ -208,15 +210,24 @@ removed).
   whatever track has that id in the new project. The maps list has a search field (by name) and Show only Maps used in
   this Project, and marks the maps the project's tracks use with P (p. 1267), which follow `track.added`,
   `track.changed` and `track.removed` and Assign to Track (#1667). Where they leave the selected map out, the first map
-  listed is selected, or none with none listed. The sound slot actions (p. 1273, #1113) act on the slot picked with its
-  radio button: Add Sound Slot and Add Sound Slot (Add-on) (marked Add-on in its row) add a slot with the articulations
+  listed is selected, or none with none listed. The Sound Slot Actions menu (p. 1272, #1113, #3381) acts on the slot
+  picked with its radio button: Add and Add (Add-on) (marked Add-on in its row) add a slot with the articulations
   checked in the articulation combinations, named after them; Duplicate (without the trigger), Move Up, Move Down, As
-  Default, Cut, Copy and Paste (after the picked slot) send the slots to `articulationMap.set`, and pick the slot they
-  move or add once the engine took the change (an add-on slot isn't the default: it stays picked); Copy and Cut keep a
-  copy of the slot, down to its output mapping, which later changes of the slot leave as it was (#1667); Remote
-  Trigger's Transpose Up and Down change the picked slot's trigger by a semitone, and Transpose All (by semitones or
-  octaves, optionally of all maps in the project), Reassign All (from a start key, all, white or black keys, Skip First
-  Slot) and Remove All run `articulationMap.remoteTriggers`. The articulation combinations (pp. 1275-1276) list a check
+  Default, Cut, Copy, Paste (after the picked slot) and Delete send the slots to `articulationMap.set`, and pick the
+  slot they move or add once the engine took the change (an add-on slot isn't the default: it stays picked); Copy and
+  Cut keep a copy of the slot, down to its output mapping, which later changes of the slot leave as it was (#1667).
+  Rename asks for the picked slot's name in its own dialog (p. 1273, `resources/ui/articulation-slot-name.rml`), and
+  Reset Color takes its color away, which is the default one. Below Rename the Remote Trigger submenu (p. 1273) has
+  Transpose Up and Down, which change the picked slot's trigger by a semitone, and Transpose All and Reassign All, which
+  open dialogs of their own (p. 1274): `resources/ui/articulation-transpose-all.rml` takes how far the triggers move, in
+  semitones or octaves, up or down, and whether all maps of the project move, and
+  `resources/ui/articulation-reassign-all.rml` the Start Key and the Key Mapping (all, white or black keys) or, for a map
+  that triggers by program changes, the Start Program Change, with Skip First Slot. OK runs
+  `articulationMap.remoteTriggers` through the setup, which shows the slots as they are then; a refusal shows in the
+  dialog, which stays open. Remove All runs `articulationMap.remoteTriggers` without a dialog. A click into a slot's
+  Remote Trigger field assigns its trigger from the MIDI keyboard (pp. 1269, 1271): the setup listens to the MIDI inputs
+  (`midi.activityListen`) until the next key switch, or program change for a map that triggers by those, comes, says
+  which key it waits for in its message, and gives it to that slot (`articulationMap.set`). The articulation combinations (pp. 1275-1276) list a check
   box for each articulation of the map by group, the picked slot's checked, written again when a group or an
   articulation changes or the picked slot's articulations are typed (#1667); Apply to Slot gives the picked slot the
   checked ones, and the search shows only the articulations whose names have one of its terms, separated by `OR` or `|`.
@@ -302,18 +313,17 @@ removed).
 
 The project window's info line for the in-place editor's notes; playback techniques, aliases and fallbacks, symbols,
 categories and Add Custom Articulation, articulation combinations beyond one per group; a slot's length for the notes
-played into a track, which aren't known to end yet; the slot actions Rename and Reset Color (the slots' names and colors
-are typed or set through `articulationMap.set`), the keyboard preview and assigning triggers from a MIDI keyboard; the
-sound slot actions as a menu and Transpose All and Reassign All as dialogs of their own (they are rows of the setup);
-changing several maps' remote trigger mode and latch at once; the Add Map dialog with the map's name; importing the
-reference's own files and other applications' maps. MIDI 2.0 input attributes on Windows need the Windows MIDI Services
-backend switched on ([windows-midi-services.md](windows-midi-services.md)).
+played into a track, which aren't known to end yet; the keyboard preview of the sound slots' remote triggers, which a
+slot action shows and hides (p. 1270); a slot's color chosen in the setup, which is set through
+`articulationMap.set`; changing several maps' remote trigger mode and latch at once; importing the reference's own
+files and other applications' maps. MIDI 2.0 input attributes on Windows need the Windows MIDI Services backend
+switched on ([windows-midi-services.md](windows-midi-services.md)).
 
 ## Checks
 
 - `tests/articulationmaps_ui_tests.cpp` drives the app with `ui::Automation`: the inspector's section opens the setup,
-  which adds a map, renames it, adds an articulation and a slot with it, a remote trigger, an output mapping and a
-  transpose, shows a refused change's message, assigns the map to the track; the inspector takes it off again, and the
+  which adds a map in the Add Map dialog, renames it, adds an articulation and a slot with it, a remote trigger, an
+  output mapping and a transpose, shows a refused change's message, assigns the map to the track; the inspector takes it off again, and the
   MIDI menu's setup removes it. Its attribute output test switches a mapping to Attribute, types its type and data, sees
   a refused type, finds Event Mode hidden and switches back to Note. Its second test case shows changes from elsewhere
   (an add, a rename, an undo), exports and imports a map, which the setup selects, shows why an import and an export
@@ -331,12 +341,18 @@ backend switched on ([windows-midi-services.md](windows-midi-services.md)).
   longer has, and the articulations' names beside their rows; no second direction where the row's starts, and Select All
   Events on Lane selecting the directions; only the parts whose track has the lane's map shown and edited; the lane in
   the in-place editor. Its test case for #1113 checks the maps list's P mark, Show only Maps used in this Project and
-  search, an add-on slot added from a checked combination, the combinations' search with OR, Attack Compensation and the
-  maximum velocity typed, Move Up and Down, Copy, Paste and Cut, Transpose Up, Reassign All, Transpose All and Remove
-  All. The one after it (#1667): the P marks after `track.set` and Assign to Track, a search that leaves the selected
-  map out, the combinations after an articulation's rename and a slot's articulations typed, Apply to Slot, As Default
-  refused for an add-on slot, Duplicate, As Default, the clipboard after an output mapping is added, Transpose Down,
-  Reassign All on white keys with Skip First Slot and Transpose All by an octave of all maps. The ones after it (#1580):
+  search, an add-on slot added from the Sound Slot Actions menu's Add (Add-on) after a checked combination, the
+  combinations' search with OR, Attack Compensation and the maximum velocity typed, Move Up and Down, Copy, Paste and
+  Cut, Transpose Up, and Reassign All, Transpose All and Remove All in the Remote Trigger submenu, the first two in
+  their dialogs. The one after it (#1667): the P marks after `track.set` and Assign to Track, a search that leaves the
+  selected map out, the combinations after an articulation's rename and a slot's articulations typed, Apply to Slot, As
+  Default refused for an add-on slot, Duplicate, As Default, the clipboard after an output mapping is added, Transpose
+  Down, Reassign All on white keys with Skip First Slot in its dialog and Transpose All by an octave of all maps there.
+  A test of its own (#3381, pp. 1267, 1269, 1271, 1273-1274) adds a map in the Add Map dialog and checks its name,
+  resets a slot's color and renames the slot in their dialogs, which keeps a name that is only spaces and says what is
+  missing, and assigns a trigger from the MIDI keyboard: a note-on of a dummy loopback input becomes the picked slot's
+  trigger of a map that triggers by key switches, a program change that of a map that triggers by those, and a
+  note-off, or a key for such a map, sets nothing. The ones after it (#1580):
   groups collapsed and expanded with the lane's buttons, which the other lanes don't have, and their names, an attribute
   erased in a collapsed row, the sound slots lane hidden and shown; directions and attributes' notes selected with the
   object selection tool and Shift, Delete and Backspace removing the selected directions and attributes but not the

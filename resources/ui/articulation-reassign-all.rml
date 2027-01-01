@@ -1,0 +1,142 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Reassign All Remote Triggers (reference manual p. 1274, docs/features/articulation-maps.md): the articulation map
+     setup's Sound Slot Actions > Remote Trigger > Reassign All opens it for the map in its attribute map. A map that
+     triggers by key switches has Start Key and Key Mapping, one that triggers by program changes Start Program Change
+     (pp. 1268, 1274); both have Skip First Slot. OK calls that setup's ArticulationMaps.reassignTriggers, and what the
+     engine refuses shows in the dialog, which stays open then. -->
+<rml>
+<head>
+	<title>Reassign All Remote Triggers</title>
+	<style>
+		dialog
+		{
+			width: 380dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		/* Start Key or Start Program Change, and Key Mapping, of the map's remote trigger mode. */
+		.row > span
+		{
+			flex: 1;
+			margin-right: 8dp;
+		}
+
+		.row.hidden
+		{
+			display: none;
+		}
+
+		#articulation-reassign-start
+		{
+			width: 60dp;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+
+		#articulation-reassign-message
+		{
+			flex: 1;
+		}
+	</style>
+	<script>
+		ReassignAllRemoteTriggers = {}
+		local dialog = ReassignAllRemoteTriggers
+
+		local function escape(text)
+			return (tostring(text):gsub("[&<>\"]", {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function showMessage(document, text)
+			document:GetElementById("articulation-reassign-message").inner_rml =
+				'<span data-i18n-user="">' .. escape(text) .. "</span>"
+		end
+
+		-- Whether the map triggers by program changes, which no key mapping has (p. 1274).
+		local function programChanges(document)
+			local id = math.tointeger(tonumber(document:GetAttribute("map") or ""))
+			for _, map in ipairs(gnubase.project.get().articulationMaps or {}) do
+				if map.id == id then
+					return map.remoteTrigger == "programChange"
+				end
+			end
+			return false
+		end
+
+		function dialog.load(document)
+			local programs = programChanges(document)
+			document:GetElementById("articulation-reassign-start-key"):SetClass("hidden", programs)
+			document:GetElementById("articulation-reassign-start-program"):SetClass("hidden", not programs)
+			document:GetElementById("articulation-reassign-keys-row"):SetClass("hidden", programs)
+			if programs then
+				document:GetElementById("articulation-reassign-start"):SetAttribute("value", "0")
+			end
+		end
+
+		-- OK: the slots in order get the keys from Start Key on, of the key mapping chosen, or consecutive programs from
+		-- Start Program Change on, and Skip First Slot leaves the default slot's trigger alone (p. 1274).
+		function dialog.ok(document)
+			local programs = programChanges(document)
+			local start = math.tointeger(tonumber(
+				document:GetElementById("articulation-reassign-start"):GetAttribute("value") or "")) or 0
+			local keys = programs and "all" or
+				(document:GetElementById("articulation-reassign-keys"):GetAttribute("value") or "all")
+			local skipFirst = document:GetElementById("articulation-reassign-skip"):HasAttribute("checked")
+			local ok, failure = ArticulationMaps.reassignTriggers(start, keys, skipFirst)
+			if ok then
+				document:Close()
+			else
+				showMessage(document, failure)
+			end
+		end
+	</script>
+</head>
+<body data-i18n-help="help.dialog.articulationReassignAll"
+	data-i18n-document-title="articulationMaps.reassignAllTitle" onshow="ReassignAllRemoteTriggers.load(document)">
+	<dialog id="articulation-reassign-dialog">
+		<div class="dialog-titlebar" data-i18n="articulationMaps.reassignAllTitle">Reassign All Remote Triggers</div>
+		<div class="row">
+			<span id="articulation-reassign-start-key" data-i18n="articulationMaps.startKey">Start Key</span>
+			<span id="articulation-reassign-start-program" class="hidden"
+				data-i18n="articulationMaps.startProgramChange">Start Program Change</span>
+			<input type="text" class="text number" id="articulation-reassign-start" value="24"
+				data-i18n-title="articulationMaps.reassignStartTip"
+				data-i18n-help="help.dialog.articulationReassignAll.start"/>
+		</div>
+		<div class="row" id="articulation-reassign-keys-row">
+			<span data-i18n="articulationMaps.keyMapping">Key Mapping</span>
+			<select id="articulation-reassign-keys" data-i18n-help="help.dialog.articulationReassignAll.keys">
+				<option value="all" selected="selected" data-i18n="articulationMaps.allKeys">All Keys</option>
+				<option value="white" data-i18n="articulationMaps.whiteKeys">White Keys</option>
+				<option value="black" data-i18n="articulationMaps.blackKeys">Black Keys</option>
+			</select>
+		</div>
+		<div class="row">
+			<input type="checkbox" id="articulation-reassign-skip"/>
+			<label for="articulation-reassign-skip" data-i18n="articulationMaps.skipFirstSlot">Skip First
+				Slot</label>
+		</div>
+		<div class="row buttons">
+			<div id="articulation-reassign-message"/>
+			<button id="articulation-reassign-cancel" result="cancel" data-i18n="common.cancel"
+				data-i18n-help="help.dialog.articulationReassignAll.cancel">Cancel</button>
+			<button id="articulation-reassign-ok" class="primary"
+				onclick="ReassignAllRemoteTriggers.ok(document)" data-i18n="common.ok"
+				data-i18n-help="help.dialog.articulationReassignAll.ok">OK</button>
+		</div>
+	</dialog>
+</body>
+</rml>
