@@ -680,6 +680,19 @@ namespace gnubase::engine
 		if (inAll)
 			held.all.follow(message);
 		graph::EventBuffer* const single = portBuffer(slot, ports);
+		if (const gnubase::midi::SysexAssembler::Bytes sysex = m_sysex.take(slot, message); sysex.data != nullptr)
+		{
+			graph::ProcessEvent event;
+			event.type = graph::ProcessEvent::Type::SysEx;
+			event.offset = message.offset;
+			event.data = m_sysexBytes.write(sysex.data, sysex.size);
+			event.size = static_cast<uint32_t>(sysex.size);
+			if (event.data != nullptr && inAll)
+				allInputs.add(event);
+			if (event.data != nullptr && single != nullptr)
+				single->add(event);
+			return;
+		}
 		if (single == nullptr)
 		{
 			if (inAll)
@@ -736,6 +749,12 @@ namespace gnubase::engine
 				held.pads.reset();
 		}
 		m_timecode.clear();
+		if (static_cast<double>(block.position - m_sysexSecond) >= sampleRate)
+		{
+			m_sysexBytes.release(m_sysexBefore);
+			m_sysexBefore = m_sysexBytes.written();
+			m_sysexSecond = block.position;
+		}
 		m_queue.take(block.time, sampleRate, block.frames,
 			[this, &block, &allInputs, &pads, &padKeys, &ports](int slot, const audio::MidiMessage& message)
 			{
@@ -846,8 +865,9 @@ namespace gnubase::engine
 				}
 				const Received received{slot, block.position + message.offset, message};
 				// Only while someone listens, and without system real-time messages (clock, active sensing), which
-				// some devices send all the time.
-				if (m_activityListen.load(std::memory_order_relaxed) && message.size > 0 && message.bytes[0] < 0xF8)
+				// some devices send all the time, and the pieces of a long SysEx.
+				if (m_activityListen.load(std::memory_order_relaxed) && message.size > 0 && message.bytes[0] < 0xF8 &&
+					(message.bytes[0] == 0xF0 ? sysex : message.piece == 0))
 				{
 					if (!m_activity.tryPush(received))
 						m_activityDropped.fetch_add(1, std::memory_order_relaxed);
@@ -1442,7 +1462,8 @@ namespace gnubase::engine
 		engine.registerCommand(
 			{"midi.monitor", 1,
 				"The MIDI input received since the last call from every open input, at most 4096 messages, each with "
-				"its port, its frame position on the audio device and its bytes. A message from a MIDI 2.0 port also "
+				"its port, its frame position on the audio device and its bytes. A SysEx longer than 32 bytes comes in "
+				"pieces of up to 32 bytes, the last one ending with F7. A message from a MIDI 2.0 port also "
 				"has the packet it came as, two 32-bit words without the group, at full resolution, such as a "
 				"velocity of 16 bits; the bytes are its translation to MIDI 1.0, and a per-note controller or pitch "
 				"bend, which MIDI 1.0 doesn't have, has none. dropped counts what didn't fit: "
@@ -1479,8 +1500,8 @@ namespace gnubase::engine
 		engine.registerCommand(
 			{"midi.activity", 1,
 				"Takes the MIDI input that the open inputs received since the last run while midi.activityListen "
-				"was on, at most 256 messages without system real-time messages (0xF8 to 0xFF) and MIDI 2.0's per-note "
-				"controllers, each with its port "
+				"was on, at most 256 messages without system real-time messages (0xF8 to 0xFF), SysEx longer than 32 "
+				"bytes and MIDI 2.0's per-note controllers, each with its port "
 				"(backend and id) and its bytes, and announces it as the event midi.activity unless there is none: "
 				"the Note Expression Input page's MIDI Activity display (reference manual p. 1298) shows it. The "
 				"engine runs it itself, at most ten times a second, while input arrives and an audio device "

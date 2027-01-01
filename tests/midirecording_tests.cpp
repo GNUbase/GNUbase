@@ -7,6 +7,7 @@
 #include "platform/audio/device.h"
 #include "platform/hosttime.h"
 #include "platform/midi/dummyport.h"
+#include "platform/midi/sysex.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -1027,6 +1028,214 @@ TEST_CASE("MIDI thru leaves out what its filter and Record-Enable allows MIDI Th
 	}
 }
 
+namespace
+{
+	// An instrument track, its MIDI input the loopback Keys, whose output sends what the test plays.
+	struct Keys
+	{
+		Keys() : setup(64, backends(&backend)), output(backend->openOutput("Keys"))
+		{
+			run(setup.client, "midi.ports"); // opens the inputs
+			run(setup.client, "audio.render", {{"frames", 64}});
+		}
+
+		static std::vector<std::unique_ptr<gnubase::midi::Backend>> backends(gnubase::midi::DummyBackend** dummy)
+		{
+			auto made = std::make_unique<gnubase::midi::DummyBackend>();
+			*dummy = made.get();
+			made->addLoopback("Keys");
+			std::vector<std::unique_ptr<gnubase::midi::Backend>> all;
+			all.push_back(std::move(made));
+			return all;
+		}
+
+		// Sends a SysEx as an input gives it, for the next block's first frame, which it plays.
+		void send(const std::vector<uint8_t>& bytes)
+		{
+			gnubase::midi::SysexStream stream;
+			stream.take(bytes.data(), bytes.size(), [this](const gnubase::audio::MidiMessage& message)
+				{ output->send(message, gnubase::hostTime() - 1000000000); });
+			run(setup.client, "audio.render", {{"frames", 64}});
+		}
+
+		gnubase::midi::DummyBackend* backend = nullptr;
+		Setup setup;
+		std::unique_ptr<gnubase::midi::Output> output;
+	};
+
+	std::vector<uint8_t> dump(size_t size)
+	{
+		std::vector<uint8_t> bytes(size);
+		for (size_t i = 0; i < size; ++i)
+			bytes[i] = static_cast<uint8_t>((i * 7) % 128);
+		bytes.front() = 0xF0;
+		bytes.back() = 0xF7;
+		return bytes;
+	}
+
+	std::vector<std::vector<uint8_t>> sysexOf(const Json& part)
+	{
+		std::vector<std::vector<uint8_t>> messages;
+		for (const Json& controller : part.at("controllers"))
+			if (controller.at("type") == "sysEx")
+				messages.push_back(controller.at("data").get<std::vector<uint8_t>>());
+		return messages;
+	}
+}
+
+TEST_CASE("SysEx from a MIDI input is recorded whole, unless the record filter leaves it out", "[integration]")
+{
+	// Reference manual pp. 351, 1256-1257, 1613 (#3373).
+	Keys keys;
+	Setup& setup = keys.setup;
+	Client& client = setup.client;
+	CHECK(run(client, "settings.get", {{"key", "midi.thruFilter"}}).at("value") == Json({{"types", {"sysEx"}}}));
+	// A panel's parameter change, a patch's dump and the longest one, as an input hands them on; a second track gets
+	// them too.
+	const std::vector<std::vector<uint8_t>> sent = {{0xF0, 0x7D, 0x10, 0x20, 0xF7}, dump(300), dump(65536)};
+	const Json second = run(client, "track.add", {{"type", "midi"}});
+	run(client, "channel.set", {{"channel", second.at("channel").at("id")}, {"recordEnable", true}});
+	const auto record = [&]
+	{
+		run(client, "audio.render", {{"frames", 64}});
+		run(client, "transport.record");
+		for (const std::vector<uint8_t>& bytes : sent)
+			keys.send(bytes);
+		return setup.stop();
+	};
+
+	SECTION("recorded")
+	{
+		run(client, "settings.set", {{"key", "midi.recordFilter"}, {"value", {{"channels", {1}}}}}); // it has none
+		run(client, "settings.set", {{"key", "midi.insertResetEvents"}, {"value", true}});
+		REQUIRE(record().at("parts").size() == 2);
+		const Json project = run(client, "project.get");
+		REQUIRE(project.at("midiParts").size() == 2);
+		for (const Json& part : project.at("midiParts"))
+		{
+			CHECK(sysexOf(part) == sent);
+			CHECK(part.at("controllers").size() == 3); // no reset on a channel of its own
+			for (size_t i = 0; i < 3; ++i)
+				CHECK(part.at("controllers").at(i).at("position") ==
+					std::llround(static_cast<double>(i) * 64 * g_beatTicks / g_beat));
+		}
+	}
+	SECTION("filtered")
+	{
+		run(client, "settings.set", {{"key", "midi.recordFilter"}, {"value", {{"types", {"sysEx"}}}}});
+		CHECK(record().is_null()); // nothing was recorded
+		CHECK(setup.parts().empty());
+	}
+	SECTION("recording.get leaves the bytes out")
+	{
+		run(client, "transport.record");
+		keys.send(sent[1]);
+		Json tracks;
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		while (std::chrono::steady_clock::now() < deadline)
+		{
+			tracks = run(client, "recording.get").at("tracks");
+			if (!tracks.empty() && !tracks.at(0).at("controllers").empty())
+				break;
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		REQUIRE(!tracks.empty());
+		REQUIRE(tracks.at(0).at("controllers").size() == 1);
+		CHECK(tracks.at(0).at("controllers").at(0).at("type") == "sysEx");
+		CHECK(!tracks.at(0).at("controllers").at(0).contains("data"));
+		REQUIRE(setup.stop().is_object());
+		CHECK(sysexOf(setup.parts().at(0)) == std::vector<std::vector<uint8_t>>{sent[1]});
+	}
+	SECTION("retrospectively and through the catch range")
+	{
+		run(client, "settings.set", {{"key", "midi.recordCatchRange"}, {"value", 1000}});
+		run(client, "audio.render", {{"frames", 64}});
+		for (const std::vector<uint8_t>& bytes : sent)
+			keys.send(bytes);
+		for (const Json& track : {Json(setup.track), second.at("track").at("id")})
+		{
+			run(client, "midi.insertRetrospective", {{"track", track}});
+			REQUIRE(waitFor(client, "recording.added").is_object()); // not the recording's below
+		}
+		CHECK(sysexOf(setup.parts().at(0)) == sent);
+		run(client, "history.undo");
+		run(client, "history.undo");
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 64}});
+		REQUIRE(setup.stop().is_object());
+		CHECK(sysexOf(setup.parts().at(0)) == sent);
+	}
+}
+
+TEST_CASE("a retrospective recording goes into the part that an editor edits", "[integration]")
+{
+	// Insert MIDI Retrospective Recording in Editor (reference manual p. 355, #3373).
+	Setup setup;
+	Client& client = setup.client;
+	run(client, "settings.set", {{"key", "midi.snapPartsToBars"}, {"value", false}});
+	run(client, "channel.set", {{"channel", setup.channel}, {"recordEnable", false}});
+	const ObjectId part =
+		run(client, "midiPart.add", {{"track", setup.track}, {"position", 0}, {"length", 4 * g_beatTicks}})
+			.at("part")
+			.at("id")
+			.get<ObjectId>();
+	run(client, "note.add", {{"part", part}, {"notes", {note(0, g_beatTicks, 50)}}});
+	const auto play = [&](bool playing)
+	{
+		run(client, "transport.locate", {{"position", 2 * g_beat}});
+		run(client, "audio.render", {{"frames", 64}});
+		const auto now = run(client, "audio.get").at("position").get<int64_t>();
+		if (playing)
+			run(client, "transport.play");
+		setup.inject({message(now + g_beat, {0x90, 60, 100}), message(now + (2 * g_beat), {0x80, 60, 0})});
+		run(client, "audio.render", {{"frames", 3 * g_beat}});
+		run(client, "transport.stop");
+		run(client, "audio.render", {{"frames", 64}});
+	};
+	const Json insert = {{"track", setup.track}, {"part", part}};
+
+	SECTION("from playback where it played")
+	{
+		play(true);
+		CHECK(run(client, "midi.insertRetrospective", insert).at("parts") == Json::array({part}));
+		REQUIRE(setup.parts().size() == 1);
+		CHECK(notesOf(setup.parts()[0]) ==
+			std::vector<std::vector<int64_t>>{{0, g_beatTicks, 50}, {3 * g_beatTicks, g_beatTicks, 60}});
+	}
+	SECTION("from stop mode at the project cursor, and the part grows")
+	{
+		play(false);
+		run(client, "transport.locate", {{"position", 5 * g_beat}});
+		run(client, "audio.render", {{"frames", 64}});
+		run(client, "midi.insertRetrospective", insert);
+		REQUIRE(setup.parts().size() == 1);
+		CHECK(notesOf(setup.parts()[0]).back() == std::vector<int64_t>{5 * g_beatTicks, g_beatTicks, 60});
+		CHECK(setup.parts()[0].at("length") == 6 * g_beatTicks);
+		run(client, "history.undo"); // one step
+		CHECK(setup.parts()[0].at("length") == 4 * g_beatTicks);
+		CHECK(notesOf(setup.parts()[0]).size() == 1);
+	}
+	SECTION("not into a locked part, one of another track or with cycle")
+	{
+		play(true);
+		const Json other = run(client, "track.add", {{"type", "midi"}}).at("track").at("id");
+		const Json elsewhere = run(client, "midiPart.add", {{"track", other}, {"position", 0}, {"length", g_beatTicks}})
+								   .at("part")
+								   .at("id");
+		CHECK_THAT(reject(client, "midi.insertRetrospective", {{"track", setup.track}, {"part", elsewhere}}),
+			ContainsSubstring("unlocked"));
+		CHECK_THAT(
+			reject(client, "midi.insertRetrospective", {{"track", setup.track}, {"part", part}, {"cycle", true}}),
+			ContainsSubstring("leave part out"));
+		run(client, "event.set", {{"events", {part}}, {"lock", true}});
+		CHECK_THAT(reject(client, "midi.insertRetrospective", insert), ContainsSubstring("unlocked"));
+		// The buffer keeps what wasn't inserted.
+		run(client, "event.set", {{"events", {part}}, {"lock", false}});
+		run(client, "midi.insertRetrospective", insert);
+		CHECK(notesOf(setup.parts()[0]).size() == 2);
+	}
+}
+
 TEST_CASE("Record in Editor records into the editor's active part, which grows to hold the recording", "[integration]")
 {
 	// Reference manual pp. 349-350, 1191 (#3373).
@@ -1081,6 +1290,16 @@ TEST_CASE("Record in Editor records into the editor's active part, which grows t
 		run(client, "editor.set", {{"editor", "window"}, {"recordInEditor", true}});
 		run(client, "editor.close", {{"editor", "window"}});
 		CHECK(record() == Json::array({first}));
+	}
+	SECTION("suspended, the editors record nothing into their parts")
+	{
+		// 'Edit Solo'/'Record in MIDI Editors' Follow Focus (reference manual p. 1595).
+		run(client, "transport.set", {{"midiRecordMode", "merge"}});
+		run(client, "editor.suspend", {{"suspended", true}});
+		CHECK(run(client, "editor.get", {{"editor", "window"}}).at("recordInEditor") == true);
+		CHECK(record() == Json::array({first}));
+		run(client, "editor.suspend", {{"suspended", false}});
+		CHECK(record() == Json::array({edited}));
 	}
 	SECTION("the editor window's part counts before the lower zone's")
 	{

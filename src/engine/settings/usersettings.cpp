@@ -1143,6 +1143,12 @@ namespace gnubase::engine::settings
 					"editing.importAudio* settings. The dialog's Do not ask again switches to useSettings.",
 					Json{{"type", "string"}, {"enum", {"openOptionsDialog", "useSettings"}}}, "openOptionsDialog",
 					true},
+				{"editing.soloRecordFollowFocus",
+					"'Edit Solo'/'Record in MIDI Editors' Follow Focus (reference manual p. 1595): while the project "
+					"window has the keyboard focus outside its lower zone and the in-place editors, Solo Editor and "
+					"Record in Editor of the MIDI editors are suspended (editor.suspend). Off, the editors keep them "
+					"while they are open.",
+					Json{{"type", "boolean"}}, false, true},
 				{"editing.rangeToolSplitsPartlySelectedEvents",
 					"Range Tool Splits Partly Selected Events (reference manual pp. 276-277, 293, 1595): Mute, Unmute, "
 					"Invert Phase On/Off, and Range Start and Range End to Cursor on a selection range work on "
@@ -1552,7 +1558,8 @@ namespace gnubase::engine::settings
 					Json{{"unused", Json::array()}, {"own", Json::array()}}},
 				{"midi.recordFilter",
 					"The MIDI filter (reference manual p. 1613). What MIDI recording leaves out: types, of notes, "
-					"controllers, pitchBend, channelPressure, polyPressure and programs, which still play (unless "
+					"controllers, pitchBend, channelPressure, polyPressure, programs and sysEx, which still play "
+					"(unless "
 					"midi.thruFilter has them); channels, MIDI channels 1 to 16, and controllers, controller numbers 0 "
 					"to 127, which MIDI thru leaves out too.",
 					Json{{"type", "object"},
@@ -1563,7 +1570,7 @@ namespace gnubase::engine::settings
 										 {{"type", "string"},
 											 {"enum",
 												 {"notes", "controllers", "pitchBend", "channelPressure",
-													 "polyPressure", "programs"}}}}}},
+													 "polyPressure", "programs", "sysEx"}}}}}},
 								{"channels",
 									{{"type", "array"},
 										{"items", {{"type", "integer"}, {"minimum", 1}, {"maximum", 16}}}}},
@@ -1585,12 +1592,14 @@ namespace gnubase::engine::settings
 					"How many MIDI events each MIDI or instrument track's retrospective buffer keeps of what came "
 					"from its MIDI input while it didn't record (midi.insertRetrospective); 0 keeps none, only the "
 					"catch "
-					"range's input (midi.recordCatchRange).",
+					"range's input (midi.recordCatchRange). Of SysEx a buffer keeps at most 4 MiB: the oldest events "
+					"go first.",
 					Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 100000}}, 10000, true},
 				{"midi.thruFilter",
 					"The MIDI filter's Thru section (reference manual p. 1613): what MIDI thru leaves out, which is "
-					"still recorded: types, of notes, controllers, pitchBend, channelPressure, polyPressure and "
-					"programs. MIDI thru also leaves out midi.recordFilter's channels and controllers.",
+					"still recorded: types, of notes, controllers, pitchBend, channelPressure, polyPressure, "
+					"programs and sysEx, by default sysEx, as a dump echoed to its device confuses it (p. 1256). MIDI "
+					"thru also leaves out midi.recordFilter's channels and controllers.",
 					Json{{"type", "object"}, {"additionalProperties", false},
 						{"properties",
 							{{"types",
@@ -1599,8 +1608,8 @@ namespace gnubase::engine::settings
 										{{"type", "string"},
 											{"enum",
 												{"notes", "controllers", "pitchBend", "channelPressure", "polyPressure",
-													"programs"}}}}}}}}},
-					Json::object(), true},
+													"programs", "sysEx"}}}}}}}}},
+					Json{{"types", Json::array({"sysEx"})}}, true},
 				{"midi.snapPartsToBars", "Recorded MIDI parts start and end at whole bars.", Json{{"type", "boolean"}},
 					true, true},
 				{"midi.windowsMidiServices",
