@@ -3179,9 +3179,9 @@ namespace gnubase::ui
 				// (pp. 820, 831-833); updateStrip puts that where the channel has them, as its format and its
 				// routing change.
 				rml += R"(<panner class="mixer-panner-view"/>)";
-				// The chosen Format Converter's name in the panner's place (pp. 831-833), which the strip shows while
-				// the routing offers the choice: the converter's submenu stays reachable where the miniature is
-				// gone.
+				// The Format Converter's name in the panner's place (pp. 831-833), which updateStrip shows wherever
+				// the channel plays the converter: the converter's submenu stays reachable where the miniature is
+				// gone, and a double click opens the converter's panel (p. 833).
 				rml += R"(<div class="mixer-panner-converter">)" + t("mixer.pannerConverter") + "</div>";
 				rml += R"(<div class="mixer-panner"><button type="toggle" class="toggle" param="panBypass" title=")" +
 					t("mixer.panBypass") + R"(">)" + t("mixer.panBypassShort") +
@@ -3854,9 +3854,11 @@ namespace gnubase::ui
 			// (p. 1072), which addModulatorMenus gives every such control: a mono channel's pan and its rear-front
 			// pan. The miniature and the converter's name move nothing of the kind, so they keep no menu at all. A
 			// strip is updated at every change, so a menu that is already the right one stays.
-			const std::string menu = pannerMenu                         ? "mixer-panner-menu"
-				: modulationTarget(attribute(*each, "param")).is_null() ? std::string()
-																		: "mixer-parameter-menu";
+			std::string menu;
+			if (pannerMenu)
+				menu = "mixer-panner-menu";
+			else if (!modulationTarget(attribute(*each, "param")).is_null())
+				menu = "mixer-parameter-menu";
 			if (each->GetAttribute<Rml::String>("contextmenu", "") == menu)
 				continue;
 			if (menu.empty())
@@ -3865,10 +3867,10 @@ namespace gnubase::ui
 				each->SetAttribute("contextmenu", menu);
 		}
 		strip.SetClass("combined", json.value("panner", std::string()) == "combined");
-		// A channel that plays through its format converter keeps the submenu's place, with the converter's name in
-		// it, while the routing offers the choice; the routing's own converter, a channel it converts or decodes
-		// without a choice, leaves the panner's place empty.
-		strip.SetClass("converter", choice && panner == engine::Panner::Converter);
+		// A channel that plays through its format converter has the converter's name in the panner's place: the
+		// routing's converter, or the one the channel chose where the routing offers the choice, whose submenu the
+		// name keeps reachable. A channel that decodes Ambisonics leaves the place empty.
+		strip.SetClass("converter", panner == engine::Panner::Converter);
 		strip.SetClass("no-panner",
 			channel.channel != nullptr && format != "none" &&
 				(panner == engine::Panner::None || panner == engine::Panner::Decoder ||
@@ -6027,6 +6029,15 @@ namespace gnubase::ui
 					if (m_actions.openPanner)
 						m_actions.openPanner(pannerSource(*view, channel->id));
 				}
+			}
+			// A double click on the converter's name opens its panel (pp. 833-835), which the strip shows in the
+			// panner's place wherever the channel plays the converter.
+			else if (closest(target, "mixer-panner-converter", m_root.get()) != nullptr)
+			{
+				if (const MixerChannel* channel = channelOf(target);
+					channel != nullptr && channel->channel != nullptr && m_actions.openConverter)
+					if (pannerOf(m_project, *channel->channel) == engine::Panner::Converter)
+						m_actions.openConverter(channel->id);
 			}
 			break;
 		case Rml::EventId::Mousedown:

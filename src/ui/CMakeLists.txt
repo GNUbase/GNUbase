@@ -87,6 +87,8 @@ add_library(gnubase-ui STATIC
 	folderparts.cpp
 	fonts.cpp
 	fonts.h
+	formatconverterpanel.cpp
+	formatconverterpanel.h
 	frametimes.h
 	gpurenderer.cpp
 	gpurenderer.h

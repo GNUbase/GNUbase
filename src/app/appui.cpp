@@ -10,6 +10,7 @@
 #include "ui/controlroompanel.h"
 #include "ui/displays.h"
 #include "ui/fonts.h"
+#include "ui/formatconverterpanel.h"
 #include "ui/historypanel.h"
 #include "ui/inspector.h"
 #include "ui/instrumentrack.h"
@@ -1589,6 +1590,11 @@ namespace gnubase::app
 					m_pannerPanel.reset(); // its subscriptions end with its window
 					m_pannerWindow = 0;
 				}
+				if (m_converterPanel && m_shell.find(m_converterWindow) == nullptr)
+				{
+					m_converterPanel.reset(); // its subscriptions end with its window
+					m_converterWindow = 0;
+				}
 				// The project window selects events, markers, arranger, tempo or time signature events: an event
 				// selected deselects the others.
 				if (m_eventDisplay && m_markerLines && m_eventDisplay->selection() != m_eventSelection)
@@ -1692,6 +1698,8 @@ namespace gnubase::app
 							first, m_eventDisplay->project(), m_eventDisplay->loads(), m_eventDisplay->read());
 					if (m_pannerPanel)
 						m_pannerPanel->update(m_eventDisplay->project(), m_eventDisplay->loads());
+					if (m_converterPanel)
+						m_converterPanel->update(m_eventDisplay->project(), m_eventDisplay->loads());
 					updateModulators(first);
 				}
 				return follows;
@@ -5111,6 +5119,8 @@ namespace gnubase::app
 		// A double click on a strip's panner miniature (reference manual p. 815).
 		actions.openPanner = [this](const ui::PannerSource& source)
 		{ m_shell.post([this, source] { openPanner(source.channel, source.send, source.cue); }); };
+		// A double click where the channel plays its format converter instead of a panner (pp. 833-835).
+		actions.openConverter = [this](uint64_t channel) { m_shell.post([this, channel] { openConverter(channel); }); };
 		// Remote Control Editor in a plug-in panel's context menu (reference manual p. 1083), later in the step.
 		actions.openRemoteControlEditor = [this](uint64_t slot)
 		{ m_shell.post([this, slot] { openRemoteControlEditor(slot); }); };
@@ -5408,6 +5418,40 @@ namespace gnubase::app
 		}
 		m_pannerPanel->show({channel, send, cue});
 		return m_pannerPanel.get();
+	}
+
+	ui::FormatConverterPanel* AppUi::openConverter(uint64_t channel)
+	{
+		if (channel == 0)
+			return nullptr;
+		if (m_converterPanel == nullptr || m_shell.find(m_converterWindow) == nullptr)
+		{
+			m_converterPanel.reset();
+			m_converterWindow = 0;
+			ui::WindowSpec spec;
+			spec.title = m_strings.text("converter.title");
+			spec.size = {480, 460};
+			spec.hidden = m_hidden;
+			const ui::Window& window = m_shell.open(spec);
+			m_converterWindow = window.id();
+			const std::filesystem::path file = m_resources / "ui" / "formatconverter.rml";
+			Rml::ElementDocument* document = window.context().LoadDocument(file.generic_u8string());
+			Rml::Element* root = document != nullptr ? document->GetElementById("converter") : nullptr;
+			if (root == nullptr)
+			{
+				m_shell.close(m_converterWindow);
+				m_converterWindow = 0;
+				throw std::runtime_error("cannot load the format converter window from " + file.u8string());
+			}
+			document->Show();
+			m_converterPanel = std::make_shared<ui::FormatConverterPanel>(m_binding, m_strings, m_projectReads, *root);
+		}
+		else if (!m_hidden)
+		{
+			m_shell.raise(m_converterWindow);
+		}
+		m_converterPanel->show(channel);
+		return m_converterPanel.get();
 	}
 
 	std::vector<ui::WindowId> AppUi::channelSettingsWindows()

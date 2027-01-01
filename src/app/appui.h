@@ -10,6 +10,7 @@
 #include "ui/eventdisplay.h"
 #include "ui/extensionpanel.h"
 #include "ui/extensionsmenu.h"
+#include "ui/formatconverterpanel.h"
 #include "ui/gpurenderer.h"
 #include "ui/helppanel.h"
 #include "ui/infoline.h"
@@ -278,6 +279,9 @@ namespace gnubase::app
 		// The panner's window for a channel, or one of its sends (1 to 16) or cue sends (the cue mix's slot) (reference
 		// manual p. 815), opened by a double click on a panner miniature.
 		ui::PannerPanel* openPanner(uint64_t channel, int send = 0, int cue = 0);
+		// The format converter's panel for a channel (reference manual pp. 833-835), opened by a double click where the
+		// channel plays its converter instead of a panner.
+		ui::FormatConverterPanel* openConverter(uint64_t channel);
 		ui::Mixer* channelSettings()
 		{
 			return m_shell.find(m_channelSettings.window) != nullptr ? m_channelSettings.mixer.get() : nullptr;
@@ -903,6 +907,8 @@ namespace gnubase::app
 		engine::Json m_videoPlayerSettings; // video.get's answer while the window is open, for its size and check marks
 		std::shared_ptr<ui::PannerPanel> m_pannerPanel;
 		ui::WindowId m_pannerWindow = 0;
+		std::shared_ptr<ui::FormatConverterPanel> m_converterPanel;
+		ui::WindowId m_converterWindow = 0;
 		ui::OnScreenKeyboard::Settings m_keyboardSettings; // kept while its window is closed
 		std::unique_ptr<ui::OnScreenKeyboard> m_keyboard;
 		ui::WindowId m_keyboardWindow = 0;

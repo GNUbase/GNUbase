@@ -136,6 +136,7 @@ add_executable(gnubase-tests
 	foldermutesolo_ui_tests.cpp
 	fonts_tests.cpp
 	formatconverter_tests.cpp
+	formatconverterui_tests.cpp
 	genericremote_tests.cpp
 	graph_tests.cpp
 	mackiecontrol_tests.cpp

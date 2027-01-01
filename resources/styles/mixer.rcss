@@ -562,8 +562,9 @@ menu input.mixer-find-search
 	visibility: hidden;
 }
 
-/* The chosen format converter's name in the panner's place (reference manual pp. 831-833), there while the routing
-   offers the choice, so that the Channel Panner submenu stays reachable where the miniature is gone. */
+/* The format converter's name in the panner's place (reference manual pp. 831-833), there wherever the channel plays
+   the converter: the Channel Panner submenu stays reachable where the miniature is gone, and a double click on the
+   name opens the converter's panel. */
 .mixer-fader .mixer-panner-converter
 {
 	display: none;

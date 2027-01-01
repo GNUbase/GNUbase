@@ -1,0 +1,182 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The format converter's panel (#188, docs/features/surround.md, reference manual pp. 833-835): ui::FormatConverterPanel
+     fills #converter with the Input and Output sections, which their buttons show and hide and which are hidden until
+     then, and with the center section: the input and the output channel configuration, the buttons that solo all front,
+     surround, side or top channels and the LFE channel, the listens, the levels, the low-pass filter, the Lt/Rt matrix
+     encoding and its phase shift, and Reset Parameters. The app opens the panel from the place of the panner's
+     miniature, where the channel plays its format converter instead of a panner (p. 835). -->
+<rml>
+<head>
+	<title>Format Converter</title>
+	<style>
+		body
+		{
+			position: absolute;
+			left: 0;
+			top: 0;
+			right: 0;
+			bottom: 0;
+		}
+
+		#converter
+		{
+			position: absolute;
+			left: 0;
+			top: 0;
+			right: 0;
+			bottom: 0;
+			display: flex;
+			flex-direction: column;
+			gap: 6dp;
+			padding: 8dp;
+			overflow: auto;
+		}
+
+		.converter-row
+		{
+			display: flex;
+			flex-direction: row;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: 6dp;
+		}
+
+		.converter-row .label
+		{
+			flex: none;
+		}
+
+		.converter-value
+		{
+			flex: none;
+		}
+
+		/* The channels of a section, one button each, in a row that wraps on a narrow window. */
+		.converter-speakers
+		{
+			display: flex;
+			flex-direction: row;
+			flex-wrap: wrap;
+			gap: 4dp;
+			padding-left: 8dp;
+		}
+
+		#converter:not(.show-inputs) .converter-speakers[section=inputs],
+		#converter:not(.show-outputs) .converter-speakers[section=outputs]
+		{
+			display: none;
+		}
+
+		.converter-parameters
+		{
+			display: flex;
+			flex-wrap: wrap;
+			align-content: flex-start;
+		}
+
+		.converter-parameter
+		{
+			display: flex;
+			flex: none;
+			flex-direction: column;
+			align-items: center;
+			width: 33.33%;
+			min-width: 0;
+		}
+
+		.converter-parameter .label
+		{
+			width: 100%;
+			overflow: hidden;
+			white-space: nowrap;
+			text-align: center;
+			text-overflow: ellipsis;
+		}
+
+		.converter-parameter knob
+		{
+			width: 32dp;
+			height: 32dp;
+		}
+
+		/* A plain channel's panel, without a converter to show: nothing. */
+		#converter.no-converter .converter-section
+		{
+			display: none;
+		}
+	</style>
+</head>
+<body data-i18n-help="help.converterPanel" help-link="surround.md" data-i18n-document-title="converter.title">
+	<div id="converter">
+		<div class="converter-section">
+			<div class="converter-row">
+				<button class="toggle text converter-section-toggle" section="inputs" data-i18n="converter.input" data-i18n-title="converter.inputTip">Input</button>
+			</div>
+			<div class="converter-speakers" section="inputs"/>
+		</div>
+		<div class="converter-section">
+			<div class="converter-row">
+				<span class="label" data-i18n="converter.inputConfiguration" data-i18n-title="converter.inputConfigurationTip">Input Channel Configuration</span>
+				<span class="converter-value" id="converter-input-configuration"/>
+			</div>
+			<div class="converter-row">
+				<span class="label" data-i18n="converter.outputConfiguration" data-i18n-title="converter.outputConfigurationTip">Output Channel Configuration</span>
+				<span class="converter-value" id="converter-output-configuration"/>
+			</div>
+			<div class="converter-row">
+				<button type="toggle" class="toggle text" param="converter.soloFront" data-i18n="converter.soloFront" data-i18n-title="converter.soloFrontTip">Front</button>
+				<button type="toggle" class="toggle text" param="converter.soloSurround" data-i18n="converter.soloSurround" data-i18n-title="converter.soloSurroundTip">Surround</button>
+				<button type="toggle" class="toggle text" param="converter.soloSide" data-i18n="converter.soloSide" data-i18n-title="converter.soloSideTip">Side</button>
+				<button type="toggle" class="toggle text" param="converter.soloTop" data-i18n="converter.soloTop" data-i18n-title="converter.soloTopTip">Top</button>
+				<button type="toggle" class="toggle text" param="converter.soloLfe" data-i18n="converter.soloLfe" data-i18n-title="converter.soloLfeTip">LFE</button>
+			</div>
+			<div class="converter-row">
+				<button type="toggle" class="toggle text" param="converter.listenToCenter" data-i18n="converter.listenToCenter" data-i18n-title="converter.listenToCenterTip">Listen to Solo Channels on Center Channel</button>
+			</div>
+			<div class="converter-row">
+				<button type="toggle" class="toggle text" param="converter.listenSurroundFront" data-i18n="converter.listenSurroundFront" data-i18n-title="converter.listenSurroundFrontTip">Listen to Surround Channels on Front Channels</button>
+			</div>
+			<div class="converter-parameters">
+				<div class="converter-parameter">
+					<span class="label" data-i18n="converter.centerLevel">Center Level</span>
+					<knob id="converter-centerLevel" param="converter.centerLevel" min="-144" max="12" default="0" step="0.1" unit="dB" decimals="1" data-i18n-title="converter.centerLevelTip"/>
+				</div>
+				<div class="converter-parameter">
+					<span class="label" data-i18n="converter.lfeLevel">LFE Fader Level</span>
+					<knob id="converter-lfeLevel" param="converter.lfeLevel" min="-144" max="12" default="0" step="0.1" unit="dB" decimals="1" data-i18n-title="converter.lfeLevelTip"/>
+				</div>
+				<div class="converter-parameter">
+					<span class="label" data-i18n="converter.surroundLevel">Surround Level</span>
+					<knob id="converter-surroundLevel" param="converter.surroundLevel" min="-144" max="12" default="0" step="0.1" unit="dB" decimals="1" data-i18n-title="converter.surroundLevelTip"/>
+				</div>
+				<div class="converter-parameter">
+					<span class="label" data-i18n="converter.sideLevel">Side Level</span>
+					<knob id="converter-sideLevel" param="converter.sideLevel" min="-144" max="12" default="0" step="0.1" unit="dB" decimals="1" data-i18n-title="converter.sideLevelTip"/>
+				</div>
+				<div class="converter-parameter">
+					<span class="label" data-i18n="converter.topLevel">Top Level</span>
+					<knob id="converter-topLevel" param="converter.topLevel" min="-144" max="12" default="0" step="0.1" unit="dB" decimals="1" data-i18n-title="converter.topLevelTip"/>
+				</div>
+				<div class="converter-parameter">
+					<span class="label" data-i18n="converter.gain">Global Gain Level</span>
+					<knob id="converter-gain" param="converter.gain" min="-144" max="12" default="0" step="0.1" unit="dB" decimals="1" data-i18n-title="converter.gainTip"/>
+				</div>
+			</div>
+			<div class="converter-row">
+				<button type="toggle" class="toggle text" param="converter.lfeLowPass" data-i18n="converter.lfeLowPass" data-i18n-title="converter.lfeLowPassTip">Low-Pass Filter</button>
+				<button type="toggle" class="toggle text" param="converter.ltRt" data-i18n="converter.ltRt" data-i18n-title="converter.ltRtTip">Lt/Rt</button>
+				<button type="toggle" class="toggle text" param="converter.ltRtPhaseShift" data-i18n="converter.ltRtPhaseShift" data-i18n-title="converter.ltRtPhaseShiftTip">90° Phase Shift</button>
+			</div>
+			<div class="converter-row">
+				<button id="converter-reset" class="text" data-i18n="converter.reset" data-i18n-title="converter.resetTip">Reset</button>
+			</div>
+		</div>
+		<div class="converter-section">
+			<div class="converter-row">
+				<button class="toggle text converter-section-toggle" section="outputs" data-i18n="converter.output" data-i18n-title="converter.outputTip">Output</button>
+			</div>
+			<div class="converter-speakers" section="outputs"/>
+		</div>
+	</div>
+</body>
+</rml>

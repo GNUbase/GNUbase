@@ -166,6 +166,9 @@ namespace gnubase::ui
 		// A double click on a strip's panner miniature (reference manual p. 815): open the panner's window for the
 		// channel, a send or a cue send.
 		std::function<void(const PannerSource& source)> openPanner;
+		// A double click on the name in the panner's place, where the channel plays its format converter (pp. 831-835):
+		// open the converter's panel for the channel.
+		std::function<void(uint64_t channel)> openConverter;
 		// Remote Control Editor in a loaded slot's context menu (reference manual p. 1083): opens its window with
 		// the plug-in in the slot.
 		std::function<void(uint64_t slot)> openRemoteControlEditor;

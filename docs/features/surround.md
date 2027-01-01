@@ -209,6 +209,17 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   the routing gives, and Format Converter. It is there on a mono or stereo strip whose destination is wider than
   stereo, where the engine offers the choice, and its entries show which one the channel plays; a click sends
   `channel.set`'s `channelPanner`, as one undo step. The strip's other panner entries stay for a stereo channel.
+- **Format Converter panel** (`resources/ui/formatconverter.rml`, pp. 833-835). A double click on the Format Converter's
+  name, which a strip shows in the panner's place wherever the channel plays the converter, opens its panel in a window
+  of its own: the routing's converter where the channel is wider than its destination (p. 835), and the one a channel
+  chose where the routing offers the choice. The Input and the Output section, hidden until their buttons show them,
+  hold a button per channel of the channel's format and of its destination's, which solo it (Ctrl/Cmd solos it alone,
+  Shift mutes it) (p. 836). The center section has the input and the output channel configuration, a button for each
+  Solo Channel kind (front, surround, side, top and LFE), the two listens, a knob for each level, the low-pass filter,
+  the Lt/Rt encoding and its phase shift, and Reset Parameters, which Alt/Opt-click resets. A knob without a channel of
+  its kind in the channel's format is disabled, as are Lt/Rt and its phase shift where the conversion isn't a 5.1 mix
+  into stereo, the phase shift also while the encoding is off. Every click is one undo step of `channel.set`'s
+  `converter`.
 - **Miniature views** (p. 820). At the top of a `.surround` strip's fader section in the mixers and the channel settings
   window (`panner.mixer-panner-view`), and in the inspector's Surround Pan section (`panner.inspector-panner`, the
   `section="surround"` section, available where the channel has the surround panner). The mixers' and the channel
@@ -262,9 +273,9 @@ channels of a stereo source independently in the pan area (p. 823, which needs p
 panner, not just width and rotation); signal depth and height, tilting, elevation on/off and the elevation patterns (pp.
 819-820, 828-829); panning surround and 3D channels, and so the Channel Panner submenu's entries for a surround or 3D
 channel on a wider destination (pp. 832-833); the Channel Panner submenu in the inspector's Surround Pan section,
-which the manual names as well (p. 831) and which the mixer has alone yet; the format converter's panel, its
-automation, its presets and its use as an insert effect with a format of its own per slot (pp. 831-836), and its
-settings in link groups. In Ambisonics:
+which the manual names as well (p. 831) and which the mixer has alone yet; the format converter's automation, its
+presets and its use as an insert effect with a format of its own per slot (pp. 831-836), its settings in link groups,
+and its panel for a cue send's converter. In Ambisonics:
 field size and distance in the panner (p. 857), binaural decoding from SOFA files and the decoder's other HRTF modes
 (pp. 860-861), the fourth order at 192 kHz, which needs more than one core with MSVC and Clang and which partitioned
 convolution would solve, tracking devices other than the OSC server and the Head Tracking window's Rescan Connected
@@ -309,6 +320,13 @@ the Object Mode's settings (the manual does not exclude it).
   surround panner, whose L and R speakers the converter chosen plays the two sides on instead, 6 dB down by its global
   gain where the panner plays them at unity, its parameters gone from `parameter.list`, the choice as one undo step,
   refused under another name, taking the surround panner's parameters with it, and its saving with the channel.
+- `tests/formatconverterui_tests.cpp`: the panel that a double click on the converter's name in the panner's place
+  opens, its input and output configurations, its Input and Output sections hidden until their buttons show them and a
+  button per channel there, its six levels at 0 dB, the knobs and switches disabled from the channel's format and from
+  the conversion, an input channel's solo, solo alone and mute as one undo step each, the Solo Channel buttons, the
+  listens, a level drag and Reset Parameters as one undo step each, and a 5.1 track on the stereo main mix, whose name
+  in the panner's place opens the panel with Lt/Rt enabled, whose phase shift waits for the encoding and whose encoding
+  sets the surround level to -1.2 dB and leaves it there when it goes off again.
 - `tests/channelformat_tests.cpp`: every speaker format converts to every other without losing a channel.
 - `tests/mixerfunctions_tests.cpp`, `tests/mixersnapshots_tests.cpp`, `tests/channelsettings_tests.cpp` and
   `tests/renderinplace_tests.cpp`: speaker states reset with the mixer channels, recalled with the pan in mixer
