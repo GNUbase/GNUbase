@@ -3,6 +3,7 @@
 
 #include "engine/audio/arranger.h"
 #include "engine/document/channelformat.h"
+#include "engine/document/formatconverter.h"
 #include "engine/document/nudge.h"
 #include "engine/document/snap.h"
 #include "engine/document/surroundpan.h"
@@ -209,6 +210,9 @@ namespace gnubase::engine
 		StripModules modules;
 		SurroundPan surround;   // an audio channel's; busses have no panner
 		SpeakerStates speakers; // its destination speakers' solo, mute and disable (p. 829); no panner, none
+		// The format converter that takes the place of the panner where the channel is wider than its destination
+		// (#188, reference manual p. 835). Busses have none.
+		FormatConverter converter;
 	};
 
 	// An output bus's extra hardware mapping. Slot 1 uses the bus's existing format and ports.
@@ -305,9 +309,9 @@ namespace gnubase::engine
 	inline bool operator==(const ChannelSections& a, const ChannelSections& b)
 	{
 		return std::tie(a.gain, a.phase, a.lowCut, a.highCut, a.eqBypass, a.eq, a.gate, a.compressor, a.limiter,
-				   a.modules, a.surround, a.speakers) ==
+				   a.modules, a.surround, a.speakers, a.converter) ==
 			std::tie(b.gain, b.phase, b.lowCut, b.highCut, b.eqBypass, b.eq, b.gate, b.compressor, b.limiter, b.modules,
-				b.surround, b.speakers);
+				b.surround, b.speakers, b.converter);
 	}
 
 	// One of an audio channel's sends (reference manual pp. 552-557): a share of its audio, before or after its fader,
@@ -350,12 +354,15 @@ namespace gnubase::engine
 		bool preFader = false;       // before the fader, so it doesn't follow the fader or the mute button
 		SurroundPan surround = {};   // its surround panner, when its cue mix is wider than stereo
 		SpeakerStates speakers = {}; // that panner's destination speakers' solo, mute and disable (p. 829)
+		// The format converter that takes the place of its panner where the channel is wider than its cue mix
+		// (#188, reference manual p. 831).
+		FormatConverter converter;
 	};
 
 	inline bool operator==(const CueSend& a, const CueSend& b)
 	{
-		return std::tie(a.on, a.level, a.pan, a.preFader, a.surround, a.speakers) ==
-			std::tie(b.on, b.level, b.pan, b.preFader, b.surround, b.speakers);
+		return std::tie(a.on, a.level, a.pan, a.preFader, a.surround, a.speakers, a.converter) ==
+			std::tie(b.on, b.level, b.pan, b.preFader, b.surround, b.speakers, b.converter);
 	}
 
 	// A project has at most this many cue mixes (#1865).
@@ -1043,7 +1050,9 @@ namespace gnubase::engine
 	// how far the audio's pitch is from that in cents, evenly spaced from start to end. It plays shift semitones
 	// higher, with straighten, 0 to 1, of that part of the curve in straightenFrom to straightenTo (fractions of the
 	// segment) taken out. Tilt and rotate add tiltStart and tiltEnd semitones to the curve at the segment's start and
-	// end, zero at anchor, its place along the segment from 0 to 1 (pp. 679-682).
+	// end, zero at anchor, its place along the segment from 0 to 1 (pp. 679-682). formant shifts its formants by
+	// percent, 100 an octave up (pp. 684-685), volume changes its level in dB (-24 to 24), and muted silences it
+	// (p. 685).
 	struct ClipPitchSegment
 	{
 		time::Samples start = 0;
@@ -1057,6 +1066,9 @@ namespace gnubase::engine
 		double anchor = 0.5;
 		double straightenFrom = 0.0;
 		double straightenTo = 1.0;
+		double formant = 0.0;
+		double volume = 0.0;
+		bool muted = false;
 	};
 
 	// What audio events play: for now, a whole media file. Its fades apply to every event that plays it, at the
@@ -1085,6 +1097,8 @@ namespace gnubase::engine
 		bool fadedIn = false;
 		bool fadedOut = false;
 		std::vector<ClipPitchSegment> pitchSegments; // by start; they don't overlap
+		// Bypasses the clip's pitch, formant and volume changes, playing its audio as it is (reference manual p. 660).
+		bool pitchBypass = false;
 	};
 
 	struct Project;
@@ -1544,6 +1558,8 @@ namespace gnubase::engine
 		time::Ticks patternOffset = 0;
 		// Made by Convert Hitpoints to MIDI Notes, which replaces it when it converts to its track again (#753).
 		bool fromHitpoints = false;
+		// Made by Extract MIDI (clip.extractMidi), which replaces it when it extracts to its track again (#183).
+		bool fromPitchSegments = false;
 		ObjectId group = 0; // as an audio event's
 	};
 
@@ -3564,18 +3580,19 @@ namespace gnubase::engine
 	inline bool operator==(const ClipPitchSegment& a, const ClipPitchSegment& b)
 	{
 		return std::tie(a.start, a.end, a.pitch, a.curve, a.shift, a.straighten, a.tiltStart, a.tiltEnd, a.anchor,
-				   a.straightenFrom, a.straightenTo) ==
+				   a.straightenFrom, a.straightenTo, a.formant, a.volume, a.muted) ==
 			std::tie(b.start, b.end, b.pitch, b.curve, b.shift, b.straighten, b.tiltStart, b.tiltEnd, b.anchor,
-				b.straightenFrom, b.straightenTo);
+				b.straightenFrom, b.straightenTo, b.formant, b.volume, b.muted);
 	}
 
 	inline bool operator==(const Clip& a, const Clip& b)
 	{
 		return std::tie(a.id, a.name, a.media, a.fadeIn, a.fadeOut, a.folder, a.snapPoint, a.regions, a.hitpoints,
 				   a.hitpointFilter, a.warp, a.sourceMedia, a.processes, a.trash, a.fadedIn, a.fadedOut,
-				   a.pitchSegments) ==
+				   a.pitchSegments, a.pitchBypass) ==
 			std::tie(b.id, b.name, b.media, b.fadeIn, b.fadeOut, b.folder, b.snapPoint, b.regions, b.hitpoints,
-				b.hitpointFilter, b.warp, b.sourceMedia, b.processes, b.trash, b.fadedIn, b.fadedOut, b.pitchSegments);
+				b.hitpointFilter, b.warp, b.sourceMedia, b.processes, b.trash, b.fadedIn, b.fadedOut, b.pitchSegments,
+				b.pitchBypass);
 	}
 
 	inline bool operator==(const PoolFolder& a, const PoolFolder& b)
@@ -3662,10 +3679,10 @@ namespace gnubase::engine
 	{
 		return std::tie(a.id, a.track, a.name, a.position, a.length, a.mute, a.lock, a.shared, a.color, a.lane,
 				   a.transpose, a.velocity, a.rootKey, a.independent, a.pattern, a.patternOffset, a.fromHitpoints,
-				   a.group) ==
+				   a.fromPitchSegments, a.group) ==
 			std::tie(b.id, b.track, b.name, b.position, b.length, b.mute, b.lock, b.shared, b.color, b.lane,
 				b.transpose, b.velocity, b.rootKey, b.independent, b.pattern, b.patternOffset, b.fromHitpoints,
-				b.group);
+				b.fromPitchSegments, b.group);
 	}
 
 	// Whether two MIDI parts hold the same notes and controllers, hidden ones too, as shared copies do.

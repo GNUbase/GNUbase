@@ -151,11 +151,14 @@ namespace gnubase::engine
 		{
 			std::vector<dsp::WarpPoint> map;
 			dsp::StretchAlgorithm algorithm;
-			std::vector<dsp::PitchPoint> pitch; // global transposition (#1368)
+			std::vector<dsp::PitchPoint> pitch;      // global transposition (#1368) and pitch edits (#183)
+			std::vector<dsp::FormantPoint> formants; // formant shifts of pitch segments (#183)
+			std::vector<dsp::GainPoint> gains;       // volumes and mutes of pitch segments (#183)
 
 			bool operator==(const Warp& other) const
 			{
-				return map == other.map && algorithm == other.algorithm && pitch == other.pitch;
+				return map == other.map && algorithm == other.algorithm && pitch == other.pitch &&
+					formants == other.formants && gains == other.gains;
 			}
 		};
 

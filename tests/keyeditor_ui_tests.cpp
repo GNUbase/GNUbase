@@ -243,6 +243,74 @@ namespace
 			return {"", 0, ui::Point{static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y))}};
 		}
 
+		// A point of the expression editor's area, x and y from 0 at its top left to 1 at its bottom right, kept
+		// inside its box.
+		ui::Target expressionArea(double x, double y)
+		{
+			const Json shown = box(".key-expression-area");
+			const double left = shown.at("x").get<double>();
+			const double top = shown.at("y").get<double>();
+			const double width = shown.at("width").get<double>();
+			const double height = shown.at("height").get<double>();
+			return {"", 0,
+				ui::Point{static_cast<int>(std::lround(left + (std::clamp(x, 0.0, 0.999) * width))),
+					static_cast<int>(std::lround(top + (std::clamp(y, 0.0, 0.999) * height)))}};
+		}
+
+		double dpRatio()
+		{
+			const ui::Window* shown = app.shell().find(window.value_or(0));
+			return shown != nullptr ? shown->context().GetDensityIndependentPixelRatio() : 1.0;
+		}
+
+		// A point of the expression editor's area a few dp inside its left or right side and its top or bottom.
+		ui::Target expressionBorder(double xDp, double yDp, bool right = false, bool bottom = false)
+		{
+			const Json shown = box(".key-expression-area");
+			const double left = shown.at("x").get<double>();
+			const double top = shown.at("y").get<double>();
+			const double width = shown.at("width").get<double>();
+			const double height = shown.at("height").get<double>();
+			const double ratio = dpRatio();
+			return {"", 0,
+				ui::Point{static_cast<int>(std::lround(right ? left + width - (xDp * ratio) : left + (xDp * ratio))),
+					static_cast<int>(std::lround(bottom ? top + height - (yDp * ratio) : top + (yDp * ratio)))}};
+		}
+
+		// A point of the expression editor's area at a time or value fraction, a few dp inside its top, bottom or right
+		// border.
+		ui::Target expressionTop(double x, double insideDp = 3.0)
+		{
+			const Json shown = box(".key-expression-area");
+			return {"", 0,
+				ui::Point{static_cast<int>(std::lround(shown.at("x").get<double>() +
+							  (std::clamp(x, 0.0, 0.999) * shown.at("width").get<double>()))),
+					static_cast<int>(std::lround(shown.at("y").get<double>() + (insideDp * dpRatio())))}};
+		}
+
+		ui::Target expressionBottom(double x, double insideDp = 3.0)
+		{
+			const Json shown = box(".key-expression-area");
+			const double top = shown.at("y").get<double>();
+			const double height = shown.at("height").get<double>();
+			return {"", 0,
+				ui::Point{static_cast<int>(std::lround(shown.at("x").get<double>() +
+							  (std::clamp(x, 0.0, 0.999) * shown.at("width").get<double>()))),
+					static_cast<int>(std::lround(top + height - (insideDp * dpRatio())))}};
+		}
+
+		ui::Target expressionRight(double y, double insideDp = 3.0)
+		{
+			const Json shown = box(".key-expression-area");
+			const double left = shown.at("x").get<double>();
+			const double top = shown.at("y").get<double>();
+			const double width = shown.at("width").get<double>();
+			const double height = shown.at("height").get<double>();
+			return {"", 0,
+				ui::Point{static_cast<int>(std::lround(left + width - (insideDp * dpRatio()))),
+					static_cast<int>(std::lround(top + (std::clamp(y, 0.0, 0.999) * height)))}};
+		}
+
 		void click(const ui::Target& target, int count = 1, const std::vector<std::string>& modifiers = {})
 		{
 			app.ui().click(window, target, ui::MouseButton::Left, count, modifiers);
@@ -4073,11 +4141,13 @@ TEST_CASE("the expression editor on a short note just inside the note display's 
 	f.app.call("quantize.set", {{"settings", {{"grid", "1/128"}}}}); // which the click on the note snaps it to
 	f.settle();
 	const double grid = f.box(".key-editor-grid").at("width").get<double>();
-	// The first 128th at least 73dp from the right edge, less than 84: the editor's 72dp fit there, a seventh narrower
-	// they don't.
-	const double fromRight = 73.0 * shown->context().GetDensityIndependentPixelRatio();
+	// The first 128th at least 161dp from the right edge, less than 187: the editor's 160dp fit there, a seventh
+	// narrower they don't.
+	constexpr double minWidth = 160.0; // keyeditor.rcss
+	const double fromRight = (minWidth + 1.0) * shown->context().GetDensityIndependentPixelRatio();
 	const auto steps = static_cast<int64_t>(std::ceil(fromRight / grid * 128));
-	REQUIRE(static_cast<double>(steps) * grid / 128 < fromRight * 84 / 73);
+	REQUIRE(static_cast<double>(steps) * grid / 128 <
+		minWidth * 7.0 / 6.0 * shown->context().GetDensityIndependentPixelRatio());
 	const std::vector<uint64_t> ids = f.add({{g_bar - (steps * g_bar / 128), 60, g_sixteenth / 2}});
 	f.settle();
 	f.app.call("editor.set", {{"editor", "window"}, {"expressionDoubleClick", true}});
@@ -5363,6 +5433,638 @@ TEST_CASE("the note context menu quantizes, transposes, sets articulations and o
 	CHECK(expressions.at(0).at("type") == "tuning");
 }
 
+TEST_CASE("the expression editor selects points with a rectangle, deletes, copies and pastes them", "[ui]")
+{
+	// Edit > Delete, Copy and Paste on selected note expression events (reference manual pp. 1311-1312).
+	Fixture f;
+	const std::vector<uint64_t> ids = f.add({{0, 60, 2 * g_quarter}, {2 * g_quarter, 64, 2 * g_quarter}});
+	const auto tuning = [](int64_t position, double value)
+	{ return Json{{"type", "tuning"}, {"position", position}, {"value", value}}; };
+	const Json expressions = Json::array({tuning(0, 0.0), tuning(g_quarter / 2, -24.0), tuning(g_quarter, 24.0),
+		tuning(3 * g_quarter / 2, 0.0), {{"type", "pressure"}, {"position", g_quarter}, {"value", 0.5}}});
+	f.app.call(
+		"note.set", {{"part", f.part}, {"notes", Json::array({{{"id", ids[0]}, {"expressions", expressions}}})}});
+	f.settle();
+	f.app.call("editor.set", {{"editor", "window"}, {"expressionDoubleClick", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-input[setting=expressionDoubleClick]", "checked"); }));
+	f.click(of(noteSelector(ids[0])), 2);
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".key-expression-editor", "off"); }));
+	const std::string steps = ".key-expression-area .key-expression-step";
+	REQUIRE(f.app.waitUntil([&] { return f.elements(steps).size() == 4; }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+
+	// A rectangle around the two middle tuning points selects them.
+	f.drag(f.expressionArea(0.06, 0.8), f.expressionArea(0.6, 0.2));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(steps + ".selected").size() == 2; }));
+	// Copy leaves the selection; Delete removes the selected points, keeping the others.
+	f.app.ui().key(f.window, "Mod+C");
+	f.app.ui().key(f.window, "Delete");
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json note = f.note(ids[0]);
+			const Json points = note.value("expressions", Json::array());
+			return points.size() == 3;
+		}));
+	CHECK(f.elements(steps + ".selected").empty());
+	{
+		const Json points = f.note(ids[0]).at("expressions");
+		CHECK(points.at(0).at("type") == "tuning");
+		CHECK(points.at(0).at("position") == 0);
+		CHECK(points.at(1).at("type") == "pressure");
+		CHECK(points.at(2).at("position") == 3 * g_quarter / 2);
+	}
+
+	// Paste puts the copied tuning points on the other note, at their positions from its start, and replaces only
+	// the stretch between the first and the last of them: the note's points before and after it stay.
+	f.app.call("note.set",
+		{{"part", f.part},
+			{"notes",
+				Json::array({{{"id", ids[1]},
+					{"expressions",
+						Json::array(
+							{tuning(0, 5.0), tuning(3 * g_quarter / 4, 7.0), tuning(3 * g_quarter / 2, 15.0)})}}})}});
+	REQUIRE(f.app.waitUntil([&] { return f.note(ids[1]).value("expressions", Json::array()).size() == 3; }));
+	f.app.call(
+		"editor.set", {{"editor", "window"}, {"selection", Json::array({{{"part", f.part}, {"note", ids[1]}}})}});
+	REQUIRE(f.app.waitUntil([&] { return f.selection() == std::vector<uint64_t>{ids[1]}; }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.app.ui().key(f.window, "Mod+V");
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json points = f.note(ids[1]).value("expressions", Json::array());
+			return points.size() == 4 && points.at(0).at("position") == 0 &&
+				points.at(1).at("position") == g_quarter / 2 && points.at(2).at("position") == g_quarter &&
+				points.at(3).at("position") == 3 * g_quarter / 2;
+		}));
+	CHECK(f.note(ids[1]).at("expressions").at(0).at("value") == 5.0);
+	CHECK(f.note(ids[1]).at("expressions").at(1).at("value") == -24.0);
+	CHECK(f.note(ids[1]).at("expressions").at(2).at("value") == 24.0);
+	CHECK(f.note(ids[1]).at("expressions").at(3).at("value") == 15.0);
+	// Pasting to another expression takes its range: pressure is 0 to 1.
+	f.app.call("editor.set", {{"editor", "window"}, {"expressionType", "pressure"}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-expression-type").at(0).at("text") == "Pressure"; }));
+	f.app.ui().key(f.window, "Mod+V");
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json points = f.note(ids[1]).value("expressions", Json::array());
+			return std::any_of(
+				points.begin(), points.end(), [](const Json& point) { return point.at("type") == "pressure"; });
+		}));
+	int pressure = 0;
+	const Json pasted = f.note(ids[1]);
+	for (const Json& point : pasted.at("expressions"))
+		if (point.at("type") == "pressure")
+		{
+			++pressure;
+			CHECK(point.at("value").get<double>() >= 0.0);
+			CHECK(point.at("value").get<double>() <= 1.0);
+		}
+	CHECK(pressure == 2);
+}
+
+TEST_CASE("the expression editor moves selected points, with Horizontal Snap and Ctrl to constrain them", "[ui]")
+{
+	// Moving selected note expression events (p. 1313), Horizontal Snap (p. 1309) and Ctrl/Cmd to restrict the
+	// direction.
+	Fixture f;
+	const std::vector<uint64_t> ids = f.add({{0, 60, 2 * g_quarter}});
+	const auto tuning = [](int64_t position, double value)
+	{ return Json{{"type", "tuning"}, {"position", position}, {"value", value}}; };
+	const Json points = Json::array(
+		{tuning(0, 0.0), tuning(g_quarter / 2, -24.0), tuning(g_quarter, 24.0), tuning(7 * g_quarter / 4, 0.0)});
+	f.app.call("note.set", {{"part", f.part}, {"notes", Json::array({{{"id", ids[0]}, {"expressions", points}}})}});
+	f.settle();
+	f.app.call("editor.set", {{"editor", "window"}, {"expressionDoubleClick", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-input[setting=expressionDoubleClick]", "checked"); }));
+	f.click(of(noteSelector(ids[0])), 2);
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".key-expression-editor", "off"); }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-expression-area .key-expression-step").size() == 4; }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+
+	const auto pointAt = [&](int64_t position, double value)
+	{
+		const double span = 2 * g_quarter;
+		return f.expressionArea(static_cast<double>(position) / span, 1.0 - ((value + 48.0) / 96.0));
+	};
+	const auto findPoint = [&](int64_t position)
+	{
+		for (const Json& point : f.note(ids[0]).value("expressions", Json::array()))
+			if (point.at("type") == "tuning" && point.at("position") == position)
+				return point;
+		return Json();
+	};
+	// Click the point at a quarter note to select it, then drag it a quarter of a quarter note right and down to 0.
+	f.click(pointAt(g_quarter, 24.0));
+	const std::string steps = ".key-expression-area .key-expression-step";
+	REQUIRE(f.app.waitUntil([&] { return f.elements(steps + ".selected").size() == 1; }));
+	// A selected point is a 3 dp line instead of the hairline (keyeditor.rcss).
+	CHECK(std::abs(f.elements(steps + ".selected").at(0).at("box").at("height").get<double>() - (3.0 * f.dpRatio())) <=
+		0.75);
+	f.drag(pointAt(g_quarter, 24.0), f.expressionArea(0.625, 0.5));
+	const auto moved = [&]
+	{
+		const Json note = f.note(ids[0]);
+		if (note.is_null())
+			return Json();
+		for (const Json& point : note.at("expressions"))
+			if (point.at("type") == "tuning" &&
+				std::abs(point.at("position").get<int64_t>() - (5 * g_quarter / 4)) <= g_quarter / 32)
+				return point;
+		return Json();
+	};
+	REQUIRE(f.app.waitUntil([&] { return !moved().is_null(); }));
+	CHECK(findPoint(g_quarter).is_null());
+	CHECK(std::abs(moved().at("value").get<double>()) <= 1.0);
+
+	// Horizontal Snap makes the drag stick to the grid: 0.7 of the editor is 1.4 quarter notes, which snaps from
+	// there to the next 16th note, 1.5 quarter notes.
+	f.click(of(".key-input[setting=expressionHorizontalSnap]"));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("expressionHorizontalSnap") == true; }));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-input[setting=expressionHorizontalSnap]", "checked"); }));
+	f.drag(f.expressionArea(0.625, 0.5), f.expressionArea(0.7, 0.5));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json points = f.note(ids[0]).value("expressions", Json::array());
+			return std::any_of(points.begin(), points.end(), [](const Json& point)
+				{ return point.at("type") == "tuning" && point.at("position") == 3 * g_quarter / 2; });
+		}));
+	CHECK(moved().is_null());
+
+	// With Horizontal Snap off, Ctrl restricts the drag to the horizontal: the value stays.
+	f.click(of(".key-input[setting=expressionHorizontalSnap]"));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("expressionHorizontalSnap") == false; }));
+	const double before = findPoint(3 * g_quarter / 2).at("value").get<double>();
+	const ui::Target from = f.expressionArea(0.75, 0.5);
+	const ui::Target to = f.expressionArea(0.97, 0.55);
+	f.app.ui().drag(f.window, from, to, {"ctrl"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json points = f.note(ids[0]).value("expressions", Json::array());
+			return std::none_of(points.begin(), points.end(), [](const Json& point)
+				{ return point.at("type") == "tuning" && point.at("position") == 3 * g_quarter / 2; });
+		}));
+	bool movedRight = false;
+	const Json after = f.note(ids[0]);
+	for (const Json& point : after.at("expressions"))
+		if (point.at("type") == "tuning" && point.at("position").get<int64_t>() > 7 * g_quarter / 4)
+		{
+			movedRight = true;
+			CHECK(std::abs(point.at("value").get<double>() - before) <= 0.01);
+		}
+	CHECK(movedRight);
+}
+
+TEST_CASE("the expression editor's One-Shot Mode and Horizontal Snap change what the draw tool does", "[ui]")
+{
+	// One-Shot Mode and Horizontal Snap (reference manual p. 1309).
+	Fixture f;
+	const std::vector<uint64_t> ids = f.add({{0, 60, 2 * g_quarter}});
+	const Json points = Json::array({{{"type", "tuning"}, {"position", 0}, {"value", -10.0}},
+		{{"type", "tuning"}, {"position", g_quarter}, {"value", 10.0}},
+		{{"type", "pressure"}, {"position", 0}, {"value", 0.5}}});
+	f.app.call("note.set", {{"part", f.part}, {"notes", Json::array({{{"id", ids[0]}, {"expressions", points}}})}});
+	f.settle();
+	f.app.call("editor.set", {{"editor", "window"}, {"expressionDoubleClick", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-input[setting=expressionDoubleClick]", "checked"); }));
+	f.click(of(noteSelector(ids[0])), 2);
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".key-expression-editor", "off"); }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-expression-area .key-expression-step").size() == 2; }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const std::string oneShot = ".key-input[setting=expressionOneShot]";
+	const std::string snap = ".key-input[setting=expressionHorizontalSnap]";
+	CHECK(f.elements(oneShot).size() == 1);
+	CHECK(f.elements(snap).size() == 1);
+	CHECK(!f.has(oneShot, "checked"));
+	CHECK(!f.has(snap, "checked"));
+
+	// One-Shot Mode: a click with the draw tool sets one fixed value at the note's start, replacing the expression's
+	// points, while the other expressions stay.
+	f.click(of(oneShot));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("expressionOneShot") == true; }));
+	REQUIRE(f.app.waitUntil([&] { return f.has(oneShot, "checked"); }));
+	f.tool("draw");
+	f.click(f.expressionArea(0.75, 0.25));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json points = f.note(ids[0]).value("expressions", Json::array());
+			const auto tuning = std::count_if(
+				points.begin(), points.end(), [](const Json& point) { return point.at("type") == "tuning"; });
+			return tuning == 1 && points.size() == 2 &&
+				std::any_of(points.begin(), points.end(),
+					[](const Json& point)
+					{
+						return point.at("type") == "tuning" && point.at("position") == 0 &&
+							std::abs(point.at("value").get<double>() - 24.0) <= 1.0;
+					});
+		}));
+	// A drag to the left follows the mouse's last value, not the painted value furthest to the right.
+	f.drag(f.expressionArea(0.75, 0.25), f.expressionArea(0.25, 0.75));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json points = f.note(ids[0]).value("expressions", Json::array());
+			return std::any_of(points.begin(), points.end(),
+				[](const Json& point)
+				{
+					return point.at("type") == "tuning" && point.at("position") == 0 &&
+						std::abs(point.at("value").get<double>() - (-24.0)) <= 1.0;
+				});
+		}));
+	// Off again: a normal draw adds a point where it clicks.
+	f.click(of(oneShot));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("expressionOneShot") == false; }));
+	REQUIRE(f.app.waitUntil([&] { return !f.has(oneShot, "checked"); }));
+	f.click(f.expressionArea(0.5, 0.5));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json points = f.note(ids[0]).value("expressions", Json::array());
+			return std::count_if(points.begin(), points.end(),
+					   [](const Json& point) { return point.at("type") == "tuning"; }) == 2;
+		}));
+	// Horizontal Snap: the click at 0.61 of the note's time lands on the 16th-note grid at 600 ticks.
+	f.click(of(snap));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("expressionHorizontalSnap") == true; }));
+	REQUIRE(f.app.waitUntil([&] { return f.has(snap, "checked"); }));
+	f.click(f.expressionArea(0.61, 0.5));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json points = f.note(ids[0]).value("expressions", Json::array());
+			return std::any_of(points.begin(), points.end(), [](const Json& point)
+				{ return point.at("type") == "tuning" && point.at("position") == 5 * g_quarter / 4; });
+		}));
+
+	// An expression the plugin marks one-shot only always has One-Shot Mode on, and its range maps the height.
+	Json view = f.view();
+	view["expressionType"] = "plugin65536";
+	view["noteExpressions"] = Json::array({{{"type", "plugin65536"}, {"name", "Own"}, {"shortName", "Own"},
+		{"minimum", -2.0}, {"maximum", 2.0}, {"oneShot", true}}});
+	ui::KeyEditor* keys = f.app.appUi().editorWindow()->keyEditor();
+	REQUIRE(keys != nullptr);
+	keys->show(f.app.call("project.get"), view);
+	REQUIRE(f.app.waitUntil([&] { return f.has(oneShot, "checked"); }));
+	CHECK(f.elements(".key-expression-type").at(0).at("text") == "Own");
+	f.click(f.expressionArea(0.5, 0.25));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json note = f.note(ids[0]);
+			if (note.is_null())
+				return false;
+			const Json points = note.value("expressions", Json::array());
+			return std::any_of(points.begin(), points.end(),
+				[](const Json& point)
+				{
+					return point.at("type") == "plugin65536" && point.at("position") == 0 &&
+						std::abs(point.at("value").get<double>() - 1.0) <= 0.05;
+				});
+		}));
+}
+
+TEST_CASE("the expression editor's border smart controls transform the curve", "[ui]")
+{
+	// Tilt, compress, scale, move and stretch on the editor's borders (reference manual p. 1310).
+	Fixture f;
+	const std::vector<uint64_t> ids = f.add({{0, 60, 2 * g_quarter}});
+	const auto tuning = [](int64_t position, double value)
+	{ return Json{{"type", "tuning"}, {"position", position}, {"value", value}}; };
+	f.settle();
+	f.app.call("editor.set", {{"editor", "window"}, {"expressionDoubleClick", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-input[setting=expressionDoubleClick]", "checked"); }));
+	f.click(of(noteSelector(ids[0])), 2);
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".key-expression-editor", "off"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const auto setPoints = [&](Json points)
+	{
+		std::vector<double> values;
+		for (const Json& point : points)
+			values.push_back(point.at("value").get<double>());
+		f.app.call("note.set",
+			{{"part", f.part}, {"notes", Json::array({{{"id", ids[0]}, {"expressions", std::move(points)}}})}});
+		// The editor shows the project read of the change: every step at its point's value.
+		REQUIRE(f.app.waitUntil(
+			[&]
+			{
+				const Json steps = f.elements(".key-expression-area .key-expression-step");
+				if (steps.size() != values.size())
+					return false;
+				const Json area = f.box(".key-expression-area");
+				const double top = area.at("y").get<double>();
+				const double height = area.at("height").get<double>();
+				std::vector<double> expected;
+				for (const double value : values)
+				{
+					const double fraction = std::clamp((value + 48.0) / 96.0, 0.0, 1.0);
+					expected.push_back(top + ((1.0 - fraction) * height));
+				}
+				return std::equal(steps.begin(), steps.end(), expected.begin(), [](const Json& step, double y)
+					{ return std::abs(step.at("box").at("y").get<double>() - y) <= 3.0; });
+			}));
+	};
+	const auto points = [&] { return f.note(ids[0]).value("expressions", Json::array()); };
+	const auto close = [](double value, double expected, double tolerance = 2.0)
+	{ return std::abs(value - expected) <= tolerance; };
+	const auto valueAt = [&](size_t i) { return points().at(i).at("value").get<double>(); };
+	const auto positionAt = [&](size_t i) { return points().at(i).at("position").get<int64_t>(); };
+	const auto drag = [&](const ui::Target& from, const ui::Target& to, const std::vector<std::string>& modifiers = {})
+	{
+		f.app.ui().drag(f.window, from, to, modifiers);
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	// Move Vertically: the upper border away from the middle moves all values.
+	setPoints(Json::array({tuning(0, -20.0), tuning(g_quarter, 0.0), tuning(3 * g_quarter / 2, 20.0)}));
+	REQUIRE(f.app.waitUntil([&] { return points().size() == 3 && valueAt(0) == -20.0; }));
+	drag(f.expressionTop(0.3), f.expressionArea(0.3, 0.2));
+	REQUIRE(f.app.waitUntil([&] { return valueAt(0) < -20.0; }));
+	CHECK(close(valueAt(1) - valueAt(0), 20.0, 0.5));
+	CHECK(close(valueAt(2) - valueAt(0), 40.0, 0.5));
+
+	// Scale Vertically: the middle of the upper border scales around the curve's lowest point, which stays.
+	setPoints(Json::array({tuning(0, -20.0), tuning(g_quarter, 0.0), tuning(3 * g_quarter / 2, 20.0)}));
+	REQUIRE(f.app.waitUntil([&] { return points().size() == 3 && valueAt(0) == -20.0; }));
+	drag(f.expressionTop(0.5), f.expressionArea(0.5, 0.2));
+	REQUIRE(f.app.waitUntil([&] { return points().size() == 3 && valueAt(1) < 0.0; }));
+	CHECK(close(valueAt(0), -20.0, 0.75));
+	CHECK(valueAt(1) < 0.0);
+	CHECK(valueAt(1) > valueAt(0));
+	CHECK(valueAt(2) < 20.0);
+	CHECK(valueAt(2) > valueAt(1));
+	CHECK(std::abs(((valueAt(1) - valueAt(0)) / (valueAt(2) - valueAt(0))) - 0.5) <= 0.05);
+
+	// Tilt Left and Tilt Right: the corners tilt their half of the curve.
+	setPoints(Json::array({tuning(0, -20.0), tuning(g_quarter, 0.0), tuning(3 * g_quarter / 2, 20.0)}));
+	REQUIRE(f.app.waitUntil([&] { return points().size() == 3 && valueAt(0) == -20.0; }));
+	drag(f.expressionBorder(3, 3), f.expressionArea(0.1, 0.2));
+	REQUIRE(f.app.waitUntil([&] { return valueAt(0) < -20.0; }));
+	CHECK(valueAt(1) == 0.0);
+	CHECK(valueAt(2) == 20.0);
+	setPoints(Json::array({tuning(0, -20.0), tuning(g_quarter, 0.0), tuning((2 * g_quarter) - 1, 20.0)}));
+	REQUIRE(f.app.waitUntil([&] { return points().size() == 3 && valueAt(0) == -20.0; }));
+	drag(f.expressionBorder(3, 3, true), f.expressionArea(0.9, 0.2));
+	REQUIRE(f.app.waitUntil([&] { return valueAt(2) < 20.0; }));
+	CHECK(valueAt(0) == -20.0);
+	CHECK(valueAt(1) == 0.0);
+
+	// Compress Left and Compress Right: Alt and a corner compresses the half's time toward the center.
+	setPoints(Json::array({tuning(g_quarter / 2, 0.0), tuning(3 * g_quarter / 2, 0.0)}));
+	REQUIRE(f.app.waitUntil([&] { return points().size() == 2 && positionAt(0) == g_quarter / 2; }));
+	drag(f.expressionBorder(3, 3), f.expressionArea(0.3, 0.25), {"alt"});
+	REQUIRE(f.app.waitUntil([&] { return positionAt(0) > g_quarter / 2; }));
+	CHECK(positionAt(0) < g_quarter);
+	CHECK(positionAt(1) == 3 * g_quarter / 2);
+	setPoints(Json::array({tuning(g_quarter / 2, 0.0), tuning(3 * g_quarter / 2, 0.0)}));
+	REQUIRE(f.app.waitUntil([&] { return points().size() == 2 && positionAt(0) == g_quarter / 2; }));
+	drag(f.expressionBorder(3, 3, true), f.expressionArea(0.7, 0.25), {"alt"});
+	REQUIRE(f.app.waitUntil([&] { return positionAt(1) < 3 * g_quarter / 2; }));
+	CHECK(positionAt(1) > g_quarter);
+	CHECK(positionAt(0) == g_quarter / 2);
+
+	// Scale Around Absolute Center: the right border scales around the middle of the range.
+	setPoints(Json::array({tuning(g_quarter / 2, 10.0), tuning(3 * g_quarter / 2, 30.0)}));
+	REQUIRE(f.app.waitUntil([&] { return points().size() == 2 && valueAt(0) == 10.0; }));
+	drag(f.expressionRight(0.5), f.expressionRight(0.4));
+	REQUIRE(f.app.waitUntil([&] { return valueAt(0) > 10.0; }));
+	CHECK(close(valueAt(0), 14.8, 2.0));
+	CHECK(close(valueAt(1), 44.4, 2.0));
+	// Scale Around Relative Center: Alt scales around the curve's own center.
+	setPoints(Json::array({tuning(g_quarter / 2, 10.0), tuning(3 * g_quarter / 2, 30.0)}));
+	REQUIRE(f.app.waitUntil([&] { return points().size() == 2 && valueAt(0) == 10.0; }));
+	drag(f.expressionRight(0.5), f.expressionRight(0.4), {"alt"});
+	REQUIRE(f.app.waitUntil([&] { return points().size() == 2 && valueAt(0) < 10.0; }));
+	CHECK(close(valueAt(0), 5.2, 2.0));
+	CHECK(close(valueAt(1), 34.8, 2.0));
+
+	// Stretch: the lower border stretches time from the curve's left edge, which stays.
+	setPoints(Json::array({tuning(g_quarter / 2, 0.0), tuning(3 * g_quarter / 2, 0.0)}));
+	REQUIRE(f.app.waitUntil([&] { return points().size() == 2 && positionAt(0) == g_quarter / 2; }));
+	drag(f.expressionBottom(0.5), f.expressionBottom(0.7));
+	REQUIRE(f.app.waitUntil([&] { return positionAt(1) > 3 * g_quarter / 2; }));
+	CHECK(positionAt(0) == g_quarter / 2);
+	CHECK(std::abs(positionAt(1) - static_cast<int64_t>(std::llround(1.9 * g_quarter))) <= g_quarter / 16);
+}
+
+TEST_CASE("the expression editor takes a point at the border before the smart control there", "[ui]")
+{
+	// A press asks for a point first, even at the top or the bottom of the range where the smart controls lie
+	// (p. 1310).
+	Fixture f;
+	const std::vector<uint64_t> ids = f.add({{0, 60, 2 * g_quarter}});
+	const auto tuning = [](int64_t position, double value)
+	{ return Json{{"type", "tuning"}, {"position", position}, {"value", value}}; };
+	f.settle();
+	f.app.call("editor.set", {{"editor", "window"}, {"expressionDoubleClick", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-input[setting=expressionDoubleClick]", "checked"); }));
+	f.click(of(noteSelector(ids[0])), 2);
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".key-expression-editor", "off"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const auto setPoints = [&](Json points)
+	{
+		std::vector<double> values;
+		for (const Json& point : points)
+			values.push_back(point.at("value").get<double>());
+		f.app.call("note.set",
+			{{"part", f.part}, {"notes", Json::array({{{"id", ids[0]}, {"expressions", std::move(points)}}})}});
+		// The editor shows the project read of the change: every step at its point's value.
+		REQUIRE(f.app.waitUntil(
+			[&]
+			{
+				const Json steps = f.elements(".key-expression-area .key-expression-step");
+				if (steps.size() != values.size())
+					return false;
+				const Json area = f.box(".key-expression-area");
+				const double top = area.at("y").get<double>();
+				const double height = area.at("height").get<double>();
+				std::vector<double> expected;
+				for (const double value : values)
+				{
+					const double fraction = std::clamp((value + 48.0) / 96.0, 0.0, 1.0);
+					expected.push_back(top + ((1.0 - fraction) * height));
+				}
+				return std::equal(steps.begin(), steps.end(), expected.begin(), [](const Json& step, double y)
+					{ return std::abs(step.at("box").at("y").get<double>() - y) <= 3.0; });
+			}));
+	};
+	const auto points = [&] { return f.note(ids[0]).value("expressions", Json::array()); };
+	const auto valueAt = [&](size_t i) { return points().at(i).at("value").get<double>(); };
+	const auto positionAt = [&](size_t i) { return points().at(i).at("position").get<int64_t>(); };
+
+	// The point at the top of the range, 48 at the top edge: pressing and dragging moves it in time and value.
+	setPoints(Json::array({tuning(g_quarter / 2, 48.0), tuning(3 * g_quarter / 2, -48.0)}));
+	REQUIRE(f.app.waitUntil([&] { return points().size() == 2 && valueAt(0) == 48.0; }));
+	f.app.ui().drag(f.window, f.expressionTop(0.25), f.expressionArea(0.4, 0.4));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return positionAt(0) != g_quarter / 2; }));
+	CHECK(valueAt(0) < 48.0);
+	CHECK(valueAt(1) == -48.0);
+
+	// The point at the bottom of the range: a press near the lower border moves it, not Stretch.
+	setPoints(Json::array({tuning(g_quarter / 2, 48.0), tuning(3 * g_quarter / 2, -48.0)}));
+	REQUIRE(f.app.waitUntil([&] { return points().size() == 2 && valueAt(0) == 48.0; }));
+	f.app.ui().drag(f.window, f.expressionBottom(0.75), f.expressionArea(0.6, 0.4));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return valueAt(1) > -48.0; }));
+	CHECK(positionAt(1) != 3 * g_quarter / 2);
+	CHECK(positionAt(0) == g_quarter / 2);
+	CHECK(valueAt(0) == 48.0);
+}
+
+TEST_CASE("copying notes empties the expression editor's clipboard", "[ui]")
+{
+	Fixture f;
+	const std::vector<uint64_t> ids = f.add({{0, 60, 2 * g_quarter}, {2 * g_quarter, 64, 2 * g_quarter}});
+	const auto tuning = [](int64_t position, double value)
+	{ return Json{{"type", "tuning"}, {"position", position}, {"value", value}}; };
+	f.app.call("note.set",
+		{{"part", f.part},
+			{"notes",
+				Json::array({{{"id", ids[0]},
+					{"expressions", Json::array({tuning(g_quarter / 2, -24.0), tuning(g_quarter, 24.0)})}}})}});
+	f.settle();
+	f.app.call("editor.set", {{"editor", "window"}, {"expressionDoubleClick", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-input[setting=expressionDoubleClick]", "checked"); }));
+	f.click(of(noteSelector(ids[0])), 2);
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".key-expression-editor", "off"); }));
+	const std::string steps = ".key-expression-area .key-expression-step";
+	REQUIRE(f.app.waitUntil([&] { return f.elements(steps).size() == 2; }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	// Copy the points, then clear the point selection and copy the note: the expression clipboard empties.
+	f.drag(f.expressionArea(0.0, 0.9), f.expressionArea(0.6, 0.1));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(steps + ".selected").size() == 2; }));
+	f.app.ui().key(f.window, "Mod+C");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.click(f.expressionArea(0.9, 0.9));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(steps + ".selected").empty(); }));
+	f.app.ui().key(f.window, "Mod+C");
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("note.clipboard").at("notes") > 0; }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+
+	// Paste puts the copied notes in the part rather than the old points on the other note.
+	f.app.call(
+		"editor.set", {{"editor", "window"}, {"selection", Json::array({{{"part", f.part}, {"note", ids[1]}}})}});
+	REQUIRE(f.app.waitUntil([&] { return f.selection() == std::vector<uint64_t>{ids[1]}; }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const size_t before = f.partNotes().size();
+	f.app.ui().key(f.window, "Mod+V");
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() > before; }));
+	CHECK(f.note(ids[1]).value("expressions", Json::array()).empty());
+}
+
+TEST_CASE("the expression editor drops selected points the project no longer has", "[ui]")
+{
+	Fixture f;
+	const std::vector<uint64_t> ids = f.add({{0, 60, 2 * g_quarter}});
+	const auto tuning = [](int64_t position, double value)
+	{ return Json{{"type", "tuning"}, {"position", position}, {"value", value}}; };
+	f.app.call("note.set",
+		{{"part", f.part},
+			{"notes",
+				Json::array({{{"id", ids[0]},
+					{"expressions", Json::array({tuning(g_quarter / 2, -24.0), tuning(g_quarter, 24.0)})}}})}});
+	f.settle();
+	f.app.call("editor.set", {{"editor", "window"}, {"expressionDoubleClick", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-input[setting=expressionDoubleClick]", "checked"); }));
+	f.click(of(noteSelector(ids[0])), 2);
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".key-expression-editor", "off"); }));
+	const std::string steps = ".key-expression-area .key-expression-step";
+	REQUIRE(f.app.waitUntil([&] { return f.elements(steps).size() == 2; }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.click(f.expressionArea(0.25, 0.75));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(steps + ".selected").size() == 1; }));
+	// Another client removes the points: the selection goes with them, so Delete removes the note.
+	f.app.call(
+		"note.set", {{"part", f.part}, {"notes", Json::array({{{"id", ids[0]}, {"expressions", Json::array()}}})}});
+	REQUIRE(f.app.waitUntil([&] { return f.note(ids[0]).value("expressions", Json::array()).empty(); }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(steps + ".selected").empty(); }));
+	f.app.ui().key(f.window, "Delete");
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().empty(); }));
+}
+
+TEST_CASE("the expression editor fits its controls on a short note", "[ui]")
+{
+	// One-Shot Mode and Horizontal Snap stand beside Parameter Selection (p. 1309).
+	Fixture f;
+	const int64_t length = g_sixteenth;
+	const std::vector<uint64_t> ids = f.add({{g_bar - length, 60, length}});
+	f.settle();
+	f.app.call("editor.set", {{"editor", "window"}, {"expressionDoubleClick", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-input[setting=expressionDoubleClick]", "checked"); }));
+	f.click(of(noteSelector(ids[0])), 2);
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".key-expression-editor", "off"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const auto fits = [&](const std::string& type, const std::string& label)
+	{
+		f.app.call("editor.set", {{"editor", "window"}, {"expressionType", type}});
+		REQUIRE(f.app.waitUntil([&] { return f.elements(".key-expression-type").at(0).at("text") == label; }));
+		f.app.shell().step(std::chrono::milliseconds(0));
+		const Json editor = f.box(".key-expression-editor");
+		const std::vector<std::string> controls = {".key-expression-type", ".key-input[setting=expressionOneShot]",
+			".key-input[setting=expressionHorizontalSnap]"};
+		double row = 0.0;
+		for (const std::string& control : controls)
+		{
+			const Json box = f.box(control);
+			row += box.at("width").get<double>();
+			CHECK(box.at("x").get<double>() + box.at("width").get<double>() <=
+				editor.at("x").get<double>() + editor.at("width").get<double>() + 0.5);
+		}
+		INFO("type " << type << ", editor " << editor.at("width").get<double>() << ", controls row " << row);
+		CHECK(editor.at("width").get<double>() >= row - 0.5);
+	};
+	fits("tuning", "Tuning");
+	fits("polyPressure", "Poly Pressure");
+}
+
+TEST_CASE("MIDI > Note Expression > Trim Note Expression to Note Length and Remove Note Expression work in the "
+		  "editor",
+	"[ui]")
+{
+	Fixture f;
+	const std::vector<uint64_t> ids = f.add({{0, 60, g_quarter}});
+	const Json initial = Json::array({{{"type", "tuning"}, {"position", 0}, {"value", 1.0}},
+		{{"type", "tuning"}, {"position", g_quarter - 1}, {"value", 2.0}},
+		{{"type", "tuning"}, {"position", g_quarter + 50}, {"value", 3.0}},
+		{{"type", "tuning"}, {"position", g_quarter + 100}, {"value", 4.0}}});
+	f.app.call("note.set",
+		{{"part", f.part},
+			{"notes", Json::array({{{"id", ids[0]}, {"releaseLength", 100}, {"expressions", initial}}})}});
+	f.settle();
+	f.app.appUi().showProject();
+	for (const char* command : {"midi.trimNoteExpression", "midi.removeNoteExpression"})
+		CHECK(f.app.ui()
+				  .dom(std::nullopt,
+					  std::string("#midi-menu #midi-note-expression-submenu menuitem[command=") + command + "]", 0)
+				  .at("elements")
+				  .size() == 1);
+	const ui::WindowId windowId = f.window.value_or(0);
+	ui::Window* window = f.app.shell().find(windowId);
+	REQUIRE(window != nullptr);
+	Rml::Element* zone = window->context().GetDocument(0)->GetElementById("main-zone");
+	REQUIRE(zone != nullptr);
+	const auto points = [&] { return f.note(ids[0]).value("expressions", Json::array()); };
+	// Trim: points at the note's end and after its release phase go, the one in the release phase stays.
+	f.app.keys().run("midi.trimNoteExpression", Json::object(), *window, zone);
+	f.app.call("engine.version");
+	REQUIRE(points().size() == 3);
+	CHECK(points().at(0).at("position") == 0);
+	CHECK(points().at(1).at("position") == g_quarter - 1);
+	CHECK(points().at(2).at("position") == g_quarter + 50);
+	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Trim note expression");
+	// Remove: all note expression data goes.
+	f.app.keys().run("midi.removeNoteExpression", Json::object(), *window, zone);
+	f.app.call("engine.version");
+	REQUIRE(points().empty());
+	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Remove note expression");
+}
+
 TEST_CASE("the key editor's toolbar, info line and menus have no untranslated text in pseudo mode", "[ui]")
 {
 	Fixture f({1200, 800}, "midi", true);
@@ -5394,6 +6096,7 @@ TEST_CASE("the key editor's toolbar, info line and menus have no untranslated te
 	};
 	audit(".key-editor-toolbar");
 	audit(".key-editor-info");
+	audit(".key-expression-editor");
 	audit(".key-editor-ruler");
 	for (const char* menu : {"#key-length-menu", "#key-line-menu", "#key-editor-toolbox", "#key-expression-menu",
 			 "#key-event-colors-menu", "#key-toolbar-setup", "#key-info-setup", "#key-select-menu", "#key-solo-menu",

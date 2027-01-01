@@ -1201,6 +1201,67 @@ TEST_CASE("note.replaceExpression replaces one expression's points in a span of 
 	CHECK(pointsOf(twice.at("notes").at(0)) == Points{{"tuning", 10, 9000}});
 }
 
+TEST_CASE("noteExpression.trim trims points to the note and its release phase, and noteExpression.remove "
+		  "removes all of them",
+	"[integration]")
+{
+	// MIDI > Note Expression > Trim Note Expression to Note Length and Remove Note Expression (reference manual
+	// p. 1314).
+	Setup setup;
+	Client& client = setup.client;
+	const ObjectId part = addPart(client, setup.track);
+	const int64_t length = g_beatTicks;
+	const int64_t release = 500;
+	const Json added = run(client, "note.add",
+		{{"part", part},
+			{"notes",
+				{{{"position", 0}, {"length", length}, {"pitch", 60}, {"velocity", 0.5}, {"releaseLength", release},
+					 {"expressions",
+						 {point("tuning", 0, 1.0), point("pressure", 100, 0.5), point("tuning", length - 1, 2.0),
+							 point("tuning", length, 3.0), point("tuning", length + release - 1, 4.0),
+							 point("tuning", length + release, 5.0), point("cc74", length + release + 100, 0.5)}}},
+					{{"position", length * 2}, {"length", length}, {"pitch", 62}, {"velocity", 0.5},
+						{"expressions", {point("tuning", length, 6.0), point("tuning", 10, 7.0)}}}}}});
+	const Json first = added.at("notes").at(0).at("id");
+	const Json second = added.at("notes").at(1).at("id");
+	const auto noteOf = [&](const Json& id)
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& partJson : project.at("midiParts").at(0).at("notes"))
+			if (partJson.at("id") == id)
+				return partJson;
+		return Json();
+	};
+	// A point in the release phase stays; those at or after its end go.
+	run(client, "noteExpression.trim", {{"parts", {part}}, {"notes", {first}}});
+	CHECK(pointsOf(noteOf(first)) ==
+		Points{{"pressure", 100, 500}, {"tuning", 0, 1000}, {"tuning", length - 1, 2000}, {"tuning", length, 3000},
+			{"tuning", length + release - 1, 4000}});
+	CHECK(pointsOf(noteOf(second)).size() == 2);
+	CHECK(run(client, "history.get").at("steps").back().at("action") == "Trim note expression");
+	run(client, "history.undo");
+	CHECK(pointsOf(noteOf(first)).size() == 7);
+	run(client, "history.redo");
+	// The second note has no release phase: its point at the note's end goes too.
+	run(client, "noteExpression.trim", {{"parts", {part}}, {"notes", {second}}});
+	CHECK(pointsOf(noteOf(second)) == Points{{"tuning", 10, 7000}});
+	// Trimming it again changes nothing and records no step.
+	const size_t steps = run(client, "history.get").at("steps").size();
+	CHECK(run(client, "noteExpression.trim", {{"parts", {part}}}).at("parts").empty());
+	CHECK(run(client, "history.get").at("steps").size() == steps);
+	// Remove Note Expression clears every note's points, one note or all of a part.
+	run(client, "noteExpression.remove", {{"parts", {part}}, {"notes", {second}}});
+	CHECK(pointsOf(noteOf(second)).empty());
+	CHECK(pointsOf(noteOf(first)).size() == 5);
+	run(client, "noteExpression.remove", {{"parts", {part}}});
+	CHECK(pointsOf(noteOf(first)).empty());
+	CHECK(run(client, "history.get").at("steps").back().at("action") == "Remove note expression");
+	run(client, "history.undo");
+	CHECK(pointsOf(noteOf(first)).size() == 5);
+	CHECK_THAT(reject(client, "noteExpression.remove", {{"parts", {part}}, {"notes", {123456}}}),
+		ContainsSubstring("no note"));
+}
+
 TEST_CASE("a note.replaceExpression that changes nothing leaves the project unmodified", "[integration]")
 {
 	// An erase over a span without points of the expression, as the expression editor sends it for each note that its

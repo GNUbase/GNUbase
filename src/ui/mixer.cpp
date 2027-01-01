@@ -294,11 +294,13 @@ namespace gnubase::ui
 			return keys;
 		}
 
-		// Whether a send of a channel, whose output is the send's destination, has panner controls.
+		// Whether a send of a channel, whose output is the send's destination, has panner controls. The converter
+		// stands in for the panner without controls of its own until its panel exists (#188).
 		bool hasSendPanner(const Json& project, const Json& channel)
 		{
 			const engine::Panner panner = pannerOf(project, channel);
-			return panner != engine::Panner::None && panner != engine::Panner::Decoder;
+			return panner != engine::Panner::None && panner != engine::Panner::Decoder &&
+				panner != engine::Panner::Converter;
 		}
 
 		// Whose panner a <panner> in a strip shows: a send's or cue send's in its row, else the channel's.
@@ -3834,7 +3836,8 @@ namespace gnubase::ui
 		strip.SetClass("combined", json.value("panner", std::string()) == "combined");
 		strip.SetClass("no-panner",
 			channel.channel != nullptr && json.at("format") != "none" &&
-				(panner == engine::Panner::None || panner == engine::Panner::Decoder));
+				(panner == engine::Panner::None || panner == engine::Panner::Decoder ||
+					panner == engine::Panner::Converter));
 		strip.SetClass("surround", panner == engine::Panner::Surround);
 		strip.SetClass("decoder", panner == engine::Panner::Decoder);
 		showPanner(strip, channel, json, panner);
