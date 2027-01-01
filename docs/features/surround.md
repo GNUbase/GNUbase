@@ -260,7 +260,7 @@ channels of a stereo source independently in the pan area (p. 823, which needs p
 panner, not just width and rotation); signal depth and height, tilting, elevation on/off and the elevation patterns (pp.
 819-820, 828-829); panning surround and 3D channels, and so the Channel Panner submenu's entries for a surround or 3D
 channel on a wider destination (pp. 832-833); the Channel Panner submenu in the inspector's Surround Pan section,
-which the manual names as well (p. 831) and which has it in the mixer alone yet; the format converter's panel, its
+which the manual names as well (p. 831) and which the mixer has alone yet; the format converter's panel, its
 automation, its presets and its use as an insert effect with a format of its own per slot (pp. 831-836), and its
 settings in link groups. In Ambisonics:
 field size and distance in the panner (p. 857), binaural decoding from SOFA files and the decoder's other HRTF modes
