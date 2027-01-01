@@ -192,12 +192,27 @@ namespace gnubase::engine::graph
 		return chain.epoch.load(std::memory_order_acquire) == run && epoch() == run ? position : -1;
 	}
 
-	bool PrefetchStream::work() noexcept
+	bool PrefetchStream::work(size_t thread) noexcept
 	{
+		const auto start = std::chrono::steady_clock::now();
 		m_working.fetch_add(1, std::memory_order_seq_cst);
 		const bool worked = !m_paused.load(std::memory_order_seq_cst) && m_graph != nullptr && m_graph->prefetchChain();
+		if (worked && thread < m_busy.size())
+		{
+			const auto busy =
+				std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start);
+			m_busy[thread].fetch_add(static_cast<uint64_t>(busy.count()), std::memory_order_relaxed);
+		}
 		m_working.fetch_sub(1, std::memory_order_seq_cst);
 		return worked;
+	}
+
+	void PrefetchStream::setThreads(size_t threads) noexcept
+	{
+		// What earlier ones did since the last block isn't the load of these.
+		for (std::atomic<uint64_t>& busy : m_busy)
+			busy.store(0, std::memory_order_relaxed);
+		m_threads.store(threads, std::memory_order_relaxed);
 	}
 
 	void PrefetchStream::sleep() noexcept
@@ -209,10 +224,11 @@ namespace gnubase::engine::graph
 
 	PrefetchThreads::PrefetchThreads(PrefetchStream& stream, size_t threads, double periodSeconds) : m_stream(stream)
 	{
+		m_stream.setThreads(threads);
 		try
 		{
 			for (size_t i = 0; i < threads; ++i)
-				m_threads.emplace_back([this, periodSeconds] { run(periodSeconds); });
+				m_threads.emplace_back([this, i, periodSeconds] { run(i, periodSeconds); });
 		}
 		catch (...)
 		{
@@ -233,9 +249,10 @@ namespace gnubase::engine::graph
 		for (std::thread& thread : m_threads)
 			thread.join();
 		m_threads.clear();
+		m_stream.setThreads(0);
 	}
 
-	void PrefetchThreads::run(double periodSeconds) noexcept
+	void PrefetchThreads::run(size_t thread, double periodSeconds) noexcept
 	{
 		const rt::ScopedRealtimePriority priority(periodSeconds, rt::RealtimeRole::Ahead);
 		while (!m_stop.load(std::memory_order_seq_cst))
@@ -248,7 +265,7 @@ namespace gnubase::engine::graph
 				// The audio thread's floating-point mode, so that the output is the same whoever processes a block.
 				const rt::ScopedDenormalsDisabled denormals;
 				const rt::ScopedRealtimeContext realtime;
-				worked = m_stream.work();
+				worked = m_stream.work(thread);
 			}
 			if (m_stop.load(std::memory_order_seq_cst))
 				break;

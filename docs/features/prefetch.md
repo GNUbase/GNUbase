@@ -70,8 +70,8 @@ in larger blocks, which nothing in the engine uses yet ([Prefetch links](#prefet
 - **Threads.** `PrefetchThreads` are as many as process the graph (`audio.setProcessing`), with real-time priority
   below theirs: the "Audio" task on Windows, the user-interactive quality of service on macOS, SCHED_FIFO's lowest
   priority on Linux. Each takes the chain that is furthest behind. They follow the real-time rules and sleep between
-  the device's blocks; the audio thread wakes them after each. `audio.performance` measures the device's block, so
-  what they do isn't in its load.
+  the device's blocks; the audio thread wakes them after each. What they do isn't in the load that `audio.performance`
+  measures for the device's block; it has theirs in `prefetchLoad` ([performance.md](performance.md)).
 - **New graphs, voices and timelines** (`PrefetchStream`). While the threads have a graph, the audio thread keeps it
   between the blocks. It takes a new program, the disk streams' new voices, or a new timeline only at a moment when no
   thread is at work: it asks them to pause, plays on with what it has, and tries again in the next block. It never
@@ -99,7 +99,8 @@ in larger blocks, which nothing in the engine uses yet ([Prefetch links](#prefet
   ahead and that a channel whose decoder follows the head and a track playing an external instrument stay in the
   device's block (`Engine::waitForPrefetch` makes blocks wait as long as it takes, so that the tests don't depend on
   the machine's load), and that the meters of a track and its group show the same levels, gain reduction and maxima as
-  without prefetching at the same played position; `tests/midioutput_tests.cpp` checks that the MIDI click to a port
+  without prefetching at the same played position, and that `audio.performance` has the load of the threads while they
+  work and none without them; `tests/midioutput_tests.cpp` checks that the MIDI click to a port
   and an instrument track's drum sound on a port stay in the device's block; `tests/midi_tests.cpp` queues input of
   two device blocks into one processed block. The `[benchmark]` test plays an insert that stalls for longer than
   High's lead: Extra has fewer dropouts.

@@ -60,4 +60,7 @@ namespace gnubase::engine::midi
 
 	// A pitch's name, such as "C3" for middle C (60), as the editors show it.
 	std::string pitchName(int pitch);
+
+	// The pitch a name such as "C3" denotes, 0 to 127, or nothing.
+	std::optional<int> pitchFromName(const std::string& text);
 }

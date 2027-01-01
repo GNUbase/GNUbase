@@ -91,6 +91,8 @@ namespace
 				app.call("editor.set", {{"editor", editor}, {"showPartBorders", false}}); // the bar fills the width
 				if (where == "window")
 					REQUIRE(app.waitUntil([&] { return app.appUi().editorWindow() != nullptr; }));
+				else // room for the five rows from pitch 60 to 64, which the default height just misses
+					app.appUi().docking().setSize("project", "lower", 260);
 				window = where == "window" ? app.appUi().editorWindowId() : app.main().id();
 				root = std::string(".midi-editor[editor=") + editor + "] ";
 			}
