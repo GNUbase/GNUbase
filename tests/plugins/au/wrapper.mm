@@ -4,6 +4,9 @@
 // Audio Unit test plugin, as the view's class needs a name of its own in each: GNUBASE_TEST_AU_VIEW.
 // - Initialize posts that the latency, the parameters and the tail changed, though none did, as some units do.
 // - An instrument sends the MIDI it gets to its MIDI output, and controller 3 takes its last parameter off the list.
+//   As the subtype "mpes" it takes MPE.
+// - An effect has the bypass property, and gain takes mono, 5.1 and 7.1 too: 5.1 with the channels in the order
+//   L C R Ls Rs LFE, whose LFE it silences, and 7.1 in the order in which the host describes them.
 #include "../common/testplugin.h"
 
 #include <algorithm>
@@ -21,7 +24,8 @@
 
 // The view: a click on it is a user's drag of the first parameter to its maximum, and a right click doubles its width.
 // Its toolTip counts the changes of that parameter that it hears of, and its accessibilityHelp says what the unit last
-// asked the host's transport. It is orange, and blue in its lower right quarter.
+// asked the host's transport, its accessibilityLabel the unit's context name. A click of the third button bypasses the
+// unit. It is orange, and blue in its lower right quarter.
 @interface GNUBASE_TEST_AU_VIEW : NSView <AUCocoaUIBase>
 @end
 
@@ -33,6 +37,8 @@ namespace gnubase::testplugins
 		constexpr uint32_t g_hideController = 3;
 		NSString* const g_stateKey = @"gnubase-test-state";
 		constexpr AudioUnitPropertyID g_transportProperty = 64000; // units have their own from here on
+		constexpr uint32_t g_maxChannels = 8;
+		constexpr size_t g_output = 2; // in the wrapper's formats, after the inputs
 
 		// The transport at the last block's start.
 		struct HeardTransport
@@ -150,7 +156,7 @@ namespace gnubase::testplugins
 							if (size != nullptr)
 								*size = bytes;
 							if (writable != nullptr)
-								*writable = false;
+								*writable = id == kAudioUnitProperty_BypassEffect;
 							return status;
 						});
 				case kAudioUnitGetPropertySelect:
@@ -238,7 +244,9 @@ namespace gnubase::testplugins
 			{
 				for (std::vector<float>& channel : m_input)
 					channel.assign(m_maxFrames, 0.0F);
-				m_plugin->activate(m_format.mSampleRate, m_maxFrames);
+				if (m_formats[0].mChannelsPerFrame != m_formats[g_output].mChannelsPerFrame)
+					return kAudioUnitErr_FormatNotSupported;
+				m_plugin->activate(m_formats[g_output].mSampleRate, m_maxFrames);
 				m_plugin->resetState();
 				m_latencyChanged = false;
 				for (const AudioUnitPropertyID property :
@@ -263,6 +271,28 @@ namespace gnubase::testplugins
 				return pluginDescriptor().sidechain ? 2 : 1;
 			}
 
+			static bool isGain() { return std::strcmp(pluginDescriptor().id, "org.gnubase.test.gain") == 0; }
+
+			bool takes(uint32_t channels) const
+			{
+				return channels == g_channels || (isGain() && (channels == 1 || channels == 6 || channels == 8));
+			}
+
+			AudioStreamBasicDescription& format(AudioUnitScope scope, uint32_t element)
+			{
+				return m_formats[scope == kAudioUnitScope_Input ? element : g_output];
+			}
+
+			// Writes a list to data, or without data only its size.
+			template <typename T, size_t Count>
+			static OSStatus give(const std::array<T, Count>& values, void* data, UInt32& size)
+			{
+				size = sizeof(values);
+				if (data != nullptr)
+					std::memcpy(data, values.data(), sizeof(values));
+				return noErr;
+			}
+
 			// Writes a value to data, or without data only its size.
 			template <typename T> static OSStatus give(const T& value, void* data, UInt32& size)
 			{
@@ -282,8 +312,27 @@ namespace gnubase::testplugins
 				case kAudioUnitProperty_StreamFormat:
 					if (scope == kAudioUnitScope_Input && element >= inputCount())
 						return kAudioUnitErr_InvalidElement;
-					return give(m_format, data, size);
+					return give(format(scope, element), data, size);
+				case kAudioUnitProperty_BypassEffect:
+					if (pluginDescriptor().instrument)
+						return kAudioUnitErr_InvalidProperty;
+					return give(UInt32{m_bypassed ? 1U : 0U}, data, size);
+				case kAudioUnitProperty_ContextName:
+					size = sizeof(CFStringRef);
+					if (data != nullptr)
+						*static_cast<CFStringRef*>(data) = static_cast<CFStringRef>(CFBridgingRetain(m_contextName));
+					return noErr;
+				case kAudioUnitProperty_SupportsMPE:
+					return give(UInt32{m_description.componentSubType == 'mpes' ? 1U : 0U}, data, size);
+				case kAudioUnitProperty_SupportedChannelLayoutTags:
+					if (!isGain())
+						return kAudioUnitErr_InvalidProperty;
+					return give(std::array<AudioChannelLayoutTag, 3>{kAudioChannelLayoutTag_Stereo,
+									kAudioChannelLayoutTag_MPEG_5_1_C, kAudioChannelLayoutTag_UseChannelDescriptions},
+						data, size);
 				case kAudioUnitProperty_SupportedNumChannels:
+					if (isGain())
+						return give(std::array<AUChannelInfo, 4>{{{1, 1}, {2, 2}, {6, 6}, {8, 8}}}, data, size);
 					return give(
 						AUChannelInfo{static_cast<SInt16>(inputCount() > 0 ? g_channels : 0), g_channels}, data, size);
 				case kAudioUnitProperty_MaximumFramesPerSlice:
@@ -291,7 +340,7 @@ namespace gnubase::testplugins
 				case g_transportProperty:
 					return give(m_heard, data, size);
 				case kAudioUnitProperty_Latency:
-					return give(Float64{latency() / m_format.mSampleRate}, data, size);
+					return give(Float64{latency() / m_formats[g_output].mSampleRate}, data, size);
 				case kAudioUnitProperty_TailTime:
 					return give(Float64{m_plugin->tailSeconds()}, data, size);
 				case kAudioUnitProperty_ParameterList:
@@ -397,13 +446,37 @@ namespace gnubase::testplugins
 				{
 				case kAudioUnitProperty_StreamFormat:
 				{
-					const auto& format = *static_cast<const AudioStreamBasicDescription*>(data);
-					if (size != sizeof(format) || format.mChannelsPerFrame != g_channels ||
-						(format.mFormatFlags & kAudioFormatFlagIsNonInterleaved) == 0)
+					const auto& wanted = *static_cast<const AudioStreamBasicDescription*>(data);
+					if (scope == kAudioUnitScope_Input && element >= inputCount())
+						return kAudioUnitErr_InvalidElement;
+					if (size != sizeof(wanted) || !takes(wanted.mChannelsPerFrame) ||
+						(wanted.mFormatFlags & kAudioFormatFlagIsNonInterleaved) == 0)
 						return kAudioUnitErr_FormatNotSupported;
-					m_format = format;
+					format(scope, element) = wanted;
 					return noErr;
 				}
+				case kAudioUnitProperty_AudioChannelLayout:
+				{
+					const auto& layout = *static_cast<const AudioChannelLayout*>(data);
+					const uint32_t channels = format(scope, element).mChannelsPerFrame;
+					const bool listed = layout.mChannelLayoutTag == kAudioChannelLayoutTag_MPEG_5_1_C && channels == 6;
+					// 7.1 as WAVE has it: the back speakers, then the side ones.
+					constexpr std::array<AudioChannelLabel, 8> described{1, 2, 3, 4, 33, 34, 5, 6};
+					bool all = layout.mChannelLayoutTag == kAudioChannelLayoutTag_UseChannelDescriptions &&
+						channels == described.size() && layout.mNumberChannelDescriptions == described.size();
+					for (size_t i = 0; all && i < described.size(); ++i)
+						all = layout.mChannelDescriptions[i].mChannelLabel == described[i];
+					return isGain() && (listed || all) ? noErr : kAudioUnitErr_InvalidPropertyValue;
+				}
+				case kAudioUnitProperty_BypassEffect:
+					if (pluginDescriptor().instrument || size != sizeof(UInt32))
+						return kAudioUnitErr_InvalidProperty;
+					m_bypassed = *static_cast<const UInt32*>(data) != 0;
+					notify(id);
+					return noErr;
+				case kAudioUnitProperty_ContextName:
+					m_contextName = [(__bridge NSString*)*static_cast<const CFStringRef*>(data) copy];
+					return noErr;
 				case kAudioUnitProperty_MaximumFramesPerSlice:
 					m_maxFrames = *static_cast<const UInt32*>(data);
 					return noErr;
@@ -499,7 +572,8 @@ namespace gnubase::testplugins
 			OSStatus render(AudioUnitRenderActionFlags* flags, const AudioTimeStamp* time, uint32_t element,
 				uint32_t frames, AudioBufferList* data)
 			{
-				if (element != 0 || frames > m_maxFrames || data->mNumberBuffers != g_channels)
+				const uint32_t channels = m_formats[g_output].mChannelsPerFrame;
+				if (element != 0 || frames > m_maxFrames || data->mNumberBuffers != channels)
 					return kAudioUnitErr_InvalidParameter;
 				if (m_hostCallbacks.beatAndTempoProc != nullptr)
 				{
@@ -513,14 +587,14 @@ namespace gnubase::testplugins
 				struct
 				{
 					AudioBufferList list;
-					AudioBuffer second;
+					AudioBuffer others[g_maxChannels - 1];
 				} buffers[2]{};
-				std::array<std::array<const float*, g_channels>, 2> inputs{};
+				std::array<std::array<const float*, g_maxChannels>, 2> inputs{};
 				for (uint32_t i = 0; i < inputCount(); ++i)
 				{
 					AudioBufferList& list = buffers[i].list;
-					list.mNumberBuffers = g_channels;
-					for (uint32_t c = 0; c < g_channels; ++c)
+					list.mNumberBuffers = m_formats[i].mChannelsPerFrame;
+					for (uint32_t c = 0; c < list.mNumberBuffers; ++c)
 						list.mBuffers[c] = {
 							1, static_cast<UInt32>(frames * sizeof(float)), i == 0 ? m_input[c].data() : nullptr};
 					if (m_pull[i].inputProc == nullptr)
@@ -529,23 +603,31 @@ namespace gnubase::testplugins
 							m_pull[i].inputProc(m_pull[i].inputProcRefCon, flags, time, i, frames, &list);
 						status != noErr)
 						return status;
-					for (uint32_t c = 0; c < g_channels; ++c)
+					for (uint32_t c = 0; c < list.mNumberBuffers; ++c)
 						inputs[i][c] = static_cast<const float*>(list.mBuffers[c].mData);
 				}
-				std::array<float*, g_channels> outputs{};
-				for (uint32_t c = 0; c < g_channels; ++c)
+				std::array<float*, g_maxChannels> outputs{};
+				for (uint32_t c = 0; c < channels; ++c)
 					outputs[c] = static_cast<float*>(data->mBuffers[c].mData);
+				if (m_bypassed)
+				{
+					for (uint32_t c = 0; c < channels; ++c)
+						std::copy_n(inputs[0][c], frames, outputs[c]);
+					return noErr;
+				}
 				ProcessBlock block;
 				block.inputs = inputCount() > 0 ? inputs[0].data() : nullptr;
-				block.inputChannels = inputCount() > 0 ? g_channels : 0;
+				block.inputChannels = inputCount() > 0 ? channels : 0;
 				block.outputs = outputs.data();
-				block.outputChannels = g_channels;
+				block.outputChannels = channels;
 				block.sidechain = inputCount() > 1 ? inputs[1].data() : nullptr;
 				block.sidechainChannels = inputCount() > 1 ? g_channels : 0;
 				block.frames = frames;
 				block.events = this;
 				block.outEvents = this;
 				m_plugin->process(block);
+				if (channels == 6)
+					std::fill_n(outputs[5], frames, 0.0F); // the LFE, so that a test hears which channel it is
 				m_events.clear();
 				if (m_midiOutput.midiOutputCallback != nullptr && echoes()->numPackets > 0)
 					m_midiOutput.midiOutputCallback(m_midiOutput.userData, time, 0, echoes());
@@ -574,7 +656,7 @@ namespace gnubase::testplugins
 			std::vector<Listener> m_listeners;
 			std::vector<Event> m_events;
 			std::array<AURenderCallbackStruct, 2> m_pull{};
-			std::array<std::vector<float>, g_channels> m_input;
+			std::array<std::vector<float>, g_maxChannels> m_input;
 			HostCallbackInfo m_hostCallbacks{};
 			AUMIDIOutputCallbackStruct m_midiOutput{};
 			alignas(MIDIPacketList) std::array<std::byte, 8192> m_echoes{}; // for the MIDI output, with the next block
@@ -582,7 +664,9 @@ namespace gnubase::testplugins
 			std::atomic<bool> m_latencyChanged{false};
 			std::atomic<bool> m_lastParamHidden{false};
 			HeardTransport m_heard;
-			AudioStreamBasicDescription m_format = defaultFormat();
+			std::array<AudioStreamBasicDescription, 3> m_formats{defaultFormat(), defaultFormat(), defaultFormat()};
+			std::atomic<bool> m_bypassed{false};
+			NSString* m_contextName = nil;
 			UInt32 m_maxFrames = 1024;
 		};
 	}
@@ -665,6 +749,22 @@ namespace gnubase::testplugins
 		_parameter.mAudioUnit, gnubase::testplugins::g_transportProperty, kAudioUnitScope_Global, 0, &heard, &size);
 	return [NSString stringWithFormat:@"beat %g tempo %g position %g next %u playing %d changed %d", heard.beat,
 		heard.tempo, heard.position, unsigned{heard.toNextBeat}, heard.playing, heard.changed];
+}
+
+- (NSString*)accessibilityLabel
+{
+	CFStringRef name = nullptr;
+	UInt32 size = sizeof(name);
+	AudioUnitGetProperty(
+		_parameter.mAudioUnit, kAudioUnitProperty_ContextName, kAudioUnitScope_Global, 0, &name, &size);
+	return CFBridgingRelease(name);
+}
+
+- (void)otherMouseDown:(NSEvent*)__unused event
+{
+	const UInt32 bypassed = 1;
+	AudioUnitSetProperty(_parameter.mAudioUnit, kAudioUnitProperty_BypassEffect, kAudioUnitScope_Global, 0, &bypassed,
+		sizeof(bypassed));
 }
 
 - (void)rightMouseDown:(NSEvent*)__unused event

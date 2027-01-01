@@ -31,6 +31,22 @@ namespace gnubase::ui
 		Size size{1280, 800};       // in dp, on the primary monitor at the UI scale; used if bounds is empty
 		std::optional<Rect> bounds; // where to open it, e.g. from a workspace (#163); centred on the primary otherwise
 		bool hidden = false;        // tests and offscreen screenshots
+		bool place = true;          // false keeps bounds as they are, also where no monitor is reachable
+		bool borderless = false;    // no title bar or borders, e.g. the plugin editor's header
+		bool utility = false;       // a tool window, not listed in the task bar
+		bool focusable = true;      // false: clicks don't take the keyboard focus, e.g. the plugin editor's header
+		// In the layer of the plugin editors' frames, which the plugin hosts keep in front (#69): topmost while GNUbase
+		// or one of its plugin hosts is the active application, otherwise right behind the active one's window, and put
+		// away while every window GNUbase shows is minimized. For a header glued to a frame.
+		bool frameLayer = false;
+	};
+
+	// What became of a window in the layer of the plugin editors' frames (WindowSpec::frameLayer): whether it is among
+	// the topmost windows now, and whether it is put away because every window GNUbase shows is minimized.
+	struct FrameLayerState
+	{
+		bool topmost = false;
+		bool putAway = false;
 	};
 
 	// A key pressed with the modifiers held, as RmlUi has them: Rml::Input::KeyModifier flags. Two compare by key and
@@ -96,6 +112,7 @@ namespace gnubase::ui
 		std::string error;                        // FileDialogClosed: why the dialog failed; empty if it didn't
 		std::optional<KeyPress> key;              // Input: a key pressed that no element used, for key commands
 		std::optional<KeyPress> keyUp;            // Input: a key released, or focusLost
+		std::optional<int> buttonDown;            // Input: a mouse button that went down, by RmlUi's index
 		std::optional<int> buttonUp;              // Input: a mouse button that went up, by RmlUi's index
 		std::optional<Point> draggedOut; // Input: where the mouse is outside the window with the left button held
 		std::string payload;             // DragDropped: what beginDrag was given
@@ -215,10 +232,17 @@ namespace gnubase::ui
 		virtual bool maximized(WindowId window) const = 0;
 		virtual void setMaximized(WindowId window, bool maximized) = 0;
 
-		// Whether an area of the desktop that lies over the window can't be seen: the window is minimized, or another
-		// of GNUbase's windows is in front of it there. For what other processes show over a window, such as a docked
-		// plugin editor. Only Windows tells which window is in front; elsewhere only a minimized one counts.
+		// Whether an area of the desktop that lies over the window can't be seen: the window is minimized, another of
+		// GNUbase's windows is in front of it there, or on macOS the window is on a space that doesn't show. For what
+		// other processes show over a window, such as a docked plugin editor. Only Windows and macOS tell which window
+		// is in front; elsewhere only a minimized one counts.
 		virtual bool covered(WindowId window, const Rect& area) const = 0;
+
+		// What the layer of the plugin editors' frames did with the window (WindowSpec::frameLayer): Windows tells when
+		// another application is the active one and when GNUbase's windows are minimized, as the plugin hosts hear it
+		// for their frames (docs/features/plugin-editor-windows.md). Nothing elsewhere, where there are no frames over
+		// it: the header shows on Windows only.
+		virtual FrameLayerState frameLayer(WindowId window) const = 0;
 
 		// The size of what the window shows, in pixels.
 		virtual Size pixelSize(WindowId window) const = 0;
@@ -262,6 +286,9 @@ namespace gnubase::ui
 		virtual void setSystemMenuBar(const SystemMenuBar& menuBar) = 0;
 		// The window with the keyboard focus, or 0.
 		virtual WindowId focusedWindow() const = 0;
+		// The handle by which windows of other processes can name this one, to stay in front of it: only on native
+		// Wayland (xdg-foreign), and empty until the compositor has given it. Elsewhere they find it themselves.
+		virtual std::string exportedHandle(WindowId /*window*/) const { return {}; }
 
 		// What the keyboard layout has at a physical key's place (KeyPress::position), as its label: "Z" on a US
 		// layout, "Y" on a German one. Empty if the window system doesn't know.

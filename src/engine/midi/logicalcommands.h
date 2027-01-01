@@ -4,6 +4,7 @@
 #include "engine/document/document.h"
 #include "engine/midi/functions.h"
 #include "engine/midi/logical.h"
+#include "engine/midi/ruleposition.h"
 
 #include <set>
 
@@ -29,9 +30,10 @@ namespace gnubase::engine::midi
 
 	// Applies rules to a part's notes, or the selected ones, and, with every note selected, its controllers besides
 	// SysEx; select only finds. Type changes between notes and other events, and pitches beyond 0 to 127 of notes
-	// that stay, are left out; insert gives the copies new ids (newId).
+	// that stay, are left out; insert gives the copies new ids (newId). position is what the rules' position
+	// conditions read, with the part's track loop (ruleposition.h).
 	LogicalResult applyLogical(const Project& project, MidiPart& part, const NoteSelection& selection,
-		const LogicalRules& rules, LogicalRandom& random, const NewId& newId);
+		const LogicalRules& rules, LogicalRandom& random, const NewId& newId, LogicalPositionContext position = {});
 
 	// midi-rule-presets.json in the settings folder: the user's rule editor and input transformer presets, the
 	// setting midiRules.presets, as a list of {name, rules}. Factory presets aren't in it.

@@ -270,6 +270,8 @@ namespace gnubase::engine
 
 		// Any thread but the audio thread, without waiting: the project cursor (Transport::position).
 		time::Samples position() const { return m_transport.position(); }
+		// The same: whether the transport plays, counts in to a recording or records (Transport::rolling).
+		bool transportRunning() const { return m_transport.rolling(); }
 
 		// Command thread: opens the device again at a new project sample rate if it supports it, and compiles a new
 		// graph if the project or the automatic monitoring mode changed since the last one.
@@ -326,7 +328,8 @@ namespace gnubase::engine
 		void setPluginStateChanged(std::function<void()> changed) { m_pluginStateChanged = std::move(changed); }
 		// Command thread: starts opening, closing, showing, hiding or resizing the slot's plugin editor on the plugin
 		// job thread.
-		plugins::SlotInstances::PendingEditor openSlotEditor(ObjectId slot, bool floating, std::optional<double> scale);
+		plugins::SlotInstances::PendingEditor openSlotEditor(
+			ObjectId slot, bool floating, std::optional<double> scale, bool allowWindowResize);
 		plugins::SlotInstances::PendingEditor closeSlotEditor(ObjectId slot);
 		plugins::SlotInstances::PendingEditor setSlotEditorShown(ObjectId slot, bool shown);
 		plugins::SlotInstances::PendingEditor resizeSlotEditor(ObjectId slot, uint32_t width, uint32_t height);
@@ -967,6 +970,8 @@ namespace gnubase::engine
 			const audio::DeviceBlock& block, const Program& program, const graph::TransportBlock& transport) noexcept;
 		// Command thread: tells the recorder what the next recording records, if that changed.
 		void updateRecorder();
+		// What MIDI thru leaves out: midi.thruFilter's types, with midi.recordFilter's channels and controllers.
+		MidiFilter thruFilter() const;
 		// Command thread: the tracks' inputs that the graph feeds, in the order the recorder's graph channels carry
 		// them (reference manual pp. 472-473).
 		bool processedInput(const RenderSnapshot& snapshot, int index) const;
@@ -984,6 +989,8 @@ namespace gnubase::engine
 		MeterPosition m_meterPosition = MeterPosition::PostPanner;     // the graph's meter.position
 		bool m_eqQuick = false;                                        // the graph's audio.eqTransition
 		bool m_treatMutedAudioLikeDeleted = true; // the playlists' editing.treatMutedAudioLikeDeleted
+		MidiFilter m_thruFilter;                  // the sequences' MidiSequence::thruFilter
+		bool m_recordEnableThru = true;           // and midi.recordEnableThru, for their thruOff
 		// The graph's latency constraining (the user settings audio.constrainLatency and
 		// audio.constrainLatencyThreshold, reference manual p. 994): while on, the insert slots of channels on a live
 		// path whose plugins report more latency than the threshold are turned off or switched to their low-latency

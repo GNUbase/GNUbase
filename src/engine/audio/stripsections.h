@@ -3,9 +3,11 @@
 
 #include "engine/audio/meters.h"
 #include "engine/document/document.h"
+#include "engine/dsp/chains.h"
 #include "engine/dsp/dsp.h"
 #include "engine/dsp/dynamics.h"
 #include "engine/dsp/equalizer.h"
+#include "engine/dsp/stripmodules.h"
 #include "engine/graph/events.h"
 
 #include <cstdint>
@@ -32,10 +34,11 @@ namespace gnubase::engine
 
 	// The channel strip's sections before the fader (#107, docs/features/channel-strip.md), which a channel keeps
 	// across graph rebuilds: the pre section (gain and phase, then the low and the high cut) before the plugin slots,
-	// and after them the gate, the compressor, the equalizer and the limiter, on the DSP cores of the built-in
-	// effects (#114). Their settings arrive as parameter events (g_stripEvents), the channel's static values and its
-	// automation (#658), which apply at their samples: the pre gain glides along their ramps, the other values change
-	// where the events are and the cores glide to them. Sections that are off cost nothing and add no latency.
+	// and after them the gate, the compressor, the equalizer, the tools (the de-esser or the envelope shaper), the
+	// saturation and the limiter or maximizer (#3370), most of them on the DSP cores of the built-in effects (#114).
+	// Their settings arrive as parameter events (g_stripEvents), the channel's static values and its automation (#658),
+	// which apply at their samples: the pre gain glides along their ramps, the other values change where the events are
+	// and the cores glide to them. Sections that are off cost nothing and add no latency.
 	class StripSections
 	{
 	public:
@@ -63,7 +66,7 @@ namespace gnubase::engine
 		void processPost(const graph::EventBuffer& events, bool lookAhead, float* const* audio, int channels,
 			uint32_t frames, MeterPublication* meters = nullptr) noexcept;
 
-		// How much the gate, the compressor and the limiter reduce the level now: processPost measures it.
+		// How much the modules reduce the level now: processPost measures it.
 		ReductionMeter& reductions() { return m_reductions; }
 
 		// The delay processPost adds while the limiter's look-ahead counts (processPost's lookAhead). After prepare.
@@ -85,6 +88,7 @@ namespace gnubase::engine
 		void play(const graph::EventBuffer& events, bool pre, uint32_t frames, const Render& render) noexcept;
 		void applyPre() noexcept;
 		void applyPost() noexcept;
+		void applyModules(bool all, uint32_t fade) noexcept; // applyPost's part for StripModules and the limiter
 		// Runs a dynamics core that is on, and while it switches on or off, crossfades between what comes in and what
 		// it makes of it along wet.
 		template <typename Core> void crossfade(Core& core, ParameterRamp& wet, float* const* audio, int channels,
@@ -103,10 +107,16 @@ namespace gnubase::engine
 		Filters m_eq;                  // bands 1 to 4
 		dsp::Gate m_gate;
 		dsp::Compressor m_compressor;
-		dsp::Limiter m_limiter;
+		dsp::StripDeEsser m_deEsser;
+		dsp::TransientShaper m_shaper;
+		dsp::StripSaturation m_saturation;
+		dsp::Limiter m_limiter;  // and the maximizer
 		ParameterRamp m_gateWet; // 1 while the gate is on
 		ParameterRamp m_compressorWet;
-		uint32_t m_switchFrames = 0; // that a switch of the gate or the compressor crossfades over
+		ParameterRamp m_deEsserWet; // 1 while the tools are on and it is the one chosen
+		ParameterRamp m_shaperWet;
+		ParameterRamp m_saturationWet;
+		uint32_t m_switchFrames = 0; // that a switch of any of them crossfades over
 		std::vector<float> m_dry;    // the input while they do, dsp::g_maxChannels channels of m_maxFrames
 		bool m_limiterRuns = false;
 		ReductionMeter m_reductions;

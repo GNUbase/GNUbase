@@ -15,6 +15,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -202,12 +203,20 @@ namespace gnubase::plugin::remote
 		void fitFrame(const Gui& gui);
 		bool captureEditor(EditorImage& image); // the picture of its frame
 		bool dockEditor(Gui& gui, const EditorArea* area);
+		void reportFrameBounds();
+		void notifyFrameBounds(int32_t x, int32_t y, uint32_t width, uint32_t height) noexcept;
+		void notifyFramePressed() noexcept;
 		// EditorFrameListener
 		void frameAdjustSize(uint32_t& width, uint32_t& height) override;
 		void frameResized(uint32_t width, uint32_t height) override;
 		void frameClosed() override;
 		void frameScaled(double scale) override;
 		void frameKey(const KeyEvent& key) override { guiKeyUnhandled(key); }
+		void frameMoved(int32_t x, int32_t y, uint32_t width, uint32_t height) override
+		{
+			notifyFrameBounds(x, y, width, height);
+		}
+		void framePressed() override { notifyFramePressed(); }
 		std::vector<uint8_t> ask(Message question, const Writer& body) const; // empty without an answer
 		bool closeHostMenu(Reader& request, std::string& error);
 		void serveTimers();
@@ -226,6 +235,7 @@ namespace gnubase::plugin::remote
 		bool m_docked = false;                      // the frame has the size of its area, whatever the editor's
 		double m_scale = 1.0;                       // the editor's UI scale, on top of the monitor's
 		bool m_scales = false;                      // the editor took it
+		bool m_allowWindowResize = false;           // Allow Window to be Resized (reference manual p. 565)
 		std::unique_ptr<Plugin> m_plugin;
 		Timers* m_timerCallbacks = nullptr;
 		FileDescriptors* m_fileDescriptorCallbacks = nullptr;
@@ -254,6 +264,11 @@ namespace gnubase::plugin::remote
 		// meaning none; the closed state is 0 none, 1 closed, 2 closed and destroyed.
 		std::atomic<uint64_t> m_guiResize{0};
 		std::atomic<uint8_t> m_guiClosed{0};
+		std::atomic<int32_t> m_frameX{0}; // the frame's bounds from Notification::GuiFrameBounds, until idle
+		std::atomic<int32_t> m_frameY{0};
+		std::atomic<uint32_t> m_frameWidth{0};
+		std::atomic<uint32_t> m_frameHeight{0};
+		std::optional<EditorArea> m_sentFrame; // the bounds last sent, main thread only
 		std::mutex m_keysMutex; // guards m_keys: keys the editor didn't handle, in order, until idle() sends them
 		std::vector<KeyEvent> m_keys;
 		std::mutex m_playbackMutex;

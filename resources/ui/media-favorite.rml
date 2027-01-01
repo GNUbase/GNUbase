@@ -1,0 +1,104 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The name that Add Favorite gives a favorite folder (docs/features/media-rack.md, reference manual p. 771). The body
+     has the folder in its attribute folder, the name that the favorite starts with in name, and whether a scan tries
+     unknown file types in unknownTypes. OK adds the favorite under the name with mediaLibrary.addFavorite, which scans
+     the folder, and closes. Cancel and Escape add nothing. -->
+<rml>
+<head>
+	<title>Add Favorite</title>
+	<style>
+		dialog
+		{
+			width: 320dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.row label
+		{
+			width: 80dp;
+			flex-shrink: 0;
+		}
+
+		.row input.text
+		{
+			flex: 1;
+		}
+
+		#media-favorite-message
+		{
+			margin: 8dp 12dp 0 12dp;
+			word-break: break-word;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+	<script>
+		MediaFavorite = {}
+		local function escape(value)
+			return tostring(value):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"})
+		end
+		local function field(document)
+			return document:GetElementById("media-favorite-name")
+		end
+		-- The name typed without the spaces around it: a name of spaces only names nothing.
+		local function name(document)
+			return tostring(field(document):GetAttribute("value") or ""):match("^%s*(.-)%s*$")
+		end
+		-- The folder's own name, the last of its path, as the favorite starts with it.
+		function MediaFavorite.open(document)
+			local start = tostring(document:GetAttribute("name") or "")
+			if start == "" then
+				start = tostring(document:GetAttribute("folder") or ""):match("[^\\/]+$") or ""
+			end
+			local input = field(document)
+			input:SetAttribute("value", start)
+			input:Focus()
+		end
+		function MediaFavorite.ok(document)
+			local chosen = name(document)
+			document:GetElementById("media-favorite-message").inner_rml = ""
+			if chosen == "" then
+				document:GetElementById("media-favorite-message").inner_rml =
+					escape(gnubase.ui.translate{id = "mediaRack.favoriteNameMissing"})
+				return
+			end
+			local ok, added = pcall(gnubase.mediaLibrary.addFavorite,
+				{folder = document:GetAttribute("folder"), name = chosen,
+					unknownTypes = tostring(document:GetAttribute("unknownTypes") or "") == "true"})
+			if not ok then
+				document:GetElementById("media-favorite-message").inner_rml = escape(tostring(added))
+				return
+			end
+			document:Close()
+		end
+	</script>
+</head>
+<body data-i18n-help="help.dialog.mediaFavorite" data-i18n-document-title="mediaRack.addFavorite"
+	onshow="MediaFavorite.open(document)">
+	<dialog id="media-favorite-dialog">
+		<div class="dialog-titlebar" data-i18n="mediaRack.addFavorite"/>
+		<div class="row"><label for="media-favorite-name" data-i18n="mediaRack.favoriteName"
+			data-i18n-title="mediaRack.favoriteNameHelp"/><input type="text" id="media-favorite-name"
+			autofocus="autofocus"/></div>
+		<div id="media-favorite-message"/>
+		<div class="row buttons">
+			<button id="media-favorite-cancel" result="cancel" data-i18n="common.cancel"/>
+			<button id="media-favorite-ok" class="primary" onclick="MediaFavorite.ok(document)" data-i18n="common.ok"/>
+		</div>
+	</dialog>
+</body>
+</rml>

@@ -412,8 +412,9 @@ namespace gnubase::engine
 			auto reader = AudioFileReader::open(media.path);
 			const dsp::StretchAlgorithm algorithm = playedAlgorithm(source, event, stretchAlgorithm(source.warp));
 			if (processed)
-				reader = std::make_unique<dsp::WarpReader>(
-					std::move(reader), map, algorithm, withPitchEdits(source, map, {}));
+				reader = std::make_unique<dsp::WarpReader>(std::move(reader), map, algorithm,
+					withPitchEdits(source, map, {}), 0, withFormantEdits(source, map),
+					withGainEdits(source, map, media.sampleRate));
 			else
 				reader->seek(event.offset);
 			const auto inputFrames = processed ? reader->info().frames : event.length;

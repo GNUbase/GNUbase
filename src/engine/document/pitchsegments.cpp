@@ -12,11 +12,14 @@
 #include "engine/engine.h"
 #include "engine/jobs/jobs.h"
 #include "engine/midi/functions.h"
+#include "engine/midi/midivalues.h"
+#include "engine/time/tempomap.h"
 
 #include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -33,6 +36,9 @@ namespace gnubase::engine
 		constexpr double g_mostDeviation = 7.0;
 		constexpr double g_glideStep = 0.01; // semitones between two points of a straightened segment's pitch map
 		constexpr double g_mostShift = dsp::g_maxRealtimePitchSemitones;
+		constexpr double g_mostFormant = 100.0; // percent: 100 shifts the formants an octave
+		constexpr double g_mostVolume = 24.0;   // dB either way
+		constexpr double g_gainRampSeconds = 0.005;
 
 		void require(bool condition, const std::string& message)
 		{
@@ -120,6 +126,74 @@ namespace gnubase::engine
 		bool curveEdited(const ClipPitchSegment& segment)
 		{
 			return segment.straighten != 0.0 || segment.tiltStart != 0.0 || segment.tiltEnd != 0.0;
+		}
+
+		// Whether a segment changes the stretcher's pitch or formants, so that its start and end restart the reader.
+		bool pitchPlayed(const ClipPitchSegment& segment)
+		{
+			return segment.shift != 0.0 || curveEdited(segment) || segment.formant != 0.0;
+		}
+
+		// The linear gain a segment plays at: zero when muted, else its volume in dB.
+		double segmentGain(const ClipPitchSegment& segment)
+		{
+			return segment.muted ? 0.0 : std::pow(10.0, segment.volume / 20.0);
+		}
+
+		// The frames from start to end of a media file, mixed to mono. Short files read silence for frames past the
+		// end.
+		std::vector<float> readMonoFrames(const MediaFile& media, time::Samples start, time::Samples end)
+		{
+			const auto frames = static_cast<size_t>(std::max<time::Samples>(0, end - start));
+			std::vector<float> mono;
+			mono.reserve(frames);
+			try
+			{
+				const auto reader = AudioFileReader::open(media.path);
+				const auto channels = static_cast<size_t>(std::max(reader->info().channels, 1));
+				reader->seek(start);
+				constexpr size_t block = 65536;
+				std::vector<float> buffer(block * channels);
+				while (mono.size() < frames)
+				{
+					const size_t got = reader->read(buffer.data(), std::min(block, frames - mono.size()));
+					if (got == 0)
+						break;
+					for (size_t i = 0; i < got; ++i)
+					{
+						float sum = 0.0F;
+						for (size_t c = 0; c < channels; ++c)
+							sum += buffer[(i * channels) + c];
+						mono.push_back(sum);
+					}
+				}
+			}
+			catch (const AudioFileError& error)
+			{
+				throw CommandError("can't read " + media.path + ": " + error.what());
+			}
+			mono.resize(frames, 0.0F);
+			return mono;
+		}
+
+		// Where a clip frame of an event plays, in project samples.
+		time::Samples sampleOfEvent(const Project& project, const AudioEvent& event, time::Samples frame)
+		{
+			const EventSpan span = eventSpan(project, event);
+			return span.start + std::llround(eventSamples(project, event, static_cast<double>(frame - event.offset)));
+		}
+
+		time::Ticks ticksOfSample(const Project& project, time::Samples sample)
+		{
+			return project.tempo.toTicks(sample, project.sampleRate);
+		}
+
+		// A project sample in a track's time base.
+		int64_t inTrackBase(const Project& project, ObjectId track, time::Samples sample)
+		{
+			return time::rebase({time::TimeBase::Linear, sample}, project.trackById.at(track).timeBase, project.tempo,
+				project.sampleRate)
+				.value;
 		}
 
 		// What the segment's tilt adds to its played pitch at a fraction of its length, in semitones.
@@ -262,7 +336,8 @@ namespace gnubase::engine
 				segment.straighten >= 0.0 && segment.straighten <= 1.0 && std::abs(segment.tiltStart) <= g_mostShift &&
 				std::abs(segment.tiltEnd) <= g_mostShift && segment.anchor >= 0.0 && segment.anchor <= 1.0 &&
 				segment.straightenFrom >= 0.0 && segment.straightenFrom <= segment.straightenTo &&
-				segment.straightenTo <= 1.0 &&
+				segment.straightenTo <= 1.0 && std::abs(segment.formant) <= g_mostFormant &&
+				std::abs(segment.volume) <= g_mostVolume &&
 				std::all_of(
 					segment.curve.begin(), segment.curve.end(),
 					[](int cents) { return cents >= -most && cents <= most; });
@@ -458,11 +533,13 @@ namespace gnubase::engine
 
 	bool edited(const ClipPitchSegment& segment)
 	{
-		return segment.shift != 0.0 || curveEdited(segment);
+		return pitchPlayed(segment) || segment.volume != 0.0 || segment.muted;
 	}
 
 	bool playsPitchEdits(const Clip& clip, const AudioEvent& event)
 	{
+		if (clip.pitchBypass)
+			return false;
 		return std::any_of(clip.pitchSegments.begin(), clip.pitchSegments.end(),
 			[&event](const ClipPitchSegment& segment)
 			{ return edited(segment) && segment.start < event.offset + event.length && segment.end > event.offset; });
@@ -502,6 +579,8 @@ namespace gnubase::engine
 	std::vector<dsp::PitchPoint> withPitchEdits(
 		const Clip& clip, const std::vector<dsp::WarpPoint>& map, const std::vector<dsp::PitchPoint>& pitch)
 	{
+		if (clip.pitchBypass)
+			return pitch;
 		// What the segments add, from each point on.
 		std::vector<dsp::PitchPoint> edits;
 		const ClipPitchSegment* previous = nullptr;
@@ -509,14 +588,15 @@ namespace gnubase::engine
 		{
 			const auto start = static_cast<double>(segment.start);
 			const auto end = static_cast<double>(segment.end);
-			if (!edited(segment) || start >= map.back().source || end <= map.front().source)
+			if (!pitchPlayed(segment) || start >= map.back().source || end <= map.front().source)
 				continue;
 			const bool joined = previous != nullptr && previous->end == segment.start;
 			if (joined)
 				edits.pop_back(); // the end of the one before, which this one's start stands for
 			const auto shiftAt = [&segment](double frame) { return segment.shift + curveOffset(segment, frame); };
-			// Notes that move alike play on without a seam between them.
-			if (!joined || curveEdited(*previous) || curveEdited(segment) || previous->shift != segment.shift)
+			// Notes that move alike play on without a seam between them, unless their formants differ.
+			if (!joined || curveEdited(*previous) || curveEdited(segment) || previous->shift != segment.shift ||
+				previous->formant != segment.formant)
 				edits.push_back({dsp::warpTarget(map, start), shiftAt(start), false});
 			previous = &segment;
 			if (curveEdited(segment) && end > start)
@@ -550,9 +630,133 @@ namespace gnubase::engine
 		return both;
 	}
 
+	std::vector<dsp::FormantPoint> withFormantEdits(const Clip& clip, const std::vector<dsp::WarpPoint>& map)
+	{
+		if (clip.pitchBypass)
+			return {};
+		std::vector<std::pair<double, double>> changes; // target frame, semitones
+		for (size_t i = 0; i < clip.pitchSegments.size(); ++i)
+		{
+			const ClipPitchSegment& segment = clip.pitchSegments[i];
+			if (segment.formant == 0.0 || static_cast<double>(segment.start) >= map.back().source ||
+				static_cast<double>(segment.end) <= map.front().source)
+				continue;
+			changes.emplace_back(dsp::warpTarget(map, static_cast<double>(segment.start)), segment.formant * 0.12);
+			double after = 0.0;
+			if (i + 1 < clip.pitchSegments.size() && clip.pitchSegments[i + 1].start == segment.end &&
+				clip.pitchSegments[i + 1].formant != 0.0)
+				after = clip.pitchSegments[i + 1].formant * 0.12;
+			changes.emplace_back(dsp::warpTarget(map, static_cast<double>(segment.end)), after);
+		}
+		std::stable_sort(
+			changes.begin(), changes.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+		std::vector<dsp::FormantPoint> points;
+		for (const auto& [target, semitones] : changes)
+		{
+			if (!points.empty() && points.back().target == target)
+				points.back().semitones = semitones;
+			else
+				points.push_back({target, semitones});
+		}
+		return points;
+	}
+
+	std::vector<dsp::GainPoint> withGainEdits(
+		const Clip& clip, const std::vector<dsp::WarpPoint>& map, double sampleRate)
+	{
+		if (clip.pitchBypass)
+			return {};
+		struct Change
+		{
+			double source = 0.0;
+			double before = 1.0;
+			double after = 1.0;
+		};
+		std::vector<Change> changes;
+		const std::vector<ClipPitchSegment>& segments = clip.pitchSegments;
+		for (size_t i = 0; i < segments.size(); ++i)
+		{
+			const ClipPitchSegment& segment = segments[i];
+			if (static_cast<double>(segment.end) <= map.front().source ||
+				static_cast<double>(segment.start) >= map.back().source)
+				continue;
+			const double gain = segmentGain(segment);
+			const bool joinedBefore = i > 0 && segments[i - 1].end == segment.start;
+			const double before = joinedBefore ? segmentGain(segments[i - 1]) : 1.0;
+			if (before != gain)
+				changes.push_back({static_cast<double>(segment.start), before, gain});
+			const bool joinedAfter = i + 1 < segments.size() && segments[i + 1].start == segment.end;
+			if (!joinedAfter)
+			{
+				const double after = 1.0;
+				if (gain != after)
+					changes.push_back({static_cast<double>(segment.end), gain, after});
+			}
+		}
+		if (changes.empty())
+			return {};
+		struct Transition
+		{
+			double target = 0.0;
+			double before = 1.0;
+			double after = 1.0;
+		};
+		std::vector<Transition> transitions;
+		for (const Change& change : changes)
+		{
+			const double target = dsp::warpTarget(map, change.source);
+			if (target > map.back().target)
+				continue;
+			transitions.push_back({std::max(0.0, target), change.before, change.after});
+		}
+		if (transitions.empty())
+			return {};
+		std::sort(transitions.begin(), transitions.end(),
+			[](const Transition& a, const Transition& b) { return a.target < b.target; });
+		const double half = std::max(0.5, g_gainRampSeconds * sampleRate / 2.0);
+		std::vector<dsp::GainPoint> points;
+		for (size_t i = 0; i < transitions.size(); ++i)
+		{
+			const Transition& transition = transitions[i];
+			if (transition.target <= 0.0)
+			{
+				points.push_back({0.0, transition.after});
+				continue;
+			}
+			double ramp = half;
+			if (i > 0)
+				ramp = std::min(ramp, (transition.target - transitions[i - 1].target) / 2.0);
+			if (i + 1 < transitions.size())
+				ramp = std::min(ramp, (transitions[i + 1].target - transition.target) / 2.0);
+			ramp = std::max(0.0, ramp);
+			if (ramp == 0.0)
+			{
+				points.push_back({transition.target, transition.after});
+				continue;
+			}
+			points.push_back({transition.target - ramp, transition.before});
+			points.push_back({transition.target + ramp, transition.after});
+		}
+		return points;
+	}
+
 	dsp::StretchAlgorithm playedAlgorithm(const Clip& clip, const AudioEvent& event, dsp::StretchAlgorithm algorithm)
 	{
-		algorithm.preserveFormants = algorithm.preserveFormants || playsPitchEdits(clip, event);
+		const bool pitches = playsPitchEdits(clip, event);
+		algorithm.preserveFormants = algorithm.preserveFormants || pitches;
+		const auto shiftsFormants = [](dsp::StretchPreset preset)
+		{
+			return preset == dsp::StretchPreset::Quality || preset == dsp::StretchPreset::Efficient ||
+				preset == dsp::StretchPreset::Spectral || preset == dsp::StretchPreset::Smear;
+		};
+		if (pitches && !shiftsFormants(algorithm.preset) &&
+			std::any_of(clip.pitchSegments.begin(), clip.pitchSegments.end(),
+				[&event](const ClipPitchSegment& segment)
+				{
+					return segment.formant != 0.0 && segment.start < event.offset + event.length &&
+						segment.end > event.offset;
+				}))
+			algorithm.preset = dsp::StretchPreset::Quality;
 		return algorithm;
 	}
 
@@ -561,7 +765,8 @@ namespace gnubase::engine
 		return {{"start", segment.start}, {"end", segment.end}, {"pitch", segment.pitch},
 			{"curve", curveText(segment.curve)}, {"shift", segment.shift}, {"straighten", segment.straighten},
 			{"tiltStart", segment.tiltStart}, {"tiltEnd", segment.tiltEnd}, {"anchor", segment.anchor},
-			{"straightenFrom", segment.straightenFrom}, {"straightenTo", segment.straightenTo}};
+			{"straightenFrom", segment.straightenFrom}, {"straightenTo", segment.straightenTo},
+			{"formant", segment.formant}, {"volume", segment.volume}, {"muted", segment.muted}};
 	}
 
 	std::vector<ClipPitchSegment> pitchSegmentsFromJson(const Json& json, time::Samples length)
@@ -582,6 +787,9 @@ namespace gnubase::engine
 				segment.anchor = item.value("anchor", 0.5);
 				segment.straightenFrom = item.value("straightenFrom", 0.0);
 				segment.straightenTo = item.value("straightenTo", 1.0);
+				segment.formant = item.value("formant", 0.0);
+				segment.volume = item.value("volume", 0.0);
+				segment.muted = item.value("muted", false);
 				read.push_back(std::move(segment));
 			}
 		std::sort(read.begin(), read.end(),
@@ -593,18 +801,377 @@ namespace gnubase::engine
 		return segments;
 	}
 
+	namespace
+	{
+		// Extract MIDI (reference manual pp. 687-689): makes a MIDI part from an audio event's pitch segments, with
+		// pitch bends or note expression curves and a velocity or volume from the audio. One undo step, or the range
+		// clipboard without one.
+		Json extractMidi(ProjectModel& model, Project& project, CommandContext& context)
+		{
+			const Json& parameters = context.parameters();
+			const auto id = parameters.at("event").get<ObjectId>();
+			const auto found = project.audioEvents.find(id);
+			require(found != project.audioEvents.end(), "no audio event " + std::to_string(id));
+			const AudioEvent event = found->second;
+			const Clip& clip = project.clips.at(event.clip);
+			const std::string clipName = clip.name;
+			require(!clip.pitchSegments.empty(),
+				"clip " + std::to_string(clip.id) + " has no pitch segments: detect them first (clip.detectPitch)");
+			const std::string pitchMode = parameters.value("pitchMode", std::string("notes"));
+			const std::string volumeMode = parameters.value("volumeMode", std::string("fixed"));
+			const double bendRange = parameters.value("pitchBendRange", 2.0);
+			require(bendRange >= 1.0 && bendRange <= 24.0, "pitchBendRange must be from 1 to 24 semitones");
+			const double fixedVelocity = parameters.value("velocity", 100.0 / 127.0);
+			require(fixedVelocity >= 0.0 && fixedVelocity <= 1.0, "velocity must be from 0 to 1");
+			const int controllerNumber = parameters.value("controller", 7);
+			require(controllerNumber >= 0 && controllerNumber <= 127, "controller must be from 0 to 127");
+
+			const time::Samples eventFrom = event.offset;
+			const time::Samples eventTo = event.offset + event.length;
+			const EventSpan span = eventSpan(project, event);
+			const time::Ticks baseTick = ticksOfSample(project, span.start);
+			const time::Ticks partTicks = std::max<time::Ticks>(1, ticksOfSample(project, span.end) - baseTick);
+			const auto frameTick = [&](time::Samples frame)
+			{ return ticksOfSample(project, sampleOfEvent(project, event, frame)) - baseTick; };
+
+			struct Part
+			{
+				const ClipPitchSegment* segment = nullptr;
+				time::Samples from = 0;
+				time::Samples to = 0;
+				time::Ticks start = 0;
+				time::Ticks end = 0;
+				int pitch = 0;
+				double centre = 0.0;
+			};
+			std::vector<Part> parts;
+			for (const ClipPitchSegment& segment : clip.pitchSegments)
+			{
+				const time::Samples from = std::max(segment.start, eventFrom);
+				const time::Samples to = std::min(segment.end, eventTo);
+				if (to <= from)
+					continue;
+				const time::Ticks start = std::clamp<time::Ticks>(frameTick(from), 0, partTicks - 1);
+				const time::Ticks end = std::clamp<time::Ticks>(frameTick(to), start + 1, partTicks);
+				const double centre = segment.pitch + segment.shift;
+				parts.push_back({&segment, from, to, start, end,
+					static_cast<int>(std::clamp<long>(std::lround(centre), 0, 127)), centre});
+			}
+			require(!parts.empty(),
+				"clip " + std::to_string(clip.id) + " has no pitch segments in the event: detect them first");
+
+			const MediaFile& media = project.media.at(clip.media);
+			const double rate = media.sampleRate;
+			const bool needsAudio = volumeMode != "fixed";
+			std::vector<float> mono;
+			if (needsAudio)
+				mono = readMonoFrames(media, std::max<time::Samples>(0, eventFrom), std::min(media.length, eventTo));
+			const auto segmentAt = [&clip](time::Samples frame) -> const ClipPitchSegment*
+			{
+				const auto next = std::upper_bound(clip.pitchSegments.begin(), clip.pitchSegments.end(), frame,
+					[](time::Samples at, const ClipPitchSegment& segment) { return at < segment.start; });
+				if (next == clip.pitchSegments.begin())
+					return nullptr;
+				const ClipPitchSegment& segment = *std::prev(next);
+				return frame < segment.end ? &segment : nullptr;
+			};
+			const auto gainAt = [&](time::Samples frame)
+			{
+				const ClipPitchSegment* segment = segmentAt(frame);
+				return segment != nullptr ? segmentGain(*segment) : 1.0;
+			};
+			const auto rmsAt = [&](time::Samples frame) -> double
+			{
+				if (mono.empty())
+					return 0.0;
+				const auto window = std::max<time::Samples>(1, std::llround(0.01 * rate));
+				const time::Samples center = frame - eventFrom;
+				const auto size = static_cast<time::Samples>(mono.size());
+				const auto begin = static_cast<size_t>(std::clamp<time::Samples>(center - (window / 2), 0, size));
+				const auto end = static_cast<size_t>(std::clamp<time::Samples>(center + (window / 2), 0, size));
+				if (end <= begin)
+					return 0.0;
+				double sum = 0.0;
+				for (size_t i = begin; i < end; ++i)
+					sum += static_cast<double>(mono[i]) * static_cast<double>(mono[i]);
+				return std::sqrt(sum / static_cast<double>(end - begin)) * gainAt(frame);
+			};
+			double loudest = 0.0;
+			if (needsAudio)
+			{
+				const auto step = std::max<time::Samples>(1, std::llround(0.01 * rate));
+				for (time::Samples frame = eventFrom; frame < eventTo; frame += step)
+					loudest = std::max(loudest, rmsAt(frame));
+			}
+			if (loudest <= 0.0)
+				loudest = 1.0;
+			const auto noteLevel = [&](const Part& part)
+			{
+				if (mono.empty())
+					return 0.0;
+				const auto size = static_cast<time::Samples>(mono.size());
+				const auto begin = static_cast<size_t>(std::clamp<time::Samples>(part.from - eventFrom, 0, size));
+				const auto end = static_cast<size_t>(
+					std::clamp<time::Samples>(part.to - eventFrom, static_cast<time::Samples>(begin), size));
+				if (end <= begin)
+					return 0.0;
+				double sum = 0.0;
+				for (size_t i = begin; i < end; ++i)
+					sum += static_cast<double>(mono[i]) * static_cast<double>(mono[i]);
+				return std::sqrt(sum / static_cast<double>(end - begin)) * segmentGain(*part.segment);
+			};
+			const auto sampleFrames = [&](const Part& part, bool useCurve)
+			{
+				std::vector<time::Samples> frames{part.from};
+				const ClipPitchSegment& segment = *part.segment;
+				const time::Samples spanFrames = segment.end - segment.start;
+				if (useCurve && segment.curve.size() > 1 && spanFrames > 0)
+				{
+					for (size_t c = 0; c < segment.curve.size(); ++c)
+					{
+						const time::Samples at = segment.start +
+							static_cast<time::Samples>(std::llround(
+								static_cast<double>(spanFrames * c) / static_cast<double>(segment.curve.size() - 1)));
+						if (at > part.from && at < part.to)
+							frames.push_back(at);
+					}
+				}
+				else
+				{
+					const auto step = std::max<time::Samples>(1, std::llround(0.01 * rate));
+					for (time::Samples at = part.from + step; at < part.to; at += step)
+						frames.push_back(at);
+				}
+				if (part.to > frames.back())
+					frames.push_back(part.to);
+				std::sort(frames.begin(), frames.end());
+				frames.erase(std::unique(frames.begin(), frames.end()), frames.end());
+				return frames;
+			};
+			const auto bendValue = [bendRange](double semitones)
+			{ return std::clamp(0.5 + (semitones / (2.0 * bendRange)), 0.0, 1.0); };
+
+			double loudestNote = 0.0;
+			if (volumeMode == "dynamic")
+				for (const Part& part : parts)
+					loudestNote = std::max(loudestNote, noteLevel(part));
+
+			std::vector<Note> notes;
+			std::vector<Controller> controllers;
+			std::map<time::Ticks, double> bendCurve;
+			for (const Part& part : parts)
+			{
+				const ClipPitchSegment& segment = *part.segment;
+				Note note;
+				note.position = part.start;
+				note.length = part.end - part.start;
+				note.pitch = static_cast<uint8_t>(part.pitch);
+				double velocity = fixedVelocity;
+				if (volumeMode == "dynamic")
+				{
+					const double level = noteLevel(part);
+					velocity = loudestNote > 0.0 ? std::clamp(level / loudestNote, 1.0 / 127.0, 1.0) : 1.0 / 127.0;
+				}
+				note.velocity = static_cast<uint16_t>(std::lround(std::clamp(velocity, 0.0, 1.0) * g_maxVelocity));
+				std::map<std::pair<uint32_t, time::Ticks>, double> points;
+				const auto addPoint = [&](const std::string& typeName, time::Ticks position, double value)
+				{
+					const std::optional<uint32_t> type = expressionFromName(typeName);
+					require(type.has_value(), "no expression type " + typeName);
+					const uint32_t expression = type.value_or(0);
+					const auto [minimum, maximum] = expressionRange(expression);
+					points[{expression, std::clamp<time::Ticks>(position, 0, note.length)}] =
+						std::clamp(value, minimum, maximum);
+				};
+				if (pitchMode == "staticPitchBend")
+				{
+					Controller bend;
+					bend.position = part.start;
+					bend.type = ControllerType::PitchBend;
+					bend.value = midi::controllerFromUnit(bendValue(part.centre - part.pitch));
+					bend.curve = ControllerCurve::Step;
+					controllers.push_back(std::move(bend));
+				}
+				else if (pitchMode == "continuousPitchBend")
+				{
+					for (const time::Samples frame : sampleFrames(part, true))
+					{
+						const time::Ticks tick = std::clamp<time::Ticks>(frameTick(frame), 0, partTicks - 1);
+						bendCurve[tick] = bendValue(playedPitch(segment, static_cast<double>(frame)) - part.pitch);
+					}
+				}
+				else if (pitchMode == "noteExpressionPitchBend" || pitchMode == "noteExpressionTuning")
+				{
+					const bool tuning = pitchMode == "noteExpressionTuning";
+					const char* const type = tuning ? "tuning" : "pitchBend";
+					for (const time::Samples frame : sampleFrames(part, true))
+					{
+						const double semitones = playedPitch(segment, static_cast<double>(frame)) - part.pitch;
+						const double value = tuning ? std::clamp(semitones, -120.0, 120.0) : bendValue(semitones);
+						addPoint(type, frameTick(frame) - part.start, value);
+					}
+				}
+				if (volumeMode == "noteExpressionController" || volumeMode == "noteExpressionVolume")
+				{
+					const bool gain = volumeMode == "noteExpressionVolume";
+					const std::string type = gain ? "volume" : "cc" + std::to_string(controllerNumber);
+					for (const time::Samples frame : sampleFrames(part, false))
+						addPoint(type, frameTick(frame) - part.start, rmsAt(frame) / loudest);
+				}
+				for (const auto& [key, value] : points)
+					note.expressions.push_back({key.first, key.second, value});
+				std::stable_sort(note.expressions.begin(), note.expressions.end(),
+					[](const ExpressionPoint& a, const ExpressionPoint& b) { return a.position < b.position; });
+				notes.push_back(std::move(note));
+			}
+			if (pitchMode == "continuousPitchBend")
+				for (const auto& [tick, value] : bendCurve)
+				{
+					Controller bend;
+					bend.position = tick;
+					bend.type = ControllerType::PitchBend;
+					bend.value = midi::controllerFromUnit(value);
+					bend.curve = ControllerCurve::Ramp;
+					controllers.push_back(std::move(bend));
+				}
+			if (volumeMode == "controller")
+			{
+				std::map<time::Ticks, double> volumeCurve;
+				const auto step = std::max<time::Samples>(1, std::llround(0.01 * rate));
+				for (time::Samples frame = eventFrom; frame < eventTo; frame += step)
+				{
+					const time::Ticks tick = std::clamp<time::Ticks>(frameTick(frame), 0, partTicks - 1);
+					volumeCurve[tick] = std::clamp(rmsAt(frame) / loudest, 0.0, 1.0);
+				}
+				for (const auto& [tick, value] : volumeCurve)
+				{
+					Controller control;
+					control.position = tick;
+					control.type = ControllerType::Control;
+					control.number = static_cast<uint16_t>(controllerNumber);
+					control.value = midi::controllerFromUnit(value);
+					control.curve = ControllerCurve::Ramp;
+					controllers.push_back(std::move(control));
+				}
+			}
+			std::stable_sort(controllers.begin(), controllers.end(), [](const Controller& a, const Controller& b)
+				{ return std::tie(a.position, a.type) < std::tie(b.position, b.type); });
+
+			Json notesJson = Json::array();
+			for (const Note& note : notes)
+			{
+				Json item = {{"position", note.position}, {"length", note.length}, {"pitch", note.pitch},
+					{"velocity", note.velocity / g_maxVelocity}, {"channel", note.channel}};
+				if (!note.expressions.empty())
+				{
+					Json expressions = Json::array();
+					for (const ExpressionPoint& point : note.expressions)
+						expressions.push_back({{"type", expressionTypeName(point.type)}, {"position", point.position},
+							{"value", point.value}});
+					item["expressions"] = std::move(expressions);
+				}
+				notesJson.push_back(std::move(item));
+			}
+			Json controllersJson = Json::array();
+			for (const Controller& control : controllers)
+			{
+				Json item = {{"position", control.position}, {"type", controllerTypeName(control.type)},
+					{"channel", control.channel}, {"value", midi::controllerToUnit(control.value)}};
+				if (control.type == ControllerType::Control)
+					item["number"] = control.number;
+				if (control.curve != ControllerCurve::Step)
+					item["curve"] = controllerCurveName(control.curve);
+				controllersJson.push_back(std::move(item));
+			}
+
+			ObjectId track = parameters.value("track", ObjectId{0});
+			if (parameters.value("clipboard", false))
+			{
+				require(track == 0, "give track or clipboard, not both");
+				MidiPart part;
+				part.id = 1;
+				part.name = clipName;
+				part.position = {time::TimeBase::Musical, baseTick};
+				part.length = partTicks;
+				part.fromPitchSegments = true;
+				for (size_t i = 0; i < notes.size(); ++i)
+				{
+					notes[i].id = static_cast<ObjectId>(i) + 1;
+					part.notes[notes[i].id] = notes[i];
+				}
+				for (size_t i = 0; i < controllers.size(); ++i)
+				{
+					controllers[i].id = static_cast<ObjectId>(i) + 1;
+					part.controllers[controllers[i].id] = controllers[i];
+				}
+				RangeClipboard copied;
+				copied.start = span.start;
+				copied.end = span.end;
+				copied.startTicks = baseTick;
+				copied.endTicks = ticksOfSample(project, span.end);
+				copied.sampleRate = project.sampleRate;
+				copied.tracks = {0};
+				copied.events = true;
+				copied.midiParts = {part};
+				copied.lanes = {{0, 0}};
+				model.setRangeClipboard(std::move(copied), context);
+				context.markUnchanged();
+				return Json::object();
+			}
+			const auto run = [&model, &project, &context](const char* command, const Json& commandParameters)
+			{ return model.runEdit(command, project, commandParameters, context); };
+			if (track != 0)
+			{
+				const auto target = project.trackById.find(track);
+				require(target != project.trackById.end() &&
+						(target->second.type == TrackType::Midi || target->second.type == TrackType::Instrument),
+					"track " + std::to_string(track) + " isn't a MIDI or instrument track");
+				Json earlier = Json::array();
+				for (const auto& [each, part] : project.midiParts)
+					if (part.track == track && part.fromPitchSegments && !part.lock)
+						earlier.push_back(each);
+				if (!earlier.empty())
+					run("event.remove", {{"events", earlier}});
+			}
+			else
+			{
+				track = run("track.add", {{"type", "midi"}, {"name", clipName}}).at("track").at("id").get<ObjectId>();
+			}
+			const int64_t partStart = inTrackBase(project, track, span.start);
+			const ObjectId partId = run("midiPart.add",
+				{{"track", track}, {"position", partStart},
+					{"length", std::max<int64_t>(1, inTrackBase(project, track, span.end) - partStart)},
+					{"name", clipName}})
+										.at("part")
+										.at("id")
+										.get<ObjectId>();
+			if (!notesJson.empty())
+				run("note.add", {{"part", partId}, {"notes", notesJson}});
+			if (!controllersJson.empty())
+				run("controller.add", {{"part", partId}, {"controllers", controllersJson}});
+			MidiPart& converted = project.midiParts.at(partId);
+			converted.fromPitchSegments = true;
+			context.emit("midiPart.changed", {{"part", toJson(converted)}});
+			return Json{{"track", track}, {"part", partId}};
+		}
+	}
+
 	void registerPitchSegmentCommands(ProjectModel& model, Engine& engine, Jobs& jobs)
 	{
 		const Json integer = {{"type", "integer"}};
 		const Json number = {{"type", "number"}};
 		const Json text = {{"type", "string"}};
+		const Json boolean = {{"type", "boolean"}};
 		const Json starts = {{"type", "array"}, {"items", integer}};
 		const Json amount = {{"type", "number"}, {"minimum", 0}, {"maximum", 100}};
 		const Json fraction = {{"type", "number"}, {"minimum", 0}, {"maximum", 1}};
+		const Json formant = {{"type", "number"}, {"minimum", -g_mostFormant}, {"maximum", g_mostFormant}};
+		const Json volume = {{"type", "number"}, {"minimum", -g_mostVolume}, {"maximum", g_mostVolume}};
 		const Json segmentSchema =
 			objectSchema({{"start", integer}, {"end", integer}, {"pitch", number}, {"curve", text}, {"shift", number},
 							 {"straighten", number}, {"tiltStart", number}, {"tiltEnd", number}, {"anchor", fraction},
-							 {"straightenFrom", fraction}, {"straightenTo", fraction}},
+							 {"straightenFrom", fraction}, {"straightenTo", fraction}, {"formant", number},
+							 {"volume", number}, {"muted", boolean}},
 				{"start", "end", "pitch"});
 		const Json segmentsSchema = {{"type", "array"}, {"items", segmentSchema}};
 		const Json resultSchema = objectSchema({{"clip", integer}, {"segments", segmentsSchema}}, {"clip", "segments"});
@@ -618,7 +1185,9 @@ namespace gnubase::engine
 			"curve is taken out) and its range straightenFrom to straightenTo (fractions of the segment), tiltStart "
 			"and "
 			"tiltEnd (the semitones the curve is tilted up at its start and end, zero at anchor, its place along the "
-			"segment from 0 to 1). It plays at pitch + shift + the curve's edits.";
+			"segment from 0 to 1), formant (the percent its formants are shifted, 100 an octave up), volume (its level "
+			"in dB) and muted. It plays at pitch + shift + the curve's edits, with the formant shift and volume, or "
+			"without any of the changes while the clip's pitchBypass is on.";
 		const auto edit = [&model, &engine](const char* name, const std::string& description, Json properties,
 							  const std::vector<std::string>& required, const Json& result, const char* action,
 							  void (*change)(Project&, Clip&, const Json&))
@@ -792,6 +1361,60 @@ namespace gnubase::engine
 				}
 			});
 
+		edit("clip.setPitchSegmentFormant",
+			"Shifts the formants of pitch segments without changing their pitch or timing (Shift Formant, reference "
+			"manual pp. 684-685): percent, from -100 to 100; 0 leaves them as they are, 100 shifts them an octave up "
+			"and -100 an octave down. Adds to the clip's own formantShift. " +
+				chosenText + clipText + "Emits clip.changed. " + resultText,
+			{{"segments", starts}, {"percent", formant}}, {"percent"}, resultSchema, "Shift formant",
+			[](Project&, Clip& clip, const Json& parameters)
+			{
+				const double percent = parameters.at("percent").get<double>();
+				for (ClipPitchSegment* segment : chosen(clip, parameters))
+					segment->formant = std::clamp(percent, -g_mostFormant, g_mostFormant);
+			});
+
+		edit("clip.setPitchSegmentVolume",
+			"Changes the volume of pitch segments (Editing Volume, reference manual p. 685): volume in dB, from -24 to "
+			"24; 0 leaves it as it is. A segment plays its audio times the gain at that level. " +
+				chosenText + clipText + "Emits clip.changed. " + resultText,
+			{{"segments", starts}, {"volume", volume}}, {"volume"}, resultSchema, "Set pitch volume",
+			[](Project&, Clip& clip, const Json& parameters)
+			{
+				const double level = parameters.at("volume").get<double>();
+				for (ClipPitchSegment* segment : chosen(clip, parameters))
+					segment->volume = std::clamp(level, -g_mostVolume, g_mostVolume);
+			});
+
+		edit("clip.setPitchSegmentMute",
+			"Mutes pitch segments (reference manual p. 685): muted true silences them, false unmutes them; a muted "
+			"segment plays no volume whatever its volume is. " +
+				chosenText + clipText + "Emits clip.changed. " + resultText,
+			{{"segments", starts}, {"muted", boolean}}, {"muted"}, resultSchema, "Mute pitch",
+			[](Project&, Clip& clip, const Json& parameters)
+			{
+				const bool muted = parameters.at("muted").get<bool>();
+				for (ClipPitchSegment* segment : chosen(clip, parameters))
+					segment->muted = muted;
+			});
+
+		model.addEdit(engine,
+			{"clip.setPitchBypass", 1,
+				"Bypasses the clip's pitch, formant and volume changes (Changes Bypass, reference manual p. 660): "
+				"while bypass is true its events play the audio as it is, so that the changes can be compared "
+				"with the original; the changes stay stored and turning it off plays them again. " +
+					clipText + "Emits clip.changed. Returns the clip and bypass.",
+				objectSchema({{"clip", integer}, {"event", integer}, {"bypass", boolean}}, {"bypass"}),
+				objectSchema({{"clip", integer}, {"bypass", boolean}}, {"clip", "bypass"}), false},
+			"Bypass pitch changes",
+			[](Project& project, CommandContext& context)
+			{
+				Clip& clip = changeable(project, context.parameters());
+				clip.pitchBypass = context.parameters().at("bypass").get<bool>();
+				context.emit("clip.changed", {{"clip", toJson(project, clip)}});
+				return Json{{"clip", clip.id}, {"bypass", clip.pitchBypass}};
+			});
+
 		edit("clip.tiltPitchSegments",
 			"Tilts the pitch curves of pitch segments (Tilt, reference manual p. 680): raises or lowers the start "
 			"(edge start) or the end (edge end) of each segment's curve by semitones, pivoting at its tilt/rotate "
@@ -927,19 +1550,23 @@ namespace gnubase::engine
 
 		edit("clip.resetPitchSegments",
 			"Resets pitch segments to their audio (reference manual p. 686): what is pitch (Reset Pitch Changes), "
-			"curve (Reset Pitch Curve Changes, including tilt and rotation), warp (Reset Warp Changes: removes the "
-			"warp markers that warp the chosen segments, of all segments without segments) or all (default). " +
+			"curve (Reset Pitch Curve Changes, including tilt and rotation), formant (Reset Formant Shift Changes), "
+			"volume (Reset Volume Changes, including muting), warp (Reset Warp Changes: removes the warp markers that "
+			"warp the chosen segments, of all segments without segments) or all (default). " +
 				chosenText + clipText + "Emits clip.changed. " + resultText,
-			{{"segments", starts}, {"what", {{"type", "string"}, {"enum", {"pitch", "curve", "warp", "all"}}}}}, {},
-			resultSchema, "Reset pitch",
+			{{"segments", starts},
+				{"what", {{"type", "string"}, {"enum", {"pitch", "curve", "formant", "volume", "warp", "all"}}}}},
+			{}, resultSchema, "Reset pitch",
 			[](Project& project, Clip& clip, const Json& parameters)
 			{
 				const std::string what = parameters.value("what", std::string("all"));
 				const bool pitchChanges = what == "pitch" || what == "all";
 				const bool curveChanges = what == "curve" || what == "all";
+				const bool formantChanges = what == "formant" || what == "all";
+				const bool volumeChanges = what == "volume" || what == "all";
 				const bool warpChanges = what == "warp" || what == "all";
 				const std::vector<ClipPitchSegment*> picked = chosen(clip, parameters);
-				if (pitchChanges || curveChanges)
+				if (pitchChanges || curveChanges || formantChanges || volumeChanges)
 				{
 					for (ClipPitchSegment* segment : picked)
 					{
@@ -952,6 +1579,13 @@ namespace gnubase::engine
 							segment->tiltEnd = 0.0;
 							segment->straightenFrom = 0.0;
 							segment->straightenTo = 1.0;
+						}
+						if (formantChanges)
+							segment->formant = 0.0;
+						if (volumeChanges)
+						{
+							segment->volume = 0.0;
+							segment->muted = false;
 						}
 					}
 				}
@@ -1102,5 +1736,40 @@ namespace gnubase::engine
 				segment.end = end;
 				recalculate(segment, pieces, project.media.at(clip.media).sampleRate);
 			});
+
+		model.addEdit(engine,
+			{"clip.extractMidi", 1,
+				"Extracts MIDI from an audio event's pitch segments into a MIDI part (Extract MIDI, reference manual "
+				"pp. 687-689): notes at the nearest semitone of each segment's pitch and shift over the event's "
+				"sections. pitchMode: notes (default, notes only), staticPitchBend (a pitch bend at each note to its "
+				"segment's pitch), continuousPitchBend (pitch bends along each segment's curve), "
+				"noteExpressionPitchBend or noteExpressionTuning (those curves as each note's pitchBend or tuning "
+				"expression); pitchBendRange is 1 to 24 semitones (default 2). volumeMode: fixed (default, velocity 0 "
+				"to 1, default 100/127), dynamic (velocity from each segment's audio level), controller (a control "
+				"change curve of the audio's level, controller 0 to 127, default 7), noteExpressionController (that "
+				"controller as MIDI expression points of each note) or noteExpressionVolume (the audio's level as "
+				"each note's volume expression). Destination: track (a MIDI or instrument track, such as the first "
+				"selected, where earlier extractions are replaced), neither (a new MIDI track named after the clip) "
+				"or clipboard (the range clipboard, with no undo step and nothing returned). Emits note.added, "
+				"controller.added and midiPart.added or midiPart.changed. Returns the track and part.",
+				objectSchema({{"event", integer},
+								 {"pitchMode",
+									 {{"type", "string"},
+										 {"enum",
+											 {"notes", "staticPitchBend", "continuousPitchBend",
+												 "noteExpressionPitchBend", "noteExpressionTuning"}}}},
+								 {"pitchBendRange", {{"type", "number"}, {"minimum", 1}, {"maximum", 24}}},
+								 {"volumeMode",
+									 {{"type", "string"},
+										 {"enum",
+											 {"fixed", "dynamic", "controller", "noteExpressionController",
+												 "noteExpressionVolume"}}}},
+								 {"velocity", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
+								 {"controller", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}},
+								 {"track", integer}, {"clipboard", boolean}},
+					{"event"}),
+				objectSchema({{"track", integer}, {"part", integer}}), false},
+			"Extract MIDI",
+			[&model](Project& project, CommandContext& context) { return extractMidi(model, project, context); });
 	}
 }

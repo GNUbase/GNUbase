@@ -425,7 +425,7 @@ namespace gnubase::engine
 			"on to the others (channel.set, unless linked is false): "
 			"volume (the fader, by as much as it moved), pan (likewise), mute (the mute, solo and listen buttons), "
 			"record (record enable and monitor), eq (the equalizer's changes, by as much as they moved), dynamics (the "
-			"strip's: gate, compressor and limiter, likewise), sends (the sends' changes, on by default: the levels by "
+			"strip's modules without the equalizer, likewise), sends (the sends' changes, on by default: the levels by "
 			"as much as they moved, the rest as given; a channel that can't take one, such as a send to itself, keeps "
 			"its "
 			"own), inserts (the slots' settings, at the slot level: a change to one slot goes to the same slot of the "

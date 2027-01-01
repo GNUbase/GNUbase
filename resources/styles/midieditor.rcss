@@ -35,6 +35,23 @@
 	display: none;
 }
 
+/* The independent track loop in the key, drum and list editors' rulers (reference manual pp. 1142, 1243,
+   docs/features/midi-editors.md): a bar along the ruler's upper edge, which code places in percent of the ruler and
+   shows while the loop is on and in sight. The themes color it apart from the project's cycle. */
+.ruler-track-loop
+{
+	display: none;
+	position: absolute;
+	top: 0;
+	height: 5dp;
+	pointer-events: none;
+}
+
+.ruler-track-loop.shown
+{
+	display: block;
+}
+
 .editor-global-tracks
 {
 	flex-shrink: 0;

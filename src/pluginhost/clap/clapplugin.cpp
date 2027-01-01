@@ -120,8 +120,8 @@ namespace gnubase::pluginhost::clap
 			return result;
 		}
 
-		// Embedded editors need a frame window of the host process, which it doesn't have on Wayland so far
-		// (pluginhost/editorframes.h, #69).
+		// Whether there are embedded editors for the frame windows of the host process (pluginhost/editorframes.h):
+		// CLAP has none on Wayland.
 		bool hasFrame(plugin::WindowApi api) noexcept
 		{
 			return api != plugin::WindowApi::Wayland;

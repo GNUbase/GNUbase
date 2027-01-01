@@ -279,6 +279,15 @@ TEST_CASE("on Wayland a drag ends with the button when the compositor ignores th
 	CHECK_FALSE(f.dropped.has_value());
 }
 
+TEST_CASE("on Wayland each window has a handle by which the plugins' editors stay in front of it", "[integration]")
+{
+	Fixture f;
+	CHECK(f.until([&f] { return !f.windows.exportedHandle(f.source->id()).empty(); }));
+	CHECK(f.until([&f] { return !f.windows.exportedHandle(f.target->id()).empty(); }));
+	CHECK(f.windows.exportedHandle(f.source->id()) != f.windows.exportedHandle(f.target->id()));
+	CHECK(f.windows.exportedHandle(0).empty());
+}
+
 TEST_CASE(
 	"on KDE's compositor a pool clip dragged out of its window drops on the project window and nowhere else", "[ui]")
 {

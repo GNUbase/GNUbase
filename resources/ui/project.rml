@@ -200,6 +200,10 @@
 			<!-- The Project Root Key (reference manual p. 414, docs/features/transpose.md), which the display shows -->
 			<button id="root-key" menu="root-key-menu" data-i18n-title="toolbar.rootKey">-</button>
 		</div>
+		<!-- Open MIDI Remote Mapping Assistant (reference manual p. 64, docs/features/controller-surfaces.md) -->
+		<div data-i18n-help="help.mappingAssistant.open" help-link="controller-surfaces.md" class="toolbar-section" section="midiRemote" data-i18n-label="toolbar.section.midiRemote" default="hidden">
+			<button id="open-mapping-assistant" command="window.mappingAssistant" class="icon-only" data-i18n-title="mappingAssistant.open" onclick="gnubase.ui.command{command = 'window.mappingAssistant'}"><svg class="icon" src="../icons/general-link.svg"/></button>
+		</div>
 		<div class="spacer"/>
 		<div data-i18n-help="help.toolbarZones" help-link="docking.md" class="toolbar-section" section="zones" data-i18n-label="toolbar.section.zones">
 			<button id="show-channel-zone" type="toggle" toggle="channel" class="icon-only" data-i18n-title="toolbar.showChannel"><svg class="icon" src="../icons/layout-channel-zone.svg"/></button>
@@ -705,6 +709,8 @@
 		<menuitem data-i18n-help="help.noteExpression" help-link="note-expression.md" id="midi-note-expression-submenu"><span data-i18n="menu.midi.noteExpression">Note Expression</span>
 			<menu>
 				<menuitem command="midi.convertToNoteExpression" data-i18n="menu.midi.convertToNoteExpression">Convert to Note Expression</menuitem>
+				<menuitem command="midi.trimNoteExpression" data-i18n="menu.midi.trimNoteExpression">Trim Note Expression to Note Length</menuitem>
+				<menuitem command="midi.removeNoteExpression" data-i18n="menu.midi.removeNoteExpression">Remove Note Expression</menuitem>
 			</menu>
 		</menuitem>
 		<!-- docs/features/automation.md -->
