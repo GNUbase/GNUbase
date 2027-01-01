@@ -9,6 +9,7 @@
 
 #include "engine/analysis/analysis.h"
 #include "engine/audiofile/audiofile.h"
+#include "engine/document/chordpads.h"
 #include "engine/document/pitchsegments.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/rendersnapshot.h"
@@ -34,6 +35,8 @@ namespace gnubase::engine
 {
 	namespace
 	{
+		constexpr int g_maxVoicing = 12; // inversions either way, as a chord pad's
+
 		void require(bool condition, const std::string& message)
 		{
 			if (!condition)
@@ -126,10 +129,25 @@ namespace gnubase::engine
 			return style;
 		}
 
+		// A voicing inverted by steps, as far as its pitches stay MIDI notes.
+		std::vector<int> invertedInRange(std::vector<int> voicing, int steps)
+		{
+			const int step = steps < 0 ? -1 : 1;
+			for (; steps != 0; steps -= step)
+			{
+				std::vector<int> next = chordpads::inverted(voicing, step);
+				if (std::any_of(next.begin(), next.end(), [](int pitch) { return pitch < 0 || pitch > 127; }))
+					break;
+				voicing = std::move(next);
+			}
+			return voicing;
+		}
+
 		// A progression of chords by position in ticks, with their voicings in a style and scales: the chord track's
-		// scale events without automatic scales, otherwise the chords'.
-		Progression progressionOf(const Project& project,
-			const std::vector<std::pair<time::Ticks, std::string>>& chords, bool scaleEvents,
+		// scale events without automatic scales, otherwise the chords'. The events' own voicings (p. 1333) are
+		// inversions in the chord track's library, so another library plays without them; with Adaptive Voicings only
+		// the first chord's counts.
+		Progression progressionOf(const Project& project, const std::vector<ChordSource>& chords, bool scaleEvents,
 			const midi::VoicingStyle& style)
 		{
 			const ChordTrack& track = project.chords;
@@ -137,7 +155,7 @@ namespace gnubase::engine
 			Progression progression;
 			progression.reserve(chords.size());
 			std::vector<int> previous;
-			for (const auto& [position, text] : chords)
+			for (const auto& [position, text, voicing] : chords)
 			{
 				midi::Harmony harmony;
 				harmony.chord = midi::parseChord(text).value_or(midi::ChordSymbol());
@@ -147,6 +165,8 @@ namespace gnubase::engine
 						if (ticksOf(project, event.position) <= position)
 							harmony.scale = midi::parseScale(event.text).value_or(harmony.scale);
 				harmony.voicing = midi::voiceChord(harmony.chord, settings, previous, style);
+				if (style.library == track.voicing.library && (!track.adaptiveVoicings || previous.empty()))
+					harmony.voicing = invertedInRange(std::move(harmony.voicing), voicing);
 				if (!harmony.voicing.empty())
 					previous = harmony.voicing;
 				progression.emplace_back(position, std::move(harmony));
@@ -262,7 +282,7 @@ namespace gnubase::engine
 			std::vector<ChordSource> source;
 			source.reserve(project.chords.events.size());
 			for (const ChordEvent& event : project.chords.events)
-				source.push_back({ticksOf(project, event.position), event.text});
+				source.push_back({ticksOf(project, event.position), event.text, event.voicing});
 			return source;
 		}
 
@@ -295,7 +315,7 @@ namespace gnubase::engine
 		{
 			Json source = Json::array();
 			for (const ChordSource& chord : follow.source)
-				source.push_back({{"position", chord.position}, {"chord", chord.chord}});
+				source.push_back({{"position", chord.position}, {"chord", chord.chord}, {"voicing", chord.voicing}});
 			return {{"track", track}, {"mode", follow.mode}, {"source", source}, {"voicings", follow.voicings},
 				{"voice", midi::voiceNames().at(static_cast<size_t>(std::clamp(follow.voice, 0, 3)))},
 				{"master", follow.master}, {"liveInput", follow.liveInput}};
@@ -471,22 +491,10 @@ namespace gnubase::engine
 		}
 	}
 
-	namespace
-	{
-		std::vector<std::pair<time::Ticks, std::string>> chordTrackChords(const Project& project)
-		{
-			std::vector<std::pair<time::Ticks, std::string>> chords;
-			chords.reserve(project.chords.events.size());
-			for (const ChordEvent& event : project.chords.events)
-				chords.emplace_back(ticksOf(project, event.position), event.text);
-			return chords;
-		}
-	}
-
 	Progression chordProgression(const Project& project)
 	{
 		return progressionOf(
-			project, chordTrackChords(project), !project.chords.automaticScales, styleOf(project.chords.voicing));
+			project, chordTrackSource(project), !project.chords.automaticScales, styleOf(project.chords.voicing));
 	}
 
 	std::vector<int> chordTrackPitchClasses(const Project& project, time::Ticks at, const std::string& mode)
@@ -570,12 +578,8 @@ namespace gnubase::engine
 		m_voice = found->second.voice;
 		m_shift = project.chords.shiftChords;
 		const midi::VoicingStyle style = trackStyle(project, found->second);
-		std::vector<std::pair<time::Ticks, std::string>> source;
-		source.reserve(found->second.source.size());
-		for (const ChordSource& chord : found->second.source)
-			source.emplace_back(chord.position, chord.chord);
-		m_from = progressionOf(project, source, false, style);
-		m_to = progressionOf(project, chordTrackChords(project), !project.chords.automaticScales, style);
+		m_from = progressionOf(project, found->second.source, false, style);
+		m_to = progressionOf(project, chordTrackSource(project), !project.chords.automaticScales, style);
 	}
 
 	int ChordFollower::pitch(int pitch, time::Ticks at) const
@@ -723,7 +727,8 @@ namespace gnubase::engine
 			events.push_back({{"id", event.id}, {"position", event.position.value},
 				{"start", time::toSamples(event.position, project.tempo, project.sampleRate)}, {"chord", event.text},
 				{"scale", harmony.chord.root < 0 ? std::string() : midi::scaleName(harmony.scale)},
-				{"pitches", harmony.voicing}, {"audioEvent", fromAudio ? event.audioEvent : ObjectId{0}},
+				{"voicing", event.voicing}, {"pitches", harmony.voicing},
+				{"audioEvent", fromAudio ? event.audioEvent : ObjectId{0}},
 				{"detected", fromAudio ? event.detected : std::vector<std::string>()}});
 		}
 		Json scales = Json::array();
@@ -738,7 +743,7 @@ namespace gnubase::engine
 			{"automaticScales", chords.automaticScales}, {"follow", follow}, {"voicing", voicingJson(chords.voicing)},
 			{"shiftChords", chords.shiftChords}, {"mute", chords.mute}, {"showScales", chords.showScales},
 			{"recordEnable", chords.recordEnable}, {"audition", chords.audition},
-			{"acousticFeedback", chords.acousticFeedback}};
+			{"acousticFeedback", chords.acousticFeedback}, {"resolveDisplayConflicts", chords.resolveDisplayConflicts}};
 	}
 
 	void chordFromJson(Project& project, const Json& json)
@@ -766,6 +771,7 @@ namespace gnubase::engine
 			{
 				ChordEvent event = read(item, chordText(item.value("chord", std::string())));
 				event.audioEvent = item.value("audioEvent", ObjectId{0});
+				event.voicing = std::clamp(item.value("voicing", 0), -g_maxVoicing, g_maxVoicing);
 				for (const Json& detected : item.value("detected", Json::array()))
 					if (detected.is_string() && midi::parseChord(detected.get<std::string>()).has_value())
 						event.detected.push_back(chordText(detected.get<std::string>()));
@@ -819,6 +825,7 @@ namespace gnubase::engine
 		if (!canFollow(project, chords.audition))
 			chords.audition = 0;
 		chords.acousticFeedback = json.value("acousticFeedback", false);
+		chords.resolveDisplayConflicts = json.value("resolveDisplayConflicts", false);
 		for (const Json& item : json.value("follow", Json::array()))
 		{
 			const auto follower = item.value("track", ObjectId{0});
@@ -831,7 +838,8 @@ namespace gnubase::engine
 				continue;
 			for (const Json& chord : item.value("source", Json::array()))
 				follow.source.push_back(
-					{chord.value("position", time::Ticks{0}), chordText(chord.value("chord", std::string("X")))});
+					{chord.value("position", time::Ticks{0}), chordText(chord.value("chord", std::string("X"))),
+						std::clamp(chord.value("voicing", 0), -g_maxVoicing, g_maxVoicing)});
 			follow.voicings = known(trackVoicingNames(), item.value("voicings", std::string()), "chordTrack");
 			const std::vector<std::string>& voices = midi::voiceNames();
 			const auto voice = std::find(voices.begin(), voices.end(), item.value("voice", std::string()));
@@ -861,13 +869,15 @@ namespace gnubase::engine
 					{"automaticScales", booleanSchema}, {"follow", {{"type", "array"}}},
 					{"voicing", {{"type", "object"}}}, {"shiftChords", integerSchema}, {"mute", booleanSchema},
 					{"showScales", booleanSchema}, {"recordEnable", booleanSchema}, {"audition", integerSchema},
-					{"acousticFeedback", booleanSchema}}},
+					{"acousticFeedback", booleanSchema}, {"resolveDisplayConflicts", booleanSchema}}},
 			{"required",
 				{"track", "events", "scales", "octaveOffset", "adaptiveVoicings", "automaticScales", "follow",
-					"voicing", "shiftChords", "mute", "showScales", "recordEnable", "audition", "acousticFeedback"}}};
-		const Json eventSchema = objectSchema(
-			{{"event", idSchema}, {"position", integerSchema}, {"chord", stringSchema}, {"scale", stringSchema}},
-			{"event"});
+					"voicing", "shiftChords", "mute", "showScales", "recordEnable", "audition", "acousticFeedback",
+					"resolveDisplayConflicts"}}};
+		const Json eventSchema =
+			objectSchema({{"event", idSchema}, {"position", integerSchema}, {"chord", stringSchema},
+							 {"scale", stringSchema}, {"voicing", integerSchema}},
+				{"event"});
 		const Json partResult = {
 			{"type", "object"}, {"properties", {{"part", {{"type", "object"}}}}}, {"required", {"part"}}};
 
@@ -916,12 +926,16 @@ namespace gnubase::engine
 		add(engine,
 			{"chord.set", 1,
 				"Changes chord track events: each moves to position (in the chord track's time base) or gets a new "
-				"chord (chord events) or scale (scale events), as chord.add takes them.",
+				"chord (chord events) or scale (scale events), as chord.add takes them, or a chord event its own "
+				"voicing (reference manual p. 1333): the inversion of its voicing, -12 to 12, 0 as the voicing library "
+				"has it, each step the lowest note above the bass an octave up, or the highest an octave down. With "
+				"adaptiveVoicings (chord.setTrack) only the first chord's can change, as the others follow it.",
 				objectSchema({{"events", {{"type", "array"}, {"items", eventSchema}}}}, {"events"}), Json::object(),
 				false},
 			[](Project& project, CommandContext& context)
 			{
 				require(chordTrack(project) != nullptr, "the project has no chord track");
+				std::vector<ObjectId> voiced;
 				for (const Json& item : context.parameters().at("events"))
 				{
 					const auto [event, scale] = findEvent(project, item.at("event").get<ObjectId>());
@@ -936,7 +950,23 @@ namespace gnubase::engine
 						event->text = midi::chordName(chordFrom(item.at("chord").get<std::string>()));
 					if (item.contains("scale"))
 						event->text = scaleFrom(item.at("scale").get<std::string>());
+					if (item.contains("voicing"))
+					{
+						require(!scale, "a scale event has no voicing");
+						event->voicing = item.at("voicing").get<int>();
+						require(std::abs(event->voicing) <= g_maxVoicing, "voicing must be -12 to 12");
+						voiced.push_back(event->id);
+					}
 				}
+				// With Adaptive Voicings only the first chord's voicing can change (p. 1333).
+				const ChordEvent* first = nullptr;
+				for (const ChordEvent& event : project.chords.events)
+					if (event.text != "X" && (first == nullptr || event.position.value < first->position.value))
+						first = &event;
+				require(!project.chords.adaptiveVoicings ||
+						std::all_of(voiced.begin(), voiced.end(),
+							[first](ObjectId id) { return first != nullptr && first->id == id; }),
+					"with Adaptive Voicings only the first chord's voicing can change");
 				settle(project, context);
 				return Json::object();
 			});
@@ -973,7 +1003,8 @@ namespace gnubase::engine
 				"recordEnable: the notes that MIDI and instrument tracks record, or play while they only monitor, "
 				"during a recording become chord events, each take's over it (reference manual p. 1345); audition "
 				"(Select Track for Auditioning): a MIDI or instrument track, 0 for none; acousticFeedback: the chord "
-				"events' voicings play on it, and chord.audition plays there.",
+				"events' voicings play on it, and chord.audition plays there; resolveDisplayConflicts (Resolve Display "
+				"Conflicts, p. 166): the lane shows chord events whose names would overlap one below the other.",
 				objectSchema({{"octaveOffset", integerSchema}, {"adaptiveVoicings", booleanSchema},
 					{"automaticScales", booleanSchema},
 					{"voicing",
@@ -982,7 +1013,8 @@ namespace gnubase::engine
 							{"fattenUp", booleanSchema}, {"lowestRoot", integerSchema}, {"lowest", integerSchema},
 							{"highest", integerSchema}})},
 					{"shiftChords", integerSchema}, {"mute", booleanSchema}, {"showScales", booleanSchema},
-					{"recordEnable", booleanSchema}, {"audition", idSchema}, {"acousticFeedback", booleanSchema}}),
+					{"recordEnable", booleanSchema}, {"audition", idSchema}, {"acousticFeedback", booleanSchema},
+					{"resolveDisplayConflicts", booleanSchema}}),
 				chordResult, false},
 			[](Project& project, CommandContext& context)
 			{
@@ -1005,6 +1037,8 @@ namespace gnubase::engine
 				require(chords.audition == 0 || canFollow(project, chords.audition),
 					"the chord track auditions on a MIDI or instrument track");
 				chords.acousticFeedback = parameters.value("acousticFeedback", chords.acousticFeedback);
+				chords.resolveDisplayConflicts =
+					parameters.value("resolveDisplayConflicts", chords.resolveDisplayConflicts);
 				Json result = chordJson(project);
 				context.emit("chord.changed", result);
 				return result;
@@ -1292,12 +1326,12 @@ namespace gnubase::engine
 					{
 						if (sources.count(part) == 0)
 						{
-							std::vector<std::pair<time::Ticks, std::string>> chords;
+							std::vector<ChordSource> chords;
 							for (const ChordSource& chord :
 								detectChords(project, notesOf(project, {part}, 0), true, true))
-								chords.emplace_back(chord.position, chord.chord);
+								chords.push_back(chord);
 							if (chords.empty())
-								chords.emplace_back(0, "C");
+								chords.push_back({0, "C"});
 							sources[part] = progressionOf(project, chords, false, style);
 						}
 						const midi::Harmony* fromHarmony = harmonyAt(sources.at(part), at);
@@ -1499,11 +1533,12 @@ namespace gnubase::engine
 		add(engine,
 			{"chord.get", 1,
 				"The chord track: its id (0 for none); its chord events in timeline order (id, position in the "
-				"track's time base, start in samples, chord, scale and pitches, the chord's voicing from the lowest "
-				"up; for events made from audio, audioEvent and detected, the chords that fit best, else 0 and "
+				"track's time base, start in samples, chord, scale, voicing, its own inversion (chord.set), and "
+				"pitches, the chord's voicing from the lowest up; for events made from audio, audioEvent and detected, "
+				"the chords that fit best, else 0 and "
 				"none); its scale events (id, position, start, scale); its settings as chord.setTrack takes them; "
 				"and follow, the tracks that follow it with their mode, voice, voicings, master, liveInput and "
-				"source, the chords their notes were played over (position in ticks, chord).",
+				"source, the chords their notes were played over (position in ticks, chord, voicing).",
 				objectSchema({}), chordResult, true},
 			[](Project& project, CommandContext&) { return chordJson(project); });
 	}

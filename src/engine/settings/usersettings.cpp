@@ -2240,7 +2240,8 @@ namespace gnubase::engine::settings
 					"to Project Cursor Position), and for the transpose track transposeMute (Mute Transpose Events), "
 					"keepInOctave (Keep Transpose in Octave Range) and transposeLock (Lock), for the chord track "
 					"chordRecord (Record Enable), chordMute (Mute Chord Track), chordAudition (Select Track for "
-					"Auditioning) and showScales (Show Scales), for video tracks showThumbnails (Show Thumbnails) and "
+					"Auditioning), resolveDisplayConflicts (Resolve Display Conflicts) and showScales (Show Scales), "
+					"for video tracks showThumbnails (Show Thumbnails) and "
 					"showFrameNumbers (Show "
 					"Frame Numbers, reference manual p. 166), and for the arranger track arrangerChain (Select Active "
 					"Arranger Chain), arrangerItem (Current Item), arrangerRepeat (Current Repeat, such as 2/4), "
@@ -2261,13 +2262,13 @@ namespace gnubase::engine::settings
 												"tempoLock", "currentTempo", "tempoType", "timeFormat", "timeOffsetOn",
 												"timeOffset", "setTimeOffset", "transposeMute", "keepInOctave",
 												"transposeLock", "chordRecord", "chordMute", "chordAudition",
-												"showScales", "addPositionMarker", "addCycleMarker",
-												"activateMarkerTrack", "markerLocate", "markerCycle", "markerZoom",
-												"groupEditing", "signatureLock", "signatureOptions", "arrangerChain",
-												"arrangerItem", "arrangerRepeat", "arrangerMode", "arrangerEditor",
-												"editInPlace", "latencyCompensation", "program", "channelConfiguration",
-												"editInstrument", "instrument", "showThumbnails",
-												"showFrameNumbers"}}}}}}},
+												"resolveDisplayConflicts", "showScales", "addPositionMarker",
+												"addCycleMarker", "activateMarkerTrack", "markerLocate", "markerCycle",
+												"markerZoom", "groupEditing", "signatureLock", "signatureOptions",
+												"arrangerChain", "arrangerItem", "arrangerRepeat", "arrangerMode",
+												"arrangerEditor", "editInPlace", "latencyCompensation", "program",
+												"channelConfiguration", "editInstrument", "instrument",
+												"showThumbnails", "showFrameNumbers"}}}}}}},
 					Json{{"audio", {"mute", "solo", "record", "monitor", "read", "write", "channelConfiguration"}},
 						{"instrument",
 							{"mute", "solo", "record", "monitor", "read", "write", "editInstrument",
@@ -2283,7 +2284,9 @@ namespace gnubase::engine::settings
 						{"tempo", {"tempoTrack", "tempoLock", "currentTempo", "tempoType"}},
 						{"signature", {"signatureLock", "signatureOptions"}},
 						{"transpose", {"transposeMute", "keepInOctave", "timeBase", "transposeLock"}},
-						{"chord", {"chordRecord", "chordMute", "showScales", "timeBase", "chordAudition"}},
+						{"chord",
+							{"chordRecord", "chordMute", "resolveDisplayConflicts", "showScales", "timeBase",
+								"chordAudition"}},
 						{"arranger",
 							{"arrangerMode", "timeBase", "arrangerChain", "arrangerItem", "arrangerRepeat",
 								"arrangerEditor"}},

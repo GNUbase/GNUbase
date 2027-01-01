@@ -10,6 +10,7 @@
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/scaleassistant.h"
 #include "engine/engine.h"
+#include "engine/jobs/jobs.h"
 #include "engine/media/backup.h"
 #include "platform/audio/device.h"
 #include "platform/files.h"
@@ -629,9 +630,10 @@ namespace gnubase::engine
 		// parameter's decibels, so only for a control that shows shares of any range. Nothing for other targets.
 		std::optional<double> midiFaderPosition(const Channel& channel, const Json& named) const;
 
-		// The project's preview (reference manual pp. 132-133): project.createPreview renders it offline through the
-		// audio engine, project.save writes it into the project file and project.playPreview plays one from a file
-		// without opening its project. The audio engine wires these.
+		// The project's preview (reference manual pp. 132-133): project.createPreview renders it through the audio
+		// engine, offline, or in real time as a job's work where external hardware is on the way (AudioEngine::
+		// previewWork, empty for none; waiting: the command thread runs it), project.save writes it into the project
+		// file and project.playPreview plays one from a file without opening its project. The audio engine wires these.
 		struct PreviewPlayback
 		{
 			std::function<void(std::vector<float> samples, int channels, double sampleRate, std::string file)> play;
@@ -647,9 +649,11 @@ namespace gnubase::engine
 			m_transportState = std::move(current);
 			m_restoreTransport = std::move(restore);
 		}
-		void setPreviewRenderer(std::function<PreviewAudio(double seconds, std::optional<time::Samples> start)> render)
+		void setPreviewRenderer(std::function<PreviewAudio(double seconds, std::optional<time::Samples> start)> render,
+			std::function<Jobs::Work(double seconds, std::optional<time::Samples> start, bool waiting)> work)
 		{
 			m_renderPreview = std::move(render);
+			m_previewWork = std::move(work);
 		}
 		void setPreviewPlayback(PreviewPlayback playback) { m_previewPlayback = std::move(playback); }
 		// What the channel.latency command reports for a slot's plugin: its latency in samples and what latency
@@ -937,7 +941,7 @@ namespace gnubase::engine
 		void publishAsSaved();
 
 		struct TrackRender;
-		static Json renderInput(const Project& project, const TrackRender& render);
+		static Json renderInput(const Project& edited, const TrackRender& render);
 		void checkRenderLocks(const Project& project, const std::vector<const ProjectChange*>& changes) const;
 		static bool affectsRender(const ProjectChange& change, const TrackRender& render);
 		std::string renderAction(uint64_t token) const;
@@ -1013,6 +1017,7 @@ namespace gnubase::engine
 		// The project's preview, which project.save writes into the file; none if it has none.
 		std::optional<DawProjectPreview> m_preview;
 		std::function<PreviewAudio(double seconds, std::optional<time::Samples> start)> m_renderPreview;
+		std::function<Jobs::Work(double seconds, std::optional<time::Samples> start, bool waiting)> m_previewWork;
 		std::function<TransportState()> m_transportState;
 		std::function<void(const TransportState& state)> m_restoreTransport;
 		PreviewPlayback m_previewPlayback;
