@@ -422,17 +422,21 @@ namespace gnubase::engine
 			}
 		}
 
-		// Whether a file starts like a MIDI file: "MThd", or "RIFF" for one that a RIFF (RMID) container holds.
-		// midifile::load reads the whole file, which for a disk image or a video of many gigabytes is more than a scan
-		// can hold, so a scan looks at the first four bytes first (reference manual p. 807).
+		// Whether a file starts like a MIDI file, as midifile::read takes one: "MThd", or "RIFF" with the form type
+		// RMID. midifile::load reads the whole file, which for a disk image, a video or a SoundFont of a gigabyte or
+		// more is more than a scan can hold, so a scan looks at the first twelve bytes first (reference manual p. 807).
 		bool startsLikeMidi(const fs::path& file)
 		{
 			std::ifstream in(file, std::ios::binary);
-			char tag[4] = {};
-			if (!in.read(tag, sizeof tag))
+			char head[12] = {};
+			in.read(head, sizeof head);
+			const auto got = static_cast<size_t>(in.gcount());
+			if (got < 4) // not even a tag
 				return false;
-			const std::string_view start(tag, sizeof tag);
-			return start == "MThd" || start == "RIFF";
+			const std::string_view start(head, 4);
+			if (start == "MThd")
+				return true;
+			return start == "RIFF" && got >= 12 && std::string_view(head + 8, 4) == "RMID";
 		}
 
 		// The same as a MIDI file.

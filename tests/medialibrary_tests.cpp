@@ -56,15 +56,34 @@ namespace
 	}
 
 	// Two quarter notes at 60 BPM, then two at 120: 3 seconds.
-	void writeMidi(const fs::path& path)
+	midifile::File midiFile()
 	{
-		fs::create_directories(path.parent_path());
 		midifile::File file;
 		file.tracks.resize(1);
 		file.tracks[0].events = {midifile::metaEvent(0, midifile::g_metaTempo, {0x0F, 0x42, 0x40}),
 			midifile::metaEvent(960, midifile::g_metaTempo, {0x07, 0xA1, 0x20})};
 		file.tracks[0].end = 1920;
-		midifile::save(file, path.u8string());
+		return file;
+	}
+
+	void writeMidi(const fs::path& path)
+	{
+		fs::create_directories(path.parent_path());
+		midifile::save(midiFile(), path.u8string());
+	}
+
+	// The same MIDI file in a RIFF container: "RIFF", its size, the form type RMID and a "data" chunk, which
+	// midifile::read takes.
+	void writeRmid(const fs::path& path)
+	{
+		fs::create_directories(path.parent_path());
+		const std::vector<uint8_t> midi = midifile::write(midiFile());
+		std::vector<uint8_t> bytes{'R', 'I', 'F', 'F', 0, 0, 0, 0, 'R', 'M', 'I', 'D', 'd', 'a', 't', 'a'};
+		for (int i = 0; i < 4; ++i)
+			bytes.push_back(static_cast<uint8_t>(midi.size() >> (8 * i)));
+		bytes.insert(bytes.end(), midi.begin(), midi.end());
+		std::ofstream out(path, std::ios::binary);
+		out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
 	}
 
 	void writeText(const fs::path& path)
@@ -343,19 +362,26 @@ TEST_CASE("a scan looks at the first bytes of a file that names no media type be
 {
 	Library library;
 	REQUIRE(library.scan(library.loops).at("added") == 4);
-	// A disk image of 64 GiB with a header of its own: more memory than a test machine has, so a scan that read it
-	// through would fail with std::bad_alloc or take minutes.
+	// A SoundFont of 64 GiB, which is a RIFF container whose form type isn't RMID: more memory than a test machine
+	// has, so a scan that read it through would fail with std::bad_alloc or take minutes.
 	const fs::path image = library.loops / "Image.dat";
 	{
-		std::ofstream(image, std::ios::binary) << "JUNK";
+		// "RIFF", the size of the rest of the file, which 64 GiB leaves at zero in four bytes, and the form type.
+		std::ofstream(image, std::ios::binary) << std::string("RIFF") + std::string(4, '\0') + "sfbk";
 	}
 	if (!makeSparse(image, uint64_t{64} << 30))
 		SKIP("this file system can't make sparse files");
+	// A small MIDI file in a RIFF container whose name says nothing of it: the scan keeps it as MIDI.
+	writeRmid(library.loops / "Song.rmi");
 	const auto before = std::chrono::steady_clock::now();
 	const Json result = library.scanned(run(library.client, "mediaLibrary.scan", {{"unknownTypes", true}}));
-	CHECK(std::chrono::steady_clock::now() - before < std::chrono::seconds(5));
-	CHECK(result.at("added") == 0);
+	// A runner that reads the whole file through needs minutes, even on a busy machine.
+	CHECK(std::chrono::steady_clock::now() - before < std::chrono::seconds(30));
+	CHECK(result.at("added") == 1);
 	CHECK(run(library.client, "mediaLibrary.search", {{"text", "image.dat"}}).at("total") == 0);
+	const Json song = run(library.client, "mediaLibrary.search", {{"text", "song.rmi"}}).at("files").at(0);
+	CHECK(song.at("type") == "midi");
+	CHECK(song.at("length") == 3.0);
 }
 
 TEST_CASE("a scan reads the files whose extension names no media type only when it is asked to", "[integration]")

@@ -24,9 +24,10 @@ commands are all of it, so MCP and Lua can scan, search and tag files as the rac
   `waiting` in `job.get` and `job.list`, whose `detail` names what it waits for, says so each time until it goes on. A
   scan that runs while nothing plays goes on at once. `Engine::transportRunning` is where it looks, without a command and
   without waiting.
-- `midifile::load` reads a whole file, so a scan looks at the first four bytes of a file whose extension names no media
-  type before it: `MThd`, or `RIFF` for a MIDI file in a RIFF (RMID) container. A disk image or a video of many gigabytes
-  that lies in a scanned folder is left alone instead of filling the memory.
+- `midifile::load` reads a whole file, so a scan looks at the first twelve bytes of a file whose extension names no media
+  type before it: `MThd`, or `RIFF` with the form type `RMID`, as `midifile::read` takes a MIDI file in a RIFF container.
+  A disk image, a video or a SoundFont of a gigabyte or more that lies in a scanned folder is left alone instead of
+  filling the memory.
 - The library changes once the scan is done, in one step, through the engine-internal command `mediaLibrary.finishScan`,
   which emits `mediaLibrary.changed`. A cancelled scan changes nothing, and a folder taken out meanwhile brings no files.
 - On Windows, where the case of letters doesn't tell files apart, a file keeps the path it was first found under, however
