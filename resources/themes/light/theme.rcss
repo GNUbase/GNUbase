@@ -581,6 +581,10 @@
 		stroke-color: #8a35c4;
 		stroke-width: 2dp;
 	}
+	fadedisplay, crossfadedisplay, envelopedisplay
+	{
+		decorator: svg-ninepatch(field-normal.svg, 6 6 6 6);
+	}
 	fadedisplay[disabled] curve
 	{
 		color: #535d70;

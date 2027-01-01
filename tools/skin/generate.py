@@ -905,6 +905,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         ("part-contents", {"color": c["text"], "stroke-color": c["textMuted"],
                            "stroke-width": f"{widths['hairline']}dp"}),
         ("curve", {"stroke-color": c["accent2"], "stroke-width": f"{widths['focus']}dp"}),
+        # The curves a dialog edits lie in the frame its entry fields have (#3365).
+        ("fadedisplay, crossfadedisplay, envelopedisplay", {"decorator": skin("field-normal")}),
         # A fade display that takes no edits, as the crossfade editor's equal power mode has it (docs/features/
         # widgets.md), in the muted color.
         ("fadedisplay[disabled] curve", {"color": c["textMuted"], "stroke-color": c["textMuted"]}),
