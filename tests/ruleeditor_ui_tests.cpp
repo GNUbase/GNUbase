@@ -8,11 +8,17 @@
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
+#include "ui/markers.h"
 #include "ui/pseudolocale.h"
 #include "uiapp.h"
 
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementDocument.h>
+
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -47,7 +53,8 @@ namespace
 	// A MIDI track with a one-bar part and the notes C3, E3 and G3, in the project window.
 	struct Fixture
 	{
-		Fixture() : display(app.appUi().showProject())
+		explicit Fixture(bool pseudoLocalized = true)
+			: app{{1024, 720}, pseudoLocalized}, display(app.appUi().showProject())
 		{
 			track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
 			part = app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * g_quarter}})
@@ -141,7 +148,7 @@ namespace
 			return 0;
 		}
 
-		test::UiApp app{{1024, 720}, true};
+		test::UiApp app;
 		ui::EventDisplay& display;
 		uint64_t track = 0;
 		uint64_t part = 0;
@@ -240,5 +247,179 @@ TEST_CASE("the project rule editor has no untranslated text in pseudo mode", "[u
 	f.click("#rule-editor-save");
 	CHECK(f.app.waitUntil([&] { return f.text("#rule-editor-message") == ui::pseudoLocalize("Preset saved"); }));
 	f.audit("#rule-editor-message");
+	f.cancel();
+}
+
+namespace
+{
+	// An element of the main window's documents, for what the DOM tools don't show.
+	Rml::Element* rmlElement(test::UiApp& app, const std::string& selector)
+	{
+		Rml::Context& context = app.main().context();
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			if (Rml::Element* found = context.GetDocument(i)->QuerySelector(selector))
+				return found;
+		return nullptr;
+	}
+
+	// A drop-down list's choices, as the DOM tools have them, and whether they hold a value; the value it shows.
+	bool offers(const Json& choices, const std::string& value)
+	{
+		return std::any_of(
+			choices.begin(), choices.end(), [&value](const Json& choice) { return choice.at("value") == value; });
+	}
+
+	std::string chosen(const Json& choices)
+	{
+		for (const Json& choice : choices)
+			if (choice.at("selected").get<bool>())
+				return choice.at("value").get<std::string>();
+		return {};
+	}
+}
+
+TEST_CASE("the rule editor's position and length lines take the transport's conditions and a time base", "[ui]")
+{
+	// The conditions that need the transport (reference manual pp. 1414-1415, 1436) and the base of a position or a
+	// length (#3375) are the dialog's own, in both editors, in pseudo mode too, whose texts are longer than English.
+	Fixture f;
+	const std::string line = "#rule-editor-filter-1-";
+	// Picks a drop-down list's choice from the one it shows.
+	const auto choose = [&f](const std::string& select, const std::string& value)
+	{
+		int from = 0;
+		int to = -1;
+		const Json list = test::selectOptions(f.app, select);
+		for (size_t i = 0; i < list.size(); ++i)
+		{
+			if (list[i].at("selected").get<bool>())
+				from = static_cast<int>(i);
+			if (list[i].at("value") == value)
+				to = static_cast<int>(i);
+		}
+		REQUIRE(to >= 0);
+		f.choose(select, to - from);
+	};
+	// The longest line's last field ends inside the dialog it is in.
+	const auto fits = [&f](const std::string& last)
+	{
+		Rml::Element* field = rmlElement(f.app, last);
+		Rml::Element* dialog = rmlElement(f.app, "#rule-editor");
+		REQUIRE(field != nullptr);
+		REQUIRE(dialog != nullptr);
+		INFO(last);
+		CHECK(
+			field->GetAbsoluteLeft() + field->GetOffsetWidth() <= dialog->GetAbsoluteLeft() + dialog->GetClientWidth());
+	};
+
+	f.display.select({f.part});
+	f.open("midi-menu", "midi.ruleEditor");
+	f.click("#rule-editor-insert-filter");
+
+	// A type line has neither the base nor a condition that needs the transport.
+	CHECK(f.elements(line + "timeBase").empty());
+	CHECK(!offers(test::selectOptions(f.app, line + "condition"), "beforeCursor"));
+
+	// A position line offers both, and the base its parameters are in.
+	choose(line + "target", "position");
+	CHECK(offers(test::selectOptions(f.app, line + "condition"), "beforeCursor"));
+	CHECK(offers(test::selectOptions(f.app, line + "condition"), "exactlyMatchingCycle"));
+	CHECK(offers(test::selectOptions(f.app, line + "condition"), "insideSelectedMarker"));
+	const Json bases = test::selectOptions(f.app, line + "timeBase");
+	CHECK(bases.size() == 4);
+	CHECK(offers(bases, "ticks"));
+	CHECK(offers(bases, "seconds"));
+	CHECK(offers(bases, "samples"));
+	CHECK(offers(bases, "frames"));
+	CHECK(chosen(bases) == "ticks");
+	fits(line + "join");
+
+	// A condition that tests the transport has no parameters of its own: its fields go, the base stays.
+	choose(line + "condition", "beforeCursor");
+	CHECK(f.elements(line + "p1").empty());
+	CHECK(f.elements(line + "p2").empty());
+	CHECK(!f.elements(line + "timeBase").empty());
+	fits(line + "join");
+
+	// A length line keeps the base and the values' own conditions, as a length has no place in the project, and
+	// takes a condition the new target has.
+	choose(line + "target", "length");
+	CHECK(!offers(test::selectOptions(f.app, line + "condition"), "beforeCursor"));
+	CHECK(chosen(test::selectOptions(f.app, line + "condition")) == "equal");
+	CHECK(!f.elements(line + "p1").empty());
+	CHECK(!f.elements(line + "timeBase").empty());
+	fits(line + "join");
+	choose(line + "condition", "bigger");
+	choose(line + "target", "position");
+	CHECK(chosen(test::selectOptions(f.app, line + "condition")) == "bigger");
+	choose(line + "condition", "beforeCursor");
+	choose(line + "target", "length");
+	CHECK(chosen(test::selectOptions(f.app, line + "condition")) == "equal");
+
+	// Applying with a selected cycle marker: the notes in its zone are found, as in the project rule editor
+	// (docs/features/midi-rules.md). The notes are at 0, 480 and 840 ticks, and the marker's zone holds the first two.
+	const uint64_t markers = f.app.call("track.add", {{"type", "marker"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t marker = f.app
+								.call("marker.add",
+									{{"type", "cycle"}, {"track", markers}, {"position", 0},
+										{"end", 640 * (g_quarter / 480)}, {"name", "Verse"}})
+								.at("marker")
+								.at("id")
+								.get<uint64_t>();
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().markerLines()->markers().markers.size() == 1; }));
+	f.app.appUi().markerLines()->pick({marker});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().markerLines()->selection() == std::vector<uint64_t>{marker}; }));
+	choose(line + "target", "position");
+	choose(line + "condition", "insideSelectedMarker");
+	choose("#rule-editor-function", "select");
+	f.click("#rule-editor-apply");
+	const std::string found = pseudo("{count} events found", {{"count", "2"}});
+	CHECK(f.app.waitUntil([&] { return f.text("#rule-editor-message") == found; }));
+	f.cancel();
+
+	// The project rule editor's lines alike.
+	f.open("project-menu", "project.ruleEditor");
+	f.click("#rule-editor-insert-filter");
+	CHECK(f.elements(line + "timeBase").empty());
+	choose(line + "target", "position");
+	CHECK(offers(test::selectOptions(f.app, line + "condition"), "insideSelectedMarker"));
+	CHECK(chosen(test::selectOptions(f.app, line + "timeBase")) == "ticks");
+	fits(line + "join");
+	choose(line + "target", "length");
+	CHECK(!offers(test::selectOptions(f.app, line + "condition"), "beforeCursor"));
+	CHECK(!f.elements(line + "timeBase").empty());
+	fits(line + "join");
+	f.cancel();
+}
+
+TEST_CASE("the rule editor's longest line fits its dialog", "[ui]")
+{
+	// In the English texts: a position line has both parameters and the base, the longest line the dialog has.
+	Fixture f{false};
+	const std::string line = "#rule-editor-filter-1-";
+	const auto fits = [&f](const std::string& last)
+	{
+		Rml::Element* field = rmlElement(f.app, last);
+		Rml::Element* dialog = rmlElement(f.app, "#rule-editor");
+		REQUIRE(field != nullptr);
+		REQUIRE(dialog != nullptr);
+		INFO(last);
+		CHECK(
+			field->GetAbsoluteLeft() + field->GetOffsetWidth() <= dialog->GetAbsoluteLeft() + dialog->GetClientWidth());
+	};
+
+	f.display.select({f.part});
+	f.open("midi-menu", "midi.ruleEditor");
+	f.click("#rule-editor-insert-filter");
+	f.choose(line + "target", -5); // position, from type
+	REQUIRE(!f.elements(line + "timeBase").empty());
+	fits(line + "join");
+	f.cancel();
+
+	f.open("project-menu", "project.ruleEditor");
+	f.click("#rule-editor-insert-filter");
+	f.choose(line + "target", 2); // position, from container type
+	REQUIRE(!f.elements(line + "timeBase").empty());
+	fits(line + "join");
 	f.cancel();
 }
