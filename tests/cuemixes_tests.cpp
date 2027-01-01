@@ -854,7 +854,8 @@ TEST_CASE("a cue send switched on while its lane reads glides into the lane's le
 	// The block it starts to play in glides from the gain it had, 0, to the lane's over its 64 frames, as the static
 	// level would, so switching the send on doesn't click.
 	const double step = gain(-6.0) / 64.0;
-	checkGain(cues.output(2, 512, 512),
+	checkGain(
+		cues.output(2, 512, 512),
 		[step](size_t frame) { return frame < 64 ? step * static_cast<double>(frame + 1) : gain(-6.0); }, 512);
 	checkGain(cues.output(2, 448, 1024), gain(-6.0), 1024);
 	checkGain(cues.output(3, 448, 1024), gain(-6.0), 1024);

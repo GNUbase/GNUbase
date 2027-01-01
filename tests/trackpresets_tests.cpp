@@ -1872,8 +1872,8 @@ TEST_CASE("track archives and presets keep the fader top, and volumes come down 
 							  .get<ObjectId>();
 	run(client, "automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", 10.0}}}}});
 	// A cue send's level is a level too.
-	const ObjectId cueLane = run(client, "automationLane.add",
-		{{"track", loud.track}, {"target", {{"type", "cueSendLevel"}, {"number", 1}}}})
+	const ObjectId cueLane = run(
+		client, "automationLane.add", {{"track", loud.track}, {"target", {{"type", "cueSendLevel"}, {"number", 1}}}})
 								 .at("lane")
 								 .at("id")
 								 .get<ObjectId>();

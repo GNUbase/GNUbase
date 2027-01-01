@@ -2458,10 +2458,9 @@ namespace gnubase::engine
 				for (uint32_t frame = 0; frame < context.frames; ++frame)
 				{
 					const float level = levels[frame];
-					context.audio[c][frame] *=
-						glide ? gain + ((level - gain) * static_cast<float>(frame + 1) /
-										   static_cast<float>(context.frames))
-							  : level;
+					context.audio[c][frame] *= glide
+						? gain + ((level - gain) * static_cast<float>(frame + 1) / static_cast<float>(context.frames))
+						: level;
 				}
 			stored.store(levels[context.frames - 1], std::memory_order_relaxed);
 			m_automated = true;

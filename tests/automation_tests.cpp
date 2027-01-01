@@ -5599,9 +5599,10 @@ TEST_CASE("letting go of a cue send leaves the fader held beside it writing", "[
 {
 	OfflinePass pass;
 	run(pass.client, "cue.add", {{"format", "stereo"}, {"ports", {"Cue L", "Cue R"}}});
-	const ObjectId cue = idOf(run(pass.client, "automationLane.add",
-		{{"track", pass.track}, {"target", {{"type", "cueSendLevel"}, {"number", 1}}}, {"write", true}}),
-		"lane");
+	const ObjectId cue =
+		idOf(run(pass.client, "automationLane.add",
+				 {{"track", pass.track}, {"target", {{"type", "cueSendLevel"}, {"number", 1}}}, {"write", true}}),
+			"lane");
 	run(pass.client, "automation.set", {{"writeMode", "touch"}});
 	pass.render(64);
 	// Two controls of the channel are held: the fader and a cue send's level.
