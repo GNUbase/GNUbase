@@ -85,6 +85,14 @@ namespace gnubase::ui
 		void fillSelects(const engine::Json& modulators);
 		// The graphs that show what each modulator plays and change a Step Modulator's levels and a Shaper's nodes.
 		void fillGraphs();
+		// The editors' Snap to Grid and the Shaper's Grid Resolution, which the panel's modulators share (pp. 1053,
+		// 1055), and the tools under the graph that change them: Reverse, Shift Left and Shift Right for a Step
+		// Modulator's steps, and the Shaper's curve types.
+		void applyEditorOptions();
+		void reverseLevels(uint64_t modulator);
+		void shiftLevels(uint64_t modulator, int by);
+		void applyCurveType(uint64_t modulator, const std::string& curve);
+		std::vector<double> levelValues(uint64_t modulator, int& count) const;
 		void updateValues(const engine::Json& modulators);
 		void updateToolbar(const engine::Json& modulators);
 		// Dragging a modulator's header to another slot moves it there, its connections staying, and out of the panel
@@ -107,6 +115,8 @@ namespace gnubase::ui
 		void refused(const engine::Result& result);
 		void showMessage(const std::string& text);
 		std::string slotRml(size_t slot, const engine::Json& modulator, bool showTypes) const;
+		// The tools of a Step Modulator's or a Shaper's graphical editor, under its graph (pp. 1053, 1055).
+		std::string graphToolsRml(const std::string& type) const;
 		static std::string parameterRml(const engine::Json& modulator, const engine::Json& parameter);
 		std::string sideChainRml(const engine::Json& modulator) const;
 		std::string connectionsRml(const engine::Json& modulator) const;
@@ -178,6 +188,8 @@ namespace gnubase::ui
 		uint64_t m_dragModulator = 0; // the modulator that a drag takes to another slot or out of the panel, 0 for none
 		int m_dropSlot = -1;          // the slot that the drag would drop it on
 		bool m_presetDefault = false; // the menu's Save as Default Preset was chosen
+		bool m_snapToGrid = false;    // the editors' Snap to Grid (pp. 1053, 1055)
+		int m_gridLines = 0;          // a Shaper's Grid Resolution
 		std::map<uint64_t, std::pair<uint64_t, std::string>> m_channelTypes; // their tracks and types, by channel
 		engine::Json m_modulatorParameters = engine::Json::array();          // modulatorDestinations of m_modulators
 		engine::Json m_offered = engine::Json::array();                      // what the destinations menu lists

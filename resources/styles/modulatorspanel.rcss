@@ -185,6 +185,36 @@ modulator-graph .modulator-node
 	cursor: move;
 }
 
+/* The tools of a graphical editor, under its graph (pp. 1053, 1055): Snap to Grid for both editors, a Step
+   Modulator's Reverse and Shift Left and Shift Right, and a Shaper's Grid Resolution and its curve types. */
+.modulator-graph-tools
+{
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 2dp;
+}
+
+/* A Shaper's grid (p. 1055): a vertical line for each Grid Resolution, behind the curve and the nodes, and code gives
+   each line its left. The lines' color is still the themes' to give (#3365). */
+.modulator-grid
+{
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
+.modulator-grid-line
+{
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	width: 1dp;
+}
+
 .modulator-parameters
 {
 	display: flex;

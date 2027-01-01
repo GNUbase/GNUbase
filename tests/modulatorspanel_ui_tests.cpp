@@ -1371,3 +1371,155 @@ TEST_CASE("a modulator's waveform display shows what it plays and edits steps an
 	window.step();
 	CHECK(std::abs(middle() - 0.401) < 1e-9);
 }
+
+TEST_CASE("a Step Modulator's tools and a Shaper's grid and curve types change what its editor shows", "[ui]")
+{
+	Window window;
+	const uint64_t track = window.addTrack("audio");
+	window.select(track);
+	window.openModulators();
+	REQUIRE(window.wait([&] { return window.has("#modulators-slots .modulator-tile[data-type=step]"); }));
+	window.click("#modulators-slots .modulator-tile[data-type=step]");
+	REQUIRE(window.wait([&] { return window.modulators(track).size() == 1; }));
+	const uint64_t step = window.modulators(track).at(0).at("id").get<uint64_t>();
+	window.call("modulator.set",
+		{{"modulator", step},
+			{"parameters", {{"numberOfSteps", 4}, {"step1", 0.1}, {"step2", 0.3}, {"step3", 0.6}, {"step4", 1.0}}}});
+	const std::string graph = "#modulators-slots .modulator-graph";
+	const std::string tools = "#modulators-slots .modulator-graph-tools ";
+	REQUIRE(window.wait(
+		[&]
+		{
+			return window.has(graph) && window.elements(graph + " .modulator-node").size() == 4 &&
+				window.modulators(track).at(0).at("parameters").at("step3") == 0.6;
+		}));
+	const auto settings = [&] { return window.modulators(track).at(0).at("parameters"); };
+	const auto position = [&] { return window.call("history.get").at("position").get<int>(); };
+	// The graphical editor's tools are under the graph (pp. 1053-1054).
+	REQUIRE(window.wait([&] { return window.has(tools + "button[action=reverseSteps]"); }));
+	CHECK(window.has(tools + "button[action=shiftLeft]"));
+	CHECK(window.has(tools + "button[action=shiftRight]"));
+	CHECK(window.has(tools + "button[action=graphSnap]"));
+
+	// Reverse turns the order of the steps around, one undo step.
+	const int reversed = position();
+	window.click(tools + "button[action=reverseSteps]");
+	REQUIRE(window.wait(
+		[&]
+		{
+			const Json p = settings();
+			return p.at("step1") == 1.0 && p.at("step2") == 0.6 && p.at("step3") == 0.3 && p.at("step4") == 0.1;
+		}));
+	REQUIRE(window.wait([&] { return position() == reversed + 1; }));
+
+	// Shift Left moves the pattern one step to the left and the first step around to the last, and Shift Right back.
+	window.click(tools + "button[action=shiftLeft]");
+	REQUIRE(window.wait(
+		[&]
+		{
+			const Json p = settings();
+			return p.at("step1") == 0.6 && p.at("step2") == 0.3 && p.at("step3") == 0.1 && p.at("step4") == 1.0;
+		}));
+	window.click(tools + "button[action=shiftRight]");
+	REQUIRE(window.wait(
+		[&]
+		{
+			const Json p = settings();
+			return p.at("step1") == 1.0 && p.at("step2") == 0.6 && p.at("step3") == 0.3 && p.at("step4") == 0.1;
+		}));
+
+	// A press sets a step's level, and with Snap to Grid it comes in twelfths of the range (p. 1053).
+	const auto at = [&](double across, double up)
+	{
+		const Json box = window.elements(graph).at(0).at("box");
+		const double width = box.at("width").get<double>();
+		const double height = box.at("height").get<double>();
+		REQUIRE(height >= 24.0);
+		return ui::Point{static_cast<int>(std::lround(box.at("x").get<double>() + (across * width))),
+			static_cast<int>(std::lround(box.at("y").get<double>() + ((1.0 - up) * height)))};
+	};
+	const auto press = [&](ui::Point point, int count, const std::vector<std::string>& modifiers = {})
+	{
+		window.app.ui().click(std::nullopt, {"", 0, point}, ui::MouseButton::Left, count, modifiers);
+		window.step();
+	};
+	const auto level = [&] { return settings().at("step1").get<double>(); };
+	const std::string snap = tools + "button[action=graphSnap]";
+	window.click(snap);
+	REQUIRE(window.wait([&] { return window.hasClass(snap, "checked"); }));
+	press(at(0.125, 0.55), 1);
+	REQUIRE(window.wait(
+		[&]
+		{
+			const double value = level() * 12.0;
+			return std::abs(value - std::round(value)) < 1e-9;
+		}));
+	CHECK(level() > 0.45);
+	CHECK(level() < 0.65);
+
+	// Without Snap to Grid the level is the one the mouse is at, and a drag moves it by as much.
+	window.click(snap);
+	REQUIRE(window.wait([&] { return !window.hasClass(snap, "checked"); }));
+	press(at(0.125, 0.55), 1);
+	REQUIRE(window.wait(
+		[&]
+		{
+			const double value = level() * 12.0;
+			return std::abs(value - std::round(value)) > 0.2;
+		}));
+	// A symmetric ramp, which Shift-Alt-drag draws, comes back at the other end of the sequence (p. 1054).
+	window.app.ui().press(std::nullopt, {"", 0, at(0.125, 0.25)}, ui::MouseButton::Left, {"alt", "shift"});
+	window.step();
+	window.app.ui().move(std::nullopt, {"", 0, at(0.375, 0.75)}, {"alt", "shift"});
+	window.step();
+	window.app.ui().release(std::nullopt, {"", 0, at(0.375, 0.75)}, ui::MouseButton::Left, {"alt", "shift"});
+	window.step();
+	REQUIRE(window.wait(
+		[&]
+		{
+			const Json p = settings();
+			return std::abs(p.at("step1").get<double>() - 0.25) < 0.05 &&
+				std::abs(p.at("step2").get<double>() - 0.75) < 0.05 &&
+				std::abs(p.at("step3").get<double>() - 0.75) < 0.05 &&
+				std::abs(p.at("step4").get<double>() - 0.25) < 0.05;
+		}));
+
+	// A Shaper's Grid Resolution draws that many lines over its envelope, and Snap to Grid puts a node that a double
+	// click adds on one of them (p. 1055).
+	window.call("modulator.remove", {{"modulator", step}});
+	window.call("modulator.add",
+		{{"track", track}, {"type", "shaper"},
+			{"nodes", Json::array({{{"position", 0.0}, {"value", 0.0}}, {{"position", 1.0}, {"value", 0.0}}})}});
+	REQUIRE(window.wait(
+		[&]
+		{
+			return window.elements(graph + " .modulator-node").size() == 2 &&
+				window.has(tools + "button[data-curve=adsr]");
+		}));
+	CHECK(window.elements(graph + " .modulator-grid-line").empty());
+	const std::string resolution = tools + "valuefield[action=gridResolution]";
+	REQUIRE(window.wait([&] { return window.has(resolution); }));
+	window.app.ui().click(std::nullopt, {resolution, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	window.key("Mod+A");
+	window.type("4");
+	window.key("Enter");
+	REQUIRE(window.wait([&] { return window.elements(graph + " .modulator-grid-line").size() == 4; }));
+	const auto nodes = [&] { return window.modulators(track).at(0).at("nodes"); };
+	// Snap to Grid puts the node that a double click adds on one of those lines.
+	window.click(snap);
+	REQUIRE(window.wait([&] { return window.hasClass(snap, "checked"); }));
+	press(at(0.62, 0.5), 2);
+	REQUIRE(window.wait([&] { return nodes().size() == 3; }));
+	CHECK(std::abs(nodes().at(1).at("position").get<double>() - 0.6) < 1e-9);
+
+	// A curve type puts a shape of the manual's into the envelope, which its nodes then shape further.
+	window.click(tools + "button[data-curve=adsr]");
+	REQUIRE(window.wait([&] { return nodes().size() == 5; }));
+	CHECK(std::abs(nodes().at(1).at("position").get<double>() - 0.1) < 1e-9);
+	CHECK(nodes().at(1).at("value") == 1.0);
+	CHECK(nodes().at(4).at("value") == 0.0);
+	window.click(tools + "button[data-curve=flat]");
+	REQUIRE(window.wait([&] { return nodes().size() == 2; }));
+	CHECK(nodes().at(0).at("value") == 0.5);
+	CHECK(nodes().at(1).at("value") == 0.5);
+}

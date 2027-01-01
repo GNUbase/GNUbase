@@ -56,6 +56,12 @@ namespace gnubase::ui
 				parent.AppendChild(Rml::Factory::InstanceElement(&parent, "curve", "curve", attributes)));
 		}
 
+		// A level as Snap to Grid takes it: in twelfths of the range, as the manual says (p. 1053).
+		double snapToTwelfth(double value)
+		{
+			return std::round(std::clamp(value, 0.0, 1.0) * 12.0) / 12.0;
+		}
+
 		Json nodesJson(const std::vector<engine::ModulatorNode>& nodes)
 		{
 			Json list = Json::array();
@@ -67,6 +73,8 @@ namespace gnubase::ui
 
 	ModulatorGraph::ModulatorGraph(const Rml::String& tag) : Rml::Element(tag)
 	{
+		// The grid comes first, so that it stays behind the curve and the nodes.
+		m_grid = widgets::appendPart(*this, "modulator-grid");
 		m_curve = appendCurve(*this, "wave");
 		for (const Rml::EventId id : g_events)
 			AddEventListener(id, &m_listener);
@@ -78,6 +86,31 @@ namespace gnubase::ui
 			RemoveEventListener(id, &m_listener);
 		if (m_gesture != 0) // it went in the middle of a drag
 			EngineBinding::gestureEnded(m_gesture);
+	}
+
+	void ModulatorGraph::setSnapToGrid(bool on)
+	{
+		m_snapToGrid = on;
+	}
+
+	void ModulatorGraph::setGridLines(int lines)
+	{
+		m_gridLines = std::clamp(lines, 0, 16);
+		showGrid();
+	}
+
+	double ModulatorGraph::snapLevel(double value) const
+	{
+		return m_snapToGrid ? snapToTwelfth(value) : std::clamp(value, 0.0, 1.0);
+	}
+
+	double ModulatorGraph::snapAcross(double across) const
+	{
+		// A node that Snap to Grid adds goes on one of the lines; dragging still puts nodes in between them (p. 1055).
+		if (!m_snapToGrid || m_gridLines <= 0)
+			return across;
+		const auto parts = static_cast<double>(m_gridLines + 1);
+		return std::round(across * parts) / parts;
 	}
 
 	void ModulatorGraph::setModulator(const engine::Json& modulator, Change change)
@@ -132,6 +165,25 @@ namespace gnubase::ui
 		if (m_curve != nullptr)
 			m_curve->setPoints(curvePoints());
 		showNodes();
+		showGrid();
+	}
+
+	void ModulatorGraph::showGrid()
+	{
+		// The Shaper's Grid Resolution: that many vertical lines over the envelope, and none elsewhere (p. 1055).
+		const size_t count = m_type == "shaper" ? static_cast<size_t>(std::max(m_gridLines, 0)) : 0;
+		while (m_gridShown.size() > count)
+		{
+			if (Rml::Element* element = m_gridShown.back().get())
+				if (Rml::Element* parent = element->GetParentNode())
+					parent->RemoveChild(element);
+			m_gridShown.pop_back();
+		}
+		while (m_gridShown.size() < count)
+			m_gridShown.push_back(widgets::appendPart(*m_grid, "modulator-grid-line")->GetObserverPtr());
+		for (size_t i = 0; i < count; ++i)
+			if (Rml::Element* element = m_gridShown.at(i).get())
+				element->SetProperty("left", percent(static_cast<double>(i + 1) / static_cast<double>(count + 1)));
 	}
 
 	std::vector<CurvePoint> ModulatorGraph::curvePoints() const
@@ -343,9 +395,11 @@ namespace gnubase::ui
 			}
 			if (held(event, "alt_key"))
 			{
-				// Alt-drag draws a line over the steps it crosses.
+				// Alt-drag draws a line over the steps it crosses, and Shift-Alt-drag a line that comes back at the
+				// other end of the sequence, which makes the ramps there symmetric (p. 1054).
 				m_rampFrom = step;
-				m_rampLevel = m_press.y;
+				m_rampSymmetric = held(event, "shift_key");
+				m_rampLevel = snapLevel(m_press.y);
 				setLevel(step, m_press.y);
 				return;
 			}
@@ -389,7 +443,7 @@ namespace gnubase::ui
 		{
 			if (m_rampFrom)
 			{
-				rampTo(*m_rampFrom, m_rampLevel, stepAt(at.x), at.y);
+				rampTo(*m_rampFrom, m_rampLevel, stepAt(at.x), snapLevel(at.y));
 				return;
 			}
 			if (held(event, "shift_key"))
@@ -445,7 +499,7 @@ namespace gnubase::ui
 			letGo();
 			return;
 		}
-		addNode(at.x, at.y);
+		addNode(snapAcross(at.x), at.y);
 		letGo();
 	}
 
@@ -454,6 +508,7 @@ namespace gnubase::ui
 		m_grabbed.reset();
 		m_segment = false;
 		m_rampFrom.reset();
+		m_rampSymmetric = false;
 		if (const int gesture = std::exchange(m_gesture, 0); gesture != 0)
 			EngineBinding::gestureEnded(gesture);
 	}
@@ -469,7 +524,7 @@ namespace gnubase::ui
 
 	void ModulatorGraph::setLevel(size_t step, double value)
 	{
-		value = std::clamp(value, 0.0, 1.0);
+		value = snapLevel(value);
 		if (step >= m_levels.size() || m_levels.at(step) == value)
 			return;
 		m_levels.at(step) = value;
@@ -512,20 +567,28 @@ namespace gnubase::ui
 		const size_t high = std::max(fromStep, toStep);
 		const double lowLevel = fromStep <= toStep ? fromLevel : toLevel;
 		const double highLevel = fromStep <= toStep ? toLevel : fromLevel;
+		// The ramp's own levels first, so that a symmetric ramp's mirror writes them where the two cross.
+		const auto ramped = [&](size_t step)
+		{
+			// Ramp and mouse on one step: it takes the mouse's level, which is both ends of the line then.
+			const double part = high == low ? 1.0 : static_cast<double>(step - low) / static_cast<double>(high - low);
+			return snapLevel(lowLevel + ((highLevel - lowLevel) * part));
+		};
+		std::vector<double> values = m_pressLevels;
+		if (m_rampSymmetric)
+			for (size_t step = low; step <= high && step < values.size(); ++step)
+			{
+				const size_t mirrored = values.size() - 1 - step;
+				values.at(mirrored) = ramped(step);
+			}
+		for (size_t step = low; step <= high && step < values.size(); ++step)
+			// The steps that the ramp no longer crosses go back to the levels the press found.
+			values.at(step) = ramped(step);
 		for (size_t step = 0; step < m_levels.size(); ++step)
 		{
-			// The steps that the ramp no longer crosses go back to the levels the press found.
-			double value = m_pressLevels.at(step);
-			if (step >= low && step <= high)
-			{
-				// Ramp and mouse on one step: it takes the mouse's level, which is both ends of the line then.
-				const double part =
-					high == low ? 1.0 : static_cast<double>(step - low) / static_cast<double>(high - low);
-				value = std::clamp(lowLevel + ((highLevel - lowLevel) * part), 0.0, 1.0);
-			}
-			if (value == m_levels.at(step))
+			if (values.at(step) == m_levels.at(step))
 				continue;
-			m_levels.at(step) = value;
+			m_levels.at(step) = values.at(step);
 			m_changed.at(step) = true;
 		}
 		showNodes();

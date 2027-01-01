@@ -28,12 +28,13 @@ namespace gnubase::ui
 	// moves it, and what changes goes to the change the graph was given as the parameters of modulator.set, one
 	// gesture for a press and its drag, which goes from the levels it found. The modifiers are the manual's: for a
 	// step, Ctrl/Cmd-click resets it to 0 and Shift-Ctrl/Cmd-click resets all of them, Shift-drag moves all of them by
-	// as much, and Alt-drag draws a ramp over the steps it crosses; for a shaper, a double click adds a node, or on a
-	// node deletes it, Shift makes a drag finer, Ctrl/Cmd keeps it to the time axis and Alt to the level axis, a drag
-	// between two nodes bends their segment, and Ctrl/Cmd-click on the segment makes it straight again. A Step
-	// Modulator's steps are drawn with the ramps that Slope and Slope Amount give them (p. 1053). Its steps and a
-	// Shaper's envelope are drawn without the phase the engine plays them with, so that the nodes and the steps are
-	// where the curve is, and a drag shows before the engine answers.
+	// as much, and Alt-drag draws a ramp over the steps it crosses, or a symmetric one that comes back at the other
+	// end of the sequence with Shift held as well; for a shaper, a double click adds a node, or on a node deletes it,
+	// Shift makes a drag finer, Ctrl/Cmd keeps it to the time axis and Alt to the level axis, a drag between two nodes
+	// bends their segment, and Ctrl/Cmd-click on the segment makes it straight again. A Step Modulator's steps are
+	// drawn with the ramps that Slope and Slope Amount give them (p. 1053). Its steps and a Shaper's envelope are drawn
+	// without the phase the engine plays them with, so that the nodes and the steps are where the curve is, and a drag
+	// shows before the engine answers.
 	class ModulatorGraph final : public Rml::Element
 	{
 	public:
@@ -47,6 +48,13 @@ namespace gnubase::ui
 		ModulatorGraph(ModulatorGraph&&) = delete;
 		ModulatorGraph& operator=(ModulatorGraph&&) = delete;
 
+		// Snap to Grid (pp. 1053, 1055): a Step Modulator's levels come in twelfths, and a node that a double click
+		// adds goes on one of the grid's lines. The lines are the Shaper's Grid Resolution, drawn over the envelope;
+		// 0 draws none. The panel's editors share both, as the manual's waveform displays share their time frame.
+		void setSnapToGrid(bool on);
+		void setGridLines(int lines);
+		bool snapToGrid() const { return m_snapToGrid; }
+		int gridLines() const { return m_gridLines; }
 		// Shows a modulator as modulator.list has it, with what changes it. What a press and its drag change stays
 		// theirs until they let go, so that what comes back meanwhile doesn't take the node from under the mouse.
 		void setModulator(const engine::Json& modulator, Change change);
@@ -58,6 +66,8 @@ namespace gnubase::ui
 		uint64_t modulator() const { return m_modulator; }
 		// The elements of the nodes it draws, one per step or node.
 		const std::vector<Rml::ObserverPtr<Rml::Element>>& nodes() const { return m_nodesShown; }
+		// The lines of a Shaper's grid, one per Grid Resolution.
+		const std::vector<Rml::ObserverPtr<Rml::Element>>& gridLinesShown() const { return m_gridShown; }
 
 	private:
 		void listen(Rml::Event& event);
@@ -69,6 +79,11 @@ namespace gnubase::ui
 		// The curve: what the engine says the modulator plays, or, for the two editors, their own steps and nodes.
 		std::vector<CurvePoint> curvePoints() const;
 		void showNodes();
+		// The Shaper's grid: as many lines as the Grid Resolution says, and none elsewhere.
+		void showGrid();
+		// A level as Snap to Grid takes it: a twelfth of the range, and a position on one of the grid's lines.
+		double snapLevel(double value) const;
+		double snapAcross(double across) const;
 		// Where the mouse is: 0 to 1 from the left edge and from the bottom.
 		Rml::Vector2<double> position(const Rml::Event& event);
 		// The shaper's node that a press there takes, the segment after a node that it takes, and the step it is on.
@@ -105,10 +120,15 @@ namespace gnubase::ui
 		double m_slopeAmount = 0.0;                          // how much of a step a ramp takes
 		std::vector<engine::ModulatorNode> m_nodes;          // the shaper's
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_nodesShown;
+		std::vector<Rml::ObserverPtr<Rml::Element>> m_gridShown;
+		Rml::Element* m_grid = nullptr; // where the shaper's grid lines sit
+		bool m_snapToGrid = false;
+		int m_gridLines = 0;
 		Curve* m_curve = nullptr;
 		std::optional<size_t> m_grabbed;  // the step or the node the mouse holds
 		bool m_segment = false;           // the press took the segment after the grabbed node
 		std::optional<size_t> m_rampFrom; // Alt-drag: the step it started at
+		bool m_rampSymmetric = false;     // Shift-Alt-drag: the ramp comes back at the other end of the sequence
 		double m_rampLevel = 0.0;
 		double m_pressCurve = 0.0;    // the curve the segment had at the press
 		double m_moveBy = 0.0;        // Shift-drag: how far the press has moved the steps so far

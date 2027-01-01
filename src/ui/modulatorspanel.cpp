@@ -855,7 +855,8 @@ namespace gnubase::ui
 				encode(m_strings.text("modulators.functions")) +
 				R"(</button></div>)"
 				R"(<modulator-graph class="modulator-graph" title=")" +
-				encode(m_strings.text(graphTipId(type))) + R"("/>)" + R"(<div class="modulator-parameters">)";
+				encode(m_strings.text(graphTipId(type))) + R"("/>)" + graphToolsRml(type) +
+				R"(<div class="modulator-parameters">)";
 			if (info != nullptr)
 				for (const Json& parameter : info->at("parameters"))
 					rml += parameterRml(modulator, parameter);
@@ -896,6 +897,120 @@ namespace gnubase::ui
 						return tag == "input" || tag == "valuefield" || tag == "select";
 					}
 		return false;
+	}
+
+	// The tools of a Step Modulator's or a Shaper's graphical editor, under its graph (pp. 1053, 1055): Snap to Grid
+	// for both, Reverse and Shift Left and Shift Right for the steps, and the Shaper's Grid Resolution and curve types.
+	std::string ModulatorsPanel::graphToolsRml(const std::string& type) const
+	{
+		std::string rml = R"(<div class="modulator-graph-tools">)";
+		if (type == "step")
+		{
+			// A Step Modulator's Reverse and its Shift Left and Shift Right (p. 1053).
+			const auto tool = [&](const char* action, const char* text, const char* tip)
+			{
+				rml += R"(<button action=")" + std::string(action) + R"(" title=")" +
+					encode(m_strings.text(std::string("modulators.") + tip)) + R"(">)";
+				rml += encode(m_strings.text(std::string("modulators.") + text)) + R"(</button>)";
+			};
+			tool("reverseSteps", "reverse", "reverseTip");
+			tool("shiftLeft", "shiftLeft", "shiftLeftTip");
+			tool("shiftRight", "shiftRight", "shiftRightTip");
+		}
+		rml += R"(<button type="toggle" action="graphSnap" title=")" +
+			encode(m_strings.text("modulators.snapToGridTip")) + R"(")" + (m_snapToGrid ? R"( checked="")" : "") + ">" +
+			encode(m_strings.text("modulators.snapToGrid")) + R"(</button>)";
+		if (type == "shaper")
+		{
+			rml += R"(<valuefield action="gridResolution" min="0" max="16" step="1" decimals="0" value=")" +
+				std::to_string(m_gridLines) + R"(" title=")" + encode(m_strings.text("modulators.gridResolutionTip")) +
+				R"("/>)";
+			// The curve types replace the envelope with a shape of their own, which its nodes shape further (p. 1055).
+			for (const char* curve : {"adsr", "rampDown", "rampUp", "ducker", "swell", "sweep", "bowl", "flat"})
+			{
+				rml += R"(<button class="curve-type" action="curveType" data-curve=")" + std::string(curve) +
+					R"(" title=")" + encode(m_strings.text("modulators.curveTypeTip")) + R"(">)";
+				rml += encode(m_strings.text(std::string("modulators.curve.") + curve)) + R"(</button>)";
+			}
+		}
+		return rml + R"(</div>)";
+	}
+
+	// A Step Modulator's steps as modulator.list has them, and its Number of Steps.
+	std::vector<double> ModulatorsPanel::levelValues(uint64_t modulator, int& count) const
+	{
+		count = 0;
+		std::vector<double> levels;
+		const Json* shown = modulatorById(modulator);
+		if (shown == nullptr)
+			return levels;
+		const Json& parameters = shown->at("parameters");
+		count = std::clamp(static_cast<int>(std::lround(parameters.value("numberOfSteps", 16.0))), 1, 32);
+		for (int step = 0; step < count; ++step)
+			levels.push_back(std::clamp(parameters.value("step" + std::to_string(step + 1), 0.0), 0.0, 1.0));
+		return levels;
+	}
+
+	void ModulatorsPanel::reverseLevels(uint64_t modulator)
+	{
+		// Reverse turns the order of the steps around (p. 1053), one undo step.
+		int count = 0;
+		const std::vector<double> levels = levelValues(modulator, count);
+		if (levels.empty())
+			return;
+		Json parameters = Json::object();
+		for (int step = 0; step < count; ++step)
+			parameters["step" + std::to_string(step + 1)] = levels.at(static_cast<size_t>(count - 1 - step));
+		send("modulator.set", {{"modulator", modulator}, {"parameters", std::move(parameters)}});
+	}
+
+	void ModulatorsPanel::shiftLevels(uint64_t modulator, int by)
+	{
+		// Shift Left and Shift Right move the pattern by one step, and around at its ends (p. 1053).
+		int count = 0;
+		const std::vector<double> levels = levelValues(modulator, count);
+		if (levels.empty())
+			return;
+		Json parameters = Json::object();
+		for (int step = 0; step < count; ++step)
+			parameters["step" + std::to_string(step + 1)] =
+				levels.at(static_cast<size_t>(((step - by) % count + count) % count));
+		send("modulator.set", {{"modulator", modulator}, {"parameters", std::move(parameters)}});
+	}
+
+	void ModulatorsPanel::applyCurveType(uint64_t modulator, const std::string& curve)
+	{
+		// The curve types put a shape of the manual's into the envelope, which its nodes then shape further (p. 1055).
+		// The first and the last node stay at the ends of the cycle, their levels linked, so a shape that a loop
+		// cannot hold comes back to its first level at the last node.
+		const auto nodes = [](std::initializer_list<std::array<double, 3>> points)
+		{
+			Json list = Json::array();
+			for (const std::array<double, 3>& point : points)
+				list.push_back({{"position", point.at(0)}, {"value", point.at(1)}, {"curve", point.at(2)}});
+			return list;
+		};
+		Json shape;
+		if (curve == "adsr")
+			shape = nodes({{0.0, 0.0, 0.0}, {0.1, 1.0, 0.0}, {0.35, 0.7, 0.0}, {0.75, 0.7, 0.0}, {1.0, 0.0, 0.0}});
+		else if (curve == "rampDown")
+			shape = nodes({{0.0, 1.0, 0.0}, {0.98, 0.0, 0.0}, {1.0, 1.0, 0.0}});
+		else if (curve == "rampUp")
+			shape = nodes({{0.0, 0.0, 0.0}, {0.98, 1.0, 0.0}, {1.0, 0.0, 0.0}});
+		else if (curve == "ducker")
+			shape = nodes({{0.0, 1.0, 0.0}, {0.05, 1.0, 0.0}, {0.2, 0.0, 0.0}, {0.6, 0.0, 0.0}, {0.8, 1.0, 0.0},
+				{1.0, 1.0, 0.0}});
+		else if (curve == "swell")
+			shape = nodes({{0.0, 0.0, -0.5}, {0.5, 1.0, -0.5}, {1.0, 0.0, 0.0}});
+		else if (curve == "sweep")
+			shape = nodes({{0.0, 0.0, 0.0}, {0.75, 1.0, 0.0}, {1.0, 0.0, 0.0}});
+		else if (curve == "bowl")
+			shape = nodes({{0.0, 1.0, 0.0}, {0.5, 0.0, 0.0}, {1.0, 1.0, 0.0}});
+		else if (curve == "flat")
+			shape = nodes({{0.0, 0.5, 0.0}, {1.0, 0.5, 0.0}});
+		if (shape.empty())
+			return;
+		send("modulator.set", {{"modulator", modulator}, {"nodes", std::move(shape)}});
 	}
 
 	// What the slots contain: each modulator's id with its connections' and side-chain sources' ids.
@@ -1031,6 +1146,8 @@ namespace gnubase::ui
 			const Json* modulator = modulatorById(id);
 			if (modulator == nullptr)
 				continue;
+			graph->setSnapToGrid(m_snapToGrid);
+			graph->setGridLines(m_gridLines);
 			graph->setModulator(*modulator,
 				[this, id, alive = std::weak_ptr<bool>(m_alive)](const engine::Json& parameters, int gesture)
 				{
@@ -1043,6 +1160,20 @@ namespace gnubase::ui
 						"undo.changeModulatorParameter", "modulator.set", std::move(command));
 				});
 		}
+	}
+
+	void ModulatorsPanel::applyEditorOptions()
+	{
+		if (!m_slots)
+			return;
+		Rml::ElementList graphs;
+		m_slots->QuerySelectorAll(graphs, "modulator-graph");
+		for (Rml::Element* element : graphs)
+			if (auto* graph = dynamic_cast<ModulatorGraph*>(element))
+			{
+				graph->setSnapToGrid(m_snapToGrid);
+				graph->setGridLines(m_gridLines);
+			}
 	}
 
 	void ModulatorsPanel::updateValues(const Json& modulators)
@@ -1638,6 +1769,23 @@ namespace gnubase::ui
 		{
 			send("modulator.remove", {{"modulator", m_menuFor}});
 		}
+		else if (name == "reverseSteps" || name == "shiftLeft" || name == "shiftRight")
+		{
+			if (name == "reverseSteps")
+				reverseLevels(modulator);
+			else
+				shiftLevels(modulator, name == "shiftLeft" ? -1 : 1);
+		}
+		else if (name == "graphSnap")
+		{
+			// The button checks itself after the click, so what it shows now is the state before it.
+			m_snapToGrid = !target.HasAttribute("checked");
+			applyEditorOptions();
+		}
+		else if (name == "curveType")
+		{
+			applyCurveType(modulator, target.GetAttribute<Rml::String>("data-curve", ""));
+		}
 		else if (name == "read" || name == "write")
 		{
 			switchAutomation(target);
@@ -1853,6 +2001,13 @@ namespace gnubase::ui
 					"undo.changeModulatorParameter", "modulator.set",
 					{{"modulator", modulator}, {"parameters", {{key, value}}}});
 			}
+		}
+		else if (name == "gridResolution")
+		{
+			// A Shaper's Grid Resolution: the lines that the envelope's nodes snap to (p. 1055).
+			const auto lines = static_cast<int>(std::lround(event.GetParameter<double>("value", 0.0)));
+			m_gridLines = std::clamp(lines, 0, 16);
+			applyEditorOptions();
 		}
 		else if (name == "presetName")
 		{

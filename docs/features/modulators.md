@@ -171,14 +171,24 @@ height inside a slot whose contents are taller than the slot. What it changes go
 and its drag one undo step.
 
 A Step Modulator's steps are a click away from a level and a drag away from another, Ctrl/Cmd-click resets a step to 0,
-Shift-Ctrl/Cmd-click resets all of them, Shift-drag moves all of them by as much, and Alt-drag draws a ramp over the
-steps it crosses, one step taking the mouse's level (p. 1054). The curve also draws the ramps that Slope and Slope
-Amount give the steps as the engine plays them: a step starts at the level of the step before it and reaches its own
-over the first Slope Amount of it, where Slope says that its edge rises or falls, and at once otherwise. A press changes
-nothing with Shift, and a press and its drag go from the levels they found: a step that was clipped at 0 or 1 gets its
-difference back when the drag returns, a ramp drawn back gives the steps it no longer crosses their levels again, and
-every level the gesture changed goes to the engine with each step of it, since `EngineBinding::sendStep` keeps only the
-newer one.
+Shift-Ctrl/Cmd-click resets all of them, Shift-drag moves all of them by as much, Alt-drag draws a ramp over the steps
+it crosses, one step taking the mouse's level, and Shift-Alt-drag draws a ramp that comes back at the other end of the
+sequence, so that the ramps at its beginning and its end are symmetric (p. 1054). The curve also draws the ramps that
+Slope and Slope Amount give the steps as the engine plays them: a step starts at the level of the step before it and
+reaches its own over the first Slope Amount of it, where Slope says that its edge rises or falls, and at once otherwise.
+A press changes nothing with Shift, and a press and its drag go from the levels they found: a step that was clipped at 0
+or 1 gets its difference back when the drag returns, a ramp drawn back gives the steps it no longer crosses their levels
+again, and every level the gesture changed goes to the engine with each step of it, since `EngineBinding::sendStep`
+keeps only the newer one.
+
+Under the graph sit the tools of the two editors (pp. 1053-1055). Snap to Grid, which both have, gives a step's level in
+twelfths of the range and puts a node that a double click adds on one of the Shaper's grid lines; a node that is dragged
+still goes in between them. A Step Modulator's Reverse turns the order of the steps around, and Shift Left and Shift
+Right move the pattern by one step, the first around to the last and the last around to the first. A Shaper's Grid
+Resolution is the number of vertical lines over its envelope, 0 for none, and its curve type buttons (ADSR, Ramp Down,
+Ramp Up, Ducker, Swell, Sweep, Bowl and Flat) put that shape into the envelope as nodes, which its nodes and segments
+shape further. Each of these is one `modulator.set` and one undo step. The panel's modulators share Snap to Grid and the
+Grid Resolution, as the manual's waveform displays share their time frame; they stay in the panel, not in the project.
 
 A Shaper's nodes are dragged, a double click adds one or, on a node, deletes it, a drag on the curve bends the segment
 there, Shift makes a drag finer, Ctrl/Cmd keeps it to the time axis and Alt to the level axis (pp. 1055-1056). A segment
@@ -186,7 +196,9 @@ bends by its own rise as a curve point's handle does in the event display, so a 
 goes, and a level segment has no rise to bend. Ctrl/Cmd-click on the curve makes the segment straight again, and lets
 the segment go: the mouse's first movement, however small, would bend it again. A node keeps a small gap to the ones
 beside it, which the engine needs to tell them apart, and stays where it is while they are closer than that; the first
-and the last node keep the ends of the cycle with their levels linked.
+and the last node keep the ends of the cycle with their levels linked. The lines of Grid Resolution are drawn behind the
+curve and the nodes (`.modulator-grid-line`), and their color is still the themes' to give: no style sheet colors them
+yet.
 
 Its Functions menu has Remove, Replace by
 (removes it with its settings and connections and adds one of the type in its place, one undo step), Duplicate, Move to
@@ -242,16 +254,17 @@ chosen or learned.
 
 ## Not yet
 
-- The scripted modulator, which needs Lua kept off the audio thread.
+-   The scripted modulator (pp. 1063-1064), which has its own ticket,
+  [GNUbase/GNUbase#3421](https://github.com/GNUbase/GNUbase/issues/3421) and waits for the decision how Lua stays off
+  the audio thread.
 
 - Automation of the modulators' own parameters.
 
 - What the modulation adds and its possible range around a connection's value (p. 1067), which needs what a modulator
   plays while it plays; the waveform display has what it plays over a cycle, not a chosen time frame.
 
-- A Step Modulator's Snap to Grid, Reverse and Shift Left and Shift Right buttons (pp. 1053-1054), its symmetric ramps at
-  the beginning and the end, which a Shift-Alt-drag would draw, and a Shaper's curve type buttons and its snap to grid
-  (p. 1055).
+- The time frame that a click in a waveform display chooses for all of them (pp. 1054-1056): a waveform display still
+  shows one cycle of its modulator's speed, four for Random.
 
 - The modulator slots of the inspector and the mixer (p. 1068).
 
@@ -282,12 +295,13 @@ and a render of an envelope follower side-chained from another track are in `tes
 `tests/modulatorspanel_ui_tests.cpp` drives the Modulators tab and its A/B controls, drags a modulator to another slot
 with its connections and out of the panel, which removes it, and steps a control panel through its type's presets and
 loads one from its browser, whose event received indicator it lights from the MIDI activity of its own instrument
-track's channel and of the MIDI track that triggers it and lets go out, the
-waveform display that sets a
-Step Modulator's levels, one undo step a press and its drag, and resets them, draws a ramp and moves all of them, the
-ramps that Slope and Slope Amount give the steps, and adds and deletes a Shaper's nodes, bends a falling segment upwards,
-straightens a segment and drags a node onto its neighbour,
-and learn mode on the channel strip's sections, and `tests/modulation_ui_tests.cpp` the parameters' context menus, the modulators' control panels and
+track's channel and of the MIDI track that triggers it and lets go out, the waveform display that sets a Step
+Modulator's levels, one undo step a press and its drag, and resets them, draws a ramp and moves all of them, the ramps
+that Slope and Slope Amount give the steps, and adds and deletes a Shaper's nodes, bends a falling segment upwards,
+straightens a segment and drags a node onto its neighbour, Reverse, Shift Left and Shift Right, Snap to Grid on both
+editors and a symmetric ramp, a Shaper's Grid Resolution, and its curve types, and learn mode on the channel strip's
+sections, and `tests/modulation_ui_tests.cpp`
+the parameters' context menus, the modulators' control panels and
 the connections on control panels, including choosing another destination from the list or by learning it, and a list
 that follows inserts added or removed while it is open. `tests/pluginpresets_tests.cpp` checks that presets, copied
 settings and FX chain presets of hosted and built-in effects and hosted instruments keep a moved parameter's own value,
