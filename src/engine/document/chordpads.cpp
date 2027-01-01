@@ -441,14 +441,20 @@ namespace gnubase::engine
 		}
 
 		// The inversion of a pad's basic voicing that its current voicing is, for a pad with adaptive voicing whose
-		// voicing changes by hand.
+		// voicing changes by hand. Only the notes above the bass count: an adaptive voicing keeps its bass note where
+		// inverted moves it down to stay the lowest.
 		int inversionOf(const ChordPads& pads, const midi::ChordSymbol& chord, const std::vector<int>& voicing)
 		{
 			const std::vector<int> basic = playerVoicing(pads, chord);
+			if (basic.empty() || voicing.empty())
+				return 0;
 			const auto upper = static_cast<int>(basic.size()) - 1;
 			for (int steps = -2 * upper; steps <= 2 * upper; ++steps)
-				if (chordpads::inverted(basic, steps) == voicing)
+			{
+				const std::vector<int> inversion = chordpads::inverted(basic, steps);
+				if (std::equal(inversion.begin() + 1, inversion.end(), voicing.begin() + 1, voicing.end()))
 					return steps;
+			}
 			return 0;
 		}
 

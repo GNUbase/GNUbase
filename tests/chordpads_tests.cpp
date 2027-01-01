@@ -295,6 +295,27 @@ TEST_CASE("chord pads hold chords with voicings and change with the pad modifier
 	CHECK(redone.at("pads")[3].at("chord") == "C");
 }
 
+TEST_CASE("Previous and Next Voicing step on from the inversion an adaptive pad plays", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	// The pad's pitches after a voicing step from its adaptive voicing, which it has again afterwards.
+	const auto stepped = [&client](int index, int voicing)
+	{
+		run(client, "chordPads.modify", {{"pads", {index}}, {"voicing", voicing}});
+		const auto pitches = pad(client, index).at("pitches").get<std::vector<int>>();
+		run(client, "chordPads.setPad", {{"pad", index}, {"adaptive", true}});
+		return pitches;
+	};
+
+	// Nearest to C, the upper notes of Bdim come down to its bass note, which stays (#3372).
+	run(client, "chordPads.setPad", {{"pad", 0}, {"reference", true}});
+	REQUIRE(pad(client, 6).at("chord") == "Bdim");
+	REQUIRE(pad(client, 6).at("pitches") == std::vector<int>{59, 59, 62, 65});
+	CHECK(stepped(6, 1) == std::vector<int>{59, 62, 65, 71});
+	CHECK(stepped(6, -1) == std::vector<int>{47, 53, 59, 62});
+}
+
 TEST_CASE("the root key, presets and the chord track's chords fill the pads", "[unit]")
 {
 	Engine engine;
