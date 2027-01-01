@@ -759,6 +759,8 @@
 		<menuitem command="track.disableSelected" data-i18n="menu.trackList.disableSelected">Disable Selected Tracks</menuitem>
 		<menuitem command="track.enableSelected" data-i18n="menu.trackList.enableSelected">Enable Selected Tracks</menuitem>
 		<menuitem command="track.freezeSelectedSettings" data-i18n="menu.trackList.freezeSelected">Freeze/Unfreeze Selected Tracks</menuitem>
+		<!-- Recordings of the selected audio tracks (reference manual p. 343, docs/features/recording.md) -->
+		<menuitem command="track.setRecordFolderSelected" data-i18n="menu.trackList.setRecordFolder">Set Record Folder...</menuitem>
 		<menuseparator/>
 		<!-- The tempo track (reference manual p. 1450) -->
 		<menuitem command="tempo.selectAll" data-i18n="menu.trackList.selectAllEvents">Select All Events</menuitem>

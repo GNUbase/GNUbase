@@ -870,6 +870,28 @@ namespace gnubase::ui
 				}
 				transaction(m_strings.text(enabled ? "undo.enableTracks" : "undo.disableTracks"), std::move(commands));
 			};
+		// Set Record Folder (reference manual p. 343): one folder for all selected audio tracks.
+		m_actions["track.setRecordFolderSelected"] = [this]
+		{
+			std::vector<uint64_t> tracks = selection();
+			tracks.erase(std::remove_if(tracks.begin(), tracks.end(),
+							 [this](uint64_t track) { return m_tracks[m_index.at(track)].type != "audio"; }),
+				tracks.end());
+			if (tracks.empty() || !m_chooseFolder)
+				return;
+			m_chooseFolder(m_strings.text("fileDialog.recordFolder"),
+				[this, tracks, list = m_root](const std::string& folder)
+				{
+					if (!list)
+						return; // the project window is gone
+					Json commands = Json::array();
+					for (const uint64_t track : tracks)
+						if (m_index.count(track) != 0) // removed while the dialog was open
+							commands.push_back({{"command", "track.set"},
+								{"parameters", {{"track", track}, {"recordFolder", folder}}}});
+					transaction(m_strings.text("undo.setRecordFolder"), std::move(commands));
+				});
+		};
 		// Folder tracks (docs/features/folder-tracks.md, reference manual pp. 222-225).
 		for (const bool on : {false, true})
 		{
@@ -4155,7 +4177,7 @@ namespace gnubase::ui
 			m_chooseFolder)
 		{
 			Rml::Element* field = m_renderDialog->GetElementById("render-folder");
-			m_chooseFolder(
+			m_chooseFolder(m_strings.text("fileDialog.filePath"),
 				[field = field != nullptr ? field->GetObserverPtr() : Rml::ObserverPtr<Rml::Element>()](
 					const std::string& folder)
 				{

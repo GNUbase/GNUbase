@@ -18,6 +18,7 @@ modified and aren't saved, and a new or loaded project closes the editors.
 | `editor.get` | The view: `open`, `parts`, `activePart`, `activeTrack`, `editingMode`, `editable`, `keepContents`, `globalTracks`, `content` (`key`, `list` ([list-editor.md](list-editor.md)), `drum` ([drum-editor.md](drum-editor.md)), `pattern` ([pattern-editor.md](pattern-editor.md)) or `audioPart`), the key editor's selection and step and MIDI input ([key-editor.md](key-editor.md)), `controllerSelection`, the selected controller events of the list editor and the controller lanes ([controller-lanes.md](controller-lanes.md)), the audio part editor's `eventSelection` ([audio-part-editor.md](audio-part-editor.md)), `soloEditor` and `soloEditorMode` (below), `recordInEditor` (Record in Editor, [midi-recording.md](midi-recording.md)), and `timeFormat`, the editor's ruler time format (below) | |
 | `editor.open` | Opens the editor with MIDI parts or audio parts, such as those selected in the project window; `activePart`, by default the first | pp. 692, 1189 |
 | `editor.set` | Changes an open editor's parts and active part or track, and any editor's editing mode, Keep Editor Contents, global tracks and ruler time format | pp. 1142-1156 |
+| `editor.suspend` | Pauses Solo Editor and Record in Editor of the MIDI editors, as Follow Focus does | p. 1595 |
 | `editor.close` | Closes it: no parts, Keep Editor Contents off | p. 1153 |
 
 Each emits `editor.changed` with the view, and so does a change of the project that changes an open editor's parts,
@@ -56,7 +57,8 @@ selected audio event, or a new or loaded project (#625), for clients that follow
   editors solo their parts together. The views give `Project::soloParts`, which every render snapshot takes, so notes
   held as it goes on play to their own ends, as those of a part that is removed do. The tracks' solo states stay as
   they are, it is no undo step and the project stays as saved; renders in place and freezes don't follow it, mixdowns
-  of every range and with every Effects choice do ([mixdown.md](mixdown.md), #3073). Closing the editor ends the solo.
+  of every range and with every Effects choice do ([mixdown.md](mixdown.md), #3073). Closing the editor ends the solo,
+  and it can pause while the project window has the focus (`editor.suspend`, [midi-recording.md](midi-recording.md)).
 - **Independent Track Loop** (pp. 700-701, 1142, #719): with the view's `trackLoop` on, the events that its parts have
   from `trackLoopStart` to `trackLoopEnd`, in project ticks, play again and again from the loop's start on, while the
   other parts, also on the same track, play as usual; what the parts have before the loop plays once, what they have

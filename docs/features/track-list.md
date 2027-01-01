@@ -323,7 +323,8 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   and the selection: the new project's tracks can have the old ones' ids.
 - **Track handling** (pp. 213, 219): Project > Remove Selected Tracks, Remove Empty Tracks, Duplicate Tracks, and in
   the context menu also Disable and Enable Selected Tracks (`track.removeSelected`, `track.removeEmpty`,
-  `track.duplicateSelected`, `track.disableSelected`, `track.enableSelected`), each one undo step: Remove Empty
+  `track.duplicateSelected`, `track.disableSelected`, `track.enableSelected`) and Set Record Folder
+  (`track.setRecordFolderSelected`, for the selected audio tracks, [recording.md](recording.md)), each one undo step: Remove Empty
   Tracks is the engine command `track.removeEmpty` (#630), which the menus and key commands run like any engine
   command, the others are UI commands that send a `history.transaction`.
   The engine finds the empty tracks in its current project, so a Lua script or MCP client gets the same result without

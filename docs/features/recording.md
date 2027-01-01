@@ -101,6 +101,14 @@ transport's record state and the record mode setting.
   that was never closed), `tests/recording_tests.cpp` (formats, the Broadcast Wave chunk and the time reference, the
   text of Wave and AIFF files, a full file that goes on in the next one, `audio.waveOver4GB` `split`, the lanes and
   regions of a cut lap; `detail::setFileSizeLimit` lowers the 4 GB for them).
+- **Record folders per track** (p. 343, #3373). Set Record Folder in the track list's context menu
+  (`track.setRecordFolderSelected`) asks for a folder in the OS's dialog and sets it for all selected audio tracks, one
+  undo step: `track.set` with `recordFolder`, empty for the project's folder. A folder inside the project's folder is
+  kept relative to it (`Audio/Speech`), so it goes along when the project is saved elsewhere or moved; another one is
+  kept as it is (`ProjectModel::recordFolder`). It is made when a recording needs it. If that fails, or the file can't be
+  created there, as on a drive that isn't connected, `recording.failed` says so and the track records into the project's
+  folder, so that the take isn't lost. Names are free per folder. Files in folders outside the project stay there when it
+  is saved, as imported ones do. Tests: `tests/recording_tests.cpp`, `tests/tracklist_tests.cpp`.
 - **Takes.** A file holds everything recorded from the start of the recording to its end. Each run of consecutive
   project positions is a take: a cycle lap, or what was recorded between punching in and out (`transport.record` with
   `record: false` or a punch out at the punch out position ends a recording, and recording again or a punch in at the
@@ -185,7 +193,8 @@ transport's record state and the record mode setting.
 - **Remaining record time** (#104, p. 356). `recording.remainingTime` divides the space available on the disk of the
   record folder (the nearest folder above it that exists, while it doesn't yet) by what the tracks that would record
   write a second: the project's sample rate times the record bit depth's bytes times their channels, uncompressed,
-  so a FLAC recording lasts longer. It is null while no track would record (record-enabled, enabled, with an input
+  so a FLAC recording lasts longer. With record folders per track (#3373) it is the time of the disk that is full first:
+  the folders on one disk (`DiskSpace::Disk::id`) fill it together (`firstFull`). It is null while no track would record (record-enabled, enabled, with an input
   bus). The disk is measured on a thread of its own (`DiskSpace`, #645), so a slow or unreachable record folder, such
   as one on a network drive, doesn't hold up the engine's commands: the command starts a measurement and answers
   with the folder's last one at once; only while the folder has none yet does it wait a quarter of a second for it,
@@ -209,8 +218,7 @@ transport's record state and the record mode setting.
 
 ## Not yet
 
-Record folders per track (p. 343); moving undone recordings' files to the pool's trash; with record folders per track, the remaining
-record time of the fullest disk (p. 356).
+Moving undone recordings' files to the pool's trash.
 
 ## Checks
 
