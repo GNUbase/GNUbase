@@ -164,19 +164,18 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   and the channel control keeps its style sheet's. The settings dialog's `#output-width` has it.
 - **Track colors** (#1314). Code gives a track's `.track-color` strip its color as `background-color` and, only
   while the track has one, the attribute `color`; the themes do the rest. An Alt-click on the row left of the name
-  opens the Choose Track Color pane for the track ([colors.md](colors.md)). The default theme, after the mockup
-  (`art/mockups/main-window.webp`), draws the strip as a 5 dp bar at the row's left edge, tints a folder's row in its
-  color and lights the selected row in its track's color with an outline in it: the strip stretches across the row, and
+  opens the Choose Track Color pane for the track ([colors.md](colors.md)). The themes
+  draw the strip as a short 4 dp bar at the row's left (#3365), tint a folder's row in its
+  color and light the selected row in its track's color with an outline in it: the strip stretches across the row, and
   a nine-patch skin in the row's color (`track-row-folder`, `track-row-selected`, and `track-row-folder-hover` and
   `track-row-selected-hover` under the mouse) lets the color through. A selected folder row takes the selected row's
   skin. The strip is positioned, so it paints over the row's background; the name, its field, the versions arrow and the
   controls are positioned too and come after it, so they paint over it, and the folder's toggle, which comes before it,
   is lifted with `z-index: 0.5`, below the `z-index: 1` RmlUi gives the controls' select boxes, so an open drop-down
   list lies above the toggle. No row is a stacking context of its own: one would keep a drop-down list in the controls
-  under the rows below it. A track without a color keeps the theme's selection. The default theme's names are medium
-  weight, its row buttons are compact at 20 × 18 dp, and Record Enable's icon is in the record color while it is off, on
-  audio tracks and on the chord track's Record Enable too. The other themes keep the 4 dp strip and the larger row
-  buttons.
+  under the rows below it. A track without a color keeps the theme's selection. Names are medium
+  weight, the row buttons are compact at 20 × 18 dp, and Record Enable's icon is in the record color while it is off, on
+  audio tracks and on the chord track's Record Enable too.
 - **Rows and lanes.** The event display has a lane per track that isn't hidden, each as high as its track
   (`EventDisplay::trackHeight`, `g_trackHeight` (40 dp) until set, 20 to 400 dp, times vertical zoom), and tells the
   track list when its lanes or view change (`onLayout`). The list sets each row's height from its lane and moves the
@@ -224,17 +223,18 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   track controls settings dialog doesn't list and keeps as `ui.trackControls` has it. The tempo track's controls are
   `tempoTrack`, Activate Tempo Track (`project.set` `tempoTrackActive`), `tempoLock`, Lock (`track.set` `lock`),
   `currentTempo`, Current Tempo, a text field with the tempo at the project cursor, following it during playback, that
-  takes a tempo typed with Enter, and `tempoType`, Type of New Tempo Points, a drop-down list for `editing.tempoType`
-  ([tempo-track.md](tempo-track.md)); ruler tracks have `timeFormat`, `timeOffsetOn`, `timeOffset` and `setTimeOffset`
+  takes a tempo typed with Enter, `tempoType`, Type of New Tempo Points, a drop-down list for `editing.tempoType`, and
+  `tempoLowerLimit` and `tempoUpperLimit`, Visible Tempo Lower and Upper Limit (`tempo.setLimits`,
+  [tempo-track.md](tempo-track.md)); ruler tracks have `timeFormat`, `timeOffsetOn`, `timeOffset` and `setTimeOffset`
   ([ruler-tracks.md](ruler-tracks.md)), video tracks `mute`, `lock`, `showThumbnails` (Show Thumbnails) and
   `showFrameNumbers` (Show Frame Numbers, p. 166, [video.md](video.md)), and marker tracks `addPositionMarker`,
   `addCycleMarker`, `activateMarkerTrack`, `markerLocate`, `markerCycle` and `markerZoom` ([markers.md](markers.md)).
   The defaults: mute, solo, record, monitor, read and write on audio tracks; the same and latency compensation on
   instrument and MIDI tracks, with Edit Instrument on instrument tracks; mute, solo, read and write on group and effect
   tracks; mute, solo, read and group editing on folder tracks (one with a group channel can add write and trim); all
-  four on the tempo track; all four on ruler tracks; all six on marker tracks; mute, lock, showThumbnails and
-  showFrameNumbers on video tracks. A track a freeze locks has Record Enable and Monitor disabled, also a MIDI track
-  that plays into a frozen instrument track (p. 220, [render-in-place.md](render-in-place.md)).
+  but the visible tempo limits on the tempo track; all four on ruler tracks; all six on marker tracks; mute, lock,
+  showThumbnails and showFrameNumbers on video tracks. A track a freeze locks has Record Enable and Monitor disabled,
+  also a MIDI track that plays into a frozen instrument track (p. 220, [render-in-place.md](render-in-place.md)).
 - **Lock** (pp. 171-180, 192). `lock` protects the events of audio, instrument and MIDI tracks from editing, and shows on
   group and effect tracks too: a click sends `track.set` `lock`, `.checked` while on. The track controls settings dialog
   offers it; it isn't a default ([track-lock.md](track-lock.md)).
@@ -534,12 +534,12 @@ events refresh the choices, without adding project reads on level changes. The c
   back being folded in the list, also when the list took the engine's layout meanwhile; Write Automation on a track and
   its automation tracks enabled, writing, writing only plugin parameters, a click while it writes punching out and
   keeping write on, enabling it turning reading on for the track's existing lanes, and Write Automation left out of a
-  folder's default controls but addable to a folder with a group channel (#122); and the default theme's rows in their
+  folder's default controls but addable to a folder with a group channel (#122); and the rows in their
   tracks' colors (the golden image `track-list-rows`), at dp ratios 1 and 2, a row's MIDI Channel list open over the
   rows below it for the mouse, including a folder row's toggle under an open list, the hover skins on colored folder and
-  selected rows and a selected folder row's selected skin, the compact row buttons in the default theme, the strip back
-  to a bar when the selected track's color is removed, and the 4 dp strip in the other themes and the default theme's
-  look again after switching back. A Ctrl-click on the tempo track's controls area width resets it to the engine's
+  selected rows and a selected folder row's selected skin, the compact row buttons, the strip back
+  to a bar when the selected track's color is removed, and the same look in the other themes. A Ctrl-click on the tempo
+  track's controls area width resets it to the engine's
   default from `settings.list`, not a copy in the dialog. Trim Automation is opt-in, sends `track.set` `trimAutomation`,
   follows another client's change and is left out of folders without a group channel and of video tracks (#122).
 - `tests/tracklist_tests.cpp`: Select Channel/Track on Solo (`ui.selectOnSolo`) selects a track on a click on its S

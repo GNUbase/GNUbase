@@ -239,6 +239,14 @@
 			if item then setClass(item, "checked", allowed) end
 		end
 
+		-- User Interface Scaling, which the setting keeps per plugin: 1 for one it leaves out.
+		local function scaling(st, value)
+			local scale = st.plugin ~= nil and type(value) == "table" and value[st.plugin] or 1
+			for _, item in ipairs(st.document:QuerySelectorAll(".plugin-header-scale")) do
+				setClass(item, "checked", tonumber(item:GetAttribute("scale")) == scale)
+			end
+		end
+
 		-- Whether two lists, of side-chain sources or of parameters as the events have them, are the same: such a
 		-- change is what makes the side-chain routing or the preset's name read again.
 		local function sameItems(a, b, fields)
@@ -401,6 +409,12 @@
 			call(st, gnubase.plugin.setAllowWindowResize, {slot = st.slot, allow = not st.allowWindowResize})
 		end
 
+		function PluginEditorHeader.scale(document, element)
+			local st = state(document)
+			if not st or st.slot == nil then return end
+			call(st, gnubase.plugin.setEditorScale, {slot = st.slot, scale = tonumber(element:GetAttribute("scale"))})
+		end
+
 		function PluginEditorHeader.genericEditor(document)
 			local st = state(document)
 			if not st or st.slot == nil or (not st.instrument and st.track == nil) then return end
@@ -491,6 +505,7 @@
 					if values["plugins.allowWindowResize"] ~= nil then
 						allowResize(st, values["plugins.allowWindowResize"])
 					end
+					if values["plugins.editorScale"] ~= nil then scaling(st, values["plugins.editorScale"]) end
 				elseif event.name == "job.finished" then
 					local job = data.job or {}
 					if st.jobs[job.id] then
@@ -513,6 +528,8 @@
 			lanes(st)
 			local okSetting, setting = pcall(gnubase.settings.get, {key = "plugins.allowWindowResize"})
 			allowResize(st, okSetting and setting.value or nil)
+			local okScale, scale = pcall(gnubase.settings.get, {key = "plugins.editorScale"})
+			scaling(st, okScale and scale.value or nil)
 			refreshPresets(st)
 			for _, name in ipairs(events) do gnubase.on(name, st.follow) end
 		end
@@ -576,6 +593,16 @@
 		<menuitem id="plugin-header-sidechain-menu" class="hidden" onclick="PluginEditorHeader.toggleSideChain(document)"
 			data-i18n="pluginHeader.sideChainToggle"/>
 		<menuseparator/>
+		<menuitem id="plugin-header-scaling"><span data-i18n="pluginHeader.scaling"/>
+			<menu>
+				<menuitem class="plugin-header-scale" scale="0.75" onclick="PluginEditorHeader.scale(document, element)">75%</menuitem>
+				<menuitem class="plugin-header-scale" scale="1" onclick="PluginEditorHeader.scale(document, element)">100%</menuitem>
+				<menuitem class="plugin-header-scale" scale="1.25" onclick="PluginEditorHeader.scale(document, element)">125%</menuitem>
+				<menuitem class="plugin-header-scale" scale="1.5" onclick="PluginEditorHeader.scale(document, element)">150%</menuitem>
+				<menuitem class="plugin-header-scale" scale="1.75" onclick="PluginEditorHeader.scale(document, element)">175%</menuitem>
+				<menuitem class="plugin-header-scale" scale="2" onclick="PluginEditorHeader.scale(document, element)">200%</menuitem>
+			</menu>
+		</menuitem>
 		<menuitem id="plugin-header-allow-resize" onclick="PluginEditorHeader.allowResize(document)"
 			data-i18n="pluginHeader.allowResize"/>
 		<menuitem id="plugin-header-generic-editor" class="plugin-header-generic-editor"

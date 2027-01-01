@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "platform/minimizednotice.h"
 #include "ui/windowsystem.h"
 
 #include <cstdint>
@@ -165,5 +166,8 @@ namespace gnubase::ui
 		bool m_waitingForEvent = false;        // SDL waits for an event now, for nextEvent
 		bool m_waitedInside = false;           // m_onWaiting ran since nextEvent last returned
 		std::shared_ptr<void> m_trackingTimer; // calls waitInside while AppKit tracks a menu or a window (macOS)
+#ifdef __APPLE__
+		platform::MinimizedNotice m_minimizedNotice; // for the plugin hosts, which hide their frames with the windows
+#endif
 	};
 }
