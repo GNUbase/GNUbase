@@ -327,10 +327,11 @@ namespace gnubase::pluginhost::vst3
 				{ return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y)); });
 	}
 
-	Vst3Plugin::Vst3Plugin(
-		VST3::Hosting::Module::Ptr module, const VST3::UID& classId, plugin::Descriptor descriptor, plugin::Host& host)
-		: m_module(std::move(module)), m_classId(classId), m_descriptor(std::move(descriptor)), m_host(host),
-		  m_inEvents(g_maxEvents), m_outEvents(g_maxEvents), m_outputs(g_maxOutputs)
+	Vst3Plugin::Vst3Plugin(VST3::Hosting::Module::Ptr module, const HostApplication& moduleApplication,
+		const VST3::UID& classId, plugin::Descriptor descriptor, plugin::Host& host)
+		: m_application(&moduleApplication), m_module(std::move(module)), m_classId(classId),
+		  m_descriptor(std::move(descriptor)), m_host(host), m_inEvents(g_maxEvents), m_outEvents(g_maxEvents),
+		  m_outputs(g_maxOutputs)
 	{
 	}
 

@@ -5,6 +5,7 @@
 #include "ui/keycommands.h"
 #include "ui/localization.h"
 #include "ui/rmlui.h"
+#include "ui/surfaceview.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Context.h>
@@ -14,13 +15,11 @@
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/Property.h>
-#include <RmlUi/Core/StringUtilities.h>
 #include <RmlUi/Core/Traits.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <limits>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -53,14 +52,8 @@ namespace gnubase::ui
 			std::function<void()> m_onResize;
 		};
 
-		// The gap between controls and the smallest size a control may take, in dp; a control never grows past its
-		// place in the surface, so small controls don't overlap. Zoom 1 shows the whole surface in the tab; the zoom
-		// limits are relative to that, and g_fallbackUnit is used until the tab has a size.
-		constexpr double g_gap = 4.0;
-		constexpr double g_minControl = 12.0;
-		constexpr double g_padding = 4.0;
+		// Zoom 1 shows the whole surface in the tab; the zoom limits are relative to that.
 		constexpr double g_gridCell = 36.0;
-		constexpr double g_fallbackUnit = 56.0;
 		constexpr double g_minZoom = 0.25;
 		constexpr double g_maxZoom = 8.0;
 		// How long the incoming indicator stays lit after another controller's last movement, in milliseconds.
@@ -68,7 +61,7 @@ namespace gnubase::ui
 
 		std::string encode(const std::string& text)
 		{
-			return Rml::StringUtilities::EncodeRml(text);
+			return encodeRml(text);
 		}
 
 		void setClass(Rml::Element* element, const char* name, bool set)
@@ -129,13 +122,7 @@ namespace gnubase::ui
 				: std::string("none");
 		}
 
-		struct Place
-		{
-			double x = 0.0;
-			double y = 0.0;
-			double width = 1.0;
-			double height = 1.0;
-		};
+		using Place = SurfacePlace;
 
 		// The control types of the MIDI Controller Surface Editor (reference manual pp. 1029-1030). An X/Y pad, an X/Y
 		// joystick and a push encoder add two controls.
@@ -182,20 +169,6 @@ namespace gnubase::ui
 			return type == "keys" || type == "panel";
 		}
 
-		Place placeOf(const Json& control)
-		{
-			Place place;
-			place.x = control.value("x", 0.0);
-			place.y = control.value("y", 0.0);
-			place.width = control.value("width", 1.0);
-			place.height = control.value("height", 1.0);
-			if (place.width <= 0.0)
-				place.width = 1.0;
-			if (place.height <= 0.0)
-				place.height = 1.0;
-			return place;
-		}
-
 		std::string uniqueName(const Json& controls, const std::string& base)
 		{
 			for (int number = 1;; ++number)
@@ -213,72 +186,6 @@ namespace gnubase::ui
 			const bool bend = engineType == "pitchbend";
 			return {{"status", bend ? "pitchBend" : "cc"}, {"channel", 0}, {"number", 0}, {"valueMode", "absolute"},
 				{"minimum", 0}, {"maximum", bend ? 16383 : 127}};
-		}
-
-		struct Layout
-		{
-			std::vector<Place> places;
-			double minX = 0.0;
-			double minY = 0.0;
-			double maxX = 1.0;
-			double maxY = 1.0;
-		};
-
-		// Where the controls of a surface are: the places the script gave them, or a grid when it gave none.
-		Layout layoutOf(const Json& controls)
-		{
-			Layout layout;
-			bool placed = false;
-			for (const Json& control : controls)
-				if (control.contains("x") || control.contains("y") || control.contains("width") ||
-					control.contains("height"))
-					placed = true;
-			if (!placed)
-			{
-				const size_t columns = std::max<size_t>(1,
-					std::min<size_t>(8,
-						static_cast<size_t>(
-							std::ceil(std::sqrt(static_cast<double>(std::max<size_t>(controls.size(), 1)))))));
-				for (size_t i = 0; i < controls.size(); ++i)
-				{
-					const size_t column = i % columns;
-					const size_t row = i / columns;
-					layout.places.push_back({static_cast<double>(column), static_cast<double>(row), 1.0, 1.0});
-				}
-			}
-			else
-			{
-				for (const Json& control : controls)
-				{
-					Place place;
-					place.x = control.value("x", 0.0);
-					place.y = control.value("y", 0.0);
-					place.width = control.value("width", 1.0);
-					place.height = control.value("height", 1.0);
-					if (place.width <= 0.0)
-						place.width = 1.0;
-					if (place.height <= 0.0)
-						place.height = 1.0;
-					layout.places.push_back(place);
-				}
-			}
-			if (!layout.places.empty())
-			{
-				layout.minX = layout.minY = std::numeric_limits<double>::max();
-				layout.maxX = layout.maxY = std::numeric_limits<double>::lowest();
-				for (const Place& place : layout.places)
-				{
-					layout.minX = std::min(layout.minX, place.x);
-					layout.minY = std::min(layout.minY, place.y);
-					layout.maxX = std::max(layout.maxX, place.x + place.width);
-					layout.maxY = std::max(layout.maxY, place.y + place.height);
-				}
-				if (layout.maxX <= layout.minX)
-					layout.maxX = layout.minX + 1.0;
-				if (layout.maxY <= layout.minY)
-					layout.maxY = layout.minY + 1.0;
-			}
-			return layout;
 		}
 
 		std::string panelRml()
@@ -305,6 +212,7 @@ namespace gnubase::ui
 			<button action="previousPage" data-i18n-title="midiRemote.previousPage">&lt;</button>
 			<select action="page" data-i18n-title="midiRemote.mappingPage"/>
 			<button action="nextPage" data-i18n-title="midiRemote.nextPage">&gt;</button>
+			<button action="mappingAssistant" data-i18n-title="mappingAssistant.open" data-i18n="mappingAssistant.openShort" data-i18n-help="help.mappingAssistant.open"></button>
 		</div>
 		<div class="midi-remote-section midi-remote-group" section="zoom" data-i18n-label="midiRemote.section.zoom" data-i18n-help="help.midiRemote.zoom">
 			<button action="zoomOut" data-i18n-title="midiRemote.zoomOut">-</button>
@@ -337,7 +245,7 @@ namespace gnubase::ui
 			<div class="midi-overview-list" data-i18n-help="help.midiRemote.overview" help-link="controller-surfaces.md"></div>
 		</div>
 		<div class="midi-remote-surface">
-			<div class="midi-surface-canvas hidden" data-i18n-help="help.midiRemote.surface" help-link="controller-surfaces.md"></div>
+			<div class="midi-surface-canvas hidden" contextmenu="midi-remote-control-menu" data-i18n-help="help.midiRemote.surface" help-link="controller-surfaces.md"></div>
 			<div class="midi-empty" data-i18n="midiRemote.noSurfaces"></div>
 		</div>
 		<div class="midi-controller-editor hidden">
@@ -370,9 +278,11 @@ namespace gnubase::ui
 
 	MidiRemotePanel::MidiRemotePanel(EngineBinding& binding, ProjectReads& reads, const StringTable& strings,
 		Rml::Element& root, const KeyCommands& keys, std::function<void(const std::string& folder)> openFolder,
-		std::function<void()> separateWindow, std::function<void()> openAdd)
+		std::function<void()> separateWindow, std::function<void()> openAdd,
+		std::function<void(const std::string& surface, const std::string& control)> openAssistant)
 		: m_binding(binding), m_reads(reads), m_strings(strings), m_keys(keys), m_openFolder(std::move(openFolder)),
-		  m_separateWindow(std::move(separateWindow)), m_openAdd(std::move(openAdd))
+		  m_separateWindow(std::move(separateWindow)), m_openAdd(std::move(openAdd)),
+		  m_openAssistant(std::move(openAssistant))
 	{
 		root.SetInnerRML(panelRml());
 		localize(root, m_strings);
@@ -381,6 +291,8 @@ namespace gnubase::ui
 		if (m_root)
 		{
 			m_root->AddEventListener(Rml::EventId::Click, this);
+			m_root->AddEventListener(Rml::EventId::Dblclick, this);
+			m_root->AddEventListener(Rml::EventId::Mousedown, this);
 			m_root->AddEventListener(Rml::EventId::Change, this);
 			m_root->AddEventListener(Rml::EventId::Blur, this, true); // blur doesn't bubble
 			m_root->AddEventListener(Rml::EventId::Mouseover, this);
@@ -405,6 +317,13 @@ namespace gnubase::ui
 			holder->SetInnerRML(setupPaneRml("midi-remote-info-setup", "midiRemoteInfoLine"));
 			Rml::Element* pane = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 			m_setupPane = pane->GetObserverPtr();
+			holder->SetInnerRML(
+				R"(<menu id="midi-remote-control-menu"><menuitem class="remove-mapping" )"
+				R"(data-i18n="midiRemote.removeMapping" data-i18n-help="help.midiRemote.removeMapping"/></menu>)");
+			localize(*holder, m_strings);
+			Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
+			menu->AddEventListener(Rml::EventId::Click, this);
+			m_controlMenu = menu->GetObserverPtr();
 			sectionsAdded(root);
 			sectionsAdded(*pane);
 		}
@@ -455,6 +374,8 @@ namespace gnubase::ui
 		if (Rml::Element* root = m_root.get())
 		{
 			root->RemoveEventListener(Rml::EventId::Click, this);
+			root->RemoveEventListener(Rml::EventId::Dblclick, this);
+			root->RemoveEventListener(Rml::EventId::Mousedown, this);
 			root->RemoveEventListener(Rml::EventId::Change, this);
 			root->RemoveEventListener(Rml::EventId::Blur, this, true);
 			root->RemoveEventListener(Rml::EventId::Mouseover, this);
@@ -465,9 +386,11 @@ namespace gnubase::ui
 			document->RemoveEventListener(Rml::EventId::Resize, this);
 			document->RemoveEventListener(Rml::EventId::Tabchange, this);
 		}
-		if (Rml::Element* pane = m_setupPane.get())
-			if (Rml::Element* parent = pane->GetParentNode())
-				parent->RemoveChild(pane);
+		if (Rml::Element* menu = m_controlMenu.get())
+			menu->RemoveEventListener(Rml::EventId::Click, this);
+		for (Rml::Element* added : {m_setupPane.get(), m_controlMenu.get()})
+			if (Rml::Element* parent = added != nullptr ? added->GetParentNode() : nullptr)
+				parent->RemoveChild(added);
 	}
 
 	void MidiRemotePanel::editSurface(const std::string& id)
@@ -491,13 +414,6 @@ namespace gnubase::ui
 	{
 		Rml::Element* root = m_root.get();
 		return root != nullptr ? root->QuerySelector(selector) : nullptr;
-	}
-
-	double MidiRemotePanel::dpRatio() const
-	{
-		const Rml::Element* root = m_root.get();
-		const Rml::Context* context = root != nullptr ? root->GetContext() : nullptr;
-		return context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0;
 	}
 
 	bool MidiRemotePanel::isShown() const
@@ -610,7 +526,7 @@ namespace gnubase::ui
 			}
 			else
 			{
-				const Place place = placeOf(*control);
+				const Place place = surfacePlace(*control);
 				if (place.x == m_edit.placedX && place.y == m_edit.placedY && place.width == m_edit.placedWidth &&
 					place.height == m_edit.placedHeight)
 					m_edit.placed = false;
@@ -690,57 +606,16 @@ namespace gnubase::ui
 		return nullptr;
 	}
 
-	const Json* MidiRemotePanel::pageOf(const Json& shown)
-	{
-		const std::string active = shown.value("page", std::string());
-		for (const Json& page : shown.at("pages"))
-			if (page.value("name", std::string()) == active)
-				return &page;
-		return nullptr;
-	}
-
-	const Json* MidiRemotePanel::mappingOf(const Json& shown, const std::string& control)
-	{
-		const Json* page = pageOf(shown);
-		if (page == nullptr)
-			return nullptr;
-		const Json& mappings = page->at("mappings");
-		const auto found = mappings.find(control);
-		return found != mappings.end() ? &*found : nullptr;
-	}
-
 	std::string MidiRemotePanel::describeMapping(const Json* mapping)
 	{
-		if (mapping == nullptr || !mapping->is_object() || !mapping->contains("target"))
-			return m_strings.text("midiRemote.unmapped");
-		const Json& target = mapping->at("target");
-		const std::string type = target.value("type", std::string());
-		if (type == "parameter")
-		{
-			const auto channel = target.find("channel");
-			const bool focused = channel == target.end() || channel->is_null();
-			const std::string name = parameterName(target);
-			if (focused)
-				return m_strings.text("midiRemote.focusedTrack") + ": " + name;
-			return m_strings.text("midiRemote.channel", {{"number", std::to_string(channel->get<int>() + 1)}}) + ": " +
-				name;
-		}
-		if (type == "page")
-		{
-			if (const auto page = target.find("page"); page != target.end() && page->is_string())
-				return m_strings.text("midiRemote.pageFunction", {{"page", page->get<std::string>()}});
-			return m_strings.text(
-				target.value("step", 0) < 0 ? "midiRemote.previousPageFunction" : "midiRemote.nextPageFunction");
-		}
-		const std::string command = target.value("command", std::string());
-		const std::string description = command.empty() ? std::string() : m_keys.description(command);
-		return description.empty() ? command : description;
+		return ui::describeMapping(
+			m_strings, m_keys, mapping, [this](const Json& target) { return parameterName(target); });
 	}
 
 	std::string MidiRemotePanel::parameterName(const Json& target)
 	{
 		const Json& parameterTarget = target.at("target");
-		std::string fallback = parameterTarget.value("type", std::string());
+		const std::string fallback = parameterTarget.value("type", std::string());
 		const auto channel = target.find("channel");
 		if (channel != target.end() && channel->is_number_integer())
 		{
@@ -756,13 +631,7 @@ namespace gnubase::ui
 							return parameter.value("name", fallback);
 			}
 		}
-		if (fallback == "volume")
-			return m_strings.text("midiRemote.volume");
-		if (fallback == "pan")
-			return m_strings.text("midiRemote.pan");
-		if (fallback == "mute")
-			return m_strings.text("midiRemote.mute");
-		return fallback;
+		return commonParameterName(m_strings, fallback);
 	}
 
 	void MidiRemotePanel::requestParameterText(const Json* mapping, std::function<void(const std::string&)> done)
@@ -824,6 +693,7 @@ namespace gnubase::ui
 		setDisabled(find("[action=previousPage]"), !multiplePages);
 		setDisabled(find("[action=nextPage]"), !multiplePages);
 		setDisabled(find("select[action=page]"), !hasSurface);
+		setDisabled(find("[action=mappingAssistant]"), !hasSurface);
 		setDisabled(find("[action=zoomOut]"), !hasSurface);
 		setDisabled(find("[action=zoomIn]"), !hasSurface);
 		setDisabled(find("[action=zoomFit]"), !hasSurface);
@@ -874,7 +744,7 @@ namespace gnubase::ui
 			return;
 		}
 		const std::string control = touched.value("control", std::string());
-		const Json* mapping = mappingOf(*shown, control);
+		const Json* mapping = activeMapping(*shown, control);
 		const std::string key =
 			m_selected + "\n" + control + "\n" + touched.value("value", Json()).dump() + "\n" + mappingKey(mapping);
 		m_touchedControl = control;
@@ -922,7 +792,7 @@ namespace gnubase::ui
 			showHoveredText();
 			return;
 		}
-		const Json* mapping = mappingOf(*shown, m_hoveredControl);
+		const Json* mapping = activeMapping(*shown, m_hoveredControl);
 		const std::string key = m_selected + "\n" + m_hoveredControl + "\n" + mappingKey(mapping);
 		m_hoveredFunction = describeMapping(mapping);
 		if (key != m_hoveredKey && isShown())
@@ -998,74 +868,13 @@ namespace gnubase::ui
 				canvas->SetInnerRML("");
 			return;
 		}
-		const Json& controls = shown->at("controls");
-		const Layout layout = layoutOf(controls);
-		const double extentWidth = layout.maxX - layout.minX;
-		const double extentHeight = layout.maxY - layout.minY;
 		const std::pair<double, double> available = availableSize();
-		double unit = g_fallbackUnit;
-		if (available.first > 0.0 && available.second > 0.0)
-			unit = std::min(available.first / extentWidth, available.second / extentHeight);
-		else
+		if (available.first <= 0.0 || available.second <= 0.0)
 			requestSurfaceFit();
-		const double scale = unit * m_zoom;
-		const Json touched = shown->value("touched", Json());
-		std::string rml = R"(<div class="midi-surface">)";
-		for (size_t i = 0; i < controls.size(); ++i)
-		{
-			const Json& control = controls.at(i);
-			const std::string name = control.value("name", std::string());
-			const std::string type = control.value("type", std::string());
-			const Json* mapping = mappingOf(*shown, name);
-			std::string classes = "midi-control type-" + type;
-			if (control.value("shape", std::string("rectangular")) == "circular")
-				classes += " shape-circular";
-			if (mapping != nullptr)
-				classes += " mapped";
-			if (touched.is_object() && touched.value("control", std::string()) == name)
-				classes += " touched";
-			if (m_selected == m_hoveredSurface && name == m_hoveredControl)
-				classes += " hovered";
-			const Place& place = layout.places.at(i);
-			if (place.width * scale < g_minControl || place.height * scale < g_minControl)
-				classes += " compact";
-			rml += R"(<div class=")" + classes + R"(" control=")" + encode(name) + R"(" data-i18n-user="">)" +
-				R"(<div class="midi-control-name text-label">)" + encode(name) + R"(</div>)" +
-				R"(<div class="midi-control-function text-small">)" + encode(describeMapping(mapping)) + R"(</div>)" +
-				R"(<div class="midi-control-place text-small">)" +
-				encode(widgets::format(static_cast<float>(place.x)) + ", " +
-					widgets::format(static_cast<float>(place.y)) + " · " +
-					widgets::format(static_cast<float>(place.width)) + " × " +
-					widgets::format(static_cast<float>(place.height))) +
-				"</div></div>";
-		}
-		rml += "</div>";
-		canvas->SetInnerRML(rml);
-		Rml::Element* inner = canvas->QuerySelector(".midi-surface");
-		if (inner == nullptr)
-			return;
-		inner->SetProperty(Rml::PropertyId::Width, dp(extentWidth * scale));
-		inner->SetProperty(Rml::PropertyId::Height, dp(extentHeight * scale));
-		std::map<std::string, const Place*> byName;
-		for (size_t i = 0; i < controls.size(); ++i)
-			byName[controls.at(i).value("name", std::string())] = &layout.places.at(i);
-		Rml::ElementList elements;
-		inner->QuerySelectorAll(elements, ".midi-control");
-		for (Rml::Element* element : elements)
-		{
-			const auto found = byName.find(std::string(element->GetAttribute<Rml::String>("control", "")));
-			if (found == byName.end())
-				continue;
-			const Place& place = *found->second;
-			const double cellWidth = place.width * scale;
-			const double cellHeight = place.height * scale;
-			element->SetProperty(Rml::PropertyId::Left, dp((place.x - layout.minX) * scale));
-			element->SetProperty(Rml::PropertyId::Top, dp((place.y - layout.minY) * scale));
-			element->SetProperty(
-				Rml::PropertyId::Width, dp(std::min(cellWidth, std::max(cellWidth - g_gap, g_minControl))));
-			element->SetProperty(
-				Rml::PropertyId::Height, dp(std::min(cellHeight, std::max(cellHeight - g_gap, g_minControl))));
-		}
+		drawSurface(
+			*canvas, *shown, available, m_zoom, [this](const Json* mapping) { return describeMapping(mapping); },
+			[this](const std::string& name)
+			{ return std::string(m_selected == m_hoveredSurface && name == m_hoveredControl ? " hovered" : ""); });
 	}
 
 	void MidiRemotePanel::renderEditor()
@@ -1112,7 +921,7 @@ namespace gnubase::ui
 		};
 		for (const Json& control : controls)
 		{
-			const Place place = placeOf(control);
+			const Place place = surfacePlace(control);
 			extend(place.x, place.y, place.width, place.height);
 		}
 		if (m_edit.placement)
@@ -1146,7 +955,7 @@ namespace gnubase::ui
 		grid->SetProperty(Rml::PropertyId::Height, dp(rows * g_gridCell));
 		std::map<std::string, Place> byName;
 		for (const Json& control : controls)
-			byName[control.value("name", std::string())] = placeOf(control);
+			byName[control.value("name", std::string())] = surfacePlace(control);
 		Rml::ElementList elements;
 		grid->QuerySelectorAll(elements, ".midi-controller-editor-control");
 		for (Rml::Element* element : elements)
@@ -1227,7 +1036,7 @@ namespace gnubase::ui
 		std::string rml = R"(<div class="midi-prop-row"><span class="midi-prop-label">)" +
 			label("midiRemote.editor.name") + R"(</span><span class="midi-prop-name" data-i18n-user="">)" +
 			encode(control.value("name", std::string())) + "</span></div>";
-		const Place place = placeOf(control);
+		const Place place = surfacePlace(control);
 		rml += textInput("midiRemote.editor.x", "midi-prop-x", "x", number(place.x));
 		rml += textInput("midiRemote.editor.y", "midi-prop-y", "y", number(place.y));
 		rml += textInput("midiRemote.editor.width", "midi-prop-width", "width", number(place.width));
@@ -1385,7 +1194,7 @@ namespace gnubase::ui
 			const std::optional<float> number = widgets::parse(value(selector, ""));
 			return number ? static_cast<double>(*number) : fallback;
 		};
-		const Place place = placeOf(*control);
+		const Place place = surfacePlace(*control);
 		const double x = std::max(0.0, parsed("#midi-prop-x", place.x));
 		const double y = std::max(0.0, parsed("#midi-prop-y", place.y));
 		const double width = std::max(1.0, parsed("#midi-prop-width", place.width));
@@ -1594,11 +1403,7 @@ namespace gnubase::ui
 	std::pair<double, double> MidiRemotePanel::availableSize() const
 	{
 		Rml::Element* body = find(".midi-remote-body");
-		const double ratio = dpRatio();
-		if (body == nullptr || ratio <= 0.0)
-			return {0.0, 0.0};
-		return {std::max(0.0, (body->GetClientWidth() / ratio) - (2.0 * g_padding)),
-			std::max(0.0, (body->GetClientHeight() / ratio) - (2.0 * g_padding))};
+		return body != nullptr ? surfaceRoom(*body) : std::pair(0.0, 0.0);
 	}
 
 	void MidiRemotePanel::requestSurfaceFit()
@@ -1698,6 +1503,18 @@ namespace gnubase::ui
 		showLastHovered();
 	}
 
+	void MidiRemotePanel::showControlMenu(const Rml::Element* target)
+	{
+		m_menuControl.clear();
+		for (const Rml::Element* up = target; up != nullptr && m_menuControl.empty(); up = up->GetParentNode())
+			if (up->IsClassSet("midi-control"))
+				m_menuControl = up->GetAttribute<Rml::String>("control", "");
+		const Json* shown = surface();
+		const Json* mapping = shown != nullptr ? activeMapping(*shown, m_menuControl) : nullptr;
+		if (Rml::Element* menu = m_controlMenu.get())
+			setDisabled(menu->QuerySelector(".remove-mapping"), mapping == nullptr || !mapping->value("user", false));
+	}
+
 	void MidiRemotePanel::ProcessEvent(Rml::Event& event)
 	{
 		Rml::Element* target = event.GetTargetElement();
@@ -1710,8 +1527,20 @@ namespace gnubase::ui
 			refresh();
 			requestSurfaceFit();
 			return;
+		case Rml::EventId::Mousedown:
+			if (event.GetParameter<int>("button", 0) == 1)
+				showControlMenu(target);
+			return;
 		case Rml::EventId::Click:
 		{
+			if (event.GetCurrentElement() == m_controlMenu.get())
+			{
+				if (const Json* shown = surface();
+					shown != nullptr && target->IsClassSet("remove-mapping") && !target->HasAttribute("disabled"))
+					m_binding.send("controllerSurface.unmap",
+						{{"surface", m_selected}, {"page", shown->at("page")}, {"control", m_menuControl}});
+				return;
+			}
 			if (m_editing)
 				for (Rml::Element* up = target; up != nullptr && up != m_root.get(); up = up->GetParentNode())
 				{
@@ -1851,6 +1680,10 @@ namespace gnubase::ui
 					{
 						stepPage(1);
 					}
+					else if (action == "mappingAssistant")
+					{
+						m_openAssistant(m_selected, {});
+					}
 					else if (action == "zoomIn")
 					{
 						zoom(1.25);
@@ -1887,6 +1720,14 @@ namespace gnubase::ui
 				m_root->Focus();
 			return;
 		}
+		case Rml::EventId::Dblclick:
+			for (const Rml::Element* up = target; !m_editing && up != nullptr; up = up->GetParentNode())
+				if (up->IsClassSet("midi-control"))
+				{
+					m_openAssistant(m_selected, up->GetAttribute<Rml::String>("control", ""));
+					return;
+				}
+			return;
 		case Rml::EventId::Change:
 		{
 			if (m_showing)
@@ -1997,7 +1838,7 @@ namespace gnubase::ui
 				}
 				else if (const Json* control = selectedControl())
 				{
-					Place place = placeOf(*control);
+					Place place = surfacePlace(*control);
 					if (m_edit.placed && m_edit.placedSurface == m_selected && m_edit.placedControl == m_edit.selected)
 						place = {m_edit.placedX, m_edit.placedY, m_edit.placedWidth, m_edit.placedHeight};
 					double x = place.x;

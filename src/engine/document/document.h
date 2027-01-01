@@ -2580,14 +2580,62 @@ namespace gnubase::engine
 		int objectId = 0;   // the ID the renderer uses, from 1 to 128
 	};
 
-	// The object structure of an ADM project (#189): the bed and objects in the order they were added, and the
-	// object groups available to them.
+	// One downmix configuration's trim and balance of the ADM renderer (#189, docs/features/object-audio.md, reference
+	// manual pp. 845-846, 850): automatic uses the renderer's default trim and balance values; surroundTrim and
+	// heightTrim lower the surround and height channels, in dB from -12 to 0; overheadBalance and listenerBalance
+	// move the overhead or listener-plane content towards the front (1) or the rear (-1) when it is folded down.
+	struct AdmTrimBalance
+	{
+		bool automatic = true;
+		double surroundTrim = 0.0;
+		double heightTrim = 0.0;
+		double overheadBalance = 0.0;
+		double listenerBalance = 0.0;
+
+		bool operator==(const AdmTrimBalance& other) const
+		{
+			return automatic == other.automatic && surroundTrim == other.surroundTrim &&
+				heightTrim == other.heightTrim && overheadBalance == other.overheadBalance &&
+				listenerBalance == other.listenerBalance;
+		}
+	};
+
+	// The ADM renderer's static trim and downmix settings (#189, reference manual pp. 845-846, 850): the downmixes are
+	// those of the Trim and Balance Settings, Stereo Direct, 5.1/Stereo, 5.1.2, 5.1.4 and 7.1; stereoMode is the
+	// rendering mode for stereo downmixes from 5.1 ("loro" for Lo/Ro, "ltrt" for Lt/Rt or "direct", rendered to stereo
+	// directly) and surround51Mode that for downmixes to 5.1 ("standard", a 7.1 render whose side and rear surrounds
+	// are added, "matrix", the same with matrix coefficients, or "direct", rendered to 5.1 directly).
+	struct AdmTrimDownmix
+	{
+		AdmTrimBalance stereoDirect;
+		AdmTrimBalance surround51Stereo;
+		AdmTrimBalance surround512;
+		AdmTrimBalance surround514;
+		AdmTrimBalance surround71;
+		std::string stereoMode = "loro";
+		std::string surround51Mode = "standard";
+
+		bool operator==(const AdmTrimDownmix& other) const
+		{
+			return stereoDirect == other.stereoDirect && surround51Stereo == other.surround51Stereo &&
+				surround512 == other.surround512 && surround514 == other.surround514 &&
+				surround71 == other.surround71 && stereoMode == other.stereoMode &&
+				surround51Mode == other.surround51Mode;
+		}
+	};
+
+	// The object structure of an ADM project (#189): the bed and objects in the order they were added, the object
+	// groups available to them and the renderer's trim and downmix settings.
 	struct AdmStructure
 	{
 		std::vector<AdmObject> objects;
 		std::vector<std::string> groups = {"Dialog", "Music", "Effects", "Narration"};
+		AdmTrimDownmix trimDownmix;
 
-		bool operator==(const AdmStructure& other) const { return objects == other.objects && groups == other.groups; }
+		bool operator==(const AdmStructure& other) const
+		{
+			return objects == other.objects && groups == other.groups && trimDownmix == other.trimDownmix;
+		}
 	};
 
 	inline bool operator==(const AdmObject& a, const AdmObject& b)
@@ -3304,6 +3352,18 @@ namespace gnubase::engine
 	// processing graph has no feedback. changed: a channel as a command would leave it, which counts in place of the
 	// one in the project, so that an input and an output the same command changes are checked together.
 	bool routingLoops(const Project& project, ObjectId channel, ObjectId to, const Channel* changed = nullptr);
+
+	// What audio from a channel reaches, and what reaches it: routingLoops(project, x, channel) and
+	// routingLoops(project, channel, x) for each object x, found with one walk each instead of one per object. A page
+	// of a channel's destinations has many of them, which one walk each answers (#194).
+	struct RoutingReach
+	{
+		// The objects whose audio the channel's reaches: routingLoops(project, x, channel) for each.
+		std::set<ObjectId> downstream;
+		// And those whose audio reaches the channel's: routingLoops(project, channel, x) for each.
+		std::set<ObjectId> upstream;
+	};
+	RoutingReach routingReach(const Project& project, ObjectId channel);
 
 	// Whether a slot's split output is routed to a channel (#638): any slot's splitLeft or splitRight is it.
 	bool isSplitDestination(const Project& project, ObjectId channel);

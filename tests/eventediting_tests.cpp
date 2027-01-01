@@ -239,8 +239,8 @@ TEST_CASE("clicks select events, a drag moves them, Alt and a drag copies them",
 	CHECK(f.parts()[2].at("position") == 12 * g_quarter);
 }
 
-TEST_CASE("video events are drawn but can't be selected, and Select All and Delete still edit the audio events and "
-		  "MIDI parts (#198)",
+TEST_CASE("video events are selected, and Select All and Delete edit them with the audio events and MIDI parts "
+		  "(#198)",
 	"[unit]")
 {
 	Fixture f;
@@ -249,24 +249,264 @@ TEST_CASE("video events are drawn but can't be selected, and Select All and Dele
 	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100));
 	const Json media = f.call("media.add", {{"path", avi.u8string()}}).at("media");
 	const Json track = f.call("track.add", {{"type", "video"}, {"timeBase", "linear"}}).at("track");
-	f.call(
-		"videoEvent.add", {{"media", media.at("id")}, {"track", track.at("id")}, {"position", 48000}, {"end", 144000}});
+	const uint64_t video =
+		f.call("videoEvent.add",
+			 {{"media", media.at("id")}, {"track", track.at("id")}, {"position", 48000}, {"end", 144000}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
 	REQUIRE(f.waitUntil([&f] { return f.lanes("events").size() == 3 && f.lanes("events")[2].events.size() == 1; }));
 
-	// A click on the video block selects nothing.
+	// A click on the video block selects it; Ctrl adds it to the selection.
 	f.click(150, 100);
+	CHECK(f.display.selection() == std::vector<uint64_t>{video});
+	f.click(225, 20, {"ctrl"});
+	CHECK(f.display.selection().size() == 2);
+	CHECK(
+		std::find(f.display.selection().begin(), f.display.selection().end(), f.event) != f.display.selection().end());
+	f.click(700, 100); // an empty spot on the video lane
 	CHECK(f.display.selection().empty());
 
-	// Select All takes the audio event and the MIDI part, not the video event; Delete removes those two and leaves
-	// the video event alone.
+	// Select All takes all three; Delete removes them.
 	f.run("edit.selectAll");
 	const std::vector<uint64_t> selection = f.display.selection();
-	CHECK(selection.size() == 2);
+	CHECK(selection.size() == 3);
 	CHECK(std::find(selection.begin(), selection.end(), f.event) != selection.end());
 	CHECK(std::find(selection.begin(), selection.end(), f.part) != selection.end());
+	CHECK(std::find(selection.begin(), selection.end(), video) != selection.end());
 	f.run("edit.delete");
-	REQUIRE(f.waitUntil([&f] { return f.audioEvents().empty() && f.parts().empty(); }));
-	CHECK(f.call("project.get").at("videoEvents").size() == 1);
+	REQUIRE(f.waitUntil([&f]
+		{ return f.audioEvents().empty() && f.parts().empty() && f.call("project.get").at("videoEvents").empty(); }));
+}
+
+TEST_CASE("Invert Phase edits the audio events of a selection that has a video event too (#198)", "[unit]")
+{
+	Fixture f;
+	const test::TempDir dir;
+	const auto avi = dir.path() / "clip.avi";
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100));
+	const Json media = f.call("media.add", {{"path", avi.u8string()}}).at("media");
+	const Json track = f.call("track.add", {{"type", "video"}, {"timeBase", "linear"}}).at("track");
+	const uint64_t video =
+		f.call("videoEvent.add",
+			 {{"media", media.at("id")}, {"track", track.at("id")}, {"position", 48000}, {"end", 144000}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	REQUIRE(f.waitUntil([&f] { return f.display.project().at("videoEvents").size() == 1; }));
+	f.display.select({f.event, video});
+	f.run("audio.invertPhase");
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("invertPhase") == true; }));
+	const Json project = f.call("project.get");
+	REQUIRE(project.at("videoEvents").size() == 1);
+	CHECK(project.at("videoEvents")[0].at("id") == video);
+	CHECK(project.at("videoEvents")[0].at("offset") == 0);
+	CHECK(project.at("videoEvents")[0].at("lock") == false);
+}
+
+TEST_CASE("video events move, copy, trim, split and lock in the project window (#198)", "[unit]")
+{
+	Fixture f;
+	const test::TempDir dir;
+	const auto avi = dir.path() / "clip.avi";
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100)); // 25 fps: 1920 samples a frame
+	const Json media = f.call("media.add", {{"path", avi.u8string()}}).at("media");
+	const Json track = f.call("track.add", {{"type", "video"}, {"timeBase", "linear"}}).at("track");
+	const uint64_t video =
+		f.call("videoEvent.add",
+			 {{"media", media.at("id")}, {"track", track.at("id")}, {"position", 48000}, {"end", 144000}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	REQUIRE(f.waitUntil([&f] { return f.lanes("events").size() == 3 && f.lanes("events")[2].events.size() == 1; }));
+	const auto videoEvent = [&f](uint64_t id) -> Json
+	{
+		const Json project = f.call("project.get");
+		for (const Json& event : project.at("videoEvents"))
+			if (event.at("id") == id)
+				return event;
+		return {};
+	};
+
+	// Dragging the video event 100 dp right moves it a second later; Alt and a drag copies it.
+	f.drag(150, 100, 250, 100);
+	REQUIRE(f.waitUntil(
+		[&]
+		{
+			return videoEvent(video).at("position") == 96000 &&
+				f.display.project().at("videoEvents").at(0).at("position") == 96000;
+		}));
+	CHECK(videoEvent(video).at("end") == 192000);
+	CHECK(videoEvent(video).at("offset") == 0);
+	f.drag(250, 100, 350, 100, {"alt"});
+	REQUIRE(f.waitUntil(
+		[&f]
+		{
+			return f.call("project.get").at("videoEvents").size() == 2 &&
+				f.display.project().at("videoEvents").size() == 2 && f.display.selection().size() == 1;
+		}));
+	const uint64_t copy = f.display.selection()[0];
+	CHECK(copy != video);
+	CHECK(videoEvent(copy).at("position") == 144000);
+	CHECK(videoEvent(copy).at("end") == 240000);
+	CHECK(videoEvent(copy).at("offset") == 0);
+
+	// Trimming the copy's start at its lower left corner 0.4 s in hides 10 frames.
+	f.drag(302, 112, 342, 112);
+	REQUIRE(f.waitUntil(
+		[&]
+		{
+			return videoEvent(copy).at("position") == 163200 &&
+				f.display.project().at("videoEvents").at(1).at("position") == 163200;
+		}));
+	CHECK(videoEvent(copy).at("end") == 240000);
+	CHECK(videoEvent(copy).at("offset") == 10);
+
+	// Alt and a click splits the copy at 4.2 s; the right piece starts 20 frames further into the video.
+	f.click(420, 110, {"alt"});
+	REQUIRE(f.waitUntil(
+		[&f]
+		{
+			return f.call("project.get").at("videoEvents").size() == 3 &&
+				f.display.project().at("videoEvents").size() == 3;
+		}));
+	uint64_t right = 0;
+	const Json splitProject = f.call("project.get");
+	for (const Json& event : splitProject.at("videoEvents"))
+		if (event.at("position") == 201600)
+			right = event.at("id").get<uint64_t>();
+	REQUIRE(right != 0);
+	CHECK(videoEvent(right).at("end") == 240000);
+	CHECK(videoEvent(right).at("offset") == 30);
+	CHECK(videoEvent(copy).at("end") == 201600);
+
+	// The left piece is still selected; Delete removes it. Locking and unlocking the right piece works.
+	f.run("edit.delete");
+	REQUIRE(f.waitUntil(
+		[&f]
+		{
+			return f.call("project.get").at("videoEvents").size() == 2 &&
+				f.display.project().at("videoEvents").size() == 2;
+		}));
+	CHECK(!videoEvent(copy).is_object());
+	f.click(460, 110);
+	CHECK(f.display.selection() == std::vector<uint64_t>{right});
+	f.run("edit.lock");
+	REQUIRE(f.waitUntil(
+		[&] { return videoEvent(right).at("lock") == true && f.display.project().at("videoEvents").size() == 2; }));
+	f.run("edit.unlock");
+	REQUIRE(f.waitUntil([&] { return videoEvent(right).at("lock") == false; }));
+}
+
+TEST_CASE("the comp tool moves a split of video events, and video events don't come to the front (#3371)", "[unit]")
+{
+	Fixture f;
+	const test::TempDir dir;
+	const auto avi = dir.path() / "clip.avi";
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100)); // 25 fps: 1920 samples a frame
+	const Json media = f.call("media.add", {{"path", avi.u8string()}}).at("media");
+	const Json track = f.call("track.add", {{"type", "video"}, {"timeBase", "linear"}}).at("track");
+	const Json video =
+		f.call("videoEvent.add",
+			 {{"media", media.at("id")}, {"track", track.at("id")}, {"position", 48000}, {"end", 144000}})
+			.at("event");
+	f.call("event.split", {{"events", {video.at("id")}}, {"positions", {96000}}});
+	// The video events' start, end and offset, in order.
+	using Spans = std::vector<std::array<int64_t, 3>>;
+	const auto spans = [](const Json& project)
+	{
+		Spans found;
+		for (const Json& event : project.at("videoEvents"))
+			found.push_back({event.at("position").get<int64_t>(), event.at("end").get<int64_t>(),
+				event.at("offset").get<int64_t>()});
+		std::sort(found.begin(), found.end());
+		return found;
+	};
+	const auto settled = [&](const Spans& expected)
+	{
+		return f.waitUntil(
+			[&] { return spans(f.call("project.get")) == expected && spans(f.display.project()) == expected; });
+	};
+	REQUIRE(settled({{48000, 96000, 0}, {96000, 144000, 25}}));
+	f.display.setTool(ui::Tool::Comp);
+
+	// A click on one edits nothing; a drag of the split moves it, in the one undo step since.
+	const size_t steps = f.call("history.get").at("steps").size();
+	f.click(150, 100);
+	f.drag(202, 100, 242, 100);
+	REQUIRE(settled({{48000, 115200, 0}, {115200, 144000, 35}}));
+	CHECK(f.call("history.get").at("steps").size() == steps + 1);
+	f.call("history.undo");
+	REQUIRE(settled({{48000, 96000, 0}, {96000, 144000, 25}}));
+
+	// Overlapping ones have no handle that opens To Front.
+	f.call(
+		"videoEvent.add", {{"media", media.at("id")}, {"track", track.at("id")}, {"position", 48000}, {"end", 96000}});
+	REQUIRE(settled({{48000, 96000, 0}, {48000, 96000, 0}, {96000, 144000, 25}}));
+	f.display.setTool(ui::Tool::ObjectSelection);
+	const Rml::Element* area = f.document.QuerySelector(".event-area");
+	for (const double y : {114.0, 117.0, 119.0})
+	{
+		f.automation.move(std::nullopt, f.at(150, y), {});
+		f.step();
+		CHECK(area->GetAttribute<std::string>("pointer", "") != "repeat");
+	}
+}
+
+TEST_CASE("range commands in the project window take video events along (#198)", "[unit]")
+{
+	Fixture f;
+	const test::TempDir dir;
+	const auto avi = dir.path() / "clip.avi";
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100));
+	const Json media = f.call("media.add", {{"path", avi.u8string()}}).at("media");
+	const Json track = f.call("track.add", {{"type", "video"}, {"timeBase", "linear"}}).at("track");
+	const uint64_t videoTrack = track.at("id").get<uint64_t>();
+	const uint64_t video =
+		f.call("videoEvent.add",
+			 {{"media", media.at("id")}, {"track", videoTrack}, {"position", 144000}, {"end", 192000}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	REQUIRE(f.waitUntil([&f] { return f.lanes("events").size() == 3 && f.lanes("events")[2].events.size() == 1; }));
+	const auto eventJson = [&f](uint64_t id) -> Json
+	{
+		const Json project = f.call("project.get");
+		for (const Json& event : project.at("videoEvents"))
+			if (event.at("id") == id)
+				return event;
+		return {};
+	};
+
+	// Insert Silence from 2 to 3 s moves the video event at 3 s later by a second.
+	f.display.setRange(ui::RangeSelection{96000, 144000, {videoTrack}});
+	f.run("edit.insertSilence");
+	REQUIRE(f.waitUntil([&] { return eventJson(video).at("position") == 192000; }));
+	CHECK(eventJson(video).at("end") == 240000);
+
+	// Copy the video event and paste it from 2 to 3 s.
+	f.display.setRange(ui::RangeSelection{192000, 240000, {videoTrack}});
+	f.run("edit.copy");
+	REQUIRE(f.waitUntil([&f] { return f.call("project.get").at("videoEvents").size() == 1; }));
+	f.display.setRange(ui::RangeSelection{96000, 144000, {videoTrack}});
+	f.run("edit.paste");
+	REQUIRE(f.waitUntil([&f] { return f.call("project.get").at("videoEvents").size() == 2; }));
+	uint64_t pasted = 0;
+	const Json pastedProject = f.call("project.get");
+	for (const Json& event : pastedProject.at("videoEvents"))
+		if (event.at("position") == 96000)
+			pasted = event.at("id").get<uint64_t>();
+	REQUIRE(pasted != 0);
+	CHECK(eventJson(pasted).at("end") == 144000);
+	CHECK(eventJson(pasted).at("offset") == 0);
+
+	// Delete Time over the pasted event removes it and moves the one after back by a second.
+	f.display.setRange(ui::RangeSelection{96000, 144000, {videoTrack}});
+	f.run("edit.deleteTime");
+	REQUIRE(f.waitUntil([&f] { return f.call("project.get").at("videoEvents").size() == 1; }));
+	CHECK(!eventJson(pasted).is_object());
+	CHECK(eventJson(video).at("position") == 144000);
+	CHECK(eventJson(video).at("end") == 192000);
 }
 
 TEST_CASE("nudging and moving to the cursor stop the selection at the project start", "[unit]")

@@ -118,6 +118,8 @@ namespace gnubase::ui
 
 	void EventDisplay::bringTakeToFront(const Shown& take)
 	{
+		if (take.video) // video events don't stack (#198)
+			return;
 		// On a lane, a click on a take that is in front already sends it back.
 		if (!ownLane(take.lane))
 		{
@@ -160,7 +162,7 @@ namespace gnubase::ui
 	const EventDisplay::Shown* EventDisplay::takeHandleAt(double x, double y) const
 	{
 		const Shown* take = eventAt(x, y);
-		if (take == nullptr || m_laneTops[take->lane + 1] - m_view.top - y > g_handleHeight)
+		if (take == nullptr || take->video || m_laneTops[take->lane + 1] - m_view.top - y > g_handleHeight)
 			return nullptr;
 		const double middle = (((take->start + take->end) / 2.0) - m_view.start) / m_view.scale;
 		if (std::abs(x - middle) > g_handleSide || (take->end - take->start) / m_view.scale < 6.0 * g_handleSide)

@@ -727,7 +727,7 @@ namespace gnubase::ui
 		{
 			if (preview->is_null())
 				continue;
-			for (const char* kind : {"audioEvents", "audioParts", "midiParts"})
+			for (const char* kind : {"audioEvents", "audioParts", "midiParts", "videoEvents"})
 			{
 				std::map<uint64_t, const Json*> previewed;
 				for (const Json& item : preview->at(kind))
@@ -787,6 +787,7 @@ namespace gnubase::ui
 		m_hiddenEvents.clear();
 		m_locked.clear();
 		m_shared.clear();
+		m_video.clear();
 		m_stretched.clear();
 		m_grouped.clear();
 		m_extended.clear();
@@ -937,10 +938,12 @@ namespace gnubase::ui
 		// With wholeSpan false, the track's lane gets no span for it: audio events and audio parts show there where
 		// they are in front.
 		const auto addEvent = [&](const Json& event, double start, double end, bool wholeSpan = true, bool midi = false,
-								  const Shown::Place& place = {})
+								  const Shown::Place& place = {}, bool video = false)
 		{
 			const auto track = event.at("track").get<uint64_t>();
 			const uint64_t id = event.at("id").get<uint64_t>();
+			if (video)
+				m_video.insert(id);
 			const bool mute = event.value("mute", false);
 			const bool audio = event.contains("clip");
 			const TimeSpan span{start, end - start, colorOf(event)};
@@ -958,7 +961,7 @@ namespace gnubase::ui
 			{
 				if (folderLane)
 					m_hiddenEvents.push_back({id, *folderLane, start, end, mute, std::nullopt, false, audio, {},
-						nameOf(event), track, linear[track], midi, place});
+						nameOf(event), track, linear[track], midi, place, video});
 				return;
 			}
 			if (event.value("lock", false) || lockedTracks.count(track) != 0)
@@ -973,30 +976,13 @@ namespace gnubase::ui
 					m_mutedPieces.emplace_back(lanes[track], TimeSpan{start, end - start});
 			}
 			m_events.push_back({id, lanes[track], start, end, mute, std::nullopt, !wholeSpan, audio, {}, nameOf(event),
-				track, linear[track], midi, place});
+				track, linear[track], midi, place, video});
 			if (const std::optional<size_t> taken = takeLane(event))
 			{
 				m_tracks[*taken].events.push_back(span);
 				m_trackNames[*taken].names.push_back({start, end - start, nameOf(event), id, mute});
 				m_events.push_back({id, *taken, start, end, mute, std::nullopt, false, audio, {}, nameOf(event), track,
-					linear[track], midi, place});
-			}
-			m_end = std::max(m_end, end);
-		};
-		// Video events (#198) are only drawn for now, until the event commands can edit them: their span and name on
-		// the video track's lane and their block in a folder's data, but not the selection or the folder parts.
-		const auto drawVideoEvent = [&](const Json& event, double start, double end)
-		{
-			const auto track = event.at("track").get<uint64_t>();
-			const TimeSpan span{start, end - start, colorOf(event)};
-			for (uint64_t folder = parents[track]; folder != 0; folder = parents[folder])
-				if (const auto lane = lanes.find(folder); lane != lanes.end() &&
-					(m_folderMode == "always" || (m_folderMode == "hideWhenExpanded" && folded.count(folder) != 0)))
-					m_folderData[lane->second].events.push_back(span);
-			if (const auto lane = lanes.find(track); lane != lanes.end())
-			{
-				m_tracks[lane->second].events.push_back(span);
-				m_trackNames[lane->second].names.push_back({start, end - start, nameOf(event), 0, false});
+					linear[track], midi, place, video});
 			}
 			m_end = std::max(m_end, end);
 		};
@@ -1346,8 +1332,8 @@ namespace gnubase::ui
 			if (const std::optional<size_t> taken = takeLane(part))
 				m_trackContents[*taken].parts.push_back(contents);
 		}
-		// Video events (#198): a block on the video track, named after its media file; they can't be selected or
-		// edited yet. The pictures themselves come when a codec library decodes them.
+		// Video events (#198): a block on the video track, named after its media file, selectable and editable as the
+		// other events. The pictures themselves come when a codec library decodes them.
 		const Json videoEvents = project.value("videoEvents", Json::array());
 		std::set<uint64_t> videoMedia;
 		for (const Json& item : videoEvents)
@@ -1366,7 +1352,7 @@ namespace gnubase::ui
 			const auto track = event.at("track").get<uint64_t>();
 			const double start = seconds(event.at("position").get<int64_t>(), linear[track]);
 			const double end = seconds(event.at("end").get<int64_t>(), linear[track]);
-			drawVideoEvent(event, start, end);
+			addEvent(event, start, end, true, false, {}, true);
 		}
 		for (std::vector<EventLanes::Lane>* list : {&m_tracks, &m_folderData})
 			for (EventLanes::Lane& lane : *list)

@@ -229,6 +229,7 @@ namespace gnubase::engine
 		std::vector<AudioEvent> audioEvents; // with those of the audio parts
 		std::vector<AudioPart> audioParts;
 		std::vector<MidiPart> midiParts;
+		std::vector<VideoEvent> videoEvents;    // on video tracks (#198)
 		std::vector<AutomationLane> automation; // the points in the range, with the curve's values at its edges
 		// Each copied track's lane, counted from the first of the copied lanes, and its place in it, 0 for the lane's
 		// own track and from 1 the tracks of a folded folder's lane (#1978).
@@ -674,9 +675,11 @@ namespace gnubase::engine
 		// plugin job thread.
 		struct SlotEditors
 		{
+			// without a scale at the user's UI scale; allowWindowResize is the slot plugin's Allow Window to be Resized
+			// setting, from plugins.allowWindowResize
 			std::function<plugins::SlotInstances::PendingEditor(
-				ObjectId slot, bool floating, std::optional<double> scale)>
-				open; // without a scale at the user's UI scale
+				ObjectId slot, bool floating, std::optional<double> scale, bool allowWindowResize)>
+				open;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot)> close;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, bool shown)> setShown;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, uint32_t width, uint32_t height)> resize;

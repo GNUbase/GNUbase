@@ -137,7 +137,8 @@ namespace gnubase::ui
 		// is true when it scrolled. It places the expression editor again for a grid of another width, and is true
 		// then. It also fits the lane list that the divider sized to what the editor leaves the note display's
 		// minimum (ControllerLanes::fit, #2749), and is true when that changed the list's height. It hides the ruler in
-		// an editor too low for it and shows it again (fitRuler), and is true then.
+		// an editor too low for it and shows it again (fitRuler), and the status line where the note display would lose
+		// its row of notes to it (fitStatusLine), and is true then.
 		bool fitLines(const Rml::Context& updated);
 
 		// Scrolls the note display so that the pitch is in the middle; false before the display has its size. The
@@ -410,12 +411,16 @@ namespace gnubase::ui
 		void takeClickPatterns(const engine::Json& metronome);
 		// The ruler over the note display with the locators and the part borders' flags (#2883, #2900): showRuler gives
 		// it the time format and the project's time, placeRuler the stretch shown. placeLocators places the locator
-		// range in the note display, which shows it only without the part borders (p. 313).
+		// range in the note display, which shows it only without the part borders (p. 313) and not while the
+		// independent track loop is on, which hides the locators in the ruler too (p. 1142).
 		void addRuler(Rml::Element& root);
 		void showRuler();
 		void showRulerMenu();
 		void placeRuler();
 		void placeLocators();
+		// The status line below the toolbar (pp. 1221, 1230): Track Loop Start and Track Loop End while the view's
+		// independent track loop is on, in the ruler's time format.
+		void showStatusLine();
 		void setTimeFormat(const std::string& format, bool primary);
 		void setUserFrames(int framesPerSecond);
 		bool bordersShown() const { return !m_inPlace && m_view.value("showPartBorders", false); }
@@ -429,8 +434,15 @@ namespace gnubase::ui
 		void suspendAutoScroll(); // a press in the note display or the lanes while playing (p. 317)
 		void chooseAutoScroll(const std::string& choice);
 		void showAutoScroll();
-		// Shows the ruler while the editor has room for it, a row of notes and the lanes' footer; true when it changed.
+		// Shows the ruler while the editor has room for it, a row of notes and the lanes' footer below the info line
+		// and the parts' rows, whose number of rows a track's parts add to; true when it changed. Runs after
+		// fitStatusLine, whose 20 dp it takes into account where the line shows.
 		bool fitRuler();
+		// Hides the status line in an editor too low for the note display's row of notes and the lanes' footer below
+		// the info line and the parts' rows, and shows it again where the loop is on; true when it changed. As the
+		// ruler gives way (fitRuler, #719), and before it, so that the line's room is taken before the ruler judges
+		// its own.
+		bool fitStatusLine();
 		// Sends the selection range to the view (editor.set's range), keeping it shown until the answer comes, as
 		// select() does the selection.
 		void setRange(std::optional<std::pair<int64_t, int64_t>> range);
@@ -637,7 +649,8 @@ namespace gnubase::ui
 		bool m_linking = false; // applying the project window's range: don't report it back
 		std::unique_ptr<EditorRuler> m_ruler;
 		std::unique_ptr<PartBorders> m_borders;
-		TimeContext m_time;       // the project's, read once per show
+		Rml::ObserverPtr<Rml::Element> m_statusLine; // the key and drum editors' status line
+		TimeContext m_time;                          // the project's, read once per show
 		float m_gridWidth = 0.0F; // the note display's width in dp that placeGrid placed the lines for
 		std::function<void()> m_drumMapSetup;
 		KeyTool m_tool = KeyTool::ObjectSelection;

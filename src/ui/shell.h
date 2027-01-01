@@ -35,6 +35,9 @@ namespace gnubase::ui
 	public:
 		WindowId id() const { return m_id; }
 		bool main() const { return m_main; }
+		// A tool window of GNUbase's own, such as the plugin editor's header, which Window > Windows leaves out
+		// (WindowSpec::utility).
+		bool utility() const { return m_utility; }
 		// What its title bar and the task bar show (Shell::setTitles).
 		const std::string& title() const { return m_title; }
 		Rml::Context& context() const { return *m_context; }
@@ -64,6 +67,7 @@ namespace gnubase::ui
 
 		WindowId m_id = 0;
 		bool m_main = false;
+		bool m_utility = false;
 		std::string m_ownTitle; // what it was opened with
 		std::string m_title;    // what it shows (Shell::setTitles)
 		std::string m_contextName;
@@ -116,7 +120,9 @@ namespace gnubase::ui
 
 		// Where the window is on the desktop, and moving it there (onto a connected monitor if it isn't on one).
 		Rect bounds(WindowId id) const { return m_windows.bounds(id); }
-		void setBounds(WindowId id, const Rect& bounds);
+		// reachable false moves the window to the bounds as they are, also where no monitor shows them, e.g. a header
+		// glued to a plugin editor's frame.
+		void setBounds(WindowId id, const Rect& bounds, bool reachable = true);
 		// Whether an area of the desktop over the window can't be seen (WindowSystem::covered).
 		bool covered(WindowId id, const Rect& area) const { return m_windows.covered(id, area); }
 		// The connected monitors, the primary one first.
@@ -258,6 +264,13 @@ namespace gnubase::ui
 		// (ui/keycommands.h). Elements that use a key stop its propagation.
 		void onUnusedKey(std::function<void(Window&, const KeyPress&)> handler) { m_unusedKey = std::move(handler); }
 
+		// Runs handler with the window that a mouse button went down in: the window system's presses, and the ones
+		// ui::Automation presses. Not a move, a key or the wheel, which a menu that is open elsewhere stays open
+		// through, as menus do. For what a click into another window closes elsewhere, such as an open menu of a
+		// window that never has the keyboard focus (#69).
+		void onInput(std::function<void(Window&)> handler) { m_input = std::move(handler); }
+		void input(Window& window);
+
 		// Hands a key that no element of the window used to that handler. The shell calls it for the window system's
 		// input, and ui::Automation for the keys it presses.
 		void unusedKey(Window& window, const KeyPress& keys);
@@ -374,6 +387,7 @@ namespace gnubase::ui
 		std::vector<std::function<void(const std::map<WindowId, Moved>&)>> m_displaysChanged;
 		Clock::time_point m_nextFrame = Clock::time_point::max(); // when a step task that follows values runs again
 		std::function<void(Window&, const KeyPress&)> m_unusedKey;
+		std::function<void(Window&)> m_input;
 		std::function<void(Window&, const KeyPress&)> m_keyReleased;
 		std::function<void()> m_inputHandled;
 		std::function<void(Window&)> m_closeRequest;

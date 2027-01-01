@@ -13,9 +13,9 @@ library Kuhbeat doesn't have yet, so this describes the model, the commands and 
   Thumbnails and Show Frame Numbers (`showThumbnails`, `showFrameNumbers`), all sent with `track.set` (p. 166); a
   project keeps them. The track list shows them, the default `ui.trackControls` for `video` (`mute`, `lock`,
   `showThumbnails`, `showFrameNumbers`), and the event display draws the track's video events as blocks named after the
-  media file ([event-display.md](event-display.md)), which the project window can't select or edit yet. A folder's Mute
-  silences the video tracks inside it as their own Mute buttons would, nested folders included (#2726), so a muted video
-  track does not play.
+  media file ([event-display.md](event-display.md)), which the project window selects and edits as it edits audio
+  events. A folder's Mute silences the video tracks inside it as their own Mute buttons would, nested folders included
+  (#2726), so a muted video track does not play.
 - **Video events** live in `project.videoEvents`: each has an `id`, a `track`, a `position` and `end` (in the track's
   time base, `positionSamples` and `endSamples` in project samples), a `media` file, an `offset` in frames into the
   video and a `lock` (p. 1534: video events can be copied, trimmed and locked; no draw, glue, mute or fades). Video
@@ -58,6 +58,28 @@ library Kuhbeat doesn't have yet, so this describes the model, the commands and 
   60. `time::frameRateFor` maps a video's true rate to the project frame rate that counts its frames the same way (29.97
   fps counts at 29.97, not 30); a variable frame rate video is not supported, and `video.adoptFrameRate` refuses one
   even when its average is a supported rate. `time::realRate` gives the rate a frame rate name counts at.
+- **Editing in the project window** (p. 1534). Video events are selected, dragged and moved, copied (Alt and a drag),
+  trimmed at their lower corners, split (Alt and a click, or the Split tool), locked and deleted as audio events are,
+  through the `event.*` commands, which take video events by id: `event.move`, `event.copy`, `event.duplicate`,
+  `event.fillLoop`, `event.resize` (normal sizing advances or retreats the `offset` by whole frames and never before
+  the video's first frame, and its end stops at the video's last frame or stays where it is if already later; sizing
+  that moves contents keeps the end and the offset at the start edge, and moves the offset by the frames the end moves
+  at the end edge; sizing that applies time stretch is refused), `event.slip` (moves the `offset` the other way from
+  the slip, as audio does, within the video so that the event's end reaches the video's end at most), `event.split`
+  (the piece after the cut starts at the frame nearest the cut, so a cut in a frame's second half starts the piece
+  with the next frame), `event.remove`, `event.set` (`lock` only: video events can't be muted, renamed, colored, put on
+  a lane or inverted in phase), `event.get` (`kind` `video`) and `event.previewResize` (with `videoEvents`). Locked
+  events and locked tracks refuse edits, as `videoEvent.*` does. Video events don't glue, group, go to front or back
+  or shuffle, and the tools and commands that would do so leave them alone, also in a selection they share with other
+  events.
+- **Ranges.** The `range.*` commands take video events on a range's video tracks along with the audio events and MIDI
+  parts: `range.split`, `range.crop`, `range.delete` and Delete Time, `range.insertSilence`, `range.copy`, `range.cut`
+  and Cut Time, `range.paste` and Paste Time (copies keep the event's media and `offset`, and pasting land on a video
+  track), `range.move`, `range.fill`, `range.cutHead` and `range.cutTail` cut and move them as they cut and move events,
+  in samples, and pasted copies are unlocked with new ids. `range.set` (Mute and Invert Phase on a range) leaves video
+  events as they are, since they can't be muted or phase-inverted, and doesn't split them; a locked video event stays
+  whole. The range clipboard keeps video events, and the event display's range contents drag, Duplicate, Copy and Paste
+  work on video tracks that way.
 
 ## Transport: Video Follows Editing
 
@@ -133,11 +155,9 @@ a real full screen window, and the video track's inspector (Reveal Video Window,
 187) and scrubbing in the player window (p. 1534) come later. The output device that uses the video settings, the offset
 and the color space conversion, the editing operations Video Follows Editing follows, and File > Import > Video File...
 with its Extract Audio from Video option and preference come later. Extracting the audio of a video file into a WAV file
-and audio events is in [file-import.md](file-import.md#audio-from-video-files). Splitting video events and the range
-commands (Delete Time, Insert Silence, Cut and Paste), which move the music but leave video events where they are, are
-not there yet, nor are selecting, dragging, copying and trimming video events in the project window and importing and
-exporting video tracks (pp. 201, 205). Track versions for video tracks come later. Multiple simultaneous video outputs
-(#1874) are a proposal beyond the reference manual's single output and need a maintainer's decision.
+and audio events is in [file-import.md](file-import.md#audio-from-video-files). Importing and exporting video tracks
+(pp. 201, 205) and track versions for video tracks come later. Multiple simultaneous video outputs (#1874) are a
+proposal beyond the reference manual's single output and need a maintainer's decision.
 
 ## Tests
 
@@ -151,7 +171,11 @@ exporting video tracks (pp. 201, 205). Track versions for video tracks come late
   project and refusing the same videos, removing tracks with their events, `media.relink` refusing a video too short
   for an event offset and the project still saving and loading, `media.conform` leaving video files out, video events in
   ticks staying at least one sample long through tempo, time base and sample rate changes, `video.get`/`video.set` with
-  their events, the Video Follows Editing transport setting, and a save/load round trip of video tracks and events.
+  their events, the Video Follows Editing transport setting, a save/load round trip of video tracks and events, the
+  `event.*` commands moving, copying, trimming, sizing with moves contents, slipping, splitting, locking and removing
+  video events, with the end stopping at the video's last frame, and the `range.*` commands splitting, deleting, Delete
+  Time, Insert Silence, copying, cutting, pasting and moving them, with `range.set` leaving them alone and a locked
+  video event staying whole.
 - `tests/studiosetup_tests.cpp`: the Video Player page's settings and their refusals, read and changed through
   `video.get` and `video.set`.
 - `tests/projectsetup_tests.cpp`: the Get Frame Rate from Video button, its user-facing message without a video event,
@@ -174,5 +198,12 @@ exporting video tracks (pp. 201, 205). Track versions for video tracks come late
   refusals of a non-H.264 video, an AVI file, a non-stereo bus and another sample rate.
 - `tests/eventdisplay_tests.cpp`: video events drawn as blocks on the video track named after their non-ASCII media
   file.
-- `tests/eventediting_tests.cpp`: video events drawn but not selectable, with Select All and Delete still editing the
-  audio event and MIDI part beside one.
+- `tests/eventediting_tests.cpp`: video events selected with a click and Ctrl, Select All and Delete taking them along,
+  dragging one to move it, Alt and a drag copying it, trimming its start at the lower corner, Alt and a click splitting
+  it, locking it, Invert Phase on a selection that also has a video event editing only the audio event, and the range
+  actions Insert Silence, Copy, Paste and Delete Time taking video events along. The comp tool moves a split between two
+  and brings none to the front.
+- `tests/color_tests.cpp`: the color menu coloring the audio event of a selection that also has a video event and
+  leaving the video event alone.
+- `tests/inspector_tests.cpp`: the info line marking name, mute and Invert Phase unavailable for a video event alone and
+  editing only the audio event's name, mute and phase in a selection that also has a video event.

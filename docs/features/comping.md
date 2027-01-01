@@ -149,7 +149,8 @@ locked ones, and solos lanes, with undo, the project file and Clean Up Lanes (#3
 - **The comp tool on the track's own lane** (pp. 228-229, #3371), also while its lanes are hidden: a drag in a take moves
   it across with the unlocked takes that start and end with it, on all lanes. A drag at its start or end, within 6 dp,
   sizes them (`event.resize` with `takes`), and where another take is right beside it, moves the split between them. The
-  takes dragged become the selection.
+  takes dragged become the selection. Video events are moved, sized and split the same way, but don't stack: a click
+  doesn't bring them to the front, and they have no handle.
 - **A take's handle** (pp. 226, 228, #3371), in the middle of a take's lower border with the object selection tool (16 by
   6 dp, on takes at least 48 dp wide), where the pointer is a hand: on a lane a click there does what the comp tool's
   does, and on the track's own lane, where events are stacked, it opens the To Front list as a menu (`#to-front-menu`).
