@@ -197,6 +197,72 @@
 			height: 20dp;
 			padding: 2dp 8dp;
 		}
+
+		#toolbar slider
+		{
+			width: 100dp;
+		}
+
+		.curve-field
+		{
+			display: block;
+			height: auto;
+			margin: 4dp 0;
+		}
+
+		.curve-field .label
+		{
+			display: block;
+			width: auto;
+		}
+
+		.curve-editor
+		{
+			display: flex;
+			flex-direction: column;
+			gap: 4dp;
+			margin-top: 2dp;
+		}
+
+		.curve-controls, .curve-presets
+		{
+			display: flex;
+			align-items: center;
+			gap: 4dp;
+		}
+
+		.curve-controls select
+		{
+			width: 130dp;
+		}
+
+		.curve-presets > span
+		{
+			flex: 1;
+			display: flex;
+			min-width: 0;
+		}
+
+		.curve-presets select
+		{
+			flex: 1;
+			min-width: 0;
+		}
+
+		.curve-presets input.text
+		{
+			width: 100dp;
+		}
+
+		fadedisplay, envelopedisplay
+		{
+			height: 96dp;
+		}
+
+		.curve-error
+		{
+			min-height: 14dp;
+		}
 	</style>
 	<script src="analysis-job.lua"/>
 	<script src="audio-process-forms.lua"/>
@@ -205,7 +271,9 @@
 		local resetHooked = OfflineProcessing and OfflineProcessing.resetHooked
 		OfflineProcessing = {autoApply = not OfflineProcessing or OfflineProcessing.autoApply,
 			copied = OfflineProcessing and OfflineProcessing.copied or {}, resetHooked = resetHooked,
-			bankIndex = OfflineProcessing and OfflineProcessing.bankIndex or 0}
+			bankIndex = OfflineProcessing and OfflineProcessing.bankIndex or 0,
+			auditionLoop = OfflineProcessing and OfflineProcessing.auditionLoop or false,
+			auditionLevel = OfflineProcessing and OfflineProcessing.auditionLevel or 1}
 		if not OfflineProcessing.resetHooked then
 			OfflineProcessing.resetHooked = true
 			gnubase.on("project.reset", function() OfflineProcessing.copied = {} end)
@@ -216,7 +284,6 @@
 
 		local names = {}
 		for _, process in ipairs(forms.processes) do names[process] = text("audioProcess." .. process) end
-		names.envelope = forms.text("audioProcess.envelope") -- which only the engine's commands add for now
 		names.cut = text("menu.edit.cut")
 		names.delete = text("menu.edit.delete")
 		names.insertSilence = text("menu.edit.insertSilence")
@@ -361,6 +428,15 @@
 			return source
 		end
 
+		-- The form's settings as the clip has them: an envelope's points back in its section's source frames.
+		local function formSettingsKey(form)
+			local settings = form:settings()
+			if form.process == "envelope" and form.range ~= nil then
+				settings = forms.placedSettings(settings, form.range.from, form.range.to)
+			end
+			return keyOf(settings)
+		end
+
 		-- Shows the settings of the process that is being added, or of the one selected in the list. Settings that
 		-- are the ones shown already stay as they are, with the field being edited.
 		local function showPanel()
@@ -370,12 +446,14 @@
 			local source = not window.adding and row and sourceOf(row) or window.sources[1]
 			local key = window.adding and "add " .. process or (row and row.value .. " " .. keyOf(row.process.settings)) or ""
 			if window.form and row and window.panelRow == row.value and window.panelShown and
-				keyOf(window.form:settings()) == keyOf(row.process.settings) then
+				formSettingsKey(window.form) == keyOf(row.process.settings) then
 				window.panelShown = key
 			end
 			-- A setting changed and not applied yet stays when the process changes meanwhile, as when what was applied
-			-- before is done only now.
-			if window.dirty and window.panelShown and row and window.form.process == row.type and
+			-- before is done only now; a change waiting or running keeps the form as well, so that an open list and
+			-- the field being edited stay until the settings shown arrive.
+			local applying = window.running ~= nil or #window.queue > 0
+			if (window.dirty or applying) and window.panelShown and row and window.form and window.form.process == row.type and
 				(window.renamed[window.panelRow] or window.panelRow) == row.value then
 				window.panelShown, window.panelRow = key, row.value
 			end
@@ -387,8 +465,24 @@
 					local stereo = false
 					for _, source in ipairs(window.sources) do stereo = stereo or source.channels > 1 end
 					local form = forms.new(window.document, "offline-setting-", process, stereo)
+					local range
+					if window.adding then
+						local from = source.offset or 0
+						range = {from = from, to = from + (source.length or 1)}
+					else
+						range = {from = row.process.start, to = row.process["end"]}
+					end
 					form:show(element("fields"), window.adding and (forms.last[process] or {}) or
-						forms.shown(process, row.process.settings), source)
+						forms.shown(process, row.process.settings), source, range)
+					form.onEdit = function(dragging)
+						if window.adding then return end
+						if window.autoApply and not dragging then
+							window.apply()
+						else
+							window.dirty = true
+							showPanel()
+						end
+					end
 					window.form = form
 				else
 					element("fields").inner_rml = ""
@@ -405,7 +499,7 @@
 			enable(element("delete"), #rows > 0 and not window.adding)
 		end
 
-		local readFavorites, renderFavorites, favoriteFrom, queueRefresh, settingsChanged
+		local readFavorites, renderFavorites, favoriteFrom, queueRefresh, settingsChanged, stopAudition
 
 		function window.refresh()
 			window.waiting = false
@@ -419,6 +513,7 @@
 			-- answer about shared copies.
 			local busy = window.running ~= nil or (#window.queue > 0 and not window.asking)
 			if target ~= window.target and not busy then
+				if not window.adding and stopAudition then stopAudition() end
 				window.target, window.adding, window.panelShown = target, nil, nil
 				window.audio = {GetAttribute = function(_, name) return values[name] end}
 				window.sameAudio, window.renamed = false, {}
@@ -502,9 +597,17 @@
 		end
 
 		-- The settings of a process copied, with an envelope's points from the start of its section, for a section from
-		-- start in a clip that is length frames long. Points behind the clip's end go to it.
-		local function placedSettings(process, sampleRate, start, length)
-			if process.settings.points == nil then return process.settings end
+		-- start to finish in a clip that is length frames long. Points behind the clip's end go to it.
+		local function placedSettings(process, sampleRate, start, length, finish)
+			if process.type ~= "envelope" or process.settings.points == nil then return process.settings end
+			if process.normalized then
+				local settings = forms.placedSettings(process.settings, start, finish)
+				for _, point in ipairs(settings.points) do
+					point.position = math.max(0, math.min(length, point.position))
+				end
+				return settings
+			end
+			if process.sampleRate == nil then return process.settings end
 			local settings = copy(process.settings)
 			settings.points = {}
 			for index, point in ipairs(process.settings.points) do
@@ -524,7 +627,7 @@
 					steps[#steps + 1] = function()
 						local start, finish, length = place(section)
 						return gnubase.clip.addProcess, change(section, {type = process.type,
-							settings = placedSettings(process, section.sampleRate, start, length),
+							settings = placedSettings(process, section.sampleRate, start, length, finish),
 							start = start, ["end"] = finish})
 					end
 				end
@@ -533,8 +636,9 @@
 		end
 
 		-- A step for each process of the rows with these values, the last of a clip first, so that removing one leaves
-		-- the places of the others as they are. more has what clip.setProcess changes, or is nil for clip.removeProcess.
-		local function processSteps(values, versions, more)
+		-- the places of the others as they are. more has what clip.setProcess changes, or is nil for clip.removeProcess;
+		-- placeEnvelope says that its envelope's points are normalized to the section and go in each one's frames.
+		local function processSteps(values, versions, more, placeEnvelope)
 			local steps, wanted, rows = {}, {}, {}
 			for _, value in ipairs(values) do wanted[window.renamed[value] or value] = true end
 			for _, row in ipairs(window.rows) do
@@ -552,6 +656,10 @@
 						if process == nil then return end
 						local parameters = more and copy(more) or {}
 						parameters.process = process.id
+						if placeEnvelope and parameters.settings ~= nil and process.type == "envelope" then
+							parameters.settings =
+								forms.placedSettings(parameters.settings, process.start, process["end"])
+						end
 						return more and gnubase.clip.setProcess or gnubase.clip.removeProcess, change(section, parameters)
 					end
 				end
@@ -895,9 +1003,11 @@
 			proceed()
 		end
 
-		local function applyAdded(process, settings)
+		local function applyAdded(process, settings, normalized)
 			element("list"):SetAttribute("value", "")
-			enqueue(function(versions) return addSteps({{type = process, settings = settings}}, versions) end, nil, process)
+			enqueue(function(versions)
+				return addSteps({{type = process, settings = settings, normalized = normalized}}, versions)
+			end, nil, process)
 		end
 
 		-- Add Process: at once for a process without settings or with Auto Apply, else once Apply is clicked.
@@ -913,15 +1023,17 @@
 			if form == nil or window.asking then return end
 			local settings = form:settings()
 			if #form.list > 0 then form:remember() end
+			local normalized = form.process == "envelope"
 			window.dirty = false
 			if window.adding then
 				window.adding = nil
-				applyAdded(form.process, settings)
+				applyAdded(form.process, settings, normalized)
 			else
 				local rows = selectedRows()
 				if #rows ~= 1 then return end
-				enqueue(function(versions) return processSteps({rows[1].value}, versions, {settings = settings}) end,
-					"set " .. rows[1].value)
+				enqueue(function(versions)
+					return processSteps({rows[1].value}, versions, {settings = settings}, normalized)
+				end, "set " .. rows[1].value)
 			end
 			queueRefresh()
 		end
@@ -946,7 +1058,7 @@
 		function window.reset()
 			local form = window.form
 			if form == nil then return end
-			form:show(element("fields"), {}, form.source)
+			form:show(element("fields"), {}, form.source, form.range)
 			if window.adding then return end
 			if window.autoApply then
 				window.apply()
@@ -1117,9 +1229,81 @@
 			event:StopPropagation()
 		end
 
+		-- Audition in the window (reference manual pp. 578-579): plays the selected audio as it plays now, looping from
+		-- the start of the section to its end when Audition Loop is on, at the Audition Volume.
+		local function auditionVolumeOf(document, event)
+			local value = event ~= nil and event.parameters ~= nil and event.parameters.value or nil
+			if type(value) ~= "number" and document ~= nil then
+				local target = document:GetElementById("offline-audition-volume")
+				value = target and tonumber(tostring(target:GetAttribute("value") or "")) or nil
+			end
+			if value == nil then value = window.auditionLevel end
+			return math.max(0, math.min(1, value))
+		end
+
+		local function startAudition()
+			local source = window.sources and window.sources[1]
+			if source == nil then return end
+			local from = math.floor((source.offset or 0) + 0.5)
+			local to = math.floor(((source.offset or 0) + (source.length or 0)) + 0.5)
+			if to <= from then to = from + 1 end
+			window.auditionClip = source.clip
+			local ok, failure = pcall(gnubase.audition.start,
+				{clip = source.clip, position = from, ["end"] = to, loop = window.auditionLoop,
+					level = window.auditionLevel})
+			if not ok then
+				window.auditioning, window.auditionClip = false, nil
+				showError(tostring(failure))
+			else
+				window.auditioning = true
+			end
+			if window.document ~= nil then element("audition"):SetClass("checked", window.auditioning) end
+		end
+
+		stopAudition = function()
+			if window.auditioning then pcall(gnubase.audition.stop, {}) end
+			window.auditioning, window.auditionClip = false, nil
+			if window.document ~= nil then element("audition"):SetClass("checked", false) end
+		end
+
+		function window.toggleAudition()
+			if window.auditioning then
+				stopAudition()
+				return
+			end
+			read()
+			startAudition()
+		end
+
+		function window.toggleAuditionLoop()
+			window.auditionLoop = not window.auditionLoop
+			if window.document ~= nil then
+				element("audition-loop"):SetClass("checked", window.auditionLoop)
+			end
+			if window.auditioning then
+				stopAudition()
+				startAudition()
+			end
+		end
+
+		function window.auditionVolumeChanged(document, event)
+			window.auditionLevel = auditionVolumeOf(document, event)
+			if window.auditioning then pcall(gnubase.audition.setLevel, {level = window.auditionLevel}) end
+		end
+
+		function window.auditionChanged(event)
+			local data = event ~= nil and event.data or {}
+			local source = window.sources and window.sources[1]
+			window.auditioning = data.mode == "play" and source ~= nil and data.clip == source.clip
+			if window.document ~= nil then
+				element("audition"):SetClass("checked", window.auditioning)
+			end
+		end
+
 		function window.load(document)
 			window.document = document
 			window.queue = {}
+			window.auditioning, window.auditionClip = false, nil
 			local marker = "\1"
 			local progress = gnubase.ui.translate{id = "audioProcess.processing", arguments = {percent = marker}}
 			window.job = createAnalysisJob(function(shown)
@@ -1128,20 +1312,26 @@
 				return (progress:gsub(marker, tostring(math.floor(data.progress * 100))))
 			end})
 			element("auto-apply"):SetClass("checked", window.autoApply)
+			element("audition-loop"):SetClass("checked", window.auditionLoop)
+			element("audition"):SetClass("checked", false)
+			element("audition-volume"):SetAttribute("value", tostring(window.auditionLevel))
 			window.handler = queueRefresh
 			window.pendingFavorite, window.favoriteSelected, window.favoritesShown = nil, nil, nil
 			for _, name in ipairs({"clip.changed", "clip.added", "audioEvent.changed", "project.reset"}) do
 				gnubase.on(name, queueRefresh)
 			end
 			gnubase.on("settings.changed", settingsChanged)
+			gnubase.on("audition.changed", window.auditionChanged)
 			window.refresh()
 		end
 
 		function window.close()
+			stopAudition()
 			for _, name in ipairs({"clip.changed", "clip.added", "audioEvent.changed", "project.reset"}) do
 				gnubase.off(name, window.handler)
 			end
 			gnubase.off("settings.changed", settingsChanged)
+			gnubase.off("audition.changed", window.auditionChanged)
 			window.document = nil
 			window.job.close()
 		end
@@ -1153,6 +1343,12 @@
 	<div id="toolbar" class="toolbar">
 		<button id="offline-add" menu="offline-add-menu" data-i18n="offlineProcessing.add">Add Process</button>
 		<button id="offline-auto-apply" class="toggle text" data-i18n-title="offlineProcessing.autoApplyTip" data-i18n="offlineProcessing.autoApply" onclick="OfflineProcessing.toggleAutoApply()">Auto Apply</button>
+		<button id="offline-audition" class="toggle text" data-i18n-help="help.offlineProcessing.audition" data-i18n-title="offlineProcessing.auditionTip" data-i18n="offlineProcessing.audition" onclick="OfflineProcessing.toggleAudition()">Audition</button>
+		<button id="offline-audition-loop" class="toggle text" data-i18n-help="help.offlineProcessing.auditionLoop" data-i18n-title="offlineProcessing.auditionLoopTip" data-i18n="offlineProcessing.auditionLoop" onclick="OfflineProcessing.toggleAuditionLoop()">Audition Loop</button>
+		<span class="label" data-i18n="offlineProcessing.auditionVolume">Audition Volume</span>
+		<slider id="offline-audition-volume" min="0" max="1" value="1" step="0.01"
+			data-i18n-help="help.offlineProcessing.auditionVolume" data-i18n-title="offlineProcessing.auditionVolumeTip"
+			onchange="OfflineProcessing.auditionVolumeChanged(document, event)"/>
 		<div id="offline-audio"/>
 	</div>
 	<div id="offline-zones">
@@ -1206,8 +1402,9 @@
 	</div>
 	<div id="offline-message"/>
 	<menu id="offline-add-menu">
-		<menuitem onclick="OfflineProcessing.add('fadeIn')" data-i18n="audioProcess.fadeIn">Fade In</menuitem>
-		<menuitem onclick="OfflineProcessing.add('fadeOut')" data-i18n="audioProcess.fadeOut">Fade Out</menuitem>
+		<menuitem id="offline-add-envelope" onclick="OfflineProcessing.add('envelope')" data-i18n="audioProcess.envelope">Envelope</menuitem>
+		<menuitem id="offline-add-fadeIn" onclick="OfflineProcessing.add('fadeIn')" data-i18n="audioProcess.fadeIn">Fade In</menuitem>
+		<menuitem id="offline-add-fadeOut" onclick="OfflineProcessing.add('fadeOut')" data-i18n="audioProcess.fadeOut">Fade Out</menuitem>
 		<menuitem id="offline-add-gain" onclick="OfflineProcessing.add('gain')" data-i18n="audioProcess.gain">Gain</menuitem>
 		<menuitem onclick="OfflineProcessing.add('invertPhase')" data-i18n="audioProcess.invertPhase">Invert Phase</menuitem>
 		<menuitem onclick="OfflineProcessing.add('normalize')" data-i18n="audioProcess.normalize">Normalize</menuitem>

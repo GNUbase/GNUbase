@@ -4,6 +4,7 @@
 #include "engine/audio/fades.h"
 #include "engine/document/document.h"
 #include "engine/dsp/warp.h"
+#include "engine/midi/hermode.h"
 #include "engine/midi/modifiers.h"
 #include "engine/midi/padvoices.h"
 
@@ -433,6 +434,8 @@ namespace gnubase::engine
 		std::string device; // MIDI channels: the MIDI device they name (Channel::device), whose output they may play to
 		int8_t inputChannel = -1;  // MIDI channels: the one the events played into it go out on, -1 (Any) for theirs
 		midi::Modifiers modifiers; // MIDI and instrument channels: notes has them applied, live notes get them
+		midi::HmtType hmtType = midi::HmtType::None; // Hermode tuning: the project's type and depth
+		int hmtDepth = 100;
 		bool expressionBypass = false; // MIDI and instrument channels: the notes play without their expression (#1513)
 		// MIDI and instrument channels: NoteExpressionSetup's recordMidi, overdub and latchBuffer (#1515).
 		bool expressesMidi = false;
@@ -518,8 +521,10 @@ namespace gnubase::engine
 		bool muted = false;
 		bool listen = false; // also plays on the monitoring bus, after its fader (graph::NodeKind::ListenBus)
 		AutoFades autoFades; // audio tracks: their own settings or the project's
-		std::vector<RenderAudioEvent> audioEvents;    // sorted by start
-		std::vector<RenderNote> notes;                // sorted by start, key switches first, then pitch
+		std::vector<RenderAudioEvent> audioEvents; // sorted by start
+		std::vector<RenderNote> notes;             // sorted by start, key switches first, then pitch
+		// A MIDI channel that solo silences, its notes when Hermode tuning analyzes them (#3375): they don't play.
+		std::vector<RenderNote> analysisNotes;
 		std::vector<RenderController> controllers;    // sorted by position
 		std::vector<RenderExpression> expressions;    // the notes' points that lie within them, sorted by position
 		std::vector<RenderPart> midiParts;            // sorted by start

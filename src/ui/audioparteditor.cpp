@@ -1398,7 +1398,7 @@ namespace gnubase::ui
 		button->SetId("ape-select-color-" + m_name);
 		button->SetAttribute("menu", palette->GetId());
 		m_colorMenu = std::make_unique<ColorMenu>(
-			m_binding, *button, *palette, [this]() -> const Json& { return m_project; },
+			m_binding, m_strings, *button, *palette, [this]() -> const Json& { return m_project; },
 			[this]
 			{
 				std::vector<uint64_t> ids;

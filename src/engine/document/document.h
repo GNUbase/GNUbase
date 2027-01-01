@@ -2756,6 +2756,8 @@ namespace gnubase::engine
 		double length = 600.0;                // in seconds
 		int barOffset = 0;                    // added to the bar numbers shown
 		std::string timeFormat = "barsBeats"; // the primary time format: one of g_rulerTimeFormats
+		std::string hmtType = "none";         // Hermode tuning's type: one of midi::g_hmtTypes
+		int hmtDepth = 100;                   // Hermode tuning's depth, 0 to 100 percent
 	};
 
 	// The longest a project can be, in seconds: 24 hours, which its start time stays under too (reference manual
@@ -3445,9 +3447,10 @@ namespace gnubase::engine
 	// Equality compares every member; the undo history uses it to find what a command changed.
 	inline bool operator==(const ProjectSetup& a, const ProjectSetup& b)
 	{
-		return std::tie(
-				   a.recordFileType, a.recordBitDepth, a.frameRate, a.startTime, a.length, a.barOffset, a.timeFormat) ==
-			std::tie(b.recordFileType, b.recordBitDepth, b.frameRate, b.startTime, b.length, b.barOffset, b.timeFormat);
+		return std::tie(a.recordFileType, a.recordBitDepth, a.frameRate, a.startTime, a.length, a.barOffset,
+				   a.timeFormat, a.hmtType, a.hmtDepth) ==
+			std::tie(b.recordFileType, b.recordBitDepth, b.frameRate, b.startTime, b.length, b.barOffset, b.timeFormat,
+				b.hmtType, b.hmtDepth);
 	}
 
 	inline bool operator==(const Bus& a, const Bus& b)
