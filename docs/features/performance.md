@@ -3,16 +3,25 @@
 Measuring the engine's load while it plays, and benchmarks (#24).
 
 - **Performance data** (#24): the audio engine times every block (`PerformanceMeter`). The load is the share of the block's duration spent processing it, averaged over about 0.3 s, with the peak block and the overloads (blocks above 1) since the last reset, and each processing thread's load from the time it spent on nodes. The audio thread publishes them through a triple buffer; `audio.performance` returns them with the disk streams' load (how far the stream furthest behind has run empty) and the playback dropouts. `audio.resetPerformance` starts a new measurement, like clicking the overload indicator in the performance monitor (#45), and tells every client with an event; a new device or new processing threads start over from nothing. A disk stream's load counts the blocks it still has to fill, so a new stream and one just located read as empty.
-- **Performance monitor data** (#45, reference manual pp. 1589–1590): `audio.performance` has what the performance monitor shows. Real time is `load`, the peak is `peak`, the disk cache is `diskLoad` with `diskDropouts` for its overload indicator, and `blockSize` is the device's current block size (0 without a device). The processing overload counter `overloads` counts the blocks over their time plus `deviceOverloads`, the dropouts the driver reported: `Device::overloads()` counts the calls a backend makes to `reportOverload()`, from any thread, real-time safe. A block that ran late and that the driver also dropped counts twice. The dummy device reports one for every `audio.simulateOverload`. The anticipative load (the manual's preprocessed load) waits for #3209, and the dropout list with positions and related tracks for a later ticket.
+- **Performance monitor data** (#45, reference manual pp. 1589–1590): `audio.performance` has what the performance monitor shows. Real time is `load`, the peak is `peak`, the disk cache is `diskLoad` with `diskDropouts` for its overload indicator, and `blockSize` is the device's current block size (0 without a device). The processing overload counter `overloads` counts the blocks over their time plus `deviceOverloads`, the dropouts the driver reported: `Device::overloads()` counts the calls a backend makes to `reportOverload()`, from any thread, real-time safe. A block that ran late and that the driver also dropped counts twice. The dummy device reports one for every `audio.simulateOverload`. The dropout list with positions and related tracks waits for a later ticket.
 - **Average, deadline and jitter** (#3335): `average` is the load of all blocks since the last reset together, while
   `load` follows the last 0.3 s. `deadline` is how long a block plays, which processing it may take. `jitter` is how far
   the time between the starts of two blocks is off that, averaged over about 0.3 s, and `maxJitter` the most since the
   last reset: a device that asks for its blocks irregularly leaves less time for some of them. The first block after a
   start has none before it. An offline render's blocks follow each other as fast as they can, which counts as jitter.
+- **Load of what is processed ahead** (#3209, the manual's preprocessed load, p. 1589): `prefetchLoad` is the load of
+  the threads of [anticipative processing](prefetch.md), which `load` leaves out: the share of their time that they
+  spend processing, averaged over about 0.3 s, so at 1 they have no time left. `prefetchThreads` has each thread's and
+  is empty while there are none. Each thread adds up the time of the blocks it has processed (`PrefetchStream::work`),
+  and the audio thread takes it after each of its own. A single chain runs on one thread at a time, so one that needs
+  all of that thread's time shows as 1 / threads. `prefetchDropouts` counts the blocks of channels and busses that
+  played silence since the last reset, as a thread was late with them; they aren't in `overloads`, as the device's
+  block itself was on time.
 - **Load over time** (#3335): `audio.performanceHistory` returns slices of about 0.05 s of blocks (or a longer block),
-  each with its load, highest block, highest jitter and dropouts, so that a single late block still shows. The audio
-  thread writes them into a ring of atomics that holds the last minute or more, as slices take whole blocks
-  (`PerformanceHistory`), and readers leave out what is written over while they read. Slices are numbered on across
+  each with its load, highest block, highest jitter and dropouts, and `prefetchLoad` and `prefetchDropouts` (#3209), so
+  that a single late block still shows. The audio thread writes them into a ring of atomics that holds the last minute
+  or more, as slices take whole blocks (`PerformanceHistory`), and readers leave out what is written over while they
+  read. Slices are numbered on across
   resets and devices: a client passes the `next` of the last answer as `since` and gets only the new ones.
 - **Load per plugin** (#3335): `plugin.performance` lists each plugin that processes audio, in the slots of channels and
   busses and as instruments, with its track, load and peak. `PluginSlot::process` measures them (`PluginLoad`) around the

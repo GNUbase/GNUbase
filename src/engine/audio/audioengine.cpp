@@ -4425,10 +4425,18 @@ namespace gnubase::engine
 		for (size_t t = 0; t < count; ++t)
 			threads[t] = static_cast<double>(program.graph.busyNanoseconds(t)) * 1e-9;
 		m_meter.cycle(busy.count(), blockSeconds, threads.data(), count);
+		// What the prefetch threads did since the last block (#3209).
+		const size_t aheadCount = std::min(m_prefetch->threads(), threads.size());
+		for (size_t t = 0; t < aheadCount; ++t)
+			threads[t] = static_cast<double>(m_prefetch->takeBusyNanoseconds(t)) * 1e-9;
+		const uint64_t dropped = m_prefetch->dropouts();
+		const uint64_t silent = dropped - std::exchange(m_prefetchDropoutsSeen, dropped);
+		const double aheadLoad = m_meter.prefetched(blockSeconds, threads.data(), aheadCount, silent);
 		publishPerformance(m_meter.data());
 		const uint64_t dropouts = m_device->overloads();
 		m_performanceHistory.add(busy.count(), blockSeconds, jitter,
-			static_cast<uint32_t>(dropouts - m_overloadsSeen) + (busy.count() > blockSeconds ? 1 : 0));
+			static_cast<uint32_t>(dropouts - m_overloadsSeen) + (busy.count() > blockSeconds ? 1 : 0), aheadLoad,
+			static_cast<uint32_t>(silent));
 		m_overloadsSeen = dropouts;
 		if (!m_prefetch->attached())
 			m_programs->release();
@@ -5661,13 +5669,18 @@ namespace gnubase::engine
 		Json threads = Json::array();
 		for (size_t t = 0; t < data.threads; ++t)
 			threads.push_back(data.threadLoad[t]);
+		Json prefetchThreads = Json::array();
+		for (size_t t = 0; t < data.prefetchThreads; ++t)
+			prefetchThreads.push_back(data.prefetchThreadLoad[t]);
 		const uint64_t dropouts = m_deviceOverloadsKept + (deviceOverloads - m_deviceOverloadsBefore);
 		const audio::DeviceFormat format = m_device ? m_device->format() : audio::DeviceFormat{};
 		const uint32_t blockSize = m_device ? format.blockSize : 0;
 		return {{"load", data.load}, {"average", data.average()}, {"peak", data.peak},
 			{"overloads", data.overloads + dropouts}, {"deviceOverloads", dropouts}, {"cycles", data.cycles},
-			{"threads", threads}, {"jitter", data.jitter}, {"maxJitter", data.maxJitter},
-			{"diskLoad", m_playback.diskLoad()}, {"diskDropouts", m_playback.dropouts()}, {"blockSize", blockSize},
+			{"threads", threads}, {"prefetchLoad", data.prefetchLoad()},
+			{"prefetchThreads", std::move(prefetchThreads)}, {"prefetchDropouts", data.prefetchDropouts},
+			{"jitter", data.jitter}, {"maxJitter", data.maxJitter}, {"diskLoad", m_playback.diskLoad()},
+			{"diskDropouts", m_playback.dropouts()}, {"blockSize", blockSize},
 			{"deadline", m_device ? blockSize / format.sampleRate : 0.0}};
 	}
 
@@ -5677,7 +5690,8 @@ namespace gnubase::engine
 		Json slices = Json::array();
 		for (const PerformanceSlice& slice : m_performanceHistory.since(parameters.value("since", uint64_t{0}), end))
 			slices.push_back({{"seconds", slice.seconds}, {"load", slice.load}, {"peak", slice.peak},
-				{"jitter", slice.jitter}, {"overloads", slice.overloads}});
+				{"jitter", slice.jitter}, {"overloads", slice.overloads}, {"prefetchLoad", slice.prefetchLoad},
+				{"prefetchDropouts", slice.prefetchDropouts}});
 		return {{"next", end}, {"slices", std::move(slices)}};
 	}
 
@@ -5950,11 +5964,13 @@ namespace gnubase::engine
 		const Json performanceSchema = Json::parse(R"({"type": "object", "properties": {"load": {"type": "number"},
 				"peak": {"type": "number"}, "overloads": {"type": "integer"}, "deviceOverloads": {"type": "integer"},
 				"cycles": {"type": "integer"}, "threads": {"type": "array", "items": {"type": "number"}},
+				"prefetchLoad": {"type": "number"}, "prefetchThreads": {"type": "array", "items": {"type": "number"}},
+				"prefetchDropouts": {"type": "integer"},
 				"average": {"type": "number"}, "jitter": {"type": "number"}, "maxJitter": {"type": "number"},
 				"diskLoad": {"type": "number"}, "diskDropouts": {"type": "integer"}, "blockSize": {"type": "integer"},
 				"deadline": {"type": "number"}},
-				"required": ["load", "average", "peak", "overloads", "deviceOverloads", "cycles", "threads", "jitter",
-					"maxJitter", "diskLoad", "diskDropouts", "blockSize", "deadline"]})");
+				"required": ["load", "average", "peak", "overloads", "deviceOverloads", "cycles", "threads", "prefetchLoad",
+					"prefetchThreads", "prefetchDropouts", "jitter", "maxJitter", "diskLoad", "diskDropouts", "blockSize", "deadline"]})");
 		engine.registerCommand(
 			{"audio.performance", 1,
 				"Performance data for the performance monitor. Loads are the share of a block's duration spent "
@@ -5963,10 +5979,14 @@ namespace gnubase::engine
 				"dropouts the driver reported, also those "
 				"it recovers from with a reset (a block that was both counts twice; a reset after a settings change "
 				"counts nothing); cycles: blocks measured; "
-				"threads: the load of each processing thread, the audio thread first; jitter: how far the time "
+				"threads: the load of each processing thread, the audio thread first; prefetchLoad: the load of the "
+				"threads that process ahead of the device (the setting audio.prefetch), which load leaves out: the "
+				"share of their time that they spend processing, averaged over about 0.3 s, so at 1 they have none "
+				"left, and prefetchThreads: that of each, none while nothing is processed ahead; prefetchDropouts: "
+				"blocks of a channel or bus that were silent because such a thread was late; jitter: how far the time "
 				"between two blocks' starts is off the block's duration, in seconds, averaged over about 0.3 s, and "
-				"maxJitter: the most. Average, peak, overloads, cycles and maxJitter count since the last "
-				"audio.resetPerformance, also across audio.reset; everything starts over with "
+				"maxJitter: the most. Average, peak, overloads, prefetchDropouts, cycles and maxJitter count since the "
+				"last audio.resetPerformance, also across audio.reset; everything starts over with "
 				"a new device or new processing threads. "
 				"diskLoad: how far the disk stream furthest behind has run empty, 0 to 1; diskDropouts: frames of "
 				"audio track playback that were silent because a disk stream was late. blockSize: the device's "
@@ -5981,14 +6001,17 @@ namespace gnubase::engine
 				"more, as slices are longer where blocks don't fit into them evenly. "
 				"Each has seconds: how long its blocks play; load: their load together; peak: the highest of a "
 				"block; jitter: the highest period jitter, in seconds; overloads: the dropouts in it, as "
-				"audio.performance counts them. Slices are counted from 0 on, across resets and devices: next is the "
+				"audio.performance counts them; prefetchLoad and prefetchDropouts: as there, of the slice's blocks. "
+				"Slices are counted from 0 on, across resets and devices: next is the "
 				"number of the one after the newest, to pass as since the next time for those that came meanwhile.",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
 					"since": {"type": "integer", "minimum": 0}}})"),
 				Json::parse(R"({"type": "object", "required": ["next", "slices"], "properties": {
 					"next": {"type": "integer"},
 					"slices": {"type": "array", "items": {"type": "object",
-						"required": ["seconds", "load", "peak", "jitter", "overloads"], "properties": {
+						"required": ["seconds", "load", "peak", "jitter", "overloads", "prefetchLoad",
+							"prefetchDropouts"], "properties": {
+						"prefetchLoad": {"type": "number"}, "prefetchDropouts": {"type": "integer"},
 						"seconds": {"type": "number"}, "load": {"type": "number"}, "peak": {"type": "number"},
 						"jitter": {"type": "number"}, "overloads": {"type": "integer"}}}}}})"),
 				true},
@@ -6008,7 +6031,8 @@ namespace gnubase::engine
 		engine.registerCommand(
 			{"audio.resetPerformance", 1,
 				"Starts a new performance measurement, like clicking the overload indicator: clears the peak, the "
-				"average, the overloads, the cycles, maxJitter and the peaks of plugin.performance; the averaged loads "
+				"average, the overloads, prefetchDropouts, the cycles, maxJitter and the peaks of plugin.performance; "
+				"the averaged loads "
 				"and the history go on. Immediately while the device is stopped, "
 				"otherwise with its next block. Returns the measurement that ended, as audio.performance does, and "
 				"sends it as the event audio.performanceReset.",

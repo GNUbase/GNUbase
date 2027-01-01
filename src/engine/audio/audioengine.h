@@ -1366,6 +1366,7 @@ namespace gnubase::engine
 		std::atomic<bool> m_resetPerformance{false};
 		PerformanceHistory m_performanceHistory; // written like m_meter
 		uint64_t m_overloadsSeen = 0;            // like m_meter: the device's overloads() that m_performanceHistory has
+		uint64_t m_prefetchDropoutsSeen = 0;     // and m_prefetch's dropouts() that the two have
 		std::atomic<bool> m_midiReset{false};    // manual reset requested by the command thread
 		std::atomic<midi::RemoteDisplay> m_remoteDisplay{midi::RemoteDisplay::Off};
 		std::atomic<bool> m_midiResetOnStop{false};

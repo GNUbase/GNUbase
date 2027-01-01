@@ -93,6 +93,36 @@ TEST_CASE("the performance meter measures the average load and the period jitter
 	CHECK(meter.data().maxJitter == Approx(0.003));
 }
 
+TEST_CASE("the performance meter averages the load of what is processed ahead", "[unit]")
+{
+	PerformanceMeter meter;
+	CHECK(meter.data().prefetchLoad() == 0.0);
+	const double block = 0.005;
+	const double threads[] = {0.004, 0.002};
+	for (int i = 0; i < 1000; ++i)
+		CHECK(meter.prefetched(block, threads, 2, i == 0 ? 3 : 0) == Approx(0.6));
+	CHECK(meter.data().prefetchThreads == 2);
+	CHECK(meter.data().prefetchThreadLoad[0] == Approx(0.8).epsilon(0.01));
+	CHECK(meter.data().prefetchThreadLoad[1] == Approx(0.4).epsilon(0.01));
+	CHECK(meter.data().prefetchLoad() == Approx(0.6).epsilon(0.01)); // of the time both have
+	CHECK(meter.data().prefetchDropouts == 3);
+	CHECK(meter.data().load == 0.0); // apart from the device's blocks
+
+	const PerformanceData earlier = meter.data();
+	meter.reset();
+	CHECK(meter.data().prefetchDropouts == 0);
+	CHECK(meter.data().prefetchLoad() > 0.5); // the average goes on
+	meter.resume(earlier);
+	CHECK(meter.data().prefetchDropouts == 3);
+
+	// Threads that end leave no load, also not for those that start later.
+	CHECK(meter.prefetched(block, threads, 0, 0) == 0.0);
+	CHECK(meter.data().prefetchLoad() == 0.0);
+	const double idle[] = {0.0, 0.0};
+	CHECK(meter.prefetched(block, idle, 2, 0) == 0.0);
+	CHECK(meter.data().prefetchLoad() == 0.0);
+}
+
 TEST_CASE("the performance history keeps the last minute in slices with their peaks and dropouts", "[unit]")
 {
 	PerformanceHistory history;
@@ -101,9 +131,9 @@ TEST_CASE("the performance history keeps the last minute in slices with their pe
 
 	// Five blocks of 10 ms make a slice.
 	for (int i = 0; i < 4; ++i)
-		history.add(0.001, 0.01, 0.0, 0);
+		history.add(0.001, 0.01, 0.0, 0, 0.5, 1);
 	CHECK(history.end() == 0);
-	history.add(0.011, 0.01, 0.002, 2);
+	history.add(0.011, 0.01, 0.002, 2, 1.0, 0);
 	REQUIRE(history.end() == 1);
 	const std::vector<PerformanceSlice> first = history.since(0, history.end());
 	REQUIRE(first.size() == 1);
@@ -112,6 +142,8 @@ TEST_CASE("the performance history keeps the last minute in slices with their pe
 	CHECK(first[0].peak == Approx(1.1));
 	CHECK(first[0].jitter == Approx(0.002));
 	CHECK(first[0].overloads == 2);
+	CHECK(first[0].prefetchLoad == Approx(0.6));
+	CHECK(first[0].prefetchDropouts == 4);
 
 	// A longer block is a slice of its own, and nothing of the slice before is left in it.
 	history.add(0.02, 0.1, 0.0, 0);
@@ -121,6 +153,8 @@ TEST_CASE("the performance history keeps the last minute in slices with their pe
 	CHECK(second[0].seconds == Approx(0.1));
 	CHECK(second[0].load == Approx(0.2));
 	CHECK(second[0].overloads == 0);
+	CHECK(second[0].prefetchLoad == 0.0);
+	CHECK(second[0].prefetchDropouts == 0);
 	CHECK(history.since(2, history.end()).empty());
 	CHECK(history.since(7, history.end()).empty()); // beyond the newest
 
