@@ -67,6 +67,14 @@ namespace
 			app.shell().step(std::chrono::milliseconds(0));
 		}
 
+		void doubleClick(const std::string& selector)
+		{
+			INFO(selector);
+			REQUIRE(app.waitUntil([&] { return shown(selector); }));
+			app.ui().click(std::nullopt, {selector, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+
 		void write(const std::string& selector, const std::string& value)
 		{
 			click(selector);
@@ -346,6 +354,39 @@ TEST_CASE("the presets browser runs a preset only for OK, and only while the tre
 	f.app.ui().key(std::nullopt, "Return");
 	CHECK(f.app.waitUntil([&] { return f.elements("#preset-browser").empty(); }));
 	CHECK(f.pitches() == std::vector<int>{60, 64, 67});
+}
+
+TEST_CASE("a double click on a preset takes it as OK, and one on a folder does nothing", "[ui]")
+{
+	Fixture f;
+	f.display.select({f.part});
+
+	// A double click on a folder leaves the browser as it is: only a preset can be taken.
+	f.open("midi-menu", "midi.ruleEditor", "#rule-editor");
+	f.click("#rule-editor-preset");
+	REQUIRE(f.app.waitUntil([&] { return f.shown("#preset-browser"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.expand();
+	REQUIRE(f.app.waitUntil([&] { return f.offers("folder:factory:Delete"); }));
+	f.doubleClick(f.rowOf("folder:factory:Delete"));
+	CHECK(f.shown("#preset-browser"));
+	CHECK(f.hasAttribute("#preset-browser-ok", "disabled"));
+
+	// On a preset it is OK: the rule editor's field takes it and the browser closes.
+	REQUIRE(f.app.waitUntil([&] { return f.offers("preset:Transform/Octave up"); }));
+	f.doubleClick(f.rowOf("preset:Transform/Octave up"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#preset-browser").empty(); }));
+	CHECK(f.text("#rule-editor-preset") == "Transform/Octave up");
+	f.click("#rule-editor-cancel");
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#rule-editor").empty(); }));
+
+	// In the mode that applies, the double click runs the preset on what the command was opened for.
+	f.open("midi-menu", "midi.applyRulePreset", "#preset-browser");
+	f.expand();
+	REQUIRE(f.app.waitUntil([&] { return f.offers("preset:Transform/Octave up"); }));
+	f.doubleClick(f.rowOf("preset:Transform/Octave up"));
+	CHECK(f.app.waitUntil([&] { return f.elements("#preset-browser").empty(); }));
+	CHECK(f.app.waitUntil([&] { return f.pitches() == std::vector<int>{72, 76, 79}; }));
 }
 
 TEST_CASE("MIDI > Apply Rule Preset and Project > Apply Project Rule Preset run the preset picked", "[ui]")

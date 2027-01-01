@@ -267,6 +267,15 @@
 			browser.choose(document, row ~= nil and row.kind == "preset" and row.preset or nil)
 		end
 
+		-- A double click on a preset is OK: the dialog that asked for it takes it, or, in the mode that applies,
+		-- it runs. A double click on a folder leaves the tree as the two clicks left it.
+		function browser.activate(document)
+			browser.select(document)
+			if browser.chosen ~= nil then
+				browser.accept(document)
+			end
+		end
+
 		-- Show User Presets Location (reference manual p. 1394): the folder of the file that holds the user's presets.
 		function browser.showLocation(document)
 			if browser.file == nil then
@@ -332,7 +341,6 @@
 			-- The dialog that asked for the preset shows it; a browser that mode=apply opens runs the preset itself.
 			browser.request = browser.mode == "choose" and PresetBrowserRequest or nil
 			PresetBrowserRequest = nil
-			PresetBrowserRequest = nil
 			local listed = library().presets()
 			browser.file = listed.file
 			browser.presets = {}
@@ -363,7 +371,8 @@
 				data-i18n="presetBrowser.collapseAll"/>
 		</div>
 		<listview id="preset-browser-tree" onchange="PresetBrowser.select(document)"
-			ontoggle="PresetBrowser.toggle(document, event)"/>
+			ontoggle="PresetBrowser.toggle(document, event)"
+			ondblclick="PresetBrowser.activate(document)"/>
 		<div class="row buttons">
 			<span id="preset-browser-message"/>
 			<button id="preset-browser-location" onclick="PresetBrowser.showLocation(document)"
