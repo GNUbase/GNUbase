@@ -31,10 +31,10 @@ mixers whose channel visibility follows the tracks'.
 - `trackVisibility.showTracksWithData` (`range`: `all`, `cursor` or `locators`, p. 67) is the agent that hides the
   tracks without audio events, audio parts, MIDI parts, video events or markers in the range, and the folders around
   the tracks that have them; a marker track counts with its markers, a video track with its video events. A position
-  marker counts as one sample long, so a track shows when the cursor or a locator sits exactly on its marker. The tracks
-  that hold the project's own events — the chord, tempo, signature, transpose and arranger ones — hold none of a
-  track's own: every track follows them, so they count as without data and hide with the other empty ones. It is a
-  visibility change as `set` makes one.
+  marker counts as one sample long, so a track shows when the project cursor or one of the left and right locators sits
+  exactly on its marker. The tracks that hold the project's own events — the chord, tempo, signature, transpose and
+  arranger ones — hold none of a track's own: every track follows them, so they count as without data and hide with the
+  other empty ones. It is a visibility change as `set` makes one.
 - `trackVisibility.undoVisibility` and `trackVisibility.redoVisibility` (Undo and Redo Visibility Change, pp. 456-457):
   the visibility goes back to the one before the last change, or forward to the one it last undid, up to 10 changes
   back. A visibility change is a `set` that changes `hidden` or `hiddenTypes` and a `showTracksWithData`; the
@@ -184,8 +184,9 @@ visibility configurations, and dividing the track list, whose upper part the syn
   filter, saved with the project and checked as it loads; Undo and Redo Visibility Change taking the hidden tracks and
   the types back and forward through up to 10 changes, leaving the configurations and the sync, dropping what was
   undone, with nothing to do changing nothing, and the mixers that follow going along; the tracks with data agent
-  showing the tracks with events, parts, video events or markers, at the cursor and between the locators with their
-  folders, undoing each; and a configuration applied by its position, refused beyond the list, and moved.
+  showing the tracks with events, parts, video events or markers, at the project cursor and between the left and right
+  locators with their folders, undoing each; and a configuration applied by its position, refused beyond the list, and
+  moved.
 - `tests/projectrules_tests.cpp`: the project rules' `isHidden` set for a track inside a hidden folder, and no longer
   once it left the folder (#1533, #1622).
 - `tests/trackvisibility_ui_tests.cpp` drives the app with `ui::Automation`: the Track page's checks hiding tracks in
