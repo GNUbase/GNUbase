@@ -3,6 +3,7 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/document/document.h"
 #include "engine/engine.h"
+#include "engine/time/tempomap.h"
 #include "testutils/heldjob.h"
 #include "testutils/tempfolder.h"
 #include "testutils/testutils.h"
@@ -683,4 +684,24 @@ TEST_CASE("a cancelled or overtaken bounce changes nothing and leaves no file", 
 		CHECK_THAT(done.at("error").get<std::string>(), ContainsSubstring("project changed meanwhile"));
 	CHECK(s.run("project.get") == before);
 	CHECK(s.bouncedFiles() == 0);
+}
+
+TEST_CASE("an event bounces whole while an editor's track loop is on", "[integration]")
+{
+	Session s;
+	s.run("project.set", {{"length", 4.0}});
+	s.run("autoFades.set", {{"fadeIn", false}, {"fadeOut", false}, {"crossfades", false}});
+	const ObjectId event = s.event(s.clip(2, 48000, 30000), 0, 0, 24000);
+	const ObjectId part = s.run("event.toPart", {{"events", {event}}}).at("events").at(0).get<ObjectId>();
+	s.run("editor.open", {{"editor", "window"}, {"parts", {part}}});
+	s.run("editor.set",
+		{{"editor", "window"}, {"trackLoop", true}, {"trackLoopStart", 0},
+			{"trackLoopEnd", gnubase::time::g_ticksPerQuarter / 2}}); // 0.25 s: the loop cuts the event into four
+	const std::vector<float> mix = s.mix();
+	const Json bounced = s.bounce({event});
+	REQUIRE(bounced.at("events").size() == 1);
+	const Json added = s.object("audioEvents", bounced.at("events").at(0));
+	CHECK(added.at("position") == 0);
+	CHECK(added.at("length") == 24000);
+	CHECK(difference(s.mix(), mix) == 0.0f);
 }

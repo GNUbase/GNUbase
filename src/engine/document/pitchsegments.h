@@ -33,7 +33,7 @@ namespace gnubase::engine
 	// Whether a segment plays other than its audio does.
 	bool edited(const ClipPitchSegment& segment);
 
-	// Whether an audio event plays a part of an edited segment of its clip.
+	// Whether an audio event plays a part of an edited segment of its clip, and the clip doesn't bypass its changes.
 	bool playsPitchEdits(const Clip& clip, const AudioEvent& event);
 
 	// The clip frame of a pitch segment that decides which chord it plays under (#184): where its pitch is reached, the
@@ -53,9 +53,15 @@ namespace gnubase::engine
 	// with what its clip's segments add. Straightening glides through a segment, in steps of a few milliseconds.
 	std::vector<dsp::PitchPoint> withPitchEdits(
 		const Clip& clip, const std::vector<dsp::WarpPoint>& map, const std::vector<dsp::PitchPoint>& pitch);
+	// The formant map of an event of the clip, in semitones from the algorithm's own formant shift, and its gain map
+	// from the segments' volumes and mutes, with ramps of a few milliseconds at their boundaries. Both are empty
+	// while the clip bypasses its changes.
+	std::vector<dsp::FormantPoint> withFormantEdits(const Clip& clip, const std::vector<dsp::WarpPoint>& map);
+	std::vector<dsp::GainPoint> withGainEdits(
+		const Clip& clip, const std::vector<dsp::WarpPoint>& map, double sampleRate);
 
 	// The algorithm an event of the clip plays with: with pitch edits it keeps the formants, so that a moved voice
-	// stays the same singer's.
+	// stays the same singer's, and uses an algorithm that can shift them on its own when the clip's can't.
 	dsp::StretchAlgorithm playedAlgorithm(const Clip& clip, const AudioEvent& event, dsp::StretchAlgorithm algorithm);
 
 	Json toJson(const ClipPitchSegment& segment);
@@ -64,7 +70,8 @@ namespace gnubase::engine
 	std::vector<ClipPitchSegment> pitchSegmentsFromJson(const Json& json, time::Samples length);
 
 	// clip.detectPitch (a job), clip.setPitchSegments, clip.getPitchSegments, clip.movePitchSegments,
-	// clip.quantizePitchSegments, clip.straightenPitchSegments, clip.resetPitchSegments, clip.splitPitchSegments,
-	// clip.gluePitchSegments, clip.deletePitchSegments and clip.resizePitchSegments.
+	// clip.quantizePitchSegments, clip.straightenPitchSegments, clip.setPitchSegmentFormant,
+	// clip.setPitchSegmentVolume, clip.setPitchSegmentMute, clip.setPitchBypass, clip.resetPitchSegments,
+	// clip.splitPitchSegments, clip.gluePitchSegments, clip.deletePitchSegments and clip.resizePitchSegments.
 	void registerPitchSegmentCommands(ProjectModel& model, Engine& engine, Jobs& jobs);
 }

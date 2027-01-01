@@ -38,6 +38,7 @@
 #include "engine/document/samplertrack.h"
 #include "engine/document/serialize.h"
 #include "engine/document/stripparameters.h"
+#include "engine/document/strippresets.h"
 #include "engine/document/timewarp.h"
 #include "engine/document/trackpresets.h"
 #include "engine/document/trackversions.h"
@@ -57,6 +58,7 @@
 #include "engine/midi/drummaps.h"
 #include "engine/midi/dynamics.h"
 #include "engine/midi/functioncommands.h"
+#include "engine/midi/hermode.h"
 #include "engine/midi/logicalcommands.h"
 #include "engine/midi/patterns.h"
 #include "engine/midi/quantizecommands.h"
@@ -230,6 +232,24 @@ namespace gnubase::engine
 					if (field != nullptr)
 						surround[field->key] = field->flag ? on : range(info.minimum, info.maximum);
 				}
+			Json strip = {{"gate",
+							  {{"on", on}, {"threshold", range(-80.0, 0.0)}, {"range", range(-80.0, 0.0)},
+								  {"attack", range(0.01, 100.0)}, {"release", range(1.0, 4000.0)}}},
+				{"compressor",
+					{{"on", on}, {"threshold", range(-60.0, 0.0)}, {"ratio", range(1.0, 20.0)},
+						{"attack", range(0.1, 100.0)}, {"release", range(10.0, 2000.0)}, {"makeup", range(0.0, 24.0)}}},
+				{"limiter", {{"on", on}, {"threshold", range(-30.0, 0.0)}, {"release", range(1.0, 1000.0)}}}};
+			for (const StripField& field : g_stripFields)
+				if (const processors::ParameterInfo* info = findStripParameter(field.id))
+				{
+					Json& schema = strip[field.module][field.key];
+					if (field.choices.front() != nullptr)
+						schema = enumSchema({field.choices.begin(), field.choices.end()});
+					else
+						schema = info->stepped ? on : range(info->minimum, info->maximum);
+				}
+			for (Json& module : strip)
+				module = objectSchema(std::move(module));
 			Json zones = arraySchema(enumSchema({"front", "rear", "left", "right"}));
 			zones["minItems"] = 1;
 			surround["objectZones"] = std::move(zones);
@@ -237,18 +257,7 @@ namespace gnubase::engine
 			surround["objectSize"] = range(0.0, 100.0);
 			return {objectSchema(
 						{{"gain", range(-24.0, 24.0)}, {"phase", on}, {"lowCut", cut(20.0)}, {"highCut", cut(50.0)}}),
-				objectSchema({{"bypass", on}, {"bands", arraySchema(std::move(band))}}),
-				objectSchema(
-					{{"gate",
-						 objectSchema({{"on", on}, {"threshold", range(-80.0, 0.0)}, {"range", range(-80.0, 0.0)},
-							 {"attack", range(0.01, 100.0)}, {"release", range(1.0, 4000.0)}})},
-						{"compressor",
-							objectSchema({{"on", on}, {"threshold", range(-60.0, 0.0)}, {"ratio", range(1.0, 20.0)},
-								{"attack", range(0.1, 100.0)}, {"release", range(10.0, 2000.0)},
-								{"makeup", range(0.0, 24.0)}})},
-						{"limiter",
-							objectSchema(
-								{{"on", on}, {"threshold", range(-30.0, 0.0)}, {"release", range(1.0, 1000.0)}})}}),
+				objectSchema({{"bypass", on}, {"bands", arraySchema(std::move(band))}}), objectSchema(std::move(strip)),
 				objectSchema(std::move(surround))};
 		}
 
@@ -3336,6 +3345,9 @@ namespace gnubase::engine
 						readPannerSurround(item.at("surround"), send.surround, "cue send surround");
 					if (item.contains("speakerStates"))
 						readSpeakerStates(item.at("speakerStates"), send.speakers, "cue send speakerStates");
+					if (item.contains("converter"))
+						send.converter =
+							formatConverterFromJson(item.at("converter"), send.converter, "cue send converter");
 				}
 				catch (const std::invalid_argument& error)
 				{
@@ -3640,6 +3652,9 @@ namespace gnubase::engine
 					}
 					if (item.contains("speakerStates"))
 						readSpeakerStates(item.at("speakerStates"), send.speakers, "cue send speakerStates");
+					// The converter stands in for the panner, so it goes with the pan, as the panner's settings do.
+					if (item.contains("converter"))
+						send.converter = now.converter;
 				}
 			// The routing (p. 458): the input and output go on as they are given, to each channel that can take them.
 			for (const char* key : {"input", "output"})
@@ -3935,10 +3950,12 @@ namespace gnubase::engine
 			}
 			changed.notes = parameters.value("notes", changed.notes);
 			if (parameters.contains("pre") || parameters.contains("eq") || parameters.contains("strip") ||
-				parameters.contains("surround") || parameters.contains("speakerStates"))
+				parameters.contains("surround") || parameters.contains("speakerStates") ||
+				parameters.contains("converter"))
 			{
 				require(changed.format != ChannelFormat::None,
-					"a MIDI channel has no pre, eq or strip section, surround panner or speaker states");
+					"a MIDI channel has no pre, eq or strip section, surround panner, speaker states or format "
+					"converter");
 				try
 				{
 					changed.sections = sectionsFromJson(parameters, changed.sections);
@@ -6581,6 +6598,7 @@ namespace gnubase::engine
 		if (parameters.contains("volume"))
 		{
 			AutomationWrite write;
+			write.held = parameters.value("held", true);
 			write.before = before.volume;
 			writeAutomationPoint(project, context, id, {AutomationTargetType::Volume, 0, 0, 0, 0},
 				findBus(project, id).volume, transport, write);
@@ -8419,11 +8437,14 @@ namespace gnubase::engine
 		auto soloNotes = m_soloNotesSource();
 		auto soloParts = m_soloPartsSource ? m_soloPartsSource() : std::nullopt;
 		auto trackLoops = m_trackLoopsSource ? m_trackLoopsSource() : std::vector<TrackLoop>();
-		if (soloNotes == m_project.soloNotes && soloParts == m_project.soloParts && trackLoops == m_project.trackLoops)
+		auto recordParts = m_recordPartsSource ? m_recordPartsSource() : std::vector<ObjectId>();
+		if (soloNotes == m_project.soloNotes && soloParts == m_project.soloParts &&
+			trackLoops == m_project.trackLoops && recordParts == m_project.recordParts)
 			return;
 		m_project.soloNotes = std::move(soloNotes);
 		m_project.soloParts = std::move(soloParts);
 		m_project.trackLoops = std::move(trackLoops);
+		m_project.recordParts = std::move(recordParts);
 		publishAsSaved();
 	}
 
@@ -8456,6 +8477,8 @@ namespace gnubase::engine
 			m_project.soloParts = m_soloPartsSource();
 		if (m_trackLoopsSource)
 			m_project.trackLoops = m_trackLoopsSource();
+		if (m_recordPartsSource)
+			m_project.recordParts = m_recordPartsSource();
 		compileAndPublish();
 	}
 
@@ -9184,7 +9207,10 @@ namespace gnubase::engine
 				"up to 24 hours, default 600) how long the project is, barOffset (-9999 to 9999) is added to the bar "
 				"numbers shown, and timeFormat is the primary time format of rulers and position displays. A new "
 				"timeFormat, also by undo or redo, is the snap settings' format too (see snap.set; emits "
-				"snap.changed). rootKey is the Project Root Key (\"\" for none, C, C# and so on to B): MIDI parts "
+				"snap.changed). hmtType is Hermode tuning's type for MIDI notes: none (the default), reference (pure "
+				"3/5), classic (pure 3/5 equalized), popJazz (3/5/7) or baroque (3/5 adaptive); hmtDepth is its "
+				"overall degree of retuning, 0 to 100 percent (default 100). rootKey is the Project Root Key (\"\" for "
+				"none, C, C# and so on to B): MIDI parts "
 				"with a root key of their own that follow global transpose play transposed to it, the nearer way "
 				"(midiPart.set rootKey and globalTranspose; transpose.assignRootKey).",
 				objectSchema({{"name", stringSchema},
@@ -9201,6 +9227,8 @@ namespace gnubase::engine
 						enumSchema(std::vector<std::string>(g_recordBitDepths.begin(), g_recordBitDepths.end()))},
 					{"frameRate", enumSchema(time::frameRateNames())}, {"startTime", numberSchema},
 					{"length", numberSchema}, {"barOffset", integerSchema}, {"timeFormat", timeFormats},
+					{"hmtType", enumSchema(std::vector<std::string>(midi::g_hmtTypes.begin(), midi::g_hmtTypes.end()))},
+					{"hmtDepth", {{"type", "integer"}, {"minimum", 0}, {"maximum", midi::g_hmtMaxDepth}}},
 					{"rootKey", enumSchema(rootKeyNames())}}),
 				noResult, false},
 			setProject);
@@ -9272,6 +9300,19 @@ namespace gnubase::engine
 					Json{{"type", "number"}, {"minimum", info.minimum}, {"maximum", info.maximum}};
 			}
 		const Json pannerSurroundSchema = objectSchema(std::move(pannerSurroundFields));
+		// The format converter's settings (#188, reference manual pp. 834-835): the levels of the channels a downmix
+		// folds, the solo and mute states of its input and output channels, and its solo buttons, listens, low-pass
+		// and Lt/Rt encoding.
+		const Json converterStatesSchema =
+			objectSchema({{"solo", arraySchema(stringSchema)}, {"mute", arraySchema(stringSchema)}});
+		const Json converterLevel = {{"type", "number"}, {"minimum", -144.0}, {"maximum", 12.0}};
+		const Json converterSchema = objectSchema(
+			{{"centerLevel", converterLevel}, {"lfeLevel", converterLevel}, {"surroundLevel", converterLevel},
+				{"sideLevel", converterLevel}, {"topLevel", converterLevel}, {"gain", converterLevel},
+				{"inputs", converterStatesSchema}, {"outputs", converterStatesSchema}, {"soloFront", booleanSchema},
+				{"soloSurround", booleanSchema}, {"soloSide", booleanSchema}, {"soloTop", booleanSchema},
+				{"soloLfe", booleanSchema}, {"listenToCenter", booleanSchema}, {"listenSurroundFront", booleanSchema},
+				{"lfeLowPass", booleanSchema}, {"ltRt", booleanSchema}, {"ltRtPhaseShift", booleanSchema}});
 		const Json sendsSchema = arraySchema(
 			objectSchema({{"send", integerSchema}, {"destination", idSchema}, {"on", booleanSchema},
 							 {"sideChainInput", integerSchema}, {"level", numberSchema}, {"preFader", booleanSchema},
@@ -9296,7 +9337,8 @@ namespace gnubase::engine
 				"while playback runs as the lane's write does, one without a "
 				"lane gets one, reading, at its first write, and turning it on turns reading on for the bus's lanes; "
 				"the lanes are automationLane.add's bus lanes. released says the control was released, as in "
-				"channel.set. "
+				"channel.set, and with held false (default true) a change comes from a control that can't tell when "
+				"it is let go, as parameter.set's held has it. "
 				"A top-level output bus also accepts directRouting: summing and partial routes (slot 1-8, format, "
 				"ports, active). Slot 1 mirrors its existing ports and format; other slots map hardware outputs "
 				"after the bus fader, with format conversion. [] clears an extra mapping. Activating a slot switches "
@@ -9310,7 +9352,7 @@ namespace gnubase::engine
 					{{"bus", idSchema}, {"name", stringSchema}, {"ports", portNames}, {"mainMix", booleanSchema},
 						{"volume", numberSchema}, {"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]},
 						{"directRouting", hardwareRouting}, {"writeAutomation", booleanSchema},
-						{"released", booleanSchema}, {"preFaderSlots", integerSchema}},
+						{"released", booleanSchema}, {"held", booleanSchema}, {"preFaderSlots", integerSchema}},
 					{"bus"}),
 				resultSchema({"bus"}), false},
 			[this](Project& project, CommandContext& context)
@@ -9818,7 +9860,22 @@ namespace gnubase::engine
 				"decoded sound, decoderHeadTracking turns the field by the head tracking orientation and decoderYaw, "
 				"decoderPitch and decoderRoll turn it by those degrees instead, and decoderHeadphones decodes "
 				"binaurally with the built-in HRTF set on a stereo destination instead of the two speakers (see "
-				"docs/features/surround.md). Wider channels are converted. Automation of "
+				"docs/features/surround.md). A channel wider than its destination has the format converter in place "
+				"of its panner (reference manual pp. 831, 834-835), and converter changes its settings, each only "
+				"where it is given: centerLevel, lfeLevel, surroundLevel, sideLevel and topLevel (dB, -144 to 12, "
+				"default 0), the levels of the channels a downmix folds into others; gain (dB, -144 to 12, default "
+				"0), the global gain on every output channel; inputs and outputs ({solo: [...], mute: [...]}, speaker "
+				"names, empty by default), the converter's own input and output channels' solo and mute, where a "
+				"muted channel doesn't play and only the soloed ones play while any is; soloFront, soloSurround, "
+				"soloSide, soloTop and soloLfe (default false), which solo the channels of their kind at the input "
+				"and the output, the front ones being L, R and C; listenToCenter and listenSurroundFront (default "
+				"false), which play only the soloed channels through the C, or in equal parts through L and R where "
+				"the destination has none, and the surround and side ones through the front speaker of their side at "
+				"-6.02 dB; and lfeLowPass, ltRt and ltRtPhaseShift (default false), the low-pass on the LFE channel, "
+				"the Lt/Rt matrix encoding of a 5.1 mix into stereo and its 90-degree phase shift, switching which on "
+				"sets surroundLevel to -1.2 dB unless the change gives one. The settings play only where the channel "
+				"is wider than its destination, and stay for the next destination that needs them; a cue send of a "
+				"channel wider than its cue mix has a converter of its own in cueSends. Automation of "
 				"volume, pan, panLeft and panRight "
 				"overrides them while it plays; changes glide over 5 ms. MIDI channels have no audio: midiVolume "
 				"and midiPan (0 to 127, 64 is the center pan, null for none, the default) are sent to the "
@@ -9887,7 +9944,9 @@ namespace gnubase::engine
 				"127; live notes get pitch and velocity only) and range (two, [{target (off, velocityLimit, "
 				"velocityFilter, noteLimit or noteFilter), minimum, maximum (0 to 127)}], in order after the others: "
 				"the limits move velocities to the nearest end and pitches by octaves into the range, the filters "
-				"leave out the notes outside it). midiInserts and midiSends (MIDI and instrument tracks; each changes "
+				"leave out the notes outside it). applyTuning applies Hermode tuning to the notes the track plays, "
+				"and useForAnalysis makes its notes the harmony the retuning follows, as project.set's hmtType and "
+				"hmtDepth choose. midiInserts and midiSends (MIDI and instrument tracks; each changes "
 				"only what it has, as project.get shows them) are the track's four MIDI insert and four MIDI send "
 				"slots, which run GNUbase's built-in MIDI effects (midiEffect.list) on the track's own events after "
 				"the modifiers: {bypass (all slots of the section), pre (sends only: they get the events before the "
@@ -9910,8 +9969,19 @@ namespace gnubase::engine
 				"(ms, 0.1 to 100), release (ms, 10 to 2000), makeup (dB, 0 to 24)}}, then eq {bypass, bands: "
 				"[{band (1 to 4), on, type (bell; band 1 also lowShelf or lowCut, band 4 highShelf or highCut, cuts "
 				"at 12 dB per octave), frequency (Hz, 20 to 20000), gain (dB, -24 to 24), q (0.1 to 12)}]}, then "
-				"the strip's limiter {on, threshold (dB, -30 to 0: no sample leaves above it, 1 ms of latency), "
-				"release (ms, 1 to 1000)}. Everything starts off; changes glide, the gate and the compressor "
+				"the strip's tools {on, type (deEsser or envelopeShaper, the one that plays)} with the settings "
+				"deEsser {threshold (dB, -50 to 0), reduction (%, how much of what is above it goes), autoThreshold "
+				"(it follows the signal's level instead), release (ms, 1 to 1000), lowFrequency and highFrequency (Hz, "
+				"100 to 20000: the band's edges), solo (plays the band only), diff (plays what it takes away)} and "
+				"envelopeShaper {attack and release (dB, -20 to 20: louder or softer attacks and ends of sounds), "
+				"attackLength (ms, 5 to 200), output (dB, -24 to 24)}, saturation {on, type (tape or tube), drive (dB, "
+				"0 to 24), lowFilter (dB, -12 to 12, a shelf at 100 Hz), highFilter (Hz, 1000 to 20000, a cut that is "
+				"off at 20000), dual (two tape machines) and autoGain (takes half of the drive back), both for tape "
+				"only, output (dB, -24 to 24)} and limiter {on, type (brickwall or maximizer), threshold (dB, -30 to "
+				"0: no sample leaves above it), release (ms, 1 to 1000)}, whose maximizer has settings of its own, "
+				"maximizer {optimize (dB, 0 to 24: the gain into the limiting), mix (%, the limited signal's share; "
+				"the rest is the input, unlimited), output (dB, -30 to 0: the highest level), softClip}; both types "
+				"have 1 ms of latency. Everything starts off; changes glide, the modules but the limiter "
 				"crossfade with their input over 5 ms when they switch on or off, and turning the limiter on "
 				"changes the channel's latency and starts it with 1 ms of silence. preFaderSlots (audio channels "
 				"only, 0 to 16, 16 by default) is how many of the channel's plugin slots, from the top, are before "
@@ -10016,8 +10086,8 @@ namespace gnubase::engine
 						{"listen", booleanSchema}, {"notes", stringSchema}, {"linked", booleanSchema},
 						{"absolute", booleanSchema}, {"quickLink", arraySchema(idSchema)}, {"released", booleanSchema},
 						{"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]}, {"surround", sections[3]},
-						{"speakerStates", speakersSchema}, {"modifiers", {{"type", "object"}}},
-						{"midiInserts", {{"type", "object"}}},
+						{"speakerStates", speakersSchema}, {"converter", converterSchema},
+						{"modifiers", {{"type", "object"}}}, {"midiInserts", {{"type", "object"}}},
 						{"midiSends",
 							{{"type", "object"},
 								{"properties",
@@ -10035,12 +10105,14 @@ namespace gnubase::engine
 							objectSchema({{"volume", numberSchema}, {"pan", numberSchema}, {"panLeft", numberSchema},
 								{"panRight", numberSchema}, {"midiPan", integerSchema}, {"sends", sendsSchema},
 								{"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]},
-								{"surround", sections[3]}, {"speakerStates", speakersSchema}})},
+								{"surround", sections[3]}, {"speakerStates", speakersSchema},
+								{"converter", converterSchema}})},
 						{"cueSends",
 							arraySchema(
 								objectSchema({{"cue", integerSchema}, {"on", booleanSchema}, {"level", numberSchema},
 												 {"pan", numberSchema}, {"preFader", booleanSchema},
-												 {"surround", pannerSurroundSchema}, {"speakerStates", speakersSchema}},
+												 {"surround", pannerSurroundSchema}, {"speakerStates", speakersSchema},
+												 {"converter", converterSchema}},
 									{"cue"}))},
 						{"cueSendsBypass", booleanSchema},
 						{"directRouting",
@@ -10138,7 +10210,7 @@ namespace gnubase::engine
 					if (changed != project.channels.end())
 						for (const processors::ParameterInfo& info : stripParameters())
 						{
-							if (info.id >= StripParameter::SurroundFront)
+							if (isSurroundPan(info.id))
 								continue; // pre, eq and dynamics
 							if (stripValue(*sectionsBefore, info.id) == stripValue(changed->second.sections, info.id))
 								continue;
@@ -10546,6 +10618,7 @@ namespace gnubase::engine
 		midi::registerPatternCommands(*this, engine);
 		registerChannelSettingsCommands(*this, engine);
 		registerLatencyCommands(*this, engine);
+		registerStripPresetCommands(*this, engine);
 		registerTrackPresetCommands(*this, engine);
 		registerEditorCommands(*this, engine);
 		registerSampleEditorCommands(*this, engine);
@@ -10593,7 +10666,7 @@ namespace gnubase::engine
 				"target.parameter, as parameter.list gives them, in its range; the lane goes when the plugin is "
 				"removed or moves to another channel); strip, a parameter of the channel strip's sections on tracks "
 				"with audio channels (target.parameter, as parameter.list gives them: the pre section's gain, phase "
-				"and cut filters, the equalizer, the gate, compressor and limiter and the surround panner's and "
+				"and cut filters, the equalizer, the strip's other modules and the surround panner's and "
 				"Ambisonics decoder's settings, in their ranges; switches and stepped choices have step curves); "
 				"midiEffect, a parameter of the MIDI "
 				"effect in one of the track's "
@@ -10905,7 +10978,7 @@ namespace gnubase::engine
 				"automation "
 				"doesn't play, or isn't written, on any track or bus, as if each of their lanes had "
 				"automationLane.set's flag, and also lanes added later: volume, pan, eq (the equalizer's "
-				"parameters), dynamics (the channel strip's gate, compressor and limiter), sends, inserts (the "
+				"parameters), dynamics (the channel strip's modules without the equalizer), sends, inserts (the "
 				"plugins in insert slots), mute and others (the pre section, the direct routing switches, "
 				"instruments, MIDI effects and MIDI controllers). They are saved with the project. The rest are the "
 				"automation panel's Settings page "

@@ -29,6 +29,8 @@ add_library(gnubase-ui STATIC
 	canvas.cpp
 	canvas.h
 	channelstrip.h
+	chordassistant.cpp
+	chordassistant.h
 	chordpads.cpp
 	chordpads.h
 	clickpatterneditor.cpp
@@ -250,8 +252,8 @@ if(WIN32)
 	# SetWindowSubclass, for the system menu's Show Menu Bar, and a window's visible bounds
 	target_link_libraries(gnubase-ui PRIVATE comctl32 dwmapi)
 elseif(APPLE)
-	target_sources(gnubase-ui PRIVATE macmenubar.h macmenubar.mm)
-	set_source_files_properties(macmenubar.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+	target_sources(gnubase-ui PRIVATE macmenubar.h macmenubar.mm macwindows.h macwindows.mm)
+	set_source_files_properties(macmenubar.mm macwindows.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 	target_link_libraries(gnubase-ui PRIVATE "-framework Cocoa")
 endif()
 gnubase_target_defaults(gnubase-ui)

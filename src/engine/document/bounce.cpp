@@ -64,7 +64,7 @@ namespace gnubase::engine
 		struct Bounce
 		{
 			Json request; // the render's, for Engine::prepareMixdown, with project, the group alone
-			Json project;
+			Project project;
 			std::vector<ObjectId> sources; // the events, or the part
 			AudioEvent event;              // the new event, without its id and clip
 			bool fadedIn = false;          // Clip::fadedIn and fadedOut of the new clip
@@ -124,6 +124,7 @@ namespace gnubase::engine
 			input.automation.clear();
 			input.soloNotes.clear();
 			input.soloParts.reset();
+			input.trackLoops.clear();
 			for (auto& entry : input.trackById)
 			{
 				entry.second.solo = false;
@@ -452,7 +453,7 @@ namespace gnubase::engine
 			result.request = {{"folder", folder}, {"name", name}, {"channels", {track.channel}}, {"start", group.start},
 				{"end", group.end}, {"point", "source"}, {"sampleFormat", "float32"}, {"liveStart", liveIn},
 				{"liveEnd", liveOut}, {"places", std::move(places)}};
-			result.project = toJson(input);
+			result.project = std::move(input);
 			return result;
 		}
 
@@ -640,8 +641,8 @@ namespace gnubase::engine
 				std::vector<Jobs::Work> work;
 				for (Bounce& bounce : pending->bounces)
 				{
-					work.push_back(engine.prepareMixdown(bounce.request, bounce.project));
-					bounce.project = nullptr; // the work has it
+					work.push_back(engine.prepareMixdown(bounce.request, &bounce.project));
+					bounce.project = Project(); // the work has what it plays
 				}
 				for (auto it = running->begin(); it != running->end();)
 					it = it->second.expired() ? running->erase(it) : std::next(it);

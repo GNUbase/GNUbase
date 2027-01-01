@@ -190,6 +190,7 @@ namespace gnubase::engine
 			only.automation.clear();
 			only.soloParts.reset();
 			only.trackById.at(track).soloLanes.clear(); // the soloed lanes' takes don't hide the others
+			only.trackLoops.clear();
 			only.trackById.at(track).enabled = true;
 			only.trackById.at(track).frozen.reset();
 			only.channels.at(only.trackById.at(track).channel).delay = 0.0; // the trims go by where the events are

@@ -391,7 +391,8 @@ TEST_CASE("splitters size the zones down to their minimum, and a double click hi
 	CHECK(boxOf(app, "#left-zone", "width") == 120);
 	const ui::Target left3 = middle(app, "splitter[for=left]");
 	app.ui().drag(std::nullopt, left3, moved(left3, 900, 0));
-	CHECK(boxOf(app, "#left-zone", "width") == 1000 - 260 - (2 * 8) - 200); // the column keeps 200 dp
+	// The column keeps 200 dp, and the zones 4 dp to the window's sides.
+	CHECK(boxOf(app, "#left-zone", "width") == 1000 - (2 * 4) - 260 - (2 * 8) - 200);
 
 	// A double click collapses the zone; showing it again restores its size.
 	app.ui().click(std::nullopt, middle(app, "splitter[for=lower]"), ui::MouseButton::Left, 2, {});

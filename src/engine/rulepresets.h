@@ -33,10 +33,13 @@ namespace gnubase::engine
 		std::function<Json(const Rules&)> toJson;
 		std::function<Rules(const Json&)> fromJson; // throws std::invalid_argument for rules it can't read
 		std::string field;                          // the rules' key in a preset's JSON, e.g. "rules"
+		// What tells one preset from another, its name unless set, e.g. its type and its name. Presets with different
+		// identities may share a name; find, rulesOf and rename still go by name.
+		std::function<std::string(const Preset&)> identity = {};
 	};
 
-	// The user's presets after the factory ones, names unique among both. Every change starts from the presets in the
-	// file, so that none drops what another GNUbase process saved meanwhile. Presets this GNUbase can't read are
+	// The user's presets after the factory ones, identities unique among both. Every change starts from the presets in
+	// the file, so that none drops what another GNUbase process saved meanwhile. Presets this GNUbase can't read are
 	// skipped and stay in the file.
 	template <typename Preset> class RulePresets
 	{
@@ -78,11 +81,17 @@ namespace gnubase::engine
 				throw CommandError("name must not be empty");
 			if (isFactory(preset.name))
 				throw CommandError(preset.name + " is a factory preset");
+			const std::string identity = identityOf(preset);
 			const Json item = {{"name", preset.name}, {m_kind.field, m_kind.toJson(preset.rules)}};
 			change(
-				[&preset, &item](Json& list)
+				[this, &identity, &item](Json& list)
 				{
-					const auto mine = std::find_if(list.begin(), list.end(), named(preset.name));
+					const auto mine = std::find_if(list.begin(), list.end(),
+						[this, &identity](const Json& entry)
+						{
+							const std::optional<std::string> entryIdentity = itemIdentity(entry);
+							return entryIdentity && *entryIdentity == identity;
+						});
 					if (mine != list.end())
 						*mine = item;
 					else
@@ -100,6 +109,27 @@ namespace gnubase::engine
 					const auto end = std::remove_if(list.begin(), list.end(), named(name));
 					if (end == list.end())
 						throw CommandError("no " + m_kind.what + " " + name);
+					list.erase(end, list.end());
+				});
+		}
+
+		// Removes a preset by its identity, for libraries whose presets may share names.
+		void remove(const Preset& preset)
+		{
+			if (isFactory(preset.name))
+				throw CommandError("factory presets can't be removed");
+			const std::string identity = identityOf(preset);
+			change(
+				[this, &identity, &preset](Json& list)
+				{
+					const auto end = std::remove_if(list.begin(), list.end(),
+						[this, &identity](const Json& entry)
+						{
+							const std::optional<std::string> entryIdentity = itemIdentity(entry);
+							return entryIdentity && *entryIdentity == identity;
+						});
+					if (end == list.end())
+						throw CommandError("no " + m_kind.what + " " + preset.name);
 					list.erase(end, list.end());
 				});
 		}
@@ -154,6 +184,34 @@ namespace gnubase::engine
 		}
 
 	private:
+		std::string identityOf(const Preset& preset) const
+		{
+			return m_kind.identity ? m_kind.identity(preset) : preset.name;
+		}
+
+		// What an item of the presets file is by its identity, or nothing if it isn't readable.
+		std::optional<std::string> itemIdentity(const Json& item) const
+		{
+			if (!item.is_object())
+				return std::nullopt;
+			const auto name = item.find("name");
+			if (name == item.end() || !name->is_string())
+				return std::nullopt;
+			if (!m_kind.identity)
+				return name->get<std::string>();
+			const auto rules = item.find(m_kind.field);
+			if (rules == item.end())
+				return std::nullopt;
+			try
+			{
+				return identityOf(Preset{name->get<std::string>(), m_kind.fromJson(*rules)});
+			}
+			catch (const std::exception&)
+			{
+				return std::nullopt;
+			}
+		}
+
 		// Whether an item of the presets file has that name.
 		static auto named(std::string name)
 		{
@@ -221,10 +279,11 @@ namespace gnubase::engine
 				std::string problem;
 				std::optional<Preset> preset = readPreset(list[i], problem);
 				if (preset &&
-					std::any_of(
-						presets.begin(), presets.end(), [&preset](const Preset& p) { return p.name == preset->name; }))
+					std::any_of(presets.begin(), presets.end(),
+						[this, &preset](const Preset& p) { return identityOf(p) == identityOf(*preset); }))
 				{
-					problem = "an earlier preset has its name";
+					problem =
+						m_kind.identity ? "an earlier preset has its type and name" : "an earlier preset has its name";
 					preset.reset();
 				}
 				if (preset)

@@ -2,6 +2,7 @@
 #include "engine/midi/chords.h"
 
 #include <algorithm>
+#include <cctype>
 #include <set>
 
 namespace gnubase::engine::midi
@@ -192,5 +193,22 @@ namespace gnubase::engine::midi
 	std::string pitchName(int pitch)
 	{
 		return std::string(g_names.at(static_cast<size_t>(pitchClass(pitch)))) + std::to_string((pitch / 12) - 2);
+	}
+
+	std::optional<int> pitchFromName(const std::string& text)
+	{
+		std::string lower;
+		lower.reserve(text.size());
+		for (const char letter : text)
+			lower += static_cast<char>(std::tolower(static_cast<unsigned char>(letter)));
+		for (int pitch = 0; pitch < 128; ++pitch)
+		{
+			std::string name = pitchName(pitch);
+			for (char& letter : name)
+				letter = static_cast<char>(std::tolower(static_cast<unsigned char>(letter)));
+			if (lower == name)
+				return pitch;
+		}
+		return std::nullopt;
 	}
 }

@@ -34,6 +34,8 @@ namespace gnubase::engine
 	std::vector<int> parentChannelsFromJson(const Json& json);
 	const char* fadeShapeName(FadeShape shape);
 	std::optional<FadeShape> fadeShapeFromName(const std::string& name);
+	const char* fadeInterpolationName(FadeInterpolation interpolation);
+	std::optional<FadeInterpolation> fadeInterpolationFromName(const std::string& name);
 	const char* crossfadeModeName(CrossfadeMode mode);
 	std::optional<CrossfadeMode> crossfadeModeFromName(const std::string& name);
 

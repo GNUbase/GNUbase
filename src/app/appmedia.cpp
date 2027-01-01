@@ -62,6 +62,8 @@ namespace gnubase::app
 				};
 				actions.editAttributes = [this](const std::vector<ui::MediaItem>& items)
 				{ editMediaAttributes(items); };
+				actions.nameFavorite = [this](const std::string& folder, bool unknownTypes)
+				{ nameMediaFavorite(folder, unknownTypes); };
 				// Show in File Explorer (reference manual p. 779) is the start screen's reveal.
 				actions.reveal = [this](const std::string& file) { m_files.reveal(std::filesystem::u8path(file)); };
 				actions.deleteFiles = [this](const std::vector<ui::MediaItem>& items) { deleteMediaFiles(items); };
@@ -333,5 +335,17 @@ namespace gnubase::app
 		ui::Window* window = m_docking.windowOf("media");
 		openOnce(window != nullptr ? *window : m_main, "media-delete.rml", m_mediaDelete,
 			{{"files", files}, {"message", m_strings.text("mediaRack.deleteMessage")}});
+	}
+
+	void AppUi::nameMediaFavorite(const std::string& folder, bool unknownTypes)
+	{
+		// The name that the favorite takes (resources/ui/media-favorite.rml, p. 771): the dialog adds it with
+		// mediaLibrary.addFavorite, which scans the folder as Add Favorite does.
+		if (auto* open = dynamic_cast<Rml::ElementDocument*>(m_mediaFavorite.get());
+			open != nullptr && open->GetParentNode() != nullptr)
+			open->Close(); // it is about another folder
+		ui::Window* window = m_docking.windowOf("media");
+		openOnce(window != nullptr ? *window : m_main, "media-favorite.rml", m_mediaFavorite,
+			{{"folder", folder}, {"unknownTypes", unknownTypes ? "true" : "false"}});
 	}
 }
