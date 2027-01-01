@@ -4141,9 +4141,9 @@ TEST_CASE("the expression editor on a short note just inside the note display's 
 	f.app.call("quantize.set", {{"settings", {{"grid", "1/128"}}}}); // which the click on the note snaps it to
 	f.settle();
 	const double grid = f.box(".key-editor-grid").at("width").get<double>();
-	// The first 128th at least 161dp from the right edge, less than 187: the editor's 160dp fit there, a seventh
+	// The first 128th at least 185dp from the right edge, less than 214: the editor's 184dp fit there, a seventh
 	// narrower they don't.
-	constexpr double minWidth = 160.0; // keyeditor.rcss
+	constexpr double minWidth = 184.0; // keyeditor.rcss
 	const double fromRight = (minWidth + 1.0) * shown->context().GetDensityIndependentPixelRatio();
 	const auto steps = static_cast<int64_t>(std::ceil(fromRight / grid * 128));
 	REQUIRE(static_cast<double>(steps) * grid / 128 <
