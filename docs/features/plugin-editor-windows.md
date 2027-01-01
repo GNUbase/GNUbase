@@ -76,9 +76,9 @@ made by `pluginhost::EditorFrames`), so that the plug-in's view and its parent a
 `plugin.openEditor` opens an embedded editor unless `floating` is set, and the other kind if the plug-in only has that
 one. A floating editor is a window of the plug-in's own, without a frame.
 
-The host has frames on **Windows**, **macOS** and **X11**, and an embedded VST3 editor opens in its plug-in's frame
-([plugin-hosting.md](plugin-hosting.md#vst3-editor)). On Linux every editor is an X11 one so far, also while Kuhbeat
-itself runs on Wayland: its frame then is a window of its own on XWayland (below).
+The host has frames on **Windows**, **macOS**, **X11** and **Wayland**, and an embedded VST3 editor opens in its
+plug-in's frame ([plugin-hosting.md](plugin-hosting.md#vst3-editor)). While Kuhbeat runs natively on Wayland, an editor
+that can opens on [Wayland](#wayland) too. The others are X11 windows on XWayland.
 
 ## Docked editors
 
@@ -196,15 +196,16 @@ first editor opens, so host processes without editors, scans and headless runs n
 X server's events before it serves the engine's requests, 50 times a second; no loop of the system's own ever runs.
 
 - **In front of Kuhbeat:** each frame is transient for one of Kuhbeat's windows (`WM_TRANSIENT_FOR`), so the window
-  manager keeps it in front of that, minimizes it along with it and leaves it off the taskbar. That only needs the
-  window's id and ties nothing between the processes. The host process finds the window itself: SDL names the process
-  on each (`_NET_WM_PID`), and the window manager lists the windows and the active one on the root window
-  (`_NET_CLIENT_LIST`, `_NET_ACTIVE_WINDOW`). When another window of Kuhbeat's becomes the active one, such as the
-  mixer's, all frames follow it.
+  manager keeps it in front of that and minimizes it along with it, and it asks to be left off the taskbar
+  (`_NET_WM_STATE_SKIP_TASKBAR`). That only needs the window's id and ties nothing between the processes. The host
+  process finds the window itself: SDL names the process on each (`_NET_WM_PID`), and the window manager lists the
+  windows and the active one on the root window (`_NET_CLIENT_LIST`, `_NET_ACTIVE_WINDOW`). When another window of
+  Kuhbeat's becomes the active one, such as the mixer's, all frames follow it.
 - A **floating** editor gets the same window with `guiSetTransient` each time it is shown. It doesn't follow a change
   while it shows.
-- While Kuhbeat runs natively on Wayland, the X server knows none of its windows. The frames are plain windows then,
-  which other windows can cover ([plugin-api.md](../plugin-api.md#editors-across-processes)).
+- While Kuhbeat runs natively on Wayland, the X server knows none of its windows. The frames of the editors that need
+  X11 are plain windows then, which other windows can cover
+  ([plugin-api.md](../plugin-api.md#editors-across-processes)).
 - A frame shows without taking the keyboard focus (`_NET_WM_USER_TIME` 0). When the window manager gives it the focus,
   it passes it on to a plug-in's view that selects keys. Otherwise it keeps the focus, and the keys reach Kuhbeat
   ([plugin-editor-keys.md](plugin-editor-keys.md#finding-them-on-x11)).
@@ -219,6 +220,44 @@ X server's events before it serves the engine's requests, 50 times a second; no 
 - Frames of tests and headless runs are left of and above every monitor, and out of the window manager's hands
   (override-redirect). A headless run without `DISPLAY` goes on without frames; the app's editors don't open then.
 - An error of the X server, e.g. about a window that has just gone, is only logged, where Xlib would end the process.
+
+## Wayland
+
+`waylandframes.cpp` makes the frames for editors that show on Wayland themselves. Of the plug-in formats only VST3 has
+such embedded editors (`IWaylandHost` and `IWaylandFrame`, from VST 3.8 on); CLAP has floating ones there, and LV2 and
+FST have none. The host process loads libwayland-client and connects to the compositor when the first editor asks.
+
+- **Which editors:** a Wayland window can only stay in front of another Wayland window. The UI tells the engine the
+  handle of the window the user was in last, which the compositor gives each of Kuhbeat's windows (xdg-foreign,
+  `plugin.setEditorOwner`). While the engine has one, `plugin.openEditor` tries Wayland first, and X11 if the plug-in
+  can't or its editor fails to open there. Without one Kuhbeat itself runs on X11 or on another system.
+- **In front of Kuhbeat:** the engine passes the handle on with `guiSetTransient`, before an editor shows and whenever
+  it changes, and the frame becomes a child of that window (`set_parent_of`). The compositor keeps it in front and
+  minimizes it along with it. A floating editor gets the handle as well, but `clap_window_t` has no field for one, so a
+  CLAP editor on Wayland stays a plain window.
+- **One connection:** a view goes into its frame as a subsurface, which needs both in the same connection to the
+  compositor. So `IWaylandHost::openWaylandConnection` gives every plug-in the host process's own connection. The
+  frames' events have a queue of their own, so that a plug-in's calls never handle them, and a plug-in with a connection
+  is the one to read it, as it waits for the file to become readable. What the plug-ins leave there for some turns of
+  the main loop the host process reads, and handles the plug-ins' events in it too. A plug-in that breaks the protocol
+  ends the connection for all editors of its host process: they close, as in a crash of the process, and can be opened
+  again.
+- **With or without a window:** the VST3 header has the view get the frame's surface as its parent and the connection
+  from the host application. The SDK's own toolkit takes no parent, asks its frame for both instead, and shows nothing
+  if it gets one, but answers that all went well. So a view that asked for neither while it was attached is attached
+  once more without a parent, unless its plug-in is connected already. If it still asks for neither, the editor doesn't
+  open there and goes to X11.
+- **Showing:** a subsurface shows what it draws with the next commit of its parent unless it says otherwise, so the
+  frame commits in each turn of the main loop.
+- **Title bar:** it is the compositor's (xdg-decoration). A compositor that has none for other programs, such as
+  GNOME's, gets the X11 frame instead, on which it puts one.
+- **Resizing:** the frame goes to the size the editor takes that is nearest to the one the user drags it to. Maximizing
+  the frame, putting it on a part of the screen and taking that back count as the user's sizes too. An editor that can't
+  be resized fixes the frame's size.
+- **Scale:** sizes are in points, and the compositor scales what a view doesn't draw at the monitor's scale. Editors get
+  no scale, as on macOS.
+- **Focus and pictures:** the compositor decides whether a new frame gets the keyboard focus, and it gives a program no
+  picture of a window, so `plugin.saveEditorScreenshot` fails for these editors.
 
 ## Tests
 
@@ -242,7 +281,18 @@ X server's events before it serves the engine's requests, 50 times a second; no 
   the sizes the window manager may give it, its scale, the window it is transient for and how it follows the active one,
   resizing and closing by the user, the engine and the plug-in, the keys the view doesn't use, the focus, XEmbed, the
   picture on no monitor and of a frame that the window manager shows late, a floating editor's owner, and embedded CLAP,
-  LV2 and VST3 editors. What real window managers do with the hints has no test.
+  LV2 and VST3 editors. What real window managers do with the hints has no test. KWin 6 was checked by hand, with the
+  frames on X11 and on Wayland: it keeps them in front of Kuhbeat's window, minimizes and restores them with it, moves
+  them on to the mixer's window and back, and follows their size hints. On X11 a new frame leaves Kuhbeat the keyboard
+  focus; on Wayland KWin gives it the focus.
+- `tests/editorframeswayland_tests.cpp` (Linux) runs a compositor of its own (`tests/wayland/compositor.h`) with a VST3
+  editor that draws there: the frame's size, title bar and view, the window it stays in front of and how it follows
+  another one, resizing, maximizing and closing by the user, the engine and the plug-in, the fixed size of an editor
+  that can't be resized, views that take no window or are connected already, one that draws at each frame, hiding and
+  showing, the end of the connection, and no frame without a title bar. `tests/vst3_editor_tests.cpp` has a view that
+  shows nothing on Wayland. `tests/pluginslots_tests.cpp` checks which window system an editor opens on and the way back
+  to X11, `tests/wayland_tests.cpp` that Kuhbeat's windows have handles, `tests/plugincommands_tests.cpp`
+  `plugin.setEditorOwner`, and `tests/inserts_ui_tests.cpp` that the UI sends it.
 - `tests/clap_adapter_tests.cpp` checks the adapter's embedded editors.
 - `tests/vst3_editor_tests.cpp` (Windows) opens a VST3 editor in its host process's frame: the frame's size, the view's
   resize request that resizes it, hiding and showing, and closing that destroys the frame.
@@ -267,8 +317,11 @@ X server's events before it serves the engine's requests, 50 times a second; no 
 
 - A click on the slot name of a hosted plug-in opens its own editor (reference manual p. 563); today it opens the rack's
   control panel with the parameters.
-- Frames on Wayland (xdg-foreign), and docked ones on macOS and X11.
+- Docked frames on macOS, X11 and Wayland.
+- On Wayland: the keys an editor didn't use, since the frame can't know them; pictures; a title bar of the frame's own
+  for compositors without one; and staying in front of Kuhbeat for floating CLAP editors, which their format can't pass
+  a handle to. FST editors in the X11 frames take the same way as the others but have no test there.
 - The editor header on macOS, X11 and Wayland, and for docked editors: the header shows over a frame on Windows only,
   where the host process tells GNUbase where the frame is; no header shows elsewhere.
 - User Interface Scaling per editor (reference manual p. 565).
-- On macOS, hiding the editors while GNUbase is minimized, and the keys an editor didn't use.
+- On macOS, hiding the editors while GNUbase is minimized.

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The OS's own event loops inside SDL's, in which the UI works on (#3099, WindowSystem::onWaiting): Windows runs one
 // while the user moves or resizes a window or has its title bar's menu open, macOS while a menu of the menu bar is open
-// too. The tests run such a loop from a timer that fires while the shell waits for an event. tests/shell_tests.cpp
-// checks on every platform what the shell does meanwhile. Other systems have no such loops.
+// too, which windowloops_macos_tests.mm opens. The tests here run such a loop from a timer that fires while the shell
+// waits for an event. tests/shell_tests.cpp checks on every platform what the shell does meanwhile. Other systems have
+// no such loops.
 #if defined(_WIN32) || defined(__APPLE__)
 #include "ui/sdlwindowsystem.h"
 #include "ui/shell.h"
@@ -36,7 +37,8 @@ namespace
 		bool posted = false;
 		bool worked = false;
 		uint64_t frames = 0;
-		std::chrono::steady_clock::time_point left; // when the loop last asked whether it is done
+		// When the loop last asked whether it is done.
+		std::chrono::steady_clock::time_point left = std::chrono::steady_clock::now();
 		std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 
 		void enter()

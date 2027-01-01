@@ -19,9 +19,9 @@
 #define NOMINMAX
 #include <windows.h>
 
-#include <SDL3/SDL.h>
 #endif
 
+#include <SDL3/SDL.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -1256,6 +1256,26 @@ TEST_CASE("the insert rack's edit button opens and closes a hosted effect's own 
 	CHECK(app.waitUntil([&] { return has(element(app, window, first), "open"); }, std::chrono::seconds(30)));
 }
 #endif
+
+TEST_CASE("the engine hears which window the plugins' editors stay in front of on Wayland", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	const auto owner = [&] { return app.engine().pluginHosts().editorOwner(); };
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(owner().empty()); // as on every other window system
+
+	// As SDL does once the compositor has given the window its handle.
+	SDL_Window* const window = ui::SdlWindowSystem::sdlWindow(app.appUi().mainWindow().id());
+	const auto name = [window](const char* handle)
+	{
+		return SDL_SetStringProperty(
+			SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WAYLAND_XDG_TOPLEVEL_EXPORT_HANDLE_STRING, handle);
+	};
+	REQUIRE(name("exported-7"));
+	CHECK(app.waitUntil([&] { return owner() == "exported-7"; }, std::chrono::seconds(30)));
+	REQUIRE(name("exported-8"));
+	CHECK(app.waitUntil([&] { return owner() == "exported-8"; }, std::chrono::seconds(30)));
+}
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
 TEST_CASE("Window > Hide, Show and Close All Plug-in Windows covers hosted plugin editors", "[ui]")
