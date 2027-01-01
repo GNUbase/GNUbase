@@ -305,10 +305,11 @@ TEST_CASE("processor.list describes every built-in processor and its parameters"
 		ids.push_back(processor.at("id").get<std::string>());
 	CHECK(ids ==
 		std::vector<std::string>{"ambisonicsConverter", "ambisonicsRotator", "autoFilter", "autoPan", "chopper",
-			"chorus", "compressor", "delay", "dither", "drumChain", "drumMachine", "dualFilter", "eq", "flanger",
-			"gainPan", "gate", "impulse", "limiter", "morphFilter", "noise", "noteProbe", "phaser", "positionProbe",
-			"reverb", "sampler", "sine", "stepFilter", "testSynth", "tremolo", "twoStageChorus", "vibrato",
-			"voiceChain", "wah"});
+			"chorus", "compressor", "delay", "detunedVoices", "dither", "drumChain", "drumMachine", "dualFilter", "eq",
+			"flanger", "frequencyShifter", "gainPan", "gate", "impulse", "limiter", "metallicComb", "morphFilter",
+			"noise", "noteProbe", "phaser", "positionProbe", "reverb", "ringModulator", "rotarySpeaker", "sampler",
+			"sine", "steepLowPass", "stepFilter", "testSynth", "tremolo", "twoStageChorus", "vibrato", "voiceChain",
+			"wah"});
 
 	const auto byId = [&list](const std::string& id) -> const Json&
 	{

@@ -264,9 +264,10 @@ namespace
 		return values;
 	}
 
-	const std::array<const char*, 5>& filterIds()
+	const std::array<const char*, 6>& filterIds()
 	{
-		static const std::array<const char*, 5> ids = {"autoFilter", "dualFilter", "morphFilter", "stepFilter", "wah"};
+		static const std::array<const char*, 6> ids = {
+			"autoFilter", "dualFilter", "morphFilter", "steepLowPass", "stepFilter", "wah"};
 		return ids;
 	}
 
@@ -917,8 +918,26 @@ TEST_CASE("the auto filter's gate keeps running while it is off", "[unit]")
 	runner.set(values);
 	runner.play(0);
 	const Signal output = runner.run(input, {{4000, AutoFilter::Gate, 0.0}, {14000, AutoFilter::Gate, 1.0}});
-	// Gate off let the gate open while loud audio played, so turning it back on doesn't drop out.
-	CHECK(rms(output[0], 14000, 14060) > 0.2);
+	// Gate off let the gate open while loud audio played, so turning it back on doesn't drop out: a gate that stopped
+	// at zero could not open within two samples.
+	CHECK(rms(output[0], 14000, 14002) > 0.2);
+}
+
+TEST_CASE("the auto filter's gate closes smoothly after its side-chain stops", "[unit]")
+{
+	const Values values = {{AutoFilter::FilterType, 0.0}, {AutoFilter::Mode, 1.0}, {AutoFilter::Frequency, 8000.0},
+		{AutoFilter::Resonance, 0.0}, {AutoFilter::Mix, 100.0}, {AutoFilter::Output, 0.0}, {AutoFilter::Attack, 5.0},
+		{AutoFilter::Release, 10.0}, {AutoFilter::Gate, 1.0}, {AutoFilter::Range, 7.0}};
+	Signal sideChain = constant(2, 48000, 0.0f);
+	for (int c = 0; c < 2; ++c)
+		for (size_t i = 0; i < 24000; ++i)
+			sideChain[static_cast<size_t>(c)][i] = 0.9f;
+	const Signal main = sine(2, 48000, 220.0, 0.5);
+	const Signal fast = runEffect("autoFilter", withValues(values, {{AutoFilter::Release, 10.0}}), main, &sideChain);
+	const Signal slow = runEffect("autoFilter", withValues(values, {{AutoFilter::Release, 500.0}}), main, &sideChain);
+	CHECK(maxStep(fast) < 0.06);
+	CHECK(rms(fast[0], 36000, 48000) < 1e-4);
+	CHECK(rms(slow[0], 36000, 48000) > 0.1);
 }
 
 TEST_CASE("the filter effects' switches do not click", "[unit]")
@@ -965,6 +984,46 @@ TEST_CASE("the filter effects' switches do not click", "[unit]")
 		{12000, StepFilter::FilterMode, 1.0}, clipTone);
 	checkSwitch("stepFilter", withValues(stepBase, {{StepFilter::FilterMode, 1.0}, {StepFilter::HardClip, 0.0}}),
 		{12000, StepFilter::HardClip, 100.0}, sine(1, 24000, 111.0, 0.1));
+}
+
+TEST_CASE("the steep low-pass cuts steeply and resamples the signal", "[unit]")
+{
+	const Values values = {{SteepLowPass::Frequency, 1000.0}, {SteepLowPass::Resample, 0.0}};
+	const double low = rmsAt("steepLowPass", values, 500.0);
+	const double high = rmsAt("steepLowPass", values, 2000.0);
+	const double higher = rmsAt("steepLowPass", values, 4000.0);
+	CHECK(low > 0.2);
+	CHECK(high < 1e-4);
+	CHECK(higher < 0.01 * high);
+	const Values resampleBase = {{SteepLowPass::Frequency, 500.0}, {SteepLowPass::Resample, 0.0}};
+	const Signal tone = sine(1, 24000, 2200.0, 0.5);
+	const double plain = rms(runEffect("steepLowPass", resampleBase, tone)[0], 12000, 24000);
+	const double folded =
+		rms(runEffect("steepLowPass", withValues(resampleBase, {{SteepLowPass::Resample, 1.0}}), tone)[0], 12000, 24000);
+	CHECK(plain < 1e-4);
+	CHECK(folded > 10.0 * plain);
+	CHECK(folded > 1e-3);
+}
+
+TEST_CASE("the steep low-pass glides its cutoff and resample without clicks", "[unit]")
+{
+	const Signal input = sine(1, 24000, 220.0, 0.5);
+	{
+		const std::shared_ptr<Processor> processor = createBuiltin("steepLowPass");
+		Runner runner(*processor);
+		runner.set({{SteepLowPass::Frequency, 12000.0}, {SteepLowPass::Resample, 0.0}});
+		runner.play(0);
+		const Signal output = runner.run(input, {{12000, SteepLowPass::Frequency, 300.0}});
+		CHECK(maxStep(output) < 0.05);
+	}
+	{
+		const std::shared_ptr<Processor> processor = createBuiltin("steepLowPass");
+		Runner runner(*processor);
+		runner.set({{SteepLowPass::Frequency, 8000.0}, {SteepLowPass::Resample, 0.0}});
+		runner.play(0);
+		const Signal output = runner.run(input, {{12000, SteepLowPass::Resample, 1.0}});
+		CHECK(maxStep(output) < 0.06);
+	}
 }
 
 TEST_CASE("an automation lane moves a filter effect's cutoff", "[integration]")

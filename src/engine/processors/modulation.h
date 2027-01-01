@@ -38,6 +38,8 @@ namespace gnubase::engine::processors::modulation
 			void clear() noexcept;
 			// The sample `delay` samples ago (1: the last one), between samples read with cubic interpolation.
 			float read(double delay) const noexcept;
+			// The same with linear interpolation.
+			float readLinear(double delay) const noexcept;
 			void push(float sample) noexcept;
 		};
 
@@ -519,6 +521,334 @@ namespace gnubase::engine::processors::modulation
 		bool m_fresh = true;
 	};
 
+	// A rotating speaker cabinet: two rotors (horn and bass) turn at a slow or fast speed, with acceleration, a
+	// crossover, overdrive, microphone angle, phase and distance, and amplitude and frequency modulation.
+	class RotarySpeaker
+	{
+	public:
+		enum Parameter : uint8_t
+		{
+			Speed,
+			SpeedMod,
+			SpeedMode,
+			Overdrive,
+			Crossover,
+			HornSlow,
+			HornFast,
+			HornAccel,
+			HornAmp,
+			HornFreq,
+			BassSlow,
+			BassFast,
+			BassAccel,
+			BassAmp,
+			BassLevel,
+			MicPhase,
+			MicAngle,
+			MicDistance,
+			Output,
+			Mix,
+		};
+
+		RotarySpeaker();
+		void prepare(double sampleRate, uint32_t maxFrames);
+		void reset() noexcept;
+		void setParameter(uint32_t id, double value) noexcept;
+		void process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept;
+		uint32_t tail() const { return m_tail.load(std::memory_order_relaxed); }
+
+	private:
+		void update() noexcept;
+		double hornTarget() const noexcept;
+		double bassTarget() const noexcept;
+
+		std::atomic<uint32_t> m_tail{0};
+		double m_sampleRate = 48000.0;
+		int m_speed = 1;
+		double m_speedMod = 0.0;
+		int m_speedMode = 0;
+		double m_overdrive = 0.15;
+		double m_crossover = 800.0;
+		double m_hornSlow = 0.8;
+		double m_hornFast = 6.5;
+		double m_hornAccel = 0.5;
+		double m_hornAmp = 50.0;
+		double m_hornFreq = 50.0;
+		double m_bassSlow = 0.7;
+		double m_bassFast = 5.5;
+		double m_bassAccel = 0.4;
+		double m_bassAmp = 40.0;
+		double m_bassLevelDb = 0.0;
+		double m_micPhase = 50.0;
+		double m_micAngle = 120.0;
+		double m_micDistance = 12.0;
+		double m_outputDb = 0.0;
+		double m_mix = 1.0;
+		dsp::Smoothed m_overdriveSm{0.15};
+		dsp::Smoothed m_crossoverCoefSm{0.0};
+		dsp::Smoothed m_hornAmpSm{50.0};
+		dsp::Smoothed m_hornFreqSm{50.0};
+		dsp::Smoothed m_bassAmpSm{40.0};
+		dsp::Smoothed m_bassLevelSm{1.0};
+		dsp::Smoothed m_micPhaseSm{50.0};
+		dsp::Smoothed m_micAngleSm{120.0};
+		dsp::Smoothed m_micDistanceSm{12.0};
+		dsp::Smoothed m_outputSm{1.0};
+		dsp::Smoothed m_mixSm{1.0};
+		double m_hornAccelCoef = 0.0;
+		double m_bassAccelCoef = 0.0;
+		double m_hornSpeed = 0.0;
+		double m_bassSpeed = 0.0;
+		double m_hornPhase = 0.0;
+		double m_bassPhase = 0.0;
+		std::array<std::array<double, 2>, 2> m_lowState{};
+		std::array<detail::DelayLine, 2> m_lines;
+		size_t m_length = 0;
+		bool m_fresh = true;
+	};
+
+	// A ring modulator: an oscillator multiplies the input, its frequency set by Frequency, Range, an envelope
+	// follower and an LFO, with an optional roll-off low pass on the oscillator waveform and a per-channel LFO
+	// inversion for stereo.
+	class RingModulator
+	{
+	public:
+		enum Parameter : uint8_t
+		{
+			Waveform,
+			LfoAmount,
+			EnvAmount,
+			Frequency,
+			RollOff,
+			Range,
+			LfoWaveform,
+			LfoSpeed,
+			LfoEnvAmount,
+			Invert,
+			Attack,
+			Decay,
+			Lock,
+			Mix,
+			Output,
+		};
+
+		RingModulator();
+		void prepare(double sampleRate, uint32_t maxFrames);
+		void reset() noexcept;
+		void setParameter(uint32_t id, double value) noexcept;
+		void process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept;
+
+	private:
+		void update() noexcept;
+
+		double m_sampleRate = 48000.0;
+		int m_waveform = 1;
+		double m_lfoAmount = 0.0;
+		double m_envAmount = 0.0;
+		double m_frequency = 50.0;
+		double m_rollOff = 0.0;
+		int m_range = 1;
+		int m_lfoWaveform = 1;
+		double m_lfoSpeed = 1.0;
+		double m_lfoEnvAmount = 0.0;
+		bool m_invert = false;
+		double m_attackMs = 5.0;
+		double m_decayMs = 100.0;
+		bool m_lock = true;
+		double m_mix = 1.0;
+		double m_outputDb = 0.0;
+		dsp::Smoothed m_lfoAmountSm{0.0};
+		dsp::Smoothed m_envAmountSm{0.0};
+		dsp::Smoothed m_frequencySm{50.0};
+		dsp::Smoothed m_rollOffSm{0.0};
+		dsp::Smoothed m_lfoSpeedSm{1.0};
+		dsp::Smoothed m_lfoEnvAmountSm{0.0};
+		dsp::Smoothed m_mixSm{1.0};
+		dsp::Smoothed m_outputSm{1.0};
+		double m_attackCoef = 0.0;
+		double m_decayCoef = 0.0;
+		std::array<double, 2> m_envelope{};
+		double m_lockedEnvelope = 0.0;
+		double m_lfoPhase = 0.0;
+		std::array<double, 2> m_oscPhase{};
+		std::array<double, 2> m_rollState{};
+		std::array<detail::JumpSmoother, 2> m_jump;
+		bool m_jumpPending = false;
+		bool m_fresh = true;
+	};
+
+	// Detuned voices: up to four delayed voices, each detuned and delayed by its own relative amount, spread across
+	// the stereo spectrum, with optional humanize modulation of detune and delay and a natural or linear pitch read.
+	class DetunedVoices
+	{
+	public:
+		enum Parameter : uint8_t
+		{
+			Voices,
+			Detune1,
+			Detune2,
+			Detune3,
+			Detune4,
+			Delay1,
+			Delay2,
+			Delay3,
+			Delay4,
+			Detune,
+			Natural,
+			HumanizeDetune,
+			StaticDetune,
+			Mix,
+			Spatial,
+			Output,
+			Delay,
+			HumanizeDelay,
+			StaticDelay,
+		};
+
+		DetunedVoices();
+		void prepare(double sampleRate, uint32_t maxFrames);
+		void reset() noexcept;
+		void setParameter(uint32_t id, double value) noexcept;
+		void process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept;
+		uint32_t tail() const { return m_tail.load(std::memory_order_relaxed); }
+
+	private:
+		void update() noexcept;
+
+		std::atomic<uint32_t> m_tail{0};
+		double m_sampleRate = 48000.0;
+		int m_voices = 2;
+		std::array<double, 4> m_detuneRelative{{0.2, -0.2, 0.35, -0.35}};
+		std::array<double, 4> m_delayRelative{{0.2, 0.5, 0.75, 1.0}};
+		double m_detune = 30.0;
+		double m_delay = 30.0;
+		double m_humanizeDetune = 0.0;
+		double m_humanizeDelay = 0.0;
+		bool m_natural = false;
+		bool m_staticDetune = true;
+		bool m_staticDelay = true;
+		double m_mix = 50.0;
+		double m_spatial = 50.0;
+		double m_outputDb = 0.0;
+		dsp::Smoothed m_detuneSm{30.0};
+		dsp::Smoothed m_delaySm{30.0};
+		dsp::Smoothed m_humanizeDetuneSm{0.0};
+		dsp::Smoothed m_humanizeDelaySm{0.0};
+		dsp::Smoothed m_mixSm{50.0};
+		dsp::Smoothed m_outputSm{1.0};
+		dsp::Smoothed m_normSm{0.7071067811865476};
+		std::array<dsp::Smoothed, 4> m_detuneRelativeSm;
+		std::array<dsp::Smoothed, 4> m_delayRelativeSm;
+		std::array<dsp::Smoothed, 4> m_voiceSm;
+		std::array<dsp::Smoothed, 4> m_panSm;
+		std::array<double, 4> m_phase{};
+		std::array<detail::DelayLine, 2> m_lines;
+		size_t m_length = 0;
+		uint64_t m_frame = 0;
+		bool m_fresh = true;
+	};
+
+	// A frequency shifter: shifts every frequency of the input by Shift Hz with a windowed Hilbert FIR, feedback
+	// around it, and a mix between the delayed dry signal and the shifted one.
+	class FrequencyShifter
+	{
+	public:
+		enum Parameter : uint8_t
+		{
+			Shift,
+			Feedback,
+			Mix,
+		};
+
+		static constexpr int g_taps = 127;
+		static constexpr int g_center = g_taps / 2;
+		static constexpr size_t g_history = 256;
+
+		FrequencyShifter();
+		void prepare(double sampleRate, uint32_t maxFrames);
+		void reset() noexcept;
+		void setParameter(uint32_t id, double value) noexcept;
+		void process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept;
+		uint32_t latency() const { return static_cast<uint32_t>(g_center); }
+		uint32_t tail() const { return m_tail.load(std::memory_order_relaxed); }
+
+	private:
+		void update() noexcept;
+
+		std::atomic<uint32_t> m_tail{0};
+		double m_sampleRate = 48000.0;
+		double m_shift = 100.0;
+		double m_feedback = 0.0;
+		double m_mix = 100.0;
+		dsp::Smoothed m_shiftSm{100.0};
+		dsp::Smoothed m_feedbackSm{0.0};
+		dsp::Smoothed m_mixSm{100.0};
+		std::array<double, g_taps> m_hilbert{};
+		std::array<std::array<double, g_history>, 2> m_history{};
+		size_t m_write = 0;
+		std::array<double, 2> m_feedbackState{};
+		double m_phase = 0.0;
+		bool m_fresh = true;
+	};
+
+	// A metallic comb filter: a feedback delay tuned by Tone, damped by a resonant band pass whose Sharpness sets its
+	// width, with the delay swept by an LFO or tempo-synced, optional mono output and mix.
+	class MetallicComb
+	{
+	public:
+		enum Parameter : uint8_t
+		{
+			Mix,
+			Modulation,
+			Speed,
+			Sync,
+			Note,
+			Mono,
+			Feedback,
+			Sharpness,
+			Tone,
+			Output,
+		};
+
+		MetallicComb();
+		void prepare(double sampleRate, uint32_t maxFrames);
+		void reset() noexcept;
+		void setParameter(uint32_t id, double value) noexcept;
+		void setTransport(const graph::TransportBlock& transport) noexcept;
+		void process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept;
+		uint32_t tail() const { return m_tail.load(std::memory_order_relaxed); }
+
+	private:
+		void update() noexcept;
+
+		std::atomic<uint32_t> m_tail{0};
+		double m_sampleRate = 48000.0;
+		double m_mix = 50.0;
+		bool m_modulation = true;
+		double m_speed = 0.5;
+		bool m_sync = false;
+		int m_note = detail::g_defaultNote;
+		bool m_mono = false;
+		double m_feedback = 50.0;
+		double m_sharpness = 50.0;
+		double m_tone = 440.0;
+		double m_outputDb = 0.0;
+		detail::Lfo m_lfo;
+		dsp::Smoothed m_mixSm{50.0};
+		dsp::Smoothed m_feedbackSm{0.5};
+		dsp::Smoothed m_sharpnessSm{0.5};
+		dsp::Smoothed m_toneLogSm{8.78135971352466};
+		dsp::Smoothed m_outputSm{1.0};
+		dsp::Smoothed m_modulationSm{1.0};
+		dsp::Smoothed m_monoSm{0.0};
+		std::array<detail::JumpSmoother, 2> m_delayJump;
+		std::array<detail::DelayLine, 2> m_lines;
+		std::array<std::array<double, 2>, 2> m_svf{};
+		size_t m_length = 0;
+		bool m_jumpPending = false;
+		bool m_fresh = true;
+	};
+
 	using ChorusEffect = Effect<Chorus>;
 	using TwoStageChorusEffect = Effect<TwoStageChorus>;
 	using FlangerEffect = Effect<Flanger>;
@@ -527,6 +857,11 @@ namespace gnubase::engine::processors::modulation
 	using ChopperEffect = Effect<Chopper>;
 	using VibratoEffect = Effect<Vibrato>;
 	using AutoPanEffect = Effect<AutoPan>;
+	using RotarySpeakerEffect = Effect<RotarySpeaker>;
+	using RingModulatorEffect = Effect<RingModulator>;
+	using DetunedVoicesEffect = Effect<DetunedVoices>;
+	using FrequencyShifterEffect = Effect<FrequencyShifter>;
+	using MetallicCombEffect = Effect<MetallicComb>;
 
 	std::vector<ParameterInfo> chorusParameters();
 	std::vector<ParameterInfo> twoStageChorusParameters();
@@ -536,6 +871,11 @@ namespace gnubase::engine::processors::modulation
 	std::vector<ParameterInfo> chopperParameters();
 	std::vector<ParameterInfo> vibratoParameters();
 	std::vector<ParameterInfo> autoPanParameters();
+	std::vector<ParameterInfo> rotarySpeakerParameters();
+	std::vector<ParameterInfo> ringModulatorParameters();
+	std::vector<ParameterInfo> detunedVoicesParameters();
+	std::vector<ParameterInfo> frequencyShifterParameters();
+	std::vector<ParameterInfo> metallicCombParameters();
 
 	// The factory presets of the modulation effects, or nullptr for any other id.
 	const std::vector<ProgramInfo>* modulationPrograms(const std::string& id);

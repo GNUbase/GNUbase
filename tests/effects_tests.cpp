@@ -1111,9 +1111,10 @@ TEST_CASE("every built-in processor is deterministic, and its defaults are the o
 TEST_CASE("every effect forgets its past on reset", "[unit]")
 {
 	using namespace gnubase::engine::processors;
-	for (const char* id : {"autoFilter", "autoPan", "chopper", "chorus", "compressor", "delay", "dither", "drumChain",
-			 "dualFilter", "eq", "flanger", "gate", "limiter", "morphFilter", "phaser", "reverb", "stepFilter",
-			 "tremolo", "twoStageChorus", "vibrato", "voiceChain", "wah"})
+	for (const char* id : {"autoFilter", "autoPan", "chopper", "chorus", "compressor", "delay", "detunedVoices",
+			 "dither", "drumChain", "dualFilter", "eq", "flanger", "frequencyShifter", "gate", "limiter", "metallicComb",
+			 "morphFilter", "phaser", "reverb", "ringModulator", "rotarySpeaker", "steepLowPass", "stepFilter", "tremolo",
+			 "twoStageChorus", "vibrato", "voiceChain", "wah"})
 	{
 		INFO(id);
 		const std::shared_ptr<Processor> processor = createBuiltin(id);
@@ -1502,9 +1503,10 @@ TEST_CASE("the mixing effects sound the same at every block size", "[unit]")
 	// the signal into blocks changes nothing, bit for bit. (A tempo that changes during playback is the exception: it
 	// reaches the delay once per block.)
 	using namespace gnubase::engine::processors;
-	for (const char* id : {"autoFilter", "autoPan", "chopper", "chorus", "compressor", "delay", "dither", "drumChain",
-			 "dualFilter", "eq", "flanger", "gate", "limiter", "morphFilter", "phaser", "reverb", "stepFilter",
-			 "tremolo", "twoStageChorus", "vibrato", "voiceChain", "wah"})
+	for (const char* id : {"autoFilter", "autoPan", "chopper", "chorus", "compressor", "delay", "detunedVoices",
+			 "dither", "drumChain", "dualFilter", "eq", "flanger", "frequencyShifter", "gate", "limiter", "metallicComb",
+			 "morphFilter", "phaser", "reverb", "ringModulator", "rotarySpeaker", "steepLowPass", "stepFilter", "tremolo",
+			 "twoStageChorus", "vibrato", "voiceChain", "wah"})
 	{
 		const auto info = std::find_if(
 			builtins().begin(), builtins().end(), [id](const BuiltinInfo& candidate) { return candidate.id == id; });

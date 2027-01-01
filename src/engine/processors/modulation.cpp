@@ -54,6 +54,27 @@ namespace gnubase::engine::processors::modulation
 			return static_cast<float>(value);
 		}
 
+		float DelayLine::readLinear(double delay) const noexcept
+		{
+			const size_t length = buffer.size();
+			if (length < 2)
+				return 0.0f;
+			const double clamped = std::clamp(delay, 2.0, static_cast<double>(length - 2));
+			const double whole = std::floor(clamped);
+			const auto fraction = static_cast<float>(clamped - whole);
+			const auto at = [this, length](size_t samples) -> double
+			{
+				const size_t offset = samples % length;
+				return buffer[write >= offset ? write - offset : write + length - offset];
+			};
+			const auto back = static_cast<size_t>(whole);
+			const double y0 = at(back);
+			if (fraction == 0.0f)
+				return static_cast<float>(y0);
+			const double y1 = at(back + 1);
+			return static_cast<float>(y0 + ((y1 - y0) * fraction));
+		}
+
 		void DelayLine::push(float sample) noexcept
 		{
 			buffer[write] = sample;
@@ -1408,6 +1429,991 @@ namespace gnubase::engine::processors::modulation
 
 	namespace
 	{
+		double ringWaveform(int waveform, double phase) noexcept
+		{
+			const double p = phase - std::floor(phase);
+			switch (waveform)
+			{
+			case 0:
+				return p < 0.5 ? 1.0 : -1.0;
+			case 1:
+				return std::sin(2.0 * dsp::g_pi * p);
+			case 2:
+				return (2.0 * p) - 1.0;
+			default:
+				return p < 0.5 ? ((4.0 * p) - 1.0) : (3.0 - (4.0 * p));
+			}
+		}
+
+		double voicePan(int voice, int voices) noexcept
+		{
+			if (voices <= 1)
+				return 0.0;
+			return -1.0 + ((2.0 * static_cast<double>(voice)) / static_cast<double>(voices - 1));
+		}
+	}
+
+	RotarySpeaker::RotarySpeaker()
+	{
+		update();
+	}
+
+	void RotarySpeaker::prepare(double sampleRate, uint32_t /*maxFrames*/)
+	{
+		m_sampleRate = sampleRate;
+		m_length = static_cast<size_t>(std::ceil(0.03 * sampleRate)) + 4;
+		for (detail::DelayLine& line : m_lines)
+			line.allocate(m_length);
+		m_overdriveSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_crossoverCoefSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_hornAmpSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_hornFreqSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_bassAmpSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_bassLevelSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_micPhaseSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_micAngleSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_micDistanceSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_outputSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_mixSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		update();
+		reset();
+	}
+
+	double RotarySpeaker::hornTarget() const noexcept
+	{
+		if (m_speedMode == 1)
+			return (m_speedMod / 100.0) * m_hornFast;
+		if (m_speed == 0)
+			return 0.0;
+		return m_speed == 2 ? m_hornFast : m_hornSlow;
+	}
+
+	double RotarySpeaker::bassTarget() const noexcept
+	{
+		if (m_speedMode == 1)
+			return (m_speedMod / 100.0) * m_bassFast;
+		if (m_speed == 0)
+			return 0.0;
+		return m_speed == 2 ? m_bassFast : m_bassSlow;
+	}
+
+	void RotarySpeaker::reset() noexcept
+	{
+		if (m_length == 0)
+			return;
+		for (detail::DelayLine& line : m_lines)
+			line.clear();
+		for (std::array<double, 2>& state : m_lowState)
+			state = {};
+		m_hornPhase = 0.0;
+		m_bassPhase = 0.0;
+		m_fresh = true;
+		update();
+		m_hornSpeed = hornTarget();
+		m_bassSpeed = bassTarget();
+		m_overdriveSm.finish();
+		m_crossoverCoefSm.finish();
+		m_hornAmpSm.finish();
+		m_hornFreqSm.finish();
+		m_bassAmpSm.finish();
+		m_bassLevelSm.finish();
+		m_micPhaseSm.finish();
+		m_micAngleSm.finish();
+		m_micDistanceSm.finish();
+		m_outputSm.finish();
+		m_mixSm.finish();
+	}
+
+	void RotarySpeaker::setParameter(uint32_t id, double value) noexcept
+	{
+		switch (id)
+		{
+		case Speed:
+			m_speed = static_cast<int>(dsp::clampParameter(value, 0.0, 2.0, true));
+			break;
+		case SpeedMod:
+			m_speedMod = dsp::clampParameter(value, 0.0, 100.0);
+			break;
+		case SpeedMode:
+			m_speedMode = static_cast<int>(dsp::clampParameter(value, 0.0, 1.0, true));
+			break;
+		case Overdrive:
+			m_overdrive = dsp::clampParameter(value, 0.0, 100.0);
+			break;
+		case Crossover:
+			m_crossover = dsp::clampParameter(value, 200.0, 3000.0);
+			break;
+		case HornSlow:
+			m_hornSlow = dsp::clampParameter(value, 0.1, 5.0);
+			break;
+		case HornFast:
+			m_hornFast = dsp::clampParameter(value, 1.0, 15.0);
+			break;
+		case HornAccel:
+			m_hornAccel = dsp::clampParameter(value, 0.01, 2.0);
+			break;
+		case HornAmp:
+			m_hornAmp = dsp::clampParameter(value, 0.0, 100.0);
+			break;
+		case HornFreq:
+			m_hornFreq = dsp::clampParameter(value, 0.0, 100.0);
+			break;
+		case BassSlow:
+			m_bassSlow = dsp::clampParameter(value, 0.1, 5.0);
+			break;
+		case BassFast:
+			m_bassFast = dsp::clampParameter(value, 1.0, 15.0);
+			break;
+		case BassAccel:
+			m_bassAccel = dsp::clampParameter(value, 0.01, 2.0);
+			break;
+		case BassAmp:
+			m_bassAmp = dsp::clampParameter(value, 0.0, 100.0);
+			break;
+		case BassLevel:
+			m_bassLevelDb = dsp::clampParameter(value, -24.0, 24.0);
+			break;
+		case MicPhase:
+			m_micPhase = dsp::clampParameter(value, 0.0, 100.0);
+			break;
+		case MicAngle:
+			m_micAngle = dsp::clampParameter(value, 0.0, 180.0);
+			break;
+		case MicDistance:
+			m_micDistance = dsp::clampParameter(value, 0.0, 48.0);
+			break;
+		case Output:
+			m_outputDb = dsp::clampParameter(value, -24.0, 24.0);
+			break;
+		case Mix:
+			m_mix = dsp::clampParameter(value, 0.0, 100.0) / 100.0;
+			break;
+		default:
+			return;
+		}
+		update();
+	}
+
+	void RotarySpeaker::update() noexcept
+	{
+		const bool glide = !m_fresh;
+		m_overdriveSm.set(m_overdrive / 100.0, glide);
+		const double nyquist = 0.45 * m_sampleRate;
+		const double cutoff = std::clamp(m_crossover, 20.0, nyquist);
+		m_crossoverCoefSm.set(std::exp(-2.0 * dsp::g_pi * cutoff / m_sampleRate), glide);
+		m_hornAmpSm.set(m_hornAmp / 100.0, glide);
+		m_hornFreqSm.set(m_hornFreq / 100.0, glide);
+		m_bassAmpSm.set(m_bassAmp / 100.0, glide);
+		m_bassLevelSm.set(dsp::dbToGain(m_bassLevelDb), glide);
+		m_micPhaseSm.set(m_micPhase / 100.0, glide);
+		m_micAngleSm.set(m_micAngle, glide);
+		m_micDistanceSm.set(m_micDistance, glide);
+		m_outputSm.set(dsp::dbToGain(m_outputDb), glide);
+		m_mixSm.set(m_mix, glide);
+		m_hornAccelCoef = dsp::smoothingCoefficient(std::max(m_hornAccel, 0.001), m_sampleRate);
+		m_bassAccelCoef = dsp::smoothingCoefficient(std::max(m_bassAccel, 0.001), m_sampleRate);
+		m_tail.store(static_cast<uint32_t>(std::min<size_t>(m_length, static_cast<size_t>(0xFFFFFFFFu))),
+			std::memory_order_relaxed);
+	}
+
+	void RotarySpeaker::process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept
+	{
+		if (m_length == 0 || audio == nullptr || channels <= 0)
+			return;
+		const int count = std::min(channels, 2);
+		const bool fresh = m_fresh;
+		m_fresh = m_fresh && begin == end;
+		if (fresh)
+		{
+			m_hornSpeed = hornTarget();
+			m_bassSpeed = bassTarget();
+		}
+		const double hornMaximum = static_cast<double>(m_length - 3);
+		for (uint32_t i = begin; i < end; ++i)
+		{
+			const double hornTargetHz = hornTarget();
+			const double bassTargetHz = bassTarget();
+			m_hornSpeed = hornTargetHz + ((m_hornSpeed - hornTargetHz) * m_hornAccelCoef);
+			m_bassSpeed = bassTargetHz + ((m_bassSpeed - bassTargetHz) * m_bassAccelCoef);
+			m_hornPhase += m_hornSpeed / m_sampleRate;
+			m_hornPhase -= std::floor(m_hornPhase);
+			m_bassPhase += m_bassSpeed / m_sampleRate;
+			m_bassPhase -= std::floor(m_bassPhase);
+			const double overdrive = m_overdriveSm.next();
+			const double crossover = m_crossoverCoefSm.next();
+			const double hornAmp = m_hornAmpSm.next();
+			const double hornFreq = m_hornFreqSm.next();
+			const double bassAmp = m_bassAmpSm.next();
+			const double bassLevel = m_bassLevelSm.next();
+			const double micPhase = m_micPhaseSm.next();
+			const double micAngle = m_micAngleSm.next();
+			const double micDistance = m_micDistanceSm.next();
+			const double output = m_outputSm.next();
+			const double mix = m_mixSm.next();
+			const double dry = 1.0 - mix;
+			const double stereo = micAngle / 180.0;
+			const double micOffset = 0.25 * stereo * (0.5 + (0.5 * micPhase));
+			const double baseSeconds = micDistance * 0.0254 / 343.0;
+			const double depthSeconds = 0.0015 * hornFreq;
+			const double drive = 1.0 + (9.0 * overdrive);
+			const double tanhDrive = std::tanh(drive);
+			for (int c = 0; c < count; ++c)
+			{
+				const double x = audio[c][i];
+				const double shaped = std::tanh(x * drive) / tanhDrive;
+				const double driven = x + ((shaped - x) * overdrive);
+				double& first = m_lowState[static_cast<size_t>(c)][0];
+				double& second = m_lowState[static_cast<size_t>(c)][1];
+				first = driven + ((first - driven) * crossover);
+				second = first + ((second - first) * crossover);
+				const double low = second;
+				const double high = driven - low;
+				const double offset = count == 2 ? (c == 0 ? -micOffset : micOffset) : 0.0;
+				double hornPhase = m_hornPhase + offset;
+				hornPhase -= std::floor(hornPhase);
+				const double hornGain = 1.0 - (hornAmp * 0.5 * (1.0 - std::cos(2.0 * dsp::g_pi * hornPhase)));
+				const double delaySeconds = baseSeconds + (depthSeconds * std::sin(2.0 * dsp::g_pi * hornPhase));
+				const double delayFrames = std::clamp(delaySeconds * m_sampleRate, 2.0, hornMaximum);
+				detail::DelayLine& line = m_lines[static_cast<size_t>(c)];
+				const double hornSample = line.read(delayFrames);
+				line.push(static_cast<float>(high));
+				double bassPhase = m_bassPhase + (0.75 * offset);
+				bassPhase -= std::floor(bassPhase);
+				const double bassGain = 1.0 - (bassAmp * 0.5 * (1.0 - std::cos(2.0 * dsp::g_pi * bassPhase)));
+				const double wet = (low * bassGain * bassLevel) + (hornSample * hornGain);
+				audio[c][i] = static_cast<float>((dry * x) + (mix * wet * output));
+			}
+		}
+	}
+
+	RingModulator::RingModulator()
+	{
+		update();
+	}
+
+	void RingModulator::prepare(double sampleRate, uint32_t /*maxFrames*/)
+	{
+		m_sampleRate = sampleRate;
+		m_lfoAmountSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_envAmountSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_frequencySm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_rollOffSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_lfoSpeedSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_lfoEnvAmountSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_mixSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_outputSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		for (detail::JumpSmoother& smoother : m_jump)
+			smoother.prepare(sampleRate);
+		update();
+		reset();
+	}
+
+	void RingModulator::reset() noexcept
+	{
+		m_envelope = {};
+		m_lockedEnvelope = 0.0;
+		m_lfoPhase = 0.0;
+		m_oscPhase = {};
+		m_rollState = {};
+		for (detail::JumpSmoother& smoother : m_jump)
+			smoother.reset();
+		m_jumpPending = false;
+		m_fresh = true;
+		update();
+		m_lfoAmountSm.finish();
+		m_envAmountSm.finish();
+		m_frequencySm.finish();
+		m_rollOffSm.finish();
+		m_lfoSpeedSm.finish();
+		m_lfoEnvAmountSm.finish();
+		m_mixSm.finish();
+		m_outputSm.finish();
+	}
+
+	void RingModulator::setParameter(uint32_t id, double value) noexcept
+	{
+		switch (id)
+		{
+		case Waveform:
+			m_waveform = static_cast<int>(dsp::clampParameter(value, 0.0, 3.0, true));
+			m_jumpPending = true;
+			break;
+		case LfoAmount:
+			m_lfoAmount = dsp::clampParameter(value, 0.0, 100.0);
+			break;
+		case EnvAmount:
+			m_envAmount = dsp::clampParameter(value, -100.0, 100.0);
+			break;
+		case Frequency:
+			m_frequency = dsp::clampParameter(value, 0.0, 100.0);
+			break;
+		case RollOff:
+			m_rollOff = dsp::clampParameter(value, 0.0, 100.0);
+			break;
+		case Range:
+			m_range = static_cast<int>(dsp::clampParameter(value, 0.0, 2.0, true));
+			m_jumpPending = true;
+			break;
+		case LfoWaveform:
+			m_lfoWaveform = static_cast<int>(dsp::clampParameter(value, 0.0, 3.0, true));
+			m_jumpPending = true;
+			break;
+		case LfoSpeed:
+			m_lfoSpeed = dsp::clampParameter(value, 0.01, 20.0);
+			break;
+		case LfoEnvAmount:
+			m_lfoEnvAmount = dsp::clampParameter(value, -100.0, 100.0);
+			break;
+		case Invert:
+			m_invert = dsp::clampParameter(value, 0.0, 1.0, true) != 0.0;
+			m_jumpPending = true;
+			break;
+		case Attack:
+			m_attackMs = dsp::clampParameter(value, 0.1, 1000.0);
+			break;
+		case Decay:
+			m_decayMs = dsp::clampParameter(value, 1.0, 2000.0);
+			break;
+		case Lock:
+			m_lock = dsp::clampParameter(value, 0.0, 1.0, true) != 0.0;
+			break;
+		case Mix:
+			m_mix = dsp::clampParameter(value, 0.0, 100.0) / 100.0;
+			break;
+		case Output:
+			m_outputDb = dsp::clampParameter(value, -24.0, 24.0);
+			break;
+		default:
+			return;
+		}
+		update();
+	}
+
+	void RingModulator::update() noexcept
+	{
+		const bool glide = !m_fresh;
+		m_lfoAmountSm.set(m_lfoAmount / 100.0, glide);
+		m_envAmountSm.set(m_envAmount / 100.0, glide);
+		m_frequencySm.set(m_frequency, glide);
+		m_rollOffSm.set(m_rollOff / 100.0, glide);
+		m_lfoSpeedSm.set(m_lfoSpeed, glide);
+		m_lfoEnvAmountSm.set(m_lfoEnvAmount / 100.0, glide);
+		m_mixSm.set(m_mix, glide);
+		m_outputSm.set(dsp::dbToGain(m_outputDb), glide);
+		m_attackCoef = dsp::smoothingCoefficient(std::max(m_attackMs, 0.1) * 0.001, m_sampleRate);
+		m_decayCoef = dsp::smoothingCoefficient(std::max(m_decayMs, 1.0) * 0.001, m_sampleRate);
+	}
+
+	void RingModulator::process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept
+	{
+		if (audio == nullptr || channels <= 0)
+			return;
+		const int count = std::min(channels, 2);
+		m_fresh = m_fresh && begin == end;
+		constexpr std::array<double, 3> rangeBase = {55.0, 220.0, 880.0};
+		for (uint32_t i = begin; i < end; ++i)
+		{
+			const bool jump = m_jumpPending;
+			m_jumpPending = false;
+			const double lfoAmount = m_lfoAmountSm.next();
+			const double envAmount = m_envAmountSm.next();
+			const double frequencyPercent = m_frequencySm.next() / 100.0;
+			const double rollOff = m_rollOffSm.next();
+			const double lfoSpeed = m_lfoSpeedSm.next();
+			const double lfoEnvAmount = m_lfoEnvAmountSm.next();
+			const double mix = m_mixSm.next();
+			const double output = m_outputSm.next();
+			std::array<double, 2> env{};
+			if (m_lock)
+			{
+				double peak = 0.0;
+				for (int c = 0; c < count; ++c)
+					peak = std::max(peak, std::abs(static_cast<double>(audio[c][i])));
+				const double coefficient = peak > m_lockedEnvelope ? m_attackCoef : m_decayCoef;
+				m_lockedEnvelope = peak + ((m_lockedEnvelope - peak) * coefficient);
+				env[0] = m_lockedEnvelope;
+				env[1] = m_lockedEnvelope;
+			}
+			else
+			{
+				for (int c = 0; c < count; ++c)
+				{
+					const double peak = std::abs(static_cast<double>(audio[c][i]));
+					double& value = m_envelope[static_cast<size_t>(c)];
+					const double coefficient = peak > value ? m_attackCoef : m_decayCoef;
+					value = peak + ((value - peak) * coefficient);
+					env[static_cast<size_t>(c)] = value;
+				}
+			}
+			double speedEnvelope = env[0];
+			if (count > 1)
+				speedEnvelope = std::max(speedEnvelope, env[1]);
+			const double speed = lfoSpeed * std::exp2(lfoEnvAmount * speedEnvelope * 2.0);
+			m_lfoPhase += speed / m_sampleRate;
+			m_lfoPhase -= std::floor(m_lfoPhase);
+			const double lfo = ringWaveform(m_lfoWaveform, m_lfoPhase);
+			const double baseFrequency = rangeBase[static_cast<size_t>(m_range)] *
+				std::exp2((frequencyPercent - 0.5) * 4.0);
+			const double cutoff = std::clamp(20000.0 * std::exp2(-7.5 * rollOff), 20.0, 0.45 * m_sampleRate);
+			const double alpha = std::clamp(rollOff * std::exp(-2.0 * dsp::g_pi * cutoff / m_sampleRate), 0.0, 0.9999);
+			const double nyquist = 0.45 * m_sampleRate;
+			for (int c = 0; c < count; ++c)
+			{
+				const double channelLfo = (m_invert && c == 1) ? -lfo : lfo;
+				double frequency = baseFrequency *
+					std::exp2((envAmount * env[static_cast<size_t>(c)] * 2.0) + (lfoAmount * channelLfo));
+				frequency = std::clamp(frequency, 0.01, nyquist);
+				double& phase = m_oscPhase[static_cast<size_t>(c)];
+				phase += frequency / m_sampleRate;
+				phase -= std::floor(phase);
+				const double raw = ringWaveform(m_waveform, phase);
+				double& rollState = m_rollState[static_cast<size_t>(c)];
+				rollState = raw + ((rollState - raw) * alpha);
+				const double osc = m_jump[static_cast<size_t>(c)].next(rollState, jump);
+				const double x = audio[c][i];
+				audio[c][i] = static_cast<float>((x * (1.0 - mix)) + (mix * x * osc * output));
+			}
+		}
+	}
+
+	DetunedVoices::DetunedVoices()
+	{
+		update();
+	}
+
+	void DetunedVoices::prepare(double sampleRate, uint32_t /*maxFrames*/)
+	{
+		m_sampleRate = sampleRate;
+		m_length = static_cast<size_t>(std::ceil(0.12 * sampleRate)) + 4;
+		for (detail::DelayLine& line : m_lines)
+			line.allocate(m_length);
+		m_detuneSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_delaySm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_humanizeDetuneSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_humanizeDelaySm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_mixSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_outputSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_normSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		for (dsp::Smoothed& smoother : m_detuneRelativeSm)
+			smoother.setTime(dsp::g_smoothingSeconds, sampleRate);
+		for (dsp::Smoothed& smoother : m_delayRelativeSm)
+			smoother.setTime(dsp::g_smoothingSeconds, sampleRate);
+		for (dsp::Smoothed& smoother : m_voiceSm)
+			smoother.setTime(dsp::g_smoothingSeconds, sampleRate);
+		for (dsp::Smoothed& smoother : m_panSm)
+			smoother.setTime(dsp::g_smoothingSeconds, sampleRate);
+		update();
+		reset();
+	}
+
+	void DetunedVoices::reset() noexcept
+	{
+		if (m_length == 0)
+			return;
+		for (detail::DelayLine& line : m_lines)
+			line.clear();
+		m_phase = {};
+		m_frame = 0;
+		m_fresh = true;
+		update();
+		m_detuneSm.finish();
+		m_delaySm.finish();
+		m_humanizeDetuneSm.finish();
+		m_humanizeDelaySm.finish();
+		m_mixSm.finish();
+		m_outputSm.finish();
+		m_normSm.finish();
+		for (dsp::Smoothed& smoother : m_detuneRelativeSm)
+			smoother.finish();
+		for (dsp::Smoothed& smoother : m_delayRelativeSm)
+			smoother.finish();
+		for (dsp::Smoothed& smoother : m_voiceSm)
+			smoother.finish();
+		for (dsp::Smoothed& smoother : m_panSm)
+			smoother.finish();
+	}
+
+	void DetunedVoices::setParameter(uint32_t id, double value) noexcept
+	{
+		switch (id)
+		{
+		case Voices:
+			m_voices = static_cast<int>(dsp::clampParameter(value, 1.0, 4.0, true));
+			break;
+		case Detune1:
+			m_detuneRelative[0] = dsp::clampParameter(value, -100.0, 100.0);
+			break;
+		case Detune2:
+			m_detuneRelative[1] = dsp::clampParameter(value, -100.0, 100.0);
+			break;
+		case Detune3:
+			m_detuneRelative[2] = dsp::clampParameter(value, -100.0, 100.0);
+			break;
+		case Detune4:
+			m_detuneRelative[3] = dsp::clampParameter(value, -100.0, 100.0);
+			break;
+		case Delay1:
+			m_delayRelative[0] = dsp::clampParameter(value, 0.0, 100.0);
+			break;
+		case Delay2:
+			m_delayRelative[1] = dsp::clampParameter(value, 0.0, 100.0);
+			break;
+		case Delay3:
+			m_delayRelative[2] = dsp::clampParameter(value, 0.0, 100.0);
+			break;
+		case Delay4:
+			m_delayRelative[3] = dsp::clampParameter(value, 0.0, 100.0);
+			break;
+		case Detune:
+			m_detune = dsp::clampParameter(value, 0.0, 100.0);
+			break;
+		case Natural:
+			m_natural = dsp::clampParameter(value, 0.0, 1.0, true) != 0.0;
+			break;
+		case HumanizeDetune:
+			m_humanizeDetune = dsp::clampParameter(value, 0.0, 100.0);
+			break;
+		case StaticDetune:
+			m_staticDetune = dsp::clampParameter(value, 0.0, 1.0, true) != 0.0;
+			break;
+		case Mix:
+			m_mix = dsp::clampParameter(value, 0.0, 100.0);
+			break;
+		case Spatial:
+			m_spatial = dsp::clampParameter(value, 0.0, 100.0);
+			break;
+		case Output:
+			m_outputDb = dsp::clampParameter(value, -24.0, 24.0);
+			break;
+		case Delay:
+			m_delay = dsp::clampParameter(value, 0.0, 100.0);
+			break;
+		case HumanizeDelay:
+			m_humanizeDelay = dsp::clampParameter(value, 0.0, 100.0);
+			break;
+		case StaticDelay:
+			m_staticDelay = dsp::clampParameter(value, 0.0, 1.0, true) != 0.0;
+			break;
+		default:
+			return;
+		}
+		update();
+	}
+
+	void DetunedVoices::update() noexcept
+	{
+		const bool glide = !m_fresh;
+		m_detuneSm.set(m_detune, glide);
+		m_delaySm.set(m_delay, glide);
+		m_humanizeDetuneSm.set(m_humanizeDetune / 100.0, glide);
+		m_humanizeDelaySm.set(m_humanizeDelay / 100.0, glide);
+		m_mixSm.set(m_mix, glide);
+		m_outputSm.set(dsp::dbToGain(m_outputDb), glide);
+		m_normSm.set(1.0 / std::sqrt(static_cast<double>(std::max(m_voices, 1))), glide);
+		for (int v = 0; v < 4; ++v)
+		{
+			const auto index = static_cast<size_t>(v);
+			m_detuneRelativeSm[index].set(m_detuneRelative[index] / 100.0, glide);
+			m_delayRelativeSm[index].set(m_delayRelative[index] / 100.0, glide);
+			m_voiceSm[index].set(v < m_voices ? 1.0 : 0.0, glide);
+			m_panSm[index].set(voicePan(v, m_voices) * (m_spatial / 100.0), glide);
+		}
+		const double window = 0.02 * m_sampleRate;
+		const size_t longest = std::min(
+			m_length, static_cast<size_t>(std::ceil((0.045 * m_sampleRate) + window)) + 4);
+		m_tail.store(static_cast<uint32_t>(longest), std::memory_order_relaxed);
+	}
+
+	void DetunedVoices::process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept
+	{
+		if (m_length == 0 || audio == nullptr || channels <= 0)
+			return;
+		const int count = std::min(channels, 2);
+		m_fresh = m_fresh && begin == end;
+		const double window = std::max(1.0, 0.02 * m_sampleRate);
+		const double pi = dsp::g_pi;
+		for (uint32_t i = begin; i < end; ++i)
+		{
+			const double detune = m_detuneSm.next() / 100.0;
+			const double overallDelay = m_delaySm.next() / 100.0;
+			const double humanizeDetune = m_humanizeDetuneSm.next();
+			const double humanizeDelay = m_humanizeDelaySm.next();
+			const double mix = m_mixSm.next() / 100.0;
+			const double norm = m_normSm.next();
+			const double output = m_outputSm.next();
+			const double time = static_cast<double>(m_frame) / m_sampleRate;
+			std::array<double, 4> delayA{};
+			std::array<double, 4> delayB{};
+			std::array<double, 4> weightA{};
+			std::array<double, 4> weightB{};
+			std::array<bool, 4> direct{};
+			std::array<double, 4> voiceGain{};
+			std::array<std::array<double, 2>, 4> panGain{};
+			for (int v = 0; v < 4; ++v)
+			{
+				const auto index = static_cast<size_t>(v);
+				voiceGain[index] = m_voiceSm[index].next();
+				double relativeDetune = m_detuneRelativeSm[index].next();
+				if (!m_staticDetune && humanizeDetune > 0.0)
+					relativeDetune += humanizeDetune * 0.5 * std::sin(2.0 * pi * ((0.17 * (v + 1) * time) + (0.13 * v)));
+				relativeDetune = std::clamp(relativeDetune, -1.0, 1.0);
+				double relativeDelay = m_delayRelativeSm[index].next();
+				if (!m_staticDelay && humanizeDelay > 0.0)
+					relativeDelay *= std::max(0.0,
+						1.0 + (humanizeDelay * 0.5 * std::sin(2.0 * pi * ((0.11 * (v + 1) * time) + (0.07 * v)))));
+				const double delayMs = overallDelay * 40.0 * relativeDelay;
+				const double baseDelay = std::max(0.0, delayMs * 0.001 * m_sampleRate);
+				const double cents = detune * relativeDetune * 100.0;
+				const double ratio = std::exp2(cents / 1200.0);
+				if (std::abs(ratio - 1.0) < 1e-7)
+				{
+					direct[index] = true;
+					delayA[index] = baseDelay;
+					delayB[index] = baseDelay;
+					weightA[index] = 1.0;
+					weightB[index] = 0.0;
+				}
+				else
+				{
+					direct[index] = false;
+					const double u = m_phase[index] - std::floor(m_phase[index]);
+					const double neg = u <= 0.0 ? 0.0 : 1.0 - u;
+					delayA[index] = baseDelay + (neg * window);
+					const double u2 = m_phase[index] + 0.5;
+					const double frac2 = u2 - std::floor(u2);
+					const double neg2 = frac2 <= 0.0 ? 0.0 : 1.0 - frac2;
+					delayB[index] = baseDelay + (neg2 * window);
+					weightA[index] = std::sin(pi * u);
+					weightB[index] = std::abs(std::cos(pi * u));
+					m_phase[index] += (ratio - 1.0) / window;
+					m_phase[index] -= std::floor(m_phase[index]);
+				}
+				const double pan = m_panSm[index].next();
+				if (count == 2)
+				{
+					const double angle = (pan + 1.0) * pi * 0.25;
+					panGain[index][0] = 1.4142135623730951 * std::cos(angle);
+					panGain[index][1] = 1.4142135623730951 * std::sin(angle);
+				}
+				else
+				{
+					panGain[index][0] = 1.0;
+					panGain[index][1] = 1.0;
+				}
+			}
+			for (int c = 0; c < count; ++c)
+			{
+				detail::DelayLine& line = m_lines[static_cast<size_t>(c)];
+				double wet = 0.0;
+				for (int v = 0; v < 4; ++v)
+				{
+					const auto index = static_cast<size_t>(v);
+					if (voiceGain[index] <= 0.0)
+						continue;
+					double voice = 0.0;
+					if (direct[index])
+					{
+						voice = m_natural ? line.read(delayA[index]) : line.readLinear(delayA[index]);
+					}
+					else
+					{
+						const double first = m_natural ? line.read(delayA[index]) : line.readLinear(delayA[index]);
+						const double second = m_natural ? line.read(delayB[index]) : line.readLinear(delayB[index]);
+						voice = (weightA[index] * first) + (weightB[index] * second);
+					}
+					wet += voice * voiceGain[index] * panGain[index][static_cast<size_t>(c)];
+				}
+				line.push(static_cast<float>(audio[c][i]));
+				wet *= norm;
+				const double x = audio[c][i];
+				audio[c][i] = static_cast<float>((x * (1.0 - mix)) + (mix * wet * output));
+			}
+			++m_frame;
+		}
+	}
+
+	FrequencyShifter::FrequencyShifter()
+	{
+		update();
+	}
+
+	void FrequencyShifter::prepare(double sampleRate, uint32_t /*maxFrames*/)
+	{
+		m_sampleRate = sampleRate;
+		for (int lag = 0; lag < g_taps; ++lag)
+		{
+			const int m = lag - g_center;
+			double value = 0.0;
+			if (m != 0 && (std::abs(m) % 2) == 1)
+				value = 2.0 / (dsp::g_pi * static_cast<double>(m));
+			const double window = 0.54 - (0.46 * std::cos(2.0 * dsp::g_pi * static_cast<double>(lag) /
+				static_cast<double>(g_taps - 1)));
+			m_hilbert[static_cast<size_t>(lag)] = value * window;
+		}
+		m_shiftSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_feedbackSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_mixSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		update();
+		reset();
+	}
+
+	void FrequencyShifter::reset() noexcept
+	{
+		for (std::array<double, g_history>& history : m_history)
+			history.fill(0.0);
+		m_write = 0;
+		m_feedbackState = {};
+		m_phase = 0.0;
+		m_fresh = true;
+		update();
+		m_shiftSm.finish();
+		m_feedbackSm.finish();
+		m_mixSm.finish();
+	}
+
+	void FrequencyShifter::setParameter(uint32_t id, double value) noexcept
+	{
+		switch (id)
+		{
+		case Shift:
+			m_shift = dsp::clampParameter(value, -5000.0, 5000.0);
+			break;
+		case Feedback:
+			m_feedback = dsp::clampParameter(value, 0.0, 100.0);
+			break;
+		case Mix:
+			m_mix = dsp::clampParameter(value, 0.0, 100.0);
+			break;
+		default:
+			return;
+		}
+		update();
+	}
+
+	void FrequencyShifter::update() noexcept
+	{
+		const bool glide = !m_fresh;
+		m_shiftSm.set(m_shift, glide);
+		const double feedback = std::clamp(m_feedback / 100.0, 0.0, 0.95);
+		m_feedbackSm.set(feedback, glide);
+		m_mixSm.set(m_mix / 100.0, glide);
+		const uint32_t tail = detail::tailFrames(feedback, static_cast<double>(g_taps));
+		m_tail.store(std::max(static_cast<uint32_t>(g_center), tail), std::memory_order_relaxed);
+	}
+
+	void FrequencyShifter::process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept
+	{
+		if (audio == nullptr || channels <= 0)
+			return;
+		const int count = std::min(channels, 2);
+		m_fresh = m_fresh && begin == end;
+		for (uint32_t i = begin; i < end; ++i)
+		{
+			const double shift = m_shiftSm.next();
+			const double feedback = m_feedbackSm.next();
+			const double mix = m_mixSm.next();
+			m_phase += shift / m_sampleRate;
+			m_phase -= std::floor(m_phase);
+			const double cosine = std::cos(2.0 * dsp::g_pi * m_phase);
+			const double sine = std::sin(2.0 * dsp::g_pi * m_phase);
+			for (int c = 0; c < count; ++c)
+			{
+				const auto index = static_cast<size_t>(c);
+				std::array<double, g_history>& history = m_history[index];
+				const double x = audio[c][i];
+				const double input = x + (feedback * m_feedbackState[index]);
+				history[m_write] = input;
+				double quadrature = 0.0;
+				size_t at = m_write;
+				for (int lag = 0; lag < g_taps; ++lag)
+				{
+					quadrature += m_hilbert[static_cast<size_t>(lag)] * history[at];
+					at = at == 0 ? g_history - 1 : at - 1;
+				}
+				const size_t realIndex = (m_write + g_history - static_cast<size_t>(g_center)) % g_history;
+				const double real = history[realIndex];
+				const double wet = (real * cosine) - (quadrature * sine);
+				m_feedbackState[index] = dsp::flushDenormal(wet);
+				audio[c][i] = static_cast<float>((real * (1.0 - mix)) + (wet * mix));
+			}
+			m_write = (m_write + 1) % g_history;
+		}
+	}
+
+	MetallicComb::MetallicComb()
+	{
+		update();
+	}
+
+	void MetallicComb::prepare(double sampleRate, uint32_t /*maxFrames*/)
+	{
+		m_sampleRate = sampleRate;
+		m_length = static_cast<size_t>(std::ceil(0.15 * sampleRate)) + 4;
+		for (detail::DelayLine& line : m_lines)
+			line.allocate(m_length);
+		m_lfo.prepare(sampleRate);
+		m_mixSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_feedbackSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_sharpnessSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_toneLogSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_outputSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_modulationSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_monoSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		for (detail::JumpSmoother& smoother : m_delayJump)
+			smoother.prepare(sampleRate);
+		update();
+		reset();
+	}
+
+	void MetallicComb::reset() noexcept
+	{
+		if (m_length == 0)
+			return;
+		for (detail::DelayLine& line : m_lines)
+			line.clear();
+		for (std::array<double, 2>& state : m_svf)
+			state = {};
+		m_lfo.reset();
+		for (detail::JumpSmoother& smoother : m_delayJump)
+			smoother.reset();
+		m_jumpPending = false;
+		m_fresh = true;
+		update();
+		m_mixSm.finish();
+		m_feedbackSm.finish();
+		m_sharpnessSm.finish();
+		m_toneLogSm.finish();
+		m_outputSm.finish();
+		m_modulationSm.finish();
+		m_monoSm.finish();
+	}
+
+	void MetallicComb::setParameter(uint32_t id, double value) noexcept
+	{
+		switch (id)
+		{
+		case Mix:
+			m_mix = dsp::clampParameter(value, 0.0, 100.0);
+			break;
+		case Modulation:
+			m_modulation = dsp::clampParameter(value, 0.0, 1.0, true) != 0.0;
+			m_jumpPending = true;
+			break;
+		case Speed:
+			m_speed = dsp::clampParameter(value, 0.01, 20.0);
+			break;
+		case Sync:
+			m_sync = dsp::clampParameter(value, 0.0, 1.0, true) != 0.0;
+			m_jumpPending = true;
+			break;
+		case Note:
+			m_note = static_cast<int>(dsp::clampParameter(value, 0.0, 15.0, true));
+			m_jumpPending = true;
+			break;
+		case Mono:
+			m_mono = dsp::clampParameter(value, 0.0, 1.0, true) != 0.0;
+			break;
+		case Feedback:
+			m_feedback = dsp::clampParameter(value, 0.0, 100.0);
+			break;
+		case Sharpness:
+			m_sharpness = dsp::clampParameter(value, 0.0, 100.0);
+			break;
+		case Tone:
+			m_tone = dsp::clampParameter(value, 20.0, 5000.0);
+			break;
+		case Output:
+			m_outputDb = dsp::clampParameter(value, -24.0, 24.0);
+			break;
+		default:
+			return;
+		}
+		update();
+	}
+
+	void MetallicComb::setTransport(const graph::TransportBlock& transport) noexcept
+	{
+		m_lfo.setTransport(transport);
+	}
+
+	void MetallicComb::update() noexcept
+	{
+		m_lfo.setRate(m_speed, m_sync, m_note);
+		const bool glide = !m_fresh;
+		m_mixSm.set(m_mix / 100.0, glide);
+		const double feedback = std::clamp(m_feedback / 100.0, 0.0, 0.95);
+		m_feedbackSm.set(feedback, glide);
+		m_sharpnessSm.set(m_sharpness / 100.0, glide);
+		m_toneLogSm.set(std::log2(m_tone), glide);
+		m_outputSm.set(dsp::dbToGain(m_outputDb), glide);
+		m_modulationSm.set(m_modulation ? 1.0 : 0.0, glide);
+		m_monoSm.set(m_mono ? 1.0 : 0.0, glide);
+		const double longest = std::min(m_sampleRate * 2.0 / std::max(m_tone, 20.0),
+			static_cast<double>(m_length > 3 ? m_length - 3 : 1));
+		m_tail.store(detail::tailFrames(feedback, longest), std::memory_order_relaxed);
+	}
+
+	void MetallicComb::process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept
+	{
+		if (m_length == 0 || audio == nullptr || channels <= 0)
+			return;
+		const int count = std::min(channels, 2);
+		m_fresh = m_fresh && begin == end;
+		for (uint32_t i = begin; i < end; ++i)
+		{
+			const double cycles = m_lfo.next(i);
+			const bool jump = m_lfo.jumped || m_jumpPending;
+			m_jumpPending = false;
+			const double mix = m_mixSm.next();
+			const double feedback = m_feedbackSm.next();
+			const double sharpness = m_sharpnessSm.next();
+			const double logTone = m_toneLogSm.next();
+			const double output = m_outputSm.next();
+			const double modulation = m_modulationSm.next();
+			const double mono = m_monoSm.next();
+			const double tone = std::exp2(logTone);
+			const double lfo = detail::lfoValue(0, cycles, 0.0, 1);
+			const double sweptTone = tone * std::exp2(modulation * lfo);
+			const double frequency = std::clamp(sweptTone, 20.0, 0.15 * m_sampleRate);
+			const double rawFrames = std::clamp(m_sampleRate / frequency, 2.0, static_cast<double>(m_length - 3));
+			const double q = 0.5 + (11.5 * sharpness);
+			const double damping = 1.0 / q;
+			const double f = std::min(2.0 * std::sin(dsp::g_pi * frequency / m_sampleRate), 0.95);
+			const double effectGain = std::sqrt(std::max(0.0, 1.0 - (feedback * feedback)));
+			std::array<double, 2> out{};
+			for (int c = 0; c < count; ++c)
+			{
+				const auto index = static_cast<size_t>(c);
+				const double x = audio[c][i];
+				const double frames = m_delayJump[index].next(rawFrames, jump);
+				detail::DelayLine& line = m_lines[index];
+				const double delayed = line.read(frames);
+				double& low = m_svf[index][0];
+				double& band = m_svf[index][1];
+				low += f * band;
+				const double high = delayed - low - (damping * band);
+				band += f * high;
+				low = dsp::flushDenormal(low);
+				band = dsp::flushDenormal(band);
+				const double passed = band * damping;
+				const double comb = x + (feedback * passed);
+				line.push(static_cast<float>(dsp::flushDenormal(comb)));
+				const double wet = comb * effectGain;
+				out[index] = (x * (1.0 - mix)) + (mix * wet);
+			}
+			if (count == 2 && mono > 0.0)
+			{
+				const double mid = 0.5 * (out[0] + out[1]);
+				out[0] += (mid - out[0]) * mono;
+				out[1] += (mid - out[1]) * mono;
+			}
+			for (int c = 0; c < count; ++c)
+				audio[c][i] = static_cast<float>(out[static_cast<size_t>(c)] * output);
+		}
+	}
+
+	namespace
+	{
 		ParameterInfo number(
 			uint32_t id, std::string name, double minimum, double maximum, double defaultValue, std::string unit = {})
 		{
@@ -1535,6 +2541,86 @@ namespace gnubase::engine::processors::modulation
 			number(E::Threshold, "Threshold", -80.0, 0.0, -40.0, "dB")};
 	}
 
+	std::vector<ParameterInfo> rotarySpeakerParameters()
+	{
+		using E = RotarySpeaker;
+		return {choice(E::Speed, "Speed", {"Stop", "Slow", "Fast"}, 1.0),
+			number(E::SpeedMod, "Speed mod", 0.0, 100.0, 0.0, "%"),
+			choice(E::SpeedMode, "Speed mode", {"Selector", "Modulation"}, 0.0),
+			number(E::Overdrive, "Overdrive", 0.0, 100.0, 15.0, "%"),
+			number(E::Crossover, "Crossover", 200.0, 3000.0, 800.0, "Hz"),
+			number(E::HornSlow, "Horn slow", 0.1, 5.0, 0.8, "Hz"),
+			number(E::HornFast, "Horn fast", 1.0, 15.0, 6.5, "Hz"),
+			number(E::HornAccel, "Horn acceleration", 0.01, 2.0, 0.5, "s"),
+			number(E::HornAmp, "Horn amp mod", 0.0, 100.0, 50.0, "%"),
+			number(E::HornFreq, "Horn freq mod", 0.0, 100.0, 50.0, "%"),
+			number(E::BassSlow, "Bass slow", 0.1, 5.0, 0.7, "Hz"),
+			number(E::BassFast, "Bass fast", 1.0, 15.0, 5.5, "Hz"),
+			number(E::BassAccel, "Bass acceleration", 0.01, 2.0, 0.4, "s"),
+			number(E::BassAmp, "Bass amp mod", 0.0, 100.0, 40.0, "%"),
+			number(E::BassLevel, "Bass level", -24.0, 24.0, 0.0, "dB"),
+			number(E::MicPhase, "Mic phase", 0.0, 100.0, 50.0, "%"),
+			number(E::MicAngle, "Mic angle", 0.0, 180.0, 120.0, "°"),
+			number(E::MicDistance, "Mic distance", 0.0, 48.0, 12.0, "in"),
+			number(E::Output, "Output", -24.0, 24.0, 0.0, "dB"),
+			number(E::Mix, "Mix", 0.0, 100.0, 100.0, "%")};
+	}
+
+	std::vector<ParameterInfo> ringModulatorParameters()
+	{
+		using E = RingModulator;
+		return {choice(E::Waveform, "Waveform", {"Square", "Sine", "Saw", "Triangle"}, 1.0),
+			number(E::LfoAmount, "LFO amount", 0.0, 100.0, 0.0, "%"),
+			number(E::EnvAmount, "Env. amount", -100.0, 100.0, 0.0, "%"),
+			number(E::Frequency, "Frequency", 0.0, 100.0, 50.0, "%"),
+			number(E::RollOff, "Roll-off", 0.0, 100.0, 0.0, "%"),
+			choice(E::Range, "Range", {"Low", "Mid", "High"}, 1.0),
+			choice(E::LfoWaveform, "LFO waveform", {"Square", "Sine", "Saw", "Triangle"}, 1.0),
+			number(E::LfoSpeed, "LFO speed", 0.01, 20.0, 1.0, "Hz"),
+			number(E::LfoEnvAmount, "LFO env. amount", -100.0, 100.0, 0.0, "%"),
+			onOff(E::Invert, "Invert", false), number(E::Attack, "Attack", 0.1, 1000.0, 5.0, "ms"),
+			number(E::Decay, "Decay", 1.0, 2000.0, 100.0, "ms"), onOff(E::Lock, "Lock R>L", true),
+			number(E::Mix, "Mix", 0.0, 100.0, 100.0, "%"), number(E::Output, "Output", -24.0, 24.0, 0.0, "dB")};
+	}
+
+	std::vector<ParameterInfo> detunedVoicesParameters()
+	{
+		using E = DetunedVoices;
+		return {whole(E::Voices, "Voices", 1.0, 4.0, 2.0),
+			number(E::Detune1, "Detune 1", -100.0, 100.0, 20.0, "%"),
+			number(E::Detune2, "Detune 2", -100.0, 100.0, -20.0, "%"),
+			number(E::Detune3, "Detune 3", -100.0, 100.0, 35.0, "%"),
+			number(E::Detune4, "Detune 4", -100.0, 100.0, -35.0, "%"),
+			number(E::Delay1, "Delay 1", 0.0, 100.0, 20.0, "%"),
+			number(E::Delay2, "Delay 2", 0.0, 100.0, 50.0, "%"),
+			number(E::Delay3, "Delay 3", 0.0, 100.0, 75.0, "%"),
+			number(E::Delay4, "Delay 4", 0.0, 100.0, 100.0, "%"),
+			number(E::Detune, "Detune", 0.0, 100.0, 30.0, "%"), onOff(E::Natural, "Natural", false),
+			number(E::HumanizeDetune, "Humanize detune", 0.0, 100.0, 0.0, "%"),
+			onOff(E::StaticDetune, "Static detune", true), number(E::Mix, "Mix", 0.0, 100.0, 50.0, "%"),
+			number(E::Spatial, "Spatial", 0.0, 100.0, 50.0, "%"), number(E::Output, "Output", -24.0, 24.0, 0.0, "dB"),
+			number(E::Delay, "Delay", 0.0, 100.0, 30.0, "%"),
+			number(E::HumanizeDelay, "Humanize delay", 0.0, 100.0, 0.0, "%"),
+			onOff(E::StaticDelay, "Static delay", true)};
+	}
+
+	std::vector<ParameterInfo> frequencyShifterParameters()
+	{
+		using E = FrequencyShifter;
+		return {number(E::Shift, "Shift", -5000.0, 5000.0, 100.0, "Hz"),
+			number(E::Feedback, "Feedback", 0.0, 100.0, 0.0, "%"), number(E::Mix, "Mix", 0.0, 100.0, 100.0, "%")};
+	}
+
+	std::vector<ParameterInfo> metallicCombParameters()
+	{
+		using E = MetallicComb;
+		return {number(E::Mix, "Mix", 0.0, 100.0, 50.0, "%"), onOff(E::Modulation, "Modulation", true),
+			number(E::Speed, "Speed", 0.01, 20.0, 0.5, "Hz"), onOff(E::Sync, "Sync", false), noteParameter(E::Note),
+			onOff(E::Mono, "Mono", false), number(E::Feedback, "Feedback", 0.0, 100.0, 50.0, "%"),
+			number(E::Sharpness, "Sharpness", 0.0, 100.0, 50.0, "%"),
+			number(E::Tone, "Tone", 20.0, 5000.0, 440.0, "Hz"), number(E::Output, "Output", -24.0, 24.0, 0.0, "dB")};
+	}
+
 	const std::vector<ProgramInfo>* modulationPrograms(const std::string& id)
 	{
 		using Ch = Chorus;
@@ -1545,6 +2631,11 @@ namespace gnubase::engine::processors::modulation
 		using Co = Chopper;
 		using Vi = Vibrato;
 		using Au = AutoPan;
+		using Ro = RotarySpeaker;
+		using Ri = RingModulator;
+		using De = DetunedVoices;
+		using Fr = FrequencyShifter;
+		using Me = MetallicComb;
 		static const std::vector<ProgramInfo> chorus = {
 			{"Classic", {{Ch::Delay, 10.0}, {Ch::Width, 50.0}, {Ch::Spatial, 50.0}, {Ch::Mix, 50.0}, {Ch::Rate, 0.5}}},
 			{"Slow sweep",
@@ -1596,6 +2687,39 @@ namespace gnubase::engine::processors::modulation
 			return &chopper;
 		if (id == "vibrato")
 			return &vibrato;
+		static const std::vector<ProgramInfo> rotarySpeaker = {
+			{"Slow rotary", {{Ro::Speed, 1.0}, {Ro::Overdrive, 15.0}, {Ro::Mix, 100.0}}},
+			{"Fast rotary", {{Ro::Speed, 2.0}, {Ro::Overdrive, 20.0}, {Ro::HornFast, 7.5}, {Ro::BassFast, 6.5}}},
+			{"Overdriven", {{Ro::Speed, 1.0}, {Ro::Overdrive, 65.0}, {Ro::HornAmp, 70.0}, {Ro::Mix, 100.0}}}};
+		static const std::vector<ProgramInfo> ringModulator = {
+			{"Bell", {{Ri::Waveform, 1.0}, {Ri::Frequency, 50.0}, {Ri::Mix, 100.0}}},
+			{"Metallic", {{Ri::Waveform, 0.0}, {Ri::Frequency, 60.0}, {Ri::RollOff, 30.0}, {Ri::Mix, 100.0}}},
+			{"Tremolo ring",
+				{{Ri::Waveform, 1.0}, {Ri::LfoAmount, 40.0}, {Ri::LfoSpeed, 4.0}, {Ri::LfoWaveform, 1.0},
+					{Ri::Mix, 100.0}}}};
+		static const std::vector<ProgramInfo> detunedVoices = {
+			{"Classic", {{De::Voices, 2.0}, {De::Detune, 30.0}, {De::Mix, 50.0}}},
+			{"Wide", {{De::Voices, 4.0}, {De::Detune, 40.0}, {De::Spatial, 100.0}, {De::Mix, 60.0}}},
+			{"Subtle", {{De::Voices, 2.0}, {De::Detune, 15.0}, {De::Mix, 30.0}}}};
+		static const std::vector<ProgramInfo> frequencyShifter = {
+			{"Gentle shift", {{Fr::Shift, 50.0}, {Fr::Feedback, 0.0}, {Fr::Mix, 100.0}}},
+			{"Metallic", {{Fr::Shift, 400.0}, {Fr::Feedback, 60.0}, {Fr::Mix, 100.0}}},
+			{"Slow detune", {{Fr::Shift, 5.0}, {Fr::Feedback, 20.0}, {Fr::Mix, 100.0}}}};
+		static const std::vector<ProgramInfo> metallicComb = {
+			{"Metal sweep", {{Me::Feedback, 60.0}, {Me::Sharpness, 60.0}, {Me::Tone, 800.0}, {Me::Mix, 50.0}}},
+			{"Resonant bell",
+				{{Me::Feedback, 70.0}, {Me::Sharpness, 85.0}, {Me::Tone, 1200.0}, {Me::Mix, 100.0}}},
+			{"Static comb", {{Me::Modulation, 0.0}, {Me::Tone, 300.0}, {Me::Feedback, 50.0}, {Me::Mix, 60.0}}}};
+		if (id == "rotarySpeaker")
+			return &rotarySpeaker;
+		if (id == "ringModulator")
+			return &ringModulator;
+		if (id == "detunedVoices")
+			return &detunedVoices;
+		if (id == "frequencyShifter")
+			return &frequencyShifter;
+		if (id == "metallicComb")
+			return &metallicComb;
 		if (id == "autoPan")
 			return &autoPan;
 		return nullptr;

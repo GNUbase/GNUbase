@@ -273,7 +273,8 @@ namespace gnubase::engine::processors::filters
 				m_mode == 1 ? std::exp2(logFrequency) : g_baseAutoCutoff * std::exp2(level * range), 20.0, nyquist);
 			const double q = g_butterworth2 + (7.292893218813452 * (resonance / 100.0));
 			const double gateTarget = (m_gate && m_envelope <= g_gateThreshold) ? 0.0 : 1.0;
-			m_gateGain += (gateTarget - m_gateGain) * (gateTarget > m_gateGain ? m_gateOpenCoef : m_releaseCoef);
+			const double gateCoef = gateTarget > m_gateGain ? m_gateOpenCoef : m_releaseCoef;
+			m_gateGain = gateTarget + ((m_gateGain - gateTarget) * gateCoef);
 			if (m_gateGain < 1e-6 && gateTarget == 0.0)
 				m_gateGain = 0.0;
 			else if (std::abs(m_gateGain - gateTarget) < g_envelopeSnap)
@@ -979,6 +980,115 @@ namespace gnubase::engine::processors::filters
 		m_frame += end - begin;
 	}
 
+	SteepLowPass::SteepLowPass()
+	{
+		update();
+	}
+
+	void SteepLowPass::prepare(double sampleRate, uint32_t /*maxFrames*/)
+	{
+		m_sampleRate = sampleRate;
+		m_frequencyLogSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		m_resampleSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		update();
+		reset();
+	}
+
+	void SteepLowPass::reset() noexcept
+	{
+		for (std::array<dsp::BiquadState, 8>& channel : m_state)
+			for (dsp::BiquadState& state : channel)
+				state = {};
+		m_held = {};
+		m_holdCounter = {};
+		m_frame = 0;
+		m_fresh = true;
+		update();
+		m_frequencyLogSm.finish();
+		m_resampleSm.finish();
+		const double nyquist = 0.45 * m_sampleRate;
+		const double cutoff = std::clamp(std::exp2(m_frequencyLogSm.value()), 20.0, nyquist);
+		m_design.snap(designFilter(cutoff));
+		m_designCutoff = cutoff;
+	}
+
+	void SteepLowPass::setParameter(uint32_t id, double value) noexcept
+	{
+		switch (id)
+		{
+		case Frequency:
+			m_frequency = dsp::clampParameter(value, 20.0, 20000.0);
+			break;
+		case Resample:
+			m_resample = dsp::clampParameter(value, 0.0, 1.0, true) != 0.0;
+			break;
+		default:
+			return;
+		}
+		update();
+	}
+
+	void SteepLowPass::update() noexcept
+	{
+		const bool glide = !m_fresh;
+		m_frequencyLogSm.set(std::log2(std::clamp(m_frequency, 20.0, 20000.0)), glide);
+		m_resampleSm.set(m_resample ? 1.0 : 0.0, glide);
+	}
+
+	std::array<dsp::Biquad, 8> SteepLowPass::designFilter(double cutoff) const noexcept
+	{
+		std::array<dsp::Biquad, 8> sections{};
+		const double frequency = std::clamp(cutoff, 20.0, 0.45 * m_sampleRate);
+		for (int k = 0; k < 8; ++k)
+		{
+			const double angle = (dsp::g_pi * static_cast<double>((2 * k) + 1)) / 32.0;
+			const double q = 1.0 / (2.0 * std::cos(angle));
+			sections[static_cast<size_t>(k)] = dsp::Biquad::lowPass(m_sampleRate, frequency, q);
+		}
+		return sections;
+	}
+
+	void SteepLowPass::process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept
+	{
+		if (audio == nullptr || channels <= 0)
+			return;
+		const int count = std::min(channels, dsp::g_maxChannels);
+		const double nyquist = 0.45 * m_sampleRate;
+		const bool fresh = m_fresh;
+		m_fresh = m_fresh && begin == end;
+		for (uint32_t i = begin; i < end; ++i)
+		{
+			const uint64_t frame = m_frame + (i - begin);
+			const bool snap = fresh && frame == 0;
+			const double logFrequency = m_frequencyLogSm.next();
+			const double resample = m_resampleSm.next();
+			const double cutoff = std::clamp(std::exp2(logFrequency), 20.0, nyquist);
+			if (cutoff != m_designCutoff && (snap || frame % detail::g_designInterval == 0))
+			{
+				m_design.start(designFilter(cutoff), snap ? 0.0 : static_cast<double>(detail::g_designInterval));
+				m_designCutoff = cutoff;
+			}
+			const std::array<dsp::Biquad, 8> coefficients = m_design.coefficients();
+			const auto step = static_cast<uint32_t>(std::clamp(std::lround(m_sampleRate / (2.0 * cutoff)), 1L, 4096L));
+			for (int c = 0; c < count; ++c)
+			{
+				const auto index = static_cast<size_t>(c);
+				const double x = audio[c][i];
+				if (m_holdCounter[index] == 0)
+					m_held[index] = x;
+				++m_holdCounter[index];
+				if (m_holdCounter[index] >= step)
+					m_holdCounter[index] = 0;
+				double value = x + ((m_held[index] - x) * resample);
+				for (size_t section = 0; section < 8; ++section)
+					value = m_state[index][section].process(coefficients[section], value);
+				audio[c][i] = static_cast<float>(value);
+			}
+			m_design.advance();
+		}
+		m_frame += end - begin;
+	}
+
 	namespace
 	{
 		ParameterInfo number(
@@ -1085,6 +1195,12 @@ namespace gnubase::engine::processors::filters
 		return parameters;
 	}
 
+	std::vector<ParameterInfo> steepLowPassParameters()
+	{
+		using E = SteepLowPass;
+		return {number(E::Frequency, "Frequency", 20.0, 20000.0, 1000.0, "Hz"), onOff(E::Resample, "Resample", false)};
+	}
+
 	const std::vector<ProgramInfo>* filterPrograms(const std::string& id)
 	{
 		using Au = AutoFilter;
@@ -1092,6 +1208,7 @@ namespace gnubase::engine::processors::filters
 		using Mo = MorphFilter;
 		using Wa = Wah;
 		using St = StepFilter;
+		using Sl = SteepLowPass;
 		static const std::vector<ProgramInfo> autoFilter = {
 			{"Auto low pass",
 				{{Au::FilterType, 0.0}, {Au::Mode, 0.0}, {Au::Resonance, 40.0}, {Au::Range, 7.0}, {Au::Mix, 100.0},
@@ -1163,6 +1280,12 @@ namespace gnubase::engine::processors::filters
 			return &wah;
 		if (id == "stepFilter")
 			return &stepFilter;
+		static const std::vector<ProgramInfo> steepLowPass = {
+			{"Deep", {{Sl::Frequency, 400.0}, {Sl::Resample, 0.0}}},
+			{"Muffled", {{Sl::Frequency, 200.0}, {Sl::Resample, 0.0}}},
+			{"Lo-fi", {{Sl::Frequency, 600.0}, {Sl::Resample, 1.0}}}};
+		if (id == "steepLowPass")
+			return &steepLowPass;
 		return nullptr;
 	}
 }

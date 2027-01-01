@@ -412,6 +412,11 @@ namespace gnubase::engine::processors
 						 number(dsp::Delay::Threshold, "Threshold", -80.0, 0.0, -40.0, "dB")},
 					 1},
 					make<Delay>()},
+				{{"detunedVoices", "Detuned voices",
+					 "Adds up to four detuned and delayed voices to the signal, each with its own relative detune and delay, "
+					 "spread across the stereo spectrum, with optional humanize modulation and a natural pitch read.",
+					 false, modulation::detunedVoicesParameters()},
+					make<modulation::DetunedVoicesEffect>()},
 				{{"dither", "Dither",
 					 "Reduces the word length to 8 to 24 bits with TPDF dither and optional noise shaping.", false,
 					 {whole(dsp::Dither::Bits, "Bits", 8.0, 24.0, 16.0),
@@ -447,6 +452,11 @@ namespace gnubase::engine::processors
 					 "drives the sweep by the envelope of its signal above the threshold.",
 					 false, modulation::flangerParameters(), 1},
 					make<modulation::FlangerEffect>()},
+				{{"frequencyShifter", "Frequency shifter",
+					 "Shifts every frequency of the signal by a fixed amount in Hz, with feedback and a mix between the "
+					 "delayed dry signal and the shifted one.",
+					 false, modulation::frequencyShifterParameters()},
+					make<modulation::FrequencyShifterEffect>()},
 				{{"gainPan", "Gain and pan",
 					 "Gain in dB and, on stereo channels, balance with unity gain in the center.", false,
 					 {number(GainPan::Gain, "Gain", -96.0, 12.0, 0.0, "dB"),
@@ -473,6 +483,11 @@ namespace gnubase::engine::processors
 						 number(dsp::Limiter::Ceiling, "Ceiling", -30.0, 0.0, -0.3, "dB"),
 						 number(dsp::Limiter::Release, "Release", 1.0, 1000.0, 50.0, "ms")}},
 					make<Limiter>()},
+				{{"metallicComb", "Metallic comb filter",
+					 "A resonant comb filter whose delay follows Tone and is swept by an LFO or synced to the tempo, "
+					 "damped by a band pass whose Sharpness sets its width, with feedback, mono output and mix.",
+					 false, modulation::metallicCombParameters()},
+					make<modulation::MetallicCombEffect>()},
 				{{"morphFilter", "Morph filter",
 					 "Mixes a low pass or band pass (Filter A) with a high pass or band reject filter (Filter B) at "
 					 "one Frequency and Resonance factor, blending them with Morph factor. Band slopes count "
@@ -504,6 +519,17 @@ namespace gnubase::engine::processors
 						 number(dsp::Reverb::Predelay, "Predelay", 0.0, 200.0, 20.0, "ms"),
 						 number(dsp::Reverb::Mix, "Mix", 0.0, 100.0, 25.0, "%")}},
 					make<Reverb>()},
+				{{"ringModulator", "Ring modulator",
+					 "Multiplies the signal by an oscillator with a square, sine, saw or triangle wave whose frequency "
+					 "follows Frequency, Range, an envelope follower and an LFO, with a roll-off low pass and a mix.",
+					 false, modulation::ringModulatorParameters()},
+					make<modulation::RingModulatorEffect>()},
+				{{"rotarySpeaker", "Rotary speaker",
+					 "A rotating speaker cabinet: horn and bass rotors at Stop, Slow or Fast speed with acceleration, a "
+					 "crossover, overdrive, microphone angle, phase and distance, amplitude and frequency modulation, mix "
+					 "and output.",
+					 false, modulation::rotarySpeakerParameters()},
+					make<modulation::RotarySpeakerEffect>()},
 				{{"sampler", "Sampler",
 					 "The sampler track's instrument: plays a sample chromatically from its root key, or a slice per "
 					 "key, with loops and their crossfade, fades, reverse, glide, a filter, multi-node pitch, filter "
@@ -516,6 +542,11 @@ namespace gnubase::engine::processors
 					 {number(Sine::Frequency, "Frequency", 1.0, 20000.0, 440.0, "Hz"),
 						 number(Sine::Level, "Level", 0.0, 1.0, 0.5)}},
 					make<Sine>()},
+				{{"steepLowPass", "Steep low-pass",
+					 "A very steep low-pass filter of 96 dB/oct whose cutoff glides, with an optional resampling stage that "
+					 "folds high frequencies into the pass band.",
+					 false, filters::steepLowPassParameters()},
+					make<filters::SteepLowPassEffect>()},
 				{{"stepFilter", "Step filter",
 					 "A low-pass, band-pass or high-pass filter whose cutoff and resonance follow a 16-step pattern "
 					 "synced to the tempo or, with Sync off, at a free rate in Hz, with eight pattern slots, random "

@@ -358,17 +358,54 @@ namespace gnubase::engine::processors::filters
 		bool m_fresh = true;
 	};
 
+	// A very steep low-pass: 8 Butterworth sections (16 poles, 96 dB/oct) whose cutoff glides, with an optional
+	// resampling stage that folds the high frequencies into the pass band.
+	class SteepLowPass
+	{
+	public:
+		enum Parameter : uint8_t
+		{
+			Frequency,
+			Resample,
+		};
+
+		SteepLowPass();
+		void prepare(double sampleRate, uint32_t maxFrames);
+		void reset() noexcept;
+		void setParameter(uint32_t id, double value) noexcept;
+		void process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept;
+
+	private:
+		void update() noexcept;
+		std::array<dsp::Biquad, 8> designFilter(double cutoff) const noexcept;
+
+		double m_sampleRate = 48000.0;
+		double m_frequency = 1000.0;
+		bool m_resample = false;
+		dsp::Smoothed m_frequencyLogSm{9.965784284662087};
+		dsp::Smoothed m_resampleSm{0.0};
+		std::array<std::array<dsp::BiquadState, 8>, dsp::g_maxChannels> m_state{};
+		detail::DesignMorph<8> m_design;
+		double m_designCutoff = 0.0;
+		std::array<double, dsp::g_maxChannels> m_held{};
+		std::array<uint32_t, dsp::g_maxChannels> m_holdCounter{};
+		uint64_t m_frame = 0;
+		bool m_fresh = true;
+	};
+
 	using AutoFilterEffect = Effect<AutoFilter>;
 	using DualFilterEffect = Effect<DualFilter>;
 	using MorphFilterEffect = Effect<MorphFilter>;
 	using WahEffect = Effect<Wah>;
 	using StepFilterEffect = Effect<StepFilter>;
+	using SteepLowPassEffect = Effect<SteepLowPass>;
 
 	std::vector<ParameterInfo> autoFilterParameters();
 	std::vector<ParameterInfo> dualFilterParameters();
 	std::vector<ParameterInfo> morphFilterParameters();
 	std::vector<ParameterInfo> wahParameters();
 	std::vector<ParameterInfo> stepFilterParameters();
+	std::vector<ParameterInfo> steepLowPassParameters();
 
 	// The factory presets of the filter effects, or nullptr for any other id.
 	const std::vector<ProgramInfo>* filterPrograms(const std::string& id);
