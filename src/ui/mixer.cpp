@@ -3849,10 +3849,21 @@ namespace gnubase::ui
 		Rml::ElementList panners;
 		strip.QuerySelectorAll(panners, ".mixer-pan, .mixer-panner-view, .mixer-panner-converter");
 		for (Rml::Element* each : panners)
-			if (pannerMenu)
-				each->SetAttribute("contextmenu", "mixer-panner-menu");
-			else
+		{
+			// Where the routing offers no panner, a control that a modulator moves keeps the menu that says so
+			// (p. 1072), which addModulatorMenus gives every such control: a mono channel's pan and its rear-front
+			// pan. The miniature and the converter's name move nothing of the kind, so they keep no menu at all. A
+			// strip is updated at every change, so a menu that is already the right one stays.
+			const std::string menu = pannerMenu                         ? "mixer-panner-menu"
+				: modulationTarget(attribute(*each, "param")).is_null() ? std::string()
+																		: "mixer-parameter-menu";
+			if (each->GetAttribute<Rml::String>("contextmenu", "") == menu)
+				continue;
+			if (menu.empty())
 				each->RemoveAttribute("contextmenu");
+			else
+				each->SetAttribute("contextmenu", menu);
+		}
 		strip.SetClass("combined", json.value("panner", std::string()) == "combined");
 		// A channel that plays through its format converter keeps the submenu's place, with the converter's name in
 		// it, while the routing offers the choice; the routing's own converter, a channel it converts or decodes

@@ -7892,3 +7892,61 @@ TEST_CASE("a strip's miniature chooses the Channel Panner, which its converter k
 	REQUIRE(app.waitUntil([&] { return channelJson(app, mono).at("channelPanner") == "converter"; }));
 	CHECK(channelJson(app, guitar.channel).at("channelPanner") == "panner");
 }
+
+TEST_CASE("a mono channel's pan keeps Assign to Modulator where the routing offers no panner", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.appUi().showProject();
+	const uint64_t mono = app.call("track.add", {{"type", "audio"}, {"name", "Mono"}, {"format", "mono"}})
+							  .at("channel")
+							  .at("id")
+							  .get<uint64_t>();
+	const uint64_t stereo = bus(app, "output");
+	const uint64_t room = app.call("track.add", {{"type", "group"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("channel")
+							  .at("id")
+							  .get<uint64_t>();
+	REQUIRE(channelJson(app, mono).at("output") == stereo);
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, strip(mono)).size() == 1; }));
+	const std::string pan = strip(mono) + " [param=\"pan\"]";
+	const std::string rearFront = strip(mono) + " [param=\"surround.front\"]";
+	// The menu the control says a right click opens, which the strip puts there as its routing changes.
+	const auto menuOf = [&](const std::string& selector)
+	{
+		const Json found = element(app, window, selector);
+		const Json attributes = found.value("attributes", Json::object());
+		return attributes.value("contextmenu", std::string());
+	};
+	const auto openMenu = [&](const std::string& selector, const char* menu)
+	{
+		app.ui().click(window, {selector, 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(app.waitUntil([&] { return has(element(app, window, menu), "open"); }));
+	};
+	REQUIRE(app.waitUntil([&] { return element(app, window, pan).at("visible").get<bool>(); }));
+
+	// A mono channel into the stereo mix has the standard panner alone (reference manual p. 831), so neither of its
+	// pans has a panner menu: a right click on them assigns the parameter to a modulator instead (p. 1072).
+	REQUIRE(app.waitUntil([&] { return menuOf(pan) == "mixer-parameter-menu"; }));
+	CHECK(menuOf(rearFront) == "mixer-parameter-menu");
+	openMenu(pan, "#mixer-parameter-menu");
+	app.ui().key(window, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+
+	// Routed into a 5.1 group, the routing gives it a panner of its own, and the panner's menu takes the pan's place
+	// (pp. 831-833).
+	app.call("channel.set", {{"channel", mono}, {"output", room}});
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, strip(mono)), "surround"); }));
+	REQUIRE(app.waitUntil([&] { return menuOf(pan) == "mixer-panner-menu"; }));
+	openMenu(pan, "#mixer-panner-menu");
+	app.ui().key(window, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+
+	// And back into the stereo mix it is the modulator's menu again, the strip not being built anew.
+	app.call("channel.set", {{"channel", mono}, {"output", stereo}});
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, strip(mono)), "surround"); }));
+	REQUIRE(app.waitUntil([&] { return menuOf(pan) == "mixer-parameter-menu"; }));
+	CHECK(menuOf(rearFront) == "mixer-parameter-menu");
+	openMenu(pan, "#mixer-parameter-menu");
+}
