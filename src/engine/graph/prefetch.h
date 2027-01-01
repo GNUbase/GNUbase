@@ -127,6 +127,9 @@ namespace gnubase::engine::graph
 	class PrefetchStream
 	{
 	public:
+		// More prefetch threads than this work, but aren't measured.
+		static constexpr size_t g_maxMeasuredThreads = 64;
+
 		// Command thread: how many frames ahead of the device the chains run; 0 for none. Applies at once: a shorter
 		// lead lets the chains wait until the device has caught up.
 		void setLead(uint32_t frames) noexcept { m_lead.store(frames, std::memory_order_relaxed); }
@@ -181,11 +184,22 @@ namespace gnubase::engine::graph
 		// elsewhere.
 		int64_t readTo(const PrefetchChain& chain) const noexcept;
 
-		// A prefetch thread: processes a block of the chain that is furthest behind. False if there is nothing to do.
-		bool work() noexcept;
+		// A prefetch thread, by its number: processes a block of the chain that is furthest behind. False if there is
+		// nothing to do.
+		bool work(size_t thread = 0) noexcept;
 		// A prefetch thread: sleeps until the audio thread has played a block, or wakeAll.
 		void sleep() noexcept;
 		void wakeAll(int threads) noexcept { m_wake.release(threads); }
+
+		// PrefetchThreads, while none of them works: how many do for the stream. Any thread reads it.
+		void setThreads(size_t threads) noexcept;
+		size_t threads() const noexcept { return m_threads.load(std::memory_order_relaxed); }
+		// Audio thread: how long a thread has processed blocks since the last call, for the performance data (#3209). A
+		// block counts when it is done.
+		uint64_t takeBusyNanoseconds(size_t thread) noexcept
+		{
+			return thread < m_busy.size() ? m_busy[thread].exchange(0, std::memory_order_relaxed) : 0;
+		}
 
 	private:
 		// Playback without a jump: project position origin + frame at each stream frame below limit.
@@ -211,6 +225,8 @@ namespace gnubase::engine::graph
 		std::atomic<bool> m_paused{false};
 		std::atomic<int> m_working{0};
 		std::atomic<int> m_sleeping{0};
+		std::atomic<size_t> m_threads{0};
+		std::array<std::atomic<uint64_t>, g_maxMeasuredThreads> m_busy{};
 		rt::Semaphore m_wake;
 	};
 
@@ -226,7 +242,7 @@ namespace gnubase::engine::graph
 		PrefetchThreads& operator=(const PrefetchThreads&) = delete;
 
 	private:
-		void run(double periodSeconds) noexcept;
+		void run(size_t thread, double periodSeconds) noexcept;
 		void stop() noexcept;
 
 		PrefetchStream& m_stream;
