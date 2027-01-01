@@ -1264,6 +1264,14 @@
 	{
 		background-color: #1b2130;
 	}
+	.modulator-grid-line
+	{
+		background-color: #b6bfcc;
+	}
+	.modulator-slot.drop-target
+	{
+		background-color: #b3d2dc;
+	}
 	eqdisplay
 	{
 		background-color: #ccd2db;
