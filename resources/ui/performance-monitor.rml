@@ -49,13 +49,14 @@
 			display: flex;
 			flex-shrink: 0;
 			flex-wrap: wrap;
-			gap: 4dp 16dp;
+			gap: 2dp 16dp;
 		}
 
 		.performance-value
 		{
 			display: flex;
 			flex: 1 1 180dp;
+			min-height: 20dp;
 			align-items: center;
 			gap: 6dp;
 		}
@@ -69,6 +70,8 @@
 		{
 			flex: 0 0 auto;
 			min-width: 72dp;
+			height: 20dp;
+			padding: 2dp 8dp;
 			margin-left: auto;
 		}
 
@@ -175,6 +178,14 @@
 				data-i18n-help="help.performanceMonitor.disk" onclick="gnubase.audio.resetPerformance()"/>
 		</div>
 		<div class="performance-value">
+			<span class="performance-label" data-i18n="performanceMonitor.jitter"/>
+			<span id="performance-jitter" class="performance-number"/>
+		</div>
+		<div class="performance-value">
+			<span class="performance-label" data-i18n="performanceMonitor.maxJitter"/>
+			<span id="performance-max-jitter" class="performance-number"/>
+		</div>
+		<div class="performance-value">
 			<span class="performance-label" data-i18n="performanceMonitor.deadline"/>
 			<span id="performance-deadline" class="performance-number"/>
 		</div>
@@ -182,17 +193,9 @@
 			<span class="performance-label" data-i18n="performanceMonitor.blockSize"/>
 			<span id="performance-block-size" class="performance-number"/>
 		</div>
-		<div class="performance-value">
+		<div class="performance-value wide">
 			<span class="performance-label" data-i18n="performanceMonitor.sampleRate"/>
 			<span id="performance-sample-rate" class="performance-number"/>
-		</div>
-		<div class="performance-value">
-			<span class="performance-label" data-i18n="performanceMonitor.jitter"/>
-			<span id="performance-jitter" class="performance-number"/>
-		</div>
-		<div class="performance-value">
-			<span class="performance-label" data-i18n="performanceMonitor.maxJitter"/>
-			<span id="performance-max-jitter" class="performance-number"/>
 		</div>
 		<div class="performance-value wide">
 			<span class="performance-label" data-i18n="performanceMonitor.inputLatency"/>
