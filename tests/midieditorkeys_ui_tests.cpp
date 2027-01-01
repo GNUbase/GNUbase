@@ -994,6 +994,21 @@ TEST_CASE("the key, drum and list editor's Solo Editor button and mode menu solo
 	CHECK(f.steps() == f.history);
 }
 
+TEST_CASE("the key, drum and list editor's Record in Editor button sets the view's recordInEditor", "[ui]")
+{
+	// Reference manual pp. 1191, 1244 (#3373).
+	const Place place =
+		GENERATE(Place{"window", "key"}, Place{"window", "drum"}, Place{"window", "list"}, Place{"lower", "key"});
+	Fixture f(place);
+	const std::string button = f.list ? "#list-record" : ".key-input[setting=recordInEditor]";
+	CHECK(!f.has(button, "checked"));
+	f.click(of(f.root + button));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("recordInEditor") == true && f.has(button, "checked"); }));
+	f.click(of(f.root + button));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("recordInEditor") == false && !f.has(button, "checked"); }));
+	CHECK(f.steps() == f.history);
+}
+
 TEST_CASE("Shift+Delete in a MIDI editor leaves the project's selected tracks and the notes alone, unless the user "
 		  "bound it",
 	"[ui]")

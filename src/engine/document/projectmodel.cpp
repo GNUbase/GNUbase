@@ -8414,11 +8414,14 @@ namespace gnubase::engine
 		auto soloNotes = m_soloNotesSource();
 		auto soloParts = m_soloPartsSource ? m_soloPartsSource() : std::nullopt;
 		auto trackLoops = m_trackLoopsSource ? m_trackLoopsSource() : std::vector<TrackLoop>();
-		if (soloNotes == m_project.soloNotes && soloParts == m_project.soloParts && trackLoops == m_project.trackLoops)
+		auto recordParts = m_recordPartsSource ? m_recordPartsSource() : std::vector<ObjectId>();
+		if (soloNotes == m_project.soloNotes && soloParts == m_project.soloParts &&
+			trackLoops == m_project.trackLoops && recordParts == m_project.recordParts)
 			return;
 		m_project.soloNotes = std::move(soloNotes);
 		m_project.soloParts = std::move(soloParts);
 		m_project.trackLoops = std::move(trackLoops);
+		m_project.recordParts = std::move(recordParts);
 		publishAsSaved();
 	}
 
@@ -8451,6 +8454,8 @@ namespace gnubase::engine
 			m_project.soloParts = m_soloPartsSource();
 		if (m_trackLoopsSource)
 			m_project.trackLoops = m_trackLoopsSource();
+		if (m_recordPartsSource)
+			m_project.recordParts = m_recordPartsSource();
 		compileAndPublish();
 	}
 
