@@ -122,9 +122,9 @@ controller that reaches it, from its own track's input and parts or from the MID
 standalone return. Note-offs and other messages don't light them. The engine measures this per instrument channel on
 the audio thread: the channel strip whose source is the instrument (`ChannelStrip::playsInstrument`) looks at what
 its `InstrumentChannel` played in the block and publishes through an atomic in the channel's `ChannelState`, without
-allocating or locking, as the level meters do. `meter.get` returns it as each channel's `midiActivity`, false for
-channels without a built-in instrument, and `Engine::readMeters` in the meter frame's `midi`, which the UI reads once
-a frame.
+allocating or locking, as the level meters do. `meter.get` returns it as each channel's `midiActivity`, a MIDI track's
+own being the notes and controllers it plays, and `Engine::readMeters` in the meter frame's `midi`, which the UI reads
+once a frame.
 
 `ui::MidiActivityLights` sets `.lit` on the lights through the UI's one meter reader while a rack or a panel is open;
 the panels' lights stop reading the meters when the last panel closes. The lights use the themed event received
