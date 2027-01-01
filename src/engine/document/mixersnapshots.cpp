@@ -68,6 +68,7 @@ namespace gnubase::engine
 				{
 					saved.pan = channel.pan;
 					saved.panner = channel.panner;
+					saved.channelPanner = channel.channelPanner;
 					saved.panLeft = channel.panLeft;
 					saved.panRight = channel.panRight;
 					saved.panBypass = channel.panBypass;
@@ -205,6 +206,7 @@ namespace gnubase::engine
 			{
 				channel.pan = saved.pan;
 				channel.panner = saved.panner;
+				channel.channelPanner = saved.channelPanner;
 				channel.panLeft = saved.panLeft;
 				channel.panRight = saved.panRight;
 				channel.panBypass = saved.panBypass;

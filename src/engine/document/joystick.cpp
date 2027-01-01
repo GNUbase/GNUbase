@@ -109,9 +109,9 @@ namespace gnubase::engine
 			const auto channel = project.channels.find(found->second.channel);
 			if (channel == project.channels.end())
 				return 0;
-			return pannerFor(channel->second.format, destinationFormat(project, channel->second)) == Panner::Surround
-				? channel->second.id
-				: 0;
+			const Panner panner = channelPannerFor(
+				channel->second.format, destinationFormat(project, channel->second), channel->second.channelPanner);
+			return panner == Panner::Surround ? channel->second.id : 0;
 		}
 
 		// The automation lanes of a track, to tell whether a release changed anything.

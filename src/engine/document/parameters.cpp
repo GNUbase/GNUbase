@@ -268,7 +268,8 @@ namespace gnubase::engine
 					}
 			if (channel.format != ChannelFormat::None)
 			{
-				const Panner panner = pannerFor(channel.format, destinationFormat(project, channel));
+				const Panner panner =
+					channelPannerFor(channel.format, destinationFormat(project, channel), channel.channelPanner);
 				for (const processors::ParameterInfo& parameter : stripParameters())
 					if (pannerHasParameter(panner, parameter.id))
 						parameters.push_back({{AutomationTargetType::Strip, parameter.id, 0, 0, 0}, parameter});

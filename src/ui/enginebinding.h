@@ -35,9 +35,12 @@ namespace gnubase::ui
 	// The format of a channel's output destination (an output bus or a group or effect channel), or none.
 	std::optional<engine::ChannelFormat> destinationFormatOf(const engine::Json& project, const engine::Json& channel);
 
-	// The panner a channel's routing gives it (engine::pannerFor): none for mono into mono, a channel wider than
-	// stereo, nor without a destination.
+	// The panner a channel plays (engine::channelPannerFor): the one its routing gives it, or the format converter
+	// where the channel chose it. None for mono into mono, a channel wider than stereo, nor without a destination.
 	engine::Panner pannerOf(const engine::Json& project, const engine::Json& channel);
+
+	// Whether a channel's Channel Panner submenu offers a choice (engine::channelPannerChoosable).
+	bool channelPannerChoosable(const engine::Json& project, const engine::Json& channel);
 
 	// Whether a history.changed announces a change that is all in events of these names: the engine names the events
 	// of a command's step ("events"), and a view that follows them itself, or shows nothing that they change, needn't

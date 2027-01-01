@@ -2305,7 +2305,8 @@ namespace gnubase::engine
 				width = render.outputs.front();
 			if (formatOf(width) != ChannelFormat::None)
 			{
-				render.panner = pannerFor(render.format, formatOf(width));
+				render.panner =
+					channelPannerFor(render.format, formatOf(width), project.channels.at(render.id).channelPanner);
 				render.panned = pannerOutput(render.panner, formatOf(width));
 				if (render.panner == Panner::Converter)
 					render.converter = project.channels.at(render.id).sections.converter;

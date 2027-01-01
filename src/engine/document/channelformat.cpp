@@ -326,4 +326,50 @@ namespace gnubase::engine
 		return panner == Panner::Decoder || panner == Panner::Converter ? Panner::None : panner;
 	}
 
+	namespace
+	{
+		constexpr std::pair<ChannelPanner, const char*> g_channelPanners[] = {
+			{ChannelPanner::Panner, "panner"},
+			{ChannelPanner::Converter, "converter"},
+		};
+	}
+
+	const char* channelPannerName(ChannelPanner panner) noexcept
+	{
+		for (const auto& [each, name] : g_channelPanners)
+			if (each == panner)
+				return name;
+		return "panner";
+	}
+
+	std::optional<ChannelPanner> channelPannerFromName(const std::string& name) noexcept
+	{
+		for (const auto& [panner, each] : g_channelPanners)
+			if (name == each)
+				return panner;
+		return std::nullopt;
+	}
+
+	bool converterPannerApplies(ChannelFormat from, ChannelFormat to) noexcept
+	{
+		if (from == ChannelFormat::None || to == ChannelFormat::None || from == to)
+			return false;
+		if (ambisonicsOrder(from) > 0 || ambisonicsOrder(to) > 0)
+			return false;
+		return channelCount(from) > 2 || channelCount(to) > 2;
+	}
+
+	bool channelPannerChoosable(ChannelFormat from, ChannelFormat to) noexcept
+	{
+		const Panner panner = pannerFor(from, to);
+		return converterPannerApplies(from, to) && panner != Panner::Converter && panner != Panner::None;
+	}
+
+	Panner channelPannerFor(ChannelFormat channel, ChannelFormat destination, ChannelPanner choice) noexcept
+	{
+		if (choice == ChannelPanner::Converter && converterPannerApplies(channel, destination))
+			return Panner::Converter;
+		return pannerFor(channel, destination);
+	}
+
 }

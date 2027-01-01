@@ -522,6 +522,9 @@ namespace gnubase::engine
 		double volume = 0.0;    // the fader, in dB from g_minChannelVolume to g_maxChannelVolume
 		double pan = 0.0;       // mono channels' position, stereo channels' balance: -1 left, 0 center, 1 right
 		StereoPanner panner = StereoPanner::Balance; // stereo channels
+		// The Channel Panner submenu's choice (reference manual pp. 831-833, #188): the panner the routing gives it,
+		// or the format converter where that is the alternative. Audio channels only.
+		ChannelPanner channelPanner = ChannelPanner::Panner;
 		double panLeft = -1.0; // the combined panner's positions of the left and the right channel, -1 to 1
 		double panRight = 1.0;
 		bool panBypass = false; // mono channels play at the center, stereo ones hard left and right
@@ -2513,6 +2516,7 @@ namespace gnubase::engine
 		double volume = 0.0;
 		double pan = 0.0;
 		StereoPanner panner = StereoPanner::Balance;
+		ChannelPanner channelPanner = ChannelPanner::Panner; // part of the pan, as the converter's settings are
 		double panLeft = -1.0;
 		double panRight = 1.0;
 		bool panBypass = false;
@@ -2524,9 +2528,9 @@ namespace gnubase::engine
 		bool operator==(const SnapshotChannel& other) const
 		{
 			return id == other.id && volume == other.volume && pan == other.pan && panner == other.panner &&
-				panLeft == other.panLeft && panRight == other.panRight && panBypass == other.panBypass &&
-				sections == other.sections && sends == other.sends && slots == other.slots &&
-				preFaderSlots == other.preFaderSlots;
+				channelPanner == other.channelPanner && panLeft == other.panLeft && panRight == other.panRight &&
+				panBypass == other.panBypass && sections == other.sections && sends == other.sends &&
+				slots == other.slots && preFaderSlots == other.preFaderSlots;
 		}
 	};
 
@@ -3328,20 +3332,22 @@ namespace gnubase::engine
 		const bool sameOtherState = a.otherInstrumentState == b.otherInstrumentState ||
 			(a.otherInstrumentState && b.otherInstrumentState && *a.otherInstrumentState == *b.otherInstrumentState);
 		return sameInstrumentState && sameOtherState &&
-			std::tie(a.id, a.track, a.format, a.input, a.output, a.instrument, a.volume, a.pan, a.panner, a.panLeft,
-				a.panRight, a.panBypass, a.inputChannel, a.midiVolume, a.midiPan, a.program, a.bank, a.midiChannel,
-				a.device, a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
-				a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
-				a.midiInput, a.latencyCompensation, a.delay, a.mute, a.solo, a.soloDefeat, a.listen, a.slots,
-				a.preFaderSlots, a.notes, a.sections, a.sends, a.cueSends, a.cueSendsBypass, a.directRouting,
-				a.instrumentActive, a.instrumentSideChain, a.instrumentSideChainEnabled, a.instrumentOutput) ==
-			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner, b.panLeft,
-				b.panRight, b.panBypass, b.inputChannel, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel,
-				b.device, b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
-				b.instrumentParameters, b.sample, b.settingsB, b.otherParameters, b.pads, b.monitor, b.recordEnable,
-				b.midiInput, b.latencyCompensation, b.delay, b.mute, b.solo, b.soloDefeat, b.listen, b.slots,
-				b.preFaderSlots, b.notes, b.sections, b.sends, b.cueSends, b.cueSendsBypass, b.directRouting,
-				b.instrumentActive, b.instrumentSideChain, b.instrumentSideChainEnabled, b.instrumentOutput);
+			std::tie(a.id, a.track, a.format, a.input, a.output, a.instrument, a.volume, a.pan, a.panner,
+				a.channelPanner, a.panLeft, a.panRight, a.panBypass, a.inputChannel, a.midiVolume, a.midiPan, a.program,
+				a.bank, a.midiChannel, a.device, a.midiPort, a.modifiers, a.midiInserts, a.midiSends,
+				a.inputTransformer, a.noteExpression, a.instrumentParameters, a.sample, a.settingsB, a.otherParameters,
+				a.pads, a.monitor, a.recordEnable, a.midiInput, a.latencyCompensation, a.delay, a.mute, a.solo,
+				a.soloDefeat, a.listen, a.slots, a.preFaderSlots, a.notes, a.sections, a.sends, a.cueSends,
+				a.cueSendsBypass, a.directRouting, a.instrumentActive, a.instrumentSideChain,
+				a.instrumentSideChainEnabled, a.instrumentOutput) ==
+			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner,
+				b.channelPanner, b.panLeft, b.panRight, b.panBypass, b.inputChannel, b.midiVolume, b.midiPan, b.program,
+				b.bank, b.midiChannel, b.device, b.midiPort, b.modifiers, b.midiInserts, b.midiSends,
+				b.inputTransformer, b.noteExpression, b.instrumentParameters, b.sample, b.settingsB, b.otherParameters,
+				b.pads, b.monitor, b.recordEnable, b.midiInput, b.latencyCompensation, b.delay, b.mute, b.solo,
+				b.soloDefeat, b.listen, b.slots, b.preFaderSlots, b.notes, b.sections, b.sends, b.cueSends,
+				b.cueSendsBypass, b.directRouting, b.instrumentActive, b.instrumentSideChain,
+				b.instrumentSideChainEnabled, b.instrumentOutput);
 	}
 
 	inline bool operator==(const Slot& a, const Slot& b)

@@ -188,4 +188,30 @@ namespace gnubase::engine
 	// more channels than the destination, and neither is Ambisonics, which decodes instead. A stereo channel into a
 	// mono destination keeps its panner (reference manual p. 831), as do mono and stereo channels on wider ones.
 	bool formatConverterNeeded(ChannelFormat from, ChannelFormat to) noexcept;
+
+	// The panner a channel's user picked (reference manual pp. 831-833): the one its routing gives it (pannerFor), the
+	// default, or the format converter, where the converter is the alternative to that panner.
+	enum class ChannelPanner : uint8_t
+	{
+		Panner,    // the panner the routing gives: the standard one, the surround panner or the decoder
+		Converter, // the format converter (pp. 831-836)
+	};
+
+	const char* channelPannerName(ChannelPanner panner) noexcept;
+	std::optional<ChannelPanner> channelPannerFromName(const std::string& name) noexcept;
+
+	// Whether a channel of the format from may take the converter instead of its panner (pp. 832-833): its format and
+	// the destination's have other speakers, neither of them Ambisonics, and at least one of them is wider than
+	// stereo, so that mono and stereo have their panners alone (p. 831).
+	bool converterPannerApplies(ChannelFormat from, ChannelFormat to) noexcept;
+
+	// Whether the Channel Panner submenu offers a choice for a channel of the format from into a destination of the
+	// format to (pp. 832-833): the routing gives it a panner of its own (a mono or stereo channel into a wider
+	// destination) and the converter applies.
+	bool channelPannerChoosable(ChannelFormat from, ChannelFormat to) noexcept;
+
+	// The panner a channel of the format from into a destination of the format to plays: the chosen converter where it
+	// applies, else what the routing gives (pannerFor). A choice that doesn't apply to a destination stays for the
+	// next one that it does, as the converter's settings do.
+	Panner channelPannerFor(ChannelFormat channel, ChannelFormat destination, ChannelPanner choice) noexcept;
 }

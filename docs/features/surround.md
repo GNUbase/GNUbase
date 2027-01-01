@@ -100,6 +100,18 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   to make up for.
   The levels and the switches are not automatable yet, and the converter has no insert effect of its own yet: it is
   the panner's stand-in.
+- **Channel Panner** (pp. 831-833, `ChannelPanner` in `src/engine/document/channelformat.h`). The panner's miniature
+  opens a submenu that picks the panner: the one the channel's routing gives it, the default (`"panner"`), or the
+  format converter (`"converter"`), in `channel.set`'s `channelPanner` and saved with the channel, as the reference's
+  Channel Panner submenu offers its panner plug-ins. The choice is there where the routing gives the channel a panner of
+  its own and the converter could take its place (`channelPannerChoosable`): a mono or stereo channel whose destination
+  is wider than stereo, which the reference's table of mono and stereo tracks into a surround or 3D destination lists
+  as the panner and its format converter (p. 832). Elsewhere the routing decides, as its table does: a channel wider
+  than its destination has the converter (p. 835), mono and stereo among themselves keep their panners (p. 831), and
+  Ambisonics decodes. A choice stays where the channel's destination makes it not apply, for the next one that does,
+  as the converter's settings do; `channelPannerFor` reads it wherever the channel's panner does, in the graph, the
+  parameters the channel offers, the joystick and an ADM object's bed. It is part of the pan, so resetting the mixer
+  channels and mixer snapshots take it along, and pasting channel settings leaves it alone.
 - **Automation.** The settings are parameters of the channel strip (`strip` targets with the ids 80 to 106,
   `StripParameter::SurroundFront` and on), so `parameter.list`, automation lanes, quick controls, write automation and
   `channel.set` treat them as the others. `parameter.list` has the panner's on a channel with the surround panner and
@@ -192,6 +204,11 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   they play on its wall, and a mark for each side that plays elsewhere. The panner window's Orbit Center puts the
   source at the angle its knob shows around the room's center and, for a stereo source, turns its sides with it;
   Counter Shot turns it by 180 degrees, and Radius sets its distance from the center.
+- **Channel Panner submenu** (pp. 820, 831-833). A right click on the panner's miniature, or on its pan controls, in
+  the mixers and the channel settings window offers the Channel Panner submenu: Surround Panner, which is the panner
+  the routing gives, and Format Converter. It is there on a mono or stereo strip whose destination is wider than
+  stereo, where the engine offers the choice, and its entries show which one the channel plays; a click sends
+  `channel.set`'s `channelPanner`, as one undo step. The strip's other panner entries stay for a stereo channel.
 - **Miniature views** (p. 820). At the top of a `.surround` strip's fader section in the mixers and the channel settings
   window (`panner.mixer-panner-view`), and in the inspector's Surround Pan section (`panner.inspector-panner`, the
   `section="surround"` section, available where the channel has the surround panner). The mixers' and the channel
@@ -241,9 +258,10 @@ the views (p. 822; overview mode shows positions outside the room that automatio
 at the walls); lighting the restriction button while its modifier key is held (p. 824); positioning the left and right
 channels of a stereo source independently in the pan area (p. 823, which needs per-side positions in the engine's
 panner, not just width and rotation); signal depth and height, tilting, elevation on/off and the elevation patterns (pp.
-819-820, 828-829); panning surround and 3D channels; choosing the channel panner (pp. 831-833); the format converter's panel, its
-automation, its presets and its use as an insert effect with a format of its own per slot (pp. 831-836), and its
-settings in link groups. In Ambisonics:
+819-820, 828-829); panning surround and 3D channels, and so the Channel Panner submenu's entries for a surround or 3D
+channel on a wider destination, and the standard and surround panners as the alternatives on stereo and mono channels
+whose destination is stereo (pp. 832-833); the format converter's panel, its automation, its presets and its use as an
+insert effect with a format of its own per slot (pp. 831-836), and its settings in link groups. In Ambisonics:
 field size and distance in the panner (p. 857), binaural decoding from SOFA files and the decoder's other HRTF modes
 (pp. 860-861), the fourth order at 192 kHz, which needs more than one core with MSVC and Clang and which partitioned
 convolution would solve, tracking devices other than the OSC server and the Head Tracking window's Rescan Connected
@@ -282,7 +300,11 @@ the Object Mode's settings (the manual does not exclude it).
   low-pass on the LFE channel and the phase shift of the surround channels; a 5.1 track's downmix on a stereo output
   through the engine, the same on both sides bit for bit, with a lowered center level and a muted right side; and the
   settings saved with the channel and a cue send, undone, refused out of range, and kept where the channel has no
-  converter.
+  converter; the Channel Panner submenu's names, the pairs that offer the choice and those that don't, and what each
+  choice gives, including one that doesn't apply to the destination; a stereo track on a 5.1 main mix that plays its
+  surround panner, whose C speaker the converter chosen fills instead, its global gain scaling what it plays, the
+  choice as one undo step, refused under another name, taking the surround panner's parameters with it, and its
+  saving with the channel.
 - `tests/channelformat_tests.cpp`: every speaker format converts to every other without losing a channel.
 - `tests/mixerfunctions_tests.cpp`, `tests/mixersnapshots_tests.cpp`, `tests/channelsettings_tests.cpp` and
   `tests/renderinplace_tests.cpp`: speaker states reset with the mixer channels, recalled with the pan in mixer

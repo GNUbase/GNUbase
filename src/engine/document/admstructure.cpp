@@ -65,7 +65,7 @@ namespace gnubase::engine
 			if (object.bed)
 			{
 				const ChannelFormat destination = destinationFormat(project, found->second);
-				const Panner panner = pannerFor(format, destination);
+				const Panner panner = channelPannerFor(format, destination, found->second.channelPanner);
 				// A bed keeps the channel's own speakers where the decoder or the converter takes the panner's place:
 				// the file has what the channel plays, not what it plays into (p. 843).
 				if (panner != Panner::Decoder && panner != Panner::Converter)

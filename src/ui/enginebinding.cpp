@@ -864,14 +864,30 @@ namespace gnubase::ui
 		return std::nullopt;
 	}
 
-	// The panner a channel's routing gives it (engine::pannerFor): none for mono into mono, a channel wider than
-	// stereo, nor without a destination. A cue mix is a destination too, for its cue sends.
+	// The panner a channel plays (engine::channelPannerFor): the one its routing gives it, or the format converter
+	// where the channel's Channel Panner submenu chose it (reference manual pp. 831-833). None for mono into mono, a
+	// channel wider than stereo, nor without a destination. A cue mix is a destination too, for its cue sends.
 	engine::Panner pannerOf(const Json& project, const Json& channel)
 	{
 		const std::optional<engine::ChannelFormat> destination = destinationFormatOf(project, channel);
 		const std::optional<engine::ChannelFormat> format =
 			engine::formatFromName(channel.at("format").get<std::string>());
-		return format && destination ? engine::pannerFor(*format, *destination) : engine::Panner::None;
+		if (!format || !destination)
+			return engine::Panner::None;
+		const engine::ChannelPanner choice =
+			engine::channelPannerFromName(channel.value("channelPanner", std::string("panner")))
+				.value_or(engine::ChannelPanner::Panner);
+		return engine::channelPannerFor(*format, *destination, choice);
+	}
+
+	// Whether a channel's Channel Panner submenu offers a choice (engine::channelPannerChoosable): the converter
+	// where it is the alternative to the panner the routing gives.
+	bool channelPannerChoosable(const Json& project, const Json& channel)
+	{
+		const std::optional<engine::ChannelFormat> destination = destinationFormatOf(project, channel);
+		const std::optional<engine::ChannelFormat> format =
+			engine::formatFromName(channel.at("format").get<std::string>());
+		return format && destination && engine::channelPannerChoosable(*format, *destination);
 	}
 
 }

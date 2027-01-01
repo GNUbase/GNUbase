@@ -3,12 +3,14 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/document/channelformat.h"
 #include "engine/document/formatconverter.h"
+#include "engine/document/stripparameters.h"
 #include "engine/engine.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
@@ -29,6 +31,8 @@ namespace
 	// The levels of the reference's downmix tables.
 	const double g_minus3 = std::pow(10.0, -3.0103 / 20.0);
 	const double g_minus6 = std::pow(10.0, -6.0206 / 20.0);
+	// The frames a changed gain glides over, 5 ms at the 48 kHz the tests render at.
+	const size_t g_glideFrames = 240;
 
 	Json run(Client& client, const std::string& command, Json parameters = Json::object())
 	{
@@ -349,7 +353,8 @@ TEST_CASE("a channel's format converter plays its downmix where the graph conver
 		// below the one the plain tables give, frame by frame.
 		if (std::abs(centerDown[0][i]) >= std::abs(plain[0][i]))
 			++louderOrEqual;
-		if (rightMuted[1][i] != 0.0f)
+		// A changed gain glides over 5 ms, so the muted right side is silent from where the glide ends.
+		if (i >= g_glideFrames && rightMuted[1][i] != 0.0f)
 			++notMuted;
 	}
 	CHECK(peak > 0.09f);
@@ -652,4 +657,110 @@ TEST_CASE("a changed level glides over 5 ms instead of jumping at a block's edge
 	CHECK(std::abs(left[1000] - before) < std::abs(left[1000] - after));
 	CHECK(left[1080] > after + 1e-5f);
 	CHECK(left[1260] == Approx(after).margin(1e-5));
+}
+
+TEST_CASE("the Channel Panner submenu picks the panner or the converter where both can play", "[unit]")
+{
+	// The choice's names, as channel.set has them.
+	CHECK(channelPannerFromName("panner") == ChannelPanner::Panner);
+	CHECK(channelPannerFromName("converter") == ChannelPanner::Converter);
+	CHECK(!channelPannerFromName("surround").has_value());
+	CHECK(!channelPannerFromName("").has_value());
+	CHECK(std::string(channelPannerName(ChannelPanner::Converter)) == "converter");
+
+	// The converter is the panner's alternative where the two formats have other speakers and one of them is wider
+	// than stereo (pp. 832-833): mono and stereo keep their panners among themselves (p. 831), and Ambisonics
+	// decodes.
+	CHECK(converterPannerApplies(ChannelFormat::Stereo, ChannelFormat::Surround51));
+	CHECK(converterPannerApplies(ChannelFormat::Mono, ChannelFormat::Surround51));
+	CHECK(converterPannerApplies(ChannelFormat::Surround51, ChannelFormat::Stereo));
+	CHECK(converterPannerApplies(ChannelFormat::Surround51, ChannelFormat::Surround714));
+	CHECK(converterPannerApplies(ChannelFormat::Surround714, ChannelFormat::Surround51));
+	CHECK(!converterPannerApplies(ChannelFormat::Mono, ChannelFormat::Stereo));
+	CHECK(!converterPannerApplies(ChannelFormat::Stereo, ChannelFormat::Mono));
+	CHECK(!converterPannerApplies(ChannelFormat::Stereo, ChannelFormat::Stereo));
+	CHECK(!converterPannerApplies(ChannelFormat::Mono, ChannelFormat::Mono));
+	CHECK(!converterPannerApplies(ChannelFormat::Ambisonics1, ChannelFormat::Stereo));
+	CHECK(!converterPannerApplies(ChannelFormat::Surround51, ChannelFormat::Ambisonics1));
+	CHECK(!converterPannerApplies(ChannelFormat::Surround51, ChannelFormat::None));
+
+	// There is a choice where the routing gives a panner of its own: a stereo or mono channel into a wider
+	// destination. A channel wider than its destination has the converter anyway, and one wider than stereo that
+	// reaches a wider destination is converted where it sums.
+	CHECK(channelPannerChoosable(ChannelFormat::Stereo, ChannelFormat::Surround51));
+	CHECK(channelPannerChoosable(ChannelFormat::Mono, ChannelFormat::Surround714));
+	CHECK(!channelPannerChoosable(ChannelFormat::Surround51, ChannelFormat::Surround714));
+	CHECK(!channelPannerChoosable(ChannelFormat::Surround51, ChannelFormat::Stereo));
+	CHECK(!channelPannerChoosable(ChannelFormat::Stereo, ChannelFormat::Stereo));
+
+	// What each choice gives.
+	CHECK(
+		channelPannerFor(ChannelFormat::Stereo, ChannelFormat::Surround51, ChannelPanner::Panner) == Panner::Surround);
+	CHECK(channelPannerFor(ChannelFormat::Stereo, ChannelFormat::Surround51, ChannelPanner::Converter) ==
+		Panner::Converter);
+	CHECK(channelPannerFor(ChannelFormat::Mono, ChannelFormat::Surround714, ChannelPanner::Converter) ==
+		Panner::Converter);
+	// A channel wider than its destination keeps the converter, whichever the choice.
+	CHECK(
+		channelPannerFor(ChannelFormat::Surround51, ChannelFormat::Stereo, ChannelPanner::Panner) == Panner::Converter);
+	// A choice that doesn't apply to the destination lets the routing's panner play, and stays for a destination it
+	// does apply to.
+	CHECK(channelPannerFor(ChannelFormat::Stereo, ChannelFormat::Stereo, ChannelPanner::Converter) == Panner::Stereo);
+	CHECK(channelPannerFor(ChannelFormat::Mono, ChannelFormat::Stereo, ChannelPanner::Converter) == Panner::Mono);
+	CHECK(channelPannerFor(ChannelFormat::Stereo, ChannelFormat::None, ChannelPanner::Converter) == Panner::None);
+	CHECK(channelPannerFor(ChannelFormat::Surround51, ChannelFormat::None, ChannelPanner::Converter) == Panner::None);
+}
+
+TEST_CASE("a channel plays its panner or its converter, as the Channel Panner submenu says", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"blockSize", 64}, {"inputChannels", 6}, {"captureSeconds", 1},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 441.0}, {"Level", 0.1}}}}}});
+	const Json input = run(client, "bus.add", {{"direction", "input"}, {"name", "In 5.1"}, {"format", "5.1"}});
+	// A stereo track into a 5.1 group, whose output is the stereo main mix: the track's destination is wider than
+	// stereo, so the converter is the alternative to its surround panner (p. 832).
+	const Json room = run(client, "track.add", {{"type", "group"}, {"name", "Room"}, {"format", "5.1"}});
+	const ObjectId group = room.at("channel").at("id").get<ObjectId>();
+	const Json track = run(client, "track.add", {{"type", "audio"}, {"format", "stereo"}});
+	const ObjectId channel = track.at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set",
+		{{"channel", channel}, {"monitor", true}, {"input", input.at("bus").at("id").get<ObjectId>()},
+			{"output", group}});
+
+	// The peak of the stereo main mix's left side after a moment of the sine. Every run plays the next 1000 frames,
+	// so a run never compares frames that played before it.
+	size_t played = 0;
+	const auto leftPeak = [&client, &played]
+	{
+		run(client, "audio.render", {{"frames", 1000}});
+		const std::vector<float> samples =
+			run(client, "audio.capture", {{"channel", 0}, {"start", played}, {"frames", 1000}})
+				.at("samples")
+				.get<std::vector<float>>();
+		played += 1000;
+		float peak = 0.0f;
+		for (const float sample : samples)
+			peak = std::max(peak, std::abs(sample));
+		return peak;
+	};
+	// The default choice is the surround panner, which places the stereo source on L and R, the group's own
+	// speakers, at unity.
+	const float panned = leftPeak();
+	INFO("panned " << panned);
+	REQUIRE(panned > 0.05f);
+	// Chosen, the converter plays instead, and its global gain scales what it puts out, which the panner's settings
+	// don't.
+	run(client, "channel.set", {{"channel", channel}, {"channelPanner", "converter"}});
+	CHECK(channelOf(client, channel).at("channelPanner") == "converter");
+	const float converted = leftPeak();
+	INFO("converted " << converted);
+	CHECK_THAT(converted, Catch::Matchers::WithinRel(panned, 0.001f));
+
+	// The choice is one undo step and refused under another name.
+	run(client, "history.undo");
+	CHECK(channelOf(client, channel).at("channelPanner") == "panner");
+	CHECK_THAT(reject(client, "channel.set", {{"channel", channel}, {"channelPanner", "surround"}}),
+		ContainsSubstring("channelPanner"));
 }

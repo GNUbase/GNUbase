@@ -1089,7 +1089,8 @@ namespace gnubase::engine
 			{"sample", channel.sample}, {"settingsB", channel.settingsB},
 			{"otherParameters", channel.otherParameters ? list(*channel.otherParameters) : Json(nullptr)},
 			{"volume", channel.volume}, {"pan", channel.pan},
-			{"panner", channel.panner == StereoPanner::Combined ? "combined" : "balance"}, {"panLeft", channel.panLeft},
+			{"panner", channel.panner == StereoPanner::Combined ? "combined" : "balance"},
+			{"channelPanner", channelPannerName(channel.channelPanner)}, {"panLeft", channel.panLeft},
 			{"panRight", channel.panRight}, {"panBypass", channel.panBypass},
 			{"midiVolume", channel.midiVolume ? Json(*channel.midiVolume) : Json(nullptr)},
 			{"midiPan", channel.midiPan ? Json(*channel.midiPan) : Json(nullptr)},
@@ -2114,8 +2115,8 @@ namespace gnubase::engine
 					Json channel = {{"id", saved.id}, {"volume", saved.volume}, {"pan", saved.pan},
 						{"panner", saved.panner == StereoPanner::Combined ? "combined" : "balance"},
 						{"panLeft", saved.panLeft}, {"panRight", saved.panRight}, {"panBypass", saved.panBypass},
-						{"sends", std::move(sends)}, {"slots", std::move(slots)},
-						{"preFaderSlots", saved.preFaderSlots}};
+						{"channelPanner", channelPannerName(saved.channelPanner)}, {"sends", std::move(sends)},
+						{"slots", std::move(slots)}, {"preFaderSlots", saved.preFaderSlots}};
 					channel.update(toJson(saved.sections));
 					channels.push_back(std::move(channel));
 				}
@@ -2559,6 +2560,8 @@ namespace gnubase::engine
 					saved.panLeft = checkedNumber(entry.value("panLeft", Json(-1.0)), -1.0, 1.0, name + " panLeft");
 					saved.panRight = checkedNumber(entry.value("panRight", Json(1.0)), -1.0, 1.0, name + " panRight");
 					saved.panBypass = entry.value("panBypass", false);
+					saved.channelPanner = channelPannerFromName(entry.value("channelPanner", std::string("panner")))
+											  .value_or(ChannelPanner::Panner);
 					saved.sections = sectionsFromJson(entry);
 					if (entry.contains("preFaderSlots"))
 						saved.preFaderSlots = static_cast<size_t>(
@@ -4300,6 +4303,15 @@ namespace gnubase::engine
 			channel.panLeft = checkedNumber(item.value("panLeft", Json(-1.0)), -1.0, 1.0, name + " panLeft");
 			channel.panRight = checkedNumber(item.value("panRight", Json(1.0)), -1.0, 1.0, name + " panRight");
 			channel.panBypass = item.value("panBypass", false);
+			// Files from before the Channel Panner submenu have the panner the routing gives.
+			if (const Json stored = item.value("channelPanner", Json()); stored.is_string())
+			{
+				const std::optional<ChannelPanner> choice = channelPannerFromName(stored.get<std::string>());
+				if (choice.has_value())
+					channel.channelPanner = *choice;
+				else if (warnings != nullptr)
+					warnings->push_back(name + " channelPanner: no panner named \"" + stored.get<std::string>() + "\"");
+			}
 			for (const auto& [key, value] :
 				{std::pair{"midiVolume", &channel.midiVolume}, std::pair{"midiPan", &channel.midiPan}})
 				if (const Json stored = item.value(key, Json()); !stored.is_null())

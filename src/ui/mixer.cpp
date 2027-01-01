@@ -1454,7 +1454,14 @@ namespace gnubase::ui
 		menus.emplace_back(R"(<menu id="mixer-panner-menu">)",
 			R"(<menuitem panner-mode="balance" checked="">)" + encode(m_strings.text("mixer.pannerBalance")) +
 				R"(</menuitem><menuitem panner-mode="combined">)" + encode(m_strings.text("mixer.pannerCombined")) +
-				"</menuitem>");
+				"</menuitem>" +
+				// The Channel Panner submenu (reference manual pp. 831-833): the panner the routing gives, or the
+				// format converter in its place.
+				R"(<menuitem submenu="channelPanner" class="channel-panner-menu">)" +
+				encode(m_strings.text("mixer.channelPanner")) + R"(<menu>)" +
+				R"(<menuitem channel-panner="panner" checked="">)" + encode(m_strings.text("mixer.pannerSurround")) +
+				R"(</menuitem><menuitem channel-panner="converter">)" +
+				encode(m_strings.text("mixer.pannerConverter")) + R"(</menuitem></menu></menuitem>)");
 		// Of the other controls that modulators move: only their item (reference manual p. 1072).
 		menus.emplace_back(R"(<menu id="mixer-parameter-menu">)", "");
 		menus.emplace_back(R"(<menu id="mixer-meter-menu">)", meterItemsRml(m_strings));
@@ -3137,9 +3144,14 @@ namespace gnubase::ui
 				// The panner's miniature view at the top of the fader section (reference manual p. 820), while the
 				// strip is .surround: the room from the top, with the speaker buttons around it. A double click opens
 				// the panner's window (p. 815).
-				rml += R"(<panner class="mixer-panner-view"/>)";
+				// Right-clicking the miniature or a pan control offers the panners (reference manual pp. 820,
+				// 831-833): the panner modes of a stereo channel, and the Channel Panner submenu where the converter
+				// is the alternative to the panner its routing gives.
 				const std::string pannerMenu =
-					channel->channel->at("format") == "stereo" ? R"( contextmenu="mixer-panner-menu")" : "";
+					channel->channel->at("format") == "stereo" || channelPannerChoosable(m_project, *channel->channel)
+					? R"( contextmenu="mixer-panner-menu")"
+					: "";
+				rml += R"(<panner class="mixer-panner-view")" + pannerMenu + R"(/>)";
 				rml += R"(<div class="mixer-panner"><button type="toggle" class="toggle" param="panBypass" title=")" +
 					t("mixer.panBypass") + R"(">)" + t("mixer.panBypassShort") +
 					R"(</button><knob class="mixer-pan" param="pan" data-i18n-help="help.trackControl.pan" title=")" +
@@ -4172,15 +4184,36 @@ namespace gnubase::ui
 	void Mixer::showPannerMenu(Rml::Element& control)
 	{
 		m_pannerSource.reset();
-		const Rml::Element* pannerMenu = menu("mixer-panner-menu");
+		Rml::Element* pannerMenu = menu("mixer-panner-menu");
 		const MixerChannel* channel = channelOf(&control);
-		if (pannerMenu == nullptr || channel == nullptr || channel->channel == nullptr ||
-			channel->channel->at("format") != "stereo")
+		if (pannerMenu == nullptr || channel == nullptr || channel->channel == nullptr)
 			return;
-		const std::string current = channel->channel->value("panner", std::string("balance"));
+		const Json& json = *channel->channel;
+		// The balance and combined panner modes are a stereo channel's; the Channel Panner submenu is there where
+		// the converter is the alternative to the panner the channel's routing gives it (pp. 831-833).
+		const bool stereo = json.at("format") == "stereo";
+		const bool choice = channelPannerChoosable(m_project, json);
+		if (!stereo && !choice)
+			return;
+		const std::string current = json.value("panner", std::string("balance"));
+		const std::string chosen = json.value("channelPanner", std::string("panner"));
 		for (int i = 0; i < pannerMenu->GetNumChildren(); ++i)
-			if (Rml::Element* item = pannerMenu->GetChild(i); item->HasAttribute("panner-mode"))
+		{
+			Rml::Element* item = pannerMenu->GetChild(i);
+			if (item->HasAttribute("panner-mode"))
+			{
+				item->SetClass("hidden", !stereo);
 				setChecked(*item, attribute(*item, "panner-mode") == current);
+			}
+			else if (item->IsClassSet("channel-panner-menu"))
+			{
+				item->SetClass("hidden", !choice);
+				if (Rml::Element* submenu = item->GetFirstChild())
+					for (int c = 0; c < submenu->GetNumChildren(); ++c)
+						if (Rml::Element* entry = submenu->GetChild(c); entry->HasAttribute("channel-panner"))
+							setChecked(*entry, attribute(*entry, "channel-panner") == chosen);
+			}
+		}
 		m_pannerSource = control.GetObserverPtr();
 	}
 
@@ -5749,6 +5782,18 @@ namespace gnubase::ui
 							m_binding.send("channel.set", std::move(parameters));
 						}
 					}
+			}
+			else if (target->HasAttribute("channel-panner"))
+			{
+				Rml::Element* source = m_pannerSource.get();
+				m_pannerSource.reset();
+				if (source != nullptr && m_root && m_root->Contains(source))
+					if (const MixerChannel* channel = channelOf(source); channel != nullptr &&
+						channel->channel != nullptr &&
+						attribute(*target, "channel-panner") !=
+							channel->channel->value("channelPanner", std::string("panner")))
+						m_binding.send("channel.set",
+							{{"channel", channel->id}, {"channelPanner", attribute(*target, "channel-panner")}});
 			}
 			else if (target->HasAttribute("quick-controls-view"))
 			{

@@ -3842,6 +3842,18 @@ namespace gnubase::engine
 			require(changed.panner == StereoPanner::Balance || changed.format == ChannelFormat::Stereo,
 				"the combined panner is for stereo channels");
 			changed.panBypass = parameters.value("panBypass", changed.panBypass);
+			// The Channel Panner submenu (reference manual pp. 831-833): the panner the routing gives, or the format
+			// converter where that is the alternative. A choice that doesn't apply to the channel's destination stays
+			// for the next one that it does.
+			if (parameters.contains("channelPanner"))
+			{
+				require(changed.format != ChannelFormat::None, "a MIDI channel has no channel panner");
+				const std::optional<ChannelPanner> choice = parameters.at("channelPanner").is_string()
+					? channelPannerFromName(parameters.at("channelPanner").get<std::string>())
+					: std::nullopt;
+				require(choice.has_value(), "channelPanner must be \"panner\" or \"converter\"");
+				changed.channelPanner = *choice;
+			}
 			for (const auto& [key, value] :
 				{std::pair{"midiVolume", &changed.midiVolume}, std::pair{"midiPan", &changed.midiPan}})
 			{
@@ -7484,7 +7496,8 @@ namespace gnubase::engine
 		ChannelFormat postFaderFormat(const Project& project, const Channel& channel)
 		{
 			const ChannelFormat width = destinationFormat(project, channel);
-			const ChannelFormat panned = pannerOutput(pannerFor(channel.format, width), width);
+			const ChannelFormat panned =
+				pannerOutput(channelPannerFor(channel.format, width, channel.channelPanner), width);
 			return panned == ChannelFormat::None ? channel.format : panned;
 		}
 
@@ -9811,7 +9824,12 @@ namespace gnubase::engine
 				"below 0 only in Ambisonics) place the channel in the room, width (0 to 100 %) and rotation (degrees) "
 				"a stereo channel's sides around that; centerDistribution and front-, side-, rear- and "
 				"heightDivergence (0 to 100 %) spread it over more speakers, lfe is the LFE channel's level and "
-				"sourceSize how diffuse the source is in Ambisonics. For an ADM object's source track, the Object "
+				"sourceSize how diffuse the source is in Ambisonics. channelPanner picks the panner (\"panner\", the "
+				"default: the one the routing gives) or the format converter (\"converter\") where the converter is "
+				"the alternative to that panner: where the channel and its destination have other speakers and one "
+				"of them is wider than stereo (reference manual pp. 831-833; a channel wider than its destination "
+				"has the converter anyway and keeps the choice for a destination it applies to). For an ADM object's "
+				"source track, the Object "
 				"Mode (reference manual p. 854) has objectZones, the active speaker zones (at least one of front, "
 				"rear, left and right, default all), speakerSnap (default false), which plays the channel on the "
 				"closest active speaker, and objectSize (0 to 100 %, default 0), which spreads it over the active "
@@ -10031,6 +10049,7 @@ namespace gnubase::engine
 						{"outputSideChainInput", integerSchema}, {"instrument", stringSchema},
 						{"panner", enumSchema({"balance", "combined"})}, {"panLeft", numberSchema},
 						{"panRight", numberSchema}, {"panBypass", booleanSchema},
+						{"channelPanner", {{"type", "string"}, {"enum", {"panner", "converter"}}}},
 						{"midiVolume", {{"type", {"integer", "null"}}}}, {"midiPan", {{"type", {"integer", "null"}}}},
 						{"program", {{"type", {"integer", "null"}}}}, {"bank", {{"type", {"integer", "null"}}}},
 						{"midiChannel", {{"type", {"integer", "null"}}}}, {"device", stringSchema},
