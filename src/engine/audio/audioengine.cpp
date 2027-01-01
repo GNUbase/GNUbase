@@ -3415,7 +3415,7 @@ namespace gnubase::engine
 			const Panning panning{channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw,
 				channel.panned, decodeGains, binaural, binauralState, &m_headTracking, channel.sections.speakers,
 				channel.objectMode, converter, converter != nullptr ? state->converter : nullptr,
-				converter != nullptr ? &state->converterGains : nullptr};
+				converter != nullptr ? state->converterGains : nullptr};
 			// The limiter's look-ahead counts while it is on or its automation could turn it on.
 			const bool lookAhead = channel.sections.limiter.on ||
 				std::any_of(channel.automation.begin(), channel.automation.end(),

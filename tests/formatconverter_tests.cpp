@@ -640,6 +640,94 @@ TEST_CASE("switching the Lt/Rt encoding on sets the surround level", "[integrati
 	CHECK(channelOf(client, channel).at("converter").at("surroundLevel").get<double>() == Approx(-6.0));
 }
 
+TEST_CASE("a channel that moves between destinations of other widths while it plays converts to each", "[integration]")
+{
+	// A converter has as many gains as its inputs times its outputs, which a destination of another width changes:
+	// a 5.1 channel has twelve on the stereo main mix, twenty-four on a quadro output bus and six on a mono one.
+	// Only those of the graph that plays are written while the next one is built, so each gets its own (#188), and
+	// the channel sounds from the change on as it does when it was on that destination all along.
+	const std::vector<float> levels{0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f};
+	const Json quadroPorts = Json::array({"Output 3", "Output 4", "Output 5", "Output 6"});
+	const Json monoPorts = Json::array({"Output 7"});
+	const auto addOutput = [](Client& client, const char* name, const char* format, const Json& ports)
+	{
+		return run(client, "bus.add", {{"direction", "output"}, {"name", name}, {"format", format}, {"ports", ports}})
+			.at("bus")
+			.at("id")
+			.get<ObjectId>();
+	};
+	// The same channel that is on each destination from the start, for the values the moving one must give.
+	ConstantProject project(8);
+	const ObjectId channel = project.addTrack("5.1", levels, 8000);
+	const ObjectId quadro = addOutput(project.client, "Quadro", "quadro", quadroPorts);
+	const ObjectId mono = addOutput(project.client, "Mono", "mono", monoPorts);
+	ConstantProject quadroOnly(8);
+	const ObjectId quadroTrack = quadroOnly.addTrack("5.1", levels, 8000);
+	run(quadroOnly.client, "channel.set",
+		{{"channel", quadroTrack}, {"output", addOutput(quadroOnly.client, "Quadro", "quadro", quadroPorts)}});
+	ConstantProject monoOnly(8);
+	const ObjectId monoTrack = monoOnly.addTrack("5.1", levels, 8000);
+	run(monoOnly.client, "channel.set",
+		{{"channel", monoTrack}, {"output", addOutput(monoOnly.client, "Mono", "mono", monoPorts)}});
+	const std::vector<std::vector<float>> quadroFrames = quadroOnly.playing(1024, 8);
+	const std::vector<std::vector<float>> monoFrames = monoOnly.playing(1024, 8);
+	// The bus the channel is on before it moves, the main mix, to route it back there at the end.
+	const ObjectId mainMix = channelOf(project.client, channel).at("output").get<ObjectId>();
+	REQUIRE(mainMix != 0);
+
+	run(project.client, "transport.locate", {{"position", 0}});
+	run(project.client, "transport.play");
+	run(project.client, "audio.render", {{"frames", 512}}); // on the stereo main mix
+	run(project.client, "channel.set", {{"channel", channel}, {"output", quadro}});
+	run(project.client, "audio.render", {{"frames", 512}}); // on the quadro bus
+	run(project.client, "channel.set", {{"channel", channel}, {"output", mono}});
+	run(project.client, "audio.render", {{"frames", 512}}); // on the mono bus
+	run(project.client, "channel.set", {{"channel", channel}, {"output", mainMix}});
+	run(project.client, "audio.render", {{"frames", 512}}); // and back on the stereo main mix
+	run(project.client, "transport.stop");
+	std::vector<std::vector<float>> playing;
+	playing.reserve(8);
+	for (int c = 0; c < 8; ++c)
+		playing.push_back(run(project.client, "audio.capture", {{"channel", c}, {"start", 0}, {"frames", 2048}})
+				.at("samples")
+				.get<std::vector<float>>());
+	// How many frames of a stretch of a channel aren't the level the same channel has there, off by more than a
+	// rounding.
+	const auto offLevel = [](const std::vector<float>& samples, size_t from, size_t to, float level)
+	{
+		size_t off = 0;
+		for (size_t frame = from; frame < to; ++frame)
+			if (std::abs(samples[frame] - level) > 1e-5f)
+				++off;
+		return off;
+	};
+	// The main mix is where the channel starts, and where it is again at the end, at the same level.
+	for (size_t c = 0; c < 2; ++c)
+	{
+		INFO(c);
+		const float level = playing[c][256];
+		CHECK(level != 0.0f);
+		CHECK(offLevel(playing[c], 0, 512, level) == 0);
+		CHECK(offLevel(playing[c], 1536, 2048, level) == 0);
+		CHECK(offLevel(playing[c], 512, 1536, 0.0f) == 0); // silent while the channel plays elsewhere
+	}
+	// The quadro bus's four outputs, and the mono bus's one.
+	for (size_t c = 2; c < 6; ++c)
+	{
+		INFO(c);
+		const float level = quadroFrames[c][700];
+		CHECK(level != 0.0f);
+		CHECK(offLevel(playing[c], 512, 1024, level) == 0);
+		CHECK(offLevel(playing[c], 0, 512, 0.0f) == 0);
+		CHECK(offLevel(playing[c], 1024, 2048, 0.0f) == 0);
+	}
+	const float monoLevel = monoFrames[6][700];
+	CHECK(monoLevel != 0.0f);
+	CHECK(offLevel(playing[6], 1024, 1536, monoLevel) == 0);
+	CHECK(offLevel(playing[6], 0, 1024, 0.0f) == 0);
+	CHECK(offLevel(playing[6], 1536, 2048, 0.0f) == 0);
+}
+
 TEST_CASE("a changed level glides over 5 ms instead of jumping at a block's edge", "[integration]")
 {
 	// A level that changes builds a graph with other gains, which glide from the last block's over g_faderSmoothing

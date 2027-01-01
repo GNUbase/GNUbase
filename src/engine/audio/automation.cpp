@@ -152,7 +152,7 @@ namespace gnubase::engine
 				glide.length = smoothing;
 				glide.done = 0;
 				if (smoothing == 0)
-					glide.played = glide.to;
+					std::copy(glide.to.begin(), glide.to.end(), glide.played.begin());
 			}
 			std::array<float, g_maxFormatSpeakers * g_maxFormatSpeakers> ramping{};
 			std::array<float, g_maxFormatSpeakers> source{};
@@ -173,7 +173,7 @@ namespace gnubase::engine
 					gains = ramping.data();
 					if (glide.done == glide.length)
 					{
-						glide.played = glide.to;
+						std::copy(glide.to.begin(), glide.to.end(), glide.played.begin());
 						glide.length = 0;
 					}
 				}
@@ -1651,8 +1651,8 @@ namespace gnubase::engine
 				std::any_of(m_surround.begin(), m_surround.end(), [](const Ramp& ramp) { return ramp.length != 0; });
 		};
 		const bool surround = panning.panner == Panner::Surround;
-		const bool converter =
-			panning.panner == Panner::Converter && panning.converter != nullptr && panning.converterState != nullptr;
+		const bool converter = panning.panner == Panner::Converter && panning.converter != nullptr &&
+			panning.converterState != nullptr && panning.converterGains != nullptr;
 		// Object Mode's gains glide over g_faderSmoothing while it is on (p. 854).
 		const bool objectGlides = surround && panning.objectMode && !panning.bypass;
 		if (!surround)
@@ -2144,15 +2144,20 @@ namespace gnubase::engine
 		return false;
 	}
 
-	void prepareConverterGains(ConverterGains& gains, const std::vector<float>& matrix)
+	void prepareConverterGains(std::shared_ptr<ConverterGains>& gains, const std::vector<float>& matrix)
 	{
 		const size_t cells = std::min(matrix.size(), g_maxFormatSpeakers * g_maxFormatSpeakers);
-		if (gains.played.size() == cells && gains.to.size() == cells)
-			return; // what it played stays, so that the change of the settings glides
-		gains.played.assign(matrix.begin(), matrix.begin() + static_cast<std::ptrdiff_t>(cells));
-		gains.to.assign(gains.played.begin(), gains.played.end());
-		gains.length = 0;
-		gains.done = 0;
+		// What it played stays, so that the change of the settings glides; its number of gains is fixed when it is
+		// made, so this reads nothing else of one that the graph playing may write.
+		if (gains && gains->played.size() == cells && gains->to.size() == cells)
+			return;
+		// Another number of gains: a new one, which starts at this graph's, so that the one the graph that still
+		// plays writes into keeps its own.
+		gains = std::make_shared<ConverterGains>();
+		gains->played.assign(matrix.begin(), matrix.begin() + static_cast<std::ptrdiff_t>(cells));
+		gains->to.assign(gains->played.begin(), gains->played.end());
+		gains->length = 0;
+		gains->done = 0;
 	}
 
 	void ChannelStrip::glide(const graph::ProcessContext& context, int channels, float& gain, float target) noexcept
@@ -2446,7 +2451,7 @@ namespace gnubase::engine
 	{
 		m_panning.converter = m_converter;
 		m_panning.converterState = m_converterState;
-		m_panning.converterGains = &m_state->cueSends[m_slot].converterGains;
+		m_panning.converterGains = m_state->cueSends[m_slot].converterGains;
 	}
 
 	void CueSendStrip::prepare(double sampleRate, uint32_t /*maxFrames*/)
@@ -2470,7 +2475,7 @@ namespace gnubase::engine
 			m_panning.panner == Panner::Surround ? channelCount(m_panning.output) : context.channels;
 		ChannelStrip::glide(context, outputChannels, gain, m_gain);
 		stored.store(gain, std::memory_order_relaxed);
-		if (m_converter != nullptr && m_converterState != nullptr)
+		if (m_converter != nullptr && m_converterState != nullptr && m_panning.converterGains != nullptr)
 		{
 			// The format converter takes the panner's place (#188, p. 831): the gain went on above, so the downmix
 			// comes out of the node's first channels as the cue mix's format.
