@@ -2332,8 +2332,6 @@ namespace gnubase::engine
 		snapshot->signatures = project.signatures;
 		snapshot->frameRate = project.setup.frameRate;
 		snapshot->startTime = project.setup.startTime;
-		snapshot->soloNotes = project.soloNotes;
-		snapshot->soloParts = project.soloParts;
 		ArrangerPlan plan = arrangerPlan(project);
 		if (previous != nullptr && *previous->arranger == plan)
 		{
@@ -2709,8 +2707,9 @@ namespace gnubase::engine
 				{
 					render.midiSendOutputs[s] = target->second;
 					// A MIDI track plays into the instrument it sends notes to, as into its output: solo keeps the
-					// two heard together. An instrument track's MIDI send plays while solo silences its audio.
-					if (render.type == TrackType::Midi)
+					// two heard together. An instrument track's MIDI send plays while solo silences its audio, but for
+					// one that solo silences with its track.
+					if (render.type == TrackType::Midi || render.midiSends.slots[s].followsMute)
 						feeds[static_cast<size_t>(channelIndex.at(render.id))].push_back(
 							static_cast<size_t>(target->second));
 				}

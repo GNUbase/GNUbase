@@ -2950,8 +2950,9 @@ namespace gnubase::engine
 				if (!tap)
 					tap = std::make_shared<MidiSendTap>(sequencers.at(channel.id), s, ++m_sendSerial);
 				instrument.sends[key] = tap;
-				// Solo and disable don't silence what an instrument track sends, only its audio, nor does its mute.
-				if (channel.type != TrackType::Midi)
+				// Solo and disable don't silence what an instrument track sends, only its audio, nor does its mute,
+				// unless a render plays the send in place of one to a MIDI port.
+				if (channel.type != TrackType::Midi && !channel.midiSends.slots[s].followsMute)
 				{
 					desc.nodes[sendNode++].processor = tap;
 					continue;
@@ -7181,7 +7182,7 @@ namespace gnubase::engine
 			sequencer->setChase(chase);
 	}
 
-	PreviewAudio AudioEngine::renderPreview(double seconds, std::optional<time::Samples> start, const Json& project)
+	AudioEngine::PreviewRange AudioEngine::previewRange(double seconds, std::optional<time::Samples> start) const
 	{
 		require(m_device != nullptr && m_programs, "there is no audio device; set one with audio.setDevice");
 		require(!m_transport.recording() && !m_transport.countingIn(), "stop recording first");
@@ -7195,20 +7196,26 @@ namespace gnubase::engine
 			"the device runs at " + std::to_string(std::lround(m_device->format().sampleRate)) +
 				" Hz, not at the project's sample rate of " + std::to_string(std::lround(snapshot.sampleRate)) +
 				" Hz; set the device to the project's sample rate");
-		requireHardware(snapshot, project, {bus->id}, "output", true);
+		PreviewRange range;
+		range.bus = bus->id;
+		range.length = static_cast<time::Samples>(std::llround(std::max(0.0, seconds) * snapshot.sampleRate));
+		const time::Samples end = projectEnd();
+		if (start)
+			range.from = std::clamp(*start, time::Samples{0}, end);
+		else if (end > range.length)
+			range.from = (end - range.length) / 2;
+		return range;
+	}
+
+	PreviewAudio AudioEngine::renderPreview(double seconds, std::optional<time::Samples> start)
+	{
+		const PreviewRange range = previewRange(seconds, start);
 		const audio::DeviceFormat& format = m_device->format();
 		PreviewAudio preview;
-		preview.sampleRate = snapshot.sampleRate;
+		preview.sampleRate = m_snapshots.latest().sampleRate;
 		preview.channels = 2;
-		const auto total = static_cast<uint64_t>(std::llround(std::max(0.0, seconds) * snapshot.sampleRate));
+		const auto total = static_cast<uint64_t>(range.length);
 		preview.samples.resize(static_cast<size_t>(total) * static_cast<size_t>(preview.channels));
-		const auto length = static_cast<time::Samples>(total);
-		const time::Samples end = projectEnd();
-		time::Samples from = 0;
-		if (start)
-			from = std::clamp(*start, time::Samples{0}, end);
-		else if (end > length)
-			from = (end - length) / 2;
 
 		const bool running = m_device->running();
 		if (running)
@@ -7246,11 +7253,11 @@ namespace gnubase::engine
 			if (playing)
 				sent(m_transport.stop());
 			m_linear = true;
-			cue(from, false, format.blockSize, true);
-			sent(m_transport.locate(from));
+			cue(range.from, false, format.blockSize, true);
+			sent(m_transport.locate(range.from));
 			play();
 			const graph::CompiledGraph& graph = m_programs->latest().graph;
-			const int node = graph.find(bus->id);
+			const int node = graph.find(range.bus);
 			require(node >= 0 && graph.outputChannels(node) >= 2, "the main mix has no stereo output");
 			const uint32_t latency = graph.pathLatency(node);
 			uint32_t skip = latency;
