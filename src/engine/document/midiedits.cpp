@@ -1011,9 +1011,9 @@ namespace gnubase::engine
 				"attribute of the same group gives way; a name the map doesn't have as an attribute comes and goes "
 				"alone. With on false the attribute goes. Returns the notes that changed, as one undo step.",
 				{{"type", "object"}, {"additionalProperties", false}, {"required", {"part", "articulation", "notes"}},
-					{"properties", {{"part", integer}, {"articulation", {{"type", "string"}}},
-								   {"on", {{"type", "boolean"}}},
-								   {"notes", {{"type", "array"}, {"items", integer}}}}}},
+					{"properties",
+						{{"part", integer}, {"articulation", {{"type", "string"}}}, {"on", {{"type", "boolean"}}},
+							{"notes", {{"type", "array"}, {"items", integer}}}}}},
 				resultSchema("notes"), false},
 			setNotesArticulation);
 		const Json span = {{"type", "object"}, {"additionalProperties", false},

@@ -1367,7 +1367,8 @@ TEST_CASE("a key switch or program change from the MIDI keyboard becomes the pic
 	const auto triggers = [&f]
 	{
 		std::vector<int> found;
-		for (const Json& slot : f.maps().at(0).at("slots"))
+		const Json maps = f.maps(); // the temporary must outlive the loop over its slots
+		for (const Json& slot : maps.at(0).at("slots"))
 			found.push_back(slot.at("trigger").is_null() ? -1 : slot.at("trigger").get<int>());
 		return found;
 	};
@@ -1476,15 +1477,16 @@ TEST_CASE("an articulation's symbol and category show in the setup, and the comb
 	// #3381, pp. 1269, 1275-1276: Articulations can be displayed as text or as symbols, and are sorted into
 	// categories, which the combinations list shows them by; the setup's list has a field for each.
 	Fixture f;
-	const Json map = f.app
-						 .call("articulationMap.add",
-							 {{"name", "Strings"}, {"groups", {"Technique", "Length"}},
-								 {"articulations", {{{"name", "Arco"}, {"type", "direction"}, {"group", 0}},
-												{{"name", "Pizzicato"}, {"type", "direction"}, {"group", 0},
-													{"symbol", "."}, {"category", "B"}},
-												{{"name", "Staccato"}, {"type", "attribute"}, {"group", 1},
-													{"category", "A"}}}}})
-						 .at("map");
+	const Json map =
+		f.app
+			.call("articulationMap.add",
+				{{"name", "Strings"}, {"groups", {"Technique", "Length"}},
+					{"articulations",
+						{{{"name", "Arco"}, {"type", "direction"}, {"group", 0}},
+							{{"name", "Pizzicato"}, {"type", "direction"}, {"group", 0}, {"symbol", "."},
+								{"category", "B"}},
+							{{"name", "Staccato"}, {"type", "attribute"}, {"group", 1}, {"category", "A"}}}}})
+			.at("map");
 	f.app.call("track.set", {{"track", f.track}, {"articulationMap", map.at("id")}});
 	f.app.keys().run("midi.articulationMapSetup", Json::object(), f.app.main(), nullptr);
 	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-maps-dialog"); }));
@@ -1493,8 +1495,8 @@ TEST_CASE("an articulation's symbol and category show in the setup, and the comb
 	// The list's fields show what each articulation has, the symbol of the one that has one.
 	const auto fieldOf = [&f](int index, const char* key)
 	{
-		const Json found = f.elements("#articulation-list input[kind=articulation][index=\"" +
-			std::to_string(index) + "\"][key=" + key + "]");
+		const Json found = f.elements(
+			"#articulation-list input[kind=articulation][index=\"" + std::to_string(index) + "\"][key=" + key + "]");
 		return found.empty() ? std::string() : found.at(0).at("attributes").value("value", std::string());
 	};
 	REQUIRE(f.app.waitUntil([&fieldOf] { return fieldOf(2, "symbol") == "." && fieldOf(3, "category") == "A"; }));

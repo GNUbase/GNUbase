@@ -340,13 +340,12 @@ TEST_CASE("an articulation shows a symbol in place of its name and is sorted int
 	CHECK(shown.at("articulations").at(1) == articulations.at(1));
 	CHECK(shown.at("articulations").at(2) == articulations.at(2));
 	// A map that gives neither, as one saved before #3381 does, has neither to show.
-	const Json plain = f
-						   .call("articulationMap.set",
-							   {{"map", id},
-								   {"articulations",
-									   {{{"name", "Arco"}, {"type", "direction"}, {"group", 0}},
-										   {{"name", "Pizzicato"}, {"type", "direction"}, {"group", 0}},
-										   {{"name", "Staccato"}, {"type", "attribute"}, {"group", 1}}}}})
+	const Json plain = f.call("articulationMap.set",
+							{{"map", id},
+								{"articulations",
+									{{{"name", "Arco"}, {"type", "direction"}, {"group", 0}},
+										{{"name", "Pizzicato"}, {"type", "direction"}, {"group", 0}},
+										{{"name", "Staccato"}, {"type", "attribute"}, {"group", 1}}}}})
 						   .at("map");
 	CHECK(plain.at("articulations").at(0) == Json{{"name", "Arco"}, {"type", "direction"}, {"group", 0}});
 	f.call("history.undo");
@@ -859,18 +858,18 @@ TEST_CASE("note.setArticulation sets an attribute in place of its group's, or ta
 	// view whose copy of the project is behind changes nothing but which way the choice goes.
 	Fixture f;
 	const Json map = f.call("articulationMap.add",
-						   {{"name", "Strings"},
-							   {"groups", {"Length", "Technique"}},
-							   {"articulations",
-								   {{{"name", "Staccato"}, {"type", "attribute"}, {"group", 0}},
-									   {{"name", "Legato"}, {"type", "attribute"}, {"group", 0}},
-									   {{"name", "SulTasto"}, {"type", "attribute"}, {"group", 1}}}}})
-						   .at("map");
+						  {{"name", "Strings"}, {"groups", {"Length", "Technique"}},
+							  {"articulations",
+								  {{{"name", "Staccato"}, {"type", "attribute"}, {"group", 0}},
+									  {{"name", "Legato"}, {"type", "attribute"}, {"group", 0}},
+									  {{"name", "SulTasto"}, {"type", "attribute"}, {"group", 1}}}}})
+						 .at("map");
 	f.call("track.set", {{"track", f.track}, {"articulationMap", map.at("id")}});
 	const Json added = f.call("note.add",
 		{{"part", f.part},
-			{"notes", {{{"position", 0}, {"length", g_quarter}, {"pitch", 60}},
-						  {{"position", g_quarter}, {"length", g_quarter}, {"pitch", 64}}}}});
+			{"notes",
+				{{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}},
+					{{"position", g_quarter}, {"length", g_quarter}, {"pitch", 64}, {"velocity", 0.5}}}}});
 	const auto first = added.at("notes").at(0).at("id").get<uint64_t>();
 	const auto second = added.at("notes").at(1).at("id").get<uint64_t>();
 	f.call("note.set", {{"part", f.part}, {"notes", {{{"id", first}, {"articulations", {"Staccato", "SulTasto"}}}}}});
@@ -885,21 +884,22 @@ TEST_CASE("note.setArticulation sets an attribute in place of its group's, or ta
 	REQUIRE(attributesOf(first) == Json{"Staccato", "SulTasto"});
 
 	// Legato takes Staccato's place in the group Length on each note, and leaves SulTasto of the other group.
-	const Json changed = f.call("note.setArticulation", {{"part", f.part}, {"articulation", "Legato"},
-															 {"notes", {first, second}}});
+	const Json changed =
+		f.call("note.setArticulation", {{"part", f.part}, {"articulation", "Legato"}, {"notes", {first, second}}});
 	CHECK(changed.at("notes").size() == 2);
 	CHECK(attributesOf(first) == Json{"SulTasto", "Legato"});
 	CHECK(attributesOf(second) == Json{"Legato"});
 	// Twice: nothing changes the second time.
 	CHECK(f.call("note.setArticulation", {{"part", f.part}, {"articulation", "Legato"}, {"notes", {first, second}}})
-			  .at("notes")
-			  .empty());
+			.at("notes")
+			.empty());
 	// A name the map doesn't have as an attribute comes alone and goes alone.
 	f.call("note.setArticulation", {{"part", f.part}, {"articulation", "Marcato"}, {"notes", {first}}});
 	CHECK(attributesOf(first) == Json{"SulTasto", "Legato", "Marcato"});
 	// With on false the attribute goes from every note named, as one undo step that history.undo takes back.
 	const auto position = f.call("history.get").at("position").get<int64_t>();
-	f.call("note.setArticulation", {{"part", f.part}, {"articulation", "Legato"}, {"on", false}, {"notes", {first, second}}});
+	f.call("note.setArticulation",
+		{{"part", f.part}, {"articulation", "Legato"}, {"on", false}, {"notes", {first, second}}});
 	CHECK(attributesOf(first) == Json{"SulTasto", "Marcato"});
 	CHECK(attributesOf(second).empty());
 	CHECK(f.call("history.get").at("position").get<int64_t>() == position + 1);
