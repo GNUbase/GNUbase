@@ -1763,7 +1763,8 @@ namespace gnubase::engine::midi
 				"channel doesn't have (record arm on a group or effect channel, listen on a MIDI channel) and of cue "
 				"sends without a cue mix are skipped, so are routes and sends that the channel refuses, such as one "
 				"that would make a loop. "
-				"Each is a parameter.set, channel.set or bus.set. Returns how many it applied. " +
+				"Each is a parameter.set, channel.set or bus.set. Returns how many it applied: a release applies no "
+				"value, though one that ends a pass keeps what its punch out wrote. " +
 					std::string(g_remoteMovementText),
 				objectSchema(
 					{{"changes",
