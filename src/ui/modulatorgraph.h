@@ -123,7 +123,7 @@ namespace gnubase::ui
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_gridShown;
 		Rml::Element* m_grid = nullptr; // where the shaper's grid lines sit
 		bool m_snapToGrid = false;
-		int m_gridLines = 0;
+		int m_gridLines = 3; // a Shaper's Grid Resolution, as the panel's
 		Curve* m_curve = nullptr;
 		std::optional<size_t> m_grabbed;  // the step or the node the mouse holds
 		bool m_segment = false;           // the press took the segment after the grabbed node

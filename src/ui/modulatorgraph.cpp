@@ -548,10 +548,10 @@ namespace gnubase::ui
 	void ModulatorGraph::moveLevelsBy(double by)
 	{
 		// Shift-drag moves the steps from the levels the press found, so that one at 0 or 1 gets its difference back
-		// when the drag returns.
+		// when the drag returns. Snap to Grid holds the levels it moves to in twelfths as well (p. 1053).
 		for (size_t step = 0; step < m_levels.size(); ++step)
 		{
-			const double value = std::clamp(m_pressLevels.at(step) + by, 0.0, 1.0);
+			const double value = snapLevel(std::clamp(m_pressLevels.at(step) + by, 0.0, 1.0));
 			if (value == m_levels.at(step))
 				continue;
 			m_levels.at(step) = value;
@@ -567,13 +567,14 @@ namespace gnubase::ui
 		const size_t high = std::max(fromStep, toStep);
 		const double lowLevel = fromStep <= toStep ? fromLevel : toLevel;
 		const double highLevel = fromStep <= toStep ? toLevel : fromLevel;
-		// The ramp's own levels first, so that a symmetric ramp's mirror writes them where the two cross.
+		// The ramp's own levels, between the levels of its two ends.
 		const auto ramped = [&](size_t step)
 		{
 			// Ramp and mouse on one step: it takes the mouse's level, which is both ends of the line then.
 			const double part = high == low ? 1.0 : static_cast<double>(step - low) / static_cast<double>(high - low);
 			return snapLevel(lowLevel + ((highLevel - lowLevel) * part));
 		};
+		// The steps that the ramp doesn't cross go back to the levels the press found.
 		std::vector<double> values = m_pressLevels;
 		if (m_rampSymmetric)
 			for (size_t step = low; step <= high && step < values.size(); ++step)
@@ -581,8 +582,8 @@ namespace gnubase::ui
 				const size_t mirrored = values.size() - 1 - step;
 				values.at(mirrored) = ramped(step);
 			}
+		// The mirror is written first, so that the ramp's own levels win where the two cross.
 		for (size_t step = low; step <= high && step < values.size(); ++step)
-			// The steps that the ramp no longer crosses go back to the levels the press found.
 			values.at(step) = ramped(step);
 		for (size_t step = 0; step < m_levels.size(); ++step)
 		{
