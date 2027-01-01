@@ -1574,14 +1574,23 @@ namespace gnubase::ui
 		}
 	}
 
-	void InsertRack::openChainMenu(uint64_t channel)
+	void InsertRack::setStripPresets(Rml::Element& header, uint64_t channel)
+	{
+		setAttribute(header, "contextmenu", m_chainMenuId);
+		setAttribute(header, "strip-channel", std::to_string(channel));
+	}
+
+	void InsertRack::openChainMenu(uint64_t channel, bool strip)
 	{
 		m_chainChannel = channel;
+		if (strip != m_chainStrip)
+			m_chainPresets = Json::array();
+		m_chainStrip = strip;
 		fillChainMenu();
-		m_binding.send("channel.fxChainPresets", Json::object(),
-			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+		m_binding.send(strip ? "channel.stripPresets" : "channel.fxChainPresets", Json::object(),
+			[this, strip, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
-				if (alive.expired() || !result.ok())
+				if (alive.expired() || !result.ok() || strip != m_chainStrip)
 					return;
 				m_chainPresets = result.value.value("presets", Json::array());
 				fillChainMenu();
@@ -1609,11 +1618,14 @@ namespace gnubase::ui
 			removes += label;
 		}
 		const std::string disabled = m_chainPresets.empty() ? R"( disabled="")" : "";
-		m_chainMenu->SetInnerRML(R"(<menuitem class="insert-chain-save">)" + text("inserts.chainSaveItem") +
-			R"(</menuitem><menuitem class="insert-chain-loads" submenu="load")" + disabled + ">" +
-			text("inserts.chainLoadItem") + "<menu>" + loads +
-			R"(</menu></menuitem><menuitem class="insert-chain-removes" submenu="delete")" + disabled + ">" +
-			text("inserts.chainDeleteItem") + "<menu>" + removes + "</menu></menuitem>");
+		const std::string save = m_chainStrip ? text("channelStrip.savePresetItem") : text("inserts.chainSaveItem");
+		const std::string load = m_chainStrip ? text("channelStrip.loadPresetItem") : text("inserts.chainLoadItem");
+		const std::string remove =
+			m_chainStrip ? text("channelStrip.deletePresetItem") : text("inserts.chainDeleteItem");
+		m_chainMenu->SetInnerRML(R"(<menuitem class="insert-chain-save">)" + save +
+			R"(</menuitem><menuitem class="insert-chain-loads" submenu="load")" + disabled + ">" + load + "<menu>" +
+			loads + R"(</menu></menuitem><menuitem class="insert-chain-removes" submenu="delete")" + disabled + ">" +
+			remove + "<menu>" + removes + "</menu></menuitem>");
 	}
 
 	void InsertRack::chainMenuClick(Rml::Element& target)
@@ -1625,9 +1637,11 @@ namespace gnubase::ui
 		if (item->IsClassSet("insert-chain-save"))
 			openPresetDialog(0, m_chainChannel);
 		else if (item->IsClassSet("insert-chain-load"))
-			m_binding.send("channel.loadFxChainPreset", {{"channel", m_chainChannel}, {"name", name}}, whenRefused());
+			m_binding.send(m_chainStrip ? "channel.loadStripPreset" : "channel.loadFxChainPreset",
+				{{"channel", m_chainChannel}, {"name", name}}, whenRefused());
 		else if (item->IsClassSet("insert-chain-remove"))
-			m_binding.send("channel.removeFxChainPreset", {{"name", name}}, whenRefused());
+			m_binding.send(m_chainStrip ? "channel.removeStripPreset" : "channel.removeFxChainPreset", {{"name", name}},
+				whenRefused());
 	}
 
 	const Json* InsertRack::slotOf(const Rml::Element& element) const
@@ -1702,13 +1716,14 @@ namespace gnubase::ui
 		if (m_presetDialog)
 			return;
 		const char* title = asDefault ? "inserts.presetDefaultTitle" : nullptr;
-		Rml::ElementDocument* dialog =
-			loadDialog("insert-preset.rml", chainChannel != 0 ? "inserts.chainSaveTitle" : title);
+		if (chainChannel != 0)
+			title = m_chainStrip ? "channelStrip.savePresetTitle" : "inserts.chainSaveTitle";
+		Rml::ElementDocument* dialog = loadDialog("insert-preset.rml", title);
 		if (dialog == nullptr)
 			return;
 		const char* help = nullptr;
 		if (chainChannel != 0)
-			help = "help.dialog.insertFxChainPreset";
+			help = m_chainStrip ? "help.dialog.stripPreset" : "help.dialog.insertFxChainPreset";
 		else if (asDefault)
 			help = "help.dialog.insertDefaultPreset";
 		if (help != nullptr)
@@ -1721,6 +1736,7 @@ namespace gnubase::ui
 		m_presetDialogSlot = slot;
 		m_presetDialogDefault = asDefault;
 		m_chainDialogChannel = chainChannel;
+		m_chainDialogStrip = m_chainStrip;
 		m_presetDialog = dialog->GetObserverPtr();
 		dialog->AddEventListener(g_dialogCloseEvent, this);
 		if (auto* field = dynamic_cast<Rml::ElementFormControlInput*>(dialog->GetElementById("insert-preset-name")))
@@ -1757,7 +1773,8 @@ namespace gnubase::ui
 		if (name.empty())
 			return;
 		if (channel != 0)
-			m_binding.send("channel.saveFxChainPreset", {{"channel", channel}, {"name", name}}, whenRefused());
+			m_binding.send(m_chainDialogStrip ? "channel.saveStripPreset" : "channel.saveFxChainPreset",
+				{{"channel", channel}, {"name", name}}, whenRefused());
 		else if (slot != 0)
 			m_binding.send("plugin.savePreset", {{"slot", slot}, {"name", name}, {"default", m_presetDialogDefault}},
 				whenRefused());
@@ -1945,11 +1962,12 @@ namespace gnubase::ui
 			if (event.GetParameter<int>("button", 0) != 1 || m_insertMenu == nullptr)
 				break;
 			if (const Rml::Element* header =
-					target->HasAttribute("inserts-channel") ? target : target->Closest("[inserts-channel]");
-				header != nullptr)
+					target->HasAttribute("contextmenu") ? target : target->Closest("[contextmenu]");
+				header != nullptr && (header->HasAttribute("inserts-channel") || header->HasAttribute("strip-channel")))
 			{
-				openChainMenu(
-					std::strtoull(header->GetAttribute<Rml::String>("inserts-channel", "").c_str(), nullptr, 10));
+				const bool strip = header->HasAttribute("strip-channel");
+				const auto channel = header->GetAttribute<Rml::String>(strip ? "strip-channel" : "inserts-channel", "");
+				openChainMenu(std::strtoull(channel.c_str(), nullptr, 10), strip);
 				break;
 			}
 			const Rml::Element* box = target->IsClassSet("insert") ? target : target->Closest(".insert");

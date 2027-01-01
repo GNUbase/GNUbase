@@ -68,6 +68,8 @@ namespace gnubase::engine
 		std::vector<dsp::WarpPoint> warp;
 		dsp::StretchAlgorithm algorithm;
 		std::vector<dsp::PitchPoint> pitch;
+		std::vector<dsp::FormantPoint> formants;
+		std::vector<dsp::GainPoint> gains;
 	};
 
 	// A clip of the project: its media file (an id of RenderSnapshot::media) and its fades, for auditioning it on its
@@ -342,6 +344,8 @@ namespace gnubase::engine
 		Panner panner = Panner::None;
 		SurroundPan surround = {};   // its surround panner settings, when panner is Panner::Surround
 		SpeakerStates speakers = {}; // that panner's speaker states
+		// Its format converter, where the channel is wider than its cue mix (#188, p. 831): the cue send's own.
+		FormatConverter converter;
 	};
 
 	// A chord or scale of the chord track from start (samples) on, until the next: its pitch classes, bit n for
@@ -411,6 +415,7 @@ namespace gnubase::engine
 		double pan = 0.0;                           // the static pan, -1 to 1
 		Panner panner = Panner::None;               // by its format and its destination's
 		ChannelFormat panned = ChannelFormat::None; // what the panner puts out if it is wider (pannerOutput)
+		FormatConverter converter;                  // when panner is Panner::Converter (#188)
 		StereoPanner stereoPanner = StereoPanner::Balance;
 		double panLeft = -1.0; // the combined panner's static positions
 		double panRight = 1.0;

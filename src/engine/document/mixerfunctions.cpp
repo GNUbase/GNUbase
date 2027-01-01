@@ -311,8 +311,9 @@ namespace gnubase::engine
 			if (channel.format != ChannelFormat::None) // VCA faders have no pan
 			{
 				channel.pan = 0.0;
-				channel.sections.surround = {}; // the rest of the position in the room
-				channel.sections.speakers = {}; // and the speakers' solo, mute and disable
+				channel.sections.surround = {};  // the rest of the position in the room
+				channel.sections.speakers = {};  // and the speakers' solo, mute and disable
+				channel.sections.converter = {}; // the panner's stand-in's settings, which go with it
 				if (channel.panner == StereoPanner::Combined)
 				{
 					channel.panLeft = 0.0;
