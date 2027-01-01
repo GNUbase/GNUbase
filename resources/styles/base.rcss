@@ -112,6 +112,25 @@ fadedisplay curve, fadedisplay waveform
 	pointer-events: none;
 }
 
+/* The envelope process's curve display (ui/widgets.h): documents give it its size, code draws its curve and points in
+   two <curve> elements over it. */
+envelopedisplay
+{
+	display: block;
+	position: relative;
+	drag: drag;
+}
+
+envelopedisplay curve
+{
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
 /* The waveform as it is, in a lighter shade behind the waveform as the fade plays it (reference manual p. 386). */
 fadedisplay waveform.unfaded, crossfadedisplay waveform.unfaded
 {
