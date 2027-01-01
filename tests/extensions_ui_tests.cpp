@@ -368,7 +368,7 @@ TEST_CASE("the Extension panel shows the selected event's editor, in the lower z
 	CHECK(window.text(".extension-name") == "GNUbase Test ARA");
 	CHECK(window.text(".extension-toolbar button[control=addEvent]") == "Add Event");
 	const std::string separate = ".extension-toolbar button[control=separateWindow]";
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
 	// The editor covers the panel's area, and moves into a window of its own and back.
 	REQUIRE(app.waitUntil([&] { return window.enabled(separate); }));
 	REQUIRE(app.waitUntil([&] { return window.text(".extension-message").empty(); }));
@@ -382,6 +382,7 @@ TEST_CASE("the Extension panel shows the selected event's editor, in the lower z
 	const auto covered = [&] { return !window.elements(".extension-area.covered").empty(); };
 	REQUIRE(app.waitUntil([&] { return !covered(); }));
 	ui::Shell& shell = app.shell();
+#ifdef _WIN32 // on macOS hidden windows have no order: tests/macwindows_tests.mm
 	const ui::Rect whole = shell.bounds(app.main().id());
 	ui::WindowSpec over;
 	over.hidden = true;
@@ -394,6 +395,7 @@ TEST_CASE("the Extension panel shows the selected event's editor, in the lower z
 	REQUIRE(app.waitUntil(covered));
 	shell.close(second);
 	REQUIRE(app.waitUntil([&] { return !covered(); }));
+#endif
 	shell.minimize(app.main().id());
 	REQUIRE(app.waitUntil(covered));
 	shell.restore(app.main().id());

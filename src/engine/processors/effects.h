@@ -44,6 +44,14 @@ namespace gnubase::engine::processors
 			: std::true_type
 		{
 		};
+		template <typename Core, typename = void> struct HasTransport : std::false_type
+		{
+		};
+		template <typename Core> struct HasTransport<Core,
+			std::void_t<decltype(std::declval<Core&>().setTransport(std::declval<const graph::TransportBlock&>()))>>
+			: std::true_type
+		{
+		};
 
 		template <typename Core, typename = void> struct HasSideChain : std::false_type
 		{
@@ -63,7 +71,9 @@ namespace gnubase::engine::processors
 		void process(const graph::ProcessContext& context) noexcept override
 		{
 			const rt::ScopedDenormalsDisabled denormals;
-			if constexpr (detail::HasTempo<Core>::value)
+			if constexpr (detail::HasTransport<Core>::value)
+				m_core.setTransport(context.transport);
+			else if constexpr (detail::HasTempo<Core>::value)
 				m_core.setTempo(context.transport.tempo);
 			splitAtEvents(
 				context,

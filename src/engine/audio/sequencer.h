@@ -2,6 +2,7 @@
 #pragma once
 
 #include "engine/audio/heardagain.h"
+#include "engine/audio/midifilter.h"
 #include "engine/audio/transportjumps.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/graph/processor.h"
@@ -278,6 +279,10 @@ namespace gnubase::engine
 		std::vector<LiveHarmony> liveInput;  // Live Input: what the notes played into the track move to, by position
 		std::vector<LiveDrumNote> drumInput; // RenderChannel::drumInput: by I-note, then by sound; or empty
 		int8_t inputChannel = -1; // the MIDI channel the events played into the track go out on, or -1 for theirs
+		// What of its MIDI thru only records and doesn't play (reference manual pp. 1613, 1615): the messages that
+		// thruFilter leaves out, or with thruOff all of it.
+		MidiFilter thruFilter;
+		bool thruOff = false;
 		// The track's note expression setup (#1513): the input assignment of each expression, by
 		// plugin::NoteExpression, and whether the events played into the track play without their expression.
 		std::array<ExpressionInput, g_pointExpressionNames.size()> expressionInputs;
@@ -558,6 +563,9 @@ namespace gnubase::engine
 		// every offset stays below context.frames. Sources start within a device block, not between blocks, so that
 		// rankOf does not sort a later block's note-off before an earlier block's note-on at the same offset.
 		void takeQueued(const MidiSequence& sequence, const graph::ProcessContext& context) noexcept;
+		// Whether an event of its input plays, or MidiSequence::thruFilter and thruOff leave it to the recorder. What
+		// ends a note or a pedal that its input holds always plays.
+		bool playsThru(const MidiSequence& sequence, const graph::ProcessEvent& event) const noexcept;
 		// Applies one queued item; false if the buffer it goes to has no room, to retry in the next block. sameBlock:
 		// the item's device block already put events in the input. startSource: the event starts a new source.
 		// touched: it may have put events there.

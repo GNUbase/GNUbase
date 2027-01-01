@@ -312,6 +312,7 @@ namespace gnubase::engine::midi
 			point.offset = event.offset;
 			point.channel = event.channel;
 			point.key = key;
+			point.injected = event.injected;
 			if (setup.playsPolyPressure(dimension))
 			{
 				point.type = Type::PolyPressure;

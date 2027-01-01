@@ -53,18 +53,25 @@ namespace gnubase::engine
 
 		constexpr const char* g_projectExtension = ".dawproject";
 
-		// An audio event, an audio part or a MIDI part. Pointers into the project's maps stay valid while other objects
-		// are added.
+		// An audio event, an audio part, a MIDI part or a video event. Pointers into the project's maps stay valid
+		// while other objects are added.
 		struct Item
 		{
 			AudioEvent* audio = nullptr;
 			MidiPart* part = nullptr;
 			AudioPart* audioPart = nullptr;
+			VideoEvent* video = nullptr;
 
-			explicit operator bool() const { return audio != nullptr || part != nullptr || audioPart != nullptr; }
-			ObjectId id() const { return pick(&AudioEvent::id, &AudioPart::id, &MidiPart::id); }
-			ObjectId track() const { return pick(&AudioEvent::track, &AudioPart::track, &MidiPart::track); }
-			bool& lock() const { return pick(&AudioEvent::lock, &AudioPart::lock, &MidiPart::lock); }
+			explicit operator bool() const
+			{
+				return audio != nullptr || part != nullptr || audioPart != nullptr || video != nullptr;
+			}
+			ObjectId id() const { return pick(&AudioEvent::id, &AudioPart::id, &MidiPart::id, &VideoEvent::id); }
+			ObjectId track() const
+			{
+				return pick(&AudioEvent::track, &AudioPart::track, &MidiPart::track, &VideoEvent::track);
+			}
+			bool& lock() const { return pick(&AudioEvent::lock, &AudioPart::lock, &MidiPart::lock, &VideoEvent::lock); }
 			bool& mute() const { return pick(&AudioEvent::mute, &AudioPart::mute, &MidiPart::mute); }
 			std::string& color() const { return pick(&AudioEvent::color, &AudioPart::color, &MidiPart::color); }
 			std::string& name() const { return pick(&AudioEvent::name, &AudioPart::name, &MidiPart::name); }
@@ -74,12 +81,12 @@ namespace gnubase::engine
 			bool locked(const Project& project) const { return lock() || trackLocked(project, track()); }
 			time::Position& position() const
 			{
-				return pick(&AudioEvent::position, &AudioPart::position, &MidiPart::position);
+				return pick(&AudioEvent::position, &AudioPart::position, &MidiPart::position, &VideoEvent::position);
 			}
-			// A part's length, in the unit of its position's time base; nullptr for an audio event.
+			// A part's length, in the unit of its position's time base; nullptr for an audio or video event.
 			int64_t* length() const
 			{
-				if (audio != nullptr)
+				if (audio != nullptr || video != nullptr)
 					return nullptr;
 				return audioPart != nullptr ? &audioPart->length : &midi().length;
 			}
@@ -96,8 +103,16 @@ namespace gnubase::engine
 				return midi().*inMidi;
 			}
 
+			template <typename T> T& pick(T AudioEvent::* inAudio, T AudioPart::* inAudioPart, T MidiPart::* inMidi,
+				T VideoEvent::* inVideo) const
+			{
+				if (video != nullptr)
+					return video->*inVideo;
+				return pick(inAudio, inAudioPart, inMidi);
+			}
+
 			// The MIDI part of an item that is neither an audio event nor an audio part. Checked, so the static
-			// analyzer sees that one of the three is always set.
+			// analyzer sees that one of the four is always set.
 			MidiPart& midi() const
 			{
 				if (part == nullptr)
@@ -108,12 +123,17 @@ namespace gnubase::engine
 
 		Item audioItem(AudioEvent& event)
 		{
-			return {&event, nullptr, nullptr};
+			return {&event, nullptr, nullptr, nullptr};
 		}
 
 		Item audioPartItem(AudioPart& part)
 		{
-			return {nullptr, nullptr, &part};
+			return {nullptr, nullptr, &part, nullptr};
+		}
+
+		Item videoItem(VideoEvent& event)
+		{
+			return {nullptr, nullptr, nullptr, &event};
 		}
 
 		Item findItem(Project& project, ObjectId id)
@@ -122,9 +142,11 @@ namespace gnubase::engine
 				return audioItem(audio->second);
 			if (const auto audioPart = project.audioParts.find(id); audioPart != project.audioParts.end())
 				return audioPartItem(audioPart->second);
+			if (const auto video = project.videoEvents.find(id); video != project.videoEvents.end())
+				return videoItem(video->second);
 			const auto part = project.midiParts.find(id);
 			require(part != project.midiParts.end(), "no audio event or part " + std::to_string(id));
-			return {nullptr, &part->second};
+			return {nullptr, &part->second, nullptr, nullptr};
 		}
 
 		// The audio events in a part.
@@ -147,8 +169,8 @@ namespace gnubase::engine
 		}
 
 		// The indices of items in the order they are stacked (#99), the one in front last: an audio part where its
-		// event in front is. MIDI parts, which don't stack, come first. Copying or bringing items to the front in this
-		// order keeps it among them.
+		// event in front is. MIDI parts and video events, which don't stack, come first. Copying or bringing items to
+		// the front in this order keeps it among them.
 		std::vector<size_t> stackOrder(Project& project, const std::vector<Item>& items)
 		{
 			std::vector<std::tuple<ObjectId, int64_t, ObjectId>> places(items.size());
@@ -173,7 +195,7 @@ namespace gnubase::engine
 		std::vector<Item> groupMates(Project& project, const std::vector<Item>& items, bool all = false)
 		{
 			const auto counts = [&project, all](const Item& item)
-			{ return item.group() != 0 && (all || !project.inEditGroup(item.track())); };
+			{ return item.video == nullptr && item.group() != 0 && (all || !project.inEditGroup(item.track())); };
 			std::set<ObjectId> groups;
 			std::set<ObjectId> named;
 			for (const Item& item : items)
@@ -235,7 +257,14 @@ namespace gnubase::engine
 		// (ids only grow) were there before and moved into it, as with a split or a glue: they changed.
 		void announce(Project& project, CommandContext& context, const Item& item, const std::string& what)
 		{
-			if (item.audio != nullptr)
+			if (item.video != nullptr)
+			{
+				Json json = toJson(*item.video);
+				json["positionSamples"] = time::toSamples(item.video->position, project.tempo, project.sampleRate);
+				json["endSamples"] = time::toSamples(item.video->end, project.tempo, project.sampleRate);
+				context.emit("videoEvent." + what, {{"event", std::move(json)}});
+			}
+			else if (item.audio != nullptr)
 			{
 				context.emit("audioEvent." + what, {{"event", toJson(*item.audio)}});
 			}
@@ -272,10 +301,27 @@ namespace gnubase::engine
 
 		time::Position endOf(const Project& project, const Item& item)
 		{
+			if (item.video != nullptr)
+				return item.video->end;
 			if (const int64_t* length = item.length())
 				return {item.position().base, item.position().value + *length};
 			return rebased(
 				project, {time::TimeBase::Linear, eventSpan(project, *item.audio).end}, item.audio->position.base);
+		}
+
+		// How many frames of a video event's media a duration covers, rounded to the nearest frame.
+		int64_t videoFrames(const Project& project, const VideoEvent& event, time::Samples distance)
+		{
+			const auto found = project.media.find(event.media);
+			if (found == project.media.end())
+				return 0;
+			if (!found->second.video.has_value())
+				return 0;
+			const VideoStream& video = found->second.video.value();
+			if (video.framesPerSecond <= 0.0)
+				return 0;
+			return static_cast<int64_t>(
+				std::llround(static_cast<double>(distance) * video.framesPerSecond / project.sampleRate));
 		}
 
 		// A distance on the timeline: ticks are exact for events on musical tracks, samples for linear ones.
@@ -350,7 +396,11 @@ namespace gnubase::engine
 			const auto found = project.trackById.find(track);
 			require(found != project.trackById.end(), "no track " + std::to_string(track));
 			const TrackType type = found->second.type;
-			if (item.audio != nullptr)
+			if (item.video != nullptr)
+			{
+				require(type == TrackType::Video, "video events can only be on a video track");
+			}
+			else if (item.audio != nullptr)
 			{
 				require(type == TrackType::Audio, "audio events can only be on an audio track");
 				require(item.audio->part == 0 || track == item.audio->track,
@@ -381,6 +431,15 @@ namespace gnubase::engine
 		{
 			const time::TimeBase base = project.trackById.at(track).timeBase;
 			const time::Position start = rebased(project, shifted(project, item.position(), shift, true), base);
+			if (item.video != nullptr)
+			{
+				const time::Position end = rebased(project, shifted(project, item.video->end, shift, true, true), base);
+				item.video->track = track;
+				item.video->position = start;
+				item.video->end = end;
+				keepMinimumLength(project, *item.video);
+				return;
+			}
 			if (int64_t* length = item.length())
 			{
 				const time::Position end =
@@ -429,6 +488,14 @@ namespace gnubase::engine
 		// the original's group, whose events syncSharedParts keeps alike.
 		Item copyOf(Project& project, const Item& item, bool shared, CommandContext& context)
 		{
+			if (item.video != nullptr)
+			{
+				VideoEvent copy = *item.video;
+				copy.id = project.newId();
+				copy.lock = false;
+				const ObjectId id = copy.id;
+				return videoItem(project.videoEvents[id] = copy);
+			}
 			if (item.audio != nullptr)
 			{
 				AudioEvent copy = *item.audio;
@@ -496,7 +563,7 @@ namespace gnubase::engine
 		{
 			std::map<ObjectId, std::vector<Item>> groups;
 			for (const Item& copy : copies)
-				if (copy && copy.group() != 0)
+				if (copy && copy.video == nullptr && copy.group() != 0)
 					groups[copy.group()].push_back(copy);
 			for (const auto& [group, members] : groups)
 			{
@@ -550,6 +617,47 @@ namespace gnubase::engine
 		// content with the edge.
 		void setStart(Project& project, const Item& item, const time::Position& start, bool moveContents)
 		{
+			if (item.video != nullptr)
+			{
+				VideoEvent& event = *item.video;
+				const time::Samples oldStart = samples(project, event.position);
+				const time::Samples oldEnd = samples(project, event.end);
+				time::Samples newStart = std::clamp<time::Samples>(samples(project, start), 0, oldEnd - 1);
+				if (moveContents)
+				{
+					// The end stays where it is: the content still starts at the new edge with the same frame.
+					event.position = rebased(project, {time::TimeBase::Linear, newStart}, event.position.base);
+					return;
+				}
+				// Normal sizing hides the frames it cuts and reveals those before the start, as far as the video goes.
+				const auto media = project.media.find(event.media);
+				if (media == project.media.end())
+				{
+					event.position = rebased(project, {time::TimeBase::Linear, newStart}, event.position.base);
+					return;
+				}
+				if (!media->second.video.has_value())
+				{
+					event.position = rebased(project, {time::TimeBase::Linear, newStart}, event.position.base);
+					return;
+				}
+				const VideoStream& video = media->second.video.value();
+				if (video.framesPerSecond <= 0.0)
+				{
+					event.position = rebased(project, {time::TimeBase::Linear, newStart}, event.position.base);
+					return;
+				}
+				const int64_t wanted = videoFrames(project, event, newStart - oldStart);
+				const int64_t frames =
+					std::clamp<int64_t>(wanted, -event.offset, std::max<int64_t>(0, video.frames - 1 - event.offset));
+				if (frames != wanted)
+					newStart = std::clamp<time::Samples>(oldStart +
+							std::llround(static_cast<double>(frames) * project.sampleRate / video.framesPerSecond),
+						0, oldEnd - 1);
+				event.position = rebased(project, {time::TimeBase::Linear, newStart}, event.position.base);
+				event.offset += frames;
+				return;
+			}
 			if (item.audioPart != nullptr)
 			{
 				// Its events keep their time: normal sizing reveals or hides them.
@@ -643,6 +751,48 @@ namespace gnubase::engine
 
 		void setEnd(Project& project, const Item& item, const time::Position& end, bool moveContents)
 		{
+			if (item.video != nullptr)
+			{
+				VideoEvent& event = *item.video;
+				const time::Samples start = samples(project, event.position);
+				const time::Samples oldEnd = samples(project, event.end);
+				time::Samples newEnd = std::max<time::Samples>(samples(project, end), start + 1);
+				const auto media = project.media.find(event.media);
+				if (media != project.media.end())
+				{
+					const std::optional<VideoStream>& video = media->second.video;
+					if (video.has_value() && video->framesPerSecond > 0.0)
+					{
+						const double rate = video->framesPerSecond;
+						const auto duration = [&project, rate](int64_t frames)
+						{
+							return static_cast<time::Samples>(
+								std::llround(static_cast<double>(frames) * project.sampleRate / rate));
+						};
+						if (moveContents)
+						{
+							// The last frame stays at the end: the offset moves by as many frames as the end does,
+							// within the video.
+							const int64_t covered = std::max<int64_t>(1, videoFrames(project, event, oldEnd - start));
+							const int64_t last = std::min<int64_t>(video->frames - 1, event.offset + covered - 1);
+							const time::Samples limit = start + duration(std::max<int64_t>(0, last + 1));
+							newEnd = std::min(newEnd, std::max(oldEnd, limit));
+							event.offset =
+								std::clamp<int64_t>(event.offset - videoFrames(project, event, newEnd - oldEnd), 0,
+									std::max<int64_t>(0, last));
+						}
+						else
+						{
+							// The end stops at the video's last frame, or stays where it is if it's already later.
+							const int64_t remaining = std::max<int64_t>(0, video->frames - event.offset);
+							const time::Samples limit = start + duration(remaining);
+							newEnd = std::min(newEnd, std::max(oldEnd, limit));
+						}
+					}
+				}
+				event.end = rebased(project, {time::TimeBase::Linear, newEnd}, event.position.base);
+				return;
+			}
 			if (item.audioPart != nullptr)
 			{
 				AudioPart& part = *item.audioPart;
@@ -749,6 +899,24 @@ namespace gnubase::engine
 
 		void slip(Project& project, const Item& item, const Shift& shift)
 		{
+			if (item.video != nullptr)
+			{
+				VideoEvent& event = *item.video;
+				const auto media = project.media.find(event.media);
+				if (media == project.media.end())
+					return;
+				if (!media->second.video.has_value())
+					return;
+				const VideoStream& video = media->second.video.value();
+				const time::Samples by = shiftIn(project, event.position, shift, false);
+				if (by == 0)
+					return;
+				const int64_t covered = std::max<int64_t>(
+					1, videoFrames(project, event, samples(project, event.end) - samples(project, event.position)));
+				const int64_t last = std::max<int64_t>(0, video.frames - covered);
+				event.offset = std::clamp<int64_t>(event.offset - videoFrames(project, event, by), 0, last);
+				return;
+			}
 			if (item.audio != nullptr)
 			{
 				slipAudio(project, *item.audio, shift);
@@ -1071,6 +1239,23 @@ namespace gnubase::engine
 		// isn't inside it.
 		Item splitAt(Project& project, const Item& item, time::Samples at, bool splitNotes, CommandContext& context)
 		{
+			if (item.video != nullptr)
+			{
+				VideoEvent& event = *item.video;
+				const time::Samples start = samples(project, event.position);
+				const time::Samples end = samples(project, event.end);
+				if (at <= start || at >= end)
+					return {};
+				const int64_t frames = videoFrames(project, event, at - start);
+				const time::Position split = rebased(project, {time::TimeBase::Linear, at}, event.position.base);
+				VideoEvent right = event;
+				right.id = project.newId();
+				right.position = split;
+				right.offset = event.offset + frames;
+				event.end = split;
+				const ObjectId id = right.id;
+				return videoItem(project.videoEvents[id] = right);
+			}
 			if (item.audioPart != nullptr)
 			{
 				// The events that the position cuts are split too; those after it go into the part after it.
@@ -1222,6 +1407,7 @@ namespace gnubase::engine
 			right.patternOffset = part.pattern != 0 ? part.patternOffset + offset : 0; // it continues the pattern
 			right.independent = part.independent;
 			right.fromHitpoints = part.fromHitpoints;
+			right.fromPitchSegments = part.fromPitchSegments;
 			right.group = part.group;
 			std::map<ObjectId, ObjectId> newIds; // of the notes that go into the part after the split
 			for (auto it = part.notes.begin(); it != part.notes.end();)
@@ -1272,6 +1458,13 @@ namespace gnubase::engine
 			Project& project, const Item& item, ObjectId replacement, CommandContext& context, bool announced = true)
 		{
 			const ObjectId id = item.id();
+			if (item.video != nullptr)
+			{
+				project.videoEvents.erase(id);
+				if (announced)
+					context.emit("videoEvent.removed", {{"event", id}});
+				return;
+			}
 			if (item.audioPart != nullptr)
 			{
 				for (AudioEvent* event : eventsIn(project, id))
@@ -1479,6 +1672,7 @@ namespace gnubase::engine
 			Stretches stretches;
 			for (const Item& item : items)
 			{
+				require(!timeStretch || item.video == nullptr, "video events can't be time-stretched");
 				require(!timeStretch || item.audio == nullptr ||
 						std::none_of(items.begin(), items.end(), [&item](const Item& other)
 							{ return other.audioPart != nullptr && other.audioPart->id == item.audio->part; }),
@@ -1529,7 +1723,8 @@ namespace gnubase::engine
 			CommandContext inner(context.parameters());
 			edit(copy, inner);
 			syncSharedParts(sharedPartsOf(project), copy, inner); // as ProjectModel does after the edit
-			Json result = {{"audioEvents", Json::array()}, {"audioParts", Json::array()}, {"midiParts", Json::array()}};
+			Json result = {{"audioEvents", Json::array()}, {"audioParts", Json::array()}, {"midiParts", Json::array()},
+				{"videoEvents", Json::array()}};
 			// With a warped event's playedLength and the derived rootKeyTranspose, as project.get gives them.
 			const auto audioEvent = [&project, &copy](const AudioEvent& event)
 			{
@@ -1541,7 +1736,11 @@ namespace gnubase::engine
 			};
 			for (const Item& item : itemsFrom(copy, context.parameters(), true))
 			{
-				if (item.audio != nullptr)
+				if (item.video != nullptr)
+				{
+					result["videoEvents"].push_back(toJson(*item.video));
+				}
+				else if (item.audio != nullptr)
 				{
 					result["audioEvents"].push_back(audioEvent(*item.audio));
 				}
@@ -1572,7 +1771,7 @@ namespace gnubase::engine
 			{
 				std::map<ObjectId, std::vector<Item>> groups;
 				for (const Item& piece : cut)
-					if (piece.group() != 0)
+					if (piece.video == nullptr && piece.group() != 0)
 						groups[piece.group()].push_back(piece);
 				for (const auto& [group, members] : groups)
 				{
@@ -1615,6 +1814,9 @@ namespace gnubase::engine
 				for (auto& [id, part] : project.midiParts)
 					if (!isLocked(project, part))
 						items.push_back({nullptr, &part});
+				for (auto& [id, event] : project.videoEvents)
+					if (!isLocked(project, event))
+						items.push_back(videoItem(event));
 			}
 			std::vector<Item> added;
 			Pieces pieces;
@@ -1726,6 +1928,8 @@ namespace gnubase::engine
 		{
 			std::vector<Item> items = itemsFrom(project, context.parameters(), true);
 			require(items.size() >= 2, "glue needs at least two events");
+			require(std::none_of(items.begin(), items.end(), [](const Item& item) { return item.video != nullptr; }),
+				"video events can't be glued");
 			for (const Item& item : items)
 			{
 				require(item.track() == items[0].track(), "only events on the same track glue");
@@ -1943,6 +2147,15 @@ namespace gnubase::engine
 			const std::string color = ownColor ? parameters.at("color").get<std::string>() : std::string();
 			require(!ownColor || isColor(color), "color must be #rrggbb");
 			const bool rename = parameters.contains("name");
+			for (const Item& item : items)
+				if (item.video != nullptr)
+				{
+					require(!parameters.contains("mute"), "video events can't be muted");
+					require(!rename, "video events have no name of their own");
+					require(!recolor, "video events can't be colored");
+					require(!parameters.contains("lane"), "video events have no lanes");
+					require(!parameters.contains("invertPhase"), "video events can't be inverted in phase");
+				}
 			// A lock keeps them on their lane too (reference manual p. 276), unless they are unlocked with it; events
 			// the same call locks aren't locked yet.
 			if (const auto lane = parameters.find("lane"); lane != parameters.end())
@@ -1951,6 +2164,12 @@ namespace gnubase::engine
 						"event " + std::to_string(item.id()) + " is locked");
 			for (const Item& item : items)
 			{
+				if (item.video != nullptr)
+				{
+					item.video->lock = parameters.value("lock", item.video->lock);
+					announce(project, context, item, "changed");
+					continue;
+				}
 				if (rename)
 					item.name() = parameters.at("name").get<std::string>();
 				item.mute() = parameters.value("mute", item.mute());
@@ -1980,6 +2199,8 @@ namespace gnubase::engine
 			const std::vector<Item> items = itemsFrom(project, context.parameters(), false);
 			for (const Item& item : items)
 			{
+				if (item.video != nullptr)
+					continue; // a video event has no shared copy
 				// An audio event, or each of an audio part's, gets a clip of its own (reference manual p. 272), as
 				// the pool's new version.
 				std::vector<AudioEvent*> events;
@@ -2074,6 +2295,8 @@ namespace gnubase::engine
 		Json groupEvents(Project& project, CommandContext& context)
 		{
 			std::vector<Item> items = itemsFrom(project, context.parameters(), false);
+			require(std::none_of(items.begin(), items.end(), [](const Item& item) { return item.video != nullptr; }),
+				"video events can't be grouped");
 			for (const Item& item : items)
 				require(item.audio == nullptr || item.audio->part == 0,
 					"event " + std::to_string(item.id()) + " is in an audio part: group the part");
@@ -2093,6 +2316,8 @@ namespace gnubase::engine
 		Json ungroupEvents(Project& project, CommandContext& context)
 		{
 			std::vector<Item> items = itemsFrom(project, context.parameters(), false);
+			require(std::none_of(items.begin(), items.end(), [](const Item& item) { return item.video != nullptr; }),
+				"video events can't be grouped");
 			const std::vector<Item> mates = groupMates(project, items, true);
 			items.insert(items.end(), mates.begin(), mates.end());
 			items.erase(std::remove_if(items.begin(), items.end(), [](const Item& item) { return item.group() == 0; }),
@@ -2113,6 +2338,21 @@ namespace gnubase::engine
 			Json result = Json::array();
 			for (const Item& item : itemsFrom(project, context.parameters(), false))
 			{
+				if (item.video != nullptr)
+				{
+					const time::Samples start = samples(project, item.position());
+					const time::Samples end = samples(project, endOf(project, item));
+					const auto media = project.media.find(item.video->media);
+					const std::string name = media == project.media.end()
+						? std::string()
+						: std::filesystem::u8path(media->second.path).filename().u8string();
+					result.push_back({{"id", item.id()}, {"kind", "video"}, {"track", item.track()}, {"name", name},
+						{"start", start}, {"end", end}, {"length", end - start},
+						{"startTicks", ticks(project, item.position())},
+						{"endTicks", ticks(project, endOf(project, item))}, {"mute", false}, {"lock", item.video->lock},
+						{"lane", 0}, {"shared", 0}, {"group", 0}, {"invertPhase", false}, {"color", nullptr}});
+					continue;
+				}
 				const time::Position end = endOf(project, item);
 				const bool audio = item.audio != nullptr;
 				const bool audioPart = item.audioPart != nullptr;
@@ -2175,6 +2415,8 @@ namespace gnubase::engine
 		{
 			const Json& parameters = context.parameters();
 			const std::vector<Item> moved = itemsFrom(project, parameters, true);
+			require(std::none_of(moved.begin(), moved.end(), [](const Item& item) { return item.video != nullptr; }),
+				"video events can't be shuffled");
 			const ObjectId track = moved[0].track();
 			require(
 				std::all_of(moved.begin(), moved.end(), [track](const Item& item) { return item.track() == track; }),
@@ -2342,7 +2584,8 @@ namespace gnubase::engine
 		}
 
 		// The events and parts on the tracks: the unlocked ones, or with locked all.
-		std::vector<Item> itemsOn(Project& project, const std::vector<ObjectId>& tracks, bool locked)
+		std::vector<Item> itemsOn(
+			Project& project, const std::vector<ObjectId>& tracks, bool locked, bool videos = true)
 		{
 			std::vector<Item> items;
 			for (auto& [id, event] : project.audioEvents)
@@ -2354,6 +2597,10 @@ namespace gnubase::engine
 			for (auto& [id, part] : project.midiParts)
 				if (contains(tracks, part.track) && (locked || !isLocked(project, part)))
 					items.push_back({nullptr, &part});
+			if (videos)
+				for (auto& [id, event] : project.videoEvents)
+					if (contains(tracks, event.track) && (locked || !isLocked(project, event)))
+						items.push_back(videoItem(event));
 			return items;
 		}
 
@@ -2424,10 +2671,10 @@ namespace gnubase::engine
 		// Splits the events and parts on the tracks at a position; returns the pieces after it. A MIDI part's piece
 		// after the cut goes on with its controller curves (continueControllers).
 		std::vector<Item> splitTracks(Project& project, const std::vector<ObjectId>& tracks, time::Samples at,
-			bool splitNotes, bool locked, CommandContext& context)
+			bool splitNotes, bool locked, CommandContext& context, bool videos = true)
 		{
 			std::vector<Item> added;
-			for (const Item& item : itemsOn(project, tracks, locked))
+			for (const Item& item : itemsOn(project, tracks, locked, videos))
 				if (const Item right = splitAt(project, item, at, splitNotes, context))
 				{
 					if (right.part != nullptr)
@@ -2449,11 +2696,11 @@ namespace gnubase::engine
 		}
 
 		// The events and parts on the tracks that lie within from and to, once both are split there.
-		std::vector<Item> within(
-			Project& project, const std::vector<ObjectId>& tracks, time::Samples from, time::Samples to, bool locked)
+		std::vector<Item> within(Project& project, const std::vector<ObjectId>& tracks, time::Samples from,
+			time::Samples to, bool locked, bool videos = true)
 		{
 			std::vector<Item> items;
-			for (const Item& item : itemsOn(project, tracks, locked))
+			for (const Item& item : itemsOn(project, tracks, locked, videos))
 				if (after(project, item, from) && !after(project, item, to))
 					items.push_back(item);
 			return items;
@@ -3285,7 +3532,11 @@ namespace gnubase::engine
 			}
 			for (const Item& item : within(scratch, range.tracks, range.start, range.end, locked))
 			{
-				if (item.audio != nullptr)
+				if (item.video != nullptr)
+				{
+					clipboard.videoEvents.push_back(*item.video);
+				}
+				else if (item.audio != nullptr)
 				{
 					clipboard.audioEvents.push_back(*item.audio);
 				}
@@ -3316,9 +3567,9 @@ namespace gnubase::engine
 		{
 			const auto inParts = static_cast<size_t>(std::count_if(clipboard.audioEvents.begin(),
 				clipboard.audioEvents.end(), [](const AudioEvent& event) { return event.part != 0; }));
-			return {
-				{"events",
-					clipboard.audioEvents.size() - inParts + clipboard.audioParts.size() + clipboard.midiParts.size()},
+			return {{"events",
+						clipboard.audioEvents.size() - inParts + clipboard.audioParts.size() +
+							clipboard.midiParts.size() + clipboard.videoEvents.size()},
 				{"lanes", clipboard.automation.size()}};
 		}
 
@@ -3357,6 +3608,7 @@ namespace gnubase::engine
 			erase(scratch.audioEvents, [&kept](const AudioEvent& event) { return kept.count(event.part) != 0; });
 			erase(scratch.audioParts, [](const AudioPart&) { return false; });
 			erase(scratch.midiParts, [](const MidiPart&) { return false; });
+			erase(scratch.videoEvents, [](const VideoEvent&) { return false; });
 			scratch.automation.clear();
 			for (const ObjectId id : project.trackOrder())
 				if (tracks.count(id) != 0)
@@ -3579,20 +3831,26 @@ namespace gnubase::engine
 				}
 		}
 
-		Json splitRange(Project& project, CommandContext& context)
+		std::vector<Item> splitRangeEvents(Project& project, const Range& range, bool videos, CommandContext& context)
 		{
-			const Range range = rangeFrom(project, context, false);
-			std::vector<Item> added = splitTracks(project, range.tracks, range.start, range.splitNotes, false, context);
+			std::vector<Item> added =
+				splitTracks(project, range.tracks, range.start, range.splitNotes, false, context, videos);
 			Pieces pieces = {{range.start, added}};
 			if (range.end > range.start)
 			{
 				const std::vector<Item> more =
-					splitTracks(project, range.tracks, range.end, range.splitNotes, false, context);
+					splitTracks(project, range.tracks, range.end, range.splitNotes, false, context, videos);
 				added.insert(added.end(), more.begin(), more.end());
 				pieces[range.end] = more;
 			}
 			groupPieces(project, pieces, context);
-			return {{"events", idsOf(added)}};
+			return added;
+		}
+
+		Json splitRange(Project& project, CommandContext& context)
+		{
+			const Range range = rangeFrom(project, context, false);
+			return {{"events", idsOf(splitRangeEvents(project, range, true, context))}};
 		}
 
 		// Lanes and comping (#99, reference manual pp. 225-228).
@@ -3634,6 +3892,8 @@ namespace gnubase::engine
 		Json bringToFront(Project& project, CommandContext& context)
 		{
 			const std::vector<Item> items = itemsFrom(project, context.parameters(), false);
+			require(std::none_of(items.begin(), items.end(), [](const Item& item) { return item.video != nullptr; }),
+				"video events can't be moved to the front or back");
 			// In the order they are stacked, so that they keep it among them.
 			for (const size_t index : stackOrder(project, items))
 				toFront(project, items[index], context);
@@ -3659,6 +3919,8 @@ namespace gnubase::engine
 		Json sendToBack(Project& project, CommandContext& context)
 		{
 			const std::vector<Item> items = itemsFrom(project, context.parameters(), false);
+			require(std::none_of(items.begin(), items.end(), [](const Item& item) { return item.video != nullptr; }),
+				"video events can't be moved to the front or back");
 			// The one in front first, so that they keep their order: each goes behind the one before it.
 			std::vector<AudioEvent*> events;
 			for (const Item& item : items)
@@ -3714,6 +3976,7 @@ namespace gnubase::engine
 			const auto start = parameters.at("start").get<time::Samples>();
 			const auto end = parameters.at("end").get<time::Samples>();
 			require(project.trackById.count(track) != 0, "no track " + std::to_string(track));
+			require(project.trackById.at(track).type != TrackType::Video, "video tracks aren't comped");
 			require(start >= 0 && end > start, "the range is empty");
 			// The splits leave locked takes whole: those are taken only when they lie wholly in the range.
 			std::vector<Item> taken;
@@ -4002,6 +4265,14 @@ namespace gnubase::engine
 				const ObjectId id = part.id;
 				added.push_back({nullptr, &(project.midiParts[id] = std::move(part))});
 			}
+			for (const VideoEvent& copied : clipboard.videoEvents)
+			{
+				VideoEvent event = copied;
+				event.id = project.newId();
+				event.lock = false;
+				const ObjectId id = event.id;
+				added.push_back(videoItem(project.videoEvents[id] = event));
+			}
 			// The automation that lands: on lanes of the same parameter that the tracks already have.
 			// ponytail: automation lands only on such lanes.
 			std::vector<AutomationLane> automation;
@@ -4192,8 +4463,10 @@ namespace gnubase::engine
 			const bool audio = std::any_of(clipboard.audioEvents.begin(), clipboard.audioEvents.end(), from) ||
 				std::any_of(clipboard.audioParts.begin(), clipboard.audioParts.end(), from);
 			const bool midi = std::any_of(clipboard.midiParts.begin(), clipboard.midiParts.end(), from);
+			const bool video = std::any_of(clipboard.videoEvents.begin(), clipboard.videoEvents.end(), from);
 			return (!audio || type == TrackType::Audio) &&
-				(!midi || type == TrackType::Midi || type == TrackType::Instrument);
+				(!midi || type == TrackType::Midi || type == TrackType::Instrument) &&
+				(!video || type == TrackType::Video);
 		}
 
 		// The tracks a clipboard lands on, one for each copied one: those it came from, or from track (or
@@ -4334,8 +4607,8 @@ namespace gnubase::engine
 				return std::any_of(items.begin(), items.end(),
 					[](const auto& item) { return item.position.base == time::TimeBase::Musical; });
 			};
-			const bool musical =
-				onMusical(clipboard.audioEvents) || onMusical(clipboard.audioParts) || onMusical(clipboard.midiParts);
+			const bool musical = onMusical(clipboard.audioEvents) || onMusical(clipboard.audioParts) ||
+				onMusical(clipboard.midiParts) || onMusical(clipboard.videoEvents);
 			const time::Samples length = clipboard.end - clipboard.start;
 			require(length > 0 && clipboard.endTicks > clipboard.startTicks, "what was copied is too short to repeat");
 			const auto onGrid = [](time::Ticks value, double tolerance)
@@ -5167,7 +5440,8 @@ namespace gnubase::engine
 			" With wholeGroups, the other events of their groups (event.group) too, as the project window edits them.";
 		addEdit(engine,
 			{"event.move", 1,
-				"Moves audio events and MIDI parts (events, by id) by delta project samples or by ticks, which are "
+				"Moves audio events, MIDI parts and video events (events, by id) by delta project samples or by "
+				"ticks, which are "
 				"exact on musical tracks, keeping their positions relative to each other, and onto track if given, or "
 				"each onto its own of tracks, which must be of their type. Locked events don't move." +
 					wholeGroups + " Those stay on their tracks. Returns the events.",
@@ -5179,7 +5453,8 @@ namespace gnubase::engine
 		copyParameters["shared"] = boolean();
 		addEdit(engine,
 			{"event.copy", 1,
-				"Copies audio events and MIDI parts, moved by delta project samples or by ticks and onto track as "
+				"Copies audio events, MIDI parts and video events, moved by delta project samples or by ticks and onto "
+				"track as "
 				"event.move moves them. Copies of audio events play the same clip; shared copies of MIDI parts share "
 				"their notes and controllers with the original, those of audio parts their events, so that editing "
 				"one edits all. Copies of several events of a group form a group of their own." +
@@ -5189,7 +5464,8 @@ namespace gnubase::engine
 
 		addEdit(engine,
 			{"event.duplicate", 1,
-				"Duplicates audio events and MIDI parts count times (default 1, at most 1000; Edit > Repeat) "
+				"Duplicates audio events, MIDI parts and video events count times (default 1, at most 1000; Edit > "
+				"Repeat) "
 				"one after the other, from the end of the last one, keeping their positions relative to each other; "
 				"shared makes shared copies of parts. Each round's copies of a group form a group of their own." +
 					wholeGroups + " Returns the copies.",
@@ -5201,7 +5477,8 @@ namespace gnubase::engine
 		addEdit(engine,
 			{"event.fillLoop", 1,
 				"Fills the range from start to end (project samples, default the locators) with copies of audio "
-				"events and MIDI parts, one after the other on the grid of their length, cutting the last one at "
+				"events, MIDI parts and video events, one after the other on the grid of their length, cutting the "
+				"last one at "
 				"end. shared makes shared copies of parts. Each round's copies of a group form a group of their own." +
 					wholeGroups + " Returns the copies.",
 				schema({{"events", events()}, {"start", integer()}, {"end", integer()}, {"shared", boolean()},
@@ -5218,9 +5495,12 @@ namespace gnubase::engine
 		resizeParameters["wholeGroups"] = boolean();
 		addEdit(engine,
 			{"event.resize", 1,
-				"Moves the start or the end (edge) of audio events and MIDI parts by delta project samples or by "
-				"ticks, within the clip and at least a sample frame or a tick long. normal sizing (the default) "
-				"reveals or hides content; moveContents moves the content with the edge. A MIDI part's notes and "
+				"Moves the start or the end (edge) of audio events, MIDI parts and video events by delta project "
+				"samples or by ticks, within the clip and at least a sample frame or a tick long. normal sizing (the "
+				"default) "
+				"reveals or hides content; moveContents moves the content with the edge; for a video event, trimming "
+				"the start advances or retreats its offset by whole frames, never before the video's first frame, and "
+				"timeStretch is refused. A MIDI part's notes and "
 				"controllers that end up before its start are hidden (hiddenNotes and hiddenControllers in "
 				"project.get, at negative positions): they don't play and nothing edits them until the part is sized "
 				"so that they start in it again; a pattern event's pattern stays in place "
@@ -5241,12 +5521,13 @@ namespace gnubase::engine
 		addEdit(engine,
 			{"event.previewResize", 1,
 				"Tells what event.resize with the same parameters would make of the events, without changing them: "
-				"the audio events, audio parts (with their audio events) and MIDI parts as project.get lists them. "
-				"An event whose clip timeStretch would copy names the clip it plays now. The event display shows it "
-				"while an edge is dragged. Fails where event.resize would.",
+				"the audio events, audio parts (with their audio events), MIDI parts and video events as project.get "
+				"lists them. An event whose clip timeStretch would copy names the clip it plays now. The event display "
+				"shows it while an edge is dragged. Fails where event.resize would.",
 				schema(resizeParameters, {"events", "edge"}),
-				schema({{"audioEvents", objects}, {"audioParts", objects}, {"midiParts", objects}},
-					{"audioEvents", "audioParts", "midiParts"}),
+				schema({{"audioEvents", objects}, {"audioParts", objects}, {"midiParts", objects},
+						   {"videoEvents", objects}},
+					{"audioEvents", "audioParts", "midiParts", "videoEvents"}),
 				true},
 			{}, [](Project& project, CommandContext& context) { return preview(project, context, resizeEvents); });
 
@@ -5255,8 +5536,9 @@ namespace gnubase::engine
 		slipParameters["wholeGroups"] = boolean();
 		addEdit(engine,
 			{"event.slip", 1,
-				"Slip Event Content: moves the content of audio events, audio parts and MIDI parts by delta project "
-				"samples or by ticks, later (above 0) or earlier, while they start and end where they do. An audio "
+				"Slip Event Content: moves the content of audio events, audio parts, MIDI parts and video events by "
+				"delta project samples or by ticks, later (above 0) or earlier, while they start and end where they "
+				"do; a video event's offset moves by whole frames, within the video. An audio "
 				"event's content stops where its clip starts or ends, so one that plays its whole clip doesn't change; "
 				"an audio part's events move, none before the project start; a MIDI part's notes, controllers and note "
 				"expression move, hidden while they lie before its start (event.resize), and a pattern event's "
@@ -5271,15 +5553,18 @@ namespace gnubase::engine
 				"Tells what event.slip with the same parameters would make of the events, without changing them, as "
 				"event.previewResize does for event.resize. Fails where event.slip would.",
 				schema(slipParameters, {"events"}),
-				schema({{"audioEvents", objects}, {"audioParts", objects}, {"midiParts", objects}},
-					{"audioEvents", "audioParts", "midiParts"}),
+				schema({{"audioEvents", objects}, {"audioParts", objects}, {"midiParts", objects},
+						   {"videoEvents", objects}},
+					{"audioEvents", "audioParts", "midiParts", "videoEvents"}),
 				true},
 			{}, [](Project& project, CommandContext& context) { return preview(project, context, slipEvents); });
 
 		addEdit(engine,
 			{"event.split", 1,
-				"Splits audio events and MIDI parts at positions (project samples): events, or without it every "
-				"unlocked one that a position cuts. A MIDI part's notes stay in the part they start in, or with "
+				"Splits audio events, MIDI parts and video events at positions (project samples): events, or without "
+				"it every unlocked one that a position cuts; the piece of a video event after the split starts the "
+				"frames further into the video where the cut lies. A MIDI part's notes stay in the part they start in, "
+				"or with "
 				"splitNotes are cut in two, the rest with the expression from the cut on. With zeroCrossing, audio "
 				"events split at the nearest point within 50 ms "
 				"and inside the event where their audio crosses zero. The pieces of a pattern event continue its "
@@ -5297,7 +5582,8 @@ namespace gnubase::engine
 
 		addEdit(engine,
 			{"event.glue", 1,
-				"Glues audio events and parts or MIDI parts of one track together. Audio events that continue each "
+				"Glues audio events and parts or MIDI parts of one track together; video events can't be glued. Audio "
+				"events that continue each "
 				"other in the same clip, as after a split, become one event; other audio events and audio parts "
 				"become one audio part from the first start to the last end, the first of the parts or a new one, "
 				"holding all their events. MIDI parts become the first of them, from the first start to the last "
@@ -5319,7 +5605,9 @@ namespace gnubase::engine
 
 		addEdit(engine,
 			{"event.set", 1,
-				"Mutes or unmutes, locks or unlocks, colors and renames (name) audio events and parts. An audio "
+				"Mutes or unmutes, locks or unlocks, colors and renames (name) audio events and parts; video events "
+				"take "
+				"only lock (mute, name, color, lane and invertPhase are refused for them). An audio "
 				"event's name is its own, shown instead of its clip's; an empty one shows its clip's again. Muted "
 				"ones don't play; "
 				"locked ones can't be moved, resized, split, glued or removed by the event commands. color (#rrggbb) "
@@ -5388,14 +5676,17 @@ namespace gnubase::engine
 			"Comp", comp);
 
 		addEdit(engine,
-			{"event.remove", 1, "Removes audio events and MIDI parts. Locked ones can't be removed." + wholeGroups,
+			{"event.remove", 1,
+				"Removes audio events, MIDI parts and video events. Locked ones can't be removed." + wholeGroups,
 				schema({{"events", events()}, {"wholeGroups", boolean()}}, {"events"}), {{"type", "object"}}, false},
 			"Delete", removeCommand);
 
 		addEdit(engine,
 			{"event.get", 1,
 				"Tells where audio events and parts are, as the info line shows them: for each its kind (audio, "
-				"audioPart or midi), track, name (an audio event's clip's), start, end and length in project samples, "
+				"audioPart, midi or video), track, name (an audio event's clip's; a video event's media file's), "
+				"start, "
+				"end and length in project samples, "
 				"start and end "
 
 				"in ticks, mute, lock, lane, its shared copies' group (shared, 0: none), its group "
@@ -5498,12 +5789,12 @@ namespace gnubase::engine
 		Json cutParameters = withTime;
 		cutParameters["events"] = events();
 		const std::string named =
-			" With events (ids) instead of a range it takes those audio events and parts and MIDI "
-			"parts whole, as a range from the first one's start to the last one's end on their "
+			" With events (ids) instead of a range it takes those audio events and parts, MIDI parts and video events "
+			"whole, as a range from the first one's start to the last one's end on their "
 			"tracks would, but without the other events there and without automation.";
 		addEdit(engine,
 			{"range.split", 1,
-				"Splits the audio events and MIDI parts on " + range +
+				"Splits the audio events, MIDI parts and video events on " + range +
 					" at its edges; a range of no length splits at its start. Locked events stay whole; splitNotes "
 					"cuts notes across an edge in two, as event.split does. The piece of a MIDI part after a cut "
 					"starts with the value each controller curve (control change, poly pressure, pitch bend, channel "
@@ -5515,7 +5806,7 @@ namespace gnubase::engine
 
 		addEdit(engine,
 			{"range.crop", 1,
-				"Crops the audio events and MIDI parts that cross an edge of " + range +
+				"Crops the audio events, MIDI parts and video events that cross an edge of " + range +
 					" to it, removing what lies outside; events entirely inside or outside it stay as they are, and "
 					"so do locked ones. splitNotes as in range.split. Returns the cropped events.",
 				schema(rangeParameters, {}), eventsResult(), false},
@@ -5537,7 +5828,8 @@ namespace gnubase::engine
 					"set only when they lie wholly in the range. whole true splits nothing and sets every event and "
 					"part the range reaches into, whole, as Mute Source Events of a range does with that preference "
 					"off (p. 1476). Those on locked tracks (track.set lock) stay as they are; a range that reaches "
-					"only such ones is refused. Returns the events it set.",
+					"only such ones is refused. Video events are left as they are and not split, since they can't be "
+					"muted or phase-inverted. Returns the events it set.",
 				schema(withSet, {}), eventsResult(), false},
 			"Change events",
 			[this](Project& project, CommandContext& context)
@@ -5548,10 +5840,10 @@ namespace gnubase::engine
 				const Range range = rangeFrom(project, context, true);
 				const bool whole = parameters.value("whole", false);
 				if (!whole)
-					splitRange(project, context);
+					splitRangeEvents(project, range, false, context);
 				Json set = Json::array();
 				std::string locked; // the name of a locked track the range reaches
-				for (const Item& item : itemsOn(project, range.tracks, true))
+				for (const Item& item : itemsOn(project, range.tracks, true, false))
 				{
 					const time::Samples start = samples(project, item.position());
 					const time::Samples end = samples(project, endOf(project, item));
@@ -5580,7 +5872,8 @@ namespace gnubase::engine
 		addEdit(engine,
 			{"range.delete", 1,
 				"Deletes what lies in " + range +
-					": the audio events and MIDI parts in it, cut at its edges (splitNotes as in range.split), and the "
+					": the audio events, MIDI parts and video events in it, cut at its edges (splitNotes as in "
+					"range.split), and the "
 					"automation in it: its points, and the curve between two points that goes across it. The "
 					"automation outside keeps its curve: the value it arrives at the start with holds up to the end; "
 					"with virgin territory (automation.set) the range becomes a gap instead, the point at its start a "
@@ -5660,7 +5953,8 @@ namespace gnubase::engine
 		addControl(engine,
 			{"range.copy", 1,
 				"Copies " + range +
-					" to the range clipboard for range.paste: the audio events and MIDI parts in it, cut at its edges "
+					" to the range clipboard for range.paste: the audio events, MIDI parts and video events in it, cut "
+					"at its edges "
 					"(splitNotes as in range.split), and the automation in it with the curve's values at the edges. "
 					"Without start, end and tracks it is Global Copy: everything between the locators." +
 					named +
@@ -5761,7 +6055,8 @@ namespace gnubase::engine
 			return name + " (reference manual p. 269): deletes everything " + side +
 				" position (project samples, default the project cursor; for a selection range its " + edge +
 				") on tracks (ids, default every track and bus; a folder track with the tracks inside it, a bus with "
-				"its automation) as range.delete does: the audio events and MIDI parts there, those that cross the "
+				"its automation) as range.delete does: the audio events, MIDI parts and video events there, those that "
+				"cross the "
 				"position cut to what is left (splitNotes as in range.split), the automation, and the markers of the "
 				"marker tracks among the tracks. With events (ids) instead of tracks it takes only those audio events "
 				"and parts and MIDI parts, no automation and no markers. Locked events stay as they are. Returns the "
@@ -5789,7 +6084,8 @@ namespace gnubase::engine
 					"which must take the events moved there; a folded folder (trackLayout.set) counts as one track "
 					"there, and the range's tracks inside one go into the tracks inside the one they land on, in their "
 					"order. Cut at its edges (splitNotes as in range.split), what "
-					"lies in it moves by position minus start, in ticks on musical tracks, where what starts at start "
+					"lies in it moves by position minus start, in ticks on musical tracks (video events on video "
+					"tracks too), where what starts at start "
 					"lands at position exactly (of several, the first in ticks), at positionTicks on that tick, and "
 					"everything on musical tracks moves by the same ticks, keeping its distance from that on every "
 					"track. Give position or positionTicks. What moves keeps its id, but the cuts make new pieces: of "

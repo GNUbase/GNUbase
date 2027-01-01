@@ -51,7 +51,8 @@ namespace gnubase::engine
 			const auto module = [&reading](StripModule index)
 			{ return reading.at(index) ? Json(*reading.at(index)) : Json(nullptr); };
 			return {{"gate", module(GateModule)}, {"compressor", module(CompressorModule)},
-				{"limiter", module(LimiterModule)}};
+				{"limiter", module(LimiterModule)}, {"tools", module(ToolsModule)},
+				{"saturation", module(SaturationModule)}};
 		}
 
 		Json meterSchema()
@@ -60,7 +61,8 @@ namespace gnubase::engine
 				R"({"type": "object", "required": ["channels", "main", "loudness", "controlRoom"], "properties": {
 				"channels": {"type": "array", "items": {"type": "object",
 					"required": ["channel", "peak", "rms", "peakMax", "rmsMax", "midiActivity", "gainReduction"],
-					"properties": {"gainReduction": {"type": "object", "required": ["gate", "compressor", "limiter"]}}}},
+					"properties": {"gainReduction": {"type": "object", "required": ["gate", "compressor", "limiter",
+						"tools", "saturation"]}}}},
 				"main": {"type": "object", "required": ["peak", "rms", "peakMax", "rmsMax", "truePeak",
 					"truePeakMax", "truePeakHold"]},
 				"loudness": {"type": "object", "required": ["momentary", "shortTerm", "momentaryMax",
@@ -173,7 +175,8 @@ namespace gnubase::engine
 				"controllers it plays, within the last 100 ms of the audio it processed (the instrument rack's Input "
 				"Options light and the instrument panel's Event Received indicator); false for other channels and "
 				"busses. gainReduction: by how many dB the strip's gate, "
-				"compressor (without its makeup gain) and limiter reduced the level at most in the last 100 ms, 0 when "
+				"compressor (without its makeup gain) and limiter or maximizer, its de-esser (tools, null for the "
+				"envelope shaper) and the curve of its saturation reduced the level at most in the last 100 ms, 0 when "
 				"they pass it unchanged, null for a module that is off; also an input or output bus's. main: the same "
 				"for the main mix's first 8 device "
 				"outputs, with rms averaged over the user "
