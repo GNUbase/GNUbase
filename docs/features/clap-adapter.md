@@ -114,7 +114,7 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
 Resize hints through the wrapper wait for #69, and Wayland transient handles for a field in `clap_window_t`. Also not
 mapped: `audio-ports-config` (a plugin's list of whole port configurations; layouts are requested through
 `configurable-audio-ports` only) and the thread pool ([plugin-api.md](../plugin-api.md), open questions). The engine's
-plugin slots answer `HostContextMenu` and `HostMenuPopup` with GNUbase's parameter menu (#2741). The engine's remote
+plugin slots answer `HostContextMenu` and `HostMenuPopup` with Kuhbeat's parameter menu (#2741). The engine's remote
 proxy now carries configurable ports, port activation, voices, track info, context menus, presets, remote controls, gui
 and low-latency for the adapters that implement them (#283, #72).
 

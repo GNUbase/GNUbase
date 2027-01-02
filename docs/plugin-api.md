@@ -571,7 +571,7 @@ Each step comes with its tests first.
    `KeySwitches`, `ConfigurableAudioPorts`, `AudioPortsActivation`, `Voices`, `ContextMenu`, `RemoteControls`, `Gui`,
    `TrackInfoListener`, `LowLatency`, `NoteExpressions`, `RandomAccess` and `MenuPopup` follow; the extension-id
    coverage test checks every plugin extension except `RandomAccess`, which only plugins with ARA have, while `HostGui`
-   waits for editors (#69); the engine's plugin slots answer `HostContextMenu` and `HostMenuPopup` with GNUbase's
+   waits for editors (#69); the engine's plugin slots answer `HostContextMenu` and `HostMenuPopup` with Kuhbeat's
    parameter menu (#2741)). Tests run a built-in plugin through proxy and stub in one process and compare its output
    with the direct path, bit for bit.
 4. **New: plugin slots in the document and graph:** insert, instrument and MIDI effect slots in the document model and DAWproject, the plugin slot node (`graph::Processor` hosting a `plugin::Plugin`), sleeping on silence, bypass with crossfade, activation. Tested with built-in plugins.

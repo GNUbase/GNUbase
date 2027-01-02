@@ -209,7 +209,7 @@ Assignments are saved with the project.
 Factory quick control presets and resetting them to the default assignments (pp. 243–244), which the maintainers left
 out until someone specifies them, as the manual doesn't say what they contain; Add "x" to Quick Controls (p. 1009) in
 the generic control panel of a hosted instrument, which doesn't exist yet (#73), while a hosted effect's control panel
-has it and a plugin's own editor offers it in GNUbase's parameter menu
+has it and a plugin's own editor offers it in Kuhbeat's parameter menu
 ([plugin-hosting.md](plugin-hosting.md#plugin-host-menus)); MIDI Channel follows track selection in the rack (p. 986),
 which has no MIDI channel selector yet; saving the mixer quick controls view choice and the rack's global quick control
 modes and focus across sessions, which the manual doesn't specify; the other remote devices (#194). Controls that send
@@ -218,7 +218,7 @@ something other than controllers (pitch bend, pressure, relative encoders) go th
 
 ## Checks
 
-- `tests/hostmenu_tests.cpp`: Add "Gain" to Quick Controls and to quick control 3 from GNUbase's parameter menu in
+- `tests/hostmenu_tests.cpp`: Add "Gain" to Quick Controls and to quick control 3 from Kuhbeat's parameter menu in
   every hosting mode, as the plugin's HostContextMenu asks for them, and the menu entries themselves with their actions.
 - `tests/quickcontrols_tests.cpp`: `quickControl.list`'s 8 empty slots, tracks without a channel refused, and the
   assignments in `project.get`; `quickControl.assign` of fader, strip, mute and instrument parameters, the refusals

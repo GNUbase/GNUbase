@@ -210,7 +210,7 @@ In the graph, a path's latency is its processors' latencies added in 64 bits and
   the messages, block transfers and bytes copied per block and instance in every hosting mode.
 - `tests/settings_tests.cpp`: "the default hosting mode equals the documented one" checks that the default in the
   engine, in the user setting and in this document is the same.
-- `tests/hostmenu_tests.cpp`: GNUbase's parameter menu entries and the actions that Add "x" to Quick Controls and to
+- `tests/hostmenu_tests.cpp`: Kuhbeat's parameter menu entries and the actions that Add "x" to Quick Controls and to
   quick control 3, read and write automation and the Remote Control Editor run, in every hosting mode; popups with and
   without the plugin's own entries, choices, refused choices and a popup that isn't open, and closing on editor close
   and plugin failure. `test:hostmenu` in the test format asks for the menu.
@@ -335,17 +335,17 @@ menu is open.
 ## Plugin host menus
 
 The engine's plugin slots answer `HostContextMenu` and `HostMenuPopup` ([plugin-api.md](../plugin-api.md), "The host's
-menus across processes"), in process and through plugin host processes. GNUbase's entries for a parameter are Read
+menus across processes"), in process and through plugin host processes. Kuhbeat's entries for a parameter are Read
 Automation and Write Automation (check entries, which add the parameter's lane when it has none), the Remote Control
 Editor, and Add "x" to Quick Controls next to Add "x" to Quick Controls Slot with its eight slots; for the whole plugin,
 Remote Control Editor alone. A plugin's own entries follow them in a popup.
 
 The engine announces `plugin.hostMenu` with the slot, the popup's id, the parameter, the click in the editor's pixels
-and the entries: kind, label, action, enabled, checked and whether the entry is the plugin's own; GNUbase's entries also
+and the entries: kind, label, action, enabled, checked and whether the entry is the plugin's own; Kuhbeat's entries also
 carry the UI's string id and arguments. `plugin.hostMenuClosed` follows with whether one of the plugin's entries was
-chosen and its action. `plugin.hostMenuChoose` runs one of GNUbase's entries or tells the plugin of its choice;
-`plugin.hostMenuClose` dismisses the popup; `plugin.hostMenuAction` runs one of GNUbase's entries for a plugin that
-shows GNUbase's menu itself (`HostContextMenu::performHostContextMenuAction`). Closing the editor, a failed, replaced
+chosen and its action. `plugin.hostMenuChoose` runs one of Kuhbeat's entries or tells the plugin of its choice;
+`plugin.hostMenuClose` dismisses the popup; `plugin.hostMenuAction` runs one of Kuhbeat's entries for a plugin that
+shows Kuhbeat's menu itself (`HostContextMenu::performHostContextMenuAction`). Closing the editor, a failed, replaced
 or removed plugin, and a new popup close the open one. The UI shows the menu in a window of its own at the click, over
-the editor's frame (`resources/ui/plugin-host-menu.rml`), with GNUbase's entries from the string table and the plugin's
+the editor's frame (`resources/ui/plugin-host-menu.rml`), with Kuhbeat's entries from the string table and the plugin's
 labels as user data; `tests/inserts_ui_tests.cpp` checks it on Windows, also in pseudo mode.
