@@ -2634,8 +2634,15 @@ TEST_CASE("a stereo side takes the restrictions from its own position, not from 
 			[&]
 			{
 				const Json sides = elements(app, window, "#panner-top .panner-side");
-				return channelJson(app, channel).at("pan").get<double>() == 0.0 && surround("width") == 50.0 &&
-					sides.size() == 2;
+				if (channelJson(app, channel).at("pan").get<double>() != 0.0 || surround("width") != 50.0 ||
+					sides.size() != 2)
+					return false;
+				// The window follows what the channel now holds: with the width at 50 the sides sit half as far
+				// apart as the view is wide, not in its corners as the default width 100 puts them.
+				const Json view = element(app, window, "#panner-top").at("box");
+				const int span =
+					std::abs(sides.at(1).at("box").at("x").get<int>() - sides.at(0).at("box").at("x").get<int>());
+				return span < (view.at("width").get<int>() * 3 / 4);
 			}));
 	};
 	setPosition();
