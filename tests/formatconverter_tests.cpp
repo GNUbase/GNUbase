@@ -417,6 +417,62 @@ TEST_CASE("the format converter's settings are saved with the channel", "[integr
 	CHECK(channelOf(client, channel).at("converter").at("centerLevel").get<double>() == Approx(-6.0));
 }
 
+TEST_CASE("the converter's settings and the Channel Panner choice follow a linked group's pan", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const Json surround = run(client, "bus.add", {{"direction", "output"}, {"name", "Surround"}, {"format", "5.1"}});
+	const Json stereo = run(client, "bus.add", {{"direction", "output"}, {"name", "Stereo"}, {"format", "stereo"}});
+	const auto trackOn = [&client](const std::string& format, ObjectId output)
+	{
+		const ObjectId channel = run(client, "track.add", {{"type", "audio"}, {"format", format}})
+									 .at("channel")
+									 .at("id")
+									 .get<ObjectId>();
+		run(client, "channel.set", {{"channel", channel}, {"output", output}});
+		return channel;
+	};
+	const auto converterOf = [&client](ObjectId channel)
+	{ return channelOf(client, channel).value("converter", Json::object()); };
+
+	// Two 5.1 channels into the stereo mix, which play the converter: its settings go with the pan (p. 831).
+	const ObjectId first = trackOn("5.1", stereo.at("bus").at("id").get<ObjectId>());
+	const ObjectId second = trackOn("5.1", stereo.at("bus").at("id").get<ObjectId>());
+	run(client, "linkGroup.add", {{"channels", {first, second}}, {"pan", true}});
+	run(client, "channel.set", {{"channel", first}, {"converter", {{"centerLevel", -6.0}}}});
+	CHECK(converterOf(second).value("centerLevel", 0.0) == Approx(-6.0));
+	// A level moves by as much as the channel's moved.
+	run(client, "channel.set", {{"channel", first}, {"converter", {{"centerLevel", -9.0}}}});
+	CHECK(converterOf(second).value("centerLevel", 0.0) == Approx(-9.0));
+	// The switches and the speaker states the change names come as the channel has them now.
+	run(client, "channel.set", {{"channel", first},
+								   {"converter",
+									   {{"soloSurround", true}, {"inputs", {{"mute", Json::array({"R"})}}}}}});
+	CHECK(converterOf(second).value("soloSurround", false) == true);
+	CHECK(converterOf(second).at("inputs").at("mute") == Json::array({"R"}));
+	// With absolute, the whole setting comes as the channel's is.
+	run(client, "channel.set", {{"channel", first}, {"converter", {{"centerLevel", 0.0}}}, {"absolute", true}});
+	CHECK(converterOf(second).value("centerLevel", 0.0) == Approx(0.0));
+	CHECK(converterOf(second).value("soloSurround", false) == true);
+	// A group that doesn't link the pan leaves the converter alone.
+	const ObjectId third = trackOn("5.1", stereo.at("bus").at("id").get<ObjectId>());
+	run(client, "linkGroup.add", {{"channels", {first, third}}, {"pan", false}});
+	run(client, "channel.set", {{"channel", first}, {"converter", {{"centerLevel", -4.0}}}});
+	CHECK(converterOf(third).value("centerLevel", 0.0) == Approx(0.0));
+
+	// The Channel Panner submenu's choice is part of the pan (pp. 831-833): two stereo channels into the surround
+	// mix, where the converter is the alternative to the surround panner.
+	const ObjectId left = trackOn("stereo", surround.at("bus").at("id").get<ObjectId>());
+	const ObjectId right = trackOn("stereo", surround.at("bus").at("id").get<ObjectId>());
+	run(client, "linkGroup.add", {{"channels", {left, right}}, {"pan", true}});
+	run(client, "channel.set", {{"channel", left}, {"channelPanner", "converter"}});
+	CHECK(channelOf(client, right).value("channelPanner", std::string("panner")) == "converter");
+	CHECK(channelOf(client, third).value("channelPanner", std::string("panner")) == "panner");
+	run(client, "history.undo");
+	CHECK(channelOf(client, right).value("channelPanner", std::string("panner")) == "panner");
+}
+
 namespace
 {
 	namespace fs = std::filesystem;

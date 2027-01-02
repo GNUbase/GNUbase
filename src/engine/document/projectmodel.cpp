@@ -3489,6 +3489,62 @@ namespace gnubase::engine
 			}
 		}
 
+		// The format converter's levels in dB, as its JSON names them, with the ends a linked channel stops at (the
+		// schema's range, p. 834).
+		constexpr double g_minConverterLevel = -144.0;
+		constexpr double g_maxConverterLevel = 12.0;
+		constexpr std::pair<const char*, double FormatConverter::*> g_converterLevels[] = {
+			{"centerLevel", &FormatConverter::centerLevel}, {"lfeLevel", &FormatConverter::lfeLevel},
+			{"surroundLevel", &FormatConverter::surroundLevel}, {"sideLevel", &FormatConverter::sideLevel},
+			{"topLevel", &FormatConverter::topLevel}, {"gain", &FormatConverter::globalGain}};
+
+		// A linked channel's format converter (#188, pp. 831-834): its levels by as much as the channel's moved,
+		// stopping at their ends, or with absolute as the channel's are now; its switches as they are now, and the
+		// solo and mute states of the speaker names the change gives, as the panner's speaker states go.
+		void moveConverterOn(const FormatConverter& before, const FormatConverter& after, FormatConverter& to,
+			const Json& given, bool absolute)
+		{
+			if (!given.is_object())
+				return; // the channel's own read refused it
+			const Json was = formatConverterToJson(before);
+			const Json now = formatConverterToJson(after);
+			Json settings = Json::object();
+			for (const auto& [key, value] : given.items())
+			{
+				if (!now.contains(key))
+					continue;
+				const auto level = std::find_if(std::begin(g_converterLevels), std::end(g_converterLevels),
+					[&key](const auto& each) { return key == each.first; });
+				if (level != std::end(g_converterLevels))
+				{
+					const double moved = now.at(key).get<double>() - was.at(key).get<double>();
+					settings[key] = absolute ? now.at(key).get<double>()
+											 : std::clamp(to.*(level->second) + moved, g_minConverterLevel,
+												   g_maxConverterLevel);
+					continue;
+				}
+				if (key == "inputs" || key == "outputs")
+				{
+					Json states = Json::object();
+					if (value.is_object())
+						for (const auto& [kind, names] : value.items())
+						{
+							Json kept = Json::array();
+							if (names.is_array() && now.at(key).contains(kind))
+								for (const Json& name : names)
+									if (std::find(now.at(key).at(kind).begin(), now.at(key).at(kind).end(), name) !=
+										now.at(key).at(kind).end())
+										kept.push_back(name);
+							states[kind] = std::move(kept);
+						}
+					settings[key] = std::move(states);
+					continue;
+				}
+				settings[key] = now.at(key); // a switch or a solo button, as the channel has it now
+			}
+			to = formatConverterFromJson(settings, to, "converter");
+		}
+
 		// A linked channel's sends: the same changes as the channel's, its levels by as much as the channel's moved,
 		// stopping at their ends, or with absolute as the channel's are now.
 		void setLinkedSends(const Project& project, const Channel& before, const Channel& after, const Json& sends,
@@ -3651,6 +3707,21 @@ namespace gnubase::engine
 					to = trial;
 				}
 			}
+			// The format converter stands in for the panner, so its settings link with the pan, as the panner's do
+			// (p. 831); the Channel Panner submenu's choice is part of the pan too and goes as it is now.
+			if (parameters.contains("converter"))
+				for (const ObjectId other : targets("pan"))
+				{
+					if (project.channels.at(other).format == ChannelFormat::None)
+						continue;
+					Channel& to = follower(other);
+					moveConverterOn(before.sections.converter, channel.sections.converter, to.sections.converter,
+						parameters.at("converter"), absolute);
+				}
+			if (parameters.contains("channelPanner") && channel.channelPanner != before.channelPanner)
+				for (const ObjectId other : targets("pan"))
+					if (project.channels.at(other).format != ChannelFormat::None)
+						follower(other).channelPanner = channel.channelPanner;
 			// The cue sends, which no group links: Q-Link only. Levels and pans by as much as they moved, the switches
 			// as they are now.
 			for (const Json& item : parameters.value("cueSends", Json::array()))
