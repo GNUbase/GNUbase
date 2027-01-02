@@ -230,6 +230,7 @@ namespace gnubase::engine
 						Bus child = bus;
 						child.id = m_to.newId();
 						child.parent = parent->second;
+						child.stripSideChain.clear(); // its sources are the other project's channels
 						child.volume = std::clamp(child.volume, g_minChannelVolume, m_to.maxVolume);
 						m_busses[bus.id] = child.id;
 						m_to.busses.push_back(std::move(child));
@@ -244,7 +245,9 @@ namespace gnubase::engine
 					channel.inputChannel = singleInputChannel(m_to, channel);
 					channel.output = destination(original.output, false);
 					channel.directRouting.sideChainInputs[0] =
-						isSideChainDestination(m_to, channel.output) ? original.directRouting.sideChainInputs[0] : 0;
+						isSideChainDestination(m_to, channel.output, original.directRouting.sideChainInputs[0])
+						? original.directRouting.sideChainInputs[0]
+						: 0;
 					for (ObjectId& direct : channel.directRouting.destinations)
 						direct = destination(direct, false);
 					for (Send& send : channel.sends)
@@ -252,10 +255,11 @@ namespace gnubase::engine
 					if (channel.format != ChannelFormat::None)
 					{
 						// The project's track of that name may host no plugin with a side-chain input (#74).
-						dropDestinations(channel, [this](ObjectId id) { return !isOutputDestination(m_to, id); });
+						dropDestinations(channel,
+							[this](ObjectId id, uint32_t input) { return !isOutputDestination(m_to, id, input); });
 						if (channel.output == 0 && original.output != 0)
 							channel.output = mainMix(m_to);
-						if (!isSideChainDestination(m_to, channel.output))
+						if (!isSideChainDestination(m_to, channel.output, channel.directRouting.sideChainInputs[0]))
 							channel.directRouting.sideChainInputs[0] = 0;
 						while (const std::optional<DirectRoutingRepeat> repeat = directRoutingRepeat(channel))
 							channel.directRouting.destinations[repeat->slot - 2] = 0;

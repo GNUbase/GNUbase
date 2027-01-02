@@ -159,6 +159,7 @@ namespace gnubase::ui
 		// control panels, and send a control's change (channel.set midiInserts and midiSends).
 		void showMidiEffects(const std::string& section, const engine::Json& rack);
 		void changeMidiEffect(const std::string& control, const Rml::Event& event);
+		void dropOnEffect(Rml::Event& event);
 		// A MIDI effect parameter's context menu (p. 1009): what its Add to Quick Controls items add.
 		void setMidiParameterMenu(const Rml::Element& target);
 		// Assign to Modulator (reference manual p. 1072) in the context menu of the control pressed.
@@ -288,7 +289,8 @@ namespace gnubase::ui
 		const std::string m_stepOwner; // begins the whats of its steps (EngineBinding::stepOwner)
 		ControllerNames m_names;       // the names of MIDI controllers, which Note Expression shows (#1870)
 		Rml::ObserverPtr<Rml::Element> m_root;
-		const std::string m_arrangerDrop; // custom event name, constructed before teardown removes the listener
+		const std::string m_arrangerDrop; // custom event names, constructed before teardown removes the listener
+		const std::string m_chordDrop;
 		std::function<void(uint64_t track)> m_editChannel;
 		std::function<void(uint64_t channel)> m_openPanner;
 		std::function<void(uint64_t track)> m_setupArticulations;

@@ -654,7 +654,7 @@ TEST_CASE("the strip's limiter delays only while its look-ahead counts in the ch
 		value(StripParameter::LimiterOn, on ? 1.0 : 0.0);
 		std::vector<float> audio = input;
 		float* const channels[1] = {audio.data()};
-		sections.processPost(events, counts, channels, 1, frames);
+		sections.processPost(events, counts, g_stripOrder, channels, 1, frames);
 		CHECK(sections.latency(counts) == (counts ? lookAhead : 0));
 		return audio;
 	};

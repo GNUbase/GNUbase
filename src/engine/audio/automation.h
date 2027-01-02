@@ -177,15 +177,19 @@ namespace gnubase::engine
 	// is applied (#71): the path latency up to the processor that takes the lane's events.
 	struct AutomationDelays
 	{
-		uint32_t frames = 0; // of the block, for which the others are looked up; needed while any of them isn't 0
-		uint32_t pre = 0;    // the strip's pre section
-		uint32_t strip = 0;  // its other sections
-		uint32_t fader = 0;  // the fader, the panner, the mute and the sends
+		uint32_t frames = 0;  // of the block, for which the others are looked up; needed while any of them isn't 0
+		uint32_t pre = 0;     // the strip's pre section
+		uint32_t strip = 0;   // its other sections, the strip's modules
+		uint32_t limiter = 0; // what the limiter's look-ahead adds for the modules after it in order
+		StripOrder order = g_stripOrder;
+		uint32_t fader = 0;                       // the fader, the panner, the mute and the sends
 		std::array<uint32_t, g_maxSlots> slots{}; // the plugins in the slots, by the slot's index in the program
 		uint32_t instrument = 0; // the instrument's input, also for the MIDI events its track plays into it
 
 		// The delay of a lane, on a plugin lane that of the slot at index slot.
 		uint32_t of(const PlayedLane& lane, size_t slot) const noexcept;
+		// That of a section parameter (StripParameter) but the surround panner's.
+		uint32_t section(uint32_t parameter) const noexcept;
 		bool operator==(const AutomationDelays& other) const noexcept; // but for frames
 	};
 
@@ -887,6 +891,10 @@ namespace gnubase::engine
 		void resetMidi() noexcept override;
 		// Command thread, after prepare: what the sections before the fader add to latency.
 		uint32_t sectionsLatency() const;
+		// Command thread, before the graph compiles: the order of the strip's modules, and that a node of their own
+		// before the slots (ModulesStrip) plays them instead of this one, which has the fader.
+		void setOrder(const StripOrder& order) { m_order = order; }
+		void leaveModules() { m_modules = false; }
 		bool readyAhead(const graph::TransportBlock& transport) const noexcept override
 		{
 			return !m_source || m_source->readyAhead(transport);
@@ -949,6 +957,8 @@ namespace gnubase::engine
 		bool m_silent = false;
 		StripPart m_part = StripPart::Whole;
 		bool m_lookAhead = false;
+		StripOrder m_order = g_stripOrder;
+		bool m_modules = true;
 		std::vector<const graph::Processor*> m_plugins; // the source and the slots' plugins
 		std::vector<const void*> m_processors;          // the same, for AutomationPlayer::play
 		std::vector<ObjectId> m_slots;                  // the slots' ids
@@ -1142,8 +1152,11 @@ namespace gnubase::engine
 		void process(const graph::ProcessContext& context) noexcept override;
 		uint32_t latency() const override
 		{
-			return m_part == StripPart::Source ? 0 : m_state->sections.latency(m_lookAhead);
+			return m_part == StripPart::Source || !m_modules ? 0 : m_state->sections.latency(m_lookAhead);
 		}
+		// As ChannelStrip's.
+		void setOrder(const StripOrder& order) { m_order = order; }
+		void leaveModules() { m_modules = false; }
 		// Command thread, once the graph compiled and before it plays: how late the audio reaches the bus's
 		// sections, slots and direct routing switches, by which their automation follows the transport.
 		void delayAutomation(const AutomationDelays& delays) { m_delays = delays; }
@@ -1165,6 +1178,8 @@ namespace gnubase::engine
 	private:
 		std::shared_ptr<ChannelState> m_state;
 		bool m_lookAhead = false;
+		StripOrder m_order = g_stripOrder;
+		bool m_modules = true;
 		AutomationDelays m_delays; // see delayAutomation
 		MeterPosition m_meterPosition = MeterPosition::PostPanner;
 		StripPart m_part = StripPart::Whole;
@@ -1176,6 +1191,35 @@ namespace gnubase::engine
 		uint32_t m_smoothing = 0;
 		std::shared_ptr<PreFaderTap> m_switches; // see tapSwitches; none without automated switches
 		bool m_chaseSwitches = true;             // until the first block, whose tap needs the switches' values
+	};
+
+	// The processor of a channel's or bus's strip modules while they come before its insert slots
+	// (graph::NodeKind::StripModules), after the node that plays its automation.
+	class ModulesStrip : public graph::Processor
+	{
+	public:
+		ModulesStrip(std::shared_ptr<ChannelState> state, bool lookAhead, const StripOrder& order)
+			: m_state(std::move(state)), m_lookAhead(lookAhead), m_order(order)
+		{
+		}
+
+		void process(const graph::ProcessContext& context) noexcept override
+		{
+			m_state->sections.processPost(m_state->faderEvents, m_lookAhead, m_order, context.audio, context.channels,
+				context.frames, context.meters, context.sideChain, context.sideChainCount);
+		}
+		uint32_t latency() const override { return m_state->sections.latency(m_lookAhead); }
+
+	protected:
+		void prepare(double sampleRate, uint32_t maxFrames) override
+		{
+			m_state->sections.prepare(sampleRate, maxFrames);
+		}
+
+	private:
+		std::shared_ptr<ChannelState> m_state;
+		bool m_lookAhead;
+		StripOrder m_order;
 	};
 
 	// The processor of a channel's listen node (graph::NodeKind::Listen): it glides the channel's output over a block

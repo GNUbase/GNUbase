@@ -674,8 +674,14 @@ namespace gnubase::engine
 		return chainOf<ConstInsertChain>(project, owner);
 	}
 
-	bool isSideChainDestination(const Project& project, ObjectId destination)
+	bool isSideChainDestination(const Project& project, ObjectId destination, uint32_t sideChainInput)
 	{
+		if (sideChainInput >= g_stripSideChainInput)
+		{
+			const auto channel = project.channels.find(destination);
+			return channel != project.channels.end() && channel->second.format != ChannelFormat::None &&
+				sideChainInput - g_stripSideChainInput < g_stripSideChains.size();
+		}
 		if (const auto slot = project.slots.find(destination); slot != project.slots.end())
 			return !isBus(project, slot->second.channel);
 		const auto found = project.channels.find(destination);
@@ -684,9 +690,9 @@ namespace gnubase::engine
 			hostsInstrument(project.trackById.at(found->second.track).type);
 	}
 
-	bool isRouteDestination(const Project& project, ObjectId destination)
+	bool isRouteDestination(const Project& project, ObjectId destination, uint32_t sideChainInput)
 	{
-		return isSendDestination(project, destination) || isSideChainDestination(project, destination);
+		return isSendDestination(project, destination) || isSideChainDestination(project, destination, sideChainInput);
 	}
 
 	ObjectId routedObject(const Project& project, ObjectId destination)
@@ -729,7 +735,7 @@ namespace gnubase::engine
 		return channel.inputChannel;
 	}
 
-	bool isOutputDestination(const Project& project, ObjectId output)
+	bool isOutputDestination(const Project& project, ObjectId output, uint32_t sideChainInput)
 	{
 		if (output == 0)
 			return false;
@@ -737,7 +743,7 @@ namespace gnubase::engine
 			project.busses.begin(), project.busses.end(), [output](const Bus& each) { return each.id == output; });
 		if (bus != project.busses.end())
 			return bus->direction == BusDirection::Output;
-		return isRouteDestination(project, output);
+		return isRouteDestination(project, output, sideChainInput);
 	}
 
 	void normalizeDirectRouting(DirectRouting& routing)
@@ -748,12 +754,12 @@ namespace gnubase::engine
 			routing.actives = static_cast<uint8_t>(routing.actives & static_cast<uint8_t>(-routing.actives));
 	}
 
-	bool dropDestinations(Channel& channel, const std::function<bool(ObjectId)>& gone)
+	bool dropDestinations(Channel& channel, const std::function<bool(ObjectId, uint32_t)>& gone)
 	{
 		bool dropped = false;
 		const auto drop = [&](ObjectId& destination, uint32_t& sideChainInput)
 		{
-			if (destination != 0 && !gone(destination))
+			if (destination != 0 && !gone(destination, sideChainInput))
 				return false;
 			sideChainInput = 0;
 			if (std::exchange(destination, 0) == 0)
@@ -906,6 +912,10 @@ namespace gnubase::engine
 						else
 							add(m_playsInto[bus.parent], bus.id);
 					}
+				for (const Bus& bus : project.busses) // and the sources of its strip (#3370)
+					for (const SideChainSource& source : bus.stripSideChain)
+						if (source.channel != 0)
+							add(m_playsInto[source.channel], bus.id);
 				// A side-chain source's channel feeds the slot it is a source of (#74).
 				for (const auto& [slotId, slot] : project.slots)
 					for (const SideChainSource& source : slot.sideChain)

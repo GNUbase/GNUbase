@@ -972,6 +972,22 @@ namespace gnubase::engine
 			routing.actives = routing.actives == 0 ? 1 : static_cast<uint8_t>(routing.actives & -routing.actives);
 	}
 
+	namespace
+	{
+		// The side-chain sources of a strip or an instrument under a key, which JSON has only if there are any.
+		void addSideChain(Json& json, const char* key, const std::vector<SideChainSource>& sources)
+		{
+			for (const SideChainSource& source : sources)
+			{
+				Json item = {{"input", source.input}, {"channel", source.channel}, {"level", source.level},
+					{"preFader", source.preFader}};
+				if (!source.enabled)
+					item["enabled"] = false;
+				json[key].push_back(std::move(item));
+			}
+		}
+	}
+
 	Json toJson(const Bus& bus)
 	{
 		Json speakerNames = Json::array(); // "L", "R" and so on, by channel
@@ -982,6 +998,7 @@ namespace gnubase::engine
 			{"ports", bus.ports}, {"parent", bus.parent}, {"parentChannels", bus.parentChannels},
 			{"mainMix", bus.mainMix}, {"volume", bus.volume}, {"writeAutomation", bus.writeAutomation}};
 		json.update(toJson(bus.sections, true));
+		addSideChain(json, "stripSideChain", bus.stripSideChain);
 		if (bus.parent == 0)
 		{
 			json["slots"] = bus.slots;
@@ -1045,7 +1062,7 @@ namespace gnubase::engine
 		if (track.frozen)
 			json["frozen"] = {{"path", track.frozen->path}, {"sampleRate", track.frozen->sampleRate},
 				{"channels", track.frozen->channels}, {"length", track.frozen->length},
-				{"inserts", track.frozen->inserts}};
+				{"inserts", track.frozen->inserts}, {"strip", track.frozen->strip}};
 		if (track.type == TrackType::Ruler)
 		{
 			json["timeFormat"] = track.timeFormat;
@@ -1083,7 +1100,8 @@ namespace gnubase::engine
 	uint32_t sideChainInputFromJson(const Json& route)
 	{
 		const auto input = route.value("sideChainInput", uint32_t{0}); // files from before it had only the first
-		return input < g_maxSideChainInputs ? input : 0;
+		const bool strip = input >= g_stripSideChainInput && input - g_stripSideChainInput < g_stripSideChains.size();
+		return input < g_maxSideChainInputs || strip ? input : 0;
 	}
 
 	Json toJson(const CueMix& cue)
@@ -1179,16 +1197,8 @@ namespace gnubase::engine
 		json["pads"] = std::move(pads);
 		if (channel.instrumentSideChainEnabled.has_value())
 			json["instrumentSideChainEnabled"] = *channel.instrumentSideChainEnabled;
-		for (const auto& [key, sources] : {std::pair{"instrumentSideChain", &channel.instrumentSideChain},
-				 {"stripSideChain", &channel.stripSideChain}})
-			for (const SideChainSource& source : *sources)
-			{
-				Json item = {{"input", source.input}, {"channel", source.channel}, {"level", source.level},
-					{"preFader", source.preFader}};
-				if (!source.enabled)
-					item["enabled"] = false;
-				json[key].push_back(std::move(item));
-			}
+		addSideChain(json, "instrumentSideChain", channel.instrumentSideChain);
+		addSideChain(json, "stripSideChain", channel.stripSideChain);
 		if (channel.instrumentOutput.channel != 0)
 			json["instrumentOutput"] = {
 				{"channel", channel.instrumentOutput.channel}, {"output", channel.instrumentOutput.output}};
@@ -3223,6 +3233,11 @@ namespace gnubase::engine
 			else
 				given = value;
 		}
+		Json order = Json::array();
+		for (const StripPlace place : sections.stripOrder)
+			order.push_back(g_stripPlaces.at(static_cast<size_t>(place)));
+		json["strip"]["order"] = std::move(order);
+		json["strip"]["preInserts"] = sections.stripPreInserts;
 		if (!bus)
 		{
 			for (const SurroundField& field : g_surroundFields)
@@ -3517,6 +3532,25 @@ namespace gnubase::engine
 		read(limiter, "release", l.release, 1.0, 1000.0, "strip.limiter");
 		for (const StripField& field : g_stripFields)
 			read(section(strip, field.module, std::string("strip.") + field.module), field, sections.modules);
+		read(strip, "preInserts", sections.stripPreInserts, "strip");
+		if (strip.contains("order"))
+		{
+			const Json& order = strip.at("order");
+			std::set<size_t> places;
+			if (order.is_array() && order.size() == g_stripPlaces.size())
+				for (size_t i = 0; i < order.size(); ++i)
+				{
+					const auto place = static_cast<size_t>(
+						std::find(g_stripPlaces.begin(), g_stripPlaces.end(), order[i]) - g_stripPlaces.begin());
+					if (place == g_stripPlaces.size())
+						break;
+					places.insert(place);
+					sections.stripOrder.at(i) = static_cast<StripPlace>(place);
+				}
+			if (places.size() != g_stripPlaces.size())
+				throw std::invalid_argument(
+					"strip.order must have gate, compressor, equalizer, tools, saturation and limiter, each once");
+		}
 		const Json surround = section(json, "surround", "surround");
 		for (const SurroundField& field : g_surroundFields)
 			if (const processors::ParameterInfo* info = findStripParameter(static_cast<uint32_t>(field.id)))
@@ -3644,6 +3678,9 @@ namespace gnubase::engine
 						: Json(slot.parameters[i]);
 				}
 			slots.push_back({{"effect", slot.effect}, {"on", slot.on}, {"parameters", std::move(parameters)}});
+			for (const midi::KeyChord& chord : slot.chords) // none: no chords entry
+				slots.back()["chords"].push_back(
+					{{"key", chord.key}, {"chord", chord.chord}, {"pitches", chord.pitches}});
 			if (sends)
 				slots.back()["output"] = slot.port.empty() ? Json(slot.output) : Json(slot.port);
 		}
@@ -3653,6 +3690,41 @@ namespace gnubase::engine
 		else
 			json["divider"] = rack.divider;
 		return json;
+	}
+
+	namespace
+	{
+		// The chord generator's chords of single keys, in the order of the keys, one a key: the last given.
+		std::vector<midi::KeyChord> keyChordsFromJson(
+			const Json& json, const std::string& effect, const std::string& name)
+		{
+			if (!json.is_array())
+				throw std::invalid_argument(name + " must be an array");
+			if (!json.empty() && effect != "chordGenerator")
+				throw std::invalid_argument(name + ": only the chord generator has chords");
+			const auto isNote = [](const Json& value)
+			{ return value.is_number_integer() && value.get<int64_t>() >= 0 && value.get<int64_t>() <= 127; };
+			std::map<uint8_t, midi::KeyChord> chords;
+			for (const Json& item : json)
+			{
+				if (!item.is_object() || !item.contains("key") || !isNote(item.at("key")) ||
+					!item.value("chord", Json(std::string())).is_string() || !item.contains("pitches") ||
+					!item.at("pitches").is_array() || item.at("pitches").empty() ||
+					!std::all_of(item.at("pitches").begin(), item.at("pitches").end(), isNote))
+					throw std::invalid_argument(
+						name + " must have a key (0 to 127), pitches (MIDI notes) and a name as chord each");
+				midi::KeyChord chord;
+				chord.key = item.at("key").get<uint8_t>();
+				chord.chord = item.value("chord", std::string());
+				chord.pitches = item.at("pitches").get<std::vector<int>>();
+				chords[chord.key] = std::move(chord);
+			}
+			std::vector<midi::KeyChord> result;
+			result.reserve(chords.size());
+			for (auto& [key, chord] : chords)
+				result.push_back(std::move(chord));
+			return result;
+		}
 	}
 
 	midi::EffectRack effectRackFromJson(const Json& json, const midi::EffectRack& fallback, bool sends)
@@ -3725,12 +3797,15 @@ namespace gnubase::engine
 						slot.port.clear();
 					}
 					slot.effect = id;
+					slot.chords.clear();
 					slot.parameters.clear();
 					if (info != nullptr)
 						for (const processors::ParameterInfo& parameter : info->parameters)
 							slot.parameters.push_back(parameter.defaultValue);
 				}
 			}
+			if (given.contains("chords"))
+				slot.chords = keyChordsFromJson(given.at("chords"), slot.effect, name + ".chords");
 			if (!given.contains("parameters"))
 				continue;
 			const Json& parameters = given.at("parameters");
@@ -3844,6 +3919,25 @@ namespace gnubase::engine
 		// audio.
 		void cleanSideChainSources(Project& project, std::vector<std::string>* warnings)
 		{
+			const auto clean =
+				[&](ObjectId owner, const std::string& name, std::vector<SideChainSource>& sources, uint32_t inputs)
+			{
+				sources.erase(std::remove_if(sources.begin(), sources.end(),
+								  [&project, owner, inputs](const SideChainSource& source)
+								  {
+									  const auto found = project.channels.find(source.channel);
+									  return source.input >= inputs || found == project.channels.end() ||
+										  found->second.format == ChannelFormat::None ||
+										  routingLoops(project, source.channel, owner);
+								  }),
+					sources.end());
+				for (SideChainSource& source : sources)
+					source.level = levelFromJson(source.level, project.maxVolume,
+						name + " " + std::to_string(owner) + " side-chain level", warnings);
+			};
+			constexpr auto stripInputs = static_cast<uint32_t>(g_stripSideChains.size());
+			for (Bus& bus : project.busses)
+				clean(bus.id, "bus", bus.stripSideChain, stripInputs);
 			for (auto& [id, channel] : project.channels)
 			{
 				if (channel.instrument.empty() || processors::findBuiltin(channel.instrument) != nullptr ||
@@ -3851,24 +3945,8 @@ namespace gnubase::engine
 					channel.clearInstrumentSideChain();
 				if (channel.format == ChannelFormat::None)
 					channel.stripSideChain.clear();
-				const ObjectId channelId = id;
-				const auto clean = [&](std::vector<SideChainSource>& sources, uint32_t inputs)
-				{
-					sources.erase(std::remove_if(sources.begin(), sources.end(),
-									  [&project, channelId, inputs](const SideChainSource& source)
-									  {
-										  const auto found = project.channels.find(source.channel);
-										  return source.input >= inputs || found == project.channels.end() ||
-											  found->second.format == ChannelFormat::None ||
-											  routingLoops(project, source.channel, channelId);
-									  }),
-						sources.end());
-					for (SideChainSource& source : sources)
-						source.level = levelFromJson(source.level, project.maxVolume,
-							"channel " + std::to_string(channelId) + " side-chain level", warnings);
-				};
-				clean(channel.instrumentSideChain, g_maxSideChainInputs);
-				clean(channel.stripSideChain, static_cast<uint32_t>(g_stripSideChains.size()));
+				clean(id, "channel", channel.instrumentSideChain, g_maxSideChainInputs);
+				clean(id, "channel", channel.stripSideChain, stripInputs);
 			}
 		}
 
@@ -3879,12 +3957,13 @@ namespace gnubase::engine
 			{
 				const bool audio = channel.format != ChannelFormat::None;
 				for (Send& send : channel.sends)
-					if (!audio || !isSideChainDestination(project, send.destination))
+					if (!audio || !isSideChainDestination(project, send.destination, send.sideChainInput))
 						send.sideChainInput = 0;
 				DirectRouting& routing = channel.directRouting;
 				for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
 					if (!audio ||
-						!isSideChainDestination(project, slot == 0 ? channel.output : routing.destinations[slot - 1]))
+						!isSideChainDestination(project, slot == 0 ? channel.output : routing.destinations[slot - 1],
+							routing.sideChainInputs[slot]))
 						routing.sideChainInputs[slot] = 0;
 			}
 		}
@@ -3897,13 +3976,14 @@ namespace gnubase::engine
 			// plugin's side-chain input (#74).
 			for (auto& [id, channel] : project.channels)
 			{
-				if (channel.format != ChannelFormat::None && !isOutputDestination(project, channel.output))
+				const uint32_t input = channel.directRouting.sideChainInputs[0];
+				if (channel.format != ChannelFormat::None && !isOutputDestination(project, channel.output, input))
 					channel.output = 0;
 				const auto child = std::find_if(project.busses.begin(), project.busses.end(),
 					[output = channel.output](const Bus& bus) { return bus.id == output; });
 				const bool mapped = child != project.busses.end() && project.channels.count(child->parent) != 0;
 				const bool sideChain =
-					channel.format != ChannelFormat::None && isSideChainDestination(project, channel.output);
+					channel.format != ChannelFormat::None && isSideChainDestination(project, channel.output, input);
 				if ((mapped || sideChain) && routingLoops(project, id, channel.output))
 					channel.output = 0;
 			}
@@ -3921,7 +4001,8 @@ namespace gnubase::engine
 				for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
 				{
 					ObjectId& destination = channel.directRouting.destinations[slot - 1];
-					if (destination != 0 && !isOutputDestination(project, destination))
+					if (destination != 0 &&
+						!isOutputDestination(project, destination, channel.directRouting.sideChainInputs[slot]))
 						destination = 0;
 					if (destination == 0 || routingLoops(project, id, destination))
 					{
@@ -4061,7 +4142,8 @@ namespace gnubase::engine
 			{
 				track.frozen = Freeze{frozen.at("path").get<std::string>(), frozen.at("sampleRate").get<double>(),
 					frozen.at("channels").get<int>(), frozen.at("length").get<time::Samples>(),
-					frozen.value("inserts", true)}; // and before #760 with them
+					frozen.value("inserts", true), // and before #760 with them
+					frozen.value("strip", false)};
 				if ((track.type != TrackType::Audio && !hostsInstrument(track.type)) ||
 					(!track.frozen->inserts && !hostsInstrument(track.type)) || !(track.frozen->sampleRate > 0.0) ||
 					track.frozen->channels < 1 || track.frozen->length < 0)
@@ -4181,6 +4263,9 @@ namespace gnubase::engine
 						"bus " + item.at("id").dump() + " volume", warnings),
 					sectionsFromJson(item)});
 				project.busses.back().writeAutomation = item.value("writeAutomation", false);
+				if (item.contains("stripSideChain"))
+					project.busses.back().stripSideChain = sideChainFromJson(
+						item.at("stripSideChain"), "bus " + std::to_string(project.busses.back().id), "stripSideChain");
 				if (item.contains("directRouting"))
 					changeHardwareRouting(project.busses.back(), item.at("directRouting"));
 				if (const InsertChain chain = insertChain(project, project.busses.back().id)) // none before #2911
@@ -4433,6 +4518,40 @@ namespace gnubase::engine
 					channel.decoderSideChain = 0;
 			}
 		}
+
+		// The modules of a project's input transformer, its own or a track's. A module whose rules can't be read, such
+		// as ones that transpose to a scale that the user has removed or renamed or that only another computer has, is
+		// left out with a warning, so that the project keeps everything else.
+		midi::InputTransformerModules readInputTransformerModules(
+			Json json, const std::string& name, std::vector<std::string>* warnings)
+		{
+			if (json.is_array())
+				for (Json& module : json)
+					try
+					{
+						midi::inputTransformerModulesFromJson(Json::array({module}), {});
+					}
+					catch (const std::invalid_argument& error)
+					{
+						module = Json::object();
+						if (warnings != nullptr)
+							warnings->push_back(
+								name + ": an input transformer module was left out: " + std::string(error.what()));
+					}
+			return midi::inputTransformerModulesFromJson(json, {});
+		}
+
+		midi::InputTransformer readInputTransformer(
+			Json json, const std::string& name, std::vector<std::string>* warnings)
+		{
+			midi::InputTransformerModules modules;
+			if (json.is_object() && json.contains("modules"))
+			{
+				modules = readInputTransformerModules(json.at("modules"), name, warnings);
+				json.erase("modules");
+			}
+			return midi::inputTransformerFromJson(json, {midi::InputTransformerMode::Off, modules});
+		}
 	}
 
 	Project projectFromJson(const Json& json, std::vector<std::string>* warnings)
@@ -4463,7 +4582,7 @@ namespace gnubase::engine
 		project.autoFades = autoFadesFromJson(json.value("autoFades", Json::object()));
 		// Files from before #178 have no project input transformer.
 		if (json.contains("inputTransformer"))
-			project.inputTransformer = midi::inputTransformerModulesFromJson(json.at("inputTransformer"), {});
+			project.inputTransformer = readInputTransformerModules(json.at("inputTransformer"), "project", warnings);
 		// Files from before pan laws and maximum volumes have the defaults.
 		const std::string panLaw = json.value("panLaw", panLawName(PanLaw::Minus3));
 		if (const std::optional<PanLaw> law = panLawFromName(panLaw))
@@ -4654,7 +4773,7 @@ namespace gnubase::engine
 			}
 			// Files from before #178 have no input transformers.
 			if (midi && item.contains("inputTransformer"))
-				channel.inputTransformer = midi::inputTransformerFromJson(item.at("inputTransformer"), {});
+				channel.inputTransformer = readInputTransformer(item.at("inputTransformer"), name, warnings);
 			// Files from before #108 have no sends; destinations are checked once every channel is there.
 			const Json sends =
 				channel.format != ChannelFormat::None ? item.value("sends", Json::array()) : Json::array();
@@ -4749,7 +4868,8 @@ namespace gnubase::engine
 			for (Send& send : channel.sends)
 			{
 				const ObjectId destination = std::exchange(send.destination, 0);
-				if (isRouteDestination(project, destination) && !routingLoops(project, id, destination))
+				if (isRouteDestination(project, destination, send.sideChainInput) &&
+					!routingLoops(project, id, destination))
 					send.destination = destination;
 			}
 		cleanDirectRouting(project, warnings);

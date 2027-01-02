@@ -254,25 +254,63 @@ namespace gnubase::engine::midi::mackie
 			return items;
 		}
 
+		// The parameters of a strip module: those of the type that plays, the type itself always on the same V-pot,
+		// which is the one behind the settings that the first type always had, and its side-chain switch last. Their
+		// names are without the module's.
+		std::vector<Cell> moduleParameters(const ProjectModel& model, const Item& item)
+		{
+			using P = StripParameter;
+			const std::vector<ControlledParameter> parameters = model.controlledParameters(item.channel);
+			const auto isType = [](uint32_t id) { return id == P::CompressorType || id == P::LimiterType; };
+			const auto isSideChain = [](uint32_t id) { return id == P::GateSideChain || id == P::CompressorSideChain; };
+			std::vector<Cell> cells;
+			std::optional<Cell> type;
+			std::optional<Cell> sideChain;
+			long plays = 0;
+			for (const ControlledParameter& parameter : parameters)
+				if (parameter.target.type == AutomationTargetType::Strip && isType(parameter.target.parameter) &&
+					stripModuleOn(parameter.target.parameter) == item.section)
+					plays = std::lround(parameter.value);
+			for (const ControlledParameter& parameter : parameters)
+			{
+				const uint32_t id = parameter.target.parameter;
+				if (parameter.target.type != AutomationTargetType::Strip || id < P::GateOn || isSurroundPan(id) ||
+					id == item.section || stripModuleOn(id) != item.section)
+					continue;
+				if (const int of = stripParameterType(id); of >= 0 && of != plays)
+					continue;
+				std::string name = parameter.name;
+				for (const std::string module : {"Gate ", "Compressor ", "Limiter ", "Maximizer "})
+					if (const size_t found = name.find(module); found != std::string::npos)
+						name = name.substr(found + module.size());
+				Cell cell = parameterCell(item.channel, parameter, std::move(name));
+				if (isType(id))
+					type = std::move(cell);
+				else if (isSideChain(id))
+					sideChain = std::move(cell);
+				else
+					cells.push_back(std::move(cell));
+			}
+			const size_t typePlace = item.section == P::CompressorOn ? 5 : 2;
+			if (type)
+				cells.insert(cells.begin() + static_cast<std::ptrdiff_t>(std::min(typePlace, cells.size())), *type);
+			if (sideChain)
+				cells.push_back(*sideChain);
+			return cells;
+		}
+
 		// The parameters of an item, with their short names.
 		std::vector<Cell> parametersOf(const ProjectModel& model, const Item& item)
 		{
+			if (item.section != 0)
+				return moduleParameters(model, item);
 			std::vector<Cell> cells;
 			for (const ControlledParameter& parameter : model.controlledParameters(item.channel))
 			{
 				const AutomationTarget& target = parameter.target;
-				if (item.section != 0)
-				{
-					if (target.type == AutomationTargetType::Strip && target.parameter > item.section &&
-						target.parameter < item.section + 10)
-						cells.push_back(parameterCell(
-							item.channel, parameter, parameter.name.substr(parameter.name.find(' ') + 1)));
-				}
-				else if (item.slot != 0 ? target.type == AutomationTargetType::Plugin && target.slot == item.slot
-										: target.type == AutomationTargetType::Instrument)
-				{
+				if (item.slot != 0 ? target.type == AutomationTargetType::Plugin && target.slot == item.slot
+								   : target.type == AutomationTargetType::Instrument)
 					cells.push_back(parameterCell(item.channel, parameter, parameter.name));
-				}
 			}
 			return cells;
 		}

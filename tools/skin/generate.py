@@ -706,6 +706,11 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         s = item["slice"]
         return f"svg-ninepatch({item['file']}, {s['top']} {s['right']} {s['bottom']} {s['left']})"
 
+    # An indicator that isn't lit: the border's color, or that dimmed toward the background where the border stands out
+    # from the background more than the red does (high contrast's white), so that it never looks lit
+    unlit = c["border"]
+    if abs(luminance(unlit) - luminance(c["background"])) >= abs(luminance(c["danger"]) - luminance(c["background"])):
+        unlit = mix(unlit, c["background"], .75)
     rules = [
         ("body", {"background-color": c["background"], "color": c["text"], "font-family": fonts["ui"],
                   "font-size": f"{sizes['body']}dp"}),
@@ -1165,13 +1170,18 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".mixer-drop-line", {"background-color": c["success"]}),
         (".mixer-channel-name.colored", {"color": "#ffffff", "border-radius": f"{RADII['small']}dp"}),
         (".mixer-channel-name.colored.bright", {"color": "#000000"}),
-        # An input or output channel's clipping indicator (reference manual p. 468): dark, red once it clipped. Unlit
-        # it takes the border's color, or that dimmed toward the background where the border stands out from the
-        # background more than the red does (high contrast's white), so that the unlit indicator never looks lit
-        (".mixer-clip, .track-clip", {"background-color": c["border"] if abs(luminance(c["border"]) - luminance(c["background"]))
-                         < abs(luminance(c["danger"]) - luminance(c["background"]))
-                         else mix(c["border"], c["background"], .75)}),
+        # An input or output channel's clipping indicator (reference manual p. 468): dark, red once it clipped
+        (".mixer-clip, .track-clip", {"background-color": unlit}),
         (".mixer-clip.clipped, .track-clip.clipped", {"background-color": c["danger"]}),
+        # The grips that move the strip's modules, and the line where a drag drops one
+        (".strip-module-grip", {"background-color": c["border"]}),
+        (".strip-module-grip:hover", {"background-color": c["textMuted"]}),
+        (".strip-module-line", {"background-color": c["success"]}),
+        # The noise gate's state LED (p. 482): green while it is open, red while it is closed, else yellow
+        (".strip-gate-state", {"background-color": unlit, "border-radius": "4dp"}),
+        (".strip-gate-state.open", {"background-color": c["success"]}),
+        (".strip-gate-state.between", {"background-color": c["warning"]}),
+        (".strip-gate-state.closed", {"background-color": c["danger"]}),
         # The strip modules' gain reduction bars, and the equalizer's curve display (docs/features/widgets.md): what
         # sounds in the accent, a bypassed equalizer's curve and points in the muted color
         (".mixer-reduction", {"background-color": c["background"]}),
@@ -1191,6 +1201,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                                  "font-size": f"{sizes['tiny']}dp"}),
         ("eqdisplay .eq-point:hover", {"background-color": c["text"]}),
         ("eqdisplay .eq-point.bypassed", {"background-color": c["textMuted"]}),
+        ("eqdisplay .eq-readout", {"color": c["text"], "font-size": f"{sizes['micro']}dp"}),
         ("eqdisplay .eq-frequency, eqdisplay .eq-gain", {"color": c["textMuted"], "font-size": f"{sizes['micro']}dp"}),
         # The panner's views (#188, docs/features/surround.md): the room's outline in the border color, the overview
         # lines and the position a source outside the room plays at in the muted color, the position handle in the

@@ -7081,6 +7081,54 @@ TEST_CASE("bus strip sections send bus.set and follow engine values", "[ui]")
 	CHECK(channelJson(app, audio.channel) == unchanged);
 }
 
+TEST_CASE("the Side-Chain Routing panel sets up a bus's strip", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added source = addTrack(app, "audio", "Kick");
+	const uint64_t output = bus(app, "output");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 3; }));
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [setup-section=strip]");
+	app.ui().key(window, "Escape");
+	const std::string header = strip(output) + " .mixer-strip-header[strip-channel]";
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, window, header);
+			return found.size() == 1 && found.at(0).value("visible", false);
+		}));
+	app.ui().click(window, {header, 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	const std::string item = "#mixer-chain-menu.open .strip-sidechain-routing";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, item).size() == 1; }));
+	click(app, window, item);
+
+	const std::string dialog = "#sidechain-routing-dialog";
+	const std::string input = dialog + " #sidechain-input";
+	REQUIRE(app.waitUntil([&]
+		{ return elements(app, window, input).size() == 1 && test::selectOptions(app, input, window).size() == 3; }));
+	click(app, window, input);
+	app.ui().key(window, "Down");
+	click(app, window, input);
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, input).at("attributes").value("value", "") == "1"; })); // the compressor
+	click(app, window, dialog + " #sidechain-enabled");
+	const auto sideChain = [&](const char* module)
+	{ return busJson(app, output).at("strip").at(module).at("sideChain").get<bool>(); };
+	REQUIRE(app.waitUntil([&] { return sideChain("compressor"); }));
+	CHECK(!sideChain("gate"));
+
+	const std::string add = dialog + " #sidechain-add";
+	click(app, window, add);
+	app.ui().key(window, "Down");
+	click(app, window, add);
+	const auto sources = [&] { return busJson(app, output).value("stripSideChain", Json::array()); };
+	REQUIRE(app.waitUntil([&] { return sources().size() == 1; }));
+	CHECK(sources().at(0).at("input") == 1);
+	CHECK(sources().at(0).at("channel") == source.channel);
+}
+
 TEST_CASE("bus strip section gestures keep one undo step without full project reads", "[ui]")
 {
 	test::UiApp app({1200, 900});

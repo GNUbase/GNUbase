@@ -2,6 +2,7 @@
 // The media rack in the app (#196, docs/features/media-rack.md, reference manual pp. 761-804): its panel, the commands
 // that show it, and what its items do in the project window.
 #include "app/appui.h"
+#include "platform/text.h"
 #include "ui/mediarack.h"
 #include "ui/widgetutils.h"
 
@@ -182,10 +183,6 @@ namespace gnubase::app
 		const Rml::Element* target = window->context().GetElementAtPoint(at);
 		if (target == nullptr)
 			return;
-		// Files go where the system's file manager would drop them: tracks, the sampler panel, drum pads and so on.
-		if (const std::vector<std::filesystem::path> files = filesOf(items); !files.empty())
-			ui::dropFiles(*window, dropped->second, files);
-
 		// What the rest is dropped on: the inspector, a mixer strip, or the track list or event display.
 		const Rml::Element* const inspectorRoot = target->Closest(".inspector");
 		const Rml::Element* strip = inspectorRoot == nullptr ? target->Closest(".mixer-channel") : nullptr;
@@ -202,6 +199,24 @@ namespace gnubase::app
 			const auto channelText = strip->GetAttribute<Rml::String>("channel", "");
 			targetChannel = std::strtoull(channelText.c_str(), nullptr, 10);
 		}
+		// Strip and equalizer presets on those sections of an inspector or a mixer strip (reference manual p. 803).
+		// Other files go where the system's file manager would drop them: tracks, the sampler panel, drum pads and so
+		// on.
+		std::vector<std::filesystem::path> files;
+		const Rml::Element* part = target->Closest("[section]");
+		const auto partName = part != nullptr ? part->GetAttribute<Rml::String>("section", "") : Rml::String();
+		for (const std::filesystem::path& file : filesOf(items))
+		{
+			const std::string extension = text::asciiLower(file.extension().u8string());
+			const bool strips = extension == ".strippreset";
+			if (!strips && extension != ".eqpreset")
+				files.push_back(file);
+			else if (targetChannel != 0 && partName == (strips ? "strip" : "eq"))
+				m_binding.send(strips ? "channel.loadStripPreset" : "channel.loadEqPreset",
+					{{"channel", targetChannel}, {"path", file.u8string()}}, mediaDone());
+		}
+		if (!files.empty())
+			ui::dropFiles(*window, dropped->second, files);
 		if (inspector != nullptr || strip != nullptr)
 		{
 			const Rml::Element* section = target->Closest("[section]");

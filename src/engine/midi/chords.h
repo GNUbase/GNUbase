@@ -63,4 +63,10 @@ namespace gnubase::engine::midi
 
 	// The pitch a name such as "C3" denotes, 0 to 127, or nothing.
 	std::optional<int> pitchFromName(const std::string& text);
+
+	// The frequency in Hz that a note such as "A3" (440 Hz) or "A5 -23", with cents behind a space, stands for in an
+	// equalizer (reference manual pp. 480-481), or nothing.
+	std::optional<double> frequencyFromName(const std::string& text);
+	// The nearest note to a frequency above 0 as such a name: "A3", or "A3 +12".
+	std::string frequencyName(double frequency);
 }

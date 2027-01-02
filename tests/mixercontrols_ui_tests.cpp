@@ -764,3 +764,167 @@ TEST_CASE("a gate's gain reduction bar falls from the end of its scale as soon a
 	f.set({{"strip", {{"gate", {{"threshold", -40.0}}}}}});
 	CHECK(f.app.waitUntil([&] { return width() < full * 0.95; }, std::chrono::seconds(25)));
 }
+
+TEST_CASE("a strip module's grip moves it in the signal flow", "[ui]")
+{
+	Settings f;
+	const auto order = [&f]
+	{
+		std::vector<std::string> modules;
+		const Json dom = f.app.ui().dom(f.window, ".strip-module", 0);
+		for (const Json& each : dom.at("elements"))
+			modules.push_back(each.at("attributes").at("module").get<std::string>());
+		return modules;
+	};
+	const auto grip = [](const std::string& module)
+	{ return ".strip-module[module=" + module + "] .strip-module-grip"; };
+	const std::vector<std::string> usual = {"gate", "compressor", "equalizer", "tools", "saturation", "limiter"};
+	REQUIRE(f.app.waitUntil([&] { return order() == usual; }));
+	// The equalizer onto the gate's upper half: in front of it.
+	const ui::Point from = f.middle(grip("equalizer"));
+	const Json gate = f.element(".strip-module[module=gate]").at("box");
+	const ui::Point to{from.x, static_cast<int>(gate.at("y").get<double>()) + 2};
+	f.app.ui().drag(f.window, {"", 0, from}, {"", 0, to}, {});
+	const std::vector<std::string> moved = {"equalizer", "gate", "compressor", "tools", "saturation", "limiter"};
+	REQUIRE(f.app.waitUntil([&] { return order() == moved; }));
+	CHECK(f.engineChannel().at("strip").at("order") == moved);
+	CHECK(f.found(".strip-module.drop-above, .strip-module.drop-below") == 0);
+	// It follows other clients, with its controls.
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return order() == usual; }));
+	CHECK(f.found(".strip-module[module=gate] [param=\"strip.gate.on\"]") == 1);
+}
+
+TEST_CASE("the noise gate's LED shows whether it is open", "[ui]")
+{
+	Settings f;
+	const auto lit = [&f](const std::string& state)
+	{
+		return f.app.waitUntil(
+			[&]
+			{
+				f.app.call("audio.render", {{"frames", 4800}});
+				return f.found(".strip-gate-state." + state) == 1;
+			});
+	};
+	CHECK(f.found(".strip-gate-state.open, .strip-gate-state.closed, .strip-gate-state.between") == 0);
+	// The input's sine is at -6 dB.
+	f.set({{"strip", {{"gate", {{"on", true}, {"threshold", -1.0}}}}}});
+	REQUIRE(lit("closed"));
+	f.set({{"strip", {{"gate", {{"threshold", -40.0}}}}}});
+	REQUIRE(lit("open"));
+	f.set({{"strip", {{"gate", {{"on", false}}}}}});
+	CHECK(f.app.waitUntil(
+		[&]
+		{
+			f.app.call("audio.render", {{"frames", 4800}});
+			return f.found(".strip-gate-state.open") == 0;
+		}));
+}
+
+TEST_CASE("the Equalizer section's menu has its presets and inverts it", "[ui]")
+{
+	Settings f;
+	const std::string menu = "#mixer-chain-menu";
+	const auto presets = [&f] { return f.app.call("channel.eqPresets").at("presets"); };
+	const auto click = [&f](const std::string& selector, ui::MouseButton button = ui::MouseButton::Left)
+	{ f.app.ui().click(f.window, {selector, 0, std::nullopt}, button, 1, {}); };
+	const auto openMenu = [&](const std::string& on)
+	{
+		REQUIRE(f.app.waitUntil([&] { return f.found(on + "[eq-channel]") == 1; }));
+		click(on, ui::MouseButton::Right);
+		REQUIRE(f.app.waitUntil([&] { return f.found(menu + ".open .eq-invert") == 1; }));
+	};
+	const auto gain = [&f] { return f.engineChannel().at("eq").at("bands").at(1).at("gain").get<double>(); };
+	f.set({{"eq", {{"bands", {{{"band", 2}, {"on", true}, {"gain", 6.0}}}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.value("[param=\"eq.bands.2.gain\"]") == 6.0; }));
+	openMenu(".mixer-eq-header");
+	click(menu + " .insert-chain-save");
+	REQUIRE(f.app.waitUntil([&] { return f.found("#insert-preset-dialog") == 1; }));
+	click("#insert-preset-name");
+	f.app.ui().text(f.window, "Bump");
+	REQUIRE(f.app.waitUntil([&] { return !f.element("#insert-preset-ok").at("attributes").contains("disabled"); }));
+	click("#insert-preset-ok");
+	REQUIRE(f.app.waitUntil([&] { return presets().size() == 1; }));
+
+	const size_t steps = f.steps();
+	openMenu("eqdisplay"); // as the curve's own menu
+	click(menu + " .eq-invert");
+	REQUIRE(f.app.waitUntil([&] { return gain() == -6.0; }));
+	CHECK(f.steps() == steps + 1);
+
+	REQUIRE(f.app.waitUntil([&] { return f.value("[param=\"eq.bands.2.gain\"]") == -6.0; }));
+	openMenu(".mixer-eq-header");
+	const std::string load = menu + " .insert-chain-load[preset-name=\"Bump\"]";
+	REQUIRE(f.app.waitUntil([&] { return f.found(load) == 1; }));
+	f.app.ui().move(f.window, {menu + " .insert-chain-loads", 0, std::nullopt});
+	REQUIRE(f.app.waitUntil([&] { return f.element(load).value("visible", false); }));
+	click(load);
+	CHECK(f.app.waitUntil([&] { return gain() == 6.0; }));
+}
+
+TEST_CASE("the Strip section's menu puts the strip before the inserts and back", "[ui]")
+{
+	Settings f;
+	const auto choose = [&f]
+	{
+		REQUIRE(f.app.waitUntil([&] { return f.found(".mixer-strip-header[strip-channel]") == 1; }));
+		f.app.ui().click(f.window, {".mixer-strip-header", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+		const std::string item = "#mixer-chain-menu.open .strip-position";
+		REQUIRE(f.app.waitUntil([&] { return f.found(item) == 1; }));
+		const std::string text = f.text(item);
+		f.app.ui().click(f.window, {item, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+		return text;
+	};
+	const auto before = [&f] { return f.engineChannel().at("strip").at("preInserts") == true; };
+	CHECK(choose() == "Move Channel Strip to Pre-Inserts Position");
+	REQUIRE(f.app.waitUntil(before));
+	// The menu knows once the window has the change.
+	REQUIRE(f.app.waitUntil([&f] { return f.app.appUi().binding().waiting() == 0; }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(choose() == "Move Channel Strip to Post-Inserts Position");
+	CHECK(f.app.waitUntil([&] { return !before(); }));
+}
+
+TEST_CASE("an equalizer band's frequency takes a note, and the curve display names it", "[ui]")
+{
+	Settings f;
+	const std::string field = "[param=\"eq.bands.2.frequency\"]";
+	f.app.ui().click(f.window, {field, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	f.app.ui().key(f.window, "Mod+A");
+	f.app.ui().text(f.window, "A3");
+	f.app.ui().key(f.window, "Return");
+	REQUIRE(f.app.waitUntil(
+		[&f] { return f.engineChannel().at("eq").at("bands").at(1).at("frequency").get<double>() == Approx(440.0); }));
+
+	// The middle of the display is at 632 Hz, 27 cents over D#4, and at 0 dB.
+	CHECK(f.found("eqdisplay .eq-readout.shown") == 0);
+	f.app.ui().move(f.window, {"", 0, f.middle("eqdisplay")});
+	REQUIRE(f.app.waitUntil([&f] { return f.found("eqdisplay .eq-readout.shown") == 1; }));
+	const std::string readout = f.text("eqdisplay .eq-readout");
+	CHECK(readout.find(" Hz, D#4") != std::string::npos);
+	CHECK(readout.find(" dB") != std::string::npos);
+	f.app.ui().move(f.window, {"fader", 0, std::nullopt});
+	CHECK(f.app.waitUntil([&f] { return f.found("eqdisplay .eq-readout.shown") == 0; }));
+}
+
+TEST_CASE("the routing lists offer the strips whose side-chain is on", "[ui]")
+{
+	Settings f;
+	const uint64_t other =
+		f.app.call("track.add", {{"type", "audio"}, {"name", "Bass"}}).at("channel").at("id").get<uint64_t>();
+	const Json project = f.app.call("project.get");
+	const auto offered = [&f, other](const std::string& text)
+	{
+		const auto choices = ui::outputChoices(f.app.call("project.get"), "audio", f.channel, f.app.appUi().strings());
+		return std::any_of(choices.begin(), choices.end(), [&](const auto& choice)
+			{ return choice.first == std::to_string(other) + ":1001" && choice.second == text; });
+	};
+	CHECK(!offered("Bass / Compressor Side-Chain"));
+	f.app.call("channel.set", {{"channel", other}, {"strip", {{"compressor", {{"sideChain", true}}}}}});
+	CHECK(offered("Bass / Compressor Side-Chain"));
+	// A route that is there stays in the lists, whatever the switch says.
+	f.set({{"output", other}, {"outputSideChainInput", 1001}});
+	f.app.call("channel.set", {{"channel", other}, {"strip", {{"compressor", {{"sideChain", false}}}}}});
+	CHECK(offered("Bass / Compressor Side-Chain"));
+}

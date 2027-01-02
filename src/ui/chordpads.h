@@ -119,6 +119,7 @@ namespace gnubase::ui
 		ImportLoop m_importLoop;
 		std::string m_patternError; // why the last chordPads.setPattern failed, or empty
 		Rml::ObserverPtr<Rml::Element> m_root;
+		const std::string m_chordDrop; // custom event name, constructed before teardown removes the listener
 		Rml::ObserverPtr<Rml::Element> m_document; // for the mouse button going up outside the panel
 		engine::Json m_pads = engine::Json::object();
 		std::set<int> m_selection;

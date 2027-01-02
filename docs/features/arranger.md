@@ -150,7 +150,7 @@ The result lists the new files as `projects` ({file, name, chain}), empty for `d
   the element under the release the event `arrangerdrop` (`ui::g_arrangerDrop`), with the ids, and moves the events
   only if nothing takes it. The arranger editor's list, in a window of its own, takes them too: a release outside
   the project window goes to the lane's `GlobalEventLane::onDropElsewhere`, which `AppUi` hands to the element of the
-  editor's window under the mouse, as the sample editor's regions go into the project window
+  window under the mouse (`AppUi::dropLaneEvents`), also of the Inspector's in a window of its own, as the sample editor's regions go into the project window
   ([cross-window-drags.md](cross-window-drags.md)). A release outside the window hovers no element, so no mouseup
   comes: an arranger event is RmlUi's drag element (`drag: drag`), whose `dragend` comes wherever the button goes up,
   and a press on it propagates, as RmlUi starts drags only then; the event display leaves presses on arranger events

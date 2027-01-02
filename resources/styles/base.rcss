@@ -174,6 +174,24 @@ eqdisplay .eq-point.hidden
 	display: none;
 }
 
+/* Where the mouse is over it: the frequency, its note and the gain. */
+eqdisplay .eq-readout
+{
+	display: none;
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 0;
+	text-align: center;
+	white-space: nowrap;
+	pointer-events: none;
+}
+
+eqdisplay .eq-readout.shown
+{
+	display: block;
+}
+
 eqdisplay .eq-frequency, eqdisplay .eq-gain
 {
 	position: absolute;
@@ -1552,6 +1570,13 @@ meter .meter-peak
 	white-space: nowrap;
 }
 
+/* So that a release outside the window, which hovers nothing, still ends the drag (dragend): the chord pads and the
+   Inspector take chord events dropped on them in windows of their own (pp. 1336-1337). */
+.chord-row .chord-event
+{
+	drag: drag;
+}
+
 .transpose-row .transpose-field.shown, .chord-row .chord-field.shown, .scale-row .scale-field.shown,
 .arranger-lane-row .arranger-lane-field.shown
 {
@@ -1643,7 +1668,7 @@ meter .meter-peak
 	width: 48dp;
 }
 
-.chord-pads-field, .chord-pads .hidden
+input.chord-pads-field, .chord-pads .hidden
 {
 	display: none;
 }
@@ -3574,6 +3599,62 @@ splitter.column .splitter-grip-horizontal
 .inspector .strip-row button.toggle
 {
 	margin: 0 2dp 2dp 0;
+}
+
+/* A module of a channel strip in the mixer and the inspector (docs/features/channel-strip.md): its grip, in a padding
+   of its own, moves it up or down, and the line shows where it goes. Both are out of the flow. */
+.strip-module
+{
+	position: relative;
+	padding-left: 5dp;
+}
+
+.strip-module-grip
+{
+	position: absolute;
+	left: 0;
+	top: 2dp;
+	bottom: 2dp;
+	width: 3dp;
+	drag: drag;
+	cursor: move;
+}
+
+.strip-module-line
+{
+	display: none;
+	position: absolute;
+	left: 0;
+	right: 0;
+	height: 2dp;
+	pointer-events: none;
+}
+
+.strip-module.drop-above .strip-module-line
+{
+	display: block;
+	top: 0;
+}
+
+.strip-module.drop-below .strip-module-line
+{
+	display: block;
+	bottom: 0;
+}
+
+/* The equalizer, whose controls have a section of their own, in the strip's order. */
+.strip-module-name
+{
+	padding: 2dp 0;
+}
+
+/* The noise gate's state LED (reference manual p. 482): code sets .open, .between or .closed while the gate is on. */
+.strip-gate-state
+{
+	flex-shrink: 0;
+	width: 8dp;
+	height: 8dp;
+	margin: 0 2dp;
 }
 
 /* The Quick Controls section's rows (docs/features/quick-controls.md): the parameter assigned to the slot and its

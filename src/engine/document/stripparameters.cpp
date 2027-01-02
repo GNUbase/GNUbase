@@ -87,6 +87,12 @@ namespace gnubase::engine
 					onOff(P::CompressorSideChain, "Compressor Side-Chain")});
 			const StripModules& modules = defaults.modules;
 			list.insert(list.end(),
+				{onOff(P::CompressorSoftKnee, "Compressor Soft Knee", modules.compressorSoftKnee),
+					onOff(P::CompressorHighRatio, "Compressor High Ratio"),
+					number(P::CompressorHold, "Compressor Hold", 0.0, 5000.0, modules.compressorHold, "ms"),
+					number(P::CompressorAnalysis, "Compressor Analysis", 0.0, 100.0, modules.compressorAnalysis, "%"),
+					number(P::CompressorDryMix, "Compressor Dry Mix", 0.0, 100.0, modules.compressorDryMix, "%")});
+			list.insert(list.end(),
 				{number(P::TubeInput, "Tube Compressor Input", -24.0, 48.0, modules.tubeInput, "dB"),
 					number(P::TubeDrive, "Tube Compressor Drive", 0.0, 24.0, modules.tubeDrive, "dB"),
 					number(P::TubeOutput, "Tube Compressor Output", -24.0, 24.0, modules.tubeOutput, "dB"),
@@ -130,13 +136,22 @@ namespace gnubase::engine
 					number(P::ShaperOutput, "Envelope Shaper Output", -24.0, 24.0, modules.shaperOutput, "dB")});
 			list.insert(list.end(),
 				{onOff(P::SaturationOn, "Saturation"),
-					choice(P::SaturationType, "Saturation Type", modules.saturationType, {"Tape", "Tube"}),
+					choice(
+						P::SaturationType, "Saturation Type", modules.saturationType, {"Tape", "Tube", "Tape Machine"}),
 					number(P::SaturationDrive, "Saturation Drive", 0.0, 24.0, modules.saturationDrive, "dB"),
 					number(P::SaturationLow, "Saturation Low Filter", -12.0, 12.0, modules.saturationLow, "dB"),
 					number(P::SaturationHigh, "Saturation High Filter", 1000.0, 20000.0, modules.saturationHigh, "Hz"),
 					onOff(P::SaturationDual, "Saturation Dual"),
 					onOff(P::SaturationAutoGain, "Saturation Auto Gain", modules.saturationAutoGain),
 					number(P::SaturationOutput, "Saturation Output", -24.0, 24.0, modules.saturationOutput, "dB")});
+			list.insert(list.end(),
+				{number(P::TapeSaturation, "Tape Machine Saturation", 0.0, 100.0, modules.tapeSaturation, "%"),
+					number(P::TapeLow, "Tape Machine Low Frequency", 20.0, 20000.0, modules.tapeLow, "Hz"),
+					number(P::TapeHigh, "Tape Machine High Frequency", 20.0, 20000.0, modules.tapeHigh, "Hz"),
+					number(P::TapeHighAdjust, "Tape Machine HF Adjust", -12.0, 12.0, modules.tapeHighAdjust, "dB"),
+					onOff(P::TapeHighAdjustOn, "Tape Machine HF Adjust On", modules.tapeHighAdjustOn),
+					onOff(P::TapeSolo, "Tape Machine Solo"),
+					number(P::TapeOutput, "Tape Machine Output", -24.0, 24.0, modules.tapeOutput, "dB")});
 			list.insert(list.end(),
 				{onOff(P::LimiterOn, "Limiter"),
 					number(P::LimiterThreshold, "Limiter Threshold", -30.0, 0.0, limiter.threshold, "dB"),

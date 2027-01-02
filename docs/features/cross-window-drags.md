@@ -2,7 +2,8 @@
 
 What is dragged from one GNUbase window can be dropped on another one: sample editor regions, pool clips and the
 sampler panel's Drag MIDI Phrase to Project on the project window (reference manual pp. 626, 745-746, 720), an audio
-event on the sampler panel in a window of its own (p. 710), and arranger events on the arranger editor (p. 409).
+event on the sampler panel in a window of its own (p. 710), arranger events on the arranger editor (p. 409), and
+chord events on the chord pads or the Inspector in windows of their own (pp. 1336-1337).
 
 ## Where the window system knows window positions
 
@@ -10,7 +11,7 @@ On Windows, macOS and X11 the window pressed keeps the mouse while the button is
 area too. Its RmlUi drag ends with `dragend` wherever the button goes up, and `Shell::windowPoint` maps that point through
 the windows' places on the desktop into the other window's pixels. `AppUi` hands it to what takes the drop there
 (`EventDisplay::dropRegion`, `dropPoolClips` and `dropPhrase`, `SamplerPanel::dropEvent`, the arranger editor's
-`arrangerdrop`).
+`arrangerdrop` and the chord pads' and the Inspector's `chorddrop`).
 
 ## Native Wayland
 
@@ -57,11 +58,11 @@ Not there: a picture of what is dragged next to the mouse, and drags to and from
 - The same file starts the whole app under KWin on a virtual screen (`tests/wayland/kwin.h`), with a socket, settings and
   input of its own, and drags a pool clip with the mouse: dropped on the project window, back in its own, on the desktop
   and cancelled with Escape. It is skipped where `kwin_wayland` isn't installed, as on CI's runners.
-- Tried the same way on KWin 6.6: each of the drags named at the top, dropped on the other window, on the desktop and
+- Tried the same way on KWin 6.6: each of the drags named at the top but the chord events, dropped on the other window, on the desktop and
   cancelled with Escape, and all but the audio event also back in their own window. Pool clips, phrases, audio events and
   arranger events at scales of 1, 1.5 and 2, regions only at 1 and 1.5. With and without window frames, with overlapping
   windows, across two monitors and with Shift held at the drop: only pool clips. Not tried on GNOME or a wlroots
   compositor (#2801).
 - `UiApp::dragAcross` drags in the whole app as on native Wayland, on every platform's driver, by sending the drag's SDL
   events: `tests/sampleeditor_ui_tests.cpp` (regions), `tests/poolpanel_tests.cpp` (clips), `tests/sampler_ui_tests.cpp`
-  (audio events and phrases) and `tests/arranger_ui_tests.cpp` (arranger events).
+  (audio events and phrases) and `tests/arranger_ui_tests.cpp` (arranger events), and `tests/chordtrack_ui_tests.cpp` (chord events).

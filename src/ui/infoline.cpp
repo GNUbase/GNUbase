@@ -1029,18 +1029,15 @@ namespace gnubase::ui
 			std::vector<std::string> names = engine::midi::usedScaleNames();
 			if (std::find(names.begin(), names.end(), type) == names.end())
 				names.push_back(type);
-			const auto id = [](std::string name)
-			{
-				name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
-				return "midiFunctions.scale" + name;
-			};
+			const auto typeOf = [&shown](const std::string& name)
+			{ return engine::midi::scaleTypeFromName(name).value_or(shown.type); };
 			for (const std::string& name : names)
-				types.emplace_back(name, m_strings.contains(id(name)) ? m_strings.text(id(name)) : name);
+				types.emplace_back(name, chordassistant::scaleTitle(m_strings, typeOf(name)));
 			if (Rml::Element* list = show("scaleType", "select"))
 			{
 				widgets::fill(*list, types, type);
 				widgets::markUserOptions(
-					list, [this, &id](const std::string& option) { return !m_strings.contains(id(option)); });
+					list, [&typeOf](const std::string& option) { return chordassistant::userNamed(typeOf(option)); });
 			}
 			return;
 		}

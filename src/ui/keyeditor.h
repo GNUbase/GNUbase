@@ -237,6 +237,7 @@ namespace gnubase::ui
 			std::vector<std::string> articulations;           // its attributes (#1112)
 			engine::Json expressions = engine::Json::array(); // its expression points (#176), by position
 			std::string lyric;                                // its syllable as it is typed (#1860), or empty
+			int voice = -1;                                   // 0 soprano to 3 bass, -1 none (chord.assignVoices)
 		};
 
 		struct Part

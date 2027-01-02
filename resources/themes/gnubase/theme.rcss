@@ -1259,6 +1259,35 @@
 	{
 		background-color: #ff4d6a;
 	}
+	.strip-module-grip
+	{
+		background-color: #2f375c;
+	}
+	.strip-module-grip:hover
+	{
+		background-color: #98a2c4;
+	}
+	.strip-module-line
+	{
+		background-color: #2fd99a;
+	}
+	.strip-gate-state
+	{
+		background-color: #2f375c;
+		border-radius: 4dp;
+	}
+	.strip-gate-state.open
+	{
+		background-color: #2fd99a;
+	}
+	.strip-gate-state.between
+	{
+		background-color: #ffc04a;
+	}
+	.strip-gate-state.closed
+	{
+		background-color: #ff4d6a;
+	}
 	.mixer-reduction
 	{
 		background-color: #080a16;
@@ -1319,6 +1348,11 @@
 	eqdisplay .eq-point.bypassed
 	{
 		background-color: #98a2c4;
+	}
+	eqdisplay .eq-readout
+	{
+		color: #eef1ff;
+		font-size: 8dp;
 	}
 	eqdisplay .eq-frequency, eqdisplay .eq-gain
 	{

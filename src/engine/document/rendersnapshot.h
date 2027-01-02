@@ -96,8 +96,9 @@ namespace gnubase::engine
 
 		Kind kind = Kind::None;
 		int index = -1;
-		ObjectId plugin = 0;         // SideChain: the plugin's slot, or the channel for its hosted instrument
-		uint32_t sideChainInput = 0; // SideChain: which of the plugin's side-chain inputs
+		ObjectId plugin = 0; // SideChain: the plugin's slot, or the channel for its hosted instrument or its strip
+		// SideChain: which of the plugin's side-chain inputs, or from g_stripSideChainInput on the strip's.
+		uint32_t sideChainInput = 0;
 	};
 
 	// Where an audio event plays, in the project's samples, and its clip's frame at start, at the project's rate.
@@ -310,7 +311,24 @@ namespace gnubase::engine
 		std::vector<RenderAutomationLane> automation;
 		std::vector<RenderSlot> slots; // top-level output busses: the inserts (#2911), as RenderChannel::slots
 		int cueSlot = 0;               // a cue mix's number, 1 to g_maxCueMixes, else 0
+		// As RenderChannel::stripSideChain. NOLINTNEXTLINE(readability-redundant-member-init): see Bus::slots
+		std::vector<RenderSideChainSource> stripSideChain = {};
 	};
+
+	// Whether a bus has a node of its own for what plays into it: its slots come after that, and the side-chain
+	// sources of its strip meet the audio behind it.
+	inline bool hasSource(const RenderBus& bus)
+	{
+		return !bus.slots.empty() || !bus.stripSideChain.empty();
+	}
+
+	// Whether a channel's or bus's strip modules have a node before its insert slots. Without pre-fader slots the
+	// place makes no difference, and the fader's node plays them.
+	template <typename Strip> bool stripBeforeInserts(const Strip& strip)
+	{
+		return strip.sections.stripPreInserts &&
+			std::any_of(strip.slots.begin(), strip.slots.end(), [](const RenderSlot& slot) { return slot.preFader; });
+	}
 
 	// A send with a destination (graph::NodeKind::Send).
 	struct RenderSend
@@ -411,6 +429,7 @@ namespace gnubase::engine
 		// id; none for a built-in instrument.
 		std::optional<RenderSlot> instrumentSlot;
 		std::vector<RenderSideChainSource> stripSideChain; // of the strip's dynamics, input StripSideChain's
+		bool stripFed = false; // an output, direct route or send of a channel goes into the strip's side-chain
 		// A rack return that plays a further output of another channel's plugin instrument: that channel's index in
 		// RenderSnapshot::channels, or -1, and the plugin's output port.
 		int outputOf = -1;

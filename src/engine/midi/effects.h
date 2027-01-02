@@ -22,11 +22,20 @@ namespace gnubase::engine::midi
 	// the source's parts on their way to the layer (RenderChannel::layerFeed).
 	inline constexpr uint8_t g_feedSlots = 8;
 
+	// A chord that the chord generator plays for one key instead of its chosen chord (reference manual p. 1336).
+	struct KeyChord
+	{
+		uint8_t key = 0;          // the MIDI note that plays it
+		std::string chord;        // its name, for the control panel
+		std::vector<int> pitches; // what plays, MIDI notes
+	};
+
 	struct EffectSlot
 	{
 		std::string effect; // a built-in MIDI effect's id (processors::midiEffects), or empty: no effect
 		bool on = true;
 		std::vector<double> parameters; // the effect's parameter values, by parameter id
+		std::vector<KeyChord> chords;   // the chord generator's chords of single keys, by key
 		uint64_t output = 0; // sends only: the instrument track's channel its effect plays to; 0: the track's output
 		std::string port;    // sends only: a MIDI output port instead of output, or empty
 		// In a render's copy of the project only, an instrument track's send that plays to output in place of a port
@@ -43,10 +52,15 @@ namespace gnubase::engine::midi
 		std::array<EffectSlot, g_effectSlots> slots;
 	};
 
+	inline bool operator==(const KeyChord& a, const KeyChord& b)
+	{
+		return std::tie(a.key, a.chord, a.pitches) == std::tie(b.key, b.chord, b.pitches);
+	}
+
 	inline bool operator==(const EffectSlot& a, const EffectSlot& b)
 	{
-		return std::tie(a.effect, a.on, a.parameters, a.output, a.port, a.followsMute) ==
-			std::tie(b.effect, b.on, b.parameters, b.output, b.port, b.followsMute);
+		return std::tie(a.effect, a.on, a.parameters, a.chords, a.output, a.port, a.followsMute) ==
+			std::tie(b.effect, b.on, b.parameters, b.chords, b.output, b.port, b.followsMute);
 	}
 
 	inline bool operator==(const EffectRack& a, const EffectRack& b)

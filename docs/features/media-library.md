@@ -79,7 +79,7 @@ style, subStyle, character, key, rating, tempo), `file` (author, comment) and `u
   count, so that a search works while it is typed.
 - `folder`, `types` and `filters`, each an attribute with the values that fit (the Attribute Filter, pp. 793-794): files
   must fit every filter with one of its values. `types` are the media types of the Show Media Types selector (p. 781),
-  all of them by default: `audio`, `midi`, `midiloop`, `pattern`, `trackpreset`, `pluginpreset`, `strippreset`,
+  all of them by default: `audio`, `midi`, `midiloop`, `pattern`, `trackpreset`, `pluginpreset` (with the equalizer presets, p. 781), `strippreset`,
   `fxchainpreset`, `video` and `project`, by the extensions in `medialibrary.cpp`. Audio and MIDI files and loops are
   read for their length; video files are listed even when they can't be read (without a length, with `movie` when they
   have audio GNUbase can play); the preset, pattern and project files are listed without their content being read.
