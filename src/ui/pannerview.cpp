@@ -1374,12 +1374,13 @@ namespace gnubase::ui
 				control->SetAttribute("value", text);
 		}
 		// The Field Size knob's tooltip says how far it plays the source, in metres (p. 857): an Ambisonics
-		// destination hears it, and the distance follows the field's size.
+		// destination hears it, and the distance follows the field's size. One decimal is enough for the seven digits
+		// the room's radius can give.
 		if (Rml::Element* fieldSize = root.QuerySelector("#panner-fieldSize"))
 		{
 			const std::string tip = m_strings.text("panner.fieldSizeTip",
 				{{"distance",
-					widgets::format(static_cast<float>(engine::pannerFieldDistance(state.settings))) + " m"}});
+					widgets::format(static_cast<float>(engine::pannerFieldDistance(state.settings)), 1) + " m"}});
 			if (attribute(*fieldSize, "title") != tip)
 				fieldSize->SetAttribute("title", tip);
 		}
