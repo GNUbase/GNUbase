@@ -157,7 +157,8 @@ TEST_CASE("the Control Room window sets what the control room, the phones and th
 	choose(app, window, field("room", 0, "monitor"), 1);
 	REQUIRE(app.waitUntil([&] { return room(app).at("monitor") == 2; }));
 
-	// A level typed is heard at once and saved; Use Reference Level sets the level.
+	// A level typed is heard at once and saved; Use Reference Level switches the reference level on, which keeps
+	// the level there (p. 527).
 	const auto saved = [&](const char* key)
 	{ return app.call("settings.get", {{"key", "audio.controlRoom"}}).at("value").at(key); };
 	enter(app, window, field("room", 0, "level"), "-9");
@@ -165,9 +166,25 @@ TEST_CASE("the Control Room window sets what the control room, the phones and th
 	CHECK(app.waitUntil([&] { return saved("level") == -9.0; }));
 	enter(app, window, field("room", 0, "referenceLevel"), "-20");
 	REQUIRE(app.waitUntil([&] { return room(app).at("referenceLevel") == -20.0; }));
-	click(app, window, "#reference-level");
+	click(app, window, field("room", 0, "reference"));
 	REQUIRE(app.waitUntil([&] { return room(app).at("level") == -20.0; }));
+	CHECK(app.waitUntil([&] { return checked(app, window, field("room", 0, "reference")); }));
 	CHECK(app.waitUntil([&] { return shows(field("room", 0, "level"), -20.0); }));
+	// The switch keeps the level at the reference level while it is on, and a level of its own switches it off.
+	enter(app, window, field("room", 0, "referenceLevel"), "-24");
+	REQUIRE(app.waitUntil([&] { return room(app).at("level") == -24.0; }));
+	CHECK(app.waitUntil([&] { return shows(field("room", 0, "level"), -24.0); }));
+	enter(app, window, field("room", 0, "level"), "-3");
+	REQUIRE(app.waitUntil([&] { return room(app).at("reference") == false; }));
+	CHECK(app.waitUntil([&] { return !checked(app, window, field("room", 0, "reference")); }));
+	CHECK(app.waitUntil([&] { return saved("level") == -3.0; }));
+	// Back to the reference level the steps below expect, the switch off again.
+	enter(app, window, field("room", 0, "referenceLevel"), "-20");
+	REQUIRE(app.waitUntil([&] { return room(app).at("referenceLevel") == -20.0; }));
+	click(app, window, field("room", 0, "reference"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("level") == -20.0; }));
+	click(app, window, field("room", 0, "reference"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("reference") == false; }));
 
 	// Ctrl-click sets the reference level there and the defaults of the other levels.
 	const auto reset = [&](const std::string& selector)
@@ -1025,10 +1042,20 @@ TEST_CASE("the Control Room panel sets the click, the reference level and the li
 	REQUIRE(app.waitUntil([&] { return std::abs(room(app).at("clickPan").get<double>() - 0.55) < 0.001; }));
 	enter(app, app.main().id(), field("room", 0, "referenceLevel"), "-18");
 	REQUIRE(app.waitUntil([&] { return room(app).at("referenceLevel") == -18.0; }));
-	// Ref sets the level to the reference level (p. 527).
-	click(app, main, "#room-panel-reference");
+	// Use Reference Level switches the reference level on, and the level follows it while it is on (p. 527).
+	const auto refSwitch = field("room", 0, "reference");
+	click(app, main, refSwitch);
 	REQUIRE(app.waitUntil([&] { return room(app).at("level") == -18.0; }));
 	CHECK(app.waitUntil([&] { return shows(field("room", 0, "level"), -18.0); }));
+	CHECK(app.waitUntil([&] { return checked(app, app.main().id(), refSwitch); }));
+	enter(app, app.main().id(), field("room", 0, "referenceLevel"), "-21");
+	REQUIRE(app.waitUntil([&] { return room(app).at("level") == -21.0; }));
+	CHECK(app.waitUntil([&] { return shows(field("room", 0, "level"), -21.0); }));
+	// Switched off, the level stays where the reference level left it.
+	click(app, main, refSwitch);
+	REQUIRE(app.waitUntil([&] { return room(app).at("reference") == false; }));
+	CHECK(app.waitUntil([&] { return !checked(app, app.main().id(), refSwitch); }));
+	CHECK(app.waitUntil([&] { return room(app).at("level") == -21.0; }));
 
 	// The control room channel's and the phones' level Ctrl-click sets to the reference level, which showMarkup sets
 	// rather than the markup, as it changes during a drag (pp. 526-527).

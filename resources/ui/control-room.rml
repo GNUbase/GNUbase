@@ -259,9 +259,9 @@
 			local menus = {}
 			rows[#rows + 1] = section("room", text("channel"), false, '<div class="room-row">' ..
 				toggle("room", 0, "on", "on") .. toggle("room", 0, "listen", "listen", "listenTip") ..
-				toggle("room", 0, "dim", "dim", "dimTip") .. '<button id="reference-level" title="' ..
-				text("referenceTip") .. '" onclick="ControlRoom.reference(document)">' .. text("reference") ..
-				"</button></div>" .. choice("room", 0, "source", "source", sources, room.source) ..
+				toggle("room", 0, "dim", "dim", "dimTip") ..
+				toggle("room", 0, "reference", "reference", "referenceTip") .. '</div>' ..
+				choice("room", 0, "source", "source", sources, room.source) ..
 				(#monitors > 0 and choice("room", 0, "monitor", "monitor", monitors, room.monitor) or "") ..
 				level("room", 0, "level", "level", -144, 6) ..
 				level("room", 0, "dimLevel", "dimLevel", -144, 0, -30) ..
@@ -548,10 +548,6 @@
 			end
 			send(document, gnubase.controlRoom.removeDownmixPreset,
 				{number = room.monitor, preset = monitor.downmixPreset})
-		end
-
-		function ControlRoom.reference(document)
-			send(document, gnubase.controlRoom.set, {level = gnubase.controlRoom.get().referenceLevel})
 		end
 
 		-- Applies one of the cue mix context menu's functions (reference manual pp. 530-532) to the cue sends of the

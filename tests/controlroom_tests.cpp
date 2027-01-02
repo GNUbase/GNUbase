@@ -299,6 +299,42 @@ TEST_CASE("the control room's level, dim and monitors play the main mix without 
 	studio.plays({{1, mix}, {2, mix}, {3, 0.0}, {5, 0.0}});
 }
 
+TEST_CASE("Use Reference Level keeps the control room's level at the reference level while it is on", "[integration]")
+{
+	Studio studio;
+	const double mix = gain(-6.0);
+	const auto room = [&] { return studio.set(Json::object()); };
+	studio.set({{"referenceLevel", -12.0}});
+	studio.set({{"reference", true}});
+	// The switch sets the level, and the control room plays at it.
+	CHECK(room().at("reference") == true);
+	CHECK(room().at("level") == -12.0);
+	studio.plays({{3, mix * gain(-12.0)}});
+
+	// A change of the reference level moves the level while the switch is on.
+	studio.set({{"referenceLevel", -20.0}});
+	CHECK(room().at("level") == -20.0);
+	studio.plays({{3, mix * gain(-20.0)}});
+
+	// A level of its own switches the reference level off, and the level keeps what it was set to.
+	studio.set({{"level", -4.0}});
+	CHECK(room().at("reference") == false);
+	CHECK(room().at("level") == -4.0);
+	studio.plays({{3, mix * gain(-4.0)}});
+	studio.set({{"referenceLevel", -30.0}});
+	CHECK(room().at("level") == -4.0);
+
+	// Switched on again it plays the reference level, with the dim on top of it, and it is the user's, so the
+	// setting keeps it.
+	studio.set({{"reference", true}});
+	CHECK(run(studio.client, "settings.get", {{"key", "audio.controlRoom"}}).at("value").at("reference") == true);
+	studio.set({{"dim", true}, {"dimLevel", -20.0}});
+	studio.plays({{3, mix * gain(-30.0) * gain(-20.0)}});
+
+	// Switched off, the level stays the last reference level.
+	CHECK(studio.set({{"reference", false}}).at("level") == -30.0);
+}
+
 TEST_CASE("the control room, the phones and the cue channels choose what they play", "[integration]")
 {
 	Studio studio;

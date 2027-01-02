@@ -19,8 +19,10 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
 - **What they play** (`controlRoom.set` for the control room channel, `controlRoom.setChannel` for the phones and, with
   the type `cue` and the slot as its number, the cue channels, pp. 524–528). Each has `on`, a `level` and a `source`:
   `mix` (the main mix), `cue1` to `cue8` or `external1` to `external6`. A cue channel plays its own cue mix by default.
-  The control room channel also has `dim`, which turns it down by `dimLevel`, a `referenceLevel` for its button, and the
-  `monitor` it plays on, one at a time.
+  The control room channel also has `dim`, which turns it down by `dimLevel`, `reference` with `referenceLevel`
+  (p. 527), and the `monitor` it plays on, one at a time. While `reference` is on, the level is the reference level:
+  a change of `referenceLevel` moves it, and a `level` of its own switches the reference level off and stays. It is
+  the user's, so it survives a restart, and dim applies on top of it.
 - **Speaker solos** (pp. 524–525, 834). The control room channel's main mix input has `soloLeftRight`, `soloFront`,
   `soloSurround`, `soloLfe`, `soloCenter` and `soloSurroundFront` (`controlRoom.set`). The four solo groups mute every
   speaker but the soloed ones, and add up; `soloSurroundFront` solos the surround channels too. `soloCenter` puts all
@@ -174,8 +176,9 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
 - **Control Room window** (pp. 523–529). `resources/ui/control-room.rml`, a window of its own that the UI command
   `window.controlRoom` opens and closes: Studio > Control Room, and Open Control Room on the page below. It has a
   section for the control room channel, the phones, the talkback and each of the project's cue mixes, with their
-  switches, source, levels and, for the control room channel, the monitor, the reference level (Ref sets it) and the
-  listen level and dim; the control room channel's section also has the metronome click's switch, level and pan, the
+  switches, source, levels and, for the control room channel, the monitor, the reference level with its switch (Ref,
+  Use Reference Level, which keeps the level at the reference level while it is on, p. 527) and the listen level and
+  dim; the control room channel's section also has the metronome click's switch, level and pan, the
   AFL/PFL listen mode and its signal meter, and every source select has its signal indicator, lit from
   `controlRoom.meters`; a Channels section has the speaker solo switches, disabled for speakers the main mix does not
   have (p. 524), and a Downmix Presets section the selected preset of the selected monitor (pp. 527–528): a selector of
@@ -236,9 +239,10 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   `room-number` and `room-field`, so that a test finds them the same way: On, Dim, Listen and Click, its source with its
   signal indicator, lit from `controlRoom.meters`, its level, the monitor it plays on when the control room has
   monitors, and its signal meter, which shows its loudest channel. Below the level, the control room channel's section
-  has the click's level and pan, its dim volume and its reference level, and below them Ref (`#room-panel-reference`),
-  which sets its level to the reference level (p. 527), then the AFL/PFL listen mode and the listen bus's level and dim,
-  which are the user settings `audio.listenLevel` and `audio.listenDim` rather than the control room's: the panel sets
+  has the click's level and pan, its dim volume, its reference level and Ref (`[room-field=reference]`), its switch,
+  which keeps the level at the reference level while it is on (p. 527), then the AFL/PFL listen mode and the listen
+  bus's level and dim, which are the user settings `audio.listenLevel` and `audio.listenDim` rather than the control
+  room's: the panel sets
   them with `settings.set` and follows them through `settings.changed` (pp. 527–528). A Channels section displays the
   speakers of the main mix (p. 524, `[speaker=L]` and so on, from the bus that is the main mix, followed as busses
   change) with the section's solo switches, off for the speakers the main mix lacks, as in the window. A Monitors
@@ -286,12 +290,10 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
 ## Not yet
 
 Of the control room (#191): inserts of its channels and the presets that save them (pp. 528–530), and recording an
-external input or the talkback as a track's input (p. 522). Use Reference Level (p. 527) is a button, Ref, in the window
-and the panel, which sets the level to the reference level once, not the reference's switch that keeps it there while it
-is on. The panel leaves to the Control Room window the downmix presets' Add and Remove with the preset's output
-configuration and levels, the cue mix context menu, Auto Disable Talkback (pp. 522, 528), the Input Gain and Phase of
-the monitors and the phones (pp. 521, 529–530), and the Talk button's momentary mode, which a held click gives in the
-window. A cue send's On, pre/post switch and pan have no lanes: the reference automates the cue send's level (p. 888).
+external input or the talkback as a track's input (p. 522). The panel leaves to the Control Room window the downmix
+presets' Add and Remove with the preset's output configuration and levels, the cue mix context menu, Auto Disable
+Talkback (pp. 522, 528), the Input Gain and Phase of the monitors and the phones (pp. 521, 529–530), and the Talk
+button's momentary mode, which a held click gives in the window. A cue send's On, pre/post switch and pan have no lanes: the reference automates the cue send's level (p. 888).
 A modulator cannot move a cue send's level: `modulator.set` takes the fader's, pan's, sends', channel strip's,
 instrument's and plugins' parameters, and a cue send's level lane is none of them.
 
@@ -325,10 +327,12 @@ instrument's and plugins' parameters, and a cue send's level lane is none of the
   carrying one surround channel in both outputs, at 0.872 and 0.490 with opposite signs, and the front speakers as
   without it, setting the surround level to -1.2 dB when it is switched on and only encoding a 5.1 main mix that the
   preset downmixes to stereo, and its phase shift turning the surround channels by 90 degrees from the front ones, and
-  doing nothing without the encoding.
+  doing nothing without the encoding; and Use Reference Level setting the level to the reference level, following it
+  while it is on, switching off with a level of its own and playing the dim on top of it.
 - `tests/controlroom_ui_tests.cpp`: the Control Room page enabling the control room and adding, connecting, renaming and
-  removing channels; the Control Room window's switches, sources, monitor and levels, Use Reference Level, a cue
-  channel's talkback, Ctrl-click on the levels, a missing source kept, and following other clients; its click, listen
+  removing channels; the Control Room window's switches, sources, monitor and levels, Use Reference Level, whose level
+  follows the reference level and switches off with a level of its own, a cue channel's talkback, Ctrl-click on the
+  levels, a missing source kept, and following other clients; its click, listen
   mode, signal meter and source indicators, and the Talk button latching on a click and going momentary when held; its
   speaker solo switches, disabled for the speakers the main mix lacks, and the Downmix Presets section following the
   selected monitor's levels and output configuration without changing the monitor's own format or ports, with its side

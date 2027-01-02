@@ -86,8 +86,8 @@ namespace gnubase::engine
 		{
 			Json state = playDefaults("mix");
 			state.update({{"enabled", false}, {"dim", false}, {"dimLevel", -30.0}, {"referenceLevel", 0.0},
-				{"listen", true}, {"listenMode", "afl"}, {"monitor", 1}, {"talkDim", -20.0}, {"dimCues", false},
-				{"autoDisableTalkback", "off"}, {"cues", Json::object()}});
+				{"reference", false}, {"listen", true}, {"listenMode", "afl"}, {"monitor", 1}, {"talkDim", -20.0},
+				{"dimCues", false}, {"autoDisableTalkback", "off"}, {"cues", Json::object()}});
 			for (const ChannelType& type : g_types)
 				state[type.list] = Json::array();
 			for (size_t slot = 1; slot <= g_maxCueMixes; ++slot)
@@ -218,7 +218,7 @@ namespace gnubase::engine
 		{
 			Json properties = playSchema();
 			properties.update({{"enabled", boolean()}, {"dim", boolean()}, {"dimLevel", range(-144, 0)},
-				{"referenceLevel", range(-144, 6)}, {"listen", boolean()},
+				{"referenceLevel", range(-144, 6)}, {"reference", boolean()}, {"listen", boolean()},
 				{"listenMode", {{"type", "string"}, {"enum", {"afl", "pfl"}}}},
 				{"monitor",
 					{{"type", "integer"}, {"minimum", 1},
@@ -584,6 +584,10 @@ namespace gnubase::engine
 	void ControlRoom::apply(Json next)
 	{
 		m_state = std::move(next);
+		// Use Reference Level (p. 527): while the switch is on, the control room channel's level is the reference
+		// level, so a change of that one is the level it plays, and what its field shows.
+		if (m_state.value("reference", false))
+			m_state["level"] = m_state.at("referenceLevel");
 		m_talking = m_talking && !m_state.at("talkbacks").empty();
 		m_enabled.store(m_state.at("enabled").get<bool>(), std::memory_order_relaxed);
 		m_preFader.store(m_state.at("listenMode") == "pfl", std::memory_order_relaxed);
@@ -1284,7 +1288,10 @@ namespace gnubase::engine
 				"dB, dim, which turns it down by dimLevel, listen (whether it plays the listening channels and turns "
 				"the mix down for them, by audio.listenLevel and audio.listenDim), listenMode (afl: the listening "
 				"channels are heard after their fader and pan, pfl: before them) and the monitor channel it plays on, "
-				"by number. referenceLevel is the level that its Reference Level button sets. click, with clickLevel "
+				"by number. reference, Use Reference Level (reference manual p. 527), sets the level to "
+				"referenceLevel and keeps it there, so that a change of referenceLevel moves the level while it is "
+				"on; a level of its own switches it off. referenceLevel is the level that the Reference Level field "
+				"sets. click, with clickLevel "
 				"in dB and clickPan from -1 to 1, plays the metronome's click on the control room channel. talk "
 				"switches the talkback on, for this session only: the talkback channel plays on the cue channels that "
 				"have it, and the control room channel and the phones are turned down by talkDim, with dimCues the "
@@ -1311,6 +1318,13 @@ namespace gnubase::engine
 				for (const char* field : g_soloFields)
 					changes.erase(field);
 				take(next, parameters, changes);
+				// Use Reference Level (p. 527): a level of its own switches the reference level off, and the
+				// switch itself leaves the reference level the one that plays and the setting saves, until it is
+				// switched off.
+				if (!parameters.contains("reference") && parameters.contains("level"))
+					next["reference"] = false;
+				if (next.value("reference", false))
+					next["level"] = next.at("referenceLevel");
 				if (parameters.contains("soloLeftRight"))
 					m_solo.leftRight = parameters.at("soloLeftRight").get<bool>();
 				if (parameters.contains("soloFront"))

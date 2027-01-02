@@ -675,7 +675,7 @@
 	"controlRoom.phones": "Phones",
 	"controlRoom.reference": "Ref",
 	"controlRoom.referenceLevel": "Reference Level",
-	"controlRoom.referenceTip": "Use Reference Level",
+	"controlRoom.referenceTip": "Use Reference Level: sets the level to the reference level, and keeps it there while this is on",
 	"controlRoom.source": "Source",
 	"controlRoom.talk": "Talk",
 	"controlRoom.talkDim": "Talk Dim",

@@ -377,9 +377,9 @@ namespace gnubase::ui
 		const std::vector<Cue> cues = cueMixes(project);
 		const auto list = sources(room, cues);
 		// The control room channel (pp. 526-527): its switches, its source, its level, the monitor it plays on, its
-		// signal meter, and below its level the click's level and pan, its dim volume and reference level, the Ref
-		// button that sets its level to that, and the AFL/PFL listen mode with the listen bus's level and dim
-		// (pp. 527-528).
+		// signal meter, and below its level the click's level and pan, its dim volume and reference level, the
+		// reference level's switch, which keeps the level there while it is on, and the AFL/PFL listen mode with the
+		// listen bus's level and dim (pp. 527-528).
 		const Revealed channel{"room", 0, "room"};
 		std::string listenMode;
 		for (const char* mode : {"afl", "pfl"})
@@ -387,10 +387,9 @@ namespace gnubase::ui
 		const std::string more = level(m_strings, channel, "clickLevel", "clickLevel", 0.0F) +
 			level(m_strings, channel, "clickPan", "clickPan", 0.0F, -1.0F, 1.0F, nullptr, 2) +
 			level(m_strings, channel, "dimLevel", "dimLevel", -30.0F, -144.0F, 0.0F) +
-			level(m_strings, channel, "referenceLevel", "referenceLevel", 0.0F) +
-			R"(<div class="room-panel-row"><button id="room-panel-reference" title=")" +
-			text(m_strings, "controlRoom.referenceTip") + R"(">)" + text(m_strings, "controlRoom.reference") +
-			"</button></div>" + chooser(m_strings, channel, "listenMode", "listenMode", listenMode) +
+			level(m_strings, channel, "referenceLevel", "referenceLevel", 0.0F) + R"(<div class="room-panel-row">)" +
+			toggle(m_strings, channel, "reference", false, "referenceTip") + "</div>" +
+			chooser(m_strings, channel, "listenMode", "listenMode", listenMode) +
 			level(m_strings, {"setting", 0, "room"}, "audio.listenLevel", "listenLevel", 0.0F, -144.0F, 12.0F) +
 			level(m_strings, {"setting", 0, "room"}, "audio.listenDim", "listenDim", -144.0F, -144.0F, 0.0F);
 		std::string markup =
@@ -597,27 +596,12 @@ namespace gnubase::ui
 		const Rml::Element* target = event.GetTargetElement();
 		if (target == nullptr)
 			return;
-		// The Enable button of the disabled panel's message, and the Ref button, which sets the control room channel's
-		// level to the reference level (p. 527).
+		// The Enable button of the disabled panel's message.
 		for (const Rml::Element* element = target; element != nullptr; element = element->GetParentNode())
 			if (element->GetId() == "room-panel-enable")
 			{
 				if (event.GetType() == "click")
 					send("controlRoom.set", {{"enabled", true}});
-				return;
-			}
-			else if (element->GetId() == "room-panel-reference")
-			{
-				// The reference level may be newer than what the panel shows: the engine is asked for it, as the
-				// Control Room window's Ref button does.
-				if (event.GetType() == "click")
-					m_binding.send("controlRoom.get", Json::object(),
-						[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& room)
-						{
-							if (alive.expired() || !room.ok())
-								return;
-							send("controlRoom.set", {{"level", room.value.at("referenceLevel")}});
-						});
 				return;
 			}
 		// The control belongs to a channel, as the Control Room window's controls name theirs; a value field's text
