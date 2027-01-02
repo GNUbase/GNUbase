@@ -35,6 +35,7 @@
 #include <vector>
 
 #import <AppKit/AppKit.h>
+#include <objc/runtime.h>
 
 // An editor's view: it uses the letters X and Z, plain and with Command, and no other key. With Command it takes X as a
 // key equivalent, and Z in keyDown: only, as the views of common plugin frameworks do.
@@ -328,8 +329,8 @@ namespace
 		void frameClosed() override {}
 		void frameScaled(double /*scale*/) override {}
 		void frameKey(const plugin::KeyEvent& key) override { keys.push_back(key); }
-		void frameMoved(int32_t /*x*/, int32_t /*y*/, uint32_t /*width*/, uint32_t /*height*/) override {}
-		void framePressed() override {}
+		void frameMoved(int32_t x, int32_t y, uint32_t width, uint32_t height) override { bounds = {x, y, width, height}; }
+		void framePressed() override { ++presses; }
 		// Scancode, modifiers, down and repeat of the keys since the last call.
 		std::vector<std::array<uint32_t, 4>> heard()
 		{
@@ -339,7 +340,9 @@ namespace
 			return list;
 		}
 		std::vector<plugin::KeyEvent> keys;
+		plugin::EditorArea bounds;
 		int resizes = 0;
+		int presses = 0;
 	};
 	using Keys = std::vector<std::array<uint32_t, 4>>;
 
@@ -1158,6 +1161,150 @@ TEST_CASE("the keys a CLAP or VST3 editor doesn't use reach the engine on macOS"
 	}
 }
 
+TEST_CASE("an editor's frame tells where it is and of clicks into it on macOS", "[integration]")
+{
+	@autoreleasepool
+	{
+		pluginhost::EditorFrames frames(false, static_cast<uint32_t>(getpid()), [] {});
+		Listener listener;
+		const std::unique_ptr<plugin::remote::EditorFrame> frame =
+			frames.factory()(plugin::WindowApi::Cocoa, "Frame", listener);
+		REQUIRE(frame);
+		NSWindow* const window = contentOf(*frame).window;
+		frame->setSize(300, 200);
+		CHECK(listener.bounds == plugin::EditorArea{}); // it doesn't show yet
+		frame->show();
+		plugin::EditorArea bounds;
+		REQUIRE(frame->bounds(bounds));
+		const CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
+		const auto title = static_cast<uint32_t>(NSHeight(window.frame)) - 200;
+		CHECK(title > 0);
+		CHECK(bounds == plugin::EditorArea{-32000, static_cast<int32_t>(top - NSMaxY(window.frame)), 300, 200 + title});
+
+		// The user moves it, and the editor becomes larger: its upper left corner stays.
+		[window setFrameOrigin:NSMakePoint(-20000, top - 500)];
+		const plugin::EditorArea moved{-20000, static_cast<int32_t>(500 - 200 - title), 300, 200 + title};
+		CHECK(listener.bounds == moved);
+		frame->setSize(400, 250);
+		CHECK(listener.bounds == plugin::EditorArea{moved.x, moved.y, 400, 250 + title});
+
+		const auto press = [window](NSEventType type)
+		{
+			[window sendEvent:[NSEvent mouseEventWithType:type
+												 location:NSMakePoint(20, 20)
+											modifierFlags:0
+												timestamp:0
+											 windowNumber:window.windowNumber
+												  context:nil
+											  eventNumber:0
+											   clickCount:1
+												 pressure:1]];
+		};
+		press(NSEventTypeLeftMouseDown);
+		press(NSEventTypeLeftMouseUp);
+		CHECK(listener.presses == 1);
+		press(NSEventTypeRightMouseDown);
+		CHECK(listener.presses == 2);
+		// Also in a docked one, for GNUbase's window under it.
+		const plugin::EditorArea area{100, 200, 640, 120};
+		uint32_t width = 0;
+		uint32_t height = 0;
+		REQUIRE(frame->dock(&area, width, height));
+		press(NSEventTypeLeftMouseDown);
+		CHECK(listener.presses == 3);
+
+		// GNUbase's window in full screen has a space of its own, on which the frame shows only like this.
+		CHECK((window.collectionBehavior & NSWindowCollectionBehaviorFullScreenAuxiliary) != 0);
+		CHECK((window.collectionBehavior & NSWindowCollectionBehaviorCanJoinAllSpaces) != 0);
+	}
+}
+
+TEST_CASE("a floating editor's windows on macOS pass on their keys and hide while Kuhbeat is minimized", "[integration]")
+{
+	@autoreleasepool
+	{
+		const auto process = static_cast<uint32_t>(getpid()); // this test is GNUbase and the host process
+		platform::MinimizedNotice notice(process);
+		pluginhost::EditorFrames frames(false, process, [] {});
+		Listener listener;
+		const auto make = []
+		{
+			NSWindow* const window = [[NSWindow alloc] initWithContentRect:NSMakeRect(-20000, 100, 200, 100)
+																 styleMask:NSWindowStyleMaskBorderless
+																   backing:NSBackingStoreBuffered
+																	 defer:NO];
+			window.releasedWhenClosed = NO;
+			return window;
+		};
+		[NSApplication sharedApplication];
+		NSWindow* const others = make(); // another plugin's
+		[others orderFrontRegardless];
+		std::unique_ptr<plugin::remote::FloatingEditor> editor =
+			frames.floatingFactory()(plugin::WindowApi::Cocoa, listener);
+		REQUIRE(editor);
+		NSWindow* const window = make(); // as the plugin does when it creates its editor
+		GnubaseTestKeyView* const view = [[GnubaseTestKeyView alloc] initWithFrame:window.contentView.bounds];
+		[window.contentView addSubview:view];
+		REQUIRE([window makeFirstResponder:view]);
+		window.collectionBehavior =
+			NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenPrimary;
+		editor->created();
+		// AppKit allows only one of each kind.
+		CHECK(window.collectionBehavior ==
+			(NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary));
+		editor->beforeShow();
+		[window orderFrontRegardless];
+		editor->shown();
+		CHECK(window.level == NSFloatingWindowLevel); // in front of GNUbase's windows
+		CHECK(others.level == NSNormalWindowLevel);
+
+		[window sendEvent:keyEvent(window, NSEventTypeKeyDown, g_space)];
+		[window sendEvent:keyEvent(window, NSEventTypeKeyDown, 7)]; // the view uses it
+		CHECK(listener.heard() == Keys{{44, 0, 1, 0}});
+		[NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidResignKeyNotification object:window];
+		CHECK(listener.heard() == Keys{{44, 0, 0, 0}});
+
+		const auto shows = [&frames](NSWindow* each, bool visible)
+		{
+			return eventually(
+				[&]
+				{
+					frames.pump([] {});
+					return each.visible == visible;
+				});
+		};
+		notice.set(true);
+		CHECK(shows(window, false));
+		CHECK(others.visible);
+		notice.set(false);
+		CHECK(shows(window, true));
+		// The engine hides it meanwhile: it stays hidden.
+		notice.set(true);
+		CHECK(shows(window, false));
+		editor->hidden();
+		notice.set(false);
+		frames.pump([] {});
+		editor->beforeShow();
+		CHECK(!window.visible);
+		// It shows while GNUbase is minimized: not before that is restored.
+		notice.set(true);
+		frames.pump([] {});
+		[window orderFrontRegardless];
+		editor->shown();
+		CHECK(shows(window, false));
+		notice.set(false);
+		CHECK(shows(window, true));
+		// The plugin may keep its window, whose keys go nowhere then.
+		CHECK(window.nextResponder != nil);
+		editor.reset();
+		CHECK(window.nextResponder == nil);
+		[window sendEvent:keyEvent(window, NSEventTypeKeyUp, g_space)];
+		CHECK(listener.keys.empty());
+		[window close];
+		[others close];
+	}
+}
+
 TEST_CASE("an editor hides while GNUbase is minimized on macOS", "[integration]")
 {
 	@autoreleasepool
@@ -1216,6 +1363,76 @@ TEST_CASE("an editor hides while GNUbase is minimized on macOS", "[integration]"
 		CHECK(!contentOf(*frame).window.visible);
 		notice.set(false);
 		CHECK(shows(frames, *frame, true));
+	}
+}
+
+TEST_CASE("an editor shows once a window of Kuhbeat's is on the space that shows on macOS", "[integration]")
+{
+	@autoreleasepool
+	{
+		// No application is the active one, which counts as GNUbase.
+		const Method front = class_getInstanceMethod([NSWorkspace class], @selector(frontmostApplication));
+		const IMP none = imp_implementationWithBlock(^NSRunningApplication*(id) { return nil; });
+		const IMP original = method_setImplementation(front, none);
+		const std::shared_ptr<void> restore(nullptr,
+			[&](void*)
+			{
+				method_setImplementation(front, original);
+				imp_removeBlock(none);
+			});
+		const auto process = static_cast<uint32_t>(getpid()); // this test is GNUbase and the host process
+		platform::MinimizedNotice notice(process);
+		pluginhost::EditorFrames frames(true, process, [] {});
+		Listener listener;
+		// Left of every monitor, and not over GNUbase's window.
+		const plugin::EditorArea area{-20000, 100, 300, 200};
+		const auto open = [&]
+		{
+			std::unique_ptr<plugin::remote::EditorFrame> frame =
+				frames.factory()(plugin::WindowApi::Cocoa, "Frame", listener);
+			uint32_t width = 0;
+			uint32_t height = 0;
+			REQUIRE(frame->dock(&area, width, height));
+			frame->show();
+			return frame;
+		};
+		const auto shows = [&frames](const plugin::remote::EditorFrame& frame, bool visible)
+		{
+			return eventually(
+				[&]
+				{
+					frames.pump([] {});
+					return contentOf(frame).window.visible == visible;
+				});
+		};
+		const std::unique_ptr<plugin::remote::EditorFrame> early = open();
+		CHECK(!contentOf(*early).window.visible);
+
+		// GNUbase, which stays the active application, opens a window there.
+		NSWindow* const window = [[NSWindow alloc] initWithContentRect:NSMakeRect(-19000, 100, 200, 100)
+															 styleMask:NSWindowStyleMaskBorderless
+															   backing:NSBackingStoreBuffered
+																 defer:NO];
+		window.releasedWhenClosed = NO;
+		const auto listed = [window]
+		{
+			const std::vector<ShownWindow> windows = shownWindows();
+			return std::any_of(windows.begin(), windows.end(),
+				[number = window.windowNumber](const ShownWindow& each) { return each.number == number; });
+		};
+		[window orderFrontRegardless];
+		REQUIRE(runUntil(listed));
+		const std::unique_ptr<plugin::remote::EditorFrame> late = open();
+		CHECK(contentOf(*late).window.visible);
+		CHECK(!contentOf(*early).window.visible);
+		notice.set(false); // as its window system does for a window that shows or goes
+		CHECK(shows(*early, true));
+
+		[window orderOut:nil];
+		REQUIRE(runUntil([&] { return !listed(); }));
+		notice.set(false);
+		CHECK(shows(*early, false));
+		CHECK(shows(*late, false));
 	}
 }
 
