@@ -1422,7 +1422,7 @@ TEST_CASE("the modulation effects' Output turns down the whole signal", "[unit]"
 			for (size_t i = 0; i < full[c].size(); ++i)
 			{
 				peak = std::max(peak, static_cast<double>(std::abs(full[c][i])));
-				difference = std::max(difference, static_cast<double>(std::abs(quiet[c][i] - (full[c][i] * gain))));
+				difference = std::max(difference, std::abs(quiet[c][i] - (full[c][i] * gain)));
 			}
 		INFO(id);
 		CHECK(peak > 0.01);
