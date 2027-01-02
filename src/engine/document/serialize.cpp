@@ -1122,19 +1122,22 @@ namespace gnubase::engine
 			{"routes", std::move(routes)}};
 	}
 
-	// A control room input as a project file holds it (reference manual p. 522): its type and number, or null.
-	static Json controlRoomInputToJson(const ControlRoomInput& input)
+	namespace
 	{
-		switch (input.kind)
+		// A control room input as a project file holds it (reference manual p. 522): its type and number, or null.
+		Json controlRoomInputToJson(const ControlRoomInput& input)
 		{
-		case ControlRoomInput::Kind::External:
-			return {{"type", "external"}, {"number", input.number}};
-		case ControlRoomInput::Kind::Talkback:
-			return {{"type", "talkback"}, {"number", 1}};
-		case ControlRoomInput::Kind::None:
-			break;
+			switch (input.kind)
+			{
+			case ControlRoomInput::Kind::External:
+				return {{"type", "external"}, {"number", input.number}};
+			case ControlRoomInput::Kind::Talkback:
+				return {{"type", "talkback"}, {"number", 1}};
+			case ControlRoomInput::Kind::None:
+				break;
+			}
+			return nullptr;
 		}
-		return nullptr;
 	}
 
 	Json toJson(const Channel& channel)
