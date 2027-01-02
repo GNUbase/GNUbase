@@ -91,27 +91,28 @@ its track's.
   Select Colors by Name (`#colors-by-name`) shows `ui.selectColorsByName`, and Apply sets it (Cancel drops a change).
   The dialog's fixed text comes from the table (`projectColors.*`); the color names in its list are user data.
 - **The MIDI editors' Event Colors** (pp. 1133-1136, 1269): the key, drum and in-place editors' toolbar button
-  `#key-event-colors` opens a menu that sets the editor view's `eventColors` (`editor.set`, view state): `velocity`,
-  the default, `pitch` and `channel`, each note in the color the user setting `ui.eventColors` gives its velocity's
-  range (8 ranges of 16 velocities each, 0-15 to 112-127), its pitch class (12, from C) or its MIDI channel (16);
-  `part`, each note in its part's color, its own or else its track's; `gridMatch`, each note in the color
-  `ui.eventColors` gives its grid position: the quantize grid's cell within its bar when the note starts on the grid
-  (the grid counts from each bar's start, as quantize's does; 16 colors, around at the end), or the palette's last
-  color when it starts off it, so that a chord's notes that don't start at the same grid position get different
-  colors (p. 1133); `soundSlot`, in the color of
-  the sound slot of its track's articulation map that it plays (`midi::soundSlots`,
-  [articulation-maps.md](articulation-maps.md)); `voice`, in the color `ui.eventColors` gives the note's assigned
-  voice, 0 soprano (the highest) to 3 bass (`note.set` `voice`, which `chord.assignVoices` gives the notes, p. 1342;
-  a note without one keeps the style sheets' color); `scaleChords`, in the color `ui.eventColors` gives whether the
-  note matches the chord event playing at its start, its scale, both or neither (4 colors), as the Scale Assistant's
-  Use Chord Track takes the current chord and scale (pp. 1205-1207). There is no item for the style sheets' colors,
-  as in the reference. Notes without such a color, selected notes and those of parts that aren't editable keep the
-  style sheets' look. A colored note has the color as `background-color` and in its attribute `color`. The menu's
-  Setup (disabled for Part and Sound Slot, p. 1134) opens the scheme's setup dialog, `resources/ui/event-colors.rml`
-  (Velocity, Pitch, Channel, Grid, Voice or Chord and Scale Colors Setup, pp. 1134-1136): a row per color with its
-  swatch and what it is for, and the color picker for the selected one; OK sets `ui.eventColors`, which the editors
-  follow at once, and Cancel drops the changes. Its fixed text, including the scheme titles and the rows' names and
-  numbers, comes from the table (`eventColors.*`). The colors are the user's, not the project's.
+  `#key-event-colors` opens a menu that sets the editor view's `eventColors` (`editor.set`, view state): `velocity`, the
+  default, `pitch` and `channel`, each note in the color the user setting `ui.eventColors` gives its velocity's range (8
+  ranges of 16 velocities each, 0-15 to 112-127, by default from cyan over violet to magenta, #3365), its pitch class
+  (12, from C) or its MIDI channel (16); `part`, each note in its part's color, its own or else its track's;
+  `gridMatch`, each note in the color `ui.eventColors` gives its grid position: the quantize grid's cell within its bar
+  when the note starts on the grid (the grid counts from each bar's start, as quantize's does; 16 colors, around at the
+  end), or the palette's last color when it starts off it, so that a chord's notes that don't start at the same grid
+  position get different colors (p. 1133); `soundSlot`, in the color of the sound slot of its track's articulation map
+  that it plays (`midi::soundSlots`, [articulation-maps.md](articulation-maps.md)); `voice`, in the color
+  `ui.eventColors` gives the note's assigned voice, 0 soprano (the highest) to 3 bass (`note.set` `voice`, which
+  `chord.assignVoices` gives the notes, p. 1342; a note without one keeps the style sheets' color); `scaleChords`, in
+  the color `ui.eventColors` gives whether the note matches the chord event playing at its start, its scale, both or
+  neither (4 colors), as the Scale Assistant's Use Chord Track takes the current chord and scale (pp. 1205-1207). There
+  is no item for the style sheets' colors, as in the reference. Notes without such a color, selected notes and those of
+  parts that aren't editable keep the style sheets' look; a selected note's is the text's color, which no default color
+  of the velocities comes near (#3365). A colored note has the color as `background-color` and in its attribute `color`.
+  The menu's Setup (disabled for Part and Sound Slot, p. 1134) opens the scheme's setup dialog,
+  `resources/ui/event-colors.rml` (Velocity, Pitch, Channel, Grid, Voice or Chord and Scale Colors Setup, pp.
+  1134-1136): a row per color with its swatch and what it is for, and the color picker for the selected one; OK sets
+  `ui.eventColors`, which the editors follow at once, and Cancel drops the changes. Its fixed text, including the scheme
+  titles and the rows' names and numbers, comes from the table (`eventColors.*`). The colors are the user's, not the
+  project's.
 - **The list editor's Event Colors** (pp. 1133-1134, 1249, 1255): its toolbar's `#list-event-colors` opens
   `#list-event-colors-menu` with the same schemes and Setup, on the same `eventColors` of its view, and colors the
   events in its event display (`.list-event`): Velocity and Pitch the notes, Channel every event with a channel (all
