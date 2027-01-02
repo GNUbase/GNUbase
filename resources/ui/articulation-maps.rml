@@ -275,21 +275,10 @@
 			return false
 		end
 
-		local function symbolIcon(id)
-			return '<svg class="icon" src="../icons/articulation-' .. escape(id) .. '.svg"/>'
-		end
-
-		-- What an articulation shows in place of its name (p. 1277): a run of text, one of the symbols, or its name
-		-- where it has none of both.
+		-- What an articulation shows in place of its name (pp. 1269, 1277): its own run of text, one of the symbols, or
+		-- its name where it has none of both, which the editors' lanes and menus draw too (ui::shownArticulation).
 		local function shownText(articulation)
-			local shows = articulation.symbol or ""
-			if shows == "" then
-				return escape(articulation.name)
-			end
-			if (articulation.display or "text") == "symbol" then
-				return symbolIcon(shows)
-			end
-			return escape(shows)
+			return gnubase.ui.articulationShown{articulation=articulation}.shown
 		end
 
 		-- The same beside an articulation's own name, which stays its tooltip; nothing where it shows its name anyway.

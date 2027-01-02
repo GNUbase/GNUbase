@@ -19,8 +19,9 @@ namespace gnubase::ui
 	// Whether one of the names isn't an articulation of the type (attribute or direction) of the map, or there is no
 	// map: the info line and the list editor show a warning sign then (#1580, reference manual p. 1291).
 	bool unknownArticulations(const engine::Json* map, const std::vector<std::string>& names, const std::string& type);
-	// What an articulation shows in place of its name: its symbol where it has one (#3381, p. 1276). The editors'
-	// lanes and menus show it, and keep the name as the tooltip.
+	// What an articulation shows in place of its name (#3381, pp. 1269, 1277), as RML: the text it shows, one of the
+	// symbols the artwork draws where its display says so, or its name. The editors' lanes and menus, the setup and
+	// its combinations draw it with this alone, and keep the name as the tooltip.
 	std::string shownArticulation(const engine::Json& articulation);
 	// The pop-up menus of the info line's Articulations field and the list editor's Attributes column (#1580,
 	// pp. 1290-1291): an item per articulation of the type of the map (articulation="name"), those named checked, or

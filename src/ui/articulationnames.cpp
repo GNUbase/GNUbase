@@ -59,11 +59,16 @@ namespace gnubase::ui
 			});
 	}
 
-	// What an articulation shows in place of its name: its symbol where it has one (#3381, p. 1276).
+	// What an articulation shows in place of its name (#3381, pp. 1269, 1277), as RML: its own run of text, one of the
+	// symbols the artwork draws where its display says so, or its name where it shows none of both.
 	std::string shownArticulation(const engine::Json& articulation)
 	{
 		const std::string symbol = articulation.value("symbol", std::string());
-		return symbol.empty() ? articulation.at("name").get<std::string>() : symbol;
+		if (articulation.value("display", std::string("text")) != "symbol" || symbol.empty())
+			return Rml::StringUtilities::EncodeRml(
+				symbol.empty() ? articulation.at("name").get<std::string>() : symbol);
+		return R"RML(<svg class="icon" src="../icons/articulation-)RML" + Rml::StringUtilities::EncodeRml(symbol) +
+			R"RML(.svg"/>)RML";
 	}
 
 	std::string articulationItems(
@@ -78,14 +83,15 @@ namespace gnubase::ui
 				continue;
 			const std::string name = articulation.at("name").get<std::string>();
 			const std::string encoded = Rml::StringUtilities::EncodeRml(name);
-			// Its symbol stands in for its name where it has one, which stays the item's tooltip (#3381, p. 1276).
-			const std::string shown = shownArticulation(articulation);
+			// What it shows stands in for its name where it shows more than that, which stays the tooltip (#3381,
+			// pp. 1269, 1277).
+			const bool named = articulation.value("symbol", std::string()).empty();
 			rml.append(R"(<menuitem type="toggle" data-i18n-user="" articulation=")")
 				.append(encoded)
 				.append(std::find(checked.begin(), checked.end(), name) != checked.end() ? R"(" checked)" : R"(")")
-				.append(shown != name ? R"( title=")" + encoded + R"(")" : std::string())
+				.append(named ? std::string() : R"( title=")" + encoded + R"(")")
 				.append(">")
-				.append(Rml::StringUtilities::EncodeRml(shown))
+				.append(shownArticulation(articulation))
 				.append("</menuitem>");
 		}
 		return rml;

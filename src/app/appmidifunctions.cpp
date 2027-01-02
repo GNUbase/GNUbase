@@ -13,6 +13,7 @@
 #include "engine/time/signaturemap.h"
 #include "engine/time/tempomap.h"
 #include "platform/log.h"
+#include "ui/articulationnames.h"
 #include "ui/audioparteditor.h"
 #include "ui/keyeditor.h"
 #include "ui/listeditor.h"
@@ -367,6 +368,11 @@ namespace gnubase::app
 					symbols.push_back({{"id", id}, {"name", m_strings.text("articulationMaps.symbol." + id)}});
 				return Json{{"symbols", std::move(symbols)}};
 			});
+		// What an articulation shows in place of its name (#3381, pp. 1269, 1277), which the setup draws as the
+		// editors' lanes and menus do: its own text, one of the artwork's symbols or its name (ui::shownArticulation).
+		m_lua.addFunction("ui.articulationShown",
+			[](const Json& parameters)
+			{ return Json{{"shown", ui::shownArticulation(parameters.at("articulation"))}}; });
 		m_lua.addFunction("ui.importArticulationMap",
 			[this](const Json& /*parameters*/)
 			{

@@ -479,6 +479,14 @@ menuitem.has-events > svg.lane-events
 	overflow: hidden;
 }
 
+/* What an articulation shows in place of its name (p. 1276): a symbol the artwork draws, in the label's line. */
+.articulation-name svg.icon
+{
+	width: 10dp;
+	height: 10dp;
+	vertical-align: 0;
+}
+
 .articulation-row
 {
 	position: relative;

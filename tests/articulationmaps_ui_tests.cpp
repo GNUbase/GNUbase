@@ -1536,10 +1536,11 @@ TEST_CASE("an articulation's symbol and category show in the setup, and the comb
 	CHECK(pizzicato.at(0).at("attributes").value("title", std::string()) == "Pizzicato");
 }
 
-TEST_CASE("the Articulations lane and the editors' menus show an articulation's symbol in place of its name", "[ui]")
+TEST_CASE("the Articulations lane and the editors' menus draw what an articulation shows in place of its name", "[ui]")
 {
-	// #3381, pp. 1269, 1276: where an articulation says what it shows in place of its name, symbol, the editors' lanes
-	// and menus show that, and keep the name as the tooltip.
+	// #3381, pp. 1269, 1276-1277: what an articulation shows in place of its name, a text of its own or one of the
+	// symbols the artwork draws, which its display says, the editors' lanes and menus draw beside the name, which
+	// stays the tooltip: one place draws it, ui::shownArticulation.
 	Editor f;
 	const uint64_t map = f.app.call("project.get").at("articulationMaps").at(0).at("id").get<uint64_t>();
 	f.app.call("articulationMap.set",
@@ -1547,8 +1548,13 @@ TEST_CASE("the Articulations lane and the editors' menus show an articulation's 
 			{"articulations",
 				{{{"name", "Arco"}, {"type", "direction"}, {"group", 0}},
 					{{"name", "Pizzicato"}, {"type", "direction"}, {"group", 0}, {"symbol", "."}},
-					{{"name", "Staccato"}, {"type", "attribute"}, {"group", 1}, {"symbol", "+"}}}}});
-	// The lane's labels: the symbol where the articulation has one, its name as the tooltip, else the name.
+					{{"name", "Staccato"},
+						{"type", "attribute"},
+						{"group", 1},
+						{"display", "symbol"},
+						{"symbol", "staccato"}}}}});
+	// The lane's labels: the name where the articulation shows nothing else, the text it shows, or the symbol's
+	// artwork, with its name as the tooltip.
 	const auto labels = [&f]
 	{
 		std::vector<std::string> texts;
@@ -1564,9 +1570,13 @@ TEST_CASE("the Articulations lane and the editors' menus show an articulation's 
 		[&labels]
 		{
 			const auto& [texts, titles] = labels();
-			return texts == std::vector<std::string>{"Arco", ".", "+"} &&
+			return texts == std::vector<std::string>{"Arco", ".", ""} &&
 				titles == std::vector<std::string>{"", "Pizzicato", "Staccato"};
 		}));
+	const Json drawn = f.elements(inLane(" .articulation-name svg"));
+	REQUIRE(drawn.size() == 1);
+	CHECK(drawn.at(0).at("attributes").value("src", std::string()).find("articulation-staccato.svg") !=
+		std::string::npos);
 	// The key editor's Articulations field offers Staccato as its symbol, with its name as the tooltip.
 	f.app.call("editor.set", {{"editor", "window"}, {"selection", {{{"part", f.part}, {"note", f.notes[0]}}}}});
 	REQUIRE(
@@ -1581,8 +1591,12 @@ TEST_CASE("the Articulations lane and the editors' menus show an articulation's 
 			return !found.empty() && found.at(0).at("visible") == true;
 		}));
 	const Json item = f.elements(staccato).at(0);
-	CHECK(item.value("text", std::string()) == "+");
+	CHECK(item.value("text", std::string()).empty());
 	CHECK(item.at("attributes").value("title", std::string()) == "Staccato");
+	const Json symbol = f.elements(staccato + " svg");
+	REQUIRE(symbol.size() == 1);
+	CHECK(symbol.at(0).at("attributes").value("src", std::string()).find("articulation-staccato.svg") !=
+		std::string::npos);
 }
 
 TEST_CASE("the articulation map setup keeps the maps its list selects when the list changes", "[ui]")
