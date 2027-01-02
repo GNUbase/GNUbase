@@ -425,7 +425,7 @@ TEST_CASE("a stereo source's depth, height and tilts place its sides, and elevat
 	tipped.depth = 100.0;
 	tipped.tiltX = 90.0;
 	const RoomPosition forward = sourcePosition(2, 1, 0.0, tipped);
-	CHECK(forward.y == Approx(0.0).margin(1e-9));
+	CHECK(forward.y == Approx(1.0)); // back to the front, the depth went up
 	CHECK(forward.z == Approx(1.0));
 	CHECK(sourcePosition(2, 0, 0.0, tipped).z == Approx(-1.0));
 	// Rotate Signal comes first and turns the left side to the front, which the tilt then takes up.
