@@ -108,28 +108,6 @@ namespace gnubase::ui
 			return key == KI_LMENU || key == KI_RMENU;
 		}
 
-		// The modifier that a modifier key sets while it is down; 0 for a key that is no modifier.
-		int modifierFlag(KeyIdentifier key)
-		{
-			switch (key)
-			{
-			case KI_LSHIFT:
-			case KI_RSHIFT:
-				return KM_SHIFT;
-			case KI_LCONTROL:
-			case KI_RCONTROL:
-				return KM_CTRL;
-			case KI_LMENU:
-			case KI_RMENU:
-				return KM_ALT;
-			case KI_LMETA:
-			case KI_RMETA:
-				return KM_META;
-			default:
-				return 0;
-			}
-		}
-
 		// Throws std::invalid_argument for keys that can't be bound, which are a modifier pressed and released on its
 		// own: Alt opens the menu bar (Popups in popupwidgets.cpp, docs/features/widgets.md), so a command bound to it
 		// would run with the key down and toggle the menu bar with the key up, and Shift and Ctrl are no keys either,
@@ -154,6 +132,27 @@ namespace gnubase::ui
 #else
 		return Platform::Linux;
 #endif
+	}
+
+	int modifierFlag(KeyIdentifier key)
+	{
+		switch (key)
+		{
+		case KI_LSHIFT:
+		case KI_RSHIFT:
+			return KM_SHIFT;
+		case KI_LCONTROL:
+		case KI_RCONTROL:
+			return KM_CTRL;
+		case KI_LMENU:
+		case KI_RMENU:
+			return KM_ALT;
+		case KI_LMETA:
+		case KI_RMETA:
+			return KM_META;
+		default:
+			return 0;
+		}
 	}
 
 	bool modifierAlone(const KeyPress& keys)

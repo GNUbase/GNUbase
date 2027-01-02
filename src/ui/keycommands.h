@@ -54,9 +54,14 @@ namespace gnubase::ui
 	// command key, modifiers first in the order Mod, Ctrl, Alt, Shift, Meta, e.g. "Mod+Shift+K"; parseKeys reads it.
 	std::string keySetting(const KeyPress& keys, Platform platform = buildPlatform());
 
+	// The modifier that a modifier key sets while it is down, e.g. Shift's KM_SHIFT; 0 for a key that is no modifier.
+	// A press of such a key names no key of its own, whatever else is held with it (see modifierAlone).
+	int modifierFlag(Rml::Input::KeyIdentifier key);
+
 	// Whether the keys are a modifier key pressed on its own, such as Shift or Ctrl, which the OS sends as a key while
-	// it also modifies the next one. It is no key of its own: ui.keyName writes none for it, and no command can be
-	// bound to it (KeyCommands::bind refuses it), since the command would run at every press of the modifier.
+	// it also modifies the next one. It is no key of its own: no command can be bound to it (KeyCommands::bind
+	// refuses it), since the command would run at every press of the modifier. The key commands dialog names no key for
+	// a press of a modifier key at all, though, whatever else is held with it (ui.keyName, src/app/appui.cpp).
 	bool modifierAlone(const KeyPress& keys);
 
 	// A command of the UI's own, such as zooming or opening a window. run gets the window the key went to and the

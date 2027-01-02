@@ -2699,11 +2699,19 @@ TEST_CASE("without Position Left/Right Channels Independently a front corner dra
 		return ui::Point{box.at("x").get<int>() + (box.at("width").get<int>() / 2),
 			box.at("y").get<int>() + (box.at("height").get<int>() / 2)};
 	};
+	// Where a handle's middle is drawn: the panner centres the handle on the point it put it at (transform:
+	// translate(-50%, -50%) in panner.rcss), and the box that ui.dom gives is the one before that transform, so the
+	// box's upper left corner is the handle's middle, where centre takes the box to be its own size instead.
+	const auto middle = [&](const std::string& selector)
+	{
+		const Json box = element(app, mixer, selector).at("box");
+		return ui::Point{box.at("x").get<int>(), box.at("y").get<int>()};
+	};
 	const auto surround = [&](const char* key)
 	{ return channelJson(app, channel).at("surround").at(key).get<double>(); };
 	// The miniature's two front corners with the source in the middle, which it comes back to below.
-	const ui::Point miniLeftAt = centre(mixer, view + " .panner-side.left");
-	const ui::Point miniRightAt = centre(mixer, view + " .panner-side.right");
+	const ui::Point miniLeftAt = middle(view + " .panner-side.left");
+	const ui::Point miniRightAt = middle(view + " .panner-side.right");
 	const int miniUnit = miniRightAt.x - miniLeftAt.x;
 	REQUIRE(miniUnit > 20);
 	// In the window, a press at a front corner places the source there, and the drag moves the whole source a quarter
@@ -2725,21 +2733,23 @@ TEST_CASE("without Position Left/Right Channels Independently a front corner dra
 	CHECK(centre(window, "#panner-top .panner-side.right").x == Approx(leftAt.x + ((3 * unit) / 4)).margin(8));
 	// In the mixer's miniature, a press at the left front corner moves the source too, not its side alone. The source
 	// starts in the middle again, so that the miniature shows its two front corners as it did first. The miniature
-	// draws the panner scaled down and reads the mouse against the full-size panner, so the quarter of the drawn width
-	// takes the source further in, and a little towards the middle of the room as well; the pan and the width are what
-	// tell the whole source from one side, which would leave the pan positive and the width at 75 instead of 100.
+	// draws and reads the mouse with the same geometry as the window, so the same quarter of the room unit takes the
+	// source to pan -0.5 and front 1, as in the window, with the width still 100, where one side alone would leave the
+	// pan positive and the width at 75.
 	app.call("channel.set", {{"channel", channel}, {"pan", 0.0}});
 	REQUIRE(app.waitUntil(
 		[&]
 		{
 			return channelJson(app, channel).at("pan").get<double>() == 0.0 &&
-				std::abs(centre(mixer, view + " .panner-side.left").x - miniLeftAt.x) <= 2 &&
-				std::abs(centre(mixer, view + " .panner-side.right").x - miniRightAt.x) <= 2;
+				std::abs(middle(view + " .panner-side.left").x - miniLeftAt.x) <= 2 &&
+				std::abs(middle(view + " .panner-side.right").x - miniRightAt.x) <= 2;
 		}));
 	app.ui().drag(mixer, {"", 0, miniLeftAt}, {"", 0, ui::Point{miniLeftAt.x + (miniUnit / 4), miniLeftAt.y}});
 	REQUIRE(app.waitUntil([&] { return channelJson(app, channel).at("pan").get<double>() < -0.4; }));
-	CHECK(channelJson(app, channel).at("pan").get<double>() < -0.4);
+	REQUIRE(app.waitUntil([&] { return std::abs(channelJson(app, channel).at("pan").get<double>() + 0.5) < 0.05; }));
+	CHECK(channelJson(app, channel).at("pan").get<double>() == Approx(-0.5).margin(0.05));
 	CHECK(surround("width") == Approx(100.0).margin(1.0));
+	CHECK(surround("front") == Approx(1.0).margin(0.05));
 }
 
 TEST_CASE("the panner window's knobs, Reset and Bypass change the panner's settings", "[ui]")

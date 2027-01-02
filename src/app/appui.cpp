@@ -3793,9 +3793,14 @@ namespace gnubase::app
 							if (parameters.value(name, false))
 								keys.modifiers |= flag;
 					}
-					// Keys that can't be written, such as a modifier on its own, are none.
+					// No press of a modifier key is a key of its own, whatever else is held with it (#188): Shift down
+					// while Ctrl is held would otherwise be the key Shift with Ctrl and Shift, which the settings
+					// write as "Mod+Shift+Shift" and read back as a key, so that every later press of Ctrl+Shift ran
+					// the command. Keys that can't be written are none either.
+					if (ui::modifierFlag(keys.key) != 0)
+						return engine::Json::object();
 					const std::string setting = ui::keySetting(keys);
-					if (ui::modifierAlone(keys) || !(ui::parseKeys(setting) == keys))
+					if (!(ui::parseKeys(setting) == keys))
 						return engine::Json::object();
 					return engine::Json{{"keys", setting}, {"name", ui::keyName(keys)}};
 				}

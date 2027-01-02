@@ -201,16 +201,22 @@ namespace
 		press(app, keys);
 	}
 
-	// Presses a modifier down, the key it modifies, and the modifier up again into the dialog's key field, as a user
-	// does: Ctrl down, K, Ctrl up.
-	void assignHeld(test::UiApp& app, const std::string& modifier, const std::string& keys)
+	// Presses keys down one after the other, the key they modify, and them up again into the dialog's key field, as a
+	// user does: Ctrl down, Shift down, F12, Shift up, Ctrl up.
+	void assignHeld(test::UiApp& app, const Strings& down, const std::string& keys)
 	{
 		click(app, "#keycommands-assign");
-		app.ui().key(std::nullopt, modifier, ui::KeyAction::Down);
-		app.shell().step(std::chrono::milliseconds(0));
+		for (const std::string& each : down)
+		{
+			app.ui().key(std::nullopt, each, ui::KeyAction::Down);
+			app.shell().step(std::chrono::milliseconds(0));
+		}
 		press(app, keys);
-		app.ui().key(std::nullopt, modifier, ui::KeyAction::Up);
-		app.shell().step(std::chrono::milliseconds(0));
+		for (auto each = down.rbegin(); each != down.rend(); ++each)
+		{
+			app.ui().key(std::nullopt, *each, ui::KeyAction::Up);
+			app.shell().step(std::chrono::milliseconds(0));
+		}
 	}
 
 	void ok(test::UiApp& app)
@@ -611,16 +617,30 @@ TEST_CASE("a modifier pressed into the key field on its own assigns no key, so C
 	// the command takes Ctrl+F12 alone, and no command runs at every press of Ctrl afterwards.
 	select(app, "transport.stop");
 	CHECK(shownKeys(app) == Strings{"Num0"});
-	assignHeld(app, "Ctrl", "Ctrl+F12");
+	assignHeld(app, {"Ctrl"}, "Ctrl+F12");
 	CHECK(shownKeys(app) == Strings{"Num0", shown("Ctrl+F12")});
 	// The same with Shift.
 	select(app, "transport.play");
 	CHECK(shownKeys(app) == Strings{"NumEnter"});
-	assignHeld(app, "Shift", "Shift+F12");
+	assignHeld(app, {"Shift"}, "Shift+F12");
 	CHECK(shownKeys(app) == Strings{"NumEnter", shown("Shift+F12")});
+	// Shift pressed while Ctrl is held is no key either: the press arrives as the key Shift with Ctrl and Shift, which
+	// the settings would write as "Mod+Shift+Shift" and read back as a key, so that every later press of Ctrl+Shift ran
+	// the command. The command takes the F12 alone.
+	select(app, "history.redo");
+	CHECK(shownKeys(app) == Strings{shown("Mod+Shift+Z")});
+	assignHeld(app, {"Ctrl", "Ctrl+Shift"}, "Ctrl+Shift+F12");
+	CHECK(shownKeys(app) == Strings{shown("Mod+Shift+Z"), shown("Ctrl+Shift+F12")});
+	// Ctrl+Alt is the same, and the Alt key no longer needs a rule of its own for it.
+	select(app, "history.undo");
+	CHECK(shownKeys(app) == Strings{shown("Mod+Z")});
+	assignHeld(app, {"Ctrl", "Ctrl+Alt"}, "Ctrl+Alt+F12");
+	CHECK(shownKeys(app) == Strings{shown("Mod+Z"), shown("Ctrl+Alt+F12")});
 	ok(app);
 	REQUIRE(app.waitUntil([&app] { return app.keys().keysFor("transport.stop") == Strings{"Num0", "Ctrl+F12"}; }));
 	CHECK(app.keys().keysFor("transport.play") == Strings{"NumEnter", "Shift+F12"});
+	CHECK(app.keys().keysFor("history.redo") == Strings{shown("Mod+Shift+Z"), shown("Ctrl+Shift+F12")});
+	CHECK(app.keys().keysFor("history.undo") == Strings{shown("Mod+Z"), shown("Ctrl+Alt+F12")});
 
 	// The search by key waits for the key after the modifier in the same way: Ctrl on its own names no key, so the
 	// field keeps its prompt until the F12 comes.
@@ -637,6 +657,25 @@ TEST_CASE("a modifier pressed into the key field on its own assigns no key, so C
 	app.ui().key(std::nullopt, "Ctrl", ui::KeyAction::Up);
 	app.shell().step(std::chrono::milliseconds(0));
 	CHECK(text(app, "#keycommands-key-search") == shown("Ctrl+F12"));
+	click(app, "#keycommands-cancel");
+	REQUIRE(closed(app));
+
+	// With Ctrl and Shift held, it keeps its prompt until the F12 too.
+	openDialog(app);
+	click(app, "#keycommands-press-key");
+	click(app, "#keycommands-key-search");
+	CHECK(text(app, "#keycommands-key-search") == prompt);
+	app.ui().key(std::nullopt, "Ctrl", ui::KeyAction::Down);
+	app.ui().key(std::nullopt, "Ctrl+Shift", ui::KeyAction::Down);
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(text(app, "#keycommands-key-search") == prompt);
+	press(app, "Ctrl+Shift+F12");
+	CHECK(text(app, "#keycommands-key-search") == shown("Ctrl+Shift+F12"));
+	CHECK(shownCommands(app) == Strings{"history.redo"});
+	app.ui().key(std::nullopt, "Ctrl+Shift", ui::KeyAction::Up);
+	app.ui().key(std::nullopt, "Ctrl", ui::KeyAction::Up);
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(text(app, "#keycommands-key-search") == shown("Ctrl+Shift+F12"));
 }
 
 TEST_CASE("the key commands dialog sets up macros", "[ui]")
