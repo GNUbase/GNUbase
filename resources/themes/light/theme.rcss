@@ -1356,6 +1356,12 @@
 	{
 		background-color: #535d70;
 	}
+	panner .panner-head
+	{
+		background-color: #fafbfd;
+		border-width: 1dp;
+		border-color: #b6bfcc;
+	}
 	panner .panner-speaker
 	{
 		color: #1b2130;

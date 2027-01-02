@@ -1203,6 +1203,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         ("panner .panner-side.left", {"background-color": c["warning"]}),
         ("panner .panner-side.right", {"background-color": c["danger"]}),
         ("panner .panner-effective", {"background-color": c["textMuted"]}),
+        # The listener's head at the room's centre, its size the Field Size's (p. 857): the fill of a raised
+        # surface, outlined like the room.
+        ("panner .panner-head", {"background-color": c["surfaceRaised"],
+                                 "border-width": f"{widths['hairline']}dp", "border-color": c["border"]}),
         ("panner .panner-speaker", {"color": c["text"], "background-color": c["surfaceRaised"],
                                     "border-width": f"{widths['hairline']}dp", "border-color": c["border"],
                                     "border-radius": f"{RADII['small']}dp",
