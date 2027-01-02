@@ -1368,12 +1368,12 @@ namespace gnubase::ui
 					disabled = speakerDestination;
 				else if (param == "surround.fieldSize")
 				{
-					// An Ambisonics destination hears the field's size, and the distance in metres it plays its sources at
-					// (p. 857), which the knob's tooltip says.
+					// An Ambisonics destination hears the field's size, and the distance in metres it plays its sources
+					// at (p. 857), which the knob's tooltip says.
 					disabled = speakerDestination;
 					const std::string tip = m_strings.text("panner.fieldSizeTip",
-						{{"distance", widgets::format(static_cast<float>(engine::pannerFieldDistance(state.settings))) +
-								 " m"}});
+						{{"distance",
+							widgets::format(static_cast<float>(engine::pannerFieldDistance(state.settings))) + " m"}});
 					if (attribute(*control, "title") != tip)
 						control->SetAttribute("title", tip);
 				}
