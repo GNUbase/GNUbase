@@ -26,17 +26,22 @@
 	white-space: nowrap;
 }
 
-/* Link, Edit, the zoom buttons and the menus: as wide as their words. In a toolbar with sections they give way only
-   once a section has gone for want of room (fit="room", docs/features/docking.md), so that the sections go before the
-   words do; the lower zone's toolbar has no sections and gives way at once. */
-.mixer-toolbar:not([fit]) button:not(.toggle):not(.icon-only),
-.mixer-toolbar.sections-no-room button:not(.toggle):not(.icon-only)
+/* Link, Edit, the zoom buttons and the menus: as wide as their words, taking the same width in both states so that a
+   section's place depends on the window's width alone. In a toolbar with sections they give way only once a section
+   has gone for want of room (fit="room", docs/features/docking.md), so that the sections go before the words do; the
+   lower zone's toolbar has no sections and gives way at once. */
+.mixer-toolbar button:not(.toggle):not(.icon-only)
 {
-	flex-shrink: 1;
 	min-width: 28dp;
 	padding-left: 6dp;
 	overflow: hidden;
 	text-overflow: ellipsis;
+}
+
+.mixer-toolbar:not([fit]) button:not(.toggle):not(.icon-only),
+.mixer-toolbar.sections-no-room button:not(.toggle):not(.icon-only)
+{
+	flex-shrink: 1;
 }
 
 /* Sus, Abs and Q-Link are words, not one-letter toggles. */

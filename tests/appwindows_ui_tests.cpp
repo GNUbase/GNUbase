@@ -53,9 +53,9 @@ TEST_CASE("the app's windows without saved bounds open at their size in dp at th
 
 	app.appUi().toggleMixer(1);
 	const ui::WindowId mixer = app.appUi().mixerWindow(1);
-	CHECK(app.shell().bounds(mixer).size() == expected(1400, 560));
+	CHECK(app.shell().bounds(mixer).size() == expected(1260, 560));
 
-	// A mixer window opens wide enough for its toolbar's transport section and every word of its buttons (1400 dp).
+	// A mixer window opens wide enough for its toolbar's transport section and every word of its buttons (1260 dp).
 	// The controls took 994 dp at their smallest, with words cut off, the right zone's button among them, and at
 	// 1000 dp the number field beside the zoom buttons kept 8 dp of room, too narrow to show a value (#191). The
 	// boxes ui::Automation shows are in the window's pixels.

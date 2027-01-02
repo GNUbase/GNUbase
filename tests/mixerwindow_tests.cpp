@@ -8152,7 +8152,7 @@ TEST_CASE("the Channel Overview and Meter Bridge have no untranslated text in ps
 TEST_CASE("the mixer toolbar's transport buttons drive the transport and show its states", "[ui]")
 {
 	test::UiApp app({1200, 700});
-	app.setDpRatio(0.7F); // the default mixer window's 1400 dp fit CI's 1024-pixel monitors
+	app.setDpRatio(0.7F); // the default mixer window's 1260 dp fit CI's 1024-pixel monitors
 	app.appUi().showProject();
 	addTrack(app, "audio", "A");
 	const Window window = openMixer(app, 1);
@@ -8213,7 +8213,7 @@ TEST_CASE("the mixer toolbar's transport buttons drive the transport and show it
 TEST_CASE("the mixer window's toolbar is one row and its transport section hides without room", "[ui]")
 {
 	test::UiApp app({1200, 700});
-	app.setDpRatio(0.7F); // the default mixer window's 1400 dp fit CI's 1024-pixel monitors
+	app.setDpRatio(0.7F); // the default mixer window's 1260 dp fit CI's 1024-pixel monitors
 	app.appUi().showProject();
 	addTrack(app, "audio", "A");
 	const Window window = openMixer(app, 1);
@@ -8266,7 +8266,7 @@ TEST_CASE("the mixer window's toolbar is one row and its transport section hides
 		}
 		return {};
 	};
-	// The toolbar is one row at the default window's size (1400 dp), also with the transport section shown, and no
+	// The toolbar is one row at the default window's size (1260 dp), also with the transport section shown, and no
 	// button's text is cut off. A screenshot draws the window, which lays the toolbar out and fits its sections.
 	app.ui().screenshot(window, {});
 	CHECK(!has(element(app, window, ".mixer-transport"), "no-room"));
@@ -8300,6 +8300,38 @@ TEST_CASE("the mixer window's toolbar is one row and its transport section hides
 	CHECK(!has(element(app, window, ".mixer-transport"), "no-room"));
 	CHECK(inside());
 	CHECK(cutButton().empty());
+
+	// Every drawn frame fits the sections once, so below the default width the section must not flicker: two draws
+	// at each width from 900 dp to the default in steps of 20 dp leave it in the same state, and once it shows it
+	// never goes away again.
+	const int defaultWidth = static_cast<int>(std::lround(static_cast<float>(initial.width) / ratio));
+	REQUIRE(defaultWidth >= 900);
+	int shownFrom = 0;
+	bool wasShown = false;
+	for (int width = 900; width <= defaultWidth; width += 20)
+	{
+		INFO("window width " << width << " dp");
+		app.shell().setBounds(*window, {0, 0, pixels(width), initial.height});
+		const auto drawnState = [&]
+		{
+			app.shell().find(*window)->requestRender();
+			app.shell().step(std::chrono::milliseconds(0));
+			const Rml::Element* transport = findElement(app, window, ".mixer-transport");
+			REQUIRE(transport != nullptr);
+			return !transport->IsClassSet("no-room");
+		};
+		const bool first = drawnState();
+		const bool second = drawnState();
+		CHECK(first == second);
+		if (wasShown)
+			CHECK(first);
+		if (first && !wasShown)
+			shownFrom = width;
+		wasShown = wasShown || first;
+	}
+	CHECK(shownFrom > 900);
+	CHECK(wasShown);
+	CHECK(!has(element(app, window, ".mixer-transport"), "no-room"));
 }
 
 // The mixer window's toolbar setup pane has a section set of its own, mixerToolbar, apart from the project window's
