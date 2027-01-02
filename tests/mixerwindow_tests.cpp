@@ -8382,10 +8382,9 @@ TEST_CASE("the mixer toolbar's setup pane keeps its presets apart from the proje
 	presets = app.call("settings.get", {{"key", "ui.setupPresets"}}).at("value");
 	const auto hasPreset = [&presets](const char* set, const std::string& name)
 	{
-		for (const Json& preset : presets.value(set, Json::array()))
-			if (preset.value("name", std::string()) == name)
-				return true;
-		return false;
+		const Json found = presets.value(set, Json::array());
+		return std::any_of(found.begin(), found.end(),
+			[&name](const Json& preset) { return preset.value("name", std::string()) == name; });
 	};
 	CHECK(hasPreset("mixerToolbar", "Mixer View"));
 	CHECK(!hasPreset("mixerToolbar", "Project View"));
