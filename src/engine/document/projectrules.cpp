@@ -189,8 +189,12 @@ namespace gnubase::engine
 			case T::Position:
 			case T::Length:
 				fits = in(O::Add, O::SetFixed) || (action.target == T::Position && action.operation == O::MoveToCursor);
-				action.parameter1 = number(item, "parameter1", name);
-				action.parameter2 = number(item, "parameter2", name);
+				// Move to Cursor sets the position to the cursor, so it has no parameters of its own.
+				if (action.operation != O::MoveToCursor)
+				{
+					action.parameter1 = number(item, "parameter1", name);
+					action.parameter2 = number(item, "parameter2", name);
+				}
 				break;
 			case T::Name:
 				fits = in(O::Replace, O::EraseEndCharacter);

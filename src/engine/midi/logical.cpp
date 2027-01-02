@@ -308,7 +308,9 @@ namespace gnubase::engine::midi
 				action.parameter1 = typeValue(item, "parameter1", name);
 				return action;
 			}
-			action.parameter1 = number(item, "parameter1", name);
+			// Move to Cursor sets the position to the cursor, so it has no parameters of its own.
+			action.parameter1 =
+				action.operation == LogicalOperation::MoveToCursor ? 0.0 : number(item, "parameter1", name);
 			if (action.operation == LogicalOperation::TransposeToScale)
 			{
 				const std::optional<ScaleType> scale = scaleTypeFromName(text(item, "parameter2", name, ""));
@@ -316,7 +318,7 @@ namespace gnubase::engine::midi
 					throw std::invalid_argument(name + ".parameter2 must be a scale type");
 				action.parameter2 = static_cast<double>(*scale);
 			}
-			else
+			else if (action.operation != LogicalOperation::MoveToCursor)
 			{
 				action.parameter2 = number(item, "parameter2", name);
 			}
