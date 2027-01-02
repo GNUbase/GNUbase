@@ -292,6 +292,54 @@ menu input.mixer-find-search
 	min-height: 100dp;
 }
 
+/* The Modulators section (reference manual pp. 475-476, 1068): a track's slots, which the inspector shows from the same
+   code. The list of the modulator types that a free slot opens takes most of a strip's height, so the section gives way
+   to the sections around it and to the fader, and scrolls inside, as the Sends section does. */
+.mixer-modulators
+{
+	flex-shrink: 1;
+	min-height: 0;
+	overflow-y: auto;
+}
+
+/* A used slot: the modulator's name on one line, as wide as the row leaves it, which a long name ends in an ellipsis
+   with its tooltip saying all of it, and its Bypass button beside it. A free slot's Add Modulator button takes the row
+   the same way, since its text is longer than a strip is wide. */
+.mixer-modulator-name, .mixer-modulator-empty
+{
+	flex: 1 1 0;
+	min-width: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.mixer-modulator .modulator-bypass
+{
+	flex: none;
+	margin-left: 2dp;
+}
+
+/* The types that a free slot lists stand one below the other: a strip has room for one button of them, not for a row,
+   as the Modulators tab's tiles have (p. 1070). */
+.mixer-modulator-types
+{
+	display: flex;
+	flex-direction: column;
+	flex-shrink: 0;
+	margin-bottom: 4dp;
+}
+
+.mixer-modulator-types button
+{
+	width: 100%;
+	min-width: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	margin-bottom: 2dp;
+}
+
 /* The Cue Sends section has room for four cue sends on two lines, as in a strip of the default width, or for all eight
    on one line, and scrolls to the others. */
 /* Room for the Bypass row and four cue sends, or for eight of them on one line in a wide strip. */

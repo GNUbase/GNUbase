@@ -264,15 +264,23 @@ modulator's name, which the tab lets the user change (`data-i18n-user`), and its
 state the button shows, so that two clicks before the engine answers end where they began. A click on a free slot lists
 the types that `modulator.types` has, in a row of buttons of their own, and a click on one adds a modulator of it with
 `modulator.add` (p. 1070); a click on the slot again closes the list. The rows are built again only when what they show
-changes, so a change elsewhere in the project keeps a button, with the focus that a click gave it. A MIDI track's
-channel takes no modulators, so its section is unavailable.
+changes, so a change elsewhere in the project keeps a button, with the focus that a click gave it, and when the section
+they stand in is another element, which is empty again: the inspector shows every track in one body, so its rows are
+built for the track it shows now, while a mixer that builds its strips again gets new sections and builds its slots in
+them again. A MIDI track's channel takes no modulators, so its section is unavailable.
 
-**The mixer's Modulators section** (p. 1068) shows the same slots in every strip, from the same `ui::ModulatorSlots`:
-Set up Sections adds it to a strip (p. 477), and a click on a free slot lists the types in it, a click on a modulator's
-name opens its control panel, and a click on its Bypass button switches it off and on, as in the inspector. The rows it
-builds carry the mixer's classes (`mixer-row mixer-modulator` and the classes within them), so that a strip's look
-follows its style sheet, and the types wrap in the strip's narrow column. A bus, an input or output channel and a MIDI
-channel have no modulators, so their strips keep the section empty. The Channel tab is to show the slots too (p. 188).
+**The mixer's Modulators section** (pp. 447, 475-476, 1068) shows the same slots in every strip, from the same
+`ui::ModulatorSlots`: Set up Sections adds it to a strip (p. 477), and a click on a free slot lists the types in it, a
+click on a modulator's name opens its control panel, and a click on its Bypass button switches it off and on, as in the
+inspector. A used slot shows both, the modulator's name and its Bypass button: the name takes what the row leaves on one
+line, which a long one ends in an ellipsis whose tooltip shows all of it, and the button stands beside it, so that the
+row takes no second line. A free slot's Add Modulator button takes the row the same way. The types that a free slot
+lists stand one below the other, since a strip is 68 dp wide and a button needs 64 of them at least, so that each type
+lies within the strip; with the list open the section gives way to the sections around it and to the fader, and scrolls
+inside, as the Sends section does. The rows it builds carry the mixer's classes (`mixer-row mixer-modulator` and the
+classes within them) and the list its own (`mixer-modulator-types`), so that a strip's look follows its style sheet. A
+bus, an input or output channel and a MIDI channel have no modulators, so their strips keep the section empty. The
+Channel tab is to show the slots too (p. 188).
 
 **Modulation connections on control panels** (pp. 1073-1074, `ui::ModulationConnections`): the panels of insert effects,
 instruments and modulators have Modulation Connections, which is lit while modulators move one of the panel's
@@ -301,6 +309,13 @@ chosen or learned.
 
 - The modulator slots of the Channel tab (p. 188): the inspector's Modulators section and the mixer's strips have them,
   the Channel tab doesn't yet.
+
+- A strip's Modulators section has no Bypass row of its own (pp. 447, 475-476): a button above its slots that bypasses
+  all of the channel's modulators at once, and the mixer toolbar's state button that bypasses the modulators of all
+  visible channels, as the toolbar's Deactivate All buttons do for the other states. The tab's Bypass All Modulators of
+  Track (`modulators.bypassAll`, p. 1068) is the only one so far, and each slot's Bypass button is the strip's.
+  How the section shows its slots is decided: each used one shows the modulator's name and its Bypass button, and each
+  free one adds a modulator of a type that it lists.
 
 - Notes played live don't retrigger a modulator; the notes of the parts do.
 

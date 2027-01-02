@@ -95,26 +95,44 @@ TEST_CASE("a mixer strip lists a track's modulator slots and adds a modulator in
 	REQUIRE(app.waitUntil([&] { return elements(app, window, slots).size() == 8; }));
 	CHECK(elements(app, window, section + " .mixer-modulator").empty());
 	CHECK(elements(app, window, section + " .mixer-modulator-type").empty());
-	// A click on a free slot lists the types in it, and a click on one adds a modulator of it there.
+	// A click on a free slot lists the types in it, one below the other in the strip's narrow column, so that each of
+	// them lies within the strip's width, and a click on one adds a modulator of it there.
 	click(app, window, slots + "[slot=\"0\"] .mixer-modulator-empty");
-	REQUIRE(app.waitUntil([&] { return elements(app, window, section + " .mixer-modulator-type").size() == 11; }));
-	click(app, window, section + " .mixer-modulator-type[data-type=lfo]");
+	const std::string types = section + " .mixer-modulator-type";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, types).size() == 11; }));
+	const Json stripBox = element(app, window, strip(track.channel)).at("box");
+	const double left = stripBox.at("x").get<double>();
+	const double right = left + stripBox.at("width").get<double>();
+	for (const Json& type : elements(app, window, types))
+	{
+		INFO(type.dump());
+		const Json box = type.at("box");
+		CHECK(box.at("x").get<double>() >= left);
+		CHECK(box.at("x").get<double>() + box.at("width").get<double>() <= right);
+	}
+	// The last of them, which a row of buttons would have put out of the strip (11 types need over 700 dp of 68): a
+	// click on it adds a modulator of that type, and the row shows its name.
+	const Json offered = app.call("modulator.types", Json::object()).at("types");
+	REQUIRE(offered.size() == 11);
+	const std::string lastType = offered.back().at("id").get<std::string>();
+	click(app, window, types + "[data-type=" + lastType + "]");
 	REQUIRE(app.waitUntil(
 		[&] { return app.call("modulator.list", {{"track", track.track}}).at("modulators").size() == 1; }));
 	REQUIRE(app.waitUntil([&] { return elements(app, window, section + " .mixer-modulator").size() == 1; }));
 	const Json added = app.call("modulator.list", {{"track", track.track}}).at("modulators");
 	REQUIRE(added.size() == 1);
-	CHECK(added.at(0).at("type") == "lfo");
+	CHECK(added.at(0).at("type") == lastType);
 	// The list closes again, and the row shows the modulator's own name, which the tab lets the user change, and the
 	// tab's short Bypass text.
 	const std::string name = section + " .mixer-modulator-name";
 	const std::string bypass = section + " .mixer-modulator .modulator-bypass";
-	REQUIRE(app.waitUntil([&] { return element(app, window, name).at("text") == "LFO"; }));
+	const std::string typeName = offered.back().at("name").get<std::string>();
+	REQUIRE(app.waitUntil([&] { return element(app, window, name).at("text") == typeName; }));
 	CHECK(element(app, window, name).at("attributes").contains("data-i18n-user"));
 	CHECK(element(app, window, bypass).at("text") == "B");
 	REQUIRE(app.waitUntil([&] { return elements(app, window, slots).size() == 7; }));
-	const uint64_t lfo = added.at(0).at("id").get<uint64_t>();
-	app.call("modulator.set", {{"modulator", lfo}, {"name", "Slow Vibe"}});
+	const uint64_t modulator = added.at(0).at("id").get<uint64_t>();
+	app.call("modulator.set", {{"modulator", modulator}, {"name", "Slow Vibe"}});
 	REQUIRE(app.waitUntil([&] { return element(app, window, name).at("text") == "Slow Vibe"; }));
 	// A click on the name opens the modulator's control panel (p. 1068).
 	const auto panelOpen = [&app]
@@ -137,13 +155,16 @@ TEST_CASE("a mixer strip lists a track's modulator slots and adds a modulator in
 	REQUIRE(app.waitUntil([&] { return element(app, window, name).at("text") == "Slow Vibe"; }));
 	CHECK(has(element(app, window, bypass), "checked"));
 	CHECK(elements(app, window, section + " .mixer-modulator-slot").size() == 7);
-	// A MIDI track's channel takes no modulators, so its strip stays without slots.
+	// A MIDI track's channel takes no modulators, so its strip stays without slots. Adding it builds the strips again,
+	// with new sections: the audio track's section is a new element, and the slots are built in it again.
 	const Added midi = addTrack(app, "midi", "Notes");
-	REQUIRE(app.waitUntil(
-		[&]
-		{
-			return elements(app, window, strip(midi.channel) + " [section=modulators] .mixer-modulator-slot").empty();
-		}));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, strip(midi.channel)).size() == 1; }));
+	const std::string midiSection = strip(midi.channel) + " [section=modulators]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, midiSection).size() == 1; }));
+	CHECK(elements(app, window, midiSection + " .mixer-modulator-slot").empty());
+	REQUIRE(app.waitUntil([&] { return elements(app, window, section + " .mixer-modulator").size() == 1; }));
+	CHECK(elements(app, window, slots).size() == 7);
+	CHECK(element(app, window, bypass).at("text") == "B");
 }
 
 TEST_CASE("a mixer strip's modulator slots have no untranslated text in pseudo mode", "[ui]")
@@ -166,5 +187,9 @@ TEST_CASE("a mixer strip's modulator slots have no untranslated text in pseudo m
 	audit(section);
 	click(app, window, section + " .mixer-modulator-slot[slot=\"2\"] .mixer-modulator-empty");
 	REQUIRE(app.waitUntil([&] { return elements(app, window, section + " .mixer-modulator-type").size() == 11; }));
-	audit(section);
+	// The types' names and descriptions are the engine's, not the user's text nor the string table's: the audit leaves
+	// their buttons alone, as it leaves the Modulators tab's tiles alone, and the slots around them stay translated.
+	for (const Json& type : elements(app, window, section + " .mixer-modulator-type"))
+		CHECK(!type.at("attributes").contains("data-i18n-user"));
+	audit(section + " .mixer-modulator-slot[slot=\"2\"]");
 }

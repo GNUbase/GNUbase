@@ -403,6 +403,18 @@ TEST_CASE(
 	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "Notes"}});
 	window.list.select({midi});
 	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, section, "unavailable"); }));
+	// Another audio track has no modulators of its own: the section shows that track's slots, though the inspector
+	// shows every track in one body, so that its rows are built again for the track it shows now.
+	const uint64_t plain = window.addTrack({{"type", "audio"}, {"name", "Plain"}});
+	window.list.select({plain});
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, slots).size() == 8; }));
+	CHECK(elements(window.app, section + " .inspector-modulator").empty());
+	CHECK(elements(window.app, section + " .inspector-modulator-type").empty());
+	// Back on the first track, its modulator and its free slots are there again, with the name the tab gave it.
+	window.list.select({track});
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, slots).size() == 7; }));
+	REQUIRE(elements(window.app, section + " .inspector-modulator").size() == 1);
+	CHECK(element(window.app, name).at("text") == "Slow Vibe");
 }
 
 TEST_CASE("the project window builds its inspector and mixer without malformed markup", "[ui]")

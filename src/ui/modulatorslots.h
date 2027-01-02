@@ -5,12 +5,14 @@
 #include "ui/enginebinding.h"
 #include "ui/modulation.h"
 
+#include <RmlUi/Core/ObserverPtr.h>
+
 #include <cstdint>
 #include <functional>
-#include <map>
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace Rml
 {
@@ -48,11 +50,13 @@ namespace gnubase::ui
 		// Shows the slots of the track's modulators in body, from project.get's project. prefix classes the rows, so
 		// that each view keeps its own look: "inspector" gives inspector-row inspector-modulator and the classes within
 		// them, "mixer" the mixer's. The rows are built again only when what they show changes, so that a change
-		// elsewhere in the project keeps a button that is there, with the focus that a click gave it.
+		// elsewhere in the project keeps a button that is there, with the focus that a click gave it, and when body is
+		// another element than the one they were built in, which is empty again: a mixer that builds its strips again
+		// has new sections.
 		void show(Rml::Element& body, const engine::Json& project, uint64_t track, const std::string& prefix);
 
-		// Does what a click on an element of the rows asks for, on the slots of the last shown track. False for a click
-		// on anything else.
+		// Does what a click on an element of the rows asks for, on the slots of the track that the view passes in.
+		// False for a click on anything else.
 		bool click(Rml::Element& target, uint64_t track);
 
 	private:
@@ -73,8 +77,16 @@ namespace gnubase::ui
 		uint64_t m_openTrack = 0; // the track whose free slot lists its types
 		int m_openSlot = -1;      // that slot, -1 for none
 		std::string m_prefix;     // how the rows are classed: "inspector" or "mixer"
-		// Per track, what its rows show, so that they are built again only when they change.
-		std::map<uint64_t, std::string> m_shown;
+		// The rows of each body that holds some, and what they show, so that they are built again only when what they
+		// show changes or when a view passes another body: a mixer whose strips are built again has new sections, which
+		// are empty, while the inspector shows every track in one body, so that only what it shows tells its tracks
+		// apart. An entry whose element is destroyed leaves the list again.
+		struct Shown
+		{
+			Rml::ObserverPtr<Rml::Element> body;
+			std::string rows;
+		};
+		std::vector<Shown> m_shown;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it's gone
 	};
 }

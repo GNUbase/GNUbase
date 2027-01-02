@@ -6,6 +6,7 @@
 
 #include <RmlUi/Core/Element.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <utility>
 
@@ -49,12 +50,20 @@ namespace gnubase::ui
 			requestTypes();
 		// The rows are built again only when what they show changes: RmlUi's own RML writes the attributes in another
 		// order, so it differs every time, and a project change would then build them again and lose a click under way,
-		// with the focus that it gave a button.
-		std::string& shown = m_shown[track];
-		if (std::string rml = rows(project, track); shown != rml)
+		// with the focus that it gave a button. A body that a view has let go leaves the list: a mixer that builds its
+		// strips again makes new sections, which are empty.
+		m_shown.erase(std::remove_if(m_shown.begin(), m_shown.end(), [](const Shown& shown) { return !shown.body; }),
+			m_shown.end());
+		std::string rml = rows(project, track);
+		const auto shown =
+			std::find_if(m_shown.begin(), m_shown.end(), [&body](const Shown& each) { return each.body == &body; });
+		if (shown == m_shown.end() || shown->rows != rml)
 		{
 			body.SetInnerRML(rml);
-			shown = std::move(rml);
+			if (shown == m_shown.end())
+				m_shown.push_back({body.GetObserverPtr(), std::move(rml)});
+			else
+				shown->rows = std::move(rml);
 		}
 		showBypass(body, project, track);
 	}
@@ -149,7 +158,10 @@ namespace gnubase::ui
 				encode(m_strings.text("inserts.bypassShort")) + R"(</button></div>)";
 		}
 		// The free slots: a click on one lists the types in it, and a click on a type adds a modulator of it (pp.
-		// 475-476, 1070), as the Modulators tab's tiles do. The list takes a row of its own, since the rows are narrow.
+		// 475-476, 1070), as the Modulators tab's tiles do. The list takes a block of its own, since the rows are
+		// narrow: the inspector's buttons wrap in its column, and a strip's take a class of their own, one type a row,
+		// since .mixer-buttons is the row of the strip's M, S and L toggles.
+		const std::string types = m_prefix == "mixer" ? "mixer-modulator-types" : m_prefix + "-buttons";
 		for (size_t slot = slots; slot < engine::g_maxModulators; ++slot)
 		{
 			const std::string number = std::to_string(slot);
@@ -160,10 +172,10 @@ namespace gnubase::ui
 				encode(m_strings.text("modulators.addSlot")) + R"(</button></div>)";
 			if (m_openTrack != track || m_openSlot != static_cast<int>(slot))
 				continue;
-			rml += R"(<div class=")" + m_prefix + R"(-buttons" slot=")" + number + R"(">)";
+			rml += R"(<div class=")" + types + R"(" slot=")" + number + R"(">)";
 			for (const engine::Json& type : m_types)
 				rml += R"(<button class=")" + m_prefix + R"(-modulator-type" data-type=")" +
-					type.at("id").get<std::string>() + R"(" data-i18n-user="" title=")" +
+					type.at("id").get<std::string>() + R"(" title=")" +
 					encode(type.at("description").get<std::string>()) + R"(">)" +
 					encode(type.at("name").get<std::string>()) + R"(</button>)";
 			rml += R"(</div>)";
