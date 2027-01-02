@@ -1364,9 +1364,7 @@ namespace gnubase::ui
 					disabled = !topSpeakers;
 				else if (param == "surround.lfe")
 					disabled = !lfe;
-				else if (param == "surround.sourceSize")
-					disabled = speakerDestination;
-				else if (param == "surround.fieldSize")
+				else if (param == "surround.sourceSize" || param == "surround.fieldSize")
 					disabled = speakerDestination;
 			}
 			else
