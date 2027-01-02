@@ -5196,6 +5196,24 @@ namespace gnubase::app
 				[this, number](ui::Window&, Rml::Element*) { m_shell.post([this, number] { toggleMixer(number); }); }});
 		}
 		m_keys.bind({"F3", "window.mixer"});
+		// Left and Right select the channel before or after the selected one in the mixer that has the focus (Remote
+		// Control Devices p. 51), which the Mackie Control's navigation buttons press there too.
+		m_keys.add({"mixer.selectPrevious",
+			"Selects the channel before the selected one in the mixer, as the left arrow key does there.",
+			[this](ui::Window& window, Rml::Element*)
+			{
+				if (ui::Mixer* mixer = mixerOf(window))
+					mixer->stepSelection(-1);
+			}});
+		m_keys.add({"mixer.selectNext",
+			"Selects the channel after the selected one in the mixer, as the right arrow key does there.",
+			[this](ui::Window& window, Rml::Element*)
+			{
+				if (ui::Mixer* mixer = mixerOf(window))
+					mixer->stepSelection(1);
+			}});
+		m_keys.bind({"Left", "mixer.selectPrevious", engine::Json::object(), "mixer"});
+		m_keys.bind({"Right", "mixer.selectNext", engine::Json::object(), "mixer"});
 		// Recall Snapshot 1 to 10 (reference manual pp. 451-453), without default keys: as the window's mixer recalls,
 		// else another open one's, so that they warn before deleting plug-in automation as the mixer does (p. 454).
 		for (int number = 1; number <= static_cast<int>(engine::g_maxMixerSnapshots); ++number)
@@ -5394,6 +5412,14 @@ namespace gnubase::app
 					disable(items);
 				return items;
 			}});
+	}
+
+	ui::Mixer* AppUi::mixerOf(const ui::Window& window)
+	{
+		for (const MixerWindow& each : m_mixers)
+			if (each.mixer && each.window == window.id())
+				return each.mixer.get();
+		return window.id() == m_main.id() ? lowerZoneMixer() : nullptr;
 	}
 
 	void AppUi::syncMixers(const ui::Mixer* except)

@@ -619,6 +619,50 @@ TEST_CASE("a mixer window opens with F3 and follows the track list live", "[ui]"
 	CHECK(app.shell().find(*window) == nullptr);
 }
 
+TEST_CASE("the mixer window's arrow keys select the channel before and after the selected one", "[ui]")
+{
+	// Remote Control Devices p. 51: the Mackie Control's navigation buttons do what the arrow keys do, and its second
+	// example has Left and Right select the channel before or after the selected one in the mixer.
+	test::UiApp app({1024, 700});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Added keys = addTrack(app, "midi", "Keys");
+	app.appUi().toggleMixer(1);
+	const Window window = app.appUi().mixerWindow(1);
+	REQUIRE(app.waitUntil([&] { return app.appUi().mixer(1) != nullptr; }));
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() >= 4; }));
+	const std::vector<uint64_t> shown = strips(app, window);
+	const auto selection = [&] { return app.appUi().mixer(1)->selection(); };
+
+	// A click on a strip selects its channel and gives the mixer the focus.
+	const uint64_t first = shown.at(1);
+	click(app, window, strip(first) + " .mixer-channel-name");
+	REQUIRE(app.waitUntil([&] { return selection() == std::set<uint64_t>{first}; }));
+
+	// Right selects the channel after it, Left the one before it again.
+	app.ui().key(window, "Right");
+	REQUIRE(app.waitUntil([&] { return selection() == std::set<uint64_t>{shown.at(2)}; }));
+	app.ui().key(window, "Left");
+	REQUIRE(app.waitUntil([&] { return selection() == std::set<uint64_t>{first}; }));
+
+	// Nothing moves past either end: the leftmost channel has none before it.
+	click(app, window, strip(shown.at(0)) + " .mixer-channel-name");
+	REQUIRE(app.waitUntil([&] { return selection() == std::set<uint64_t>{shown.at(0)}; }));
+	app.ui().key(window, "Left");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(selection() == std::set<uint64_t>{shown.at(0)});
+
+	// The Mackie Control's navigation buttons press those keys, so they select channels too.
+	app.call("mackieControl.add");
+	app.call("mackieControl.remoteInput",
+		{{"events",
+			Json::array({{{"status", 0x90}, {"channel", 0}, {"data1", 99}, {"data2", 127}},
+				{{"status", 0x80}, {"channel", 0}, {"data1", 99}, {"data2", 0}}})}});
+	REQUIRE(app.waitUntil([&] { return selection() == std::set<uint64_t>{shown.at(1)}; }));
+	CHECK(guitar.channel == shown.at(1));
+	CHECK(keys.channel == shown.at(2));
+}
+
 // #2339: a bus strip's R and W buttons, for the lanes of its section parameters.
 TEST_CASE("bus strips switch and show their lanes' read and the bus's write", "[ui]")
 {

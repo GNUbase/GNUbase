@@ -199,9 +199,9 @@ page is `resources/ui/mackie-control.lua`.
 - Of the destinations that a V-pot picks: a bus's separate speakers and its child busses, and the side-chain inputs of
   plugins, which the displays can't tell apart. A channel that plays into one shows it, and its V-pot turns on from
   there, but the list has no way back into it.
-- The navigation and zoom buttons in the mixer window (pp. 51–52): the mixer window answers neither command, so they
-  act on the project window there, as everywhere else that no focused editor of the active window has them, and change
-  neither the mixer's selected channel nor its strips' size.
+- Zooming in the mixer window (p. 52): the mixer has no zoom commands, so ZOOM's navigation buttons there act on the
+  project window, and leave the mixer's strips' size alone. Its Left and Right do select its channels
+  (docs/features/mixer-window.md).
 - Closing a plug-in's own editor with SHIFT and EDIT: its editor is a window of the host process's, which no window of
   the app's is focused in, so the button closes nothing rather than the window that had the focus last. Closing it
   needs the plug-in host to report which of its frames is active.
@@ -238,8 +238,9 @@ display, also while the engine plays by itself, with at most one `mackieControl.
 thread is held (#3243); the master section, with PROJECT announcing the project window to the front and SHIFT and EDIT
 the active window to close, and the navigation buttons, which press the arrow keys: they step the focused editor's
 selection, transpose its selected notes and leave the project window's track selection alone
-(`tests/midieditorkeys_ui_tests.cpp`), undo and redo a step in the edit history (`tests/historypanel_tests.cpp`), and
-zoom in zoom mode; a SHIFT and EDIT while another program's window has the keyboard focus closing nothing
+(`tests/midieditorkeys_ui_tests.cpp`), undo and redo a step in the edit history (`tests/historypanel_tests.cpp`),
+select the channel before and after the selected one in a mixer (`tests/mixerwindow_tests.cpp`), and zoom in zoom mode,
+where a mixer has none; a SHIFT and EDIT while another program's window has the keyboard focus closing nothing
 (`tests/shell_tests.cpp`); the user commands; the master fader following the main mix bus's volume lane
 and returning to its static value when the lane stops reading; the level meters and SIGNAL LEDs, the meter levels sent
 again on every refresh, and the meter mode switched by SHIFT and SMPTE/BEATS; the display text held back after a meter

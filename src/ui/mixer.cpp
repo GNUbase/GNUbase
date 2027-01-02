@@ -4322,6 +4322,33 @@ namespace gnubase::ui
 		reportSelection();
 	}
 
+	void Mixer::stepSelection(int delta)
+	{
+		if (m_shown.empty() || delta == 0 || m_kind == MixerKind::ChannelSettings)
+			return;
+		// From the first or the last of the selected channels in the mixer's order, one on in that direction.
+		std::optional<size_t> from;
+		for (size_t i = 0; i < m_shown.size(); ++i)
+			if (m_selected.count(m_shown[i]) != 0)
+			{
+				from = i;
+				if (delta < 0)
+					break;
+			}
+		if (!from)
+			return;
+		const auto to = static_cast<long>(*from) + (delta < 0 ? -1 : 1);
+		if (to < 0 || to >= static_cast<long>(m_shown.size()))
+			return;
+		const uint64_t id = m_shown[static_cast<size_t>(to)];
+		if (m_selected.size() == 1 && m_selected.count(id) != 0)
+			return;
+		select(id, false, false);
+		// The key goes to a channel that a click would leave out of view: the strips scroll it there.
+		m_revealing = id;
+		scrollToRevealed();
+	}
+
 	void Mixer::reportSelection()
 	{
 		m_awaited.clear();

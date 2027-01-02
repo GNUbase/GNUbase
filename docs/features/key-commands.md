@@ -201,6 +201,11 @@ Auto-Scroll (`view.autoScroll`, F) is the editor's own.
 
 The list editor is the focus zone `listEditor` ([list-editor.md](list-editor.md), #2896).
 
+The mixer is the focus zone `mixer` ([mixer-window.md](mixer-window.md)), in a mixer window and in the lower zone's:
+Left and Right select the channel before or after the selected one there (`mixer.selectPrevious` and
+`mixer.selectNext`), so the Mackie Control's navigation buttons select channels in a mixer
+([mackie-control.md](mackie-control.md)).
+
 In a focused MIDI editor these project window commands act on the editor's events, by their keys and from the Edit
 menus of both windows, and leave the project window's events, zoom and tool alone (`AppUi::editorCommand`). Their keys
 are bound in the zones `keyEditor` and `listEditor` too, since the editor window has no `project` zone around them:

@@ -554,6 +554,8 @@ namespace gnubase::app
 		// tracks in the lower zone's mixer and the mixer windows when tracks were selected, but not in except, which
 		// the change came from; and in a mixer that just opened. Only a bus's row selected leaves them as they are.
 		void syncMixers(const ui::Mixer* except = nullptr);
+		// The mixer that the window shows: the one of a mixer window, or the project window's lower zone mixer.
+		ui::Mixer* mixerOf(const ui::Window& window);
 		void syncNewMixer(ui::Mixer& mixer);
 		// The channels and busses selected in the lower zone's mixer and the mixer windows.
 		std::set<uint64_t> mixerSelection();

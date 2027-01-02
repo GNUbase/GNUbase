@@ -266,6 +266,11 @@ namespace gnubase::ui
 		std::vector<uint64_t> shown() const { return m_shown; }
 		// The selected channels and busses.
 		const std::set<uint64_t>& selection() const { return m_selected; }
+		// Selects the channel before (-1) or after (1) the selected ones in the mixer's order, as the left and right
+		// arrow keys do in its window (Remote Control Devices p. 51), and reveals it: from the first or the last of
+		// the selected ones. Nothing at either end, nothing while nothing is selected, and nothing in the channel
+		// settings window, which shows one channel.
+		void stepSelection(int delta);
 
 		// Selects the channels of the tracks, as the project window's track selection asks (Sync Selection in Project
 		// Window and Mixer, reference manual p. 1600), without reporting it to MixerActions::selected. Tracks whose
