@@ -1022,7 +1022,13 @@ TEST_CASE("the automation panel's Show options open a parameter group's automati
 	REQUIRE(bothShow({"Pan"}));
 	f.app.call("project.new");
 	const uint64_t fresh = f.app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
-	REQUIRE(f.app.waitUntil([&] { return elements(f.app, row(fresh) + " .automation-toggle").size() == 1; }));
+	// The new track has an id of the old project's, whose row may still show: the other track's row goes with it.
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return elements(f.app, row(other)).empty() &&
+				elements(f.app, row(fresh) + " .automation-toggle").size() == 1;
+		}));
 	show("automation.showPan");
 	REQUIRE(f.app.waitUntil([&] { return !shows(fresh, {}); }));
 	CHECK(shows(fresh, {"Pan"}));
