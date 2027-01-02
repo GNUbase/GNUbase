@@ -50,7 +50,7 @@ namespace gnubase::ui
 		std::string name;
 		const engine::Json* channel = nullptr; // the channel's JSON in the project, null for busses
 		std::string picture;                   // the track's
-		engine::Json pictureSettings = {};     // the track's pictureSettings (rotation, zoom, pan, intensity)
+		engine::Json pictureSettings;          // the track's pictureSettings (rotation, zoom, pan, intensity)
 		std::string color;                     // the track's, "#rrggbb", or empty for the theme's
 		double volume = 0.0;                   // a bus's fader, in dB
 		bool frozen = false;                   // the track's, while it plays its freeze file

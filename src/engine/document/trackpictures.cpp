@@ -237,7 +237,7 @@ namespace gnubase::engine
 			ok = static_cast<bool>(in);
 			if (!ok)
 				return {};
-			return Bytes(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+			return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 		}
 
 		std::string freePictureName(const fs::path& folder, const std::string& stem, const std::string& extension,
@@ -256,7 +256,7 @@ namespace gnubase::engine
 			return createFreeFile(folder, wanted, taken).filename().u8string();
 		}
 
-		const Json pictureEntrySchema()
+		Json pictureEntrySchema()
 		{
 			return {{"type", "object"},
 				{"properties", {{"name", {{"type", "string"}}}, {"file", {{"type", "string"}}}}},

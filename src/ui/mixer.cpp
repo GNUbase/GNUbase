@@ -1300,9 +1300,9 @@ namespace gnubase::ui
 		{
 			for (const Json& bus : project.at("busses"))
 				if (bus.at("direction") == direction && bus.at("parent") == 0)
-					result.push_back(
-						{bus.at("id").get<uint64_t>(), 0, direction, bus.at("name").get<std::string>(), nullptr, {}, {},
-							{}, bus.value("volume", 0.0), false, bus.value("writeAutomation", false), false, &bus});
+					result.push_back({bus.at("id").get<uint64_t>(), 0, direction, bus.at("name").get<std::string>(),
+						nullptr, {}, Json::object(), {}, bus.value("volume", 0.0), false,
+						bus.value("writeAutomation", false), false, &bus});
 		};
 		busses("input");
 		std::map<uint64_t, const Json*> channels;
@@ -6466,6 +6466,8 @@ namespace gnubase::ui
 				// Shift with a double click on a selected channel's picture section gives the picture to all selected
 				// channels (reference manual p. 467): the press leaves the selection as it is.
 				m_pressed = 0;
+				m_pressedPlain = false;
+				m_pressedSelected = false;
 			}
 			else if (strip != nullptr)
 			{
