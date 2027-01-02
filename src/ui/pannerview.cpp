@@ -1367,16 +1367,7 @@ namespace gnubase::ui
 				else if (param == "surround.sourceSize")
 					disabled = speakerDestination;
 				else if (param == "surround.fieldSize")
-				{
-					// An Ambisonics destination hears the field's size, and the distance in metres it plays its sources
-					// at (p. 857), which the knob's tooltip says.
 					disabled = speakerDestination;
-					const std::string tip = m_strings.text("panner.fieldSizeTip",
-						{{"distance",
-							widgets::format(static_cast<float>(engine::pannerFieldDistance(state.settings))) + " m"}});
-					if (attribute(*control, "title") != tip)
-						control->SetAttribute("title", tip);
-				}
 			}
 			else
 			{
@@ -1386,6 +1377,16 @@ namespace gnubase::ui
 			const std::string text = widgets::format(static_cast<float>(number));
 			if (attribute(*control, "value") != text)
 				control->SetAttribute("value", text);
+		}
+		// The Field Size knob's tooltip says how far it plays the source, in metres (p. 857): an Ambisonics
+		// destination hears it, and the distance follows the field's size.
+		if (Rml::Element* fieldSize = root.QuerySelector("#panner-fieldSize"))
+		{
+			const std::string tip = m_strings.text("panner.fieldSizeTip",
+				{{"distance",
+					widgets::format(static_cast<float>(engine::pannerFieldDistance(state.settings))) + " m"}});
+			if (attribute(*fieldSize, "title") != tip)
+				fieldSize->SetAttribute("title", tip);
 		}
 		Rml::ElementList zoneButtons;
 		root.QuerySelectorAll(zoneButtons, ".panner-zone-toggle");

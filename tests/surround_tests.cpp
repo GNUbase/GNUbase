@@ -2338,7 +2338,7 @@ TEST_CASE("the Field Size of an Ambisonics panner plays its sources farther away
 
 	// Every component of the encoded source follows the level the distance leaves: half at half the field, and
 	// none at a field of no size.
-	SurroundPan full = {};
+	const SurroundPan full = {};
 	SurroundGains plain{};
 	surroundGains(ChannelFormat::Ambisonics3, 1, 0.6, full, plain);
 	settings = full;
