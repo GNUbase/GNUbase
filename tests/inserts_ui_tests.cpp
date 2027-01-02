@@ -3309,6 +3309,7 @@ TEST_CASE("the plugin editor's header grows for a menu and gets its own bounds b
 
 TEST_CASE("the plugin editor's header shows the newer of two changes that arrive together", "[ui]")
 {
+	const test::FrameDesktop desktop;
 	test::UiApp app({1280, 800});
 	app.setDpRatio(1.0F);
 	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
