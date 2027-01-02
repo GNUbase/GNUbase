@@ -936,18 +936,19 @@ TEST_CASE("click audition uses draft MIDI output ports and releases notes on rer
 	CHECK(first[0].bytes == std::vector<int>{0x99, 76});
 	draft["midi"]["port"] = "dummy/out/Drums";
 	run(client, "metronome.audition", {{"enabled", true}, {"settings", draft}});
-	run(client, "audio.render", {{"frames", 24000}});
+	// A click's note ends by itself after 50 ms, 2400 frames: after 256 only the new routing can have ended it.
+	run(client, "audio.render", {{"frames", 128}});
 	const auto released = setup.wait(2);
 	REQUIRE(released.size() == 2);
 	CHECK(released[1].bytes == std::vector<int>{0x89, 76});
-	CHECK(released[1].time - released[0].time < 50000000); // before the normal 50 ms note end
+	run(client, "audio.render", {{"frames", 23872}}); // to 128 frames after the second click
+	REQUIRE(setup.waitForDrums(1).size() == 1);
 	run(client, "metronome.audition", {{"enabled", false}});
 	run(client, "audio.render", {{"frames", 128}});
 	const auto drums = setup.waitForDrums(2);
 	REQUIRE(drums.size() == 2);
 	CHECK(drums[0].bytes == std::vector<int>{0x99, 77});
-	CHECK(drums[1].bytes == std::vector<int>{0x89, 77});
-	CHECK(drums[1].time - drums[0].time < 50000000);
+	CHECK(drums[1].bytes == std::vector<int>{0x89, 77}); // by Stop, 256 frames after it began
 	CHECK(run(client, "metronome.get").at("midi").at("enabled") == false);
 	CHECK(run(client, "transport.get").at("playing") == false);
 }
