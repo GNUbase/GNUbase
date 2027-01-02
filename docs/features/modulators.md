@@ -223,8 +223,12 @@ A connection shows, in its row,
   range and the connection's depth and polarity — a unipolar connection only adds, a bipolar one moves the value
   either way, and both ends stay in the destination's range. For the fader's volume, a send's level and the strip's
   pre gain the depth moves the linear gain and not the decibels, as it plays (below), so both ends come back in
-  decibels: -6 dB with a depth of 0.25 plays up to 0 dB, and -6 dB with a bipolar depth of 0.25 down to about -52.2 dB.
-  The engine works that out, so the fields follow its answer, not a formula of the panel's;
+  decibels: -6 dB with a depth of 0.25 plays up to 0 dB, and -6 dB with a bipolar depth of 0.25 down to about -52.5 dB.
+  The engine works that out, so the fields follow its answer, not a formula of the panel's, and it says beside the
+  two ends the own value that they were calculated from, the connection's `value` in `modulator.list`. The panel
+  reads the list again when `parameter.get` answers another value than that one, or when the connection has no
+  range yet, which a destination of a hosted plug-in that has not reported its parameters yet has none of: its
+  value comes first, and the two ends with the list that follows;
 - the depth, polarity, bypass and removal.
 
 Add Connection opens the same list with learn mode on already (p. 1066): the first parameter of the track that is moved,
@@ -252,12 +256,17 @@ control panels of effects and instruments. It adds a modulator of a type that is
 step with `modulator.add`'s `connections`, or connects one that the track has. The menu's other item, Pick for MIDI
 Remote Mapping, is in [controller-surfaces.md](controller-surfaces.md).
 
-**The inspector's Modulators section** (p. 1068): a track whose channel takes modulators has it in the inspector
-(`[section=modulators]`, `ui::Inspector::modulatorSlotsRml`), which lists its modulators as slots. A row shows the
-type's name from `modulator.types`, which opens the modulator's control panel (`ModulatorActions::openModulator`),
-and a Bypass button that switches it off and on with `modulator.set`; the row's bypass shows what the engine has.
-A track without modulators says so, and the Modulators tab adds and edits them (p. 1070). A MIDI track's channel
-takes no modulators, so its section is unavailable.
+**The inspector's Modulators section** (pp. 475-476, 1068): a track whose channel takes modulators has it in the
+inspector (`[section=modulators]`, `ui::Inspector::modulatorSlotsRml`), which lists the track's 8 slots. A used
+slot shows the modulator's name, which the tab lets the user change (`data-i18n-user`), and its Bypass button,
+whose short text `inserts.bypassShort` the tab's slots have too; a click on the name opens the modulator's
+control panel (`ModulatorActions::openModulator`) and a click on the button switches it off and on with
+`modulator.set`, taking the state the button shows, so that two clicks before the engine answers end where they
+began. A click on a free slot lists the types that `modulator.types` has in it, and a click on one adds a
+modulator of it with `modulator.add` (p. 1070). The rows are built again only when what they show changes, so a
+change elsewhere in the project keeps a button, with the focus that a click gave it. The Channel tab and the
+mixer's strips show the same slots (pp. 188, 1068), not yet. A MIDI track's channel takes no modulators, so its
+section is unavailable.
 
 **Modulation connections on control panels** (pp. 1073-1074, `ui::ModulationConnections`): the panels of insert effects,
 instruments and modulators have Modulation Connections, which is lit while modulators move one of the panel's

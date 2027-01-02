@@ -6,6 +6,7 @@
 #include "uiapp.h"
 
 #include "engine/engine.h"
+#include "engine/plugins/pluginmanager.h"
 #include "testutils/commandholds.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
@@ -14,6 +15,9 @@
 #include "ui/enginebinding.h"
 #include "ui/mixer.h"
 #include "ui/tracklist.h"
+
+#include "plugin/extensions.h"
+#include "plugin/plugin.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -25,6 +29,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
@@ -266,6 +271,81 @@ namespace
 
 		test::UiApp app;
 	};
+
+	// An effect whose parameter comes only when the test lets it, as a hosted plug-in's do when its host process
+	// reports its list after the modulator list was read (#187, reference manual p. 1067). It polls in its blocks for
+	// the test's flag and has its host read the list again, as a plug-in does that finds its parameters late.
+	class LateParameters final : public plugin::Plugin, public plugin::Params
+	{
+	public:
+		static constexpr uint32_t g_level = 1; // 0 to 1, at 0.5
+		static std::atomic<bool> g_reported;   // what the test sets when the parameters come
+
+		explicit LateParameters(plugin::Host& host) : m_host(host) {}
+		const plugin::Descriptor& descriptor() const override
+		{
+			static const plugin::Descriptor descriptor{"test:lateparameters", "test",
+				"org.gnubase.test.lateparameters", "Late Parameters", "GNUbase", "1", {"audio-effect"}};
+			return descriptor;
+		}
+		bool init() override { return true; }
+		bool activate(double /*sampleRate*/, uint32_t /*minFrames*/, uint32_t /*maxFrames*/) override { return true; }
+		void deactivate() override {}
+		bool startProcessing() noexcept override { return true; }
+		void stopProcessing() noexcept override {}
+		void reset() noexcept override {}
+		plugin::ProcessStatus process(const plugin::Process& /*process*/) noexcept override
+		{
+			if (g_reported.load(std::memory_order_acquire) && !m_asked)
+			{
+				m_asked = true;
+				m_host.requestCallback(); // the host reads the list on its main thread
+			}
+			return plugin::ProcessStatus::Continue;
+		}
+		// The list is read again here, as a block may not ask for it.
+		void onMainThread() override
+		{
+			if (auto* params = plugin::extension<plugin::HostParams>(m_host))
+				params->rescanParams(plugin::HostParams::All);
+		}
+		void* extension(std::string_view id) override { return plugin::provide<plugin::Params>(this, id); }
+
+		uint32_t paramCount() const override { return g_reported.load(std::memory_order_acquire) ? 1 : 0; }
+		bool paramInfo(uint32_t index, plugin::ParamInfo& info) const override
+		{
+			if (index != 0)
+				return false;
+			info = plugin::ParamInfo{};
+			info.id = g_level;
+			info.name = "Level";
+			info.flags = plugin::ParamInfo::Automatable;
+			info.minimum = 0.0;
+			info.maximum = 1.0;
+			info.defaultValue = 0.5;
+			return true;
+		}
+		bool paramValue(uint32_t param, double& value) const override
+		{
+			if (param != g_level)
+				return false;
+			value = 0.5;
+			return true;
+		}
+		bool paramValueToText(uint32_t /*param*/, double /*value*/, std::string& /*text*/) const override { return false; }
+		bool paramTextToValue(uint32_t /*param*/, std::string_view /*text*/, double& /*value*/) const override
+		{
+			return false;
+		}
+		bool paramChangesInterpolated() const override { return false; }
+		void flushParams(const plugin::EventList& /*in*/, plugin::EventList& /*out*/) noexcept override {}
+
+	private:
+		plugin::Host& m_host;
+		bool m_asked = false;
+	};
+
+	std::atomic<bool> LateParameters::g_reported{false};
 }
 
 TEST_CASE("the Modulators tab shows the selected track's slots and adds, changes and removes modulators", "[ui]")
@@ -660,6 +740,83 @@ TEST_CASE("a connection shows its destination's own value, and takes another des
 	CHECK(window.wait([&] { return connections(1).size() == 1; }));
 	CHECK(connections(1).at(0).at("target") == Json{{"type", "volume"}});
 	CHECK(window.modulators(track).at(0).at("id") == lfo);
+}
+
+TEST_CASE("a connection's range comes with the list that follows its destination's late parameter", "[ui]")
+{
+	// Reference manual p. 1067: a project that loads with a connection to a hosted plug-in's parameter may have the
+	// list before the plug-in has told its parameters, and the connection has no range. The panel reads the list
+	// again when parameter.get answers while the connection has none, and the range's fields come then.
+	Window window;
+	LateParameters::g_reported = false;
+	window.app.engine().setRenderPluginFactory(
+		[](const std::string& plugin, uint32_t /*channels*/, plugin::Host& host) -> std::unique_ptr<plugin::Plugin>
+		{
+			if (plugin == "test:lateparameters")
+				return std::make_unique<LateParameters>(host);
+			return nullptr;
+		});
+	plugin::Descriptor described;
+	described.id = "test:lateparameters";
+	described.format = "test";
+	described.formatId = "org.gnubase.test.lateparameters";
+	described.name = "Late Parameters";
+	described.vendor = "GNUbase";
+	described.version = "1";
+	described.features = {"audio-effect"};
+	window.app.engine().pluginManager().noteLoaded({described.id, "", described.vendor}, described);
+	const uint64_t track = window.addTrack("audio");
+	const Json channel = window.find("tracks", track).at("channel");
+	const uint64_t slot = window.call("plugin.insert", {{"channel", channel}, {"plugin", "test:lateparameters"}})
+							  .at("slot")
+							  .at("id")
+							  .get<uint64_t>();
+	// Its parameter comes later, so the connection is made while the plug-in has it, and the project is saved with
+	// it: loading the project makes a plug-in whose list the host process has not reported yet.
+	LateParameters::g_reported = true;
+	const Json target = {{"type", "plugin"}, {"slot", slot}, {"parameter", LateParameters::g_level}};
+	window.call("modulator.add",
+		{{"track", track}, {"type", "lfo"}, {"connections", Json::array({{{"target", target}, {"depth", 0.5}}})}});
+	const test::TempDir dir;
+	const std::string path = (dir.path() / "Modulated.dawproject").u8string();
+	window.call("project.save", {{"path", path}});
+	REQUIRE(window.wait([&] { return std::filesystem::exists(std::filesystem::u8path(path)); }));
+	LateParameters::g_reported = false;
+	window.call("project.load", {{"path", path}});
+	window.select(track);
+	window.openModulators();
+	const std::string value = "#modulators-slots .modulator-connection .connection-value";
+	REQUIRE(window.wait([&] { return window.has(value); }));
+	const std::string low = value + " valuefield[action=rangeLow]";
+	const std::string high = value + " valuefield[action=rangeHigh]";
+	// The parameter is not there yet, so the connection has no range, and neither does its own value.
+	CHECK(window.elements(low).empty());
+	CHECK(window.elements(value + " valuefield[action=value]").empty());
+	// The plug-in reports its parameters, and the next undo step's parameter.get answers: the panel reads the list
+	// again, which has the range the depth reaches from the value (p. 1067).
+	LateParameters::g_reported = true;
+	REQUIRE(window.wait(
+		[&]
+		{
+			const Json parameters = window.call("parameter.list", {{"channel", channel}}).at("parameters");
+			const bool listed = std::any_of(parameters.begin(), parameters.end(),
+				[&target](const Json& each) { return each.at("target") == target; });
+			return listed &&
+				window.call("modulator.list", {{"track", track}}).at("modulators").at(0).at("connections").at(0).contains(
+					"lowest");
+		}));
+	window.call("channel.set", {{"channel", channel}, {"volume", -3.0}});
+	REQUIRE(window.wait([&] { return window.elements(low).size() == 1; }));
+	CHECK(window.elements(high).size() == 1);
+	// The own value with half of the range, 0 to 1, reaches 1.
+	const auto shown = [&](const std::string& selector)
+	{
+		const Json found = window.elements(selector);
+		REQUIRE(found.size() == 1);
+		return std::stod(found[0].at("attributes").at("value").get<std::string>());
+	};
+	CHECK(std::abs(shown(low) - 0.5) < 1e-6);
+	CHECK(std::abs(shown(high) - 1.0) < 1e-6);
 }
 
 TEST_CASE("the Functions menu replaces and moves a modulator and copies its settings", "[ui]")

@@ -298,12 +298,20 @@ namespace gnubase::engine
 			return json;
 		}
 
-		// The lowest and the highest value a connection can move its destination to (#187, reference manual p. 1067):
-		// its own value with the connection's depth and polarity, kept in the destination's range. A destination that
-		// plays as a linear gain (automationgain.h: the fader's volume, a send's level and the strip's pre gain) has
-		// the depth move the gain, and both ends come back in decibels, as the engine plays it; none for a parameter
-		// that went, as a plugin's does.
-		std::optional<std::pair<double, double>> movedRange(
+		// What a connection can move its destination to (#187, reference manual p. 1067): the lowest and the highest
+		// value that its depth and polarity reach from the destination's own value, kept in its range, and that value
+		// itself, as parameter.get returns it, which they were calculated from. A destination that plays as a linear
+		// gain (automationgain.h: the fader's volume, a send's level and the strip's pre gain) has the depth move the
+		// gain, and both ends come back in decibels, as the engine plays it; none for a parameter that went, as a
+		// plugin's does.
+		struct ConnectionRange
+		{
+			double value = 0.0; // the destination's own value: what the range was calculated from
+			double lowest = 0.0;
+			double highest = 0.0;
+		};
+
+		std::optional<ConnectionRange> movedRange(
 			const Project& project, const Modulator& modulator, const ModulatorConnection& connection)
 		{
 			ConnectionParameter parameter;
@@ -332,25 +340,26 @@ namespace gnubase::engine
 					return std::nullopt;
 				gain = playsAsGain(connection.target);
 			}
-			double own = parameter.value;
+			const double own = parameter.value; // the destination's own value, which the range follows
+			double played = own;
 			double minimum = parameter.minimum;
 			double maximum = parameter.maximum;
 			if (gain)
 			{
-				own = playedValue(connection.target, own);
-				const std::pair<double, double> played = playedRange(connection.target, minimum, maximum);
-				minimum = played.first;
-				maximum = played.second;
+				played = playedValue(connection.target, own);
+				const std::pair<double, double> range = playedRange(connection.target, minimum, maximum);
+				minimum = range.first;
+				maximum = range.second;
 			}
 			const double added = connection.depth * (maximum - minimum);
 			// A unipolar connection only adds, a bipolar one moves the value either way.
 			const double lowest =
-				std::clamp(own + (connection.bipolar ? -std::abs(added) : std::min(0.0, added)), minimum, maximum);
+				std::clamp(played + (connection.bipolar ? -std::abs(added) : std::min(0.0, added)), minimum, maximum);
 			const double highest =
-				std::clamp(own + (connection.bipolar ? std::abs(added) : std::max(0.0, added)), minimum, maximum);
+				std::clamp(played + (connection.bipolar ? std::abs(added) : std::max(0.0, added)), minimum, maximum);
 			if (!gain)
-				return std::pair{lowest, highest};
-			return std::pair{storedValue(connection.target, lowest), storedValue(connection.target, highest)};
+				return ConnectionRange{own, lowest, highest};
+			return ConnectionRange{own, storedValue(connection.target, lowest), storedValue(connection.target, highest)};
 		}
 
 		// A connection with the range it can move its destination over: what modulator.list and the commands that
@@ -359,10 +368,11 @@ namespace gnubase::engine
 			const Project& project, const Modulator& modulator, const ModulatorConnection& connection)
 		{
 			Json json = toJson(project, connection);
-			if (const std::optional<std::pair<double, double>> range = movedRange(project, modulator, connection))
+			if (const std::optional<ConnectionRange> range = movedRange(project, modulator, connection))
 			{
-				json["lowest"] = range->first;
-				json["highest"] = range->second;
+				json["value"] = range->value;
+				json["lowest"] = range->lowest;
+				json["highest"] = range->highest;
 			}
 			return json;
 		}
@@ -897,10 +907,10 @@ namespace gnubase::engine
 			{"items", schema({{"position", number}, {"value", number}, {"curve", number}}, {"position", "value"})}};
 		const Json modulatorResult = schema({{"modulator", object}}, {"modulator"});
 		const Json depth = {{"type", "number"}, {"minimum", -1}, {"maximum", 1}};
-		// A connection as modulator.list describes it: lowest and highest are the range its depth and polarity move
-		// its destination over, which a parameter that went has none of.
+		// A connection as modulator.list describes it: value is the destination's own value that lowest and highest,
+		// the range its depth and polarity move it over, are calculated from; a parameter that went has none.
 		const Json connectionJson = schema({{"id", integer}, {"target", object}, {"depth", depth}, {"bipolar", boolean},
-											   {"bypass", boolean}, {"lowest", number}, {"highest", number}},
+											   {"bypass", boolean}, {"value", number}, {"lowest", number}, {"highest", number}},
 			{"id", "target", "depth", "bipolar", "bypass"});
 		const Json connectionResult = schema({{"connection", connectionJson}}, {"connection"});
 		const Json modulatorJson =
@@ -1179,7 +1189,8 @@ namespace gnubase::engine
 				"name, "
 				"bypass, parameters by key, trigger, a shaper's nodes, its connections with id, target, depth, "
 				"bipolar and bypass, and settingsB (true while setting B is active); each connection also has "
-				"lowest and highest, the range its depth and polarity can move its destination over in the "
+				"value, its destination's own value, and lowest and highest, the range its depth and polarity "
+				"can move that value over, in the "
 				"destination's unit, where a destination that plays as a linear gain (the fader's volume, a send's "
 				"level and the strip's pre gain) has the depth move the gain and the two ends in decibels, silence "
 				"at -144 dB, and neither key where the parameter went; once it has two A/B settings, "
