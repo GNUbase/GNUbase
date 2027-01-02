@@ -2383,6 +2383,70 @@ TEST_CASE("the panner window's knobs, Reset and Bypass change the panner's setti
 	REQUIRE(app.waitUntil([&] { return channelJson(app, channel).at("panBypass") == true; }));
 }
 
+TEST_CASE("the panner's views shrink the head symbol with the Field Size and show its distance", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Json added = app.call("track.add", {{"type", "audio"}, {"name", "Voice"}, {"channels", 1}});
+	const uint64_t channel = added.at("channel").at("id").get<uint64_t>();
+	const uint64_t field = app.call("bus.add", {{"direction", "output"}, {"name", "Field"}, {"format", "3OA"}})
+							   .at("bus")
+							   .at("id")
+							   .get<uint64_t>();
+	app.call("channel.set", {{"channel", channel}, {"output", field}});
+	REQUIRE(app.appUi().openPanner(channel) != nullptr);
+	const Window pannerWindow = app.shell().windows().back()->id();
+	const auto fieldSize = [&] { return test::controlValue(app, pannerWindow, "#panner-fieldSize"); };
+	const auto head = [&](const std::string& view)
+	{ return element(app, pannerWindow, view + " .panner-head").at("box").at("width").get<int>(); };
+	const auto distance = [&](const std::string& view)
+	{ return element(app, pannerWindow, view + " .panner-distance"); };
+	REQUIRE(app.waitUntil([&] { return fieldSize() == Approx(100.0); }));
+
+	// The head symbol's size says how big the field is, in the top view and the rear view (p. 857): the smaller the
+	// field, the smaller the head, and the farther the source plays.
+	const int topWidest = head("#panner-top");
+	const int rearWidest = head("#panner-rear");
+	CHECK(topWidest > 0);
+	CHECK(rearWidest > 0);
+	app.call("channel.set", {{"channel", channel}, {"surround", {{"fieldSize", 50.0}}}});
+	REQUIRE(app.waitUntil([&] { return fieldSize() == Approx(50.0); }));
+	const int topHalf = head("#panner-top");
+	const int rearHalf = head("#panner-rear");
+	CHECK(topHalf < topWidest);
+	CHECK(rearHalf < rearWidest);
+	app.call("channel.set", {{"channel", channel}, {"surround", {{"fieldSize", 25.0}}}});
+	REQUIRE(app.waitUntil([&] { return fieldSize() == Approx(25.0); }));
+	CHECK(head("#panner-top") < topHalf);
+	CHECK(head("#panner-rear") < rearHalf);
+	// The head stays where it is in the room, whatever its size, and inside the view.
+	const Json middle = element(app, pannerWindow, "#panner-top .panner-head").at("box");
+	const Json room = element(app, pannerWindow, "#panner-top").at("box");
+	CHECK(middle.at("x").get<int>() >= room.at("x").get<int>());
+	CHECK(middle.at("x").get<int>() + middle.at("width").get<int>() <=
+		room.at("x").get<int>() + room.at("width").get<int>());
+
+	// The views show the room alone until the mouse comes onto the Field Size knob.
+	CHECK(!distance("#panner-top").at("visible").get<bool>());
+	CHECK(!distance("#panner-rear").at("visible").get<bool>());
+	app.ui().move(pannerWindow, {"#panner-fieldSize", 0, std::nullopt});
+	REQUIRE(app.waitUntil([&] { return distance("#panner-top").at("visible").get<bool>(); }));
+	// The distance the field plays the source at, in metres, in both views (p. 857).
+	CHECK(distance("#panner-top").at("text") == "40.0 m");
+	REQUIRE(app.waitUntil([&] { return distance("#panner-rear").at("visible").get<bool>(); }));
+	CHECK(distance("#panner-rear").at("text") == "40.0 m");
+	// It follows the field while the mouse stays on the knob, and the head grows in place.
+	app.call("channel.set", {{"channel", channel}, {"surround", {{"fieldSize", 100.0}}}});
+	REQUIRE(app.waitUntil([&] { return distance("#panner-top").at("text") == "10.0 m"; }));
+	CHECK(element(app, pannerWindow, "#panner-top .panner-head").at("box").at("x").get<int>() ==
+		middle.at("x").get<int>());
+	REQUIRE(app.waitUntil([&] { return distance("#panner-rear").at("text") == "10.0 m"; }));
+	// Off the knob, the views show the room alone again.
+	app.ui().move(pannerWindow, {"#panner-top", 0, std::nullopt});
+	REQUIRE(app.waitUntil([&] { return !distance("#panner-top").at("visible").get<bool>(); }));
+	CHECK(!distance("#panner-rear").at("visible").get<bool>());
+}
+
 TEST_CASE("the panner's Object Mode shows speaker zones, Speaker Snap and Object Size for ADM objects", "[ui]")
 {
 	test::UiApp app({1200, 900});

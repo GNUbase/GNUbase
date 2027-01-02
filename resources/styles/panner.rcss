@@ -37,6 +37,31 @@ panner .panner-handle.hidden, panner .panner-side.hidden, panner .panner-effecti
 	display: none;
 }
 
+/* The listener's head at the room's centre, its size the Field Size's (reference manual p. 857): a smaller field shows
+   a smaller head, and the sources play farther away. Under it, the distance appears while the mouse is on the Field
+   Size knob. */
+panner .panner-head
+{
+	position: absolute;
+	/* Half of the box at every size, which RmlUi makes of radii that overlap: the head is round at any field. */
+	border-radius: 1000dp;
+	transform: translate(-50%, -50%);
+	pointer-events: none;
+}
+
+panner .panner-distance
+{
+	position: absolute;
+	transform: translate(-50%, -50%);
+	pointer-events: none;
+	white-space: nowrap;
+}
+
+panner .panner-distance.hidden
+{
+	display: none;
+}
+
 panner .panner-speaker
 {
 	position: absolute;

@@ -111,6 +111,10 @@ namespace gnubase::ui
 		// Change with the new pan and front.
 		void radius(double share, int gesture = 0);
 
+		// The distance that the Field Size puts the source at, shown below the listener's head while the mouse is on
+		// the Field Size knob (p. 857); an empty text hides it again.
+		void setDistance(const std::string& text);
+
 	protected:
 		void OnResize() override;
 
@@ -150,13 +154,16 @@ namespace gnubase::ui
 		double m_roomBottom = 1.0;
 		std::map<std::string, double> m_changed; // the values this gesture changed, by their channel.set keys
 		int m_gesture = 0;
-		int m_externalGesture = 0;           // the gesture of an Orbit Center or Radius control that moves the source
-		Rml::Element* m_room = nullptr;      // the room's outline, a <curve>
-		Rml::Element* m_lines = nullptr;     // overview lines, a <curve>
-		Rml::Element* m_handle = nullptr;    // the position handle
-		Rml::Element* m_left = nullptr;      // a stereo source's left handle
-		Rml::Element* m_right = nullptr;     // its right one
-		Rml::Element* m_effective = nullptr; // where the position plays, in overview mode
+		int m_externalGesture = 0;          // the gesture of an Orbit Center or Radius control that moves the source
+		Rml::Element* m_room = nullptr;     // the room's outline, a <curve>
+		Rml::Element* m_lines = nullptr;    // overview lines, a <curve>
+		Rml::Element* m_head = nullptr;     // the listener's head at the room's center, as big as the field
+		Rml::Element* m_distance = nullptr; // the distance while the mouse is on the Field Size knob
+		std::string m_distanceText;
+		Rml::Element* m_handle = nullptr;         // the position handle
+		Rml::Element* m_left = nullptr;           // a stereo source's left handle
+		Rml::Element* m_right = nullptr;          // its right one
+		Rml::Element* m_effective = nullptr;      // where the position plays, in overview mode
 		Rml::Element* m_effectiveLeft = nullptr;  // where a stereo source's left side plays
 		Rml::Element* m_effectiveRight = nullptr; // and its right side
 		std::vector<Rml::Element*> m_speakers;
@@ -205,6 +212,7 @@ namespace gnubase::ui
 		void clickSpeaker(Rml::Element& button, const Rml::Event& event);
 		void toggleObjectZone(const std::string& zone);
 		void setRestriction(const std::string& restriction);
+		void showDistance(bool shown); // the views show the Field Size's distance while the mouse is on its knob
 
 		EngineBinding& m_binding;
 		const StringTable& m_strings;
@@ -221,6 +229,8 @@ namespace gnubase::ui
 		bool m_channelSurround = false; // the channel has the surround panner itself, for its linked sends
 		bool m_objectMode = false;
 		bool m_stale = true;
+		bool m_distanceShown = false; // the mouse is on the Field Size knob, so the views show the distance
+		std::string m_distanceText;   // how far the Field Size plays the source, with its unit
 		uint64_t m_loads = 0;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 	};

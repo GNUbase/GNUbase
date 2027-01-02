@@ -77,6 +77,15 @@ namespace gnubase::ui
 			return !element.IsClassSet("mixer-panner-view") && !element.IsClassSet("send-panner-view");
 		}
 
+		// Whether the mouse is on the Field Size knob, which shows the distance in the views (p. 857), or in it.
+		bool overFieldSize(const Rml::Element& element, const Rml::Element& root)
+		{
+			for (const Rml::Element* at = &element; at != nullptr && at != &root; at = at->GetParentNode())
+				if (at->GetId() == "panner-fieldSize")
+					return true;
+			return false;
+		}
+
 		// On a speaker destination everything below ear level is the floor; only Ambisonics uses negative heights.
 		double effectiveHeight(double height, engine::ChannelFormat destination)
 		{
@@ -353,6 +362,10 @@ namespace gnubase::ui
 	{
 		m_room = appendCurve(*this, "panner-room");
 		m_lines = appendCurve(*this, "panner-overview-lines");
+		m_head = widgets::appendPart(*this, "panner-head");
+		m_distance = widgets::appendPart(*this, "panner-distance");
+		m_distance->SetClass("text-small", true);
+		m_distance->SetClass("hidden", true);
 		m_handle = widgets::appendPart(*this, "panner-handle");
 		m_left = widgets::appendPart(*this, "panner-side");
 		m_left->SetClass("left", true);
@@ -671,6 +684,17 @@ namespace gnubase::ui
 		{ return leftBand + (((anchor + 1.0) / 2.0) * (width - leftBand - rightBand)); };
 		const auto mapY = [&](double anchor)
 		{ return topBand + (((1.0 - anchor) / 2.0) * (height - topBand - bottomBand)); };
+		// The listener's head sits at the room's center, and is as big as the field: a tenth of the room across at
+		// 0 %, nearly a third at 100 % (p. 857). The distance a Field Size sets appears below it (setDistance).
+		const double roomSpan =
+			std::min((m_roomRight - m_roomLeft) * width, (m_roomBottom - m_roomTop) * height) / dpRatio;
+		const double field = std::clamp(m_state.settings.fieldSize, 0.0, 100.0) / 100.0;
+		const double headSize = roomSpan * (0.1 + (0.2 * field));
+		const Rml::Vector2<double> middle = screenOf(0.0, 0.0);
+		m_head->SetProperty("width", std::to_string(headSize) + "dp");
+		m_head->SetProperty("height", std::to_string(headSize) + "dp");
+		placeAt(m_head, middle.x, middle.y);
+		placeAt(m_distance, middle.x, middle.y + ((((headSize * dpRatio) / 2.0) + (4.0 * dpRatio)) / height));
 		for (size_t i = 0; i < m_speakers.size() && i < layout.size(); ++i)
 		{
 			Rml::Element* element = m_speakers[i];
@@ -1098,6 +1122,16 @@ namespace gnubase::ui
 		DispatchEvent(Rml::EventId::Change, parameters);
 	}
 
+	void PannerView::setDistance(const std::string& text)
+	{
+		if (m_distance == nullptr || text == m_distanceText)
+			return;
+		m_distanceText = text;
+		m_distance->SetClass("hidden", text.empty());
+		if (!text.empty())
+			widgets::showText(*m_distance, text);
+	}
+
 	double PannerView::angle() const
 	{
 		return std::atan2(m_state.pan, m_state.settings.front) * 180.0 / g_pi;
@@ -1172,7 +1206,8 @@ namespace gnubase::ui
 					  fill();
 			  }))
 	{
-		for (const Rml::EventId id : {Rml::EventId::Click, Rml::EventId::Change})
+		for (const Rml::EventId id :
+			{Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Mouseover, Rml::EventId::Mouseout})
 			root.AddEventListener(id, this, true);
 		setRestriction("none");
 	}
@@ -1181,7 +1216,8 @@ namespace gnubase::ui
 	{
 		*m_alive = false;
 		if (m_root)
-			for (const Rml::EventId id : {Rml::EventId::Click, Rml::EventId::Change})
+			for (const Rml::EventId id :
+				{Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Mouseover, Rml::EventId::Mouseout})
 				m_root->RemoveEventListener(id, this, true);
 	}
 
@@ -1373,17 +1409,19 @@ namespace gnubase::ui
 			if (attribute(*control, "value") != text)
 				control->SetAttribute("value", text);
 		}
-		// The Field Size knob's tooltip says how far it plays the source, in metres (p. 857): an Ambisonics
-		// destination hears it, and the distance follows the field's size. One decimal is enough for the seven digits
-		// the room's radius can give.
+		// The Field Size knob's tooltip, and the views while the mouse is on it, say how far it plays the source,
+		// in metres (p. 857): an Ambisonics destination hears it, and the distance follows the field's size. One
+		// decimal is enough for the seven digits the room's radius can give.
+		m_distanceText = m_strings.text("panner.fieldDistance",
+			{{"distance", widgets::format(static_cast<float>(engine::pannerFieldDistance(state.settings)), 1)}});
 		if (Rml::Element* fieldSize = root.QuerySelector("#panner-fieldSize"))
 		{
-			const std::string tip = m_strings.text("panner.fieldSizeTip",
-				{{"distance",
-					widgets::format(static_cast<float>(engine::pannerFieldDistance(state.settings)), 1) + " m"}});
+			const std::string tip = m_strings.text("panner.fieldSizeTip", {{"distance", m_distanceText}});
 			if (attribute(*fieldSize, "title") != tip)
 				fieldSize->SetAttribute("title", tip);
 		}
+		if (m_distanceShown)
+			showDistance(true);
 		Rml::ElementList zoneButtons;
 		root.QuerySelectorAll(zoneButtons, ".panner-zone-toggle");
 		for (Rml::Element* button : zoneButtons)
@@ -1402,6 +1440,13 @@ namespace gnubase::ui
 		Rml::Element* target = event.GetTargetElement();
 		if (target == nullptr || !m_root || !m_root->Contains(target))
 			return;
+		if (event.GetId() == Rml::EventId::Mouseover || event.GetId() == Rml::EventId::Mouseout)
+		{
+			// The Field Size knob shows how far the field plays the source, in the top view and the rear view
+			// (p. 857), and the room alone again once the mouse leaves it.
+			showDistance(event.GetId() == Rml::EventId::Mouseover && overFieldSize(*target, *m_root.get()));
+			return;
+		}
 		switch (event.GetId())
 		{
 		case Rml::EventId::Change:
@@ -1476,6 +1521,17 @@ namespace gnubase::ui
 		default:
 			break;
 		}
+	}
+
+	void PannerPanel::showDistance(bool shown)
+	{
+		if (!m_root)
+			return;
+		m_distanceShown = shown;
+		const std::string text = shown ? m_distanceText : std::string();
+		for (const char* id : {"panner-top", "panner-rear"})
+			if (auto* view = dynamic_cast<PannerView*>(m_root->QuerySelector(std::string("#") + id)))
+				view->setDistance(text);
 	}
 
 	void PannerPanel::setRestriction(const std::string& restriction)

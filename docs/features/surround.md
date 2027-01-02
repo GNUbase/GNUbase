@@ -208,7 +208,11 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   Positioning Handle). In `overview` mode the view zooms out and shows handles outside the room with a line to where
   they play on its wall, and a mark for each side that plays elsewhere. The panner window's Orbit Center puts the
   source at the angle its knob shows around the room's center and, for a stereo source, turns its sides with it;
-  Counter Shot turns it by 180 degrees, and Radius sets its distance from the center.
+  Counter Shot turns it by 180 degrees, and Radius sets its distance from the center. At the room's center a view
+  shows the listener's head, as big as the Field Size makes the field (p. 857): a tenth of the room across at 0 % and
+  nearly a third at 100 %, so that a smaller field shows a smaller head, whose sources play farther away. While the
+  mouse is on the Field Size knob, both views show that distance below the head in metres, following the knob as it
+  moves, and the room alone again once the mouse leaves it.
 - **Miniature views** (p. 820). At the top of a `.surround` strip's fader section in the mixers and the channel settings
   window (`panner.mixer-panner-view`), and in the inspector's Surround Pan section (`panner.inspector-panner`, the
   `section="surround"` section, available where the channel has the surround panner). The mixers' and the channel
@@ -261,16 +265,14 @@ the views (p. 822; overview mode shows positions outside the room that automatio
 at the walls); lighting the restriction button while its modifier key is held (p. 824); positioning the left and right
 channels of a stereo source independently in the pan area (p. 823, which needs per-side positions in the engine's
 panner, not just width and rotation); signal depth and height, tilting, elevation on/off and the elevation patterns (pp.
-819-820, 828-829); panning surround and 3D channels; choosing the channel panner (pp. 831-833); the format converter's panel, its
-automation, its presets and its use as an insert effect with a format of its own per slot (pp. 831-836), and its
-settings in link groups. In Ambisonics:
-the head symbol that the manual's top and rear views shrink with the field, and the distance in metres they show
-while the mouse is on the Field Size knob (p. 857; the knob's tooltip has the distance), binaural decoding from
-SOFA files and the decoder's other HRTF modes (pp. 860-861), the fourth order at 192 kHz, which needs more than
-one core with MSVC and Clang and which partitioned convolution would solve, tracking devices other than the OSC
-server and the Head Tracking window's Rescan Connected Devices, Keep Inactive Devices Initialized and Enable Head
-Tracking, the Control Room's automatic decoder and the decoder as an insert effect, and remote control of a
-360-degree video player (pp. 858-869); automating the Object Mode's settings (the manual does not exclude it).
+819-820, 828-829); panning surround and 3D channels; choosing the channel panner (pp. 831-833); the format converter's
+panel, its automation, its presets and its use as an insert effect with a format of its own per slot (pp. 831-836), and
+its settings in link groups. In Ambisonics: binaural decoding from SOFA files and the decoder's other HRTF modes (pp.
+860-861), the fourth order at 192 kHz, which needs more than one core with MSVC and Clang and which partitioned
+convolution would solve, tracking devices other than the OSC server and the Head Tracking window's Rescan Connected
+Devices, Keep Inactive Devices Initialized and Enable Head Tracking, the Control Room's automatic decoder and the
+decoder as an insert effect, and remote control of a 360-degree video player (pp. 858-869); automating the Object Mode's
+settings (the manual does not exclude it).
 
 ## Checks
 
@@ -320,25 +322,25 @@ Tracking, the Control Room's automatic decoder and the decoder as an insert effe
   snapshots, left alone by pasted channel settings, and kept by render in place where the file lacks the pan.
 
 - `tests/mixerwindow_tests.cpp`: the panner's knobs and the Surround Pan section on a strip that moves between a stereo
-  and a 5.1 output, and the Ambisonics Decoder section on an Ambisonics strip with its Side-Chain list, which leaves
-  out a channel the decoder's audio comes back from, and its Head-Lock gain; the panner's miniature on a `.surround`
-  strip without speaker buttons, its room's size in a default strip on 7.1.4, a drag in it, a middle-button drag that
-  leaves the mixer unscrolled and stops at the floor, and a double click opening the panner's window without moving the
-  source, which shows the room, its restriction buttons and the Orbit Center knob, and follows the channel and the
-  automation; the drags' movement restrictions, Shift, Jump to Positioning Handle and middle-button height and front
-  drags; the speaker buttons around the room with no overlaps, within the view, with LFE outside and no buttons in
-  Ambisonics; the room's and overview's curve points against the handles and marks, the rear view's floor at the bottom,
-  a height below the floor shown on it, and a stereo source's position handle, sides and overview marks; the panner
-  window's knobs for the pan and each setting, the Field Size among them with its tooltip's distance and disabled on
-  a speaker destination, following the engine, with one drag as one undo step, Reset by
-  Alt/Opt-click in one undo step and Bypass, its settings disabled from the channel and the destination and following
-  the output, and the extended display hiding Bottom-Top Pan and Height Divergence; the Object Mode panel's speaker
-  zones, Speaker Snap and Object Size for an ADM object's source track, its zone squares, the last active zone staying
-  on and the panel leaving Object Mode when the object is removed; a send's and a cue send's miniature, there only with
-  a surround destination, a drag in it that changes the send alone in one undo step, a miniature removed during a
-  middle-button drag, and the window for the send: its name, its own speaker buttons and settings, Reset, no Bypass,
-  following the channel and its automation unchanged while linked, and empty once the destination is stereo or the cue
-  mix is gone.
+  and a 5.1 output, and the Ambisonics Decoder section on an Ambisonics strip with its Side-Chain list, which leaves out
+  a channel the decoder's audio comes back from, and its Head-Lock gain; the panner's miniature on a `.surround` strip
+  without speaker buttons, its room's size in a default strip on 7.1.4, a drag in it, a middle-button drag that leaves
+  the mixer unscrolled and stops at the floor, and a double click opening the panner's window without moving the source,
+  which shows the room, its restriction buttons and the Orbit Center knob, and follows the channel and the automation;
+  the drags' movement restrictions, Shift, Jump to Positioning Handle and middle-button height and front drags; the
+  speaker buttons around the room with no overlaps, within the view, with LFE outside and no buttons in Ambisonics; the
+  room's and overview's curve points against the handles and marks, the rear view's floor at the bottom, a height below
+  the floor shown on it, and a stereo source's position handle, sides and overview marks; the panner window's knobs for
+  the pan and each setting, the Field Size among them with its tooltip's distance and disabled on a speaker destination,
+  following the engine, with one drag as one undo step, Reset by Alt/Opt-click in one undo step and Bypass, its settings
+  disabled from the channel and the destination and following the output, and the extended display hiding Bottom-Top Pan
+  and Height Divergence; the Object Mode panel's speaker zones, Speaker Snap and Object Size for an ADM object's source
+  track, its zone squares, the last active zone staying on and the panel leaving Object Mode when the object is removed;
+  the listener's head that both views shrink with the Field Size and the distance they show while the mouse is on the
+  Field Size knob; a send's and a cue send's miniature, there only with a surround destination, a drag in it that
+  changes the send alone in one undo step, a miniature removed during a middle-button drag, and the window for the send:
+  its name, its own speaker buttons and settings, Reset, no Bypass, following the channel and its automation unchanged
+  while linked, and empty once the destination is stereo or the cue mix is gone.
 - `tests/inspector_tests.cpp`: the panner's miniature in the Surround Pan section, its speaker buttons' solo, mute and
   disable, Ctrl/Cmd-click soloing alone, the active zone squares in Object Mode, and the section unavailable where the
   channel has no surround panner.

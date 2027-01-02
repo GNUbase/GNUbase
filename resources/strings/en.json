@@ -6248,6 +6248,7 @@
 	"panner.lfe": "LFE Level",
 	"panner.sourceSize": "Source Size",
 	"panner.fieldSize": "Field Size",
+	"panner.fieldDistance": "{distance} m",
 	"panner.fieldSizeTip": "Field Size: the perceived size of the sound field. A smaller field plays its sources farther from the listener, and quieter by the inverse of that distance: here {distance} away.",
 	"panner.reset": "Reset",
 	"panner.resetTip": "Reset Parameters: Alt/Opt-click to reset all panner parameters to their default values.",
