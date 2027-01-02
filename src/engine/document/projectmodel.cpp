@@ -548,6 +548,12 @@ namespace gnubase::engine
 				"only a route to a channel with audio has a " + std::string(inputName) + " of its strip");
 			require(input == 0 || isSideChainDestination(project, destination, static_cast<uint32_t>(input)),
 				"only a route to a plugin's side-chain input has a " + std::string(inputName));
+			// A route into an audio channel's strip can't become one to the channel itself. A new destination is the
+			// caller's to check.
+			require(item.contains(destinationName) || destination == 0 || input == now ||
+					isOutputDestination(project, destination, static_cast<uint32_t>(input)),
+				"destination " + idText(destination) + " takes no route with " + std::string(inputName) + " " +
+					std::to_string(input));
 			return static_cast<uint32_t>(input);
 		}
 
@@ -3098,6 +3104,7 @@ namespace gnubase::engine
 					Bus child = bus;
 					child.id = project.newId();
 					child.parent = target->second;
+					child.stripSideChain.clear(); // as the channel's
 					targets[bus.id] = child.id;
 					project.busses.push_back(child);
 					added.emplace_back("bus.added", Json{{"bus", toJson(child)}});

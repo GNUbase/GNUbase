@@ -1370,14 +1370,18 @@ namespace gnubase::engine
 			{"track.freeze", 2,
 				"Freezes audio tracks, instrument tracks and standalone rack returns (reference manual pp. 219-220, "
 				"991-993): renders what each plays after its "
-				"plugin slots, before the strip's other sections (the instrument, the events, the pre section and the "
-				"inserts), offline from the project's start to the end of its last event or note, with up to tail "
+				"pre-fader plugin slots, before the strip's other sections (the instrument, the events, the pre "
+				"section and the inserts, and with strip.preInserts and a pre-fader slot the strip's modules, which "
+				"are before "
+				"those then: frozen.strip), offline from the project's start to the end of its last event or note, "
+				"with up to tail "
 				"seconds more (0 to 60, default 30) that end after the last sample a 24-bit file doesn't hold as "
 				"silence, into a 32-bit float WAV file named after the track in the Freeze folder of the project's "
 				"folder (for a project without a file, of the folder its recordings go to, and refused without that "
 				"folder). The track then plays the "
 				"file from the project's start instead of its events, parts, instrument, pre section and pre-fader "
-				"slots, which stay as they are; the strip's other sections, the fader, pan, mute and sends still play, "
+				"slots, which stay as they are; the strip's other sections that the file doesn't hold, the fader, pan, "
+				"mute and sends still play, "
 				"with their automation, and so do its post-fader slots after the fader. Its monitor and record enable "
 				"buttons go off, and those of the MIDI tracks that play it, "
 				"and can't be turned on while it is frozen (see channel.set). The file skips the latency of the path "
@@ -1892,7 +1896,10 @@ namespace gnubase::engine
 						track.frozen = Freeze{files[i].at("path").get<std::string>(), project.sampleRate,
 							channelCount(channel.format), files[i].at("frames").get<time::Samples>(),
 							!hostsInstrument(track.type) || parameters.value("includeInserts", true)};
-						track.frozen->strip = track.frozen->inserts && channel.sections.stripPreInserts;
+						// Without a pre-fader slot the channel's own node plays the modules (stripBeforeInserts), after
+						// the point that the file is taken from.
+						track.frozen->strip = track.frozen->inserts && channel.sections.stripPreInserts &&
+							!channel.slots.empty() && channel.preFaderSlots > 0;
 						result.push_back(toJson(track));
 						context.emit("track.changed", {{"track", result.back()}});
 					}

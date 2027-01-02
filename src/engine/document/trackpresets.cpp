@@ -229,6 +229,7 @@ namespace gnubase::engine
 						Bus child = bus;
 						child.id = m_to.newId();
 						child.parent = parent->second;
+						child.stripSideChain.clear(); // its sources are the other project's channels
 						child.volume = std::clamp(child.volume, g_minChannelVolume, m_to.maxVolume);
 						m_busses[bus.id] = child.id;
 						m_to.busses.push_back(std::move(child));

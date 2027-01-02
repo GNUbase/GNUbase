@@ -951,9 +951,9 @@ namespace gnubase::engine
 					std::move(gains), snapshot, render);
 		}
 
-		// What still plays on a frozen track: the fader, pan and mute, the strip's sections after the plugin slots, the
-		// post-fader slots, and with a file without them the pre section and the pre-fader slots too; its freeze file
-		// has the rest.
+		// What still plays on a frozen track: the fader, pan and mute, the strip's modules unless the file holds them
+		// (Freeze::strip), the post-fader slots, and with a file without them the pre section and the pre-fader slots
+		// too; its freeze file has the rest.
 		bool afterFreeze(const AutomationTarget& target, const Freeze& frozen, const Channel& channel)
 		{
 			switch (target.type)
@@ -988,7 +988,8 @@ namespace gnubase::engine
 
 		// A frozen track's channel plays its freeze file from the project's start, as an audio track's event, without
 		// the pre section and pre-fader slots that it was rendered through (RenderPoint::Inserts), or through them if
-		// it was rendered before them (RenderPoint::Source, Freeze::inserts); its post-fader slots still play after the
+		// it was rendered before them (RenderPoint::Source, Freeze::inserts). The strip's modules play on, unless they
+		// were before the slots and so are in the file (Freeze::strip); its post-fader slots still play after the
 		// fader. The media file and the event take the ids of the channel and the track, which nothing else has.
 		void freeze(
 			const Track& track, const Freeze& frozen, bool plays, RenderSnapshot& snapshot, RenderChannel& channel)

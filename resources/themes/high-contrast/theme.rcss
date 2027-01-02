@@ -1273,7 +1273,7 @@
 	}
 	.strip-gate-state
 	{
-		background-color: #ffffff;
+		background-color: #404040;
 		border-radius: 4dp;
 	}
 	.strip-gate-state.open

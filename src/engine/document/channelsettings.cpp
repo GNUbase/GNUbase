@@ -115,8 +115,10 @@ namespace gnubase::engine
 	{
 		for (auto& [id, channel] : project.channels)
 			if (channel.format != ChannelFormat::None &&
-				dropDestinations(
-					channel, [plugin](ObjectId destination, uint32_t /*input*/) { return destination == plugin; }))
+				dropDestinations(channel,
+					// A hosted instrument has its channel's id, which the routes into that channel's strip go to too.
+					[plugin](ObjectId destination, uint32_t input)
+					{ return destination == plugin && input < g_stripSideChainInput; }))
 				context.emit("channel.changed", {{"channel", toJson(channel)}});
 	}
 

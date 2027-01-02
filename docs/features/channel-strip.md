@@ -97,7 +97,7 @@ equalizer and the strip's dynamics, and their controls in the mixer. The fader a
 - **Before or after the inserts** (#3370, p. 503): `strip.preInserts` puts the modules before the pre-fader slots instead of
   after them. The graph then has a node for them between the source and the first slot (`graph::NodeKind::StripModules`,
   `ModulesStrip`), which has their latency and side-chain inputs; without pre-fader slots the place makes no
-  difference and the channel's node plays them. A freeze file rendered through the inserts holds them too
+  difference and the channel's node plays them. A freeze file rendered through pre-fader slots holds them too
   (`frozen.strip`), so a frozen track doesn't play them again.
 - **The gate's state** (#3370, p. 482): `meter.get` has each channel's and bus's `gateState`, `open`, `between` or `closed`,
   the most closed it was in the last 100 ms, or null while the gate is off. It is open and closed from 99 % of the way on.
@@ -245,8 +245,8 @@ Sections shows them, with the same settings, ranges, choices and `channel.set` p
 
 ## Not yet
 
-The EQ curve in the inspector, enlarged by a click and with a spectrum behind it. The channel settings window shows them for one channel
-([channel-settings.md](channel-settings.md)). The mixers' Routing section is in [mixer-window.md](mixer-window.md). The
+The EQ curve in the inspector, enlarged by a click and with a spectrum behind it. The channel settings window shows the
+strip's sections for one channel ([channel-settings.md](channel-settings.md)). The mixers' Routing section is in [mixer-window.md](mixer-window.md). The
 sends are in [routing.md](routing.md). Mapping the equalizer onto DAWproject's `Equalizer` device comes with DAWproject
 devices.
 
@@ -275,7 +275,8 @@ devices.
   file `strip-modules.wav`; the standard compressor's details; the tape machine's band, curve, HF adjust and solo; the
   modules' order, the fade into another one and a side-chain behind the limiter, and these in the golden file
   `strip-order.wav`; the gate's state; the order and the place among the inserts on a channel and a bus, saved and
-  refused, and a frozen track's; outputs, direct routes and sends into a strip's side-chain, a bus's sources, and the
+  refused, and a frozen track's, with and without a pre-fader slot; outputs, direct routes and sends into a strip's
+  side-chain, which stay with another instrument and can't become routes to an audio channel itself, a bus's sources, and the
   equalizer presets; their settings on a channel and a bus, checked, undone, saved and off in older projects;
   their parameters, link groups and a lane of a switch; and the strip presets.
 - `tests/mixercontrols_ui_tests.cpp`: the modules' controls by their type, their lists, switches and knobs, the strip

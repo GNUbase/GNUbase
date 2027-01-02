@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -780,6 +781,13 @@ TEST_CASE("the strip's modules are parameters that automation plays and link gro
 	const Json linked = run(client, "project.get").at("channels").at(1).at("strip");
 	CHECK(linked.at("saturation").at("drive") == 10.0); // by as much as it moved
 	CHECK(linked.at("tools").at("type") == "deEsser");
+	// The order and the place among the inserts are no parameters, but go on too.
+	const Json order = {"limiter", "gate", "compressor", "equalizer", "tools", "saturation"};
+	run(client, "channel.set", {{"channel", channel}, {"strip", {{"order", order}, {"preInserts", true}}}});
+	const Json moved = run(client, "project.get").at("channels").at(1).at("strip");
+	CHECK(moved.at("order") == order);
+	CHECK(moved.at("preInserts") == true);
+	CHECK(moved.at("saturation") == linked.at("saturation"));
 
 	// Its lanes are among the strip's targets, and a switch's lane plays: the shaper's output takes the level down.
 	const Json targets = run(client, "automationLane.targets", {{"track", track.at("track").at("id")}}).at("targets");
@@ -1316,6 +1324,15 @@ TEST_CASE("channel.set orders the strip's modules and puts them before the inser
 
 TEST_CASE("freezing a track holds a strip that is before its inserts", "[integration]")
 {
+	// Only behind a pre-fader slot is the strip in the file: otherwise it plays with the fader.
+	enum class Slot : uint8_t
+	{
+		None,
+		PreFader,
+		PostFader
+	};
+	const Slot slot = GENERATE(Slot::PreFader, Slot::None, Slot::PostFader);
+	CAPTURE(slot);
 	const gnubase::test::TempDir dir;
 	Mix mix;
 	Client& client = mix.client;
@@ -1331,7 +1348,10 @@ TEST_CASE("freezing a track holds a strip that is before its inserts", "[integra
 	const Json clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id");
 	run(client, "audioEvent.add",
 		{{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", tone.size()}});
-	run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:gainPan"}});
+	if (slot != Slot::None)
+		run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:gainPan"}});
+	if (slot == Slot::PostFader)
+		run(client, "channel.set", {{"channel", channel}, {"preFaderSlots", 0}});
 	run(client, "channel.set",
 		{{"channel", channel},
 			{"strip", {{"preInserts", true}, {"saturation", {{"on", true}, {"drive", 0.0}, {"output", -6.0}}}}}});
@@ -1348,7 +1368,7 @@ TEST_CASE("freezing a track holds a strip that is before its inserts", "[integra
 	const Json job = run(client, "track.freeze", {{"tracks", {track}}, {"tail", 0}}).at("job");
 	REQUIRE(gnubase::test::waitForJob(client, job.at("id").get<uint64_t>()).at("state") == "done");
 	const Json frozen = run(client, "project.get").at("tracks").at(0).at("frozen");
-	CHECK(frozen.at("strip") == true);
+	CHECK(frozen.at("strip") == (slot == Slot::PreFader));
 	CHECK_THAT(played(), WithinAbs(live, 0.05));
 }
 
@@ -1423,6 +1443,58 @@ TEST_CASE("an output, a direct route and a send go into a strip's side-chain", "
 	// The routes go with the channel.
 	run(client, "track.remove", {{"track", mix.channel(channel).at("track")}});
 	CHECK(mix.channel(source).at("directRouting").at("routes").at(1).at("destination") == 0);
+}
+
+TEST_CASE("a route into a strip's side-chain never becomes one to the audio channel itself", "[integration]")
+{
+	Mix mix;
+	Client& client = mix.client;
+	const Json source = mix.addTrack();
+	const Json channel = mix.addTrack();
+	const auto set = [&](Json parameters)
+	{
+		parameters["channel"] = source;
+		return client.call("channel.set", parameters);
+	};
+	const auto input = [](uint32_t module) { return g_stripSideChainInput + module; };
+	REQUIRE(set(
+		{{"output", channel}, {"outputSideChainInput", input(0)},
+			{"directRouting", {{"routes", {{{"slot", 2}, {"destination", channel}, {"sideChainInput", input(1)}}}}}},
+			{"sends", {{{"send", 1}, {"destination", channel}, {"sideChainInput", input(2)}}}}})
+			.ok());
+	const Json routed = mix.channel(source);
+	for (const Json& parameters : {Json{{"outputSideChainInput", 0}},
+			 Json{{"directRouting", {{"routes", {{{"slot", 1}, {"sideChainInput", 0}}}}}}},
+			 Json{{"directRouting", {{"routes", {{{"slot", 2}, {"sideChainInput", 0}}}}}}},
+			 Json{{"sends", {{{"send", 1}, {"sideChainInput", 0}}}}}})
+	{
+		CAPTURE(parameters.dump());
+		CHECK_THAT(set(parameters).error, ContainsSubstring("takes no route with"));
+		CHECK(mix.channel(source) == routed);
+	}
+	// A group channel takes audio itself as well.
+	const Json group = mix.addTrack("group");
+	REQUIRE(set({{"sends", {{{"send", 1}, {"destination", group}, {"sideChainInput", input(2)}}}}}).ok());
+	REQUIRE(set({{"sends", {{{"send", 1}, {"sideChainInput", 0}}}}}).ok());
+	CHECK(mix.channel(source).at("sends").at(0).at("destination") == group);
+}
+
+TEST_CASE("another instrument keeps the routes into its channel's strip", "[integration]")
+{
+	Mix mix;
+	Client& client = mix.client;
+	const Json source = mix.addTrack();
+	const Json keys = mix.addTrack("instrument");
+	run(client, "channel.set",
+		{{"channel", source}, {"output", keys}, {"outputSideChainInput", g_stripSideChainInput},
+			{"directRouting",
+				{{"routes", {{{"slot", 2}, {"destination", keys}, {"sideChainInput", g_stripSideChainInput + 1}}}}}},
+			{"sends", {{{"send", 1}, {"destination", keys}, {"sideChainInput", g_stripSideChainInput + 2}}}}});
+	const Json routed = mix.channel(source);
+	REQUIRE(routed.at("output") == keys);
+	REQUIRE(mix.channel(keys).at("instrument") != "sampler");
+	run(client, "channel.set", {{"channel", keys}, {"instrument", "sampler"}});
+	CHECK(mix.channel(source) == routed);
 }
 
 TEST_CASE("a bus's strip has side-chain sources", "[integration]")
