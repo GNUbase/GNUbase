@@ -254,7 +254,8 @@ TEST_CASE("the C++-built panels have help texts", "[ui]")
 		CHECK(app.appUi().strings().text(id) != id);
 	}
 
-	// The inspector's sections and their controls: a control with a text of its own, and one that takes its section's.
+	// The inspector's sections and their controls: a control with a text of its own, and the input chooser, which
+	// has one since it names the control room's external inputs and its talkback too.
 	app.appUi().docking().open("inspector");
 	app.ui().click(std::nullopt, {".track-list .track-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 	app.shell().step(std::chrono::milliseconds(0));
@@ -263,7 +264,7 @@ TEST_CASE("the C++-built panels have help texts", "[ui]")
 	CHECK(ui::helpFor(*mute, app.keys()).description == app.appUi().strings().text("help.trackControl.mute"));
 	const Rml::Element* input = project->QuerySelector(".inspector [section=routing] [control=input]");
 	REQUIRE(input != nullptr);
-	CHECK(ui::helpFor(*input, app.keys()).description == app.appUi().strings().text("help.inspector.routing"));
+	CHECK(ui::helpFor(*input, app.keys()).description == app.appUi().strings().text("help.trackControl.input"));
 	const Rml::Element* basics = project->QuerySelector(".inspector [section=basics]");
 	REQUIRE(basics != nullptr);
 	CHECK(ui::helpFor(*basics, app.keys()).description == app.appUi().strings().text("help.inspector.basics"));
