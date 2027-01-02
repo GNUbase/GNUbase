@@ -90,9 +90,11 @@
 			return list
 		end
 
-		-- Whether input transformers take rules: they don't select, and live events have no position or length.
+		-- Whether input transformers take rules: they don't select, no copy or extract makes parts of live input, and
+		-- live events have no position or length.
 		local function live(rules)
-			if rules["function"] == "select" then
+			if rules["function"] == "select" or rules["function"] == "copy" or
+				rules["function"] == "extractToTrack" or rules["function"] == "extractToLanes" then
 				return false
 			end
 			for _, list in ipairs({rules.filters or {}, rules.actions or {}}) do

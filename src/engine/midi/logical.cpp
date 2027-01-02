@@ -29,7 +29,8 @@ namespace gnubase::engine::midi
 			"noteIsEqualTo"};
 		constexpr const char* g_timeBases[] = {"ticks", "seconds", "samples", "frames"};
 		constexpr const char* g_joins[] = {"and", "or"};
-		constexpr const char* g_functions[] = {"delete", "transform", "insert", "insertExclusive", "select"};
+		constexpr const char* g_functions[] = {
+			"delete", "transform", "insert", "insertExclusive", "copy", "extractToTrack", "extractToLanes", "select"};
 		constexpr const char* g_operations[] = {"add", "subtract", "multiplyBy", "divideBy", "roundBy", "setRandom",
 			"setFixed", "setRelativeRandom", "useSubtype", "useMainValue", "mirror", "transposeToScale", "addLength",
 			"moveToCursor"};
@@ -844,6 +845,8 @@ namespace gnubase::engine::midi
 				}
 				if (rules.function == LogicalFunction::Select)
 					throw std::invalid_argument(name + ": input transformers don't select");
+				if (makesNewPart(rules.function))
+					throw std::invalid_argument(name + ": input transformers don't copy or extract");
 				// Live events have no position or length.
 				const auto timed = [](LogicalTarget target)
 				{ return target == LogicalTarget::Position || target == LogicalTarget::Length; };

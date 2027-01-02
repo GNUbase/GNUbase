@@ -3862,6 +3862,7 @@
 	"ruleEditor.contains": "Contains",
 	"ruleEditor.containsNot": "Contains Not",
 	"ruleEditor.controller": "Controller",
+	"ruleEditor.copy": "Copy",
 	"ruleEditor.decrement": "Decrement",
 	"ruleEditor.deselect": "Deselect",
 	"ruleEditor.divideBy": "Divide by",
@@ -3881,6 +3882,8 @@
 		"other": "{count} events found"
 	},
 	"ruleEditor.exactlyMatchingCycle": "Exactly Matching Cycle",
+	"ruleEditor.extractToLanes": "Extract to Lanes",
+	"ruleEditor.extractToTrack": "Extract to Track",
 	"ruleEditor.filter": "Filter",
 	"ruleEditor.filterLine": "Filter line {index}",
 	"ruleEditor.folderTrack": "Folder Track",

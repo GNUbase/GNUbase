@@ -163,8 +163,20 @@ namespace gnubase::engine::midi
 		Transform,       // found events change by the actions
 		Insert,          // found events stay, and changed copies are added
 		InsertExclusive, // found events change, the others go
+		Copy,            // changed copies go into a new part on a new track, the events stay
+		ExtractToTrack,  // found events change and move to a new part on a new track
+		ExtractToLanes,  // the same, onto a new lane of their part's track
 		Select,          // the rule editor only: returns the found notes and changes nothing
 	};
+
+	// Whether the function puts what it finds into a part of its own, on a new track or lane (reference manual p.
+	// 1419): Copy leaves the events where they are and copies them there, the two extracts move them. Only the rule
+	// editor has them: live MIDI input has no project to make parts in.
+	constexpr bool makesNewPart(LogicalFunction function)
+	{
+		return function == LogicalFunction::Copy || function == LogicalFunction::ExtractToTrack ||
+			function == LogicalFunction::ExtractToLanes;
+	}
 
 	enum class LogicalOperation : uint8_t
 	{

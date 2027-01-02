@@ -546,20 +546,24 @@ namespace
 			return ids;
 		}
 
-		Json partJson()
+		Json partJson() { return partJson(part); }
+
+		Json partJson(ObjectId id)
 		{
 			const Json project = run(client, "project.get");
 			for (const Json& p : project.at("midiParts"))
-				if (p.at("id") == part)
+				if (p.at("id") == id)
 					return p;
 			return {};
 		}
 
 		// The part's notes as "pitch/MIDI velocity@position" in logical ticks, in id order.
-		std::vector<std::string> notes()
+		std::vector<std::string> notes() { return notes(part); }
+
+		std::vector<std::string> notes(ObjectId id)
 		{
 			std::vector<std::string> result;
-			const Json json = partJson();
+			const Json json = partJson(id);
 			for (const Json& n : json.at("notes"))
 			{
 				const int velocity = static_cast<int>(std::lround(n.at("velocity").get<double>() * 127.0));
@@ -568,6 +572,9 @@ namespace
 			}
 			return result;
 		}
+
+		// The project's tracks from top to bottom, and the parts on them.
+		Json projectJson() { return run(client, "project.get"); }
 
 		Engine engine;
 		Client client{engine};
@@ -745,6 +752,83 @@ TEST_CASE("midi.applyRules applies rules and presets to parts in one undo step",
 			ContainsSubstring("equal or unequal"));
 		CHECK_THAT(reject(f.client, "midi.applyRules", {{"parts", Json::array({999})}, {"preset", "Init"}}),
 			ContainsSubstring("no MIDI part"));
+	}
+}
+
+// #3375: Copy, Extract to Track and Extract to Lanes (reference manual p. 1419) put the events they find into a part
+// of their own: on a new MIDI track below, or on a new lane of the track they are on. Copy leaves them where they are,
+// the extracts move them.
+TEST_CASE("midi.applyRules copies what it finds to a new part, or extracts it to a track or a lane", "[integration]")
+{
+	Fixture f;
+	f.add({{0, 30, 60, 100}, {120, 240, 64, 50}, {240, 120, 67, 10}});
+	const auto extracted = [&f](const char* function)
+	{
+		const Json result = run(f.client, "midi.applyRules",
+			{{"parts", Json::array({f.part})},
+				{"rules",
+					rules({filter("type", "equal", "note"), filter("subtype", "biggerOrEqual", 64)}, function,
+						{action("subtype", "add", 12)})}});
+		REQUIRE(result.at("added").size() == 1);
+		return result.at("added")[0].get<ObjectId>();
+	};
+
+	SECTION("copy leaves the events where they are, and a new MIDI track takes the changed copies")
+	{
+		const ObjectId copy = extracted("copy");
+		CHECK(f.notes() == std::vector<std::string>{"60/100@0", "64/50@120", "67/10@240"});
+		CHECK(f.notes(copy) == std::vector<std::string>{"76/50@120", "79/10@240"});
+		const Json project = f.projectJson();
+		REQUIRE(project.at("tracks").size() == 2); // the fixture's instrument track, and the new one below it
+		CHECK(project.at("tracks")[1].at("id") == f.partJson(copy).at("track"));
+		CHECK(project.at("tracks")[1].at("type") == "midi");
+		// The copy spans the part it came from, in its own track's time base, and shows its name.
+		const Json source = f.partJson();
+		CHECK(f.partJson(copy).at("position") == source.at("position"));
+		CHECK(f.partJson(copy).at("length") == source.at("length"));
+		// Nothing found, nothing added.
+		const Json foundNothing = run(f.client, "midi.applyRules",
+			{{"parts", Json::array({f.part})}, {"rules", rules({filter("subtype", "bigger", 120)}, "copy")}});
+		CHECK(foundNothing.at("added") == Json::array());
+	}
+
+	SECTION("extract to track moves the events to the new track")
+	{
+		const ObjectId moved = extracted("extractToTrack");
+		CHECK(f.notes() == std::vector<std::string>{"60/100@0"});
+		CHECK(f.notes(moved) == std::vector<std::string>{"76/50@120", "79/10@240"});
+		CHECK(f.partJson(moved).at("track").get<ObjectId>() != f.track);
+	}
+
+	SECTION("extract to lanes moves them to a new lane of their own track")
+	{
+		const ObjectId moved = extracted("extractToLanes");
+		CHECK(f.projectJson().at("tracks").size() == 1);
+		CHECK(f.partJson(moved).at("track") == f.track);
+		CHECK(f.partJson(moved).at("lane") == 1);
+		CHECK(f.partJson().at("lane") == 0);
+		CHECK(f.notes() == std::vector<std::string>{"60/100@0"});
+		CHECK(f.notes(moved) == std::vector<std::string>{"76/50@120", "79/10@240"});
+	}
+
+	SECTION("controllers go too, and one undo step puts everything back")
+	{
+		run(f.client, "controller.add",
+			{{"part", f.part},
+				{"controllers",
+					Json::array({{{"position", 0}, {"type", "controller"}, {"number", 7}, {"value", 0.5}}})}});
+		const Json result = run(
+			f.client, "midi.applyRules", {{"parts", Json::array({f.part})}, {"rules", rules({}, "extractToTrack")}});
+		REQUIRE(result.at("added").size() == 1);
+		const auto moved = result.at("added")[0].get<ObjectId>();
+		CHECK(f.notes().empty());
+		CHECK(f.partJson().at("controllers").empty());
+		CHECK(f.notes(moved).size() == 3);
+		CHECK(f.partJson(moved).at("controllers").size() == 1);
+		run(f.client, "history.undo");
+		CHECK(f.notes() == std::vector<std::string>{"60/100@0", "64/50@120", "67/10@240"});
+		CHECK(f.partJson().at("controllers").size() == 1);
+		CHECK(f.projectJson().at("tracks").size() == 1);
 	}
 }
 
@@ -1336,6 +1420,14 @@ TEST_CASE("input transformers change what a track's MIDI input plays", "[integra
 		CHECK_THAT(
 			reject(f.client, "midi.setInputTransformer", {{"modules", Json::array({module(rules({}, "select"))})}}),
 			ContainsSubstring("don't select"));
+		// Live input makes no parts, so it has no Copy or Extract either (#3375).
+		for (const char* function : {"copy", "extractToTrack", "extractToLanes"})
+		{
+			INFO(function);
+			CHECK_THAT(
+				reject(f.client, "midi.setInputTransformer", {{"modules", Json::array({module(rules({}, function))})}}),
+				ContainsSubstring("don't copy or extract"));
+		}
 		CHECK_THAT(reject(f.client, "midi.setInputTransformer",
 					   {{"modules", Json::array({module(up), module(up), module(up), module(up), module(up)})}}),
 			ContainsSubstring("at most 4"));

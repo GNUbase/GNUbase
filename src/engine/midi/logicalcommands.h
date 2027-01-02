@@ -7,6 +7,7 @@
 #include "engine/midi/ruleposition.h"
 
 #include <set>
+#include <vector>
 
 namespace gnubase::engine
 {
@@ -21,17 +22,21 @@ namespace gnubase::engine::settings
 
 namespace gnubase::engine::midi
 {
-	// What the rule editor found in a part.
+	// What the rule editor found in a part, and the events Copy and the two extracts put into a part of their own
+	// (taken out of this one by the extracts).
 	struct LogicalResult
 	{
 		std::set<ObjectId> notes;
 		std::set<ObjectId> controllers;
+		std::vector<Note> extractedNotes;
+		std::vector<Controller> extractedControllers;
 	};
 
 	// Applies rules to a part's notes, or the selected ones, and, with every note selected, its controllers besides
 	// SysEx; select only finds. Type changes between notes and other events, and pitches beyond 0 to 127 of notes
-	// that stay, are left out; insert gives the copies new ids (newId). position is what the rules' position
-	// conditions read, with the part's track loop (ruleposition.h).
+	// that stay, are left out; insert gives the copies new ids (newId). Copy and the two extracts hand the events they
+	// take to the caller in the result, which puts them into a part of their own; the extracts take them out of this
+	// part. position is what the rules' position conditions read, with the part's track loop (ruleposition.h).
 	LogicalResult applyLogical(const Project& project, MidiPart& part, const NoteSelection& selection,
 		const LogicalRules& rules, LogicalRandom& random, const NewId& newId, LogicalPositionContext position = {});
 

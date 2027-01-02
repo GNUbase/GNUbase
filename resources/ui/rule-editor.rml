@@ -381,6 +381,9 @@
 			end
 			return {{"delete", delete}, {"transform", transform}, {"insert", insert},
 				{"insertExclusive", gnubase.ui.translate{id="ruleEditor.insertExclusive"}},
+				{"copy", gnubase.ui.translate{id="ruleEditor.copy"}},
+				{"extractToTrack", gnubase.ui.translate{id="ruleEditor.extractToTrack"}},
+				{"extractToLanes", gnubase.ui.translate{id="ruleEditor.extractToLanes"}},
 				{"select", gnubase.ui.translate{id="ruleEditor.select"}}}
 		end
 

@@ -175,6 +175,80 @@ namespace gnubase::engine::midi
 				break;
 			}
 		}
+
+		// The part that Copy and the two extracts put their events into (reference manual p. 1419): on a new MIDI track
+		// right below the events' track for Copy and Extract to Track, or on a new lane of their track for Extract to
+		// Lanes. It spans the part the events came from, or more where the actions moved an event past its end, and it
+		// shows that part's name. Returns the new part's id.
+		ObjectId newRulePart(ProjectModel& model, Project& project, CommandContext& context, LogicalFunction function,
+			const MidiPart& source, const LogicalResult& result)
+		{
+			const auto inSamples = [&project](const time::Position& position)
+			{ return time::rebase(position, time::TimeBase::Linear, project.tempo, project.sampleRate).value; };
+			const int64_t start = inSamples(source.position);
+			int64_t end = inSamples({source.position.base, source.position.value + source.length});
+			for (const Note& note : result.extractedNotes)
+				end = std::max(end, start + project.tempo.toSamples(note.position + note.length, project.sampleRate));
+			ObjectId track = source.track;
+			if (function != LogicalFunction::ExtractToLanes)
+			{
+				const Track& sourceTrack = project.trackById.at(source.track);
+				const std::vector<ObjectId>& among =
+					sourceTrack.parent == 0 ? project.tracks : project.trackById.at(sourceTrack.parent).children;
+				Json parameters = {{"type", "midi"}, {"name", sourceTrack.name},
+					{"timeBase", sourceTrack.timeBase == time::TimeBase::Musical ? "musical" : "linear"}};
+				if (sourceTrack.parent != 0)
+					parameters["parent"] = sourceTrack.parent;
+				if (const auto at = std::find(among.begin(), among.end(), source.track); at != among.end())
+					parameters["index"] = static_cast<int64_t>(at - among.begin()) + 1;
+				track = model.runEdit("track.add", project, parameters, context).at("track").at("id").get<ObjectId>();
+			}
+			const time::TimeBase base = project.trackById.at(track).timeBase;
+			const auto inBase = [&project, base](int64_t samples)
+			{ return time::rebase({time::TimeBase::Linear, samples}, base, project.tempo, project.sampleRate).value; };
+			const time::Position position{base, inBase(start)};
+			Json parameters = {{"track", track}, {"position", position.value},
+				{"length", std::max<int64_t>(1, inBase(end) - position.value)}};
+			if (!source.name.empty())
+				parameters["name"] = source.name;
+			if (function == LogicalFunction::ExtractToLanes)
+			{
+				// A lane of its own, after the track's highest (#98).
+				int lane = 0;
+				for (const auto& [id, part] : project.midiParts)
+					if (part.track == track)
+						lane = std::max(lane, part.lane + 1);
+				parameters["lane"] = lane;
+			}
+			const ObjectId part =
+				model.runEdit("midiPart.add", project, parameters, context).at("part").at("id").get<ObjectId>();
+			if (!result.extractedNotes.empty())
+			{
+				Json notes = Json::array();
+				for (const Note& note : result.extractedNotes)
+				{
+					Json json = toJson(note);
+					json.erase("id");
+					json.erase("origin");
+					notes.push_back(std::move(json));
+				}
+				model.runEdit("note.add", project, {{"part", part}, {"notes", std::move(notes)}}, context);
+			}
+			if (!result.extractedControllers.empty())
+			{
+				Json controllers = Json::array();
+				for (const Controller& controller : result.extractedControllers)
+				{
+					Json json = toJson(controller);
+					json.erase("id");
+					json.erase("quantizeOrigin");
+					controllers.push_back(std::move(json));
+				}
+				model.runEdit(
+					"controller.add", project, {{"part", part}, {"controllers", std::move(controllers)}}, context);
+			}
+			return part;
+		}
 	}
 
 	LogicalResult applyLogical(const Project& project, MidiPart& part, const NoteSelection& selection,
@@ -183,8 +257,10 @@ namespace gnubase::engine::midi
 		const Ticks start = time::toTicks(part.position, project.tempo, project.sampleRate);
 		const LogicalFunction function = rules.function;
 		const bool changes = function != LogicalFunction::Select;
+		const bool extracts =
+			function == LogicalFunction::ExtractToTrack || function == LogicalFunction::ExtractToLanes;
 		const bool transforms = function == LogicalFunction::Transform || function == LogicalFunction::Insert ||
-			function == LogicalFunction::InsertExclusive;
+			function == LogicalFunction::InsertExclusive || makesNewPart(function);
 		LogicalResult result;
 		// A track loop belongs to one track's parts, so the part's own.
 		setRuleTrackLoop(project, part.id, position);
@@ -256,6 +332,23 @@ namespace gnubase::engine::midi
 				++it;
 				continue;
 			}
+			if (makesNewPart(function))
+			{
+				if (keep)
+				{
+					Note copy = note;
+					copy.origin.reset();
+					writeNote(copy, changed, original, start);
+					result.extractedNotes.push_back(copy);
+				}
+				if (extracts)
+				{
+					it = part.notes.erase(it);
+					continue;
+				}
+				++it;
+				continue;
+			}
 			if (!keep)
 			{
 				it = part.notes.erase(it);
@@ -302,6 +395,22 @@ namespace gnubase::engine::midi
 					copy.id = newId();
 					writeController(copy, changed, original, start);
 					copies.push_back(copy);
+				}
+				++it;
+				continue;
+			}
+			if (makesNewPart(function))
+			{
+				if (keep)
+				{
+					Controller copy = controller;
+					writeController(copy, changed, original, start);
+					result.extractedControllers.push_back(copy);
+				}
+				if (extracts)
+				{
+					it = part.controllers.erase(it);
+					continue;
 				}
 				++it;
 				continue;
@@ -353,7 +462,8 @@ namespace gnubase::engine::midi
 			"marker names (insideSelectedMarker). A line whose target is a position or a length has a timeBase, "
 			"ticks (the default) or seconds, samples and frames, that its parameter1 and parameter2 are in; a length "
 			"there is the element's end less its start, so a tempo change in between counts. function "
-			"(delete, transform, insert, insertExclusive or select) and actions, each {target, "
+			"(delete, transform, insert, insertExclusive, copy, extractToTrack, extractToLanes or select) and actions, "
+			"each {target, "
 			"operation, parameter1, parameter2} (operation add, subtract, multiplyBy, divideBy, roundBy, setRandom, "
 			"setFixed, setRelativeRandom, useSubtype, useMainValue, mirror, transposeToScale, addLength or "
 			"moveToCursor, which sets a position to the transport's cursor), applied in "
@@ -376,7 +486,10 @@ namespace gnubase::engine::midi
 				"without notes, to their controllers, registered and assignable controllers, pressure, pitch bend and "
 				"program changes (not SysEx): delete "
 				"removes the events the filters find, transform changes them by the actions, insert adds changed "
-				"copies, insertExclusive changes them and removes the others. Pitches leaving 0 to 127 delete notes, "
+				"copies, insertExclusive changes them and removes the others, copy leaves them where they are and puts "
+				"changed copies into a new part on a new MIDI track, and extractToTrack and extractToLanes change them "
+				"and move them to a new part on a new MIDI track or on a new lane of their part's track (reference "
+				"manual p. 1419), as long as their part and named after it. Pitches leaving 0 to 127 delete notes, "
 				"velocities stay from 1 to 127, events don't move before their part's start and notes don't turn "
 				"into other events or the other way round (such events stay as they are). Positions and lengths stop "
 				"at the "
@@ -384,14 +497,14 @@ namespace gnubase::engine::midi
 				"values." +
 					rulesText +
 					" marker names the cycle marker that insideSelectedMarker tests, if any. Use "
-					"midi.findByRules for select. Returns the parts it changed and how many events "
-					"it found.",
+					"midi.findByRules for select. Returns the parts it changed, how many events "
+					"it found, and the parts it added for copy and the extracts.",
 				objectSchema(targetProperties, {"parts"}),
-				{{"type", "object"}, {"properties", {{"parts", ids}, {"found", idSchema}}},
-					{"required", {"parts", "found"}}},
+				{{"type", "object"}, {"properties", {{"parts", ids}, {"found", idSchema}, {"added", ids}}},
+					{"required", {"parts", "found", "added"}}},
 				false},
 			"Rule editor",
-			[presets](Project& project, CommandContext& context)
+			[presets, &model](Project& project, CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				const LogicalRules rules = rulesOf(*presets, parameters);
@@ -403,6 +516,7 @@ namespace gnubase::engine::midi
 				LogicalRandom random{
 					parameters.contains("seed") ? parameters.at("seed").get<uint64_t>() : nextLogicalSeed()};
 				Json changed = Json::array();
+				Json added = Json::array();
 				size_t found = 0;
 				for (MidiPart* part : parts)
 				{
@@ -410,13 +524,16 @@ namespace gnubase::engine::midi
 					const LogicalResult result = applyLogical(
 						project, *part, selection, rules, random, [&project] { return project.newId(); }, position);
 					found += result.notes.size() + result.controllers.size();
+					if (makesNewPart(rules.function) &&
+						(!result.extractedNotes.empty() || !result.extractedControllers.empty()))
+						added.push_back(newRulePart(model, project, context, rules.function, *part, result));
 					if (part->notes != before.notes || part->controllers != before.controllers)
 					{
 						changed.push_back(part->id);
 						context.emit("midiPart.changed", {{"part", toJson(*part)}});
 					}
 				}
-				return Json{{"parts", std::move(changed)}, {"found", found}};
+				return Json{{"parts", std::move(changed)}, {"found", found}, {"added", std::move(added)}};
 			});
 		model.addEdit(engine,
 			{"midi.findByRules", 1,

@@ -32,7 +32,12 @@ input plays (the input transformers). A preset library holds named rules for bot
     match and nest at most three deep. No lines find every event.
   - **Functions:** delete (the input transformer's Filter), transform (found events change by the actions), insert
     (changed copies are added beside the events found), insert exclusive (found events change, the others go) and, in
-    the rule editor only, select (finds and changes nothing).
+    the rule editor only, select (finds and changes nothing). The rule editor also has copy, which leaves the events
+    where they are and puts the changed copies into a part of their own, and extract to track and extract to lanes,
+    which change the events they find and move them into a part of their own (#3375, p. 1419). That part is on a new
+    MIDI track right below the events' track (copy, extract to track), or on a new lane of their own track after its
+    highest (extract to lanes); it spans the part the events came from, or more where the actions moved an event past
+    its end, and shows that part's name. `midi.applyRules` returns the parts it added as `added`.
   - **Action lines** change a target in order, each from what the ones before left: add, subtract, multiply by, divide
     by (by 0 leaves the value), round by (to the nearest multiple), set random values between and set relative random
     values between (whole numbers in the range, either way round), set to fixed value, use subtype (main value only),
@@ -93,34 +98,33 @@ input plays (the input transformers). A preset library holds named rules for bot
 ## In the UI
 
 MIDI > Rule Editor... (`midi.ruleEditor`) opens the rule editor (`resources/ui/rule-editor.rml`) for what the MIDI
-functions work on ([midi-functions.md](midi-functions.md)): an editor's selected notes, or the selected MIDI parts.
-The rule editor, the input transformers and the project rule editor share the document, whose Lua keeps its state in one
-table, so one of them is open at a time in all windows (`AppUi::openOnce`).
-Project > Project Input Transformer... (`project.inputTransformer`) opens the same document for the project's
-modules, with a Module list (1 to 4) and its On switch; the inspector's Input Transformer, Open Panel..., opens it for
-the project's modules or, in track mode, as Track Input Transformer for the track's own ([inspector.md](inspector.md)).
-A module keeps its edits while another one shows, and OK sets every module edited (`midi.setInputTransformer`, or
-`channel.set` `inputTransformer` for the track's). The input transformers' Edit button shows and hides the Event Target
-Filters and Event Transform Actions sections, which start hidden (pp. 1098, 1395); the function stays visible.
-The document shows the presets through a field that opens the presets browser (#3375,
-`resources/ui/presets-browser.rml`, p. 1406): the presets as a tree, the user's and the factory ones, each
-preset under the folder of its category (the part of its name before the last `/`, so a user saving `Mine/Slow`
-makes the folder `Mine`), with a search that narrows the tree to the presets whose name or category holds the
-text, Expand All and Collapse All, and Show User Presets Location, which opens the settings folder that the file
+functions work on ([midi-functions.md](midi-functions.md)): an editor's selected notes, or the selected MIDI parts. The
+rule editor, the input transformers and the project rule editor share the document, whose Lua keeps its state in one
+table, so one of them is open at a time in all windows (`AppUi::openOnce`). Project > Project Input Transformer...
+(`project.inputTransformer`) opens the same document for the project's modules, with a Module list (1 to 4) and its On
+switch; the inspector's Input Transformer, Open Panel..., opens it for the project's modules or, in track mode, as Track
+Input Transformer for the track's own ([inspector.md](inspector.md)). A module keeps its edits while another one shows,
+and OK sets every module edited (`midi.setInputTransformer`, or `channel.set` `inputTransformer` for the track's). The
+input transformers' Edit button shows and hides the Event Target Filters and Event Transform Actions sections, which
+start hidden (pp. 1098, 1395); the function stays visible. The document shows the presets through a field that opens the
+presets browser (#3375, `resources/ui/presets-browser.rml`, p. 1406): the presets as a tree, the user's and the factory
+ones, each preset under the folder of its category (the part of its name before the last `/`, so a user saving
+`Mine/Slow` makes the folder `Mine`), with a search that narrows the tree to the presets whose name or category holds
+the text, Expand All and Collapse All, and Show User Presets Location, which opens the settings folder that the file
 `midiRules.presets` names. A double click on a preset is its OK, which hands it on or runs it. The preset chosen shows
 in the field, its rules in the lines below and its name in the name field, and an asterisk after the field shows while
 the lines differ from it (p. 1395). The input transformers' browser leaves out the presets they can't apply: those that
-select or have position or length in a line (#969). The document also shows the filter lines (brackets, target,
-condition, parameters, base, and/or), the function (Filter instead of Delete for the input transformer, which has no
-Select) and the action lines. A position's condition list also offers the conditions that need the transport, and a
-position or a length line has a base (`ticks`, `seconds`, `samples` or `frames`); the conditions that test a zone or the
-transport show no parameters but a bar range's two. Insert adds a line, Remove removes the lines whose check box is on,
-or the last one; a type or scale parameter is a drop-down list. Save Preset saves what it shows under the name in the
-name field. Apply runs `midi.applyRules`, or for select shows how many events `midi.findByRules` found; the input
-transformer's OK sets its modules. A value that isn't a number, or rules the engine refuses, keep the dialog open with
-the message; for a value that isn't a number the module shown stays too, and for rules the engine refuses the module it
-names shows (its messages say `modules[i]`, from 0). Choosing another module puts that module's preset into its field
-(#1143).
+select, copy or extract, or have position or length in a line (#969). The document also shows the filter lines
+(brackets, target, condition, parameters, base, and/or), the function (Filter instead of Delete for the input
+transformer, which has neither Select nor the functions that make parts) and the action lines. A position's condition
+list also offers the conditions that need the transport, and a position or a length line has a base (`ticks`, `seconds`,
+`samples` or `frames`); the conditions that test a zone or the transport show no parameters but a bar range's two.
+Insert adds a line, Remove removes the lines whose check box is on, or the last one; a type or scale parameter is a
+drop-down list. Save Preset saves what it shows under the name in the name field. Apply runs `midi.applyRules`, or for
+select shows how many events `midi.findByRules` found; the input transformer's OK sets its modules. A value that isn't a
+number, or rules the engine refuses, keep the dialog open with the message; for a value that isn't a number the module
+shown stays too, and for rules the engine refuses the module it names shows (its messages say `modules[i]`, from 0).
+Choosing another module puts that module's preset into its field (#1143).
 
 MIDI > Apply Rule Preset... (`midi.applyRulePreset`) opens the same browser without the rule editor and runs
 the preset chosen on what the MIDI functions work on, in one undo step (p. 1408); a preset whose function is select
@@ -130,12 +134,11 @@ through `resources/ui/rule-apply.lua`, so the two cannot drift apart.
 ## Not yet
 
 Filter targets beyond the event's values (Property, Last Event, Context Variable, the score editor's voices and staves);
-the operations for note expression, VST 3 values, the score editor and loop range ramps; the functions Copy, Extract to
-Track, Extract to Lanes and Deselect, and select changing an editor's selection; type changes between notes and other
-events in parts; dragging events into the filter list; Save Changes as Preset in the presets browser, which the rule
-editor's Save Preset does instead; renaming, deleting and moving user presets, which the manual leaves to the folder the
-browser opens (pp. 1395, 1408), while ours are all in one file, so the folder doesn't help; the input transformer's
-resizable sections.
+the operations for note expression, VST 3 values, the score editor and loop range ramps; the function Deselect, and
+select changing an editor's selection; type changes between notes and other events in parts; dragging events into the
+filter list; Save Changes as Preset in the presets browser, which the rule editor's Save Preset does instead; renaming,
+deleting and moving user presets, which the manual leaves to the folder the browser opens (pp. 1395, 1408), while ours
+are all in one file, so the folder doesn't help; the input transformer's resizable sections.
 
 ## Checks
 
@@ -143,7 +146,8 @@ resizable sections.
 base, the bar ranges on a 4/4 and a 5/4 bar, the cursor, the locators, the track loop and the selected marker, and the
 rules JSON that refuses a condition on the wrong target or a base on another target; every operation, Move to Cursor
 among them, the value ranges and repeatable random values; every factory preset round-tripping through JSON and the
-rules JSON refuses; `midi.applyRules` with presets and rules (delete, transform, positions, insert, insert exclusive, a
+rules JSON refuses; `midi.applyRules` with presets and rules (delete, transform, positions, insert, insert exclusive,
+copy and the two extracts to a new track and a new lane, with their controllers and one undo step, a
 note selection, pitches leaving the range, seeds), on controllers with type changes, `midi.findByRules` and undo, and
 its positions in seconds, samples and frames, before and beyond the cursor, inside and outside the locators, in a bar
 range and inside the cycle marker it names; the preset library (listing, saving, removing, the file in the settings
