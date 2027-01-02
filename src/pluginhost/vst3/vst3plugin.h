@@ -161,7 +161,7 @@ namespace gnubase::pluginhost::vst3
 
 #ifdef GNUBASE_PLUGINHOST_ARA
 		// RandomAccess: the component's ARA entry points
-		bool openAudioSource(const plugin::AudioSource& source) override;
+		bool openAudioSources(const std::vector<plugin::AudioSource>& sources, bool editing) override;
 		bool setMusicalContent(const plugin::MusicalContent& content) override;
 #endif
 		// MenuPopup
@@ -368,7 +368,7 @@ namespace gnubase::pluginhost::vst3
 #ifdef GNUBASE_PLUGINHOST_ARA
 		vst::IPtr<ARA::IPlugInEntryPoint> m_ara; // with m_araEntry, or neither
 		vst::IPtr<ARA::IPlugInEntryPoint2> m_araEntry;
-		std::unique_ptr<ara::Document> m_araDocument; // once openAudioSource gave the plugin its audio
+		std::unique_ptr<ara::Document> m_araDocument; // once openAudioSources gave the plugin its audio
 #endif
 		plugin::HostParams* m_hostParams = nullptr;
 		plugin::HostLatency* m_hostLatency = nullptr;
