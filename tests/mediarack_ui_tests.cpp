@@ -269,9 +269,13 @@ namespace
 				});
 		}
 
-		// A point inside the element's box near its top left corner, in the main window.
+		// A point inside the element's box near its top left corner, in the main window. An element that its scrolling
+		// containers hide is scrolled into view first, as a user's mouse would: the inspector's sections are taller than
+		// the window, so the Inserts section sits below the fold, where its corner is over the transport bar and a drop
+		// there is no insert (#187).
 		ui::Point pointIn(const std::string& selector, std::optional<ui::WindowId> window = std::nullopt)
 		{
+			app.ui().move(window, {selector, 0, std::nullopt}, {}); // scrolls the element into view
 			const Json found = elements(selector, window);
 			REQUIRE(!found.empty());
 			const Json box = found.front().at("box");
