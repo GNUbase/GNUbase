@@ -105,8 +105,9 @@
 			{"propertyIsSet", gnubase.ui.translate{id="ruleEditor.propertyIsSet"}},
 			{"propertyIsNotSet", gnubase.ui.translate{id="ruleEditor.propertyIsNotSet"}}
 		}
-		-- A last event line counts the events the run tests, from 1, and finds every x-th of them (reference manual
-		-- pp. 1411, 1415): the counter it reads and x, its parameter 2.
+		-- A last event line has a counter of its own, counting the events that reach it in the order they sound, from
+		-- 1, and finds every x-th of them (reference manual pp. 1411, 1415, docs/features/midi-rules.md): the counter
+		-- it reads and x, its parameter 2.
 		local counters = {
 			{"eventCounter", gnubase.ui.translate{id="ruleEditor.eventCounter"}}
 		}

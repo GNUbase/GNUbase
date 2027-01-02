@@ -140,7 +140,8 @@ select, copy or extract, or have position or length in a line (#969). The docume
 transformer, which has neither Select nor the functions that make parts) and the action lines. A position's condition
 list also offers the conditions that need the transport, and a position or a length line has a base (`ticks`, `seconds`,
 `samples` or `frames`); the conditions that test a zone or the transport show no parameters but a bar range's two. A
-last event line has its one condition and its counter, and the number of events as its parameter 2. Insert adds a line,
+last event line has its one condition and its counter, and the number of events as its parameter 2, which starts at 2
+for a line that comes from another target (the engine refuses a number below 1). Insert adds a line,
 Remove removes the lines whose check box is on, or the last one; a type or scale parameter is a drop-down list. Save
 Preset saves what it shows under the name in the name field. Apply runs `midi.applyRules`, or for select shows how many
 events `midi.findByRules` found; the input transformer's OK sets its modules. A value that isn't a number, or rules the
@@ -172,23 +173,25 @@ an event set and not set, the rules JSON that refuses a property line's other co
 property in an action, and `midi.applyRules` finding a muted part's events, a note's own Mute and the others, a
 quantized note beside one that isn't, a note's articulation and its note expression points, a controller that
 quantizing moved with its note, and the commands' descriptions naming the two conditions and the four properties; the
-last event target with every other event, its counter over the parts a call goes through and the lines the rules JSON
-refuses (a condition, an unknown counter, a number below 1, the target in an action), and the input transformers that
-refuse it; the positions and lengths in every time base, the bar ranges on a 4/4 and a 5/4 bar, the cursor, the
-locators, the track
-loop and the selected marker, and the rules JSON that refuses a condition on the wrong target or a base on another
-target; every operation, Move to Cursor among them, the value ranges and repeatable random values; every factory preset
-round-tripping through JSON and the rules JSON refuses; `midi.applyRules` with presets and rules (delete, transform,
-positions, insert, insert exclusive, copy and the two extracts to a new track and a new lane, one of each for all the
-parts of a track that something was found in, with their controllers, at the position of the part they came from and as
-long after a tempo change or at 130 BPM, with its transpose, velocity, root key, global transposition, mute and color
-and its track's drum map, articulation map and name list, and one undo step, a note selection, pitches leaving the
-range, seeds), on controllers with type changes, `midi.findByRules` and undo, and its positions in seconds, samples and
-frames, before and beyond the cursor, inside and outside the locators, in a bar range and inside the cycle marker it
-names; the preset library (listing, saving, removing, the file in the settings folder, a preset that can't be read);
-input transformers in track and project mode through `midi.inject` and `midi.capture` (note-offs following their
-note-ons while the rules change, modules in order, filter, insert, insert exclusive, a sustain pedal playing a bass
-drum), undo, saving and loading, and what `channel.set` refuses; the rule editor finding, changing, retyping and
+last event target with every other event, a line that counts only the events that reach it (the notes after a type
+line, and every event with the line first), the two sides of an Or counting on their own, `midi.applyRules` over the
+parts in the order they sound (four notes made in the order 3, 1, 4, 2, two parts that overlap in time with controllers
+in the first, and two parts given in the wrong order, which count as if given in the right one) and the lines the rules
+JSON refuses (a condition, an unknown counter, a number below 1, the target in an action), and the input transformers
+that refuse it; the positions and lengths in every time base, the bar ranges on a 4/4 and a 5/4 bar, the cursor, the
+locators, the track loop and the selected marker, and the rules JSON that refuses a condition on the wrong target or a
+base on another target; every operation, Move to Cursor among them, the value ranges and repeatable random values;
+every factory preset round-tripping through JSON and the rules JSON refuses; `midi.applyRules` with presets and rules
+(delete, transform, positions, insert, insert exclusive, copy and the two extracts to a new track and a new lane, one of
+each for all the parts of a track that something was found in, with their controllers, at the position of the part they
+came from and as long after a tempo change or at 130 BPM, with its transpose, velocity, root key, global transposition,
+mute and color and its track's drum map, articulation map and name list, and one undo step, a note selection, pitches
+leaving the range, seeds), on controllers with type changes, `midi.findByRules` and undo, and its positions in seconds,
+samples and frames, before and beyond the cursor, inside and outside the locators, in a bar range and inside the cycle
+marker it names; the preset library (listing, saving, removing, the file in the settings folder, a preset that can't be
+read); input transformers in track and project mode through `midi.inject` and `midi.capture` (note-offs following
+their note-ons while the rules change, modules in order, filter, insert, insert exclusive, a sustain pedal playing a
+bass drum), undo, saving and loading, and what `channel.set` refuses; the rule editor finding, changing, retyping and
 deleting registered and assignable controllers with their 14-bit values, and an input transformer leaving an event that
 a rule would turn into one as it is; an input transformer inserting past its buffers' capacity ending every note it
 plays; fresh seeds, very short notes, positions at the longest project and refused type changes (#966); the module that
