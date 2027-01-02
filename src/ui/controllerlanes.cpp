@@ -3221,7 +3221,7 @@ namespace gnubase::ui
 			// p. 1276), which stays the tooltip where a symbol or a text stands for it, its only name there.
 			const std::string end =
 				(named ? R"(<span title=")" + Rml::StringUtilities::EncodeRml(name) + R"(" data-i18n-user="">)" +
-					 ui::shownArticulation(articulation) + "</span>"
+							ui::shownArticulation(articulation) + "</span>"
 					   : std::string()) +
 				"</div>";
 			for (const Part& part : m_parts)

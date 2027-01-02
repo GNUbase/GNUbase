@@ -3031,8 +3031,7 @@ TEST_CASE("the articulation map setup shows an articulation as text or as a symb
 	// shows nothing, so the symbol of the articulation the slot had goes.
 	REQUIRE(f.app.waitUntil([&f] { return f.elements("#slot-1-symbols svg").size() == 1; }));
 	f.write("#articulation-slots input[kind=slot][index=\"1\"][key=articulations]", "Tenuto");
-	REQUIRE(f.app.waitUntil(
-		[&f] { return f.maps().at(0).at("slots").at(0).at("articulations") == Json{"Tenuto"}; }));
+	REQUIRE(f.app.waitUntil([&f] { return f.maps().at(0).at("slots").at(0).at("articulations") == Json{"Tenuto"}; }));
 	REQUIRE(f.app.waitUntil([&f] { return f.elements("#slot-1-symbols svg").empty(); }));
 
 	// The combinations are sorted by category, a heading for each (p. 1276): Articulation and Bowing in the first
@@ -3155,8 +3154,7 @@ TEST_CASE("the articulation map setup adds custom articulations with their displ
 					{{"name", "Flautando"}, {"type", "attribute"}, {"group", 0}, {"category", "Technique"}}}}});
 	const auto combination = [&f](const std::string& name)
 	{
-		const Json found =
-			f.elements("#articulation-combinations .combination input[articulation=\"" + name + "\"]");
+		const Json found = f.elements("#articulation-combinations .combination input[articulation=\"" + name + "\"]");
 		return !found.empty() && found.at(0).at("attributes").contains("checked");
 	};
 	REQUIRE(f.app.waitUntil([&f] { return f.elements("#articulation-combinations .combination").size() == 2; }));

@@ -37,10 +37,10 @@ namespace gnubase::scripting
 	// - gnubase.waitFor(name, seconds): takes the next event with that name, waiting up to seconds (default 10);
 	//   nil on timeout.
 	// - gnubase.events(): takes every event that arrived and hasn't been taken.
-// - gnubase.later(function): runs function in the next step of the UI's loop, after the events that are waiting now
-//   are taken (runLater), so that a document writes what a change it heard of changed once the event it ran for is
-//   over, e.g. once RmlUi's focus change has completed (Context::OnFocusChange). A script that doesn't run in the UI,
-//   which calls runLater, never runs it.
+	// - gnubase.later(function): runs function in the next step of the UI's loop, after the events that are waiting now
+	//   are taken (runLater), so that a document writes what a change it heard of changed once the event it ran for is
+	//   over, e.g. once RmlUi's focus change has completed (Context::OnFocusChange). A script that doesn't run in the
+	//   UI, which calls runLater, never runs it.
 	// - gnubase.null: an empty place in a list parameter, where nil would leave a hole.
 	// - gnubase.test: the test framework (testing.lua). The test cases a script registers run when it ends; their
 	//   report is printed, and if one fails, the script fails. So no command area may be called test.
