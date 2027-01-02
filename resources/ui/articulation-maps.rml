@@ -1087,11 +1087,6 @@
 				return
 			end
 			local element = event.target_element
-			-- A control that the display hides, such as the symbols' list beside the text an articulation shows
-			-- (p. 1277), says nothing of what the user typed: its own empty value would take the text away.
-			if string.find(tostring(element:GetAttribute("class") or ""), "hidden", 1, true) ~= nil then
-				return
-			end
 			-- A trigger typed into the field ends listening for one from the MIDI keyboard (pp. 1269, 1271).
 			if element:GetAttribute("key") == "trigger" then
 				stopLearning()
@@ -1102,6 +1097,16 @@
 			local map = current()
 			if map == nil or kind == nil or key == nil then
 				return
+			end
+			-- What an articulation shows is one of two controls, the text or the symbols, which its display says
+			-- (p. 1277): the other one is hidden, and its own empty value says nothing of what the user typed, which
+			-- would take the text away.
+			if kind == "articulation" and key == "symbol" then
+				local articulation = map.articulations[index]
+				local display = articulation ~= nil and tostring(articulation.display or "text") or "text"
+				if (display == "symbol") ~= (tostring(element.tag_name) == "select") then
+					return
+				end
 			end
 			local text = element.tag_name == "input"
 			if text and event.type == "change" and not event.parameters.linebreak then
