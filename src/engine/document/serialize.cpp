@@ -4386,9 +4386,12 @@ namespace gnubase::engine
 				{std::pair{"midiVolume", &channel.midiVolume}, std::pair{"midiPan", &channel.midiPan}})
 				if (const Json stored = item.value(key, Json()); !stored.is_null())
 					*value = static_cast<int>(checkedNumber(stored, 0.0, 127.0, name + " " + key));
-			// Only MIDI tracks have patches, as channel.set requires. Files from before patches have none.
+			// Only MIDI tracks and external instruments have patches, as channel.set requires. Files from before
+			// patches have none.
 			const auto track = project.trackById.find(channel.track);
-			if (track != project.trackById.end() && track->second.type == TrackType::Midi)
+			if (track != project.trackById.end() &&
+				(track->second.type == TrackType::Midi ||
+					(hostsInstrument(track->second.type) && externalInstrumentName(channel.instrument).has_value())))
 			{
 				if (const Json stored = item.value("program", Json()); !stored.is_null())
 					channel.program = static_cast<int>(checkedNumber(stored, 0.0, 127.0, name + " program"));

@@ -2261,7 +2261,11 @@ namespace gnubase::ui
 				}
 				if (name == "program")
 				{
-					if (channel != nullptr && row.type == "instrument")
+					if (channel != nullptr && InstrumentChoices::external(*channel))
+					{
+						setDisabled(*button, !m_instruments.showPatches(*button, *channel, m_strings) || frozen);
+					}
+					else if (channel != nullptr && row.type == "instrument")
 					{
 						auto [programs, program] = m_instruments.programs(*channel);
 						programs.front().second = m_strings.text("instrumentPanel.noProgram");
@@ -2272,17 +2276,7 @@ namespace gnubase::ui
 					}
 					else if (channel != nullptr)
 					{
-						std::vector<bool> userData;
-						const widgets::Options programs =
-							midipatches::options(m_devices, *channel, &m_strings, &userData);
-						widgets::fill(*button, programs, midipatches::value(*channel));
-						if (auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(button))
-							for (int index = 0;
-								index < select->GetNumOptions() && static_cast<size_t>(index) < userData.size();
-								++index)
-								if (Rml::Element* option = select->GetOption(index); option != nullptr &&
-									userData[static_cast<size_t>(index)] && !option->HasAttribute("data-i18n-user"))
-									option->SetAttribute("data-i18n-user", "");
+						midipatches::show(*button, m_devices, *channel, m_strings);
 					}
 					continue;
 				}
@@ -3846,7 +3840,7 @@ namespace gnubase::ui
 		const Json* channel = channelOf(*row);
 		if (channel == nullptr)
 			return;
-		if (row->type == "instrument")
+		if (row->type == "instrument" && !InstrumentChoices::external(*channel))
 		{
 			const std::string current = m_instruments.programs(*channel).second;
 			if (value == "none" && current != "none")

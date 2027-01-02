@@ -289,6 +289,14 @@ TEST_CASE("loading ignores program and bank on channels without a MIDI track", "
 		CHECK(channel.program == (midi ? std::optional<int>(5) : std::nullopt));
 		CHECK(channel.bank == (midi ? std::optional<int>(300) : std::nullopt));
 	}
+	// An instrument channel has them while it plays an external instrument (#1867), set up here or not.
+	for (Json& channel : saved.at("channels"))
+		channel["instrument"] = "externalInstrument:Synth";
+	for (const auto& [id, channel] : projectFromJson(saved).channels)
+	{
+		const TrackType type = loaded.trackById.at(channel.track).type;
+		CHECK(channel.program.has_value() == (type == TrackType::Midi || type == TrackType::Instrument));
+	}
 	// A dangling track doesn't make a MIDI channel either.
 	saved.at("channels")[0]["track"] = 0;
 	const Project orphan = projectFromJson(saved);

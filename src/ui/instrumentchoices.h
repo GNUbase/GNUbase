@@ -13,7 +13,7 @@
 #include <utility>
 #include <vector>
 
-// An instrument track's instrument and program lists, which the inspector and the track list share
+// An instrument track's instrument and program lists, which the inspector, the track list and the instrument rack share
 // (docs/features/instrument-rack.md).
 namespace gnubase::ui
 {
@@ -59,6 +59,15 @@ namespace gnubase::ui
 		// parameters have, the others at their defaults, or "none".
 		std::pair<widgets::Options, std::string> programs(const engine::Json& channel) const;
 
+		// Whether the channel plays an external instrument, whose programs are patches: channel.set chooses them
+		// (midipatches::choose), not instrument.loadProgram.
+		static bool external(const engine::Json& channel);
+
+		// Fills the program selector of such a channel: the patches of its instrument's MIDI device, as a MIDI track's
+		// that plays to the device. False if there is no device to choose from: then it has Off and the channel's own
+		// patch, if any.
+		bool showPatches(Rml::Element& select, const engine::Json& channel, const StringTable& strings) const;
+
 	private:
 		void read();
 		void readExternals(); // externalInstrument.list
@@ -66,10 +75,13 @@ namespace gnubase::ui
 
 		EngineBinding& m_binding;
 		std::function<void()> m_changed;
-		std::map<std::string, engine::Json> m_processors; // processor.list's, by id
-		std::map<std::string, engine::Json> m_plugins;    // plugins.get's, by id
-		std::vector<OfferedInstrument> m_externals;       // externalInstrument.list's, the ones that are set up
-		engine::Json m_collections;                       // plugins.get's instrument collections
+		std::map<std::string, engine::Json> m_processors;     // processor.list's, by id
+		std::map<std::string, engine::Json> m_plugins;        // plugins.get's, by id
+		std::vector<OfferedInstrument> m_externals;           // externalInstrument.list's, the ones that are set up
+		std::map<std::string, std::string> m_externalDevices; // their MIDI devices, by the instruments' ids
+		engine::Json m_devices = engine::Json::object();      // the user setting midi.devices
+		bool m_devicesKnown = false;
+		engine::Json m_collections; // plugins.get's instrument collections
 		widgets::Options m_offered;
 		Subscription m_pluginsChanged;
 		Subscription m_externalsChanged;

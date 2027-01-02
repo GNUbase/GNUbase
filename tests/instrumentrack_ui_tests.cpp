@@ -1504,6 +1504,28 @@ TEST_CASE("the instrument rack's selector offers the external instruments that a
 	CHECK(elements(app, row(rack) + " .instrument-type")[0].at("text") == "Brass");
 }
 
+TEST_CASE("the instrument rack chooses the patches of an external instrument's MIDI device", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.call("midiDevice.install", {{"name", "Sound Module"}, {"template", "gm"}});
+	app.call("externalInstrument.add", {{"name", "Brass"}});
+	const Json rack = app.call("track.add", {{"type", "rackInstrument"}, {"instrument", "externalInstrument:Brass"}});
+	const auto program = [&app] { return app.call("project.get").at("channels").at(0).at("program"); };
+	open(app);
+	const std::string select = row(rack) + " .instrument-program";
+	const auto disabled = [&] { return elements(app, select)[0].at("attributes").contains("disabled"); };
+	REQUIRE(app.waitUntil([&] { return elements(app, select).size() == 1 && disabled(); }));
+	app.call("externalInstrument.set", {{"name", "Brass"}, {"midiDevice", "Sound Module"}});
+	REQUIRE(app.waitUntil([&] { return !disabled(); }));
+	CHECK(test::selectedOption(app, select) == "Off");
+	click(app, select);
+	app.ui().key(std::nullopt, "Down");
+	click(app, select);
+	REQUIRE(app.waitUntil([&] { return program() == 0; }));
+	app.call("channel.set", {{"channel", rack.at("channel").at("id")}, {"program", 56}});
+	CHECK(app.waitUntil([&] { return test::selectedOption(app, select) == "Brass / Trumpet"; }));
+}
+
 TEST_CASE("Add Rack Instrument creates an external instrument's rack and opens its panel", "[ui]")
 {
 	test::UiApp app({900, 640});
