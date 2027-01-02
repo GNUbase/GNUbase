@@ -9053,9 +9053,8 @@ namespace gnubase::engine
 				true},
 			[this](Project&, CommandContext&)
 			{
-				const RenderSnapshot& snapshot = m_snapshots.latest();
-				const graph::GraphDesc graph = graph::describe(snapshot);
-				return graphToJson(graph, m_graphLiveness ? m_graphLiveness(snapshot, graph) : Json());
+				const graph::GraphDesc graph = graph::describe(m_snapshots.latest());
+				return graphToJson(graph, m_graphLiveness ? m_graphLiveness(graph) : Json());
 			});
 		Json saveJob = Jobs::schema();
 		saveJob["type"] = {"object", "null"};

@@ -5,6 +5,7 @@
 #include "engine/document/stripparameters.h"
 #include "engine/engine.h"
 #include "engine/processors/testsynth.h"
+#include "platform/midi/dummyport.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 #include "testutils/ticks.h"
@@ -73,7 +74,8 @@ namespace
 	class Song
 	{
 	public:
-		explicit Song(int outputChannels = 2)
+		explicit Song(int outputChannels = 2, bool midiLoopback = false)
+			: engine(gnubase::audio::makeBackends(), {}, midiBackends(midiLoopback))
 		{
 			gnubase::test::Audio audio;
 			audio.channels = 2;
@@ -142,10 +144,36 @@ namespace
 		gnubase::test::TempDir m_dir;
 		ObjectId m_media = 0;
 
+		static std::vector<std::unique_ptr<gnubase::midi::Backend>> midiBackends(bool loopback)
+		{
+			if (!loopback)
+				return gnubase::midi::makeBackends();
+			auto dummy = std::make_unique<gnubase::midi::DummyBackend>();
+			dummy->addLoopback("Synth");
+			std::vector<std::unique_ptr<gnubase::midi::Backend>> backends;
+			backends.push_back(std::move(dummy));
+			return backends;
+		}
+
 	public:
 		Engine engine;
 		Client client{engine};
 	};
+
+	// The channels and output busses that run ahead in graph.get are as many as audio.get's prefetch.channels.
+	void checkPrefetchCount(Client& client)
+	{
+		const Json graph = run(client, "graph.get");
+		const int channels = run(client, "audio.get").at("prefetch").at("channels").get<int>();
+		int ahead = 0;
+		for (const Json& node : graph.at("nodes"))
+		{
+			const std::string kind = node.at("kind").get<std::string>();
+			if ((kind == "channel" || kind == "outputBus") && node.at("live") == false)
+				++ahead;
+		}
+		CHECK(ahead == channels);
+	}
 
 	// Tracks with inserts that remember what they got, automation of a fader and of a plugin, a send and an effect
 	// channel; one track without inserts and one that is monitored.
@@ -703,6 +731,163 @@ TEST_CASE("a channel or bus whose automation is in a write mode stays in the dev
 	run(song.client, "automationLane.remove", {{"lane", busLane}});
 	CHECK(song.prefetch().at("channels") == 2);
 }
+
+TEST_CASE("graph.get reports a PFL listen node and what it keeps live", "[integration]")
+{
+	Song song(4);
+	const ObjectId channel = song.addTrack({0}, 0, 48000).second;
+	const ObjectId slot = song.insert(channel, "builtin:gainPan");
+	const ObjectId main = mainOf(run(song.client, "project.get"));
+	REQUIRE(main != 0);
+	run(song.client, "controlRoom.addChannel", {{"type", "monitor"}, {"ports", {"Output 3", "Output 4"}}});
+	run(song.client, "controlRoom.set", {{"enabled", true}, {"listenMode", "pfl"}});
+	song.setLevel("normal");
+	CHECK(song.prefetch().at("channels") == 1);
+	checkPrefetchCount(song.client);
+	run(song.client, "channel.set", {{"channel", channel}, {"listen", true}});
+	CHECK(song.prefetch().at("channels") == 0);
+	checkPrefetchCount(song.client);
+	const Json graph = run(song.client, "graph.get");
+	const auto liveWith = [&graph](const char* kind, ObjectId object, const char* reason)
+	{
+		const Json* node = graphNode(graph, kind, object);
+		REQUIRE(node != nullptr);
+		CHECK(node->at("live") == true);
+		CHECK(node->at("reason") == reason);
+	};
+	liveWith("channel", channel, "listen");
+	liveWith("channelSource", channel, "listen");
+	liveWith("pluginSlot", slot, "listen");
+	liveWith("outputBus", main, "downstream");
+	// With AFL the listen node reads the channel's output by audio, which lets the channel run ahead again.
+	run(song.client, "controlRoom.set", {{"listenMode", "afl"}});
+	CHECK(song.prefetch().at("channels") == 1);
+	checkPrefetchCount(song.client);
+	const Json afl = run(song.client, "graph.get");
+	CHECK(graphNode(afl, "channel", channel)->at("live") == false);
+}
+
+TEST_CASE("graph.get reports the MIDI click keeping the output bus live", "[integration]")
+{
+	Song song(2, true);
+	const ObjectId main = mainOf(run(song.client, "project.get"));
+	REQUIRE(main != 0);
+	song.insert(main, "builtin:gainPan");
+	song.setLevel("normal");
+	CHECK(song.prefetch().at("channels") == 1);
+	checkPrefetchCount(song.client);
+	run(song.client, "metronome.set", {{"midi", {{"enabled", true}, {"port", "dummy/out/Synth"}, {"channel", 10}}}});
+	CHECK(song.prefetch().at("channels") == 0);
+	checkPrefetchCount(song.client);
+	const Json graph = run(song.client, "graph.get");
+	const Json* bus = graphNode(graph, "outputBus", main);
+	REQUIRE(bus != nullptr);
+	CHECK(bus->at("live") == true);
+	CHECK(bus->at("reason") == "downstream");
+	run(song.client, "metronome.set", {{"midi", {{"enabled", false}}}});
+	CHECK(song.prefetch().at("channels") == 1);
+	checkPrefetchCount(song.client);
+	const Json back = run(song.client, "graph.get");
+	CHECK(graphNode(back, "outputBus", main)->at("live") == false);
+}
+
+namespace
+{
+	// Plays a track with two inserts for 48000 frames, switching W on and off again while it plays.
+	std::vector<float> renderWriteSwitch(const char* level, int threads)
+	{
+		Song song;
+		const std::pair<ObjectId, ObjectId> added = song.addTrack({0}, 0, 200000);
+		const ObjectId track = added.first;
+		const ObjectId channel = added.second;
+		song.insert(channel, "builtin:delay");
+		song.insert(channel, "builtin:gainPan");
+		song.setLevel(level);
+		song.engine.waitForPrefetch(true);
+		CHECK(song.prefetch().at("channels") == (std::string(level) == "off" ? 0 : 1));
+		checkPrefetchCount(song.client);
+		run(song.client, "audio.setProcessing", {{"threads", threads}});
+		run(song.client, "transport.play");
+		run(song.client, "audio.start");
+		song.playUntil(12000);
+		run(song.client, "track.set", {{"track", track}, {"writeAutomation", true}});
+		CHECK(song.prefetch().at("channels") == 0);
+		checkPrefetchCount(song.client);
+		song.playUntil(24000);
+		run(song.client, "track.set", {{"track", track}, {"writeAutomation", false}});
+		CHECK(song.prefetch().at("channels") == (std::string(level) == "off" ? 0 : 1));
+		checkPrefetchCount(song.client);
+		song.playUntil(48000);
+		run(song.client, "audio.stop");
+		const Json status = run(song.client, "audio.get");
+		CHECK(status.at("playbackDropouts") == 0);
+		CHECK(status.at("prefetch").at("dropouts") == 0);
+		return song.captured(48000);
+	}
+}
+
+TEST_CASE("switching a write mode on and off while playback runs leaves the output bit-identical", "[integration]")
+{
+	const std::vector<float> reference = renderWriteSwitch("off", 1);
+	REQUIRE(std::any_of(reference.begin(), reference.end(), [](float sample) { return sample != 0.0f; }));
+	const int threads = GENERATE(1, 2, 4);
+	CAPTURE(threads);
+	CHECK(renderWriteSwitch("extra", threads) == reference);
+}
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+namespace
+{
+	// The Value lane's points after test:touch turned its own Value in the block after a Turn set while W is on.
+	Json renderPluginWrite(const char* level)
+	{
+		Song song;
+		song.engine.setRenderPluginFactory(
+			[](const std::string& plugin, uint32_t /*channels*/, gnubase::plugin::Host& host)
+			{ return gnubase::testformat::createTestPlugin(plugin, host); });
+		gnubase::plugin::Descriptor descriptor;
+		descriptor.id = "test:touch";
+		descriptor.format = "test";
+		descriptor.formatId = "org.gnubase.test.touch";
+		descriptor.name = "GNUbase Test Touch";
+		descriptor.vendor = "GNUbase";
+		descriptor.features = {"audio-effect"};
+		song.engine.pluginManager().noteLoaded({"test:touch", "", "GNUbase"}, descriptor);
+		const std::pair<ObjectId, ObjectId> added = song.addTrack({0}, 0, 48000);
+		const ObjectId track = added.first;
+		const ObjectId channel = added.second;
+		const ObjectId slot = song.insert(channel, "test:touch");
+		const Json target = {{"type", "plugin"}, {"slot", slot}, {"parameter", 2}};
+		const ObjectId lane =
+			idOf(run(song.client, "automationLane.add", {{"track", track}, {"target", target}}), "lane");
+		run(song.client, "track.set", {{"track", track}, {"writeAutomation", true}});
+		song.setLevel(level);
+		song.engine.waitForPrefetch(true);
+		CHECK(song.prefetch().at("channels") == 0);
+		checkPrefetchCount(song.client);
+		run(song.client, "transport.play");
+		run(song.client, "audio.render", {{"frames", 128}});
+		run(song.client, "parameter.set",
+			{{"channel", channel}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 5}}}, {"value", 0.8}});
+		run(song.client, "audio.render", {{"frames", 128}});
+		const Json listed = run(song.client, "automationLane.list", {{"track", track}});
+		for (const Json& each : listed.at("lanes"))
+			if (each.at("id") == lane)
+				return each.at("points");
+		return Json();
+	}
+}
+
+TEST_CASE(
+	"a plugin's own change while a write mode is on is recorded at the same position with and without prefetching",
+	"[integration]")
+{
+	const Json reference = renderPluginWrite("off");
+	REQUIRE(!reference.empty());
+	CHECK(reference.back().at("value") == 0.8);
+	CHECK(renderPluginWrite("extra") == reference);
+}
+#endif
 
 TEST_CASE("instrument tracks run ahead unless live input, sends or their fader's settings reach them", "[integration]")
 {

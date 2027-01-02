@@ -189,8 +189,9 @@ namespace gnubase::engine
 			graph::LiveReason reason = graph::LiveReason::NotSupportedYet;
 		};
 
-		// What a graph's nodes run in, the units that may run ahead and their dependencies (#3209). Shared by
-		// attachPrefetch and graphLiveness, so graph.get tells what the engine does.
+		// What a graph's nodes run in, the units that may run ahead and their dependencies (#3209). attachPrefetch
+		// keeps each node's state by kind, object and identity, which graph.get looks up, so it tells what the engine
+		// decided on its own graph.
 		struct Analysis
 		{
 			std::vector<Unit> units;
@@ -201,6 +202,22 @@ namespace gnubase::engine
 			std::vector<uint64_t> identities;
 			std::vector<NodeState> nodes;
 		};
+
+		// Each node's stable identity among its kind and object, for the rings of extra outputs across graphs.
+		std::vector<uint64_t> resolvedIdentities(const graph::GraphDesc& desc)
+		{
+			std::map<std::pair<graph::NodeKind, ObjectId>, uint32_t> ordinals;
+			std::vector<uint64_t> identities(desc.nodes.size(), 0);
+			for (size_t n = 0; n < desc.nodes.size(); ++n)
+			{
+				const graph::NodeDesc& node = desc.nodes[n];
+				uint64_t identity = node.identity;
+				if (identity == graph::g_autoIdentity)
+					identity = ordinals.try_emplace({node.kind, node.object}, 0).first->second++;
+				identities[n] = identity;
+			}
+			return identities;
+		}
 
 		// Why an event connection between two nodes keeps a unit in the device's block.
 		graph::LiveReason eventReason(const graph::Connection& connection, const graph::GraphDesc& desc,
@@ -234,7 +251,7 @@ namespace gnubase::engine
 
 		Analysis analyzePrefetch(const RenderSnapshot& snapshot, const graph::GraphDesc& desc, bool on,
 			const std::set<uint64_t>& editors, const std::set<ObjectId>& renderTaps, const graph::Processor* metronome,
-			graph::LiveReason global, const std::set<ObjectId>& queued, bool processorsAttached,
+			graph::LiveReason global, const std::set<ObjectId>& queued,
 			const std::function<bool(const std::string&)>& externalEffect,
 			const std::function<bool(const std::string&)>& externalInstrument,
 			const metronome::MetronomeSettings& click)
@@ -289,17 +306,7 @@ namespace gnubase::engine
 			std::map<ObjectId, const RenderBus*> busById;
 			for (const RenderBus& bus : snapshot.busses)
 				busById[bus.id] = &bus;
-			// Each node's stable identity among its kind and object, for the rings of extra outputs across graphs.
-			std::map<std::pair<graph::NodeKind, ObjectId>, uint32_t> ordinals;
-			analysis.identities.assign(desc.nodes.size(), 0);
-			for (size_t n = 0; n < desc.nodes.size(); ++n)
-			{
-				const graph::NodeDesc& node = desc.nodes[n];
-				uint64_t identity = node.identity;
-				if (identity == graph::g_autoIdentity)
-					identity = ordinals.try_emplace({node.kind, node.object}, 0).first->second++;
-				analysis.identities[n] = identity;
-			}
+			analysis.identities = resolvedIdentities(desc);
 
 			std::vector<Unit>& units = analysis.units;
 			for (size_t i = 0; i < snapshot.channels.size(); ++i)
@@ -335,9 +342,7 @@ namespace gnubase::engine
 						continue;
 					unit.nodes.push_back(node->second);
 					split = split || splitOutput(slot);
-					plugins = plugins ||
-						(processorsAttached ? desc.nodes[static_cast<size_t>(node->second)].processor != nullptr
-											: !slot.plugin.empty());
+					plugins = plugins || desc.nodes[static_cast<size_t>(node->second)].processor != nullptr;
 				}
 				const int channelNode = static_cast<int>(snapshot.busses.size() + i);
 				const bool validNode = channelNode >= 0 && channelNode < static_cast<int>(desc.nodes.size());
@@ -405,9 +410,7 @@ namespace gnubase::engine
 						continue;
 					unit.nodes.push_back(node->second);
 					split = split || splitOutput(slot);
-					gain = gain ||
-						(processorsAttached ? desc.nodes[static_cast<size_t>(node->second)].processor != nullptr
-											: !slot.plugin.empty());
+					gain = gain || desc.nodes[static_cast<size_t>(node->second)].processor != nullptr;
 				}
 				if (const auto fader = busFaders.find(bus.id); fader != busFaders.end())
 					unit.nodes.push_back(fader->second);
@@ -754,10 +757,19 @@ namespace gnubase::engine
 		else if (m_meterPosition == MeterPosition::Input)
 			global = graph::LiveReason::InputMeter;
 		m_prefetchEditors = on && m_slots ? m_slots->openEditors() : std::set<uint64_t>();
+		const auto keepLiveness = [this, &desc](
+									  const std::vector<uint64_t>& identities, const std::vector<NodeState>& nodes)
+		{
+			m_prefetchLiveness.clear();
+			for (size_t n = 0; n < desc.nodes.size(); ++n)
+				m_prefetchLiveness[{desc.nodes[n].kind, desc.nodes[n].object, identities[n]}] = {
+					nodes[n].live, nodes[n].reason};
+		};
 		if (!on && queued.empty())
 		{
 			m_prefetchChains.clear();
 			m_playback.setReadAhead({});
+			keepLiveness(resolvedIdentities(desc), std::vector<NodeState>(desc.nodes.size(), NodeState{true, global}));
 			return;
 		}
 		std::set<ObjectId> renderTaps;
@@ -767,7 +779,8 @@ namespace gnubase::engine
 		const auto externalInstrument = [this](const std::string& plugin)
 		{ return externalInstrumentSetup(plugin) != nullptr; };
 		const Analysis analysis = analyzePrefetch(snapshot, desc, on, m_prefetchEditors, renderTaps, m_metronome.get(),
-			global, queued, true, externalEffect, externalInstrument, clickSettings(snapshot));
+			global, queued, externalEffect, externalInstrument, clickSettings(snapshot));
+		keepLiveness(analysis.identities, analysis.nodes);
 		const std::vector<Unit>& units = analysis.units;
 
 		const uint32_t capacity = prefetchFrames(graph::PrefetchLevel::Extra) + (2 * m_device->format().blockSize);
@@ -894,28 +907,23 @@ namespace gnubase::engine
 			{"latencies", std::move(latencies)}};
 	}
 
-	Json AudioEngine::graphLiveness(const RenderSnapshot& snapshot, const graph::GraphDesc& desc) const
+	Json AudioEngine::graphLiveness(const graph::GraphDesc& desc) const
 	{
-		const std::optional<graph::PrefetchLevel> level = prefetchLevel();
-		const bool on = level.has_value() && m_meterPosition != MeterPosition::Input;
-		graph::LiveReason global = graph::LiveReason::None;
-		if (!level.has_value())
-			global = graph::LiveReason::PrefetchOff;
-		else if (m_meterPosition == MeterPosition::Input)
-			global = graph::LiveReason::InputMeter;
-		const std::set<uint64_t> editors = on && m_slots ? m_slots->openEditors() : std::set<uint64_t>();
-		std::set<ObjectId> renderTaps;
-		for (const auto& [id, tap] : m_renderTaps)
-			renderTaps.insert(id);
-		const auto externalEffect = [this](const std::string& plugin) { return externalSetup(plugin) != nullptr; };
-		const auto externalInstrument = [this](const std::string& plugin)
-		{ return externalInstrumentSetup(plugin) != nullptr; };
-		const Analysis analysis = analyzePrefetch(snapshot, desc, on, editors, renderTaps, m_metronome.get(), global,
-			std::set<ObjectId>{}, false, externalEffect, externalInstrument, clickSettings(snapshot));
+		const std::vector<uint64_t> identities = resolvedIdentities(desc);
 		Json nodes = Json::array();
-		for (const NodeState& node : analysis.nodes)
-			nodes.push_back(
-				{{"live", node.live}, {"reason", node.live ? Json(graph::toString(node.reason)) : Json(nullptr)}});
+		for (size_t n = 0; n < desc.nodes.size(); ++n)
+		{
+			const graph::NodeDesc& node = desc.nodes[n];
+			bool live = true;
+			graph::LiveReason reason = graph::LiveReason::NotSupportedYet;
+			if (const auto found = m_prefetchLiveness.find({node.kind, node.object, identities[n]});
+				found != m_prefetchLiveness.end())
+			{
+				live = found->second.live;
+				reason = found->second.reason;
+			}
+			nodes.push_back({{"live", live}, {"reason", live ? Json(graph::toString(reason)) : Json(nullptr)}});
+		}
 		return nodes;
 	}
 }

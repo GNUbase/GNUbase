@@ -297,8 +297,9 @@ namespace gnubase::engine
 		const std::string& previewFile() const { return m_preview.file(); }
 
 		// Command thread: for each node of the graph, whether it runs in the device's block and why (graph.get,
-		// #3209). The result is an array of {live, reason} in the graph's node order.
-		Json graphLiveness(const RenderSnapshot& snapshot, const graph::GraphDesc& desc) const;
+		// #3209), as attachPrefetch's analysis of the engine's own graph decided it. The result is an array of
+		// {live, reason} in the graph's node order.
+		Json graphLiveness(const graph::GraphDesc& desc) const;
 		// Command thread: the status of a slot's plugin, as the plugin.* commands report it.
 		std::string slotStatus(ObjectId slot) const;
 		// Command thread: the slot plugin's own text for a parameter value, or the value a text names; nullopt when
@@ -1271,6 +1272,14 @@ namespace gnubase::engine
 			bool ahead = false;                       // the newest graph lets it run ahead
 		};
 		std::map<ObjectId, KeptChain> m_prefetchChains;
+		// What attachPrefetch's analysis decided for each node of the newest graph, by kind, object and identity:
+		// graph.get looks its nodes up here so that it tells what the engine does.
+		struct NodeLiveness
+		{
+			bool live = true;
+			graph::LiveReason reason = graph::LiveReason::NotSupportedYet;
+		};
+		std::map<std::tuple<graph::NodeKind, ObjectId, uint64_t>, NodeLiveness> m_prefetchLiveness;
 		size_t m_prefetchedChannels = 0;
 		std::set<uint64_t> m_prefetchEditors;
 		bool m_waitForPrefetch = false;                            // waitForPrefetch
