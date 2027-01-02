@@ -474,8 +474,7 @@ TEST_CASE("a track records an external input of the control room after its input
 	const float gain = static_cast<float>(-std::pow(10.0, -6.0 / 20.0));
 	// The transport went on from where the first take ended, and the input's sine with it: the take is compared
 	// with what the device's input held at its position.
-	const std::vector<float> turnedFrom =
-		recorded(client, 0, second[0].at("position").get<int64_t>(), 4800);
+	const std::vector<float> turnedFrom = recorded(client, 0, second[0].at("position").get<int64_t>(), 4800);
 	REQUIRE(turned.size() == turnedFrom.size());
 	for (size_t i = 0; i < turned.size(); ++i)
 		if (turned[i] != turnedFrom[i] * gain)
