@@ -70,7 +70,8 @@ namespace gnubase::engine::midi
 				return static_cast<double>(event.type);
 			case LogicalTarget::SecondaryValue:
 				return event.secondaryValue;
-			case LogicalTarget::Property: // not asked: a property line is tested by hasProperty
+			case LogicalTarget::Property:  // not asked: a property line is tested by hasProperty
+			case LogicalTarget::LastEvent: // neither: a last event line reads the run's counter
 				break;
 			}
 			return 0.0;

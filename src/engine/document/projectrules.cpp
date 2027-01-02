@@ -220,8 +220,11 @@ namespace gnubase::engine
 					if (!isOneOf(g_foldStates, action.text))
 						throw std::invalid_argument(name + ".parameter1 must be open, close or toggle");
 				}
-				else if (!isOneOf(g_switches, action.text))
-					throw std::invalid_argument(name + ".parameter1 must be on, off or toggle");
+				else
+				{
+					if (!isOneOf(g_switches, action.text))
+						throw std::invalid_argument(name + ".parameter1 must be on, off or toggle");
+				}
 				break;
 			case T::Color:
 				fits = action.operation == O::SetFixed || in(O::Increment, O::Decrement);
