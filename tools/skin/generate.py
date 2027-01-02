@@ -1174,6 +1174,14 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".mixer-clip.clipped, .track-clip.clipped", {"background-color": c["danger"]}),
         # The strip modules' gain reduction bars, and the equalizer's curve display (docs/features/widgets.md): what
         # sounds in the accent, a bypassed equalizer's curve and points in the muted color
+        (".strip-module-grip", {"background-color": c["border"]}),
+        (".strip-module-grip:hover", {"background-color": c["textMuted"]}),
+        (".strip-module-line", {"background-color": c["success"]}),
+        # The noise gate's state LED (p. 482): green while it is open, red while it is closed, else yellow
+        (".strip-gate-state", {"background-color": c["border"], "border-radius": "4dp"}),
+        (".strip-gate-state.open", {"background-color": c["success"]}),
+        (".strip-gate-state.between", {"background-color": c["warning"]}),
+        (".strip-gate-state.closed", {"background-color": c["danger"]}),
         (".mixer-reduction", {"background-color": c["background"]}),
         (".mixer-reduction-bar", {"background-color": c["warning"]}),
         # A modulator's waveform display (docs/features/modulators.md): its curve and the nodes that the graphical editors
@@ -1191,6 +1199,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                                  "font-size": f"{sizes['tiny']}dp"}),
         ("eqdisplay .eq-point:hover", {"background-color": c["text"]}),
         ("eqdisplay .eq-point.bypassed", {"background-color": c["textMuted"]}),
+        ("eqdisplay .eq-readout", {"color": c["text"], "font-size": f"{sizes['micro']}dp"}),
         ("eqdisplay .eq-frequency, eqdisplay .eq-gain", {"color": c["textMuted"], "font-size": f"{sizes['micro']}dp"}),
         # The panner's views (#188, docs/features/surround.md): the room's outline in the border color, the overview
         # lines and the position a source outside the room plays at in the muted color, the position handle in the

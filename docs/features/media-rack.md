@@ -147,7 +147,9 @@ project window. What it shows of files comes from the [media library](media-libr
   the shown track its sound (`track.loadPreset`), and an effect dropped on the Inserts or Sends section becomes an
   insert (`plugin.insert`). A mixer strip's Inserts and Sends sections take effects as inserts too, in the lower zone's
   mixer, in a mixer window and in the channel settings window; an FX chain preset dropped on the Inserts section of the
-  inspector or a mixer strip replaces the channel's inserts (`channel.loadFxChainPreset`, p. 803). An effect track with
+  inspector or a mixer strip replaces the channel's inserts (`channel.loadFxChainPreset`, p. 803), and a strip or
+  equalizer preset's file dropped on the Strip or Equalizer section gives the channel that one (`channel.loadStripPreset`
+  and `channel.loadEqPreset` with its `path`, #3370). An effect track with
   its effect is one undo step. Why the engine refused something shows in the dialog of failed imports.
 
 ## Not yet
@@ -155,8 +157,8 @@ project window. What it shows of files comes from the [media library](media-libr
 In #196: pausing the preview, Link to Transpose Track, Transpose to Root Key, Tapemachine Style, a preview that starts
 in sync with the project, Musical Mode for a file inserted with Link to Project Tempo on, and inserting only the
 selected range (pp. 784-785); previews of MIDI files, MIDI loops, presets and patterns (pp. 785-790), which need an
-instrument to play them through; plug-in presets and strip presets dropped on the Inserts and Strip sections of the
-inspector (pp. 802-803), which the engine can't load yet; pictures of plugins (pp. 771-772); sorting by collection
+instrument to play them through; plug-in presets dropped on the Inserts section of the inspector (p. 802), which the
+engine can't load yet; pictures of plugins (pp. 771-772); sorting by collection
 folder, category or vendor (p. 766); moving a file to another folder by dragging its row onto one, and columns that the
 user reorders or makes wider (pp. 778-779); taking single subfolders out of a scan (p. 776); filter lines that name
 several attributes at once, where a line of ours takes one and the reference's Select Filter Attributes takes more

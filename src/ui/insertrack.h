@@ -58,6 +58,8 @@ namespace gnubase::ui
 
 		// Gives the header of a channel's or a bus's Strip section the strip preset menu (#3370).
 		void setStripPresets(Rml::Element& header, uint64_t channel);
+		// The same for the equalizer's presets (p. 481), with Invert EQ Settings (p. 480).
+		void setEqPresets(Rml::Element& header, uint64_t channel);
 
 		// The body rows of a sixteen-slot rack, each with the slot context menu set.
 		std::string rowsRml() const;
@@ -119,11 +121,24 @@ namespace gnubase::ui
 		std::string hostedSlotsKey(const engine::Json& channel) const;
 		std::vector<const engine::Json*> parametersOf(
 			uint64_t channel, uint64_t slot, const engine::Json* builtinPlugin) const;
-		void openChainMenu(uint64_t channel, bool strip);
+		// Whose presets the chain menu has: the inserts' FX chains, the channel strip's or the equalizer's.
+		enum class Presets : uint8_t
+		{
+			FxChain,
+			Strip,
+			Eq,
+		};
+		struct PresetTexts;
+		static const PresetTexts& textsOf(Presets kind);
+		void openChainMenu(uint64_t channel, Presets kind);
+		void setSections(uint64_t channel, engine::Json sections); // channel.set's or bus.set's keys
+		void invertEqualizer(uint64_t channel);
+		void dragModule(const Rml::Element& target, const Rml::Event& event);
 		void fillChainMenu();
 		void chainMenuClick(Rml::Element& target);
 		// Names a preset of slot's plugin, which asDefault also makes its default preset, or, with a channel, an FX
-		// chain preset of that channel's inserts or a strip preset of its channel strip, as m_chainStrip says.
+		// chain preset of that channel's inserts or a strip preset of its channel strip, or of its
+		// equalizer, as m_chainKind says.
 		void openPresetDialog(uint64_t slot, uint64_t chainChannel = 0, bool asDefault = false);
 		// The document next to the rack's one, not shown yet, or null. The strings title, unless null, names it.
 		Rml::ElementDocument* loadDialog(const char* file, const char* title);
@@ -190,8 +205,9 @@ namespace gnubase::ui
 		engine::Json m_chainPresets = engine::Json::array();
 		uint64_t m_chainChannel = 0;
 		uint64_t m_chainDialogChannel = 0;
-		bool m_chainStrip = false; // the chain menu has the strip presets, not the FX chain presets
-		bool m_chainDialogStrip = false;
+		Presets m_chainKind = Presets::FxChain;
+		Presets m_chainDialogKind = Presets::FxChain;
+		Rml::ObserverPtr<Rml::Element> m_dragModule; // the strip module that a drag moves
 		std::function<void()> m_showAgain;
 		std::function<void(uint64_t slot)> m_openRemoteControlEditor;
 		engine::Json m_processors = engine::Json::array();
