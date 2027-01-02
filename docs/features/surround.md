@@ -199,11 +199,14 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   movement down, Ctrl/Cmd restricts it to the horizontal, Ctrl/Cmd+Shift to the vertical, Alt/Opt to the diagonal from
   bottom left to top right, and Alt/Opt+Shift to the other; the restriction applies to the press too and to the
   source's previous position. The `restriction` attribute, which the panner window's buttons set, does the same
-  without a key. A press nearer to one of a stereo source's side handles than to its position moves that side alone
-  (p. 823) in the top view: the other side stays where it is, and the center, the Signal Width and the Rotate Signal
-  follow from the two points, as one undo step. The rear view has one height for both sides, so a side moves there
-  with the source. Ctrl/Cmd+Alt/Opt+Shift drags the source from its current position wherever the mouse is (Jump to
-  Positioning Handle). In `overview` mode the view zooms out and shows handles outside the room with a line to where
+  without a key; its sixth button, Position Left/Right Channels Independently (p. 823), is such a mode: while it is
+  on, a press anywhere in the top view of a full view moves the nearer of a stereo source's side handles, and the
+  other side stays where it is, so that the center, the Signal Width and the Rotate Signal follow from the two points,
+  as one undo step. In every other mode, and always in the miniatures, a press moves the whole source, so that the
+  default settings' sides in the two front corners don't take a press meant for the source, and a click there places
+  it. A side's drag takes the restrictions and the fine movement from the side's own position, not from the center's.
+  Ctrl/Cmd+Alt/Opt+Shift drags the source from its current position wherever the mouse is (Jump to Positioning
+  Handle). In `overview` mode the view zooms out and shows handles outside the room with a line to where
   they play on its wall, and a mark for each side that plays elsewhere. The panner window's Orbit Center puts the
   source at the angle its knob shows around the room's center and, for a stereo source, turns its sides with it;
   Counter Shot turns it by 180 degrees, and Radius sets its distance from the center.
@@ -242,7 +245,8 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   Ambisonics (pp. 816-818); the extended display hides Bottom-Top Pan and Height Divergence along with the rear view
   (pp. 815, 818-820). The movement restriction's buttons light the one whose modifier key is held (p. 824): Ctrl/Cmd
   lights Horizontal, with Shift Vertical, Alt/Opt Diagonal and with Shift the other diagonal, and Shift alone scales
-  the movement down without a button of its own, so the chosen restriction's button stays lit. The window keeps only
+  the movement down without a button of its own while Ctrl/Cmd+Alt/Opt+Shift, Jump to Positioning Handle, names none
+  and leaves the chosen one lit, as `restrict` applies the chosen one then. The window keeps only
   its channel and destination, fills the views and the knobs when the project was read or changed or the channel's
   output changes, and follows the automation's pan and surround values as the mixer's miniatures do.
 - **Mute, Solo, Read, Write and the level meters** (p. 821). Above the panner window's views, whatever the window shows:

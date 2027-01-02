@@ -34,7 +34,6 @@ namespace gnubase::ui
 		constexpr double g_pi = 3.14159265358979323846;
 		constexpr double g_fine = 0.1;     // Shift scales the drag to this share of it (p. 823)
 		constexpr float g_silent = 0.001F; // -60 dB, where the level meters end (p. 821)
-		constexpr double g_grab = 0.15;    // how near a press must be to take a side, in the room's units (p. 823)
 		constexpr std::array<engine::ObjectZone, 4> g_zones = {
 			engine::ObjectZone::Front, engine::ObjectZone::Rear, engine::ObjectZone::Left, engine::ObjectZone::Right};
 
@@ -988,26 +987,22 @@ namespace gnubase::ui
 		m_relative = m_button == 2;
 		m_jump = false;
 		m_dragging = true;
-		// A side of a stereo source moves on its own (p. 823): a press nearer to one of its handles than to its
-		// position takes that side, and the other side stays where it is. The center, the width and the rotation then
-		// follow from the two. The rear view has one height for both sides, so a side moves in the top view.
+		// Position Left/Right Channels Independently (p. 823): while the restriction is on, a press anywhere in the top
+		// view takes the nearer side of a stereo source, and the other side stays where it is. The center, the width
+		// and the rotation then follow from the two. The rear view has one height for both sides, so a side moves in
+		// the top view, as every mode moves the whole source.
 		m_side = -1;
-		if (m_state.stereo && !rearView(*this))
+		if (m_button == 0 && m_state.stereo && !rearView(*this) && !miniature(*this) &&
+			GetAttribute<Rml::String>("restriction", "none") == "independent")
 		{
-			const double toPosition = std::hypot(m_state.pan - at.x, m_state.settings.front - at.y);
-			double nearest = g_grab; // how near the press must be, in the room's units
-			for (int side = 0; side < 2; ++side)
-			{
-				const engine::RoomPosition where = engine::sourcePosition(2, side, m_state.pan, m_state.settings);
-				const double distance = std::hypot(where.x - at.x, where.y - at.y);
-				if (distance > nearest || distance >= toPosition)
-					continue;
-				nearest = distance;
-				m_side = side;
-				const engine::RoomPosition other = engine::sourcePosition(2, 1 - side, m_state.pan, m_state.settings);
-				m_fixed = {other.x, other.y};
-				m_relative = false;
-			}
+			const engine::RoomPosition left = engine::sourcePosition(2, 0, m_state.pan, m_state.settings);
+			const engine::RoomPosition right = engine::sourcePosition(2, 1, m_state.pan, m_state.settings);
+			const bool nearerRight =
+				std::hypot(right.x - at.x, right.y - at.y) < std::hypot(left.x - at.x, left.y - at.y);
+			const engine::RoomPosition other = nearerRight ? left : right;
+			m_side = nearerRight ? 1 : 0;
+			m_fixed = {other.x, other.y};
+			m_relative = false;
 		}
 		const bool rear = rearView(*this);
 		m_at = viewPosition();
@@ -1028,8 +1023,7 @@ namespace gnubase::ui
 			return;
 		}
 		// A click places the source there (p. 823), with the restriction applied from where it was. In the miniature
-		// views the first Drag starts moving instead, so that a double click opening the window leaves the source, and
-		// a press on a side moves that side with the drag.
+		// views the first Drag starts moving instead, so that a double click opening the window leaves the source.
 		if (miniature(*this) || m_side >= 0)
 			return;
 		double x = at.x;

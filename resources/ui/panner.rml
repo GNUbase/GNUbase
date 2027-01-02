@@ -215,6 +215,7 @@
 				<button type="toggle" class="toggle text panner-restriction" restriction="vertical" data-i18n="panner.vertical" data-i18n-title="panner.verticalTip">V</button>
 				<button type="toggle" class="toggle text panner-restriction" restriction="diagonal" data-i18n="panner.diagonal" data-i18n-title="panner.diagonalTip">/</button>
 				<button type="toggle" class="toggle text panner-restriction" restriction="antidiagonal" data-i18n="panner.antidiagonal" data-i18n-title="panner.antidiagonalTip">\\</button>
+				<button type="toggle" class="toggle text panner-restriction" restriction="independent" data-i18n="panner.independent" data-i18n-title="panner.independentTip">L/R</button>
 				<button type="toggle" class="toggle text" control="overview" data-i18n="panner.overview" data-i18n-title="panner.overviewTip">Overview</button>
 				<button type="toggle" class="toggle text" control="extended" checked="checked" data-i18n="panner.extended" data-i18n-title="panner.extendedTip">Extended</button>
 			</div>

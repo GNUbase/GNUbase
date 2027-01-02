@@ -6131,6 +6131,8 @@
 	"panner.diagonalTip": "Diagonal Movements, bottom left to top right (Alt/Opt while dragging).",
 	"panner.antidiagonal": "Diagonal \\",
 	"panner.antidiagonalTip": "Diagonal Movements, bottom right to top left (Alt/Opt+Shift while dragging).",
+	"panner.independent": "L/R",
+	"panner.independentTip": "Position Left/Right Channels Independently: a press in the top view moves the nearer side of a stereo source, and the other side stays where it is.",
 	"panner.overview": "Overview",
 	"panner.overviewTip": "Overview Mode: shows where the panning handles are even outside the pan area, with a line to where they play.",
 	"panner.extended": "Extended",

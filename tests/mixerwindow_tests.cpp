@@ -2392,6 +2392,14 @@ TEST_CASE("a stereo source's sides go where a drag puts them, each on its own", 
 	REQUIRE(app.appUi().openPanner(channel) != nullptr);
 	const Window window = app.shell().windows().back()->id();
 	REQUIRE(app.waitUntil([&] { return speakersShown(app, window, 6); }));
+	// Position Left/Right Channels Independently (p. 823): its button makes a press move the nearer side alone.
+	click(app, window, ".panner-restriction[restriction=independent]");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return element(app, window, "#panner-top").at("attributes").value("restriction", std::string()) ==
+				"independent";
+		}));
 	const auto centre = [&](const std::string& selector)
 	{
 		const Json box = element(app, window, selector).at("box");
@@ -2427,6 +2435,132 @@ TEST_CASE("a stereo source's sides go where a drag puts them, each on its own", 
 	const ui::Point leftAfter = centre("#panner-top .panner-side.left");
 	CHECK(leftAfter.x == Approx(leftBefore.x).margin(5));
 	CHECK(leftAfter.y == Approx(leftBefore.y).margin(5));
+}
+
+TEST_CASE("Position Left/Right Channels Independently moves the nearer side from anywhere", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.appUi().showProject();
+	const Json added = app.call("track.add", {{"type", "audio"}, {"name", "Pad"}, {"format", "stereo"}});
+	const uint64_t channel = added.at("channel").at("id").get<uint64_t>();
+	const uint64_t room = app.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("bus")
+							  .at("id")
+							  .get<uint64_t>();
+	// The sides sit at (-0.5, 0.5) and (0.5, 0.5), a room unit apart.
+	app.call("channel.set",
+		{{"channel", channel}, {"output", room}, {"pan", 0.0}, {"surround", {{"front", 0.5}, {"width", 50.0}}}});
+	REQUIRE(app.appUi().openPanner(channel) != nullptr);
+	const Window window = app.shell().windows().back()->id();
+	REQUIRE(app.waitUntil([&] { return speakersShown(app, window, 6); }));
+	const auto centre = [&](const std::string& selector)
+	{
+		const Json box = element(app, window, selector).at("box");
+		return ui::Point{box.at("x").get<int>() + (box.at("width").get<int>() / 2),
+			box.at("y").get<int>() + (box.at("height").get<int>() / 2)};
+	};
+	const auto surround = [&](const char* key)
+	{ return channelJson(app, channel).at("surround").at(key).get<double>(); };
+	// Its own button, beside the movement restrictions (p. 823), switches the mode on.
+	const auto mode = [&]
+	{ return element(app, window, "#panner-top").at("attributes").value("restriction", std::string()); };
+	CHECK(mode().empty()); // the window starts with Standard
+	click(app, window, ".panner-restriction[restriction=independent]");
+	REQUIRE(app.waitUntil([&] { return mode() == "independent"; }));
+	CHECK(element(app, window, ".panner-restriction[restriction=independent]").at("attributes").contains("checked"));
+	CHECK(!element(app, window, ".panner-restriction[restriction=none]").at("attributes").contains("checked"));
+
+	const ui::Point leftAt = centre("#panner-top .panner-side.left");
+	const ui::Point rightAt = centre("#panner-top .panner-side.right");
+	const int unit = rightAt.x - leftAt.x; // a room unit, from the left side to the right one
+	REQUIRE(unit > 20);
+	// A press between the left side and the center takes the nearer side, not the source: the left side goes a
+	// quarter of a unit further out, the right one stays, and the center, the width and the rotation follow.
+	app.ui().drag(window, {"", 0, ui::Point{leftAt.x + (unit / 4), leftAt.y}},
+		{"", 0, ui::Point{leftAt.x - (unit / 4), leftAt.y}});
+	REQUIRE(app.waitUntil([&] { return channelJson(app, channel).at("pan").get<double>() < -0.05; }));
+	CHECK(channelJson(app, channel).at("pan").get<double>() == Approx(-0.125).margin(0.03));
+	CHECK(surround("width") == Approx(62.5).margin(3.0));
+	CHECK(surround("front") == Approx(0.5).margin(0.03));
+	CHECK(surround("rotation") == Approx(0.0).margin(2.0));
+	const ui::Point rightAfter = centre("#panner-top .panner-side.right");
+	CHECK(rightAfter.x == Approx(rightAt.x).margin(3));
+	// The press took the side and didn't place the source: the handle sits between the sides, not where the mouse
+	// went down.
+	CHECK(centre("#panner-top .panner-handle").x == Approx(leftAt.x + (0.375 * unit)).margin(4));
+
+	// The chosen mode lights while the mode is on, and the modifier keys still name their own restriction.
+	app.ui().move(window, {"", 0, ui::Point{leftAt.x + (unit / 2), leftAt.y}}, {"ctrl"});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return element(app, window, ".panner-restriction[restriction=horizontal]")
+				.at("attributes")
+				.contains("checked");
+		}));
+	app.ui().move(window, {"", 0, ui::Point{leftAt.x + (unit / 2), leftAt.y + 1}}, {});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return element(app, window, ".panner-restriction[restriction=independent]")
+				.at("attributes")
+				.contains("checked");
+		}));
+}
+
+TEST_CASE("without Position Left/Right Channels Independently a front corner drags the whole source", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.appUi().showProject();
+	const Json added = app.call("track.add", {{"type", "audio"}, {"name", "Pad"}, {"format", "stereo"}});
+	const uint64_t channel = added.at("channel").at("id").get<uint64_t>();
+	const uint64_t room = app.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("bus")
+							  .at("id")
+							  .get<uint64_t>();
+	// The default settings, front 1 and width 100, put the sides in the two front corners (p. 823).
+	app.call("channel.set", {{"channel", channel}, {"output", room}});
+	const Window mixer = openMixer(app, 1);
+	const std::string view = strip(channel) + " panner.mixer-panner-view";
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return elements(app, mixer, view + " .panner-side").size() == 2 &&
+				element(app, mixer, view).at("visible").get<bool>();
+		}));
+	REQUIRE(app.appUi().openPanner(channel) != nullptr);
+	const Window window = app.shell().windows().back()->id();
+	REQUIRE(app.waitUntil([&] { return speakersShown(app, window, 6); }));
+	const auto centre = [&](Window in, const std::string& selector)
+	{
+		const Json box = element(app, in, selector).at("box");
+		return ui::Point{box.at("x").get<int>() + (box.at("width").get<int>() / 2),
+			box.at("y").get<int>() + (box.at("height").get<int>() / 2)};
+	};
+	const auto surround = [&](const char* key)
+	{ return channelJson(app, channel).at("surround").at(key).get<double>(); };
+	// In the window, a press at a front corner places the source there, and the drag moves the whole source to the
+	// middle of the front: the width stays as it is, and the sides stay in the corners around it.
+	const ui::Point leftAt = centre(window, "#panner-top .panner-side.left");
+	const ui::Point rightAt = centre(window, "#panner-top .panner-side.right");
+	const int unit = rightAt.x - leftAt.x; // the sides are two room units apart here
+	REQUIRE(unit > 40);
+	app.ui().drag(window, {"", 0, leftAt}, {"", 0, ui::Point{leftAt.x + (unit / 2), leftAt.y}});
+	REQUIRE(app.waitUntil([&] { return channelJson(app, channel).at("pan").get<double>() > -0.1; }));
+	CHECK(channelJson(app, channel).at("pan").get<double>() == Approx(0.0).margin(0.05));
+	CHECK(surround("width") == Approx(100.0).margin(1.0));
+	CHECK(surround("front") == Approx(1.0).margin(0.05));
+	CHECK(centre(window, "#panner-top .panner-side.left").x == Approx(leftAt.x).margin(4));
+	// In the mixer's miniature, a press at the left front corner moves the source too, not its side alone.
+	const ui::Point miniLeft = centre(mixer, view + " .panner-side.left");
+	const ui::Point miniRight = centre(mixer, view + " .panner-side.right");
+	const int miniUnit = miniRight.x - miniLeft.x;
+	REQUIRE(miniUnit > 20);
+	app.ui().drag(mixer, {"", 0, miniLeft}, {"", 0, ui::Point{miniLeft.x + (miniUnit / 4), miniLeft.y}});
+	REQUIRE(app.waitUntil([&] { return channelJson(app, channel).at("pan").get<double>() < -0.3; }));
+	CHECK(channelJson(app, channel).at("pan").get<double>() == Approx(-0.5).margin(0.05));
+	CHECK(surround("width") == Approx(100.0).margin(1.0));
+	CHECK(surround("front") == Approx(1.0).margin(0.05));
 }
 
 TEST_CASE("the panner window's knobs, Reset and Bypass change the panner's settings", "[ui]")

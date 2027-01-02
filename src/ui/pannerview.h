@@ -17,6 +17,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -90,10 +91,13 @@ namespace gnubase::ui
 	// stereo source that Orbit Center turns, plus a gesture id, which the owner sends as channel.set's pan and surround
 	// in one undo step. The movement restriction modifiers (p. 823) work while dragging: Shift scales the movement
 	// down, Ctrl/Cmd horizontal only, Ctrl/Cmd+Shift vertical only, Alt/Opt the diagonal from bottom left to top right,
-	// Alt/Opt+Shift the other one; the restriction attribute sets one without a key. Ctrl/Cmd+Alt/Opt+Shift jumps to
-	// the positioning handle and drags the source from where it is. In overview mode the handles are shown where they
-	// are even outside the room, zoomed out, with a line to where they play and a mark for each side. A double click
-	// bubbles up, for the owner to open the panner's window. A linked send's view doesn't drag.
+	// Alt/Opt+Shift the other one; the restriction attribute sets one without a key. Position Left/Right Channels
+	// Independently (p. 823) is such a restriction, "independent": while it is on, a press in the top view of a full
+	// view moves the nearer of a stereo source's sides alone, wherever it is, and the other side stays. Every other
+	// mode, and the miniatures, move the whole source. Ctrl/Cmd+Alt/Opt+Shift jumps to the positioning handle and drags
+	// the source from where it is. In overview mode the handles are shown where they are even outside the room, zoomed
+	// out, with a line to where they play and a mark for each side. A double click bubbles up, for the owner to open
+	// the panner's window. A linked send's view doesn't drag.
 	class PannerView : public Rml::Element
 	{
 	public:
@@ -145,7 +149,7 @@ namespace gnubase::ui
 		bool m_jump = false;     // Ctrl/Cmd+Alt/Opt+Shift: the modifiers don't restrict the drag
 		bool m_documentListening = false;
 		Rml::ObserverPtr<Rml::Element> m_document; // where the middle-button drag listens, while it is out
-		Rml::Vector2<double> m_at;                 // the source's displayed coordinates when the drag started
+		Rml::Vector2<double> m_at;                 // what the drag's restrictions and its delta start from
 		Rml::Vector2<double> m_startMouse;         // the mouse's room coordinates when the drag started
 		int m_side = -1;                           // the side handle a drag moves alone: 0 left, 1 right (p. 823)
 		Rml::Vector2<double> m_fixed;              // the other side, where it stays while that drag moves this one
@@ -219,6 +223,7 @@ namespace gnubase::ui
 		void clickChannel(const Rml::Event& event); // Mute, Solo, Read or Write (p. 821)
 		void showChannel();                         // their state, and the meters of the channel's channels
 		void drawMeters();
+		void endMeters(); // the meters stop reading: the window shows none
 		void setting(const std::string& key, const engine::Json& value);
 
 		EngineBinding& m_binding;
@@ -232,9 +237,10 @@ namespace gnubase::ui
 		bool m_shift = false;                      // the modifier keys that are down (p. 824)
 		bool m_ctrl = false;
 		bool m_alt = false;
-		std::optional<Subscription> m_settings; // settings.changed: meter.fallback, which the meters fall back by
-		Subscription m_reset;                   // project.reset: the channel may be gone
-		Subscription m_automation;              // automation.values: the pan or surround it plays may have moved
+		std::optional<Subscription> m_settings;       // settings.changed: meter.fallback, which the meters fall back by
+		Subscription m_reset;                         // project.reset: the channel may be gone
+		Subscription m_automation;                    // automation.values: the pan or surround it plays may have moved
+		std::optional<Subscription> m_writingChanged; // automation.writing: the track's write passes
 		PannerSource m_source;
 		std::string m_track;        // the name of a send's channel's track
 		engine::Json m_channelData; // the channel as the last read or change gave it, not the whole project
@@ -250,6 +256,7 @@ namespace gnubase::ui
 		bool m_solo = false;
 		bool m_read = false;
 		bool m_write = false;
+		std::set<uint64_t> m_writing;                   // the lanes a write pass runs on (automation.writing, p. 872)
 		std::shared_ptr<std::vector<uint64_t>> m_shown; // the channels whose levels the meters show
 		std::optional<Subscription> m_watch;            // the meters' once a frame
 		std::vector<Rml::Element*> m_bars;              // the channel's level meters, one per channel
