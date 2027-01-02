@@ -8244,7 +8244,7 @@ TEST_CASE("the mixer window's toolbar is one row and its transport section hides
 	REQUIRE(app.waitUntil([&] { return !has(element(app, window, ".mixer-transport"), "no-room"); }));
 	REQUIRE(app.waitUntil([&] { return inside(); }));
 	// The toolbar's setup pane shows and hides the transport section.
-	app.ui().click(window, {".mixer-toolbar .spacer", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.ui().click(window, {".mixer-toolbar", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
 	app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(app.waitUntil([&] { return has(element(app, window, "#mixer-toolbar-setup"), "open"); }));
 	REQUIRE(elements(app, window, "#mixer-toolbar-setup [setup-section=transport]").size() == 1);
@@ -8259,7 +8259,26 @@ TEST_CASE("the mixer window's toolbar is one row and its transport section hides
 	// In a narrow window the transport section has no room and hides, while the toolbar stays one row.
 	app.shell().setBounds(*window, {0, 0, 700, 700});
 	REQUIRE(app.waitUntil([&] { return has(element(app, window, ".mixer-transport"), "no-room"); }));
-	REQUIRE(app.waitUntil([&] { return inside(); }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json toolbar = app.ui().dom(window, ".mixer-toolbar", 1).at("elements").at(0);
+			const Json& toolbarBox = toolbar.at("box");
+			if (toolbarBox.at("height").get<int>() > 32)
+				return false;
+			for (const Json& child : toolbar.value("children", Json::array()))
+			{
+				if (!child.contains("box") || !child.at("visible").get<bool>() || has(child, "no-room") ||
+					has(child, "hidden") || has(child, "spacer"))
+					continue;
+				const Json& box = child.at("box");
+				if (box.at("y").get<int>() < toolbarBox.at("y").get<int>() ||
+					box.at("y").get<int>() + box.at("height").get<int>() >
+						toolbarBox.at("y").get<int>() + toolbarBox.at("height").get<int>())
+					return false;
+			}
+			return true;
+		}));
 }
 
 // The Functions menu's After Fader Listen Mode (reference manual pp. 461-462): checked while listening channels are

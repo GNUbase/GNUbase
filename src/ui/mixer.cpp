@@ -1337,8 +1337,8 @@ namespace gnubase::ui
 				R"(">&gt;</button><textdisplay class="settings-name" data-i18n-user="" title=")" +
 				t("channelSettings.nameTip") + R"("/><button id="settings-output" title=")" +
 				t("channelSettings.outputTip") + R"("/>)"
-			: std::string(R"(<div class="mixer"><div class="toolbar mixer-toolbar)") + toolbarAttributes +
-				R"("><button id="mixer-filter" menu="mixer-filter-menu" title=")" + t("mixer.filterTip") + R"(">)" +
+			: std::string("<div class=\"mixer\"><div class=\"toolbar mixer-toolbar\"") + toolbarAttributes +
+				R"(><button id="mixer-filter" menu="mixer-filter-menu" title=")" + t("mixer.filterTip") + R"(">)" +
 				t("mixer.filter") + R"(</button><button id="mixer-agents" menu="mixer-agents-menu" title=")" +
 				t("mixer.agentsTip") + R"(">)" + t("mixer.agents") +
 				R"(</button><button id="mixer-find" menu="mixer-find-menu" class="icon-only" title=")" +
@@ -1377,10 +1377,12 @@ namespace gnubase::ui
 			// them as it does the project window's transport bar.
 			if (m_kind == MixerKind::Window)
 			{
-				rml += R"(<div class="toolbar-section mixer-transport" section="transport" )"
-					   R"(data-i18n-label="transport.section.transportControls" data-i18n-help="help.transportControls" )"
-					   R"(help-link="transport-bar.md">)";
-				rml += R"(<button id="mixer-previous-marker" class="icon-only" command="locate.previousMarker" title=")" +
+				rml +=
+					R"(<div class="toolbar-section mixer-transport" section="transport" )"
+					R"(data-i18n-label="transport.section.transportControls" data-i18n-help="help.transportControls" )"
+					R"(help-link="transport-bar.md">)";
+				rml +=
+					R"(<button id="mixer-previous-marker" class="icon-only" command="locate.previousMarker" title=")" +
 					t("transport.previousMarker") +
 					R"("><svg class="icon" src="../icons/transport-to-start.svg"/></button>)" +
 					R"(<button id="mixer-next-marker" class="icon-only" command="locate.nextMarker" title=")" +
@@ -1389,19 +1391,18 @@ namespace gnubase::ui
 					R"(<button id="mixer-rewind" class="icon-only" command="wind.rewind" hold="" title=")" +
 					t("transport.rewind") + R"("><svg class="icon" src="../icons/transport-rewind.svg"/></button>)" +
 					R"(<button id="mixer-forward" class="icon-only" command="wind.forward" hold="" title=")" +
-					t("transport.forward") +
-					R"("><svg class="icon" src="../icons/transport-forward.svg"/></button>)" +
+					t("transport.forward") + R"("><svg class="icon" src="../icons/transport-forward.svg"/></button>)" +
 					R"(<button id="mixer-cycle" class="icon-only" command="transport.toggle" )"
 					R"(parameters='{"setting": "cycle"}' state="cycle" title=")" +
 					t("transport.cycle") + R"("><svg class="icon" src="../icons/transport-loop.svg"/></button>)" +
 					R"(<button id="mixer-stop" class="icon-only" command="transport.stop" title=")" +
-					t("transport.stop") +
-					R"("><svg class="icon" src="../icons/transport-stop.svg"/></button>)" +
+					t("transport.stop") + R"("><svg class="icon" src="../icons/transport-stop.svg"/></button>)" +
 					R"(<button id="mixer-start" class="icon-only" command="transport.play" state="playing" title=")" +
 					t("transport.start") + R"("><svg class="icon" src="../icons/transport-play.svg"/></button>)" +
 					R"(<button id="mixer-record" class="icon-only" command="transport.toggle" )"
 					R"(parameters='{"setting": "record"}' state="recording" waiting="recordWaiting" title=")" +
-					t("transport.record") + R"("><svg class="icon" src="../icons/transport-record.svg"/></button></div>)";
+					t("transport.record") +
+					R"("><svg class="icon" src="../icons/transport-record.svg"/></button></div>)";
 			}
 		}
 		rml += R"(<div class="spacer"/>)";
