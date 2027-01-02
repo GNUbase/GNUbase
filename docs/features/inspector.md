@@ -98,12 +98,14 @@ Layout and Mod+I show and hide ([docking.md](docking.md)). It follows the event 
   selection changed last, the info line has the class `notes` and shows its first selected note as that editor's own
   info line shows it ([key-editor.md](key-editor.md)): start, end and length in bars and beats, the pitch as a name such
   as C3, the velocity 0-127, the off velocity, the channel 1-16 and the attributes (the Articulations field of
-  [articulation-maps.md](articulation-maps.md), whose pop-up menu `#info-line-articulations-menu`
-  lists the map's, #3381); its other fields are `.unavailable`. The field's menu reads the notes from the project when
-  it chooses, as an undo or another editor's edit may be ahead of the notes the info line last showed: the attributes
-  the choice leaves are the project's, not an older list with the chosen one in place of its group's. A field typed
-  empty takes the attributes away, also when the text field sent no change for the selection it replaced. It follows the editors' `editor.changed`, so it shows
-  whichever editor's selection changed last, also while the editor's own toolbar, and with it its info line, is hidden.
+  [articulation-maps.md](articulation-maps.md), whose pop-up menu `#info-line-articulations-menu` the info line makes
+  in its own document and takes away with it, as the key editor's, and which lists the map's, #3381); its other fields
+  are `.unavailable`. The field's menu reads the notes from the project when it chooses, as an undo or another
+  editor's edit may be ahead of the notes the info line last showed: the attributes the choice leaves are the
+  project's, not an older list with the chosen one in place of its group's. A field emptied with Delete or Backspace
+  takes the attributes away, since the text field reports that as typing. It follows the editors' `editor.changed`, so
+  it shows whichever editor's selection changed last, also while the editor's own toolbar, and with it its info line, is
+  hidden.
   Edits go to every selected note as one `history.transaction` of `note.set`s per part (p. 1140): relative to the first
   note's value, or with Ctrl+Enter the value typed for every one, the channel set for all; positions are in ticks. The
   velocity field's steps work as the events' volume does: each keeps the velocity of every note it changes, by note id,
@@ -476,7 +478,8 @@ window's document, doesn't open, waits for #517.
   shown and edited, pitch relative and with Ctrl+Enter, velocity, channel and start, a part selected after it, its
   editor deselecting and closing; the Articulations field of an in-place editor's notes, typed for every selected note
   in one undo step with a warning sign for a name the track's map doesn't have, its pop-up menu choosing one in place of
-  its group's and an empty field taking them away (#3381); two automation points selected with their position, value and
+  its group's, an empty field emptied with Delete taking them away, and the field's menu in a floating info line's
+  window, which that info line makes itself (#3381); two automation points selected with their position, value and
   Terminator shown, position and value relative and value with Ctrl+Enter kept in range, Terminator set on one point in
   one undo step and cleared again, and an event and a marker selected after them showing their Name field; the
   inspector's buttons, volume and pan both ways, the output from another client and from the drop-down list, a refused

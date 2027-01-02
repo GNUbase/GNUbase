@@ -102,9 +102,10 @@ The widgets:
 `<textdisplay>` shows text, its `value` attribute, such as a position in a time format; documents give it the look of
 a display with the class `.display`. A double click edits it as text (`.editing`): Enter, or leaving the field, sends
 `change` with the text typed as `value`, a string, and the document reads it and sets the value it takes; Escape
-keeps the value, and so does a field nothing was typed into. Any typing counts, also typing the text the field
-started with: a display may show a rounded value, or one that has moved on since, such as the position during
-playback. The transport controls use it for positions ([transport-bar.md](transport-bar.md)).
+keeps the value, and so does a field nothing was typed into, also when the display's value moved on while it was
+edited, as a position's does during playback: then the document keeps what moved on. Any typing counts, also typing
+the text the field started with: a display may show a rounded value, or one that has moved on since. The transport
+controls use it for positions ([transport-bar.md](transport-bar.md)).
 
 Code places the parts from the value (the pointer's rotation, the cap's and the thumb's position, the fill's width),
 which is geometry from data; the shared style sheet lays out the rest. Value fields parse and print numbers in the C
@@ -387,7 +388,8 @@ are dragged (also with Shift), turned with the wheel, stepped with the arrow key
 placed where the value says; data-value binds them both ways; the wheel turns them instead of scrolling the page; value
 fields take typed numbers, also the number they show, and leave bad ones and values with more decimals than they show
 when nothing was typed. Text displays send the text typed with Enter, also the text they started with, and nothing with
-Escape or when nothing was typed. Meters show their level and peak at the right heights. Menus open under their button
+Escape or when nothing was typed, also when the value they show moved on while they were edited. Meters show their level
+and peak at the right heights. Menus open under their button
 and at the mouse, inside the window, show submenus on hover, close on an item, a click elsewhere and Escape, skip
 disabled items, and work with the keys; items with a submenu show an arrow, and Right and Left go into and out of the
 submenu, but not into one with nothing to focus; Tab and Shift+Tab, also with Ctrl or Alt, step through a menu's and a

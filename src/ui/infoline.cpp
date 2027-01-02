@@ -14,6 +14,7 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include <RmlUi/Core/Event.h>
+#include <RmlUi/Core/Factory.h>
 #include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
 
@@ -319,14 +320,20 @@ namespace gnubase::ui
 	{
 		root.SetInnerRML(g_rml);
 		localize(root, m_strings); // the fields' labels, tooltips and section names (#52)
-		// The Articulations field's pop-up menu (#3381, p. 1290), beside the info line, which a strip would clip: its
-		// clicks come to the info line's own handler.
-		Rml::ElementDocument* owner = root.GetOwnerDocument();
-		if (Rml::Element* menu = owner != nullptr ? owner->GetElementById("info-line-articulations-menu") : nullptr)
+		// The Articulations field's pop-up menu (#3381, p. 1290), which the info line makes in its own document as the
+		// key editor does, and takes away with it: a floating info line's window (#1322) has no menu of its own, and
+		// beside a strip one would be clipped. Its clicks come to the info line's own handler.
+		if (Rml::ElementDocument* document = root.GetOwnerDocument())
 		{
-			m_articulationMenu = menu->GetObserverPtr();
-			menu->AddEventListener(Rml::EventId::Click, this);
+			Rml::XMLAttributes attributes;
+			attributes["id"] = "info-line-articulations-menu";
+			m_articulationMenu = document
+									 ->AppendChild(Rml::Factory::InstanceElement(
+										 document, "menu", "menu", attributes))
+									 ->GetObserverPtr();
 		}
+		if (Rml::Element* menu = m_articulationMenu.get())
+			menu->AddEventListener(Rml::EventId::Click, this);
 		root.AddEventListener(Rml::EventId::Change, this);
 		root.AddEventListener(Rml::EventId::Click, this);
 		root.AddEventListener(Rml::EventId::Keydown, this, true); // whether Enter comes with Ctrl, before the field
@@ -338,10 +345,15 @@ namespace gnubase::ui
 	InfoLine::~InfoLine()
 	{
 		m_clickEditor.close();
+		// The menu the info line made for its field goes with it.
+		if (Rml::Element* menu = m_articulationMenu.get())
+		{
+			menu->RemoveEventListener(Rml::EventId::Click, this);
+			if (Rml::Element* parent = menu->GetParentNode())
+				parent->RemoveChild(menu);
+		}
 		if (!m_root)
 			return;
-		if (Rml::Element* menu = m_articulationMenu.get(); menu != nullptr)
-			menu->RemoveEventListener(Rml::EventId::Click, this);
 		m_root->RemoveEventListener(Rml::EventId::Change, this);
 		m_root->RemoveEventListener(Rml::EventId::Click, this);
 		m_root->RemoveEventListener(Rml::EventId::Keydown, this, true);

@@ -173,12 +173,16 @@ namespace
 			REQUIRE(!hasClass(app, ".inspector [section=sends]", "collapsed"));
 		}
 
-		// Double-clicks a display or value field, types into it and presses Enter, or keys such as Ctrl+Enter.
+		// Double-clicks a display or value field, types into it and presses Enter, or keys such as Ctrl+Enter; empty
+		// text empties the field with Delete, which its text field reports as typing.
 		void type(const std::string& selector, const std::string& text, const std::string& enter = "Enter")
 		{
 			click(selector, ui::MouseButton::Left, 2);
 			app.ui().key(std::nullopt, "Mod+A");
-			app.ui().text(std::nullopt, text);
+			if (text.empty())
+				app.ui().key(std::nullopt, "Delete");
+			else
+				app.ui().text(std::nullopt, text);
 			app.ui().key(std::nullopt, enter);
 			app.shell().step(std::chrono::milliseconds(0));
 		}
@@ -809,6 +813,93 @@ TEST_CASE("the info line's Articulations field shows and edits an in-place edito
 	window.display.select({part});
 	REQUIRE(window.shows("#info-line textdisplay[field=name]", "Keys"));
 	CHECK(hasClass(window.app, "#info-line [info-field=articulations]", "unavailable"));
+}
+
+TEST_CASE("a floating info line opens its Articulations menu, which it makes in its own window", "[ui]")
+{
+	// #3381, p. 1290: the info line makes the Articulations field's pop-up menu in the document it is in, as the key
+	// editor does, and takes it away with it: the window of a floating info line (#1322) has no menu of its own.
+	Window window;
+	const uint64_t midi = window.addTrack({{"type", "midi"}});
+	const uint64_t part = window.addPart(midi, 0, 4 * g_quarter, "Keys");
+	const Json map = window
+						 .call("articulationMap.add",
+							 {{"name", "Strings"}, {"groups", {"Length"}},
+								 {"articulations",
+									 {{{"name", "Legato"}, {"type", "attribute"}, {"group", 0}},
+										 {{"name", "Spiccato"}, {"type", "attribute"}, {"group", 0}}}}})
+						 .at("map")
+						 .at("id");
+	window.call("track.set", {{"track", midi}, {"articulationMap", map}});
+	const uint64_t note =
+		window
+			.call("note.add",
+				{{"part", part},
+					{"notes", {{{"position", g_quarter}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}}}}})
+			.at("notes")
+			.at(0)
+			.at("id")
+			.get<uint64_t>();
+	const auto attributesOf = [&]
+	{
+		const Json shown = window.part(part); // the temporary must outlive the loop over its notes
+		for (const Json& each : shown.at("notes"))
+			if (each.at("id") == note)
+				return each.value("articulations", Json::array());
+		return Json::array();
+	};
+	const std::string editor = "inPlace:" + std::to_string(midi);
+	const auto select = [&]
+	{
+		window.call("editor.set", {{"editor", editor}, {"selection", Json::array({{{"part", part}, {"note", note}}})}});
+	};
+	window.call("editor.inPlace", {{"tracks", {midi}}, {"open", true}});
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.call("editor.get", {{"editor", editor}}).value("open", false) == true; }));
+	select();
+	REQUIRE(window.shows("#info-line textdisplay[field=articulations]", ""));
+
+	// Floated into a window of its own, whose document has no menu: the info line makes one there.
+	ui::Docking& docking = window.app.appUi().docking();
+	docking.setStripPlace("project", "infoLine", "floating");
+	REQUIRE(window.app.waitUntil([&docking] { return docking.stripWindow("infoLine") != nullptr; }));
+	const ui::WindowId floating = docking.stripWindow("infoLine")->id();
+	const auto stripElements = [&](const std::string& selector)
+	{ return window.app.ui().dom(floating, selector, 0).at("elements"); };
+	REQUIRE(window.app.waitUntil([&] { return !stripElements("#strip button.articulation-menu").empty(); }));
+	select(); // a selection again, which the floating info line follows
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			const Json shown = stripElements("#strip [info-field=articulations]");
+			if (shown.empty())
+				return false;
+			const Json classes = shown.at(0).value("classes", Json::array());
+			return std::find(classes.begin(), classes.end(), "unavailable") == classes.end();
+		}));
+	const std::string spiccato = "#info-line-articulations-menu menuitem[articulation=Spiccato]";
+	window.app.ui().click(floating, {"#strip button.articulation-menu", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			const Json found = stripElements(spiccato);
+			return !found.empty() && found.at(0).at("visible") == true;
+		}));
+	window.app.ui().click(floating, {spiccato, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(window.app.waitUntil([&] { return attributesOf() == Json{"Spiccato"}; }));
+
+	// Docked again, the info line's window takes its menu away, and the docked one has a menu of its own.
+	docking.setStripPlace("project", "infoLine", "top");
+	REQUIRE(window.app.waitUntil([&docking] { return docking.stripWindow("infoLine") == nullptr; }));
+	REQUIRE(window.app.waitUntil([&] { return window.shows("#info-line textdisplay[field=articulations]", "Spiccato"); }));
+	window.click("#info-line button.articulation-menu");
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			const std::string legato = "#info-line-articulations-menu menuitem[articulation=Legato]";
+			const Json found = elements(window.app, legato);
+			return !found.empty() && found.at(0).at("visible") == true;
+		}));
 }
 
 TEST_CASE("Ctrl+Enter in the info line takes the first part's own value for all, and only that take", "[ui]")

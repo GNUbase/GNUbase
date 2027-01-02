@@ -1019,9 +1019,8 @@
 		<button setup-reset="toolbar" data-i18n="setup.resetAll"/>
 		<div setup="toolbar"/>
 	</menu>
-	<!-- The Articulations field's pop-up menu of the selected notes' track's map (docs/features/inspector.md, #3381):
-	     ui::InfoLine fills it and takes its clicks. -->
-	<menu id="info-line-articulations-menu"/>
+	<!-- The info line makes the Articulations field's pop-up menu of the selected notes' track's map in its own
+	     document (docs/features/inspector.md, #3381): ui::InfoLine fills it and takes its clicks. -->
 	<menu data-i18n-help="help.setupPane" id="info-line-setup" class="setup-pane">
 		<div setup-presets="infoLine"/>
 		<button setup-preset-save="infoLine" data-i18n="setup.savePreset"/>

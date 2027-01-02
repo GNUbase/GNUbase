@@ -517,6 +517,42 @@ TEST_CASE("text displays show their value, and a double click edits it as text",
 	CHECK(count() == 2);
 }
 
+TEST_CASE("a text display whose value moves on while it is edited sends no change", "[ui]")
+{
+	// #3381: a display's value can move on while it is edited, as a position does during playback. Enter or a click
+	// elsewhere sends nothing then, since nothing was typed, so that the document keeps what moved on.
+	test::UiApp app;
+	const ValuesPage page(app);
+	const auto text = [&app] { return element(app, "#position .textdisplay-text").at("text").get<std::string>(); };
+	const auto count = [&page]
+	{
+		size_t found = 0;
+		for (const auto& change : page.events->changes)
+			found += change.first == "position" ? 1 : 0;
+		return found;
+	};
+	REQUIRE(text() == "1.1.1.0");
+
+	// Enter, after the display's value moved on.
+	app.ui().click(std::nullopt, at("#position"), ui::MouseButton::Left, 2, {});
+	REQUIRE(element(app, "#position input").at("value") == "1.1.1.0");
+	page.document->GetElementById("position")->SetAttribute("value", "2.1.1.0");
+	app.shell().step(std::chrono::milliseconds(0));
+	app.ui().key(std::nullopt, "Enter");
+	CHECK_FALSE(has(element(app, "#position"), "classes", "editing"));
+	CHECK(text() == "2.1.1.0");
+	CHECK(count() == 0);
+
+	// A click elsewhere, which leaves the field.
+	app.ui().click(std::nullopt, at("#position"), ui::MouseButton::Left, 2, {});
+	page.document->GetElementById("position")->SetAttribute("value", "3.1.1.0");
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, "#left");
+	CHECK_FALSE(has(element(app, "#position"), "classes", "editing"));
+	CHECK(text() == "3.1.1.0");
+	CHECK(count() == 0);
+}
+
 TEST_CASE("value fields change when a number is typed, also the one they show, and not without typing", "[ui]")
 {
 	test::UiApp app;
