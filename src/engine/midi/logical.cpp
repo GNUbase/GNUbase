@@ -955,11 +955,6 @@ namespace gnubase::engine::midi
 				if (std::any_of(rules.filters.begin(), rules.filters.end(),
 						[&property](const FilterLine& line) { return property(line.target); }))
 					throw std::invalid_argument(name + ": input transformers have no properties");
-				// Live input is in no run that a last event line could count.
-				const auto counted = [](LogicalTarget target) { return target == LogicalTarget::LastEvent; };
-				if (std::any_of(rules.filters.begin(), rules.filters.end(),
-						[&counted](const FilterLine& line) { return counted(line.target); }))
-					throw std::invalid_argument(name + ": input transformers have no event counter");
 				module.rules = std::move(rules);
 			}
 		}

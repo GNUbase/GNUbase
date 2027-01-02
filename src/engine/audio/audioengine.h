@@ -1142,6 +1142,10 @@ namespace gnubase::engine
 		std::map<ObjectId, std::shared_ptr<MidiSequencer>> m_sequencers; // per MIDI and instrument channel
 		// Per MIDI and instrument channel with an input transformer.
 		std::map<ObjectId, std::shared_ptr<processors::InputTransformerProcessor>> m_inputTransformers;
+		// The input transformer modules they were published with, per channel, and the counters of their last event
+		// lines, which the command thread makes when the modules change (sequencer.h).
+		std::map<ObjectId, std::vector<midi::LogicalRules>> m_inputTransformerPublished;
+		std::map<ObjectId, std::vector<std::shared_ptr<midi::LogicalCounters>>> m_inputTransformerCounters;
 		MidiChase m_chase;                            // what they chase
 		std::map<ObjectId, Instrument> m_instruments; // per instrument channel
 		uint64_t m_opened = 0;                        // the project of the instruments (RenderSnapshot::opened)

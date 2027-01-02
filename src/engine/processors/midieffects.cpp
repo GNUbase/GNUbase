@@ -726,7 +726,7 @@ namespace gnubase::engine::processors
 		Held& held = m_held[index];
 		LogicalEvent original;
 		const bool logical = toLogical(event, original);
-		const bool found = logical && midi::matches(rules.filters, rules.filterCount, original);
+		const bool found = logical && midi::matches(rules.filters, rules.filterCount, original, {}, rules.counters);
 		// The pressure of a held note the rules don't find follows its note-on. Where two notes went to one note, the
 		// note-off of the last of them ends it.
 		if (event.type == Type::NoteOff || (event.type == Type::PolyPressure && held.down && !found))
@@ -901,8 +901,8 @@ namespace gnubase::engine::processors
 	{
 	}
 
-	void InputTransformerProcessor::process(
-		graph::EventBuffer& events, const std::vector<midi::LogicalRules>& modules) noexcept
+	void InputTransformerProcessor::process(graph::EventBuffer& events, const std::vector<midi::LogicalRules>& modules,
+		const std::vector<std::shared_ptr<midi::LogicalCounters>>& counters) noexcept
 	{
 		if (events.empty())
 			return;
@@ -916,7 +916,7 @@ namespace gnubase::engine::processors
 			{
 				const midi::LogicalRules& rules = modules[m];
 				view = {rules.filters.data(), rules.filters.size(), rules.function, rules.actions.data(),
-					rules.actions.size()};
+					rules.actions.size(), m < counters.size() ? counters[m].get() : nullptr};
 			}
 			for (const graph::ProcessEvent& event : *in)
 				m_stages[m].handle(event, view, out);

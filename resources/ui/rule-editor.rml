@@ -425,8 +425,8 @@
 				{"select", gnubase.ui.translate{id="ruleEditor.select"}}}
 		end
 
-		-- Live events have no position or length and no property, and an input transformer counts no events, so it
-		-- leaves those targets out, unless a preset's line has them: then the engine says why it refuses the rules.
+		-- Live events have no position or length and no property, so an input transformer leaves those targets out,
+		-- unless a preset's line has them: then the engine says why it refuses the rules.
 		local function targetsFor(current)
 			if editor.project then
 				return projectTargets
@@ -434,7 +434,7 @@
 			if not editor.input then
 				return targets
 			end
-			local live = {position = true, length = true, property = true, lastEvent = true}
+			local live = {position = true, length = true, property = true}
 			local list = {}
 			for _, target in ipairs(targets) do
 				if not live[target[1]] or target[1] == current then

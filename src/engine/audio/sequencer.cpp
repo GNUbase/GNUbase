@@ -1203,7 +1203,8 @@ namespace gnubase::engine
 			}
 		}
 		if (sequence.inputTransformer)
-			sequence.inputTransformer->process(m_input, sequence.inputTransformerRules);
+			sequence.inputTransformer->process(
+				m_input, sequence.inputTransformerRules, sequence.inputTransformerCounters);
 	}
 
 	bool MidiSequencer::playsThru(const MidiSequence& sequence, const graph::ProcessEvent& event) const noexcept

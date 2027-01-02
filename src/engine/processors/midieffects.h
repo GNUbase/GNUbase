@@ -198,6 +198,9 @@ namespace gnubase::engine::processors
 		midi::LogicalFunction function = midi::LogicalFunction::Transform;
 		const midi::ActionLine* actions = nullptr;
 		size_t actionCount = 0;
+		// The counters of its last event lines, one for each of its filter lines, made off the audio thread when the
+		// rules are published, or nullptr for a run that counts nothing.
+		midi::LogicalCounters* counters = nullptr;
 	};
 
 	// Applies rules to events one at a time, as the transformer effect and each module of an input transformer do. A
@@ -307,8 +310,10 @@ namespace gnubase::engine::processors
 		explicit InputTransformerProcessor(size_t capacity);
 
 		// Audio thread: changes the events in place. Stages without rules pass events on and still end the notes
-		// they changed.
-		void process(graph::EventBuffer& events, const std::vector<midi::LogicalRules>& modules) noexcept;
+		// they changed. counters holds each module's last event lines' counters, which the engine made when it
+		// published the modules, and may be empty (the unit tests, and rules that count nothing).
+		void process(graph::EventBuffer& events, const std::vector<midi::LogicalRules>& modules,
+			const std::vector<std::shared_ptr<midi::LogicalCounters>>& counters = {}) noexcept;
 
 	private:
 		std::array<LogicalStage, midi::g_inputTransformerModules> m_stages;

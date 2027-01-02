@@ -842,8 +842,9 @@ namespace gnubase::engine::midi
 				"plays: modules, an array of at most four, each {on, rules} with what changes (the first given "
 				"changes module 1, and so on). The modules that are on apply in order, before the track plays and "
 				"records; their functions are delete (which filters events out), transform, insert and "
-				"insertExclusive. Live events have no position or length and no event counter, so rules for those "
-				"are refused." +
+				"insertExclusive. Live events have no position or length, so rules with those are refused. Its last "
+				"event lines count from when the modules are published, each with a counter of its own: switching a "
+				"module off and on, or changing the modules, starts them again." +
 					rulesText.substr(0, rulesText.find(" preset names")) +
 					" Returns the modules, as project.get has them in inputTransformer.",
 				objectSchema({{"modules", {{"type", "array"}}}}, {"modules"}),

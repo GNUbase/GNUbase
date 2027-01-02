@@ -2726,6 +2726,11 @@ namespace gnubase::engine
 			return sequence;
 		};
 		std::map<ObjectId, std::shared_ptr<processors::InputTransformerProcessor>> transformers;
+		// The input transformer modules the engine published for a channel, and the counters of their last event
+		// lines, which stay while the modules do.
+		std::map<ObjectId, std::vector<midi::LogicalRules>> published = m_inputTransformerPublished;
+		std::map<ObjectId, std::vector<std::shared_ptr<midi::LogicalCounters>>> inputTransformerCounters =
+			m_inputTransformerCounters;
 		std::map<ObjectId, Instrument> instruments;
 		const bool replaced = snapshot.opened != m_opened; // another project
 		// The tempo where the transport is, for a sampler that warps its sample in sync with the project.
@@ -2796,6 +2801,18 @@ namespace gnubase::engine
 			{
 				sequence->inputTransformer = found->second;
 				sequence->inputTransformerRules = channel.inputTransformer;
+				// Its last event lines count from when its rules are published, so that switching a module off and
+				// on or changing the rules starts them again: their counters are made here, off the audio thread,
+				// and the same ones go on while the rules stay as they are.
+				std::vector<std::shared_ptr<midi::LogicalCounters>>& counted = inputTransformerCounters[channel.id];
+				if (published[channel.id] != sequence->inputTransformerRules)
+				{
+					published[channel.id] = sequence->inputTransformerRules;
+					counted.clear();
+					for (const midi::LogicalRules& rules : sequence->inputTransformerRules)
+						counted.push_back(std::make_shared<midi::LogicalCounters>(rules.filters.size()));
+				}
+				sequence->inputTransformerCounters = counted;
 			}
 			sequencer->setSequence(std::move(sequence), m_blocks);
 			sequencer->setChase(m_chase);
@@ -3052,6 +3069,8 @@ namespace gnubase::engine
 		}
 		m_sequencers = std::move(sequencers);
 		m_inputTransformers = std::move(transformers);
+		m_inputTransformerPublished = std::move(published);
+		m_inputTransformerCounters = std::move(inputTransformerCounters);
 		m_instruments = std::move(instruments);
 		m_stripSends = std::move(stripSends);
 		m_soundPorts = std::move(soundEvents);

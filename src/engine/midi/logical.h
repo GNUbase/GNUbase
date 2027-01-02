@@ -91,8 +91,9 @@ namespace gnubase::engine::midi
 	};
 
 	// The last event lines' counters in one run of the rules (reference manual pp. 1411, 1415): one counter for each
-	// filter line, counting the events that reach that line, from 1, in the order the events sound. Live input is in no
-	// run, so a line finds none of it. Real-time safe while no line is added.
+	// filter line, counting the events that reach that line, from 1, in the order the events sound. The rule editor
+	// makes one for each Apply, and the input transformers one for each module when the engine publishes its rules
+	// (sequencer.h), so that no line allocates on the audio thread. Real-time safe while no line is added.
 	class LogicalCounters
 	{
 	public:

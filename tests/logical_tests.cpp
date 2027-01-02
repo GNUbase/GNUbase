@@ -1960,6 +1960,31 @@ TEST_CASE("input transformers change what a track's MIDI input plays", "[integra
 		CHECK(f.play({{0x90, 60, 100}}, {{0xA0, 60, 50}}) == "90 48 64\na0 48 32\n");
 		CHECK(f.play({}, {{0x80, 60, 0}}) == "80 48 00\n");
 	}
+	SECTION("a last event line counts the live events the lines before it let through")
+	{
+		// Every 2nd of the events the line sees, over the modules' events together: the lines go from left to
+		// right, so Type is Note leaves the controllers out and the count finds the 2nd, 4th and 6th note
+		// (docs/features/midi-rules.md, our reading: the manual leaves it open).
+		const Json everySecond = rules({isNote, filter("lastEvent", "everyOther", "eventCounter", 2)}, "delete");
+		f.transformer({{"mode", "track"}, {"modules", Json::array({module(everySecond)})}});
+		CHECK(f.play({{0x90, 60, 100}, {0x90, 62, 100}, {0xB0, 1, 5}, {0x90, 64, 100}, {0x90, 65, 100}}) ==
+			"90 3c 64
+b0 01 05
+90 40 64
+");
+		// The count goes on over the modules' events: the 6th note of the run is the next one that comes.
+		CHECK(f.play({{0x90, 67, 100}, {0x90, 69, 100}}) == "90 43 64
+");
+		// Switching the module off and on starts it again, as changing its rules does.
+		f.transformer({{"modules", Json::array({module(everySecond, false)})}});
+		f.transformer({{"modules", Json::array({module(everySecond)})}});
+		CHECK(f.play({{0x90, 60, 100}, {0x90, 62, 100}}) == "90 3c 64
+");
+		f.transformer({{"modules", Json::array({module(rules({isNote}, "transform", {action("subtype", "add", 1)}))})}});
+		f.transformer({{"modules", Json::array({module(everySecond)})}});
+		CHECK(f.play({{0x90, 60, 100}, {0x90, 62, 100}}) == "90 3c 64
+");
+	}
 	SECTION("presets turn events into others: a sustain pedal plays a bass drum, aftertouch modulation")
 	{
 		const Json presets = run(f.client, "midiRules.presets").at("presets");
@@ -2020,10 +2045,17 @@ TEST_CASE("input transformers change what a track's MIDI input plays", "[integra
 							   {"inputTransformer", {{"mode", "track"}, {"modules", Json::array({module(timed)})}}}}),
 				ContainsSubstring("no position or length"));
 		}
-		// Live input is in no run that a last event line could count, so the input transformers have none.
+		// A last event line counts live input too, from when the modules are published: the input transformers take
+		// one, and a count of 0, which finds nothing, is no.
 		const Json counted = rules({filter("lastEvent", "everyOther", "eventCounter", 2)}, "delete");
-		CHECK_THAT(reject(f.client, "midi.setInputTransformer", {{"modules", Json::array({module(counted)})}}),
-			ContainsSubstring("no event counter"));
+		CHECK_NOTHROW(run(f.client, "midi.setInputTransformer", {{"modules", Json::array({module(counted)})}}));
+		CHECK(run(f.client, "project.get").at("inputTransformer")[0].at("rules") ==
+			toJson(logicalRulesFromJson(counted)));
+		CHECK_THAT(
+			reject(f.client, "midi.setInputTransformer",
+				{{"modules",
+					Json::array({module(rules({filter("lastEvent", "everyOther", "eventCounter", 0)}, "delete"))})}}),
+			ContainsSubstring("parameter2"));
 	}
 	SECTION("saved with the project")
 	{

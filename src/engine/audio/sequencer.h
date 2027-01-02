@@ -275,9 +275,12 @@ namespace gnubase::engine
 		midi::Modifiers modifiers; // for the notes played into the track (input); notes has them applied
 		midi::HmtType hmtType = midi::HmtType::None; // Hermode tuning: the project's type and depth
 		int hmtDepth = 100;
-		// The track's input transformer, which plays the input after the MIDI thru, and the rules it applies.
+		// The track's input transformer, which plays the input after the MIDI thru, and the rules it applies. Its
+		// last event lines count from when the engine publishes the modules, each with a counter of its own that the
+		// engine makes then: no line allocates on the audio thread (midi/logical.h).
 		std::shared_ptr<processors::InputTransformerProcessor> inputTransformer;
 		std::vector<midi::LogicalRules> inputTransformerRules;
+		std::vector<std::shared_ptr<midi::LogicalCounters>> inputTransformerCounters;
 		std::vector<LiveHarmony> liveInput;  // Live Input: what the notes played into the track move to, by position
 		std::vector<LiveDrumNote> drumInput; // RenderChannel::drumInput: by I-note, then by sound; or empty
 		int8_t inputChannel = -1; // the MIDI channel the events played into the track go out on, or -1 for theirs
