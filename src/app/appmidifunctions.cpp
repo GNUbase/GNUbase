@@ -365,7 +365,8 @@ namespace gnubase::app
 			{
 				Json symbols = Json::array();
 				for (const std::string& id : engine::midi::articulationSymbols())
-					symbols.push_back({{"id", id}, {"name", m_strings.text("articulationMaps.symbol." + id)}});
+					symbols.push_back(
+						{{"id", id}, {"name", m_strings.text(std::string("articulationMaps.symbol.") + id)}});
 				return Json{{"symbols", std::move(symbols)}};
 			});
 		// What an articulation shows in place of its name (#3381, pp. 1269, 1277), which the setup draws as the
