@@ -156,6 +156,57 @@ TEST_CASE("filter lines: conditions, and before or, and brackets", "[unit]")
 	CHECK(found(nested, note(70, 100, 3)));
 }
 
+TEST_CASE("the property target finds the events that have a property set", "[unit]")
+{
+	// The properties the engine knows of an event (reference manual p. 1411), which a line finds with Property is Set
+	// and Property is Not Set: the flags of a note or a controller in a part.
+	const auto finds = [](const char* property, const LogicalEvent& event, bool set = true)
+	{
+		return found(
+			rules({filter("property", set ? "propertyIsSet" : "propertyIsNotSet", property)}, "transform"), event);
+	};
+	const LogicalEvent plain = note(60);
+	for (const char* property : {"isMuted", "isQuantized", "hasArticulation", "hasExpression"})
+	{
+		INFO(property);
+		CHECK(!finds(property, plain));
+		CHECK(finds(property, plain, false));
+	}
+
+	// A muted part mutes its events, a note's own Mute mutes that one, and a controller that quantizing moved is
+	// quantized as a note that it moved is.
+	LogicalEvent muted = note(60);
+	muted.properties = propertyBit(LogicalProperty::IsMuted);
+	CHECK(finds("isMuted", muted));
+	CHECK(!finds("isMuted", muted, false));
+	CHECK(!finds("isQuantized", muted));
+	const LogicalEvent quantizedController = cc(64, 127);
+	LogicalEvent moved = quantizedController;
+	moved.properties = propertyBit(LogicalProperty::IsQuantized);
+	CHECK(finds("isQuantized", moved));
+	CHECK(!finds("hasArticulation", moved));
+	CHECK(!finds("hasExpression", moved));
+
+	// A note has both of its own, and a line that asks for one of two properties finds it with or.
+	LogicalEvent played = note(60);
+	played.properties = propertyBit(LogicalProperty::HasArticulation) | propertyBit(LogicalProperty::HasExpression);
+	CHECK(finds("hasArticulation", played));
+	CHECK(finds("hasExpression", played));
+	CHECK(finds("isMuted", played, false));
+	Json orLine = filter("property", "propertyIsSet", "hasExpression");
+	orLine["join"] = "or";
+	CHECK(found(rules({orLine, filter("property", "propertyIsSet", "isMuted")}, "transform"), played));
+	CHECK(!found(rules({orLine, filter("property", "propertyIsSet", "isMuted")}, "transform"), plain));
+
+	// The property's name is what its line shows, so it goes through JSON as the type does.
+	const LogicalRules property = parsed(rules({filter("property", "propertyIsSet", "hasExpression")}, "transform"));
+	REQUIRE(property.filters.size() == 1);
+	CHECK(property.filters[0].target == LogicalTarget::Property);
+	CHECK(static_cast<LogicalProperty>(property.filters[0].parameter1) == LogicalProperty::HasExpression);
+	CHECK(toJson(property)["filters"][0]["parameter1"] == "hasExpression");
+	CHECK(logicalRulesFromJson(toJson(property)) == property);
+}
+
 TEST_CASE("positions and lengths in a time base, and the conditions that need the transport", "[unit]")
 {
 	// 120 BPM at 48 kHz: a quarter note is half a second, 24000 samples and half of 25 frames, so a tick of 480 to a
@@ -468,6 +519,11 @@ TEST_CASE("rules as JSON: every factory preset round-trips, and wrong rules are 
 	refused(rules({}, "transform", {action("type", "add", 1)}), "fixed value");
 	refused(rules({}, "transform", {action("subtype", "transposeToScale", 0, "nope")}), "scale type");
 	refused(rules({}, "transform", {action("mainValue", "moveToCursor")}), "position only");
+	// The property target tests whether a named property is set (reference manual pp. 1411, 1415).
+	refused(rules({filter("property", "equal", "isSelected")}, "transform"), "set or not set");
+	refused(rules({filter("property", "propertyIsSet", "isPlaying")}, "transform"), "isPlaying must be a property");
+	refused(rules({filter("property", "propertyIsSet", 1)}, "transform"), "must be a property");
+	refused(rules({}, "transform", {action("property", "add", "isMuted")}), "filter only");
 	refused(rules({}, "shuffle"), "rules.function must be one of");
 	refused(Json{{"filters", Json::array()}, {"extra", 1}}, "extra");
 }
@@ -1009,6 +1065,41 @@ TEST_CASE("midi.applyRules keeps the settings of the part the events came from",
 		CHECK(added->at("drumMap") == map.at("map").at("id"));
 		CHECK(added->at("articulationMap") == articulations.at("map").at("id"));
 		CHECK(added->at("nameList") == "gm");
+	}
+}
+
+TEST_CASE("midi.applyRules finds the properties of a part's events", "[integration]")
+{
+	Fixture f;
+	const std::vector<ObjectId> ids = f.add({{0, 120, 60, 100}, {240, 120, 64, 100}});
+	const Json muted = filter("property", "propertyIsSet", "isMuted");
+
+	SECTION("a muted part mutes every event in it")
+	{
+		run(f.client, "event.set", {{"events", Json::array({f.part})}, {"mute", true}});
+		const Json result =
+			run(f.client, "midi.applyRules", {{"parts", Json::array({f.part})}, {"rules", rules({muted}, "delete")}});
+		CHECK(result.at("found") == 2);
+		CHECK(f.notes().empty());
+	}
+
+	SECTION("a note's own Mute mutes that note")
+	{
+		run(f.client, "note.set", {{"part", f.part}, {"notes", Json::array({{{"id", ids.front()}, {"mute", true}}})}});
+		const Json result =
+			run(f.client, "midi.applyRules", {{"parts", Json::array({f.part})}, {"rules", rules({muted}, "delete")}});
+		CHECK(result.at("found") == 1);
+		CHECK(f.notes() == std::vector<std::string>{"64/100@240"});
+	}
+
+	SECTION("what is not muted is found the other way round")
+	{
+		run(f.client, "note.set", {{"part", f.part}, {"notes", Json::array({{{"id", ids.front()}, {"mute", true}}})}});
+		const Json result = run(f.client, "midi.applyRules",
+			{{"parts", Json::array({f.part})},
+				{"rules", rules({filter("property", "propertyIsNotSet", "isMuted")}, "delete")}});
+		CHECK(result.at("found") == 1);
+		CHECK(f.notes() == std::vector<std::string>{"60/100@0"});
 	}
 }
 

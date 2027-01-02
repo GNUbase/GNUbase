@@ -22,11 +22,13 @@ namespace gnubase::engine::midi
 		constexpr const char* g_types[] = {
 			"note", "polyPressure", "controller", "program", "aftertouch", "pitchBend", "registered", "assignable"};
 		constexpr const char* g_targets[] = {
-			"position", "length", "subtype", "mainValue", "channel", "type", "secondaryValue"};
+			"position", "length", "subtype", "mainValue", "channel", "type", "secondaryValue", "property"};
 		constexpr const char* g_conditions[] = {"equal", "unequal", "bigger", "biggerOrEqual", "less", "lessOrEqual",
 			"insideRange", "outsideRange", "insideBarRange", "outsideBarRange", "beforeCursor", "beyondCursor",
 			"insideCycle", "outsideCycle", "insideTrackLoop", "exactlyMatchingCycle", "insideSelectedMarker",
-			"noteIsEqualTo"};
+			"noteIsEqualTo", "propertyIsSet", "propertyIsNotSet"};
+		// The properties a property line tests (LogicalProperty).
+		constexpr const char* g_properties[] = {"isMuted", "isQuantized", "hasArticulation", "hasExpression"};
 		constexpr const char* g_timeBases[] = {"ticks", "seconds", "samples", "frames"};
 		constexpr const char* g_joins[] = {"and", "or"};
 		constexpr const char* g_functions[] = {
@@ -66,6 +68,8 @@ namespace gnubase::engine::midi
 				return static_cast<double>(event.type);
 			case LogicalTarget::SecondaryValue:
 				return event.secondaryValue;
+			case LogicalTarget::Property: // not asked: a property line is tested by hasProperty
+				break;
 			}
 			return 0.0;
 		}
@@ -87,6 +91,16 @@ namespace gnubase::engine::midi
 			return context.tempo->toSecondsExact(ticks * g_projectTicksPerLogicalTick);
 		}
 
+		// Whether the event has the property a line names (reference manual pp. 1411, 1415): Property is Set and
+		// Property is Not Set are the property target's only conditions.
+		bool hasProperty(const LogicalEvent& event, double property) noexcept
+		{
+			if (property < 0 || property >= static_cast<double>(g_logicalProperties) ||
+				property != std::floor(property))
+				return false;
+			return (event.properties & propertyBit(static_cast<LogicalProperty>(property))) != 0;
+		}
+
 		bool test(const FilterLine& line, const LogicalEvent& event, const LogicalPositionContext& context) noexcept
 		{
 			const LogicalSpan span{event.position, event.length};
@@ -94,6 +108,8 @@ namespace gnubase::engine::midi
 				return matchesTime(line.condition, span, line.parameter1, line.parameter2, line.timeBase, context);
 			if (line.target == LogicalTarget::Length)
 				return matchesLength(line.condition, span, line.parameter1, line.parameter2, line.timeBase, context);
+			if (line.target == LogicalTarget::Property)
+				return hasProperty(event, line.parameter1) == (line.condition == LogicalCondition::PropertyIsSet);
 			const double value = valueOf(event, line.target);
 			const double p1 = line.parameter1;
 			switch (line.condition)
@@ -192,6 +208,8 @@ namespace gnubase::engine::midi
 			case LogicalTarget::SecondaryValue:
 				event.secondaryValue = whole;
 				break;
+			case LogicalTarget::Property: // not reached: actions refuse it
+				break;
 			}
 		}
 
@@ -240,6 +258,15 @@ namespace gnubase::engine::midi
 			return indexOf(g_types, found->get<std::string>(), "event type");
 		}
 
+		// A property, as its name.
+		double propertyValue(const Json& item, const char* key, const std::string& name)
+		{
+			const auto found = item.find(key);
+			if (found == item.end() || !found->is_string())
+				throw std::invalid_argument(name + "." + key + " must be a property");
+			return indexOf(g_properties, found->get<std::string>(), "property");
+		}
+
 		void requireObject(const Json& item, const std::string& name)
 		{
 			if (!item.is_object())
@@ -262,6 +289,13 @@ namespace gnubase::engine::midi
 					throw std::invalid_argument(name + ": type is either equal or unequal");
 				line.parameter1 = typeValue(item, "parameter1", name);
 			}
+			else if (line.target == LogicalTarget::Property)
+			{
+				if (line.condition != LogicalCondition::PropertyIsSet &&
+					line.condition != LogicalCondition::PropertyIsNotSet)
+					throw std::invalid_argument(name + ": a property is either set or not set");
+				line.parameter1 = propertyValue(item, "parameter1", name);
+			}
 			else
 			{
 				line.parameter1 = number(item, "parameter1", name);
@@ -269,6 +303,11 @@ namespace gnubase::engine::midi
 			}
 			if (line.condition == LogicalCondition::NoteIsEqualTo && line.target != LogicalTarget::Subtype)
 				throw std::invalid_argument(name + ": noteIsEqualTo is for the subtype only");
+			if ((line.condition == LogicalCondition::PropertyIsSet ||
+					line.condition == LogicalCondition::PropertyIsNotSet) &&
+				line.target != LogicalTarget::Property)
+				throw std::invalid_argument(
+					name + ": " + g_conditions[static_cast<size_t>(line.condition)] + " is for the property only");
 			if (needsTransport(line.condition) && line.target != LogicalTarget::Position)
 				throw std::invalid_argument(
 					name + ": " + g_conditions[static_cast<size_t>(line.condition)] + " is for the position only");
@@ -285,6 +324,8 @@ namespace gnubase::engine::midi
 			requireObject(item, name);
 			ActionLine action;
 			action.target = static_cast<LogicalTarget>(indexOf(g_targets, text(item, "target", name, ""), "target"));
+			if (action.target == LogicalTarget::Property)
+				throw std::invalid_argument(name + ": the property is for a filter only");
 			action.operation =
 				static_cast<LogicalOperation>(indexOf(g_operations, text(item, "operation", name, ""), "operation"));
 			const auto only =
@@ -332,6 +373,8 @@ namespace gnubase::engine::midi
 			Json p1 = line.parameter1;
 			if (line.target == LogicalTarget::Type)
 				p1 = g_types[static_cast<size_t>(line.parameter1)];
+			if (line.target == LogicalTarget::Property)
+				p1 = g_properties[static_cast<size_t>(line.parameter1)];
 			return {{"open", line.open}, {"target", g_targets[target]},
 				{"condition", g_conditions[static_cast<size_t>(line.condition)]}, {"parameter1", std::move(p1)},
 				{"parameter2", line.parameter2}, {"close", line.close},
@@ -847,7 +890,7 @@ namespace gnubase::engine::midi
 					throw std::invalid_argument(name + ": input transformers don't select");
 				if (makesNewPart(rules.function))
 					throw std::invalid_argument(name + ": input transformers don't copy or extract");
-				// Live events have no position or length.
+				// Live events are in no part: they have no position or length, and no property.
 				const auto timed = [](LogicalTarget target)
 				{ return target == LogicalTarget::Position || target == LogicalTarget::Length; };
 				if (std::any_of(rules.filters.begin(), rules.filters.end(),
@@ -855,6 +898,10 @@ namespace gnubase::engine::midi
 					std::any_of(rules.actions.begin(), rules.actions.end(),
 						[&timed](const ActionLine& line) { return timed(line.target); }))
 					throw std::invalid_argument(name + ": input transformers have no position or length");
+				const auto property = [](LogicalTarget target) { return target == LogicalTarget::Property; };
+				if (std::any_of(rules.filters.begin(), rules.filters.end(),
+						[&property](const FilterLine& line) { return property(line.target); }))
+					throw std::invalid_argument(name + ": input transformers have no properties");
 				module.rules = std::move(rules);
 			}
 		}

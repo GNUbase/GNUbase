@@ -66,6 +66,33 @@ namespace gnubase::engine::midi
 			return static_cast<Ticks>(std::llround(ticks * g_ticksPerLogicalTick));
 		}
 
+		// The properties the rules find in a part (reference manual p. 1411): an event of a muted part doesn't play, a
+		// note's own Mute mutes that one, and quantizing moved the event, or it has articulations and expression
+		// points of its own. Live input is in no part, so the input transformers have none of these.
+		LogicalProperties noteProperties(const Note& note, const MidiPart& part)
+		{
+			LogicalProperties properties = 0;
+			if (note.mute || part.mute)
+				properties |= propertyBit(LogicalProperty::IsMuted);
+			if (note.origin)
+				properties |= propertyBit(LogicalProperty::IsQuantized);
+			if (!note.articulations.empty())
+				properties |= propertyBit(LogicalProperty::HasArticulation);
+			if (!note.expressions.empty())
+				properties |= propertyBit(LogicalProperty::HasExpression);
+			return properties;
+		}
+
+		LogicalProperties controllerProperties(const Controller& controller, const MidiPart& part)
+		{
+			LogicalProperties properties = 0;
+			if (part.mute)
+				properties |= propertyBit(LogicalProperty::IsMuted);
+			if (controller.quantizeOrigin)
+				properties |= propertyBit(LogicalProperty::IsQuantized);
+			return properties;
+		}
+
 		LogicalEvent noteEvent(const Note& note, Ticks start)
 		{
 			LogicalEvent event;
@@ -340,7 +367,8 @@ namespace gnubase::engine::midi
 				++it;
 				continue;
 			}
-			const LogicalEvent original = noteEvent(note, start);
+			LogicalEvent original = noteEvent(note, start);
+			original.properties = noteProperties(note, part);
 			const bool isFound = found(original);
 			if (isFound)
 				result.notes.insert(note.id);
@@ -409,6 +437,7 @@ namespace gnubase::engine::midi
 				++it;
 				continue;
 			}
+			original.properties = controllerProperties(controller, part);
 			const bool isFound = found(original);
 			if (isFound)
 				result.controllers.insert(controller.id);

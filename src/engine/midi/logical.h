@@ -41,6 +41,28 @@ namespace gnubase::engine::midi
 	}
 	inline constexpr double g_logicalTicksPerQuarter = 480.0;
 
+	// The properties of an event that a Property line tests (reference manual p. 1411), which the engine sets where
+	// it reads an event out of a part and a line finds with Property is Set and Property is Not Set: the flags that
+	// decide whether and how an event plays (docs/features/midi-rules.md). An event that isn't in a part, which is live
+	// input, has none, so the input transformers have no such lines.
+	enum class LogicalProperty : uint8_t
+	{
+		IsMuted,         // it doesn't play: a note's Mute, or a part that is muted
+		IsQuantized,     // quantizing moved it
+		HasArticulation, // notes: it has an attribute of its track's articulation map
+		HasExpression,   // notes: it has note expression points (reference manual pp. 1313-1320)
+	};
+
+	inline constexpr size_t g_logicalProperties = 4;
+
+	// The properties of one event, as LogicalEvent::properties holds them.
+	using LogicalProperties = uint32_t;
+
+	constexpr LogicalProperties propertyBit(LogicalProperty property)
+	{
+		return LogicalProperties{1} << static_cast<unsigned>(property);
+	}
+
 	// An event as the rules see it. Subtype and main value: a note's pitch and velocity, poly pressure's pitch and
 	// pressure, a controller's number and value, a program change's program (main value unused), aftertouch's pressure
 	// (main value unused), pitch bend's least and most significant 7 bits and a registered or assignable controller's
@@ -52,8 +74,9 @@ namespace gnubase::engine::midi
 		int subtype = 0;
 		int mainValue = 0;
 		int secondaryValue = 0;
-		double position = 0.0; // project position in ticks of 480 to a quarter note; 0 for live input
-		double length = 0.0;   // notes, in those ticks
+		double position = 0.0;            // project position in ticks of 480 to a quarter note; 0 for live input
+		double length = 0.0;              // notes, in those ticks
+		LogicalProperties properties = 0; // propertyBit() for each property of the event
 	};
 
 	enum class LogicalTarget : uint8_t
@@ -65,6 +88,7 @@ namespace gnubase::engine::midi
 		Channel,
 		Type,
 		SecondaryValue,
+		Property, // its parameter 1 is a LogicalProperty, as the type target's is a LogicalType
 	};
 
 	enum class LogicalCondition : uint8_t
@@ -89,6 +113,9 @@ namespace gnubase::engine::midi
 		ExactlyMatchingCycle, // starts where the cycle starts
 		InsideSelectedMarker, // starts inside the cycle marker the command names
 		NoteIsEqualTo,        // the same pitch class as parameter 1, in any octave
+		// The property target's own (reference manual p. 1415): whether the event has the property parameter 1 names.
+		PropertyIsSet,
+		PropertyIsNotSet,
 	};
 
 	// Whether a condition needs the transport: the bar ranges, the cursor, the cycle, the track loop and the selected
