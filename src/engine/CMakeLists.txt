@@ -304,6 +304,7 @@ add_library(gnubase-engine STATIC
 	audio/downmix.cpp audio/downmix.h
 	audio/eqresponse.h
 	audio/exportqueue.cpp
+	audio/extensionpreview.cpp audio/extensionpreview.h
 	audio/externaleffects.cpp audio/externaleffects.h
 	audio/externalinstruments.cpp audio/externalinstruments.h
 	audio/fades.cpp audio/fades.h

@@ -789,9 +789,9 @@ namespace gnubase::app
 		void chooseEventExtension(const std::string& choice);
 		void chooseTrackExtension(uint64_t track, const std::string& choice);
 		// The Extension panel in the lower zone (ui::ExtensionPanel), and what it follows once per step: the selected
-		// audio event's extension, or else that of the selected track's first event.
+		// audio events that have the same extension, or else all those of the selected track.
 		std::shared_ptr<void> createExtensionPanel(Rml::Element& element);
-		std::optional<ui::Rect> desktopArea(Rml::Element& element);
+		std::optional<ui::EditorPlace> desktopArea(Rml::Element& element);
 		void showExtensionPanel();
 		// True while an editor lies over the panel, which has to follow the windows' order.
 		bool followExtensions();
@@ -1039,6 +1039,7 @@ namespace gnubase::app
 		std::map<ui::WindowId, std::unique_ptr<ui::MainMenu>> m_windowMenus;
 		Rml::ObserverPtr<Rml::Element> m_audioConnections;
 		Rml::ObserverPtr<Rml::Element> m_addBus;
+		Rml::ObserverPtr<Rml::Element> m_createMidiDevice;
 
 		Rml::ObserverPtr<Rml::Element> m_studioSetup; // the open studio setup dialog's document
 		uint64_t m_quickControlRemoteFocus = 0;       // the track last sent to quickControl.remoteFocus

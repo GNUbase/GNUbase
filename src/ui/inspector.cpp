@@ -2598,18 +2598,7 @@ namespace gnubase::ui
 				}
 				const Json bank = channel->value("bank", Json());
 				if (Rml::Element* program = element("select[control=program]"))
-				{
-					std::vector<bool> userData;
-					const widgets::Options patches = midipatches::options(m_devices, *channel, &m_strings, &userData);
-					widgets::fill(*program, patches, midipatches::value(*channel));
-					auto* list = dynamic_cast<Rml::ElementFormControlSelect*>(program);
-					for (int index = 0; list != nullptr && index < list->GetNumOptions() &&
-						static_cast<size_t>(index) < userData.size();
-						++index)
-						if (Rml::Element* option = list->GetOption(index); option != nullptr &&
-							userData[static_cast<size_t>(index)] && !option->HasAttribute("data-i18n-user"))
-							option->SetAttribute("data-i18n-user", "");
-				}
+					midipatches::show(*program, m_devices, *channel, m_strings);
 				if (Rml::Element* field = element("textdisplay[control=bank]"))
 					field->SetAttribute("value",
 						bank.is_number_integer() ? std::to_string(bank.get<int>() + 1) : m_strings.text("common.off"));
@@ -2626,7 +2615,12 @@ namespace gnubase::ui
 					widgets::markUserOptions(*select);
 					setDisabled(*select, frozen);
 				}
-				if (Rml::Element* select = element("select[control=program]"))
+				if (Rml::Element* select = element("select[control=program]");
+					select != nullptr && InstrumentChoices::external(*channel))
+				{
+					setDisabled(*select, !m_instruments.showPatches(*select, *channel, m_strings) || frozen);
+				}
+				else if (select != nullptr)
 				{
 					auto [programs, program] = m_instruments.programs(*channel);
 					programs.front().second = m_strings.text("instrumentPanel.noProgram");
@@ -4880,7 +4874,8 @@ namespace gnubase::ui
 				sendChannelChoice({{"bank", bank}});
 			return;
 		}
-		else if (name == "program" && track != nullptr && track->at("type") == "instrument")
+		else if (name == "program" && track != nullptr && track->at("type") == "instrument" &&
+			!InstrumentChoices::external(m_channel))
 		{
 			const auto program = event.GetParameter<Rml::String>("value", "none");
 			if (program == "none")

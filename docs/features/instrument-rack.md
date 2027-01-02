@@ -191,7 +191,10 @@ load the program before or after the one shown, wrapping around; from No Program
 static parameters, including defaults for parameters the program omits; edited values show No Program. Selecting that
 placeholder changes nothing. Programs apply to the selected A/B bank in one undo step and keep an inactive instrument
 inactive. The rack and open panel follow program loads, parameter edits and undo from other clients. Instruments without
-factory programs disable the selector. User sound presets are separate from these factory programs.
+factory programs disable the selector, except for external instruments: theirs has the values `off` and `program:bank`,
+Off and the patches of the instrument's MIDI device, and sends `channel.set` `program` and `bank`; it is disabled without
+an installed device ([external-hardware.md](external-hardware.md)). User sound presets are separate from these factory
+programs.
 
 A/B in either view switches between two parameter settings. B starts as a copy of A on the first switch. Parameter edits
 and factory programs affect the selected bank; switching restores the other bank's parameter values. Functions > Apply

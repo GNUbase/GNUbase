@@ -296,8 +296,11 @@ namespace gnubase::testplugins
 				}
 				block.frames = process.frames_count;
 				if (process.transport != nullptr)
+				{
 					block.position = std::llround(
 						static_cast<double>(process.transport->song_pos_seconds) / CLAP_SECTIME_FACTOR * m_sampleRate);
+					block.playing = (process.transport->flags & CLAP_TRANSPORT_IS_PLAYING) != 0;
+				}
 				block.events = &in;
 				block.outEvents = &out;
 				m_core->process(block);
