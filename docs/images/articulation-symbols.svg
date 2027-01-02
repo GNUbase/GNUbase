@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The 14 symbols an articulation shows in place of its name (#3381, reference manual p. 1277): the setup's list on
+     the left, each articulation's Display set to Symbol, and the Articulations lane on the right, whose labels and
+     collapsed group's row show them. The artwork is resources/icons/articulation-<id>.svg; this preview repeats its
+     paths, so that the picture needs no font or image of its own. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="620" viewBox="0 0 840 620" font-family="sans-serif" font-size="12">
+  <rect x="0" y="0" width="840" height="620" fill="#ffffff"/>
+  <text x="16" y="26" font-size="15" font-weight="bold" fill="#222222">Articulation symbols</text>
+  <text x="16" y="44" fill="#555555">Reference manual p. 1277: what an articulation shows in place of its name, in the setup (left) and on the lane (right).</text>
+  <rect x="16" y="60" width="380" height="544" fill="#f6f6f6" stroke="#bbbbbb"/>
+  <text x="28" y="82" font-weight="bold" fill="#222222">The setup: Articulations</text>
+  <text x="28" y="104" fill="#555555">Name</text><text x="228" y="104" fill="#555555">Display</text><text x="308" y="104" fill="#555555">Symbol</text>
+  <rect x="24" y="104" width="364" height="30" fill="#ffffff" stroke="#dddddd"/>
+  <text x="32" y="125" fill="#222222">Staccato</text>
+  <text x="228" y="125" fill="#555555">Symbol</text>
+  <g transform="translate(304,108)"><circle cx="12" cy="12" r="2.5" fill="#222222"/></g>
+  <rect x="24" y="138" width="364" height="30" fill="#ffffff" stroke="#dddddd"/>
+  <text x="32" y="159" fill="#222222">Staccatissimo</text>
+  <text x="228" y="159" fill="#555555">Symbol</text>
+  <g transform="translate(304,142)"><path d="M8 6h8l-4 9z" fill="#222222"/></g>
+  <rect x="24" y="172" width="364" height="30" fill="#ffffff" stroke="#dddddd"/>
+  <text x="32" y="193" fill="#222222">Accent</text>
+  <text x="228" y="193" fill="#555555">Symbol</text>
+  <g transform="translate(304,176)"><path d="M8 5l10 7-10 7" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <rect x="24" y="206" width="364" height="30" fill="#ffffff" stroke="#dddddd"/>
+  <text x="32" y="227" fill="#222222">Marcato</text>
+  <text x="228" y="227" fill="#555555">Symbol</text>
+  <g transform="translate(304,210)"><path d="M6 16l6-10 6 10" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <rect x="24" y="240" width="364" height="30" fill="#ffffff" stroke="#dddddd"/>
+  <text x="32" y="261" fill="#222222">Tenuto</text>
+  <text x="228" y="261" fill="#555555">Symbol</text>
+  <g transform="translate(304,244)"><path d="M6 12h12" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round"/></g>
+  <rect x="24" y="274" width="364" height="30" fill="#ffffff" stroke="#dddddd"/>
+  <text x="32" y="295" fill="#222222">Fermata</text>
+  <text x="228" y="295" fill="#555555">Symbol</text>
+  <g transform="translate(304,278)"><path d="M4 17a8 8 0 0 1 16 0" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="12.5" r="1.5" fill="#222222"/></g>
+  <rect x="24" y="308" width="364" height="30" fill="#ffffff" stroke="#dddddd"/>
+  <text x="32" y="329" fill="#222222">Trill</text>
+  <text x="228" y="329" fill="#555555">Symbol</text>
+  <g transform="translate(304,312)"><path d="M9 5v11M6.5 8h5M14 16V9m0 1.5c0-1.5 2-2.5 3.5-1.5" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <rect x="24" y="342" width="364" height="30" fill="#ffffff" stroke="#dddddd"/>
+  <text x="32" y="363" fill="#222222">Mordent</text>
+  <text x="228" y="363" fill="#555555">Symbol</text>
+  <g transform="translate(304,346)"><path d="M5 16l3.5-8 3.5 8 3.5-8M12 4v16" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <rect x="24" y="376" width="364" height="30" fill="#ffffff" stroke="#dddddd"/>
+  <text x="32" y="397" fill="#222222">Turn</text>
+  <text x="228" y="397" fill="#555555">Symbol</text>
+  <g transform="translate(304,380)"><path d="M5 15c2-7 5-7 7 0s5 7 7 0" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <rect x="24" y="410" width="364" height="30" fill="#ffffff" stroke="#dddddd"/>
+  <text x="32" y="431" fill="#222222">Glissando</text>
+  <text x="228" y="431" fill="#555555">Symbol</text>
+  <g transform="translate(304,414)"><path d="M4 20L20 4" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round"/></g>
+  <rect x="24" y="444" width="364" height="30" fill="#ffffff" stroke="#dddddd"/>
+  <text x="32" y="465" fill="#222222">Down-bow</text>
+  <text x="228" y="465" fill="#555555">Symbol</text>
+  <g transform="translate(304,448)"><path d="M5 17v-5h14v5" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <rect x="24" y="478" width="364" height="30" fill="#ffffff" stroke="#dddddd"/>
+  <text x="32" y="499" fill="#222222">Up-bow</text>
+  <text x="228" y="499" fill="#555555">Symbol</text>
+  <g transform="translate(304,482)"><path d="M5 7l7 9 7-9" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <rect x="24" y="512" width="364" height="30" fill="#ffffff" stroke="#dddddd"/>
+  <text x="32" y="533" fill="#222222">Harmonic</text>
+  <text x="228" y="533" fill="#555555">Symbol</text>
+  <g transform="translate(304,516)"><circle cx="12" cy="12" r="3.5" fill="none" stroke="#222222" stroke-width="2"/></g>
+  <rect x="24" y="546" width="364" height="30" fill="#ffffff" stroke="#dddddd"/>
+  <text x="32" y="567" fill="#222222">Stopped</text>
+  <text x="228" y="567" fill="#555555">Symbol</text>
+  <g transform="translate(304,550)"><path d="M12 6v12M6 12h12" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round"/></g>
+  <rect x="412" y="60" width="412" height="544" fill="#f6f6f6" stroke="#bbbbbb"/>
+  <text x="424" y="82" font-weight="bold" fill="#222222">The Articulations lane</text>
+  <text x="424" y="104" fill="#555555">What each row shows in place of its name, its name as the tooltip.</text>
+  <text x="424" y="138" fill="#222222">Technique</text>
+  <rect x="500" y="125" width="70" height="18" fill="#e6ecf6" stroke="#9fb0cc"/>
+  <g transform="translate(525,124)"><circle cx="12" cy="12" r="2.5" fill="#222222"/></g>
+  <rect x="578" y="125" width="70" height="18" fill="#e6ecf6" stroke="#9fb0cc"/>
+  <g transform="translate(603,124)"><path d="M8 5l10 7-10 7" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <rect x="656" y="125" width="70" height="18" fill="#e6ecf6" stroke="#9fb0cc"/>
+  <g transform="translate(681,124)"><path d="M6 16l6-10 6 10" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <rect x="734" y="125" width="70" height="18" fill="#e6ecf6" stroke="#9fb0cc"/>
+  <g transform="translate(759,124)"><path d="M6 12h12" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round"/></g>
+  <text x="424" y="172" fill="#222222">Length</text>
+  <rect x="500" y="159" width="70" height="18" fill="#e6ecf6" stroke="#9fb0cc"/>
+  <g transform="translate(525,158)"><path d="M8 6h8l-4 9z" fill="#222222"/></g>
+  <rect x="578" y="159" width="70" height="18" fill="#e6ecf6" stroke="#9fb0cc"/>
+  <g transform="translate(603,158)"><path d="M4 17a8 8 0 0 1 16 0" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="12.5" r="1.5" fill="#222222"/></g>
+  <rect x="656" y="159" width="70" height="18" fill="#e6ecf6" stroke="#9fb0cc"/>
+  <g transform="translate(681,158)"><path d="M9 5v11M6.5 8h5M14 16V9m0 1.5c0-1.5 2-2.5 3.5-1.5" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <rect x="734" y="159" width="70" height="18" fill="#e6ecf6" stroke="#9fb0cc"/>
+  <g transform="translate(759,158)"><path d="M5 16l3.5-8 3.5 8 3.5-8M12 4v16" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <text x="424" y="206" fill="#222222">Bowing</text>
+  <rect x="500" y="193" width="70" height="18" fill="#e6ecf6" stroke="#9fb0cc"/>
+  <g transform="translate(525,192)"><path d="M5 17v-5h14v5" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <rect x="578" y="193" width="70" height="18" fill="#e6ecf6" stroke="#9fb0cc"/>
+  <g transform="translate(603,192)"><path d="M5 7l7 9 7-9" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <rect x="656" y="193" width="70" height="18" fill="#e6ecf6" stroke="#9fb0cc"/>
+  <g transform="translate(681,192)"><path d="M4 20L20 4" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round"/></g>
+  <text x="424" y="240" fill="#222222">Strings</text>
+  <rect x="500" y="227" width="70" height="18" fill="#e6ecf6" stroke="#9fb0cc"/>
+  <g transform="translate(525,226)"><circle cx="12" cy="12" r="3.5" fill="none" stroke="#222222" stroke-width="2"/></g>
+  <rect x="578" y="227" width="70" height="18" fill="#e6ecf6" stroke="#9fb0cc"/>
+  <g transform="translate(603,226)"><path d="M12 6v12M6 12h12" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round"/></g>
+  <rect x="656" y="227" width="70" height="18" fill="#e6ecf6" stroke="#9fb0cc"/>
+  <g transform="translate(681,226)"><path d="M5 15c2-7 5-7 7 0s5 7 7 0" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <text x="424" y="290" fill="#555555">A collapsed group's row shows its articulations' symbols, 12 dp high:</text>
+  <rect x="416" y="300" width="404" height="20" fill="#ffffff" stroke="#9fb0cc"/>
+  <g transform="translate(420,300)"><circle cx="12" cy="12" r="2.5" fill="#222222"/></g>
+  <g transform="translate(442,300)"><path d="M6 16l6-10 6 10" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g transform="translate(464,300)"><path d="M4 17a8 8 0 0 1 16 0" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="12.5" r="1.5" fill="#222222"/></g>
+  <g transform="translate(486,300)"><path d="M9 5v11M6.5 8h5M14 16V9m0 1.5c0-1.5 2-2.5 3.5-1.5" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g transform="translate(508,300)"><path d="M5 16l3.5-8 3.5 8 3.5-8M12 4v16" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g transform="translate(530,300)"><path d="M5 15c2-7 5-7 7 0s5 7 7 0" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g transform="translate(552,300)"><path d="M8 5l10 7-10 7" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g transform="translate(574,300)"><path d="M6 12h12" fill="none" stroke="#222222" stroke-width="2" stroke-linecap="round"/></g>
+  <text x="424" y="348" fill="#555555">The sound slots lane above them, each slot in its color.</text>
+  <rect x="416" y="356" width="180" height="18" fill="#2040a0"/>
+  <rect x="416" y="376" width="260" height="18" fill="#c04020"/>
+  <rect x="416" y="396" width="120" height="18" fill="#e0e0e0" stroke="#bbbbbb"/>
+  <text x="16" y="616" fill="#777777">The artwork is resources/icons/articulation-*.svg (docs/features/articulation-maps.md).</text>
+</svg>

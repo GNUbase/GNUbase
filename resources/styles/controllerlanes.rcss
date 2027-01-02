@@ -494,6 +494,16 @@ menuitem.has-events > svg.lane-events
 	height: 14dp;
 }
 
+/* What an articulation shows in place of its name in a collapsed group's row (#1580, p. 1287): its items are 12 dp
+   high, so the symbol is too, not the 16 dp that icons have. The arrow that opens a direction's event pop-up menu
+   (p. 1290) keeps its own size. */
+.articulation-row svg.icon:not(.articulation-menu-arrow)
+{
+	width: 12dp;
+	height: 12dp;
+	vertical-align: 0;
+}
+
 .sound-slot, .articulation-item
 {
 	position: absolute;

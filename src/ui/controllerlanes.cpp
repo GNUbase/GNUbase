@@ -3217,8 +3217,13 @@ namespace gnubase::ui
 			const Json& articulation = articulations.at(row);
 			const std::string name = articulation.at("name").get<std::string>();
 			const bool direction = articulation.at("type") == "direction";
-			// The row's label shows what the articulation shows in place of its name (#3381, p. 1276).
-			const std::string end = (named ? ui::shownArticulation(articulation) : std::string()) + "</div>";
+			// The item in a collapsed group's row shows what the articulation shows in place of its name (#3381,
+			// p. 1276), which stays the tooltip where a symbol or a text stands for it, its only name there.
+			const std::string end =
+				(named ? R"(<span title=")" + Rml::StringUtilities::EncodeRml(name) + R"(" data-i18n-user="">)" +
+					 ui::shownArticulation(articulation) + "</span>"
+					   : std::string()) +
+				"</div>";
 			for (const Part& part : m_parts)
 			{
 				if (part.map != map->at("id"))
