@@ -75,6 +75,13 @@ namespace
 			app.shell().step(std::chrono::milliseconds(0));
 		}
 
+		// A double click at a point in the main window's pixels, as on a list's scroll bar or its empty space.
+		void doubleClick(const ui::Point at)
+		{
+			app.ui().click(std::nullopt, {"", 0, at}, ui::MouseButton::Left, 2, {});
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+
 		void write(const std::string& selector, const std::string& value)
 		{
 			click(selector);
@@ -387,6 +394,41 @@ TEST_CASE("a double click on a preset takes it as OK, and one on a folder does n
 	f.doubleClick(Fixture::rowOf("preset:Transform/Octave up"));
 	CHECK(f.app.waitUntil([&] { return f.elements("#preset-browser").empty(); }));
 	CHECK(f.app.waitUntil([&] { return f.pitches() == std::vector<int>{72, 76, 79}; }));
+}
+
+// The list view scrolls itself, so a double click on its scroll bar or in the space below its rows reaches its
+// ondblclick too: it takes no preset, and the browser stays as it is with the preset chosen before.
+TEST_CASE("a double click in the tree's empty space takes no preset", "[ui]")
+{
+	Fixture f;
+	f.display.select({f.part});
+
+	f.open("midi-menu", "midi.ruleEditor", "#rule-editor");
+	f.click("#rule-editor-preset");
+	REQUIRE(f.app.waitUntil([&] { return f.shown("#preset-browser"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.expand();
+	REQUIRE(f.app.waitUntil([&] { return f.offers("preset:Transform/Octave up"); }));
+	f.click(Fixture::rowOf("preset:Transform/Octave up"));
+	REQUIRE(f.app.waitUntil([&] { return !f.hasAttribute("#preset-browser-ok", "disabled"); }));
+
+	// Collapse All leaves the root alone, so that the space below it is empty.
+	f.click("#preset-browser-collapse");
+	REQUIRE(f.app.waitUntil([&] { return !f.offers("preset:Transform/Octave up"); }));
+	const Json root = f.elements(Fixture::rowOf("root:factory")).at(0).at("box");
+	const Json tree = f.elements("#preset-browser-tree").at(0).at("box");
+	const double below = root.at("y").get<double>() + root.at("height").get<double>() + 8;
+	REQUIRE(below + 8 < tree.at("y").get<double>() + tree.at("height").get<double>());
+	f.doubleClick(ui::Point{
+		static_cast<int>(root.at("x").get<double>() + (root.at("width").get<double>() / 2)), static_cast<int>(below)});
+	CHECK(f.shown("#preset-browser"));
+	CHECK(f.text("#rule-editor-preset") == "No Preset");
+	CHECK(f.pitches() == std::vector<int>{60, 64, 67});
+
+	// OK still takes the preset that was chosen before.
+	f.click("#preset-browser-ok");
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#preset-browser").empty(); }));
+	CHECK(f.text("#rule-editor-preset") == "Transform/Octave up");
 }
 
 TEST_CASE("MIDI > Apply Rule Preset and Project > Apply Project Rule Preset run the preset picked", "[ui]")

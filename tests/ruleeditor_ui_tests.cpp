@@ -249,7 +249,7 @@ TEST_CASE("the project rule editor has no untranslated text in pseudo mode", "[u
 	f.choose("#rule-editor-filter-1-target", 6); // property
 	f.audit("#rule-editor");
 	f.choose("#rule-editor-action-1-target", 2);     // track operation
-	f.choose("#rule-editor-action-1-operation", 21); // time domain
+	f.choose("#rule-editor-action-1-operation", 22); // time domain
 	f.audit("#rule-editor");
 
 	f.preset("Deselect/All");

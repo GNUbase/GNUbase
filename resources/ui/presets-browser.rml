@@ -269,13 +269,24 @@
 			browser.choose(document, row ~= nil and row.kind == "preset" and row.preset or nil)
 		end
 
-		-- A double click on a preset is OK: the dialog that asked for it takes it, or, in the mode that applies,
-		-- it runs. A double click on a folder leaves the tree as the two clicks left it.
-		function browser.activate(document)
-			browser.select(document)
-			if browser.chosen ~= nil then
-				browser.accept(document)
+		-- The row an element belongs to, by its value, or nil: the list item itself or the text in it, but not the
+		-- list's scroll bar or the space below its rows, which the list sends a double click from too.
+		local function rowAt(element)
+			while element ~= nil and element.tag_name ~= "listitem" do
+				element = element.parent_node
 			end
+			return element ~= nil and browser.rows[tostring(element:GetAttribute("value") or "")] or nil
+		end
+
+		-- A double click on a preset is OK: the dialog that asked for it takes it, or, in the mode that applies,
+		-- it runs. A double click anywhere else in the list, on a folder too, leaves the tree as the clicks left it.
+		function browser.activate(document, event)
+			local row = event ~= nil and rowAt(event.target_element) or nil
+			if row == nil or row.kind ~= "preset" then
+				return
+			end
+			browser.choose(document, row.preset)
+			browser.accept(document)
 		end
 
 		-- Show User Presets Location (reference manual p. 1394): the folder of the file that holds the user's presets.
@@ -374,7 +385,7 @@
 		</div>
 		<listview id="preset-browser-tree" onchange="PresetBrowser.select(document)"
 			ontoggle="PresetBrowser.toggle(document, event)"
-			ondblclick="PresetBrowser.activate(document)"/>
+			ondblclick="PresetBrowser.activate(document, event)"/>
 		<div class="row buttons">
 			<span id="preset-browser-message"/>
 			<button id="preset-browser-location" onclick="PresetBrowser.showLocation(document)"
