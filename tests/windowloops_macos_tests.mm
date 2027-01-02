@@ -308,5 +308,22 @@ TEST_CASE("the plugin hosts hear when every window of GNUbase's is minimized on 
 	CHECK(hears(true));
 	windows.destroyWindow(second);
 	CHECK(hears(false));
+	// They hear of a window that shows, too, which may be the first one on its space.
+	const auto posted = [token]
+	{
+		int posts = 0;
+		return notify_check(token, &posts) == NOTIFY_STATUS_OK && posts != 0;
+	};
+	const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
+	while (windows.nextEvent(std::chrono::milliseconds(10)) && std::chrono::steady_clock::now() < deadline)
+		; // what the last ones left
+	static_cast<void>(posted());
+	const ui::WindowId third = windows.createWindow(spec);
+	bool heard = false;
+	while (!(heard = posted()) && std::chrono::steady_clock::now() < deadline)
+		static_cast<void>(windows.nextEvent(std::chrono::milliseconds(10)));
+	CHECK(heard);
+	CHECK(hears(false));
+	windows.destroyWindow(third);
 	notify_cancel(token);
 }

@@ -6,6 +6,7 @@
 #include "ui/collectionmenu.h"
 #include "ui/instrumentchoices.h"
 #include "ui/localization.h"
+#include "ui/midipatches.h"
 #include "ui/stringtable.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
@@ -99,7 +100,13 @@ namespace gnubase::ui
 		  m_addRack(std::move(addRack)), m_editInstrument(std::move(editInstrument)),
 		  m_selectTrack(std::move(selectTrack)), m_freezeInstrument(std::move(freezeInstrument)),
 		  m_presetInstrument(std::move(presetInstrument)), m_stepOwner(binding.stepOwner("instrument rack")),
-		  m_problems(binding, strings, [this] { show(); }), m_choices(binding, [this] { fillSelector(); })
+		  m_problems(binding, strings, [this] { show(); }),
+		  m_choices(binding,
+			  [this]
+			  {
+				  fillSelector();
+				  updatePrograms(); // an external instrument's patches
+			  })
 	{
 		const auto text = [this](const char* id) { return localizedText(m_strings, id); };
 		element.SetInnerRML(R"(<div id="instrument-rack" class="instrument-rack" contextmenu="instrument-rack-menu">)"
@@ -179,7 +186,9 @@ namespace gnubase::ui
 							Json before;
 							const Json* channel = takeChannel(m_project, step, &before);
 							programs = programs || channel == nullptr ||
-								before.at("instrumentParameters") != channel->at("instrumentParameters");
+								before.at("instrumentParameters") != channel->at("instrumentParameters") ||
+								before.at("program") != channel->at("program") ||
+								before.at("bank") != channel->at("bank"); // an external instrument's patch
 							instruments = instruments || channel == nullptr ||
 								before.at("instrument") != channel->at("instrument") ||
 								before.at("instrumentActive") != channel->at("instrumentActive") ||
@@ -674,10 +683,16 @@ namespace gnubase::ui
 				m_view->QuerySelector("#instrument-" + entry.at("track").dump() + " .instrument-program");
 			if (control == nullptr)
 				continue;
+			const auto channel = channels.find(entry.at("channel").get<uint64_t>());
+			if (channel != channels.end() && InstrumentChoices::external(*channel->second))
+			{
+				setEnabled(*control,
+					m_choices.showPatches(*control, *channel->second, m_strings) && !entry.at("frozen").get<bool>());
+				continue;
+			}
 			widgets::Options choices = {{"", m_strings.text("instrumentPanel.noProgram")}};
 			std::string selected;
 			const auto processor = m_processorInfo.find(entry.at("instrument").get<std::string>());
-			const auto channel = channels.find(entry.at("channel").get<uint64_t>());
 			if (processor != m_processorInfo.end() && channel != channels.end())
 			{
 				for (const Json& program : processor->second.at("programs"))
@@ -1166,14 +1181,25 @@ namespace gnubase::ui
 			}
 			if (select != nullptr && select->IsClassSet("instrument-program"))
 			{
-				if (!select->GetValue().empty())
-					m_binding.send("instrument.loadProgram",
-						{{"channel", select->GetAttribute<uint64_t>("channel", 0)}, {"program", select->GetValue()}},
+				const auto id = select->GetAttribute<uint64_t>("channel", 0);
+				std::string command = "instrument.loadProgram";
+				Json parameters = select->GetValue().empty() ? Json() : Json{{"program", select->GetValue()}};
+				for (const Json& channel : m_project.at("channels"))
+					if (channel.at("id") == id && InstrumentChoices::external(channel))
+					{
+						command = "channel.set";
+						parameters = midipatches::choose(channel, select->GetValue());
+					}
+				if (!parameters.is_null())
+				{
+					parameters["channel"] = id;
+					m_binding.send(command, parameters,
 						[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 						{
 							if (!alive.expired())
 								message(result.error);
 						});
+				}
 				return;
 			}
 			return;

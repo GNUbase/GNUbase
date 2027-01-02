@@ -1,0 +1,98 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Create Device (#1867, docs/features/external-hardware.md, reference manual pp. 38, 46): installs a MIDI device with
+     the output it is connected to, for the external effect or instrument that the document's attribute effect or
+     instrument names, or for the one that Add External Effect or Add External Instrument (AddBus) sets up.
+     gnubase.ui.createMidiDevice opens it. -->
+<rml>
+<head>
+	<title>Create MIDI Device</title>
+	<style>
+		#create-midi-device
+		{
+			width: 420dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			column-gap: 6dp;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.row > span
+		{
+			width: 110dp;
+		}
+
+		.row select, .row input.text, #create-midi-device-message
+		{
+			flex: 1;
+			min-width: 0dp;
+		}
+	</style>
+	<script>
+		CreateMidiDevice = {}
+		local dialog = CreateMidiDevice
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		function dialog.load(document)
+			local options = {'<option value="" selected>' ..
+				escape(gnubase.ui.translate{id="midiDevices.notConnected"}) .. '</option>'}
+			for _, port in ipairs(gnubase.midi.ports().ports) do
+				if not port.input and port.visible ~= false and port.present ~= false then
+					options[#options + 1] = '<option value="' .. escape(port.backend .. "/out/" .. port.id) ..
+						'" data-i18n-user="">' .. escape(port.showAs or port.name) .. '</option>'
+				end
+			end
+			document:GetElementById("new-device-output").inner_rml = table.concat(options)
+			local target = document:GetAttribute("effect") or document:GetAttribute("instrument")
+			if target then document:GetElementById("new-device-name"):SetAttribute("value", tostring(target)) end
+		end
+
+		function dialog.create(document)
+			local function value(id) return tostring(document:GetElementById(id):GetAttribute("value") or "") end
+			local effect, instrument = document:GetAttribute("effect"), document:GetAttribute("instrument")
+			local name, installed = value("new-device-name"), false
+			local ok, problem = pcall(function()
+				local device = gnubase.midiDevice.install{name = name, template = value("new-device-template")}.device
+				installed = true
+				if value("new-device-output") ~= "" then
+					gnubase.midiDevice.set{name = name, banks = device.banks, output = value("new-device-output")}
+				end
+				if effect then gnubase.externalEffect.set{name = tostring(effect), midiDevice = name}
+				elseif instrument then gnubase.externalInstrument.set{name = tostring(instrument), midiDevice = name}
+				else AddBus.showDevices(name) end
+			end)
+			if ok then return document:Close() end
+			document:GetElementById("create-midi-device-message").inner_rml = escape(problem)
+			-- The device is there, but what it was for is gone: it can't be created twice.
+			if installed then document:GetElementById("new-device-create"):SetAttribute("disabled", "") end
+		end
+	</script>
+</head>
+<body data-i18n-help="help.dialog.createMidiDevice" onshow="CreateMidiDevice.load(document)"
+	data-i18n-document-title="midiDevices.createTitle">
+	<dialog id="create-midi-device">
+		<div class="dialog-titlebar" data-i18n="midiDevices.createTitle"/>
+		<div class="row"><span data-i18n="common.name"/><input type="text" class="text" id="new-device-name"
+			data-i18n-title="midiDevices.deviceName"/></div>
+		<div class="row"><span data-i18n="midiDevices.device"/>
+			<select id="new-device-template" data-i18n-title="midiDevices.device">
+				<option value="empty" selected data-i18n="midiDevices.defineNew"/>
+				<option value="gm" data-i18n="midiDevices.gmDevice"/>
+			</select></div>
+		<div class="row"><span data-i18n="midiDevices.output"/>
+			<select id="new-device-output" data-i18n-title="midiDevices.outputRouting"/></div>
+		<div class="row">
+			<div id="create-midi-device-message"/>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button id="new-device-create" class="primary" onclick="CreateMidiDevice.create(document)"
+				data-i18n="common.create"/>
+		</div>
+	</dialog>
+</body>
+</rml>

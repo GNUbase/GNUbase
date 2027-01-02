@@ -480,6 +480,7 @@ namespace gnubase::app
 		// and closes with it. Its window grows for a menu that opens in it, and gets its bounds back afterwards.
 		struct PluginEditorHeader
 		{
+			std::string name; // the plugin's
 			bool floating = false;
 			bool shown = true;
 			std::optional<ui::Rect> frame;  // the frame window's outer rectangle
@@ -796,6 +797,8 @@ namespace gnubase::app
 		void showExtensionPanel();
 		// True while an editor lies over the panel, which has to follow the windows' order.
 		bool followExtensions();
+		// After a click into the editor there: brings its window to the front if the click doesn't.
+		void raiseExtension();
 		ui::SelectedExtension selectedExtension(const std::vector<uint64_t>& events) const;
 		// After a drag took events from a track with an extension to one without: asks whether to bounce them (p. 707).
 		void leftExtension(std::vector<uint64_t> events);
@@ -1021,6 +1024,7 @@ namespace gnubase::app
 		ui::Subscription m_pluginEditorHidden;        // plugin.editorHidden
 		ui::Subscription m_pluginEditorFrame;         // plugin.editorFrame
 		ui::Subscription m_pluginEditorPressed;       // plugin.editorPressed
+		ui::Subscription m_extensionEditorPressed;    // extension.editorPressed
 		ui::Subscription m_pluginEditorKey;           // plugin.editorKey
 		ui::Subscription m_editInstrumentJobFinished; // job.finished of the edits editInstrument started
 		ui::Subscription m_audioChangedEvent;         // audio.changed
@@ -1037,6 +1041,7 @@ namespace gnubase::app
 		std::map<ui::WindowId, std::unique_ptr<ui::MainMenu>> m_windowMenus;
 		Rml::ObserverPtr<Rml::Element> m_audioConnections;
 		Rml::ObserverPtr<Rml::Element> m_addBus;
+		Rml::ObserverPtr<Rml::Element> m_createMidiDevice;
 
 		Rml::ObserverPtr<Rml::Element> m_studioSetup; // the open studio setup dialog's document
 		uint64_t m_quickControlRemoteFocus = 0;       // the track last sent to quickControl.remoteFocus

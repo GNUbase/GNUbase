@@ -3,6 +3,8 @@
 
 #include "ui/stringtable.h"
 
+#include <RmlUi/Core/Elements/ElementFormControlSelect.h>
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -75,6 +77,19 @@ namespace gnubase::ui::midipatches
 				false);
 		}
 		return options;
+	}
+
+	void show(Rml::Element& select, const Json& devices, const Json& channel, const StringTable& strings)
+	{
+		std::vector<bool> userData;
+		const widgets::Options choices = options(devices, channel, &strings, &userData);
+		widgets::fill(select, choices, value(channel));
+		auto* list = dynamic_cast<Rml::ElementFormControlSelect*>(&select);
+		for (int index = 0;
+			list != nullptr && index < list->GetNumOptions() && static_cast<size_t>(index) < userData.size(); ++index)
+			if (Rml::Element* option = list->GetOption(index);
+				option != nullptr && userData[static_cast<size_t>(index)] && !option->HasAttribute("data-i18n-user"))
+				option->SetAttribute("data-i18n-user", "");
 	}
 
 	Json choose(const Json& channel, const std::string& value)

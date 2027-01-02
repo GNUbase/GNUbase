@@ -702,6 +702,67 @@ TEST_CASE("the track list's Programs on an instrument track chooses one of its i
 	CHECK(app.waitUntil([&] { return programs() == std::vector<std::string>{"No Program"}; }));
 }
 
+TEST_CASE("an external instrument's track chooses the patches of its MIDI device", "[ui]")
+{
+	// External instruments (#1867, docs/features/external-hardware.md): the programs of the inspector and the track
+	// list are those of the MIDI device associated with the instrument, as on a MIDI track that plays to the device.
+	test::UiApp app{{1200, 600}};
+	app.call("midiDevice.install", {{"name", "Sound Module"}, {"template", "gm"}});
+	app.call("externalInstrument.add", {{"name", "Module"}});
+	app.call("settings.set", {{"key", "ui.trackControls"}, {"value", {{"instrument", {"mute", "solo", "program"}}}}});
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	app.appUi().docking().open("inspector");
+	app.shell().step(std::chrono::milliseconds(0));
+	const Json added = app.call("track.add", {{"type", "instrument"}});
+	const Json id = added.at("channel").at("id");
+	app.call("channel.set", {{"channel", id}, {"instrument", "externalInstrument:Module"}});
+	REQUIRE(app.waitUntil([&] { return display.project().at("tracks").size() == 1; }));
+	app.appUi().trackList()->select({added.at("track").at("id").get<uint64_t>()});
+	const std::string inspector = ".inspector select[control=program]";
+	const std::string list = ".track-list select[control=program]";
+	const auto both = [&](const std::string& text)
+	{
+		return app.waitUntil(
+			[&]
+			{
+				return elements(app, inspector).size() == 1 && elements(app, list).size() == 1 &&
+					selected(app, inspector) == text && selected(app, list) == text;
+			});
+	};
+	const auto disabled = [&](const std::string& select)
+	{ return elements(app, select)[0].at("attributes").contains("disabled"); };
+
+	// Without a MIDI device there is nothing to choose.
+	REQUIRE(both("Off"));
+	CHECK(app.waitUntil([&] { return disabled(inspector) && disabled(list); }));
+	CHECK(test::selectOptions(app, inspector).size() == 1);
+
+	// The device's patches, once the instrument has it, in both.
+	app.call("externalInstrument.set", {{"name", "Module"}, {"midiDevice", "Sound Module"}});
+	REQUIRE(app.waitUntil([&] { return !disabled(inspector) && !disabled(list); }));
+	CHECK(test::selectOptions(app, inspector).size() == 129);
+	choose(app, inspector, 1);
+	REQUIRE(app.waitUntil([&] { return channel(app).at("program") == 0; }));
+	CHECK(channel(app).at("bank").is_null());
+	REQUIRE(both("Piano / Acoustic Grand Piano"));
+	choose(app, list, 4);
+	REQUIRE(app.waitUntil([&] { return channel(app).at("program") == 4; }));
+	REQUIRE(both("Piano / Electric Piano 1"));
+
+	// A device that goes leaves the track's patch, by its number.
+	app.call("midiDevice.remove", {{"name", "Sound Module"}});
+	REQUIRE(both("Program 5"));
+	CHECK(app.waitUntil([&] { return disabled(inspector) && disabled(list); }));
+
+	// Another instrument has programs of its own again.
+	app.call("channel.set", {{"channel", id}, {"instrument", "testSynth"}});
+	REQUIRE(both("No Program"));
+	CHECK(app.waitUntil([&] { return !disabled(inspector) && !disabled(list); }));
+	choose(app, inspector, 2);
+	CHECK(both("Pad"));
+}
+
 TEST_CASE("the track list's program selector lists the patches of a device installed before the project opens", "[ui]")
 {
 	// midi.devices is a user setting that stays from one session to the next, so the devices are usually there before
