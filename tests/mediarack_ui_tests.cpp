@@ -269,13 +269,9 @@ namespace
 				});
 		}
 
-		// A point inside the element's box near its top left corner, in the main window. An element that its scrolling
-		// containers hide is scrolled into view first, as a user's mouse would: the inspector's sections are taller than
-		// the window, so the Inserts section sits below the fold, where its corner is over the transport bar and a drop
-		// there is no insert (#187).
+		// A point inside the element's box near its top left corner, in the main window.
 		ui::Point pointIn(const std::string& selector, std::optional<ui::WindowId> window = std::nullopt)
 		{
-			app.ui().move(window, {selector, 0, std::nullopt}, {}); // scrolls the element into view
 			const Json found = elements(selector, window);
 			REQUIRE(!found.empty());
 			const Json box = found.front().at("box");
@@ -285,6 +281,15 @@ namespace
 		void dropAt(const std::string& name, const ui::Target& to)
 		{
 			app.ui().drag(std::nullopt, {row(name), 0, std::nullopt}, to);
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		// Drops a row of the rack onto an element, which a drop's end is scrolled into view first as a user's mouse
+		// would: the inspector's sections are taller than the window, so the Inserts section sits below the fold, where
+		// the corner of its box is over the transport bar and a drop there is no insert (#187).
+		void dropOnto(const std::string& name, const std::string& selector)
+		{
+			app.ui().drag(std::nullopt, {row(name), 0, std::nullopt}, {selector, 0, std::nullopt});
 			app.shell().step(std::chrono::milliseconds(0));
 		}
 
@@ -2330,13 +2335,13 @@ TEST_CASE("instruments, effects and presets drop onto the inspector", "[ui]")
 	const std::string instrumentName = f.rows().front();
 	const std::string instrument = f.pluginId("instrument", instrumentName);
 	REQUIRE(!instrument.empty());
-	f.dropAt(instrumentName, {"", 0, f.pointIn(".inspector .inspector-header")});
+	f.dropOnto(instrumentName, ".inspector .inspector-header");
 	REQUIRE(f.app.waitUntil([&] { return f.channelValues(synth).at("instrument") == instrument; }));
 	CHECK(f.project().at("tracks").size() == 2);
 	// On an audio track's inspector an instrument changes nothing.
 	f.selectTrack(audio);
 	REQUIRE(f.inspectorShows(audio));
-	f.dropAt(instrumentName, {"", 0, f.pointIn(".inspector .inspector-header")});
+	f.dropOnto(instrumentName, ".inspector .inspector-header");
 	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().binding().waiting() == 0; }));
 	CHECK(f.project().at("tracks").size() == 2);
 
@@ -2355,10 +2360,10 @@ TEST_CASE("instruments, effects and presets drop onto the inspector", "[ui]")
 	const std::string effectName = f.rows().front();
 	const std::string effect = f.pluginId("effect", effectName);
 	REQUIRE(!effect.empty());
-	f.dropAt(effectName, {"", 0, f.pointIn(".inspector [section=inserts]")});
+	f.dropOnto(effectName, ".inspector [section=inserts] .section-header");
 	REQUIRE(f.app.waitUntil([&] { return f.insertsOf(audio).size() == 1; }));
 	CHECK(f.insertsOf(audio)[0].at("plugin").get<std::string>() == effect);
-	f.dropAt(effectName, {"", 0, f.pointIn(".inspector [section=sends]")});
+	f.dropOnto(effectName, ".inspector [section=sends] .section-header");
 	REQUIRE(f.app.waitUntil([&] { return f.insertsOf(audio).size() == 2; }));
 
 	// An FX chain preset dropped on the Inserts section replaces the inserts (p. 803).
@@ -2380,10 +2385,10 @@ TEST_CASE("instruments, effects and presets drop onto the inspector", "[ui]")
 	f.app.shell().step(std::chrono::milliseconds(0));
 	f.page("userPresets");
 	REQUIRE(f.shows({"Quiet", "Stage"}));
-	f.dropAt("Stage", {"", 0, f.pointIn(".inspector [section=inserts]")});
+	f.dropOnto("Stage", ".inspector [section=inserts] .section-header");
 	REQUIRE(f.app.waitUntil([&] { return f.insertsOf(audio).size() == 2; }));
 	CHECK(f.app.call("history.get").at("steps").back().value("action", std::string()) == "Load FX chain preset");
-	f.dropAt("Quiet", {"", 0, f.pointIn(".inspector .inspector-header")});
+	f.dropOnto("Quiet", ".inspector .inspector-header");
 	REQUIRE(f.app.waitUntil([&] { return f.channelValues(audio).at("volume") == -12.0; }));
 }
 
