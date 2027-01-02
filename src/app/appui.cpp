@@ -4473,6 +4473,10 @@ namespace gnubase::app
 		}
 		if (Rml::Element* tracks = document.GetElementById("track-list"))
 			m_trackList = std::make_unique<ui::TrackList>(*m_eventDisplay, m_binding, m_meters, m_strings, *tracks);
+		// The visibility agents that pick tracks by the selection take the track list's (reference manual p. 456).
+		if (m_trackVisibility)
+			m_trackVisibility->setSelection(
+				[this] { return m_trackList ? m_trackList->selection() : std::vector<uint64_t>(); });
 		if (m_trackList)
 			m_colorMenu = std::make_unique<ui::ColorMenu>([this] { return m_eventDisplay.get(); },
 				[this] { return m_trackList.get(); }, m_binding, m_strings, document);

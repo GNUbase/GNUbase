@@ -8,7 +8,9 @@
 #include <RmlUi/Core/ObserverPtr.h>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -50,6 +52,11 @@ namespace gnubase::ui
 		// visibility. It shows nothing more once the element goes.
 		Rml::Element& showPanel(Rml::Element& element);
 
+		// The selected tracks, which Show Only Selected Tracks and Hide Selected Tracks take (reference manual p.
+		// 456), the track list's (ui::TrackList::selection); without one, nothing is selected and they change
+		// nothing.
+		void setSelection(std::function<std::vector<uint64_t>()> selection) { m_selection = std::move(selection); }
+
 	private:
 		void ProcessEvent(Rml::Event& event) override;
 		void requestProject();
@@ -58,6 +65,11 @@ namespace gnubase::ui
 		void showPanelList();
 		void click(uint64_t track, bool exclusive);
 		void choose(const std::string& item);
+		void moveConfiguration(size_t position); // Move Configuration to Position
+		void agent(const std::string& agent);    // Set Track Visibility Agents
+		void setTypeHidden(const std::string& type, bool hidden);
+		void showHeader(); // the track type filter's check and the visible tracks
+		void showFilterMenu();
 		void openDialog(bool rename);
 		void dialogOk();
 		void closedDialog(Rml::Event& event);
@@ -74,11 +86,19 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_panel;  // the Visibility tab's element
 		Rml::ObserverPtr<Rml::Element> m_syncMenu;
 		Rml::ObserverPtr<Rml::Element> m_dialog;
+		Rml::ObserverPtr<Rml::Element> m_filter;     // #track-type-filter
+		Rml::ObserverPtr<Rml::Element> m_filterMenu; // its menu
+		Rml::ObserverPtr<Rml::Element> m_agentsMenu; // #track-visibility-agents-menu
+		Rml::ObserverPtr<Rml::Element> m_count;      // #visible-track-count
 		bool m_renaming = false;
+		std::function<std::vector<uint64_t>()> m_selection;
 
 		engine::Json m_tracks = engine::Json::array(); // project.get's
 		engine::Json m_visibility;                     // trackVisibility.get's
 		std::set<uint64_t> m_hidden;
+		std::set<std::string> m_hiddenTypes;              // the track types the track list hides
+		std::optional<std::set<std::string>> m_sentTypes; // what the filter sent, until the visibility holds it
+		std::vector<std::string> m_filterTypes;           // the types #track-type-filter-menu has items for
 		std::vector<Subscription> m_subscriptions;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it went
 	};

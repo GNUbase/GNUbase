@@ -112,7 +112,9 @@ sends engine commands, so whatever another client changes shows at once.
 
 ```
 #track-list                       the element the document gives it, with the context menu #track-list-menu
-  .track-list-header              the global track controls: #add-track, #track-controls-settings (document)
+  .track-list-header              the global track controls: #add-track, #track-controls-settings (document),
+                                  #track-type-filter and #track-visibility-agents (icon-only, with their tooltips;
+                                  track-visibility.md) and #visible-track-count, the tracks the list shows
   .track-rows                     clips the rows, under the overview line and ruler's height
     listview.tracks[multiple]     the list view (widgets.md), scrolled with the event display
       listitem[value=<id>][level][type]   a tree row per track; .selected, .disabled, .renaming, .versions,

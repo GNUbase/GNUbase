@@ -2644,6 +2644,11 @@ namespace gnubase::engine
 	{
 		std::string name;
 		std::vector<ObjectId> hidden; // stored like TrackVisibility::hidden
+
+		bool operator==(const VisibilityConfiguration& other) const
+		{
+			return name == other.name && hidden == other.hidden;
+		}
 	};
 
 	// What the project window's track list hides (#166, docs/features/track-visibility.md, reference manual pp. 80-82).
@@ -2657,6 +2662,15 @@ namespace gnubase::engine
 		std::string sync;
 		std::vector<VisibilityConfiguration> configurations;
 		std::string configuration; // the active configuration's name, or empty
+		// The track types the track list hides (Set Track Type Filter, reference manual pp. 67-68), sorted, as
+		// trackTypeName writes them. A filter of its own, not part of a configuration.
+		std::vector<std::string> hiddenTypes;
+
+		bool operator==(const TrackVisibility& other) const
+		{
+			return hidden == other.hidden && sync == other.sync && configurations == other.configurations &&
+				configuration == other.configuration && hiddenTypes == other.hiddenTypes;
+		}
 	};
 
 	// One item of the ADM object structure (#189, docs/features/object-audio.md, reference manual pp. 837-838, 848):
@@ -3149,6 +3163,9 @@ namespace gnubase::engine
 		std::vector<MixerSnapshot> mixerSnapshots;
 		// What the track list hides (#166). A setting, not part of undo.
 		TrackVisibility trackVisibility;
+		// Undo and Redo Visibility Change of the tracks (reference manual pp. 456-457): the visibilities before
+		// their last changes (first) and those it undid (second), the newest last. Not part of undo or the file.
+		std::pair<std::vector<TrackVisibility>, std::vector<TrackVisibility>> trackVisibilityHistory;
 		// The track heights and folded folders (#491). Settings, not part of undo.
 		TrackLayout trackLayout;
 		// The project workspaces and the active workspace (#163). Settings, not part of undo.

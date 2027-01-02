@@ -258,6 +258,9 @@
 					<div class="track-list-header">
 						<button id="add-track" command="project.addTrack" class="icon-only" data-i18n-title="toolbar.addTrack" onclick="gnubase.ui.command{command = 'project.addTrack'}"><svg class="icon" src="../icons/general-add.svg"/></button>
 						<button id="track-controls-settings" command="track.controlsSettings" class="icon-only" data-i18n-title="toolbar.trackControlsSettings" onclick="gnubase.ui.command{command = 'track.controlsSettings'}"><svg class="icon" src="../icons/general-settings.svg"/></button>
+						<button id="track-type-filter" menu="track-type-filter-menu" class="icon-only" data-i18n-help="help.trackList.typeFilter" data-i18n-title="trackVisibility.filterTip"><svg class="icon" src="../icons/general-filter.svg"/></button>
+						<button id="track-visibility-agents" menu="track-visibility-agents-menu" class="icon-only" data-i18n-help="help.trackList.agents" data-i18n-title="trackVisibility.agentsTip"><svg class="icon" src="../icons/track-visibility.svg"/></button>
+						<span id="visible-track-count" data-i18n-help="help.trackList.visibleTracks" data-i18n-title="trackVisibility.countTip"/>
 					</div>
 					<!-- The track controls preset in use, and Switch Presets (reference manual p. 191) -->
 					<div class="track-list-footer">
@@ -1257,5 +1260,20 @@
 		<menuitem id="suspend-auto-scroll" data-i18n="autoScroll.suspendWhenEditing">Suspend Auto-Scroll when Editing</menuitem>
 	</menu>
 	<menu id="track-visibility-configurations-menu"/>
+	<!-- Set Track Type Filter (reference manual pp. 58, 67-68): a check per track type the project has, filled by
+	     ui::TrackVisibility. -->
+	<menu id="track-type-filter-menu"/>
+	<!-- Set Track Visibility Agents (reference manual pp. 58, 67-68, 456-457). -->
+	<menu id="track-visibility-agents-menu">
+		<menuitem agent="showAll" data-i18n="trackVisibility.agentShowAll">Show All Tracks</menuitem>
+		<menuitem agent="showSelected" data-i18n="trackVisibility.agentShowSelected">Show Only Selected Tracks</menuitem>
+		<menuitem agent="hideSelected" data-i18n="trackVisibility.agentHideSelected">Hide Selected Tracks</menuitem>
+		<menuitem agent="data-all" data-i18n="trackVisibility.agentDataAll">Show Tracks with Data</menuitem>
+		<menuitem agent="data-cursor" data-i18n="trackVisibility.agentDataCursor">Show Tracks with Data at the Cursor Position</menuitem>
+		<menuitem agent="data-locators" data-i18n="trackVisibility.agentDataLocators">Show Tracks with Data between the Locators</menuitem>
+		<menuseparator/>
+		<menuitem agent="undo" data-i18n="trackVisibility.agentUndo">Undo Visibility Change</menuitem>
+		<menuitem agent="redo" data-i18n="trackVisibility.agentRedo">Redo Visibility Change</menuitem>
+	</menu>
 </body>
 </rml>

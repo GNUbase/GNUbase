@@ -2031,7 +2031,7 @@ namespace gnubase::engine
 		for (const VisibilityConfiguration& configuration : visibility.configurations)
 			configurations.push_back({{"name", configuration.name}, {"hidden", configuration.hidden}});
 		return {{"hidden", visibility.hidden}, {"sync", visibility.sync}, {"configurations", configurations},
-			{"configuration", visibility.configuration}};
+			{"configuration", visibility.configuration}, {"hiddenTypes", visibility.hiddenTypes}};
 	}
 
 	TrackVisibility trackVisibilityFromJson(const Json& json)
@@ -2062,6 +2062,10 @@ namespace gnubase::engine
 		if (const auto configuration = json.find("configuration");
 			configuration != json.end() && configuration->is_string())
 			visibility.configuration = configuration->get<std::string>();
+		if (const auto types = json.find("hiddenTypes"); types != json.end() && types->is_array())
+			for (const Json& type : *types)
+				if (type.is_string())
+					visibility.hiddenTypes.push_back(type.get<std::string>());
 		return visibility;
 	}
 

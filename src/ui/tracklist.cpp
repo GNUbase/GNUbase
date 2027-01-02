@@ -1316,6 +1316,8 @@ namespace gnubase::ui
 		const auto filter = [this](const Json& visibility)
 		{
 			m_filtered = visibility.at("hidden").get<std::set<uint64_t>>();
+			// The track type filter (reference manual p. 68): the tracks of the types it hides leave the list too.
+			m_filteredTypes = visibility.at("hiddenTypes").get<std::set<std::string>>();
 			hide();
 		};
 		const auto readVisibility = [this, filter]
@@ -2620,10 +2622,11 @@ namespace gnubase::ui
 	void TrackList::hide()
 	{
 		std::set<uint64_t> hidden;
-		std::set<uint64_t> filtered; // by the track visibility, with the tracks in hidden folders
+		std::set<uint64_t> filtered; // by the track visibility and the track type filter, with the tracks in folders
 		for (const Row& row : m_tracks)
 		{
-			if (m_filtered.count(row.id) != 0 || filtered.count(row.parent) != 0)
+			if (m_filtered.count(row.id) != 0 || m_filteredTypes.count(row.type) != 0 ||
+				filtered.count(row.parent) != 0)
 				filtered.insert(row.id);
 			if (filtered.count(row.id) != 0 ||
 				(row.parent != 0 && (folded(row.parent) || hidden.count(row.parent) != 0)))
