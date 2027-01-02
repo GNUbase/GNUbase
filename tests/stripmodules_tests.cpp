@@ -1555,6 +1555,43 @@ TEST_CASE("a bus's strip has side-chain sources", "[integration]")
 	CHECK_THAT(mix.level(), WithinAbs(alone, 0.1));
 }
 
+TEST_CASE("a child bus keeps its pre section when its strip gets a side-chain source", "[integration]")
+{
+	const bool input = GENERATE(false, true);
+	CAPTURE(input);
+	Mix mix;
+	Client& client = mix.client;
+	const Json source = mix.addTrack();
+	const Json channel = mix.addTrack();
+	Json parent;
+	if (input)
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& each : project.at("busses"))
+			if (each.at("direction") == "input" && parent.is_null())
+				parent = each.at("id");
+	}
+	else
+		parent = mix.addTrack("effect");
+	const Json child =
+		run(client, "bus.add", {{"parent", parent}, {"format", "mono"}, {"parentChannels", {0}}}).at("bus").at("id");
+	if (input) // the track hears the child
+		run(client, "channel.set", {{"channel", channel}, {"input", child}, {"monitor", true}});
+	else // a send is all that plays into the child
+		run(client, "channel.set",
+			{{"channel", channel}, {"monitor", true}, {"output", 0},
+				{"sends", {{{"send", 1}, {"destination", child}, {"on", true}, {"level", 0.0}}}}});
+	mix.start();
+	const double plain = mix.level();
+	REQUIRE(plain > -40.0);
+	run(client, "bus.set", {{"bus", child}, {"pre", {{"gain", -12.0}}}});
+	CHECK_THAT(mix.level(), WithinAbs(plain - 12.0, 0.1));
+	run(client, "channel.setSideChain",
+		{{"channel", child},
+			{"sideChain", {{{"input", 1}, {"channel", source}, {"level", 0.0}, {"preFader", false}}}}});
+	CHECK_THAT(mix.level(), WithinAbs(plain - 12.0, 0.1));
+}
+
 TEST_CASE("equalizer presets keep a channel's equalizer and give it to others", "[integration]")
 {
 	const gnubase::test::TempDir dir;

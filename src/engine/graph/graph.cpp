@@ -92,8 +92,9 @@ namespace gnubase::engine::graph
 		// The nodes of the strips that come before the insert slots; another strip's is its channel's or bus's own, or
 		// a bus's fader node.
 		std::map<ObjectId, int> stripNodes;
-		// An output bus with plugin slots (#2911): its source node, its pre-fader slot nodes, then with post-fader
-		// slots its fader node and those, and its own node at the end. What plays into the bus reaches its first node.
+		// A bus with plugin slots (#2911) or side-chain sources of its strip (#3370), child busses too: its source
+		// node, its pre-fader slot nodes, then with post-fader slots its fader node and those, and its own node at the
+		// end. What plays into the bus reaches its first node.
 		std::vector<int> busEntry(snapshot.busses.size());
 		for (size_t i = 0; i < snapshot.busses.size(); ++i)
 		{
@@ -148,8 +149,9 @@ namespace gnubase::engine::graph
 				static_cast<size_t>(channelCount(snapshot.busses[static_cast<size_t>(bus.parent)].format)), -1);
 			for (size_t c = 0; c < bus.parentChannels.size(); ++c)
 				channels[static_cast<size_t>(bus.parentChannels[c])] = static_cast<int>(c);
-			graph.audio.push_back({bus.parent, child});
-			graph.channelMaps.push_back({bus.parent, child, std::move(channels)});
+			const int first = busEntry[i];
+			graph.audio.push_back({bus.parent, first});
+			graph.channelMaps.push_back({bus.parent, first, std::move(channels)});
 		}
 
 		// A channel with plugin slots: its source node, then its pre-fader slot nodes, then the channel's node with
@@ -406,7 +408,8 @@ namespace gnubase::engine::graph
 				if (sideChain != 0)
 					toSideChain(node, sideChain, destination, sideChainInput);
 				else
-					graph.audio.push_back({node, bus >= 0 ? bus : entry[static_cast<size_t>(destination)]});
+					graph.audio.push_back({node,
+						bus >= 0 ? busEntry[static_cast<size_t>(bus)] : entry[static_cast<size_t>(destination)]});
 			};
 			if (switchesDirectRoutes(channel) && out >= 0)
 				for (const RenderDirectRoute& route : channel.directRoutes)
