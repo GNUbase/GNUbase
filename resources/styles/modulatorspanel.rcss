@@ -168,6 +168,13 @@ modulator-graph .modulator-node
 	text-overflow: ellipsis;
 }
 
+/* A choice's list leaves half the row to the parameter's name. */
+.modulator-parameter select
+{
+	flex: 1 1 0;
+	min-width: 0;
+}
+
 .modulator-sidechain
 {
 	display: flex;

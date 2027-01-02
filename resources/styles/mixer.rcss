@@ -467,7 +467,8 @@ menu input.mixer-find-search
 {
 	width: 14dp;
 	min-width: 0;
-	padding: 0;
+	padding-left: 0;
+	padding-right: 0;
 }
 
 .mixer-inserts .insert .insert-edit
@@ -631,6 +632,14 @@ menu input.mixer-find-search
 	min-width: 16dp;
 	width: 16dp;
 	margin: 0;
+}
+
+/* As wide as its format, such as 7.1.4. */
+.mixer-buttons button.channel-configuration
+{
+	width: auto;
+	padding-left: 2dp;
+	padding-right: 2dp;
 }
 
 /* Read and Write Automation (reference manual pp. 870-871): R and W in a row of their own on a track's strip. */
@@ -946,7 +955,13 @@ menu input.mixer-find-search
 .channel-settings .mixer-section, .channel-settings .mixer-picture, .channel-settings .mixer-notes
 {
 	width: 180dp;
-	margin-right: 8dp;
+	margin: 0 4dp 4dp 0;
+	box-sizing: border-box;
+}
+
+.channel-settings .mixer-section
+{
+	padding: 4dp;
 }
 
 /* The Inserts section is a little narrower, so that it and the other sections still fit beside the fader. */
@@ -959,5 +974,7 @@ menu input.mixer-find-search
 {
 	flex: 0 0 auto;
 	width: 76dp;
-	height: 240dp;
+	height: 248dp;
+	padding: 4dp;
+	box-sizing: border-box;
 }
