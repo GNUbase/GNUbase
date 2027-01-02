@@ -99,11 +99,14 @@ namespace
 		std::vector<std::string> outputs;
 		ObjectId lastTrack = 0; // the one addTrack added last
 
-		Rig() : engine(gnubase::audio::makeBackends(), dir.path(), midiBackends(std::move(midi)))
+		// Renders through the hardware run in real time: blocks of 64 frames leave a slow machine 1.3 ms for each.
+		explicit Rig(int blockSize = 64)
+			: engine(gnubase::audio::makeBackends(), dir.path(), midiBackends(std::move(midi)))
 		{
 			run(client, "audio.setDevice",
-				{{"blockSize", 64}, {"inputChannels", 4}, {"outputChannels", 4}, {"inputLatency", 100},
-					{"outputLatency", 156}, {"loopback", true}, {"captureSeconds", 1}});
+				{{"blockSize", blockSize}, {"inputChannels", 4}, {"outputChannels", 4},
+					{"inputLatency", std::max(100, blockSize / 2)}, {"outputLatency", std::max(156, blockSize / 2)},
+					{"loopback", true}, {"captureSeconds", 1}});
 			const Json ports = run(client, "audio.ports");
 			for (const Json& port : ports.at("inputs"))
 				inputs.push_back(port.at("name").get<std::string>());
@@ -876,7 +879,7 @@ TEST_CASE("exports, freezes and previews play an external instrument and have it
 
 TEST_CASE("closing a project waits for its preview through external hardware", "[integration][realtime]")
 {
-	Rig rig;
+	Rig rig(1024);
 	Client& client = rig.client;
 	rig.addInstrument("Synth", {rig.inputs[2], rig.inputs[3]});
 	rig.addFeed();
