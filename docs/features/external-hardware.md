@@ -248,7 +248,8 @@ instrument's settings kept as a favorite, recalled over its settings and when it
 across a tempo change, with the project playing elsewhere meanwhile and the live engine's clock off the port, and the
 Stop of a cancelled export and of one whose device stops; and a patch sent to the MIDI device when it is chosen, before
 the first note of playback and of an export, and on another port, which projects and presets keep and another instrument
-clears. `tests/addtrack_tests.cpp`: the Instrument list offering the
+clears, and which comes with its instrument from a multi-track preset that keeps only the MIDI tracks' channel.
+`tests/addtrack_tests.cpp`: the Instrument list offering the
 external instruments that are set up, tagged External, adding a track that plays one, and dropping the one that isn't
 set up any more; `tests/mididevices_ui_tests.cpp` and
 `tests/instrumentrack_ui_tests.cpp`: the Program selectors of the inspector, the track list and the rack offering the

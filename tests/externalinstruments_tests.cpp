@@ -695,6 +695,58 @@ TEST_CASE("a patch of an external instrument's track reaches its MIDI device", "
 	CHECK(std::find(rendered.begin(), note, std::vector<int>{0xC0, 5}) != note);
 }
 
+TEST_CASE("a preset that keeps only the MIDI tracks' channel gives an instrument track its own patch", "[integration]")
+{
+	Rig rig;
+	Client& client = rig.client;
+	rig.addInstrument("Synth", {rig.inputs[2], rig.inputs[3]});
+	rig.addInstrument("Other", {rig.inputs[2], rig.inputs[3]});
+	// A MIDI track and an instrument track with patches: their ids and their channels'.
+	struct Pair
+	{
+		Json tracks = Json::array();
+		std::vector<Json> channels;
+	};
+	const auto addPair = [&client](const std::string& instrument, int program, int bank, int midiChannel)
+	{
+		Pair pair;
+		for (const char* type : {"midi", "instrument"})
+		{
+			const Json added = run(client, "track.add", {{"type", type}});
+			pair.tracks.push_back(added.at("track").at("id"));
+			pair.channels.push_back(added.at("channel").at("id"));
+		}
+		run(client, "channel.set",
+			{{"channel", pair.channels[0]}, {"program", program}, {"bank", bank}, {"midiChannel", midiChannel}});
+		run(client, "channel.set", {{"channel", pair.channels[1]}, {"instrument", instrument}});
+		if (instrument != "testSynth")
+			run(client, "channel.set", {{"channel", pair.channels[1]}, {"program", program}, {"bank", bank}});
+		return pair;
+	};
+	const auto patch = [&client](const Json& id)
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("id") == id)
+				return Json{
+					channel.at("instrument"), channel.at("program"), channel.at("bank"), channel.at("midiChannel")};
+		return Json();
+	};
+	for (const bool external : {true, false})
+	{
+		const std::string instrument = external ? "externalInstrument:Synth" : "testSynth";
+		CAPTURE(instrument);
+		const Pair saved = addPair(instrument, 5, 300, 4);
+		run(client, "track.savePreset", {{"tracks", saved.tracks}, {"name", "Channel"}, {"keep", "channel"}});
+		const Pair target = addPair("externalInstrument:Other", 9, 1, 2);
+		run(client, "track.loadPreset", {{"tracks", target.tracks}, {"name", "Channel"}});
+		CHECK(patch(target.channels[0]) == Json{"", 9, 1, 4}); // the MIDI track's own patch, the preset's channel
+		CHECK(patch(target.channels[1]) == patch(saved.channels[1]));
+		CHECK(patch(target.channels[1]) ==
+			(external ? Json{instrument, 5, 300, nullptr} : Json{instrument, nullptr, nullptr, nullptr}));
+	}
+}
+
 TEST_CASE("exports, freezes and previews play an external instrument and have its return", "[integration]")
 {
 	Rig rig;

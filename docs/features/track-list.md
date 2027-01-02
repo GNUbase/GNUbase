@@ -124,7 +124,8 @@ sends engine commands, so whatever another client changes shows at once.
         .track-controls > button.toggle[control]   .checked while on, disabled without anything to do
         .track-controls > select.midi-channel[control=midiChannel]   MIDI tracks: value any or 0-15
         .track-controls > select.program[control=program]   MIDI tracks: value off or program:bank (midi-devices.md);
-                                          instrument tracks: value none or a program's name
+                                          instrument tracks: value none or a program's name, with an external
+                                          instrument off or program:bank (external-hardware.md)
         .track-controls > select.instrument[control=instrument]   instrument tracks: value an instrument's id or empty
         button.in-place-toolbar-toggle    MIDI and instrument rows, shown while .in-place: the in-place editor's
                                           toolbar triangle (in-place-editor.md)
@@ -198,8 +199,10 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   ([midi-output.md](midi-output.md)), `program` (Programs, p. 195), the inspector's program selector
   ([midi-devices.md](midi-devices.md)), on instrument tracks `program` (Programs, p. 194) with No Program and the
   programs of the track's instrument by name, as `processor.list` lists them, which `instrument.loadProgram` loads
-  ([parameters.md](parameters.md)), `editInstrument` (Edit Instrument, p. 194), which opens the instrument's panel as
-  the instrument rack's button does ([instrument-rack.md](instrument-rack.md)) and is disabled without an instrument,
+  ([parameters.md](parameters.md)), or with an external instrument Off and the patches of its MIDI device, which
+  `channel.set` `program` and `bank` choose ([external-hardware.md](external-hardware.md)), `editInstrument`
+  (Edit Instrument, p. 194), which opens the instrument's panel as the instrument rack's button does
+  ([instrument-rack.md](instrument-rack.md)) and is disabled without an instrument,
   and `instrument` (Instrument, p. 194), a chooser of No Instrument and the instruments of the active collection that
   the rack's selector offers (`ui::InstrumentChoices`), with the loaded one even if they don't have it, which sends
   `channel.set` `instrument`; a frozen track has Instrument and Programs disabled; and on MIDI and instrument tracks

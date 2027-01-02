@@ -1228,8 +1228,9 @@ namespace gnubase::engine
 			channel.panBypass = sound.panBypass;
 			channel.midiVolume = sound.midiVolume;
 			channel.midiPan = sound.midiPan;
-			// A preset that keeps one of the MIDI channel and the patch leaves the other as the track has it (p. 238).
-			if (preset.presetKeeps != "channel")
+			// A preset that keeps one of a MIDI track's channel and patch leaves the other as the track has it
+			// (p. 238). An external instrument's patch always comes with its instrument.
+			if (preset.presetKeeps != "channel" || original.type != TrackType::Midi)
 			{
 				channel.program = sound.program;
 				channel.bank = sound.bank;
