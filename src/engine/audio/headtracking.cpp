@@ -499,6 +499,16 @@ namespace gnubase::engine
 			[this](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
+				// The same port the server could not open, asked for again once it is free: nothing changes for
+				// apply(), which leaves a listener alone whose device and port stay, so the set tries it once more
+				// below.
+				const std::string device =
+					parameters.contains("device") ? parameters.at("device").get<std::string>() : m_impl->device;
+				const bool again = device == "osc" && m_impl->device == "osc" &&
+					(!parameters.contains("port") ||
+						static_cast<int>(std::clamp<int64_t>(parameters.at("port").get<int64_t>(), 1, 65535)) ==
+							m_impl->port) &&
+					!m_impl->listening.load(std::memory_order_acquire);
 				Json values = Json::object();
 				if (parameters.contains("device"))
 					values["headTracking.device"] = parameters.at("device");
@@ -506,6 +516,8 @@ namespace gnubase::engine
 					values["headTracking.port"] = parameters.at("port");
 				if (!values.empty())
 					m_impl->engine->setSettings(context, values);
+				if (again && !m_impl->listening.load(std::memory_order_acquire))
+					m_impl->startListener();
 				bool moved = false;
 				if (parameters.contains("yaw"))
 				{

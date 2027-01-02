@@ -29,7 +29,8 @@ Ambisonics formats, the surround panner and the decoder's settings are in [surro
   left-handed; the engine converts them to Ambisonics' axes (x to the front, y to the left, z up) and turns the sound
   field accordingly. The IEM single angles agree with its quaternions: a positive roll raises the left side, which is a
   head tilted to the left. Unrelated and damaged messages change nothing. A port that cannot be opened is logged and
-  leaves `listening` false. An orientation that a message changes is announced as `headTracking.changed` at most every
+  leaves `listening` false, and asking for that same port again once it is free opens it, as a user who quit the program
+  that held it does. An orientation that a message changes is announced as `headTracking.changed` at most every
   50 ms, with the last change following a pause, so the Head Tracking window shows it while it arrives.
 - **Decoder** (`Panner::Decoder`, pp. 860–861). The decoder's settings `decoderHeadTracking` (default off),
   `decoderYaw`, `decoderPitch` and `decoderRoll` (degrees, default 0) are parameters of the channel strip (ids 102 to
