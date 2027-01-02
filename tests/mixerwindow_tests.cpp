@@ -2269,6 +2269,10 @@ TEST_CASE("the panner window lights the restriction button whose key is held", "
 	// Shift alone scales the movement down, which no button names: none lights, and the chosen one stays.
 	hover({"shift"});
 	REQUIRE(app.waitUntil([&] { return lit("none"); }));
+	// The mouse's last move carried Shift, and the window keeps what it says is held, as it would if the key stayed
+	// down: a move with no key down lets it go, so the keys pressed next are the only ones held.
+	hover({});
+	REQUIRE(app.waitUntil([&] { return lit("none"); }));
 	// The keys themselves light and dim their button as they go down and up, while the mouse rests (p. 824).
 	app.ui().key(window, "Ctrl", ui::KeyAction::Down);
 	REQUIRE(app.waitUntil([&] { return lit("horizontal"); }));
