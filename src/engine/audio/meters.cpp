@@ -390,7 +390,7 @@ namespace gnubase::engine
 	{
 		ReductionReading reading =
 			read(); // which modules are on, and the gate's state, which has no strongest in a frame
-		for (size_t i = 0; i < StripModuleCount; ++i)
+		for (size_t i = 0; i < g_stripModuleCount; ++i)
 			if (const float strongest = m_frame[i].exchange(0.0f, std::memory_order_acquire); reading[i])
 				reading[i] = strongest;
 		return reading;

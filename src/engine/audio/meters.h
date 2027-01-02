@@ -129,11 +129,11 @@ namespace gnubase::engine
 		LimiterModule, // or the maximizer
 		ToolsModule,   // the de-esser; the envelope shaper has no reading
 		SaturationModule,
-		StripModuleCount,
 		// The gate's state is read with them (reference manual p. 482): a dsp::Gate::State, the most closed it was.
-		GateStateReading = StripModuleCount,
+		GateStateReading,
 		StripReadingCount,
 	};
+	constexpr size_t g_stripModuleCount = GateStateReading; // the readings before it are the modules'
 
 	// By how many dB each strip module reduces the level, 0 or more, or nothing while the module is off.
 	using ReductionReading = std::array<std::optional<float>, StripReadingCount>;

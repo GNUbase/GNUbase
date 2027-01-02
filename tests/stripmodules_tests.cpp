@@ -1572,7 +1572,9 @@ TEST_CASE("a child bus keeps its pre section when its strip gets a side-chain so
 				parent = each.at("id");
 	}
 	else
+	{
 		parent = mix.addTrack("effect");
+	}
 	const Json child =
 		run(client, "bus.add", {{"parent", parent}, {"format", "mono"}, {"parentChannels", {0}}}).at("bus").at("id");
 	if (input) // the track hears the child

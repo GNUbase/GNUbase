@@ -66,13 +66,13 @@ namespace gnubase::ui
 
 		// The gain reduction that fills its bar, in dB, and the strip's modules in the order of engine::StripModule.
 		constexpr float g_fullReduction = 30.0F;
-		constexpr std::array<const char*, engine::StripModuleCount> g_modules = {
+		constexpr std::array<const char*, engine::g_stripModuleCount> g_modules = {
 			"gate", "compressor", "limiter", "tools", "saturation"};
 		// The state classes of the noise gate's LED, in the order of engine::dsp::Gate::State.
 		constexpr std::array<const char*, 3> g_gateStates = {"open", "between", "closed"};
 		// What a channel's meter strings (readMeters) end with: the peak level, the clipping, the reductions and the
 		// noise gate's state.
-		constexpr size_t g_meterTail = 3 + engine::StripModuleCount;
+		constexpr size_t g_meterTail = 3 + engine::g_stripModuleCount;
 		constexpr float g_meterEnd = 0.001f;       // -60 dB, where a channel meter's bar ends
 		constexpr int g_sends = 16;                // engine::g_maxSends
 		constexpr int g_cueSends = 8;              // engine::g_maxCueMixes
@@ -3418,7 +3418,7 @@ namespace gnubase::ui
 			// The strip modules' gain reductions as their bars' left edges, which the track crops: a width would have
 			// RmlUi lay out the window for every new one (#3177). None for a module that is off.
 			const engine::ReductionReading reductions = m_meterReader.reductions(id);
-			std::array<float, engine::StripModuleCount>& bars = m_reductions[id];
+			std::array<float, engine::g_stripModuleCount>& bars = m_reductions[id];
 			for (size_t module = 0; module < bars.size(); ++module)
 			{
 				float& bar = bars.at(module);
