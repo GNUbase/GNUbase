@@ -3472,7 +3472,7 @@ TEST_CASE("the custom articulation pane names its playback technique, its alias 
 	// own technique, "Pizzicato", which its articulation's name stands for since it has none, is one of them.
 	const std::vector<std::string> techniques = {"", "accent", "arco", "colLegno", "downBow", "fermata",
 		"flutterTongue", "glissando", "harmonic", "legato", "lipTrill", "marcato", "mordent", "mute", "open",
-		"pizzicato", "portamento", "slap", "spiccato", "staccato", "staccatissimo", "stopped", "sulPonticello",
+		"pizzicato", "portamento", "slap", "spiccato", "staccatissimo", "staccato", "stopped", "sulPonticello",
 		"sulTasto", "tenuto", "tremolo", "trill", "turn", "upBow", "vibrato"};
 	REQUIRE(f.app.waitUntil([&f] { return !f.elements("#custom-articulation-technique-choose").empty(); }));
 	REQUIRE(options("custom-articulation-technique-choose") == techniques);
