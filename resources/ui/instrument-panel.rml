@@ -81,6 +81,20 @@
 			end
 			return list
 		end
+		-- User Interface Scaling (reference manual p. 565), which the setting keeps per plug-in, as for the editors of
+		-- hosted ones: 1 for one it leaves out.
+		local function pluginId(st)
+			local id = st.channel.instrument
+			return id:find(":", 1, true) and id or "builtin:" .. id
+		end
+		local function scaling(st, values)
+			if values then st.scales = values end
+			local scale = st.scales[pluginId(st)] or 1
+			for _, item in ipairs(st.document:QuerySelectorAll(".instrument-scale")) do
+				item:SetClass("checked", tonumber(item:GetAttribute("scale")) == scale)
+			end
+			gnubase.ui.scaleWindow{window = st.window, scale = scale}
+		end
 		local function status(st)
 			checked(st.document:GetElementById("instrument-active"), st.channel.instrumentActive)
 			checked(st.document:GetElementById("instrument-bypass"), st.channel.instrumentBypass)
@@ -475,6 +489,11 @@
 			call(st, gnubase.history.transaction,
 				{description = gnubase.ui.translate{id="undo.dialog.pasteInstrumentParameterSettings"}, commands = commands})
 		end
+		function panels.scale(document, element)
+			local st = state(document)
+			call(st, gnubase.plugin.setEditorScale,
+				{plugin = pluginId(st), scale = tonumber(element:GetAttribute("scale"))})
+		end
 		function panels.open(document)
 			local key = document:GetAttribute("window")
 			if not key then return end
@@ -483,7 +502,8 @@
 			-- values() would then write the older state over the newer one.
 			local st = {document = document, window = tonumber(key), playing = {}, jobs = {}, changes = {},
 				settingsA = gnubase.ui.translate{id="instrumentPanel.settingsA"},
-				settingsB = gnubase.ui.translate{id="instrumentPanel.settingsB"}}
+				settingsB = gnubase.ui.translate{id="instrumentPanel.settingsB"},
+				scales = gnubase.settings.get{key = "plugins.editorScale"}.value}
 			panels[key] = st
 			local channel = tonumber(document:GetAttribute("channel"))
 			local project = gnubase.project.get()
@@ -498,6 +518,7 @@
 			automation(st)
 			sideChain(st)
 			if st.parameters then play(st, gnubase.automation.values().channels) end
+			scaling(st)
 			st.follow = function(event)
 				if event.name == "project.reset" or (event.name == "track.removed" and event.data.track == st.track) then
 					close(st)
@@ -505,7 +526,8 @@
 					local before = st.channel
 					st.channel = event.data.channel
 					if st.channel.instrument == "" then close(st)
-					elseif before.instrument ~= st.channel.instrument then parameters(st); automation(st); sideChain(st)
+					elseif before.instrument ~= st.channel.instrument then
+						parameters(st); automation(st); sideChain(st); scaling(st)
 					elseif st.hosted then
 						if before.settingsB ~= st.channel.settingsB or before.instrumentState ~= st.channel.instrumentState or
 							event.data.instrumentPresetLoaded then
@@ -529,6 +551,8 @@
 				elseif event.name == "settings.changed" then
 					local instruments = (event.data.values or {})["audio.externalInstruments"]
 					if instruments ~= nil then showHardware(st, instruments) end
+					local scales = (event.data.values or {})["plugins.editorScale"]
+					if scales ~= nil then scaling(st, scales) end
 				elseif event.name == "job.finished" then
 					local job = event.data.job
 					if st.jobs[job.id] then
@@ -627,6 +651,16 @@
 			onclick="InstrumentPanels.copy(document)"/>
 		<menuitem id="instrument-paste" disabled data-i18n="instrumentPanel.pasteSettings"
 			onclick="InstrumentPanels.paste(document)"/>
+		<menuitem id="instrument-scaling"><span data-i18n="pluginHeader.scaling"/>
+			<menu>
+				<menuitem class="instrument-scale" scale="0.75" onclick="InstrumentPanels.scale(document, element)">75%</menuitem>
+				<menuitem class="instrument-scale" scale="1" onclick="InstrumentPanels.scale(document, element)">100%</menuitem>
+				<menuitem class="instrument-scale" scale="1.25" onclick="InstrumentPanels.scale(document, element)">125%</menuitem>
+				<menuitem class="instrument-scale" scale="1.5" onclick="InstrumentPanels.scale(document, element)">150%</menuitem>
+				<menuitem class="instrument-scale" scale="1.75" onclick="InstrumentPanels.scale(document, element)">175%</menuitem>
+				<menuitem class="instrument-scale" scale="2" onclick="InstrumentPanels.scale(document, element)">200%</menuitem>
+			</menu>
+		</menuitem>
 	</menu>
 </body>
 </rml>

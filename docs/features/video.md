@@ -201,7 +201,8 @@ proposal beyond the reference manual's single output and need a maintainer's dec
 - `tests/eventediting_tests.cpp`: video events selected with a click and Ctrl, Select All and Delete taking them along,
   dragging one to move it, Alt and a drag copying it, trimming its start at the lower corner, Alt and a click splitting
   it, locking it, Invert Phase on a selection that also has a video event editing only the audio event, and the range
-  actions Insert Silence, Copy, Paste and Delete Time taking video events along.
+  actions Insert Silence, Copy, Paste and Delete Time taking video events along. The comp tool moves a split between two
+  and brings none to the front.
 - `tests/color_tests.cpp`: the color menu coloring the audio event of a selection that also has a video event and
   leaving the video event alone.
 - `tests/inspector_tests.cpp`: the info line marking name, mute and Invert Phase unavailable for a video event alone and

@@ -650,16 +650,18 @@ namespace gnubase::plugin
 		int32_t y = 0;
 		uint32_t width = 0;
 		uint32_t height = 0;
+		uint64_t window = 0; // on X11: the window the area to dock over is in, by its id
+
+		bool operator==(const EditorArea& other) const
+		{
+			return x == other.x && y == other.y && width == other.width && height == other.height &&
+				window == other.window;
+		}
 	};
 
-	inline bool operator==(const EditorArea& a, const EditorArea& b)
-	{
-		return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
-	}
-
-	// Lets the plugin's editor show inside another window, such as GNUbase's lower zone, which it can't be a child of,
-	// as the processes' input queues would be tied together: its frame window covers an area of it. Plugin processes
-	// provide it, as the frame is theirs; a plugin itself doesn't.
+	// Lets the plugin's editor show inside another window, such as GNUbase's lower zone: its frame window covers an
+	// area of it. On X11 it becomes a child of that window; on Windows it can't, as the processes' input queues would
+	// be tied together. Plugin processes provide it, as the frame is theirs; a plugin itself doesn't.
 	class GuiDock
 	{
 	public:
@@ -1012,11 +1014,14 @@ namespace gnubase::plugin
 		// The project time in seconds where the audio's first frame plays: the clip's place in the project, so that
 		// the musical context lines up with the audio where the event plays it.
 		double startSeconds = 0.0;
+		// The same for each of a plugin's several audio sources, in their order. Empty for a plugin with one, which
+		// plays at startSeconds.
+		std::vector<double> places;
 
 		bool operator==(const MusicalContent& other) const
 		{
 			return tempo == other.tempo && bars == other.bars && keys == other.keys && chords == other.chords &&
-				concertPitch == other.concertPitch && startSeconds == other.startSeconds;
+				concertPitch == other.concertPitch && startSeconds == other.startSeconds && places == other.places;
 		}
 		bool operator!=(const MusicalContent& other) const { return !(*this == other); }
 	};
@@ -1051,22 +1056,29 @@ namespace gnubase::plugin
 		~HostPlayback() = default;
 	};
 
+	// The most audio sources that one plugin gets.
+	inline constexpr uint32_t g_maxAudioSources = 1024;
+
 	// The descriptor feature of plugins with RandomAccess, which is CLAP's name for ARA.
 	inline constexpr std::string_view g_randomAccessFeature = "ara:supported";
 
 	// Random access to audio (docs/features/extensions.md, reference manual pp. 703-709): instead of hearing its input,
-	// the plugin reads an audio file whole, edits it in its editor and plays the edited audio, frame n of the file at
-	// the transport position n. ARA 2 plugins have it.
+	// the plugin reads audio files whole and edits them in its editor. ARA 2 plugins have it.
 	class RandomAccess
 	{
 	public:
 		static constexpr std::string_view extensionId() { return "gnubase.random-access"; }
 
 		// [main, inactive] Gives the plugin its audio, before its first activation, state or editor and only once. From
-		// then on State saves and loads the plugin's edits of it, and HostState::markStateDirty says that they changed.
-		virtual bool openAudioSource(const AudioSource& source) = 0;
+		// then on State saves and loads the plugin's edits of it, for several files as packEdits puts those of each
+		// together (plugin/sourceedits.h), and HostState::markStateDirty says that they changed.
+		// Without `editing` the plugin plays the edited audio of one file, frame n of it at the transport position n.
+		// An instance for `editing` is for the editor, which shows all the files: it only adds to its input what the
+		// plugin wants heard as the user edits, such as the pitch of a note that is dragged, also while the transport
+		// is stopped. The transport position 0 is then where the first file's first frame plays.
+		virtual bool openAudioSources(const std::vector<AudioSource>& sources, bool editing) = 0;
 
-		// [main] Gives the plugin the project's musical context (ARA 2's musical content), after openAudioSource and
+		// [main] Gives the plugin the project's musical context (ARA 2's musical content), after openAudioSources and
 		// again whenever it changes while the plugin is alive. False if the plugin refuses.
 		virtual bool setMusicalContent(const MusicalContent& content) = 0;
 

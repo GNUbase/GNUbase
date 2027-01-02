@@ -7,7 +7,8 @@
 #include <string>
 
 // Track versions (#165, docs/features/track-versions.md): trackVersion.add, trackVersion.duplicate, trackVersion.set,
-// trackVersion.remove, trackVersion.activate and trackVersion.assignCommonId.
+// trackVersion.remove, trackVersion.activate, trackVersion.assignCommonId, trackVersion.toLanes and
+// trackVersion.fromLanes.
 namespace gnubase::engine
 {
 	class Engine;

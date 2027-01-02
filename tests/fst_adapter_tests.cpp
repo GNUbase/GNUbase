@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -1104,3 +1105,67 @@ TEST_CASE("FST preset files are read and written, and damaged ones refused", "[u
 	for (size_t size = 0; size < bank.size(); ++size)
 		CHECK(!readPresetFile(bank.data(), size).has_value());
 }
+
+#ifdef __linux__
+#include "plugin/remote/stub.h"
+#include "pluginhost/editorframes.h"
+#include "testutils/environment.h"
+#include "testutils/xvfb.h"
+
+#include <X11/Xlib.h> // its macros have names of the code above
+#include <unistd.h>
+
+TEST_CASE("an FST editor opens embedded in an X11 frame window", "[integration]")
+{
+	using plugin::remote::Message;
+	const test::Xvfb server;
+	const test::Environment environment("DISPLAY", server.name());
+	const std::unique_ptr<Display, int (*)(Display*)> display(XOpenDisplay(server.name().c_str()), &XCloseDisplay);
+	REQUIRE(display != nullptr);
+	// This test is the plugin host process: its frames, and the stub that gives a plugin one.
+	const pluginhost::EditorFrames frames(false, static_cast<uint32_t>(getpid()), [] {});
+	FakePlugin fake;
+	fake.effect.flags = effFlagsHasEditor;
+	const Adapted adapted(fake, false);
+	plugin::remote::PluginStub stub(frames.factory());
+	std::unique_ptr<plugin::Plugin> effect = adapted.factory->create(g_fakePlugin, stub);
+	REQUIRE(effect != nullptr);
+	REQUIRE(effect->init());
+	stub.setPlugin(std::move(effect));
+	const auto ask = [&stub](Message message, const plugin::remote::Writer& request)
+	{
+		plugin::remote::Reader reader(request.data());
+		plugin::remote::Writer reply;
+		std::string error;
+		const bool done = stub.handle(message, reader, reply, error);
+		INFO(error);
+		return done && (reply.data().empty() || reply.data().front() == 1);
+	};
+	plugin::remote::Writer x11;
+	x11.u8(static_cast<uint8_t>(plugin::WindowApi::X11));
+	x11.u8(0);
+	REQUIRE(ask(Message::GuiCreate, x11));
+	REQUIRE(ask(Message::GuiShow, {}));
+	const auto frame = static_cast<Window>(reinterpret_cast<uintptr_t>(fake.window));
+	const auto shows = [&](int width, int height)
+	{
+		pluginhost::EditorFrames::pump([] {});
+		XWindowAttributes now = {};
+		return XGetWindowAttributes(display.get(), frame, &now) != 0 && now.map_state == IsViewable &&
+			now.width == width && now.height == height;
+	};
+	// The size it has once it is open, and the one it asks for. It can't be resized by the user.
+	CHECK(shows(320, 200));
+	CHECK(fake.ask(audioMasterSizeWindow, 640, 480) == 1);
+	// The frame has sent the new size on its own connection, and the server may still answer this one first.
+	const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
+	while (!shows(640, 480) && std::chrono::steady_clock::now() < deadline)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	CHECK(shows(640, 480));
+	REQUIRE(ask(Message::GuiDestroy, {}));
+	CHECK(fake.window == nullptr);
+	XSync(display.get(), False);
+	XSetErrorHandler([](Display*, XErrorEvent*) { return 0; }); // the frame has gone
+	CHECK(!shows(640, 480));
+}
+#endif

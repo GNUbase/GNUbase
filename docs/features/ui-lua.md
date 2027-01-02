@@ -18,7 +18,11 @@ Lua reaches the engine only through the engine API, like every other client.
   properties.
 - **The engine.** `gnubase.<area>.<name>` sends a command and waits for its result, so a long command, such as a
   render, holds the UI until it is done. `gnubase.on` handlers get the engine's events in each step of the shell, and
-  those that arrived meanwhile before a command returns; a handler that fails is logged. So a command that a control
+  those that arrived meanwhile before a command or a function such as `gnubase.ui.translate` returns; a handler that
+  fails is logged. Within a handler they wait until it is done: each event's handlers run to their end before those of
+  the next event, so a handler never overwrites what a newer event showed. A step hands out the events that were
+  there when it began, and the next one follows at once for the others: a handler whose own command causes its event
+  again runs once a step, and the windows go on drawing. So a command that a control
   sends from its `onchange` may rebuild the document with that control in it: the fork of RmlUi keeps elements whose
   parent's `inner_rml` is replaced during an event until the next update. `RemoveChild` destroys the element at once,
   so a handler has to replace `inner_rml` to remove the control whose event it handles. The one exception is a

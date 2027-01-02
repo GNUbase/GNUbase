@@ -2283,6 +2283,8 @@ namespace gnubase::engine::settings
 					"editInPlace (MIDI and instrument tracks: Edit In-Place, which opens and closes "
 					"the track's in-place editor), latencyCompensation (MIDI and instrument tracks: ASIO Latency "
 					"Compensation, which moves recorded notes and controllers by the current latency), "
+					"showLanes (audio, instrument and MIDI tracks: Show Lanes, which shows the track's lanes below "
+					"it), "
 					"channelConfiguration (audio, group and effect tracks: Channel "
 					"Configuration, which switches the channel between mono and stereo, "
 					"channel.switchMonoStereo), on the tempo track tempoTrack (Activate Tempo "
@@ -2324,13 +2326,16 @@ namespace gnubase::engine::settings
 												"groupEditing", "signatureLock", "signatureOptions", "arrangerChain",
 												"arrangerItem", "arrangerRepeat", "arrangerMode", "arrangerEditor",
 												"editInPlace", "latencyCompensation", "program", "channelConfiguration",
-												"editInstrument", "instrument", "showThumbnails",
-												"showFrameNumbers"}}}}}}},
-					Json{{"audio", {"mute", "solo", "record", "monitor", "read", "write", "channelConfiguration"}},
+												"editInstrument", "instrument", "showThumbnails", "showFrameNumbers",
+												"showLanes"}}}}}}},
+					Json{{"audio",
+							 {"mute", "solo", "record", "monitor", "read", "write", "channelConfiguration",
+								 "showLanes"}},
 						{"instrument",
 							{"mute", "solo", "record", "monitor", "read", "write", "editInstrument",
-								"latencyCompensation"}},
-						{"midi", {"mute", "solo", "record", "monitor", "read", "write", "latencyCompensation"}},
+								"latencyCompensation", "showLanes"}},
+						{"midi",
+							{"mute", "solo", "record", "monitor", "read", "write", "latencyCompensation", "showLanes"}},
 						{"group", {"mute", "solo", "read", "write", "channelConfiguration"}},
 						{"effect", {"mute", "solo", "read", "write", "channelConfiguration"}},
 						{"folder", {"mute", "solo", "read", "groupEditing"}},

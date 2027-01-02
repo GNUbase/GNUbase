@@ -18,7 +18,8 @@
 		local events = {"bus.added", "bus.changed", "bus.removed", "project.reset", "audio.changed",
 			"audio.portsChanged", "settings.changed", "track.added", "track.changed", "track.removed",
 			"channel.changed", "cue.added", "cue.changed", "cue.removed", "controlRoom.changed",
-			"plugin.added", "plugin.removed", "plugin.changed", "plugin.sideChainInputsChanged", "job.finished"}
+			"plugin.added", "plugin.removed", "plugin.changed", "plugin.sideChainInputsChanged", "job.finished",
+			"midi.changed", "sync.changed"}
 
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
@@ -104,6 +105,47 @@
 					gnubase.ui.translate{id="audioConnections.missingMidiDevice", arguments={name=current}}, true, true)
 			end
 			return table.concat(options)
+		end
+
+		-- The MIDI side of an effect's or an instrument's row, the same on both pages, so that the row sets up all of a
+		-- piece of hardware: its MIDI device, which Create Device makes and the MIDI Device Manager edits (p. 38), the
+		-- output port that the device is connected to, and the MIDI clock and timecode that the port gets (p. 1509).
+		local function midiRows(number, item, changed)
+			local device = dialog.devices[item.midiDevice or ""]
+			local output = device and device.output or ""
+			local options = {option("", gnubase.ui.translate{id="midiDevices.notConnected"}, output == "")}
+			local found = output == ""
+			for _, port in ipairs(dialog.midiOutputs) do
+				options[#options + 1] = option(port[1], port[2], port[1] == output, true)
+				found = found or port[1] == output
+			end
+			if not found then
+				options[#options + 1] = option(output,
+					gnubase.ui.translate{id="midiDevices.unavailable", arguments={name=output}}, true, true)
+			end
+			local html = '<div class="external-values"><span>' ..
+				escape(gnubase.ui.translate{id="audioConnections.midiDevice"}) ..
+				'</span><select class="external-midi-device" onchange="AudioConnections.' .. changed .. '(' .. number ..
+				', element)">' .. midiDeviceOptions(item.midiDevice or "", dialog.devices) ..
+				'</select><button class="external-create-device" onclick="AudioConnections.createDevice(' .. number ..
+				')">' .. escape(gnubase.ui.translate{id="midiDevices.createDevice"}) ..
+				'</button><button class="external-device-manager" ' ..
+				'onclick="gnubase.ui.command{command = \'window.midiDeviceManager\'}">' ..
+				escape(gnubase.ui.translate{id="midiDevices.openManager"}) ..
+				'</button></div><div class="external-values"><span>' ..
+				escape(gnubase.ui.translate{id="audioConnections.midiOutput"}) ..
+				'</span><select class="external-midi-output"' .. (device and '' or ' disabled') ..
+				' onchange="AudioConnections.midiOutput(' .. number .. ', element)">' .. table.concat(options) .. '</select>'
+			for _, kind in ipairs({"midiClock", "mtc"}) do
+				local on = false
+				for _, port in ipairs(dialog.sync[kind].ports) do on = on or port == output end
+				html = html .. '<label><input type="checkbox" class="external-sync" sync="' .. kind .. '"' ..
+					(on and ' checked' or '') .. (output == "" and ' disabled' or '') ..
+					' onchange="AudioConnections.syncTo(' .. number .. ', \'' .. kind .. '\', element)"/><span>' ..
+					escape(kind == "mtc" and gnubase.ui.translate{id="audioConnections.sendTimecode"} or
+						gnubase.ui.translate{id="audioConnections.sendClock"}) .. '</span></label>'
+			end
+			return html .. '</div>'
 		end
 
 		local function busRow(bus, device)
@@ -254,11 +296,7 @@
 				escape(gnubase.ui.translate{id="externalEffect.measureDelay"}) .. '</button><button class="bus-remove" ' ..
 				'onclick="AudioConnections.removeExternal(' .. number .. ')">' ..
 				escape(gnubase.ui.translate{id="common.remove"}) .. '</button></div><div class="external-values">' ..
-				table.concat(fields) .. '</div><div class="external-values"><span>' ..
-				escape(gnubase.ui.translate{id="audioConnections.midiDevice"}) ..
-				'</span><select class="external-midi-device" onchange="AudioConnections.externalDevice(' .. number ..
-				', element)">' .. midiDeviceOptions(effect.midiDevice or "", dialog.devices) ..
-				'</select></div><div class="bus-speakers">' .. table.concat(speakers) .. '</div></listitem>'
+				table.concat(fields) .. '</div>' .. midiRows(number, effect, "externalDevice") .. '<div class="bus-speakers">' .. table.concat(speakers) .. '</div></listitem>'
 		end
 
 		-- An effect that the project uses but that isn't set up here; its context menu connects it (p. 51).
@@ -320,8 +358,21 @@
 			end
 		end
 
+		local function readMidiOutputs(ports)
+			dialog.midiOutputs = {}
+			for _, port in ipairs(ports) do
+				if not port.input and port.visible ~= false and port.present ~= false then
+					dialog.midiOutputs[#dialog.midiOutputs + 1] =
+						{port.backend .. "/out/" .. port.id, port.showAs or port.name}
+				end
+			end
+		end
+
+		-- What the hardware pages' rows show of MIDI, when a page opens; events bring the changes.
 		local function loadDevices()
 			dialog.devices = gnubase.settings.get{key = "midi.devices"}.value or {}
+			dialog.sync = gnubase.sync.get()
+			readMidiOutputs(gnubase.midi.ports().ports)
 		end
 
 		-- The External Effects page's own part, without reading the project: the effects, their values and favorites.
@@ -375,11 +426,8 @@
 				escape(instrument.name) .. '</span><button class="bus-remove" ' ..
 				'onclick="AudioConnections.removeInstrument(' .. number .. ')">' ..
 				escape(gnubase.ui.translate{id="common.remove"}) .. '</button></div><div class="external-values">' ..
-				table.concat(fields) .. '</div><div class="external-values"><span>' ..
-				escape(gnubase.ui.translate{id="audioConnections.midiDevice"}) ..
-				'</span><select class="external-midi-device" onchange="AudioConnections.instrumentDevice(' .. number ..
-				', element)">' .. midiDeviceOptions(instrument.midiDevice or "", dialog.devices) ..
-				'</select></div><div class="bus-speakers">' .. table.concat(speakers) .. '</div></listitem>'
+				table.concat(fields) .. '</div>' .. midiRows(number, instrument, "instrumentDevice") ..
+				'<div class="bus-speakers">' .. table.concat(speakers) .. '</div></listitem>'
 		end
 
 		-- An instrument that the project plays but that isn't set up here; its context menu connects it (p. 51).
@@ -986,6 +1034,50 @@
 			end
 		end
 
+		-- The effect or instrument of a row of the page that shows.
+		local function hardwareItem(number)
+			if dialog.direction == "instruments" then return dialog.instruments.instruments[number] end
+			return dialog.external.effects[number]
+		end
+
+		-- Shows the rows as the engine has them, after it refused a change of a control in them.
+		local function showAgain()
+			dialog.rowsHtml = nil
+			dialog.queueRefresh(true)
+		end
+
+		function dialog.createDevice(number)
+			gnubase.ui.createMidiDevice{
+				[dialog.direction == "instruments" and "instrument" or "effect"] = hardwareItem(number).name}
+		end
+
+		function dialog.midiOutput(number, element)
+			if dialog.updating then return end
+			local name = hardwareItem(number).midiDevice
+			local device, output = dialog.devices[name], tostring(element:GetAttribute("value") or "")
+			if not device or (device.output or "") == output then return end
+			if call(gnubase.midiDevice.set, {name = name, banks = device.banks, output = output}) then
+				device.output = output
+			else showAgain() end
+		end
+
+		-- MIDI clock or timecode (kind) to the port of a row's MIDI device: one of the destinations of the Project
+		-- Synchronization Setup (p. 1509).
+		function dialog.syncTo(number, kind, element)
+			if dialog.updating then return end
+			local device, ports, had = dialog.devices[hardwareItem(number).midiDevice], {}, false
+			local output = device and device.output
+			if not output then return end
+			for _, port in ipairs(dialog.sync[kind].ports) do
+				if port == output then had = true else ports[#ports + 1] = port end
+			end
+			local on = element:HasAttribute("checked")
+			if on == had then return end
+			if on then ports[#ports + 1] = output end
+			local ok, sync = call(gnubase.sync.set, {[kind] = {ports = ports}})
+			if ok then dialog.sync = sync else showAgain() end
+		end
+
 		-- Check User Delay (p. 48): the job's end brings the new delay with settings.changed, or an error.
 		function dialog.measureDelay(number)
 			local name = dialog.external.effects[number].name
@@ -1172,10 +1264,16 @@
 					elseif dialog.direction ~= "groups" then
 						return
 					end
+				elseif event.name == "midi.changed" or event.name == "sync.changed" then
+					if not dialog.devices then return end -- a hardware page reads them when it opens
+					if event.name == "sync.changed" then dialog.sync = event.data else readMidiOutputs(event.data.ports) end
+					if dialog.direction == "external" or dialog.direction == "instruments" then dialog.queueRefresh(true) end
+					return
 				elseif event.name == "settings.changed" then
 					local values = event.data.values or {}
 					local devices = values["midi.devices"]
-					if devices ~= nil then dialog.devices = devices end
+					-- A hardware page that just opens reads them, with what else its rows show.
+					if devices ~= nil and dialog.devices then dialog.devices = devices end
 					if values["audio.busPresets"] == nil and values["audio.controlRoomPresets"] == nil then
 						if dialog.direction == "external" and (values["audio.externalEffects"] ~= nil or
 							values["audio.externalEffectFavorites"] ~= nil or devices ~= nil) then

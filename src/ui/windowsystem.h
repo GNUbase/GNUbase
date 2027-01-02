@@ -37,7 +37,8 @@ namespace gnubase::ui
 		bool focusable = true;      // false: clicks don't take the keyboard focus, e.g. the plugin editor's header
 		// In the layer of the plugin editors' frames, which the plugin hosts keep in front (#69): topmost while GNUbase
 		// or one of its plugin hosts is the active application, otherwise right behind the active one's window, and put
-		// away while every window GNUbase shows is minimized. For a header glued to a frame.
+		// away while every window GNUbase shows is minimized. On macOS it is put away while another application is the
+		// active one, and on Linux it belongs to the window the user was in last. For a header glued to a frame.
 		bool frameLayer = false;
 	};
 
@@ -236,13 +237,14 @@ namespace gnubase::ui
 		// Whether an area of the desktop that lies over the window can't be seen: the window is minimized, another of
 		// GNUbase's windows is in front of it there, or on macOS the window is on a space that doesn't show. For what
 		// other processes show over a window, such as a docked plugin editor. Only Windows and macOS tell which window
-		// is in front; elsewhere only a minimized one counts.
+		// is in front; elsewhere only a minimized one counts. On X11 such an editor is inside the window, so it is
+		// covered along with it.
 		virtual bool covered(WindowId window, const Rect& area) const = 0;
 
-		// What the layer of the plugin editors' frames did with the window (WindowSpec::frameLayer): Windows tells when
-		// another application is the active one and when GNUbase's windows are minimized, as the plugin hosts hear it
-		// for their frames (docs/features/plugin-editor-windows.md). Nothing elsewhere, where there are no frames over
-		// it: the header shows on Windows only.
+		// What the layer of the plugin editors' frames did with the window (WindowSpec::frameLayer): Windows and macOS
+		// tell when another application is the active one and when GNUbase's windows are minimized, as the plugin hosts
+		// hear it for their frames (docs/features/plugin-editor-windows.md). Nothing on Linux, where the window manager
+		// does that for the windows of a parent.
 		virtual FrameLayerState frameLayer(WindowId window) const = 0;
 
 		// The size of what the window shows, in pixels.
@@ -290,6 +292,9 @@ namespace gnubase::ui
 		// The handle by which windows of other processes can name this one, to stay in front of it: only on native
 		// Wayland (xdg-foreign), and empty until the compositor has given it. Elsewhere they find it themselves.
 		virtual std::string exportedHandle(WindowId /*window*/) const { return {}; }
+		// The window's X11 id, for windows of other processes to go into, such as a docked plugin editor: 0 on other
+		// window systems.
+		virtual uint64_t x11Window(WindowId /*window*/) const { return 0; }
 
 		// What the keyboard layout has at a physical key's place (KeyPress::position), as its label: "Z" on a US
 		// layout, "Y" on a German one. Empty if the window system doesn't know.

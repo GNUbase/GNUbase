@@ -276,7 +276,10 @@ namespace gnubase::ui
 
 	void EventDisplay::showPointer()
 	{
-		if (!alive() || !m_mouse || m_drag != Drag::None)
+		if (!alive())
+			return;
+		showTakeHandle();
+		if (!m_mouse || m_drag != Drag::None)
 			return;
 		setPointer(*m_area, pointerAt(m_mouse->first, m_mouse->second, m_held));
 		showBendHandle();
@@ -363,15 +366,7 @@ namespace gnubase::ui
 			m_drag = Drag::Rectangle;
 			return true;
 		case Tool::Comp:
-			// Shift and a click selects a take (reference manual p. 228).
-			if (m_pressed == "shift")
-			{
-				if (shown != nullptr || part != nullptr)
-					select(pressedEvents());
-				return true;
-			}
-			m_drag = Drag::Comp;
-			return true;
+			return compDown(x, y);
 		case Tool::Draw:
 			// A smart control of the volume curve editor, if it shows at x and y (reference manual pp. 400-401), before
 			// the curve points: volume curve points on audio events (p. 399); off a point, the event volume control
@@ -508,7 +503,7 @@ namespace gnubase::ui
 			curveEditorMove(x, y);
 			break;
 		case Drag::Play:
-			if (m_playMode == PlayMode::Scrub)
+			if (m_pressTool == Tool::Play && m_playMode == PlayMode::Scrub)
 				scrubAt(x);
 			break;
 		default:
@@ -717,17 +712,11 @@ namespace gnubase::ui
 			break;
 		case Drag::Comp:
 		{
-			// A click brings the take to the front; a drag on a lane of a track whose lanes show comps the range
-			// (reference manual p. 228).
+			// A drag on a lane of a track whose lanes show comps the range (reference manual p. 228).
 			const std::optional<size_t> lane = visibleLaneAt(m_pressY);
 			if (!moved)
 			{
-				if (onEvent)
-				{
-					const std::vector<uint64_t> events = withoutVideo({pressed->id});
-					if (!events.empty())
-						edit("event.toFront", {{"events", events}});
-				}
+				compClick(m_pressX);
 				break;
 			}
 			if (!lane || m_laneTakes[*lane] < 0)

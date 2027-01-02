@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Which of Kuhbeat's windows is in front on macOS (WindowSystem::covered, ui/macwindows.h), for the docked plugin
 // editors: with windows that show, left of every monitor.
+#include "testutils/testutils.h"
 #include "ui/sdlwindowsystem.h"
+
+#include <chrono>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -75,4 +78,72 @@ TEST_CASE("macOS tells which window covers an area of another one", "[ui]")
 	}
 	CHECK(!windows.covered(first, area));
 	windows.destroyWindow(first);
+}
+
+TEST_CASE("a plugin editor's header is with the editors' frames on macOS, on every space", "[ui]")
+{
+	// Which application is the active one, as the system tells it: none counts as GNUbase, the Dock as another.
+	static NSRunningApplication* active = nil;
+	active = nil;
+	const Replaced front(class_getInstanceMethod([NSWorkspace class], @selector(frontmostApplication)),
+		^NSRunningApplication*(id) { return active; });
+	const auto activate = [](NSRunningApplication* application)
+	{
+		active = application;
+		[NSWorkspace.sharedWorkspace.notificationCenter
+			postNotificationName:NSWorkspaceDidActivateApplicationNotification
+						  object:nil];
+	};
+	ui::SdlWindowSystem windows;
+	if (!windows.hasSystemMenuBar())
+		SKIP("SDL doesn't use its Cocoa driver");
+	const auto native = [](ui::WindowId id)
+	{
+		return (__bridge NSWindow*)SDL_GetPointerProperty(
+			SDL_GetWindowProperties(ui::SdlWindowSystem::sdlWindow(id)), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr);
+	};
+	const auto open = [&windows](const ui::Rect& bounds, bool header)
+	{
+		ui::WindowSpec spec;
+		spec.bounds = bounds;
+		spec.borderless = true;
+		spec.utility = header;
+		spec.focusable = false;
+		spec.frameLayer = header;
+		return windows.createWindow(spec);
+	};
+	const ui::WindowId project = open({-20000, 100, 400, 300}, false);
+	[native(project) orderFrontRegardless];
+	const ui::WindowId header = open({-19900, 100, 200, 32}, true);
+	NSWindow* const window = native(header);
+	CHECK(window.level == NSFloatingWindowLevel);
+	CHECK((window.collectionBehavior & NSWindowCollectionBehaviorFullScreenAuxiliary) != 0);
+	CHECK((window.collectionBehavior & NSWindowCollectionBehaviorCanJoinAllSpaces) != 0);
+	CHECK(!window.canBecomeKeyWindow);
+	const auto shows = [&](bool visible)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
+		while (window.visible != visible && std::chrono::steady_clock::now() < deadline)
+			static_cast<void>(windows.nextEvent(std::chrono::milliseconds(10)));
+		return window.visible == visible;
+	};
+	CHECK(shows(true));
+	CHECK(windows.frameLayer(header).topmost);
+
+	NSRunningApplication* const other =
+		[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.dock"].firstObject;
+	REQUIRE(other != nil);
+	activate(other);
+	CHECK(shows(false));
+	CHECK(windows.frameLayer(header).putAway);
+	CHECK(native(project).visible);
+	activate(nil);
+	CHECK(shows(true));
+
+	// A menu needs more room, over the frame: the header comes in front of it, without the keys.
+	windows.setBounds(header, {-19900, 100, 200, 300});
+	CHECK(window.visible);
+	CHECK(windows.bounds(header).height == 300);
+	windows.destroyWindow(header);
+	windows.destroyWindow(project);
 }

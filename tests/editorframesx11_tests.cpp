@@ -6,6 +6,7 @@
 #include "plugin/remote/proxy.h"
 #include "testutils/testutils.h"
 #include "testutils/xvfb.h"
+#include "ui/x11windows.h"
 #include "vst3adapter/adaptertest.h"
 
 #include <catch2/catch_message.hpp>
@@ -193,6 +194,14 @@ namespace
 			XSetInputFocus(m_display, window, RevertToParent, CurrentTime);
 			XFlush(m_display);
 		}
+		// The left mouse button, where the pointer then is.
+		void click(int x, int y) const
+		{
+			XTestFakeMotionEvent(m_display, -1, x, y, CurrentTime);
+			XTestFakeButtonEvent(m_display, 1, True, CurrentTime);
+			XTestFakeButtonEvent(m_display, 1, False, CurrentTime);
+			XFlush(m_display);
+		}
 		Window focus() const
 		{
 			Window window = None;
@@ -272,13 +281,27 @@ namespace
 			const std::scoped_lock lock(m_mutex);
 			return m_sizes;
 		}
+		void guiFrameMoved(int32_t x, int32_t y, uint32_t width, uint32_t height) override
+		{
+			const std::scoped_lock lock(m_mutex);
+			m_bounds = {x, y, width, height};
+		}
+		// The frame's outer rectangle as it was told last.
+		plugin::EditorArea bounds() const
+		{
+			const std::scoped_lock lock(m_mutex);
+			return m_bounds;
+		}
+		void guiFramePressed() override { ++presses; }
 
 		std::atomic<int> closed{0}; // 1: closed, 2: closed and destroyed
+		std::atomic<int> presses{0};
 
 	private:
 		mutable std::mutex m_mutex;
 		std::vector<plugin::KeyEvent> m_keys;
 		std::vector<Size> m_sizes;
+		plugin::EditorArea m_bounds;
 	};
 
 	// A plugin in a host process on a new X server, with a window of GNUbase's, which is this process.
@@ -428,6 +451,209 @@ TEST_CASE("an X11 frame stays in front of the window of GNUbase's that was activ
 	f.x.listWindows({other});
 	CHECK(eventually([&] { return f.x.transientFor(frame) == None; }));
 	CHECK(f.x.shows(frame));
+}
+
+namespace
+{
+	// A plugin whose editor can be docked, and windows of GNUbase's that show.
+	struct DockFixture : Fixture
+	{
+		explicit DockFixture(bool visible = false) : Fixture("test:editor", {}, visible)
+		{
+			dock = plugin::extension<plugin::GuiDock>(*remote);
+			REQUIRE(dock != nullptr);
+		}
+
+		Window show(int left, int top) const
+		{
+			const Window window = XCreateSimpleWindow(x.display(), x.root(), left, top, 400, 300, 0, 0, 0);
+			XMapWindow(x.display(), window);
+			XSync(x.display(), False);
+			return window;
+		}
+		bool place(int32_t left, int32_t top, uint32_t width, uint32_t height, Window window) const
+		{
+			const plugin::EditorArea area{left, top, width, height, window};
+			return dock->guiDock(&area);
+		}
+		// The frame in that window, and where it is there.
+		Window docked(Window window) const
+		{
+			const std::vector<Window> children = x.children(window);
+			return children.size() == 1 ? children.front() : None;
+		}
+		std::pair<int, int> at(Window window) const
+		{
+			const auto attributes = x.state(window);
+			return attributes ? std::pair(attributes->x, attributes->y) : std::pair(-1, -1);
+		}
+
+		plugin::GuiDock* dock = nullptr;
+	};
+}
+
+TEST_CASE("an X11 frame docks inside a window of GNUbase's and becomes a window again", "[integration]")
+{
+	const DockFixture f;
+	const Window panel = f.show(50, 60);
+	REQUIRE(f.gui->guiCreate(plugin::WindowApi::X11, false));
+	const Size own = f.editorSize();
+	CHECK(!f.place(70, 90, 200, 100, None)); // the window is missing
+	CHECK(!f.place(70, 90, 200, 100, 0x1FFFFFFF));
+	// The test editor's sizes are multiples of 16: it takes the nearest one and is cut off.
+	REQUIRE(f.place(70, 90, 200, 100, panel));
+	REQUIRE(f.gui->guiShow());
+	const Window frame = f.docked(panel);
+	REQUIRE(frame != None);
+	CHECK(f.frame() == None); // on the desktop
+	CHECK(f.x.shows(frame));
+	CHECK(f.x.shows(f.viewIn(frame)));
+	CHECK(f.at(frame) == std::pair(20, 30));
+	CHECK(f.x.size(frame) == Size(200, 100));
+	CHECK(f.editorSize() == Size(208, 112));
+	// The engine hears of clicks into it there, too, but not where it is, as for a window of its own.
+	auto* const frames = plugin::extension<plugin::GuiFrame>(*f.remote);
+	REQUIRE(frames != nullptr);
+	plugin::EditorArea bounds;
+	CHECK(!frames->guiFrameBounds(bounds));
+	f.x.click(80, 100);
+	CHECK(eventually([&] { return f.host.presses == 1; }));
+
+	// It moves with its area, and off the desktop while something else shows there.
+	REQUIRE(f.place(55, 65, 300, 200, panel));
+	CHECK(f.at(frame) == std::pair(5, 5));
+	CHECK(f.x.size(frame) == Size(300, 200));
+	CHECK(f.editorSize() == Size(304, 208));
+	REQUIRE(f.place(-32000, -32000, 300, 200, panel));
+	CHECK(f.at(frame).first < -300);
+	const Window other = f.show(500, 0);
+	REQUIRE(f.place(510, 20, 300, 200, other));
+	CHECK(f.docked(panel) == None);
+	CHECK(f.docked(other) == frame);
+	CHECK(f.at(frame) == std::pair(10, 20));
+
+	REQUIRE(f.dock->guiDock(nullptr));
+	CHECK(f.docked(other) == None);
+	CHECK(f.frame() == frame);
+	CHECK(f.x.shows(frame));
+	// Hidden, it goes into a window without showing there.
+	REQUIRE(f.gui->guiHide());
+	REQUIRE(f.place(70, 90, own.first, own.second, panel));
+	CHECK(f.docked(panel) == frame);
+	CHECK(!f.x.shows(frame));
+	REQUIRE(f.gui->guiShow());
+	CHECK(f.x.shows(frame));
+	f.gui->guiDestroy();
+	CHECK(f.docked(panel) == None);
+}
+
+TEST_CASE("an X11 frame outlives a window of GNUbase's that it is docked in", "[integration]")
+{
+	DockFixture f;
+	const Window panel = f.show(50, 60);
+	REQUIRE(f.gui->guiCreate(plugin::WindowApi::X11, false));
+	REQUIRE(f.place(70, 90, 200, 100, panel));
+	REQUIRE(f.gui->guiShow());
+	const Window frame = f.docked(panel);
+	// GNUbase puts it out of the window before that goes.
+	ui::releaseX11Editors(f.x.display(), panel);
+	XDestroyWindow(f.x.display(), panel);
+	XSync(f.x.display(), False);
+	CHECK(f.frame() == frame);
+	CHECK(!f.x.shows(frame));
+	const Window next = f.show(0, 0);
+	// As soon as its host process knows.
+	CHECK(eventually([&] { return f.place(10, 20, 200, 100, next) && f.docked(next) == frame && f.x.shows(frame); }));
+
+	// Without that the server destroys it with the window, as when GNUbase crashes: the editor closes.
+	XDestroyWindow(f.x.display(), next);
+	XSync(f.x.display(), False);
+	CHECK(eventually([&] { return static_cast<void>(f.remote->refresh()), f.host.closed == 1; }));
+}
+
+TEST_CASE("GNUbase takes the keyboard back from an editor docked in its window on X11", "[integration]")
+{
+	const DockFixture f;
+	const Window panel = f.show(0, 0);
+	const Window other = f.show(500, 0);
+	REQUIRE(f.gui->guiCreate(plugin::WindowApi::X11, false));
+	REQUIRE(f.place(10, 10, 200, 100, panel));
+	REQUIRE(f.gui->guiShow());
+	const Window view = f.viewIn(f.docked(panel));
+	f.x.giveFocus(view);
+	REQUIRE(eventually([&] { return f.x.focus() == view; }));
+	ui::takeX11Focus(f.x.display(), other); // a click in another window leaves it to the window manager
+	CHECK(f.x.focus() == view);
+	ui::takeX11Focus(f.x.display(), panel);
+	CHECK(f.x.focus() == panel);
+	f.x.giveFocus(other);
+	ui::takeX11Focus(f.x.display(), panel);
+	CHECK(f.x.focus() == other);
+}
+
+TEST_CASE("an X11 frame docks once the window manager has let go of it", "[integration]")
+{
+	const DockFixture f(true);
+	const Window panel = f.show(50, 60);
+	const Window frame = f.open();
+	// As a window manager does: the frame goes into a window with a title bar, and some time after it hides back on
+	// the desktop.
+	const Window decorated = f.show(300, 300);
+	XReparentWindow(f.x.display(), frame, decorated, 0, 20);
+	XSync(f.x.display(), False);
+	std::promise<void> watching;
+	std::thread manager(
+		[&, name = std::string(XDisplayString(f.x.display()))]
+		{
+			Display* const display = XOpenDisplay(name.c_str());
+			watching.set_value();
+			const auto giveUp = std::chrono::steady_clock::now() + test::g_waitTimeout;
+			XWindowAttributes attributes = {};
+			while (XGetWindowAttributes(display, frame, &attributes) != 0 && attributes.map_state != IsUnmapped &&
+				std::chrono::steady_clock::now() < giveUp)
+				std::this_thread::sleep_for(1ms);
+			std::this_thread::sleep_for(50ms);
+			XReparentWindow(display, frame, DefaultRootWindow(display), 300, 320);
+			XSync(display, False);
+			XCloseDisplay(display);
+		});
+	watching.get_future().wait();
+	const bool docked = f.place(70, 90, 200, 100, panel);
+	manager.join();
+	CHECK(docked);
+	CHECK(f.docked(panel) == frame);
+	CHECK(f.at(frame) == std::pair(20, 30));
+	CHECK(f.x.shows(frame));
+}
+
+TEST_CASE("the engine hears where an X11 frame is and of clicks into it", "[integration]")
+{
+	Fixture f;
+	const Window frame = f.open();
+	auto* const frames = plugin::extension<plugin::GuiFrame>(*f.remote);
+	REQUIRE(frames != nullptr);
+	plugin::EditorArea bounds;
+	REQUIRE(frames->guiFrameBounds(bounds));
+	CHECK(bounds == plugin::EditorArea{-32000, -32000, 640, 480});
+	XMoveWindow(f.x.display(), frame, 100, 200);
+	XFlush(f.x.display());
+	CHECK(eventually([&] { return f.host.bounds() == plugin::EditorArea{100, 200, 640, 480}; }));
+
+	// The window manager's borders count: left, right, top and bottom.
+	f.x.setValues(frame, "_NET_FRAME_EXTENTS", XA_CARDINAL, {2, 3, 20, 4});
+	CHECK(eventually([&] { return f.host.bounds() == plugin::EditorArea{98, 180, 645, 504}; }));
+	REQUIRE(f.gui->guiSetSize(800, 600));
+	CHECK(eventually([&] { return f.host.bounds() == plugin::EditorArea{98, 180, 805, 624}; }));
+
+	// The view gets its clicks itself, and the frame hears of them all the same.
+	f.x.click(150, 250);
+	CHECK(eventually([&] { return f.host.presses == 1; }));
+	f.x.click(1200, 1000); // beside it
+	f.x.click(150, 250);
+	CHECK(eventually([&] { return f.host.presses == 2; }));
+	REQUIRE(f.gui->guiHide());
+	CHECK(!frames->guiFrameBounds(bounds));
+	CHECK(f.host.presses == 2);
 }
 
 TEST_CASE("resizing and closing an X11 frame reaches the plugin and the engine", "[integration]")

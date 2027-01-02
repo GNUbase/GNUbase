@@ -356,11 +356,12 @@ namespace gnubase::plugin::remote
 			uint32_t{1} << static_cast<uint32_t>(Notification::GuiFrameBounds), std::memory_order_release);
 	}
 
-	// A press in the editor's frame or its view, which GNUbase's editor header closes its menus with (#69): one flag
-	// is enough, since a second press changes no more than the first.
+	// A press in the editor's frame or its view, which GNUbase's editor header closes its menus with (#69), and which
+	// brings GNUbase's window to the front if the frame is docked in it: one flag is enough, since a second press
+	// changes no more than the first.
 	void PluginStub::notifyFramePressed() noexcept
 	{
-		if (!m_frame || !m_framed || m_docked)
+		if (!m_frame || !m_framed)
 			return;
 		m_notifications.fetch_or(
 			uint32_t{1} << static_cast<uint32_t>(Notification::GuiFramePressed), std::memory_order_release);
@@ -922,6 +923,8 @@ namespace gnubase::plugin::remote
 			const bool result = type == Message::GuiShow ? showEditor(*gui) : gui->guiHide();
 			if (type == Message::GuiHide && m_frame)
 				m_frame->hide();
+			if (type == Message::GuiHide && m_floating)
+				m_floating->hidden();
 			reply.u8(result ? 1 : 0);
 			return true;
 		}
@@ -976,6 +979,7 @@ namespace gnubase::plugin::remote
 			area.y = static_cast<int32_t>(request.u32());
 			area.width = request.u32();
 			area.height = request.u32();
+			area.window = request.u64();
 			if (gui == nullptr || !request.ok())
 			{
 				error = gui == nullptr ? "the plugin has no editor" : "invalid area";
@@ -1055,16 +1059,17 @@ namespace gnubase::plugin::remote
 			}
 			return true;
 		}
-		case Message::OpenAudioSource:
+		case Message::OpenAudioSources:
 		{
 			auto* access = gnubase::plugin::extension<RandomAccess>(plugin);
-			AudioSource source;
-			if (access == nullptr || m_active || !gnubase::plugin::remote::read(request, source))
+			const bool editing = request.u8() != 0;
+			std::vector<AudioSource> sources;
+			if (access == nullptr || m_active || !gnubase::plugin::remote::read(request, sources))
 			{
 				error = access == nullptr ? "the plugin has no random access to audio" : "invalid request";
 				return false;
 			}
-			reply.u8(access->openAudioSource(source) ? 1 : 0);
+			reply.u8(access->openAudioSources(sources, editing) ? 1 : 0);
 			return true;
 		}
 		case Message::SetMusicalContent:
