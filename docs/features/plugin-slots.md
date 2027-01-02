@@ -613,12 +613,14 @@ setting `ui.effectFavorites`), and sends the chosen one with `plugin.insert` at 
 row is empty past the last plugin, while a loaded slot's selector replaces its effect in one undo step (`plugin.remove`
 and `plugin.insert` in one `history.transaction`) and offers No Effect to remove it. The name and the edit button of a
 slot with a built-in effect or an external one open its control panel, whose parameter controls send `parameter.set`; an
-external effect's has the hardware's delay and gains ([external-hardware.md](external-hardware.md)). For a hosted plugin
-the name opens the plugin's own editor window ([#69](plugin-editor-windows.md)) and the edit button opens and closes it;
-if the plugin can't open one, they open the control panel, as Switch to Generic Editor in the slot's menu does. Bypass
-and Activate per slot send `plugin.set`, and a slot's context menu selects an effect for the slot or removes it. Its
-labels, tooltips and selector text come from the string table (`inserts.*`), with plugin, parameter and track names as
-user data ([localization.md](localization.md)).
+external effect's has the hardware's delay and gains ([external-hardware.md](external-hardware.md)). The step filter's
+panel edits its 256 steps in a grid of patterns and steps, and the multi-effect's shows its modules, the controls of
+each module's chosen type and eight faders for its curve points (docs/features/processors.md). For a hosted plugin the
+name opens the plugin's own editor window ([#69](plugin-editor-windows.md)) and the edit button opens and closes it; if
+the plugin can't open one, they open the control panel, as Switch to Generic Editor in the slot's menu does. Bypass and
+Activate per slot send `plugin.set`, and a slot's context menu selects an effect for the slot or removes it. Its labels,
+tooltips and selector text come from the string table (`inserts.*`), with plugin, parameter and track names as user data
+([localization.md](localization.md)).
 
 The effect selector lists the active effect collection in its order, with its folders as headers and its separators
 (`src/ui/collectionmenu.h`, which the instrument selector uses too). A folder without an effect to show has no header, a

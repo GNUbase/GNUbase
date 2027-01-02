@@ -21,12 +21,14 @@
 #include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -76,6 +78,121 @@ namespace gnubase::ui
 			const auto found = std::find_if(processors.begin(), processors.end(), [&](const Json& each)
 				{ return each.at("id") == plugin.substr(prefix.size()) && each.at("instrument") == false; });
 			return found != processors.end() ? &*found : nullptr;
+		}
+
+		// One parameter's row in a built-in effect's control panel: its name as user data and the control that shows
+		// and sets it (a drop-down list for a choice, a value field otherwise). extra goes into the row's tag, e.g.
+		// the module and module type that a multi-effect editor shows or hides it for.
+		std::string parameterRowRml(
+			const Json& parameter, uint32_t parameterId, const std::string& slot, const std::string& extra = {})
+		{
+			const std::string id = std::to_string(parameterId);
+			const std::string label = Rml::StringUtilities::EncodeRml(parameter.at("name").get<std::string>());
+			std::string control = slot;
+			control += "-parameter-";
+			control += id;
+			std::string field;
+			if (!parameter.at("options").empty())
+			{
+				field = R"(<select control=")";
+				field += control;
+				field += R"(" title=")";
+				field += label;
+				field += R"("/>)";
+			}
+			else
+			{
+				const bool stepped = parameter.at("stepped").get<bool>();
+				field = R"(<valuefield control=")";
+				field += control;
+				field += R"(" min=")";
+				field += widgets::format(parameter.at("minimum").get<float>());
+				field += R"(" max=")";
+				field += widgets::format(parameter.at("maximum").get<float>());
+				field += R"(" default=")";
+				field += widgets::format(parameter.at("default").get<float>());
+				field += stepped ? R"(" step="1" decimals="0)" : R"(" step="0.5" decimals="1)";
+				field += R"(" unit=")";
+				field += Rml::StringUtilities::EncodeRml(parameter.at("unit").get<std::string>());
+				field += R"(" title=")";
+				field += label;
+				field += R"("/>)";
+			}
+			return R"(<div class="inspector-row" row=")" + id + R"(")" + extra +
+				R"( data-i18n-user=""><span class="inspector-label">)" + label + "</span>" + field + "</div>";
+		}
+
+		// One cell of the step filter's grid editor.
+		std::string stepCellRml(const Json& parameter, uint32_t parameterId, const std::string& slot)
+		{
+			std::string control = slot;
+			control += "-parameter-";
+			control += std::to_string(parameterId);
+			return R"(<valuefield class="effect-grid-cell" data-i18n-user="" control=")" + control + R"(" min=")" +
+				widgets::format(parameter.at("minimum").get<float>()) + R"(" max=")" +
+				widgets::format(parameter.at("maximum").get<float>()) + R"(" default=")" +
+				widgets::format(parameter.at("default").get<float>()) + R"(" step="1" decimals="0" unit=")" +
+				Rml::StringUtilities::EncodeRml(parameter.at("unit").get<std::string>()) + R"(" title=")" +
+				Rml::StringUtilities::EncodeRml(parameter.at("name").get<std::string>()) + R"("/>)";
+		}
+
+		// The whole number that text has from position from on, or -1 if it doesn't start with one.
+		int numberOfName(const std::string& text, size_t from)
+		{
+			if (from >= text.size() || text[from] < '0' || text[from] > '9')
+				return -1;
+			int value = 0;
+			while (from < text.size() && text[from] >= '0' && text[from] <= '9')
+				value = (value * 10) + (text[from++] - '0');
+			return value;
+		}
+
+		// The pattern, kind (cutoff or resonance) and step of a step filter step parameter, from its name
+		// ("Pattern 1 cutoff step 2"). False for any other parameter.
+		bool stepParameterOf(const std::string& name, bool& cutoff, int& pattern, int& step)
+		{
+			const std::string prefix = "Pattern ";
+			if (name.rfind(prefix, 0) != 0)
+				return false;
+			pattern = numberOfName(name, prefix.size()) - 1;
+			const size_t afterPattern = name.find(' ', prefix.size());
+			if (afterPattern == std::string::npos || pattern < 0 || pattern >= 8)
+				return false;
+			const std::string rest = name.substr(afterPattern + 1);
+			const std::string cut = "cutoff step ";
+			const std::string res = "resonance step ";
+			size_t from = 0;
+			if (rest.rfind(cut, 0) == 0)
+			{
+				cutoff = true;
+				from = cut.size();
+			}
+			else if (rest.rfind(res, 0) == 0)
+			{
+				cutoff = false;
+				from = res.size();
+			}
+			else
+			{
+				return false;
+			}
+			step = numberOfName(rest, from) - 1;
+			return step >= 0 && step < 16;
+		}
+
+		// The slot and key of a multi-effect module parameter, from its name ("Module 1 curve point 2"). -1 for a
+		// global parameter.
+		int moduleOfName(const std::string& name, std::string& key)
+		{
+			const std::string prefix = "Module ";
+			if (name.rfind(prefix, 0) != 0)
+				return -1;
+			const int slot = numberOfName(name, prefix.size()) - 1;
+			const size_t afterSlot = name.find(' ', prefix.size());
+			if (slot < 0 || slot >= 6 || afterSlot == std::string::npos)
+				return -1;
+			key = name.substr(afterSlot + 1);
+			return slot;
 		}
 
 		// GNUbase's own processors and external effects have no editor but the control panel.
@@ -562,8 +679,8 @@ namespace gnubase::ui
 		return rml;
 	}
 
-	std::string InsertRack::panelRml(
-		const std::string& slot, const std::vector<const Json*>& parameters, bool hosted, bool settingsB)
+	std::string InsertRack::panelRml(const std::string& slot, const std::vector<const Json*>& parameters, bool hosted,
+		bool settingsB, const std::string& pluginId)
 	{
 		const auto text = [this](const char* id) { return Rml::StringUtilities::EncodeRml(m_strings.text(id)); };
 		std::string rml = R"(<button class="insert-preset-field" title=")" + text("inserts.presetBrowser") +
@@ -579,50 +696,153 @@ namespace gnubase::ui
 			text("sideChain.toggleTip") + R"(">)" + text("sideChain.toggle") +
 			R"(</button><button class="insert-sidechain-routing" title=")" + text("sideChain.routing") + R"(">)" +
 			text("sideChain.routing") + "</button></div>";
+		const std::string builtin = pluginId.rfind("builtin:", 0) == 0 ? pluginId.substr(8) : std::string();
+		if (builtin == "stepFilter")
+		{
+			std::array<std::array<const Json*, 16>, 8> cutoff{};
+			std::array<std::array<const Json*, 16>, 8> resonance{};
+			for (const Json* parameterPtr : parameters)
+			{
+				const Json& parameter = *parameterPtr;
+				bool cut = false;
+				int pattern = 0;
+				int step = 0;
+				if (stepParameterOf(parameter.at("name").get<std::string>(), cut, pattern, step))
+					(cut ? cutoff : resonance)[static_cast<size_t>(pattern)][static_cast<size_t>(step)] = parameterPtr;
+			}
+			for (const Json* parameterPtr : parameters)
+			{
+				const Json& parameter = *parameterPtr;
+				bool cut = false;
+				int pattern = 0;
+				int step = 0;
+				if (stepParameterOf(parameter.at("name").get<std::string>(), cut, pattern, step))
+					continue;
+				const uint32_t parameterId = hosted ? parameter.at("target").at("parameter").get<uint32_t>()
+													: parameter.at("id").get<uint32_t>();
+				rml += parameterRowRml(parameter, parameterId, slot);
+			}
+			const auto grid = [&](const char* title, const std::array<std::array<const Json*, 16>, 8>& cells)
+			{
+				rml += R"(<div class="effect-grid"><div class="effect-grid-title">)" +
+					Rml::StringUtilities::EncodeRml(m_strings.text(title)) + "</div>";
+				for (int pattern = 0; pattern < 8; ++pattern)
+				{
+					rml += R"(<div class="effect-grid-row"><span class="effect-grid-label">)" +
+						Rml::StringUtilities::EncodeRml(
+							m_strings.text("inserts.stepPattern", {{"number", std::to_string(pattern + 1)}})) +
+						"</span>";
+					for (int step = 0; step < 16; ++step)
+					{
+						const Json* cell = cells[static_cast<size_t>(pattern)][static_cast<size_t>(step)];
+						if (cell == nullptr)
+							continue;
+						const uint32_t parameterId = cell->at("id").get<uint32_t>();
+						rml += stepCellRml(*cell, parameterId, slot);
+					}
+					rml += "</div>";
+				}
+				rml += "</div>";
+			};
+			grid("inserts.stepCutoff", cutoff);
+			grid("inserts.stepResonance", resonance);
+			return rml + R"(<div class="insert-modulation"></div>)";
+		}
+		if (builtin == "multiEffect")
+		{
+			using Modules = std::array<std::vector<std::pair<const Json*, std::string>>, 6>;
+			Modules modules;
+			std::vector<const Json*> globals;
+			for (const Json* parameterPtr : parameters)
+			{
+				const Json& parameter = *parameterPtr;
+				std::string key;
+				const int module = moduleOfName(parameter.at("name").get<std::string>(), key);
+				if (module < 0)
+					globals.push_back(parameterPtr);
+				else
+					modules[static_cast<size_t>(module)].emplace_back(parameterPtr, key);
+			}
+			for (const Json* parameterPtr : globals)
+			{
+				const Json& parameter = *parameterPtr;
+				const uint32_t parameterId = hosted ? parameter.at("target").at("parameter").get<uint32_t>()
+													: parameter.at("id").get<uint32_t>();
+				rml += parameterRowRml(parameter, parameterId, slot);
+			}
+			rml += R"(<div class="effect-module-header">)" +
+				Rml::StringUtilities::EncodeRml(m_strings.text("inserts.multiEffectModules")) + "</div>";
+			const auto typeOfKey = [](const std::string& key) -> const char*
+			{
+				if (key == "filter type")
+					return "3";
+				if (key == "feedback")
+					return "5";
+				if (key == "threshold" || key == "ratio" || key == "attack" || key == "release" || key == "makeup")
+					return "6";
+				if (key == "predelay" || key == "decay" || key == "size" || key == "damping")
+					return "7";
+				return nullptr;
+			};
+			for (int slotIndex = 0; slotIndex < 6; ++slotIndex)
+			{
+				const auto& entries = modules[static_cast<size_t>(slotIndex)];
+				if (entries.empty())
+					continue;
+				const std::string slotText = std::to_string(slotIndex);
+				rml += R"(<div class="effect-module" module=")" + slotText + R"("><div class="effect-module-header">)" +
+					Rml::StringUtilities::EncodeRml(
+						m_strings.text("inserts.multiEffectModule", {{"number", std::to_string(slotIndex + 1)}})) +
+					"</div>";
+				std::vector<const Json*> points;
+				for (const auto& [parameterPtr, key] : entries)
+				{
+					const Json& parameter = *parameterPtr;
+					const uint32_t parameterId = parameter.at("id").get<uint32_t>();
+					if (key.rfind("curve point ", 0) == 0)
+					{
+						points.push_back(parameterPtr);
+						continue;
+					}
+					std::string extra = R"( module=")" + slotText + R"(")";
+					if (const char* type = typeOfKey(key); type != nullptr)
+						extra += R"( module-type=")" + std::string(type) + R"(")";
+					rml += parameterRowRml(parameter, parameterId, slot, extra);
+				}
+				if (!points.empty())
+				{
+					rml += R"(<div class="effect-curve-row" module=")" + slotText +
+						R"("><span class="effect-grid-label">)" +
+						Rml::StringUtilities::EncodeRml(m_strings.text("inserts.multiEffectCurve")) +
+						R"(</span><div class="effect-curve">)";
+					for (const Json* point : points)
+					{
+						const Json& parameter = *point;
+						const uint32_t parameterId = parameter.at("id").get<uint32_t>();
+						std::string control = slot;
+						control += "-parameter-";
+						control += std::to_string(parameterId);
+						rml += R"(<fader class="effect-curve-fader" data-i18n-user="" control=")" + control +
+							R"(" min=")" + widgets::format(parameter.at("minimum").get<float>()) + R"(" max=")" +
+							widgets::format(parameter.at("maximum").get<float>()) + R"(" default=")" +
+							widgets::format(parameter.at("default").get<float>()) + R"(" value=")" +
+							widgets::format(parameter.at("default").get<float>()) +
+							R"(" step="1" decimals="0" unit=")" +
+							Rml::StringUtilities::EncodeRml(parameter.at("unit").get<std::string>()) + R"(" title=")" +
+							Rml::StringUtilities::EncodeRml(parameter.at("name").get<std::string>()) + R"("/>)";
+					}
+					rml += "</div></div>";
+				}
+				rml += "</div>";
+			}
+			return rml + R"(<div class="insert-modulation"></div>)";
+		}
 		for (const Json* parameterPtr : parameters)
 		{
 			const Json& parameter = *parameterPtr;
 			const uint32_t parameterId =
 				hosted ? parameter.at("target").at("parameter").get<uint32_t>() : parameter.at("id").get<uint32_t>();
-			const std::string id = std::to_string(parameterId);
-			const std::string label = Rml::StringUtilities::EncodeRml(parameter.at("name").get<std::string>());
-			std::string control = slot;
-			control += "-parameter-";
-			control += id;
-			std::string field;
-			if (!parameter.at("options").empty())
-			{
-				field = R"(<select control=")";
-				field += control;
-				field += R"(" title=")";
-				field += label;
-				field += R"("/>)";
-			}
-			else
-			{
-				const bool stepped = parameter.at("stepped").get<bool>();
-				field = R"(<valuefield control=")";
-				field += control;
-				field += R"(" min=")";
-				field += widgets::format(parameter.at("minimum").get<float>());
-				field += R"(" max=")";
-				field += widgets::format(parameter.at("maximum").get<float>());
-				field += R"(" default=")";
-				field += widgets::format(parameter.at("default").get<float>());
-				field += stepped ? R"(" step="1" decimals="0)" : R"(" step="0.5" decimals="1)";
-				field += R"(" unit=")";
-				field += Rml::StringUtilities::EncodeRml(parameter.at("unit").get<std::string>());
-				field += R"(" title=")";
-				field += label;
-				field += R"("/>)";
-			}
-			rml += R"(<div class="inspector-row" row=")";
-			rml += id;
-			rml += R"(" data-i18n-user=""><span class="inspector-label">)";
-			rml += label;
-			rml += "</span>";
-			rml += field;
-			rml += "</div>";
+			rml += parameterRowRml(parameter, parameterId, slot);
 		}
 		return rml + R"(<div class="insert-modulation"></div>)";
 	}
@@ -943,7 +1163,8 @@ namespace gnubase::ui
 				if (external)
 					panel->SetInnerRML(externalPanelRml(name));
 				else
-					panel->SetInnerRML(loaded ? panelRml(name, parameters, hosted, settingsB) : std::string());
+					panel->SetInnerRML(
+						loaded ? panelRml(name, parameters, hosted, settingsB, pluginId) : std::string());
 				panel->SetAttribute("plugin", shownKey);
 				Rml::ElementList controls;
 				panel->QuerySelectorAll(controls, "[control]");
@@ -1008,6 +1229,7 @@ namespace gnubase::ui
 	void InsertRack::showParameters(Rml::Element& panel, const std::string& name, uint64_t channelId, const Json& slot,
 		const std::vector<const Json*>& parameters, uint64_t read)
 	{
+		std::map<uint32_t, double> current;
 		for (const Json* parameterPtr : parameters)
 		{
 			const Json& parameter = *parameterPtr;
@@ -1032,12 +1254,37 @@ namespace gnubase::ui
 				for (size_t option = 0; option < names.size(); ++option)
 					options.emplace_back(std::to_string(option), names[option].get<std::string>());
 				widgets::fill(*select, options, std::to_string(std::lround(value)));
+				widgets::markUserOptions(*select);
+				current[parameterId] = value;
 			}
 			else if (Rml::Element* field = panel.QuerySelector("valuefield[control=" + control + "]"))
 			{
 				setAttribute(*field, "value",
 					fieldValue(stepKey(channelId, control), widgets::format(static_cast<float>(value)), read));
+				current[parameterId] = value;
 			}
+			else if (Rml::Element* fader = panel.QuerySelector("fader[control=" + control + "]"))
+			{
+				setAttribute(*fader, "value", widgets::format(static_cast<float>(value)));
+				current[parameterId] = value;
+			}
+		}
+		// The multi-effect shows the controls of each module's chosen type only.
+		for (int slotIndex = 0; slotIndex < 6; ++slotIndex)
+		{
+			const std::string prefix = "Module " + std::to_string(slotIndex + 1) + " type";
+			const auto found = std::find_if(parameters.begin(), parameters.end(),
+				[&prefix](const Json* parameter) { return parameter->at("name").get<std::string>() == prefix; });
+			if (found == parameters.end())
+				continue;
+			const uint32_t typeId = (*found)->at("id").get<uint32_t>();
+			const double type = current.count(typeId) != 0 ? current.at(typeId) : (*found)->at("default").get<double>();
+			const std::string selector = ".effect-module[module=\"" + std::to_string(slotIndex) + "\"] [module-type]";
+			Rml::ElementList rows;
+			panel.QuerySelectorAll(rows, selector);
+			for (Rml::Element* row : rows)
+				setClass(*row, "effect-hidden",
+					row->GetAttribute<Rml::String>("module-type", "") != std::to_string(std::lround(type)));
 		}
 	}
 

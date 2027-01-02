@@ -170,8 +170,8 @@ namespace gnubase::ui
 		void showPlaying();
 		// The modulation connections of the slot's control panel (#187), made anew with the panel.
 		void showModulation(Rml::Element& panel, uint64_t channel, uint64_t slot);
-		std::string panelRml(
-			const std::string& slot, const std::vector<const engine::Json*>& parameters, bool hosted, bool settingsB);
+		std::string panelRml(const std::string& slot, const std::vector<const engine::Json*>& parameters, bool hosted,
+			bool settingsB, const std::string& pluginId);
 		static std::string panelKey(const std::string& pluginId, const engine::Json* builtinPlugin, bool hosted,
 			const std::vector<const engine::Json*>& parameters);
 		std::string quickSlotsMenuRml() const;

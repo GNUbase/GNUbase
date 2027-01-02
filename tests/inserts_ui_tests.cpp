@@ -2173,6 +2173,185 @@ TEST_CASE("the Inserts header of a channel's and a bus's mixer strip and of the 
 	CHECK(app.waitUntil([&] { return presets().empty(); }));
 }
 
+TEST_CASE("the step filter's control panel has a grid editor for its 256 steps", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	const Added track = addTrack(app, "audio", "Steps");
+	const uint64_t slotId = app.call("plugin.insert", {{"channel", track.channel}, {"plugin", "builtin:stepFilter"}})
+								.at("slot")
+								.at("id")
+								.get<uint64_t>();
+	REQUIRE(app.appUi().openChannelSettings(track.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	const std::string first = strip(track.channel) + " [section=inserts] .insert[slot=0]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, first + " .insert-name").size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, first), "empty"); }));
+	click(app, window, first + " .insert-name");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, first + " .effect-grid").size() == 2; }));
+	CHECK(elements(app, window, first + " .effect-grid-cell").size() == 256);
+	CHECK(elements(app, window, first + " .effect-grid-row").size() == 16);
+	CHECK(elements(app, window, first + " .effect-grid-title")[0].at("text") == "Cutoff steps");
+	CHECK(elements(app, window, first + " .effect-grid-title")[1].at("text") == "Resonance steps");
+	CHECK(elements(app, window, first + " .effect-grid-label")[0].at("text") == "Pattern 1");
+	CHECK(elements(app, window, first + " .inspector-row[row=\"16\"]").empty());
+	const std::string cell = first + " valuefield[control=inserts-0-parameter-16]";
+	REQUIRE(elements(app, window, cell).size() == 1);
+	type(app, window, cell, "75");
+	const Json target = {{"type", "plugin"}, {"slot", slotId}, {"parameter", 16}};
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return std::abs(app.call("parameter.get", {{"channel", track.channel}, {"target", target}})
+								.at("parameter")
+								.at("value")
+								.get<double>() -
+					   75.0) < 1e-6;
+		}));
+	REQUIRE(app.waitUntil([&] { return element(app, window, cell + " .valuefield-text").at("text") == "75 %"; }));
+}
+
+TEST_CASE("the multi-effect's control panel shows its modules, type controls and curve points", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	const Added track = addTrack(app, "audio", "Mod");
+	const uint64_t slotId = app.call("plugin.insert", {{"channel", track.channel}, {"plugin", "builtin:multiEffect"}})
+								.at("slot")
+								.at("id")
+								.get<uint64_t>();
+	REQUIRE(app.appUi().openChannelSettings(track.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	const std::string first = strip(track.channel) + " [section=inserts] .insert[slot=0]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, first + " .insert-name").size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, first), "empty"); }));
+	click(app, window, first + " .insert-name");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, first + " .effect-module").size() == 6; }));
+	CHECK(elements(app, window, first + " .effect-curve-fader").size() == 48);
+	CHECK(elements(app, window, first + " select[control=inserts-0-parameter-100]").size() == 1);
+	const std::string mix = first + " valuefield[control=inserts-0-parameter-102]";
+	REQUIRE(elements(app, window, mix).size() == 1);
+	CHECK(has(element(app, window, first + " .effect-module[module=\"0\"] [module-type=\"3\"]"), "effect-hidden"));
+	type(app, window, mix, "60");
+	const Json mixTarget = {{"type", "plugin"}, {"slot", slotId}, {"parameter", 102}};
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return std::abs(app.call("parameter.get", {{"channel", track.channel}, {"target", mixTarget}})
+								.at("parameter")
+								.at("value")
+								.get<double>() -
+					   60.0) < 1e-6;
+		}));
+	const Json typeTarget = {{"type", "plugin"}, {"slot", slotId}, {"parameter", 100}};
+	app.call("parameter.set", {{"channel", track.channel}, {"target", typeTarget}, {"value", 6.0}});
+	const auto typeRowsShown = [&](const char* type)
+	{
+		const Json rows = elements(app, window, first + R"( .effect-module[module="0"] [module-type=")" + type + "\"]");
+		return !rows.empty() &&
+			std::all_of(rows.begin(), rows.end(),
+				[](const Json& row)
+				{
+					const Json classes = row.value("classes", Json::array());
+					return std::find(classes.begin(), classes.end(), "effect-hidden") == classes.end();
+				});
+	};
+	REQUIRE(app.waitUntil([&] { return typeRowsShown("6"); }));
+	CHECK(!typeRowsShown("3"));
+	const std::string fader = first + " fader[control=inserts-0-parameter-105]";
+	REQUIRE(elements(app, window, fader).size() == 1);
+	app.call("parameter.set",
+		{{"channel", track.channel}, {"target", {{"type", "plugin"}, {"slot", slotId}, {"parameter", 105}}},
+			{"value", 25.0}});
+	REQUIRE(app.waitUntil([&] { return element(app, window, fader).at("attributes").at("value") == "25"; }));
+}
+
+TEST_CASE("every new filter and modulation effect's control panel shows each of its parameters", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	const std::vector<std::string> ids = {"autoFilter", "dualFilter", "morphFilter", "stepFilter", "steepLowPass",
+		"wah", "chorus", "twoStageChorus", "flanger", "phaser", "tremolo", "chopper", "vibrato", "autoPan",
+		"rotarySpeaker", "ringModulator", "detunedVoices", "frequencyShifter", "metallicComb", "multiEffect"};
+	const Json processors = app.call("processor.list").at("processors");
+	const auto parameterCount = [&processors](const std::string& id) -> size_t
+	{
+		for (const Json& processor : processors)
+			if (processor.at("id") == id)
+				return processor.at("parameters").size();
+		return 0;
+	};
+	std::vector<Added> tracks;
+	tracks.reserve(2);
+	for (size_t i = 0; i < 2; ++i)
+		tracks.push_back(addTrack(app, "audio", "FX " + std::to_string(i + 1)));
+	std::vector<std::pair<Added, std::string>> placed;
+	for (size_t i = 0; i < ids.size(); ++i)
+	{
+		const Added track = tracks[i % tracks.size()];
+		app.call("plugin.insert", {{"channel", track.channel}, {"plugin", "builtin:" + ids[i]}});
+		placed.emplace_back(track, ids[i]);
+	}
+	for (size_t t = 0; t < tracks.size(); ++t)
+	{
+		const Added track = tracks[t];
+		REQUIRE(app.appUi().openChannelSettings(track.track) != nullptr);
+		const Window window = app.appUi().channelSettingsWindow();
+		const std::string rack = strip(track.channel) + " [section=inserts]";
+		REQUIRE(app.waitUntil([&] { return elements(app, window, rack).size() == 1; }));
+		int slot = 0;
+		for (size_t i = t; i < placed.size(); i += tracks.size(), ++slot)
+		{
+			const std::string id = placed[i].second;
+			INFO(id);
+			const std::string row = rack + " .insert[slot=" + std::to_string(slot) + "]";
+			REQUIRE(app.waitUntil([&] { return !has(element(app, window, row), "empty"); }));
+			click(app, window, row + " .insert-name");
+			const std::string panel = row + " .insert-panel";
+			const size_t expected = parameterCount(id);
+			REQUIRE(expected > 0);
+			const auto shownControls = [&]
+			{
+				size_t count = 0;
+				for (const char* tag : {"valuefield", "select", "fader", "slider", "knob"})
+					count += elements(app, window, panel + " " + tag + "[control]").size();
+				return count;
+			};
+			REQUIRE(app.waitUntil([&] { return shownControls() == expected; }, std::chrono::seconds(10)));
+		}
+	}
+}
+
+TEST_CASE("the step filter and multi-effect panels have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	const Added track = addTrack(app, "audio", "FX");
+	for (const char* id : {"builtin:stepFilter", "builtin:multiEffect"})
+	{
+		app.call("plugin.insert", {{"channel", track.channel}, {"plugin", id}});
+	}
+	REQUIRE(app.appUi().openChannelSettings(track.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	const std::string rack = strip(track.channel) + " [section=inserts]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, rack).size() == 1; }));
+	for (const int slot : {0, 1})
+	{
+		const std::string row = rack + " .insert[slot=" + std::to_string(slot) + "]";
+		REQUIRE(app.waitUntil([&] { return !has(element(app, window, row), "empty"); }));
+		click(app, window, row + " .insert-name");
+		REQUIRE(app.waitUntil([&] { return elements(app, window, row + " .insert-panel [control]").size() > 20; }));
+		app.shell().step(std::chrono::milliseconds(0));
+		const Json found = app.ui().dom(window, row + " .insert-panel", 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(slot << ": " << found.dump());
+		CHECK(test::translatedTree(found[0]));
+	}
+}
+
 TEST_CASE("the insert rack in the mixer and channel settings window has no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
@@ -2938,8 +3117,8 @@ TEST_CASE("the plugin editor's header follows its editor and offers its controls
 	REQUIRE(app.waitUntil([&] { return elements(app, header, "#plugin-header-functions-menu.open").size() == 1; }));
 	const std::string allowItem = "#plugin-header-functions-menu #plugin-header-allow-resize";
 	CHECK(!has(element(app, header, allowItem), "checked"));
-	// A menu needs more room than the header's 32 dp: its window grows to the menu's height, so that every item shows,
-	// and gets its bounds back once the menu closes (#69, as a floating strip's window does, #2443).
+	// A menu needs more room than the header's 32 dp: its window grows to the menu's height, so that every item
+	// shows, and gets its bounds back once the menu closes (#69, as a floating strip's window does, #2443).
 	REQUIRE(app.waitUntil([&] { return app.shell().bounds(header).height > 32; }));
 	const ui::Rect grown = app.shell().bounds(header);
 	CHECK(grown.y == still.y); // it grows down, over the editor
@@ -2987,8 +3166,8 @@ TEST_CASE("the plugin editor's header follows its editor and offers its controls
 	// No menu is open any more: the window has the header's 32 dp again.
 	REQUIRE(app.waitUntil([&] { return app.shell().bounds(header) == still; }));
 
-	// The header never has the keyboard focus, so a click into the editor or another window would leave its menu open:
-	// it closes it, as a click outside the menu in it does (#69).
+	// The header never has the keyboard focus, so a click into the editor or another window would leave its menu
+	// open: it closes it, as a click outside the menu in it does (#69).
 	click(app, header, "#plugin-header-functions");
 	REQUIRE(app.waitUntil([&] { return elements(app, header, "#plugin-header-functions-menu.open").size() == 1; }));
 	click(app, std::nullopt, "#track-list");
@@ -3124,8 +3303,8 @@ TEST_CASE("the plugin editor's header has no panel to switch to for a bus withou
 	const ui::WindowId header = requirePluginEditorHeader(app);
 	REQUIRE(app.waitUntil(
 		[&] { return elements(app, header, "#plugin-header-functions").size() == 1; }, std::chrono::seconds(30)));
-	// Switch to Generic Editor opens the rack's control panel on the slot's track, or the instrument panel: a bus has
-	// no track, so there is no panel to open, and the item says so instead of doing nothing.
+	// Switch to Generic Editor opens the rack's control panel on the slot's track, or the instrument panel: a bus
+	// has no track, so there is no panel to open, and the item says so instead of doing nothing.
 	click(app, header, "#plugin-header-functions");
 	REQUIRE(app.waitUntil([&] { return elements(app, header, "#plugin-header-functions-menu.open").size() == 1; }));
 	CHECK(element(app, header, "#plugin-header-generic-editor").at("attributes").contains("disabled"));
@@ -3211,7 +3390,8 @@ TEST_CASE("the plugin editor's header closes a menu with a press outside it, not
 	const auto open = [&] { return elements(app, header, menu + ".open").size() == 1; };
 	const auto grown = [&] { return app.shell().bounds(header).height > normal.height; };
 
-	// A move over another window of GNUbase's leaves the menu open, as a move leaves a menu of the window's own open.
+	// A move over another window of GNUbase's leaves the menu open, as a move leaves a menu of the window's own
+	// open.
 	click(app, header, "#plugin-header-functions");
 	REQUIRE(app.waitUntil(open));
 	REQUIRE(app.waitUntil(grown));
@@ -3228,7 +3408,8 @@ TEST_CASE("the plugin editor's header closes a menu with a press outside it, not
 
 	// A click into the editor belongs to its host process, which reports the press: the menu closes too, where the
 	// grown window would stay over the editor otherwise (#69).
-	// On macOS a test can press nothing in another process's window: tests/au_adapter_tests.mm has the frame's part.
+	// On macOS a test can press nothing in another process's window: tests/au_adapter_tests.mm has the frame's
+	// part.
 #ifndef __APPLE__
 	// The mouse pointer only gets to what is on the screen.
 	REQUIRE(desktop.move(hostProcess(app), 100, 200));
@@ -3332,8 +3513,8 @@ TEST_CASE("the plugin editor's header shows the newer of two changes that arrive
 	const ui::WindowId header = requirePluginEditorHeader(app);
 	REQUIRE(app.waitUntil([&] { return headerText(app, header, "#plugin-header-ab") == "A"; }));
 
-	// The window takes no step between the two changes, as when a busy machine draws slowly: the switch to B is there
-	// while the header still handles the change before it, whose slot has the A settings.
+	// The window takes no step between the two changes, as when a busy machine draws slowly: the switch to B is
+	// there while the header still handles the change before it, whose slot has the A settings.
 	engine::Client client(app.engine());
 	app.call("plugin.set", {{"slot", slotId}, {"bypass", true}});
 	const Json compare = app.call("plugin.compare", {{"slot", slotId}}).at("job");

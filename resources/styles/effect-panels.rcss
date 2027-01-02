@@ -1,0 +1,69 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The step filter's grid editor and the multi-effect's modules and curve editor inside a built-in effect's control
+   panel (docs/features/processors.md): layout only, over the shared widgets and row classes. */
+.effect-grid
+{
+	display: block;
+	margin-top: 6dp;
+	overflow-x: auto;
+}
+
+.effect-grid-title
+{
+	margin-bottom: 2dp;
+}
+
+.effect-grid-row, .effect-curve-row
+{
+	display: flex;
+	align-items: center;
+	gap: 2dp;
+	margin-bottom: 2dp;
+}
+
+.effect-grid-label
+{
+	flex: 0 0 40dp;
+	width: 40dp;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	margin-right: 2dp;
+}
+
+.effect-grid-cell
+{
+	flex: 0 0 34dp;
+	width: 34dp;
+	min-width: 0;
+}
+
+.effect-module
+{
+	display: block;
+	margin-top: 6dp;
+}
+
+.effect-module-header
+{
+	margin-top: 4dp;
+	margin-bottom: 2dp;
+}
+
+.effect-curve
+{
+	display: flex;
+	align-items: center;
+	gap: 2dp;
+}
+
+.effect-curve-fader
+{
+	width: 20dp;
+	height: 48dp;
+}
+
+.effect-hidden
+{
+	display: none;
+}
