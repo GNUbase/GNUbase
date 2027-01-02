@@ -32,9 +32,9 @@ namespace gnubase::ui
 	namespace
 	{
 		constexpr double g_pi = 3.14159265358979323846;
-		constexpr double g_fine = 0.1;         // Shift scales the drag to this share of it (p. 823)
-		constexpr float g_silent = 0.001F;     // -60 dB, where the level meters end (p. 821)
-		constexpr double g_grab = 0.15;        // how near a press must be to take a side, in the room's units (p. 823)
+		constexpr double g_fine = 0.1;     // Shift scales the drag to this share of it (p. 823)
+		constexpr float g_silent = 0.001F; // -60 dB, where the level meters end (p. 821)
+		constexpr double g_grab = 0.15;    // how near a press must be to take a side, in the room's units (p. 823)
 		constexpr std::array<engine::ObjectZone, 4> g_zones = {
 			engine::ObjectZone::Front, engine::ObjectZone::Rear, engine::ObjectZone::Left, engine::ObjectZone::Right};
 
@@ -1028,8 +1028,8 @@ namespace gnubase::ui
 			return;
 		}
 		// A click places the source there (p. 823), with the restriction applied from where it was. In the miniature
-		// views the first Drag starts moving instead, so that a double click opening the window leaves the source, and a
-		// press on a side moves that side with the drag.
+		// views the first Drag starts moving instead, so that a double click opening the window leaves the source, and
+		// a press on a side moves that side with the drag.
 		if (miniature(*this) || m_side >= 0)
 			return;
 		double x = at.x;
@@ -1087,7 +1087,8 @@ namespace gnubase::ui
 		const double dy = right.y - left.y;
 		const double half = std::min(std::hypot(dx, dy) / 2.0, 1.0);
 		const double width = half * 100.0;
-		const double rotation = half > 0.0 ? normalizedDegrees(std::atan2(-dy, dx) * 180.0 / g_pi) : m_state.settings.rotation;
+		const double rotation =
+			half > 0.0 ? normalizedDegrees(std::atan2(-dy, dx) * 180.0 / g_pi) : m_state.settings.rotation;
 		moveTo(pan, front, m_state.settings.height, rotation, width, 0, true);
 	}
 
@@ -1207,20 +1208,20 @@ namespace gnubase::ui
 		moveTo(pan, front, m_state.settings.height, m_state.settings.rotation, m_state.settings.width, gesture, false);
 	}
 
-	PannerPanel::PannerPanel(EngineBinding& binding, MeterReader& meters, const StringTable& strings, ProjectReads& reads,
-		Rml::Element& root)
+	PannerPanel::PannerPanel(EngineBinding& binding, MeterReader& meters, const StringTable& strings,
+		ProjectReads& reads, Rml::Element& root)
 		: m_binding(binding), m_meterReader(meters), m_strings(strings), m_reads(reads),
-		  m_stepOwner(binding.stepOwner("panner")),
-		  m_root(root.GetObserverPtr()), m_reset(binding.on("project.reset",
-											 [this](const engine::Event&)
-											 {
-												 m_source = {};
-												 m_channelData = engine::Json();
-												 m_destination.reset();
-												 m_hasPanner = false;
-												 m_stale = true;
-												 fill();
-											 })),
+		  m_stepOwner(binding.stepOwner("panner")), m_root(root.GetObserverPtr()),
+		  m_reset(binding.on("project.reset",
+			  [this](const engine::Event&)
+			  {
+				  m_source = {};
+				  m_channelData = engine::Json();
+				  m_destination.reset();
+				  m_hasPanner = false;
+				  m_stale = true;
+				  fill();
+			  })),
 		  m_automation(binding.on("automation.values",
 			  [this](const engine::Event&)
 			  {
@@ -1247,8 +1248,7 @@ namespace gnubase::ui
 				for (const auto& [key, value] : event.data.at("values").items())
 					setting(key, value);
 			});
-		m_binding.send(
-			"settings.get", {{"key", "meter.fallback"}},
+		m_binding.send("settings.get", {{"key", "meter.fallback"}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (!alive.expired() && result.ok())
@@ -1895,7 +1895,8 @@ namespace gnubase::ui
 			// A track without lanes has nothing to read, and a channel without a track nothing to write.
 			if (std::string(control) == "read" || std::string(control) == "write")
 				setFlag(*button, "disabled",
-					(std::string(control) == "read" && m_lanes.empty()) || (std::string(control) == "write" && m_trackId == 0));
+					(std::string(control) == "read" && m_lanes.empty()) ||
+						(std::string(control) == "write" && m_trackId == 0));
 		}
 		Rml::Element* box = m_root->QuerySelector(".panner-meters");
 		if (box == nullptr)
@@ -1945,8 +1946,8 @@ namespace gnubase::ui
 		if (m_bars.empty() || m_source.channel == 0)
 			return;
 		const auto now = std::chrono::steady_clock::now();
-		const auto fall =
-			static_cast<float>(std::pow(10.0, -m_fallback * std::chrono::duration<double>(now - m_meterRead).count() / 20.0));
+		const auto fall = static_cast<float>(
+			std::pow(10.0, -m_fallback * std::chrono::duration<double>(now - m_meterRead).count() / 20.0));
 		m_meterRead = now;
 		const engine::LevelReading* level = m_meterReader.level(m_source.channel);
 		for (size_t bar = 0; bar < m_bars.size() && bar < m_levels.size(); ++bar)

@@ -133,8 +133,7 @@ namespace gnubase::ui
 		void letGo();
 		// held: the change belongs to a drag, whose gesture the view owns when gesture is 0; else it is a single
 		// action or a control's gesture, which the control owns.
-		void moveTo(
-			double pan, double front, double height, double rotation, double width, int gesture, bool held);
+		void moveTo(double pan, double front, double height, double rotation, double width, int gesture, bool held);
 		void moveSide(double x, double y);
 		void dispatch(int gesture);
 
@@ -148,8 +147,8 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_document; // where the middle-button drag listens, while it is out
 		Rml::Vector2<double> m_at;                 // the source's displayed coordinates when the drag started
 		Rml::Vector2<double> m_startMouse;         // the mouse's room coordinates when the drag started
-		int m_side = -1;                // the side handle a drag moves alone: 0 left, 1 right (p. 823)
-		Rml::Vector2<double> m_fixed;   // the other side, where it stays while that drag moves this one
+		int m_side = -1;                           // the side handle a drag moves alone: 0 left, 1 right (p. 823)
+		Rml::Vector2<double> m_fixed;              // the other side, where it stays while that drag moves this one
 		double m_hidden = 0.0;   // what a middle-button drag changes: height in the top view, front in the rear view
 		double m_roomLeft = 0.0; // the room's area within the view, in fractions across and down
 		double m_roomRight = 1.0;
@@ -216,7 +215,7 @@ namespace gnubase::ui
 		void toggleObjectZone(const std::string& zone);
 		void setRestriction(const std::string& restriction);
 		void heldKeys(const Rml::Event& event, bool down); // the modifier keys that are down (p. 824)
-		void showRestriction(); // lights the restriction button the keys name, or the chosen one
+		void showRestriction();                     // lights the restriction button the keys name, or the chosen one
 		void clickChannel(const Rml::Event& event); // Mute, Solo, Read or Write (p. 821)
 		void showChannel();                         // their state, and the meters of the channel's channels
 		void drawMeters();
@@ -234,8 +233,8 @@ namespace gnubase::ui
 		bool m_ctrl = false;
 		bool m_alt = false;
 		std::optional<Subscription> m_settings; // settings.changed: meter.fallback, which the meters fall back by
-		Subscription m_reset;      // project.reset: the channel may be gone
-		Subscription m_automation; // automation.values: the pan or surround it plays may have moved
+		Subscription m_reset;                   // project.reset: the channel may be gone
+		Subscription m_automation;              // automation.values: the pan or surround it plays may have moved
 		PannerSource m_source;
 		std::string m_track;        // the name of a send's channel's track
 		engine::Json m_channelData; // the channel as the last read or change gave it, not the whole project
@@ -245,9 +244,9 @@ namespace gnubase::ui
 		bool m_objectMode = false;
 		bool m_stale = true;
 		uint64_t m_loads = 0;
-		uint64_t m_trackId = 0;           // the track of the channel, for its Read and Write (p. 821)
-		std::vector<uint64_t> m_lanes;    // the automation lanes of that track
-		bool m_mute = false;              // the channel's Mute and Solo, Read and Write as the last read had them
+		uint64_t m_trackId = 0;        // the track of the channel, for its Read and Write (p. 821)
+		std::vector<uint64_t> m_lanes; // the automation lanes of that track
+		bool m_mute = false;           // the channel's Mute and Solo, Read and Write as the last read had them
 		bool m_solo = false;
 		bool m_read = false;
 		bool m_write = false;

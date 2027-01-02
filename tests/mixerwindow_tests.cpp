@@ -2300,8 +2300,7 @@ TEST_CASE("the panner window mutes, solos, reads and writes its channel and show
 	const Json added = app.call("track.add", {{"type", "audio"}, {"name", "Pad"}, {"format", "stereo"}});
 	const uint64_t track = added.at("track").at("id").get<uint64_t>();
 	const uint64_t channel = added.at("channel").at("id").get<uint64_t>();
-	app.call("audioEvent.add",
-		{{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 48000}});
+	app.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 48000}});
 	const uint64_t room = app.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
 							  .at("bus")
 							  .at("id")
@@ -2408,8 +2407,7 @@ TEST_CASE("a stereo source's sides go where a drag puts them, each on its own", 
 	// The left side goes further out and the right one stays where it is, so the center moves left and the signal
 	// gets wider (p. 823). One drag is one undo step.
 	const int64_t beforeDrag = history();
-	app.ui().drag(
-		window, {"", 0, leftAt}, {"", 0, ui::Point{leftAt.x - ((rightAt.x - leftAt.x) / 2), leftAt.y}});
+	app.ui().drag(window, {"", 0, leftAt}, {"", 0, ui::Point{leftAt.x - ((rightAt.x - leftAt.x) / 2), leftAt.y}});
 	REQUIRE(app.waitUntil(
 		[&] { return channelJson(app, channel).at("pan").get<double>() < -0.1 && surround("width") > 55.0; }));
 	CHECK(history() == beforeDrag + 1);
@@ -2423,8 +2421,8 @@ TEST_CASE("a stereo source's sides go where a drag puts them, each on its own", 
 	// The other side moves on its own as well: the left one stays where the first drag left it.
 	const ui::Point leftBefore = centre("#panner-top .panner-side.left");
 	const double widthBefore = surround("width");
-	app.ui().drag(window,
-		{"", 0, rightAfter}, {"", 0, ui::Point{rightAfter.x - ((rightAfter.x - leftBefore.x) / 3), rightAfter.y}});
+	app.ui().drag(window, {"", 0, rightAfter},
+		{"", 0, ui::Point{rightAfter.x - ((rightAfter.x - leftBefore.x) / 3), rightAfter.y}});
 	REQUIRE(app.waitUntil([&] { return surround("width") < widthBefore - 5.0; }));
 	const ui::Point leftAfter = centre("#panner-top .panner-side.left");
 	CHECK(leftAfter.x == Approx(leftBefore.x).margin(5));
