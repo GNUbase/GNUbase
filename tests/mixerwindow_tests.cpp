@@ -663,6 +663,124 @@ TEST_CASE("the mixer window's arrow keys select the channel before and after the
 	CHECK(keys.channel == shown.at(2));
 }
 
+TEST_CASE("the lower zone's mixer's arrow keys select channels and leave the project window's events alone", "[ui]")
+{
+	// #194: the lower zone's mixer is a focus zone of its own, as a mixer window's main zone is, so Left and Right
+	// reach the mixer's key commands there rather than the project window's event selection.
+	test::UiApp app({1024, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Added keys = addTrack(app, "midi", "Keys");
+	const uint64_t before = app.call("midiPart.add", {{"track", keys.track}, {"position", 0}, {"length", 480}})
+								.at("part")
+								.at("id")
+								.get<uint64_t>();
+	app.call("midiPart.add", {{"track", keys.track}, {"position", 960}, {"length", 480}});
+	REQUIRE(app.waitUntil([&] { return display.project().at("midiParts").size() == 2; }));
+	app.appUi().docking().open("mixer");
+	REQUIRE(app.waitUntil([&] { return app.appUi().lowerZoneMixer() != nullptr; }));
+	const Window project; // the project window, where the lower zone is
+	REQUIRE(app.waitUntil([&] { return strips(app, project, "#lower-zone").size() >= 4; }));
+	const std::vector<uint64_t> shown = strips(app, project, "#lower-zone");
+	REQUIRE(shown.at(1) == guitar.channel);
+	REQUIRE(shown.at(2) == keys.channel);
+
+	// The project window's selected event stays selected while the keys select channels in the mixer.
+	display.select({before});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(display.selection() == std::vector<uint64_t>{before});
+	click(app, project, "#lower-zone " + strip(guitar.channel) + " .mixer-channel-name");
+	REQUIRE(
+		app.waitUntil([&] { return app.appUi().lowerZoneMixer()->selection() == std::set<uint64_t>{guitar.channel}; }));
+	app.ui().key(project, "Right");
+	REQUIRE(
+		app.waitUntil([&] { return app.appUi().lowerZoneMixer()->selection() == std::set<uint64_t>{keys.channel}; }));
+	CHECK(display.selection() == std::vector<uint64_t>{before});
+	app.ui().key(project, "Left");
+	REQUIRE(
+		app.waitUntil([&] { return app.appUi().lowerZoneMixer()->selection() == std::set<uint64_t>{guitar.channel}; }));
+	CHECK(display.selection() == std::vector<uint64_t>{before});
+}
+
+TEST_CASE("the lower zone's mixer in a window of its own selects channels with Left and Right", "[ui]")
+{
+	// #194: while the lower zone's mixer is in a window of its own, the zone the keys come from names the mixer,
+	// which neither the project window's id nor a mixer window's finds there.
+	test::UiApp app({1024, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Added keys = addTrack(app, "midi", "Keys");
+	const uint64_t before = app.call("midiPart.add", {{"track", keys.track}, {"position", 0}, {"length", 480}})
+								.at("part")
+								.at("id")
+								.get<uint64_t>();
+	app.call("midiPart.add", {{"track", keys.track}, {"position", 960}, {"length", 480}});
+	REQUIRE(app.waitUntil([&] { return display.project().at("midiParts").size() == 2; }));
+	ui::Docking& docking = app.appUi().docking();
+	docking.setFloating("mixer", true);
+	const ui::Window* detached = docking.windowOf("mixer");
+	REQUIRE(detached != nullptr);
+	const ui::WindowId floating = detached->id();
+	app.shell().setBounds(floating, {0, 0, 1024, 700});
+	REQUIRE(app.waitUntil([&] { return strips(app, floating).size() >= 4; }));
+	const std::vector<uint64_t> shown = strips(app, floating);
+	REQUIRE(shown.at(1) == guitar.channel);
+	REQUIRE(shown.at(2) == keys.channel);
+	REQUIRE(app.appUi().lowerZoneMixer() != nullptr);
+
+	display.select({before});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(display.selection() == std::vector<uint64_t>{before});
+	click(app, floating, strip(guitar.channel) + " .mixer-channel-name");
+	REQUIRE(
+		app.waitUntil([&] { return app.appUi().lowerZoneMixer()->selection() == std::set<uint64_t>{guitar.channel}; }));
+	app.ui().key(floating, "Right");
+	REQUIRE(
+		app.waitUntil([&] { return app.appUi().lowerZoneMixer()->selection() == std::set<uint64_t>{keys.channel}; }));
+	CHECK(display.selection() == std::vector<uint64_t>{before});
+}
+
+TEST_CASE("the mixer's arrow keys follow the order the strips stand in, the ones locked to a side first", "[ui]")
+{
+	// #194: a channel the Zones tab locked to either side of the fader section stands outside the scrolling part
+	// (reference manual pp. 436-437, 443), so Left and Right follow the order the strips stand in on the screen.
+	test::UiApp app({1024, 700});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Added piano = addTrack(app, "audio", "Piano");
+	const uint64_t input = bus(app, "input");
+	const uint64_t output = bus(app, "output");
+	const Window window = openMixer(app, 1);
+	const std::vector<uint64_t> all = {input, guitar.channel, piano.channel, output};
+	REQUIRE(app.waitUntil([&] { return strips(app, window) == all; }));
+	const auto selection = [&] { return app.appUi().mixer(1)->selection(); };
+
+	// The piano's channel is locked to the left, where it stands before every scrolled strip.
+	app.call("mixer.set", {{"mixer", "window1"}, {"lockedLeft", {piano.channel}}});
+	REQUIRE(app.waitUntil(
+		[&] { return strips(app, window, ".mixer-locked-zone[side=left]") == std::vector<uint64_t>{piano.channel}; }));
+	REQUIRE(app.waitUntil([&]
+		{ return strips(app, window, ".mixer-channels") == std::vector<uint64_t>{input, guitar.channel, output}; }));
+	click(app, window, strip(piano.channel) + " .mixer-channel-name");
+	REQUIRE(app.waitUntil([&] { return selection() == std::set<uint64_t>{piano.channel}; }));
+	app.ui().key(window, "Right");
+	REQUIRE(app.waitUntil([&] { return selection() == std::set<uint64_t>{input}; }));
+	app.ui().key(window, "Left");
+	REQUIRE(app.waitUntil([&] { return selection() == std::set<uint64_t>{piano.channel}; }));
+
+	// The output's channel locked to the right comes after the scrolled ones, and the last of them has none after it.
+	app.call("mixer.set", {{"mixer", "window1"}, {"lockedRight", {output}}});
+	REQUIRE(app.waitUntil(
+		[&] { return strips(app, window, ".mixer-locked-zone[side=right]") == std::vector<uint64_t>{output}; }));
+	click(app, window, strip(guitar.channel) + " .mixer-channel-name");
+	REQUIRE(app.waitUntil([&] { return selection() == std::set<uint64_t>{guitar.channel}; }));
+	app.ui().key(window, "Right");
+	REQUIRE(app.waitUntil([&] { return selection() == std::set<uint64_t>{output}; }));
+	app.ui().key(window, "Right");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(selection() == std::set<uint64_t>{output});
+}
+
 // #2339: a bus strip's R and W buttons, for the lanes of its section parameters.
 TEST_CASE("bus strips switch and show their lanes' read and the bus's write", "[ui]")
 {

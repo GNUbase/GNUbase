@@ -193,8 +193,10 @@ matches nothing before that.
   Shift-click selects the range from the last one clicked, and a click in the fader section outside the strips clears
   the selection. A plain press on a selected channel keeps the selection, so a drag moves them all; a plain click on one
   selects it alone. With the mixer focused, Left and Right select the channel before or after the selected one
-  (`mixer.selectPrevious`, `mixer.selectNext`: from the first or the last of the selected ones) and reveal it, and
-  nothing moves past either end; the Mackie Control's navigation buttons press those keys
+  (`mixer.selectPrevious`, `mixer.selectNext`: from the first or the last of the selected ones) and reveal it, in the
+  order the strips stand on the screen: the channels the Zones tab locked to the left, the scrolled part, then those
+  locked to the right (pp. 436-437, 443). Nothing moves past either end, neither at the screen's edges nor at a locked
+  strip's; the Mackie Control's navigation buttons press those keys
   ([mackie-control.md](mackie-control.md), [key-commands.md](key-commands.md)). A click on Solo selects its channel only while the user setting `ui.selectOnSolo` (Select
   Channel/Track on Solo, p. 1600, off by default) is on; off, it leaves the selection as it is. A right click on a
   channel that isn't selected selects it alone, for its context menu. A channel of a link group that links the selection

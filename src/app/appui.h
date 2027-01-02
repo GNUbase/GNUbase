@@ -554,8 +554,13 @@ namespace gnubase::app
 		// tracks in the lower zone's mixer and the mixer windows when tracks were selected, but not in except, which
 		// the change came from; and in a mixer that just opened. Only a bus's row selected leaves them as they are.
 		void syncMixers(const ui::Mixer* except = nullptr);
-		// The mixer that the window shows: the one of a mixer window, or the project window's lower zone mixer.
-		ui::Mixer* mixerOf(const ui::Window& window);
+		// The mixer that the keys come from: the zone element names the lower zone's mixer, which may show in a
+		// window of its own, then the window's own mixer, the one of a mixer window, or else the project window's
+		// lower zone mixer.
+		ui::Mixer* mixerOf(const ui::Window& window, Rml::Element* zone);
+		// Whether the zone element is the lower zone's mixer's (#194), which is a focus zone of its own while it lies
+		// in the project window's lower zone or in a window of its own.
+		bool isLowerZoneMixer(const Rml::Element& zone) const;
 		void syncNewMixer(ui::Mixer& mixer);
 		// The channels and busses selected in the lower zone's mixer and the mixer windows.
 		std::set<uint64_t> mixerSelection();

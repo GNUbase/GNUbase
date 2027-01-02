@@ -1318,6 +1318,13 @@ namespace gnubase::ui
 	{
 		Rml::ElementDocument* document = root.GetOwnerDocument();
 		const bool settings = m_kind == MixerKind::ChannelSettings;
+		// The lower zone's mixer is a focus zone of its own (#194), as a mixer window's main zone is
+		// (resources/ui/mixer.rml): Left and Right select the channel before or after the selected one there, as
+		// mixer.selectPrevious and mixer.selectNext bind them, instead of the project window's events. Its root
+		// carries the zone, so that the keys tell which mixer they came from, also while the panel is in a window of
+		// its own, where neither the project window's id nor a mixer window's finds it.
+		if (m_kind == MixerKind::LowerZone)
+			root.SetAttribute("focuszone", "mixer");
 		const auto t = [this](const char* id) { return encode(m_strings.text(id)); };
 		// The toolbar (reference manual pp. 444-449): what the mixer shows; in the channel settings window, which
 		// channel it shows (pp. 501-503). The menus go into the body, so that no zone clips them.
@@ -4322,14 +4329,31 @@ namespace gnubase::ui
 		reportSelection();
 	}
 
+	bool Mixer::inZone(const Rml::Element& zone) const
+	{
+		if (!m_root)
+			return false;
+		for (const Rml::Element* element = &zone; element != nullptr; element = element->GetParentNode())
+			if (element == m_root.get())
+				return true;
+		return false;
+	}
+
 	void Mixer::stepSelection(int delta)
 	{
 		if (m_shown.empty() || delta == 0 || m_kind == MixerKind::ChannelSettings)
 			return;
-		// From the first or the last of the selected channels in the mixer's order, one on in that direction.
+		// In the order the strips stand on the screen (#194): what the Zones tab locked to the left of the fader
+		// section, the scrolled part, then what is locked to the right (reference manual pp. 436-437, 443).
+		std::vector<size_t> order;
+		for (const int side : {1, 0, 2})
+			for (size_t i = 0; i < m_shown.size() && i < m_shownSides.size(); ++i)
+				if (m_shownSides[i] == side)
+					order.push_back(i);
+		// From the first or the last of the selected channels in that order, one on in that direction.
 		std::optional<size_t> from;
-		for (size_t i = 0; i < m_shown.size(); ++i)
-			if (m_selected.count(m_shown[i]) != 0)
+		for (size_t i = 0; i < order.size(); ++i)
+			if (m_selected.count(m_shown[order[i]]) != 0)
 			{
 				from = i;
 				if (delta < 0)
@@ -4338,9 +4362,9 @@ namespace gnubase::ui
 		if (!from)
 			return;
 		const auto to = static_cast<long>(*from) + (delta < 0 ? -1 : 1);
-		if (to < 0 || to >= static_cast<long>(m_shown.size()))
+		if (to < 0 || to >= static_cast<long>(order.size()))
 			return;
-		const uint64_t id = m_shown[static_cast<size_t>(to)];
+		const uint64_t id = m_shown[order[static_cast<size_t>(to)]];
 		if (m_selected.size() == 1 && m_selected.count(id) != 0)
 			return;
 		select(id, false, false);

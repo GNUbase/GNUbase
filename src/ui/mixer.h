@@ -266,10 +266,14 @@ namespace gnubase::ui
 		std::vector<uint64_t> shown() const { return m_shown; }
 		// The selected channels and busses.
 		const std::set<uint64_t>& selection() const { return m_selected; }
-		// Selects the channel before (-1) or after (1) the selected ones in the mixer's order, as the left and right
-		// arrow keys do in its window (Remote Control Devices p. 51), and reveals it: from the first or the last of
-		// the selected ones. Nothing at either end, nothing while nothing is selected, and nothing in the channel
-		// settings window, which shows one channel.
+		// Whether the zone element is the mixer's own (#194): the lower zone's mixer is a focus zone of its own,
+		// whose root carries it, so that the keys its zone binds tell which mixer they came from, also while the
+		// panel is in a window of its own.
+		bool inZone(const Rml::Element& zone) const;
+		// Selects the channel before (-1) or after (1) the selected ones in the order the strips stand on the screen,
+		// as the left and right arrow keys do in a mixer (Remote Control Devices p. 51), and reveals it: from the
+		// first or the last of the selected ones. Nothing at either end, nothing while nothing is selected, and
+		// nothing in the channel settings window, which shows one channel.
 		void stepSelection(int delta);
 
 		// Selects the channels of the tracks, as the project window's track selection asks (Sync Selection in Project

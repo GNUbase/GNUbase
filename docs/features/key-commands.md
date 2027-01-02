@@ -201,8 +201,9 @@ Auto-Scroll (`view.autoScroll`, F) is the editor's own.
 
 The list editor is the focus zone `listEditor` ([list-editor.md](list-editor.md), #2896).
 
-The mixer is the focus zone `mixer` ([mixer-window.md](mixer-window.md)), in a mixer window and in the lower zone's:
-Left and Right select the channel before or after the selected one there (`mixer.selectPrevious` and
+The mixer is the focus zone `mixer` ([mixer-window.md](mixer-window.md)), in a mixer window and in the lower zone's,
+also while that panel is in a window of its own: its root carries the zone, so the keys tell which mixer they came
+from. Left and Right select the channel before or after the selected one there (`mixer.selectPrevious` and
 `mixer.selectNext`), so the Mackie Control's navigation buttons select channels in a mixer
 ([mackie-control.md](mackie-control.md)).
 

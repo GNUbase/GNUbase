@@ -199,12 +199,15 @@ namespace gnubase::app
 
 	AppUi::QuantizeTarget AppUi::quantizeTarget(ui::Window& window, Rml::Element* zone) const
 	{
-		// A key editor's own zone (#679), its controller lanes' (#2866), the list editor's (#2896) and the audio part
-		// editor's (#146) count as the
-		// zone they lie in: the editor window, the lower zone or an in-place editor.
-		const auto inEditor = [](const Rml::Element& element)
+		// A key editor's own zone (#679), its controller lanes' (#2866), the list editor's (#2896), the audio part
+		// editor's (#146) and the lower zone's mixer's (#194) count as the zone they lie in: the editor window, the
+		// lower zone or an in-place editor. A mixer window's zone is the mixer window's, not the lower zone's, and the
+		// one of a mixer in a window of its own has nothing around it, so both stay as they are.
+		const auto inEditor = [this](const Rml::Element& element)
 		{
 			const auto name = element.GetAttribute<Rml::String>("focuszone", "");
+			if (name == "mixer")
+				return isLowerZoneMixer(element);
 			return name.empty() || name == "keyEditor" || name == "controllerLanes" || name == "listEditor" ||
 				name == "audioPartEditor";
 		};
@@ -254,7 +257,9 @@ namespace gnubase::app
 				target.events.push_back(m_sampleEditor.editor->event());
 			return target;
 		}
-		// From an editor: its window, or the lower zone while the zone shows the Editor tab.
+		// From an editor: its window, or the lower zone while the zone shows the Editor tab. The lower zone's mixer's
+		// zone counted as the lower zone above (#194), so a mixer's zone that is left is a mixer window's, which
+		// quantizes the project window's selection.
 		if (m_editor.window != 0 && window.id() == m_editor.window)
 			return ofEditor("window", false);
 		if (zone != nullptr && zone->GetAttribute<Rml::String>("focuszone", "") == "lower" &&

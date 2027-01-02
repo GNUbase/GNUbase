@@ -1208,8 +1208,9 @@ namespace gnubase::app
 		{
 			if (element->GetTagName() == "menu" || element->GetTagName() == "menubar")
 				return; // a menu has the focus for a moment: Transport > Record from an editor records into it
-			suspended =
-				element->GetId() != "lower-zone" && element->GetAttribute<Rml::String>("focuszone", "") != "inPlace";
+			// The lower zone's mixer is a focus zone of its own that lies in the lower zone (#194).
+			const auto name = element->GetAttribute<Rml::String>("focuszone", "");
+			suspended = element->GetId() != "lower-zone" && name != "inPlace" && name != "mixer";
 		}
 		if (suspended == m_editorsSuspended)
 			return;
@@ -5197,19 +5198,20 @@ namespace gnubase::app
 		}
 		m_keys.bind({"F3", "window.mixer"});
 		// Left and Right select the channel before or after the selected one in the mixer that has the focus (Remote
-		// Control Devices p. 51), which the Mackie Control's navigation buttons press there too.
+		// Control Devices p. 51), which the Mackie Control's navigation buttons press there too: the zone the key
+		// comes from names it, whether it shows in a mixer window or in the lower zone, which may be a window's own.
 		m_keys.add({"mixer.selectPrevious",
 			"Selects the channel before the selected one in the mixer, as the left arrow key does there.",
-			[this](ui::Window& window, Rml::Element*)
+			[this](ui::Window& window, Rml::Element* zone)
 			{
-				if (ui::Mixer* mixer = mixerOf(window))
+				if (ui::Mixer* mixer = mixerOf(window, zone))
 					mixer->stepSelection(-1);
 			}});
 		m_keys.add({"mixer.selectNext",
 			"Selects the channel after the selected one in the mixer, as the right arrow key does there.",
-			[this](ui::Window& window, Rml::Element*)
+			[this](ui::Window& window, Rml::Element* zone)
 			{
-				if (ui::Mixer* mixer = mixerOf(window))
+				if (ui::Mixer* mixer = mixerOf(window, zone))
 					mixer->stepSelection(1);
 			}});
 		m_keys.bind({"Left", "mixer.selectPrevious", engine::Json::object(), "mixer"});
@@ -5414,12 +5416,22 @@ namespace gnubase::app
 			}});
 	}
 
-	ui::Mixer* AppUi::mixerOf(const ui::Window& window)
+	ui::Mixer* AppUi::mixerOf(const ui::Window& window, Rml::Element* zone)
 	{
+		// The zone element comes first: the lower zone's mixer is a focus zone of its own, and the user may show it
+		// in a window of its own, which is neither the project window nor one of m_mixers (#194).
+		if (zone != nullptr && isLowerZoneMixer(*zone))
+			return lowerZoneMixer();
 		for (const MixerWindow& each : m_mixers)
 			if (each.mixer && each.window == window.id())
 				return each.mixer.get();
 		return window.id() == m_main.id() ? lowerZoneMixer() : nullptr;
+	}
+
+	bool AppUi::isLowerZoneMixer(const Rml::Element& zone) const
+	{
+		const std::shared_ptr<ui::Mixer> lower = m_lowerMixer.lock();
+		return lower != nullptr && lower->inZone(zone);
 	}
 
 	void AppUi::syncMixers(const ui::Mixer* except)
@@ -7533,8 +7545,10 @@ namespace gnubase::app
 	{
 		if (const ui::Window* pool = m_docking.windowOf("pool"))
 			return pool->id() == window.id();
+		// The lower zone's mixer is a focus zone of its own that lies in the lower zone (#194).
 		const auto name = zone != nullptr ? zone->GetAttribute<Rml::String>("focuszone", "") : Rml::String();
-		return window.id() == m_main.id() && (name == "pool" || name == "lower") && m_docking.showing("pool");
+		return window.id() == m_main.id() && (name == "pool" || name == "lower" || name == "mixer") &&
+			m_docking.showing("pool");
 	}
 
 	bool AppUi::dragsToOtherWindow(const ui::Window& window)
