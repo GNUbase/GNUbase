@@ -8061,7 +8061,7 @@ TEST_CASE("the Meter Bridge's Wave shows a steady tone across the whole width an
 		[&] { return elements(app, window, cell + ".mixer-bridge-meter curve.mixer-bridge-wave").size() == 2; }));
 	const auto side = [&](int index) -> ui::Curve*
 	{
-		Rml::Element* box = findElement(app, window, cell + ".mixer-bridge-meter");
+		const Rml::Element* box = findElement(app, window, cell + ".mixer-bridge-meter");
 		if (box == nullptr || box->GetNumChildren() <= index)
 			return nullptr;
 		return dynamic_cast<ui::Curve*>(box->GetChild(index));
@@ -8215,28 +8215,31 @@ TEST_CASE("the mixer window's toolbar is one row and its transport section hides
 	const Window window = openMixer(app, 1);
 	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 3; }));
 	REQUIRE(app.waitUntil([&] { return elements(app, window, ".mixer-toolbar .mixer-transport").size() == 1; }));
+	const auto oneRow = [&](const Json& toolbar, std::optional<int> right)
+	{
+		const Json& toolbarBox = toolbar.at("box");
+		if (toolbarBox.at("height").get<int>() > 32)
+			return false;
+		const int top = toolbarBox.at("y").get<int>();
+		const int bottom = top + toolbarBox.at("height").get<int>();
+		const Json children = toolbar.value("children", Json::array());
+		return std::all_of(children.begin(), children.end(),
+			[&](const Json& child)
+			{
+				if (!child.contains("box") || !child.at("visible").get<bool>() || has(child, "no-room") ||
+					has(child, "hidden") || has(child, "spacer"))
+					return true;
+				const Json& box = child.at("box");
+				if (box.at("y").get<int>() < top || box.at("y").get<int>() + box.at("height").get<int>() > bottom)
+					return false;
+				return !right ||
+					(box.at("x").get<int>() >= 0 && box.at("x").get<int>() + box.at("width").get<int>() <= *right);
+			});
+	};
 	const auto inside = [&]
 	{
 		const Json toolbar = app.ui().dom(window, ".mixer-toolbar", 1).at("elements").at(0);
-		const Json& toolbarBox = toolbar.at("box");
-		const int right = app.shell().bounds(*window).width;
-		INFO(toolbarBox.dump());
-		if (toolbarBox.at("height").get<int>() > 32)
-			return false;
-		for (const Json& child : toolbar.value("children", Json::array()))
-		{
-			if (!child.contains("box") || !child.at("visible").get<bool>() || has(child, "no-room") ||
-				has(child, "hidden") || has(child, "spacer"))
-				continue;
-			const Json& box = child.at("box");
-			INFO(child.value("tag", std::string()) << " " << child.value("id", std::string()) << " " << box.dump());
-			if (box.at("y").get<int>() < toolbarBox.at("y").get<int>() ||
-				box.at("y").get<int>() + box.at("height").get<int>() >
-					toolbarBox.at("y").get<int>() + toolbarBox.at("height").get<int>() ||
-				box.at("x").get<int>() < 0 || box.at("x").get<int>() + box.at("width").get<int>() > right)
-				return false;
-		}
-		return true;
+		return oneRow(toolbar, app.shell().bounds(*window).width);
 	};
 	REQUIRE(inside());
 	// The toolbar is one row at the default window's size (1040 dp), also with the transport section shown.
@@ -8263,21 +8266,7 @@ TEST_CASE("the mixer window's toolbar is one row and its transport section hides
 		[&]
 		{
 			const Json toolbar = app.ui().dom(window, ".mixer-toolbar", 1).at("elements").at(0);
-			const Json& toolbarBox = toolbar.at("box");
-			if (toolbarBox.at("height").get<int>() > 32)
-				return false;
-			for (const Json& child : toolbar.value("children", Json::array()))
-			{
-				if (!child.contains("box") || !child.at("visible").get<bool>() || has(child, "no-room") ||
-					has(child, "hidden") || has(child, "spacer"))
-					continue;
-				const Json& box = child.at("box");
-				if (box.at("y").get<int>() < toolbarBox.at("y").get<int>() ||
-					box.at("y").get<int>() + box.at("height").get<int>() >
-						toolbarBox.at("y").get<int>() + toolbarBox.at("height").get<int>())
-					return false;
-			}
-			return true;
+			return oneRow(toolbar, std::nullopt);
 		}));
 }
 

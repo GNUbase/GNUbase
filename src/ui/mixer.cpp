@@ -1337,7 +1337,7 @@ namespace gnubase::ui
 				R"(">&gt;</button><textdisplay class="settings-name" data-i18n-user="" title=")" +
 				t("channelSettings.nameTip") + R"("/><button id="settings-output" title=")" +
 				t("channelSettings.outputTip") + R"("/>)"
-			: std::string("<div class=\"mixer\"><div class=\"toolbar mixer-toolbar\"") + toolbarAttributes +
+			: std::string(R"(<div class="mixer"><div class="toolbar mixer-toolbar")") + toolbarAttributes +
 				R"(><button id="mixer-filter" menu="mixer-filter-menu" title=")" + t("mixer.filterTip") + R"(">)" +
 				t("mixer.filter") + R"(</button><button id="mixer-agents" menu="mixer-agents-menu" title=")" +
 				t("mixer.agentsTip") + R"(">)" + t("mixer.agents") +
@@ -3727,7 +3727,7 @@ namespace gnubase::ui
 	void Mixer::showBridgeWave(int64_t tick)
 	{
 		Rml::Element* panel = m_bridge.get();
-		Rml::Element* cells = panel != nullptr ? panel->QuerySelector(".mixer-bridge-channels") : nullptr;
+		const Rml::Element* cells = panel != nullptr ? panel->QuerySelector(".mixer-bridge-channels") : nullptr;
 		if (cells == nullptr || panel->IsClassSet("hidden") || m_bridgeType != "wave")
 			return;
 		const double step = static_cast<double>(g_bridgeWaveMilliseconds) / 1000.0;
@@ -3742,7 +3742,7 @@ namespace gnubase::ui
 			Rml::Element* cell = cells->GetChild(static_cast<int>(i));
 			if (cell == nullptr || !cell->IsClassSet("mixer-bridge-channel"))
 				continue;
-			Rml::Element* box = cell->QuerySelector(".mixer-bridge-meter");
+			const Rml::Element* box = cell->QuerySelector(".mixer-bridge-meter");
 			if (box == nullptr)
 				continue;
 			const uint64_t id = (*m_metered)[i];
