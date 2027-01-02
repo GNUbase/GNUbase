@@ -223,12 +223,11 @@ namespace
 			const Json added = run(client, "track.add", {{"type", "audio"}, {"format", "mono"}});
 			track = channelOf(added);
 			trackId = trackOf(added);
-			const ObjectId input =
-				run(client, "bus.add",
-					{{"direction", "input"}, {"name", "In"}, {"format", "mono"}, {"ports", {"Input 1"}}})
-					.at("bus")
-					.at("id")
-					.get<ObjectId>();
+			const ObjectId input = run(
+				client, "bus.add", {{"direction", "input"}, {"name", "In"}, {"format", "mono"}, {"ports", {"Input 1"}}})
+									   .at("bus")
+									   .at("id")
+									   .get<ObjectId>();
 			bus = run(client, "bus.add", {{"direction", "output"}, {"name", "Field"}, {"format", "1OA"}})
 					  .at("bus")
 					  .at("id")
@@ -554,9 +553,9 @@ TEST_CASE("a send's own panner plays its Ambisonics field at its Field Size (p. 
 	run(mixer.client, "project.save", {{"path", file}});
 	Engine engine;
 	Client client{engine};
-	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 1}, {"outputChannels", 8},
-									  {"captureSeconds", 1},
-									  {"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 441.0}, {"Level", 0.5}}}}}});
+	run(client, "audio.setDevice",
+		{{"blockSize", 64}, {"inputChannels", 1}, {"outputChannels", 8}, {"captureSeconds", 1},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 441.0}, {"Level", 0.5}}}}}});
 	run(client, "project.load", {{"path", file}});
 	run(client, "audio.render", {{"frames", 3000}});
 	const std::vector<double> loaded = speakerLevels(client, 3000 - 2177, 2177, 4);

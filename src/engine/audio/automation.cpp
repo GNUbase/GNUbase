@@ -1582,9 +1582,8 @@ namespace gnubase::engine
 		// from. They follow the panner's in g_surroundFields, which the Field Size closes although its id lies after
 		// the decoder's.
 		constexpr size_t g_decoderFields = g_pannerFieldCount;
-		constexpr size_t g_focusFields = g_decoderFields + static_cast<size_t>(
-															  StripParameter::DecoderOffFocus -
-															  StripParameter::DecoderFlipLeftRight);
+		constexpr size_t g_focusFields = g_decoderFields +
+			static_cast<size_t>(StripParameter::DecoderOffFocus - StripParameter::DecoderFlipLeftRight);
 
 		size_t surroundField(StripParameter::Id id)
 		{
