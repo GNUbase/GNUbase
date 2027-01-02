@@ -2498,6 +2498,27 @@ TEST_CASE("track presets keep a MIDI send's effect but not its output to another
 	CHECK(slot.at("output") == 0);
 }
 
+TEST_CASE("a track preset with another instrument keeps the strip's side-chain sources", "[unit]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Added source = add(client, {{"type", "audio"}, {"name", "Kick"}});
+	const Added keys = add(client, {{"type", "instrument"}, {"name", "Keys"}});
+	const Added other = add(client, {{"type", "instrument"}, {"name", "Other"}});
+	run(client, "channel.set", {{"channel", keys.channel}, {"instrument", "sampler"}});
+	run(client, "track.savePreset", {{"tracks", {keys.track}}, {"name", "Sampler"}});
+	run(client, "channel.setSideChain",
+		{{"channel", other.channel}, {"sideChain", {{{"input", 1}, {"channel", source.channel}, {"level", -3.0}}}}});
+	const Json before = channelJson(client, other.channel);
+	REQUIRE(before.at("stripSideChain").size() == 1);
+	REQUIRE(before.at("instrument") != "sampler");
+	run(client, "track.loadPreset", {{"tracks", {other.track}}, {"name", "Sampler"}});
+	const Json loaded = channelJson(client, other.channel);
+	CHECK(loaded.at("instrument") == "sampler");
+	CHECK(loaded.value("stripSideChain", Json::array()) == before.at("stripSideChain"));
+}
+
 TEST_CASE("a track preset that changes a MIDI slot's effect takes the slot's automation lanes along", "[unit]")
 {
 	const test::TempDir dir;
