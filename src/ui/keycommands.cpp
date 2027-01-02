@@ -190,7 +190,7 @@ namespace gnubase::ui
 		return name + keyText(keys.key);
 	}
 
-	bool pressKey(Shell& shell, Window& window, const KeyPress& pressed, KeyAction action)
+	void pressKey(Shell& shell, Window& window, const KeyPress& pressed, KeyAction action)
 	{
 		KeyPress keys = pressed;
 		keys.repeat = action == KeyAction::Repeat;
@@ -206,7 +206,6 @@ namespace gnubase::ui
 		}
 		shell.inputHandled();
 		window.requestRender();
-		return unused;
 	}
 
 	std::vector<KeyBinding> defaultKeyMap()

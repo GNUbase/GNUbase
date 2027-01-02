@@ -48,9 +48,8 @@ namespace gnubase::ui
 	// Hands the key to the window's context as the window system delivers the user's, which is what pressing it does
 	// there: presses it unless the action is Up, and releases it unless it is Down or Repeat. A press that no element
 	// used runs its key command (Shell::unusedKey), a release ends the command the key runs (Shell::keyReleased), and
-	// after them the shell's input handler runs and the window draws what changed. Returns whether an element used
-	// the press.
-	bool pressKey(Shell& shell, Window& window, const KeyPress& pressed, KeyAction action);
+	// after them the shell's input handler runs and the window draws what changed.
+	void pressKey(Shell& shell, Window& window, const KeyPress& pressed, KeyAction action);
 
 	// Reads a modifier as parseKeys does, e.g. "Mod" or "shift": an Rml::Input::KeyModifier flag. Throws
 	// std::invalid_argument for one it doesn't know.
