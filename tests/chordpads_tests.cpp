@@ -902,6 +902,41 @@ TEST_CASE("Assign from MIDI Input and MIDI Learn take the next notes from a MIDI
 	CHECK_THAT(reject(client, "chordPads.listen", {{"assign", 40}}), ContainsSubstring("no chord pad"));
 }
 
+TEST_CASE("the chord editor's MIDI input gives a chord event the chords played", "[integration]")
+{
+	// Reference manual p. 1322 (#3372).
+	RemoteRig remote;
+	Client& client = remote.rig.client;
+	const auto event = run(client, "chord.add", {{"position", 0}}).at("event").at("id").get<uint64_t>();
+	const auto chord = [&client] { return run(client, "chord.get").at("events")[0].at("chord").get<std::string>(); };
+	const auto play = [&remote](const std::vector<int>& pitches)
+	{
+		for (const int pitch : pitches)
+			remote.send(0x90, static_cast<uint8_t>(pitch), 90);
+		for (const int pitch : pitches)
+			remote.send(0x80, static_cast<uint8_t>(pitch), 0);
+	};
+	const auto steps = run(client, "history.get").at("position").get<int64_t>();
+	run(client, "chordPads.listen", {{"chordEvent", event}});
+	CHECK(run(client, "chordPads.get").at("listening") == Json{{"chordEvent", event}});
+	play({64, 67, 72});
+	CHECK(remote.until([&] { return chord() == "C/E"; }));
+	// No chord changes nothing, and it goes on listening.
+	play({60, 61});
+	play({62, 65, 69});
+	CHECK(remote.until([&] { return chord() == "Dm"; }));
+	CHECK(run(client, "history.get").at("position").get<int64_t>() == steps + 2);
+	CHECK(run(client, "chordPads.get").at("listening") == Json{{"chordEvent", event}});
+
+	// Once the event is gone, the next notes end it.
+	run(client, "chord.remove", {{"events", {event}}});
+	play({60, 64, 67});
+	CHECK(remote.until([&] { return run(client, "chordPads.get").at("listening").is_null(); }));
+	CHECK_THAT(reject(client, "chordPads.listen", {{"chordEvent", event}}), ContainsSubstring("no such chord event"));
+	CHECK_THAT(
+		reject(client, "chordPads.listen", {{"chordEvent", event}, {"assign", 1}}), ContainsSubstring("only one"));
+}
+
 TEST_CASE("pads triggered while recording become chord events on the record-enabled chord track", "[integration]")
 {
 	// Reference manual p. 1368.

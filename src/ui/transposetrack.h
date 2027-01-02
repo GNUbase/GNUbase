@@ -62,9 +62,10 @@ namespace gnubase::ui
 	// showing it as an .arranger-lane-event.drawing while the button is down (a click draws from the grid line at or
 	// before it to the next bar line), a drag moves one, both snapped as the display's drags snap with the other
 	// arranger events' edges as magnets too, and the field, as wide as the event, renames one (an empty name keeps the
-	// old one). A click selects a chord, scale or arranger event (.selected), with Ctrl (Cmd) adds or removes an
-	// arranger event, and a press beside the events clears the selection; a drag of an edge (.arranger-lane-edge)
-	// resizes the event, snapped as a move is, and a drag of a selected one moves all selected (#2076). With the chord
+	// old one). A click selects a chord, scale or arranger event (.selected), with Ctrl (Cmd) or Shift adds or removes
+	// it, and a press beside the events clears the selection; a drag of an edge (.arranger-lane-edge) resizes the
+	// event, snapped as a move is, and a drag of a selected one moves all selected (#2076, #3372). Chord events
+	// dragged onto a MIDI or instrument track make a MIDI part there (p. 1336). With the chord
 	// track's Resolve Display Conflicts, a chord event whose name would lie over another's goes below it, as far as the
 	// lane is high enough. An edit the engine refuses says why, as the display's own edits do
 	// (EventDisplay::showRefusal). The row follows the project as the display reads it, and the track's own events
@@ -83,12 +84,14 @@ namespace gnubase::ui
 		Rml::Element* element() const { return m_element.get(); }
 		// Opens an event for editing.
 		void edit(uint64_t event);
-		// The arranger events selected, in the order they were, or the chord or scale event; the info line shows them
+		// The arranger, chord or scale events selected, in the order they were; the info line shows them
 		// (pp. 405, 1331, 1333).
 		const std::vector<uint64_t>& selection() const { return m_selection; }
 		void deselect();
 		// Selects a chord or scale event, as a click does.
 		void select(uint64_t event);
+		// Gives a chord event a chord as typed (chord.set); the display says why if it isn't one.
+		void define(uint64_t event, const std::string& chord);
 		// Adds an undefined chord event at the bar after the last chord event's and selects it (Add Chord, p. 1321).
 		void addNext();
 		// Removes the events selected (Delete); whether there were any.
@@ -114,7 +117,7 @@ namespace gnubase::ui
 			std::string text;  // as the event shows it
 			std::string value; // as the field edits it
 			bool detected = false;
-			int64_t position = 0; // an arranger event's start in the track's time base
+			int64_t position = 0; // in the track's time base, but for transpose events
 		};
 
 		// An event a drag moves or resizes, which shows so until the lane reads it where the engine put it.
@@ -127,7 +130,7 @@ namespace gnubase::ui
 			int64_t fromEnd = 0;
 			bool dragging = false; // the button is still down
 			bool answered = false; // the move's answer is in
-			bool group = false;    // the selected arranger events move with it
+			bool group = false;    // the selected events move with it
 		};
 
 		// What a drag on an arranger event changes: where it is, or one of its edges.
@@ -161,6 +164,10 @@ namespace gnubase::ui
 		// took them.
 		bool dropOutside(Rml::Event& event, uint64_t dragged);
 		const Event* find(uint64_t id) const;
+		// Drops chord events dragged onto a MIDI or instrument track's lane, which makes a MIDI part of them there
+		// (chord.toMidi, reference manual p. 1336): the one dragged, or the selected ones if it is one of them.
+		// Whether the release was on such a track.
+		bool dropOnTrack(const Rml::Event& event, uint64_t dragged);
 		// Shows an event moved (or an arranger event's edge, m_edge) as a drag dx dp across moves it, if it moves that
 		// far; whether it does.
 		bool moveTo(uint64_t id, double dx);

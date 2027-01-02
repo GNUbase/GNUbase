@@ -145,7 +145,8 @@ Functions that edit MIDI parts as a whole (#133, #838).
   playback does (`velocityFromMidi1`), so 64 less 1 is 63; out-of-range values are refused in the dialog's units),
   Delete Notes... (Minimum Length in ticks of 480 to a quarter note, Minimum Velocity, Remove when under with both; p.
   1140) and Restrict Polyphony... ask first. Transpose Setup... asks for the semitones, Scale Correction from a current
-  to a new scale and Keep Notes in Range with the highest and lowest note. Merge MIDI in Loop... (MIDI Merge Options:
+  to a new scale, each from the scales in use (Musical Scale Setup, [chord-track.md](chord-track.md)), and Keep Notes in
+  Range with the highest and lowest note. Merge MIDI in Loop... (MIDI Merge Options:
   Include Inserts and Include Sends, on by default, Erase Destination, Include Chase) merges between the locators the
   tracks that play onto the first selected MIDI or instrument track, or a new one. Dissolve Part... separates the
   project window's selected parts by channel or by pitch, onto tracks with Optimized Display or onto lanes; Bounce MIDI

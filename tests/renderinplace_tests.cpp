@@ -2519,6 +2519,40 @@ TEST_CASE("freezes and renders keep the events outside the parts an audio part e
 	}
 }
 
+TEST_CASE("freezes and renders in place don't follow a lane's solo (#3371)", "[integration]")
+{
+	Session project;
+	const Session::Track takes = project.addTrack("Takes");
+	const Json take = run(project.client, "project.get").at("audioEvents").at(0);
+	run(project.client, "audioEvent.add",
+		{{"track", takes.track}, {"clip", project.clip}, {"position", 1000}, {"offset", 700}, {"lane", 1}});
+	const std::string render = GENERATE("freeze", "channelSettings", "dry", "completeSignalPath");
+	CAPTURE(render);
+	const auto rendered = [&]
+	{
+		if (render == "freeze")
+		{
+			const Json frozen = run(project.client, "track.freeze", {{"tracks", {takes.track}}, {"tail", 0}});
+			std::vector<float> samples =
+				samplesOf(frozen.at("tracks").at(0).at("frozen").at("path").get<std::string>());
+			run(project.client, "track.unfreeze", {{"tracks", {takes.track}}});
+			return samples;
+		}
+		const Json result = run(
+			project.client, "track.renderInPlace", {{"tracks", {takes.track}}, {"tail", 0}, {"processing", render}});
+		std::vector<float> samples = samplesOf(mediaPath(project, result.at("media").at(0)));
+		run(project.client, "history.undo");
+		return samples;
+	};
+	const std::vector<float> before = rendered();
+	CHECK(peakOf(before) > 0.01f);
+	run(project.client, "track.set", {{"track", takes.track}, {"soloLanes", {0}}});
+	CHECK(firstDifference(rendered(), before) == -1);
+	// Without the take in front, what the solo plays is something else.
+	run(project.client, "event.toFront", {{"events", {take.at("id")}}});
+	CHECK(firstDifference(rendered(), before) != -1);
+}
+
 TEST_CASE("freezes and renders in place don't follow an editor's track loop (#719)", "[integration]")
 {
 	Session project;
@@ -2885,6 +2919,7 @@ TEST_CASE("render locks allow version names and live input settings", "[integrat
 		[&](uint64_t)
 		{
 			run(session.client, "trackVersion.set", {{"tracks", {source.track}}, {"name", "Renamed while rendering"}});
+			run(session.client, "track.set", {{"track", source.track}, {"soloLanes", {0}}}); // the render ignores it
 			if (audio)
 			{
 				run(session.client, "channel.set", {{"channel", source.channel}, {"input", input}});

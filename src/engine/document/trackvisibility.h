@@ -50,6 +50,10 @@ namespace gnubase::engine
 	// The tracks the project window hides, sorted: hidden with the tracks inside its folders, nested ones too.
 	std::vector<ObjectId> hiddenTracks(const Project& project);
 
+	// A visibility change of the tracks from the visibility before it (Undo Visibility Change, reference manual pp.
+	// 456-457): kept as its last of up to 10, and nothing to redo any more. The mixers that follow have their own.
+	void recordTrackVisibility(Project& project, const TrackVisibility& before);
+
 	// trackVisibility.get and trackVisibility.set.
 	void registerTrackVisibilityCommands(ProjectModel& model, Engine& engine);
 	// trackLayout.get and trackLayout.set: the track list's track heights and folded folders (#491).
