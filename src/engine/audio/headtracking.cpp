@@ -490,8 +490,10 @@ namespace gnubase::engine
 				"headTracking.device), its OSC server's port (headTracking.port), and its orientation "
 				"yaw, pitch and roll in degrees, each only when given. The orientation stays until the "
 				"next OSC message or command; headTracking.reset and headTracking.recenter clear the "
-				"angles as the Head Tracking window's buttons do. Returns the state headTracking.get "
-				"gives and announces headTracking.changed.",
+				"angles as the Head Tracking window's buttons do. A call that names the device or the "
+				"port asks the OSC server for its port once more, which another program may have held "
+				"before, and a call that names neither leaves it alone. Returns the state "
+				"headTracking.get gives and announces headTracking.changed.",
 				{{"type", "object"}, {"additionalProperties", false},
 					{"properties",
 						{{"device", device}, {"port", port}, {"yaw", number}, {"pitch", number}, {"roll", number}}}},
@@ -500,11 +502,14 @@ namespace gnubase::engine
 			{
 				const Json& parameters = context.parameters();
 				// The same port the server could not open, asked for again once it is free: nothing changes for
-				// apply(), which leaves a listener alone whose device and port stay, so the set tries it once more
-				// below.
+				// apply(), which leaves a listener alone whose device and port stay, so a set that names the device or
+				// the port tries it once more below. A set that only turns the head leaves the port alone, so the
+				// window's every step of an angle doesn't open a socket on this thread, nor say again that another
+				// program holds it.
+				const bool names = parameters.contains("device") || parameters.contains("port");
 				const std::string device =
 					parameters.contains("device") ? parameters.at("device").get<std::string>() : m_impl->device;
-				const bool again = device == "osc" && m_impl->device == "osc" &&
+				const bool again = names && device == "osc" && m_impl->device == "osc" &&
 					(!parameters.contains("port") ||
 						static_cast<int>(std::clamp<int64_t>(parameters.at("port").get<int64_t>(), 1, 65535)) ==
 							m_impl->port) &&
@@ -516,8 +521,12 @@ namespace gnubase::engine
 					values["headTracking.port"] = parameters.at("port");
 				if (!values.empty())
 					m_impl->engine->setSettings(context, values);
+				bool reopened = false;
 				if (again && !m_impl->listening.load(std::memory_order_acquire))
+				{
 					m_impl->startListener();
+					reopened = m_impl->listening.load(std::memory_order_acquire);
+				}
 				bool moved = false;
 				if (parameters.contains("yaw"))
 				{
@@ -534,7 +543,8 @@ namespace gnubase::engine
 					m_impl->roll.store(parameters.at("roll").get<double>(), std::memory_order_relaxed);
 					moved = true;
 				}
-				if (moved)
+				// A port that opens now is news for every client, which reads listening in the state they see.
+				if (moved || reopened)
 					context.emit("headTracking.changed", m_impl->status());
 				return m_impl->status();
 			});

@@ -521,6 +521,49 @@ TEST_CASE("the OSC server listens on the port the head tracking setting gives", 
 	waitFor(client, [&](const Json& state) { return state.at("port") == held && state.at("listening") == true; });
 }
 
+TEST_CASE("only a set that names the device or the port tries the port again", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const int port = freeUdpPort();
+	REQUIRE(port > 0);
+	startNetwork();
+	const Socket socket = ::socket(AF_INET, SOCK_DGRAM, 0);
+	REQUIRE(socket != g_badSocket);
+	sockaddr_in address{};
+	address.sin_family = AF_INET;
+	address.sin_port = htons(static_cast<uint16_t>(port));
+	address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	REQUIRE(::bind(socket, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0);
+	// The device and the port another program holds it on: the server cannot listen there.
+	run(client, "headTracking.set", {{"device", "osc"}, {"port", port}});
+	waitFor(client, [&](const Json& state) { return state.at("port") == port && state.at("listening") == false; });
+
+	// The port is free now, yet a set that only turns the head leaves the server alone: the Head Tracking
+	// window sends one for every step of an angle, and none of them may open a socket.
+	closeSocket(socket);
+	for (const double yaw : {10.0, 20.0, 30.0})
+		CHECK(run(client, "headTracking.set", {{"yaw", yaw}}).at("listening") == false);
+	CHECK(run(client, "headTracking.set", {{"pitch", 15.0}, {"roll", 15.0}}).at("listening") == false);
+
+	// The set that names the port asks for it again, and every client hears that the server listens now.
+	std::vector<Json> events;
+	{
+		const Listener listener(engine,
+			[&events](const Event& event)
+			{
+				if (event.name == "headTracking.changed")
+					events.push_back(event.data);
+			});
+		const Json again = run(client, "headTracking.set", {{"port", port}});
+		CHECK(again.at("listening") == true);
+		REQUIRE(!events.empty());
+		CHECK(events.back().at("listening") == true);
+		CHECK(events.back().at("port") == port);
+	}
+	CHECK(run(client, "headTracking.get").at("listening") == true);
+}
+
 TEST_CASE("the OSC server announces the orientation it receives", "[integration]")
 {
 	Engine engine;
