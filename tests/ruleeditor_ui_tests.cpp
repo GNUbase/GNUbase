@@ -548,6 +548,9 @@ TEST_CASE("the rule editor's last event line finds every other event of the part
 	const Json counters = test::selectOptions(f.app, line + "p1");
 	CHECK(counters.size() == 1);
 	CHECK(chosen(counters) == "eventCounter");
+	// A line that comes from another target brings its parameter 2 along, which is 0 there: a last event line
+	// starts at 2, the second event, since the engine refuses a number below 1.
+	CHECK(f.elements(line + "p2").at(0).at("value").get<std::string>() == "2");
 	f.write(line + "p2", "2");
 	f.audit("#rule-editor");
 

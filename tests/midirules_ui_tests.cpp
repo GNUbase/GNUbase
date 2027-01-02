@@ -298,6 +298,7 @@ TEST_CASE("Project > Project Input Transformer sets the project's modules", "[ui
 	CHECK(!f.offers("#rule-editor-action-1-target", "length"));
 	f.click("#rule-editor-insert-filter");
 	CHECK(!f.offers("#rule-editor-filter-1-target", "position"));
+	CHECK(!f.offers("#rule-editor-filter-1-target", "property"));
 	f.click("#rule-editor-remove-filter");
 	f.write("#rule-editor-action-1-p1", "12");
 	f.apply();

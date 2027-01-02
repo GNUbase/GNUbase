@@ -525,7 +525,15 @@ TEST_CASE(
 	REQUIRE(f.app.waitUntil([&] { return f.elements("#preset-browser").empty(); }));
 	f.click("#rule-editor-cancel");
 
-	// An input transformer's browser leaves out the presets it can't apply (#969).
+	// An input transformer's browser leaves out the presets it can't apply (#969), a property line among them: live
+	// events are in no part, so they have no property.
+	f.app.call("midiRules.savePreset",
+		{{"name", "Mine/Muted"},
+			{"rules",
+				{{"filters",
+					 Json::array({{{"target", "property"}, {"condition", "propertyIsSet"}, {"parameter1", "isMuted"},
+						 {"parameter2", 0}}})},
+					{"function", "delete"}}}});
 	f.open("project-menu", "project.inputTransformer", "#rule-editor");
 	f.click("#rule-editor-preset");
 	REQUIRE(f.app.waitUntil([&] { return f.shown("#preset-browser"); }));
@@ -535,6 +543,7 @@ TEST_CASE(
 	CHECK(f.offers("preset:Input/Sustain pedal to bass drum"));
 	CHECK(!f.offers("preset:Select/Notes above C3"));
 	CHECK(!f.offers("preset:Delete/Short notes"));
+	CHECK(!f.offers("preset:Mine/Muted"));
 	f.click("#preset-browser-cancel");
 	REQUIRE(f.app.waitUntil([&] { return f.elements("#preset-browser").empty(); }));
 	f.click("#rule-editor-cancel");
