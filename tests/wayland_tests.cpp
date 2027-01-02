@@ -24,6 +24,7 @@
 #include <chrono>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -290,6 +291,29 @@ TEST_CASE("on Wayland each window has a handle by which the plugins' editors sta
 	CHECK(f.until([&f] { return !f.windows.exportedHandle(f.target->id()).empty(); }));
 	CHECK(f.windows.exportedHandle(f.source->id()) != f.windows.exportedHandle(f.target->id()));
 	CHECK(f.windows.exportedHandle(0).empty());
+}
+
+TEST_CASE("on Wayland a plugin editor's header belongs to a window of Kuhbeat's and outlives it", "[integration]")
+{
+	Fixture f;
+	ui::WindowSpec spec;
+	spec.size = {300, 32};
+	spec.utility = true;
+	spec.focusable = false;
+	spec.frameLayer = true;
+	const ui::WindowId header = f.windows.createWindow(spec);
+	const auto owner = [&]
+	{
+		SDL_Window* const window = SDL_GetWindowParent(ui::SdlWindowSystem::sdlWindow(header));
+		return window != nullptr ? SDL_GetWindowID(window) : ui::WindowId{0};
+	};
+	const ui::WindowId first = owner();
+	const std::set<ui::WindowId> windows{f.source->id(), f.target->id()};
+	REQUIRE(windows.count(first) == 1);
+	f.shell.close(first);
+	REQUIRE(ui::SdlWindowSystem::sdlWindow(header) != nullptr);
+	CHECK(f.until([&] { return owner() != first && windows.count(owner()) == 1; }));
+	f.windows.destroyWindow(header);
 }
 
 TEST_CASE("a Wayland compositor that goes away makes the shell quit as on a signal", "[integration]")

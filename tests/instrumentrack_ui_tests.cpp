@@ -1668,6 +1668,35 @@ TEST_CASE("the instrument panel saves and loads user instrument sound presets", 
 	soundPresetUi(2, GENERATE(600, 684));
 }
 
+TEST_CASE("the instrument panel's User Interface Scaling counts for every panel of the instrument", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	const Json first = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const Json second = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	open(app);
+	const ui::WindowId window = edit(app, first);
+	const auto ratio = [&app](ui::WindowId id) { return app.shell().find(id)->dpRatio(); };
+	const float normal = ratio(window);
+	const ui::Rect bounds = app.shell().bounds(window);
+	click(app, "#instrument-functions", window);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-settings-menu.open", window).size() == 1; }));
+	const std::string item = ".instrument-scale[scale=\"1.5\"]";
+	app.ui().move(window, {"#instrument-scaling", 0, std::nullopt});
+	REQUIRE(app.waitUntil([&] { return elements(app, item, window).at(0).at("visible") == true; }));
+	click(app, item, window);
+	REQUIRE(app.waitUntil([&] { return ratio(window) == normal * 1.5F; }));
+	CHECK(app.shell().bounds(window).width == bounds.width * 3 / 2);
+	CHECK(app.call("settings.get", {{"key", "plugins.editorScale"}}).at("value") == Json{{"builtin:testSynth", 1.5}});
+	CHECK(elements(app, item + ".checked", window).size() == 1);
+	CHECK(ratio(app.main().id()) == normal); // only the panel
+
+	const ui::WindowId other = edit(app, second);
+	REQUIRE(app.waitUntil([&] { return ratio(other) == normal * 1.5F; }));
+	app.call("plugin.setEditorScale", {{"plugin", "builtin:testSynth"}, {"scale", 1}});
+	REQUIRE(app.waitUntil([&] { return ratio(other) == normal && ratio(window) == normal; }));
+}
+
 TEST_CASE("the instrument panel loads the previous and next factory program", "[ui]")
 {
 	test::UiApp app({1024, GENERATE(600, 684)});

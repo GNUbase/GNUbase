@@ -172,6 +172,37 @@ namespace gnubase::pluginhost
 			}
 		}
 
+		// Puts GNUbase's window under a docked frame in front of the others: a click into that, which looks like a part
+		// of the window, makes only this process the active one, which then may do so. The editor keeps the keys.
+		void raiseEngineUnder(HWND frame)
+		{
+			const ThreadDpi pixels(true);
+			struct Search
+			{
+				RECT area = {};
+				HWND found = nullptr;
+			} search;
+			GetWindowRect(frame, &search.area);
+			EnumWindows( // front to back
+				[](HWND window, LPARAM context) -> BOOL
+				{
+					auto& wanted = *reinterpret_cast<Search*>(context);
+					DWORD process = 0;
+					GetWindowThreadProcessId(window, &process);
+					RECT bounds = {};
+					RECT common = {};
+					if (process != g_engine || IsWindowVisible(window) == FALSE || IsIconic(window) != FALSE ||
+						topmost(window) || GetWindowRect(window, &bounds) == FALSE ||
+						IntersectRect(&common, &bounds, &wanted.area) == FALSE)
+						return TRUE;
+					wanted.found = window;
+					return FALSE;
+				},
+				reinterpret_cast<LPARAM>(&search));
+			if (search.found != nullptr) // without waiting for GNUbase's thread
+				SetWindowPos(search.found, HWND_TOP, 0, 0, 0, 0, g_keep | SWP_ASYNCWINDOWPOS);
+		}
+
 		void CALLBACK foregroundChanged(HWINEVENTHOOK /*hook*/, DWORD /*event*/, HWND window, LONG /*object*/,
 			LONG /*child*/, DWORD /*thread*/, DWORD /*time*/)
 		{
@@ -588,6 +619,8 @@ namespace gnubase::pluginhost
 					return false;
 				if (!key)
 				{
+					if (frame->m_docked)
+						raiseEngineUnder(root);
 					frame->m_listener.framePressed();
 					return false; // the editor gets its press
 				}
