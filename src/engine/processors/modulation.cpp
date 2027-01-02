@@ -1505,6 +1505,8 @@ namespace gnubase::engine::processors::modulation
 			line.clear();
 		for (std::array<double, 2>& state : m_lowState)
 			state = {};
+		for (std::array<double, 2>& state : m_highState)
+			state = {};
 		m_hornPhase = 0.0;
 		m_bassPhase = 0.0;
 		m_fresh = true;
@@ -1662,12 +1664,18 @@ namespace gnubase::engine::processors::modulation
 				const double x = audio[c][i];
 				const double shaped = std::tanh(x * drive) / tanhDrive;
 				const double driven = x + ((shaped - x) * overdrive);
-				double& first = m_lowState[static_cast<size_t>(c)][0];
-				double& second = m_lowState[static_cast<size_t>(c)][1];
+				const auto stateIndex = static_cast<size_t>(c);
+				double& first = m_lowState[stateIndex][0];
+				double& second = m_lowState[stateIndex][1];
 				first = driven + ((first - driven) * crossover);
 				second = first + ((second - first) * crossover);
 				const double low = second;
-				const double high = driven - low;
+				double& firstHigh = m_highState[stateIndex][0];
+				double& secondHigh = m_highState[stateIndex][1];
+				firstHigh = driven + ((firstHigh - driven) * crossover);
+				const double highOne = driven - firstHigh;
+				secondHigh = highOne + ((secondHigh - highOne) * crossover);
+				const double high = highOne - secondHigh;
 				const double offset = count == 2 ? (c == 0 ? -micOffset : micOffset) : 0.0;
 				double hornPhase = m_hornPhase + offset;
 				hornPhase -= std::floor(hornPhase);
@@ -1852,8 +1860,8 @@ namespace gnubase::engine::processors::modulation
 			m_lfoPhase += speed / m_sampleRate;
 			m_lfoPhase -= std::floor(m_lfoPhase);
 			const double lfo = ringWaveform(m_lfoWaveform, m_lfoPhase);
-			const double baseFrequency = rangeBase[static_cast<size_t>(m_range)] *
-				std::exp2((frequencyPercent - 0.5) * 4.0);
+			const double baseFrequency =
+				rangeBase[static_cast<size_t>(m_range)] * std::exp2((frequencyPercent - 0.5) * 4.0);
 			const double cutoff = std::clamp(20000.0 * std::exp2(-7.5 * rollOff), 20.0, 0.45 * m_sampleRate);
 			const double alpha = std::clamp(rollOff * std::exp(-2.0 * dsp::g_pi * cutoff / m_sampleRate), 0.0, 0.9999);
 			const double nyquist = 0.45 * m_sampleRate;
@@ -2019,8 +2027,7 @@ namespace gnubase::engine::processors::modulation
 			m_panSm[index].set(voicePan(v, m_voices) * (m_spatial / 100.0), glide);
 		}
 		const double window = 0.02 * m_sampleRate;
-		const size_t longest = std::min(
-			m_length, static_cast<size_t>(std::ceil((0.045 * m_sampleRate) + window)) + 4);
+		const size_t longest = std::min(m_length, static_cast<size_t>(std::ceil((0.045 * m_sampleRate) + window)) + 4);
 		m_tail.store(static_cast<uint32_t>(longest), std::memory_order_relaxed);
 	}
 
@@ -2055,12 +2062,13 @@ namespace gnubase::engine::processors::modulation
 				voiceGain[index] = m_voiceSm[index].next();
 				double relativeDetune = m_detuneRelativeSm[index].next();
 				if (!m_staticDetune && humanizeDetune > 0.0)
-					relativeDetune += humanizeDetune * 0.5 * std::sin(2.0 * pi * ((0.17 * (v + 1) * time) + (0.13 * v)));
+					relativeDetune +=
+						humanizeDetune * 0.5 * std::sin(2.0 * pi * ((0.17 * (v + 1) * time) + (0.13 * v)));
 				relativeDetune = std::clamp(relativeDetune, -1.0, 1.0);
 				double relativeDelay = m_delayRelativeSm[index].next();
 				if (!m_staticDelay && humanizeDelay > 0.0)
-					relativeDelay *= std::max(0.0,
-						1.0 + (humanizeDelay * 0.5 * std::sin(2.0 * pi * ((0.11 * (v + 1) * time) + (0.07 * v)))));
+					relativeDelay *= std::max(
+						0.0, 1.0 + (humanizeDelay * 0.5 * std::sin(2.0 * pi * ((0.11 * (v + 1) * time) + (0.07 * v)))));
 				const double delayMs = overallDelay * 40.0 * relativeDelay;
 				const double baseDelay = std::max(0.0, delayMs * 0.001 * m_sampleRate);
 				const double cents = detune * relativeDetune * 100.0;
@@ -2146,8 +2154,8 @@ namespace gnubase::engine::processors::modulation
 			double value = 0.0;
 			if (m != 0 && (std::abs(m) % 2) == 1)
 				value = 2.0 / (dsp::g_pi * static_cast<double>(m));
-			const double window = 0.54 - (0.46 * std::cos(2.0 * dsp::g_pi * static_cast<double>(lag) /
-				static_cast<double>(g_taps - 1)));
+			const double window =
+				0.54 - (0.46 * std::cos(2.0 * dsp::g_pi * static_cast<double>(lag) / static_cast<double>(g_taps - 1)));
 			m_hilbert[static_cast<size_t>(lag)] = value * window;
 		}
 		m_shiftSm.setTime(dsp::g_smoothingSeconds, sampleRate);
@@ -2348,8 +2356,8 @@ namespace gnubase::engine::processors::modulation
 		m_outputSm.set(dsp::dbToGain(m_outputDb), glide);
 		m_modulationSm.set(m_modulation ? 1.0 : 0.0, glide);
 		m_monoSm.set(m_mono ? 1.0 : 0.0, glide);
-		const double longest = std::min(m_sampleRate * 2.0 / std::max(m_tone, 20.0),
-			static_cast<double>(m_length > 3 ? m_length - 3 : 1));
+		const double longest =
+			std::min(m_sampleRate * 2.0 / std::max(m_tone, 20.0), static_cast<double>(m_length > 3 ? m_length - 3 : 1));
 		m_tail.store(detail::tailFrames(feedback, longest), std::memory_order_relaxed);
 	}
 
@@ -2562,8 +2570,7 @@ namespace gnubase::engine::processors::modulation
 			number(E::MicPhase, "Mic phase", 0.0, 100.0, 50.0, "%"),
 			number(E::MicAngle, "Mic angle", 0.0, 180.0, 120.0, "°"),
 			number(E::MicDistance, "Mic distance", 0.0, 48.0, 12.0, "in"),
-			number(E::Output, "Output", -24.0, 24.0, 0.0, "dB"),
-			number(E::Mix, "Mix", 0.0, 100.0, 100.0, "%")};
+			number(E::Output, "Output", -24.0, 24.0, 0.0, "dB"), number(E::Mix, "Mix", 0.0, 100.0, 100.0, "%")};
 	}
 
 	std::vector<ParameterInfo> ringModulatorParameters()
@@ -2577,24 +2584,21 @@ namespace gnubase::engine::processors::modulation
 			choice(E::Range, "Range", {"Low", "Mid", "High"}, 1.0),
 			choice(E::LfoWaveform, "LFO waveform", {"Square", "Sine", "Saw", "Triangle"}, 1.0),
 			number(E::LfoSpeed, "LFO speed", 0.01, 20.0, 1.0, "Hz"),
-			number(E::LfoEnvAmount, "LFO env. amount", -100.0, 100.0, 0.0, "%"),
-			onOff(E::Invert, "Invert", false), number(E::Attack, "Attack", 0.1, 1000.0, 5.0, "ms"),
-			number(E::Decay, "Decay", 1.0, 2000.0, 100.0, "ms"), onOff(E::Lock, "Lock R>L", true),
-			number(E::Mix, "Mix", 0.0, 100.0, 100.0, "%"), number(E::Output, "Output", -24.0, 24.0, 0.0, "dB")};
+			number(E::LfoEnvAmount, "LFO env. amount", -100.0, 100.0, 0.0, "%"), onOff(E::Invert, "Invert", false),
+			number(E::Attack, "Attack", 0.1, 1000.0, 5.0, "ms"), number(E::Decay, "Decay", 1.0, 2000.0, 100.0, "ms"),
+			onOff(E::Lock, "Lock R>L", true), number(E::Mix, "Mix", 0.0, 100.0, 100.0, "%"),
+			number(E::Output, "Output", -24.0, 24.0, 0.0, "dB")};
 	}
 
 	std::vector<ParameterInfo> detunedVoicesParameters()
 	{
 		using E = DetunedVoices;
-		return {whole(E::Voices, "Voices", 1.0, 4.0, 2.0),
-			number(E::Detune1, "Detune 1", -100.0, 100.0, 20.0, "%"),
+		return {whole(E::Voices, "Voices", 1.0, 4.0, 2.0), number(E::Detune1, "Detune 1", -100.0, 100.0, 20.0, "%"),
 			number(E::Detune2, "Detune 2", -100.0, 100.0, -20.0, "%"),
 			number(E::Detune3, "Detune 3", -100.0, 100.0, 35.0, "%"),
 			number(E::Detune4, "Detune 4", -100.0, 100.0, -35.0, "%"),
-			number(E::Delay1, "Delay 1", 0.0, 100.0, 20.0, "%"),
-			number(E::Delay2, "Delay 2", 0.0, 100.0, 50.0, "%"),
-			number(E::Delay3, "Delay 3", 0.0, 100.0, 75.0, "%"),
-			number(E::Delay4, "Delay 4", 0.0, 100.0, 100.0, "%"),
+			number(E::Delay1, "Delay 1", 0.0, 100.0, 20.0, "%"), number(E::Delay2, "Delay 2", 0.0, 100.0, 50.0, "%"),
+			number(E::Delay3, "Delay 3", 0.0, 100.0, 75.0, "%"), number(E::Delay4, "Delay 4", 0.0, 100.0, 100.0, "%"),
 			number(E::Detune, "Detune", 0.0, 100.0, 30.0, "%"), onOff(E::Natural, "Natural", false),
 			number(E::HumanizeDetune, "Humanize detune", 0.0, 100.0, 0.0, "%"),
 			onOff(E::StaticDetune, "Static detune", true), number(E::Mix, "Mix", 0.0, 100.0, 50.0, "%"),
@@ -2707,8 +2711,7 @@ namespace gnubase::engine::processors::modulation
 			{"Slow detune", {{Fr::Shift, 5.0}, {Fr::Feedback, 20.0}, {Fr::Mix, 100.0}}}};
 		static const std::vector<ProgramInfo> metallicComb = {
 			{"Metal sweep", {{Me::Feedback, 60.0}, {Me::Sharpness, 60.0}, {Me::Tone, 800.0}, {Me::Mix, 50.0}}},
-			{"Resonant bell",
-				{{Me::Feedback, 70.0}, {Me::Sharpness, 85.0}, {Me::Tone, 1200.0}, {Me::Mix, 100.0}}},
+			{"Resonant bell", {{Me::Feedback, 70.0}, {Me::Sharpness, 85.0}, {Me::Tone, 1200.0}, {Me::Mix, 100.0}}},
 			{"Static comb", {{Me::Modulation, 0.0}, {Me::Tone, 300.0}, {Me::Feedback, 50.0}, {Me::Mix, 60.0}}}};
 		if (id == "rotarySpeaker")
 			return &rotarySpeaker;

@@ -17,9 +17,10 @@ namespace gnubase::time
 	class TempoMap;
 }
 
-// The modulation effects: chorus, two-stage chorus, flanger, phaser, tremolo, chopper, vibrato and auto pan. Their
-// DSP cores run sample by sample in Effect, so the block size changes nothing; tempo sync follows the project
-// position and tempo map, and a side-chain input drives the modulation from its envelope above the threshold.
+// The modulation effects: chorus, two-stage chorus, flanger, phaser, tremolo, chopper, vibrato, auto pan, rotary
+// speaker, ring modulator, detuned voices, frequency shifter and metallic comb. Their DSP cores run sample by sample in
+// Effect, so the block size changes nothing; tempo sync follows the project position and tempo map, and a side-chain
+// input drives the modulation from its envelope above the threshold.
 namespace gnubase::engine::processors::modulation
 {
 	namespace detail
@@ -567,7 +568,7 @@ namespace gnubase::engine::processors::modulation
 		int m_speed = 1;
 		double m_speedMod = 0.0;
 		int m_speedMode = 0;
-		double m_overdrive = 0.15;
+		double m_overdrive = 15.0;
 		double m_crossover = 800.0;
 		double m_hornSlow = 0.8;
 		double m_hornFast = 6.5;
@@ -602,6 +603,7 @@ namespace gnubase::engine::processors::modulation
 		double m_hornPhase = 0.0;
 		double m_bassPhase = 0.0;
 		std::array<std::array<double, 2>, 2> m_lowState{};
+		std::array<std::array<double, 2>, 2> m_highState{};
 		std::array<detail::DelayLine, 2> m_lines;
 		size_t m_length = 0;
 		bool m_fresh = true;
@@ -718,8 +720,8 @@ namespace gnubase::engine::processors::modulation
 		std::atomic<uint32_t> m_tail{0};
 		double m_sampleRate = 48000.0;
 		int m_voices = 2;
-		std::array<double, 4> m_detuneRelative{{0.2, -0.2, 0.35, -0.35}};
-		std::array<double, 4> m_delayRelative{{0.2, 0.5, 0.75, 1.0}};
+		std::array<double, 4> m_detuneRelative{{20.0, -20.0, 35.0, -35.0}};
+		std::array<double, 4> m_delayRelative{{20.0, 50.0, 75.0, 100.0}};
 		double m_detune = 30.0;
 		double m_delay = 30.0;
 		double m_humanizeDetune = 0.0;

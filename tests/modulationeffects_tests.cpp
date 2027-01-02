@@ -28,7 +28,8 @@
 #include <utility>
 #include <vector>
 
-// The modulation effects (#3361): chorus, two-stage chorus, flanger, phaser, tremolo, chopper, vibrato and auto pan.
+// The modulation effects (#3361): chorus, two-stage chorus, flanger, phaser, tremolo, chopper, vibrato, auto pan,
+// rotary speaker, ring modulator, detuned voices, frequency shifter and metallic comb.
 using namespace gnubase::engine;
 using namespace gnubase::engine::graph;
 using namespace gnubase::engine::processors;
@@ -216,10 +217,10 @@ namespace
 		return result;
 	}
 
-	double maxDifference(const std::vector<float>& a, const std::vector<float>& b)
+	double maxDifference(const std::vector<float>& a, const std::vector<float>& b, size_t from = 0)
 	{
 		double result = 0.0;
-		for (size_t i = 0; i < std::min(a.size(), b.size()); ++i)
+		for (size_t i = from; i < std::min(a.size(), b.size()); ++i)
 			result = std::max(result, static_cast<double>(std::abs(a[i] - b[i])));
 		return result;
 	}
@@ -1060,23 +1061,27 @@ TEST_CASE("the rotary speaker turns its horn and bass rotors", "[unit]")
 	const Signal monoMic = runEffect("rotarySpeaker", withValues(base, {{RotarySpeaker::Speed, 1.0}}), input);
 	CHECK(maxDifference(monoMic[0], monoMic[1]) < 1e-6);
 	const Signal wide = runEffect("rotarySpeaker",
-		withValues(base, {{RotarySpeaker::Speed, 1.0}, {RotarySpeaker::MicAngle, 180.0}, {RotarySpeaker::MicPhase, 100.0}}),
+		withValues(
+			base, {{RotarySpeaker::Speed, 1.0}, {RotarySpeaker::MicAngle, 180.0}, {RotarySpeaker::MicPhase, 100.0}}),
 		input);
 	CHECK(maxDifference(wide[0], wide[1], 2000) > 0.05);
-	const Values levelBase = withValues(base, {{RotarySpeaker::BassAmp, 0.0}, {RotarySpeaker::HornAmp, 0.0},
-		{RotarySpeaker::Crossover, 800.0}, {RotarySpeaker::BassLevel, 0.0}});
+	const Values levelBase = withValues(base,
+		{{RotarySpeaker::BassAmp, 0.0}, {RotarySpeaker::HornAmp, 0.0}, {RotarySpeaker::Crossover, 800.0},
+			{RotarySpeaker::BassLevel, 0.0}});
 	const Signal lowTone = sine(1, 24000, 100.0, 0.5);
 	const double lowFull = rms(runEffect("rotarySpeaker", levelBase, lowTone)[0], 8000, 24000);
-	const double lowCut = rms(runEffect("rotarySpeaker", withValues(levelBase, {{RotarySpeaker::BassLevel, -24.0}}),
-		lowTone)[0], 8000, 24000);
+	const double lowCut =
+		rms(runEffect("rotarySpeaker", withValues(levelBase, {{RotarySpeaker::BassLevel, -24.0}}), lowTone)[0], 8000,
+			24000);
 	CHECK(lowCut < 0.2 * lowFull);
 	const Signal highTone = sine(1, 24000, 4000.0, 0.5);
 	const double highFull = rms(runEffect("rotarySpeaker", levelBase, highTone)[0], 8000, 24000);
-	const double highCut = rms(runEffect("rotarySpeaker", withValues(levelBase, {{RotarySpeaker::BassLevel, -24.0}}),
-		highTone)[0], 8000, 24000);
+	const double highCut =
+		rms(runEffect("rotarySpeaker", withValues(levelBase, {{RotarySpeaker::BassLevel, -24.0}}), highTone)[0], 8000,
+			24000);
 	CHECK(highCut > 0.8 * highFull);
-	const Signal overdriven = runEffect("rotarySpeaker", withValues(base, {{RotarySpeaker::Overdrive, 100.0}}),
-		sine(1, 24000, 440.0, 0.8));
+	const Signal overdriven =
+		runEffect("rotarySpeaker", withValues(base, {{RotarySpeaker::Overdrive, 100.0}}), sine(1, 24000, 440.0, 0.8));
 	const Signal clean = runEffect("rotarySpeaker", base, sine(1, 24000, 440.0, 0.8));
 	CHECK(maxDifference(overdriven[0], clean[0], 2000) > 0.05);
 }
@@ -1097,9 +1102,9 @@ TEST_CASE("the rotary speaker changes speed and mix without clicks", "[unit]")
 TEST_CASE("the ring modulator multiplies by its oscillator and follows the envelope and LFO", "[unit]")
 {
 	const Signal dc = constant(2, 24000, 0.5f);
-	const Values base = {{RingModulator::Waveform, 1.0}, {RingModulator::Frequency, 50.0}, {RingModulator::EnvAmount, 0.0},
-		{RingModulator::LfoAmount, 0.0}, {RingModulator::Mix, 100.0}, {RingModulator::Output, 0.0},
-		{RingModulator::RollOff, 0.0}};
+	const Values base = {{RingModulator::Waveform, 1.0}, {RingModulator::Frequency, 50.0},
+		{RingModulator::EnvAmount, 0.0}, {RingModulator::LfoAmount, 0.0}, {RingModulator::Mix, 100.0},
+		{RingModulator::Output, 0.0}, {RingModulator::RollOff, 0.0}};
 	const Signal plain = runEffect("ringModulator", base, dc);
 	CHECK(std::abs(crossingFrequency(plain[0], 8000, 24000) - 220.0) < 4.0);
 	const Signal up = runEffect("ringModulator", withValues(base, {{RingModulator::EnvAmount, 100.0}}), dc);
@@ -1114,8 +1119,8 @@ TEST_CASE("the ring modulator multiplies by its oscillator and follows the envel
 	CHECK(std::abs(crossingFrequency(locked[0], 8000, 24000) - crossingFrequency(locked[1], 8000, 24000)) < 2.0);
 	const Signal unlocked = runEffect("ringModulator", withValues(lockBase, {{RingModulator::Lock, 0.0}}), stereoDc);
 	CHECK(std::abs(crossingFrequency(unlocked[0], 8000, 24000) - crossingFrequency(unlocked[1], 8000, 24000)) > 20.0);
-	const Values lfoBase = withValues(base, {{RingModulator::LfoAmount, 100.0}, {RingModulator::LfoSpeed, 2.0},
-		{RingModulator::Invert, 0.0}});
+	const Values lfoBase = withValues(
+		base, {{RingModulator::LfoAmount, 100.0}, {RingModulator::LfoSpeed, 2.0}, {RingModulator::Invert, 0.0}});
 	const Signal same = runEffect("ringModulator", lfoBase, dc);
 	CHECK(maxDifference(same[0], same[1], 2000) < 1e-6);
 	const Signal inverted = runEffect("ringModulator", withValues(lfoBase, {{RingModulator::Invert, 1.0}}), dc);
@@ -1128,8 +1133,8 @@ TEST_CASE("the ring modulator multiplies by its oscillator and follows the envel
 	CHECK(at660 > 0.05);
 	CHECK(at440 < 0.2 * std::max(at220, at660));
 	const Signal square = runEffect("ringModulator", withValues(base, {{RingModulator::Waveform, 0.0}}), dc);
-	const Signal rolled = runEffect("ringModulator",
-		withValues(base, {{RingModulator::Waveform, 0.0}, {RingModulator::RollOff, 100.0}}), dc);
+	const Signal rolled = runEffect(
+		"ringModulator", withValues(base, {{RingModulator::Waveform, 0.0}, {RingModulator::RollOff, 100.0}}), dc);
 	CHECK(rms(rolled[0], 8000, 24000) < rms(square[0], 8000, 24000));
 }
 
@@ -1149,9 +1154,10 @@ TEST_CASE("the ring modulator's switches do not click", "[unit]")
 TEST_CASE("the detuned voices add delayed, detuned copies across the stereo spectrum", "[unit]")
 {
 	const Signal tone = sine(2, 48000, 440.0, 0.5);
-	const Values single = {{DetunedVoices::Voices, 1.0}, {DetunedVoices::Detune1, 100.0}, {DetunedVoices::Detune, 100.0},
-		{DetunedVoices::Delay, 0.0}, {DetunedVoices::Delay1, 0.0}, {DetunedVoices::Mix, 100.0},
-		{DetunedVoices::Spatial, 0.0}, {DetunedVoices::StaticDetune, 1.0}, {DetunedVoices::Natural, 0.0}};
+	const Values single = {{DetunedVoices::Voices, 1.0}, {DetunedVoices::Detune1, 100.0},
+		{DetunedVoices::Detune, 100.0}, {DetunedVoices::Delay, 0.0}, {DetunedVoices::Delay1, 0.0},
+		{DetunedVoices::Mix, 100.0}, {DetunedVoices::Spatial, 0.0}, {DetunedVoices::StaticDetune, 1.0},
+		{DetunedVoices::Natural, 0.0}};
 	const Signal up = runEffect("detunedVoices", single, tone);
 	const double upFrequency = crossingFrequency(up[0], 8000, 48000);
 	CHECK(upFrequency > 455.0);
@@ -1162,26 +1168,32 @@ TEST_CASE("the detuned voices add delayed, detuned copies across the stereo spec
 	CHECK(downFrequency > 405.0);
 	const Signal plain = runEffect("detunedVoices", withValues(single, {{DetunedVoices::Detune, 0.0}}), tone);
 	CHECK(std::abs(crossingFrequency(plain[0], 8000, 48000) - 440.0) < 2.0);
-	const Values delayed = withValues(single, {{DetunedVoices::Detune, 0.0}, {DetunedVoices::Delay, 50.0},
-		{DetunedVoices::Delay1, 100.0}});
+	const Values delayed = withValues(
+		single, {{DetunedVoices::Detune, 0.0}, {DetunedVoices::Delay, 50.0}, {DetunedVoices::Delay1, 100.0}});
 	const Signal late = runEffect("detunedVoices", delayed, sine(1, 16000, 440.0, 0.5));
 	CHECK(rms(late[0], 20, 500) < 1e-4);
 	CHECK(rms(late[0], 4000, 10000) > 0.1);
 	const Signal stereoIn = sine(2, 24000, 330.0, 0.2);
 	const Signal spread = runEffect("detunedVoices",
-		withValues(single, {{DetunedVoices::Voices, 4.0}, {DetunedVoices::Detune, 30.0}, {DetunedVoices::Spatial, 100.0}}),
+		withValues(
+			single, {{DetunedVoices::Voices, 4.0}, {DetunedVoices::Detune, 30.0}, {DetunedVoices::Spatial, 100.0}}),
 		stereoIn);
 	CHECK(maxDifference(spread[0], spread[1], 4000) > 0.01);
 	const Signal centered = runEffect("detunedVoices",
-		withValues(single, {{DetunedVoices::Voices, 4.0}, {DetunedVoices::Detune, 30.0}, {DetunedVoices::Spatial, 0.0}}),
+		withValues(
+			single, {{DetunedVoices::Voices, 4.0}, {DetunedVoices::Detune, 30.0}, {DetunedVoices::Spatial, 0.0}}),
 		stereoIn);
 	CHECK(maxDifference(centered[0], centered[1], 4000) < 1e-5);
 	const Signal noiseIn = noise(2, 24000, 0.2);
-	const Signal staticRender =
-		runEffect("detunedVoices", withValues(single, {{DetunedVoices::StaticDetune, 1.0},
-			{DetunedVoices::HumanizeDetune, 0.0}}), noiseIn);
-	const Signal humanized = runEffect("detunedVoices", withValues(single, {{DetunedVoices::StaticDetune, 0.0},
-		{DetunedVoices::HumanizeDetune, 100.0}}), noiseIn);
+	const Signal staticRender = runEffect("detunedVoices",
+		withValues(single,
+			{{DetunedVoices::Detune1, 50.0}, {DetunedVoices::StaticDetune, 1.0}, {DetunedVoices::HumanizeDetune, 0.0}}),
+		noiseIn);
+	const Signal humanized = runEffect("detunedVoices",
+		withValues(single,
+			{{DetunedVoices::Detune1, 50.0}, {DetunedVoices::StaticDetune, 0.0},
+				{DetunedVoices::HumanizeDetune, 100.0}}),
+		noiseIn);
 	CHECK(maxDifference(humanized[0], staticRender[0], 4000) > 1e-3);
 	const Signal natural = runEffect("detunedVoices", withValues(single, {{DetunedVoices::Natural, 1.0}}), noiseIn);
 	const Signal linear = runEffect("detunedVoices", withValues(single, {{DetunedVoices::Natural, 0.0}}), noiseIn);
@@ -1196,16 +1208,15 @@ TEST_CASE("the detuned voices change number, detune and mix without clicks", "[u
 	runner.set(defaultsOf("detunedVoices"));
 	runner.play(0);
 	const Signal output = runner.run(input,
-		{{6000, DetunedVoices::Voices, 4.0}, {12000, DetunedVoices::Detune, 90.0},
-			{18000, DetunedVoices::Mix, 80.0}});
+		{{6000, DetunedVoices::Voices, 4.0}, {12000, DetunedVoices::Detune, 90.0}, {18000, DetunedVoices::Mix, 80.0}});
 	CHECK(maxStep(output) < 0.08);
 }
 
 TEST_CASE("the frequency shifter shifts frequencies and delays the dry signal", "[unit]")
 {
 	const Signal input = sine(1, 24000, 440.0, 0.5);
-	const Values values = {{FrequencyShifter::Shift, 0.0}, {FrequencyShifter::Feedback, 0.0},
-		{FrequencyShifter::Mix, 100.0}};
+	const Values values = {
+		{FrequencyShifter::Shift, 0.0}, {FrequencyShifter::Feedback, 0.0}, {FrequencyShifter::Mix, 100.0}};
 	const Signal plain = runEffect("frequencyShifter", values, input);
 	bool aligned = true;
 	for (size_t i = FrequencyShifter::g_center; i < input[0].size(); ++i)
@@ -1221,10 +1232,11 @@ TEST_CASE("the frequency shifter shifts frequencies and delays the dry signal", 
 	CHECK(std::abs(crossingFrequency(down[0], 4000, 24000) - 240.0) < 6.0);
 	const Signal feedback = runEffect("frequencyShifter",
 		withValues(values, {{FrequencyShifter::Shift, 100.0}, {FrequencyShifter::Feedback, 60.0}}), input);
-	const Signal noFeedback = runEffect("frequencyShifter", withValues(values, {{FrequencyShifter::Shift, 100.0}}), input);
+	const Signal noFeedback =
+		runEffect("frequencyShifter", withValues(values, {{FrequencyShifter::Shift, 100.0}}), input);
 	CHECK(maxDifference(feedback[0], noFeedback[0], 4000) > 1e-3);
-	const Signal low = runEffect("frequencyShifter", withValues(values, {{FrequencyShifter::Shift, 50.0}}),
-		sine(1, 24000, 110.0, 0.3));
+	const Signal low = runEffect(
+		"frequencyShifter", withValues(values, {{FrequencyShifter::Shift, 50.0}}), sine(1, 24000, 110.0, 0.3));
 	CHECK(maxStep(low) < 0.06);
 	const std::shared_ptr<Processor> processor = createBuiltin("frequencyShifter");
 	Runner runner(*processor);
@@ -1238,9 +1250,9 @@ TEST_CASE("the frequency shifter shifts frequencies and delays the dry signal", 
 
 TEST_CASE("the metallic comb filter resonates at its tone and sweeps it", "[unit]")
 {
-	const Values values = {{MetallicComb::Tone, 440.0}, {MetallicComb::Feedback, 70.0},
-		{MetallicComb::Sharpness, 80.0}, {MetallicComb::Modulation, 0.0}, {MetallicComb::Mix, 100.0},
-		{MetallicComb::Output, 0.0}, {MetallicComb::Mono, 0.0}};
+	const Values values = {{MetallicComb::Tone, 440.0}, {MetallicComb::Feedback, 70.0}, {MetallicComb::Sharpness, 80.0},
+		{MetallicComb::Modulation, 0.0}, {MetallicComb::Mix, 100.0}, {MetallicComb::Output, 0.0},
+		{MetallicComb::Mono, 0.0}};
 	const Signal atTone = runEffect("metallicComb", values, sine(1, 24000, 440.0, 0.5));
 	const Signal away = runEffect("metallicComb", values, sine(1, 24000, 880.0, 0.5));
 	CHECK(rms(atTone[0], 8000, 24000) > 2.0 * rms(away[0], 8000, 24000));
@@ -1254,17 +1266,16 @@ TEST_CASE("the metallic comb filter resonates at its tone and sweeps it", "[unit
 	CHECK(tailOf(withValues(values, {{MetallicComb::Feedback, 80.0}})) >
 		tailOf(withValues(values, {{MetallicComb::Feedback, 0.0}})));
 	const Signal swept = runEffect("metallicComb",
-		withValues(values, {{MetallicComb::Modulation, 1.0}, {MetallicComb::Speed, 2.0}}),
-		sine(1, 24000, 440.0, 0.5));
+		withValues(values, {{MetallicComb::Modulation, 1.0}, {MetallicComb::Speed, 2.0}}), sine(1, 24000, 440.0, 0.5));
 	CHECK(maxDifference(swept[0], atTone[0], 4000) > 0.05);
 	const Signal stereo = noise(2, 24000, 0.2);
-	const Signal mono =
-		runEffect("metallicComb", withValues(values, {{MetallicComb::Mono, 1.0}}), stereo);
+	const Signal mono = runEffect("metallicComb", withValues(values, {{MetallicComb::Mono, 1.0}}), stereo);
 	CHECK(maxDifference(mono[0], mono[1], 6000) < 1e-4);
-	const Signal narrow = runEffect("metallicComb", withValues(values, {{MetallicComb::Sharpness, 100.0}}),
-		sine(1, 24000, 660.0, 0.5));
-	const Signal wide = runEffect("metallicComb", withValues(values, {{MetallicComb::Sharpness, 0.0}}),
-		sine(1, 24000, 660.0, 0.5));
+	// At twice the tone the delayed signal is in phase with the input, so the wider band pass feeds more of it back.
+	const Signal narrow =
+		runEffect("metallicComb", withValues(values, {{MetallicComb::Sharpness, 100.0}}), sine(1, 24000, 880.0, 0.5));
+	const Signal wide =
+		runEffect("metallicComb", withValues(values, {{MetallicComb::Sharpness, 0.0}}), sine(1, 24000, 880.0, 0.5));
 	CHECK(rms(narrow[0], 8000, 24000) < rms(wide[0], 8000, 24000));
 }
 
