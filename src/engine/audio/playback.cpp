@@ -1075,7 +1075,8 @@ namespace gnubase::engine
 				}
 			}
 			std::vector<bool> taken = reading;
-			std::vector<bool> claimed(m_voices.size(), false); // has one of the entries at the cursor
+			std::vector<bool> claimed(m_voices.size(), false);      // has one of the entries at the cursor
+			std::vector<bool> pointMatched(m_voices.size(), false); // has a point
 
 			std::vector<Point> unmet;
 			const auto slack = static_cast<time::Samples>(m_sampleRate / 10.0);
@@ -1085,11 +1086,12 @@ namespace gnubase::engine
 				const auto waiting = std::find_if(mine.begin(), mine.end(),
 					[&](size_t i)
 					{
-						return !taken[i] && m_voices[i]->media == point.media && !states[i].started &&
-							states[i].cueFrame == point.frame;
+						return !pointMatched[i] && !claimed[i] && m_voices[i]->media == point.media &&
+							!states[i].started && states[i].cueFrame == point.frame;
 					});
 				if (waiting == mine.end())
 					return false;
+				pointMatched[*waiting] = true;
 				taken[*waiting] = true;
 				return true;
 			};

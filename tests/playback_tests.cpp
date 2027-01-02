@@ -2077,3 +2077,103 @@ TEST_CASE("an audition that starts while another plays starts without a dropout"
 	CHECK(std::all_of(output.begin() + static_cast<std::ptrdiff_t>(std::min(i, output.size())), output.end(),
 		[](float sample) { return sample == 0.0f; }));
 }
+
+TEST_CASE("a short cycle keeps a voice for every entry when a cue reads ahead", "[integration]")
+{
+	// A track that reads ahead is cued from where its chain has got to, near the right locator here, so the cue's
+	// points start with the entry at the jump target and repeat it over the laps in its window. With the cycle shorter
+	// than the cue's slack, the wait voices at its loop points are all kept by the cursor's proximity check; the points
+	// must still find them there, or every freed voice goes to the first point only and the other entry runs out of
+	// them.
+	const gnubase::test::TempDir dir;
+	const std::string path = writeRamp(dir, "ramp", 1, 48000);
+	constexpr ObjectId channel = 1;
+	constexpr ObjectId media = 2;
+	const auto make = [](gnubase::time::Samples start, gnubase::time::Samples end, gnubase::time::Samples frame)
+	{
+		PlaylistEntry entry;
+		entry.start = start;
+		entry.end = end;
+		entry.media = media;
+		entry.frame = frame;
+		return entry;
+	};
+	Playlist sections;
+	sections.layers.push_back({make(0, 8000, 5000), make(9000, 17000, 14000)});
+	const auto playlist = std::make_shared<const Playlist>(std::move(sections));
+	Playback playback;
+	playback.setTracks({{channel, playlist}}, {{media, path}}, 48000.0);
+	TrackPlayer player(playlist, channel, playback);
+	constexpr uint32_t blockSize = 128;
+	player.prepareFor(48000.0, blockSize);
+	graph::EventBuffer in;
+	graph::EventBuffer out;
+	constexpr auto timeout = gnubase::test::g_waitTimeout;
+
+	Playback::Cue exact;
+	exact.position = 7000;
+	exact.window = blockSize;
+	exact.settings.left = 7000;
+	exact.settings.right = 12000;
+	exact.settings.cycle = true;
+	playback.cue(exact);
+	REQUIRE(playback.waitUntilBuffered(timeout));
+
+	std::vector<float> output(blockSize);
+	const std::array<float*, 1> channels{output.data()};
+	Playback::Cue ahead;
+	ahead.position = 11872;
+	ahead.playing = true;
+	ahead.window = 48000;
+	ahead.settings.left = 7000;
+	ahead.settings.right = 12000;
+	ahead.settings.cycle = true;
+	int64_t position = 7000;
+	size_t wrong = 0;
+	for (int64_t done = 0; done < 100000; done += blockSize)
+	{
+		playback.cue(ahead);
+		REQUIRE(playback.waitUntilBuffered(timeout));
+		std::fill(output.begin(), output.end(), 0.0f);
+		std::array<graph::TransportSegment, 2> segments{};
+		size_t count = 0;
+		uint32_t offset = 0;
+		int64_t at = position;
+		uint32_t left = blockSize;
+		if (at < 12000 && 12000 - at <= left)
+		{
+			const auto length = static_cast<uint32_t>(12000 - at);
+			segments[count++] = {offset, length, at, false, false, 0, 0, 0, 0, 0, false};
+			offset += length;
+			left -= length;
+			at = 7000;
+		}
+		if (left > 0)
+			segments[count++] = {offset, left, at, false, false, 0, 0, 0, 0, 0, false};
+		const graph::TransportBlock transport{true, position, segments.data(), count};
+		const graph::ProcessContext context{channels.data(), 1, blockSize, in, out, transport};
+		playback.beginBlock();
+		player.process(context);
+		playback.endBlock();
+		std::vector<float> expected(blockSize, 0.0f);
+		for (size_t s = 0; s < count; ++s)
+			for (uint32_t i = 0; i < segments[s].frames; ++i)
+			{
+				const int64_t p = segments[s].position + static_cast<int64_t>(i);
+				const uint32_t x = segments[s].offset + i;
+				if (p < 8000)
+					expected[x] = ramp(5000 + p, 0);
+				else if (p >= 9000 && p < 17000)
+					expected[x] = ramp(14000 + p - 9000, 0);
+			}
+		for (uint32_t i = 0; i < blockSize; ++i)
+			if (output[i] != expected[i])
+				++wrong;
+		if (position < 12000 && 12000 - position <= static_cast<int64_t>(blockSize))
+			position = 7000 + (blockSize - (12000 - position));
+		else
+			position += blockSize;
+	}
+	CHECK(playback.dropouts() == 0);
+	CHECK(wrong == 0);
+}
