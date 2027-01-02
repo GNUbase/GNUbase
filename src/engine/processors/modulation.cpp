@@ -1630,7 +1630,7 @@ namespace gnubase::engine::processors::modulation
 			m_hornSpeed = hornTarget();
 			m_bassSpeed = bassTarget();
 		}
-		const double hornMaximum = static_cast<double>(m_length - 3);
+		const auto hornMaximum = static_cast<double>(m_length - 3);
 		for (uint32_t i = begin; i < end; ++i)
 		{
 			const double hornTargetHz = hornTarget();
@@ -1676,7 +1676,9 @@ namespace gnubase::engine::processors::modulation
 				const double highOne = driven - firstHigh;
 				secondHigh = highOne + ((secondHigh - highOne) * crossover);
 				const double high = highOne - secondHigh;
-				const double offset = count == 2 ? (c == 0 ? -micOffset : micOffset) : 0.0;
+				double offset = 0.0;
+				if (count == 2)
+					offset = c == 0 ? -micOffset : micOffset;
 				double hornPhase = m_hornPhase + offset;
 				hornPhase -= std::floor(hornPhase);
 				const double hornGain = 1.0 - (hornAmp * 0.5 * (1.0 - std::cos(2.0 * dsp::g_pi * hornPhase)));
@@ -2131,7 +2133,7 @@ namespace gnubase::engine::processors::modulation
 					}
 					wet += voice * voiceGain[index] * panGain[index][static_cast<size_t>(c)];
 				}
-				line.push(static_cast<float>(audio[c][i]));
+				line.push(audio[c][i]);
 				wet *= norm;
 				const double x = audio[c][i];
 				audio[c][i] = static_cast<float>((x * (1.0 - mix)) + (mix * wet * output));

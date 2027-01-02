@@ -261,7 +261,7 @@ namespace
 			real += static_cast<double>(samples[i]) * std::cos(angle);
 			imaginary += static_cast<double>(samples[i]) * std::sin(angle);
 		}
-		const double count = static_cast<double>(end - begin);
+		const auto count = static_cast<double>(end - begin);
 		return 2.0 * std::sqrt((real * real) + (imaginary * imaginary)) / count;
 	}
 

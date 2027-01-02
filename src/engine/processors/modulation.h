@@ -771,7 +771,7 @@ namespace gnubase::engine::processors::modulation
 		void reset() noexcept;
 		void setParameter(uint32_t id, double value) noexcept;
 		void process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept;
-		uint32_t latency() const { return static_cast<uint32_t>(g_center); }
+		static uint32_t latency() { return static_cast<uint32_t>(g_center); }
 		uint32_t tail() const { return m_tail.load(std::memory_order_relaxed); }
 
 	private:
