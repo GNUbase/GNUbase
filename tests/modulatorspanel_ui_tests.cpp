@@ -6,6 +6,7 @@
 #include "uiapp.h"
 
 #include "engine/engine.h"
+#include "engine/plugins/pluginmanager.h"
 #include "testutils/commandholds.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
@@ -14,6 +15,9 @@
 #include "ui/enginebinding.h"
 #include "ui/mixer.h"
 #include "ui/tracklist.h"
+
+#include "plugin/extensions.h"
+#include "plugin/plugin.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -25,6 +29,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
@@ -265,6 +270,57 @@ namespace
 		}
 
 		test::UiApp app;
+	};
+	// An effect that reports no parameters, as a hosted plug-in does before its host process tells them (#187,
+	// reference manual p. 1067): the test posts the list that such a host posts later with plugin.parameters.
+	class SilentParams final : public plugin::Plugin, public plugin::Params
+	{
+	public:
+		static constexpr uint32_t g_level = 1; // 0 to 1, at 0.5
+		static constexpr const char* g_id = "test:silentparams";
+
+		explicit SilentParams(plugin::Host& host) : m_host(host) {}
+		const plugin::Descriptor& descriptor() const override
+		{
+			static const plugin::Descriptor descriptor{g_id, "test", "org.gnubase.test.silentparams", "Silent Params",
+				"GNUbase", "1", {"audio-effect"}};
+			return descriptor;
+		}
+		bool init() override { return true; }
+		bool activate(double /*sampleRate*/, uint32_t /*minFrames*/, uint32_t /*maxFrames*/) override { return true; }
+		void deactivate() override {}
+		bool startProcessing() noexcept override { return true; }
+		void stopProcessing() noexcept override {}
+		void reset() noexcept override {}
+		plugin::ProcessStatus process(const plugin::Process& /*process*/) noexcept override
+		{
+			return plugin::ProcessStatus::Continue;
+		}
+		void* extension(std::string_view id) override { return plugin::provide<plugin::Params>(this, id); }
+
+		// The list that the host posts for it, as plugin.parameters takes it.
+		static Json listed(uint64_t slot)
+		{
+			return {{"slots",
+				Json::array({{{"slot", slot},
+					{"parameters",
+						Json::array({{{"id", g_level}, {"name", "Level"}, {"minimum", 0.0}, {"maximum", 1.0},
+							{"default", 0.5}, {"value", 0.5}}})}}})}};
+		}
+
+		uint32_t paramCount() const override { return 0; }
+		bool paramInfo(uint32_t /*index*/, plugin::ParamInfo& /*info*/) const override { return false; }
+		bool paramValue(uint32_t /*param*/, double& /*value*/) const override { return false; }
+		bool paramValueToText(uint32_t /*param*/, double /*value*/, std::string& /*text*/) const override { return false; }
+		bool paramTextToValue(uint32_t /*param*/, std::string_view /*text*/, double& /*value*/) const override
+		{
+			return false;
+		}
+		bool paramChangesInterpolated() const override { return false; }
+		void flushParams(const plugin::EventList& /*in*/, plugin::EventList& /*out*/) noexcept override {}
+
+	private:
+		plugin::Host& m_host;
 	};
 }
 
@@ -660,6 +716,73 @@ TEST_CASE("a connection shows its destination's own value, and takes another des
 	CHECK(window.wait([&] { return connections(1).size() == 1; }));
 	CHECK(connections(1).at(0).at("target") == Json{{"type", "volume"}});
 	CHECK(window.modulators(track).at(0).at("id") == lfo);
+}
+
+TEST_CASE("a connection's range comes with the list that follows its destination's late parameter", "[ui]")
+{
+	// Reference manual p. 1067: a project that loads with a connection to a hosted plug-in's parameter may have the
+	// list before the plug-in has told its parameters, and the connection then has no range. The panel reads the
+	// list again when parameter.get answers while the connection has none, and the range's fields come then.
+	Window window;
+	window.app.engine().setRenderPluginFactory(
+		[](const std::string& plugin, uint32_t /*channels*/, plugin::Host& host) -> std::unique_ptr<plugin::Plugin>
+		{
+			if (plugin == SilentParams::g_id)
+				return std::make_unique<SilentParams>(host);
+			return nullptr;
+		});
+	plugin::Descriptor described;
+	described.id = SilentParams::g_id;
+	described.format = "test";
+	described.formatId = "org.gnubase.test.silentparams";
+	described.name = "Silent Params";
+	described.vendor = "GNUbase";
+	described.version = "1";
+	described.features = {"audio-effect"};
+	window.app.engine().pluginManager().noteLoaded({described.id, "", described.vendor}, described);
+	const uint64_t track = window.addTrack("audio");
+	const Json channel = window.find("tracks", track).at("channel");
+	const uint64_t slot = window.call("plugin.insert", {{"channel", channel}, {"plugin", SilentParams::g_id}})
+							  .at("slot")
+							  .at("id")
+							  .get<uint64_t>();
+	// The host posts the plug-in's list, as it does once a plug-in reports its parameters, which is how the
+	// connection can be made at all; the project is saved with it.
+	const Json listed = SilentParams::listed(slot);
+	const Json target = {{"type", "plugin"}, {"slot", slot}, {"parameter", SilentParams::g_level}};
+	window.call("plugin.parameters", listed);
+	window.call("modulator.add",
+		{{"track", track}, {"type", "lfo"}, {"connections", Json::array({{{"target", target}, {"depth", 0.5}}})}});
+	const test::TempDir dir;
+	const std::string path = (dir.path() / "Modulated.dawproject").u8string();
+	window.call("project.save", {{"path", path}});
+	REQUIRE(window.wait([&] { return std::filesystem::exists(std::filesystem::u8path(path)); }));
+	// The project loads with a plug-in that has told nothing yet: its list isn't in the project file, so the
+	// connection's destination has no range, and no own value either, until the host's list comes.
+	window.call("project.load", {{"path", path}});
+	window.select(track);
+	window.openModulators();
+	const std::string value = "#modulators-slots .modulator-connection .connection-value";
+	REQUIRE(window.wait([&] { return window.has(value); }));
+	const std::string low = value + " valuefield[action=rangeLow]";
+	const std::string high = value + " valuefield[action=rangeHigh]";
+	CHECK(window.elements(low).empty());
+	CHECK(window.elements(value + " valuefield[action=value]").empty());
+	// The plug-in reports its parameters, and the next undo step's parameter.get answers: the panel reads the list
+	// again, which has the range the depth reaches from the value (p. 1067).
+	window.call("plugin.parameters", listed);
+	window.call("channel.set", {{"channel", window.find("tracks", track).at("channel")}, {"volume", -3.0}});
+	REQUIRE(window.wait([&] { return window.elements(low).size() == 1; }));
+	CHECK(window.elements(high).size() == 1);
+	// The own value with half of the range, 0 to 1, reaches 1.
+	const auto shown = [&](const std::string& selector)
+	{
+		const Json found = window.elements(selector);
+		REQUIRE(found.size() == 1);
+		return std::stod(found[0].at("attributes").at("value").get<std::string>());
+	};
+	CHECK(std::abs(shown(low) - 0.5) < 1e-6);
+	CHECK(std::abs(shown(high) - 1.0) < 1e-6);
 }
 
 TEST_CASE("the Functions menu replaces and moves a modulator and copies its settings", "[ui]")
