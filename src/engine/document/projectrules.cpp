@@ -409,7 +409,8 @@ namespace gnubase::engine
 		// parameter is the plugin's, the instrument's or the strip's to say.
 		std::string automationTrackName(const AutomationLane& lane)
 		{
-			const auto numbered = [&lane](std::string name) { return name + " " + std::to_string(lane.target.number); };
+			const auto numbered = [&lane](const std::string& name)
+			{ return name + " " + std::to_string(lane.target.number); };
 			switch (lane.target.type)
 			{
 			case AutomationTargetType::Volume:
@@ -894,7 +895,9 @@ namespace gnubase::engine
 				}
 				else if (element->kind == Kind::AutomationPoint && element->lane != 0 &&
 					lanes.count(element->lane) == 0)
+				{
 					points[element->lane].push_back(element->id);
+				}
 			Json events = Json::array();
 			Json markers = Json::array();
 			for (const Element* element : found.elements)
