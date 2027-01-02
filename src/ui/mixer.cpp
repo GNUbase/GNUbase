@@ -6442,10 +6442,13 @@ namespace gnubase::ui
 			Rml::Element* soloButton = target->HasAttribute("control") && attribute(*target, "control") == "solo"
 				? target
 				: target->Closest("[control=solo]");
-			// Select Channel/Track on Solo off (reference manual p. 1600): a click on Solo leaves the selection as it
-			// is.
-			if (strip != nullptr && button == 0 && soloButton != nullptr && !m_selectOnSolo &&
-				strip->Contains(soloButton))
+			// Select Channel/Track on Solo off (reference manual p. 1600) leaves the selection as it is, and so does
+			// Shift with a double click on a selected channel's picture section, which gives the picture to all
+			// selected channels (reference manual p. 467).
+			if (strip != nullptr && button == 0 &&
+				((soloButton != nullptr && !m_selectOnSolo && strip->Contains(soloButton)) ||
+					(held(event, "shift_key") && m_selected.count(idAttribute(*strip, "channel")) != 0 &&
+						closest(target, "mixer-picture", m_root.get()) != nullptr)))
 			{
 				m_pressed = 0;
 				m_pressedPlain = false;
@@ -6458,16 +6461,6 @@ namespace gnubase::ui
 				closest(target, "mixer-channel-name", m_root.get()) == nullptr)
 			{
 				m_pressed = 0;
-			}
-			else if (strip != nullptr && held(event, "shift_key") &&
-				m_selected.count(idAttribute(*strip, "channel")) != 0 &&
-				closest(target, "mixer-picture", m_root.get()) != nullptr)
-			{
-				// Shift with a double click on a selected channel's picture section gives the picture to all selected
-				// channels (reference manual p. 467): the press leaves the selection as it is.
-				m_pressed = 0;
-				m_pressedPlain = false;
-				m_pressedSelected = false;
 			}
 			else if (strip != nullptr)
 			{
