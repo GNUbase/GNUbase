@@ -50,7 +50,7 @@
 		end
 
 		function dialog.load(document)
-			-- Translated once here: looking strings up from a job event handler would dispatch events again.
+			-- Translated once here, not in the handler of every job.progress event.
 			local marker = "\1"
 			local progress = gnubase.ui.translate{id = "harmonyVoices.generating", arguments = {percent = marker}}
 			dialog.job = createAnalysisJob(function(text) message(document, text) end, {progress = function(data)

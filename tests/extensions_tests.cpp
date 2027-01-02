@@ -15,6 +15,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -675,7 +676,7 @@ TEST_CASE("an extension's editor opens over an area, moves, and becomes a window
 #if defined(_WIN32) || defined(__APPLE__)
 	constexpr bool docks = true;
 #else
-	constexpr bool docks = false; // it is a window of its own
+	constexpr bool docks = false; // X11 needs the window the area is in: tests/editorframesx11_tests.cpp
 #endif
 	Song song;
 	const std::string plugin = song.scan("ara");
@@ -1221,4 +1222,151 @@ TEST_CASE("restoring edits gives the editor's plugin the current musical content
 	song.call("extension.update");
 	CHECK(editJobs(song) == edits);
 	song.close(song.clip);
+}
+
+namespace
+{
+	// Three clips of files of their own, one after the other on a track, each with the extension.
+	struct Takes : Song
+	{
+		Takes() : plugin(scan("ara"))
+		{
+			clips = {clip};
+			events = {event};
+			for (int i = 1; i < 3; ++i)
+			{
+				const std::filesystem::path file = dir.path() / ("take" + std::to_string(i) + ".wav");
+				test::writeWav(file, audioOf(i));
+				const Json media = call("media.add",
+					{{"path", file.u8string()}, {"sampleRate", 48000}, {"channels", 2}, {"length", g_frames}});
+				clips.push_back(
+					call("clip.add", {{"media", media.at("media").at("id")}}).at("clip").at("id").get<int64_t>());
+				events.push_back(call("audioEvent.add",
+					{{"track", track}, {"clip", clips.back()}, {"position", i * time::g_ticksPerQuarter}, {"offset", 0},
+						{"length", g_frames}})
+						.at("event")
+						.at("id")
+						.get<int64_t>());
+			}
+			for (const int64_t each : clips)
+				run("extension.set", {{"clip", each}, {"plugin", plugin}});
+		}
+
+		test::Audio audioOf(int i) const { return times(audio, 1.0F + static_cast<float>(i)); }
+
+		void checkLevels(const std::vector<float>& gains)
+		{
+			for (size_t i = 0; i < gains.size(); ++i)
+			{
+				CAPTURE(i);
+				CHECK(same(played(clips.at(i)), times(audioOf(static_cast<int>(i)), gains[i])));
+			}
+		}
+
+		std::string plugin;
+		std::vector<int64_t> clips;
+		std::vector<int64_t> events;
+	};
+}
+
+TEST_CASE("an extension's editor edits several clips together as one undo step", "[integration]")
+{
+	Takes takes;
+	const auto steps = takes.call("history.get").at("steps").size();
+	const Json opened = takes.run("extension.openEditor",
+		{{"event", takes.events[0]}, {"events", {takes.events[1], takes.events[2], takes.events[1]}}});
+	CHECK(opened.at("clip") == takes.clips[0]);
+	CHECK(opened.at("clips") == Json(takes.clips));
+	// The test plugin edits the first two files.
+	const Json done = takes.editEnded();
+	INFO(done.dump());
+	REQUIRE(done.at("state") == "done");
+	CHECK(done.at("result").at("clips").size() == 2);
+	takes.checkLevels({0.5F, 0.5F, 1.0F});
+	CHECK(takes.call("history.get").at("steps").size() == steps + 1);
+
+	// Undo and redo give the plugin the edits of both back, so that closing the editor finds nothing new.
+	takes.call("history.undo");
+	takes.checkLevels({1.0F, 1.0F, 1.0F});
+	takes.call("history.redo");
+	takes.call("history.undo");
+	takes.close(takes.clips[0]);
+	takes.checkLevels({1.0F, 1.0F, 1.0F});
+	takes.call("history.redo");
+	takes.checkLevels({0.5F, 0.5F, 1.0F});
+
+	// The edits are each clip's own: another editor has them too, alone or with others in another order.
+	const EditorCounts editors(takes.engine);
+	const auto closed = [&editors](int count)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
+		while (editors.closed < count && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+		return editors.closed == count;
+	};
+	takes.edit(takes.clips[1]);
+	takes.checkLevels({0.5F, 0.25F, 1.0F});
+	const Json other =
+		takes.run("extension.openEditor", {{"event", takes.events[2]}, {"events", {takes.events[1], takes.events[0]}}});
+	CHECK(other.at("clip") == takes.clips[2]);
+	REQUIRE(takes.editEnded().at("state") == "done");
+	takes.checkLevels({0.5F, 0.125F, 0.5F});
+
+	// It closes as soon as one of its clips loses the extension.
+	CHECK(closed(1)); // the one before it
+	takes.run("extension.remove", {{"clip", takes.clips[0]}});
+	CHECK(closed(2));
+	CHECK_THAT(takes.fails("extension.openEditor", {{"event", takes.events[1]}, {"events", {takes.events[0]}}}),
+		ContainsSubstring("doesn't have the extension"));
+}
+
+TEST_CASE("an extension's editor hears where the transport is, and its previews are heard", "[integration]")
+{
+	Takes takes;
+	takes.call("channel.set", {{"channel", takes.item("tracks", takes.track).at("channel")}, {"mute", true}});
+	// Waits until a block plays the level, which the test plugin says what it got with.
+	const auto heard = [&](float level)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
+		while (std::chrono::steady_clock::now() < deadline)
+		{
+			const auto position = takes.call("audio.get").at("position").get<int64_t>();
+			if (position > 64)
+			{
+				const Json samples =
+					takes.call("audio.capture", {{"channel", 1}, {"start", position - 64}, {"frames", 64}})
+						.at("samples");
+				if (std::any_of(samples.begin(), samples.end(),
+						[level](const Json& sample) { return std::abs(sample.get<float>() - level) < 1e-4F; }))
+					return true;
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+		}
+		return false;
+	};
+	// Stopped: what the plugin plays as the user edits, here the gain it set last. The editor is open before the device
+	// runs, and stays open while that gets another block size, each time with a new capture.
+	takes.run("extension.openEditor", {{"event", takes.events[0]}, {"events", {takes.events[1]}}});
+	REQUIRE(takes.editEnded().at("state") == "done");
+	takes.call("audio.setDevice", {{"blockSize", 512}, {"inputChannels", 0}, {"captureSeconds", 120}});
+	takes.call("audio.start");
+	CHECK(heard(0.5F));
+	takes.call("audio.setDevice", {{"blockSize", 1024}, {"inputChannels", 0}, {"captureSeconds", 120}});
+	CHECK(heard(0.5F));
+
+	// Playing around the second clip, at its place in the project, whatever the clip's file plays.
+	takes.call("transport.set", {{"cycle", true}, {"left", 24000}, {"right", 24000 + g_frames}});
+	takes.call("transport.locate", {{"position", 24000}});
+	takes.call("transport.play");
+	CHECK(heard(0.25F));
+	takes.call("transport.set", {{"left", 0}, {"right", g_frames}});
+	takes.call("transport.locate", {{"position", 0}});
+	CHECK(heard(0.125F));
+	// A clip that moves takes its place in the editor along.
+	takes.call("audioEvent.set", {{"event", takes.events[1]}, {"position", 0}});
+	CHECK(heard(0.375F));
+	takes.call("transport.stop");
+	CHECK(heard(0.5F));
+	takes.close(takes.clips[0]);
+	CHECK(heard(0.0F));
 }

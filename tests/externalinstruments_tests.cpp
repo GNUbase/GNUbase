@@ -99,11 +99,14 @@ namespace
 		std::vector<std::string> outputs;
 		ObjectId lastTrack = 0; // the one addTrack added last
 
-		Rig() : engine(gnubase::audio::makeBackends(), dir.path(), midiBackends(std::move(midi)))
+		// Renders through the hardware run in real time: blocks of 64 frames leave a slow machine 1.3 ms for each.
+		explicit Rig(int blockSize = 64)
+			: engine(gnubase::audio::makeBackends(), dir.path(), midiBackends(std::move(midi)))
 		{
 			run(client, "audio.setDevice",
-				{{"blockSize", 64}, {"inputChannels", 4}, {"outputChannels", 4}, {"inputLatency", 100},
-					{"outputLatency", 156}, {"loopback", true}, {"captureSeconds", 1}});
+				{{"blockSize", blockSize}, {"inputChannels", 4}, {"outputChannels", 4},
+					{"inputLatency", std::max(100, blockSize / 2)}, {"outputLatency", std::max(156, blockSize / 2)},
+					{"loopback", true}, {"captureSeconds", 1}});
 			const Json ports = run(client, "audio.ports");
 			for (const Json& port : ports.at("inputs"))
 				inputs.push_back(port.at("name").get<std::string>());
@@ -591,6 +594,162 @@ TEST_CASE(
 		ContainsSubstring("only an external instrument"));
 }
 
+TEST_CASE("a patch of an external instrument's track reaches its MIDI device", "[integration]")
+{
+	using Bytes = std::vector<std::vector<int>>;
+	Rig rig;
+	Client& client = rig.client;
+	rig.addInstrument("Synth", {rig.inputs[2], rig.inputs[3]});
+	rig.addInstrument("Other", {rig.inputs[2], rig.inputs[3]});
+	const Json track = run(client, "track.add", {{"type", "instrument"}});
+	const Json channel = track.at("channel").at("id");
+	const auto set = [&](Json parameters)
+	{
+		parameters["channel"] = channel;
+		return run(client, "channel.set", std::move(parameters)).at("channel");
+	};
+	CHECK_THAT(reject(client, "channel.set", {{"channel", channel}, {"program", 5}}),
+		ContainsSubstring("play an external instrument"));
+	const auto instrument = [&](const std::string& name)
+	{
+		set({{"instrument", name}});
+		waitForInstrument(client, channel);
+	};
+	instrument("externalInstrument:Synth");
+	CHECK_THAT(
+		reject(client, "channel.set", {{"channel", channel}, {"midiChannel", 2}}), ContainsSubstring("only MIDI"));
+	CHECK_THAT(reject(client, "channel.set", {{"channel", channel}, {"program", 128}}), ContainsSubstring("program"));
+
+	// The bank selects, program changes and note-ons that left for the device since the last call.
+	run(client, "midi.capture", {{"start", true}});
+	const auto sent = [&]
+	{
+		run(client, "audio.render", {{"frames", 2048}});
+		Bytes patches;
+		const Json captured = run(client, "midi.capture");
+		for (const Json& each : captured.at("captured"))
+			if (const auto message = each.at("bytes").get<std::vector<int>>(); message[0] == 0xC0 ||
+				message[0] == 0x90 || (message[0] == 0xB0 && (message[1] == 0 || message[1] == 32)))
+				patches.push_back(message);
+		return patches;
+	};
+	sent();
+	const Bytes patch = {{0xB0, 0, 2}, {0xB0, 32, 44}, {0xC0, 5}};
+
+	// Chosen while stopped it goes out at once, and again where playback starts, before the first note.
+	CHECK(set({{"program", 5}, {"bank", 300}}).at("program") == 5);
+	CHECK(sent() == patch);
+	CHECK(sent().empty());
+	const Json part =
+		run(client, "midiPart.add", {{"track", track.at("track").at("id")}, {"position", 0}, {"length", ticks(2000)}});
+	run(client, "note.add",
+		{{"part", part.at("part").at("id")},
+			{"notes", {{{"position", 0}, {"length", ticks(500)}, {"pitch", 60}, {"velocity", 0.5}}}}});
+	CHECK(sent().empty());
+	run(client, "transport.play");
+	const Bytes played = sent();
+	REQUIRE(played.size() >= 4);
+	CHECK(Bytes(played.begin(), played.begin() + 3) == patch);
+	CHECK(played[3][0] == 0x90);
+	run(client, "transport.stop");
+	run(client, "transport.locate", {{"position", 0}});
+	sent();
+
+	// A MIDI device that moves to another port gets it there, and again when it comes back.
+	const auto connect = [&client](const std::string& port)
+	{ run(client, "midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"output", port}}); };
+	connect("dummy/out/Second");
+	CHECK(sent() == patch);
+	rig.forget();
+	connect("dummy/out/Synth");
+	CHECK(sent() == patch);
+	CHECK(Rig::waitUntil([&rig] { return rig.hasMessage(0xC0, 5, false); }));
+
+	// A project and a track preset keep it, and undo takes a change back.
+	const std::string file = (rig.dir.path() / "patch.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "track.savePreset", {{"tracks", {track.at("track").at("id")}}, {"name", "Strings"}});
+	set({{"program", 7}, {"bank", nullptr}});
+	const auto current = [&] { return run(client, "project.get").at("channels").at(0); };
+	run(client, "history.undo");
+	CHECK(current().at("program") == 5);
+	CHECK(current().at("bank") == 300);
+
+	// Another instrument starts without one.
+	instrument("externalInstrument:Other");
+	CHECK(current().at("program").is_null());
+	CHECK(current().at("bank").is_null());
+	run(client, "track.loadPreset", {{"tracks", {track.at("track").at("id")}}, {"name", "Strings"}});
+	CHECK(current().at("program") == 5);
+	run(client, "project.load", {{"path", file}});
+	waitForInstrument(client, channel);
+	CHECK(current().at("program") == 5);
+	CHECK(current().at("bank") == 300);
+
+	// A render through the hardware sends it before the first note.
+	rig.addFeed();
+	sent();
+	rig.forget();
+	rig.drive(run(client, "mixdown.export", rig.exportRequest("patch", 9600)).at("job"));
+	REQUIRE(Rig::waitUntil([&rig] { return rig.hasMessage(0x90, 60, true); }));
+	const Bytes rendered = rig.taken();
+	const auto note = std::find_if(
+		rendered.begin(), rendered.end(), [](const std::vector<int>& message) { return message[0] == 0x90; });
+	CHECK(std::find(rendered.begin(), note, std::vector<int>{0xC0, 5}) != note);
+}
+
+TEST_CASE("a preset that keeps only the MIDI tracks' channel gives an instrument track its own patch", "[integration]")
+{
+	Rig rig;
+	Client& client = rig.client;
+	rig.addInstrument("Synth", {rig.inputs[2], rig.inputs[3]});
+	rig.addInstrument("Other", {rig.inputs[2], rig.inputs[3]});
+	// A MIDI track and an instrument track with patches: their ids and their channels'.
+	struct Pair
+	{
+		Json tracks = Json::array();
+		std::vector<Json> channels;
+	};
+	const auto addPair = [&client](const std::string& instrument, int program, int bank, int midiChannel)
+	{
+		Pair pair;
+		for (const char* type : {"midi", "instrument"})
+		{
+			const Json added = run(client, "track.add", {{"type", type}});
+			pair.tracks.push_back(added.at("track").at("id"));
+			pair.channels.push_back(added.at("channel").at("id"));
+		}
+		run(client, "channel.set",
+			{{"channel", pair.channels[0]}, {"program", program}, {"bank", bank}, {"midiChannel", midiChannel}});
+		run(client, "channel.set", {{"channel", pair.channels[1]}, {"instrument", instrument}});
+		if (instrument != "testSynth")
+			run(client, "channel.set", {{"channel", pair.channels[1]}, {"program", program}, {"bank", bank}});
+		return pair;
+	};
+	const auto patch = [&client](const Json& id)
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("id") == id)
+				return Json{
+					channel.at("instrument"), channel.at("program"), channel.at("bank"), channel.at("midiChannel")};
+		return Json();
+	};
+	for (const bool external : {true, false})
+	{
+		const std::string instrument = external ? "externalInstrument:Synth" : "testSynth";
+		CAPTURE(instrument);
+		const Pair saved = addPair(instrument, 5, 300, 4);
+		run(client, "track.savePreset", {{"tracks", saved.tracks}, {"name", "Channel"}, {"keep", "channel"}});
+		const Pair target = addPair("externalInstrument:Other", 9, 1, 2);
+		run(client, "track.loadPreset", {{"tracks", target.tracks}, {"name", "Channel"}});
+		CHECK(patch(target.channels[0]) == Json{"", 9, 1, 4}); // the MIDI track's own patch, the preset's channel
+		CHECK(patch(target.channels[1]) == patch(saved.channels[1]));
+		CHECK(patch(target.channels[1]) ==
+			(external ? Json{instrument, 5, 300, nullptr} : Json{instrument, nullptr, nullptr, nullptr}));
+	}
+}
+
 TEST_CASE("exports, freezes and previews play an external instrument and have its return", "[integration]")
 {
 	Rig rig;
@@ -720,7 +879,7 @@ TEST_CASE("exports, freezes and previews play an external instrument and have it
 
 TEST_CASE("closing a project waits for its preview through external hardware", "[integration][realtime]")
 {
-	Rig rig;
+	Rig rig(1024);
 	Client& client = rig.client;
 	rig.addInstrument("Synth", {rig.inputs[2], rig.inputs[3]});
 	rig.addFeed();

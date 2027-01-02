@@ -713,6 +713,8 @@ TEST_CASE("the Audio Connections dialog has no untranslated text in pseudo mode"
 	audit(app, "audio-connections", "#audio-connections");
 	click(app, window, "#connections-add-external");
 	auditAndCancel(app, "add-bus", "#add-bus");
+	click(app, window, ".external-create-device");
+	auditAndCancel(app, "create-midi-device", "#create-midi-device");
 	// External Instruments: one that is set up and one that a track plays without it, and the add dialog.
 	app.call("externalInstrument.add",
 		{{"name", "Lead"}, {"midiDevice", "Rack"}, {"furtherReturns", Json::array({Json::array({"Input 3"})})}});

@@ -170,7 +170,7 @@
 
 		local function setSections(versions)
 			dialog.sections = sections(versions)
-			-- Translated once here: looking strings up from a job event handler would dispatch events again.
+			-- Translated once here, not in the handler of every job.progress event.
 			dialog.indexText = {}
 			for index = 1, #dialog.sections do
 				dialog.indexText[index] = gnubase.ui.translate{id = "audioProcess.index",

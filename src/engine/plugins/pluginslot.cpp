@@ -701,6 +701,13 @@ namespace gnubase::engine::plugins
 		return remote != nullptr && remote->failure() != plugin::remote::Failure::None;
 	}
 
+	bool PluginSlot::lost() const noexcept
+	{
+		const auto* remote = dynamic_cast<const plugin::remote::RemotePlugin*>(m_plugin.get());
+		return remote != nullptr ? remote->failure() != plugin::remote::Failure::None
+								 : m_failed.load(std::memory_order_relaxed);
+	}
+
 	uint64_t PluginSlot::epoch() const noexcept
 	{
 		const auto* remote = dynamic_cast<const plugin::remote::RemotePlugin*>(m_plugin.get());
@@ -1770,10 +1777,13 @@ namespace gnubase::engine::plugins
 		}
 		convertEvents(context);
 		m_eventsOut.clear();
+		const uint32_t segments =
+			convertTransport(context.transport, m_activeRate.load(std::memory_order_relaxed), m_transport);
+		for (uint32_t i = 0; i < segments; ++i)
+			m_transport[i].transport.position -= context.transport.origin;
 		const plugin::Process process{context.frames, m_steadyTime, m_mode.load(std::memory_order_relaxed),
 			m_inputs.data(), static_cast<uint32_t>(m_inputs.size()), m_outputs.data(),
-			static_cast<uint32_t>(m_outputs.size()), m_eventsIn, m_eventsOut, m_transport.data(),
-			convertTransport(context.transport, m_activeRate.load(std::memory_order_relaxed), m_transport)};
+			static_cast<uint32_t>(m_outputs.size()), m_eventsIn, m_eventsOut, m_transport.data(), segments};
 		const plugin::ProcessStatus status = m_started ? m_plugin->process(process) : plugin::ProcessStatus::Error;
 		// A host process that is still busy with the blocks before, as with a plugin's first note, never gets this one.
 		const auto* const remote = status == plugin::ProcessStatus::Error

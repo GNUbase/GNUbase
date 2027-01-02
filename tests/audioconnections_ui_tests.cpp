@@ -2,6 +2,7 @@
 // Audio Connections (#108), driven through the app's automation API.
 #include "engine/engine.h"
 #include "engine/plugins/pluginmanager.h"
+#include "platform/midi/dummyport.h"
 #ifndef GNUBASE_NO_TEST_PLUGINS
 #include "pluginhost/testformat.h"
 #endif
@@ -16,8 +17,10 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace gnubase;
@@ -1005,6 +1008,106 @@ TEST_CASE(
 		}));
 	app.call("audio.stop");
 	settle(app);
+}
+
+TEST_CASE("the row of an external effect or instrument sets up its MIDI device, output and sync", "[ui]")
+{
+	const bool instruments = GENERATE(false, true);
+	CAPTURE(instruments);
+	auto backend = std::make_unique<midi::DummyBackend>();
+	backend->addLoopback("Synth");
+	backend->addLoopback("Drums");
+	midi::DummyBackend& dummy = *backend;
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(backend));
+	test::UiApp app({1000, 680}, std::move(backends));
+	app.call("midi.setPort", {{"id", "Synth"}, {"input", false}, {"showAs", "Stage <Synth>"}});
+	const std::string group = instruments ? "externalInstrument" : "externalEffect";
+	const auto items = [&] { return app.call(group + ".list").at(instruments ? "instruments" : "effects"); };
+	const auto devices = [&app] { return app.call("settings.get", {{"key", "midi.devices"}}).at("value"); };
+	const auto destinations = [&app](const char* kind) { return app.call("sync.get").at(kind).at("ports"); };
+	open(app);
+	click(app, instruments ? "#connections-external-instruments" : "#connections-external");
+	settle(app);
+
+	// The Add dialog's Create Device installs a device with its output, and the dialog then associates it (p. 46).
+	click(app, instruments ? "#connections-add-instrument" : "#connections-add-external");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#bus-create-device").size() == 1; }));
+	type(app, "#bus-name", "Lead & <brass>");
+	click(app, "#bus-create-device");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#create-midi-device").size() == 1; }));
+	click(app, "#new-device-create"); // it needs a name
+	CHECK(!elements(app, "#create-midi-device-message")[0].at("text").get<std::string>().empty());
+	CHECK(devices().empty());
+	type(app, "#new-device-name", "Rack & <1>");
+	choose(app, "#new-device-template", "gm");
+	choose(app, "#new-device-output", "dummy/out/Synth");
+	click(app, "#new-device-create");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#create-midi-device").empty(); }));
+	CHECK(devices().at("Rack & <1>").at("output") == "dummy/out/Synth");
+	CHECK(devices().at("Rack & <1>").at("banks").size() == 1);
+	CHECK(items().empty());
+	CHECK(test::selectedOption(app, "#bus-midi-device") == "Rack & <1>");
+	click(app, "#bus-create");
+	REQUIRE(app.waitUntil([&] { return items().size() == 1; }));
+	CHECK(items()[0].at("midiDevice") == "Rack & <1>");
+
+	// The row has the device's output, with the clock and the timecode that go there.
+	const std::string row = instruments ? "[value=instrument1]" : "[value=external1]";
+	const std::string device = row + " .external-midi-device";
+	const std::string output = row + " .external-midi-output";
+	const auto sync = [&row](const char* kind) { return row + " .external-sync[sync=" + kind + "]"; };
+	const auto has = [&app](const std::string& selector, const char* attribute)
+	{ return elements(app, selector)[0].at("attributes").contains(attribute); };
+	REQUIRE(app.waitUntil([&] { return elements(app, output).size() == 1; }));
+	settle(app);
+	CHECK(test::selectedOption(app, device) == "Rack & <1>");
+	CHECK(test::selectedOption(app, output) == "Stage <Synth>");
+	CHECK(!has(sync("midiClock"), "checked"));
+	app.call("sync.set", {{"midiClock", {{"ports", {"dummy/out/Drums"}}}}});
+	settle(app);
+	click(app, sync("midiClock"));
+	REQUIRE(app.waitUntil([&] { return destinations("midiClock") == Json({"dummy/out/Drums", "dummy/out/Synth"}); }));
+	CHECK(destinations("mtc").empty());
+	settle(app);
+	click(app, sync("mtc"));
+	REQUIRE(app.waitUntil([&] { return destinations("mtc") == Json::array({"dummy/out/Synth"}); }));
+	settle(app);
+	CHECK(has(sync("midiClock"), "checked"));
+	CHECK(has(sync("mtc"), "checked"));
+	click(app, sync("midiClock"));
+	REQUIRE(app.waitUntil([&] { return destinations("midiClock") == Json::array({"dummy/out/Drums"}); }));
+	settle(app);
+
+	// Another output: the device keeps its patches, and the boxes show what goes there.
+	choose(app, output, "dummy/out/Drums");
+	REQUIRE(app.waitUntil([&] { return devices().at("Rack & <1>").at("output") == "dummy/out/Drums"; }));
+	CHECK(devices().at("Rack & <1>").at("banks").size() == 1);
+	REQUIRE(app.waitUntil([&] { return has(sync("midiClock"), "checked") && !has(sync("mtc"), "checked"); }));
+	// What another client and the ports do shows too.
+	app.call("sync.set", {{"mtc", {{"ports", {"dummy/out/Drums"}}}}});
+	REQUIRE(app.waitUntil([&] { return has(sync("mtc"), "checked"); }));
+	dummy.removeLoopback("Drums");
+	app.call("midi.refresh");
+	REQUIRE(
+		app.waitUntil([&] { return test::selectedOption(app, output).find("(unavailable)") != std::string::npos; }));
+	settle(app);
+
+	// The row's own Create Device associates the new device with the effect or instrument.
+	click(app, row + " .external-create-device");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#create-midi-device").size() == 1; }));
+	CHECK(elements(app, "#new-device-name")[0].at("value") == "Lead & <brass>");
+	click(app, "#new-device-create");
+	REQUIRE(app.waitUntil([&] { return items()[0].at("midiDevice") == "Lead & <brass>"; }));
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, output) == "Not Connected"; }));
+	CHECK(has(sync("midiClock"), "disabled"));
+	// Without a device there is no output to choose.
+	app.call(group + ".set", {{"name", "Lead & <brass>"}, {"midiDevice", ""}});
+	REQUIRE(app.waitUntil([&] { return has(output, "disabled"); }));
+	settle(app);
+
+	click(app, row + " .external-device-manager");
+	CHECK(app.waitUntil([&] { return elements(app, "#midi-devices").size() == 1; }));
 }
 
 TEST_CASE("Audio Connections keeps external effects as favorites and recalls them", "[ui]")
