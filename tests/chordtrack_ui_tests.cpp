@@ -11,8 +11,10 @@
 #include "ui/automation.h"
 #include "ui/docking.h"
 #include "ui/eventdisplay.h"
+#include "ui/rmlui.h"
 #include "ui/transposetrack.h"
 
+#include <RmlUi/Core/Core.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -106,6 +108,9 @@ namespace
 		void drag(const ui::Target& from, const ui::Target& to, const std::vector<std::string>& held = {})
 		{
 			app.ui().press(std::nullopt, from, ui::MouseButton::Left);
+			auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface());
+			REQUIRE(clock != nullptr);
+			clock->advance(1.0); // past the drag delay, as Automation::drag does
 			app.ui().move(std::nullopt, to);
 			app.shell().step(std::chrono::milliseconds(0));
 			app.ui().release(std::nullopt, to, ui::MouseButton::Left, held);
