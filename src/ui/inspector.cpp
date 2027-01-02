@@ -166,6 +166,9 @@ namespace gnubase::ui
 			R"(<select control="followVoice" data-i18n-title="inspector.singleVoice"/></div>)"
 			R"(<div class="inspector-row" row="followVoicings"><span class="inspector-label" data-i18n="chordTrack.voicings"/>)"
 			R"(<select control="followVoicings" data-i18n-title="inspector.thisTrackVoicings"/></div>)"
+			R"(<div class="inspector-row" row="followStartVoicing"><span class="inspector-label" data-i18n="inspector.start"/>)"
+			R"(<valuefield control="followStartVoicing" min="-12" max="12" default="0" step="1" decimals="0")"
+			R"( data-i18n-title="inspector.startVoicing"/></div>)"
 			R"(<div class="inspector-row" row="followMaster"><span class="inspector-label" data-i18n="inspector.master"/>)"
 			R"(<select control="followMaster" data-i18n-title="inspector.voicingMasterTrack"/></div>)"
 			R"(<div class="inspector-row" row="liveInput"><span class="inspector-label" data-i18n="inspector.liveInput"/>)"
@@ -2326,6 +2329,9 @@ namespace gnubase::ui
 			available("[row=followMaster]", mode == "singleVoice");
 			available("[row=liveInput]", noteTrack);
 			available("[row=followVoicings]", mode == "voicings" || mode == "singleVoice");
+			available("[row=followStartVoicing]", mode == "voicings");
+			if (Rml::Element* field = element("valuefield[control=followStartVoicing]"))
+				field->SetAttribute("value", std::to_string(follow.value("startVoicing", 0)));
 		}
 		// The chord track's settings.
 		available("[section=chordTrack]", type == "chord");
@@ -2578,18 +2584,7 @@ namespace gnubase::ui
 				}
 				const Json bank = channel->value("bank", Json());
 				if (Rml::Element* program = element("select[control=program]"))
-				{
-					std::vector<bool> userData;
-					const widgets::Options patches = midipatches::options(m_devices, *channel, &m_strings, &userData);
-					widgets::fill(*program, patches, midipatches::value(*channel));
-					auto* list = dynamic_cast<Rml::ElementFormControlSelect*>(program);
-					for (int index = 0; list != nullptr && index < list->GetNumOptions() &&
-						static_cast<size_t>(index) < userData.size();
-						++index)
-						if (Rml::Element* option = list->GetOption(index); option != nullptr &&
-							userData[static_cast<size_t>(index)] && !option->HasAttribute("data-i18n-user"))
-							option->SetAttribute("data-i18n-user", "");
-				}
+					midipatches::show(*program, m_devices, *channel, m_strings);
 				if (Rml::Element* field = element("textdisplay[control=bank]"))
 					field->SetAttribute("value",
 						bank.is_number_integer() ? std::to_string(bank.get<int>() + 1) : m_strings.text("common.off"));
@@ -2606,7 +2601,12 @@ namespace gnubase::ui
 					widgets::markUserOptions(*select);
 					setDisabled(*select, frozen);
 				}
-				if (Rml::Element* select = element("select[control=program]"))
+				if (Rml::Element* select = element("select[control=program]");
+					select != nullptr && InstrumentChoices::external(*channel))
+				{
+					setDisabled(*select, !m_instruments.showPatches(*select, *channel, m_strings) || frozen);
+				}
+				else if (select != nullptr)
 				{
 					auto [programs, program] = m_instruments.programs(*channel);
 					programs.front().second = m_strings.text("instrumentPanel.noProgram");
@@ -4630,6 +4630,14 @@ namespace gnubase::ui
 			m_binding.send("chord.follow", parameters, whenRefused());
 			return;
 		}
+		if (name == "followStartVoicing")
+		{
+			m_binding.send("chord.follow",
+				{{"track", m_track},
+					{"startVoicing", static_cast<int>(std::lround(event.GetParameter<float>("value", 0.0F)))}},
+				whenRefused());
+			return;
+		}
 		// The chord track's settings (chord.setTrack).
 		if (name.rfind("chord", 0) == 0)
 		{
@@ -4848,7 +4856,8 @@ namespace gnubase::ui
 				sendChannelChoice({{"bank", bank}});
 			return;
 		}
-		else if (name == "program" && track != nullptr && track->at("type") == "instrument")
+		else if (name == "program" && track != nullptr && track->at("type") == "instrument" &&
+			!InstrumentChoices::external(m_channel))
 		{
 			const auto program = event.GetParameter<Rml::String>("value", "none");
 			if (program == "none")

@@ -6,6 +6,7 @@
 #include "engine/plugins/hostmanager.h"
 #include "engine/time/tempomap.h"
 #include "testutils/araplugin.h"
+#include "testutils/editorframe.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
@@ -696,6 +697,41 @@ TEST_CASE("an extension's editor opens over an area, moves, and becomes a window
 	song.call("extension.placeEditor", {{"clip", song.clip}, {"area", area}}); // does nothing without an editor
 	area["width"] = 0;
 	song.fails("extension.placeEditor", {{"clip", song.clip}, {"area", area}});
+}
+
+TEST_CASE("a click into an extension's editor is announced", "[integration]")
+{
+	const test::FrameDesktop desktop;
+	Song song;
+	const std::string plugin = song.scan("ara");
+	song.run("extension.set", {{"clip", song.clip}, {"plugin", plugin}});
+	song.run("extension.openEditor", {{"clip", song.clip}});
+	const Json hosts = song.call("pluginhost.get").at("hosts");
+	const auto host = std::find_if(hosts.begin(), hosts.end(),
+		[&](const Json& each) { return desktop.move(each.at("process").get<uint32_t>(), 100, 200); });
+#ifdef __APPLE__
+	CHECK(host == hosts.end()); // a test can do nothing in another process's window
+#else
+	REQUIRE(host != hosts.end());
+	REQUIRE(desktop.press(host->at("process").get<uint32_t>()));
+	CHECK(test::waitForEvent(
+		song.client, "extension.editorPressed", [&](const Json& event) { return event.at("clip") == song.clip; }));
+#endif
+}
+
+TEST_CASE("the scale and window settings of an extension's editor are its plug-in's", "[integration]")
+{
+	Song song;
+	const std::string plugin = song.scan("ara");
+	CHECK(song.call("plugin.setEditorScale", {{"plugin", plugin}, {"scale", 1.5}}) ==
+		Json{{"plugin", plugin}, {"scale", 1.5}});
+	CHECK(song.call("settings.get", {{"key", "plugins.editorScale"}}).at("value") == Json{{plugin, 1.5}});
+	CHECK(song.call("plugin.setAllowWindowResize", {{"plugin", plugin}, {"allow", true}}) ==
+		Json{{"plugin", plugin}, {"allow", true}});
+	CHECK(song.call("settings.get", {{"key", "plugins.allowWindowResize"}}).at("value") == Json{{plugin, true}});
+	song.fails("plugin.setEditorScale", {{"scale", 1.5}});
+	song.fails("plugin.setEditorScale", {{"plugin", plugin}, {"slot", 1}, {"scale", 1.5}});
+	song.fails("plugin.setAllowWindowResize", {{"plugin", "gain"}, {"allow", true}});
 }
 
 TEST_CASE("opening an editor says when the extension went before the editor was there", "[integration]")

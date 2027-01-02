@@ -398,6 +398,61 @@ TEST_CASE("video events move, copy, trim, split and lock in the project window (
 	REQUIRE(f.waitUntil([&] { return videoEvent(right).at("lock") == false; }));
 }
 
+TEST_CASE("the comp tool moves a split of video events, and video events don't come to the front (#3371)", "[unit]")
+{
+	Fixture f;
+	const test::TempDir dir;
+	const auto avi = dir.path() / "clip.avi";
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100)); // 25 fps: 1920 samples a frame
+	const Json media = f.call("media.add", {{"path", avi.u8string()}}).at("media");
+	const Json track = f.call("track.add", {{"type", "video"}, {"timeBase", "linear"}}).at("track");
+	const Json video =
+		f.call("videoEvent.add",
+			 {{"media", media.at("id")}, {"track", track.at("id")}, {"position", 48000}, {"end", 144000}})
+			.at("event");
+	f.call("event.split", {{"events", {video.at("id")}}, {"positions", {96000}}});
+	// The video events' start, end and offset, in order.
+	using Spans = std::vector<std::array<int64_t, 3>>;
+	const auto spans = [](const Json& project)
+	{
+		Spans found;
+		for (const Json& event : project.at("videoEvents"))
+			found.push_back({event.at("position").get<int64_t>(), event.at("end").get<int64_t>(),
+				event.at("offset").get<int64_t>()});
+		std::sort(found.begin(), found.end());
+		return found;
+	};
+	const auto settled = [&](const Spans& expected)
+	{
+		return f.waitUntil(
+			[&] { return spans(f.call("project.get")) == expected && spans(f.display.project()) == expected; });
+	};
+	REQUIRE(settled({{48000, 96000, 0}, {96000, 144000, 25}}));
+	f.display.setTool(ui::Tool::Comp);
+
+	// A click on one edits nothing; a drag of the split moves it, in the one undo step since.
+	const size_t steps = f.call("history.get").at("steps").size();
+	f.click(150, 100);
+	f.drag(202, 100, 242, 100);
+	REQUIRE(settled({{48000, 115200, 0}, {115200, 144000, 35}}));
+	CHECK(f.call("history.get").at("steps").size() == steps + 1);
+	f.call("history.undo");
+	REQUIRE(settled({{48000, 96000, 0}, {96000, 144000, 25}}));
+
+	// Overlapping ones have no handle that opens To Front.
+	f.call(
+		"videoEvent.add", {{"media", media.at("id")}, {"track", track.at("id")}, {"position", 48000}, {"end", 96000}});
+	REQUIRE(settled({{48000, 96000, 0}, {48000, 96000, 0}, {96000, 144000, 25}}));
+	f.display.setTool(ui::Tool::ObjectSelection);
+	const Rml::Element* area = f.document.QuerySelector(".event-area");
+	for (const double y : {114.0, 117.0, 119.0})
+	{
+		f.automation.move(std::nullopt, f.at(150, y), {});
+		f.step();
+		CHECK(area->GetAttribute<std::string>("pointer", "") != "repeat");
+	}
+}
+
 TEST_CASE("range commands in the project window take video events along (#198)", "[unit]")
 {
 	Fixture f;
@@ -6764,6 +6819,223 @@ TEST_CASE("lanes show below their track, which shows the take in front; the comp
 	f.display.showLanes(audioTrack, false);
 	f.step();
 	CHECK(f.display.laneTakes() == std::vector<int>{-1, -1});
+}
+
+// The comp tool on the track's own lane (#3371, reference manual pp. 228-229), over two takes of the same time on two
+// lanes, split at 2.2 seconds: lane 0 plays before it, lane 1 after it.
+TEST_CASE("the comp tool on the track's lane sizes, moves, splits and slips the takes of every lane together", "[unit]")
+{
+	Fixture f;
+	f.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const auto audioTrack = f.call("project.get").at("tracks").at(0).at("id").get<uint64_t>();
+	const Json clip = f.audioEvents()[0].at("clip");
+	f.call("audioEvent.set", {{"event", f.event}, {"offset", 96000}});
+	f.call("audioEvent.add",
+		{{"track", audioTrack}, {"clip", clip}, {"position", 96000}, {"offset", 96000}, {"length", 24000},
+			{"lane", 1}});
+	f.call("event.comp", {{"track", audioTrack}, {"lane", 0}, {"start", 96000}, {"end", 105600}});
+	// The takes from their start to their end, on both lanes alike.
+	using Spans = std::vector<std::pair<int64_t, int64_t>>;
+	const auto takes = [&f]
+	{
+		std::map<int, Spans> lanes;
+		for (const Json& event : f.audioEvents())
+			lanes[event.at("lane").get<int>()].emplace_back(event.at("position").get<int64_t>(),
+				event.at("position").get<int64_t>() + event.at("length").get<int64_t>());
+		for (auto& [lane, spans] : lanes)
+			std::sort(spans.begin(), spans.end());
+		return lanes.size() == 2 && lanes[0] == lanes[1] ? lanes[0] : Spans();
+	};
+	const auto shows = [&f](size_t events)
+	{ return f.waitUntil([&f, events] { return f.display.project().at("audioEvents").size() == events; }); };
+	// The display has what the engine has, which the next press needs.
+	const auto settled = [&f]
+	{ return f.waitUntil([&f] { return f.display.project().at("audioEvents") == f.audioEvents(); }); };
+	REQUIRE(takes() == Spans{{96000, 105600}, {105600, 120000}});
+	REQUIRE(shows(4));
+	f.display.setTool(ui::Tool::Comp);
+	const Rml::Element* area = f.document.QuerySelector(".event-area");
+	const auto pointerAt = [&f, area](double x, double y, const std::vector<std::string>& modifiers = {})
+	{
+		f.automation.move(std::nullopt, f.at(x, y), modifiers);
+		f.step();
+		return area->GetAttribute<std::string>("pointer", "");
+	};
+	CHECK(pointerAt(210, 20) == "comp");
+	CHECK(pointerAt(222, 20) == "resize");
+	CHECK(pointerAt(210, 20, {"alt"}) == "split");
+	CHECK(pointerAt(211, 20, {"ctrl"}) == "play");
+	pointerAt(500, 20);
+
+	// A drag of the split moves it on both lanes, in one undo step.
+	const size_t steps = f.call("history.get").at("steps").size();
+	f.drag(222, 20, 232, 20);
+	REQUIRE(f.waitUntil([&] { return takes() == Spans{{96000, 110400}, {110400, 120000}}; }));
+	CHECK(f.call("history.get").at("steps").size() == steps + 1);
+	REQUIRE(settled());
+	// So does one of the takes' end, which nothing is beside.
+	f.drag(248, 20, 268, 20);
+	REQUIRE(f.waitUntil([&] { return takes() == Spans{{96000, 110400}, {110400, 129600}}; }));
+	REQUIRE(settled());
+	// A drag in the middle of a take moves it with the one behind it, and across only.
+	f.drag(250, 20, 350, 60);
+	REQUIRE(f.waitUntil([&] { return takes() == Spans{{96000, 110400}, {158400, 177600}}; }));
+	CHECK(f.display.selection().size() == 2);
+	REQUIRE(settled());
+	// Alt and a click splits both.
+	f.click(340, 20, {"alt"});
+	REQUIRE(f.waitUntil([&] { return takes() == Spans{{96000, 110400}, {158400, 163200}, {163200, 177600}}; }));
+	REQUIRE(settled());
+
+	// Alt, Shift and a drag slips their content, and only theirs.
+	const auto offsets = [&f]
+	{
+		std::map<int64_t, std::set<int64_t>> found; // by position
+		for (const Json& event : f.audioEvents())
+			found[event.at("position").get<int64_t>()].insert(event.at("offset").get<int64_t>());
+		return found;
+	};
+	auto slipped = offsets();
+	REQUIRE(slipped.at(96000) == std::set<int64_t>{96000});
+	f.drag(210, 20, 220, 20, {"alt", "shift"});
+	slipped[96000] = {91200};
+	REQUIRE(f.waitUntil([&] { return offsets() == slipped; }));
+	REQUIRE(settled());
+
+	// Ctrl auditions while the button is held: the comp, or on a lane the take there.
+	std::vector<Json> auditions;
+	const ui::Subscription subscription =
+		f.binding.on("audition.changed", [&auditions](const engine::Event& event) { auditions.push_back(event.data); });
+	f.display.showLanes(audioTrack, true);
+	REQUIRE(f.waitUntil([&f] { return f.display.laneTakes() == std::vector<int>{-1, 0, 1, -1}; }));
+	for (const double y : {20.0, 100.0})
+	{
+		auditions.clear();
+		f.automation.press(std::nullopt, f.at(210, y), ui::MouseButton::Left, {"ctrl"});
+		REQUIRE(f.waitUntil([&auditions] { return !auditions.empty() && auditions.back().at("mode") == "play"; }));
+		CHECK(auditions.back().at("track") == audioTrack);
+		f.automation.release(std::nullopt, f.at(210, y), ui::MouseButton::Left, {"ctrl"});
+		REQUIRE(f.waitUntil([&auditions] { return auditions.back().at("mode") == "off"; }));
+	}
+	CHECK(offsets() == slipped);
+}
+
+TEST_CASE(
+	"a second click on a take in front sends it back, with the comp tool or on the take's handle (#3371)", "[unit]")
+{
+	Fixture f;
+	const Json tracks = f.call("project.get").at("tracks");
+	const auto audioTrack = tracks.at(0).at("id").get<uint64_t>();
+	const auto midiTrack = tracks.at(1).at("id").get<uint64_t>();
+	f.call("audioEvent.add",
+		{{"track", audioTrack}, {"clip", f.audioEvents()[0].at("clip")}, {"position", 96000}, {"length", 24000},
+			{"lane", 1}});
+	const Json over = f.call(
+		"midiPart.add", {{"track", midiTrack}, {"position", 2 * g_quarter}, {"length", 4 * g_quarter}, {"lane", 1}});
+	f.call("event.set", {{"events", {over.at("part").at("id")}}, {"mute", true}});
+	f.display.showLanes(audioTrack, true);
+	f.display.showLanes(midiTrack, true);
+	REQUIRE(f.waitUntil([&f] { return f.display.laneTakes() == std::vector<int>{-1, 0, 1, -1, 0, 1}; }));
+	// The lane of the audio take in front, as the display has it.
+	const auto front = [&f]
+	{
+		std::tuple<int64_t, int64_t, int64_t> highest;
+		int lane = -1;
+		for (const Json& event : f.display.project().at("audioEvents"))
+		{
+			const auto id = event.at("id").get<int64_t>();
+			const auto place = event.at("front").get<int64_t>();
+			if (const auto key = std::make_tuple(place != 0 ? place : id, event.at("rank").get<int64_t>(), id);
+				key > highest)
+			{
+				highest = key;
+				lane = event.at("lane").get<int>();
+			}
+		}
+		return lane;
+	};
+	const auto muted = [&f]
+	{
+		std::vector<bool> parts;
+		for (const Json& part : f.display.project().at("midiParts"))
+			parts.push_back(part.at("mute").get<bool>());
+		return parts;
+	};
+	REQUIRE(f.waitUntil([&] { return front() == 1 && muted() == std::vector<bool>{false, true}; }));
+
+	SECTION("the comp tool")
+	{
+		f.display.setTool(ui::Tool::Comp);
+	}
+	SECTION("the handle in the middle of the lower border with the object selection tool")
+	{
+		f.automation.move(std::nullopt, f.at(225, 77));
+		f.step();
+		CHECK(f.document.QuerySelector(".event-area")->GetAttribute<std::string>("pointer", "") == "repeat");
+	}
+	f.click(225, 77); // lane 0 of the audio track, from 40 to 80 dp
+	REQUIRE(f.waitUntil([&] { return front() == 0; }));
+	f.click(225, 77);
+	REQUIRE(f.waitUntil([&] { return front() == 1; }));
+	f.click(225, 117);
+	REQUIRE(f.waitUntil([&] { return front() == 0; }));
+	// A lane's Solo changes what plays, not which take is in front: neither for a click on its take nor on another.
+	f.call("track.set", {{"track", audioTrack}, {"soloLanes", {1}}});
+	REQUIRE(f.waitUntil([&f] { return f.display.project().at("tracks").at(0).at("soloLanes") == Json{1}; }));
+	f.click(225, 117);
+	REQUIRE(f.waitUntil([&] { return front() == 1; }));
+	f.click(225, 117);
+	REQUIRE(f.waitUntil([&] { return front() == 0; }));
+	f.click(225, 77);
+	REQUIRE(f.waitUntil([&] { return front() == 1; }));
+	f.click(225, 77);
+	REQUIRE(f.waitUntil([&] { return front() == 0; }));
+	// MIDI takes: lanes 0 and 1 from 160 to 240 dp.
+	f.click(200, 237);
+	REQUIRE(f.waitUntil([&] { return muted() == std::vector<bool>{true, false}; }));
+	f.click(200, 237);
+	REQUIRE(f.waitUntil([&] { return muted() == std::vector<bool>{true, true}; }));
+}
+
+TEST_CASE("two quick clicks on a take's handle toggle it and open no editor (#3371)", "[unit]")
+{
+	Fixture f;
+	const auto audioTrack = f.call("project.get").at("tracks").at(0).at("id").get<uint64_t>();
+	const Json over = f.call("audioEvent.add",
+		{{"track", audioTrack}, {"clip", f.audioEvents()[0].at("clip")}, {"position", 96000}, {"length", 24000},
+			{"lane", 1}});
+	f.display.showLanes(audioTrack, true);
+	REQUIRE(f.waitUntil([&f] { return f.display.laneTakes() == std::vector<int>{-1, 0, 1, -1}; }));
+	int opened = 0;
+	f.display.onOpenSampleEditor([&opened](uint64_t) { ++opened; });
+	// The event's place in the stack, as the display has it.
+	const auto place = [&f](const Json& id)
+	{
+		for (const Json& event : f.display.project().at("audioEvents"))
+			if (event.at("id") == id)
+				return event.at("front").get<int64_t>() != 0 ? event.at("front").get<int64_t>() : id.get<int64_t>();
+		return int64_t{0};
+	};
+	const auto inFront = [&] { return place(f.event) > place(over.at("event").at("id")); };
+	REQUIRE(!inFront());
+
+	auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface());
+	REQUIRE(clock != nullptr);
+	clock->freeze(true); // the second press is a double click however long the first takes to show
+	f.click(225, 77);
+	const bool toFront = f.waitUntil(inFront);
+	f.click(225, 77);
+	const bool toBack = f.waitUntil([&] { return !inFront(); });
+	CHECK(opened == 0);
+	clock->advance(1.0); // no double click with the last press
+	// Beside the handle it is one.
+	f.click(210, 60);
+	f.click(210, 60);
+	clock->advance(1.0);
+	clock->freeze(false);
+	CHECK(toFront);
+	CHECK(toBack);
+	CHECK(opened == 1);
 }
 
 TEST_CASE("a muted take covers nothing on its track's lane, which shows what plays", "[unit]")

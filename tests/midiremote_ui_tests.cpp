@@ -760,6 +760,8 @@ TEST_CASE("a MIDI Remote mapping asks for a hosted instrument's parameters when 
 	REQUIRE(window.app.waitUntil(
 		[&] { return window.text(".midi-control[control=\"Knob\"] .midi-control-function") == "Channel 1: Level"; }));
 	window.step();
+	const auto answered = [&window] { return window.app.appUi().binding().waiting() == 0; };
+	REQUIRE(window.app.waitUntil(answered));                  // what the new track and the surface had the views ask
 	const auto lists = std::make_shared<std::atomic<int>>(0); // the hook runs on the engine's thread
 	window.app.engine().setCommandRanHook(
 		[lists](const std::string& command)
@@ -770,13 +772,16 @@ TEST_CASE("a MIDI Remote mapping asks for a hosted instrument's parameters when 
 	// A hosted instrument that loaded its parameters after the channel changed asks for their names again.
 	window.app.engine().broadcast("instrument.parametersChanged", {{"channel", channel}, {"metadata", true}});
 	REQUIRE(window.app.waitUntil([&] { return *lists > 0; }));
+	// The Modulators panel asks for them too, as the destinations it offers: both requests are sent with the event,
+	// and the engine may still have to answer the second one.
+	REQUIRE(window.app.waitUntil(answered));
 	REQUIRE(window.app.waitUntil(
 		[&] { return window.text(".midi-control[control=\"Knob\"] .midi-control-function") == "Channel 1: Level"; }));
 	*lists = 0;
 	window.app.engine().broadcast(
 		"instrument.parametersChanged", {{"channel", channel}, {"metadata", false}, {"values", Json::array()}});
-	for (int frame = 0; frame < 6; ++frame)
-		window.step();
+	window.step(); // the views get the event, and would ask now
+	REQUIRE(window.app.waitUntil(answered));
 	CHECK(*lists == 0);
 	window.app.engine().setCommandRanHook({});
 }

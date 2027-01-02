@@ -652,7 +652,8 @@ namespace gnubase::engine
 		std::optional<int> midiPan = std::nullopt;
 		// MIDI channels: the program (0 to 127) and bank (0 to 16383) sent to the instrument, none: nothing, and the
 		// installed MIDI device (user setting midi.devices) whose patches choose them, by name, or empty
-		// (docs/features/midi-devices.md).
+		// (docs/features/midi-devices.md). A channel that plays an external instrument has a program and bank too,
+		// for the instrument's own MIDI device.
 		std::optional<int> program = std::nullopt;
 		std::optional<int> bank = std::nullopt;
 		// MIDI channels: the MIDI channel (0 to 15) that the program, bank, MIDI volume and pan go out on, or none:
@@ -1897,16 +1898,41 @@ namespace gnubase::engine
 		// Audio tracks: the extension that each of their events has (#185). Initialized like picture.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see picture
 		TrackExtension extension = {};
+		// Tracks with lanes: the lanes whose Solo is on, ascending (reference manual p. 227). While one of them is on,
+		// only what lies on them plays (laneSilent). Initialized like picture.
+		// NOLINTNEXTLINE(readability-redundant-member-init): see picture
+		std::vector<int> soloLanes = {};
+		// Tracks with lanes: the numbers their lanes' heights are kept under (TrackLayout::laneHeights), from the first
+		// lane, so that a height goes with its lane when the lanes are reordered, and back when that is undone. Lanes
+		// past its end have their own number (laneKey). Not saved: a file has the heights by lane.
+		// Initialized like picture.
+		// NOLINTNEXTLINE(readability-redundant-member-init): see picture
+		std::vector<int> laneOrder = {};
 		// Audio tracks: the folder that recordings of the track go into (#3373, reference manual p. 343), relative to
 		// the project's folder while it is inside that, or empty for the project's. Initialized like picture.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see picture
 		std::string recordFolder = {};
 	};
 
+	// The highest lane there is (event.set's lane); the takes of a cycle recording beyond it share it.
+	inline constexpr int g_lastLane = 1000;
+
+	inline int laneKey(const Track& track, int lane)
+	{
+		const auto index = static_cast<size_t>(lane);
+		return index < track.laneOrder.size() ? track.laneOrder[index] : lane;
+	}
+
 	// Whether tracks of a type have versions: audio, instrument and MIDI tracks.
 	inline bool hasVersions(TrackType type)
 	{
 		return type == TrackType::Audio || type == TrackType::Instrument || type == TrackType::Midi;
+	}
+
+	// Whether tracks of a type have lanes (#99): the same.
+	inline bool hasLanes(TrackType type)
+	{
+		return hasVersions(type);
 	}
 
 	// Whether tracks of a type have a Lock: those with events, group and effect tracks (reference manual pp. 162-163,
@@ -2118,6 +2144,8 @@ namespace gnubase::engine
 		ObjectId master = 0;
 		// Live Input (p. 1338): "off", "chords" or "scales", what the notes played into the track move to.
 		std::string liveInput = "off";
+		// Start Voicing (p. 1335), with the mode voicings: the inversion of the first chord's voicing, -12 to 12.
+		int startVoicing = 0;
 	};
 
 	// The chord track's voicing library (reference manual pp. 1333-1335), as midi::VoicingStyle has it.
@@ -2691,6 +2719,11 @@ namespace gnubase::engine
 	{
 		std::string name;
 		std::vector<ObjectId> hidden; // stored like TrackVisibility::hidden
+
+		bool operator==(const VisibilityConfiguration& other) const
+		{
+			return name == other.name && hidden == other.hidden;
+		}
 	};
 
 	// What the project window's track list hides (#166, docs/features/track-visibility.md, reference manual pp. 80-82).
@@ -2704,6 +2737,15 @@ namespace gnubase::engine
 		std::string sync;
 		std::vector<VisibilityConfiguration> configurations;
 		std::string configuration; // the active configuration's name, or empty
+		// The track types the track list hides (Set Track Type Filter, reference manual pp. 67-68), sorted, as
+		// trackTypeName writes them. A filter of its own, not part of a configuration.
+		std::vector<std::string> hiddenTypes;
+
+		bool operator==(const TrackVisibility& other) const
+		{
+			return hidden == other.hidden && sync == other.sync && configurations == other.configurations &&
+				configuration == other.configuration && hiddenTypes == other.hiddenTypes;
+		}
 	};
 
 	// One item of the ADM object structure (#189, docs/features/object-audio.md, reference manual pp. 837-838, 848):
@@ -2787,9 +2829,14 @@ namespace gnubase::engine
 	struct TrackLayout
 	{
 		std::map<ObjectId, double> heights; // in dp, before vertical zoom; tracks without one have the default
-		std::vector<ObjectId> folded;       // folder tracks, sorted
+		// The heights that lanes have of their own, by track and laneKey; the others are as high as their track.
+		std::map<ObjectId, std::map<int, double>> laneHeights;
+		std::vector<ObjectId> folded; // folder tracks, sorted
 
-		bool operator==(const TrackLayout& other) const { return heights == other.heights && folded == other.folded; }
+		bool operator==(const TrackLayout& other) const
+		{
+			return heights == other.heights && laneHeights == other.laneHeights && folded == other.folded;
+		}
 	};
 
 	// A workspace (#163, docs/features/workspaces.md, reference manual pp. 1576-1578): a name for a window layout, the
@@ -3191,6 +3238,9 @@ namespace gnubase::engine
 		std::vector<MixerSnapshot> mixerSnapshots;
 		// What the track list hides (#166). A setting, not part of undo.
 		TrackVisibility trackVisibility;
+		// Undo and Redo Visibility Change of the tracks (reference manual pp. 456-457): the visibilities before
+		// their last changes (first) and those it undid (second), the newest last. Not part of undo or the file.
+		std::pair<std::vector<TrackVisibility>, std::vector<TrackVisibility>> trackVisibilityHistory;
 		// The track heights and folded folders (#491). Settings, not part of undo.
 		TrackLayout trackLayout;
 		// The project workspaces and the active workspace (#163). Settings, not part of undo.
@@ -3911,12 +3961,14 @@ namespace gnubase::engine
 				   a.autoFades, a.timeFormat, a.enabled, a.picture, a.timeOffset, a.timeOffsetOn, a.frozen, a.drumMap,
 				   a.articulationMap, a.nameList, a.pitchbendGrid, a.versions, a.activeVersion, a.lock,
 				   a.showClickPatterns, a.quickControls, a.quickControlTracks, a.patternEvents, a.writeAutomation,
-				   a.trimAutomation, a.mute, a.solo, a.dynamicsMapping, a.extension, a.recordFolder) ==
+				   a.trimAutomation, a.mute, a.solo, a.dynamicsMapping, a.extension, a.soloLanes, a.laneOrder,
+				   a.recordFolder) ==
 			std::tie(b.id, b.type, b.name, b.color, b.timeBase, b.parent, b.channel, b.children, b.groupEditing,
 				b.autoFades, b.timeFormat, b.enabled, b.picture, b.timeOffset, b.timeOffsetOn, b.frozen, b.drumMap,
 				b.articulationMap, b.nameList, b.pitchbendGrid, b.versions, b.activeVersion, b.lock,
 				b.showClickPatterns, b.quickControls, b.quickControlTracks, b.patternEvents, b.writeAutomation,
-				b.trimAutomation, b.mute, b.solo, b.dynamicsMapping, b.extension, b.recordFolder);
+				b.trimAutomation, b.mute, b.solo, b.dynamicsMapping, b.extension, b.soloLanes, b.laneOrder,
+				b.recordFolder);
 	}
 	// Where an audio event plays, in the project's samples (fadeedits.cpp).
 	struct EventSpan

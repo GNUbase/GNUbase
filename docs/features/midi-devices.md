@@ -14,7 +14,8 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   is a static lane of the channel's automation, before the MIDI volume and pan (`PlayedLane::Kind::Program` in
   `src/engine/audio/automation.h`), so the audio thread only emits an event it was given; a program change of a part
   plays over it where it is. `project.get` shows them with the channel, the project file keeps them in GNUbase's entry,
-  and undo takes them back.
+  and undo takes them back. The channel of an external instrument has a patch too, for the instrument's MIDI device
+  ([external-hardware.md](external-hardware.md)).
 - **MIDI devices** (pp. 1109–1114) are the user setting `midi.devices`, so they belong to the user, not to a project, as
   in the reference: devices by name, each with banks, each bank a name, patches and optional folders, each patch a name,
   a program, an optional bank and an optional folder it is listed in, a path with `/` between nested folders
@@ -38,7 +39,9 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   show from 1, as in the reference; the engine counts from 0, as MIDI does. The inspector follows `settings.changed`.
 - **The track list's Programs** (p. 195, [track-list.md](track-list.md)): the track control `program`
   (`select[control=program]`) on MIDI tracks, which the track controls settings dialog adds. It offers what the
-  inspector's program selector offers, from the same code (`src/ui/midipatches.h`), and follows `settings.changed`.
+  inspector's program selector offers, from the same code (`src/ui/midipatches.h`), and follows `settings.changed`. On a
+  track that plays an external instrument, both offer the patches of the instrument's MIDI device, and so does the
+  instrument rack.
 - **The MIDI device manager** (pp. 1109–1113): `resources/ui/midi-devices.rml`, a modal dialog that the UI command
   `window.midiDeviceManager` opens, as Studio > More Options > MIDI Device Manager does ([main-menu.md](main-menu.md));
   running it again brings the open one to the front. It lists the installed devices and shows the selected one's patch

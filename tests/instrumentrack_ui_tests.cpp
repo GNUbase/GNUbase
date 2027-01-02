@@ -1504,6 +1504,38 @@ TEST_CASE("the instrument rack's selector offers the external instruments that a
 	CHECK(elements(app, row(rack) + " .instrument-type")[0].at("text") == "Brass");
 }
 
+TEST_CASE("the instrument rack chooses the patches of an external instrument's MIDI device", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.call("midiDevice.install", {{"name", "Sound Module"}, {"template", "gm"}});
+	app.call("externalInstrument.add", {{"name", "Brass"}});
+	const Json rack = app.call("track.add", {{"type", "rackInstrument"}, {"instrument", "externalInstrument:Brass"}});
+	const auto program = [&app] { return app.call("project.get").at("channels").at(0).at("program"); };
+	open(app);
+	const std::string select = row(rack) + " .instrument-program";
+	const auto disabled = [&] { return elements(app, select)[0].at("attributes").contains("disabled"); };
+	REQUIRE(app.waitUntil([&] { return elements(app, select).size() == 1 && disabled(); }));
+	app.call("externalInstrument.set", {{"name", "Brass"}, {"midiDevice", "Sound Module"}});
+	REQUIRE(app.waitUntil([&] { return !disabled(); }));
+	CHECK(test::selectedOption(app, select) == "Off");
+	click(app, select);
+	app.ui().key(std::nullopt, "Down");
+	click(app, select);
+	REQUIRE(app.waitUntil([&] { return program() == 0; }));
+	app.call("channel.set", {{"channel", rack.at("channel").at("id")}, {"program", 56}});
+	CHECK(app.waitUntil([&] { return test::selectedOption(app, select) == "Brass / Trumpet"; }));
+
+	// Without the instrument there is nothing to choose, and the entry says why.
+	app.call("externalInstrument.remove", {{"name", "Brass"}});
+	REQUIRE(app.waitUntil([&] { return disabled(); }));
+	CHECK(app.waitUntil(
+		[&]
+		{
+			const Json type = elements(app, row(rack) + " .instrument-type")[0].at("attributes");
+			return type.value("title", std::string()).find("no external instrument of this name") != std::string::npos;
+		}));
+}
+
 TEST_CASE("Add Rack Instrument creates an external instrument's rack and opens its panel", "[ui]")
 {
 	test::UiApp app({900, 640});
@@ -1666,6 +1698,35 @@ TEST_CASE("the floating rack saves and loads user instrument sound presets", "[u
 TEST_CASE("the instrument panel saves and loads user instrument sound presets", "[ui]")
 {
 	soundPresetUi(2, GENERATE(600, 684));
+}
+
+TEST_CASE("the instrument panel's User Interface Scaling counts for every panel of the instrument", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	const Json first = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const Json second = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	open(app);
+	const ui::WindowId window = edit(app, first);
+	const auto ratio = [&app](ui::WindowId id) { return app.shell().find(id)->dpRatio(); };
+	const float normal = ratio(window);
+	const ui::Rect bounds = app.shell().bounds(window);
+	click(app, "#instrument-functions", window);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-settings-menu.open", window).size() == 1; }));
+	const std::string item = ".instrument-scale[scale=\"1.5\"]";
+	app.ui().move(window, {"#instrument-scaling", 0, std::nullopt});
+	REQUIRE(app.waitUntil([&] { return elements(app, item, window).at(0).at("visible") == true; }));
+	click(app, item, window);
+	REQUIRE(app.waitUntil([&] { return ratio(window) == normal * 1.5F; }));
+	CHECK(app.shell().bounds(window).width == bounds.width * 3 / 2);
+	CHECK(app.call("settings.get", {{"key", "plugins.editorScale"}}).at("value") == Json{{"builtin:testSynth", 1.5}});
+	CHECK(elements(app, item + ".checked", window).size() == 1);
+	CHECK(ratio(app.main().id()) == normal); // only the panel
+
+	const ui::WindowId other = edit(app, second);
+	REQUIRE(app.waitUntil([&] { return ratio(other) == normal * 1.5F; }));
+	app.call("plugin.setEditorScale", {{"plugin", "builtin:testSynth"}, {"scale", 1}});
+	REQUIRE(app.waitUntil([&] { return ratio(other) == normal && ratio(window) == normal; }));
 }
 
 TEST_CASE("the instrument panel loads the previous and next factory program", "[ui]")

@@ -113,6 +113,71 @@ namespace gnubase::engine
 			return project.soloParts && std::binary_search(project.soloParts->begin(), project.soloParts->end(), part);
 		}
 
+		// Lane solo (reference manual p. 227): what plays of the tracks with a soloed lane.
+		class LaneSolo
+		{
+		public:
+			explicit LaneSolo(const Project& project) : m_project(project)
+			{
+				for (const auto& [id, track] : project.trackById)
+					if (!track.soloLanes.empty())
+						m_lanes[id] = {track.soloLanes.begin(), track.soloLanes.end()};
+				if (m_lanes.empty())
+					return;
+				// A lane past the track's last one, whose Solo no lane header shows, doesn't count.
+				std::map<ObjectId, int> last;
+				const auto add = [&last](ObjectId track, int lane) { last[track] = std::max(last[track], lane); };
+				for (const auto& [id, event] : project.audioEvents)
+					if (event.part == 0)
+						add(event.track, event.lane);
+				for (const auto& [id, part] : project.audioParts)
+					add(part.track, part.lane);
+				for (const auto& [id, part] : project.midiParts)
+					add(part.track, part.lane);
+				for (auto track = m_lanes.begin(); track != m_lanes.end();)
+				{
+					track->second.erase(track->second.upper_bound(last[track->first]), track->second.end());
+					track = track->second.empty() ? m_lanes.erase(track) : std::next(track);
+				}
+			}
+
+			bool plays(ObjectId track, int lane) const
+			{
+				const auto found = m_lanes.find(track);
+				return found == m_lanes.end() || found->second.count(lane) != 0;
+			}
+
+			// Of an audio event in a part, the part's lane counts.
+			bool plays(const AudioEvent& event) const
+			{
+				const auto part = m_project.audioParts.find(event.part);
+				return plays(event.track, part == m_project.audioParts.end() ? event.lane : part->second.lane);
+			}
+
+			// A muted part plays on a soloed lane if it is a take in the background: event.toFront muted it, as an
+			// unmuted part on another lane plays there.
+			bool plays(const MidiPart& part) const
+			{
+				if (!part.mute || m_lanes.count(part.track) == 0)
+					return !part.mute && plays(part.track, part.lane);
+				const auto start = [this](const MidiPart& of) { return toSamples(m_project, of.position); };
+				const auto end = [this](const MidiPart& of)
+				{ return toSamples(m_project, {of.position.base, of.position.value + of.length}); };
+				return plays(part.track, part.lane) &&
+					std::any_of(m_project.midiParts.begin(), m_project.midiParts.end(),
+						[&](const auto& entry)
+						{
+							const MidiPart& other = entry.second;
+							return other.track == part.track && other.lane != part.lane && !other.mute &&
+								start(other) < end(part) && start(part) < end(other);
+						});
+			}
+
+		private:
+			const Project& m_project;
+			std::map<ObjectId, std::set<int>> m_lanes;
+		};
+
 		// Of the frozen tracks, whose freeze files have all their parts in one, those with a soloed part play.
 		bool soloPlaysTrack(const Project& project, const Track& track)
 		{
@@ -2836,11 +2901,12 @@ namespace gnubase::engine
 		const auto plays = [&project](ObjectId track) { return playsTrack(project, track); };
 		const bool audioSoloed = soloes(project, false);
 		const bool midiSoloed = soloes(project, true);
+		const LaneSolo laneSolo(project);
 		ObjectId nextLoopId = midi::g_lastEventId;
 		LoopPieces loopPieces;
 		for (const auto& [id, event] : project.audioEvents)
 		{
-			if (!plays(event.track))
+			if (!plays(event.track) || !laneSolo.plays(event))
 				continue;
 			const Clip& clip = project.clips.at(event.clip);
 			// An inverted event's gain is negative, which multiplies its samples by -1 (reference manual pp. 276-277).
@@ -2848,8 +2914,11 @@ namespace gnubase::engine
 				static_cast<float>(std::pow(10.0, event.volume / 20.0)) * (event.invertPhase ? -1.0F : 1.0F);
 			RenderAudioEvent render{id, toSamples(project, event.position), mediaIndex.at(clip.media), event.offset,
 				event.length, gain, event.mute, event.fadeIn, event.fadeOut, clip.fadeIn, clip.fadeOut,
-				crossfadeApplies(project, event) ? event.crossfade : Crossfade(), gainPoints(event.volumeCurve),
-				frontOf(event), event.rank, 0, 0, 0, 0, clip.fadedIn && event.offset == 0,
+				crossfadeApplies(project, event) && laneSolo.plays(project.audioEvents.at(event.crossfade.from))
+					? event.crossfade
+					: Crossfade(),
+				gainPoints(event.volumeCurve), frontOf(event), event.rank, 0, 0, 0, 0,
+				clip.fadedIn && event.offset == 0,
 				clip.fadedOut && event.offset + event.length == project.media.at(clip.media).length};
 			renderAudioPitch(project, event, clip, follower(event.track), *snapshot, render);
 			if (audioSoloed && !soloed(project, event.part))
@@ -2893,7 +2962,7 @@ namespace gnubase::engine
 		for (const auto& [id, part] : project.midiParts)
 		{
 			RenderChannel& channel = snapshot->channels[static_cast<size_t>(trackChannel.at(part.track))];
-			if (part.mute || !plays(part.track) || (midiSoloed && !soloed(project, id)))
+			if (!laneSolo.plays(part) || !plays(part.track) || (midiSoloed && !soloed(project, id)))
 				continue;
 			const std::optional<MidiPart> changed = playedPart(part);
 			const MidiPart& compiled = changed.has_value() ? *changed : part;
@@ -3146,7 +3215,7 @@ namespace gnubase::engine
 			const time::Samples delay = delaySamples(project, project.channels.at(track.channel));
 			for (const auto& [partId, part] : project.midiParts)
 			{
-				if ((!absent && !fed) || part.mute || (midiSoloed && !soloed(project, partId)))
+				if ((!absent && !fed) || !laneSolo.plays(part) || (midiSoloed && !soloed(project, partId)))
 					continue;
 				const std::optional<MidiPart> changed = playedPart(part);
 				const MidiPart& compiled = changed.has_value() ? *changed : part;

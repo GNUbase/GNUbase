@@ -38,8 +38,10 @@ namespace gnubase::ui
 	// Fills an element with a toolbar: the extension's name, Add Event and Remove Event (button[control=addEvent],
 	// [control=removeEvent]: while one is on, a click on an event in the project window gives it the extension or takes
 	// it away) and Open in Separate Window, or Open in Lower Zone while the editor is there
-	// (button[control=separateWindow]); and below it the area (.extension-area) that the plugin's editor covers. The
-	// editor is a window of its plugin host process: the panel tells the engine where the area is on the desktop
+	// (button[control=separateWindow]), and the Functions menu (#extension-functions-menu) of a plug-in's editor header
+	// (docs/features/plugin-editor-windows.md), as far as an extension's editor has its functions: User Interface
+	// Scaling and Allow Window to be Resized; and below it the area (.extension-area) that the plugin's editor covers.
+	// The editor is a window of its plugin host process: the panel tells the engine where the area is on the desktop
 	// (extension.placeEditor), and to put the editor off the desktop while something else shows there, when the area
 	// has the class covered. On a system where an editor can't do that, it opens in a window of its own, which the
 	// panel says. One editor is open at a time, that of the clip selected last that has an extension. Use it on the UI
@@ -81,6 +83,7 @@ namespace gnubase::ui
 		void failed(uint64_t clip);
 		void jobEnded(const engine::Json& job);
 		void render();
+		void showSettings();
 		Rml::Element* element(const char* selector) const;
 
 		EngineBinding& m_binding;
@@ -95,6 +98,8 @@ namespace gnubase::ui
 		bool m_docks = true;          // an editor can be in the panel, as far as known
 		std::optional<Rect> m_placed; // where the editor is in the panel
 		Mode m_mode = Mode::None;
+		engine::Json m_scales;        // the user settings plugins.editorScale
+		engine::Json m_resizeAllowed; // and plugins.allowWindowResize, by plugin id
 		std::vector<Subscription> m_subscriptions;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it went
 	};

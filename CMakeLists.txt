@@ -147,6 +147,16 @@ target_link_libraries(Lua::Lua INTERFACE lua)
 set(RMLUI_LUA_BINDINGS ON CACHE BOOL "Build Lua bindings" FORCE)
 set(RMLUI_LUA_BINDINGS_LIBRARY "lua_as_cxx" CACHE STRING "Lua library for the Lua bindings" FORCE)
 add_subdirectory(ext/RmlUi EXCLUDE_FROM_ALL SYSTEM)
+# The RmlUi fork has changes of our own, and our event handlers run in the middle of its code, so AddressSanitizer checks
+# it too (#3320), without our warnings. ThreadSanitizer doesn't: RmlUi runs on the UI thread only.
+if(GNUBASE_SANITIZERS MATCHES "address")
+	foreach(rmluiTarget rmlui_core rmlui_debugger rmlui_lua)
+		gnubase_sanitize(${rmluiTarget})
+		# Upstream's hash of an SVG's key (SVGCache.cpp) reads a color through a uint32_t pointer that isn't aligned,
+		# which every platform of ours allows.
+		target_compile_options(${rmluiTarget} PRIVATE -fno-sanitize=alignment)
+	endforeach()
+endif()
 add_subdirectory(ext/Catch2 EXCLUDE_FROM_ALL SYSTEM)
 add_subdirectory(ext/json EXCLUDE_FROM_ALL SYSTEM)
 # libFLAC only, for writing FLAC files (dr_flac reads them): no C++ library, programs, tests, docs or Ogg.
