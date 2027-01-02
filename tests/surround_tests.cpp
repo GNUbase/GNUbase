@@ -1009,7 +1009,7 @@ TEST_CASE("the surround panner's parameters are listed where it is, and its auto
 				++count;
 		return count;
 	};
-	// The panner's eleven settings of g_pannerFieldCount, and the Field Size 114 that only an Ambisonics
+	// The panner's twelve settings of g_pannerFieldCount, the Field Size 114 last of them, which only an Ambisonics
 	// destination hears (p. 857).
 	CHECK(surroundParameters() == 12);
 

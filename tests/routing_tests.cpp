@@ -126,11 +126,11 @@ namespace
 		}
 	}
 
-	std::vector<double> speakerLevels(Client& client, int64_t start, int64_t frames = 2177)
+	std::vector<double> speakerLevels(Client& client, int64_t start, int64_t frames = 2177, int channels = 6)
 	{
 		const double full = 0.5 / std::sqrt(2.0);
 		std::vector<double> result;
-		for (int c = 0; c < 6; ++c)
+		for (int c = 0; c < channels; ++c)
 		{
 			const std::vector<float> samples =
 				run(client, "audio.capture", {{"channel", 2 + c}, {"start", start}, {"frames", frames}})
@@ -198,6 +198,68 @@ namespace
 			if (start < 0)
 				start = end - frames;
 			return speakerLevels(client, start, frames);
+		}
+
+		Engine engine;
+		Client client{engine};
+		ObjectId track = 0;
+		ObjectId trackId = 0;
+		ObjectId bus = 0;
+		ObjectId effect = 0;
+		int64_t end = 0;
+	};
+
+	// A mono track on a 1OA output bus, sending to a 1OA effect group on the same bus. Its fader is silent, so only the
+	// send plays on the bus; the track and the send have the surround panner, whose Field Size sizes the field it
+	// encodes into (p. 857).
+	class AmbisonicsSend
+	{
+	public:
+		explicit AmbisonicsSend(bool linked = false)
+		{
+			run(client, "audio.setDevice",
+				{{"blockSize", 64}, {"inputChannels", 1}, {"outputChannels", 8}, {"captureSeconds", 1},
+					{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 441.0}, {"Level", 0.5}}}}}});
+			const Json added = run(client, "track.add", {{"type", "audio"}, {"format", "mono"}});
+			track = channelOf(added);
+			trackId = trackOf(added);
+			const ObjectId input =
+				run(client, "bus.add",
+					{{"direction", "input"}, {"name", "In"}, {"format", "mono"}, {"ports", {"Input 1"}}})
+					.at("bus")
+					.at("id")
+					.get<ObjectId>();
+			bus = run(client, "bus.add", {{"direction", "output"}, {"name", "Field"}, {"format", "1OA"}})
+					  .at("bus")
+					  .at("id")
+					  .get<ObjectId>();
+			effect = channelOf(run(client, "track.add", {{"type", "effect"}, {"format", "1OA"}}));
+			run(client, "channel.set", {{"channel", effect}, {"output", bus}});
+			run(client, "channel.set",
+				{{"channel", track}, {"input", input}, {"output", bus}, {"monitor", true}, {"volume", -144.0},
+					{"sends",
+						{{{"send", 1}, {"destination", effect}, {"on", true}, {"preFader", true},
+							{"linkPan", linked}}}}});
+		}
+
+		void set(Json parameters)
+		{
+			parameters["channel"] = track;
+			run(client, "channel.set", std::move(parameters));
+		}
+
+		void render(int64_t frames)
+		{
+			run(client, "audio.render", {{"frames", frames}});
+			end += frames;
+		}
+
+		// The levels of the bus's four components, W to X, over the last frames.
+		std::vector<double> levels(int64_t start = -1, int64_t frames = 2177)
+		{
+			if (start < 0)
+				start = end - frames;
+			return speakerLevels(client, start, frames, 4);
 		}
 
 		Engine engine;
@@ -467,6 +529,60 @@ TEST_CASE("a linked send's surround panner has its channel's speaker states", "[
 	mixer.set({{"speakerStates", {{"Ls", {{"mute", false}}}}}});
 	mixer.render(3000);
 	checkLevels(mixer.levels(), {0.0, 0.0, 0.0, 0.0, 1.0, 0.0});
+}
+
+TEST_CASE("a send's own panner plays its Ambisonics field at its Field Size (p. 857)", "[integration][send-panners]")
+{
+	AmbisonicsSend mixer;
+	mixer.set({{"sends", {{{"send", 1}, {"surround", {{"fieldSize", 100.0}}}}}}});
+	mixer.render(3000);
+	const std::vector<double> full = mixer.levels();
+	REQUIRE(full[0] > 0.9); // W, the field at its full size
+	REQUIRE(full[3] > 0.5); // X: the send plays in front
+	mixer.set({{"sends", {{{"send", 1}, {"surround", {{"fieldSize", 50.0}}}}}}});
+	mixer.render(3000);
+	const std::vector<double> half = mixer.levels();
+	for (size_t c = 0; c < full.size(); ++c)
+	{
+		INFO("component " << c);
+		CHECK(half[c] == Approx(full[c] / 2.0).margin(2e-3)); // half the field, twice the distance, 6 dB down
+	}
+	CHECK(channel(mixer.client, mixer.track).at("sends")[0].at("surround").at("fieldSize") == Approx(50.0));
+	// Saved and loaded, the send's panner plays the same.
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "send-field-size.dawproject").u8string();
+	run(mixer.client, "project.save", {{"path", file}});
+	Engine engine;
+	Client client{engine};
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 1}, {"outputChannels", 8},
+									  {"captureSeconds", 1},
+									  {"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 441.0}, {"Level", 0.5}}}}}});
+	run(client, "project.load", {{"path", file}});
+	run(client, "audio.render", {{"frames", 3000}});
+	const std::vector<double> loaded = speakerLevels(client, 3000 - 2177, 2177, 4);
+	for (size_t c = 0; c < half.size(); ++c)
+	{
+		INFO("component " << c);
+		CHECK(loaded[c] == Approx(half[c]).margin(2e-3));
+	}
+}
+
+TEST_CASE("a linked send's panner plays at its channel's Field Size", "[integration][send-panners]")
+{
+	AmbisonicsSend mixer(true);
+	mixer.render(3000);
+	const std::vector<double> full = mixer.levels();
+	REQUIRE(full[0] > 0.9); // W
+	mixer.set({{"surround", {{"fieldSize", 50.0}}}});
+	mixer.render(3000);
+	const std::vector<double> half = mixer.levels();
+	for (size_t c = 0; c < full.size(); ++c)
+	{
+		INFO("component " << c);
+		CHECK(half[c] == Approx(full[c] / 2.0).margin(2e-3));
+	}
+	// The send has no settings of its own to save: its panner follows the channel's.
+	CHECK(!channel(mixer.client, mixer.track).at("sends")[0].contains("surround"));
 }
 
 TEST_CASE("linked surround send panners follow the channel's surround automation", "[integration][send-panners]")

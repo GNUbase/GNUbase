@@ -167,9 +167,9 @@ namespace gnubase::engine
 	};
 
 	// The number of the surround panner's settings before the Ambisonics decoder's in g_surroundFields: the panner's
-	// fields, from StripParameter::SurroundFront to StripParameter::SurroundSourceSize.
-	inline constexpr size_t g_pannerFieldCount =
-		static_cast<size_t>(StripParameter::DecoderFlipLeftRight - StripParameter::SurroundFront);
+	// fields, from StripParameter::SurroundFront to StripParameter::FieldSize, whose id lies after the decoder's but
+	// which the panner has (p. 857). A send's or cue send's panner has these and none of the decoder's.
+	inline constexpr size_t g_pannerFieldCount = 12;
 
 	// Every section parameter of an audio channel, in the order the mixer shows them: the pre section, the equalizer,
 	// then the gate, the compressor, the tools, the saturation and the limiter, then the surround panner, which busses
@@ -214,8 +214,8 @@ namespace gnubase::engine
 		return isSurroundDecoder(id) ? panner == Panner::Decoder : panner == Panner::Surround;
 	}
 
-	// The surround panner's and Ambisonics decoder's settings by their keys in channel.set's surround, with the ids
-	// SurroundFront and up. flag marks a switch, which JSON has as a boolean.
+	// The surround panner's and Ambisonics decoder's settings by their keys in channel.set's surround, each with its
+	// id: the panner's first, then the decoder's. flag marks a switch, which JSON has as a boolean.
 	struct SurroundField
 	{
 		StripParameter::Id id;
@@ -235,6 +235,9 @@ namespace gnubase::engine
 			{StripParameter::SurroundHeightDivergence, "heightDivergence", &SurroundPan::heightDivergence},
 			{StripParameter::SurroundLfe, "lfe", &SurroundPan::lfe},
 			{StripParameter::SurroundSourceSize, "sourceSize", &SurroundPan::sourceSize},
+			// The panner's own, before the decoder's that its id follows (p. 857): every place that works on a
+			// panner's settings takes the first g_pannerFieldCount fields of this table.
+			{StripParameter::FieldSize, "fieldSize", &SurroundPan::fieldSize},
 			{StripParameter::DecoderFlipLeftRight, "decoderFlipLeftRight", &SurroundPan::decoderFlipLeftRight, true},
 			{StripParameter::DecoderFlipFrontBack, "decoderFlipFrontBack", &SurroundPan::decoderFlipFrontBack, true},
 			{StripParameter::DecoderFlipTopBottom, "decoderFlipTopBottom", &SurroundPan::decoderFlipTopBottom, true},
@@ -251,9 +254,7 @@ namespace gnubase::engine
 			{StripParameter::DecoderPitch, "decoderPitch", &SurroundPan::decoderPitch},
 			{StripParameter::DecoderRoll, "decoderRoll", &SurroundPan::decoderRoll},
 			{StripParameter::DecoderHeadphones, "decoderHeadphones", &SurroundPan::decoderHeadphones, true},
-			{StripParameter::DecoderHeadLock, "decoderHeadLock", &SurroundPan::decoderHeadLock},
-			// The panner's own, after the decoder's as their ids are (p. 857).
-			{StripParameter::FieldSize, "fieldSize", &SurroundPan::fieldSize}}};
+			{StripParameter::DecoderHeadLock, "decoderHeadLock", &SurroundPan::decoderHeadLock}}};
 
 	// The field of a parameter id, or null.
 	inline const SurroundField* findSurroundField(uint32_t id)

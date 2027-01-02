@@ -107,7 +107,7 @@ namespace gnubase::engine
 	Json directRoutingJson(const Channel& channel, uint8_t actives);
 	Json toJson(const Send& send);
 	void readSendPanning(Send& send, const Json& json);
-	// The surround panner's settings of a send or cue send: its eleven panner fields (front to sourceSize), as
+	// The surround panner's settings of a send or cue send: its twelve panner fields (front to fieldSize), as
 	// channel.set's surround objects have them, and back; readPannerSurround changes the fields the JSON has and throws
 	// std::invalid_argument for values out of range.
 	Json pannerSurroundToJson(const SurroundPan& settings);

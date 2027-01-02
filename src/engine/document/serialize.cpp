@@ -3115,8 +3115,7 @@ namespace gnubase::engine
 			const SurroundField& field = g_surroundFields[i];
 			if (!json.contains(field.key))
 				continue;
-			const processors::ParameterInfo* info =
-				findStripParameter(StripParameter::SurroundFront + static_cast<uint32_t>(i));
+			const processors::ParameterInfo* info = findStripParameter(static_cast<uint32_t>(field.id));
 			const double low = info != nullptr ? info->minimum : -180.0;
 			const double high = info != nullptr ? info->maximum : 180.0;
 			settings.*field.member = checkedNumber(json.at(field.key), low, high, name + "." + field.key);

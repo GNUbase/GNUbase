@@ -9349,9 +9349,7 @@ namespace gnubase::engine
 				"change. Not automatable."}};
 		Json pannerSurroundFields = Json::object();
 		for (const processors::ParameterInfo& info : stripParameters())
-			if (isSurroundPan(info.id) &&
-				(static_cast<size_t>(info.id - StripParameter::SurroundFront) < g_pannerFieldCount ||
-					info.id == StripParameter::FieldSize))
+			if (isSurroundPan(info.id) && surroundFieldIndex(info.id) < g_pannerFieldCount)
 			{
 				const SurroundField* field = findSurroundField(info.id);
 				if (field == nullptr)
@@ -9907,8 +9905,10 @@ namespace gnubase::engine
 				"and surround's front (-1 rear to 1 front, default 1) and height (0 ear level, 1 the top speakers, "
 				"below 0 only in Ambisonics) place the channel in the room, width (0 to 100 %) and rotation (degrees) "
 				"a stereo channel's sides around that; centerDistribution and front-, side-, rear- and "
-				"heightDivergence (0 to 100 %) spread it over more speakers, lfe is the LFE channel's level and "
-				"sourceSize how diffuse the source is in Ambisonics. For an ADM object's source track, the Object "
+				"heightDivergence (0 to 100 %) spread it over more speakers, lfe is the LFE channel's level, "
+				"sourceSize how diffuse the source is in Ambisonics and fieldSize the size of the field its sources "
+				"play in (0 to 100 %, default 100: at 50 % a source is twice as far away and plays 6 dB down). For "
+				"an ADM object's source track, the Object "
 				"Mode (reference manual p. 854) has objectZones, the active speaker zones (at least one of front, "
 				"rear, left and right, default all), speakerSnap (default false), which plays the channel on the "
 				"closest active speaker, and objectSize (0 to 100 %, default 0), which spreads it over the active "
@@ -10085,7 +10085,8 @@ namespace gnubase::engine
 				"before the channel panner and post-fader inserts. Each send has pan (-1 to 1), panner (balance or "
 				"combined), panLeft/panRight (-1 to 1), linkPan (default false) and, for a destination wider than "
 				"stereo, its own surround panner settings in surround (front, height, width, rotation, "
-				"centerDistribution, the divergences, lfe and sourceSize, as channel.set's surround; project.get "
+				"centerDistribution, the divergences, lfe, sourceSize and fieldSize, as channel.set's surround; "
+				"project.get "
 				"leaves "
 				"surround out while they are the defaults), and speakerStates, its destination's speaker states as "
 				"channel.set's (project.get leaves them out while there are none). Linked panners follow the "

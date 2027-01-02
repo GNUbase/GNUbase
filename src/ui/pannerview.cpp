@@ -147,17 +147,14 @@ namespace gnubase::ui
 			return degrees - 180.0;
 		}
 
-		// The panner's setting with a channel.set surround key, or null for the decoder's and unknown keys.
+		// The panner's setting with a channel.set surround key, or null for the decoder's and unknown keys. The
+		// panner's are the first g_pannerFieldCount of g_surroundFields, the Field Size the last of them (p. 857).
 		const engine::SurroundField* pannerField(const std::string& key)
 		{
-			constexpr size_t count =
-				engine::StripParameter::DecoderFlipLeftRight - engine::StripParameter::SurroundFront;
-			for (size_t i = 0; i < count; ++i)
+			for (size_t i = 0; i < engine::g_pannerFieldCount; ++i)
 				if (key == engine::g_surroundFields[i].key)
 					return &engine::g_surroundFields[i];
-			// The Field Size follows the decoder's settings in the table, though it is the panner's (p. 857).
-			const engine::SurroundField* field = engine::findSurroundField(engine::StripParameter::FieldSize);
-			return field != nullptr && key == field->key ? field : nullptr;
+			return nullptr;
 		}
 	}
 
