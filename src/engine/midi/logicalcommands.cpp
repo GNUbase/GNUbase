@@ -777,7 +777,7 @@ namespace gnubase::engine::midi
 				std::map<ObjectId, RulePartPlace> places;
 				for (size_t index = 0; index < parts.size(); ++index)
 				{
-					MidiPart& part = *parts[index];
+					const MidiPart& part = *parts[index];
 					const LogicalResult& result = results[index];
 					found += result.notes.size() + result.controllers.size();
 					if (makesNewPart(rules.function) &&
