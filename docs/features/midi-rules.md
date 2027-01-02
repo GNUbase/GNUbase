@@ -34,10 +34,12 @@ input plays (the input transformers). A preset library holds named rules for bot
     (changed copies are added beside the events found), insert exclusive (found events change, the others go) and, in
     the rule editor only, select (finds and changes nothing). The rule editor also has copy, which leaves the events
     where they are and puts the changed copies into a part of their own, and extract to track and extract to lanes,
-    which change the events they find and move them into a part of their own (#3375, p. 1419). That part is on a new
-    MIDI track right below the events' track (copy, extract to track), or on a new lane of their own track after its
-    highest (extract to lanes); it spans the part the events came from, or more where the actions moved an event past
-    its end, and shows that part's name. `midi.applyRules` returns the parts it added as `added`.
+    which change the events they find and move them into a part of their own (#3375, p. 1419). One new track right below
+    the events' track (copy, extract to track), or one new lane of their own track after its highest (extract to lanes),
+    takes every part of a track that something was found in (pp. 1419-1420). Each new part lies where the one it came
+    from does and is as long, in that track's time base, shows its name and plays what it plays: its transpose and
+    velocity, its root key, its global transposition, its mute and its color; the new track takes its track's drum map,
+    articulation map and name list. `midi.applyRules` returns the parts it added as `added`.
   - **Action lines** change a target in order, each from what the ones before left: add, subtract, multiply by, divide
     by (by 0 leaves the value), round by (to the nearest multiple), set random values between and set relative random
     values between (whole numbers in the range, either way round), set to fixed value, use subtype (main value only),
@@ -147,18 +149,20 @@ base, the bar ranges on a 4/4 and a 5/4 bar, the cursor, the locators, the track
 rules JSON that refuses a condition on the wrong target or a base on another target; every operation, Move to Cursor
 among them, the value ranges and repeatable random values; every factory preset round-tripping through JSON and the
 rules JSON refuses; `midi.applyRules` with presets and rules (delete, transform, positions, insert, insert exclusive,
-copy and the two extracts to a new track and a new lane, with their controllers and one undo step, a
-note selection, pitches leaving the range, seeds), on controllers with type changes, `midi.findByRules` and undo, and
-its positions in seconds, samples and frames, before and beyond the cursor, inside and outside the locators, in a bar
-range and inside the cycle marker it names; the preset library (listing, saving, removing, the file in the settings
-folder, a preset that can't be read); input transformers in track and project mode through `midi.inject` and
-`midi.capture` (note-offs following their note-ons while the rules change, modules in order, filter, insert, insert
-exclusive, a sustain pedal playing a bass drum), undo, saving and loading, and what `channel.set` refuses; the rule
-editor finding, changing, retyping and deleting registered and assignable controllers with their 14-bit values, and an
-input transformer leaving an event that a rule would turn into one as it is; an input transformer inserting past its
-buffers' capacity ending every note it plays; fresh seeds, very short notes, positions at the longest project and
-refused type changes (#966); the module that `midi.setInputTransformer`'s message names (#1143); the rule commands'
-descriptions naming the bracket depth (#1203).
+copy and the two extracts to a new track and a new lane, one of each for all the parts of a track that something was
+found in, with their controllers, at the position of the part they came from and as long after a tempo change or at 130
+BPM, with its transpose, velocity, root key, global transposition, mute and color and its track's drum map and name
+list, and one undo step, a note selection, pitches leaving the range, seeds), on controllers with type changes,
+`midi.findByRules` and undo, and its positions in seconds, samples and frames, before and beyond the cursor, inside and
+outside the locators, in a bar range and inside the cycle marker it names; the preset library (listing, saving,
+removing, the file in the settings folder, a preset that can't be read); input transformers in track and project mode
+through `midi.inject` and `midi.capture` (note-offs following their note-ons while the rules change, modules in order,
+filter, insert, insert exclusive, a sustain pedal playing a bass drum), undo, saving and loading, and what `channel.set`
+refuses; the rule editor finding, changing, retyping and deleting registered and assignable controllers with their
+14-bit values, and an input transformer leaving an event that a rule would turn into one as it is; an input transformer
+inserting past its buffers' capacity ending every note it plays; fresh seeds, very short notes, positions at the longest
+project and refused type changes (#966); the module that `midi.setInputTransformer`'s message names (#1143); the rule
+commands' descriptions naming the bracket depth (#1203).
 `tests/midieffects_tests.cpp`'s golden files check that the transformer effect plays as before.
 `tests/rtcheck_tests.cpp` runs input transformers without allocating. `tests/midirules_ui_tests.cpp` drives MIDI > Rule
 Editor (a factory preset, lines put together, Remove, select, a value that isn't a number, the asterisk, Save Preset),

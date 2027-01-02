@@ -832,6 +832,183 @@ TEST_CASE("midi.applyRules copies what it finds to a new part, or extracts it to
 	}
 }
 
+// #3375: one new track takes the parts of every part of a track that something was found in, and one new lane
+// (reference manual pp. 1419-1420), each of them where the part it came from lies.
+TEST_CASE("midi.applyRules puts the parts of one track into one new track, or one new lane", "[integration]")
+{
+	Fixture f;
+	f.add({{0, 30, 60, 100}, {120, 240, 64, 50}});
+	const auto second = [&f]
+	{
+		const ObjectId part = run(
+			f.client, "midiPart.add", {{"track", f.track}, {"position", 8 * g_beatTicks}, {"length", 2 * g_beatTicks}})
+								  .at("part")
+								  .at("id")
+								  .get<ObjectId>();
+		run(f.client, "note.add",
+			{{"part", part},
+				{"notes",
+					Json::array({{{"position", 480 * g_tick}, {"length", 120 * g_tick}, {"pitch", 67},
+						{"velocity", 50 / 127.0}}})}});
+		return part;
+	};
+	// Both parts of the track, so that both have something found in them.
+	const auto extracted = [&f](const char* function, ObjectId other)
+	{
+		return run(f.client, "midi.applyRules",
+			{{"parts", Json::array({f.part, other})}, {"rules", rules({filter("subtype", "bigger", 60)}, function)}});
+	};
+
+	SECTION("one new track takes what the two parts that something was found in hold")
+	{
+		const ObjectId other = second();
+		const Json result = extracted("copy", other);
+		REQUIRE(result.at("added").size() == 2);
+		const Json first = f.partJson(result.at("added")[0].get<ObjectId>());
+		const Json next = f.partJson(result.at("added")[1].get<ObjectId>());
+		CHECK(first.at("track") == next.at("track"));
+		CHECK(f.projectJson().at("tracks").size() == 2); // the fixture's track, and one new one
+		CHECK(f.partJson(other).at("track") == f.track);
+		// Each new part lies where its own does, and no lane is made: they all belong to the track.
+		CHECK(first.at("position") == f.partJson().at("position"));
+		CHECK(next.at("position") == f.partJson(other).at("position"));
+		CHECK(first.at("lane") == 0);
+		CHECK(next.at("lane") == 0);
+		CHECK(f.partJson(other).at("notes").size() == 1);
+	}
+
+	SECTION("one new lane takes them on their own track")
+	{
+		const ObjectId other = second();
+		const Json result = extracted("extractToLanes", other);
+		REQUIRE(result.at("added").size() == 2);
+		const Json first = f.partJson(result.at("added")[0].get<ObjectId>());
+		const Json next = f.partJson(result.at("added")[1].get<ObjectId>());
+		CHECK(f.projectJson().at("tracks").size() == 1);
+		CHECK(first.at("track") == f.track);
+		CHECK(next.at("track") == f.track);
+		CHECK(first.at("lane") == 1);
+		CHECK(next.at("lane") == 1);
+		CHECK(f.partJson().at("position") == first.at("position"));
+		CHECK(f.partJson(other).at("position") == next.at("position"));
+		// The notes that something was found in are on the new lane now, the others stay where they were.
+		CHECK(f.notes() == std::vector<std::string>{"60/100@0"});
+		CHECK(f.notes(other).empty());
+		CHECK(f.notes(result.at("added")[0].get<ObjectId>()) == std::vector<std::string>{"64/50@120"});
+		CHECK(f.notes(result.at("added")[1].get<ObjectId>()) == std::vector<std::string>{"67/50@480"});
+	}
+}
+
+// #3375: the new part lies where the part its events came from does and is as long, in the track's own time base: the
+// position and the length are the part's own, not a conversion to samples and back.
+TEST_CASE("midi.applyRules keeps the position and the length of the part the events came from", "[integration]")
+{
+	Fixture f;
+	const auto part = [&f](int64_t position, int64_t length)
+	{
+		const ObjectId id =
+			run(f.client, "midiPart.add", {{"track", f.track}, {"position", position}, {"length", length}})
+				.at("part")
+				.at("id")
+				.get<ObjectId>();
+		run(f.client, "note.add",
+			{{"part", id},
+				{"notes", Json::array({{{"position", 0}, {"length", length}, {"pitch", 60}, {"velocity", 0.5}}})}});
+		return id;
+	};
+	const auto extracted = [&f](ObjectId id)
+	{
+		const Json result = run(f.client, "midi.applyRules",
+			{{"parts", Json::array({id})}, {"rules", rules({filter("type", "equal", "note")}, "extractToTrack")}});
+		REQUIRE(result.at("added").size() == 1);
+		return f.partJson(result.at("added")[0].get<ObjectId>());
+	};
+
+	SECTION("130 BPM, a part on beat 5")
+	{
+		run(f.client, "tempo.add", {{"position", 0}, {"bpm", 130.0}, {"ramp", false}});
+		const ObjectId id = part(5 * g_beatTicks, 4 * g_beatTicks);
+		const Json added = extracted(id);
+		CHECK(added.at("position") == f.partJson(id).at("position"));
+		CHECK(added.at("position") == 5 * g_beatTicks);
+		CHECK(added.at("length") == f.partJson(id).at("length"));
+		CHECK(added.at("length") == 4 * g_beatTicks);
+	}
+
+	SECTION("a tempo change before the part")
+	{
+		// The part starts at 120 BPM, which the tempo change at beat 2 makes, so its beats are shorter before it.
+		run(f.client, "tempo.add", {{"position", 0}, {"bpm", 60.0}, {"ramp", false}});
+		run(f.client, "tempo.add", {{"position", 2 * g_beatTicks}, {"bpm", 120.0}, {"ramp", false}});
+		const ObjectId id = part(4 * g_beatTicks, 2 * g_beatTicks);
+		const Json added = extracted(id);
+		CHECK(added.at("position") == 4 * g_beatTicks);
+		CHECK(added.at("length") == 2 * g_beatTicks);
+		CHECK(added.at("notes").size() == 1);
+	}
+}
+
+// #3375: the new part plays what the part its events came from plays (reference manual pp. 414-421, 1107): with its
+// transpose and velocity, its root key, its global transposition, its mute and its color, and the new track with its
+// track's drum map and name list.
+TEST_CASE("midi.applyRules keeps the settings of the part the events came from", "[integration]")
+{
+	Fixture f;
+	f.add({{0, 120, 60, 100}});
+
+	SECTION("the part's own settings")
+	{
+		run(f.client, "midiPart.set",
+			{{"part", f.part}, {"transpose", 12}, {"velocity", -20}, {"rootKey", "D"},
+				{"globalTranspose", "independent"}});
+		run(f.client, "event.set", {{"events", Json::array({f.part})}, {"mute", true}, {"color", "#123456"}});
+		const Json result = run(
+			f.client, "midi.applyRules", {{"parts", Json::array({f.part})}, {"rules", rules({}, "extractToLanes")}});
+		REQUIRE(result.at("added").size() == 1);
+		const Json added = f.partJson(result.at("added")[0].get<ObjectId>());
+		CHECK(added.at("transpose") == 12);
+		CHECK(added.at("velocity") == -20);
+		CHECK(added.at("rootKey") == "D");
+		CHECK(added.at("globalTranspose") == "independent");
+		CHECK(added.at("mute") == true);
+		CHECK(added.at("color") == "#123456");
+		// The part the events came from keeps them too.
+		CHECK(f.partJson().at("transpose") == 12);
+		CHECK(f.partJson().at("mute") == true);
+	}
+
+	SECTION("a part that keeps the defaults takes none")
+	{
+		const Json result =
+			run(f.client, "midi.applyRules", {{"parts", Json::array({f.part})}, {"rules", rules({}, "copy")}});
+		REQUIRE(result.at("added").size() == 1);
+		const Json added = f.partJson(result.at("added")[0].get<ObjectId>());
+		CHECK(added.at("transpose") == 0);
+		CHECK(added.at("velocity") == 0);
+		CHECK(added.at("rootKey") == "");
+		CHECK(added.at("globalTranspose") == "follow");
+		CHECK(added.at("mute") == false);
+		CHECK(added.at("color") == nullptr);
+	}
+
+	SECTION("the new track plays its notes as the one they came from")
+	{
+		const Json map = run(f.client, "drumMap.add", {{"track", f.track}});
+		run(f.client, "track.set", {{"track", f.track}, {"nameList", "gm"}});
+		const Json result =
+			run(f.client, "midi.applyRules", {{"parts", Json::array({f.part})}, {"rules", rules({}, "copy")}});
+		REQUIRE(result.at("added").size() == 1);
+		const ObjectId track = f.partJson(result.at("added")[0].get<ObjectId>()).at("track").get<ObjectId>();
+		REQUIRE(track != f.track);
+		const Json tracks = f.projectJson().at("tracks");
+		const auto added = std::find_if(
+			tracks.begin(), tracks.end(), [track](const Json& each) { return each.at("id").get<ObjectId>() == track; });
+		REQUIRE(added != tracks.end());
+		CHECK(added->at("drumMap") == map.at("map").at("id"));
+		CHECK(added->at("nameList") == "gm");
+	}
+}
+
 TEST_CASE("midi.applyRules reads positions by the transport and in other time bases", "[integration]")
 {
 	// 120 BPM at 48 kHz: a quarter note (480 ticks) is half a second.

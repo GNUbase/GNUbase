@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -176,21 +177,38 @@ namespace gnubase::engine::midi
 			}
 		}
 
-		// The part that Copy and the two extracts put their events into (reference manual p. 1419): on a new MIDI track
-		// right below the events' track for Copy and Extract to Track, or on a new lane of their track for Extract to
-		// Lanes. It spans the part the events came from, or more where the actions moved an event past its end, and it
-		// shows that part's name. Returns the new part's id.
-		ObjectId newRulePart(ProjectModel& model, Project& project, CommandContext& context, LogicalFunction function,
-			const MidiPart& source, const LogicalResult& result)
+		// Where Copy and the two extracts put the parts that something was found in: one new MIDI track right below
+		// the events' track for Copy and Extract to Track, or one new lane of their track for Extract to Lanes, which
+		// the first part of a track that needs it makes, so that all the parts of that track go to the same place
+		// (reference manual pp. 1419-1420).
+		struct RulePartPlace
 		{
-			const auto inSamples = [&project](const time::Position& position)
-			{ return time::rebase(position, time::TimeBase::Linear, project.tempo, project.sampleRate).value; };
-			const int64_t start = inSamples(source.position);
-			int64_t end = inSamples({source.position.base, source.position.value + source.length});
-			for (const Note& note : result.extractedNotes)
-				end = std::max(end, start + project.tempo.toSamples(note.position + note.length, project.sampleRate));
+			ObjectId track = 0; // the new track, 0 before it is made
+			int lane = -1;      // the new lane, -1 before it is made
+		};
+
+		// The part that Copy and the two extracts put their events into (reference manual p. 1419): on the new MIDI
+		// track that place names, or on its new lane. It spans the part the events came from, in that track's time base
+		// and so at the position the actions left them at, keeps that part's settings and shows its name. Returns the
+		// new part's id.
+		ObjectId newRulePart(ProjectModel& model, Project& project, CommandContext& context, LogicalFunction function,
+			const MidiPart& source, const LogicalResult& result, RulePartPlace& place)
+		{
+			const auto run = [&model, &project, &context](const char* command, const Json& parameters)
+			{ return model.runEdit(command, project, parameters, context); };
 			ObjectId track = source.track;
-			if (function != LogicalFunction::ExtractToLanes)
+			if (function == LogicalFunction::ExtractToLanes)
+			{
+				// A lane after the track's highest (#98), one for every part of the track that something was found in.
+				if (place.lane < 0)
+				{
+					place.lane = 0;
+					for (const auto& [id, part] : project.midiParts)
+						if (part.track == track)
+							place.lane = std::max(place.lane, part.lane + 1);
+				}
+			}
+			else if (place.track == 0)
 			{
 				const Track& sourceTrack = project.trackById.at(source.track);
 				const std::vector<ObjectId>& among =
@@ -201,27 +219,26 @@ namespace gnubase::engine::midi
 					parameters["parent"] = sourceTrack.parent;
 				if (const auto at = std::find(among.begin(), among.end(), source.track); at != among.end())
 					parameters["index"] = static_cast<int64_t>(at - among.begin()) + 1;
-				track = model.runEdit("track.add", project, parameters, context).at("track").at("id").get<ObjectId>();
+				place.track = run("track.add", parameters).at("track").at("id").get<ObjectId>();
+				// The new track plays its notes as the events' track does: with the same drum map, articulation map
+				// and name list.
+				Json maps = {{"track", place.track}};
+				if (sourceTrack.drumMap != 0)
+					maps["drumMap"] = sourceTrack.drumMap;
+				if (sourceTrack.articulationMap != 0)
+					maps["articulationMap"] = sourceTrack.articulationMap;
+				if (sourceTrack.nameList != "none")
+					maps["nameList"] = sourceTrack.nameList;
+				if (maps.size() > 1)
+					run("track.set", maps);
 			}
-			const time::TimeBase base = project.trackById.at(track).timeBase;
-			const auto inBase = [&project, base](int64_t samples)
-			{ return time::rebase({time::TimeBase::Linear, samples}, base, project.tempo, project.sampleRate).value; };
-			const time::Position position{base, inBase(start)};
-			Json parameters = {{"track", track}, {"position", position.value},
-				{"length", std::max<int64_t>(1, inBase(end) - position.value)}};
+			track = place.track != 0 ? place.track : track;
+			Json parameters = {{"track", track}, {"position", source.position.value}, {"length", source.length}};
 			if (!source.name.empty())
 				parameters["name"] = source.name;
-			if (function == LogicalFunction::ExtractToLanes)
-			{
-				// A lane of its own, after the track's highest (#98).
-				int lane = 0;
-				for (const auto& [id, part] : project.midiParts)
-					if (part.track == track)
-						lane = std::max(lane, part.lane + 1);
-				parameters["lane"] = lane;
-			}
-			const ObjectId part =
-				model.runEdit("midiPart.add", project, parameters, context).at("part").at("id").get<ObjectId>();
+			if (place.lane >= 0)
+				parameters["lane"] = place.lane;
+			const ObjectId part = run("midiPart.add", parameters).at("part").at("id").get<ObjectId>();
 			if (!result.extractedNotes.empty())
 			{
 				Json notes = Json::array();
@@ -232,7 +249,7 @@ namespace gnubase::engine::midi
 					json.erase("origin");
 					notes.push_back(std::move(json));
 				}
-				model.runEdit("note.add", project, {{"part", part}, {"notes", std::move(notes)}}, context);
+				run("note.add", {{"part", part}, {"notes", std::move(notes)}});
 			}
 			if (!result.extractedControllers.empty())
 			{
@@ -244,8 +261,29 @@ namespace gnubase::engine::midi
 					json.erase("quantizeOrigin");
 					controllers.push_back(std::move(json));
 				}
-				model.runEdit(
-					"controller.add", project, {{"part", part}, {"controllers", std::move(controllers)}}, context);
+				run("controller.add", {{"part", part}, {"controllers", std::move(controllers)}});
+			}
+			// The new part plays what the part it came from plays: its transpose and velocity, its root key, its
+			// global transposition, its mute and its color (reference manual pp. 414-421, 1107).
+			Json settings = {{"part", part}};
+			if (source.transpose != 0)
+				settings["transpose"] = source.transpose;
+			if (source.velocity != 0)
+				settings["velocity"] = source.velocity;
+			if (source.rootKey >= 0)
+				settings["rootKey"] = rootKeyName(source.rootKey);
+			if (source.independent)
+				settings["globalTranspose"] = "independent";
+			if (settings.size() > 1)
+				run("midiPart.set", settings);
+			if (source.mute || !source.color.empty())
+			{
+				Json events = {{"events", Json::array({part})}};
+				if (source.mute)
+					events["mute"] = true;
+				if (!source.color.empty())
+					events["color"] = source.color;
+				run("event.set", events);
 			}
 			return part;
 		}
@@ -489,7 +527,10 @@ namespace gnubase::engine::midi
 				"copies, insertExclusive changes them and removes the others, copy leaves them where they are and puts "
 				"changed copies into a new part on a new MIDI track, and extractToTrack and extractToLanes change them "
 				"and move them to a new part on a new MIDI track or on a new lane of their part's track (reference "
-				"manual p. 1419), as long as their part and named after it. Pitches leaving 0 to 127 delete notes, "
+				"manual pp. 1419-1420): one new track or lane takes every part of one track that something was found "
+				"in, and each new part lies where its part does, is as long, and has its name and its settings "
+				"(transpose, velocity, root key, global transposition, mute and color), the new track its track's drum "
+				"map, articulation map and name list. Pitches leaving 0 to 127 delete notes, "
 				"velocities stay from 1 to 127, events don't move before their part's start and notes don't turn "
 				"into other events or the other way round (such events stay as they are). Positions and lengths stop "
 				"at the "
@@ -518,6 +559,8 @@ namespace gnubase::engine::midi
 				Json changed = Json::array();
 				Json added = Json::array();
 				size_t found = 0;
+				// The parts of one track that something was found in go to one new track or lane.
+				std::map<ObjectId, RulePartPlace> places;
 				for (MidiPart* part : parts)
 				{
 					const MidiPart before = *part;
@@ -526,7 +569,8 @@ namespace gnubase::engine::midi
 					found += result.notes.size() + result.controllers.size();
 					if (makesNewPart(rules.function) &&
 						(!result.extractedNotes.empty() || !result.extractedControllers.empty()))
-						added.push_back(newRulePart(model, project, context, rules.function, *part, result));
+						added.push_back(
+							newRulePart(model, project, context, rules.function, *part, result, places[before.track]));
 					if (part->notes != before.notes || part->controllers != before.controllers)
 					{
 						changed.push_back(part->id);
