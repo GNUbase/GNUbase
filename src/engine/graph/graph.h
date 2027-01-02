@@ -122,6 +122,49 @@ namespace gnubase::engine::graph
 
 	const char* toString(PrefetchLevel level);
 
+	// Why a node runs in the device's block rather than ahead of it (graph.get, #3209). None: it runs ahead. Every
+	// case that keeps a node live today has one, so graph.get shows what is left to prefetch. PluginSwitchOff and
+	// Jump are the cases the per-plugin switch and jump handling will add (docs/anticipative-processing.md).
+	enum class LiveReason : uint8_t
+	{
+		None,
+		PrefetchOff,
+		InputMeter,
+		InputBus,
+		Monitor,
+		RecordEnable,
+		MidiThru,
+		MidiPort,
+		ChordPads,
+		HeadTracking,
+		Input,
+		Modulator,
+		AutomatedSend,
+		AutomatedDirectRoute,
+		AutomationWrite,
+		PostFaderInsert,
+		SplitInsert,
+		RenderTap,
+		ExternalEffect,
+		ExternalInstrument,
+		EditorOpen,
+		SideChainInput,
+		MidiRouted,
+		InstrumentOutput,
+		Layer,
+		Listen,
+		MidiOutputPort,
+		Downstream,
+		NoWork,
+		NotSupportedYet,
+		PluginSwitchOff,
+		Jump,
+	};
+
+	const char* toString(LiveReason reason);
+	// The names of all reasons but None, in enum order.
+	std::vector<const char*> liveReasonNames();
+
 	// The setup for a level: blocks of 512 frames at 48 kHz, scaled with the sample rate.
 	PrefetchDesc prefetchFor(PrefetchLevel level, double sampleRate);
 

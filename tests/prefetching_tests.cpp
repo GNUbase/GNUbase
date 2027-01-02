@@ -48,6 +48,22 @@ namespace
 		return result.at(kind).at("id").get<ObjectId>();
 	}
 
+	const Json* graphNode(const Json& graph, const char* kind, ObjectId object)
+	{
+		for (const Json& node : graph.at("nodes"))
+			if (node.at("kind") == kind && node.at("object") == object)
+				return &node;
+		return nullptr;
+	}
+
+	ObjectId mainOf(const Json& project)
+	{
+		for (const Json& bus : project.at("busses"))
+			if (bus.at("mainMix").get<bool>())
+				return bus.at("id").get<ObjectId>();
+		return 0;
+	}
+
 	// Frame f is (f + 1) / 2^18 on both channels: the values are exact in float and say where they come from.
 	float ramp(int64_t frame)
 	{
@@ -476,6 +492,216 @@ TEST_CASE("audio.get tells the prefetch level, its latency and how many tracks r
 	run(song.client, "plugin.remove", {{"slot", slot}});
 	CHECK(song.prefetch().at("channels") == 0);
 	CHECK(!song.client.call("settings.set", {{"key", "audio.prefetch"}, {"value", "huge"}}).ok());
+}
+
+TEST_CASE("graph.get tells which nodes run ahead and why a node stays in the device's block", "[integration]")
+{
+	Song song;
+	const ObjectId audioChannel = song.addTrack({0}, 0, 48000).second;
+	const ObjectId audioSlot = song.insert(audioChannel, "builtin:gainPan");
+	const ObjectId group = idOf(run(song.client, "track.add", {{"type", "group"}}), "channel");
+	const ObjectId groupSlot = song.insert(group, "builtin:eq");
+	run(song.client, "channel.set", {{"channel", audioChannel}, {"output", group}});
+	const ObjectId effect = idOf(run(song.client, "track.add", {{"type", "effect"}}), "channel");
+	const ObjectId effectSlot = song.insert(effect, "builtin:delay");
+	const Json instrument =
+		run(song.client, "track.add", {{"type", "instrument"}, {"timeBase", "linear"}, {"instrument", "testSynth"}});
+	const ObjectId instrumentChannel = idOf(instrument, "channel");
+	const ObjectId instrumentSlot = song.insert(instrumentChannel, "builtin:gainPan");
+	const Json project = run(song.client, "project.get");
+	ObjectId main = 0;
+	for (const Json& bus : project.at("busses"))
+		if (bus.at("mainMix").get<bool>())
+			main = bus.at("id").get<ObjectId>();
+	REQUIRE(main != 0);
+	const ObjectId busSlot = song.insert(main, "builtin:gainPan");
+	song.setLevel("normal");
+	CHECK(song.prefetch().at("channels") == 5); // audio track, group, effect channel, instrument track, output bus
+	Json graph = run(song.client, "graph.get");
+	const auto ahead = [&graph](const char* kind, ObjectId object)
+	{
+		const Json* node = graphNode(graph, kind, object);
+		REQUIRE(node != nullptr);
+		CHECK(node->at("live") == false);
+		CHECK(node->at("reason").is_null());
+	};
+	ahead("channel", audioChannel);
+	ahead("channelSource", audioChannel);
+	ahead("pluginSlot", audioSlot);
+	ahead("channel", group);
+	ahead("pluginSlot", groupSlot);
+	ahead("channel", effect);
+	ahead("pluginSlot", effectSlot);
+	ahead("channel", instrumentChannel);
+	ahead("channelSource", instrumentChannel);
+	ahead("pluginSlot", instrumentSlot);
+	ahead("outputBus", main);
+	ahead("busSource", main);
+	ahead("pluginSlot", busSlot);
+
+	const Json* input = nullptr;
+	for (const Json& node : graph.at("nodes"))
+		if (node.at("kind") == "inputBus")
+		{
+			input = &node;
+			break;
+		}
+	REQUIRE(input != nullptr);
+	CHECK(input->at("live") == true);
+	CHECK(input->at("reason") == "inputBus");
+
+	// A monitored track and what sums it stay in the device's block.
+	run(song.client, "channel.set", {{"channel", audioChannel}, {"monitor", true}});
+	graph = run(song.client, "graph.get");
+	const auto liveWith = [&graph](const char* kind, ObjectId object, const char* reason)
+	{
+		const Json* node = graphNode(graph, kind, object);
+		REQUIRE(node != nullptr);
+		CHECK(node->at("live") == true);
+		CHECK(node->at("reason") == reason);
+	};
+	liveWith("channel", audioChannel, "monitor");
+	liveWith("channelSource", audioChannel, "monitor");
+	liveWith("pluginSlot", audioSlot, "monitor");
+	liveWith("channel", group, "downstream");
+	liveWith("outputBus", main, "downstream");
+	run(song.client, "channel.set", {{"channel", audioChannel}, {"monitor", false}});
+	graph = run(song.client, "graph.get");
+	CHECK(graphNode(graph, "channel", audioChannel)->at("live") == false);
+	CHECK(graphNode(graph, "channel", group)->at("live") == false);
+	CHECK(graphNode(graph, "outputBus", main)->at("live") == false);
+}
+
+TEST_CASE("graph.get names what keeps a channel in the device's block", "[integration]")
+{
+	Song song;
+	const auto [track, channel] = song.addTrack({0}, 0, 48000);
+	const ObjectId slot = song.insert(channel, "builtin:gainPan");
+	song.setLevel("normal");
+	const auto value = [&song](const char* kind, ObjectId object, const char* key) -> Json
+	{
+		const Json graph = run(song.client, "graph.get");
+		const Json* node = graphNode(graph, kind, object);
+		REQUIRE(node != nullptr);
+		return node->at(key);
+	};
+	CHECK(value("channel", channel, "live") == false);
+	run(song.client, "channel.set", {{"channel", channel}, {"monitor", true}});
+	CHECK(value("channel", channel, "reason") == "monitor");
+	CHECK(value("channelSource", channel, "reason") == "monitor");
+	CHECK(value("pluginSlot", slot, "reason") == "monitor");
+	run(song.client, "channel.set", {{"channel", channel}, {"monitor", false}});
+	CHECK(value("channel", channel, "live") == false);
+	run(song.client, "channel.set", {{"channel", channel}, {"recordEnable", true}});
+	CHECK(value("channel", channel, "reason") == "recordEnable");
+	run(song.client, "channel.set", {{"channel", channel}, {"recordEnable", false}});
+
+	// Automated sends.
+	const ObjectId effect = idOf(run(song.client, "track.add", {{"type", "effect"}}), "channel");
+	run(song.client, "channel.set",
+		{{"channel", channel}, {"sends", {{{"send", 1}, {"destination", effect}, {"on", true}, {"level", 0.0}}}}});
+	const ObjectId send = idOf(
+		run(song.client, "automationLane.add", {{"track", track}, {"target", {{"type", "sendLevel"}, {"number", 1}}}}),
+		"lane");
+	run(song.client, "automationPoint.add", {{"lane", send}, {"points", {{{"position", 0}, {"value", -6.0}}}}});
+	CHECK(value("channel", channel, "reason") == "automatedSend");
+	run(song.client, "automationLane.remove", {{"lane", send}});
+	CHECK(value("channel", channel, "live") == false);
+
+	// Modulators.
+	const ObjectId modulator = run(song.client, "modulator.add", {{"track", track}, {"type", "macro"}})
+								   .at("modulator")
+								   .at("id")
+								   .get<ObjectId>();
+	CHECK(value("channel", channel, "reason") == "modulator");
+	run(song.client, "modulator.remove", {{"modulator", modulator}});
+	CHECK(value("channel", channel, "live") == false);
+
+	// A side-chain input into a plugin of another channel.
+	const ObjectId targetChannel = song.addTrack({0}, 100, 48000).second;
+	const ObjectId targetSlot = song.insert(targetChannel, "builtin:gainPan");
+	run(song.client, "plugin.set", {{"slot", targetSlot}, {"sideChain", {{{"channel", channel}, {"level", 0.0}}}}});
+	CHECK(value("channel", targetChannel, "reason") == "sideChainInput");
+	CHECK(value("pluginSlot", targetSlot, "reason") == "sideChainInput");
+	CHECK(value("channel", channel, "live") == false);
+	run(song.client, "plugin.set", {{"slot", targetSlot}, {"sideChain", nullptr}});
+	CHECK(value("channel", targetChannel, "live") == false);
+
+	// An insert after the fader.
+	const ObjectId postChannel = song.addTrack({0}, 200, 48000).second;
+	song.insert(postChannel, "builtin:eq");
+	const ObjectId post = song.insert(postChannel, "builtin:gainPan");
+	CHECK(value("channel", postChannel, "live") == false);
+	run(song.client, "channel.set", {{"channel", postChannel}, {"preFaderSlots", 1}});
+	CHECK(value("channel", postChannel, "reason") == "postFaderInsert");
+	CHECK(value("pluginSlot", post, "reason") == "postFaderInsert");
+
+	// MIDI that another track routes into an instrument track.
+	const Json instrument = run(song.client, "track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const ObjectId instrumentChannel = idOf(instrument, "channel");
+	song.insert(instrumentChannel, "builtin:gainPan");
+	CHECK(value("channel", instrumentChannel, "live") == false);
+	const Json midi = run(song.client, "track.add", {{"type", "midi"}});
+	run(song.client, "channel.set", {{"channel", idOf(midi, "channel")}, {"output", instrumentChannel}});
+	CHECK(value("channel", instrumentChannel, "reason") == "midiRouted");
+	CHECK(value("channelSource", instrumentChannel, "reason") == "midiRouted");
+
+	// With prefetching off every node stays in the device's block for that reason.
+	song.setLevel("off");
+	CHECK(value("channel", channel, "reason") == "prefetchOff");
+	CHECK(value("outputBus", mainOf(run(song.client, "project.get")), "reason") == "prefetchOff");
+}
+
+TEST_CASE("a channel or bus whose automation is in a write mode stays in the device's block", "[integration]")
+{
+	Song song;
+	const auto [track, channel] = song.addTrack({0}, 0, 48000);
+	const ObjectId slot = song.insert(channel, "builtin:gainPan");
+	song.setLevel("normal");
+	CHECK(song.prefetch().at("channels") == 1);
+	Json graph = run(song.client, "graph.get");
+	CHECK(graphNode(graph, "channel", channel)->at("live") == false);
+	const ObjectId lane = idOf(
+		run(song.client, "automationLane.add", {{"track", track}, {"target", {{"type", "volume"}}}, {"write", true}}),
+		"lane");
+	CHECK(song.prefetch().at("channels") == 0);
+	graph = run(song.client, "graph.get");
+	CHECK(graphNode(graph, "channel", channel)->at("live") == true);
+	CHECK(graphNode(graph, "channel", channel)->at("reason") == "automationWrite");
+	CHECK(graphNode(graph, "channelSource", channel)->at("reason") == "automationWrite");
+	CHECK(graphNode(graph, "pluginSlot", slot)->at("reason") == "automationWrite");
+	run(song.client, "automationLane.set", {{"lane", lane}, {"write", false}});
+	CHECK(song.prefetch().at("channels") == 1);
+	graph = run(song.client, "graph.get");
+	CHECK(graphNode(graph, "channel", channel)->at("live") == false);
+	CHECK(graphNode(graph, "channel", channel)->at("reason").is_null());
+
+	run(song.client, "track.set", {{"track", track}, {"writeAutomation", true}});
+	CHECK(song.prefetch().at("channels") == 0);
+	graph = run(song.client, "graph.get");
+	CHECK(graphNode(graph, "channel", channel)->at("reason") == "automationWrite");
+	run(song.client, "track.set", {{"track", track}, {"writeAutomation", false}});
+	CHECK(song.prefetch().at("channels") == 1);
+
+	const ObjectId main = mainOf(run(song.client, "project.get"));
+	REQUIRE(main != 0);
+	song.insert(main, "builtin:gainPan");
+	CHECK(song.prefetch().at("channels") == 2);
+	run(song.client, "bus.set", {{"bus", main}, {"writeAutomation", true}});
+	CHECK(song.prefetch().at("channels") == 1);
+	graph = run(song.client, "graph.get");
+	CHECK(graphNode(graph, "outputBus", main)->at("live") == true);
+	CHECK(graphNode(graph, "outputBus", main)->at("reason") == "automationWrite");
+	run(song.client, "bus.set", {{"bus", main}, {"writeAutomation", false}});
+	CHECK(song.prefetch().at("channels") == 2);
+	const ObjectId busLane =
+		idOf(run(song.client, "automationLane.add", {{"bus", main}, {"target", {{"type", "volume"}}}, {"write", true}}),
+			"lane");
+	CHECK(song.prefetch().at("channels") == 1);
+	graph = run(song.client, "graph.get");
+	CHECK(graphNode(graph, "outputBus", main)->at("reason") == "automationWrite");
+	run(song.client, "automationLane.remove", {{"lane", busLane}});
+	CHECK(song.prefetch().at("channels") == 2);
 }
 
 TEST_CASE("instrument tracks run ahead unless live input, sends or their fader's settings reach them", "[integration]")

@@ -146,15 +146,24 @@ namespace gnubase::engine
 		// What media.add reads from the file unless all of them are given.
 		constexpr std::array<const char*, 3> g_mediaProperties{"sampleRate", "channels", "length"};
 
-		Json graphToJson(const graph::GraphDesc& graph)
+		Json graphToJson(const graph::GraphDesc& graph, const Json& liveness = Json())
 		{
 			Json nodes = Json::array();
-			for (const graph::NodeDesc& node : graph.nodes)
-				nodes.push_back({{"kind", graph::toString(node.kind)}, {"object", node.object},
+			for (size_t n = 0; n < graph.nodes.size(); ++n)
+			{
+				const graph::NodeDesc& node = graph.nodes[n];
+				Json json = {{"kind", graph::toString(node.kind)}, {"object", node.object},
 					{"format", formatName(node.format)}, {"channels", channelCount(node.format)},
 					{"output", formatName(node.output == ChannelFormat::None ? node.format : node.output)},
-					{"audioInputs", Json::array()}, {"sideChainInputs", Json::array()},
-					{"eventInputs", Json::array()}});
+					{"audioInputs", Json::array()}, {"sideChainInputs", Json::array()}, {"eventInputs", Json::array()},
+					{"live", true}, {"reason", nullptr}};
+				if (liveness.is_array() && n < liveness.size() && liveness[n].is_object())
+				{
+					json["live"] = liveness[n].value("live", true);
+					json["reason"] = liveness[n].contains("reason") ? liveness[n].at("reason") : Json(nullptr);
+				}
+				nodes.push_back(std::move(json));
+			}
 			// Main inputs in ascending order, the order a node sums them in. A side-chain connection has its input's
 			// index in port, so it is listed apart from the audio as such, by input and source.
 			std::vector<std::vector<int>> inputs(graph.nodes.size());
@@ -8992,6 +9001,18 @@ namespace gnubase::engine
 						addInputs(id);
 				return json;
 			});
+		Json reasonValues = Json::array({nullptr});
+		for (const char* name : graph::liveReasonNames())
+			reasonValues.push_back(name);
+		const Json liveReasonSchema = {{"type", {"string", "null"}}, {"enum", std::move(reasonValues)}};
+		const Json graphNodeSchema = objectSchema(
+			{{"kind", stringSchema}, {"object", idSchema}, {"format", stringSchema}, {"channels", integerSchema},
+				{"output", stringSchema}, {"audioInputs", arraySchema(integerSchema)},
+				{"sideChainInputs",
+					arraySchema(objectSchema({{"input", integerSchema}, {"from", integerSchema}}, {"input", "from"}))},
+				{"eventInputs", arraySchema(integerSchema)}, {"live", booleanSchema}, {"reason", liveReasonSchema}},
+			{"kind", "object", "format", "channels", "output", "audioInputs", "sideChainInputs", "eventInputs", "live",
+				"reason"});
 		add(engine,
 			{"graph.get", 1,
 				"The project's audio processing graph: its nodes (busses, then channels in track order, then for each "
@@ -9004,9 +9025,27 @@ namespace gnubase::engine
 				"out, and a listenBus node that receives the listen nodes) with the nodes they receive audio and "
 				"events "
 				"from, the nodes a side-chain input receives from, listed apart by input, and the order they are "
-				"processed in. object is the bus, channel or slot id.",
-				objectSchema({}), {{"type", "object"}}, true},
-			[this](Project&, CommandContext&) { return graphToJson(graph::describe(m_snapshots.latest())); });
+				"processed in. object is the bus, channel or slot id. live says whether the node runs in the device's "
+				"block rather than ahead of it with anticipative processing (audio.prefetch); reason is null when it "
+				"runs ahead, else why it stays live: prefetchOff or inputMeter (the setting is off or meters measure "
+				"the input), inputBus, monitor, recordEnable, midiThru, midiPort, chordPads, headTracking, input "
+				"(another channel or bus plays into it), modulator, automatedSend, automatedDirectRoute, "
+				"automationWrite (a lane or the track or bus is in a write mode), postFaderInsert, splitInsert, "
+				"renderTap, externalEffect, externalInstrument, editorOpen, sideChainInput, midiRouted (MIDI from "
+				"another track), instrumentOutput, layer, listen, midiOutputPort, downstream (it receives from a node "
+				"in the device's block), noWork (nothing to process ahead and nothing ahead reads it), "
+				"notSupportedYet, "
+				"pluginSwitchOff and jump (reserved for the per-plugin switch and jump handling).",
+				objectSchema({}),
+				objectSchema({{"nodes", arraySchema(graphNodeSchema)}, {"order", arraySchema(integerSchema)}},
+					{"nodes", "order"}),
+				true},
+			[this](Project&, CommandContext&)
+			{
+				const RenderSnapshot& snapshot = m_snapshots.latest();
+				const graph::GraphDesc graph = graph::describe(snapshot);
+				return graphToJson(graph, m_graphLiveness ? m_graphLiveness(snapshot, graph) : Json());
+			});
 		Json saveJob = Jobs::schema();
 		saveJob["type"] = {"object", "null"};
 		addControl(engine,

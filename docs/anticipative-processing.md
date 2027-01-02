@@ -6,11 +6,12 @@ reference manual, pp. 1587–1592.
 
 What runs in real time today (#1866, #3209) differs from this note where that is simpler and safer: chains run ahead in
 the device's own blocks instead of larger ones, so the output is bit-identical to that without prefetching, and what
-isn't there in time is processed in the device's block. A chain holds a channel's or bus's whole strip that no live
-node reaches, and a chain that reads another chain's output waits until that chain has processed the frames. That needs
-no handshake for play and locate, and a node that was live runs ahead again at once, not only after a stop. A track
-whose automation is in a write mode isn't live yet, unlike below ("Two paths through one graph"). Larger blocks, which
-cost less per sample, are still to come and will need the rest of this note.
+isn't there in time is processed in the device's block. A chain holds a channel's or bus's whole strip that no live node
+reaches, and a chain that reads another chain's output waits until that chain has processed the frames. That needs no
+handshake for play and locate, and a node that was live runs ahead again at once, not only after a stop. A channel whose
+automation is in a write mode stays in the device's block, as below ("Two paths through one graph"), and `graph.get`
+reports for every node whether it is live and why. Larger blocks, which cost less per sample, are still to come and will
+need the rest of this note.
 
 ## Goal
 
@@ -117,7 +118,11 @@ The scheduler, not cooperation, makes the live path win. A prefetch task can tak
 ## Engine API
 
 - The user setting `audio.prefetch` (off, low, normal, high or extra), which applies while playing; `audio.get` has the level and its latency in `prefetch`.
-- `graph.get`: `live` per node, and the reason (input, monitored, record-enabled, plugin setting, editor open, automation writing, downstream).
+- `graph.get`: `live` per node, and the reason (prefetch off, input meter, input bus, monitor, record enable, MIDI
+  input, head tracking, input, modulator, automated send, direct route, automation writing, post-fader or split insert,
+  render tap, external effect or instrument, editor open, side-chain input, MIDI routing, instrument output, layer,
+  listen, MIDI output port, downstream, no work, not supported yet; `pluginSwitchOff` and `jump` are reserved for the
+  per-plugin switch and jump handling).
 - Plugin slots: `prefetch` (true by default), with the plugin slot milestone.
 
 ## Implementation steps

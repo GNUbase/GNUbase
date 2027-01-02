@@ -38,6 +38,11 @@ namespace gnubase::engine
 		class Store;
 	}
 
+	namespace graph
+	{
+		struct GraphDesc;
+	}
+
 	// The automation settings that are the user's, not the project's (automation.get and automation.set): they stay
 	// when a new project starts and are not saved with it. virginTerritory and the automation panel's Settings page
 	// (Project::automationSettings) are the project's. The write mode and fill options are the Operations page's (#122,
@@ -454,6 +459,11 @@ namespace gnubase::engine
 
 		rt::SnapshotPublisher<RenderSnapshot>& snapshots() { return m_snapshots; }
 
+		// What graph.get reports per node: whether it runs in the device's block and why (AudioEngine::graphLiveness).
+		void setGraphLiveness(std::function<Json(const RenderSnapshot&, const graph::GraphDesc&)> liveness)
+		{
+			m_graphLiveness = std::move(liveness);
+		}
 		// What the plugin.* commands report as a slot's status: the audio engine's (AudioEngine::slotStatus).
 		void setSlotStatus(std::function<std::string(ObjectId slot)> status) { m_slotStatus = std::move(status); }
 		// The plugins that couldn't be loaded, for plugin.problems: AudioEngine::pluginProblems.
@@ -1241,6 +1251,7 @@ namespace gnubase::engine
 		// The controller lanes' clipboard: controller.copy and controller.cut, and the notes range.copy and range.cut
 		// copy. Shared like m_clipboard, so that an edit can keep the one before it and put it back if it fails.
 		std::shared_ptr<const LaneClipboard> m_laneClipboard;
+		std::function<Json(const RenderSnapshot&, const graph::GraphDesc&)> m_graphLiveness;
 		std::function<std::string(ObjectId)> m_slotStatus;
 		std::function<Json()> m_pluginProblems;
 		// A plugin's name by its id, as the plugin manager knows it; empty for one it doesn't.

@@ -250,6 +250,8 @@ namespace gnubase::engine
 		midi::registerDrumMapAuditionCommand(*m_project, *this, *m_audio);
 		midi::registerDeviceCommands(*this);
 		midi::registerControllerNameCommands(*this);
+		m_project->setGraphLiveness([this](const RenderSnapshot& snapshot, const graph::GraphDesc& desc)
+			{ return m_audio->graphLiveness(snapshot, desc); });
 		m_project->setSlotStatus([this](ObjectId slot) { return m_audio->slotStatus(slot); });
 		m_project->setPluginProblems([this] { return m_audio->pluginProblems(); });
 		registerPluginPerformanceCommands(*m_project, *this, [this](ObjectId slot) { return m_audio->slotLoad(slot); });

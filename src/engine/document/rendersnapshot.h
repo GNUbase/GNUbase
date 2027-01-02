@@ -308,6 +308,8 @@ namespace gnubase::engine
 		bool cue = false; // a cue mix: output to its ports only, without the automatic ports and bus controls
 		// The strip parameters and direct routing switches its lanes play: read-enabled and with points (#2339).
 		std::vector<RenderAutomationLane> automation;
+		// The bus or one of its lanes is in a write mode (#3209): its chain stays in the device's block.
+		bool automationWrite = false;
 		std::vector<RenderSlot> slots; // top-level output busses: the inserts (#2911), as RenderChannel::slots
 		int cueSlot = 0;               // a cue mix's number, 1 to g_maxCueMixes, else 0
 	};
@@ -527,10 +529,12 @@ namespace gnubase::engine
 		std::vector<RenderExpression> expressions;    // the notes' points that lie within them, sorted by position
 		std::vector<RenderPart> midiParts;            // sorted by start
 		std::vector<RenderAutomationLane> automation; // in the order of the lanes' ids
-		std::vector<RenderSlot> slots;                // from top to bottom
-		ChannelSections sections;                     // the strip's sections before the fader
-		std::vector<RenderSend> sends;                // those with a destination, by number
-		std::vector<RenderCueSend> cueSends;          // those whose cue mix exists, by slot
+		// The track or one of its lanes is in a write mode (#3209): its chain stays in the device's block.
+		bool automationWrite = false;
+		std::vector<RenderSlot> slots;       // from top to bottom
+		ChannelSections sections;            // the strip's sections before the fader
+		std::vector<RenderSend> sends;       // those with a destination, by number
+		std::vector<RenderCueSend> cueSends; // those whose cue mix exists, by slot
 		// The media files a sampler (#180) or a drum machine (#182) plays, by slot: the sampler's one, the drum
 		// machine's pads; empty for none.
 		std::vector<std::string> samples;

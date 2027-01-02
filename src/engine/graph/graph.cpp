@@ -569,6 +569,96 @@ namespace gnubase::engine::graph
 		return "low";
 	}
 
+	const char* toString(LiveReason reason)
+	{
+		switch (reason)
+		{
+		case LiveReason::None:
+			return "none";
+		case LiveReason::PrefetchOff:
+			return "prefetchOff";
+		case LiveReason::InputMeter:
+			return "inputMeter";
+		case LiveReason::InputBus:
+			return "inputBus";
+		case LiveReason::Monitor:
+			return "monitor";
+		case LiveReason::RecordEnable:
+			return "recordEnable";
+		case LiveReason::MidiThru:
+			return "midiThru";
+		case LiveReason::MidiPort:
+			return "midiPort";
+		case LiveReason::ChordPads:
+			return "chordPads";
+		case LiveReason::HeadTracking:
+			return "headTracking";
+		case LiveReason::Input:
+			return "input";
+		case LiveReason::Modulator:
+			return "modulator";
+		case LiveReason::AutomatedSend:
+			return "automatedSend";
+		case LiveReason::AutomatedDirectRoute:
+			return "automatedDirectRoute";
+		case LiveReason::AutomationWrite:
+			return "automationWrite";
+		case LiveReason::PostFaderInsert:
+			return "postFaderInsert";
+		case LiveReason::SplitInsert:
+			return "splitInsert";
+		case LiveReason::RenderTap:
+			return "renderTap";
+		case LiveReason::ExternalEffect:
+			return "externalEffect";
+		case LiveReason::ExternalInstrument:
+			return "externalInstrument";
+		case LiveReason::EditorOpen:
+			return "editorOpen";
+		case LiveReason::SideChainInput:
+			return "sideChainInput";
+		case LiveReason::MidiRouted:
+			return "midiRouted";
+		case LiveReason::InstrumentOutput:
+			return "instrumentOutput";
+		case LiveReason::Layer:
+			return "layer";
+		case LiveReason::Listen:
+			return "listen";
+		case LiveReason::MidiOutputPort:
+			return "midiOutputPort";
+		case LiveReason::Downstream:
+			return "downstream";
+		case LiveReason::NoWork:
+			return "noWork";
+		case LiveReason::NotSupportedYet:
+			return "notSupportedYet";
+		case LiveReason::PluginSwitchOff:
+			return "pluginSwitchOff";
+		case LiveReason::Jump:
+			return "jump";
+		}
+		return "none";
+	}
+
+	std::vector<const char*> liveReasonNames()
+	{
+		constexpr std::array<LiveReason, 31> reasons = {LiveReason::PrefetchOff, LiveReason::InputMeter,
+			LiveReason::InputBus, LiveReason::Monitor, LiveReason::RecordEnable, LiveReason::MidiThru,
+			LiveReason::MidiPort, LiveReason::ChordPads, LiveReason::HeadTracking, LiveReason::Input,
+			LiveReason::Modulator, LiveReason::AutomatedSend, LiveReason::AutomatedDirectRoute,
+			LiveReason::AutomationWrite, LiveReason::PostFaderInsert, LiveReason::SplitInsert, LiveReason::RenderTap,
+			LiveReason::ExternalEffect, LiveReason::ExternalInstrument, LiveReason::EditorOpen,
+			LiveReason::SideChainInput, LiveReason::MidiRouted, LiveReason::InstrumentOutput, LiveReason::Layer,
+			LiveReason::Listen, LiveReason::MidiOutputPort, LiveReason::Downstream, LiveReason::NoWork,
+			LiveReason::NotSupportedYet, LiveReason::PluginSwitchOff, LiveReason::Jump};
+		std::vector<const char*> names;
+		names.reserve(reasons.size());
+		for (const LiveReason reason : reasons)
+			names.push_back(toString(reason));
+		return names;
+	}
+
 	PrefetchDesc prefetchFor(PrefetchLevel level, double sampleRate)
 	{
 		constexpr std::array<uint32_t, 4> blocks = {2, 4, 8, 16};

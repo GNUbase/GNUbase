@@ -12,6 +12,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -55,25 +56,45 @@ namespace gnubase::engine
 
 		// Whether a channel's own settings let it, its strip and its sends run ahead of the device: no input that is
 		// heard, no MIDI input from a device, no channel or output bus that plays into it, which its clips are lined
-		// up with, no modulator, whose sources may be live, no automation of its sends or direct routes, no drum sound
-		// that plays to a MIDI output port, whose events the audio thread reads after the graph, and no decoder that
-		// follows the head.
-		bool runsAhead(const RenderChannel& channel)
+		// up with, no modulator, whose sources may be live, no automation in a write mode or of its sends or direct
+		// routes, no drum sound that plays to a MIDI output port, whose events the audio thread reads after the
+		// graph, and no decoder that follows the head. Returns None when they let it, else the reason it stays live.
+		graph::LiveReason channelLiveReason(const RenderChannel& channel)
 		{
 			const bool chainable = channel.type == TrackType::Audio || channel.type == TrackType::Instrument ||
 				channel.type == TrackType::Group || channel.type == TrackType::Effect ||
 				channel.type == TrackType::Folder;
-			return chainable && channel.format != ChannelFormat::None && !channel.monitor && !channel.recordEnable &&
-				!channel.midiThru && channel.midiPort == 0 && !channel.padThru && !followsHead(channel) &&
-				channel.inputMix.kind == RenderTarget::Kind::None && channel.modulators.empty() &&
-				std::none_of(channel.soundOutputs.begin(), channel.soundOutputs.end(),
-					[](const std::string& output) { return isPortSoundOutput(output); }) &&
-				std::none_of(channel.automation.begin(), channel.automation.end(),
-					[](const RenderAutomationLane& lane)
-					{
-						return isSendAutomation(lane.target.type) ||
-							lane.target.type == AutomationTargetType::DirectRoute;
-					});
+			if (!chainable || channel.format == ChannelFormat::None)
+				return graph::LiveReason::NotSupportedYet;
+			if (channel.monitor)
+				return graph::LiveReason::Monitor;
+			if (channel.recordEnable)
+				return graph::LiveReason::RecordEnable;
+			if (channel.midiThru)
+				return graph::LiveReason::MidiThru;
+			if (channel.midiPort != 0)
+				return graph::LiveReason::MidiPort;
+			if (channel.padThru)
+				return graph::LiveReason::ChordPads;
+			if (followsHead(channel))
+				return graph::LiveReason::HeadTracking;
+			if (channel.inputMix.kind != RenderTarget::Kind::None)
+				return graph::LiveReason::Input;
+			if (!channel.modulators.empty())
+				return graph::LiveReason::Modulator;
+			if (std::any_of(channel.soundOutputs.begin(), channel.soundOutputs.end(),
+					[](const std::string& output) { return isPortSoundOutput(output); }))
+				return graph::LiveReason::MidiOutputPort;
+			for (const RenderAutomationLane& lane : channel.automation)
+			{
+				if (isSendAutomation(lane.target.type))
+					return graph::LiveReason::AutomatedSend;
+				if (lane.target.type == AutomationTargetType::DirectRoute)
+					return graph::LiveReason::AutomatedDirectRoute;
+			}
+			if (channel.automationWrite)
+				return graph::LiveReason::AutomationWrite;
+			return graph::LiveReason::None;
 		}
 
 		// Publishes a chain's meters when its blocks play (#3209).
@@ -146,6 +167,8 @@ namespace gnubase::engine
 		{
 			ObjectId key = 0; // channel or bus id, 0 for the click
 			std::vector<int> nodes;
+			// Nodes that stay live with the unit but are not its chain nodes: a channel's post-fader slots.
+			std::vector<int> extraNodes;
 			int mainNode = -1;
 			bool isChannel = false;
 			bool instrument = false;
@@ -154,9 +177,504 @@ namespace gnubase::engine
 			bool eligible = false;
 			bool queued = false;
 			bool blocked = false;
+			bool buildable = true; // false when no chain may be built for it, as after a split insert
 			bool ahead = false;
-			std::set<int> deps; // units whose outputs it reads
+			graph::LiveReason reason = graph::LiveReason::None; // why it is not ahead
+			std::set<int> deps;                                 // units whose outputs it reads
 		};
+
+		struct NodeState
+		{
+			bool live = true;
+			graph::LiveReason reason = graph::LiveReason::NotSupportedYet;
+		};
+
+		// What a graph's nodes run in, the units that may run ahead and their dependencies (#3209). Shared by
+		// attachPrefetch and graphLiveness, so graph.get tells what the engine does.
+		struct Analysis
+		{
+			std::vector<Unit> units;
+			std::vector<int> nodeUnit;
+			std::vector<std::set<int>> boundary;
+			std::vector<ObjectId> destination;
+			std::vector<int> destinationPort;
+			std::vector<uint64_t> identities;
+			std::vector<NodeState> nodes;
+		};
+
+		// Why an event connection between two nodes keeps a unit in the device's block.
+		graph::LiveReason eventReason(const graph::Connection& connection, const graph::GraphDesc& desc,
+			const std::map<ObjectId, const RenderChannel*>& channels)
+		{
+			const graph::NodeDesc& from = desc.nodes[static_cast<size_t>(connection.from)];
+			const graph::NodeDesc& to = desc.nodes[static_cast<size_t>(connection.to)];
+			const auto is = [](graph::NodeKind kind, graph::NodeKind one, graph::NodeKind two)
+			{ return kind == one || kind == two; };
+			if (is(from.kind, graph::NodeKind::MidiSend, graph::NodeKind::SoundOutput) ||
+				is(to.kind, graph::NodeKind::MidiSend, graph::NodeKind::SoundOutput))
+				return graph::LiveReason::MidiRouted;
+			if (from.kind == graph::NodeKind::LayerInput || to.kind == graph::NodeKind::LayerInput)
+				return graph::LiveReason::Layer;
+			if (from.kind == graph::NodeKind::Listen || to.kind == graph::NodeKind::Listen)
+				return graph::LiveReason::Listen;
+			const auto channel = [&channels](const graph::NodeDesc& node) -> const RenderChannel*
+			{
+				if (node.kind != graph::NodeKind::Channel && node.kind != graph::NodeKind::ChannelSource)
+					return nullptr;
+				const auto found = channels.find(node.object);
+				return found != channels.end() ? found->second : nullptr;
+			};
+			if (const RenderChannel* fromChannel = channel(from);
+				fromChannel != nullptr && fromChannel->type == TrackType::Midi)
+				return graph::LiveReason::MidiRouted;
+			if (const RenderChannel* toChannel = channel(to); toChannel != nullptr && toChannel->outputOf >= 0)
+				return graph::LiveReason::InstrumentOutput;
+			return graph::LiveReason::NotSupportedYet;
+		}
+
+		Analysis analyzePrefetch(const RenderSnapshot& snapshot, const graph::GraphDesc& desc, bool on,
+			const std::set<uint64_t>& editors, const std::set<ObjectId>& renderTaps, const graph::Processor* metronome,
+			graph::LiveReason global, const std::set<ObjectId>& queued, bool processorsAttached,
+			const std::function<bool(const std::string&)>& externalEffect,
+			const std::function<bool(const std::string&)>& externalInstrument,
+			const metronome::MetronomeSettings& click)
+		{
+			Analysis analysis;
+			// The nodes each channel, bus or the click plays into the graph, before dependencies are resolved.
+			std::map<ObjectId, int> slotNodes;
+			std::map<ObjectId, int> channelSources;
+			std::map<ObjectId, int> clipPlayers;
+			std::map<ObjectId, int> busSources;
+			std::map<ObjectId, int> busFaders;
+			std::map<ObjectId, std::vector<int>> sendNodes;
+			std::map<ObjectId, std::vector<int>> cueSendNodes;
+			int clickNode = -1;
+			for (size_t n = 0; n < desc.nodes.size(); ++n)
+			{
+				const graph::NodeDesc& node = desc.nodes[n];
+				switch (node.kind)
+				{
+				case graph::NodeKind::PluginSlot:
+					slotNodes[node.object] = static_cast<int>(n);
+					break;
+				case graph::NodeKind::ChannelSource:
+					channelSources[node.object] = static_cast<int>(n);
+					break;
+				case graph::NodeKind::ClipPlayer:
+					clipPlayers[node.object] = static_cast<int>(n);
+					break;
+				case graph::NodeKind::BusSource:
+					busSources[node.object] = static_cast<int>(n);
+					break;
+				case graph::NodeKind::BusFader:
+					busFaders[node.object] = static_cast<int>(n);
+					break;
+				case graph::NodeKind::Send:
+					sendNodes[node.object].push_back(static_cast<int>(n));
+					break;
+				case graph::NodeKind::CueSend:
+					cueSendNodes[node.object].push_back(static_cast<int>(n));
+					break;
+				case graph::NodeKind::Builtin:
+					if (node.processor != nullptr && node.processor.get() == metronome)
+						clickNode = static_cast<int>(n);
+					break;
+				default:
+					break;
+				}
+			}
+			std::map<ObjectId, const RenderChannel*> channelById;
+			for (const RenderChannel& channel : snapshot.channels)
+				channelById[channel.id] = &channel;
+			std::map<ObjectId, const RenderBus*> busById;
+			for (const RenderBus& bus : snapshot.busses)
+				busById[bus.id] = &bus;
+			// Each node's stable identity among its kind and object, for the rings of extra outputs across graphs.
+			std::map<std::pair<graph::NodeKind, ObjectId>, uint32_t> ordinals;
+			analysis.identities.assign(desc.nodes.size(), 0);
+			for (size_t n = 0; n < desc.nodes.size(); ++n)
+			{
+				const graph::NodeDesc& node = desc.nodes[n];
+				uint64_t identity = node.identity;
+				if (identity == graph::g_autoIdentity)
+					identity = ordinals.try_emplace({node.kind, node.object}, 0).first->second++;
+				analysis.identities[n] = identity;
+			}
+
+			std::vector<Unit>& units = analysis.units;
+			for (size_t i = 0; i < snapshot.channels.size(); ++i)
+			{
+				const RenderChannel& channel = snapshot.channels[i];
+				if (channel.type != TrackType::Audio && channel.type != TrackType::Instrument &&
+					channel.type != TrackType::Group && channel.type != TrackType::Effect &&
+					channel.type != TrackType::Folder)
+					continue;
+				if (channel.format == ChannelFormat::None)
+					continue;
+				Unit unit;
+				unit.key = channel.id;
+				unit.isChannel = true;
+				unit.instrument = channel.type == TrackType::Instrument;
+				if (const auto player = clipPlayers.find(channel.id); player != clipPlayers.end())
+					unit.nodes.push_back(player->second);
+				if (const auto source = channelSources.find(channel.id); source != channelSources.end())
+					unit.nodes.push_back(source->second);
+				bool split = false;
+				bool plugins = false;
+				for (const RenderSlot& slot : channel.slots)
+				{
+					const auto node = slotNodes.find(slot.id);
+					if (!slot.preFader)
+					{
+						unit.postFader = true;
+						if (node != slotNodes.end())
+							unit.extraNodes.push_back(node->second);
+						continue;
+					}
+					if (node == slotNodes.end())
+						continue;
+					unit.nodes.push_back(node->second);
+					split = split || splitOutput(slot);
+					plugins = plugins ||
+						(processorsAttached ? desc.nodes[static_cast<size_t>(node->second)].processor != nullptr
+											: !slot.plugin.empty());
+				}
+				const int channelNode = static_cast<int>(snapshot.busses.size() + i);
+				const bool validNode = channelNode >= 0 && channelNode < static_cast<int>(desc.nodes.size());
+				if (validNode)
+				{
+					unit.nodes.push_back(channelNode);
+					unit.mainNode = channelNode;
+				}
+				if (const auto sends = sendNodes.find(channel.id); sends != sendNodes.end())
+					unit.nodes.insert(unit.nodes.end(), sends->second.begin(), sends->second.end());
+				if (const auto cues = cueSendNodes.find(channel.id); cues != cueSendNodes.end())
+					unit.nodes.insert(unit.nodes.end(), cues->second.begin(), cues->second.end());
+				const bool hasInstrument =
+					unit.instrument && (channel.instrumentSlot.has_value() || !channel.instrument.empty());
+				unit.gain = plugins || hasInstrument;
+				unit.buildable = validNode && !split;
+				unit.queued = unit.buildable && queued.count(channel.id) != 0;
+				graph::LiveReason why = global != graph::LiveReason::None ? global : channelLiveReason(channel);
+				if (why == graph::LiveReason::None && split)
+					why = graph::LiveReason::SplitInsert;
+				if (why == graph::LiveReason::None && unit.postFader)
+					why = graph::LiveReason::PostFaderInsert;
+				if (why == graph::LiveReason::None && !validNode)
+					why = graph::LiveReason::NotSupportedYet;
+				if (why == graph::LiveReason::None && renderTaps.count(channel.id) != 0)
+					why = graph::LiveReason::RenderTap;
+				if (why == graph::LiveReason::None && switchesDirectRoutes(channel))
+					why = graph::LiveReason::AutomatedDirectRoute;
+				for (const RenderSlot& slot : channel.slots)
+					if (slot.preFader && slotNodes.count(slot.id) != 0)
+					{
+						if (why == graph::LiveReason::None && externalEffect(slot.plugin))
+							why = graph::LiveReason::ExternalEffect;
+						if (why == graph::LiveReason::None && editors.count(slot.id) != 0)
+							why = graph::LiveReason::EditorOpen;
+					}
+				if (unit.instrument && channel.instrumentSlot)
+				{
+					if (why == graph::LiveReason::None && externalEffect(channel.instrumentSlot->plugin))
+						why = graph::LiveReason::ExternalEffect;
+					if (why == graph::LiveReason::None && externalInstrument(channel.instrumentSlot->plugin))
+						why = graph::LiveReason::ExternalInstrument;
+					if (why == graph::LiveReason::None && editors.count(channel.instrumentSlot->id) != 0)
+						why = graph::LiveReason::EditorOpen;
+				}
+				unit.eligible = on && why == graph::LiveReason::None;
+				unit.reason = why;
+				units.push_back(std::move(unit));
+			}
+			for (size_t b = 0; b < snapshot.busses.size(); ++b)
+			{
+				const RenderBus& bus = snapshot.busses[b];
+				if (bus.direction != BusDirection::Output)
+					continue;
+				Unit unit;
+				unit.key = bus.id;
+				if (const auto source = busSources.find(bus.id); source != busSources.end())
+					unit.nodes.push_back(source->second);
+				bool split = false;
+				bool gain = false;
+				for (const RenderSlot& slot : bus.slots)
+				{
+					const auto node = slotNodes.find(slot.id);
+					if (node == slotNodes.end())
+						continue;
+					unit.nodes.push_back(node->second);
+					split = split || splitOutput(slot);
+					gain = gain ||
+						(processorsAttached ? desc.nodes[static_cast<size_t>(node->second)].processor != nullptr
+											: !slot.plugin.empty());
+				}
+				if (const auto fader = busFaders.find(bus.id); fader != busFaders.end())
+					unit.nodes.push_back(fader->second);
+				const int busNode = static_cast<int>(b);
+				const bool validNode = busNode >= 0 && busNode < static_cast<int>(desc.nodes.size());
+				if (validNode)
+				{
+					unit.nodes.push_back(busNode);
+					unit.mainNode = busNode;
+				}
+				unit.gain = gain;
+				unit.buildable = validNode && !split;
+				unit.queued = unit.buildable && queued.count(bus.id) != 0;
+				graph::LiveReason why = global;
+				if (why == graph::LiveReason::None && renderTaps.count(bus.id) != 0)
+					why = graph::LiveReason::RenderTap;
+				if (why == graph::LiveReason::None && automatesDirectRoutes(bus.automation))
+					why = graph::LiveReason::AutomatedDirectRoute;
+				if (why == graph::LiveReason::None && bus.automationWrite)
+					why = graph::LiveReason::AutomationWrite;
+				if (why == graph::LiveReason::None && split)
+					why = graph::LiveReason::SplitInsert;
+				if (why == graph::LiveReason::None && !validNode)
+					why = graph::LiveReason::NotSupportedYet;
+				for (const RenderSlot& slot : bus.slots)
+				{
+					if (why == graph::LiveReason::None && externalEffect(slot.plugin))
+						why = graph::LiveReason::ExternalEffect;
+					if (why == graph::LiveReason::None && editors.count(slot.id) != 0)
+						why = graph::LiveReason::EditorOpen;
+				}
+				unit.eligible = on && why == graph::LiveReason::None;
+				unit.reason = why;
+				units.push_back(std::move(unit));
+			}
+			if (clickNode >= 0)
+			{
+				Unit unit;
+				unit.key = 0;
+				unit.nodes.push_back(clickNode);
+				unit.mainNode = clickNode;
+				// The audio thread reads the click's events for a port after the graph (sendToPorts).
+				graph::LiveReason why = global;
+				if (why == graph::LiveReason::None && click.midi && !click.port.empty())
+					why = graph::LiveReason::MidiOutputPort;
+				unit.eligible = on && why == graph::LiveReason::None;
+				unit.reason = why;
+				unit.queued = queued.count(0) != 0;
+				units.push_back(std::move(unit));
+			}
+
+			analysis.nodeUnit.assign(desc.nodes.size(), -1);
+			for (size_t u = 0; u < units.size(); ++u)
+			{
+				Unit& unit = units[u];
+				std::sort(unit.nodes.begin(), unit.nodes.end());
+				unit.nodes.erase(std::unique(unit.nodes.begin(), unit.nodes.end()), unit.nodes.end());
+				std::sort(unit.extraNodes.begin(), unit.extraNodes.end());
+				unit.extraNodes.erase(
+					std::unique(unit.extraNodes.begin(), unit.extraNodes.end()), unit.extraNodes.end());
+				if (!unit.buildable)
+					continue;
+				for (const int node : unit.nodes)
+					if (node >= 0 && node < static_cast<int>(analysis.nodeUnit.size()))
+						analysis.nodeUnit[static_cast<size_t>(node)] = static_cast<int>(u);
+			}
+			const auto unitOf = [&analysis](int node)
+			{
+				return node >= 0 && node < static_cast<int>(analysis.nodeUnit.size())
+					? analysis.nodeUnit[static_cast<size_t>(node)]
+					: -1;
+			};
+			analysis.boundary.resize(units.size());
+			analysis.destination.assign(desc.nodes.size(), 0);
+			analysis.destinationPort.assign(desc.nodes.size(), -1);
+			const auto block = [&units](int u, graph::LiveReason reason)
+			{
+				if (u < 0 || u >= static_cast<int>(units.size()))
+					return;
+				Unit& unit = units[static_cast<size_t>(u)];
+				unit.blocked = true;
+				if (unit.reason == graph::LiveReason::None)
+					unit.reason = reason;
+			};
+			for (const graph::Connection& connection : desc.audio)
+			{
+				const int from = unitOf(connection.from);
+				const int to = unitOf(connection.to);
+				if (from >= 0 && to != from)
+					analysis.boundary[static_cast<size_t>(from)].insert(connection.from);
+				if (from >= 0 && connection.to >= 0 && connection.to < static_cast<int>(desc.nodes.size()))
+				{
+					analysis.destination[static_cast<size_t>(connection.from)] =
+						desc.nodes[static_cast<size_t>(connection.to)].object;
+					analysis.destinationPort[static_cast<size_t>(connection.from)] = connection.port;
+				}
+				if (to < 0 || from == to || connection.liveInput)
+					continue;
+				if (connection.port >= 0)
+				{
+					block(to, graph::LiveReason::SideChainInput);
+					continue;
+				}
+				if (from < 0)
+				{
+					block(to, graph::LiveReason::Downstream); // audio from a live node
+					continue;
+				}
+				units[static_cast<size_t>(to)].deps.insert(from);
+			}
+			for (const graph::Connection& connection : desc.events)
+			{
+				const int from = unitOf(connection.from);
+				const int to = unitOf(connection.to);
+				if (from < 0 && to < 0)
+					continue;
+				const graph::LiveReason reason = eventReason(connection, desc, channelById);
+				if (from >= 0 && from != to)
+					block(from, reason);
+				if (to >= 0 && to != from)
+					block(to, reason);
+			}
+			// A unit can run ahead when it is eligible, nothing live feeds it, and every unit it reads can run ahead.
+			std::vector<bool> can(units.size(), false);
+			for (size_t u = 0; u < units.size(); ++u)
+				can[u] = units[u].eligible && !units[u].blocked;
+			for (bool changed = true; changed;)
+			{
+				changed = false;
+				for (size_t u = 0; u < units.size(); ++u)
+				{
+					if (!can[u])
+						continue;
+					for (const int dep : units[u].deps)
+						if (dep < 0 || dep >= static_cast<int>(can.size()) || !can[static_cast<size_t>(dep)])
+						{
+							can[u] = false;
+							if (units[u].reason == graph::LiveReason::None)
+								units[u].reason = graph::LiveReason::Downstream;
+							changed = true;
+							break;
+						}
+				}
+			}
+			// Only units with something to process start running ahead; the units that feed them run ahead with them.
+			std::vector<bool> needed(units.size(), false);
+			std::vector<int> pending;
+			for (size_t u = 0; u < units.size(); ++u)
+				if (can[u] && units[u].gain)
+				{
+					needed[u] = true;
+					pending.push_back(static_cast<int>(u));
+				}
+			while (!pending.empty())
+			{
+				const int u = pending.back();
+				pending.pop_back();
+				for (const int dep : units[static_cast<size_t>(u)].deps)
+					if (dep >= 0 && dep < static_cast<int>(can.size()) && can[static_cast<size_t>(dep)] &&
+						!needed[static_cast<size_t>(dep)])
+					{
+						needed[static_cast<size_t>(dep)] = true;
+						pending.push_back(dep);
+					}
+			}
+			for (size_t u = 0; u < units.size(); ++u)
+			{
+				Unit& unit = units[u];
+				unit.ahead = unit.buildable && can[u] && needed[u];
+				if (!unit.ahead && unit.reason == graph::LiveReason::None)
+					unit.reason = can[u] ? graph::LiveReason::NoWork : graph::LiveReason::Downstream;
+			}
+			// Every node's state: in a unit that is ahead, prefetched; else in the device's block with the unit's
+			// reason. Nodes that no chain covers keep their own reason.
+			analysis.nodes.assign(desc.nodes.size(),
+				NodeState{true, global != graph::LiveReason::None ? global : graph::LiveReason::NotSupportedYet});
+			std::vector<bool> assigned(desc.nodes.size(), false);
+			for (const Unit& unit : units)
+			{
+				const graph::LiveReason reason = unit.ahead  ? graph::LiveReason::None
+					: unit.reason == graph::LiveReason::None ? graph::LiveReason::Downstream
+															 : unit.reason;
+				for (const std::vector<int>* list : {&unit.nodes, &unit.extraNodes})
+					for (const int node : *list)
+						if (node >= 0 && node < static_cast<int>(analysis.nodes.size()))
+						{
+							analysis.nodes[static_cast<size_t>(node)] = NodeState{!unit.ahead, reason};
+							assigned[static_cast<size_t>(node)] = true;
+						}
+			}
+			const auto channelReason = [&channelById](ObjectId id)
+			{
+				const auto found = channelById.find(id);
+				if (found == channelById.end())
+					return graph::LiveReason::NotSupportedYet;
+				const graph::LiveReason why = channelLiveReason(*found->second);
+				return why != graph::LiveReason::None ? why : graph::LiveReason::NotSupportedYet;
+			};
+			const auto slotReason = [&snapshot, &channelReason](ObjectId slot)
+			{
+				for (const RenderChannel& channel : snapshot.channels)
+					for (const RenderSlot& each : channel.slots)
+						if (each.id == slot)
+							return channelReason(channel.id);
+				for (const RenderBus& bus : snapshot.busses)
+					for (const RenderSlot& each : bus.slots)
+						if (each.id == slot)
+							return bus.direction == BusDirection::Input ? graph::LiveReason::InputBus
+																		: graph::LiveReason::NotSupportedYet;
+				return graph::LiveReason::NotSupportedYet;
+			};
+			for (size_t n = 0; n < desc.nodes.size(); ++n)
+			{
+				if (assigned[n])
+					continue;
+				const graph::NodeDesc& node = desc.nodes[n];
+				if (global != graph::LiveReason::None)
+				{
+					analysis.nodes[n] = NodeState{true, global};
+					continue;
+				}
+				graph::LiveReason reason = graph::LiveReason::NotSupportedYet;
+				switch (node.kind)
+				{
+				case graph::NodeKind::InputBus:
+					reason = graph::LiveReason::InputBus;
+					break;
+				case graph::NodeKind::OutputBus:
+				case graph::NodeKind::BusSource:
+				case graph::NodeKind::BusFader:
+					if (const auto bus = busById.find(node.object);
+						bus != busById.end() && bus->second->direction == BusDirection::Input)
+						reason = graph::LiveReason::InputBus;
+					break;
+				case graph::NodeKind::Channel:
+				case graph::NodeKind::ChannelSource:
+				case graph::NodeKind::ClipPlayer:
+				case graph::NodeKind::Send:
+				case graph::NodeKind::CueSend:
+					reason = channelReason(node.object);
+					break;
+				case graph::NodeKind::PluginSlot:
+					reason = slotReason(node.object);
+					break;
+				case graph::NodeKind::MidiSend:
+				case graph::NodeKind::SoundOutput:
+					reason = graph::LiveReason::MidiRouted;
+					break;
+				case graph::NodeKind::LayerInput:
+					reason = graph::LiveReason::Layer;
+					break;
+				case graph::NodeKind::Listen:
+				case graph::NodeKind::ListenBus:
+					reason = graph::LiveReason::Listen;
+					break;
+				case graph::NodeKind::DirectRoute:
+					reason = graph::LiveReason::AutomatedDirectRoute;
+					break;
+				case graph::NodeKind::VcaMeter:
+				case graph::NodeKind::ClickBus:
+				case graph::NodeKind::Builtin:
+					break;
+				}
+				analysis.nodes[n] = NodeState{true, reason};
+			}
+			return analysis;
+		}
 	}
 
 	std::optional<graph::PrefetchLevel> AudioEngine::prefetchLevel() const
@@ -225,8 +743,12 @@ namespace gnubase::engine
 		std::map<ObjectId, KeptChain> chains;
 		std::map<ObjectId, Playback::ReadAhead> readers;
 		m_prefetchedChannels = 0;
+		const std::optional<graph::PrefetchLevel> level = prefetchLevel();
 		// The input meter measures in the source node, which would show ahead of what is heard.
-		const bool on = prefetchLevel().has_value() && m_meterPosition != MeterPosition::Input;
+		const bool on = level.has_value() && m_meterPosition != MeterPosition::Input;
+		const graph::LiveReason global = !level.has_value() ? graph::LiveReason::PrefetchOff
+			: m_meterPosition == MeterPosition::Input       ? graph::LiveReason::InputMeter
+															: graph::LiveReason::None;
 		m_prefetchEditors = on && m_slots ? m_slots->openEditors() : std::set<uint64_t>();
 		if (!on && queued.empty())
 		{
@@ -234,271 +756,22 @@ namespace gnubase::engine
 			m_playback.setReadAhead({});
 			return;
 		}
-
-		// The nodes each channel, bus or the click plays into the graph, before dependencies are resolved.
-		std::map<ObjectId, int> slotNodes;
-		std::map<ObjectId, int> channelSources;
-		std::map<ObjectId, int> clipPlayers;
-		std::map<ObjectId, int> busSources;
-		std::map<ObjectId, int> busFaders;
-		std::map<ObjectId, std::vector<int>> sendNodes;
-		std::map<ObjectId, std::vector<int>> cueSendNodes;
-		int clickNode = -1;
-		for (size_t n = 0; n < desc.nodes.size(); ++n)
-		{
-			const graph::NodeDesc& node = desc.nodes[n];
-			switch (node.kind)
-			{
-			case graph::NodeKind::PluginSlot:
-				slotNodes[node.object] = static_cast<int>(n);
-				break;
-			case graph::NodeKind::ChannelSource:
-				channelSources[node.object] = static_cast<int>(n);
-				break;
-			case graph::NodeKind::ClipPlayer:
-				clipPlayers[node.object] = static_cast<int>(n);
-				break;
-			case graph::NodeKind::BusSource:
-				busSources[node.object] = static_cast<int>(n);
-				break;
-			case graph::NodeKind::BusFader:
-				busFaders[node.object] = static_cast<int>(n);
-				break;
-			case graph::NodeKind::Send:
-				sendNodes[node.object].push_back(static_cast<int>(n));
-				break;
-			case graph::NodeKind::CueSend:
-				cueSendNodes[node.object].push_back(static_cast<int>(n));
-				break;
-			case graph::NodeKind::Builtin:
-				if (node.processor != nullptr && node.processor.get() == m_metronome.get())
-					clickNode = static_cast<int>(n);
-				break;
-			default:
-				break;
-			}
-		}
-		// Each node's stable identity among its kind and object, for the rings of extra outputs across graphs.
-		std::map<std::pair<graph::NodeKind, ObjectId>, uint32_t> ordinals;
-		std::vector<uint64_t> identities(desc.nodes.size(), 0);
-		for (size_t n = 0; n < desc.nodes.size(); ++n)
-		{
-			const graph::NodeDesc& node = desc.nodes[n];
-			uint64_t identity = node.identity;
-			if (identity == graph::g_autoIdentity)
-				identity = ordinals.try_emplace({node.kind, node.object}, 0).first->second++;
-			identities[n] = identity;
-		}
-
-		std::vector<Unit> units;
-		for (size_t i = 0; i < snapshot.channels.size(); ++i)
-		{
-			const RenderChannel& channel = snapshot.channels[i];
-			if (channel.type != TrackType::Audio && channel.type != TrackType::Instrument &&
-				channel.type != TrackType::Group && channel.type != TrackType::Effect &&
-				channel.type != TrackType::Folder)
-				continue;
-			if (channel.format == ChannelFormat::None)
-				continue;
-			Unit unit;
-			unit.key = channel.id;
-			unit.isChannel = true;
-			unit.instrument = channel.type == TrackType::Instrument;
-			if (const auto player = clipPlayers.find(channel.id); player != clipPlayers.end())
-				unit.nodes.push_back(player->second);
-			if (const auto source = channelSources.find(channel.id); source != channelSources.end())
-				unit.nodes.push_back(source->second);
-			bool split = false;
-			bool plugins = false;
-			for (const RenderSlot& slot : channel.slots)
-			{
-				if (!slot.preFader)
-				{
-					unit.postFader = true;
-					continue;
-				}
-				const auto node = slotNodes.find(slot.id);
-				if (node == slotNodes.end())
-					continue;
-				unit.nodes.push_back(node->second);
-				split = split || splitOutput(slot);
-				plugins = plugins || desc.nodes[static_cast<size_t>(node->second)].processor != nullptr;
-			}
-			if (split)
-				continue;
-			const int channelNode = static_cast<int>(snapshot.busses.size() + i);
-			if (channelNode < 0 || channelNode >= static_cast<int>(desc.nodes.size()))
-				continue;
-			unit.nodes.push_back(channelNode);
-			unit.mainNode = channelNode;
-			if (const auto sends = sendNodes.find(channel.id); sends != sendNodes.end())
-				unit.nodes.insert(unit.nodes.end(), sends->second.begin(), sends->second.end());
-			if (const auto cues = cueSendNodes.find(channel.id); cues != cueSendNodes.end())
-				unit.nodes.insert(unit.nodes.end(), cues->second.begin(), cues->second.end());
-			const bool hasInstrument =
-				unit.instrument && (channel.instrumentSlot.has_value() || !channel.instrument.empty());
-			unit.gain = plugins || hasInstrument;
-			bool eligible = on && runsAhead(channel) && m_renderTaps.count(channel.id) == 0 && !unit.postFader &&
-				!switchesDirectRoutes(channel);
-			for (const RenderSlot& slot : channel.slots)
-				if (slot.preFader)
-					eligible =
-						eligible && externalSetup(slot.plugin) == nullptr && m_prefetchEditors.count(slot.id) == 0;
-			if (unit.instrument && channel.instrumentSlot)
-				eligible = eligible && externalSetup(channel.instrumentSlot->plugin) == nullptr &&
-					externalInstrumentSetup(channel.instrumentSlot->plugin) == nullptr &&
-					m_prefetchEditors.count(channel.instrumentSlot->id) == 0;
-			unit.eligible = eligible;
-			unit.queued = queued.count(channel.id) != 0;
-			if (unit.eligible || unit.queued)
-				units.push_back(std::move(unit));
-		}
-		for (size_t b = 0; b < snapshot.busses.size(); ++b)
-		{
-			const RenderBus& bus = snapshot.busses[b];
-			if (bus.direction != BusDirection::Output)
-				continue;
-			Unit unit;
-			unit.key = bus.id;
-			if (const auto source = busSources.find(bus.id); source != busSources.end())
-				unit.nodes.push_back(source->second);
-			bool split = false;
-			bool gain = false;
-			for (const RenderSlot& slot : bus.slots)
-			{
-				const auto node = slotNodes.find(slot.id);
-				if (node == slotNodes.end())
-					continue;
-				unit.nodes.push_back(node->second);
-				split = split || splitOutput(slot);
-				gain = gain || desc.nodes[static_cast<size_t>(node->second)].processor != nullptr;
-			}
-			if (split)
-				continue;
-			if (const auto fader = busFaders.find(bus.id); fader != busFaders.end())
-				unit.nodes.push_back(fader->second);
-			const int busNode = static_cast<int>(b);
-			unit.nodes.push_back(busNode);
-			unit.mainNode = busNode;
-			unit.gain = gain;
-			bool eligible = on && m_renderTaps.count(bus.id) == 0 && !automatesDirectRoutes(bus.automation);
-			for (const RenderSlot& slot : bus.slots)
-				eligible = eligible && externalSetup(slot.plugin) == nullptr && m_prefetchEditors.count(slot.id) == 0;
-			unit.eligible = eligible;
-			unit.queued = queued.count(bus.id) != 0;
-			if (unit.eligible || unit.queued)
-				units.push_back(std::move(unit));
-		}
-		if (clickNode >= 0)
-		{
-			Unit unit;
-			unit.key = 0;
-			unit.nodes.push_back(clickNode);
-			unit.mainNode = clickNode;
-			// The audio thread reads the click's events for a port after the graph (sendToPorts).
-			const metronome::MetronomeSettings& click = clickSettings(snapshot);
-			unit.eligible = on && (!click.midi || click.port.empty());
-			unit.queued = queued.count(0) != 0;
-			if (unit.eligible || unit.queued)
-				units.push_back(std::move(unit));
-		}
-
-		std::vector<int> nodeUnit(desc.nodes.size(), -1);
-		for (size_t u = 0; u < units.size(); ++u)
-		{
-			Unit& unit = units[u];
-			std::sort(unit.nodes.begin(), unit.nodes.end());
-			unit.nodes.erase(std::unique(unit.nodes.begin(), unit.nodes.end()), unit.nodes.end());
-			for (const int node : unit.nodes)
-				if (node >= 0 && node < static_cast<int>(nodeUnit.size()))
-					nodeUnit[static_cast<size_t>(node)] = static_cast<int>(u);
-		}
-		const auto unitOf = [&nodeUnit](int node)
-		{ return node >= 0 && node < static_cast<int>(nodeUnit.size()) ? nodeUnit[static_cast<size_t>(node)] : -1; };
-		std::vector<std::set<int>> boundary(units.size());
-		std::vector<ObjectId> destination(desc.nodes.size(), 0);
-		std::vector<int> destinationPort(desc.nodes.size(), -1);
-		for (const graph::Connection& connection : desc.audio)
-		{
-			const int from = unitOf(connection.from);
-			const int to = unitOf(connection.to);
-			if (from >= 0 && to != from)
-				boundary[static_cast<size_t>(from)].insert(connection.from);
-			if (from >= 0 && connection.to >= 0 && connection.to < static_cast<int>(desc.nodes.size()))
-			{
-				destination[static_cast<size_t>(connection.from)] =
-					desc.nodes[static_cast<size_t>(connection.to)].object;
-				destinationPort[static_cast<size_t>(connection.from)] = connection.port;
-			}
-			if (to < 0 || from == to || connection.liveInput)
-				continue;
-			Unit& unit = units[static_cast<size_t>(to)];
-			if (connection.port >= 0 || from < 0)
-			{
-				unit.blocked = true; // a side-chain input or audio from a live node
-				continue;
-			}
-			unit.deps.insert(from);
-		}
-		for (const graph::Connection& connection : desc.events)
-		{
-			const int from = unitOf(connection.from);
-			const int to = unitOf(connection.to);
-			if (from >= 0 && from != to)
-				units[static_cast<size_t>(from)].blocked = true;
-			if (to >= 0 && to != from)
-				units[static_cast<size_t>(to)].blocked = true;
-		}
-		// A unit can run ahead when it is eligible, nothing live feeds it, and every unit it reads can run ahead.
-		std::vector<bool> can(units.size(), false);
-		for (size_t u = 0; u < units.size(); ++u)
-			can[u] = units[u].eligible && !units[u].blocked;
-		for (bool changed = true; changed;)
-		{
-			changed = false;
-			for (size_t u = 0; u < units.size(); ++u)
-			{
-				if (!can[u])
-					continue;
-				for (const int dep : units[u].deps)
-					if (dep < 0 || dep >= static_cast<int>(can.size()) || !can[static_cast<size_t>(dep)])
-					{
-						can[u] = false;
-						changed = true;
-						break;
-					}
-			}
-		}
-		// Only units with something to process start running ahead; the units that feed them run ahead with them.
-		std::vector<bool> needed(units.size(), false);
-		std::vector<int> pending;
-		for (size_t u = 0; u < units.size(); ++u)
-			if (can[u] && units[u].gain)
-			{
-				needed[u] = true;
-				pending.push_back(static_cast<int>(u));
-			}
-		while (!pending.empty())
-		{
-			const int u = pending.back();
-			pending.pop_back();
-			for (const int dep : units[static_cast<size_t>(u)].deps)
-				if (dep >= 0 && dep < static_cast<int>(can.size()) && can[static_cast<size_t>(dep)] &&
-					!needed[static_cast<size_t>(dep)])
-				{
-					needed[static_cast<size_t>(dep)] = true;
-					pending.push_back(dep);
-				}
-		}
-		for (size_t u = 0; u < units.size(); ++u)
-			units[u].ahead = can[u] && needed[u];
+		std::set<ObjectId> renderTaps;
+		for (const auto& [id, tap] : m_renderTaps)
+			renderTaps.insert(id);
+		const auto externalEffect = [this](const std::string& plugin) { return externalSetup(plugin) != nullptr; };
+		const auto externalInstrument = [this](const std::string& plugin)
+		{ return externalInstrumentSetup(plugin) != nullptr; };
+		const Analysis analysis = analyzePrefetch(snapshot, desc, on, m_prefetchEditors, renderTaps, m_metronome.get(),
+			global, queued, true, externalEffect, externalInstrument, clickSettings(snapshot));
+		const std::vector<Unit>& units = analysis.units;
 
 		const uint32_t capacity = prefetchFrames(graph::PrefetchLevel::Extra) + (2 * m_device->format().blockSize);
 		const uint32_t meterBlocks = (capacity / m_device->format().blockSize) + 2;
 		for (size_t u = 0; u < units.size(); ++u)
 		{
 			const Unit& unit = units[u];
-			if (!unit.ahead && !unit.queued)
+			if (!unit.buildable || (!unit.ahead && !unit.queued))
 				continue;
 			if (unit.mainNode < 0 || unit.nodes.empty())
 				continue;
@@ -528,20 +801,20 @@ namespace gnubase::engine
 			// Every node that other nodes read outside this chain has a ring of its own.
 			std::map<RingKey, std::shared_ptr<graph::PrefetchRing>> keptRings;
 			std::map<std::pair<ObjectId, int>, uint64_t> sideChainCounts;
-			for (const int node : boundary[u])
+			for (const int node : analysis.boundary[u])
 			{
 				if (node == unit.mainNode)
 					continue;
 				const graph::NodeDesc& nodeDesc = desc.nodes[static_cast<size_t>(node)];
 				uint32_t role = 3;
-				uint64_t number = identities[static_cast<size_t>(node)];
+				uint64_t number = analysis.identities[static_cast<size_t>(node)];
 				ObjectId target = 0;
 				int port = -1;
 				if (nodeDesc.kind == graph::NodeKind::Send)
 				{
 					role = 1;
-					target = destination[static_cast<size_t>(node)];
-					port = destinationPort[static_cast<size_t>(node)];
+					target = analysis.destination[static_cast<size_t>(node)];
+					port = analysis.destinationPort[static_cast<size_t>(node)];
 					if (number >= g_maxSends && number < 3 * g_maxSends)
 						number = (number - g_maxSends) / 2; // the send whose node glides out
 					else if (number >= 3 * g_maxSends)
@@ -550,8 +823,8 @@ namespace gnubase::engine
 				else if (nodeDesc.kind == graph::NodeKind::CueSend)
 				{
 					role = 2;
-					target = destination[static_cast<size_t>(node)];
-					port = destinationPort[static_cast<size_t>(node)];
+					target = analysis.destination[static_cast<size_t>(node)];
+					port = analysis.destinationPort[static_cast<size_t>(node)];
 				}
 				const RingKey key{role, unit.key, target, port, number};
 				const int channels = outputChannels(nodeDesc);
@@ -615,5 +888,28 @@ namespace gnubase::engine
 		return {{"level", level ? graph::toString(*level) : "off"}, {"latency", level ? prefetchFrames(*level) : 0},
 			{"channels", level && m_device ? m_prefetchedChannels : 0}, {"dropouts", m_prefetch->dropouts()},
 			{"latencies", std::move(latencies)}};
+	}
+
+	Json AudioEngine::graphLiveness(const RenderSnapshot& snapshot, const graph::GraphDesc& desc) const
+	{
+		const std::optional<graph::PrefetchLevel> level = prefetchLevel();
+		const bool on = level.has_value() && m_meterPosition != MeterPosition::Input;
+		const graph::LiveReason global = !level.has_value() ? graph::LiveReason::PrefetchOff
+			: m_meterPosition == MeterPosition::Input       ? graph::LiveReason::InputMeter
+															: graph::LiveReason::None;
+		const std::set<uint64_t> editors = on && m_slots ? m_slots->openEditors() : std::set<uint64_t>();
+		std::set<ObjectId> renderTaps;
+		for (const auto& [id, tap] : m_renderTaps)
+			renderTaps.insert(id);
+		const auto externalEffect = [this](const std::string& plugin) { return externalSetup(plugin) != nullptr; };
+		const auto externalInstrument = [this](const std::string& plugin)
+		{ return externalInstrumentSetup(plugin) != nullptr; };
+		const Analysis analysis = analyzePrefetch(snapshot, desc, on, editors, renderTaps, m_metronome.get(), global,
+			std::set<ObjectId>{}, false, externalEffect, externalInstrument, clickSettings(snapshot));
+		Json nodes = Json::array();
+		for (const NodeState& node : analysis.nodes)
+			nodes.push_back(
+				{{"live", node.live}, {"reason", node.live ? Json(graph::toString(node.reason)) : Json(nullptr)}});
+		return nodes;
 	}
 }

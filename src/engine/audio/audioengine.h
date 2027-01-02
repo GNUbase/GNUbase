@@ -296,6 +296,9 @@ namespace gnubase::engine
 		bool previewPlaying() const { return m_preview.playing(); }
 		const std::string& previewFile() const { return m_preview.file(); }
 
+		// Command thread: for each node of the graph, whether it runs in the device's block and why (graph.get,
+		// #3209). The result is an array of {live, reason} in the graph's node order.
+		Json graphLiveness(const RenderSnapshot& snapshot, const graph::GraphDesc& desc) const;
 		// Command thread: the status of a slot's plugin, as the plugin.* commands report it.
 		std::string slotStatus(ObjectId slot) const;
 		// Command thread: the slot plugin's own text for a parameter value, or the value a text names; nullopt when
