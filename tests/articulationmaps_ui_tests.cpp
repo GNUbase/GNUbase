@@ -1483,6 +1483,15 @@ TEST_CASE("a key switch or program change from the MIDI keyboard becomes the pic
 	REQUIRE(send({0x90, 60, 100}));
 	REQUIRE(f.app.waitUntil([&triggers] { return triggers() == std::vector<int>{36, 60}; }));
 	CHECK(f.focused(listening));
+	// Leaving the field writes the rows that waited, and the change that came while it listened isn't lost: the map
+	// the setup shows carries the name it was given (#3381).
+	f.click("#articulation-maps-search");
+	REQUIRE(f.app.waitUntil(
+		[&f]
+		{
+			const Json found = f.elements("#articulation-map input[kind=map][key=name]");
+			return !found.empty() && found.at(0).at("attributes").value("value", std::string()) == "Strings 2";
+		}));
 	// A note-off is no key switch: the field that listens next around the first sets nothing.
 	f.click("#articulation-slots input[kind=slot][index=\"1\"][key=trigger]");
 	REQUIRE(send({0x80, 60, 0}));

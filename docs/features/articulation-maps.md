@@ -263,10 +263,15 @@ removed).
   While the setup waits for a key from the MIDI keyboard, the keys are highlighted (`.chord-pads-key.hover`). A click
   into a slot's Remote Trigger field assigns its trigger from the MIDI keyboard (pp. 1269, 1271): the setup listens to
   the MIDI inputs (`midi.activityListen`) until the next key switch, or program change for a map that triggers by those,
-  comes, says which key it waits for in its message, and gives it to that slot (`articulationMap.set`). A change that
+  comes, says which key it waits for in its message, and gives it to that slot (`articulationMap.set`), which reads the
+  map's remote trigger mode as the engine has it, not as the rows wait to show it. A change that
   comes while the field waits, or while a handler of the setup's elements runs, writes the rows in the next step of the
   shell (`gnubase.later`), once the event is over: the field keeps its focus and keeps listening, and RmlUi's focus
-  change never holds a row that the setup took away ([ui-lua.md](ui-lua.md)). The articulation
+  change never holds a row that the setup took away ([ui-lua.md](ui-lua.md)). Every function of the setup's Lua is
+  wrapped for that, the ones its elements call directly, such as the search field's `show`, and the ones the small
+  dialogs call, such as `setSlotName`, so a change that comes in one of them is written after it. A change that waits
+  is written too when the handler's own command changed the map first, and a track's change among those that wait
+  writes the maps' P marks again, which a change of a map alone may leave as they are. The articulation
   combinations (pp. 1275-1276) list a check box for each articulation of the map by group, the picked slot's checked,
   written again when a group or an articulation changes or the picked slot's articulations are typed (#1667), sorted by
   category under a heading for each (`.combination-category`, the articulations of no category first, under No Category
@@ -409,7 +414,8 @@ maps. MIDI 2.0 input attributes on Windows need the Windows MIDI Services backen
   resets a slot's color and renames the slot in their dialogs, which keeps a name that is only spaces and says what is
   missing, and assigns a trigger from the MIDI keyboard: a note-on of a dummy loopback input becomes the picked slot's
   trigger of a map that triggers by key switches, a program change that of a map that triggers by those, and a note-off,
-  or a key for such a map, sets nothing. Two more (#3381, pp. 1268, 1270, 1273): a Ctrl-click adding a map to the list's
+  or a key for such a map, sets nothing, and the map's name that came while the field listened showing once it goes.
+  Two more (#3381, pp. 1268, 1270, 1273): a Ctrl-click adding a map to the list's
   selection and the Remote Trigger Mode and the Latch Mode changing both maps in one undo step each, which an undo takes
   back, and a plain click then changing one; Show Keyboard Preview showing the keys the slots trigger from the octave of
   the lowest to that of the highest, the used ones marked and naming their slots, following a typed trigger, the keys

@@ -829,10 +829,15 @@
 			if event.name == "articulationMap.added" and type(event.data.map) == "table" then
 				came = event.data.map.id
 			end
-			-- The change is kept until the rows may be written, which is once the handler and its event are over.
+			-- The change is kept until the rows may be written, which is once the handler and its event are over. A
+			-- change of a map is the one the setup's own commands cause, which may leave the maps as the rows show
+			-- them: only while every change that waits is one of them, since a track's change between them shows in
+			-- the maps' P marks, which the rows would keep old (#3381).
+			if not outOfDate then
+				sameChange = true
+			end
 			outOfDate = true
-			-- A change of a map is the one the setup's own commands cause: it may leave the maps as the rows show them.
-			sameChange = event.name == "articulationMap.changed"
+			sameChange = sameChange and event.name == "articulationMap.changed"
 			if handling > 0 or writing or focused ~= nil then
 				gnubase.later(settle)
 				return
@@ -913,9 +918,15 @@
 			end
 		end
 
-		-- The first key switch or program change that the inputs send, as the map's remote trigger mode says.
+		-- The first key switch or program change that the inputs send, as the map's remote trigger mode says, which the
+		-- map as the engine has it says: the rows write a change that came while the field listens once it leaves, and
+		-- the mode may be one of those (#3381).
 		local function listen(event)
-			local map = learning ~= nil and current() or nil
+			if learning == nil then
+				return
+			end
+			reload()
+			local map = current()
 			if map == nil then
 				stopLearning()
 				return
@@ -985,6 +996,7 @@
 		function dialog.close()
 			focused = nil
 			outOfDate = false
+			sameChange = false
 			stopLearning()
 			dialog.document = nil
 			for _, name in ipairs(events) do
@@ -1925,14 +1937,16 @@
 		-- The handlers of the setup's elements, which the body's event attributes, its buttons and its menus call: a
 		-- change that their commands deliver finds the rows out of date and no handler free, so `follow` only notes
 		-- it, and the rows are written in the next step of the UI's loop, once the handler and its event are over.
-		for _, name in ipairs({"open", "close", "change", "clicked", "pressed", "select", "pick", "learn",
-			"triggerBlur", "toggleKeyboard", "collapseCategory", "expandCategories", "searchCombinations",
-			"applyCombination", "showCustom", "showCustomShown", "toggleCombination", "addCustomArticulation",
-			"addMap", "addNamed",
-			"add", "remove", "import", "export", "assign", "addGroup", "removeGroup", "addArticulation",
-			"removeArticulation", "addSlot", "moveSlot", "defaultSlot", "duplicateSlot", "copySlot", "pasteSlot",
-			"transposeTrigger", "remoteTriggers", "transposeAll", "reassignAll", "renameSlot", "resetColor",
-			"removeSlot", "addOutput", "removeOutput"}) do
+		-- Every function of the table is wrapped, also the ones the elements call directly, such as `show` from the
+		-- search field, and the ones the small dialogs call, such as `setSlotName`: a change that comes in one of them
+		-- would write the rows inside the writing of the rows otherwise, and the older text would win.
+		local functions = {}
+		for name, handler in pairs(dialog) do
+			if type(handler) == "function" then
+				functions[#functions + 1] = name
+			end
+		end
+		for _, name in ipairs(functions) do
 			local handler = dialog[name]
 			dialog[name] = function(...)
 				handling = handling + 1
@@ -1943,9 +1957,12 @@
 					error(results[2], 0)
 				end
 				if handling == 0 then
-					shownMaps = maps -- what the handler left shown
+					-- A change that waits is written in the next step, which shows the maps as they are then; the rows
+					-- that the handler left shown may already be behind it (#3381).
 					if outOfDate then
 						gnubase.later(settle)
+					else
+						shownMaps = maps -- what the handler left shown
 					end
 				end
 				return table.unpack(results, 2, results.n)
