@@ -71,6 +71,24 @@ namespace
 			click(select);
 		}
 
+		// Chooses the drop-down list's choice that has this value, whatever its place in the list, as the rule
+		// editor's own test does (#3375).
+		void chooseValue(const std::string& select, const std::string& value)
+		{
+			int from = 0;
+			int to = -1;
+			const Json list = test::selectOptions(app, select);
+			for (size_t i = 0; i < list.size(); ++i)
+			{
+				if (list[i].at("selected").get<bool>())
+					from = static_cast<int>(i);
+				if (list[i].at("value") == value)
+					to = static_cast<int>(i);
+			}
+			REQUIRE(to >= 0);
+			choose(select, to - from);
+		}
+
 		void open()
 		{
 			click("#menu-bar button[menu=project-menu]");
@@ -144,10 +162,11 @@ TEST_CASE("Project > Project Rule Editor selects, changes and deletes parts", "[
 	f.open();
 	f.click("#rule-editor-insert-filter"); // container type is part
 	f.click("#rule-editor-insert-filter");
-	f.choose("#rule-editor-filter-2-target", 5);    // from container type to property
-	f.choose("#rule-editor-filter-2-condition", 0); // property is set, the property line's first condition
-	f.choose("#rule-editor-filter-2-p1", 1);        // is selected
-	f.click("#rule-editor-insert-action");          // position, add
+	f.chooseValue("#rule-editor-filter-2-target", "property");
+	// A property line has the two property conditions only, and starts at Property is Set.
+	CHECK(test::selectedOption(f.app, "#rule-editor-filter-2-condition") == "Property is Set");
+	f.chooseValue("#rule-editor-filter-2-p1", "isSelected");
+	f.click("#rule-editor-insert-action"); // position, add
 	f.write("#rule-editor-action-1-p1", "480");
 	f.apply();
 	CHECK(f.app.waitUntil([&] { return f.part(f.parts[1]).at("position") == (4 * g_quarter) + g_quarter; }));

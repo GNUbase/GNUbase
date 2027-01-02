@@ -828,9 +828,11 @@ namespace gnubase::engine
 			// other changes: the tracks found, and how the actions leave each of them.
 			std::map<ObjectId, bool> hidden;
 			// Folder does the same with the track list's folded folders (trackLayout.set), and Read with the reading
-			// of each automation lane of the tracks found (automationLane.set, one command per lane).
+			// of each automation lane of the tracks found (automationLane.set, one command per lane). Write is each
+			// track's Write Automation (track.set), which turning on also turns its lanes' reading on.
 			std::map<ObjectId, bool> folds;
 			std::map<ObjectId, bool> reads;
+			std::map<ObjectId, bool> writes;
 			// The time base a marker track has once its track.set ran: tracks come first, and marker.set takes
 			// positions in it.
 			std::map<ObjectId, time::TimeBase> timeBases;
@@ -934,6 +936,7 @@ namespace gnubase::engine
 							const bool now = track.contains("writeAutomation") ? track.at("writeAutomation").get<bool>()
 																			   : element->track->writeAutomation;
 							track["writeAutomation"] = switched(action.text, now);
+							writes[element->id] = track.at("writeAutomation").get<bool>();
 							break;
 						}
 						if (own == nullptr && element->track->type == TrackType::Folder &&
@@ -1106,9 +1109,15 @@ namespace gnubase::engine
 			}
 			for (const auto& [id, read] : reads)
 			{
-				// Read switches each of the track's lanes (automationLane.set), as its Read button does.
+				// Read switches each of the track's lanes (automationLane.set), as its Read button does. Write turns
+				// the reading on before it (track.set): a rule that writes and reads compares with what its own
+				// commands leave, so Read off is sent for a lane that didn't read before.
 				const auto lane = project.automation.find(id);
-				if (lane != project.automation.end() && lane->second.read != read)
+				if (lane == project.automation.end())
+					continue;
+				const auto write = writes.find(lane->second.track);
+				const bool before = lane->second.read || (write != writes.end() && write->second);
+				if (before != read)
 					commands.emplace_back("automationLane.set", Json{{"lane", id}, {"read", read}});
 			}
 			return commands;

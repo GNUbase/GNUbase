@@ -1209,6 +1209,18 @@ TEST_CASE("Folder folds the folders the rules find, and Read and Write switch a 
 		CHECK_FALSE(f.object("tracks", f.folder).at("writeAutomation").get<bool>());
 		apply("name", "Keys", "read", "off");
 		CHECK(laneJson(volume).at("read") == true);
+
+		// Write on and Read off in one rule: Write turns the reading on as track.set does, and Read compares with what
+		// the rule's own commands leave, so it turns the lanes off again.
+		run(f.client, "automationLane.set", {{"lane", volume}, {"read", false}});
+		run(f.client, "automationLane.set", {{"lane", pan}, {"read", false}});
+		run(f.client, "project.applyRules",
+			{{"rules",
+				rules({filter("name", "equal", "Vocals")}, "transform",
+					{action("trackOperation", "write", "on"), action("trackOperation", "read", "off")})}});
+		CHECK(writes());
+		CHECK_FALSE(laneJson(volume).at("read").get<bool>());
+		CHECK_FALSE(laneJson(pan).at("read").get<bool>());
 	}
 
 	SECTION("a folder is opened, closed or switched, or the rule is refused")

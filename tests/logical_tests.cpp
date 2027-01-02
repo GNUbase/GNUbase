@@ -567,7 +567,7 @@ TEST_CASE("rules as JSON: every factory preset round-trips, and wrong rules are 
 	refused(rules({}, "transform", {action("mainValue", "moveToCursor")}), "position only");
 	// The property target tests whether a named property is set (reference manual pp. 1411, 1415).
 	refused(rules({filter("property", "equal", "isSelected")}, "transform"), "set or not set");
-	refused(rules({filter("property", "propertyIsSet", "isPlaying")}, "transform"), "isPlaying must be a property");
+	refused(rules({filter("property", "propertyIsSet", "isPlaying")}, "transform"), "property isPlaying is unknown");
 	refused(rules({filter("property", "propertyIsSet", 1)}, "transform"), "must be a property");
 	refused(rules({}, "transform", {action("property", "add", "isMuted")}), "filter only");
 	refused(rules({}, "shuffle"), "rules.function must be one of");
@@ -698,6 +698,33 @@ TEST_CASE("the MIDI rule commands tell callers how deep brackets nest", "[integr
 	{
 		INFO(name);
 		CHECK(std::find(described.begin(), described.end(), name) != described.end());
+	}
+}
+
+TEST_CASE("the MIDI rule commands' descriptions name the property a property line tests", "[integration]")
+{
+	// A property line's parameter1 is text in the schema, so the four properties and what each means are only in the
+	// commands' words, which MCP's tools and Lua's reference show (#3375).
+	const Fixture f;
+	const auto description = [&f](const std::string& name)
+	{
+		for (const CommandInfo& info : f.engine.commands())
+			if (info.name == name)
+				return info.description;
+		return std::string();
+	};
+	for (const char* name : {"midi.applyRules", "midi.findByRules", "midi.setInputTransformer"})
+	{
+		INFO(name);
+		const std::string text = description(name);
+		for (const char* word :
+			{"propertyIsSet", "propertyIsNotSet", "isMuted", "isQuantized", "hasArticulation", "hasExpression"})
+		{
+			CAPTURE(word);
+			CHECK(text.find(word) != std::string::npos);
+		}
+		// Live input is in no part, which has the properties: the input transformer's rules have no property line.
+		CHECK(text.find("input transformers have none") != std::string::npos);
 	}
 }
 
@@ -1146,6 +1173,86 @@ TEST_CASE("midi.applyRules finds the properties of a part's events", "[integrati
 				{"rules", rules({filter("property", "propertyIsNotSet", "isMuted")}, "delete")}});
 		CHECK(result.at("found") == 1);
 		CHECK(f.notes() == std::vector<std::string>{"60/100@0"});
+	}
+
+	SECTION("quantizing marks the note it moved, and not the one beside it")
+	{
+		// The first note starts on the grid, and the grid moves the second one from 1230 on to 1440: a quarter note
+		// is 480 ticks.
+		run(f.client, "midi.applyRules", {{"parts", Json::array({f.part})}, {"rules", rules({}, "delete")}});
+		const std::vector<ObjectId> two = f.add({{0, 120, 60, 100}, {1230, 120, 64, 100}});
+		run(f.client, "quantize.apply", {{"parts", Json::array({f.part})}, {"settings", {{"grid", "1/4"}}}});
+		const auto found = [&f](const char* condition)
+		{
+			return run(f.client, "midi.findByRules",
+				{{"parts", Json::array({f.part})},
+					{"rules", rules({filter("property", condition, "isQuantized")}, "select")}})
+				.at("notes");
+		};
+		CHECK(found("propertyIsSet") == Json::array({two[1]}));
+		CHECK(found("propertyIsNotSet") == Json::array({two[0]}));
+		const Json result = run(f.client, "midi.applyRules",
+			{{"parts", Json::array({f.part})},
+				{"rules", rules({filter("property", "propertyIsSet", "isQuantized")}, "delete")}});
+		CHECK(result.at("found") == 1);
+		CHECK(f.notes() == std::vector<std::string>{"60/100@0"});
+	}
+
+	SECTION("a note's articulation and its note expression are properties of their own")
+	{
+		run(f.client, "midi.applyRules", {{"parts", Json::array({f.part})}, {"rules", rules({}, "delete")}});
+		const Json added = run(f.client, "note.add",
+			{{"part", f.part},
+				{"notes",
+					Json::array({{{"position", 0}, {"length", 120 * g_tick}, {"pitch", 60}, {"velocity", 100 / 127.0}},
+						{{"position", 240 * g_tick}, {"length", 120 * g_tick}, {"pitch", 64}, {"velocity", 100 / 127.0},
+							{"articulations", Json::array({"Pizzicato"})}},
+						{{"position", 480 * g_tick}, {"length", 120 * g_tick}, {"pitch", 67}, {"velocity", 100 / 127.0},
+							{"expressions",
+								Json::array({{{"type", "volume"}, {"position", 120}, {"value", 0.5}}})}}})}})
+							   .at("notes");
+		const ObjectId plain = added.at(0).at("id").get<ObjectId>();
+		const ObjectId articulated = added.at(1).at("id").get<ObjectId>();
+		const ObjectId expressed = added.at(2).at("id").get<ObjectId>();
+		const auto found = [&f](const char* property, const char* condition)
+		{
+			return run(f.client, "midi.findByRules",
+				{{"parts", Json::array({f.part})},
+					{"rules", rules({filter("property", condition, property)}, "select")}})
+				.at("notes");
+		};
+		// One property each, and the note that has neither has both of them not set.
+		CHECK(found("hasArticulation", "propertyIsSet") == Json::array({articulated}));
+		CHECK(found("hasExpression", "propertyIsSet") == Json::array({expressed}));
+		CHECK(found("hasArticulation", "propertyIsNotSet") == Json::array({plain, expressed}));
+		CHECK(found("hasExpression", "propertyIsNotSet") == Json::array({plain, articulated}));
+		// Neither is the other, and neither is Mute or quantizing.
+		CHECK(found("isMuted", "propertyIsNotSet").size() == 3);
+		CHECK(found("isQuantized", "propertyIsNotSet").size() == 3);
+	}
+
+	SECTION("quantizing moves a controller with its note, which marks it")
+	{
+		run(f.client, "midi.applyRules", {{"parts", Json::array({f.part})}, {"rules", rules({}, "delete")}});
+		f.add({{1230, 120, 64, 100}});
+		run(f.client, "controller.add",
+			{{"part", f.part},
+				{"controllers",
+					{{{"position", 1260 * g_tick}, {"type", "controller"}, {"number", 7}, {"value", 0.5}}}}});
+		run(f.client, "quantize.apply",
+			{{"parts", Json::array({f.part})}, {"settings", {{"grid", "1/4"}, {"moveControllers", true}}}});
+		const Json controllers = run(f.client, "midi.findByRules",
+			{{"parts", Json::array({f.part})},
+				{"rules", rules({filter("property", "propertyIsSet", "isQuantized")}, "select")}})
+									 .at("controllers");
+		CHECK(controllers.size() == 1); // the note at 1230 moved on to 1440, and its controller with it
+		// Deleting what quantizing moved takes the note and the controller it moved.
+		const Json result = run(f.client, "midi.applyRules",
+			{{"parts", Json::array({f.part})},
+				{"rules", rules({filter("property", "propertyIsSet", "isQuantized")}, "delete")}});
+		CHECK(result.at("found") == 2);
+		CHECK(f.notes().empty());
+		CHECK(f.partJson().at("controllers").empty());
 	}
 }
 

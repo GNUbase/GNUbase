@@ -111,7 +111,8 @@ descriptions name; `project.findByRules` on every filter target, brackets, prope
 in seconds, samples and frames, the bar ranges, before and beyond the cursor, inside and outside the locators and
 inside the cycle marker the command names; `project.applyRules` moving, resizing, renaming and coloring parts and
 markers, track names, mute, solo, time domain and colors, Folder closing, opening and switching the folders found, Read
-switching every automation lane of the tracks found and Write their Write Automation, delete with folders, locked
+switching every automation lane of the tracks found and Write their Write Automation, also in one rule, where Write on
+turns the reading on and Read off turns it off again, delete with folders, locked
 parts, audio parts that hold locked events (kept in place and as long, their unlocked events deleted and moved alone),
 locked audio parts keeping their events and the active marker track last, generated names without gaps, new random
 values without a seed, positions and lengths at the longest project, also on a linear track and at the lowest sample
