@@ -42,7 +42,8 @@ namespace gnubase::ui
 		const std::string& title() const { return m_title; }
 		Rml::Context& context() const { return *m_context; }
 
-		// RmlUi's dp ratio for the window: its monitor's scale times the user's UI scale.
+		// RmlUi's dp ratio for the window: its monitor's scale times the user's UI scale and the window's own
+		// (Shell::setContentScale).
 		float dpRatio() const { return m_dpRatio; }
 		Size pixelSize() const { return m_pixelSize; }
 
@@ -73,6 +74,7 @@ namespace gnubase::ui
 		std::string m_contextName;
 		Rml::Context* m_context = nullptr;
 		float m_dpRatio = 1.0F;
+		float m_contentScale = 1.0F;
 		Size m_pixelSize;
 		std::set<int> m_heldButtons;
 		bool m_renderRequested = true;
@@ -184,6 +186,8 @@ namespace gnubase::ui
 			m_uiScaleChanged = std::move(handler);
 		}
 		float uiScale() const { return m_uiScale; }
+		// Scales one window on top of that, with its size, e.g. an instrument's panel (User Interface Scaling).
+		void setContentScale(WindowId id, float scale);
 
 		// The theme (ui/themes.h): its rules, inside "@media (theme: <name>)", apply in every window, also in windows
 		// opened later. Documents restyle without loading again. Empty for none.

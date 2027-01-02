@@ -419,6 +419,32 @@ TEST_CASE("the Extension panel shows the selected event's editor, in the lower z
 #endif
 	CHECK(window.steps() == before + 2); // showing it elsewhere doesn't show it anew
 
+	// The Functions menu of a plug-in's editor header, as far as this editor has its functions.
+	const std::string menu = "#extension-functions-menu";
+	const auto open = [&]
+	{
+		window.click(".extension-toolbar button[control=functions]");
+		REQUIRE(app.waitUntil([&] { return !window.elements(menu + ".open").empty(); }));
+	};
+	const auto checked = [&](const std::string& item) { return !window.elements(item + ".checked").empty(); };
+	const std::string larger = menu + " .extension-scale[percent=\"150\"]";
+	open();
+	CHECK(checked(menu + " .extension-scale[percent=\"100\"]"));
+	app.ui().move(std::nullopt, {menu + " .extension-scaling", 0, std::nullopt});
+	REQUIRE(app.waitUntil([&] { return window.visible(larger); }));
+	window.click(larger);
+	REQUIRE(app.waitUntil([&] { return checked(larger); }));
+	CHECK(app.call("settings.get", {{"key", "plugins.editorScale"}}).at("value") == Json{{window.plugin, 1.5}});
+	open();
+	const std::string resize = menu + " .extension-allow-resize";
+	CHECK(!checked(resize));
+	window.click(resize);
+	REQUIRE(app.waitUntil([&] { return checked(resize); }));
+	CHECK(app.call("settings.get", {{"key", "plugins.allowWindowResize"}}).at("value") == Json{{window.plugin, true}});
+#if defined(_WIN32) || defined(__APPLE__)
+	REQUIRE(app.waitUntil([&] { return window.elements(".extension-area.covered").empty(); })); // the menu has gone
+#endif
+
 	// Add Event gives the extension to the events clicked, Remove Event takes it away.
 	const std::string add = ".extension-toolbar button[control=addEvent]";
 	const std::string remove = ".extension-toolbar button[control=removeEvent]";

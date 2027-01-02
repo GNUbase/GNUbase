@@ -1509,6 +1509,7 @@ namespace gnubase::ui
 		if (modified != m_toolboxOnRightClick) // the toolbox, which chooses a tool and leaves the selection
 			return;
 		showToFrontMenu(x, y);
+		showRegionMenu(x, y);
 		// A right click on an automation track selects it, for Select All Events and Paste, and one elsewhere none
 		// (#2876).
 		const std::optional<size_t> lane = visibleLaneAt(y);
@@ -1553,6 +1554,8 @@ namespace gnubase::ui
 		m_dragStarted = false;
 		m_dragToggles = false;
 		m_clickToggles = false;
+		m_compTakes.clear();
+		m_takeHandle = false;
 		m_pressTime = now();
 		m_pressedPart.clear();
 		m_dragDx = 0.0;
@@ -1609,6 +1612,7 @@ namespace gnubase::ui
 		// Slip Event Content (p. 273), but at an edge, which a drag sizes.
 		const bool slips = edge == 0 && modifiers("select.slipContent");
 		const bool toolModifier = pressModifier(atStart || atEnd);
+		m_takeHandle = !add && !toolModifier && takeHandleAt(x, y) != nullptr;
 		// A fade handle (reference manual p. 383), or the event volume control (p. 401).
 		if (!add && !toolModifier && (fadeDown(*shown, x, y) || volumeDown(*shown, x, y)))
 			return;
@@ -1676,6 +1680,8 @@ namespace gnubase::ui
 				(copyKeys(keys) || copyKeys(withoutModifier("dragDrop.constraintDirection", keys))))
 				return "copy";
 		}
+		if (tool == Tool::Comp)
+			return compPointer(x, y, keys);
 		if (tool != Tool::ObjectSelection)
 			return toolName(tool);
 		// What a press with the object selection tool and the keys does (areaDown, areaUp).
@@ -1699,6 +1705,8 @@ namespace gnubase::ui
 			(edge != 0 && modifiers("sizeObjects.disableSnapping", keys));
 		if (add && !toolModifier) // adds the event to the selection or takes it out
 			return toolName(tool);
+		if (keys.empty() && takeHandleAt(x, y) != nullptr) // a pointing hand, as the repeat handle's
+			return "repeat";
 		if (edge != 0) // resizes it, unless the press drags a fade
 			return toolModifier || fadeHandleAt(*shown, x, y) == 0 ? "resize" : toolName(tool);
 		if (modifiers("select.slipContent", keys)) // a drag slips its content across (p. 273)
@@ -1827,6 +1835,8 @@ namespace gnubase::ui
 	// without the keys does, unless it is selected (#1018).
 	void EventDisplay::narrowToPressed()
 	{
+		if (!m_compTakes.empty())
+			select(std::exchange(m_compTakes, {}));
 		if (std::exchange(m_clickToggles, false) && !pressedSelected())
 		{
 			const std::vector<uint64_t> events = pressedEvents();
@@ -1849,7 +1859,8 @@ namespace gnubase::ui
 	int EventDisplay::laneShift(double dy) const
 	{
 		// A folder part's contents keep their tracks, and so does a selection with events that a folded folder hides.
-		if (m_laneTracks.empty() || !m_pressedPart.empty() ||
+		// The comp tool moves takes across only.
+		if (m_laneTracks.empty() || !m_pressedPart.empty() || m_pressTool == Tool::Comp ||
 			std::any_of(m_hiddenEvents.begin(), m_hiddenEvents.end(), [this](const Shown& shown)
 				{ return std::binary_search(m_selection.begin(), m_selection.end(), shown.id); }))
 			return 0;
@@ -2037,6 +2048,14 @@ namespace gnubase::ui
 				});
 			return;
 		}
+		if (!moved && (m_pressTool == Tool::Comp || m_takeHandle))
+		{
+			if (m_takeHandle)
+				takeHandleClick();
+			else if (drag != Drag::Slip)
+				compClick(m_pressX);
+			return;
+		}
 		if (!moved)
 		{
 			const double at = m_view.start + (dpFrom(*m_lanes, m_dragX) * m_view.scale);
@@ -2084,8 +2103,9 @@ namespace gnubase::ui
 			m_pressed = withoutModifier("dragDrop.constraintDirection", m_pressed);
 		const std::pair<double, double> shift = restricted(dx, dy, constrained);
 		const int lanes = laneShift(shift.second);
-		const bool shared = modifiers("dragDrop.sharedCopy");
-		const bool copy = shared || modifiers("dragDrop.copy");
+		const bool comps = m_pressTool == Tool::Comp; // its modifier keys do other things (compDown)
+		const bool shared = !comps && modifiers("dragDrop.sharedCopy");
+		const bool copy = !comps && (shared || modifiers("dragDrop.copy"));
 		if (constrained && shift.first == 0.0)
 		{
 			// Up or down only: onto other tracks at the same time, or nowhere. A copy that stays on its track, or
@@ -2096,7 +2116,7 @@ namespace gnubase::ui
 		}
 		// Shuffle (reference manual p. 106): the selection trades places with the events it is dragged among. Video
 		// events don't shuffle (#198).
-		if (m_snap.on && m_snap.type == engine::SnapType::Shuffle && !copy && lanes == 0 &&
+		if (m_snap.on && m_snap.type == engine::SnapType::Shuffle && !copy && !comps && lanes == 0 &&
 			withoutVideo(m_selection).size() == m_selection.size())
 		{
 			double start = 1e300;
@@ -2121,7 +2141,9 @@ namespace gnubase::ui
 				.first;
 		parameters["events"] = m_selection;
 		parameters["edge"] = drag == Drag::ResizeStart ? "start" : "end";
-		parameters["mode"] = g_sizingModes.at(static_cast<size_t>(m_sizing));
+		const bool takes = m_pressTool == Tool::Comp;
+		parameters["takes"] = takes;
+		parameters["mode"] = g_sizingModes.at(takes ? 0 : static_cast<size_t>(m_sizing));
 		parameters["zeroCrossing"] = m_snap.zeroCrossing;
 		parameters["wholeGroups"] = true;
 		return parameters;
@@ -2450,6 +2472,8 @@ namespace gnubase::ui
 				m_drag = Drag::None; // the second press's release does nothing more
 			return;
 		}
+		if (m_takeHandle) // two clicks on a take's handle toggle it (reference manual p. 228)
+			return;
 		if (const Shown* shown = eventAt(x, y); shown != nullptr)
 		{
 			// Outside a crossfade, an audio event opens in the sample editor (reference manual p. 613), an audio part

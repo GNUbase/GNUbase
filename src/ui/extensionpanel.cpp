@@ -35,14 +35,23 @@ namespace gnubase::ui
 	{
 		root.SetClass("extension-panel", true);
 		const auto text = [this](const char* id) { return Rml::StringUtilities::EncodeRml(m_strings.text(id)); };
+		std::string scales;
+		for (const int percent : {75, 100, 125, 150, 175, 200})
+			scales += R"(<menuitem class="extension-scale" percent=")" + std::to_string(percent) + "\">" +
+				std::to_string(percent) + "%</menuitem>";
 		root.SetInnerRML(
 			R"(<div class="extension-toolbar" data-i18n-help="help.extensionPanel" help-link="extensions.md">)"
 			R"(<span class="extension-name" data-i18n-user=""/>)"
 			R"(<button type="toggle" control="addEvent">)" +
 			text("extension.addEvent") + R"(</button><button type="toggle" control="removeEvent">)" +
 			text("extension.removeEvent") +
-			R"(</button><button control="separateWindow"/></div>)"
-			R"(<div class="extension-area"><div class="extension-message"/></div>)");
+			R"(</button><button control="separateWindow"/><button control="functions" menu="extension-functions-menu">)" +
+			text("pluginHeader.functions") +
+			R"(</button></div><div class="extension-area"><div class="extension-message"/></div>)"
+			R"(<menu id="extension-functions-menu"><menuitem class="extension-scaling">)" +
+			text("pluginHeader.scaling") + "<menu>" + scales +
+			R"(</menu></menuitem><menuitem class="extension-allow-resize">)" + text("pluginHeader.allowResize") +
+			"</menuitem></menu>");
 		root.AddEventListener(Rml::EventId::Click, this);
 		root.AddEventListener(Rml::EventId::Change, this);
 		m_subscriptions.push_back(m_binding.on("extension.editorOpened",
@@ -60,6 +69,21 @@ namespace gnubase::ui
 				if (m_open && isShown(event))
 					failed();
 			}));
+		const auto keep = [this](const Json& values)
+		{
+			m_scales = values.value("plugins.editorScale", m_scales);
+			m_resizeAllowed = values.value("plugins.allowWindowResize", m_resizeAllowed);
+			showSettings();
+		};
+		m_subscriptions.push_back(
+			m_binding.on("settings.changed", [keep](const engine::Event& event) { keep(event.data.at("values")); }));
+		for (const char* key : {"plugins.editorScale", "plugins.allowWindowResize"})
+			m_binding.send("settings.get", {{"key", key}},
+				[keep, key, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+				{
+					if (!alive.expired() && result.ok())
+						keep({{key, result.value.at("value")}});
+				});
 		m_subscriptions.push_back(
 			m_binding.on("job.finished", [this](const engine::Event& event) { jobEnded(event.data.at("job")); }));
 		render();
@@ -201,10 +225,26 @@ namespace gnubase::ui
 				m_strings.text(window ? "extension.openInLowerZone" : "extension.openInSeparateWindow")));
 			flag(button, "disabled", !m_open || !m_docks);
 		}
+		flag(element("button[control=functions]"), "disabled", m_shown.plugin.empty());
+		showSettings();
 		if (Rml::Element* message = element(".extension-message"))
 			message->SetInnerRML(docked() ? Rml::String()
 										  : Rml::StringUtilities::EncodeRml(m_strings.text(
 												m_open ? "extension.inWindow" : "extension.selectEvent")));
+	}
+
+	void ExtensionPanel::showSettings()
+	{
+		Rml::Element* root = m_root.get();
+		if (root == nullptr)
+			return;
+		const double scale = m_scales.is_object() ? m_scales.value(m_shown.plugin, 1.0) : 1.0;
+		Rml::ElementList items;
+		root->QuerySelectorAll(items, ".extension-scale");
+		for (Rml::Element* item : items)
+			item->SetClass("checked", item->GetAttribute<double>("percent", 0.0) == scale * 100.0);
+		if (Rml::Element* item = element(".extension-allow-resize"))
+			item->SetClass("checked", m_resizeAllowed.is_object() && m_resizeAllowed.value(m_shown.plugin, false));
 	}
 
 	void ExtensionPanel::ProcessEvent(Rml::Event& event)
@@ -212,6 +252,18 @@ namespace gnubase::ui
 		const Rml::Element* target = event.GetTargetElement();
 		if (target == nullptr)
 			return;
+		if (event == Rml::EventId::Click && !m_shown.plugin.empty() && target->IsClassSet("extension-scale"))
+		{
+			m_binding.send("plugin.setEditorScale",
+				{{"plugin", m_shown.plugin}, {"scale", target->GetAttribute<double>("percent", 100.0) / 100.0}});
+			return;
+		}
+		if (event == Rml::EventId::Click && !m_shown.plugin.empty() && target->IsClassSet("extension-allow-resize"))
+		{
+			m_binding.send(
+				"plugin.setAllowWindowResize", {{"plugin", m_shown.plugin}, {"allow", !target->IsClassSet("checked")}});
+			return;
+		}
 		if (event == Rml::EventId::Click)
 		{
 			const Rml::Element* button = target->GetTagName() == "button" ? target : target->Closest("button");

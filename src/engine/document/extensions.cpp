@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/document/extensions.h"
 
+#include "engine/document/editorsettings.h"
 #include "engine/document/offlineprocessing.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
@@ -640,7 +641,10 @@ namespace gnubase::engine
 			clips.push_back(each.clip);
 		updateInstances();
 		return {session->slot.id, session->clips.front().clip,
-			m_instances->openEditor(session->slot.id, false, scale, area).result};
+			m_instances
+				->openEditor(session->slot.id, false, scale * editorScaleFactor(m_engine, session->plugin), area,
+					allowsWindowResize(m_engine, session->plugin))
+				.result};
 	}
 
 	std::shared_ptr<ExtensionEditors::Session> ExtensionEditors::make(const std::vector<Audio>& audio)
@@ -693,6 +697,13 @@ namespace gnubase::engine
 		const auto found = std::find_if(m_sessions.rbegin(), m_sessions.rend(),
 			[clip](const auto& each) { return !each.second->closing && each.second->has(clip); });
 		return found != m_sessions.rend() ? found->second : nullptr;
+	}
+
+	void ExtensionEditors::setScale(const std::string& plugin, double scale)
+	{
+		for (const auto& [id, session] : m_sessions)
+			if (session->plugin == plugin)
+				m_instances->setEditorScale(session->slot.plugin, scale);
 	}
 
 	void ExtensionEditors::place(ObjectId clip, const std::optional<plugin::EditorArea>& area)
@@ -897,9 +908,12 @@ namespace gnubase::engine
 	{
 		for (const plugins::SlotInstances::EditorEvent& event : m_instances->takeEditorEvents())
 		{
+			const auto clips = m_editorClips.find(event.slot);
+			if (event.kind == plugins::SlotInstances::EditorEvent::Kind::Pressed && clips != m_editorClips.end())
+				context.emit("extension.editorPressed", {{"clip", clips->second.front()}, {"clips", clips->second}});
 			if (event.kind != plugins::SlotInstances::EditorEvent::Kind::Closed)
 				continue;
-			if (const auto clips = m_editorClips.find(event.slot); clips != m_editorClips.end())
+			if (clips != m_editorClips.end())
 			{
 				context.emit("extension.editorClosed", {{"clip", clips->second.front()}, {"clips", clips->second}});
 				m_editorClips.erase(clips);
@@ -1077,7 +1091,9 @@ namespace gnubase::engine
 				"at "
 				"their places in the project; an editor that is open with other clips than these closes first. scale "
 				"is "
-				"the UI scale (1 by default). While the editor is open, the plug-in sees where the transport is, and "
+				"the UI scale (the user setting ui.scale by default), on top of the scale of the monitor and the "
+				"plug-in's own (plugin.setEditorScale). While the editor is open, the plug-in sees where the transport "
+				"is, and "
 				"what it plays by itself as the user edits, such as a dragged note, is heard with the auditions. What "
 				"the user "
 				"edits there is saved with the project and rendered into a new file that the clip plays, each time as "
@@ -1095,7 +1111,8 @@ namespace gnubase::engine
 				"of its own but covers it, as in the project window's lower zone, "
 				"and "
 				"docked says whether it does, which no editor can while Kuhbeat runs natively on Wayland "
-				"(extension.placeEditor).",
+				"(extension.placeEditor). "
+				"extension.editorPressed follows each time a mouse button goes down in the editor.",
 				objectSchema({{"clip", integer}, {"event", integer}, {"events", integers},
 					{"scale", {{"type", "number"}, {"exclusiveMinimum", 0}}}, {"area", areaSchema}}),
 				jobResult, false},
@@ -1103,7 +1120,7 @@ namespace gnubase::engine
 			{
 				const Clip& clip = clipOf(model.project(), context.parameters());
 				require(extensionOf(clip) != nullptr, "the clip has no extension");
-				const double scale = context.parameters().value("scale", 1.0);
+				const double scale = context.parameters().value("scale", engine.setting("ui.scale").get<double>());
 				require(std::isfinite(scale), "scale must be positive");
 				std::vector<ExtensionEditors::Audio> audio = {
 					{clip.id, context.parameters().value("event", ObjectId{0})}};

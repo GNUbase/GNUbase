@@ -1591,11 +1591,21 @@ TEST_CASE("playing automation of volume, pan, instrument, plugin and strip param
 						{"tools", {{"on", true}, {"type", "envelopeShaper"}}},
 						{"saturation", {{"on", true}, {"type", "tube"}, {"highFilter", 9000.0}}},
 						{"limiter", {{"on", true}, {"type", "maximizer"}}}, {"maximizer", {{"softClip", true}}}}}});
-	// The tools' and the saturation's switches and types change while they play (#3370).
+	// The tools' and the saturation's switches and types and the compressor's type change while they play, with
+	// side-chain sources, detection filters and automatic releases (#3370).
 	run("channel.set",
 		{{"channel", audio.at("channel").at("id")},
-			{"strip", {{"tools", {{"on", true}}}, {"limiter", {{"on", true}}}}}});
-	for (const uint32_t parameter : {121U, 140U, 141U, 73U})
+			{"strip",
+				{{"gate", {{"on", true}, {"sideChain", true}, {"filter", true}, {"autoRelease", true}}},
+					{"compressor", {{"on", true}, {"type", "vintage"}, {"sideChain", true}, {"autoRelease", true}}},
+					{"tubeCompressor", {{"filter", true}, {"listen", true}, {"character", 50.0}}},
+					{"tools", {{"on", true}, {"sideChain", true}}},
+					{"limiter", {{"on", true}, {"autoRelease", true}}}}}});
+	Json sources = Json::array();
+	for (const int input : {0, 1, 2})
+		sources.push_back({{"input", input}, {"channel", instrument.at("channel").at("id")}});
+	run("channel.setSideChain", {{"channel", audio.at("channel").at("id")}, {"sideChain", sources}});
+	for (const uint32_t parameter : {66U, 121U, 140U, 141U, 73U})
 		run("automationPoint.add",
 			{{"lane", lane(audio, strip(parameter))},
 				{"points", points({{0, 1.0}, {2500, 0.0}, {4500, 1.0}, {6500, 0.0}}, "step")}});

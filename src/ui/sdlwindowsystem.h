@@ -115,6 +115,10 @@ namespace gnubase::ui
 		// on Windows, a layout where some character comes with Ctrl and Alt (AltGr sends both). Always false elsewhere.
 		static bool hasAltGr();
 
+		// Whether GNUbase is the active application, or becomes that with a click into a plugin's editor that its host
+		// process docked over one of its windows: on macOS only the former.
+		static bool activeWithDockedEditor();
+
 		static int ask(const std::string& title, const std::string& message, const std::vector<std::string>& buttons,
 			Severity severity = Severity::Information);
 
@@ -155,7 +159,7 @@ namespace gnubase::ui
 		// as it said.
 		bool windowsMinimized() const;
 		std::map<WindowId, LayerWindow> m_layerWindows;
-		uint32_t m_layerEvent = 0; // the SDL event type that Windows' notifications push
+		uint32_t m_layerEvent = 0; // the SDL event type that Windows' and macOS' notifications push
 #ifdef _WIN32
 		void* m_foregroundHook = nullptr; // the WinEvent hooks while a layer window is open
 		void* m_minimizeHook = nullptr;
@@ -191,7 +195,13 @@ namespace gnubase::ui
 		bool m_waitingForEvent = false;        // SDL waits for an event now, for nextEvent
 		bool m_waitedInside = false;           // m_onWaiting ran since nextEvent last returned
 		std::shared_ptr<void> m_trackingTimer; // calls waitInside while AppKit tracks a menu or a window (macOS)
+#ifdef __linux__
+		// The window of GNUbase's that the layer windows stay in front of: the one the user was in last.
+		SDL_Window* layerOwner() const;
+#endif
 #ifdef __APPLE__
+		std::shared_ptr<void>
+			m_framesShow; // tells of the active application and the space while a layer window is open
 		platform::MinimizedNotice m_minimizedNotice; // for the plugin hosts, which hide their frames with the windows
 #endif
 	};

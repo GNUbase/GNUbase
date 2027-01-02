@@ -101,6 +101,8 @@ namespace gnubase::plugin::remote
 		virtual void created() = 0;
 		virtual void beforeShow() = 0;
 		virtual void shown() = 0;
+		// The plugin has hidden its editor.
+		virtual void hidden() {}
 		// The window of GNUbase's that it is to stay in front of, where the window system takes that from another
 		// process; no handle if there is none.
 		virtual WindowHandle owner() const { return {}; }

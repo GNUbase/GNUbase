@@ -623,6 +623,10 @@ namespace gnubase::ui
 			SDL_SetBooleanProperty(properties, SDL_PROP_WINDOW_CREATE_UTILITY_BOOLEAN, true);
 		if (!spec.focusable)
 			SDL_SetBooleanProperty(properties, SDL_PROP_WINDOW_CREATE_FOCUSABLE_BOOLEAN, false);
+#ifdef __linux__
+		if (spec.frameLayer)
+			SDL_SetPointerProperty(properties, SDL_PROP_WINDOW_CREATE_PARENT_POINTER, layerOwner());
+#endif
 		SDL_Window* window = SDL_CreateWindowWithProperties(properties);
 		SDL_DestroyProperties(properties);
 		if (window == nullptr)
@@ -1047,6 +1051,12 @@ namespace gnubase::ui
 		m_inputTargets.erase(window);
 		m_drops.erase(window);
 		m_layerWindows.erase(window);
+#ifdef __linux__
+		// SDL destroys a window's children with it: the next followLayerWindows gives the layer another one.
+		for (const auto& [id, state] : m_layerWindows)
+			if (SDL_Window* sdl = sdlWindow(id); sdl != nullptr && SDL_GetWindowParent(sdl) == sdlWindow(window))
+				SDL_SetWindowParent(sdl, nullptr);
+#endif
 		if (m_dragSource == window)
 			m_dragSource = 0; // SDL no longer tells of its end
 		SDL_DestroyWindow(sdlWindow(window));
@@ -1076,6 +1086,16 @@ namespace gnubase::ui
 	void SdlWindowSystem::setBounds(WindowId window, const Rect& bounds)
 	{
 		SDL_Window* sdl = sdlWindow(window);
+#ifndef _WIN32
+		// A header that grows over its frame for a menu comes in front of it, as a click into the frame put that there.
+		if (int height = 0;
+			m_layerWindows.count(window) != 0 && SDL_GetWindowSize(sdl, nullptr, &height) && bounds.height > height)
+		{
+			SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_RAISED, "0");
+			SDL_RaiseWindow(sdl);
+			SDL_ResetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_RAISED);
+		}
+#endif
 		SDL_SetWindowPosition(sdl, bounds.x, bounds.y);
 		SDL_SetWindowSize(sdl, bounds.width, bounds.height);
 	}
@@ -1163,6 +1183,15 @@ namespace gnubase::ui
 #endif
 	}
 
+	bool SdlWindowSystem::activeWithDockedEditor()
+	{
+#ifdef __APPLE__
+		return macApplicationActive();
+#else
+		return true; // Windows' host process puts the window in front
+#endif
+	}
+
 	FrameLayerState SdlWindowSystem::frameLayer(WindowId window) const
 	{
 		FrameLayerState state;
@@ -1174,8 +1203,9 @@ namespace gnubase::ui
 		return state;
 	}
 
-	// Puts a new window into the layer of the plugin editors' frames, with what Windows tells of the active
-	// application and of GNUbase's windows being minimized. Nothing elsewhere: the header shows over Windows' frames.
+	// Puts a new window into the layer of the plugin editors' frames, with what Windows or macOS tells of the active
+	// application and of GNUbase's windows being minimized. On Linux the window manager does it all for a window that
+	// belongs to another one.
 	void SdlWindowSystem::addLayerWindow(WindowId window)
 	{
 		m_layerWindows[window] = LayerWindow{};
@@ -1189,6 +1219,19 @@ namespace gnubase::ui
 		if (m_minimizeHook == nullptr)
 			m_minimizeHook = SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, nullptr,
 				minimizeChanged, 0, 0, WINEVENT_OUTOFCONTEXT);
+#elif defined(__APPLE__)
+		if (void* const own = SDL_GetPointerProperty(
+				SDL_GetWindowProperties(sdlWindow(window)), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr))
+			macJoinFrameLayer(own);
+		if (m_framesShow == nullptr)
+			m_framesShow = watchMacFramesShow(
+				[event = m_layerEvent]
+				{
+					SDL_Event changed{};
+					changed.type = event;
+					if (event == 0 || !SDL_PushEvent(&changed))
+						logging::debug("Cannot hand a window's change to the UI: {}", SDL_GetError());
+				});
 #endif
 		followLayerWindows();
 	}
@@ -1229,6 +1272,27 @@ namespace gnubase::ui
 		return any && !open;
 	}
 
+#ifdef __linux__
+	SDL_Window* SdlWindowSystem::layerOwner() const
+	{
+		const auto belongs = [this](SDL_Window* window)
+		{ return window != nullptr && m_layerWindows.count(SDL_GetWindowID(window)) == 0; };
+		if (SDL_Window* focused = SDL_GetKeyboardFocus(); belongs(focused))
+			return focused;
+		for (const auto& [id, state] : m_layerWindows)
+			if (SDL_Window* sdl = sdlWindow(id); sdl != nullptr && SDL_GetWindowParent(sdl) != nullptr)
+				return SDL_GetWindowParent(sdl); // while another application has the focus
+		int count = 0;
+		SDL_Window** windows = SDL_GetWindows(&count);
+		SDL_Window* first = nullptr; // SDL lists the newest one first, so this is the project window
+		for (int i = 0; i < count; ++i)
+			if (belongs(windows[i]))
+				first = windows[i];
+		SDL_free(static_cast<void*>(windows));
+		return first;
+	}
+#endif
+
 	// Keeps the layer windows with the plugin editors' frames, as the hosts keep those (pluginhost/editorframes.cpp):
 	// topmost while GNUbase or one of its plugin hosts is the active application, otherwise right behind the active
 	// one's window, and put away while every window GNUbase shows is minimized. A window that was hidden before shows
@@ -1237,18 +1301,29 @@ namespace gnubase::ui
 	{
 		if (m_layerWindows.empty())
 			return;
-		const bool minimized = windowsMinimized();
+#ifdef __linux__
+		// The window manager keeps them in front of their parent and minimizes them with it.
+		SDL_Window* const owner = layerOwner();
+		for (const auto& [id, state] : m_layerWindows)
+			if (SDL_Window* sdl = sdlWindow(id);
+				sdl != nullptr && SDL_GetWindowParent(sdl) != owner && !SDL_SetWindowParent(sdl, owner))
+				logging::debug("SDL cannot set a window's parent: {}", SDL_GetError());
+#else
 #ifdef _WIN32
+		const bool minimized = windowsMinimized();
 		const bool active = applicationActive();
 		const HWND activeWindow = g_foreground;
+#else
+		const bool active = macFramesShow();
+		const bool minimized = windowsMinimized() || !active; // macOS' frames hide with another application, too
 #endif
 		for (auto& [id, state] : m_layerWindows)
 		{
 			SDL_Window* sdl = sdlWindow(id);
 			if (sdl == nullptr)
 				continue;
-#ifdef _WIN32
 			state.topmost = active;
+#ifdef _WIN32
 			if (HWND window = nativeWindow(sdl); window != nullptr)
 			{
 				if (active)
@@ -1282,6 +1357,7 @@ namespace gnubase::ui
 				}
 			}
 		}
+#endif
 	}
 
 	void SdlWindowSystem::raise(WindowId window)
@@ -1521,8 +1597,17 @@ namespace gnubase::ui
 #ifdef __APPLE__
 		if (event.type == SDL_EVENT_WINDOW_MINIMIZED || event.type == SDL_EVENT_WINDOW_RESTORED ||
 			event.type == SDL_EVENT_WINDOW_MAXIMIZED || event.type == SDL_EVENT_WINDOW_SHOWN ||
-			event.type == SDL_EVENT_WINDOW_HIDDEN || event.type == SDL_EVENT_WINDOW_DESTROYED)
+			event.type == SDL_EVENT_WINDOW_HIDDEN || event.type == SDL_EVENT_WINDOW_DESTROYED ||
+			// The system has it on the screen only now, or no longer: the plugin hosts ask the system.
+			event.type == SDL_EVENT_WINDOW_EXPOSED || event.type == SDL_EVENT_WINDOW_OCCLUDED)
+		{
 			m_minimizedNotice.set(windowsMinimized());
+			followLayerWindows();
+		}
+#endif
+#ifdef __linux__
+		if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED || event.type == SDL_EVENT_WINDOW_DESTROYED)
+			followLayerWindows();
 #endif
 		if (event.type == m_wakeEvent && m_wakeEvent != 0)
 			return WindowEvent{WindowEventKind::Wake};

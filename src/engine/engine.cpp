@@ -581,6 +581,7 @@ namespace gnubase::engine
 	void Engine::applySettings(CommandContext* context)
 	{
 		m_project->setMaxUndoSteps(static_cast<size_t>(m_settings->get(settings::g_editingMaxUndoSteps)), context);
+		m_project->setScales(m_settings->value("midi.scales"), context);
 		MidiChase chase;
 		chase.notes = m_settings->get(settings::g_midiChaseNotes);
 		chase.controllers = m_settings->get(settings::g_midiChaseControllers);

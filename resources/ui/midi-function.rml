@@ -79,21 +79,14 @@
 			gnubase.ui.translate{id="midiFunctions.noteASharp"},
 			gnubase.ui.translate{id="midiFunctions.noteB"}
 		}
-		local scales = {
-			{"major", gnubase.ui.translate{id="midiFunctions.scaleMajor"}},
-			{"minor", gnubase.ui.translate{id="midiFunctions.scaleMinor"}},
-			{"harmonicMinor", gnubase.ui.translate{id="midiFunctions.scaleHarmonicMinor"}},
-			{"melodicMinor", gnubase.ui.translate{id="midiFunctions.scaleMelodicMinor"}},
-			{"dorian", gnubase.ui.translate{id="midiFunctions.scaleDorian"}},
-			{"phrygian", gnubase.ui.translate{id="midiFunctions.scalePhrygian"}},
-			{"lydian", gnubase.ui.translate{id="midiFunctions.scaleLydian"}},
-			{"mixolydian", gnubase.ui.translate{id="midiFunctions.scaleMixolydian"}},
-			{"locrian", gnubase.ui.translate{id="midiFunctions.scaleLocrian"}},
-			{"majorPentatonic", gnubase.ui.translate{id="midiFunctions.scaleMajorPentatonic"}},
-			{"minorPentatonic", gnubase.ui.translate{id="midiFunctions.scaleMinorPentatonic"}},
-			{"blues", gnubase.ui.translate{id="midiFunctions.scaleBlues"}},
-			{"wholeTone", gnubase.ui.translate{id="midiFunctions.scaleWholeTone"}}
-		}
+		-- The scales in use (Musical Scale Setup, reference manual p. 1332), the user's own under their names.
+		local scales = {}
+		for _, scale in ipairs(gnubase.midi.scales({}).scales) do
+			if scale.use then
+				local id = "midiFunctions.scale" .. scale.name:gsub("^%l", string.upper)
+				scales[#scales + 1] = {scale.name, scale.factory and gnubase.ui.translate{id=id} or scale.name}
+			end
+		end
 		local titles = {
 			transpose = gnubase.ui.translate{id="midiFunctions.transposeTitle"},
 			merge = gnubase.ui.translate{id="midiFunctions.mergeTitle"},

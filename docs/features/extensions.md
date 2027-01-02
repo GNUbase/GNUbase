@@ -67,6 +67,8 @@ ends the next one.
 The editor is a window of its plug-in host process. With `area`, `extension.openEditor` and `extension.placeEditor` put
 it over a part of the desktop without a title bar or borders, which is how the lower zone shows it
 ([plugin-editor-windows.md](plugin-editor-windows.md#docked-editors)). On X11 the area also names the window it is in.
+`extension.editorPressed` announces each mouse button that goes down in the editor. It opens at the UI scale times the
+plug-in's own factor, which `plugin.setEditorScale` sets, as every plug-in's editor does.
 
 ### Several clips
 
@@ -157,6 +159,8 @@ why in a dialog.
   first selected audio event that has an extension, along with the other selected events that have the same one, or else
   that of the events of the selected track. One editor is open at a time. While Add Event or Remove Event is on and the tab shows, selecting events in the project window gives
   them the extension or takes theirs away. Open in Separate Window makes the editor a window of its own, Open in Lower Zone puts it back.
+  The Functions menu has User Interface Scaling and Allow Window to be Resized, what a plug-in's
+  [editor header](plugin-editor-windows.md#header) has for an editor without a slot.
   While a menu, a dialog or another window shows in front of the panel, the window is minimized, or the panel doesn't
   show, the editor waits off the desktop. On X11 the editor is inside the window, so another window just covers it. When
   Kuhbeat runs natively on Wayland, no editor can be in the panel: it opens in a window of its own, which the panel says.
