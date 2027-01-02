@@ -3498,7 +3498,7 @@ TEST_CASE("a plugin's host menu pops up at the click over its editor and runs it
 	REQUIRE(app.waitUntil([&] { return hasHostParameter(app, guitar.channel, slotId, 3); }, std::chrono::seconds(30)));
 	const Json editor = waitEditorOpen(app, slotId);
 	REQUIRE(editor.contains("frame"));
-	const Json frame = editor.at("frame");
+	const Json& frame = editor.at("frame");
 	const int editorWidth = editor.at("width").get<int>();
 	const int editorHeight = editor.at("height").get<int>();
 	// Off, its parameter changes reach it on its main thread through a flush.
