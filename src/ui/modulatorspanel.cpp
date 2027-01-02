@@ -97,21 +97,72 @@ namespace gnubase::ui
 			return settings;
 		}
 
-		// The field of a connection's destination with its value before modulation (p. 1067).
-		std::string valueRml(const StringTable& strings, const Json& parameter)
+		// What a connection shows of its destination (p. 1067): the value before modulation, and the lowest and the
+		// highest value that the connection can move it to, from its depth and its polarity.
+		struct ConnectionValues
 		{
-			std::ostringstream field;
+			double own = 0.0;
+			double lowest = 0.0;
+			double highest = 0.0;
+		};
+
+		ConnectionValues connectionValues(const Json& parameter, const Json& connection)
+		{
+			const double minimum = parameter.at("minimum").get<double>();
+			const double maximum = parameter.at("maximum").get<double>();
+			const double own = parameter.at("value").get<double>();
+			const double depth = connection.contains("depth") && connection.at("depth").is_number()
+				? connection.at("depth").get<double>()
+				: 0.0;
+			const double added = depth * (maximum - minimum);
+			// A unipolar connection only adds, a bipolar one moves the value either way.
+			const bool bipolar = connection.value("bipolar", false);
+			return {own, std::clamp(own + (bipolar ? -std::abs(added) : std::min(0.0, added)), minimum, maximum),
+				std::clamp(own + (bipolar ? std::abs(added) : std::max(0.0, added)), minimum, maximum)};
+		}
+
+		// The fields of a connection's destination (p. 1067): its value before modulation, which is edited, and the
+		// lowest and the highest value, which only show.
+		std::string valueRml(const StringTable& strings, const Json& parameter, const Json& connection)
+		{
 			const std::string type = parameter.at("target").value("type", std::string());
-			field << R"(<valuefield action="value" min=")" << parameter.at("minimum").get<double>() << R"(" max=")"
-				  << parameter.at("maximum").get<double>() << R"(" value=")" << parameter.at("value").get<double>()
-				  << R"(" decimals="2" unit=")" << encode(parameter.value("unit", std::string())) << R"(" title=")"
-				  << encode(strings.text("modulators.valueTip")) << '"';
-			if (parameter.value("stepped", false))
-				field << R"( step="1")";
-			if (type == "volume" || type == "sendLevel")
-				field << R"( scale="volume")";
-			field << "/>";
-			return field.str();
+			const ConnectionValues values = connectionValues(parameter, connection);
+			const auto field = [&](const char* action, double value, const char* tip, bool fixed)
+			{
+				std::ostringstream shown;
+				shown << R"(<valuefield action=")" << action << R"(" min=")" << parameter.at("minimum").get<double>()
+					  << R"(" max=")" << parameter.at("maximum").get<double>() << R"(" value=")" << value
+					  << R"(" decimals="2" unit=")" << encode(parameter.value("unit", std::string())) << R"(" title=")"
+					  << encode(strings.text(tip)) << '"';
+				if (parameter.value("stepped", false))
+					shown << R"( step="1")";
+				if (type == "volume" || type == "sendLevel")
+					shown << R"( scale="volume")";
+				if (fixed)
+					shown << R"( disabled="")";
+				shown << "/>";
+				return shown.str();
+			};
+			return field("value", values.own, "modulators.valueTip", false) +
+				field("rangeLow", values.lowest, "modulators.rangeLowTip", true) +
+				field("rangeHigh", values.highest, "modulators.rangeHighTip", true);
+		}
+
+		// Shows a connection's destination's value and range in fields that it has: whether a field changed.
+		bool showConnectionValues(Rml::Element& place, const Json& parameter, const Json& connection)
+		{
+			const ConnectionValues values = connectionValues(parameter, connection);
+			bool changed = false;
+			for (const std::pair<const char*, double> each : {std::pair{"value", values.own},
+					 std::pair{"rangeLow", values.lowest}, std::pair{"rangeHigh", values.highest}})
+			{
+				Rml::Element* field = place.QuerySelector(std::string("valuefield[action=") + each.first + "]");
+				if (field == nullptr || field->GetAttribute<double>("value", 0.0) == each.second)
+					continue;
+				field->SetAttribute("value", each.second);
+				changed = true;
+			}
+			return changed;
 		}
 
 		// The ancestor of the element that has the attribute, or null.
@@ -502,18 +553,13 @@ namespace gnubase::ui
 				const Json* parameter = place == nullptr ? nullptr : ownValue(id, connection.at("target"));
 				if (parameter == nullptr || m_binding.sending(m_steps + "value " + std::to_string(id)))
 					continue;
-				Rml::Element* field = place->GetFirstChild();
 				const std::string target = connection.at("target").dump();
-				if (field == nullptr || place->GetAttribute<Rml::String>("data-target", "") != target)
+				if (place->GetAttribute<Rml::String>("data-target", "") != target)
 				{
-					place->SetInnerRML(valueRml(m_strings, *parameter));
+					place->SetInnerRML(valueRml(m_strings, *parameter, connection));
 					place->SetAttribute("data-target", target);
 				}
-				else if (field->GetAttribute<double>("value", 0.0) != parameter->at("value").get<double>())
-				{
-					field->SetAttribute("value", parameter->at("value").get<double>());
-				}
-				else
+				else if (!showConnectionValues(*place, *parameter, connection))
 				{
 					continue;
 				}
@@ -543,6 +589,20 @@ namespace gnubase::ui
 					: Json{{"channel", channel->second}, {"target", target}, {"value", value}};
 				sendStepped(event.GetParameter<int>("gesture", 0), m_steps + "value " + std::to_string(id),
 					"undo.changeDestinationParameter", ofModulator ? "modulator.set" : "parameter.set", parameters);
+				// The panel's own copy takes the value, so that the range it shows follows it before the engine's
+				// answer (p. 1067), as a click on a button follows the state the click gave it.
+				const auto own = m_values.find(id);
+				if (!ofModulator && own != m_values.end() && own->second.at("target") == target)
+				{
+					own->second["value"] = value;
+					Rml::Element* place = nullptr;
+					if (m_slots)
+						place = m_slots->QuerySelector(
+							"[data-connection=\"" + std::to_string(id) + "\"] .connection-value");
+					if (place != nullptr && showConnectionValues(*place, own->second, connection))
+						if (Rml::Context* context = place->GetContext())
+							context->RequestNextUpdate(0.0);
+				}
 				return;
 			}
 	}

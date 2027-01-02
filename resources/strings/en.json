@@ -6018,6 +6018,8 @@
 	"modulators.openDestination": "Open",
 	"modulators.openDestinationTip": "Opens the control panel of the effect, instrument or modulator that the destination parameter belongs to",
 	"modulators.valueTip": "The destination parameter's own value, before the modulation",
+	"modulators.rangeLowTip": "The lowest value that this connection can move the destination to",
+	"modulators.rangeHighTip": "The highest value that this connection can move the destination to",
 	"modulators.sidechainMeterTip": "The volume level of the side-chain source",
 	"modulators.sidechainEdit": "Edit",
 	"modulators.sidechainEditTip": "Opens the channel settings window of the side-chain source",

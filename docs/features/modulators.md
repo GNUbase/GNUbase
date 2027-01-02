@@ -216,6 +216,9 @@ A connection shows, in its row,
   or the control panel for what has none, a built-in effect's in the channel settings window;
 - the destination's own value before modulation, which is read with `parameter.get` after each undo step and set with
   `parameter.set` or, for a modulator's parameter, `modulator.set`;
+- the range that the connection can move that value over (p. 1067): the lowest and the highest value, which only show,
+  from the own value, the destination's range and the connection's depth and polarity — a unipolar connection only
+  adds, a bipolar one moves the value either way, and both ends stay in the destination's range;
 - the depth, polarity, bypass and removal.
 
 Add Connection opens the same list with learn mode on already (p. 1066): the first parameter of the track that is moved,
@@ -260,8 +263,10 @@ chosen or learned.
 
 - Automation of the modulators' own parameters.
 
-- What the modulation adds and its possible range around a connection's value (p. 1067), which needs what a modulator
-  plays while it plays; the waveform display has what it plays over a cycle, not a chosen time frame.
+- What the modulation adds at a connection's value while it plays (p. 1067): a connection shows the range its depth
+  and polarity can move the value over, which needs nothing of the signal, and not the amount it adds at this moment,
+  which needs what a modulator plays while it plays — the waveform display has what it plays over a cycle, not a
+  chosen time frame.
 
 - The time frame that a click in a waveform display chooses for all of them (pp. 1054-1056): a waveform display still
   shows one cycle of its modulator's speed, four for Random.

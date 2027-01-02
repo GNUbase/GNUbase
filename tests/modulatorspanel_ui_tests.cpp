@@ -548,6 +548,41 @@ TEST_CASE("a connection shows its destination's own value, and takes another des
 	window.key("Enter");
 	CHECK(window.wait([&] { return volume() == -6.0; }));
 
+	// The range that the connection can move the value over (p. 1067): its own value with the connection's depth
+	// and polarity, kept in the destination's own range.
+	const std::string low = "#modulators-slots .modulator-connection valuefield[action=rangeLow]";
+	const std::string high = "#modulators-slots .modulator-connection valuefield[action=rangeHigh]";
+	const auto shownValue = [&](const std::string& selector)
+	{
+		const Json found = window.elements(selector);
+		if (found.size() != 1)
+			return std::nan("");
+		const std::string shown = found[0].at("attributes").value("value", std::string());
+		return shown.empty() ? std::nan("") : std::stod(shown);
+	};
+	const auto bounds = [&]
+	{ return window.call("parameter.get", {{"channel", channel}, {"target", {{"type", "volume"}}}}).at("parameter"); };
+	const auto own = [&] { return bounds().at("value").get<double>(); };
+	const auto kept = [&](double moved)
+	{ return std::clamp(moved, bounds().at("minimum").get<double>(), bounds().at("maximum").get<double>()); };
+	const auto span = [&] { return bounds().at("maximum").get<double>() - bounds().at("minimum").get<double>(); };
+	// Depth 1 is the whole range: a unipolar connection only adds, so the own value is the bottom of the range and
+	// its top is as far as the whole range reaches.
+	REQUIRE(window.wait([&] { return std::abs(shownValue(low) - own()) < 1e-9; }));
+	CHECK(window.wait([&] { return std::abs(shownValue(high) - kept(own() + span())) < 1e-9; }));
+	// A smaller depth narrows it, and the range follows the depth typed into its field.
+	const std::string depth = "#modulators-slots .modulator-connection valuefield[action=depth]";
+	window.click(depth, 2);
+	window.type("0.25");
+	window.key("Enter");
+	REQUIRE(window.wait([&] { return std::abs(connections(0).at(0).at("depth").get<double>() - 0.25) < 1e-9; }));
+	CHECK(window.wait([&] { return std::abs(shownValue(high) - kept(own() + (span() / 4.0))) < 1e-9; }));
+	// A bipolar connection moves the value either way, so the range has a bottom below the own value too.
+	window.click("#modulators-slots .modulator-connection button[action=polarity]");
+	REQUIRE(window.wait([&] { return connections(0).at(0).at("bipolar") == true; }));
+	CHECK(window.wait([&] { return std::abs(shownValue(low) - kept(own() - (span() / 4.0))) < 1e-9; }));
+	CHECK(std::abs(shownValue(high) - kept(own() + (span() / 4.0))) < 1e-9);
+
 	// A click on its name lists the destinations, with the other modulators' parameters but not its own (p. 1072).
 	const std::string target = "#modulators-slots .modulator-connection .connection-target";
 	window.click(target);
