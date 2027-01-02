@@ -1810,8 +1810,8 @@ TEST_CASE("the Mackie Control's function buttons run their user commands", "[uni
 			{message(0x90, 0, 78, 127), message(0x90, 0, 51, 127), message(0x90, 0, 72, 127), message(0x90, 0, 73, 127),
 				message(0x90, 0, 97, 127), message(0x90, 0, 100, 127), message(0x90, 0, 97, 127)}));
 	CHECK(announced() ==
-		std::vector<std::string>{"window.mixer", "window.channelSettingsToggle", "file.save", "file.revert",
-			"key Down", "zoom.inVertically"});
+		std::vector<std::string>{"window.mixer", "window.channelSettingsToggle", "file.save", "file.revert", "key Down",
+			"zoom.inVertically"});
 
 	// PROJECT brings the project window to the front, and SHIFT and EDIT close the active window (pp. 50-51). SHIFT
 	// and PROJECT, in between, makes the SOLO buttons listen buttons again.

@@ -299,9 +299,10 @@ TEST_CASE("the Mackie Control's up and down buttons step through the edit histor
 	app.call("mackieControl.add");
 	const auto press = [&app](int note)
 	{
-		app.call("mackieControl.remoteInput", {{"events",
-			Json::array({{{"status", 0x90}, {"channel", 0}, {"data1", note}, {"data2", 127}},
-				{{"status", 0x80}, {"channel", 0}, {"data1", note}, {"data2", 0}}})}});
+		app.call("mackieControl.remoteInput",
+			{{"events",
+				Json::array({{{"status", 0x90}, {"channel", 0}, {"data1", note}, {"data2", 127}},
+					{{"status", 0x80}, {"channel", 0}, {"data1", note}, {"data2", 0}}})}});
 	};
 	// The list has the focus after a click on the step that is done.
 	click(app, "#history tbody tr", 3);
