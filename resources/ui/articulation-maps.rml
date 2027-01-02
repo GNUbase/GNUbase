@@ -39,9 +39,8 @@
      terms (separated by OR or |). What the user checks stays checked while the map changes, so that Add Custom
      Articulation keeps what was chosen for a slot that is still missing it (p. 1281), and the names checked are the
      ones of the map the list shows and of its picked slot alone, so that another map shows its own slot's. They are
-     sorted by category
-     under a heading for each, which a click collapses and
-     the buttons Expand All and Collapse All beside the search collapse and expand at once (p. 1276). A group whose
+     sorted by category under a heading for each, which a click collapses and the buttons Expand All and Collapse All
+     beside the search collapse and expand at once (p. 1276). A group whose
      articulations have no category at all has no heading. Add Custom
      Articulation opens the pane that adds an articulation of its own: its name, its display and what it shows, its
      type and its category (pp. 1276-1278). -->
