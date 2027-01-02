@@ -172,10 +172,10 @@ namespace
 			return {png.value_or(ui::Image{}).width, png.value_or(ui::Image{}).height};
 		}
 
+		DialogOpener opener; // before the UI, whose elements let go of it when they go
 		test::FakeUi ui{displays()};
 		engine::Engine engine;
 		mcp::Server server{engine};
-		DialogOpener opener;
 		ui::Window* window = nullptr;
 		Rml::ElementDocument* main = nullptr;
 	};

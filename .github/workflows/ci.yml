@@ -230,7 +230,7 @@ jobs:
         if: matrix.name == 'linux-x64-gcc'
         timeout-minutes: 5
         run: |
-          if tools/load-alsa-seq.sh; then
+          if timeout 240 tools/load-alsa-seq.sh; then
             echo "GNUBASE_REQUIRE_ALSA_SEQ=1" >> "$GITHUB_ENV"
           elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             echo "::warning::The ALSA sequencer can't be loaded on this runner: the ALSA MIDI tests are skipped"
