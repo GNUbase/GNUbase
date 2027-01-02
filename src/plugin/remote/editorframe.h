@@ -68,8 +68,8 @@ namespace gnubase::plugin::remote
 		// Whether it was shown, but the system hasn't put it on the screen yet: capture() may succeed soon.
 		virtual bool appears() const { return false; }
 		// Puts it over an area of the desktop, without a title bar or borders, or with null makes it a window of its
-		// own again; it stays hidden or shown. width and height become the content's size. False if the system can't:
-		// Windows' and macOS' frames do so far.
+		// own again; it stays hidden or shown. width and height become the content's size. False if the system can't,
+		// as on Wayland, where no window can be placed over another process's.
 		virtual bool dock(const EditorArea* /*area*/, uint32_t& /*width*/, uint32_t& /*height*/) { return false; }
 
 		// The scale of the monitor it is on, for an editor that draws at a scale: 1.0 where the OS scales the views.

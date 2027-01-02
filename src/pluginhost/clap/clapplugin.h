@@ -168,7 +168,7 @@ namespace gnubase::pluginhost::clap
 		bool guiHide() override;
 #ifdef GNUBASE_PLUGINHOST_ARA
 		// RandomAccess: the plugin's ARA extension
-		bool openAudioSource(const plugin::AudioSource& source) override;
+		bool openAudioSources(const std::vector<plugin::AudioSource>& sources, bool editing) override;
 		bool setMusicalContent(const plugin::MusicalContent& content) override;
 #endif
 
@@ -321,7 +321,7 @@ namespace gnubase::pluginhost::clap
 		const clap_plugin_gnubase_low_latency_t* m_lowLatency = nullptr;
 #ifdef GNUBASE_PLUGINHOST_ARA
 		const clap_ara_plugin_extension_t* m_ara = nullptr;
-		std::unique_ptr<ara::Document> m_araDocument; // once openAudioSource gave the plugin its audio
+		std::unique_ptr<ara::Document> m_araDocument; // once openAudioSources gave the plugin its audio
 #endif
 
 		// Parameter ids and their cookies, sorted by id: read on the main thread after init and after a rescan of all
