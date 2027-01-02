@@ -1641,6 +1641,16 @@ TEST_CASE("the articulation map setup keeps the maps its list selects when the l
 	f.shiftClick("#articulation-maps listitem[value=\"2\"] .map-name");
 	REQUIRE(f.app.waitUntil([&selected] { return selected() == std::vector<std::string>{"A", "B"}; }));
 	REQUIRE(f.app.waitUntil([&shownMap] { return shownMap() == "B"; }));
+	// A click that changes nothing, on the map selected already, leaves no map for the keys: Shift+Down then shows
+	// the map that came, C, and not the one clicked (#3381).
+	f.click("#articulation-maps listitem[value=\"2\"] .map-name");
+	REQUIRE(f.app.waitUntil([&selected] { return selected() == std::vector<std::string>{"B"}; }));
+	f.click("#articulation-maps listitem[value=\"2\"] .map-name");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(selected() == std::vector<std::string>{"B"});
+	f.app.ui().key(std::nullopt, "Shift+Down");
+	REQUIRE(f.app.waitUntil([&selected] { return selected() == std::vector<std::string>{"B", "C"}; }));
+	REQUIRE(f.app.waitUntil([&shownMap] { return shownMap() == "C"; }));
 
 	// A and C selected and A shown, of the four (p. 1268).
 	f.click("#articulation-maps listitem[value=\"3\"] .map-name");

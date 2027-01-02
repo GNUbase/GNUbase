@@ -45,6 +45,9 @@ namespace gnubase::ui
 		constexpr double g_maxVelocity = 127.0;
 		constexpr int g_pitches = 128;
 
+		// Which info line made a document's Articulations menu, so that the one that made it takes it away (#3381).
+		int g_infoLineMenus = 0;
+
 		// Each field is a section of the set "infoLine", which the info line's setup pane #info-line-setup shows, hides
 		// and orders (p. 1575); a field the selection doesn't have is unavailable.
 		const char* const g_rml =
@@ -325,12 +328,21 @@ namespace gnubase::ui
 		// beside a strip one would be clipped. Its clicks come to the info line's own handler.
 		if (Rml::ElementDocument* document = root.GetOwnerDocument())
 		{
-			Rml::XMLAttributes attributes;
-			attributes["id"] = "info-line-articulations-menu";
-			m_articulationMenu = document
-									 ->AppendChild(Rml::Factory::InstanceElement(
-										 document, "menu", "menu", attributes))
-									 ->GetObserverPtr();
+			// Another info line in the same document made one already, which this one takes over: it is the one the
+			// document's field opens. The menu says which info line made it, to be taken away by that one alone.
+			Rml::Element* menu = document->GetElementById("info-line-articulations-menu");
+			if (menu == nullptr)
+			{
+				Rml::XMLAttributes attributes;
+				attributes["id"] = "info-line-articulations-menu";
+				menu = document->AppendChild(Rml::Factory::InstanceElement(document, "menu", "menu", attributes));
+			}
+			if (menu != nullptr)
+			{
+				m_articulationMenuMaker = ++g_infoLineMenus;
+				menu->SetAttribute("data-made-by", std::to_string(m_articulationMenuMaker));
+				m_articulationMenu = menu->GetObserverPtr();
+			}
 		}
 		if (Rml::Element* menu = m_articulationMenu.get())
 			menu->AddEventListener(Rml::EventId::Click, this);
@@ -345,12 +357,13 @@ namespace gnubase::ui
 	InfoLine::~InfoLine()
 	{
 		m_clickEditor.close();
-		// The menu the info line made for its field goes with it.
+		// The menu the info line made for its field goes with it, unless another info line took it over since.
 		if (Rml::Element* menu = m_articulationMenu.get())
 		{
 			menu->RemoveEventListener(Rml::EventId::Click, this);
-			if (Rml::Element* parent = menu->GetParentNode())
-				parent->RemoveChild(menu);
+			if (menu->GetAttribute<Rml::String>("data-made-by", "") == std::to_string(m_articulationMenuMaker))
+				if (Rml::Element* parent = menu->GetParentNode())
+					parent->RemoveChild(menu);
 		}
 		if (!m_root)
 			return;

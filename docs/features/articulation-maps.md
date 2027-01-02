@@ -336,7 +336,9 @@ removed).
   one of them isn't an attribute of the note's track's map (#1580, p. 1291), as `ui::unknownArticulations` finds. The
   button beside the field (`button.articulation-menu`) opens its pop-up menu of the map's attributes
   (`#key-articulations-menu`, the first selected note's checked, p. 1290; the project window's info line has the field
-  for an in-place editor's notes too, with the menu `#info-line-articulations-menu`, [inspector.md](inspector.md)): one
+  for an in-place editor's notes too, with the menu `#info-line-articulations-menu`, which the info line makes in its
+  own document and takes away with it, as the key editor does, so that a floating info line has one as well,
+  [inspector.md](inspector.md)): one
   chosen goes to every selected note of a track with the first selected note's map in place of its group's attribute,
   or, if the first selected note has it, goes from them (`ui::toggleAttribute`); the notes of tracks with another map or
   none keep theirs (#1658). The info line and the list editor join and split the names with `ui::joinNames` and
@@ -401,7 +403,8 @@ maps. MIDI 2.0 input attributes on Windows need the Windows MIDI Services backen
   the lowest to that of the highest, the used ones marked and naming their slots, following a typed trigger, the keys
   highlighted while a trigger field takes one and not after a click elsewhere, hidden again with the action off and for
   a map whose slots program changes trigger. Two more (#3381, pp. 1267-1268, 1270): a Shift-click on the fourth of four
-  maps showing that map; B removed through the engine API while A and C are selected and A shown, which keeps A and C
+  maps showing that map, also after a click that changes nothing, on the map selected already, with Shift+Down showing
+  the map that came; B removed through the engine API while A and C are selected and A shown, which keeps A and C
   selected and A shown, the Latch Mode then changing A and C and not D; the Remote Trigger Mode of the selected maps
   hiding the keyboard preview of the map shown, an undo showing it again; Remove Map of two maps selecting the one left
   after one undo step, and Export Map asking for a file for each of them, named after the map. Two more (#3381, pp.

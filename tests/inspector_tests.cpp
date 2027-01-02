@@ -820,6 +820,7 @@ TEST_CASE("a floating info line opens its Articulations menu, which it makes in 
 	// #3381, p. 1290: the info line makes the Articulations field's pop-up menu in the document it is in, as the key
 	// editor does, and takes it away with it: the window of a floating info line (#1322) has no menu of its own.
 	Window window;
+	window.app.setDpRatio(0.8F); // the info line's last fields fit CI's 1024 pixels
 	const uint64_t midi = window.addTrack({{"type", "midi"}});
 	const uint64_t part = window.addPart(midi, 0, 4 * g_quarter, "Keys");
 	const Json map = window
@@ -864,10 +865,27 @@ TEST_CASE("a floating info line opens its Articulations menu, which it makes in 
 	docking.setStripPlace("project", "infoLine", "floating");
 	REQUIRE(window.app.waitUntil([&docking] { return docking.stripWindow("infoLine") != nullptr; }));
 	const ui::WindowId floating = docking.stripWindow("infoLine")->id();
+	// A window of the strip's own, wide enough for its last field and the button beside it.
+	window.app.shell().setBounds(floating, {0, 0, 1000, 120});
+	window.app.shell().step(std::chrono::milliseconds(0));
 	const auto stripElements = [&](const std::string& selector)
 	{ return window.app.ui().dom(floating, selector, 0).at("elements"); };
-	REQUIRE(window.app.waitUntil([&] { return !stripElements("#strip button.articulation-menu").empty(); }));
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			const Json found = stripElements("#strip button.articulation-menu");
+			return !found.empty() && found.at(0).at("visible") == true;
+		}));
+	INFO("button " << stripElements("#strip button.articulation-menu").at(0).at("box").dump()
+				   << " in a window of " << window.app.shell().bounds(floating).width << " x "
+				   << window.app.shell().bounds(floating).height);
 	select(); // a selection again, which the floating info line follows
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			const Json shown = stripElements("#strip textdisplay[field=pitch]");
+			return !shown.empty() && shown.at(0).at("attributes").value("value", std::string()) == "C3";
+		}));
 	REQUIRE(window.app.waitUntil(
 		[&]
 		{

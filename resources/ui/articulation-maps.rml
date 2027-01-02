@@ -871,6 +871,13 @@
 			clicked = tonumber(index)
 		end
 
+		-- A key pressed in the list takes no map for the one clicked: a click that changes nothing, such as one on the
+		-- map shown already, leaves its own behind, and the keyboard's change would show that map instead of the one
+		-- that came (#3381).
+		function dialog.pressed(document, event)
+			clicked = nil
+		end
+
 		-- The maps the list selects: the map clicked is the one whose settings, groups, articulations and slots the
 		-- setup shows, and the Remote Trigger Mode and the Latch Mode change all of them (#3381, p. 1268).
 		function dialog.select(document)
@@ -1757,7 +1764,8 @@
 					<label for="articulation-maps-used" data-i18n="articulationMaps.showUsedOnly">Show only Maps used in this
 						Project</label>
 				</div>
-				<listview id="articulation-maps" multiple onchange="ArticulationMaps.select(document)"/>
+				<listview id="articulation-maps" multiple onchange="ArticulationMaps.select(document)"
+					onkeydown="ArticulationMaps.pressed(document, event)"/>
 			</div>
 			<div class="map" id="articulation-map">
 				<div id="articulation-map-settings"/>

@@ -277,6 +277,7 @@ namespace gnubase::ui
 		bool m_showsNotes = false;                               // an in-place editor's selection changed last
 		bool m_notesDirty = false;                               // the notes wait to be read again
 		Rml::ObserverPtr<Rml::Element> m_articulationMenu;       // the Articulations field's pop-up menu
+		int m_articulationMenuMaker = 0;                         // the menu says which info line made it
 		std::string m_articulationMenuRml;                       // what it shows
 		std::map<uint64_t, std::set<uint64_t>> m_pointSelection; // the display's selected automation points, shown
 		std::vector<Point> m_points;                             // the selected ones, the first one first
