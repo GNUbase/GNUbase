@@ -380,7 +380,10 @@ namespace gnubase::engine
 						setup.midiTracks.push_back({id, track.channel, true, {}, false});
 					continue;
 				}
-				if (track.type == TrackType::Audio && channel->second.input != 0)
+				// A track records an input bus's or the control room's input, which is no channel of the project
+				// (reference manual p. 522).
+				if (track.type == TrackType::Audio && (channel->second.input != 0 ||
+						channel->second.controlRoomInput.kind != ControlRoomInput::Kind::None))
 				{
 					setup.tracks.push_back({id, track.name, {}, m_project->recordFolder(track)});
 				}
