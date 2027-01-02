@@ -180,6 +180,26 @@ TEST_CASE("a window's dp ratio is its monitor's scale times the user's UI scale"
 	CHECK(boxWidth(window) == 300.0F);
 }
 
+TEST_CASE("one window's content can have a scale of its own, on top of the user's", "[unit]")
+{
+	Ui ui({primary()});
+	const ui::Window& window = ui.shell.open(at({100, 100, 400, 300}));
+	const ui::Window& other = ui.shell.open(at({600, 100, 400, 300}));
+	ui.shell.setUiScale(1.5F);
+	ui.shell.setContentScale(window.id(), 2.0F);
+	CHECK(window.dpRatio() == 3.0F);
+	CHECK(window.context().GetDensityIndependentPixelRatio() == 3.0F);
+	CHECK(ui.shell.bounds(window.id()) == ui::Rect{100, 100, 800, 600}); // with room for it
+	CHECK(other.dpRatio() == 1.5F);
+	ui.shell.setContentScale(window.id(), 2.0F);
+	CHECK(ui.shell.bounds(window.id()) == ui::Rect{100, 100, 800, 600});
+	ui.shell.setUiScale(1.0F);
+	CHECK(window.dpRatio() == 2.0F);
+	ui.shell.setContentScale(window.id(), 1.0F);
+	CHECK(window.dpRatio() == 1.0F);
+	CHECK(ui.shell.bounds(window.id()) == ui::Rect{100, 100, 400, 300});
+}
+
 TEST_CASE("windows on monitors with different scales lay out at their own scale", "[unit]")
 {
 	Ui ui({primary(), retina()});

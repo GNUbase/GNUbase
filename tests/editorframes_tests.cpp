@@ -618,6 +618,46 @@ TEST_CASE("an editor's frame is in front of GNUbase's windows and not of another
 	DestroyWindow(ours);
 }
 
+TEST_CASE("a click into a docked editor puts the window of GNUbase's under it in front of the others", "[integration]")
+{
+	Fixture f;
+	auto* const dock = plugin::extension<plugin::GuiDock>(*f.remote);
+	REQUIRE(dock != nullptr);
+	// Tests' frames are where no monitor shows them, and so are these windows, which this process, the engine's, has.
+	const auto open = [](int x)
+	{
+		HWND window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"Static", L"GNUbase Test", WS_POPUP, x,
+			-32000, 800, 600, nullptr, nullptr, nullptr, nullptr);
+		ShowWindow(window, SW_SHOWNOACTIVATE);
+		return window;
+	};
+	HWND frame = f.open();
+	const plugin::EditorArea area{100, 200, 640, 320};
+	REQUIRE(dock->guiDock(&area));
+	RECT place = {};
+	GetWindowRect(frame, &place);
+	HWND under = open(place.left);
+	HWND beside = open(place.right + 1000);
+	REQUIRE(under != nullptr);
+	REQUIRE(beside != nullptr);
+	SetWindowPos(under, beside, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+	REQUIRE(inFront(beside, under));
+	HWND view = FindWindowExW(frame, nullptr, L"Static", nullptr);
+	REQUIRE(view != nullptr);
+	PostMessageW(view, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(20, 20));
+	// The host process doesn't wait for this thread, which handles the change when Windows tells it.
+	CHECK(eventually(
+		[&]
+		{
+			MSG message = {};
+			while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != FALSE)
+				DispatchMessageW(&message);
+			return inFront(under, beside);
+		}));
+	DestroyWindow(under);
+	DestroyWindow(beside);
+}
+
 TEST_CASE("the keys an editor doesn't use reach the engine", "[integration]")
 {
 	using plugin::KeyEvent;
