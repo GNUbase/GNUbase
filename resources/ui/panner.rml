@@ -237,6 +237,10 @@
 					<span class="label" data-i18n="panner.sourceSize"/>
 					<knob id="panner-sourceSize" param="surround.sourceSize" min="0" max="100" default="0" step="0.5" unit="%" decimals="1" data-i18n-title="panner.sourceSize"/>
 				</div>
+				<div class="panner-parameter">
+					<span class="label" data-i18n="panner.fieldSize"/>
+					<knob id="panner-fieldSize" param="surround.fieldSize" min="0" max="100" default="100" step="0.5" unit="%" decimals="1"/>
+				</div>
 			</div>
 			<div class="panner-object">
 				<div class="panner-row">

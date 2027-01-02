@@ -155,7 +155,9 @@ namespace gnubase::ui
 			for (size_t i = 0; i < count; ++i)
 				if (key == engine::g_surroundFields[i].key)
 					return &engine::g_surroundFields[i];
-			return nullptr;
+			// The Field Size follows the decoder's settings in the table, though it is the panner's (p. 857).
+			const engine::SurroundField* field = engine::findSurroundField(engine::StripParameter::FieldSize);
+			return field != nullptr && key == field->key ? field : nullptr;
 		}
 	}
 
@@ -1364,6 +1366,17 @@ namespace gnubase::ui
 					disabled = !lfe;
 				else if (param == "surround.sourceSize")
 					disabled = speakerDestination;
+				else if (param == "surround.fieldSize")
+				{
+					// An Ambisonics destination hears the field's size, and the distance in metres it plays its sources at
+					// (p. 857), which the knob's tooltip says.
+					disabled = speakerDestination;
+					const std::string tip = m_strings.text("panner.fieldSizeTip",
+						{{"distance", widgets::format(static_cast<float>(engine::pannerFieldDistance(state.settings))) +
+								 " m"}});
+					if (attribute(*control, "title") != tip)
+						control->SetAttribute("title", tip);
+				}
 			}
 			else
 			{

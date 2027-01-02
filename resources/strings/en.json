@@ -6187,6 +6187,8 @@
 	"panner.heightDivergence": "Height Divergence",
 	"panner.lfe": "LFE Level",
 	"panner.sourceSize": "Source Size",
+	"panner.fieldSize": "Field Size",
+	"panner.fieldSizeTip": "Field Size: the perceived size of the sound field (p. 857). A smaller field plays its sources farther from the listener, and quieter by the inverse of that distance: here {distance} away.",
 	"panner.reset": "Reset",
 	"panner.resetTip": "Reset Parameters: Alt/Opt-click to reset all panner parameters to their default values.",
 	"panner.bypass": "Bypass",

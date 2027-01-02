@@ -2040,7 +2040,8 @@ TEST_CASE("a strip on a surround output has the surround panner's knobs and sect
 	const std::string section = strip(guitar.channel) + " [section=surround]";
 	REQUIRE(app.waitUntil([&] { return !has(element(app, window, section), "hidden"); }));
 	app.ui().key(window, "Escape");
-	CHECK(elements(app, window, section + " knob").size() == 10); // the position's front is beside the pan
+	// The position's front is beside the pan, and the Field Size is one of the settings (p. 857).
+	CHECK(elements(app, window, section + " knob").size() == 11);
 	CHECK(!shown("surround.width"));
 
 	// The combined panner's knobs make way for the surround panner's position, and its settings show.
@@ -2286,8 +2287,9 @@ TEST_CASE("the panner window's knobs, Reset and Bypass change the panner's setti
 	{ return test::controlValue(app, pannerWindow, std::string("#panner-") + key); };
 	const auto history = [&] { return app.call("history.get").at("position").get<int64_t>(); };
 	// One knob for the pan and one for each of the panner's settings (reference manual pp. 816-817), with Object
-	// Size for the Object Mode (p. 854).
-	CHECK(elements(app, pannerWindow, "#panner knob[param]").size() == 13);
+	// Size for the Object Mode (p. 854) and the Ambisonics Field Size (p. 857).
+	CHECK(elements(app, pannerWindow, "#panner knob[param]").size() == 14);
+	CHECK(value("fieldSize") == Approx(100.0));
 	CHECK(value("pan") == Approx(0.0));
 	CHECK(value("front") == Approx(1.0));
 	CHECK(value("height") == Approx(0.0));
@@ -2509,12 +2511,14 @@ TEST_CASE("the panner window disables the settings the channel and destination h
 	CHECK(!element(app, pannerWindow, "#panner-height").at("attributes").contains("decimals"));
 
 	// A mono channel has no sides to spread or rotate (pp. 816-817); on 5.1, which has no top speakers, Bottom-Top
-	// Pan and Height Divergence do nothing (p. 818), and a speaker destination has no Ambisonics source size.
+	// Pan and Height Divergence do nothing (p. 818), and a speaker destination has no Ambisonics source size nor
+	// field size (p. 857).
 	CHECK(disabled("width"));
 	CHECK(disabled("rotation"));
 	CHECK(disabled("height"));
 	CHECK(disabled("heightDivergence"));
 	CHECK(disabled("sourceSize"));
+	CHECK(disabled("fieldSize"));
 	CHECK(!disabled("centerDistribution"));
 	CHECK(!disabled("frontDivergence"));
 	CHECK(!disabled("sideDivergence"));
@@ -2545,6 +2549,7 @@ TEST_CASE("the panner window disables the settings the channel and destination h
 	// source size.
 	app.call("channel.set", {{"channel", monoChannel}, {"output", ambi}});
 	REQUIRE(app.waitUntil([&] { return !disabled("sourceSize") && disabled("centerDistribution"); }));
+	CHECK(!disabled("fieldSize"));
 	CHECK(disabled("width"));
 	CHECK(disabled("rotation"));
 	CHECK(!disabled("height"));
@@ -2566,8 +2571,8 @@ TEST_CASE("the panner window disables the settings the channel and destination h
 		CHECK(!disabled(key));
 	}
 
-	// On an Ambisonics bus, a stereo channel still has both sides, height and the source size, and loses the speaker
-	// divergences, center distribution and LFE (pp. 817-818, 857).
+	// On an Ambisonics bus, a stereo channel still has both sides, height, the source size and the field size, and
+	// loses the speaker divergences, center distribution and LFE (pp. 817-818, 857).
 	app.call("channel.set", {{"channel", stereoChannel}, {"output", ambi}});
 	REQUIRE(app.waitUntil([&] { return !disabled("sourceSize") && disabled("centerDistribution"); }));
 	CHECK(!disabled("width"));

@@ -216,11 +216,12 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   miniature opens the panner's window (p. 815), but not on a speaker button, where two clicks solo, mute or disable the
   speaker: `AppUi::openPanner` shows `resources/ui/panner.rml` in its own window, with the top and rear views and the
   movement restriction, overview, extended display, orbit, counter shot and radius controls, a knob for the pan and
-  each of the panner's settings (pp. 816-817), Reset Parameters, which Alt/Opt-click resets in one undo step (p. 816),
+  each of the panner's settings (pp. 816-817), whose Field Size knob's tooltip says how far from the listener it
+  plays the source, in metres (p. 857), Reset Parameters, which Alt/Opt-click resets in one undo step (p. 816),
   and Bypass Effect (p. 821). The knobs without effect are disabled from the channel's format and its destination:
   Signal Width and Rotate Signal on a mono channel, Bottom-Top Pan and Height Divergence without top speakers, LFE Level
-  without LFE, Source Size on a speaker destination, and Center Distribution, the divergences and LFE Level in
-  Ambisonics (pp. 816-818); the extended display hides Bottom-Top Pan and Height Divergence along with the rear view
+  without LFE, Source Size and Field Size on a speaker destination, and Center Distribution, the divergences and
+  LFE Level in  Ambisonics (pp. 816-818); the extended display hides Bottom-Top Pan and Height Divergence along with the rear view
   (pp. 815, 818-820). The window keeps only its channel and destination, fills the views and the knobs when the project
   was read or changed or the channel's output changes, and follows the automation's pan and surround values as the
   mixer's miniatures do.
@@ -263,9 +264,7 @@ panner, not just width and rotation); signal depth and height, tilting, elevatio
 819-820, 828-829); panning surround and 3D channels; choosing the channel panner (pp. 831-833); the format converter's panel, its
 automation, its presets and its use as an insert effect with a format of its own per slot (pp. 831-836), and its
 settings in link groups. In Ambisonics:
-the Field Size knob in the panner window and the distance in metres it stands for (p. 857), which
-`channel.set`'s `surround` already takes as `fieldSize`; binaural decoding from SOFA files and the decoder's other
-HRTF modes (pp. 860-861), the fourth order at 192 kHz, which needs more than one core with MSVC and Clang and which partitioned
+binaural decoding from SOFA files and the decoder's other HRTF modes (pp. 860-861), the fourth order at 192 kHz, which needs more than one core with MSVC and Clang and which partitioned
 convolution would solve, tracking devices other than the OSC server and the Head Tracking window's Rescan Connected
 Devices, Keep Inactive Devices Initialized and Enable Head Tracking, the Control Room's automatic decoder and the
 decoder as an insert effect, and remote control of a 360-degree video player (pp. 858-869); automating the Object
@@ -328,7 +327,8 @@ Mode's settings (the manual does not exclude it).
   drags; the speaker buttons around the room with no overlaps, within the view, with LFE outside and no buttons in
   Ambisonics; the room's and overview's curve points against the handles and marks, the rear view's floor at the bottom,
   a height below the floor shown on it, and a stereo source's position handle, sides and overview marks; the panner
-  window's knobs for the pan and each setting, following the engine, with one drag as one undo step, Reset by
+  window's knobs for the pan and each setting, the Field Size among them with its tooltip's distance and disabled on
+  a speaker destination, following the engine, with one drag as one undo step, Reset by
   Alt/Opt-click in one undo step and Bypass, its settings disabled from the channel and the destination and following
   the output, and the extended display hiding Bottom-Top Pan and Height Divergence; the Object Mode panel's speaker
   zones, Speaker Snap and Object Size for an ADM object's source track, its zone squares, the last active zone staying
