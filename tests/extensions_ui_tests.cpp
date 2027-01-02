@@ -372,15 +372,28 @@ TEST_CASE("the Extension panel shows the selected event's editor, in the lower z
 	CHECK(window.text(".extension-toolbar button[control=addEvent]") == "Add Event");
 	const std::string separate = ".extension-toolbar button[control=separateWindow]";
 #if defined(_WIN32) || defined(__APPLE__)
-	// The editor covers the panel's area, and moves into a window of its own and back.
-	REQUIRE(app.waitUntil([&] { return window.enabled(separate); }));
-	REQUIRE(app.waitUntil([&] { return window.text(".extension-message").empty(); }));
-	window.click(separate);
-	REQUIRE(app.waitUntil([&] { return window.text(separate) == "Open in Lower Zone"; }));
-	CHECK(window.text(".extension-message") == "The editor is open in a window of its own.");
-	window.click(separate);
-	REQUIRE(app.waitUntil([&] { return window.text(separate) == "Open in Separate Window"; }));
-
+	const bool docks = true;
+#else
+	const bool docks = app.shell().x11Window(app.main().id()) != 0; // without an X server no editor can be in the panel
+#endif
+	if (docks)
+	{
+		// The editor covers the panel's area, and moves into a window of its own and back.
+		REQUIRE(app.waitUntil([&] { return window.enabled(separate); }));
+		REQUIRE(app.waitUntil([&] { return window.text(".extension-message").empty(); }));
+		window.click(separate);
+		REQUIRE(app.waitUntil([&] { return window.text(separate) == "Open in Lower Zone"; }));
+		CHECK(window.text(".extension-message") == "The editor is open in a window of its own.");
+		window.click(separate);
+		REQUIRE(app.waitUntil([&] { return window.text(separate) == "Open in Separate Window"; }));
+	}
+	else
+	{
+		REQUIRE(app.waitUntil(
+			[&] { return window.text(".extension-message") == "The editor is open in a window of its own."; }));
+		CHECK(!window.enabled(separate));
+	}
+#if defined(_WIN32) || defined(__APPLE__)
 	// It goes away while another window lies over the panel, or the project window is minimized.
 	const auto covered = [&] { return !window.elements(".extension-area.covered").empty(); };
 	REQUIRE(app.waitUntil([&] { return !covered(); }));
@@ -403,11 +416,6 @@ TEST_CASE("the Extension panel shows the selected event's editor, in the lower z
 	REQUIRE(app.waitUntil(covered));
 	shell.restore(app.main().id());
 	REQUIRE(app.waitUntil([&] { return !covered(); }));
-#else
-	// No editor can be in the panel on this system.
-	REQUIRE(app.waitUntil(
-		[&] { return window.text(".extension-message") == "The editor is open in a window of its own."; }));
-	CHECK(!window.enabled(separate));
 #endif
 	CHECK(window.steps() == before + 2); // showing it elsewhere doesn't show it anew
 
@@ -622,4 +630,37 @@ TEST_CASE("the question after a drag is only for the events that left a track wi
 	CHECK(window.processesOf(window.events[0]).empty());
 	CHECK(!app.waitUntil([&] { return !window.marked(own); }, std::chrono::milliseconds(300)));
 	CHECK(window.processesOf(own).size() == 1);
+}
+
+TEST_CASE("the Extension panel opens one editor for the selected events", "[ui]")
+{
+	Window window;
+	test::UiApp& app = window.app;
+	window.scan();
+	// The events get a clip each with the extension, and one editor, in which the test plugin edits both.
+	window.display.select(window.events);
+	window.choose("[extension]");
+	REQUIRE(app.waitUntil([&] { return window.marked(window.events[0]) && window.marked(window.events[1]); }));
+	std::vector<uint64_t> clips;
+	clips.reserve(window.events.size());
+	for (const uint64_t event : window.events)
+		clips.push_back(window.item("audioEvents", event).at("clip").get<uint64_t>());
+	const auto jobs = [&](const std::string& kind)
+	{
+		std::vector<Json> done;
+		const Json all = app.call("job.list").at("jobs");
+		for (const Json& job : all)
+			if (job.at("kind") == kind && job.at("state") == "done")
+				done.push_back(job.at("result"));
+		return done;
+	};
+	REQUIRE(app.waitUntil([&] { return jobs("extension.openEditor").size() == 1; }));
+	CHECK(jobs("extension.openEditor").front().at("clips") == Json(clips));
+	REQUIRE(app.waitUntil([&] { return !jobs("extension.edit").empty(); }));
+	CHECK(jobs("extension.edit").front().at("clips").size() == 2);
+
+	// One of them alone has an editor of its own again.
+	window.display.select({window.events[1]});
+	REQUIRE(app.waitUntil([&] { return jobs("extension.openEditor").size() == 2; }));
+	CHECK(jobs("extension.openEditor").back().at("clips") == Json::array({clips[1]}));
 }

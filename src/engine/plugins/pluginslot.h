@@ -188,6 +188,9 @@ namespace gnubase::engine::plugins
 		// [any] Whether the plugin has failed: it fails its blocks, or a remote plugin's host process crashed, hung or
 		// broke the protocol.
 		bool failed() const noexcept;
+		// [any] Whether the plugin itself is lost, not only a block that it answered too late: for what doesn't need
+		// its audio, such as its editor.
+		bool lost() const noexcept;
 		// [any] Changes whenever the plugin's host instance is replaced, e.g. when it moves or is reloaded.
 		uint64_t epoch() const noexcept;
 

@@ -79,6 +79,8 @@ namespace gnubase::engine::graph
 		// The generation of the graph that runs: processors play the newest of what was made for it or an earlier one
 		// (rt::GenerationPublisher::acquire). Outside an engine's graphs, the newest.
 		uint64_t generation = std::numeric_limits<uint64_t>::max();
+		// The project position that is 0 for the plugin of a slot: not the project's start for an extension's editor.
+		int64_t origin = 0;
 	};
 
 	// An extra audio bus a node receives besides its main audio, a plugin's side-chain input: its channels, each
