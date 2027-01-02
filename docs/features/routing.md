@@ -20,9 +20,9 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
 - **Send panners** (pp. 556–557). Each send has pan (-1 to 1, center 0), panner (balance or combined), panLeft and
   panRight (-1 to 1, initially -1 and 1) and linkPan (initially false). A send whose destination is wider than stereo
   has the surround panner instead of the stereo one: its left-right position is the send's `pan`, and its own `surround`
-  object holds the other settings (front, height, width, rotation, centerDistribution, the divergences, lfe and
-  sourceSize) as a channel's does ([surround.md](surround.md)); a send starts at the front center, which places a mono
-  send on C and a stereo one on L and R. channel.set sends changes these fields; project.get leaves `surround` out
+  object holds the other settings (front, height, width, rotation, centerDistribution, the divergences, lfe, sourceSize
+  and fieldSize) as a channel's does ([surround.md](surround.md)); a send starts at the front center, which places a
+  mono send on C and a stereo one on L and R. channel.set sends changes these fields; project.get leaves `surround` out
   while they are their defaults. Its `speakerStates` solo, mute and disable the destination's speakers (p. 829). A
   linked send follows the channel's pan values, stereo panner mode, surround settings, speaker states and bypass,
   including their automation; its own settings, including its surround settings, are retained for unlinking. Setting
