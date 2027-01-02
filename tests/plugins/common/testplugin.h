@@ -122,6 +122,7 @@ namespace gnubase::testplugins
 		uint32_t sidechainChannels = 0;
 		uint32_t frames = 0;
 		int64_t position = 0; // of the first frame in the project, in samples, for the ARA test plugin
+		bool playing = false; // the transport, for the same
 		const EventInput* events = nullptr;
 		EventOutput* outEvents = nullptr;
 	};

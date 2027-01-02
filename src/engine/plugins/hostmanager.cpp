@@ -342,7 +342,8 @@ namespace gnubase::engine::plugins
 		return dropped; // the caller destroys them without the lock: closing waits for the process
 	}
 
-	std::unique_ptr<RemotePlugin> HostManager::make(const PluginRef& plugin, plugin::Host* engineHost, bool patient)
+	std::unique_ptr<RemotePlugin> HostManager::make(
+		const PluginRef& plugin, plugin::Host* engineHost, BlockDeadlines blocks)
 	{
 		// [job thread]
 		uint64_t id = 0;
@@ -354,8 +355,12 @@ namespace gnubase::engine::plugins
 			group = groupOf(*m_shared, id, plugin, bridge);
 		}
 		const std::shared_ptr<HostConnection> host = hostFor(group, bridge);
-		auto remote = std::make_unique<RemotePlugin>(
-			plugin.id, plugin.path, host, patient ? m_options.deadlines.patient() : m_options.deadlines, engineHost);
+		plugin::remote::Deadlines deadlines = m_options.deadlines;
+		if (blocks == BlockDeadlines::Patient)
+			deadlines = deadlines.patient();
+		else if (blocks == BlockDeadlines::Lenient)
+			deadlines = deadlines.lenient();
+		auto remote = std::make_unique<RemotePlugin>(plugin.id, plugin.path, host, deadlines, engineHost);
 		{
 			const std::scoped_lock lock(m_shared->mutex);
 			m_shared->instances[id] = Instance{remote.get(), plugin, group, bridge, host, false, false};
@@ -475,13 +480,14 @@ namespace gnubase::engine::plugins
 		return result;
 	}
 
-	std::unique_ptr<RemotePlugin> HostManager::loadHere(const PluginRef& plugin, plugin::Host* engineHost, bool patient)
+	std::unique_ptr<RemotePlugin> HostManager::loadHere(
+		const PluginRef& plugin, plugin::Host* engineHost, BlockDeadlines blocks)
 	{
 		if (std::this_thread::get_id() != m_jobThreadId)
 			throw std::logic_error("HostManager::loadHere runs on the job thread only");
 		if (m_deactivated)
 			throw std::runtime_error("third-party plugins are deactivated: GNUbase started in safe mode");
-		std::unique_ptr<RemotePlugin> remote = make(plugin, engineHost, patient);
+		std::unique_ptr<RemotePlugin> remote = make(plugin, engineHost, blocks);
 		if (!remote->init())
 			throw std::runtime_error("cannot create the plugin " + plugin.id);
 		const plugin::Descriptor descriptor = remote->descriptor();

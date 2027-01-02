@@ -350,6 +350,8 @@ namespace gnubase::engine
 		abortHardware();
 		if (m_slots)
 			m_slots->wake(); // no graph runs any more
+		if (m_extensions)
+			m_extensions->setRunning(false);
 		stopCueing();
 	}
 
@@ -691,6 +693,8 @@ namespace gnubase::engine
 		{
 			m_device->start(*this);
 			m_deviceRunning = true;
+			if (m_extensions)
+				m_extensions->setRunning(true);
 		}
 		catch (...)
 		{
@@ -1599,6 +1603,8 @@ namespace gnubase::engine
 		m_constrainLatency = constrainLatency();
 		m_constrainThreshold = constrainThreshold();
 		const audio::DeviceFormat& format = m_device->format();
+		if (m_extensions)
+			m_extensions->setFormat(format.sampleRate, format.blockSize);
 		const std::set<ObjectId> queued = queuedChains();
 		// Instrument tracks run ahead too: with prefetching on, their source node is kept apart from the fader so
 		// that the instrument and its pre-fader inserts can be processed ahead of the device (#3209).
@@ -2492,14 +2498,16 @@ namespace gnubase::engine
 		if (m_engine == nullptr)
 			return {};
 		Engine* engine = m_engine;
-		return [engine, patient](const std::string& plugin, plugin::Host& host) -> std::unique_ptr<plugin::Plugin>
+		const plugins::BlockDeadlines blocks =
+			patient ? plugins::BlockDeadlines::Patient : plugins::BlockDeadlines::Usual;
+		return [engine, blocks](const std::string& plugin, plugin::Host& host) -> std::unique_ptr<plugin::Plugin>
 		{
 			if (const std::optional<plugins::PluginRef> known = engine->pluginManager().ref(plugin))
-				return engine->pluginHosts().loadHere(*known, &host, patient);
+				return engine->pluginHosts().loadHere(*known, &host, blocks);
 			try
 			{
 				// A format that needs no file may still have it.
-				return engine->pluginHosts().loadHere({plugin, std::string(), std::string()}, &host, patient);
+				return engine->pluginHosts().loadHere({plugin, std::string(), std::string()}, &host, blocks);
 			}
 			catch (const std::exception& error)
 			{
@@ -4444,7 +4452,7 @@ namespace gnubase::engine
 			processHardware(*hardware, block, portTime);
 		else
 			processExternalSends(block, program);
-		outputMonitoring(block, program);
+		outputMonitoring(block, program, transport);
 		if (program.controlRoom)
 			m_controlRoom.process(block, *program.controlRoom,
 				{program.graph, program.monitorAudio.data(), static_cast<int>(program.monitorAudio.size()),
@@ -4513,7 +4521,8 @@ namespace gnubase::engine
 		}
 	}
 
-	void AudioEngine::outputMonitoring(const audio::DeviceBlock& block, const Program& program) noexcept
+	void AudioEngine::outputMonitoring(
+		const audio::DeviceBlock& block, const Program& program, const graph::TransportBlock& transport) noexcept
 	{
 		// Audition and the test oscillator advance once, regardless of the number of active speaker sets.
 		for (float* channel : program.monitorAudio)
@@ -4533,6 +4542,9 @@ namespace gnubase::engine
 		}
 		m_audition.process(program.auditionAudio.data(), static_cast<int>(program.auditionAudio.size()),
 			program.monitorPorts, block.frames);
+		if (m_extensions)
+			m_extensions->process(
+				program.auditionAudio.data(), static_cast<int>(program.auditionAudio.size()), block.frames, transport);
 		const bool previewPhones = program.controlRoom != nullptr && program.controlRoom->phonesPreview;
 		if (!previewPhones)
 			for (size_t c = 0; c < program.monitorAudio.size() && c < program.auditionAudio.size(); ++c)

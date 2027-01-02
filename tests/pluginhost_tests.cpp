@@ -5,6 +5,7 @@
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
 #include "engine/plugins/pluginslot.h"
+#include "engine/plugins/slotinstances.h"
 #include "engine/processors/builtinplugin.h"
 #include "ipc/connection.h"
 #include "platform/process.h"
@@ -254,7 +255,10 @@ namespace
 	public:
 		explicit SlotGraph(
 			std::unique_ptr<plugin::Plugin> plugin, plugin::ProcessMode mode = plugin::ProcessMode::Offline)
-			: m_slot(std::make_shared<plugins::PluginSlot>(std::move(plugin)))
+			: SlotGraph(std::make_shared<plugins::PluginSlot>(std::move(plugin)), mode)
+		{
+		}
+		SlotGraph(std::shared_ptr<plugins::PluginSlot> slot, plugin::ProcessMode mode) : m_slot(std::move(slot))
 		{
 			m_slot->setProcessMode(mode);
 			graph::GraphDesc desc;
@@ -3705,6 +3709,13 @@ TEST_CASE("a block's deadline follows the block period", "[unit]")
 	CHECK(deadlines.forBlock(48000, 48000.0, false) == 100ms); // at most the maximum
 	CHECK(deadlines.forBlock(128, 48000.0, true) == 10s);      // offline
 	CHECK(deadlines.forBlock(128, 0.0, false) == deadlines.realtimeMaximum);
+
+	// An extension editor's plugin gets a quarter of the period, however short that is, and never hangs (#185).
+	const plugin::remote::Deadlines lenient = deadlines.lenient();
+	CHECK(lenient.forBlock(960, 48000.0, false) == 5ms);
+	CHECK(lenient.forBlock(48, 48000.0, false) == 250us);
+	CHECK(lenient.forBlock(128, 48000.0, true) == 10s);
+	CHECK(lenient.hang > std::chrono::hours(24));
 }
 
 TEST_CASE("a late block is silence for that plugin and that block only", "[integration]")
@@ -3816,6 +3827,90 @@ TEST_CASE("a block its host can't take yet passes its parameter changes on, and 
 	CHECK(plugin.failure() == plugin::remote::Failure::None);
 	CHECK(savedValue(plugin, "test:stall", g_value) == 0.75);
 	CHECK(savedValue(plugin, "test:stall", g_resets) > resets);
+}
+
+TEST_CASE("an editor stays open while its plugin's blocks are late, and with lenient deadlines for long (#185)",
+	"[integration]")
+{
+	plugins::HostManager::Options options = testOptions();
+	options.deadlines.realtimeMinimum = 5ms;
+	options.deadlines.realtimeMaximum = 5ms;
+	options.deadlines.hang = 20ms;
+	plugins::HostManager manager(options);
+	plugins::SlotInstances slots(
+		manager, [] {}, [](uint64_t /*generation*/) { return true; }, {},
+		[&manager](const std::string& plugin, plugin::Host& host) -> std::unique_ptr<plugin::Plugin>
+		{ return manager.loadHere({plugin, "", "GNUbase"}, &host, plugins::BlockDeadlines::Lenient); });
+	engine::RenderSlot slot;
+	slot.id = 1;
+	slot.plugin = "test:stall";
+	const std::vector<plugins::SlotInstances::Wanted> wanted{{&slot, 2}};
+	REQUIRE(eventually(
+		[&]
+		{
+			slots.update(wanted, g_sampleRate, g_maxFrames);
+			return slots.processor(1) != nullptr;
+		}));
+	REQUIRE(slots.openEditor(1, true, 1.0).result.get().ok);
+	SlotGraph graph(slots.processor(1), plugin::ProcessMode::Realtime);
+	const std::vector<float> input(128, 0.0f);
+	const auto answers = [&]
+	{
+		std::this_thread::sleep_for(5ms);
+		graph.render(input);
+		return !graph.slot().failed();
+	};
+	REQUIRE(eventually(answers));
+
+	// It answers no block for much longer than what counts as a hang.
+	graph.render(input, {parameter(0, g_stall, 1000.0)});
+	const auto until = std::chrono::steady_clock::now() + 100ms;
+	while (std::chrono::steady_clock::now() < until)
+		static_cast<void>(answers());
+	CHECK(!graph.slot().lost());
+	CHECK(!slots.lost(1));
+	CHECK(slots.takeEditorEvents().empty());
+	CHECK(slots.openEditors().count(1) == 1);
+	CHECK(eventually(answers));
+}
+
+TEST_CASE(
+	"a plugin with lenient deadlines that stalls holds no block up for its period (#185)", "[integration][realtime]")
+{
+	plugins::HostManager manager(testOptions());
+	LocalHost host;
+	std::unique_ptr<plugin::remote::RemotePlugin> remote;
+	const plugins::PluginRef stall{"test:stall", "", "GNUbase"};
+	manager.run([&] { remote = manager.loadHere(stall, &host, plugins::BlockDeadlines::Lenient); }).get();
+	const plugin::remote::RemotePlugin& plugin = *remote;
+	SlotGraph graph(std::move(remote), plugin::ProcessMode::Realtime);
+	const std::vector<float> input(g_maxFrames, 0.0f);
+	const std::chrono::duration<double> period(g_maxFrames / g_sampleRate);
+	const auto answers = [&]
+	{
+		std::this_thread::sleep_for(period);
+		graph.render(input);
+		return !graph.slot().failed();
+	};
+	REQUIRE(eventually(answers));
+
+	// The plugin stalls for many blocks, as the device asks for one after the other.
+	std::chrono::duration<double> longest{0.0};
+	int late = 0;
+	for (int i = 0; i < 20; ++i)
+	{
+		const auto start = std::chrono::steady_clock::now();
+		graph.render(input,
+			i == 0 ? std::vector<graph::ProcessEvent>{parameter(0, g_stall, 500.0)}
+				   : std::vector<graph::ProcessEvent>());
+		longest = std::max<std::chrono::duration<double>>(longest, std::chrono::steady_clock::now() - start);
+		late += graph.slot().failed() ? 1 : 0;
+		std::this_thread::sleep_for(period);
+	}
+	CHECK(late == 20);
+	CHECK(longest < period);
+	CHECK(plugin.failure() == plugin::remote::Failure::None);
+	CHECK(eventually(answers));
 }
 
 TEST_CASE("a plugin's slow note ends though its host was still busy with it at the note-off (#3168)", "[integration]")

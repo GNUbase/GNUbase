@@ -88,6 +88,14 @@ namespace gnubase::engine::plugins
 		std::string error;
 	};
 
+	// How long a plugin's blocks may take.
+	enum class BlockDeadlines : uint8_t
+	{
+		Usual,
+		Patient, // as long as offline ones (plugin::remote::Deadlines::patient)
+		Lenient, // well within the block's period, and late blocks are no hang (plugin::remote::Deadlines::lenient)
+	};
+
 	// The engine's host connection manager. It starts plugin host processes and decides which process runs a plugin,
 	// by the hosting mode; when the mode changes, it moves the affected plugins to their new process with their
 	// state.
@@ -170,9 +178,8 @@ namespace gnubase::engine::plugins
 			const PluginRef& plugin, plugin::Host* engineHost = nullptr);
 		// [job thread] Creates and initializes a remote plugin as load does, for callers that already run on the job
 		// thread, such as the plugins of slots (SlotInstances). Throws like load's future.
-		// patient: its blocks wait as long as offline ones (plugin::remote::Deadlines::patient).
 		std::unique_ptr<plugin::remote::RemotePlugin> loadHere(
-			const PluginRef& plugin, plugin::Host* engineHost = nullptr, bool patient = false);
+			const PluginRef& plugin, plugin::Host* engineHost = nullptr, BlockDeadlines blocks = BlockDeadlines::Usual);
 
 		// [not the job thread] A remote plugin as load() makes it, but not initialized, and waits for it. For tests.
 		std::unique_ptr<plugin::remote::RemotePlugin> create(
@@ -316,7 +323,7 @@ namespace gnubase::engine::plugins
 		// [job thread] Runs work on the instance's plugin, which isn't destroyed meanwhile, if it still exists.
 		static void use(Shared& shared, uint64_t id, const std::function<void(plugin::remote::RemotePlugin&)>& work);
 		std::unique_ptr<plugin::remote::RemotePlugin> make(
-			const PluginRef& plugin, plugin::Host* engineHost, bool patient = false);
+			const PluginRef& plugin, plugin::Host* engineHost, BlockDeadlines blocks = BlockDeadlines::Usual);
 		std::future<std::vector<std::string>> reload();
 		std::vector<std::string> moveAll();
 		void jobs();
