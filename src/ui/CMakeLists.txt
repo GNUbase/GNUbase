@@ -11,6 +11,10 @@ target_include_directories(gnubase-ui-thirdparty SYSTEM PUBLIC "${rmluiBackends}
 	"${CMAKE_CURRENT_SOURCE_DIR}/sdlimage")
 target_compile_definitions(gnubase-ui-thirdparty PUBLIC RMLUI_SDL_VERSION_MAJOR=3)
 target_link_libraries(gnubase-ui-thirdparty PUBLIC RmlUi::RmlUi SDL3::SDL3)
+# The RmlUi fork's own changes reach these files too, so they are checked like its libraries (CMakeLists.txt).
+if(GNUBASE_SANITIZERS MATCHES "address")
+	gnubase_sanitize(gnubase-ui-thirdparty)
+endif()
 
 add_library(gnubase-ui STATIC
 	accessibility.cpp

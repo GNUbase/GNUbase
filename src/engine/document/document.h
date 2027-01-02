@@ -187,12 +187,66 @@ namespace gnubase::engine
 		double saturationDual = 0.0;     // tape: two machines, one after the other
 		double saturationAutoGain = 1.0; // tape: takes half of the drive back
 		double saturationOutput = 0.0;   // dB
-		double limiterType = 0.0;        // the brickwall limiter or the maximizer
+		double limiterType = 0.0;        // the brickwall limiter, the maximizer or the standard limiter
 		double maximizerOptimize = 0.0;  // dB: the gain into the limiting
 		double maximizerMix = 100.0;     // %
 		double maximizerOutput = 0.0;    // dB: the highest level
 		double maximizerSoftClip = 0.0;
+		double maximizerMode = 0.0;     // classic or modern, which has the release and the recovery
+		double maximizerRelease = 50.0; // ms
+		double maximizerRecover = 50.0; // %
+		double limiterAutoRelease = 0.0;
+		double standardInput = 0.0;    // dB, the standard limiter's from here on
+		double standardOutput = 0.0;   // dB: the highest level
+		double standardRelease = 50.0; // ms
+		double standardAutoRelease = 0.0;
+		double gateAutoRelease = 0.0;
+		double gateFilter = 0.0;            // the gate hears a band of its input only
+		double gateFilterFrequency = 500.0; // Hz
+		double gateFilterQ = 1.0;
+		double gateListen = 0.0;    // plays what the filter lets the gate hear
+		double gateSideChain = 0.0; // the gate hears its side-chain sources (Channel::stripSideChain), and so on
+		double compressorSideChain = 0.0;
+		double toolsSideChain = 0.0;
+		double compressorType = 0.0; // the standard, the tube or the vintage compressor
+		double compressorAutoRelease = 0.0;
+		double compressorAutoMakeup = 0.0;
+		double tubeInput = 0.0;  // dB: pushes the signal over the fixed threshold
+		double tubeDrive = 1.0;  // dB
+		double tubeOutput = 0.0; // dB
+		double tubeAttack = 1.0; // ms
+		double tubeRelease = 500.0;
+		double tubeAutoRelease = 0.0;
+		double tubeMix = 50.0;       // %
+		double tubeCharacter = 0.0;  // %
+		double tubeRatio = 0.0;      // low or high
+		double tubeFilter = 0.0;     // as the gate's
+		double tubeFilterType = 1.0; // low-pass, band-pass or high-pass
+		double tubeFilterFrequency = 500.0;
+		double tubeFilterQ = 1.0;
+		double tubeListen = 0.0;
+		double vintageInput = 0.0; // as the tube compressor's
+		double vintageOutput = 0.0;
+		double vintageAttack = 1.0;
+		double vintageRelease = 500.0;
+		double vintageAutoRelease = 0.0;
+		double vintagePunch = 0.0; // the start of a sound passes even with a short attack
+		double vintageMix = 100.0;
+		double vintageRatio = 0.0; // 2:1, 4:1, 8:1 or 20:1
 	};
+
+	// The strip's modules that hear their side-chain sources (Channel::stripSideChain), as SideChainSource::input
+	// (reference manual pp. 482-486): the compressor of whatever type, and the de-esser or the envelope shaper.
+	struct StripSideChain
+	{
+		enum Input : uint8_t
+		{
+			Gate,
+			Compressor,
+			Tools,
+		};
+	};
+	inline constexpr std::array<const char*, 3> g_stripSideChains = {"gate", "compressor", "tools"};
 
 	struct ChannelSections
 	{
@@ -298,12 +352,27 @@ namespace gnubase::engine
 				   a.deEsserLow, a.deEsserHigh, a.deEsserSolo, a.deEsserDiff, a.shaperAttack, a.shaperLength,
 				   a.shaperRelease, a.shaperOutput, a.saturationOn, a.saturationType, a.saturationDrive,
 				   a.saturationLow, a.saturationHigh, a.saturationDual, a.saturationAutoGain, a.saturationOutput,
-				   a.limiterType, a.maximizerOptimize, a.maximizerMix, a.maximizerOutput, a.maximizerSoftClip) ==
+				   a.limiterType, a.maximizerOptimize, a.maximizerMix, a.maximizerOutput, a.maximizerSoftClip,
+				   a.maximizerMode, a.maximizerRelease, a.maximizerRecover, a.limiterAutoRelease, a.standardInput,
+				   a.standardOutput, a.standardRelease, a.standardAutoRelease, a.gateAutoRelease, a.gateFilter,
+				   a.gateFilterFrequency, a.gateFilterQ, a.gateListen, a.gateSideChain, a.compressorSideChain,
+				   a.toolsSideChain, a.compressorType, a.compressorAutoRelease, a.compressorAutoMakeup, a.tubeInput,
+				   a.tubeDrive, a.tubeOutput, a.tubeAttack, a.tubeRelease, a.tubeAutoRelease, a.tubeMix,
+				   a.tubeCharacter, a.tubeRatio, a.tubeFilter, a.tubeFilterType, a.tubeFilterFrequency, a.tubeFilterQ,
+				   a.tubeListen, a.vintageInput, a.vintageOutput, a.vintageAttack, a.vintageRelease,
+				   a.vintageAutoRelease, a.vintagePunch, a.vintageMix, a.vintageRatio) ==
 			std::tie(b.toolsOn, b.toolsType, b.deEsserThreshold, b.deEsserReduction, b.deEsserAuto, b.deEsserRelease,
 				b.deEsserLow, b.deEsserHigh, b.deEsserSolo, b.deEsserDiff, b.shaperAttack, b.shaperLength,
 				b.shaperRelease, b.shaperOutput, b.saturationOn, b.saturationType, b.saturationDrive, b.saturationLow,
 				b.saturationHigh, b.saturationDual, b.saturationAutoGain, b.saturationOutput, b.limiterType,
-				b.maximizerOptimize, b.maximizerMix, b.maximizerOutput, b.maximizerSoftClip);
+				b.maximizerOptimize, b.maximizerMix, b.maximizerOutput, b.maximizerSoftClip, b.maximizerMode,
+				b.maximizerRelease, b.maximizerRecover, b.limiterAutoRelease, b.standardInput, b.standardOutput,
+				b.standardRelease, b.standardAutoRelease, b.gateAutoRelease, b.gateFilter, b.gateFilterFrequency,
+				b.gateFilterQ, b.gateListen, b.gateSideChain, b.compressorSideChain, b.toolsSideChain, b.compressorType,
+				b.compressorAutoRelease, b.compressorAutoMakeup, b.tubeInput, b.tubeDrive, b.tubeOutput, b.tubeAttack,
+				b.tubeRelease, b.tubeAutoRelease, b.tubeMix, b.tubeCharacter, b.tubeRatio, b.tubeFilter,
+				b.tubeFilterType, b.tubeFilterFrequency, b.tubeFilterQ, b.tubeListen, b.vintageInput, b.vintageOutput,
+				b.vintageAttack, b.vintageRelease, b.vintageAutoRelease, b.vintagePunch, b.vintageMix, b.vintageRatio);
 	}
 
 	inline bool operator==(const ChannelSections& a, const ChannelSections& b)
@@ -623,6 +692,9 @@ namespace gnubase::engine
 		// NOLINTNEXTLINE(readability-redundant-member-init): see above
 		std::vector<SideChainSource> instrumentSideChain = {};
 		std::optional<bool> instrumentSideChainEnabled = std::nullopt;
+		// The sources of the strip's dynamics, whose inputs are StripSideChain's (#3370).
+		// NOLINTNEXTLINE(readability-redundant-member-init): see above
+		std::vector<SideChainSource> stripSideChain = {};
 
 		void clearInstrumentSideChain()
 		{
@@ -2046,6 +2118,8 @@ namespace gnubase::engine
 		ObjectId master = 0;
 		// Live Input (p. 1338): "off", "chords" or "scales", what the notes played into the track move to.
 		std::string liveInput = "off";
+		// Start Voicing (p. 1335), with the mode voicings: the inversion of the first chord's voicing, -12 to 12.
+		int startVoicing = 0;
 	};
 
 	// The chord track's voicing library (reference manual pp. 1333-1335), as midi::VoicingStyle has it.
@@ -3475,7 +3549,7 @@ namespace gnubase::engine
 				a.midiInput, a.latencyCompensation, a.delay, a.mute, a.solo, a.soloDefeat, a.listen, a.slots,
 				a.preFaderSlots, a.notes, a.sections, a.sends, a.cueSends, a.cueSendsBypass, a.directRouting,
 				a.instrumentActive, a.instrumentBypass, a.instrumentSideChain, a.instrumentSideChainEnabled,
-				a.instrumentOutput) ==
+				a.stripSideChain, a.instrumentOutput) ==
 			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner, b.panLeft,
 				b.panRight, b.panBypass, b.inputChannel, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel,
 				b.device, b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
@@ -3483,7 +3557,7 @@ namespace gnubase::engine
 				b.midiInput, b.latencyCompensation, b.delay, b.mute, b.solo, b.soloDefeat, b.listen, b.slots,
 				b.preFaderSlots, b.notes, b.sections, b.sends, b.cueSends, b.cueSendsBypass, b.directRouting,
 				b.instrumentActive, b.instrumentBypass, b.instrumentSideChain, b.instrumentSideChainEnabled,
-				b.instrumentOutput);
+				b.stripSideChain, b.instrumentOutput);
 	}
 
 	inline bool operator==(const Slot& a, const Slot& b)

@@ -1532,6 +1532,31 @@ namespace gnubase::engine::settings
 					"tracks play what comes from their MIDI input. Off, they only record it, and play it while they "
 					"monitor.",
 					Json{{"type", "boolean"}}, true, true},
+				{"midi.scales",
+					"The musical scales (Musical Scale Setup, reference manual p. 1332), which midi.scales lists: "
+					"unused, "
+					"the factory scales that the lists of scales leave out, by name, and own, the user's own scales, "
+					"each "
+					"with a name, its pitches as semitones above its root (0 to 11; the root, 0, always belongs to it) "
+					"and whether the lists offer it (use, true without). A name that a factory scale or a scale before "
+					"it has names that one.",
+					Json{{"type", "object"},
+						{"properties",
+							{{"unused", {{"type", "array"}, {"items", {{"type", "string"}}}}},
+								{"own",
+									{{"type", "array"}, {"maxItems", 128},
+										{"items",
+											{{"type", "object"},
+												{"properties",
+													{{"name", {{"type", "string"}, {"minLength", 1}}},
+														{"pitches",
+															{{"type", "array"},
+																{"items",
+																	{{"type", "integer"}, {"minimum", 0},
+																		{"maximum", 11}}}}},
+														{"use", {{"type", "boolean"}}}}},
+												{"required", Json::array({"name", "pitches"})}}}}}}}},
+					Json{{"unused", Json::array()}, {"own", Json::array()}}},
 				{"midi.recordFilter",
 					"The MIDI filter (reference manual p. 1613). What MIDI recording leaves out: types, of notes, "
 					"controllers, pitchBend, channelPressure, polyPressure, programs and sysEx, which still play "

@@ -460,6 +460,7 @@ TEST_CASE("the dialogs' controls describe themselves instead of sharing their di
 		"load-warnings.rml",
 		"lock-record.rml",
 		"map-to-chord-track.rml",
+		"musical-scales.rml",
 		"plugin-failed.rml",
 		"prepare-archive.rml",
 		"project-error.rml",
