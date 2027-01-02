@@ -2,7 +2,7 @@
 <!-- The Musical Scale Setup dialog (docs/features/chord-track.md, reference manual pp. 1331-1332), which app::AppUi opens
      for Project > Chord Track > Set up Musical Scales (window.musicalScales) with the attribute tracks, the selected
      tracks' ids separated by commas. Its Lua lists the scales with midi.scales and saves every change in the user setting
-     midi.scales at once: Use, and the name and notes of the user's own scales. Preview plays a scale up to its octave
+     midi.scales at once: Use, names and notes, and the scales added and removed. Preview plays a scale up to its octave
      with midi.inject on the first of the tracks that is a record-enabled MIDI or instrument track. -->
 <rml>
 <head>
@@ -72,6 +72,7 @@
 		local dialog = MusicalScales
 
 		local scales = {} -- midi.scales'
+		local removed = {} -- the factory scales removed, by name
 		local filling = true -- the controls announce changes that aren't the user's
 
 		local function escape(text)
@@ -89,6 +90,9 @@
 		end
 
 		local function shownName(scale)
+			if scale.title then
+				return scale.title
+			end
 			if scale.factory then
 				local id = "midiFunctions.scale" .. scale.name:gsub("^%l", string.upper)
 				return gnubase.ui.translate{id=id}
@@ -102,7 +106,7 @@
 			local notes = table.concat(scale.pitches, " ")
 			local found = {}
 			for other, each in ipairs(scales) do
-				if other ~= index and each.name == scale.name then
+				if other ~= index and (shownName(each) == shownName(scale) or each.name == shownName(scale)) then
 					found[1] = gnubase.ui.translate{id="musicalScales.sameName"}
 				end
 			end
@@ -112,7 +116,8 @@
 					local name = escape(shownName(each))
 					local text = escape(gnubase.ui.translate{id="musicalScales.sameNotes", arguments={scale = "\1"}})
 					found[#found + 1] = text:gsub("\1", function()
-						return each.factory and name or '<span data-i18n-user="">' .. name .. "</span>"
+						return each.factory and not each.title and name or
+							'<span data-i18n-user="">' .. name .. "</span>"
 					end)
 					break
 				end
@@ -131,34 +136,31 @@
 
 		local black = {[1] = true, [3] = true, [6] = true, [8] = true, [10] = true}
 
-		-- A scale's row. Factory scales keep their names and notes: projects and automatic scales rely on them.
+		-- A scale's row.
 		local function row(index, scale)
 			local keys = {}
 			for pitch = 0, 11 do
 				keys[#keys + 1] = '<div class="chord-pads-key ' .. (black[pitch] and "black" or "white") ..
 					(has(scale, pitch) and " played" or "") .. '" scale="' .. index .. '" pitch="' .. pitch .. '"' ..
-					(scale.factory and "" or ' onclick="MusicalScales.key(document, event)"') ..
-					described("help.dialog.musicalScales.key") .. "/>"
+					' onclick="MusicalScales.key(document, event)"' .. described("help.dialog.musicalScales.key") .. "/>"
 			end
-			local name = '<span>' .. escape(shownName(scale)) .. "</span>"
-			if not scale.factory then
-				name = '<input type="text" class="scale-name" scale="' .. index .. '" value="' .. escape(scale.name) ..
-					'" onchange="MusicalScales.rename(document, event)" onblur="MusicalScales.rename(document, event)"' ..
-					described("help.dialog.musicalScales.name", "musicalScales.name") .. "/>"
-			end
+			local name = '<input type="text" class="scale-name" scale="' .. index .. '" value="' ..
+				escape(shownName(scale)) ..
+				'" onchange="MusicalScales.rename(document, event)" onblur="MusicalScales.rename(document, event)"' ..
+				described("help.dialog.musicalScales.name", "musicalScales.name") .. "/>"
 			local function button(action, text, help)
 				return '<button class="scale-' .. action .. '" scale="' .. index .. '" onclick="MusicalScales.' .. action ..
 					'(document, event)"' .. described(help) .. ">" .. escape(text) .. "</button>"
 			end
 			local preview = button("preview", gnubase.ui.translate{id="musicalScales.preview"},
 				"help.dialog.musicalScales.preview")
-			local remove = scale.factory and "" or button("remove", gnubase.ui.translate{id="musicalScales.remove"},
+			local remove = button("remove", gnubase.ui.translate{id="musicalScales.remove"},
 				"help.dialog.musicalScales.remove")
 			return '<tr class="' .. (scale.factory and "factory" or "own") .. '" scale="' .. escape(scale.name) ..
 				'"><td class="use"><input type="checkbox" class="scale-use" scale="' .. index .. '"' ..
 				(scale.use and " checked" or "") .. ' onchange="MusicalScales.use(document, event)"' ..
 				described("help.dialog.musicalScales.use", "musicalScales.use") .. '/></td><td class="name"' ..
-				(scale.factory and "" or ' data-i18n-user=""') .. ">" .. name ..
+				(scale.factory and not scale.title and "" or ' data-i18n-user=""') .. ">" .. name ..
 				'</td><td class="keys"><div class="chord-pads-keyboard">' .. table.concat(keys) .. "</div></td><td>" ..
 				preview .. '</td><td class="information">' .. information(index) .. "</td><td>" .. remove .. "</td></tr>"
 		end
@@ -173,18 +175,42 @@
 			filling = false
 		end
 
-		-- Saves the scales as they are in `scales`, or the factory defaults, and shows what the engine has then.
-		local function save(document, reset)
-			local unused, own = {}, {}
+		-- Reads the scales as the engine has them, with the factory scales whose notes the user changed marked.
+		local function read()
+			scales = gnubase.midi.scales({}).scales
+			local value = gnubase.settings.get({key = "midi.scales"}).value
+			removed = value.removed or {}
+			local changed = {}
+			for _, each in ipairs(value.changed or {}) do
+				changed[each.scale] = each.pitches ~= nil and #each.pitches > 0
+			end
 			for _, scale in ipairs(scales) do
-				if scale.factory and not scale.use then
-					unused[#unused + 1] = scale.name
-				elseif not scale.factory then
+				scale.changed = scale.factory and changed[scale.name]
+			end
+		end
+
+		-- Saves the scales as they are in `scales`, or the factory defaults, and shows what the engine has then. With
+		-- keep the rows stay, so that the click that left a name field still reaches what it pressed.
+		local function save(document, reset, keep)
+			local unused, own, changed = {}, {}, {}
+			for _, scale in ipairs(scales) do
+				if scale.factory then
+					if not scale.use then
+						unused[#unused + 1] = scale.name
+					end
+					if scale.title or scale.changed then
+						changed[#changed + 1] = {scale = scale.name, name = scale.title,
+							pitches = scale.changed and scale.pitches or nil}
+					end
+				else
 					own[#own + 1] = {name = scale.name, pitches = scale.pitches, use = scale.use}
 				end
 			end
 			-- Without the empty lists, which Lua can't tell from empty objects.
-			local value = {unused = #unused > 0 and unused or nil, own = #own > 0 and own or nil}
+			local function list(items)
+				return #items > 0 and items or nil
+			end
+			local value = {unused = list(unused), removed = list(removed), changed = list(changed), own = list(own)}
 			local ok, failure
 			if reset then
 				ok, failure = pcall(gnubase.settings.reset, {key = "midi.scales"})
@@ -192,8 +218,20 @@
 				ok, failure = pcall(gnubase.settings.set, {key = "midi.scales", value = value})
 			end
 			message(document, not ok and tostring(failure) or "")
-			scales = gnubase.midi.scales({}).scales
-			show(document)
+			read()
+			if not keep or not ok then
+				show(document)
+				return
+			end
+			local rows = document:GetElementById("musical-scales-rows").child_nodes
+			for index, scale in ipairs(scales) do
+				rows[index]:SetAttribute("scale", scale.name)
+				for _, cell in ipairs(rows[index]:GetElementsByTagName("td")) do
+					if cell:IsClassSet("information") then
+						cell.inner_rml = information(index)
+					end
+				end
+			end
 		end
 
 		local function scaleOf(event)
@@ -201,7 +239,7 @@
 		end
 
 		function dialog.load(document)
-			scales = gnubase.midi.scales({}).scales
+			read()
 			show(document)
 		end
 
@@ -213,7 +251,7 @@
 				name = gnubase.ui.translate{id="musicalScales.newName", arguments={number = tostring(number)}}
 				taken = false
 				for _, scale in ipairs(scales) do
-					taken = taken or scale.name == name
+					taken = taken or scale.name == name or scale.title == name
 				end
 			until not taken
 			scales[#scales + 1] = {name = name, pitches = {0}, use = true, factory = false}
@@ -222,8 +260,23 @@
 			list.scroll_top = list.scroll_height
 		end
 
+		-- Resets all scales; asks first if that takes away what the user made, which no undo brings back.
 		function dialog.factoryDefaults(document)
-			save(document, true)
+			local made = #removed > 0
+			for _, scale in ipairs(scales) do
+				made = made or not scale.factory or scale.title ~= nil or scale.changed
+			end
+			if not made then
+				save(document, true)
+				return
+			end
+			ConfirmDialog = {title = gnubase.ui.translate{id="musicalScales.factoryDefaults"},
+				message = gnubase.ui.translate{id="musicalScales.resetQuestion"},
+				ok = gnubase.ui.translate{id="musicalScales.reset"}, document = document,
+				onOk = function()
+					save(document, true)
+				end}
+			gnubase.ui.confirm{}
 		end
 
 		function dialog.use(document, event)
@@ -234,20 +287,32 @@
 			save(document)
 		end
 
-		-- On Enter and when the field is left; an empty name keeps the old one.
+		-- On Enter and when the field is left. An empty name keeps the old one, or gives a factory scale its own back.
 		function dialog.rename(document, event)
 			local scale = scaleOf(event)
 			if filling or scale == nil or (event.type == "change" and not event.parameters.linebreak) then
 				return
 			end
 			local name = event.target_element:GetAttribute("value")
-			if name == scale.name then
+			if name == shownName(scale) then
 				return
 			end
-			if name ~= nil and name:match("%S") then
-				scale.name = name
+			if not scale.factory then
+				if name ~= nil and name:match("%S") then
+					scale.name = name
+				end
+			else
+				local title = scale.title
+				scale.title = nil
+				if name ~= nil and name:match("%S") and name ~= shownName(scale) then
+					scale.title = name
+				elseif title == nil then
+					event.target_element:SetAttribute("value", shownName(scale))
+					return
+				end
 			end
-			save(document)
+			event.target_element:SetAttribute("value", shownName(scale))
+			save(document, false, true)
 		end
 
 		function dialog.key(document, event)
@@ -263,11 +328,15 @@
 				end
 			end
 			scale.pitches = pitches
+			scale.changed = scale.factory
 			save(document)
 		end
 
 		function dialog.remove(document, event)
-			table.remove(scales, tonumber(event.target_element:GetAttribute("scale")))
+			local scale = table.remove(scales, tonumber(event.target_element:GetAttribute("scale")))
+			if scale.factory then
+				removed[#removed + 1] = scale.name
+			end
 			save(document)
 		end
 

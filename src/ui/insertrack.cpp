@@ -21,6 +21,7 @@
 #include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -1582,21 +1583,75 @@ namespace gnubase::ui
 		setAttribute(header, "strip-channel", std::to_string(channel));
 	}
 
-	void InsertRack::openChainMenu(uint64_t channel, bool strip)
+	void InsertRack::setEqPresets(Rml::Element& header, uint64_t channel)
+	{
+		setAttribute(header, "contextmenu", m_chainMenuId);
+		setAttribute(header, "eq-channel", std::to_string(channel));
+	}
+
+	// What the chain menu and its dialog say and send for each kind of presets.
+	struct InsertRack::PresetTexts
+	{
+		const char* saveItem;
+		const char* loadItem;
+		const char* deleteItem;
+		const char* dialogTitle;
+		const char* dialogHelp;
+		const char* list; // commands
+		const char* save;
+		const char* load;
+		const char* remove;
+	};
+
+	const InsertRack::PresetTexts& InsertRack::textsOf(Presets kind)
+	{
+		static constexpr std::array<PresetTexts, 3> texts = {{
+			{"inserts.chainSaveItem", "inserts.chainLoadItem", "inserts.chainDeleteItem", "inserts.chainSaveTitle",
+				"help.dialog.insertFxChainPreset", "channel.fxChainPresets", "channel.saveFxChainPreset",
+				"channel.loadFxChainPreset", "channel.removeFxChainPreset"},
+			{"channelStrip.savePresetItem", "channelStrip.loadPresetItem", "channelStrip.deletePresetItem",
+				"channelStrip.savePresetTitle", "help.dialog.stripPreset", "channel.stripPresets",
+				"channel.saveStripPreset", "channel.loadStripPreset", "channel.removeStripPreset"},
+			{"eqPresets.saveItem", "eqPresets.loadItem", "eqPresets.deleteItem", "eqPresets.saveTitle",
+				"help.dialog.eqPreset", "channel.eqPresets", "channel.saveEqPreset", "channel.loadEqPreset",
+				"channel.removeEqPreset"},
+		}};
+		return texts.at(static_cast<size_t>(kind));
+	}
+
+	void InsertRack::openChainMenu(uint64_t channel, Presets kind)
 	{
 		m_chainChannel = channel;
-		if (strip != m_chainStrip)
+		if (kind != m_chainKind)
 			m_chainPresets = Json::array();
-		m_chainStrip = strip;
+		m_chainKind = kind;
 		fillChainMenu();
-		m_binding.send(strip ? "channel.stripPresets" : "channel.fxChainPresets", Json::object(),
-			[this, strip, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+		m_binding.send(textsOf(kind).list, Json::object(),
+			[this, kind, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
-				if (alive.expired() || !result.ok() || strip != m_chainStrip)
+				if (alive.expired() || !result.ok() || kind != m_chainKind)
 					return;
 				m_chainPresets = result.value.value("presets", Json::array());
 				fillChainMenu();
 			});
+	}
+
+	void InsertRack::setSections(uint64_t channel, Json sections)
+	{
+		const bool bus = findIn(m_project, "busses", channel) != nullptr;
+		sections[bus ? "bus" : "channel"] = channel;
+		m_binding.send(bus ? "bus.set" : "channel.set", std::move(sections), whenRefused());
+	}
+
+	void InsertRack::invertEqualizer(uint64_t channel)
+	{
+		const Json* json = projectChannel(channel);
+		if (json == nullptr || !json->contains("eq"))
+			return;
+		Json bands = Json::array();
+		for (const Json& band : json->at("eq").at("bands"))
+			bands.push_back({{"band", band.at("band")}, {"gain", -band.at("gain").get<double>()}});
+		setSections(channel, {{"eq", {{"bands", std::move(bands)}}}});
 	}
 
 	void InsertRack::fillChainMenu()
@@ -1620,14 +1675,22 @@ namespace gnubase::ui
 			removes += label;
 		}
 		const std::string disabled = m_chainPresets.empty() ? R"( disabled="")" : "";
-		const std::string save = m_chainStrip ? text("channelStrip.savePresetItem") : text("inserts.chainSaveItem");
-		const std::string load = m_chainStrip ? text("channelStrip.loadPresetItem") : text("inserts.chainLoadItem");
-		const std::string remove =
-			m_chainStrip ? text("channelStrip.deletePresetItem") : text("inserts.chainDeleteItem");
-		m_chainMenu->SetInnerRML(R"(<menuitem class="insert-chain-save">)" + save +
-			(m_chainStrip && findIn(m_project, "channels", m_chainChannel) != nullptr
-					? R"(</menuitem><menuitem class="strip-sidechain-routing">)" + text("sideChain.routing")
-					: std::string()) +
+		const PresetTexts& texts = textsOf(m_chainKind);
+		const std::string save = text(texts.saveItem);
+		const std::string load = text(texts.loadItem);
+		const std::string remove = text(texts.deleteItem);
+		const Json* channel = projectChannel(m_chainChannel);
+		std::string more;
+		if (m_chainKind == Presets::Strip)
+			more = R"(</menuitem><menuitem class="strip-sidechain-routing">)" + text("sideChain.routing");
+		if (m_chainKind == Presets::Eq)
+			more = R"(</menuitem><menuitem class="eq-invert">)" + text("eqPresets.invert");
+		// Move Channel Strip to Pre/Post-Inserts Position (p. 503), for a strip with inserts.
+		else if (channel != nullptr && channel->contains("slots") && channel->contains("strip"))
+			more += R"(</menuitem><menuitem class="strip-position">)" +
+				text(channel->at("strip").value("preInserts", false) ? "channelStrip.moveAfterInserts"
+																	 : "channelStrip.moveBeforeInserts");
+		m_chainMenu->SetInnerRML(R"(<menuitem class="insert-chain-save">)" + save + more +
 			R"(</menuitem><menuitem class="insert-chain-loads" submenu="load")" + disabled + ">" + load + "<menu>" +
 			loads + R"(</menu></menuitem><menuitem class="insert-chain-removes" submenu="delete")" + disabled + ">" +
 			remove + "<menu>" + removes + "</menu></menuitem>");
@@ -1644,11 +1707,15 @@ namespace gnubase::ui
 		else if (item->IsClassSet("strip-sidechain-routing"))
 			openSideChainRouting(m_chainChannel, true);
 		else if (item->IsClassSet("insert-chain-load"))
-			m_binding.send(m_chainStrip ? "channel.loadStripPreset" : "channel.loadFxChainPreset",
-				{{"channel", m_chainChannel}, {"name", name}}, whenRefused());
+			m_binding.send(textsOf(m_chainKind).load, {{"channel", m_chainChannel}, {"name", name}}, whenRefused());
 		else if (item->IsClassSet("insert-chain-remove"))
-			m_binding.send(m_chainStrip ? "channel.removeStripPreset" : "channel.removeFxChainPreset", {{"name", name}},
-				whenRefused());
+			m_binding.send(textsOf(m_chainKind).remove, {{"name", name}}, whenRefused());
+		else if (item->IsClassSet("eq-invert"))
+			invertEqualizer(m_chainChannel);
+		else if (item->IsClassSet("strip-position"))
+			if (const Json* channel = projectChannel(m_chainChannel); channel != nullptr && channel->contains("strip"))
+				setSections(
+					m_chainChannel, {{"strip", {{"preInserts", !channel->at("strip").value("preInserts", false)}}}});
 	}
 
 	const Json* InsertRack::slotOf(const Rml::Element& element) const
@@ -1725,13 +1792,13 @@ namespace gnubase::ui
 			return;
 		const char* title = asDefault ? "inserts.presetDefaultTitle" : nullptr;
 		if (chainChannel != 0)
-			title = m_chainStrip ? "channelStrip.savePresetTitle" : "inserts.chainSaveTitle";
+			title = textsOf(m_chainKind).dialogTitle;
 		Rml::ElementDocument* dialog = loadDialog("insert-preset.rml", title);
 		if (dialog == nullptr)
 			return;
 		const char* help = nullptr;
 		if (chainChannel != 0)
-			help = m_chainStrip ? "help.dialog.stripPreset" : "help.dialog.insertFxChainPreset";
+			help = textsOf(m_chainKind).dialogHelp;
 		else if (asDefault)
 			help = "help.dialog.insertDefaultPreset";
 		if (help != nullptr)
@@ -1744,7 +1811,7 @@ namespace gnubase::ui
 		m_presetDialogSlot = slot;
 		m_presetDialogDefault = asDefault;
 		m_chainDialogChannel = chainChannel;
-		m_chainDialogStrip = m_chainStrip;
+		m_chainDialogKind = m_chainKind;
 		m_presetDialog = dialog->GetObserverPtr();
 		dialog->AddEventListener(g_dialogCloseEvent, this);
 		if (auto* field = dynamic_cast<Rml::ElementFormControlInput*>(dialog->GetElementById("insert-preset-name")))
@@ -1781,8 +1848,7 @@ namespace gnubase::ui
 		if (name.empty())
 			return;
 		if (channel != 0)
-			m_binding.send(m_chainDialogStrip ? "channel.saveStripPreset" : "channel.saveFxChainPreset",
-				{{"channel", channel}, {"name", name}}, whenRefused());
+			m_binding.send(textsOf(m_chainDialogKind).save, {{"channel", channel}, {"name", name}}, whenRefused());
 		else if (slot != 0)
 			m_binding.send("plugin.savePreset", {{"slot", slot}, {"name", name}, {"default", m_presetDialogDefault}},
 				whenRefused());
@@ -1988,12 +2054,23 @@ namespace gnubase::ui
 				break;
 			if (const Rml::Element* header =
 					target->HasAttribute("contextmenu") ? target : target->Closest("[contextmenu]");
-				header != nullptr && (header->HasAttribute("inserts-channel") || header->HasAttribute("strip-channel")))
+				header != nullptr)
 			{
-				const bool strip = header->HasAttribute("strip-channel");
-				const auto channel = header->GetAttribute<Rml::String>(strip ? "strip-channel" : "inserts-channel", "");
-				openChainMenu(std::strtoull(channel.c_str(), nullptr, 10), strip);
-				break;
+				const char* attribute = nullptr;
+				Presets kind = Presets::FxChain;
+				for (const auto& [name, presets] : {std::pair{"inserts-channel", Presets::FxChain},
+						 {"strip-channel", Presets::Strip}, {"eq-channel", Presets::Eq}})
+					if (header->HasAttribute(name))
+					{
+						attribute = name;
+						kind = presets;
+					}
+				if (attribute != nullptr)
+				{
+					const auto channel = header->GetAttribute<Rml::String>(attribute, "");
+					openChainMenu(std::strtoull(channel.c_str(), nullptr, 10), kind);
+					break;
+				}
 			}
 			const Rml::Element* box = target->IsClassSet("insert") ? target : target->Closest(".insert");
 			if (box == nullptr)
@@ -2200,6 +2277,7 @@ namespace gnubase::ui
 		case Rml::EventId::Dragend:
 			dragInsert(*target, event);
 			dragDivider(*target, event);
+			dragModule(*target, event);
 			break;
 		default:
 			break;
@@ -2431,5 +2509,57 @@ namespace gnubase::ui
 		if (drop)
 			m_binding.send(drop->copy ? "plugin.copy" : "plugin.move",
 				{{"slot", slot}, {"channel", drop->channel}, {"index", drop->index}}, whenRefused());
+	}
+
+	void InsertRack::dragModule(const Rml::Element& target, const Rml::Event& event)
+	{
+		if (event.GetId() == Rml::EventId::Dragstart)
+		{
+			Rml::Element* module = target.IsClassSet("strip-module-grip") ? target.GetParentNode() : nullptr;
+			m_dragModule = module != nullptr ? module->GetObserverPtr() : nullptr;
+			return;
+		}
+		const Rml::Element* dragged = m_dragModule.get();
+		Rml::Element* parent = dragged != nullptr ? dragged->GetParentNode() : nullptr;
+		if (parent == nullptr)
+			return;
+		// The module lands before the first one whose middle is below the mouse, or after the last.
+		Rml::ElementList modules;
+		parent->QuerySelectorAll(modules, ".strip-module");
+		const float y = event.GetParameter("mouse_y", 0.0F);
+		const auto before = std::find_if(modules.begin(), modules.end(), [y](Rml::Element* module)
+			{ return y < module->GetAbsoluteOffset(Rml::BoxArea::Border).y + (module->GetOffsetHeight() / 2.0F); });
+		const bool ended = event.GetId() == Rml::EventId::Dragend;
+		for (auto module = modules.begin(); module != modules.end(); ++module)
+		{
+			setClass(**module, "drop-above", !ended && module == before);
+			setClass(**module, "drop-below", !ended && before == modules.end() && module + 1 == before);
+		}
+		if (!ended)
+			return;
+		const auto nameOf = [](const Rml::Element& module) { return module.GetAttribute<Rml::String>("module", ""); };
+		const std::string moved = nameOf(*dragged);
+		const std::string next = before != modules.end() ? nameOf(**before) : std::string();
+		m_dragModule.reset();
+		Json order = Json::array();
+		Json now = Json::array();
+		for (const Rml::Element* module : modules)
+		{
+			const std::string name = nameOf(*module);
+			now.push_back(name);
+			if (name == next)
+				order.push_back(moved);
+			if (name != moved)
+				order.push_back(name);
+		}
+		if (next == moved)
+			return;
+		if (next.empty())
+			order.push_back(moved);
+		const Rml::Element* header =
+			parent->GetParentNode() != nullptr ? parent->GetParentNode()->QuerySelector("[strip-channel]") : nullptr;
+		if (order != now && header != nullptr)
+			setSections(std::strtoull(header->GetAttribute<Rml::String>("strip-channel", "").c_str(), nullptr, 10),
+				{{"strip", {{"order", std::move(order)}}}});
 	}
 }

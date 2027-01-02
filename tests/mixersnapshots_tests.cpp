@@ -215,7 +215,9 @@ TEST_CASE("a mixer snapshot recalls the strip's modules, unless the strip is lef
 			{"strip",
 				{{"tools", {{"on", true}, {"type", "envelopeShaper"}}}, {"deEsser", {{"reduction", 70.0}}},
 					{"envelopeShaper", {{"attack", 7.0}}}, {"saturation", {{"on", true}, {"type", "tube"}}},
-					{"limiter", {{"type", "maximizer"}}}, {"maximizer", {{"optimize", 5.0}}}}}});
+					{"limiter", {{"type", "maximizer"}}}, {"maximizer", {{"optimize", 5.0}}},
+					{"order", {"limiter", "gate", "compressor", "equalizer", "tools", "saturation"}},
+					{"preInserts", true}}}});
 	const Json saved = strip();
 	f.call("mixer.saveSnapshot");
 	f.call("channel.set",
@@ -223,7 +225,9 @@ TEST_CASE("a mixer snapshot recalls the strip's modules, unless the strip is lef
 			{"strip",
 				{{"tools", {{"on", false}, {"type", "deEsser"}}}, {"deEsser", {{"reduction", 20.0}}},
 					{"envelopeShaper", {{"attack", -7.0}}}, {"saturation", {{"on", false}, {"type", "tape"}}},
-					{"limiter", {{"type", "brickwall"}}}, {"maximizer", {{"optimize", 9.0}}}}}});
+					{"limiter", {{"type", "brickwall"}}}, {"maximizer", {{"optimize", 9.0}}},
+					{"order", {"gate", "limiter", "compressor", "equalizer", "tools", "saturation"}},
+					{"preInserts", false}}}});
 	const Json changed = strip();
 	REQUIRE(changed != saved);
 

@@ -649,14 +649,17 @@ namespace gnubase::engine
 	{
 		constexpr size_t g_effectSysexBytes = 65536;
 
-		// Command thread: an instance of a built-in MIDI effect through the plugin API, initialized, with the slot's
-		// parameter values.
+		// Command thread: an instance of a slot's built-in MIDI effect through the plugin API, initialized, with the
+		// slot's parameter values and chords.
 		std::shared_ptr<MidiEffectInstance> makeEffect(
-			plugin::Factory& factory, const std::string& id, const std::vector<double>& parameters, plugin::Host& host)
+			plugin::Factory& factory, const midi::EffectSlot& slot, plugin::Host& host)
 		{
-			std::unique_ptr<plugin::Plugin> effect = factory.create("builtin:" + id, host);
+			const std::vector<double>& parameters = slot.parameters;
+			std::unique_ptr<plugin::Plugin> effect = factory.create("builtin:" + slot.effect, host);
 			if (!effect || !effect->init())
 				return nullptr;
+			if (auto* chords = plugin::extension<processors::KeyChords>(*effect); chords != nullptr)
+				chords->setKeyChords(slot.chords);
 			plugin::EventList values(parameters.size(), 0, 0);
 			plugin::EventList ignored;
 			for (size_t parameter = 0; parameter < parameters.size(); ++parameter)
@@ -745,11 +748,11 @@ namespace gnubase::engine
 			const bool input = !sends && number < rack.divider;
 			const uint8_t source = sends ? sendSource : 0;
 			if (!kept.effect || kept.id != slot.effect || kept.output != output || kept.port != port ||
-				kept.input != input || kept.source != source || before)
+				kept.input != input || kept.source != source || !(kept.chords == slot.chords) || before)
 			{
 				// The slot's values, not on the audio thread yet. Later the lanes of its automation carry them, which
 				// they send again only when they change (#992); the audio thread gives it the last ones they sent.
-				kept.effect = makeEffect(*m_factory, slot.effect, slot.parameters, m_host);
+				kept.effect = makeEffect(*m_factory, slot, m_host);
 				if (!kept.effect)
 				{
 					kept = SlotEffect();
@@ -761,6 +764,7 @@ namespace gnubase::engine
 				kept.port = port;
 				kept.input = input;
 				kept.source = source;
+				kept.chords = slot.chords;
 				if (m_sampleRate > 0.0)
 					kept.effect->activate(m_sampleRate, m_maxFrames);
 				insertsNew = insertsNew || !sends;

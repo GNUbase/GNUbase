@@ -272,9 +272,11 @@ namespace gnubase::engine
 							break;
 						}
 					}
-				send.destination =
-					found != 0 && isRouteDestination(project, found) && !routingLoops(project, id, found) ? found : 0;
-				if (!isSideChainDestination(project, send.destination))
+				send.destination = found != 0 && isRouteDestination(project, found, send.sideChainInput) &&
+						!routingLoops(project, id, found)
+					? found
+					: 0;
+				if (!isSideChainDestination(project, send.destination, send.sideChainInput))
 					send.sideChainInput = 0;
 			}
 		}

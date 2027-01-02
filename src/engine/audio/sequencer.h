@@ -852,10 +852,11 @@ namespace gnubase::engine
 			std::string id;
 			std::shared_ptr<MidiEffectInstance> effect;
 			uint64_t serial = 0;
-			uint64_t output = 0; // sends: MidiSequence::sendOutputs
-			std::string port;    // sends: the port it plays to instead
-			bool input = false;  // inserts: above the divider
-			uint8_t source = 0;  // sends: where their events come from (setSequence)
+			uint64_t output = 0;                // sends: MidiSequence::sendOutputs
+			std::string port;                   // sends: the port it plays to instead
+			bool input = false;                 // inserts: above the divider
+			uint8_t source = 0;                 // sends: where their events come from (setSequence)
+			std::vector<midi::KeyChord> chords; // the chord generator's
 		};
 		std::array<SlotEffect, 2 * midi::g_effectSlots> m_slots;
 		uint64_t m_effectSerial = 0;   // the last RunningEffect::serial given

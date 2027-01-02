@@ -180,7 +180,7 @@ namespace gnubase::engine
 		double shaperRelease = 0.0;      // dB
 		double shaperOutput = 0.0;       // dB
 		double saturationOn = 0.0;
-		double saturationType = 0.0;     // tape or tube
+		double saturationType = 0.0;     // tape, tube or the tape machine, whose settings are its own
 		double saturationDrive = 6.0;    // dB
 		double saturationLow = 0.0;      // dB, of a low shelf
 		double saturationHigh = 20000.0; // Hz, of a high cut, off at the highest
@@ -211,10 +211,15 @@ namespace gnubase::engine
 		double compressorType = 0.0; // the standard, the tube or the vintage compressor
 		double compressorAutoRelease = 0.0;
 		double compressorAutoMakeup = 0.0;
-		double tubeInput = 0.0;  // dB: pushes the signal over the fixed threshold
-		double tubeDrive = 1.0;  // dB
-		double tubeOutput = 0.0; // dB
-		double tubeAttack = 1.0; // ms
+		double compressorSoftKnee = 1.0;  // the curve bends over 6 dB around the threshold, not at it
+		double compressorHighRatio = 0.0; // 20:1 instead of the ratio
+		double compressorHold = 0.0;      // ms: how long the reduction stays before the release begins
+		double compressorAnalysis = 0.0;  // %: what it detects, from the peaks at 0 to the RMS level at 100
+		double compressorDryMix = 0.0;    // %: how much of its input is added to what it plays
+		double tubeInput = 0.0;           // dB: pushes the signal over the fixed threshold
+		double tubeDrive = 1.0;           // dB
+		double tubeOutput = 0.0;          // dB
+		double tubeAttack = 1.0;          // ms
 		double tubeRelease = 500.0;
 		double tubeAutoRelease = 0.0;
 		double tubeMix = 50.0;       // %
@@ -232,7 +237,14 @@ namespace gnubase::engine
 		double vintageAutoRelease = 0.0;
 		double vintagePunch = 0.0; // the start of a sound passes even with a short attack
 		double vintageMix = 100.0;
-		double vintageRatio = 0.0; // 2:1, 4:1, 8:1 or 20:1
+		double vintageRatio = 0.0;    // 2:1, 4:1, 8:1 or 20:1
+		double tapeSaturation = 25.0; // %
+		double tapeLow = 20.0;        // Hz: the edges of the band that is saturated
+		double tapeHigh = 20000.0;    // Hz
+		double tapeHighAdjust = 0.0;  // dB: a high shelf on the saturated band
+		double tapeHighAdjustOn = 1.0;
+		double tapeSolo = 0.0;   // plays the band only
+		double tapeOutput = 0.0; // dB
 	};
 
 	// The strip's modules that hear their side-chain sources (Channel::stripSideChain), as SideChainSource::input
@@ -247,6 +259,35 @@ namespace gnubase::engine
 		};
 	};
 	inline constexpr std::array<const char*, 3> g_stripSideChains = {"gate", "compressor", "tools"};
+	// The side-chain input of an output, a direct route or a send says from here on that it goes into the strip of the
+	// channel that is its destination: this plus StripSideChain's. A plugin has fewer inputs.
+	inline constexpr uint32_t g_stripSideChainInput = 1000;
+
+	// The strip's modules in the order the signal passes them, which the user can change (pp. 481, 504). The equalizer
+	// is one of them, though its settings are a section of their own.
+	enum class StripPlace : uint8_t
+	{
+		Gate,
+		Compressor,
+		Equalizer,
+		Tools,
+		Saturation,
+		Limiter,
+	};
+	inline constexpr std::array<const char*, 6> g_stripPlaces = {
+		"gate", "compressor", "equalizer", "tools", "saturation", "limiter"};
+	using StripOrder = std::array<StripPlace, g_stripPlaces.size()>;
+	inline constexpr StripOrder g_stripOrder = {StripPlace::Gate, StripPlace::Compressor, StripPlace::Equalizer,
+		StripPlace::Tools, StripPlace::Saturation, StripPlace::Limiter};
+
+	// Whether the signal passes a module after the limiter, whose look-ahead has delayed it there.
+	inline bool isAfterLimiter(const StripOrder& order, StripPlace place)
+	{
+		for (const StripPlace each : order)
+			if (each == place || each == StripPlace::Limiter)
+				return each != place;
+		return false;
+	}
 
 	struct ChannelSections
 	{
@@ -262,11 +303,30 @@ namespace gnubase::engine
 		StripCompressor compressor;
 		StripLimiter limiter;
 		StripModules modules;
-		SurroundPan surround;   // an audio channel's; busses have no panner
-		SpeakerStates speakers; // its destination speakers' solo, mute and disable (p. 829); no panner, none
+		StripOrder stripOrder = g_stripOrder;
+		bool stripPreInserts = false; // the modules are before the insert slots instead of after the pre-fader ones
+		SurroundPan surround;         // an audio channel's; busses have no panner
+		SpeakerStates speakers;       // its destination speakers' solo, mute and disable (p. 829); no panner, none
 		// The format converter that takes the place of the panner where the channel is wider than its destination
 		// (#188, reference manual p. 835). Busses have none.
 		FormatConverter converter;
+	};
+
+	// One of a plugin's side-chain sources (#74, reference manual pp. 558-561, 996-997): a send from another channel
+	// into one of the plugin's side-chain inputs, at a level, before or after the source channel's fader.
+	struct SideChainSource
+	{
+		uint32_t input = 0;    // the plugin's side-chain input, 0 for its first
+		ObjectId channel = 0;  // the channel its audio comes from
+		double level = 0.0;    // dB, from g_minChannelVolume (silence) to the project's maximum volume
+		bool preFader = false; // from before the channel's fader
+		bool enabled = true;
+
+		bool operator==(const SideChainSource& other) const
+		{
+			return input == other.input && channel == other.channel && level == other.level &&
+				preFader == other.preFader && enabled == other.enabled;
+		}
 	};
 
 	// An output bus's extra hardware mapping. Slot 1 uses the bus's existing format and ports.
@@ -311,6 +371,8 @@ namespace gnubase::engine
 		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
 		std::vector<ObjectId> slots = {};
 		size_t preFaderSlots = g_maxSlots; // as Channel::preFaderSlots
+		// As Channel::stripSideChain. NOLINTNEXTLINE(readability-redundant-member-init): as above
+		std::vector<SideChainSource> stripSideChain = {};
 	};
 
 	// Whether the bus has direct routing slots to hardware ports (changeHardwareRouting): a top-level output bus.
@@ -360,7 +422,9 @@ namespace gnubase::engine
 				   a.tubeDrive, a.tubeOutput, a.tubeAttack, a.tubeRelease, a.tubeAutoRelease, a.tubeMix,
 				   a.tubeCharacter, a.tubeRatio, a.tubeFilter, a.tubeFilterType, a.tubeFilterFrequency, a.tubeFilterQ,
 				   a.tubeListen, a.vintageInput, a.vintageOutput, a.vintageAttack, a.vintageRelease,
-				   a.vintageAutoRelease, a.vintagePunch, a.vintageMix, a.vintageRatio) ==
+				   a.vintageAutoRelease, a.vintagePunch, a.vintageMix, a.vintageRatio, a.compressorSoftKnee,
+				   a.compressorHighRatio, a.compressorHold, a.compressorAnalysis, a.compressorDryMix, a.tapeSaturation,
+				   a.tapeLow, a.tapeHigh, a.tapeHighAdjust, a.tapeHighAdjustOn, a.tapeSolo, a.tapeOutput) ==
 			std::tie(b.toolsOn, b.toolsType, b.deEsserThreshold, b.deEsserReduction, b.deEsserAuto, b.deEsserRelease,
 				b.deEsserLow, b.deEsserHigh, b.deEsserSolo, b.deEsserDiff, b.shaperAttack, b.shaperLength,
 				b.shaperRelease, b.shaperOutput, b.saturationOn, b.saturationType, b.saturationDrive, b.saturationLow,
@@ -372,15 +436,18 @@ namespace gnubase::engine
 				b.compressorAutoRelease, b.compressorAutoMakeup, b.tubeInput, b.tubeDrive, b.tubeOutput, b.tubeAttack,
 				b.tubeRelease, b.tubeAutoRelease, b.tubeMix, b.tubeCharacter, b.tubeRatio, b.tubeFilter,
 				b.tubeFilterType, b.tubeFilterFrequency, b.tubeFilterQ, b.tubeListen, b.vintageInput, b.vintageOutput,
-				b.vintageAttack, b.vintageRelease, b.vintageAutoRelease, b.vintagePunch, b.vintageMix, b.vintageRatio);
+				b.vintageAttack, b.vintageRelease, b.vintageAutoRelease, b.vintagePunch, b.vintageMix, b.vintageRatio,
+				b.compressorSoftKnee, b.compressorHighRatio, b.compressorHold, b.compressorAnalysis, b.compressorDryMix,
+				b.tapeSaturation, b.tapeLow, b.tapeHigh, b.tapeHighAdjust, b.tapeHighAdjustOn, b.tapeSolo,
+				b.tapeOutput);
 	}
 
 	inline bool operator==(const ChannelSections& a, const ChannelSections& b)
 	{
 		return std::tie(a.gain, a.phase, a.lowCut, a.highCut, a.eqBypass, a.eq, a.gate, a.compressor, a.limiter,
-				   a.modules, a.surround, a.speakers, a.converter) ==
+				   a.modules, a.stripOrder, a.stripPreInserts, a.surround, a.speakers, a.converter) ==
 			std::tie(b.gain, b.phase, b.lowCut, b.highCut, b.eqBypass, b.eq, b.gate, b.compressor, b.limiter, b.modules,
-				b.surround, b.speakers, b.converter);
+				b.stripOrder, b.stripPreInserts, b.surround, b.speakers, b.converter);
 	}
 
 	// One of an audio channel's sends (reference manual pp. 552-557): a share of its audio, before or after its fader,
@@ -388,7 +455,7 @@ namespace gnubase::engine
 	struct Send
 	{
 		ObjectId destination =
-			0; // a group or effect channel, a plugin's side-chain input (isSideChainDestination), or 0
+			0; // a group or effect channel, a plugin's or strip's side-chain input (isSideChainDestination), or 0
 		bool on = false;
 		double level = 0.0;    // dB, from g_minChannelVolume (silence) to the project's maximum volume
 		bool preFader = false; // before the fader, so it doesn't follow the fader or the mute button
@@ -595,23 +662,6 @@ namespace gnubase::engine
 
 	// The most side-chain input buses a plugin can have (#74).
 	inline constexpr uint32_t g_maxSideChainInputs = 64;
-
-	// One of a plugin's side-chain sources (#74, reference manual pp. 558-561, 996-997): a send from another channel
-	// into one of the plugin's side-chain inputs, at a level, before or after the source channel's fader.
-	struct SideChainSource
-	{
-		uint32_t input = 0;    // the plugin's side-chain input, 0 for its first
-		ObjectId channel = 0;  // the channel its audio comes from
-		double level = 0.0;    // dB, from g_minChannelVolume (silence) to the project's maximum volume
-		bool preFader = false; // from before the channel's fader
-		bool enabled = true;
-
-		bool operator==(const SideChainSource& other) const
-		{
-			return input == other.input && channel == other.channel && level == other.level &&
-				preFader == other.preFader && enabled == other.enabled;
-		}
-	};
 
 	// The further output of a hosted instrument that a rack return plays (#73, Activate Outputs, reference manual pp.
 	// 74, 987): an audio output port of the plugin on another channel.
@@ -1650,12 +1700,14 @@ namespace gnubase::engine
 		// without Include Inserts for Instrument Tracks, p. 992) it holds the instrument, and the track plays its pre
 		// section and slots on it.
 		bool inserts = true;
+		// Whether it holds the strip's modules too, which were before the slots (ChannelSections::stripPreInserts).
+		bool strip = false;
 	};
 
 	inline bool operator==(const Freeze& a, const Freeze& b)
 	{
-		return std::tie(a.path, a.sampleRate, a.channels, a.length, a.inserts) ==
-			std::tie(b.path, b.sampleRate, b.channels, b.length, b.inserts);
+		return std::tie(a.path, a.sampleRate, a.channels, a.length, a.inserts, a.strip) ==
+			std::tie(b.path, b.sampleRate, b.channels, b.length, b.inserts, b.strip);
 	}
 
 	// A track version (#165, reference manual pp. 230-237): one of the sets of events and parts an audio, instrument
@@ -3480,11 +3532,12 @@ namespace gnubase::engine
 
 	// Whether audio routed to an object reaches a plugin's side-chain input (#74, reference manual pp. 559, 996-997):
 	// a channel's insert slot, or a channel that hosts a plugin instrument, whose slot has the channel's id. An output
-	// bus's slots take SideChainSource only. The route's side-chain input says which of the plugin's inputs it is.
-	bool isSideChainDestination(const Project& project, ObjectId destination);
+	// bus's slots take SideChainSource only. The route's side-chain input says which of the plugin's inputs it is, or
+	// from g_stripSideChainInput on that it goes to the strip of any channel with audio instead (#3370).
+	bool isSideChainDestination(const Project& project, ObjectId destination, uint32_t sideChainInput = 0);
 
 	// Whether a channel's sends can go to an object: isSendDestination or isSideChainDestination.
-	bool isRouteDestination(const Project& project, ObjectId destination);
+	bool isRouteDestination(const Project& project, ObjectId destination, uint32_t sideChainInput = 0);
 
 	// The channel whose audio something routed to an object reaches: a slot's own channel, and any other object itself.
 	ObjectId routedObject(const Project& project, ObjectId destination);
@@ -3495,7 +3548,7 @@ namespace gnubase::engine
 
 	// Whether an object can be an output or direct routing destination: an output bus, or what sends can go to
 	// (isRouteDestination).
-	bool isOutputDestination(const Project& project, ObjectId output);
+	bool isOutputDestination(const Project& project, ObjectId output, uint32_t sideChainInput = 0);
 
 	// Direct routing's active slots after a change: the first slot is active when none is, and unless summing only the
 	// first active slot plays.
@@ -3516,8 +3569,8 @@ namespace gnubase::engine
 	std::optional<DirectRoutingRepeat> directRoutingRepeat(const Channel& channel);
 
 	// Clears the output, the direct routes and the sends' destinations of an audio channel that go to an object that is
-	// gone. Returns whether there were any.
-	bool dropDestinations(Channel& channel, const std::function<bool(ObjectId)>& gone);
+	// gone, which is asked with their side-chain inputs. Returns whether there were any.
+	bool dropDestinations(Channel& channel, const std::function<bool(ObjectId, uint32_t)>& gone);
 
 	// Whether audio from a source can be an audio track's input (reference manual pp. 472-473): an input bus, an
 	// output bus, or a group, effect or folder channel, so that the track records what it plays. Whether that audio
@@ -3578,9 +3631,9 @@ namespace gnubase::engine
 	inline bool operator==(const Bus& a, const Bus& b)
 	{
 		return std::tie(a.id, a.name, a.direction, a.format, a.ports, a.parent, a.parentChannels, a.mainMix, a.volume,
-				   a.sections, a.directRouting, a.writeAutomation, a.slots, a.preFaderSlots) ==
+				   a.sections, a.directRouting, a.writeAutomation, a.slots, a.preFaderSlots, a.stripSideChain) ==
 			std::tie(b.id, b.name, b.direction, b.format, b.ports, b.parent, b.parentChannels, b.mainMix, b.volume,
-				b.sections, b.directRouting, b.writeAutomation, b.slots, b.preFaderSlots);
+				b.sections, b.directRouting, b.writeAutomation, b.slots, b.preFaderSlots, b.stripSideChain);
 	}
 
 	inline bool operator==(const Channel& a, const Channel& b)

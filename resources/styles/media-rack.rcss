@@ -186,7 +186,7 @@ listview.media-list
 	drag: drag;
 }
 
-.media-list listitem.folder, .media-list listitem.not-insertable
+.media-list listitem.folder, .media-list listitem.not-draggable
 {
 	drag: none;
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/midi/effects.h"
 #include "engine/midi/logical.h"
 #include "engine/processors/builtin.h"
 
@@ -11,6 +12,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // GNUbase's built-in MIDI effects (#135): processors that change the events going through them and add new ones,
@@ -141,12 +143,27 @@ namespace gnubase::engine::processors
 		int64_t m_end = std::numeric_limits<int64_t>::max(); // the frame its note ends
 	};
 
-	// Plays a chord for every note: the note and the intervals of the chord chosen above it. Where the chords of two
+	// A plugin extension of the chord generator's, for the engine: the chords of single keys
+	// (midi::EffectSlot::chords), which play instead of the chord chosen. Set them off the audio thread, before the
+	// plugin processes.
+	class KeyChords
+	{
+	public:
+		static constexpr std::string_view extensionId() { return "gnubase.builtin.key-chords"; }
+
+		virtual void setKeyChords(const std::vector<midi::KeyChord>& chords) = 0;
+
+	protected:
+		~KeyChords() = default;
+	};
+
+	// Plays a chord for every note: the chord of its key (KeyChords), or the note and the intervals of the chord chosen
+	// above it. Where the chords of two
 	// notes share a pitch, it plays once and ends with the last of them. A note's expression and poly pressure go to
 	// its chord's notes, also after its note-off while they fade. A shared pitch follows one key at a time: the one
-	// that started it until its note-off, then the nearest one at or below it whose chord holds it, whose expression it
-	// gets there. The expression of a key whose note-on didn't come here passes, and so do other events.
-	class ChordGenerator final : public MidiEffect
+	// that started it until its note-off, then the nearest one whose chord holds it, at or below it first, whose
+	// expression it gets there. The expression of a key whose note-on didn't come here passes, and so do other events.
+	class ChordGenerator final : public MidiEffect, public KeyChords
 	{
 	public:
 		enum Parameter : uint8_t
@@ -159,12 +176,14 @@ namespace gnubase::engine::processors
 		ChordGenerator();
 		void setParameter(uint32_t id, double value) noexcept override;
 		void reset() noexcept override;
+		void setKeyChords(const std::vector<midi::KeyChord>& chords) override;
 
 	protected:
 		void handle(const graph::ProcessEvent& event, const graph::ProcessContext& context) noexcept override;
 
 	private:
 		static constexpr uint8_t g_none = 0xFF;
+		static constexpr uint8_t g_ofKey = 0xFE; // the chord of the key itself, in m_keyChords
 		static constexpr uint16_t g_nobody = 0xFFFF;
 
 		struct HeldKey
@@ -173,6 +192,11 @@ namespace gnubase::engine::processors
 			HeldExpression expression{};
 		};
 
+		// Calls function with each note of a chord (as m_chordOf has it) of the key index, from the lowest up.
+		template <typename Function>
+		void forEachNote(uint8_t chord, uint16_t index, const Function& function) const noexcept;
+		// Whether the chord that a key started and still holds has a note; both on one channel.
+		bool holds(uint16_t key, uint16_t note) const noexcept;
 		// The place of a held key, or with g_nobody a free one; null if there is none.
 		HeldKey* held(uint16_t index) noexcept;
 		// Makes a sounding note follow the next key that holds it, after its key from, and sends that key's
@@ -183,10 +207,11 @@ namespace gnubase::engine::processors
 		void release(uint16_t index, const graph::ProcessEvent& event, graph::EventBuffer& out) noexcept;
 
 		uint8_t m_chord = 0;
-		std::array<uint8_t, g_notes> m_chordOf{};   // per note played, the chord it started, or g_none
-		std::array<uint8_t, g_notes> m_lastChord{}; // as m_chordOf, but it stays after the note-off
-		std::array<uint16_t, g_notes> m_sounding{}; // per note out, how many chords hold it
-		std::array<uint16_t, g_notes> m_follows{};  // per note out, the note whose expression it has, or g_nobody
+		std::array<std::bitset<128>, 128> m_keyChords{}; // the pitches of each key's own chord, none without one
+		std::array<uint8_t, g_notes> m_chordOf{};        // per note played, the chord it started, or g_none
+		std::array<uint8_t, g_notes> m_lastChord{};      // as m_chordOf, but it stays after the note-off
+		std::array<uint16_t, g_notes> m_sounding{};      // per note out, how many chords hold it
+		std::array<uint16_t, g_notes> m_follows{};       // per note out, the note whose expression it has, or g_nobody
 		std::array<HeldKey, g_held> m_held{};
 	};
 

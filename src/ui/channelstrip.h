@@ -50,10 +50,10 @@ namespace gnubase::ui::channelstrip
 		engine::StripParameter::Id id;
 		const char* title;     // a text of the string table
 		const char* label;     // a switch's text, null for a number and for a list of choices
-		const char* shownWith; // the slot, and the type of its module that has the control unless all have it
+		const char* shownWith; // the slot, and the types of its module that have the control unless all have it
 	};
 
-	inline constexpr std::array<ModuleControl, 62> g_moduleControls = {{
+	inline constexpr std::array<ModuleControl, 74> g_moduleControls = {{
 		{engine::StripParameter::GateAutoRelease, "channelStrip.autoRelease", "channelStrip.auto", "gate"},
 		{engine::StripParameter::GateFilter, "channelStrip.filter", "channelStrip.filterShort", "gate"},
 		{engine::StripParameter::GateFilterFrequency, "channelStrip.filterFrequency", nullptr, "gate"},
@@ -64,6 +64,13 @@ namespace gnubase::ui::channelstrip
 			"compressor.standard"},
 		{engine::StripParameter::CompressorAutoMakeup, "channelStrip.autoMakeup", "channelStrip.autoGain",
 			"compressor.standard"},
+		{engine::StripParameter::CompressorSoftKnee, "channelStrip.softKnee", "channelStrip.softKneeShort",
+			"compressor.standard"},
+		{engine::StripParameter::CompressorHighRatio, "channelStrip.highRatioTip", "channelStrip.highRatioShort",
+			"compressor.standard"},
+		{engine::StripParameter::CompressorHold, "channelStrip.hold", nullptr, "compressor.standard"},
+		{engine::StripParameter::CompressorAnalysis, "channelStrip.analysis", nullptr, "compressor.standard"},
+		{engine::StripParameter::CompressorDryMix, "channelStrip.dryMix", nullptr, "compressor.standard"},
 		{engine::StripParameter::TubeInput, "channelStrip.input", nullptr, "compressor.tube"},
 		{engine::StripParameter::TubeDrive, "channelStrip.drive", nullptr, "compressor.tube"},
 		{engine::StripParameter::TubeOutput, "channelStrip.output", nullptr, "compressor.tube"},
@@ -102,13 +109,21 @@ namespace gnubase::ui::channelstrip
 		{engine::StripParameter::ShaperRelease, "channelStrip.shaperRelease", nullptr, "tools.envelopeShaper"},
 		{engine::StripParameter::ShaperOutput, "channelStrip.shaperOutput", nullptr, "tools.envelopeShaper"},
 		{engine::StripParameter::ToolsSideChain, "channelStrip.sideChain", "channelStrip.sideChainShort", "tools"},
-		{engine::StripParameter::SaturationDrive, "channelStrip.saturationDrive", nullptr, "saturation"},
-		{engine::StripParameter::SaturationLow, "channelStrip.saturationLow", nullptr, "saturation"},
-		{engine::StripParameter::SaturationOutput, "channelStrip.saturationOutput", nullptr, "saturation"},
-		{engine::StripParameter::SaturationHigh, "channelStrip.saturationHigh", nullptr, "saturation"},
+		{engine::StripParameter::SaturationDrive, "channelStrip.saturationDrive", nullptr, "saturation.tape|tube"},
+		{engine::StripParameter::SaturationLow, "channelStrip.saturationLow", nullptr, "saturation.tape|tube"},
+		{engine::StripParameter::SaturationOutput, "channelStrip.saturationOutput", nullptr, "saturation.tape|tube"},
+		{engine::StripParameter::SaturationHigh, "channelStrip.saturationHigh", nullptr, "saturation.tape|tube"},
 		{engine::StripParameter::SaturationDual, "channelStrip.saturationDual", "channelStrip.dual", "saturation.tape"},
 		{engine::StripParameter::SaturationAutoGain, "channelStrip.saturationAutoGain", "channelStrip.autoGain",
 			"saturation.tape"},
+		{engine::StripParameter::TapeSaturation, "channelStrip.saturation", nullptr, "saturation.tapeMachine"},
+		{engine::StripParameter::TapeHighAdjust, "channelStrip.tapeHighAdjust", nullptr, "saturation.tapeMachine"},
+		{engine::StripParameter::TapeOutput, "channelStrip.saturationOutput", nullptr, "saturation.tapeMachine"},
+		{engine::StripParameter::TapeLow, "channelStrip.tapeLow", nullptr, "saturation.tapeMachine"},
+		{engine::StripParameter::TapeHigh, "channelStrip.tapeHigh", nullptr, "saturation.tapeMachine"},
+		{engine::StripParameter::TapeHighAdjustOn, "channelStrip.tapeHighAdjustOn", "channelStrip.tapeHighAdjustShort",
+			"saturation.tapeMachine"},
+		{engine::StripParameter::TapeSolo, "channelStrip.tapeSolo", "channelStrip.solo", "saturation.tapeMachine"},
 		{engine::StripParameter::LimiterAutoRelease, "channelStrip.autoRelease", "channelStrip.auto",
 			"limiter.brickwall"},
 		{engine::StripParameter::MaximizerOptimize, "channelStrip.maximizerOptimize", nullptr, "limiter.maximizer"},
@@ -135,21 +150,17 @@ namespace gnubase::ui::channelstrip
 	}
 
 	// The RML of a slot's controls: number, toggle and choice make one from its channel.set path, its title and its
-	// range and unit or its label. sideChains: whether the channel can have side-chain sources, which a bus can't.
+	// range and unit or its label.
 	template <typename Number, typename Toggle, typename Choice> std::string moduleControls(
-		const std::string& slot, bool sideChains, const Number& number, const Toggle& toggle, const Choice& choice)
+		const std::string& slot, const Number& number, const Toggle& toggle, const Choice& choice)
 	{
-		using Strip = engine::StripParameter;
 		std::string rml;
 		for (const ModuleControl& control : g_moduleControls)
 		{
 			const std::string with = control.shownWith;
 			const engine::StripField* field = engine::findStripField(control.id);
 			const engine::processors::ParameterInfo* info = engine::findStripParameter(control.id);
-			if (with.substr(0, with.find('.')) != slot || field == nullptr || info == nullptr ||
-				(!sideChains &&
-					(control.id == Strip::GateSideChain || control.id == Strip::CompressorSideChain ||
-						control.id == Strip::ToolsSideChain)))
+			if (with.substr(0, with.find('.')) != slot || field == nullptr || info == nullptr)
 				continue;
 			const std::string path = std::string("strip.") + field->module + "." + field->key;
 			if (control.label != nullptr)
@@ -164,9 +175,48 @@ namespace gnubase::ui::channelstrip
 		return rml;
 	}
 
-	// Sets hiddenClass on the elements in root whose slot has another type of module in strip, channel.set's object.
+	// A module of the strip with its controls (reference manual pp. 481, 504): dragging its grip moves it in the signal
+	// flow (InsertRack).
+	inline std::string moduleRml(engine::StripPlace place, const StringTable& strings, const std::string& controls)
+	{
+		const std::string name = engine::g_stripPlaces.at(static_cast<size_t>(place));
+		return R"(<div class="strip-module" module=")" + name +
+			R"("><div class="strip-module-grip" data-i18n-title="channelStrip.moveModule" title=")" +
+			Rml::StringUtilities::EncodeRml(strings.text("channelStrip.moveModule")) + R"("/>)" + controls +
+			R"(<div class="strip-module-line"/></div>)";
+	}
+
+	// The equalizer's place among them: its controls are in a section of their own.
+	inline std::string equalizerModuleRml(const StringTable& strings)
+	{
+		return moduleRml(engine::StripPlace::Equalizer, strings,
+			R"(<div class="strip-module-name" data-i18n="mixer.section.eq">)" +
+				Rml::StringUtilities::EncodeRml(strings.text("mixer.section.eq")) + "</div>");
+	}
+
+	// Puts the modules in root into the order of strip, channel.set's object.
+	inline void orderModules(Rml::Element& root, const engine::Json& strip)
+	{
+		const auto order = strip.find("order");
+		Rml::ElementList modules;
+		root.QuerySelectorAll(modules, ".strip-module");
+		if (order == strip.end() || order->size() != modules.size())
+			return;
+		bool same = true;
+		for (size_t i = 0; i < modules.size(); ++i)
+			same = same && modules[i]->GetAttribute<Rml::String>("module", "") == order->at(i).get<std::string>();
+		for (size_t i = 0; !same && i < order->size(); ++i)
+			for (Rml::Element* module : modules)
+				if (module->GetAttribute<Rml::String>("module", "") == order->at(i).get<std::string>())
+					if (Rml::Element* parent = module->GetParentNode())
+						parent->AppendChild(parent->RemoveChild(module));
+	}
+
+	// Sets hiddenClass on the elements in root whose slot has another type of module in strip, channel.set's object,
+	// and puts the modules in their order.
 	inline void showModules(Rml::Element& root, const engine::Json& strip, const char* hiddenClass)
 	{
+		orderModules(root, strip);
 		Rml::ElementList elements;
 		root.QuerySelectorAll(elements, "[strip-module]");
 		for (Rml::Element* element : elements)
@@ -175,7 +225,9 @@ namespace gnubase::ui::channelstrip
 			const size_t dot = with.find('.');
 			const auto slot = strip.find(with.substr(0, dot));
 			if (slot != strip.end())
-				element->SetClass(hiddenClass, slot->value("type", std::string()) != with.substr(dot + 1));
+				element->SetClass(hiddenClass,
+					("|" + with.substr(dot + 1) + "|").find("|" + slot->value("type", std::string()) + "|") ==
+						std::string::npos);
 		}
 	}
 
@@ -227,7 +279,8 @@ namespace gnubase::ui::channelstrip
 			return {{"deEsser", strings.text("channelStrip.deEsser")},
 				{"envelopeShaper", strings.text("channelStrip.envelopeShaper")}};
 		if (param == "strip.saturation.type")
-			return {{"tape", strings.text("channelStrip.tape")}, {"tube", strings.text("channelStrip.tube")}};
+			return {{"tape", strings.text("channelStrip.tape")}, {"tube", strings.text("channelStrip.tube")},
+				{"tapeMachine", strings.text("channelStrip.tapeMachine")}};
 		if (param == "strip.limiter.type")
 			return {{"brickwall", strings.text("channelStrip.brickwall")},
 				{"maximizer", strings.text("channelStrip.maximizer")},

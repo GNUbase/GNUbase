@@ -37,6 +37,7 @@ namespace gnubase::engine
 	// across graph rebuilds: the pre section (gain and phase, then the low and the high cut) before the plugin slots,
 	// and after them the gate, the compressor, the equalizer, the tools (the de-esser or the envelope shaper), the
 	// saturation and the limiter or maximizer (#3370), most of them on the DSP cores of the built-in effects (#114).
+	// Those pass the signal on in an order that can change, and can come before the slots too.
 	// Their settings arrive as parameter events (g_stripEvents), the channel's static values and its automation (#658),
 	// which apply at their samples: the pre gain glides along their ramps, the other values change where the events are
 	// and the cores glide to them. Sections that are off cost nothing and add no latency.
@@ -64,10 +65,12 @@ namespace gnubase::engine
 		void processPre(const graph::EventBuffer& events, float* const* audio, int channels, uint32_t frames) noexcept;
 		// With meters, a prefetch thread's block that runs ahead: its gain reduction goes there for the live side to
 		// publish when the block plays (#3209). sideChain: the modules' side-chain inputs (StripSideChain), which those
-		// whose side-chain is on detect instead of the channel's audio; one without channels has no source.
-		void processPost(const graph::EventBuffer& events, bool lookAhead, float* const* audio, int channels,
-			uint32_t frames, MeterPublication* meters = nullptr, const graph::AudioBus* sideChain = nullptr,
-			int sideChainCount = 0) noexcept;
+		// whose side-chain is on detect instead of the channel's audio; one without channels has no source. Modules
+		// after the limiter get theirs late by its look-ahead, as their audio is. order: the modules', which changes
+		// while the sound fades out and in again over 10 ms.
+		void processPost(const graph::EventBuffer& events, bool lookAhead, const StripOrder& order, float* const* audio,
+			int channels, uint32_t frames, MeterPublication* meters = nullptr,
+			const graph::AudioBus* sideChain = nullptr, int sideChainCount = 0) noexcept;
 
 		// How much the modules reduce the level now: processPost measures it.
 		ReductionMeter& reductions() { return m_reductions; }
@@ -94,6 +97,23 @@ namespace gnubase::engine
 		// applyPost's parts for the gate and the compressors, and for StripModules' others and the limiter.
 		void applyDynamics(bool all, uint32_t fade) noexcept;
 		void applyModules(bool all, uint32_t fade) noexcept;
+		// One module, on the frames from begin to end of a block that is measured from measureFrom on.
+		struct Block
+		{
+			float* const* audio;
+			int channels;
+			uint32_t measureFrom;
+			bool lookAhead;
+			const graph::AudioBus* sideChain;
+			int sideChainCount;
+			std::array<float, StripReadingCount> readings; // the strongest from measureFrom on
+		};
+		void processModule(StripPlace place, Block& block, uint32_t begin, uint32_t end) noexcept;
+		// A module's side-chain input, or null while that is off or has no source.
+		const graph::AudioBus* sideChainOf(StripSideChain::Input input, StripPlace place, double on, const Block& block,
+			uint32_t begin, uint32_t end) noexcept;
+		// Whether the signal passes more than one module, so that it matters in which order.
+		bool ordered(bool lookAhead) const noexcept;
 		// Runs a dynamics core that is on, and while it switches on or off, crossfades between what comes in and what
 		// it makes of it along wet.
 		// sideChain: what the core detects instead of the audio, or null; detector: the filter on what it detects.
@@ -121,6 +141,7 @@ namespace gnubase::engine
 		dsp::StripDeEsser m_deEsser;
 		dsp::TransientShaper m_shaper;
 		dsp::StripSaturation m_saturation;
+		dsp::TapeMachine m_tape;
 		dsp::Limiter m_limiter;        // and the maximizer
 		ParameterRamp m_gateWet;       // 1 while the gate is on
 		ParameterRamp m_compressorWet; // 1 while the compressor is on and it is the type chosen
@@ -129,6 +150,21 @@ namespace gnubase::engine
 		ParameterRamp m_deEsserWet; // 1 while the tools are on and it is the one chosen
 		ParameterRamp m_shaperWet;
 		ParameterRamp m_saturationWet;
+		ParameterRamp m_tapeWet;
+		StripOrder m_order = g_stripOrder; // that plays
+		ParameterRamp m_orderGain;         // goes to 0 and back to 1 while it changes
+		// The side-chain inputs of modules after the limiter: each one's last frames, as many as its look-ahead, and
+		// the input that the module which runs now gets from them.
+		struct LateInput
+		{
+			std::vector<float> ring;
+			uint32_t position = 0;
+			bool used = false; // in this block or the last
+		};
+		std::array<LateInput, g_stripSideChains.size()> m_late;
+		std::vector<float> m_lateSamples; // dsp::g_maxChannels channels of m_maxFrames
+		std::array<float*, dsp::g_maxChannels> m_lateChannels{};
+		graph::AudioBus m_lateBus;
 		uint32_t m_switchFrames = 0; // that a switch of any of them crossfades over
 		std::vector<float> m_dry;    // the input while they do, dsp::g_maxChannels channels of m_maxFrames
 		bool m_limiterRuns = false;

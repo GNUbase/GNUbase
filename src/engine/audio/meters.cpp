@@ -318,7 +318,7 @@ namespace gnubase::engine
 		return engine::leaveOut(m_startAfter, frames);
 	}
 
-	void ReductionMeter::process(const std::array<float, StripModuleCount>& reductions, uint32_t frames,
+	void ReductionMeter::process(const std::array<float, StripReadingCount>& reductions, uint32_t frames,
 		double sampleRate, MeterPublication* defer) noexcept
 	{
 		m_windowFrames += frames;
@@ -388,8 +388,9 @@ namespace gnubase::engine
 
 	ReductionReading ReductionMeter::readFrame() noexcept
 	{
-		ReductionReading reading = read(); // which modules are on
-		for (size_t i = 0; i < reading.size(); ++i)
+		ReductionReading reading =
+			read(); // which modules are on, and the gate's state, which has no strongest in a frame
+		for (size_t i = 0; i < g_stripModuleCount; ++i)
 			if (const float strongest = m_frame[i].exchange(0.0f, std::memory_order_acquire); reading[i])
 				reading[i] = strongest;
 		return reading;

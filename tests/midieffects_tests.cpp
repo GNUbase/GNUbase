@@ -222,6 +222,60 @@ TEST_CASE("the chord generator plays a chord for every note, shared pitches once
 	checkGolden("midi-effect-chord-generator", track.captured());
 }
 
+TEST_CASE("the chord generator plays the chords of single keys", "[integration]")
+{
+	// Reference manual p. 1336 (#3372).
+	EffectTrack track;
+	Json generator = slot("chordGenerator", {{"chord", "Power"}});
+	generator["chords"] = {{{"key", 60}, {"chord", "Am"}, {"pitches", {45, 57, 60, 64}}},
+		{{"key", 61}, {"chord", "F"}, {"pitches", {41, 57, 60, 65}}}};
+	CHECK(track.set("midiInserts", {{"slots", {generator}}}).at("slots")[0].at("chords") == generator.at("chords"));
+	// A and C sound until the second chord, which shares them, ends; a key without a chord plays the chosen one. What a
+	// shared note gets from the key that is left goes to it.
+	track.inject({message(10, {0x90, 60, 100}), message(20, {0x90, 61, 90}), message(25, {0xA0, 61, 50}),
+		message(30, {0x80, 60, 64}), message(40, {0x80, 61, 64}), message(50, {0x90, 62, 80}),
+		message(60, {0x80, 62, 64})});
+	track.render(100);
+	CHECK(track.captured() ==
+		"10 90 2d 64\n10 90 39 64\n10 90 3c 64\n10 90 40 64\n"
+		"20 90 29 5a\n20 90 41 5a\n"
+		"25 a0 29 32\n25 a0 41 32\n"
+		"30 80 2d 40\n30 a0 39 32\n30 a0 3c 32\n30 80 40 40\n"
+		"40 80 29 40\n40 80 39 40\n40 80 3c 40\n40 80 41 40\n"
+		"50 90 3e 50\n50 90 45 50\n60 80 3e 40\n60 80 45 40\n");
+
+	// A key on each side holds the pitch that the released one started: the one below gets it.
+	generator["chords"] = {{{"key", 59}, {"chord", "C"}, {"pitches", {60}}},
+		{{"key", 60}, {"chord", "C"}, {"pitches", {60}}}, {{"key", 61}, {"chord", "C"}, {"pitches", {60}}}};
+	track.set("midiInserts", {{"slots", {generator}}});
+	track.inject({message(110, {0x90, 60, 100}), message(111, {0x90, 61, 90}), message(112, {0x90, 59, 80}),
+		message(113, {0xA0, 59, 20}), message(114, {0xA0, 61, 30}), message(120, {0x80, 60, 64}),
+		message(130, {0x80, 59, 64}), message(140, {0x80, 61, 64})});
+	track.render(100);
+	CHECK(track.captured() == "110 90 3c 64\n120 a0 3c 14\n130 a0 3c 1e\n140 80 3c 40\n");
+
+	// Without its chords the key plays the chosen chord again.
+	const Json set = track.set("midiInserts", {{"slots", {{{"chords", Json::array()}}}}});
+	CHECK(!set.at("slots")[0].contains("chords"));
+	track.inject({message(210, {0x90, 60, 100}), message(220, {0x80, 60, 64})});
+	track.render(100);
+	CHECK(track.captured() == "210 90 3c 64\n210 90 43 64\n220 80 3c 40\n220 80 43 40\n");
+
+	// Only the chord generator has chords, on MIDI notes.
+	const auto refused = [&track](const Json& slot)
+	{
+		return !track.client.call("channel.set", {{"channel", track.channel}, {"midiInserts", {{"slots", {slot}}}}})
+					.ok();
+	};
+	Json arpeggiator = slot("arpeggiator");
+	arpeggiator["chords"] = generator.at("chords");
+	CHECK(refused(arpeggiator));
+	generator["chords"][0]["pitches"] = {200};
+	CHECK(refused(generator));
+	generator["chords"] = {{{"key", 60}}};
+	CHECK(refused(generator));
+}
+
 TEST_CASE(
 	"the transformer changes the notes that meet its condition, note-offs where their note-ons went", "[integration]")
 {

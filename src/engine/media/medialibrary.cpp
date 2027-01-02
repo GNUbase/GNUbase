@@ -97,7 +97,8 @@ namespace gnubase::engine
 		constexpr std::array<const char*, 1> g_midiLoopExtensions = {".midiloop"};
 		constexpr std::array<const char*, 1> g_patternExtensions = {".patternbank"};
 		constexpr std::array<const char*, 1> g_trackPresetExtensions = {".trackpreset"};
-		constexpr std::array<const char*, 3> g_pluginPresetExtensions = {".vstpreset", ".fxp", ".aupreset"};
+		constexpr std::array<const char*, 4> g_pluginPresetExtensions = {
+			".vstpreset", ".fxp", ".aupreset", ".eqpreset"}; // the equalizer's count as those (p. 781)
 		constexpr std::array<const char*, 1> g_stripPresetExtensions = {".strippreset"};
 		constexpr std::array<const char*, 1> g_fxChainPresetExtensions = {".fxchainpreset"};
 		constexpr std::array<const char*, 9> g_videoExtensions = {
