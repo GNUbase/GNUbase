@@ -107,7 +107,7 @@ page is `resources/ui/mackie-control.lua`.
   | SHIFT + LAST | `channelSends`: one send of each channel, the next with each press | level, on, pre-fader, pan, bus destination, all |
   | EQ (44) | `eq` | the bands' frequency and gain; a push switches a V-pot to the band's quality or switch |
   | SHIFT + EQ | `eqPages` | the same on two pages |
-  | DYN/FX/AUX (45) | `strip` | V-pot 1 picks gate, compressor or limiter, V-pot 2 switches it; then parameters |
+  | DYN/FX/AUX (45) | `strip` | V-pot 1 picks gate, compressor or limiter, V-pot 2 switches it; then the parameters of the module's type that plays (#3423): its type stays on the same V-pot, the compressor's on V-pot 6 and the limiter's on V-pot 3, and the side-chain switch comes last |
   | PLUG-INS (43) | `inserts` | V-pot 1 selects the insert slot, V-pot 2 switches the plugin; then its parameters |
   | SENDS (76) | `effectInserts` | the same for the first insert of the effect channel that V-pot 1 selects |
   | SHIFT + SENDS | `cueSends`: a cue send of each channel, next cue mix each press | level, on, pre-fader, pan, all |
