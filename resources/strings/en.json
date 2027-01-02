@@ -3582,6 +3582,7 @@
 	"plugin.failedTitle": "Plugin Failed",
 	"plugin.notLoaded.error": "it couldn't be started: {error}",
 	"plugin.notLoaded.externalEffect": "no external effect of this name is set up",
+	"plugin.notLoaded.externalInstrument": "no external instrument of this name is set up",
 	"plugin.notLoaded.failed": "it couldn't be started",
 	"plugin.notLoaded.intro": "These plugins couldn't be loaded. The project keeps them with their settings.",
 	"plugin.notLoaded.line": "{name} ({tracks}): {reason}",

@@ -1524,6 +1524,16 @@ TEST_CASE("the instrument rack chooses the patches of an external instrument's M
 	REQUIRE(app.waitUntil([&] { return program() == 0; }));
 	app.call("channel.set", {{"channel", rack.at("channel").at("id")}, {"program", 56}});
 	CHECK(app.waitUntil([&] { return test::selectedOption(app, select) == "Brass / Trumpet"; }));
+
+	// Without the instrument there is nothing to choose, and the entry says why.
+	app.call("externalInstrument.remove", {{"name", "Brass"}});
+	REQUIRE(app.waitUntil([&] { return disabled(); }));
+	CHECK(app.waitUntil(
+		[&]
+		{
+			const Json type = elements(app, row(rack) + " .instrument-type")[0].at("attributes");
+			return type.value("title", std::string()).find("no external instrument of this name") != std::string::npos;
+		}));
 }
 
 TEST_CASE("Add Rack Instrument creates an external instrument's rack and opens its panel", "[ui]")
