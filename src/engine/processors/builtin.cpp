@@ -13,6 +13,7 @@
 #include "engine/processors/generators.h"
 #include "engine/processors/midieffects.h"
 #include "engine/processors/modulation.h"
+#include "engine/processors/multieffect.h"
 #include "engine/processors/sampler.h"
 #include "engine/processors/testsynth.h"
 
@@ -496,6 +497,12 @@ namespace gnubase::engine::processors
 					 "the dB per octave on each side of the band.",
 					 false, filters::morphFilterParameters()},
 					make<filters::MorphFilterEffect>()},
+				{{"multiEffect", "Multi-effect",
+					 "Six effect modules in a chain (volume, pan, filter, chorus, flanger, compressor, reverb and "
+					 "delay), each following its own drawn modulation curve. The curves run at a tempo-synced note "
+					 "value or a free rate, or follow a side-chain input's envelope or are triggered once by it.",
+					 false, multi::multiEffectParameters(), 1},
+					make<multi::MultiEffectEffect>()},
 				{{"noise", "Noise generator", "White noise, the same samples every time.", false,
 					 {number(Noise::Level, "Level", 0.0, 1.0, 0.5)}},
 					make<Noise>()},
@@ -678,6 +685,8 @@ namespace gnubase::engine::processors
 		if (const std::vector<ProgramInfo>* programs = modulation::modulationPrograms(id))
 			return *programs;
 		if (const std::vector<ProgramInfo>* programs = filters::filterPrograms(id))
+			return *programs;
+		if (const std::vector<ProgramInfo>* programs = multi::multiEffectPrograms(id))
 			return *programs;
 		static const std::vector<ProgramInfo> testSynth = {
 			{"Pluck", {{TestSynth::Attack, 0.001}, {TestSynth::Release, 0.2}}},

@@ -66,7 +66,8 @@ GNUbase's own processors, which run inside the engine (#114).
   to the next with `Biquad::between`; discrete switches (filter types, Filter A and B, Slope, Modulation Auto and
   Manual, the step filter's Filter mode and Hard clip) glide the same way, so the block size changes nothing and nothing
   clicks. Each has factory presets (`builtinPrograms`). MIDI triggering of the step filter's steps with Sync off
-  (plug-in reference p. 134) and the wah's MIDI pedal control (p. 136) are not there yet.
+  (plug-in reference p. 134) and the wah's MIDI pedal control (p. 136) is in #3427. The step filter's control panel
+  edits its 256 steps in a grid of eight patterns by sixteen steps each for cutoff and resonance.
   `tests/filtereffects_tests.cpp` checks each effect's behavior, the dual filter's neutral zero, the wah's slopes and
   peak, the linked channels, the envelope and its decibel mapping, the side-chain, threshold and removal, the step
   timing and pattern slots, the free rate at a project position, random deviation, glide, hard clip, presets, golden
@@ -92,7 +93,7 @@ GNUbase's own processors, which run inside the engine (#114).
   Sharpness as the band pass's width, Feedback, a sine sweep or a tempo-synced modulation of the tone, Mono and mix; the
   band pass is a 0 dB-peak cookbook biquad whose coefficients glide with `DesignMorph` every 16 frames as the steep
   low-pass's do, so the feedback loop stays stable at every Tone and Sharpness. Output scales the whole signal, dry and
-  wet, in all five. The steep low-pass cascades eight Butterworth sections (16 poles, 96 dB/oct) with a gliding cutoff
+  wet, in all four. The steep low-pass cascades eight Butterworth sections (16 poles, 96 dB/oct) with a gliding cutoff
   and an optional resampling stage that holds the input at twice the cutoff, folding high frequencies into the pass
   band. Each has factory presets (`builtinPrograms`); the metallic comb is the only one of them synced to the tempo.
   `tests/modulationeffects_tests.cpp` and `tests/filtereffects_tests.cpp` check their behavior, switches and automation
@@ -100,8 +101,24 @@ GNUbase's own processors, which run inside the engine (#114).
   feedback with full-scale input, the ends of the feedback and filter parameters at 44.1 and 96 kHz, presets, golden
   files, insertion, automation, saving with the project and the same render with one and four processing threads;
   `tests/effects_tests.cpp` runs them in its reset, determinism and block-size checks, and `tests/rtcheck_tests.cpp`
-  checks their real-time behavior. The multi-effect whose modules follow drawn modulation curves is not there yet; nor
-  is MIDI triggering, as audio effects have no MIDI input.
+  checks their real-time behavior. MIDI triggering of the effects is in #3427, as audio effects have no MIDI input.
+- The **multi-effect** (#3361, `src/engine/processors/multieffect.h`): six modules in a chain, each one of volume,
+  pan, filter, chorus, flanger, compressor, reverb or delay (or off), with its own drawn modulation curve of eight
+  points, a mix, a target (for the filter, frequency or Q), smoothing and the controls its type has: filter type;
+  flanger feedback; compressor threshold, ratio, attack, release and make-up; reverb predelay, decay, size and damping.
+  The curve sets the module's target over its range: volume and compressor trigger level in decibels from -60 to 0,
+  pan from left to right, filter frequency from 20 Hz to 20 kHz or Q from 0.5 to 8, chorus and flanger rate from 0.05
+  to 20 Hz, reverb mix, and delay time from 10 ms to 1 s. Its phase runs at a tempo-synced note value or a free rate,
+  or follows the envelope of the main input or a side-chain input, added to the curve (Continuous) or triggering one
+  cycle above Threshold with Attack and Release (1 Cycle). Mix and Output scale the whole signal. The filter designs
+  its biquad every 16 frames and glides with `DesignMorph`; the delay lines and the reverb run sample by sample. Each
+  has factory presets (`builtinPrograms`). `tests/modulationeffects_tests.cpp` checks the modules, the curves, the
+  tempo position, the side-chain modes, the trigger without clicks, the ends of the module parameters and its golden
+  files (plain, tempo-synced and side-chained); `tests/effects_tests.cpp` runs it in its reset, determinism and
+  block-size checks, and `tests/rtcheck_tests.cpp` checks its real-time behavior. Its control panel shows the controls
+  of each module's chosen type and eight faders for its curve points; `tests/inserts_ui_tests.cpp` checks the panels
+  of all new filter and modulation effects, the step filter's grid, the multi-effect's panel and their texts in
+  pseudo mode.
 - The **drum chain** and the **voice chain** (#1873, `dsp::DrumChain` and `dsp::VoiceChain` in `src/engine/dsp/chains.h`)
   have the usual processing for drums and for vocals in one effect each, for quick results without an insert chain. The
   drum chain has a transient shaper (attack and sustain, whatever the level), a compressor, saturation, an equalizer

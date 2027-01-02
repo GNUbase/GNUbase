@@ -21,9 +21,9 @@ namespace gnubase::engine
 // gate, compressor, limiter, delay, reverb, dither, drum chain, voice chain; effects.h), the modulation effects
 // (chorus, two-stage chorus, flanger, phaser, tremolo, chopper, vibrato, auto pan, rotary speaker, ring modulator,
 // detuned voices, frequency shifter, metallic comb; modulation.h), the filter effects (auto filter, dual filter, morph
-// filter, wah, step filter, steep low-pass; filters.h), and test processors (generators, gain and pan, a simple
-// synth), so MIDI-to-audio paths can be tested before plugin hosting. builtinplugin.h offers them all through the
-// plugin API.
+// filter, wah, step filter, steep low-pass; filters.h), the multi-effect (multieffect.h), and test processors
+// (generators, gain and pan, a simple synth), so MIDI-to-audio paths can be tested before plugin hosting.
+// builtinplugin.h offers them all through the plugin API.
 namespace gnubase::engine::processors
 {
 	struct ParameterInfo
