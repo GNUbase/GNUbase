@@ -18,6 +18,7 @@
 #include "ui/localization.h"
 #include "ui/meterpanel.h"
 #include "ui/pannerview.h"
+#include "ui/performancemonitor.h"
 #include "ui/poolpanel.h"
 #include "ui/stringtable.h"
 #include "ui/timeformat.h"
@@ -600,7 +601,7 @@ namespace gnubase::app
 		}
 
 		// The track list's commands (ui::TrackList::actions, docs/features/track-list.md) and their keys.
-		constexpr std::array<ProjectCommand, 54> g_trackCommands{{
+		constexpr std::array<ProjectCommand, 55> g_trackCommands{{
 			{"track.selectPrevious",
 				"Selects the track above the topmost selected track, and its first event while an event is selected "
 				"(unless ui.upDownSelectsTracksOnly).",
@@ -626,6 +627,9 @@ namespace gnubase::app
 				"Turns writing automation on for the selected tracks, or off if every one of them writes.", "W"},
 			{"track.disableSelected", "Disables the selected audio, instrument and MIDI tracks.", nullptr},
 			{"track.enableSelected", "Enables the selected tracks again.", nullptr},
+			{"track.setRecordFolderSelected",
+				"Set Record Folder: asks for the folder that recordings of the selected audio tracks go into.",
+				nullptr},
 			// Render in place and freeze (docs/features/render-in-place.md).
 			{"track.freezeSelected",
 				"Freezes the selected audio and instrument tracks with the Tail Size of render.freezeTail and the "
@@ -1173,6 +1177,28 @@ namespace gnubase::app
 		}
 	}
 
+	void AppUi::updateEditorSuspension()
+	{
+		// While another program has the focus, the window that had it last counts.
+		if (const ui::WindowId focused = m_windows.focusedWindow(); m_shell.find(focused) != nullptr)
+			m_focusedWindow = focused;
+		else if (m_shell.find(m_focusedWindow) == nullptr)
+			m_focusedWindow = m_main.id();
+		bool suspended = m_soloRecordFollowFocus && m_focusedWindow == m_main.id();
+		for (const Rml::Element* element = suspended ? m_main.context().GetFocusElement() : nullptr;
+			element != nullptr && suspended; element = element->GetParentNode())
+		{
+			if (element->GetTagName() == "menu" || element->GetTagName() == "menubar")
+				return; // a menu has the focus for a moment: Transport > Record from an editor records into it
+			suspended =
+				element->GetId() != "lower-zone" && element->GetAttribute<Rml::String>("focuszone", "") != "inPlace";
+		}
+		if (suspended == m_editorsSuspended)
+			return;
+		m_editorsSuspended = suspended;
+		m_binding.send("editor.suspend", {{"suspended", suspended}});
+	}
+
 	void AppUi::updatePluginEditorHeader(uint64_t slot)
 	{
 		const auto found = m_pluginEditorHeaders.find(slot);
@@ -1582,10 +1608,13 @@ namespace gnubase::app
 					m_eventDisplay->setCuttingPositions({});
 				updateMixerWindows();
 				updateEditorOwner();
+				updateEditorSuspension();
 				if (m_keyboard && m_shell.find(m_keyboardWindow) == nullptr)
 					m_keyboard.reset(); // so too: its notes end
 				if (m_markers && m_shell.find(m_markersWindow) == nullptr)
 					m_markers.reset(); // its project subscriptions and playback watch end with its window
+				if (m_performanceMonitor && m_shell.find(m_performanceMonitorWindow) == nullptr)
+					m_performanceMonitor.reset(); // it asks the engine only while its window is open
 				if (m_mappingAssistant && m_shell.find(m_mappingAssistantWindow) == nullptr)
 					m_mappingAssistant.reset(); // so too
 				if (m_videoPlayer && m_shell.find(m_videoPlayerWindow) == nullptr)
@@ -1771,6 +1800,12 @@ namespace gnubase::app
 			"its OSC server's port and the orientation the Ambisonics decoder turns the sound field by.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
 			{ m_shell.post([this] { toggleHeadTracking(); }); }});
+		m_keys.add({"window.performanceMonitor",
+			"Opens or closes the audio performance monitor (reference manual p. 1589), which shows the processing load "
+			"over time with its dropouts, the measurement's numbers, the audio device's block size and latencies, and "
+			"the load of each plug-in. audio.resetPerformance starts a new measurement.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{ m_shell.post([this] { togglePerformanceMonitor(); }); }});
 		m_keys.add({"window.videoPlayer",
 			"Opens or closes the video player window (reference manual p. 1533), which "
 			"shows the frame of the video that plays at the project cursor, with its timecode. Decoding the pictures "
@@ -3111,6 +3146,9 @@ namespace gnubase::app
 			else if (id == "automation.selectAllEvents")
 				m_keys.enableWhen(command.id, [this](ui::Window&, Rml::Element*)
 					{ return m_trackList != nullptr && !m_trackList->selectedLanes().empty(); });
+			else if (id == "track.setRecordFolderSelected")
+				m_keys.enableWhen(command.id, [this](ui::Window&, Rml::Element*)
+					{ return m_trackList != nullptr && m_trackList->selectsType("audio"); });
 			else if (id == "track.pasteAutomationAll")
 				m_keys.enableWhen(command.id, [this](ui::Window&, Rml::Element*)
 					{ return m_trackList != nullptr && m_trackList->automationCopied(); });
@@ -3752,7 +3790,7 @@ namespace gnubase::app
 			recallSettings.ok())
 			*m_snapshotRecall = recallSettings.value.at("value");
 		// Sync Selection in Project Window and Mixer and Track Selection Follows Event Selection (reference manual
-		// pp. 1596, 1600), now and when they change.
+		// pp. 1596, 1600), and 'Edit Solo'/'Record in MIDI Editors' Follow Focus (p. 1595), now and when they change.
 		const auto selectionSettings = [this](const engine::Json& values)
 		{
 			if (const auto value = values.find("ui.syncSelection"); value != values.end() && value->is_boolean())
@@ -3763,9 +3801,13 @@ namespace gnubase::app
 			if (const auto value = values.find("ui.trackSelectionFollowsEvents");
 				value != values.end() && value->is_boolean())
 				m_trackSelectionFollowsEvents = value->get<bool>();
+			if (const auto value = values.find("editing.soloRecordFollowFocus");
+				value != values.end() && value->is_boolean())
+				m_soloRecordFollowFocus = value->get<bool>();
 		};
 		selectionSettings({{"ui.syncSelection", setting("ui.syncSelection")},
-			{"ui.trackSelectionFollowsEvents", setting("ui.trackSelectionFollowsEvents")}});
+			{"ui.trackSelectionFollowsEvents", setting("ui.trackSelectionFollowsEvents")},
+			{"editing.soloRecordFollowFocus", setting("editing.soloRecordFollowFocus")}});
 		m_selectionSettingsChanged.push_back(m_binding.on("settings.changed",
 			[selectionSettings](const engine::Event& event) { selectionSettings(event.data.at("values")); }));
 		m_snapshotRecallChanged.push_back(m_binding.on("settings.changed",
@@ -4589,11 +4631,11 @@ namespace gnubase::app
 		// The render dialog's File Path (reference manual p. 1473).
 		if (m_trackList)
 			m_trackList->onChooseFolder(
-				[this](std::function<void(const std::string&)> chosen)
+				[this](const std::string& title, std::function<void(const std::string&)> chosen)
 				{
 					ui::FileDialog dialog;
 					dialog.kind = ui::FileDialogKind::Folder;
-					dialog.title = m_strings.text("fileDialog.filePath");
+					dialog.title = title;
 					dialog.parent = m_main.id();
 					m_shell.showFileDialog(dialog,
 						[chosen = std::move(chosen)](const ui::FileDialogResult& result)
@@ -4950,6 +4992,31 @@ namespace gnubase::app
 				"head-tracking.rml")
 				.Show();
 		m_docking.saveWindows();
+	}
+
+	ui::PerformanceMonitor* AppUi::togglePerformanceMonitor()
+	{
+		const bool open = performanceMonitor() != nullptr;
+		m_performanceMonitor.reset();
+		if (open)
+		{
+			m_shell.close(m_performanceMonitorWindow);
+		}
+		else
+		{
+			Rml::ElementDocument& document = openWindow(m_performanceMonitorWindow, "performanceMonitor",
+				m_strings.text("performanceMonitor.title"), {460, 560}, "performance-monitor.rml");
+			m_performanceMonitor = std::make_unique<ui::PerformanceMonitor>(m_binding, m_strings, document);
+			hookReload(document,
+				[this](Rml::ElementDocument& loaded)
+				{
+					m_performanceMonitor.reset();
+					m_performanceMonitor = std::make_unique<ui::PerformanceMonitor>(m_binding, m_strings, loaded);
+				});
+			document.Show();
+		}
+		m_docking.saveWindows();
+		return m_performanceMonitor.get();
 	}
 
 	Rml::ElementDocument& AppUi::openWindow(
@@ -6778,6 +6845,19 @@ namespace gnubase::app
 					{
 						if (open && open->GetParentNode() != nullptr)
 							open->DispatchEvent("connectionsrefresh", Rml::Dictionary());
+					});
+				return engine::Json::object();
+			});
+		// The same for an external instrument's panel (#1867), whose drags change a setting: one change for each frame.
+		m_lua.addFunction("ui.refreshInstrumentPanel",
+			[this](const engine::Json& parameters)
+			{
+				m_shell.post(
+					[this, window = parameters.at("window").get<ui::WindowId>()]
+					{
+						for (const auto& [id, document] : instrumentPanels())
+							if (id == window)
+								document->DispatchEvent("panelrefresh", Rml::Dictionary());
 					});
 				return engine::Json::object();
 			});

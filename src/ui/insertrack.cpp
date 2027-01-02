@@ -1623,6 +1623,9 @@ namespace gnubase::ui
 		const std::string remove =
 			m_chainStrip ? text("channelStrip.deletePresetItem") : text("inserts.chainDeleteItem");
 		m_chainMenu->SetInnerRML(R"(<menuitem class="insert-chain-save">)" + save +
+			(m_chainStrip && findIn(m_project, "channels", m_chainChannel) != nullptr
+					? R"(</menuitem><menuitem class="strip-sidechain-routing">)" + text("sideChain.routing")
+					: std::string()) +
 			R"(</menuitem><menuitem class="insert-chain-loads" submenu="load")" + disabled + ">" + load + "<menu>" +
 			loads + R"(</menu></menuitem><menuitem class="insert-chain-removes" submenu="delete")" + disabled + ">" +
 			remove + "<menu>" + removes + "</menu></menuitem>");
@@ -1636,6 +1639,8 @@ namespace gnubase::ui
 		const auto name = item->GetAttribute<Rml::String>("preset-name", "");
 		if (item->IsClassSet("insert-chain-save"))
 			openPresetDialog(0, m_chainChannel);
+		else if (item->IsClassSet("strip-sidechain-routing"))
+			openSideChainRouting(m_chainChannel, true);
 		else if (item->IsClassSet("insert-chain-load"))
 			m_binding.send(m_chainStrip ? "channel.loadStripPreset" : "channel.loadFxChainPreset",
 				{{"channel", m_chainChannel}, {"name", name}}, whenRefused());
@@ -1682,7 +1687,7 @@ namespace gnubase::ui
 		return dialog;
 	}
 
-	void InsertRack::openSideChainRouting(uint64_t slot)
+	void InsertRack::openSideChainRouting(uint64_t slot, bool strip)
 	{
 		if (auto* open = dynamic_cast<Rml::ElementDocument*>(m_sideChainPanel.get());
 			open != nullptr && open->GetParentNode() != nullptr)
@@ -1696,6 +1701,7 @@ namespace gnubase::ui
 		m_sideChainPanel = dialog->GetObserverPtr();
 		dialog->SetAttribute("slot", std::to_string(slot));
 		dialog->SetAttribute("instrument", "false");
+		dialog->SetAttribute("strip", strip ? "true" : "false");
 		dialog->Show(Rml::ModalFlag::Modal);
 	}
 

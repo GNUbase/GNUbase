@@ -1846,8 +1846,8 @@ TEST_CASE("the inspector's Pre, Equalizer and Strip sections show and change the
 	window.app.ui().key(std::nullopt, "Escape");
 	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, "#inspector-setup", "open"); }));
 
-	// Basics and Routing collapsed, so that the channel strip's sections show in full.
-	for (const char* name : {"basics", "routing"})
+	// The others collapsed, so that each of the channel strip's sections shows in full once it is open.
+	for (const char* name : {"basics", "routing", "strip"})
 		window.click(".inspector [section=" + std::string(name) + "] .section-header");
 	const auto open = [&](const char* name)
 	{
@@ -1929,6 +1929,15 @@ TEST_CASE("the inspector's Pre, Equalizer and Strip sections show and change the
 	REQUIRE(window.app.waitUntil(
 		[&] { return !hasClass(window.app, control("strip.envelopeShaper.attack"), "unavailable"); }));
 	CHECK(hasClass(window.app, control("strip.deEsser.threshold"), "unavailable"));
+	CHECK(!hasClass(window.app, control("strip.compressor.threshold"), "unavailable"));
+	window.call("channel.set",
+		{{"channel", window.channel(audio).at("id")}, {"strip", {{"compressor", {{"type", "vintage"}}}}}});
+	REQUIRE(window.app.waitUntil(
+		[&] { return !hasClass(window.app, control("strip.vintageCompressor.attack"), "unavailable"); }));
+	CHECK(hasClass(window.app, control("strip.compressor.threshold"), "unavailable"));
+	window.type(control("strip.vintageCompressor.attack"), "0.5");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.channel(audio).at("strip").at("vintageCompressor").at("attack") == 0.5; }));
 	window.type(control("strip.envelopeShaper.attack"), "6");
 	REQUIRE(window.app.waitUntil(
 		[&] { return window.channel(audio).at("strip").at("envelopeShaper").at("attack") == 6.0; }));

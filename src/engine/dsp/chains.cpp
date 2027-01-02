@@ -87,16 +87,19 @@ namespace gnubase::engine::dsp
 		}
 	}
 
-	void TransientShaper::process(
-		float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t /*measureFrom*/) noexcept
+	void TransientShaper::process(float* const* audio, int channels, uint32_t begin, uint32_t end,
+		uint32_t /*measureFrom*/, const float* const* sideChain, int sideChainChannels) noexcept
 	{
 		const int count = std::min(channels, g_maxChannels);
+		const bool hasSideChain = sideChain != nullptr && sideChainChannels > 0;
+		const int detected = hasSideChain ? std::min(sideChainChannels, g_maxChannels) : count;
+		const float* const* detector = hasSideChain ? sideChain : audio;
 		m_fresh = m_fresh && begin == end;
 		for (uint32_t i = begin; i < end; ++i)
 		{
 			double peak = 0.0;
-			for (int c = 0; c < count; ++c)
-				peak = std::max(peak, static_cast<double>(std::abs(audio[c][i])));
+			for (int c = 0; c < detected; ++c)
+				peak = std::max(peak, static_cast<double>(std::abs(detector[c][i])));
 			m_level = flushDenormal(follow(m_level, peak, peak > m_level ? m_rise : m_fall));
 			m_slowStart = std::min(m_level, follow(m_slowStart, m_level, m_slowRise));
 			m_slowEnd = std::max(m_level, flushDenormal(follow(m_slowEnd, m_level, m_slowFall)));

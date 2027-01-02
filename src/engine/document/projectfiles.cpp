@@ -422,6 +422,17 @@ namespace gnubase::engine
 		return folder.empty() ? unsavedMediaFolder(m_settingsDirectory) : folder;
 	}
 
+	fs::path ProjectModel::recordFolder(const Track& track) const
+	{
+		fs::path folder = fs::u8path(track.recordFolder).lexically_normal();
+		if (folder.empty() || folder.is_absolute())
+			return folder;
+		const fs::path project = projectFolder();
+		if (project.empty() || files::isForeignPath(folder) || *folder.begin() == fs::path(".."))
+			return {};
+		return (project / folder).lexically_normal();
+	}
+
 	void ProjectModel::noteNewFiles(const ProjectChange& change, bool internal)
 	{
 		const auto note = [this, internal](const std::string& path)

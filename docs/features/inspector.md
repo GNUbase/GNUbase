@@ -166,8 +166,8 @@ no editor is displayed in the lower zone.
     [section=strip]                audio channels, hidden by default: a .strip-row each for the gate, compressor,
                                    tools, saturation and limiter: their on buttons, their fields
                                    (strip.gate.threshold, strip.deEsser.reduction, strip.saturation.drive etc.) and the
-                                   last three's type lists (select[param="strip.tools.type"], strip.saturation.type,
-                                   strip.limiter.type); [strip-module] controls show with their type only
+                                   type lists of all but the gate (select[param="strip.tools.type"],
+                                   strip.saturation.type etc.); [strip-module] controls show with their type only
     [section=surround]             audio channels with the surround panner, hidden by default: panner.inspector-panner,
                                    the panner's miniature view with its speaker buttons; a double click opens the
                                    panner's window ([surround.md](surround.md), p. 820)

@@ -9,6 +9,7 @@
 #include "engine/dsp/equalizer.h"
 #include "engine/dsp/stripmodules.h"
 #include "engine/graph/events.h"
+#include "engine/graph/processor.h"
 
 #include <cstdint>
 #include <vector>
@@ -62,9 +63,11 @@ namespace gnubase::engine
 		// is set, bypassed while it is off: it never delays a channel by more than the latency the graph reports.
 		void processPre(const graph::EventBuffer& events, float* const* audio, int channels, uint32_t frames) noexcept;
 		// With meters, a prefetch thread's block that runs ahead: its gain reduction goes there for the live side to
-		// publish when the block plays (#3209).
+		// publish when the block plays (#3209). sideChain: the modules' side-chain inputs (StripSideChain), which those
+		// whose side-chain is on detect instead of the channel's audio; one without channels has no source.
 		void processPost(const graph::EventBuffer& events, bool lookAhead, float* const* audio, int channels,
-			uint32_t frames, MeterPublication* meters = nullptr) noexcept;
+			uint32_t frames, MeterPublication* meters = nullptr, const graph::AudioBus* sideChain = nullptr,
+			int sideChainCount = 0) noexcept;
 
 		// How much the modules reduce the level now: processPost measures it.
 		ReductionMeter& reductions() { return m_reductions; }
@@ -88,11 +91,15 @@ namespace gnubase::engine
 		void play(const graph::EventBuffer& events, bool pre, uint32_t frames, const Render& render) noexcept;
 		void applyPre() noexcept;
 		void applyPost() noexcept;
-		void applyModules(bool all, uint32_t fade) noexcept; // applyPost's part for StripModules and the limiter
+		// applyPost's parts for the gate and the compressors, and for StripModules' others and the limiter.
+		void applyDynamics(bool all, uint32_t fade) noexcept;
+		void applyModules(bool all, uint32_t fade) noexcept;
 		// Runs a dynamics core that is on, and while it switches on or off, crossfades between what comes in and what
 		// it makes of it along wet.
+		// sideChain: what the core detects instead of the audio, or null; detector: the filter on what it detects.
 		template <typename Core> void crossfade(Core& core, ParameterRamp& wet, float* const* audio, int channels,
-			uint32_t begin, uint32_t end, uint32_t measureFrom) noexcept;
+			uint32_t begin, uint32_t end, uint32_t measureFrom, const graph::AudioBus* sideChain = nullptr,
+			dsp::StripDetector* detector = nullptr) noexcept;
 
 		double m_sampleRate = 0.0;
 		uint32_t m_maxFrames = 0;
@@ -106,13 +113,19 @@ namespace gnubase::engine
 		Filters m_cuts;                // bands 0 and 5: the low and the high cut
 		Filters m_eq;                  // bands 1 to 4
 		dsp::Gate m_gate;
+		dsp::StripDetector m_gateDetector;
 		dsp::Compressor m_compressor;
+		dsp::DrivenCompressor m_tube{12.0};
+		dsp::StripDetector m_tubeDetector;
+		dsp::DrivenCompressor m_vintage{6.0};
 		dsp::StripDeEsser m_deEsser;
 		dsp::TransientShaper m_shaper;
 		dsp::StripSaturation m_saturation;
-		dsp::Limiter m_limiter;  // and the maximizer
-		ParameterRamp m_gateWet; // 1 while the gate is on
-		ParameterRamp m_compressorWet;
+		dsp::Limiter m_limiter;        // and the maximizer
+		ParameterRamp m_gateWet;       // 1 while the gate is on
+		ParameterRamp m_compressorWet; // 1 while the compressor is on and it is the type chosen
+		ParameterRamp m_tubeWet;
+		ParameterRamp m_vintageWet;
 		ParameterRamp m_deEsserWet; // 1 while the tools are on and it is the one chosen
 		ParameterRamp m_shaperWet;
 		ParameterRamp m_saturationWet;

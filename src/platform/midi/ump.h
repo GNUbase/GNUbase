@@ -2,6 +2,7 @@
 #pragma once
 
 #include "platform/audio/device.h"
+#include "platform/midi/sysex.h"
 
 #include <algorithm>
 #include <array>
@@ -40,13 +41,13 @@ namespace gnubase::midi
 	// The messages of a system (UMP type 1) or MIDI 1.0 channel voice (type 2) packet: one, or none for the others.
 	bool decodeMidi1(uint32_t word, audio::MidiMessage& message) noexcept;
 
-	// Assembles the SysEx messages an input receives as data packets (UMP type 3, SysEx7) into whole messages
-	// (0xF0 ... 0xF7): one per input port, fed each packet by readPackets. Allocates nothing, so an input's
-	// callback may run on a real-time thread.
+	// The SysEx an input receives as data packets (UMP type 3, SysEx7), as messages (0xF0 ... 0xF7), in pieces when it
+	// is longer than one holds (SysexStream): one per input port and group, fed each packet by readPackets. Allocates
+	// nothing, so an input's callback may run on a real-time thread.
 	class SysexInput
 	{
 	public:
-		// One data packet, words its first word: handle(message) is called for each whole SysEx that completes.
+		// One data packet, words its first word: handle(message) is called for each message.
 		template <typename Handle> void packet(const uint32_t* words, Handle&& handle) noexcept
 		{
 			// 0 complete, 1 start, 2 continue, 3 end.
@@ -54,34 +55,18 @@ namespace gnubase::midi
 			const auto count = static_cast<uint8_t>((words[0] >> 16U) & 0xFU);
 			if (count > 6U)
 			{
-				m_size = 0;
+				m_stream.abort();
 				return;
 			}
+			std::array<uint8_t, 8> bytes{};
+			size_t size = 0;
 			if (status <= 1U) // complete or start: a new SysEx begins
-			{
-				m_size = 0;
-				m_bytes[m_size++] = 0xF0;
-			}
-			if (m_size == 0) // continue or end without a start: dropped
-				return;
+				bytes.at(size++) = 0xF0;
 			for (uint8_t i = 0; i < count; ++i)
-			{
-				if (m_size >= audio::MidiMessage::g_maxBytes - 1) // no room for this byte and the F7: dropped
-				{
-					m_size = 0;
-					return;
-				}
-				m_bytes[m_size++] = static_cast<uint8_t>(data(words, i));
-			}
-			if (status == 0 || status == 3U) // complete or end
-			{
-				m_bytes[m_size++] = 0xF7;
-				audio::MidiMessage message;
-				message.size = m_size;
-				std::copy(m_bytes.data(), m_bytes.data() + m_size, message.bytes.begin());
-				handle(message);
-				m_size = 0;
-			}
+				bytes.at(size++) = static_cast<uint8_t>(data(words, i));
+			if (status == 0U || status == 3U) // complete or end
+				bytes.at(size++) = 0xF7;
+			m_stream.take(bytes.data(), size, handle);
 		}
 
 	private:
@@ -93,8 +78,7 @@ namespace gnubase::midi
 			return (words[1] >> (8U * (5U - i))) & 0xFFU;
 		}
 
-		std::array<uint8_t, audio::MidiMessage::g_maxBytes> m_bytes{};
-		uint8_t m_size = 0;
+		SysexStream m_stream;
 	};
 
 	// Calls handle(group, message) for each message of whole packets; the SysEx ones (type 3) go through

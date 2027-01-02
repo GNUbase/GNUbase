@@ -262,7 +262,7 @@ namespace gnubase::ui
 			  binding.on("job.finished", [this](const engine::Event& event) { jobEnded(event.data.at("job")); }))
 	{
 		std::string rml = R"(<div class="pool" focuszone="pool"><div class="toolbar pool-toolbar">)"
-						  R"(<button id="pool-audition" class="toggle">)" +
+						  R"(<button id="pool-audition" class="toggle text">)" +
 			encode(m_strings.text("pool.audition")) +
 			R"(</button>)"
 			R"(<button id="pool-attributes" menu="pool-attributes-menu" data-i18n="pool.attributes">)" +

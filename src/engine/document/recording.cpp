@@ -165,7 +165,8 @@ namespace gnubase::engine
 			for (const Json& note : notes)
 				channels.insert(note.value("channel", 0));
 			for (const Json& controller : controllers)
-				if (controller.value("type", std::string("controller")) != "articulation")
+				if (const std::string type = controller.value("type", std::string("controller"));
+					type != "articulation" && type != "sysEx")
 					channels.insert(controller.value("channel", 0));
 			for (const auto& entry : part.controllers)
 				if (entry.second.type == ControllerType::Control && entry.second.number == g_resetControllers &&

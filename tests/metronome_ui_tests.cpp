@@ -755,6 +755,26 @@ TEST_CASE("the count-in switches in the transport bar and panel follow the metro
 	CHECK(app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {}));
 }
 
+TEST_CASE("metronome setup's radio buttons show their labels", "[ui]")
+{
+	// #3365: RmlUi draws no bare text in a flex row, so a label's text needs an element of its own.
+	test::UiApp app({1000, 700});
+	app.appUi().showProject();
+	open(app);
+	const Json labels = elements(app, "#metronome-setup label.field input.radio + span");
+	const Json radios = elements(app, "#metronome-setup label.field input.radio");
+	CHECK(radios.size() >= 3);
+	CHECK(labels.size() == radios.size());
+	size_t shown = 0;
+	for (const Json& label : labels)
+		if (label.at("visible").get<bool>())
+		{
+			++shown;
+			CHECK(label.at("box").at("width").get<double>() > 20.0);
+		}
+	CHECK(shown >= 3); // the count-in's, on the page that shows first
+}
+
 TEST_CASE("metronome setup changes the general settings and keeps the click sounds and patterns", "[ui]")
 {
 	test::UiApp app({1024, 700});

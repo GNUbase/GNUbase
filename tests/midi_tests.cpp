@@ -399,6 +399,31 @@ TEST_CASE("input queued from two device blocks plays in the order it came in one
 	CHECK(player.heard == std::vector<Heard>{on(0, 60), off(static_cast<int64_t>(heardRelease), 60)});
 }
 
+TEST_CASE("SysEx from the input plays through a track as it came, unless the thru filter leaves it out", "[unit]")
+{
+	const bool filtered = GENERATE(false, true);
+	auto seq = std::make_shared<MidiSequencer>();
+	auto sequence = std::make_unique<MidiSequence>();
+	// On MIDI channel 4, and with channel 1 filtered: SysEx has no channel.
+	sequence->inputChannel = 3;
+	sequence->thruFilter = MidiFilter::fromJson({{"channels", {1}}});
+	if (filtered)
+		sequence->thruFilter = MidiFilter::fromJson({{"types", {"sysEx"}}});
+	seq->setSequence(std::move(sequence));
+	Player player(seq, 64);
+	const std::vector<uint8_t> dump = {0xF0, 0x7D, 0x01, 0x02, 0xF7};
+	ProcessEvent event;
+	event.type = Type::SysEx;
+	event.offset = 5;
+	event.data = dump.data();
+	event.size = static_cast<uint32_t>(dump.size());
+	seq->queueThru(true, 0, 0);
+	seq->queueThruEvent(event, 0);
+	player.play(64);
+	REQUIRE(seq->input().size() == 1); // what a recording takes
+	CHECK(player.heard == (filtered ? std::vector<Heard>() : std::vector<Heard>{{5, Type::SysEx, 0, 0, 0, dump}}));
+}
+
 TEST_CASE("when a MIDI track leaves, its instrument ends the notes only that track holds", "[unit]")
 {
 	// Two MIDI tracks routed to the instrument track: one stays, one is removed or rerouted.
