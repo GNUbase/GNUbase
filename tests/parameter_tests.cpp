@@ -84,7 +84,7 @@ namespace
 	}
 
 	// The channel strip's section parameters of an audio channel (docs/features/channel-strip.md).
-	constexpr size_t g_stripParameterCount = 109;
+	constexpr size_t g_stripParameterCount = 121;
 
 	Json stripTarget(uint32_t parameter)
 	{

@@ -54,7 +54,7 @@ changes on the audio thread otherwise, and no graph but the export's has a tap.
 
 - `source`: what plays on the channel (its events or instrument, the automation), before the pre section and the
   plugin slots: in the strip that runs the source, the source node's on a channel with slots.
-- `inserts`: after the slots, before the strip's other sections (gate, compressor, EQ, tools, saturation, limiter or
+- `inserts`: after the slots, before the strip's other sections unless those are before the slots (gate, compressor, EQ, tools, saturation, limiter or
   maximizer).
 - `strip`: after those, before the fader: where pre-fader sends take the audio.
 - `fader`: after the fader and the mute, before the panner: where post-fader sends take the audio (`adm.export`'s
@@ -91,8 +91,9 @@ sample a 24-bit file doesn't hold as silence, or at the range's end.
   event, with the media file and event ids of its channel and track, instead of its events, parts and instrument,
   without its pre-fader plugin slots, its pre section (both only if the file holds them) and auto fades, and without the
   automation of its instrument, MIDI and what the file holds. Its post-fader slots still play after the fader, with
-  their automation. Its strip's other sections, fader, pan, mute and sends play as before, with their automation
-  (p. 220: level, panning, EQ and sends can still be changed). Because its file skipped the slots' latency, the frozen
+  their automation. Its strip's other sections, fader, pan, mute and sends play as before, with their automation, but
+  for the modules of a strip before its pre-fader slots, which the file holds (`frozen.strip`,
+  [channel-strip.md](channel-strip.md)) (p. 220: level, panning, EQ and sends can still be changed). Because its file skipped the slots' latency, the frozen
   track null-tests against the live render, sample-aligned, also with plugin latency (#71): the test renders a project
   with a frozen audio track and an instrument track, each with an insert and strip settings, and compares it with the
   live render, before freezing and after unfreezing.

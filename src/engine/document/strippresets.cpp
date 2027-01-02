@@ -20,8 +20,18 @@ namespace gnubase::engine
 {
 	namespace
 	{
-		constexpr const char* g_folder = "Strip Presets";
-		constexpr const char* g_extension = ".strippreset"; // as the media library knows them (p. 488)
+		// The presets of a part of a channel's sections: its strip or its equalizer.
+		struct PresetKind
+		{
+			const char* folder;
+			const char* extension; // as the media library knows them
+			const char* section;   // the key of channel.set that a preset has
+			const char* name;
+			const char* command; // in the names of its commands
+		};
+		constexpr PresetKind g_strip = {
+			"Strip Presets", ".strippreset", "strip", "strip preset", "StripPreset"};                  // p. 488
+		constexpr PresetKind g_eq = {"EQ Presets", ".eqpreset", "eq", "equalizer preset", "EqPreset"}; // p. 481
 		constexpr int g_version = 1;
 
 		void require(bool condition, const std::string& message)
@@ -30,48 +40,60 @@ namespace gnubase::engine
 				throw CommandError(message);
 		}
 
-		std::filesystem::path presetFile(const Engine& engine, const std::string& name)
+		std::filesystem::path presetFile(const Engine& engine, const PresetKind& kind, const std::string& name)
 		{
 			const std::string problem = fileNameProblem(name);
 			require(problem.empty(), problem);
-			require(!engine.settingsDirectory().empty(), "there is no settings folder to keep strip presets in");
-			return engine.settingsDirectory() / g_folder / std::filesystem::u8path(name + g_extension);
+			require(!engine.settingsDirectory().empty(),
+				std::string("there is no settings folder to keep ") + kind.name + "s in");
+			return engine.settingsDirectory() / kind.folder / std::filesystem::u8path(name + kind.extension);
 		}
 
-		std::filesystem::path existingPreset(const Engine& engine, const std::string& name)
+		std::filesystem::path existingPreset(const Engine& engine, const PresetKind& kind, const std::string& name)
 		{
-			std::filesystem::path file = presetFile(engine, name);
+			std::filesystem::path file = presetFile(engine, kind, name);
 			std::error_code error;
-			require(std::filesystem::is_regular_file(file, error) && !error, "there is no strip preset " + name);
+			require(std::filesystem::is_regular_file(file, error) && !error,
+				std::string("there is no ") + kind.name + " " + name);
 			return file;
 		}
 
-		// The strip object of a preset, with the defaults of what it leaves out, for channel.set and bus.set.
-		Json readPreset(const Engine& engine, const std::string& name)
+		// What a preset of sections has. Where the strip is among the inserts belongs to the channel.
+		Json presetSection(const ChannelSections& sections, const PresetKind& kind)
 		{
-			const std::optional<std::string> text = files::readFile(existingPreset(engine, name));
-			require(text.has_value(), "cannot read strip preset " + name);
+			Json section = toJson(sections, true).at(kind.section);
+			section.erase("preInserts");
+			return section;
+		}
+
+		// The section of a preset in a file, with the defaults of what it leaves out, for channel.set and bus.set.
+		Json readPreset(const std::filesystem::path& file, const PresetKind& kind)
+		{
+			const std::string title = std::string(kind.name) + " " + file.stem().u8string();
+			const std::optional<std::string> text = files::readFile(file);
+			require(text.has_value(), "cannot read " + title);
 			const Json json = Json::parse(text.value_or(std::string()), nullptr, false);
-			require(json.is_object() && json.contains("strip"), "the strip preset " + name + " isn't readable");
-			require(json.value("version", Json()) == g_version, "the strip preset " + name + " has another version");
+			require(json.is_object() && json.contains(kind.section), "the " + title + " isn't readable");
+			require(json.value("version", Json()) == g_version, "the " + title + " has another version");
 			try
 			{
-				return toJson(sectionsFromJson({{"strip", json.at("strip")}}, ChannelSections{}), true).at("strip");
+				return presetSection(
+					sectionsFromJson({{kind.section, json.at(kind.section)}}, ChannelSections{}), kind);
 			}
 			catch (const std::exception& problem)
 			{
-				throw CommandError("the strip preset " + name + ": " + problem.what());
+				throw CommandError("the " + title + ": " + problem.what());
 			}
 		}
 
-		Json presets(const Engine& engine)
+		Json presets(const Engine& engine, const PresetKind& kind)
 		{
 			std::vector<std::filesystem::path> files;
 			std::error_code error;
 			if (!engine.settingsDirectory().empty())
 				for (const std::filesystem::directory_entry& entry :
-					std::filesystem::directory_iterator(engine.settingsDirectory() / g_folder, error))
-					if (entry.path().extension() == g_extension && entry.is_regular_file(error))
+					std::filesystem::directory_iterator(engine.settingsDirectory() / kind.folder, error))
+					if (entry.path().extension() == kind.extension && entry.is_regular_file(error))
 						files.push_back(entry.path());
 			std::sort(files.begin(), files.end());
 			Json list = Json::array();
@@ -100,82 +122,96 @@ namespace gnubase::engine
 			return {{"type", "object"}, {"properties", std::move(properties)}, {"required", required},
 				{"additionalProperties", false}};
 		}
+
+		// kind's commands; of says whose settings a preset has, kept what stays when one is loaded.
+		void registerPresets(ProjectModel& model, Engine& engine, const PresetKind& kind, const std::string& pages,
+			const std::string& of, const std::string& kept)
+		{
+			const Json text = {{"type", "string"}};
+			const Json preset = object({{"name", text}, {"file", text}}, {"name", "file"});
+			const Json named = object({{"name", text}}, {"name"});
+			const Json channel = {{"type", "integer"}};
+			const std::string name = kind.name;
+			const std::string command = kind.command;
+			const std::string save = "channel.save" + command;
+			engine.registerCommand(
+				{std::string("channel.") + kind.section + "Presets", 1,
+					"The " + name + "s of the user (" + save + "), sorted by name: each has its name and file.",
+					object(Json::object(), {}),
+					object({{"presets", {{"type", "array"}, {"items", preset}}}}, {"presets"}), true},
+				[&engine, &kind](CommandContext&) { return presets(engine, kind); });
+			engine.registerCommand(
+				{save, 1,
+					"Saves " + of +
+						" of a channel with audio or a bus (channel) as a preset named name (reference "
+						"manual " +
+						pages + "), replacing one of that name: every setting of channel.set's " + kind.section +
+						". The file is " + kind.folder + "/<name>" + kind.extension +
+						" in the settings folder. Changes no project or history; returns its name and file.",
+					object({{"channel", channel}, {"name", text}}, {"channel", "name"}), preset, false},
+				[&model, &engine, &kind](CommandContext& context)
+				{
+					const std::string name = context.parameters().at("name").get<std::string>();
+					const std::filesystem::path file = presetFile(engine, kind, name);
+					bool bus = false;
+					const ChannelSections& sections =
+						sectionsOf(model.project(), context.parameters().at("channel").get<ObjectId>(), bus);
+					const Json document = {{"version", g_version}, {kind.section, presetSection(sections, kind)}};
+					try
+					{
+						files::writeAtomically(file, document.dump(1, '\t'));
+					}
+					catch (const std::exception& problem)
+					{
+						throw CommandError(
+							std::string("cannot save ") + kind.name + " " + name + ": " + problem.what());
+					}
+					return Json{{"name", name}, {"file", file.u8string()}};
+				});
+			engine.registerCommand({"channel.remove" + command, 1,
+									   "Removes one of the user's " + name + "s (" + save +
+										   "). Changes no project or history; returns its name and file.",
+									   named, preset, false},
+				[&engine, &kind](CommandContext& context)
+				{
+					const std::string name = context.parameters().at("name").get<std::string>();
+					const std::filesystem::path file = existingPreset(engine, kind, name);
+					std::error_code error;
+					require(std::filesystem::remove(file, error) && !error,
+						std::string("cannot remove ") + kind.name + " " + name);
+					return Json{{"name", name}, {"file", file.u8string()}};
+				});
+			model.addEdit(engine,
+				{"channel.load" + command, 1,
+					"Gives a channel with audio or a bus (channel) " + of + " in a preset: the user's named name (" +
+						save + "), or the one in the file path, as a media browser finds them (reference manual " +
+						pages + ", 803). One undo step named Load " + name + ", as channel.set or bus.set with its " +
+						kind.section + " does, with their events and linked channels. " + kept +
+						" stay. Refuses a missing or unreadable preset. Returns the channel or bus.",
+					object({{"channel", channel}, {"name", text}, {"path", text}}, {"channel"}),
+					object({{"channel", {{"type", "object"}}}, {"bus", {{"type", "object"}}}}, {}), false},
+				"Load " + name,
+				[&model, &engine, &kind](Project& project, CommandContext& context)
+				{
+					const Json& parameters = context.parameters();
+					const auto id = parameters.at("channel").get<ObjectId>();
+					bool bus = false;
+					sectionsOf(project, id, bus);
+					require(parameters.contains("name") != parameters.contains("path"), "give either name or path");
+					const std::filesystem::path file = parameters.contains("name")
+						? existingPreset(engine, kind, parameters.at("name").get<std::string>())
+						: std::filesystem::u8path(parameters.at("path").get<std::string>());
+					return model.runEdit(bus ? "bus.set" : "channel.set", project,
+						{{bus ? "bus" : "channel", id}, {kind.section, readPreset(file, kind)}}, context);
+				});
+		}
 	}
 
 	void registerStripPresetCommands(ProjectModel& model, Engine& engine)
 	{
-		const Json text = {{"type", "string"}};
-		const Json preset = object({{"name", text}, {"file", text}}, {"name", "file"});
-		const Json named = object({{"name", text}}, {"name"});
-		const Json channelAndName = object({{"channel", {{"type", "integer"}}}, {"name", text}}, {"channel", "name"});
-		engine.registerCommand({"channel.stripPresets", 1,
-								   "The channel strip presets of the user (channel.saveStripPreset), sorted by name: "
-								   "each has its name and "
-								   "file.",
-								   object(Json::object(), {}),
-								   object({{"presets", {{"type", "array"}, {"items", preset}}}}, {"presets"}), true},
-			[&engine](CommandContext&) { return presets(engine); });
-		engine.registerCommand(
-			{"channel.saveStripPreset", 1,
-				"Saves the channel strip of a channel with audio or a bus (channel) as a strip preset named name (Save "
-				"Strip Preset, reference manual pp. 488-489), replacing one of that name: every setting of "
-				"channel.set's "
-				"strip, the modules that are off included, without the pre section and the equalizer. The file is "
-				"Strip "
-				"Presets/<name>.strippreset in the settings folder. Changes no project or history; returns its name "
-				"and file.",
-				channelAndName, preset, false},
-			[&model, &engine](CommandContext& context)
-			{
-				const std::string name = context.parameters().at("name").get<std::string>();
-				const std::filesystem::path file = presetFile(engine, name);
-				bool bus = false;
-				const ChannelSections& sections =
-					sectionsOf(model.project(), context.parameters().at("channel").get<ObjectId>(), bus);
-				const Json document = {{"version", g_version}, {"strip", toJson(sections, true).at("strip")}};
-				try
-				{
-					files::writeAtomically(file, document.dump(1, '\t'));
-				}
-				catch (const std::exception& problem)
-				{
-					throw CommandError("cannot save strip preset " + name + ": " + problem.what());
-				}
-				return Json{{"name", name}, {"file", file.u8string()}};
-			});
-		engine.registerCommand(
-			{"channel.removeStripPreset", 1,
-				"Removes a strip preset of the user (channel.saveStripPreset). Changes no project or history; returns "
-				"its name and file.",
-				named, preset, false},
-			[&engine](CommandContext& context)
-			{
-				const std::string name = context.parameters().at("name").get<std::string>();
-				const std::filesystem::path file = existingPreset(engine, name);
-				std::error_code error;
-				require(std::filesystem::remove(file, error) && !error, "cannot remove strip preset " + name);
-				return Json{{"name", name}, {"file", file.u8string()}};
-			});
-		model.addEdit(engine,
-			{"channel.loadStripPreset", 1,
-				"Gives a channel with audio or a bus (channel) the channel strip of a strip preset "
-				"(channel.saveStripPreset) in one undo step named Load strip preset (Load Strip Preset, reference "
-				"manual "
-				"pp. 488-489), as channel.set or bus.set with its strip does, with their events and linked channels. "
-				"The "
-				"pre section, the equalizer and the automation stay. Refuses a missing or unreadable preset. Returns "
-				"the "
-				"channel or bus.",
-				channelAndName, object({{"channel", {{"type", "object"}}}, {"bus", {{"type", "object"}}}}, {}), false},
-			"Load strip preset",
-			[&model, &engine](Project& project, CommandContext& context)
-			{
-				const auto id = context.parameters().at("channel").get<ObjectId>();
-				bool bus = false;
-				sectionsOf(project, id, bus);
-				Json strip = readPreset(engine, context.parameters().at("name").get<std::string>());
-				return model.runEdit(bus ? "bus.set" : "channel.set", project,
-					{{bus ? "bus" : "channel", id}, {"strip", std::move(strip)}}, context);
-			});
+		registerPresets(model, engine, g_strip, "pp. 488-489", "the channel strip, the modules that are off included,",
+			"The pre section, the equalizer's settings, the strip's place among the inserts and the automation");
+		registerPresets(
+			model, engine, g_eq, "p. 481", "the equalizer", "The pre section, the strip and the automation");
 	}
 }

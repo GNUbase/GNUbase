@@ -4,6 +4,7 @@
 #include "engine/document/stripparameters.h"
 #include "engine/engine.h"
 #include "engine/graph/events.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 #include "testutils/ticks.h"
 
@@ -15,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -77,13 +79,20 @@ namespace
 				float* const sources[1] = {sideChain.empty() ? nullptr : sideChain.data() + at};
 				const graph::AudioBus input = {sources, sideChain.empty() ? 0 : 1};
 				const std::array<graph::AudioBus, g_stripSideChains.size()> inputs = {input, input, input};
-				m_sections.processPost(events, m_settings.limiter.on || m_switchLane, channels, 1, frames, nullptr,
-					inputs.data(), static_cast<int>(inputs.size()));
+				m_sections.processPost(events, m_settings.limiter.on || m_switchLane, m_settings.stripOrder, channels,
+					1, frames, nullptr, inputs.data(), static_cast<int>(inputs.size()));
 			}
 			return audio;
 		}
 
 		float reduction(StripModule module) { return m_sections.reductions().readFrame().at(module).value_or(-1.0F); }
+		// The gate's state, the most closed in the last 100 ms.
+		dsp::Gate::State gate()
+		{
+			const float state = m_sections.reductions().readFrame().at(GateStateReading).value_or(-1.0F);
+			REQUIRE(state >= 0.0F);
+			return static_cast<dsp::Gate::State>(state);
+		}
 
 	private:
 		StripSections m_sections;
@@ -772,6 +781,13 @@ TEST_CASE("the strip's modules are parameters that automation plays and link gro
 	const Json linked = run(client, "project.get").at("channels").at(1).at("strip");
 	CHECK(linked.at("saturation").at("drive") == 10.0); // by as much as it moved
 	CHECK(linked.at("tools").at("type") == "deEsser");
+	// The order and the place among the inserts are no parameters, but go on too.
+	const Json order = {"limiter", "gate", "compressor", "equalizer", "tools", "saturation"};
+	run(client, "channel.set", {{"channel", channel}, {"strip", {{"order", order}, {"preInserts", true}}}});
+	const Json moved = run(client, "project.get").at("channels").at(1).at("strip");
+	CHECK(moved.at("order") == order);
+	CHECK(moved.at("preInserts") == true);
+	CHECK(moved.at("saturation") == linked.at("saturation"));
 
 	// Its lanes are among the strip's targets, and a switch's lane plays: the shaper's output takes the level down.
 	const Json targets = run(client, "automationLane.targets", {{"track", track.at("track").at("id")}}).at("targets");
@@ -893,7 +909,8 @@ TEST_CASE("channel.setSideChain gives a strip's dynamics sources, which play, sa
 	refused(sources(channel), channel, "would make a loop");
 	refused(sources(midi), channel, "MIDI channel");
 	refused(sources(source), midi, "has no audio");
-	refused(sources(source), bus, "no channel");
+	refused(sources(source), bus, "would make a loop");
+	refused(sources(source), 99999, "no channel or bus");
 	CHECK(!client.call("channel.set", {{"channel", channel}, {"output", source}}).ok());
 	CHECK(run(client, "project.get") == before);
 
@@ -998,4 +1015,611 @@ TEST_CASE("strip presets keep a channel's strip and give it to others", "[integr
 	run(client, "channel.removeStripPreset", {{"name", "Vocal"}});
 	CHECK(!std::filesystem::exists(file));
 	refused("channel.removeStripPreset", {{"name", "Vocal"}}, "there is no strip preset Vocal");
+}
+
+TEST_CASE("the strip's standard compressor has a knee, a high ratio, a hold, an analysis and a dry mix", "[unit]")
+{
+	const auto with = [](const Json& settings)
+	{
+		Json all = {{"threshold", -20.0}, {"ratio", 4.0}, {"release", 1000.0}};
+		all.update(settings);
+		return compressor("standard", std::move(all));
+	};
+	const auto level = [&with](const Json& settings, double dbfs)
+	{ return levelAt(play(with(settings), sine(1000.0, dbfs)), 1000.0); };
+	// The defaults are what the compressor did before it had them.
+	const Json defaults = {{"softKnee", true}, {"highRatio", false}, {"hold", 0.0}, {"analysis", 0.0}, {"dryMix", 0.0}};
+	CHECK(play(with(defaults), phrase()) == play(with(Json::object()), phrase()));
+
+	// At the threshold the soft knee takes 0.56 dB, the hard one nothing.
+	CHECK_THAT(level(Json::object(), -20.0), WithinAbs(-20.56, 0.1));
+	CHECK_THAT(level({{"softKnee", false}}, -20.0), WithinAbs(-20.0, 0.05));
+	CHECK_THAT(level({{"softKnee", false}}, 0.0), WithinAbs(-15.0, 0.5));
+	CHECK_THAT(level({{"highRatio", true}, {"softKnee", false}}, 0.0), WithinAbs(-19.0, 0.5));
+	// A sine's RMS level is 3 dB below its peaks: the threshold is that much further away.
+	CHECK_THAT(level({{"softKnee", false}, {"analysis", 100.0}}, 0.0), WithinAbs(-12.75, 0.15));
+	const double half = level({{"softKnee", false}, {"analysis", 50.0}}, 0.0);
+	CHECK(half > -14.9);
+	CHECK(half < -12.9);
+	// The input is added to what it compresses.
+	CHECK_THAT(dsp::dbToGain(level({{"softKnee", false}, {"dryMix", 50.0}}, 0.0)),
+		WithinAbs(dsp::dbToGain(-15.0) + 0.5, 0.01));
+
+	// The reduction stays for the hold after the loud sound: 100 ms on, a quiet one is still lowered.
+	Samples hit = sine(1000.0, 0.0, 24000);
+	for (size_t i = 4800; i < hit.size(); ++i)
+		hit[i] *= 0.01F;
+	const auto after = [&](double hold, size_t from)
+	{ return peak(play(with({{"release", 10.0}, {"hold", hold}}), hit), from, from + 480); };
+	CHECK_THAT(after(0.0, 9600), WithinAbs(-40.0, 0.1));
+	CHECK(after(200.0, 9600) < -54.0);
+	CHECK_THAT(after(200.0, 19200), WithinAbs(-40.0, 0.1));
+}
+
+TEST_CASE("the strip's tape machine saturates its band and leaves the rest as it is", "[unit]")
+{
+	const auto tape = [](Json settings)
+	{ return Json{{"saturation", {{"on", true}, {"type", "tapeMachine"}}}, {"tapeMachine", std::move(settings)}}; };
+	// The third overtone's level against the tone's, and the tone's own.
+	const auto overtone = [&](double frequency, const Json& settings)
+	{
+		const Samples played = play(tape(settings), sine(frequency, -6.0));
+		return levelAt(played, 3.0 * frequency) - levelAt(played, frequency);
+	};
+	const auto level = [&](double frequency, double dbfs, const Json& settings)
+	{ return levelAt(play(tape(settings), sine(frequency, dbfs)), frequency); };
+
+	// Nothing bends at 0 %, and the more the more; quiet sounds gain some level.
+	CHECK_THAT(level(1000.0, -6.0, {{"saturation", 0.0}}), WithinAbs(-6.0, 0.001));
+	CHECK(overtone(1000.0, {{"saturation", 0.0}}) < -100.0);
+	CHECK(overtone(1000.0, {{"saturation", 100.0}}) > overtone(1000.0, {{"saturation", 20.0}}) + 10.0);
+	CHECK_THAT(level(1000.0, -60.0, {{"saturation", 100.0}}), WithinAbs(-53.0, 0.1));
+	CHECK_THAT(level(1000.0, -60.0, {{"saturation", 0.0}, {"output", -12.0}}), WithinAbs(-72.0, 0.01));
+
+	// The lows stay out of a band from 300 Hz and the highs out of one to 2 kHz, which neither changes nor bends them.
+	const Json band = {{"saturation", 100.0}, {"lowFrequency", 300.0}, {"highFrequency", 2000.0}};
+	CHECK(overtone(30.0, band) < overtone(30.0, {{"saturation", 100.0}}) - 40.0);
+	CHECK_THAT(level(20.0, -6.0, band), WithinAbs(-6.0, 0.5));
+	CHECK(overtone(800.0, band) > -35.0);
+	// At 0 % the band and the rest add up to the input again.
+	Json clean = band;
+	clean["saturation"] = 0.0;
+	const Samples input = phrase();
+	const Samples passed = play(tape(clean), input);
+	for (size_t i = 0; i < input.size(); ++i)
+		REQUIRE(std::abs(passed[i] - input[i]) < 1e-5F);
+
+	// HF-Adjust moves the saturated highs, not those outside the band; its switch and Solo.
+	Json bright = {{"saturation", 0.0}, {"highAdjust", 6.0}};
+	CHECK_THAT(level(15000.0, -20.0, bright), WithinAbs(-14.0, 0.5));
+	CHECK_THAT(level(300.0, -20.0, bright), WithinAbs(-20.0, 0.1));
+	bright["highFrequency"] = 1000.0;
+	CHECK_THAT(level(15000.0, -20.0, bright), WithinAbs(-20.0, 0.1));
+	CHECK_THAT(level(15000.0, -20.0, {{"saturation", 0.0}, {"highAdjust", 6.0}, {"highAdjustOn", false}}),
+		WithinAbs(-20.0, 0.01));
+	Json solo = band;
+	solo["solo"] = true;
+	CHECK(level(20.0, -6.0, solo) < -45.0);
+
+	Modules modules;
+	modules.set(tape({{"saturation", 100.0}}));
+	modules.play(sine(1000.0, 0.0));
+	CHECK_THAT(modules.reduction(SaturationModule), WithinAbs(12.0, 0.1)); // tanh(4) / 4
+}
+
+TEST_CASE("the strip's modules play in their order", "[unit]")
+{
+	const auto ordered = [](Json strip, const std::vector<std::string>& order)
+	{
+		strip["order"] = order;
+		return strip;
+	};
+	const std::vector<std::string> usual = {"gate", "compressor", "equalizer", "tools", "saturation", "limiter"};
+	const std::vector<std::string> limiterFirst = {"limiter", "gate", "compressor", "equalizer", "tools", "saturation"};
+	// The saturation's output gain of 12 dB goes into the limiter, or comes after it.
+	Json strip = saturation({{"drive", 0.0}, {"output", 12.0}});
+	strip["limiter"] = {{"on", true}, {"threshold", -10.0}};
+	const Samples tone = sine(1000.0, -12.0);
+	CHECK(play(strip, tone) == play(ordered(strip, usual), tone));
+	CHECK_THAT(peak(play(strip, tone), 12000, 24000), WithinAbs(-10.0, 0.1));
+	CHECK_THAT(peak(play(ordered(strip, limiterFirst), tone), 12000, 24000), WithinAbs(0.0, 0.2));
+
+	// A module after the limiter hears its side-chain as late as its audio: a click opens the gate for itself only.
+	Json gated =
+		gate({{"threshold", -20.0}, {"range", -80.0}, {"attack", 0.01}, {"release", 1.0}, {"sideChain", true}});
+	gated["limiter"] = {{"on", true}};
+	Samples click(2400, 0.0F);
+	click[1000] = 1.0F;
+	const Samples constant(2400, 0.1F);
+	const auto opens = [](const Samples& samples)
+	{
+		size_t at = 0;
+		while (at < samples.size() && std::abs(samples[at]) < 0.01F)
+			++at;
+		return at;
+	};
+	const Samples before = play(ordered(gated, usual), constant, click);
+	const Samples after = play(ordered(gated, limiterFirst), constant, click);
+	CHECK(opens(before) >= 1048);
+	CHECK(opens(before) <= 1052);
+	CHECK(opens(after) >= 1048);
+	CHECK(opens(after) <= 1052);
+	CHECK(play(ordered(gated, limiterFirst), constant, click, 7) == after); // in blocks of any size
+
+	// Another order while it plays fades out and in again, rather than jumping, and then plays as from the start.
+	Modules modules;
+	modules.set(strip);
+	Samples played = modules.play(tone);
+	modules.set(ordered(strip, limiterFirst));
+	const Samples next = modules.play(tone);
+	CHECK(peak(next, 230, 250) < -20.0);
+	CHECK_THAT(peak(next, 12000, 24000), WithinAbs(0.0, 0.2));
+	float step = std::abs(next.front() - played.back());
+	for (size_t i = 1; i < next.size(); ++i)
+		step = std::max(step, std::abs(next[i] - next[i - 1]));
+	CHECK(step < 0.14F); // the sine's own steepest step at 0 dB
+	// With one module or none, the order makes no difference and nothing fades.
+	Modules one;
+	one.set(saturation({{"drive", 0.0}}));
+	played = one.play(tone);
+	one.set({{"order", limiterFirst}});
+	CHECK(peak(one.play(tone), 230, 280) > -20.0);
+}
+
+TEST_CASE("the strip's gate says whether it is open", "[unit]")
+{
+	using State = dsp::Gate::State;
+	Modules modules;
+	modules.set(gate({{"threshold", -20.0}, {"release", 50.0}}));
+	const Samples loud = sine(1000.0, 0.0, 9600);
+	const Samples quiet = sine(1000.0, -60.0, 9600);
+	modules.play(loud);
+	modules.play(loud);
+	CHECK(modules.gate() == State::Open);
+	modules.play(quiet);
+	CHECK(modules.gate() == State::Between);
+	modules.play(sine(1000.0, -60.0, 48000));
+	modules.play(quiet);
+	CHECK(modules.gate() == State::Closed);
+	modules.set(gate({{"range", 0.0}})); // lets everything through
+	modules.play(quiet);
+	modules.play(quiet);
+	CHECK(modules.gate() == State::Open);
+}
+
+TEST_CASE("the strip's later modules and its order sound as in their golden file", "[unit]")
+{
+	const Json band = {{"saturation", 80.0}, {"lowFrequency", 300.0}, {"highFrequency", 4000.0}, {"highAdjust", 4.0}};
+	const Json tape = {{"saturation", {{"on", true}, {"type", "tapeMachine"}}}, {"tapeMachine", band}};
+	const Json details = {{"threshold", -30.0}, {"ratio", 4.0}, {"softKnee", false}, {"hold", 20.0}, {"analysis", 60.0},
+		{"dryMix", 25.0}, {"makeup", 6.0}};
+	Json all = tape;
+	all.update(compressor("standard", details));
+	all["limiter"] = {{"on", true}, {"threshold", -6.0}};
+	all["order"] = {"saturation", "limiter", "compressor", "equalizer", "gate", "tools"};
+	Samples played;
+	for (const Json& strip : {tape, compressor("standard", details), all})
+	{
+		const Samples each = play(strip, phrase());
+		played.insert(played.end(), each.begin(), each.end());
+	}
+	const gnubase::test::AudioDiff diff =
+		gnubase::test::compareWithGolden("strip-order", {played, 1, static_cast<int>(g_rate)}, 1e-5F);
+	INFO(diff.report);
+	CHECK(diff.equal);
+}
+
+namespace
+{
+	// An engine whose device plays a sine at -6 dB into the busses, and the level of its first output.
+	struct Mix
+	{
+		Engine engine;
+		Client client{engine};
+		Json bus = mainBus();
+
+		Json mainBus()
+		{
+			const Json project = run(client, "project.get");
+			for (const Json& each : project.at("busses"))
+				if (each.at("direction") == "output")
+					return each.at("id");
+			return {};
+		}
+
+		Json addTrack(const char* type = "audio")
+		{
+			return run(client, "track.add", {{"type", type}}).at("channel").at("id");
+		}
+
+		void start()
+		{
+			run(client, "audio.setDevice",
+				{{"sampleRate", g_rate}, {"blockSize", g_block}, {"captureSeconds", 20},
+					{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 1000.0}, {"Level", 0.5}}}}}});
+		}
+
+		double level()
+		{
+			run(client, "audio.render", {{"frames", 24000}});
+			const auto captured = run(client, "audio.analyze", {{"channels", {0}}}).at("frames").get<int64_t>();
+			return db(run(client, "audio.analyze", {{"channels", {0}}, {"start", captured - 4800}, {"frames", 4800}})
+					.at("channels")
+					.at(0)
+					.at("peak")
+					.get<double>());
+		}
+
+		Json channel(const Json& id)
+		{
+			const Json project = run(client, "project.get");
+			for (const Json& each : project.at("channels"))
+				if (each.at("id") == id)
+					return each;
+			return {};
+		}
+	};
+
+	// A strip whose compressor lowers by 19 dB of each 20 that its side-chain is over -20 dB.
+	Json ducked()
+	{
+		return compressor("standard",
+			{{"threshold", -20.0}, {"ratio", 20.0}, {"attack", 1.0}, {"softKnee", false}, {"sideChain", true}});
+	}
+}
+
+TEST_CASE("channel.set orders the strip's modules and puts them before the inserts", "[integration]")
+{
+	Mix mix;
+	Client& client = mix.client;
+	const bool onBus = GENERATE(false, true);
+	CAPTURE(onBus);
+	const Json track = mix.addTrack();
+	const Json id = onBus ? mix.bus : track;
+	const char* const command = onBus ? "bus.set" : "channel.set";
+	const char* const key = onBus ? "bus" : "channel";
+	const auto set = [&](const Json& strip) { return client.call(command, {{key, id}, {"strip", strip}}); };
+	const Json initial = set(Json::object()).value.at(key).at("strip");
+	const Json usual = {"gate", "compressor", "equalizer", "tools", "saturation", "limiter"};
+	CHECK(initial.at("order") == usual);
+	CHECK(initial.at("preInserts") == false);
+
+	CHECK(!set({{"order", {"gate", "compressor"}}}).ok());
+	CHECK(!set({{"order", {"gate", "gate", "equalizer", "tools", "saturation", "limiter"}}}).ok());
+	CHECK(!set({{"order", {"gate", "reverb", "equalizer", "tools", "saturation", "limiter"}}}).ok());
+	CHECK(!set({{"preInserts", 1}}).ok());
+
+	// A limiter at -20 dB, then an insert and an equalizer that raise by 12 dB each.
+	run(client, "channel.set", {{"channel", track}, {"monitor", true}});
+	mix.start();
+	const Json slot =
+		run(client, "plugin.insert", {{"channel", id}, {"plugin", "builtin:gainPan"}}).at("slot").at("id");
+	run(client, "parameter.set",
+		{{"channel", id}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}}}, {"value", 12.0}});
+	run(client, command,
+		{{key, id},
+			{"eq", {{"bands", {{{"band", 2}, {"on", true}, {"frequency", 1000.0}, {"gain", 12.0}, {"q", 0.5}}}}}},
+			{"strip", {{"limiter", {{"on", true}, {"threshold", -20.0}}}}}});
+	CHECK_THAT(mix.level(), WithinAbs(-20.0, 0.1));
+	const Json reordered = {"limiter", "gate", "compressor", "equalizer", "tools", "saturation"};
+	CHECK(set({{"order", reordered}}).value.at(key).at("strip").at("order") == reordered);
+	CHECK_THAT(mix.level(), WithinAbs(-8.0, 0.1)); // the equalizer after the limiter
+	REQUIRE(set({{"preInserts", true}}).ok());
+	CHECK_THAT(mix.level(), WithinAbs(4.0, 0.1)); // and the insert too
+	REQUIRE(set({{"order", usual}}).ok());
+	CHECK_THAT(mix.level(), WithinAbs(-8.0, 0.1));
+
+	// Saved, undone, in the strip presets without the place among the inserts.
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "order.dawproject").u8string();
+	REQUIRE(set({{"order", reordered}}).ok());
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	const Json loaded = set(Json::object()).value.at(key).at("strip");
+	CHECK(loaded.at("order") == reordered);
+	CHECK(loaded.at("preInserts") == true);
+	CHECK(sectionsFromJson({{"strip", Json::object()}}) == ChannelSections{}); // files from before
+}
+
+TEST_CASE("freezing a track holds a strip that is before its inserts", "[integration]")
+{
+	// Only behind a pre-fader slot is the strip in the file: otherwise it plays with the fader.
+	enum class Slot : uint8_t
+	{
+		None,
+		PreFader,
+		PostFader
+	};
+	const Slot slot = GENERATE(Slot::PreFader, Slot::None, Slot::PostFader);
+	CAPTURE(slot);
+	const gnubase::test::TempDir dir;
+	Mix mix;
+	Client& client = mix.client;
+	// A file with a tone on a track, which a saturation with 6 dB less output lowers once, frozen or not.
+	const std::string wav = (dir.path() / "tone.wav").u8string();
+	const Samples tone = sine(1000.0, -6.0, 48000);
+	gnubase::test::writeWav(wav, {tone, 1, static_cast<int>(g_rate)});
+	run(client, "project.save", {{"path", (dir.path() / "frozen.dawproject").u8string()}});
+	const Json added = run(client, "track.add", {{"type", "audio"}});
+	const Json channel = added.at("channel").at("id");
+	const Json track = added.at("track").at("id");
+	const Json media = run(client, "media.add", {{"path", wav}}).at("media").at("id");
+	const Json clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id");
+	run(client, "audioEvent.add",
+		{{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", tone.size()}});
+	if (slot != Slot::None)
+		run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:gainPan"}});
+	if (slot == Slot::PostFader)
+		run(client, "channel.set", {{"channel", channel}, {"preFaderSlots", 0}});
+	run(client, "channel.set",
+		{{"channel", channel},
+			{"strip", {{"preInserts", true}, {"saturation", {{"on", true}, {"drive", 0.0}, {"output", -6.0}}}}}});
+	mix.start();
+	const auto played = [&]
+	{
+		run(client, "transport.locate", {{"position", 0}});
+		run(client, "transport.play");
+		const double level = mix.level();
+		run(client, "transport.stop");
+		return level;
+	};
+	const double live = played();
+	const Json job = run(client, "track.freeze", {{"tracks", {track}}, {"tail", 0}}).at("job");
+	REQUIRE(gnubase::test::waitForJob(client, job.at("id").get<uint64_t>()).at("state") == "done");
+	const Json frozen = run(client, "project.get").at("tracks").at(0).at("frozen");
+	CHECK(frozen.at("strip") == (slot == Slot::PreFader));
+	CHECK_THAT(played(), WithinAbs(live, 0.05));
+}
+
+TEST_CASE("an output, a direct route and a send go into a strip's side-chain", "[integration]")
+{
+	Mix mix;
+	Client& client = mix.client;
+	const Json source = mix.addTrack();
+	const Json channel = mix.addTrack();
+	const Json midi = mix.addTrack("midi");
+	run(client, "channel.set", {{"channel", source}, {"monitor", true}, {"output", 0}});
+	run(client, "channel.set",
+		{{"channel", channel}, {"monitor", true}, {"pre", {{"gain", -24.0}}}, {"strip", ducked()}});
+	mix.start();
+	const double alone = mix.level();
+	const double lowered = alone - ((20.0 + db(0.5)) * 0.95);
+	constexpr uint32_t compressor = g_stripSideChainInput + StripSideChain::Compressor;
+	const auto set = [&](Json parameters)
+	{
+		parameters["channel"] = source;
+		return client.call("channel.set", parameters);
+	};
+	const auto route = [&]
+	{
+		const Json routing = run(client, "channel.sideChainRouting", {{"channel", channel}}).at("routes");
+		REQUIRE(routing.size() == 1);
+		CHECK(routing.at(0).at("input") == 1);
+		CHECK(routing.at(0).at("channel") == source);
+		return routing.at(0).at("type");
+	};
+
+	REQUIRE(set({{"output", channel}, {"outputSideChainInput", compressor}}).ok());
+	CHECK_THAT(mix.level(), WithinAbs(lowered, 0.5));
+	CHECK(route() == "output");
+	CHECK(mix.channel(source).at("outputSideChainInput") == compressor);
+	// What goes into another module's side-chain isn't heard either.
+	REQUIRE(set({{"outputSideChainInput", g_stripSideChainInput}}).ok());
+	CHECK_THAT(mix.level(), WithinAbs(alone, 0.1));
+	REQUIRE(set({{"output", 0}}).ok());
+
+	const Json send = {{"send", 1}, {"destination", channel}, {"sideChainInput", compressor}, {"on", true}};
+	REQUIRE(set({{"sends", {send}}}).ok());
+	CHECK_THAT(mix.level(), WithinAbs(lowered, 0.5));
+	CHECK(route() == "send");
+	// A send that goes fades out of the strip.
+	REQUIRE(set({{"sends", {{{"send", 1}, {"destination", 0}}}}}).ok());
+	CHECK_THAT(mix.level(), WithinAbs(alone, 0.1));
+
+	const Json direct = {{"slot", 2}, {"destination", channel}, {"sideChainInput", compressor}, {"active", true}};
+	REQUIRE(set({{"directRouting", {{"routes", {direct}}}}}).ok());
+	CHECK_THAT(mix.level(), WithinAbs(lowered, 0.5));
+	CHECK(route() == "directRoute");
+
+	// Saved and loaded; a route into an audio channel itself, a loop or another input is refused.
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "routes.dawproject").u8string();
+	const Json saved = mix.channel(source);
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	CHECK(mix.channel(source) == saved);
+	const auto refused = [&](const Json& parameters, const char* reason)
+	{ CHECK_THAT(set(parameters).error, ContainsSubstring(reason)); };
+	refused({{"output", channel}}, "a group or an effect channel");
+	refused({{"output", channel}, {"outputSideChainInput", g_stripSideChainInput + 3}}, "for a channel strip's");
+	refused({{"output", midi}, {"outputSideChainInput", compressor}}, "only a route to a channel with audio");
+	refused({{"output", source}, {"outputSideChainInput", compressor}}, "would make a loop");
+	CHECK_THAT(
+		client.call("channel.set", {{"channel", channel}, {"output", source}, {"outputSideChainInput", compressor}})
+			.error,
+		ContainsSubstring("would make a loop"));
+	// The routes go with the channel.
+	run(client, "track.remove", {{"track", mix.channel(channel).at("track")}});
+	CHECK(mix.channel(source).at("directRouting").at("routes").at(1).at("destination") == 0);
+}
+
+TEST_CASE("a route into a strip's side-chain never becomes one to the audio channel itself", "[integration]")
+{
+	Mix mix;
+	Client& client = mix.client;
+	const Json source = mix.addTrack();
+	const Json channel = mix.addTrack();
+	const auto set = [&](Json parameters)
+	{
+		parameters["channel"] = source;
+		return client.call("channel.set", parameters);
+	};
+	const auto input = [](uint32_t module) { return g_stripSideChainInput + module; };
+	REQUIRE(set(
+		{{"output", channel}, {"outputSideChainInput", input(0)},
+			{"directRouting", {{"routes", {{{"slot", 2}, {"destination", channel}, {"sideChainInput", input(1)}}}}}},
+			{"sends", {{{"send", 1}, {"destination", channel}, {"sideChainInput", input(2)}}}}})
+			.ok());
+	const Json routed = mix.channel(source);
+	for (const Json& parameters : {Json{{"outputSideChainInput", 0}},
+			 Json{{"directRouting", {{"routes", {{{"slot", 1}, {"sideChainInput", 0}}}}}}},
+			 Json{{"directRouting", {{"routes", {{{"slot", 2}, {"sideChainInput", 0}}}}}}},
+			 Json{{"sends", {{{"send", 1}, {"sideChainInput", 0}}}}}})
+	{
+		CAPTURE(parameters.dump());
+		CHECK_THAT(set(parameters).error, ContainsSubstring("takes no route with"));
+		CHECK(mix.channel(source) == routed);
+	}
+	// A group channel takes audio itself as well.
+	const Json group = mix.addTrack("group");
+	REQUIRE(set({{"sends", {{{"send", 1}, {"destination", group}, {"sideChainInput", input(2)}}}}}).ok());
+	REQUIRE(set({{"sends", {{{"send", 1}, {"sideChainInput", 0}}}}}).ok());
+	CHECK(mix.channel(source).at("sends").at(0).at("destination") == group);
+}
+
+TEST_CASE("another instrument keeps the routes into its channel's strip", "[integration]")
+{
+	Mix mix;
+	Client& client = mix.client;
+	const Json source = mix.addTrack();
+	const Json keys = mix.addTrack("instrument");
+	run(client, "channel.set",
+		{{"channel", source}, {"output", keys}, {"outputSideChainInput", g_stripSideChainInput},
+			{"directRouting",
+				{{"routes", {{{"slot", 2}, {"destination", keys}, {"sideChainInput", g_stripSideChainInput + 1}}}}}},
+			{"sends", {{{"send", 1}, {"destination", keys}, {"sideChainInput", g_stripSideChainInput + 2}}}}});
+	const Json routed = mix.channel(source);
+	REQUIRE(routed.at("output") == keys);
+	REQUIRE(mix.channel(keys).at("instrument") != "sampler");
+	run(client, "channel.set", {{"channel", keys}, {"instrument", "sampler"}});
+	CHECK(mix.channel(source) == routed);
+}
+
+TEST_CASE("a bus's strip has side-chain sources", "[integration]")
+{
+	Mix mix;
+	Client& client = mix.client;
+	const Json source = mix.addTrack();
+	const Json channel = mix.addTrack();
+	run(client, "channel.set", {{"channel", source}, {"monitor", true}, {"output", 0}});
+	run(client, "channel.set", {{"channel", channel}, {"monitor", true}, {"pre", {{"gain", -24.0}}}});
+	run(client, "bus.set", {{"bus", mix.bus}, {"strip", ducked()}});
+	mix.start();
+	const double alone = mix.level();
+	const double lowered = alone - ((20.0 + db(0.5)) * 0.95);
+	const Json sources = Json::array({{{"input", 1}, {"channel", source}, {"level", 0.0}, {"preFader", false}}});
+	const auto set = [&]
+	{ return client.call("channel.setSideChain", {{"channel", mix.bus}, {"sideChain", sources}}); };
+	const Result given = set();
+	REQUIRE(given.ok());
+	CHECK(given.value.at("bus").at("stripSideChain") == sources);
+	CHECK_THAT(mix.level(), WithinAbs(lowered, 0.5));
+	CHECK(run(client, "channel.sideChainRouting", {{"channel", mix.bus}}).at("routes").size() == 1);
+	// With a slot too, before or after the strip.
+	run(client, "plugin.insert", {{"channel", mix.bus}, {"plugin", "builtin:gainPan"}});
+	CHECK_THAT(mix.level(), WithinAbs(lowered, 0.5));
+	run(client, "bus.set", {{"bus", mix.bus}, {"strip", {{"preInserts", true}}}});
+	CHECK_THAT(mix.level(), WithinAbs(lowered, 0.5));
+
+	// A source may play into the bus as well, but not record it: its audio would come back to the strip.
+	CHECK(client.call("channel.set", {{"channel", source}, {"output", mix.bus}}).ok());
+	run(client, "history.undo");
+	const Json recording = mix.addTrack();
+	run(client, "channel.set", {{"channel", recording}, {"input", mix.bus}, {"output", 0}});
+	Json looping = sources;
+	looping[0]["channel"] = recording;
+	CHECK_THAT(client.call("channel.setSideChain", {{"channel", mix.bus}, {"sideChain", looping}}).error,
+		ContainsSubstring("would make a loop"));
+	const auto busSources = [&]
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& each : project.at("busses"))
+			if (each.at("id") == mix.bus)
+				return each.value("stripSideChain", Json::array());
+		return Json();
+	};
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "bus.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	CHECK(busSources() == sources);
+	run(client, "track.remove", {{"track", mix.channel(source).at("track")}});
+	CHECK(busSources().empty());
+	run(client, "history.undo");
+	CHECK(busSources() == sources);
+	run(client, "channel.setSideChain", {{"channel", mix.bus}, {"sideChain", nullptr}});
+	CHECK(busSources().empty());
+	CHECK_THAT(mix.level(), WithinAbs(alone, 0.1));
+}
+
+TEST_CASE("a child bus keeps its pre section when its strip gets a side-chain source", "[integration]")
+{
+	const bool input = GENERATE(false, true);
+	CAPTURE(input);
+	Mix mix;
+	Client& client = mix.client;
+	const Json source = mix.addTrack();
+	const Json channel = mix.addTrack();
+	Json parent;
+	if (input)
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& each : project.at("busses"))
+			if (each.at("direction") == "input" && parent.is_null())
+				parent = each.at("id");
+	}
+	else
+	{
+		parent = mix.addTrack("effect");
+	}
+	const Json child =
+		run(client, "bus.add", {{"parent", parent}, {"format", "mono"}, {"parentChannels", {0}}}).at("bus").at("id");
+	if (input) // the track hears the child
+		run(client, "channel.set", {{"channel", channel}, {"input", child}, {"monitor", true}});
+	else // a send is all that plays into the child
+		run(client, "channel.set",
+			{{"channel", channel}, {"monitor", true}, {"output", 0},
+				{"sends", {{{"send", 1}, {"destination", child}, {"on", true}, {"level", 0.0}}}}});
+	mix.start();
+	const double plain = mix.level();
+	REQUIRE(plain > -40.0);
+	run(client, "bus.set", {{"bus", child}, {"pre", {{"gain", -12.0}}}});
+	CHECK_THAT(mix.level(), WithinAbs(plain - 12.0, 0.1));
+	run(client, "channel.setSideChain",
+		{{"channel", child},
+			{"sideChain", {{{"input", 1}, {"channel", source}, {"level", 0.0}, {"preFader", false}}}}});
+	CHECK_THAT(mix.level(), WithinAbs(plain - 12.0, 0.1));
+}
+
+TEST_CASE("equalizer presets keep a channel's equalizer and give it to others", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Json source = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id");
+	const Json bus = run(client, "project.get").at("busses").at(0).at("id");
+	const Json eq = run(client, "channel.set",
+		{{"channel", source}, {"strip", {{"gate", {{"on", true}}}}},
+			{"eq", {{"bands", {{{"band", 3}, {"on", true}, {"frequency", 3000.0}, {"gain", -5.0}}}}}}})
+						.at("channel")
+						.at("eq");
+	const Json saved = run(client, "channel.saveEqPreset", {{"channel", source}, {"name", "Dip"}});
+	CHECK(std::filesystem::u8path(saved.at("file").get<std::string>()) ==
+		dir.path() / "settings" / "EQ Presets" / "Dip.eqpreset");
+	CHECK(run(client, "channel.eqPresets").at("presets") == Json::array({saved}));
+	CHECK(run(client, "channel.stripPresets").at("presets").empty());
+	const Json loaded = run(client, "channel.loadEqPreset", {{"channel", bus}, {"name", "Dip"}}).at("bus");
+	CHECK(loaded.at("eq") == eq);
+	CHECK(loaded.at("strip").at("gate").at("on") == false);
+	CHECK(run(client, "history.get").at("steps").back().at("action") == "Load equalizer preset");
+	run(client, "history.undo");
+	// By its file, as the media rack does.
+	CHECK(run(client, "channel.loadEqPreset", {{"channel", bus}, {"path", saved.at("file")}}).at("bus").at("eq") == eq);
+	CHECK(!client.call("channel.loadEqPreset", {{"channel", bus}}).ok());
+	CHECK(!client.call("channel.loadStripPreset", {{"channel", bus}, {"path", saved.at("file")}}).ok());
+	run(client, "channel.removeEqPreset", {{"name", "Dip"}});
+	CHECK(run(client, "channel.eqPresets").at("presets").empty());
 }

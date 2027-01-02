@@ -936,7 +936,7 @@ namespace gnubase::ui
 			const auto modules = [&text](const char* slot)
 			{
 				return channelstrip::moduleControls(
-					slot, true,
+					slot,
 					[&text](
 						const std::string& param, const char* title, channelstrip::Range range, const std::string& unit)
 					{
@@ -956,52 +956,63 @@ namespace gnubase::ui
 					{ return stripToggle(param, text(title), text(label), true); },
 					[&text](const std::string& param, const char* title) { return stripSelect(param, text(title)); });
 			};
+			const auto module = [&strings](engine::StripPlace place, const std::string& controls)
+			{ return channelstrip::moduleRml(place, strings, controls); };
 			const auto standard = [](const std::string& rml)
 			{ return channelstrip::shownWith(rml, "compressor.standard"); };
 			if (section == "strip")
 				return R"(<button class="section-header" data-i18n="inspector.section.strip"/><div class="section-body">)" +
-					stripRow(stripToggle("strip.gate.on", text("mixer.noiseGate"), text("mixer.noiseGateShort"), true) +
-						stripValueField("strip.gate.threshold", text("inspector.gateThreshold"),
-							channelstrip::g_gateThreshold, 0.5, 1, text("preferences.unitDb")) +
-						stripValueField("strip.gate.range", text("inspector.gateRange"), channelstrip::g_gateRange, 0.5,
-							1, text("preferences.unitDb")) +
-						stripValueField("strip.gate.attack", text("inspector.gateAttack"), channelstrip::g_gateAttack,
-							0.01, 2, text("preferences.unitMs")) +
-						stripValueField("strip.gate.release", text("inspector.gateRelease"),
-							channelstrip::g_gateRelease, 1.0, 0, text("preferences.unitMs")) +
-						modules("gate")) +
-					stripRow(stripToggle(
-								 "strip.compressor.on", text("mixer.compressor"), text("mixer.compressorShort"), true) +
-						stripSelect("strip.compressor.type", text("channelStrip.compressorType")) +
-						standard(stripValueField("strip.compressor.threshold", text("inspector.compressorThreshold"),
-							channelstrip::g_compressorThreshold, 0.5, 1, text("preferences.unitDb"))) +
-						standard(stripValueField("strip.compressor.ratio", text("inspector.compressorRatio"),
-							channelstrip::g_compressorRatio, 0.1, 1)) +
-						standard(stripValueField("strip.compressor.attack", text("inspector.compressorAttack"),
-							channelstrip::g_compressorAttack, 0.1, 1, text("preferences.unitMs"))) +
-						standard(stripValueField("strip.compressor.release", text("inspector.compressorRelease"),
-							channelstrip::g_compressorRelease, 1.0, 0, text("preferences.unitMs"))) +
-						standard(stripValueField("strip.compressor.makeup", text("inspector.compressorMakeup"),
-							channelstrip::g_compressorMakeup, 0.1, 1, text("preferences.unitDb"))) +
-						modules("compressor")) +
-					stripRow(stripToggle(
-								 "strip.tools.on", text("channelStrip.tools"), text("channelStrip.toolsShort"), true) +
-						stripSelect("strip.tools.type", text("channelStrip.toolsType")) + modules("tools")) +
-					stripRow(stripToggle("strip.saturation.on", text("channelStrip.saturation"),
-								 text("channelStrip.saturationShort"), true) +
-						stripSelect("strip.saturation.type", text("channelStrip.saturationType")) +
-						modules("saturation")) +
-					stripRow(stripToggle("strip.limiter.on", text("mixer.limiter"), text("mixer.limiterShort"), true) +
-						stripSelect("strip.limiter.type", text("channelStrip.limiterType")) +
-						channelstrip::shownWith(
-							stripValueField("strip.limiter.threshold", text("inspector.limiterThreshold"),
-								channelstrip::g_limiterThreshold, 0.5, 1, text("preferences.unitDb")),
-							"limiter.brickwall") +
-						channelstrip::shownWith(
-							stripValueField("strip.limiter.release", text("inspector.limiterRelease"),
-								channelstrip::g_limiterRelease, 1.0, 0, text("preferences.unitMs")),
-							"limiter.brickwall") +
-						modules("limiter")) +
+					module(engine::StripPlace::Gate,
+						stripRow(
+							stripToggle("strip.gate.on", text("mixer.noiseGate"), text("mixer.noiseGateShort"), true) +
+							stripValueField("strip.gate.threshold", text("inspector.gateThreshold"),
+								channelstrip::g_gateThreshold, 0.5, 1, text("preferences.unitDb")) +
+							stripValueField("strip.gate.range", text("inspector.gateRange"), channelstrip::g_gateRange,
+								0.5, 1, text("preferences.unitDb")) +
+							stripValueField("strip.gate.attack", text("inspector.gateAttack"),
+								channelstrip::g_gateAttack, 0.01, 2, text("preferences.unitMs")) +
+							stripValueField("strip.gate.release", text("inspector.gateRelease"),
+								channelstrip::g_gateRelease, 1.0, 0, text("preferences.unitMs")) +
+							modules("gate"))) +
+					module(engine::StripPlace::Compressor,
+						stripRow(stripToggle("strip.compressor.on", text("mixer.compressor"),
+									 text("mixer.compressorShort"), true) +
+							stripSelect("strip.compressor.type", text("channelStrip.compressorType")) +
+							standard(
+								stripValueField("strip.compressor.threshold", text("inspector.compressorThreshold"),
+									channelstrip::g_compressorThreshold, 0.5, 1, text("preferences.unitDb"))) +
+							standard(stripValueField("strip.compressor.ratio", text("inspector.compressorRatio"),
+								channelstrip::g_compressorRatio, 0.1, 1)) +
+							standard(stripValueField("strip.compressor.attack", text("inspector.compressorAttack"),
+								channelstrip::g_compressorAttack, 0.1, 1, text("preferences.unitMs"))) +
+							standard(stripValueField("strip.compressor.release", text("inspector.compressorRelease"),
+								channelstrip::g_compressorRelease, 1.0, 0, text("preferences.unitMs"))) +
+							standard(stripValueField("strip.compressor.makeup", text("inspector.compressorMakeup"),
+								channelstrip::g_compressorMakeup, 0.1, 1, text("preferences.unitDb"))) +
+							modules("compressor"))) +
+					channelstrip::equalizerModuleRml(strings) +
+					module(engine::StripPlace::Tools,
+						stripRow(stripToggle("strip.tools.on", text("channelStrip.tools"),
+									 text("channelStrip.toolsShort"), true) +
+							stripSelect("strip.tools.type", text("channelStrip.toolsType")) + modules("tools"))) +
+					module(engine::StripPlace::Saturation,
+						stripRow(stripToggle("strip.saturation.on", text("channelStrip.saturation"),
+									 text("channelStrip.saturationShort"), true) +
+							stripSelect("strip.saturation.type", text("channelStrip.saturationType")) +
+							modules("saturation"))) +
+					module(engine::StripPlace::Limiter,
+						stripRow(
+							stripToggle("strip.limiter.on", text("mixer.limiter"), text("mixer.limiterShort"), true) +
+							stripSelect("strip.limiter.type", text("channelStrip.limiterType")) +
+							channelstrip::shownWith(
+								stripValueField("strip.limiter.threshold", text("inspector.limiterThreshold"),
+									channelstrip::g_limiterThreshold, 0.5, 1, text("preferences.unitDb")),
+								"limiter.brickwall") +
+							channelstrip::shownWith(
+								stripValueField("strip.limiter.release", text("inspector.limiterRelease"),
+									channelstrip::g_limiterRelease, 1.0, 0, text("preferences.unitMs")),
+								"limiter.brickwall") +
+							modules("limiter"))) +
 					"</div>";
 			return {};
 		}
@@ -1608,6 +1619,8 @@ namespace gnubase::ui
 			if (Rml::Element* header = section->QuerySelector(".section-header"))
 				m_insertRack->setStripPresets(*header, channel.at("id").get<uint64_t>()); // pp. 488-489
 		}
+		if (Rml::Element* header = m_root->QuerySelector("[section=eq] .section-header"); header != nullptr)
+			m_insertRack->setEqPresets(*header, channel.at("id").get<uint64_t>()); // p. 481
 	}
 
 	void Inspector::changeChannelStrip(Rml::Element& control, const Rml::Event& event)

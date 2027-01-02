@@ -660,7 +660,7 @@ namespace gnubase::ui
 		};
 		std::map<uint64_t, std::vector<HeldPeak>> m_held; // each metered channel's peak marks and bars, per side
 		// The dB that each metered channel's gain reduction bars show, which fall back as the meters' do.
-		std::map<uint64_t, std::array<float, engine::StripModuleCount>> m_reductions;
+		std::map<uint64_t, std::array<float, engine::g_stripModuleCount>> m_reductions;
 		std::chrono::steady_clock::time_point m_metersRead; // when readMeters read them last
 		Rml::ObserverPtr<Rml::Element> m_meterMenu;
 

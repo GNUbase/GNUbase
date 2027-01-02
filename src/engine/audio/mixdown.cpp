@@ -268,6 +268,7 @@ namespace gnubase::engine
 					bus.parent = busses.at(static_cast<size_t>(bus.parent));
 				for (RenderSlot& slot : bus.slots)
 					remapSideChain(slot.sideChain);
+				remapSideChain(bus.stripSideChain);
 			}
 			for (auto& channel : result.channels)
 			{
@@ -1430,8 +1431,11 @@ namespace gnubase::engine
 					play();
 					const graph::CompiledGraph& graph = m_programs->latest().graph;
 					const RenderSnapshot& renderedSnapshot = m_snapshots.latest();
+					// What the strip's modules add in the channel's own node.
 					const auto sectionLatency = [&](const RenderChannel& channel) -> uint32_t
 					{
+						if (stripBeforeInserts(channel))
+							return 0;
 						const bool lookAhead = channel.sections.limiter.on ||
 							std::any_of(channel.automation.begin(), channel.automation.end(),
 								[](const RenderAutomationLane& lane)
@@ -2592,7 +2596,8 @@ namespace gnubase::engine
 				"and RIGHT. point renders channels from inside their strip instead of after "
 				"the fader and panner (output, the default), in the channel's format, as render in place and freeze "
 				"do: source is what plays on the channel, before its pre section and plugin slots; inserts is after "
-				"the slots, before the strip's other sections; strip is after those, before the fader; fader is after "
+				"the slots, before the strip's other sections unless those are before the slots; strip is after those, "
+				"before the fader; fader is after "
 				"the fader and the mute, before the panner; panner is after "
 				"the panner, in the format it makes, without the fader and the mute. Each file skips the latency of "
 				"its path (the plugin slots, strip look-ahead and longest path into its node, or with point the "

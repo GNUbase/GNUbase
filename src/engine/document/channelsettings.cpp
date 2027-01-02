@@ -82,7 +82,8 @@ namespace gnubase::engine
 			{
 				send.level = std::clamp(send.level, g_minChannelVolume, project.maxVolume);
 				if (send.destination != 0 &&
-					(clipboard.project != model.openedRevision() || !isRouteDestination(project, send.destination) ||
+					(clipboard.project != model.openedRevision() ||
+						!isRouteDestination(project, send.destination, send.sideChainInput) ||
 						routingLoops(project, id, send.destination)))
 				{
 					send.destination = 0;
@@ -114,7 +115,10 @@ namespace gnubase::engine
 	{
 		for (auto& [id, channel] : project.channels)
 			if (channel.format != ChannelFormat::None &&
-				dropDestinations(channel, [plugin](ObjectId destination) { return destination == plugin; }))
+				dropDestinations(channel,
+					// A hosted instrument has its channel's id, which the routes into that channel's strip go to too.
+					[plugin](ObjectId destination, uint32_t input)
+					{ return destination == plugin && input < g_stripSideChainInput; }))
 				context.emit("channel.changed", {{"channel", toJson(channel)}});
 	}
 

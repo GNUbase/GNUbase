@@ -239,6 +239,7 @@ namespace gnubase::engine
 		std::map<ObjectId, int> slotNodes;
 		std::map<ObjectId, int> channelSources;
 		std::map<ObjectId, int> clipPlayers;
+		std::map<ObjectId, int> stripNodes;
 		std::map<ObjectId, int> busSources;
 		std::map<ObjectId, int> busFaders;
 		std::map<ObjectId, std::vector<int>> sendNodes;
@@ -257,6 +258,9 @@ namespace gnubase::engine
 				break;
 			case graph::NodeKind::ClipPlayer:
 				clipPlayers[node.object] = static_cast<int>(n);
+				break;
+			case graph::NodeKind::StripModules:
+				stripNodes[node.object] = static_cast<int>(n);
 				break;
 			case graph::NodeKind::BusSource:
 				busSources[node.object] = static_cast<int>(n);
@@ -308,6 +312,8 @@ namespace gnubase::engine
 				unit.nodes.push_back(player->second);
 			if (const auto source = channelSources.find(channel.id); source != channelSources.end())
 				unit.nodes.push_back(source->second);
+			if (const auto modules = stripNodes.find(unit.key); modules != stripNodes.end())
+				unit.nodes.push_back(modules->second);
 			bool split = false;
 			bool plugins = false;
 			for (const RenderSlot& slot : channel.slots)
@@ -362,6 +368,8 @@ namespace gnubase::engine
 			unit.key = bus.id;
 			if (const auto source = busSources.find(bus.id); source != busSources.end())
 				unit.nodes.push_back(source->second);
+			if (const auto modules = stripNodes.find(unit.key); modules != stripNodes.end())
+				unit.nodes.push_back(modules->second);
 			bool split = false;
 			bool gain = false;
 			for (const RenderSlot& slot : bus.slots)

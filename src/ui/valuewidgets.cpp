@@ -244,6 +244,9 @@ namespace gnubase::ui
 						return static_cast<float>(*pitch);
 					return std::nullopt;
 				}
+				if (unit == "Hz")
+					if (const std::optional<double> frequency = engine::midi::frequencyFromName(typed))
+						return static_cast<float>(*frequency);
 				if (unit != "pan")
 					return parse(typed);
 				float side = 1.0F;

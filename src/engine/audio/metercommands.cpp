@@ -8,6 +8,7 @@
 #include "engine/engine.h"
 
 #include <algorithm>
+#include <array>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -55,14 +56,23 @@ namespace gnubase::engine
 				{"saturation", module(SaturationModule)}};
 		}
 
+		// The noise gate's state LED (reference manual p. 482), null while the gate is off.
+		Json gateState(const ReductionReading& reading)
+		{
+			constexpr std::array<const char*, 3> names = {"open", "between", "closed"}; // dsp::Gate::State
+			const std::optional<float>& state = reading.at(GateStateReading);
+			return state ? Json(names.at(static_cast<size_t>(*state))) : Json(nullptr);
+		}
+
 		Json meterSchema()
 		{
 			return Json::parse(
 				R"({"type": "object", "required": ["channels", "main", "loudness", "controlRoom"], "properties": {
 				"channels": {"type": "array", "items": {"type": "object",
-					"required": ["channel", "peak", "rms", "peakMax", "rmsMax", "midiActivity", "gainReduction"],
+					"required": ["channel", "peak", "rms", "peakMax", "rmsMax", "midiActivity", "gainReduction",
+						"gateState"],
 					"properties": {"gainReduction": {"type": "object", "required": ["gate", "compressor", "limiter",
-						"tools", "saturation"]}}}},
+						"tools", "saturation"]}, "gateState": {"enum": ["open", "between", "closed", null]}}}},
 				"main": {"type": "object", "required": ["peak", "rms", "peakMax", "rmsMax", "truePeak",
 					"truePeakMax", "truePeakHold"]},
 				"loudness": {"type": "object", "required": ["momentary", "shortTerm", "momentaryMax",
@@ -177,7 +187,10 @@ namespace gnubase::engine
 				"indicator); false for other channels and busses. gainReduction: by how many dB the strip's gate, "
 				"compressor (without its makeup gain) and limiter or maximizer, its de-esser (tools, null for the "
 				"envelope shaper) and the curve of its saturation reduced the level at most in the last 100 ms, 0 when "
-				"they pass it unchanged, null for a module that is off; also an input or output bus's. main: the same "
+				"they pass it unchanged, null for a module that is off; also an input or output bus's. gateState: "
+				"open, "
+				"closed or between, the most closed that the strip's gate was in the last 100 ms, null while it is "
+				"off. main: the same "
 				"for the main mix's first 8 device "
 				"outputs, with rms averaged over the user "
 				"setting meter.rmsResolution and 3 dB higher with meter.rmsAes17, plus the master meter's truePeak, "
@@ -263,6 +276,7 @@ namespace gnubase::engine
 					reading["channel"] = id;
 					reading["midiActivity"] = midi;
 					reading["gainReduction"] = gainReduction(reductions);
+					reading["gateState"] = gateState(reductions);
 					channels.push_back(std::move(reading));
 				}
 				const AudioEngine& mixed =

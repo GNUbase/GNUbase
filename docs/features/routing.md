@@ -266,7 +266,9 @@ The output, direct routing and send destination lists also offer the plugins wit
 Side-Chain", or "Track Side-Chain" for a hosted instrument (`ui::addSideChainChoices`): those with Side-Chaining
 switched on, and those with a side-chain source or a route already, as in the reference, where side-chaining is
 activated on the plugin first (p. 559). A loaded plugin with several side-chain inputs has an entry for each, "Track /
-Plugin Side-Chain: Input". Those on channels whose audio would come back are left out.
+Plugin Side-Chain: Input". Those on channels whose audio would come back are left out. The modules of a channel strip
+whose side-chain is on are there too, as "Track / Compressor Side-Chain" (#3370,
+[channel-strip.md](channel-strip.md)).
 
 Routing lists in the mixers, inspector, track controls, Add Track and Audio Connections place children immediately after
 their parent and name them as Parent / Child (p. 813). Output, input and send choices follow child-parent edges when
