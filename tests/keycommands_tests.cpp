@@ -257,6 +257,12 @@ TEST_CASE("Alt on its own can't be bound, since it opens the menu bar, but Alt w
 	// Right Alt is written as Alt, not as an unknown key.
 	CHECK(ui::keyName(ui::KeyPress{Rml::Input::KI_RMENU, Rml::Input::KM_ALT}, Platform::Windows) == "Alt");
 	CHECK(ui::keySetting(ui::KeyPress{Rml::Input::KI_RMENU, Rml::Input::KM_ALT}, Platform::Windows) == "Alt");
+	// The modifier keys can be pressed on their own too, as a test that holds them does (#188).
+	CHECK(ui::parseKeys("Shift").key == Rml::Input::KI_LSHIFT);
+	CHECK(ui::parseKeys("Ctrl").key == Rml::Input::KI_LCONTROL);
+	CHECK(ui::parseKeys("Alt").key == Rml::Input::KI_LMENU);
+	CHECK(ui::keyName(ui::parseKeys("Shift"), Platform::Windows) == "Shift");
+	CHECK(ui::keyName(ui::parseKeys("Ctrl"), Platform::Windows) == "Ctrl");
 }
 
 TEST_CASE("key commands check a command and its parameters, for keys and menu items (#446)", "[unit]")

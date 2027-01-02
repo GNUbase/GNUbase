@@ -201,7 +201,7 @@
 			<button id="panner-mute" type="toggle" class="toggle text" control="mute" data-i18n="panner.mute" data-i18n-title="panner.muteTip">Mute</button>
 			<button id="panner-solo" type="toggle" class="toggle text" control="solo" data-i18n="panner.solo" data-i18n-title="panner.soloTip">Solo</button>
 			<button id="panner-read" type="toggle" class="toggle" control="read" data-i18n="panner.read" data-i18n-title="panner.readTip">R</button>
-			<button id="panner-write" type="toggle" class="toggle" control="write" data-i18n="panner.write" data-i18n-title="panner.writeTip">W</button>
+			<button id="panner-write" type="toggle" class="toggle write" control="write" data-i18n="panner.write" data-i18n-title="panner.writeTip">W</button>
 			<div class="panner-meters" data-i18n-title="panner.metersTip"/>
 		</div>
 		<div class="panner-views">

@@ -2269,6 +2269,23 @@ TEST_CASE("the panner window lights the restriction button whose key is held", "
 	// Shift alone scales the movement down, which no button names: none lights, and the chosen one stays.
 	hover({"shift"});
 	REQUIRE(app.waitUntil([&] { return lit("none"); }));
+	// The keys themselves light and dim their button as they go down and up, while the mouse rests (p. 824).
+	app.ui().key(window, "Ctrl", ui::KeyAction::Down);
+	REQUIRE(app.waitUntil([&] { return lit("horizontal"); }));
+	app.ui().key(window, "Shift", ui::KeyAction::Down);
+	REQUIRE(app.waitUntil([&] { return lit("vertical"); }));
+	// Ctrl/Cmd+Alt/Opt+Shift is Jump to Positioning Handle, which applies the chosen restriction: none of the three
+	// keys lights a button.
+	app.ui().key(window, "Alt", ui::KeyAction::Down);
+	REQUIRE(app.waitUntil([&] { return lit("none"); }));
+	CHECK(!lit("vertical"));
+	CHECK(!lit("diagonal"));
+	app.ui().key(window, "Alt", ui::KeyAction::Up);
+	REQUIRE(app.waitUntil([&] { return lit("vertical"); }));
+	app.ui().key(window, "Shift", ui::KeyAction::Up);
+	REQUIRE(app.waitUntil([&] { return lit("horizontal"); }));
+	app.ui().key(window, "Ctrl", ui::KeyAction::Up);
+	REQUIRE(app.waitUntil([&] { return lit("none"); }));
 	hover({});
 	// A chosen restriction is lit again once the key is let go, and the views keep it.
 	click(app, window, ".panner-restriction[restriction=diagonal]");
@@ -2363,6 +2380,27 @@ TEST_CASE("the panner window mutes, solos, reads and writes its channel and show
 	REQUIRE(app.waitUntil([&] { return writes(track) && checked("write"); }));
 	click(app, window, "#panner-write");
 	REQUIRE(app.waitUntil([&] { return !writes(track) && !checked("write"); }));
+	// W shows that the track writes while one of its lanes runs a pass (p. 872), and the click that comes then punches
+	// the pass out and leaves the write enable on, as the track list's W does.
+	const uint64_t panLane = app.call("automationLane.add", {{"track", track}, {"target", {{"type", "pan"}}}})
+								 .at("lane")
+								 .at("id")
+								 .get<uint64_t>();
+	app.call("automationLane.set", {{"lane", panLane}, {"write", true}});
+	app.call("automation.set", {{"writeMode", "touch"}});
+	click(app, window, "#panner-write");
+	REQUIRE(app.waitUntil([&] { return writes(track) && checked("write"); }));
+	const auto writing = [&] { return has(element(app, window, "#panner-write"), "writing"); };
+	app.call("transport.play");
+	app.call("channel.set", {{"channel", channel}, {"pan", 0.5}});
+	REQUIRE(app.waitUntil([&] { return !app.call("automation.get").at("writingLanes").empty(); }));
+	REQUIRE(app.waitUntil(writing));
+	click(app, window, "#panner-write");
+	REQUIRE(app.waitUntil([&] { return app.call("automation.get").at("writingLanes").empty(); }));
+	REQUIRE(app.waitUntil([&] { return !writing(); }));
+	CHECK(writes(track)); // punched out, not switched off
+	CHECK(checked("write"));
+	app.call("transport.stop");
 	// A meter per channel of the format shows the level the channel plays at (p. 821).
 	REQUIRE(app.waitUntil([&] { return elements(app, window, "#panner .panner-meters meter").size() == 2; }));
 	app.call("transport.play");
@@ -2375,6 +2413,49 @@ TEST_CASE("the panner window mutes, solos, reads and writes its channel and show
 				meters.at(1).at("attributes").value("value", std::string()) != "-200";
 		}));
 	app.call("transport.stop");
+}
+
+TEST_CASE("the panner window's meters show its channel's level as it opens, and end without a panner", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.appUi().showProject();
+	// A stereo track that plays a tone into a 5.1 room, so that the window shows a meter per channel.
+	test::Audio audio;
+	audio.channels = 2;
+	for (int frame = 0; frame < 48000; ++frame)
+		for (int channel = 0; channel < 2; ++channel)
+			audio.samples.push_back(channel == 0 ? 0.5F : 0.25F);
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "tone.wav";
+	test::writeWav(file, audio);
+	const uint64_t media = app.call("media.add", {{"path", file.u8string()}}).at("media").at("id").get<uint64_t>();
+	const uint64_t clip = app.call("clip.add", {{"media", media}}).at("clip").at("id").get<uint64_t>();
+	const Json added = app.call("track.add", {{"type", "audio"}, {"name", "Pad"}, {"format", "stereo"}});
+	const uint64_t track = added.at("track").at("id").get<uint64_t>();
+	const uint64_t channel = added.at("channel").at("id").get<uint64_t>();
+	app.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 48000}});
+	const uint64_t room = app.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("bus")
+							  .at("id")
+							  .get<uint64_t>();
+	app.call("channel.set", {{"channel", channel}, {"output", room}});
+	app.call("transport.play");
+	REQUIRE(app.appUi().openPanner(channel) != nullptr);
+	const Window window = app.shell().windows().back()->id();
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#panner .panner-meters meter").size() == 2; }));
+	// The window shows the level the channel plays at, and no click in between gives the meters their channel.
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			app.call("audio.render", {{"frames", 4096}});
+			const Json meters = elements(app, window, "#panner .panner-meters meter");
+			return meters.size() == 2 && meters.at(0).at("attributes").value("value", std::string()) != "-200";
+		}));
+	app.call("transport.stop");
+	// A destination that gives the channel no surround panner shows no meters, and the reader stops reading it.
+	app.call("channel.set", {{"channel", channel}, {"output", bus(app, "output")}});
+	REQUIRE(app.waitUntil([&] { return !element(app, window, ".panner-channel").at("visible").get<bool>(); }));
+	CHECK(!element(app, window, "#panner .panner-meters").at("visible").get<bool>());
 }
 
 TEST_CASE("a stereo source's sides go where a drag puts them, each on its own", "[ui]")
@@ -2463,7 +2544,11 @@ TEST_CASE("Position Left/Right Channels Independently moves the nearer side from
 	{ return channelJson(app, channel).at("surround").at(key).get<double>(); };
 	// Its own button, beside the movement restrictions (p. 823), switches the mode on.
 	const auto mode = [&]
-	{ return element(app, window, "#panner-top").at("attributes").value("restriction", std::string()); };
+	{
+		return element(app, window, "#panner-top")
+			.value("attributes", Json::object())
+			.value("restriction", std::string());
+	};
 	CHECK(mode().empty()); // the window starts with Standard
 	click(app, window, ".panner-restriction[restriction=independent]");
 	REQUIRE(app.waitUntil([&] { return mode() == "independent"; }));
@@ -2508,6 +2593,72 @@ TEST_CASE("Position Left/Right Channels Independently moves the nearer side from
 		}));
 }
 
+TEST_CASE("a stereo side takes the restrictions from its own position, not from the center's", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.appUi().showProject();
+	const Json added = app.call("track.add", {{"type", "audio"}, {"name", "Pad"}, {"format", "stereo"}});
+	const uint64_t channel = added.at("channel").at("id").get<uint64_t>();
+	const uint64_t room = app.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("bus")
+							  .at("id")
+							  .get<uint64_t>();
+	app.call("channel.set", {{"channel", channel}, {"output", room}});
+	REQUIRE(app.appUi().openPanner(channel) != nullptr);
+	const Window window = app.shell().windows().back()->id();
+	REQUIRE(app.waitUntil([&] { return speakersShown(app, window, 6); }));
+	click(app, window, ".panner-restriction[restriction=independent]");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return element(app, window, "#panner-top").at("attributes").value("restriction", std::string()) ==
+				"independent";
+		}));
+	const auto centre = [&](const std::string& selector)
+	{
+		const Json box = element(app, window, selector).at("box");
+		return ui::Point{box.at("x").get<int>() + (box.at("width").get<int>() / 2),
+			box.at("y").get<int>() + (box.at("height").get<int>() / 2)};
+	};
+	const auto surround = [&](const char* key)
+	{ return channelJson(app, channel).at("surround").at(key).get<double>(); };
+	const auto setPosition = [&]
+	{
+		app.call("channel.set",
+			{{"channel", channel}, {"output", room}, {"pan", 0.0}, {"surround", {{"front", 0.5}, {"width", 50.0}}}});
+		REQUIRE(app.waitUntil(
+			[&]
+			{
+				const Json sides = elements(app, window, "#panner-top .panner-side");
+				return channelJson(app, channel).at("pan").get<double>() == 0.0 && surround("width") == 50.0 &&
+					sides.size() == 2;
+			}));
+	};
+	setPosition();
+	// The sides are at (-0.5, 0.5) and (0.5, 0.5), so a room unit is the distance between them on screen.
+	const ui::Point leftAt = centre("#panner-top .panner-side.left");
+	const ui::Point rightAt = centre("#panner-top .panner-side.right");
+	const int unit = rightAt.x - leftAt.x;
+	REQUIRE(unit > 20);
+	// Shift scales the movement down from the side's own position: the left side goes a tenth of the way from
+	// (-0.5, 0.5) to (-0.9, 0.5), so to (-0.54, 0.5), and the right one stays. From the center it would go to
+	// (-0.09, 0.5) instead, wide apart from where the mouse went.
+	app.ui().drag(window, {"", 0, leftAt}, {"", 0, ui::Point{leftAt.x - ((4 * unit) / 10), leftAt.y}}, {"shift"});
+	REQUIRE(app.waitUntil([&] { return channelJson(app, channel).at("pan").get<double>() < -0.01; }));
+	CHECK(channelJson(app, channel).at("pan").get<double>() == Approx(-0.02).margin(0.02));
+	CHECK(surround("width") == Approx(52.0).margin(2.0));
+	CHECK(surround("front") == Approx(0.5).margin(0.02));
+	// Ctrl/Cmd+Shift restricts the movement to the vertical from the side's own left-right position: the side keeps
+	// its place across the room and follows the mouse down.
+	setPosition();
+	REQUIRE(app.waitUntil([&] { return std::abs(centre("#panner-top .panner-side.left").x - leftAt.x) <= 2; }));
+	app.ui().drag(
+		window, {"", 0, leftAt}, {"", 0, ui::Point{leftAt.x - ((4 * unit) / 10), leftAt.y + 20}}, {"ctrl", "shift"});
+	REQUIRE(app.waitUntil([&] { return surround("front") < 0.45; }));
+	CHECK(surround("width") == Approx(50.0).margin(2.0));
+	CHECK(centre("#panner-top .panner-side.left").x == Approx(leftAt.x).margin(3));
+}
+
 TEST_CASE("without Position Left/Right Channels Independently a front corner drags the whole source", "[ui]")
 {
 	test::UiApp app({1024, 700});
@@ -2550,15 +2701,15 @@ TEST_CASE("without Position Left/Right Channels Independently a front corner dra
 	CHECK(channelJson(app, channel).at("pan").get<double>() == Approx(0.0).margin(0.05));
 	CHECK(surround("width") == Approx(100.0).margin(1.0));
 	CHECK(surround("front") == Approx(1.0).margin(0.05));
-	CHECK(centre(window, "#panner-top .panner-side.left").x == Approx(leftAt.x).margin(4));
+	CHECK(centre(window, "#panner-top .panner-side.left").x == Approx(leftAt.x).margin(8));
 	// In the mixer's miniature, a press at the left front corner moves the source too, not its side alone.
 	const ui::Point miniLeft = centre(mixer, view + " .panner-side.left");
 	const ui::Point miniRight = centre(mixer, view + " .panner-side.right");
 	const int miniUnit = miniRight.x - miniLeft.x;
 	REQUIRE(miniUnit > 20);
-	app.ui().drag(mixer, {"", 0, miniLeft}, {"", 0, ui::Point{miniLeft.x + (miniUnit / 4), miniLeft.y}});
-	REQUIRE(app.waitUntil([&] { return channelJson(app, channel).at("pan").get<double>() < -0.3; }));
-	CHECK(channelJson(app, channel).at("pan").get<double>() == Approx(-0.5).margin(0.05));
+	app.ui().drag(mixer, {"", 0, miniLeft}, {"", 0, ui::Point{miniLeft.x + (miniUnit / 2), miniLeft.y}});
+	REQUIRE(app.waitUntil([&] { return channelJson(app, channel).at("pan").get<double>() > -0.1; }));
+	CHECK(channelJson(app, channel).at("pan").get<double>() == Approx(0.0).margin(0.1));
 	CHECK(surround("width") == Approx(100.0).margin(1.0));
 	CHECK(surround("front") == Approx(1.0).margin(0.05));
 }

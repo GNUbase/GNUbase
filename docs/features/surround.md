@@ -252,10 +252,13 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
 - **Mute, Solo, Read, Write and the level meters** (p. 821). Above the panner window's views, whatever the window shows:
   Mute and Solo send `channel.set`'s `mute` and `solo` of the channel the window belongs to, and Read and Write are that
   channel's track's — R switches every lane of the track's reading in one undo step as its track list's R does, W its
-  write enable, which punches a running pass out (pp. 871-872). R is disabled while the track has no lane, and W on a
-  channel without a track. A level meter per channel of the channel's format shows the level it plays at, on the
-  channel meters' scale, falling back by `meter.fallback`, through the UI's one meter reader
-  ([metering.md](metering.md)); none shows while the channel has no surround panner, as the buttons don't.
+  write enable, which punches a running pass out (pp. 871-872). W shows that the track writes while one of its lanes
+  runs a pass, as the track list's W does: `automation.writing` and the window's `automation.get` name the lanes, and
+  a click then sends `automation.punchOut` for the track and leaves the write enable on. R is disabled while the track
+  has no lane, and W on a channel without a track. A level meter per channel of the channel's format shows the level
+  it plays at, on the channel meters' scale, falling back by `meter.fallback`, through the UI's one meter reader
+  ([metering.md](metering.md)); none shows while the channel has no surround panner, as the buttons don't, and the
+  reader stops reading the channel then.
 - **Send panners** (pp. 556, 831). A send or cue send whose destination gives it the surround panner has a miniature of
   the room from the top in its row (`panner.send-panner-view`): the send's in the Sends section while Panning is on, the
   cue send's in the Cue Sends section. `Mixer::showSendPanners` makes it when the destination calls for it and removes

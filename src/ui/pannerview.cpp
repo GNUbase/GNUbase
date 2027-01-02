@@ -1006,6 +1006,12 @@ namespace gnubase::ui
 		}
 		const bool rear = rearView(*this);
 		m_at = viewPosition();
+		if (m_side >= 0) // the restrictions and the fine movement count from the side that moves, not from the center
+		{
+			const engine::RoomPosition where = engine::sourcePosition(2, m_side, m_state.pan, m_state.settings);
+			const auto [sideX, sideY] = viewAxes(*this, where, m_state.destination);
+			m_at = {sideX, sideY};
+		}
 		m_hidden = rear ? m_state.settings.front : effectiveHeight(m_state.settings.height, m_state.destination);
 		if (m_button == 2)
 		{
@@ -1242,6 +1248,16 @@ namespace gnubase::ui
 				for (const auto& [key, value] : event.data.at("values").items())
 					setting(key, value);
 			});
+		// The lanes a write pass runs on: W shows that the track writes while one of them does (p. 872), so that a
+		// click punches the pass out.
+		m_writingChanged = binding.on(
+			"automation.writing", [this](const engine::Event& event) { readWriting(event.data.at("writingLanes")); });
+		m_binding.send("automation.get", engine::Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok())
+					readWriting(result.value.at("writingLanes"));
+			});
 		m_binding.send("settings.get", {{"key", "meter.fallback"}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
@@ -1379,8 +1395,13 @@ namespace gnubase::ui
 		root.SetClass("no-panner", !m_hasPanner);
 		root.SetClass("object-mode", m_hasPanner && m_objectMode);
 		root.SetClass("send", !m_source.own());
+		// A channel without the surround panner shows no controls and no meters: theirs end here, since showChannel
+		// needs the channel's data, which may be gone.
 		if (!m_hasPanner || m_channelData.is_null())
+		{
+			endMeters();
 			return;
+		}
 		// While a change waits for the engine, what the controls show stays ahead of it; update() fills again once it
 		// went out.
 		if (m_binding.sending(stepKey()))
@@ -1619,11 +1640,14 @@ namespace gnubase::ui
 
 	// The restriction the modifier keys that are down name (p. 824): Ctrl/Cmd the horizontal one, with Shift the
 	// vertical, Alt/Opt the diagonal from bottom left to top right and with Shift the other one. Shift alone scales the
-	// movement down, which no button names, and no key held names none.
+	// movement down, which no button names, and Ctrl/Cmd+Alt/Opt+Shift, Jump to Positioning Handle, names none either,
+	// as restrict applies the chosen restriction then: no key held lights no button.
 	namespace
 	{
 		std::string restrictionOfKeys(bool shift, bool ctrl, bool alt)
 		{
+			if (ctrl && alt && shift)
+				return {};
 			if (ctrl)
 				return shift ? "vertical" : "horizontal";
 			if (alt)
@@ -1868,7 +1892,7 @@ namespace gnubase::ui
 	// (p. 821).
 	void PannerPanel::showChannel()
 	{
-		if (!m_root)
+		if (!m_root || m_channelData.is_null())
 			return;
 		const auto stateOf = [this](const std::string& control)
 		{
@@ -1891,6 +1915,9 @@ namespace gnubase::ui
 				setFlag(*button, "disabled",
 					(std::string(control) == "read" && m_lanes.empty()) ||
 						(std::string(control) == "write" && m_trackId == 0));
+			// W shows that the track writes while one of its lanes runs a pass, as its track list's does (p. 872).
+			if (std::string(control) == "write")
+				button->SetClass("writing", writing());
 		}
 		Rml::Element* box = m_root->QuerySelector(".panner-meters");
 		if (box == nullptr)
@@ -1913,8 +1940,7 @@ namespace gnubase::ui
 		// channel with the panner shows them.
 		if (!m_hasPanner || m_bars.empty())
 		{
-			m_watch.reset();
-			m_shown.reset();
+			endMeters();
 			return;
 		}
 		if (!m_watch)
@@ -1929,10 +1955,34 @@ namespace gnubase::ui
 				},
 				[](uint64_t) {});
 		}
-		else if (m_shown)
-		{
+		if (m_shown) // also the call that made it: the reader reads the channel from its next frame on
 			m_shown->assign({m_source.channel});
-		}
+	}
+
+	// The window shows no meters: the reader stops reading the channel, and the next showChannel builds the bars
+	// again.
+	void PannerPanel::endMeters()
+	{
+		m_watch.reset();
+		m_shown.reset();
+		m_bars.clear();
+		m_levels.clear();
+	}
+
+	// The lanes a write pass runs on, as automation.writing and automation.get list them (p. 872).
+	void PannerPanel::readWriting(const engine::Json& lanes)
+	{
+		m_writing.clear();
+		for (const engine::Json& lane : lanes)
+			m_writing.insert(lane.get<uint64_t>());
+		showChannel();
+	}
+
+	// Whether one of the track's lanes runs a write pass now.
+	bool PannerPanel::writing() const
+	{
+		return std::any_of(
+			m_lanes.begin(), m_lanes.end(), [this](uint64_t lane) { return m_writing.count(lane) != 0; });
 	}
 
 	void PannerPanel::drawMeters()

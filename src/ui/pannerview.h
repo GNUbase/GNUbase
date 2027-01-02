@@ -219,9 +219,11 @@ namespace gnubase::ui
 		void toggleObjectZone(const std::string& zone);
 		void setRestriction(const std::string& restriction);
 		void heldKeys(const Rml::Event& event, bool down); // the modifier keys that are down (p. 824)
-		void showRestriction();                     // lights the restriction button the keys name, or the chosen one
-		void clickChannel(const Rml::Event& event); // Mute, Solo, Read or Write (p. 821)
-		void showChannel();                         // their state, and the meters of the channel's channels
+		void showRestriction();                      // lights the restriction button the keys name, or the chosen one
+		void clickChannel(const Rml::Event& event);  // Mute, Solo, Read or Write (p. 821)
+		void showChannel();                          // their state, and the meters of the channel's channels
+		void readWriting(const engine::Json& lanes); // the lanes a write pass runs on (automation.writing, p. 872)
+		bool writing() const;                        // one of the track's lanes runs a write pass now
 		void drawMeters();
 		void endMeters(); // the meters stop reading: the window shows none
 		void setting(const std::string& key, const engine::Json& value);
