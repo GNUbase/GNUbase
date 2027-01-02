@@ -1123,7 +1123,7 @@ namespace gnubase::engine
 	}
 
 	// A control room input as a project file holds it (reference manual p. 522): its type and number, or null.
-	Json controlRoomInputToJson(const ControlRoomInput& input)
+	static Json controlRoomInputToJson(const ControlRoomInput& input)
 	{
 		switch (input.kind)
 		{
@@ -2412,7 +2412,6 @@ namespace gnubase::engine
 			return limited;
 		}
 
-		// A bus's or channel's format; files from before formats have only a channel count.
 		// A control room input that a project file gives: none for null, and for a type or a number that this build
 		// doesn't have, which leaves the track without an input from the control room.
 		ControlRoomInput controlRoomInputFromJson(const Json& json)
@@ -2428,10 +2427,13 @@ namespace gnubase::engine
 				input.number = static_cast<uint8_t>(number);
 			}
 			else if (type == "talkback" && number == 1)
+			{
 				input.kind = ControlRoomInput::Kind::Talkback;
+			}
 			return input;
 		}
 
+		// A bus's or channel's format; files from before formats have only a channel count.
 		ChannelFormat formatFromJson(const Json& json)
 		{
 			if (json.contains("format"))

@@ -2385,6 +2385,29 @@ namespace gnubase::engine
 			compilePart(project, partId, part, follower, analysis, channel.delay, nullptr);
 			channel.analysisNotes.insert(channel.analysisNotes.end(), analysis.notes.begin(), analysis.notes.end());
 		}
+
+		// What the destination that a channel, a send or a direct route names plays into (reference manual pp.
+		// 472-473): the output bus or the channel the snapshot gives it, a side-chain destination with the input it
+		// names, or nothing, e.g. for an input bus, which a channel reads as its input.
+		RenderTarget resolveTarget(const Project& project, const RenderSnapshot& snapshot,
+			const std::map<ObjectId, int>& busIndex, const std::map<ObjectId, int>& channelIndex,
+			const RenderChannel& channel, ObjectId destination, uint32_t sideChainInput)
+		{
+			if (const auto bus = busIndex.find(destination); bus != busIndex.end())
+			{
+				if (snapshot.busses[static_cast<size_t>(bus->second)].direction == BusDirection::Output)
+					return {RenderTarget::Kind::Bus, bus->second};
+				return {};
+			}
+			const bool sideChain =
+				channel.format != ChannelFormat::None && isSideChainDestination(project, destination);
+			const auto target = channelIndex.find(routedObject(project, destination));
+			if (target == channelIndex.end())
+				return {};
+			if (sideChain)
+				return {RenderTarget::Kind::SideChain, target->second, destination, sideChainInput};
+			return {RenderTarget::Kind::Channel, target->second};
+		}
 	}
 
 	std::unique_ptr<const RenderSnapshot> compile(const Project& project, uint64_t revision,
@@ -2686,23 +2709,6 @@ namespace gnubase::engine
 			{
 				render.inputMix = {RenderTarget::Kind::Channel, source->second};
 			}
-			const auto resolve = [&](ObjectId destination, uint32_t sideChainInput) -> RenderTarget
-			{
-				if (const auto bus = busIndex.find(destination); bus != busIndex.end())
-				{
-					if (snapshot->busses[static_cast<size_t>(bus->second)].direction == BusDirection::Output)
-						return {RenderTarget::Kind::Bus, bus->second};
-					return {};
-				}
-				const bool sideChain =
-					render.format != ChannelFormat::None && isSideChainDestination(project, destination);
-				const auto target = channelIndex.find(routedObject(project, destination));
-				if (target == channelIndex.end())
-					return {};
-				if (sideChain)
-					return {RenderTarget::Kind::SideChain, target->second, destination, sideChainInput};
-				return {RenderTarget::Kind::Channel, target->second};
-			};
 			const auto formatOf = [&snapshot](const RenderTarget& target) -> ChannelFormat
 			{
 				if (target.kind == RenderTarget::Kind::Bus)
@@ -2728,12 +2734,15 @@ namespace gnubase::engine
 					for (const SideChainSource& source : modulator.sideChain)
 						if (const auto found = channelIndex.find(source.channel); found != channelIndex.end())
 							feeds[static_cast<size_t>(found->second)].push_back(self);
-			render.output = resolve(channel.output, channel.directRouting.sideChainInputs[0]);
+			render.output = resolveTarget(project, *snapshot, busIndex, channelIndex, render, channel.output,
+				channel.directRouting.sideChainInputs[0]);
 			for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
 			{
 				const ObjectId destination = slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1];
-				const RenderTarget target =
-					slot == 0 ? render.output : resolve(destination, channel.directRouting.sideChainInputs[slot]);
+				const RenderTarget target = slot == 0
+					? render.output
+					: resolveTarget(project, *snapshot, busIndex, channelIndex, render, destination,
+						  channel.directRouting.sideChainInputs[slot]);
 				if (target.kind == RenderTarget::Kind::None)
 					continue;
 				follow(target);

@@ -672,8 +672,10 @@ namespace gnubase::engine
 		// 0, or none: the whole input. singleInputChannel says whether it applies.
 		std::optional<int> inputChannel = std::nullopt;
 		// Audio tracks: the control room's channel whose device ports they record instead of an input bus's, or
-		// none, which is input's (reference manual p. 522).
-		ControlRoomInput controlRoomInput;
+		// none, which is input's (reference manual p. 522). The initializer lets Channel{...} leave it out without
+		// GCC's and Clang's -Wmissing-field-initializers, like the members below with default values.
+		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
+		ControlRoomInput controlRoomInput = {};
 		// MIDI channels: the MIDI volume (CC 7) and pan (CC 10, 64 is the center) sent to the instrument, 0 to 127;
 		// none sends nothing, which leaves the instrument's own.
 		std::optional<int> midiVolume = std::nullopt;
