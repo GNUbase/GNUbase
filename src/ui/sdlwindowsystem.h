@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "platform/minimizednotice.h"
 #include "ui/windowsystem.h"
 
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -20,6 +24,7 @@ union SDL_Event;
 
 namespace gnubase::ui
 {
+	class DisplayWatch;
 	class SdlTextInput;
 
 	// The WindowSystem of the app: SDL3's video subsystem, started while the object lives. Like SDL's video, only
@@ -78,6 +83,16 @@ namespace gnubase::ui
 		void onWaiting(std::function<void()> handler) override { m_onWaiting = std::move(handler); }
 		std::optional<WindowEvent> nextEvent(std::optional<std::chrono::milliseconds> timeout) override;
 		void wake() override;
+		// The display server is gone: the next event is DisplayLost, once, and no others but Wake follow, as nothing
+		// asks SDL for events any more. From any thread; on Linux the watch of the server's connection
+		// (ui/displaywatch.h) calls it.
+		void displayLost();
+		bool isDisplayLost() const { return m_displayLost; }
+		// On Linux, runs rescue on a thread of its own if the windows still exist this long after the display server
+		// went away: the UI thread may wait for the server forever in the graphics driver, and with X11 it stops at its
+		// next call of Xlib, which would end the process instead. rescue must end the process. Call it once a window is
+		// open. Elsewhere it does nothing.
+		void rescueFromLostDisplay(std::chrono::milliseconds grace, std::function<void()> rescue);
 		// For the timers that run in the OS's own event loops: runs onWaiting's handler if nextEvent waits.
 		void waitInside();
 
@@ -111,6 +126,16 @@ namespace gnubase::ui
 		};
 
 		std::optional<WindowEvent> translate(SDL_Event& event);
+#ifdef __linux__
+		// Watches the connection to the display server that SDL's windows use, from the first window on.
+		void watchDisplay(SDL_Window* window);
+#endif
+		std::atomic<bool> m_displayLost = false;
+		bool m_displayLostTold = false; // nextEvent has returned DisplayLost
+#ifdef __linux__
+		std::unique_ptr<DisplayWatch> m_displayWatch; // or null, as with the offscreen driver; it calls displayLost
+		std::atomic<bool> m_watchingDisplay = false;  // m_displayWatch is there, for other threads
+#endif
 
 		// A window of the layer of the plugin editors' frames, which follows the active application and GNUbase being
 		// minimized (#69), and what the layer did with it.
@@ -165,5 +190,8 @@ namespace gnubase::ui
 		bool m_waitingForEvent = false;        // SDL waits for an event now, for nextEvent
 		bool m_waitedInside = false;           // m_onWaiting ran since nextEvent last returned
 		std::shared_ptr<void> m_trackingTimer; // calls waitInside while AppKit tracks a menu or a window (macOS)
+#ifdef __APPLE__
+		platform::MinimizedNotice m_minimizedNotice; // for the plugin hosts, which hide their frames with the windows
+#endif
 	};
 }

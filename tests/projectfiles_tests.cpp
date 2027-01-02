@@ -30,6 +30,7 @@
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -37,6 +38,7 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -2528,9 +2530,11 @@ TEST_CASE("closing the main window or quitting through the OS asks before unsave
 	}
 }
 
-TEST_CASE("a signal quits without the unsaved changes question, after auto saving the unsaved changes", "[ui]")
+TEST_CASE("a signal or a lost display server quits without the unsaved changes question, after auto saving the "
+		  "unsaved changes",
+	"[ui]")
 {
-	const int signal = GENERATE(SIGINT, SIGTERM);
+	const int signal = GENERATE(SIGINT, SIGTERM, 0); // 0: the display server is gone (#3408)
 	test::UiApp app({900, 640});
 	app.appUi().showProject();
 	const test::TempDir dir;
@@ -2541,7 +2545,18 @@ TEST_CASE("a signal quits without the unsaved changes question, after auto savin
 	app.call("track.add", {{"type", "audio"}, {"name", "Unsaved"}});
 	REQUIRE(app.call("project.revision").at("modified").get<bool>());
 
-	REQUIRE(std::raise(signal) == 0);
+	if (signal != 0)
+	{
+		REQUIRE(std::raise(signal) == 0);
+	}
+	else
+	{
+		// SDL's own quit request, as from its Wayland driver then, asks no question either.
+		app.appUi().windows().displayLost();
+		SDL_Event request{};
+		request.type = SDL_EVENT_QUIT;
+		REQUIRE(SDL_PushEvent(&request));
+	}
 	bool asked = false;
 	REQUIRE(app.waitUntil(
 		[&app, &asked]
@@ -3889,7 +3904,10 @@ TEST_CASE("Hub Settings adds, removes and moves user locations, and the start sc
 	const auto locations = [&rows]
 	{
 		std::vector<std::string> found = rows();
-		found.erase(found.begin(), found.begin() + 2); // the two fixed lists: Project Templates, Recent Projects
+		// Without the two fixed lists, Project Templates and Recent Projects; none are there until the dialog shows
+		// them.
+		found.erase(
+			found.begin(), std::next(found.begin(), static_cast<std::ptrdiff_t>(std::min<size_t>(found.size(), 2))));
 		return found;
 	};
 	const auto rightClick = [&app](const std::string& selector)

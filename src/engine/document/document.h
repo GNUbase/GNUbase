@@ -706,6 +706,8 @@ namespace gnubase::engine
 		DirectRouting directRouting = {};
 		// The loaded instrument stays in the document while its live source is inactive.
 		bool instrumentActive = true;
+		// An external instrument's returns are silent, while its hardware still gets the MIDI (#1867).
+		bool instrumentBypass = false;
 	};
 
 	// A reported plugin parameter's value and whether the plugin itself or the host set it, as an inactive A/B bank
@@ -1823,6 +1825,10 @@ namespace gnubase::engine
 		// Audio tracks: the extension that each of their events has (#185). Initialized like picture.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see picture
 		TrackExtension extension = {};
+		// Audio tracks: the folder that recordings of the track go into (#3373, reference manual p. 343), relative to
+		// the project's folder while it is inside that, or empty for the project's. Initialized like picture.
+		// NOLINTNEXTLINE(readability-redundant-member-init): see picture
+		std::string recordFolder = {};
 	};
 
 	// Whether tracks of a type have versions: audio, instrument and MIDI tracks.
@@ -3080,6 +3086,10 @@ namespace gnubase::engine
 		SnapSettings snap;
 		// The nudge grid (#2206): the snap grid the nudge commands use, a setting of its own, not part of undo.
 		NudgeSettings nudge;
+		// Visible Tempo Lower and Upper Limit (reference manual pp. 162-163): the tempos in BPM that the tempo curve
+		// shows, each none for one that follows the tempo events. A display choice, not part of undo.
+		std::optional<double> tempoLowerLimit;
+		std::optional<double> tempoUpperLimit;
 		// The color last given to events or parts, for editing.autoTrackColor's lastApplied: not part of undo or the
 		// file, and kept when another project is opened or a new one made (reference manual p. 1621).
 		std::string lastAppliedColor;
@@ -3464,14 +3474,16 @@ namespace gnubase::engine
 				a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
 				a.midiInput, a.latencyCompensation, a.delay, a.mute, a.solo, a.soloDefeat, a.listen, a.slots,
 				a.preFaderSlots, a.notes, a.sections, a.sends, a.cueSends, a.cueSendsBypass, a.directRouting,
-				a.instrumentActive, a.instrumentSideChain, a.instrumentSideChainEnabled, a.instrumentOutput) ==
+				a.instrumentActive, a.instrumentBypass, a.instrumentSideChain, a.instrumentSideChainEnabled,
+				a.instrumentOutput) ==
 			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner, b.panLeft,
 				b.panRight, b.panBypass, b.inputChannel, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel,
 				b.device, b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
 				b.instrumentParameters, b.sample, b.settingsB, b.otherParameters, b.pads, b.monitor, b.recordEnable,
 				b.midiInput, b.latencyCompensation, b.delay, b.mute, b.solo, b.soloDefeat, b.listen, b.slots,
 				b.preFaderSlots, b.notes, b.sections, b.sends, b.cueSends, b.cueSendsBypass, b.directRouting,
-				b.instrumentActive, b.instrumentSideChain, b.instrumentSideChainEnabled, b.instrumentOutput);
+				b.instrumentActive, b.instrumentBypass, b.instrumentSideChain, b.instrumentSideChainEnabled,
+				b.instrumentOutput);
 	}
 
 	inline bool operator==(const Slot& a, const Slot& b)
@@ -3827,12 +3839,12 @@ namespace gnubase::engine
 				   a.autoFades, a.timeFormat, a.enabled, a.picture, a.timeOffset, a.timeOffsetOn, a.frozen, a.drumMap,
 				   a.articulationMap, a.nameList, a.pitchbendGrid, a.versions, a.activeVersion, a.lock,
 				   a.showClickPatterns, a.quickControls, a.quickControlTracks, a.patternEvents, a.writeAutomation,
-				   a.trimAutomation, a.mute, a.solo, a.dynamicsMapping, a.extension) ==
+				   a.trimAutomation, a.mute, a.solo, a.dynamicsMapping, a.extension, a.recordFolder) ==
 			std::tie(b.id, b.type, b.name, b.color, b.timeBase, b.parent, b.channel, b.children, b.groupEditing,
 				b.autoFades, b.timeFormat, b.enabled, b.picture, b.timeOffset, b.timeOffsetOn, b.frozen, b.drumMap,
 				b.articulationMap, b.nameList, b.pitchbendGrid, b.versions, b.activeVersion, b.lock,
 				b.showClickPatterns, b.quickControls, b.quickControlTracks, b.patternEvents, b.writeAutomation,
-				b.trimAutomation, b.mute, b.solo, b.dynamicsMapping, b.extension);
+				b.trimAutomation, b.mute, b.solo, b.dynamicsMapping, b.extension, b.recordFolder);
 	}
 	// Where an audio event plays, in the project's samples (fadeedits.cpp).
 	struct EventSpan

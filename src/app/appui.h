@@ -32,6 +32,7 @@
 #include "ui/modulatorspanel.h"
 #include "ui/onscreenkeyboard.h"
 #include "ui/pannerview.h"
+#include "ui/performancemonitor.h"
 #include "ui/pluginproblems.h"
 #include "ui/poolpanel.h"
 #include "ui/projectfiles.h"
@@ -236,6 +237,16 @@ namespace gnubase::app
 		// engine API.
 		void toggleHeadTracking();
 		ui::WindowId headTrackingWindow() const { return m_headTrackingWindow; }
+		// Opens the audio performance monitor (#3335, resources/ui/performance-monitor.rml,
+		// docs/features/performance.md) or closes it if it is open: the UI command window.performanceMonitor. Returns
+		// it, or null when it closed it. Throws std::runtime_error if the document can't be loaded.
+		ui::PerformanceMonitor* togglePerformanceMonitor();
+		// The performance monitor while its window is open, or null.
+		ui::PerformanceMonitor* performanceMonitor()
+		{
+			return m_shell.find(m_performanceMonitorWindow) != nullptr ? m_performanceMonitor.get() : nullptr;
+		}
+		ui::WindowId performanceMonitorWindow() const { return m_performanceMonitorWindow; }
 		// Shows a MIDI device's panels (#877, resources/ui/midi-device-panel.rml) in their window, which it opens or
 		// brings to the front.
 		void openDevicePanel(const std::string& device, const std::string& panel = std::string());
@@ -381,6 +392,7 @@ namespace gnubase::app
 		const ui::StringTable& strings() const { return m_strings; }
 
 		ui::Shell& shell() { return m_shell; }
+		ui::SdlWindowSystem& windows() { return m_windows; }
 		ui::Window& mainWindow() { return m_main; }
 		ui::RmlUi& rmlui() { return m_rmlui; }
 		scripting::Runtime& lua() { return m_lua; }
@@ -477,6 +489,10 @@ namespace gnubase::app
 		// On native Wayland, tells the engine which window the plugins' editors stay in front of: the one the user was
 		// in last (plugin.setEditorOwner).
 		void updateEditorOwner();
+		// 'Edit Solo'/'Record in MIDI Editors' Follow Focus (reference manual p. 1595): suspends the MIDI editors' Solo
+		// Editor and Record in Editor (editor.suspend) while the project window has the keyboard focus outside its
+		// lower zone and the in-place editors.
+		void updateEditorSuspension();
 		ui::Rect pluginEditorHeaderBounds(const ui::Rect& frame) const;
 		// The bounds the header's window needs for a menu that reaches bottom dp, from its bounds without one.
 		ui::Rect pluginEditorHeaderMenuBounds(const ui::Rect& normal, float bottom, int pixels) const;
@@ -802,6 +818,7 @@ namespace gnubase::app
 		void runProjectCommand(const std::string& id, ui::Window& window, Rml::Element* zone);
 		// Whether a project command can run where it was pressed: the focused key editor's selection enables Mute and
 		// Unmute for its notes (#2342), the event display's otherwise (EventDisplay::canRun).
+		ui::TempoEditor* tempoEditorIn(const ui::Window& window); // the tempo track editor if the window is its
 		bool projectCommandEnabled(const std::string& id, ui::Window& window, Rml::Element* zone);
 		void addSamplerKeys();
 		// Whether what the mouse drags in the window can be dropped on another window, by one of the drops below.
@@ -904,6 +921,8 @@ namespace gnubase::app
 		ui::WindowId m_mappingAssistantWindow = 0;
 		std::unique_ptr<ui::RemoteControlEditorWindow> m_remoteEditor;
 		ui::WindowId m_remoteControlEditorWindow = 0;
+		std::unique_ptr<ui::PerformanceMonitor> m_performanceMonitor;
+		ui::WindowId m_performanceMonitorWindow = 0;
 		std::unique_ptr<ui::VideoPlayer> m_videoPlayer;
 		ui::WindowId m_videoPlayerWindow = 0;
 		std::optional<ui::Subscription> m_videoSettingsChanged; // settings.changed of video.settings, while open
@@ -1115,7 +1134,10 @@ namespace gnubase::app
 		std::weak_ptr<ui::Mixer> m_lowerMixer;                    // the docking system owns it while it is there
 		bool m_syncSelection = true;                              // the user setting ui.syncSelection
 		bool m_trackSelectionFollowsEvents = false;               // ui.trackSelectionFollowsEvents
-		std::vector<ui::Subscription> m_selectionSettingsChanged; // settings.changed of the two
+		bool m_soloRecordFollowFocus = false;                     // editing.soloRecordFollowFocus
+		bool m_editorsSuspended = false;                          // what editor.suspend was told last
+		ui::WindowId m_focusedWindow = 0;                         // the app's window that has or had the focus last
+		std::vector<ui::Subscription> m_selectionSettingsChanged; // settings.changed of the three
 		// The track selection the mixers took last; nothing before the first, after the setting changed and after
 		// tracks were selected, also the same ones again: a mixer may show a bus instead.
 		std::optional<std::vector<uint64_t>> m_syncedTracks;
