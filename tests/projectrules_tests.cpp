@@ -1215,8 +1215,9 @@ TEST_CASE("Folder folds the folders the rules find, and Read and Write switch a 
 		run(f.client, "automationLane.set", {{"lane", volume}, {"read", false}});
 		run(f.client, "automationLane.set", {{"lane", pan}, {"read", false}});
 		run(f.client, "project.applyRules",
-			{{"rules", rules({filter("name", "equal", "Vocals")}, "transform",
-				{action("trackOperation", "write", "on"), action("trackOperation", "read", "off")})}});
+			{{"rules",
+				rules({filter("name", "equal", "Vocals")}, "transform",
+					{action("trackOperation", "write", "on"), action("trackOperation", "read", "off")})}});
 		CHECK(writes());
 		CHECK_FALSE(laneJson(volume).at("read").get<bool>());
 		CHECK_FALSE(laneJson(pan).at("read").get<bool>());

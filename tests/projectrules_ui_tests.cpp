@@ -166,7 +166,7 @@ TEST_CASE("Project > Project Rule Editor selects, changes and deletes parts", "[
 	// A property line has the two property conditions only, and starts at Property is Set.
 	CHECK(test::selectedOption(f.app, "#rule-editor-filter-2-condition") == "Property is Set");
 	f.chooseValue("#rule-editor-filter-2-p1", "isSelected");
-	f.click("#rule-editor-insert-action");          // position, add
+	f.click("#rule-editor-insert-action"); // position, add
 	f.write("#rule-editor-action-1-p1", "480");
 	f.apply();
 	CHECK(f.app.waitUntil([&] { return f.part(f.parts[1]).at("position") == (4 * g_quarter) + g_quarter; }));

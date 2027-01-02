@@ -521,7 +521,7 @@ TEST_CASE("rules as JSON: every factory preset round-trips, and wrong rules are 
 	refused(rules({}, "transform", {action("mainValue", "moveToCursor")}), "position only");
 	// The property target tests whether a named property is set (reference manual pp. 1411, 1415).
 	refused(rules({filter("property", "equal", "isSelected")}, "transform"), "set or not set");
-	refused(rules({filter("property", "propertyIsSet", "isPlaying")}, "transform"), "isPlaying must be a property");
+	refused(rules({filter("property", "propertyIsSet", "isPlaying")}, "transform"), "property isPlaying is unknown");
 	refused(rules({filter("property", "propertyIsSet", 1)}, "transform"), "must be a property");
 	refused(rules({}, "transform", {action("property", "add", "isMuted")}), "filter only");
 	refused(rules({}, "shuffle"), "rules.function must be one of");
@@ -671,8 +671,8 @@ TEST_CASE("the MIDI rule commands' descriptions name the property a property lin
 	{
 		INFO(name);
 		const std::string text = description(name);
-		for (const char* word : {"propertyIsSet", "propertyIsNotSet", "isMuted", "isQuantized", "hasArticulation",
-				 "hasExpression"})
+		for (const char* word :
+			{"propertyIsSet", "propertyIsNotSet", "isMuted", "isQuantized", "hasArticulation", "hasExpression"})
 		{
 			CAPTURE(word);
 			CHECK(text.find(word) != std::string::npos);
@@ -1133,13 +1133,14 @@ TEST_CASE("midi.applyRules finds the properties of a part's events", "[integrati
 	{
 		// The first note starts on the grid, and the grid moves the second one from 1230 on to 1440: a quarter note
 		// is 480 ticks.
+		run(f.client, "midi.applyRules", {{"parts", Json::array({f.part})}, {"rules", rules({}, "delete")}});
 		const std::vector<ObjectId> two = f.add({{0, 120, 60, 100}, {1230, 120, 64, 100}});
 		run(f.client, "quantize.apply", {{"parts", Json::array({f.part})}, {"settings", {{"grid", "1/4"}}}});
 		const auto found = [&f](const char* condition)
 		{
 			return run(f.client, "midi.findByRules",
-					   {{"parts", Json::array({f.part})},
-						   {"rules", rules({filter("property", condition, "isQuantized")}, "select")}})
+				{{"parts", Json::array({f.part})},
+					{"rules", rules({filter("property", condition, "isQuantized")}, "select")}})
 				.at("notes");
 		};
 		CHECK(found("propertyIsSet") == Json::array({two[1]}));
@@ -1153,31 +1154,25 @@ TEST_CASE("midi.applyRules finds the properties of a part's events", "[integrati
 
 	SECTION("a note's articulation and its note expression are properties of their own")
 	{
+		run(f.client, "midi.applyRules", {{"parts", Json::array({f.part})}, {"rules", rules({}, "delete")}});
 		const Json added = run(f.client, "note.add",
 			{{"part", f.part},
 				{"notes",
-					Json::array(
-						{{{"position", 0}, {"length", 120 * g_tick}, {"pitch", 60}, {"velocity", 100 / 127.0}},
-							{{"position", 240 * g_tick},
-								{"length", 120 * g_tick},
-								{"pitch", 64},
-								{"velocity", 100 / 127.0},
-								{"articulations", Json::array({"Pizzicato"})}},
-							{{"position", 480 * g_tick},
-								{"length", 120 * g_tick},
-								{"pitch", 67},
-								{"velocity", 100 / 127.0},
-								{"expressions",
-									Json::array({{{"type", "volume"}, {"position", 120}, {"value", 0.5}}})}}})}})
-						.at("notes");
+					Json::array({{{"position", 0}, {"length", 120 * g_tick}, {"pitch", 60}, {"velocity", 100 / 127.0}},
+						{{"position", 240 * g_tick}, {"length", 120 * g_tick}, {"pitch", 64}, {"velocity", 100 / 127.0},
+							{"articulations", Json::array({"Pizzicato"})}},
+						{{"position", 480 * g_tick}, {"length", 120 * g_tick}, {"pitch", 67}, {"velocity", 100 / 127.0},
+							{"expressions",
+								Json::array({{{"type", "volume"}, {"position", 120}, {"value", 0.5}}})}}})}})
+							   .at("notes");
 		const ObjectId plain = added.at(0).at("id").get<ObjectId>();
 		const ObjectId articulated = added.at(1).at("id").get<ObjectId>();
 		const ObjectId expressed = added.at(2).at("id").get<ObjectId>();
 		const auto found = [&f](const char* property, const char* condition)
 		{
 			return run(f.client, "midi.findByRules",
-					   {{"parts", Json::array({f.part})},
-						   {"rules", rules({filter("property", condition, property)}, "select")}})
+				{{"parts", Json::array({f.part})},
+					{"rules", rules({filter("property", condition, property)}, "select")}})
 				.at("notes");
 		};
 		// One property each, and the note that has neither has both of them not set.
@@ -1192,6 +1187,7 @@ TEST_CASE("midi.applyRules finds the properties of a part's events", "[integrati
 
 	SECTION("quantizing moves a controller with its note, which marks it")
 	{
+		run(f.client, "midi.applyRules", {{"parts", Json::array({f.part})}, {"rules", rules({}, "delete")}});
 		f.add({{1230, 120, 64, 100}});
 		run(f.client, "controller.add",
 			{{"part", f.part},
