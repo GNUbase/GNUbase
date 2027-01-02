@@ -2,6 +2,7 @@
 add_library(gnubase-testutils STATIC
 	testutils/cocoaview.h
 	testutils/commandholds.h
+	testutils/cprfile.cpp testutils/cprfile.h
 	testutils/fakeui.cpp testutils/fakeui.h
 	testutils/goldenimage.cpp testutils/goldenimage.h
 	testutils/heldcuethread.cpp testutils/heldcuethread.h
@@ -101,6 +102,8 @@ add_executable(gnubase-tests
 	controlroom_ui_tests.cpp
 	converttracks_ui_tests.cpp
 	coverage_tests.cpp
+	cpr_tests.cpp
+	cprimport_tests.cpp
 	cuemixes_tests.cpp
 	dawproject_expression_tests.cpp
 	dawproject_tests.cpp

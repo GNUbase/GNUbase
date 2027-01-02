@@ -345,6 +345,7 @@ add_library(gnubase-engine STATIC
 	automationstamp.h
 	clock.cpp clock.h
 	controllerautomation.h
+	cpr/cpr.cpp cpr/cpr.h
 	dawproject/dawproject.cpp dawproject/dawproject.h
 	dawproject/noteexpressions.cpp dawproject/noteexpressions.h
 	document/aafcommands.cpp
@@ -361,6 +362,8 @@ add_library(gnubase-engine STATIC
 	document/channelsettings.cpp document/channelsettings.h
 	document/chordpads.cpp document/chordpads.h
 	document/chordtrack.cpp document/chordtrack.h
+	document/cprcommands.cpp
+	document/cprconvert.cpp document/cprconvert.h
 	document/clipframes.cpp document/clipframes.h
 	document/document.cpp document/document.h
 	document/drumtrack.cpp document/drumtrack.h

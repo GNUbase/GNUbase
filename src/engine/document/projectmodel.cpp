@@ -6099,6 +6099,7 @@ namespace gnubase::engine
 			{"automation.release", "Punch out automation write"},
 			{"automation.freezeTrim", "Freeze trim automation"},
 			{"midiFile.import", "Import MIDI file"},
+			{"cprFile.import", "Import project file"},
 			{"audioFile.import", "Import audio files"},
 			{"recording.add", "Record"},
 			{"clip.set", "Change clip"},
@@ -10724,6 +10725,7 @@ namespace gnubase::engine
 		metronome::registerMetronomeCommands(*this, engine);
 		midi::registerControllerLaneCommands(*this, engine);
 		registerMidiFileCommands(engine);
+		registerCprCommands(engine);
 		registerAudioFileCommands(engine, jobs);
 		registerRecordingCommands(engine, jobs);
 		registerSelectionCommands(engine);
