@@ -652,7 +652,8 @@ namespace gnubase::engine
 		std::optional<int> midiPan = std::nullopt;
 		// MIDI channels: the program (0 to 127) and bank (0 to 16383) sent to the instrument, none: nothing, and the
 		// installed MIDI device (user setting midi.devices) whose patches choose them, by name, or empty
-		// (docs/features/midi-devices.md).
+		// (docs/features/midi-devices.md). A channel that plays an external instrument has a program and bank too,
+		// for the instrument's own MIDI device.
 		std::optional<int> program = std::nullopt;
 		std::optional<int> bank = std::nullopt;
 		// MIDI channels: the MIDI channel (0 to 15) that the program, bank, MIDI volume and pan go out on, or none:

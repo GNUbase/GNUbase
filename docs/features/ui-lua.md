@@ -18,15 +18,18 @@ Lua reaches the engine only through the engine API, like every other client.
   properties.
 - **The engine.** `gnubase.<area>.<name>` sends a command and waits for its result, so a long command, such as a
   render, holds the UI until it is done. `gnubase.on` handlers get the engine's events in each step of the shell, and
-  those that arrived meanwhile before a command returns; a handler that fails is logged. `gnubase.later(function)`
-  runs a function in the next step of the shell, after the events that are waiting now are taken, so that a document
-  writes what an event changed once the handler and its event are over: RmlUi sets the focus after a focus event's
-  handlers have run (`Context::OnFocusChange`), and a document that replaced the element that click focused inside one
-  of them leaves the focus on an element that is no longer there, which the next click reads. The articulation map
-  setup writes its rows that way (`resources/ui/articulation-maps.rml`), and a script that doesn't run in the UI,
-  which runs the functions, gets an error from `gnubase.later` instead of a function that would never run. So a
-  command that a control
-  sends from its `onchange` may rebuild the document with that control in it: the fork of RmlUi keeps elements whose
+  those that arrived meanwhile before a command or a function such as `gnubase.ui.translate` returns; a handler that
+  fails is logged. Within a handler they wait until it is done: each event's handlers run to their end before those of
+  the next event, so a handler never overwrites what a newer event showed. A step hands out the events that were there
+  when it began, and the next one follows at once for the others: a handler whose own command causes its event again
+  runs once a step, and the windows go on drawing. `gnubase.later(function)` runs a function in the next step of the
+  shell, after the events that are waiting now are taken, so that a document writes what an event changed once the
+  handler and its event are over: RmlUi sets the focus after a focus event's handlers have run
+  (`Context::OnFocusChange`), and a document that replaced the element that click focused inside one of them leaves the
+  focus on an element that is no longer there, which the next click reads. The articulation map setup writes its rows
+  that way (`resources/ui/articulation-maps.rml`), and a script that doesn't run in the UI, which runs the functions,
+  gets an error from `gnubase.later` instead of a function that would never run. So a command that a control sends from
+  its `onchange` may rebuild the document with that control in it: the fork of RmlUi keeps elements whose
   parent's `inner_rml` is replaced during an event until the next update. `RemoveChild` destroys the element at once,
   so a handler has to replace `inner_rml` to remove the control whose event it handles. The one exception is a
   drop-down (`<select>`), which a handler of its change event may also remove with `RemoveChild` when the event comes

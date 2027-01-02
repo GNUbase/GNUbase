@@ -30,7 +30,8 @@ scripts plug into. The code is `src/app/appscripts.cpp` (`app::AppUi`), the cons
   runs share its time. With the windows hidden, e.g. in tests, it stops without asking (`AppUi::keepScriptsRunningWith`
   answers in tests). Lua that a script leaves behind and that runs later outside a run has no time limit: `gnubase.on`
   handlers, which the UI calls from its steps, and `rmlui` event listeners. `while true do end` in one of them freezes
-  the UI.
+  the UI. A `gnubase.on` handler whose own command causes its event again, such as one that answers `track.changed` by
+  changing the track, doesn't: it goes on in every step, between which the UI draws and takes input.
 - **One undo step.** Whatever a script changes is one undo step named after the script, also when it fails halfway:
   before it runs, the UI notes the id of the last done step (`history.get`), and afterwards `history.join` joins the
   done steps after it ([edit-history.md](edit-history.md)). Changes that end where they started leave no step. Ids grow

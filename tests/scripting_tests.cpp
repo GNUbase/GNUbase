@@ -22,7 +22,8 @@ using gnubase::scripting::Trust;
 
 namespace
 {
-	// fake.echo returns its parameters; fake.emit announces fake.changed with its parameters.
+	// fake.echo returns its parameters; fake.emit announces fake.changed with its parameters, and fake.other an event
+	// of its own name.
 	void registerTestCommands(Engine& engine)
 	{
 		const Json anything = Json{{"type", "object"}};
@@ -32,6 +33,12 @@ namespace
 			[](CommandContext& context)
 			{
 				context.emit("fake.changed", context.parameters());
+				return Json::object();
+			});
+		engine.registerCommand({"fake.other", 1, "Announces fake.other.", anything, Json::object(), false},
+			[](CommandContext& context)
+			{
+				context.emit("fake.other", Json::object());
 				return Json::object();
 			});
 	}
@@ -399,6 +406,119 @@ TEST_CASE("gnubase.later runs what a script puts off, in their order, once the U
 	ran = false;
 	CHECK_FALSE(lua.runLater(&ran).has_value());
 	CHECK(!ran); // nothing left
+}
+
+TEST_CASE("an event waits until the handlers of the one before it are done", "[unit]")
+{
+	// A handler that calls a command or a function in its middle, as documents do for a text, goes on with what its
+	// event said: a newer event handled meanwhile would be overwritten with that, for good.
+	Engine engine;
+	registerTestCommands(engine);
+	std::ostringstream output;
+	Runtime lua(engine, Trust::Trusted, output);
+	lua.addFunction("fake.text", [](const Json& parameters) { return parameters; });
+	run(lua, R"(
+		steps, shown, second = {}, nil, {}
+		function first(event)
+			local value = event.data.value
+			steps[#steps + 1] = "begin " .. value
+			gnubase.fake.echo{value = value}
+			shown = gnubase.fake.text{value = value}.value
+			steps[#steps + 1] = "end " .. value
+		end
+		gnubase.on("fake.changed", first)
+		gnubase.on("fake.changed", function(event) second[#second + 1] = event.data.value end)
+	)");
+	REQUIRE(gnubase::engine::Client(engine).call("fake.emit", {{"value", 1}}).ok());
+	REQUIRE(gnubase::engine::Client(engine).call("fake.emit", {{"value", 2}}).ok());
+	bool handled = false;
+	CHECK_FALSE(lua.dispatchEvents(&handled).has_value());
+	CHECK(handled);
+	run(lua, R"(
+		assert(table.concat(steps, ", ") == "begin 1, end 1, begin 2, end 2", table.concat(steps, ", "))
+		assert(shown == 2, shown)
+		assert(table.concat(second, ", ") == "1, 2", table.concat(second, ", "))
+		gnubase.off("fake.changed", first)
+		gnubase.events()
+	)");
+
+	// So do the events of a command that the handler sends, which it can wait for all the same. The handlers get them
+	// with the script's next command.
+	run(lua, R"(
+		local seen = {}
+		second = {}
+		local function sends(event)
+			seen[#seen + 1] = event.data.value
+			if event.data.value == 1 then
+				gnubase.fake.emit{value = 2}
+				assert(gnubase.waitFor("fake.changed", 0).data.value == 1)
+				assert(gnubase.waitFor("fake.changed", 0).data.value == 2)
+				assert(#seen == 1)
+			end
+		end
+		gnubase.on("fake.changed", sends)
+		gnubase.fake.emit{value = 1}
+		assert(table.concat(seen, ", ") == "1", table.concat(seen, ", "))
+		gnubase.fake.echo{}
+		assert(table.concat(seen, ", ") == "1, 2", table.concat(seen, ", "))
+		assert(table.concat(second, ", ") == "1, 2", table.concat(second, ", "))
+		gnubase.off("fake.changed", sends)
+	)");
+
+	// A handler that fails keeps none of the later events from theirs.
+	run(lua, R"(
+		second = {}
+		gnubase.on("fake.changed", function(event) if event.data.value == 1 then error("broken handler") end end)
+	)");
+	REQUIRE(gnubase::engine::Client(engine).call("fake.emit", {{"value", 1}}).ok());
+	REQUIRE(gnubase::engine::Client(engine).call("fake.emit", {{"value", 2}}).ok());
+	CHECK_THAT(lua.dispatchEvents().value_or(""), ContainsSubstring("broken handler"));
+	CHECK_FALSE(lua.dispatchEvents().has_value());
+	run(lua, R"(assert(table.concat(second, ", ") == "1, 2", table.concat(second, ", ")))");
+}
+
+TEST_CASE("a handler whose own command causes its event again ends neither a step nor a command", "[unit]")
+{
+	Engine engine;
+	registerTestCommands(engine);
+	std::ostringstream output;
+	Runtime lua(engine, Trust::Trusted, output);
+	run(lua, R"(
+		count = 0
+		again = function(event)
+			count = count + 1
+			assert(count < 1000, "the handler is called for good")
+			gnubase.fake.emit{}
+		end
+		gnubase.on("fake.changed", again)
+	)");
+	CHECK(!lua.eventsLeft());
+	REQUIRE(gnubase::engine::Client(engine).call("fake.emit", Json::object()).ok());
+	CHECK(lua.eventsLeft());
+	// Each step returns after the event that was there, and the next one goes on with the one it caused.
+	for (int step = 1; step <= 3; ++step)
+	{
+		CHECK_FALSE(lua.dispatchEvents().has_value());
+		CHECK(lua.eventsLeft());
+		run(lua, "assert(count == " + std::to_string(step) + ", count)");
+	}
+	// So does each command that a script sends, and a wait goes on with them until its time is up or its event came.
+	run(lua, R"(
+		gnubase.fake.echo{}
+		assert(count == 4, count)
+		local sent = false
+		gnubase.on("fake.changed", function()
+			if count == 10 and not sent then
+				sent = true
+				gnubase.fake.other{}
+			end
+		end)
+		assert(gnubase.waitFor("fake.other", 60), "no fake.other")
+		assert(count == 10, count)
+		gnubase.off("fake.changed", again)
+		gnubase.fake.echo{}
+	)");
+	CHECK(!lua.eventsLeft());
 }
 
 TEST_CASE("a run inside a run leaves the test cases to the outermost one", "[unit]")

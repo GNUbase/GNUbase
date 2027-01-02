@@ -32,7 +32,10 @@ namespace gnubase::scripting
 	// - gnubase.<area>.<name>(parameters): every engine command, e.g. gnubase.track.add{type = "audio"} for
 	//   track.add. Returns the result as a table, or raises an error with the reason.
 	// - gnubase.on(name, handler): calls handler(event) for every event with that name ("*" for all) while the
-	//   script runs commands or waits. An event is a table with name, data and request.
+	//   script runs commands or waits. An event is a table with name, data and request. The handlers get the events
+	//   one after the other: one that arrives while a handler runs, also during a command or a wait of its own, has
+	//   its turn once the handlers of the event before it are done, in the script's next command or wait, or the UI's
+	//   next step. So a handler whose own command causes its event again holds up neither of them for good.
 	// - gnubase.off(name, handler): unsubscribes a handler gnubase.on registered for that name.
 	// - gnubase.waitFor(name, seconds): takes the next event with that name, waiting up to seconds (default 10);
 	//   nil on timeout.
@@ -93,6 +96,7 @@ namespace gnubase::scripting
 		// Takes the events that arrived and calls their gnubase.on handlers, for a runtime whose code doesn't run
 		// commands or wait, such as the UI's (app/appui.h). Returns a handler's error, if one fails. handled, if
 		// given, tells whether a handler ran, also one that failed, e.g. so that the UI draws what it changed.
+		// Events that arrive meanwhile, such as those of the handlers' own commands, wait for the next call.
 		std::optional<std::string> dispatchEvents(bool* handled = nullptr);
 
 		// Runs the functions that gnubase.later queued since the last call, in the order they came, for a runtime
@@ -104,6 +108,9 @@ namespace gnubase::scripting
 		// runLater). A script of a runtime without them gets an error from gnubase.later, which would otherwise
 		// queue a function that never runs.
 		void setRunsLater(bool runs) { m_runsLater = runs; }
+
+		// Whether events arrived whose handlers dispatchEvents has yet to call, so that the UI steps again for them.
+		bool eventsLeft();
 
 		// The Lua state, for libraries that add to it, such as RmlUi's Lua plugin.
 		lua_State* state() { return m_state.get(); }
@@ -139,13 +146,19 @@ namespace gnubase::scripting
 		void openLibraries(Trust trust);
 		void bindCommands(const engine::Engine& engine);
 		void loadTestFramework();
+		// Takes the events that arrived and calls their handlers, unless a handler runs: then they wait for it. Those
+		// that arrive while the handlers run stay for the next call.
 		void takeEvents(lua_State* state);
+		void collectEvents();
+		void arrived(const engine::Event& event);
 
 		engine::Client m_client;
 		std::ostream& m_output;
 		std::deque<engine::Event> m_events;                 // arrived, not taken yet
 		std::vector<int> m_later;                           // registry refs of the functions gnubase.later queued
 		bool m_runsLater = false;                           // something runs them, which the UI's steps do
+		std::deque<engine::Event> m_undispatched;           // arrived, their gnubase.on handlers not called yet
+		bool m_dispatching = false;                         // gnubase.on handlers run
 		bool m_handledEvents = false;                       // a gnubase.on handler ran in dispatchEvents
 		std::vector<std::unique_ptr<Function>> m_functions; // added with addFunction; Lua holds pointers to them
 		std::map<std::string, engine::Json> m_parameters;   // the commands' parameter schemas, by name
