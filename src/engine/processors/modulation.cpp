@@ -1691,7 +1691,7 @@ namespace gnubase::engine::processors::modulation
 				bassPhase -= std::floor(bassPhase);
 				const double bassGain = 1.0 - (bassAmp * 0.5 * (1.0 - std::cos(2.0 * dsp::g_pi * bassPhase)));
 				const double wet = (low * bassGain * bassLevel) + (hornSample * hornGain);
-				audio[c][i] = static_cast<float>((dry * x) + (mix * wet * output));
+				audio[c][i] = static_cast<float>(((dry * x) + (mix * wet)) * output);
 			}
 		}
 	}
@@ -1881,7 +1881,7 @@ namespace gnubase::engine::processors::modulation
 				rollState = raw + ((rollState - raw) * alpha);
 				const double osc = m_jump[static_cast<size_t>(c)].next(rollState, jump);
 				const double x = audio[c][i];
-				audio[c][i] = static_cast<float>((x * (1.0 - mix)) + (mix * x * osc * output));
+				audio[c][i] = static_cast<float>(((x * (1.0 - mix)) + (mix * x * osc)) * output);
 			}
 		}
 	}
@@ -1912,6 +1912,12 @@ namespace gnubase::engine::processors::modulation
 			smoother.setTime(dsp::g_smoothingSeconds, sampleRate);
 		for (dsp::Smoothed& smoother : m_panSm)
 			smoother.setTime(dsp::g_smoothingSeconds, sampleRate);
+		for (detail::JumpSmoother& smoother : m_modeJump)
+			smoother.prepare(sampleRate);
+		for (detail::JumpSmoother& smoother : m_humanizeDetuneJump)
+			smoother.prepare(sampleRate);
+		for (detail::JumpSmoother& smoother : m_humanizeDelayJump)
+			smoother.prepare(sampleRate);
 		update();
 		reset();
 	}
@@ -1923,6 +1929,15 @@ namespace gnubase::engine::processors::modulation
 		for (detail::DelayLine& line : m_lines)
 			line.clear();
 		m_phase = {};
+		m_wasDirect = {};
+		for (detail::JumpSmoother& smoother : m_modeJump)
+			smoother.reset();
+		for (detail::JumpSmoother& smoother : m_humanizeDetuneJump)
+			smoother.reset();
+		for (detail::JumpSmoother& smoother : m_humanizeDelayJump)
+			smoother.reset();
+		m_detuneJumpPending = false;
+		m_delayJumpPending = false;
 		m_frame = 0;
 		m_fresh = true;
 		update();
@@ -1985,6 +2000,7 @@ namespace gnubase::engine::processors::modulation
 			break;
 		case StaticDetune:
 			m_staticDetune = dsp::clampParameter(value, 0.0, 1.0, true) != 0.0;
+			m_detuneJumpPending = true;
 			break;
 		case Mix:
 			m_mix = dsp::clampParameter(value, 0.0, 100.0);
@@ -2003,6 +2019,7 @@ namespace gnubase::engine::processors::modulation
 			break;
 		case StaticDelay:
 			m_staticDelay = dsp::clampParameter(value, 0.0, 1.0, true) != 0.0;
+			m_delayJumpPending = true;
 			break;
 		default:
 			return;
@@ -2051,11 +2068,16 @@ namespace gnubase::engine::processors::modulation
 			const double norm = m_normSm.next();
 			const double output = m_outputSm.next();
 			const double time = static_cast<double>(m_frame) / m_sampleRate;
+			const bool detuneJump = m_detuneJumpPending;
+			const bool delayJump = m_delayJumpPending;
+			m_detuneJumpPending = false;
+			m_delayJumpPending = false;
 			std::array<double, 4> delayA{};
 			std::array<double, 4> delayB{};
+			std::array<double, 4> baseDelays{};
 			std::array<double, 4> weightA{};
 			std::array<double, 4> weightB{};
-			std::array<bool, 4> direct{};
+			std::array<double, 4> directMix{};
 			std::array<double, 4> voiceGain{};
 			std::array<std::array<double, 2>, 4> panGain{};
 			for (int v = 0; v < 4; ++v)
@@ -2063,38 +2085,37 @@ namespace gnubase::engine::processors::modulation
 				const auto index = static_cast<size_t>(v);
 				voiceGain[index] = m_voiceSm[index].next();
 				double relativeDetune = m_detuneRelativeSm[index].next();
-				if (!m_staticDetune && humanizeDetune > 0.0)
-					relativeDetune +=
-						humanizeDetune * 0.5 * std::sin(2.0 * pi * ((0.17 * (v + 1) * time) + (0.13 * v)));
+				const double humanizeDetuneTarget = (!m_staticDetune && humanizeDetune > 0.0)
+					? humanizeDetune * 0.5 * std::sin(2.0 * pi * ((0.17 * (v + 1) * time) + (0.13 * v)))
+					: 0.0;
+				relativeDetune += m_humanizeDetuneJump[index].next(humanizeDetuneTarget, detuneJump);
 				relativeDetune = std::clamp(relativeDetune, -1.0, 1.0);
 				double relativeDelay = m_delayRelativeSm[index].next();
-				if (!m_staticDelay && humanizeDelay > 0.0)
-					relativeDelay *= std::max(
-						0.0, 1.0 + (humanizeDelay * 0.5 * std::sin(2.0 * pi * ((0.11 * (v + 1) * time) + (0.07 * v)))));
+				const double humanizeDelayTarget = (!m_staticDelay && humanizeDelay > 0.0)
+					? humanizeDelay * 0.5 * std::sin(2.0 * pi * ((0.11 * (v + 1) * time) + (0.07 * v)))
+					: 0.0;
+				const double humanizeShift = m_humanizeDelayJump[index].next(humanizeDelayTarget, delayJump);
+				relativeDelay *= std::max(0.0, 1.0 + humanizeShift);
 				const double delayMs = overallDelay * 40.0 * relativeDelay;
 				const double baseDelay = std::max(0.0, delayMs * 0.001 * m_sampleRate);
+				baseDelays[index] = baseDelay;
 				const double cents = detune * relativeDetune * 100.0;
 				const double ratio = std::exp2(cents / 1200.0);
-				if (std::abs(ratio - 1.0) < 1e-7)
+				const bool directMode = std::abs(ratio - 1.0) < 1e-7;
+				const bool switched = m_wasDirect[index] != directMode;
+				m_wasDirect[index] = directMode;
+				directMix[index] = m_modeJump[index].next(directMode ? 1.0 : 0.0, switched);
+				const double u = m_phase[index] - std::floor(m_phase[index]);
+				const double neg = u <= 0.0 ? 0.0 : 1.0 - u;
+				delayA[index] = baseDelay + (neg * window);
+				const double u2 = m_phase[index] + 0.5;
+				const double frac2 = u2 - std::floor(u2);
+				const double neg2 = frac2 <= 0.0 ? 0.0 : 1.0 - frac2;
+				delayB[index] = baseDelay + (neg2 * window);
+				weightA[index] = std::sin(pi * u);
+				weightB[index] = std::abs(std::cos(pi * u));
+				if (!directMode)
 				{
-					direct[index] = true;
-					delayA[index] = baseDelay;
-					delayB[index] = baseDelay;
-					weightA[index] = 1.0;
-					weightB[index] = 0.0;
-				}
-				else
-				{
-					direct[index] = false;
-					const double u = m_phase[index] - std::floor(m_phase[index]);
-					const double neg = u <= 0.0 ? 0.0 : 1.0 - u;
-					delayA[index] = baseDelay + (neg * window);
-					const double u2 = m_phase[index] + 0.5;
-					const double frac2 = u2 - std::floor(u2);
-					const double neg2 = frac2 <= 0.0 ? 0.0 : 1.0 - frac2;
-					delayB[index] = baseDelay + (neg2 * window);
-					weightA[index] = std::sin(pi * u);
-					weightB[index] = std::abs(std::cos(pi * u));
 					m_phase[index] += (ratio - 1.0) / window;
 					m_phase[index] -= std::floor(m_phase[index]);
 				}
@@ -2121,22 +2142,32 @@ namespace gnubase::engine::processors::modulation
 					if (voiceGain[index] <= 0.0)
 						continue;
 					double voice = 0.0;
-					if (direct[index])
+					if (directMix[index] >= 1.0)
 					{
-						voice = m_natural ? line.read(delayA[index]) : line.readLinear(delayA[index]);
+						voice = m_natural ? line.read(baseDelays[index]) : line.readLinear(baseDelays[index]);
 					}
 					else
 					{
 						const double first = m_natural ? line.read(delayA[index]) : line.readLinear(delayA[index]);
 						const double second = m_natural ? line.read(delayB[index]) : line.readLinear(delayB[index]);
-						voice = (weightA[index] * first) + (weightB[index] * second);
+						const double twoTap = (weightA[index] * first) + (weightB[index] * second);
+						if (directMix[index] <= 0.0)
+						{
+							voice = twoTap;
+						}
+						else
+						{
+							const double directSample =
+								m_natural ? line.read(baseDelays[index]) : line.readLinear(baseDelays[index]);
+							voice = (directMix[index] * directSample) + ((1.0 - directMix[index]) * twoTap);
+						}
 					}
 					wet += voice * voiceGain[index] * panGain[index][static_cast<size_t>(c)];
 				}
 				line.push(audio[c][i]);
 				wet *= norm;
 				const double x = audio[c][i];
-				audio[c][i] = static_cast<float>((x * (1.0 - mix)) + (mix * wet * output));
+				audio[c][i] = static_cast<float>(((x * (1.0 - mix)) + (mix * wet)) * output);
 			}
 			++m_frame;
 		}
@@ -2281,12 +2312,13 @@ namespace gnubase::engine::processors::modulation
 			return;
 		for (detail::DelayLine& line : m_lines)
 			line.clear();
-		for (std::array<double, 2>& state : m_svf)
+		for (dsp::BiquadState& state : m_state)
 			state = {};
 		m_lfo.reset();
 		for (detail::JumpSmoother& smoother : m_delayJump)
 			smoother.reset();
 		m_jumpPending = false;
+		m_frame = 0;
 		m_fresh = true;
 		update();
 		m_mixSm.finish();
@@ -2296,6 +2328,14 @@ namespace gnubase::engine::processors::modulation
 		m_outputSm.finish();
 		m_modulationSm.finish();
 		m_monoSm.finish();
+		const double tone = std::exp2(m_toneLogSm.value());
+		const double modulation = m_modulationSm.value();
+		const double lfo = detail::lfoValue(0, 0.0, 0.0, 1);
+		const double frequency = std::clamp(tone * std::exp2(modulation * lfo), 20.0, 0.15 * m_sampleRate);
+		const double q = 0.5 + (11.5 * m_sharpnessSm.value());
+		m_design.snap(designFilter(frequency, q));
+		m_designFrequency = frequency;
+		m_designQ = q;
 	}
 
 	void MetallicComb::setParameter(uint32_t id, double value) noexcept
@@ -2363,14 +2403,22 @@ namespace gnubase::engine::processors::modulation
 		m_tail.store(detail::tailFrames(feedback, longest), std::memory_order_relaxed);
 	}
 
+	std::array<dsp::Biquad, 1> MetallicComb::designFilter(double frequency, double q) const noexcept
+	{
+		return {dsp::Biquad::bandPass(m_sampleRate, frequency, q)};
+	}
+
 	void MetallicComb::process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept
 	{
 		if (m_length == 0 || audio == nullptr || channels <= 0)
 			return;
 		const int count = std::min(channels, 2);
+		const bool fresh = m_fresh;
 		m_fresh = m_fresh && begin == end;
 		for (uint32_t i = begin; i < end; ++i)
 		{
+			const uint64_t frame = m_frame + (i - begin);
+			const bool snap = fresh && frame == 0;
 			const double cycles = m_lfo.next(i);
 			const bool jump = m_lfo.jumped || m_jumpPending;
 			m_jumpPending = false;
@@ -2387,8 +2435,13 @@ namespace gnubase::engine::processors::modulation
 			const double frequency = std::clamp(sweptTone, 20.0, 0.15 * m_sampleRate);
 			const double rawFrames = std::clamp(m_sampleRate / frequency, 2.0, static_cast<double>(m_length - 3));
 			const double q = 0.5 + (11.5 * sharpness);
-			const double damping = 1.0 / q;
-			const double f = std::min(2.0 * std::sin(dsp::g_pi * frequency / m_sampleRate), 0.95);
+			if ((frequency != m_designFrequency || q != m_designQ) && (snap || frame % detail::g_designInterval == 0))
+			{
+				m_design.start(designFilter(frequency, q), snap ? 0.0 : static_cast<double>(detail::g_designInterval));
+				m_designFrequency = frequency;
+				m_designQ = q;
+			}
+			const std::array<dsp::Biquad, 1> coefficients = m_design.coefficients();
 			const double effectGain = std::sqrt(std::max(0.0, 1.0 - (feedback * feedback)));
 			std::array<double, 2> out{};
 			for (int c = 0; c < count; ++c)
@@ -2398,14 +2451,8 @@ namespace gnubase::engine::processors::modulation
 				const double frames = m_delayJump[index].next(rawFrames, jump);
 				detail::DelayLine& line = m_lines[index];
 				const double delayed = line.read(frames);
-				double& low = m_svf[index][0];
-				double& band = m_svf[index][1];
-				low += f * band;
-				const double high = delayed - low - (damping * band);
-				band += f * high;
-				low = dsp::flushDenormal(low);
-				band = dsp::flushDenormal(band);
-				const double passed = band * damping;
+				const double passed = m_state[index].process(coefficients[0], delayed);
+				m_state[index].flush();
 				const double comb = x + (feedback * passed);
 				line.push(static_cast<float>(dsp::flushDenormal(comb)));
 				const double wet = comb * effectGain;
@@ -2419,7 +2466,9 @@ namespace gnubase::engine::processors::modulation
 			}
 			for (int c = 0; c < count; ++c)
 				audio[c][i] = static_cast<float>(out[static_cast<size_t>(c)] * output);
+			m_design.advance();
 		}
+		m_frame += end - begin;
 	}
 
 	namespace

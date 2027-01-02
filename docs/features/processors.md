@@ -85,18 +85,23 @@ GNUbase's own processors, which run inside the engine (#114).
   and an LFO itself modulated by the envelope, with a Roll-off low pass, LFO Invert for the right channel, mix and
   output. Detuned voices add up to four delayed voices, each with a relative detune and delay, across the stereo
   spectrum with Spatial, a Natural (cubic) or linear pitch read, humanize modulation of detune and delay when not
-  static, mix and output. The frequency shifter shifts every frequency by Shift Hz with a windowed 127-tap Hilbert FIR,
-  Feedback and Mix between the delayed dry and shifted signal, and reports its 63 frames of latency. The metallic comb
-  feeds a band-passed delayed signal back into a delay tuned by Tone, with Sharpness as the band pass's width, Feedback,
-  a sine sweep or a tempo-synced modulation of the tone, Mono and mix. The steep low-pass cascades eight Butterworth
-  sections (16 poles, 96 dB/oct) with a gliding cutoff and an optional resampling stage that holds the input at twice
-  the cutoff, folding high frequencies into the pass band. Each has factory presets; the metallic comb is the only one
-  of them synced to the tempo. `tests/modulationeffects_tests.cpp` and `tests/filtereffects_tests.cpp` check their
-  behavior, switches and automation without clicks, presets, golden files, insertion, automation, saving with the
-  project and the same render with one and four processing threads; `tests/effects_tests.cpp` runs them in its reset,
-  determinism and block-size checks, and `tests/rtcheck_tests.cpp` checks their real-time behavior. The multi-effect
-  whose modules follow drawn modulation curves is not there yet; nor is MIDI triggering, as audio effects have no MIDI
-  input.
+  static, mix and output; the crossfade between the two fading taps and the direct read, and the humanize terms when
+  Static detune or Static delay switches, glide with `JumpSmoother`. The frequency shifter shifts every frequency by
+  Shift Hz with a windowed 127-tap Hilbert FIR, Feedback and Mix between the delayed dry and shifted signal, and reports
+  its 63 frames of latency. The metallic comb feeds a band-passed delayed signal back into a delay tuned by Tone, with
+  Sharpness as the band pass's width, Feedback, a sine sweep or a tempo-synced modulation of the tone, Mono and mix; the
+  band pass is a 0 dB-peak cookbook biquad whose coefficients glide with `DesignMorph` every 16 frames as the steep
+  low-pass's do, so the feedback loop stays stable at every Tone and Sharpness. Output scales the whole signal, dry and
+  wet, in all five. The steep low-pass cascades eight Butterworth sections (16 poles, 96 dB/oct) with a gliding cutoff
+  and an optional resampling stage that holds the input at twice the cutoff, folding high frequencies into the pass
+  band. Each has factory presets (`builtinPrograms`); the metallic comb is the only one of them synced to the tempo.
+  `tests/modulationeffects_tests.cpp` and `tests/filtereffects_tests.cpp` check their behavior, switches and automation
+  without clicks, the detuned voices' detune glide and humanize switches, the Output scaling, the metallic comb at full
+  feedback with full-scale input, the ends of the feedback and filter parameters at 44.1 and 96 kHz, presets, golden
+  files, insertion, automation, saving with the project and the same render with one and four processing threads;
+  `tests/effects_tests.cpp` runs them in its reset, determinism and block-size checks, and `tests/rtcheck_tests.cpp`
+  checks their real-time behavior. The multi-effect whose modules follow drawn modulation curves is not there yet; nor
+  is MIDI triggering, as audio effects have no MIDI input.
 - The **drum chain** and the **voice chain** (#1873, `dsp::DrumChain` and `dsp::VoiceChain` in `src/engine/dsp/chains.h`)
   have the usual processing for drums and for vocals in one effect each, for quick results without an insert chain. The
   drum chain has a transient shaper (attack and sustain, whatever the level), a compressor, saturation, an equalizer

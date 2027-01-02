@@ -28,6 +28,7 @@ namespace gnubase::engine::processors::modulation
 		inline constexpr int g_defaultNote = 10; // 1/4
 		inline constexpr double g_maxDelaySeconds = 0.25;
 		inline constexpr int g_apStages = 4;
+		inline constexpr uint64_t g_designInterval = 16; // frames, counted from the last reset
 
 		// A ring buffer with fractional read, allocated in prepare.
 		struct DelayLine
@@ -56,6 +57,63 @@ namespace gnubase::engine::processors::modulation
 			void prepare(double sampleRate) noexcept;
 			void reset() noexcept;
 			double next(double target, bool jump) noexcept;
+		};
+
+		// The coefficients of a core's filter sections. A new design starts from the coefficients in use and glides to
+		// it linearly over a number of frames, so parameter moves and discrete switches don't click. Sections not in
+		// use hold the pass-through coefficients.
+		template <size_t N> struct DesignMorph
+		{
+			std::array<dsp::Biquad, N> from{};
+			std::array<dsp::Biquad, N> to{};
+			double position = 0.0;
+			double length = 0.0;
+
+			bool active() const noexcept { return length > 0.0 && position < length; }
+			bool switching() const noexcept { return length > static_cast<double>(g_designInterval); }
+			std::array<dsp::Biquad, N> coefficients() const noexcept
+			{
+				std::array<dsp::Biquad, N> result = to;
+				if (active())
+				{
+					const double t = position / length;
+					for (size_t k = 0; k < N; ++k)
+						result[k] = dsp::Biquad::between(from[k], to[k], t);
+				}
+				return result;
+			}
+			void snap(const std::array<dsp::Biquad, N>& design) noexcept
+			{
+				from = design;
+				to = design;
+				position = 0.0;
+				length = 0.0;
+			}
+			void start(const std::array<dsp::Biquad, N>& design, double frames) noexcept
+			{
+				const std::array<dsp::Biquad, N> current = coefficients();
+				if (current == design || frames <= 0.0)
+				{
+					snap(design);
+					return;
+				}
+				from = current;
+				to = design;
+				position = 0.0;
+				length = frames;
+			}
+			void advance() noexcept
+			{
+				if (!active())
+					return;
+				position += 1.0;
+				if (position >= length)
+				{
+					from = to;
+					position = 0.0;
+					length = 0.0;
+				}
+			}
 		};
 
 		// Free-running or tempo-synced LFO phase. Synced and playing, the phase comes from the project position
@@ -745,6 +803,12 @@ namespace gnubase::engine::processors::modulation
 		std::array<dsp::Smoothed, 4> m_panSm;
 		std::array<double, 4> m_phase{};
 		std::array<detail::DelayLine, 2> m_lines;
+		std::array<detail::JumpSmoother, 4> m_modeJump;
+		std::array<detail::JumpSmoother, 4> m_humanizeDetuneJump;
+		std::array<detail::JumpSmoother, 4> m_humanizeDelayJump;
+		std::array<bool, 4> m_wasDirect{};
+		bool m_detuneJumpPending = false;
+		bool m_delayJumpPending = false;
 		size_t m_length = 0;
 		uint64_t m_frame = 0;
 		bool m_fresh = true;
@@ -822,6 +886,7 @@ namespace gnubase::engine::processors::modulation
 
 	private:
 		void update() noexcept;
+		std::array<dsp::Biquad, 1> designFilter(double frequency, double q) const noexcept;
 
 		std::atomic<uint32_t> m_tail{0};
 		double m_sampleRate = 48000.0;
@@ -845,7 +910,11 @@ namespace gnubase::engine::processors::modulation
 		dsp::Smoothed m_monoSm{0.0};
 		std::array<detail::JumpSmoother, 2> m_delayJump;
 		std::array<detail::DelayLine, 2> m_lines;
-		std::array<std::array<double, 2>, 2> m_svf{};
+		std::array<dsp::BiquadState, 2> m_state{};
+		detail::DesignMorph<1> m_design;
+		double m_designFrequency = 0.0;
+		double m_designQ = 0.0;
+		uint64_t m_frame = 0;
 		size_t m_length = 0;
 		bool m_jumpPending = false;
 		bool m_fresh = true;

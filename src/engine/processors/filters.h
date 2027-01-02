@@ -20,64 +20,8 @@ namespace gnubase::engine::processors::filters
 {
 	namespace detail
 	{
-		inline constexpr uint64_t g_designInterval = 16; // frames, counted from the last reset
-
-		// The coefficients of a core's filter sections. A new design starts from the coefficients in use and glides to
-		// it linearly over a number of frames, so parameter moves and discrete switches don't click. Sections not in
-		// use hold the pass-through coefficients.
-		template <size_t N> struct DesignMorph
-		{
-			std::array<dsp::Biquad, N> from{};
-			std::array<dsp::Biquad, N> to{};
-			double position = 0.0;
-			double length = 0.0;
-
-			bool active() const noexcept { return length > 0.0 && position < length; }
-			bool switching() const noexcept { return length > static_cast<double>(g_designInterval); }
-			std::array<dsp::Biquad, N> coefficients() const noexcept
-			{
-				std::array<dsp::Biquad, N> result = to;
-				if (active())
-				{
-					const double t = position / length;
-					for (size_t k = 0; k < N; ++k)
-						result[k] = dsp::Biquad::between(from[k], to[k], t);
-				}
-				return result;
-			}
-			void snap(const std::array<dsp::Biquad, N>& design) noexcept
-			{
-				from = design;
-				to = design;
-				position = 0.0;
-				length = 0.0;
-			}
-			void start(const std::array<dsp::Biquad, N>& design, double frames) noexcept
-			{
-				const std::array<dsp::Biquad, N> current = coefficients();
-				if (current == design || frames <= 0.0)
-				{
-					snap(design);
-					return;
-				}
-				from = current;
-				to = design;
-				position = 0.0;
-				length = frames;
-			}
-			void advance() noexcept
-			{
-				if (!active())
-					return;
-				position += 1.0;
-				if (position >= length)
-				{
-					from = to;
-					position = 0.0;
-					length = 0.0;
-				}
-			}
-		};
+		using modulation::detail::DesignMorph;
+		using modulation::detail::g_designInterval;
 	}
 
 	class AutoFilter

@@ -1292,6 +1292,144 @@ TEST_CASE("the metallic comb filter's switches do not click", "[unit]")
 	CHECK(maxStep(output) < 0.08);
 }
 
+TEST_CASE("the detuned voices glide to no detune and switch humanize off without clicks", "[unit]")
+{
+	const Signal input = sine(2, 48000, 220.0, 0.5);
+	const auto render = [&](const Values& values, const std::vector<Change>& changes)
+	{
+		const std::shared_ptr<Processor> processor = createBuiltin("detunedVoices");
+		Runner runner(*processor);
+		runner.set(values);
+		runner.play(0);
+		return runner.run(input, changes);
+	};
+	const Values base = withValues(defaultsOf("detunedVoices"),
+		{{DetunedVoices::Voices, 1.0}, {DetunedVoices::Detune1, 100.0}, {DetunedVoices::Detune, 30.0},
+			{DetunedVoices::Mix, 100.0}, {DetunedVoices::Spatial, 0.0}, {DetunedVoices::Delay, 0.0},
+			{DetunedVoices::Delay1, 0.0}});
+	CHECK(maxStep(render(base, {{24000, DetunedVoices::Detune, 0.0}})) < 0.04);
+	const Values humanized = withValues(defaultsOf("detunedVoices"),
+		{{DetunedVoices::Voices, 4.0}, {DetunedVoices::Detune, 50.0}, {DetunedVoices::Mix, 100.0},
+			{DetunedVoices::Spatial, 100.0}, {DetunedVoices::HumanizeDetune, 100.0}, {DetunedVoices::StaticDetune, 0.0},
+			{DetunedVoices::HumanizeDelay, 100.0}, {DetunedVoices::StaticDelay, 0.0}, {DetunedVoices::Delay, 100.0},
+			{DetunedVoices::Delay1, 100.0}});
+	CHECK(maxStep(render(humanized, {{24000, DetunedVoices::StaticDetune, 1.0}})) < 0.04);
+	CHECK(maxStep(render(humanized, {{24000, DetunedVoices::StaticDelay, 1.0}})) < 0.04);
+	CHECK(maxStep(render(humanized,
+			  {{24000, DetunedVoices::StaticDetune, 1.0}, {36000, DetunedVoices::StaticDelay, 1.0}})) < 0.04);
+}
+
+TEST_CASE("the metallic comb stays bounded at full feedback with full-scale input", "[unit]")
+{
+	for (const double rate : {48000.0, 96000.0})
+		for (const auto& [tone, sharpness] :
+			{std::pair{20.0, 0.0}, std::pair{440.0, 50.0}, std::pair{2000.0, 100.0}, std::pair{5000.0, 0.0}})
+			for (const double modulation : {0.0, 1.0})
+			{
+				const auto frames = static_cast<size_t>(3.0 * rate);
+				const Signal input = noise(2, frames, 1.0, 3);
+				const std::shared_ptr<Processor> processor = createBuiltin("metallicComb");
+				Runner runner(*processor, 120.0, g_block, rate);
+				runner.set({{MetallicComb::Feedback, 100.0}, {MetallicComb::Sharpness, sharpness},
+					{MetallicComb::Tone, tone}, {MetallicComb::Modulation, modulation}, {MetallicComb::Mix, 100.0},
+					{MetallicComb::Output, 0.0}});
+				const Signal output = runner.run(input);
+				INFO("rate " << rate << ", tone " << tone << ", sharpness " << sharpness << ", modulation "
+							 << modulation);
+				for (const std::vector<float>& channel : output)
+				{
+					CHECK(std::all_of(channel.begin(), channel.end(), [](float x) { return std::isfinite(x); }));
+					double peak = 0.0;
+					for (const float sample : channel)
+						peak = std::max(peak, static_cast<double>(std::abs(sample)));
+					CHECK(peak < 16.0);
+				}
+			}
+}
+
+TEST_CASE("the modulation effects stay finite and bounded at the ends of feedback and filter parameters", "[unit]")
+{
+	struct EndParameters
+	{
+		const char* id;
+		std::vector<const char*> names;
+	};
+	const std::vector<EndParameters> cases = {
+		{"chorus", {"Lo filter", "Hi filter"}},
+		{"twoStageChorus", {"Lo filter", "Hi filter"}},
+		{"flanger", {"Feedback", "Lo filter", "Hi filter"}},
+		{"phaser", {"Feedback", "Lo filter", "Hi filter"}},
+		{"rotarySpeaker", {"Crossover", "Overdrive"}},
+		{"ringModulator", {"Roll-off", "Frequency", "Range", "Env. amount", "LFO amount"}},
+		{"frequencyShifter", {"Feedback", "Shift"}},
+		{"metallicComb", {"Feedback", "Sharpness", "Tone", "Modulation"}},
+	};
+	for (const EndParameters& effect : cases)
+	{
+		const BuiltinInfo* info = findBuiltin(effect.id);
+		REQUIRE(info != nullptr);
+		const Values defaults = defaultsOf(effect.id);
+		std::vector<std::pair<uint32_t, std::pair<double, double>>> ends;
+		for (const char* name : effect.names)
+		{
+			const uint32_t id = parameterId(effect.id, name);
+			const ParameterInfo* parameter = findParameter(*info, id);
+			REQUIRE(parameter != nullptr);
+			ends.push_back({id, {parameter->minimum, parameter->maximum}});
+		}
+		const size_t combinations = size_t{1} << ends.size();
+		for (size_t mask = 0; mask < combinations; ++mask)
+		{
+			Values values = defaults;
+			for (size_t k = 0; k < ends.size(); ++k)
+				values = withValues(
+					values, {{ends[k].first, ((mask >> k) & 1) != 0 ? ends[k].second.second : ends[k].second.first}});
+			for (const double rate : {44100.0, 96000.0})
+			{
+				const auto frames = static_cast<size_t>(rate);
+				const Signal input = noise(2, frames, 0.5, 5);
+				const std::shared_ptr<Processor> processor = createBuiltin(effect.id);
+				Runner runner(*processor, 120.0, g_block, rate);
+				runner.set(values);
+				const Signal output = runner.run(input);
+				INFO(effect.id << ", combination " << mask << ", rate " << rate);
+				for (const std::vector<float>& channel : output)
+				{
+					CHECK(std::all_of(channel.begin(), channel.end(), [](float x) { return std::isfinite(x); }));
+					double peak = 0.0;
+					for (const float sample : channel)
+						peak = std::max(peak, static_cast<double>(std::abs(sample)));
+					CHECK(peak < 16.0);
+				}
+			}
+		}
+	}
+}
+
+TEST_CASE("the modulation effects' Output turns down the whole signal", "[unit]")
+{
+	const Signal input = noise(2, 24000, 0.3);
+	for (const char* id : {"rotarySpeaker", "ringModulator", "detunedVoices", "metallicComb"})
+	{
+		Values values = defaultsOf(id);
+		values = withValues(values, {{parameterId(id, "Mix"), 50.0}, {parameterId(id, "Output"), 0.0}});
+		const Signal full = runEffect(id, values, input);
+		const Signal quiet = runEffect(id, withValues(values, {{parameterId(id, "Output"), -24.0}}), input);
+		const double gain = dsp::dbToGain(-24.0);
+		double difference = 0.0;
+		double peak = 0.0;
+		for (size_t c = 0; c < full.size(); ++c)
+			for (size_t i = 0; i < full[c].size(); ++i)
+			{
+				peak = std::max(peak, static_cast<double>(std::abs(full[c][i])));
+				difference = std::max(difference, static_cast<double>(std::abs(quiet[c][i] - (full[c][i] * gain))));
+			}
+		INFO(id);
+		CHECK(peak > 0.01);
+		CHECK(difference < 1e-5);
+	}
+}
+
 TEST_CASE("the modulation effects sound as their golden files", "[unit][golden]")
 {
 	for (const char* id : modulationIds())

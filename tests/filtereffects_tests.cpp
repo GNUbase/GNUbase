@@ -264,6 +264,16 @@ namespace
 		return values;
 	}
 
+	uint32_t parameterId(const std::string& id, const std::string& name)
+	{
+		const BuiltinInfo* info = findBuiltin(id);
+		REQUIRE(info != nullptr);
+		for (const ParameterInfo& each : info->parameters)
+			if (each.name == name)
+				return each.id;
+		throw std::runtime_error("no parameter " + name + " in " + id);
+	}
+
 	const std::array<const char*, 6>& filterIds()
 	{
 		static const std::array<const char*, 6> ids = {
@@ -1066,6 +1076,66 @@ TEST_CASE("an automation lane moves a filter effect's cutoff", "[integration]")
 										  .at("samples")
 										  .get<std::vector<float>>();
 	CHECK(rms(output, 42000, 46000) > 5.0 * rms(output, 2000, 6000));
+}
+
+TEST_CASE("the filter effects stay finite and bounded at the ends of their filter parameters", "[unit]")
+{
+	struct EndParameters
+	{
+		const char* id;
+		std::vector<const char*> names;
+	};
+	const std::vector<EndParameters> cases = {
+		{"autoFilter", {"Filter type", "Resonance", "Frequency", "Modulation", "Range"}},
+		{"dualFilter", {"Position", "Resonance"}},
+		{"morphFilter", {"Filter A", "Filter B", "Resonance factor", "Frequency", "Morph factor"}},
+		{"steepLowPass", {"Frequency", "Resample"}},
+		{"stepFilter",
+			{"Filter type", "Filter mode", "Base cutoff", "Base resonance", "Cutoff random", "Resonance random"}},
+		{"wah",
+			{"Freq low", "Freq high", "Width low (resonance)", "Width high (resonance)", "Gain low", "Gain high",
+				"Pedal", "Filter slope"}},
+	};
+	for (const EndParameters& effect : cases)
+	{
+		const BuiltinInfo* info = findBuiltin(effect.id);
+		REQUIRE(info != nullptr);
+		const Values defaults = defaultsOf(effect.id);
+		std::vector<std::pair<uint32_t, std::pair<double, double>>> ends;
+		for (const char* name : effect.names)
+		{
+			const uint32_t id = parameterId(effect.id, name);
+			const ParameterInfo* parameter = findParameter(*info, id);
+			REQUIRE(parameter != nullptr);
+			ends.push_back({id, {parameter->minimum, parameter->maximum}});
+		}
+		const size_t combinations = size_t{1} << ends.size();
+		for (size_t mask = 0; mask < combinations; ++mask)
+		{
+			Values values = defaults;
+			for (size_t k = 0; k < ends.size(); ++k)
+				values = withValues(
+					values, {{ends[k].first, ((mask >> k) & 1) != 0 ? ends[k].second.second : ends[k].second.first}});
+			for (const double rate : {44100.0, 96000.0})
+			{
+				const auto frames = static_cast<size_t>(rate);
+				const Signal input = noise(2, frames, 0.5, 5);
+				const std::shared_ptr<Processor> processor = createBuiltin(effect.id);
+				Runner runner(*processor, 120.0, g_block, rate);
+				runner.set(values);
+				const Signal output = runner.run(input);
+				INFO(effect.id << ", combination " << mask << ", rate " << rate);
+				for (const std::vector<float>& channel : output)
+				{
+					CHECK(std::all_of(channel.begin(), channel.end(), [](float x) { return std::isfinite(x); }));
+					double peak = 0.0;
+					for (const float sample : channel)
+						peak = std::max(peak, static_cast<double>(std::abs(sample)));
+					CHECK(peak < 16.0);
+				}
+			}
+		}
+	}
 }
 
 TEST_CASE("the filter effects sound as their golden files", "[unit][golden]")
