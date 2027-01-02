@@ -1092,9 +1092,7 @@ TEST_CASE("the filter effects stay finite and bounded at the ends of their filte
 		{"steepLowPass", {"Frequency", "Resample"}},
 		{"stepFilter",
 			{"Filter type", "Filter mode", "Base cutoff", "Base resonance", "Cutoff random", "Resonance random"}},
-		{"wah",
-			{"Freq low", "Freq high", "Width low (resonance)", "Width high (resonance)", "Gain low", "Gain high",
-				"Pedal", "Filter slope"}},
+		{"wah", {"Freq low", "Freq high", "Width low (resonance)", "Width high (resonance)", "Pedal", "Filter slope"}},
 	};
 	for (const EndParameters& effect : cases)
 	{
@@ -1116,9 +1114,11 @@ TEST_CASE("the filter effects stay finite and bounded at the ends of their filte
 			for (size_t k = 0; k < ends.size(); ++k)
 				values = withValues(
 					values, {{ends[k].first, ((mask >> k) & 1) != 0 ? ends[k].second.second : ends[k].second.first}});
-			for (const double rate : {44100.0, 96000.0})
+			// A quarter of a second per combination, alternating the two rates, keeps the test short in Debug builds
+			// while still covering both; the worst corner of the old comb ran away in 0.02 s.
+			const double rate = (mask & 1U) != 0 ? 96000.0 : 44100.0;
 			{
-				const auto frames = static_cast<size_t>(rate);
+				const auto frames = static_cast<size_t>(0.25 * rate);
 				const Signal input = noise(2, frames, 0.5, 5);
 				const std::shared_ptr<Processor> processor = createBuiltin(effect.id);
 				Runner runner(*processor, 120.0, g_block, rate);

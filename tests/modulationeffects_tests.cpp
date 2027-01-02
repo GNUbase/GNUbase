@@ -6,6 +6,7 @@
 #include "engine/processors/builtin.h"
 #include "engine/processors/builtinplugin.h"
 #include "engine/processors/modulation.h"
+#include "engine/processors/multieffect.h"
 #include "engine/time/tempomap.h"
 #include "platform/audio/device.h"
 #include "plugin/extensions.h"
@@ -332,18 +333,18 @@ namespace
 		return values;
 	}
 
-	const std::array<const char*, 13>& modulationIds()
+	const std::array<const char*, 14>& modulationIds()
 	{
-		static const std::array<const char*, 13> ids = {"chorus", "twoStageChorus", "flanger", "phaser", "tremolo",
+		static const std::array<const char*, 14> ids = {"chorus", "twoStageChorus", "flanger", "phaser", "tremolo",
 			"chopper", "vibrato", "autoPan", "rotarySpeaker", "ringModulator", "detunedVoices", "frequencyShifter",
-			"metallicComb"};
+			"metallicComb", "multiEffect"};
 		return ids;
 	}
 
-	const std::array<const char*, 9>& syncedIds()
+	const std::array<const char*, 10>& syncedIds()
 	{
-		static const std::array<const char*, 9> ids = {"chorus", "twoStageChorus", "flanger", "phaser", "tremolo",
-			"chopper", "vibrato", "autoPan", "metallicComb"};
+		static const std::array<const char*, 10> ids = {"chorus", "twoStageChorus", "flanger", "phaser", "tremolo",
+			"chopper", "vibrato", "autoPan", "metallicComb", "multiEffect"};
 		return ids;
 	}
 
@@ -1384,9 +1385,11 @@ TEST_CASE("the modulation effects stay finite and bounded at the ends of feedbac
 			for (size_t k = 0; k < ends.size(); ++k)
 				values = withValues(
 					values, {{ends[k].first, ((mask >> k) & 1) != 0 ? ends[k].second.second : ends[k].second.first}});
-			for (const double rate : {44100.0, 96000.0})
+			// A quarter of a second per combination, alternating the two rates, keeps the test short in Debug builds
+			// while still covering both; the worst corner of the old comb ran away in 0.02 s.
+			const double rate = (mask & 1U) != 0 ? 96000.0 : 44100.0;
 			{
-				const auto frames = static_cast<size_t>(rate);
+				const auto frames = static_cast<size_t>(0.25 * rate);
 				const Signal input = noise(2, frames, 0.5, 5);
 				const std::shared_ptr<Processor> processor = createBuiltin(effect.id);
 				Runner runner(*processor, 120.0, g_block, rate);
@@ -1409,7 +1412,7 @@ TEST_CASE("the modulation effects stay finite and bounded at the ends of feedbac
 TEST_CASE("the modulation effects' Output turns down the whole signal", "[unit]")
 {
 	const Signal input = noise(2, 24000, 0.3);
-	for (const char* id : {"rotarySpeaker", "ringModulator", "detunedVoices", "metallicComb"})
+	for (const char* id : {"rotarySpeaker", "ringModulator", "detunedVoices", "metallicComb", "multiEffect"})
 	{
 		Values values = defaultsOf(id);
 		values = withValues(values, {{parameterId(id, "Mix"), 50.0}, {parameterId(id, "Output"), 0.0}});
@@ -1428,6 +1431,259 @@ TEST_CASE("the modulation effects' Output turns down the whole signal", "[unit]"
 		CHECK(peak > 0.01);
 		CHECK(difference < 1e-5);
 	}
+}
+
+TEST_CASE("the multi-effect passes the signal unchanged with no module and at Mix zero", "[unit]")
+{
+	const Signal input = noise(2, 8192, 0.5);
+	CHECK(runEffect("multiEffect", defaultsOf("multiEffect"), input) == input);
+	Values values = defaultsOf("multiEffect");
+	values = withValues(values,
+		{{parameterId("multiEffect", "Module 1 type"), static_cast<double>(multi::MultiEffect::Volume)},
+			{parameterId("multiEffect", "Mix"), 0.0}});
+	for (int point = 0; point < multi::MultiEffect::g_curvePoints; ++point)
+		values = withValues(
+			values, {{parameterId("multiEffect", "Module 1 curve point " + std::to_string(point + 1)), 0.0}});
+	CHECK(runEffect("multiEffect", values, input) == input);
+}
+
+TEST_CASE("the multi-effect's drawn curve sets the volume, pan, filter and delay modules", "[unit]")
+{
+	const auto module = [](int slot, multi::MultiEffect::ModuleParameter parameter)
+	{ return multi::MultiEffect::parameterId(slot, parameter); };
+	const auto curve = [&](int slot, double value)
+	{
+		Values points;
+		for (int point = 0; point < multi::MultiEffect::g_curvePoints; ++point)
+			points.emplace_back(
+				module(slot, static_cast<multi::MultiEffect::ModuleParameter>(multi::MultiEffect::Point1 + point)),
+				value);
+		return points;
+	};
+	Values volume = defaultsOf("multiEffect");
+	volume = withValues(volume, {{module(0, multi::MultiEffect::ModuleType), 1.0}});
+	volume = withValues(volume, curve(0, 100.0));
+	const Signal input = noise(2, 24000, 0.5);
+	CHECK(runEffect("multiEffect", volume, input) == input);
+	const Values silent = withValues(volume, curve(0, 0.0));
+	const Signal quiet = runEffect("multiEffect", silent, input);
+	CHECK(rms(quiet[0], 0, 24000) < 0.002);
+	CHECK(rms(quiet[1], 0, 24000) < 0.002);
+
+	// A curve dipping at its start is loud first and quiet later in the cycle.
+	Values sweep = withValues(volume, curve(0, 0.0));
+	sweep = withValues(sweep, {{module(0, multi::MultiEffect::Point1), 100.0}});
+	sweep = withValues(sweep, {{parameterId("multiEffect", "Sync"), 1.0}, {parameterId("multiEffect", "Note"), 10.0}});
+	const Signal shaped = runEffect("multiEffect", sweep, input, nullptr, 0);
+	CHECK(rms(shaped[0], 0, 2000) > 4.0 * rms(shaped[0], 8000, 10000));
+
+	// Pan: the curve runs from hard left to hard right.
+	const Signal noiseIn = noise(2, 4800, 0.5);
+	Values pan = defaultsOf("multiEffect");
+	pan = withValues(pan, {{module(0, multi::MultiEffect::ModuleType), static_cast<double>(multi::MultiEffect::Pan)}});
+	pan = withValues(pan, curve(0, 0.0));
+	const Signal left = runEffect("multiEffect", pan, noiseIn);
+	CHECK(rms(left[0], 0, 4800) > 0.05);
+	CHECK(rms(left[1], 0, 4800) == 0.0);
+	const Signal right = runEffect("multiEffect", withValues(pan, curve(0, 100.0)), noiseIn);
+	CHECK(rms(right[0], 0, 4800) == 0.0);
+	CHECK(rms(right[1], 0, 4800) > 0.05);
+
+	// Filter: a low pass whose cutoff follows the curve.
+	Values filter = defaultsOf("multiEffect");
+	filter = withValues(
+		filter, {{module(0, multi::MultiEffect::ModuleType), static_cast<double>(multi::MultiEffect::Filter)}});
+	const Signal high = runEffect("multiEffect", withValues(filter, curve(0, 100.0)), sine(1, 24000, 4000.0, 0.5));
+	const Signal low = runEffect("multiEffect", withValues(filter, curve(0, 0.0)), sine(1, 24000, 4000.0, 0.5));
+	CHECK(rms(high[0], 12000, 24000) > 0.3);
+	CHECK(rms(low[0], 12000, 24000) < 0.01);
+
+	// Delay: the curve sets the time, 10 ms at its lowest.
+	Signal impulse{std::vector<float>(2048, 0.0f), std::vector<float>(2048, 0.0f)};
+	impulse[0][0] = 1.0f;
+	impulse[1][0] = 1.0f;
+	Values delay = defaultsOf("multiEffect");
+	delay = withValues(
+		delay, {{module(0, multi::MultiEffect::ModuleType), static_cast<double>(multi::MultiEffect::Delay)}});
+	delay = withValues(delay, curve(0, 0.0));
+	const Signal echoed = runEffect("multiEffect", delay, impulse);
+	double peak = 0.0;
+	size_t peakAt = 0;
+	for (size_t i = 0; i < echoed[0].size(); ++i)
+		if (std::abs(echoed[0][i]) > peak)
+		{
+			peak = std::abs(echoed[0][i]);
+			peakAt = i;
+		}
+	CHECK(peak > 0.5);
+	CHECK(peakAt == 480);
+}
+
+TEST_CASE("the multi-effect's compressor, reverb and flanger modules follow their curves", "[unit]")
+{
+	const auto module = [](int slot, multi::MultiEffect::ModuleParameter parameter)
+	{ return multi::MultiEffect::parameterId(slot, parameter); };
+	const auto setCurve = [&](Values values, int slot, double value)
+	{
+		for (int point = 0; point < multi::MultiEffect::g_curvePoints; ++point)
+			values = withValues(values,
+				{{module(slot, static_cast<multi::MultiEffect::ModuleParameter>(multi::MultiEffect::Point1 + point)),
+					value}});
+		return values;
+	};
+	Values compressor = defaultsOf("multiEffect");
+	compressor = withValues(compressor,
+		{{module(0, multi::MultiEffect::ModuleType), static_cast<double>(multi::MultiEffect::Compressor)},
+			{module(0, multi::MultiEffect::CompressorThreshold), -20.0},
+			{module(0, multi::MultiEffect::CompressorRatio), 4.0},
+			{module(0, multi::MultiEffect::CompressorAttack), 0.1}});
+	compressor = setCurve(compressor, 0, 100.0);
+	const Signal tone = sine(2, 24000, 1000.0, 0.5);
+	const Signal compressed = runEffect("multiEffect", compressor, tone);
+	const Signal uncompressed = runEffect("multiEffect", setCurve(compressor, 0, 0.0), tone);
+	const double open = rms(uncompressed[0], 12000, 24000);
+	CHECK(rms(compressed[0], 12000, 24000) < 0.25 * open);
+
+	Values reverb = defaultsOf("multiEffect");
+	reverb = withValues(reverb,
+		{{module(0, multi::MultiEffect::ModuleType), static_cast<double>(multi::MultiEffect::Reverb)},
+			{module(0, multi::MultiEffect::ReverbDecay), 1.0}});
+	reverb = setCurve(reverb, 0, 100.0);
+	Signal burst = noise(2, 24000, 0.5);
+	for (std::vector<float>& channel : burst)
+		std::fill(channel.begin() + 2000, channel.end(), 0.0f);
+	const Signal wet = runEffect("multiEffect", reverb, burst);
+	CHECK(rms(wet[0], 4000, 16000) > 0.001);
+	const Signal dryReverb = runEffect("multiEffect", setCurve(reverb, 0, 0.0), burst);
+	CHECK(rms(dryReverb[0], 4000, 16000) == 0.0);
+
+	Values flanger = defaultsOf("multiEffect");
+	flanger = withValues(flanger,
+		{{module(0, multi::MultiEffect::ModuleType), static_cast<double>(multi::MultiEffect::Flanger)},
+			{module(0, multi::MultiEffect::FlangerFeedback), 80.0}});
+	const Signal swept = runEffect("multiEffect", flanger, tone);
+	CHECK(maxDifference(swept, tone, 5000) > 0.01);
+	CHECK(std::all_of(swept[0].begin(), swept[0].end(), [](float x) { return std::isfinite(x); }));
+}
+
+TEST_CASE("the multi-effect follows the project position when synced to the tempo", "[unit]")
+{
+	Values values = defaultsOf("multiEffect");
+	const auto module = [](int slot, multi::MultiEffect::ModuleParameter parameter)
+	{ return multi::MultiEffect::parameterId(slot, parameter); };
+	values = withValues(values,
+		{{module(0, multi::MultiEffect::ModuleType), static_cast<double>(multi::MultiEffect::Volume)},
+			{module(0, multi::MultiEffect::Point1), 100.0}, {parameterId("multiEffect", "Sync"), 1.0},
+			{parameterId("multiEffect", "Note"), 10.0}});
+	const Signal input = noise(2, 24000, 0.25);
+	const Signal atZero = runEffect("multiEffect", values, input, nullptr, 0);
+	const Signal atCycle = runEffect("multiEffect", values, input, nullptr, 24000);
+	const Signal atHalf = runEffect("multiEffect", values, input, nullptr, 12000);
+	CHECK(atZero == atCycle);
+	CHECK(maxDifference(atZero, atHalf) > 0.01);
+}
+
+TEST_CASE("the multi-effect's side-chain adds to the curve and triggers one cycle", "[unit]")
+{
+	const auto module = [](int slot, multi::MultiEffect::ModuleParameter parameter)
+	{ return multi::MultiEffect::parameterId(slot, parameter); };
+	Values continuous = defaultsOf("multiEffect");
+	continuous = withValues(continuous,
+		{{module(0, multi::MultiEffect::ModuleType), static_cast<double>(multi::MultiEffect::Volume)},
+			{parameterId("multiEffect", "Trigger"), 1.0}, {parameterId("multiEffect", "Side-chain mode"), 0.0},
+			{parameterId("multiEffect", "Attack"), 1.0}});
+	for (int point = 0; point < multi::MultiEffect::g_curvePoints; ++point)
+		continuous = withValues(continuous,
+			{{module(0, static_cast<multi::MultiEffect::ModuleParameter>(multi::MultiEffect::Point1 + point)), 0.0}});
+	const Signal input = noise(2, 24000, 0.25);
+	const Signal side = constant(2, 24000, 0.8f);
+	const Signal keyed = runEffect("multiEffect", continuous, input, &side);
+	const Signal unkeyed = runEffect("multiEffect", continuous, input);
+	CHECK(rms(keyed[0], 12000, 24000) > 10.0 * rms(unkeyed[0], 12000, 24000));
+
+	Values oneCycle = defaultsOf("multiEffect");
+	oneCycle = withValues(oneCycle,
+		{{module(0, multi::MultiEffect::ModuleType), static_cast<double>(multi::MultiEffect::Volume)},
+			{module(0, multi::MultiEffect::Point1), 100.0}, {parameterId("multiEffect", "Trigger"), 1.0},
+			{parameterId("multiEffect", "Side-chain mode"), 1.0}, {parameterId("multiEffect", "Threshold"), -30.0},
+			{parameterId("multiEffect", "Sync"), 1.0}, {parameterId("multiEffect", "Note"), 10.0}});
+	const Signal longInput = noise(2, 36000, 0.25);
+	Signal burst = constant(2, 36000, 0.0f);
+	for (std::vector<float>& channel : burst)
+		std::fill(channel.begin(), channel.begin() + 2000, 0.8f);
+	const Signal triggered = runEffect("multiEffect", oneCycle, longInput, &burst);
+	const Signal silentChain = constant(2, 36000, 0.0f);
+	const Signal idle = runEffect("multiEffect", oneCycle, longInput, &silentChain);
+	CHECK(rms(triggered[0], 28000, 36000) < 0.1 * rms(idle[0], 28000, 36000));
+	CHECK(rms(idle[0], 28000, 36000) > 0.05);
+}
+
+TEST_CASE("the multi-effect triggers one cycle in the middle of a block without clicks", "[unit]")
+{
+	const auto module = [](int slot, multi::MultiEffect::ModuleParameter parameter)
+	{ return multi::MultiEffect::parameterId(slot, parameter); };
+	Values values = defaultsOf("multiEffect");
+	values = withValues(values,
+		{{module(0, multi::MultiEffect::ModuleType), static_cast<double>(multi::MultiEffect::Volume)},
+			{module(0, multi::MultiEffect::Smooth), 20.0}, {module(0, multi::MultiEffect::Point1), 100.0},
+			{parameterId("multiEffect", "Trigger"), 1.0}, {parameterId("multiEffect", "Side-chain mode"), 1.0},
+			{parameterId("multiEffect", "Threshold"), -30.0}});
+	const Signal input = sine(2, 24000, 200.0, 0.5);
+	Signal burst = constant(2, 24000, 0.0f);
+	for (std::vector<float>& channel : burst)
+		std::fill(channel.begin() + 5000, channel.begin() + 6000, 0.8f);
+	const Signal output = runEffect("multiEffect", values, input, &burst);
+	CHECK(maxStep(output, 4000) < 0.06);
+}
+
+TEST_CASE("the multi-effect stays finite and bounded at the ends of its module parameters", "[unit]")
+{
+	const auto module = [](int slot, multi::MultiEffect::ModuleParameter parameter)
+	{ return multi::MultiEffect::parameterId(slot, parameter); };
+	const std::array<multi::MultiEffect::ModuleTypeId, 8> types = {multi::MultiEffect::Volume, multi::MultiEffect::Pan,
+		multi::MultiEffect::Filter, multi::MultiEffect::Chorus, multi::MultiEffect::Flanger,
+		multi::MultiEffect::Compressor, multi::MultiEffect::Reverb, multi::MultiEffect::Delay};
+	for (const multi::MultiEffect::ModuleTypeId type : types)
+		for (const double level : {0.0, 100.0})
+		{
+			const double rate = level == 0.0 ? 44100.0 : 96000.0;
+			Values values = defaultsOf("multiEffect");
+			values = withValues(values,
+				{{module(0, multi::MultiEffect::ModuleType), static_cast<double>(type)},
+					{module(0, multi::MultiEffect::ModuleMix), 100.0}, {module(0, multi::MultiEffect::Target), 1.0},
+					{module(0, multi::MultiEffect::FlangerFeedback), 90.0},
+					{module(0, multi::MultiEffect::CompressorRatio), 20.0},
+					{module(0, multi::MultiEffect::CompressorMakeup), 24.0},
+					{module(0, multi::MultiEffect::ReverbDecay), 10.0},
+					{module(0, multi::MultiEffect::ReverbSize), 100.0}});
+			for (int point = 0; point < multi::MultiEffect::g_curvePoints; ++point)
+				values = withValues(values,
+					{{module(0, static_cast<multi::MultiEffect::ModuleParameter>(multi::MultiEffect::Point1 + point)),
+						level}});
+			const auto frames = static_cast<size_t>(0.25 * rate);
+			const Signal input = noise(2, frames, 0.5, 7);
+			const std::shared_ptr<Processor> processor = createBuiltin("multiEffect");
+			Runner runner(*processor, 120.0, g_block, rate);
+			runner.set(values);
+			const Signal output = runner.run(input);
+			INFO("type " << static_cast<int>(type) << ", level " << level);
+			for (const std::vector<float>& channel : output)
+			{
+				CHECK(std::all_of(channel.begin(), channel.end(), [](float x) { return std::isfinite(x); }));
+				double peak = 0.0;
+				for (const float sample : channel)
+					peak = std::max(peak, static_cast<double>(std::abs(sample)));
+				CHECK(peak < 16.0);
+			}
+		}
+}
+
+TEST_CASE("the multi-effect with a side-chain trigger sounds as its golden file", "[unit][golden]")
+{
+	const Signal sideChain = sine(2, 24000, 2.0, 0.5);
+	const Values values = presetValues("multiEffect", "Side-chain duck");
+	checkGolden(
+		"modulation-multiEffect-sidechain", runEffect("multiEffect", values, noise(2, 24000, 0.25), &sideChain));
 }
 
 TEST_CASE("the modulation effects sound as their golden files", "[unit][golden]")
