@@ -441,7 +441,7 @@ namespace
 
 		std::unique_ptr<AudioFileReader> open(const std::string& path) const
 		{
-			return std::unique_ptr<AudioFileReader>(std::make_unique<Reader>(path, m_state));
+			return std::make_unique<Reader>(path, m_state);
 		}
 
 		void arm()
