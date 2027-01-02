@@ -1262,9 +1262,9 @@
 	<menu id="track-visibility-configurations-menu"/>
 	<!-- Set Track Type Filter (reference manual pp. 58, 67-68): a check per track type the project has, filled by
 	     ui::TrackVisibility. -->
-	<menu id="track-type-filter-menu"/>
+	<menu data-i18n-help="help.trackList.typeFilter" help-link="track-visibility.md" id="track-type-filter-menu"/>
 	<!-- Set Track Visibility Agents (reference manual pp. 58, 67-68, 456-457). -->
-	<menu id="track-visibility-agents-menu">
+	<menu data-i18n-help="help.trackList.agents" help-link="track-visibility.md" id="track-visibility-agents-menu">
 		<menuitem agent="showAll" data-i18n="trackVisibility.agentShowAll">Show All Tracks</menuitem>
 		<menuitem agent="showSelected" data-i18n="trackVisibility.agentShowSelected">Show Only Selected Tracks</menuitem>
 		<menuitem agent="hideSelected" data-i18n="trackVisibility.agentHideSelected">Hide Selected Tracks</menuitem>

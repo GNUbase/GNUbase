@@ -1630,9 +1630,12 @@ TEST_CASE("the project window's remaining menus have no untranslated text in pse
 	waitForElement(app, std::nullopt, "#right-zone .automation-functions");
 	CHECK(auditPopupMenu(app, "#right-zone .automation-functions", "automation-functions-menu") == 0);
 
-	// Track visibility: a configuration's name is user data on the button and in the menu.
+	// Track visibility: a configuration's name is user data on the button and in the menu. Move Configuration to
+	// Position opens with two configurations or more.
 	app.call("trackVisibility.set",
-		{{"configurations", {{{"name", "Mix"}, {"hidden", Json::array()}}}}, {"configuration", "Mix"}});
+		{{"configurations",
+			 {{{"name", "Mix"}, {"hidden", Json::array()}}, {{"name", "Drums"}, {"hidden", Json::array()}}}},
+			{"configuration", "Mix"}});
 	REQUIRE(app.waitUntil(
 		[&app]
 		{
@@ -1641,7 +1644,7 @@ TEST_CASE("the project window's remaining menus have no untranslated text in pse
 						.at("elements")
 						.empty();
 		}));
-	CHECK(auditPopupMenu(app, "#track-visibility-configurations", "track-visibility-configurations-menu") == 0);
+	CHECK(auditPopupMenu(app, "#track-visibility-configurations", "track-visibility-configurations-menu") == 1);
 
 	// Add Configuration and its name-taken message with the user's name in its own span.
 	click(app, std::nullopt, "#track-visibility-configurations");
