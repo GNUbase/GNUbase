@@ -284,6 +284,8 @@ namespace gnubase::ui
 
 	private:
 		void ProcessEvent(Rml::Event& event) override;
+		// The strips go with the document of a closed window, before its mixer does.
+		void OnDetach(Rml::Element* element) override;
 		void requestProject();
 		// For the steps of a gesture of what on a channel: once the last one is answered, the strip shows the engine's
 		// value, which the step's channel.changed brought; a refused one reads the project, so the control shows the
