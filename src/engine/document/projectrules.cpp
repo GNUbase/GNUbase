@@ -40,7 +40,8 @@ namespace gnubase::engine
 		constexpr const char* g_operations[] = {"add", "subtract", "multiplyBy", "divideBy", "roundBy", "setRandom",
 			"setRelativeRandom", "setFixed", "moveToCursor", "replace", "append", "prepend", "generateName",
 			"replaceSearchString", "eraseBefore", "eraseAfter", "eraseFrontCharacter", "eraseEndCharacter", "mute",
-			"solo", "record", "monitor", "timeDomain", "hideTrack", "increment", "decrement"};
+			"solo", "record", "monitor", "timeDomain", "hideTrack", "folder", "read", "write", "increment",
+			"decrement"};
 		constexpr const char* g_mediaTypes[] = {"audio", "midi", "marker", "tempo", "signature", "arranger",
 			"transpose", "chord", "group", "effect", "vca"};
 		constexpr const char* g_containerTypes[] = {"folder", "track", "part", "event"};
@@ -48,6 +49,7 @@ namespace gnubase::engine
 			"followsChordTrack", "isDisabled", "parentIsSelected"};
 		constexpr const char* g_switches[] = {"on", "off", "toggle"};
 		constexpr const char* g_timeDomains[] = {"musical", "linear", "toggle"};
+		constexpr const char* g_foldStates[] = {"open", "close", "toggle"};
 
 		template <size_t N> std::vector<std::string> names(const char* const (&list)[N])
 		{
@@ -205,12 +207,16 @@ namespace gnubase::engine
 					action.text2 = text(item, "parameter2", name);
 				break;
 			case T::TrackOperation:
-				fits = in(O::Mute, O::HideTrack);
-				action.text = text(item, "parameter1", name, action.operation == O::TimeDomain ? "toggle" : "on");
-				if (action.operation == O::TimeDomain ? !isOneOf(g_timeDomains, action.text)
-													  : !isOneOf(g_switches, action.text))
+				fits = in(O::Mute, O::Write);
+				action.text = text(item, "parameter1", name,
+					action.operation == O::TimeDomain || action.operation == O::Folder ? "toggle" : "on");
+				if (action.operation == O::TimeDomain   ? !isOneOf(g_timeDomains, action.text)
+						: action.operation == O::Folder ? !isOneOf(g_foldStates, action.text)
+														: !isOneOf(g_switches, action.text))
 					throw std::invalid_argument(name + ".parameter1 must be " +
-						(action.operation == O::TimeDomain ? "musical, linear or toggle" : "on, off or toggle"));
+						(action.operation == O::TimeDomain      ? "musical, linear or toggle"
+								: action.operation == O::Folder ? "open, close or toggle"
+																: "on, off or toggle"));
 				break;
 			case T::Color:
 				fits = action.operation == O::SetFixed || in(O::Increment, O::Decrement);
@@ -813,6 +819,10 @@ namespace gnubase::engine
 			// Hide Track changes the project window's hidden tracks, which one command sets for all of them, after the
 			// other changes: the tracks found, and how the actions leave each of them.
 			std::map<ObjectId, bool> hidden;
+			// Folder does the same with the track list's folded folders (trackLayout.set), and Read with the reading
+			// of each automation lane of the tracks found (automationLane.set, one command per lane).
+			std::map<ObjectId, bool> folds;
+			std::map<ObjectId, bool> reads;
 			// The time base a marker track has once its track.set ran: tracks come first, and marker.set takes
 			// positions in it.
 			std::map<ObjectId, time::TimeBase> timeBases;
@@ -872,6 +882,50 @@ namespace gnubase::engine
 								: element->track->timeBase == time::TimeBase::Linear;
 							const bool toLinear = action.text == "toggle" ? !linear : action.text == "linear";
 							track["timeBase"] = toLinear ? "linear" : "musical";
+							break;
+						}
+						if (action.operation == O::Folder)
+						{
+							// Only a folder track folds, as trackLayout.set wants them.
+							if (element->track->type != TrackType::Folder)
+								break;
+							const auto before = folds.find(element->id);
+							const bool closed = before != folds.end()
+								? before->second
+								: std::binary_search(project.trackLayout.folded.begin(),
+									  project.trackLayout.folded.end(), element->id);
+							folds[element->id] = action.text == "toggle" ? !closed : action.text == "close";
+							break;
+						}
+						if (action.operation == O::Read)
+						{
+							// Every lane of the track reads, or none does, as its Read button switches it: nothing
+							// for a track without lanes (reference manual p. 1443, track-list.md).
+							bool any = false;
+							bool all = true;
+							for (const auto& [id, lane] : project.automation)
+								if (lane.track == element->id)
+								{
+									any = true;
+									const auto before = reads.find(id);
+									all = all && (before != reads.end() ? before->second : lane.read);
+								}
+							if (!any)
+								break;
+							const bool to = switched(action.text, all);
+							for (const auto& [id, lane] : project.automation)
+								if (lane.track == element->id)
+									reads[id] = to;
+							break;
+						}
+						if (action.operation == O::Write)
+						{
+							// Write Automation (track.set): a track with a channel writes, and one without has none.
+							if (element->track->channel == 0)
+								break;
+							const bool now = track.contains("writeAutomation") ? track.at("writeAutomation").get<bool>()
+																			   : element->track->writeAutomation;
+							track["writeAutomation"] = switched(action.text, now);
 							break;
 						}
 						if (own == nullptr && element->track->type == TrackType::Folder &&
@@ -1023,6 +1077,31 @@ namespace gnubase::engine
 					if (hide)
 						all.push_back(id);
 				commands.emplace_back("trackVisibility.set", Json{{"hidden", all}});
+			}
+			if (!folds.empty())
+			{
+				// Folder sets the whole list of folded folders at once (trackLayout.set): those folded before,
+				// without those the actions open, and those they close.
+				std::vector<ObjectId> all;
+				for (const ObjectId id : project.trackLayout.folded)
+				{
+					const auto folder = folds.find(id);
+					if (project.trackById.count(id) != 0 && (folder == folds.end() || folder->second))
+						all.push_back(id);
+				}
+				for (const auto& [id, closed] : folds)
+					if (closed && std::find(all.begin(), all.end(), id) == all.end())
+						all.push_back(id);
+				std::sort(all.begin(), all.end());
+				if (all != project.trackLayout.folded)
+					commands.emplace_back("trackLayout.set", Json{{"folded", all}});
+			}
+			for (const auto& [id, read] : reads)
+			{
+				// Read switches each of the track's lanes (automationLane.set), as its Read button does.
+				const auto lane = project.automation.find(id);
+				if (lane != project.automation.end() && lane->second.read != read)
+					commands.emplace_back("automationLane.set", Json{{"lane", id}, {"read", read}});
 			}
 			return commands;
 		}
@@ -1219,7 +1298,8 @@ namespace gnubase::engine
 			"with parameter1; generateName: parameter1 and a number from parameter2, one up for each element renamed; "
 			"replaceSearchString: parameter1 by parameter2; eraseBefore and eraseAfter parameter1; "
 			"eraseFrontCharacter, eraseEndCharacter), trackOperation (mute, solo, record, monitor or hideTrack, with "
-			"parameter1 on, off or toggle; timeDomain musical, linear or toggle) or color (setFixed: a project color's "
+			"parameter1 on, off or toggle; timeDomain musical, linear or toggle; folder, parameter1 open, close or "
+			"toggle; read and write, parameter1 on, off or toggle) or color (setFixed: a project color's "
 			"name or "
 			"#rrggbb; increment, decrement: the next or previous project color). pre and post: up to 4 key commands "
 			"each, {command, parameters}, that the UI runs before and after; the engine keeps them with the rules. "
@@ -1237,9 +1317,11 @@ namespace gnubase::engine
 				"Applies project rules to the project's tracks, audio and MIDI parts, audio events and markers, in one "
 				"undo step: delete removes what the filters find (a found folder takes its tracks with it), transform "
 				"changes it by the actions through the commands that make such changes (event.move, event.resize, "
-				"event.set, track.set, channel.set, marker.set); hiding tracks is the project window's setting "
-				"(trackVisibility.set), whose own undo is Undo Visibility Change (trackVisibility.undoVisibility, "
-				"reference manual p. 456), so the undo of the edit leaves the hidden tracks as they are. Locked parts "
+				"event.set, track.set, channel.set, marker.set, automationLane.set); hiding tracks is the project "
+				"window's setting (trackVisibility.set), whose own undo is Undo Visibility Change "
+				"(trackVisibility.undoVisibility, reference manual p. 456), so the undo of the edit leaves the hidden "
+				"tracks as they are, and folding folders the track list's setting (trackLayout.set), which undo leaves "
+				"as it is too. Locked parts "
 				"and events stay as they are on tracks "
 				"that stay, and so do the events in a locked audio part; an audio part that holds a locked event "
 				"neither goes, moves nor gets shorter, while its other changes apply and the unlocked events found "

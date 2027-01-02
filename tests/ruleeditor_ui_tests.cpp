@@ -251,6 +251,8 @@ TEST_CASE("the project rule editor has no untranslated text in pseudo mode", "[u
 	f.choose("#rule-editor-action-1-target", 2);     // track operation
 	f.choose("#rule-editor-action-1-operation", 22); // time domain
 	f.audit("#rule-editor");
+	f.choose("#rule-editor-action-1-operation", 2); // folder, whose fold states show
+	f.audit("#rule-editor");
 
 	f.preset("Deselect/All");
 	f.write("#rule-editor-name", "Pseudo rules");
@@ -286,6 +288,54 @@ namespace
 				return choice.at("value").get<std::string>();
 		return {};
 	}
+}
+
+TEST_CASE("the rule editor finds a part's events by the property a line names", "[ui]")
+{
+	Fixture f;
+	f.app.call("event.set", {{"events", Json::array({f.part})}, {"mute", true}});
+	const std::string line = "#rule-editor-filter-1-";
+	const auto choose = [&f](const std::string& select, const std::string& value)
+	{
+		int from = 0;
+		int to = -1;
+		const Json list = test::selectOptions(f.app, select);
+		for (size_t i = 0; i < list.size(); ++i)
+		{
+			if (list[i].at("selected").get<bool>())
+				from = static_cast<int>(i);
+			if (list[i].at("value") == value)
+				to = static_cast<int>(i);
+		}
+		REQUIRE(to >= 0);
+		f.choose(select, to - from);
+	};
+	f.display.select({f.part});
+	f.open("midi-menu", "midi.ruleEditor");
+	f.click("#rule-editor-insert-filter");
+
+	// A property line has the two property conditions and the event's properties, and takes them by itself.
+	choose(line + "target", "property");
+	const Json conditions = test::selectOptions(f.app, line + "condition");
+	CHECK(conditions.size() == 2);
+	CHECK(offers(conditions, "propertyIsSet"));
+	CHECK(offers(conditions, "propertyIsNotSet"));
+	CHECK(!offers(conditions, "equal"));
+	CHECK(chosen(test::selectOptions(f.app, line + "condition")) == "propertyIsSet");
+	const Json properties = test::selectOptions(f.app, line + "p1");
+	CHECK(properties.size() == 4);
+	CHECK(chosen(properties) == "isMuted");
+	CHECK(offers(properties, "isQuantized"));
+	CHECK(offers(properties, "hasArticulation"));
+	CHECK(offers(properties, "hasExpression"));
+	f.audit("#rule-editor");
+
+	// Select finds the muted part's three notes and says how many.
+	choose("#rule-editor-function", "select");
+	f.click("#rule-editor-apply");
+	const std::string found = pseudo("{count} events found", {{"count", "3"}});
+	CHECK(f.app.waitUntil([&] { return f.text("#rule-editor-message") == found; }));
+	f.cancel();
 }
 
 TEST_CASE("the rule editor's position and length lines take the transport's conditions and a time base", "[ui]")

@@ -1124,6 +1124,103 @@ TEST_CASE("the project rules see a folder's own mute and switch its mute and sol
 	CHECK(f.object("channels", channel).at("mute") == true);
 	CHECK(muted() == Ids{f.folder});
 }
+// Folder, Read and Write (reference manual p. 1443) are track operations with on, off and toggle, as Mute has them:
+// Folder opens, closes or switches the fold state of the folders found (trackLayout.set, a setting without an undo step
+// of its own), Read switches every automation lane of the tracks found (automationLane.set, as the track list's Read
+// button does) and Write their Write Automation (track.set's writeAutomation).
+TEST_CASE("Folder folds the folders the rules find, and Read and Write switch a track's automation", "[integration]")
+{
+	Fixture f;
+	using Ids = std::vector<ObjectId>;
+	const auto folded = [&f] { return run(f.client, "trackLayout.get").at("folded").get<Ids>(); };
+	const auto apply = [&f](const char* target, const char* value, const char* operation, const char* how)
+	{
+		return run(f.client, "project.applyRules",
+			{{"rules",
+				rules({filter(target, "equal", value)}, "transform", {action("trackOperation", operation, how)})}});
+	};
+	const auto folder = [](const char* how)
+	{
+		return rules(
+			{filter("containerType", "equal", "folder")}, "transform", {action("trackOperation", "folder", how)});
+	};
+
+	SECTION("Folder")
+	{
+		CHECK(folded().empty());
+		apply("containerType", "folder", "folder", "close");
+		CHECK(folded() == Ids{f.folder});
+		// Closing it again changes nothing, and a track that isn't a folder has no fold state.
+		apply("containerType", "folder", "folder", "close");
+		CHECK(folded() == Ids{f.folder});
+		apply("name", "Keys", "folder", "close");
+		CHECK(folded() == Ids{f.folder});
+		apply("containerType", "folder", "folder", "toggle");
+		CHECK(folded().empty());
+		// Folding is the track list's setting and no undo step of its own, as hiding tracks is.
+		const Json history = run(f.client, "history.get");
+		apply("containerType", "folder", "folder", "close");
+		CHECK(folded() == Ids{f.folder});
+		CHECK(run(f.client, "history.get").at("position") == history.at("position"));
+		run(f.client, "history.undo");
+		CHECK(folded() == Ids{f.folder});
+	}
+
+	SECTION("Read and Write")
+	{
+		const auto lane = [&f](ObjectId track, const char* target)
+		{
+			return run(f.client, "automationLane.add", {{"track", track}, {"target", {{"type", target}}}})
+				.at("lane")
+				.at("id")
+				.get<ObjectId>();
+		};
+		const ObjectId volume = lane(f.vocals, "volume");
+		const ObjectId pan = lane(f.vocals, "pan");
+		const auto laneJson = [&f](ObjectId id) { return f.object("automation", id); };
+		const auto writes = [&f] { return f.object("tracks", f.vocals).at("writeAutomation").get<bool>(); };
+		CHECK(laneJson(volume).at("read") == true);
+		CHECK_FALSE(writes());
+
+		// Read switches every lane of the tracks found, one undo step.
+		apply("name", "Vocals", "read", "off");
+		CHECK_FALSE(laneJson(volume).at("read").get<bool>());
+		CHECK_FALSE(laneJson(pan).at("read").get<bool>());
+		run(f.client, "history.undo");
+		CHECK(laneJson(volume).at("read") == true);
+		apply("name", "Vocals", "read", "toggle");
+		CHECK_FALSE(laneJson(pan).at("read").get<bool>());
+		apply("name", "Vocals", "read", "toggle");
+		CHECK(laneJson(pan).at("read") == true);
+
+		// Write is the track's Write Automation, which turns reading on for its lanes as track.set does.
+		apply("name", "Vocals", "write", "on");
+		CHECK(writes());
+		run(f.client, "automationLane.set", {{"lane", pan}, {"read", false}});
+		apply("name", "Vocals", "write", "off");
+		CHECK_FALSE(writes());
+		apply("name", "Vocals", "write", "on");
+		CHECK(writes());
+		CHECK(laneJson(pan).at("read") == true);
+		apply("name", "Vocals", "write", "toggle");
+		CHECK_FALSE(writes());
+		// A track without a channel writes none, and a track without lanes reads none.
+		apply("containerType", "folder", "write", "on");
+		CHECK_FALSE(f.object("tracks", f.folder).at("writeAutomation").get<bool>());
+		apply("name", "Keys", "read", "off");
+		CHECK(laneJson(volume).at("read") == true);
+	}
+
+	SECTION("a folder is opened, closed or switched, or the rule is refused")
+	{
+		CHECK_THROWS_WITH(
+			projectRulesFromJson(folder("shut")), Catch::Matchers::ContainsSubstring("open, close or toggle"));
+		// Read and Write are switches: a folder opens and closes, and no other word.
+		CHECK_THROWS_WITH(projectRulesFromJson(rules({}, "transform", {action("trackOperation", "read", "closed")})),
+			Catch::Matchers::ContainsSubstring("on, off or toggle"));
+	}
+}
+
 // Hide Track (reference manual p. 1444) sets the project window's hidden tracks, as trackVisibility.set does, with on,
 // off and toggle: a setting, with no undo step of its own, whose own undo is Undo Visibility Change
 // (trackVisibility.undoVisibility).

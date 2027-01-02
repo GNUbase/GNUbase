@@ -35,11 +35,13 @@ holds named rules, as the MIDI rules have one ([midi-rules.md](midi-rules.md)).
     length, as a part does, and a cycle marker stays at least one sample long), name (replace, append, prepend, generate
     name: text and a number counting up from parameter 2 over the elements that are renamed, so locked parts and events
     take none, replace search string, erase before, erase after, erase the first or last character; a renamed audio
-    event gets a name of its own), track operations (mute, solo, record, monitor, hide track: on, off or toggle, mute
-    and solo of a folder without a group channel with its own buttons, hide track the project window's hidden tracks,
-    which trackVisibility.set sets; time domain: musical, linear or toggle; a marker track's markers that move too take
-    their positions in its new time domain) and color (a project color's name or `#rrggbb`, the next or previous project
-    color).
+    event gets a name of its own), track operations (mute, solo, record, monitor, hide track, read, write: on, off or
+    toggle, mute and solo of a folder without a group channel with its own buttons, hide track the project window's
+    hidden tracks, which trackVisibility.set sets, folder: open, close or toggle, and read and write the reading of
+    every automation lane of a track and its Write Automation, which automationLane.set and track.set set as the track
+    list's Read and Write buttons do, nothing on a track without lanes or without a channel; time domain: musical,
+    linear or toggle; a marker track's markers that move too take their positions in its new time domain) and color (a
+    project color's name or `#rrggbb`, the next or previous project color).
   - **Pre and post commands:** up to four key commands each ([key-commands.md](key-commands.md)), engine or UI
     commands with parameters, kept with the rules and their presets. The UI runs them before and after the rules.
   - JSON (`toJson`, `projectRulesFromJson`, `projectRulesSchema`): `{filters: [{open, target, condition, parameter1,
@@ -48,9 +50,10 @@ holds named rules, as the MIDI rules have one ([midi-rules.md](midi-rules.md)).
     as the MIDI rules' do (#1143).
 - **Commands:** `project.applyRules` applies rules, or a preset by name, in one undo step, through the commands that
   make such changes (`event.move`, `event.resize`, `event.set`, `event.remove`, `track.set`, `track.remove`,
-  `channel.set`, `marker.set`, `marker.remove`), so their checks and events are the same. Hiding tracks is the
-  exception: it is the project window's setting (`trackVisibility.set`), whose own undo is Undo Visibility Change
-  (`trackVisibility.undoVisibility`, p. 456), and the undo of the edit leaves the hidden tracks as they are. A found
+  `channel.set`, `marker.set`, `marker.remove`, `automationLane.set`), so their checks and events are the same. Hiding
+  tracks is the exception: it is the project window's setting (`trackVisibility.set`), whose own undo is Undo
+  Visibility Change (`trackVisibility.undoVisibility`, p. 456), and the undo of the edit leaves the hidden tracks as
+  they are, as it leaves the folded folders that Folder sets (`trackLayout.set`) folded or open. A found
   folder takes its tracks with it; locked parts and events stay on the tracks that stay; an audio event inside a found
   audio part goes with the part, and an audio part that moves takes its events along. The active marker track is
   removed after the other marker tracks, so that no marker track that goes is activated in passing. `seed` makes random
@@ -93,31 +96,32 @@ track list's, the event display's and the markers' selection go to the rules as 
 
 Selecting parts or audio events together with markers, as long as the project window selects one or the other;
 automation tracks and points, arranger, transpose, tempo, signature and chord events and video; the properties Inside
-NoteExp and Is valid VST 3; the actions Trim and the volume operations, which are for automation tracks, and Folder,
-Read and Write; EQ, inserts and sends bypass, insert and send slots, Lanes Active, Connect Input and Output; Output
-Name; key commands for presets and Save Changes as Preset in the presets browser, which the rule editor's Save Preset
-does instead; renaming, deleting and moving user presets, which the manual leaves to the folder the browser opens (pp.
-1395, 1408), while ours are all in one file, so the folder doesn't help; dragging commands between the pre and post
-lists and a command browser.
+NoteExp and Is valid VST 3; the actions Trim and the volume operations, which are for automation tracks; EQ, inserts and
+sends bypass, insert and send slots, Lanes Active, Connect Input and Output; Output Name; key commands for presets and
+Save Changes as Preset in the presets browser, which the rule editor's Save Preset does instead; renaming, deleting and
+moving user presets, which the manual leaves to the folder the browser opens (pp. 1395, 1408), while ours are all in one
+file, so the folder doesn't help; dragging commands between the pre and post lists and a command browser.
 
 ## Checks
 
 `tests/projectrules_tests.cpp`: every factory preset round-tripping through JSON with pre and post commands, and the
-rules JSON refuses (brackets nesting too deep among it, a condition that needs the transport on a length, a time base on
-a name), which the commands' descriptions name; `project.findByRules` on every filter target, brackets, properties and
-the selection, the positions in seconds, samples and frames, the bar ranges, before and beyond the cursor, inside and
-outside the locators and inside the cycle marker the command names; `project.applyRules` moving, resizing, renaming and
-coloring parts and markers, track names, mute, solo, time domain and colors, delete with folders, locked parts, audio
-parts that hold locked events (kept in place and as long, their unlocked events deleted and moved alone), locked audio
-parts keeping their events and the active marker track last, generated names without gaps, new random values without a
-seed, positions and lengths at the longest project, also on a linear track and at the lowest sample rate, cycle markers
-made zero long on musical and linear tracks, at the lowest sample rate, at a tempo change and at 1 BPM, cycle markers
-moved before the start keeping their length, markers moved while their track changes its time domain both ways, and
-repeatable random values, Move to Cursor moving the parts and the markers found to the cursor, Hide Track hiding and
-showing the tracks found, which is the project window's setting and so no undo step: the undo of the edit leaves the
-hidden tracks as they are, while Undo Visibility Change (`trackVisibility.undoVisibility`) shows them again; `event.set`
-renaming parts; the preset library (listing, saving, removing, the file in the settings folder, a preset that can't be
-read).
+rules JSON refuses (brackets nesting too deep among it, a condition that needs the transport on a length, a time base
+on a name, an operation its target has not, a folder operation other than open, close or toggle), which the commands'
+descriptions name; `project.findByRules` on every filter target, brackets, properties and the selection, the positions
+in seconds, samples and frames, the bar ranges, before and beyond the cursor, inside and outside the locators and
+inside the cycle marker the command names; `project.applyRules` moving, resizing, renaming and coloring parts and
+markers, track names, mute, solo, time domain and colors, Folder closing, opening and switching the folders found, Read
+switching every automation lane of the tracks found and Write their Write Automation, delete with folders, locked
+parts, audio parts that hold locked events (kept in place and as long, their unlocked events deleted and moved alone),
+locked audio parts keeping their events and the active marker track last, generated names without gaps, new random
+values without a seed, positions and lengths at the longest project, also on a linear track and at the lowest sample
+rate, cycle markers made zero long on musical and linear tracks, at the lowest sample rate, at a tempo change and at 1
+BPM, cycle markers moved before the start keeping their length, markers moved while their track changes its time domain
+both ways, and repeatable random values, Move to Cursor moving the parts and the markers found to the cursor, folding
+folders taking no undo step of its own, Hide Track hiding and showing the tracks found, which is the project window's
+setting and so no undo step: the undo of the edit leaves the hidden tracks as they are, while Undo Visibility Change
+(`trackVisibility.undoVisibility`) shows them again; `event.set` renaming parts; the preset library (listing, saving,
+removing, the file in the settings folder, a preset that can't be read).
 `tests/projectrules_ui_tests.cpp` drives Project > Project Rule Editor in the app with `ui::Automation`, selecting parts
 and markers, moving them to the cursor and hiding a track; `tests/presetsbrowser_ui_tests.cpp` drives Project > Apply
 Project Rule Preset.

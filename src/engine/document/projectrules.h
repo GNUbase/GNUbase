@@ -126,13 +126,19 @@ namespace gnubase::engine
 		EraseAfter,
 		EraseFrontCharacter,
 		EraseEndCharacter,
-		// Track operations: text is on, off or toggle (time domain: musical, linear or toggle)
+		// Track operations: text is on, off or toggle (folder: open, close or toggle; time domain: musical, linear or
+		// toggle)
 		Mute,
 		Solo,
 		Record,
 		Monitor,
 		TimeDomain,
 		HideTrack,
+		// Track operations of their own (reference manual p. 1443): Folder's text is open, close or toggle, and
+		// Read and Write take on, off or toggle as the others do
+		Folder,
+		Read,
+		Write,
 		// Colors: the next or previous color of the project's colors
 		Increment,
 		Decrement,

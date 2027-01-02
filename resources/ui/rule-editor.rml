@@ -89,7 +89,20 @@
 			{"mainValue", gnubase.ui.translate{id="ruleEditor.mainValue"}},
 			{"channel", gnubase.ui.translate{id="ruleEditor.channel"}},
 			{"type", gnubase.ui.translate{id="ruleEditor.type"}},
-			{"secondaryValue", gnubase.ui.translate{id="ruleEditor.secondaryValue"}}
+			{"secondaryValue", gnubase.ui.translate{id="ruleEditor.secondaryValue"}},
+			{"property", gnubase.ui.translate{id="ruleEditor.property"}}
+		}
+		-- The properties of an event that a property line finds (reference manual p. 1411), which the engine sets from
+		-- the part an event is in.
+		local eventProperties = {
+			{"isMuted", gnubase.ui.translate{id="ruleEditor.isMuted"}},
+			{"isQuantized", gnubase.ui.translate{id="ruleEditor.isQuantized"}},
+			{"hasArticulation", gnubase.ui.translate{id="ruleEditor.hasArticulation"}},
+			{"hasExpression", gnubase.ui.translate{id="ruleEditor.hasExpression"}}
+		}
+		local propertyConditions = {
+			{"propertyIsSet", gnubase.ui.translate{id="ruleEditor.propertyIsSet"}},
+			{"propertyIsNotSet", gnubase.ui.translate{id="ruleEditor.propertyIsNotSet"}}
 		}
 		local conditions = {
 			{"equal", gnubase.ui.translate{id="ruleEditor.equal"}},
@@ -209,6 +222,9 @@
 		local projectPositionConditions = withTransport(projectConditions)
 
 		local function conditionsFor(target)
+			if target == "property" then
+				return propertyConditions
+			end
 			if target == "position" then
 				return editor.project and projectPositionConditions or positionConditions
 			end
@@ -294,6 +310,9 @@
 			{"monitor", gnubase.ui.translate{id="ruleEditor.monitor"}},
 			{"timeDomain", gnubase.ui.translate{id="ruleEditor.timeDomain"}},
 			{"hideTrack", gnubase.ui.translate{id="ruleEditor.hideTrack"}},
+			{"folder", gnubase.ui.translate{id="ruleEditor.folder"}},
+			{"read", gnubase.ui.translate{id="ruleEditor.read"}},
+			{"write", gnubase.ui.translate{id="ruleEditor.write"}},
 			{"increment", gnubase.ui.translate{id="ruleEditor.increment"}},
 			{"decrement", gnubase.ui.translate{id="ruleEditor.decrement"}}
 		}
@@ -305,6 +324,12 @@
 		local timeDomains = {
 			{"musical", gnubase.ui.translate{id="ruleEditor.musical"}},
 			{"linear", gnubase.ui.translate{id="ruleEditor.linear"}},
+			{"toggle", gnubase.ui.translate{id="ruleEditor.toggle"}}
+		}
+		-- Folder opens, closes or switches the fold state of the folders found (reference manual p. 1443).
+		local foldStates = {
+			{"open", gnubase.ui.translate{id="ruleEditor.open"}},
+			{"close", gnubase.ui.translate{id="ruleEditor.close"}},
 			{"toggle", gnubase.ui.translate{id="ruleEditor.toggle"}}
 		}
 
@@ -387,8 +412,8 @@
 				{"select", gnubase.ui.translate{id="ruleEditor.select"}}}
 		end
 
-		-- Live events have no position or length, so the input transformer leaves them out, unless a preset's line
-		-- has them: then the engine says why it refuses the rules.
+		-- Live events have no position or length and no property, so the input transformer leaves them out, unless a
+		-- preset's line has them: then the engine says why it refuses the rules.
 		local function targetsFor(current)
 			if editor.project then
 				return projectTargets
@@ -405,6 +430,20 @@
 			return list
 		end
 
+		-- The targets an action line has: a property is for filters only, and live events have no position or length.
+		local function actionTargetsFor(current)
+			if editor.project then
+				return actionTargets
+			end
+			local list = {}
+			for _, target in ipairs(targetsFor(current)) do
+				if target[1] ~= "property" then
+					list[#list + 1] = target
+				end
+			end
+			return list
+		end
+
 		local function isOneOf(value, choices)
 			for _, choice in ipairs(choices) do
 				if choice[1] == value then
@@ -414,9 +453,13 @@
 			return false
 		end
 
-		-- The project rule editor's choices for a filter line's parameter 1, or nil for a text or number field.
+		-- The choices a filter line's parameter 1 has, or nil for a text or number field: the project rule editor's
+		-- media and container types and its properties, and the MIDI rule editor's event properties.
 		local function filterChoices(target)
-			return ({mediaType = mediaTypes, containerType = containerTypes, property = properties})[target]
+			if editor.project then
+				return ({mediaType = mediaTypes, containerType = containerTypes, property = properties})[target]
+			end
+			return target == "property" and eventProperties or nil
 		end
 
 		local function isTextTarget(target)
@@ -441,7 +484,13 @@
 				end
 				return text(prefix .. "p1", tonumber(line.parameter1) or 0) .. text(prefix .. "p2", line.parameter2)
 			elseif line.target == "trackOperation" then
-				return dropDown(prefix .. "p1", line.operation == "timeDomain" and timeDomains or switches, p1)
+				local words = switches
+				if line.operation == "timeDomain" then
+					words = timeDomains
+				elseif line.operation == "folder" then
+					words = foldStates
+				end
+				return dropDown(prefix .. "p1", words, p1)
 			elseif line.target == "name" then
 				local p2 = ""
 				if line.operation == "replaceSearchString" then
@@ -459,10 +508,13 @@
 		local function filterValues(prefix, line)
 			local fields = ""
 			if hasParameters(line.target, line.condition) then
+				local choices = filterChoices(line.target)
 				if editor.project then
 					fields = projectFilterValues(prefix, line)
 				elseif line.target == "type" then
 					fields = dropDown(prefix .. "p1", types, line.parameter1) .. text(prefix .. "p2", 0)
+				elseif choices then
+					fields = dropDown(prefix .. "p1", choices, line.parameter1)
 				else
 					fields = text(prefix .. "p1", line.parameter1) .. text(prefix .. "p2", line.parameter2)
 				end
@@ -509,8 +561,7 @@
 			local prefix = "action-" .. index .. "-"
 			local retarget = "RuleEditor.retarget(document, 'action', " .. index .. ", false)"
 			return '<div class="rule-row"><input type="checkbox" id="rule-editor-' .. prefix .. 'pick"/>' ..
-				dropDown(prefix .. "target", editor.project and actionTargets or targetsFor(line.target), line.target,
-					nil, retarget) ..
+				dropDown(prefix .. "target", actionTargetsFor(line.target), line.target, nil, retarget) ..
 				dropDown(prefix .. "operation", editor.project and projectOperations or operations, line.operation, nil,
 					retarget) .. '<span id="rule-editor-' ..
 				prefix .. 'values">' .. actionValues(prefix, line) .. "</span></div>"
@@ -647,7 +698,11 @@
 					target = valueOf(document, prefix .. "target"),
 					condition = valueOf(document, prefix .. "condition"),
 					close = number(document, prefix .. "close", name, false), join = valueOf(document, prefix .. "join")}
-				if hasParameters(line.target, line.condition) then
+				local choices = filterChoices(line.target)
+				if hasParameters(line.target, line.condition) and choices ~= nil then
+					local value = valueOf(document, prefix .. "p1")
+					line.parameter1 = isOneOf(value, choices) and value or choices[1][1]
+				elseif hasParameters(line.target, line.condition) then
 					local isType = line.target == "type"
 					line.parameter1 = parameter(document, prefix .. "p1", parameter1, isType and types or nil,
 						"note", strict)
@@ -892,10 +947,11 @@
 						break
 					end
 				end
-				-- The target the line got may have no such condition.
+				-- The target the line got may have no such condition: then it takes its first one, as the property
+				-- takes Property is Set.
 				local revalue = "RuleEditor.retarget(document, 'filter', " .. index .. ", false)"
 				element(document, prefix .. "conditions").inner_rml =
-					dropDown(prefix .. "condition", choices, known and line.condition or "equal", nil, revalue)
+					dropDown(prefix .. "condition", choices, known and line.condition or choices[1][1], nil, revalue)
 			end
 			element(document, prefix .. "values").inner_rml =
 				kind == "filter" and filterValues(prefix, line) or actionValues(prefix, line)
