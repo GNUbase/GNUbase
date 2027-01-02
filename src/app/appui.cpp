@@ -183,7 +183,8 @@ namespace gnubase::app
 		}
 
 		// The Lua state the documents run in: GNUbase's print, instead of the plugin's, which writes into RmlUi's
-		// log (kept in the registry: the plugin changes the stack), then the UI's functions.
+		// log (kept in the registry: the plugin changes the stack), then the UI's functions. Its steps run what
+		// gnubase.later queues (setupShellHooks), which a script of a runtime without them can't wait for.
 		void initLua(scripting::Runtime& lua, ui::Shell& shell)
 		{
 			lua_State* state = lua.state();
@@ -193,6 +194,8 @@ namespace gnubase::app
 			lua_rawgeti(state, LUA_REGISTRYINDEX, print);
 			luaL_unref(state, LUA_REGISTRYINDEX, print);
 			lua_setglobal(state, "print");
+			// The steps of the shell run what gnubase.later queues (setupShellHooks).
+			lua.setRunsLater(true);
 			addUiFunctions(lua, shell);
 		}
 

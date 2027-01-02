@@ -677,6 +677,9 @@ namespace gnubase::scripting
 	{
 		luaL_checktype(state, 1, LUA_TFUNCTION);
 		Runtime& runtime = self(state);
+		// A function nothing runs would be dropped without a word: a script without the UI that runs them says so.
+		if (!runtime.m_runsLater)
+			return luaL_error(state, "gnubase.later needs the UI, which runs what it queues: this runtime has none");
 		lua_pushvalue(state, 1);
 		runtime.m_later.push_back(luaL_ref(state, LUA_REGISTRYINDEX));
 		return 0;

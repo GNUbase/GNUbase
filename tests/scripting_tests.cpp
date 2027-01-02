@@ -363,6 +363,44 @@ TEST_CASE("Lua calls functions that C++ adds next to the commands, and takes eve
 	CHECK(handled);
 }
 
+TEST_CASE("gnubase.later runs what a script puts off, in their order, once the UI runs it", "[unit]")
+{
+	Engine engine;
+	std::ostringstream output;
+	Runtime lua(engine, Trust::Trusted, output);
+
+	// A runtime that nothing runs them for, such as a script's that no UI drives, says so instead of queueing a
+	// function that never runs.
+	const std::optional<std::string> error = lua.run("gnubase.later(function() end)", "test");
+	CHECK_THAT(error.value_or(""), ContainsSubstring("needs the UI"));
+
+	lua.setRunsLater(true); // the UI's steps run them (app/appui.cpp)
+	run(lua, R"(
+		ran = {}
+		gnubase.later(function() ran[#ran + 1] = "first" end)
+		-- One that fails doesn't keep the ones after it from running.
+		gnubase.later(function() ran[#ran + 1] = "second"; error("the second failed") end)
+		gnubase.later(function() ran[#ran + 1] = "third" end)
+		-- One that puts off another runs in the next call.
+		gnubase.later(function()
+			ran[#ran + 1] = "fourth"
+			gnubase.later(function() ran[#ran + 1] = "fifth" end)
+		end)
+		assert(#ran == 0) -- not while the script runs
+	)");
+	bool ran = false;
+	CHECK_THAT(lua.runLater(&ran).value_or(""), ContainsSubstring("the second failed"));
+	CHECK(ran);
+	run(lua, "assert(table.concat(ran, ',') == 'first,second,third,fourth')");
+	ran = false;
+	CHECK_FALSE(lua.runLater(&ran).has_value());
+	CHECK(ran);
+	run(lua, "assert(table.concat(ran, ',') == 'first,second,third,fourth,fifth')");
+	ran = false;
+	CHECK_FALSE(lua.runLater(&ran).has_value());
+	CHECK(!ran); // nothing left
+}
+
 TEST_CASE("a run inside a run leaves the test cases to the outermost one", "[unit]")
 {
 	// As when a Lua UI test runs a user script, which the UI runs in the same runtime (#209).

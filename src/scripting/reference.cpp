@@ -35,6 +35,10 @@ print(version, ok, problem)
 - `gnubase.waitFor(name, seconds)`: takes the next event with that name, waiting up to `seconds` (default 10);
   `nil` on timeout.
 - `gnubase.events()`: takes every event that arrived and hasn't been taken.
+- `gnubase.later(function)`: runs `function` in the next step of the UI's loop, after the events that are waiting now
+  are taken, so that a document writes what an event changed once the handler and its event are over. Only the UI runs
+  it: a script that runs without it, such as `gnubase --headless --script` or the MCP tool `script_run`, gets an error
+  instead of a function that would never run.
 
 An event is a table with `name`, `data` (what changed) and `request` (the command that caused it).
 

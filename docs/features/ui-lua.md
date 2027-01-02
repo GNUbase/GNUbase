@@ -24,7 +24,8 @@ Lua reaches the engine only through the engine API, like every other client.
   handlers have run (`Context::OnFocusChange`), and a document that replaced the element that click focused inside one
   of them leaves the focus on an element that is no longer there, which the next click reads. The articulation map
   setup writes its rows that way (`resources/ui/articulation-maps.rml`), and a script that doesn't run in the UI,
-  which runs the functions, never runs one. So a command that a control
+  which runs the functions, gets an error from `gnubase.later` instead of a function that would never run. So a
+  command that a control
   sends from its `onchange` may rebuild the document with that control in it: the fork of RmlUi keeps elements whose
   parent's `inner_rml` is replaced during an event until the next update. `RemoveChild` destroys the element at once,
   so a handler has to replace `inner_rml` to remove the control whose event it handles. The one exception is a
