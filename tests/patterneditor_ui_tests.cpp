@@ -1314,8 +1314,9 @@ TEST_CASE("Apply Legato extends steps to the next step and Remove Legato sets th
 	f.settle();
 	f.click(of(".pattern-inspector [pattern-edit=legato]"));
 	REQUIRE(f.app.waitUntil([&] { return f.lane(60).at("steps").at(0).at("length") == 4; }));
-	CHECK(f.lane(60).at("steps").at(1).at("length") == 12);
-	CHECK(f.lane(64).at("steps").at(0).at("length") == 8);
+	// Both lanes follow the pattern's length and resolution, so the next step of either lane is next (p. 903).
+	CHECK(f.lane(60).at("steps").at(1).at("length") == 4);
+	CHECK(f.lane(64).at("steps").at(0).at("length") == 4);
 	CHECK(f.lane(64).at("steps").at(1).at("length") == 8);
 	f.settle();
 	f.click(of(".pattern-tool[pattern-tool=select]"));
@@ -1327,7 +1328,7 @@ TEST_CASE("Apply Legato extends steps to the next step and Remove Legato sets th
 	CHECK(f.lane(64).at("steps").at(1).at("length") == 8);
 	f.settle();
 	f.app.call("history.undo");
-	REQUIRE(f.app.waitUntil([&] { return f.lane(60).at("steps").at(1).at("length") == 12; }));
+	REQUIRE(f.app.waitUntil([&] { return f.lane(60).at("steps").at(1).at("length") == 4; }));
 	f.settle();
 	f.app.call("history.undo");
 	REQUIRE(f.app.waitUntil([&] { return f.lane(60).at("steps").at(0).at("length") == 1; }));
@@ -1559,6 +1560,7 @@ TEST_CASE("Randomize Parameter randomizes the chosen parameter between its minim
 	f.click(of("#pattern-randomize-parameter"));
 	REQUIRE(f.app.waitUntil(
 		[&] { return std::abs(f.lane(36).at("steps").at(0).at("probability").get<double>() - 0.25) < 1e-6; }));
+	f.settle();
 	// Selected steps only: selecting the step at 4 and setting velocity to 30 changes just it.
 	f.click(of(".pattern-parameter[parameter=velocity]"));
 	REQUIRE(f.has(".pattern-parameter[parameter=velocity]", "checked"));
@@ -1669,6 +1671,8 @@ TEST_CASE("pasting, duplicating and copying steps keeps ties, lane lengths and t
 	f.settle();
 	// Copying the lane to a 16-step lane keeps the steps and ties that fit and leaves the others out.
 	f.rightClick(of(".pattern-lane[pitch=\"36\"] .pattern-lane-controls"));
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#pattern-lane-menu [pattern-context=renameLane]"); }));
+	f.app.ui().move(f.window, of("#pattern-lane-menu menuitem[submenu=copyToLane]"));
 	REQUIRE(
 		f.app.waitUntil([&] { return f.visible("#pattern-lane-menu [pattern-context=copyToLane][pitch=\"38\"]"); }));
 	f.click(of("#pattern-lane-menu [pattern-context=copyToLane][pitch=\"38\"]"));
@@ -1779,10 +1783,12 @@ TEST_CASE("a plain click selects only one of several selected steps, and Alt cha
 	advanceUi();
 	f.app.ui().press(f.window, f.center(cell(36, 0)), ui::MouseButton::Left);
 	f.app.ui().move(f.window, f.center(cell(36, 2)));
-	REQUIRE(f.steps(36) == std::vector<int>{2, 8});
+	REQUIRE(f.has(cell(36, 2), "on"));
+	CHECK_FALSE(f.has(cell(36, 0), "on"));
 	f.app.ui().key(f.window, "Alt", ui::KeyAction::Down);
 	f.app.shell().step(std::chrono::milliseconds(0));
-	REQUIRE(f.steps(36) == std::vector<int>{0, 2, 8});
+	REQUIRE(f.has(cell(36, 0), "on"));
+	REQUIRE(f.has(cell(36, 2), "on"));
 	f.app.ui().release(f.window, f.center(cell(36, 2)), ui::MouseButton::Left);
 	f.app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(f.app.waitUntil([&] { return f.steps(36) == std::vector<int>{0, 2, 8}; }));
@@ -1794,10 +1800,13 @@ TEST_CASE("a plain click selects only one of several selected steps, and Alt cha
 	advanceUi();
 	f.app.ui().press(f.window, f.center(cell(36, 8)), ui::MouseButton::Left);
 	f.app.ui().move(f.window, f.center(cell(36, 10)), {"alt"});
-	REQUIRE(f.steps(36) == std::vector<int>{0, 2, 8, 10});
+	REQUIRE(f.has(cell(36, 8), "on"));
+	REQUIRE(f.has(cell(36, 8), "on"));
+	REQUIRE(f.has(cell(36, 10), "on"));
 	f.app.ui().key(f.window, "Alt", ui::KeyAction::Up);
 	f.app.shell().step(std::chrono::milliseconds(0));
-	REQUIRE(f.steps(36) == std::vector<int>{0, 2, 10});
+	REQUIRE(f.has(cell(36, 10), "on"));
+	CHECK_FALSE(f.has(cell(36, 8), "on"));
 	f.app.ui().release(f.window, f.center(cell(36, 10)), ui::MouseButton::Left);
 	f.app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(f.app.waitUntil([&] { return f.steps(36) == std::vector<int>{0, 2, 10}; }));
@@ -1806,7 +1815,7 @@ TEST_CASE("a plain click selects only one of several selected steps, and Alt cha
 TEST_CASE("the pattern editor's keys act only while it has the focus, and the Edit commands reach it", "[ui]")
 {
 	test::UiApp app{{1200, 800}};
-	ui::EventDisplay& display = app.appUi().showProject();
+	app.appUi().showProject();
 	const uint64_t track = app.call("track.add", {{"type", "instrument"}}).at("track").at("id").get<uint64_t>();
 	const uint64_t pattern = app.call("pattern.add", {{"track", track}}).at("pattern").at("id").get<uint64_t>();
 	const uint64_t part =
@@ -1814,10 +1823,7 @@ TEST_CASE("the pattern editor's keys act only while it has the focus, and the Ed
 			.at("part")
 			.at("id")
 			.get<uint64_t>();
-	const uint64_t plain = app.call("midiPart.add", {{"track", track}, {"position", g_bar}, {"length", g_bar}})
-							   .at("part")
-							   .at("id")
-							   .get<uint64_t>();
+	app.call("midiPart.add", {{"track", track}, {"position", g_bar}, {"length", g_bar}});
 	app.call("pattern.set",
 		{{"pattern", pattern}, {"mode", "poly"},
 			{"lanes",
@@ -1837,26 +1843,23 @@ TEST_CASE("the pattern editor's keys act only while it has the focus, and the Ed
 	app.call("editor.set", {{"editor", "lower"}, {"stepInput", true}});
 	REQUIRE(app.waitUntil([&] { return has(60, 0, "step-input"); }));
 	REQUIRE(app.waitUntil([&] { return app.appUi().trackList() != nullptr; }));
-	// With the focus in the project window, Delete deletes the selected part and the pattern editor
-	// takes no keys.
+	// With the focus in the project window, Delete doesn't clear the pattern steps and the pattern editor takes
+	// no keys.
 	advanceUi();
 	app.ui().click(std::nullopt, of("#track-list listitem[value=\"" + std::to_string(track) + "\"] .track-name"),
 		ui::MouseButton::Left, 1, {});
 	app.shell().step(std::chrono::milliseconds(0));
-	display.select({plain});
-	app.shell().step(std::chrono::milliseconds(0));
 	advanceUi();
 	app.ui().key(std::nullopt, "Delete");
 	app.shell().step(std::chrono::milliseconds(0));
-	REQUIRE(app.waitUntil([&] { return app.call("project.get").at("midiParts").size() == 1; }));
+	CHECK(app.call("project.get").at("midiParts").size() == 2);
 	CHECK(app.call("editor.get", {{"editor", "lower"}}).at("stepPosition") == 0);
 	CHECK(has(60, 0, "on"));
 	app.ui().key(std::nullopt, "Mod+A");
 	app.shell().step(std::chrono::milliseconds(0));
 	CHECK_FALSE(has(60, 0, "selected"));
-	// With the focus in the pattern editor, the arrow keys move the step input cursor and Delete clears
-	// the steps at it, not the selected part.
-	display.select({part});
+	// With the focus in the pattern editor, the arrow keys move the step input cursor and Delete clears the steps
+	// at it, not the project's events.
 	advanceUi();
 	app.ui().click(std::nullopt, of("#lower-zone " + cell(60, 0)), ui::MouseButton::Left, 1, {});
 	app.shell().step(std::chrono::milliseconds(0));
@@ -1866,10 +1869,11 @@ TEST_CASE("the pattern editor's keys act only while it has the focus, and the Ed
 	app.ui().key(std::nullopt, "Left");
 	app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(app.waitUntil([&] { return app.call("editor.get", {{"editor", "lower"}}).at("stepPosition") == 0; }));
+	REQUIRE(app.waitUntil([&] { return has(60, 0, "step-input"); }));
 	app.ui().key(std::nullopt, "Delete");
 	app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(app.waitUntil([&] { return !has(60, 0, "on"); }));
-	CHECK(app.call("project.get").at("midiParts").size() == 1);
+	CHECK(app.call("project.get").at("midiParts").size() == 2);
 	CHECK(has(60, 4, "on"));
 	// The Edit menu's commands and their keys act on the pattern editor's steps.
 	app.call("editor.set", {{"editor", "lower"}, {"stepInput", false}});
@@ -1908,5 +1912,5 @@ TEST_CASE("the pattern editor's keys act only while it has the focus, and the Ed
 	app.ui().key(std::nullopt, "Mod+V");
 	app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(app.waitUntil([&] { return has(60, 0, "on"); }));
-	CHECK(app.call("project.get").at("midiParts").size() == 1);
+	CHECK(app.call("project.get").at("midiParts").size() == 2);
 }

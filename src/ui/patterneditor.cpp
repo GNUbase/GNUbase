@@ -826,8 +826,8 @@ namespace gnubase::ui
 				root != nullptr && target->GetTagName() != "input" && target->GetTagName() != "valuefield")
 				setPointer(*root, m_tool == "draw" || keys.alt ? "draw" : "");
 			// Alt pressed or released after the last mouse move during a move gesture copies or moves the steps it
-			// says (p. 926).
-			if (!fromDocument && m_gesture == Gesture::Move && m_pressPitch >= 0 &&
+			// says (p. 926). The document hears it too, as the key's focus may have left the editor meanwhile.
+			if (m_gesture == Gesture::Move && m_pressPitch >= 0 &&
 				(key == Rml::Input::KI_LMENU || key == Rml::Input::KI_RMENU))
 			{
 				moveSelected(keys.alt, m_dragPitchDelta, m_dragIndexDelta);
