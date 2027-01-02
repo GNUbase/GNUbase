@@ -2318,6 +2318,50 @@ namespace gnubase::engine
 			compilePart(project, partId, part, follower, analysis, channel.delay, nullptr);
 			channel.analysisNotes.insert(channel.analysisNotes.end(), analysis.notes.begin(), analysis.notes.end());
 		}
+		// Marks the channels and busses whose automation is in a write mode (#3209), which keeps their chains in
+		// the device's block.
+		void markAutomationWrite(const Project& project, RenderSnapshot& snapshot,
+			const std::map<ObjectId, int>& trackChannel, const std::map<ObjectId, int>& busIndex)
+		{
+			for (const auto& [trackId, track] : project.trackById)
+			{
+				if (!track.writeAutomation)
+					continue;
+				if (const auto written = trackChannel.find(trackId); written != trackChannel.end())
+					snapshot.channels[static_cast<size_t>(written->second)].automationWrite = true;
+			}
+			for (const Bus& bus : project.busses)
+			{
+				if (!bus.writeAutomation)
+					continue;
+				if (const auto written = busIndex.find(bus.id); written != busIndex.end())
+					snapshot.busses[static_cast<size_t>(written->second)].automationWrite = true;
+			}
+			for (const auto& [id, lane] : project.automation)
+			{
+				if (!lane.write)
+					continue;
+				if (lane.bus != 0)
+				{
+					if (const auto written = busIndex.find(lane.bus); written != busIndex.end())
+						snapshot.busses[static_cast<size_t>(written->second)].automationWrite = true;
+					continue;
+				}
+				const Track& track = project.trackById.at(lane.track);
+				if (const auto written = trackChannel.find(lane.track); written != trackChannel.end())
+					snapshot.channels[static_cast<size_t>(written->second)].automationWrite = true;
+				// A MIDI track's instrument lane is in a write mode on the instrument's channel too.
+				if (track.type == TrackType::Midi && lane.target.type == AutomationTargetType::Instrument)
+				{
+					if (const Channel* played = instrumentChannelOf(project, track);
+						played != nullptr && project.trackById.count(played->track) != 0)
+					{
+						if (const auto written = trackChannel.find(played->track); written != trackChannel.end())
+							snapshot.channels[static_cast<size_t>(written->second)].automationWrite = true;
+					}
+				}
+			}
+		}
 	}
 
 	std::unique_ptr<const RenderSnapshot> compile(const Project& project, uint64_t revision,
@@ -2385,8 +2429,7 @@ namespace gnubase::engine
 		{
 			busIndex[bus.id] = static_cast<int>(snapshot->busses.size());
 			snapshot->busses.push_back({bus.id, bus.direction, bus.format, bus.ports, -1, bus.parentChannels,
-				bus.mainMix, bus.volume, 0, bus.sections, bus.directRouting, false, {}, {}});
-			snapshot->busses.back().automationWrite = bus.writeAutomation;
+				bus.mainMix, bus.volume, 0, bus.sections, bus.directRouting, false, {}, {}, {}});
 			for (size_t slot = 0; slot < bus.slots.size(); ++slot)
 				snapshot->busses.back().slots.push_back(insertSlot(
 					project, project.slots.at(bus.slots[slot]), slot < bus.preFaderSlots, sideChainDestinations));
@@ -2531,7 +2574,6 @@ namespace gnubase::engine
 						render.inputTransformer.push_back(module.rules);
 			render.monitor = channel.monitor;
 			render.recordEnable = channel.armed();
-			render.automationWrite = track.writeAutomation;
 			render.latencyCompensation = channel.latencyCompensation;
 			render.delay = track.frozen ? 0 : delaySamples(project, channel);
 			if (render.recordEnable && track.writeAutomation &&
@@ -3012,11 +3054,6 @@ namespace gnubase::engine
 		{
 			if (lane.bus != 0)
 			{
-				if (lane.write)
-				{
-					if (const auto bus = busIndex.find(lane.bus); bus != busIndex.end())
-						snapshot->busses[static_cast<size_t>(bus->second)].automationWrite = true;
-				}
 				// A bus's strip parameters (#2339) and direct routing switches (#108): playedPoints' gaps are the
 				// bus's static values.
 				if (readsAutomation(lane, project.automationSettings) && !lane.points.empty())
@@ -3029,19 +3066,6 @@ namespace gnubase::engine
 			const bool vca = track.type == TrackType::Vca && lane.target.type == AutomationTargetType::Volume;
 			const bool playsElsewhere =
 				track.type == TrackType::Midi && lane.target.type == AutomationTargetType::Instrument;
-			if (lane.write && (channel != trackChannel.end() || playsElsewhere))
-			{
-				// A MIDI track's instrument lane is in a write mode on the instrument's channel too (#3209).
-				auto written = channel;
-				if (playsElsewhere)
-				{
-					if (const Channel* played = instrumentChannelOf(project, track);
-						played != nullptr && project.trackById.count(played->track) != 0)
-						written = trackChannel.find(played->track);
-				}
-				if (written != trackChannel.end())
-					snapshot->channels[static_cast<size_t>(written->second)].automationWrite = true;
-			}
 			// A silent MIDI track's lanes don't change the instrument that other tracks play
 			// (ChannelAutomation::silent); markSilent has marked it. A mute lane that plays overrides the mute
 			// button there, so the lane isn't silent while its curve mutes it: mergeRouted gates it with the
@@ -3102,6 +3126,7 @@ namespace gnubase::engine
 				snapshot->channels[static_cast<size_t>(channel->second)].automation.push_back(std::move(played));
 			}
 		}
+		markAutomationWrite(project, *snapshot, trackChannel, busIndex);
 		// The routed lanes of one instrument parameter merge into one lane, gated with their tracks' mute curves:
 		// where a track's curve mutes it, its lane plays nothing there and a younger track's lane of the
 		// parameter takes over (#2329). They play after the instrument track's own lanes, so those win.

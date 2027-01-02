@@ -587,9 +587,11 @@ namespace gnubase::engine
 			std::vector<bool> assigned(desc.nodes.size(), false);
 			for (const Unit& unit : units)
 			{
-				const graph::LiveReason reason = unit.ahead  ? graph::LiveReason::None
-					: unit.reason == graph::LiveReason::None ? graph::LiveReason::Downstream
-															 : unit.reason;
+				graph::LiveReason reason = unit.reason;
+				if (unit.ahead)
+					reason = graph::LiveReason::None;
+				else if (reason == graph::LiveReason::None)
+					reason = graph::LiveReason::Downstream;
 				for (const std::vector<int>* list : {&unit.nodes, &unit.extraNodes})
 					for (const int node : *list)
 						if (node >= 0 && node < static_cast<int>(analysis.nodes.size()))
@@ -746,9 +748,11 @@ namespace gnubase::engine
 		const std::optional<graph::PrefetchLevel> level = prefetchLevel();
 		// The input meter measures in the source node, which would show ahead of what is heard.
 		const bool on = level.has_value() && m_meterPosition != MeterPosition::Input;
-		const graph::LiveReason global = !level.has_value() ? graph::LiveReason::PrefetchOff
-			: m_meterPosition == MeterPosition::Input       ? graph::LiveReason::InputMeter
-															: graph::LiveReason::None;
+		graph::LiveReason global = graph::LiveReason::None;
+		if (!level.has_value())
+			global = graph::LiveReason::PrefetchOff;
+		else if (m_meterPosition == MeterPosition::Input)
+			global = graph::LiveReason::InputMeter;
 		m_prefetchEditors = on && m_slots ? m_slots->openEditors() : std::set<uint64_t>();
 		if (!on && queued.empty())
 		{
@@ -894,9 +898,11 @@ namespace gnubase::engine
 	{
 		const std::optional<graph::PrefetchLevel> level = prefetchLevel();
 		const bool on = level.has_value() && m_meterPosition != MeterPosition::Input;
-		const graph::LiveReason global = !level.has_value() ? graph::LiveReason::PrefetchOff
-			: m_meterPosition == MeterPosition::Input       ? graph::LiveReason::InputMeter
-															: graph::LiveReason::None;
+		graph::LiveReason global = graph::LiveReason::None;
+		if (!level.has_value())
+			global = graph::LiveReason::PrefetchOff;
+		else if (m_meterPosition == MeterPosition::Input)
+			global = graph::LiveReason::InputMeter;
 		const std::set<uint64_t> editors = on && m_slots ? m_slots->openEditors() : std::set<uint64_t>();
 		std::set<ObjectId> renderTaps;
 		for (const auto& [id, tap] : m_renderTaps)
