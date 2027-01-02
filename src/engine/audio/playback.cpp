@@ -986,6 +986,14 @@ namespace gnubase::engine
 			changed = true;
 		}
 
+		// Where the tracks that read ahead have got to, read before the voices. A chain can finish the block it is
+		// processing between the two: the old position with the voice it has read on from, or the voice it just
+		// finished with, still belong together, and the voice the chain read on past the old position stays kept.
+		std::map<ObjectId, time::Samples> reads;
+		for (const Track& track : m_tracks)
+			if (const auto source = m_readAhead.find(track.channel); source != m_readAhead.end())
+				reads[track.channel] = source->second.position();
+
 		// What every voice was doing, read once. The audio thread goes on meanwhile and may start reading a voice
 		// that looks free here: repositioning a voice claims it from exactly the state read here, which fails then.
 		struct State
@@ -1033,7 +1041,7 @@ namespace gnubase::engine
 			if (const auto source = m_readAhead.find(track.channel); source != m_readAhead.end() &&
 				(everyTrack.playing || playsOn) && (cue.arranger == nullptr || !cue.arranger->plays()))
 			{
-				const time::Samples got = source->second.position();
+				const time::Samples got = reads.at(track.channel);
 				// Its voices read on from there, or from a block further while it is still processing that block: one
 				// for each entry, the one read last. Those of earlier entries that play the same part of the clip may
 				// have ended at the same frame.

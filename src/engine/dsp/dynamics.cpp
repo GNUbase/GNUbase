@@ -159,6 +159,14 @@ namespace gnubase::engine::dsp
 		}
 	}
 
+	Gate::State Gate::state() const noexcept
+	{
+		const double opened = m_range < 1.0 ? (m_gain - m_range) / (1.0 - m_range) : 1.0;
+		if (opened >= 0.99)
+			return State::Open;
+		return opened <= 0.01 ? State::Closed : State::Between;
+	}
+
 	// ---- Compressor ----
 
 	double Compressor::curve(double inputDb, double thresholdDb, double ratio, double kneeDb)
@@ -188,7 +196,9 @@ namespace gnubase::engine::dsp
 		m_meanSquare = 0.0;
 		m_computed = 0.0;
 		m_reduction = 0.0;
+		m_holding = 0;
 		m_makeup.finish();
+		m_dryMix.finish();
 		m_fresh = true;
 	}
 
@@ -226,6 +236,15 @@ namespace gnubase::engine::dsp
 		case Punch:
 			m_punch = isOn(value);
 			break;
+		case Hold:
+			m_holdMs = clampParameter(value, 0.0, 5000.0);
+			break;
+		case Analysis:
+			m_analysis = clampParameter(value, 0.0, 100.0) / 100.0;
+			break;
+		case DryMix:
+			m_dry = clampParameter(value, 0.0, 100.0) / 100.0;
+			break;
 		default:
 			return;
 		}
@@ -240,6 +259,9 @@ namespace gnubase::engine::dsp
 		m_makeup.setTime(g_smoothingSeconds, m_sampleRate);
 		m_makeup.set(m_autoMakeup ? -curve(0.0, m_thresholdDb, m_ratio, m_kneeDb) / 2.0 : m_makeupDb, !m_fresh);
 		m_punchCoefficient = smoothingCoefficient(g_punchSeconds, m_sampleRate);
+		m_holdFrames = static_cast<uint64_t>(std::llround(m_holdMs / 1000.0 * m_sampleRate));
+		m_dryMix.setTime(g_smoothingSeconds, m_sampleRate);
+		m_dryMix.set(m_dry, !m_fresh);
 	}
 
 	void Compressor::process(float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom,
@@ -260,14 +282,24 @@ namespace gnubase::engine::dsp
 				m_meanSquare = flushDenormal(follow(m_meanSquare, square, m_rmsCoefficient));
 				square = m_meanSquare;
 			}
+			else if (m_analysis != 0.0)
+			{
+				m_meanSquare = flushDenormal(follow(m_meanSquare, square, m_rmsCoefficient));
+				square += m_analysis * (m_meanSquare - square);
+			}
 			const double levelDb = 10.0 * std::log10(std::max(square, 1e-30));
 			const double target = curve(levelDb, m_thresholdDb, m_ratio, m_kneeDb) - levelDb;
-			m_computed = flushDenormal(follow(m_computed, target, target < m_computed ? m_attack : release));
+			if (target < m_computed)
+				m_holding = m_holdFrames;
+			if (m_holding == 0 || target < m_computed)
+				m_computed = flushDenormal(follow(m_computed, target, target < m_computed ? m_attack : release));
+			else
+				--m_holding;
 			m_reduction =
 				m_punch && m_computed < m_reduction ? follow(m_reduction, m_computed, m_punchCoefficient) : m_computed;
 			if (i >= measureFrom)
 				m_strongestReduction = std::min(m_strongestReduction, m_reduction);
-			const auto gain = static_cast<float>(dbToGain(m_reduction + m_makeup.next()));
+			const auto gain = static_cast<float>(dbToGain(m_reduction + m_makeup.next()) + m_dryMix.next());
 			for (int c = 0; c < count; ++c)
 				audio[c][i] = flushDenormal(audio[c][i] * gain);
 		}

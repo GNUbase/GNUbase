@@ -232,4 +232,44 @@ namespace gnubase::engine::dsp
 		double m_reduction = 0.0;
 		bool m_fresh = true; // nothing processed since the last reset: parameters apply at once
 	};
+
+	// A tape machine that saturates one band of the signal only, from the low to the high frequency, and leaves the
+	// rest as it is (reference manual p. 486). The band passes the curve tanh(k x) / k, which doesn't bend at a
+	// saturation of 0 %, with some gain for what is quiet, then a high shelf, its HF adjust.
+	class TapeMachine
+	{
+	public:
+		enum Parameter : uint8_t
+		{
+			Saturation, // %, 0 to 100
+			Low,        // Hz, 20 to 20000: the band's edges, off at the ends
+			High,
+			HighAdjust,   // dB, -12 to 12: the shelf's gain
+			HighAdjustOn, // 0 or 1
+			Solo,         // 0 or 1: plays the band only
+			Output,       // dB, -24 to 24
+		};
+
+		TapeMachine();
+		void prepare(double sampleRate, uint32_t maxFrames);
+		void reset() noexcept;
+		void setParameter(uint32_t id, double value) noexcept;
+		// As StripSaturation's, and its reduction too.
+		void process(float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom = 0,
+			const float* const* sideChain = nullptr, int sideChainChannels = 0) noexcept;
+		double reduction() const { return m_reduction; }
+
+	private:
+		Smoothed m_saturation{0.25}; // 0 to 1
+		Smoothed m_solo{0.0};
+		Smoothed m_output{0.0, 1e-4}; // dB
+		double m_highAdjust = 0.0;
+		bool m_highAdjustOn = true;
+		Equalizer m_band;
+		Equalizer m_shelf;
+		std::vector<float> m_samples; // g_maxChannels channels of a block: the band
+		std::array<float*, g_maxChannels> m_channels{};
+		double m_reduction = 0.0;
+		bool m_fresh = true; // nothing processed since the last reset: parameters apply at once
+	};
 }

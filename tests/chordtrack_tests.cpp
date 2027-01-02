@@ -5,6 +5,7 @@
 #include "engine/document/document.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
+#include "engine/midi/chords.h"
 #include "platform/audio/device.h"
 #include "platform/midi/dummyport.h"
 #include "testutils/heldjob.h"
@@ -1355,4 +1356,26 @@ TEST_CASE("the catch range of a recording on another audio device takes a monito
 	run(client, "audio.render", {{"frames", 24000}});
 	REQUIRE(rig.stopRecording());
 	CHECK(chordNames(client) == std::vector<std::string>{"F", "G"});
+}
+
+TEST_CASE("frequencies have the names of their notes, with cents", "[unit]")
+{
+	namespace midi = gnubase::engine::midi;
+	const auto near = [](const std::string& name, double frequency)
+	{
+		const std::optional<double> named = midi::frequencyFromName(name);
+		return named.has_value() && std::abs(*named - frequency) < 0.05;
+	};
+	CHECK(near("A3", 440.0));
+	CHECK(near(" a3 ", 440.0));
+	CHECK(near("A5 -23", 1736.77));
+	CHECK(near("C4 +49", 538.27));
+	for (const char* name : {"", "440", "1e3", "H3", "A3 x", "A3 +5 x"})
+	{
+		INFO(name);
+		CHECK(!midi::frequencyFromName(name).has_value());
+	}
+	CHECK(midi::frequencyName(440.0) == "A3");
+	CHECK(midi::frequencyName(1736.77) == "A5 -23");
+	CHECK(midi::frequencyName(538.27) == "C4 +49");
 }

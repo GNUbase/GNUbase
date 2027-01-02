@@ -89,7 +89,8 @@ The widgets:
 - `<valuefield>`: the value as text, with `decimals` (2) and a `unit`, drawn like a display. A double click, or Enter
   while it has the focus, edits it as text (state class `.editing`): Enter, or leaving the field, takes the number
   typed, clamped to the range; Escape, text that isn't a number, or nothing typed keeps the value, so that a value with
-  more decimals than the field shows isn't rounded to them. Typing the number shown takes it. With `autofocus`, it is
+  more decimals than the field shows isn't rounded to them. With the unit Hz it takes a note as well, with cents behind a
+  space ("A5 -23"). Typing the number shown takes it. With `autofocus`, it is
   edited, all of it selected, whenever it gets a visible focus: when its document shows it focused, or Tab moves to it,
   but not on a click. While it is edited, the wheel and Up and Down still step it, from the number typed if there is
   one, and it stays edited with the new number selected (#548); without `autofocus`, an edited field ignores the wheel
@@ -331,7 +332,8 @@ has a point, `.eq-point` with its `band` number; a cut's stays at 0 dB. The cuts
 
 Each change shows at once and sends `change` with `band` (1 to 4), those of `on`, `frequency`, `gain` and `q` that
 changed, and `gesture`, the same for a press and its drag, which is so one undo step. As a dragged knob, the dragged
-band shows the mouse's settings until the mouse lets go. With the attribute `labels` the axes have labels.
+band shows the mouse's settings until the mouse lets go. With the attribute `labels` the axes have labels. While the mouse
+is over it, `.eq-readout` says at the top which frequency, note (with cents) and gain are there (#3370).
 
 ## Fade display
 

@@ -1216,7 +1216,7 @@ namespace gnubase::engine
 		case Kind::Strip:
 			if (isSurroundPan(lane.parameter - g_stripEvents))
 				return fader;
-			return isPreSection(lane.parameter - g_stripEvents) ? pre : strip;
+			return section(lane.parameter - g_stripEvents);
 		case Kind::Plugin:
 			return slot < slots.size() ? slots[slot] : 0;
 		case Kind::Instrument:
@@ -1228,10 +1228,17 @@ namespace gnubase::engine
 		return 0;
 	}
 
+	uint32_t AutomationDelays::section(uint32_t parameter) const noexcept
+	{
+		if (isPreSection(parameter))
+			return pre;
+		return strip + (isAfterLimiter(order, stripPlace(parameter)) ? limiter : 0);
+	}
+
 	bool AutomationDelays::operator==(const AutomationDelays& other) const noexcept
 	{
-		return pre == other.pre && strip == other.strip && fader == other.fader && slots == other.slots &&
-			instrument == other.instrument;
+		return pre == other.pre && strip == other.strip && limiter == other.limiter && order == other.order &&
+			fader == other.fader && slots == other.slots && instrument == other.instrument;
 	}
 
 	AutomationPlayer::AutomationPlayer() : m_automation(std::make_unique<const ChannelAutomation>())
@@ -2329,8 +2336,9 @@ namespace gnubase::engine
 		if (m_part == StripPart::Source)
 			return;
 		ParameterRamp& fader = m_state->busVolume;
-		m_state->sections.processPost(
-			events, m_lookAhead, context.audio, context.channels, context.frames, context.meters);
+		if (m_modules)
+			m_state->sections.processPost(events, m_lookAhead, m_order, context.audio, context.channels, context.frames,
+				context.meters, context.sideChain, context.sideChainCount);
 		uint32_t position = 0;
 		const auto apply = [&](uint32_t until) noexcept
 		{
@@ -2602,7 +2610,7 @@ namespace gnubase::engine
 
 	uint32_t ChannelStrip::sectionsLatency() const
 	{
-		return m_part == StripPart::Source ? 0 : m_state->sections.latency(m_lookAhead);
+		return m_part == StripPart::Source || !m_modules ? 0 : m_state->sections.latency(m_lookAhead);
 	}
 
 	void ChannelStrip::process(const graph::ProcessContext& context) noexcept
@@ -3331,8 +3339,9 @@ namespace gnubase::engine
 			return;
 		render(RenderPoint::Inserts, context);
 		// A strip with side-chain sources has a node of its own; one that plays the source too gets that one's inputs.
-		m_state->sections.processPost(events, m_lookAhead, context.audio, context.channels, context.frames,
-			context.meters, context.sideChain, m_part == StripPart::Fader ? context.sideChainCount : 0);
+		if (m_modules)
+			m_state->sections.processPost(events, m_lookAhead, m_order, context.audio, context.channels, context.frames,
+				context.meters, context.sideChain, m_part == StripPart::Fader ? context.sideChainCount : 0);
 		render(RenderPoint::Strip, context);
 		if (m_tap)
 			for (int c = 0; c < std::min(context.channels, m_tap->channels()); ++c)

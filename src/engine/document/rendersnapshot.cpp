@@ -1016,9 +1016,9 @@ namespace gnubase::engine
 					std::move(gains), snapshot, render);
 		}
 
-		// What still plays on a frozen track: the fader, pan and mute, the strip's sections after the plugin slots, the
-		// post-fader slots, and with a file without them the pre section and the pre-fader slots too; its freeze file
-		// has the rest.
+		// What still plays on a frozen track: the fader, pan and mute, the strip's modules unless the file holds them
+		// (Freeze::strip), the post-fader slots, and with a file without them the pre section and the pre-fader slots
+		// too; its freeze file has the rest.
 		bool afterFreeze(const AutomationTarget& target, const Freeze& frozen, const Channel& channel)
 		{
 			switch (target.type)
@@ -1033,7 +1033,9 @@ namespace gnubase::engine
 						static_cast<size_t>(std::distance(channel.slots.begin(), slot)) >= channel.preFaderSlots;
 				}
 			case AutomationTargetType::Strip:
-				return !frozen.inserts || !isPreSection(target.parameter);
+				if (isPreSection(target.parameter))
+					return !frozen.inserts;
+				return !frozen.strip || isSurroundPan(target.parameter);
 			case AutomationTargetType::Volume:
 			case AutomationTargetType::Pan:
 			case AutomationTargetType::PanLeft:
@@ -1051,7 +1053,8 @@ namespace gnubase::engine
 
 		// A frozen track's channel plays its freeze file from the project's start, as an audio track's event, without
 		// the pre section and pre-fader slots that it was rendered through (RenderPoint::Inserts), or through them if
-		// it was rendered before them (RenderPoint::Source, Freeze::inserts); its post-fader slots still play after the
+		// it was rendered before them (RenderPoint::Source, Freeze::inserts). The strip's modules play on, unless they
+		// were before the slots and so are in the file (Freeze::strip); its post-fader slots still play after the
 		// fader. The media file and the event take the ids of the channel and the track, which nothing else has.
 		void freeze(
 			const Track& track, const Freeze& frozen, bool plays, RenderSnapshot& snapshot, RenderChannel& channel)
@@ -1071,6 +1074,15 @@ namespace gnubase::engine
 				channel.sections.phase = false;
 				channel.sections.lowCut.on = false;
 				channel.sections.highCut.on = false;
+			}
+			if (frozen.strip)
+			{
+				const ChannelSections off;
+				channel.sections.eqBypass = true;
+				channel.sections.gate = off.gate;
+				channel.sections.compressor = off.compressor;
+				channel.sections.limiter = off.limiter;
+				channel.sections.modules = off.modules;
 			}
 			if (!track.enabled || !plays)
 				return;
@@ -1994,6 +2006,44 @@ namespace gnubase::engine
 			return sideChain;
 		}
 
+		// Configured connections switch on the target's ports in automatic mode, including off sends and direct routes.
+		std::set<ObjectId> fedPlugins(const Project& project)
+		{
+			std::set<ObjectId> sideChainDestinations;
+			const auto addSideChainDestination = [&](ObjectId destination, uint32_t input)
+			{
+				if (destination != 0 && input < g_stripSideChainInput && isSideChainDestination(project, destination))
+					sideChainDestinations.insert(destination);
+			};
+			for (const auto& entry : project.channels)
+			{
+				const Channel& channel = entry.second;
+				if (channel.format == ChannelFormat::None)
+					continue;
+				const std::array<uint32_t, g_maxDirectRoutes>& inputs = channel.directRouting.sideChainInputs;
+				addSideChainDestination(channel.output, inputs[0]);
+				for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
+					addSideChainDestination(channel.directRouting.destinations[slot - 1], inputs[slot]);
+				for (const Send& send : channel.sends)
+					addSideChainDestination(send.destination, send.sideChainInput);
+			}
+			return sideChainDestinations;
+		}
+
+		// The side-chain sources of the output busses' inserts. A bus is no channel, so solo doesn't link them.
+		// And those of their strips (#3370).
+		void resolveBusSideChains(const Project& project, const std::map<ObjectId, int>& busIndex,
+			const std::map<ObjectId, int>& channelIndex, RenderSnapshot& snapshot)
+		{
+			for (RenderBus& bus : snapshot.busses)
+				for (RenderSlot& slot : bus.slots)
+					slot.sideChain = sideChainSources(project.slots.at(slot.id).sideChain, channelIndex);
+			for (const Bus& bus : project.busses)
+				if (const auto render = busIndex.find(bus.id); render != busIndex.end())
+					snapshot.busses[static_cast<size_t>(render->second)].stripSideChain =
+						sideChainSources(bus.stripSideChain, channelIndex);
+		}
+
 		// Whether a track's own events and parts play: a frozen track's don't, its freeze file does.
 		bool playsTrack(const Project& project, ObjectId track)
 		{
@@ -2426,24 +2476,7 @@ namespace gnubase::engine
 		snapshot->maxVolume = project.maxVolume;
 		snapshot->recordBitDepth = project.setup.recordBitDepth;
 
-		// Configured connections switch on the target's ports in automatic mode, including off sends and direct routes.
-		std::set<ObjectId> sideChainDestinations;
-		const auto addSideChainDestination = [&](ObjectId destination)
-		{
-			if (destination != 0 && isSideChainDestination(project, destination))
-				sideChainDestinations.insert(destination);
-		};
-		for (const auto& entry : project.channels)
-		{
-			const Channel& channel = entry.second;
-			if (channel.format == ChannelFormat::None)
-				continue;
-			addSideChainDestination(channel.output);
-			for (const ObjectId destination : channel.directRouting.destinations)
-				addSideChainDestination(destination);
-			for (const Send& send : channel.sends)
-				addSideChainDestination(send.destination);
-		}
+		const std::set<ObjectId> sideChainDestinations = fedPlugins(project);
 
 		std::map<ObjectId, int> busIndex;
 		for (const Bus& bus : project.busses)
@@ -2691,11 +2724,13 @@ namespace gnubase::engine
 						return {RenderTarget::Kind::Bus, bus->second};
 					return {};
 				}
-				const bool sideChain =
-					render.format != ChannelFormat::None && isSideChainDestination(project, destination);
+				const bool sideChain = render.format != ChannelFormat::None &&
+					isSideChainDestination(project, destination, sideChainInput);
 				const auto target = channelIndex.find(routedObject(project, destination));
 				if (target == channelIndex.end())
 					return {};
+				if (sideChain && sideChainInput >= g_stripSideChainInput)
+					snapshot->channels[static_cast<size_t>(target->second)].stripFed = true;
 				if (sideChain)
 					return {RenderTarget::Kind::SideChain, target->second, destination, sideChainInput};
 				return {RenderTarget::Kind::Channel, target->second};
@@ -2801,8 +2836,13 @@ namespace gnubase::engine
 					sendPannerFor(render.format,
 						child >= 0 ? snapshot->busses[static_cast<size_t>(child)].format
 								   : snapshot->channels[static_cast<size_t>(destination->second)].format),
-					isSideChainDestination(project, sends[s].destination) ? sends[s].destination : 0, sends[s].surround,
-					sends[s].linkPan ? channelSpeakers : sends[s].speakers, sends[s].sideChainInput});
+					isSideChainDestination(project, sends[s].destination, sends[s].sideChainInput)
+						? sends[s].destination
+						: 0,
+					sends[s].surround, sends[s].linkPan ? channelSpeakers : sends[s].speakers,
+					sends[s].sideChainInput});
+				if (sends[s].sideChainInput >= g_stripSideChainInput)
+					snapshot->channels[static_cast<size_t>(destination->second)].stripFed = true;
 				feeds[static_cast<size_t>(channelIndex.at(render.id))].push_back(
 					static_cast<size_t>(destination->second));
 			}
@@ -2872,10 +2912,7 @@ namespace gnubase::engine
 						static_cast<size_t>(slot.splitRight));
 				}
 		}
-		// The side-chain sources of the output busses' inserts. A bus is no channel, so solo doesn't link them.
-		for (RenderBus& bus : snapshot->busses)
-			for (RenderSlot& slot : bus.slots)
-				slot.sideChain = sideChainSources(project.slots.at(slot.id).sideChain, channelIndex);
+		resolveBusSideChains(project, busIndex, channelIndex, *snapshot);
 		// A channel an audio track records from plays into that track: solo keeps the two heard together, as a send's
 		// destination does. An output bus is no channel, so the channels routed to it are heard by their own solo.
 		for (size_t i = 0; i < snapshot->channels.size(); ++i)

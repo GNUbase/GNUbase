@@ -114,6 +114,8 @@ namespace gnubase::engine
 				to.compressor = from.compressor;
 				to.limiter = from.limiter;
 				to.modules = from.modules;
+				to.stripOrder = from.stripOrder;
+				to.stripPreInserts = from.stripPreInserts;
 			}
 		}
 
@@ -242,9 +244,10 @@ namespace gnubase::engine
 			for (Send& send : project.channels.at(id).sends)
 			{
 				if (send.destination != 0 &&
-					(!isRouteDestination(project, send.destination) || routingLoops(project, id, send.destination)))
+					(!isRouteDestination(project, send.destination, send.sideChainInput) ||
+						routingLoops(project, id, send.destination)))
 					send.destination = 0;
-				if (!isSideChainDestination(project, send.destination))
+				if (!isSideChainDestination(project, send.destination, send.sideChainInput))
 					send.sideChainInput = 0;
 			}
 		}

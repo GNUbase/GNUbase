@@ -431,14 +431,25 @@ namespace gnubase::engine
 			return found != project.channels.end() ? &found->second : nullptr;
 		}
 
-		// A channel whose strip a command names: one with audio.
-		Channel& stripChannel(Project& project, const Json& parameters)
+		// The strip that a command's channel names: a bus's, or a channel's with audio.
+		struct NamedStrip
+		{
+			Channel* channel; // or null for a bus's
+			Bus* bus;
+			ChannelSections& sections;
+			std::vector<SideChainSource>& sideChain;
+		};
+		NamedStrip namedStrip(Project& project, const Json& parameters)
 		{
 			const auto id = parameters.at("channel").get<ObjectId>();
+			for (Bus& bus : project.busses)
+				if (bus.id == id)
+					return {nullptr, &bus, bus.sections, bus.stripSideChain};
 			const auto found = project.channels.find(id);
-			require(found != project.channels.end(), "no channel " + std::to_string(id));
-			require(found->second.format != ChannelFormat::None, "channel " + std::to_string(id) + " has no audio");
-			return found->second;
+			require(found != project.channels.end(), "no channel or bus " + std::to_string(id));
+			Channel& channel = found->second;
+			require(channel.format != ChannelFormat::None, "channel " + std::to_string(id) + " has no audio");
+			return {&channel, nullptr, channel.sections, channel.stripSideChain};
 		}
 
 		// The side-chain sources a command gives, checked against the project as it is: a channel with audio, a level
@@ -478,7 +489,9 @@ namespace gnubase::engine
 		}
 
 		// Keep each configured connection as a separate row, including inactive sends and direct routes.
-		Json sideChainRoutes(const std::vector<SideChainSource>& sources)
+		// strip: to the inputs of the channel's strip, not to those of a plugin.
+		Json sideChainRoutes(
+			const Project& project, ObjectId slot, const std::vector<SideChainSource>& sources, bool strip = false)
 		{
 			Json routes = Json::array();
 			for (size_t index = 0; index < sources.size(); ++index)
@@ -488,20 +501,18 @@ namespace gnubase::engine
 					{{"type", "source"}, {"input", source.input}, {"channel", source.channel}, {"index", index},
 						{"enabled", source.enabled}, {"level", source.level}, {"preFader", source.preFader}});
 			}
-			return routes;
-		}
-
-		Json sideChainRoutes(const Project& project, ObjectId slot, const std::vector<SideChainSource>& sources)
-		{
-			Json routes = sideChainRoutes(sources);
 			for (const auto& [id, channel] : project.channels)
 			{
 				if (channel.format == ChannelFormat::None)
 					continue;
-				const auto add = [&routes, sourceId = id](const char* type, uint32_t input, size_t index, bool enabled)
+				const auto add = [&routes, strip, sourceId = id](
+									 const char* type, uint32_t input, size_t index, bool enabled)
 				{
-					routes.push_back({{"type", type}, {"input", input}, {"channel", sourceId}, {"index", index},
-						{"enabled", enabled}});
+					if ((input >= g_stripSideChainInput) != strip)
+						return false;
+					routes.push_back({{"type", type}, {"input", strip ? input - g_stripSideChainInput : input},
+						{"channel", sourceId}, {"index", index}, {"enabled", enabled}});
+					return true;
 				};
 				const std::array<uint32_t, g_maxDirectRoutes>& inputs = channel.directRouting.sideChainInputs;
 				if (channel.output == slot)
@@ -511,13 +522,43 @@ namespace gnubase::engine
 						add("directRoute", inputs[i + 1], i + 1,
 							(channel.directRouting.actives & (1u << (i + 1))) != 0);
 				for (size_t i = 0; i < channel.sends.size(); ++i)
-					if (const Send& send = channel.sends[i]; send.destination == slot)
-					{
-						add("send", send.sideChainInput, i, send.on);
+					if (const Send& send = channel.sends[i];
+						send.destination == slot && add("send", send.sideChainInput, i, send.on))
 						routes.back().update({{"level", send.level}, {"preFader", send.preFader}});
-					}
 			}
 			return routes;
+		}
+
+		// channel.setSideChain.
+		Json setStripSideChain(Project& project, CommandContext& context)
+		{
+			const NamedStrip strip = namedStrip(project, context.parameters());
+			const ObjectId id = strip.bus != nullptr ? strip.bus->id : strip.channel->id;
+			std::vector<SideChainSource> sources =
+				sideChainSources(project, id, context.parameters().at("sideChain"), "channel strip");
+			for (const SideChainSource& source : sources)
+				require(source.input < g_stripSideChains.size(), "a channel strip has the side-chain inputs 0 to 2");
+			strip.sideChain = std::move(sources);
+			const char* const kind = strip.bus != nullptr ? "bus" : "channel";
+			Json described = strip.bus != nullptr ? toJson(*strip.bus) : toJson(*strip.channel);
+			context.emit(strip.bus != nullptr ? "bus.changed" : "channel.changed", {{kind, described}});
+			return Json{{kind, std::move(described)}};
+		}
+
+		// channel.sideChainRouting.
+		Json stripSideChainRouting(Project& project, CommandContext& context)
+		{
+			const NamedStrip strip = namedStrip(project, context.parameters());
+			const StripModules& modules = strip.sections.modules;
+			const std::array<double, g_stripSideChains.size()> on = {
+				modules.gateSideChain, modules.compressorSideChain, modules.toolsSideChain};
+			Json inputs = Json::array();
+			for (size_t i = 0; i < on.size(); ++i)
+				inputs.push_back({{"input", i}, {"name", g_stripSideChains.at(i)}, {"enabled", on.at(i) >= 0.5}});
+			return Json{{"inputs", std::move(inputs)},
+				{"routes",
+					sideChainRoutes(
+						project, context.parameters().at("channel").get<ObjectId>(), strip.sideChain, true)}};
 		}
 
 		// A channel a slot's split output may be routed to (#638): a mono one with audio, not the slot's own.
@@ -1469,8 +1510,8 @@ namespace gnubase::engine
 										"the envelope shaper. ";
 		add(engine,
 			{"channel.setSideChain", 1,
-				"Gives the channel strip's dynamics of a channel with audio (not of a bus) their side-chain sources: "
-				"each "
+				"Gives the channel strip's dynamics of a channel with audio or a bus (channel) their side-chain "
+				"sources: each "
 				"is a send from a channel into an input, at a level in dB, before or after that channel's fader; "
 				"sources "
 				"into one input add up. " +
@@ -1481,25 +1522,15 @@ namespace gnubase::engine
 					"empty "
 					"array removes them. Loops, MIDI channels and levels outside the fader's range are refused, and "
 					"enabled "
-					"false silences a source. project.get has the sources as the channel's stripSideChain. One undo "
-					"step; "
-					"emits channel.changed and returns the channel.",
+					"false silences a source. project.get has the sources as the channel's or bus's stripSideChain. "
+					"The outputs, direct routes and sends of channels go into a channel's strip too (channel.set's "
+					"sideChainInput), and those stay as they are. One undo step; emits channel.changed or "
+					"bus.changed and returns the channel or bus.",
 				objectSchema({{"channel", idSchema}, {"sideChain", sideChainSchema}}, {"channel", "sideChain"}),
-				{{"type", "object"}, {"properties", {{"channel", {{"type", "object"}}}}}, {"required", {"channel"}}},
+				{{"type", "object"},
+					{"properties", {{"channel", {{"type", "object"}}}, {"bus", {{"type", "object"}}}}}},
 				false},
-			[](Project& project, CommandContext& context)
-			{
-				Channel& channel = stripChannel(project, context.parameters());
-				std::vector<SideChainSource> sources =
-					sideChainSources(project, channel.id, context.parameters().at("sideChain"), "channel strip");
-				for (const SideChainSource& source : sources)
-					require(
-						source.input < g_stripSideChains.size(), "a channel strip has the side-chain inputs 0 to 2");
-				channel.stripSideChain = std::move(sources);
-				Json described = toJson(channel);
-				context.emit("channel.changed", {{"channel", described}});
-				return Json{{"channel", std::move(described)}};
-			});
+			setStripSideChain);
 
 		const Json stringSchema = {{"type", "string"}};
 		const Json routeTypeSchema = {{"type", "string"}, {"enum", {"source", "output", "directRoute", "send"}}};
@@ -1547,7 +1578,8 @@ namespace gnubase::engine
 				"plugin's: "
 				"inputs, each with its name, which is its module's key in channel.set's strip, and enabled, that "
 				"module's "
-				"sideChain switch, and routes, the sources (channel.setSideChain). " +
+				"sideChain switch, and routes: the sources (channel.setSideChain) and, into a channel's strip, the "
+				"outputs, direct routes and sends. channel can be a bus too. " +
 					stripInputs,
 				objectSchema({{"channel", idSchema}}, {"channel"}),
 				objectSchema({{"inputs",
@@ -1557,17 +1589,7 @@ namespace gnubase::engine
 								 {"routes", arraySchema(routeSchema)}},
 					{"inputs", "routes"}),
 				true},
-			[](Project& project, CommandContext& context)
-			{
-				const Channel& channel = stripChannel(project, context.parameters());
-				const StripModules& modules = channel.sections.modules;
-				const std::array<double, g_stripSideChains.size()> on = {
-					modules.gateSideChain, modules.compressorSideChain, modules.toolsSideChain};
-				Json inputs = Json::array();
-				for (size_t i = 0; i < on.size(); ++i)
-					inputs.push_back({{"input", i}, {"name", g_stripSideChains.at(i)}, {"enabled", on.at(i) >= 0.5}});
-				return Json{{"inputs", std::move(inputs)}, {"routes", sideChainRoutes(channel.stripSideChain)}};
-			});
+			stripSideChainRouting);
 
 		const auto outputsOf = [this](ObjectId channel)
 		{ return m_slotOutputs ? m_slotOutputs(channel) : std::vector<plugin::AudioPortInfo>{}; };

@@ -350,6 +350,8 @@ namespace gnubase::engine
 		abortHardware();
 		if (m_slots)
 			m_slots->wake(); // no graph runs any more
+		if (m_extensions)
+			m_extensions->setRunning(false);
 		stopCueing();
 	}
 
@@ -691,6 +693,8 @@ namespace gnubase::engine
 		{
 			m_device->start(*this);
 			m_deviceRunning = true;
+			if (m_extensions)
+				m_extensions->setRunning(true);
 		}
 		catch (...)
 		{
@@ -1599,6 +1603,8 @@ namespace gnubase::engine
 		m_constrainLatency = constrainLatency();
 		m_constrainThreshold = constrainThreshold();
 		const audio::DeviceFormat& format = m_device->format();
+		if (m_extensions)
+			m_extensions->setFormat(format.sampleRate, format.blockSize);
 		const std::set<ObjectId> queued = queuedChains();
 		// Instrument tracks run ahead too: with prefetching on, their source node is kept apart from the fader so
 		// that the instrument and its pre-fader inserts can be processed ahead of the device (#3209).
@@ -1936,10 +1942,10 @@ namespace gnubase::engine
 				program->mainOutput = static_cast<int>(program->outputs.size());
 			if (snapshot.busses[b].direction == BusDirection::Input)
 			{
-				// An input bus with inserts takes its device input at its first node, before the slots; without
-				// them its node is the first.
+				// An input bus with inserts or side-chain sources takes its device input at its first node, before the
+				// slots; without them its node is the first.
 				int node = static_cast<int>(b);
-				if (!snapshot.busses[b].slots.empty())
+				if (hasSource(snapshot.busses[b]))
 					for (size_t n = 0; n < desc.nodes.size(); ++n)
 						if (desc.nodes[n].kind == graph::NodeKind::BusSource &&
 							desc.nodes[n].object == snapshot.busses[b].id)
@@ -2492,14 +2498,16 @@ namespace gnubase::engine
 		if (m_engine == nullptr)
 			return {};
 		Engine* engine = m_engine;
-		return [engine, patient](const std::string& plugin, plugin::Host& host) -> std::unique_ptr<plugin::Plugin>
+		const plugins::BlockDeadlines blocks =
+			patient ? plugins::BlockDeadlines::Patient : plugins::BlockDeadlines::Usual;
+		return [engine, blocks](const std::string& plugin, plugin::Host& host) -> std::unique_ptr<plugin::Plugin>
 		{
 			if (const std::optional<plugins::PluginRef> known = engine->pluginManager().ref(plugin))
-				return engine->pluginHosts().loadHere(*known, &host, patient);
+				return engine->pluginHosts().loadHere(*known, &host, blocks);
 			try
 			{
 				// A format that needs no file may still have it.
-				return engine->pluginHosts().loadHere({plugin, std::string(), std::string()}, &host, patient);
+				return engine->pluginHosts().loadHere({plugin, std::string(), std::string()}, &host, blocks);
 			}
 			catch (const std::exception& error)
 			{
@@ -3219,7 +3227,9 @@ namespace gnubase::engine
 							: snapshot.channels[static_cast<size_t>(to->second.channel)].format;
 						sends.push_back(
 							{{static_cast<int>(i), to->second.channel, gains[slot].preFader, to->second.bus,
-								 static_cast<uint32_t>(number), static_cast<uint32_t>(slot), to->second.sideChain,
+								 static_cast<uint32_t>(number), static_cast<uint32_t>(slot),
+								 gains[slot].sideChainInput >= g_stripSideChainInput ? gains[slot].destination
+																					 : to->second.sideChain,
 								 sendPannerFor(channel.format, target), gains[slot].sideChainInput},
 								number, slot});
 					}
@@ -3248,15 +3258,27 @@ namespace gnubase::engine
 		};
 		std::map<ObjectId, BusNode> busSources;
 		std::map<ObjectId, BusNode> busFaders; // the nodes that run the busses' faders
+		std::map<ObjectId, int> stripNodes;    // the strips' modules before the slots
 		for (size_t n = 0; n < desc.nodes.size(); ++n)
 		{
 			const graph::NodeDesc& node = desc.nodes[n];
 			if (node.kind == graph::NodeKind::PluginSlot)
 				slotNodes[node.object] = static_cast<int>(n);
+			else if (node.kind == graph::NodeKind::StripModules)
+				stripNodes[node.object] = static_cast<int>(n);
 			else if (auto* strip = dynamic_cast<BusStrip*>(node.processor.get()))
 				(node.kind == graph::NodeKind::BusSource ? busSources : busFaders)[node.object] = {
 					static_cast<int>(n), strip};
 		}
+		// Where the strip's modules are, and what their limiter adds.
+		const auto delayStrip = [&](AutomationDelays& delays, ObjectId object, int own, const StripOrder& order)
+		{
+			const auto before = stripNodes.find(object);
+			const int node = before != stripNodes.end() ? before->second : own;
+			delays.strip = graph.inputLatency(node);
+			delays.limiter = desc.nodes[static_cast<size_t>(node)].processor->latency();
+			delays.order = order;
+		};
 		// A bus plays what arrives. Its first node plays the automation of all of them, if it has slots.
 		for (size_t b = 0; b < snapshot.busses.size(); ++b)
 		{
@@ -3268,7 +3290,7 @@ namespace gnubase::engine
 			const BusNode& first = source != busSources.end() ? source->second : fader->second;
 			AutomationDelays delays;
 			delays.pre = graph.inputLatency(first.node);
-			delays.strip = graph.inputLatency(fader->second.node);
+			delayStrip(delays, bus.id, fader->second.node, bus.sections.stripOrder);
 			delays.fader =
 				graph.pathLatency(static_cast<int>(b)); // the direct routing switches come after its own node
 			for (size_t slot = 0; slot < bus.slots.size() && slot < delays.slots.size(); ++slot)
@@ -3290,7 +3312,11 @@ namespace gnubase::engine
 			if (channel.type == TrackType::Instrument)
 				delays.instrument = graph.inputLatency(source);
 			delays.strip = delays.fader - fader->sectionsLatency();
+			delays.limiter = fader->sectionsLatency();
+			delays.order = channel.sections.stripOrder;
 			delays.pre = source == faderNode ? delays.strip : graph.pathLatency(source);
+			if (stripNodes.count(channel.id) != 0)
+				delayStrip(delays, channel.id, faderNode, channel.sections.stripOrder);
 			for (size_t slot = 0; slot < channel.slots.size() && slot < delays.slots.size(); ++slot)
 				if (const auto node = slotNodes.find(channel.slots[slot].id); node != slotNodes.end())
 					delays.slots.at(slot) = graph.inputLatency(node->second);
@@ -3348,9 +3374,25 @@ namespace gnubase::engine
 		std::map<ObjectId, std::shared_ptr<ChannelState>> states;
 		const size_t firstChannel = snapshot.busses.size();
 		std::map<ObjectId, size_t> slotNodes;
+		std::map<ObjectId, size_t> stripNodes;
 		for (size_t n = 0; n < desc.nodes.size(); ++n)
 			if (desc.nodes[n].kind == graph::NodeKind::PluginSlot)
 				slotNodes[desc.nodes[n].object] = n;
+			else if (desc.nodes[n].kind == graph::NodeKind::StripModules)
+				stripNodes[desc.nodes[n].object] = n;
+		// Gives a channel's or bus's strip with the fader the order of its modules, or them to the node before the
+		// slots.
+		const auto placeModules =
+			[&](auto& strip, const auto& rendered, const std::shared_ptr<ChannelState>& state, bool lookAhead)
+		{
+			strip.setOrder(rendered.sections.stripOrder);
+			const auto before = stripNodes.find(rendered.id);
+			if (before == stripNodes.end())
+				return;
+			strip.leaveModules();
+			desc.nodes[before->second].processor =
+				std::make_shared<ModulesStrip>(state, lookAhead, rendered.sections.stripOrder);
+		};
 		// With listenMode pfl, the listen nodes read their channel's pre-fader tap, which the channel's fader writes
 		// here, as it does for the pre-fader sends.
 		const bool listenPreFader = m_controlRoom.listenPreFader();
@@ -3490,6 +3532,7 @@ namespace gnubase::engine
 				fader = std::make_shared<ChannelStrip>(
 					state, nullptr, panning, std::nullopt, silent, StripPart::Fader, lookAhead);
 			}
+			placeModules(*fader, channel, state, lookAhead);
 			node.processor = fader;
 			sourceStrip->mixesClips(needsClipPlayer(channel));
 			for (ChannelStrip* strip : {sourceStrip.get(), fader.get()})
@@ -3714,8 +3757,11 @@ namespace gnubase::engine
 				addSideChain(destination.id, destination.stripSideChain, ChannelState::g_stripSideChain);
 			}
 			for (const RenderBus& destination : snapshot.busses)
+			{
 				for (size_t slotIndex = 0; slotIndex < destination.slots.size(); ++slotIndex)
 					addSideChain(destination.id, destination.slots[slotIndex].sideChain, slotIndex);
+				addSideChain(destination.id, destination.stripSideChain, ChannelState::g_stripSideChain);
+			}
 			// PFL: the channel's listen node reads its pre-fader tap, like its pre-fader sends do.
 			if (listenPreFader && listenChannels.count(channel.id) != 0)
 			{
@@ -3794,7 +3840,9 @@ namespace gnubase::engine
 				const auto source = busSources.find(node.object);
 				if (source == busSources.end())
 				{
-					node.processor = std::make_shared<BusStrip>(state, lookAhead, m_meterPosition);
+					const auto strip = std::make_shared<BusStrip>(state, lookAhead, m_meterPosition);
+					strip->setOrder(renderBus.sections.stripOrder);
+					node.processor = strip;
 					continue;
 				}
 				// Plugin slots (#2911), as on a channel: the source node plays the automation, the slot nodes give
@@ -3813,6 +3861,7 @@ namespace gnubase::engine
 				source->second->processor = std::make_shared<BusStrip>(
 					state, false, m_meterPosition, StripPart::Source, std::move(plugins), std::move(slotIds));
 				const auto strip = std::make_shared<BusStrip>(state, lookAhead, m_meterPosition, StripPart::Fader);
+				placeModules(*strip, renderBus, state, lookAhead);
 				const auto fader = busFaders.find(node.object);
 				(fader != busFaders.end() ? *fader->second : node).processor = strip;
 				// The meter shows the bus's output, after the post-fader slots too.
@@ -4444,7 +4493,7 @@ namespace gnubase::engine
 			processHardware(*hardware, block, portTime);
 		else
 			processExternalSends(block, program);
-		outputMonitoring(block, program);
+		outputMonitoring(block, program, transport);
 		if (program.controlRoom)
 			m_controlRoom.process(block, *program.controlRoom,
 				{program.graph, program.monitorAudio.data(), static_cast<int>(program.monitorAudio.size()),
@@ -4513,7 +4562,8 @@ namespace gnubase::engine
 		}
 	}
 
-	void AudioEngine::outputMonitoring(const audio::DeviceBlock& block, const Program& program) noexcept
+	void AudioEngine::outputMonitoring(
+		const audio::DeviceBlock& block, const Program& program, const graph::TransportBlock& transport) noexcept
 	{
 		// Audition and the test oscillator advance once, regardless of the number of active speaker sets.
 		for (float* channel : program.monitorAudio)
@@ -4533,6 +4583,9 @@ namespace gnubase::engine
 		}
 		m_audition.process(program.auditionAudio.data(), static_cast<int>(program.auditionAudio.size()),
 			program.monitorPorts, block.frames);
+		if (m_extensions)
+			m_extensions->process(
+				program.auditionAudio.data(), static_cast<int>(program.auditionAudio.size()), block.frames, transport);
 		const bool previewPhones = program.controlRoom != nullptr && program.controlRoom->phonesPreview;
 		if (!previewPhones)
 			for (size_t c = 0; c < program.monitorAudio.size() && c < program.auditionAudio.size(); ++c)

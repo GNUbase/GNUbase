@@ -185,7 +185,7 @@ namespace gnubase::engine
 				if (target.parameter < g_stripEvents)
 					delay = delays.fader;
 				else
-					delay = isPreSection(target.parameter - g_stripEvents) ? delays.pre : delays.strip;
+					delay = delays.section(target.parameter - g_stripEvents);
 				break;
 			case ModulationRoute::Plugin:
 			{

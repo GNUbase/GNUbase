@@ -446,7 +446,10 @@ namespace gnubase::testplugins
 				}
 				block.frames = static_cast<uint32_t>(data.numSamples);
 				if (data.processContext != nullptr)
+				{
 					block.position = data.processContext->projectTimeSamples;
+					block.playing = (data.processContext->state & vst::Vst::ProcessContext::kPlaying) != 0;
+				}
 				block.events = &in;
 				block.outEvents = &out;
 				m_core->process(block);
@@ -459,8 +462,11 @@ namespace gnubase::testplugins
 				return seconds > 0.0 ? static_cast<uint32>(std::ceil(seconds * m_sampleRate)) : vst::Vst::kNoTail;
 			}
 
-			// IProcessContextRequirements: the test plugins need no transport or tempo information.
-			uint32 PLUGIN_API getProcessContextRequirements() override { return 0; }
+			// IProcessContextRequirements: only the ARA test plugin needs the transport, whether it plays.
+			uint32 PLUGIN_API getProcessContextRequirements() override
+			{
+				return pluginDescriptor().araFactory != nullptr ? uint32{kNeedTransportState} : 0;
+			}
 
 			// IEditController
 			tresult PLUGIN_API setComponentState(vst::IBStream* /*state*/) override
