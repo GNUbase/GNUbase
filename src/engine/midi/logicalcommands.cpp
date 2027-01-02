@@ -188,9 +188,8 @@ namespace gnubase::engine::midi
 		};
 
 		// The part that Copy and the two extracts put their events into (reference manual p. 1419): on the new MIDI
-		// track that place names, or on its new lane. It spans the part the events came from, in that track's time base
-		// and so at the position the actions left them at, keeps that part's settings and shows its name. Returns the
-		// new part's id.
+		// track that place names, or on its new lane. It lies where the part the events came from lies and is as long,
+		// in that track's time base, keeps that part's settings and shows its name. Returns the new part's id.
 		ObjectId newRulePart(ProjectModel& model, Project& project, CommandContext& context, LogicalFunction function,
 			const MidiPart& source, const LogicalResult& result, RulePartPlace& place)
 		{

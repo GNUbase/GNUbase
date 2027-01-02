@@ -994,7 +994,9 @@ TEST_CASE("midi.applyRules keeps the settings of the part the events came from",
 	SECTION("the new track plays its notes as the one they came from")
 	{
 		const Json map = run(f.client, "drumMap.add", {{"track", f.track}});
-		run(f.client, "track.set", {{"track", f.track}, {"nameList", "gm"}});
+		const Json articulations = run(f.client, "articulationMap.add", {{"name", "Brass"}});
+		run(f.client, "track.set",
+			{{"track", f.track}, {"articulationMap", articulations.at("map").at("id")}, {"nameList", "gm"}});
 		const Json result =
 			run(f.client, "midi.applyRules", {{"parts", Json::array({f.part})}, {"rules", rules({}, "copy")}});
 		REQUIRE(result.at("added").size() == 1);
@@ -1005,6 +1007,7 @@ TEST_CASE("midi.applyRules keeps the settings of the part the events came from",
 			tracks.begin(), tracks.end(), [track](const Json& each) { return each.at("id").get<ObjectId>() == track; });
 		REQUIRE(added != tracks.end());
 		CHECK(added->at("drumMap") == map.at("map").at("id"));
+		CHECK(added->at("articulationMap") == articulations.at("map").at("id"));
 		CHECK(added->at("nameList") == "gm");
 	}
 }

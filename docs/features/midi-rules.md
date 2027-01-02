@@ -151,18 +151,18 @@ among them, the value ranges and repeatable random values; every factory preset 
 rules JSON refuses; `midi.applyRules` with presets and rules (delete, transform, positions, insert, insert exclusive,
 copy and the two extracts to a new track and a new lane, one of each for all the parts of a track that something was
 found in, with their controllers, at the position of the part they came from and as long after a tempo change or at 130
-BPM, with its transpose, velocity, root key, global transposition, mute and color and its track's drum map and name
-list, and one undo step, a note selection, pitches leaving the range, seeds), on controllers with type changes,
-`midi.findByRules` and undo, and its positions in seconds, samples and frames, before and beyond the cursor, inside and
-outside the locators, in a bar range and inside the cycle marker it names; the preset library (listing, saving,
-removing, the file in the settings folder, a preset that can't be read); input transformers in track and project mode
-through `midi.inject` and `midi.capture` (note-offs following their note-ons while the rules change, modules in order,
-filter, insert, insert exclusive, a sustain pedal playing a bass drum), undo, saving and loading, and what `channel.set`
-refuses; the rule editor finding, changing, retyping and deleting registered and assignable controllers with their
-14-bit values, and an input transformer leaving an event that a rule would turn into one as it is; an input transformer
-inserting past its buffers' capacity ending every note it plays; fresh seeds, very short notes, positions at the longest
-project and refused type changes (#966); the module that `midi.setInputTransformer`'s message names (#1143); the rule
-commands' descriptions naming the bracket depth (#1203).
+BPM, with its transpose, velocity, root key, global transposition, mute and color and its track's drum map, articulation
+map and name list, and one undo step, a note selection, pitches leaving the range, seeds), on controllers with type
+changes, `midi.findByRules` and undo, and its positions in seconds, samples and frames, before and beyond the cursor,
+inside and outside the locators, in a bar range and inside the cycle marker it names; the preset library (listing,
+saving, removing, the file in the settings folder, a preset that can't be read); input transformers in track and project
+mode through `midi.inject` and `midi.capture` (note-offs following their note-ons while the rules change, modules in
+order, filter, insert, insert exclusive, a sustain pedal playing a bass drum), undo, saving and loading, and what
+`channel.set` refuses; the rule editor finding, changing, retyping and deleting registered and assignable controllers
+with their 14-bit values, and an input transformer leaving an event that a rule would turn into one as it is; an input
+transformer inserting past its buffers' capacity ending every note it plays; fresh seeds, very short notes, positions at
+the longest project and refused type changes (#966); the module that `midi.setInputTransformer`'s message names (#1143);
+the rule commands' descriptions naming the bracket depth (#1203).
 `tests/midieffects_tests.cpp`'s golden files check that the transformer effect plays as before.
 `tests/rtcheck_tests.cpp` runs input transformers without allocating. `tests/midirules_ui_tests.cpp` drives MIDI > Rule
 Editor (a factory preset, lines put together, Remove, select, a value that isn't a number, the asterisk, Save Preset),

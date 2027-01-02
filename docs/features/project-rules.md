@@ -49,14 +49,14 @@ holds named rules, as the MIDI rules have one ([midi-rules.md](midi-rules.md)).
 - **Commands:** `project.applyRules` applies rules, or a preset by name, in one undo step, through the commands that
   make such changes (`event.move`, `event.resize`, `event.set`, `event.remove`, `track.set`, `track.remove`,
   `channel.set`, `marker.set`, `marker.remove`), so their checks and events are the same. Hiding tracks is the
-  exception: it is the project window's setting (`trackVisibility.set`), which undo leaves as it is, so the hidden
-  tracks stay hidden after an undo. A found folder takes its tracks with it; locked parts and events stay on the tracks
-  that stay; an audio event inside a found audio part goes with the part, and an audio part that moves takes its events
-  along. The active marker track is removed after the other marker tracks, so that no marker track that goes is
-  activated in passing. `seed` makes random values repeatable; without it each call takes a new one, as
-  `midi.applyRules` does. `project.findByRules` returns what the filters find (`tracks`, `events` for parts and audio
-  events, `markers`) and changes nothing; `project.applyRules` refuses select and deselect. `event.set` renames parts
-  (`name`) for the name actions.
+  exception: it is the project window's setting (`trackVisibility.set`), whose own undo is Undo Visibility Change
+  (`trackVisibility.undoVisibility`, p. 456), and the undo of the edit leaves the hidden tracks as they are. A found
+  folder takes its tracks with it; locked parts and events stay on the tracks that stay; an audio event inside a found
+  audio part goes with the part, and an audio part that moves takes its events along. The active marker track is
+  removed after the other marker tracks, so that no marker track that goes is activated in passing. `seed` makes random
+  values repeatable; without it each call takes a new one, as `midi.applyRules` does. `project.findByRules` returns
+  what the filters find (`tracks`, `events` for parts and audio events, `markers`) and changes nothing;
+  `project.applyRules` refuses select and deselect. `event.set` renames parts (`name`) for the name actions.
   - **Locks inside audio parts** reach both ways, for delete and transform alike, so that a rule never changes what
     is locked (a lock guards against moving or editing by accident, reference manual p. 276): the events in a locked
     audio part stay as they are, found or not, and an audio part that holds a locked event neither goes, moves nor
@@ -114,9 +114,10 @@ seed, positions and lengths at the longest project, also on a linear track and a
 made zero long on musical and linear tracks, at the lowest sample rate, at a tempo change and at 1 BPM, cycle markers
 moved before the start keeping their length, markers moved while their track changes its time domain both ways, and
 repeatable random values, Move to Cursor moving the parts and the markers found to the cursor, Hide Track hiding and
-showing the tracks found, which is the project window's setting and so no undo step: undo leaves the hidden tracks as
-they are; `event.set` renaming parts; the preset library (listing, saving, removing, the file in the settings folder, a
-preset that can't be read).
+showing the tracks found, which is the project window's setting and so no undo step: the undo of the edit leaves the
+hidden tracks as they are, while Undo Visibility Change (`trackVisibility.undoVisibility`) shows them again; `event.set`
+renaming parts; the preset library (listing, saving, removing, the file in the settings folder, a preset that can't be
+read).
 `tests/projectrules_ui_tests.cpp` drives Project > Project Rule Editor in the app with `ui::Automation`, selecting parts
 and markers, moving them to the cursor and hiding a track; `tests/presetsbrowser_ui_tests.cpp` drives Project > Apply
 Project Rule Preset.

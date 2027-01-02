@@ -1125,7 +1125,8 @@ TEST_CASE("the project rules see a folder's own mute and switch its mute and sol
 	CHECK(muted() == Ids{f.folder});
 }
 // Hide Track (reference manual p. 1444) sets the project window's hidden tracks, as trackVisibility.set does, with on,
-// off and toggle: a setting, with no undo step of its own.
+// off and toggle: a setting, with no undo step of its own, whose own undo is Undo Visibility Change
+// (trackVisibility.undoVisibility).
 TEST_CASE("Hide Track hides and shows the tracks the rules find", "[integration]")
 {
 	Fixture f;
@@ -1157,5 +1158,14 @@ TEST_CASE("Hide Track hides and shows the tracks the rules find", "[integration]
 	apply("containerType", "folder", "on");
 	CHECK(hidden() == Ids{f.folder, f.vocals});
 	apply("containerType", "folder", "off");
+	CHECK(hidden() == Ids{f.vocals});
+
+	// Hiding is the project window's setting and no undo step of its own, so the undo of the edit doesn't show the
+	// tracks again: their own undo is Undo Visibility Change (#3424).
+	const Json history = run(f.client, "history.get");
+	apply("name", "Keys", "on");
+	CHECK(hidden() == Ids{f.vocals, f.keys});
+	CHECK(run(f.client, "history.get").at("position") == history.at("position"));
+	run(f.client, "trackVisibility.undoVisibility");
 	CHECK(hidden() == Ids{f.vocals});
 }
