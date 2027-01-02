@@ -2485,14 +2485,12 @@ namespace gnubase::ui
 			return;
 		}
 		const Rml::Element* dragged = m_dragModule.get();
-		const Rml::Element* parent = dragged != nullptr ? dragged->GetParentNode() : nullptr;
+		Rml::Element* parent = dragged != nullptr ? dragged->GetParentNode() : nullptr;
 		if (parent == nullptr)
 			return;
 		// The module lands before the first one whose middle is below the mouse, or after the last.
-		std::vector<Rml::Element*> modules;
-		for (int i = 0; i < parent->GetNumChildren(); ++i)
-			if (Rml::Element* child = parent->GetChild(i); child->IsClassSet("strip-module"))
-				modules.push_back(child);
+		Rml::ElementList modules;
+		parent->QuerySelectorAll(modules, ".strip-module");
 		const float y = event.GetParameter("mouse_y", 0.0F);
 		const auto before = std::find_if(modules.begin(), modules.end(), [y](Rml::Element* module)
 			{ return y < module->GetAbsoluteOffset(Rml::BoxArea::Border).y + (module->GetOffsetHeight() / 2.0F); });

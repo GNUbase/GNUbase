@@ -1011,7 +1011,7 @@ TEST_CASE("strip presets keep a channel's strip and give it to others", "[integr
 
 TEST_CASE("the strip's standard compressor has a knee, a high ratio, a hold, an analysis and a dry mix", "[unit]")
 {
-	const auto with = [](Json settings)
+	const auto with = [](const Json& settings)
 	{
 		Json all = {{"threshold", -20.0}, {"ratio", 4.0}, {"release", 1000.0}};
 		all.update(settings);
@@ -1120,8 +1120,7 @@ TEST_CASE("the strip's modules play in their order", "[unit]")
 	Json gated =
 		gate({{"threshold", -20.0}, {"range", -80.0}, {"attack", 0.01}, {"release", 1.0}, {"sideChain", true}});
 	gated["limiter"] = {{"on", true}};
-	Samples silence(2400, 0.0F);
-	Samples click = silence;
+	Samples click(2400, 0.0F);
 	click[1000] = 1.0F;
 	const Samples constant(2400, 0.1F);
 	const auto opens = [](const Samples& samples)
@@ -1253,9 +1252,12 @@ namespace
 		}
 	};
 
-	const Json g_ducked = {{"compressor",
-		{{"on", true}, {"threshold", -20.0}, {"ratio", 20.0}, {"attack", 1.0}, {"softKnee", false},
-			{"sideChain", true}}}};
+	// A strip whose compressor lowers by 19 dB of each 20 that its side-chain is over -20 dB.
+	Json ducked()
+	{
+		return compressor("standard",
+			{{"threshold", -20.0}, {"ratio", 20.0}, {"attack", 1.0}, {"softKnee", false}, {"sideChain", true}});
+	}
 }
 
 TEST_CASE("channel.set orders the strip's modules and puts them before the inserts", "[integration]")
@@ -1359,10 +1361,10 @@ TEST_CASE("an output, a direct route and a send go into a strip's side-chain", "
 	const Json midi = mix.addTrack("midi");
 	run(client, "channel.set", {{"channel", source}, {"monitor", true}, {"output", 0}});
 	run(client, "channel.set",
-		{{"channel", channel}, {"monitor", true}, {"pre", {{"gain", -24.0}}}, {"strip", g_ducked}});
+		{{"channel", channel}, {"monitor", true}, {"pre", {{"gain", -24.0}}}, {"strip", ducked()}});
 	mix.start();
 	const double alone = mix.level();
-	const double ducked = alone - ((20.0 + db(0.5)) * 0.95);
+	const double lowered = alone - ((20.0 + db(0.5)) * 0.95);
 	constexpr uint32_t compressor = g_stripSideChainInput + StripSideChain::Compressor;
 	const auto set = [&](Json parameters)
 	{
@@ -1379,7 +1381,7 @@ TEST_CASE("an output, a direct route and a send go into a strip's side-chain", "
 	};
 
 	REQUIRE(set({{"output", channel}, {"outputSideChainInput", compressor}}).ok());
-	CHECK_THAT(mix.level(), WithinAbs(ducked, 0.5));
+	CHECK_THAT(mix.level(), WithinAbs(lowered, 0.5));
 	CHECK(route() == "output");
 	CHECK(mix.channel(source).at("outputSideChainInput") == compressor);
 	// What goes into another module's side-chain isn't heard either.
@@ -1389,7 +1391,7 @@ TEST_CASE("an output, a direct route and a send go into a strip's side-chain", "
 
 	const Json send = {{"send", 1}, {"destination", channel}, {"sideChainInput", compressor}, {"on", true}};
 	REQUIRE(set({{"sends", {send}}}).ok());
-	CHECK_THAT(mix.level(), WithinAbs(ducked, 0.5));
+	CHECK_THAT(mix.level(), WithinAbs(lowered, 0.5));
 	CHECK(route() == "send");
 	// A send that goes fades out of the strip.
 	REQUIRE(set({{"sends", {{{"send", 1}, {"destination", 0}}}}}).ok());
@@ -1397,7 +1399,7 @@ TEST_CASE("an output, a direct route and a send go into a strip's side-chain", "
 
 	const Json direct = {{"slot", 2}, {"destination", channel}, {"sideChainInput", compressor}, {"active", true}};
 	REQUIRE(set({{"directRouting", {{"routes", {direct}}}}}).ok());
-	CHECK_THAT(mix.level(), WithinAbs(ducked, 0.5));
+	CHECK_THAT(mix.level(), WithinAbs(lowered, 0.5));
 	CHECK(route() == "directRoute");
 
 	// Saved and loaded; a route into an audio channel itself, a loop or another input is refused.
@@ -1431,23 +1433,23 @@ TEST_CASE("a bus's strip has side-chain sources", "[integration]")
 	const Json channel = mix.addTrack();
 	run(client, "channel.set", {{"channel", source}, {"monitor", true}, {"output", 0}});
 	run(client, "channel.set", {{"channel", channel}, {"monitor", true}, {"pre", {{"gain", -24.0}}}});
-	run(client, "bus.set", {{"bus", mix.bus}, {"strip", g_ducked}});
+	run(client, "bus.set", {{"bus", mix.bus}, {"strip", ducked()}});
 	mix.start();
 	const double alone = mix.level();
-	const double ducked = alone - ((20.0 + db(0.5)) * 0.95);
+	const double lowered = alone - ((20.0 + db(0.5)) * 0.95);
 	const Json sources = Json::array({{{"input", 1}, {"channel", source}, {"level", 0.0}, {"preFader", false}}});
 	const auto set = [&]
 	{ return client.call("channel.setSideChain", {{"channel", mix.bus}, {"sideChain", sources}}); };
 	const Result given = set();
 	REQUIRE(given.ok());
 	CHECK(given.value.at("bus").at("stripSideChain") == sources);
-	CHECK_THAT(mix.level(), WithinAbs(ducked, 0.5));
+	CHECK_THAT(mix.level(), WithinAbs(lowered, 0.5));
 	CHECK(run(client, "channel.sideChainRouting", {{"channel", mix.bus}}).at("routes").size() == 1);
 	// With a slot too, before or after the strip.
 	run(client, "plugin.insert", {{"channel", mix.bus}, {"plugin", "builtin:gainPan"}});
-	CHECK_THAT(mix.level(), WithinAbs(ducked, 0.5));
+	CHECK_THAT(mix.level(), WithinAbs(lowered, 0.5));
 	run(client, "bus.set", {{"bus", mix.bus}, {"strip", {{"preInserts", true}}}});
-	CHECK_THAT(mix.level(), WithinAbs(ducked, 0.5));
+	CHECK_THAT(mix.level(), WithinAbs(lowered, 0.5));
 
 	// A source may play into the bus as well, but not record it: its audio would come back to the strip.
 	CHECK(client.call("channel.set", {{"channel", source}, {"output", mix.bus}}).ok());

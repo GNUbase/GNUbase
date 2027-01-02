@@ -3502,11 +3502,12 @@ namespace gnubase::engine
 			if (order.is_array() && order.size() == g_stripPlaces.size())
 				for (size_t i = 0; i < order.size(); ++i)
 				{
-					const auto place = std::find(g_stripPlaces.begin(), g_stripPlaces.end(), order[i]);
-					if (place == g_stripPlaces.end())
+					const auto place = static_cast<size_t>(
+						std::find(g_stripPlaces.begin(), g_stripPlaces.end(), order[i]) - g_stripPlaces.begin());
+					if (place == g_stripPlaces.size())
 						break;
-					places.insert(static_cast<size_t>(place - g_stripPlaces.begin()));
-					sections.stripOrder.at(i) = static_cast<StripPlace>(place - g_stripPlaces.begin());
+					places.insert(place);
+					sections.stripOrder.at(i) = static_cast<StripPlace>(place);
 				}
 			if (places.size() != g_stripPlaces.size())
 				throw std::invalid_argument(

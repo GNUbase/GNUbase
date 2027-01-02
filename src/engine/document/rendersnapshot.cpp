@@ -1940,6 +1940,44 @@ namespace gnubase::engine
 			return sideChain;
 		}
 
+		// Configured connections switch on the target's ports in automatic mode, including off sends and direct routes.
+		std::set<ObjectId> fedPlugins(const Project& project)
+		{
+			std::set<ObjectId> sideChainDestinations;
+			const auto addSideChainDestination = [&](ObjectId destination, uint32_t input)
+			{
+				if (destination != 0 && input < g_stripSideChainInput && isSideChainDestination(project, destination))
+					sideChainDestinations.insert(destination);
+			};
+			for (const auto& entry : project.channels)
+			{
+				const Channel& channel = entry.second;
+				if (channel.format == ChannelFormat::None)
+					continue;
+				const std::array<uint32_t, g_maxDirectRoutes>& inputs = channel.directRouting.sideChainInputs;
+				addSideChainDestination(channel.output, inputs[0]);
+				for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
+					addSideChainDestination(channel.directRouting.destinations[slot - 1], inputs[slot]);
+				for (const Send& send : channel.sends)
+					addSideChainDestination(send.destination, send.sideChainInput);
+			}
+			return sideChainDestinations;
+		}
+
+		// The side-chain sources of the output busses' inserts. A bus is no channel, so solo doesn't link them.
+		// And those of their strips (#3370).
+		void resolveBusSideChains(const Project& project, const std::map<ObjectId, int>& busIndex,
+			const std::map<ObjectId, int>& channelIndex, RenderSnapshot& snapshot)
+		{
+			for (RenderBus& bus : snapshot.busses)
+				for (RenderSlot& slot : bus.slots)
+					slot.sideChain = sideChainSources(project.slots.at(slot.id).sideChain, channelIndex);
+			for (const Bus& bus : project.busses)
+				if (const auto render = busIndex.find(bus.id); render != busIndex.end())
+					snapshot.busses[static_cast<size_t>(render->second)].stripSideChain =
+						sideChainSources(bus.stripSideChain, channelIndex);
+		}
+
 		// Whether a track's own events and parts play: a frozen track's don't, its freeze file does.
 		bool playsTrack(const Project& project, ObjectId track)
 		{
@@ -2372,25 +2410,7 @@ namespace gnubase::engine
 		snapshot->maxVolume = project.maxVolume;
 		snapshot->recordBitDepth = project.setup.recordBitDepth;
 
-		// Configured connections switch on the target's ports in automatic mode, including off sends and direct routes.
-		std::set<ObjectId> sideChainDestinations;
-		const auto addSideChainDestination = [&](ObjectId destination, uint32_t input)
-		{
-			if (destination != 0 && input < g_stripSideChainInput && isSideChainDestination(project, destination))
-				sideChainDestinations.insert(destination);
-		};
-		for (const auto& entry : project.channels)
-		{
-			const Channel& channel = entry.second;
-			if (channel.format == ChannelFormat::None)
-				continue;
-			const std::array<uint32_t, g_maxDirectRoutes>& inputs = channel.directRouting.sideChainInputs;
-			addSideChainDestination(channel.output, inputs[0]);
-			for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
-				addSideChainDestination(channel.directRouting.destinations[slot - 1], inputs[slot]);
-			for (const Send& send : channel.sends)
-				addSideChainDestination(send.destination, send.sideChainInput);
-		}
+		const std::set<ObjectId> sideChainDestinations = fedPlugins(project);
 
 		std::map<ObjectId, int> busIndex;
 		for (const Bus& bus : project.busses)
@@ -2826,15 +2846,7 @@ namespace gnubase::engine
 						static_cast<size_t>(slot.splitRight));
 				}
 		}
-		// The side-chain sources of the output busses' inserts. A bus is no channel, so solo doesn't link them.
-		for (RenderBus& bus : snapshot->busses)
-			for (RenderSlot& slot : bus.slots)
-				slot.sideChain = sideChainSources(project.slots.at(slot.id).sideChain, channelIndex);
-		// And those of their strips (#3370).
-		for (const Bus& bus : project.busses)
-			if (const auto render = busIndex.find(bus.id); render != busIndex.end())
-				snapshot->busses[static_cast<size_t>(render->second)].stripSideChain =
-					sideChainSources(bus.stripSideChain, channelIndex);
+		resolveBusSideChains(project, busIndex, channelIndex, *snapshot);
 		// A channel an audio track records from plays into that track: solo keeps the two heard together, as a send's
 		// destination does. An output bus is no channel, so the channels routed to it are heard by their own solo.
 		for (size_t i = 0; i < snapshot->channels.size(); ++i)
