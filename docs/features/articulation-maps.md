@@ -82,7 +82,10 @@ removed).
   turn, glissando, down-bow, up-bow, harmonic and stopped. A symbol that isn't one of them is refused, and an empty
   `symbol` shows the name in both. It is sorted into the category `category`, a text of the user's. All of them are
   `articulationMap.set`, saved with the map, exported and imported back, left out of the map's JSON where text, empty
-  and none, so that older maps load as they were, and none changes what plays.
+  and none, so that older maps load as they were, and none changes what plays. What an articulation shows is drawn in
+  one place, `ui::shownArticulation`: the Articulations lane's labels and a collapsed group's rows, and the editors'
+  Articulations menus, the info line's, the key editor's and the list editor's, show it beside the name, which stays
+  the tooltip, as the setup's combinations and its articulations list do.
 - **Muted articulations** (#1684, p. 1289). A direction with `muted` (`controller.add`, `controller.set`; other
   controller events have it too, #719) and the attributes in a note's `mutedArticulations` (`note.add`, `note.set`: only
   attributes the note has, each once, and an attribute that goes is no longer muted; a loaded project's too, #1762)
@@ -354,11 +357,10 @@ removed).
 ## Not yet
 
 The playback technique, alias and fallback of a custom articulation, which its pane's Advanced section lacks (pp.
-1277-1278); articulations shown by their symbols in the editors' lanes and menus, which the setup, its combinations and
-its fields show, since the lane's names and its items are text; a slot's length for the notes played into a track, which
-aren't known to end yet; a slot's color chosen in the setup, which is set through `articulationMap.set`; importing the
-reference's own files and other applications' maps. MIDI 2.0 input attributes on Windows need the Windows MIDI Services
-backend switched on ([windows-midi-services.md](windows-midi-services.md)).
+1277-1278); a slot's length for the notes played into a track, which aren't known to end yet; a slot's color chosen in
+the setup, which is set through `articulationMap.set`; importing the reference's own files and other applications'
+maps. MIDI 2.0 input attributes on Windows need the Windows MIDI Services backend switched on
+([windows-midi-services.md](windows-midi-services.md)).
 
 ## Checks
 
@@ -410,7 +412,10 @@ backend switched on ([windows-midi-services.md](windows-midi-services.md)).
   collapsing its own, and the search hiding the headings of the categories it leaves without articulations. Its last one
   (#3381, pp. 1276-1278) checks Add Custom Articulation: the pane its button shows and hides, what it says when the name
   is empty, and the articulation it adds with the name, the type Attribute, the category and the symbol typed, which the
-  combinations then list under its category. The ones after it (#1580):
+  combinations then list under its category. One of them (#3381, pp. 1269, 1276) gives two of three articulations a
+  symbol and checks that the Articulations lane's labels draw it where there is one and keep the name as the tooltip,
+  and that the key editor's Articulations menu of the notes draws the attribute's symbol with its name as the tooltip.
+  The ones after it (#1580):
   groups collapsed and expanded with the lane's
   buttons, which the other lanes don't have, and their names, an attribute erased in a collapsed row, the sound slots
   lane hidden and shown; directions and attributes' notes selected with the object selection tool and Shift, Delete and

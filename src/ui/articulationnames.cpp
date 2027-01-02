@@ -59,6 +59,13 @@ namespace gnubase::ui
 			});
 	}
 
+	// What an articulation shows in place of its name: its symbol where it has one (#3381, p. 1276).
+	std::string shownArticulation(const engine::Json& articulation)
+	{
+		const std::string symbol = articulation.value("symbol", std::string());
+		return symbol.empty() ? articulation.at("name").get<std::string>() : symbol;
+	}
+
 	std::string articulationItems(
 		const engine::Json* map, const std::string& type, const std::vector<std::string>& checked)
 	{
@@ -71,10 +78,14 @@ namespace gnubase::ui
 				continue;
 			const std::string name = articulation.at("name").get<std::string>();
 			const std::string encoded = Rml::StringUtilities::EncodeRml(name);
+			// Its symbol stands in for its name where it has one, which stays the item's tooltip (#3381, p. 1276).
+			const std::string shown = shownArticulation(articulation);
 			rml.append(R"(<menuitem type="toggle" data-i18n-user="" articulation=")")
 				.append(encoded)
-				.append(std::find(checked.begin(), checked.end(), name) != checked.end() ? R"(" checked>)" : R"(">)")
-				.append(encoded)
+				.append(std::find(checked.begin(), checked.end(), name) != checked.end() ? R"(" checked)" : R"(")")
+				.append(shown != name ? R"( title=")" + encoded + R"(")" : std::string())
+				.append(">")
+				.append(Rml::StringUtilities::EncodeRml(shown))
 				.append("</menuitem>");
 		}
 		return rml;
