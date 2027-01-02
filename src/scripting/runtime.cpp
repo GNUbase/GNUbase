@@ -660,6 +660,11 @@ namespace gnubase::scripting
 				lua_pushnil(state);
 				return 1;
 			}
+			if (!runtime.m_dispatching && !runtime.m_undispatched.empty())
+			{
+				runtime.takeEvents(state); // what handlers caused just now: their handlers don't wait for a message
+				continue;
+			}
 			const auto until = runtime.limited() ? std::min(deadline, runtime.m_deadline) : deadline;
 			const std::optional<engine::Message> message =
 				runtime.m_client.wait(std::max(std::chrono::duration_cast<std::chrono::milliseconds>(until - now), {}));
@@ -694,17 +699,29 @@ namespace gnubase::scripting
 		m_undispatched.push_back(event);
 	}
 
+	void Runtime::collectEvents()
+	{
+		while (const std::optional<engine::Message> message = m_client.poll())
+			if (const auto* event = std::get_if<engine::Event>(&*message))
+				arrived(*event);
+	}
+
+	bool Runtime::eventsLeft()
+	{
+		collectEvents();
+		return !m_undispatched.empty();
+	}
+
 	void Runtime::takeEvents(lua_State* state)
 	{
-		for (;;)
+		collectEvents();
+		// A handler that runs, and calls a command or a function in its middle, still goes on with what its event
+		// said: handling a newer one now would let it overwrite that one's state with its own, older one.
+		if (m_dispatching)
+			return;
+		// Only as many as there are now: a handler whose own command causes its event again would never end this.
+		for (size_t left = m_undispatched.size(); left > 0; --left)
 		{
-			while (const std::optional<engine::Message> message = m_client.poll())
-				if (const auto* event = std::get_if<engine::Event>(&*message))
-					arrived(*event);
-			// A handler that runs, and calls a command or a function in its middle, still goes on with what its event
-			// said: handling a newer one now would let it overwrite that one's state with its own, older one.
-			if (m_dispatching || m_undispatched.empty())
-				return;
 			const engine::Event event = std::move(m_undispatched.front());
 			m_undispatched.pop_front();
 			struct End

@@ -34,7 +34,8 @@ namespace gnubase::scripting
 	// - gnubase.on(name, handler): calls handler(event) for every event with that name ("*" for all) while the
 	//   script runs commands or waits. An event is a table with name, data and request. The handlers get the events
 	//   one after the other: one that arrives while a handler runs, also during a command or a wait of its own, has
-	//   its turn once the handlers of the event before it are done.
+	//   its turn once the handlers of the event before it are done, in the script's next command or wait, or the UI's
+	//   next step. So a handler whose own command causes its event again holds up neither of them for good.
 	// - gnubase.off(name, handler): unsubscribes a handler gnubase.on registered for that name.
 	// - gnubase.waitFor(name, seconds): takes the next event with that name, waiting up to seconds (default 10);
 	//   nil on timeout.
@@ -90,7 +91,11 @@ namespace gnubase::scripting
 		// Takes the events that arrived and calls their gnubase.on handlers, for a runtime whose code doesn't run
 		// commands or wait, such as the UI's (app/appui.h). Returns a handler's error, if one fails. handled, if
 		// given, tells whether a handler ran, also one that failed, e.g. so that the UI draws what it changed.
+		// Events that arrive meanwhile, such as those of the handlers' own commands, wait for the next call.
 		std::optional<std::string> dispatchEvents(bool* handled = nullptr);
+
+		// Whether events arrived whose handlers dispatchEvents has yet to call, so that the UI steps again for them.
+		bool eventsLeft();
 
 		// The Lua state, for libraries that add to it, such as RmlUi's Lua plugin.
 		lua_State* state() { return m_state.get(); }
@@ -125,8 +130,10 @@ namespace gnubase::scripting
 		void openLibraries(Trust trust);
 		void bindCommands(const engine::Engine& engine);
 		void loadTestFramework();
-		// Takes the events that arrived and calls their handlers, unless a handler runs: then they wait for it.
+		// Takes the events that arrived and calls their handlers, unless a handler runs: then they wait for it. Those
+		// that arrive while the handlers run stay for the next call.
 		void takeEvents(lua_State* state);
+		void collectEvents();
 		void arrived(const engine::Event& event);
 
 		engine::Client m_client;

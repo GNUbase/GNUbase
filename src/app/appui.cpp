@@ -1703,7 +1703,8 @@ namespace gnubase::app
 						m_pannerPanel->update(m_eventDisplay->project(), m_eventDisplay->loads());
 					updateModulators(first);
 				}
-				return follows;
+				// Last, as the binding's update() lets the engine wake the UI for what arrives from then on.
+				return m_lua.eventsLeft() || follows;
 			});
 		m_shell.onUnusedKey(
 			[this](ui::Window& window, const ui::KeyPress& keys)
