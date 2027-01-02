@@ -236,7 +236,8 @@ namespace gnubase::ui
 		// Whether an area of the desktop that lies over the window can't be seen: the window is minimized, another of
 		// GNUbase's windows is in front of it there, or on macOS the window is on a space that doesn't show. For what
 		// other processes show over a window, such as a docked plugin editor. Only Windows and macOS tell which window
-		// is in front; elsewhere only a minimized one counts.
+		// is in front; elsewhere only a minimized one counts. On X11 such an editor is inside the window, so it is
+		// covered along with it.
 		virtual bool covered(WindowId window, const Rect& area) const = 0;
 
 		// What the layer of the plugin editors' frames did with the window (WindowSpec::frameLayer): Windows tells when
@@ -290,6 +291,9 @@ namespace gnubase::ui
 		// The handle by which windows of other processes can name this one, to stay in front of it: only on native
 		// Wayland (xdg-foreign), and empty until the compositor has given it. Elsewhere they find it themselves.
 		virtual std::string exportedHandle(WindowId /*window*/) const { return {}; }
+		// The window's X11 id, for windows of other processes to go into, such as a docked plugin editor: 0 on other
+		// window systems.
+		virtual uint64_t x11Window(WindowId /*window*/) const { return 0; }
 
 		// What the keyboard layout has at a physical key's place (KeyPress::position), as its label: "Z" on a US
 		// layout, "Y" on a German one. Empty if the window system doesn't know.

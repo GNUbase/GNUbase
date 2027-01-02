@@ -790,7 +790,7 @@ namespace gnubase::app
 		// The Extension panel in the lower zone (ui::ExtensionPanel), and what it follows once per step: the selected
 		// audio event's extension, or else that of the selected track's first event.
 		std::shared_ptr<void> createExtensionPanel(Rml::Element& element);
-		std::optional<ui::Rect> desktopArea(Rml::Element& element);
+		std::optional<ui::EditorPlace> desktopArea(Rml::Element& element);
 		void showExtensionPanel();
 		// True while an editor lies over the panel, which has to follow the windows' order.
 		bool followExtensions();

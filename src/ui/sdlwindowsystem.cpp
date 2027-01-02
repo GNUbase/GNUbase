@@ -4,6 +4,7 @@
 #include "platform/log.h"
 #ifdef __linux__
 #include "ui/displaywatch.h"
+#include "ui/x11windows.h"
 #endif
 #ifdef __APPLE__
 #include "ui/macmenubar.h"
@@ -657,6 +658,12 @@ namespace gnubase::ui
 			return function;
 		}
 
+		void* x11Display(SDL_Window* window)
+		{
+			return SDL_GetPointerProperty(
+				SDL_GetWindowProperties(window), SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr);
+		}
+
 		constexpr const char* g_xlib = "libX11.so.6";
 		std::thread::id g_uiThread; // for xlibError: Xlib hands its handler no data
 
@@ -680,7 +687,7 @@ namespace gnubase::ui
 			if (auto* socketOf = loadedFunction<int(void*)>("libwayland-client.so.0", "wl_display_get_fd"))
 				connection = socketOf(wayland);
 		}
-		else if (void* x11 = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr))
+		else if (void* x11 = x11Display(window))
 		{
 			if (auto* socketOf = loadedFunction<int(void*)>(g_xlib, "XConnectionNumber"))
 				connection = socketOf(x11);
@@ -1023,8 +1030,20 @@ namespace gnubase::ui
 			SDL_GetWindowProperties(known), SDL_PROP_WINDOW_WAYLAND_XDG_TOPLEVEL_EXPORT_HANDLE_STRING, "");
 	}
 
+	uint64_t SdlWindowSystem::x11Window(WindowId window) const
+	{
+		SDL_Window* const known = SDL_GetWindowFromID(window);
+		return known != nullptr ? static_cast<uint64_t>(SDL_GetNumberProperty(
+									  SDL_GetWindowProperties(known), SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0))
+								: 0;
+	}
+
 	void SdlWindowSystem::destroyWindow(WindowId window)
 	{
+#ifdef __linux__
+		if (const uint64_t x11 = x11Window(window); x11 != 0 && !m_displayLost)
+			releaseX11Editors(x11Display(sdlWindow(window)), x11);
+#endif
 		m_inputTargets.erase(window);
 		m_drops.erase(window);
 		m_layerWindows.erase(window);
@@ -1675,6 +1694,11 @@ namespace gnubase::ui
 			}
 			if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN)
 				input.buttonDown = RmlSDL::ConvertMouseButton(event.button.button);
+#ifdef __linux__
+			if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN)
+				if (const uint64_t x11 = x11Window(id); x11 != 0)
+					takeX11Focus(x11Display(window), x11); // the editors in it get no such event
+#endif
 			if (event.type == SDL_EVENT_MOUSE_BUTTON_UP)
 				input.buttonUp = RmlSDL::ConvertMouseButton(event.button.button);
 			const bool unused = RmlSDL::InputEventHandler(target->second, window, event);

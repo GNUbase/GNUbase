@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The frames on Linux (docs/features/plugin-editor-windows.md): X11 windows that are transient for a window of
-// GNUbase's, so that the window manager keeps them in front of it. Those on Wayland are in waylandframes.cpp.
+// GNUbase's, so that the window manager keeps them in front of it, or children of one while they are docked there.
+// Those on Wayland are in waylandframes.cpp.
 #include "pluginhost/editorframes.h"
 
 #include "platform/log.h"
@@ -17,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -24,6 +26,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -74,7 +77,9 @@ namespace gnubase::pluginhost
 			decltype(&XNextEvent) nextEvent = nullptr;
 			decltype(&XOpenDisplay) openDisplay = nullptr;
 			decltype(&XPending) pending = nullptr;
+			decltype(&XMoveResizeWindow) moveResizeWindow = nullptr;
 			decltype(&XQueryTree) queryTree = nullptr;
+			decltype(&XReparentWindow) reparentWindow = nullptr;
 			decltype(&XResizeWindow) resizeWindow = nullptr;
 			decltype(&XSelectInput) selectInput = nullptr;
 			decltype(&XSendEvent) sendEvent = nullptr;
@@ -88,6 +93,7 @@ namespace gnubase::pluginhost
 			decltype(&XSetWMProtocols) setWmProtocols = nullptr;
 			decltype(&XStoreName) storeName = nullptr;
 			decltype(&XSync) sync = nullptr;
+			decltype(&XTranslateCoordinates) translateCoordinates = nullptr;
 			decltype(&XUnmapWindow) unmapWindow = nullptr;
 			decltype(&XWithdrawWindow) withdrawWindow = nullptr;
 
@@ -112,7 +118,9 @@ namespace gnubase::pluginhost
 					symbol(x11, internAtom, "XInternAtom") && symbol(x11, keycodeToKeysym, "XkbKeycodeToKeysym") &&
 					symbol(x11, mapRaised, "XMapRaised") && symbol(x11, mapWindow, "XMapWindow") &&
 					symbol(x11, nextEvent, "XNextEvent") && symbol(x11, openDisplay, "XOpenDisplay") &&
-					symbol(x11, pending, "XPending") && symbol(x11, queryTree, "XQueryTree") &&
+					symbol(x11, pending, "XPending") && symbol(x11, moveResizeWindow, "XMoveResizeWindow") &&
+					symbol(x11, queryTree, "XQueryTree") && symbol(x11, reparentWindow, "XReparentWindow") &&
+					symbol(x11, translateCoordinates, "XTranslateCoordinates") &&
 					symbol(x11, resizeWindow, "XResizeWindow") && symbol(x11, selectInput, "XSelectInput") &&
 					symbol(x11, sendEvent, "XSendEvent") && symbol(x11, setClassHint, "XSetClassHint") &&
 					symbol(x11, setDetectableAutoRepeat, "XkbSetDetectableAutoRepeat") &&
@@ -275,6 +283,13 @@ namespace gnubase::pluginhost
 
 			void show() override
 			{
+				m_shown = true;
+				if (m_parent != None)
+				{
+					g_x.mapRaised(g_display, m_window);
+					g_x.sync(g_display, False);
+					return;
+				}
 				followOwners();
 				// Without taking the keyboard focus from GNUbase.
 				const unsigned long never = 0;
@@ -285,14 +300,51 @@ namespace gnubase::pluginhost
 					setProperty(g_atoms.state, XA_ATOM, 32, &g_atoms.skipTaskbar, 1);
 				g_x.mapRaised(g_display, m_window);
 				g_x.sync(g_display, False);
-				m_shown = true;
 			}
 
 			void hide() override
 			{
 				m_shown = false;
-				g_x.withdrawWindow(g_display, m_window, DefaultScreen(g_display));
+				unmap();
 				g_x.sync(g_display, False);
+			}
+
+			// The frame becomes a child of GNUbase's window there. X11 ties nothing between the two processes by that,
+			// and the server moves and clips the frame with the window and keeps it out of the window manager's hands.
+			bool dock(const plugin::EditorArea* area, uint32_t& width, uint32_t& height) override
+			{
+				const Window parent = area != nullptr ? static_cast<Window>(area->window) : None;
+				int x = 0;
+				int y = 0;
+				Window child = None;
+				if (area != nullptr &&
+					(parent == None ||
+						g_x.translateCoordinates(g_display, g_root, parent, area->x, area->y, &x, &y, &child) == 0))
+					return false;
+				const Size size = area != nullptr
+					? Size(std::clamp(area->width, 1U, g_maxSize), std::clamp(area->height, 1U, g_maxSize))
+					: wanted();
+				if (parent != m_parent)
+				{
+					if (area == nullptr && g_visible) // where it shows
+						g_x.translateCoordinates(g_display, m_window, g_root, 0, 0, &x, &y, &child);
+					else if (area == nullptr)
+						x = y = g_nowhere;
+					unmap();
+					g_x.reparentWindow(g_display, m_window, parent != None ? parent : g_root, x, y);
+					m_parent = parent;
+				}
+				if (size != wanted())
+					m_asked.push_back(size);
+				if (area != nullptr)
+					g_x.moveResizeWindow(g_display, m_window, x, y, size.first, size.second);
+				setHints();
+				if (m_shown)
+					show();
+				g_x.sync(g_display, False);
+				width = size.first;
+				height = size.second;
+				return true;
 			}
 
 			bool capture(plugin::EditorImage& image) override;
@@ -345,10 +397,14 @@ namespace gnubase::pluginhost
 				case ReparentNotify: // the view comes into the frame, or the frame into the window manager's
 					if (event.xreparent.parent == m_window)
 						embed(event.xreparent.window);
+					else if (event.xreparent.window == m_window && m_parent != None && parentOf(m_window) == g_root)
+						m_parent = None; // GNUbase put it out of a window that goes (ui/x11windows.h)
 					break;
 				case DestroyNotify:
 					if (event.xdestroywindow.window == m_view)
 						m_view = None;
+					else if (event.xdestroywindow.window == m_window)
+						m_listener.frameClosed(); // with the window it was docked in
 					break;
 				case PropertyNotify: // of the view
 					if (event.xproperty.atom == g_atoms.embedInfo)
@@ -384,6 +440,36 @@ namespace gnubase::pluginhost
 
 		private:
 			using Size = std::pair<uint32_t, uint32_t>;
+
+			static Window parentOf(Window window)
+			{
+				Window root = None;
+				Window parent = None;
+				Window* children = nullptr;
+				unsigned int count = 0;
+				if (g_x.queryTree(g_display, window, &root, &parent, &children, &count) == 0)
+					return None;
+				if (children != nullptr)
+					g_x.free(children);
+				return parent;
+			}
+
+			// Hides the window. A window manager that put it into a window of its own first puts it back on the
+			// desktop, and would take it out of the one it is docked in next.
+			void unmap() const
+			{
+				if (m_parent != None)
+				{
+					g_x.unmapWindow(g_display, m_window);
+					return;
+				}
+				g_x.withdrawWindow(g_display, m_window, DefaultScreen(g_display));
+				const auto patience = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+				for (Window parent = parentOf(m_window);
+					parent != None && parent != g_root && std::chrono::steady_clock::now() < patience;
+					parent = parentOf(m_window))
+					std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			}
 
 			void setProperty(Atom property, Atom type, int format, const void* data, size_t count) const
 			{
@@ -630,6 +716,7 @@ namespace gnubase::pluginhost
 			EditorFrameListener& m_listener;
 			Window m_window = None;
 			Window m_view = None;                // the plugin's, in the frame
+			Window m_parent = None;              // GNUbase's window that it is docked in
 			bool m_embeds = false;               // the view uses XEmbed
 			bool m_active = false;               // the frame or its view has the keyboard focus
 			bool m_shown = false;                // asked to show, which the window manager may do later

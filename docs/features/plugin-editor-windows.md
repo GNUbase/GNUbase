@@ -85,13 +85,13 @@ that can opens on [Wayland](#wayland) too. The others are X11 windows on XWaylan
 
 `plugin::GuiDock`, which the proxy offers as it does `GuiCapture`, puts an open editor's frame over an area of the
 desktop, so that the editor shows inside one of Kuhbeat's windows, such as an [extension](extensions.md)'s in the lower
-zone. The frame can't be a child of that window, since that would tie the two processes' input queues together: a
-hanging plug-in would then hang Kuhbeat. Instead it loses its title bar and borders, and whoever docked it moves it
-along with the area. The area is in the desktop's own pixels, also for a host process whose windows Windows scales. An
-editor that can be resized gets the area's size, another one is cut off at the area's edges. The editor's own resize
-requests leave the frame as it is, until it is undocked. Only the frames on Windows and macOS can do this so far.
+zone. On Windows and macOS the frame can't be a child of that window: on Windows that would tie the two processes' input
+queues together, and a hanging plug-in would then hang Kuhbeat. Instead it loses its title bar and borders, and whoever
+docked it moves it along with the area. The area is in the desktop's own pixels, also for a host process whose windows
+Windows scales. An editor that can be resized gets the area's size, another one is cut off at the area's edges. The
+editor's own resize requests leave the frame as it is, until it is undocked.
 
-The frame stays in front of all of Kuhbeat's windows, as every frame does (below). So whoever docked it puts it off the
+There the frame stays in front of all of Kuhbeat's windows, as every frame does (below). So whoever docked it puts it off the
 desktop while the window under it is minimized or another of Kuhbeat's windows covers the area (`ui::Shell::covered`,
 which asks Windows or macOS for the order of the windows).
 
@@ -102,6 +102,23 @@ window in the system's list of windows and puts the frame right above it, so tha
 both. If no window of Kuhbeat's shows there, as when the user hides Kuhbeat, the frame is hidden too. A window on a
 space that doesn't show counts as covered, so the frame doesn't come along to another space with a window of Kuhbeat's,
 such as the mixer.
+
+On X11 the frame does become a child of Kuhbeat's window, whose id comes with the area (`plugin::EditorArea::window`):
+X11 ties nothing between the two processes by that. So the X server moves the editor with the window, cuts it off at the
+window's edges and lets other windows cover both, whatever the window manager does.
+
+- A frame that was a window of its own is hidden first, and docked once the window manager has put it back on the
+  desktop, for which the host process waits up to half a second.
+- The server destroys a window's children with it, under the plug-in's hands. So before one of Kuhbeat's windows goes,
+  the UI puts the frames in it back on the desktop, hidden (`ui/x11windows.h`), where they wait for the next area or
+  their end. If Kuhbeat's window goes without that, the editor closes.
+- A plug-in's view takes the keyboard focus itself when the user clicks into it, or asks for it with XEmbed. A click
+  elsewhere in Kuhbeat's window takes it back, since the window manager has that window as the active one all along.
+
+On native Wayland an editor can't be docked. No application can place its windows, and a subsurface needs the connection
+of the window it is in, so Kuhbeat would have to be the compositor of its plug-in host processes. That would only help
+editors that draw on Wayland, which few plug-ins have. An editor then opens in a window of its own. When Kuhbeat runs
+through XWayland in a Wayland session (`SDL_VIDEO_DRIVER=x11`), its editors are on X11 too and dock.
 
 ## Windows
 
@@ -310,7 +327,9 @@ FST have none. The host process loads libwayland-client and connects to the comp
   unless `GNUBASE_REQUIRE_XVFB` is 1, as in CI) and plays the window manager: a frame's size, title, view and hints,
   the sizes the window manager may give it, its scale, the window it is transient for and how it follows the active one,
   resizing and closing by the user, the engine and the plug-in, the keys the view doesn't use, the focus, XEmbed, the
-  picture on no monitor and of a frame that the window manager shows late, a floating editor's owner, and embedded CLAP,
+  picture on no monitor and of a frame that the window manager shows late, a floating editor's owner, a frame docked in
+  a window of Kuhbeat's, moved, in another one and back on the desktop, also one that a window manager has, the frame
+  after its window went, the keyboard focus that Kuhbeat takes back, and embedded CLAP,
   LV2 and VST3 editors. What real window managers do with the hints has no test. KWin 6 was checked by hand, with the
   frames on X11 and on Wayland: it keeps them in front of Kuhbeat's window, minimizes and restores them with it, moves
   them on to the mixer's window and back, and follows their size hints. On X11 a new frame leaves Kuhbeat the keyboard

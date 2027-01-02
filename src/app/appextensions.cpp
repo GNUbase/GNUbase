@@ -266,7 +266,7 @@ namespace gnubase::app
 		return panel;
 	}
 
-	std::optional<ui::Rect> AppUi::desktopArea(Rml::Element& element)
+	std::optional<ui::EditorPlace> AppUi::desktopArea(Rml::Element& element)
 	{
 		if (!m_docking.showing(g_panel))
 			return std::nullopt;
@@ -300,7 +300,9 @@ namespace gnubase::app
 		const auto whole = [](float value) { return static_cast<int>(std::lround(value)); };
 		const ui::Rect area{bounds.x + whole(at.x * x), bounds.y + whole(at.y * y), std::max(whole(size.x * x), 1),
 			std::max(whole(size.y * y), 1)};
-		return m_shell.covered(window.id(), area) ? std::nullopt : std::optional(area);
+		if (m_shell.covered(window.id(), area))
+			return std::nullopt;
+		return ui::EditorPlace{area, m_shell.x11Window(window.id())};
 	}
 
 	ui::SelectedExtension AppUi::selectedExtension(const std::vector<uint64_t>& events) const
@@ -316,8 +318,22 @@ namespace gnubase::app
 			selected.clip = id.get<uint64_t>();
 			selected.plugin = settings.at("plugin").get<std::string>();
 			selected.name = settings.at("name").get<std::string>();
+			selected.clips = {selected.clip};
 			return selected;
 		};
+		// The plug-in edits the clips of the other events with the same extension along, in one editor.
+		const auto add = [&](ui::SelectedExtension& selected, const Json& event)
+		{
+			constexpr size_t most = 1024; // that extension.openEditor takes
+			const auto clip = event.at("clip").get<uint64_t>();
+			if (selected.clip == 0 || selected.clips.size() == most || of(clip).plugin != selected.plugin ||
+				std::find(selected.clips.begin(), selected.clips.end(), clip) != selected.clips.end())
+				return;
+			selected.clips.push_back(clip);
+			selected.events.push_back(event.at("id").get<uint64_t>());
+		};
+		const auto isSelected = [&events](const Json& event)
+		{ return std::binary_search(events.begin(), events.end(), event.at("id").get<uint64_t>()); };
 		if (m_wantedExtension != 0)
 			if (ui::SelectedExtension wanted = of(m_wantedExtension); wanted.clip != 0)
 			{
@@ -330,39 +346,52 @@ namespace gnubase::app
 				}
 				if (wanted.event == 0)
 					for (const Json& event : project.at("audioEvents"))
-						if (event.at("clip") == wanted.clip &&
-							std::binary_search(events.begin(), events.end(), event.at("id").get<uint64_t>()))
+						if (event.at("clip") == wanted.clip && isSelected(event))
 						{
 							wanted.event = event.at("id").get<uint64_t>();
 							break;
 						}
+				if (std::binary_search(events.begin(), events.end(), wanted.event))
+					for (const Json& event : project.at("audioEvents"))
+						if (isSelected(event))
+							add(wanted, event);
 				return wanted;
 			}
 		if (!events.empty())
 		{
+			ui::SelectedExtension found;
 			for (const Json& event : project.at("audioEvents"))
-				if (std::binary_search(events.begin(), events.end(), event.at("id").get<uint64_t>()))
-					if (ui::SelectedExtension found = of(event.at("clip")); found.clip != 0)
-					{
-						found.event = event.at("id").get<uint64_t>();
-						return found;
-					}
-			return {};
+			{
+				if (!isSelected(event))
+					continue;
+				if (found.clip != 0)
+				{
+					add(found, event);
+					continue;
+				}
+				found = of(event.at("clip"));
+				if (found.clip != 0)
+					found.event = event.at("id").get<uint64_t>();
+			}
+			return found;
 		}
 		for (const uint64_t id : m_extensionTracks)
 		{
 			const Json* track = find(project, "tracks", id);
 			if (track == nullptr || track->at("extension").is_null())
 				continue;
-			const Json* first = nullptr;
+			std::vector<const Json*> all;
 			for (const Json& event : project.at("audioEvents"))
-				if (event.at("track") == id && event.value("part", uint64_t{0}) == 0 &&
-					(first == nullptr || event.at("position") < first->at("position")))
-					first = &event;
-			if (first != nullptr)
+				if (event.at("track") == id && event.value("part", uint64_t{0}) == 0)
+					all.push_back(&event);
+			std::stable_sort(all.begin(), all.end(),
+				[](const Json* a, const Json* b) { return a->at("position") < b->at("position"); });
+			if (!all.empty())
 			{
-				ui::SelectedExtension found = of(first->at("clip"));
-				found.event = first->at("id").get<uint64_t>();
+				ui::SelectedExtension found = of(all.front()->at("clip"));
+				found.event = all.front()->at("id").get<uint64_t>();
+				for (const Json* event : all)
+					add(found, *event);
 				return found;
 			}
 		}

@@ -79,6 +79,7 @@ namespace gnubase::ui
 		void setSystemMenuBar(const SystemMenuBar& menuBar) override;
 		WindowId focusedWindow() const override;
 		std::string exportedHandle(WindowId window) const override;
+		uint64_t x11Window(WindowId window) const override;
 		std::string keyLabel(Rml::Input::KeyIdentifier position) const override;
 		void onWaiting(std::function<void()> handler) override { m_onWaiting = std::move(handler); }
 		std::optional<WindowEvent> nextEvent(std::optional<std::chrono::milliseconds> timeout) override;
