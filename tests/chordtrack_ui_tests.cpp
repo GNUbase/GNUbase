@@ -539,6 +539,10 @@ TEST_CASE("the info line edits the chord or scale event selected on its lane", "
 	const auto scales = [&window] { return window.call("chord.get").at("scales"); };
 	window.choose("#info-line select[field=scaleRoot]", "Down", 2);
 	CHECK(window.app.waitUntil([&] { return scales()[0].at("scale") == "E dorian"; }));
+	// The info line fills its lists again when it hears of the change, which would close the next one.
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.display.project().at("chords").at("scales")[0].at("scale") == "E dorian"; }));
+	window.app.shell().step(std::chrono::milliseconds(0));
 	window.choose("#info-line select[field=scaleType]", "Down");
 	CHECK(window.app.waitUntil([&] { return scales()[0].at("scale") == "E phrygian"; }));
 
