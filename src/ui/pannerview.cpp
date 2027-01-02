@@ -1487,12 +1487,12 @@ namespace gnubase::ui
 					setFlag(*control, "disabled", state.linked);
 					continue;
 				}
-				if (param == "surround.width" || param == "surround.rotation")
+				// A mono channel has no sides to spread, turn or tilt (pp. 816-820).
+				if (param == "surround.width" || param == "surround.rotation" || param == "surround.tiltX" ||
+					param == "surround.tiltY")
 					disabled = mono;
 				else if (param == "surround.depth" || param == "surround.signalHeight")
 					disabled = mono || (speakerDestination && !rearSpeakers);
-				else if (param == "surround.tiltX" || param == "surround.tiltY")
-					disabled = mono;
 				else if (param == "surround.centerDistribution" || param == "surround.frontDivergence" ||
 					param == "surround.sideDivergence" || param == "surround.rearDivergence")
 					disabled = ambisonicsDestination;

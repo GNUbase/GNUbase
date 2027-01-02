@@ -3129,9 +3129,12 @@ namespace gnubase::engine
 			const Json& value = json.at(field.key);
 			if (!value.is_boolean() && !value.is_number())
 				throw std::invalid_argument(name + "." + field.key + " must be true or false");
-			const double on =
-				value.is_boolean() ? (value.get<bool>() ? 1.0 : 0.0) : (value.get<double>() >= 0.5 ? 1.0 : 0.0);
-			settings.*field.member = on;
+			bool on = false;
+			if (value.is_boolean())
+				on = value.get<bool>();
+			else
+				on = value.get<double>() >= 0.5;
+			settings.*field.member = on ? 1.0 : 0.0;
 		}
 	}
 

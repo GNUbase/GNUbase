@@ -322,7 +322,9 @@ namespace gnubase::engine
 	{
 		// The source's extent along its own axes (pp. 817, 820): a mono source is a point, a stereo channel's sides
 		// sit at opposite corners of it.
-		const double side = channels == 2 ? (source == 0 ? -1.0 : 1.0) : 0.0;
+		double side = 0.0;
+		if (channels == 2)
+			side = source == 0 ? -1.0 : 1.0;
 		double x = side * settings.width / 100.0;
 		double y = side * settings.depth / 100.0;
 		double z = side * settings.signalHeight / 100.0;
