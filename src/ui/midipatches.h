@@ -12,7 +12,8 @@ namespace gnubase::ui
 	class StringTable;
 }
 
-// A MIDI track's program selector, which the inspector and the track list share (docs/features/midi-devices.md).
+// A MIDI track's program selector, which the inspector and the track list share, and an external instrument's (#1867),
+// which the instrument rack shows too (docs/features/midi-devices.md).
 namespace gnubase::ui::midipatches
 {
 	// A channel's patch as the selector's value: "off", or the program and bank, "5:300" ("5:" without a bank).
@@ -25,6 +26,10 @@ namespace gnubase::ui::midipatches
 	// is a patch name, which is user data.
 	widgets::Options options(const engine::Json& devices, const engine::Json& channel,
 		const StringTable* strings = nullptr, std::vector<bool>* userData = nullptr);
+
+	// Fills a program selector with those choices, its patch names marked as user data, and shows the channel's.
+	void show(
+		Rml::Element& select, const engine::Json& devices, const engine::Json& channel, const StringTable& strings);
 
 	// The channel.set parameters that choose the patch of a value, or null when the channel has it already.
 	engine::Json choose(const engine::Json& channel, const std::string& value);

@@ -429,7 +429,7 @@ namespace gnubase::engine
 		int decoderSideChain = -1;
 		std::optional<int> midiVolume; // MIDI channels: CC 7 and CC 10 to send, 0 to 127
 		std::optional<int> midiPan;
-		std::optional<int> program; // MIDI channels: the program change to send, with bank select if bank is set
+		std::optional<int> program; // MIDI channels and external instruments: the program change, after bank if set
 		std::optional<int> bank;
 		uint8_t midiChannel = 0;    // MIDI channels: the MIDI channel the above go out on, 0 to 15 (Any: 0)
 		std::string midiOutputPort; // MIDI channels: the MIDI output port they play to (Channel::midiPort), or empty

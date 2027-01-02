@@ -274,7 +274,7 @@ TEST_CASE("loading ignores program and bank on channels without a MIDI track", "
 {
 	Engine engine;
 	Client client(engine);
-	for (const char* type : {"midi", "instrument", "audio", "group"})
+	for (const char* type : {"midi", "instrument", "rackInstrument", "audio", "group"})
 		run(client, "track.add", {{"type", type}});
 	Json saved = run(client, "project.get");
 	for (Json& channel : saved.at("channels"))
@@ -288,6 +288,17 @@ TEST_CASE("loading ignores program and bank on channels without a MIDI track", "
 		const bool midi = loaded.trackById.at(channel.track).type == TrackType::Midi;
 		CHECK(channel.program == (midi ? std::optional<int>(5) : std::nullopt));
 		CHECK(channel.bank == (midi ? std::optional<int>(300) : std::nullopt));
+	}
+	// An instrument channel has them while it plays an external instrument (#1867), set up here or not.
+	for (Json& channel : saved.at("channels"))
+		channel["instrument"] = "externalInstrument:Synth";
+	for (const auto& [id, channel] : projectFromJson(saved).channels)
+	{
+		const TrackType type = loaded.trackById.at(channel.track).type;
+		const bool patched =
+			type == TrackType::Midi || type == TrackType::Instrument || type == TrackType::RackInstrument;
+		CHECK(channel.program == (patched ? std::optional<int>(5) : std::nullopt));
+		CHECK(channel.bank == (patched ? std::optional<int>(300) : std::nullopt));
 	}
 	// A dangling track doesn't make a MIDI channel either.
 	saved.at("channels")[0]["track"] = 0;

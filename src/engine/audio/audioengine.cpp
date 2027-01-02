@@ -3505,6 +3505,10 @@ namespace gnubase::engine
 			const auto sequencer = m_sequencers.find(channel.id);
 			if (channel.type == TrackType::Instrument && sequencer != m_sequencers.end())
 				sourceStrip->chasedWhenHeard({}, sequencer->second);
+			// Another port of an external instrument's MIDI device gets its patch.
+			if (channel.type == TrackType::Instrument)
+				if (const std::string port = midiOutputPort(channel); !port.empty())
+					sourceStrip->playsToPort(m_midi.outputSlot(port));
 			if (channel.type == TrackType::Midi && sequencer != m_sequencers.end())
 			{
 				if (channel.output.kind == RenderTarget::Kind::Channel)
