@@ -365,6 +365,7 @@ add_library(gnubase-engine STATIC
 	document/document.cpp document/document.h
 	document/drumtrack.cpp document/drumtrack.h
 	document/editors.cpp document/editors.h
+	document/editorsettings.h
 	document/eventedits.cpp
 	document/exportqueue.cpp
 	document/exportqueue.h
