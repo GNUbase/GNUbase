@@ -433,12 +433,11 @@ pseudo mode.
 
 ## Not yet
 
-Dividing the track list, track visibility
-agents and the track type filter, track presets, track pictures, edit channel settings, the programs
-and presets of instrument plugins for Programs (#73, #72), the track height presets menu, snap track heights, the
-preferences dialog's page for `ui.removeTracksWarning` and `ui.upDownSelectsTracksOnly` (#162). Folders' group
-channels, data blocks and Move Selected Tracks to New Folder are in [folder-tracks.md](folder-tracks.md). The mixer's
-R and W are in [mixer-window.md](mixer-window.md).
+Dividing the track list, track presets, track pictures, edit channel settings, the programs and presets of instrument
+plugins for Programs (#73, #72), the track height presets menu, snap track heights, the preferences dialog's page
+for `ui.removeTracksWarning` and `ui.upDownSelectsTracksOnly` (#162). Folders' group channels, data blocks and Move
+Selected Tracks to New Folder are in [folder-tracks.md](folder-tracks.md). The mixer's R and W are in
+[mixer-window.md](mixer-window.md).
 
 The optional MIDI Output Routing control uses cached port names and the shared project state. An unavailable selected
 port or missing device remains listed. A device choice updates Programs to its patches; Not Connected clears the direct
