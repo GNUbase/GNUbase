@@ -264,11 +264,13 @@ panner, not just width and rotation); signal depth and height, tilting, elevatio
 819-820, 828-829); panning surround and 3D channels; choosing the channel panner (pp. 831-833); the format converter's panel, its
 automation, its presets and its use as an insert effect with a format of its own per slot (pp. 831-836), and its
 settings in link groups. In Ambisonics:
-binaural decoding from SOFA files and the decoder's other HRTF modes (pp. 860-861), the fourth order at 192 kHz, which needs more than one core with MSVC and Clang and which partitioned
-convolution would solve, tracking devices other than the OSC server and the Head Tracking window's Rescan Connected
-Devices, Keep Inactive Devices Initialized and Enable Head Tracking, the Control Room's automatic decoder and the
-decoder as an insert effect, and remote control of a 360-degree video player (pp. 858-869); automating the Object
-Mode's settings (the manual does not exclude it).
+the head symbol that the manual's top and rear views shrink with the field, and the distance in metres they show
+while the mouse is on the Field Size knob (p. 857; the knob's tooltip has the distance), binaural decoding from
+SOFA files and the decoder's other HRTF modes (pp. 860-861), the fourth order at 192 kHz, which needs more than
+one core with MSVC and Clang and which partitioned convolution would solve, tracking devices other than the OSC
+server and the Head Tracking window's Rescan Connected Devices, Keep Inactive Devices Initialized and Enable Head
+Tracking, the Control Room's automatic decoder and the decoder as an insert effect, and remote control of a
+360-degree video player (pp. 858-869); automating the Object Mode's settings (the manual does not exclude it).
 
 ## Checks
 
