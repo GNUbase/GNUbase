@@ -283,7 +283,9 @@ no editor is displayed in the lower zone.
 - **Refused changes.** When the engine refuses a change, such as an output that would make a routing loop, the
   inspector shows the channel as it is again.
 - **Routing** (p. 168): what an audio track records from, an input bus or an output bus, group or effect channel whose
-  audio doesn't come back to it, and where the channel plays: an output bus or a group channel, for MIDI tracks an
+  audio doesn't come back to it, or, beside the input busses, an external input of the control room or its talkback
+  (`controlRoomInput`, p. 522, [control-room.md](control-room.md)), and where the channel plays: an output bus or a
+  group channel, for MIDI tracks an
   instrument track's channel, a visible MIDI output port or an installed device (`channel.set` `input`, `output`,
   `midiPort` and `device`, pp. 349, 1113, [midi-output.md](midi-output.md)). Shift+Alt sets every selected MIDI track's
   output in one undo step, even when the shown track already has it. Ports use their display names; an unavailable
