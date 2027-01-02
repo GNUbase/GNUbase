@@ -370,8 +370,9 @@ namespace gnubase::engine
 		// Channel::slots.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
 		std::vector<ObjectId> slots = {};
-		size_t preFaderSlots = g_maxSlots;                // as Channel::preFaderSlots
-		std::vector<SideChainSource> stripSideChain = {}; // as Channel::stripSideChain
+		size_t preFaderSlots = g_maxSlots; // as Channel::preFaderSlots
+		// As Channel::stripSideChain. NOLINTNEXTLINE(readability-redundant-member-init): as above
+		std::vector<SideChainSource> stripSideChain = {};
 	};
 
 	// Whether the bus has direct routing slots to hardware ports (changeHardwareRouting): a top-level output bus.

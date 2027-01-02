@@ -516,6 +516,38 @@ namespace gnubase::engine
 			return routes;
 		}
 
+		// channel.setSideChain.
+		Json setStripSideChain(Project& project, CommandContext& context)
+		{
+			const NamedStrip strip = namedStrip(project, context.parameters());
+			const ObjectId id = strip.bus != nullptr ? strip.bus->id : strip.channel->id;
+			std::vector<SideChainSource> sources =
+				sideChainSources(project, id, context.parameters().at("sideChain"), "channel strip");
+			for (const SideChainSource& source : sources)
+				require(source.input < g_stripSideChains.size(), "a channel strip has the side-chain inputs 0 to 2");
+			strip.sideChain = std::move(sources);
+			const char* const kind = strip.bus != nullptr ? "bus" : "channel";
+			Json described = strip.bus != nullptr ? toJson(*strip.bus) : toJson(*strip.channel);
+			context.emit(strip.bus != nullptr ? "bus.changed" : "channel.changed", {{kind, described}});
+			return Json{{kind, std::move(described)}};
+		}
+
+		// channel.sideChainRouting.
+		Json stripSideChainRouting(Project& project, CommandContext& context)
+		{
+			const NamedStrip strip = namedStrip(project, context.parameters());
+			const StripModules& modules = strip.sections.modules;
+			const std::array<double, g_stripSideChains.size()> on = {
+				modules.gateSideChain, modules.compressorSideChain, modules.toolsSideChain};
+			Json inputs = Json::array();
+			for (size_t i = 0; i < on.size(); ++i)
+				inputs.push_back({{"input", i}, {"name", g_stripSideChains.at(i)}, {"enabled", on.at(i) >= 0.5}});
+			return Json{{"inputs", std::move(inputs)},
+				{"routes",
+					sideChainRoutes(
+						project, context.parameters().at("channel").get<ObjectId>(), strip.sideChain, true)}};
+		}
+
 		// A channel a slot's split output may be routed to (#638): a mono one with audio, not the slot's own.
 		void requireSplitDestination(const Project& project, ObjectId destination, ObjectId own)
 		{
@@ -1487,21 +1519,7 @@ namespace gnubase::engine
 				{{"type", "object"},
 					{"properties", {{"channel", {{"type", "object"}}}, {"bus", {{"type", "object"}}}}}},
 				false},
-			[](Project& project, CommandContext& context)
-			{
-				const NamedStrip strip = namedStrip(project, context.parameters());
-				const ObjectId id = strip.bus != nullptr ? strip.bus->id : strip.channel->id;
-				std::vector<SideChainSource> sources =
-					sideChainSources(project, id, context.parameters().at("sideChain"), "channel strip");
-				for (const SideChainSource& source : sources)
-					require(
-						source.input < g_stripSideChains.size(), "a channel strip has the side-chain inputs 0 to 2");
-				strip.sideChain = std::move(sources);
-				const char* const kind = strip.bus != nullptr ? "bus" : "channel";
-				Json described = strip.bus != nullptr ? toJson(*strip.bus) : toJson(*strip.channel);
-				context.emit(strip.bus != nullptr ? "bus.changed" : "channel.changed", {{kind, described}});
-				return Json{{kind, std::move(described)}};
-			});
+			setStripSideChain);
 
 		const Json stringSchema = {{"type", "string"}};
 		const Json routeTypeSchema = {{"type", "string"}, {"enum", {"source", "output", "directRoute", "send"}}};
@@ -1560,20 +1578,7 @@ namespace gnubase::engine
 								 {"routes", arraySchema(routeSchema)}},
 					{"inputs", "routes"}),
 				true},
-			[](Project& project, CommandContext& context)
-			{
-				const NamedStrip strip = namedStrip(project, context.parameters());
-				const StripModules& modules = strip.sections.modules;
-				const std::array<double, g_stripSideChains.size()> on = {
-					modules.gateSideChain, modules.compressorSideChain, modules.toolsSideChain};
-				Json inputs = Json::array();
-				for (size_t i = 0; i < on.size(); ++i)
-					inputs.push_back({{"input", i}, {"name", g_stripSideChains.at(i)}, {"enabled", on.at(i) >= 0.5}});
-				return Json{{"inputs", std::move(inputs)},
-					{"routes",
-						sideChainRoutes(
-							project, context.parameters().at("channel").get<ObjectId>(), strip.sideChain, true)}};
-			});
+			stripSideChainRouting);
 
 		const auto outputsOf = [this](ObjectId channel)
 		{ return m_slotOutputs ? m_slotOutputs(channel) : std::vector<plugin::AudioPortInfo>{}; };

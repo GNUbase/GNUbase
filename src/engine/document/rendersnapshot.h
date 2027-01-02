@@ -311,7 +311,8 @@ namespace gnubase::engine
 		std::vector<RenderAutomationLane> automation;
 		std::vector<RenderSlot> slots; // top-level output busses: the inserts (#2911), as RenderChannel::slots
 		int cueSlot = 0;               // a cue mix's number, 1 to g_maxCueMixes, else 0
-		std::vector<RenderSideChainSource> stripSideChain = {}; // as RenderChannel::stripSideChain
+		// As RenderChannel::stripSideChain. NOLINTNEXTLINE(readability-redundant-member-init): see Bus::slots
+		std::vector<RenderSideChainSource> stripSideChain = {};
 	};
 
 	// Whether a bus has a node of its own for what plays into it: its slots come after that, and the side-chain
