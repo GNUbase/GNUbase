@@ -1361,6 +1361,75 @@ TEST_CASE("the articulation map setup filters its maps, combines articulations a
 	REQUIRE(f.app.waitUntil([&triggers] { return triggers() == std::vector<int>{-1, -1, -1}; }));
 }
 
+TEST_CASE("the combinations' checks belong to the map and the slot they were made in", "[ui]")
+{
+	// #3381, p. 1281: what the user checks stays checked while the map changes, for the map the list shows and its
+	// picked slot alone: another map has its own slot's articulations checked, and Apply to Slot gives it those.
+	Fixture f;
+	const Json strings = f.app
+							 .call("articulationMap.add",
+								 {{"name", "Strings"}, {"groups", {"Technique"}},
+									 {"articulations",
+										 {{{"name", "Arco"}, {"type", "direction"}, {"group", 0}},
+											 {{"name", "Pizzicato"}, {"type", "direction"}, {"group", 0}}}},
+									 {"slots", {{{"name", "Arco"}, {"trigger", 36}}}}})
+							 .at("map");
+	f.app.call("articulationMap.add",
+		{{"name", "Brass"}, {"groups", {"Technique", "Dynamics"}},
+			{"articulations",
+				{{{"name", "Open"}, {"type", "direction"}, {"group", 0}},
+					{{"name", "Muted"}, {"type", "direction"}, {"group", 1}}}},
+			{"slots", {{{"name", "Muted"}, {"articulations", {"Muted"}}, {"trigger", 40}}}}});
+	f.app.call("track.set", {{"track", f.track}, {"articulationMap", strings.at("id")}});
+	f.app.keys().run("midi.articulationMapSetup", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-maps-dialog"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	using Names = std::vector<std::string>;
+	const auto checked = [&f](const std::string& name)
+	{ return f.elements("#articulation-combinations input[articulation=" + name + "][checked]").size() == 1; };
+	const auto mapName = [&f]
+	{
+		const Json found = f.elements("#articulation-map input[kind=map][key=name]");
+		return found.empty() ? std::string() : found.at(0).at("attributes").value("value", std::string());
+	};
+	const auto showMap = [&f, &mapName](int index, const std::string& name)
+	{
+		f.click("#articulation-maps listitem[value=\"" + std::to_string(index) + "\"] .map-name");
+		REQUIRE(f.app.waitUntil([&mapName, &name] { return mapName() == name; }));
+	};
+	const auto slotNames = [&f](size_t map, size_t slot)
+	{
+		Names found;
+		for (const Json& name : f.maps().at(map).at("slots").at(slot).value("articulations", Json::array()))
+			found.push_back(name.get<std::string>());
+		return found;
+	};
+
+	// Pizzicato checked for the Strings map's slot: neither of them has articulations of its own yet.
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-combinations input[articulation=Pizzicato]"); }));
+	f.click("#articulation-combinations input[articulation=Pizzicato]");
+	REQUIRE(f.app.waitUntil([&checked] { return checked("Pizzicato"); }));
+
+	// The Brass map has its own checked: the slot's articulations, not the Strings map's.
+	showMap(2, "Brass");
+	REQUIRE(f.app.waitUntil([&checked] { return checked("Muted") && !checked("Pizzicato"); }));
+	CHECK_FALSE(checked("Open"));
+
+	// Apply to Slot gives the Brass map's slot the articulations it shows there.
+	f.click("#articulation-combinations input[articulation=Open]");
+	REQUIRE(f.app.waitUntil([&checked] { return checked("Open"); }));
+	f.click("#articulation-combination-apply");
+	REQUIRE(f.app.waitUntil(
+		[&f] { return f.maps().at(1).at("slots").at(0).at("articulations") == Json{"Open", "Muted"}; }));
+
+	// The Strings map keeps the check it had for its own slot, which Apply to Slot gives it.
+	CHECK(slotNames(0, 0).empty());
+	showMap(1, "Strings");
+	REQUIRE(f.app.waitUntil([&checked] { return checked("Pizzicato") && !checked("Open"); }));
+	f.click("#articulation-combination-apply");
+	REQUIRE(f.app.waitUntil([&slotNames] { return slotNames(0, 0) == Names{"Pizzicato"}; }));
+}
+
 TEST_CASE("a key switch or program change from the MIDI keyboard becomes the picked slot's remote trigger", "[ui]")
 {
 	// #3381, reference manual pp. 1269, 1271: a click into the Trigger column of a sound slot has the next key switch

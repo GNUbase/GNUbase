@@ -37,7 +37,9 @@
      the picked slot's articulations; Add Sound Slot and Add Sound Slot (Add-on) add a slot with the checked
      ones, Apply to Slot gives them to the picked slot, and the search shows only the articulations with one of its
      terms (separated by OR or |). What the user checks stays checked while the map changes, so that Add Custom
-     Articulation keeps what was chosen for a slot that is still missing it (p. 1281). They are sorted by category
+     Articulation keeps what was chosen for a slot that is still missing it (p. 1281), and the names checked are the
+     ones of the map the list shows and of its picked slot alone, so that another map shows its own slot's. They are
+     sorted by category
      under a heading for each, which a click collapses and
      the buttons Expand All and Collapse All beside the search collapse and expand at once (p. 1276). A group whose
      articulations have no category at all has no heading. Add Custom
@@ -221,8 +223,27 @@
 		local picked = {articulation = 1, slot = 1, output = 1} -- the rows picked with the radio buttons
 		-- The articulations the combinations have checked once the user checked or unchecked some there, which the
 		-- picked slot's are until then: a change of the map shows the combinations again without losing them (#3381,
-		-- p. 1281).
-		local checkedNames = nil
+		-- p. 1281). The names checked belong to the map they were checked in and to its slot, so that another map, or
+		-- another slot, shows its own articulations checked and Apply to Slot gives it those it shows (#3381).
+		local checkedNames = {} -- [the map's id] = {[the slot] = the names checked there}
+
+		-- The names the user checked for a map's slot; nil while the slot's own articulations are the ones checked.
+		local function checkedFor(map, slot)
+			local names = checkedNames[map.id]
+			return names ~= nil and names[slot] or nil
+		end
+
+		-- What the user checked for a map's slot, which the slot's own articulations are again with nil.
+		local function setChecked(map, slot, names)
+			if names == nil then
+				if checkedNames[map.id] ~= nil then
+					checkedNames[map.id][slot] = nil
+				end
+				return
+			end
+			checkedNames[map.id] = checkedNames[map.id] or {}
+			checkedNames[map.id][slot] = names
+		end
 		local track = nil
 		local used = {} -- the ids of the maps the project's tracks use
 		local clipboard = nil -- a cut or copied slot
@@ -791,7 +812,11 @@
 			if document == nil then
 				return
 			end
-			-- Object ids are per project: a new or loaded project's track with this id isn't the track.
+			-- Object ids are per project: a new or loaded project's track with this id isn't the track, and a map with
+			-- an id a map had here isn't that map, so the names checked for it go with the project.
+			if event.name == "project.reset" then
+				checkedNames = {}
+			end
 			if event.name == "project.reset" and track ~= nil then
 				track = nil
 				document:RemoveAttribute("track")
@@ -1059,7 +1084,7 @@
 			picked[kind] = tonumber(event.target_element:GetAttribute("index")) or 1
 			if kind == "slot" and current() ~= nil then
 				-- A slot picked has its own articulations checked, not those the ones checked were for.
-				checkedNames = nil
+				setChecked(current(), picked.slot, nil)
 				picked.output = 1
 				showSlot(document, current())
 				dialog.showCombinations(document)
@@ -1427,17 +1452,22 @@
 		end
 
 		-- A check box of the combinations checked or unchecked: what they have checked stays while the map changes,
-		-- so that Add Articulation of the custom pane keeps it (p. 1281).
+		-- so that Add Articulation of the custom pane keeps it (p. 1281), and it is kept for the map and the slot it
+		-- was checked in alone (#3381).
 		function dialog.toggleCombination(document, event)
 			if filling then
 				return
 			end
-			checkedNames = checked(document)
+			local map = current()
+			if map ~= nil then
+				setChecked(map, picked.slot, checked(document))
+			end
 		end
 
 		-- Add Sound Slot and Add Sound Slot (Add-on): a slot with the checked articulations, named after them.
 		function dialog.addSlot(document, addOn)
 			local names = checked(document)
+			local slot = picked.slot -- the slot the ones checked were for
 			edit(document, function(map)
 				local slots = slotsOf(map)
 				slots[#slots + 1] = {
@@ -1448,7 +1478,7 @@
 					addOn = addOn}
 				if set(document, {slots = slots}) then
 					picked.slot = #slots
-					checkedNames = nil
+					setChecked(map, slot, nil)
 				end
 			end)
 		end
@@ -1479,7 +1509,7 @@
 			if map ~= nil then
 				local slot = map.slots[picked.slot] or {articulations = {}}
 				local has = {}
-				for _, name in ipairs(checkedNames or slot.articulations) do
+				for _, name in ipairs(checkedFor(map, picked.slot) or slot.articulations) do
 					has[name] = true
 				end
 				for group, groupName in ipairs(map.groups) do
@@ -1611,7 +1641,7 @@
 				if slots[picked.slot] ~= nil then
 					slots[picked.slot].articulations = names
 					if set(document, {slots = slots}) then
-						checkedNames = nil
+						setChecked(map, picked.slot, nil)
 					end
 				end
 			end)
