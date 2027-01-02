@@ -293,8 +293,8 @@ chosen or learned.
 - The time frame that a click in a waveform display chooses for all of them (pp. 1054-1056): a waveform display still
   shows one cycle of its modulator's speed, four for Random.
 
-- The modulator slots of the mixer and its channel strip (p. 1068): the inspector has them, the mixer's strips
-  don't yet.
+- The modulator slots of the mixer's strips and its channel strip (p. 1068), and of the Channel tab (p. 188): the
+  inspector has them, the mixer's strips and the Channel tab don't yet.
 
 - Notes played live don't retrigger a modulator; the notes of the parts do.
 
