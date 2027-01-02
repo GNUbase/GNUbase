@@ -11,6 +11,7 @@
 #include "ui/tempotrack.h"
 #include "ui/timeformat.h"
 #include "ui/trackmeters.h"
+#include "ui/trackpicture.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
 
@@ -122,6 +123,14 @@ namespace gnubase::ui
 		Rml::Property dp(double value)
 		{
 			return {static_cast<float>(value), Rml::Unit::DP};
+		}
+
+		// Whether tracks of the type have track pictures (reference manual p. 194): audio, instrument, MIDI, effect
+		// and group channel tracks, and folders with a group channel.
+		bool hasTrackPicture(const std::string& type, uint64_t channel)
+		{
+			return type == "audio" || type == "instrument" || type == "midi" || type == "effect" || type == "group" ||
+				(type == "folder" && channel != 0);
 		}
 
 		// Ruler tracks' controls (reference manual p. 159).
@@ -758,6 +767,8 @@ namespace gnubase::ui
 					fold(std::move(folded));
 				}},
 			{"track.unfoldAll", [this] { fold({}); }},
+			{"track.showTrackPictures", [this]
+				{ m_binding.send("settings.set", {{"key", "ui.showTrackPictures"}, {"value", !m_showPictures}}); }},
 			{"track.flipFolding",
 				[this]
 				{
@@ -1206,6 +1217,12 @@ namespace gnubase::ui
 					m_showVersionName = name->get<bool>();
 					showState();
 				}
+				if (const auto pictures = values.find("ui.showTrackPictures");
+					pictures != values.end() && pictures->is_boolean())
+				{
+					m_showPictures = pictures->get<bool>();
+					showState();
+				}
 				if (colorSettings(values))
 					showState();
 			}));
@@ -1224,6 +1241,15 @@ namespace gnubase::ui
 				if (!alive.expired() && result.ok() && result.value.at("value").is_boolean())
 				{
 					m_selectOnSolo = result.value.at("value").get<bool>();
+					showState();
+				}
+			});
+		m_binding.send("settings.get", {{"key", "ui.showTrackPictures"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok() && result.value.at("value").is_boolean())
+				{
+					m_showPictures = result.value.at("value").get<bool>();
 					showState();
 				}
 			});
@@ -1880,6 +1906,12 @@ namespace gnubase::ui
 			rml += R"(<listitem value=")" + std::to_string(row.id) + R"(" level=")" + std::to_string(row.level) +
 				R"(" type=")" + row.type + (versions ? R"(" class="versions")" : R"(")") +
 				R"(><span class="track-color"/>)" +
+				// The track's picture square (reference manual pp. 194-196), while Show Track Pictures shows the
+				// pictures.
+				(hasTrackPicture(row.type, row.channel)
+						? R"(<button class="track-picture icon-only" data-i18n-help="help.trackList.picture")"
+						  R"( data-i18n-title="trackList.pictureTip" title="Track Picture"/>)"
+						: "") +
 				// The mark of a track with an extension (#185, reference manual p. 706), shown while it has one.
 				(row.type == "audio" ? R"(<svg class="icon track-extension" src="../icons/part-extension.svg"/>)"
 									 : "") +
@@ -1978,6 +2010,7 @@ namespace gnubase::ui
 			outputWidth = widthOf(m_defaultWidths, "output");
 		const Json controlsWidths = m_widths.value("controls", Json::object());
 		const Json defaultControls = m_defaultWidths.value("controls", Json::object());
+		m_root->SetClass("pictures-shown", m_showPictures);
 		m_tempoFields.clear(); // the rows' fields as they are now, for showTempo's frames (#1406)
 		for (int i = 0; i < m_view->GetNumChildren() && static_cast<size_t>(i) < m_tracks.size(); ++i)
 		{
@@ -1997,10 +2030,11 @@ namespace gnubase::ui
 					element->RemoveAttribute("expanded");
 			}
 			// The color strip (reference manual p. 113): the track's color, which is user data, or the theme's.
+			const Json& trackColor = track.at("color");
+			const std::string colorValue = trackColor.is_string() ? trackColor.get<std::string>() : std::string();
 			if (Rml::Element* strip = element->QuerySelector(".track-color"); strip != nullptr)
 			{
-				const Json& color = track.at("color");
-				const std::string value = color.is_string() ? color.get<std::string>() : std::string();
+				const std::string& value = colorValue;
 				if (strip->GetAttribute<Rml::String>("color", "") != value)
 				{
 					// Only a strip with a color has the attribute, which the themes select (#1314).
@@ -2033,6 +2067,9 @@ namespace gnubase::ui
 					element->RemoveProperty("background-color");
 				}
 			}
+			if (Rml::Element* picture = element->QuerySelector(".track-picture"))
+				showTrackPicture(*picture, track.value("picture", std::string()),
+					track.value("pictureSettings", Json::object()), colorValue);
 			// The name, unless it's being typed.
 			Rml::Element* label = element->QuerySelector(".track-name");
 			if (label != nullptr && row.id != m_renaming)
@@ -2659,6 +2696,14 @@ namespace gnubase::ui
 			// The row reaches down over its lanes (#99) and automation tracks' lanes (#121).
 			const size_t end = rowEnd(lane);
 			element->SetProperty(Rml::PropertyId::Height, dp(tops[end] - tops[lane]));
+			const double ownHeight = tops[lane + 1] - tops[lane];
+			setClass(*element, "picture-room", m_display.trackHeight(lanes[lane]) >= 2.0 * g_trackRow);
+			if (Rml::Element* picture = element->QuerySelector(".track-picture"))
+			{
+				const double size = std::max(0.0, ownHeight - 6.0);
+				picture->SetProperty(Rml::PropertyId::Width, dp(size));
+				picture->SetProperty(Rml::PropertyId::Height, dp(size));
+			}
 			showLaneRows(*element, lane, end);
 			showAutomationRows(*element, lane, end);
 			if (Rml::Element* meter = element->QuerySelector(".track-meter"))
@@ -3307,6 +3352,12 @@ namespace gnubase::ui
 		case Rml::EventId::Dblclick:
 			if (target == m_root.get() || target == m_rows || target == m_view)
 				addTrack(); // the empty area below the tracks
+			if (Rml::Element* picture = closest(target, "track-picture"))
+			{
+				if (const Row* row = rowOf(picture); row != nullptr && m_onChoosePicture)
+					m_onChoosePicture(*picture, row->id);
+				break;
+			}
 			for (Rml::Element* element = target; element != nullptr && element != m_view;
 				element = element->GetParentNode())
 				if (element->IsClassSet("track-name"))

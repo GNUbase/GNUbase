@@ -121,6 +121,8 @@ sends engine commands, so whatever another client changes shows at once.
                                           .in-place while the track's in-place editor is open
         .tree-indent, .tree-toggle        from the list view, by level
         .track-color                      the track's color strip, attribute color only with a color (colors.md)
+        .track-picture                    the track's picture square, shown with Show Track Pictures while the row
+                                          is at least two rows high (picture-room); double-click opens the browser
         .track-name, input.track-name-field   .track-version in the name while ui.showVersionName
         .track-versions-toggle            .versions rows: the arrow that opens the Track Versions pop-up menu
                                           #track-versions-menu (track-versions.md)
@@ -166,6 +168,13 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   `span.output-group`, which has that width; the style sheet gives the channel control its own width and the output
   control, which flexes, the rest. Apart, or with only one of them shown, the `output` control has the width alone
   and the channel control keeps its style sheet's. The settings dialog's `#output-width` has it.
+- **Track pictures** (pp. 194-196, 467, [mixer-window.md](mixer-window.md)). The user setting `ui.showTrackPictures`
+  (Show Track Pictures in the track list's context menu, `track.showTrackPictures`, checked while on) shows a square
+  (`.track-picture`) at the lower left of audio, instrument, MIDI, effect and group tracks, and folders with a group
+  channel, while the track is at least two rows high (`picture-room`, compare `trackHeight` with `g_trackRow` twice).
+  A double click on the square opens the Track Pictures Browser for that track in the project window; the square shows
+  the track's picture and its `pictureSettings` with `showTrackPicture` (`src/ui/trackpicture.cpp`), and the list gets
+  `.pictures-shown` while the pictures show. The pictures' browser itself is in [mixer-window.md](mixer-window.md).
 - **Track colors** (#1314). Code gives a track's `.track-color` strip its color as `background-color` and, only
   while the track has one, the attribute `color`; the themes do the rest. An Alt-click on the row left of the name
   opens the Choose Track Color pane for the track ([colors.md](colors.md)). The themes
@@ -429,14 +438,14 @@ controls the track list and the preview draw come from the string table ([locali
 (`trackControls.*`). `tests/tracklist_tests.cpp` audits the dialog with a saved preset, user preset names marked as user
 data and every track type in pseudo mode.
 
-The track list's rows, controls, automation rows, menus and meters take their text from the string table
-([localization.md](localization.md)): the track, version, preset, marker, chain, instrument, program, port, device and
-parameter names stay user data, and the undo step names come from `undo.*`. `tests/tracklist_tests.cpp` audits them in
-pseudo mode.
+The track list's rows, controls, automation rows, menus, meters, picture squares and the Track Pictures Browser take
+their text from the string table ([localization.md](localization.md)): the track, version, preset, marker, chain,
+instrument, program, port, device, parameter and picture names stay user data, and the undo step names come from
+`undo.*`. `tests/tracklist_tests.cpp` audits them in pseudo mode.
 
 ## Not yet
 
-Dividing the track list, track presets, track pictures, edit channel settings, the programs and presets of instrument
+Dividing the track list, track presets, edit channel settings, the programs and presets of instrument
 plugins for Programs (#73, #72), the track height presets menu, snap track heights, the preferences dialog's page
 for `ui.removeTracksWarning` and `ui.upDownSelectsTracksOnly` (#162). Folders' group channels, data blocks and Move
 Selected Tracks to New Folder are in [folder-tracks.md](folder-tracks.md). The mixer's R and W are in
@@ -500,6 +509,11 @@ events refresh the choices, without adding project reads on level changes. The c
   set changing nothing while one with a track command keeps its undo step and revision; `trackLayoutFromJson` with
   heights that aren't finite. `tests/engine_tests.cpp`: a NaN outside every minimum and maximum, and every number that
   isn't finite refused, bounded or not.
+- `tests/tracklist_tests.cpp`: Show Track Pictures in the track list's context menu shows the picture squares, checked
+  while on and remembered in `ui.showTrackPictures`, hiding them on tracks shorter than two rows; a double click opens
+  the Track Pictures Browser, Import adds a PNG to the user library, the User tab's Remove deletes the selected picture,
+  Reset Current Picture clears the track's picture and settings, and OK gives the track the picture with its rotation,
+  zoom and intensity; the browser has no untranslated text in pseudo mode.
 - `tests/tracklist_tests.cpp` drives the app's project window with `ui::Automation`: rows level with the lanes and each
   type's controls; every control's button and the engine's state both ways; Mute, Solo, solo defeat and a lane's Read
   shown at the click while the engine is held, kept against a read from before the clicks, two quick clicks switching

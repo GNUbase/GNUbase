@@ -852,6 +852,7 @@
 		<!-- The transpose track (reference manual p. 416, docs/features/transpose.md) -->
 		<menuitem command="transpose.assignRootKey" data-i18n="menu.trackList.assignRootKey">Set Root Key for Unassigned Events</menuitem>
 		<menuseparator/>
+		<menuitem command="track.showTrackPictures" data-i18n-help="help.trackList.showTrackPictures" data-i18n="menu.trackList.showTrackPictures">Show Track Pictures</menuitem>
 		<menuitem command="track.autoFades" data-i18n="menu.trackList.autoFadesSettings">Auto Fades Settings...</menuitem>
 		<menuitem command="track.controlsSettings" data-i18n="menu.trackList.trackControlsSettings">Track Controls Settings...</menuitem>
 	</menu>

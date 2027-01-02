@@ -16,6 +16,7 @@
 #include "ui/enginebinding.h"
 #include "ui/eventdisplay.h"
 #include "ui/pseudolocale.h"
+#include "ui/renderer.h"
 #include "ui/rmlui.h"
 #include "ui/themes.h"
 #include "ui/tracklist.h"
@@ -5079,4 +5080,142 @@ TEST_CASE("the track list has no untranslated text in pseudo mode", "[ui]")
 		REQUIRE(app.waitUntil([&] { return app.call("history.get").at("position").get<int64_t>() == before + 1; }));
 		CHECK(lastAction() == ui::pseudoLocalize(text));
 	}
+}
+
+TEST_CASE("track pictures show in the track list, and the Track Pictures Browser sets, imports and resets them", "[ui]")
+{
+	Tracks tracks;
+	const uint64_t audio = tracks.add({{"type", "audio"}, {"name", "Guitar"}});
+	tracks.rows(1);
+	CHECK(tracks.app.call("settings.get", {{"key", "ui.showTrackPictures"}}).at("value") == false);
+	const std::string pictureButton = row(audio) + " .track-picture";
+	CHECK(elements(tracks.app, pictureButton).size() == 1);
+	CHECK(elements(tracks.app, pictureButton).at(0).at("visible") == false);
+
+	// Show Track Pictures in the track list's context menu shows the squares, checked while they show.
+	tracks.rightClick(audio);
+	tracks.menuOpen();
+	CHECK(elements(tracks.app, menuItem("track.showTrackPictures")).size() == 1);
+	CHECK(!elements(tracks.app, menuItem("track.showTrackPictures")).at(0).at("attributes").contains("checked"));
+	tracks.choose("track.showTrackPictures");
+	REQUIRE(tracks.app.waitUntil(
+		[&] { return tracks.app.call("settings.get", {{"key", "ui.showTrackPictures"}}).at("value") == true; }));
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, pictureButton).at(0).at("visible") == true; }));
+	CHECK(hasClass(elements(tracks.app, "#track-list").at(0), "pictures-shown"));
+
+	// A track needs at least two rows for its picture (reference manual p. 194).
+	tracks.app.call("trackLayout.set", {{"heights", Json::array({Json{{"track", audio}, {"height", 20}}})}});
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, pictureButton).at(0).at("visible") == false; }));
+	tracks.app.call("trackLayout.set", {{"heights", Json::array({Json{{"track", audio}, {"height", 80}}})}});
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, pictureButton).at(0).at("visible") == true; }));
+
+	// A double click on the square opens the Track Pictures Browser in the project window.
+	tracks.click(pictureButton, {}, 2);
+	REQUIRE(tracks.app.waitUntil([&] { return !elements(tracks.app, "#track-pictures-dialog").empty(); }));
+	const auto user = [&] { return elements(tracks.app, "#picture-user-list listitem").size(); };
+	CHECK(elements(tracks.app, "#picture-factory-list listitem").size() >= 1);
+	CHECK(user() == 0);
+	CHECK(!elements(tracks.app, "#picture-preview-pane").at(0).at("visible").get<bool>());
+
+	// Import puts a picture into the user library and selects it.
+	const test::TempDir dir;
+	ui::Image image;
+	image.width = 8;
+	image.height = 8;
+	image.pixels.assign(size_t{8} * 8 * 4, 200);
+	REQUIRE(ui::writePng(image, dir.path() / "guitar.png"));
+	tracks.click("#picture-import");
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.app.shell().fileDialogs().size() == 1; }));
+	const auto [dialogId, fileDialog] = *tracks.app.shell().fileDialogs().begin();
+	CHECK(fileDialog.many);
+	REQUIRE(tracks.app.shell().answerFileDialog(dialogId, {dir.path() / "guitar.png"}));
+	REQUIRE(tracks.app.waitUntil([&] { return user() == 1; }));
+	const std::string imported = tracks.app.call("track.pictures").at("user").at(0).at("file").get<std::string>();
+	CHECK(std::filesystem::is_regular_file(std::filesystem::u8path(imported)));
+	CHECK(elements(tracks.app, "#picture-user-list listitem").at(0).at("attributes").at("value") == imported);
+
+	// Preview shows the picture; Rotate, Zoom and Intensity change what OK sends.
+	tracks.click("#picture-preview-toggle");
+	REQUIRE(tracks.app.waitUntil(
+		[&] { return elements(tracks.app, "#picture-preview-pane").at(0).at("visible") == true; }));
+	REQUIRE(tracks.app.waitUntil([&] { return !elements(tracks.app, "#picture-preview img").empty(); }));
+	tracks.click("#picture-rotate");
+	const auto setField = [&tracks](const std::string& selector, const std::string& text)
+	{
+		tracks.click(selector, {}, 2);
+		tracks.app.ui().key(std::nullopt, "Mod+A");
+		tracks.app.ui().text(std::nullopt, text);
+		tracks.app.ui().key(std::nullopt, "Enter");
+		tracks.app.shell().step(std::chrono::milliseconds(0));
+	};
+	setField("#picture-zoom", "2.5");
+	setField("#picture-intensity", "40");
+	tracks.click("#picture-ok");
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, "#track-pictures-dialog").empty(); }));
+	const Json track = tracks.track(audio);
+	CHECK(track.at("picture") == imported);
+	CHECK(track.at("pictureSettings").at("rotation") == 90);
+	CHECK(track.at("pictureSettings").at("zoom").get<double>() == Approx(2.5));
+	CHECK(track.at("pictureSettings").at("intensity") == 40);
+	REQUIRE(tracks.app.waitUntil([&] { return !elements(tracks.app, pictureButton + " img").empty(); }));
+	CHECK(elements(tracks.app, pictureButton + " img").at(0).at("attributes").at("src") == imported);
+
+	// The User tab removes the selected picture from the user library; Reset Current Picture clears the track's.
+	tracks.click(pictureButton, {}, 2);
+	REQUIRE(tracks.app.waitUntil([&] { return !elements(tracks.app, "#track-pictures-dialog").empty(); }));
+	tracks.click("#picture-user-tab");
+	REQUIRE(
+		tracks.app.waitUntil([&] { return elements(tracks.app, "#picture-user-list").at(0).at("visible") == true; }));
+	tracks.click("#picture-user-list listitem");
+	REQUIRE(tracks.app.waitUntil(
+		[&] { return hasClass(elements(tracks.app, "#picture-user-list listitem").at(0), "selected"); }));
+	tracks.click("#picture-remove");
+	REQUIRE(tracks.app.waitUntil([&] { return user() == 0; }));
+	CHECK(!std::filesystem::exists(std::filesystem::u8path(imported)));
+	tracks.click("#picture-reset");
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.track(audio).at("picture").get<std::string>().empty(); }));
+	CHECK(tracks.track(audio).at("pictureSettings") ==
+		Json{{"rotation", 0}, {"zoom", 1.0}, {"offsetX", 0.0}, {"offsetY", 0.0}, {"intensity", 0}});
+	tracks.click("#track-pictures-dialog button[result=cancel]");
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, "#track-pictures-dialog").empty(); }));
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, pictureButton + " img").empty(); }));
+
+	// Show Track Pictures off hides the squares again.
+	tracks.rightClick(audio);
+	tracks.menuOpen();
+	CHECK(elements(tracks.app, menuItem("track.showTrackPictures")).at(0).at("attributes").contains("checked"));
+	tracks.choose("track.showTrackPictures");
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, pictureButton).at(0).at("visible") == false; }));
+}
+
+TEST_CASE("the Track Pictures Browser has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 700}, true);
+	app.appUi().showProject();
+	const uint64_t track = app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	app.call("settings.set", {{"key", "ui.showTrackPictures"}, {"value", true}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json pictures = elements(app, row(track) + " .track-picture");
+			return !pictures.empty() && pictures.at(0).at("visible") == true;
+		}));
+	app.shell().step(std::chrono::milliseconds(0));
+	app.ui().click(std::nullopt, {row(track) + " .track-picture", 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	REQUIRE(app.waitUntil([&] { return !elements(app, "#track-pictures-dialog").empty(); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	const auto audit = [&app](const std::string& selector)
+	{
+		const Json found = app.ui().dom(std::nullopt, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector << ": " << found.dump());
+		CHECK(test::translatedTree(found.at(0)));
+	};
+	audit("#track-pictures-dialog");
+	app.ui().click(std::nullopt, {"#picture-preview-toggle", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	audit("#track-pictures-dialog");
+	app.ui().click(
+		std::nullopt, {"#track-pictures-dialog button[result=cancel]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&] { return elements(app, "#track-pictures-dialog").empty(); }));
 }

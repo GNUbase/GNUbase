@@ -54,3 +54,42 @@
 {
 	display: none;
 }
+
+/* A track picture in the track list (#3379, reference manual pp. 194-196): a square at the row's lower left, shown
+   with Show Track Pictures while the row is at least two rows high. Code gives it the row's height, a picture and its
+   rotation, zoom and pan as a transform, and the track's color on its .picture-overlay as the picture's intensity. */
+.track-list .track-picture
+{
+	display: none;
+	flex: 0 0 auto;
+	align-self: flex-end;
+	width: 28dp;
+	height: 28dp;
+	min-width: 0;
+	margin: 0 4dp 3dp 4dp;
+	padding: 0;
+	overflow: hidden;
+	position: relative;
+}
+
+.track-list.pictures-shown listitem.picture-room .track-picture
+{
+	display: block;
+}
+
+.track-list .track-picture img, .track-list .track-picture svg
+{
+	display: block;
+	width: 100%;
+	height: 100%;
+}
+
+.track-list .track-picture .picture-overlay
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	pointer-events: none;
+}

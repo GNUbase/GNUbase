@@ -116,6 +116,9 @@ namespace gnubase::ui
 		// ui.upDownSelectsTracksOnly (Up and Down leave the event display's selection alone).
 		bool warnsBeforeRemoving() const { return m_warnBeforeRemoving; }
 		bool upDownSelectsTracksOnly() const { return m_upDownTracksOnly; }
+		// Whether the track picture squares show (Show Track Pictures, reference manual pp. 194-195): the user
+		// setting ui.showTrackPictures.
+		bool showsTrackPictures() const { return m_showPictures; }
 
 		// The commands that key commands and menus bind to, by id: track.selectPrevious and track.selectNext (Up and
 		// Down, in the list too, which also select the first event on the new track while the event display has one
@@ -160,6 +163,12 @@ namespace gnubase::ui
 		void onMarker(std::function<void(uint64_t marker, bool rename)> listener) { m_onMarker = std::move(listener); }
 		// The arranger track's Open Arranger Editor (arrangerEditor, reference manual p. 164) calls the listener.
 		void onArrangerEditor(std::function<void()> listener) { m_onArrangerEditor = std::move(listener); }
+		// A double click on a track's picture square (reference manual p. 195): open the Track Pictures Browser for
+		// the track, in the window of the element.
+		void onChoosePicture(std::function<void(Rml::Element& from, uint64_t track)> listener)
+		{
+			m_onChoosePicture = std::move(listener);
+		}
 		// An instrument track's Edit Instrument (editInstrument, reference manual p. 194) calls the listener with its
 		// channel.
 		void onEditInstrument(std::function<void(uint64_t channel)> listener)
@@ -453,6 +462,7 @@ namespace gnubase::ui
 		bool m_showVersionName = true;                 // ui.showVersionName
 		bool m_colorizeTracks = false;                 // ui.colorizeTracks
 		bool m_colorizeFolders = false;                // ui.colorizeFolderTracks
+		bool m_showPictures = false;                   // ui.showTrackPictures
 		int64_t m_colorStrength = 50;                  // ui.colorStrength
 		Rml::ObserverPtr<Rml::Element> m_removeDialog; // remove-tracks.rml while open
 		std::vector<uint64_t> m_removing;              // the tracks it asks about
@@ -497,6 +507,7 @@ namespace gnubase::ui
 		std::function<void()> m_onSelected;
 		std::function<void(uint64_t, bool)> m_onMarker;
 		std::function<void()> m_onArrangerEditor;
+		std::function<void(Rml::Element& from, uint64_t track)> m_onChoosePicture;
 		std::function<void(uint64_t)> m_onEditInstrument;
 		std::function<void(const std::string&)> m_onClickPatternOption;
 		ChooseFolder m_chooseFolder;

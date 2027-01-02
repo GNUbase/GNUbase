@@ -2214,6 +2214,10 @@ namespace gnubase::engine::settings
 					"one version: Show Version Name in Track List in the Track Versions pop-up menu (reference manual "
 					"p. 231).",
 					Json{{"type", "boolean"}}, true},
+				{"ui.showTrackPictures",
+					"Whether the track list shows the track pictures' squares (Show Track Pictures, reference manual "
+					"pp. 194-195); double-clicking a square opens the Track Pictures Browser.",
+					Json{{"type", "boolean"}}, false},
 				{"ui.language",
 					"The language of the UI: a file name in resources/strings without .json, such as en or de. A "
 					"change takes effect the next time GNUbase starts.",
