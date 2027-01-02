@@ -653,6 +653,15 @@ namespace gnubase::ui
 		return KeyBinding(keySetting(binding.keys, m_platform), binding.command, binding.parameters, binding.zone);
 	}
 
+	Rml::Element* KeyCommands::focusZone(Window& window) const
+	{
+		for (Rml::Element* element = window.context().GetFocusElement(); element != nullptr;
+			element = element->GetParentNode())
+			if (!element->GetAttribute<Rml::String>("focuszone", "").empty())
+				return element;
+		return nullptr;
+	}
+
 	void KeyCommands::hold(int key, const std::string& command)
 	{
 		const auto ui = m_uiCommands.find(command);

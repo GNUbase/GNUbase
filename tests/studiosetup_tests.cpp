@@ -1577,3 +1577,60 @@ TEST_CASE("the Mackie Control's MIXER button opens and closes the mixer", "[ui]"
 	press();
 	CHECK(app.waitUntil([&] { return !mixer(); }));
 }
+
+TEST_CASE("the Mackie Control's PROJECT brings the project window to the front", "[ui]")
+{
+	// Remote Control Devices p. 50: the buttons of the window section act on the application's windows.
+	test::UiApp app({900, 640}, keyboard());
+	app.appUi().showProject();
+	app.call("mackieControl.add");
+	std::vector<ui::WindowId> raised;
+	app.shell().onRaise([&raised](ui::WindowId id) { raised.push_back(id); });
+	const auto press = [&](const std::vector<int>& notes)
+	{
+		Json events = Json::array();
+		for (const int note : notes)
+			events.push_back({{"status", 0x90}, {"channel", 0}, {"data1", note}, {"data2", 127}});
+		for (const int note : notes)
+			events.push_back({{"status", 0x80}, {"channel", 0}, {"data1", note}, {"data2", 0}});
+		app.call("mackieControl.remoteInput", {{"events", events}});
+	};
+
+	// MIXER opens the mixer window, in front of the project window; PROJECT brings the project window in front.
+	const auto mixer = [&] { return app.appUi().mixer(1) != nullptr; };
+	press({78});
+	REQUIRE(app.waitUntil(mixer));
+	REQUIRE(app.shell().activeWindow() != nullptr);
+	CHECK(app.shell().activeWindow()->id() != app.main().id());
+	raised.clear();
+	press({77});
+	CHECK(app.waitUntil([&] { return raised == std::vector<ui::WindowId>{app.main().id()}; }));
+	CHECK(mixer());
+	CHECK(app.shell().activeWindow()->id() == app.main().id());
+}
+
+TEST_CASE("SHIFT and EDIT on the Mackie Control close the window that has the focus", "[ui]")
+{
+	// Remote Control Devices p. 51.
+	test::UiApp app({900, 640}, keyboard());
+	app.appUi().showProject();
+	app.call("mackieControl.add");
+	const auto press = [&](const std::vector<int>& notes)
+	{
+		Json events = Json::array();
+		for (const int note : notes)
+			events.push_back({{"status", 0x90}, {"channel", 0}, {"data1", note}, {"data2", 127}});
+		for (const int note : notes)
+			events.push_back({{"status", 0x80}, {"channel", 0}, {"data1", note}, {"data2", 0}});
+		app.call("mackieControl.remoteInput", {{"events", events}});
+	};
+	const auto mixer = [&] { return app.appUi().mixer(1) != nullptr; };
+	press({78});
+	REQUIRE(app.waitUntil(mixer));
+	REQUIRE(app.shell().activeWindow() != nullptr);
+	REQUIRE(app.shell().activeWindow()->id() != app.main().id());
+	press({83, 51}); // SHIFT and EDIT
+	CHECK(app.waitUntil([&] { return !mixer(); }));
+	// The project window, which wasn't the one with the focus, stays open.
+	CHECK(app.shell().find(app.main().id()) != nullptr);
+}

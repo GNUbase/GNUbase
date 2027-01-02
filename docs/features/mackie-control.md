@@ -76,18 +76,21 @@ page is `resources/ui/mackie-control.lua`.
     for all tracks', MIXER (78; with SHIFT it ends every listen), EDIT (51) for the channel settings, which opens the
     channel settings window for the selected track and a second press closes it (p. 50), SOLO DEFEAT (82; with SHIFT it
     ends every mute), MOTORS (79), and the navigation buttons (96 to 99), which select the previous or next track or
-    event in the project window, or zoom it after ZOOM (100). The buttons' numbers and names are those of the layout the
-    manual shows (p. 7), which puts SHIFT at the place of the protocol's ENTER button.
+    event in the window that has the focus, or zoom it after ZOOM (100) (pp. 51-52). PROJECT (77) brings the project
+    window to the front, and SHIFT and EDIT close the window that has the focus, as its close button does, which for
+    the project window asks about unsaved changes and quits (pp. 50-51). The buttons' numbers and names are those of
+    the layout the manual shows (p. 7), which puts SHIFT at the place of the protocol's ENTER button.
   - The **function buttons** F1 to F8 (54 to 61), the same with SHIFT, and the foot switches (102, 103) run the user
     commands assigned to them on the setup page (`commands` of `mackieControl.set`, reference manual p. 1082): any
     command that a key command can run, as `{type: "command"}` for one of the engine's and `{type: "uiCommand"}` for one
     of the user interface's. With Smart Switch Delay on (ms, 0 for never), a button whose command switches something,
     such as `transport.toggle`, held at least that long runs its command again when it is released, so the function
     stays on only while it is held (p. 1081); a command such as adding a marker or duplicating runs once.
-  - What belongs to the user interface (SAVE, MIXER, EDIT, the navigation buttons, user commands of type `uiCommand`) is
-    announced as `mackieControl.uiCommand` with `command` and `parameters`, and the app runs it as the key command does.
-    A command that is refused, such as a STOP while the recording is locked, is logged and loses none of the messages
-    around it.
+  - What belongs to the user interface (SAVE, MIXER, EDIT, PROJECT, the navigation buttons, user commands of type
+    `uiCommand`) is announced as `mackieControl.uiCommand` with `command` and `parameters`, and the app runs it in the
+    window that has the focus, with that window's innermost focus zone, as the keys it stands for do; the generic
+    remote's commands run in the project window instead. A command that is refused, such as a STOP while the recording
+    is locked, is logged and loses none of the messages around it.
   - A run of messages changes the channels in one undo step of `mackieControl.setChannels` (an edit named Remote
     control, one movement one step, as the generic remote's are, #2936), each change a `parameter.set`, `channel.set` or
     `bus.set`, writing automation as the reference does (p. 1081), with `held` false (#2873). A change the channel
@@ -187,10 +190,10 @@ page is `resources/ui/mackie-control.lua`.
 - Of the destinations that a V-pot picks: a bus's separate speakers and its child busses, and the side-chain inputs of
   plugins, which the displays can't tell apart. A channel that plays into one shows it, and its V-pot turns on from
   there, but the list has no way back into it.
-- The navigation and zoom buttons in the active window (pp. 51–52): they always act on the project window, never on the
-  mixer window or a focused editor.
-- The mixer's visibility configurations (1 to 8), the project window to the front (PROJECT), closing the active window
-  (SHIFT and EDIT), and the I/O busses as channel set (SHIFT and 7).
+- The navigation and zoom buttons in the mixer window (pp. 51–52): the mixer window answers neither command, so they
+  act on the project window there, as everywhere else that no focused editor of the active window has them, and change
+  neither the mixer's selected channel nor its strips' size.
+- The mixer's visibility configurations (1 to 8) and the I/O busses as channel set (SHIFT and 7).
 - Mackie HUI (Remote Control Devices pp. 53–63): its protocol differs in the faders' and buttons' messages and its
   displays.
 - The Remote Control Editor for plug-in parameter layouts (reference manual pp. 1083–1087).
@@ -220,7 +223,9 @@ while automation plays another value than the static one; FLIP, also with a plug
 and destination and with a cue send's level and pan, and MOTORS;
 the transport section with the wheel, the locators, the markers, winding (which ends with the device) and the time
 display, also while the engine plays by itself, with at most one `mackieControl.refresh` waiting while the command
-thread is held (#3243); the master section; the user commands; the master fader following the main mix bus's volume lane
+thread is held (#3243); the master section, with PROJECT announcing the project window to the front and SHIFT and EDIT
+the active window to close, and the navigation buttons stepping the focused editor's selection and zooming it in zoom
+mode (`tests/midieditorkeys_ui_tests.cpp`); the user commands; the master fader following the main mix bus's volume lane
 and returning to its static value when the lane stops reading; the level meters and SIGNAL LEDs, the meter levels sent
 again on every refresh, and the meter mode switched by SHIFT and SMPTE/BEATS; the display text held back after a meter
 mode change, a reset and a device that comes back, with no mode sent on a channel set shift; Relay Click setting the
@@ -229,4 +234,5 @@ cue sends page of SHIFT and SENDS; SCRUB's jog mode, counting from the wheel's l
 cursor otherwise, and stopping at the wheel's place; a device with only an input winding and ending its jog playback.
 All use dummy ports and the dummy device. `tests/studiosetup_tests.cpp` drives the page: add, set ports, name, Enable
 Auto Select, Relay Click, Smart Switch Delay and user commands, apply, reset, remove and OK, opens the mixer with the
-MIXER button and opens and closes the channel settings window with EDIT.
+MIXER button, opens and closes the channel settings window with EDIT, brings the project window in front of the mixer
+with PROJECT and closes the window with the focus with SHIFT and EDIT.

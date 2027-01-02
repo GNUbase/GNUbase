@@ -895,6 +895,23 @@ namespace gnubase::app
 		for (const char* command : {"window.hidePluginWindows", "window.closePluginWindows"})
 			m_keys.enableWhen(command, [this](ui::Window&, Rml::Element*)
 				{ return !instrumentPanels().empty() || !m_openPluginEditors.empty(); });
+		// PROJECT brings the project window to the front, and SHIFT and EDIT close the window that has the focus, as
+		// its close button does (Remote Control Devices pp. 50-51).
+		m_keys.add({"window.project", "Brings the project window to the front.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_shell.raise(m_main.id()); }});
+		m_keys.add({"window.closeActive",
+			"Closes the window that has the focus, as its close button does: the project window asks about unsaved "
+			"changes and quits.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{
+				const ui::Window* active = m_shell.activeWindow();
+				if (active == nullptr)
+					return;
+				const ui::WindowId id = active->id();
+				m_shell.post([this, id] { m_shell.requestClose(id); });
+			}});
+		m_keys.enableWhen(
+			"window.closeActive", [this](ui::Window&, Rml::Element*) { return m_shell.activeWindow() != nullptr; });
 		m_keys.add({"project.addInstrumentTrack", "Opens the add track dialog on its Instrument page.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{
@@ -6111,6 +6128,26 @@ namespace gnubase::app
 		}
 	}
 
+	void AppUi::runMackieCommand(const engine::Event& event)
+	{
+		const auto command = event.data.at("command").get<std::string>();
+		const engine::Json& parameters = event.data.at("parameters");
+		// The window that has the focus, which these commands act in as the keys they stand for do (pp. 51-52).
+		ui::Window* active = m_shell.activeWindow();
+		ui::Window& window = active != nullptr ? *active : m_main;
+		Rml::Element* zone = m_keys.focusZone(window);
+		try
+		{
+			m_keys.check(command, parameters);
+			if (m_keys.canRun(command, window, zone))
+				m_keys.run(command, parameters, window, zone);
+		}
+		catch (const std::exception& error)
+		{
+			logging::warning("A Mackie Control can't run {}: {}", command, error.what());
+		}
+	}
+
 	void AppUi::followGenericRemote()
 	{
 		for (const char* event : {"genericRemote.uiCommand", "controllerSurface.uiCommand"})
@@ -6127,7 +6164,7 @@ namespace gnubase::app
 	void AppUi::followMackieControl()
 	{
 		m_mackieControl.push_back(
-			m_binding.on("mackieControl.uiCommand", [this](const engine::Event& event) { runRemoteCommand(event); }));
+			m_binding.on("mackieControl.uiCommand", [this](const engine::Event& event) { runMackieCommand(event); }));
 		m_mackieControl.push_back(m_binding.on("mackieControl.selected",
 			[this](const engine::Event& event)
 			{

@@ -1173,3 +1173,40 @@ TEST_CASE("the editor window's key editor has no link cursor button", "[ui]")
 	Fixture f(Place{"window", "key"});
 	CHECK(f.elements(".key-link-cursors").empty());
 }
+
+TEST_CASE("the Mackie Control's navigation and zoom buttons act where the focus is", "[ui]")
+{
+	// Remote Control Devices pp. 51-52: the buttons do what the arrow keys do in the active window, and zoom its
+	// view in zoom mode.
+	Fixture f(GENERATE(Place{"lower", "key"}, Place{"window", "key"}), ui::Size{1024, 700});
+	f.app.call("mackieControl.add");
+	const auto press = [&f](const std::vector<int>& notes)
+	{
+		Json events = Json::array();
+		for (const int note : notes)
+			events.push_back({{"status", 0x90}, {"channel", 0}, {"data1", note}, {"data2", 127}});
+		for (const int note : notes)
+			events.push_back({{"status", 0x80}, {"channel", 0}, {"data1", note}, {"data2", 0}});
+		f.app.call("mackieControl.remoteInput", {{"events", events}});
+	};
+
+	// Right and Left step through the focused editor's notes, as the arrow keys do, not through the project window's
+	// events.
+	f.select({f.a});
+	press({99});
+	CHECK(f.app.waitUntil([&] { return f.selection() == Ids{f.b}; }));
+	press({98});
+	CHECK(f.app.waitUntil([&] { return f.selection() == Ids{f.a}; }));
+	f.projectUntouched();
+
+	// ZOOM lights its LED, and then Right and Left zoom the editor in and out (p. 52), as its zoom keys do.
+	const auto width = [&f] { return f.box(f.note(f.a)).at("width").get<double>(); };
+	const double atStart = width();
+	press({100});
+	press({99});
+	CHECK(f.app.waitUntil([&] { return width() > atStart; }));
+	const double zoomedIn = width();
+	press({98});
+	CHECK(f.app.waitUntil([&] { return width() < zoomedIn; }));
+	f.projectUntouched();
+}

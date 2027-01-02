@@ -1157,7 +1157,10 @@ namespace gnubase::engine::midi
 				break;
 			case NoteProject:
 				if (!shift)
-					break; // the project window to the front
+				{
+					runInUi("window.project"); // the project window to the front (p. 50)
+					break;
+				}
 				m_surface.soloListens = !m_surface.soloListens;
 				changed();
 				break;
@@ -1195,7 +1198,9 @@ namespace gnubase::engine::midi
 					runInUi("window.mixer");
 				break;
 			case NoteEdit:
-				if (!shift) // with it, closes the active window
+				if (shift) // closes the active window (p. 51)
+					runInUi("window.closeActive");
+				else
 					runInUi("window.channelSettingsToggle");
 				break;
 			case NoteSoloDefeat:
@@ -1305,8 +1310,8 @@ namespace gnubase::engine::midi
 				run("transport.locate", {{"position", transport.at("start")}});
 		}
 
-		// The navigation buttons select tracks and events, or zoom, always in the project window: the app runs
-		// mackieControl.uiCommand there and not in the active window, as pp. 51-52 have it.
+		// The navigation buttons move the selection or zoom where the focus is, as the arrow keys do, in the window
+		// that the app has active (pp. 51-52).
 		void Input::navigationButton(int note)
 		{
 			if (note == NoteZoom)
@@ -1656,7 +1661,8 @@ namespace gnubase::engine::midi
 				"what its mode assigns to it, and the transport wheel (control change 60) moves the project cursor. "
 				"The buttons are notes, which act when they are pressed: docs/features/mackie-control.md lists them. "
 				"The buttons that belong to the user interface, such as MIXER and SAVE, and the user commands of type "
-				"uiCommand are announced as mackieControl.uiCommand with command and parameters, which the app runs. A "
+				"uiCommand are announced as mackieControl.uiCommand with command and parameters, which the app runs "
+				"in the window that has the focus, as the keys they stand for. A "
 				"fader's touch (notes 104 to 111) selects its channel when the device has Enable Auto Select, and "
 				"mackieControl.selected announces it with the track, as a SELECT button's press. Each device's own "
 				"relay click follows its relayClick option (reference manual p. 46). SCRUB toggles the jog mode, in "

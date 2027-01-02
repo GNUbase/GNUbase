@@ -1788,6 +1788,13 @@ TEST_CASE("the Mackie Control's function buttons run their user commands", "[uni
 	CHECK(announced() ==
 		std::vector<std::string>{"window.mixer", "window.channelSettingsToggle", "file.save", "file.revert",
 			"track.selectNext", "zoom.inVertically"});
+
+	// PROJECT brings the project window to the front, and SHIFT and EDIT close the active window (pp. 50-51). SHIFT
+	// and PROJECT, in between, makes the SOLO buttons listen buttons again.
+	input(client,
+		Json::array({message(0x90, 0, 77, 127), message(0x80, 0, 77, 0), message(0x90, 0, g_shift, 127),
+			message(0x90, 0, 51, 127), message(0x80, 0, 51, 0), message(0x80, 0, g_shift, 0)}));
+	CHECK(announced() == std::vector<std::string>{"window.project", "window.closeActive"});
 }
 
 TEST_CASE("the Mackie Control's master fader follows the main mix bus's volume automation", "[integration]")

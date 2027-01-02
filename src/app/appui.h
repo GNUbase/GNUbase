@@ -661,11 +661,14 @@ namespace gnubase::app
 		// commands in the main window and, with Enable Auto Select, select the track of a control that moved. Runs the
 		// controller surfaces' commands (controllerSurface.uiCommand, docs/features/controller-surfaces.md) too.
 		void followGenericRemote();
-		void runRemoteCommand(const engine::Event& event); // genericRemote.uiCommand and mackieControl.uiCommand
+		void runRemoteCommand(const engine::Event& event); // genericRemote.uiCommand and controllerSurface.uiCommand
 		// What a Mackie Control device's SELECT button or fader touch does (docs/features/mackie-control.md): select
 		// the channel's track in the project window. The other way round, the track list's onSelected sends
 		// mackieControl.select, so that the devices' SELECT LEDs follow the project window's selection.
 		void followMackieControl();
+		// The Mackie Control's commands of the user interface run in the window that has the focus, with its focus
+		// zone, as the keys they stand for (Remote Control Devices pp. 50-52).
+		void runMackieCommand(const engine::Event& event);
 		// The OS's file dialog for a track's picture in the mixer, in the window of the element, then track.set.
 		void choosePicture(const Rml::Element& from, uint64_t track);
 		// The drum map of the active track of an editor (window, else lower), then the OS's file dialog to save it in

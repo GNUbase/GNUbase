@@ -113,6 +113,9 @@ namespace gnubase::ui
 		void close(WindowId id);
 		Window* find(WindowId id);
 		std::vector<Window*> windows();
+		// The window with the keyboard focus: the one the window system has, or the one that had it last when it knows
+		// none, as for hidden windows. Null when no window is open.
+		Window* activeWindow();
 
 		// Has the windows, those open and those opened later, show the titles that compose makes of the title each was
 		// opened with (WindowSpec::title) and whether it is the main window, e.g. with the project's name (#2932).

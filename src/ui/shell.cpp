@@ -261,6 +261,17 @@ namespace gnubase::ui
 		return result;
 	}
 
+	Window* Shell::activeWindow()
+	{
+		if (Window* focused = find(m_windows.focusedWindow()); focused != nullptr)
+			return focused;
+		// The window system knows none, as for a window that is hidden: the one that had the focus last.
+		for (auto it = m_focusOrder.rbegin(); it != m_focusOrder.rend(); ++it)
+			if (Window* window = find(*it); window != nullptr)
+				return window;
+		return nullptr;
+	}
+
 	void Shell::setBounds(WindowId id, const Rect& bounds, bool reachable)
 	{
 		Window* window = find(id);

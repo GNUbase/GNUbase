@@ -146,6 +146,10 @@ namespace gnubase::ui
 		bool press(Window& window, const KeyPress& keys);
 		// The binding that press would run for the keys in the window now, with its zone, or nullopt.
 		std::optional<KeyBinding> bound(Window& window, const KeyPress& keys) const;
+		// The innermost focus zone around the element with the focus in the window, or null: the zone a command that
+		// keys run everywhere gets there. A command that a remote control runs in the window gets it too, as its key
+		// would.
+		Rml::Element* focusZone(Window& window) const;
 		// The key went up: ends the commands that its presses run while it is held (UiCommand::release), whatever
 		// the modifiers are now. focusLost ends every one, as when the window lost the keyboard focus.
 		void released(const KeyPress& keys);
