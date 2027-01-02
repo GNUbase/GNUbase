@@ -3,15 +3,115 @@
 
 #include "engine/dsp/biquad.h"
 #include "engine/dsp/dsp.h"
+#include "engine/dsp/dynamics.h"
 #include "engine/dsp/equalizer.h"
 
 #include <array>
 #include <cstdint>
+#include <vector>
 
-// The channel strip's de-esser and saturation (#3370, reference manual pp. 485-487). Its other modules are the cores of
-// the built-in effects: dynamics.h, equalizer.h and chains.h.
+// The channel strip's tube and vintage compressor, its detection filter, de-esser and saturation (#3370, reference
+// manual pp. 482-487). Its other modules are the cores of the built-in effects: dynamics.h, equalizer.h and chains.h.
 namespace gnubase::engine::dsp
 {
+	// What a strip's gate or compressor detects: its own input or a side-chain input, both through a filter while that
+	// is on, which Listen plays instead of the processor's output (reference manual pp. 482, 506).
+	class StripDetector
+	{
+	public:
+		enum Parameter : uint8_t
+		{
+			On,        // 0 or 1: the filter
+			Type,      // 0 low-pass, 1 band-pass, 2 high-pass
+			Frequency, // Hz, 25 to 20000
+			Q,         // 0.1 to 12
+			Listen,    // 0 or 1
+		};
+
+		void prepare(double sampleRate, uint32_t maxFrames);
+		void reset() noexcept;
+		void setParameter(uint32_t id, double value) noexcept;
+
+		// Filters what the processor detects, before that changes it. Returns its channels, as the processors take them
+		// as their side-chain input: the filter's, or while that is off the signal's own.
+		const float* const* filter(const float* const* signal, int channels, uint32_t begin, uint32_t end) noexcept;
+		// Plays them instead of the processor's output while Listen is on.
+		void listen(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept;
+
+	private:
+		void update() noexcept;
+
+		double m_sampleRate = 48000.0;
+		bool m_on = false;
+		int m_type = 1;
+		double m_frequency = 500.0;
+		double m_q = 1.0;
+		bool m_listens = false;
+		Smoothed m_listen{0.0};
+		Biquad m_filter;
+		std::array<BiquadState, g_maxChannels> m_states{};
+		std::vector<float> m_samples; // g_maxChannels channels of a block
+		std::array<float*, g_maxChannels> m_channels{};
+		bool m_fresh = true; // nothing processed since the last reset: parameters apply at once
+	};
+
+	// A compressor as of old hardware (reference manual pp. 483-484): its threshold is fixed, and the input gain pushes
+	// the signal over it. Behind it, a tube's curve, the output gain and a mix with the input.
+	class DrivenCompressor
+	{
+	public:
+		enum Parameter : uint8_t
+		{
+			Input,  // dB, -24 to 48
+			Output, // dB, -48 to 24
+			Ratio,  // as Compressor's, from here to Punch
+			Attack,
+			Release,
+			AutoReleaseOn,
+			Punch,
+			Drive, // dB, 0 to 24: how far the tube's curve bends the signal, 0 not at all; half of it is heard as gain
+			Character, // %, 0 to 100: how much of the lows the curve leaves alone and how many overtones the highs get
+			Mix,       // %, 0 to 100: the compressed signal's share
+		};
+
+		static constexpr double g_threshold = -20.0; // dB
+
+		explicit DrivenCompressor(double knee); // dB, the compressor's
+		void prepare(double sampleRate, uint32_t maxFrames);
+		void reset() noexcept;
+		void setParameter(uint32_t id, double value) noexcept;
+		void process(float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom = 0,
+			const float* const* sideChain = nullptr, int sideChainChannels = 0) noexcept;
+
+		// As Compressor's.
+		double strongestReduction() const { return m_compressor.strongestReduction(); }
+
+	private:
+		// A channel's sample through the tube's curve, which g bends; gain is what quiet samples get.
+		double bend(size_t channel, double x, double g, double gain, double character) noexcept;
+
+		Compressor m_compressor;
+		uint32_t m_maxFrames = 0;
+		Smoothed m_input{0.0, 1e-4}; // dB
+		Smoothed m_output{0.0, 1e-4};
+		Smoothed m_drive{0.0, 1e-4};
+		Smoothed m_character{0.0};
+		Smoothed m_mix{1.0};
+		double m_lowCoefficient = 0.0; // of the one-pole filters that split the lows and the highs off
+		double m_highCoefficient = 0.0;
+		double m_blockCoefficient = 0.0;
+		struct Tube
+		{
+			double low = 0.0;
+			double belowHigh = 0.0;
+			double blockIn = 0.0; // the DC blocker's
+			double blockOut = 0.0;
+		};
+		std::array<Tube, g_maxChannels> m_tubes{};
+		std::vector<float> m_dry; // g_maxChannels channels of a block
+		bool m_fresh = true;      // nothing processed since the last reset: parameters apply at once
+	};
+
 	// Lowers a band of the signal while that band gets loud: a bell over the band whose gain is the share of what is
 	// above the threshold that the reduction takes away. The channels are linked, as in the dynamics processors.
 	class StripDeEsser
@@ -39,8 +139,9 @@ namespace gnubase::engine::dsp
 		void prepare(double sampleRate, uint32_t maxFrames);
 		void reset() noexcept;
 		void setParameter(uint32_t id, double value) noexcept;
-		void process(
-			float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom = 0) noexcept;
+		// With a side-chain input, its level and its band are what the de-esser goes by.
+		void process(float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom = 0,
+			const float* const* sideChain = nullptr, int sideChainChannels = 0) noexcept;
 
 		// The strongest gain that the last process call applied to the band from its frame measureFrom on, in dB (0 or
 		// less): for the gain reduction meters.
@@ -73,6 +174,8 @@ namespace gnubase::engine::dsp
 
 		std::array<BiquadState, g_maxChannels> m_highPassStates{};
 		std::array<BiquadState, g_maxChannels> m_lowPassStates{};
+		std::array<BiquadState, g_maxChannels> m_sideHighPassStates{}; // the side-chain input's band
+		std::array<BiquadState, g_maxChannels> m_sideLowPassStates{};
 		std::array<BiquadState, g_maxChannels> m_bellStates{};
 		double m_level = 0.0;     // of the whole signal, for the automatic threshold: falls slowly
 		double m_reduction = 0.0; // dB
@@ -102,8 +205,9 @@ namespace gnubase::engine::dsp
 		void prepare(double sampleRate, uint32_t maxFrames);
 		void reset() noexcept;
 		void setParameter(uint32_t id, double value) noexcept;
-		void process(
-			float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom = 0) noexcept;
+		// As the strip's other modules', but it has no use for a side-chain input.
+		void process(float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom = 0,
+			const float* const* sideChain = nullptr, int sideChainChannels = 0) noexcept;
 
 		// By how many dB the curve lowered the peak of what went into it in the last process call from its frame
 		// measureFrom on (0 or less): for the meter.

@@ -709,9 +709,11 @@ namespace gnubase::engine
 		// The gains of the side-chain sources (#74) of the slots on this channel, by the slot's index times
 		// g_maxSideChainSources plus the source's index in the slot; the hosted instrument slot uses the index
 		// g_maxSlots. A modulator's side-chain sources (#187) come after those, by the modulator's place among the
-		// channel's times g_maxSideChainSources plus the source's index, and the decoder's head-locked signal (#190)
-		// has the place after them all.
-		std::array<SendGain, (g_maxSlots + 1 + g_maxModulators + 1) * g_maxSideChainSources> sideChainSends;
+		// channel's times g_maxSideChainSources plus the source's index, and the strip's (#3370) after them. The
+		// decoder's head-locked signal (#190) has the place after them all.
+		static constexpr size_t g_stripSideChain = g_maxSlots + 1 + g_maxModulators;
+		static constexpr size_t g_decoderSideChain = g_stripSideChain + 1;
+		std::array<SendGain, (g_decoderSideChain + 1) * g_maxSideChainSources> sideChainSends;
 	};
 
 	// A channel's audio before its fader, after the strip's sections, for its pre-fader sends: the channel's strip

@@ -3340,8 +3340,9 @@ namespace gnubase::engine
 		if (context.channels == 0)
 			return;
 		render(RenderPoint::Inserts, context);
-		m_state->sections.processPost(
-			events, m_lookAhead, context.audio, context.channels, context.frames, context.meters);
+		// A strip with side-chain sources has a node of its own; one that plays the source too gets that one's inputs.
+		m_state->sections.processPost(events, m_lookAhead, context.audio, context.channels, context.frames,
+			context.meters, context.sideChain, m_part == StripPart::Fader ? context.sideChainCount : 0);
 		render(RenderPoint::Strip, context);
 		if (m_tap)
 			for (int c = 0; c < std::min(context.channels, m_tap->channels()); ++c)

@@ -878,9 +878,10 @@ namespace gnubase::engine
 						add(m_playsInto[channel.input], id);
 					// A side-chain source's channel feeds the channel it is a source of (#74), so the source is
 					// upstream of it, and an instrument feeds the returns that play its further outputs (#73).
-					for (const SideChainSource& source : channel.instrumentSideChain)
-						if (source.channel != 0)
-							add(m_playsInto[source.channel], id);
+					for (const auto* sources : {&channel.instrumentSideChain, &channel.stripSideChain})
+						for (const SideChainSource& source : *sources)
+							if (source.channel != 0)
+								add(m_playsInto[source.channel], id);
 					// An Ambisonics channel's decoder side-chain source feeds it, which the decoder adds unturned
 					// (#190, pp. 861, 865), so the source is upstream of the channel that decodes.
 					if (channel.decoderSideChain != 0)

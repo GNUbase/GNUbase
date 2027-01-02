@@ -400,6 +400,7 @@ namespace gnubase::engine
 				// does the head-locked signal's source (#190, pp. 861, 865).
 				channel.clearInstrumentSideChain();
 				channel.decoderSideChain = 0;
+				channel.stripSideChain.clear();
 				channel.instrumentOutput = {};
 				if (m_options.settings)
 					for (const ObjectId id : original.slots)
@@ -1250,7 +1251,8 @@ namespace gnubase::engine
 				slot.output = 0; // the preset's tracks aren't this project's
 			if (channel.instrument != sound.instrument)
 			{
-				channel.sample = 0; // only the sampler plays one (#180), as with channel.set
+				channel.sample = 0;               // only the sampler plays one (#180), as with channel.set
+				channel.instrumentBypass = false; // that of the external instrument it replaces
 				channel.pads.clear();
 				channel.clearInstrumentSideChain();
 				disconnectSideChain(project, context, channel.id);

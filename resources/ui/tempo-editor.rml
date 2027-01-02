@@ -31,6 +31,7 @@
 			padding: 4dp;
 			display: flex;
 			flex-wrap: wrap;
+			align-items: center;
 			row-gap: 4dp;
 		}
 

@@ -1,0 +1,222 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The audio performance monitor (#3335, docs/features/performance.md, reference manual pp. 1589-1592): Studio > Audio
+     Performance Monitor (window.performanceMonitor) opens it. ui::PerformanceMonitor draws the graph, fills in the
+     numbers and the list of plug-ins, and gives an indicator the class overload; a click on one starts a new
+     measurement. -->
+<rml>
+<head>
+	<title data-i18n-document-title="performanceMonitor.title">Audio Performance Monitor</title>
+	<style>
+		body
+		{
+			position: absolute;
+			left: 0;
+			top: 0;
+			right: 0;
+			bottom: 0;
+			display: flex;
+			flex-direction: column;
+			gap: 8dp;
+			padding: 10dp;
+		}
+
+		.performance-graph
+		{
+			position: relative;
+			flex: 1 1 0;
+			min-height: 80dp;
+		}
+
+		.performance-graph curve, .performance-graph event-lanes
+		{
+			position: absolute;
+			left: 0;
+			top: 0;
+			width: 100%;
+			height: 100%;
+		}
+
+		.performance-scale
+		{
+			position: absolute;
+			left: 4dp;
+			top: 2dp;
+			width: 80dp;
+		}
+
+		.performance-values
+		{
+			display: flex;
+			flex-shrink: 0;
+			flex-wrap: wrap;
+			gap: 2dp 16dp;
+		}
+
+		.performance-value
+		{
+			display: flex;
+			flex: 1 1 180dp;
+			min-height: 20dp;
+			align-items: center;
+			gap: 6dp;
+		}
+
+		.performance-value.wide
+		{
+			flex-basis: 100%;
+		}
+
+		.performance-value button
+		{
+			flex: 0 0 auto;
+			min-width: 72dp;
+			height: 20dp;
+			padding: 2dp 8dp;
+			margin-left: auto;
+		}
+
+		.performance-label
+		{
+			flex-shrink: 0;
+		}
+
+		.performance-number
+		{
+			display: block;
+			flex: 1 1 0;
+			min-width: 0;
+			overflow: hidden;
+			text-align: right;
+			white-space: nowrap;
+		}
+
+		.performance-plugin
+		{
+			display: flex;
+			flex-shrink: 0;
+			gap: 6dp;
+			padding: 2dp 6dp;
+		}
+
+		.performance-plugin span
+		{
+			display: block;
+			flex: 2 1 0;
+			min-width: 0;
+			overflow: hidden;
+			white-space: nowrap;
+			text-overflow: ellipsis;
+		}
+
+		.performance-plugin span.load, .performance-plugin span.peak
+		{
+			flex: 0 0 64dp;
+			text-align: right;
+		}
+
+		#performance-list
+		{
+			display: flex;
+			flex: 1 1 0;
+			min-height: 80dp;
+			flex-direction: column;
+		}
+
+		#performance-plugins
+		{
+			flex: 0 1 auto;
+			min-height: 0;
+			overflow-y: auto;
+		}
+
+		#performance-no-plugins
+		{
+			padding: 2dp 6dp;
+		}
+
+		#performance-no-plugins.hidden
+		{
+			display: none;
+		}
+	</style>
+</head>
+<body class="panel-window performance-monitor" data-i18n-help="help.dialog.performanceMonitor"
+	help-link="performance.md">
+	<div id="performance-graph" class="performance-graph" data-i18n-help="help.performanceMonitor.graph">
+		<event-lanes id="performance-graph-dropouts" class="dropouts"/>
+		<curve id="performance-graph-ahead" class="ahead"/>
+		<curve id="performance-graph-peak" class="peak"/>
+		<curve id="performance-graph-load" class="load"/>
+		<div id="performance-scale" class="performance-scale"/>
+	</div>
+	<div class="performance-values">
+		<div class="performance-value">
+			<span class="performance-label" data-i18n="performanceMonitor.load"/>
+			<span id="performance-load" class="performance-number load"/>
+		</div>
+		<div class="performance-value">
+			<span class="performance-label" data-i18n="performanceMonitor.peak"/>
+			<span id="performance-peak" class="performance-number peak"/>
+		</div>
+		<div class="performance-value">
+			<span class="performance-label" data-i18n="performanceMonitor.average"/>
+			<span id="performance-average" class="performance-number"/>
+		</div>
+		<div class="performance-value">
+			<span class="performance-label" data-i18n="performanceMonitor.ahead"/><button id="performance-ahead"
+				class="performance-number ahead" data-i18n-title="performanceMonitor.resetTip"
+				data-i18n-help="help.performanceMonitor.ahead" onclick="gnubase.audio.resetPerformance()"/>
+		</div>
+		<div class="performance-value">
+			<span class="performance-label" data-i18n="performanceMonitor.overloads"/><button id="performance-overloads"
+				class="performance-number" data-i18n-title="performanceMonitor.resetTip"
+				data-i18n-help="help.performanceMonitor.overloads" onclick="gnubase.audio.resetPerformance()"/>
+		</div>
+		<div class="performance-value">
+			<span class="performance-label" data-i18n="performanceMonitor.disk"/><button id="performance-disk"
+				class="performance-number" data-i18n-title="performanceMonitor.resetTip"
+				data-i18n-help="help.performanceMonitor.disk" onclick="gnubase.audio.resetPerformance()"/>
+		</div>
+		<div class="performance-value">
+			<span class="performance-label" data-i18n="performanceMonitor.jitter"/>
+			<span id="performance-jitter" class="performance-number"/>
+		</div>
+		<div class="performance-value">
+			<span class="performance-label" data-i18n="performanceMonitor.maxJitter"/>
+			<span id="performance-max-jitter" class="performance-number"/>
+		</div>
+		<div class="performance-value">
+			<span class="performance-label" data-i18n="performanceMonitor.deadline"/>
+			<span id="performance-deadline" class="performance-number"/>
+		</div>
+		<div class="performance-value">
+			<span class="performance-label" data-i18n="performanceMonitor.blockSize"/>
+			<span id="performance-block-size" class="performance-number"/>
+		</div>
+		<div class="performance-value wide">
+			<span class="performance-label" data-i18n="performanceMonitor.sampleRate"/>
+			<span id="performance-sample-rate" class="performance-number"/>
+		</div>
+		<div class="performance-value wide">
+			<span class="performance-label" data-i18n="performanceMonitor.inputLatency"/>
+			<span id="performance-input-latency" class="performance-number"/>
+		</div>
+		<div class="performance-value wide">
+			<span class="performance-label" data-i18n="performanceMonitor.outputLatency"/>
+			<span id="performance-output-latency" class="performance-number"/>
+		</div>
+		<div class="performance-value wide">
+			<span class="performance-label" data-i18n="performanceMonitor.timingSource"/>
+			<span id="performance-timing-source" class="performance-number" data-i18n-user=""/>
+		</div>
+	</div>
+	<div id="performance-list" data-i18n-help="help.performanceMonitor.plugins">
+		<div class="performance-plugin performance-label">
+			<span data-i18n="performanceMonitor.plugin"/><span data-i18n="performanceMonitor.track"/>
+			<span class="load" data-i18n="performanceMonitor.load"/><span class="peak" data-i18n="performanceMonitor.peak"/>
+		</div>
+		<div id="performance-plugins"/>
+		<div id="performance-no-plugins" data-i18n="performanceMonitor.noPlugins"/>
+	</div>
+</body>
+</rml>
