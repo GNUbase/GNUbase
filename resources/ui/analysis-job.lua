@@ -43,7 +43,7 @@ end
 function createAnalysisJob(message, texts)
 	texts = texts or {}
 	local pending, complete
-	-- Translated once here: looking strings up from a job event handler would dispatch events again.
+	-- Translated once here, not in the handler of every job.progress event.
 	local marker = "\1"
 	local progressTemplate = gnubase.ui.translate{id="analysis.analyzing", arguments={percent=marker}}
 	local cancelled = texts.cancelled or gnubase.ui.translate{id="analysis.cancelled"}
