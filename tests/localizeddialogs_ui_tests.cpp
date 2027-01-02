@@ -1904,6 +1904,11 @@ TEST_CASE("the chord track dialogs have no untranslated text in pseudo mode", "[
 	auditAndCancel(app, "create-chord-events");
 	run(app, "track.mapToChordTrackSelected");
 	auditAndCancel(app, "map-to-chord-track");
+	app.call("settings.set",
+		{{"key", "midi.scales"},
+			{"value", {{"own", {{{"name", "Same as major"}, {"pitches", {2, 4, 5, 7, 9, 11}}}}}}}});
+	run(app, "window.musicalScales");
+	auditAndCancel(app, "musical-scales");
 
 	// The Follow Chord Track dialog, which the first mode chosen for a track opens.
 	app.call("track.add", {{"type", "chord"}});

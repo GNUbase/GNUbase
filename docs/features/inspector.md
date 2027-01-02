@@ -348,7 +348,7 @@ no editor is displayed in the lower zone.
   parameters are read with `quickControl.list` and `parameter.list` whenever the track shown or the project read
   changes.
 - **Chords** (pp. 1338-1340, [chord-track.md](chord-track.md)): MIDI and instrument tracks' Follow Chord Track
-  (`chord.follow` `mode`), with Single Voice its voice and master, This Track's Voicings and Live Input, and audio
+  (`chord.follow` `mode`), with Single Voice its voice and master, This Track's Voicings, with Voicings its Start Voicing, and Live Input, and audio
   tracks' Follow Chord Track, which is Off or Single Voice with its voice, This Track's Voicings and master, while the
   project has a chord track. The first mode chosen for a track opens the Follow Chord Track dialog.
 - **Chord Track** (pp. 1329, 1333-1335): the chord track's Adaptive Voicings, Automatic Scales, Acoustic Feedback,
