@@ -1,7 +1,8 @@
 # External hardware
 
 Hardware effects and instruments used like plugins, routed through the audio device's outputs and inputs (#1867,
-reference manual pp. 45–53, 563, 998). One view for each piece of hardware comes later.
+reference manual pp. 45–53, 563, 998). The rows of two pages of the Audio Connections set up all of a piece of hardware:
+its audio ports, its MIDI device and output port, and the MIDI clock and timecode that it gets.
 
 - **Setup** (pp. 46–47). An external effect has a name, a send and a return with one device port per channel (1 for
   mono, 2 for stereo, up to 25), a delay in milliseconds, a send and a return gain in dB, and `midiDevice`, the
@@ -37,6 +38,15 @@ reference manual pp. 45–53, 563, 998). One view for each piece of hardware com
   as Return 2, Return 3 and so on, and `instrument.setOutputActive`, or a click on one in the rack's input options,
   gives one a rack return with a channel of its own. Delay compensation, freezes and renders hold them as they do a
   plugin's. Activating one makes the instrument's connection again, so it is silent for a moment.
+- **The patch of an external instrument's track** (pp. 998, 1108, 1113). `channel.set` `program` and `bank` choose it, as
+  on a MIDI track ([midi-devices.md](midi-devices.md)), on the channel of an instrument track or a rack return that plays
+  an external instrument, and only there. It goes to the MIDI device's output port on MIDI channel 1, which an instrument
+  track's notes have unless a part's event has another one: when it changes, where playback starts or jumps, when the
+  device moves to another port and when the instrument is set up again or activated. Renders through the hardware start
+  with it. Another instrument on the channel starts without one, and projects and track presets keep it. The Program
+  selectors of the inspector, the track list and the instrument rack offer the patches of the instrument's MIDI device by
+  name, as on a MIDI track that plays to the device, with the bank that Bank Assignment gives channel 1. Without an
+  installed MIDI device they are disabled, showing Off or the program's number.
 - **The parameter window of an external instrument** (pp. 49–50) is its control panel, which Edit opens. It has Activate
   (`instrument.setActive`), Bypass (`instrument.setBypass`), Delay and Return Gain. The latter two are the
   instrument's settings, for every track that plays it, so undo doesn't take them back. The steps of a drag wait for the
@@ -55,6 +65,18 @@ reference manual pp. 45–53, 563, 998). One view for each piece of hardware com
   in a value field wait for the page's next refresh, which sends the newest value, and a changed effect or MIDI device
   refreshes the page without reading the project. The page reads the MIDI devices when it opens and when they change,
   not at each refresh.
+- **A row sets up one piece of hardware.** Beside the audio connections, each effect's and instrument's row has what
+  goes to the hardware by MIDI, so that no other dialog is needed: its MIDI Device, Create Device and MIDI Device Manager
+  (the commands of the reference's MIDI Device pop-up, p. 38), the MIDI Output that the device is connected to
+  (`midiDevice.set` `output`), and MIDI Clock and MIDI Timecode, which make that port one of the destinations of the
+  Project Synchronization Setup (`sync.set`, [sync.md](sync.md)) or take it out. They belong to the device and the port:
+  rows that share a device or a port show the same, and after a change of the output the boxes show what goes to the new
+  port. Without an installed device the output is disabled, and without an output the boxes are. The row follows other
+  clients, the sync setup and ports that come and go.
+- **Create Device** (pp. 38, 46) opens Create MIDI Device (`resources/ui/create-midi-device.rml`, the Lua function
+  `gnubase.ui.createMidiDevice`) with a name, Define New or GM Device, and the output port. It installs the device and
+  associates it with the row's effect or instrument (`{effect = name}` or `{instrument = name}`). Add External Effect and
+  Add External Instrument have it beside Associate MIDI Device and choose the new device there.
 - **Favorites** (pp. 50–51) keep an effect's settings, by its name, in the user setting `audio.externalEffectFavorites`:
   Favorites > Add Selected Effect to Favorites (`externalEffect.saveFavorite`), a click on one to set the effect up with
   them, a new one or in place of its settings (`externalEffect.applyFavorite`), and Remove Favorite
@@ -182,12 +204,8 @@ for the render instead, so tests don't depend on how fast either is.
 
 ## Not yet
 
-- MIDI device patches for an external instrument track.
 - Adding a return to an external instrument or removing one in its page: `externalInstrument.set` does it with
   `furtherReturns`.
-- One view for each piece of hardware with its ports and sync.
-- The MIDI Device pop-up's Create Device and MIDI Device Manager commands (p. 38), and creating a device from Add
-  External Effect (p. 46).
 
 ## Checks
 
@@ -208,7 +226,9 @@ only while the device is installed, and the page not reading the MIDI devices on
 page, its add dialog with the return configuration and the MIDI device, the return ports, the delay and the return gain
 with a drag's one command and no project read, a change from another client, and removing an instrument with Backspace;
 and an instrument the project misses with Connect External Instrument, which goes with the last track that plays it.
-It also covers an instrument with a stereo and two mono returns, each with its ports, and the instruments' favorites.
+It also covers an instrument with a stereo and two mono returns, each with its ports, and the instruments' favorites; and
+on both pages a MIDI device created from the add dialog and from a row, the row's output port, its MIDI clock and
+timecode beside another destination, changes of another client, a port that goes, and the MIDI Device Manager.
 `tests/localizeddialogs_ui_tests.cpp` audits the pages and the add dialogs in pseudo mode.
 `tests/externalinstruments_tests.cpp`: a stereo and a mono return beside the main one, each on its own channel, sample by
 sample and in an export, with the return gain, and the bypass of all, which a project keeps; the track's MIDI arriving
@@ -226,9 +246,13 @@ and freeze, with and without such a MIDI track; drum sounds on the port in an ex
 them; no track routed to the device while its instrument renders; exports with an independent track loop and a cycle beside such a MIDI track; an
 instrument's settings kept as a favorite, recalled over its settings and when it isn't set up, and the favorite in another engine; and an export's MIDI clock and MTC to a destination that the hardware plays through,
 across a tempo change, with the project playing elsewhere meanwhile and the live engine's clock off the port, and the
-Stop of a cancelled export and of one whose device stops. `tests/addtrack_tests.cpp`: the Instrument list offering the
+Stop of a cancelled export and of one whose device stops; and a patch sent to the MIDI device when it is chosen, before
+the first note of playback and of an export, and on another port, which projects and presets keep and another instrument
+clears. `tests/addtrack_tests.cpp`: the Instrument list offering the
 external instruments that are set up, tagged External, adding a track that plays one, and dropping the one that isn't
-set up any more; `tests/instrumentrack_ui_tests.cpp`: the parameter window with its switches, a typed delay, a dragged
+set up any more; `tests/mididevices_ui_tests.cpp` and
+`tests/instrumentrack_ui_tests.cpp`: the Program selectors of the inspector, the track list and the rack offering the
+device's patches, and disabled without a device; `tests/instrumentrack_ui_tests.cpp`: the parameter window with its switches, a typed delay, a dragged
 gain, changes of another client and an instrument that isn't set up; and `tests/inspector_tests.cpp` and
 `tests/instrumentrack_ui_tests.cpp`: the inspector's, the track list's and the rack's lists offering one, choosing it, and naming
 it without the prefix once it isn't set up. The drag
