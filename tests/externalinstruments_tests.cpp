@@ -104,8 +104,9 @@ namespace
 			: engine(gnubase::audio::makeBackends(), dir.path(), midiBackends(std::move(midi)))
 		{
 			run(client, "audio.setDevice",
-				{{"blockSize", blockSize}, {"inputChannels", 4}, {"outputChannels", 4}, {"inputLatency", 100},
-					{"outputLatency", 156}, {"loopback", true}, {"captureSeconds", 1}});
+				{{"blockSize", blockSize}, {"inputChannels", 4}, {"outputChannels", 4},
+					{"inputLatency", std::max(100, blockSize / 2)}, {"outputLatency", std::max(156, blockSize / 2)},
+					{"loopback", true}, {"captureSeconds", 1}});
 			const Json ports = run(client, "audio.ports");
 			for (const Json& port : ports.at("inputs"))
 				inputs.push_back(port.at("name").get<std::string>());
