@@ -1442,9 +1442,9 @@ TEST_CASE("a slot that comes to a place takes none of the checks the slot before
 				{{{"name", "Arco"}, {"type", "direction"}, {"group", 0}},
 					{{"name", "Pizzicato"}, {"type", "direction"}, {"group", 0}}}},
 			{"slots",
-				{{"name", "Plain"},
-					{"name", "Arco"}, {"articulations", {"Arco"}},
-					{"name", "Pizzicato"}, {"articulations", {"Pizzicato"}}}}});
+				{{{"name", "Plain"}},
+					{{"name", "Arco"}, {"articulations", {"Arco"}}},
+					{{"name", "Pizzicato"}, {"articulations", {"Pizzicato"}}}}}});
 	f.app.keys().run("midi.articulationMapSetup", Json::object(), f.app.main(), nullptr);
 	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-maps-dialog"); }));
 	f.app.shell().step(std::chrono::milliseconds(0));
@@ -1507,9 +1507,10 @@ TEST_CASE("the setup gives the picked sound slot the color picked in its pane", 
 	// events that play the slot in. OK gives the slot the color picked, in one undo step; Cancel keeps the slot's own,
 	// and the slot actions' Reset Color takes it away again.
 	Fixture f;
-	const Json strings = f.app.call("articulationMap.add",
-									  {{"name", "Strings"}, {"slots", {{"name", "Arco"}, {"color", "#2040e0"}}}})
-							  .at("map");
+	const Json strings =
+		f.app.call("articulationMap.add",
+						{{"name", "Strings"}, {"slots", {{{"name", "Arco"}, {"color", "#2040e0"}}}}})
+			.at("map");
 	f.app.call("track.set", {{"track", f.track}, {"articulationMap", strings.at("id")}});
 	f.app.keys().run("midi.articulationMapSetup", Json::object(), f.app.main(), nullptr);
 	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-maps-dialog"); }));
