@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstdlib>
 #include <set>
 
 namespace gnubase::engine::midi
@@ -210,5 +212,36 @@ namespace gnubase::engine::midi
 				return pitch;
 		}
 		return std::nullopt;
+	}
+
+	std::optional<double> frequencyFromName(const std::string& text)
+	{
+		const size_t first = text.find_first_not_of(' ');
+		if (first == std::string::npos)
+			return std::nullopt;
+		const size_t space = text.find(' ', first);
+		const std::optional<int> pitch =
+			pitchFromName(text.substr(first, space == std::string::npos ? std::string::npos : space - first));
+		if (!pitch)
+			return std::nullopt;
+		double cents = 0.0;
+		if (space != std::string::npos)
+		{
+			const std::string rest = text.substr(space + 1);
+			char* end = nullptr;
+			cents = static_cast<double>(std::strtol(rest.c_str(), &end, 10));
+			if (rest.find_first_not_of(' ', static_cast<size_t>(end - rest.c_str())) != std::string::npos)
+				return std::nullopt;
+		}
+		return 440.0 * std::exp2((*pitch - 69 + (cents / 100.0)) / 12.0);
+	}
+
+	std::string frequencyName(double frequency)
+	{
+		const double pitch = 69.0 + (12.0 * std::log2(frequency / 440.0));
+		const long nearest = std::lround(pitch);
+		const long cents = std::lround((pitch - static_cast<double>(nearest)) * 100.0);
+		const std::string name = pitchName(static_cast<int>(nearest));
+		return cents == 0 ? name : name + (cents > 0 ? " +" : " ") + std::to_string(cents);
 	}
 }

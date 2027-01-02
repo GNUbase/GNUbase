@@ -2734,6 +2734,40 @@ TEST_CASE("imported child routes match the parent and mapping and survive parent
 	CHECK(run(client, "project.get") == replaced);
 }
 
+TEST_CASE("copies of a group's child bus have no side-chain sources", "[integration]")
+{
+	const test::TempDir dir;
+	const auto file = (dir.path() / "sources.dawproject").u8string();
+	Engine engine;
+	Client client(engine);
+	const Added source = add(client, {{"type", "audio"}, {"name", "Source"}});
+	const Added group = add(client, {{"type", "group"}, {"name", "Group"}, {"format", "5.1"}});
+	const Json child =
+		run(client, "bus.add", {{"parent", group.channel}, {"parentChannels", {4, 5}}}).at("bus").at("id");
+	run(client, "channel.setSideChain",
+		{{"channel", child}, {"sideChain", {{{"input", 1}, {"channel", source.channel}, {"level", -3.0}}}}});
+	const auto sources = [&client](const Json& parent)
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& bus : project.at("busses"))
+			if (bus.at("parent") == parent)
+				return bus.value("stripSideChain", Json::array());
+		FAIL("no child bus of " << parent);
+	};
+	REQUIRE(sources(group.channel).size() == 1);
+	const Json copy = run(client, "track.duplicate", {{"track", group.track}}).at("track").at("channel");
+	CHECK(sources(copy).empty());
+	run(client, "history.undo");
+	run(client, "project.save", {{"path", file}});
+
+	// In the other project, the source's id is that of a channel that plays into the bus.
+	run(client, "project.new");
+	const Added other = add(client, {{"type", "audio"}, {"name", "Other"}});
+	REQUIRE(other.channel == source.channel);
+	run(client, "track.import", {{"path", file}, {"tracks", {group.track}}});
+	CHECK(sources(channelOf(run(client, "project.get"), "Group").at("id")).empty());
+}
+
 TEST_CASE("track import refuses recording inputs that close a routing loop", "[integration]")
 {
 	const std::string input = GENERATE("channel", "child", "output");

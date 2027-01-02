@@ -1311,8 +1311,8 @@ TEST_CASE("the Mackie Control's V-pots set the equalizer, the strip and the rout
 	const double threshold = unit.value(0, strip(61));
 	unit.turn(0, -8);
 	CHECK(unit.value(0, strip(61)) < threshold);
-	// A module's newer settings come after the ones it had before, so that those stay on their V-pots: the compressor's
-	// type is on V-pot 6, and the limiter's page still has Type to Soft Clip on V-pots 3 to 7.
+	// The compressor's type is on V-pot 6 and the limiter's on V-pot 3 whatever the type, and behind the settings that
+	// the standard compressor and the brickwall limiter had first, so that those stay on their V-pots.
 	const auto turned = [&unit, &client](int pot, int parameter)
 	{
 		const Json before =
@@ -1321,16 +1321,57 @@ TEST_CASE("the Mackie Control's V-pots set the equalizer, the strip and the rout
 		unit.turn(pot, before.at("value") == before.at("maximum") ? -8 : 8);
 		return unit.value(0, strip(parameter)) != before.at("value").get<double>();
 	};
+	const auto choose = [&unit, &client](const char* module, const char* type)
+	{ run(client, "channel.set", {{"channel", unit.channels[0].channel}, {"strip", {{module, {{"type", type}}}}}}); };
+	// Turns each parameter's V-pot, from the first on the page on.
+	const auto page = [&turned](const std::vector<int>& parameters)
+	{
+		for (size_t pot = 0; pot < parameters.size(); ++pot)
+		{
+			INFO("parameter " << parameters[pot]);
+			CHECK(turned(static_cast<int>(pot), parameters[pot]));
+		}
+	};
+	page({61, 62, 63, 64, 65});
 	CHECK(turned(5, 66));
+	// The tube compressor's settings (#3423), with the type where it was, and its side-chain switch at the end.
+	choose("compressor", "tube");
+	page({160, 161, 162, 163, 164});
+	CHECK(turned(5, 66));
+	choose("compressor", "tube");
+	unit.press({49});
+	CHECK(turned(7, 111));
+	unit.press({48});
+	choose("compressor", "vintage");
+	page({180, 181, 182, 183, 184});
+	CHECK(unit.look().upperCell(5) == " Type  ");
+	CHECK(turned(6, 185));
 	unit.press({48});
 	unit.turn(0, 3);
 	CHECK(list(client).at("item") == 2);
 	unit.press({49});
-	for (int pot = 2; pot <= 6; ++pot)
-	{
-		INFO("V-pot " << pot + 1);
-		CHECK(turned(pot, 71 + pot));
-	}
+	page({71, 72});
+	CHECK(unit.look().upperCell(2) == " Type  ");
+	CHECK(turned(3, 78));
+	CHECK(unit.look().upperCell(4) == "       ");
+	choose("limiter", "maximizer");
+	page({74, 75});
+	CHECK(turned(3, 76));
+	CHECK(turned(4, 77));
+	CHECK(turned(6, 150));
+	CHECK(turned(7, 151));
+	choose("limiter", "standard");
+	page({152, 153});
+	CHECK(turned(3, 154));
+	CHECK(turned(4, 155));
+	CHECK(turned(2, 73));
+	// The gate's page ends with its side-chain switch.
+	unit.press({48});
+	unit.turn(0, -3);
+	unit.turn(0, -3);
+	CHECK(list(client).at("item") == 0);
+	unit.press({49, 49});
+	CHECK(turned(1, 110));
 
 	// FIRST: the channels' output and input busses, their monitoring, input gain and phase.
 	unit.press({40});

@@ -601,7 +601,15 @@ namespace gnubase::engine
 		for (const Json& scale : setting.value("own", Json::array()))
 			own.push_back({scale.at("name").get<std::string>(), scale.at("pitches").get<std::vector<int>>(),
 				scale.value("use", true)});
-		midi::setUserScales(own, setting.value("unused", std::vector<std::string>()));
+		std::vector<midi::ChangedScale> changed;
+		for (const Json& scale : setting.value("changed", Json::array()))
+			changed.push_back({scale.at("scale").get<std::string>(), scale.value("name", std::string()),
+				scale.value("pitches", std::vector<int>())});
+		// No list offers the scales removed, but what already names them, such as a saved project, still finds them.
+		auto unused = setting.value("unused", std::vector<std::string>());
+		for (const Json& removed : setting.value("removed", Json::array()))
+			unused.push_back(removed.get<std::string>());
+		midi::setUserScales(own, unused, changed);
 		if (context == nullptr || chordTrack(m_project) == nullptr)
 			return;
 		publishAsSaved();
@@ -838,21 +846,27 @@ namespace gnubase::engine
 			{"midi.scales", 1,
 				"The musical scales (reference manual pp. 1331-1332), which the commands that take a scale type know, "
 				"such as chord.add's scale, midi.transpose and clip.quantizePitchSegments: the factory scales, then "
-				"the "
-				"user's own, each with its name, pitches (semitones above the root, from 0 up), factory and use, "
-				"whether "
-				"the lists of scales offer it. The user setting midi.scales adds, changes and removes the user's own "
-				"and "
-				"takes factory scales out of use (settings.set; settings.reset for the factory defaults).",
+				"the user's own, each with its name, pitches (semitones above the root, from 0 up), factory and use, "
+				"whether the lists of scales offer it, and a factory scale that the user renamed with title, the new "
+				"name, which the commands take too. The user setting midi.scales adds, changes and removes scales and "
+				"takes them out of use (settings.set; settings.reset for the factory defaults). Factory scales "
+				"removed are not listed; the commands still take them.",
 				objectSchema({}), objectSchema({{"scales", {{"type", "array"}}}}, {"scales"}), true},
 			[this](CommandContext&)
 			{
 				const auto unused = m_scales.value("unused", std::vector<std::string>());
+				const auto removed = m_scales.value("removed", std::vector<std::string>());
 				Json scales = Json::array();
 				for (const std::string& name : midi::scaleTypeNames())
-					scales.push_back({{"name", name},
-						{"pitches", midi::scaleSteps(midi::scaleTypeFromName(name).value_or(midi::ScaleType::Major))},
-						{"factory", true}, {"use", !among(unused, name)}});
+				{
+					if (among(removed, name))
+						continue;
+					const midi::ScaleType type = midi::scaleTypeFromName(name).value_or(midi::ScaleType::Major);
+					scales.push_back({{"name", name}, {"pitches", midi::scaleSteps(type)}, {"factory", true},
+						{"use", !among(unused, name)}});
+					if (const std::string title = midi::scaleTypeTitle(type); !title.empty())
+						scales.back()["title"] = title;
+				}
 				for (const Json& own : m_scales.value("own", Json::array()))
 				{
 					std::set<int> pitches = own.at("pitches").get<std::set<int>>();
@@ -1194,6 +1208,87 @@ namespace gnubase::engine
 					context.emit("chord.changed", chordJson(project));
 				}
 				return Json{{"part", toJson(project.midiParts.at(part))}};
+			});
+		add(engine,
+			{"chord.toEffect", 1,
+				"Assigns chord events to the keys of a chord generator (reference manual p. 1336), as dragging them "
+				"onto its control panel does: the chord generator in slot (0 to 3) of the track's MIDI inserts, or "
+				"with sends of its MIDI sends, then plays a chord's voicing (chord.get pitches) for one key. The "
+				"first event goes to key (a MIDI note), the others to the keys after it, in timeline order; a chord "
+				"that comes again, or that a key these events don't take has already, is assigned only once. With "
+				"remap all its chords go first. events are the chord events to assign, without them all; undefined "
+				"chords are left out. channel.set midiInserts sets the chords too, and [] takes them away.",
+				objectSchema({{"track", idSchema}, {"slot", integerSchema}, {"sends", booleanSchema},
+								 {"key", integerSchema}, {"events", idsSchema}, {"remap", booleanSchema}},
+					{"track", "slot", "key"}),
+				{{"type", "object"}}, false},
+			[this](Project& project, CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const auto track = parameters.at("track").get<ObjectId>();
+				require(canFollow(project, track), "chord events go to a MIDI effect of a MIDI or instrument track");
+				const Channel& channel = project.channels.at(project.trackById.at(track).channel);
+				const char* const section = parameters.value("sends", false) ? "midiSends" : "midiInserts";
+				const midi::EffectRack& rack =
+					parameters.value("sends", false) ? channel.midiSends : channel.midiInserts;
+				const auto slot = parameters.at("slot").get<int64_t>();
+				require(slot >= 0 && slot < static_cast<int64_t>(rack.slots.size()), "slot must be 0 to 3");
+				require(rack.slots.at(static_cast<size_t>(slot)).effect == "chordGenerator",
+					"chord events go to a slot with the chord generator");
+				const auto key = parameters.at("key").get<int64_t>();
+				require(key >= 0 && key <= 127, "key must be a MIDI note, 0 to 127");
+				const Json shown = toJson(rack, parameters.value("sends", false));
+				const Json before = parameters.value("remap", false)
+					? Json::array()
+					: shown.at("slots").at(static_cast<size_t>(slot)).value("chords", Json::array());
+				const auto chosen = parameters.value("events", std::vector<ObjectId>());
+				const Progression progression = chordProgression(project);
+				const std::vector<ChordEvent>& events = project.chords.events;
+				for (const ObjectId id : chosen)
+					require(hasChordEvent(project, id), "no chord event " + std::to_string(id));
+				// The chords to be on a key afterwards, each once.
+				std::vector<std::pair<std::string, std::vector<int>>> dropped;
+				for (size_t i = 0; i < events.size(); ++i)
+				{
+					const std::vector<int>& pitches = progression[i].second.voicing;
+					if ((!parameters.contains("events") ||
+							std::find(chosen.begin(), chosen.end(), events[i].id) != chosen.end()) &&
+						!pitches.empty() &&
+						std::none_of(dropped.begin(), dropped.end(),
+							[&](const auto& each) { return each.first == events[i].text; }))
+						dropped.emplace_back(events[i].text, pitches);
+				}
+				require(!dropped.empty(), "there are no chords to assign");
+				// A chord stays on its key unless the new ones take that key, and then it needs one too, which can take
+				// the next key from another: until the keys taken are as many as the chords that need one.
+				Json chords;
+				Json added;
+				size_t taken = 0;
+				do
+				{
+					taken = added.size();
+					chords = Json::array();
+					std::set<std::string> assigned;
+					for (const Json& chord : before)
+						if (const auto at = chord.at("key").get<int64_t>();
+							at < key || at >= key + static_cast<int64_t>(taken))
+						{
+							chords.push_back(chord);
+							assigned.insert(chord.at("chord").get<std::string>());
+						}
+					added = Json::array();
+					for (const auto& [chord, pitches] : dropped)
+						if (const int64_t to = key + static_cast<int64_t>(added.size());
+							to <= 127 && assigned.count(chord) == 0)
+							added.push_back({{"key", to}, {"chord", chord}, {"pitches", pitches}});
+				} while (added.size() != taken);
+				chords.insert(chords.end(), added.begin(), added.end());
+				Json slots = Json::array();
+				for (int64_t i = 0; i < slot; ++i)
+					slots.push_back(Json::object());
+				slots.push_back({{"chords", std::move(chords)}});
+				return runEdit("channel.set", project,
+					{{"channel", channel.id}, {section, {{"slots", std::move(slots)}}}}, context);
 			});
 		add(engine,
 			{"chord.fromMidi", 1,

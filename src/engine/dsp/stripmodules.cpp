@@ -506,4 +506,125 @@ namespace gnubase::engine::dsp
 		m_filters.process(audio, count, begin, end);
 		m_reduction = highestIn > 0.0 ? std::min(gainToDb(highestOut / highestIn), 0.0) : 0.0;
 	}
+
+	// ---- TapeMachine ----
+
+	TapeMachine::TapeMachine()
+	{
+		for (int band = 0; band < Equalizer::g_bands; ++band)
+			for (Equalizer* equalizer : {&m_band, &m_shelf})
+				equalizer->setParameter(Equalizer::parameter(band, Equalizer::On), 0.0);
+		constexpr int last = Equalizer::g_bands - 1;
+		m_band.setParameter(Equalizer::parameter(0, Equalizer::Type), static_cast<double>(FilterType::LowCut));
+		m_band.setParameter(Equalizer::parameter(last, Equalizer::Type), static_cast<double>(FilterType::HighCut));
+		for (const int band : {0, last})
+			m_band.setParameter(Equalizer::parameter(band, Equalizer::Q), 0.71);
+		m_shelf.setParameter(Equalizer::parameter(1, Equalizer::Type), static_cast<double>(FilterType::HighShelf));
+		m_shelf.setParameter(Equalizer::parameter(1, Equalizer::Frequency), 6000.0);
+		m_shelf.setParameter(Equalizer::parameter(1, Equalizer::Q), 0.71);
+		m_shelf.setParameter(Equalizer::parameter(1, Equalizer::Gain), 0.0);
+	}
+
+	void TapeMachine::prepare(double sampleRate, uint32_t maxFrames)
+	{
+		for (Smoothed* value : {&m_saturation, &m_solo, &m_output})
+			value->setTime(g_smoothingSeconds, sampleRate);
+		m_band.prepare(sampleRate, maxFrames);
+		m_shelf.prepare(sampleRate, maxFrames);
+		m_samples.assign(static_cast<size_t>(g_maxChannels) * maxFrames, 0.0f);
+		for (size_t c = 0; c < m_channels.size(); ++c)
+			m_channels[c] = m_samples.data() + (c * maxFrames);
+		reset();
+	}
+
+	void TapeMachine::reset() noexcept
+	{
+		for (Smoothed* value : {&m_saturation, &m_solo, &m_output})
+			value->finish();
+		m_band.reset();
+		m_shelf.reset();
+		m_fresh = true;
+	}
+
+	void TapeMachine::setParameter(uint32_t id, double value) noexcept
+	{
+		const auto edge = [&](int band, double frequency, bool on)
+		{
+			m_band.setParameter(Equalizer::parameter(band, Equalizer::Frequency), frequency);
+			m_band.setParameter(Equalizer::parameter(band, Equalizer::On), on ? 1.0 : 0.0);
+		};
+		switch (id)
+		{
+		case Saturation:
+			m_saturation.set(clampParameter(value, 0.0, 100.0) / 100.0, !m_fresh);
+			break;
+		case Low:
+			value = clampParameter(value, 20.0, g_highest);
+			edge(0, value, value > 20.0);
+			break;
+		case High:
+			value = clampParameter(value, 20.0, g_highest);
+			edge(Equalizer::g_bands - 1, value, value < g_highest);
+			break;
+		case HighAdjust:
+		case HighAdjustOn:
+			if (id == HighAdjust)
+				m_highAdjust = clampParameter(value, -12.0, 12.0);
+			else
+				m_highAdjustOn = isOn(value);
+			m_shelf.setParameter(Equalizer::parameter(1, Equalizer::Gain), m_highAdjust);
+			m_shelf.setParameter(
+				Equalizer::parameter(1, Equalizer::On), m_highAdjustOn && m_highAdjust != 0.0 ? 1.0 : 0.0);
+			break;
+		case Solo:
+			m_solo.set(isOn(value) ? 1.0 : 0.0, !m_fresh);
+			break;
+		case Output:
+			m_output.set(clampParameter(value, -24.0, 24.0), !m_fresh);
+			break;
+		default:
+			break;
+		}
+	}
+
+	void TapeMachine::process(float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom,
+		const float* const* /*sideChain*/, int /*sideChainChannels*/) noexcept
+	{
+		constexpr double most = 4.0; // k at 100 %
+		const int count = std::min(channels, g_maxChannels);
+		m_fresh = m_fresh && begin == end;
+		for (size_t c = 0; c < static_cast<size_t>(count); ++c)
+			std::copy(audio[c] + begin, audio[c] + end, m_channels[c] + begin);
+		m_band.process(m_channels.data(), count, begin, end);
+		double highestIn = 0.0;
+		double highestOut = 0.0;
+		for (uint32_t i = begin; i < end; ++i)
+		{
+			const double k = most * m_saturation.next();
+			const double gain = std::sqrt(1.0 + k);
+			for (size_t c = 0; c < static_cast<size_t>(count); ++c)
+			{
+				const double in = m_channels[c][i];
+				const double out = k > 1e-6 ? std::tanh(k * in) / k : in;
+				if (i >= measureFrom)
+				{
+					highestIn = std::max(highestIn, std::abs(in));
+					highestOut = std::max(highestOut, std::abs(out));
+				}
+				audio[c][i] -= m_channels[c][i]; // what is outside the band
+				m_channels[c][i] = static_cast<float>(out * gain);
+			}
+		}
+		m_shelf.process(m_channels.data(), count, begin, end);
+		double output = dbToGain(m_output.value());
+		for (uint32_t i = begin; i < end; ++i)
+		{
+			if (!m_output.settled())
+				output = dbToGain(m_output.next());
+			const double rest = 1.0 - m_solo.next();
+			for (size_t c = 0; c < static_cast<size_t>(count); ++c)
+				audio[c][i] = flushDenormal(static_cast<float>(((rest * audio[c][i]) + m_channels[c][i]) * output));
+		}
+		m_reduction = highestIn > 0.0 ? std::min(gainToDb(highestOut / highestIn), 0.0) : 0.0;
+	}
 }

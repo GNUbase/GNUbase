@@ -58,6 +58,16 @@ namespace gnubase::engine::dsp
 		// reduction meters.
 		double lowestGain() const { return m_lowestGain; }
 
+		// How far the gate is open after the last sample, for its LED (reference manual p. 482): open and closed from
+		// 99 % of the way on. A gate that lets everything through while it is closed is open.
+		enum class State : uint8_t
+		{
+			Open,
+			Between,
+			Closed,
+		};
+		State state() const noexcept;
+
 	private:
 		void update() noexcept;
 
@@ -99,6 +109,9 @@ namespace gnubase::engine::dsp
 			AutoReleaseOn, // 0 or 1: the release follows the material instead
 			AutoMakeup,    // 0 or 1: half of what a signal at 0 dB loses instead of the makeup gain
 			Punch, // 0 or 1: the reduction sets in late, so that the start of a sound passes even with a short attack
+			Hold,  // ms, 0 to 5000: how long the reduction stays after it last grew, before the release begins
+			Analysis, // %, 0 to 100: the RMS level's share in what Peak detects
+			DryMix,   // %, 0 to 100: how much of the input is added to the output
 		};
 
 		enum class DetectionMode : uint8_t
@@ -143,12 +156,18 @@ namespace gnubase::engine::dsp
 		bool m_autoMakeup = false;
 		bool m_punch = false;
 		double m_punchCoefficient = 0.0;
+		double m_holdMs = 0.0;
+		uint64_t m_holdFrames = 0;
+		double m_analysis = 0.0;
+		double m_dry = 0.0;
 
 		double m_meanSquare = 0.0;
 		double m_computed = 0.0;  // dB: the reduction before the punch holds it back
 		double m_reduction = 0.0; // dB
 		double m_strongestReduction = 0.0;
-		Smoothed m_makeup;   // dB
+		uint64_t m_holding = 0; // the frames the reduction still stays for
+		Smoothed m_makeup;      // dB
+		Smoothed m_dryMix{0.0};
 		bool m_fresh = true; // nothing processed since the last reset: parameters apply at once
 	};
 

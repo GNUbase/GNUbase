@@ -2801,3 +2801,49 @@ TEST_CASE("the media rack filters by the attributes the user defined", "[ui]")
 	CHECK(f.elements("#media-logical-attribute-0").at(0).at("value") == "comment");
 	CHECK(f.shows({"Bass.wav"}));
 }
+
+TEST_CASE("strip and equalizer presets drop onto the inspector's Strip and Equalizer sections", "[ui]")
+{
+	Fixture f;
+	f.app.appUi().docking().open("inspector");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const uint64_t audio = f.addTrack("audio");
+	std::ofstream(f.loops / "Glue.strippreset")
+		<< R"({"version": 1, "strip": {"compressor": {"on": true, "ratio": 7}}})";
+	std::ofstream(f.loops / "Air.eqpreset")
+		<< R"({"version": 1, "eq": {"bands": [{"band": 4, "on": true, "gain": 5}]}})";
+	f.addFavorite();
+	f.selectTrack(audio);
+	REQUIRE(f.inspectorShows(audio));
+	const auto channel = [&f, audio] { return f.channelValues(audio); };
+	f.page("favorites");
+	REQUIRE(f.wait("button.media-tile.favorite"));
+	f.click("button.media-tile.favorite");
+	REQUIRE(f.shows({"Air.eqpreset", "Bass.wav", "Drums.wav", "Glue.strippreset", "Groove.mid", "Snare.wav"}));
+	f.page("stripPresets");
+	REQUIRE(f.shows({"Glue.strippreset"}));
+	// On another section it changes nothing.
+	const Json before = channel().at("strip");
+	f.dropAt("Glue.strippreset", {"", 0, f.pointIn(".inspector .inspector-header")});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().binding().waiting() == 0; }));
+	CHECK(channel().at("strip") == before);
+	// Without the sections above them, both are in the window.
+	for (const char* section : {"basics", "routing", "sends", "quickControls", "trackVersions"})
+		f.app.appUi().docking().setSectionHidden("project", "inspector", section, true);
+	for (const char* section : {"eq", "strip"})
+		f.app.appUi().docking().setSectionHidden("project", "inspector", section, false);
+	const std::string sections = ".inspector [sections=inspector] > ";
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return !f.elements(sections + "[section=strip]").empty() &&
+				f.elements(sections + "[section=basics]").empty();
+		}));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.dropAt("Glue.strippreset", {"", 0, f.pointIn(".inspector [sections=inspector] > [section=strip]")});
+	REQUIRE(f.app.waitUntil([&] { return channel().at("strip").at("compressor").at("ratio") == 7.0; }));
+	f.page("pluginPresets"); // the equalizer's are among those (p. 781)
+	REQUIRE(f.shows({"Air.eqpreset"}));
+	f.dropAt("Air.eqpreset", {"", 0, f.pointIn(".inspector [sections=inspector] > [section=eq]")});
+	CHECK(f.app.waitUntil([&] { return channel().at("eq").at("bands").at(3).at("gain") == 5.0; }));
+}

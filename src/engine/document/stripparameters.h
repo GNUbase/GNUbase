@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string_view>
 #include <vector>
 
 // The channel strip's section parameters as parameters (#658, docs/features/channel-strip.md): what automation lanes
@@ -151,13 +152,26 @@ namespace gnubase::engine
 			VintagePunch = 185,
 			VintageMix = 186,
 			VintageRatio = 187,
+			// More of the standard compressor's, then the tape machine's.
+			CompressorSoftKnee = 190,
+			CompressorHighRatio = 191,
+			CompressorHold = 192,
+			CompressorAnalysis = 193,
+			CompressorDryMix = 194,
+			TapeSaturation = 200,
+			TapeLow = 201,
+			TapeHigh = 202,
+			TapeHighAdjust = 203,
+			TapeHighAdjustOn = 204,
+			TapeSolo = 205,
+			TapeOutput = 206,
 			// More of the surround panner's, appended so that no id above changes: the scale controls and the tilts
 			// (pp. 817, 819-820) and Elevation On/Off (p. 820).
-			SurroundDepth = 190,
-			SurroundSignalHeight = 191,
-			SurroundTiltY = 192,
-			SurroundTiltX = 193,
-			SurroundElevation = 194,
+			SurroundDepth = 210,
+			SurroundSignalHeight = 211,
+			SurroundTiltY = 212,
+			SurroundTiltX = 213,
+			SurroundElevation = 214,
 		};
 
 		// The id of an EQ band's (1 to 4) parameter.
@@ -285,7 +299,7 @@ namespace gnubase::engine
 		double StripModules::* member;
 		std::array<const char*, 4> choices{}; // as many as it has, then null
 	};
-	inline constexpr std::array<StripField, 68> g_stripFields = {{
+	inline constexpr std::array<StripField, 80> g_stripFields = {{
 		{StripParameter::GateAutoRelease, "gate", "autoRelease", &StripModules::gateAutoRelease, {}},
 		{StripParameter::GateFilter, "gate", "filter", &StripModules::gateFilter, {}},
 		{StripParameter::GateFilterFrequency, "gate", "filterFrequency", &StripModules::gateFilterFrequency, {}},
@@ -296,6 +310,11 @@ namespace gnubase::engine
 			{"standard", "tube", "vintage"}},
 		{StripParameter::CompressorAutoRelease, "compressor", "autoRelease", &StripModules::compressorAutoRelease, {}},
 		{StripParameter::CompressorAutoMakeup, "compressor", "autoMakeup", &StripModules::compressorAutoMakeup, {}},
+		{StripParameter::CompressorSoftKnee, "compressor", "softKnee", &StripModules::compressorSoftKnee, {}},
+		{StripParameter::CompressorHighRatio, "compressor", "highRatio", &StripModules::compressorHighRatio, {}},
+		{StripParameter::CompressorHold, "compressor", "hold", &StripModules::compressorHold, {}},
+		{StripParameter::CompressorAnalysis, "compressor", "analysis", &StripModules::compressorAnalysis, {}},
+		{StripParameter::CompressorDryMix, "compressor", "dryMix", &StripModules::compressorDryMix, {}},
 		{StripParameter::CompressorSideChain, "compressor", "sideChain", &StripModules::compressorSideChain, {}},
 		{StripParameter::TubeInput, "tubeCompressor", "input", &StripModules::tubeInput, {}},
 		{StripParameter::TubeDrive, "tubeCompressor", "drive", &StripModules::tubeDrive, {}},
@@ -338,13 +357,21 @@ namespace gnubase::engine
 		{StripParameter::ShaperRelease, "envelopeShaper", "release", &StripModules::shaperRelease, {}},
 		{StripParameter::ShaperOutput, "envelopeShaper", "output", &StripModules::shaperOutput, {}},
 		{StripParameter::SaturationOn, "saturation", "on", &StripModules::saturationOn, {}},
-		{StripParameter::SaturationType, "saturation", "type", &StripModules::saturationType, {"tape", "tube"}},
+		{StripParameter::SaturationType, "saturation", "type", &StripModules::saturationType,
+			{"tape", "tube", "tapeMachine"}},
 		{StripParameter::SaturationDrive, "saturation", "drive", &StripModules::saturationDrive, {}},
 		{StripParameter::SaturationLow, "saturation", "lowFilter", &StripModules::saturationLow, {}},
 		{StripParameter::SaturationHigh, "saturation", "highFilter", &StripModules::saturationHigh, {}},
 		{StripParameter::SaturationDual, "saturation", "dual", &StripModules::saturationDual, {}},
 		{StripParameter::SaturationAutoGain, "saturation", "autoGain", &StripModules::saturationAutoGain, {}},
 		{StripParameter::SaturationOutput, "saturation", "output", &StripModules::saturationOutput, {}},
+		{StripParameter::TapeSaturation, "tapeMachine", "saturation", &StripModules::tapeSaturation, {}},
+		{StripParameter::TapeLow, "tapeMachine", "lowFrequency", &StripModules::tapeLow, {}},
+		{StripParameter::TapeHigh, "tapeMachine", "highFrequency", &StripModules::tapeHigh, {}},
+		{StripParameter::TapeHighAdjust, "tapeMachine", "highAdjust", &StripModules::tapeHighAdjust, {}},
+		{StripParameter::TapeHighAdjustOn, "tapeMachine", "highAdjustOn", &StripModules::tapeHighAdjustOn, {}},
+		{StripParameter::TapeSolo, "tapeMachine", "solo", &StripModules::tapeSolo, {}},
+		{StripParameter::TapeOutput, "tapeMachine", "output", &StripModules::tapeOutput, {}},
 		{StripParameter::LimiterType, "limiter", "type", &StripModules::limiterType,
 			{"brickwall", "maximizer", "standard"}},
 		{StripParameter::LimiterAutoRelease, "limiter", "autoRelease", &StripModules::limiterAutoRelease, {}},
@@ -386,6 +413,8 @@ namespace gnubase::engine
 	{
 		if (id == StripParameter::GateSideChain)
 			return StripParameter::GateOn;
+		if (id >= StripParameter::TapeSaturation)
+			return StripParameter::SaturationOn;
 		if (id == StripParameter::CompressorSideChain || id >= StripParameter::TubeInput)
 			return StripParameter::CompressorOn;
 		if (id == StripParameter::ToolsSideChain)
@@ -393,6 +422,44 @@ namespace gnubase::engine
 		if (id >= StripParameter::MaximizerRelease)
 			return StripParameter::LimiterOn;
 		return id - (id % 10);
+	}
+
+	// Where the signal passes the module that a parameter after the plugin slots (not isPreSection) belongs to.
+	inline StripPlace stripPlace(uint32_t id)
+	{
+		if (id < StripParameter::GateOn)
+			return StripPlace::Equalizer;
+		switch (stripModuleOn(id))
+		{
+		case StripParameter::GateOn:
+			return StripPlace::Gate;
+		case StripParameter::CompressorOn:
+			return StripPlace::Compressor;
+		case StripParameter::LimiterOn:
+			return StripPlace::Limiter;
+		case StripParameter::SaturationOn:
+			return StripPlace::Saturation;
+		default: // the de-esser and the envelope shaper
+			return StripPlace::Tools;
+		}
+	}
+
+	// The type of its module that a parameter of the compressor or the limiter is for, as the choice of CompressorType
+	// or LimiterType, or -1 for one that every type has and for another module's.
+	inline int stripParameterType(uint32_t id)
+	{
+		using P = StripParameter;
+		if (id == P::CompressorOn || id == P::CompressorType || id == P::CompressorSideChain || id == P::LimiterOn ||
+			id == P::LimiterType)
+			return -1;
+		const StripField* field = findStripField(id);
+		const std::string_view module = field != nullptr ? field->module : "";
+		if (module == "tubeCompressor" || module == "maximizer")
+			return 1;
+		if (module == "vintageCompressor" || module == "standardLimiter")
+			return 2;
+		const StripPlace place = stripPlace(id);
+		return place == StripPlace::Compressor || place == StripPlace::Limiter ? 0 : -1;
 	}
 
 	// The channel.set key a parameter's section is under: pre, eq, strip (the gate, compressor, tools, saturation and

@@ -67,16 +67,23 @@ namespace gnubase::engine::midi
 		WholeHalfDiminished, // whole step first
 	};
 
+	// A scale type's name as the commands and projects have it: a factory scale's stays, also once the user renamed it.
 	std::string scaleTypeName(ScaleType type);
+	// The type with a name: a factory scale's own, the one the user gave it, or that of one of the user's scales.
 	std::optional<ScaleType> scaleTypeFromName(const std::string& name);
 	std::vector<std::string> scaleTypeNames(); // the factory scales', without the user's own
+	// The name the user gave a scale, or empty for a factory scale that has its own, which the UI translates.
+	std::string scaleTypeTitle(ScaleType type);
 	// A scale type's notes as intervals from its root, from the lowest up.
 	std::vector<int> scaleSteps(ScaleType type);
+	// A factory scale's own notes, whatever the user made of it: the chord pads' degrees are the modes' seven.
+	std::vector<int> factoryScaleSteps(ScaleType type);
 
 	// The user's own scales and the scales in use (Musical Scale Setup, reference manual pp. 1331-1332), which the
 	// user setting midi.scales has for the whole application, from any thread but the audio threads. A scale that goes
 	// keeps its type and notes for what still holds it, such as an input transformer, but no name finds it anymore. Of
-	// scales with the same name the first counts, and a factory scale's name stays the factory scale's.
+	// scales with the same name the first counts, and a factory scale's name stays the factory scale's. What the user
+	// changed of a factory scale counts wherever it is used, also for the automatic scales.
 	inline constexpr uint8_t g_firstUserScale = 128;
 	struct UserScale
 	{
@@ -84,7 +91,14 @@ namespace gnubase::engine::midi
 		std::vector<int> steps; // 0 to 11; the root always belongs to it
 		bool use = true;
 	};
-	void setUserScales(const std::vector<UserScale>& scales, const std::vector<std::string>& unused);
+	struct ChangedScale
+	{
+		std::string scale;      // the factory scale's name
+		std::string title;      // the user's name for it, or empty
+		std::vector<int> steps; // its notes, or empty for its own
+	};
+	void setUserScales(const std::vector<UserScale>& scales, const std::vector<std::string>& unused,
+		const std::vector<ChangedScale>& changed = {});
 	// The names of the scales that the lists offer: the factory scales but the unused ones, then the user's in use.
 	std::vector<std::string> usedScaleNames();
 

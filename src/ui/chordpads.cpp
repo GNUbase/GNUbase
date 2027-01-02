@@ -6,6 +6,7 @@
 #include "ui/cursors.h"
 #include "ui/localization.h"
 #include "ui/rmlui.h"
+#include "ui/transposetrack.h"
 #include "ui/wheel.h"
 #include "ui/widgetutils.h"
 
@@ -308,7 +309,7 @@ namespace gnubase::ui
 		DropTarget dropOn, Selection selectedEvents, ImportLoop importLoop)
 		: m_binding(binding), m_strings(strings), m_dropOn(std::move(dropOn)),
 		  m_selectedEvents(std::move(selectedEvents)), m_importLoop(std::move(importLoop)),
-		  m_root(element.GetObserverPtr())
+		  m_root(element.GetObserverPtr()), m_chordDrop(g_chordDrop)
 	{
 		const auto title = [this](const char* id) { return encode(m_strings.text(id)); };
 		const auto paneButton = [this](const char* pane, const char* titleId, const char* textId)
@@ -473,6 +474,7 @@ namespace gnubase::ui
 		widgets::fill(*find("chord-pads-mode"), chordassistant::modes(m_strings), "major");
 		for (const Rml::EventId id : g_events)
 			element.AddEventListener(id, this);
+		element.AddEventListener(m_chordDrop, this);
 		if (Rml::ElementDocument* document = element.GetOwnerDocument(); document != nullptr)
 		{
 			document->AddEventListener(Rml::EventId::Mouseup, this);
@@ -552,8 +554,11 @@ namespace gnubase::ui
 	ChordPadsPanel::~ChordPadsPanel()
 	{
 		if (Rml::Element* root = m_root.get())
+		{
 			for (const Rml::EventId id : g_events)
 				root->RemoveEventListener(id, this);
+			root->RemoveEventListener(m_chordDrop, this);
+		}
 		if (Rml::Element* document = m_document.get())
 		{
 			document->RemoveEventListener(Rml::EventId::Mouseup, this);
@@ -885,7 +890,7 @@ namespace gnubase::ui
 		setClass(find("chord-pads-cadenceType"), "hidden", m_page != "list" || algorithm != "cadence");
 		setClass(find("chord-pads-commonNotes"), "hidden", m_page != "list" || algorithm != "commonNotes");
 		setClass(find("chord-pads-mode"), "hidden", m_page != "circle");
-		Json parameters = {{"kind", m_page}};
+		Json parameters = {{"kind", m_page}, {"progressions", true}};
 		if (m_page == "list" || m_page == "proximity")
 		{
 			// The reference is the first selected pad's chord.
@@ -926,7 +931,7 @@ namespace gnubase::ui
 					alive.expired() || !result.ok() || m_asked != asked ? nullptr : find("chord-pads-suggestions");
 				if (suggestions == nullptr)
 					return;
-				suggestions->SetInnerRML(chordassistant::pageRml(page, result.value, reference));
+				suggestions->SetInnerRML(chordassistant::pageRml(m_strings, page, result.value, reference));
 				showRecent();
 				if (Rml::Context* context = suggestions->GetContext())
 					context->RequestNextUpdate(0);
@@ -953,6 +958,14 @@ namespace gnubase::ui
 			return;
 		const Rml::Element* pad = withAttribute(target, "pad");
 		const Rml::Element* suggestion = withAttribute(target, "chord");
+		if (event.GetType() == m_chordDrop)
+		{
+			// Chord events dragged from the chord track (p. 1337): onto the pad and the ones after it.
+			if (const int to = pad == nullptr ? -1 : pad->GetAttribute<int>("pad", -1); to >= 0)
+				send("chordPads.fromChordTrack", {{"pad", to}, {"events", droppedEvents(event)}});
+			event.StopPropagation(); // beside the pads too: the events stay where they are
+			return;
+		}
 		switch (event.GetId())
 		{
 		case Rml::EventId::Mousedown:

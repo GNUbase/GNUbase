@@ -252,6 +252,10 @@ namespace gnubase::engine
 				}
 			for (Json& module : strip)
 				module = objectSchema(std::move(module));
+			Json order = arraySchema(enumSchema({g_stripPlaces.begin(), g_stripPlaces.end()}));
+			order["minItems"] = order["maxItems"] = g_stripPlaces.size();
+			strip["order"] = std::move(order);
+			strip["preInserts"] = on;
 			Json zones = arraySchema(enumSchema({"front", "rear", "left", "right"}));
 			zones["minItems"] = 1;
 			surround["objectZones"] = std::move(zones);
@@ -533,10 +537,23 @@ namespace gnubase::engine
 			if (!item.contains(inputName))
 				return item.contains(destinationName) ? 0 : now;
 			const auto input = item.at(inputName).get<int64_t>();
-			require(input >= 0 && input < static_cast<int64_t>(g_maxSideChainInputs),
-				std::string(inputName) + " must be from 0 to " + std::to_string(g_maxSideChainInputs - 1));
-			require(input == 0 || isSideChainDestination(project, destination),
+			constexpr int64_t strip = g_stripSideChainInput;
+			constexpr int64_t stripEnd = strip + static_cast<int64_t>(g_stripSideChains.size());
+			require((input >= 0 && input < static_cast<int64_t>(g_maxSideChainInputs)) ||
+					(input >= strip && input < stripEnd),
+				std::string(inputName) + " must be from 0 to " + std::to_string(g_maxSideChainInputs - 1) +
+					", or from " + std::to_string(strip) + " to " + std::to_string(stripEnd - 1) +
+					" for a channel strip's");
+			require(input < strip || isSideChainDestination(project, destination, static_cast<uint32_t>(input)),
+				"only a route to a channel with audio has a " + std::string(inputName) + " of its strip");
+			require(input == 0 || isSideChainDestination(project, destination, static_cast<uint32_t>(input)),
 				"only a route to a plugin's side-chain input has a " + std::string(inputName));
+			// A route into an audio channel's strip can't become one to the channel itself. A new destination is the
+			// caller's to check.
+			require(item.contains(destinationName) || destination == 0 || input == now ||
+					isOutputDestination(project, destination, static_cast<uint32_t>(input)),
+				"destination " + idText(destination) + " takes no route with " + std::string(inputName) + " " +
+					std::to_string(input));
 			return static_cast<uint32_t>(input);
 		}
 
@@ -549,8 +566,10 @@ namespace gnubase::engine
 				input == 0 || channel.format != ChannelFormat::None, "a MIDI channel plays into no side-chain input");
 		}
 
-		void checkOutput(
-			const Project& project, const Channel& channel, ObjectId output, const Channel* changed = nullptr)
+		// sideChainInput: the output's, which says whether it goes into the strip of a channel that takes no audio
+		// otherwise.
+		void checkOutput(const Project& project, const Channel& channel, ObjectId output,
+			const Channel* changed = nullptr, uint32_t sideChainInput = 0)
 		{
 			if (output == 0)
 				return;
@@ -568,7 +587,7 @@ namespace gnubase::engine
 			}
 			else
 			{
-				require(isRouteDestination(project, output),
+				require(isRouteDestination(project, output, sideChainInput),
 					"output must be an output bus, a group or an effect channel, or a plugin's side-chain input");
 			}
 			require(!routingLoops(project, channel.id, output, changed),
@@ -2063,7 +2082,8 @@ namespace gnubase::engine
 			{
 				changed.output = parameters.at("output").get<ObjectId>();
 				// With the input above, as the command leaves both: an output bus's audio can reach the input.
-				checkOutput(project, changed, changed.output, &changed);
+				checkOutput(project, changed, changed.output, &changed,
+					routeSideChainInput(project, changed.output, 0, parameters, "output", "outputSideChainInput"));
 				if (changed.output != 0)
 					changed.midiPort.clear();
 			}
@@ -2470,13 +2490,24 @@ namespace gnubase::engine
 				project.busses.end());
 			for (auto lane = project.automation.begin(); lane != project.automation.end();)
 				lane = isGone(lane->second.bus) ? project.automation.erase(lane) : std::next(lane);
+			for (Bus& bus : project.busses)
+			{
+				std::vector<SideChainSource>& sources = bus.stripSideChain;
+				const auto end = std::remove_if(sources.begin(), sources.end(),
+					[&isGone](const SideChainSource& source) { return isGone(source.channel); });
+				if (end == sources.end())
+					continue;
+				sources.erase(end, sources.end());
+				context.emit("bus.changed", {{"bus", toJson(bus)}});
+			}
 			// An output bus's plugins go with it, as a track's do with its channel (#2911).
 			for (auto slot = project.slots.begin(); slot != project.slots.end();)
 				slot = isGone(slot->second.channel) ? project.slots.erase(slot) : std::next(slot);
 			for (auto& [id, channel] : project.channels)
 			{
 				const bool input = channel.input != 0 && isGone(channel.input);
-				const bool routes = dropDestinations(channel, isGone);
+				const bool routes =
+					dropDestinations(channel, [&isGone](ObjectId to, uint32_t /*input*/) { return isGone(to); });
 				bool send = false;
 				for (midi::EffectSlot& slot : channel.midiSends.slots)
 					if (slot.output != 0 && isGone(slot.output))
@@ -3080,6 +3111,7 @@ namespace gnubase::engine
 					Bus child = bus;
 					child.id = project.newId();
 					child.parent = target->second;
+					child.stripSideChain.clear(); // as the channel's
 					targets[bus.id] = child.id;
 					project.busses.push_back(child);
 					added.emplace_back("bus.added", Json{{"bus", toJson(child)}});
@@ -3329,7 +3361,8 @@ namespace gnubase::engine
 				if (item.contains("destination"))
 				{
 					send.destination = item.at("destination").get<ObjectId>();
-					require(send.destination == 0 || isRouteDestination(project, send.destination),
+					send.sideChainInput = routeSideChainInput(project, send.destination, 0, item);
+					require(send.destination == 0 || isRouteDestination(project, send.destination, send.sideChainInput),
 						"a send's destination must be a group or effect channel, or a plugin's side-chain input");
 					require(send.destination == 0 || !routingLoops(project, changed.id, send.destination),
 						"sending channel " + idText(changed.id) + " to " + idText(send.destination) +
@@ -3423,18 +3456,19 @@ namespace gnubase::engine
 				if (slot == 0)
 				{
 					changed.output = target;
-					checkOutput(project, changed, target, &changed);
+					input = routeSideChainInput(project, target, input, item);
+					checkOutput(project, changed, target, &changed, input);
 					if (target != 0)
 						changed.midiPort.clear();
 				}
 				else
 				{
-					require(target == 0 || isOutputDestination(project, target),
+					input = routeSideChainInput(project, target, input, item);
+					require(target == 0 || isOutputDestination(project, target, input),
 						"a direct routing destination must be an output bus, a group or an effect channel, or a "
 						"plugin's side-chain input");
 					changed.directRouting.destinations[slot - 1] = target;
 				}
-				input = routeSideChainInput(project, target, input, item);
 				if (target == 0)
 					changed.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
 				checkActive(slot);
@@ -3487,6 +3521,12 @@ namespace gnubase::engine
 					// By as much as it moved, stopping at the parameter's ends.
 					setStripValue(to, info.id, std::clamp(stripValue(to, info.id) + moved, info.minimum, info.maximum));
 			}
+			if (section != "strip")
+				return;
+			if (after.stripOrder != before.stripOrder)
+				to.stripOrder = after.stripOrder;
+			if (after.stripPreInserts != before.stripPreInserts)
+				to.stripPreInserts = after.stripPreInserts;
 		}
 
 		// The format converter's levels in dB, as its JSON names them, with the ends a linked channel stops at (the
@@ -3513,14 +3553,15 @@ namespace gnubase::engine
 			{
 				if (!now.contains(key))
 					continue;
-				const auto level = std::find_if(std::begin(g_converterLevels), std::end(g_converterLevels),
-					[&key](const auto& each) { return key == each.first; });
-				if (level != std::end(g_converterLevels))
+				double FormatConverter::* level = nullptr;
+				for (const auto& [name, member] : g_converterLevels)
+					if (key == name)
+						level = member;
+				if (level != nullptr)
 				{
 					const double moved = now.at(key).get<double>() - was.at(key).get<double>();
-					settings[key] = absolute
-						? now.at(key).get<double>()
-						: std::clamp(to.*(level->second) + moved, g_minConverterLevel, g_maxConverterLevel);
+					settings[key] = absolute ? now.at(key).get<double>()
+											 : std::clamp(to.*level + moved, g_minConverterLevel, g_maxConverterLevel);
 					continue;
 				}
 				if (key == "inputs" || key == "outputs")
@@ -3559,7 +3600,8 @@ namespace gnubase::engine
 				if (item.contains("destination"))
 				{
 					send.destination = item.at("destination").get<ObjectId>();
-					require(send.destination == 0 || isRouteDestination(project, send.destination),
+					send.sideChainInput = routeSideChainInput(project, send.destination, 0, item);
+					require(send.destination == 0 || isRouteDestination(project, send.destination, send.sideChainInput),
 						"a send's destination must be a group or effect channel, or a plugin's side-chain input");
 					require(send.destination == 0 || !routingLoops(project, to.id, send.destination),
 						"sending channel " + idText(to.id) + " to " + idText(send.destination) + " would make a loop");
@@ -3802,7 +3844,7 @@ namespace gnubase::engine
 						{
 							trial.output = parameters.value("output", trial.output);
 							setOutputSideChainInput(project, trial, parameters);
-							checkOutput(project, trial, trial.output, &trial);
+							checkOutput(project, trial, trial.output, &trial, trial.directRouting.sideChainInputs[0]);
 							if (const std::optional<DirectRoutingRepeat> repeat = directRoutingRepeat(trial))
 								throw CommandError(directRoutingRepeatText(other, *repeat));
 							if (trial.output != 0)
@@ -5905,7 +5947,10 @@ namespace gnubase::engine
 			};
 			const std::vector<Bus> busses = project.busses;
 			for (Bus& bus : project.busses)
+			{
 				bus.volume = std::min(bus.volume, maxVolume);
+				lower(bus.stripSideChain);
+			}
 			announceBusses(busses, project.busses, context);
 			for (auto& [id, slot] : project.slots)
 				if (lower(slot.sideChain))
@@ -6102,6 +6147,7 @@ namespace gnubase::engine
 			{"chord.setTrack", "Change chord track"},
 			{"chord.follow", "Follow chord track"},
 			{"chord.toMidi", "Chords to MIDI"},
+			{"chord.toEffect", "Assign Chords to MIDI Effect"},
 			{"chord.fromMidi", "Create chord events"},
 			{"chord.fromAudio", "Create chord events from audio"},
 			{"chord.map", "Map to chord track"},
@@ -10094,7 +10140,9 @@ namespace gnubase::engine
 				"modifiers and the inserts), divider (inserts only, 0 to 4: the slots above it play what comes into "
 				"the track live, before it records, and not its parts), slots: [{effect (an id, or empty for none; "
 				"another effect starts from its defaults), on, parameters {key: value, a number or an option's "
-				"name}, output (sends only: an instrument track's channel or a MIDI output port key, backend/out/id, "
+				"name}, chords (the chord generator only: the chords of single keys, which play instead of the chord "
+				"chosen, each with its key, a MIDI note, its pitches and its name as chord), "
+				"output (sends only: an instrument track's channel or a MIDI output port key, backend/out/id, "
 				"0 for the track's own output; a slot without an effect has none: 0, which removing its effect "
 				"sets)}]}. "
 				"The inserts play in "
@@ -10111,7 +10159,10 @@ namespace gnubase::engine
 				"tube "
 				"or vintage, the one that plays), threshold (dB, -60 to 0), ratio (1 to 20), attack (ms, 0.1 to 100), "
 				"release (ms, 10 to 2000), makeup (dB, 0 to 24), autoMakeup (half of what a signal at 0 dB loses "
-				"instead)}, whose first five settings and makeup are the standard type's; the others have a fixed "
+				"instead), softKnee (on by default: the curve bends over 6 dB around the threshold), highRatio (20 "
+				"instead of ratio), hold (ms, 0 to 5000: how long the reduction stays before the release), analysis "
+				"(%, 0 goes by peaks, 100 by the RMS level) and dryMix (%, how much of its input is added)}, whose "
+				"settings but sideChain are the standard type's; the others have a fixed "
 				"threshold of -20 dB and settings of their own, tubeCompressor and vintageCompressor {input (dB, -24 "
 				"to "
 				"48: pushes the signal over the threshold), output (dB, from -24 or -48 to 24), attack (ms, 0.1 to "
@@ -10129,10 +10180,15 @@ namespace gnubase::engine
 				"(it follows the signal's level instead), release (ms, 1 to 1000), lowFrequency and highFrequency (Hz, "
 				"100 to 20000: the band's edges), solo (plays the band only), diff (plays what it takes away)} and "
 				"envelopeShaper {attack and release (dB, -20 to 20: louder or softer attacks and ends of sounds), "
-				"attackLength (ms, 5 to 200), output (dB, -24 to 24)}, saturation {on, type (tape or tube), drive (dB, "
+				"attackLength (ms, 5 to 200), output (dB, -24 to 24)}, saturation {on, type (tape, tube or "
+				"tapeMachine), drive (dB, "
 				"0 to 24), lowFilter (dB, -12 to 12, a shelf at 100 Hz), highFilter (Hz, 1000 to 20000, a cut that is "
 				"off at 20000), dual (two tape machines) and autoGain (takes half of the drive back), both for tape "
-				"only, output (dB, -24 to 24)} and limiter {on, type (brickwall, standard or maximizer), threshold "
+				"only, output (dB, -24 to 24)}, whose type tapeMachine has settings of its own, tapeMachine "
+				"{saturation (%), lowFrequency and highFrequency (Hz, 20 to 20000: the edges of the band it saturates, "
+				"the rest stays as it is), highAdjust (dB, -12 to 12, a shelf on the saturated highs) and "
+				"highAdjustOn, solo (plays the band only), output (dB, -24 to 24)}, and limiter {on, type (brickwall, "
+				"standard or maximizer), threshold "
 				"(dB, "
 				"-30 to 0: no sample leaves above it), release (ms, 1 to 1000)}, whose other types have settings of "
 				"their "
@@ -10145,7 +10201,10 @@ namespace gnubase::engine
 				"that goes at once)}; all types have 1 ms of latency. autoRelease, which the gate, the compressors and "
 				"the two limiters have, finds the release from the sound. sideChain of the gate, the compressor and "
 				"the "
-				"tools makes them go by their side-chain sources (channel.setSideChain). Everything starts off; "
+				"tools makes them go by their side-chain sources (channel.setSideChain). order lists all six modules "
+				"(gate, compressor, equalizer, tools, saturation, limiter) in the order the signal passes them, by "
+				"default this one; another one fades out and in over 10 ms. preInserts puts them before the "
+				"pre-fader plugin slots instead of after them (p. 503). Everything starts off; "
 				"changes glide, the modules but the limiter "
 				"crossfade with their input over 5 ms when they switch on or off, and turning the limiter on "
 				"changes the channel's latency and starts it with 1 ms of silence. preFaderSlots (audio channels "
@@ -10153,8 +10212,8 @@ namespace gnubase::engine
 				"the fader; the slots below it run after the fader (reference manual pp. 477, 544). sends (audio "
 				"channels only) "
 				"changes the channel's sixteen sends, each by its send number (1 to 16) and only in what it has: "
-				"destination (a group/effect channel or its child bus, or a plugin's side-chain input as described "
-				"below, 0 for none), on, level (dB, from -144 to the "
+				"destination (a group/effect channel or its child bus, or a plugin's or strip's side-chain input as "
+				"described below, 0 for none), on, level (dB, from -144 to the "
 				"project's "
 				"maxVolume, stopping there, default 0) and preFader (before the fader and the mute button, after the "
 				"strip's sections; default after the fader). Post-fader sends tap immediately after the fader, "
@@ -10191,6 +10250,8 @@ namespace gnubase::engine
 				"for a hosted plugin instrument its channel id. It goes to the plugin's first side-chain input, or to "
 				"the one that outputSideChainInput, or sideChainInput beside a send's or direct route's destination, "
 				"gives (0 for the first, which project.get leaves out; plugin.sideChainRouting lists them); "
+				"from 1000 on it goes into the channel strip of the channel with audio that is the destination "
+				"instead: 1000 its gate, 1001 its compressor and 1002 its tools (channel.sideChainRouting); "
 				"two inputs of a plugin count as two destinations. The route is cleared when that plugin goes, moves "
 				"to another "
 				"channel or, for an instrument, is replaced. Unless summing, "

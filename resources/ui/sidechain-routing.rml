@@ -2,7 +2,7 @@
 <!-- The Side-Chain Routing panel (#74, reference manual pp. 560-562, 996-997, docs/features/plugin-slots.md): the
      routes into the selected side-chain input of an insert effect (`instrument` false, `slot` the slot's id) or of a
      hosted instrument (`instrument` true, `slot` the instrument's channel's id), or of a channel strip's dynamics (`strip`
-     true, `slot` the channel's id, pp. 482-486), where the switch is the selected module's own. Output, direct route and send rows are
+     true, `slot` the channel's or bus's id, pp. 482-486), where the switch is the selected module's own. Output, direct route and send rows are
      read-only; a side-chain source row's enable switch, level, pre-/post-fader switch and remove work here. -->
 <rml>
 <head>
@@ -10,8 +10,8 @@
 	<script>
 		SideChainRouting = SideChainRouting or {states = {}, nextId = 1}
 		local panel = SideChainRouting
-		local events = {"project.reset", "channel.changed", "channel.removed", "bus.changed", "bus.added", "bus.removed",
-			"track.changed", "track.added", "track.removed", "plugin.changed", "plugin.added", "plugin.removed",
+		local events = {"project.reset", "channel.changed", "channel.removed", "bus.changed", "bus.sections.changed",
+			"bus.added", "bus.removed", "track.changed", "track.added", "track.removed", "plugin.changed", "plugin.added", "plugin.removed",
 			"instrument.parametersChanged"}
 
 		local function escape(value)
@@ -118,6 +118,10 @@
 			local ok, project = pcall(gnubase.project.get)
 			if not ok then st.document:Close(); return false end
 			st.project = project
+			st.bus = false
+			for _, bus in ipairs(project.busses or {}) do
+				if st.strip and bus.id == st.slot then st.bus = true end
+			end
 			-- Only what ui::routesTo reads: the whole project would pass track quick controls with empty slots
 			-- (null in JSON, a gap in Lua), which gnubase.ui.sideChainSources refuses to turn back into JSON.
 			local sourcesOk, result = pcall(gnubase.ui.sideChainSources,
@@ -488,8 +492,9 @@
 			if st.strip then
 				for _, input in ipairs(st.inputs) do
 					if input.input == st.input then
-						sendCommand(st, gnubase.channel.set,
-							{channel = st.slot, strip = {[input.module] = {sideChain = enabled}}})
+						local parameters = {strip = {[input.module] = {sideChain = enabled}}}
+						parameters[st.bus and "bus" or "channel"] = st.slot
+						sendCommand(st, st.bus and gnubase.bus.set or gnubase.channel.set, parameters)
 					end
 				end
 			elseif st.instrument then

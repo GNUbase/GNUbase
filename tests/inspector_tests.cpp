@@ -5322,6 +5322,43 @@ TEST_CASE(
 	CHECK(window.channel(bass).at("midiInput") == "all");
 }
 
+TEST_CASE("a new inspector keeps the track's MIDI effects before it knows the effects there are", "[ui]")
+{
+	test::CommandHolds holds;
+	Window window;
+	const test::ReleaseHolds releaseHolds{holds};
+	window.app.engine().registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", engine::CommandInfo{}.parameters, Json::object(), false},
+		[&holds](engine::CommandContext&) { return holds.hold(); });
+	engine::Client holder(window.app.engine(), "holder");
+	const uint64_t midi = window.addTrack({{"type", "midi"}});
+	const Json slots = {{{"effect", "chordGenerator"}}};
+	window.call("channel.set",
+		{{"channel", window.channel(midi).at("id")}, {"midiInserts", {{"slots", slots}}},
+			{"midiSends", {{"slots", slots}}}});
+	window.list.select({midi});
+	REQUIRE(window.shows(".inspector select[control=midiInserts-0-effect]", "chordGenerator"));
+	const Json before = window.channel(midi);
+	REQUIRE(before.at("midiInserts").at("slots")[0].at("effect") == "chordGenerator");
+
+	// The inspector that goes into a window of its own is a new one. The engine answers its midiEffect.list only after
+	// it has shown the track a few times.
+	ui::Docking& docking = window.app.appUi().docking();
+	const ui::EngineBinding& binding = window.app.appUi().binding();
+	REQUIRE(window.app.waitUntil([&] { return binding.waiting() == 0; }));
+	holder.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	docking.setFloating("inspector", true);
+	for (int i = 0; i < 5; ++i)
+		window.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(binding.waiting("midiEffect.list") == 1);
+	CHECK(binding.waiting("channel.set") == 0);
+	holds.release(1);
+	REQUIRE(window.app.waitUntil([&] { return binding.waiting() == 0; }));
+	CHECK(window.channel(midi).at("midiInserts") == before.at("midiInserts"));
+	CHECK(window.channel(midi).at("midiSends") == before.at("midiSends"));
+}
+
 TEST_CASE("the inspector's MIDI Inserts and MIDI Sends sections show and change the track's MIDI effects", "[ui]")
 {
 	Window window;

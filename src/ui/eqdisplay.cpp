@@ -2,6 +2,7 @@
 #include "ui/eqdisplay.h"
 
 #include "engine/audio/eqresponse.h"
+#include "engine/midi/chords.h"
 #include "ui/canvas.h"
 #include "ui/enginebinding.h"
 #include "ui/rmlui.h"
@@ -32,8 +33,9 @@ namespace gnubase::ui
 
 		const StringTable* g_strings = nullptr;
 
-		constexpr std::array<Rml::EventId, 5> g_events = {Rml::EventId::Mousedown, Rml::EventId::Drag,
-			Rml::EventId::Dragend, Rml::EventId::Mouseup, Rml::EventId::Dblclick};
+		constexpr std::array<Rml::EventId, 7> g_events = {Rml::EventId::Mousedown, Rml::EventId::Drag,
+			Rml::EventId::Dragend, Rml::EventId::Mouseup, Rml::EventId::Dblclick, Rml::EventId::Mousemove,
+			Rml::EventId::Mouseout};
 
 		double across(double frequency)
 		{
@@ -221,6 +223,23 @@ namespace gnubase::ui
 			1.0 - (static_cast<double>(event.GetParameter("mouse_y", 0.0F) - origin.y) / std::max(size.y, 1.0F))};
 	}
 
+	void EqDisplay::showReadout(const Rml::Event* event)
+	{
+		if (event != nullptr && m_readout == nullptr)
+			m_readout = widgets::appendPart(*this, "eq-readout");
+		if (m_readout == nullptr)
+			return;
+		m_readout->SetClass("shown", event != nullptr);
+		if (event == nullptr || g_strings == nullptr)
+			return;
+		const Rml::Vector2<double> at = position(*event);
+		const double frequency = frequencyAt(at.x);
+		m_readout->SetInnerRML(Rml::StringUtilities::EncodeRml(g_strings->text("eqDisplay.readout",
+			{{"frequency", widgets::format(static_cast<float>(frequency), 0)},
+				{"note", engine::midi::frequencyName(frequency)},
+				{"gain", widgets::format(static_cast<float>((std::clamp(at.y, 0.0, 1.0) - 0.5) * 2.0 * g_top), 1)}})));
+	}
+
 	void EqDisplay::listen(Rml::Event& event)
 	{
 		switch (event.GetId())
@@ -230,8 +249,16 @@ namespace gnubase::ui
 				press(event);
 			break;
 		case Rml::EventId::Drag:
+			showReadout(&event);
 			if (m_grabbed)
 				drag(event);
+			break;
+		case Rml::EventId::Mousemove:
+			showReadout(&event);
+			break;
+		case Rml::EventId::Mouseout:
+			if (event.GetTargetElement() == this)
+				showReadout(nullptr);
 			break;
 		case Rml::EventId::Dragend:
 		case Rml::EventId::Mouseup:

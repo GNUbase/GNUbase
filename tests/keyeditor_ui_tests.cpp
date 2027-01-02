@@ -2664,6 +2664,41 @@ TEST_CASE("the transpose palette and the info line edit the selected notes", "[u
 	CHECK(f.note(ids[1]).at("pitch") == 64);
 }
 
+TEST_CASE("the info line shows and changes the voice assigned to a note", "[ui]")
+{
+	// Reference manual p. 1342 (#3372).
+	Fixture f;
+	const std::vector<uint64_t> ids = f.add({{0, 60, g_quarter}, {g_quarter, 64, g_quarter}});
+	f.app.call("note.set", {{"part", f.part}, {"notes", {{{"id", ids[1]}, {"voice", 2}}}}});
+	// The info line clips what doesn't fit the window: the fields before Voice make room for it, as a user's Setup
+	// would.
+	for (const char* section :
+		{"start", "end", "length", "pitch", "articulations", "lyric", "velocity", "releaseVelocity"})
+		f.app.appUi().docking().setSectionHidden("editorWindow", "keyEditorInfoLine", section, true);
+	const auto shows = [&f](const std::string& voice)
+	{
+		return f.app.waitUntil(
+			[&]
+			{
+				return f.elements(".key-editor-info select[field=voice]")
+						   .at(0)
+						   .at("attributes")
+						   .value("value", std::string()) == voice;
+			});
+	};
+	f.click(of(noteSelector(ids[0])));
+	REQUIRE(shows("-1"));
+	f.click(of(noteSelector(ids[1])));
+	REQUIRE(shows("2"));
+	// From tenor to bass.
+	const std::string voice = ".key-editor-info select[field=voice]";
+	f.click(of(voice));
+	f.app.ui().key(f.window, "Down");
+	f.click(of(voice));
+	REQUIRE(f.app.waitUntil([&] { return f.note(ids[1]).value("voice", -1) == 3; }));
+	CHECK(f.note(ids[0]).value("voice", -1) == -1);
+}
+
 TEST_CASE("a start typed on the info line before the part's start moves the selected notes as far as it", "[ui]")
 {
 	Fixture f;
@@ -5000,8 +5035,8 @@ TEST_CASE("the key editor's and the drum editor's toolbars have sections of thei
 			"autoScroll", "eventColors", "expression", "transpositions"});
 	CHECK(docking.sections("editorWindow", "keyEditorInfoLine") ==
 		std::vector<std::string>{"start", "end", "length", "pitch", "articulations", "lyric", "velocity",
-			"releaseVelocity", "channel", "controllerType", "controllerStart", "controllerValue", "controllerChannel",
-			"curveType"});
+			"releaseVelocity", "channel", "voice", "controllerType", "controllerStart", "controllerValue",
+			"controllerChannel", "curveType"});
 	CHECK(f.elements("#key-toolbar-setup [setup-section]").size() == 16);
 	// Each setup row has the name of its section, in English: Step Input and Auto Select Controllers each once.
 	f.app.ui().click(f.window, of(".key-editor-toolbar .key-tool[key-tool=draw]"), ui::MouseButton::Right, 1, {});

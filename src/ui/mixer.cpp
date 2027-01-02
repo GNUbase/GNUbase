@@ -41,6 +41,7 @@
 #include <iterator>
 #include <locale>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string_view>
 #include <tuple>
@@ -66,10 +67,13 @@ namespace gnubase::ui
 
 		// The gain reduction that fills its bar, in dB, and the strip's modules in the order of engine::StripModule.
 		constexpr float g_fullReduction = 30.0F;
-		constexpr std::array<const char*, engine::StripModuleCount> g_modules = {
+		constexpr std::array<const char*, engine::g_stripModuleCount> g_modules = {
 			"gate", "compressor", "limiter", "tools", "saturation"};
-		// What a channel's meter strings (readMeters) end with: the peak level, the clipping and the reductions.
-		constexpr size_t g_meterTail = 2 + engine::StripModuleCount;
+		// The state classes of the noise gate's LED, in the order of engine::dsp::Gate::State.
+		constexpr std::array<const char*, 3> g_gateStates = {"open", "between", "closed"};
+		// What a channel's meter strings (readMeters) end with: the peak level, the clipping, the reductions and the
+		// noise gate's state.
+		constexpr size_t g_meterTail = 3 + engine::g_stripModuleCount;
 		constexpr float g_meterEnd = 0.001f;       // -60 dB, where a channel meter's bar ends
 		constexpr int g_sends = 16;                // engine::g_maxSends
 		constexpr int g_cueSends = 8;              // engine::g_maxCueMixes
@@ -494,7 +498,8 @@ namespace gnubase::ui
 			};
 
 			// The channel settings window has the room for the axes' labels.
-			std::string eq = toggle("eq.bypass", "mixer.equalizersBypass", "mixer.bypass") +
+			std::string eq = R"(<div class="mixer-eq-header">)" + t("mixer.section.eq") + "</div>" +
+				toggle("eq.bypass", "mixer.equalizersBypass", "mixer.bypass") +
 				(shown ? R"(<eqdisplay labels=""/>)" : "<eqdisplay/>");
 			for (int band = 1; band <= 4; ++band)
 			{
@@ -602,7 +607,7 @@ namespace gnubase::ui
 			const auto modules = [&](const char* slot)
 			{
 				return channelstrip::moduleControls(
-					slot, hasSends,
+					slot,
 					[&](const std::string& param, const char* title, channelstrip::Range range, const std::string& unit)
 					{
 						if (unit == "Hz")
@@ -612,6 +617,11 @@ namespace gnubase::ui
 					},
 					textToggle, choice);
 			};
+			const auto module = [&strings](engine::StripPlace place, const std::string& controls)
+			{ return channelstrip::moduleRml(place, strings, controls); };
+			// The noise gate's state LED (p. 482), lit by showMeters.
+			const std::string gateState =
+				R"(<div class="strip-gate-state" title=")" + t("channelStrip.gateState") + R"("/>)";
 			std::string rml = section("pre", strings.text("mixer.section.pre"),
 				knob("pre.gain", "mixer.preGain", channelstrip::g_preGain, "dB") +
 					toggle("pre.phase", "mixer.phase", "mixer.phaseSymbol") +
@@ -627,35 +637,41 @@ namespace gnubase::ui
 			rml += section("eq", strings.text("mixer.section.eq"), eq) +
 				section("strip", strings.text("mixer.section.strip"),
 					R"(<div class="mixer-strip-header">)" + t("mixer.section.strip") + "</div>" +
-						row(textToggle("strip.gate.on", "mixer.noiseGate", "mixer.noiseGateShort") +
-							knob("strip.gate.threshold", "mixer.threshold", channelstrip::g_gateThreshold, "dB") +
-							knob("strip.gate.range", "mixer.range", channelstrip::g_gateRange, "dB") + modules("gate") +
-							reduction("gate")) +
-						row(textToggle("strip.compressor.on", "mixer.compressor", "mixer.compressorShort") +
-							choice("strip.compressor.type", "channelStrip.compressorType")) +
-						row(channelstrip::shownWith(knob("strip.compressor.threshold", "mixer.threshold",
-														channelstrip::g_compressorThreshold, "dB"),
-								"compressor.standard") +
-							channelstrip::shownWith(
-								knob("strip.compressor.ratio", "mixer.ratio", channelstrip::g_compressorRatio, "ratio"),
-								"compressor.standard") +
-							channelstrip::shownWith(knob("strip.compressor.makeup", "mixer.makeupGain",
-														channelstrip::g_compressorMakeup, "dB"),
-								"compressor.standard") +
-							modules("compressor") + reduction("compressor")) +
-						row(textToggle("strip.tools.on", "channelStrip.tools", "channelStrip.toolsShort") +
-							choice("strip.tools.type", "channelStrip.toolsType")) +
-						row(modules("tools") + reduction("tools")) +
-						row(textToggle(
-								"strip.saturation.on", "channelStrip.saturation", "channelStrip.saturationShort") +
-							choice("strip.saturation.type", "channelStrip.saturationType")) +
-						row(modules("saturation") + reduction("saturation")) +
-						row(textToggle("strip.limiter.on", "mixer.limiter", "mixer.limiterShort") +
-							choice("strip.limiter.type", "channelStrip.limiterType")) +
-						row(channelstrip::shownWith(knob("strip.limiter.threshold", "mixer.threshold",
-														channelstrip::g_limiterThreshold, "dB"),
-								"limiter.brickwall") +
-							modules("limiter") + reduction("limiter"))) +
+						module(engine::StripPlace::Gate,
+							row(textToggle("strip.gate.on", "mixer.noiseGate", "mixer.noiseGateShort") + gateState +
+								knob("strip.gate.threshold", "mixer.threshold", channelstrip::g_gateThreshold, "dB") +
+								knob("strip.gate.range", "mixer.range", channelstrip::g_gateRange, "dB") +
+								modules("gate") + reduction("gate"))) +
+						module(engine::StripPlace::Compressor,
+							row(textToggle("strip.compressor.on", "mixer.compressor", "mixer.compressorShort") +
+								choice("strip.compressor.type", "channelStrip.compressorType")) +
+								row(channelstrip::shownWith(knob("strip.compressor.threshold", "mixer.threshold",
+																channelstrip::g_compressorThreshold, "dB"),
+										"compressor.standard") +
+									channelstrip::shownWith(knob("strip.compressor.ratio", "mixer.ratio",
+																channelstrip::g_compressorRatio, "ratio"),
+										"compressor.standard") +
+									channelstrip::shownWith(knob("strip.compressor.makeup", "mixer.makeupGain",
+																channelstrip::g_compressorMakeup, "dB"),
+										"compressor.standard") +
+									modules("compressor") + reduction("compressor"))) +
+						channelstrip::equalizerModuleRml(strings) +
+						module(engine::StripPlace::Tools,
+							row(textToggle("strip.tools.on", "channelStrip.tools", "channelStrip.toolsShort") +
+								choice("strip.tools.type", "channelStrip.toolsType")) +
+								row(modules("tools") + reduction("tools"))) +
+						module(engine::StripPlace::Saturation,
+							row(textToggle(
+									"strip.saturation.on", "channelStrip.saturation", "channelStrip.saturationShort") +
+								choice("strip.saturation.type", "channelStrip.saturationType")) +
+								row(modules("saturation") + reduction("saturation"))) +
+						module(engine::StripPlace::Limiter,
+							row(textToggle("strip.limiter.on", "mixer.limiter", "mixer.limiterShort") +
+								choice("strip.limiter.type", "channelStrip.limiterType")) +
+								row(channelstrip::shownWith(knob("strip.limiter.threshold", "mixer.threshold",
+																channelstrip::g_limiterThreshold, "dB"),
+										"limiter.brickwall") +
+									modules("limiter") + reduction("limiter")))) +
 				section("surround", strings.text("mixer.section.surround"), hasSends ? surroundPan : std::string()) +
 				section("decoder", strings.text("mixer.section.decoder"), hasSends ? decoderPan : std::string()) +
 				section("sends", strings.text("mixer.section.sends"), hasSends ? sends : "");
@@ -806,6 +822,21 @@ namespace gnubase::ui
 			return names;
 		}
 
+		// The names of a strip's modules with side-chain inputs, as engine::g_stripSideChains has them.
+		constexpr std::array<const char*, engine::g_stripSideChains.size()> g_sideChainModules = {
+			"mixer.noiseGate", "mixer.compressor", "channelStrip.tools"};
+
+		// Which of a channel's strip modules have their side-chain on.
+		std::array<bool, engine::g_stripSideChains.size()> stripSideChains(const Json& channel)
+		{
+			std::array<bool, engine::g_stripSideChains.size()> on{};
+			if (const auto strip = channel.find("strip"); strip != channel.end())
+				for (size_t i = 0; i < on.size(); ++i)
+					if (const auto module = strip->find(engine::g_stripSideChains.at(i)); module != strip->end())
+						on.at(i) = module->value("sideChain", false);
+			return on;
+		}
+
 		void addSideChainChoicesImpl(
 			widgets::Options& choices, const Json& project, uint64_t channel, const StringTable* strings)
 		{
@@ -814,14 +845,20 @@ namespace gnubase::ui
 			if (channels == project.end() || slots == project.end())
 				return;
 			std::map<uint64_t, uint32_t> routed; // what an audio channel plays or sends into, and its last input used
+			std::set<std::pair<uint64_t, uint32_t>> strips; // and the strips' side-chain inputs
 			for (const Json& each : *channels)
 				if (each.at("format") != engine::formatName(engine::ChannelFormat::None))
 				{
 					for (const uint64_t id : routing(each))
 						routed.emplace(id, 0);
-					const auto add = [&routed](const Json& route)
+					const auto add = [&routed, &strips](const Json& route)
 					{
-						if (const auto input = route.find("sideChainInput"); input != route.end())
+						if (const auto input = route.find("sideChainInput");
+							input != route.end() && *input >= engine::g_stripSideChainInput)
+						{
+							strips.emplace(route.at("destination").get<uint64_t>(), input->get<uint32_t>());
+						}
+						else if (input != route.end())
 						{
 							uint32_t& last = routed[route.at("destination").get<uint64_t>()];
 							last = std::max(last, input->get<uint32_t>());
@@ -867,6 +904,28 @@ namespace gnubase::ui
 			for (const Json& slot : *slots)
 				offer(slot, "sideChain", "sideChainEnabled", slot.at("channel").get<uint64_t>(),
 					" / " + slot.at("name").get<std::string>());
+			// The modules of the channels' strips whose side-chain is on, and those a route goes to already (#3370).
+			for (const Json& each : *channels)
+			{
+				const uint64_t id = each.at("id").get<uint64_t>();
+				const std::array<bool, engine::g_stripSideChains.size()> on = stripSideChains(each);
+				for (uint32_t input = 0; input < on.size(); ++input)
+				{
+					const uint32_t to = engine::g_stripSideChainInput + input;
+					if ((!on.at(input) && strips.count({id, to}) == 0) || routesTo(project, id, channel))
+						continue;
+					const char* const module = engine::g_stripSideChains.at(input);
+					for (const Json& track : project.at("tracks"))
+						if (track.at("channel") == id)
+						{
+							const std::string name = track.at("name").get<std::string>() + " / ";
+							choices.emplace_back(routeChoice({{"destination", id}, {"sideChainInput", to}}),
+								strings != nullptr ? strings->text("mixer.sideChain",
+														 {{"name", name + strings->text(g_sideChainModules.at(input))}})
+												   : name + module + " Side-Chain");
+						}
+				}
+			}
 		}
 
 		widgets::Options outputChoicesImpl(
@@ -1222,8 +1281,12 @@ namespace gnubase::ui
 				continue;
 			if (busses != project.end())
 				for (const Json& bus : *busses)
+				{
 					if (bus.at("id") == next && bus.at("direction") == "output" && bus.at("parent") != 0)
 						pending.push_back(bus.at("parent").get<uint64_t>());
+					if (takesFrom(bus, "stripSideChain", next)) // its strip's (#3370)
+						pending.push_back(bus.at("id").get<uint64_t>());
+				}
 			// The channels that record next's audio play after it, as its output and sends do, and so do the returns
 			// that play further outputs of its instrument (#73).
 			for (const Json& recording : *channels)
@@ -1593,6 +1656,7 @@ namespace gnubase::ui
 										channel->value("stripSideChain", Json()) ||
 									before.value("instrumentSideChainEnabled", Json()) !=
 										channel->value("instrumentSideChainEnabled", Json()) ||
+									stripSideChains(before) != stripSideChains(*channel) ||
 									before.value("format", Json()) != channel->value("format", Json());
 								const uint64_t id = channel->at("id").get<uint64_t>();
 								channels.insert(id);
@@ -3079,6 +3143,10 @@ namespace gnubase::ui
 			unfilled->second.erase(id);
 			if (Rml::Element* header = section->QuerySelector(".mixer-strip-header"))
 				m_insertRack->setStripPresets(*header, channel.id); // pp. 488-489
+			if (Rml::Element* header = section->QuerySelector(".mixer-eq-header"))
+				m_insertRack->setEqPresets(*header, channel.id);             // p. 481
+			if (Rml::Element* display = section->QuerySelector("eqdisplay")) // Invert EQ Settings (p. 480)
+				m_insertRack->setEqPresets(*display, channel.id);
 			// Value controls suppress inherited context menus; each send control uses its slot's menu explicitly.
 			const char* menu = nullptr;
 			if (id == "sends")
@@ -3357,7 +3425,7 @@ namespace gnubase::ui
 			// The strip modules' gain reductions as their bars' left edges, which the track crops: a width would have
 			// RmlUi lay out the window for every new one (#3177). None for a module that is off.
 			const engine::ReductionReading reductions = m_meterReader.reductions(id);
-			std::array<float, engine::StripModuleCount>& bars = m_reductions[id];
+			std::array<float, engine::g_stripModuleCount>& bars = m_reductions[id];
 			for (size_t module = 0; module < bars.size(); ++module)
 			{
 				float& bar = bars.at(module);
@@ -3368,6 +3436,8 @@ namespace gnubase::ui
 					: 0.0F;
 				values.push_back(widgets::format((bar / g_fullReduction * 100.0F) - 100.0F, 1) + "%");
 			}
+			const std::optional<float>& gate = reductions.at(engine::GateStateReading);
+			values.emplace_back(gate ? g_gateStates.at(static_cast<size_t>(*gate)) : "");
 			shown.push_back(std::move(values));
 		}
 		return shown;
@@ -3417,6 +3487,9 @@ namespace gnubase::ui
 				if (Rml::Element* bar = strip->second->QuerySelector(
 						std::string(".mixer-reduction[module=") + g_modules.at(module) + "] .mixer-reduction-bar"))
 					bar->SetProperty("left", values[tail + 2 + module]);
+			if (Rml::Element* gate = strip->second->QuerySelector(".strip-gate-state"))
+				for (const char* state : g_gateStates)
+					gate->SetClass(state, values.back() == state);
 		}
 	}
 

@@ -362,7 +362,7 @@ namespace gnubase::ui
 			return nullptr;
 		}
 
-		// Whether an item can be inserted into the project or dragged out of the rack (p. 769).
+		// Whether an item can be inserted into the project (p. 769).
 		bool insertable(const MediaItem& item)
 		{
 			switch (item.kind)
@@ -374,6 +374,16 @@ namespace gnubase::ui
 			default:
 				return true;
 			}
+		}
+
+		// Whether an item can be dragged out of the rack: also the presets of a channel's strip and equalizer, which go
+		// onto those sections of the inspector and the mixers (p. 803).
+		bool draggable(const MediaItem& item)
+		{
+			return insertable(item) ||
+				(item.kind == MediaItem::Kind::File &&
+					(item.type == "strippreset" ||
+						text::asciiLower(std::filesystem::u8path(item.id).extension().u8string()) == ".eqpreset"));
 		}
 
 		// Whether a file is a loop of slices (.rx2, .rex, .rcy): it plays at its own tempo, so the previewer's
@@ -882,7 +892,7 @@ namespace gnubase::ui
 				}
 			}
 			m_dragged.erase(std::remove_if(m_dragged.begin(), m_dragged.end(),
-								[](const MediaItem& item) { return !insertable(item); }),
+								[](const MediaItem& item) { return !draggable(item); }),
 				m_dragged.end());
 		}
 		else if (event == Rml::EventId::Dragstart)
@@ -2026,7 +2036,7 @@ namespace gnubase::ui
 		{
 			const MediaItem& item = m_items[i];
 			rml += R"(<listitem value=")" + std::to_string(i) + R"(" class="media-item )" + className(item) +
-				(item.scanned ? " scanned" : "") + (insertable(item) ? "" : " not-insertable") +
+				(item.scanned ? " scanned" : "") + (draggable(item) ? "" : " not-draggable") +
 				R"(" data-i18n-user=""><span class="name">)" + encode(rowName(item)) + "</span>";
 			if (!listsFiles())
 			{
