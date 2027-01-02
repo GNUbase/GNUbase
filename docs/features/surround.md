@@ -199,7 +199,10 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   movement down, Ctrl/Cmd restricts it to the horizontal, Ctrl/Cmd+Shift to the vertical, Alt/Opt to the diagonal from
   bottom left to top right, and Alt/Opt+Shift to the other; the restriction applies to the press too and to the
   source's previous position. The `restriction` attribute, which the panner window's buttons set, does the same
-  without a key. Ctrl/Cmd+Alt/Opt+Shift drags the source from its current position wherever the mouse is (Jump to
+  without a key. A press nearer to one of a stereo source's side handles than to its position moves that side alone
+  (p. 823) in the top view: the other side stays where it is, and the center, the Signal Width and the Rotate Signal
+  follow from the two points, as one undo step. The rear view has one height for both sides, so a side moves there
+  with the source. Ctrl/Cmd+Alt/Opt+Shift drags the source from its current position wherever the mouse is (Jump to
   Positioning Handle). In `overview` mode the view zooms out and shows handles outside the room with a line to where
   they play on its wall, and a mark for each side that plays elsewhere. The panner window's Orbit Center puts the
   source at the angle its knob shows around the room's center and, for a stereo source, turns its sides with it;
@@ -237,9 +240,19 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   Signal Width and Rotate Signal on a mono channel, Bottom-Top Pan and Height Divergence without top speakers, LFE Level
   without LFE, Source Size on a speaker destination, and Center Distribution, the divergences and LFE Level in
   Ambisonics (pp. 816-818); the extended display hides Bottom-Top Pan and Height Divergence along with the rear view
-  (pp. 815, 818-820). The window keeps only its channel and destination, fills the views and the knobs when the project
+  (pp. 815, 818-820). The movement restriction's buttons light the one whose modifier key is held (p. 824): Ctrl/Cmd
+  lights Horizontal, with Shift Vertical, Alt/Opt Diagonal and with Shift the other diagonal, and Shift alone scales
+  the movement down without a button of its own, so the chosen restriction's button stays lit. The window keeps only
+  its channel and destination, fills the views and the knobs when the project
   was read or changed or the channel's output changes, and follows the automation's pan and surround values as the
   mixer's miniatures do.
+- **Mute, Solo, Read, Write and the level meters** (p. 821). Above the panner window's views, whatever the window shows:
+  Mute and Solo send `channel.set`'s `mute` and `solo` of the channel the window belongs to, and Read and Write are that
+  channel's track's — R switches every lane of the track's reading in one undo step as its track list's R does, W its
+  write enable, which punches a running pass out (pp. 871-872). R is disabled while the track has no lane, and W on a
+  channel without a track. A level meter per channel of the channel's format shows the level it plays at, on the
+  channel meters' scale, falling back by `meter.fallback`, through the UI's one meter reader
+  ([metering.md](metering.md)); none shows while the channel has no surround panner, as the buttons don't.
 - **Send panners** (pp. 556, 831). A send or cue send whose destination gives it the surround panner has a miniature of
   the room from the top in its row (`panner.send-panner-view`): the send's in the Sends section while Panning is on, the
   cue send's in the Cue Sends section. `Mixer::showSendPanners` makes it when the destination calls for it and removes
@@ -271,16 +284,13 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
 
 ## Not yet
 
-The panner window's Mute and Solo, Read and Write, and the level meters (p. 821); moving a source out of the pan area in
-the views (p. 822; overview mode shows positions outside the room that automation or the engine sets, but a drag stops
-at the walls); lighting the restriction button while its modifier key is held (p. 824); positioning the left and right
-channels of a stereo source independently in the pan area (p. 823, which needs per-side positions in the engine's
-panner, not just width and rotation); signal depth and height, tilting, elevation on/off and the elevation patterns (pp.
-819-820, 828-829); panning surround and 3D channels, and so the Channel Panner submenu's entries for a surround or 3D
-channel on a wider destination (pp. 832-833); the Channel Panner submenu in the inspector's Surround Pan section,
-which the manual names as well (p. 831) and which the mixer has alone yet; the format converter's automation, its
-presets and its use as an insert effect with a format of its own per slot (pp. 831-836), its settings in link groups,
-and its panel for a cue send's converter. In Ambisonics:
+Moving a source out of the pan area in the views (p. 822; overview mode shows positions outside the room that
+automation or the engine sets, but a drag stops at the walls); signal depth and height, tilting, elevation on/off and
+the elevation patterns (pp. 819-820, 828-829); panning surround and 3D channels, and so the Channel Panner submenu's
+entries for a surround or 3D channel on a wider destination (pp. 832-833); the Channel Panner submenu in the
+inspector's Surround Pan section, which the manual names as well (p. 831) and which the mixer has alone yet; the
+format converter's automation, its presets and its use as an insert effect with a format of its own per slot (pp.
+831-836), its settings in link groups, and its panel for a cue send's converter. In Ambisonics:
 field size and distance in the panner (p. 857), binaural decoding from SOFA files and the decoder's other HRTF modes
 (pp. 860-861), the fourth order at 192 kHz, which needs more than one core with MSVC and Clang and which partitioned
 convolution would solve, tracking devices other than the OSC server and the Head Tracking window's Rescan Connected
@@ -346,7 +356,11 @@ the Object Mode's settings (the manual does not exclude it).
   leaves the mixer unscrolled and stops at the floor, and a double click opening the panner's window without moving the
   source, which shows the room, its restriction buttons and the Orbit Center knob, and follows the channel and the
   automation; the drags' movement restrictions, Shift, Jump to Positioning Handle and middle-button height and front
-  drags; the speaker buttons around the room with no overlaps, within the view, with LFE outside and no buttons in
+  drags, and the restriction button that lights while its modifier key is held and the chosen one again when it goes
+  up; the window's Mute and Solo of its channel and its track's Read and Write, one undo step each, disabled where
+  there is no lane to read or no track to write, and a level meter per channel of the format that shows the level the
+  channel plays at; a stereo source's sides dragged one at a time in the top view, with the other side staying where
+  it was and the center, the Signal Width and the Rotate Signal following, in one undo step; the speaker buttons around the room with no overlaps, within the view, with LFE outside and no buttons in
   Ambisonics; the room's and overview's curve points against the handles and marks, the rear view's floor at the bottom,
   a height below the floor shown on it, and a stereo source's position handle, sides and overview marks; the panner
   window's knobs for the pan and each setting, following the engine, with one drag as one undo step, Reset by

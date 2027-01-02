@@ -5505,7 +5505,7 @@ namespace gnubase::app
 				throw std::runtime_error("cannot load the panner window from " + file.u8string());
 			}
 			document->Show();
-			m_pannerPanel = std::make_shared<ui::PannerPanel>(m_binding, m_strings, m_projectReads, *root);
+			m_pannerPanel = std::make_shared<ui::PannerPanel>(m_binding, m_meters, m_strings, m_projectReads, *root);
 		}
 		else if (!m_hidden)
 		{

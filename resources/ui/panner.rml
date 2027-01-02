@@ -30,6 +30,36 @@
 			flex-direction: column;
 		}
 
+		/* The channel's Mute and Solo, Read and Write and its level meters (p. 821), above the views. */
+		.panner-channel
+		{
+			display: flex;
+			flex: none;
+			flex-direction: row;
+			align-items: center;
+			gap: 4dp;
+			padding: 8dp 8dp 0 8dp;
+		}
+
+		.panner-channel .panner-meters
+		{
+			display: flex;
+			flex-direction: row;
+			gap: 2dp;
+			height: 18dp;
+			margin-left: auto;
+		}
+
+		.panner-channel .panner-meters meter
+		{
+			height: 18dp;
+		}
+
+		#panner.no-panner .panner-channel
+		{
+			display: none;
+		}
+
 		.panner-views
 		{
 			flex: 1;
@@ -166,6 +196,13 @@
 			<span id="panner-track" data-i18n-user=""/>
 			<span id="panner-send"/>
 			<span class="panner-linked" data-i18n="panner.linked"/>
+		</div>
+		<div class="panner-channel">
+			<button id="panner-mute" type="toggle" class="toggle text" control="mute" data-i18n="panner.mute" data-i18n-title="panner.muteTip">Mute</button>
+			<button id="panner-solo" type="toggle" class="toggle text" control="solo" data-i18n="panner.solo" data-i18n-title="panner.soloTip">Solo</button>
+			<button id="panner-read" type="toggle" class="toggle" control="read" data-i18n="panner.read" data-i18n-title="panner.readTip">R</button>
+			<button id="panner-write" type="toggle" class="toggle" control="write" data-i18n="panner.write" data-i18n-title="panner.writeTip">W</button>
+			<div class="panner-meters" data-i18n-title="panner.metersTip"/>
 		</div>
 		<div class="panner-views">
 			<panner id="panner-top" class="panner-view"/>

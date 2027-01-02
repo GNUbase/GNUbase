@@ -12,8 +12,10 @@
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
 
+#include <chrono>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -22,6 +24,7 @@
 // the rear, with the speaker buttons around it and the source's handles to drag.
 namespace gnubase::ui
 {
+	class MeterReader;
 	class RmlUi;
 	class StringTable;
 
@@ -130,7 +133,9 @@ namespace gnubase::ui
 		void letGo();
 		// held: the change belongs to a drag, whose gesture the view owns when gesture is 0; else it is a single
 		// action or a control's gesture, which the control owns.
-		void moveTo(double pan, double front, double height, double rotation, int gesture, bool held);
+		void moveTo(
+			double pan, double front, double height, double rotation, double width, int gesture, bool held);
+		void moveSide(double x, double y);
 		void dispatch(int gesture);
 
 		PannerState m_state;
@@ -143,6 +148,8 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_document; // where the middle-button drag listens, while it is out
 		Rml::Vector2<double> m_at;                 // the source's displayed coordinates when the drag started
 		Rml::Vector2<double> m_startMouse;         // the mouse's room coordinates when the drag started
+		int m_side = -1;                // the side handle a drag moves alone: 0 left, 1 right (p. 823)
+		Rml::Vector2<double> m_fixed;   // the other side, where it stays while that drag moves this one
 		double m_hidden = 0.0;   // what a middle-button drag changes: height in the top view, front in the rear view
 		double m_roomLeft = 0.0; // the room's area within the view, in fractions across and down
 		double m_roomRight = 1.0;
@@ -171,15 +178,17 @@ namespace gnubase::ui
 
 	// The panner's window (reference manual pp. 815-820): resources/ui/panner.rml's root, with the room from the top
 	// and from the rear, the movement restriction, overview, orbit, counter shot and radius controls, and the speaker
-	// buttons. The app opens it with a double click on a miniature view (p. 815) and calls show with the channel, and
-	// update with each project read and its loads. It keeps only the channel and its destination, and fills the views
-	// again when the project was read or changed or automation moves the pan or surround. A send's or cue send's panner
+	// buttons. Its restriction buttons light the one whose modifier key is held (p. 824). The app opens it with a
+	// double click on a miniature view (p. 815) and calls show with the channel, and update with each project read and
+	// its loads. It keeps only the channel and its destination, and fills the views again when the project was read
+	// or changed or automation moves the pan or surround. A send's or cue send's panner
 	// has the same window, without the bypass, and named over the views; a linked send's can't be changed. Use it on
 	// the UI thread; the binding and the strings must outlive it.
 	class PannerPanel final : private Rml::EventListener
 	{
 	public:
-		PannerPanel(EngineBinding& binding, const StringTable& strings, ProjectReads& reads, Rml::Element& root);
+		PannerPanel(EngineBinding& binding, MeterReader& meters, const StringTable& strings, ProjectReads& reads,
+			Rml::Element& root);
 		~PannerPanel() override;
 		PannerPanel(const PannerPanel&) = delete;
 		PannerPanel& operator=(const PannerPanel&) = delete;
@@ -195,6 +204,7 @@ namespace gnubase::ui
 	private:
 		void ProcessEvent(Rml::Event& event) override;
 		void takeChannel(const engine::Json& project);
+		void takeChannelControls(const engine::Json& project, const engine::Json& channel);
 		void fill();
 		PannerState stateOf() const;
 		std::string stepKey() const; // what a gesture changes, as EngineBinding::sendStep names it
@@ -205,12 +215,25 @@ namespace gnubase::ui
 		void clickSpeaker(Rml::Element& button, const Rml::Event& event);
 		void toggleObjectZone(const std::string& zone);
 		void setRestriction(const std::string& restriction);
+		void heldKeys(const Rml::Event& event, bool down); // the modifier keys that are down (p. 824)
+		void showRestriction(); // lights the restriction button the keys name, or the chosen one
+		void clickChannel(const Rml::Event& event); // Mute, Solo, Read or Write (p. 821)
+		void showChannel();                         // their state, and the meters of the channel's channels
+		void drawMeters();
+		void setting(const std::string& key, const engine::Json& value);
 
 		EngineBinding& m_binding;
+		MeterReader& m_meterReader;
 		const StringTable& m_strings;
 		ProjectReads& m_reads;
 		std::string m_stepOwner;
 		Rml::ObserverPtr<Rml::Element> m_root;
+		Rml::ObserverPtr<Rml::Element> m_document; // where the modifier keys' downs and ups arrive, for the buttons
+		std::string m_restriction = "none";        // the restriction the buttons chose (p. 823)
+		bool m_shift = false;                      // the modifier keys that are down (p. 824)
+		bool m_ctrl = false;
+		bool m_alt = false;
+		std::optional<Subscription> m_settings; // settings.changed: meter.fallback, which the meters fall back by
 		Subscription m_reset;      // project.reset: the channel may be gone
 		Subscription m_automation; // automation.values: the pan or surround it plays may have moved
 		PannerSource m_source;
@@ -222,6 +245,19 @@ namespace gnubase::ui
 		bool m_objectMode = false;
 		bool m_stale = true;
 		uint64_t m_loads = 0;
+		uint64_t m_trackId = 0;           // the track of the channel, for its Read and Write (p. 821)
+		std::vector<uint64_t> m_lanes;    // the automation lanes of that track
+		bool m_mute = false;              // the channel's Mute and Solo, Read and Write as the last read had them
+		bool m_solo = false;
+		bool m_read = false;
+		bool m_write = false;
+		std::shared_ptr<std::vector<uint64_t>> m_shown; // the channels whose levels the meters show
+		std::optional<Subscription> m_watch;            // the meters' once a frame
+		std::vector<Rml::Element*> m_bars;              // the channel's level meters, one per channel
+		std::vector<float> m_levels;                    // what they showed last, to fall back from
+		std::chrono::steady_clock::time_point m_meterRead;
+		float m_fallback = 20.0; // dB a second, the user setting meter.fallback (p. 1614)
+		uint64_t m_changes = 0;  // what drawMeters changed, for the window's next frame
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 	};
 }

@@ -5,6 +5,7 @@
 #include "engine/document/stripparameters.h"
 #include "ui/canvas.h"
 #include "ui/enginebinding.h"
+#include "ui/meterpanel.h"
 #include "ui/rmlui.h"
 #include "ui/stringtable.h"
 #include "ui/widgetutils.h"
@@ -14,6 +15,7 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Factory.h>
+#include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
@@ -30,7 +32,9 @@ namespace gnubase::ui
 	namespace
 	{
 		constexpr double g_pi = 3.14159265358979323846;
-		constexpr double g_fine = 0.1; // Shift scales the drag to this share of it (p. 823)
+		constexpr double g_fine = 0.1;         // Shift scales the drag to this share of it (p. 823)
+		constexpr float g_silent = 0.001F;     // -60 dB, where the level meters end (p. 821)
+		constexpr double g_grab = 0.15;        // how near a press must be to take a side, in the room's units (p. 823)
 		constexpr std::array<engine::ObjectZone, 4> g_zones = {
 			engine::ObjectZone::Front, engine::ObjectZone::Rear, engine::ObjectZone::Left, engine::ObjectZone::Right};
 
@@ -271,7 +275,7 @@ namespace gnubase::ui
 		if (event.GetParameters().count("pan") != 0)
 			parameters["pan"] = event.GetParameter<double>("pan", 0.0);
 		Json surround = Json::object();
-		for (const char* axis : {"front", "height", "rotation"})
+		for (const char* axis : {"front", "height", "rotation", "width"})
 			if (event.GetParameters().count(axis) != 0)
 				surround[axis] = event.GetParameter<double>(axis, 0.0);
 		if (!surround.empty())
@@ -965,10 +969,10 @@ namespace gnubase::ui
 	void PannerView::place(double x, double y)
 	{
 		if (rearView(*this))
-			moveTo(
-				x, m_state.settings.front, heightOf(*this, y, m_state.destination), m_state.settings.rotation, 0, true);
+			moveTo(x, m_state.settings.front, heightOf(*this, y, m_state.destination), m_state.settings.rotation,
+				m_state.settings.width, 0, true);
 		else
-			moveTo(x, y, m_state.settings.height, m_state.settings.rotation, 0, true);
+			moveTo(x, y, m_state.settings.height, m_state.settings.rotation, m_state.settings.width, 0, true);
 	}
 
 	void PannerView::press(Rml::Event& event)
@@ -984,6 +988,27 @@ namespace gnubase::ui
 		m_relative = m_button == 2;
 		m_jump = false;
 		m_dragging = true;
+		// A side of a stereo source moves on its own (p. 823): a press nearer to one of its handles than to its
+		// position takes that side, and the other side stays where it is. The center, the width and the rotation then
+		// follow from the two. The rear view has one height for both sides, so a side moves in the top view.
+		m_side = -1;
+		if (m_state.stereo && !rearView(*this))
+		{
+			const double toPosition = std::hypot(m_state.pan - at.x, m_state.settings.front - at.y);
+			double nearest = g_grab; // how near the press must be, in the room's units
+			for (int side = 0; side < 2; ++side)
+			{
+				const engine::RoomPosition where = engine::sourcePosition(2, side, m_state.pan, m_state.settings);
+				const double distance = std::hypot(where.x - at.x, where.y - at.y);
+				if (distance > nearest || distance >= toPosition)
+					continue;
+				nearest = distance;
+				m_side = side;
+				const engine::RoomPosition other = engine::sourcePosition(2, 1 - side, m_state.pan, m_state.settings);
+				m_fixed = {other.x, other.y};
+				m_relative = false;
+			}
+		}
 		const bool rear = rearView(*this);
 		m_at = viewPosition();
 		m_hidden = rear ? m_state.settings.front : effectiveHeight(m_state.settings.height, m_state.destination);
@@ -995,7 +1020,7 @@ namespace gnubase::ui
 			return;
 		}
 		const auto held = [&event](const char* key) { return event.GetParameter(key, false); };
-		if ((held("ctrl_key") || held("meta_key")) && held("alt_key") && held("shift_key"))
+		if (m_side < 0 && (held("ctrl_key") || held("meta_key")) && held("alt_key") && held("shift_key"))
 		{
 			// Jump to Positioning Handle (p. 823): the drag moves the source from where it is, wherever the mouse is.
 			m_jump = true;
@@ -1003,8 +1028,9 @@ namespace gnubase::ui
 			return;
 		}
 		// A click places the source there (p. 823), with the restriction applied from where it was. In the miniature
-		// views the first Drag starts moving instead, so that a double click opening the window leaves the source.
-		if (miniature(*this))
+		// views the first Drag starts moving instead, so that a double click opening the window leaves the source, and a
+		// press on a side moves that side with the drag.
+		if (miniature(*this) || m_side >= 0)
 			return;
 		double x = at.x;
 		double y = at.y;
@@ -1024,19 +1050,45 @@ namespace gnubase::ui
 			const double changed = m_hidden + ((at.y - m_startMouse.y) * fine);
 			if (rearView(*this))
 			{
-				moveTo(m_state.pan, std::clamp(changed, -1.0, 1.0), m_state.settings.height, rotation, 0, true);
+				moveTo(m_state.pan, std::clamp(changed, -1.0, 1.0), m_state.settings.height, rotation,
+					m_state.settings.width, 0, true);
 			}
 			else
 			{
 				const double floor = ambisonics(m_state.destination) ? -1.0 : 0.0;
-				moveTo(m_state.pan, m_state.settings.front, std::clamp(changed, floor, 1.0), rotation, 0, true);
+				moveTo(m_state.pan, m_state.settings.front, std::clamp(changed, floor, 1.0), rotation,
+					m_state.settings.width, 0, true);
 			}
 			return;
 		}
 		double x = m_relative ? m_at.x + (at.x - m_startMouse.x) : at.x;
 		double y = m_relative ? m_at.y + (at.y - m_startMouse.y) : at.y;
 		restrict(x, y, event, m_jump);
+		if (m_side >= 0)
+		{
+			moveSide(x, y);
+			return;
+		}
 		place(x, y);
+	}
+
+	// One side of a stereo source goes to (x, y) in the room and the other stays, so that the two give the center, the
+	// Signal Width and the Rotate Signal (p. 823): the width is half the distance between them, as far apart as the
+	// room allows, and the rotation is the angle of the line from the left side to the right one.
+	void PannerView::moveSide(double x, double y)
+	{
+		if (m_side < 0)
+			return;
+		const Rml::Vector2<double> left = m_side == 0 ? Rml::Vector2<double>{x, y} : m_fixed;
+		const Rml::Vector2<double> right = m_side == 1 ? Rml::Vector2<double>{x, y} : m_fixed;
+		const double pan = std::clamp((left.x + right.x) / 2.0, -1.0, 1.0);
+		const double front = std::clamp((left.y + right.y) / 2.0, -1.0, 1.0);
+		const double dx = right.x - left.x;
+		const double dy = right.y - left.y;
+		const double half = std::min(std::hypot(dx, dy) / 2.0, 1.0);
+		const double width = half * 100.0;
+		const double rotation = half > 0.0 ? normalizedDegrees(std::atan2(-dy, dx) * 180.0 / g_pi) : m_state.settings.rotation;
+		moveTo(pan, front, m_state.settings.height, rotation, width, 0, true);
 	}
 
 	void PannerView::letGo()
@@ -1045,18 +1097,20 @@ namespace gnubase::ui
 		m_dragging = false;
 		m_relative = false;
 		m_jump = false;
+		m_side = -1;
 		m_changed.clear();
 		m_externalGesture = 0;
 		if (const int gesture = std::exchange(m_gesture, 0); gesture != 0)
 			EngineBinding::gestureEnded(gesture);
 	}
 
-	void PannerView::moveTo(double pan, double front, double height, double rotation, int gesture, bool held)
+	void PannerView::moveTo(
+		double pan, double front, double height, double rotation, double width, int gesture, bool held)
 	{
 		if (m_state.linked) // also when it was linked in the middle of a drag
 			return;
 		if (pan == m_state.pan && front == m_state.settings.front && height == m_state.settings.height &&
-			rotation == m_state.settings.rotation)
+			rotation == m_state.settings.rotation && width == m_state.settings.width)
 			return;
 		int sent = gesture;
 		if (held)
@@ -1082,10 +1136,13 @@ namespace gnubase::ui
 			m_changed["height"] = height;
 		if (rotation != m_state.settings.rotation)
 			m_changed["rotation"] = rotation;
+		if (width != m_state.settings.width)
+			m_changed["width"] = width;
 		m_state.pan = pan;
 		m_state.settings.front = front;
 		m_state.settings.height = height;
 		m_state.settings.rotation = rotation;
+		m_state.settings.width = width;
 		layout();
 		dispatch(sent);
 	}
@@ -1120,7 +1177,7 @@ namespace gnubase::ui
 		const double front = std::clamp(radius * cosine / extent, -1.0, 1.0);
 		const double rotation =
 			m_state.stereo ? normalizedDegrees(m_state.settings.rotation + delta) : m_state.settings.rotation;
-		moveTo(pan, front, m_state.settings.height, rotation, gesture, false);
+		moveTo(pan, front, m_state.settings.height, rotation, m_state.settings.width, gesture, false);
 	}
 
 	void PannerView::counterShot()
@@ -1130,7 +1187,7 @@ namespace gnubase::ui
 		{
 			if (m_state.stereo) // at the center there is no position to turn, only the sides
 				moveTo(m_state.pan, m_state.settings.front, m_state.settings.height,
-					normalizedDegrees(m_state.settings.rotation + 180.0), 0, false);
+					normalizedDegrees(m_state.settings.rotation + 180.0), m_state.settings.width, 0, false);
 			return;
 		}
 		orbit(angle() + 180.0);
@@ -1147,12 +1204,13 @@ namespace gnubase::ui
 			return;
 		const double pan = std::clamp(distance * sine / extent, -1.0, 1.0);
 		const double front = std::clamp(distance * cosine / extent, -1.0, 1.0);
-		moveTo(pan, front, m_state.settings.height, m_state.settings.rotation, gesture, false);
+		moveTo(pan, front, m_state.settings.height, m_state.settings.rotation, m_state.settings.width, gesture, false);
 	}
 
-	PannerPanel::PannerPanel(
-		EngineBinding& binding, const StringTable& strings, ProjectReads& reads, Rml::Element& root)
-		: m_binding(binding), m_strings(strings), m_reads(reads), m_stepOwner(binding.stepOwner("panner")),
+	PannerPanel::PannerPanel(EngineBinding& binding, MeterReader& meters, const StringTable& strings, ProjectReads& reads,
+		Rml::Element& root)
+		: m_binding(binding), m_meterReader(meters), m_strings(strings), m_reads(reads),
+		  m_stepOwner(binding.stepOwner("panner")),
 		  m_root(root.GetObserverPtr()), m_reset(binding.on("project.reset",
 											 [this](const engine::Event&)
 											 {
@@ -1175,12 +1233,36 @@ namespace gnubase::ui
 	{
 		for (const Rml::EventId id : {Rml::EventId::Click, Rml::EventId::Change})
 			root.AddEventListener(id, this, true);
+		// The restriction buttons light while their modifier key is held (p. 824), also when nothing in the window has
+		// the focus: the keys arrive at the document.
+		if (Rml::ElementDocument* document = root.GetOwnerDocument())
+		{
+			m_document = document->GetObserverPtr();
+			for (const Rml::EventId id : {Rml::EventId::Keydown, Rml::EventId::Keyup, Rml::EventId::Mousemove})
+				document->AddEventListener(id, this, true);
+		}
+		m_settings = binding.on("settings.changed",
+			[this](const engine::Event& event)
+			{
+				for (const auto& [key, value] : event.data.at("values").items())
+					setting(key, value);
+			});
+		m_binding.send(
+			"settings.get", {{"key", "meter.fallback"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok())
+					setting(result.value.at("key").get<std::string>(), result.value.at("value"));
+			});
 		setRestriction("none");
 	}
 
 	PannerPanel::~PannerPanel()
 	{
 		*m_alive = false;
+		if (m_document)
+			for (const Rml::EventId id : {Rml::EventId::Keydown, Rml::EventId::Keyup, Rml::EventId::Mousemove})
+				m_document->RemoveEventListener(id, this, true);
 		if (m_root)
 			for (const Rml::EventId id : {Rml::EventId::Click, Rml::EventId::Change})
 				m_root->RemoveEventListener(id, this, true);
@@ -1218,6 +1300,8 @@ namespace gnubase::ui
 		m_hasPanner = false;
 		m_channelSurround = false;
 		m_objectMode = false;
+		m_trackId = 0;
+		m_lanes.clear();
 		if (m_source.channel == 0)
 			return;
 		if (const auto channels = project.find("channels"); channels != project.end() && channels->is_array())
@@ -1226,6 +1310,7 @@ namespace gnubase::ui
 				{
 					m_channelData = each;
 					m_channelSurround = pannerOf(project, each) == engine::Panner::Surround;
+					takeChannelControls(project, each);
 					if (m_source.own())
 					{
 						m_destination = destinationFormatOf(project, each);
@@ -1244,6 +1329,29 @@ namespace gnubase::ui
 							m_track = track.at("name").get<std::string>();
 					return;
 				}
+	}
+
+	// The channel's Mute and Solo, and its track's Read and Write (p. 821): every lane of the track reads, or not,
+	// and the track's write enable.
+	void PannerPanel::takeChannelControls(const engine::Json& project, const engine::Json& channel)
+	{
+		m_mute = channel.value("mute", false);
+		m_solo = channel.value("solo", false);
+		m_trackId = channel.value("track", uint64_t{0});
+		m_write = false;
+		for (const engine::Json& track : project.value("tracks", engine::Json::array()))
+			if (track.value("id", uint64_t{0}) == m_trackId)
+				m_write = track.value("writeAutomation", false);
+		m_read = true;
+		m_lanes.clear();
+		for (const engine::Json& lane : project.value("automation", engine::Json::array()))
+			if (lane.value("track", uint64_t{0}) == m_trackId)
+			{
+				m_lanes.push_back(lane.at("id").get<uint64_t>());
+				m_read = m_read && lane.value("read", false);
+			}
+		if (m_lanes.empty())
+			m_read = false;
 	}
 
 	std::string PannerPanel::stepKey() const
@@ -1385,10 +1493,37 @@ namespace gnubase::ui
 		// The Rear View pan area comes with the extended display (p. 819).
 		if (const Rml::Element* extended = root.QuerySelector("[control=extended]"))
 			root.SetClass("extended", extended->IsClassSet("checked"));
+		showChannel();
 	}
 
 	void PannerPanel::ProcessEvent(Rml::Event& event)
 	{
+		if (event.GetId() == Rml::EventId::Keydown)
+		{
+			heldKeys(event, true);
+			return;
+		}
+		if (event.GetId() == Rml::EventId::Keyup)
+		{
+			heldKeys(event, false);
+			return;
+		}
+		if (event.GetId() == Rml::EventId::Mousemove)
+		{
+			// The keys the mouse carries say which are down, so that a light left on by a window that lost the
+			// keyboard goes out at the next move over it (p. 824).
+			const bool shift = event.GetParameter("shift_key", false);
+			const bool ctrl = event.GetParameter("ctrl_key", false) || event.GetParameter("meta_key", false);
+			const bool alt = event.GetParameter("alt_key", false);
+			if (shift != m_shift || ctrl != m_ctrl || alt != m_alt)
+			{
+				m_shift = shift;
+				m_ctrl = ctrl;
+				m_alt = alt;
+				showRestriction();
+			}
+			return;
+		}
 		Rml::Element* target = event.GetTargetElement();
 		if (target == nullptr || !m_root || !m_root->Contains(target))
 			return;
@@ -1447,7 +1582,11 @@ namespace gnubase::ui
 		case Rml::EventId::Click:
 			if (target->HasAttribute("disabled")) // a linked send's
 				break;
-			if (target->HasAttribute("speaker") && target->IsClassSet("panner-speaker"))
+			if (target->HasAttribute("control"))
+			{
+				clickChannel(event);
+			}
+			else if (target->HasAttribute("speaker") && target->IsClassSet("panner-speaker"))
 			{
 				clickSpeaker(*target, event);
 			}
@@ -1472,6 +1611,7 @@ namespace gnubase::ui
 	{
 		if (!m_root)
 			return;
+		m_restriction = restriction;
 		for (const char* id : {"panner-top", "panner-rear"})
 			if (Rml::Element* view = m_root->QuerySelector(std::string("#") + id))
 			{
@@ -1480,11 +1620,74 @@ namespace gnubase::ui
 				else
 					view->SetAttribute("restriction", restriction);
 			}
+		showRestriction();
+	}
+
+	// The restriction the modifier keys that are down name (p. 824): Ctrl/Cmd the horizontal one, with Shift the
+	// vertical, Alt/Opt the diagonal from bottom left to top right and with Shift the other one. Shift alone scales the
+	// movement down, which no button names, and no key held names none.
+	namespace
+	{
+		std::string restrictionOfKeys(bool shift, bool ctrl, bool alt)
+		{
+			if (ctrl)
+				return shift ? "vertical" : "horizontal";
+			if (alt)
+				return shift ? "antidiagonal" : "diagonal";
+			return std::string();
+		}
+	}
+
+	void PannerPanel::heldKeys(const Rml::Event& event, bool down)
+	{
+		bool shift = m_shift;
+		bool ctrl = m_ctrl;
+		bool alt = m_alt;
+		switch (event.GetParameter<int>("key_identifier", 0))
+		{
+		case Rml::Input::KI_LSHIFT:
+		case Rml::Input::KI_RSHIFT:
+			shift = down;
+			break;
+		case Rml::Input::KI_LCONTROL:
+		case Rml::Input::KI_RCONTROL:
+		case Rml::Input::KI_LMETA:
+		case Rml::Input::KI_RMETA:
+			ctrl = down;
+			break;
+		case Rml::Input::KI_LMENU:
+		case Rml::Input::KI_RMENU:
+			alt = down;
+			break;
+		default:
+			return;
+		}
+		// A key pressed with the others down, as Ctrl+Shift, holds them too.
+		if (down)
+		{
+			shift = shift || event.GetParameter("shift_key", false);
+			ctrl = ctrl || event.GetParameter("ctrl_key", false) || event.GetParameter("meta_key", false);
+			alt = alt || event.GetParameter("alt_key", false);
+		}
+		if (shift == m_shift && ctrl == m_ctrl && alt == m_alt)
+			return;
+		m_shift = shift;
+		m_ctrl = ctrl;
+		m_alt = alt;
+		showRestriction();
+	}
+
+	void PannerPanel::showRestriction()
+	{
+		if (!m_root)
+			return;
+		const std::string held = restrictionOfKeys(m_shift, m_ctrl, m_alt);
+		const std::string lit = held.empty() ? m_restriction : held;
 		Rml::ElementList buttons;
 		m_root->QuerySelectorAll(buttons, "[restriction]");
 		for (Rml::Element* button : buttons)
 		{
-			if (attribute(*button, "restriction") == restriction)
+			if (attribute(*button, "restriction") == lit)
 				button->SetAttribute("checked", "");
 			else
 				button->RemoveAttribute("checked");
@@ -1620,6 +1823,157 @@ namespace gnubase::ui
 		const bool alt = event.GetParameter("alt_key", false);
 		Json speakers = speakerClickStates(*states, name, m_destination, ctrl, shift, alt);
 		m_binding.send("channel.set", pannerParameters(m_source, {{"speakerStates", std::move(speakers)}}));
+	}
+
+	// Mute and Solo of the channel whose panner the window shows, and its track's Read and Write (p. 821), which are
+	// the channel's own whatever the panner is a send's of.
+	void PannerPanel::clickChannel(const Rml::Event& event)
+	{
+		Rml::Element* button = event.GetTargetElement();
+		if (m_source.channel == 0 || m_channelData.is_null() || button == nullptr || !button->HasAttribute("control"))
+			return;
+		const std::string control = attribute(*button, "control");
+		if (control == "mute" || control == "solo")
+		{
+			// The button shows the change at once, so that the next click of a run builds on the one before it also
+			// before the engine answered; the project read that follows corrects it.
+			bool& shown = control == "mute" ? m_mute : m_solo;
+			shown = !shown;
+			showChannel();
+			m_binding.send("channel.set", {{"channel", m_source.channel}, {control, shown}});
+			return;
+		}
+		if (control == "read")
+		{
+			// Every lane of the track reads, or none does, as its track list's R (p. 872).
+			m_read = !m_read;
+			showChannel();
+			Json commands = Json::array();
+			for (const uint64_t lane : m_lanes)
+				commands.push_back(
+					{{"command", "automationLane.set"}, {"parameters", {{"lane", lane}, {"read", m_read}}}});
+			if (!commands.empty())
+				m_binding.send("history.transaction",
+					{{"description", m_strings.text("undo.readAutomation")}, {"commands", std::move(commands)}});
+			return;
+		}
+		if (control == "write" && m_trackId != 0)
+		{
+			if (button->IsClassSet("writing")) // a click while it writes punches the pass out (p. 872)
+			{
+				m_binding.send("automation.punchOut", {{"track", m_trackId}});
+				return;
+			}
+			m_write = !m_write;
+			showChannel();
+			m_binding.send("track.set", {{"track", m_trackId}, {"writeAutomation", m_write}});
+		}
+	}
+
+	// The state of Mute and Solo and of Read and Write, and the channel's level meters: one per channel of its format
+	// (p. 821).
+	void PannerPanel::showChannel()
+	{
+		if (!m_root)
+			return;
+		const auto stateOf = [this](const std::string& control)
+		{
+			if (control == "mute")
+				return m_mute;
+			if (control == "solo")
+				return m_solo;
+			if (control == "read")
+				return m_read;
+			return m_write;
+		};
+		for (const char* control : {"mute", "solo", "read", "write"})
+		{
+			Rml::Element* button = m_root->QuerySelector(std::string("[control=") + control + "]");
+			if (button == nullptr)
+				continue;
+			setFlag(*button, "checked", stateOf(control));
+			// A track without lanes has nothing to read, and a channel without a track nothing to write.
+			if (std::string(control) == "read" || std::string(control) == "write")
+				setFlag(*button, "disabled",
+					(std::string(control) == "read" && m_lanes.empty()) || (std::string(control) == "write" && m_trackId == 0));
+		}
+		Rml::Element* box = m_root->QuerySelector(".panner-meters");
+		if (box == nullptr)
+			return;
+		const int channels = std::min(m_channelData.value("channels", 1), 2);
+		if (static_cast<int>(m_bars.size()) != channels)
+		{
+			const MeterScale scale = meterScale("digital3");
+			std::string rml;
+			for (int channel = 0; channel < channels; ++channel)
+				rml += "<meter min=\"" + widgets::format(scale.min) + "\" max=\"" + widgets::format(scale.max) +
+					"\" value=\"" + meterValue(0.0F) + "\"/>";
+			box->SetInnerRML(rml);
+			m_bars.clear();
+			m_levels.assign(static_cast<size_t>(channels), 0.0F);
+			for (int channel = 0; channel < channels; ++channel)
+				m_bars.push_back(box->GetChild(static_cast<size_t>(channel)));
+		}
+		// The meters read once a frame while the window shows them, so that the reader reads before this does. Only a
+		// channel with the panner shows them.
+		if (!m_hasPanner || m_bars.empty())
+		{
+			m_watch.reset();
+			m_shown.reset();
+			return;
+		}
+		if (!m_watch)
+		{
+			m_shown = m_meterReader.show();
+			m_watch = m_binding.watch<uint64_t>(
+				m_root.get(),
+				[this]
+				{
+					drawMeters();
+					return m_changes;
+				},
+				[](uint64_t) {});
+		}
+		else if (m_shown)
+		{
+			m_shown->assign({m_source.channel});
+		}
+	}
+
+	void PannerPanel::drawMeters()
+	{
+		if (m_bars.empty() || m_source.channel == 0)
+			return;
+		const auto now = std::chrono::steady_clock::now();
+		const auto fall =
+			static_cast<float>(std::pow(10.0, -m_fallback * std::chrono::duration<double>(now - m_meterRead).count() / 20.0));
+		m_meterRead = now;
+		const engine::LevelReading* level = m_meterReader.level(m_source.channel);
+		for (size_t bar = 0; bar < m_bars.size() && bar < m_levels.size(); ++bar)
+		{
+			float peak = 0.0F;
+			if (level != nullptr)
+			{
+				const auto index = static_cast<size_t>(level->channels) == m_bars.size() ? bar : 0;
+				peak = index < static_cast<size_t>(level->channels) ? level->peak[index] : 0.0F;
+			}
+			float& shown = m_levels[bar];
+			shown = std::max(peak, shown * fall);
+			if (shown < g_silent)
+				shown = peak;
+			const std::string value = meterValue(shown);
+			Rml::Element* meter = m_bars[bar];
+			if (meter == nullptr || meter->GetAttribute<Rml::String>("value", "") == value)
+				continue;
+			meter->SetAttribute("value", value);
+			++m_changes;
+		}
+	}
+
+	void PannerPanel::setting(const std::string& key, const engine::Json& value)
+	{
+		if (key == "meter.fallback")
+			m_fallback = static_cast<float>(value.get<double>());
 	}
 
 	Rml::Element* pannerViewAt(Rml::Element& target)

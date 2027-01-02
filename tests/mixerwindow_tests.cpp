@@ -2215,6 +2215,222 @@ TEST_CASE("the panner's miniature in a strip and the panner's window", "[ui]")
 		}));
 }
 
+TEST_CASE("the panner window lights the restriction button whose key is held", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.appUi().showProject();
+	const Json added = app.call("track.add", {{"type", "audio"}, {"name", "Pad"}, {"format", "stereo"}});
+	const uint64_t channel = added.at("channel").at("id").get<uint64_t>();
+	const uint64_t room = app.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("bus")
+							  .at("id")
+							  .get<uint64_t>();
+	app.call("channel.set", {{"channel", channel}, {"output", room}});
+	REQUIRE(app.appUi().openPanner(channel) != nullptr);
+	const Window window = app.shell().windows().back()->id();
+	REQUIRE(app.waitUntil([&] { return speakersShown(app, window, 6); }));
+	const auto lit = [&](const char* restriction)
+	{
+		const Json found = elements(app, window, std::string(".panner-restriction[restriction=") + restriction + "]");
+		return found.size() == 1 && found.at(0).at("attributes").contains("checked");
+	};
+	// The keys held are the ones the mouse carries, so a hover with a modifier shows the restriction it makes (p. 824).
+	// The moves differ in a few pixels, since the view tells the shell only of moves that go somewhere.
+	const Json box = element(app, window, "#panner-top").at("box");
+	int moves = 0;
+	const auto hover = [&](const std::vector<std::string>& modifiers)
+	{
+		++moves;
+		app.ui().move(window,
+			{"", 0,
+				ui::Point{box.at("x").get<int>() + (box.at("width").get<int>() / 2) + moves,
+					box.at("y").get<int>() + (box.at("height").get<int>() / 2)}},
+			modifiers);
+	};
+	// Standard is the restriction until one is chosen.
+	hover({});
+	REQUIRE(app.waitUntil([&] { return lit("none"); }));
+	CHECK(!lit("horizontal"));
+	// Ctrl/Cmd lights the horizontal restriction, with Shift the vertical one, and the chosen one goes out meanwhile.
+	hover({"ctrl"});
+	REQUIRE(app.waitUntil([&] { return lit("horizontal"); }));
+	CHECK(!lit("none"));
+	hover({"ctrl", "shift"});
+	REQUIRE(app.waitUntil([&] { return lit("vertical"); }));
+	hover({});
+	REQUIRE(app.waitUntil([&] { return lit("none"); }));
+	// Alt/Opt lights the diagonal, with Shift the other one.
+	hover({"alt"});
+	REQUIRE(app.waitUntil([&] { return lit("diagonal"); }));
+	hover({"alt", "shift"});
+	REQUIRE(app.waitUntil([&] { return lit("antidiagonal"); }));
+	hover({});
+	REQUIRE(app.waitUntil([&] { return lit("none"); }));
+	// Shift alone scales the movement down, which no button names: none lights, and the chosen one stays.
+	hover({"shift"});
+	REQUIRE(app.waitUntil([&] { return lit("none"); }));
+	hover({});
+	// A chosen restriction is lit again once the key is let go, and the views keep it.
+	click(app, window, ".panner-restriction[restriction=diagonal]");
+	REQUIRE(app.waitUntil([&] { return lit("diagonal"); }));
+	CHECK(element(app, window, "#panner-top").at("attributes").value("restriction", std::string()) == "diagonal");
+	hover({"ctrl"});
+	REQUIRE(app.waitUntil([&] { return lit("horizontal"); }));
+	CHECK(!lit("diagonal"));
+	hover({});
+	REQUIRE(app.waitUntil([&] { return lit("diagonal"); }));
+	CHECK(element(app, window, "#panner-top").at("attributes").value("restriction", std::string()) == "diagonal");
+}
+
+TEST_CASE("the panner window mutes, solos, reads and writes its channel and shows its levels", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.appUi().showProject();
+	// A stereo track that plays a tone into a 5.1 room, so that the surround panner shows with a meter per channel.
+	test::Audio audio;
+	audio.channels = 2;
+	for (int frame = 0; frame < 48000; ++frame)
+		for (int channel = 0; channel < 2; ++channel)
+			audio.samples.push_back(channel == 0 ? 0.5F : 0.25F);
+	test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "tone.wav";
+	test::writeWav(file, audio);
+	const uint64_t media = app.call("media.add", {{"path", file.u8string()}}).at("media").at("id").get<uint64_t>();
+	const uint64_t clip = app.call("clip.add", {{"media", media}}).at("clip").at("id").get<uint64_t>();
+	const Json added = app.call("track.add", {{"type", "audio"}, {"name", "Pad"}, {"format", "stereo"}});
+	const uint64_t track = added.at("track").at("id").get<uint64_t>();
+	const uint64_t channel = added.at("channel").at("id").get<uint64_t>();
+	app.call("audioEvent.add",
+		{{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 48000}});
+	const uint64_t room = app.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("bus")
+							  .at("id")
+							  .get<uint64_t>();
+	app.call("channel.set", {{"channel", channel}, {"output", room}});
+	REQUIRE(app.appUi().openPanner(channel) != nullptr);
+	const Window window = app.shell().windows().back()->id();
+	REQUIRE(app.waitUntil([&] { return speakersShown(app, window, 6); }));
+	const auto checked = [&](const char* control)
+	{
+		const Json found = elements(app, window, std::string("#panner [control=") + control + "]");
+		return found.size() == 1 && found.at(0).at("attributes").contains("checked");
+	};
+	const auto disabled = [&](const char* control)
+	{
+		const Json found = elements(app, window, std::string("#panner [control=") + control + "]");
+		return found.size() == 1 && found.at(0).at("attributes").contains("disabled");
+	};
+	// Mute and Solo are the channel's, above the views (p. 821), and one undo step each.
+	const int64_t beforeMute = app.call("history.get").at("position").get<int64_t>();
+	click(app, window, "#panner-mute");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, channel).at("mute") == true && checked("mute"); }));
+	CHECK(app.call("history.get").at("position").get<int64_t>() == beforeMute + 1);
+	click(app, window, "#panner-mute");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, channel).at("mute") == false && !checked("mute"); }));
+	click(app, window, "#panner-solo");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, channel).at("solo") == true && checked("solo"); }));
+	click(app, window, "#panner-solo");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, channel).at("solo") == false && !checked("solo"); }));
+	// Read and Write are its track's: a track without lanes has nothing to read.
+	CHECK(disabled("read"));
+	const uint64_t lane = app.call("automationLane.add", {{"track", track}, {"target", {{"type", "volume"}}}})
+							  .at("lane")
+							  .at("id")
+							  .get<uint64_t>();
+	REQUIRE(app.waitUntil([&] { return !disabled("read"); }));
+	const auto laneRead = [&](uint64_t id)
+	{
+		const Json lanes = app.call("automationLane.list", {{"track", track}});
+		for (const Json& each : lanes.at("lanes"))
+			if (each.at("id") == id)
+				return each.at("read").get<bool>();
+		return false;
+	};
+	REQUIRE(laneRead(lane));
+	click(app, window, "#panner-read");
+	REQUIRE(app.waitUntil([&] { return !laneRead(lane) && !checked("read"); }));
+	click(app, window, "#panner-read");
+	REQUIRE(app.waitUntil([&] { return laneRead(lane) && checked("read"); }));
+	const auto writes = [&](uint64_t id)
+	{
+		const Json project = app.call("project.get");
+		for (const Json& each : project.at("tracks"))
+			if (each.at("id") == id)
+				return each.value("writeAutomation", false);
+		return false;
+	};
+	REQUIRE(!writes(track));
+	click(app, window, "#panner-write");
+	REQUIRE(app.waitUntil([&] { return writes(track) && checked("write"); }));
+	click(app, window, "#panner-write");
+	REQUIRE(app.waitUntil([&] { return !writes(track) && !checked("write"); }));
+	// A meter per channel of the format shows the level the channel plays at (p. 821).
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#panner .panner-meters meter").size() == 2; }));
+	app.call("transport.play");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			app.call("audio.render", {{"frames", 4096}});
+			const Json meters = elements(app, window, "#panner .panner-meters meter");
+			return meters.size() == 2 && meters.at(0).at("attributes").value("value", std::string()) != "-200" &&
+				meters.at(1).at("attributes").value("value", std::string()) != "-200";
+		}));
+	app.call("transport.stop");
+}
+
+TEST_CASE("a stereo source's sides go where a drag puts them, each on its own", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.appUi().showProject();
+	const Json added = app.call("track.add", {{"type", "audio"}, {"name", "Pad"}, {"format", "stereo"}});
+	const uint64_t channel = added.at("channel").at("id").get<uint64_t>();
+	const uint64_t room = app.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("bus")
+							  .at("id")
+							  .get<uint64_t>();
+	app.call("channel.set",
+		{{"channel", channel}, {"output", room}, {"pan", 0.0}, {"surround", {{"front", 0.5}, {"width", 50.0}}}});
+	REQUIRE(app.appUi().openPanner(channel) != nullptr);
+	const Window window = app.shell().windows().back()->id();
+	REQUIRE(app.waitUntil([&] { return speakersShown(app, window, 6); }));
+	const auto centre = [&](const std::string& selector)
+	{
+		const Json box = element(app, window, selector).at("box");
+		return ui::Point{box.at("x").get<int>() + (box.at("width").get<int>() / 2),
+			box.at("y").get<int>() + (box.at("height").get<int>() / 2)};
+	};
+	const auto surround = [&](const char* key)
+	{ return channelJson(app, channel).at("surround").at(key).get<double>(); };
+	const auto history = [&] { return app.call("history.get").at("position").get<int64_t>(); };
+	const ui::Point leftAt = centre("#panner-top .panner-side.left");
+	const ui::Point rightAt = centre("#panner-top .panner-side.right");
+	CHECK(leftAt.x < rightAt.x);
+	// The left side goes further out and the right one stays where it is, so the center moves left and the signal
+	// gets wider (p. 823). One drag is one undo step.
+	const int64_t beforeDrag = history();
+	app.ui().drag(
+		window, {"", 0, leftAt}, {"", 0, ui::Point{leftAt.x - ((rightAt.x - leftAt.x) / 2), leftAt.y}});
+	REQUIRE(app.waitUntil(
+		[&] { return channelJson(app, channel).at("pan").get<double>() < -0.1 && surround("width") > 55.0; }));
+	CHECK(history() == beforeDrag + 1);
+	// The side went straight out, so the line between the sides stays level: the rotation hardly moves, and neither
+	// does the rear-front position at the middle of it.
+	CHECK(surround("rotation") == Approx(0.0).margin(5.0));
+	CHECK(surround("front") == Approx(0.5).margin(0.1));
+	const ui::Point rightAfter = centre("#panner-top .panner-side.right");
+	CHECK(rightAfter.x == Approx(rightAt.x).margin(5));
+	CHECK(rightAfter.y == Approx(rightAt.y).margin(5));
+	// The other side moves on its own as well: the left one stays where the first drag left it.
+	const ui::Point leftBefore = centre("#panner-top .panner-side.left");
+	const double widthBefore = surround("width");
+	app.ui().drag(window,
+		{"", 0, rightAfter}, {"", 0, ui::Point{rightAfter.x - ((rightAfter.x - leftBefore.x) / 3), rightAfter.y}});
+	REQUIRE(app.waitUntil([&] { return surround("width") < widthBefore - 5.0; }));
+	const ui::Point leftAfter = centre("#panner-top .panner-side.left");
+	CHECK(leftAfter.x == Approx(leftBefore.x).margin(5));
+	CHECK(leftAfter.y == Approx(leftBefore.y).margin(5));
+}
+
 TEST_CASE("the panner window's knobs, Reset and Bypass change the panner's settings", "[ui]")
 {
 	test::UiApp app({1200, 900});
