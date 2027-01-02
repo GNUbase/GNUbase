@@ -6917,10 +6917,11 @@ TEST_CASE("linked mixer windows continue one another and share what their fader 
 		[&] { return strips(app, first).size() == stripCount && strips(app, second).size() == stripCount; }));
 	const auto channels = [&](Window window) { return findElement(app, window, ".mixer-channels"); };
 	REQUIRE(app.waitUntil([&] { return channels(first) != nullptr && channels(second) != nullptr; }));
-	for (const Window each : {first, second})
-		app.shell().setBounds(*each, {0, 0, 1024, 560});
-	app.shell().find(*first)->requestRender();
-	app.shell().find(*second)->requestRender();
+	for (const Window& each : {first, second})
+		app.shell().setBounds(each.value_or(0), {0, 0, 1024, 560});
+	for (const Window& each : {first, second})
+		if (ui::Window* found = app.shell().find(each.value_or(0)))
+			found->requestRender();
 	app.shell().step(std::chrono::milliseconds(0));
 	const float width = findElement(app, first, ".mixer-channel")->GetOffsetWidth();
 	REQUIRE(width > 0.0F);
