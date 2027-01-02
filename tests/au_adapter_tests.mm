@@ -35,6 +35,7 @@
 #include <vector>
 
 #import <AppKit/AppKit.h>
+#include <objc/runtime.h>
 
 // An editor's view: it uses the letters X and Z, plain and with Command, and no other key. With Command it takes X as a
 // key equivalent, and Z in keyDown: only, as the views of common plugin frameworks do.
@@ -1218,7 +1219,7 @@ TEST_CASE("an editor's frame tells where it is and of clicks into it on macOS", 
 	}
 }
 
-TEST_CASE("a floating editor's windows on macOS pass on their keys and hide while GNUbase is minimized", "[integration]")
+TEST_CASE("a floating editor's windows on macOS pass on their keys and hide while Kuhbeat is minimized", "[integration]")
 {
 	@autoreleasepool
 	{
@@ -1245,7 +1246,12 @@ TEST_CASE("a floating editor's windows on macOS pass on their keys and hide whil
 		GnubaseTestKeyView* const view = [[GnubaseTestKeyView alloc] initWithFrame:window.contentView.bounds];
 		[window.contentView addSubview:view];
 		REQUIRE([window makeFirstResponder:view]);
+		window.collectionBehavior =
+			NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenPrimary;
 		editor->created();
+		// AppKit allows only one of each kind.
+		CHECK(window.collectionBehavior ==
+			(NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary));
 		editor->beforeShow();
 		[window orderFrontRegardless];
 		editor->shown();
@@ -1288,7 +1294,12 @@ TEST_CASE("a floating editor's windows on macOS pass on their keys and hide whil
 		CHECK(shows(window, false));
 		notice.set(false);
 		CHECK(shows(window, true));
+		// The plugin may keep its window, whose keys go nowhere then.
+		CHECK(window.nextResponder != nil);
 		editor.reset();
+		CHECK(window.nextResponder == nil);
+		[window sendEvent:keyEvent(window, NSEventTypeKeyUp, g_space)];
+		CHECK(listener.keys.empty());
 		[window close];
 		[others close];
 	}
@@ -1352,6 +1363,76 @@ TEST_CASE("an editor hides while GNUbase is minimized on macOS", "[integration]"
 		CHECK(!contentOf(*frame).window.visible);
 		notice.set(false);
 		CHECK(shows(frames, *frame, true));
+	}
+}
+
+TEST_CASE("an editor shows once a window of Kuhbeat's is on the space that shows on macOS", "[integration]")
+{
+	@autoreleasepool
+	{
+		// No application is the active one, which counts as GNUbase.
+		const Method front = class_getInstanceMethod([NSWorkspace class], @selector(frontmostApplication));
+		const IMP none = imp_implementationWithBlock(^NSRunningApplication*(id) { return nil; });
+		const IMP original = method_setImplementation(front, none);
+		const std::shared_ptr<void> restore(nullptr,
+			[&](void*)
+			{
+				method_setImplementation(front, original);
+				imp_removeBlock(none);
+			});
+		const auto process = static_cast<uint32_t>(getpid()); // this test is GNUbase and the host process
+		platform::MinimizedNotice notice(process);
+		pluginhost::EditorFrames frames(true, process, [] {});
+		Listener listener;
+		// Left of every monitor, and not over GNUbase's window.
+		const plugin::EditorArea area{-20000, 100, 300, 200};
+		const auto open = [&]
+		{
+			std::unique_ptr<plugin::remote::EditorFrame> frame =
+				frames.factory()(plugin::WindowApi::Cocoa, "Frame", listener);
+			uint32_t width = 0;
+			uint32_t height = 0;
+			REQUIRE(frame->dock(&area, width, height));
+			frame->show();
+			return frame;
+		};
+		const auto shows = [&frames](const plugin::remote::EditorFrame& frame, bool visible)
+		{
+			return eventually(
+				[&]
+				{
+					frames.pump([] {});
+					return contentOf(frame).window.visible == visible;
+				});
+		};
+		const std::unique_ptr<plugin::remote::EditorFrame> early = open();
+		CHECK(!contentOf(*early).window.visible);
+
+		// GNUbase, which stays the active application, opens a window there.
+		NSWindow* const window = [[NSWindow alloc] initWithContentRect:NSMakeRect(-19000, 100, 200, 100)
+															 styleMask:NSWindowStyleMaskBorderless
+															   backing:NSBackingStoreBuffered
+																 defer:NO];
+		window.releasedWhenClosed = NO;
+		const auto listed = [window]
+		{
+			const std::vector<ShownWindow> windows = shownWindows();
+			return std::any_of(windows.begin(), windows.end(),
+				[number = window.windowNumber](const ShownWindow& each) { return each.number == number; });
+		};
+		[window orderFrontRegardless];
+		REQUIRE(runUntil(listed));
+		const std::unique_ptr<plugin::remote::EditorFrame> late = open();
+		CHECK(contentOf(*late).window.visible);
+		CHECK(!contentOf(*early).window.visible);
+		notice.set(false); // as its window system does for a window that shows or goes
+		CHECK(shows(*early, true));
+
+		[window orderOut:nil];
+		REQUIRE(runUntil([&] { return !listed(); }));
+		notice.set(false);
+		CHECK(shows(*early, false));
+		CHECK(shows(*late, false));
 	}
 }
 

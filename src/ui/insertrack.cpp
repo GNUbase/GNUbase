@@ -1893,8 +1893,9 @@ namespace gnubase::ui
 			if (const Json* slot = channel != nullptr ? slotAt(*channel, m_menuSlot) : nullptr; slot != nullptr)
 			{
 				const uint64_t id = slot->at("id").get<uint64_t>();
-				if (m_openEditors.erase(id) != 0)
-					m_binding.send("plugin.closeEditor", {{"slot", id}}, whenRefused());
+				m_openEditors.erase(id);
+				// Also one that opened before this rack was there. Without an open editor it does nothing.
+				m_binding.send("plugin.closeEditor", {{"slot", id}}, whenRefused());
 				openPanel(id);
 				requestSideChainRouting(*slot);
 			}

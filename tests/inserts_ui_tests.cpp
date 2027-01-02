@@ -1201,15 +1201,26 @@ TEST_CASE("the insert rack's edit button opens and closes a hosted effect's own 
 			std::chrono::seconds(30));
 	};
 
-	// The rack is made after another client opened the editor: the first click closes it all the same.
-	app.call("plugin.openEditor", {{"slot", slotId}});
-	REQUIRE(heard("plugin.editorOpened"));
-	app.shell().step(std::chrono::milliseconds(0)); // the UI has heard it too
-	REQUIRE(app.appUi().openChannelSettings(guitar.track) != nullptr);
-	const Window window = app.appUi().channelSettingsWindow();
 	const std::string first = strip(guitar.channel) + " [section=inserts] .insert[slot=0]";
-	REQUIRE(app.waitUntil(
-		[&] { return elements(app, window, first).size() == 1 && !has(element(app, window, first), "empty"); }));
+	// A rack that is made after another client opened the editor.
+	const auto openRack = [&]
+	{
+		app.call("plugin.openEditor", {{"slot", slotId}});
+		REQUIRE(heard("plugin.editorOpened"));
+		app.shell().step(std::chrono::milliseconds(0)); // the UI has heard it too
+		REQUIRE(app.appUi().openChannelSettings(guitar.track) != nullptr);
+		const Window opened = app.appUi().channelSettingsWindow();
+		REQUIRE(app.waitUntil(
+			[&] { return elements(app, opened, first).size() == 1 && !has(element(app, opened, first), "empty"); }));
+		return opened;
+	};
+	// Switch to Generic Editor closes it all the same, and so does the first click on the edit button.
+	const Window before = openRack();
+	openGenericEditor(app, before, first);
+	REQUIRE(heard("plugin.editorClosed"));
+	app.shell().close(app.appUi().channelSettingsWindow());
+	app.shell().step(std::chrono::milliseconds(0));
+	const Window window = openRack();
 
 	const std::string edit = first + " .insert-edit";
 	click(app, window, edit);
@@ -2720,8 +2731,7 @@ TEST_CASE("the effect's side-chain controls and routing panel are translated in 
 }
 #endif
 
-// The plugin editor's header shows on Windows only (#69): elsewhere no window of GNUbase's is glued to an editor's
-// frame, which only its host process has, so the header and the tests of it are Windows'.
+// The plugin editor's header (#69), above the editor's frame on Windows, macOS and X11.
 #ifndef GNUBASE_NO_TEST_PLUGINS
 namespace
 {
@@ -3322,6 +3332,21 @@ TEST_CASE("the plugin editor's header is a window with a title bar where no wind
 	CHECK(app.shell().bounds(requirePluginEditorHeader(app)).width == bounds.width);
 	app.call("plugin.closeEditor", {{"slot", slotId}});
 	REQUIRE(app.waitUntil([&] { return !pluginEditorHeader(app).has_value(); }));
+
+	// A hosted instrument's is named after the plug-in, too.
+	const std::filesystem::path synthFile = dir.path() / "synth.test";
+	std::ofstream(synthFile, std::ios::binary | std::ios::trunc) << "plugin";
+	app.call("plugins.scan", {{"paths", Json::array({synthFile.u8string()})}, {"timeout", 30000}});
+	waitForTestPlugin(app, "test:synth");
+	const Json added = app.call("track.add", {{"type", "instrument"}, {"name", "Lead"}, {"instrument", "test:synth"}});
+	const uint64_t channel = added.at("channel").at("id").get<uint64_t>();
+	engine::Client client(app.engine());
+	app.call("audio.updatePlugins");
+	test::waitForInstrument(client, channel);
+	CHECK(waitEditorOpen(app, channel).at("name") == "GNUbase Test Synth");
+	REQUIRE(app.waitUntil([&] { return pluginEditorHeader(app).has_value(); }, std::chrono::seconds(30)));
+	CHECK(std::string(SDL_GetWindowTitle(ui::SdlWindowSystem::sdlWindow(requirePluginEditorHeader(app))))
+			  .find("GNUbase Test Synth") != std::string::npos);
 }
 
 TEST_CASE("the plugin editor's header names the preset another client loads", "[ui]")

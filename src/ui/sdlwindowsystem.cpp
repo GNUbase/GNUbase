@@ -1578,7 +1578,9 @@ namespace gnubase::ui
 #ifdef __APPLE__
 		if (event.type == SDL_EVENT_WINDOW_MINIMIZED || event.type == SDL_EVENT_WINDOW_RESTORED ||
 			event.type == SDL_EVENT_WINDOW_MAXIMIZED || event.type == SDL_EVENT_WINDOW_SHOWN ||
-			event.type == SDL_EVENT_WINDOW_HIDDEN || event.type == SDL_EVENT_WINDOW_DESTROYED)
+			event.type == SDL_EVENT_WINDOW_HIDDEN || event.type == SDL_EVENT_WINDOW_DESTROYED ||
+			// The system has it on the screen only now, or no longer: the plugin hosts ask the system.
+			event.type == SDL_EVENT_WINDOW_EXPOSED || event.type == SDL_EVENT_WINDOW_OCCLUDED)
 		{
 			m_minimizedNotice.set(windowsMinimized());
 			followLayerWindows();

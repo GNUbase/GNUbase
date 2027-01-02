@@ -478,6 +478,7 @@ namespace gnubase::app
 		// and closes with it. Its window grows for a menu that opens in it, and gets its bounds back afterwards.
 		struct PluginEditorHeader
 		{
+			std::string name; // the plugin's
 			bool floating = false;
 			bool shown = true;
 			std::optional<ui::Rect> frame;  // the frame window's outer rectangle
@@ -486,7 +487,6 @@ namespace gnubase::app
 			ui::WindowId window = 0;        // its window, while open and shown
 		};
 		void updatePluginEditorHeader(uint64_t slot);
-		std::string pluginNameOf(uint64_t slot) const; // of an insert slot; empty for others
 		// On native Wayland, tells the engine which window the plugins' editors stay in front of: the one the user was
 		// in last (plugin.setEditorOwner).
 		void updateEditorOwner();

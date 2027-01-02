@@ -50,13 +50,13 @@ The header also stays with its frame, in the layer the host processes keep their
   frames away. Windows tells both with `EVENT_SYSTEM_FOREGROUND` and `EVENT_SYSTEM_MINIMIZESTART` and
   `EVENT_SYSTEM_MINIMIZEEND`.
 - **macOS:** it floats as the frames do, on every space, and is put away with them while another application is the
-  active one, GNUbase is minimized, or the space that shows has no window of GNUbase's.
-- **X11:** it belongs to the window of GNUbase's that the user was in last, as the frames do, so the window manager does
+  active one, Kuhbeat is minimized, or the space that shows has no window of Kuhbeat's.
+- **X11:** it belongs to the window of Kuhbeat's that the user was in last, as the frames do, so the window manager does
   the rest.
 
 **On native Wayland** no program knows where a window is or can move one, so nothing can be glued to a frame. The header is
-a window with a title bar there, named after the plug-in, which the user puts where it suits them. It belongs to
-Kuhbeat's window, as the frame does, and hides and closes with the editor.
+a window with a title bar there, named after the plug-in (`name` in `plugin.editorOpened`), which the user puts where it
+suits them. It belongs to Kuhbeat's window, as the frame does, and hides and closes with the editor.
 
 An editor docked in the lower zone belongs to an [extension](extensions.md), which has no slot: nothing to activate,
 bypass, automate or compare, and its state is the clip's, not a preset. What is left of the header is in the toolbar of
@@ -235,14 +235,16 @@ AppKit's events to its windows. Each turn has an autorelease pool of its own.
   hidden while another one is, as the palettes of macOS applications are. [Docked ones](#docked-editors) stay.
 - A window of Kuhbeat's in full screen has a space of its own. macOS shows another process's window there only if it can
   come to every space (`NSWindowCollectionBehaviorCanJoinAllSpaces` and `NSWindowCollectionBehaviorFullScreenAuxiliary`),
-  so the frames can. They hide while the space that shows has no window of Kuhbeat's.
+  so the frames can. They hide while the space that shows has no window of Kuhbeat's, which the host process asks the
+  system for each time.
 - While Kuhbeat is minimized, that is every window it shows, its frames are hidden too, docked ones as well, and come
   back as they were shown or hidden meanwhile, as on Windows. macOS tells no other process of a minimized window, so
   Kuhbeat's window system does: it keeps whether all are minimized as the state of a notification with its process id in
-  the name (`platform/minimizednotice.h`, `notify(3)`), which a host process that starts later finds too.
+  the name (`platform/minimizednotice.h`, `notify(3)`), which a host process that starts later finds too. Kuhbeat posts
+  it for every window that shows or goes as well, so that the frames follow when it opens the first window on a space.
 - **Floating editors** make their windows themselves. The host process takes every window that appears while the plug-in
-  creates or shows its editor for one of them: it floats, hides and comes back as the frames do, and gives GNUbase the keys
-  its views don't use ([plugin-editor-keys.md](plugin-editor-keys.md#finding-them-on-macos)).
+  creates or shows its editor for one of them: it floats, hides and comes back as the frames do, and gives Kuhbeat the
+  keys its views don't use ([plugin-editor-keys.md](plugin-editor-keys.md#finding-them-on-macos)).
 - The parent of an editor's view has its origin at the top, so that a docked editor that is higher than its area is cut
   off at the bottom.
 - While the user drags a control or a frame's border, or has a menu or a dialog of the plug-in open, AppKit runs a loop
@@ -340,11 +342,12 @@ FST have none. The host process loads libwayland-client and connects to the comp
   size, style, level and keyboard focus, the place of an editor that is too high, and, with windows left of every
   monitor, that it is right above the window of the engine's process there, also after a move, and hidden without it.
   Also that frames, a docked one too, hide while Kuhbeat is minimized, also in a host process that starts then, where a
-  frame says it is and that it hears clicks, and that it can show over a window in full screen; and the windows of a
-  floating editor, which float, hide with Kuhbeat's and pass on their keys. How the frames follow a change of the active
-  application, full screen itself and the user's dragging have no test.
-- `tests/windowloops_macos_tests.mm` minimizes, restores and closes Kuhbeat's windows and checks what the host processes
-  hear.
+  frame says it is and that it hears clicks, and that it can show over a window in full screen; that frames show once
+  Kuhbeat has a window on the space that shows; and the windows of a floating editor, which float, hide with Kuhbeat's
+  and pass on their keys, until the editor goes. How the frames follow a change of the active
+  application or of the space, full screen itself and the user's dragging have no test.
+- `tests/windowloops_macos_tests.mm` minimizes, restores, closes and opens Kuhbeat's windows and checks what the host
+  processes hear.
 - `tests/macwindows_tests.mm` (macOS) checks which window covers an area of another one, and that a header floats on
   every space, goes away while another application is the active one and comes back.
 - `tests/editorframesx11_tests.cpp` (Linux) runs an X server of its own for each test (Xvfb, without which they skip,

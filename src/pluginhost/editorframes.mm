@@ -117,9 +117,6 @@ namespace
 	pid_t g_engine = 0;
 	bool g_minimized = false; // every window GNUbase shows is minimized, and the frames are hidden with them
 	int g_minimizedToken = NOTIFY_TOKEN_INVALID;
-	// GNUbase is the active application, but the user switched to a space without a window of its. The frames, which
-	// come along to every space for the one of a window in full screen, would be alone there.
-	bool g_alone = false;
 	std::vector<MacFrame*> g_frames;
 	std::vector<MacFloating*> g_floating;
 
@@ -133,11 +130,6 @@ namespace
 		NSURL* const other = active.executableURL;
 		return [other.lastPathComponent hasPrefix:@"gnubase-pluginhost"] &&
 			[other.URLByDeletingLastPathComponent isEqual:own.URLByDeletingLastPathComponent];
-	}
-
-	bool framesShow()
-	{
-		return !g_visible || (gnubaseActive() && !g_alone);
 	}
 
 	// The window of GNUbase's that is in front at the area of the desktop, whose origin is the primary monitor's upper
@@ -157,6 +149,13 @@ namespace
 				return [window[(__bridge NSString*)kCGWindowNumber] integerValue];
 		}
 		return 0;
+	}
+
+	// GNUbase can be the active application while the user is on a space without a window of its. The frames, which come
+	// along to every space for the one of a window in full screen, would be alone there.
+	bool framesShow()
+	{
+		return !g_visible || (gnubaseActive() && engineWindowAt(CGRectInfinite) != 0);
 	}
 
 	// The keys that an editor has no use for, on their way to GNUbase.
@@ -404,14 +403,18 @@ namespace
 
 		// Shows it while GNUbase is active, without taking the keyboard focus from it, and hides it otherwise. A docked
 		// one is part of GNUbase's window: it is behind the other frames, and stays right above that window while
-		// another application is active. While GNUbase is minimized, none shows.
+		// another application is active. While GNUbase is minimized, none shows. One that shows already keeps its place
+		// among the others.
 		void order(bool active)
 		{
 			if (!m_shown)
 				return;
 			if (active && !g_minimized)
 			{
-				m_panel.level = m_docked ? NSNormalWindowLevel + 1 : NSFloatingWindowLevel;
+				const NSWindowLevel level = m_docked ? NSNormalWindowLevel + 1 : NSFloatingWindowLevel;
+				if (m_panel.visible && m_panel.level == level)
+					return;
+				m_panel.level = level;
 				[m_panel orderFrontRegardless];
 				return;
 			}
@@ -502,7 +505,13 @@ namespace
 			m_receiver.onKey = ^(NSEvent*) {
 			};
 			for (const Own& own : m_windows)
+			{
 				[NSNotificationCenter.defaultCenter removeObserver:own.resigned];
+				// The plugin may keep its window, whose chain doesn't keep the receiver.
+				NSResponder* const last = own.last;
+				if (last.nextResponder == m_receiver)
+					last.nextResponder = nil;
+			}
 		}
 
 		MacFloating(const MacFloating&) = delete;
@@ -555,6 +564,7 @@ namespace
 		struct Own
 		{
 			__weak NSWindow* window = nil;
+			__weak NSResponder* last = nil; // the one in its chain that has the receiver as the next
 			id resigned = nil;    // the observer of its losing the keys
 			bool putAway = false; // hidden here, not by the plugin
 		};
@@ -568,15 +578,22 @@ namespace
 				[m_before addObject:window];
 				if (window.level == NSNormalWindowLevel)
 					window.level = NSFloatingWindowLevel;
-				window.collectionBehavior |=
+				// A window has only one behavior for spaces, and one for full screen.
+				window.collectionBehavior =
+					(window.collectionBehavior &
+						~(NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenPrimary |
+							NSWindowCollectionBehaviorFullScreenNone)) |
 					NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+				Own own;
+				own.window = window;
 				NSResponder* last = window;
 				while (last.nextResponder != nil)
 					last = last.nextResponder;
 				if (last != m_receiver)
+				{
 					last.nextResponder = m_receiver;
-				Own own;
-				own.window = window;
+					own.last = last;
+				}
 				own.resigned = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidResignKeyNotification
 																			   object:window
 																				queue:nil
@@ -634,7 +651,6 @@ namespace
 							object:nil
 							 queue:nil
 						usingBlock:^(NSNotification*) {
-						  g_alone = false;
 						  orderFrames();
 						  for (MacFrame* const frame : g_frames)
 							  frame->activated();
@@ -644,7 +660,6 @@ namespace
 							object:nil
 							 queue:nil
 						usingBlock:^(NSNotification*) {
-						  g_alone = engineWindowAt(CGRectInfinite) == 0;
 						  orderFrames();
 						}];
 	}
@@ -684,7 +699,8 @@ namespace gnubase::pluginhost
 	{
 		g_visible = visible;
 		g_engine = static_cast<pid_t>(engine);
-		// GNUbase's state also counts if it was minimized before this process started. The main loop runs the queue.
+		// GNUbase's state also counts if it was minimized before this process started. It also tells of windows that
+		// show or go, which may leave it with one or none on the space that shows. The main loop runs the queue.
 		if (notify_register_dispatch(gnubase::platform::minimizedNotification(engine).c_str(), &g_minimizedToken,
 				dispatch_get_main_queue(), ^(int token) {
 				  g_minimized = minimizedState(token);

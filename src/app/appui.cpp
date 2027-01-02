@@ -1199,16 +1199,6 @@ namespace gnubase::app
 		m_binding.send("editor.suspend", {{"suspended", suspended}});
 	}
 
-	std::string AppUi::pluginNameOf(uint64_t slot) const
-	{
-		if (m_eventDisplay == nullptr || !m_eventDisplay->project().is_object())
-			return {};
-		for (const engine::Json& each : m_eventDisplay->project().value("slots", engine::Json::array()))
-			if (each.value("id", uint64_t{0}) == slot)
-				return each.value("name", std::string());
-		return {};
-	}
-
 	void AppUi::updatePluginEditorHeader(uint64_t slot)
 	{
 		const auto found = m_pluginEditorHeaders.find(slot);
@@ -1253,9 +1243,8 @@ namespace gnubase::app
 			spec.utility = true;
 			spec.focusable = false;
 			spec.frameLayer = true;
-			if (!glued)
-				if (const std::string plugin = pluginNameOf(slot); !plugin.empty())
-					spec.title = plugin;
+			if (!glued && !header.name.empty())
+				spec.title = header.name;
 			spec.hidden = m_hidden;
 			const ui::Window& window = m_shell.open(spec);
 			Rml::ElementDocument* document =
@@ -1448,6 +1437,7 @@ namespace gnubase::app
 				  const uint64_t slot = data.at("slot").get<uint64_t>();
 				  m_openPluginEditors.insert(slot);
 				  PluginEditorHeader& header = m_pluginEditorHeaders[slot];
+				  header.name = data.value("name", std::string());
 				  header.floating = data.value("floating", false);
 				  header.shown = data.value("shown", true);
 				  // On X11 the window manager may place the frame later, and plugin.editorFrame may come first.

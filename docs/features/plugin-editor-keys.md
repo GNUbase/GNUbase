@@ -89,7 +89,7 @@ GNUbase's window had the focus. MCP clients and scripts still see the events.
   two of them, one with Command as a key equivalent and one in `keyDown:` only, with repeats, modifiers, releases, also
   while Command is down, and the release when another window gets the keys. (`the keys a CLAP or VST3 editor doesn't use
   reach the engine on macOS`): a key that the view of a CLAP and of a VST3 plug-in in their frame leaves. (`a floating
-  editor's windows on macOS pass on their keys and hide while GNUbase is minimized`): one that a floating editor's leaves.
+  editor's windows on macOS pass on their keys and hide while Kuhbeat is minimized`): one that a floating editor's leaves.
 - `tests/pluginhost_tests.cpp` (`a key code on macOS is the key's place on ANSI and ISO keyboards`): the two codes that
   an ISO keyboard swaps, and others that it doesn't.
 - `tests/pluginhost_tests.cpp` (`a key the editor didn't handle keeps every field through the notification's two
