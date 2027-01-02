@@ -33,18 +33,19 @@ namespace
 	// color is the data itself: the color picker's field (its hue) and swatches, the track colors of the track list
 	// and the mixer's strips, the swatches of the project's color set in the color menu and the project colors setup
 	// dialog (#94) and the color tool's color on its button, the sound slots' colors of an articulation map in the
-	// Articulations lane (#1112), the drum pads' colors (#1567), the key and list editors' events in the colors of the
-	// Event Colors menu (their velocities', pitches', channels', parts' or sound slots') with the swatches of the event
-	// colors setup dialog (#553), the note expressions' Parameter Colors on the inspector's swatch and the key
-	// editor's expression lines (#2120), the level meters' color handles (#2024), the swatches of the track's color
-	// in the inspector and the selected event's in the info line (#1316), and a device panel's background objects'
-	// colors (#877). Event colors are data that <event-lanes> draws (docs/features/canvas.md), not a style property.
+	// Articulations lane and in the map setup's slot swatches (#1112, #3381), the drum pads' colors (#1567), the key
+	// and list editors' events in the colors of the Event Colors menu (their velocities', pitches', channels', parts'
+	// or sound slots') with the swatches of the event colors setup dialog (#553), the note expressions' Parameter
+	// Colors on the inspector's swatch and the key editor's expression lines (#2120), the level meters' color handles
+	// (#2024), the swatches of the track's color in the inspector and the selected event's in the info line (#1316),
+	// and a device panel's background objects' colors (#877). Event colors are data that <event-lanes> draws
+	// (docs/features/canvas.md), not a style property.
 	std::set<std::string> dataColors(const std::filesystem::path& file)
 	{
-		static const std::set<std::string> files = {"audioparteditor.cpp", "colorwidgets.cpp", "colormenu.cpp",
-			"controllerlanes.cpp", "devicepanels.cpp", "drummachinepanel.cpp", "event-colors.rml", "infoline.cpp",
-			"inspector.cpp", "keyeditor.cpp", "listeditor.cpp", "metercolors.cpp", "midi-device-panel.rml",
-			"midi-panel-editor.rml", "mixer.cpp", "project-colors.rml", "tracklist.cpp"};
+		static const std::set<std::string> files = {"articulation-maps.rml", "audioparteditor.cpp", "colorwidgets.cpp",
+			"colormenu.cpp", "controllerlanes.cpp", "devicepanels.cpp", "drummachinepanel.cpp", "event-colors.rml",
+			"infoline.cpp", "inspector.cpp", "keyeditor.cpp", "listeditor.cpp", "metercolors.cpp",
+			"midi-device-panel.rml", "midi-panel-editor.rml", "mixer.cpp", "project-colors.rml", "tracklist.cpp"};
 		if (files.count(file.filename().string()) != 0)
 			return {"background-color"};
 		return {};
