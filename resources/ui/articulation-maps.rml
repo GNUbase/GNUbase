@@ -243,6 +243,13 @@
 			checkedNames[map.id] = checkedNames[map.id] or {}
 			checkedNames[map.id][slot] = names
 		end
+
+		-- The names checked are the ones of the slots that held the places when they were checked: a slot that moves,
+		-- a copy that comes between them, and a slot that leaves, put other slots in those places, which show their
+		-- own articulations again (#3381).
+		local function forgetChecked(map)
+			checkedNames[map.id] = nil
+		end
 		local track = nil
 		local used = {} -- the ids of the maps the project's tracks use
 		local clipboard = nil -- a cut or copied slot
@@ -1732,6 +1739,7 @@
 					table.insert(slots, to, table.remove(slots, picked.slot))
 					if set(document, {slots = slots}) then
 						picked.slot = to
+						forgetChecked(map)
 					end
 				end
 			end)
@@ -1759,6 +1767,7 @@
 					table.insert(slots, picked.slot + 1, copy)
 					if set(document, {slots = slots}) then
 						picked.slot = picked.slot + 1
+						forgetChecked(map)
 					end
 				end
 			end)
@@ -1786,6 +1795,7 @@
 				table.insert(slots, at, copyOf(clipboard))
 				if set(document, {slots = slots}) then
 					picked.slot = at
+					forgetChecked(map)
 				end
 			end)
 		end
@@ -1906,7 +1916,9 @@
 			edit(document, function(map)
 				local slots = slotsOf(map)
 				table.remove(slots, picked.slot)
-				set(document, {slots = slots})
+				if set(document, {slots = slots}) then
+					forgetChecked(map)
+				end
 			end)
 		end
 

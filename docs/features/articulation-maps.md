@@ -281,9 +281,10 @@ removed).
   and the buttons Expand All and Collapse All do so for every category of every group (p. 1276). What the user checks
   stays checked while the map changes, so that Add Articulation of the pane keeps what was chosen for a slot that is
   still missing it (p. 1281). The names checked belong to the map the setup shows and to its picked slot, so that
-  another map, or another slot, has its own articulations checked. Apply to Slot gives the picked slot the checked
-  ones, and the search shows only the articulations whose names have one of its terms, separated by `OR` or `|`, with
-  the headings of the categories it leaves without articulations hidden (the state class
+  another map, or another slot, has its own articulations checked; a slot that moves, one that comes between the slots,
+  and one that leaves drop them for the map, since the slots that come to those places show their own. Apply to Slot
+  gives the picked slot the checked ones, and the search shows only the articulations whose names have one of its terms,
+  separated by `OR` or `|`, with the headings of the categories it leaves without articulations hidden (the state class
   `searched-out`). Add Custom Articulation shows the pane below them (pp. 1276-1278, `#custom-articulation`): the name
   of the new articulation (none: the setup says `articulationMaps.articulationNameRequired`), its display and the text
   or symbol it shows, its type, and under Advanced its category, which Add Articulation sends with
@@ -409,7 +410,8 @@ maps. MIDI 2.0 input attributes on Windows need the Windows MIDI Services backen
   Down, Reassign All on white keys with Skip First Slot in its dialog and Transpose All by an octave of all maps there.
   One (#3381, p. 1281) keeps the combinations' checks with the map and the slot they were made in: a check for one
   map's slot, another map's own slot showing its articulations checked when the list shows it, and Apply to Slot
-  giving each map's slot the articulations it shows.
+  giving each map's slot the articulations it shows; another (#3381) drops them where the slots move, so that a slot
+  that Remove Sound Slot, Move Up or Down, Duplicate or Paste brings to a place shows its own articulations.
   A test of its own (#3381, pp. 1267, 1269, 1271, 1273-1274) adds a map in the Add Map dialog and checks its name,
   resets a slot's color and renames the slot in their dialogs, which keeps a name that is only spaces and says what is
   missing, and assigns a trigger from the MIDI keyboard: a note-on of a dummy loopback input becomes the picked slot's

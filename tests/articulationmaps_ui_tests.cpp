@@ -1430,6 +1430,77 @@ TEST_CASE("the combinations' checks belong to the map and the slot they were mad
 	REQUIRE(f.app.waitUntil([&slotNames] { return slotNames(0, 0) == Names{"Pizzicato"}; }));
 }
 
+TEST_CASE("a slot that comes to a place takes none of the checks the slot before it had there", "[ui]")
+{
+	// #3381: the checks belong to a slot's place in the map, and places change. A slot that moves, one that comes
+	// between the slots, one that is copied and one that leaves drop the map's checks, so that the slot which comes
+	// to a place shows its own articulations and not those the slot before it had checked there.
+	Fixture f;
+	f.app.call("articulationMap.add",
+		{{"name", "Strings"}, {"groups", {"Technique"}},
+			{"articulations",
+				{{{"name", "Arco"}, {"type", "direction"}, {"group", 0}},
+					{{"name", "Pizzicato"}, {"type", "direction"}, {"group", 0}}}},
+			{"slots",
+				{{"name", "Plain"},
+					{"name", "Arco"}, {"articulations", {"Arco"}},
+					{"name", "Pizzicato"}, {"articulations", {"Pizzicato"}}}}});
+	f.app.keys().run("midi.articulationMapSetup", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-maps-dialog"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	using Names = std::vector<std::string>;
+	const auto checked = [&f](const std::string& name)
+	{ return f.elements("#articulation-combinations input[articulation=" + name + "][checked]").size() == 1; };
+	const auto slotNames = [&f]
+	{
+		Names found;
+		const Json maps = f.maps(); // the temporary must outlive the loop over its slots
+		for (const Json& slot : maps.at(0).at("slots"))
+			found.push_back(slot.at("name").get<std::string>());
+		return found;
+	};
+	const auto pickSlot = [&f](int index)
+	{ f.click("input[name=articulation-pick-slot][index=\"" + std::to_string(index) + "\"]"); };
+
+	// Pizzicato checked for the first slot, whose own articulations are none.
+	REQUIRE(f.app.waitUntil([&checked] { return !checked("Arco") && !checked("Pizzicato"); }));
+	f.click("#articulation-combinations input[articulation=Pizzicato]");
+	REQUIRE(f.app.waitUntil([&checked] { return checked("Pizzicato"); }));
+	CHECK(!checked("Arco"));
+
+	// Remove Sound Slot: the slot after it becomes the first one and shows its own articulations.
+	f.click("#articulation-slot-remove");
+	REQUIRE(f.app.waitUntil([&slotNames] { return slotNames() == Names{"Arco", "Pizzicato"}; }));
+	REQUIRE(f.app.waitUntil([&checked] { return checked("Arco") && !checked("Pizzicato"); }));
+
+	// Move Down: the slot that comes to the second place shows its own articulations, not those checked there.
+	f.click("#articulation-combinations input[articulation=Pizzicato]");
+	REQUIRE(f.app.waitUntil([&checked] { return checked("Arco") && checked("Pizzicato"); }));
+	f.click("#articulation-slot-down");
+	REQUIRE(f.app.waitUntil([&slotNames] { return slotNames() == Names{"Pizzicato", "Arco"}; }));
+	REQUIRE(f.app.waitUntil([&checked] { return checked("Arco") && !checked("Pizzicato"); }));
+
+	// Duplicate: the copy after the picked slot has the picked slot's own articulations, not those checked for it.
+	f.click("#articulation-combinations input[articulation=Pizzicato]");
+	REQUIRE(f.app.waitUntil([&checked] { return checked("Arco") && checked("Pizzicato"); }));
+	f.action("menuitem#articulation-slot-duplicate-menu");
+	REQUIRE(f.app.waitUntil([&slotNames] { return slotNames() == Names{"Pizzicato", "Arco", "Arco"}; }));
+	REQUIRE(f.app.waitUntil([&checked] { return checked("Arco") && !checked("Pizzicato"); }));
+
+	// Paste: the copy that comes between the slots shows its own articulations, not those checked for the place it
+	// takes.
+	pickSlot(2);
+	REQUIRE(f.app.waitUntil([&checked] { return checked("Arco") && !checked("Pizzicato"); }));
+	f.click("#articulation-combinations input[articulation=Pizzicato]");
+	REQUIRE(f.app.waitUntil([&checked] { return checked("Arco") && checked("Pizzicato"); }));
+	pickSlot(1);
+	f.action("menuitem#articulation-slot-copy");
+	f.action("menuitem#articulation-slot-paste");
+	REQUIRE(f.app.waitUntil([&slotNames] { return slotNames() == Names{"Pizzicato", "Pizzicato", "Arco", "Arco"}; }));
+	pickSlot(2);
+	REQUIRE(f.app.waitUntil([&checked] { return checked("Pizzicato") && !checked("Arco"); }));
+}
+
 TEST_CASE("a key switch or program change from the MIDI keyboard becomes the picked slot's remote trigger", "[ui]")
 {
 	// #3381, reference manual pp. 1269, 1271: a click into the Trigger column of a sound slot has the next key switch
