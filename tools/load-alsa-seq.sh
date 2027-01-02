@@ -56,6 +56,10 @@ if [ "${1:-}" = build ]; then
 	exit
 fi
 
+# udev sets the new device's mode some time after the device is there, so a chmod alone may be undone: its own rule says
+# the same.
+echo 'SUBSYSTEM=="sound", KERNEL=="seq", MODE="0666"' | sudo tee /etc/udev/rules.d/99-snd-seq.rules >/dev/null
+sudo udevadm control --reload || true # without a running udev the chmod below is enough
 if ! sudo modprobe snd-seq-dummy 2>/dev/null; then
 	apt_install "linux-modules-extra-$(uname -r)" || true
 	sudo modprobe snd-seq-dummy || load_built
