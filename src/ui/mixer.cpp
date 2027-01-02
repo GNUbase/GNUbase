@@ -909,14 +909,56 @@ namespace gnubase::ui
 			return options;
 		}
 
-		widgets::Options inputChoicesImpl(const Json& project, uint64_t channel, const StringTable* strings)
+		// An input choice that names a channel of the control room, an external input or the talkback, which an audio
+		// track records instead of a bus (reference manual p. 522): "controlRoom/external/1", "controlRoom/talkback/1".
+		bool isControlRoomChoice(const std::string& choice)
+		{
+			return choice.rfind("controlRoom/", 0) == 0;
+		}
+
+		std::string controlRoomChoice(const std::string& type, size_t number)
+		{
+			return "controlRoom/" + type + "/" + std::to_string(number);
+		}
+
+		Json controlRoomInputOf(const std::string& choice)
+		{
+			const size_t type = std::string("controlRoom/").size();
+			const size_t slash = choice.find('/', type);
+			return {{"type", choice.substr(type, slash - type)}, {"number", std::stoul(choice.substr(slash + 1))}};
+		}
+
+		// What the choice of a control room channel shows: its type and its number, "External Input 1", or "Talkback".
+		std::string controlRoomChoiceName(const std::string& type, size_t number, const StringTable* strings)
+		{
+			if (type == "talkback")
+				return strings != nullptr ? strings->text("controlRoom.talkback") : std::string("Talkback");
+			const std::string digits = std::to_string(number);
+			return strings != nullptr ? strings->text("mixer.externalInput", {{"number", digits}})
+									  : "External Input " + digits;
+		}
+
+		// The name of a choice that this computer's control room doesn't have, which the track keeps: it says so.
+		std::string missingControlRoomChoiceName(const std::string& type, size_t number, const StringTable* strings)
+		{
+			const std::string name = controlRoomChoiceName(type, number, strings);
+			return strings != nullptr ? strings->text("mixer.notConnectedChannel", {{"name", name}})
+									  : name + " (Not Connected)";
+		}
+
+		widgets::Options inputChoicesImpl(
+			const Json& project, const Json* room, uint64_t channel, const StringTable* strings)
 		{
 			const auto text = [strings](const char* id, const char* english)
 			{ return strings != nullptr ? strings->text(id) : std::string(english); };
 			widgets::Options options{{"0", text("mixer.noBus", "No Bus")}};
 			const Json& channels = project.at("channels");
-			const bool mono = std::any_of(channels.begin(), channels.end(),
-				[channel](const Json& each) { return each.at("id") == channel && each.at("format") == "mono"; });
+			// The channel's own JSON, for what it records from, and its format.
+			const Json* json = nullptr;
+			for (const Json& each : channels)
+				if (each.at("id") == channel)
+					json = &each;
+			const bool mono = json != nullptr && json->at("format") == "mono";
 			for (const Json& bus : project.at("busses"))
 				if (bus.at("direction") == "input" && bus.at("parent") == 0)
 				{
@@ -930,6 +972,24 @@ namespace gnubase::ui
 					childChoices(options, project, bus.at("id").get<uint64_t>(), bus.at("name").get<std::string>(),
 						channel, true);
 				}
+			// The control room's external inputs, by number, and its talkback, beside the input busses (p. 522). A
+			// channel that this computer's control room doesn't have keeps the entry of the channel that records it,
+			// which plays silence and keeps the choice.
+			const Json noRoom = Json::object();
+			const Json& state = room != nullptr && room->is_object() ? *room : noRoom;
+			const Json recorded = json != nullptr ? json->value("controlRoomInput", Json()) : Json();
+			const std::string recordedType =
+				recorded.is_object() ? recorded.value("type", std::string()) : std::string();
+			const size_t recordedNumber = recorded.is_object() ? recorded.value("number", size_t{0}) : 0;
+			for (const auto& [type, list] : {std::pair{"external", "externals"}, std::pair{"talkback", "talkbacks"}})
+			{
+				const Json present = state.value(list, Json::array());
+				for (size_t number = 1; number <= present.size(); ++number)
+					options.emplace_back(controlRoomChoice(type, number), controlRoomChoiceName(type, number, strings));
+				if (recordedType == type && recordedNumber > present.size())
+					options.emplace_back(controlRoomChoice(type, recordedNumber),
+						missingControlRoomChoiceName(type, recordedNumber, strings));
+			}
 			for (const Json& bus : project.at("busses"))
 				if (bus.at("direction") == "output" && bus.at("parent") == 0)
 				{
@@ -1113,15 +1173,26 @@ namespace gnubase::ui
 	}
 
 	// Where an audio track records from: an input bus, or an output bus, a group or an effect channel whose audio
-	// doesn't come back to it, which it then plays as it monitors it (reference manual pp. 472-473).
+	// doesn't come back to it, which it then plays as it monitors it (reference manual pp. 472-473), or an external
+	// input of the control room or its talkback (p. 522).
 	widgets::Options inputChoices(const Json& project, uint64_t channel)
 	{
-		return inputChoicesImpl(project, channel, nullptr);
+		return inputChoicesImpl(project, nullptr, channel, nullptr);
 	}
 
 	widgets::Options inputChoices(const Json& project, uint64_t channel, const StringTable& strings)
 	{
-		return inputChoicesImpl(project, channel, &strings);
+		return inputChoicesImpl(project, nullptr, channel, &strings);
+	}
+
+	widgets::Options inputChoices(const Json& project, const Json& room, uint64_t channel)
+	{
+		return inputChoicesImpl(project, &room, channel, nullptr);
+	}
+
+	widgets::Options inputChoices(const Json& project, const Json& room, uint64_t channel, const StringTable& strings)
+	{
+		return inputChoicesImpl(project, &room, channel, &strings);
 	}
 
 	std::string routeChoice(const Json& route)
@@ -1153,6 +1224,9 @@ namespace gnubase::ui
 
 	std::string inputChoice(const Json& channel)
 	{
+		// An external input of the control room or its talkback, which it records instead of a bus (p. 522).
+		if (const Json recorded = channel.value("controlRoomInput", Json()); recorded.is_object())
+			return controlRoomChoice(recorded.value("type", std::string()), recorded.value("number", size_t{0}));
 		const std::string input = std::to_string(channel.at("input").get<uint64_t>());
 		const Json single = channel.value("inputChannel", Json());
 		return single.is_number() ? input + ":" + std::to_string(single.get<int>()) : input;
@@ -1160,11 +1234,17 @@ namespace gnubase::ui
 
 	Json inputRoute(const std::string& choice)
 	{
+		if (isControlRoomChoice(choice))
+			return {{"controlRoomInput", controlRoomInputOf(choice)}};
 		const size_t colon = choice.find(':');
-		return {{"input", std::strtoull(choice.c_str(), nullptr, 10)},
+		Json route = {{"input", std::strtoull(choice.c_str(), nullptr, 10)},
 			{"inputChannel",
 				colon != std::string::npos ? Json(std::strtol(choice.c_str() + colon + 1, nullptr, 10))
 										   : Json(nullptr)}};
+		// No Bus leaves the control room's channel too, which a bus clears as it takes the input's place (p. 522).
+		if (route.at("input") == 0)
+			route["controlRoomInput"] = nullptr;
+		return route;
 	}
 
 	widgets::Options midiOutputPortChoices(const Json& ports, const std::string& selected)
@@ -1692,12 +1772,13 @@ namespace gnubase::ui
 					showWriting(result.value.at("writingLanes"));
 			});
 		// The Functions menu's Control Room Cue Channels (reference manual p. 462) shows the control room's cue
-		// channels as they are.
+		// channels as they are, and the routing lists its external inputs and its talkback (p. 522).
 		m_subscriptions.push_back(m_binding.on("controlRoom.changed",
 			[this](const engine::Event& event)
 			{
 				m_room = event.data;
 				showCueChannels();
+				show();
 			}));
 		m_binding.send("controlRoom.get", Json::object(),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
@@ -1706,6 +1787,7 @@ namespace gnubase::ui
 				{
 					m_room = result.value;
 					showCueChannels();
+					show();
 				}
 			});
 		m_subscriptions.push_back(m_binding.on("mixer.changed",
@@ -3144,9 +3226,10 @@ namespace gnubase::ui
 				rml +=
 					R"(<div class="mixer-section mixer-routing" section="routing" data-i18n-help="help.mixer.routing" label=")" +
 					t("mixer.section.routing") + R"(" default="hidden">)" +
-					(channel->type == "audio" ? R"(<div class="mixer-row"><select param="input" title=")" +
+					(channel->type == "audio"
+							? R"(<div class="mixer-row"><select param="input" data-i18n-help="help.trackControl.input" title=")" +
 								t("mixer.inputRouting") + R"("/></div>)"
-											  : std::string()) +
+							: std::string()) +
 					(channel->channel != nullptr && !vca ? R"(<div class="mixer-row"><select param="output" title=")" +
 								t("mixer.outputRouting") + R"("/></div>)"
 														 : std::string()) +
@@ -3939,7 +4022,8 @@ namespace gnubase::ui
 			{
 				if (value.is_number())
 				{
-					widgets::fill(*control, param == "input" ? inputChoices(m_project, channel.id, m_strings) : outputs,
+					widgets::fill(*control,
+						param == "input" ? inputChoices(m_project, m_room, channel.id, m_strings) : outputs,
 						param == "input" ? inputChoice(json) : outputChoice(json));
 					widgets::markUserOptions(control, [](const std::string& value) { return value != "0"; });
 				}
@@ -4505,7 +4589,7 @@ namespace gnubase::ui
 		// The opened list defines the sequence. No Bus disconnects the selection, without incrementing. A whole bus
 		// goes on with whole busses, one channel of a bus with single channels.
 		const bool increment = m_routeIncrement && destination != "0" && !destination.empty();
-		widgets::Options destinations = param == "input" ? inputChoices(m_project, source.id, m_strings)
+		widgets::Options destinations = param == "input" ? inputChoices(m_project, m_room, source.id, m_strings)
 														 : outputChoices(m_project, source.type, source.id, m_strings);
 		const auto isSingle = [](const std::string& value) { return value.find(':') != std::string::npos; };
 		if (param == "input")
@@ -4533,7 +4617,7 @@ namespace gnubase::ui
 			// A selected group keeps its output when the other selected channels are routed into it, as its own
 			// list excludes itself. The input lists likewise exclude sources whose audio would come back.
 			const widgets::Options choices = param == "input"
-				? inputChoices(m_project, channel.id, m_strings)
+				? inputChoices(m_project, m_room, channel.id, m_strings)
 				: outputChoices(m_project, channel.type, channel.id, m_strings);
 			if (std::none_of(
 					choices.begin(), choices.end(), [&value](const auto& choice) { return choice.first == value; }))

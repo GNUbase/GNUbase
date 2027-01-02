@@ -89,9 +89,15 @@ namespace gnubase::ui
 	// them (#52).
 	widgets::Options outputChoices(
 		const engine::Json& project, const std::string& type, uint64_t channel, const StringTable& strings);
-	// A mono track can also take one channel of a stereo or surround input bus (p. 472): "Stereo In - Left".
+	// A mono track can also take one channel of a stereo or surround input bus (p. 472): "Stereo In - Left". An
+	// audio track can record an external input of the control room or its talkback instead (p. 522), which room
+	// (controlRoom.get) lists beside the input busses: "External Input 1", "Talkback". A choice that the control room
+	// doesn't have is listed too, as not connected, since the track keeps it.
 	widgets::Options inputChoices(const engine::Json& project, uint64_t channel);
 	widgets::Options inputChoices(const engine::Json& project, uint64_t channel, const StringTable& strings);
+	widgets::Options inputChoices(const engine::Json& project, const engine::Json& room, uint64_t channel);
+	widgets::Options inputChoices(
+		const engine::Json& project, const engine::Json& room, uint64_t channel, const StringTable& strings);
 	// outputChoices' value for where a send or direct route (project.get's JSON) goes, the destination's id or for
 	// another side-chain input of a plugin than its first "id:input" (#74), and such a value as channel.set's
 	// destination and sideChainInput.
@@ -100,8 +106,9 @@ namespace gnubase::ui
 	// The same for a channel's output, and as the parameters of channel.set that route it there.
 	std::string outputChoice(const engine::Json& channel);
 	engine::Json outputRoute(const std::string& choice);
-	// inputChoices' value for what a channel (project.get's JSON) records from, the input's id or for one channel of a
-	// bus "id:channel", and such a value as channel.set's input and inputChannel.
+	// inputChoices' value for what a channel (project.get's JSON) records from: the input's id or for one channel of a
+	// bus "id:channel", or the control room's channel it records "controlRoom/external/1"; and such a value as
+	// channel.set's input and inputChannel, or its controlRoomInput.
 	std::string inputChoice(const engine::Json& channel);
 	engine::Json inputRoute(const std::string& choice);
 

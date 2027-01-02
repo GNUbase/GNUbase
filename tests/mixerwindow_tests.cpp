@@ -7842,3 +7842,78 @@ TEST_CASE("a mixer window's right zone shows the control room", "[ui]")
 	click(app, window, "#mixer-right-zone");
 	REQUIRE(app.waitUntil([&] { return !app.appUi().docking().visible("mixer1", "right"); }));
 }
+
+TEST_CASE("the mixer's Input Routing offers the control room's external inputs and its talkback", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, strip(guitar.channel)).size() == 1; }));
+	const auto select = [&](const char* param)
+	{
+		return dynamic_cast<Rml::ElementFormControlSelect*>(
+			findElement(app, window, strip(guitar.channel) + " [param=" + param + "]"));
+	};
+	const auto options = [&]
+	{
+		std::vector<std::string> values;
+		if (Rml::ElementFormControlSelect* list = select("input"))
+			for (int option = 0; option < list->GetNumOptions(); ++option)
+				values.push_back(list->GetOption(option)->GetAttribute<Rml::String>("value", ""));
+		return values;
+	};
+	const auto text = [&](const std::string& value)
+	{
+		Rml::ElementFormControlSelect* list = select("input");
+		REQUIRE(list != nullptr);
+		for (int option = 0; option < list->GetNumOptions(); ++option)
+			if (list->GetOption(option)->GetAttribute<Rml::String>("value", "") == value)
+				return list->GetOption(option)->GetInnerRML();
+		return std::string();
+	};
+	const std::string external = "controlRoom/external/1";
+	const std::string talkback = "controlRoom/talkback/1";
+	const auto in = options();
+	CHECK(std::find(in.begin(), in.end(), external) == in.end());
+	app.call("controlRoom.addChannel", {{"type", "external"}});
+	app.call("controlRoom.addChannel", {{"type", "talkback"}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const auto listed = options();
+			return std::find(listed.begin(), listed.end(), external) != listed.end() &&
+				std::find(listed.begin(), listed.end(), talkback) != listed.end();
+		}));
+	CHECK(text(external) == "External Input 1");
+	CHECK(text(talkback) == "Talkback");
+	// Picking one sends channel.set's controlRoomInput, and the list shows the channel's choice.
+	select("input")->SetValue(external);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return channelJson(app, guitar.channel).at("controlRoomInput") == Json{{"type", "external"}, {"number", 1}};
+		}));
+	CHECK(channelJson(app, guitar.channel).at("input") == 0);
+	REQUIRE(app.waitUntil([&] { return select("input")->GetValue() == external; }));
+	select("input")->SetValue(talkback);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return channelJson(app, guitar.channel).at("controlRoomInput") == Json{{"type", "talkback"}, {"number", 1}};
+		}));
+	// The choice stays when this computer's control room loses the channel, and says so.
+	select("input")->SetValue(external);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return channelJson(app, guitar.channel).at("controlRoomInput") == Json{{"type", "external"}, {"number", 1}};
+		}));
+	app.call("controlRoom.removeChannel", {{"type", "external"}, {"number", 1}});
+	REQUIRE(app.waitUntil([&] { return text(external) == "External Input 1 (Not Connected)"; }));
+	REQUIRE(app.waitUntil([&] { return select("input")->GetValue() == external; }));
+	CHECK(channelJson(app, guitar.channel).at("controlRoomInput") == Json{{"type", "external"}, {"number", 1}});
+	// A bus takes the place of the control room's input again.
+	select("input")->SetValue("0");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("controlRoomInput").is_null(); }));
+}

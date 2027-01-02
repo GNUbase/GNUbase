@@ -127,7 +127,7 @@ namespace gnubase::ui
 			R"(<div class="inspector-section" data-i18n-help="help.inspector.routing" section="routing" data-i18n-label="inspector.section.routing">)"
 			R"(<button class="section-header" data-i18n="inspector.section.routing"/><div class="section-body">)"
 			R"(<div class="inspector-row" row="input"><span class="inspector-label" data-i18n="inspector.input"/>)"
-			R"(<select control="input" data-i18n-title="mixer.inputRouting"/></div>)"
+			R"(<select control="input" data-i18n-help="help.trackControl.input" data-i18n-title="mixer.inputRouting"/></div>)"
 			R"(<div class="inspector-row" row="output"><span class="inspector-label" data-i18n="inspector.output"/>)"
 			R"(<select control="output" data-i18n-help="help.trackControl.output" data-i18n-title="mixer.outputRouting"/></div>)"
 			// An instrument track's instrument, with Edit Instrument, which opens its panel.
@@ -1129,6 +1129,14 @@ namespace gnubase::ui
 				  m_metronomeEvent = event.data;
 				  m_metronomeHanded = m_binding.handed();
 				  m_stale = true;
+			  })),
+		  // The control room's external inputs and its talkback, which an audio track records instead of a bus
+		  // (reference manual p. 522): the routing list follows them.
+		  m_roomChanged(binding.on("controlRoom.changed",
+			  [this](const engine::Event& event)
+			  {
+				  m_room = event.data;
+				  m_stale = true;
 			  }))
 	{
 		root.SetClass("inspector", true);
@@ -1318,6 +1326,16 @@ namespace gnubase::ui
 			});
 		// The MIDI effects the slots offer, with their parameters (midiEffect.list).
 		requestMidiEffects();
+		// The control room's external inputs and its talkback, which Input Routing lists (p. 522).
+		m_binding.send("controlRoom.get", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok())
+				{
+					m_room = result.value;
+					m_stale = true;
+				}
+			});
 		for (const char* key : {"ui.colorizeTracks", "ui.colorizeFolderTracks", "ui.colorStrength"})
 			m_binding.send("settings.get", {{"key", key}},
 				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
@@ -2528,7 +2546,7 @@ namespace gnubase::ui
 			}
 			if (Rml::Element* input = element("select[control=input]"); input != nullptr && type == "audio")
 			{
-				widgets::fill(*input, inputChoices(*m_project, id, m_strings), inputChoice(*channel));
+				widgets::fill(*input, inputChoices(*m_project, m_room, id, m_strings), inputChoice(*channel));
 				widgets::markUserOptions(input, [](const std::string& option) { return option != "0"; });
 			}
 			// A MIDI or instrument track's MIDI input: all MIDI inputs, the chord pads (reference manual p. 1367),

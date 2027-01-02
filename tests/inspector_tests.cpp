@@ -5909,3 +5909,58 @@ TEST_CASE("the inspector's lists take their text from the string table when they
 		CHECK(text.find(mixer) != std::string::npos);
 	}
 }
+
+TEST_CASE("the inspector's input chooser offers the control room's external inputs and its talkback", "[ui]")
+{
+	Window window(1024, midi::makeBackends(), 700);
+	const uint64_t audio = window.addTrack({{"type", "audio"}, {"name", "Vox"}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 1; }));
+	window.list.select({audio});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Vox"));
+	// Basics collapsed puts Routing at the top of the panel, in reach in a 1024 x 700 window.
+	window.click(".inspector [section=basics] .section-header");
+	REQUIRE(hasClass(window.app, ".inspector [section=basics]", "collapsed"));
+	const std::string inputs = ".inspector select[control=input]";
+	const auto option = [&](const std::string& value) -> Json
+	{
+		const Json options = test::selectOptions(window.app, inputs);
+		const auto found = std::find_if(
+			options.begin(), options.end(), [&value](const Json& each) { return each.at("value") == value; });
+		return found == options.end() ? Json() : *found;
+	};
+	// Nothing of the control room yet: the list is the project's busses.
+	CHECK(option("controlRoom/external/1").is_null());
+	CHECK(option("controlRoom/talkback/1").is_null());
+	window.call("controlRoom.addChannel", {{"type", "external"}});
+	window.call("controlRoom.addChannel", {{"type", "external"}});
+	window.call("controlRoom.addChannel", {{"type", "talkback"}});
+	REQUIRE(window.app.waitUntil([&] { return !option("controlRoom/external/2").is_null(); }));
+	CHECK(option("controlRoom/external/1").at("text") == "External Input 1");
+	CHECK(option("controlRoom/external/2").at("text") == "External Input 2");
+	CHECK(option("controlRoom/talkback/1").at("text") == "Talkback");
+	// The choice goes to the engine as channel.set's controlRoomInput, and the list shows it.
+	window.choose(inputs, "controlRoom/external/2");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.channel(audio).at("controlRoomInput") == Json{{"type", "external"}, {"number", 2}}; }));
+	CHECK(window.channel(audio).at("input") == 0); // it records the control room's input, not a bus
+	REQUIRE(window.shows(inputs, "controlRoom/external/2"));
+	window.choose(inputs, "controlRoom/talkback/1");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.channel(audio).at("controlRoomInput") == Json{{"type", "talkback"}, {"number", 1}}; }));
+	REQUIRE(window.shows(inputs, "controlRoom/talkback/1"));
+	// A channel that this computer's control room doesn't have is kept and shown as not connected.
+	window.call("controlRoom.removeChannel", {{"type", "external"}, {"number", 2}});
+	REQUIRE(window.app.waitUntil([&] { return option("controlRoom/external/2").is_null(); }));
+	CHECK(option("controlRoom/external/1").at("text") == "External Input 1"); // it moved up to the first
+	window.choose(inputs, "controlRoom/external/1");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.channel(audio).at("controlRoomInput") == Json{{"type", "external"}, {"number", 1}}; }));
+	window.call("controlRoom.removeChannel", {{"type", "external"}, {"number", 1}});
+	REQUIRE(window.app.waitUntil(
+		[&] { return option("controlRoom/external/1").at("text") == "External Input 1 (Not Connected)"; }));
+	REQUIRE(window.shows(inputs, "controlRoom/external/1"));
+	CHECK(window.channel(audio).at("controlRoomInput") == Json{{"type", "external"}, {"number", 1}});
+	// A bus takes the place of the control room's input again.
+	window.choose(inputs, "0");
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("controlRoomInput").is_null(); }));
+}

@@ -781,6 +781,53 @@ TEST_CASE("child routing choices follow parent edges and qualify destinations", 
 	CHECK(owns(feedback, sub) == feedback.end());
 }
 
+TEST_CASE("the input choices name the control room's external inputs and its talkback", "[unit]")
+{
+	engine::Engine engine;
+	engine::Client client(engine);
+	const auto run = [&](const std::string& command, const Json& parameters)
+	{
+		const auto result = client.call(command, parameters);
+		INFO(result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	};
+	const Json source = run("track.add", {{"type", "audio"}, {"name", "Vox"}}).at("channel").at("id");
+	Json project = run("project.get", Json::object());
+	const auto find = [](const ui::widgets::Options& choices, const std::string& value)
+	{ return std::find_if(choices.begin(), choices.end(), [&](const auto& each) { return each.first == value; }); };
+	const std::string external = "controlRoom/external/1";
+	const std::string talkback = "controlRoom/talkback/1";
+	// Without a control room channel, the list is the project's.
+	Json room = run("controlRoom.get", Json::object());
+	auto choices = ui::inputChoices(project, room, source.get<uint64_t>());
+	CHECK(find(choices, external) == choices.end());
+	CHECK(find(choices, talkback) == choices.end());
+	run("controlRoom.addChannel", {{"type", "external"}});
+	run("controlRoom.addChannel", {{"type", "talkback"}});
+	room = run("controlRoom.get", Json::object());
+	choices = ui::inputChoices(project, room, source.get<uint64_t>());
+	const auto input = find(choices, external);
+	REQUIRE(input != choices.end());
+	CHECK(input->second == "External Input 1");
+	REQUIRE(input + 1 != choices.end());
+	CHECK((input + 1)->first == talkback);
+	CHECK((input + 1)->second == "Talkback");
+	// The control room's inputs lie beside the input busses, before the output busses and the tracks.
+	const Json& busses = project.at("busses");
+	REQUIRE(!busses.empty());
+	const auto bus = find(choices, std::to_string(busses[0].at("id").get<uint64_t>()));
+	REQUIRE(bus != choices.end());
+	CHECK(bus < input);
+	// A choice this computer's control room doesn't have keeps its entry, and says that it isn't connected.
+	run("channel.set", {{"channel", source}, {"controlRoomInput", {{"type", "external"}, {"number", 2}}}});
+	project = run("project.get", Json::object());
+	choices = ui::inputChoices(project, room, source.get<uint64_t>());
+	const auto missing = find(choices, "controlRoom/external/2");
+	REQUIRE(missing != choices.end());
+	CHECK(missing->second == "External Input 2 (Not Connected)");
+}
+
 TEST_CASE("Audio Connections sets up, connects, measures and removes external effects", "[ui]")
 {
 	test::UiApp app({1000, 680});

@@ -272,6 +272,17 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   option marked selected, else `SetValue`), so none follows the markup, and a value the control room has isn't a change;
   only a list whose value matches none of its options reports its first option in the next update. Disabled, its
   sections make way for Enable Control Room, which enables it.
+- **Input Routing** (p. 522). The inspector's Input Routing list and the mixers' Routing sections list the control
+  room's external inputs, by number ("External Input 1" to "External Input 6"), right after the input busses, and then
+  the talkback, so that an audio track records one of them instead of a bus. A choice is the list's value
+  `controlRoom/external/<number>` or `controlRoom/talkback/1`, which the list sends as `channel.set` `controlRoomInput`
+  and shows as the channel's choice; the channel's `input` is No Bus then, and choosing No Bus or a bus clears it again
+  (a bus clears it as it takes the input's place). The list
+  follows `controlRoom.changed`, and a channel that this computer's control room doesn't have stays the track's choice,
+  which the list offers as "External Input 2 (Not Connected)" or "Talkback (Not Connected)": it plays silence and plays
+  again when the channel comes back. A track that records a control room input shows it in both places, the inspector
+  and the mixers, which read the control room once when they open.
+
 - **Functions menu** (p. 462). The mixers' Functions menu has Control Room Cue Channels (p. 462): a submenu per cue
   mix that switches its cue channel on and off (`controlRoom.setChannel` `on`) and sets its level or its click's pan in
   the cue value dialog (`controlRoom.setChannel` `level` or `clickPan`, the only pan p. 524 gives a cue channel).
@@ -364,6 +375,12 @@ instrument's and plugins' parameters, and a cue send's level lane is none of the
   input after the channel's input gain and phase and before its inserts; the talkback as a track's input, which
   needs neither talk nor a cue channel; and a project that saves the choice, a channel that is not there leaving the
   input silent while the choice stays, and the channel coming back playing it again.
+- `tests/inspector_tests.cpp`: the inspector's Input Routing list offers the control room's external inputs, by number,
+  and its talkback beside the input busses, chosen through `channel.set` and shown as the channel's choice, and a
+  channel the control room doesn't have listed as not connected with the choice kept.
+- `tests/mixerwindow_tests.cpp`: a mixer's Input Routing list offers them too, and says which one is not connected.
+- `tests/audioconnections_ui_tests.cpp`: the input choices name the control room's external inputs and its talkback,
+  after the input busses, and the one a track records that is gone.
 - `tests/cuemixes_tests.cpp`: eight cue mixes render on their own hardware outputs while the main mix stays the track
   alone; a cue send's level lane plays through its send while the main mix stays the track alone, and its static level
   plays again while the lane doesn't read; a cue send level set during a write pass lands in its lane, at the position
