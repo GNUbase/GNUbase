@@ -1016,6 +1016,14 @@ namespace gnubase::ui
 		  m_editChannel(std::move(editChannel)), m_openPanner(std::move(openPanner)),
 		  m_setupArticulations(std::move(setupArticulations)), m_openInputTransformer(std::move(openInputTransformer)),
 		  m_openArranger(std::move(openArranger)),
+		  // The control room's external inputs and its talkback, which an audio track records instead of a bus
+		  // (reference manual p. 522): the routing list follows them.
+		  m_roomChanged(binding.on("controlRoom.changed",
+			  [this](const engine::Event& event)
+			  {
+				  m_room = event.data;
+				  m_stale = true;
+			  })),
 		  // Another project replaces the edits in progress: the ids they were for may be the new project's too.
 		  m_reset(binding.on("project.reset",
 			  [this](const engine::Event&)
@@ -1128,14 +1136,6 @@ namespace gnubase::ui
 			  {
 				  m_metronomeEvent = event.data;
 				  m_metronomeHanded = m_binding.handed();
-				  m_stale = true;
-			  })),
-		  // The control room's external inputs and its talkback, which an audio track records instead of a bus
-		  // (reference manual p. 522): the routing list follows them.
-		  m_roomChanged(binding.on("controlRoom.changed",
-			  [this](const engine::Event& event)
-			  {
-				  m_room = event.data;
 				  m_stale = true;
 			  }))
 	{
