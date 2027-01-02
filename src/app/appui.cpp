@@ -6346,7 +6346,7 @@ namespace gnubase::app
 		// The window that has the focus, which these commands act in as the keys they stand for do (pp. 51-52).
 		ui::Window* active = m_shell.activeWindow();
 		ui::Window& window = active != nullptr ? *active : m_main;
-		Rml::Element* zone = m_keys.focusZone(window);
+		Rml::Element* zone = ui::KeyCommands::focusZone(window);
 		try
 		{
 			m_keys.check(command, parameters);

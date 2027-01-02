@@ -1324,7 +1324,7 @@ namespace gnubase::engine::midi
 		// history, a list or a key the user bound differently all follow. In zoom mode they zoom instead.
 		void Input::navigationButton(int note)
 		{
-			const size_t index = static_cast<size_t>(note - NoteUp);
+			const auto index = static_cast<size_t>(note - NoteUp);
 			if (note == NoteZoom)
 			{
 				m_surface.zoom = !m_surface.zoom;

@@ -190,19 +190,19 @@ namespace gnubase::ui
 		return name + keyText(keys.key);
 	}
 
-	bool pressKey(Shell& shell, Window& window, const KeyPress& keys, KeyAction action)
+	bool pressKey(Shell& shell, Window& window, const KeyPress& pressed, KeyAction action)
 	{
-		KeyPress pressed = keys;
-		pressed.repeat = action == KeyAction::Repeat;
+		KeyPress keys = pressed;
+		keys.repeat = action == KeyAction::Repeat;
 		Rml::Context& context = window.context();
 		context.Update();
-		const bool unused = action != KeyAction::Up && context.ProcessKeyDown(pressed.key, pressed.modifiers);
+		const bool unused = action != KeyAction::Up && context.ProcessKeyDown(keys.key, keys.modifiers);
 		if (unused)
-			shell.unusedKey(window, pressed);
+			shell.unusedKey(window, keys);
 		if (action != KeyAction::Down && action != KeyAction::Repeat)
 		{
-			context.ProcessKeyUp(pressed.key, pressed.modifiers);
-			shell.keyReleased(window, pressed);
+			context.ProcessKeyUp(keys.key, keys.modifiers);
+			shell.keyReleased(window, keys);
 		}
 		shell.inputHandled();
 		window.requestRender();
@@ -672,7 +672,7 @@ namespace gnubase::ui
 		return KeyBinding(keySetting(binding.keys, m_platform), binding.command, binding.parameters, binding.zone);
 	}
 
-	Rml::Element* KeyCommands::focusZone(Window& window) const
+	Rml::Element* KeyCommands::focusZone(Window& window)
 	{
 		for (Rml::Element* element = window.context().GetFocusElement(); element != nullptr;
 			element = element->GetParentNode())
