@@ -1912,6 +1912,32 @@
 			dialog.show(document)
 		end
 
+		-- Color (p. 1269): the pane that picks the picked slot's color, which calls setSlotColor with the id of the
+		-- map it was opened for, as Rename does.
+		function dialog.chooseColor(document)
+			local map = current()
+			local slot = map ~= nil and map.slots[picked.slot] or nil
+			if slot ~= nil then
+				gnubase.ui.openDialog{name = "articulation-slot-color.rml", map = map.id, slot = picked.slot,
+					slotName = slot.name, color = slot.color or ""}
+			end
+		end
+
+		function dialog.setSlotColor(id, index, color)
+			local map = mapOf(id)
+			if map == nil then
+				return false, gnubase.ui.translate{id = "articulationMaps.mapMissing"}
+			end
+			if map.slots[index] == nil then
+				return false, gnubase.ui.translate{id = "articulationMaps.slotMissing"}
+			end
+			return applied(function()
+				local slots = slotsOf(map)
+				slots[index].color = color
+				gnubase.articulationMap.set{map = map.id, slots = slots}
+			end)
+		end
+
 		function dialog.removeSlot(document)
 			edit(document, function(map)
 				local slots = slotsOf(map)
@@ -2029,6 +2055,9 @@
 						data-i18n="articulationMaps.addSlotAddOn">Add Sound Slot (Add-on)</button>
 					<button id="articulation-slot-duplicate" onclick="ArticulationMaps.duplicateSlot(document)"
 						data-i18n="articulationMaps.duplicate">Duplicate</button>
+					<button id="articulation-slot-color" onclick="ArticulationMaps.chooseColor(document)"
+						data-i18n="articulationMaps.color"
+						data-i18n-help="help.dialog.articulationMaps.slotColor">Color</button>
 				</div>
 				<div class="map-row">
 					<button id="articulation-slot-up" onclick="ArticulationMaps.moveSlot(document, -1)"

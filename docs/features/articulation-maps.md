@@ -246,20 +246,22 @@ removed).
   slot they move or add once the engine took the change (an add-on slot isn't the default: it stays picked); Copy and
   Cut keep a copy of the slot, down to its output mapping, which later changes of the slot leave as it was (#1667).
   Rename asks for the picked slot's name in its own dialog (p. 1273, `resources/ui/articulation-slot-name.rml`), and
-  Reset Color takes its color away, which is the default one. Below Rename the Remote Trigger submenu (p. 1273) has
-  Transpose Up and Down, which change the picked slot's trigger by a semitone, and Transpose All and Reassign All, which
-  open dialogs of their own (p. 1274): `resources/ui/articulation-transpose-all.rml` takes how far the triggers move, in
-  semitones or octaves, up or down, and whether all maps of the project move, and
-  `resources/ui/articulation-reassign-all.rml` the Start Key and the Key Mapping (all, white or black keys) or, for a
-  map that triggers by program changes, the Start Program Change, with Skip First Slot. OK runs
-  `articulationMap.remoteTriggers`, and Rename `articulationMap.set`, through the setup for the id of the map the dialog
-  was opened for, not for the map the setup shows then, since it selects a map that another client adds meanwhile; the
-  setup shows the slots as they are then, and a refusal shows in the dialog, which stays open, as does a map or a slot
-  that is gone (pp. 1273-1274). Remove All runs `articulationMap.remoteTriggers` without a dialog. Show Keyboard Preview
-  (Key Switches only), a toggle, shows the keyboard preview (pp. 1270, 1273): the keys the shown map's sound slots
-  trigger, white and black in a row from the octave of its lowest trigger to that of its highest, the keys a slot
-  triggers marked in the highlight color of a key and naming it in their tooltip (`.chord-pads-key.remote`, the shared
-  keyboard classes of the chord pads, which the themes color), and none for a map whose slots program changes trigger.
+  Reset Color takes its color away, which is the default one; Color opens the pane that picks it (p. 1269,
+  `resources/ui/articulation-slot-color.rml`), whose OK gives the picked slot the color it shows and whose Cancel keeps
+  the slot's own, also none. Below Rename the Remote Trigger submenu (p. 1273) has Transpose Up and Down, which change
+  the picked slot's trigger by a semitone, and Transpose All and Reassign All, which open dialogs of their own (p.
+  1274): `resources/ui/articulation-transpose-all.rml` takes how far the triggers move, in semitones or octaves, up or
+  down, and whether all maps of the project move, and `resources/ui/articulation-reassign-all.rml` the Start Key and the
+  Key Mapping (all, white or black keys) or, for a map that triggers by program changes, the Start Program Change, with
+  Skip First Slot. OK runs `articulationMap.remoteTriggers`, and Rename `articulationMap.set`, through the setup for the
+  id of the map the dialog was opened for, not for the map the setup shows then, since it selects a map that another
+  client adds meanwhile; the setup shows the slots as they are then, and a refusal shows in the dialog, which stays
+  open, as does a map or a slot that is gone (pp. 1273-1274). Remove All runs `articulationMap.remoteTriggers` without a
+  dialog. Show Keyboard Preview (Key Switches only), a toggle, shows the keyboard preview (pp. 1270, 1273): the keys the
+  shown map's sound slots trigger, white and black in a row from the octave of its lowest trigger to that of its
+  highest, the keys a slot triggers marked in the highlight color of a key and naming it in their tooltip
+  (`.chord-pads-key.remote`, the shared keyboard classes of the chord pads, which the themes color), and none for a map
+  whose slots program changes trigger.
   While the setup waits for a key from the MIDI keyboard, the keys are highlighted (`.chord-pads-key.hover`). A click
   into a slot's Remote Trigger field assigns its trigger from the MIDI keyboard (pp. 1269, 1271): the setup listens to
   the MIDI inputs (`midi.activityListen`) until the next key switch, or program change for a map that triggers by those,
@@ -374,10 +376,9 @@ removed).
 ## Not yet
 
 The playback technique, alias and fallback of a custom articulation, which its pane's Advanced section lacks (pp.
-1277-1278); a slot's length for the notes played into a track, which aren't known to end yet; a slot's color chosen in
-the setup, which is set through `articulationMap.set`; importing the reference's own files and other applications'
-maps. MIDI 2.0 input attributes on Windows need the Windows MIDI Services backend switched on
-([windows-midi-services.md](windows-midi-services.md)).
+1277-1278); a slot's length for the notes played into a track, which aren't known to end yet; importing the
+reference's own files and other applications' maps. MIDI 2.0 input attributes on Windows need the Windows MIDI
+Services backend switched on ([windows-midi-services.md](windows-midi-services.md)).
 
 ## Checks
 
@@ -412,6 +413,8 @@ maps. MIDI 2.0 input attributes on Windows need the Windows MIDI Services backen
   map's slot, another map's own slot showing its articulations checked when the list shows it, and Apply to Slot
   giving each map's slot the articulations it shows; another (#3381) drops them where the slots move, so that a slot
   that Remove Sound Slot, Move Up or Down, Duplicate or Paste brings to a place shows its own articulations.
+  One more (#3381, p. 1269) gives the picked slot the color picked in its pane, which opens on the slot's own, Cancel
+  keeping it and Reset Color taking it away, in one undo step.
   A test of its own (#3381, pp. 1267, 1269, 1271, 1273-1274) adds a map in the Add Map dialog and checks its name,
   resets a slot's color and renames the slot in their dialogs, which keeps a name that is only spaces and says what is
   missing, and assigns a trigger from the MIDI keyboard: a note-on of a dummy loopback input becomes the picked slot's

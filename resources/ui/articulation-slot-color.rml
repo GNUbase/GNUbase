@@ -1,0 +1,108 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- A sound slot's color (reference manual p. 1269, docs/features/articulation-maps.md): the articulation map setup's
+     Color opens it for the picked slot, which is in its attributes map, slot, slotName and color, and OK calls that
+     setup's ArticulationMaps.setSlotColor with that map's id and the color picked, so that the map the setup shows
+     meanwhile stays as it is. What the engine refuses shows in the dialog, which stays open then. Unchanged, it keeps
+     the color the slot had, also none. -->
+<rml>
+<head>
+	<title>Sound Slot Color</title>
+	<style>
+		dialog
+		{
+			width: 360dp;
+		}
+
+		.content
+		{
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.row .name
+		{
+			margin-left: 8dp;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+
+		#articulation-slot-color-message
+		{
+			flex: 1;
+		}
+	</style>
+	<script>
+		SoundSlotColor = {}
+		local dialog = SoundSlotColor
+
+		local picked = nil -- the color the picker gave, nil while it hasn't changed
+
+		local function escape(text)
+			return (tostring(text):gsub("[&<>\"]", {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		function dialog.load(document)
+			picked = nil
+			local color = tostring(document:GetAttribute("color") or "")
+			document:GetElementById("articulation-slot-color-name").inner_rml =
+				'<span data-i18n-user="">' .. escape(document:GetAttribute("slotName") or "") .. "</span>"
+			-- A slot without a color of its own opens the picker at the gray that a new color starts from.
+			document:GetElementById("articulation-slot-color-picker"):SetAttribute("value", color ~= "" and color or
+				"#808080")
+		end
+
+		function dialog.recolor(document, event)
+			local value = event.parameters.value
+			if type(value) ~= "string" or event.target_element.tag_name ~= "colorpicker" then
+				return -- the picker's own value fields
+			end
+			picked = value
+		end
+
+		function dialog.ok(document)
+			local id = math.tointeger(tonumber(document:GetAttribute("map") or ""))
+			local index = math.tointeger(tonumber(document:GetAttribute("slot") or "")) or 1
+			local color = picked or tostring(document:GetAttribute("color") or "")
+			local ok, failure = ArticulationMaps.setSlotColor(id, index, color)
+			if ok then
+				document:Close()
+			else
+				document:GetElementById("articulation-slot-color-message").inner_rml =
+					'<span data-i18n-user="">' .. escape(failure) .. "</span>"
+			end
+		end
+	</script>
+</head>
+<body data-i18n-help="help.dialog.articulationSlotColor" data-i18n-document-title="articulationMaps.slotColorTitle"
+	onshow="SoundSlotColor.load(document)">
+	<dialog id="articulation-slot-color-dialog">
+		<div class="dialog-titlebar" data-i18n="articulationMaps.slotColorTitle">Sound Slot Color</div>
+		<div class="content">
+			<colorpicker id="articulation-slot-color-picker" onchange="SoundSlotColor.recolor(document, event)"
+				data-i18n-help="help.dialog.articulationSlotColor.picker"/>
+		</div>
+		<div class="row buttons">
+			<span class="name" id="articulation-slot-color-name"/>
+			<div id="articulation-slot-color-message"/>
+			<button id="articulation-slot-color-cancel" result="cancel" data-i18n="common.cancel"
+				data-i18n-help="help.dialog.articulationSlotColor.cancel">Cancel</button>
+			<button id="articulation-slot-color-ok" class="primary" onclick="SoundSlotColor.ok(document)"
+				data-i18n="common.ok" data-i18n-help="help.dialog.articulationSlotColor.ok">OK</button>
+		</div>
+	</dialog>
+</body>
+</rml>

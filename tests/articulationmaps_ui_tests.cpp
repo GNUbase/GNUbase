@@ -1501,6 +1501,53 @@ TEST_CASE("a slot that comes to a place takes none of the checks the slot before
 	REQUIRE(f.app.waitUntil([&checked] { return checked("Pizzicato") && !checked("Arco"); }));
 }
 
+TEST_CASE("the setup gives the picked sound slot the color picked in its pane", "[ui]")
+{
+	// #3381, p. 1269: Color opens the pane that picks the picked sound slot's color, which the MIDI editors color the
+	// events that play the slot in. OK gives the slot the color picked, in one undo step; Cancel keeps the slot's own,
+	// and the slot actions' Reset Color takes it away again.
+	Fixture f;
+	const Json strings = f.app.call("articulationMap.add",
+									  {{"name", "Strings"}, {"slots", {{"name", "Arco"}, {"color", "#2040e0"}}}})
+							  .at("map");
+	f.app.call("track.set", {{"track", f.track}, {"articulationMap", strings.at("id")}});
+	f.app.keys().run("midi.articulationMapSetup", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-maps-dialog"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const auto color = [&f] { return f.maps().at(0).at("slots").at(0).value("color", std::string()); };
+	const auto picked = [&f]
+	{ return f.elements("#articulation-slot-color-picker").at(0).at("attributes").value("value", std::string()); };
+	REQUIRE(f.app.waitUntil([&color] { return color() == "#2040e0"; }));
+
+	// The pane opens on the slot's own color, and Cancel keeps it.
+	f.click("#articulation-slot-color");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-slot-color-dialog"); }));
+	CHECK(picked() == "#2040e0");
+	f.click("#articulation-slot-color-cancel");
+	REQUIRE(f.app.waitUntil([&f] { return !f.shown("#articulation-slot-color-dialog"); }));
+	CHECK(color() == "#2040e0");
+
+	// A color picked in the field and OK give the slot that color.
+	f.click("#articulation-slot-color");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-slot-color-dialog"); }));
+	f.click("#articulation-slot-color-picker .color-field");
+	REQUIRE(f.app.waitUntil([&picked] { return picked() != "#2040e0"; }));
+	const std::string chosen = picked();
+	REQUIRE(chosen.rfind("#", 0) == 0);
+	f.click("#articulation-slot-color-ok");
+	REQUIRE(f.app.waitUntil([&color, &chosen] { return color() == chosen; }));
+	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Change articulation map");
+
+	// Reset Color of the slot actions takes the slot's own color away, whose pane then opens at none of its own.
+	f.action("menuitem#articulation-slot-reset-color");
+	REQUIRE(f.app.waitUntil([&color] { return color().empty(); }));
+	f.click("#articulation-slot-color");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-slot-color-dialog"); }));
+	f.click("#articulation-slot-color-cancel");
+	REQUIRE(f.app.waitUntil([&f] { return !f.shown("#articulation-slot-color-dialog"); }));
+	CHECK(color().empty());
+}
+
 TEST_CASE("a key switch or program change from the MIDI keyboard becomes the picked slot's remote trigger", "[ui]")
 {
 	// #3381, reference manual pp. 1269, 1271: a click into the Trigger column of a sound slot has the next key switch
