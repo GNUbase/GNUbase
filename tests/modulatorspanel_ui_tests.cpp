@@ -279,7 +279,7 @@ namespace
 		static constexpr uint32_t g_level = 1; // 0 to 1, at 0.5
 		static constexpr const char* g_id = "test:silentparams";
 
-		explicit SilentParams(plugin::Host& host) : m_host(host) {}
+		explicit SilentParams(plugin::Host& /*host*/) {}
 		const plugin::Descriptor& descriptor() const override
 		{
 			static const plugin::Descriptor descriptor{
@@ -323,9 +323,6 @@ namespace
 		}
 		bool paramChangesInterpolated() const override { return false; }
 		void flushParams(const plugin::EventList& /*in*/, plugin::EventList& /*out*/) noexcept override {}
-
-	private:
-		plugin::Host& m_host;
 	};
 }
 
