@@ -226,6 +226,8 @@ add_library(gnubase-ui STATIC
 	tracklist.h
 	trackmeters.cpp
 	trackmeters.h
+	trackpicture.cpp
+	trackpicture.h
 	trackvisibility.cpp
 	trackvisibility.h
 	transport.cpp

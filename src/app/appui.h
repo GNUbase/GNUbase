@@ -700,8 +700,9 @@ namespace gnubase::app
 		// the channel's track in the project window. The other way round, the track list's onSelected sends
 		// mackieControl.select, so that the devices' SELECT LEDs follow the project window's selection.
 		void followMackieControl();
-		// The OS's file dialog for a track's picture in the mixer, in the window of the element, then track.set.
-		void choosePicture(const Rml::Element& from, uint64_t track);
+		// Opens the Track Pictures Browser (resources/ui/track-pictures.rml) for the tracks' pictures for the tracks
+		// given, in the window of the element.
+		void choosePicture(const Rml::Element& from, const std::vector<uint64_t>& tracks);
 		// The drum map of the active track of an editor (window, else lower), then the OS's file dialog to save it in
 		// and drumMap.export.
 		void saveDrumMap(ui::WindowId parent, const std::string& editor = "window");
@@ -1094,6 +1095,7 @@ namespace gnubase::app
 		Rml::ObserverPtr<Rml::Element> m_ruleEditor;          // the open rule editor or input transformer
 		Rml::ObserverPtr<Rml::Element> m_articulationMaps;    // the articulation map setup (openOnce)
 		Rml::ObserverPtr<Rml::Element> m_drumMaps;            // the open drum map setup's document
+		Rml::ObserverPtr<Rml::Element> m_trackPictures;       // the open Track Pictures Browser's document
 
 		// A mixer window: open while the shell has it; the app lets go of the mixer once the user closed the window.
 		struct MixerWindow

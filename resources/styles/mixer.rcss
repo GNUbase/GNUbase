@@ -250,6 +250,8 @@ menu input.mixer-find-search
 
 .mixer-picture
 {
+	position: relative;
+	overflow: hidden;
 	flex-shrink: 0;
 	height: 52dp;
 	margin-bottom: 4dp;
@@ -260,6 +262,16 @@ menu input.mixer-find-search
 	display: block;
 	width: 100%;
 	height: 100%;
+}
+
+.mixer-picture .picture-overlay
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	pointer-events: none;
 }
 
 .mixer-notes

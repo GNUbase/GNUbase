@@ -50,6 +50,7 @@ namespace gnubase::ui
 		std::string name;
 		const engine::Json* channel = nullptr; // the channel's JSON in the project, null for busses
 		std::string picture;                   // the track's
+		engine::Json pictureSettings = {};     // the track's pictureSettings (rotation, zoom, pan, intensity)
 		std::string color;                     // the track's, "#rrggbb", or empty for the theme's
 		double volume = 0.0;                   // a bus's fader, in dB
 		bool frozen = false;                   // the track's, while it plays its freeze file
@@ -161,8 +162,9 @@ namespace gnubase::ui
 	// What a mixer asks the app to do; each may be empty.
 	struct MixerActions
 	{
-		// A double click on a channel's picture section: choose its track's picture, in the window of the element.
-		std::function<void(const Rml::Element& from, uint64_t track)> choosePicture;
+		// A double click on a channel's picture section: open the Track Pictures Browser for its track's picture, or
+		// with Shift held for the tracks of all selected channels, in the window of the element.
+		std::function<void(const Rml::Element& from, const std::vector<uint64_t>& tracks)> choosePicture;
 		// Edit Channel Settings (reference manual p. 500): open the channel settings window for the track's channel.
 		std::function<void(uint64_t track)> editChannel;
 		// A double click on a strip's panner miniature (reference manual p. 815): open the panner's window for the

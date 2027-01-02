@@ -1017,8 +1017,13 @@ namespace gnubase::engine
 		Json json = {{"id", track.id}, {"type", trackTypeName(track.type)}, {"name", track.name},
 			{"color", colorJson(track.color)}, {"timeBase", timeBaseName(track.timeBase)}, {"parent", track.parent},
 			{"channel", track.channel}, {"autoFades", track.autoFades ? toJson(*track.autoFades) : Json(nullptr)},
-			{"enabled", track.enabled}, {"picture", track.picture}, {"frozen", nullptr}, {"drumMap", track.drumMap},
-			{"articulationMap", track.articulationMap}, {"nameList", track.nameList},
+			{"enabled", track.enabled}, {"picture", track.picture},
+			{"pictureSettings",
+				{{"rotation", track.pictureSettings.rotation}, {"zoom", track.pictureSettings.zoom},
+					{"offsetX", track.pictureSettings.offsetX}, {"offsetY", track.pictureSettings.offsetY},
+					{"intensity", track.pictureSettings.intensity}}},
+			{"frozen", nullptr}, {"drumMap", track.drumMap}, {"articulationMap", track.articulationMap},
+			{"nameList", track.nameList},
 			{"pitchbendGrid",
 				{{"show", track.pitchbendGrid.show}, {"snap", track.pitchbendGrid.snap}, {"up", track.pitchbendGrid.up},
 					{"down", track.pitchbendGrid.down}, {"link", track.pitchbendGrid.link}}},
@@ -3998,6 +4003,28 @@ namespace gnubase::engine
 			return result;
 		}
 
+		PictureSettings pictureSettingsFromJson(const Json& item)
+		{
+			PictureSettings settings;
+			const auto found = item.find("pictureSettings");
+			if (found == item.end() || !found->is_object())
+				return settings;
+			const Json& value = *found;
+			const auto number = [&value](const char* name, double fallback)
+			{
+				const auto field = value.find(name);
+				return field != value.end() && field->is_number() && std::isfinite(field->get<double>())
+					? field->get<double>()
+					: fallback;
+			};
+			settings.rotation = static_cast<int>(std::clamp(number("rotation", 0.0), 0.0, 359.0));
+			settings.zoom = std::clamp(number("zoom", 1.0), 1.0, 8.0);
+			settings.offsetX = std::clamp(number("offsetX", 0.0), -1.0, 1.0);
+			settings.offsetY = std::clamp(number("offsetY", 0.0), -1.0, 1.0);
+			settings.intensity = static_cast<int>(std::clamp(number("intensity", 0.0), 0.0, 100.0));
+			return settings;
+		}
+
 		// A track as projectFromJson reads it, without its place in the project.
 		Track trackFromJson(const Json& item)
 		{
@@ -4015,6 +4042,7 @@ namespace gnubase::engine
 			// Files from before disabled tracks have every track enabled; only some types can be disabled.
 			track.enabled = !canDisable(track.type) || item.value("enabled", true);
 			track.picture = item.value("picture", std::string());               // files from before #106 have none
+			track.pictureSettings = pictureSettingsFromJson(item);              // and before #3379 the defaults
 			track.drumMap = item.value("drumMap", ObjectId{0});                 // and before #129 none
 			track.articulationMap = item.value("articulationMap", ObjectId{0}); // and before #175 none
 			// Before #1838 the name list was gmNames, before #1493 No Names.

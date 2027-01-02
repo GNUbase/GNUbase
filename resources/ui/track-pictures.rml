@@ -1,0 +1,660 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The Track Pictures Browser (#3379, reference manual pp. 194-196, 467, docs/features/mixer-window.md): chooses a
+     track picture for the tracks in the document's tracks attribute (spaces between their ids), from the factory
+     pictures or the user library (track.pictures), imports pictures into the user library (track.importPicture,
+     with ui.chooseTrackPictureFiles), removes selected user pictures (track.removePicture), resets the current
+     picture (track.set picture ""), and previews and sets its rotation, color, intensity, zoom and visible part
+     (track.pictureSettings). OK sends track.set for each track in one undo step. -->
+<rml>
+<head>
+	<title>Track Pictures</title>
+	<style>
+		dialog
+		{
+			width: 900dp;
+		}
+
+		.picture-browser
+		{
+			display: flex;
+			margin: 8dp 12dp 0 12dp;
+			height: 300dp;
+		}
+
+		.picture-browser-main
+		{
+			flex: 1 1 0;
+			min-width: 0;
+			display: flex;
+			flex-direction: column;
+			margin-right: 12dp;
+		}
+
+		#picture-source-tabs
+		{
+			flex: 1 1 0;
+			min-height: 0;
+		}
+
+		.picture-list
+		{
+			height: 210dp;
+		}
+
+		.picture-list listitem
+		{
+			display: flex;
+			align-items: center;
+			padding: 4dp;
+		}
+
+		.picture-thumb
+		{
+			flex: 0 0 auto;
+			width: 44dp;
+			height: 44dp;
+			margin-right: 8dp;
+		}
+
+		.picture-name
+		{
+			flex: 1 1 0;
+			overflow: hidden;
+			white-space: nowrap;
+			text-overflow: ellipsis;
+			text-align: left;
+		}
+
+		.picture-actions
+		{
+			display: flex;
+			margin-top: 8dp;
+		}
+
+		.picture-actions button
+		{
+			margin-right: 6dp;
+		}
+
+		.picture-preview-pane
+		{
+			flex: 0 0 584dp;
+			display: flex;
+			flex-direction: column;
+		}
+
+		.picture-preview-pane.hidden
+		{
+			display: none;
+		}
+
+		.picture-preview-title
+		{
+			font-weight: 600;
+			margin-bottom: 4dp;
+		}
+
+		.picture-preview-body
+		{
+			display: flex;
+			align-items: flex-start;
+		}
+
+		.picture-preview-frame
+		{
+			flex: 0 0 160dp;
+			box-sizing: border-box;
+			width: 160dp;
+			height: 160dp;
+			margin-right: 8dp;
+			padding: 8dp;
+			overflow: hidden;
+		}
+
+		.picture-preview
+		{
+			position: relative;
+			width: 100%;
+			height: 100%;
+			overflow: hidden;
+		}
+
+		.picture-preview img, .picture-preview svg
+		{
+			display: block;
+			width: 100%;
+			height: 100%;
+		}
+
+		.picture-preview-tint
+		{
+			position: absolute;
+			left: 0;
+			top: 0;
+			right: 0;
+			bottom: 0;
+			pointer-events: none;
+		}
+
+		.picture-preview-tint.hidden
+		{
+			display: none;
+		}
+
+		.picture-controls
+		{
+			flex: 1 1 0;
+			min-width: 0;
+		}
+
+		.picture-controls .row
+		{
+			display: flex;
+			align-items: center;
+			margin-bottom: 2dp;
+		}
+
+		.picture-controls .picture-label
+		{
+			width: 80dp;
+		}
+
+		.picture-preview-buttons
+		{
+			display: flex;
+			align-items: center;
+			margin-top: 4dp;
+		}
+
+		.picture-preview-buttons button
+		{
+			margin-right: 6dp;
+		}
+
+		#picture-message
+		{
+			flex: 1;
+			margin: 8dp 12dp 0 12dp;
+			min-height: 18dp;
+		}
+
+		.picture-buttons
+		{
+			display: flex;
+			align-items: center;
+			justify-content: flex-end;
+			margin: 8dp 12dp 12dp 12dp;
+		}
+
+		.picture-buttons button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+	<script>
+		TrackPictures = {}
+		local dialog = TrackPictures
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function text(id, arguments)
+			return gnubase.ui.translate{id = id, arguments = arguments}
+		end
+
+		local state = {}
+
+		local function valueOf(document, id)
+			local value = document:GetElementById(id):GetAttribute("value")
+			return value ~= nil and tostring(value) or ""
+		end
+
+		local function number(document, id, fallback)
+			return tonumber(valueOf(document, id)) or fallback
+		end
+
+		local function clamp(value, low, high)
+			return math.max(low, math.min(high, value))
+		end
+
+		local function mediaRml(entry)
+			local file = tostring(entry.file or "")
+			local lower = file:lower()
+			if lower:sub(-4) == ".svg" then
+				return '<svg class="picture-thumb" src="' .. escape(file) .. '"/>'
+			end
+			return '<img class="picture-thumb" src="' .. escape(file) .. '"/>'
+		end
+
+		local function entryRml(entry)
+			return '<listitem value="' .. escape(entry.file) .. '">' .. mediaRml(entry) ..
+				'<span class="picture-name" data-i18n-user="">' .. escape(entry.name) .. "</span></listitem>"
+		end
+
+		local function rgba(color, opacity)
+			local r, g, b = color:match("^#(%x%x)(%x%x)(%x%x)$")
+			if r == nil then
+				return nil
+			end
+			return "rgba(" .. tonumber(r, 16) .. ", " .. tonumber(g, 16) .. ", " .. tonumber(b, 16) .. ", " ..
+				string.format("%.3f", opacity) .. ")"
+		end
+
+		-- Shows the current picture with its rotation, zoom, visible part and color intensity.
+		local function updatePreview(document)
+			local preview = document:GetElementById("picture-preview")
+			if preview == nil then
+				return
+			end
+			local picture = tostring(state.picture or "")
+			if preview:GetAttribute("picture") ~= picture then
+				preview:SetAttribute("picture", picture)
+				if picture == "" then
+					preview.inner_rml = ""
+				else
+					local lower = picture:lower()
+					local media
+					if lower:sub(-4) == ".svg" then
+						media = '<svg class="picture-preview-image" src="' .. escape(picture) .. '"/>'
+					else
+						media = '<img class="picture-preview-image" src="' .. escape(picture) .. '"/>'
+					end
+					preview.inner_rml = media .. '<div id="picture-preview-tint" class="picture-preview-tint hidden"/>'
+				end
+			end
+			local image = preview:QuerySelector(".picture-preview-image")
+			local tint = document:GetElementById("picture-preview-tint")
+			if image == nil or tint == nil then
+				return
+			end
+			local rotation = tonumber(state.rotation) or 0
+			local zoom = clamp(tonumber(state.zoom) or 1, 1, 8)
+			local offsetX = clamp(tonumber(state.offsetX) or 0, -1, 1)
+			local offsetY = clamp(tonumber(state.offsetY) or 0, -1, 1)
+			local translateX = offsetX * (zoom - 1) * 50
+			local translateY = offsetY * (zoom - 1) * 50
+			image.style.transform = string.format("translate(%.2f%%, %.2f%%) rotate(%ddeg) scale(%.3f)",
+				translateX, translateY, rotation, zoom)
+			local intensity = clamp(tonumber(state.intensity) or 0, 0, 100)
+			local color = rgba(tostring(state.color or ""), intensity / 100 * 0.75)
+			if color ~= nil and intensity > 0 then
+				tint:SetClass("hidden", false)
+				tint.style["background-color"] = color
+			else
+				tint:SetClass("hidden", true)
+			end
+		end
+
+		local function showLibrary(document, library)
+			dialog.library = library
+			local factory = library.factory or {}
+			local user = library.user or {}
+			local factoryRml, userRml = {}, {}
+			for _, entry in ipairs(factory) do
+				factoryRml[#factoryRml + 1] = entryRml(entry)
+			end
+			for _, entry in ipairs(user) do
+				userRml[#userRml + 1] = entryRml(entry)
+			end
+			local factoryList = document:GetElementById("picture-factory-list")
+			local userList = document:GetElementById("picture-user-list")
+			local factoryValue = factoryList:GetAttribute("value") or ""
+			local userValue = userList:GetAttribute("value") or ""
+			factoryList.inner_rml = table.concat(factoryRml)
+			userList.inner_rml = table.concat(userRml)
+			factoryList:SetAttribute("value", factoryValue)
+			userList:SetAttribute("value", userValue)
+			local empty = document:GetElementById("picture-empty")
+			empty:SetClass("hidden", #factory + #user > 0)
+		end
+
+		local function selectCurrent(document)
+			local picture = tostring(state.picture or "")
+			local factoryList = document:GetElementById("picture-factory-list")
+			local userList = document:GetElementById("picture-user-list")
+			local inFactory, inUser = false, false
+			for _, entry in ipairs(dialog.library.factory or {}) do
+				if entry.file == picture then
+					inFactory = true
+				end
+			end
+			for _, entry in ipairs(dialog.library.user or {}) do
+				if entry.file == picture then
+					inUser = true
+				end
+			end
+			factoryList:SetAttribute("value", inFactory and picture or "")
+			userList:SetAttribute("value", inUser and picture or "")
+		end
+
+		local function showSettings(document)
+			document:GetElementById("picture-intensity"):SetAttribute("value", tostring(state.intensity or 0))
+			document:GetElementById("picture-zoom"):SetAttribute("value", tostring(state.zoom or 1))
+			document:GetElementById("picture-color"):SetAttribute("value", tostring(state.color or "#808080"))
+		end
+
+		local function message(document, textValue)
+			document:GetElementById("picture-message").inner_rml = textValue and escape(textValue) or ""
+		end
+
+		function TrackPictures.load(document)
+			dialog.tracks = {}
+			for id in tostring(document:GetAttribute("tracks") or ""):gmatch("%d+") do
+				dialog.tracks[#dialog.tracks + 1] = math.tointeger(tonumber(id))
+			end
+			state = {
+				picture = "",
+				rotation = 0,
+				zoom = 1,
+				offsetX = 0,
+				offsetY = 0,
+				intensity = 0,
+				color = "#808080",
+				colorDirty = false,
+				dragging = false,
+			}
+			local project = gnubase.project.get()
+			local first = nil
+			for _, track in ipairs(project.tracks or {}) do
+				if track.id == (dialog.tracks[1] or -1) then
+					first = track
+				end
+			end
+			if first ~= nil then
+				state.picture = tostring(first.picture or "")
+				local settings = first.pictureSettings or {}
+				state.rotation = tonumber(settings.rotation) or 0
+				state.zoom = tonumber(settings.zoom) or 1
+				state.offsetX = tonumber(settings.offsetX) or 0
+				state.offsetY = tonumber(settings.offsetY) or 0
+				state.intensity = tonumber(settings.intensity) or 0
+				if type(first.color) == "string" and first.color ~= "" then
+					state.color = first.color
+				elseif project.colors ~= nil and project.colors[1] ~= nil then
+					state.color = tostring(project.colors[1].color or "#808080")
+				end
+			end
+			showSettings(document)
+			document:GetElementById("picture-preview-pane"):SetClass("hidden", true)
+			showLibrary(document, gnubase.track.pictures())
+			selectCurrent(document)
+			updatePreview(document)
+			message(document, "")
+		end
+
+		function TrackPictures.sourceChanged(document, event)
+			local target = event.target_element
+			if target == nil then
+				return
+			end
+			local listValue = tostring(target:GetAttribute("value") or "")
+			local selected = listValue:match("^([^,]+)")
+			if target.id == "picture-factory-list" then
+				document:GetElementById("picture-user-list"):SetAttribute("value", "")
+				if selected ~= nil then
+					state.picture = selected
+				end
+			elseif target.id == "picture-user-list" then
+				document:GetElementById("picture-factory-list"):SetAttribute("value", "")
+				if selected ~= nil then
+					state.picture = selected
+				end
+			end
+			updatePreview(document)
+			message(document, "")
+		end
+
+		function TrackPictures.import(document)
+			gnubase.ui.chooseTrackPictureFiles{}
+		end
+
+		function TrackPictures.picturesChosen(document)
+			local paths = {}
+			for path in tostring(document:GetAttribute("files") or ""):gmatch("[^\n]+") do
+				paths[#paths + 1] = path
+			end
+			if #paths == 0 then
+				return
+			end
+			local ok, result = pcall(gnubase.track.importPicture, {paths = paths})
+			if not ok then
+				message(document, tostring(result))
+				return
+			end
+			showLibrary(document, gnubase.track.pictures())
+			if result.pictures ~= nil and result.pictures[1] ~= nil then
+				state.picture = tostring(result.pictures[1].file)
+				document:GetElementById("picture-factory-list"):SetAttribute("value", "")
+				document:GetElementById("picture-user-list"):SetAttribute("value", state.picture)
+				updatePreview(document)
+			end
+			message(document, "")
+		end
+
+		function TrackPictures.remove(document)
+			local selected = tostring(document:GetElementById("picture-user-list"):GetAttribute("value") or "")
+			if selected == "" then
+				message(document, text("trackPictures.noSelection"))
+				return
+			end
+			local failed = nil
+			for file in selected:gmatch("[^,]+") do
+				local ok, problem = pcall(gnubase.track.removePicture, {file = file})
+				if not ok then
+					failed = tostring(problem)
+				elseif state.picture == file then
+					state.picture = ""
+				end
+			end
+			showLibrary(document, gnubase.track.pictures())
+			document:GetElementById("picture-user-list"):SetAttribute("value", "")
+			updatePreview(document)
+			message(document, failed or "")
+		end
+
+		function TrackPictures.reset(document)
+			if #dialog.tracks == 0 then
+				return
+			end
+			local commands = {}
+			for _, track in ipairs(dialog.tracks) do
+				commands[#commands + 1] = {command = "track.set", parameters = {track = track, picture = ""}}
+			end
+			local ok, problem = pcall(gnubase.history.transaction,
+				{description = text("undo.resetTrackPicture"), commands = commands})
+			if not ok then
+				message(document, tostring(problem))
+				return
+			end
+			state.picture = ""
+			state.rotation = 0
+			state.zoom = 1
+			state.offsetX = 0
+			state.offsetY = 0
+			state.intensity = 0
+			document:GetElementById("picture-factory-list"):SetAttribute("value", "")
+			document:GetElementById("picture-user-list"):SetAttribute("value", "")
+			showSettings(document)
+			updatePreview(document)
+			message(document, "")
+		end
+
+		function TrackPictures.togglePreview(document)
+			local pane = document:GetElementById("picture-preview-pane")
+			pane:SetClass("hidden", not pane:IsClassSet("hidden"))
+		end
+
+		function TrackPictures.rotate(document)
+			state.rotation = ((tonumber(state.rotation) or 0) + 90) % 360
+			updatePreview(document)
+		end
+
+		function TrackPictures.settingsChanged(document)
+			state.intensity = clamp(number(document, "picture-intensity", 0), 0, 100)
+			state.zoom = clamp(number(document, "picture-zoom", 1), 1, 8)
+			state.offsetX = clamp(state.offsetX, -1, 1)
+			state.offsetY = clamp(state.offsetY, -1, 1)
+			updatePreview(document)
+		end
+
+		function TrackPictures.colorChanged(document, event)
+			local value = event.parameters.value
+			if type(value) ~= "string" or event.target_element.tag_name ~= "colorpicker" then
+				return -- the picker's own value fields
+			end
+			state.color = value
+			state.colorDirty = true
+			updatePreview(document)
+		end
+
+		function TrackPictures.previewDown(document, event)
+			if state.picture == "" or (tonumber(event.parameters.button) or 1) ~= 0 then
+				return
+			end
+			state.dragging = true
+			state.dragX = tonumber(event.parameters.mouse_x) or 0
+			state.dragY = tonumber(event.parameters.mouse_y) or 0
+			state.dragOffsetX = state.offsetX or 0
+			state.dragOffsetY = state.offsetY or 0
+		end
+
+		function TrackPictures.previewMove(document, event)
+			if not state.dragging then
+				return
+			end
+			local frame = document:GetElementById("picture-preview")
+			local width = frame.offset_width > 0 and frame.offset_width or 144
+			local height = frame.offset_height > 0 and frame.offset_height or 144
+			local zoom = math.max((tonumber(state.zoom) or 1) - 1, 0.0001)
+			local dx = (tonumber(event.parameters.mouse_x) or 0) - state.dragX
+			local dy = (tonumber(event.parameters.mouse_y) or 0) - state.dragY
+			state.offsetX = clamp(state.dragOffsetX - dx / (width * zoom), -1, 1)
+			state.offsetY = clamp(state.dragOffsetY - dy / (height * zoom), -1, 1)
+			updatePreview(document)
+		end
+
+		function TrackPictures.previewUp(document)
+			state.dragging = false
+		end
+
+		function TrackPictures.ok(document)
+			if #dialog.tracks == 0 then
+				document:Close()
+				return
+			end
+			local settings = {
+				rotation = tonumber(state.rotation) or 0,
+				zoom = clamp(tonumber(state.zoom) or 1, 1, 8),
+				offsetX = clamp(tonumber(state.offsetX) or 0, -1, 1),
+				offsetY = clamp(tonumber(state.offsetY) or 0, -1, 1),
+				intensity = clamp(tonumber(state.intensity) or 0, 0, 100),
+			}
+			local commands = {}
+			for _, track in ipairs(dialog.tracks) do
+				local parameters = {track = track, picture = state.picture or "", pictureSettings = settings}
+				if state.colorDirty then
+					parameters.color = state.color
+				end
+				commands[#commands + 1] = {command = "track.set", parameters = parameters}
+			end
+			local ok, problem = pcall(gnubase.history.transaction,
+				{description = text("undo.changeTrackPicture"), commands = commands})
+			if not ok then
+				message(document, tostring(problem))
+				return
+			end
+			document:Close()
+		end
+	</script>
+</head>
+<body id="track-pictures-document" data-i18n-help="help.dialog.trackPictures"
+	onshow="TrackPictures.load(document)" onpictureschosen="TrackPictures.picturesChosen(document)"
+	data-i18n-document-title="trackPictures.title">
+	<dialog id="track-pictures-dialog">
+		<div class="dialog-titlebar" data-i18n="trackPictures.title">Track Pictures</div>
+		<div class="picture-browser">
+			<div class="picture-browser-main">
+				<tabset id="picture-source-tabs">
+					<tab id="picture-factory-tab" data-i18n="trackPictures.factory"
+						data-i18n-help="help.dialog.trackPictures.factoryTab">Factory</tab>
+					<panel>
+						<listview id="picture-factory-list" class="picture-list"
+							onchange="TrackPictures.sourceChanged(document, event)"
+							data-i18n-help="help.dialog.trackPictures.factoryList"/>
+					</panel>
+					<tab id="picture-user-tab" data-i18n="trackPictures.user"
+						data-i18n-help="help.dialog.trackPictures.userTab">User</tab>
+					<panel>
+						<listview id="picture-user-list" class="picture-list" multiple
+							onchange="TrackPictures.sourceChanged(document, event)"
+							data-i18n-help="help.dialog.trackPictures.userList"/>
+					</panel>
+				</tabset>
+				<div id="picture-empty" class="hidden text-muted" data-i18n="trackPictures.noPictures"/>
+				<div class="picture-actions">
+					<button id="picture-import" onclick="TrackPictures.import(document)"
+						data-i18n="trackPictures.import"
+						data-i18n-help="help.dialog.trackPictures.import">Import</button>
+					<button id="picture-remove" onclick="TrackPictures.remove(document)"
+						data-i18n="trackPictures.removeFromUser"
+						data-i18n-help="help.dialog.trackPictures.remove">Remove Selected Pictures from User Library</button>
+					<button id="picture-reset" onclick="TrackPictures.reset(document)"
+						data-i18n="trackPictures.resetCurrent"
+						data-i18n-help="help.dialog.trackPictures.reset">Reset Current Picture</button>
+				</div>
+			</div>
+			<div id="picture-preview-pane" class="picture-preview-pane hidden">
+				<div class="picture-preview-title" data-i18n="trackPictures.previewTitle">Track Picture Preview</div>
+				<div class="picture-preview-body">
+					<div id="picture-preview-frame" class="panel picture-preview-frame"
+						onmousedown="TrackPictures.previewDown(document, event)"
+						onmousemove="TrackPictures.previewMove(document, event)"
+						onmouseup="TrackPictures.previewUp(document)"
+						data-i18n-help="help.dialog.trackPictures.previewFrame">
+						<div id="picture-preview" class="picture-preview"/>
+					</div>
+					<div class="picture-controls">
+						<div class="row">
+							<span class="picture-label" data-i18n="trackPictures.rotate">Rotate</span>
+							<button id="picture-rotate" onclick="TrackPictures.rotate(document)"
+								data-i18n="trackPictures.rotateButton"
+								data-i18n-help="help.dialog.trackPictures.rotate">Rotate</button>
+						</div>
+						<div class="row">
+							<span class="picture-label" data-i18n="trackPictures.trackColor">Track Color</span>
+							<colorpicker id="picture-color" onchange="TrackPictures.colorChanged(document, event)"
+								data-i18n-help="help.dialog.trackPictures.trackColor"/>
+						</div>
+						<div class="row">
+							<span class="picture-label" data-i18n="trackPictures.intensity">Intensity</span>
+							<valuefield id="picture-intensity" min="0" max="100" step="1" decimals="0"
+								onchange="TrackPictures.settingsChanged(document)"
+								data-i18n-title="trackPictures.intensity"
+								data-i18n-help="help.dialog.trackPictures.intensity"/>
+						</div>
+						<div class="row">
+							<span class="picture-label" data-i18n="trackPictures.zoom">Zoom</span>
+							<valuefield id="picture-zoom" min="1" max="8" step="0.1" decimals="1"
+								onchange="TrackPictures.settingsChanged(document)"
+								data-i18n-title="trackPictures.zoom"
+								data-i18n-help="help.dialog.trackPictures.zoom"/>
+						</div>
+					</div>
+				</div>
+			</div>
+		</div>
+		<div class="picture-preview-buttons">
+			<button id="picture-preview-toggle" onclick="TrackPictures.togglePreview(document)"
+				data-i18n="trackPictures.preview"
+				data-i18n-help="help.dialog.trackPictures.preview">Preview</button>
+		</div>
+		<div id="picture-message" class="text-muted"/>
+		<div class="picture-buttons">
+			<button result="cancel" data-i18n="common.cancel" data-i18n-help="help.dialog.trackPictures.cancel">Cancel</button>
+			<button id="picture-ok" class="primary" onclick="TrackPictures.ok(document)"
+				data-i18n="common.ok" data-i18n-help="help.dialog.trackPictures.ok">OK</button>
+		</div>
+	</dialog>
+</body>
+</rml>

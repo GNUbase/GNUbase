@@ -601,7 +601,7 @@ namespace gnubase::app
 		}
 
 		// The track list's commands (ui::TrackList::actions, docs/features/track-list.md) and their keys.
-		constexpr std::array<ProjectCommand, 55> g_trackCommands{{
+		constexpr std::array<ProjectCommand, 56> g_trackCommands{{
 			{"track.selectPrevious",
 				"Selects the track above the topmost selected track, and its first event while an event is selected "
 				"(unless ui.upDownSelectsTracksOnly).",
@@ -675,6 +675,8 @@ namespace gnubase::app
 			{"track.unfoldAll", "Unfolds every folder.", nullptr},
 			{"track.flipFolding", "Folds the unfolded folders and unfolds the folded ones.", nullptr},
 			{"track.controlsSettings", "Opens the track controls settings dialog.", nullptr},
+			{"track.showTrackPictures",
+				"Shows or hides the track picture squares in the track list (Show Track Pictures).", nullptr},
 			// Folder tracks (docs/features/folder-tracks.md).
 			{"track.enableSelectedGroupChannels", "Turns on the group channels of the selected folders.", nullptr},
 			{"track.disableSelectedGroupChannels", "Turns off the group channels of the selected folders.", nullptr},
@@ -3200,6 +3202,9 @@ namespace gnubase::app
 			if (command.keys != nullptr)
 				m_keys.bind({command.keys, command.id, engine::Json::object(), "project"});
 		}
+		// Show Track Pictures in the track list's context menu is checked while the pictures show.
+		m_keys.checkWhen("track.showTrackPictures",
+			[this](const engine::Json&) { return m_trackList != nullptr && m_trackList->showsTrackPictures(); });
 		// Not in the project zone: a key the user gave either works everywhere and has to replace this one.
 		m_keys.bind({"Shift+Delete", "track.removeSelected"});
 		// Not where something else is selected and deleted, such as notes, clips or pads: the user would mean that.
@@ -4690,6 +4695,7 @@ namespace gnubase::app
 					if (m_signatureLane)
 						m_signatureLane->clickPatternOption(option);
 				});
+			m_trackList->onChoosePicture([this](Rml::Element& from, uint64_t track) { choosePicture(from, {track}); });
 		}
 		// The render dialog's File Path (reference manual p. 1473).
 		if (m_trackList)
@@ -5297,7 +5303,8 @@ namespace gnubase::app
 		ui::MixerActions actions;
 		actions.link = m_mixerLink;
 		actions.modulators = modulatorActions();
-		actions.choosePicture = [this](const Rml::Element& from, uint64_t track) { choosePicture(from, track); };
+		actions.choosePicture = [this](const Rml::Element& from, const std::vector<uint64_t>& tracks)
+		{ choosePicture(from, tracks); };
 		// Later in the step: the click may be in the channel settings window, which opening it would rebuild.
 		actions.editChannel = [this](uint64_t track) { m_shell.post([this, track] { openChannelSettings(track); }); };
 		// A double click on a strip's panner miniature (reference manual p. 815).
@@ -6377,17 +6384,18 @@ namespace gnubase::app
 			}));
 	}
 
-	void AppUi::choosePicture(const Rml::Element& from, uint64_t track)
+	void AppUi::choosePicture(const Rml::Element& from, const std::vector<uint64_t>& tracks)
 	{
-		ui::FileDialog dialog;
-		dialog.title = m_strings.text("fileDialog.chooseTrackPicture");
-		dialog.filters = {fileFilter("fileDialog.images", "png;jpg;jpeg;svg"), allFilesFilter()};
-		dialog.parent = m_main.id();
-		for (const ui::Window* window : m_shell.windows())
-			if (&window->context() == from.GetContext())
-				dialog.parent = window->id(); // the mixer's, e.g. on another monitor
-		chooseProjectFile(dialog, [this, track](const std::filesystem::path& file)
-			{ m_binding.send("track.set", {{"track", track}, {"picture", file.u8string()}}); });
+		if (tracks.empty())
+			return;
+		ui::Window* window = &m_main;
+		for (ui::Window* each : m_shell.windows())
+			if (&each->context() == from.GetContext())
+				window = each; // the mixer's, e.g. on another monitor
+		std::string ids;
+		for (const uint64_t track : tracks)
+			ids += (ids.empty() ? "" : " ") + std::to_string(track);
+		openOnce(*window, "track-pictures.rml", m_trackPictures, {{"tracks", ids}});
 	}
 
 	void AppUi::watchLockRecord()
@@ -6953,6 +6961,36 @@ namespace gnubase::app
 		m_keys.add({"window.metronomeSetup", "Opens the metronome setup dialog for click destinations and count-in.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{ openOnce(window, "metronome-setup.rml", m_metronomeSetup); }});
+		// The Track Pictures Browser's Import (reference manual pp. 195-196): the OS's file dialog for one or more
+		// pictures, then the browser's document (resources/ui/track-pictures.rml) gets their paths in its attribute
+		// files and the event pictureschosen, and imports them with track.importPicture.
+		m_lua.addFunction("ui.chooseTrackPictureFiles",
+			[this](const engine::Json& /*parameters*/)
+			{
+				ui::FileDialog dialog;
+				dialog.title = m_strings.text("fileDialog.importTrackPictures");
+				dialog.filters = {fileFilter("fileDialog.images", "png;jpg;jpeg;bmp;svg"), allFilesFilter()};
+				dialog.many = true;
+				dialog.parent = callingWindow().id();
+				m_shell.showFileDialog(dialog,
+					[this, id = dialog.parent](const ui::FileDialogResult& result)
+					{
+						if (!result.error.empty())
+							logging::warning("The file dialog failed: {}", result.error);
+						const ui::Window* window = m_shell.find(id);
+						Rml::ElementDocument* found = window != nullptr && !result.files.empty()
+							? window->context().GetDocument("track-pictures-document")
+							: nullptr;
+						if (found == nullptr)
+							return;
+						std::string files;
+						for (const std::filesystem::path& file : result.files)
+							files += (files.empty() ? "" : "\n") + file.u8string();
+						found->SetAttribute("files", files);
+						found->DispatchEvent("pictureschosen", Rml::Dictionary());
+					});
+				return engine::Json::object();
+			});
 		m_lua.addFunction("ui.chooseMetronomeSample",
 			[this](const engine::Json& parameters)
 			{

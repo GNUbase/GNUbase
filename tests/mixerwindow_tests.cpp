@@ -1739,32 +1739,44 @@ TEST_CASE("the notepad's text reaches the engine on Escape, when its strip or wi
 	REQUIRE(app.waitUntil([&] { return channelJson(app, d.channel).value("notes", "") == "Tambourine"; }));
 }
 
-TEST_CASE(
-	"a double click on a strip's picture section chooses its track's picture in that window's file dialog", "[ui]")
+TEST_CASE("a double click on a strip's picture section opens the Track Pictures Browser in that window", "[ui]")
 {
-	const test::TempDir dir;
 	test::UiApp app({1200, 700});
 	app.appUi().showProject();
 	const Added a = addTrack(app, "audio", "A");
+	const Added b = addTrack(app, "audio", "B");
 	const Window window = openMixer(app, 1);
-	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 3; }));
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 4; }));
 	click(app, window, "#mixer-layout");
 	click(app, window, "#mixer-layout-pane [setup-section=picture]");
 	REQUIRE(app.waitUntil([&] { return !has(element(app, window, strip(a.channel) + " .mixer-picture"), "hidden"); }));
 	app.ui().key(window, "Escape");
 
+	// A factory picture chosen in the browser reaches the track and the strip's picture section.
 	app.ui().click(window, {strip(a.channel) + " .mixer-picture", 0, std::nullopt}, ui::MouseButton::Left, 2, {});
-	REQUIRE(app.waitUntil([&] { return app.shell().fileDialogs().size() == 1; }));
-	const auto [id, dialog] = *app.shell().fileDialogs().begin();
-	CHECK(dialog.parent == window); // the mixer window, not the project window
-	const std::filesystem::path picture = dir.path() / "guitar.png";
-	REQUIRE(app.shell().answerFileDialog(id, {picture}));
-	REQUIRE(app.waitUntil(
-		[&]
-		{
-			const Json tracks = app.call("project.get").at("tracks");
-			return tracks.at(0).value("picture", "") == picture.u8string();
-		}));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#track-pictures-dialog").size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, "#picture-factory-list listitem").empty(); }));
+	click(app, window, "#picture-factory-list listitem");
+	click(app, window, "#picture-ok");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#track-pictures-dialog").empty(); }));
+	const std::string factory = app.call("track.pictures").at("factory").at(0).at("file").get<std::string>();
+	REQUIRE(app.waitUntil([&] { return projectTrack(app, a.track).at("picture") == factory; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, strip(a.channel) + " .mixer-picture svg").size() == 1; }));
+	CHECK(element(app, window, strip(a.channel) + " .mixer-picture svg").at("attributes").at("src") == factory);
+	CHECK(projectTrack(app, b.track).at("picture").get<std::string>().empty());
+
+	// Shift with the double click gives the same picture to all selected channels (reference manual p. 467).
+	click(app, window, strip(a.channel) + " .mixer-channel-name");
+	app.ui().click(
+		window, {strip(b.channel) + " .mixer-channel-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {"shift"});
+	app.shell().step(std::chrono::milliseconds(0));
+	app.ui().click(
+		window, {strip(a.channel) + " .mixer-picture", 0, std::nullopt}, ui::MouseButton::Left, 2, {"shift"});
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#track-pictures-dialog").size() == 1; }));
+	click(app, window, "#picture-factory-list listitem");
+	click(app, window, "#picture-ok");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#track-pictures-dialog").empty(); }));
+	REQUIRE(app.waitUntil([&] { return projectTrack(app, b.track).at("picture").get<std::string>() == factory; }));
 }
 
 TEST_CASE("a mixer takes every visibility change made before the engine's answer, and a drag ended elsewhere", "[ui]")

@@ -40,6 +40,7 @@
 #include "engine/document/stripparameters.h"
 #include "engine/document/strippresets.h"
 #include "engine/document/timewarp.h"
+#include "engine/document/trackpictures.h"
 #include "engine/document/trackpresets.h"
 #include "engine/document/trackversions.h"
 #include "engine/document/trackvisibility.h"
@@ -2617,6 +2618,42 @@ namespace gnubase::engine
 				track.picture = picture.empty()
 					? picture
 					: std::filesystem::absolute(std::filesystem::u8path(picture)).lexically_normal().u8string();
+				if (track.picture.empty())
+					track.pictureSettings = {};
+			}
+			if (parameters.contains("pictureSettings"))
+			{
+				const Json& settings = parameters.at("pictureSettings");
+				if (settings.contains("rotation"))
+				{
+					const int rotation = static_cast<int>(settings.at("rotation").get<int64_t>());
+					require(rotation >= 0 && rotation <= 359, "pictureSettings.rotation must be 0 to 359 degrees");
+					track.pictureSettings.rotation = rotation;
+				}
+				if (settings.contains("zoom"))
+				{
+					const double zoom = settings.at("zoom").get<double>();
+					require(zoom >= 1.0 && zoom <= 8.0, "pictureSettings.zoom must be 1 to 8");
+					track.pictureSettings.zoom = zoom;
+				}
+				if (settings.contains("offsetX"))
+				{
+					const double offset = settings.at("offsetX").get<double>();
+					require(offset >= -1.0 && offset <= 1.0, "pictureSettings.offsetX must be -1 to 1");
+					track.pictureSettings.offsetX = offset;
+				}
+				if (settings.contains("offsetY"))
+				{
+					const double offset = settings.at("offsetY").get<double>();
+					require(offset >= -1.0 && offset <= 1.0, "pictureSettings.offsetY must be -1 to 1");
+					track.pictureSettings.offsetY = offset;
+				}
+				if (settings.contains("intensity"))
+				{
+					const int intensity = static_cast<int>(settings.at("intensity").get<int64_t>());
+					require(intensity >= 0 && intensity <= 100, "pictureSettings.intensity must be 0 to 100");
+					track.pictureSettings.intensity = intensity;
+				}
 			}
 			if (parameters.contains("recordFolder"))
 			{
@@ -9680,9 +9717,13 @@ namespace gnubase::engine
 				"color goes to the tracks inside it. groupEditing turns a folder's Group Editing mode on or off "
 				"(reference manual p. 274): in the project window, selecting an event, a part or a range on a track "
 				"inside it then selects those of its other tracks with the same start and end too. picture is an image "
-				"file (PNG, JPEG or SVG) that the mixer shows "
+				"file (PNG, JPEG, BMP or SVG) that the mixer and the track list show "
 				"on the track's channel, or empty for none; a relative path is taken from the working folder, and "
 				"project.save embeds the file (or, without embedMedia, refers to it), as it does media files. "
+				"pictureSettings sets how the picture shows (reference manual pp. 195-196): rotation in degrees 0 to "
+				"359 clockwise, zoom 1 to 8, offsetX and offsetY -1 to 1 for the visible part while zoomed, and "
+				"intensity 0 to 100 for how much of the track's color the picture takes; what isn't given stays, and "
+				"clearing the picture resets them. "
 				"recordFolder, for an audio track, is the folder that its recordings go into (Set Record Folder, "
 				"reference manual p. 343), made when a recording needs it, or empty for the project's media folder "
 				"Audio; a folder inside the project's folder is kept relative to it and goes with the project, and a "
@@ -9758,6 +9799,12 @@ namespace gnubase::engine
 						{"color", color}, {"timeBase", timeBases}, {"timeFormat", timeFormats},
 						{"timeOffset", positionSchema}, {"timeOffsetOn", booleanSchema}, {"enabled", booleanSchema},
 						{"groupChannel", booleanSchema}, {"groupEditing", booleanSchema}, {"picture", stringSchema},
+						{"pictureSettings",
+							objectSchema({{"rotation", {{"type", "integer"}, {"minimum", 0}, {"maximum", 359}}},
+								{"zoom", {{"type", "number"}, {"minimum", 1}, {"maximum", 8}}},
+								{"offsetX", {{"type", "number"}, {"minimum", -1}, {"maximum", 1}}},
+								{"offsetY", {{"type", "number"}, {"minimum", -1}, {"maximum", 1}}},
+								{"intensity", {{"type", "integer"}, {"minimum", 0}, {"maximum", 100}}}})},
 						{"recordFolder", stringSchema}, {"drumMap", idSchema}, {"articulationMap", idSchema},
 						{"nameList", enumSchema({"none", "gm", "pads", "device"})},
 						{"pitchbendGrid",
@@ -10690,6 +10737,7 @@ namespace gnubase::engine
 		registerLatencyCommands(*this, engine);
 		registerStripPresetCommands(*this, engine);
 		registerTrackPresetCommands(*this, engine);
+		registerTrackPictureCommands(engine);
 		registerEditorCommands(*this, engine);
 		registerSampleEditorCommands(*this, engine);
 		registerOfflineProcessingCommands(*this, engine);

@@ -60,14 +60,24 @@ and panners' engine side is in [mixer.md](mixer.md).
   resolves by the name it had when saved, since ids are per project; one to a plugin's side-chain input stays while
   that plugin is in its slot.
 - **Notes** (p. 497): the channel's notes (`channel.set` `notes`), which the inspector's notepad edits too
-  ([inspector.md](inspector.md)). **Pictures** (p. 497): `track.set` `picture`, an image file (PNG, JPEG or SVG) that
-  the mixer shows on the track's channel, or empty; a relative path is taken from the working folder and kept
-  absolute. Both are undo steps and copied by `track.duplicate`; notes are saved in DAWproject's `comment` too.
-  Pictures go with the project file as freeze files do, so a project keeps them when it moves (the reference keeps
-  them with the project as well, in its folder Track Pictures, p. 125): `project.save` embeds each picture under
-  `pictures/` and a load extracts it into the project's media folder, where `media.cleanup` leaves it; with
-  `embedMedia` false the file refers to a picture relative to itself when it is in the file's folder, otherwise by its
-  absolute path, as it does to a picture that is missing. GNUbase's extra entry has them as `pictures`, by track id.
+  ([inspector.md](inspector.md)). **Pictures** (pp. 194-196, 467, 497): `track.set` `picture`, an image file (PNG,
+  JPEG, BMP or SVG) that the mixer and the track list show, or empty; a relative path is taken from the working folder
+  and kept absolute. `pictureSettings` (`rotation` 0 to 359 degrees, `zoom` 1 to 8, `offsetX` and `offsetY` -1 to 1 for
+  the visible part while zoomed, `intensity` 0 to 100 for the track color applied to the picture) is saved with the
+  project, copied by `track.duplicate` and reset when the picture is cleared. Pictures and settings are undo steps;
+  notes are saved in DAWproject's `comment` too. Pictures go with the project file as freeze files do, so a project
+  keeps them when it moves (the reference keeps them with the project as well, in its folder Track Pictures, p. 125):
+  `project.save` embeds each picture under `pictures/` and a load extracts it into the project's media folder, where
+  `media.cleanup` leaves it; with `embedMedia` false the file refers to a picture relative to itself when it is in the
+  file's folder, otherwise by its absolute path, as it does to a picture that is missing. GNUbase's extra entry has them
+  as `pictures`, by track id.
+- **Track picture library** (pp. 195-196): `track.pictures` lists the Track Pictures Browser's pictures: `folder`, the
+  user library in the user settings' folder (`Track Pictures`), `user`, its pictures, and `factory`, the pictures that
+  ship in `resources/track-pictures`, each `{name, file}` sorted by name. `track.importPicture` `{paths}` copies PNG,
+  JPEG, BMP or SVG files into the user library under their own names or free ones, refusing a file that isn't such a
+  picture, is larger than 8 MiB or can't be read without copying any; `track.removePicture` `{file}` deletes a user
+  picture, refusing factory pictures and files outside the library. Both announce `track.picturesChanged` with the
+  library.
 
 ## The mixer
 
@@ -118,7 +128,8 @@ values.
       .mixer-top                     the top row: textdisplay.mixer-channel-name[color] (the track's color, .colored while it has
                                    one, .bright on a bright color) and on an audio or instrument track
                                    button[control=freeze] (Freeze Channel, .checked while the track is frozen)
-      .mixer-picture[section=picture]   Pictures, hidden by default
+      .mixer-picture[section=picture]   Pictures, hidden by default; its .picture-overlay carries the track's color at
+                                        the picture's intensity
       .mixer-routing[section=routing]   Routing (mixers only): select[param=input] (audio tracks), select[param=output], hidden by default
       .mixer-pre, .mixer-eq, .mixer-strip   Pre, Equalizer and Strip (audio channels), hidden by default (channel-strip.md);
                                         .mixer-strip-header, contextmenu #mixer-chain-menu (strip presets)
@@ -146,6 +157,16 @@ values.
 Pre, Inserts, Equalizer, Strip, Sends, Cue Sends and Direct Routing are in the DOM from the start, but empty: a strip
 gets a section's controls when the section is first shown (#3177), so a selector such as `[param="sends.1.level"]`
 matches nothing before that.
+
+- **Track Pictures Browser** (`resources/ui/track-pictures.rml`, pp. 195-196, 467): `AppUi::choosePicture` opens it
+  in the window of the element that asked for it, for the tracks whose ids its `tracks` attribute gives: a double click
+  on a mixer strip's picture section for its track, with Shift for all selected channels, or a double click on a track
+  list row's `.track-picture` for that track. Its Factory and User tabs list `track.pictures` with thumbnails; Import
+  opens the OS's file dialog (`ui.chooseTrackPictureFiles`) and calls `track.importPicture`, Remove Selected Pictures
+  from User Library calls `track.removePicture` for the selected user pictures, and Reset Current Picture clears the
+  tracks' pictures in one undo step. Preview opens a pane with the picture, Rotate, a Track Color picker, Intensity and
+  Zoom; a drag on the zoomed picture chooses its visible part. OK sends `track.set` with the picture and its
+  `pictureSettings` for every track in one undo step, with the color when the picker changed it.
 
 - **Inserts** (p. 477, [plugin-slots.md](plugin-slots.md)): the shared `ui::InsertRack` rack in the strips of audio
   channels and top-level busses, hidden by default until Set up Window Layout shows it. Its menus are
@@ -348,13 +369,15 @@ matches nothing before that.
   contrast over the color than light text (WCAG 2's relative luminance). Every theme gives the text over it
   ([themes.md](themes.md)). A track color other than `#rrggbb`, which a project file's GNUbase entry can have, counts as
   no color on the strip. Busses and tracks without a color show the theme's.
-- **Notes and pictures** (p. 497). The notepad shows the channel's notes; what is typed is sent with `channel.set` when
-  the field loses the focus: also on Escape (p. 498), before its strip is made again or the mixer goes (its window
-  closing), and before File > Save, Save As and Save New Version, which leave the text fields of every window
-  (`ui::ProjectFiles`). Open, New, Revert and Quit leave them too before they ask whether the project has unsaved
+- **Notes and pictures** (pp. 194-196, 467, 497). The notepad shows the channel's notes; what is typed is sent with
+  `channel.set` when the field loses the focus: also on Escape (p. 498), before its strip is made again or the mixer
+  goes (its window closing), and before File > Save, Save As and Save New Version, which leave the text fields of every
+  window (`ui::ProjectFiles`). Open, New, Revert and Quit leave them too before they ask whether the project has unsaved
   changes, so a note still being typed counts as one. Another project that came in the meantime (`project.reset`) drops
-  it, as the inspector does. The picture section shows the track's picture (an `<img>`, or an `<svg>` for SVG files); a
-  double click opens the OS's file dialog for a picture, in the mixer's window, then `track.set`.
+  it, as the inspector does. The picture section shows the track's picture (an `<img>`, or an `<svg>` for SVG files)
+  with its rotation, zoom, visible part and track color at its intensity (`showTrackPicture` in
+  `src/ui/trackpicture.cpp`); a double click opens the Track Pictures Browser in the mixer's window, for the selected
+  channels too with Shift, and OK sends `track.set` in one undo step.
 - **Channel Latency** (pp. 498-499, #119, [latency-and-monitoring.md](latency-and-monitoring.md)): an audio channel's or
   a bus's strip has a Channel Latency section, hidden by default and shown from the Set up Window Layout pane. Its
   readout (`.mixer-latency-value`) shows the channel's or bus's total latency in ms, with the samples in its tooltip,
@@ -418,8 +441,8 @@ below their -60 dB end to silence: the UI keeps each bar's level and lowers it b
 
 ## Not yet
 
-Channel visibility configurations and the Functions menu's Link Sections to Configurations, which needs them; and the
-track pictures browser and pictures in the track list. The windows' places are kept in `ui.layout` and workspaces
+Channel visibility configurations and the Functions menu's Link Sections to Configurations, which needs them: the
+mixers have no channel visibility configurations yet. The windows' places are kept in `ui.layout` and workspaces
 ([workspaces.md](workspaces.md)).
 
 ## Checks
@@ -436,6 +459,11 @@ track pictures browser and pictures in the track list. The windows' places are k
   between the locators, and those connected to a channel; notes and pictures as undo steps, copied with a track, saved
   and loaded; a picture embedded in the file and extracted next to it once the original is gone, kept by
   `media.cleanup`, and referred to relative to the file when not embedded, so it loads from a folder that moved.
+- `tests/trackpictures_tests.cpp`: the track picture library lists the factory pictures and imports PNG, JPEG, BMP and
+  SVG pictures into the user library under their own or free names, keeps the same picture once, refuses what isn't a
+  picture, is too large or can't be read without copying any, removes user pictures and refuses factory ones and files
+  outside the library; a track picture's rotation, zoom, pan and intensity are defaults, refuse out of range, stay when
+  not given, are saved and loaded with the project, copied by `track.duplicate`, undone and reset with the picture.
 - `tests/mixerwindow_tests.cpp`: the mixer's R and W buttons on a track's strip, and on busses without T: R switches every
   lane's read flag in one undo step and is disabled without lanes; W switches the track's write enable, turns reading on
   for existing lanes, shows enabled and writing, punches out on a click while writing, shows plugin-only writing
@@ -443,43 +471,44 @@ track pictures browser and pictures in the track list. The windows' places are k
   `mixer.showTrimAutomation` (or the Set up Window Layout toggle), switches `track.set`'s `trimAutomation`, follows
   another client's changes, and has a translated tooltip with the other automation buttons in pseudo mode (#122).
 - `tests/mixerwindow_tests.cpp` drives the app with `ui::Automation`: the Zones tab in a window's left zone locks a
-  channel to the left or right of the fader section, where its strip stays out of the scrolling and shown while
-  hidden, and takes the lock off again; the History tab lists the mixer parameter changes with the line between the
-  done and the undone ones, a click on a row and a drag of the line undo and redo up to there without ever crossing a
-  step the tab doesn't list, and the toolbar's Undo and Redo with Alt+Z and Alt+Shift+Z move only mixer parameter
-  changes, disabled while the adjacent step is none; F3 opens a mixer window with the busses and the
-  channels in the track list's order and closes it again; tracks added, renamed, moved and removed by the engine show at
-  once; the fader, the dB text and the mute and solo buttons both ways; two windows, the Visibility tab and the type
-  filter hiding channels in one window only, Show All Channels and undoing and redoing it, and `mixer.set` from the
-  engine; Find Track/Channel listing the channels but the filtered types, narrowing them as typed, and showing a hidden
-  channel and scrolling to channels outside the view; Alt+F3 showing the lower zone's mixer with its own view and hiding the zone again; a closed window letting go of its mixer; the setup
-  pane's Pictures, Notepad and Fader, notes from the engine and typed in the notepad, and dropped when another project
-  loads, kept on Escape, a save from the project window, a strip made again and the window closing, a note being typed
-  making Revert ask about unsaved changes, a picture shown and removed, chosen with a double click in the mixer window's
-  file dialog, two visibility changes within one step, a name drag ended outside the mixer moving nothing, the
-  Visibility tab in a window of its own opening and closing with its mixer window, and channel names dragged onto others
-  reordering the tracks, while
-  busses stay. Strips are selected with a click, Ctrl-click and Shift-click, and cleared by a click outside them; Find
-  Track/Channel selects the channel it finds; the agents' Show Only Selected and Hide Selected Channels work on the
-  selection and are disabled while nothing is selected; the data agents show the channel of the track with a part,
-  and Connected the first selected channel and its output bus; a strip's context menu's Move Selected Channels moves the
+  channel to the left or right of the fader section, where its strip stays out of the scrolling and shown while hidden,
+  and takes the lock off again; the History tab lists the mixer parameter changes with the line between the done and the
+  undone ones, a click on a row and a drag of the line undo and redo up to there without ever crossing a step the tab
+  doesn't list, and the toolbar's Undo and Redo with Alt+Z and Alt+Shift+Z move only mixer parameter changes, disabled
+  while the adjacent step is none; F3 opens a mixer window with the busses and the channels in the track list's order
+  and closes it again; tracks added, renamed, moved and removed by the engine show at once; the fader, the dB text and
+  the mute and solo buttons both ways; two windows, the Visibility tab and the type filter hiding channels in one window
+  only, Show All Channels and undoing and redoing it, and `mixer.set` from the engine; Find Track/Channel listing the
+  channels but the filtered types, narrowing them as typed, and showing a hidden channel and scrolling to channels
+  outside the view; Alt+F3 showing the lower zone's mixer with its own view and hiding the zone again; a closed window
+  letting go of its mixer; the setup pane's Pictures, Notepad and Fader, notes from the engine and typed in the notepad,
+  and dropped when another project loads, kept on Escape, a save from the project window, a strip made again and the
+  window closing, a note being typed making Revert ask about unsaved changes, a picture shown and removed, chosen in the
+  Track Pictures Browser that a double click opens in the mixer window, also for the selected channels with Shift, two
+  visibility changes within one step, a name drag ended outside the mixer moving nothing, the Visibility tab in a window
+  of its own opening and closing with its mixer window, and channel names dragged onto others reordering the tracks,
+  while busses stay. Strips are selected with a click, Ctrl-click and Shift-click, and cleared by a click outside them;
+  Find Track/Channel selects the channel it finds; the agents' Show Only Selected and Hide Selected Channels work on the
+  selection and are disabled while nothing is selected; the data agents show the channel of the track with a part, and
+  Connected the first selected channel and its output bus; a strip's context menu's Move Selected Channels moves the
   selected channels as one block (To New Folder, Previous, Next, First, Last Available Position); and dragging several
   selected channels shows the drop line and moves them all there. An input or output bus's strip has a fader, which
-  sends `bus.set` `volume` as one undo step that comes back with `bus.volume.changed`, so that each step of a bus
-  fader drag costs the views that show no bus name or ports no project read either, and the
-  MIDI channel's strip still has none. The Routing section lists the input busses, and the output busses and the group and effect channels a
-  channel can play into, an instrument for a MIDI track, sends `channel.set` and follows the engine. A strip's name shows its track's color as `track.set` changes it, marked bright or not, and the theme's once the color is gone. A fader and a send's level
-  dragged and the panner turned while the engine answers late follow the mouse, never back, end where the engine is, and
-  are one undo step; values set through MCP show at once, and during a drag when it ends. A fader step the engine
-  refuses, its track being gone, shows in the command log, leaves no undo step and, once an undo brings the track back,
-  the strip made again shows the engine's volume; a strip made again while its fader's step is in flight shows the
-  engine's volume at once, not the widget's default. The lower zone's mixer in the default theme, with colored and plain
-  names, is compared with the golden image `lower-zone-mixer.png`.
-  The Channel Latency section, shown from the setup pane, reads a channel's or a bus's total latency from
-  `channel.latency` as a limiter in a slot reports its 1 ms and the strip's limiter adds its look-ahead, the Open
-  Channel Latency Overview button opens the dialog with the insert and panner rows and the total in ms and samples and
-  is disabled while there is no latency (#119, [latency-and-monitoring.md](latency-and-monitoring.md),
-  `tests/channellatency_tests.cpp`). On an output bus its readout turns off when latency constraining does.
+  sends `bus.set` `volume` as one undo step that comes back with `bus.volume.changed`, so that each step of a bus fader
+  drag costs the views that show no bus name or ports no project read either, and the MIDI channel's strip still has
+  none. The Routing section lists the input busses, and the output busses and the group and effect channels a channel
+  can play into, an instrument for a MIDI track, sends `channel.set` and follows the engine. A strip's name shows its
+  track's color as `track.set` changes it, marked bright or not, and the theme's once the color is gone. A fader and a
+  send's level dragged and the panner turned while the engine answers late follow the mouse, never back, end where the
+  engine is, and are one undo step; values set through MCP show at once, and during a drag when it ends. A fader step
+  the engine refuses, its track being gone, shows in the command log, leaves no undo step and, once an undo brings the
+  track back, the strip made again shows the engine's volume; a strip made again while its fader's step is in flight
+  shows the engine's volume at once, not the widget's default. The lower zone's mixer in the default theme, with colored
+  and plain names, is compared with the golden image `lower-zone-mixer.png`. The Channel Latency section, shown from the
+  setup pane, reads a channel's or a bus's total latency from `channel.latency` as a limiter in a slot reports its 1 ms
+  and the strip's limiter adds its look-ahead, the Open Channel Latency Overview button opens the dialog with the insert
+  and panner rows and the total in ms and samples and is disabled while there is no latency (#119,
+  [latency-and-monitoring.md](latency-and-monitoring.md), `tests/channellatency_tests.cpp`). On an output bus its
+  readout turns off when latency constraining does.
 - `tests/inserts_ui_tests.cpp` checks the mixer's Inserts section: hidden until Set up Window Layout shows it, the
   shared rack's effect selector, control panel, bypass, deactivate, split destinations and slot context menu, the same
   rack in the channel settings window replacing an effect in one undo step, and its pseudo-localization audit.

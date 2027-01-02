@@ -1819,6 +1819,24 @@ namespace gnubase::engine
 		return a.plugin == b.plugin && a.name == b.name;
 	}
 
+	// A track picture's rotation, zoom, pan and color intensity (reference manual pp. 195-196): rotation in degrees
+	// clockwise, zoom from 1 (the whole picture) to 8, offsetX and offsetY from -1 to 1 for the visible part while
+	// zoomed, and intensity from 0 to 100 for how much of the track's color the picture takes.
+	struct PictureSettings
+	{
+		int rotation = 0;
+		double zoom = 1.0;
+		double offsetX = 0.0;
+		double offsetY = 0.0;
+		int intensity = 0;
+	};
+
+	inline bool operator==(const PictureSettings& a, const PictureSettings& b)
+	{
+		return std::tie(a.rotation, a.zoom, a.offsetX, a.offsetY, a.intensity) ==
+			std::tie(b.rotation, b.zoom, b.offsetX, b.offsetY, b.intensity);
+	}
+
 	struct Track
 	{
 		ObjectId id = 0;
@@ -1912,6 +1930,8 @@ namespace gnubase::engine
 		// the project's folder while it is inside that, or empty for the project's. Initialized like picture.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see picture
 		std::string recordFolder = {};
+		// Tracks with a picture: its rotation, zoom, pan and color intensity (#3379, reference manual pp. 195-196).
+		PictureSettings pictureSettings = {};
 	};
 
 	// The highest lane there is (event.set's lane); the takes of a cycle recording beyond it share it.
@@ -3962,13 +3982,13 @@ namespace gnubase::engine
 				   a.articulationMap, a.nameList, a.pitchbendGrid, a.versions, a.activeVersion, a.lock,
 				   a.showClickPatterns, a.quickControls, a.quickControlTracks, a.patternEvents, a.writeAutomation,
 				   a.trimAutomation, a.mute, a.solo, a.dynamicsMapping, a.extension, a.soloLanes, a.laneOrder,
-				   a.recordFolder) ==
+				   a.recordFolder, a.pictureSettings) ==
 			std::tie(b.id, b.type, b.name, b.color, b.timeBase, b.parent, b.channel, b.children, b.groupEditing,
 				b.autoFades, b.timeFormat, b.enabled, b.picture, b.timeOffset, b.timeOffsetOn, b.frozen, b.drumMap,
 				b.articulationMap, b.nameList, b.pitchbendGrid, b.versions, b.activeVersion, b.lock,
 				b.showClickPatterns, b.quickControls, b.quickControlTracks, b.patternEvents, b.writeAutomation,
 				b.trimAutomation, b.mute, b.solo, b.dynamicsMapping, b.extension, b.soloLanes, b.laneOrder,
-				b.recordFolder);
+				b.recordFolder, b.pictureSettings);
 	}
 	// Where an audio event plays, in the project's samples (fadeedits.cpp).
 	struct EventSpan

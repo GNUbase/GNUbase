@@ -44,7 +44,8 @@ namespace
 		static const std::set<std::string> files = {"audioparteditor.cpp", "colorwidgets.cpp", "colormenu.cpp",
 			"controllerlanes.cpp", "devicepanels.cpp", "drummachinepanel.cpp", "event-colors.rml", "infoline.cpp",
 			"inspector.cpp", "keyeditor.cpp", "listeditor.cpp", "metercolors.cpp", "midi-device-panel.rml",
-			"midi-panel-editor.rml", "mixer.cpp", "project-colors.rml", "tracklist.cpp"};
+			"midi-panel-editor.rml", "mixer.cpp", "project-colors.rml", "track-pictures.rml", "tracklist.cpp",
+			"trackpicture.cpp"};
 		if (files.count(file.filename().string()) != 0)
 			return {"background-color"};
 		return {};

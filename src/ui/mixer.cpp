@@ -16,6 +16,7 @@
 #include "ui/metercolors.h"
 #include "ui/pannerview.h"
 #include "ui/stringtable.h"
+#include "ui/trackpicture.h"
 #include "ui/transport.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
@@ -1301,7 +1302,7 @@ namespace gnubase::ui
 				if (bus.at("direction") == direction && bus.at("parent") == 0)
 					result.push_back(
 						{bus.at("id").get<uint64_t>(), 0, direction, bus.at("name").get<std::string>(), nullptr, {}, {},
-							bus.value("volume", 0.0), false, bus.value("writeAutomation", false), false, &bus});
+							{}, bus.value("volume", 0.0), false, bus.value("writeAutomation", false), false, &bus});
 		};
 		busses("input");
 		std::map<uint64_t, const Json*> channels;
@@ -1315,7 +1316,7 @@ namespace gnubase::ui
 			const Json color = track.value("color", Json());
 			result.push_back({channel->first, track.at("id").get<uint64_t>(),
 				trackType(track.at("type").get<std::string>()), track.at("name").get<std::string>(), channel->second,
-				track.value("picture", std::string()),
+				track.value("picture", std::string()), track.value("pictureSettings", Json::object()),
 				color.is_string() && relativeLuminance(color.get<std::string>()).has_value() ? color.get<std::string>()
 																							 : std::string(),
 				0.0, !track.value("frozen", Json()).is_null(), track.value("writeAutomation", false),
@@ -4157,19 +4158,8 @@ namespace gnubase::ui
 				tintStrip(strip);
 			}
 		}
-		if (Rml::Element* picture = strip.QuerySelector(".mixer-picture");
-			picture != nullptr && attribute(*picture, "picture") != channel.picture)
-		{
-			picture->SetAttribute("picture", channel.picture);
-			while (picture->GetNumChildren() > 0)
-				picture->RemoveChild(picture->GetFirstChild());
-			if (!channel.picture.empty())
-			{
-				Rml::Element* image = picture->AppendChild(strip.GetOwnerDocument()->CreateElement(
-					gnubase::text::endsWith(channel.picture, ".svg") ? "svg" : "img"));
-				image->SetAttribute("src", channel.picture);
-			}
-		}
+		if (Rml::Element* picture = strip.QuerySelector(".mixer-picture"))
+			showTrackPicture(*picture, channel.picture, channel.pictureSettings, channel.color);
 		showFader(strip, channel);
 		const Json* values = channel.channel != nullptr ? channel.channel : channel.bus;
 		if (values == nullptr)
@@ -6388,11 +6378,20 @@ namespace gnubase::ui
 					}
 				break;
 			}
-			if (closest(target, "mixer-picture", m_root.get()) != nullptr)
+			if (Rml::Element* picture = closest(target, "mixer-picture", m_root.get()))
 			{
-				if (const MixerChannel* channel = channelOf(target); channel != nullptr && channel->track != 0)
+				if (const MixerChannel* channel = channelOf(picture); channel != nullptr && channel->track != 0)
 					if (m_actions.choosePicture)
-						m_actions.choosePicture(*target, channel->track);
+					{
+						std::vector<uint64_t> tracks{channel->track};
+						if (held(event, "shift_key"))
+						{
+							const std::vector<uint64_t> selected = selectedTracks();
+							if (std::find(selected.begin(), selected.end(), channel->track) != selected.end())
+								tracks = selected;
+						}
+						m_actions.choosePicture(*target, tracks);
+					}
 			}
 			// A double click on a strip's panner miniature opens the panner's window (p. 815), also on a send's,
 			// not on a speaker button: two clicks there solo, mute or disable the speaker instead (p. 829).
@@ -6458,6 +6457,14 @@ namespace gnubase::ui
 				m_selected.count(idAttribute(*strip, "channel")) != 0 &&
 				closest(target, "mixer-channel-name", m_root.get()) == nullptr)
 			{
+				m_pressed = 0;
+			}
+			else if (strip != nullptr && held(event, "shift_key") &&
+				m_selected.count(idAttribute(*strip, "channel")) != 0 &&
+				closest(target, "mixer-picture", m_root.get()) != nullptr)
+			{
+				// Shift with a double click on a selected channel's picture section gives the picture to all selected
+				// channels (reference manual p. 467): the press leaves the selection as it is.
 				m_pressed = 0;
 			}
 			else if (strip != nullptr)
