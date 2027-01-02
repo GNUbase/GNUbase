@@ -1532,6 +1532,31 @@ namespace gnubase::engine::settings
 					"tracks play what comes from their MIDI input. Off, they only record it, and play it while they "
 					"monitor.",
 					Json{{"type", "boolean"}}, true, true},
+				{"midi.scales",
+					"The musical scales (Musical Scale Setup, reference manual p. 1332), which midi.scales lists: "
+					"unused, "
+					"the factory scales that the lists of scales leave out, by name, and own, the user's own scales, "
+					"each "
+					"with a name, its pitches as semitones above its root (0 to 11; the root, 0, always belongs to it) "
+					"and whether the lists offer it (use, true without). A name that a factory scale or a scale before "
+					"it has names that one.",
+					Json{{"type", "object"},
+						{"properties",
+							{{"unused", {{"type", "array"}, {"items", {{"type", "string"}}}}},
+								{"own",
+									{{"type", "array"}, {"maxItems", 128},
+										{"items",
+											{{"type", "object"},
+												{"properties",
+													{{"name", {{"type", "string"}, {"minLength", 1}}},
+														{"pitches",
+															{{"type", "array"},
+																{"items",
+																	{{"type", "integer"}, {"minimum", 0},
+																		{"maximum", 11}}}}},
+														{"use", {{"type", "boolean"}}}}},
+												{"required", Json::array({"name", "pitches"})}}}}}}}},
+					Json{{"unused", Json::array()}, {"own", Json::array()}}},
 				{"midi.recordFilter",
 					"The MIDI filter (reference manual p. 1613). What MIDI recording leaves out: types, of notes, "
 					"controllers, pitchBend, channelPressure, polyPressure, programs and sysEx, which still play "
@@ -1925,7 +1950,7 @@ namespace gnubase::engine::settings
 					"Colors are #rrggbb.",
 					eventColorsSchema(),
 					Json{{"velocity",
-							 {"#3050c0", "#3080d0", "#30b0b0", "#40c050", "#a0c830", "#e0c030", "#e08030", "#e03030"}},
+							 {"#22c3e6", "#38a5f5", "#5b8cff", "#7f6bff", "#a45cff", "#c84cf5", "#e63fd6", "#ff3fa4"}},
 						{"pitch",
 							{"#e03838", "#e08c38", "#e0e038", "#8ce038", "#38e038", "#38e08c", "#38e0e0", "#388ce0",
 								"#3838e0", "#8c38e0", "#e038e0", "#e0388c"}},

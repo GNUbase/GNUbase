@@ -10,6 +10,7 @@
 #include "engine/document/chordpads.h"
 
 #include "engine/clock.h"
+#include "engine/document/chordtrack.h"
 #include "engine/document/history.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
@@ -1067,16 +1068,19 @@ namespace gnubase::engine
 		// Each control's gesture for its undo step's merge key, a new one after a second without its messages.
 		std::array<int, 3> gestures{};
 		std::array<Clock::TimePoint, 3> lastControl{};
-		std::string listen;       // "", "assign" or "learn"
+		std::string listen;       // "", "assign", "learn" or "chordEvent"
 		int pad = -1;             // assign: the pad that gets the chord
+		ObjectId chordEvent = 0;  // chordEvent: the chord event that gets each chord played
 		std::string target;       // learn: "range" or a modifier's name
 		std::set<int> down;       // the notes down while listening
-		std::vector<int> pitches; // assign: the notes played; learn range: the keys pressed
+		std::vector<int> pitches; // assign, chordEvent: the notes played; learn range: the keys pressed
 
 		Json listening() const
 		{
 			if (listen.empty())
 				return nullptr;
+			if (listen == "chordEvent")
+				return {{"chordEvent", chordEvent}};
 			return listen == "assign" ? Json{{"assign", pad}} : Json{{"learn", target}};
 		}
 
@@ -1590,7 +1594,7 @@ namespace gnubase::engine
 				"with the mouse); remote, remoteStart and remoteEnd (the pads' remote keys); preset (the last loaded) "
 				"and scale (its scale); stepInput, moveInsert and stepPosition (ticks); outputMode, latch, overlaps, "
 				"filterNotes, modifiers, modifierKeys and remotePort (as chordPads.set takes them); listening, what "
-				"chordPads.listen listens for ({assign: pad} or {learn: target}), or null.",
+				"chordPads.listen listens for ({assign: pad}, {learn: target} or {chordEvent: event}), or null.",
 				objectSchema({}), padsResult, true},
 			[remote](Project& project, CommandContext&)
 			{
@@ -2440,10 +2444,12 @@ namespace gnubase::engine
 				"subsectionKeys or playerKeys (p. 1389), the next keys become those keys one after another, until each "
 				"has one; modifyAllVoicings, modifyAllTensions or transposeAllPads (p. 1387), the next aftertouch, "
 				"pitch bend or controller becomes what moves all pads' voicings, tensions or transposition "
-				"(chordPads.set controlSources and controlNumbers). Without either it stops listening. Emits "
-				"chordPads.listening with listening ({assign: pad}, {learn: target} or null), also once it is done; "
-				"chordPads.get has it too.",
-				objectSchema({{"assign", integerSchema},
+				"(chordPads.set controlSources and controlNumbers); chordEvent (Activate MIDI Input of the chord "
+				"editor, p. 1322), a chord event of the chord track that gets each chord recognized in the notes "
+				"played, once they are all released, until it listens for something else. Without any it stops "
+				"listening. Emits chordPads.listening with listening ({assign: pad}, {learn: target}, {chordEvent: "
+				"event} or null), also once it is done; chordPads.get has it too.",
+				objectSchema({{"assign", integerSchema}, {"chordEvent", integerSchema},
 					{"learn",
 						{{"type", "string"},
 							{"enum",
@@ -2454,7 +2460,7 @@ namespace gnubase::engine
 			[this, remote](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
-				require(!(parameters.contains("assign") && parameters.contains("learn")), "give assign or learn");
+				require(parameters.size() <= 1, "give only one of assign, learn and chordEvent");
 				ChordPadRemote& state = *remote;
 				if (parameters.contains("assign"))
 				{
@@ -2464,12 +2470,18 @@ namespace gnubase::engine
 					require(!m_project.chordPads.pads[static_cast<size_t>(pad)].locked,
 						"chord pad " + std::to_string(pad) + " is locked");
 				}
+				require(!parameters.contains("chordEvent") ||
+						hasChordEvent(m_project, parameters.at("chordEvent").get<ObjectId>()),
+					"no such chord event");
 				state.listen.clear();
 				if (parameters.contains("assign"))
 					state.listen = "assign";
 				else if (parameters.contains("learn"))
 					state.listen = "learn";
+				else if (parameters.contains("chordEvent"))
+					state.listen = "chordEvent";
 				state.pad = parameters.value("assign", -1);
+				state.chordEvent = parameters.value("chordEvent", ObjectId{0});
 				state.target = parameters.value("learn", std::string());
 				state.down.clear();
 				state.pitches.clear();
@@ -2615,6 +2627,15 @@ namespace gnubase::engine
 							context.call("chordPads.assign",
 								{{"assignments", {{{"pad", state.pad}, {"pitches", state.pitches}}}}});
 							done = true;
+						}
+						else if (state.listen == "chordEvent" && state.down.empty() && !state.pitches.empty())
+						{
+							const std::optional<midi::ChordSymbol> chord =
+								midi::recognizeChordSymbol(std::exchange(state.pitches, {}), true, true);
+							done = !hasChordEvent(m_project, state.chordEvent); // it was removed
+							if (chord.has_value() && !done)
+								context.call("chord.set",
+									{{"events", {{{"event", state.chordEvent}, {"chord", midi::chordName(*chord)}}}}});
 						}
 						else if (state.listen == "learn" && state.target == "range" && state.pitches.size() == 2)
 						{

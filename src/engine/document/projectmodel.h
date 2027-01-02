@@ -366,6 +366,9 @@ namespace gnubase::engine
 		// Sets the history's maximum number of undo steps from the user setting editing.maxUndoSteps (reference manual
 		// p. 112): trims the history, drops the files of unfreezes it drops, and with context emits history.changed.
 		void setMaxUndoSteps(size_t maxSteps, CommandContext* context = nullptr);
+		// Takes the user's own scales and the scales in use from the user setting midi.scales (midi::setUserScales,
+		// reference manual p. 1332), chordtrack.cpp. With context, what plays and the chord track follow a change.
+		void setScales(const Json& setting, CommandContext* context = nullptr);
 		// Takes the user settings editing.automationFollowsEvents and editing.automationWriteMode, which automation.get
 		// and automation.set carry too, none for one that stays; with context emits automation.changed if they changed.
 		void setAutomationUserSettings(std::optional<bool> followsEvents, std::optional<AutomationWriteMode> writeMode,
@@ -828,7 +831,7 @@ namespace gnubase::engine
 		void registerVideoCommands(Engine& engine);                  // videotrack.cpp: videoEvent.*, video.* (#198)
 		void registerArrangerCommands(Engine& engine);               // arranger.cpp: arranger.* (#167)
 		void registerTransposeCommands(Engine& engine);              // transpose.cpp: transpose.* (#168)
-		void registerChordCommands(Engine& engine);                  // chordtrack.cpp: chord.* (#173)
+		void registerChordCommands(Engine& engine);                  // chordtrack.cpp: chord.* (#173), midi.scales
 		void registerChordPadCommands(Engine& engine);               // chordpads.cpp: chordPads.* (#174)
 		void registerTempoCommands(Engine& engine);                  // tempo.cpp: tempo.*
 		Json detectTempo(Project& project, CommandContext& context); // tempo.cpp: tempo.detect
@@ -1068,6 +1071,7 @@ namespace gnubase::engine
 		std::filesystem::path m_settingsDirectory;   // the user settings' folder, empty without one
 		std::shared_ptr<settings::Store> m_recent;   // the recent projects
 		AutomationUserSettings m_automationSettings; // the user's automation settings, not part of the project
+		Json m_scales;                               // the user setting midi.scales (setScales)
 		// The audio engine's controller input queue, drained by automation.writeInput.
 		std::function<std::vector<ControllerAutomationInput>()> m_controllerAutomationInput;
 		// The audio engine's plugin parameter change queue, drained before a stop or jump punches the passes out (#70).

@@ -854,6 +854,12 @@ TEST_CASE("the inspector's generators fill, nudge and generate steps, with undo"
 	f.click(of(".pattern-inspector [section=laneGenerators] .section-header"));
 	CHECK_FALSE(f.has(".pattern-inspector [section=laneGenerators]", "collapsed"));
 
+	// 2nd, 3rd and 4th stand side by side (#3365).
+	const Json every = f.elements(".pattern-inspector .inspector-buttons button");
+	REQUIRE(every.size() >= 3);
+	CHECK(every.at(1).at("box").at("y") == every.at(0).at("box").at("y"));
+	CHECK(every.at(2).at("box").at("y") == every.at(0).at("box").at("y"));
+
 	const auto totalSteps = [&]()
 	{
 		size_t count = 0;

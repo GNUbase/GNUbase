@@ -171,8 +171,8 @@ TEST_CASE("macOS release builds draw without Metal's validation layer, debug bui
 
 TEST_CASE("UI tests click through GNUbase's UI and read it back, as MCP's UI tools do", "[ui]")
 {
+	DialogOpener opener; // before the app, whose elements let go of it
 	test::UiApp app;
-	DialogOpener opener;
 	app.show("automation.rml").GetElementById("open")->AddEventListener(Rml::EventId::Click, &opener);
 
 	CHECK(

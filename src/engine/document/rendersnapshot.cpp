@@ -2826,6 +2826,7 @@ namespace gnubase::engine
 			// The hosted instrument's side-chain sources, by their channels' indices and levels.
 			if (render.instrumentSlot)
 				resolveSideChain(channel.instrumentSideChain, render.instrumentSlot->sideChain);
+			resolveSideChain(channel.stripSideChain, render.stripSideChain);
 			// The instrument output a return plays. The solo link stays while both tracks play freeze files.
 			if (const auto source = channelIndex.find(channel.instrumentOutput.channel); source != channelIndex.end())
 			{
