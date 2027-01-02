@@ -32,6 +32,7 @@
 #include "ui/modulatorspanel.h"
 #include "ui/onscreenkeyboard.h"
 #include "ui/pannerview.h"
+#include "ui/performancemonitor.h"
 #include "ui/pluginproblems.h"
 #include "ui/poolpanel.h"
 #include "ui/projectfiles.h"
@@ -236,6 +237,16 @@ namespace gnubase::app
 		// engine API.
 		void toggleHeadTracking();
 		ui::WindowId headTrackingWindow() const { return m_headTrackingWindow; }
+		// Opens the audio performance monitor (#3335, resources/ui/performance-monitor.rml,
+		// docs/features/performance.md) or closes it if it is open: the UI command window.performanceMonitor. Returns
+		// it, or null when it closed it. Throws std::runtime_error if the document can't be loaded.
+		ui::PerformanceMonitor* togglePerformanceMonitor();
+		// The performance monitor while its window is open, or null.
+		ui::PerformanceMonitor* performanceMonitor()
+		{
+			return m_shell.find(m_performanceMonitorWindow) != nullptr ? m_performanceMonitor.get() : nullptr;
+		}
+		ui::WindowId performanceMonitorWindow() const { return m_performanceMonitorWindow; }
 		// Shows a MIDI device's panels (#877, resources/ui/midi-device-panel.rml) in their window, which it opens or
 		// brings to the front.
 		void openDevicePanel(const std::string& device, const std::string& panel = std::string());
@@ -381,6 +392,7 @@ namespace gnubase::app
 		const ui::StringTable& strings() const { return m_strings; }
 
 		ui::Shell& shell() { return m_shell; }
+		ui::SdlWindowSystem& windows() { return m_windows; }
 		ui::Window& mainWindow() { return m_main; }
 		ui::RmlUi& rmlui() { return m_rmlui; }
 		scripting::Runtime& lua() { return m_lua; }
@@ -907,6 +919,8 @@ namespace gnubase::app
 		ui::WindowId m_mappingAssistantWindow = 0;
 		std::unique_ptr<ui::RemoteControlEditorWindow> m_remoteEditor;
 		ui::WindowId m_remoteControlEditorWindow = 0;
+		std::unique_ptr<ui::PerformanceMonitor> m_performanceMonitor;
+		ui::WindowId m_performanceMonitorWindow = 0;
 		std::unique_ptr<ui::VideoPlayer> m_videoPlayer;
 		ui::WindowId m_videoPlayerWindow = 0;
 		std::optional<ui::Subscription> m_videoSettingsChanged; // settings.changed of video.settings, while open

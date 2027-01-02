@@ -619,13 +619,15 @@ namespace gnubase::ui
 			const auto modules = [&](const char* slot)
 			{
 				return channelstrip::moduleControls(
-					slot,
+					slot, hasSends,
 					[&](const std::string& param, const char* title, channelstrip::Range range, const std::string& unit)
 					{
-						return unit == "Hz" ? frequency(param, title, range)
-											: knob(param, title, range, unit.c_str(), unit == "dB" ? 1 : 0);
+						if (unit == "Hz")
+							return frequency(param, title, range);
+						const int decimals = unit == "dB" || (unit == "ms" && range.minimum < 1.0) ? 1 : 0;
+						return knob(param, title, range, unit.c_str(), unit.empty() ? 2 : decimals);
 					},
-					textToggle);
+					textToggle, choice);
 			};
 			std::string rml = section("pre", strings.text("mixer.section.pre"),
 				knob("pre.gain", "mixer.preGain", channelstrip::g_preGain, "dB") +
@@ -644,15 +646,20 @@ namespace gnubase::ui
 					R"(<div class="mixer-strip-header">)" + t("mixer.section.strip") + "</div>" +
 						row(textToggle("strip.gate.on", "mixer.noiseGate", "mixer.noiseGateShort") +
 							knob("strip.gate.threshold", "mixer.threshold", channelstrip::g_gateThreshold, "dB") +
-							knob("strip.gate.range", "mixer.range", channelstrip::g_gateRange, "dB") +
+							knob("strip.gate.range", "mixer.range", channelstrip::g_gateRange, "dB") + modules("gate") +
 							reduction("gate")) +
 						row(textToggle("strip.compressor.on", "mixer.compressor", "mixer.compressorShort") +
-							knob("strip.compressor.threshold", "mixer.threshold", channelstrip::g_compressorThreshold,
-								"dB") +
-							knob("strip.compressor.ratio", "mixer.ratio", channelstrip::g_compressorRatio, "ratio") +
-							knob(
-								"strip.compressor.makeup", "mixer.makeupGain", channelstrip::g_compressorMakeup, "dB") +
-							reduction("compressor")) +
+							choice("strip.compressor.type", "channelStrip.compressorType")) +
+						row(channelstrip::shownWith(knob("strip.compressor.threshold", "mixer.threshold",
+														channelstrip::g_compressorThreshold, "dB"),
+								"compressor.standard") +
+							channelstrip::shownWith(
+								knob("strip.compressor.ratio", "mixer.ratio", channelstrip::g_compressorRatio, "ratio"),
+								"compressor.standard") +
+							channelstrip::shownWith(knob("strip.compressor.makeup", "mixer.makeupGain",
+														channelstrip::g_compressorMakeup, "dB"),
+								"compressor.standard") +
+							modules("compressor") + reduction("compressor")) +
 						row(textToggle("strip.tools.on", "channelStrip.tools", "channelStrip.toolsShort") +
 							choice("strip.tools.type", "channelStrip.toolsType")) +
 						row(modules("tools") + reduction("tools")) +
@@ -1238,6 +1245,7 @@ namespace gnubase::ui
 			// that play further outputs of its instrument (#73).
 			for (const Json& recording : *channels)
 				if (recording.at("input") == next || takesFrom(recording, "instrumentSideChain", next) ||
+					takesFrom(recording, "stripSideChain", next) ||
 					(recording.contains("instrumentOutput") && recording.at("instrumentOutput").at("channel") == next))
 					pending.push_back(recording.at("id").get<uint64_t>());
 			// So do the channels of the plugins with a side-chain source on it, or that it is routed to (#74).
@@ -1664,6 +1672,8 @@ namespace gnubase::ui
 									before.value("input", Json()) != channel->value("input", Json()) ||
 									before.value("instrumentSideChain", Json()) !=
 										channel->value("instrumentSideChain", Json()) ||
+									before.value("stripSideChain", Json()) !=
+										channel->value("stripSideChain", Json()) ||
 									before.value("instrumentSideChainEnabled", Json()) !=
 										channel->value("instrumentSideChainEnabled", Json()) ||
 									before.value("format", Json()) != channel->value("format", Json());

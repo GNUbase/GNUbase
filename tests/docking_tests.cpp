@@ -34,6 +34,7 @@
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -563,6 +564,52 @@ TEST_CASE("the lower zone has its tabs at its bottom, with Close Lower Zone to t
 		active);
 	waitUntilSaved(app);
 	CHECK(savedLayout(app).at("windows").at("project").at("zones").at("lower").at("visible") == false);
+}
+
+TEST_CASE("the tabs of a narrow side zone wrap without overlapping, and the lower zone's stay on one line", "[ui]")
+{
+	test::UiApp app({700, 700});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	ui::Docking& docking = app.appUi().docking();
+	for (const char* zone : {"left", "right", "lower"})
+		docking.setVisible("project", zone, true);
+	app.shell().step(std::chrono::milliseconds(0));
+	for (const std::string zone : {"left", "right", "lower"})
+	{
+		INFO(zone);
+		if (zone == "lower") // beside one side zone, still too narrow for all its tabs' names
+		{
+			docking.setVisible("project", "right", false);
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+		const Json strip = element(app, "#" + zone + "-zone tabs").at("box");
+		std::vector<Json> tabs;
+		for (const Json& tab : elements(app, "#" + zone + "-zone tab"))
+			if (tab.at("visible").get<bool>())
+				tabs.push_back(tab.at("box"));
+		REQUIRE(tabs.size() > 1);
+		std::set<int> lines;
+		const auto end = [](const Json& box, const char* from, const char* size)
+		{ return box.at(from).get<int>() + box.at(size).get<int>(); };
+		for (size_t i = 0; i < tabs.size(); ++i)
+		{
+			lines.insert(tabs[i].at("y").get<int>());
+			CHECK(end(tabs[i], "x", "width") <= end(strip, "x", "width"));
+			CHECK(end(tabs[i], "y", "height") <= end(strip, "y", "height"));
+			for (size_t other = 0; other < i; ++other)
+			{
+				INFO(tabs[other].dump() << " and " << tabs[i].dump());
+				CHECK((end(tabs[other], "x", "width") <= tabs[i].at("x").get<int>() ||
+					end(tabs[other], "y", "height") <= tabs[i].at("y").get<int>()));
+			}
+		}
+		// The right zone has more tabs than fit next to each other, and so has the lower one.
+		if (zone == "lower")
+			CHECK(lines.size() == 1);
+		else if (zone == "right")
+			CHECK(lines.size() > 1);
+	}
 }
 
 TEST_CASE("a Close button in a zone with tabs at the top sits in its tab row", "[ui]")

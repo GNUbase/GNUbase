@@ -923,7 +923,8 @@ namespace gnubase::engine::settings
 				{"audio.externalInstruments",
 					"The external instruments (reference manual pp. 48-50, docs/features/external-hardware.md), "
 					"hardware instruments that instrument tracks play, by name: each has returnPorts, one device input "
-					"port name per return channel or empty for none, its delay in milliseconds on top of the device's "
+					"port name per return channel or empty for none, furtherReturns, the ports of each of its other "
+					"returns, its delay in milliseconds on top of the device's "
 					"latency, its returnGain in dB, and midiDevice, the installed MIDI device whose output port plays "
 					"the track's MIDI (empty for none). externalInstrument.add, externalInstrument.set and "
 					"externalInstrument.remove change them.",
@@ -1929,7 +1930,7 @@ namespace gnubase::engine::settings
 					"Colors are #rrggbb.",
 					eventColorsSchema(),
 					Json{{"velocity",
-							 {"#3050c0", "#3080d0", "#30b0b0", "#40c050", "#a0c830", "#e0c030", "#e08030", "#e03030"}},
+							 {"#22c3e6", "#38a5f5", "#5b8cff", "#7f6bff", "#a45cff", "#c84cf5", "#e63fd6", "#ff3fa4"}},
 						{"pitch",
 							{"#e03838", "#e08c38", "#e0e038", "#8ce038", "#38e038", "#38e08c", "#38e0e0", "#388ce0",
 								"#3838e0", "#8c38e0", "#e038e0", "#e0388c"}},

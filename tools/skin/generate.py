@@ -479,6 +479,15 @@ def area_rules(theme: dict, skin, on_accent: str) -> list:
         return ", ".join(f"{bar} button{more}:not(.toggle):not(.primary){state}{tail}"
                          for bar in (".toolbar:not(.transport)", ".transport .transport-section"))
 
+    def keys(more: str = "", state: str = "") -> str:
+        """The bars' buttons that are raised keys: the transport's controls, and the project window's
+        and the editors' tools."""
+        buttons = [".toolbar:not(.transport) [section=tools] button",
+                   ".transport .transport-section[section=transportControls] button"]
+        buttons += [f".toolbar:not(.transport) button{tool}"
+                    for tool in (".key-tool", ".list-tool", ".se-tool", ".ape-tool", "[tempo-tool]")]
+        return ", ".join(f"{button}{more}:not(.toggle):not(.primary){state}" for button in buttons)
+
     looks = [
         # Menu bar and toolbars in the window's dark tone, the zones' panels lighter below them
         ("menubar", {"background-color": bar_tone}),
@@ -513,6 +522,12 @@ def area_rules(theme: dict, skin, on_accent: str) -> list:
         # Icon-only menu buttons keep no field when pressed or disabled either, the arrow being their icon
         (bars(".icon-only[menu]", ":active"), {"decorator": "none"}, "none"),
         (bars(".icon-only[menu]", ":disabled"), {"decorator": "none"}),
+        # The transport's controls and the tools are keys, as buttons elsewhere, the ones that are on lit (#3365)
+        (keys(), {"decorator": skin("button-normal")}),
+        (keys(state=":hover"), {"decorator": skin("button-hover")}),
+        (keys(state=":active"), {"decorator": skin("button-pressed")}),
+        (keys(".checked"), {"decorator": skin("button-checked")}),
+        (keys(state=":disabled"), {"decorator": skin("button-disabled")}),
         # Start in the accent, filled while playing; Record in the danger color, filled while recording
         (".transport #start svg.icon", {"image-color": accent}),
         (".transport button#start.checked", {"decorator": "none", "background-color": accent}),
@@ -615,6 +630,11 @@ def area_rules(theme: dict, skin, on_accent: str) -> list:
         (".mixer-channel button.mixer-edit:active", {"decorator": skin("button-pressed")},
          skin("button-pressed")),
         (".mixer-fader-scale span, .mixer-meter-scale span", {"color": c["textMuted"]}),
+        (".mixer-readouts", {"font-size": f"{FONT_SIZES['label']}dp"}),
+        # The channel settings window's sections as plates side by side (#3365)
+        (".channel-settings .mixer-section, .channel-settings .mixer-fader",
+         {"background-color": mix(c["surface"], c["surfaceRaised"], .8), "border-radius": f"{r['control']}dp"}),
+        (".channel-settings .mixer-channel, .channel-settings .mixer-channel.selected", {"decorator": "none"}),
         # The info line's values as plain bright text after their muted labels, and thin lines between the info line's
         # and the status line's fields, before each field after a shown one (#1316). Each line in the middle of the
         # space between two fields, which stays about as wide as without the lines: wider, the info line's last fields
@@ -631,6 +651,9 @@ def area_rules(theme: dict, skin, on_accent: str) -> list:
         (".transport .display", {"decorator": "none"}),
         # The tempo too, a value field the general rules give the displays' skin (#1342)
         (".transport .transport-section valuefield", {"decorator": "none"}),
+        # The project cursor's display, the tempo and the signature sunken, as displays elsewhere (#3365)
+        (".transport .transport-section .primary-time, .transport .transport-section valuefield[field=tempo], "
+         ".transport .transport-section textdisplay[field=signature]", {"decorator": skin("display")}),
     ]
     ring = skin("focus-ring")
     rules, twins = [], []
@@ -709,6 +732,12 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".display, valuefield", {"decorator": skin("display"), "font-family": fonts["counter"], "color": c["text"]}),
         (".tooltip, tooltip", {"decorator": skin("tooltip"), "font-size": f"{sizes['small']}dp"}),
         (".focus-ring", {"decorator": skin("focus-ring")}),
+        # Dialogs' pages (#3365): the page's title in the titles' size, its sections' names bold, a quiet line between its
+        # rows
+        (".page-title", {"font-size": f"{sizes['title']}dp", "font-weight": "600"}),
+        ("dialog .section, .page .section, .bus-heading, .map-heading, .rule-heading, .group-name", {"font-weight": "600"}),
+        (".page .field", {"border-bottom-width": f"{widths['hairline']}px",
+                          "border-bottom-color": mix(c["surface"], c["border"], .45)}),
         # Menus and lists, the drop-down list's too
         (".menu, menu, select selectbox", {"decorator": skin("menu")}),
         (".menu-item:hover, menuitem:hover, menuitem:focus-visible, select selectbox option:hover",
@@ -782,6 +811,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
     for kind in ("record", "monitor"):
         rules.append((f"button.toggle.{kind}.checked:not(:disabled) svg.icon",
                       {"image-color": on_fill(theme, toggle_color(theme, kind))}))
+    # Suspended, such as the tempo track editor's auto-scroll; after button.toggle, as it has button.suspended's
+    # specificity
+    rules.append(("button.toggle.suspended", {"color": c["warning"]}))
     rules.append(("button.toggle.solo.defeated", {"decorator": skin("toggle-hover"), "color": c["accent"]}))
     # Write Automation (W, reference manual p. 871): enabled in the record color, writing in the mute's
     for state, kind in (("checked", "record"), ("writing", "mute")):
@@ -876,6 +908,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         ("part-contents", {"color": c["text"], "stroke-color": c["textMuted"],
                            "stroke-width": f"{widths['hairline']}dp"}),
         ("curve", {"stroke-color": c["accent2"], "stroke-width": f"{widths['focus']}dp"}),
+        # The curves a dialog edits lie in the frame its entry fields have (#3365).
+        ("fadedisplay, crossfadedisplay, envelopedisplay", {"decorator": skin("field-normal")}),
         # A fade display that takes no edits, as the crossfade editor's equal power mode has it (docs/features/
         # widgets.md), in the muted color.
         ("fadedisplay[disabled] curve", {"color": c["textMuted"], "stroke-color": c["textMuted"]}),
@@ -1221,20 +1255,25 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".key-editor-row", {"border-bottom-width": f"{widths['hairline']}px",
                              "border-bottom-color": mix(c["surface"], c["border"], .5)}),
         (".key-editor-row.black", {"background-color": mix(c["background"], c["surface"], .5)}),
-        (".key-note", {"background-color": mix(c["surfaceRaised"], c["accent"], .6),
-                       "border-width": f"{widths['hairline']}px", "border-color": c["accent"]}),
+        # Notes are blocks in their color with a quiet edge (#3365)
+        (".key-note", {"background-color": mix(c["surfaceRaised"], c["accent"], .75),
+                       "border-width": f"{widths['hairline']}px", "border-color": c["keyLine"],
+                       "border-radius": "2dp"}),
         # Show Part Borders grays out the other parts' notes (reference manual p. 1143), but not the selected ones
         (".key-note.other-part", {"background-color": mix(c["surface"], c["textMuted"], .3),
                                   "border-color": c["textMuted"]}),
-        (".key-note.selected", {"background-color": c["accent2"], "border-color": c["text"]}),
+        # A selected note loses its color for the text's, which none of the default velocity colors comes near, so its
+        # lyric and its expressions' lines take the surface's
+        (".key-note.selected", {"background-color": c["text"], "border-color": c["accent2"]}),
         (".key-note.inactive", {"background-color": mix(c["surface"], c["textMuted"], .3),
                                 "border-color": c["textMuted"]}),
         (".key-note.drawing", {"background-color": c["accent"] + "66"}),
         # Muted notes are dimmed (reference manual p. 1139).
         (".key-note.muted", {"background-color": mix(c["surfaceRaised"], c["textMuted"], .55),
                              "border-color": c["textMuted"]}),
-        (".key-note.muted.selected", {"background-color": mix(c["accent2"], c["textMuted"], .65)}),
+        (".key-note.muted.selected", {"background-color": mix(c["text"], c["textMuted"], .65)}),
         (".key-note-lyric", {"color": c["text"], "font-size": f"{sizes['micro']}dp"}),
+        (".key-note.selected .key-note-lyric", {"color": c["surface"]}),
         (".key-editor-velocity", {"color": c["text"], "font-size": f"{sizes['micro']}dp"}),
         (".key-editor-grid .tool-rectangle", {"border-width": f"{widths['hairline']}dp", "border-color": c["accent"],
                                               "background-color": c["accent"] + "1a"}),
@@ -1269,10 +1308,12 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # expression editor, which lies over the note display. A line is the step's background, so that an
         # expression's Parameter Color, which code sets as its background-color, replaces the theme's (#2120)
         (".key-expression-step", {"height": f"{widths['hairline']}px", "background-color": c["text"]}),
+        (".key-note.selected .key-expression-step", {"background-color": c["surface"]}),
         (".key-expression-type", {"font-size": f"{sizes['tiny']}dp"}),
         (".key-expression-editor", {"background-color": c["surfaceRaised"],
                                     "border-width": f"{widths['hairline']}px", "border-color": c["accent"]}),
         (".key-expression-editor .key-expression-step", {"background-color": c["accent2"]}),
+        (".key-expression-editor .key-expression-step.selected", {"background-color": c["text"]}),
         # The in-place editor (docs/features/in-place-editor.md): opaque over its track's events, a line below it
         (".in-place-editor", {"background-color": c["background"], "border-bottom-width": f"{widths['hairline']}px",
                               "border-bottom-color": c["border"]}),
@@ -1293,7 +1334,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".controller-lane-area", {"background-color": c["surface"], "border-bottom-width": f"{widths['hairline']}px",
                                    "border-bottom-color": c["border"]}),
         (".controller-bar, .controller-step, .controller-ramp",
-         {"background-color": mix(c["surfaceRaised"], c["accent"], .6)}),
+         {"background-color": mix(c["surfaceRaised"], c["accent"], .75)}),
+        (".controller-bar", {"border-radius": "2dp 2dp 0 0"}),
         (".controller-bar.selected, .controller-step.selected, .controller-ramp.selected",
          {"background-color": c["accent2"]}),
         (".controller-bar.inactive, .controller-step.inactive, .controller-ramp.inactive",
@@ -1354,7 +1396,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".controller-range", {"border-width": f"{widths['hairline']}px", "border-color": c["accent"],
                                "background-color": c["accent"] + "1a"}),
         (".controller-event-editor", {"border-width": f"{widths['hairline']}px", "border-color": c["accent2"]}),
-        (".smart-handle", {"background-color": c["accent2"]}),
+        # The handles at the corners and the middle in full, those along the borders softly until the mouse is there
+        (".smart-handle", {"background-color": c["accent2"] + "59"}),
+        (".smart-handle.corner-left, .smart-handle.corner-top, .smart-handle.corner-right, .smart-handle:hover",
+         {"background-color": c["accent2"]}),
         # The audio part editor (docs/features/audio-part-editor.md): lines between the lanes, the events, selected
         # ones in the second accent, and muted ones, those outside the part editing mode and those their part hides
         # entirely dimmed
@@ -1386,7 +1431,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # The sample editor (docs/features/sample-editor.md): the overview with the event, the selection and what
         # the display shows, the display's audio outside the event shaded, the selection range, the region selected in
         # the list, the snap point, and the selected region's row
-        (".se-overview, .se-display", {"background-color": c["surface"]}),
+        (".se-overview, .se-display", {"background-color": c["surface"], "border-radius": f"{RADII['small']}dp"}),
+        # The inspector and the regions list are panels beside the waveform, the sections' names bold (#3365)
+        (".se-inspector, .se-regions", {"decorator": skin("panel")}),
+        (".se-inspector .section-header", {"font-weight": "600"}),
         (".se-overview-event", {"background-color": c["text"] + "1a"}),
         (".se-overview-selection, .se-selection, .sampler-selection", {"background-color": c["text"] + "33"}),
         (".se-overview-view", {"border-width": f"{widths['hairline']}dp", "border-color": c["accent"]}),
@@ -1602,6 +1650,20 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".inspector .midi-divider.at .midi-divider-line", {"background-color": c["accent"]}),
         # The pool's message line (docs/features/pool.md): why a pool command failed stands out
         (".pool-message.error", {"color": c["danger"]}),
+        # The audio performance monitor (docs/features/performance.md): the graph's lines with their numbers in the same
+        # color, its dropouts, and the indicators that something dropped out
+        (".performance-graph", {"background-color": c["field"], "border-radius": f"{RADII['control']}dp",
+                                "border": f"{widths['hairline']}dp {mix(c['field'], c['border'], .6)}"}),
+        (".performance-graph curve.load", {"stroke-color": c["accent2"], "stroke-width": f"{widths['focus']}dp"}),
+        (".performance-graph curve.peak", {"stroke-color": c["accent"], "stroke-width": f"{widths['hairline']}dp"}),
+        (".performance-graph curve.ahead", {"stroke-color": c["success"], "stroke-width": f"{widths['hairline']}dp"}),
+        (".performance-graph event-lanes.dropouts", {"color": c["danger"], "stroke-color": "transparent"}),
+        (".performance-number.load", {"color": c["accent2"]}),
+        (".performance-number.peak", {"color": c["accent"]}),
+        (".performance-number.ahead", {"color": c["success"]}),
+        (".performance-label, .performance-plugin .track, .performance-scale", {"color": c["textMuted"]}),
+        (".performance-monitor button.overload", {"decorator": skin("toggle-record"),
+                                                  "color": on_fill(theme, toggle_color(theme, "record"))}),
         # The media rack (docs/features/media-rack.md): lengths, tempos, vendors and column values dimmed, the columns'
         # titles with them, folders that the library scans in the accent color, and errors
         (".media-list span.detail, .media-list span.col, .media-columns", {"color": c["textMuted"]}),

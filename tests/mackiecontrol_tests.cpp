@@ -1311,6 +1311,26 @@ TEST_CASE("the Mackie Control's V-pots set the equalizer, the strip and the rout
 	const double threshold = unit.value(0, strip(61));
 	unit.turn(0, -8);
 	CHECK(unit.value(0, strip(61)) < threshold);
+	// A module's newer settings come after the ones it had before, so that those stay on their V-pots: the compressor's
+	// type is on V-pot 6, and the limiter's page still has Type to Soft Clip on V-pots 3 to 7.
+	const auto turned = [&unit, &client](int pot, int parameter)
+	{
+		const Json before =
+			run(client, "parameter.get", {{"channel", unit.channels[0].channel}, {"target", strip(parameter)}})
+				.at("parameter");
+		unit.turn(pot, before.at("value") == before.at("maximum") ? -8 : 8);
+		return unit.value(0, strip(parameter)) != before.at("value").get<double>();
+	};
+	CHECK(turned(5, 66));
+	unit.press({48});
+	unit.turn(0, 3);
+	CHECK(list(client).at("item") == 2);
+	unit.press({49});
+	for (int pot = 2; pot <= 6; ++pot)
+	{
+		INFO("V-pot " << pot + 1);
+		CHECK(turned(pot, 71 + pot));
+	}
 
 	// FIRST: the channels' output and input busses, their monitoring, input gain and phase.
 	unit.press({40});
