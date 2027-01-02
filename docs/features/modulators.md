@@ -252,6 +252,13 @@ control panels of effects and instruments. It adds a modulator of a type that is
 step with `modulator.add`'s `connections`, or connects one that the track has. The menu's other item, Pick for MIDI
 Remote Mapping, is in [controller-surfaces.md](controller-surfaces.md).
 
+**The inspector's Modulators section** (p. 1068): a track whose channel takes modulators has it in the inspector
+(`[section=modulators]`, `ui::Inspector::modulatorSlotsRml`), which lists its modulators as slots. A row shows the
+type's name from `modulator.types`, which opens the modulator's control panel (`ModulatorActions::openModulator`),
+and a Bypass button that switches it off and on with `modulator.set`; the row's bypass shows what the engine has.
+A track without modulators says so, and the Modulators tab adds and edits them (p. 1070). A MIDI track's channel
+takes no modulators, so its section is unavailable.
+
 **Modulation connections on control panels** (pp. 1073-1074, `ui::ModulationConnections`): the panels of insert effects,
 instruments and modulators have Modulation Connections, which is lit while modulators move one of the panel's
 parameters. It shows them with their modulator, whose control panel it opens, their parameter, whose name opens the
@@ -277,7 +284,8 @@ chosen or learned.
 - The time frame that a click in a waveform display chooses for all of them (pp. 1054-1056): a waveform display still
   shows one cycle of its modulator's speed, four for Random.
 
-- The modulator slots of the inspector and the mixer (p. 1068).
+- The modulator slots of the mixer and its channel strip (p. 1068): the inspector has them, the mixer's strips
+  don't yet.
 
 - Notes played live don't retrigger a modulator; the notes of the parts do.
 

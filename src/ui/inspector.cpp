@@ -152,6 +152,7 @@ namespace gnubase::ui
 			R"(<div class="inspector-section" data-i18n-help="help.inspector.strip" section="strip" data-i18n-label="inspector.section.strip" default="hidden"/>)"
 			R"(<div class="inspector-section" data-i18n-help="help.inspector.surround" section="surround" data-i18n-label="inspector.section.surround" default="hidden"/>)"
 			R"(<div class="inspector-section collapsed" data-i18n-help="help.inspector.sends" section="sends" data-i18n-label="inspector.section.sends"/>)"
+			R"(<div class="inspector-section collapsed" data-i18n-help="help.inspector.modulators" section="modulators" data-i18n-label="inspector.section.modulators"/>)"
 			R"(<div class="inspector-section" data-i18n-help="help.inspector.modifiers" section="modifiers" data-i18n-label="inspector.section.modifiers"/>)"
 			R"(<div class="inspector-section" data-i18n-help="help.inspector.midiInserts" section="midiInserts" data-i18n-label="inspector.section.midiInserts"/>)"
 			R"(<div class="inspector-section" data-i18n-help="help.inspector.midiSends" section="midiSends" data-i18n-label="inspector.section.midiSends"/>)"
@@ -1160,6 +1161,11 @@ namespace gnubase::ui
 			section->SetInnerRML(
 				R"(<button class="section-header" data-i18n="inspector.section.surround"/><div class="section-body">)"
 				R"(<panner class="inspector-panner"/></div>)");
+		if (Rml::Element* section = root.QuerySelector("[section=modulators]"))
+			// The Modulators section (reference manual p. 1068): the Modulators tab's view of a track's modulators,
+			// made into its body once a track with an audio channel shows.
+			section->SetInnerRML(
+				R"(<button class="section-header" data-i18n="inspector.section.modulators"/><div class="section-body"/>)");
 		if (Rml::Element* section = root.QuerySelector("[section=sends]"))
 		{
 			std::string rml = R"(<button class="section-header" data-i18n="inspector.section.sends"/>)"
@@ -2241,6 +2247,27 @@ namespace gnubase::ui
 		available("[section=strip]", audio);
 		available("[section=inserts]", audio);
 		available("[section=sends]", audio);
+		available("[section=modulators]", hasAudio());
+		// The Modulators section (p. 1068): the track's modulators as slots, whose rows show the type of each and
+		// its bypass, and whose name opens its control panel. The Modulators tab adds and edits them (p. 1070).
+		if (Rml::Element* body = element("[section=modulators] .section-body"); body != nullptr && hasAudio())
+		{
+			if (m_modulatorTypes.empty() && !m_modulatorTypesAsked)
+			{
+				m_modulatorTypesAsked = true;
+				m_binding.sendQuietly("modulator.types", Json::object(),
+					[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+					{
+						if (alive.expired() || !result.ok())
+							return;
+						m_modulatorTypes = result.value.at("types");
+						m_stale = true; // the rows show the types' names now
+					});
+			}
+			const std::string rows = modulatorSlotsRml();
+			if (body->GetInnerRML() != rows)
+				body->SetInnerRML(rows);
+		}
 		available(
 			"[section=surround]", channel != nullptr && pannerOf(*m_project, m_channel) == engine::Panner::Surround);
 		const bool noteTrack = channel != nullptr && (type == "midi" || type == "instrument");
@@ -3868,6 +3895,7 @@ namespace gnubase::ui
 
 	void Inspector::setModulatorActions(ModulatorActions actions)
 	{
+		m_modulatorActions = actions;
 		if (m_insertRack)
 			m_insertRack->setModulatorActions(std::move(actions));
 	}
@@ -3882,6 +3910,37 @@ namespace gnubase::ui
 	bool Inspector::hasAudio() const
 	{
 		return m_channel.is_object() && m_channel.value("format", "none") != "none";
+	}
+
+	std::string Inspector::modulatorSlotsRml() const
+	{
+		std::string rml;
+		size_t slots = 0;
+		for (const Json& modulator : m_project->value("modulators", Json::array()))
+		{
+			if (modulator.at("track") != m_track)
+				continue;
+			++slots;
+			const std::string id = modulator.at("id").dump();
+			const Json& type = modulator.at("type");
+			std::string name = type.get<std::string>();
+			for (const Json& each : m_modulatorTypes)
+				if (each.at("id") == type)
+					name = each.at("name").get<std::string>();
+			const bool bypass = modulator.value("bypass", false);
+			rml += R"(<div class="inspector-row inspector-modulator" modulator=")" + id + R"(">)";
+			rml += R"(<button class="inspector-modulator-name" modulator=")" + id + R"(" title=")" +
+				Rml::StringUtilities::EncodeRml(m_strings.text("inspector.openModulator")) + R"(">)" +
+				Rml::StringUtilities::EncodeRml(name) + R"(</button>)";
+			rml += R"(<button type="toggle" class="toggle modulator-bypass)" + std::string(bypass ? " checked" : "") +
+				R"(" modulator=")" + id + R"(" title=")" +
+				Rml::StringUtilities::EncodeRml(m_strings.text("modulators.bypassTip")) + R"(">)" +
+				Rml::StringUtilities::EncodeRml(m_strings.text("modulators.bypass")) + R"(</button></div>)";
+		}
+		if (slots == 0)
+			rml = R"(<div class="inspector-row"><span class="inspector-label">)" +
+				Rml::StringUtilities::EncodeRml(m_strings.text("inspector.noModulators")) + R"(</span></div>)";
+		return rml;
 	}
 
 	void Inspector::showModulatorMenu(const Rml::Element& pressed)
@@ -4102,6 +4161,27 @@ namespace gnubase::ui
 				m_editInstrument(m_channel.at("id").get<uint64_t>());
 			if (target->IsClassSet("inspector-edit") && m_editChannel && m_track != 0)
 				m_editChannel(m_track); // Edit Channel Settings (reference manual p. 500)
+			// The Modulators section (p. 1068): a modulator's name opens its control panel, and its Bypass button
+			// switches it off and on.
+			if (const Rml::Element* row =
+					target->IsClassSet("inspector-modulator") ? target : target->Closest(".inspector-modulator");
+				row != nullptr && !target->HasAttribute("disabled"))
+			{
+				const std::string text = row->GetAttribute<Rml::String>("modulator", "0");
+				const auto modulator = std::strtoull(text.c_str(), nullptr, 10);
+				if (target->IsClassSet("modulator-bypass"))
+				{
+					bool bypass = false;
+					for (const Json& each : m_project->value("modulators", Json::array()))
+						if (each.at("id") == modulator)
+							bypass = each.value("bypass", false);
+					m_binding.send("modulator.set", {{"modulator", modulator}, {"bypass", !bypass}}, whenRefused());
+				}
+				else if (m_modulatorActions.openModulator)
+				{
+					m_modulatorActions.openModulator(m_track, modulator);
+				}
+			}
 			// A speaker button in the panner miniature (p. 829): solo, mute or disable that speaker.
 			if (target->HasAttribute("speaker") && target->IsClassSet("panner-speaker") && m_channel.is_object())
 				clickSpeaker(*target, event);

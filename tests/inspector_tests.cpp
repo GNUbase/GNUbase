@@ -322,6 +322,50 @@ TEST_CASE("the inspector audio sends edit routing and levels and offer a send co
 	checkInspectorAudioSends(684);
 }
 
+TEST_CASE("the inspector's Modulators section lists the track's modulators: height 684", "[ui]")
+{
+	Window window(1200, midi::makeBackends(), 684);
+	const uint64_t track = window.addTrack({{"type", "audio"}, {"name", "Modulated"}});
+	window.list.select({track});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Modulated"));
+	// At the bottom of the inspector, below the sections that the test closes to reach it.
+	for (const char* name : {"basics", "routing", "sends"})
+	{
+		const std::string selector = std::string(".inspector [section=") + name + "]";
+		if (!hasClass(window.app, selector, "collapsed"))
+			window.click(selector + " .section-header");
+		REQUIRE(hasClass(window.app, selector, "collapsed"));
+	}
+	// The section shows for a channel that takes modulators, and says that it has none yet.
+	const std::string section = ".inspector [section=modulators]";
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, section, "unavailable"); }));
+	if (hasClass(window.app, section, "collapsed"))
+		window.click(section + " .section-header");
+	REQUIRE(!hasClass(window.app, section, "collapsed"));
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return elements(window.app, section + " .inspector-label").size() == 1 &&
+				element(window.app, section + " .inspector-label").at("text") ==
+				"No modulators: the Modulators tab adds and edits them.";
+		}));
+	// A modulator added from another client shows its type's name, and its bypass button switches it off.
+	const uint64_t lfo =
+		window.call("modulator.add", {{"track", track}, {"type", "lfo"}}).at("modulator").at("id").get<uint64_t>();
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, section + " .inspector-modulator").size() == 1; }));
+	REQUIRE(window.app.waitUntil(
+		[&] { return element(window.app, section + " .inspector-modulator-name").at("text") == "LFO"; }));
+	window.click(section + " .modulator-bypass");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.call("modulator.list", {{"track", track}}).at("modulators").at(0).at("bypass") == true; }));
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, section + " .modulator-bypass", "checked"); }));
+	(void)lfo;
+	// A MIDI track has none: its section is unavailable.
+	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "Notes"}});
+	window.list.select({midi});
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, section, "unavailable"); }));
+}
+
 TEST_CASE("the project window builds its inspector and mixer without malformed markup", "[ui]")
 {
 	const test::TempDir dir;
