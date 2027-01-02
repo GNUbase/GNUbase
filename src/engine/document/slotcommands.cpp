@@ -7,6 +7,8 @@
 #include "engine/audio/externalinstruments.h"
 #include "engine/document/channelsettings.h"
 #include "engine/document/document.h"
+#include "engine/document/editorsettings.h"
+#include "engine/document/extensions.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
@@ -156,6 +158,17 @@ namespace gnubase::engine
 					isPluginId(channel->second.instrument),
 				"channel " + std::to_string(id) + " has no hosted instrument");
 			return {id, channel->second.instrument};
+		}
+
+		// The plugin whose editors a command is about: the one it names, or that of the slot.
+		std::string editorPlugin(const Project& project, const Json& parameters)
+		{
+			require(parameters.contains("slot") != parameters.contains("plugin"), "give a slot or a plugin");
+			if (parameters.contains("slot"))
+				return findEditorSlot(project, parameters).plugin;
+			auto plugin = parameters.at("plugin").get<std::string>();
+			require(isPluginId(plugin), "plugin must be a plugin id");
+			return plugin;
 		}
 
 		using SlotStatus = std::function<std::string(ObjectId)>;
@@ -598,8 +611,6 @@ namespace gnubase::engine
 
 		constexpr const char* g_defaultPresetsKey = "plugins.defaultPresets";
 		constexpr const char* g_presetFavoritesKey = "plugins.presetFavorites";
-		constexpr const char* g_allowWindowResizeKey = "plugins.allowWindowResize";
-		constexpr const char* g_editorScaleKey = "plugins.editorScale";
 
 		struct PresetRef
 		{
@@ -2813,28 +2824,31 @@ namespace gnubase::engine
 				"as a whole, also when the editor would take a scale: the reference manual's Allow Window to be "
 				"Resized (pp. 565, 988). A plugin-specific setting, kept per plugin id in the user setting "
 				"plugins.allowWindowResize, not in the project; the setting takes effect the next time the editor "
-				"opens. The slot is an insert slot or a hosted instrument slot, whose slot id is the channel's id "
+				"opens. Give the plugin's id, such as an extension's, or a slot that has it: an insert slot or a "
+				"hosted instrument slot, whose slot id is the channel's id "
 				"(#73). Emits settings.changed and returns the plugin and allow.",
-				objectSchema({{"slot", idSchema}, {"allow", {{"type", "boolean"}}}}, {"slot", "allow"}),
+				objectSchema({{"slot", idSchema}, {"plugin", {{"type", "string"}, {"minLength", 1}}},
+								 {"allow", {{"type", "boolean"}}}},
+					{"allow"}),
 				objectSchema({{"plugin", {{"type", "string"}, {"minLength", 1}}}, {"allow", {{"type", "boolean"}}}},
 					{"plugin", "allow"}),
 				false},
 			[this, &engine](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
-				const EditorSlot slot = findEditorSlot(m_project, parameters);
+				const std::string plugin = editorPlugin(m_project, parameters);
 				const bool allow = parameters.at("allow").get<bool>();
 				engine.modifySetting(context, g_allowWindowResizeKey,
-					[&slot, allow](const Json& current)
+					[&plugin, allow](const Json& current)
 					{
 						Json plugins = current.is_object() ? current : Json::object();
 						if (allow)
-							plugins[slot.plugin] = true;
+							plugins[plugin] = true;
 						else
-							plugins.erase(slot.plugin);
+							plugins.erase(plugin);
 						return plugins;
 					});
-				return Json{{"plugin", slot.plugin}, {"allow", allow}};
+				return Json{{"plugin", plugin}, {"allow", allow}};
 			});
 		addControl(engine,
 			{"plugin.setEditorScale", 1,
@@ -2844,18 +2858,20 @@ namespace gnubase::engine
 				"plugin: open editors take it at once, and plugin.editorResized follows with their new size, except "
 				"LV2 editors, which take it the next time they open. Without effect on an editor that takes no scale, "
 				"as those that leave scaling to the operating system and those with Allow Window to be Resized "
-				"(plugin.setAllowWindowResize). The slot is an insert slot or a "
+				"(plugin.setAllowWindowResize). Give the plugin's id, such as an extension's, or a slot that has it: "
+				"an insert slot or a "
 				"hosted instrument slot, whose slot id is the channel's id (#73). Emits settings.changed and returns "
 				"the plugin and the scale.",
-				objectSchema({{"slot", idSchema}, {"scale", {{"type", "number"}, {"minimum", 0.5}, {"maximum", 4}}}},
-					{"slot", "scale"}),
+				objectSchema({{"slot", idSchema}, {"plugin", {{"type", "string"}, {"minLength", 1}}},
+								 {"scale", {{"type", "number"}, {"minimum", 0.5}, {"maximum", 4}}}},
+					{"scale"}),
 				objectSchema({{"plugin", {{"type", "string"}, {"minLength", 1}}}, {"scale", {{"type", "number"}}}},
 					{"plugin", "scale"}),
 				false},
 			[this, &engine](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
-				const std::string plugin = findEditorSlot(m_project, parameters).plugin;
+				const std::string plugin = editorPlugin(m_project, parameters);
 				const auto scale = parameters.at("scale").get<double>();
 				engine.modifySetting(context, g_editorScaleKey,
 					[&plugin, scale](const Json& current)
@@ -2867,8 +2883,10 @@ namespace gnubase::engine
 							plugins[plugin] = scale;
 						return plugins;
 					});
+				const double whole = engine.setting("ui.scale").get<double>() * scale;
 				if (m_slotEditors.setScale)
-					m_slotEditors.setScale(plugin, engine.setting("ui.scale").get<double>() * scale);
+					m_slotEditors.setScale(plugin, whole);
+				extensionEditors().setScale(plugin, whole);
 				return Json{{"plugin", plugin}, {"scale", scale}};
 			});
 		addControl(engine,
@@ -2921,12 +2939,9 @@ namespace gnubase::engine
 				const std::string plugin = slot.plugin;
 				const auto open = m_slotEditors.open;
 				require(static_cast<bool>(open), "plugin editors are not available");
-				const Json& resizeAllowed = engine.setting(g_allowWindowResizeKey);
-				const bool allowWindowResize = resizeAllowed.is_object() && resizeAllowed.value(plugin, false);
-				const Json& scales = engine.setting(g_editorScaleKey);
-				if (scales.is_object())
-					scale *= scales.value(plugin, 1.0);
-				plugins::SlotInstances::PendingEditor pending = open(slotId, floating, scale, allowWindowResize);
+				scale *= editorScaleFactor(engine, plugin);
+				plugins::SlotInstances::PendingEditor pending =
+					open(slotId, floating, scale, allowsWindowResize(engine, plugin));
 				const auto turn = takeTurn(slotId);
 				const auto result =
 					std::make_shared<std::future<plugins::SlotInstances::EditorResult>>(std::move(pending.result));

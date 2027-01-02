@@ -85,6 +85,8 @@ namespace gnubase::engine
 			const Clip& clip, ObjectId event, double scale, const std::optional<plugin::EditorArea>& area);
 		// Docks the clip's open editor over the area, or without one makes it a window of its own.
 		void place(ObjectId clip, const std::optional<plugin::EditorArea>& area);
+		// Another UI scale for the open editors of a plugin.
+		void setScale(const std::string& plugin, double scale);
 		// Whether that instance is still the clip's.
 		bool has(ObjectId clip, uint64_t instance) const;
 		// Why the clip's plugin couldn't be made, or an empty string.

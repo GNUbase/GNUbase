@@ -472,8 +472,8 @@ size. The job's result and a `plugin.editorResized` event carry the slot and the
 editor already has is a no-op without an event, and the job's result has the slot and `shown`. When the state changes
 it announces `plugin.editorShown` or `plugin.editorHidden` with the slot, and it fails when the slot has no plugin, its
 plugin failed, its editor isn't open, the plugin has no editor or refuses to show or hide it.
-`plugin.setEditorScale` scales the editors of a slot's plug-in by a factor (`scale`, 0.5 to 4) on top of the UI scale,
-for every slot with that plug-in; `plugin.editorResized` announces the new size of the open ones, but an open LV2 editor
+`plugin.setEditorScale` scales the editors of a slot's plug-in, or of the one with the id `plugin`, by a factor (`scale`,
+0.5 to 4) on top of the UI scale, for every slot with that plug-in; `plugin.editorResized` announces the new size of the open ones, but an open LV2 editor
 takes the scale the next time it opens
 ([plugin-editor-windows.md](plugin-editor-windows.md#scaling)). Hide Plug-in Windows
 shows and hides the open editors with it, and Close All Plug-in Windows closes them with `plugin.closeEditor`

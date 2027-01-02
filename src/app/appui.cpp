@@ -6848,6 +6848,15 @@ namespace gnubase::app
 					});
 				return engine::Json::object();
 			});
+		// User Interface Scaling (reference manual p. 565) of a window that shows an instrument's panel.
+		m_lua.addFunction("ui.scaleWindow",
+			[this](const engine::Json& parameters)
+			{
+				m_shell.post(
+					[this, window = parameters.at("window").get<ui::WindowId>(),
+						scale = parameters.at("scale").get<float>()] { m_shell.setContentScale(window, scale); });
+				return engine::Json::object();
+			});
 		// The same for an external instrument's panel (#1867), whose drags change a setting: one change for each frame.
 		m_lua.addFunction("ui.refreshInstrumentPanel",
 			[this](const engine::Json& parameters)
